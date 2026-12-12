@@ -450,6 +450,9 @@ const
   CallFlagDirectEval = 8;
   { nkCall: a direct eval in a function's parameter list }
   CallFlagInParameters = 16;
+  { A line break before the arguments (async then a new line: a call,
+    never an arrow's head). }
+  CallFlagNewlineBefore = 32;
   { nkUpdate }
   UpdateFlagPrefix = 1;
   { nkYield }

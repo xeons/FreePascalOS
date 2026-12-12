@@ -124,6 +124,15 @@ type
       element of a literal, parentheses that may be arrow parameters, a
       for-in/of head): its cover error goes on to the enclosing one. }
     FDeferCoverError: Boolean;
+    { Where the last await (a name or an expression) and the last yield
+      expression were met, outside nested functions: an arrow's
+      parameters may contain neither (an async arrow's no await). }
+    FLastAwait: Integer;
+    FLastAwaitExpression: Integer;
+    FLastYield: Integer;
+    { The next arrow's concise body is in a for statement's head: no in
+      operator. }
+    FArrowNoIn: Boolean;
     procedure Fail(const Text: string);
     { The early errors of a regular expression literal: its flags and
       its pattern. }
@@ -310,6 +319,9 @@ begin
   inherited Create;
   FLexer := TJsLexer.CreateWindow(Window, Base);
   FArena := Arena;
+  FLastAwait := -1;
+  FLastAwaitExpression := -1;
+  FLastYield := -1;
 end;
 
 destructor TJsParser.Destroy;
@@ -539,6 +551,8 @@ end;
 
 function TJsParser.NewIdentifier(const Name: UnicodeString; const Token: TJsToken): TJsNode;
 begin
+  if Token.Word = jwAwait then
+    FLastAwait := Token.Start;
   Result := NewNodeAt(nkIdentifier, Token);
   Result.Text := Name;
   Result.Number := Token.Start;
@@ -547,6 +561,8 @@ end;
 
 function TJsParser.NewIdentifierAt(Name: Integer; const Token: TJsToken): TJsNode;
 begin
+  if Token.Word = jwAwait then
+    FLastAwait := Token.Start;
   Result := NewNodeAt(nkIdentifier, Token);
   Result.Text := FLexer.Names[Name];
   Result.Number := Token.Start;
@@ -685,6 +701,8 @@ begin
     else
       Unexpected;
   end;
+  if FToken.Word = jwAwait then
+    FLastAwait := FToken.Start;
   Result := FToken.Name;
   Next;
 end;
@@ -1855,10 +1873,13 @@ function TJsParser.ParseFunction(Kind: TJsFunctionKind; IsAsync, IsGenerator: Bo
 var
   SavedFunction: TJsFunctionInfo;
   SavedStrict, SavedGenerator, SavedAsync, SavedClassField, SavedStaticBlock, SavedParameters: Boolean;
-  SavedLabelBase, SavedLoop, SavedSwitch: Integer;
+  SavedLabelBase, SavedLoop, SavedSwitch, SavedAwait, SavedAwaitExpression, SavedYield: Integer;
   NodeMark: Integer;
 begin
   NodeMark := FArena.NodeCount;
+  SavedAwait := FLastAwait;
+  SavedAwaitExpression := FLastAwaitExpression;
+  SavedYield := FLastYield;
   Result := TJsFunctionInfo.Create;
   FArena.Own(Result);
   Result.Name := Name;
@@ -1914,6 +1935,9 @@ begin
   FLabelBase := SavedLabelBase;
   FLoopDepth := SavedLoop;
   FSwitchDepth := SavedSwitch;
+  FLastAwait := SavedAwait;
+  FLastAwaitExpression := SavedAwaitExpression;
+  FLastYield := SavedYield;
   { Compiled from its source when called: its nodes are not needed. }
   if DiscardsBody(Result) then
     DiscardLazyBody(FArena, Result, NodeMark);
@@ -2027,6 +2051,10 @@ var
 begin
   if FToken.NewlineBefore then
     Fail('Unexpected token ''=>''');
+  if FLastYield >= StartToken.Start then
+    Fail('Yield expression not allowed in formal parameter');
+  if (FLastAwaitExpression >= StartToken.Start) or IsAsync and (FLastAwait >= StartToken.Start) then
+    Fail('await is not allowed in async function parameters');
   Expect(tkArrow);
   Info := TJsFunctionInfo.Create;
   FArena.Own(Info);
@@ -2101,9 +2129,11 @@ end;
 { After =>: a block or an expression. }
 procedure TJsParser.ParseArrowBody(Info: TJsFunctionInfo);
 var
-  SavedStrict, SavedGenerator, SavedAsync, SavedStaticBlock: Boolean;
+  SavedStrict, SavedGenerator, SavedAsync, SavedStaticBlock, NoIn: Boolean;
   SavedLabelBase, SavedLoop, SavedSwitch: Integer;
 begin
+  NoIn := FArrowNoIn;
+  FArrowNoIn := False;
   SavedStaticBlock := FInStaticBlock;
   FInStaticBlock := False;
   SavedStrict := FStrict;
@@ -2120,7 +2150,7 @@ begin
   if FToken.Kind = tkLeftBrace then
     ParseFunctionBody(Info)
   else
-    Info.ExpressionBody := ParseAssignment;
+    Info.ExpressionBody := ParseAssignment(NoIn);
   Info.SourceFinish := FPreviousFinish;
   FStrict := SavedStrict;
   FInGenerator := SavedGenerator;
@@ -2730,6 +2760,8 @@ begin
       Node.A := ToPattern(Node.A, Binding);
     nkSpread:
       begin
+        if Node.A.Kind = nkAssign then
+          raise EJsSyntaxError.CreateAt('Rest parameter may not have a default initializer', Node.Line, Node.Column);
         Node.Kind := nkRest;
         Node.A := ToPattern(Node.A, Binding);
       end;
@@ -2763,6 +2795,7 @@ function TJsParser.ParseYield(NoIn: Boolean): TJsNode;
 begin
   if FInClassField or FInFormalParameters then
     Fail('Yield expression not allowed in formal parameter');
+  FLastYield := FToken.Start;
   Result := NewNode(nkYield);
   Next;
   if FToken.NewlineBefore then
@@ -2830,12 +2863,15 @@ var
 begin
   Start := CurrentMark;
   StartIsIdentifier := FToken.Kind = tkIdentifier;
-  StartIsAsync := StartIsIdentifier and (FToken.Word = jwAsync);
+  StartIsAsync := StartIsIdentifier and (FToken.Word = jwAsync) and not FToken.Escaped;
   if StartIsIdentifier and (FToken.Word = jwYield) and FInGenerator and not FToken.Escaped then
     Exit(ParseYield(NoIn));
   { async arrow functions: async x => ..., async (x) => ... }
   if IsContextual(jwAsync) and AsyncArrowParameterFollows then
+  begin
+    FArrowNoIn := NoIn;
     Exit(ParseAsyncArrowWithIdentifier(Start));
+  end;
   ReferenceMark := FScope.ReferenceCount;
   ChildMark := FScope.ChildCount;
   NodeMark := FArena.NodeCount;
@@ -2854,12 +2890,17 @@ begin
     FCoverError := SavedCover;
   if FToken.Kind = tkArrow then
   begin
+    FArrowNoIn := NoIn;
     if (Left.Kind = nkIdentifier) and StartIsIdentifier and (Left.Flags and NodeFlagParenthesized = 0) then
       Exit(ParseArrowFunction(Left, False, Start, ReferenceMark, ChildMark, NodeMark, OuterScope));
     if ((Left.Flags and NodeFlagParenthesized) <> 0) or ((Left.Flags and ArrowParametersFlag) <> 0) then
       Exit(ParseArrowFunction(Left, False, Start, ReferenceMark, ChildMark, NodeMark, OuterScope));
     if (Left.Kind = nkCall) and (Left.A.Kind = nkIdentifier) and (Left.A.Text = 'async') and StartIsAsync then
     begin
+      { The head as written: async, no line break, then the
+        parameters, with no comma after a rest element. }
+      if (Left.Flags and (LiteralFlagCommaAfterSpread or CallFlagNewlineBefore)) <> 0 then
+        Unexpected;
       Arguments := NewNode(nkSequence);
       for Index := 0 to Left.Count - 1 do
         Arguments.Add(Left.List[Index]);
@@ -3054,6 +3095,8 @@ begin
         Fail('Illegal await-expression in formal parameters of async function');
       if FFunction.Kind = fkModule then
         FFunction.IsAsync := True;
+      FLastAwait := FToken.Start;
+      FLastAwaitExpression := FToken.Start;
       Next;
       Result := NewNodeAtMark(nkAwait, StartToken);
       Result.A := ParseUnary();
@@ -3093,11 +3136,18 @@ begin
     begin
       Spread := NewNode(nkSpread);
       Next;
+      FDeferCoverError := True;
       Spread.A := ParseAssignment;
       Call.Add(Spread);
+      if FToken.Kind = tkComma then
+        Call.Flags := Call.Flags or LiteralFlagCommaAfterSpread;
     end
     else
+    begin
+      { async (...) may turn out to be arrow parameters. }
+      FDeferCoverError := True;
       Call.Add(ParseAssignment);
+    end;
     if FToken.Kind <> tkRightParen then
       Expect(tkComma);
   end;
@@ -3302,6 +3352,8 @@ begin
             FScope.AddReference(Call);
             FFunction.ContainsDirectEval := True;
           end;
+          if FToken.NewlineBefore then
+            Call.Flags := Call.Flags or CallFlagNewlineBefore;
           ParseArguments(Call);
           Result := Call;
         end;
@@ -3700,7 +3752,8 @@ end;
 function TJsParser.ParseFunctionExpression(const StartToken: TJsToken): TJsNode;
 var
   Name: UnicodeString;
-  InParentheses, IsGenerator, SavedStaticBlock: Boolean;
+  InParentheses, IsGenerator, SavedStaticBlock, SavedGenerator, SavedAsync: Boolean;
+  SavedAwait: Integer;
 begin
   InParentheses := FFunctionInParentheses;
   FFunctionInParentheses := False;
@@ -3716,9 +3769,17 @@ begin
     { The expression's name belongs to the function (await may name
       it in a static block). }
     SavedStaticBlock := FInStaticBlock;
+    SavedGenerator := FInGenerator;
+    SavedAsync := FInAsync;
+    SavedAwait := FLastAwait;
     FInStaticBlock := False;
+    FInGenerator := IsGenerator;
+    FInAsync := False;
     Name := BindingIdentifierName;
     FInStaticBlock := SavedStaticBlock;
+    FInGenerator := SavedGenerator;
+    FInAsync := SavedAsync;
+    FLastAwait := SavedAwait;
   end;
   Result.Func := ParseFunction(fkNormal, False, IsGenerator, Name, StartToken);
   Result.Func.IsExpression := True;
@@ -3739,7 +3800,10 @@ begin
   Name := '';
   if IsGenerator then
   begin
-    if IsIdentifierToken or (FToken.Kind = tkIdentifier) and (FToken.Word = jwYield) then
+    { Named in the function's own context: neither yield nor await. }
+    if (FToken.Kind = tkIdentifier) and (FToken.Word in [jwYield, jwAwait]) then
+      Unexpected;
+    if IsIdentifierToken then
       Name := BindingIdentifierName;
   end
   else if FToken.Kind = tkIdentifier then
