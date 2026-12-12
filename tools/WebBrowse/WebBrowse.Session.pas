@@ -101,6 +101,7 @@ implementation
 
 uses
   WebBrowse.Media,
+  WebBrowse.HostDevice,
   Web.MemoryPressure,
   Web.Loading.Documents,
   Web.Frames.Views,

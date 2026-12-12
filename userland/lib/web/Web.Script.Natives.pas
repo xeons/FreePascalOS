@@ -88,6 +88,7 @@ uses
   Web.Script.NativeAnimations,
   Web.Script.NativeScreenModes,
   Web.Script.NativeUserActivation,
+  Web.Script.NativeDevice,
   Web.Script.NativeInputFiles,
   Web.Script.NativeXPath,
   Web.Script.NativeStorage,
@@ -797,6 +798,7 @@ begin
   DefineAnimationNatives(Context, Natives);
   DefineScreenModeNatives(Context, Natives);
   DefineUserActivationNatives(Context, Natives);
+  DefineDeviceNatives(Context, Natives);
   DefineInputFileNatives(Context, Natives);
   DefineXPathNatives(Context, Natives);
   DefineStorageNatives(Context, Natives);

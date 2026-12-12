@@ -93,6 +93,7 @@ uses
   Web.MemoryPressure,
   WebMedia.Contents,
   WebMedia.SystemAudio,
+  WebContent.DeviceInfo,
   WebContent.Crashes;
 
 const
@@ -434,6 +435,9 @@ begin
     ProcessMemoryLimit := Int64(Options.MemoryLimitMegabytes) * 1024 * 1024;
     ProcessMemoryQuery := @CommittedBytes;
   end;
+  { The device's memory and keyboard layout, while the system still
+    tells them. }
+  RememberDeviceInfo;
   { The content blocker's filter image is mapped (and the public
     suffixes it needs read) before the sandbox closes the files. }
   if Options.BlockContent then
