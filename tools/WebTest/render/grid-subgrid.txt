@@ -1,0 +1,89 @@
+viewport (anonymous) at (0,0) size 800x600
+  block <html> at (0,0) size 800x313
+    block <body> at (8,8) size 784x295
+      grid <div> at (8,8) size 400x30
+        grid <div> at (8,8) size 400x10
+          block <div> at (8,8) size 100x10
+            block <div> at (8,8) size 30x10
+          block <div> at (108,8) size 250x10
+            block <div> at (108,8) size 180x10
+          block <div> at (358,8) size 50x10
+            block <div> at (358,8) size 20x10
+        block <div> at (8,18) size 100x20
+          line 0 at y 18 height 20 baseline 33.5
+            text "one" at (8,18.5) size 29.77x19
+        block <div> at (108,18) size 250x20
+          line 0 at y 18 height 20 baseline 33.5
+            text "two" at (108,18.5) size 29.15x19
+        block <div> at (358,18) size 50x20
+          line 0 at y 18 height 20 baseline 33.5
+            text "three" at (358,18.5) size 42.33x19
+      grid <div> at (8,48) size 400x30
+        grid <div> at (8,48) size 169x20
+          block <div> at (30,50) size 60x16
+            block <div> at (30,50) size 60x10
+          block <div> at (90,50) size 70x16
+            block <div> at (90,50) size 70x10
+        block <div> at (177,48) size 231x20
+          line 0 at y 48 height 20 baseline 63.5
+            text "c" at (177,48.5) size 8.8x19
+        block <div> at (8,68) size 82x10
+          block <div> at (8,68) size 10x10
+        block <div> at (90,68) size 87x10
+          block <div> at (90,68) size 10x10
+      grid <div> at (8,88) size 400x95
+        grid <div> at (8,88) size 195x95
+          block <div> at (8,88) size 195x30
+            line 0 at y 88 height 20 baseline 103.5
+              text "a1" at (8,88.5) size 19.98x19
+          block <div> at (8,118) size 195x15
+            line 0 at y 118 height 20 baseline 133.5
+              text "a2" at (8,118.5) size 19.98x19
+          block <div> at (8,163) size 195x20
+            line 0 at y 163 height 20 baseline 178.5
+              text "a3" at (8,163.5) size 19.98x19
+        grid <div> at (213,88) size 195x95
+          block <div> at (213,88) size 195x12
+            line 0 at y 88 height 20 baseline 103.5
+              text "b1" at (213,88.5) size 20.34x19
+          block <div> at (213,118) size 195x45
+            line 0 at y 118 height 20 baseline 133.5
+              text "b2" at (213,118.5) size 20.34x19
+          block <div> at (213,163) size 195x20
+            line 0 at y 163 height 20 baseline 178.5
+              text "b3" at (213,163.5) size 20.34x19
+      grid <div> at (8,193) size 400x40
+        grid <div> at (8,193) size 400x20
+          block <div> at (8,193) size 95x20
+            line 0 at y 193 height 20 baseline 208.5
+              text "1" at (8,193.5) size 10.18x19
+          block <div> at (103,193) size 105x20
+            line 0 at y 193 height 20 baseline 208.5
+              text "2" at (103,193.5) size 10.18x19
+          block <div> at (208,193) size 105x20
+            line 0 at y 193 height 20 baseline 208.5
+              text "3" at (208,193.5) size 10.18x19
+          block <div> at (313,193) size 95x20
+            line 0 at y 193 height 20 baseline 208.5
+              text "4" at (313,193.5) size 10.18x19
+        block <div> at (8,213) size 85x20
+          line 0 at y 213 height 20 baseline 228.5
+            text "x" at (8,213.5) size 9.47x19
+      grid <div> at (8,243) size 400x40
+        grid <div> at (68,243) size 60x40
+          block <div> at (68,243) size 60x20
+            line 0 at y 243 height 20 baseline 258.5
+              text "b" at (68,243.5) size 10.16x19
+          block <div> at (68,263) size 60x20
+            line 0 at y 263 height 20 baseline 278.5
+              text "a" at (68,263.5) size 9.8x19
+        block <div> at (128,243) size 60x40
+          line 0 at y 243 height 20 baseline 258.5
+            text "after" at (128,243.5) size 37.85x19
+      grid <div> at (8,293) size 400x10
+        grid <div> at (8,293) size 400x10
+          grid <div> at (58,293) size 300x10
+            block <div> at (58,293) size 175x10
+              block <div> at (58,293) size 90x10
+            block <div> at (233,293) size 125x10
+              block <div> at (233,293) size 40x10
