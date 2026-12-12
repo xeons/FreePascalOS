@@ -78,7 +78,7 @@ type
     reserved in strict mode only, and the names strict mode forbids as
     bindings. }
   TJsWord = (jwNone, jwAs, jwAssert, jwAsync, jwAwait, jwFrom, jwGet, jwLet, jwMeta, jwOf, jwSet, jwStatic,
-    jwTarget, jwYield, jwEval, jwArguments, jwImplements, jwInterface, jwPackage, jwPrivate, jwProtected,
+    jwTarget, jwUsing, jwYield, jwEval, jwArguments, jwImplements, jwInterface, jwPackage, jwPrivate, jwProtected,
     jwPublic);
 
   TJsToken = record
@@ -236,8 +236,8 @@ const
     'typeof', 'var', 'void', 'while', 'with');
 
   WordTexts: array[jwAs..jwPublic] of UnicodeString = (
-    'as', 'assert', 'async', 'await', 'from', 'get', 'let', 'meta', 'of', 'set', 'static', 'target', 'yield',
-    'eval', 'arguments', 'implements', 'interface', 'package', 'private', 'protected', 'public');
+    'as', 'assert', 'async', 'await', 'from', 'get', 'let', 'meta', 'of', 'set', 'static', 'target', 'using',
+    'yield', 'eval', 'arguments', 'implements', 'interface', 'package', 'private', 'protected', 'public');
 
   PunctuatorTexts: array[tkLeftBrace..tkAt] of string = (
     '{', '}', '(', ')', '[', ']', '.', '...', ';', ',', '<', '>', '<=', '>=',

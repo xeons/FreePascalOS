@@ -25,9 +25,10 @@
 {
   The iterator objects of the built-ins: %IteratorPrototype%, array
   iterators (keys, values, entries over any array-like) and string
-  iterators (by code point), and the iterator helpers of
-  Iterator.prototype (map, filter, take, drop, flatMap, reduce,
-  toArray, forEach, some, every, find) with Iterator.from.
+  iterators (by code point), Iterator with Iterator.from, and the
+  methods of Iterator.prototype that consume the iterator (reduce,
+  toArray, forEach, some, every, find, includes); the lazy helpers are
+  Js.Builtins.IteratorHelpers'.
 
   The array iterator's next is marked (Magic $A11) so that for-of and
   spreading recognise it untouched and walk plain arrays directly.
@@ -78,20 +79,6 @@ type
     procedure Trace(Tracer: TJsTracer); override;
   end;
 
-  { An iterator helper: the underlying iterator and what to do. }
-  TJsIteratorHelper = class(TJsObject)
-  public
-    Underlying: TJsIteratorRecord;
-    Mapper: TJsValue;
-    Operation: Integer;
-    Counter: Int64;
-    Limit: Double;
-    Inner: TJsIteratorRecord;
-    InnerActive: Boolean;
-    Done: Boolean;
-    procedure Trace(Tracer: TJsTracer); override;
-  end;
-
 procedure InstallIterators(R: TJsInterpreterRealm);
 function CreateArrayIterator(R: TJsRealm; Target: TJsValue; Kind: Integer): TJsValue;
 function CreateStringIterator(R: TJsRealm; Text: TJsString): TJsValue;
@@ -108,16 +95,6 @@ procedure TJsStringIterator.Trace(Tracer: TJsTracer);
 begin
   inherited Trace(Tracer);
   Tracer.MarkCell(Text);
-end;
-
-procedure TJsIteratorHelper.Trace(Tracer: TJsTracer);
-begin
-  inherited Trace(Tracer);
-  Tracer.MarkValue(Underlying.Iterator);
-  Tracer.MarkValue(Underlying.NextMethod);
-  Tracer.MarkValue(Mapper);
-  Tracer.MarkValue(Inner.Iterator);
-  Tracer.MarkValue(Inner.NextMethod);
 end;
 
 function CreateArrayIterator(R: TJsRealm; Target: TJsValue; Kind: Integer): TJsValue;
@@ -232,176 +209,36 @@ begin
   Inc(Iterator.Position, Count);
 end;
 
-{ Iterator helpers }
+{ The methods of Iterator.prototype that consume the iterator, and
+  Iterator.from }
 
-const
-  HelperMap = 0;
-  HelperFilter = 1;
-  HelperTake = 2;
-  HelperDrop = 3;
-  HelperFlatMap = 4;
-  { Iterator.from of an iterator not inheriting Iterator.prototype. }
-  HelperWrap = 5;
-
+{ The iterator record of an object: its next method read (after the
+  arguments are checked: an argument refused closes the iterator). }
 function GetIteratorDirect(R: TJsRealm; Value: TJsValue; out Iterator: TJsIteratorRecord): Boolean;
 begin
   Iterator.Iterator := Value;
   Iterator.Done := False;
-  Iterator.NextMethod := JsUndefined;
-  if not JsIsObject(Value) then
-  begin
-    R.ThrowTypeError('Iterator helper called on non-object');
-    Exit(False);
-  end;
   Iterator.NextMethod := JsAsObject(Value).GetValue(R, R.Atom(anNext));
   Result := Iterator.NextMethod <> JsException;
 end;
 
-function HelperNext(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
-  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
-var
-  Helper: TJsIteratorHelper;
-  Value, Mapped: TJsValue;
-  Pair: array[0..1] of TJsValue;
+{ IteratorClose with a throw completion: the iterator is closed
+  (whatever its return() does is ignored), then the error is thrown. }
+function CloseAndThrow(R: TJsRealm; const Iterator: TJsValue; Kind: TJsErrorKind; const Message: string): TJsValue;
 begin
-  if not JsIsObject(This) or not (JsAsObject(This) is TJsIteratorHelper) then
-    Exit(R.ThrowTypeError('Iterator helper next called on incompatible receiver'));
-  Helper := TJsIteratorHelper(JsAsObject(This));
-  if Helper.Operation = HelperWrap then
-    Exit(R.Call(Helper.Underlying.NextMethod, Helper.Underlying.Iterator, nil, 0));
-  while not Helper.Done do
-  begin
-    if Helper.InnerActive then
-    begin
-      if IteratorStep(R, Helper.Inner, Value) then
-        Exit(CreateIterResult(R, Value, False));
-      if R.HasException then
-      begin
-        IteratorClose(R, Helper.Underlying.Iterator, True);
-        Exit(JsException);
-      end;
-      Helper.InnerActive := False;
-    end;
-    if (Helper.Operation = HelperTake) and (Helper.Counter >= Helper.Limit) then
-    begin
-      Helper.Done := True;
-      if not IteratorClose(R, Helper.Underlying.Iterator, False) then
-        Exit(JsException);
-      Break;
-    end;
-    if not IteratorStep(R, Helper.Underlying, Value) then
-    begin
-      Helper.Done := True;
-      if R.HasException then
-        Exit(JsException);
-      Break;
-    end;
-    Pair[0] := Value;
-    Pair[1] := JsNumber(Helper.Counter);
-    Inc(Helper.Counter);
-    case Helper.Operation of
-      HelperMap:
-        begin
-          Mapped := R.Call(Helper.Mapper, JsUndefined, @Pair[0], 2);
-          if Mapped = JsException then
-          begin
-            IteratorClose(R, Helper.Underlying.Iterator, True);
-            Exit(JsException);
-          end;
-          Exit(CreateIterResult(R, Mapped, False));
-        end;
-      HelperFilter:
-        begin
-          Mapped := R.Call(Helper.Mapper, JsUndefined, @Pair[0], 2);
-          if Mapped = JsException then
-          begin
-            IteratorClose(R, Helper.Underlying.Iterator, True);
-            Exit(JsException);
-          end;
-          if ToBoolean(Mapped) then
-            Exit(CreateIterResult(R, Value, False));
-        end;
-      HelperTake:
-        Exit(CreateIterResult(R, Value, False));
-      HelperDrop:
-        if Helper.Counter > Helper.Limit then
-          Exit(CreateIterResult(R, Value, False));
-      HelperFlatMap:
-        begin
-          Mapped := R.Call(Helper.Mapper, JsUndefined, @Pair[0], 2);
-          if Mapped = JsException then
-          begin
-            IteratorClose(R, Helper.Underlying.Iterator, True);
-            Exit(JsException);
-          end;
-          if not GetIterator(R, Mapped, False, Helper.Inner) then
-          begin
-            IteratorClose(R, Helper.Underlying.Iterator, True);
-            Exit(JsException);
-          end;
-          Helper.InnerActive := True;
-        end;
-    end;
-  end;
-  Result := CreateIterResult(R, JsUndefined, True);
+  IteratorClose(R, Iterator, True);
+  Result := R.ThrowError(Kind, Message);
 end;
 
-function HelperReturn(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
-  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
-var
-  Helper: TJsIteratorHelper;
-begin
-  if not JsIsObject(This) or not (JsAsObject(This) is TJsIteratorHelper) then
-    Exit(R.ThrowTypeError('Iterator helper return called on incompatible receiver'));
-  Helper := TJsIteratorHelper(JsAsObject(This));
-  if not Helper.Done then
-  begin
-    Helper.Done := True;
-    if Helper.InnerActive then
-      IteratorClose(R, Helper.Inner.Iterator, True);
-    if not IteratorClose(R, Helper.Underlying.Iterator, False) then
-      Exit(JsException);
-  end;
-  Result := CreateIterResult(R, JsUndefined, True);
-end;
+const
+  ConsumeReduce = 0;
+  ConsumeToArray = 1;
+  ConsumeForEach = 2;
+  ConsumeSome = 3;
+  ConsumeEvery = 4;
+  ConsumeFind = 5;
 
-function IteratorMakeHelper(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
-  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
-var
-  Helper: TJsIteratorHelper;
-  Limit: Double;
-begin
-  Helper := TJsIteratorHelper(R.NewObjectOfClass(TJsIteratorHelper, JsAsObject(Callee.Data), ocIterator));
-  Helper.Mapper := JsUndefined;
-  Helper.Inner.Iterator := JsUndefined;
-  Helper.Inner.NextMethod := JsUndefined;
-  Helper.Operation := Callee.Magic;
-  if not JsIsObject(This) then
-    Exit(R.ThrowTypeError('Iterator helper called on non-object'));
-  if Callee.Magic in [HelperTake, HelperDrop] then
-  begin
-    if not ToDouble(R, Arg(Args, ArgCount, 0), Limit) then
-      Exit(JsException);
-    if IsNaNDouble(Limit) then
-      Exit(R.ThrowRangeError(ValueToPascal(R, Arg(Args, ArgCount, 0)) + ' must be positive'));
-    if IsFiniteDouble(Limit) then
-      Limit := Int(Limit);
-    if Limit < 0 then
-      Exit(R.ThrowRangeError(ValueToPascal(R, Arg(Args, ArgCount, 0)) + ' must be positive'));
-    Helper.Limit := Limit;
-  end
-  else
-  begin
-    if not JsIsCallable(Arg(Args, ArgCount, 0)) then
-      Exit(R.ThrowTypeError(ValueToPascal(R, Arg(Args, ArgCount, 0)) + ' is not a function'));
-    Helper.Mapper := Args^[0];
-  end;
-  if not GetIteratorDirect(R, This, Helper.Underlying) then
-    Exit(JsException);
-  Result := JsObjectValue(Helper);
-end;
-
-{ reduce, toArray, forEach, some, every, find: Magic 0..5. }
+{ reduce, toArray, forEach, some, every, find (Magic: Consume*). }
 function IteratorConsume(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -410,21 +247,21 @@ var
   Collected: TJsArray;
   Counter: Int64;
   Pair: array[0..2] of TJsValue;
-  HasAccumulator: Boolean;
+  HasAccumulator, Stop: Boolean;
   Mark: Integer;
 begin
   if not JsIsObject(This) then
     Exit(R.ThrowTypeError('Iterator method called on non-object'));
-  if (Callee.Magic <> 1) and not JsIsCallable(Arg(Args, ArgCount, 0)) then
-    Exit(R.ThrowTypeError(ValueToPascal(R, Arg(Args, ArgCount, 0)) + ' is not a function'));
+  if (Callee.Magic <> ConsumeToArray) and not JsIsCallable(Arg(Args, ArgCount, 0)) then
+    Exit(CloseAndThrow(R, This, ekType, ValueToPascal(R, Arg(Args, ArgCount, 0)) + ' is not a function'));
   if not GetIteratorDirect(R, This, Iterator) then
     Exit(JsException);
   Collected := nil;
   Accumulator := JsUndefined;
-  HasAccumulator := (Callee.Magic = 0) and (ArgCount > 1);
+  HasAccumulator := (Callee.Magic = ConsumeReduce) and (ArgCount > 1);
   if HasAccumulator then
     Accumulator := Args^[1];
-  if Callee.Magic = 1 then
+  if Callee.Magic = ConsumeToArray then
     Collected := R.NewArray(0);
   Mark := R.Runtime.PushRoot(JsObjectValue(Collected));
   R.Runtime.PushRoot(Accumulator);
@@ -433,7 +270,7 @@ begin
     while IteratorStep(R, Iterator, Value) do
     begin
       case Callee.Magic of
-        0:
+        ConsumeReduce:
           begin
             if not HasAccumulator then
             begin
@@ -454,8 +291,8 @@ begin
             end;
             R.Runtime.SetRoot(Mark + 1, Accumulator);
           end;
-        1:
-          Collected.CreateDataProperty(R, JsInteger(Collected.ArrayLength), Value);
+        ConsumeToArray:
+          AppendElement(R, Collected, Value);
       else
         Pair[0] := Value;
         Pair[1] := JsNumber(Counter);
@@ -466,27 +303,21 @@ begin
           Exit(JsException);
         end;
         case Callee.Magic of
-          3:
-            if ToBoolean(Outcome) then
-            begin
-              if not IteratorClose(R, Iterator.Iterator, False) then
-                Exit(JsException);
-              Exit(JsTrue);
-            end;
-          4:
-            if not ToBoolean(Outcome) then
-            begin
-              if not IteratorClose(R, Iterator.Iterator, False) then
-                Exit(JsException);
-              Exit(JsFalse);
-            end;
-          5:
-            if ToBoolean(Outcome) then
-            begin
-              if not IteratorClose(R, Iterator.Iterator, False) then
-                Exit(JsException);
-              Exit(Value);
-            end;
+          ConsumeSome, ConsumeFind: Stop := ToBoolean(Outcome);
+          ConsumeEvery: Stop := not ToBoolean(Outcome);
+        else
+          Stop := False;
+        end;
+        if Stop then
+        begin
+          if not IteratorClose(R, Iterator.Iterator, False) then
+            Exit(JsException);
+          case Callee.Magic of
+            ConsumeSome: Exit(JsTrue);
+            ConsumeEvery: Exit(JsFalse);
+          else
+            Exit(Value);
+          end;
         end;
       end;
       Inc(Counter);
@@ -494,14 +325,14 @@ begin
     if R.HasException then
       Exit(JsException);
     case Callee.Magic of
-      0:
+      ConsumeReduce:
         if not HasAccumulator then
           Exit(R.ThrowTypeError('Reduce of empty iterator with no initial value'))
         else
           Result := Accumulator;
-      1: Result := JsObjectValue(Collected);
-      3: Result := JsFalse;
-      4: Result := JsTrue;
+      ConsumeToArray: Result := JsObjectValue(Collected);
+      ConsumeSome: Result := JsFalse;
+      ConsumeEvery: Result := JsTrue;
     else
       Result := JsUndefined;
     end;
@@ -510,42 +341,144 @@ begin
   end;
 end;
 
+{ includes(searchElement, skippedElements): skippedElements an integral
+  Number or an infinity, from 0 to 2^53 - 1 (+Infinity: nothing is
+  compared). }
+function IteratorIncludes(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Iterator: TJsIteratorRecord;
+  Skipped, Value: TJsValue;
+  ToSkip, Count: Double;
+begin
+  if not JsIsObject(This) then
+    Exit(R.ThrowTypeError('Iterator.prototype.includes called on non-object'));
+  Skipped := Arg(Args, ArgCount, 1);
+  ToSkip := 0;
+  if Skipped <> JsUndefined then
+  begin
+    if not JsIsNumber(Skipped) then
+      Exit(CloseAndThrow(R, This, ekType, 'skippedElements must be a number'));
+    ToSkip := JsNumberValue(Skipped);
+    if IsNaNDouble(ToSkip) or (IsFiniteDouble(ToSkip) and (Int(ToSkip) <> ToSkip)) then
+      Exit(CloseAndThrow(R, This, ekType, 'skippedElements must be an integral number'));
+  end;
+  if ToSkip < 0 then
+    Exit(CloseAndThrow(R, This, ekRange, 'skippedElements must not be negative'));
+  if IsFiniteDouble(ToSkip) and (ToSkip > 9007199254740991.0) then
+    Exit(CloseAndThrow(R, This, ekRange, 'skippedElements must not be above 2^53 - 1'));
+  if not GetIteratorDirect(R, This, Iterator) then
+    Exit(JsException);
+  Count := 0;
+  while IteratorStep(R, Iterator, Value) do
+  begin
+    if Count < ToSkip then
+      Count := Count + 1
+    else if SameValueZero(Value, Arg(Args, ArgCount, 0), R.Heap) then
+    begin
+      if not IteratorClose(R, Iterator.Iterator, False) then
+        Exit(JsException);
+      Exit(JsTrue);
+    end;
+  end;
+  if R.HasException then
+    Exit(JsException);
+  Result := JsFalse;
+end;
+
+type
+  { What Iterator.from gives for an iterator not inheriting from
+    Iterator.prototype (%WrapForValidIteratorPrototype%). }
+  TJsIteratorWrapper = class(TJsObject)
+  public
+    Iterated: TJsIteratorRecord;
+    procedure Trace(Tracer: TJsTracer); override;
+  end;
+
+procedure TJsIteratorWrapper.Trace(Tracer: TJsTracer);
+begin
+  inherited Trace(Tracer);
+  Tracer.MarkValue(Iterated.Iterator);
+  Tracer.MarkValue(Iterated.NextMethod);
+end;
+
 function IteratorFrom(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Value, Method: TJsValue;
-  Iterator: TJsIteratorRecord;
+  Value, Method, Made: TJsValue;
   Walk: TJsObject;
-  Helper: TJsIteratorHelper;
+  Wrapper: TJsIteratorWrapper;
+  Iterator: TJsIteratorRecord;
 begin
+  { GetIteratorFlattenable, strings iterated. }
   Value := Arg(Args, ArgCount, 0);
-  if JsIsString(Value) then
-    Exit(CreateStringIterator(R, JsAsString(Value)));
+  if not JsIsObject(Value) and not JsIsString(Value) then
+    Exit(R.ThrowTypeError(ValueToPascal(R, Value) + ' is not an iterator or an iterable'));
   Method := GetMethod(R, Value, R.Runtime.SymbolValue(wsIterator));
   if Method = JsException then
     Exit(JsException);
-  if Method = JsUndefined then
+  Made := Value;
+  if Method <> JsUndefined then
   begin
-    if not GetIteratorDirect(R, Value, Iterator) then
+    Made := R.Call(Method, Value, nil, 0);
+    if Made = JsException then
       Exit(JsException);
-  end
-  else if not GetIterator(R, Value, False, Iterator) then
-    Exit(JsException);
-  { Already inheriting from Iterator.prototype: as it is. }
-  Walk := JsAsObject(Iterator.Iterator).Proto;
-  while Walk <> nil do
-  begin
-    if Walk = R.Intrinsics[inIteratorPrototype] then
-      Exit(Iterator.Iterator);
-    Walk := Walk.Proto;
   end;
-  Helper := TJsIteratorHelper(R.NewObjectOfClass(TJsIteratorHelper, JsAsObject(Callee.Data), ocIterator));
-  Helper.Operation := HelperWrap;
-  Helper.Underlying := Iterator;
-  Helper.Mapper := JsUndefined;
-  Helper.Inner.Iterator := JsUndefined;
-  Helper.Inner.NextMethod := JsUndefined;
-  Result := JsObjectValue(Helper);
+  if not JsIsObject(Made) then
+    Exit(R.ThrowTypeError('The iterator is not an object'));
+  if not GetIteratorDirect(R, Made, Iterator) then
+    Exit(JsException);
+  { OrdinaryHasInstance(%Iterator%, iterator): it is given as it is. }
+  Walk := JsAsObject(Made);
+  while True do
+  begin
+    if not Walk.GetPrototype(R, Walk) then
+      Exit(JsException);
+    if Walk = nil then
+      Break;
+    if Walk = R.Intrinsics[inIteratorPrototype] then
+      Exit(Made);
+  end;
+  Wrapper := TJsIteratorWrapper(R.NewObjectOfClass(TJsIteratorWrapper,
+    R.Intrinsics[inWrapForValidIteratorPrototype], ocObject));
+  Wrapper.Iterated := Iterator;
+  Result := JsObjectValue(Wrapper);
+end;
+
+function ThisWrapper(R: TJsRealm; const This: TJsValue; out Wrapper: TJsIteratorWrapper): Boolean;
+begin
+  Wrapper := nil;
+  Result := JsIsObject(This) and (JsAsObject(This) is TJsIteratorWrapper);
+  if Result then
+    Wrapper := TJsIteratorWrapper(JsAsObject(This))
+  else
+    R.ThrowTypeError('Iterator wrapper method called on incompatible receiver ' + ValueToPascal(R, This));
+end;
+
+function WrapperNext(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Wrapper: TJsIteratorWrapper;
+begin
+  if not ThisWrapper(R, This, Wrapper) then
+    Exit(JsException);
+  Result := R.Call(Wrapper.Iterated.NextMethod, Wrapper.Iterated.Iterator, nil, 0);
+end;
+
+function WrapperReturn(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Wrapper: TJsIteratorWrapper;
+  Method: TJsValue;
+begin
+  if not ThisWrapper(R, This, Wrapper) then
+    Exit(JsException);
+  Method := GetMethod(R, Wrapper.Iterated.Iterator, R.Atom(anReturn));
+  if Method = JsException then
+    Exit(JsException);
+  if Method = JsUndefined then
+    Exit(CreateIterResult(R, JsUndefined, True));
+  Result := R.Call(Method, Wrapper.Iterated.Iterator, nil, 0);
 end;
 
 function IteratorConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -561,21 +494,58 @@ begin
   Result := JsObjectValue(R.NewObject(Prototype));
 end;
 
+{ Iterator.prototype.constructor and [Symbol.toStringTag] are accessors
+  (the getter's Data: the value; the setter's Data2: the key) whose
+  setter defines the property on the receiver, never on
+  Iterator.prototype itself (SetterThatIgnoresPrototypeProperties). }
+function IteratorPrototypeGetter(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+begin
+  Result := Callee.Data;
+end;
+
+function IteratorPrototypeSetter(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+var
+  Descriptor: TJsPropertyDescriptor;
+  Found: Integer;
+begin
+  if not JsIsObject(This) then
+    Exit(R.ThrowTypeError('Iterator.prototype setter called on non-object'));
+  if JsAsObject(This) = R.Intrinsics[inIteratorPrototype] then
+    Exit(R.ThrowTypeError('Cannot assign to a read only property of Iterator.prototype'));
+  Found := JsAsObject(This).GetOwnProperty(R, Callee.Data2, Descriptor);
+  if Found < 0 then
+    Exit(JsException);
+  if Found = 0 then
+  begin
+    if JsAsObject(This).DefineOwnProperty(R, Callee.Data2, DataDescriptor(Arg(Args, ArgCount, 0),
+      PropertyWritable or PropertyEnumerable or PropertyConfigurable), True) < 0 then
+      Exit(JsException);
+  end
+  else if not SetPropertyByKey(R, This, Callee.Data2, Arg(Args, ArgCount, 0), True) then
+    Exit(JsException);
+  Result := JsUndefined;
+end;
+
+procedure DefineIgnoringAccessor(R: TJsRealm; Prototype: TJsObject; Key, Value: TJsValue);
+var
+  Getter, Setter: TJsNativeFunction;
+begin
+  Getter := NewNativeFunctionWithKey(R, Key, @IteratorPrototypeGetter, 0);
+  SetFunctionName(R, Getter, Key, 'get');
+  Getter.Data := Value;
+  Setter := NewNativeFunctionWithKey(R, Key, @IteratorPrototypeSetter, 1);
+  SetFunctionName(R, Setter, Key, 'set');
+  Setter.Data2 := Key;
+  Prototype.DefineAccessor(R, Key, JsObjectValue(Getter), JsObjectValue(Setter), PropertyConfigurable);
+end;
+
 procedure InstallIterators(R: TJsInterpreterRealm);
 var
-  IteratorPrototype, HelperPrototype: TJsObject;
+  IteratorPrototype, WrapperPrototype: TJsObject;
   Next: TJsNativeFunction;
   Constructor_: TJsNativeFunction;
-
-  procedure Helper(const Name: string; Operation: Integer);
-  var
-    Function_: TJsNativeFunction;
-  begin
-    Function_ := NewNativeFunction(R, Name, @IteratorMakeHelper, 1, Operation);
-    Function_.Data := JsObjectValue(HelperPrototype);
-    IteratorPrototype.DefineData(R, R.Intern(Name), JsObjectValue(Function_), PropertyHidden);
-  end;
-
 begin
   IteratorPrototype := R.Intrinsics[inIteratorPrototype];
   DefineSymbolMethod(R, IteratorPrototype, wsIterator, '[Symbol.iterator]', @IteratorPrototypeIterator, 0);
@@ -588,26 +558,21 @@ begin
   DefineMethod(R, R.Intrinsics[inStringIteratorPrototype], 'next', @StringIteratorNext, 0);
   R.Intrinsics[inStringIteratorPrototype].DefineData(R, R.Runtime.SymbolValue(wsToStringTag),
     R.NewString('String Iterator'), PropertyConfigurable);
-  { Iterator and its helpers. }
+  { Iterator (its lazy helpers are Js.Builtins.IteratorHelpers'). }
   Constructor_ := DefineConstructor(R, R.GlobalObject, 'Iterator', @IteratorConstructor, 0, IteratorPrototype);
-  HelperPrototype := R.NewObject(IteratorPrototype);
+  DefineIgnoringAccessor(R, IteratorPrototype, R.ConstructorKey, JsObjectValue(Constructor_));
+  DefineIgnoringAccessor(R, IteratorPrototype, R.Runtime.SymbolValue(wsToStringTag), R.NewString('Iterator'));
   DefineMethod(R, Constructor_, 'from', @IteratorFrom, 1);
-  TJsNativeFunction(JsAsObject(Constructor_.GetValue(R, R.Intern('from')))).Data := JsObjectValue(HelperPrototype);
-  DefineMethod(R, HelperPrototype, 'next', @HelperNext, 0);
-  DefineMethod(R, HelperPrototype, 'return', @HelperReturn, 0);
-  HelperPrototype.DefineData(R, R.Runtime.SymbolValue(wsToStringTag), R.NewString('Iterator Helper'),
-    PropertyConfigurable);
-  Helper('map', HelperMap);
-  Helper('filter', HelperFilter);
-  Helper('take', HelperTake);
-  Helper('drop', HelperDrop);
-  Helper('flatMap', HelperFlatMap);
-  DefineMethod(R, IteratorPrototype, 'reduce', @IteratorConsume, 1, 0);
-  DefineMethod(R, IteratorPrototype, 'toArray', @IteratorConsume, 0, 1);
-  DefineMethod(R, IteratorPrototype, 'forEach', @IteratorConsume, 1, 2);
-  DefineMethod(R, IteratorPrototype, 'some', @IteratorConsume, 1, 3);
-  DefineMethod(R, IteratorPrototype, 'every', @IteratorConsume, 1, 4);
-  DefineMethod(R, IteratorPrototype, 'find', @IteratorConsume, 1, 5);
+  WrapperPrototype := R.Intrinsics[inWrapForValidIteratorPrototype];
+  DefineMethod(R, WrapperPrototype, 'next', @WrapperNext, 0);
+  DefineMethod(R, WrapperPrototype, 'return', @WrapperReturn, 0);
+  DefineMethod(R, IteratorPrototype, 'reduce', @IteratorConsume, 1, ConsumeReduce);
+  DefineMethod(R, IteratorPrototype, 'toArray', @IteratorConsume, 0, ConsumeToArray);
+  DefineMethod(R, IteratorPrototype, 'forEach', @IteratorConsume, 1, ConsumeForEach);
+  DefineMethod(R, IteratorPrototype, 'some', @IteratorConsume, 1, ConsumeSome);
+  DefineMethod(R, IteratorPrototype, 'every', @IteratorConsume, 1, ConsumeEvery);
+  DefineMethod(R, IteratorPrototype, 'find', @IteratorConsume, 1, ConsumeFind);
+  DefineMethod(R, IteratorPrototype, 'includes', @IteratorIncludes, 1);
 end;
 
 end.

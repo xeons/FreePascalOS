@@ -88,9 +88,13 @@ begin
   Result := JsSymbolValue(NewSymbol(R.Heap, Description));
 end;
 
-function Registry(R: TJsRealm; Callee: TJsNativeFunction): TJsObject;
+{ The runtime's registry: one for every realm (Symbol.for in a frame
+  gives the same symbol as in its parent). }
+function Registry(R: TJsRealm): TJsObject;
 begin
-  Result := JsAsObject(Callee.Data);
+  if R.Runtime.SymbolRegistry = nil then
+    R.Runtime.SymbolRegistry := R.NewObject(nil);
+  Result := TJsObject(R.Runtime.SymbolRegistry);
 end;
 
 function SymbolFor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -105,7 +109,7 @@ begin
   if Key = nil then
     Exit(JsException);
   Atom := JsStringValue(R.Runtime.Atoms.Intern(Key));
-  Table := Registry(R, Callee);
+  Table := Registry(R);
   Result := Table.GetValue(R, Atom);
   if JsIsSymbol(Result) then
     Exit;
@@ -162,15 +166,12 @@ var
   Prototype: TJsObject;
   Constructor_: TJsNativeFunction;
   Symbol: TJsWellKnownSymbol;
-  Registry_: TJsObject;
 begin
   Prototype := R.Intrinsics[inSymbolPrototype];
   Constructor_ := DefineConstructor(R, R.GlobalObject, 'Symbol', @SymbolFunction, 0, Prototype);
   for Symbol := Low(TJsWellKnownSymbol) to High(TJsWellKnownSymbol) do
     DefineValue(R, Constructor_, WellKnownSymbolNames[Symbol], R.Runtime.SymbolValue(Symbol), 0);
-  Registry_ := R.NewObject(nil);
   DefineMethod(R, Constructor_, 'for', @SymbolFor, 1);
-  TJsNativeFunction(JsAsObject(Constructor_.GetValue(R, R.Intern('for')))).Data := JsObjectValue(Registry_);
   DefineMethod(R, Constructor_, 'keyFor', @SymbolKeyFor, 1);
   DefineMethod(R, Prototype, 'toString', @SymbolPrototypeToString, 0);
   DefineMethod(R, Prototype, 'valueOf', @SymbolPrototypeValueOf, 0);

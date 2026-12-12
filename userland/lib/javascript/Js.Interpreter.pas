@@ -321,6 +321,9 @@ var
 
 implementation
 
+uses
+  Js.Disposal;
+
 const
   ErrorNames: array[TJsErrorKind] of string = ('Error', 'EvalError', 'RangeError', 'ReferenceError',
     'SyntaxError', 'TypeError', 'URIError', 'AggregateError', 'SuppressedError', 'InternalError');
@@ -3875,6 +3878,54 @@ DispatchLoop:
               goto Unwind;
           end;
           Inc(PC, 1 + OperandCounts[Op]);
+        end;
+      opDisposeCreate:
+        begin
+          Regs[Code[PC + 1]] := JsObjectValue(NewDisposableResources(Self));
+          Inc(PC, 2);
+        end;
+      opDisposeAdd:
+        begin
+          FStackTop := Frame^.Base + CodeObject.RegisterCount;
+          Equal := AddDisposableResource(Self, TJsDisposableResources(JsAsObject(Regs[Code[PC + 1]])),
+            Regs[Code[PC + 2]], TJsDisposeHint(Code[PC + 3]));
+          Frame := @FFrames^[FrameIndex];
+          if not Equal then
+            goto Unwind;
+          Inc(PC, 4);
+        end;
+      opDisposeBegin:
+        begin
+          BeginDisposal(TJsDisposableResources(JsAsObject(Regs[Code[PC + 1]])));
+          Inc(PC, 2);
+        end;
+      opDisposeStep:
+        begin
+          FStackTop := Frame^.Base + CodeObject.RegisterCount;
+          Equal := DisposeStep(Self, TJsDisposableResources(JsAsObject(Regs[Code[PC + 2]])), Value);
+          Frame := @FFrames^[FrameIndex];
+          if Runtime.HasException then
+            goto Unwind;
+          if Equal then
+          begin
+            Regs[Code[PC + 1]] := Value;
+            Inc(PC, 4);
+          end
+          else
+            PC := Code[PC + 3];
+        end;
+      opDisposeCaught:
+        begin
+          Value := Regs[Code[PC + 2]];
+          if not (JsIsObject(Value) and (JsAsCell(Value) is TJsReturnCompletion)) then
+            RecordDisposalError(Self, TJsDisposableResources(JsAsObject(Regs[Code[PC + 1]])), Value);
+          Inc(PC, 3);
+        end;
+      opDisposeFinish:
+        begin
+          if not FinishDisposal(Self, TJsDisposableResources(JsAsObject(Regs[Code[PC + 1]]))) then
+            goto Unwind;
+          Inc(PC, 2);
         end;
       opIteratorRest:
         begin

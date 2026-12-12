@@ -486,7 +486,40 @@ begin
   end;
 end;
 
-{ get (0), set (1), has (2), delete (3), clear (4), add (5) }
+const
+  OperationGet = 0;
+  OperationSet = 1;
+  OperationHas = 2;
+  OperationDelete = 3;
+  OperationClear = 4;
+  OperationAdd = 5;
+  OperationGetOrInsert = 6;
+  OperationGetOrInsertComputed = 7;
+
+{ Map's getOrInsert and getOrInsertComputed: the value of Key, else
+  Value (or what the callback gives for the key, -0 made +0) stored. }
+function GetOrInsert(R: TJsRealm; Collection: TJsCollection; Key, Value: TJsValue; Computed: Boolean): TJsValue;
+var
+  Entry: PJsEntry;
+begin
+  if Computed and not JsIsCallable(Value) then
+    Exit(R.ThrowTypeError(ValueToPascal(R, Value) + ' is not a function'));
+  Key := NormalizeKey(Key);
+  Entry := Collection.Find(R, Key);
+  if Entry <> nil then
+    Exit(Entry^.Value);
+  if Computed then
+  begin
+    Value := R.Call(Value, JsUndefined, @Key, 1);
+    if Value = JsException then
+      Exit(JsException);
+  end;
+  Collection.Store(R, Key, Value);
+  Result := Value;
+end;
+
+{ get, set, has, delete, clear, add, getOrInsert, getOrInsertComputed
+  (Magic mod 16: Operation*). }
 function CollectionOperation(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -498,6 +531,9 @@ begin
   if not ThisCollection(R, This, Kind, Collection) then
     Exit(JsException);
   case Callee.Magic mod 16 of
+    OperationGetOrInsert, OperationGetOrInsertComputed:
+      Result := GetOrInsert(R, Collection, Arg(Args, ArgCount, 0), Arg(Args, ArgCount, 1),
+        Callee.Magic mod 16 = OperationGetOrInsertComputed);
     0:
       begin
         Entry := Collection.Find(R, Arg(Args, ArgCount, 0));
@@ -754,6 +790,13 @@ begin
     R.ThrowTypeError('The size property is NaN');
     Exit;
   end;
+  if IsFiniteDouble(Record_.Size) then
+    Record_.Size := Int(Record_.Size);
+  if Record_.Size < 0 then
+  begin
+    R.ThrowRangeError('The size property is negative');
+    Exit;
+  end;
   Record_.Has := JsAsObject(Value).GetValue(R, R.Atom(anHas));
   if Record_.Has = JsException then
     Exit;
@@ -773,105 +816,225 @@ begin
   Result := True;
 end;
 
-{ union 0, intersection 1, difference 2, symmetricDifference 3,
-  isSubsetOf 4, isSupersetOf 5, isDisjointFrom 6 }
+const
+  SetUnion = 0;
+  SetIntersection = 1;
+  SetDifference = 2;
+  SetSymmetricDifference = 3;
+  SetIsSubsetOf = 4;
+  SetIsSupersetOf = 5;
+  SetIsDisjointFrom = 6;
+
+{ A new Set, empty or holding Source's elements. }
+function NewSetFrom(R: TJsRealm; Source: TJsCollection): TJsCollection;
+var
+  Entry: PJsEntry;
+begin
+  Result := TJsCollection(R.NewObjectOfClass(TJsCollection, R.Intrinsics[inSetPrototype], ocSet));
+  if Source = nil then
+    Exit;
+  Entry := Source.First;
+  while Entry <> nil do
+  begin
+    if not Entry^.Deleted then
+      Result.Store(R, Entry^.Key, JsUndefined);
+    Entry := Entry^.Next;
+  end;
+end;
+
+{ Asks the other set's has about each element of this one, elements
+  added meanwhile included (the walk holds a reference on its entry).
+  Stops at the first answer equal to StopWhen: True then. Intersection
+  (when not nil) gets the elements the other has. }
+function WalkThisAskingOther(R: TJsRealm; Collection: TJsCollection; const Other: TJsSetRecord;
+  StopWhen: Boolean; Intersection: TJsCollection; out Stopped: Boolean): Boolean;
+var
+  Entry, Next: PJsEntry;
+  Value, Found: TJsValue;
+  Inside: Boolean;
+begin
+  Result := False;
+  Stopped := False;
+  Entry := Collection.First;
+  if Entry <> nil then
+    Inc(Entry^.References);
+  while Entry <> nil do
+  begin
+    if not Entry^.Deleted then
+    begin
+      Value := Entry^.Key;
+      Found := R.Call(Other.Has, Other.Target, @Value, 1);
+      if Found = JsException then
+      begin
+        Collection.Release(Entry);
+        Exit;
+      end;
+      Inside := ToBoolean(Found);
+      if (Intersection <> nil) and Inside then
+        Intersection.Store(R, Value, JsUndefined);
+      if (Intersection = nil) and (Inside = StopWhen) then
+      begin
+        Collection.Release(Entry);
+        Stopped := True;
+        Exit(True);
+      end;
+    end;
+    Next := Entry^.Next;
+    if Next <> nil then
+      Inc(Next^.References);
+    Collection.Release(Entry);
+    Entry := Next;
+  end;
+  Result := True;
+end;
+
+{ GetIteratorFromMethod(other, other's keys). }
+function OtherKeys(R: TJsRealm; const Other: TJsSetRecord; out Iterator: TJsIteratorRecord): Boolean;
+var
+  Keys: TJsValue;
+begin
+  Result := False;
+  Keys := R.Call(Other.Keys, Other.Target, nil, 0);
+  if Keys = JsException then
+    Exit;
+  if not JsIsObject(Keys) then
+  begin
+    R.ThrowTypeError('keys() did not return an object');
+    Exit;
+  end;
+  Iterator.Iterator := Keys;
+  Iterator.Done := False;
+  Iterator.NextMethod := JsAsObject(Keys).GetValue(R, R.Atom(anNext));
+  Result := Iterator.NextMethod <> JsException;
+end;
+
+{ union, intersection, difference, symmetricDifference, isSubsetOf,
+  isSupersetOf, isDisjointFrom (Magic: Set*). Which set is walked
+  depends on the sizes, as the specification says. }
 function SetAlgebra(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Collection, Created: TJsCollection;
   Other: TJsSetRecord;
   Iterator: TJsIteratorRecord;
-  Keys, Value, Found: TJsValue;
+  Value, Found: TJsValue;
+  Snapshot: TJsValueList;
   Entry: PJsEntry;
-  Mark: Integer;
-  Inside: Boolean;
+  Mark, Index: Integer;
+  Stopped, InThis: Boolean;
 begin
   if not ThisCollection(R, This, KindSet, Collection) then
     Exit(JsException);
   if not GetSetRecord(R, Arg(Args, ArgCount, 0), Other) then
     Exit(JsException);
   Created := nil;
-  if Callee.Magic <= 3 then
-  begin
-    Created := TJsCollection(R.NewObjectOfClass(TJsCollection, R.Intrinsics[inSetPrototype], ocSet));
-    if Callee.Magic in [0, 2, 3] then
-    begin
-      Entry := Collection.First;
-      while Entry <> nil do
-      begin
-        if not Entry^.Deleted then
-          Created.Store(R, Entry^.Key, JsUndefined);
-        Entry := Entry^.Next;
-      end;
-    end;
-  end;
-  Mark := R.Runtime.PushRoot(JsObjectValue(Created));
-  R.Runtime.PushRoot(Other.Target);
+  Mark := R.Runtime.PushRoot(Other.Target);
+  R.Runtime.PushRoot(JsUndefined);
+  R.Runtime.PushRoot(JsUndefined);
   try
     case Callee.Magic of
-      1, 4, 6:
-        begin
-          { Walk this set, asking the other. }
-          Entry := Collection.First;
-          while Entry <> nil do
+      SetIsSubsetOf:
+        if Collection.Count > Other.Size then
+          Exit(JsFalse);
+      SetIsSupersetOf:
+        if Collection.Count < Other.Size then
+          Exit(JsFalse);
+    end;
+    { Walking this set, asking the other's has. }
+    if (Callee.Magic = SetIsSubsetOf) or ((Callee.Magic in [SetIntersection, SetDifference, SetIsDisjointFrom]) and
+      (Collection.Count <= Other.Size)) then
+    begin
+      case Callee.Magic of
+        SetIntersection:
           begin
-            if not Entry^.Deleted then
+            Created := NewSetFrom(R, nil);
+            R.Runtime.SetRoot(Mark + 1, JsObjectValue(Created));
+            if not WalkThisAskingOther(R, Collection, Other, False, Created, Stopped) then
+              Exit(JsException);
+            Exit(JsObjectValue(Created));
+          end;
+        SetDifference:
+          begin
+            { The copy is ours alone: a snapshot of it is the walk. }
+            Created := NewSetFrom(R, Collection);
+            R.Runtime.SetRoot(Mark + 1, JsObjectValue(Created));
+            SetLength(Snapshot, Created.Count);
+            Index := 0;
+            Entry := Created.First;
+            while Entry <> nil do
             begin
-              Value := Entry^.Key;
+              Snapshot[Index] := Entry^.Key;
+              Inc(Index);
+              Entry := Entry^.Next;
+            end;
+            for Index := 0 to High(Snapshot) do
+            begin
+              Value := Snapshot[Index];
               Found := R.Call(Other.Has, Other.Target, @Value, 1);
               if Found = JsException then
                 Exit(JsException);
-              Inside := ToBoolean(Found);
-              case Callee.Magic of
-                1:
-                  if Inside then
-                    Created.Store(R, Value, JsUndefined);
-                4:
-                  if not Inside then
-                    Exit(JsFalse);
-                6:
-                  if Inside then
-                    Exit(JsFalse);
-              end;
+              if ToBoolean(Found) then
+                Created.Remove(R, Value);
             end;
-            Entry := Entry^.Next;
-          end;
-          if Callee.Magic = 1 then
             Exit(JsObjectValue(Created));
-          Exit(JsTrue);
+          end;
+        SetIsSubsetOf:
+          begin
+            if not WalkThisAskingOther(R, Collection, Other, False, nil, Stopped) then
+              Exit(JsException);
+            Exit(JsBoolean(not Stopped));
+          end;
+      else
+        begin
+          if not WalkThisAskingOther(R, Collection, Other, True, nil, Stopped) then
+            Exit(JsException);
+          Exit(JsBoolean(not Stopped));
         end;
+      end;
     end;
-    { Walk the other's keys. }
-    Keys := R.Call(Other.Keys, Other.Target, nil, 0);
-    if Keys = JsException then
+    { Walking the other's keys. }
+    if Callee.Magic = SetIntersection then
+      Created := NewSetFrom(R, nil)
+    else if Callee.Magic = SetDifference then
+      Created := NewSetFrom(R, Collection);
+    R.Runtime.SetRoot(Mark + 1, JsObjectValue(Created));
+    if not OtherKeys(R, Other, Iterator) then
       Exit(JsException);
-    if not JsIsObject(Keys) then
-      Exit(R.ThrowTypeError('keys() did not return an object'));
-    Iterator.Iterator := Keys;
-    Iterator.Done := False;
-    Iterator.NextMethod := JsAsObject(Keys).GetValue(R, R.Atom(anNext));
-    if Iterator.NextMethod = JsException then
-      Exit(JsException);
-    R.Runtime.PushRoot(Keys);
+    R.Runtime.SetRoot(Mark + 2, Iterator.Iterator);
+    if Callee.Magic in [SetUnion, SetSymmetricDifference] then
+    begin
+      Created := NewSetFrom(R, Collection);
+      R.Runtime.SetRoot(Mark + 1, JsObjectValue(Created));
+    end;
     while IteratorStep(R, Iterator, Value) do
+    begin
+      Value := NormalizeKey(Value);
       case Callee.Magic of
-        0: Created.Store(R, Value, JsUndefined);
-        2: Created.Remove(R, Value);
-        3:
+        SetUnion: Created.Store(R, Value, JsUndefined);
+        SetIntersection:
+          if Collection.Find(R, Value) <> nil then
+            Created.Store(R, Value, JsUndefined);
+        SetDifference: Created.Remove(R, Value);
+        SetSymmetricDifference:
           if Collection.Find(R, Value) <> nil then
             Created.Remove(R, Value)
           else
             Created.Store(R, Value, JsUndefined);
-        5:
-          if Collection.Find(R, Value) = nil then
+      else
+        begin
+          InThis := Collection.Find(R, Value) <> nil;
+          if (Callee.Magic = SetIsSupersetOf) <> InThis then
           begin
-            IteratorClose(R, Keys, False);
+            if not IteratorClose(R, Iterator.Iterator, False) then
+              Exit(JsException);
             Exit(JsFalse);
           end;
+        end;
       end;
+    end;
     if R.HasException then
       Exit(JsException);
-    if Callee.Magic = 5 then
+    if Callee.Magic in [SetIsSupersetOf, SetIsDisjointFrom] then
       Exit(JsTrue);
     Result := JsObjectValue(Created);
   finally
@@ -1237,10 +1400,13 @@ begin
     Exit(R.ThrowTypeError('Method called on incompatible receiver ' + ValueToPascal(R, This)));
   Collection := TJsWeakCollection(JsAsObject(This));
   Key := Arg(Args, ArgCount, 0);
+  if (Callee.Magic mod 16 = OperationGetOrInsertComputed) and not JsIsCallable(Arg(Args, ArgCount, 1)) then
+    Exit(R.ThrowTypeError(ValueToPascal(R, Arg(Args, ArgCount, 1)) + ' is not a function'));
   if not CanBeHeldWeakly(Key) then
   begin
     case Callee.Magic mod 16 of
-      1, 5: Exit(R.ThrowTypeError('Invalid value used as weak map key'));
+      OperationSet, OperationAdd, OperationGetOrInsert, OperationGetOrInsertComputed:
+        Exit(R.ThrowTypeError('Invalid value used as weak map key'));
       0: Exit(JsUndefined);
     else
       Exit(JsFalse);
@@ -1261,6 +1427,20 @@ begin
       end;
     2: Result := JsBoolean(Collection.IndexOf(JsAsCell(Key)) >= 0);
     3: Result := JsBoolean(Collection.Remove(JsAsCell(Key)));
+    OperationGetOrInsert, OperationGetOrInsertComputed:
+      begin
+        Index := Collection.IndexOf(JsAsCell(Key));
+        if Index >= 0 then
+          Exit(Collection.Entries[Index].Value);
+        Result := Arg(Args, ArgCount, 1);
+        if Callee.Magic mod 16 = OperationGetOrInsertComputed then
+        begin
+          Result := R.Call(Result, JsUndefined, @Key, 1);
+          if Result = JsException then
+            Exit;
+        end;
+        Collection.Store(JsAsCell(Key), Result);
+      end;
   else
     Collection.Store(JsAsCell(Key), JsTrue);
     Result := This;
@@ -1407,6 +1587,8 @@ begin
   Operation('has', 2, 1);
   Operation('delete', 3, 1);
   Operation('clear', 4, 0);
+  Operation('getOrInsert', OperationGetOrInsert, 2);
+  Operation('getOrInsertComputed', OperationGetOrInsertComputed, 2);
   DefineGetter(R, Prototype, 'size', @CollectionSize, KindMap);
   DefineMethod(R, Prototype, 'forEach', @CollectionForEach, 1, KindMap);
   DefineMethod(R, Prototype, 'keys', @CollectionIteratorMethod, 0, KindMap * 16 + IterateKeys);
@@ -1436,13 +1618,13 @@ begin
   Prototype.DefineData(R, R.Intern('keys'), Function_, PropertyHidden);
   Prototype.DefineData(R, R.Runtime.SymbolValue(wsIterator), Function_, PropertyHidden);
   Prototype.DefineData(R, R.Runtime.SymbolValue(wsToStringTag), R.NewString('Set'), PropertyConfigurable);
-  DefineMethod(R, Prototype, 'union', @SetAlgebra, 1, 0);
-  DefineMethod(R, Prototype, 'intersection', @SetAlgebra, 1, 1);
-  DefineMethod(R, Prototype, 'difference', @SetAlgebra, 1, 2);
-  DefineMethod(R, Prototype, 'symmetricDifference', @SetAlgebra, 1, 3);
-  DefineMethod(R, Prototype, 'isSubsetOf', @SetAlgebra, 1, 4);
-  DefineMethod(R, Prototype, 'isSupersetOf', @SetAlgebra, 1, 5);
-  DefineMethod(R, Prototype, 'isDisjointFrom', @SetAlgebra, 1, 6);
+  DefineMethod(R, Prototype, 'union', @SetAlgebra, 1, SetUnion);
+  DefineMethod(R, Prototype, 'intersection', @SetAlgebra, 1, SetIntersection);
+  DefineMethod(R, Prototype, 'difference', @SetAlgebra, 1, SetDifference);
+  DefineMethod(R, Prototype, 'symmetricDifference', @SetAlgebra, 1, SetSymmetricDifference);
+  DefineMethod(R, Prototype, 'isSubsetOf', @SetAlgebra, 1, SetIsSubsetOf);
+  DefineMethod(R, Prototype, 'isSupersetOf', @SetAlgebra, 1, SetIsSupersetOf);
+  DefineMethod(R, Prototype, 'isDisjointFrom', @SetAlgebra, 1, SetIsDisjointFrom);
   DefineMethod(R, R.Intrinsics[inSetIteratorPrototype], 'next', @CollectionIteratorNext, 0);
   R.Intrinsics[inSetIteratorPrototype].DefineData(R, R.Runtime.SymbolValue(wsToStringTag),
     R.NewString('Set Iterator'), PropertyConfigurable);
@@ -1454,6 +1636,8 @@ begin
   DefineMethod(R, Prototype, 'set', @WeakOperation, 2, 1);
   DefineMethod(R, Prototype, 'has', @WeakOperation, 1, 2);
   DefineMethod(R, Prototype, 'delete', @WeakOperation, 1, 3);
+  DefineMethod(R, Prototype, 'getOrInsert', @WeakOperation, 2, OperationGetOrInsert);
+  DefineMethod(R, Prototype, 'getOrInsertComputed', @WeakOperation, 2, OperationGetOrInsertComputed);
   Prototype.DefineData(R, R.Runtime.SymbolValue(wsToStringTag), R.NewString('WeakMap'), PropertyConfigurable);
 
   Prototype := R.Intrinsics[inWeakSetPrototype];

@@ -58,7 +58,7 @@ interface
 uses
   SysUtils,
   Js.Strings,
-  Js.RegExpCompiler;
+  Js.RegExpProgram;
 
 type
   TRxCaptures = array of Integer;
@@ -110,6 +110,7 @@ type
     function AtomMatches(Atom, Operand: LongInt; Character: LongWord): Boolean; inline;
     function SaveCaptures: Integer;
     procedure RestoreCaptures(Offset: Integer);
+    function CompareCodePoints(Start, Finish, Probe: Integer; IgnoreCase: Boolean): Integer;
     function MatchBackReference(PC: Integer; var Position: Integer): Boolean;
     function LatinClassRunEnd(Members: TRxClass; Position, Limit: Integer): Integer;
     function RepeatCharacter(PC: Integer; var Position: Integer): Boolean;
@@ -264,12 +265,11 @@ function TRxMatcher.AtomMatches(Atom, Operand: LongInt; Character: LongWord): Bo
 begin
   case Atom of
     RxChar:
-      if FProgram.IgnoreCase then
-        Result := CanonicalizeCase(Character, FUnicode) = LongWord(Operand)
-      else
-        Result := Character = LongWord(Operand);
+      Result := Character = LongWord(Operand);
+    RxCharIgnoringCase:
+      Result := CanonicalizeCase(Character, FUnicode) = LongWord(Operand);
     RxAny:
-      Result := FProgram.DotAll or not IsLineTerminator(Character);
+      Result := (Operand <> 0) or not IsLineTerminator(Character);
   else
     Result := FProgram.Classes[Operand].Contains(Character);
   end;
@@ -297,23 +297,49 @@ begin
   FSavedCaptureCount := Offset;
 end;
 
+{ With u or v: the captured text against the text from Probe, character
+  by character (a surrogate pair is one, so a lone surrogate does not
+  match half of a pair). The end of the compared text, or -1. }
+function TRxMatcher.CompareCodePoints(Start, Finish, Probe: Integer; IgnoreCase: Boolean): Integer;
+var
+  Expected, Character: LongWord;
+begin
+  while Start < Finish do
+  begin
+    ReadForward(Start, Expected);
+    if not ReadForward(Probe, Character) then
+      Exit(-1);
+    if IgnoreCase then
+    begin
+      Expected := CanonicalizeCase(Expected, True);
+      Character := CanonicalizeCase(Character, True);
+    end;
+    if Character <> Expected then
+      Exit(-1);
+  end;
+  Result := Probe;
+end;
+
 function TRxMatcher.MatchBackReference(PC: Integer; var Position: Integer): Boolean;
 var
   Code: PLongInt;
-  Group, Index, Start, Finish, Length_, Probe: Integer;
-  Forwards: Boolean;
+  Group, Index, Start, Finish, Length_, Probe, Ending: Integer;
+  Forwards, IgnoreCase: Boolean;
 begin
   Code := @FProgram.Code[0];
   Group := Code[PC + 2];
   if Code[PC] = RxNamedBackReference then
   begin
+    IgnoreCase := Code[PC + 4] <> 0;
     for Index := Code[PC + 2] to Code[PC + 3] do
       if Captures[Index * 2 + 1] >= 0 then
       begin
         Group := Index;
         Break;
       end;
-  end;
+  end
+  else
+    IgnoreCase := Code[PC + 3] <> 0;
   Start := Captures[Group * 2];
   Finish := Captures[Group * 2 + 1];
   { A group that did not take part matches the empty string. }
@@ -331,11 +357,28 @@ begin
     Result := Position - Length_ >= 0;
     Probe := Position - Length_;
   end;
+  if not Result then
+    Exit;
+  if FUnicode then
+  begin
+    Ending := CompareCodePoints(Start, Finish, Probe, IgnoreCase);
+    Result := (Ending >= 0) and (Forwards or (Ending = Position));
+    { Backwards the compared text must not begin inside a pair. }
+    if Result and not Forwards and (Probe > 0) and (UnitAt(Probe) >= $DC00) and (UnitAt(Probe) <= $DFFF) and
+      (UnitAt(Probe - 1) >= $D800) and (UnitAt(Probe - 1) <= $DBFF) then
+      Result := False;
+    if Result then
+      if Forwards then
+        Position := Ending
+      else
+        Dec(Position, Length_);
+    Exit;
+  end;
   Index := 0;
   while Result and (Index < Length_) do
   begin
-    if FProgram.IgnoreCase then
-      Result := CanonicalizeCase(UnitAt(Probe + Index), FUnicode) = CanonicalizeCase(UnitAt(Start + Index), FUnicode)
+    if IgnoreCase then
+      Result := CanonicalizeCase(UnitAt(Probe + Index), False) = CanonicalizeCase(UnitAt(Start + Index), False)
     else
       Result := UnitAt(Probe + Index) = UnitAt(Start + Index);
     Inc(Index);
@@ -468,7 +511,7 @@ function TRxMatcher.Run(StartPC, StartPosition: Integer): Boolean;
 var
   Code: PLongInt;
   PC, Position, Base, Group, Slot, Index, Count, Minimum, Maximum, Kind, Snapshot: Integer;
-  Character, Expected: LongWord;
+  Character: LongWord;
   Matched, Before, After: Boolean;
 begin
   Code := @FProgram.Code[0];
@@ -498,13 +541,17 @@ begin
           else
             Matched := ReadBackward(Position, Character);
           if Matched then
-          begin
-            Expected := LongWord(Code[PC + 2]);
-            if FProgram.IgnoreCase then
-              Matched := CanonicalizeCase(Character, FUnicode) = Expected
-            else
-              Matched := Character = Expected;
-          end;
+            Matched := Character = LongWord(Code[PC + 2]);
+          Inc(PC, 3);
+        end;
+      RxCharIgnoringCase:
+        begin
+          if Code[PC + 1] = ForwardDirection then
+            Matched := ReadForward(Position, Character)
+          else
+            Matched := ReadBackward(Position, Character);
+          if Matched then
+            Matched := CanonicalizeCase(Character, FUnicode) = LongWord(Code[PC + 2]);
           Inc(PC, 3);
         end;
       RxAny:
@@ -513,9 +560,9 @@ begin
             Matched := ReadForward(Position, Character)
           else
             Matched := ReadBackward(Position, Character);
-          if Matched and not FProgram.DotAll then
+          if Matched and (Code[PC + 2] = 0) then
             Matched := not IsLineTerminator(Character);
-          Inc(PC, 2);
+          Inc(PC, 3);
         end;
       RxClass:
         begin
@@ -534,20 +581,20 @@ begin
         end;
       RxLineStart:
         begin
-          Matched := (Position = 0) or (FProgram.Multiline and IsLineTerminatorAt(Position - 1));
-          Inc(PC);
+          Matched := (Position = 0) or ((Code[PC + 1] <> 0) and IsLineTerminatorAt(Position - 1));
+          Inc(PC, 2);
         end;
       RxLineEnd:
         begin
-          Matched := (Position = FLength) or (FProgram.Multiline and IsLineTerminatorAt(Position));
-          Inc(PC);
+          Matched := (Position = FLength) or ((Code[PC + 1] <> 0) and IsLineTerminatorAt(Position));
+          Inc(PC, 2);
         end;
       RxWordBoundary:
         begin
-          Before := (Position > 0) and IsRxWordCharacter(UnitAt(Position - 1), FProgram.IgnoreCase, FUnicode);
-          After := (Position < FLength) and IsRxWordCharacter(UnitAt(Position), FProgram.IgnoreCase, FUnicode);
+          Before := (Position > 0) and IsRxWordCharacter(UnitAt(Position - 1), Code[PC + 2] <> 0);
+          After := (Position < FLength) and IsRxWordCharacter(UnitAt(Position), Code[PC + 2] <> 0);
           Matched := (Before <> After) = (Code[PC + 1] = 0);
-          Inc(PC, 2);
+          Inc(PC, 3);
         end;
       RxSplit:
         begin
@@ -577,12 +624,12 @@ begin
       RxBackReference:
         begin
           Matched := MatchBackReference(PC, Position);
-          Inc(PC, 3);
+          Inc(PC, 4);
         end;
       RxNamedBackReference:
         begin
           Matched := MatchBackReference(PC, Position);
-          Inc(PC, 4);
+          Inc(PC, 5);
         end;
       RxLook:
         begin

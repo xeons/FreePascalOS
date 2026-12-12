@@ -62,7 +62,7 @@ uses
   Js.Bytecode;
 
 type
-  TJsControlKind = (ctLoop, ctSwitch, ctLabel, ctFinally, ctIterator);
+  TJsControlKind = (ctLoop, ctSwitch, ctLabel, ctFinally, ctIterator, ctDisposal);
 
   TJsIntegerList = array of Integer;
 
@@ -82,6 +82,11 @@ type
     FinallyBlock: TJsNode;
     { ctIterator: the iterator's two registers. }
     IteratorRegister: Integer;
+    { ctDisposal: the register of the scope's resource list (using
+      declarations), disposed in front of jumps out. }
+    DisposalRegister: Integer;
+    { ctDisposal: where the range its handler protects starts. }
+    RangeStart: Integer;
     IsAsync: Boolean;
     Gaps: array of TJsGap;
     function HasLabel(const Name: UnicodeString): Boolean;
@@ -223,6 +228,8 @@ type
     procedure EmitPopScopesTo(Depth: Integer);
     { Inlines a finally block (implemented by the statement layer). }
     procedure CompileFinallyBlock(Block: TJsNode); virtual; abstract;
+    { The disposal of a ctDisposal control's resources. }
+    procedure EmitDisposal(Control: TJsControl); virtual; abstract;
 
     { Finishing }
     function FinishCode: TJsCode;
@@ -980,6 +987,7 @@ begin
   Result.Kind := Kind;
   Result.EnvironmentDepth := FEnvironmentDepth;
   Result.IteratorRegister := -1;
+  Result.DisposalRegister := -1;
   if FControlCount >= Length(FControls) then
     SetLength(FControls, Length(FControls) * 2 + 4);
   FControls[FControlCount] := Result;
@@ -1019,7 +1027,7 @@ begin
   while Level > Index do
   begin
     Control := FControls[Level];
-    if Control.Kind in [ctFinally, ctIterator] then
+    if Control.Kind in [ctFinally, ctIterator, ctDisposal] then
     begin
       Start := Here;
       EmitPopScopesTo(Control.EnvironmentDepth);
@@ -1032,6 +1040,8 @@ begin
       FControlCount := Level;
       if Control.Kind = ctFinally then
         CompileFinallyBlock(Control.FinallyBlock)
+      else if Control.Kind = ctDisposal then
+        EmitDisposal(Control)
       else
         Emit(opIteratorClose, Control.IteratorRegister);
       for Inner := 0 to High(SavedControls) do

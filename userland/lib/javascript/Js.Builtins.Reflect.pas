@@ -89,6 +89,116 @@ begin
   Result := KeyToStringValue(R, Key);
 end;
 
+{ The invariants of the proxy traps (10.5) }
+
+function HasDataFields(const Desc: TJsPropertyDescriptor): Boolean;
+begin
+  Result := (Desc.Present and (HasValue or HasWritable)) <> 0;
+end;
+
+function HasAccessorFields(const Desc: TJsPropertyDescriptor): Boolean;
+begin
+  Result := (Desc.Present and (HasGetter or HasSetter)) <> 0;
+end;
+
+function IsNotConfigurable(const Desc: TJsPropertyDescriptor): Boolean;
+begin
+  Result := (Desc.Flags and PropertyConfigurable) = 0;
+end;
+
+{ IsCompatiblePropertyDescriptor: ValidateAndApplyPropertyDescriptor
+  with no object. Found: whether Current exists. }
+function IsCompatibleDescriptor(R: TJsRealm; Extensible: Boolean; const Desc: TJsPropertyDescriptor;
+  Found: Boolean; const Current: TJsPropertyDescriptor): Boolean;
+begin
+  if not Found then
+    Exit(Extensible);
+  Result := False;
+  if IsNotConfigurable(Current) then
+  begin
+    if ((Desc.Present and HasConfigurable) <> 0) and ((Desc.Flags and PropertyConfigurable) <> 0) then
+      Exit;
+    if ((Desc.Present and HasEnumerable) <> 0) and
+      ((Desc.Flags and PropertyEnumerable) <> (Current.Flags and PropertyEnumerable)) then
+      Exit;
+    if (HasDataFields(Desc) or HasAccessorFields(Desc)) and
+      (HasAccessorFields(Desc) <> DescriptorIsAccessor(Current)) then
+      Exit;
+    if DescriptorIsAccessor(Current) then
+    begin
+      if ((Desc.Present and HasGetter) <> 0) and not SameValue(Desc.Getter, Current.Getter, R.Heap) then
+        Exit;
+      if ((Desc.Present and HasSetter) <> 0) and not SameValue(Desc.Setter, Current.Setter, R.Heap) then
+        Exit;
+    end
+    else if (Current.Flags and PropertyWritable) = 0 then
+    begin
+      if ((Desc.Present and HasWritable) <> 0) and ((Desc.Flags and PropertyWritable) <> 0) then
+        Exit;
+      if ((Desc.Present and HasValue) <> 0) and not SameValue(Desc.Value, Current.Value, R.Heap) then
+        Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+{ CompletePropertyDescriptor. }
+procedure CompleteDescriptor(var Desc: TJsPropertyDescriptor);
+begin
+  if HasAccessorFields(Desc) then
+  begin
+    if (Desc.Present and HasGetter) = 0 then
+      Desc.Getter := JsUndefined;
+    if (Desc.Present and HasSetter) = 0 then
+      Desc.Setter := JsUndefined;
+    Desc.Flags := (Desc.Flags or PropertyAccessor) and not PropertyWritable;
+    Desc.Present := Desc.Present or HasGetter or HasSetter or HasEnumerable or HasConfigurable;
+  end
+  else
+  begin
+    if (Desc.Present and HasValue) = 0 then
+      Desc.Value := JsUndefined;
+    Desc.Flags := Desc.Flags and not PropertyAccessor;
+    Desc.Present := Desc.Present or HasValue or HasWritable or HasEnumerable or HasConfigurable;
+  end;
+end;
+
+{ FromPropertyDescriptor of a descriptor that may lack fields (the
+  defineProperty trap sees only those given). }
+function FromPartialDescriptor(R: TJsRealm; const Desc: TJsPropertyDescriptor): TJsValue;
+var
+  Made: TJsObject;
+begin
+  Made := R.NewPlainObject;
+  if (Desc.Present and HasValue) <> 0 then
+    Made.DefineData(R, R.Atom(anValue), Desc.Value);
+  if (Desc.Present and HasWritable) <> 0 then
+    Made.DefineData(R, R.Atom(anWritable), JsBoolean((Desc.Flags and PropertyWritable) <> 0));
+  if (Desc.Present and HasGetter) <> 0 then
+    Made.DefineData(R, R.Atom(anGet), Desc.Getter);
+  if (Desc.Present and HasSetter) <> 0 then
+    Made.DefineData(R, R.Atom(anSet), Desc.Setter);
+  if (Desc.Present and HasEnumerable) <> 0 then
+    Made.DefineData(R, R.Atom(anEnumerable), JsBoolean((Desc.Flags and PropertyEnumerable) <> 0));
+  if (Desc.Present and HasConfigurable) <> 0 then
+    Made.DefineData(R, R.Atom(anConfigurable), JsBoolean((Desc.Flags and PropertyConfigurable) <> 0));
+  Result := JsObjectValue(Made);
+end;
+
+function ProxyInvariantError(R: TJsRealm; const Message: string): Integer;
+begin
+  R.ThrowTypeError('Proxy ' + Message);
+  Result := -1;
+end;
+
+function IndexOfKey(R: TJsRealm; const List: TJsValueList; Count: Integer; Key: TJsValue): Integer;
+begin
+  for Result := 0 to Count - 1 do
+    if SameValue(List[Result], Key, R.Heap) then
+      Exit;
+  Result := -1;
+end;
+
 procedure TJsProxy.Trace(Tracer: TJsTracer);
 begin
   inherited Trace(Tracer);
@@ -117,7 +227,7 @@ var
   Method, Outcome: TJsValue;
   Args: array[0..1] of TJsValue;
   TargetDesc: TJsPropertyDescriptor;
-  Found: Integer;
+  Found, Extensible: Integer;
 begin
   if not Trap(R, 'getOwnPropertyDescriptor', Method) then
     Exit(-1);
@@ -128,27 +238,40 @@ begin
   Outcome := R.Call(Method, JsObjectValue(Handler), @Args[0], 2);
   if Outcome = JsException then
     Exit(-1);
+  if (Outcome <> JsUndefined) and not JsIsObject(Outcome) then
+    Exit(ProxyInvariantError(R, 'getOwnPropertyDescriptor trap returned neither object nor undefined'));
   Found := Target.GetOwnProperty(R, Key, TargetDesc);
   if Found < 0 then
     Exit(-1);
   if Outcome = JsUndefined then
   begin
-    if (Found > 0) and ((TargetDesc.Flags and PropertyConfigurable) = 0) then
-    begin
-      R.ThrowTypeError('getOwnPropertyDescriptor trap returned undefined for a non-configurable property');
+    if Found = 0 then
+      Exit(0);
+    if IsNotConfigurable(TargetDesc) then
+      Exit(ProxyInvariantError(R, 'getOwnPropertyDescriptor trap returned undefined for a non-configurable property'));
+    Extensible := Target.IsExtensible(R);
+    if Extensible < 0 then
       Exit(-1);
-    end;
+    if Extensible = 0 then
+      Exit(ProxyInvariantError(R, 'getOwnPropertyDescriptor trap hid a property of a non-extensible target'));
     Exit(0);
   end;
-  if not JsIsObject(Outcome) then
-  begin
-    R.ThrowTypeError('getOwnPropertyDescriptor trap returned neither object nor undefined');
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
     Exit(-1);
-  end;
   if not ToPropertyDescriptor(R, Outcome, Desc) then
     Exit(-1);
-  if (Desc.Present and HasEnumerable) = 0 then
-    Desc.Flags := Desc.Flags and not PropertyEnumerable;
+  CompleteDescriptor(Desc);
+  if not IsCompatibleDescriptor(R, Extensible > 0, Desc, Found > 0, TargetDesc) then
+    Exit(ProxyInvariantError(R, 'getOwnPropertyDescriptor trap result is incompatible with the target'));
+  if IsNotConfigurable(Desc) then
+  begin
+    if (Found = 0) or not IsNotConfigurable(TargetDesc) then
+      Exit(ProxyInvariantError(R, 'getOwnPropertyDescriptor trap reported a property as non-configurable'));
+    if ((Desc.Flags and PropertyWritable) = 0) and not DescriptorIsAccessor(Desc) and
+      not DescriptorIsAccessor(TargetDesc) and ((TargetDesc.Flags and PropertyWritable) <> 0) then
+      Exit(ProxyInvariantError(R, 'getOwnPropertyDescriptor trap reported a writable property as non-writable'));
+  end;
   Result := 1;
 end;
 
@@ -157,6 +280,9 @@ function TJsProxy.DefineOwnProperty(R: TJsRealm; Key: TJsValue; const Desc: TJsP
 var
   Method, Outcome: TJsValue;
   Args: array[0..2] of TJsValue;
+  TargetDesc: TJsPropertyDescriptor;
+  Found, Extensible: Integer;
+  SettingNotConfigurable: Boolean;
 begin
   if not Trap(R, 'defineProperty', Method) then
     Exit(-1);
@@ -164,18 +290,43 @@ begin
     Exit(Target.DefineOwnProperty(R, Key, Desc, ThrowOnFailure));
   Args[0] := JsObjectValue(Target);
   Args[1] := KeyValue(R, Key);
-  Args[2] := FromPropertyDescriptor(R, Desc);
+  Args[2] := FromPartialDescriptor(R, Desc);
   Outcome := R.Call(Method, JsObjectValue(Handler), @Args[0], 3);
   if Outcome = JsException then
     Exit(-1);
-  if ToBoolean(Outcome) then
-    Exit(1);
-  if ThrowOnFailure then
+  if not ToBoolean(Outcome) then
   begin
-    R.ThrowTypeError('defineProperty trap returned falsish for property ''' + KeyToPascal(R, Key) + '''');
-    Exit(-1);
+    if ThrowOnFailure then
+      Exit(ProxyInvariantError(R, 'defineProperty trap returned falsish for property ''' + KeyToPascal(R, Key) +
+        ''''));
+    Exit(0);
   end;
-  Result := 0;
+  Found := Target.GetOwnProperty(R, Key, TargetDesc);
+  if Found < 0 then
+    Exit(-1);
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
+    Exit(-1);
+  SettingNotConfigurable := ((Desc.Present and HasConfigurable) <> 0) and ((Desc.Flags and PropertyConfigurable) = 0);
+  if Found = 0 then
+  begin
+    if Extensible = 0 then
+      Exit(ProxyInvariantError(R, 'defineProperty trap added a property to a non-extensible target'));
+    if SettingNotConfigurable then
+      Exit(ProxyInvariantError(R, 'defineProperty trap defined a non-configurable property the target lacks'));
+  end
+  else
+  begin
+    if not IsCompatibleDescriptor(R, Extensible > 0, Desc, True, TargetDesc) then
+      Exit(ProxyInvariantError(R, 'defineProperty trap accepted a descriptor incompatible with the target'));
+    if SettingNotConfigurable and not IsNotConfigurable(TargetDesc) then
+      Exit(ProxyInvariantError(R, 'defineProperty trap defined a configurable property as non-configurable'));
+    if not DescriptorIsAccessor(TargetDesc) and IsNotConfigurable(TargetDesc) and
+      ((TargetDesc.Flags and PropertyWritable) <> 0) and ((Desc.Present and HasWritable) <> 0) and
+      ((Desc.Flags and PropertyWritable) = 0) then
+      Exit(ProxyInvariantError(R, 'defineProperty trap made a writable property non-writable'));
+  end;
+  Result := 1;
 end;
 
 function TJsProxy.HasProperty(R: TJsRealm; Key: TJsValue): Integer;
@@ -183,6 +334,7 @@ var
   Method, Outcome: TJsValue;
   Args: array[0..1] of TJsValue;
   TargetDesc: TJsPropertyDescriptor;
+  Found, Extensible: Integer;
 begin
   if not Trap(R, 'has', Method) then
     Exit(-1);
@@ -195,10 +347,19 @@ begin
     Exit(-1);
   if ToBoolean(Outcome) then
     Exit(1);
-  if (Target.GetOwnProperty(R, Key, TargetDesc) > 0) and ((TargetDesc.Flags and PropertyConfigurable) = 0) then
-  begin
-    R.ThrowTypeError('has trap returned falsish for a non-configurable property ''' + KeyToPascal(R, Key) + '''');
+  Found := Target.GetOwnProperty(R, Key, TargetDesc);
+  if Found < 0 then
     Exit(-1);
+  if Found > 0 then
+  begin
+    if IsNotConfigurable(TargetDesc) then
+      Exit(ProxyInvariantError(R, 'has trap returned falsish for a non-configurable property ''' +
+        KeyToPascal(R, Key) + ''''));
+    Extensible := Target.IsExtensible(R);
+    if Extensible < 0 then
+      Exit(-1);
+    if Extensible = 0 then
+      Exit(ProxyInvariantError(R, 'has trap returned falsish for a property of a non-extensible target'));
   end;
   Result := 0;
 end;
@@ -208,6 +369,7 @@ var
   Method: TJsValue;
   Args: array[0..2] of TJsValue;
   TargetDesc: TJsPropertyDescriptor;
+  Found: Integer;
 begin
   if not Trap(R, 'get', Method) then
     Exit(JsException);
@@ -219,17 +381,25 @@ begin
   Result := R.Call(Method, JsObjectValue(Handler), @Args[0], 3);
   if Result = JsException then
     Exit;
-  if (Target.GetOwnProperty(R, Key, TargetDesc) > 0) and ((TargetDesc.Flags and PropertyConfigurable) = 0) and
-    not DescriptorIsAccessor(TargetDesc) and ((TargetDesc.Flags and PropertyWritable) = 0) and
+  Found := Target.GetOwnProperty(R, Key, TargetDesc);
+  if Found < 0 then
+    Exit(JsException);
+  if (Found = 0) or not IsNotConfigurable(TargetDesc) then
+    Exit;
+  if not DescriptorIsAccessor(TargetDesc) and ((TargetDesc.Flags and PropertyWritable) = 0) and
     not SameValue(Result, TargetDesc.Value, R.Heap) then
-    Exit(R.ThrowTypeError('get trap result differs from the non-writable, non-configurable property ''' +
+    Exit(R.ThrowTypeError('Proxy get trap result differs from the non-writable, non-configurable property ''' +
       KeyToPascal(R, Key) + ''''));
+  if DescriptorIsAccessor(TargetDesc) and (TargetDesc.Getter = JsUndefined) and (Result <> JsUndefined) then
+    Exit(R.ThrowTypeError('Proxy get trap returned a value for a non-configurable accessor without a getter'));
 end;
 
 function TJsProxy.SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer;
 var
   Method, Outcome: TJsValue;
   Args: array[0..3] of TJsValue;
+  TargetDesc: TJsPropertyDescriptor;
+  Found: Integer;
 begin
   if not Trap(R, 'set', Method) then
     Exit(-1);
@@ -242,7 +412,20 @@ begin
   Outcome := R.Call(Method, JsObjectValue(Handler), @Args[0], 4);
   if Outcome = JsException then
     Exit(-1);
-  Result := Ord(ToBoolean(Outcome));
+  if not ToBoolean(Outcome) then
+    Exit(0);
+  Found := Target.GetOwnProperty(R, Key, TargetDesc);
+  if Found < 0 then
+    Exit(-1);
+  if (Found > 0) and IsNotConfigurable(TargetDesc) then
+  begin
+    if not DescriptorIsAccessor(TargetDesc) and ((TargetDesc.Flags and PropertyWritable) = 0) and
+      not SameValue(Value, TargetDesc.Value, R.Heap) then
+      Exit(ProxyInvariantError(R, 'set trap changed a non-writable, non-configurable property'));
+    if DescriptorIsAccessor(TargetDesc) and (TargetDesc.Setter = JsUndefined) then
+      Exit(ProxyInvariantError(R, 'set trap succeeded for a non-configurable accessor without a setter'));
+  end;
+  Result := 1;
 end;
 
 function TJsProxy.DeleteProperty(R: TJsRealm; Key: TJsValue): Integer;
@@ -250,6 +433,7 @@ var
   Method, Outcome: TJsValue;
   Args: array[0..1] of TJsValue;
   TargetDesc: TJsPropertyDescriptor;
+  Found, Extensible: Integer;
 begin
   if not Trap(R, 'deleteProperty', Method) then
     Exit(-1);
@@ -262,12 +446,19 @@ begin
     Exit(-1);
   if not ToBoolean(Outcome) then
     Exit(0);
-  if (Target.GetOwnProperty(R, Key, TargetDesc) > 0) and ((TargetDesc.Flags and PropertyConfigurable) = 0) then
-  begin
-    R.ThrowTypeError('deleteProperty trap returned truish for a non-configurable property ''' +
-      KeyToPascal(R, Key) + '''');
+  Found := Target.GetOwnProperty(R, Key, TargetDesc);
+  if Found < 0 then
     Exit(-1);
-  end;
+  if Found = 0 then
+    Exit(1);
+  if IsNotConfigurable(TargetDesc) then
+    Exit(ProxyInvariantError(R, 'deleteProperty trap returned truish for a non-configurable property ''' +
+      KeyToPascal(R, Key) + ''''));
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
+    Exit(-1);
+  if Extensible = 0 then
+    Exit(ProxyInvariantError(R, 'deleteProperty trap deleted a property of a non-extensible target'));
   Result := 1;
 end;
 
@@ -275,8 +466,11 @@ function TJsProxy.OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsVal
 var
   Method, Outcome, Key: TJsValue;
   Argument: TJsValue;
-  List: TJsValueList;
-  Index, Count: Integer;
+  List, TargetKeys, Unchecked: TJsValueList;
+  Configurable: array of Boolean;
+  Index, Count, Position, Remaining, Extensible, Found: Integer;
+  TargetDesc: TJsPropertyDescriptor;
+  AnyNotConfigurable: Boolean;
 begin
   Keys := nil;
   if not Trap(R, 'ownKeys', Method) then
@@ -289,8 +483,6 @@ begin
     Exit(False);
   if not CreateListFromArrayLike(R, Outcome, List) then
     Exit(False);
-  SetLength(Keys, Length(List));
-  Count := 0;
   for Index := 0 to High(List) do
   begin
     if not JsIsString(List[Index]) and not JsIsSymbol(List[Index]) then
@@ -298,7 +490,59 @@ begin
       R.ThrowTypeError(ValueToPascal(R, List[Index]) + ' is not a valid property name');
       Exit(False);
     end;
-    Key := ToPropertyKey(R, List[Index]);
+    List[Index] := ToPropertyKey(R, List[Index]);
+    if IndexOfKey(R, List, Index, List[Index]) >= 0 then
+    begin
+      R.ThrowTypeError('Proxy ownKeys trap returned a duplicate key');
+      Exit(False);
+    end;
+  end;
+  { Every non-configurable key of the target must be reported; for a
+    non-extensible target, exactly its keys. }
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
+    Exit(False);
+  if not Target.OwnPropertyKeys(R, KeysAll, TargetKeys) then
+    Exit(False);
+  SetLength(Configurable, Length(TargetKeys));
+  AnyNotConfigurable := False;
+  for Index := 0 to High(TargetKeys) do
+  begin
+    Found := Target.GetOwnProperty(R, TargetKeys[Index], TargetDesc);
+    if Found < 0 then
+      Exit(False);
+    Configurable[Index] := (Found = 0) or not IsNotConfigurable(TargetDesc);
+    if not Configurable[Index] then
+      AnyNotConfigurable := True;
+  end;
+  if (Extensible = 0) or AnyNotConfigurable then
+  begin
+    Unchecked := Copy(List);
+    Remaining := Length(Unchecked);
+    for Index := 0 to High(TargetKeys) do
+    begin
+      if Configurable[Index] and (Extensible > 0) then
+        Continue;
+      Position := IndexOfKey(R, Unchecked, Remaining, TargetKeys[Index]);
+      if Position < 0 then
+      begin
+        R.ThrowTypeError('Proxy ownKeys trap result lacks the key ' + KeyToPascal(R, TargetKeys[Index]));
+        Exit(False);
+      end;
+      Unchecked[Position] := Unchecked[Remaining - 1];
+      Dec(Remaining);
+    end;
+    if (Extensible = 0) and (Remaining > 0) then
+    begin
+      R.ThrowTypeError('Proxy ownKeys trap added keys to a non-extensible target');
+      Exit(False);
+    end;
+  end;
+  SetLength(Keys, Length(List));
+  Count := 0;
+  for Index := 0 to High(List) do
+  begin
+    Key := List[Index];
     if JsIsSymbol(Key) and ((Filter and KeysSymbols) = 0) then
       Continue;
     if not JsIsSymbol(Key) and ((Filter and KeysStrings) = 0) then
@@ -313,6 +557,8 @@ end;
 function TJsProxy.GetPrototype(R: TJsRealm; out Prototype: TJsObject): Boolean;
 var
   Method, Outcome, Argument: TJsValue;
+  Extensible: Integer;
+  TargetPrototype: TJsObject;
 begin
   Prototype := nil;
   if not Trap(R, 'getPrototypeOf', Method) then
@@ -323,14 +569,25 @@ begin
   Outcome := R.Call(Method, JsObjectValue(Handler), @Argument, 1);
   if Outcome = JsException then
     Exit(False);
-  if Outcome = JsNull then
-    Exit(True);
-  if not JsIsObject(Outcome) then
+  if (Outcome <> JsNull) and not JsIsObject(Outcome) then
   begin
     R.ThrowTypeError('getPrototypeOf trap returned neither object nor null');
     Exit(False);
   end;
-  Prototype := JsAsObject(Outcome);
+  if Outcome <> JsNull then
+    Prototype := JsAsObject(Outcome);
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
+    Exit(False);
+  if Extensible > 0 then
+    Exit(True);
+  if not Target.GetPrototype(R, TargetPrototype) then
+    Exit(False);
+  if TargetPrototype <> Prototype then
+  begin
+    R.ThrowTypeError('Proxy getPrototypeOf trap result differs from the non-extensible target''s prototype');
+    Exit(False);
+  end;
   Result := True;
 end;
 
@@ -338,6 +595,8 @@ function TJsProxy.SetPrototype(R: TJsRealm; Prototype: TJsObject): Integer;
 var
   Method, Outcome: TJsValue;
   Args: array[0..1] of TJsValue;
+  Extensible: Integer;
+  TargetPrototype: TJsObject;
 begin
   if not Trap(R, 'setPrototypeOf', Method) then
     Exit(-1);
@@ -351,12 +610,24 @@ begin
   Outcome := R.Call(Method, JsObjectValue(Handler), @Args[0], 2);
   if Outcome = JsException then
     Exit(-1);
-  Result := Ord(ToBoolean(Outcome));
+  if not ToBoolean(Outcome) then
+    Exit(0);
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
+    Exit(-1);
+  if Extensible > 0 then
+    Exit(1);
+  if not Target.GetPrototype(R, TargetPrototype) then
+    Exit(-1);
+  if TargetPrototype <> Prototype then
+    Exit(ProxyInvariantError(R, 'setPrototypeOf trap changed the prototype of a non-extensible target'));
+  Result := 1;
 end;
 
 function TJsProxy.PreventExtensions(R: TJsRealm): Integer;
 var
   Method, Outcome, Argument: TJsValue;
+  Extensible: Integer;
 begin
   if not Trap(R, 'preventExtensions', Method) then
     Exit(-1);
@@ -366,12 +637,20 @@ begin
   Outcome := R.Call(Method, JsObjectValue(Handler), @Argument, 1);
   if Outcome = JsException then
     Exit(-1);
-  Result := Ord(ToBoolean(Outcome));
+  if not ToBoolean(Outcome) then
+    Exit(0);
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
+    Exit(-1);
+  if Extensible > 0 then
+    Exit(ProxyInvariantError(R, 'preventExtensions trap returned truish for an extensible target'));
+  Result := 1;
 end;
 
 function TJsProxy.IsExtensible(R: TJsRealm): Integer;
 var
   Method, Outcome, Argument: TJsValue;
+  Extensible: Integer;
 begin
   if not Trap(R, 'isExtensible', Method) then
     Exit(-1);
@@ -381,7 +660,12 @@ begin
   Outcome := R.Call(Method, JsObjectValue(Handler), @Argument, 1);
   if Outcome = JsException then
     Exit(-1);
-  Result := Ord(ToBoolean(Outcome));
+  Extensible := Target.IsExtensible(R);
+  if Extensible < 0 then
+    Exit(-1);
+  if Ord(ToBoolean(Outcome)) <> Extensible then
+    Exit(ProxyInvariantError(R, 'isExtensible trap result differs from the target''s'));
+  Result := Extensible;
 end;
 
 function TJsProxy.CallAsFunction(R: TJsRealm; This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
@@ -640,11 +924,24 @@ begin
   end;
 end;
 
+function ProxyTarget(F: TJsObject; out Target: TJsObject): Boolean;
+begin
+  Result := F is TJsProxy;
+  if Result then
+    if TJsProxy(F).Handler = nil then
+      Target := nil
+    else
+      Target := TJsProxy(F).Target
+  else
+    Target := nil;
+end;
+
 procedure InstallReflect(R: TJsInterpreterRealm);
 var
   Reflect: TJsObject;
   Constructor_: TJsNativeFunction;
 begin
+  JsProxyTarget := @ProxyTarget;
   Reflect := R.NewPlainObject;
   DefineValue(R, R.GlobalObject, 'Reflect', JsObjectValue(Reflect));
   Reflect.DefineData(R, R.Runtime.SymbolValue(wsToStringTag), R.NewString('Reflect'), PropertyConfigurable);

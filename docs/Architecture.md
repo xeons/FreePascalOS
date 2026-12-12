@@ -849,6 +849,7 @@ libjavascript, the WebAssembly engine, test262
   - Embedding ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Built-ins ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
   - Several realms ([in JavaScript engine](architecture/javascript-wasm.md#javascript-engine))
+  - [Regular expressions](architecture/javascript-wasm.md#regular-expressions)
 - [WebAssembly engine](architecture/javascript-wasm.md#webassembly-engine)
   - Features ([in WebAssembly engine](architecture/javascript-wasm.md#webassembly-engine))
   - Decoding ([in WebAssembly engine](architecture/javascript-wasm.md#webassembly-engine))

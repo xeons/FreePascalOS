@@ -301,6 +301,11 @@ type
     { Async generators: the queue of requests (an array). }
     Queue: TJsValue;
     IsAsyncGenerator: Boolean;
+    { Iterator helpers (Js.Builtins.IteratorHelpers): resumed by next()
+      since being made; closing on a return() that came first, when the
+      helper counts as completed. }
+    HelperStarted: Boolean;
+    HelperClosing: Boolean;
     procedure Trace(Tracer: TJsTracer); override;
   end;
 

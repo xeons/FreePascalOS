@@ -96,7 +96,7 @@ type
     nkDynamicImport,   { A }
     { Statements }
     nkProgram,         { List; Scope }
-    nkVariables,       { List: nkDeclarator; Op: tkVar / tkLet... (DeclarationKind) }
+    nkVariables,       { List: nkDeclarator; Flags: DeclarationKind, and VariablesFlagUsing... }
     nkDeclarator,      { A: target, B: initializer }
     nkExpressionStatement, { A }
     nkBlock,           { List; Scope }
@@ -239,6 +239,10 @@ type
     EvalExposed: Boolean;
     { A direct eval call is among the references. }
     HasDirectEval: Boolean;
+    { using declarations are in it: its resources are disposed when it
+      is left; await using ones are disposed asynchronously. }
+    DisposesResources: Boolean;
+    DisposesAsynchronously: Boolean;
     { The cell describing the scope for the code compiled later inside
       it (Js.EvalScopes' TJsEvalChain, made once; nil again when the
       scope declares or removes a variable). }
@@ -464,10 +468,22 @@ const
   { An array or object literal with a comma after a spread element:
     not a pattern (a rest element is last, with no comma after it). }
   LiteralFlagCommaAfterSpread = 4096;
+  { nkVariables: the declaration kind in the low byte; using and await
+    using declarations (constants) add one of these. }
+  VariablesKindMask = $FF;
+  VariablesFlagUsing = $100;
+  VariablesFlagAwaitUsing = $200;
 
 function DeclarationIsLexical(Kind: TJsDeclarationKind): Boolean; inline;
+{ The declaration kind of an nkVariables node. }
+function VariablesKind(Node: TJsNode): TJsDeclarationKind; inline;
 
 implementation
+
+function VariablesKind(Node: TJsNode): TJsDeclarationKind;
+begin
+  Result := TJsDeclarationKind(Node.Flags and VariablesKindMask);
+end;
 
 function DeclarationIsLexical(Kind: TJsDeclarationKind): Boolean;
 begin

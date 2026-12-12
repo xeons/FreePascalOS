@@ -196,6 +196,13 @@ type
     opDeclareEvalVar,     { hops, slot, name constant, value register or -1 }
     opDirectEval,         { dst, f, argument count, eval chain index }
     opMapArguments,       { arguments register: links a sloppy function's arguments to its parameters }
+    { Explicit resource management: a scope's resource list (Js.Disposal) }
+    opDisposeCreate,      { dst: a new list }
+    opDisposeAdd,         { list, value, hint (0 sync, 1 async): a using declaration's value }
+    opDisposeBegin,       { list }
+    opDisposeStep,        { dst, list, done target: dst gets a value to await }
+    opDisposeCaught,      { list, completion: an error the disposal goes on from (a return completion: none) }
+    opDisposeFinish,      { list: throws the error the disposal ends with }
     opLast);
 
 const
@@ -238,7 +245,8 @@ begin
     opLoadUndefined, opLoadNull, opLoadTrue, opLoadFalse, opLoadHole, opPushScope, opThrowConstAssign,
     opThrowReference, opLoadHome, opLoadNewTarget, opLoadCallee, opNewObject, opArrayHole, opJump,
     opReturn, opThrow, opIteratorClose, opResumeKind, opRethrowCompletion,
-    opReturnCompletion, opGetArgumentsObject, opThrowIfNotHole, opImportMeta, opMapArguments:
+    opReturnCompletion, opGetArgumentsObject, opThrowIfNotHole, opImportMeta, opMapArguments,
+    opDisposeCreate, opDisposeBegin, opDisposeFinish:
       Result := 1;
     opLoadInteger, opLoadConstant, opMove, opCheckInitialized, opTypeofGlobal, opCheckGlobalDeclaration,
     opDeclareGlobalLexical, opInitializeGlobalLexical, opDeleteGlobal, opClosure, opNewArray,
@@ -248,7 +256,7 @@ begin
     opJumpIfTrue, opJumpIfFalse, opJumpIfNullish, opJumpIfNotNullish, opJumpIfUndefined,
     opJumpIfNotUndefined, opIteratorCloseQuiet, opThrowIfNullish, opThrowIfNotObject, opForInStart,
     opIteratorRest, opYield, opYieldDelegate, opAwait, opAsyncGeneratorYield,
-    opCreateRestFromArguments, opRunClassFields, opGetClassSlot, opToObject, opGetSuperBase:
+    opCreateRestFromArguments, opRunClassFields, opGetClassSlot, opToObject, opGetSuperBase, opDisposeCaught:
       Result := 2;
     opGetEnvironment, opSetEnvironment, opGetGlobal, opGetIndex, opSetIndex, opGetLength,
     opDeleteNamed, opDeleteIndex, opDefineIndex, opCopyDataProperties, opGetPrivate, opSetPrivate,
@@ -259,7 +267,7 @@ begin
     opJumpIfGreaterFalse, opJumpIfGreaterEqualFalse, opJumpIfStrictEqualFalse,
     opJumpIfStrictNotEqualFalse, opCall, opCallMethod, opCallSpread, opNew, opNewSpread,
     opGetIterator, opIteratorNext, opForInNext, opRegExp, opSetClassSlot, opGetImport, opImportCall,
-    opDeclareGlobalVar, opGetBindingValue, opSetBindingValue:
+    opDeclareGlobalVar, opGetBindingValue, opSetBindingValue, opDisposeAdd, opDisposeStep:
       Result := 3;
     opGetEnvironmentChecked, opSetEnvironmentChecked, opSetGlobal, opGetNamed, opSetNamed,
     opDefineField, opDefineMethod, opDefineGetter, opDefineSetter, opDefinePrivateAccessor,

@@ -64,7 +64,8 @@ function IsArray(R: TJsRealm; Value: TJsValue; out Outcome: Boolean): Boolean;
 implementation
 
 uses
-  Js.Builtins.Reflect;
+  Js.Builtins.Reflect,
+  Js.Builtins.Objects;
 
 const
   MaximumSafeLength = 9007199254740991;
@@ -115,6 +116,30 @@ begin
   Result := (Target.ObjectClass = ocArray) and
     ((Target.ObjectFlags and (ObjectExotic or ObjectIndexedByName or ObjectElementsFrozen)) = 0) and
     (LongWord(Target.ElementCount) = TJsArray(Target).ArrayLength);
+end;
+
+{ A dense array that push and unshift may grow in place: its length
+  writable, extensible, and no index property on its prototypes (whose
+  setters a [[Set]] would call). }
+function GrowsInPlace(const Value: TJsValue): Boolean;
+var
+  Target, Prototype: TJsObject;
+begin
+  if not JsIsObject(Value) then
+    Exit(False);
+  Target := JsAsObject(Value);
+  if not IsDense(Target) or ((Target.ObjectFlags and (ObjectLengthReadOnly or ObjectElementsSealed)) <> 0) or
+    not Target.IsExtensibleFlag then
+    Exit(False);
+  Prototype := Target.Proto;
+  while Prototype <> nil do
+  begin
+    if ((Prototype.ObjectFlags and (ObjectExotic or ObjectIndexedByName)) <> 0) or
+      (Prototype.ElementCount <> 0) then
+      Exit(False);
+    Prototype := Prototype.Proto;
+  end;
+  Result := True;
 end;
 
 function GetAt(R: TJsRealm; Target: TJsObject; Index: Int64): TJsValue;
@@ -192,11 +217,16 @@ begin
   Result := SetPropertyByKey(R, JsObjectValue(Target), R.LengthKey, JsNumber(Length), True);
 end;
 
-function ArraySpeciesCreate(R: TJsRealm; Original: TJsObject; Length: Int64): TJsValue;
+{ ArraySpeciesCreate. An array of the realm's own (Plain) starts empty,
+  to be filled in order: whoever fills it sets the length it should
+  have. }
+function ArraySpeciesCreate(R: TJsRealm; Original: TJsObject; Length: Int64; out Plain: Boolean): TJsValue;
+  overload;
 var
   Constructor_, Argument: TJsValue;
   OriginalIsArray: Boolean;
 begin
+  Plain := True;
   if not IsArray(R, JsObjectValue(Original), OriginalIsArray) then
     Exit(JsException);
   if not OriginalIsArray then
@@ -230,8 +260,16 @@ begin
   end;
   if not JsIsConstructor(Constructor_) then
     Exit(R.ThrowTypeError('object.constructor[Symbol.species] is not a constructor'));
+  Plain := False;
   Argument := JsNumber(Length);
   Result := R.Construct(Constructor_, @Argument, 1, Constructor_);
+end;
+
+function ArraySpeciesCreate(R: TJsRealm; Original: TJsObject; Length: Int64): TJsValue; overload;
+var
+  Plain: Boolean;
+begin
+  Result := ArraySpeciesCreate(R, Original, Length, Plain);
 end;
 
 function RequireCallable(R: TJsRealm; Value: TJsValue): Boolean;
@@ -430,8 +468,7 @@ var
   Target: TJsObject;
   Count: Integer;
 begin
-  if JsIsObject(This) and IsDense(JsAsObject(This)) and ((JsAsObject(This).ObjectFlags and
-    (ObjectLengthReadOnly or ObjectElementsSealed)) = 0) and JsAsObject(This).IsExtensibleFlag then
+  if GrowsInPlace(This) then
   begin
     Target := JsAsObject(This);
     Count := Target.ElementCount;
@@ -559,8 +596,7 @@ var
   Found: Integer;
   Count: Integer;
 begin
-  if JsIsObject(This) and IsDense(JsAsObject(This)) and ((JsAsObject(This).ObjectFlags and
-    (ObjectLengthReadOnly or ObjectElementsSealed)) = 0) and JsAsObject(This).IsExtensibleFlag then
+  if GrowsInPlace(This) then
   begin
     Target := JsAsObject(This);
     Count := Target.ElementCount;
@@ -1111,6 +1147,7 @@ var
   Like: TArrayLike;
   Callback, ThisArgument, Value, Outcome, Created: TJsValue;
   Index, Step, Last, Kept: Int64;
+  PlainCreated: Boolean;
   Found, Mark: Integer;
   Triple: array[0..2] of TJsValue;
   Operation: Integer;
@@ -1125,10 +1162,11 @@ begin
   ThisArgument := Arg(Args, ArgCount, 1);
   Created := JsUndefined;
   Target := nil;
+  PlainCreated := False;
   if Operation in [IterateMap, IterateFilter] then
   begin
     if Operation = IterateMap then
-      Created := ArraySpeciesCreate(R, Like.Target, Like.Length)
+      Created := ArraySpeciesCreate(R, Like.Target, Like.Length, PlainCreated)
     else
       Created := ArraySpeciesCreate(R, Like.Target, 0);
     if Created = JsException then
@@ -1201,6 +1239,10 @@ begin
       end;
       Inc(Index, Step);
     end;
+    { Holes left at the end still count in the length. }
+    if (Operation = IterateMap) and PlainCreated and (TJsArray(Target).ArrayLength < Like.Length) and
+      not TJsArray(Target).SetLength(R, LongWord(Like.Length)) then
+      Exit(JsException);
     case Operation of
       IterateMap, IterateFilter: Result := Created;
       IterateSome: Result := JsFalse;
@@ -1496,7 +1538,7 @@ begin
     Exit(JsException);
   if JsIsCallable(Join) then
     Exit(R.Call(Join, Target, nil, 0));
-  Result := R.NewString('[object Array]');
+  Result := ObjectPrototypeToString(R, Target, nil, 0, Callee, JsUndefined);
 end;
 
 function ArrayToLocaleString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -1508,7 +1550,11 @@ var
   Text: TJsString;
   Outcome: TJsString;
   Comma: TJsString;
+  LocaleArguments: array[0..1] of TJsValue;
 begin
+  { ECMA-402: the locales and options go to each element's toLocaleString. }
+  LocaleArguments[0] := Arg(Args, ArgCount, 0);
+  LocaleArguments[1] := Arg(Args, ArgCount, 1);
   if not ThisArrayLike(R, This, Like) then
     Exit(JsException);
   Outcome := R.Runtime.EmptyString;
@@ -1522,7 +1568,7 @@ begin
       Exit(JsException);
     if not JsIsNullish(Value) then
     begin
-      Value := CallMethod(R, Value, anToLocaleString, nil, 0);
+      Value := CallMethod(R, Value, anToLocaleString, @LocaleArguments[0], 2);
       if Value = JsException then
         Exit(JsException);
       Text := ToJsString(R, Value);
@@ -1917,6 +1963,12 @@ begin
   end;
 end;
 
+const
+  { An open array literal in for-in would take the first name's length
+    for every name. }
+  UnscopableNames: array[0..15] of string = ('at', 'copyWithin', 'entries', 'fill', 'find', 'findIndex', 'findLast',
+    'findLastIndex', 'flat', 'flatMap', 'includes', 'keys', 'toReversed', 'toSorted', 'toSpliced', 'values');
+
 procedure InstallArray(R: TJsInterpreterRealm);
 var
   Prototype, Unscopables: TJsObject;
@@ -1974,8 +2026,7 @@ begin
   R.Intrinsics[inArrayValues] := JsAsObject(Values);
   Prototype.DefineData(R, R.Runtime.SymbolValue(wsIterator), Values, PropertyHidden);
   Unscopables := R.NewObject(nil);
-  for Name in ['at', 'copyWithin', 'entries', 'fill', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flat',
-    'flatMap', 'includes', 'keys', 'toReversed', 'toSorted', 'toSpliced', 'values'] do
+  for Name in UnscopableNames do
     Unscopables.DefineData(R, R.Intern(Name), JsTrue);
   Prototype.DefineData(R, R.Runtime.SymbolValue(wsUnscopables), JsObjectValue(Unscopables), PropertyConfigurable);
 end;

@@ -24,10 +24,12 @@
 
 {
   Built-ins written in JavaScript: those whose algorithm is mostly
-  awaiting (Array.fromAsync). The source runs once when the realm is
-  made, inside a function given the intrinsics it needs (taken before
-  any script can replace them) and a few native helpers, and returns
-  the built-in functions.
+  awaiting or yielding (Array.fromAsync here, the iterator helpers in
+  Js.Builtins.IteratorHelpers). A source is a function expression,
+  compiled once per runtime (Js.SharedScripts) and run when a realm is
+  made: it is called with the intrinsics it needs (taken before any
+  script can replace them) and a few native helpers, and returns the
+  built-in functions.
 }
 unit Js.Builtins.SelfHosted;
 
@@ -36,15 +38,20 @@ unit Js.Builtins.SelfHosted;
 interface
 
 uses
+  Js.Values,
   Js.Interpreter;
 
 procedure InstallSelfHosted(R: TJsInterpreterRealm);
+{ Runs Source (the same string object each time: a unit's variable) and
+  calls the function it gives with Helpers: what that returns, or
+  JsException (taken) when it fails. }
+function RunSelfHosted(R: TJsInterpreterRealm; const Source: UnicodeString; const FileName: string;
+  const Helpers: array of TJsValue): TJsValue;
 
 implementation
 
 uses
   SysUtils,
-  Js.Values,
   Js.Strings,
   Js.Symbols,
   Js.Shapes,
@@ -53,10 +60,11 @@ uses
   Js.Functions,
   Js.Conversions,
   Js.Operations,
+  Js.SharedScripts,
   Js.Compiler;
 
 const
-  Source =
+  FromAsyncText =
     '(function (defineProperty, construct, apply, TypeError, asyncIteratorSymbol, iteratorSymbol, isConstructor,' +
     ' toLength, toObject, arrayCreate) {'#10 +
     '  "use strict";'#10 +
@@ -129,22 +137,50 @@ begin
   Result := JsObjectValue(Created);
 end;
 
-procedure InstallSelfHosted(R: TJsInterpreterRealm);
+var
+  FromAsyncSource: UnicodeString;
+
+function RunSelfHosted(R: TJsInterpreterRealm; const Source: UnicodeString; const FileName: string;
+  const Helpers: array of TJsValue): TJsValue;
 var
   Code: TJsCode;
-  Factory, Builtins, Value: TJsValue;
-  Helpers: array[0..9] of TJsValue;
+  Factory, Value: TJsValue;
   Mark: Integer;
-  ObjectConstructor, Reflect, SymbolConstructor: TJsObject;
 begin
-  Code := CompileScript(R, UnicodeString(Source), '<builtin>', True);
+  Code := SharedScriptsOf(R.Runtime).Find(Source, FileName);
+  if Code = nil then
+  begin
+    Code := CompileScript(R, Source, FileName, True, True);
+    if Code.Source <> nil then
+      Code.Source.Builtin := True;
+    SharedScriptsOf(R.Runtime).Add(Source, FileName, Code);
+  end;
   Factory := R.RunScript(Code);
   if Factory = JsException then
   begin
     R.Runtime.TakeException;
-    Exit;
+    Exit(JsException);
   end;
   Mark := R.Runtime.PushRoot(Factory);
+  for Value in Helpers do
+    R.Runtime.PushRoot(Value);
+  if Length(Helpers) = 0 then
+    Result := R.Call(Factory, JsUndefined, nil, 0)
+  else
+    Result := R.Call(Factory, JsUndefined, @Helpers[0], Length(Helpers));
+  if Result = JsException then
+    R.Runtime.TakeException;
+  R.Runtime.PopRoots(Mark);
+end;
+
+procedure InstallSelfHosted(R: TJsInterpreterRealm);
+var
+  Builtins, Value: TJsValue;
+  Helpers: array[0..9] of TJsValue;
+  Mark: Integer;
+  ObjectConstructor, Reflect, SymbolConstructor: TJsObject;
+begin
+  Mark := R.Runtime.RootMark;
   try
     ObjectConstructor := JsAsObject(R.GlobalObject.GetValue(R, R.Intern('Object')));
     Reflect := JsAsObject(R.GlobalObject.GetValue(R, R.Intern('Reflect')));
@@ -159,14 +195,9 @@ begin
     Helpers[7] := JsObjectValue(NewNativeFunction(R, 'toLength', @HelperToLength, 1));
     Helpers[8] := JsObjectValue(NewNativeFunction(R, 'toObject', @HelperToObject, 1));
     Helpers[9] := JsObjectValue(NewNativeFunction(R, 'arrayCreate', @HelperArrayCreate, 1));
-    for Value in Helpers do
-      R.Runtime.PushRoot(Value);
-    Builtins := R.Call(Factory, JsUndefined, @Helpers[0], Length(Helpers));
+    Builtins := RunSelfHosted(R, FromAsyncSource, '<builtin>', Helpers);
     if Builtins = JsException then
-    begin
-      R.Runtime.TakeException;
       Exit;
-    end;
     R.Runtime.PushRoot(Builtins);
     Value := JsAsObject(Builtins).GetValue(R, R.Intern('fromAsync'));
     R.Intrinsics[inArray].DefineData(R, R.Intern('fromAsync'), Value, PropertyHidden);
@@ -175,4 +206,6 @@ begin
   end;
 end;
 
+initialization
+  FromAsyncSource := UnicodeString(FromAsyncText);
 end.
