@@ -238,7 +238,7 @@ end;
 procedure TMissingPropertyRecorder.EngineErrorThrown(Realm: TJsRealm; Kind: TJsErrorKind; const Message: string);
 const
   KindNames: array[TJsErrorKind] of string = ('Error', 'EvalError', 'RangeError', 'ReferenceError',
-    'SyntaxError', 'TypeError', 'URIError', 'AggregateError', 'InternalError');
+    'SyntaxError', 'TypeError', 'URIError', 'AggregateError', 'SuppressedError', 'InternalError');
 begin
   RecordOccurrence(Errors, KindNames[Kind] + ': ' + Copy(Message, 1, 160), Realm);
 end;
