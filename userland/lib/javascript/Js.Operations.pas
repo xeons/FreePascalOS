@@ -127,7 +127,16 @@ function DefineConstructor(R: TJsRealm; Target: TJsObject; const Name: string; C
 procedure SetFunctionName(R: TJsRealm; Target: TJsObject; Key: TJsValue; const Prefix: string);
 { The prototype from a new.target (GetPrototypeFromConstructor). }
 function PrototypeFromConstructor(R: TJsRealm; NewTarget: TJsValue; Fallback: TJsIntrinsic): TJsObject;
+{ GetFunctionRealm: the realm a function object belongs to (a bound
+  function's or a proxy's target's); nil when it threw (a revoked
+  proxy). }
+function FunctionRealm(R: TJsRealm; F: TJsObject): TJsRealm;
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue; inline;
+
+var
+  { A proxy's target (Js.Builtins.Reflect): False when F is no proxy;
+    Target nil when it is revoked. }
+  JsProxyTarget: function(F: TJsObject; out Target: TJsObject): Boolean = nil;
 
 implementation
 
@@ -386,13 +395,66 @@ begin
     Result := -0.0;
 end;
 
+{ Number::exponentiate, its special cases first. }
 function NumberPower(Base, Exponent: Double): Double;
+var
+  OddIntegral: Boolean;
+  Magnitude: Double;
 begin
   if IsNaNDouble(Exponent) then
     Exit(BitsDouble(JsNaN));
   if Exponent = 0 then
     Exit(1);
-  if ((Base = 1) or (Base = -1)) and not IsFiniteDouble(Exponent) then
+  if IsNaNDouble(Base) then
+    Exit(BitsDouble(JsNaN));
+  OddIntegral := IsFiniteDouble(Exponent) and (Int(Exponent) = Exponent) and (Abs(Exponent) < 9007199254740992.0) and
+    Odd(Trunc(Abs(Exponent)));
+  if not IsFiniteDouble(Base) then
+  begin
+    if Base > 0 then
+    begin
+      if Exponent > 0 then
+        Exit(BitsDouble(JsPositiveInfinityBits));
+      Exit(0);
+    end;
+    if Exponent > 0 then
+    begin
+      if OddIntegral then
+        Exit(BitsDouble(JsNegativeInfinityBits));
+      Exit(BitsDouble(JsPositiveInfinityBits));
+    end;
+    if OddIntegral then
+      Exit(-0.0);
+    Exit(0);
+  end;
+  if Base = 0 then
+  begin
+    if DoubleBits(Base) = 0 then
+    begin
+      if Exponent > 0 then
+        Exit(0);
+      Exit(BitsDouble(JsPositiveInfinityBits));
+    end;
+    if Exponent > 0 then
+    begin
+      if OddIntegral then
+        Exit(-0.0);
+      Exit(0);
+    end;
+    if OddIntegral then
+      Exit(BitsDouble(JsNegativeInfinityBits));
+    Exit(BitsDouble(JsPositiveInfinityBits));
+  end;
+  if not IsFiniteDouble(Exponent) then
+  begin
+    Magnitude := Abs(Base);
+    if Magnitude = 1 then
+      Exit(BitsDouble(JsNaN));
+    if (Magnitude > 1) = (Exponent > 0) then
+      Exit(BitsDouble(JsPositiveInfinityBits));
+    Exit(0);
+  end;
+  if (Base < 0) and (Int(Exponent) <> Exponent) then
     Exit(BitsDouble(JsNaN));
   Result := Power(Base, Exponent);
 end;
@@ -887,8 +949,6 @@ var
   Element: TJsValue;
 begin
   Values := nil;
-  if JsIsNullish(Value) then
-    Exit(True);
   if not JsIsObject(Value) then
   begin
     R.ThrowTypeError('CreateListFromArrayLike called on non-object');
@@ -1038,9 +1098,40 @@ begin
   Target.DefineOwnProperty(R, R.Atom(anName), DataDescriptor(Name, PropertyConfigurable), False);
 end;
 
+function FunctionRealm(R: TJsRealm; F: TJsObject): TJsRealm;
+var
+  Target: TJsObject;
+begin
+  while True do
+  begin
+    if F is TJsClosure then
+      Exit(TJsClosure(F).Realm)
+    else if F is TJsNativeFunction then
+    begin
+      if TJsNativeFunction(F).Realm <> nil then
+        Exit(TJsNativeFunction(F).Realm);
+      Exit(R);
+    end
+    else if (F is TJsBoundFunction) and JsIsObject(TJsBoundFunction(F).Target) then
+      F := JsAsObject(TJsBoundFunction(F).Target)
+    else if Assigned(JsProxyTarget) and JsProxyTarget(F, Target) then
+    begin
+      if Target = nil then
+      begin
+        R.ThrowTypeError('Cannot perform operation on a revoked proxy');
+        Exit(nil);
+      end;
+      F := Target;
+    end
+    else
+      Exit(R);
+  end;
+end;
+
 function PrototypeFromConstructor(R: TJsRealm; NewTarget: TJsValue; Fallback: TJsIntrinsic): TJsObject;
 var
   Prototype: TJsValue;
+  Realm: TJsRealm;
 begin
   Result := R.Intrinsics[Fallback];
   if not JsIsObject(NewTarget) then
@@ -1049,7 +1140,12 @@ begin
   if Prototype = JsException then
     Exit(nil);
   if JsIsObject(Prototype) then
-    Result := JsAsObject(Prototype);
+    Exit(JsAsObject(Prototype));
+  { Not an object: the intrinsic of new.target's realm. }
+  Realm := FunctionRealm(R, JsAsObject(NewTarget));
+  if Realm = nil then
+    Exit(nil);
+  Result := Realm.Intrinsics[Fallback];
 end;
 
 end.

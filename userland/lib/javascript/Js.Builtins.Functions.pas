@@ -104,6 +104,9 @@ function ApplyArrayLike(R: TJsRealm; F, This, Source: TJsValue): TJsValue;
 var
   List: TJsValueList;
 begin
+  { Function.prototype.apply: no argument list is none. }
+  if JsIsNullish(Source) then
+    Exit(R.Call(F, This, nil, 0));
   if not CreateListFromArrayLike(R, Source, List) then
     Exit(JsException);
   Result := R.Call(F, This, @List[0], Length(List));
@@ -162,11 +165,15 @@ begin
       Exit(JsException);
     if JsIsNumber(LengthValue) then
     begin
+      { ToIntegerOrInfinity, less the bound arguments, at least +0. }
       NewLength := JsNumberValue(LengthValue);
-      if IsFiniteDouble(NewLength) then
+      if IsNaNDouble(NewLength) then
+        NewLength := 0
+      else if IsFiniteDouble(NewLength) then
         NewLength := Int(NewLength);
-      NewLength := NewLength - (ArgCount - 1);
-      if NewLength < 0 then
+      if ArgCount > 1 then
+        NewLength := NewLength - (ArgCount - 1);
+      if NewLength <= 0 then
         NewLength := 0;
     end;
   end;

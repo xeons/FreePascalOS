@@ -1098,6 +1098,7 @@ var
   Length: SizeInt;
   First, Final, Count, Index: Int64;
   Mark: Integer;
+  Source, Destination: PByte;
 begin
   if not ValidateTypedArray(R, This, 'slice', Target, Length) then
     Exit(JsException);
@@ -1124,7 +1125,12 @@ begin
     begin
       if Count > Made.CurrentLength then
         Count := Made.CurrentLength;
-      Move(Target.ElementAddress(First)^, Made.ElementAddress(0)^, Count * Target.ElementSize);
+      { Byte by byte upwards, as the specification copies: a species
+        array on the same buffer sees the bytes it has just written. }
+      Source := Target.ElementAddress(First);
+      Destination := Made.ElementAddress(0);
+      for Index := 0 to Count * Target.ElementSize - 1 do
+        Destination[Index] := Source[Index];
     end
     else
     begin
@@ -1416,8 +1422,8 @@ var
   Target, Made: TJsTypedArray;
   Length: SizeInt;
   Relative: Double;
-  Actual: Int64;
-  Value: TJsValue;
+  Actual, Index: Int64;
+  Value, Element: TJsValue;
   Mark: Integer;
 begin
   if not ValidateTypedArray(R, This, 'with', Target, Length) then
@@ -1439,8 +1445,26 @@ begin
     Made := CreateSameType(R, Target, Length);
     if Made = nil then
       Exit(JsException);
-    CopyElements(R, Target, 0, Made, 0, Min(Length, Target.CurrentLength));
-    WriteElement(R, Made.ElementKind, Made.ElementAddress(Actual), Value);
+    R.Runtime.PushRoot(JsObjectValue(Made));
+    { The conversions may have shrunk the array: what is gone reads as
+      undefined (a TypeError for BigInts), and an index past the
+      original length is not written. }
+    Index := 0;
+    while Index < Length do
+    begin
+      if Index = Actual then
+        Element := Value
+      else if not Target.IsOutOfBounds and (Index < Target.CurrentLength) then
+        Element := TypedArrayGet(R, Target, Index)
+      else
+      begin
+        Element := ConvertForKind(R, Made.ElementKind, JsUndefined);
+        if Element = JsException then
+          Exit(JsException);
+      end;
+      WriteElement(R, Made.ElementKind, Made.ElementAddress(Index), Element);
+      Inc(Index);
+    end;
   finally
     R.Runtime.PopRoots(Mark);
   end;
