@@ -1830,6 +1830,7 @@ begin
   Result.ParametersLine := FToken.Line;
   Result.ParametersColumn := FToken.Column;
   ParseParameters(Result);
+  Result.Scope.MarkParameterEvals;
   ParseFunctionBody(Result);
   Result.SourceFinish := FPreviousFinish;
   DeclareBlockFunctionVars(FScope, FArena);
@@ -2000,6 +2001,7 @@ begin
     Info.Parameters[Info.ParameterCount] := Parameter;
     Inc(Info.ParameterCount);
   end;
+  Scope.MarkParameterEvals;
   ParseArrowBody(Info);
   DeclareBlockFunctionVars(FScope, FArena);
   PopScope;

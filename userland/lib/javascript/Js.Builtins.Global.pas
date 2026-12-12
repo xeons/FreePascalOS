@@ -52,6 +52,7 @@ uses
   Js.Operations,
   Js.Lexer,
   Js.Compiler,
+  Js.DirectEval,
   Js.Inspect,
   Js.Interpreter;
 
@@ -396,7 +397,7 @@ begin
     ckEval, not JsIsString(Arg(Args, ArgCount, 0))) then
     Exit(JsException);
   try
-    Code := CompileScript(R, StringToUnicode(R.Heap, JsAsString(Source)), '<eval>');
+    Code := CompileIndirectEval(R, StringToUnicode(R.Heap, JsAsString(Source)));
   except
     on Error: EJsSyntaxError do
       Exit(R.ThrowError(ekSyntax, Error.Message));

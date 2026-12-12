@@ -47,9 +47,17 @@ unit Js.DirectEval;
 interface
 
 uses
+  Js.Objects,
+  Js.Functions,
   Js.Interpreter;
 
 procedure InstallDirectEval(R: TJsInterpreterRealm);
+
+{ Indirect eval's code (PerformEval with direct false): sloppy unless
+  it says otherwise, its vars and functions on the global object
+  (deletable), its lexical declarations in a scope of its own, this
+  the global this. Raises EJsSyntaxError. }
+function CompileIndirectEval(R: TJsRealm; const Source: UnicodeString): TJsCode;
 
 implementation
 
@@ -58,8 +66,6 @@ uses
   Js.Values,
   Js.Strings,
   Js.Runtime,
-  Js.Objects,
-  Js.Functions,
   Js.Lexer,
   Js.Ast,
   Js.Parser,
@@ -76,9 +82,24 @@ begin
     Result := Result.Parent.FunctionScope;
 end;
 
+{ An eval in the parameter list of a function that has an arguments
+  binding there (its arguments object, or a parameter of that name in
+  an arrow) may not declare a var arguments. }
+function DeclaresArguments(VariableScope: TJsScope): Boolean;
+var
+  Existing: TJsVariable;
+begin
+  if (VariableScope.Kind <> skFunction) or (VariableScope.Func = nil) then
+    Exit(False);
+  if VariableScope.Func.Kind <> fkArrow then
+    Exit(True);
+  Existing := VariableScope.Find('arguments');
+  Result := (Existing <> nil) and (Existing.Kind = dkParameter);
+end;
+
 { Moves the sloppy eval's var and function declarations out of its
   scope; the names that go to the eval var object in Names. }
-procedure PlaceVarDeclarations(EvalScope, VariableScope: TJsScope; var Names: TJsNameArray);
+procedure PlaceVarDeclarations(EvalScope, VariableScope: TJsScope; InParameters: Boolean; var Names: TJsNameArray);
 var
   Index: Integer;
   Variable, Existing: TJsVariable;
@@ -95,6 +116,8 @@ begin
   for Index := 0 to High(Pending) do
   begin
     Variable := Pending[Index];
+    if InParameters and (Variable.Name = 'arguments') and DeclaresArguments(VariableScope) then
+      raise EJsSyntaxError.CreateAt('Identifier ''arguments'' has already been declared', 1, 1);
     Walk := EvalScope.Parent;
     while Walk <> nil do
     begin
@@ -123,38 +146,24 @@ begin
   end;
 end;
 
-function CompileDirectEval(R: TJsRealm; const Source: UnicodeString; Chain: TJsEvalChain; Caller: TJsCode): TJsCode;
+{ Places the sloppy code's var declarations, resolves and compiles
+  the eval's program. }
+function CompileEvalProgram(R: TJsRealm; const Source: UnicodeString; Program_: TJsNode; VariableScope: TJsScope;
+  InParameters: Boolean; const FileName: string; Module: TJsCell): TJsCode;
 var
-  Arena: TJsAstArena;
-  Parser: TJsParser;
-  Program_: TJsNode;
-  Outer, VariableScope: TJsScope;
   Names: TJsNameArray;
   Context: TJsCompileContext;
   Compiler: TJsFunctionCompiler;
-  FileName: string;
 begin
-  Arena := TJsAstArena.Create;
-  Parser := nil;
-  Context := nil;
+  Names := nil;
+  if not Program_.Func.IsStrict then
+    PlaceVarDeclarations(Program_.Scope, VariableScope, InParameters, Names);
+  ResolveProgram(Program_);
+  Context := TJsCompileContext.Create;
   try
-    Outer := BuildScopes(Chain, Arena);
-    Parser := TJsParser.Create(Source, Arena);
-    Program_ := Parser.ParseEval(Chain.IsStrict, Outer);
-    { this and the others from around it, as in an arrow. }
-    Program_.Func.Kind := fkArrow;
-    Names := nil;
-    VariableScope := VariableScopeOf(Outer);
-    if not Program_.Func.IsStrict then
-      PlaceVarDeclarations(Program_.Scope, VariableScope, Names);
-    ResolveProgram(Program_);
-    FileName := '';
-    if Caller.Source <> nil then
-      FileName := Caller.Source.FileName;
-    Context := TJsCompileContext.Create;
     Context.Realm := R;
     Context.FileName := FileName;
-    Context.Module := Caller.Module;
+    Context.Module := Module;
     Context.Source := TJsSource.Create;
     R.Heap.Register(Context.Source, ckOther);
     Context.Source.FileName := FileName;
@@ -168,6 +177,55 @@ begin
     end;
   finally
     Context.Free;
+  end;
+end;
+
+function CompileDirectEval(R: TJsRealm; const Source: UnicodeString; Chain: TJsEvalChain; Caller: TJsCode): TJsCode;
+var
+  Arena: TJsAstArena;
+  Parser: TJsParser;
+  Program_: TJsNode;
+  Outer: TJsScope;
+  FileName: string;
+begin
+  Arena := TJsAstArena.Create;
+  Parser := nil;
+  try
+    Outer := BuildScopes(Chain, Arena);
+    Parser := TJsParser.Create(Source, Arena);
+    Program_ := Parser.ParseEval(Chain.IsStrict, Outer);
+    { this and the others from around it, as in an arrow. }
+    Program_.Func.Kind := fkArrow;
+    FileName := '';
+    if Caller.Source <> nil then
+      FileName := Caller.Source.FileName;
+    Result := CompileEvalProgram(R, Source, Program_, VariableScopeOf(Outer), Chain.InParameters, FileName,
+      Caller.Module);
+  finally
+    Parser.Free;
+    Arena.Free;
+  end;
+end;
+
+function CompileIndirectEval(R: TJsRealm; const Source: UnicodeString): TJsCode;
+var
+  Arena: TJsAstArena;
+  Parser: TJsParser;
+  Program_: TJsNode;
+  Global: TJsScope;
+begin
+  Arena := TJsAstArena.Create;
+  Parser := nil;
+  try
+    { The global scope: every name found there is a global by name. }
+    Global := TJsScope.Create;
+    Arena.Own(Global);
+    Global.Kind := skScript;
+    Global.FunctionScope := Global;
+    Parser := TJsParser.Create(Source, Arena);
+    Program_ := Parser.ParseEval(False, Global);
+    Result := CompileEvalProgram(R, Source, Program_, Global, False, '<eval>', nil);
+  finally
     Parser.Free;
     Arena.Free;
   end;

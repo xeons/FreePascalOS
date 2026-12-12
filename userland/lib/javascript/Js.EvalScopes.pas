@@ -102,8 +102,10 @@ type
       (nil: this is the outermost). }
     Level: TJsEvalLevel;
     Outer: TJsEvalChain;
-    { A direct eval's chain: whether the eval's code is strict. }
+    { A direct eval's chain: whether the eval's code is strict, and
+      whether the call is in its function's parameter list. }
     IsStrict: Boolean;
+    InParameters: Boolean;
     procedure Trace(Tracer: TJsTracer); override;
     function MemorySize: SizeInt; override;
     function Names: TJsLevelNames;

@@ -262,6 +262,9 @@ type
     function DeclareRestored(const Name: UnicodeString; DeclarationKind: TJsDeclarationKind): TJsVariable;
     procedure AddReference(Node: TJsNode);
     procedure AddChild(Scope: TJsScope);
+    { Marks the direct eval calls among the references (all made while
+      the function's parameters were parsed) as in the parameters. }
+    procedure MarkParameterEvals;
     destructor Destroy; override;
   end;
 
@@ -433,6 +436,8 @@ const
   MemberFlagPrivate = 4;
   { nkCall: eval(...), a direct eval when eval is the intrinsic }
   CallFlagDirectEval = 8;
+  { nkCall: a direct eval in a function's parameter list }
+  CallFlagInParameters = 16;
   { nkUpdate }
   UpdateFlagPrefix = 1;
   { nkYield }
@@ -675,6 +680,16 @@ begin
       FIndexedCount := 0;
       Exit;
     end;
+end;
+
+procedure TJsScope.MarkParameterEvals;
+var
+  Index: Integer;
+begin
+  if HasDirectEval then
+    for Index := 0 to ReferenceCount - 1 do
+      if (References[Index].Kind = nkCall) and ((References[Index].Flags and CallFlagDirectEval) <> 0) then
+        References[Index].Flags := References[Index].Flags or CallFlagInParameters;
 end;
 
 procedure TJsScope.AddChild(Scope: TJsScope);

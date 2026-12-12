@@ -201,7 +201,7 @@ type
     { The kind operand of a dynamic object variable. }
     function DynamicKind(Variable: TJsVariable): Integer;
     { The scopes a direct eval at the current scope sees; its index. }
-    function AddEvalChain: Integer;
+    function AddEvalChain(InParameters: Boolean): Integer;
     function NeedsTdzCheck(Variable: TJsVariable; Reference: TJsNode): Boolean;
     procedure InitializeLexicals(Scope: TJsScope);
 
@@ -748,11 +748,12 @@ begin
   end;
 end;
 
-function TJsCodeBuilder.AddEvalChain: Integer;
+function TJsCodeBuilder.AddEvalChain(InParameters: Boolean): Integer;
 var
   Chain: TJsEvalChain;
 begin
   Chain := BuildEvalChain(Heap, FScope, FStrict);
+  Chain.InParameters := InParameters;
   Result := Length(FEvalChains);
   SetLength(FEvalChains, Result + 1);
   FEvalChains[Result] := Chain;
