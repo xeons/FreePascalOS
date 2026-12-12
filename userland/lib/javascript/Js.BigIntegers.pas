@@ -686,13 +686,63 @@ begin
     Result := '-' + Result;
 end;
 
+{ Bit Position (0 = the lowest) of the magnitude. }
+function DigitBit(const Digits: TJsDigits; Position: Int64): QWord; inline;
+begin
+  Result := (Digits[Position shr 5] shr (Position and 31)) and 1;
+end;
+
+{ Rounded to the nearest Double, ties to even (ECMA-262 Number(bigint)):
+  the top 64 bits and whether any bit below them is set decide it. }
 function BigIntToDouble(Value: TJsBigInt): Double;
 var
+  BitLength, Position, Exponent: Int64;
+  Top: LongWord;
+  Mantissa, Dropped: QWord;
   Index: Integer;
+  Sticky: Boolean;
 begin
-  Result := 0;
-  for Index := High(Value.Digits) downto 0 do
-    Result := Result * 4294967296.0 + Value.Digits[Index];
+  if Length(Value.Digits) = 0 then
+    Exit(0);
+  Top := Value.Digits[High(Value.Digits)];
+  BitLength := Int64(High(Value.Digits)) * 32;
+  while Top <> 0 do
+  begin
+    Inc(BitLength);
+    Top := Top shr 1;
+  end;
+  { Mantissa: bits BitLength-1 down to BitLength-64 (zeros below 0). }
+  Mantissa := 0;
+  for Position := BitLength - 1 downto BitLength - 64 do
+  begin
+    Mantissa := Mantissa shl 1;
+    if Position >= 0 then
+      Mantissa := Mantissa or DigitBit(Value.Digits, Position);
+  end;
+  Sticky := False;
+  if BitLength > 64 then
+  begin
+    for Index := 0 to Integer((BitLength - 64) shr 5) - 1 do
+      if Value.Digits[Index] <> 0 then
+        Sticky := True;
+    for Position := ((BitLength - 64) shr 5) shl 5 to BitLength - 65 do
+      if DigitBit(Value.Digits, Position) <> 0 then
+        Sticky := True;
+  end;
+  Dropped := Mantissa and $7FF;
+  Mantissa := Mantissa shr 11;
+  if (Dropped > $400) or ((Dropped = $400) and (Sticky or Odd(Mantissa))) then
+    Inc(Mantissa);
+  Exponent := BitLength - 53;
+  if Mantissa = QWord(1) shl 53 then
+  begin
+    Mantissa := Mantissa shr 1;
+    Inc(Exponent);
+  end;
+  if Exponent + 53 > 1024 then
+    Result := Infinity
+  else
+    Result := LdExp(Double(Mantissa), Exponent);
   if Value.Negative then
     Result := -Result;
 end;
