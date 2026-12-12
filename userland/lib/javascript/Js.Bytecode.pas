@@ -143,8 +143,10 @@ type
     opCallSpread,         { dst, f, arguments array }
     opNew,                { dst, f, argument count }
     opNewSpread,          { dst, f, arguments array }
-    opSuperCall,          { dst, function, new target, first argument, argument count }
-    opSuperCallSpread,    { dst, function, new target, arguments array }
+    { The super constructor (opGetSuperBase of the active function, taken
+      before the arguments) is checked to be a constructor after them. }
+    opSuperCall,          { dst, super constructor, new target, first argument, argument count }
+    opSuperCallSpread,    { dst, super constructor, new target, arguments array }
     opThrowIfNotHole,     { src: super() called twice }
     opReturn,             { src }
     opReturnUndefined,

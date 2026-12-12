@@ -976,7 +976,7 @@ end;
 
 function TJsExpressionCompiler.CompileSuperCall(Node: TJsNode; Target: Integer): Integer;
 var
-  Mark, FunctionRegister, NewTargetRegister, Base, Count, SpreadArray, Current: Integer;
+  Mark, FunctionRegister, NewTargetRegister, ParentRegister, Base, Count, SpreadArray, Current: Integer;
   Info: TJsFunctionInfo;
 begin
   if Target < 0 then
@@ -996,13 +996,15 @@ begin
     LoadVariable(Info.FunctionVariable, '%function', FunctionRegister, nil);
     LoadVariable(Info.NewTargetVariable, '%newtarget', NewTargetRegister, nil);
   end;
+  ParentRegister := AllocateRegister;
+  Emit(opGetSuperBase, ParentRegister, FunctionRegister);
   Base := FNextRegister;
   CompileArguments(Node, Base, Count, SpreadArray);
   NoteLine(Node);
   if SpreadArray >= 0 then
-    Emit(opSuperCallSpread, Target, FunctionRegister, NewTargetRegister, SpreadArray)
+    Emit(opSuperCallSpread, Target, ParentRegister, NewTargetRegister, SpreadArray)
   else
-    Emit(opSuperCall, Target, FunctionRegister, NewTargetRegister, Base, Count);
+    Emit(opSuperCall, Target, ParentRegister, NewTargetRegister, Base, Count);
   { this is bound once. }
   Current := AllocateRegister;
   if Node.Variable.Captured then

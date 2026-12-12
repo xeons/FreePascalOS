@@ -228,7 +228,7 @@ type
       Writable: Boolean = True): Boolean;
     function ForInStart(Value: TJsValue): TJsValue;
     function ForInNext(Iterator: TJsForInIterator; out Key: TJsValue): Integer;
-    function SuperCall(Function_, NewTarget: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
+    function SuperCall(Parent, NewTarget: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
     function NotCallable(Value: TJsValue): TJsValue;
     { Errors with made messages, apart from the hot functions that throw
       them (as ThrowNamingKey, Js.Conversions). }
@@ -1544,15 +1544,11 @@ begin
   end;
 end;
 
-function TJsInterpreterRealm.SuperCall(Function_, NewTarget: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
-var
-  Parent: TJsObject;
+function TJsInterpreterRealm.SuperCall(Parent, NewTarget: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
 begin
-  if not JsAsObject(Function_).GetPrototype(Self, Parent) then
-    Exit(JsException);
-  if (Parent = nil) or not JsIsConstructor(JsObjectValue(Parent)) then
+  if not JsIsConstructor(Parent) then
     Exit(ThrowTypeError('Super constructor is not a constructor'));
-  Result := Construct(JsObjectValue(Parent), Args, Count, NewTarget);
+  Result := Construct(Parent, Args, Count, NewTarget);
 end;
 
 { Property access }

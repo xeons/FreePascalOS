@@ -141,7 +141,8 @@ begin
       Result_ := Builder.AllocateLocal;
       Builder.Emit(opLoadCallee, Callee);
       Builder.Emit(opLoadNewTarget, NewTarget);
-      Builder.Emit(opSuperCallSpread, Result_, Callee, NewTarget, Builder.FCode.RestRegister);
+      Builder.Emit(opGetSuperBase, Result_, Callee);
+      Builder.Emit(opSuperCallSpread, Result_, Result_, NewTarget, Builder.FCode.RestRegister);
       Builder.Emit(opRunClassFields, Result_, Callee);
       Builder.Emit(opReturn, Result_);
       Builder.FCode.Flags := CodeStrict or CodeClassConstructor or CodeConstructor or CodeDerivedConstructor or
