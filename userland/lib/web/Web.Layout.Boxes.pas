@@ -148,7 +148,10 @@ type
     { Neither it nor a box below it has generated text or touches a
       counter (Web.Layout.Counters passes it by); forgotten when the box
       or something below it changes. }
-    bfCounterFree);
+    bfCounterFree,
+    { position-visibility hides it (CSS Anchor Positioning 1, 4.5): it
+      and its subtree are neither painted nor hit. }
+    bfAnchorHidden);
   TBoxFlags = set of TBoxFlag;
 
   TLayoutBox = class;
@@ -302,6 +305,14 @@ type
       takes from it). }
     PaintStamp, SubtreePaintStamp: LongWord;
     PaintRanges: array of TBoxPaintRange;
+    { An anchored box (CSS Anchor Positioning): while Style is one the
+      layout derived from the element's (its anchor functions resolved,
+      a position-try fallback applied), the element's style and the
+      derived one's serial; AnchorState keeps what the layout found
+      about it from layout to layout (Web.Layout.AnchoredBoxes). }
+    AnchorBase: TCssComputedStyle;
+    AnchorDerivedSerial: LongWord;
+    AnchorState: TObject;
     constructor Create(AKind: TBoxKind; ANode: TNode; AStyle: TCssComputedStyle);
     destructor Destroy; override;
     procedure AppendChild(Child: TLayoutBox);
@@ -474,6 +485,8 @@ begin
   end;
   Inline.Free;
   Style.Release;
+  AnchorBase.Release;
+  AnchorState.Free;
   Dec(LiveBoxCount);
   inherited Destroy;
 end;

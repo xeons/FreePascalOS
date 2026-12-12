@@ -449,6 +449,38 @@ read, so each must cost what the change touched, not the page:
   the blocks it holds; such a block and its children move with the
   inline's relative offset, and getClientRects gives them as the
   inline's parts (empty parts left out of the bounds).
+  The placement itself is `Web.Layout.PositionedPlacement`: with both
+  insets set and no auto margins, justify-self and align-self place the
+  box inside the inset-modified containing block (an overflowing box is
+  kept inside it, as CSS Box Alignment's safe default does).
+- Anchor positioning (CSS Anchor Positioning 1):
+  - anchor() and anchor-size() are calc nodes (`Css.Calc`), allowed
+    only in the insets (both) and in sizes and margins (anchor-size).
+    Layout resolves them through a resolver callback; an anchor that is
+    missing or not acceptable makes the fallback apply, or the property
+    its initial value.
+  - `Web.Layout.Anchors` finds the anchor: the last box with the
+    anchor-name in tree order that is inside the containing block, not
+    the positioned box or inside it, and laid out before it (its outermost
+    absolute ancestor comes earlier). Rectangles are relative to the
+    containing block, with relative offsets and scrolling applied.
+  - `Web.Layout.AnchorStyles` derives a used style from the element's
+    (`TCssComputedStyle.Derive`): anchor functions become lengths, a
+    position-area turns auto insets into 0 and aligns towards the anchor,
+    try tactics flip the insets, margins, sizes, alignment and anchor
+    sides. The element's own style is put back before each layout.
+  - `Web.Layout.AnchoredBoxes` lays out the options: the base style, then
+    each position-try-fallbacks entry (a position-area, or an
+    @position-try block re-cascaded onto the element as the last author
+    declarations, plus tactics). The first that fits in the containing
+    block is used (with position-try-order, the fitting one with the most
+    room); none fitting keeps the base. position-visibility hides the box
+    (`bfAnchorHidden`) when it overflows (no-overflow) or its anchor is
+    clipped out (anchors-visible).
+  - Not done: scroll-following of anchors in scrollers, implicit anchors
+    (popovers, pseudo-elements), anchor-scope, vertical writing modes
+    for position-area and the logical sides, and the CSSOM
+    CSSPositionTryRule.
 - Replaced elements (`Web.Layout.Replaced`): intrinsic sizes from the
   image (or 300x150, or the controls' font-based sizes), the ratio kept
   when one side or a min/max applies; object-fit and object-position

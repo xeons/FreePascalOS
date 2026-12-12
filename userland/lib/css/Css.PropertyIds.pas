@@ -172,7 +172,7 @@ type
     cpOverflowClipMargin, cpShapeOutside, cpShapeMargin, cpShapeImageThreshold, cpOffsetPath,
     cpOffsetDistance, cpOffsetPosition, cpOffsetAnchor, cpOffsetRotate, cpViewTransitionName,
     cpViewTransitionClass, cpAnchorName, cpAnchorScope, cpPositionAnchor, cpPositionVisibility,
-    cpPositionTryOrder, cpPage, cpTimelineScope, cpScrollTimelineName, cpScrollTimelineAxis,
+    cpPositionTryOrder, cpPositionArea, cpPositionTryFallbacks, cpPage, cpTimelineScope, cpScrollTimelineName, cpScrollTimelineAxis,
     cpViewTimelineName, cpViewTimelineAxis, cpAnimationTimeline,
 
     { logical longhands }
@@ -202,7 +202,7 @@ type
     cpColumnRule, cpContainer, cpWhiteSpace, cpTextWrap, cpWebkitTextStroke,
     cpScrollMargin, cpScrollPadding, cpScrollMarginBlock, cpScrollMarginInline, cpScrollPaddingBlock,
     cpScrollPaddingInline, cpOverscrollBehavior, cpContainIntrinsicSize, cpTextEmphasis, cpMarker,
-    cpFontSynthesis, cpPageBreakBefore, cpPageBreakAfter, cpPageBreakInside,
+    cpFontSynthesis, cpPageBreakBefore, cpPageBreakAfter, cpPageBreakInside, cpPositionTry,
 
     { a custom property (--name); its name is kept with the declaration }
     cpCustom);
@@ -215,7 +215,7 @@ const
   FirstLogical = cpMarginBlockStart;
   LastLogical = cpOverscrollBehaviorInline;
   FirstShorthand = cpMargin;
-  LastShorthand = cpPageBreakInside;
+  LastShorthand = cpPositionTry;
   LonghandCount = Ord(Pred(cpMargin));
   PhysicalCount = Ord(cpAnimationTimeline);
 

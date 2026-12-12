@@ -2353,6 +2353,9 @@ var
   Kind: Byte;
   First: Integer;
 begin
+  { position-visibility hid it. }
+  if bfAnchorHidden in Box.Flags then
+    Exit;
   if WithDescendantLayers then
     Kind := RangeLayer
   else

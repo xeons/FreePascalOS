@@ -147,6 +147,7 @@ type
     procedure TakeFrames;
     function FramesNeedUpdate: Boolean;
     function BoxContentSize(Box: TObject; out Width, Height: Double): Boolean;
+    function PositionTryStyleFor(Box: TLayoutBox; const Name: string): TCssComputedStyle;
     function RestyleChangedContainers: Boolean;
     procedure LayOut;
     function GetPaintVersion: LongWord;
@@ -262,7 +263,7 @@ uses
   Math, SysUtils, Web.Atoms, Web.Namespaces, Css.MediaQueries, Css.Keywords, Css.PropertyIds, Css.ComputedValues,
   Web.Style.NodeData, Web.Layout.ImageMemory,
   Web.Layout.Counters, Web.Layout.Dispatch,
-  Web.Layout.Positioned, Web.Layout.BoxGeometry, Web.Text.FontInstances, Web.Svg.InlineImages,
+  Web.Layout.Positioned, Web.Layout.AnchoredBoxes, Web.Layout.BoxGeometry, Web.Text.FontInstances, Web.Svg.InlineImages,
   Web.Layout.ViewportOverflow, Web.Layout.Overflow, Web.Layout.Transforms;
 
 constructor TDocumentLayout.Create(Document: TDocument; Resources: TDocumentResources);
@@ -1169,6 +1170,14 @@ begin
   FImagesWaiting := SweepElementImages(Self, FResources);
 end;
 
+{ The @position-try style of an anchored box's element. }
+function TDocumentLayout.PositionTryStyleFor(Box: TLayoutBox; const Name: string): TCssComputedStyle;
+begin
+  Result := nil;
+  if (Box.Node <> nil) and Box.Node.IsElement and not (bfBefore in Box.Flags) and not (bfAfter in Box.Flags) then
+    Result := FStyler.PositionTryStyle(TElement(Box.Node), Name);
+end;
+
 procedure TDocumentLayout.NoteChange;
 begin
   if (FDocument <> nil) and (FDocument.ParserMutating > 0) then
@@ -1210,9 +1219,12 @@ procedure TDocumentLayout.LayOut;
 var
   Input: TLayoutInput;
   Viewport: TLayoutBox;
+  SavedTryQuery: TPositionTryStyleQuery;
 begin
   Viewport := FRoot;
   EnterPhase(PhaseLayout);
+  SavedTryQuery := PositionTryStyleQuery;
+  PositionTryStyleQuery := @PositionTryStyleFor;
   try
     FillChar(Input, SizeOf(Input), 0);
     Input.AvailableWidth := FViewportWidth;
@@ -1231,6 +1243,7 @@ begin
     FLayoutDirty := False;
     DamageLayout;
   finally
+    PositionTryStyleQuery := SavedTryQuery;
     LeavePhase;
   end;
 end;

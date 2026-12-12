@@ -76,6 +76,7 @@ uses
   Css.LegacyGradients,
   Css.MotionPathParsers,
   Css.EmphasisParsers,
+  Css.AnchorParsers,
   Css.CounterStyles,
   Css.FontFeatureRules,
   Css.Parser,

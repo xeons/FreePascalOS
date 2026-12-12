@@ -151,6 +151,7 @@ begin
     cpPageBreakBefore: Result := Ids([cpBreakBefore]);
     cpPageBreakAfter: Result := Ids([cpBreakAfter]);
     cpPageBreakInside: Result := Ids([cpBreakInside]);
+    cpPositionTry: Result := Ids([cpPositionTryOrder, cpPositionTryFallbacks]);
     cpListStyle: Result := Ids([cpListStylePosition, cpListStyleImage, cpListStyleType]);
     cpTextDecoration: Result := Ids([cpTextDecorationLine, cpTextDecorationStyle, cpTextDecorationColor,
       cpTextDecorationThickness]);
@@ -1576,6 +1577,25 @@ begin
   Result := True;
 end;
 
+{ position-try: <'position-try-order'>? <'position-try-fallbacks'>. }
+function ExpandPositionTry(var Expansion: TExpansion; var Cursor: TCssTokenCursor): Boolean;
+var
+  Order, Fallbacks: TCssValue;
+begin
+  Result := False;
+  Order := ParseLonghandPart(cpPositionTryOrder, Cursor);
+  Fallbacks := ParseLonghandPart(cpPositionTryFallbacks, Cursor);
+  if Fallbacks = nil then
+  begin
+    ReleaseValue(Order);
+    Exit;
+  end;
+  if Order <> nil then
+    Put(Expansion, cpPositionTryOrder, Order);
+  Put(Expansion, cpPositionTryFallbacks, Fallbacks);
+  Result := True;
+end;
+
 function ExpandShorthand(Id: TCssPropertyId; Cursor: TCssTokenCursor; out Values: TCssValueArray): Boolean;
 var
   Expansion: TExpansion;
@@ -1599,6 +1619,7 @@ begin
     cpMarker: Result := ExpandMarker(Expansion, Cursor);
     cpFontSynthesis: Result := ExpandFontSynthesis(Expansion, Cursor);
     cpPageBreakBefore, cpPageBreakAfter, cpPageBreakInside: Result := ExpandPageBreak(Expansion, Cursor);
+    cpPositionTry: Result := ExpandPositionTry(Expansion, Cursor);
     cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpBorderBlockStart, cpBorderBlockEnd,
     cpBorderInlineStart, cpBorderInlineEnd:
       Result := ExpandBorderSides(Expansion, Cursor, [Expansion.Longhands[0]], [Expansion.Longhands[1]],

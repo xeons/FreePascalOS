@@ -155,6 +155,10 @@ type
       whether or not it is styled in place: for content inline SVG's
       <use> instantiates, which may sit in a hidden sprite sheet. }
     function ResolveStyleUnder(Element: TElement; ParentStyle: TCssComputedStyle): TCssComputedStyle;
+    { Element's style with the @position-try rule Name's declarations
+      above the author's (a new reference), nil when there is no such
+      rule or the element has no style. }
+    function PositionTryStyle(Element: TElement; const Name: string): TCssComputedStyle;
     { getComputedStyle's style of the element or one of its pseudo-elements
       (a new reference, nil for a node outside the flat tree): an element
       not styled in place (under display: none) is styled for the asking,
@@ -634,6 +638,28 @@ begin
   { Its presentational hints and style attribute must be parsed. }
   PrepareElement(Element, NodeDataOf(Element));
   Result := FEngine.ResolveStyle(Element, ParentStyle);
+end;
+
+function TDocumentStyler.PositionTryStyle(Element: TElement; const Name: string): TCssComputedStyle;
+var
+  Rule: TCssPositionTryRule;
+  Parent: TNode;
+  ParentStyle: TCssComputedStyle;
+begin
+  Result := nil;
+  if StyleOf(Element) = nil then
+    Exit;
+  Rule := FEngine.FindPositionTry(Name);
+  if Rule = nil then
+    Exit;
+  Parent := StyleParentOf(Element);
+  while (Parent <> nil) and not Parent.IsElement and not (Parent is TDocument) do
+    Parent := StyleParentOf(Parent);
+  ParentStyle := nil;
+  if (Parent <> nil) and Parent.IsElement then
+    ParentStyle := StyleOf(Parent);
+  PrepareElement(Element, NodeDataOf(Element));
+  Result := FEngine.ResolvePositionTryStyle(Element, ParentStyle, Rule.Declarations);
 end;
 
 procedure TDocumentStyler.NoteStyleChange;

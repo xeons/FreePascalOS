@@ -734,6 +734,11 @@ begin
     cpPageBreakInside:
       if (Parts[0] = 'auto') or (Parts[0] = 'avoid') then
         Result := Parts[0];
+    cpPositionTry:
+      if Parts[0] = 'normal' then
+        Result := Parts[1]
+      else
+        Result := Parts[0] + ' ' + Parts[1];
     cpBorderTop, cpBorderRight, cpBorderBottom, cpBorderLeft, cpBorderBlockStart, cpBorderBlockEnd,
     cpBorderInlineStart, cpBorderInlineEnd:
       Result := BorderSideText(Parts[0], Parts[1], Parts[2], cpBorderTopWidth, cpBorderTopStyle,

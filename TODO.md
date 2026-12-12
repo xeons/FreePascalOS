@@ -1807,8 +1807,13 @@ cortex-a72` (see "The AArch64 port" in docs/Architecture.md).
   - [x] 5. @starting-style, @scope, @counter-style (list markers use it),
         @font-palette-values, @font-feature-values
   - [x] 6. attr() in any property
-  - [ ] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
-        position-try-fallbacks and @position-try (the names are parsed)
+  - [x] 6b. Anchor positioning: anchor(), anchor-size(), position-area,
+        position-try-fallbacks, @position-try, position-try-order and
+        position-visibility (docs/architecture/web-layout.md)
+  - [ ] 6c. Anchor positioning left: anchors inside scrollers following
+        the scroll, implicit anchors (popover, ::before/::after), anchor-scope,
+        vertical writing modes, the CSSPositionTryRule CSSOM, a stricter
+        position-try-fallbacks grammar
   - [x] 7. Legacy -webkit- gradients
   - [x] 8. Relative colors from currentcolor or a relative color
   - [x] 9. Missing pseudo-elements and classes (parsed; ::highlight(),
