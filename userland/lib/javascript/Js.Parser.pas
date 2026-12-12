@@ -445,7 +445,8 @@ begin
     jwYield:
       Result := not (FInGenerator or FStrict);
     jwAwait:
-      Result := not (FInAsync or FInStaticBlock);
+      { Reserved in module code, at any depth. }
+      Result := not (FInAsync or FInStaticBlock or ModuleGoal);
   else
     Result := True;
   end;
@@ -613,6 +614,10 @@ begin
       if not ((Existing.Kind = dkParameter) and (Kind = dkVar)) then
         FailRedeclared(Token, Name);
     end;
+    { A module's top-level functions are lexical declarations. }
+    if (Target.Kind = skModule) and (Kind in [dkVar, dkFunction]) and (Existing.Kind in [dkVar, dkFunction]) and
+      ((Kind = dkFunction) or (Existing.Kind = dkFunction)) then
+      FailRedeclared(Token, Name);
     if (Kind = dkFunction) and (Existing.Kind in [dkVar, dkParameter, dkFunction]) then
       Existing.Kind := dkFunction;
     Exit(Existing);
@@ -700,7 +705,8 @@ begin
   if not IsIdentifierToken then
   begin
     if (FToken.Kind = tkIdentifier) and (FToken.Word = jwYield) and not FInGenerator and not FStrict then
-    else if (FToken.Kind = tkIdentifier) and (FToken.Word = jwAwait) and not FInAsync and not FInStaticBlock then
+    else if (FToken.Kind = tkIdentifier) and (FToken.Word = jwAwait) and not FInAsync and not FInStaticBlock and
+      not ModuleGoal then
     else
       Unexpected;
   end;
@@ -733,6 +739,7 @@ begin
     Strict := True;
     FInAsync := True;
     ModuleGoal := True;
+    FLexer.ModuleGoal := True;
     Info.ModuleSyntax := TJsModuleSyntax.Create;
     FArena.Own(Info.ModuleSyntax);
   end;
@@ -1213,8 +1220,14 @@ begin
           AddLocalExport('default', Result.Text, NameToken);
           Exit;
         end;
-        Expression := ParseAssignment;
-        ConsumeSemicolon;
+        if FToken.Kind = tkClass then
+          { export default class {}: a declaration, ended by its brace. }
+          Expression := ParseClass(True, FToken)
+        else
+        begin
+          Expression := ParseAssignment;
+          ConsumeSemicolon;
+        end;
         Variable := DeclareName('*default*', dkLet, NameToken);
         if Variable <> nil then
           Variable.DeclarationStart := 0;
@@ -2488,7 +2501,7 @@ begin
   SavedStrict := FStrict;
   FStrict := True;
   if IsIdentifierToken or ((FToken.Kind = tkIdentifier) and (FToken.Word = jwAwait) and not FInAsync and
-    not FInStaticBlock) then
+    not FInStaticBlock and not ModuleGoal) then
   begin
     Name := TokenText;
     Next;
@@ -3814,7 +3827,7 @@ begin
   begin
     if (FToken.Word = jwLet) and not FStrict then
     else if (FToken.Word = jwYield) and not FInGenerator and not FStrict then
-    else if (FToken.Word = jwAwait) and not FInAsync and not FInStaticBlock then
+    else if (FToken.Word = jwAwait) and not FInAsync and not FInStaticBlock and not ModuleGoal then
     else if (FToken.Word = jwStatic) and not FStrict then
     else
       Unexpected;

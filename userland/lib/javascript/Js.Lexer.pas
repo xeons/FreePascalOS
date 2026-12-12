@@ -145,6 +145,7 @@ type
     { A token has been read: --> no longer starts a comment at the
       beginning of the input (after only spaces and comments). }
     FTokenSeen: Boolean;
+    FModuleGoal: Boolean;
     { The names met so far, each kept once: a name written a thousand
       times is one string and one index. Dense arrays by index, and an
       open addressing table by hash. }
@@ -204,6 +205,8 @@ type
     function IsReservedName(Name: Integer): Boolean; inline;
     { Interned names, by a token's Name. }
     property Names: TJsNameList read FNames;
+    { Module code: no HTML-like comments (Annex B is for scripts). }
+    property ModuleGoal: Boolean read FModuleGoal write FModuleGoal;
   end;
 
 function IsIdentifierStart(Character: LongWord): Boolean;
@@ -661,8 +664,8 @@ begin
       Inc(FPosition);
     end;
   end
-  else if ((Character = '<') and (Peek(1) = '!') and (Peek(2) = '-') and (Peek(3) = '-')) or
-    ((Character = '-') and (Peek(1) = '-') and (Peek(2) = '>') and (FNewline or not FTokenSeen)) then
+  else if not FModuleGoal and (((Character = '<') and (Peek(1) = '!') and (Peek(2) = '-') and (Peek(3) = '-')) or
+    ((Character = '-') and (Peek(1) = '-') and (Peek(2) = '>') and (FNewline or not FTokenSeen))) then
   begin
     { An HTML-like comment (Annex B). }
     while (FPosition <= FLength) and not IsLineTerminator(FText[FPosition]) do
