@@ -314,6 +314,14 @@ begin
   SleepMilliseconds(30);
   Check(ReadTimerDescriptor(Timer, Expirations) = ErrorNone, 'timer descriptors: read');
   Check(Expirations >= 2, 'timer descriptors: periods counted');
+  { A 5 ms period can expire again between a read and the next look
+    on a slow machine, so readiness after a read is checked with a
+    period far away. }
+  SetSpecification(Setting, 1000000, 60000000000);
+  Check(SetTimerDescriptor(Timer, 0, Setting) = ErrorNone, 'timer descriptors: armed with a long period');
+  Check(WaitForEventWithOptions(Timer^.Ready, WorkerWaitMilliseconds, False) = WaitSignaled,
+    'timer descriptors: the first expiry of a long period');
+  Check(ReadTimerDescriptor(Timer, Expirations) = ErrorNone, 'timer descriptors: read the first expiry');
   Check(TimerDescriptorReadiness(Timer) = 0, 'timer descriptors: not ready once read');
   SetSpecification(Setting, 0, 0);
   Check(SetTimerDescriptor(Timer, 0, Setting) = ErrorNone, 'timer descriptors: stopped');
