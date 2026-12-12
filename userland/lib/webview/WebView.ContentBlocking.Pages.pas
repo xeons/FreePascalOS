@@ -525,6 +525,23 @@ begin
   end;
 end;
 
+{ The topmost http(s) page above and including Source in this content
+  process: the tab's page, whose trust (uBO's pageStore.isTrusted, by
+  the tab's URL) covers its frames too. }
+function TopPageUrlOf(Source: TBindingContext): string;
+var
+  Context: TBindingContext;
+begin
+  Result := '';
+  Context := Source;
+  while Context <> nil do
+  begin
+    if (Context.Document <> nil) and IsWebUrl(Context.Document.Url) then
+      Result := Context.Document.Url;
+    Context := Context.ParentContext;
+  end;
+end;
+
 procedure RunScriptlets(Context: TBindingContext; const Code: string);
 var
   Value: TJsValue;
@@ -565,6 +582,8 @@ begin
   if (Blocker = nil) or (Context.Document = nil) then
     Exit;
   PageUrl := FilterUrlOf(Context, Source);
+  if (Source <> nil) and Blocker.PageTrusted(TopPageUrlOf(Source)) then
+    Exit;
   if not Blocker.PageFiltersFor(PageUrl, AncestorHostnamesOf(Source), Filters, NoSpecific) then
     Exit;
   Code := Blocker.ScriptletCodeFor(Filters);

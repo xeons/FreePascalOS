@@ -3269,6 +3269,9 @@ See docs/architecture/content-blocking.md.
       switch in Options > Content
 - [x] The grid scrolls when the page used more domains than fit; a zapper
       history (undo)
+- [x] The pop-up's power switch clicks (it was a bare control that never
+      did) and offers uBO's reload button after a change; a trusted tab's
+      frames get no scriptlets or response filters (`TestSiteTurnedOff`)
 - [x] Runtime list fetching and updates through libhttp following
       `! Expires:` (non-redistributable lists only this way), lists added
       by address; a user image recompiled on a thread and given to

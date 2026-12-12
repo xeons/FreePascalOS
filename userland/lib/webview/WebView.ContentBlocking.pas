@@ -930,6 +930,10 @@ begin
       Exit;
     if (DocumentUrl <> '') and (DocumentExceptedLocked(DocumentUrl) or FPolicy.IsTrusted(DocumentUrl)) then
       Exit;
+    { A trusted tab's frames are left alone too (uBO: by the tab's URL). }
+    TabUrl := TabUrlLocked(Request, Kind, DocumentUrl);
+    if (TabUrl <> '') and FPolicy.IsTrusted(TabUrl) then
+      Exit;
     FDetails.Prepare(Url, DocumentUrl, Kind, Request.Method);
     { "$header=": not for the page itself (uBO: filterOnHeaders). }
     if Kind <> RequestMainFrame then
