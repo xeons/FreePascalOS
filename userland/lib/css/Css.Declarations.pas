@@ -362,7 +362,7 @@ begin
   AllUnparsed := True;
   for Index := 0 to High(Values) do
   begin
-    if Values[Index] <> Values[0] then
+    if not Values[Index].Equals(Values[0]) then
       AllSame := False;
     if (Values[Index].Kind <> vkUnparsed) or (Values[Index].Shorthand <> Ord(Id)) then
       AllUnparsed := False;
@@ -454,8 +454,10 @@ var
   Longhands: TCssPropertyIdArray;
   Values: TCssValueArray;
   Index: Integer;
+  Important: Boolean;
 begin
   Result := '';
+  Important := False;
   Id := PropertyByName(Name);
   if Id = cpCustom then
   begin
@@ -472,6 +474,12 @@ begin
     begin
       Declaration := Find(Longhands[Index]);
       if Declaration = nil then
+        Exit;
+      { Longhands of different importance make no shorthand (CSSOM
+        getPropertyValue). }
+      if Index = 0 then
+        Important := Declaration^.Important
+      else if Declaration^.Important <> Important then
         Exit;
       Values[Index] := Declaration^.Value;
     end;
