@@ -93,6 +93,11 @@ type
     { The program's matcher (shared by the regexps of the program: a
       match runs to its end without calling scripts). }
     Matcher: TRxMatcher;
+    { The realm that made it, and whether its matches update the RegExp
+      statics: made by that realm's RegExp itself (not a subclass or
+      another realm's constructor). }
+    Realm: TJsRealm;
+    LegacyFeaturesEnabled: Boolean;
     destructor Destroy; override;
     procedure Trace(Tracer: TJsTracer); override;
     function MemorySize: SizeInt; override;
@@ -254,7 +259,7 @@ begin
   Target.Matcher := TRxMatcher(Compiled.Matcher);
   Target.Source := Pattern;
   Target.FlagBits := Bits;
-  Result := Target.Put(R, R.Atom(anLastIndex), JsInteger(0));
+  Result := SetPropertyByKey(R, JsObjectValue(Target), R.Atom(anLastIndex), JsInteger(0), True);
 end;
 
 function NewRegExpObject(R: TJsRealm; Prototype: TJsObject): TJsRegExp;
@@ -268,26 +273,51 @@ begin
   Result := JsIsObject(Value) and (JsAsObject(Value) is TJsRegExp);
 end;
 
+{ IsRegExp: Symbol.match when the object has one, else whether it is a
+  regexp. False after throwing (Thrown set). }
+function IsRegExpPattern(R: TJsRealm; Pattern: TJsValue; out Thrown: Boolean): Boolean;
+var
+  Matcher: TJsValue;
+begin
+  Thrown := False;
+  if not JsIsObject(Pattern) then
+    Exit(False);
+  Matcher := JsAsObject(Pattern).GetValue(R, R.Runtime.SymbolValue(wsMatch));
+  if Matcher = JsException then
+  begin
+    Thrown := True;
+    Exit(False);
+  end;
+  if Matcher <> JsUndefined then
+    Exit(ToBoolean(Matcher));
+  Result := IsRegExpObject(Pattern);
+end;
+
+{ ToString of a pattern or flags argument: the empty string for
+  undefined; nil after throwing. }
+function PatternText(R: TJsRealm; Value: TJsValue): TJsString;
+begin
+  if Value = JsUndefined then
+    Result := R.Runtime.EmptyString
+  else
+    Result := ToJsString(R, Value);
+end;
+
 function RegExpConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Pattern, Flags, Constructor_, Source: TJsValue;
-  PatternText, FlagText: TJsString;
+  Pattern, Flags, Constructor_: TJsValue;
+  Source, FlagText: TJsString;
   Prototype: TJsObject;
   Target: TJsRegExp;
-  IsPattern: Boolean;
-  Matcher: TJsValue;
+  IsPattern, Thrown: Boolean;
+  Mark: Integer;
 begin
   Pattern := Arg(Args, ArgCount, 0);
   Flags := Arg(Args, ArgCount, 1);
-  IsPattern := IsRegExpObject(Pattern);
-  if not IsPattern and JsIsObject(Pattern) then
-  begin
-    Matcher := JsAsObject(Pattern).GetValue(R, R.Runtime.SymbolValue(wsMatch));
-    if Matcher = JsException then
-      Exit(JsException);
-    IsPattern := (Matcher <> JsUndefined) and ToBoolean(Matcher);
-  end;
+  IsPattern := IsRegExpPattern(R, Pattern, Thrown);
+  if Thrown then
+    Exit(JsException);
   if (NewTarget = JsUndefined) and IsPattern and (Flags = JsUndefined) then
   begin
     Constructor_ := JsAsObject(Pattern).GetValue(R, R.ConstructorKey);
@@ -296,62 +326,54 @@ begin
     if Constructor_ = JsObjectValue(Callee) then
       Exit(Pattern);
   end;
+  { The pattern and flags (ToString'd after the prototype is found). }
   if IsRegExpObject(Pattern) then
   begin
-    PatternText := TJsRegExp(JsAsObject(Pattern)).Source;
     if Flags = JsUndefined then
-      FlagText := FlagsString(R, TJsRegExp(JsAsObject(Pattern)).FlagBits)
-    else
-    begin
-      FlagText := ToJsString(R, Flags);
-      if FlagText = nil then
-        Exit(JsException);
-    end;
+      Flags := JsStringValue(FlagsString(R, TJsRegExp(JsAsObject(Pattern)).FlagBits));
+    Pattern := JsStringValue(TJsRegExp(JsAsObject(Pattern)).Source);
   end
-  else
+  else if IsPattern then
   begin
-    if IsPattern then
-    begin
-      Source := JsAsObject(Pattern).GetValue(R, R.Atom(anSource));
-      if Source = JsException then
-        Exit(JsException);
-      if Flags = JsUndefined then
-      begin
-        Flags := JsAsObject(Pattern).GetValue(R, R.Atom(anFlags));
-        if Flags = JsException then
-          Exit(JsException);
-      end;
-      Pattern := Source;
-    end;
-    if Pattern = JsUndefined then
-      PatternText := R.Runtime.EmptyString
-    else
-    begin
-      PatternText := ToJsString(R, Pattern);
-      if PatternText = nil then
-        Exit(JsException);
-    end;
-    if Flags = JsUndefined then
-      FlagText := R.Runtime.EmptyString
-    else
-    begin
-      FlagText := ToJsString(R, Flags);
-      if FlagText = nil then
-        Exit(JsException);
-    end;
-  end;
-  if NewTarget = JsUndefined then
-    Prototype := R.Intrinsics[inRegExpPrototype]
-  else
-  begin
-    Prototype := PrototypeFromConstructor(R, NewTarget, inRegExpPrototype);
-    if Prototype = nil then
+    Constructor_ := JsAsObject(Pattern).GetValue(R, R.Atom(anSource));
+    if Constructor_ = JsException then
       Exit(JsException);
+    if Flags = JsUndefined then
+    begin
+      Flags := JsAsObject(Pattern).GetValue(R, R.Atom(anFlags));
+      if Flags = JsException then
+        Exit(JsException);
+    end;
+    Pattern := Constructor_;
   end;
-  Target := NewRegExpObject(R, Prototype);
-  if not Initialize(R, Target, PatternText, FlagText) then
-    Exit(JsException);
-  Result := JsObjectValue(Target);
+  Mark := R.Runtime.PushRoot(Pattern);
+  R.Runtime.PushRoot(Flags);
+  try
+    if NewTarget = JsUndefined then
+      Prototype := R.Intrinsics[inRegExpPrototype]
+    else
+    begin
+      Prototype := PrototypeFromConstructor(R, NewTarget, inRegExpPrototype);
+      if Prototype = nil then
+        Exit(JsException);
+    end;
+    Target := NewRegExpObject(R, Prototype);
+    R.Runtime.PushRoot(JsObjectValue(Target));
+    Target.Realm := R;
+    Target.LegacyFeaturesEnabled := (NewTarget = JsUndefined) or (NewTarget = JsObjectValue(R.Intrinsics[inRegExp]));
+    Source := PatternText(R, Pattern);
+    if Source = nil then
+      Exit(JsException);
+    R.Runtime.PushRoot(JsStringValue(Source));
+    FlagText := PatternText(R, Flags);
+    if FlagText = nil then
+      Exit(JsException);
+    if not Initialize(R, Target, Source, FlagText) then
+      Exit(JsException);
+    Result := JsObjectValue(Target);
+  finally
+    R.Runtime.PopRoots(Mark);
+  end;
 end;
 
 { exec }
@@ -427,7 +449,10 @@ begin
     Exit(JsNull);
   end;
   Captures := Copy(Target.Matcher.Captures);
-  RecordLegacyMatch(R, Text, Captures, Target.Program_.GroupCount);
+  if Target.LegacyFeaturesEnabled then
+    RecordLegacyMatch(R, Text, Captures, Target.Program_.GroupCount)
+  else
+    InvalidateLegacyMatch(R);
   if Global or Sticky then
     if not SetLastIndex(R, Target, Captures[1]) then
       Exit(JsException);
@@ -474,6 +499,7 @@ var
   Index, Start, Finish: Integer;
   Pair: TJsArray;
   IndexGroups: TJsObject;
+  Key, Value: TJsValue;
 begin
   Result := R.NewArray(0);
   for Index := 0 to Program_.GroupCount do
@@ -494,8 +520,15 @@ begin
   begin
     IndexGroups := R.NewObject(nil);
     for Index := 0 to High(Program_.GroupNames) do
-      IndexGroups.CreateDataProperty(R, JsStringValue(R.Runtime.Atoms.Intern(NewStringFromUnicode(R.Heap,
-        Program_.GroupNames[Index].Name))), Result.Elements^[Program_.GroupNames[Index].Group]);
+    begin
+      { A name shared by groups in different alternatives: the one that
+        matched. }
+      Key := JsStringValue(R.Runtime.Atoms.Intern(NewStringFromUnicode(R.Heap, Program_.GroupNames[Index].Name)));
+      Value := Result.Elements^[Program_.GroupNames[Index].Group];
+      if (Value = JsUndefined) and (IndexGroups.HasProperty(R, Key) > 0) then
+        Continue;
+      IndexGroups.CreateDataProperty(R, Key, Value);
+    end;
     Result.CreateDataProperty(R, R.Atom(anGroups), JsObjectValue(IndexGroups));
   end
   else
@@ -707,8 +740,12 @@ var
 begin
   if not ThisRegExp(R, This, Target) then
     Exit(JsException);
+  if (Target.Realm <> R) or not Target.LegacyFeaturesEnabled then
+    Exit(R.ThrowTypeError('RegExp.prototype.compile called on a regexp of a subclass or another realm'));
   if IsRegExpObject(Arg(Args, ArgCount, 0)) then
   begin
+    if Arg(Args, ArgCount, 1) <> JsUndefined then
+      Exit(R.ThrowTypeError('RegExp.prototype.compile: flags given with a regexp'));
     Pattern := TJsRegExp(JsAsObject(Args^[0])).Source;
     Flags := FlagsString(R, TJsRegExp(JsAsObject(Args^[0])).FlagBits);
   end
@@ -888,8 +925,9 @@ function RegExpSymbolSearch(R: TJsRealm; const This: TJsValue; Args: PJsValueArr
 var
   Target: TJsObject;
   Text: TJsString;
-  Previous, Outcome: TJsValue;
+  Previous, Current, Outcome: TJsValue;
   Captures: TRxCaptures;
+  Mark: Integer;
 begin
   if not JsIsObject(This) then
     Exit(R.ThrowTypeError('RegExp.prototype[Symbol.search] called on non-object'));
@@ -901,13 +939,23 @@ begin
   if Previous = JsException then
     Exit(JsException);
   if not SameValue(Previous, JsInteger(0), R.Heap) then
-    if not Target.Put(R, R.Atom(anLastIndex), JsInteger(0)) then
+    if not SetPropertyByKey(R, This, R.Atom(anLastIndex), JsInteger(0), True) then
       Exit(JsException);
-  Outcome := RegExpExecMatch(R, Target, Text, Captures);
-  if Outcome = JsException then
-    Exit(JsException);
-  if not Target.Put(R, R.Atom(anLastIndex), Previous) then
-    Exit(JsException);
+  Mark := R.Runtime.PushRoot(Previous);
+  try
+    Outcome := RegExpExecMatch(R, Target, Text, Captures);
+    if Outcome = JsException then
+      Exit(JsException);
+    R.Runtime.PushRoot(Outcome);
+    Current := Target.GetValue(R, R.Atom(anLastIndex));
+    if Current = JsException then
+      Exit(JsException);
+    if not SameValue(Current, Previous, R.Heap) then
+      if not SetPropertyByKey(R, This, R.Atom(anLastIndex), Previous, True) then
+        Exit(JsException);
+  finally
+    R.Runtime.PopRoots(Mark);
+  end;
   if Outcome = JsNull then
     Exit(JsInteger(-1));
   if Outcome = JsTrue then
@@ -1154,80 +1202,229 @@ begin
   end;
 end;
 
+{ split }
+
+{ Whether a splitter's matches can be found with its matcher directly:
+  a regexp of the realm's RegExp with only its lastIndex of its own and
+  the built-in exec inherited, so that the specification's exec calls
+  at each position could run no script and nobody sees its lastIndex. }
+function IsIntactSplitter(R: TJsRealm; Splitter: TJsObject): Boolean;
+var
+  Prototype: TJsObject;
+  Desc: TJsPropertyDescriptor;
+  Exec: TJsObject;
+begin
+  Prototype := R.Intrinsics[inRegExpPrototype];
+  if not (Splitter is TJsRegExp) or (Splitter.Proto <> Prototype) or (Splitter.Shape.PropertyCount <> 1) then
+    Exit(False);
+  if (Prototype.GetOwnProperty(R, R.Atom(anExec), Desc) <= 0) or DescriptorIsAccessor(Desc) or
+    not JsIsObject(Desc.Value) then
+    Exit(False);
+  Exec := JsAsObject(Desc.Value);
+  Result := (Exec is TJsNativeFunction) and (TJsNativeFunction(Exec).Callback = @RegExpPrototypeExec);
+end;
+
+{ After a piece of a split: the texts of the match's groups, from the
+  captures of a built-in match (Captures, with GroupCount) or from the
+  exec result object (elements 1 to length - 1). JsTrue when the limit
+  is not reached, JsFalse when it is, JsException. }
+function AppendSplitGroups(R: TJsRealm; Created: TJsArray; Limit: LongWord; Text: TJsString; Outcome: TJsValue;
+  const Captures: TRxCaptures; GroupCount: Integer): TJsValue;
+var
+  Length_: Int64;
+  Index: Integer;
+  Group: TJsValue;
+begin
+  if Outcome <> JsTrue then
+  begin
+    if not LengthOfArrayLike(R, JsAsObject(Outcome), Length_) then
+      Exit(JsException);
+    GroupCount := Max(Length_ - 1, 0);
+  end;
+  for Index := 1 to GroupCount do
+  begin
+    if Outcome = JsTrue then
+      Group := CaptureValue(R, Text, Captures, Index)
+    else
+    begin
+      Group := JsAsObject(Outcome).GetValue(R, JsInteger(Index));
+      if Group = JsException then
+        Exit(JsException);
+    end;
+    AppendElement(R, Created, Group);
+    if Created.ArrayLength >= Limit then
+      Exit(JsFalse);
+  end;
+  Result := JsTrue;
+end;
+
+{ Split with an intact splitter: its matcher searches for the next
+  position where it matches (what trying each position in turn finds). }
+function SplitDirectly(R: TJsRealm; Splitter: TJsRegExp; Text: TJsString; Limit: LongWord; Unicode: Boolean;
+  Created: TJsArray): TJsValue;
+var
+  Previous, Position, Finish: Integer;
+  Matcher: TRxMatcher;
+  Outcome: TRxOutcome;
+begin
+  Result := JsObjectValue(Created);
+  Matcher := Splitter.Matcher;
+  if Text.Length = 0 then
+  begin
+    if Matcher.MatchAt(Text, 0) = roNoMatch then
+      AppendElement(R, Created, JsStringValue(Text));
+    Exit;
+  end;
+  Previous := 0;
+  Position := 0;
+  while Position < Text.Length do
+  begin
+    Outcome := Matcher.Search(Text, Position, False);
+    if Outcome = roOutOfMemory then
+      Exit(R.ThrowRangeError('Out of memory matching the regular expression'));
+    if Outcome = roInterrupted then
+    begin
+      R.Runtime.InterruptRequested := False;
+      R.Runtime.Terminating := True;
+      Exit(R.ThrowError(ekInternal, 'Script interrupted'));
+    end;
+    if (Outcome = roNoMatch) or (Matcher.Captures[0] >= Text.Length) then
+      Break;
+    RecordLegacyMatch(R, Text, Matcher.Captures, Splitter.Program_.GroupCount);
+    Position := Matcher.Captures[0];
+    Finish := Min(Matcher.Captures[1], Text.Length);
+    if Finish = Previous then
+    begin
+      Position := AdvanceIndex(Text, Position, Unicode);
+      Continue;
+    end;
+    AppendElement(R, Created, JsStringValue(SubStringOf(R, Text, Previous, Position - Previous)));
+    if (Created.ArrayLength >= Limit) or (AppendSplitGroups(R, Created, Limit, Text, JsTrue, Matcher.Captures,
+      Splitter.Program_.GroupCount) <> JsTrue) then
+      Exit;
+    Previous := Finish;
+    Position := Finish;
+  end;
+  AppendElement(R, Created, JsStringValue(SubStringOf(R, Text, Previous, Text.Length - Previous)));
+end;
+
+{ Split as the specification says: the splitter's exec tried at each
+  position, sticky. }
+function SplitByExec(R: TJsRealm; Splitter: TJsObject; Text: TJsString; Limit: LongWord; Unicode: Boolean;
+  Created: TJsArray): TJsValue;
+var
+  Previous, Position, Finish: Int64;
+  Outcome, Appended: TJsValue;
+  Captures: TRxCaptures;
+  OutcomeRoot, GroupCount: Integer;
+begin
+  Result := JsObjectValue(Created);
+  if Text.Length = 0 then
+  begin
+    Outcome := RegExpExecMatch(R, Splitter, Text, Captures);
+    if Outcome = JsException then
+      Exit(JsException);
+    if Outcome = JsNull then
+      AppendElement(R, Created, JsStringValue(Text));
+    Exit;
+  end;
+  Previous := 0;
+  Position := 0;
+  OutcomeRoot := R.Runtime.PushRoot(JsUndefined);
+  while Position < Text.Length do
+  begin
+    if not SetLastIndex(R, Splitter, Position) then
+      Exit(JsException);
+    Outcome := RegExpExecMatch(R, Splitter, Text, Captures);
+    if Outcome = JsException then
+      Exit(JsException);
+    if Outcome = JsNull then
+    begin
+      Position := AdvanceIndex(Text, Position, Unicode);
+      Continue;
+    end;
+    R.Runtime.SetRoot(OutcomeRoot, Outcome);
+    if not GetLastIndex(R, Splitter, Finish) then
+      Exit(JsException);
+    Finish := Min(Finish, Text.Length);
+    if Finish = Previous then
+    begin
+      Position := AdvanceIndex(Text, Position, Unicode);
+      Continue;
+    end;
+    AppendElement(R, Created, JsStringValue(SubStringOf(R, Text, Previous, Position - Previous)));
+    if Created.ArrayLength >= Limit then
+      Exit;
+    GroupCount := 0;
+    if Outcome = JsTrue then
+      GroupCount := TJsRegExp(Splitter).Program_.GroupCount;
+    Appended := AppendSplitGroups(R, Created, Limit, Text, Outcome, Captures, GroupCount);
+    if Appended <> JsTrue then
+    begin
+      if Appended = JsException then
+        Exit(JsException);
+      Exit;
+    end;
+    Previous := Finish;
+    Position := Finish;
+  end;
+  AppendElement(R, Created, JsStringValue(SubStringOf(R, Text, Previous, Text.Length - Previous)));
+end;
+
 function RegExpSymbolSplit(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Target: TJsRegExp;
-  Text: TJsString;
+  Target, Splitter: TJsObject;
+  Text, Flags: TJsString;
+  Constructor_, SplitterValue: TJsValue;
+  Pair: array[0..1] of TJsValue;
   Limit: LongWord;
   Created: TJsArray;
-  Previous, Position, Finish, Index, Mark: Integer;
-  Matcher: TRxMatcher;
-  Outcome: TRxOutcome;
   Unicode: Boolean;
+  Mark: Integer;
 begin
-  if not ThisRegExp(R, This, Target) then
-    Exit(JsException);
+  if not JsIsObject(This) then
+    Exit(R.ThrowTypeError('RegExp.prototype[Symbol.split] called on non-object'));
+  Target := JsAsObject(This);
   Text := ToJsString(R, Arg(Args, ArgCount, 0));
   if Text = nil then
     Exit(JsException);
-  Text.Flatten(R.Heap);
-  Limit := High(LongWord);
-  if Arg(Args, ArgCount, 1) <> JsUndefined then
-    if not ToUint32(R, Args^[1], Limit) then
-      Exit(JsException);
-  Created := R.NewArray(0);
-  Result := JsObjectValue(Created);
-  if Limit = 0 then
-    Exit;
-  Matcher := Target.Matcher;
-  Unicode := (Target.FlagBits and (FlagUnicode or FlagUnicodeSets)) <> 0;
-  Mark := R.Runtime.PushRoot(Result);
+  Mark := R.Runtime.PushRoot(JsStringValue(Text));
   try
-    if Text.Length = 0 then
-    begin
-      if Matcher.MatchAt(Text, 0) = roNoMatch then
-        AppendElement(R, Created, JsStringValue(Text));
-      Exit;
-    end;
-    Previous := 0;
-    Position := 0;
-    while Position < Text.Length do
-    begin
-      { The next position from here where the splitter matches (the
-        specification tries each in turn). }
-      Outcome := Matcher.Search(Text, Position, False);
-      if Outcome = roOutOfMemory then
-        Exit(R.ThrowRangeError('Out of memory matching the regular expression'));
-      if Outcome = roInterrupted then
-      begin
-        R.Runtime.Terminating := True;
-        Exit(R.ThrowError(ekInternal, 'Script interrupted'));
-      end;
-      if (Outcome = roNoMatch) or (Matcher.Captures[0] >= Text.Length) then
-        Break;
-      Position := Matcher.Captures[0];
-      Finish := Matcher.Captures[1];
-      if Finish > Text.Length then
-        Finish := Text.Length;
-      if Finish = Previous then
-      begin
-        Position := AdvanceIndex(Text, Position, Unicode);
-        Continue;
-      end;
-      AppendElement(R, Created, JsStringValue(SubStringOf(R, Text, Previous, Position - Previous)));
-      if Created.ArrayLength >= Limit then
-        Exit;
-      for Index := 1 to Target.Program_.GroupCount do
-      begin
-        AppendElement(R, Created, CaptureValue(R, Text, Matcher.Captures, Index));
-        if Created.ArrayLength >= Limit then
-          Exit;
-      end;
-      Previous := Finish;
-      Position := Finish;
-    end;
-    AppendElement(R, Created, JsStringValue(SubStringOf(R, Text, Previous, Text.Length - Previous)));
+    Constructor_ := SpeciesConstructor(R, Target, JsObjectValue(R.Intrinsics[inRegExp]));
+    if Constructor_ = JsException then
+      Exit(JsException);
+    R.Runtime.PushRoot(Constructor_);
+    if not FlagsOf(R, Target, Flags) then
+      Exit(JsException);
+    R.Runtime.PushRoot(JsStringValue(Flags));
+    Unicode := HasFlag(Flags, 'u') or HasFlag(Flags, 'v');
+    Pair[0] := This;
+    if HasFlag(Flags, 'y') then
+      Pair[1] := JsStringValue(Flags)
+    else
+      Pair[1] := JsStringValue(ConcatStrings(R.Heap, Flags, JsAsString(R.NewString('y'))));
+    R.Runtime.PushRoot(Pair[1]);
+    SplitterValue := R.Construct(Constructor_, @Pair[0], 2, Constructor_);
+    if SplitterValue = JsException then
+      Exit(JsException);
+    R.Runtime.PushRoot(SplitterValue);
+    if not JsIsObject(SplitterValue) then
+      Exit(R.ThrowTypeError('RegExp species constructor did not return an object'));
+    Splitter := JsAsObject(SplitterValue);
+    Created := R.NewArray(0);
+    R.Runtime.PushRoot(JsObjectValue(Created));
+    Limit := High(LongWord);
+    if Arg(Args, ArgCount, 1) <> JsUndefined then
+      if not ToUint32(R, Args^[1], Limit) then
+        Exit(JsException);
+    if Limit = 0 then
+      Exit(JsObjectValue(Created));
+    Text.Flatten(R.Heap);
+    if (Constructor_ = JsObjectValue(R.Intrinsics[inRegExp])) and IsIntactSplitter(R, Splitter) then
+      Result := SplitDirectly(R, TJsRegExp(Splitter), Text, Limit, Unicode, Created)
+    else
+      Result := SplitByExec(R, Splitter, Text, Limit, Unicode, Created);
   finally
     R.Runtime.PopRoots(Mark);
   end;

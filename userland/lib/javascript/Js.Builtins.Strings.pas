@@ -58,7 +58,8 @@ uses
 procedure InstallString(R: TJsInterpreterRealm);
 { GetSubstitution: the replacement text with $ patterns expanded.
   Captures holds the groups (undefined for a group that did not take
-  part); NamedGroups is undefined or an object. }
+  part); NamedGroups is undefined or an object. nil after throwing (a
+  named group's getter or ToString). }
 function GetSubstitution(R: TJsRealm; Matched, Text: TJsString; Position: Integer; const Captures: TJsValueList;
   NamedGroups: TJsValue; Replacement: TJsString): TJsString;
 { Count units of the flat Text from Start: the shared strings when
@@ -811,14 +812,15 @@ begin
           end;
           GroupName := JsStringValue(SubString(R.Heap, Replacement, Index + 2, Close - Index - 2));
           Capture := GetProperty(R, NamedGroups, GroupName);
-          if (Capture <> JsException) and (Capture <> JsUndefined) then
+          if Capture = JsException then
+            Exit(nil);
+          if Capture <> JsUndefined then
           begin
             Piece := ToJsString(R, Capture);
-            if Piece <> nil then
-            begin
-              Piece.Flatten(R.Heap);
-              AddString(Builder, Piece, 0, Piece.Length);
-            end;
+            if Piece = nil then
+              Exit(nil);
+            Piece.Flatten(R.Heap);
+            AddString(Builder, Piece, 0, Piece.Length);
           end;
           Index := Close + 1;
         end;
