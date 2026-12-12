@@ -205,6 +205,30 @@ begin
   Result := R.Call(Then_, This, @Pair[0], 2);
 end;
 
+{ PromiseResolve(C, x): x itself when it is a promise made by C. }
+function PromiseResolveWith(R: TJsRealm; const Constructor_, Value: TJsValue): TJsValue;
+var
+  Made: TJsValue;
+  Capability: TJsCapability;
+begin
+  if not JsIsObject(Constructor_) then
+    Exit(R.ThrowTypeError('PromiseResolve called on non-object'));
+  if JsIsPromise(Value) then
+  begin
+    Made := JsAsObject(Value).GetValue(R, R.ConstructorKey);
+    if Made = JsException then
+      Exit(JsException);
+    if Made = Constructor_ then
+      Exit(Value);
+  end;
+  if not NewPromiseCapability(R, Constructor_, Capability) then
+    Exit(JsException);
+  Made := Value;
+  if R.Call(Capability.Resolve, JsUndefined, @Made, 1) = JsException then
+    Exit(JsException);
+  Result := Capability.Promise;
+end;
+
 { The functions finally passes to then: call onFinally, then pass the
   value on (Magic 0) or throw the reason again (Magic 1). }
 function FinallyValueThunk(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -219,42 +243,56 @@ end;
 function FinallyReaction(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Outcome: TJsValue;
-  Promise: TJsPromise;
+  Outcome, Promise: TJsValue;
   Thunk: TJsNativeFunction;
   Then_, Argument: TJsValue;
+  Mark: Integer;
 begin
   Outcome := R.Call(Callee.Data, JsUndefined, nil, 0);
   if Outcome = JsException then
     Exit(JsException);
-  Promise := PromiseResolveIntrinsic(R, Outcome);
-  if Promise = nil then
-    Exit(JsException);
-  Thunk := NewNativeFunctionWithKey(R, R.Atom(anEmpty), @FinallyValueThunk, 0, Callee.Magic);
-  Thunk.Data := Arg(Args, ArgCount, 0);
-  Then_ := Promise.GetValue(R, R.Atom(anThen));
-  if Then_ = JsException then
-    Exit(JsException);
-  Argument := JsObjectValue(Thunk);
-  Result := R.Call(Then_, JsObjectValue(Promise), @Argument, 1);
+  { PromiseResolve(C, result), C the species constructor finally found
+    (Data2). }
+  Mark := R.Runtime.PushRoot(Outcome);
+  try
+    Promise := PromiseResolveWith(R, Callee.Data2, Outcome);
+    if Promise = JsException then
+      Exit(JsException);
+    R.Runtime.PushRoot(Promise);
+    Thunk := NewNativeFunctionWithKey(R, R.Atom(anEmpty), @FinallyValueThunk, 0, Callee.Magic);
+    Thunk.Data := Arg(Args, ArgCount, 0);
+    Argument := JsObjectValue(Thunk);
+    R.Runtime.PushRoot(Argument);
+    Then_ := GetProperty(R, Promise, R.Atom(anThen));
+    if Then_ = JsException then
+      Exit(JsException);
+    Result := R.Call(Then_, Promise, @Argument, 1);
+  finally
+    R.Runtime.PopRoots(Mark);
+  end;
 end;
 
 function PromiseFinally(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  OnFinally, Then_: TJsValue;
+  OnFinally, Then_, Constructor_: TJsValue;
   Pair: array[0..1] of TJsValue;
   Fulfilled, Rejected: TJsNativeFunction;
 begin
   if not JsIsObject(This) then
     Exit(R.ThrowTypeError('Promise.prototype.finally called on non-object'));
+  Constructor_ := SpeciesConstructor(R, JsAsObject(This), JsObjectValue(R.Intrinsics[inPromise]));
+  if Constructor_ = JsException then
+    Exit(JsException);
   OnFinally := Arg(Args, ArgCount, 0);
   if JsIsCallable(OnFinally) then
   begin
     Fulfilled := NewNativeFunctionWithKey(R, R.Atom(anEmpty), @FinallyReaction, 1, 0);
     Fulfilled.Data := OnFinally;
+    Fulfilled.Data2 := Constructor_;
     Rejected := NewNativeFunctionWithKey(R, R.Atom(anEmpty), @FinallyReaction, 1, 1);
     Rejected.Data := OnFinally;
+    Rejected.Data2 := Constructor_;
     Pair[0] := JsObjectValue(Fulfilled);
     Pair[1] := JsObjectValue(Rejected);
   end
@@ -272,27 +310,14 @@ end;
 function PromiseResolveStatic(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Value, Constructor_: TJsValue;
+  Value: TJsValue;
   Capability: TJsCapability;
 begin
   if not JsIsObject(This) then
     Exit(R.ThrowTypeError('PromiseResolve called on non-object'));
   Value := Arg(Args, ArgCount, 0);
   if Callee.Magic = 0 then
-  begin
-    if JsIsPromise(Value) then
-    begin
-      Constructor_ := JsAsObject(Value).GetValue(R, R.ConstructorKey);
-      if Constructor_ = JsException then
-        Exit(JsException);
-      if Constructor_ = This then
-        Exit(Value);
-    end;
-    if not NewPromiseCapability(R, This, Capability) then
-      Exit(JsException);
-    if R.Call(Capability.Resolve, JsUndefined, @Value, 1) = JsException then
-      Exit(JsException);
-  end
+    Exit(PromiseResolveWith(R, This, Value))
   else
   begin
     if not NewPromiseCapability(R, This, Capability) then
@@ -318,27 +343,41 @@ begin
   Result := JsObjectValue(Outcome);
 end;
 
+{ Promise.try: a callback's promise of the receiver's kind is given as it
+  is (PromiseResolve); a throw rejects a new one. }
 function PromiseTry(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Capability: TJsCapability;
   Outcome: TJsValue;
+  Mark: Integer;
 begin
-  if not NewPromiseCapability(R, This, Capability) then
-    Exit(JsException);
+  if not JsIsObject(This) then
+    Exit(R.ThrowTypeError('Promise.try called on non-object'));
   if ArgCount > 1 then
     Outcome := R.Call(Arg(Args, ArgCount, 0), JsUndefined, @Args^[1], ArgCount - 1)
   else
     Outcome := R.Call(Arg(Args, ArgCount, 0), JsUndefined, nil, 0);
-  if Outcome = JsException then
+  if Outcome <> JsException then
   begin
-    Outcome := R.Runtime.TakeException;
+    Mark := R.Runtime.PushRoot(Outcome);
+    Result := PromiseResolveWith(R, This, Outcome);
+    R.Runtime.PopRoots(Mark);
+    Exit;
+  end;
+  if R.Runtime.Terminating then
+    Exit(JsException);
+  Outcome := R.Runtime.TakeException;
+  Mark := R.Runtime.PushRoot(Outcome);
+  try
+    if not NewPromiseCapability(R, This, Capability) then
+      Exit(JsException);
     if R.Call(Capability.Reject, JsUndefined, @Outcome, 1) = JsException then
       Exit(JsException);
-  end
-  else if R.Call(Capability.Resolve, JsUndefined, @Outcome, 1) = JsException then
-    Exit(JsException);
-  Result := Capability.Promise;
+    Result := Capability.Promise;
+  finally
+    R.Runtime.PopRoots(Mark);
+  end;
 end;
 
 { Combinators: all (0), allSettled (1), any (2), race (3). The shared
@@ -363,16 +402,29 @@ var
   Entry: TJsObject;
   Value, Error: TJsValue;
   Kind: Integer;
+  Shared: TJsArray;
 begin
   Result := JsUndefined;
-  { Each element function settles once. }
-  if Callee.HostData <> nil then
-    Exit;
-  Callee.HostData := Pointer(1);
+  Kind := Callee.Magic;
+  { Each element settles once: allSettled's two functions of an element
+    share the flag (their Data2: [index, already called]). }
+  if Kind in [1, 2] then
+  begin
+    Shared := TJsArray(JsAsObject(Callee.Data2));
+    if Shared.Elements^[1] = JsTrue then
+      Exit;
+    Shared.Elements^[1] := JsTrue;
+    Index := JsAsInteger(Shared.Elements^[0]);
+  end
+  else
+  begin
+    if Callee.HostData <> nil then
+      Exit;
+    Callee.HostData := Pointer(1);
+    Index := JsAsInteger(Callee.Data2);
+  end;
   State := JsAsObject(Callee.Data);
   Values := TJsArray(JsAsObject(State.Elements^[StateValues]));
-  Index := JsAsInteger(Callee.Data2);
-  Kind := Callee.Magic;
   Value := Arg(Args, ArgCount, 0);
   case Kind of
     0: Values.CreateDataProperty(R, JsInteger(Index), Value);
@@ -419,6 +471,7 @@ var
   Index, Mark, Kind: Integer;
   OnFulfilled, OnRejected: TJsValue;
   Element: TJsNativeFunction;
+  Shared: TJsArray;
   Pair: array[0..1] of TJsValue;
 
   function Abrupt: TJsValue;
@@ -487,7 +540,11 @@ begin
           begin
             OnFulfilled := MakeElement(1);
             OnRejected := MakeElement(2);
-            TJsNativeFunction(JsAsObject(OnRejected)).Data2 := JsInteger(Index);
+            Shared := R.NewArray(0);
+            AppendElement(R, Shared, JsInteger(Index));
+            AppendElement(R, Shared, JsFalse);
+            TJsNativeFunction(JsAsObject(OnFulfilled)).Data2 := JsObjectValue(Shared);
+            TJsNativeFunction(JsAsObject(OnRejected)).Data2 := JsObjectValue(Shared);
           end;
         CombineAny:
           begin
@@ -532,13 +589,13 @@ begin
           Reason := JsObjectValue(R.NewError(ekAggregate, 'All promises were rejected'));
           JsAsObject(Reason).DefineData(R, R.Atom(anErrors), JsObjectValue(Values), PropertyHidden);
           if R.Call(Capability.Reject, JsUndefined, @Reason, 1) = JsException then
-            Exit(JsException);
+            Exit(Abrupt);
         end
         else
         begin
           Value := JsObjectValue(Values);
           if R.Call(Capability.Resolve, JsUndefined, @Value, 1) = JsException then
-            Exit(JsException);
+            Exit(Abrupt);
         end;
       end;
     end;
