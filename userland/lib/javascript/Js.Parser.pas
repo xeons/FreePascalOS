@@ -124,6 +124,8 @@ type
       element of a literal, parentheses that may be arrow parameters, a
       for-in/of head): its cover error goes on to the enclosing one. }
     FDeferCoverError: Boolean;
+    { The async of an async function declaration (where it starts). }
+    FAsyncToken: TJsToken;
     { Where the last await (a name or an expression) and the last yield
       expression were met, outside nested functions: an arrow's
       parameters may contain neither (an async arrow's no await). }
@@ -1198,6 +1200,7 @@ begin
           Peeked := PeekToken;
           if (Peeked.Kind = tkFunction) and not Peeked.NewlineBefore then
           begin
+            FAsyncToken := FToken;
             Next;
             Result := ParseFunctionDeclaration(True, True);
             AddLocalExport('default', Result.A.Text, NameToken);
@@ -1339,6 +1342,7 @@ begin
     Peeked := PeekToken;
     if (Peeked.Kind = tkFunction) and not Peeked.NewlineBefore then
     begin
+      FAsyncToken := FToken;
       Next;
       Exit(ParseFunctionDeclaration(True));
     end;
@@ -1818,7 +1822,11 @@ var
   Outer: TJsScope;
   Existing: TJsVariable;
 begin
-  StartToken := FToken;
+  { The source text of an async function starts at async. }
+  if IsAsync then
+    StartToken := FAsyncToken
+  else
+    StartToken := FToken;
   Expect(tkFunction);
   IsGenerator := Accept(tkStar);
   NameToken := FToken;
@@ -2283,6 +2291,8 @@ begin
   if IsContextual(jwStatic) and NextIsKeyStart then
   begin
     Next;
+    { A method's source text starts after static. }
+    StartToken := FToken;
     IsStatic := True;
     Result.Flags := Result.Flags or PropertyFlagStatic;
     if FToken.Kind = tkLeftBrace then
