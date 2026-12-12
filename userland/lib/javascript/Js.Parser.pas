@@ -2164,9 +2164,15 @@ procedure TJsParser.ParseArrowBody(Info: TJsFunctionInfo);
 var
   SavedStrict, SavedGenerator, SavedAsync, SavedStaticBlock, NoIn: Boolean;
   SavedLabelBase, SavedLoop, SavedSwitch: Integer;
+  SavedAwait, SavedAwaitExpression, SavedYield: Integer;
 begin
   NoIn := FArrowNoIn;
   FArrowNoIn := False;
+  { The body's await and yield are its own, not those of an arrow head
+    around it (async (a = async () => await 1) => 0). }
+  SavedAwait := FLastAwait;
+  SavedAwaitExpression := FLastAwaitExpression;
+  SavedYield := FLastYield;
   SavedStaticBlock := FInStaticBlock;
   FInStaticBlock := False;
   SavedStrict := FStrict;
@@ -2185,6 +2191,9 @@ begin
   else
     Info.ExpressionBody := ParseAssignment(NoIn);
   Info.SourceFinish := FPreviousFinish;
+  FLastAwait := SavedAwait;
+  FLastAwaitExpression := SavedAwaitExpression;
+  FLastYield := SavedYield;
   FStrict := SavedStrict;
   FInGenerator := SavedGenerator;
   FInAsync := SavedAsync;
