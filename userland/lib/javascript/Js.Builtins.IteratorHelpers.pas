@@ -824,7 +824,9 @@ var
   function Native(const Name: string; Callback: TJsNativeCallback; Length: Integer;
     Magic: Integer = 0): TJsValue;
   begin
+    { A root at once: the next helper's allocation can collect. }
     Result := JsObjectValue(NewNativeFunction(R, Name, Callback, Length, Magic));
+    R.Runtime.PushRoot(Result);
   end;
 
   { Every method of the object Builtins.Name onto Target. }

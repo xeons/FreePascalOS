@@ -147,6 +147,13 @@ var
   Factory, Value: TJsValue;
   Mark: Integer;
 begin
+  { The helpers are roots before anything is allocated: compiling and
+    running the source can collect, and a helper made just before is
+    held by nothing else (it would be swept while the factory's
+    environment keeps it). }
+  Mark := R.Runtime.RootMark;
+  for Value in Helpers do
+    R.Runtime.PushRoot(Value);
   Code := SharedScriptsOf(R.Runtime).Find(Source, FileName);
   if Code = nil then
   begin
@@ -159,11 +166,10 @@ begin
   if Factory = JsException then
   begin
     R.Runtime.TakeException;
+    R.Runtime.PopRoots(Mark);
     Exit(JsException);
   end;
-  Mark := R.Runtime.PushRoot(Factory);
-  for Value in Helpers do
-    R.Runtime.PushRoot(Value);
+  R.Runtime.PushRoot(Factory);
   if Length(Helpers) = 0 then
     Result := R.Call(Factory, JsUndefined, nil, 0)
   else
@@ -191,10 +197,16 @@ begin
     Helpers[3] := R.GlobalObject.GetValue(R, R.Intern('TypeError'));
     Helpers[4] := SymbolConstructor.GetValue(R, R.Intern('asyncIterator'));
     Helpers[5] := SymbolConstructor.GetValue(R, R.Intern('iterator'));
+    { Each native helper is a root as soon as it is made: the next one's
+      allocation can collect. }
     Helpers[6] := JsObjectValue(NewNativeFunction(R, 'isConstructor', @HelperIsConstructor, 1));
+    R.Runtime.PushRoot(Helpers[6]);
     Helpers[7] := JsObjectValue(NewNativeFunction(R, 'toLength', @HelperToLength, 1));
+    R.Runtime.PushRoot(Helpers[7]);
     Helpers[8] := JsObjectValue(NewNativeFunction(R, 'toObject', @HelperToObject, 1));
+    R.Runtime.PushRoot(Helpers[8]);
     Helpers[9] := JsObjectValue(NewNativeFunction(R, 'arrayCreate', @HelperArrayCreate, 1));
+    R.Runtime.PushRoot(Helpers[9]);
     Builtins := RunSelfHosted(R, FromAsyncSource, '<builtin>', Helpers);
     if Builtins = JsException then
       Exit;
