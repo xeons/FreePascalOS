@@ -53,8 +53,44 @@ type
 
 function BlockDeviceSizeInBytes(Device: PBlockDevice): QWord;
 function BlockDeviceIsReadOnly(Device: PBlockDevice): Boolean;
+function BlockDeviceIsRemoved(Device: PBlockDevice): Boolean;
+
+{ The devices a driver may look for (a journal on its own device): the
+  harness lists them. }
+procedure SetBlockDevices(const Devices: array of PBlockDevice);
+function BlockDeviceCount: Integer;
+function BlockDeviceAt(Index: Integer): PBlockDevice;
 
 implementation
+
+var
+  Listed: array of PBlockDevice;
+
+procedure SetBlockDevices(const Devices: array of PBlockDevice);
+var
+  Index: Integer;
+begin
+  SetLength(Listed, Length(Devices));
+  for Index := 0 to High(Devices) do
+    Listed[Index] := Devices[Index];
+end;
+
+function BlockDeviceCount: Integer;
+begin
+  Result := Length(Listed);
+end;
+
+function BlockDeviceAt(Index: Integer): PBlockDevice;
+begin
+  if (Index < 0) or (Index >= Length(Listed)) then
+    Exit(nil);
+  Result := Listed[Index];
+end;
+
+function BlockDeviceIsRemoved(Device: PBlockDevice): Boolean;
+begin
+  Result := Device^.IsRemoved;
+end;
 
 function BlockDeviceSizeInBytes(Device: PBlockDevice): QWord;
 begin

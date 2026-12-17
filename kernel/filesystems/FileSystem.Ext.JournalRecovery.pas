@@ -34,6 +34,11 @@
   The log is circular: after its last block it goes on at the first log
   block. Afterwards the journal is marked empty, with the next sequence
   number, and the caller clears the volume's needs-recovery mark.
+
+  With fast commits (FileSystem.Ext.FastCommit) for the transaction after
+  the last one committed, the journal is left as it is: the caller
+  replays them on the mounted volume, then closes the log
+  (CloseRecoveredLog).
 }
 unit FileSystem.Ext.JournalRecovery;
 
@@ -44,17 +49,24 @@ interface
 
 uses
   FileSystem.Types,
-  FileSystem.Ext.Transactions;
+  FileSystem.Ext.Transactions,
+  FileSystem.Ext.FastCommit;
 
 { Replays Journal's log, if any, and marks the journal empty. Journal
   has its format, runs, geometry and Superblock filled in. Returns how
-  many blocks were replayed in ReplayedBlocks. }
-function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord): TFileSystemStatus;
+  many blocks were replayed in ReplayedBlocks. Fast commits still to be
+  replayed come back in FastCommits (then the journal is left as it is). }
+function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord;
+  out FastCommits: TFastCommitLog): TFileSystemStatus;
+{ Marks the journal empty, the next transaction to be Sequence, once
+  what its log held is on the disk. }
+function CloseRecoveredLog(Journal: PExtJournal; Sequence: LongWord): TFileSystemStatus;
 
 implementation
 
 uses
   Runtime.Memory,
+  Runtime.Checksums,
   Memory.KernelHeap,
   Io.BlockDevice,
   Io.BlockCache,
@@ -88,12 +100,16 @@ type
     RevokeCapacity: LongWord;
     Replayed: QWord;
     Failed: Boolean;
+    { Version 1 checksums: the CRC-32 of the transaction's descriptor and
+      logged blocks so far, and whether a commit carried one. }
+    TransactionCrc: LongWord;
+    ChecksumSeen: Boolean;
   end;
 
 function NextLogBlock(Journal: PExtJournal; Block: QWord): QWord;
 begin
   Result := Block + 1;
-  if Result >= Journal^.TotalBlocks then
+  if Result >= Journal^.LogLimit then
     Result := Journal^.FirstLogBlock;
 end;
 
@@ -102,7 +118,7 @@ var
   Address: QWord;
 begin
   Address := JournalBlockAddress(Journal, Block);
-  Result := (Address <> 0) and VolumeRead(Journal^.Volume, Address, Journal^.Format.BlockSize, Destination);
+  Result := (Address <> 0) and ReadJournalBytes(Journal, Address, Journal^.Format.BlockSize, Destination);
 end;
 
 function SequenceIsBefore(Left, Right: LongWord): Boolean;
@@ -272,8 +288,8 @@ begin
   end;
   { The checksum covers the block as logged, still escaped. A damaged
     copy is left out: the block keeps what it has. }
-  if HasChecksumV3(Format) and
-     (ReadBigEndian32(Tag + TagChecksumV3) <> LoggedBlockChecksum(Format, Sequence, Recovery.Data)) then
+  if HasBlockChecksums(Format) and
+     not TagChecksumMatches(Format, Tag, LoggedBlockChecksum(Format, Sequence, Recovery.Data)) then
     Exit;
   if (Flags and JournalTagEscaped) <> 0 then
     WriteBigEndian32(Recovery.Data, JournalMagic);
@@ -308,7 +324,14 @@ begin
     Flags := TagFlagsAt(Tag);
     Result := NextLogBlock(Journal, Result);
     if Pass = PassReplay then
-      ReplayLoggedBlock(Recovery, Tag, Flags, Result, Sequence);
+      ReplayLoggedBlock(Recovery, Tag, Flags, Result, Sequence)
+    else if (Pass = PassScan) and HasChecksumV1(Format) then
+    begin
+      if ReadLogBlock(Journal, Result, Recovery.Data) then
+        Recovery.TransactionCrc := Crc32BigEndianUpdate(Recovery.TransactionCrc, Recovery.Data, Format.BlockSize)
+      else
+        Recovery.Failed := True;
+    end;
     Position := Position + TagSize(Format);
     if (Flags and JournalTagSameUuid) = 0 then
       Position := Position + JournalUuidSize;
@@ -332,6 +355,7 @@ begin
   LogBlock := Recovery.StartBlock;
   Sequence := Recovery.StartSequence;
   Steps := 0;
+  Recovery.TransactionCrc := Crc32InitialValue;
   while Steps < Journal^.TotalBlocks do
   begin
     if (Pass <> PassScan) and (Sequence = Recovery.EndSequence) then
@@ -344,6 +368,9 @@ begin
         begin
           if (Pass = PassScan) and not BlockTailIsValid(Format, Recovery.Buffer) then
             Break;
+          if Pass = PassScan then
+            Recovery.TransactionCrc := Crc32BigEndianUpdate(Recovery.TransactionCrc, Recovery.Buffer,
+              Format.BlockSize);
           LogBlock := ProcessDescriptor(Recovery, LogBlock, Sequence, Pass);
           { The tags were read from Recovery.Buffer; it is reused below. }
         end;
@@ -356,9 +383,11 @@ begin
         end;
       JournalBlockCommit:
         begin
-          if (Pass = PassScan) and not CommitChecksumIsValid(Format, Recovery.Buffer) then
+          if (Pass = PassScan) and
+             not CommitChecksumIsValid(Format, Recovery.Buffer, Recovery.TransactionCrc, Recovery.ChecksumSeen) then
             Break;
-          Inc(Sequence);
+          Recovery.TransactionCrc := Crc32InitialValue;
+          Sequence := NextSequence(Sequence);
           if Pass = PassScan then
             Recovery.EndSequence := Sequence;
         end;
@@ -370,20 +399,36 @@ begin
   end;
 end;
 
-function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord): TFileSystemStatus;
+function CloseRecoveredLog(Journal: PExtJournal; Sequence: LongWord): TFileSystemStatus;
+begin
+  { The replayed blocks must be on the disk before the log is given up. }
+  if not FlushJournal(Journal) then
+    Exit(StatusIoError);
+  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
+  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Sequence);
+  if not WriteJournalSuperblock(Journal) or not FlushJournal(Journal) then
+    Exit(StatusIoError);
+  Journal^.Sequence := Sequence;
+  Result := StatusSuccess;
+end;
+
+function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord;
+  out FastCommits: TFastCommitLog): TFileSystemStatus;
 var
   Recovery: TRecovery;
 begin
   ReplayedBlocks := 0;
+  FillMemory(@FastCommits, SizeOf(FastCommits), 0);
   FillMemory(@Recovery, SizeOf(Recovery), 0);
   Recovery.Journal := Journal;
   Recovery.StartBlock := ReadBigEndian32(@Journal^.Superblock[JournalSuperblockStart]);
   Recovery.StartSequence := ReadBigEndian32(@Journal^.Superblock[JournalSuperblockSequence]);
   Recovery.EndSequence := Recovery.StartSequence;
+  Recovery.TransactionCrc := Crc32InitialValue;
 
   if Recovery.StartBlock <> 0 then
   begin
-    if (Recovery.StartBlock < Journal^.FirstLogBlock) or (Recovery.StartBlock >= Journal^.TotalBlocks) then
+    if (Recovery.StartBlock < Journal^.FirstLogBlock) or (Recovery.StartBlock >= Journal^.LogLimit) then
       Exit(StatusCorrupted);
     Recovery.Buffer := PByte(AllocateKernelMemory(Journal^.Format.BlockSize));
     Recovery.Data := PByte(AllocateKernelMemory(Journal^.Format.BlockSize));
@@ -405,15 +450,24 @@ begin
   end;
   ReplayedBlocks := Recovery.Replayed;
 
-  { The replayed blocks must be on the disk before the log is given up. }
-  if not FlushCachedDevice(Journal^.Volume^.Device) then
-    Exit(StatusIoError);
-  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
-  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Recovery.EndSequence + 1);
-  if not WriteJournalSuperblock(Journal) or not FlushCachedDevice(Journal^.Volume^.Device) then
-    Exit(StatusIoError);
-  Journal^.Sequence := Recovery.EndSequence + 1;
-  Result := StatusSuccess;
+  { Fast commits count only in a journal that needed recovery. }
+  if Recovery.StartBlock <> 0 then
+  begin
+    Result := ReadFastCommits(Journal, Recovery.EndSequence, FastCommits);
+    if Result <> StatusSuccess then
+      Exit;
+    if FastCommits.Length > 0 then
+    begin
+      FastCommits.Sequence := Recovery.EndSequence;
+      if not FlushJournal(Journal) then
+      begin
+        FreeFastCommitLog(FastCommits);
+        Exit(StatusIoError);
+      end;
+      Exit(StatusSuccess);
+    end;
+  end;
+  Result := CloseRecoveredLog(Journal, NextSequence(Recovery.EndSequence));
 end;
 
 end.

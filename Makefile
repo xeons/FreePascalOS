@@ -1044,8 +1044,7 @@ FILE_SYSTEM_IMAGE_TEST := build/tools/FileSystemImageTest
 FILE_SYSTEM_IMAGES := build/tools/fs-images
 FILE_SYSTEM_FUZZ_ITERATIONS ?= 400
 
-$(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas tools/FileSystemImageTest/ImageHarness.pas \
-		tools/FileSystemImageTest/ImageMutations.pas $(wildcard tools/FileSystemImageTest/stubs/*.pas) \
+$(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(wildcard tools/FileSystemImageTest/*.pas) $(wildcard tools/FileSystemImageTest/stubs/*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.Ext*.pas) $(wildcard kernel/filesystems/FileSystem.Fat*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.ExFat*.pas) kernel/filesystems/FileSystem.Types.pas
 	@mkdir -p build/tools/fs-image-units
@@ -1057,8 +1056,9 @@ $(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py
 
 .PHONY: file-system-image-test
 file-system-image-test: $(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
+	$(FILE_SYSTEM_IMAGE_TEST) --hashes $(FILE_SYSTEM_IMAGES)/HASHES
 	$(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
-	@for image in ext2 ext4 ext4-plain fat12 fat16 exfat; do \
+	@for image in ext2 ext4 ext4-plain ext4-htree-plain ext4-sparse-plain ext4-inline-plain ext4-fast-commits ext4-casefold fat12 fat16 exfat; do \
 		$(FILE_SYSTEM_IMAGE_TEST) --fuzz $(FILE_SYSTEM_IMAGES)/$$image.img $(FILE_SYSTEM_FUZZ_ITERATIONS) 1 || exit 1; \
 	done
 

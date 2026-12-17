@@ -64,6 +64,7 @@ interface
 
 uses
   FileSystem.Types,
+  Io.BlockDevice,
   FileSystem.Ext.JournalFormat;
 
 type
@@ -85,12 +86,19 @@ type
   TExtJournal = record
     Volume: PVolume;
     Format: TJournalFormat;
-    { Where the journal file's blocks are. }
+    { The journal's own device, or nil for a journal file of the volume.
+      On a device, journal block numbers are the device's. }
+    Device: PBlockDevice;
+    { Where the journal file's blocks are (on a device: all of it). }
     Runs: PJournalRun;
     RunCount: LongWord;
+    { The block holding the journal superblock (0 in a journal file). }
+    SuperblockBlock: QWord;
     { Journal blocks in all, and the first block of the log. }
     TotalBlocks: QWord;
     FirstLogBlock: QWord;
+    { The log wraps here; fast commit blocks (if any) follow it. }
+    LogLimit: QWord;
     { The log is used up to (not including) this block. }
     LogEnd: QWord;
     { The journal superblock as last written. }
@@ -136,6 +144,12 @@ procedure FreeJournal(Journal: PExtJournal);
 
 { The disk position of journal block LogicalBlock, 0 if outside. }
 function JournalBlockAddress(Journal: PExtJournal; LogicalBlock: QWord): QWord;
+{ Reads or writes (Buffer nil: zeros) bytes where the journal is (its
+  device, or the volume), at a byte Address from JournalBlockAddress. }
+function ReadJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+function WriteJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+{ Flushes the volume and the journal's device. }
+function FlushJournal(Journal: PExtJournal): Boolean;
 { Writes the journal superblock (Journal^.Superblock) to the disk. }
 function WriteJournalSuperblock(Journal: PExtJournal): Boolean;
 
@@ -209,12 +223,39 @@ begin
   Result := 0;
 end;
 
+function ReadJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+begin
+  if Journal^.Device <> nil then
+    Result := CachedRead(Journal^.Device, Address, ByteCount, Buffer)
+  else
+    Result := VolumeRead(Journal^.Volume, Address, ByteCount, Buffer);
+end;
+
+function WriteJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+begin
+  if (Journal^.Device <> nil) and (Buffer = nil) then
+    Result := CachedWriteZeros(Journal^.Device, Address, ByteCount)
+  else if Journal^.Device <> nil then
+    Result := CachedWrite(Journal^.Device, Address, ByteCount, Buffer)
+  else if Buffer = nil then
+    Result := VolumeWriteZeros(Journal^.Volume, Address, ByteCount)
+  else
+    Result := VolumeWrite(Journal^.Volume, Address, ByteCount, Buffer);
+end;
+
+function FlushJournal(Journal: PExtJournal): Boolean;
+begin
+  Result := FlushCachedDevice(Journal^.Volume^.Device);
+  if Result and (Journal^.Device <> nil) then
+    Result := FlushCachedDevice(Journal^.Device);
+end;
+
 function WriteLogBlock(Journal: PExtJournal; LogicalBlock: QWord; Data: PByte): Boolean;
 var
   Address: QWord;
 begin
   Address := JournalBlockAddress(Journal, LogicalBlock);
-  Result := (Address <> 0) and VolumeWrite(Journal^.Volume, Address, Journal^.Format.BlockSize, Data);
+  Result := (Address <> 0) and WriteJournalBytes(Journal, Address, Journal^.Format.BlockSize, Data);
 end;
 
 function WriteJournalSuperblock(Journal: PExtJournal): Boolean;
@@ -222,14 +263,9 @@ var
   Address: QWord;
 begin
   SetJournalSuperblockChecksum(Journal^.Format, @Journal^.Superblock[0]);
-  Address := JournalBlockAddress(Journal, 0);
+  Address := JournalBlockAddress(Journal, Journal^.SuperblockBlock);
   Result := (Address <> 0) and
-    VolumeWrite(Journal^.Volume, Address, JournalSuperblockSize, @Journal^.Superblock[0]);
-end;
-
-function FlushVolume(Volume: PVolume): Boolean;
-begin
-  Result := FlushCachedDevice(Volume^.Device);
+    WriteJournalBytes(Journal, Address, JournalSuperblockSize, @Journal^.Superblock[0]);
 end;
 
 { --- Logged block set -------------------------------------------------- }
@@ -278,7 +314,7 @@ function StartJournal(Journal: PExtJournal): Boolean;
 var
   LogBlocks: QWord;
 begin
-  LogBlocks := Journal^.TotalBlocks - Journal^.FirstLogBlock;
+  LogBlocks := Journal^.LogLimit - Journal^.FirstLogBlock;
   if LogBlocks > MaximumUsedLogBlocks then
     LogBlocks := MaximumUsedLogBlocks;
   Journal^.LogEnd := Journal^.FirstLogBlock + LogBlocks;
@@ -365,12 +401,12 @@ function ResetLog(Journal: PExtJournal): Boolean;
 begin
   { Everything checkpointed so far must be on the disk before the log
     that could replay it is given up. }
-  Result := FlushVolume(Journal^.Volume);
+  Result := FlushJournal(Journal);
   if not Result then
     Exit;
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], LongWord(Journal^.FirstLogBlock));
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Journal^.Sequence);
-  Result := WriteJournalSuperblock(Journal) and FlushVolume(Journal^.Volume);
+  Result := WriteJournalSuperblock(Journal) and FlushJournal(Journal);
   Journal^.Head := Journal^.FirstLogBlock;
   Journal^.LogStartSequence := Journal^.Sequence;
   ClearLoggedSet(Journal);
@@ -402,14 +438,14 @@ function MarkJournalClean(Journal: PExtJournal): TFileSystemStatus;
 begin
   if (Journal = nil) or not Journal^.IsDirty or Journal^.Halted then
     Exit(StatusSuccess);
-  if not FlushVolume(Journal^.Volume) then
+  if not FlushJournal(Journal) then
     Exit(StatusIoError);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Journal^.Sequence);
-  if not WriteJournalSuperblock(Journal) or not FlushVolume(Journal^.Volume) then
+  if not WriteJournalSuperblock(Journal) or not FlushJournal(Journal) then
     Exit(StatusIoError);
   if not SetNeedsRecovery(Journal^.Volume, False, Journal^.VolumeHasMetadataChecksums) or
-     not FlushVolume(Journal^.Volume) then
+     not FlushJournal(Journal) then
     Exit(StatusIoError);
   Journal^.IsDirty := False;
   Journal^.Head := Journal^.FirstLogBlock;
@@ -467,21 +503,15 @@ begin
   WriteBigEndian32(Tag + TagBlockLow, LongWord(Logged.Block));
   if HasJournal64Bit(Journal^.Format) then
     WriteBigEndian32(Tag + TagBlockHigh, LongWord(Logged.Block shr 32));
-  if HasChecksumV3(Journal^.Format) then
+  SetTagFlags(Journal^.Format, Tag, Flags);
+  if HasBlockChecksums(Journal^.Format) then
   begin
-    WriteBigEndian32(Tag + TagFlags32, Flags);
     { The checksum covers the block as logged, escaped. }
     FirstWord := PLongWord(Logged.Data)^;
     if Escaped then
       PLongWord(Logged.Data)^ := 0;
-    WriteBigEndian32(Tag + TagChecksumV3,
-      LoggedBlockChecksum(Journal^.Format, Journal^.Sequence, Logged.Data));
+    SetTagChecksum(Journal^.Format, Tag, LoggedBlockChecksum(Journal^.Format, Journal^.Sequence, Logged.Data));
     PLongWord(Logged.Data)^ := FirstWord;
-  end
-  else
-  begin
-    Tag[TagFlags16] := Byte(Flags shr 8);
-    Tag[TagFlags16 + 1] := Byte(Flags);
   end;
   Position := Position + TagSize(Journal^.Format);
   if IsFirst then
@@ -494,7 +524,7 @@ end;
 { Writes the transaction's descriptor and logged blocks from log block
   Position on, advancing it. }
 function WriteLoggedBlocks(Journal: PExtJournal; Descriptor, Escaped: PByte;
-  var Position: QWord): Boolean;
+  var Position: QWord; var TransactionCrc: LongWord): Boolean;
 var
   First: LongWord;
   Count: LongWord;
@@ -520,6 +550,7 @@ begin
       WriteTag(Journal, Descriptor, TagPosition, Logged^, Index = 0, Index = Count - 1, NeedsEscape);
     end;
     SetBlockTail(Journal^.Format, Descriptor);
+    TransactionCrc := Crc32BigEndianUpdate(TransactionCrc, Descriptor, Journal^.Format.BlockSize);
     if not WriteLogBlock(Journal, Position, Descriptor) then
       Exit(False);
     Inc(Position);
@@ -533,10 +564,14 @@ begin
       begin
         CopyMemory(Escaped, Logged^.Data, Journal^.Format.BlockSize);
         PLongWord(Escaped)^ := 0;
+        TransactionCrc := Crc32BigEndianUpdate(TransactionCrc, Escaped, Journal^.Format.BlockSize);
         Result := WriteLogBlock(Journal, Position, Escaped);
       end
       else
+      begin
+        TransactionCrc := Crc32BigEndianUpdate(TransactionCrc, Logged^.Data, Journal^.Format.BlockSize);
         Result := WriteLogBlock(Journal, Position, Logged^.Data);
+      end;
       if not Result then
         Exit;
       Inc(Position);
@@ -581,7 +616,8 @@ begin
   end;
 end;
 
-function WriteCommitBlock(Journal: PExtJournal; Buffer: PByte; Position: QWord): Boolean;
+function WriteCommitBlock(Journal: PExtJournal; Buffer: PByte; Position: QWord;
+  TransactionCrc: LongWord): Boolean;
 var
   Now: QWord;
 begin
@@ -589,7 +625,7 @@ begin
   WriteJournalHeader(Buffer, JournalBlockCommit, Journal^.Sequence);
   Now := QWord(CurrentWallClockTime);
   WriteBigEndian64(Buffer + CommitSeconds, Now);
-  SetCommitChecksum(Journal^.Format, Buffer);
+  SetCommitChecksum(Journal^.Format, Buffer, TransactionCrc);
   Result := WriteLogBlock(Journal, Position, Buffer);
 end;
 
@@ -611,6 +647,7 @@ end;
 
 function CommitTransaction(Journal: PExtJournal): TFileSystemStatus;
 var
+  TransactionCrc: LongWord;
   Descriptor: PByte;
   Escaped: PByte;
   Position: QWord;
@@ -649,9 +686,10 @@ begin
   Position := Journal^.Head;
   { The commit block goes only after everything before it - the logged
     blocks and the file data written in place - is on the disk. }
-  Written := WriteLoggedBlocks(Journal, Descriptor, Escaped, Position) and
-    WriteRevokeBlocks(Journal, Descriptor, Position) and FlushVolume(Journal^.Volume) and
-    WriteCommitBlock(Journal, Descriptor, Position) and FlushVolume(Journal^.Volume);
+  TransactionCrc := Crc32InitialValue;
+  Written := WriteLoggedBlocks(Journal, Descriptor, Escaped, Position, TransactionCrc) and
+    WriteRevokeBlocks(Journal, Descriptor, Position) and FlushJournal(Journal) and
+    WriteCommitBlock(Journal, Descriptor, Position, TransactionCrc) and FlushJournal(Journal);
   FreeKernelMemory(Descriptor);
   FreeKernelMemory(Escaped);
   if not Written then
@@ -671,7 +709,7 @@ begin
   end;
 
   Journal^.Head := Position + 1;
-  Inc(Journal^.Sequence);
+  Journal^.Sequence := NextSequence(Journal^.Sequence);
   if not Checkpoint(Journal) then
     Result := StatusIoError
   else

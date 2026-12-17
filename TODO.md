@@ -735,29 +735,43 @@ how the existing pieces fit together.
 - [x] Host side verification of written volumes in `make test`
 - [x] ext3/ext4: write through the journal (ordered mode, revoke records, v3
       checksums) and replay it on mount; disk flushes (AHCI FLUSH CACHE EXT)
-- [ ] ext3/ext4: writing journals with v1/v2 checksums, fast commits, external
-      journals (replayed if possible, but the volume stays read-only)
+- [x] ext3/ext4: journals with v1/v2 checksums (replayed and written), fast
+      commits (replayed; only full commits written, the area cleared), journals
+      on their own device (found by UUID among the block devices, replayed and
+      written; read-only when absent)
 - [x] ext3/ext4 orphan list: files removed while open, freed at mount after a crash
-- [ ] ext4: the orphan file feature (orphans are kept on the classic list)
-- [ ] ext4: modify htree indexed directories (currently read-only)
-- [ ] ext4: extent trees deeper than one index level when writing
+- [x] ext4: the orphan file feature (orphan slots, orphan_present, replayed at mount;
+      the classic list when the file is full or damaged)
+- [x] ext4: modify htree indexed directories (add, remove, rename, leaf and index
+      splits, a second index level; checked with e2fsck)
+- [x] ext4: extent trees of any depth when writing (grow, split, shrink on truncate)
 - [x] ext4: allocate from block groups still marked BLOCK_UNINIT (their
       bitmap made first as ext4 makes it; FileSystemImageTest fills ext4
       and ext2 images to NoSpace)
-- [ ] ext4: bigalloc, quota, encryption and case folding (currently force read-only)
+- [x] ext4: case folding (casefold folders, utf8-12.1 with strict mode; folded
+      lookups and htree hashes, checked against e2fsprogs; read and written)
+- [ ] ext4: bigalloc, quota (usage tracking so e2fsck stays clean; limits), and
+      encryption (fscrypt v2: AES-256-XTS contents, AES-256-CTS-CBC names,
+      HKDF-SHA512 keys added by a privileged call; no-key names) - these still
+      force read-only
 - [x] Hard links (ext), attributes (mode, owner, group, times) on all formats
 - [x] Replacing an existing file on rename (one journal transaction on ext3/ext4)
 - [x] Delete-on-last-close for files removed while open (FAT and exFAT lose the
       clusters if the system goes down before the close; fsck reclaims them)
-- [ ] ext4: inline data larger than the inode, encrypted and case-folded directories,
-      metadata checksum verification
+- [x] ext4: inline data larger than the inode (the system.data attribute), inline
+      folders; moved to blocks when changed
+- [x] ext4: metadata checksum verification on read (superblock, group descriptors,
+      inodes, bitmaps, extent, directory and attribute blocks)
+- [ ] ext4: encrypted directories (read; needs the encryption keys above).
+      Case-folded directories are done
 - [ ] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
 - [x] Hierarchical mount points (mount a volume at any directory) and a boot volume alias
       (/volumes/system); mount, umount, /etc/fstab read by the service manager
 - [x] tmpfs (FileSystem.Memory) on /tmp, pages from the page allocator, size= limit
 - [ ] Mount namespaces / bind mounts; mount propagation; remounting read-only to read-write
 - [ ] Watches across mount points (a subtree watch stops at a mounted volume)
-- [ ] Setting times with nanoseconds (utimensat); ext nanoseconds kept when stamping (now cleared)
+- [ ] Setting times with nanoseconds (utimensat)
+- [x] ext nanoseconds kept when stamping (FileSystem.Ext.Times; times past 2038 keep their epoch bits)
 - [x] File timestamps beyond modification time; ext4 nanosecond timestamps (access, change,
       birth; CallGetFileTimes, stat, ls --time=)
 - [x] Damaged and hostile disks (file system audit): ext, FAT and exFAT refuse, mount
@@ -767,7 +781,7 @@ how the existing pieces fit together.
 - [x] VFS: an open root survives a forced unmount; chmod/chown/utimes checked on the node
       under its volume's lock; exec checks the file it loads; unmount and rename checks
       under the lock; renaming a folder with a mount below refused; tmpfs files capped
-- [ ] ext: verify metadata checksums when reading (a damaged inode is only caught where
+- [x] ext: verify metadata checksums when reading (a damaged inode is only caught where
       its fields are used)
 - [ ] Discards: a gone volume's batch record stays in the registry (as its TVolume does)
 - [ ] Mount records keep paths as text: renaming above a mount point is refused rather

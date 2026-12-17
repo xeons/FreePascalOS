@@ -28,6 +28,7 @@ scripts/make-test-disk.sh does.
 """
 
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -101,6 +102,22 @@ def make_staging(folder):
 SUPERBLOCK = 1024
 
 
+CRC32C_TABLE = []
+for _byte in range(256):
+    _value = _byte
+    for _bit in range(8):
+        _value = (_value >> 1) ^ 0x82F63B78 if _value & 1 else _value >> 1
+    CRC32C_TABLE.append(_value)
+
+
+def crc32c(seed, data):
+    """CRC32C as ext4 uses it: no final inversion."""
+    value = seed
+    for byte in data:
+        value = CRC32C_TABLE[(value ^ byte) & 0xFF] ^ (value >> 8)
+    return value
+
+
 def debugfs(image, request):
     return run("debugfs", "-R", request, image)
 
@@ -138,6 +155,693 @@ def make_ext(output, staging, name, *options, size_kib):
     return image
 
 
+def make_many_staging(folder, count):
+    os.makedirs(os.path.join(folder, "many"))
+    for index in range(count):
+        with open(os.path.join(folder, "many", f"file-{index:04d}"), "w") as file:
+            file.write(str(index))
+
+
+def indexed_ext(output, name, *options, size_kib):
+    """An ext volume whose folder "many" (600 names) has an htree index:
+    mke2fs -d writes folders linearly, e2fsck -D indexes them."""
+    staging = tempfile.mkdtemp(prefix="fs-image-many-")
+    try:
+        make_many_staging(staging, 600)
+        image = make_ext(output, staging, name, *options, size_kib=size_kib)
+    finally:
+        shutil.rmtree(staging)
+    subprocess.run(["e2fsck", "-fyD", image], capture_output=True)
+    run("e2fsck", "-fn", image)
+    assert "Flags: 0x" in debugfs(image, "stat /many")
+    return image
+
+
+HASH_NAMES = ["a", "hello", "x" * 31, "y" * 32, "z" * 33, "name-past-thirty-two-bytes-of-length-for-md4",
+              "abcdefghijklmnop", "abcdefghijklmnopq", "\u00e9t\u00e9", "\u00ff\u0080-high-bytes", "x" * 255]
+
+
+# Names whose case folding has something to show: full foldings that
+# lengthen, decompositions (precomposed and not, marks out of order),
+# Hangul, an ignorable, a character newer than Unicode 12.1 (not folded).
+CASEFOLD_NAMES = ["README.TXT", "readme.txt", "Stra\u00dfe", "STRASSE", "\u01c5emal", "\u0390", "\ufb03x",
+                  "\u00c5ngstr\u00f6m", "A\u030angstro\u0308m", "a\u0323\u0301", "a\u0301\u0323",
+                  "\ud55c\uae00", "a\u200bb", "a\U000e0002b", "\u2c2f", "\U0001e900", "\u0130stanbul",
+                  "\u03a3\u03af\u03c3\u03c5\u03c6\u03bf\u03c2", "\u1e9e", "\u1e9b\u0323", "\u01f0",
+                  "\U0001f600", "\uab70", "\u13a0", "\u00c6\u00d8\u00c5"]
+
+
+def directory_hashes(output, image):
+    """Known answers for the htree name hashes, from debugfs dx_hash:
+    lines of "VERSION SEED-WORDS HASH MINOR NAME-HEX"."""
+    seeds = ["00000000-0000-0000-0000-000000000000", "01234567-89ab-cdef-0011-223344556677"]
+    lines = []
+    for seed in seeds:
+        words = struct.unpack("<4I", bytes.fromhex(seed.replace("-", "")))
+        for name in HASH_NAMES:
+            for version in range(6):
+                text = debugfs(image, f"dx_hash -h {version} -s {seed} {name}")
+                fields = text.split(" is ")[1].replace("(minor ", "").replace(")", "").split()
+                lines.append("%d %s %s %s %s" % (version, " ".join("%08x" % word for word in words),
+                                                 fields[0][2:], fields[1][2:], name.encode().hex()))
+        # Case-insensitive folders hash the case folded name (utf8-12.1).
+        for name in CASEFOLD_NAMES:
+            for version in (1, 2):
+                text = debugfs(image, f"dx_hash -c -e utf8 -h {version} -s {seed} {name}")
+                fields = text.split(" is ")[-1].replace("(minor ", "").replace(")", "").split()
+                lines.append("%d %s %s %s %s casefold" % (version, " ".join("%08x" % word for word in words),
+                                                          fields[0][2:], fields[1][2:], name.encode().hex()))
+    with open(os.path.join(output, "HASHES"), "w") as file:
+        file.write("\n".join(lines) + "\n")
+
+
+def feature_images(output, staging):
+    """Volumes for the ext scenarios (ExtScenarios.pas): each is mounted,
+    driven hard through one feature, and checked with e2fsck."""
+    indexed_ext(output, "ext4-htree.img", "-t", "ext4", "-J", "size=1", "-N", "8192", size_kib=16384)
+    expect("ext4-htree.img", "scenario-htree", "an indexed folder grows two index levels, names move and go")
+    indexed_ext(output, "ext4-htree-plain.img", "-t", "ext4", "-J", "size=1", "-N", "8192", "-O",
+                "^metadata_csum", size_kib=16384)
+    expect("ext4-htree-plain.img", "scenario-htree", "the same without checksums")
+    indexed_ext(output, "ext3-htree.img", "-t", "ext3", "-J", "size=1", "-N", "8192", size_kib=16384)
+    expect("ext3-htree.img", "scenario-htree", "the same on ext3 (block maps)")
+    make_ext(output, staging, "ext4-deep.img", "-t", "ext4", "-J", "size=1", size_kib=24576)
+    expect("ext4-deep.img", "scenario-deep-extents", "files of 1500 extents: trees three levels deep")
+    make_ext(output, staging, "ext4-deep-plain.img", "-t", "ext4", "-J", "size=1", "-O", "^metadata_csum",
+             size_kib=24576)
+    expect("ext4-deep-plain.img", "scenario-deep-extents", "the same without checksums")
+    hostile_htree(output)
+    hostile_extent_trees(output)
+    inline_images(output)
+    journal_images(output)
+    fast_commit_images(output)
+    external_journal_images(output)
+    casefold_images(output)
+    make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
+             size_kib=8192)
+    assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
+    expect("ext4-orphan-file.img", "scenario-orphans", "files removed while open, in the orphan file")
+    hostile_orphan_file(output)
+    make_ext(output, staging, "ext4-orphan-list.img", "-t", "ext4", "-J", "size=1", "-O", "^orphan_file",
+             size_kib=8192)
+    expect("ext4-orphan-list.img", "scenario-orphans", "files removed while open, on the classic list")
+    make_ext(output, staging, "ext3-orphan-list.img", "-t", "ext3", "-J", "size=1", size_kib=8192)
+    expect("ext3-orphan-list.img", "scenario-orphans", "the same on ext3")
+
+
+def journal_images(output):
+    """Volumes whose journal holds a transaction (debugfs wrote it,
+    replacing /replayed's block): plain, with v1, v2 and v3 checksums, with
+    32 and 64-bit block numbers, and with a fast commit area."""
+    staging = tempfile.mkdtemp(prefix="fs-image-journal-")
+    try:
+        with open(os.path.join(staging, "replayed"), "w") as file:
+            file.write("original contents of the replayed file\n")
+        pattern = os.path.join(staging, "..", os.path.basename(staging) + "-pattern")
+        with open(pattern, "wb") as file:
+            file.write(b"REPLAYED-FROM-THE-JOURNAL\n" * 40)
+        for name, options, journal_open, description in (
+                ("plain", ["-O", "^metadata_csum"], "jo", "no checksums"),
+                ("v1", ["-O", "^metadata_csum"], "jo -c", "version 1 checksums"),
+                ("v1-32", ["-O", "^metadata_csum,^64bit"], "jo -c", "version 1 checksums, 32-bit blocks"),
+                ("v2", [], "jo -c -v 2", "version 2 checksums"),
+                ("v2-32", ["-O", "^64bit"], "jo -c -v 2", "version 2 checksums, 32-bit blocks"),
+                ("v3", [], "jo -c -v 3", "version 3 checksums"),
+                ("fast-commit", ["-O", "fast_commit"], "jo -c -v 3", "a fast commit area")):
+            image_name = f"ext4-journal-{name}.img"
+            image = make_ext(output, staging, image_name, "-t", "ext4", "-J", "size=1", *options, size_kib=8192)
+            block = first_block(image, "/replayed")
+            run("debugfs", "-w", "-f", "-", image, stdin=f"{journal_open}\njw -b {block} {pattern}\njc\n")
+            assert "needs_recovery" in run("dumpe2fs", "-h", image)
+            expect(image_name, "scenario-journal", f"a transaction to replay, {description}; then a crash")
+        os.remove(pattern)
+    finally:
+        shutil.rmtree(staging)
+
+
+FAST_COMMIT_ADD_RANGE, FAST_COMMIT_DELETE_RANGE, FAST_COMMIT_CREATE = 1, 2, 3
+FAST_COMMIT_LINK, FAST_COMMIT_UNLINK, FAST_COMMIT_INODE = 4, 5, 6
+FAST_COMMIT_PAD, FAST_COMMIT_TAIL, FAST_COMMIT_HEAD = 7, 8, 9
+
+
+def fast_commit_tag(kind, body):
+    return struct.pack("<HH", kind, len(body)) + body
+
+
+def fast_commit_area(commits, sequence, block_size, corrupt_crc=False):
+    """Lays out fast commits (lists of tags) as ext4 writes them: the head
+    first, a pad tag where a tag does not fit its block, and a tail (the
+    CRC32C, seeded with zero, of everything since the head or the last
+    tail) ending each commit and filling its block."""
+    area = bytearray()
+    crc = 0
+
+    def emit(tag):
+        nonlocal crc
+        area.extend(tag)
+        crc = crc32c(crc, tag)
+
+    def pad_if_needed(length):
+        room = block_size - len(area) % block_size
+        if length > room:
+            emit(fast_commit_tag(FAST_COMMIT_PAD, bytes(room - 4)))
+
+    for index, tags in enumerate(commits):
+        if index == 0:
+            tags = [fast_commit_tag(FAST_COMMIT_HEAD, struct.pack("<II", 0, sequence))] + tags
+        for tag in tags:
+            pad_if_needed(len(tag))
+            emit(tag)
+        pad_if_needed(12)
+        room = block_size - len(area) % block_size
+        start = struct.pack("<HHI", FAST_COMMIT_TAIL, room - 4, sequence)
+        crc = crc32c(crc, start)
+        area.extend(start + struct.pack("<I", crc ^ (1 if corrupt_crc else 0)) + bytes(room - 12))
+        crc = 0
+    return area
+
+
+def journal_block_of(image, number):
+    return int(debugfs(image, f"bmap <8> {number}").strip())
+
+
+def put_fast_commits(image, area, sequence):
+    """Puts AREA in the fast commit area of IMAGE's journal and makes the
+    journal hold transaction SEQUENCE's fast commits (an empty log, the
+    fast commit feature on, the volume marked as needing recovery)."""
+    data = read(image)
+    block_size = 1024 << get32(data, SUPERBLOCK + 0x18)
+    journal = journal_block_of(image, 0) * block_size
+    total = struct.unpack_from(">I", data, journal + 0x10)[0]
+    fast_blocks = struct.unpack_from(">I", data, journal + 0x54)[0] or 256
+    first = total - fast_blocks + 1
+    assert len(area) <= (fast_blocks - 1) * block_size
+    for index in range(len(area) // block_size):
+        place = journal_block_of(image, first + index) * block_size
+        data[place:place + block_size] = area[index * block_size:(index + 1) * block_size]
+    incompatible = struct.unpack_from(">I", data, journal + 0x28)[0] | 0x20
+    struct.pack_into(">I", data, journal + 0x28, incompatible)
+    struct.pack_into(">I", data, journal + 0x18, sequence)
+    struct.pack_into(">I", data, journal + 0x1C, struct.unpack_from(">I", data, journal + 0x14)[0])
+    if incompatible & 0x18:
+        struct.pack_into(">I", data, journal + 0xFC, 0)
+        struct.pack_into(">I", data, journal + 0xFC, crc32c(0xFFFFFFFF, data[journal:journal + 1024]))
+    put32(data, SUPERBLOCK + 0x60, get32(data, SUPERBLOCK + 0x60) | 0x4)
+    if get32(data, SUPERBLOCK + 0x64) & 0x400:
+        put32(data, SUPERBLOCK + 0x3FC, crc32c(0xFFFFFFFF, data[SUPERBLOCK:SUPERBLOCK + 0x3FC]))
+    write(image, data)
+
+
+def raw_inode(image, number, links=None, size=None, sectors=None, generation=None):
+    data = read(image)
+    inode_size = get16(data, SUPERBLOCK + 0x58)
+    raw = bytearray(data[ext_inode_offset(data, number):][:inode_size])
+    if links is not None:
+        put16(raw, 26, links)
+    if size is not None:
+        put32(raw, 4, size & 0xFFFFFFFF)
+        put32(raw, 108, size >> 32)
+    if sectors is not None:
+        put32(raw, 28, sectors)
+    if generation is not None:
+        put32(raw, 100, generation)
+    return bytes(raw)
+
+
+def free_blocks(image, count, goal):
+    found = debugfs(image, f"ffb {count} {goal}").split(":")[-1].split()
+    return [int(block) for block in found]
+
+
+FAST_FILE_TEXT = b"created by a fast commit\n"
+
+
+def fast_commit_tags(image):
+    """Two fast commits doing what the fast-commits scenario expects."""
+    root = 2
+    a_file = inode_number(image, "/a.txt")
+    gone = inode_number(image, "/gone.txt")
+    big = inode_number(image, "/big.bin")
+    folder = inode_number(image, "/folder")
+    new_file = int(debugfs(image, "ffi").split()[-1])
+    new_folder = new_file + 1
+    assert "not in use" in debugfs(image, f"testi <{new_folder}>")
+    file_block, folder_block = free_blocks(image, 2, 3000)
+    # File data goes to the disk before the fast commit (ordered mode).
+    data = read(image)
+    data[file_block * 1024:file_block * 1024 + len(FAST_FILE_TEXT)] = FAST_FILE_TEXT
+    write(image, data)
+
+    def name(kind, parent, child, text):
+        return fast_commit_tag(kind, struct.pack("<II", parent, child) + text)
+
+    def add_range(inode, logical, count, physical):
+        return fast_commit_tag(FAST_COMMIT_ADD_RANGE, struct.pack("<IIHHI", inode, logical, count,
+                                                                    physical >> 32, physical & 0xFFFFFFFF))
+
+    def inode(number, raw):
+        return fast_commit_tag(FAST_COMMIT_INODE, struct.pack("<I", number) + raw)
+
+    root_links = get16(read(image), ext_inode_offset(read(image), root) + 26)
+    first = [
+        name(FAST_COMMIT_LINK, root, a_file, b"a-link.txt"),
+        name(FAST_COMMIT_UNLINK, root, gone, b"gone.txt"),
+        inode(a_file, raw_inode(image, a_file, links=2)),
+        inode(new_file, raw_inode(image, a_file, links=1, size=len(FAST_FILE_TEXT), sectors=2, generation=77)),
+        add_range(new_file, 0, 1, file_block),
+        name(FAST_COMMIT_CREATE, root, new_file, b"fast.txt"),
+    ]
+    second = [
+        fast_commit_tag(FAST_COMMIT_DELETE_RANGE, struct.pack("<III", big, 4, 60)),
+        inode(big, raw_inode(image, big, size=4096, sectors=8)),
+        inode(new_folder, raw_inode(image, folder, links=2, size=1024, sectors=2, generation=78)),
+        add_range(new_folder, 0, 1, folder_block),
+        name(FAST_COMMIT_CREATE, root, new_folder, b"fast-folder"),
+        inode(root, raw_inode(image, root, links=root_links + 1)),
+    ]
+    return [first, second]
+
+
+def fast_commit_images(output):
+    """ext4 volumes whose journal holds fast commits (synthesized: Linux
+    writes them, mke2fs and debugfs do not). e2fsck replays them first, as
+    the check that they are what Linux would write; the driver must replay
+    them the same way."""
+    staging = tempfile.mkdtemp(prefix="fs-image-fast-")
+    try:
+        with open(os.path.join(staging, "a.txt"), "w") as file:
+            file.write("alpha\n")
+        with open(os.path.join(staging, "gone.txt"), "w") as file:
+            file.write("to be unlinked\n")
+        with open(os.path.join(staging, "big.bin"), "wb") as file:
+            file.write(bytes(range(256)) * 256)
+        os.makedirs(os.path.join(staging, "folder"))
+        with open(os.path.join(staging, "folder", "inner.txt"), "w") as file:
+            file.write("inner\n")
+        base = make_ext(output, staging, "ext4-fast-commit-base.img", "-t", "ext4", "-O", "fast_commit",
+                        "-J", "size=1", size_kib=8192)
+    finally:
+        shutil.rmtree(staging)
+    sequence = 7
+
+    def fast_image(name, commits=None, corrupt_crc=False, area_sequence=sequence):
+        image = os.path.join(output, name)
+        shutil.copyfile(base, image)
+        if commits is None:
+            commits = fast_commit_tags(image)
+        put_fast_commits(image, fast_commit_area(commits, area_sequence, 1024, corrupt_crc), sequence)
+        return image
+
+    image = fast_image("ext4-fast-commits.img")
+    check = os.path.join(output, "fast-commits-e2fsck.img")
+    shutil.copyfile(image, check)
+    subprocess.run(["e2fsck", "-fy", check], capture_output=True)
+    run("e2fsck", "-fn", check)
+    listing = debugfs(check, "ls /")
+    assert "a-link.txt" in listing and "fast.txt" in listing and "fast-folder" in listing, listing
+    assert "gone.txt" not in listing, listing
+    assert debugfs(check, "cat /fast.txt").encode() == FAST_FILE_TEXT
+    assert "Size: 4096" in debugfs(check, "stat /big.bin")
+    os.remove(check)
+    expect("ext4-fast-commits.img", "scenario-fast-commits", "fast commits to replay: names, ranges, inodes")
+
+    # Fast commits that do not count: nothing of them is replayed.
+    fast_image("ext4-fast-commits-crc.img", corrupt_crc=True)
+    expect("ext4-fast-commits-crc.img", "clean", "fast commits whose tail checksum is wrong")
+    fast_image("ext4-fast-commits-sequence.img", area_sequence=sequence + 1)
+    expect("ext4-fast-commits-sequence.img", "clean", "fast commits of another transaction")
+
+    # Fast commits damaged at random, their checksums right: whatever the
+    # replay makes of them, nothing may fault.
+    generator = random.Random(1)
+    for index in range(8):
+        image = os.path.join(output, f"ext4-fast-commits-mutated-{index}.img")
+        shutil.copyfile(base, image)
+        commits = fast_commit_tags(image)
+        for _ in range(6):
+            tags = commits[generator.randrange(len(commits))]
+            which = generator.randrange(len(tags))
+            tag = bytearray(tags[which])
+            position = generator.randrange(4, len(tag))
+            tag[position] = generator.choice((0, 0xFF, generator.randrange(256), tag[position] ^ 1))
+            tags[which] = bytes(tag)
+        put_fast_commits(image, fast_commit_area(commits, sequence, 1024), sequence)
+        expect(os.path.basename(image), "survives", f"fast commits damaged at random (seed 1, {index})")
+    os.remove(base)
+
+    # Hostile fast commits, their checksums right.
+    hostile = (
+        ("range", [[fast_commit_tag(FAST_COMMIT_ADD_RANGE, struct.pack("<IIHHI", 12, 0, 8, 0, 8190))]],
+         "a range past the end of the volume"),
+        ("name", [[fast_commit_tag(FAST_COMMIT_CREATE, struct.pack("<II", 2, 12) + b"a/b")]],
+         "a name with a slash"),
+        ("parent", [[fast_commit_tag(FAST_COMMIT_LINK, struct.pack("<II", 12, 2) + b"loop")]],
+         "a name in something that is not a folder"),
+        ("inode-number", [[fast_commit_tag(FAST_COMMIT_INODE, struct.pack("<I", 0xFFFFFF) + bytes(256))]],
+         "an inode number past the last inode"),
+    )
+    staging = tempfile.mkdtemp(prefix="fs-image-fast-")
+    try:
+        with open(os.path.join(staging, "a.txt"), "w") as file:
+            file.write("alpha\n")
+        base = make_ext(output, staging, "ext4-fast-commit-base.img", "-t", "ext4", "-O", "fast_commit",
+                        "-J", "size=1", size_kib=8192)
+    finally:
+        shutil.rmtree(staging)
+    for name, commits, description in hostile:
+        fast_image(f"ext4-fast-commits-{name}.img", commits=commits)
+        expect(f"ext4-fast-commits-{name}.img", "corrupted", description)
+    os.remove(base)
+
+
+def attach_journal_device(image, journal_device):
+    """Makes JOURNAL_DEVICE (made by mke2fs -O journal_dev) the journal of
+    IMAGE (made without one), as mke2fs -J device= does for block
+    devices: the volume names the journal's UUID, the journal superblock
+    names the volume as its user."""
+    data = read(image)
+    journal = read(journal_device)
+    put32(data, SUPERBLOCK + 0x5C, get32(data, SUPERBLOCK + 0x5C) | 0x4)
+    data[SUPERBLOCK + 0xD0:SUPERBLOCK + 0xE0] = journal[SUPERBLOCK + 0x68:SUPERBLOCK + 0x78]
+    put32(data, SUPERBLOCK + 0xE0, 0)
+    put32(data, SUPERBLOCK + 0xE4, 0x0701)
+    if get32(data, SUPERBLOCK + 0x64) & 0x400:
+        put32(data, SUPERBLOCK + 0x3FC, crc32c(0xFFFFFFFF, data[SUPERBLOCK:SUPERBLOCK + 0x3FC]))
+    block_size = 1024 << get32(journal, SUPERBLOCK + 0x18)
+    superblock = (1024 // block_size + 1) * block_size
+    struct.pack_into(">I", journal, superblock + 0x40, 1)
+    journal[superblock + 0x100:superblock + 0x110] = data[SUPERBLOCK + 0x68:SUPERBLOCK + 0x78]
+    write(image, data)
+    write(journal_device, journal)
+
+
+def external_journal_images(output):
+    """Volumes whose journal is on its own device (IMAGE.journal next to
+    the image), holding a transaction debugfs wrote."""
+    staging = tempfile.mkdtemp(prefix="fs-image-external-")
+    try:
+        with open(os.path.join(staging, "replayed"), "w") as file:
+            file.write("original contents of the replayed file\n")
+        pattern = os.path.join(staging, "..", os.path.basename(staging) + "-pattern")
+        with open(pattern, "wb") as file:
+            file.write(b"REPLAYED-FROM-THE-JOURNAL\n" * 40)
+        for name, options, journal_open, description in (
+                ("plain", ["-O", "^has_journal,^metadata_csum"], "jo", "no checksums"),
+                ("v3", ["-O", "^has_journal"], "jo -c", "version 3 checksums")):
+            image_name = f"ext4-external-journal-{name}.img"
+            image = make_ext(output, staging, image_name, "-t", "ext4", *options, size_kib=8192)
+            journal_device = image + ".journal"
+            run("mke2fs", "-q", "-F", "-b", "1024", "-O", "journal_dev", journal_device, "2048")
+            attach_journal_device(image, journal_device)
+            block = first_block(image, "/replayed")
+            run("debugfs", "-w", "-f", "-", image,
+                stdin=f"{journal_open} -f {journal_device}\njw -b {block} {pattern}\njc\n")
+            assert "needs_recovery" in run("dumpe2fs", "-h", image)
+            expect(image_name, "scenario-journal", f"a journal on its own device, {description}: replay, crash")
+        os.remove(pattern)
+    finally:
+        shutil.rmtree(staging)
+
+    # Without its journal device the volume is not replayed, and stays
+    # read-only; so it does with a journal device that names another
+    # volume as its user.
+    shutil.copyfile(os.path.join(output, "ext4-external-journal-plain.img"),
+                    os.path.join(output, "ext4-external-journal-missing.img"))
+    expect("ext4-external-journal-missing.img", "readonly", "its journal device is not there")
+    shutil.copyfile(os.path.join(output, "ext4-external-journal-plain.img"),
+                    os.path.join(output, "ext4-external-journal-stranger.img"))
+    journal = read(os.path.join(output, "ext4-external-journal-plain.img.journal"))
+    journal[2048 + 0x100] ^= 0xFF
+    write(os.path.join(output, "ext4-external-journal-stranger.img.journal"), journal)
+    expect("ext4-external-journal-stranger.img", "readonly", "its journal device names another volume")
+
+
+def casefold_images(output):
+    """A volume with case folding (utf8-12.1, strict): two folders with
+    the casefold flag, one small, one indexed (e2fsck -D hashes the
+    folded names)."""
+    staging = tempfile.mkdtemp(prefix="fs-image-casefold-")
+    try:
+        os.makedirs(os.path.join(staging, "folded"))
+        os.makedirs(os.path.join(staging, "folded-many"))
+        os.makedirs(os.path.join(staging, "plain"))
+        for name, text in (("ReadMe.TXT", "readme\n"), ("Stra\u00dfe.txt", "street\n"),
+                           ("\u00c5ngstr\u00f6m", "unit\n")):
+            with open(os.path.join(staging, "folded", name), "w") as file:
+                file.write(text)
+        for index in range(600):
+            with open(os.path.join(staging, "folded-many", f"Name-{index:04d}.TXT"), "w") as file:
+                file.write(str(index))
+        with open(os.path.join(staging, "plain", "Case.txt"), "w") as file:
+            file.write("case\n")
+        image = make_ext(output, staging, "ext4-casefold.img", "-t", "ext4", "-O", "casefold",
+                         "-E", "encoding=utf8,encoding_flags=strict", "-N", "4096", size_kib=16384)
+    finally:
+        shutil.rmtree(staging)
+    for folder in ("/folded", "/folded-many"):
+        flags = int(debugfs(image, f"stat {folder}").split("Flags: ")[1].split()[0], 16)
+        run("debugfs", "-w", "-R", f"sif {folder} flags 0x{flags | 0x40000000:x}", image)
+    subprocess.run(["e2fsck", "-fyD", image], capture_output=True)
+    run("e2fsck", "-fn", image)
+    assert "Flags: 0x" in debugfs(image, "stat /folded-many")
+    expect("ext4-casefold.img", "scenario-casefold", "case-insensitive folders: lookups, names added and removed")
+
+
+def hostile_orphan_file(output):
+    """The orphan file names the journal (its checksum right), or its
+    block is damaged: neither may free anything."""
+    image = os.path.join(output, "ext4-orphan-file.img")
+    orphan_inode = int(run("dumpe2fs", "-h", image).split("Orphan file inode:")[1].split()[0])
+    block = first_block(image, f"<{orphan_inode}>")
+    seed = int(run("dumpe2fs", "-h", image).split("Checksum seed:")[1].split()[0], 16)
+
+    def name_slot(number):
+        def change(data):
+            start = block * 1024
+            put32(data, start, number)
+            generation = get32(data, ext_inode_offset(data, orphan_inode) + 100)
+            checksum = crc32c(seed, struct.pack("<IIQ", orphan_inode, generation, block))
+            put32(data, start + 1024 - 4, crc32c(checksum, data[start:start + 1024 - 8]))
+            put32(data, SUPERBLOCK + 0x64, get32(data, SUPERBLOCK + 0x64) | 0x10000)
+            put32(data, SUPERBLOCK + 0x3FC, crc32c(0xFFFFFFFF, data[SUPERBLOCK:SUPERBLOCK + 0x3FC]))
+        return change
+
+    def damage_tail(data):
+        data[block * 1024 + 1024 - 8] ^= 0xFF
+
+    variant(output, "ext4-orphan-file.img", "ext4-orphan-file-journal.img", name_slot(8))
+    expect("ext4-orphan-file-journal.img", "clean-damaged", "the orphan file names the journal inode")
+    variant(output, "ext4-orphan-file.img", "ext4-orphan-file-tail.img", damage_tail)
+    expect("ext4-orphan-file-tail.img", "clean-damaged", "an orphan file block whose magic is wrong")
+
+
+def inline_images(output):
+    inline_image(output, "ext4-inline.img")
+    expect("ext4-inline.img", "scenario-inline", "files and folders in their inodes, read and moved to blocks")
+    inline_image(output, "ext4-inline-plain.img", "-O", "^metadata_csum")
+    expect("ext4-inline-plain.img", "scenario-inline", "the same without checksums")
+    image = os.path.join(output, "ext4-inline-plain.img")
+    medium = inode_number(image, "/medium.txt")
+    mixed = inode_number(image, "/mixed")
+    sub = inode_number(image, "/sub")
+
+    def attribute_entry(data, number):
+        inode = ext_inode_offset(data, number)
+        return inode + 128 + get16(data, inode + 128) + 4
+
+    def value_past_end(data):
+        put16(data, attribute_entry(data, medium) + 2, 500)
+
+    def value_size(data):
+        put32(data, attribute_entry(data, medium) + 8, 0xFFFFFFF0)
+
+    def name_length(data):
+        data[attribute_entry(data, medium)] = 0xFF
+
+    def folder_size(data):
+        put32(data, ext_inode_offset(data, mixed) + 4, 4000)
+
+    def record_length(data):
+        put16(data, ext_inode_offset(data, sub) + 40 + 4 + 4, 200)
+
+    for name, change, expectation, description in (
+            ("value-offset", value_past_end, "corrupted", "an inline data value past the end of its inode"),
+            ("value-size", value_size, "corrupted", "an inline data value of 4 GiB"),
+            ("name-length", name_length, "corrupted", "an attribute entry whose name runs past its inode"),
+            ("folder-size", folder_size, "corrupted", "an inline folder larger than its inode holds"),
+            ("record-length", record_length, "corrupted", "an inline folder record running past the block array")):
+        image_name = f"ext4-inline-{name}.img"
+        variant(output, "ext4-inline-plain.img", image_name, change)
+        expect(image_name, expectation, description)
+
+
+def inline_image(output, image_name, *options):
+    """ext4 with inline data: files of 10 and 100 bytes (the second
+    partly in the system.data attribute), small folders in their inodes,
+    and one ("mixed") whose records go on into the attribute (mke2fs and
+    debugfs move such folders to blocks, so it is put together here)."""
+    staging = tempfile.mkdtemp(prefix="fs-image-inline-")
+    try:
+        with open(os.path.join(staging, "small.txt"), "w") as file:
+            file.write("short file")
+        with open(os.path.join(staging, "tiny.txt"), "w") as file:
+            file.write("tiny")
+        with open(os.path.join(staging, "medium.txt"), "w") as file:
+            file.write("m" * 100)
+        with open(os.path.join(staging, "one"), "w") as file:
+            file.write("hi\n")
+        for folder, names in (("sub", ["f1", "f2", "f3"]), ("keep", ["k"])):
+            os.makedirs(os.path.join(staging, folder))
+            for name in names:
+                with open(os.path.join(staging, folder, name), "w") as file:
+                    file.write("x\n")
+        image = make_ext(output, staging, image_name, "-t", "ext4", "-J", "size=1", "-O", "inline_data",
+                         "-I", "512", *options, size_kib=8192)
+        commands = ["mkdir mixed", "cd mixed", f"write {staging}/one x1", "cd /"]
+        commands += [f"write {staging}/one {name}" for name in ("y1", "y2", "y3")]
+        run("debugfs", "-w", "-f", "-", image, stdin="\n".join(commands) + "\n")
+        records = b""
+        names = ["y1", "y2", "y3"]
+        for index, name in enumerate(names):
+            length = 12 if index < len(names) - 1 else 40 - len(records)
+            records += struct.pack("<IHBB", inode_number(image, "/" + name), length, len(name), 1)
+            records += name.encode() + bytes(length - 8 - len(name))
+        value = os.path.join(staging, "value")
+        with open(value, "wb") as file:
+            file.write(records)
+        # An attribute too large for the inode: tiny.txt gets a block.
+        large = os.path.join(staging, "large")
+        with open(large, "wb") as file:
+            file.write(b"v" * 700)
+        commands = [f"ea_set -f {value} /mixed system.data", "sif /mixed size 100",
+                    f"ea_set -f {large} /tiny.txt user.large"]
+        commands += [f"unlink /{name}" for name in names]
+        run("debugfs", "-w", "-f", "-", image, stdin="\n".join(commands) + "\n")
+    finally:
+        shutil.rmtree(staging)
+    run("e2fsck", "-fn", image)
+    for path in ("/small.txt", "/medium.txt", "/sub", "/keep", "/mixed"):
+        assert "Size of inline data" in debugfs(image, f"stat {path}"), path
+    assert "File ACL: 0" not in debugfs(image, "stat /tiny.txt")
+
+
+def hostile_htree(output):
+    """Damaged htree indexes. Lookups fall back to reading the folder
+    linearly, so these must only be survived (no hang, no crash)."""
+    base = os.path.join(output, "ext4-htree-plain.img")
+    block_size = 1024
+    root = first_block(base, "/many") * block_size
+
+    def root_byte(offset, value):
+        def change(data):
+            data[root + offset] = value
+        return change
+
+    def root_word(offset, value, width):
+        def change(data):
+            (put16 if width == 2 else put32)(data, root + offset, value)
+        return change
+
+    for name, change, description in (
+            ("levels", root_byte(30, 7), "an htree root claiming 7 index levels"),
+            ("info-length", root_byte(29, 200), "an htree root whose info length runs past the block"),
+            ("count", root_word(34, 0xFFFF, 2), "an htree root counting 65535 entries"),
+            ("limit", root_word(32, 0xFFFF, 2), "an htree root holding up to 65535 entries"),
+            ("child-past-end", root_word(32 + 8 + 4, 0xFFFFFF, 4), "an htree entry naming a block past the folder"),
+            ("child-self", root_word(32 + 8 + 4, 0, 4), "an htree entry naming the root itself")):
+        image_name = f"ext4-htree-{name}.img"
+        variant(output, "ext4-htree-plain.img", image_name, change)
+        expect(image_name, "survives", description)
+
+
+def hostile_extent_trees(output):
+    """Damaged extent trees below the inode: each must be noticed as
+    damage when the file is read."""
+    staging = tempfile.mkdtemp(prefix="fs-image-sparse-")
+    try:
+        with open(os.path.join(staging, "deep.bin"), "wb") as file:
+            for block in range(0, 3000, 2):
+                file.seek(block * 1024)
+                file.write(bytes([block % 251 + 1]) * 1024)
+        make_ext(output, staging, "ext4-sparse.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
+        make_ext(output, staging, "ext4-sparse-plain.img", "-t", "ext4", "-J", "size=1", "-O", "^metadata_csum",
+                 size_kib=8192)
+    finally:
+        shutil.rmtree(staging)
+    assert "Level Entries" in debugfs(os.path.join(output, "ext4-sparse.img"), "ex /deep.bin")
+    expect("ext4-sparse.img", "clean", "a file of 1500 extents, its tree two levels deep")
+
+    def tree_change(base, edit):
+        image = os.path.join(output, base)
+        number = inode_number(image, "/deep.bin")
+
+        def change(data):
+            inode = ext_inode_offset(data, number)
+            child = get32(data, inode + 40 + 12 + 4) | (get16(data, inode + 40 + 12 + 8) << 32)
+            edit(data, inode, child * 1024)
+        return change
+
+    def leaf_depth(data, inode, leaf):
+        put16(data, leaf + 6, 3)
+
+    def leaf_entries(data, inode, leaf):
+        put16(data, leaf + 2, get16(data, leaf + 4) + 1)
+
+    def leaf_loop(data, inode, leaf):
+        # The root claims two levels; the leaf, made an index, names itself.
+        put16(data, inode + 40 + 6, 2)
+        put16(data, leaf + 6, 1)
+        put32(data, leaf + 12 + 4, leaf // 1024)
+        put16(data, leaf + 12 + 8, 0)
+
+    def leaf_extent_past_end(data, inode, leaf):
+        put32(data, leaf + 12 + 8, 0x7FFFFFF0)
+
+    def leaf_checksum(data, inode, leaf):
+        data[leaf + 12 + 4] ^= 0x01
+
+    for base, name, edit, description in (
+            ("ext4-sparse-plain.img", "leaf-depth", leaf_depth, "an extent leaf claiming depth 3 under a depth-1 root"),
+            ("ext4-sparse-plain.img", "leaf-entries", leaf_entries, "an extent leaf with more entries than it holds"),
+            ("ext4-sparse-plain.img", "leaf-loop", leaf_loop, "an extent index block naming itself"),
+            ("ext4-sparse-plain.img", "leaf-past-end", leaf_extent_past_end, "a tree entry naming a block past the end of the volume"),
+            ("ext4-sparse.img", "leaf-checksum", leaf_checksum, "an extent leaf whose checksum does not match")):
+        image_name = f"ext4-extent-{name}.img"
+        variant(output, base, image_name, tree_change(base, edit))
+        expect(image_name, "corrupted", description)
+
+
+def checksum_images(output, image):
+    """One byte of metadata changed under its checksum each (ext4.img has
+    a single group, so a damaged bitmap or descriptor is noticed)."""
+    victim = inode_number(image, "/victim")
+    root_block = first_block(image, "/") * 1024
+    descriptor = 2 * 1024
+
+    def flip(offset_of):
+        def change(data):
+            data[offset_of(data)] ^= 0x10
+        return change
+
+    def bitmap(data, low, high):
+        return (get32(data, descriptor + low) | (get32(data, descriptor + high) << 32)) * 1024
+
+    for name, offset_of, expectation, description in (
+            ("superblock", lambda data: SUPERBLOCK + 0x78, "refuse", "the superblock's checksum does not match"),
+            ("descriptor", lambda data: descriptor + 0x0E, "corrupted", "a group descriptor's checksum does not match"),
+            ("inode", lambda data: ext_inode_offset(data, victim) + 8, "corrupted",
+             "an inode's checksum does not match"),
+            ("block-bitmap", lambda data: bitmap(data, 0x00, 0x20) + 1000, "corrupted",
+             "a block bitmap's checksum does not match"),
+            ("inode-bitmap", lambda data: bitmap(data, 0x04, 0x24) + 200, "corrupted",
+             "an inode bitmap's checksum does not match"),
+            ("directory", lambda data: root_block + 12 + 8, "corrupted",
+             "a folder block's checksum does not match")):
+        image_name = f"ext4-checksum-{name}.img"
+        variant(output, "ext4.img", image_name, flip(offset_of))
+        expect(image_name, expectation, description)
+
+
 def ext_images(output, staging):
     # ext2 without the file type feature: names may claim 16-bit lengths.
     ext2 = make_ext(output, staging, "ext2.img", "-t", "ext2", "-O", "^filetype,^dir_index",
@@ -163,8 +867,9 @@ def ext_images(output, staging):
     expect("ext2-long-name.img", "corrupted", "a directory record with a 16-bit name length past 255")
 
     # ext4 with extents, a journal and checksums: the fuzzer's base.
-    make_ext(output, staging, "ext4.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
+    ext4 = make_ext(output, staging, "ext4.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
     expect("ext4.img", "clean", "ext4 with journal and metadata checksums, undamaged")
+    checksum_images(output, ext4)
     # Groups of 1024 blocks: mke2fs leaves the empty groups past the files
     # with block bitmaps never written (BLOCK_UNINIT), whose free blocks
     # count in the free space; a file must be able to use them all.
@@ -201,7 +906,7 @@ def ext_images(output, staging):
         put32(data, SUPERBLOCK + 0xE8, journal_inode)
         put16(data, ext_inode_offset(data, journal_inode) + 26, 0)
     variant(output, "ext4-plain.img", "ext4-orphan-journal.img", orphan_journal)
-    expect("ext4-orphan-journal.img", "clean", "the orphan list names the journal inode, without links")
+    expect("ext4-orphan-journal.img", "clean-damaged", "the orphan list names the journal inode, without links")
 
     def superblock_field(offset, value, width=4):
         def change(data):
@@ -566,6 +1271,8 @@ def main():
     try:
         make_staging(staging)
         ext_images(output, staging)
+        feature_images(output, staging)
+        directory_hashes(output, os.path.join(output, "ext4.img"))
         fat_images(output, staging)
         exfat_images(output)
     finally:
