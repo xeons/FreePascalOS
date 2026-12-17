@@ -118,7 +118,8 @@ function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString; inline;
 implementation
 
 uses
-  Js.DecimalNumbers;
+  Js.DecimalNumbers,
+  Js.ShortestDigits;
 
 function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString;
 begin
@@ -509,7 +510,8 @@ end;
   Value is about 0.Digits * 10^Exponent. }
 procedure ShortestDigits(Value: Double; out Digits: string; out Exponent: Integer);
 begin
-  ShortestDecimalDigits(Value, Digits, Exponent);
+  if not TryShortestDigits(Value, Digits, Exponent) then
+    ShortestDecimalDigits(Value, Digits, Exponent);
 end;
 
 function NumberToString(Value: Double): string;

@@ -61,6 +61,9 @@ procedure RoundDecimalDigits(var Digits: string; var Exponent: Integer; Count: I
   (Number::toString's n, k and s: Value is about 0.Digits * 10^Exponent),
   the closest to Value of those, the even one on a tie. }
 procedure ShortestDecimalDigits(Value: Double; out Digits: string; out Exponent: Integer);
+{ 10^Power as Significand * 2^BinaryExponent, Significand's top bit set,
+  rounded to the nearest (the cached powers of Js.ShortestDigits). }
+procedure PowerOfTenSignificand(Power: Integer; out Significand: QWord; out BinaryExponent: Integer);
 
 implementation
 
@@ -435,6 +438,63 @@ begin
     Exit;
   end;
   Digits := CutDigits(Digits, Exponent, Count, Digits[Count + 1] >= '5');
+end;
+
+procedure PowerOfTenSignificand(Power: Integer; out Significand: QWord; out BinaryExponent: Integer);
+var
+  Value, Divisor, Shifted: TNatural;
+  Bits, Position, StepBit: Integer;
+  Quotient: QWord;
+  RoundUp: Boolean;
+begin
+  SetLength(Value, 1);
+  Value[0] := 1;
+  if Power >= 0 then
+  begin
+    MultiplyByPowerOfTen(Value, Power);
+    Bits := BitLength(Value);
+    Significand := 0;
+    for Position := Bits - 1 downto Bits - 64 do
+      Significand := (Significand shl 1) or QWord(Ord(Bit(Value, Position)));
+    BinaryExponent := Bits - 64;
+    RoundUp := Bit(Value, Bits - 65);
+  end
+  else
+  begin
+    { 2^(b + 64) / 10^-Power, for 10^-Power of b bits, lies in
+      (2^64, 2^65): its 65 bits are the significand and the round bit. }
+    SetLength(Divisor, 1);
+    Divisor[0] := 1;
+    MultiplyByPowerOfTen(Divisor, -Power);
+    Bits := BitLength(Divisor);
+    Value := ShiftedLeft(Value, Bits + 64);
+    Shifted := ShiftedLeft(Divisor, 64);
+    Quotient := 0;
+    RoundUp := False;
+    for StepBit := 64 downto 0 do
+    begin
+      if Compare(Value, Shifted) >= 0 then
+      begin
+        Subtract(Value, Shifted);
+        if StepBit = 0 then
+          RoundUp := True
+        else
+          Quotient := Quotient or (QWord(1) shl (StepBit - 1));
+      end;
+      ShiftRightOne(Shifted);
+    end;
+    Significand := Quotient;
+    BinaryExponent := -(Bits + 64) + 1;
+  end;
+  if RoundUp then
+  begin
+    Inc(Significand);
+    if Significand = 0 then
+    begin
+      Significand := QWord(1) shl 63;
+      Inc(BinaryExponent);
+    end;
+  end;
 end;
 
 function ReadsBackAs(const Digits: string; Exponent: Integer; Value: Double): Boolean;
