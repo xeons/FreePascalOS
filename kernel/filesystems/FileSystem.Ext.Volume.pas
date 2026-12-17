@@ -84,6 +84,9 @@ type
     { The orphan file (FileSystem.Ext.OrphanFile), nil if the volume has
       none or it is not used. }
     OrphanFile: Pointer;
+    { The quota files (FileSystem.Ext.Quota), nil without quotas or on a
+      volume that is not written. }
+    Quotas: Pointer;
     { The earliest deletion time written into a freed inode: the
       superblock's inode count at least, since e2fsck reads a smaller
       deletion time as a link of the orphan list (a damaged one, as the
@@ -148,6 +151,11 @@ procedure RefreshNodeInformation(Node: PExtNode);
 function ReadInodeBytes(Volume: PVolume; InodeNumber: LongWord; Destination: PByte): TFileSystemStatus;
 { Writes Node's inode back, updating its checksum. }
 function WriteNodeInode(Node: PExtNode): TFileSystemStatus;
+{ True if the inode is large enough to hold the 32-bit field at
+  FieldOffset. }
+function InodeHasField(Node: PExtNode; FieldOffset: LongWord): Boolean;
+{ The bytes of storage the inode owns (its i_blocks). }
+function AllocatedBytesOf(Node: PExtNode): QWord;
 
 { --- Groups --- }
 function GroupHasSuperblockBackup(Ext: PExtVolume; Group: LongWord): Boolean;

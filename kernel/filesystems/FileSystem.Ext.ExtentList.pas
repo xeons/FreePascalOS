@@ -125,7 +125,8 @@ uses
   FileSystem.Ext.Checksums,
   Runtime.Memory,
   Memory.KernelHeap,
-  FileSystem.Ext.Allocation;
+  FileSystem.Ext.Allocation,
+  FileSystem.Ext.Quota;
 
 function ExtentLength(RawLength: Word): LongWord;
 begin
@@ -192,6 +193,8 @@ begin
   Sectors := QWord(Int64(Sectors) + Int64(BlockDelta) * (Int64(SectorsPerBlock(Ext)) shl Ext^.ClusterShift));
   Inode^.BlocksLow := LongWord(Sectors);
   Inode^.BlocksHigh := Word(Sectors shr 32);
+  { The quotas follow; what failed to be counted e2fsck puts right. }
+  ChargeNode(Node, Int64(BlockDelta) * (Int64(Ext^.BlockSize) shl Ext^.ClusterShift), 0);
 end;
 
 procedure SetOwnedBlocks(Node: PExtNode; Blocks: QWord);

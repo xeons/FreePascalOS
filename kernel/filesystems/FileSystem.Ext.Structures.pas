@@ -92,6 +92,8 @@ const
   InodeFlagInlineData = $10000000;
   { A folder whose names match regardless of case (case folding). }
   InodeFlagCaseFold = $40000000;
+  { New inodes in the folder get its project id. }
+  InodeFlagProjectInherit = $20000000;
 
   { Byte offsets inside an inode. }
   InodeChecksumLowOffset = $7C;

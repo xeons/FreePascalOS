@@ -94,6 +94,7 @@ uses
   FileSystem.Ext.Journal,
   FileSystem.Ext.Orphans,
   FileSystem.Ext.OrphanFile,
+  FileSystem.Ext.Quota,
   Debug.Output;
 
 const
@@ -114,7 +115,7 @@ const
     $0004 { btree_dir, unused } or ReadOnlyCompatibleHugeFile or
     ReadOnlyCompatibleGroupDescriptorChecksum or ReadOnlyCompatibleDirectoryLinkCount or
     ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum or ReadOnlyCompatibleOrphanPresent or
-    ReadOnlyCompatibleBigAllocation;
+    ReadOnlyCompatibleBigAllocation or ReadOnlyCompatibleQuota or ReadOnlyCompatibleProjectQuota;
 
   { Features that only exist from ext4 on. }
   Ext4OnlyIncompatibleFeatures = IncompatibleExtents or Incompatible64Bit or
@@ -368,6 +369,8 @@ begin
     ReportReadOnlyReason(Volume, 'its cluster size differs from its block size without bigalloc')
   else if (Ext^.ClusterRatio > 1) and ReplayingFastCommits then
     ReportReadOnlyReason(Volume, 'fast commits on bigalloc volumes are not replayed')
+  else if ((Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleQuota) <> 0) and ReplayingFastCommits then
+    ReportReadOnlyReason(Volume, 'fast commits on volumes with quotas are not replayed')
   else if (Superblock.State and StateHasErrors) <> 0 then
     ReportReadOnlyReason(Volume, 'it is marked as having errors')
   else if Ext^.HasMetadataChecksums and (SuperblockBytes[ChecksumTypeOffset] <> ChecksumTypeCrc32c) then
@@ -746,6 +749,11 @@ begin
     end;
   end;
   OpenJournalForWriting(Volume, Ext, Superblock);
+  if (Result = StatusSuccess) and not Volume^.IsReadOnly and (OpenQuotas(Volume) <> StatusSuccess) then
+  begin
+    ReportReadOnlyReason(Volume, 'its quota files cannot be used');
+    Volume^.IsReadOnly := True;
+  end;
   if Result = StatusSuccess then
     Result := LoadNode(Volume, RootInodeNumber, Root);
   if (Result = StatusSuccess) and (Root^.Common.Information.Kind <> NodeKindDirectory) then
@@ -755,6 +763,7 @@ begin
   end;
   if Result <> StatusSuccess then
   begin
+    CloseQuotas(Volume);
     FreeJournal(Ext^.Journal);
     FreeKernelMemory(Ext);
     Volume^.DriverData := nil;
@@ -781,6 +790,7 @@ begin
     MarkJournalClean(Ext^.Journal);
     FreeJournal(Ext^.Journal);
     CloseOrphanFile(Volume);
+    CloseQuotas(Volume);
   end;
   FreeKernelMemory(Volume^.RootNode);
   FreeKernelMemory(Volume^.DriverData);

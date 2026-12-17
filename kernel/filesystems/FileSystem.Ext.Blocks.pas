@@ -79,7 +79,8 @@ uses
   Memory.KernelHeap,
   FileSystem.Ext.ExtentList,
   FileSystem.Ext.InlineData,
-  FileSystem.Ext.Allocation;
+  FileSystem.Ext.Allocation,
+  FileSystem.Ext.Quota;
 
 function NodeUsesExtents(Node: PExtNode): Boolean;
 begin
@@ -551,6 +552,9 @@ begin
       Exit(StatusCorrupted);
     Exit(ZeroNewBlock(Node^.Common.Volume, Block));
   end;
+  Result := CheckNodeSpace(Node, Ext^.BlockSize shl Ext^.ClusterShift);
+  if Result <> StatusSuccess then
+    Exit;
   Result := AllocateBlock(Node^.Common.Volume, GoalFromList(Node, List, LogicalBlock), Block, Offset);
 end;
 
@@ -759,6 +763,9 @@ begin
       Exit;
     if PhysicalBlock = 0 then
     begin
+      Result := CheckNodeSpace(Node, ExtVolumeOf(@Node^.Common)^.BlockSize);
+      if Result <> StatusSuccess then
+        Exit;
       Result := AllocateBlockPointer(Node, FirstLogical + Offset);
       if Result <> StatusSuccess then
         Exit;
