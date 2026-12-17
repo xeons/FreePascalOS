@@ -197,6 +197,10 @@ and @namespace ordering rules, and CSS Nesting: in a style rule's block
 "ident : ..." is tried as a declaration and re-read as a nested rule
 when its value holds a {} block among other things; declarations after
 a nested rule become a nested declarations rule (they behave like "&").
+The parsers recurse where the grammar nests (blocks in blocks, :is() in
+:is(), calc() in calc(), @supports, media and container conditions in
+parentheses); past `CssNestingLimit` (128, in `Css.Tokens`) the deeper
+part is dropped as invalid, so a hostile sheet cannot exhaust the stack.
 The object model (`Css.Stylesheets`) has style rules with child rules,
 @media, @supports (decided when parsed), @container (evaluated in the
 cascade, below), @layer blocks and statements, @import (the host
