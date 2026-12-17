@@ -37,6 +37,12 @@ uses
 
 { Decodes Rounds damaged copies of the stream; returns '' or what went wrong. }
 function FuzzStream(const FileName: string; Rounds: Integer; Seed: LongWord): string;
+{ The stream with a temporal unit inserted after the first that holds a
+  sequence header cut short: it is refused, and the header in force
+  stays whole for the frames after it (it was left half overwritten,
+  without planes, and the next frame indexed a plane it did not have).
+  Returns '' or what went wrong. }
+function CheckCutSequenceHeader(const FileName: string): string;
 
 implementation
 
@@ -95,6 +101,53 @@ begin
     FrameIndex := NextRandom(Length(Frames));
     Frames[FrameIndex].Data := nil;
   end;
+end;
+
+function CheckCutSequenceHeader(const FileName: string): string;
+var
+  Original: TIvfFrames;
+  First: TBytes;
+  Width, Height, Index, Shown: Integer;
+  Decoder: TAv1Decoder;
+  Frame: TVideoFrame;
+
+  procedure Decode(const Data: TBytes; Number: Integer; MayRefuse: Boolean);
+  begin
+    try
+      Decoder.DecodeBytes(Data, Number);
+    except
+      on Error: EAv1Error do
+        if not MayRefuse then
+          raise;
+    end;
+    while Decoder.TakeFrame(Frame) do
+      Inc(Shown);
+  end;
+
+begin
+  Result := '';
+  Original := ReadIvfFile(FileName, Width, Height);
+  First := Original[0].Data;
+  { A temporal delimiter (0x12 0x00), then the sequence header OBU (0x0A, a one-byte size). }
+  if (Length(Original) < 2) or (Length(First) < 6) or (First[0] <> $12) or (First[2] <> $0A) or (First[3] >= $80) then
+    Exit('the first temporal unit does not start with a sequence header');
+  Shown := 0;
+  Decoder := TAv1Decoder.Create(1);
+  try
+    try
+      Decode(Original[0].Data, 0, False);
+      Decode(TBytes.Create($12, $00, $0A, $02, First[4], First[5]), 1, True);
+      for Index := 1 to High(Original) do
+        Decode(Original[Index].Data, Index + 1, False);
+    except
+      on Error: Exception do
+        Exit(Format('%s: %s', [Error.ClassName, Error.Message]));
+    end;
+  finally
+    Decoder.Free;
+  end;
+  if Shown < Length(Original) then
+    Result := Format('%d of %d frames shown', [Shown, Length(Original)]);
 end;
 
 function FuzzStream(const FileName: string; Rounds: Integer; Seed: LongWord): string;
