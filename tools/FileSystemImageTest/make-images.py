@@ -101,6 +101,22 @@ def make_staging(folder):
 SUPERBLOCK = 1024
 
 
+CRC32C_TABLE = []
+for _byte in range(256):
+    _value = _byte
+    for _bit in range(8):
+        _value = (_value >> 1) ^ 0x82F63B78 if _value & 1 else _value >> 1
+    CRC32C_TABLE.append(_value)
+
+
+def crc32c(seed, data):
+    """CRC32C as ext4 uses it: no final inversion."""
+    value = seed
+    for byte in data:
+        value = CRC32C_TABLE[(value ^ byte) & 0xFF] ^ (value >> 8)
+    return value
+
+
 def debugfs(image, request):
     return run("debugfs", "-R", request, image)
 
@@ -199,6 +215,44 @@ def feature_images(output, staging):
     hostile_htree(output)
     hostile_extent_trees(output)
     inline_images(output)
+    make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
+             size_kib=8192)
+    assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
+    expect("ext4-orphan-file.img", "scenario-orphans", "files removed while open, in the orphan file")
+    hostile_orphan_file(output)
+    make_ext(output, staging, "ext4-orphan-list.img", "-t", "ext4", "-J", "size=1", "-O", "^orphan_file",
+             size_kib=8192)
+    expect("ext4-orphan-list.img", "scenario-orphans", "files removed while open, on the classic list")
+    make_ext(output, staging, "ext3-orphan-list.img", "-t", "ext3", "-J", "size=1", size_kib=8192)
+    expect("ext3-orphan-list.img", "scenario-orphans", "the same on ext3")
+
+
+def hostile_orphan_file(output):
+    """The orphan file names the journal (its checksum right), or its
+    block is damaged: neither may free anything."""
+    image = os.path.join(output, "ext4-orphan-file.img")
+    orphan_inode = int(run("dumpe2fs", "-h", image).split("Orphan file inode:")[1].split()[0])
+    block = first_block(image, f"<{orphan_inode}>")
+    seed = int(run("dumpe2fs", "-h", image).split("Checksum seed:")[1].split()[0], 16)
+
+    def name_slot(number):
+        def change(data):
+            start = block * 1024
+            put32(data, start, number)
+            generation = get32(data, ext_inode_offset(data, orphan_inode) + 100)
+            checksum = crc32c(seed, struct.pack("<IIQ", orphan_inode, generation, block))
+            put32(data, start + 1024 - 4, crc32c(checksum, data[start:start + 1024 - 8]))
+            put32(data, SUPERBLOCK + 0x64, get32(data, SUPERBLOCK + 0x64) | 0x10000)
+            put32(data, SUPERBLOCK + 0x3FC, crc32c(0xFFFFFFFF, data[SUPERBLOCK:SUPERBLOCK + 0x3FC]))
+        return change
+
+    def damage_tail(data):
+        data[block * 1024 + 1024 - 8] ^= 0xFF
+
+    variant(output, "ext4-orphan-file.img", "ext4-orphan-file-journal.img", name_slot(8))
+    expect("ext4-orphan-file-journal.img", "clean-damaged", "the orphan file names the journal inode")
+    variant(output, "ext4-orphan-file.img", "ext4-orphan-file-tail.img", damage_tail)
+    expect("ext4-orphan-file-tail.img", "clean-damaged", "an orphan file block whose magic is wrong")
 
 
 def inline_images(output):

@@ -27,6 +27,9 @@
     deep-extents  writes a file in thousands of separate extents (an
                   extent tree three levels deep), reads it back, cuts it
                   short and checks it again
+    orphans       removes files while they are open: some are closed,
+                  the others are left for the next mount to free (as
+                  after a crash), in the orphan file or on the list
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
@@ -435,8 +438,52 @@ begin
   Note(Outcome, Driver^.Sync(Volume));
 end;
 
+{ --- Orphans ---------------------------------------------------------------- }
+
+procedure OrphansScenario(Volume: PVolume; var Outcome: TImageOutcome);
+const
+  FileCount = 12;
+  ClosedCount = 5;
+var
+  Driver: PFileSystemDriver;
+  Nodes: array[0..FileCount - 1] of PNode;
+  Index: Integer;
+  Name: string;
+  Data: string;
+  Written: QWord;
+begin
+  Driver := Volume^.Driver;
+  Data := StringOfChar('o', 3000);
+  for Index := 0 to FileCount - 1 do
+  begin
+    Name := 'orphan-' + IntToStr(Index);
+    Nodes[Index] := nil;
+    if not CreateFile(Volume, Volume^.RootNode, Name, Outcome) or
+       (Lookup(Volume, Volume^.RootNode, Name, Nodes[Index]) <> StatusSuccess) then
+      Continue;
+    Note(Outcome, Driver^.WriteFile(Nodes[Index], 0, @Data[1], Length(Data), Written));
+    Note(Outcome, Driver^.RemoveOpenNode(Volume^.RootNode, PChar(Name), Nodes[Index]));
+    Expect(Outcome, not NameExists(Volume, Volume^.RootNode, Name), Name + ' is still there');
+  end;
+  { The open files still read. }
+  if Nodes[FileCount - 1] <> nil then
+    Expect(Outcome, ReadText(Volume, Nodes[FileCount - 1], 3000, Outcome) = Data, 'an open orphan reads back wrong');
+  { Some are closed; the rest stay orphans on the disk, freed when the
+    volume is mounted again. }
+  for Index := 0 to FileCount - 1 do
+    if Nodes[Index] <> nil then
+    begin
+      if Index < ClosedCount then
+        Note(Outcome, Driver^.FinishRemoval(Nodes[Index]));
+      Driver^.ReleaseNode(Nodes[Index]);
+    end;
+  Note(Outcome, Driver^.Sync(Volume));
+end;
+
 function FindExtScenario(const Name: string): TImageScenario;
 begin
+  if Name = 'orphans' then
+    Exit(@OrphansScenario);
   if Name = 'inline' then
     Exit(@InlineScenario);
   if Name = 'htree' then
