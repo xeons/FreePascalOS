@@ -751,7 +751,9 @@ how the existing pieces fit together.
       clusters if the system goes down before the close; fsck reclaims them)
 - [ ] ext4: inline data larger than the inode, encrypted and case-folded directories,
       metadata checksum verification
-- [ ] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
+- [x] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
+      (FAT32 copy, exFAT backup region with its checksum; logged, repaired when writable;
+      FAT12/16 refused; make file-system-image-test has damaged-main cases)
 - [x] Hierarchical mount points (mount a volume at any directory) and a boot volume alias
       (/volumes/system); mount, umount, /etc/fstab read by the service manager
 - [x] tmpfs (FileSystem.Memory) on /tmp, pages from the page allocator, size= limit

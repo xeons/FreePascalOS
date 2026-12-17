@@ -33,6 +33,9 @@
         refuse     no driver mounts it
         corrupted  StatusCorrupted, at the mount or while walking
         survives   anything but a fault
+        backup     mounts writable from the backup boot sector (FAT32,
+                   exFAT), cleanly, and mounts again from the main one,
+                   which the first mount repaired
         fills      mounts writable, and one file takes the free space the
                    driver reports before a write is refused (NoSpace),
                    leaving almost none
@@ -84,8 +87,10 @@ begin
   if not Outcome.Mounted then
     Result := Format('not mounted (%s: %s)', [Outcome.DriverName, FileSystemStatusText(Outcome.MountStatus)])
   else
-    Result := Format('mounted by %s%s, %d nodes, first error: %s; filled %d of %d free bytes (%s), %d left',
-      [Outcome.DriverName, BoolToStr(Outcome.IsReadOnly, ' read-only', ''), Outcome.NodesVisited,
+    Result := Format('mounted by %s%s%s%s, %d nodes, first error: %s; filled %d of %d free bytes (%s), %d left',
+      [Outcome.DriverName, BoolToStr(Outcome.IsReadOnly, ' read-only', ''),
+       BoolToStr(Outcome.UsedBackupBootSector, ' from the backup boot sector', ''),
+       BoolToStr(Outcome.UsedBackupBootSectorAgain, ', again from the backup', ''), Outcome.NodesVisited,
        FileSystemStatusText(Outcome.FirstError), Outcome.BytesFilled, Outcome.FreeBeforeFill,
        FileSystemStatusText(Outcome.FillStatus), Outcome.FreeAfterFill]);
 end;
@@ -100,6 +105,9 @@ begin
     Result := not Outcome.Mounted
   else if Expectation = 'corrupted' then
     Result := (not Outcome.Mounted and (Outcome.MountStatus = StatusCorrupted)) or Outcome.SawCorrupted
+  else if Expectation = 'backup' then
+    Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess) and
+      Outcome.UsedBackupBootSector and not Outcome.UsedBackupBootSectorAgain
   else if Expectation = 'survives' then
     Result := True
   else if Expectation = 'fills' then

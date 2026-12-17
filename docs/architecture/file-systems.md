@@ -223,6 +223,18 @@ never more. In particular:
   cluster heap's end on the device are checked at mount, and so is the
   allocation bitmap's size; contiguous runs are summed in 64 bits and
   files are no larger than the cluster heap.
+- Boot sectors: a FAT boot sector is used only if the layout it
+  describes holds together; a damaged FAT32 one falls back to the copy
+  at the sector `BPB_BkBootSec` names (or sector 6), tried for sector
+  sizes from 512 bytes to 4 KiB, which must describe a FAT32 volume
+  that fits the device on a device without an ext or exFAT signature
+  (`FileSystem.Fat.BootSector`). FAT12 and FAT16 keep no copy and are
+  refused. exFAT checks the boot region's checksum (sectors 0-10 against
+  sector 11, as Linux does) besides the geometry, and falls back to the
+  backup region at sector 12 (`FileSystem.ExFat.BootRegion`). The
+  driver sets `TVolume.UsedBackupBootSector`, the mount is logged as
+  such, and a volume mounted writable from the copy has the main one
+  written back from it; read-only it stays as it is.
 - Both: a cluster chain longer than the volume is `StatusCorrupted`, as
   is a FAT folder past 65536 records or an exFAT folder past 256 MiB, so
   a chain that loops without an end marker no longer holds the volume
@@ -234,7 +246,9 @@ three drivers for the host on stand-ins for the block cache, heap, clock
 and mutexes, and runs them on disk images `make-images.py` makes with
 `mke2fs`, `mkfs.fat`, `mtools` and `mkfs.exfat`: valid ones, copies with
 one specific kind of damage each (expected to be refused, read-only or
-`StatusCorrupted`), and copies damaged at random (`--fuzz`, aimed at
+`StatusCorrupted`; `backup` for a damaged main boot sector: mounted
+from the copy, and from the repaired main one the second time), and
+copies damaged at random (`--fuzz`, aimed at
 the bytes that are not zero, the images' metadata). Each image is
 mounted, walked, written to, unmounted and mounted again; the heap
 stand-in's guard areas catch writes outside a block, and its count of

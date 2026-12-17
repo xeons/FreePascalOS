@@ -62,6 +62,10 @@ type
     BytesFilled: QWord;
     FillStatus: TFileSystemStatus;
     FreeAfterFill: QWord;
+    { The driver mounted from the backup boot sector the first time, and
+      the second time (after a writable mount repaired the main one). }
+    UsedBackupBootSector: Boolean;
+    UsedBackupBootSectorAgain: Boolean;
   end;
 
 var
@@ -300,6 +304,7 @@ begin
   if not Outcome.Mounted then
     Exit;
   Outcome.IsReadOnly := Volume^.IsReadOnly;
+  Outcome.UsedBackupBootSector := Volume^.UsedBackupBootSector;
   New(Walker);
   try
     Walker^.Volume := Volume;
@@ -351,6 +356,7 @@ begin
     Outcome.MountStatus := Again.MountStatus;
   end;
   Outcome.IsReadOnly := Outcome.IsReadOnly or Again.IsReadOnly;
+  Outcome.UsedBackupBootSectorAgain := Again.UsedBackupBootSector;
   if Outcome.FirstError = StatusSuccess then
     Outcome.FirstError := Again.FirstError;
   Outcome.SawCorrupted := Outcome.SawCorrupted or Again.SawCorrupted;

@@ -194,6 +194,15 @@ begin
   else
     DebugWrite(', mounted read-write at /');
   DebugWriteLine(@Volume^.Name[0]);
+  if Volume^.UsedBackupBootSector then
+  begin
+    DebugWriteTag('fs');
+    DebugWrite(@Volume^.Name[0]);
+    if Volume^.IsReadOnly then
+      DebugWriteLine(': the main boot sector is damaged; mounted from the backup copy (read-only: not repaired)')
+    else
+      DebugWriteLine(': the main boot sector is damaged; mounted from the backup copy, which was written over it');
+  end;
   DebugEndMessage;
 end;
 

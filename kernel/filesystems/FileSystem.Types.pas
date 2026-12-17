@@ -368,6 +368,10 @@ type
     { The mount record when the volume is mounted at a directory of
       another one (FileSystem.Mounts), else nil. }
     MountRecord: Pointer;
+    { Set by the driver when the main boot sector was damaged and the
+      volume was mounted from its backup copy (FAT32, exFAT); a writable
+      volume then has its main copy repaired. }
+    UsedBackupBootSector: Boolean;
     { The node whose change the driver is making (its block cache tag,
       see BeginNodeChange), so that syncing that file later writes back
       only the blocks it dirtied. Changed with Lock held. }

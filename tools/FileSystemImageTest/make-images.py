@@ -367,15 +367,43 @@ def fat_images(output, staging):
     variant(output, "fat16.img", "fat16-small-fat.img", small_fat)
     expect("fat16-small-fat.img", "refuse", "the FAT is too small for the clusters")
 
-    def active_fat(data):
-        put16(data, 40, 0x85)
-    variant(output, "fat32.img", "fat32-active-fat.img", active_fat)
+    # FAT32 keeps a copy of its boot sector (at sector 6): damage meant to
+    # be refused goes into both.
+    def both_boot_sectors(change):
+        def apply(data):
+            backup = get16(data, 50) * get16(data, 11)
+            change(data, 0)
+            change(data, backup)
+        return apply
+
+    def active_fat(data, base):
+        put16(data, base + 40, 0x85)
+    variant(output, "fat32.img", "fat32-active-fat.img", both_boot_sectors(active_fat))
     expect("fat32-active-fat.img", "refuse", "the active FAT is number 5 of 2")
 
-    def many_clusters(data):
-        put32(data, 32, 0xFFFFFFFF)
-    variant(output, "fat32.img", "fat32-many-clusters.img", many_clusters)
+    def many_clusters(data, base):
+        put32(data, base + 32, 0xFFFFFFFF)
+    variant(output, "fat32.img", "fat32-many-clusters.img", both_boot_sectors(many_clusters))
     expect("fat32-many-clusters.img", "refuse", "more clusters than FAT32 entries can name")
+
+    def zero_sector(data, base):
+        data[base:base + 512] = bytes(512)
+    variant(output, "fat32.img", "fat32-zeroed-boot.img", lambda data: zero_sector(data, 0))
+    expect("fat32-zeroed-boot.img", "backup", "the main boot sector zeroed: mounted from the copy at sector 6")
+    variant(output, "fat32.img", "fat32-damaged-boot.img", lambda data: active_fat(data, 0))
+    expect("fat32-damaged-boot.img", "backup", "the main boot sector names an active FAT that does not exist")
+    variant(output, "fat32.img", "fat32-zeroed-boot-sectors.img", both_boot_sectors(zero_sector))
+    expect("fat32-zeroed-boot-sectors.img", "refuse", "both boot sectors zeroed")
+    variant(output, "fat16.img", "fat16-zeroed-boot.img", lambda data: zero_sector(data, 0))
+    expect("fat16-zeroed-boot.img", "refuse", "FAT16 keeps no copy of a zeroed boot sector")
+
+    def stale_copy_under_ext(data):
+        # An ext superblock's magic number over a FAT32 whose boot sector
+        # is gone: the stale copy must not be taken.
+        zero_sector(data, 0)
+        put16(data, 1080, 0xEF53)
+    variant(output, "fat32.img", "fat32-stale-copy.img", stale_copy_under_ext)
+    expect("fat32-stale-copy.img", "refuse", "a FAT32 copy on a device that carries an ext signature")
 
 
 # --- exFAT ----------------------------------------------------------------
@@ -385,6 +413,18 @@ def exfat_geometry(data):
     cluster = sector << data[109]
     return dict(sector=sector, cluster=cluster, fat_offset=get32(data, 80) * sector,
                 heap_offset=get32(data, 88) * sector, cluster_count=get32(data, 92), root=get32(data, 96))
+
+
+def exfat_fix_boot_checksum(data, base, sector):
+    """Writes the checksum of the boot region at BASE into its sector 11."""
+    checksum = 0
+    for index in range(11 * sector):
+        if index in (106, 107, 112):
+            continue
+        checksum = (((checksum & 1) << 31) | (checksum >> 1)) + data[base + index]
+        checksum &= 0xFFFFFFFF
+    for offset in range(base + 11 * sector, base + 12 * sector, 4):
+        put32(data, offset, checksum)
 
 
 def exfat_cluster_offset(geometry, cluster):
@@ -542,10 +582,39 @@ def exfat_images(output):
     variant(output, "exfat.img", "exfat-wrapping-file.img", wrapping_file)
     expect("exfat-wrapping-file.img", "corrupted", "a contiguous file starting at cluster 0xFFFFFFF0")
 
-    def many_clusters(data):
-        put32(data, 92, 0xFFFFFFF0)
-    variant(output, "exfat.img", "exfat-many-clusters.img", many_clusters)
+    # The main boot region is sectors 0-11 and its backup 12-23; damage
+    # meant to be refused goes into both, with their checksums put right
+    # so that the damage itself is what is refused.
+    def both_boot_regions(change):
+        def apply(data):
+            sector = 1 << data[108]
+            for base in (0, 12 * sector):
+                change(data, base)
+                exfat_fix_boot_checksum(data, base, sector)
+        return apply
+
+    def many_clusters(data, base):
+        put32(data, base + 92, 0xFFFFFFF0)
+    variant(output, "exfat.img", "exfat-many-clusters.img", both_boot_regions(many_clusters))
     expect("exfat-many-clusters.img", "refuse", "more clusters than the device holds")
+
+    def zero_boot_sector(data, base):
+        data[base:base + 512] = bytes(512)
+
+    def damage_extended_boot_sector(data, base):
+        data[base + 512 + 100] ^= 0x5A
+
+    variant(output, "exfat.img", "exfat-zeroed-boot.img", lambda data: zero_boot_sector(data, 0))
+    expect("exfat-zeroed-boot.img", "backup", "the main boot sector zeroed: mounted from the backup region")
+    variant(output, "exfat.img", "exfat-bad-boot-checksum.img", lambda data: damage_extended_boot_sector(data, 0))
+    expect("exfat-bad-boot-checksum.img", "backup", "an extended boot sector damaged: the main checksum fails")
+
+    def both_damaged(data):
+        sector = 1 << data[108]
+        damage_extended_boot_sector(data, 0)
+        damage_extended_boot_sector(data, 12 * sector)
+    variant(output, "exfat.img", "exfat-bad-boot-checksums.img", both_damaged)
+    expect("exfat-bad-boot-checksums.img", "refuse", "neither boot region's checksum matches")
 
     def short_bitmap(data):
         geometry = exfat_geometry(data)

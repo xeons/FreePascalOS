@@ -68,6 +68,8 @@ type
     FreeClusterCount: LongWord;
     NextFreeHint: LongWord;
     FileSystemInformationOffset: QWord; { FAT32 FSInfo sector, 0 if none }
+    { The size the boot sector gives the volume. }
+    TotalBytes: QWord;
   end;
 
   PFatNode = ^TFatNode;
