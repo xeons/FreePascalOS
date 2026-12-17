@@ -254,6 +254,7 @@ begin
   if Volume^.IsReadOnly and not Volume^.Options.ReadOnly then
     Volume^.CanWrite := False;
   Volume^.Options.ReadOnly := Volume^.IsReadOnly;
+  Volume^.HasBeenWritable := not Volume^.IsReadOnly;
   RegisterRootNode(Volume);
   AttachVolumeDiscards(Volume);
 
@@ -424,6 +425,8 @@ begin
   if BecomesReadOnly and Assigned(Volume^.Driver^.Sync) then
     Volume^.Driver^.Sync(Volume);
   Volume^.IsReadOnly := Options.ReadOnly;
+  if BecomesWritable then
+    Volume^.HasBeenWritable := True;
   Options.SizeLimitBytes := Volume^.Options.SizeLimitBytes;
   Options.SizePercent := Volume^.Options.SizePercent;
   Options.RootMode := Volume^.Options.RootMode;

@@ -45,6 +45,10 @@
                    leaving almost none
         scenario-NAME  mounts writable and the ext scenario NAME
                    (ExtScenarios) runs without an error
+        remount-EXPECTATION  as EXPECTATION, but every mount is made
+                   read-only first, walked, then made writable by the
+                   driver's PrepareForWriting (a remount: ext replays
+                   its journal and frees its orphans then)
       An ext volume written by a clean, fills or scenario run must then
       pass "e2fsck -fn" (FS_IMAGE_KEEP set keeps what was written).
     FileSystemImageTest --hashes HASHES
@@ -213,6 +217,9 @@ begin
       Expectation := Fields[1];
       Description := Copy(Lines[Index], Length(Fields[0]) + Length(Fields[1]) + 3, MaxInt);
       Inc(Checks);
+      RemountWritable := Copy(Expectation, 1, 8) = 'remount-';
+      if RemountWritable then
+        Delete(Expectation, 1, 8);
       FillVolume := Expectation = 'fills';
       Scenario := nil;
       if Copy(Expectation, 1, 9) = 'scenario-' then

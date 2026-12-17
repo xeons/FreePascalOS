@@ -379,6 +379,11 @@ type
       volume was mounted from its backup copy (FAT32, exFAT); a writable
       volume then has its main copy repaired. }
     UsedBackupBootSector: Boolean;
+    { Set by the VFS once the volume was writable in this mount (mounted
+      or remounted so): a driver's PrepareForWriting then has nothing
+      left over from before the mount to settle (ext: its journal and
+      orphans). }
+    HasBeenWritable: Boolean;
     { The node whose change the driver is making (its block cache tag,
       see BeginNodeChange), so that syncing that file later writes back
       only the blocks it dirtied. Changed with Lock held. }

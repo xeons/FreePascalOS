@@ -241,12 +241,14 @@ def feature_images(output, staging):
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
     expect("ext4-orphan-file.img", "scenario-orphans", "files removed while open, in the orphan file")
+    expect("ext4-orphan-file.img", "remount-scenario-orphans", "the same, freed by a remount writable")
     hostile_orphan_file(output)
     make_ext(output, staging, "ext4-orphan-list.img", "-t", "ext4", "-J", "size=1", "-O", "^orphan_file",
              size_kib=8192)
     expect("ext4-orphan-list.img", "scenario-orphans", "files removed while open, on the classic list")
     make_ext(output, staging, "ext3-orphan-list.img", "-t", "ext3", "-J", "size=1", size_kib=8192)
     expect("ext3-orphan-list.img", "scenario-orphans", "the same on ext3")
+    expect("ext3-orphan-list.img", "remount-scenario-orphans", "the same, freed by a remount writable")
 
 
 def journal_images(output):
@@ -274,6 +276,9 @@ def journal_images(output):
             run("debugfs", "-w", "-f", "-", image, stdin=f"{journal_open}\njw -b {block} {pattern}\njc\n")
             assert "needs_recovery" in run("dumpe2fs", "-h", image)
             expect(image_name, "scenario-journal", f"a transaction to replay, {description}; then a crash")
+            if name in ("plain", "v3", "fast-commit"):
+                expect(image_name, "remount-scenario-journal",
+                       f"the same mounted read-only: replayed by the remount, {description}")
         os.remove(pattern)
     finally:
         shutil.rmtree(staging)
@@ -464,6 +469,8 @@ def fast_commit_images(output):
     assert "Size: 4096" in debugfs(check, "stat /big.bin")
     os.remove(check)
     expect("ext4-fast-commits.img", "scenario-fast-commits", "fast commits to replay: names, ranges, inodes")
+    expect("ext4-fast-commits.img", "remount-scenario-fast-commits",
+           "the same mounted read-only: replayed by the remount")
 
     # Fast commits that do not count: nothing of them is replayed.
     fast_image("ext4-fast-commits-crc.img", corrupt_crc=True)
@@ -847,6 +854,7 @@ def ext_images(output, staging):
     ext2 = make_ext(output, staging, "ext2.img", "-t", "ext2", "-O", "^filetype,^dir_index",
                     size_kib=2048)
     expect("ext2.img", "clean", "ext2 without file types, undamaged")
+    expect("ext2.img", "remount-clean", "the same mounted read-only, then remounted writable")
     root_block = first_block(ext2, "/")
 
     def long_name(data):
@@ -869,6 +877,7 @@ def ext_images(output, staging):
     # ext4 with extents, a journal and checksums: the fuzzer's base.
     ext4 = make_ext(output, staging, "ext4.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
     expect("ext4.img", "clean", "ext4 with journal and metadata checksums, undamaged")
+    expect("ext4.img", "remount-clean", "the same mounted read-only, then remounted writable")
     checksum_images(output, ext4)
     # Groups of 1024 blocks: mke2fs leaves the empty groups past the files
     # with block bitmaps never written (BLOCK_UNINIT), whose free blocks
@@ -1028,6 +1037,7 @@ def fat_images(output, staging):
     expect("fat16.img", "clean", "FAT16, undamaged")
     make_fat(output, staging, "fat32.img", 32, 40 * 1024, "FAT32")
     expect("fat32.img", "clean", "FAT32, undamaged")
+    expect("fat32.img", "remount-clean", "the same mounted read-only, then remounted writable")
 
     def ordinal_zero(data):
         # A complete long name followed by one more part numbered 0 with
@@ -1095,6 +1105,7 @@ def fat_images(output, staging):
         data[base:base + 512] = bytes(512)
     variant(output, "fat32.img", "fat32-zeroed-boot.img", lambda data: zero_sector(data, 0))
     expect("fat32-zeroed-boot.img", "backup", "the main boot sector zeroed: mounted from the copy at sector 6")
+    expect("fat32-zeroed-boot.img", "remount-backup", "the same read-only first: repaired by the remount")
     variant(output, "fat32.img", "fat32-damaged-boot.img", lambda data: active_fat(data, 0))
     expect("fat32-damaged-boot.img", "backup", "the main boot sector names an active FAT that does not exist")
     variant(output, "fat32.img", "fat32-zeroed-boot-sectors.img", both_boot_sectors(zero_sector))
@@ -1249,6 +1260,7 @@ def exfat_images(output):
     builder.add_file(folder, "inside.txt", b"inside\n" * 50)
     write(image, data)
     expect("exfat.img", "clean", "exFAT, undamaged")
+    expect("exfat.img", "remount-clean", "the same mounted read-only, then remounted writable")
 
     def root_ring(data):
         geometry = exfat_geometry(data)
@@ -1311,6 +1323,7 @@ def exfat_images(output):
 
     variant(output, "exfat.img", "exfat-zeroed-boot.img", lambda data: zero_boot_sector(data, 0))
     expect("exfat-zeroed-boot.img", "backup", "the main boot sector zeroed: mounted from the backup region")
+    expect("exfat-zeroed-boot.img", "remount-backup", "the same read-only first: repaired by the remount")
     variant(output, "exfat.img", "exfat-bad-boot-checksum.img", lambda data: damage_extended_boot_sector(data, 0))
     expect("exfat-bad-boot-checksum.img", "backup", "an extended boot sector damaged: the main checksum fails")
 

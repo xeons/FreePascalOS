@@ -78,6 +78,10 @@ var
   FillVolume: Boolean = False;
   { Run after the writing pass, if set. }
   Scenario: TImageScenario = nil;
+  { Every mount is made read-only first, walked, then made writable
+    with the driver's PrepareForWriting (as a remount does), whose
+    failure is noted as an error. }
+  RemountWritable: Boolean = False;
 
 { Image is copied: the drivers write to the copy, which is returned in
   Final (after the second mount). }
@@ -321,13 +325,48 @@ begin
   Result := False;
 end;
 
+{ Walks a volume mounted read-only, then makes it writable as a remount
+  does (FileSystem.Volumes.RemountVolume). }
+procedure MakeWritable(Volume: PVolume; var Outcome: TImageOutcome);
+var
+  Walker: PWalker;
+  Status: TFileSystemStatus;
+begin
+  New(Walker);
+  try
+    Walker^.Volume := Volume;
+    Walker^.Outcome := @Outcome;
+    WalkDirectory(Walker, Volume^.RootNode, 0);
+  finally
+    Dispose(Walker);
+  end;
+  if Assigned(Volume^.Driver^.PrepareForWriting) then
+    Status := Volume^.Driver^.PrepareForWriting(Volume)
+  else
+    Status := StatusUnsupported;
+  NoteOutcomeStatus(Outcome, Status);
+  if Status <> StatusSuccess then
+  begin
+    WriteLn('  remount: ', FileSystemStatusText(Status));
+    Exit;
+  end;
+  Volume^.IsReadOnly := False;
+  Volume^.HasBeenWritable := True;
+end;
+
 procedure MountAndWalk(Volume: PVolume; DoWrites: Boolean; var Outcome: TImageOutcome);
 var
   Walker: PWalker;
 begin
+  if RemountWritable then
+    Volume^.IsReadOnly := True;
   Outcome.Mounted := MountWithFirstDriver(Volume, Outcome);
   if not Outcome.Mounted then
     Exit;
+  { As the VFS notes it when it lists the volume. }
+  Volume^.HasBeenWritable := not Volume^.IsReadOnly;
+  if RemountWritable then
+    MakeWritable(Volume, Outcome);
   Outcome.IsReadOnly := Volume^.IsReadOnly;
   Outcome.UsedBackupBootSector := Volume^.UsedBackupBootSector;
   New(Walker);

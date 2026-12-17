@@ -73,6 +73,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Runtime.LinkedList,
   Runtime.Text,
   Runtime.Checksums,
   Memory.KernelHeap,
@@ -752,6 +753,134 @@ begin
   Volume^.DriverData := nil;
 end;
 
+{ --- Remounting writable ------------------------------------------------ }
+
+{ The node whose cache link Entry is (TNode.CacheLink). }
+function NodeOfCacheLink(Entry: PListEntry): PExtNode;
+begin
+  Result := PExtNode(PByte(Entry) - PtrUInt(@PNode(nil)^.CacheLink));
+end;
+
+procedure RereadNode(Volume: PVolume; Node: PExtNode);
+begin
+  if ReadInodeBytes(Volume, Node^.InodeNumber, @Node^.InodeBytes[0]) = StatusSuccess then
+  begin
+    Node^.HasCachedExtent := False;
+    RefreshNodeInformation(Node);
+  end;
+end;
+
+{ Reads the inodes of the root and the nodes in use again: a journal
+  replayed under them may have changed them. Volume lock held. }
+procedure RereadNodesInUse(Volume: PVolume);
+var
+  Entry: PListEntry;
+  Node: PExtNode;
+begin
+  RereadNode(Volume, PExtNode(Volume^.RootNode));
+  Entry := Volume^.NodeCache.Next;
+  while Entry <> @Volume^.NodeCache do
+  begin
+    Node := NodeOfCacheLink(Entry);
+    if PNode(Node) <> Volume^.RootNode then
+      RereadNode(Volume, Node);
+    Entry := Entry^.Next;
+  end;
+end;
+
+{ Reads the superblock for a remount; False if it is no longer an ext
+  superblock or its checksum is wrong. }
+function ReadSuperblockForRemount(Volume: PVolume; out Superblock: TSuperblock; Bytes: PByte): Boolean;
+begin
+  Result := CachedRead(Volume^.Device, SuperblockOffset, SuperblockSize, Bytes) and
+    (PSuperblock(Bytes)^.Magic = ExtMagic) and SuperblockChecksumIsValid(Bytes);
+  if not Result then
+    Exit;
+  Superblock := PSuperblock(Bytes)^;
+  if Superblock.RevisionLevel = GoodOldRevision then
+  begin
+    Superblock.InodeSize := GoodOldInodeSize;
+    Superblock.FirstInode := GoodOldFirstInode;
+    Superblock.FeatureIncompatible := 0;
+    Superblock.FeatureReadOnlyCompatible := 0;
+    Superblock.FeatureCompatible := 0;
+  end;
+end;
+
+{ Replays the journal of a volume mounted read-only while it needed
+  recovery (its fast commits too), then reads the superblock and the
+  nodes in use again. Volume^.IsReadOnly is False meanwhile. }
+function RecoverForRemount(Volume: PVolume; Ext: PExtVolume; var Superblock: TSuperblock;
+  SuperblockBytes: PByte): TFileSystemStatus;
+var
+  Replayed: Boolean;
+  FastCommits: TFastCommitLog;
+begin
+  Result := RecoverIfNeeded(Volume, Ext, Superblock, Replayed, FastCommits);
+  if (Result = StatusSuccess) and Replayed and (FastCommits.Length > 0) then
+    Result := FinishFastCommitRecovery(Volume, Ext, Superblock, FastCommits);
+  if Replayed then
+    FreeFastCommitLog(FastCommits);
+  if Result <> StatusSuccess then
+    Exit;
+  if not Replayed then
+    Exit(StatusReadOnly); { the journal could not be replayed (reported) }
+  if not ReadSuperblockForRemount(Volume, Superblock, SuperblockBytes) then
+    Exit(StatusCorrupted);
+  Ext^.FeatureCompatible := Superblock.FeatureCompatible;
+  Ext^.FeatureIncompatible := Superblock.FeatureIncompatible;
+  Ext^.FeatureReadOnlyCompatible := Superblock.FeatureReadOnlyCompatible;
+  RereadNodesInUse(Volume);
+end;
+
+{ TFileSystemDriver.PrepareForWriting: a volume mounted read-only on
+  request becomes writable. The first time in a mount, what mounting
+  writable would have done is done now: the journal replayed if it
+  needs it, the checks of CheckWritability, the free counters summed,
+  the journal opened for transactions and the orphans freed. Volume
+  lock held; IsReadOnly is still True on entry and stays so on failure. }
+function ExtPrepareForWriting(Volume: PVolume): TFileSystemStatus;
+var
+  Ext: PExtVolume;
+  Superblock: TSuperblock;
+  SuperblockBytes: array[0..SuperblockSize - 1] of Byte;
+begin
+  Ext := PExtVolume(Volume^.DriverData);
+  if Volume^.HasBeenWritable then
+  begin
+    { Its journal is open (or it has none), its orphans are its own. }
+    if (Ext^.Journal <> nil) and Ext^.Journal^.Halted then
+      Exit(StatusReadOnly);
+    Exit(StatusSuccess);
+  end;
+  if not ReadSuperblockForRemount(Volume, Superblock, @SuperblockBytes[0]) then
+    Exit(StatusCorrupted);
+  Volume^.IsReadOnly := False;
+  Result := StatusSuccess;
+  if HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) then
+    Result := RecoverForRemount(Volume, Ext, Superblock, @SuperblockBytes[0]);
+  if Result = StatusSuccess then
+  begin
+    CheckWritability(Volume, Ext, Superblock, @SuperblockBytes[0], False);
+    if Volume^.IsReadOnly then
+      Result := StatusReadOnly;
+  end;
+  if Result = StatusSuccess then
+    Result := SumFreeCounters(Volume);
+  if Result = StatusSuccess then
+  begin
+    OpenJournalForWriting(Volume, Ext, Superblock);
+    if Volume^.IsReadOnly then
+      Result := StatusReadOnly;
+  end;
+  if Result <> StatusSuccess then
+  begin
+    Volume^.IsReadOnly := True;
+    Exit;
+  end;
+  SettleOrphans(Volume);
+end;
+
 { --- Transactions -------------------------------------------------------- }
 
 { Every call that changes the volume is one transaction. }
@@ -880,6 +1009,7 @@ begin
   Driver.Probe := @ExtProbe;
   Driver.Mount := @ExtMount;
   Driver.Unmount := @ExtUnmount;
+  Driver.PrepareForWriting := @ExtPrepareForWriting;
   Driver.Lookup := @ExtLookup;
   Driver.ReadDirectory := @ExtReadDirectory;
   Driver.ReadFile := @ExtReadFile;
