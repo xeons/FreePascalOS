@@ -47,6 +47,7 @@
                   not UTF-8 refused),
                   removed by another case, a new folder inheriting the
                   flag; the plain folder stays case-sensitive
+    bigalloc      (ExtAllocationScenarios) files sharing clusters
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
@@ -78,7 +79,8 @@ uses
   Kernel.WallClock,
   Io.BlockDevice,
   FileSystem.Types,
-  FileSystem.Ext;
+  FileSystem.Ext,
+  ExtAllocationScenarios;
 
 procedure Note(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 begin
@@ -729,6 +731,8 @@ function FindExtScenario(const Name: string): TImageScenario;
 begin
   if Name = 'casefold' then
     Exit(@CaseFoldScenario);
+  if Name = 'bigalloc' then
+    Exit(@BigAllocationScenario);
   if Name = 'fast-commits' then
     Exit(@FastCommitScenario);
   if Name = 'journal' then

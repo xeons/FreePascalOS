@@ -138,11 +138,10 @@ def ext_inode_offset(data, number):
     inodes_per_group = get32(data, SUPERBLOCK + 0x28)
     inode_size = get16(data, SUPERBLOCK + 0x58) if get32(data, SUPERBLOCK + 0x4C) else 128
     group = (number - 1) // inodes_per_group
-    first_data_block = get32(data, SUPERBLOCK + 0x14)
     descriptor_size = 32
     if get32(data, SUPERBLOCK + 0x60) & 0x80:  # 64bit
         descriptor_size = max(32, get16(data, SUPERBLOCK + 0xFE))
-    descriptor = (first_data_block + 1) * block_size + group * descriptor_size
+    descriptor = (SUPERBLOCK // block_size + 1) * block_size + group * descriptor_size
     table = get32(data, descriptor + 8)
     return table * block_size + ((number - 1) % inodes_per_group) * inode_size
 
@@ -237,6 +236,7 @@ def feature_images(output, staging):
     fast_commit_images(output)
     external_journal_images(output)
     casefold_images(output)
+    bigalloc_images(output, staging)
     make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
@@ -605,6 +605,38 @@ def casefold_images(output):
     run("e2fsck", "-fn", image)
     assert "Flags: 0x" in debugfs(image, "stat /folded-many")
     expect("ext4-casefold.img", "scenario-casefold", "case-insensitive folders: lookups, names added and removed")
+
+
+def bigalloc_images(output, staging):
+    """Volumes with bigalloc: clusters of 16 blocks in one group, of 4
+    blocks in several (mke2fs -g counts clusters there)."""
+    make_ext(output, staging, "ext4-bigalloc.img", "-t", "ext4", "-O", "bigalloc", "-C", "16384", "-J", "size=1",
+             size_kib=16384)
+    expect("ext4-bigalloc.img", "clean", "bigalloc, clusters of 16 blocks")
+    make_ext(output, staging, "ext4-bigalloc-groups.img", "-t", "ext4", "-O", "bigalloc,^metadata_csum", "-C", "4096",
+             "-g", "2048", "-J", "size=1", size_kib=32768)
+    expect("ext4-bigalloc-groups.img", "clean", "bigalloc, clusters of 4 blocks in four groups, no checksums")
+    make_ext(output, staging, "ext4-bigalloc-fill.img", "-t", "ext4", "-O", "bigalloc", "-C", "4096", "-g", "1024",
+             "-J", "size=1", size_kib=12288)
+    expect("ext4-bigalloc-fill.img", "fills", "bigalloc filled to the last cluster, uninitialized groups included")
+    make_ext(output, staging, "ext4-bigalloc-scenario.img", "-t", "ext4", "-O", "bigalloc", "-C", "16384",
+             "-J", "size=1", size_kib=16384)
+    expect("ext4-bigalloc-scenario.img", "scenario-bigalloc",
+           "files sharing clusters: blocks placed in their cluster, cut short in the middle of one, removed")
+
+    def cluster_field(offset, value):
+        def change(data):
+            put32(data, SUPERBLOCK + offset, value)
+            put32(data, SUPERBLOCK + 0x3FC, crc32c(0xFFFFFFFF, data[SUPERBLOCK:SUPERBLOCK + 0x3FC]))
+        return change
+
+    for name, offset, value, description in (
+            ("clusters-per-group", 0x24, 4096, "clusters per group do not make up the group's blocks"),
+            ("cluster-size", 0x1C, 30, "a cluster of 2^30 blocks"),
+            ("cluster-small", 0x1C, 0, "clusters smaller than blocks")):
+        image_name = f"ext4-bigalloc-{name}.img"
+        variant(output, "ext4-bigalloc.img", image_name, cluster_field(offset, value))
+        expect(image_name, "refuse", description)
 
 
 def hostile_orphan_file(output):
