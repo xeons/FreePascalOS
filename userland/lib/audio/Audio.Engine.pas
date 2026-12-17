@@ -67,6 +67,8 @@ uses
 
 const
   EngineQuantumMilliseconds = 10;
+  { How often an engine with a latency set looks at the device's queue. }
+  LatencyPollMilliseconds = 2;
   CommitNow = 0;
   { StopVoice: the voice's effects play out their tails. }
   StopPlayTails = 1;
@@ -129,6 +131,9 @@ type
     Pending: array[0..MaximumPendingOperations - 1] of TPendingOperation;
     PendingCount: Integer;
     Performance: TEnginePerformance;
+    { The most bytes left waiting in the device before the next pass
+      is written (0: as many as its queue holds). }
+    QueueLimitBytes: Int64;
   end;
 
 { An engine playing on the audio device DevicePath ('': the default
@@ -139,6 +144,12 @@ procedure DestroyAudioEngine(Engine: PAudioEngine);
 { Starts and stops processing (an offline engine is never started). }
 function StartAudioEngine(Engine: PAudioEngine): LongInt;
 procedure StopAudioEngine(Engine: PAudioEngine);
+{ Keeps no more than Milliseconds of sound waiting in the device (once
+  the mastering voice is made; 0: the device's whole queue, the
+  default), so what starts playing is heard sooner: sound effects that
+  must follow the picture. The engine then waits for the device in short
+  sleeps rather than in its writes. }
+procedure SetEngineLatency(Engine: PAudioEngine; Milliseconds: LongWord);
 
 function CreateMasteringVoice(Engine: PAudioEngine; Channels, Rate: LongWord; out Voice: PAudioVoice): LongInt;
 { Destinations: the voices it sends to (none: the mastering voice). }
@@ -991,6 +1002,10 @@ begin
     ReleaseLock(Engine^.Lock);
     { Waits while the device's queue is full: this paces the engine. }
     WriteAudio(Engine^.Device, Engine^.Output, Bytes);
+    { With a latency set, no further ahead than that. }
+    while (Engine^.QueueLimitBytes > 0) and (Engine^.Quitting = 0) and
+      (QueuedAudioBytes(Engine^.Device) > Engine^.QueueLimitBytes) do
+      SleepMilliseconds(LatencyPollMilliseconds);
   end;
   Result := 0;
 end;
@@ -1052,6 +1067,21 @@ begin
     Exit(EngineErrorInvalidCall);
   AtomicExchange32(Engine^.Running, 1);
   Result := 0;
+end;
+
+procedure SetEngineLatency(Engine: PAudioEngine; Milliseconds: LongWord);
+var
+  Channels: LongWord;
+  Rate: LongWord;
+begin
+  Channels := 2;
+  Rate := 48000;
+  if Engine^.Master <> nil then
+  begin
+    Channels := Engine^.Master^.Channels;
+    Rate := Engine^.Rate;
+  end;
+  Engine^.QueueLimitBytes := Int64(Milliseconds) * Rate div 1000 * Channels * SizeOf(Single);
 end;
 
 procedure StopAudioEngine(Engine: PAudioEngine);

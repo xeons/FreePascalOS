@@ -272,6 +272,12 @@ does:
   device or thread: `RenderAudio` processes passes for its caller, as the
   tests do. `GetPerformanceData` counts voices, passes and frames, and
   the frames queued in the device.
+- **Latency.** A full 64 KiB device queue is about 85 ms of float stereo
+  at 48 kHz: too late for a game's sound effects. `SetEngineLatency`
+  caps how far ahead of the hardware the engine writes (it sleeps 2 ms at
+  a time while the device holds more than that), so a voice started now
+  is heard within about that much. Games use 40 ms through
+  `Audio.EffectPlayer` (docs/architecture/games.md, "Arcade games").
 
 ### Effects and 3D audio
 

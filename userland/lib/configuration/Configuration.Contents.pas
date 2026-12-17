@@ -66,7 +66,9 @@ uses
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenuStore,
   Configuration.ProgramMenus,
-  Configuration.DesktopBackground;
+  Configuration.DesktopBackground,
+  Configuration.ScoreTables,
+  Configuration.HighScores;
 
 implementation
 
