@@ -328,7 +328,8 @@ begin
   StartParser(Parser, PByte(Decoded), First, 0);
   for Pair := 0 to Count - 1 do
   begin
-    if not ParserToken(Parser, Token) or (Token.Kind <> TokenInteger) or not ParserToken(Parser, OffsetToken) or
+    if not ParserToken(Parser, Token) or (Token.Kind <> TokenInteger) or (Token.IntegerValue < 0) or
+      (Token.IntegerValue > High(LongInt)) or not ParserToken(Parser, OffsetToken) or
       (OffsetToken.Kind <> TokenInteger) then
     begin
       SetLength(Entry.Numbers, Pair);
