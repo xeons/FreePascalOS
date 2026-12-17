@@ -35,6 +35,12 @@ import subprocess
 import sys
 import tempfile
 
+# The fscrypt reference (next to this script; -I leaves its folder off
+# the path).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fscrypt_reference  # noqa: E402
+
 MANIFEST = []
 
 
@@ -238,6 +244,7 @@ def feature_images(output, staging):
     casefold_images(output)
     bigalloc_images(output, staging)
     quota_images(output, staging)
+    encryption_images(output)
     make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
@@ -755,6 +762,206 @@ def quota_images(output, staging):
         name = f"ext4-quota-damaged-{seed}.img"
         variant(output, "ext4-quota.img", name, damaged_records)
         expect(name, "survives", "random damage inside the quota files")
+
+
+# --- ext encryption (fscrypt) -------------------------------------------
+
+# The master key the test program adds before it runs (ExtEncryptionScenarios).
+ENCRYPTION_KEY = bytes(range(64))
+# A key it never has: volumes encrypted with it are read without the key.
+FOREIGN_KEY = bytes(range(64, 128))
+ENCRYPTION_PADDING_FLAGS = 3  # names padded to 32 bytes
+
+ENCRYPTED_LONG_NAME = "long-" + "n" * 145
+ENCRYPTED_FAR_TARGET = "inner/" + "f" * 94
+
+
+def encryption_staging(folder):
+    """The plain text of the encrypted folder /secret (its contents the
+    scenario knows), and plain folders beside it."""
+    secret = os.path.join(folder, "secret")
+    os.makedirs(os.path.join(secret, "inner"))
+    os.makedirs(os.path.join(folder, "vault"))
+    os.makedirs(os.path.join(folder, "open"))
+    with open(os.path.join(folder, "plain.txt"), "w") as file:
+        file.write("not encrypted\n")
+    with open(os.path.join(folder, "open", "loose.txt"), "w") as file:
+        file.write("loose\n")
+    with open(os.path.join(secret, "notes.txt"), "wb") as file:
+        file.write(bytes((index * 7 + 3) & 0xFF for index in range(5000)))
+    with open(os.path.join(secret, "a"), "w") as file:
+        file.write("tiny")
+    with open(os.path.join(secret, ENCRYPTED_LONG_NAME), "w") as file:
+        file.write("long")
+    with open(os.path.join(secret, "inner", "deep.txt"), "wb") as file:
+        file.write(bytes((index * 13 + 1) & 0xFF for index in range(2000)))
+    os.symlink("notes.txt", os.path.join(secret, "link"))
+    os.symlink(ENCRYPTED_FAR_TARGET, os.path.join(secret, "far"))
+
+
+def block_list(image, path):
+    """The physical blocks of PATH, in logical order (no holes here)."""
+    return [int(word) for word in debugfs(image, f"blocks {path}").split()]
+
+
+def encrypt_ext_folder(image, folder, master_key):
+    """Encrypts FOLDER and everything below it in place, as Linux would
+    have written it (a volume without metadata checksums: nothing to
+    recompute)."""
+    data = read(image)
+    block_size = 1024 << get32(data, SUPERBLOCK + 0x18)
+    nonces = {}
+
+    def inode_at(path):
+        number = inode_number(image, path)
+        return number, ext_inode_offset(data, number)
+
+    def give_context(path):
+        number, offset = inode_at(path)
+        nonce = bytes((number * 16 + index) & 0xFF for index in range(16))
+        nonces[path] = nonce
+        assert get16(data, offset + 0x80) == 32 and not any(data[offset + 160:offset + 256])
+        put32(data, offset + 0x20, get32(data, offset + 0x20) | 0x800)
+        put32(data, offset + 160, 0xEA020000)
+        # Entry: name length 1, index 9, value at 52 from the first entry
+        # (the last 40 bytes of the inode), 40 bytes, hash 0, name "c".
+        struct.pack_into("<BBHIII", data, offset + 164, 1, 9, 52, 0, 40, 0)
+        data[offset + 180:offset + 184] = b"c\0\0\0"
+        data[offset + 216:offset + 256] = fscrypt_reference.context(master_key, nonce,
+                                                                    ENCRYPTION_PADDING_FLAGS)
+        return number, offset
+
+    def keys_of(path):
+        return fscrypt_reference.file_keys(master_key, nonces[path])
+
+    def walk(path):
+        give_context(path)
+        names_key = keys_of(path)[1]
+        (directory_block,) = block_list(image, path)
+        start = directory_block * block_size
+        old = data[start:start + block_size]
+        entries = []
+        position = 0
+        while position < block_size:
+            inode, record_length, name_length, file_type = struct.unpack_from("<IHBB", old, position)
+            name = bytes(old[position + 8:position + 8 + name_length])
+            if inode:
+                entries.append((inode, file_type, name))
+            position += record_length
+        new = bytearray(block_size)
+        position = 0
+        for index, (inode, file_type, name) in enumerate(entries):
+            child = path.rstrip("/") + "/" + name.decode()
+            if name not in (b".", b".."):
+                if file_type == 2:
+                    walk(child)
+                else:
+                    encrypt_node(child, file_type)
+                name = fscrypt_reference.encrypt_name(names_key, name, 4 << ENCRYPTION_PADDING_FLAGS)
+            length = (8 + len(name) + 3) & ~3
+            if index == len(entries) - 1:
+                length = block_size - position
+            struct.pack_into("<IHBB", new, position, inode, length, len(name), file_type)
+            new[position + 8:position + 8 + len(name)] = name
+            position += length
+        data[start:start + block_size] = new
+
+    def encrypt_node(path, file_type):
+        number, offset = give_context(path)
+        contents_key, names_key = keys_of(path)
+        if file_type == 1:
+            for logical, physical in enumerate(block_list(image, path)):
+                start = physical * block_size
+                data[start:start + block_size] = fscrypt_reference.encrypt_block(
+                    contents_key, logical, bytes(data[start:start + block_size]))
+        elif file_type == 7:
+            target = debugfs(image, f"stat {path}")
+            size = get32(data, offset + 4)
+            if size < 60:
+                plain = bytes(data[offset + 0x28:offset + 0x28 + size])
+            else:
+                (physical,) = block_list(image, path)
+                plain = bytes(data[physical * block_size:physical * block_size + size])
+            cipher = fscrypt_reference.encrypt_name(names_key, plain, 4 << ENCRYPTION_PADDING_FLAGS)
+            stored = struct.pack("<H", len(cipher)) + cipher
+            # A fast link stays fast only if the stored target still fits.
+            assert (size < 60) == (len(stored) < 60), target
+            if len(stored) < 60:
+                data[offset + 0x28:offset + 0x28 + 60] = stored.ljust(60, b"\0")
+            else:
+                data[physical * block_size:(physical + 1) * block_size] = stored.ljust(block_size, b"\0")
+            put32(data, offset + 4, len(stored))
+
+    walk(folder)
+    write(image, data)
+
+
+def encryption_images(output):
+    """Volumes with an encrypted folder: written on the host (Python's
+    hashlib and hmac, AES from openssl) and read with the key, without
+    it, and damaged."""
+    staging = tempfile.mkdtemp(prefix="fs-image-encryption-")
+    try:
+        encryption_staging(staging)
+        options = ["-t", "ext4", "-O", "encrypt,^metadata_csum,^orphan_file", "-I", "256", "-J", "size=1"]
+        image = make_ext(output, staging, "ext4-encrypted.img", *options, size_kib=8192)
+        # Where the damage goes, found while the names are still plain.
+        notes_number = inode_number(image, "/secret/notes.txt")
+        link_number = inode_number(image, "/secret/link")
+        secret_block = block_list(image, "/secret")[0]
+        encrypt_ext_folder(image, "/secret", ENCRYPTION_KEY)
+        run("e2fsck", "-fn", image)
+        expect("ext4-encrypted.img", "clean", "an encrypted folder written on the host, read with its key")
+        image = make_ext(output, staging, "ext4-encrypted-foreign.img", *options, size_kib=8192)
+        encrypt_ext_folder(image, "/secret", FOREIGN_KEY)
+        run("e2fsck", "-fn", image)
+        expect("ext4-encrypted-foreign.img", "survives", "an encrypted folder whose key is not there")
+        # With metadata checksums (tune2fs computes them), for the scenario.
+        image = make_ext(output, staging, "ext4-encrypted-scenario.img", *options, size_kib=8192)
+        encrypt_ext_folder(image, "/secret", ENCRYPTION_KEY)
+        run("tune2fs", "-O", "metadata_csum", image)
+        run("e2fsck", "-fn", image)
+        expect("ext4-encrypted-scenario.img", "scenario-encryption",
+               "names and contents with and without the key, new files, policies, renames")
+    finally:
+        shutil.rmtree(staging)
+
+    path = os.path.join(output, "ext4-encrypted.img")
+    image_data = read(path)
+    notes = ext_inode_offset(image_data, notes_number)
+    link = ext_inode_offset(image_data, link_number)
+    secret_start = secret_block * (1024 << get32(image_data, SUPERBLOCK + 0x18))
+
+    def no_context(data):
+        put32(data, notes + 160, 0)
+    variant(output, "ext4-encrypted.img", "ext4-encrypted-no-context.img", no_context)
+    expect("ext4-encrypted-no-context.img", "survives", "an encrypted file without its context")
+
+    def strange_mode(data):
+        data[notes + 216 + 1] = 9
+    variant(output, "ext4-encrypted.img", "ext4-encrypted-mode.img", strange_mode)
+    expect("ext4-encrypted-mode.img", "survives", "a context with a contents mode not supported")
+
+    def version_one(data):
+        data[notes + 216] = 1
+    variant(output, "ext4-encrypted.img", "ext4-encrypted-version.img", version_one)
+    expect("ext4-encrypted-version.img", "survives", "a version 1 context")
+
+    def context_size(data):
+        put32(data, notes + 164 + 8, 400)
+    variant(output, "ext4-encrypted.img", "ext4-encrypted-context-size.img", context_size)
+    expect("ext4-encrypted-context-size.img", "survives", "a context running past the inode")
+
+    def short_name(data):
+        # The third record (after "." and ".."): its name cut to 5 bytes.
+        data[secret_start + 24 + 6] = 5
+    variant(output, "ext4-encrypted.img", "ext4-encrypted-short-name.img", short_name)
+    expect("ext4-encrypted-short-name.img", "survives", "an encrypted name shorter than a block")
+
+    def link_length(data):
+        put16(data, link + 0x28, 300)
+    variant(output, "ext4-encrypted.img", "ext4-encrypted-link.img", link_length)
+    expect("ext4-encrypted-link.img", "survives", "an encrypted link whose length runs past its target")
 
 
 def hostile_orphan_file(output):

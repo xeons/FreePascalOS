@@ -49,6 +49,8 @@
                   flag; the plain folder stays case-sensitive
     bigalloc      (ExtAllocationScenarios) files sharing clusters
     quota         (ExtQuotaScenarios) limits of users and projects
+    encryption    (ExtEncryptionScenarios) an encrypted folder with and
+                  without its key
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
@@ -82,7 +84,8 @@ uses
   FileSystem.Types,
   FileSystem.Ext,
   ExtAllocationScenarios,
-  ExtQuotaScenarios;
+  ExtQuotaScenarios,
+  ExtEncryptionScenarios;
 
 procedure Note(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 begin
@@ -737,6 +740,8 @@ begin
     Exit(@BigAllocationScenario);
   if Name = 'quota' then
     Exit(@QuotaScenario);
+  if Name = 'encryption' then
+    Exit(@EncryptionScenario);
   if Name = 'fast-commits' then
     Exit(@FastCommitScenario);
   if Name = 'journal' then
