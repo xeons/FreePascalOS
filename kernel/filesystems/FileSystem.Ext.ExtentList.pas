@@ -92,6 +92,13 @@ procedure FreeExtentList(var List: TExtentList);
 { Records that LogicalBlock now lives at PhysicalBlock, extending the
   extent before it when they are adjacent. The list stays sorted. }
 function AddBlockToList(var List: TExtentList; LogicalBlock: LongWord; PhysicalBlock: QWord): Boolean;
+{ Takes Count blocks from First off the list (splitting extents). }
+function UnmapListRange(var List: TExtentList; First, Count: LongWord): Boolean;
+{ Maps Count blocks from First to the blocks from Physical (unwritten:
+  allocated, reading as zeros), replacing what mapped them before. Count
+  must fit one extent. }
+function MapListRange(var List: TExtentList; First, Count: LongWord; Physical: QWord;
+  IsUnwritten: Boolean): Boolean;
 { Takes LogicalBlock, the last block of its extent, off the list. }
 procedure RemoveLastBlockFromList(var List: TExtentList; LogicalBlock: LongWord);
 function ListMapsBlock(const List: TExtentList; LogicalBlock: LongWord): Boolean;
@@ -100,6 +107,8 @@ function ListPhysicalOf(const List: TExtentList; LogicalBlock: LongWord): QWord;
 
 { Counts BlockDelta file system blocks more (or fewer) in the inode. }
 procedure AdjustBlockCount(Node: PExtNode; BlockDelta: LongInt);
+{ Sets the count of file system blocks the inode owns. }
+procedure SetOwnedBlocks(Node: PExtNode; Blocks: QWord);
 { Where a new block of the file should go: near its inode's group. }
 function GoalNearInode(Node: PExtNode): QWord;
 
@@ -174,6 +183,20 @@ begin
   Sectors := QWord(Int64(Sectors) + Int64(BlockDelta) * SectorsPerBlock(ExtVolumeOf(@Node^.Common)));
   Inode^.BlocksLow := LongWord(Sectors);
   Inode^.BlocksHigh := Word(Sectors shr 32);
+end;
+
+procedure SetOwnedBlocks(Node: PExtNode; Blocks: QWord);
+var
+  Inode: PInode;
+  Units: QWord;
+begin
+  Inode := InodeRecord(Node);
+  if (Inode^.Flags and InodeFlagHugeFile) <> 0 then
+    Units := Blocks
+  else
+    Units := Blocks * SectorsPerBlock(ExtVolumeOf(@Node^.Common));
+  Inode^.BlocksLow := LongWord(Units);
+  Inode^.BlocksHigh := Word(Units shr 32);
 end;
 
 function GoalNearInode(Node: PExtNode): QWord;
@@ -302,6 +325,92 @@ begin
   List.Extents[InsertAt].LogicalBlock := LogicalBlock;
   List.Extents[InsertAt].RawLength := 1;
   List.Extents[InsertAt].PhysicalBlock := PhysicalBlock;
+  Inc(List.Count);
+  Result := True;
+end;
+
+function RawLengthOf(Length: LongWord; IsUnwritten: Boolean): Word;
+begin
+  if IsUnwritten then
+    Result := Word(Length + ExtentMaximumLength)
+  else
+    Result := Word(Length);
+end;
+
+function UnmapListRange(var List: TExtentList; First, Count: LongWord): Boolean;
+var
+  Kept: PExtentRecord;
+  KeptCount: LongWord;
+  Index: LongWord;
+  Extent: TExtentRecord;
+  Length: LongWord;
+  ExtentEnd, RangeEnd: QWord;
+  IsUnwritten: Boolean;
+
+  procedure Keep(Logical, KeepLength: LongWord; Physical: QWord);
+  begin
+    Kept[KeptCount].LogicalBlock := Logical;
+    Kept[KeptCount].RawLength := RawLengthOf(KeepLength, IsUnwritten);
+    Kept[KeptCount].PhysicalBlock := Physical;
+    Inc(KeptCount);
+  end;
+
+begin
+  { Cutting a hole in one extent leaves one more. }
+  Kept := PExtentRecord(AllocateKernelMemory((List.Count + 1) * SizeOf(TExtentRecord)));
+  if Kept = nil then
+    Exit(False);
+  KeptCount := 0;
+  RangeEnd := QWord(First) + Count;
+  Index := 0;
+  while Index < List.Count do
+  begin
+    Extent := List.Extents[Index];
+    Length := ExtentLength(Extent.RawLength);
+    IsUnwritten := Extent.RawLength > ExtentMaximumLength;
+    ExtentEnd := QWord(Extent.LogicalBlock) + Length;
+    if (ExtentEnd <= First) or (Extent.LogicalBlock >= RangeEnd) then
+    begin
+      Kept[KeptCount] := Extent;
+      Inc(KeptCount);
+    end
+    else
+    begin
+      if Extent.LogicalBlock < First then
+        Keep(Extent.LogicalBlock, First - Extent.LogicalBlock, Extent.PhysicalBlock);
+      if ExtentEnd > RangeEnd then
+        Keep(LongWord(RangeEnd), LongWord(ExtentEnd - RangeEnd),
+          Extent.PhysicalBlock + (RangeEnd - Extent.LogicalBlock));
+    end;
+    Inc(Index);
+  end;
+  FreeKernelMemory(List.Extents);
+  List.Extents := Kept;
+  List.Count := KeptCount;
+  List.Capacity := List.Count + 1;
+  Result := True;
+end;
+
+function MapListRange(var List: TExtentList; First, Count: LongWord; Physical: QWord;
+  IsUnwritten: Boolean): Boolean;
+var
+  InsertAt: LongWord;
+begin
+  if (Count = 0) or (Count > ExtentMaximumLength) or (IsUnwritten and (Count = ExtentMaximumLength)) then
+    Exit(False);
+  if not UnmapListRange(List, First, Count) then
+    Exit(False);
+  if (List.Count >= List.Capacity) and not GrowExtentList(List) then
+    Exit(False);
+  InsertAt := 0;
+  while (InsertAt < List.Count) and (List.Extents[InsertAt].LogicalBlock < First) do
+    Inc(InsertAt);
+  if InsertAt < List.Count then
+    MoveMemory(@List.Extents[InsertAt + 1], @List.Extents[InsertAt],
+      (List.Count - InsertAt) * SizeOf(TExtentRecord));
+  List.Extents[InsertAt].LogicalBlock := First;
+  List.Extents[InsertAt].RawLength := RawLengthOf(Count, IsUnwritten);
+  List.Extents[InsertAt].PhysicalBlock := Physical;
   Inc(List.Count);
   Result := True;
 end;

@@ -47,6 +47,8 @@ function AllocateInode(Volume: PVolume; PreferredGroup: LongWord; IsDirectory: B
 function FreeInode(Volume: PVolume; InodeNumber: LongWord; IsDirectory: Boolean): TFileSystemStatus;
 { Marks an inode in use if it is not already. }
 function ClaimInode(Volume: PVolume; InodeNumber: LongWord; IsDirectory: Boolean): TFileSystemStatus;
+{ Whether the inode bitmap has the inode in use. }
+function InodeIsInUse(Volume: PVolume; InodeNumber: LongWord; out InUse: Boolean): TFileSystemStatus;
 
 { fstrim: discards every run of free blocks (groups whose block bitmap
   is still uninitialized are left alone). }
@@ -688,6 +690,22 @@ begin
   if Ext^.FreeInodeCount > 0 then
     Dec(Ext^.FreeInodeCount);
   Ext^.SuperblockNeedsWriting := True;
+end;
+
+function InodeIsInUse(Volume: PVolume; InodeNumber: LongWord; out InUse: Boolean): TFileSystemStatus;
+var
+  Ext: PExtVolume;
+  Bits: TGroupBitmap;
+begin
+  Ext := PExtVolume(Volume^.DriverData);
+  InUse := False;
+  if not InodeNumberIsValid(Ext, InodeNumber) then
+    Exit(StatusCorrupted);
+  Result := OpenGroupBitmap(Volume, GroupOfInode(Ext, InodeNumber), True, Bits);
+  if Result <> StatusSuccess then
+    Exit;
+  InUse := BitIsSet(Bits.Bitmap, (InodeNumber - 1) mod Ext^.InodesPerGroup);
+  CloseGroupBitmap(Bits);
 end;
 
 end.

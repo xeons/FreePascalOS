@@ -64,6 +64,7 @@ uses
   Memory.KernelHeap,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Blocks,
+  FileSystem.Ext.FastCommit,
   FileSystem.Ext.JournalFormat;
 
 { Works out the runs of the journal file's first BlockCount blocks. }
@@ -258,7 +259,10 @@ begin
     Journal^.Format.Incompatible := Journal^.Format.Incompatible or JournalIncompatible64Bit;
   { Written to the disk with the first transaction. }
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockIncompatible], Journal^.Format.Incompatible);
-  Result := StartJournal(Journal);
+  { Only full commits are written: nothing left in the fast commit area
+    (all of it replayed by now) may be taken for one of their fast
+    commits later. }
+  Result := ClearFastCommitArea(Journal) and StartJournal(Journal);
 end;
 
 end.

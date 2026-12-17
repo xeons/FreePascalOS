@@ -34,6 +34,11 @@
   The log is circular: after its last block it goes on at the first log
   block. Afterwards the journal is marked empty, with the next sequence
   number, and the caller clears the volume's needs-recovery mark.
+
+  With fast commits (FileSystem.Ext.FastCommit) for the transaction after
+  the last one committed, the journal is left as it is: the caller
+  replays them on the mounted volume, then closes the log
+  (CloseRecoveredLog).
 }
 unit FileSystem.Ext.JournalRecovery;
 
@@ -44,12 +49,18 @@ interface
 
 uses
   FileSystem.Types,
-  FileSystem.Ext.Transactions;
+  FileSystem.Ext.Transactions,
+  FileSystem.Ext.FastCommit;
 
 { Replays Journal's log, if any, and marks the journal empty. Journal
   has its format, runs, geometry and Superblock filled in. Returns how
-  many blocks were replayed in ReplayedBlocks. }
-function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord): TFileSystemStatus;
+  many blocks were replayed in ReplayedBlocks. Fast commits still to be
+  replayed come back in FastCommits (then the journal is left as it is). }
+function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord;
+  out FastCommits: TFastCommitLog): TFileSystemStatus;
+{ Marks the journal empty, the next transaction to be Sequence, once
+  what its log held is on the disk. }
+function CloseRecoveredLog(Journal: PExtJournal; Sequence: LongWord): TFileSystemStatus;
 
 implementation
 
@@ -388,11 +399,26 @@ begin
   end;
 end;
 
-function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord): TFileSystemStatus;
+function CloseRecoveredLog(Journal: PExtJournal; Sequence: LongWord): TFileSystemStatus;
+begin
+  { The replayed blocks must be on the disk before the log is given up. }
+  if not FlushCachedDevice(Journal^.Volume^.Device) then
+    Exit(StatusIoError);
+  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
+  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Sequence);
+  if not WriteJournalSuperblock(Journal) or not FlushCachedDevice(Journal^.Volume^.Device) then
+    Exit(StatusIoError);
+  Journal^.Sequence := Sequence;
+  Result := StatusSuccess;
+end;
+
+function RecoverJournal(Journal: PExtJournal; out ReplayedBlocks: QWord;
+  out FastCommits: TFastCommitLog): TFileSystemStatus;
 var
   Recovery: TRecovery;
 begin
   ReplayedBlocks := 0;
+  FillMemory(@FastCommits, SizeOf(FastCommits), 0);
   FillMemory(@Recovery, SizeOf(Recovery), 0);
   Recovery.Journal := Journal;
   Recovery.StartBlock := ReadBigEndian32(@Journal^.Superblock[JournalSuperblockStart]);
@@ -424,15 +450,24 @@ begin
   end;
   ReplayedBlocks := Recovery.Replayed;
 
-  { The replayed blocks must be on the disk before the log is given up. }
-  if not FlushCachedDevice(Journal^.Volume^.Device) then
-    Exit(StatusIoError);
-  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
-  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], NextSequence(Recovery.EndSequence));
-  if not WriteJournalSuperblock(Journal) or not FlushCachedDevice(Journal^.Volume^.Device) then
-    Exit(StatusIoError);
-  Journal^.Sequence := NextSequence(Recovery.EndSequence);
-  Result := StatusSuccess;
+  { Fast commits count only in a journal that needed recovery. }
+  if Recovery.StartBlock <> 0 then
+  begin
+    Result := ReadFastCommits(Journal, Recovery.EndSequence, FastCommits);
+    if Result <> StatusSuccess then
+      Exit;
+    if FastCommits.Length > 0 then
+    begin
+      FastCommits.Sequence := Recovery.EndSequence;
+      if not FlushCachedDevice(Journal^.Volume^.Device) then
+      begin
+        FreeFastCommitLog(FastCommits);
+        Exit(StatusIoError);
+      end;
+      Exit(StatusSuccess);
+    end;
+  end;
+  Result := CloseRecoveredLog(Journal, NextSequence(Recovery.EndSequence));
 end;
 
 end.

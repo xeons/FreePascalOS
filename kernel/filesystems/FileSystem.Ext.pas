@@ -35,8 +35,9 @@
 
   The work is split over several units:
     FileSystem.Ext.Structures    on-disk records and feature flags
-    FileSystem.Ext.Volume        checksums, group descriptors, inodes,
-                                 block and inode allocation
+    FileSystem.Ext.Volume        group descriptors, inodes
+    FileSystem.Ext.Allocation    block and inode allocation
+    FileSystem.Ext.Checksums     metadata checksums
     FileSystem.Ext.Blocks        block pointers and extent trees
     FileSystem.Ext.Directories   directory records
     FileSystem.Ext.Write         creating, writing, removing, renaming
@@ -44,6 +45,8 @@
     FileSystem.Ext.JournalFormat the journal's on-disk format
     FileSystem.Ext.Transactions  transactions: logging and checkpointing
     FileSystem.Ext.JournalRecovery  replaying the journal
+    FileSystem.Ext.FastCommit    the journal's fast commit area
+    FileSystem.Ext.FastCommitReplay  replaying fast commits
     FileSystem.Ext.Journal       finding and checking the journal
     FileSystem.Ext.Orphans       files removed while open, the orphan list
     FileSystem.Ext               (this unit) probing, mounting, reading
@@ -85,6 +88,9 @@ uses
   FileSystem.Ext.Attributes,
   FileSystem.Ext.Transactions,
   FileSystem.Ext.JournalRecovery,
+  FileSystem.Ext.JournalFormat,
+  FileSystem.Ext.FastCommit,
+  FileSystem.Ext.FastCommitReplay,
   FileSystem.Ext.Journal,
   FileSystem.Ext.Orphans,
   FileSystem.Ext.OrphanFile,
@@ -308,14 +314,15 @@ end;
 
 { Decides whether this driver can write the volume without breaking it. }
 procedure CheckWritability(Volume: PVolume; Ext: PExtVolume; const Superblock: TSuperblock;
-  SuperblockBytes: PByte);
+  SuperblockBytes: PByte; ReplayingFastCommits: Boolean);
 begin
   if Volume^.IsReadOnly then
     Exit;
 
-  if HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) then
+  if HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) and not ReplayingFastCommits then
     ReportReadOnlyReason(Volume, 'the journal needs recovery')
-  else if (Superblock.FeatureIncompatible and WriteBlockingIncompatibleFeatures) <> 0 then
+  else if (Superblock.FeatureIncompatible and WriteBlockingIncompatibleFeatures and
+           not IncompatibleNeedsRecovery) <> 0 then
     ReportReadOnlyReason(Volume, 'it uses features that cannot be written yet')
   else if (Superblock.FeatureReadOnlyCompatible and not WritableReadOnlyCompatibleFeatures) <> 0 then
     ReportReadOnlyReason(Volume, 'it has read-only compatible features that are not supported')
@@ -380,13 +387,14 @@ end;
   marked if it is to be mounted read-only or the journal cannot be
   replayed. }
 function RecoverIfNeeded(Volume: PVolume; Ext: PExtVolume; const Superblock: TSuperblock;
-  out Replayed: Boolean): TFileSystemStatus;
+  out Replayed: Boolean; out FastCommits: TFastCommitLog): TFileSystemStatus;
 var
   Journal: PExtJournal;
   Reason: PChar;
   ReplayedBlocks: QWord;
 begin
   Replayed := False;
+  FillMemory(@FastCommits, SizeOf(FastCommits), 0);
   Result := StatusSuccess;
   if not HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) or
      ((Superblock.FeatureCompatible and CompatibleHasJournal) = 0) or Volume^.IsReadOnly then
@@ -396,15 +404,46 @@ begin
     ReportReadOnlyReason(Volume, Reason);
     Exit;
   end;
-  Result := RecoverJournal(Journal, ReplayedBlocks);
+  Result := RecoverJournal(Journal, ReplayedBlocks, FastCommits);
   FreeJournal(Journal);
   if Result <> StatusSuccess then
+    Exit;
+  Replayed := True;
+  { The volume stays marked until its fast commits are replayed too. }
+  if FastCommits.Length > 0 then
     Exit;
   if not SetNeedsRecovery(Volume, False, Ext^.HasMetadataChecksums) or
      not FlushCachedDevice(Volume^.Device) then
     Exit(StatusIoError);
   ReportJournal(Volume, 'journal recovered, ', ReplayedBlocks, ' blocks replayed');
   Replayed := True;
+end;
+
+{ Replays the fast commits of a volume mounted for that (its log's full
+  commits replayed already, the volume still marked as needing
+  recovery), then closes the log and clears the mark. }
+function FinishFastCommitRecovery(Volume: PVolume; Ext: PExtVolume; const Superblock: TSuperblock;
+  const FastCommits: TFastCommitLog): TFileSystemStatus;
+var
+  Journal: PExtJournal;
+  Reason: PChar;
+begin
+  Result := ReplayFastCommits(Volume, FastCommits);
+  if Result <> StatusSuccess then
+    Exit;
+  if not FlushCachedDevice(Volume^.Device) then
+    Exit(StatusIoError);
+  Result := LoadExtJournal(Volume, Superblock.JournalInode, Journal, Reason);
+  if Result <> StatusSuccess then
+    Exit;
+  Result := CloseRecoveredLog(Journal, NextSequence(FastCommits.Sequence));
+  FreeJournal(Journal);
+  if Result <> StatusSuccess then
+    Exit;
+  if not SetNeedsRecovery(Volume, False, Ext^.HasMetadataChecksums) or
+     not FlushCachedDevice(Volume^.Device) then
+    Exit(StatusIoError);
+  ReportJournal(Volume, 'fast commits replayed, ', FastCommits.Length, ' bytes of them');
 end;
 
 { Opens the journal of a writable ext3/ext4 volume for transactions, or
@@ -488,8 +527,11 @@ begin
     Result := Second;
 end;
 
-function ExtMount(Volume: PVolume): TFileSystemStatus;
+{ Mounts Volume; FastCommits, if not nil, are fast commits to replay
+  first (the log's full commits are replayed already). }
+function MountVolume(Volume: PVolume; FastCommits: PFastCommitLog): TFileSystemStatus;
 var
+  PendingFastCommits: TFastCommitLog;
   Superblock: TSuperblock;
   SuperblockBytes: array[0..SuperblockSize - 1] of Byte;
   Ext: PExtVolume;
@@ -597,20 +639,27 @@ begin
   Volume^.DriverData := Ext;
   Volume^.TotalBytes := Ext^.BlockCount * Ext^.BlockSize;
 
-  Result := RecoverIfNeeded(Volume, Ext, Superblock, Replayed);
-  if (Result <> StatusSuccess) or Replayed then
+  if FastCommits = nil then
   begin
-    FreeKernelMemory(Ext);
-    Volume^.DriverData := nil;
-    if Result <> StatusSuccess then
+    Result := RecoverIfNeeded(Volume, Ext, Superblock, Replayed, PendingFastCommits);
+    if (Result <> StatusSuccess) or Replayed then
+    begin
+      FreeKernelMemory(Ext);
+      Volume^.DriverData := nil;
+      if Result <> StatusSuccess then
+        Exit;
+      { Everything may have changed, the superblock included. }
+      if PendingFastCommits.Length = 0 then
+        Exit(MountVolume(Volume, nil));
+      Result := MountVolume(Volume, @PendingFastCommits);
+      FreeFastCommitLog(PendingFastCommits);
       Exit;
-    { Everything may have changed, the superblock included. }
-    Exit(ExtMount(Volume));
+    end;
   end;
 
   DetermineVariantName(Volume, Superblock);
   CopyVolumeName(Volume, Superblock);
-  CheckWritability(Volume, Ext, Superblock, @SuperblockBytes[0]);
+  CheckWritability(Volume, Ext, Superblock, @SuperblockBytes[0], FastCommits <> nil);
 
   { Allocation needs the free counters, and so does reporting free space;
     only writing depends on them being readable. A damaged descriptor
@@ -623,6 +672,23 @@ begin
   end;
   if Volume^.IsReadOnly then
     Result := StatusSuccess;
+  { Fast commits are replayed on a volume that can be written (without
+    its journal), which is then mounted afresh. On one that cannot, they
+    stay in the journal. }
+  if (FastCommits <> nil) and (Result = StatusSuccess) then
+  begin
+    if Volume^.IsReadOnly then
+      ReportReadOnlyReason(Volume, 'the journal holds fast commits that are not replayed')
+    else
+    begin
+      Result := FinishFastCommitRecovery(Volume, Ext, Superblock, FastCommits^);
+      FreeKernelMemory(Ext);
+      Volume^.DriverData := nil;
+      if Result <> StatusSuccess then
+        Exit;
+      Exit(MountVolume(Volume, nil));
+    end;
+  end;
   OpenJournalForWriting(Volume, Ext, Superblock);
   if Result = StatusSuccess then
     Result := LoadNode(Volume, RootInodeNumber, Root);
@@ -642,6 +708,11 @@ begin
   Volume^.RootNode := @Root^.Common;
   if not Volume^.IsReadOnly then
     SettleOrphans(Volume);
+end;
+
+function ExtMount(Volume: PVolume): TFileSystemStatus;
+begin
+  Result := MountVolume(Volume, nil);
 end;
 
 procedure ExtUnmount(Volume: PVolume);
