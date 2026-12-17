@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..475] of TCommandTest = (
+  CommandTests: array[0..476] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -721,6 +721,9 @@ const
       lists the outputs there are. Then the server ends. }
     (Command: 'displayserver > /tmp/ds.log 2>&1 & for i in $(seq 200); do grep -q ready /tmp/ds.log 2>/dev/null && break; sleep 0.1; done; printf "BM\076\000\000\000\000\000\000\000\066\000\000\000\050\000\000\000\002\000\000\000\001\000\000\000\001\000\030\000\000\000\000\000\010\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\000\000\000\377\000\000\000" > /tmp/v.bmp; clipboard --copy-image /tmp/v.bmp; clipboard -p -t png > /tmp/v.png; imageviewer /tmp/v.png > /tmp/iv.log 2>&1 & for i in $(seq 200); do grep -q opened /tmp/iv.log && break; sleep 0.1; done; kill $!; wait $!; sed -n "s/^opened [^ ]* //p" /tmp/iv.log'; ExpectedOutput: 'PNG 2 x 1, frames 1, colour not-needed'#10; ExpectedStatus: 0),
     (Command: 'calculator -k "12*(3+4)=" > /tmp/ca.log 2>&1 & for i in $(seq 200); do grep -q result /tmp/ca.log && break; sleep 0.1; done; kill $!; wait $!; grep result /tmp/ca.log | sed "s/.* = //"; grep -c "^display " /tmp/ca.log'; ExpectedOutput: '84'#10'9'#10; ExpectedStatus: 0),
+    { The card and board games deal and say so: Solitaire's stock, the
+      opening moves Checkers offers, Blackjack's table. }
+    (Command: 'solitaire -s 1 > /tmp/so.log 2>&1 & for i in $(seq 200); do grep -q dealt /tmp/so.log && break; sleep 0.1; done; kill $!; wait $!; sed -n "s/^dealt seed 1 .* stock //p" /tmp/so.log; checkers -s 1 > /tmp/ck.log 2>&1 & for i in $(seq 200); do grep -q "new game" /tmp/ck.log && break; sleep 0.1; done; kill $!; wait $!; sed -n "s/^new game .*, moves //p" /tmp/ck.log; blackjack -s 1 > /tmp/bj.log 2>&1 & for i in $(seq 200); do grep -q table /tmp/bj.log && break; sleep 0.1; done; kill $!; wait $!; grep -c "^table decks" /tmp/bj.log; rm /tmp/so.log /tmp/ck.log /tmp/bj.log'; ExpectedOutput: '24'#10'7'#10'1'#10; ExpectedStatus: 0),
     (Command: 'volumecontrol > /tmp/vc.log 2>&1 & for i in $(seq 200); do grep -q outputs /tmp/vc.log && break; sleep 0.1; done; sleep 0.5; kill $!; wait $!; n=$(sed -n "s/^outputs //p" /tmp/vc.log); test "$(grep -c "^output [0-9]" /tmp/vc.log)" = "$n" && echo listed; rm /tmp/v.bmp /tmp/v.png /tmp/iv.log /tmp/ca.log /tmp/vc.log; pkill -x displayserver; echo $?'; ExpectedOutput: 'listed'#10'0'#10; ExpectedStatus: 0),
     { Graphical programs are installed in folders of their own (/app/NAME,
       with program.info), not in /bin, and are still found by name. }

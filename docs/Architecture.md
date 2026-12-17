@@ -1281,7 +1281,7 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
 
 ### [Games](architecture/games.md)
 
-The games in Programs > Games, and the library support they added
+The games in Programs > Games: libcards (vector cards, card backs, the felt table), Solitaire, Blackjack, Checkers, and the arcade games Shardfield and Stackwell with the library support they added
 
 - [Arcade games](architecture/games.md#arcade-games)
   - Shardfield ([in Arcade games](architecture/games.md#arcade-games))
@@ -1291,5 +1291,10 @@ The games in Programs > Games, and the library support they added
   - Menus ([in Arcade games](architecture/games.md#arcade-games))
   - [Shardfield](architecture/games.md#shardfield)
   - [Stackwell](architecture/games.md#stackwell)
+- [libcards](architecture/games.md#libcards)
+- [Solitaire](architecture/games.md#solitaire)
+- [Blackjack](architecture/games.md#blackjack)
+- [Checkers](architecture/games.md#checkers)
+- [Testing](architecture/games.md#testing)
 
 <!-- index:end -->
