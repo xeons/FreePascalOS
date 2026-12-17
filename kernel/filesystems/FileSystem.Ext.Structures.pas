@@ -44,8 +44,11 @@ const
   { Superblock fields beyond the TSuperblock record. }
   SuperblockChecksumSeedOffset = $270;
   SuperblockChecksumOffset = $3FC;
+  SuperblockFlagsOffset = $160;
+  SuperblockFlagUnsignedHash = $0002;
 
   CompatibleHasJournal = $0004;
+  CompatibleDirectoryIndex = $0020;
 
   IncompatibleCompression = $0001;
   IncompatibleFileType = $0002;

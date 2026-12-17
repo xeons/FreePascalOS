@@ -32,10 +32,9 @@
       nodes point at lower levels.
 
   For writing extent files the whole extent list is loaded, changed and
-  written back as a tree. That keeps a single code path for appending,
-  filling holes and truncating; it supports trees of depth 0 (up to four
-  extents in the inode) and depth 1 (up to four leaf blocks), which covers
-  thousands of extents.
+  written back as a tree of whatever depth it needs
+  (FileSystem.Ext.ExtentList). That keeps a single code path for
+  appending, filling holes and truncating.
 
   A physical block number of zero means "not allocated" (a hole), which
   reads back as zeros. Every block a file owns, including indirect tables
@@ -77,173 +76,121 @@ implementation
 
 uses
   Runtime.Memory,
-  Memory.KernelHeap;
-
-type
-  TExtentRecord = record
-    LogicalBlock: LongWord;
-    { The raw on-disk length: above ExtentMaximumLength marks an extent
-      that is allocated but not yet written (it reads as zeros). }
-    RawLength: Word;
-    PhysicalBlock: QWord;
-  end;
-  PExtentRecord = ^TExtentRecord;
-
-  { All extents of a file plus the tree blocks that held them. }
-  TExtentList = record
-    Extents: PExtentRecord;
-    Count: LongWord;
-    Capacity: LongWord;
-    TreeBlocks: array[0..ExtentRootCapacity - 1] of QWord;
-    TreeBlockCount: Integer;
-  end;
+  Memory.KernelHeap,
+  FileSystem.Ext.ExtentList;
 
 function NodeUsesExtents(Node: PExtNode): Boolean;
 begin
   Result := (InodeRecord(Node)^.Flags and InodeFlagExtents) <> 0;
 end;
 
-function SectorsPerBlock(Ext: PExtVolume): LongWord;
-begin
-  Result := LongWord(Ext^.BlockSize div 512);
-end;
-
-procedure AdjustBlockCount(Node: PExtNode; BlockDelta: LongInt);
-var
-  Inode: PInode;
-  Sectors: QWord;
-begin
-  Inode := InodeRecord(Node);
-  Sectors := Inode^.BlocksLow or (QWord(Inode^.BlocksHigh) shl 32);
-  Sectors := QWord(Int64(Sectors) + Int64(BlockDelta) * SectorsPerBlock(ExtVolumeOf(@Node^.Common)));
-  Inode^.BlocksLow := LongWord(Sectors);
-  Inode^.BlocksHigh := Word(Sectors shr 32);
-end;
-
-function ExtentLength(RawLength: Word): LongWord;
-begin
-  if RawLength > ExtentMaximumLength then
-    Result := RawLength - ExtentMaximumLength
-  else
-    Result := RawLength;
-end;
-
 { --- Reading: extent trees ------------------------------------------- }
 
-{ How many entries fit in a tree block (after its header, before the
-  checksum tail). }
-function TreeBlockCapacity(Ext: PExtVolume): LongWord;
+{ The entry of a node that covers LogicalBlock: the last whose first
+  block is at or before it (Count > 0). }
+function ChooseExtentEntry(Entries: PExtentEntry; Count: LongWord; LogicalBlock: LongWord): LongWord;
+var
+  Lower, Upper, Middle: LongWord;
 begin
-  Result := LongWord((Ext^.BlockSize - ExtentHeaderSize) div ExtentEntrySize);
-end;
-
-{ A header read from the disk can be trusted only this far: its magic,
-  no more entries than its node holds (Capacity) and a depth no valid
-  tree has beyond. }
-function ExtentHeaderIsValid(const Header: TExtentHeader; Capacity: LongWord): Boolean;
-begin
-  Result := (Header.Magic = ExtentMagic) and (Header.Entries <= Capacity) and
-    (Header.Depth <= MaximumExtentDepth);
-end;
-
-{ Reads the header of the tree block at Address, which must sit one
-  level below a node of depth ParentDepth. }
-function ReadExtentHeader(Volume: PVolume; Address: QWord; ParentDepth: Word;
-  out Header: TExtentHeader): Boolean;
-begin
-  Result := ExtRead(Volume, Address, SizeOf(Header), @Header) and
-    ExtentHeaderIsValid(Header, TreeBlockCapacity(PExtVolume(Volume^.DriverData))) and
-    (Header.Depth + 1 = ParentDepth);
+  Lower := 1;
+  Upper := Count;
+  while Lower < Upper do
+  begin
+    Middle := Lower + (Upper - Lower) div 2;
+    if Entries[Middle].LogicalBlock > LogicalBlock then
+      Upper := Middle
+    else
+      Lower := Middle + 1;
+  end;
+  Result := Lower - 1;
 end;
 
 function MapThroughExtents(Node: PExtNode; LogicalBlock: LongWord; out PhysicalBlock: QWord): TFileSystemStatus;
 var
   Ext: PExtVolume;
-  Volume: PVolume;
-  Header: TExtentHeader;
-  Entry: TExtentEntry;
-  NextEntry: TExtentEntry;
-  RootEntries: PExtentEntry;
-  FromInode: Boolean;
-  NodeAddress: QWord;
-  EntryIndex: Integer;
-  ChosenIndex: Integer;
+  Header: PExtentHeader;
+  Entries: PExtentEntry;
+  Entry: PExtentEntry;
+  Data: PByte;
   Level: Integer;
   Length: LongWord;
-  StartBlock: QWord;
-
-  function GetEntry(Index: Integer; out Value: TExtentEntry): Boolean;
-  begin
-    if FromInode then
-    begin
-      Value := RootEntries[Index];
-      Result := True;
-    end
-    else
-      Result := ExtRead(Volume, NodeAddress + ExtentHeaderSize + QWord(Index) * ExtentEntrySize,
-        ExtentEntrySize, @Value);
-  end;
-
+  Child: QWord;
+  ParentDepth: Word;
 begin
   PhysicalBlock := 0;
   Ext := ExtVolumeOf(@Node^.Common);
-  Volume := Node^.Common.Volume;
-  Header := PExtentHeader(@InodeRecord(Node)^.Block[0])^;
-  if not ExtentHeaderIsValid(Header, ExtentRootCapacity) then
+  if Node^.HasCachedExtent and (LogicalBlock >= Node^.CachedLogical) and
+     (LogicalBlock - Node^.CachedLogical < Node^.CachedLength) then
+  begin
+    if Node^.CachedPhysical <> 0 then
+      PhysicalBlock := Node^.CachedPhysical + (LogicalBlock - Node^.CachedLogical);
+    Exit(StatusSuccess);
+  end;
+  Header := PExtentHeader(@InodeRecord(Node)^.Block[0]);
+  if not ExtentHeaderIsValid(Header^, ExtentRootCapacity) then
     Exit(StatusCorrupted);
-  RootEntries := PExtentEntry(PByte(@InodeRecord(Node)^.Block[0]) + ExtentHeaderSize);
-  FromInode := True;
-  NodeAddress := 0;
-
+  Data := nil;
+  Result := StatusCorrupted; { deeper than any valid tree }
   for Level := 0 to MaximumExtentDepth do
   begin
-    if Header.Depth = 0 then
+    Entries := PExtentEntry(PByte(Header) + ExtentHeaderSize);
+    if Header^.Entries = 0 then
     begin
-      for EntryIndex := 0 to Integer(Header.Entries) - 1 do
+      Result := StatusSuccess; { a hole }
+      Break;
+    end;
+    Entry := @Entries[ChooseExtentEntry(Entries, Header^.Entries, LogicalBlock)];
+    if Header^.Depth = 0 then
+    begin
+      Result := StatusSuccess;
+      Length := ExtentLength(Entry^.Length);
+      if (LogicalBlock < Entry^.LogicalBlock) or (LogicalBlock - Entry^.LogicalBlock >= Length) then
+        Break; { a hole }
+      Child := Entry^.StartLow or (QWord(Entry^.StartHigh) shl 32);
+      if Child + Length > Ext^.BlockCount then
       begin
-        if not GetEntry(EntryIndex, Entry) then
-          Exit(StatusIoError);
-        Length := ExtentLength(Entry.Length);
-        if (LogicalBlock >= Entry.LogicalBlock) and (LogicalBlock < Entry.LogicalBlock + Length) then
-        begin
-          { An unwritten extent reads as zeros, like a hole. }
-          if Entry.Length > ExtentMaximumLength then
-            Exit(StatusSuccess);
-          StartBlock := Entry.StartLow or (QWord(Entry.StartHigh) shl 32);
-          PhysicalBlock := StartBlock + (LogicalBlock - Entry.LogicalBlock);
-          if PhysicalBlock >= Ext^.BlockCount then
-            Exit(StatusCorrupted);
-          Exit(StatusSuccess);
-        end;
-      end;
-      Exit(StatusSuccess); { a hole }
-    end;
-
-    { Index node: descend into the last child starting at or before the
-      wanted block. }
-    if Header.Entries = 0 then
-      Exit(StatusSuccess);
-    ChosenIndex := 0;
-    for EntryIndex := 1 to Integer(Header.Entries) - 1 do
-    begin
-      if not GetEntry(EntryIndex, NextEntry) then
-        Exit(StatusIoError);
-      if NextEntry.LogicalBlock > LogicalBlock then
+        Result := StatusCorrupted;
         Break;
-      ChosenIndex := EntryIndex;
+      end;
+      Node^.HasCachedExtent := True;
+      Node^.CachedLogical := Entry^.LogicalBlock;
+      Node^.CachedLength := Length;
+      { An unwritten extent reads as zeros, like a hole. }
+      if Entry^.Length > ExtentMaximumLength then
+        Node^.CachedPhysical := 0
+      else
+      begin
+        Node^.CachedPhysical := Child;
+        PhysicalBlock := Child + (LogicalBlock - Entry^.LogicalBlock);
+      end;
+      Break;
     end;
-    if not GetEntry(ChosenIndex, Entry) then
-      Exit(StatusIoError);
 
-    StartBlock := Entry.ChildLow or (QWord(Entry.ChildHigh) shl 32);
-    if StartBlock >= Ext^.BlockCount then
-      Exit(StatusCorrupted);
-    NodeAddress := StartBlock * Ext^.BlockSize;
-    FromInode := False;
-    if not ReadExtentHeader(Volume, NodeAddress, Header.Depth, Header) then
-      Exit(StatusCorrupted);
+    { Index node: down into the child, checked as it is read (into the
+      buffer that may hold this node). }
+    ParentDepth := Header^.Depth;
+    Child := Entry^.ChildLow or (QWord(Entry^.ChildHigh) shl 32);
+    if (Child < Ext^.FirstDataBlock) or (Child >= Ext^.BlockCount) then
+      Break;
+    if Data = nil then
+    begin
+      Data := PByte(AllocateKernelMemory(Ext^.BlockSize));
+      if Data = nil then
+      begin
+        Result := StatusOutOfMemory;
+        Break;
+      end;
+    end;
+    if not ExtRead(Node^.Common.Volume, Child * Ext^.BlockSize, Ext^.BlockSize, Data) then
+    begin
+      Result := StatusIoError;
+      Break;
+    end;
+    if not ExtentBlockIsValid(Node, Data, ParentDepth) then
+      Break;
+    Header := PExtentHeader(Data);
   end;
-  Result := StatusCorrupted; { deeper than any valid tree }
+  FreeKernelMemory(Data);
 end;
 
 { --- Reading: block pointers ----------------------------------------- }
@@ -539,299 +486,41 @@ end;
 
 { --- Writing: extent lists ------------------------------------------- }
 
-function GrowExtentList(var List: TExtentList): Boolean;
-var
-  NewCapacity: LongWord;
-  NewExtents: PExtentRecord;
-begin
-  NewCapacity := List.Capacity * 2;
-  if NewCapacity < 16 then
-    NewCapacity := 16;
-  NewExtents := PExtentRecord(AllocateKernelMemory(NewCapacity * SizeOf(TExtentRecord)));
-  if NewExtents = nil then
-    Exit(False);
-  if List.Count > 0 then
-    CopyMemory(NewExtents, List.Extents, List.Count * SizeOf(TExtentRecord));
-  FreeKernelMemory(List.Extents);
-  List.Extents := NewExtents;
-  List.Capacity := NewCapacity;
-  Result := True;
-end;
-
-function AppendExtentRecord(var List: TExtentList; const Entry: TExtentEntry): Boolean;
-begin
-  if (List.Count >= List.Capacity) and not GrowExtentList(List) then
-    Exit(False);
-  List.Extents[List.Count].LogicalBlock := Entry.LogicalBlock;
-  List.Extents[List.Count].RawLength := Entry.Length;
-  List.Extents[List.Count].PhysicalBlock := Entry.StartLow or (QWord(Entry.StartHigh) shl 32);
-  Inc(List.Count);
-  Result := True;
-end;
-
-procedure FreeExtentList(var List: TExtentList);
-begin
-  FreeKernelMemory(List.Extents);
-  List.Extents := nil;
-  List.Count := 0;
-  List.Capacity := 0;
-end;
-
-function LoadExtentList(Node: PExtNode; out List: TExtentList): TFileSystemStatus;
-var
-  Ext: PExtVolume;
-  Volume: PVolume;
-  Root: PExtentHeader;
-  RootEntries: PExtentEntry;
-  Leaf: TExtentHeader;
-  Entry: TExtentEntry;
-  RootIndex: Integer;
-  LeafIndex: Integer;
-  LeafBlock: QWord;
-begin
-  Ext := ExtVolumeOf(@Node^.Common);
-  Volume := Node^.Common.Volume;
-  FillMemory(@List, SizeOf(List), 0);
-
-  Root := PExtentHeader(@InodeRecord(Node)^.Block[0]);
-  RootEntries := PExtentEntry(PByte(Root) + ExtentHeaderSize);
-  if not ExtentHeaderIsValid(Root^, ExtentRootCapacity) then
-    Exit(StatusCorrupted);
-  if Root^.Depth > 1 then
-    Exit(StatusUnsupported);
-
-  for RootIndex := 0 to Integer(Root^.Entries) - 1 do
-  begin
-    if Root^.Depth = 0 then
-    begin
-      if not AppendExtentRecord(List, RootEntries[RootIndex]) then
-        Exit(StatusOutOfMemory);
-      Continue;
-    end;
-
-    LeafBlock := RootEntries[RootIndex].ChildLow or (QWord(RootEntries[RootIndex].ChildHigh) shl 32);
-    if (LeafBlock = 0) or (LeafBlock >= Ext^.BlockCount) then
-      Exit(StatusCorrupted);
-    List.TreeBlocks[List.TreeBlockCount] := LeafBlock;
-    Inc(List.TreeBlockCount);
-    if not ReadExtentHeader(Volume, LeafBlock * Ext^.BlockSize, Root^.Depth, Leaf) then
-      Exit(StatusCorrupted);
-    for LeafIndex := 0 to Integer(Leaf.Entries) - 1 do
-    begin
-      if not ExtRead(Volume, LeafBlock * Ext^.BlockSize + ExtentHeaderSize +
-        QWord(LeafIndex) * ExtentEntrySize, ExtentEntrySize, @Entry) then
-        Exit(StatusIoError);
-      if not AppendExtentRecord(List, Entry) then
-        Exit(StatusOutOfMemory);
-    end;
-  end;
-  Result := StatusSuccess;
-end;
-
-procedure EncodeExtent(const Extent: TExtentRecord; out Entry: TExtentEntry);
-begin
-  Entry.LogicalBlock := Extent.LogicalBlock;
-  Entry.Length := Extent.RawLength;
-  Entry.StartHigh := Word(Extent.PhysicalBlock shr 32);
-  Entry.StartLow := LongWord(Extent.PhysicalBlock);
-end;
-
-function LeafCapacity(Ext: PExtVolume): LongWord;
-begin
-  Result := LongWord((Ext^.BlockSize - ExtentHeaderSize) div ExtentEntrySize);
-end;
-
-function WriteLeafBlock(Node: PExtNode; Block: QWord; const List: TExtentList; First: LongWord;
-  Count: LongWord): TFileSystemStatus;
-var
-  Ext: PExtVolume;
-  Buffer: PByte;
-  Header: PExtentHeader;
-  Entries: PExtentEntry;
-  Index: LongWord;
-  Capacity: LongWord;
-  TailOffset: QWord;
-begin
-  Ext := ExtVolumeOf(@Node^.Common);
-  Buffer := PByte(AllocateZeroedKernelMemory(Ext^.BlockSize));
-  if Buffer = nil then
-    Exit(StatusOutOfMemory);
-
-  Capacity := LeafCapacity(Ext);
-  Header := PExtentHeader(Buffer);
-  Header^.Magic := ExtentMagic;
-  Header^.Entries := Word(Count);
-  Header^.Maximum := Word(Capacity);
-  Header^.Depth := 0;
-  Entries := PExtentEntry(Buffer + ExtentHeaderSize);
-  for Index := 0 to Count - 1 do
-    EncodeExtent(List.Extents[First + Index], Entries[Index]);
-
-  if Ext^.HasMetadataChecksums then
-  begin
-    TailOffset := ExtentHeaderSize + QWord(Capacity) * ExtentEntrySize;
-    PLongWord(Buffer + TailOffset)^ := NodeBlockChecksum(Node, Buffer, TailOffset);
-  end;
-
-  if ExtWriteMetadata(Node^.Common.Volume, Block * Ext^.BlockSize, Ext^.BlockSize, Buffer) then
-    Result := StatusSuccess
-  else
-    Result := StatusIoError;
-  FreeKernelMemory(Buffer);
-end;
-
-{ Writes List back as the node's extent tree, reusing the tree blocks it
-  came from where possible. }
-function StoreExtentList(Node: PExtNode; var List: TExtentList): TFileSystemStatus;
-var
-  Ext: PExtVolume;
-  Volume: PVolume;
-  Root: PExtentHeader;
-  RootEntries: PExtentEntry;
-  Capacity: LongWord;
-  LeafCount: LongWord;
-  LeafIndex: LongWord;
-  First: LongWord;
-  CountInLeaf: LongWord;
-  LeafBlock: QWord;
-  NewBlock: QWord;
-  Index: LongWord;
-begin
-  Ext := ExtVolumeOf(@Node^.Common);
-  Volume := Node^.Common.Volume;
-  Root := PExtentHeader(@InodeRecord(Node)^.Block[0]);
-  RootEntries := PExtentEntry(PByte(Root) + ExtentHeaderSize);
-  Capacity := LeafCapacity(Ext);
-
-  if List.Count <= ExtentRootCapacity then
-    LeafCount := 0
-  else
-    LeafCount := (List.Count + Capacity - 1) div Capacity;
-  if LeafCount > ExtentRootCapacity then
-    Exit(StatusUnsupported); { would need a deeper tree }
-
-  { Get exactly LeafCount tree blocks. }
-  while LongWord(List.TreeBlockCount) < LeafCount do
-  begin
-    Result := AllocateBlock(Volume, GoalNear(Node, 0), NewBlock);
-    if Result <> StatusSuccess then
-      Exit;
-    AdjustBlockCount(Node, 1);
-    List.TreeBlocks[List.TreeBlockCount] := NewBlock;
-    Inc(List.TreeBlockCount);
-  end;
-  while LongWord(List.TreeBlockCount) > LeafCount do
-  begin
-    Dec(List.TreeBlockCount);
-    Result := FreeBlock(Volume, List.TreeBlocks[List.TreeBlockCount]);
-    if Result <> StatusSuccess then
-      Exit;
-    AdjustBlockCount(Node, -1);
-  end;
-
-  FillMemory(@InodeRecord(Node)^.Block[0], BlockPointerSlots * 4, 0);
-  Root^.Magic := ExtentMagic;
-  Root^.Maximum := ExtentRootCapacity;
-
-  if LeafCount = 0 then
-  begin
-    Root^.Depth := 0;
-    Root^.Entries := Word(List.Count);
-    for Index := 1 to List.Count do
-      EncodeExtent(List.Extents[Index - 1], RootEntries[Index - 1]);
-    Exit(StatusSuccess);
-  end;
-
-  Root^.Depth := 1;
-  Root^.Entries := Word(LeafCount);
-  First := 0;
-  for LeafIndex := 0 to LeafCount - 1 do
-  begin
-    CountInLeaf := List.Count - First;
-    if CountInLeaf > Capacity then
-      CountInLeaf := Capacity;
-    LeafBlock := List.TreeBlocks[LeafIndex];
-    Result := WriteLeafBlock(Node, LeafBlock, List, First, CountInLeaf);
-    if Result <> StatusSuccess then
-      Exit;
-    RootEntries[LeafIndex].LogicalBlock := List.Extents[First].LogicalBlock;
-    RootEntries[LeafIndex].ChildLow := LongWord(LeafBlock);
-    RootEntries[LeafIndex].ChildHigh := Word(LeafBlock shr 32);
-    RootEntries[LeafIndex].Unused := 0;
-    First := First + CountInLeaf;
-  end;
-  Result := StatusSuccess;
-end;
-
-{ Records that LogicalBlock now lives at PhysicalBlock, extending the
-  extent before it when they are adjacent. The list stays sorted. }
-function AddBlockToList(var List: TExtentList; LogicalBlock: LongWord; PhysicalBlock: QWord): Boolean;
-var
-  InsertAt: LongWord;
-  Previous: PExtentRecord;
-  Index: LongWord;
-begin
-  InsertAt := 0;
-  while (InsertAt < List.Count) and (List.Extents[InsertAt].LogicalBlock < LogicalBlock) do
-    Inc(InsertAt);
-
-  if InsertAt > 0 then
-  begin
-    Previous := @List.Extents[InsertAt - 1];
-    if (Previous^.RawLength < ExtentMaximumLength) and
-       (Previous^.LogicalBlock + Previous^.RawLength = LogicalBlock) and
-       (Previous^.PhysicalBlock + Previous^.RawLength = PhysicalBlock) then
-    begin
-      Inc(Previous^.RawLength);
-      Exit(True);
-    end;
-  end;
-
-  if (List.Count >= List.Capacity) and not GrowExtentList(List) then
-    Exit(False);
-  Index := List.Count;
-  while Index > InsertAt do
-  begin
-    List.Extents[Index] := List.Extents[Index - 1];
-    Dec(Index);
-  end;
-  List.Extents[InsertAt].LogicalBlock := LogicalBlock;
-  List.Extents[InsertAt].RawLength := 1;
-  List.Extents[InsertAt].PhysicalBlock := PhysicalBlock;
-  Inc(List.Count);
-  Result := True;
-end;
-
-function ListMapsBlock(const List: TExtentList; LogicalBlock: LongWord): Boolean;
-var
-  Index: LongWord;
-begin
-  Index := 0;
-  while Index < List.Count do
-  begin
-    if (LogicalBlock >= List.Extents[Index].LogicalBlock) and
-       (LogicalBlock < List.Extents[Index].LogicalBlock + ExtentLength(List.Extents[Index].RawLength)) then
-      Exit(True);
-    Inc(Index);
-  end;
-  Result := False;
-end;
-
 function GoalFromList(Node: PExtNode; const List: TExtentList; LogicalBlock: LongWord): QWord;
 var
-  Index: LongWord;
-  Extent: PExtentRecord;
+  Previous: QWord;
 begin
-  { Right after the extent that ends just before this block, if any. }
-  Index := 0;
-  while Index < List.Count do
+  { Right after the block before this one, if it is mapped. }
+  Previous := 0;
+  if LogicalBlock > 0 then
+    Previous := ListPhysicalOf(List, LogicalBlock - 1);
+  if Previous <> 0 then
+    Result := Previous + 1
+  else
+    Result := GoalNearInode(Node);
+end;
+
+{ The tree could not be written (no room for its blocks): the blocks
+  this call took for data in FirstLogical .. LastLogical go back, as the
+  tree on the disk does not have them. }
+procedure ReturnNewBlocks(Node: PExtNode; var List: TExtentList; FirstLogical, LastLogical: LongWord);
+var
+  LogicalBlock: LongWord;
+  OnDisk: QWord;
+  InList: QWord;
+begin
+  LogicalBlock := LastLogical + 1;
+  while LogicalBlock > FirstLogical do
   begin
-    Extent := @List.Extents[Index];
-    if Extent^.LogicalBlock + ExtentLength(Extent^.RawLength) = LogicalBlock then
-      Exit(Extent^.PhysicalBlock + ExtentLength(Extent^.RawLength));
-    Inc(Index);
+    Dec(LogicalBlock);
+    InList := ListPhysicalOf(List, LogicalBlock);
+    if (InList <> 0) and (MapThroughExtents(Node, LogicalBlock, OnDisk) = StatusSuccess) and (OnDisk = 0) then
+    begin
+      FreeBlock(Node^.Common.Volume, InList);
+      AdjustBlockCount(Node, -1);
+      RemoveLastBlockFromList(List, LogicalBlock);
+    end;
   end;
-  Result := GoalNear(Node, 0);
 end;
 
 function AllocateExtentRange(Node: PExtNode; FirstLogical: LongWord; Count: LongWord): TFileSystemStatus;
@@ -841,6 +530,7 @@ var
   LogicalBlock: LongWord;
   NewBlock: QWord;
   Changed: Boolean;
+  StoreStatus: TFileSystemStatus;
 begin
   Result := LoadExtentList(Node, List);
   if Result <> StatusSuccess then
@@ -862,6 +552,8 @@ begin
       AdjustBlockCount(Node, 1);
       if not AddBlockToList(List, LogicalBlock, NewBlock) then
       begin
+        FreeBlock(Node^.Common.Volume, NewBlock);
+        AdjustBlockCount(Node, -1);
         Result := StatusOutOfMemory;
         Break;
       end;
@@ -870,13 +562,19 @@ begin
     Inc(Offset);
   end;
 
-  { Store even after a failure, so blocks already taken are recorded. }
+  { Store even after a failure, so blocks already taken are recorded;
+    if the tree itself finds no room, they are given back. }
   if Changed then
   begin
-    if Result = StatusSuccess then
-      Result := StoreExtentList(Node, List)
-    else
-      StoreExtentList(Node, List);
+    StoreStatus := StoreExtentList(Node, List);
+    if StoreStatus <> StatusSuccess then
+    begin
+      if Offset >= Count then
+        Offset := Count - 1;
+      ReturnNewBlocks(Node, List, FirstLogical, FirstLogical + Offset);
+      if Result = StatusSuccess then
+        Result := StoreStatus;
+    end;
   end;
   FreeExtentList(List);
 end;
@@ -948,6 +646,7 @@ procedure InitializeEmptyExtentTree(Node: PExtNode);
 var
   Root: PExtentHeader;
 begin
+  Node^.HasCachedExtent := False;
   FillMemory(@InodeRecord(Node)^.Block[0], BlockPointerSlots * 4, 0);
   Root := PExtentHeader(@InodeRecord(Node)^.Block[0]);
   Root^.Magic := ExtentMagic;

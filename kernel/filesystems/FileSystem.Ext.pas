@@ -534,6 +534,9 @@ begin
   Ext^.EarliestDeletionTime := LatestOf(Superblock.InodesCount,
     LatestOf(Superblock.WriteTime, Superblock.MakeFileSystemTime));
   CopyMemory(@Ext^.Uuid[0], @Superblock.Uuid[0], 16);
+  CopyMemory(@Ext^.HashSeed[0], @Superblock.HashSeed[0], SizeOf(Ext^.HashSeed));
+  Ext^.DefaultHashVersion := Superblock.DefaultHashVersion;
+  Ext^.HashIsUnsigned := (PLongWord(@SuperblockBytes[SuperblockFlagsOffset])^ and SuperblockFlagUnsignedHash) <> 0;
   Ext^.HasMetadataChecksums :=
     (Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleMetadataChecksum) <> 0;
   Ext^.HasGroupDescriptorChecksums :=

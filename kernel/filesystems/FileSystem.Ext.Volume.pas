@@ -42,6 +42,7 @@ interface
 uses
   FileSystem.Types,
   FileSystem.Ext.Structures,
+  FileSystem.Ext.DirectoryHash,
   FileSystem.Ext.Transactions;
 
 type
@@ -66,6 +67,11 @@ type
     HasGroupDescriptorChecksums: Boolean;
     ChecksumSeed: LongWord;
     Uuid: array[0..15] of Byte;
+    { Indexed directories: the hash seed, the hash new indexes get, and
+      whether names hash as unsigned chars. }
+    HashSeed: TDirectoryHashSeed;
+    DefaultHashVersion: Byte;
+    HashIsUnsigned: Boolean;
     { Free counters, written to the superblock by SyncSuperblock. }
     FreeBlockCount: QWord;
     FreeInodeCount: LongWord;
@@ -94,6 +100,13 @@ type
     { On the orphan list: removed while open; the next one on it. }
     IsOrphan: Boolean;
     NextOrphan: PExtNode;
+    { The extent last mapped (extent files): blocks CachedLogical and
+      CachedLength after it are at CachedPhysical on (0: read as zeros).
+      Cleared whenever the tree changes. }
+    HasCachedExtent: Boolean;
+    CachedLogical: LongWord;
+    CachedLength: LongWord;
+    CachedPhysical: QWord;
   end;
 
 function ExtVolumeOf(Node: PNode): PExtVolume;
