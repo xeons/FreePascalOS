@@ -735,8 +735,10 @@ how the existing pieces fit together.
 - [x] Host side verification of written volumes in `make test`
 - [x] ext3/ext4: write through the journal (ordered mode, revoke records, v3
       checksums) and replay it on mount; disk flushes (AHCI FLUSH CACHE EXT)
-- [ ] ext3/ext4: writing journals with v1/v2 checksums, fast commits, external
-      journals (replayed if possible, but the volume stays read-only)
+- [x] ext3/ext4: journals with v1/v2 checksums (replayed and written), fast
+      commits (replayed; only full commits written, the area cleared), journals
+      on their own device (found by UUID among the block devices, replayed and
+      written; read-only when absent)
 - [x] ext3/ext4 orphan list: files removed while open, freed at mount after a crash
 - [x] ext4: the orphan file feature (orphan slots, orphan_present, replayed at mount;
       the classic list when the file is full or damaged)

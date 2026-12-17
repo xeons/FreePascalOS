@@ -244,6 +244,11 @@ inodes are only cleared. The `orphans` scenario removes open files,
 closes some and leaves the rest for the next mount, on volumes with the
 file, without it, and on ext3.
 
+**Allocation** (`FileSystem.Ext.Allocation`): block and inode bitmaps
+with their group counters; `ClaimBlocks` and `ClaimInode` mark given
+ones in use (fast commit replay), and `InodeIsInUse` reads an inode's
+bit.
+
 **Attribute blocks** (`FileSystem.Ext.AttributeBlock`): when an inode is
 freed, its extended attribute block loses a reference and is freed with
 the last one. The driver writes no attributes of its own.
@@ -315,9 +320,19 @@ names to an indexed folder (to two index levels), removes and renames a
 part of them, within and across folders; `deep-extents` writes every
 other block of a 3000-block file (a tree two levels deep) and truncates
 it back; `inline` reads inline files and folders (one of them going on
-into the attribute, put together with debugfs) and changes each.
-Crafted images damage one checksummed structure each, htree roots,
-extent tree blocks and inline attribute areas.
+into the attribute, put together with debugfs) and changes each;
+`journal` mounts a volume whose journal holds a transaction debugfs
+wrote (plain, v1, v2 and v3 checksums, 32 and 64-bit tags, a fast
+commit area, a journal device), then leaves its own last commit in the
+log as if the machine stopped, and `e2fsck` must replay that log to the
+same files; `fast-commits` mounts a volume with fast commits to replay
+(synthesized by `make-images.py`, which first has `e2fsck` replay them
+to the expected files, so they are what Linux writes). Crafted images
+damage one checksummed structure each, htree roots, extent tree blocks,
+inline attribute areas and fast commits (checksums right, contents
+hostile or damaged at random). An image with `IMAGE.journal` next to it
+gets that as a second block device (a journal device; `e2fsck -j`);
+`FS_IMAGE_DEBUG=1` shows the drivers' messages.
 
 The ext driver takes blocks from groups mke2fs left with
 `BLOCK_UNINIT` (the empty groups at the end of a volume, whose block
@@ -332,7 +347,7 @@ disk refused writes with 40 MiB still free (five groups of 8192 blocks).
 ### The ext3/ext4 journal
 
 ext3 and ext4 volumes are written through their journal (JBD2, the file of
-inode 8), in "ordered" mode:
+inode 8, or a device of its own), in "ordered" mode:
 
 - **Transactions.** Every driver call that changes the volume is one
   transaction (`FileSystem.Ext` wraps the write entry points). All of the
@@ -366,9 +381,43 @@ inode 8), in "ordered" mode:
   commit block and on every logged block), 32 or 64-bit block numbers, and
   escaped blocks that start with the journal's magic number.
   `FileSystem.Ext.Journal` switches on the revoke feature, and 64-bit
-  block numbers on 64-bit volumes, as Linux does. Version 1 superblocks,
-  v1 and v2 checksums, fast commits and external journals are replayed
-  where possible, but the volume stays read-only.
+  block numbers on 64-bit volumes, as Linux does. v2 checksums are v3's
+  with 16-bit tag checksums (the tags two bytes longer than plain ones);
+  v1 checksums are one CRC-32, computed most significant bit first
+  (`Crc32BigEndianUpdate` in `Runtime.Checksums`), in each commit block,
+  over the transaction's descriptor and logged blocks as logged (a commit
+  without one is taken only before the first that has one). All are
+  replayed and written. Version 1 superblocks are replayed, but the
+  volume stays read-only.
+- **Fast commits** (ext4, `FileSystem.Ext.FastCommit`): the journal's
+  last blocks (the superblock's count, 256 if none; the first of them
+  unused) hold fast commits, and the log wraps before them. A fast commit
+  is a run of little-endian tags (head, inode, add range, delete range,
+  create, link, unlink, pad, tail), never crossing a block, ending in a
+  tail with a CRC32C seeded with zero; only tags of the transaction after
+  the last full commit, up to the last good tail, count. Recovery replays
+  the log, then, if there are fast commits, leaves the journal and the
+  needs-recovery mark alone: the volume is mounted (writable, without its
+  journal), `FileSystem.Ext.FastCommitReplay` applies the tags in place,
+  the log is closed and the volume mounted afresh. Replay is repeatable:
+  an inode tag keeps the extent tree on the disk (a new inode starts with
+  an empty one), range tags map and unmap extents (`MapListRange`,
+  `UnmapListRange`), names are added or removed only if not already, the
+  link count follows, and an inode losing its last name is freed. Blocks
+  that range tags map are claimed first, so new tree blocks never come
+  from them, and everything the changed inodes map is claimed at the end.
+  On a volume that cannot be written the fast commits stay in the
+  journal (read-only). The driver writes full commits only, and clears
+  the area's first block before writing, so nothing stale is replayed
+  later.
+- **A journal device** (the superblock names no inode, only the journal's
+  UUID): `BlockDeviceAt` is searched for an ext superblock with the
+  journal device feature, that UUID and the volume's block size; its
+  journal superblock (in the block after the ext superblock) must name
+  this volume as its one user. Journal block numbers are then the
+  device's, and `ReadJournalBytes`, `WriteJournalBytes` and
+  `FlushJournal` (which flushes both devices) reach it. Absent, or
+  write protected, the volume stays read-only and is not replayed.
 - **Limits.** A call that changes more blocks than a transaction holds (a
   quarter of the log, at most 2048 blocks) commits part way, so a crash in
   between can leave it half done (as Linux does for long truncates).

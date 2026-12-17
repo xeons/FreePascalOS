@@ -221,6 +221,7 @@ Block cache, discard, ext4 journal, change notification, mounts, tmpfs, FAT/exFA
     - Metadata checksums ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
     - Inline data ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
     - The orphan file ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - Allocation ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
     - Attribute blocks ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
     - Extent trees ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
     - Damaged disks ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
