@@ -68,6 +68,7 @@ type
     FSentCount: QWord;
     function TrySend(Item: TObject): LongInt;
     procedure DropPending;
+    procedure CloseUnfinishedHandles;
   public
     { Takes Channel (closed with the endpoint). }
     constructor Create(Channel: Int64);
@@ -130,6 +131,7 @@ begin
   Close;
   DropPending;
   FPending.Free;
+  CloseUnfinishedHandles;
   FReassembler.Free;
   DoneCriticalSection(FLock);
   inherited Destroy;
@@ -147,6 +149,19 @@ begin
   finally
     LeaveCriticalSection(FLock);
   end;
+end;
+
+{ The handles of a message whose last piece never came (or that broke
+  half way) are this process's: nobody else closes them. }
+procedure TIpcEndpoint.CloseUnfinishedHandles;
+var
+  Handles: THandleList;
+  Index: Integer;
+begin
+  Handles := FReassembler.TakeHandles;
+  for Index := 0 to High(Handles) do
+    if Handles[Index] >= 0 then
+      CloseHandle(Handles[Index]);
 end;
 
 procedure TIpcEndpoint.Close;
@@ -298,6 +313,7 @@ begin
       begin
         for Index := 0 to Integer(HandleCount) - 1 do
           CloseHandle(Handles[Index]);
+        CloseUnfinishedHandles;
         FBroken := True;
         Exit(IpcBroken);
       end;
