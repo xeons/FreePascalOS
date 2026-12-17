@@ -518,11 +518,40 @@ begin
     InList := ListPhysicalOf(List, LogicalBlock);
     if (InList <> 0) and (MapThroughExtents(Node, LogicalBlock, OnDisk) = StatusSuccess) and (OnDisk = 0) then
     begin
-      FreeBlock(Node^.Common.Volume, InList);
-      AdjustBlockCount(Node, -1);
       RemoveLastBlockFromList(List, LogicalBlock);
+      { With bigalloc the cluster goes back once no block of it is left. }
+      if ListClusterOf(List, ExtVolumeOf(@Node^.Common), LogicalBlock) = 0 then
+      begin
+        FreeBlock(Node^.Common.Volume, InList);
+        AdjustBlockCount(Node, -1);
+      end;
     end;
   end;
+end;
+
+{ A block for LogicalBlock: with bigalloc, in the cluster the file
+  already has for that part of it if it has one (TookCluster False);
+  otherwise a new cluster, the block at the same place in it as
+  LogicalBlock in its logical cluster. }
+function AllocateDataBlock(Node: PExtNode; const List: TExtentList; LogicalBlock: LongWord;
+  out Block: QWord; out TookCluster: Boolean): TFileSystemStatus;
+var
+  Ext: PExtVolume;
+  Cluster: QWord;
+  Offset: LongWord;
+begin
+  Ext := ExtVolumeOf(@Node^.Common);
+  Offset := LogicalBlock and (Ext^.ClusterRatio - 1);
+  Cluster := ListClusterOf(List, Ext, LogicalBlock);
+  TookCluster := Cluster = 0;
+  if Cluster <> 0 then
+  begin
+    Block := Cluster + Offset;
+    if Block >= Ext^.BlockCount then
+      Exit(StatusCorrupted);
+    Exit(ZeroNewBlock(Node^.Common.Volume, Block));
+  end;
+  Result := AllocateBlock(Node^.Common.Volume, GoalFromList(Node, List, LogicalBlock), Block, Offset);
 end;
 
 function AllocateExtentRange(Node: PExtNode; FirstLogical: LongWord; Count: LongWord): TFileSystemStatus;
@@ -532,6 +561,7 @@ var
   LogicalBlock: LongWord;
   NewBlock: QWord;
   Changed: Boolean;
+  TookCluster: Boolean;
   StoreStatus: TFileSystemStatus;
 begin
   Result := LoadExtentList(Node, List);
@@ -548,14 +578,18 @@ begin
     LogicalBlock := FirstLogical + Offset;
     if not ListMapsBlock(List, LogicalBlock) then
     begin
-      Result := AllocateBlock(Node^.Common.Volume, GoalFromList(Node, List, LogicalBlock), NewBlock);
+      Result := AllocateDataBlock(Node, List, LogicalBlock, NewBlock, TookCluster);
       if Result <> StatusSuccess then
         Break;
-      AdjustBlockCount(Node, 1);
+      if TookCluster then
+        AdjustBlockCount(Node, 1);
       if not AddBlockToList(List, LogicalBlock, NewBlock) then
       begin
-        FreeBlock(Node^.Common.Volume, NewBlock);
-        AdjustBlockCount(Node, -1);
+        if TookCluster then
+        begin
+          FreeBlock(Node^.Common.Volume, NewBlock);
+          AdjustBlockCount(Node, -1);
+        end;
         Result := StatusOutOfMemory;
         Break;
       end;
@@ -581,6 +615,29 @@ begin
   FreeExtentList(List);
 end;
 
+{ The cluster number (block shr ClusterShift) that a block kept below
+  KeepBlocks, in the logical cluster KeepBlocks is in, is mapped to;
+  High(QWord) if none is. }
+function KeptClusterOf(const List: TExtentList; Ext: PExtVolume; KeepBlocks: LongWord): QWord;
+var
+  Logical: LongWord;
+  Physical: QWord;
+begin
+  Result := High(QWord);
+  Logical := KeepBlocks and not (Ext^.ClusterRatio - 1);
+  while Logical < KeepBlocks do
+  begin
+    if ListMapsBlock(List, Logical) then
+    begin
+      Physical := ListClusterOf(List, Ext, Logical);
+      if Physical <> 0 then
+        Result := Physical shr Ext^.ClusterShift;
+      Exit;
+    end;
+    Inc(Logical);
+  end;
+end;
+
 function ReleaseExtentsFrom(Node: PExtNode; KeepBlocks: LongWord): TFileSystemStatus;
 var
   List: TExtentList;
@@ -591,6 +648,10 @@ var
   KeepLength: LongWord;
   BlockIndex: LongWord;
   IsUnwritten: Boolean;
+  Ext: PExtVolume;
+  Physical: QWord;
+  SharedCluster: QWord;
+  LastFreedCluster: QWord;
 begin
   Result := LoadExtentList(Node, List);
   if Result <> StatusSuccess then
@@ -598,6 +659,15 @@ begin
     FreeExtentList(List);
     Exit;
   end;
+
+  { With bigalloc a cluster is freed once: not the one the kept part
+    still has blocks in (the logical cluster of the last kept block),
+    and each other only at the first of its blocks. }
+  Ext := ExtVolumeOf(@Node^.Common);
+  SharedCluster := High(QWord);
+  if (Ext^.ClusterRatio > 1) and (KeepBlocks > 0) and ((KeepBlocks and (Ext^.ClusterRatio - 1)) <> 0) then
+    SharedCluster := KeptClusterOf(List, Ext, KeepBlocks);
+  LastFreedCluster := High(QWord);
 
   WriteIndex := 0;
   Index := 0;
@@ -617,13 +687,19 @@ begin
     BlockIndex := KeepLength;
     while BlockIndex < Length do
     begin
-      Result := FreeBlock(Node^.Common.Volume, Extent.PhysicalBlock + BlockIndex);
-      if Result <> StatusSuccess then
+      Physical := Extent.PhysicalBlock + BlockIndex;
+      if ((Physical shr Ext^.ClusterShift) <> SharedCluster) and
+         ((Physical shr Ext^.ClusterShift) <> LastFreedCluster) then
       begin
-        FreeExtentList(List);
-        Exit;
+        Result := FreeBlock(Node^.Common.Volume, Physical);
+        if Result <> StatusSuccess then
+        begin
+          FreeExtentList(List);
+          Exit;
+        end;
+        AdjustBlockCount(Node, -1);
+        LastFreedCluster := Physical shr Ext^.ClusterShift;
       end;
-      AdjustBlockCount(Node, -1);
       Inc(BlockIndex);
     end;
 
@@ -671,6 +747,9 @@ begin
     Exit(StatusUnsupported);
   if NodeUsesExtents(Node) then
     Exit(AllocateExtentRange(Node, FirstLogical, Count));
+  { Block maps cannot hold clusters (bigalloc needs extents). }
+  if ExtVolumeOf(@Node^.Common)^.ClusterRatio > 1 then
+    Exit(StatusUnsupported);
 
   Offset := 0;
   while Offset < Count do

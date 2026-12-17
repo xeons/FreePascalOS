@@ -121,7 +121,7 @@ var
   Ext: PExtVolume;
 begin
   Ext := PExtVolume(Volume^.DriverData);
-  FreeBytes := Ext^.FreeBlockCount * Ext^.BlockSize;
+  FreeBytes := (Ext^.FreeClusterCount shl Ext^.ClusterShift) * Ext^.BlockSize;
   Result := StatusSuccess;
 end;
 

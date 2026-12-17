@@ -113,19 +113,21 @@ const
   WritableReadOnlyCompatibleFeatures = ReadOnlyCompatibleSparseSuper or ReadOnlyCompatibleLargeFile or
     $0004 { btree_dir, unused } or ReadOnlyCompatibleHugeFile or
     ReadOnlyCompatibleGroupDescriptorChecksum or ReadOnlyCompatibleDirectoryLinkCount or
-    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum or ReadOnlyCompatibleOrphanPresent;
+    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum or ReadOnlyCompatibleOrphanPresent or
+    ReadOnlyCompatibleBigAllocation;
 
   { Features that only exist from ext4 on. }
   Ext4OnlyIncompatibleFeatures = IncompatibleExtents or Incompatible64Bit or
     IncompatibleFlexibleBlockGroups or IncompatibleInlineData or IncompatibleLargeDirectories;
   Ext4OnlyReadOnlyCompatibleFeatures = ReadOnlyCompatibleHugeFile or
     ReadOnlyCompatibleGroupDescriptorChecksum or ReadOnlyCompatibleDirectoryLinkCount or
-    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum;
+    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum or ReadOnlyCompatibleBigAllocation;
 
   StateHasErrors = $0002;
   { The first inode that is not reserved on revision 0 volumes, and the
     lowest the superblock may name on later ones. }
   GoodOldFirstInode = 11;
+  MaximumClusterShift = 16;
   ChecksumTypeCrc32c = 1;
   ChecksumTypeOffset = $175;
   { Case folding: the encoding (1: UTF-8, Unicode 12.1) and its flags. }
@@ -260,16 +262,45 @@ end;
   block (as Linux requires), and the first ordinary inode after the
   reserved ones. Checked at every mount, also the one after a journal
   replay (which may have rewritten the superblock). }
+function UsesBigAllocation(const Superblock: TSuperblock): Boolean;
+begin
+  Result := (Superblock.RevisionLevel <> GoodOldRevision) and
+    ((Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleBigAllocation) <> 0);
+end;
+
+{ Blocks per cluster as a shift: 0 without bigalloc. }
+function ClusterShiftOf(const Superblock: TSuperblock): LongWord;
+begin
+  Result := 0;
+  if UsesBigAllocation(Superblock) and (Superblock.LogClusterSize > Superblock.LogBlockSize) then
+    Result := Superblock.LogClusterSize - Superblock.LogBlockSize;
+end;
+
 function SuperblockGeometryIsValid(const Superblock: TSuperblock; DeviceBytes: QWord): Boolean;
 var
   BlockSize: QWord;
   BitsPerBitmap: QWord;
+  Shift: LongWord;
 begin
   if Superblock.LogBlockSize > 6 then
     Exit(False);
   BlockSize := QWord(1024) shl Superblock.LogBlockSize;
   BitsPerBitmap := BlockSize * 8;
-  Result := (Superblock.BlocksPerGroup > 0) and (Superblock.BlocksPerGroup <= BitsPerBitmap) and
+  { With bigalloc: clusters of up to 2^MaximumClusterShift blocks, whole
+    clusters to a group, a bitmap bit per cluster, and the clusters
+    aligned from block 0 (the first data block is 0 there). }
+  Shift := 0;
+  if UsesBigAllocation(Superblock) then
+  begin
+    if (Superblock.LogClusterSize < Superblock.LogBlockSize) or
+       (Superblock.LogClusterSize - Superblock.LogBlockSize > MaximumClusterShift) or
+       (Superblock.FirstDataBlock <> 0) then
+      Exit(False);
+    Shift := ClusterShiftOf(Superblock);
+    if (QWord(Superblock.ClustersPerGroup) shl Shift) <> Superblock.BlocksPerGroup then
+      Exit(False);
+  end;
+  Result := (Superblock.BlocksPerGroup > 0) and ((Superblock.BlocksPerGroup shr Shift) <= BitsPerBitmap) and
     (Superblock.InodesPerGroup > 0) and (Superblock.InodesPerGroup <= BitsPerBitmap) and
     (DeviceBytes >= BlockSize) and
     ((Superblock.RevisionLevel = GoodOldRevision) or (Superblock.FirstInode >= GoodOldFirstInode));
@@ -333,8 +364,10 @@ begin
     ReportReadOnlyReason(Volume, 'it has read-only compatible features that are not supported')
   else if HasIncompatibleFeature(Ext, IncompatibleCaseFolding) and not Ext^.FoldsCase then
     ReportReadOnlyReason(Volume, 'its file name encoding is unknown')
-  else if Superblock.LogClusterSize <> Superblock.LogBlockSize then
-    ReportReadOnlyReason(Volume, 'clusters larger than blocks (bigalloc) are not supported')
+  else if (Superblock.LogClusterSize <> Superblock.LogBlockSize) and not UsesBigAllocation(Superblock) then
+    ReportReadOnlyReason(Volume, 'its cluster size differs from its block size without bigalloc')
+  else if (Ext^.ClusterRatio > 1) and ReplayingFastCommits then
+    ReportReadOnlyReason(Volume, 'fast commits on bigalloc volumes are not replayed')
   else if (Superblock.State and StateHasErrors) <> 0 then
     ReportReadOnlyReason(Volume, 'it is marked as having errors')
   else if Ext^.HasMetadataChecksums and (SuperblockBytes[ChecksumTypeOffset] <> ChecksumTypeCrc32c) then
@@ -354,7 +387,7 @@ var
   FreeInodes: QWord;
 begin
   Ext := PExtVolume(Volume^.DriverData);
-  Ext^.FreeBlockCount := 0;
+  Ext^.FreeClusterCount := 0;
   Ext^.FreeInodeCount := 0;
   FreeInodes := 0;
   Group := 0;
@@ -363,7 +396,7 @@ begin
     Result := ReadGroupDescriptor(Volume, Group, @Descriptor[0]);
     if Result <> StatusSuccess then
       Exit;
-    Ext^.FreeBlockCount := Ext^.FreeBlockCount + DescriptorValue(Ext, @Descriptor[0],
+    Ext^.FreeClusterCount := Ext^.FreeClusterCount + DescriptorValue(Ext, @Descriptor[0],
       DescriptorOffsetFreeBlocksLow, DescriptorOffsetFreeBlocksHigh, False);
     FreeInodes := FreeInodes + DescriptorValue(Ext, @Descriptor[0],
       DescriptorOffsetFreeInodesLow, DescriptorOffsetFreeInodesHigh, False);
@@ -598,6 +631,9 @@ begin
   Ext^.InodeSize := Superblock.InodeSize;
   Ext^.InodesPerGroup := Superblock.InodesPerGroup;
   Ext^.BlocksPerGroup := Superblock.BlocksPerGroup;
+  Ext^.ClusterShift := ClusterShiftOf(Superblock);
+  Ext^.ClusterRatio := LongWord(1) shl Ext^.ClusterShift;
+  Ext^.ClustersPerGroup := Superblock.BlocksPerGroup shr Ext^.ClusterShift;
   Ext^.FirstDataBlock := Superblock.FirstDataBlock;
   Ext^.FeatureCompatible := Superblock.FeatureCompatible;
   Ext^.FeatureIncompatible := Superblock.FeatureIncompatible;

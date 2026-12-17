@@ -258,7 +258,7 @@ begin
   else
   begin
     UninitializedFlag := GroupFlagBlocksUninitialized;
-    ByteCount := Ext^.BlocksPerGroup div 8;
+    ByteCount := Ext^.ClustersPerGroup div 8;
     LowOffset := DescriptorOffsetBlockBitmapChecksumLow;
     HighOffset := DescriptorOffsetBlockBitmapChecksumHigh;
   end;

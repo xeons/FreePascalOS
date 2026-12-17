@@ -117,7 +117,7 @@ begin
     Exit(False);
   ExtendedAttributeBlocks := 0;
   if Inode^.FileAclLow <> 0 then
-    ExtendedAttributeBlocks := LongWord(Ext^.BlockSize div 512);
+    ExtendedAttributeBlocks := LongWord(Ext^.BlockSize div 512) shl Ext^.ClusterShift;
   Result := Inode^.BlocksLow = ExtendedAttributeBlocks;
 end;
 

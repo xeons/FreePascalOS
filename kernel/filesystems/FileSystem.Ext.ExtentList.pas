@@ -105,7 +105,14 @@ function ListMapsBlock(const List: TExtentList; LogicalBlock: LongWord): Boolean
 { Where LogicalBlock is in the list, 0 if it is not (or unwritten). }
 function ListPhysicalOf(const List: TExtentList; LogicalBlock: LongWord): QWord;
 
-{ Counts BlockDelta file system blocks more (or fewer) in the inode. }
+{ With bigalloc, the first block of the cluster that the list already
+  gives the logical cluster of LogicalBlock (through any other block of
+  it, unwritten ones too: a file's logical cluster lives in one
+  physical cluster); 0 if none of it is mapped. }
+function ListClusterOf(const List: TExtentList; Ext: PExtVolume; LogicalBlock: LongWord): QWord;
+
+{ Counts BlockDelta allocation units (clusters, which are blocks
+  without bigalloc) more (or fewer) in the inode. }
 procedure AdjustBlockCount(Node: PExtNode; BlockDelta: LongInt);
 { Sets the count of file system blocks the inode owns. }
 procedure SetOwnedBlocks(Node: PExtNode; Blocks: QWord);
@@ -177,10 +184,12 @@ procedure AdjustBlockCount(Node: PExtNode; BlockDelta: LongInt);
 var
   Inode: PInode;
   Sectors: QWord;
+  Ext: PExtVolume;
 begin
   Inode := InodeRecord(Node);
+  Ext := ExtVolumeOf(@Node^.Common);
   Sectors := Inode^.BlocksLow or (QWord(Inode^.BlocksHigh) shl 32);
-  Sectors := QWord(Int64(Sectors) + Int64(BlockDelta) * SectorsPerBlock(ExtVolumeOf(@Node^.Common)));
+  Sectors := QWord(Int64(Sectors) + Int64(BlockDelta) * (Int64(SectorsPerBlock(Ext)) shl Ext^.ClusterShift));
   Inode^.BlocksLow := LongWord(Sectors);
   Inode^.BlocksHigh := Word(Sectors shr 32);
 end;
@@ -450,6 +459,50 @@ begin
   Index := FindExtent(List, LogicalBlock);
   if (Index < List.Count) and (List.Extents[Index].RawLength <= ExtentMaximumLength) then
     Result := List.Extents[Index].PhysicalBlock + (LogicalBlock - List.Extents[Index].LogicalBlock);
+end;
+
+function ListClusterOf(const List: TExtentList; Ext: PExtVolume; LogicalBlock: LongWord): QWord;
+var
+  First, Last: LongWord;
+  Lower, Upper, Middle: LongWord;
+  Extent: PExtentRecord;
+  Mapped: LongWord;
+begin
+  Result := 0;
+  if Ext^.ClusterRatio <= 1 then
+    Exit;
+  First := LogicalBlock and not (Ext^.ClusterRatio - 1);
+  Last := First + (Ext^.ClusterRatio - 1);
+  { The extents that start at or before Last, from the last of them back
+    while they reach into the cluster. }
+  Lower := 0;
+  Upper := List.Count;
+  while Lower < Upper do
+  begin
+    Middle := Lower + (Upper - Lower) div 2;
+    if List.Extents[Middle].LogicalBlock <= Last then
+      Lower := Middle + 1
+    else
+      Upper := Middle;
+  end;
+  while Lower > 0 do
+  begin
+    Dec(Lower);
+    Extent := @List.Extents[Lower];
+    if QWord(Extent^.LogicalBlock) + ExtentLength(Extent^.RawLength) <= First then
+      Exit;
+    if ExtentLength(Extent^.RawLength) = 0 then
+      Continue;
+    { A block of the extent inside the cluster. }
+    if Extent^.LogicalBlock >= First then
+      Mapped := Extent^.LogicalBlock
+    else
+      Mapped := First;
+    { (A damaged tree may put it before the volume's start.) }
+    if Extent^.PhysicalBlock + (Mapped - Extent^.LogicalBlock) >= Mapped - First then
+      Result := Extent^.PhysicalBlock + (Mapped - Extent^.LogicalBlock) - (Mapped - First);
+    Exit;
+  end;
 end;
 
 procedure RemoveLastBlockFromList(var List: TExtentList; LogicalBlock: LongWord);

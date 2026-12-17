@@ -20,6 +20,13 @@
   Block and inode allocation on a mounted ext2/3/4 volume: the bitmaps
   of the block groups and the free counters that go with them.
 
+  Blocks are handed out by clusters: with bigalloc a cluster is
+  ClusterRatio blocks, the block bitmap has a bit per cluster and the
+  descriptors count free clusters (without it, a cluster is a block).
+  AllocateBlock takes a whole cluster; FreeBlock gives back the cluster
+  a block is in, so its callers free a cluster only once nothing of
+  theirs is left in it.
+
   A group mke2fs left uninitialized (BLOCK_UNINIT, INODE_UNINIT: nothing
   in it in use) gets its bitmap made when it is first changed. Bitmaps
   read with a wrong checksum are StatusCorrupted, and allocation passes
@@ -36,10 +43,17 @@ uses
   FileSystem.Types,
   FileSystem.Ext.Volume;
 
-{ Allocates one zero filled block, preferably close to Goal. }
-function AllocateBlock(Volume: PVolume; Goal: QWord; out Block: QWord): TFileSystemStatus;
+{ Allocates a cluster, preferably close to Goal: Block is the one at
+  OffsetInCluster in it, zero filled. }
+function AllocateBlock(Volume: PVolume; Goal: QWord; out Block: QWord;
+  OffsetInCluster: LongWord = 0): TFileSystemStatus;
+{ Frees the cluster Block is in. }
 function FreeBlock(Volume: PVolume; Block: QWord): TFileSystemStatus;
-{ Marks Count blocks from First in use (those that are not already). }
+{ Zero fills a block of a cluster the caller already has, as it starts
+  being used. }
+function ZeroNewBlock(Volume: PVolume; Block: QWord): TFileSystemStatus;
+{ Marks the clusters of Count blocks from First in use (those that are
+  not already). }
 function ClaimBlocks(Volume: PVolume; First, Count: QWord): TFileSystemStatus;
 { Allocates an inode, preferably in PreferredGroup. }
 function AllocateInode(Volume: PVolume; PreferredGroup: LongWord; IsDirectory: Boolean;
@@ -116,34 +130,63 @@ begin
     Bitmap[Index div 8] := Bitmap[Index div 8] and not Byte(1 shl (Index mod 8));
 end;
 
-function BlocksInGroup(Ext: PExtVolume; Group: LongWord): LongWord;
-var
-  GroupStart: QWord;
+function GroupFirstBlock(Ext: PExtVolume; Group: LongWord): QWord;
 begin
-  GroupStart := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup;
-  if GroupStart + Ext^.BlocksPerGroup > Ext^.BlockCount then
-    Result := LongWord(Ext^.BlockCount - GroupStart)
-  else
-    Result := Ext^.BlocksPerGroup;
+  Result := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup;
 end;
 
-{ Marks in Bitmap the blocks from First (an absolute block, Count of
-  them) that lie in the group starting at GroupFirst; how many it marked
-  that were not marked yet. }
-function MarkBlocksInGroup(Bitmap: PByte; GroupFirst: QWord; Limit: LongWord; First, Count: QWord): LongWord;
+{ The clusters of a group (the last group may have fewer). }
+function ClustersInGroup(Ext: PExtVolume; Group: LongWord): LongWord;
 var
-  Block: QWord;
+  Remaining: QWord;
+begin
+  Remaining := Ext^.BlockCount - GroupFirstBlock(Ext, Group);
+  Remaining := (Remaining + Ext^.ClusterRatio - 1) shr Ext^.ClusterShift;
+  if Remaining > Ext^.ClustersPerGroup then
+    Result := Ext^.ClustersPerGroup
+  else
+    Result := LongWord(Remaining);
+end;
+
+{ The bit of the cluster Block is in, in the bitmap of its group. }
+function ClusterIndexOf(Ext: PExtVolume; Block: QWord): LongWord;
+begin
+  Result := LongWord(((Block - Ext^.FirstDataBlock) mod Ext^.BlocksPerGroup) shr Ext^.ClusterShift);
+end;
+
+{ The blocks of the cluster starting at First (fewer at the volume's end). }
+function BlocksOfCluster(Ext: PExtVolume; First: QWord): QWord;
+begin
+  Result := Ext^.ClusterRatio;
+  if First + Result > Ext^.BlockCount then
+    Result := Ext^.BlockCount - First;
+end;
+
+{ Marks in Bitmap the clusters of the blocks from First (an absolute
+  block, Count of them) that lie in the group starting at GroupFirst
+  (Limit clusters); how many it marked that were not marked yet. }
+function MarkBlocksInGroup(Ext: PExtVolume; Bitmap: PByte; GroupFirst: QWord; Limit: LongWord;
+  First, Count: QWord): LongWord;
+var
+  Block, Last, GroupEnd: QWord;
+  Index: LongWord;
 begin
   Result := 0;
+  Last := First + Count;
+  GroupEnd := GroupFirst + (QWord(Limit) shl Ext^.ClusterShift);
   Block := First;
-  while Block < First + Count do
+  if Block < GroupFirst then
+    Block := GroupFirst;
+  while (Block < Last) and (Block < GroupEnd) do
   begin
-    if (Block >= GroupFirst) and (Block < GroupFirst + Limit) and not BitIsSet(Bitmap, LongWord(Block - GroupFirst)) then
+    Index := LongWord((Block - GroupFirst) shr Ext^.ClusterShift);
+    if not BitIsSet(Bitmap, Index) then
     begin
-      SetBit(Bitmap, LongWord(Block - GroupFirst), True);
+      SetBit(Bitmap, Index, True);
       Inc(Result);
     end;
-    Inc(Block);
+    { On to the next cluster. }
+    Block := GroupFirst + (QWord(Index + 1) shl Ext^.ClusterShift);
   end;
 end;
 
@@ -165,13 +208,13 @@ var
   TableBlocks: QWord;
 begin
   Ext := PExtVolume(Volume^.DriverData);
-  GroupFirst := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup;
-  Limit := BlocksInGroup(Ext, Group);
+  GroupFirst := GroupFirstBlock(Ext, Group);
+  Limit := ClustersInGroup(Ext, Group);
   if FreeInGroup > Limit then
     Exit(StatusCorrupted);
   Expected := Limit - FreeInGroup;
   FillMemory(Bitmap, Ext^.BlockSize, 0);
-  { Past the group's last block (the volume's last group) the bits are set. }
+  { Past the group's last cluster (the volume's last group) the bits are set. }
   Index := Limit;
   while Index < LongWord(Ext^.BlockSize * 8) do
   begin
@@ -186,11 +229,11 @@ begin
     Result := ReadGroupDescriptor(Volume, OtherGroup, @Other[0]);
     if Result <> StatusSuccess then
       Exit;
-    Inc(Marked, MarkBlocksInGroup(Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
+    Inc(Marked, MarkBlocksInGroup(Ext, Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
       DescriptorOffsetBlockBitmapLow, DescriptorOffsetBlockBitmapHigh, True), 1));
-    Inc(Marked, MarkBlocksInGroup(Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
+    Inc(Marked, MarkBlocksInGroup(Ext, Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
       DescriptorOffsetInodeBitmapLow, DescriptorOffsetInodeBitmapHigh, True), 1));
-    Inc(Marked, MarkBlocksInGroup(Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
+    Inc(Marked, MarkBlocksInGroup(Ext, Bitmap, GroupFirst, Limit, DescriptorValue(Ext, @Other[0],
       DescriptorOffsetInodeTableLow, DescriptorOffsetInodeTableHigh, True), TableBlocks));
     Inc(OtherGroup);
   end;
@@ -201,7 +244,7 @@ begin
   AtStart := Expected - Marked;
   if (AtStart > 0) and not GroupHasSuperblockBackup(Ext, Group) then
     Exit(StatusNoSpace);
-  if MarkBlocksInGroup(Bitmap, GroupFirst, Limit, GroupFirst, AtStart) <> AtStart then
+  if MarkBlocksInGroup(Ext, Bitmap, GroupFirst, Limit, GroupFirst, AtStart shl Ext^.ClusterShift) <> AtStart then
     Exit(StatusNoSpace);
   Result := StatusSuccess;
 end;
@@ -280,7 +323,7 @@ begin
     UpdateBitmapChecksum(Ext, @Bits.Descriptor[0], Bits.Bitmap, Ext^.InodesPerGroup div 8,
       DescriptorOffsetInodeBitmapChecksumLow, DescriptorOffsetInodeBitmapChecksumHigh)
   else
-    UpdateBitmapChecksum(Ext, @Bits.Descriptor[0], Bits.Bitmap, Ext^.BlocksPerGroup div 8,
+    UpdateBitmapChecksum(Ext, @Bits.Descriptor[0], Bits.Bitmap, Ext^.ClustersPerGroup div 8,
       DescriptorOffsetBlockBitmapChecksumLow, DescriptorOffsetBlockBitmapChecksumHigh);
   CloseGroupBitmap(Bits);
   Result := WriteGroupDescriptor(Volume, Bits.Group, @Bits.Descriptor[0]);
@@ -302,7 +345,8 @@ end;
 
 { --- Blocks ------------------------------------------------------------ }
 
-{ Searches one group for a free block at or after StartIndex and takes it. }
+{ Searches one group for a free cluster at or after StartIndex and
+  takes it; Block is its first block. }
 function TryAllocateInGroup(Volume: PVolume; Group: LongWord; StartIndex: LongWord;
   out Block: QWord): TFileSystemStatus;
 var
@@ -325,7 +369,9 @@ begin
   if Result <> StatusSuccess then
     Exit;
 
-  Limit := BlocksInGroup(Ext, Group);
+  Limit := ClustersInGroup(Ext, Group);
+  if StartIndex > Limit then
+    StartIndex := Limit;
   Found := False;
   Index := StartIndex;
   while Index < Limit do
@@ -357,12 +403,26 @@ begin
   end;
 
   SetBit(Bits.Bitmap, Index, True);
-  Block := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup + Index;
+  Block := GroupFirstBlock(Ext, Group) + (QWord(Index) shl Ext^.ClusterShift);
   ChangeDescriptorCount(Ext, Bits, DescriptorOffsetFreeBlocksLow, DescriptorOffsetFreeBlocksHigh, -1);
   Result := SaveGroupBitmap(Volume, Bits);
 end;
 
-function AllocateBlock(Volume: PVolume; Goal: QWord; out Block: QWord): TFileSystemStatus;
+function ZeroNewBlock(Volume: PVolume; Block: QWord): TFileSystemStatus;
+var
+  Ext: PExtVolume;
+begin
+  Ext := PExtVolume(Volume^.DriverData);
+  { A data write: the block may become file data, which is never
+    journaled; metadata written to it later is. }
+  if ExtWriteData(Volume, Block * Ext^.BlockSize, Ext^.BlockSize, nil) then
+    Result := StatusSuccess
+  else
+    Result := StatusIoError;
+end;
+
+function AllocateBlock(Volume: PVolume; Goal: QWord; out Block: QWord;
+  OffsetInCluster: LongWord): TFileSystemStatus;
 var
   Ext: PExtVolume;
   StartGroup: LongWord;
@@ -374,13 +434,14 @@ begin
   Ext := PExtVolume(Volume^.DriverData);
   Block := 0;
   SawDamagedGroup := False;
-  if Ext^.FreeBlockCount = 0 then
+  if Ext^.FreeClusterCount = 0 then
     Exit(StatusNoSpace);
 
   if (Goal < Ext^.FirstDataBlock) or (Goal >= Ext^.BlockCount) then
     Goal := Ext^.FirstDataBlock;
   StartGroup := GroupOfBlock(Ext, Goal);
-  StartIndex := LongWord((Goal - Ext^.FirstDataBlock) mod Ext^.BlocksPerGroup);
+  StartIndex := ClusterIndexOf(Ext, Goal);
+  OffsetInCluster := OffsetInCluster and (Ext^.ClusterRatio - 1);
 
   for Attempt := 0 to Ext^.GroupCount - 1 do
   begin
@@ -388,15 +449,14 @@ begin
     Result := TryAllocateInGroup(Volume, Group, StartIndex, Block);
     if Result = StatusSuccess then
     begin
-      Dec(Ext^.FreeBlockCount);
+      Dec(Ext^.FreeClusterCount);
       Ext^.SuperblockNeedsWriting := True;
       { Its discard, if still waiting, must not reach what goes in now. }
-      CancelVolumeDiscard(Volume, Block * Ext^.BlockSize, Ext^.BlockSize);
-      { A data write: the block may become file data, which is never
-        journaled; metadata written to it later is. }
-      if not ExtWriteData(Volume, Block * Ext^.BlockSize, Ext^.BlockSize, nil) then
-        Exit(StatusIoError);
-      Exit;
+      CancelVolumeDiscard(Volume, Block * Ext^.BlockSize, BlocksOfCluster(Ext, Block) * Ext^.BlockSize);
+      if OffsetInCluster >= BlocksOfCluster(Ext, Block) then
+        OffsetInCluster := 0;
+      Inc(Block, OffsetInCluster);
+      Exit(ZeroNewBlock(Volume, Block));
     end;
     { A group with a damaged descriptor or bitmap is passed over. }
     if Result = StatusCorrupted then
@@ -416,11 +476,14 @@ var
   Ext: PExtVolume;
   Bits: TGroupBitmap;
   Index: LongWord;
+  ClusterFirst, Count, Offset: QWord;
 begin
   Ext := PExtVolume(Volume^.DriverData);
   if (Block < Ext^.FirstDataBlock) or (Block >= Ext^.BlockCount) then
     Exit(StatusCorrupted);
-  Index := LongWord((Block - Ext^.FirstDataBlock) mod Ext^.BlocksPerGroup);
+  Index := ClusterIndexOf(Ext, Block);
+  ClusterFirst := GroupFirstBlock(Ext, GroupOfBlock(Ext, Block)) + (QWord(Index) shl Ext^.ClusterShift);
+  Count := BlocksOfCluster(Ext, ClusterFirst);
   Result := OpenGroupBitmap(Volume, GroupOfBlock(Ext, Block), False, Bits);
   if Result <> StatusSuccess then
     Exit;
@@ -431,12 +494,17 @@ begin
   end;
   SetBit(Bits.Bitmap, Index, False);
   ChangeDescriptorCount(Ext, Bits, DescriptorOffsetFreeBlocksLow, DescriptorOffsetFreeBlocksHigh, 1);
-  JournalNoteFreedBlock(Ext^.Journal, Block);
+  Offset := 0;
+  while Offset < Count do
+  begin
+    JournalNoteFreedBlock(Ext^.Journal, ClusterFirst + Offset);
+    Inc(Offset);
+  end;
   Result := SaveGroupBitmap(Volume, Bits);
-  Inc(Ext^.FreeBlockCount);
+  Inc(Ext^.FreeClusterCount);
   Ext^.SuperblockNeedsWriting := True;
   { On a journaled volume only once the transaction has committed. }
-  QueueVolumeDiscard(Volume, Block * Ext^.BlockSize, Ext^.BlockSize, Ext^.Journal <> nil);
+  QueueVolumeDiscard(Volume, ClusterFirst * Ext^.BlockSize, Count * Ext^.BlockSize, Ext^.Journal <> nil);
 end;
 
 function ClaimBlocks(Volume: PVolume; First, Count: QWord): TFileSystemStatus;
@@ -456,21 +524,21 @@ begin
   while First < Last do
   begin
     Group := GroupOfBlock(Ext, First);
-    GroupFirst := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup;
+    GroupFirst := GroupFirstBlock(Ext, Group);
     Result := OpenGroupBitmap(Volume, Group, False, Bits);
     if Result <> StatusSuccess then
       Exit;
-    Marked := MarkBlocksInGroup(Bits.Bitmap, GroupFirst, BlocksInGroup(Ext, Group), First, Last - First);
+    Marked := MarkBlocksInGroup(Ext, Bits.Bitmap, GroupFirst, ClustersInGroup(Ext, Group), First, Last - First);
     if Marked = 0 then
       CloseGroupBitmap(Bits)
     else
     begin
       ChangeDescriptorCount(Ext, Bits, DescriptorOffsetFreeBlocksLow, DescriptorOffsetFreeBlocksHigh, -Int64(Marked));
       Result := SaveGroupBitmap(Volume, Bits);
-      if Ext^.FreeBlockCount >= Marked then
-        Dec(Ext^.FreeBlockCount, Marked)
+      if Ext^.FreeClusterCount >= Marked then
+        Dec(Ext^.FreeClusterCount, Marked)
       else
-        Ext^.FreeBlockCount := 0;
+        Ext^.FreeClusterCount := 0;
       Ext^.SuperblockNeedsWriting := True;
       if Result <> StatusSuccess then
         Exit;
@@ -490,6 +558,7 @@ var
   Index: LongWord;
   RunStart: LongWord;
   GroupFirst: QWord;
+  RunFirst, RunBlocks: QWord;
 begin
   Ext := PExtVolume(Volume^.DriverData);
   Result := ReadGroupDescriptor(Volume, Group, @Descriptor[0]);
@@ -502,8 +571,8 @@ begin
   Result := LoadBitmap(Volume, @Descriptor[0], False, BitmapBlock, Bitmap);
   if Result <> StatusSuccess then
     Exit;
-  GroupFirst := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup;
-  Limit := BlocksInGroup(Ext, Group);
+  GroupFirst := GroupFirstBlock(Ext, Group);
+  Limit := ClustersInGroup(Ext, Group);
   Index := 0;
   while Index < Limit do
   begin
@@ -515,8 +584,11 @@ begin
     RunStart := Index;
     while (Index < Limit) and not BitIsSet(Bitmap, Index) do
       Inc(Index);
-    if not TrimFreeRange(Volume, (GroupFirst + RunStart) * Ext^.BlockSize,
-      QWord(Index - RunStart) * Ext^.BlockSize, Discarded) then
+    RunFirst := GroupFirst + (QWord(RunStart) shl Ext^.ClusterShift);
+    RunBlocks := QWord(Index - RunStart) shl Ext^.ClusterShift;
+    if RunFirst + RunBlocks > Ext^.BlockCount then
+      RunBlocks := Ext^.BlockCount - RunFirst;
+    if not TrimFreeRange(Volume, RunFirst * Ext^.BlockSize, RunBlocks * Ext^.BlockSize, Discarded) then
       Result := StatusIoError;
   end;
   FreeKernelMemory(Bitmap);

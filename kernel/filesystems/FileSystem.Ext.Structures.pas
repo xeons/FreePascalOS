@@ -73,7 +73,10 @@ const
   ReadOnlyCompatibleGroupDescriptorChecksum = $0010;
   ReadOnlyCompatibleDirectoryLinkCount = $0020;
   ReadOnlyCompatibleExtraInodeSize = $0040;
+  ReadOnlyCompatibleQuota = $0100;
+  ReadOnlyCompatibleBigAllocation = $0200;
   ReadOnlyCompatibleMetadataChecksum = $0400;
+  ReadOnlyCompatibleProjectQuota = $2000;
 
   ModeTypeMask = $F000;
   ModeTypeDirectory = $4000;
