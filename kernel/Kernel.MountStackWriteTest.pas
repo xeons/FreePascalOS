@@ -24,7 +24,8 @@
   with one inside it away at once, the inner volume going when its last
   open file is closed; a bind mount read-only and noexec on its own
   while the folder it shows stays writable, made writable again, and
-  refused read-only while a file is open for writing. A failure panics.
+  refused read-only while a file opened through it is open for writing
+  (writers through the folder itself do not count). A failure panics.
 }
 unit Kernel.MountStackWriteTest;
 
@@ -198,11 +199,15 @@ begin
   Expect(WriteOn(TestVolume, 'flags-source/new.txt', 'yes'), StatusSuccess, 'the folder itself stays writable');
   Expect(FlagsOn(TestVolume, 'flags-view', 0), StatusSuccess, 'making the bind writable');
   Expect(WriteOn(TestVolume, 'flags-view/new.txt', 'again'), StatusSuccess, 'writing through it again');
-  VolumePath(TestVolume, 'flags-source/new.txt', Path);
-  Expect(OpenFile(@Path[0], OpenForWriting, OpenedFile), StatusSuccess, 'a file open for writing');
+  VolumePath(TestVolume, 'flags-view/new.txt', Path);
+  Expect(OpenFile(@Path[0], OpenForWriting, OpenedFile), StatusSuccess, 'a file open for writing through it');
   Expect(FlagsOn(TestVolume, 'flags-view', MountFlagReadOnly), StatusInUse, 'read-only refused with a writer');
   CloseFile(OpenedFile);
-  Expect(FlagsOn(TestVolume, 'flags-view', MountFlagReadOnly), StatusSuccess, 'read-only once it is closed');
+  VolumePath(TestVolume, 'flags-source/new.txt', Path);
+  Expect(OpenFile(@Path[0], OpenForWriting, OpenedFile), StatusSuccess, 'a file open for writing in the folder');
+  Expect(FlagsOn(TestVolume, 'flags-view', MountFlagReadOnly), StatusSuccess,
+    'read-only with writers through other mounts only');
+  CloseFile(OpenedFile);
   Expect(FlagsOn(TestVolume, 'flags-source', MountFlagReadOnly), StatusInvalidPath, 'flags on no mount''s root');
   Expect(UnmountAt(TestVolume, 'flags-view'), StatusSuccess, 'unmounting the bind');
   RemoveFolder(TestVolume, 'flags-source');

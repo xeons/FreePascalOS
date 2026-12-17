@@ -55,11 +55,15 @@ type
     through (nil: the volume's own view), Generation the record's when it
     was noted, so a view of a record taken out meanwhile is told apart.
     Flags are the per-mount flags of the record the path last crossed
-    (a volume's own mount or a bind mount; 0 from /volumes/NAME). }
+    (a volume's own mount or a bind mount; 0 from /volumes/NAME),
+    Crossed that record (nil if none) and CrossedGeneration its
+    generation. }
   TMountView = record
     Mount: PMountRecord;
     Generation: QWord;
     Flags: LongWord;
+    Crossed: PMountRecord;
+    CrossedGeneration: QWord;
   end;
 
   TMountCrossing = record
@@ -92,10 +96,18 @@ var
 procedure InitializeMountViews;
 { The volume's own view. }
 function OwnView: TMountView;
-{ What is seen through View may not be changed (MountFlagReadOnly). }
+{ What is seen through View may not be changed (MountFlagReadOnly): the
+  flags the record last crossed has now (they may have changed since
+  the path was resolved), else those noted. Takes the record lock. }
 function ViewIsReadOnly(const View: TMountView): Boolean;
 procedure LockMountRecords;
 procedure UnlockMountRecords;
+{ A file opened for writing through View counts in the record last
+  crossed (TMountRecord.OpenWriters); Uncount gives it back, not at all
+  if the record went meanwhile. Take the record lock: call with no lock
+  or a volume's lock held. }
+procedure CountWriterThrough(const View: TMountView);
+procedure UncountWriterThrough(const View: TMountView);
 
 { Path resolution, Parent's lock held: the mount on node NodeNumber of
   Parent seen through View, in the caller's namespace. }
@@ -174,11 +186,23 @@ begin
   Result.Mount := nil;
   Result.Generation := 0;
   Result.Flags := 0;
+  Result.Crossed := nil;
+  Result.CrossedGeneration := 0;
 end;
 
 function ViewIsReadOnly(const View: TMountView): Boolean;
+var
+  Flags: LongWord;
 begin
-  Result := (View.Flags and MountFlagReadOnly) <> 0;
+  Flags := View.Flags;
+  if View.Crossed <> nil then
+  begin
+    LockMountRecords;
+    if View.Crossed^.InUse and (View.Crossed^.Generation = View.CrossedGeneration) then
+      Flags := View.Crossed^.Flags;
+    UnlockMountRecords;
+  end;
+  Result := (Flags and MountFlagReadOnly) <> 0;
 end;
 
 procedure LockMountRecords;
@@ -189,6 +213,29 @@ end;
 procedure UnlockMountRecords;
 begin
   ReleaseMutex(RecordLock);
+end;
+
+procedure ChangeWritersThrough(const View: TMountView; Delta: LongInt);
+var
+  MountRecord: PMountRecord;
+begin
+  MountRecord := View.Crossed;
+  if MountRecord = nil then
+    Exit;
+  LockMountRecords;
+  if MountRecord^.InUse and (MountRecord^.Generation = View.CrossedGeneration) then
+    Inc(MountRecord^.OpenWriters, Delta);
+  UnlockMountRecords;
+end;
+
+procedure CountWriterThrough(const View: TMountView);
+begin
+  ChangeWritersThrough(View, 1);
+end;
+
+procedure UncountWriterThrough(const View: TMountView);
+begin
+  ChangeWritersThrough(View, -1);
 end;
 
 function FindMountCrossing(Parent: PVolume; const View: TMountView; NodeNumber: QWord;
@@ -221,6 +268,8 @@ begin
   if MountRecord^.InUse and (MountRecord^.Generation = Crossing.Generation) then
   begin
     View.Flags := MountRecord^.Flags;
+    View.Crossed := MountRecord;
+    View.CrossedGeneration := MountRecord^.Generation;
     if MountRecord^.Kind = MountKindBind then
     begin
       Result := PNode(MountRecord^.RootNode);

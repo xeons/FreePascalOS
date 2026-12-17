@@ -714,10 +714,13 @@ and they pass on between mounts as Linux's propagation says.
   read-only mount while the folder stays writable through its other
   views; an open file keeps the flags of its path (`TOpenFile.MountFlags`)
   and `TNodeInformation.VolumeFlags` adds noexec and nosuid from them,
-  which `OpenProgramFile` checks. Making a mount read-only is refused
-  (`StatusInUse`) while any file of its volume is open for writing (a
-  coarse rule: the open files do not know which mount they came
-  through). Copies made by propagation, `--rbind` and namespace copies
+  which `OpenProgramFile` checks; the read-only check reads the
+  record's current flags. Making a mount read-only is refused
+  (`StatusInUse`) while a file opened through it is open for writing:
+  an open file counts in the record its path last crossed
+  (`TMountRecord.OpenWriters`, `CountWriterThrough`, in the same hold
+  of the volume's lock as the read-only check), as Linux counts a
+  mount's writers. Copies made by propagation, `--rbind` and namespace copies
   keep the flags; the volume's own mount at `/` takes none. `nodev`,
   `noatime` and `relatime` have nothing to apply to (no device nodes
   on volumes, reads never move a time) and are accepted and ignored.

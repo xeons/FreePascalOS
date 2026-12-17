@@ -121,8 +121,10 @@ type
     { The trail of Node as it was opened (nil on the root and on
       read-only volumes), for reporting its changes. }
     Trail: PSavedTrail;
-    { Counted in Volume^.OpenWriters (opened for writing). }
+    { Counted in Volume^.OpenWriters (opened for writing), and in the
+      OpenWriters of WriterView's record last crossed. }
     CountsAsWriter: Boolean;
+    WriterView: TMountView;
     { The per-mount flags of the view it was opened through
       (FileSystem.MountTable, MountFlag*). }
     MountFlags: LongWord;
@@ -958,7 +960,10 @@ begin
     { Also on a volume that is gone: the node must be given back. }
     AcquireMutex(Volume^.Lock);
     if OpenedFile^.CountsAsWriter then
+    begin
       Dec(Volume^.OpenWriters);
+      UncountWriterThrough(OpenedFile^.WriterView);
+    end;
     ReleaseNodeReference(Volume, OpenedFile^.Node);
     ReleaseMutex(Volume^.Lock);
   end;
@@ -1338,7 +1343,10 @@ begin
     { In the same hold of the lock as the read-only check: a remount
       read-only sees it. }
     if (Result = StatusSuccess) and WantsWriteAccess(Flags) then
+    begin
       Inc(Volume^.OpenWriters);
+      CountWriterThrough(View);
+    end;
     ReleaseMutex(Volume^.Lock);
     FreeTrail(Trail);
     if Result <> StatusSuccess then
@@ -1357,7 +1365,10 @@ begin
     begin
       AcquireMutex(Volume^.Lock);
       if WantsWriteAccess(Flags) then
+      begin
         Dec(Volume^.OpenWriters);
+        UncountWriterThrough(View);
+      end;
       ReleaseNodeReference(Volume, Node);
       ReleaseMutex(Volume^.Lock);
     end;
@@ -1367,6 +1378,7 @@ begin
 
   OpenedFile^.CountsAsWriter := (Volume <> nil) and WantsWriteAccess(Flags);
   OpenedFile^.MountFlags := View.Flags;
+  OpenedFile^.WriterView := View;
   OpenedFile^.Volume := Volume;
   OpenedFile^.Node := Node;
   OpenedFile^.Flags := Flags;
@@ -1517,6 +1529,7 @@ begin
   ReleaseMutex(Volume^.Lock);
   Copy^.Volume := Volume;
   Copy^.MountFlags := OpenedFile^.MountFlags;
+  Copy^.WriterView := OpenedFile^.WriterView;
   Copy^.Node := OpenedFile^.Node;
   Copy^.Flags := OpenForReading;
   Copy^.Position := 0;
@@ -1555,6 +1568,7 @@ begin
   Copy^.Flags := OpenForReading or OpenForWriting;
   AcquireMutex(Copy^.Volume^.Lock);
   Inc(Copy^.Volume^.OpenWriters);
+  CountWriterThrough(Copy^.WriterView);
   ReleaseMutex(Copy^.Volume^.Lock);
   Copy^.CountsAsWriter := True;
   { Watches hear of its writes as of the original's. }

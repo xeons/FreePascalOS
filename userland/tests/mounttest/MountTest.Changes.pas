@@ -27,7 +27,9 @@
       file on the inner one is open, which still reads;
     * per-mount flags: a bind mount read-only (listed "ro") while the
       folder stays writable, made writable again (mount -o
-      remount,bind,rw), read-only by the command, noexec keeping a
+      remount,bind,rw), refused read-only while a file opened through
+      it is written (writers elsewhere on the volume do not count),
+      read-only by the command, noexec keeping a
       program there from starting while it starts from the folder;
     * a program with a second thread is refused a mount namespace of
       its own.
@@ -157,6 +159,7 @@ procedure CheckPerMountFlags;
 var
   Source: string;
   View: string;
+  Handle: Int64;
 begin
   Source := WorkDirectory + '/flags-source';
   View := WorkDirectory + '/flags-view';
@@ -170,6 +173,10 @@ begin
   Check('the bind is listed read-only', Copy(BindOptionsAt(View), 1, 2) = 'ro');
   Check('mount -o remount,bind,rw', RunWith(['/bin/mount', '-o', 'remount,bind,rw', View], False) = 0);
   Check('writing through it works again', WriteText(View + '/new.txt', 'again'));
+  Handle := OpenFile(PChar(View + '/new.txt'), OpenWrite);
+  Check('read-only refused while a file opened through it is written',
+    MountWithFlags('', View, '', 'ro', MountRemount or MountBind) = ErrorBusy);
+  CloseFile(Handle);
   Check('mount -o remount,bind,ro', RunWith(['/bin/mount', '-o', 'remount,bind,ro', View], False) = 0);
   Check('read-only again', not WriteText(View + '/new.txt', 'no'));
   Check('copying a program into the folder', RunWith(['/bin/cp', '/bin/true', Source + '/true'], False) = 0);

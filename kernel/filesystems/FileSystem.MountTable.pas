@@ -110,6 +110,10 @@ type
     IsUnbindable: Boolean;
     { Per-mount flags (MountFlag*, see above). }
     Flags: LongWord;
+    { Files open for writing that were opened through this mount (the
+      record last crossed on their path): MountFlagReadOnly is refused
+      while there are any. }
+    OpenWriters: LongInt;
   end;
 
   TMountTable = record

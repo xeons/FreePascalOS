@@ -25,10 +25,10 @@
   their set-id bits from counting, the volume left alone. Paths take
   the flags of the mount they last crossed (FileSystem.MountViews);
   open files keep those they were opened with. A mount is made
-  read-only only while no file of its volume is open for writing (the
-  count is the volume's: which mount a file was opened through is not
-  kept), checked with the volume's lock held, the lock an open holds
-  from crossing into the volume until it counts itself a writer.
+  read-only only while no file opened through it is open for writing
+  (TMountRecord.OpenWriters, as Linux counts a mount's writers), checked
+  with the volume's lock held: an open checks the mount's current flags
+  and counts itself a writer in one hold of that lock.
 
   Moving a mount re-keys its record: the mounts inside it hang from it,
   not from paths, so they come along. As Linux does, a mount cannot be
@@ -46,8 +46,8 @@ uses
 
 { The mount whose root Path is (a volume's own mount or a bind mount)
   takes Flags (MountFlag*) for its own. StatusInvalidPath if Path is no
-  mount's root; StatusInUse making it read-only while a file of its
-  volume is open for writing. }
+  mount's root; StatusInUse making it read-only while a file opened
+  through it is open for writing. }
 function ChangeMountFlags(Path: PChar; Flags: LongWord): TFileSystemStatus;
 { Moves the mount whose root SourcePath is to the directory TargetPath
   (stacked on it if that is the root of a mount). StatusInvalidPath if
@@ -118,7 +118,7 @@ begin
     if Target = nil then
       Result := StatusInvalidPath
     else if ((Flags and MountFlagReadOnly) <> 0) and ((Target^.Flags and MountFlagReadOnly) = 0) and
-            (Volume^.OpenWriters > 0) then
+            (Target^.OpenWriters > 0) then
       Result := StatusInUse
     else
       Target^.Flags := Flags;

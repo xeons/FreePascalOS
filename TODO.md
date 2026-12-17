@@ -794,8 +794,7 @@ how the existing pieces fit together.
       stacked on a mount's root, lazy unmount (umount -l), move mounts (--move); a mount
       namespace refused to a process with other threads (they would stay in the old one);
       kernel fstest, MountTest and mounttest check them
-- [ ] Mounts: moves into or out of shared mounts (propagated as Linux does; refused now);
-      making a mount read-only judged by the files opened through it, not the volume's
+- [ ] Mounts: moves into or out of shared mounts (propagated as Linux does; refused now)
 - [x] Watches across mount points: a subtree watch sees volumes mounted below it (also
       later, and through bind mounts) and gets WatchChangeUnmounted when one goes
 - [x] Setting times with nanoseconds (utimensat): per-time now/omit/given, path or handle,
