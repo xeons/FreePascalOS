@@ -643,6 +643,19 @@ begin
     Volume^.Driver^.ReleaseNode(Node);
 end;
 
+{ The names Directory lists, as stored. }
+function ListedNames(Volume: PVolume; Directory: PNode): TStringList;
+var
+  Cursor: TDirectoryCursor;
+  Entry: TDirectoryEntry;
+begin
+  Result := TStringList.Create;
+  Result.CaseSensitive := True;
+  FillChar(Cursor, SizeOf(Cursor), 0);
+  while Volume^.Driver^.ReadDirectory(Directory, Cursor, Entry) = StatusSuccess do
+    Result.Add(PChar(@Entry.Name[0]));
+end;
+
 procedure CaseFoldScenario(Volume: PVolume; var Outcome: TImageOutcome);
 var
   Driver: PFileSystemDriver;
@@ -650,6 +663,7 @@ var
   Index: Integer;
   Status: TFileSystemStatus;
   Removed: PNode;
+  Names: TStringList;
 begin
   Driver := Volume^.Driver;
   ExpectContents(Volume, 'folded/readme.txt', 'readme'#10, Outcome);
@@ -691,6 +705,12 @@ begin
 
   if Lookup(Volume, Volume^.RootNode, 'folded', Many) = StatusSuccess then
   begin
+    { A rename that changes only case keeps one name, the new one. }
+    RenameName(Volume, Many, 'readme.txt', Many, 'README.TXT', Outcome);
+    Names := ListedNames(Volume, Many);
+    Expect(Outcome, (Names.IndexOf('README.TXT') >= 0) and (Names.IndexOf('ReadMe.TXT') < 0) and
+      (Names.Count = 3), 'after a rename to capitals folded lists ' + Names.CommaText);
+    Names.Free;
     Sub := nil;
     Note(Outcome, Driver^.CreateNode(Many, 'Inner', NodeKindDirectory, nil, Sub));
     if Sub <> nil then
