@@ -379,10 +379,15 @@
     };
   };
 
+  // A worker's script URL as Trusted Types require it (87-trusted-types.js
+  // replaces this; without a policy the value is used as it is).
+  internal.workerScriptURL = function (value) { return value; };
+
   class Worker extends EventTarget {
     constructor(scriptURL, options) {
       if (arguments.length < 1)
         throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
+      scriptURL = internal.workerScriptURL(scriptURL, "Worker constructor");
       super();
       let url;
       try {

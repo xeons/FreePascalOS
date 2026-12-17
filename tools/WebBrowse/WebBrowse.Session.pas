@@ -44,6 +44,9 @@ type
     ShowConsole: Boolean;
     ShowNetwork: Boolean;
     LiveNetwork: Boolean;
+    { --capture: the URLs containing CapturePattern, with their bodies,
+      saved to CaptureFile (WebBrowse.TrafficCapture). }
+    CapturePattern, CaptureFile: string;
     ShowPhases: Boolean;
     ShowMemory: Boolean;
     Scripting: Boolean;
@@ -165,6 +168,7 @@ uses
   WebView.ClipboardEvents,
   WebBrowse.HostNetwork,
   WebBrowse.NetworkLog,
+  WebBrowse.TrafficCapture,
   WebBrowse.Sampler,
   WebBrowse.RenderCauses,
   WebBrowse.Watchdog;
@@ -333,6 +337,8 @@ begin
   FPage := TWebPage.Create(FNetwork, FSink, nil);
   FLog := TNetworkLog.Create(@Clock);
   FLog.Live := Options.LiveNetwork;
+  if Options.CaptureFile <> '' then
+    FLog.Capture := TTrafficCapture.Create(Options.CapturePattern, Options.CaptureFile, @Clock);
   FPage.Fetcher.Monitor := FLog;
   FSink.AttachNavigable(FPage.Navigable);
   FSink.SetViewport(Options.Width, Options.Height, Options.Scale);
@@ -362,6 +368,8 @@ var
   Observer: TNavigableObserver;
 begin
   FPage.Fetcher.Monitor := nil;
+  if FLog.Capture <> nil then
+    FLog.Capture.Save;
   Observer := FPage.Navigable.ObserverObject;
   FPage.Navigable.ObserverObject := nil;
   Observer.Free;

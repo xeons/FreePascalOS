@@ -48,6 +48,7 @@ type
     { Success False: the body was cut short or the response was an error. }
     procedure FetchFinished(Job: TFetchJob; Success: Boolean); virtual;
     procedure FetchCanceled(Job: TFetchJob); virtual;
+    procedure FetchBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt); virtual;
   end;
 
 implementation
@@ -69,6 +70,10 @@ begin
 end;
 
 procedure TFetchMonitor.FetchCanceled(Job: TFetchJob);
+begin
+end;
+
+procedure TFetchMonitor.FetchBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
 begin
 end;
 

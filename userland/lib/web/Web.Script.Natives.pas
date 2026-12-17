@@ -78,6 +78,7 @@ uses
   Web.Loading.Contexts,
   Web.Script.PlatformSources,
   Web.Script.NativeFetch,
+  Web.Script.NativeShapes,
   Web.Script.NativeWebSockets,
   Web.Script.NativeWorkers,
   Web.Script.NativeCompression,
@@ -815,6 +816,7 @@ begin
   DefineCanvasNatives(Context, Natives);
   DefineMediaNatives(Context, Natives);
   DefineWasmNatives(Context, Natives);
+  DefineShapeNatives(Context, Natives);
 end;
 
 procedure InstallPlatform(Context: TBindingContext);

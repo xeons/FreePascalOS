@@ -324,19 +324,10 @@
     Object.defineProperty(global, name, { value: wrapped, writable: true, configurable: true, enumerable: true });
   }
 
-  // Workers' script URLs.
-  for (const name of ["Worker", "SharedWorker"]) {
-    const original = global[name];
-    if (typeof original !== "function") continue;
-    const wrapped = new Proxy(original, {
-      construct(target, args, newTarget) {
-        if (natives.trustedTypesRequired() && args.length > 0)
-          args[0] = compliantString("TrustedScriptURL", args[0], name + " constructor");
-        return Reflect.construct(target, args, newTarget);
-      }
-    });
-    Object.defineProperty(global, name, { value: wrapped, writable: true, configurable: true, enumerable: false });
-  }
+  // Workers' script URLs (the Worker and SharedWorker constructors ask).
+  internal.workerScriptURL = function (value, sink) {
+    return natives.trustedTypesRequired() ? compliantString("TrustedScriptURL", value, sink) : value;
+  };
 
   // Attributes: setAttribute, setAttributeNS, Attr's value and
   // setAttributeNode take the attribute's trusted type.

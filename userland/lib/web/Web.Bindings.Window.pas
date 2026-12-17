@@ -65,7 +65,8 @@ uses
   Web.Bindings.CrossOrigin,
   Web.Origins,
   Web.Script.Timers,
-  Web.Script.UserActivation;
+  Web.Script.UserActivation,
+  Web.DeviceInfo;
 
 type
   { Location, History and Navigator keep no state of their own here. }
@@ -816,7 +817,7 @@ end;
 
 function Navigator_get_hardwareConcurrency(var Call: TBindingCall): TJsValue;
 begin
-  Result := JsInteger(TThread.ProcessorCount);
+  Result := JsInteger(LogicalProcessorCount);
 end;
 
 function Navigator_get_webdriver(var Call: TBindingCall): TJsValue;

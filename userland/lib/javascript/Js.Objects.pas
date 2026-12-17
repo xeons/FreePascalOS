@@ -234,6 +234,10 @@ type
     { 1 set, 0 refused (read-only, no setter), -1 thrown. }
     function SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer; virtual;
     function DeleteProperty(R: TJsRealm; Key: TJsValue): Integer; virtual;
+    { Removes the named own property Key whatever its attributes (the
+      engine's own use: a built-in function made a WebIDL operation
+      drops its prototype); False when there was none. }
+    function ForgetNamedProperty(R: TJsRealm; Key: TJsValue): Boolean;
     function OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsValueList): Boolean; virtual;
     function GetPrototype(R: TJsRealm; out Prototype: TJsObject): Boolean; virtual;
     function SetPrototype(R: TJsRealm; Prototype: TJsObject): Integer; virtual;
@@ -1426,6 +1430,23 @@ end;
 function TJsObject.Put(R: TJsRealm; Key, Value: TJsValue): Boolean;
 begin
   Result := SetValue(R, Key, Value, JsObjectValue(Self)) >= 0;
+end;
+
+function TJsObject.ForgetNamedProperty(R: TJsRealm; Key: TJsValue): Boolean;
+var
+  Slot: Integer;
+  PropertyFlags: Byte;
+begin
+  PrepareKey(R, Key);
+  Slot := Shape.Find(Key, PropertyFlags);
+  if Slot < 0 then
+    Exit(False);
+  MakeDictionary(R);
+  SetSlot(Slot, JsUndefined);
+  DictionaryRemove(R.Heap, Shape, Key);
+  if (ObjectFlags and ObjectIsPrototype) <> 0 then
+    Inc(R.Runtime.PrototypeShapeEpoch);
+  Result := True;
 end;
 
 function TJsObject.DeleteProperty(R: TJsRealm; Key: TJsValue): Integer;

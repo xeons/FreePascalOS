@@ -842,7 +842,7 @@
   internal.finishInterface(IDBFactory, "IDBFactory");
 
   let factory = null;
-  internal.defineGetter(global, "indexedDB", function () {
+  internal.defineReadonly(global, "indexedDB", function () {
     if (factory === null) factory = new IDBFactory(token);
     return factory;
   });

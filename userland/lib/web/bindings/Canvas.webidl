@@ -133,7 +133,7 @@ interface mixin CanvasDrawPath {
 };
 
 interface mixin CanvasUserInterface {
-  undefined drawFocusIfNeeded(optional (Path2D or Element) pathOrElement, optional Element element);
+  undefined drawFocusIfNeeded((Path2D or Element) pathOrElement, optional Element element);
 };
 
 interface mixin CanvasText {

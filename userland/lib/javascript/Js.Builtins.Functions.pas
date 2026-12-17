@@ -57,6 +57,9 @@ function FunctionPrototypeItself(R: TJsRealm; const This: TJsValue; Args: PJsVal
 
 implementation
 
+uses
+  Js.Builtins.Reflect;
+
 function FunctionPrototypeCall(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 begin
@@ -230,9 +233,10 @@ begin
   end;
   { NativeFunction syntax: the name when it is one a property name can
     be written as (a bound function's "bound f" is not), read without
-    running anything. }
+    running anything (a proxy's names nothing: no trap runs). }
   Name := '';
-  if not (Target is TJsBoundFunction) and (Target.GetOwnProperty(R, R.Atom(anName), Desc) > 0) and
+  if not (Target is TJsBoundFunction) and not (Target is TJsProxy) and
+    (Target.GetOwnProperty(R, R.Atom(anName), Desc) > 0) and
     ((Desc.Flags and PropertyAccessor) = 0) and JsIsString(Desc.Value) then
   begin
     Name := StringToUtf8(R.Heap, JsAsString(Desc.Value));

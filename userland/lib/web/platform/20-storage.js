@@ -114,6 +114,6 @@
       return areas[kind];
     };
   }
-  internal.defineGetter(global, "localStorage", area(LocalKind, "localStorage"));
-  internal.defineGetter(global, "sessionStorage", area(SessionKind, "sessionStorage"));
+  internal.defineReadonly(global, "localStorage", area(LocalKind, "localStorage"));
+  internal.defineReadonly(global, "sessionStorage", area(SessionKind, "sessionStorage"));
 })

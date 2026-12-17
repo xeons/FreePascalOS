@@ -554,6 +554,8 @@ procedure TFetcher.TellBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
 var
   Start: SizeInt;
 begin
+  if FMonitor <> nil then
+    FMonitor.FetchBody(Job, Data, Count);
   if Job.IntegrityHeld then
   begin
     Start := Length(Job.IntegrityBody);

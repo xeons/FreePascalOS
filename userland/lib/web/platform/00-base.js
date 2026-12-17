@@ -27,6 +27,12 @@
     });
   };
 
+  // A readonly attribute of the window that is not [Replaceable]
+  // (crypto, localStorage): a getter alone, so assigning does nothing.
+  internal.defineReadonly = function (target, name, getter) {
+    defineProperty(target, name, { get: getter, configurable: true, enumerable: true });
+  };
+
   // Makes a class's prototype members WebIDL-like: methods not
   // enumerable is what class syntax gives already; accessors become
   // enumerable as in WebIDL, and the class gets its toStringTag.
