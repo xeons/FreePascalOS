@@ -47,9 +47,25 @@ interface
   before the exponent (already checked by the caller). }
 function DecimalTextToDouble(const Text: string): Double;
 
+{ The exact decimal expansion of a positive finite double: Value is
+  0.Digits * 10^Exponent, Digits without trailing zeros (up to 767 of
+  them for the smallest subnormals). }
+procedure ExactDecimalDigits(Value: Double; out Digits: string; out Exponent: Integer);
+{ Exact digits (as ExactDecimalDigits gives them) rounded half up to
+  Count significant digits, zeros added up to Count; a carry out of the
+  first digit moves Exponent. Count 0 leaves '1' (Exponent moved) when
+  the value rounds up to the next power of ten and '' when it rounds
+  to zero; a negative Count rounds to zero. }
+procedure RoundDecimalDigits(var Digits: string; var Exponent: Integer; Count: Integer);
+{ The shortest digits that read back as a positive finite Value
+  (Number::toString's n, k and s: Value is about 0.Digits * 10^Exponent),
+  the closest to Value of those, the even one on a tie. }
+procedure ShortestDecimalDigits(Value: Double; out Digits: string; out Exponent: Integer);
+
 implementation
 
 uses
+  SysUtils,
   Js.Values;
 
 type
@@ -268,6 +284,214 @@ begin
       Sticky := True;
       Break;
     end;
+end;
+
+{ A divides by Divisor; the remainder is returned. }
+function DivideBySmall(var A: TNatural; Divisor: LongWord): LongWord;
+var
+  Index: Integer;
+  Remainder: QWord;
+begin
+  Remainder := 0;
+  for Index := High(A) downto 0 do
+  begin
+    Remainder := (Remainder shl 32) or A[Index];
+    A[Index] := LongWord(Remainder div Divisor);
+    Remainder := Remainder mod Divisor;
+  end;
+  Trim(A);
+  Result := LongWord(Remainder);
+end;
+
+function NaturalToDecimal(A: TNatural): string;
+const
+  ChunkDigits = 9;
+var
+  Chunk: LongWord;
+  Position, Index: Integer;
+begin
+  Trim(A);
+  if Length(A) = 0 then
+    Exit('0');
+  SetLength(Result, Length(A) * 10 + ChunkDigits);
+  Position := Length(Result);
+  while Length(A) > 0 do
+  begin
+    Chunk := DivideBySmall(A, SmallPowers[ChunkDigits]);
+    for Index := 1 to ChunkDigits do
+    begin
+      Result[Position] := Chr(Ord('0') + Chunk mod 10);
+      Chunk := Chunk div 10;
+      Dec(Position);
+    end;
+  end;
+  while Result[Position + 1] = '0' do
+    Inc(Position);
+  Result := Copy(Result, Position + 1, MaxInt);
+end;
+
+procedure ExactDecimalDigits(Value: Double; out Digits: string; out Exponent: Integer);
+const
+  { The largest power of five in a LongWord: 5^13. }
+  FivePowerStep = 13;
+  FivePower = 1220703125;
+var
+  Bits, Mantissa: QWord;
+  BinaryExponent, Field, Count, Power: Integer;
+  Natural: TNatural;
+  Text: string;
+begin
+  Bits := DoubleBits(Value) and QWord($7FFFFFFFFFFFFFFF);
+  Field := Integer(Bits shr 52);
+  Mantissa := Bits and QWord($000FFFFFFFFFFFFF);
+  if Field = 0 then
+    BinaryExponent := -1074
+  else
+  begin
+    Mantissa := Mantissa or QWord($0010000000000000);
+    BinaryExponent := Field - 1075;
+  end;
+  while (Mantissa and 1) = 0 do
+  begin
+    Mantissa := Mantissa shr 1;
+    Inc(BinaryExponent);
+  end;
+  SetLength(Natural, 2);
+  Natural[0] := LongWord(Mantissa);
+  Natural[1] := LongWord(Mantissa shr 32);
+  Trim(Natural);
+  Exponent := 0;
+  if BinaryExponent >= 0 then
+    Natural := ShiftedLeft(Natural, BinaryExponent)
+  else
+  begin
+    { m / 2^k = m * 5^k / 10^k }
+    Power := -BinaryExponent;
+    while Power >= FivePowerStep do
+    begin
+      MultiplyAdd(Natural, FivePower, 0);
+      Dec(Power, FivePowerStep);
+    end;
+    while Power > 0 do
+    begin
+      MultiplyAdd(Natural, 5, 0);
+      Dec(Power);
+    end;
+    Exponent := BinaryExponent;
+  end;
+  Text := NaturalToDecimal(Natural);
+  Exponent := Exponent + Length(Text);
+  Count := Length(Text);
+  while (Count > 1) and (Text[Count] = '0') do
+    Dec(Count);
+  Digits := Copy(Text, 1, Count);
+end;
+
+{ Digits cut to Count (at least 1, less than their length), one added
+  in the last place when Up. }
+function CutDigits(const Digits: string; var Exponent: Integer; Count: Integer; Up: Boolean): string;
+var
+  Index: Integer;
+begin
+  Result := Copy(Digits, 1, Count);
+  if not Up then
+    Exit;
+  Index := Count;
+  while (Index >= 1) and (Result[Index] = '9') do
+  begin
+    Result[Index] := '0';
+    Dec(Index);
+  end;
+  if Index >= 1 then
+    Result[Index] := Succ(Result[Index])
+  else
+  begin
+    Result := '1' + Copy(Result, 1, Count - 1);
+    Inc(Exponent);
+  end;
+end;
+
+procedure RoundDecimalDigits(var Digits: string; var Exponent: Integer; Count: Integer);
+begin
+  if Length(Digits) <= Count then
+  begin
+    Digits := Digits + StringOfChar('0', Count - Length(Digits));
+    Exit;
+  end;
+  if Count < 0 then
+  begin
+    Digits := '';
+    Exit;
+  end;
+  if Count = 0 then
+  begin
+    if Digits[1] >= '5' then
+    begin
+      Digits := '1';
+      Inc(Exponent);
+    end
+    else
+      Digits := '';
+    Exit;
+  end;
+  Digits := CutDigits(Digits, Exponent, Count, Digits[Count + 1] >= '5');
+end;
+
+function ReadsBackAs(const Digits: string; Exponent: Integer; Value: Double): Boolean;
+begin
+  Result := DecimalTextToDouble(Digits + 'e' + IntToStr(Exponent - Length(Digits))) = Value;
+end;
+
+procedure ShortestDecimalDigits(Value: Double; out Digits: string; out Exponent: Integer);
+const
+  SmallestNormal = 2.2250738585072014e-308;
+var
+  Exact, Nearest, Other: string;
+  ExactExponent, NearestExponent, OtherExponent, Count: Integer;
+  Up, Tie: Boolean;
+begin
+  ExactDecimalDigits(Value, Exact, ExactExponent);
+  { Up to 15 digits a round trip exists exactly when the 15-digit
+    rounding reads back (half a double's spacing is under a fifth of
+    the spacing of 15-digit decimals), and is that rounding; subnormals
+    have wider spacing and try every count. }
+  if Value >= SmallestNormal then
+    Count := 15
+  else
+    Count := 1;
+  while Count < Length(Exact) do
+  begin
+    Tie := (Length(Exact) = Count + 1) and (Exact[Count + 1] = '5');
+    Up := Exact[Count + 1] >= '5';
+    if Tie then
+      Up := Odd(Ord(Exact[Count]));
+    NearestExponent := ExactExponent;
+    Nearest := CutDigits(Exact, NearestExponent, Count, Up);
+    if ReadsBackAs(Nearest, NearestExponent, Value) then
+    begin
+      Digits := Nearest;
+      Exponent := NearestExponent;
+      Break;
+    end;
+    OtherExponent := ExactExponent;
+    Other := CutDigits(Exact, OtherExponent, Count, not Up);
+    if ReadsBackAs(Other, OtherExponent, Value) then
+    begin
+      Digits := Other;
+      Exponent := OtherExponent;
+      Break;
+    end;
+    Inc(Count);
+  end;
+  if Count >= Length(Exact) then
+  begin
+    Digits := Exact;
+    Exponent := ExactExponent;
+  end;
+  Count := Length(Digits);
+  while (Count > 1) and (Digits[Count] = '0') do
+    Dec(Count);
+  SetLength(Digits, Count);
 end;
 
 function DecimalTextToDouble(const Text: string): Double;
