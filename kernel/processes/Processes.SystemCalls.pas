@@ -149,12 +149,13 @@ uses
   { Process control for debuggers (280-292). }
   Processes.DebugPorts,
   Processes.DebugEvents,
-  Processes.DebugCalls;
+  Processes.DebugCalls,
+  SystemVersion;
 
 const
   SystemName = 'FreePascalOS';
-  SystemRelease = '0.2.0';
-  SystemVersion = '#1 FreePascalOS kernel';
+  SystemRelease = SystemVersionText;
+  SystemBuildText = '#1 FreePascalOS kernel';
 
 function Failure(Error: LongInt): Int64;
 begin
@@ -689,7 +690,7 @@ begin
   FillMemory(@Information, SizeOf(Information), 0);
   CopyText(@Information.SystemName[0], SystemName, AbiTextCapacity);
   CopyText(@Information.Release[0], SystemRelease, AbiTextCapacity);
-  CopyText(@Information.Version[0], SystemVersion, AbiTextCapacity);
+  CopyText(@Information.Version[0], SystemBuildText, AbiTextCapacity);
   CopyText(@Information.Machine[0], MachineArchitectureName, AbiTextCapacity);
   GetNodeName(@Information.NodeName[0], AbiTextCapacity);
   GetPhysicalMemoryStatistics(Statistics);

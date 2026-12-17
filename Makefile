@@ -185,6 +185,8 @@
 #   make clang-toolchain  Build Clang and lld with the freepascalos targets
 #                   (build/toolchain/llvm; optional, long)
 #   make image      Build a GPT disk image that can be written to a USB stick
+#   make version    Print the system's version (shared/SystemVersion.pas)
+#   make release-images  The release files in dist/: the USB image (xz) and SHA256SUMS
 #   make font       Regenerate the console font include from a PSF font
 #   make update-fonts  Refresh the outline fonts in userland/data/fonts from the
 #                   build machine's font packages (scripts/fonts.list)
@@ -543,6 +545,18 @@ filter-lists:
 .PHONY: usb-image gpu-firmware wifi-firmware
 usb-image: esp $(SYSTEM_DISK)
 	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
+
+# The system's version (shared/SystemVersion.pas) and the release files
+# made from it in dist/: the USB image compressed, with its checksum
+# (scripts/make-release.sh; the GitHub release workflow publishes them).
+SYSTEM_VERSION := $(shell sed -n "s/^  SystemVersionText = '\(.*\)';/\1/p" shared/SystemVersion.pas)
+
+.PHONY: version release-images
+version:
+	@echo $(SYSTEM_VERSION)
+
+release-images: usb-image
+	scripts/make-release.sh $(SYSTEM_VERSION) $(USB_IMAGE) dist
 
 # Downloads the graphics firmware of scripts/gpu-firmware.list from
 # linux-firmware into ~/Downloads/sources/linux-firmware (not into the
