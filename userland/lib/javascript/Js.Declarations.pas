@@ -96,12 +96,13 @@ function EvalVariableScope(Scope: TJsScope): TJsScope;
   others. }
 procedure DeclareBlockFunctionVars(FunctionScope: TJsScope; Arena: TJsAstArena);
 
-{ The parameters bound by Pattern count as initialized from Position
-  on: with parameter expressions, a parameter read before (in its own
-  default or an earlier one) is in its dead zone. }
 { The lexical names of a for-in/of head: declared after its
   expression, which sees them in their dead zone. }
 procedure MarkLexicalsDeclaredAt(Scope: TJsScope; Position: Integer);
+{ The parameters bound by Pattern count as initialized from Position
+  on (those of a destructuring element from the end of that element):
+  with parameter expressions, a parameter read before (in its own
+  default or an earlier one) is in its dead zone. }
 procedure MarkParametersInitialized(Scope: TJsScope; Pattern: TJsNode; Position: Integer);
 
 { Where an arrow's parameter (parsed as an expression) ends: after the
@@ -329,6 +330,15 @@ begin
       Scope.Variables[Index].DeclarationStart := Position;
 end;
 
+{ Where a pattern element's binding is done: after its last identifier
+  (its default's included), no later than the whole pattern's. }
+function ElementEnd(Element: TJsNode; Position: Integer): Integer;
+begin
+  Result := ParameterEnd(Element);
+  if (Result <= 0) or (Result > Position) then
+    Result := Position;
+end;
+
 procedure MarkParametersInitialized(Scope: TJsScope; Pattern: TJsNode; Position: Integer);
 var
   Index: Integer;
@@ -343,15 +353,17 @@ begin
         if (Variable <> nil) and (Variable.Kind = dkParameter) then
           Variable.DeclarationStart := Position;
       end;
+    { Each element's names are bound once that element is done (its
+      default evaluated): a later element's default may read them. }
     nkArrayPattern:
       for Index := 0 to Pattern.Count - 1 do
-        MarkParametersInitialized(Scope, Pattern.List[Index], Position);
+        MarkParametersInitialized(Scope, Pattern.List[Index], ElementEnd(Pattern.List[Index], Position));
     nkObjectPattern:
       for Index := 0 to Pattern.Count - 1 do
         if Pattern.List[Index].Kind = nkRest then
-          MarkParametersInitialized(Scope, Pattern.List[Index].A, Position)
+          MarkParametersInitialized(Scope, Pattern.List[Index].A, ElementEnd(Pattern.List[Index], Position))
         else
-          MarkParametersInitialized(Scope, Pattern.List[Index].B, Position);
+          MarkParametersInitialized(Scope, Pattern.List[Index].B, ElementEnd(Pattern.List[Index], Position));
     nkAssignPattern, nkRest:
       MarkParametersInitialized(Scope, Pattern.A, Position);
   end;
