@@ -52,7 +52,8 @@ uses
 type
   TState = (stFalse, stTrue, stInvalid);
 
-function ParseCondition(var Cursor: TCssTokenCursor): TState; forward;
+{ Depth: the parentheses around the condition (CssNestingLimit). }
+function ParseCondition(var Cursor: TCssTokenCursor; Depth: Integer): TState; forward;
 
 function DeclarationSupported(Contents: TCssTokenCursor): TState;
 var
@@ -115,7 +116,7 @@ begin
       Exit(stTrue);
 end;
 
-function InParens(var Cursor: TCssTokenCursor): TState;
+function InParens(var Cursor: TCssTokenCursor; Depth: Integer): TState;
 var
   Token: PCssToken;
   Contents, Inner: TCssTokenCursor;
@@ -125,12 +126,14 @@ var
 begin
   Cursor.SkipWhitespace;
   Token := Cursor.Peek;
+  if Depth >= CssNestingLimit then
+    Exit(stInvalid);
   if Token^.Kind = tkOpenParen then
   begin
     Cursor.Next;
     Contents := Cursor.Contents(Token);
     Inner := Contents;
-    Result := ParseCondition(Inner);
+    Result := ParseCondition(Inner, Depth + 1);
     if (Result <> stInvalid) and Inner.AtEndIgnoringWhitespace then
       Exit;
     Result := DeclarationSupported(Contents);
@@ -166,7 +169,7 @@ begin
   Result := stInvalid;
 end;
 
-function ParseCondition(var Cursor: TCssTokenCursor): TState;
+function ParseCondition(var Cursor: TCssTokenCursor; Depth: Integer): TState;
 var
   Keyword, Joiner: TCssKeyword;
   Next: TState;
@@ -176,14 +179,14 @@ begin
   if Keyword = kwNot then
   begin
     Cursor.NextNonWhitespace;
-    Result := InParens(Cursor);
+    Result := InParens(Cursor, Depth);
     if Result = stTrue then
       Result := stFalse
     else if Result = stFalse then
       Result := stTrue;
     Exit;
   end;
-  Result := InParens(Cursor);
+  Result := InParens(Cursor, Depth);
   if Result = stInvalid then
     Exit;
   Joiner := kwInvalid;
@@ -197,7 +200,7 @@ begin
     end;
     Joiner := Keyword;
     Cursor.NextNonWhitespace;
-    Next := InParens(Cursor);
+    Next := InParens(Cursor, Depth);
     if Next = stInvalid then
       Exit(stInvalid);
     if Joiner = kwAnd then
@@ -214,7 +217,7 @@ function ParseSupportsCondition(Cursor: TCssTokenCursor; out Matches: Boolean): 
 var
   State: TState;
 begin
-  State := ParseCondition(Cursor);
+  State := ParseCondition(Cursor, 0);
   Result := (State <> stInvalid) and Cursor.AtEndIgnoringWhitespace;
   Matches := Result and (State = stTrue);
 end;

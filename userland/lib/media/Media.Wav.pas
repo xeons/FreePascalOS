@@ -105,6 +105,8 @@ begin
     MediaFail('WAV format chunk too short');
   Tag := LittleEndian16(Chunk, 0);
   FTrack.Channels := LittleEndian16(Chunk, 2);
+  if LittleEndian32(Chunk, 4) > LongWord(High(Integer)) then
+    MediaFail('WAV sample rate out of range');
   FTrack.SampleRate := LittleEndian32(Chunk, 4);
   FBlockAlign := LittleEndian16(Chunk, 12);
   Bits := LittleEndian16(Chunk, 14);
@@ -178,6 +180,8 @@ begin
     end
     else if Tag = 'fmt ' then
     begin
+      if ChunkSize > High(Integer) then
+        MediaFail('WAV format chunk too long');
       FormatChunk := FReader.ReadBytes(ChunkSize);
       ReadFormat(FormatChunk);
       HaveFormat := True;

@@ -284,24 +284,31 @@ var
   Single32: Single absolute Raw32;
   Double64: Double absolute Raw64;
 begin
+  { NaN and the infinities read as 0, told by their exponent bits before
+  any floating point operation: widening a signalling NaN Single traps
+  with invalid-operation exceptions unmasked. }
   case Size of
     0: Result := 0;
     4:
       begin
         Raw32 := LongWord(ReadUnsigned(4));
-        Result := Single32;
+        if (Raw32 and $7F800000) = $7F800000 then
+          Result := 0
+        else
+          Result := Single32;
       end;
     8:
       begin
         Raw64 := ReadUnsigned(8);
-        Result := Double64;
+        if (Raw64 and QWord($7FF0000000000000)) = QWord($7FF0000000000000) then
+          Result := 0
+        else
+          Result := Double64;
       end;
   else
     MediaFail('bad EBML float size');
     Result := 0;
   end;
-  if IsNan(Result) or IsInfinite(Result) then
-    Result := 0;
 end;
 
 function TEbmlReader.ReadString(Size: Int64): string;

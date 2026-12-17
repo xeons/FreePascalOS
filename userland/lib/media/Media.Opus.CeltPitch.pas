@@ -293,6 +293,21 @@ begin
   end;
 end;
 
+{ Whether Count samples are all finite and at most 1e9 in size, told by
+  their bits (comparing a NaN traps with invalid-operation exceptions
+  unmasked). Past that the products of the search may overflow. }
+function SamplesAreTame(Samples: PSingle; Count: Integer): Boolean;
+const
+  LargestTameBits = $4E6E6B28; { 1e9 }
+var
+  Index: Integer;
+begin
+  for Index := 0 to Count - 1 do
+    if (PLongWord(Samples)[Index] and $7FFFFFFF) > LargestTameBits then
+      Exit(False);
+  Result := True;
+end;
+
 function CeltPitchSearch(X, Y: PSingle; Length, MaximumPitch: Integer): Integer;
 var
   Lag, Index, J, Offset: Integer;
@@ -301,6 +316,9 @@ var
   Sum, A, B, C: Single;
 begin
   Lag := Length + MaximumPitch;
+  { A history of a damaged stream gone wild (or NaN) has no pitch. }
+  if not SamplesAreTame(X, Length) or not SamplesAreTame(Y, Lag) then
+    Exit(0);
   X4 := nil;
   Y4 := nil;
   Correlation := nil;

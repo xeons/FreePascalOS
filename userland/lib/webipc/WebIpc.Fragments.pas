@@ -63,6 +63,7 @@ const
 
 type
   TFragmentList = array of TBytes;
+  THandleList = array of Int64;
 
 { The channel messages that carry a protocol message. }
 function SplitMessage(Kind: Word; ViewId, RequestId: LongWord; const Payload: TBytes): TFragmentList;
@@ -74,13 +75,20 @@ type
   private
     FPending: TIpcMessage;
     FFilled: Integer;
+    FExpected: Integer;
+    procedure Append(const Chunk: TBytes; Piece: Integer);
   public
     destructor Destroy; override;
     { Takes one channel message (and the handles that came with it).
       Returns the whole message when this was its last piece (the
       caller owns it), else nil. Raises EIpcMalformed for pieces that
-      do not fit together. }
+      do not fit together; the handles of the piece that raised stay
+      the caller's, those of the message's first piece stay here (see
+      TakeHandles). }
     function Feed(const Chunk: TBytes; const Handles: array of Int64): TIpcMessage;
+    { The handles of a message half received, which become the
+      caller's to close (a broken peer, or the endpoint ending). }
+    function TakeHandles: THandleList;
     { A message is half received. }
     function Busy: Boolean;
   end;
@@ -128,22 +136,47 @@ begin
 end;
 
 destructor TIpcReassembler.Destroy;
-var
-  Index: Integer;
 begin
-  if FPending <> nil then
-  begin
-    { Handles of a message never finished are not anyone's yet. }
-    for Index := 0 to High(FPending.Handles) do
-      FPending.Handles[Index] := -1;
-    FPending.Free;
-  end;
+  { Handles of a message never finished are the owner's to take first
+    (TakeHandles): this plain logic closes none. }
+  FPending.Free;
   inherited Destroy;
 end;
 
 function TIpcReassembler.Busy: Boolean;
 begin
   Result := FPending <> nil;
+end;
+
+function TIpcReassembler.TakeHandles: THandleList;
+begin
+  Result := nil;
+  if FPending = nil then
+    Exit;
+  Result := FPending.Handles;
+  FPending.Handles := nil;
+end;
+
+{ The payload grows with the pieces that come (doubling), not to the
+  length the first piece claims: a peer cannot make the receiver hold
+  memory it never sends. }
+procedure TIpcReassembler.Append(const Chunk: TBytes; Piece: Integer);
+var
+  Capacity: Integer;
+begin
+  if Piece <= 0 then
+    Exit;
+  if FFilled + Piece > Length(FPending.Payload) then
+  begin
+    Capacity := Length(FPending.Payload) * 2;
+    if Capacity < FFilled + Piece then
+      Capacity := FFilled + Piece;
+    if Capacity > FExpected then
+      Capacity := FExpected;
+    SetLength(FPending.Payload, Capacity);
+  end;
+  Move(Chunk[FragmentHeaderSize], FPending.Payload[FFilled], Piece);
+  Inc(FFilled, Piece);
 end;
 
 function TIpcReassembler.Feed(const Chunk: TBytes; const Handles: array of Int64): TIpcMessage;
@@ -165,33 +198,37 @@ begin
       raise EIpcMalformed.Create('a message began before the last one ended');
     if Total > MessagePayloadLimit then
       raise EIpcMalformed.Create('a message longer than the limit');
+    if LongWord(Piece) > Total then
+      raise EIpcMalformed.Create('a message longer than it said');
+    { Checked before the message holds this piece's handles, which stay
+      the caller's when it raises. }
+    if ((Flags and FragmentLast) <> 0) and (LongWord(Piece) <> Total) then
+      raise EIpcMalformed.Create('a message shorter than it said');
     FPending := TIpcMessage.Create;
     FPending.Kind := Kind;
     FPending.ViewId := LoadLongWord(@Chunk[4]);
     FPending.RequestId := LoadLongWord(@Chunk[8]);
-    SetLength(FPending.Payload, Total);
+    FExpected := Total;
+    FFilled := 0;
     SetLength(FPending.Handles, Length(Handles));
     for Index := 0 to High(Handles) do
       FPending.Handles[Index] := Handles[Index];
-    FFilled := 0;
   end
   else
   begin
     if FPending = nil then
       raise EIpcMalformed.Create('a piece of a message that never began');
-    if (Kind <> FPending.Kind) or (Total <> LongWord(Length(FPending.Payload))) then
+    if (Kind <> FPending.Kind) or (Total <> LongWord(FExpected)) then
       raise EIpcMalformed.Create('a piece of another message');
     if Length(Handles) > 0 then
       raise EIpcMalformed.Create('handles on a later piece');
+    if Piece > FExpected - FFilled then
+      raise EIpcMalformed.Create('a message longer than it said');
   end;
-  if Piece > Length(FPending.Payload) - FFilled then
-    raise EIpcMalformed.Create('a message longer than it said');
-  if Piece > 0 then
-    Move(Chunk[FragmentHeaderSize], FPending.Payload[FFilled], Piece);
-  Inc(FFilled, Piece);
+  Append(Chunk, Piece);
   if (Flags and FragmentLast) = 0 then
     Exit;
-  if FFilled <> Length(FPending.Payload) then
+  if FFilled <> FExpected then
     raise EIpcMalformed.Create('a message shorter than it said');
   Result := FPending;
   FPending := nil;

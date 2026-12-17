@@ -44,8 +44,11 @@ const
   { Superblock fields beyond the TSuperblock record. }
   SuperblockChecksumSeedOffset = $270;
   SuperblockChecksumOffset = $3FC;
+  SuperblockFlagsOffset = $160;
+  SuperblockFlagUnsignedHash = $0002;
 
   CompatibleHasJournal = $0004;
+  CompatibleDirectoryIndex = $0020;
 
   IncompatibleCompression = $0001;
   IncompatibleFileType = $0002;
@@ -84,6 +87,8 @@ const
   InodeFlagHugeFile = $00040000;
   InodeFlagExtents = $00080000;
   InodeFlagInlineData = $10000000;
+  { A folder whose names match regardless of case (case folding). }
+  InodeFlagCaseFold = $40000000;
 
   { Byte offsets inside an inode. }
   InodeChecksumLowOffset = $7C;

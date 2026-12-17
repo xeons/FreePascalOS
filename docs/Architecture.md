@@ -217,6 +217,14 @@ Block cache, discard, ext4 journal, change notification, mounts, tmpfs, FAT/exFA
     - Pages for mappings ([in The block cache](architecture/file-systems.md#the-block-cache))
     - Reports ([in The block cache](architecture/file-systems.md#the-block-cache))
   - [Discarding freed space](architecture/file-systems.md#discarding-freed-space)
+    - Indexed directories ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - Metadata checksums ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - Inline data ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - The orphan file ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - Case-insensitive folders ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - Allocation ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - Attribute blocks ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
+    - Extent trees ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
     - Damaged disks ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
   - [The ext3/ext4 journal](architecture/file-systems.md#the-ext3ext4-journal)
   - [Watching for changes](architecture/file-systems.md#watching-for-changes)
@@ -1179,7 +1187,7 @@ ARM64 boot, discovery, memory, exceptions, device tree, Raspberry Pi 4 and 5
 
 ### [Diagnostics](architecture/diagnostics.md)
 
-Heap checking, logging, back traces and crash reports, hangs, network diagnostics, kernel debug shell
+Heap checking, library fuzzing, logging, back traces and crash reports, hangs, network diagnostics, kernel debug shell
 
 - [Heap checking](architecture/diagnostics.md#heap-checking)
   - Switching it on ([in Heap checking](architecture/diagnostics.md#heap-checking))
@@ -1191,6 +1199,7 @@ Heap checking, logging, back traces and crash reports, hangs, network diagnostic
   - Kernel ([in Heap checking](architecture/diagnostics.md#heap-checking))
   - Tests ([in Heap checking](architecture/diagnostics.md#heap-checking))
   - Not done ([in Heap checking](architecture/diagnostics.md#heap-checking))
+- [Fuzzing the libraries on the host](architecture/diagnostics.md#fuzzing-the-libraries-on-the-host)
 - [Logging](architecture/diagnostics.md#logging)
   - What there was, and where it goes now ([in Logging](architecture/diagnostics.md#logging))
   - Records ([in Logging](architecture/diagnostics.md#logging))

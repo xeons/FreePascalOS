@@ -108,6 +108,11 @@
 #                   TEST262_FLAGS=--list; fails on failures not in
 #                   tools/Test262/expectations.txt. make test262-expectations
 #                   rewrites that file from a whole run.
+#   make library-fuzz  Fuzz the userland libraries' parsers on the host (not part of
+#                   make test): FUZZ_TARGETS="image compression json xml svg pdf font
+#                   archive wasm media protocols", FUZZ_ITERATIONS (20000 each),
+#                   FUZZ_SEED; findings in build/tools/fuzz/<target>, each replayed
+#                   with build/tools/fuzz/LibraryFuzz --replay <target> <file>
 #   make tls-test   Check libtls on the host: certificates, chains, the RFC 8448
 #                   handshake, and whole connections to OpenSSL's s_server
 #   make wget-test  Check wget's URL, header and chunked decoding logic on the host
@@ -312,7 +317,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: library-fuzz unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -1039,8 +1044,7 @@ FILE_SYSTEM_IMAGE_TEST := build/tools/FileSystemImageTest
 FILE_SYSTEM_IMAGES := build/tools/fs-images
 FILE_SYSTEM_FUZZ_ITERATIONS ?= 400
 
-$(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas tools/FileSystemImageTest/ImageHarness.pas \
-		tools/FileSystemImageTest/ImageMutations.pas $(wildcard tools/FileSystemImageTest/stubs/*.pas) \
+$(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(wildcard tools/FileSystemImageTest/*.pas) $(wildcard tools/FileSystemImageTest/stubs/*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.Ext*.pas) $(wildcard kernel/filesystems/FileSystem.Fat*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.ExFat*.pas) kernel/filesystems/FileSystem.Types.pas
 	@mkdir -p build/tools/fs-image-units
@@ -1052,8 +1056,9 @@ $(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py
 
 .PHONY: file-system-image-test
 file-system-image-test: $(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
+	$(FILE_SYSTEM_IMAGE_TEST) --hashes $(FILE_SYSTEM_IMAGES)/HASHES
 	$(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
-	@for image in ext2 ext4 ext4-plain fat12 fat16 fat32 exfat; do \
+	@for image in ext2 ext4 ext4-plain ext4-htree-plain ext4-sparse-plain ext4-inline-plain ext4-fast-commits ext4-casefold fat12 fat16 fat32 exfat; do \
 		$(FILE_SYSTEM_IMAGE_TEST) --fuzz $(FILE_SYSTEM_IMAGES)/$$image.img $(FILE_SYSTEM_FUZZ_ITERATIONS) 1 || exit 1; \
 	done
 
@@ -2181,6 +2186,35 @@ video-test: $(VIDEO_TEST) $(VIDEO_VECTORS)/.made $(VIDEO_CONFORMANCE)/.prepared
 # libtls but for its socket, file and clock units builds for the host too
 # (with a Crypto.Random of the host's), and is checked there; then its
 # client connects to OpenSSL's s_server (skipped without openssl).
+# LibraryFuzz: the parsers of the userland libraries over damaged copies
+# of their test corpora, with range, overflow and stack checks and a
+# heap with guard pages. The cryptography digests (and libcss, whose
+# hashes wrap on purpose) are compiled first without overflow checks.
+LIBRARY_FUZZ := build/tools/fuzz/LibraryFuzz
+LIBRARY_FUZZ_UNITS := build/tools/fuzz/units
+LIBRARY_FUZZ_LIBRARIES := image drawing compression archive json xml svg css font wasm pdf cryptography \
+	media audio video av1 webmedia system tls http quic ssh
+LIBRARY_FUZZ_SOURCES := $(wildcard tools/LibraryFuzz/*.pas) \
+	$(foreach Library,$(LIBRARY_FUZZ_LIBRARIES),$(wildcard userland/lib/$(Library)/*.pas))
+FUZZ_TARGETS ?= image compression json xml svg pdf font archive wasm media protocols
+FUZZ_ITERATIONS ?= 20000
+FUZZ_SEED ?= 1
+
+$(LIBRARY_FUZZ): $(LIBRARY_FUZZ_SOURCES)
+	@mkdir -p $(LIBRARY_FUZZ_UNITS)
+	@for Unit in Crypto.Digests Crypto.Aes Crypto.Rc4; do \
+		fpc -Mobjfpc -O1 -g -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(LIBRARY_FUZZ_UNITS) \
+			userland/lib/cryptography/$$Unit.pas > /dev/null || exit 1; done
+	@for Source in userland/lib/css/*.pas; do \
+		fpc -Mobjfpc -O1 -g -gl -Cr -vew -Fuuserland/lib/css -Fuuserland/lib/drawing -Fuuserland/lib/font \
+			-Fuuserland/lib/image -Fuuserland/lib/compression -FU$(LIBRARY_FUZZ_UNITS) $$Source > /dev/null || exit 1; done
+	fpc -Mobjfpc -O1 -g -gl -Cr -Co -Ct -vew -Futools/LibraryFuzz -Futools/TlsTest \
+		$(foreach Library,$(LIBRARY_FUZZ_LIBRARIES),-Fuuserland/lib/$(Library)) -Fushared -Fishared \
+		-FU$(LIBRARY_FUZZ_UNITS) -o$@ tools/LibraryFuzz/LibraryFuzz.pas
+
+library-fuzz: $(LIBRARY_FUZZ)
+	@sh tools/LibraryFuzz/run-fuzz.sh $(LIBRARY_FUZZ) build/tools/fuzz $(FUZZ_ITERATIONS) $(FUZZ_SEED) $(FUZZ_TARGETS)
+
 TLS_TEST := build/tools/TlsTest
 TLS_TEST_SOURCES := $(wildcard tools/TlsTest/*.pas) $(wildcard tools/TlsTest/*.inc) \
 	tools/CryptoTest/TestChecks.pas $(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas)) \

@@ -121,16 +121,20 @@ var
 begin
   if (Element.Flags and NodeFlagHasId) = 0 then
     Exit(NoAtom);
-  { Only styled (connected) nodes keep data; script may match detached
-    ones (querySelector on a fragment). }
-  if not Element.IsConnected then
+  { Only nodes a styler keeps data for (it frees that data again) cache
+    the atom; script may match detached ones (querySelector on a
+    fragment) and the nodes of documents nobody styles (DOMParser's,
+    XHR's), which are read each time: data made here would outlive them. }
+  Data := nil;
+  if Element.IsConnected then
+    Data := ExistingNodeData(Element);
+  if Data = nil then
   begin
     Value := Element.AttributeValueOf(AtomId);
     if Value = '' then
       Exit(NoAtom);
     Exit(InternAtom(Value));
   end;
-  Data := NodeDataOf(Element);
   if not (ndIdKnown in Data^.Flags) then
   begin
     Value := Element.AttributeValueOf(AtomId);
@@ -169,15 +173,17 @@ begin
   Result := ElementIdAtom(TElement(Element));
 end;
 
-{ Fills List with the element's classes as libcss atoms. }
-procedure ReadClassAtoms(Element: TElement; var List: TCssAtomArray);
+{ Puts the element's classes as libcss atoms in List (grown, never
+  shrunk: it is reused for every element matched); returns how many. }
+function ReadClassAtoms(Element: TElement; var List: TCssAtomArray): Integer;
 var
-  Atoms: TAtomArray;
+  Atoms: PLongWord;
   Index: Integer;
 begin
-  Atoms := Element.ClassAtoms;
-  SetLength(List, Length(Atoms));
-  for Index := 0 to High(Atoms) do
+  Atoms := Element.ClassAtomList(Result);
+  if Length(List) < Result then
+    SetLength(List, Result);
+  for Index := 0 to Result - 1 do
     List[Index] := CssAtomOf(Atoms[Index]);
 end;
 
@@ -191,13 +197,16 @@ begin
     Exit;
   { Styled (connected) elements keep them in their node data, which the
     styler marks stale when the class attribute changes; script may
-    match detached ones, read each time. }
+    match detached ones and those of documents nobody styles, read each
+    time (see ElementIdAtom). }
+  Data := nil;
   if TElement(Element).IsConnected then
+    Data := ExistingNodeData(TElement(Element));
+  if Data <> nil then
   begin
-    Data := NodeDataOf(TElement(Element));
     if not (ndClassesKnown in Data^.Flags) then
     begin
-      ReadClassAtoms(TElement(Element), Data^.Classes);
+      SetLength(Data^.Classes, ReadClassAtoms(TElement(Element), Data^.Classes));
       Include(Data^.Flags, ndClassesKnown);
     end;
     Count := Length(Data^.Classes);
@@ -205,8 +214,7 @@ begin
       Result := @Data^.Classes[0];
     Exit;
   end;
-  ReadClassAtoms(TElement(Element), FDetachedClasses);
-  Count := Length(FDetachedClasses);
+  Count := ReadClassAtoms(TElement(Element), FDetachedClasses);
   if Count > 0 then
     Result := @FDetachedClasses[0];
 end;

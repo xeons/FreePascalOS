@@ -39,7 +39,11 @@
      the way must be an authority (basic constraints), may sign
      certificates (key usage), must be valid at the time, must allow
      the path below it (path length) and, if it restricts the extended
-     key usage, must allow TLS servers. At most 8 issuers.
+     key usage, must allow TLS servers. At most 8 issuers, and at most
+     MaximumSignatureChecks signatures checked in all: certificates
+     that all name the same issuer and share a key would otherwise
+     make the search try every order of them (63 certificates, 8 deep:
+     some 10^14 checks), so a server could stall its client.
   3. The name constraints of every authority on a path (anchors
      included) hold for every certificate below it (Tls.NameConstraints;
      a self-issued intermediate is not checked, as RFC 5280 section
@@ -67,6 +71,8 @@ uses
 
 const
   MaximumChainDepth = 8;
+  { Signatures checked while looking for a path, all tries together. }
+  MaximumSignatureChecks = 100;
 
 type
   TChainCheck = record
@@ -114,6 +120,7 @@ type
     PathLength: Integer;
     BestError: LongInt;
     BestCulprit: PTlsCertificate;
+    SignatureChecks: Integer;
   end;
 
 procedure NoteFailure(var Search: TSearch; Error: LongInt; Culprit: PTlsCertificate);
@@ -223,6 +230,28 @@ begin
   Result := PathConstraintsHold(Search);
 end;
 
+{ Issuer's key over Subject's signature, counted against the search's
+  budget; False with the error noted once the budget is spent. }
+function CheckSignature(var Search: TSearch; constref Issuer, Subject: TTlsCertificate; out Error: LongInt): Boolean;
+begin
+  if Search.SignatureChecks >= MaximumSignatureChecks then
+  begin
+    Error := TlsErrorCertificateChainTooLong;
+    Exit(False);
+  end;
+  Inc(Search.SignatureChecks);
+  Error := SignatureError(CheckCertificateSignature(Issuer, Subject));
+  Result := Error = TlsErrorNone;
+end;
+
+{ The budget is spent: the search ends without a path. }
+function GiveUp(var Search: TSearch; Current: PTlsCertificate): Boolean;
+begin
+  Search.BestError := TlsErrorCertificateChainTooLong;
+  Search.BestCulprit := Current;
+  Result := False;
+end;
+
 function FindPath(var Search: TSearch; Current: PTlsCertificate; Depth: Integer): Boolean;
 var
   Index: Integer;
@@ -245,9 +274,10 @@ begin
       Candidate := TrustedCertificate(Search.Check.Anchors, Index);
       if not ByteRangesEqual(Candidate^.Subject, Current^.Issuer) then
         Continue;
-      Error := SignatureError(CheckCertificateSignature(Candidate^, Current^));
-      if Error = TlsErrorNone then
-        Error := AnchorError(Candidate^, Depth, Search.Check.Time);
+      if CheckSignature(Search, Candidate^, Current^, Error) then
+        Error := AnchorError(Candidate^, Depth, Search.Check.Time)
+      else if Search.SignatureChecks >= MaximumSignatureChecks then
+        Exit(GiveUp(Search, Current));
       if Error = TlsErrorNone then
       begin
         if CompletePath(Search, Candidate, Depth + 1) then
@@ -266,8 +296,9 @@ begin
     if not ByteRangesEqual(Candidate^.Subject, Current^.Issuer) then
       Continue;
     Error := IssuerError(Candidate^, Depth, Search.Check.Time, Search.Check.ForClient);
-    if Error = TlsErrorNone then
-      Error := SignatureError(CheckCertificateSignature(Candidate^, Current^));
+    if (Error = TlsErrorNone) and not CheckSignature(Search, Candidate^, Current^, Error) and
+      (Search.SignatureChecks >= MaximumSignatureChecks) then
+      Exit(GiveUp(Search, Current));
     if Error <> TlsErrorNone then
     begin
       NoteFailure(Search, Error, Candidate);

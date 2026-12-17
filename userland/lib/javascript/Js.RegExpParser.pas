@@ -98,6 +98,10 @@ implementation
 
 const
   MaximumRepeat = 1000000000;
+  { How deep groups, lookarounds and modifiers nest: the parser, the code
+    generator and the tree's freeing all recurse, so a deeper pattern is
+    a syntax error rather than a stack overflow. }
+  MaximumGroupNesting = 500;
 
 constructor TRxParser.Create(const Pattern: UnicodeString; Target: TRxProgram);
 begin
@@ -152,6 +156,8 @@ var
   Depth: Integer;
 begin
   Depth := Length(FPath);
+  if Depth >= MaximumGroupNesting then
+    Fail('too much nesting');
   SetLength(FPath, Depth + 1);
   FPath[Depth].Disjunction := FDisjunctionCount;
   FPath[Depth].Alternative := 0;

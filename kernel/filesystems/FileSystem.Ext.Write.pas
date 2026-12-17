@@ -72,7 +72,11 @@ uses
   Kernel.Clock,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Blocks,
-  FileSystem.Ext.Directories;
+  FileSystem.Ext.InlineData,
+  FileSystem.Ext.AttributeBlock,
+  FileSystem.Ext.Times,
+  FileSystem.Ext.Directories,
+  FileSystem.Ext.Allocation;
 
 const
   PermissionsFile = $1A4;          { rw-r--r-- }
@@ -119,12 +123,13 @@ end;
 
 procedure StampTimes(Node: PExtNode; Modified: Boolean);
 var
-  Now: LongWord;
+  Seconds: Int64;
+  Nanoseconds: LongWord;
 begin
-  Now := LongWord(CurrentWallClockTime);
-  InodeRecord(Node)^.ChangeTime := Now;
+  CurrentTime(Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeChange, Seconds, Nanoseconds);
   if Modified then
-    InodeRecord(Node)^.ModificationTime := Now;
+    StoreInodeTime(Node, InodeTimeModification, Seconds, Nanoseconds);
 end;
 
 { Zeroes the bytes after the end of file in its last block, so growing
@@ -155,6 +160,8 @@ var
   Ext: PExtVolume;
   Inode: PInode;
   Now: LongWord;
+  Seconds: Int64;
+  Nanoseconds: LongWord;
 begin
   Ext := ExtVolumeOf(@Node^.Common);
   Inode := InodeRecord(Node);
@@ -188,20 +195,18 @@ begin
       Inode^.LinksCount := 1;
     end;
   end;
-  Inode^.AccessTime := Now;
-  Inode^.ChangeTime := Now;
-  Inode^.ModificationTime := Now;
-
   if NextGeneration = 0 then
     NextGeneration := Now;
   Inc(NextGeneration);
   Inode^.Generation := NextGeneration;
 
   if Ext^.InodeSize > GoodOldInodeSize then
-  begin
     PWord(@Node^.InodeBytes[InodeExtraSizeOffset])^ := InodeExtraFieldsSize;
-    PLongWord(@Node^.InodeBytes[InodeCreationTimeOffset])^ := Now;
-  end;
+  CurrentTime(Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeAccess, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeChange, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeModification, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeCreation, Seconds, Nanoseconds);
 
   { Fast symbolic links keep their target where the block map would be;
     named pipes have no data at all (e2fsck rejects an extent tree). }
@@ -253,6 +258,7 @@ procedure DiscardInode(Node: PExtNode; IsDirectory: Boolean);
 begin
   if not IsFastSymbolicLink(@Node^.Common) then
     ReleaseBlocksFrom(Node, 0);
+  ReleaseAttributeBlock(Node);
   InodeRecord(Node)^.LinksCount := 0;
   InodeRecord(Node)^.DeletionTime := DeletionTimeNow(ExtVolumeOf(@Node^.Common));
   SetInodeSize(InodeRecord(Node)^, 0);
@@ -276,7 +282,7 @@ begin
     Exit(StatusUnsupported);
   if TextLength(Name) > 255 then
     Exit(StatusNameTooLong);
-  Result := DirectoryIsModifiable(Parent);
+  Result := PrepareDirectoryForChange(Parent);
   if Result <> StatusSuccess then
     Exit;
 
@@ -297,6 +303,9 @@ begin
   Node^.Common.Volume := Directory^.Volume;
   Node^.InodeNumber := InodeNumber;
   InitializeInode(Node, Kind);
+  { Folders in a case-insensitive folder are case-insensitive too. }
+  if (Kind = NodeKindDirectory) and ((InodeRecord(Parent)^.Flags and InodeFlagCaseFold) <> 0) then
+    InodeRecord(Node)^.Flags := InodeRecord(Node)^.Flags or InodeFlagCaseFold;
 
   case Kind of
     NodeKindDirectory:
@@ -363,7 +372,9 @@ begin
     Exit(StatusNoSpace);
 
   Result := StatusSuccess;
-  if Offset > OldSize then
+  if NodeHasInlineData(ExtNode) then
+    Result := MoveInlineFileToBlocks(ExtNode);
+  if (Result = StatusSuccess) and (Offset > OldSize) then
     Result := ZeroTailOfLastBlock(ExtNode, OldSize);
   if Result = StatusSuccess then
     Result := AllocateBlockRange(ExtNode, LongWord(FirstBlock), LongWord(LastBlock - FirstBlock + 1));
@@ -405,6 +416,12 @@ begin
   if NewSize > MaximumFileBytes(Ext) then
     Exit(StatusNoSpace);
 
+  if NodeHasInlineData(ExtNode) then
+  begin
+    Result := MoveInlineFileToBlocks(ExtNode);
+    if Result <> StatusSuccess then
+      Exit;
+  end;
   if NewSize < OldSize then
   begin
     KeepBlocks := (NewSize + Ext^.BlockSize - 1) div Ext^.BlockSize;
@@ -492,9 +509,9 @@ begin
   ExtNode := PExtNode(Node);
   IsDirectory := Node^.Information.Kind = NodeKindDirectory;
 
-  Result := DirectoryIsModifiable(Source);
+  Result := PrepareDirectoryForChange(Source);
   if Result = StatusSuccess then
-    Result := DirectoryIsModifiable(Target);
+    Result := PrepareDirectoryForChange(Target);
   if Result <> StatusSuccess then
     Exit;
   if IsDirectory and (Source <> Target) and (InodeRecord(Target)^.LinksCount >= MaximumLinkCount) then

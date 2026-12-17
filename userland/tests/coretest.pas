@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..476] of TCommandTest = (
+  CommandTests: array[0..478] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -240,6 +240,8 @@ const
     (Command: 'mkdir dest && cp lines.txt copy.txt dest && ls dest'; ExpectedOutput: 'copy.txt'#10'lines.txt'#10; ExpectedStatus: 0),
     (Command: 'mkdir -p tree/a/b && echo deep > tree/a/b/f && cp -r tree tree2 && cat tree2/a/b/f'; ExpectedOutput: 'deep'#10; ExpectedStatus: 0),
     (Command: 'cp tree t3 2>&1; echo $?'; ExpectedOutput: 'cp: -r not specified; omitting directory ''tree'''#10'1'#10; ExpectedStatus: 0),
+    (Command: 'echo self > same.txt; cp same.txt same.txt 2>&1; echo $?; cp same.txt . 2>&1; cat same.txt'; ExpectedOutput: 'cp: ''same.txt'' and ''same.txt'' are the same file'#10'1'#10'cp: ''same.txt'' and ''./same.txt'' are the same file'#10'self'#10; ExpectedStatus: 0),
+    (Command: 'mkdir -p into/a && cp -r into into/a/b 2>&1; echo $?; test -e into/a/b && echo copied'; ExpectedOutput: 'cp: cannot copy a directory, ''into'', into itself, ''into/a/b'''#10'1'#10; ExpectedStatus: 0),
     (Command: 'mv copy.txt moved.txt && ls copy.txt moved.txt 2>/dev/null'; ExpectedOutput: 'moved.txt'#10; ExpectedStatus: 2),
     (Command: 'mv moved.txt dest/ && ls dest'; ExpectedOutput: 'copy.txt'#10'lines.txt'#10'moved.txt'#10; ExpectedStatus: 0),
     (Command: 'mv tree2 tree3 && cat tree3/a/b/f'; ExpectedOutput: 'deep'#10; ExpectedStatus: 0),

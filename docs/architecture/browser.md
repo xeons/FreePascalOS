@@ -777,7 +777,9 @@ and `TIpcPageInfo` (seven texts, the meta and media lists, the form and
 link counts). A view sends its display options right after it is made. A channel message holds at most 16 KiB, so a
 protocol message goes in pieces with a 16-byte header each
 (`WebIpc.Fragments`: kind, first/last flags, view, request, the whole
-length; handles with the first piece; at most 256 MiB). An endpoint
+length; handles with the first piece; at most 256 MiB, the payload
+growing with the pieces that come rather than allocated to the length
+the first claims; the handles of a message cut off are closed). An endpoint
 (`WebIpc.Endpoints`) never waits to send: what the channel refuses
 (the other side has 64 messages queued) is kept, in order, and sent by
 `Flush`, which the browser's IPC thread and the renderer's loop call

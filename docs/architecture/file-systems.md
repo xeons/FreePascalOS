@@ -38,7 +38,7 @@ unit; ext also has Blocks and Directories):
 |------------------|-----------------------|--------------------------------------------------------|
 | `FileSystem.Fat`   | FAT12, FAT16, FAT32 | VFAT long names with generated `~N` short names, NT lower-case flags, all FAT copies kept in sync, FSInfo free count |
 | `FileSystem.ExFat` | exFAT               | contiguous ("no FAT chain") and chained files, allocation bitmap, entry set checksums and name hashes, up-case table lookup, volume dirty flag |
-| `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees (writing up to depth 1), 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
+| `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees of any depth, htree indexed directories, 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
 
 FAT long names and exFAT names are UTF-16 on disk; `Runtime.Unicode`
 converts. Malformed UTF-8 in a name (overlong forms, surrogates, code
@@ -197,8 +197,97 @@ written and removed.
 
 ext volumes are mounted read-only if they use features the
 driver cannot keep consistent (bigalloc, quota, encryption, case folding,
-multiple-mount protection). htree indexed directories are read but not
-modified.
+multiple-mount protection).
+
+**Indexed directories** (htree, `FileSystem.Ext.DirectoryIndex`) are read
+and written. The name hashes (`FileSystem.Ext.DirectoryHash`: legacy,
+half-MD4 and TEA, signed and unsigned, and SipHash for encrypted
+case-folded folders) are checked against `debugfs dx_hash` answers by
+`make file-system-image-test`. A name goes into the leaf its hash
+selects; a full leaf is split at the middle of its hashes (equal hashes
+stay together, the continuation bit marks a split inside a run), a full
+index node is split or, when the root is full, the root's entries move
+to a new node below it, up to two index levels (three with large_dir).
+A folder with one full linear block becomes indexed when the volume has
+the dir_index feature, as Linux does. Lookups that find a damaged index
+(bad levels, counts, children past the folder, checksums) read the
+folder linearly instead; adding or removing a name in such a folder
+reports `StatusCorrupted`. Folder blocks are checked against their
+checksums (leaf tails and index tails) when read.
+
+**Metadata checksums** (`FileSystem.Ext.Checksums`) are checked on
+everything read: a superblock whose checksum is wrong is refused (as
+Linux does); a damaged group descriptor makes the volume read-only, and
+the inodes of its group `StatusCorrupted`; inodes (but those all zero,
+never used), block and inode bitmaps (but those of groups marked never
+written), extent tree blocks, folder blocks and extended attribute
+blocks with a wrong checksum are `StatusCorrupted`. Allocation passes
+over groups whose descriptor or bitmap is damaged.
+
+**Inline data** (`FileSystem.Ext.InlineData`): files and folders kept in
+their inode are read, the first 60 bytes from the block array, the rest
+from the `system.data` attribute in the inode (folders: the parent's
+number, then records in both places). To be changed (written, cut, a
+name added or removed) they are moved to a block first, as Linux does
+once inline data no longer fits; moving an inline folder elsewhere only
+rewrites its parent's number. The attribute area is checked (entries
+and values inside the inode, a list that ends, a size the data holds).
+
+**The orphan file** (`FileSystem.Ext.OrphanFile`, ext4's orphan_file,
+which mke2fs 1.47 turns on by default): a file removed while open goes
+into a free slot of the orphan file (its blocks are arrays of inode
+numbers, each with a magic number and a checksum over the inode number,
+generation and block number) rather than on the classic list through
+the inodes; the superblock carries orphan_present while any slot is
+used. At mount both the classic list and the file's slots are settled.
+A damaged orphan file (wrong magic or checksum, a block unmapped, a
+size that is not whole blocks) is not used, and slots naming reserved
+inodes are only cleared. The `orphans` scenario removes open files,
+closes some and leaves the rest for the next mount, on volumes with the
+file, without it, and on ext3.
+
+**Case-insensitive folders** (`FileSystem.Ext.DirectoryNames`, ext4's
+casefold feature): in a folder with the casefold flag, on a volume whose
+encoding is utf8-12.1, names match when their foldings are equal, and
+the htree hash is that of the folded name. `Runtime.CaseFold` folds as
+Linux and e2fsprogs do, with Unicode 12.1 only (the version the on-disk
+encoding names): full case folding and canonical decomposition until
+nothing changes, Hangul syllables by formula, default ignorable code
+points dropped (assigned or not), combining marks in canonical order;
+characters newer than 12.1 stay as they are. Its tables
+(`Runtime.CaseFoldData`) are written by `scripts/unicode-casefold.py`
+from the UCD files `unicode-properties.py` downloads, limited to what
+12.1 assigned (case folding, decompositions and combining classes of
+those never change). A name that is not UTF-8 matches only itself and
+is hashed as it is; with strict encoding it cannot be added there.
+Folders made in a casefold folder get the flag. Name lookups take a key
+from the heap (`OpenNameKey`), as the folding buffers are too large for
+a kernel stack. An unknown encoding leaves the volume read-only. The
+hash known answers (`debugfs dx_hash -c -e utf8`) cover lengthening
+foldings, decompositions, marks out of order, Hangul, ignorables and a
+character newer than 12.1; the `casefold` scenario's result is checked
+by e2fsck, which recomputes the folded hashes.
+
+**Allocation** (`FileSystem.Ext.Allocation`): block and inode bitmaps
+with their group counters; `ClaimBlocks` and `ClaimInode` mark given
+ones in use (fast commit replay), and `InodeIsInUse` reads an inode's
+bit.
+
+**Attribute blocks** (`FileSystem.Ext.AttributeBlock`): when an inode is
+freed, its extended attribute block loses a reference and is freed with
+the last one. The driver writes no attributes of its own.
+
+**Extent trees** (`FileSystem.Ext.ExtentList`) are loaded whole into a
+sorted list of extents, changed, and written back as a tree as deep as
+the list needs: up to four extents in the inode, then leaves in order
+under an index in the inode, then index blocks, up to depth 5. Tree
+blocks keep their level where they can and are written only when their
+contents change, so appending changes the last leaf and the index above
+it; truncating frees leaves and makes the tree shallower again. If the
+volume has no room for the tree's own blocks, the data blocks the call
+took are given back and the tree is as it was. Reading walks the tree
+for each block (binary search per node) and keeps the last extent it
+found in the node.
 
 **Damaged disks.** USB sticks are mounted as soon as they arrive, so the
 drivers take whatever is on a disk as untrusted: a damaged or hostile
@@ -212,7 +301,10 @@ never more. In particular:
   counts that fit the groups and the device. Directory names are at most
   255 bytes (also on volumes without the file type feature, whose name
   length has 16 bits); extent headers hold no more entries than their
-  node and no deeper trees; bitmap blocks and inode numbers are range
+  node and no deeper trees, each tree block is exactly one level below
+  its parent (so a loop is caught), lies inside the volume and has the
+  right checksum, extents are in order, and a tree has no more blocks
+  than its inode owns; htree indexes are bounded the same way; bitmap blocks and inode numbers are range
   checked; sizes past the last 32-bit block are refused rather than
   truncated. The orphan list is measured first (tortoise and hare, at
   most 65536 entries) and never names a reserved inode such as the
@@ -258,7 +350,30 @@ blocks leaks; the cache stand-in reports a loop as a hang. Two images
 (`ext4-fill.img` with groups of 1024 blocks, `ext2-fill.img`) are also
 filled with one file until a write is refused: the free space the
 driver reported must all be written (but for the file's block map), and
-none be left.
+none be left. Every ext image written by a clean, fills or scenario run
+is then checked with `e2fsck -fn` (an image it does not pass is kept as
+`after-NAME.img`; `FS_IMAGE_KEEP=1` keeps them all). Scenarios
+(`ExtScenarios.pas`) drive one feature hard: `htree` adds thousands of
+names to an indexed folder (to two index levels), removes and renames a
+part of them, within and across folders; `deep-extents` writes every
+other block of a 3000-block file (a tree two levels deep) and truncates
+it back; `inline` reads inline files and folders (one of them going on
+into the attribute, put together with debugfs) and changes each;
+`journal` mounts a volume whose journal holds a transaction debugfs
+wrote (plain, v1, v2 and v3 checksums, 32 and 64-bit tags, a fast
+commit area, a journal device), then leaves its own last commit in the
+log as if the machine stopped, and `e2fsck` must replay that log to the
+same files; `fast-commits` mounts a volume with fast commits to replay
+(synthesized by `make-images.py`, which first has `e2fsck` replay them
+to the expected files, so they are what Linux writes). Crafted images
+damage one checksummed structure each, htree roots, extent tree blocks,
+inline attribute areas and fast commits (checksums right, contents
+hostile or damaged at random); `casefold` looks names up in other cases
+and normalization forms in a small and an indexed case-insensitive
+folder, adds hundreds (splitting leaves), removes some by another case.
+An image with `IMAGE.journal` next to it
+gets that as a second block device (a journal device; `e2fsck -j`);
+`FS_IMAGE_DEBUG=1` shows the drivers' messages.
 
 The ext driver takes blocks from groups mke2fs left with
 `BLOCK_UNINIT` (the empty groups at the end of a volume, whose block
@@ -273,7 +388,7 @@ disk refused writes with 40 MiB still free (five groups of 8192 blocks).
 ### The ext3/ext4 journal
 
 ext3 and ext4 volumes are written through their journal (JBD2, the file of
-inode 8), in "ordered" mode:
+inode 8, or a device of its own), in "ordered" mode:
 
 - **Transactions.** Every driver call that changes the volume is one
   transaction (`FileSystem.Ext` wraps the write entry points). All of the
@@ -307,9 +422,43 @@ inode 8), in "ordered" mode:
   commit block and on every logged block), 32 or 64-bit block numbers, and
   escaped blocks that start with the journal's magic number.
   `FileSystem.Ext.Journal` switches on the revoke feature, and 64-bit
-  block numbers on 64-bit volumes, as Linux does. Version 1 superblocks,
-  v1 and v2 checksums, fast commits and external journals are replayed
-  where possible, but the volume stays read-only.
+  block numbers on 64-bit volumes, as Linux does. v2 checksums are v3's
+  with 16-bit tag checksums (the tags two bytes longer than plain ones);
+  v1 checksums are one CRC-32, computed most significant bit first
+  (`Crc32BigEndianUpdate` in `Runtime.Checksums`), in each commit block,
+  over the transaction's descriptor and logged blocks as logged (a commit
+  without one is taken only before the first that has one). All are
+  replayed and written. Version 1 superblocks are replayed, but the
+  volume stays read-only.
+- **Fast commits** (ext4, `FileSystem.Ext.FastCommit`): the journal's
+  last blocks (the superblock's count, 256 if none; the first of them
+  unused) hold fast commits, and the log wraps before them. A fast commit
+  is a run of little-endian tags (head, inode, add range, delete range,
+  create, link, unlink, pad, tail), never crossing a block, ending in a
+  tail with a CRC32C seeded with zero; only tags of the transaction after
+  the last full commit, up to the last good tail, count. Recovery replays
+  the log, then, if there are fast commits, leaves the journal and the
+  needs-recovery mark alone: the volume is mounted (writable, without its
+  journal), `FileSystem.Ext.FastCommitReplay` applies the tags in place,
+  the log is closed and the volume mounted afresh. Replay is repeatable:
+  an inode tag keeps the extent tree on the disk (a new inode starts with
+  an empty one), range tags map and unmap extents (`MapListRange`,
+  `UnmapListRange`), names are added or removed only if not already, the
+  link count follows, and an inode losing its last name is freed. Blocks
+  that range tags map are claimed first, so new tree blocks never come
+  from them, and everything the changed inodes map is claimed at the end.
+  On a volume that cannot be written the fast commits stay in the
+  journal (read-only). The driver writes full commits only, and clears
+  the area's first block before writing, so nothing stale is replayed
+  later.
+- **A journal device** (the superblock names no inode, only the journal's
+  UUID): `BlockDeviceAt` is searched for an ext superblock with the
+  journal device feature, that UUID and the volume's block size; its
+  journal superblock (in the block after the ext superblock) must name
+  this volume as its one user. Journal block numbers are then the
+  device's, and `ReadJournalBytes`, `WriteJournalBytes` and
+  `FlushJournal` (which flushes both devices) reach it. Absent, or
+  write protected, the volume stays read-only and is not replayed.
 - **Limits.** A call that changes more blocks than a transaction holds (a
   quarter of the log, at most 2048 blocks) commits part way, so a crash in
   between can leave it half done (as Linux does for long truncates).
@@ -624,7 +773,11 @@ to 10 ms (its 10 ms field holds the odd second too) and the access time
 to 2 seconds; both round down. "Now" times are filled in by the kernel
 to the nanosecond, per time (`ChangeFieldAccessTimeIsNow`,
 `ChangeFieldModificationTimeIsNow`: the other time may be given or left
-alone), so anyone who may write the file may set them. C programs: `stat` gives `st_atim`/`st_mtim`/
+alone), so anyone who may write the file may set them. ext stamps the
+times it changes itself (writes, new nodes, names added and removed, the
+change time of any attribute change) with the wall clock's nanoseconds
+too (`FileSystem.Ext.Times`); a time set in whole seconds has none. C
+programs: `stat` gives `st_atim`/`st_mtim`/
 `st_ctim` from CallGetFileTimes, `utimensat` and `futimens` set them
 (`UTIME_NOW`, `UTIME_OMIT`).
 `stat` shows the times to the nanosecond and the birth (`%w`, `%W`),

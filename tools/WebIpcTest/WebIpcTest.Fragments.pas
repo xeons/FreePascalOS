@@ -164,8 +164,54 @@ begin
   Check(FeedingFails(nil, Tampered, False), 'misfits: a message over the size limit is refused');
 end;
 
+{ A first piece claiming the size limit holds no more than it carries,
+  and a message cut off keeps its handles for the owner to close. }
+procedure CheckClaimedLengthNotHeld;
+var
+  Tampered: TBytes;
+  Joiner: TIpcReassembler;
+  Message: TIpcMessage;
+  Handles: THandleList;
+  Raised: Boolean;
+begin
+  Tampered := Copy(SplitMessage(IpcHopData, 0, 0, Pattern(FragmentPayloadLimit))[0]);
+  StoreWord(@Tampered[2], FragmentFirst);
+  StoreLongWord(@Tampered[12], MessagePayloadLimit);
+  Joiner := TIpcReassembler.Create;
+  try
+    Message := Joiner.Feed(Tampered, [61, 62]);
+    Check((Message = nil) and Joiner.Busy, 'claimed length: a first piece of a long message waits for more');
+    Check(GetHeapStatus.TotalAllocated < 64 * 1024 * 1024,
+      'claimed length: the receiver holds what came, not what the header claims');
+    Handles := Joiner.TakeHandles;
+    Check((Length(Handles) = 2) and (Handles[0] = 61) and (Handles[1] = 62),
+      'claimed length: the handles of a message cut off go back to the owner');
+    Check(Length(Joiner.TakeHandles) = 0, 'claimed length: handles are given back once');
+  finally
+    Joiner.Free;
+  end;
+  { A single short piece raises before the message holds its handles. }
+  Tampered := Copy(SplitMessage(IpcPing, 0, 0, Pattern(10))[0]);
+  StoreLongWord(@Tampered[12], 11);
+  Joiner := TIpcReassembler.Create;
+  try
+    Raised := False;
+    try
+      Joiner.Feed(Tampered, [71]).Free;
+    except
+      on EIpcMalformed do
+        Raised := True;
+    end;
+    Check(Raised and (Length(Joiner.TakeHandles) = 0),
+      'claimed length: a refused single piece leaves its handles with the caller only');
+  finally
+    Joiner.Free;
+  end;
+end;
+
 procedure RunFragmentChecks;
 begin
+  CheckClaimedLengthNotHeld;
   CheckRoundTrip(0, 1);
   CheckRoundTrip(1, 1);
   CheckRoundTrip(FragmentPayloadLimit - 1, 1);

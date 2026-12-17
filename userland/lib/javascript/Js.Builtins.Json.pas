@@ -61,6 +61,12 @@ uses
   Js.Builtins.Arrays,
   Js.Builtins.Objects;
 
+const
+  { How deep JSON.parse and JSON.stringify nest arrays and objects
+    (both recurse): deeper raises a RangeError, not a stack overflow. }
+  JsonNestingLimit = 5000;
+
+
 type
   { What JSON.rawJSON makes ([[IsRawJSON]]): a frozen null-prototype
     object whose rawJSON text stringify writes as it is. }
@@ -548,7 +554,7 @@ var
 begin
   SkipSpace(Parser);
   Start := Parser.Position;
-  if Parser.Depth >= 5000 then
+  if Parser.Depth >= JsonNestingLimit then
     Exit(Parser.Realm.ThrowRangeError('JSON nesting too deep'));
   Inc(Parser.Depth);
   case Current(Parser) of
@@ -887,6 +893,11 @@ var
   KeyText: TJsValue;
   SavedCount: Integer;
 begin
+  if System.Length(Writer.Stack) >= JsonNestingLimit then
+  begin
+    Writer.Realm.ThrowRangeError('JSON nesting too deep');
+    Exit(False);
+  end;
   for Index := 0 to High(Writer.Stack) do
     if Writer.Stack[Index] = Target then
     begin
@@ -964,6 +975,11 @@ var
   Wrote: Boolean;
   Position, Mark: Integer;
 begin
+  if System.Length(Writer.Stack) >= JsonNestingLimit then
+  begin
+    Writer.Realm.ThrowRangeError('JSON nesting too deep');
+    Exit(False);
+  end;
   for Index := 0 to High(Writer.Stack) do
     if Writer.Stack[Index] = Target then
     begin
