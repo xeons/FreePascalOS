@@ -77,6 +77,7 @@ uses
   Io.BlockCache,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Volume,
+  FileSystem.Ext.Checksums,
   FileSystem.Ext.Blocks,
   FileSystem.Ext.Directories,
   FileSystem.Ext.Write,
@@ -489,6 +490,10 @@ begin
   Superblock := PSuperblock(@SuperblockBytes[0])^;
   if Superblock.Magic <> ExtMagic then
     Exit(StatusCorrupted);
+  { With metadata checksums a damaged superblock is refused, as Linux
+    does. }
+  if not SuperblockChecksumIsValid(@SuperblockBytes[0]) then
+    Exit(StatusCorrupted);
 
   if Superblock.RevisionLevel = GoodOldRevision then
   begin
@@ -593,13 +598,19 @@ begin
   DetermineVariantName(Volume, Superblock);
   CopyVolumeName(Volume, Superblock);
   CheckWritability(Volume, Ext, Superblock, @SuperblockBytes[0]);
-  OpenJournalForWriting(Volume, Ext, Superblock);
 
   { Allocation needs the free counters, and so does reporting free space;
-    only writing depends on them being readable. }
+    only writing depends on them being readable. A damaged descriptor
+    (its checksum wrong) leaves the volume readable where it is not. }
   Result := SumFreeCounters(Volume);
+  if (Result = StatusCorrupted) and not Volume^.IsReadOnly then
+  begin
+    ReportReadOnlyReason(Volume, 'a group descriptor is damaged');
+    Volume^.IsReadOnly := True;
+  end;
   if Volume^.IsReadOnly then
     Result := StatusSuccess;
+  OpenJournalForWriting(Volume, Ext, Superblock);
   if Result = StatusSuccess then
     Result := LoadNode(Volume, RootInodeNumber, Root);
   if (Result = StatusSuccess) and (Root^.Common.Information.Kind <> NodeKindDirectory) then

@@ -99,6 +99,7 @@ function ConvertToIndexedDirectory(Directory: PExtNode; out Converted: Boolean):
 implementation
 
 uses
+  FileSystem.Ext.Checksums,
   Runtime.Memory,
   Runtime.Checksums,
   Memory.KernelHeap,

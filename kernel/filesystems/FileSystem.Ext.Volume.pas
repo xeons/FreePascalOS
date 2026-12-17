@@ -20,12 +20,9 @@
   Mounted ext2/3/4 volume state: geometry, metadata checksums, group
   descriptors, inodes, and block and inode allocation.
 
-  Checksums (ext4 "metadata_csum"): every piece of metadata carries a
-  CRC32C. They are all seeded from the volume's checksum seed (the
-  CRC32C of the volume UUID, or a stored seed), and per-inode structures
-  (the inode itself, directory blocks, extent blocks) are additionally
-  seeded with the inode number and generation. Volumes with only the
-  older "gdt_csum" feature protect group descriptors with a CRC16.
+  Checksums are computed and checked by FileSystem.Ext.Checksums:
+  descriptors, inodes and bitmaps read here with a wrong one are
+  StatusCorrupted.
 
   Allocation only takes blocks and inodes from block groups whose bitmaps
   are initialized; groups still marked uninitialized by mke2fs are left
@@ -121,15 +118,10 @@ function ExtWriteData(Volume: PVolume; Offset, ByteCount: QWord; Buffer: Pointer
 function InodeRecord(Node: PExtNode): PInode;
 function HasIncompatibleFeature(Ext: PExtVolume; Feature: LongWord): Boolean;
 
-{ --- Checksums --- }
-function InodeChecksumSeed(Ext: PExtVolume; InodeNumber: LongWord; Generation: LongWord): LongWord;
-procedure UpdateInodeChecksum(Ext: PExtVolume; InodeNumber: LongWord; InodeBytes: PByte);
-{ Checksum of a block owned by Node (directory leaf or extent block):
-  the CRC32C, seeded per inode, of the first ByteCount bytes. }
-function NodeBlockChecksum(Node: PExtNode; Data: PByte; ByteCount: QWord): LongWord;
-
 { --- Group descriptors --- }
 function GroupDescriptorOffset(Ext: PExtVolume; Group: LongWord): QWord;
+{ Reads a group descriptor; one whose checksum is wrong is
+  StatusCorrupted. }
 function ReadGroupDescriptor(Volume: PVolume; Group: LongWord; Descriptor: PByte): TFileSystemStatus;
 { Recomputes the descriptor checksum and writes it. }
 function WriteGroupDescriptor(Volume: PVolume; Group: LongWord; Descriptor: PByte): TFileSystemStatus;
@@ -142,6 +134,8 @@ procedure SetDescriptorValue(Ext: PExtVolume; Descriptor: PByte; LowOffset, High
 { Copies the inode's type, size, links, mode and time into the node's
   generic information. }
 procedure RefreshNodeInformation(Node: PExtNode);
+{ Reads an inode; one whose checksum is wrong is StatusCorrupted (an
+  inode never used, all zeros, is taken as it is). }
 function ReadInodeBytes(Volume: PVolume; InodeNumber: LongWord; Destination: PByte): TFileSystemStatus;
 { Writes Node's inode back, updating its checksum. }
 function WriteNodeInode(Node: PExtNode): TFileSystemStatus;
@@ -170,7 +164,8 @@ uses
   Runtime.Memory,
   Runtime.Checksums,
   Memory.KernelHeap,
-  FileSystem.Discards;
+  FileSystem.Discards,
+  FileSystem.Ext.Checksums;
 
 function ExtVolumeOf(Node: PNode): PExtVolume;
 begin
@@ -205,60 +200,6 @@ end;
 function HasIncompatibleFeature(Ext: PExtVolume; Feature: LongWord): Boolean;
 begin
   Result := (Ext^.FeatureIncompatible and Feature) <> 0;
-end;
-
-{ --- Checksums ------------------------------------------------------- }
-
-function Crc32cOfLongWord(Seed: LongWord; Value: LongWord): LongWord;
-begin
-  Result := Crc32cUpdate(Seed, @Value, 4);
-end;
-
-function InodeChecksumSeed(Ext: PExtVolume; InodeNumber: LongWord; Generation: LongWord): LongWord;
-begin
-  Result := Crc32cOfLongWord(Crc32cOfLongWord(Ext^.ChecksumSeed, InodeNumber), Generation);
-end;
-
-{ The inode checksum covers the whole inode with the checksum fields
-  counted as zero. The high half only exists when the extra inode area
-  is large enough to hold it. }
-procedure UpdateInodeChecksum(Ext: PExtVolume; InodeNumber: LongWord; InodeBytes: PByte);
-var
-  Inode: PInode;
-  ExtraSize: Word;
-  HasHighHalf: Boolean;
-  Checksum: LongWord;
-begin
-  if not Ext^.HasMetadataChecksums then
-    Exit;
-  Inode := PInode(InodeBytes);
-
-  HasHighHalf := False;
-  if Ext^.InodeSize > GoodOldInodeSize then
-  begin
-    ExtraSize := PWord(InodeBytes + InodeExtraSizeOffset)^;
-    HasHighHalf := GoodOldInodeSize + ExtraSize >= InodeChecksumHighOffset + 2;
-  end;
-
-  Inode^.ChecksumLow := 0;
-  if HasHighHalf then
-    PWord(InodeBytes + InodeChecksumHighOffset)^ := 0;
-
-  Checksum := Crc32cUpdate(InodeChecksumSeed(Ext, InodeNumber, Inode^.Generation),
-    InodeBytes, Ext^.InodeSize);
-
-  Inode^.ChecksumLow := Word(Checksum and $FFFF);
-  if HasHighHalf then
-    PWord(InodeBytes + InodeChecksumHighOffset)^ := Word(Checksum shr 16);
-end;
-
-function NodeBlockChecksum(Node: PExtNode; Data: PByte; ByteCount: QWord): LongWord;
-var
-  Ext: PExtVolume;
-begin
-  Ext := ExtVolumeOf(@Node^.Common);
-  Result := Crc32cUpdate(InodeChecksumSeed(Ext, Node^.InodeNumber, InodeRecord(Node)^.Generation),
-    Data, ByteCount);
 end;
 
 { --- Group descriptors ----------------------------------------------- }
@@ -309,36 +250,9 @@ begin
     Exit(StatusCorrupted);
   if not ExtRead(Volume, GroupDescriptorOffset(Ext, Group), Ext^.DescriptorSize, Descriptor) then
     Exit(StatusIoError);
+  if not GroupDescriptorChecksumIsValid(Ext, Group, Descriptor) then
+    Exit(StatusCorrupted);
   Result := StatusSuccess;
-end;
-
-function GroupDescriptorChecksum(Ext: PExtVolume; Group: LongWord; Descriptor: PByte): Word;
-var
-  Crc32Value: LongWord;
-  Crc16Value: Word;
-  Zero: Word;
-  AfterChecksum: LongWord;
-begin
-  Zero := 0;
-  AfterChecksum := DescriptorOffsetChecksum + 2;
-  if Ext^.HasMetadataChecksums then
-  begin
-    Crc32Value := Crc32cOfLongWord(Ext^.ChecksumSeed, Group);
-    Crc32Value := Crc32cUpdate(Crc32Value, Descriptor, DescriptorOffsetChecksum);
-    Crc32Value := Crc32cUpdate(Crc32Value, @Zero, 2);
-    if AfterChecksum < Ext^.DescriptorSize then
-      Crc32Value := Crc32cUpdate(Crc32Value, Descriptor + AfterChecksum, Ext^.DescriptorSize - AfterChecksum);
-    Result := Word(Crc32Value and $FFFF);
-  end
-  else
-  begin
-    Crc16Value := Crc16Update($FFFF, @Ext^.Uuid[0], 16);
-    Crc16Value := Crc16Update(Crc16Value, @Group, 4);
-    Crc16Value := Crc16Update(Crc16Value, Descriptor, DescriptorOffsetChecksum);
-    if HasIncompatibleFeature(Ext, Incompatible64Bit) and (AfterChecksum < Ext^.DescriptorSize) then
-      Crc16Value := Crc16Update(Crc16Value, Descriptor + AfterChecksum, Ext^.DescriptorSize - AfterChecksum);
-    Result := Crc16Value;
-  end;
 end;
 
 function WriteGroupDescriptor(Volume: PVolume; Group: LongWord; Descriptor: PByte): TFileSystemStatus;
@@ -538,7 +452,9 @@ begin
   if Result <> StatusSuccess then
     Exit;
   if not ExtRead(Volume, Offset, Ext^.InodeSize, Destination) then
-    Result := StatusIoError;
+    Result := StatusIoError
+  else if not InodeChecksumIsValid(Ext, InodeNumber, Destination) then
+    Result := StatusCorrupted;
 end;
 
 function WriteNodeInode(Node: PExtNode): TFileSystemStatus;
@@ -557,22 +473,10 @@ end;
 
 { --- Bitmaps --------------------------------------------------------- }
 
-{ Bitmap checksums cover clusters (or inodes) per group, in bytes. }
-procedure UpdateBitmapChecksum(Ext: PExtVolume; Descriptor: PByte; Bitmap: PByte;
-  ByteCount: LongWord; LowOffset, HighOffset: Integer);
-var
-  Checksum: LongWord;
-begin
-  if not Ext^.HasMetadataChecksums then
-    Exit;
-  Checksum := Crc32cUpdate(Ext^.ChecksumSeed, Bitmap, ByteCount);
-  PWord(Descriptor + LowOffset)^ := Word(Checksum and $FFFF);
-  if Ext^.DescriptorSize >= MaximumDescriptorSize then
-    PWord(Descriptor + HighOffset)^ := Word(Checksum shr 16);
-end;
-
-{ Reads a whole bitmap block into a heap buffer. }
-function LoadBitmap(Volume: PVolume; BitmapBlock: QWord; out Bitmap: PByte): TFileSystemStatus;
+{ Reads a whole bitmap block of the group Descriptor describes into a
+  heap buffer; a bitmap whose checksum is wrong is StatusCorrupted. }
+function LoadBitmap(Volume: PVolume; Descriptor: PByte; IsInodeBitmap: Boolean; BitmapBlock: QWord;
+  out Bitmap: PByte): TFileSystemStatus;
 var
   Ext: PExtVolume;
 begin
@@ -590,6 +494,12 @@ begin
     FreeKernelMemory(Bitmap);
     Bitmap := nil;
     Exit(StatusIoError);
+  end;
+  if not BitmapChecksumIsValid(Ext, Descriptor, Bitmap, IsInodeBitmap) then
+  begin
+    FreeKernelMemory(Bitmap);
+    Bitmap := nil;
+    Exit(StatusCorrupted);
   end;
   Result := StatusSuccess;
 end;
@@ -722,7 +632,7 @@ begin
 
   BitmapBlock := DescriptorValue(Ext, @Descriptor[0], DescriptorOffsetBlockBitmapLow,
     DescriptorOffsetBlockBitmapHigh, True);
-  Result := LoadBitmap(Volume, BitmapBlock, Bitmap);
+  Result := LoadBitmap(Volume, @Descriptor[0], False, BitmapBlock, Bitmap);
   if Result <> StatusSuccess then
     Exit;
   { A group whose bitmap was never written (mke2fs leaves the empty
@@ -795,9 +705,11 @@ var
   StartIndex: LongWord;
   Attempt: LongWord;
   Group: LongWord;
+  SawDamagedGroup: Boolean;
 begin
   Ext := PExtVolume(Volume^.DriverData);
   Block := 0;
+  SawDamagedGroup := False;
   if Ext^.FreeBlockCount = 0 then
     Exit(StatusNoSpace);
 
@@ -822,11 +734,17 @@ begin
         Exit(StatusIoError);
       Exit;
     end;
-    if Result <> StatusNoSpace then
+    { A group with a damaged descriptor or bitmap is passed over. }
+    if Result = StatusCorrupted then
+      SawDamagedGroup := True
+    else if Result <> StatusNoSpace then
       Exit;
     StartIndex := 0;
   end;
-  Result := StatusNoSpace;
+  if SawDamagedGroup then
+    Result := StatusCorrupted
+  else
+    Result := StatusNoSpace;
 end;
 
 function FreeBlock(Volume: PVolume; Block: QWord): TFileSystemStatus;
@@ -850,7 +768,7 @@ begin
     Exit;
   BitmapBlock := DescriptorValue(Ext, @Descriptor[0], DescriptorOffsetBlockBitmapLow,
     DescriptorOffsetBlockBitmapHigh, True);
-  Result := LoadBitmap(Volume, BitmapBlock, Bitmap);
+  Result := LoadBitmap(Volume, @Descriptor[0], False, BitmapBlock, Bitmap);
   if Result <> StatusSuccess then
     Exit;
 
@@ -898,7 +816,7 @@ begin
     Exit(StatusSuccess);
   BitmapBlock := DescriptorValue(Ext, @Descriptor[0], DescriptorOffsetBlockBitmapLow,
     DescriptorOffsetBlockBitmapHigh, True);
-  Result := LoadBitmap(Volume, BitmapBlock, Bitmap);
+  Result := LoadBitmap(Volume, @Descriptor[0], False, BitmapBlock, Bitmap);
   if Result <> StatusSuccess then
     Exit;
   GroupFirst := QWord(Ext^.FirstDataBlock) + QWord(Group) * Ext^.BlocksPerGroup;
@@ -966,7 +884,7 @@ begin
   Flags := PWord(@Descriptor[DescriptorOffsetFlags])^;
   BitmapBlock := DescriptorValue(Ext, @Descriptor[0], DescriptorOffsetInodeBitmapLow,
     DescriptorOffsetInodeBitmapHigh, True);
-  Result := LoadBitmap(Volume, BitmapBlock, Bitmap);
+  Result := LoadBitmap(Volume, @Descriptor[0], True, BitmapBlock, Bitmap);
   if Result <> StatusSuccess then
     Exit;
 
@@ -1035,9 +953,11 @@ var
   Ext: PExtVolume;
   Attempt: LongWord;
   Group: LongWord;
+  SawDamagedGroup: Boolean;
 begin
   Ext := PExtVolume(Volume^.DriverData);
   InodeNumber := 0;
+  SawDamagedGroup := False;
   if Ext^.FreeInodeCount = 0 then
     Exit(StatusNoSpace);
 
@@ -1051,10 +971,15 @@ begin
       Ext^.SuperblockNeedsWriting := True;
       Exit;
     end;
-    if Result <> StatusNoSpace then
+    if Result = StatusCorrupted then
+      SawDamagedGroup := True
+    else if Result <> StatusNoSpace then
       Exit;
   end;
-  Result := StatusNoSpace;
+  if SawDamagedGroup then
+    Result := StatusCorrupted
+  else
+    Result := StatusNoSpace;
 end;
 
 function FreeInode(Volume: PVolume; InodeNumber: LongWord; IsDirectory: Boolean): TFileSystemStatus;
@@ -1079,7 +1004,7 @@ begin
     Exit;
   BitmapBlock := DescriptorValue(Ext, @Descriptor[0], DescriptorOffsetInodeBitmapLow,
     DescriptorOffsetInodeBitmapHigh, True);
-  Result := LoadBitmap(Volume, BitmapBlock, Bitmap);
+  Result := LoadBitmap(Volume, @Descriptor[0], True, BitmapBlock, Bitmap);
   if Result <> StatusSuccess then
     Exit;
 

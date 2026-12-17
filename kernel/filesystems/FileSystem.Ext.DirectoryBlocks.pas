@@ -99,6 +99,7 @@ function RemoveRecordAt(Ext: PExtVolume; Buffer: PByte; OffsetInBlock: LongWord)
 implementation
 
 uses
+  FileSystem.Ext.Checksums,
   Runtime.Memory,
   Memory.KernelHeap,
   FileSystem.Ext.Blocks,

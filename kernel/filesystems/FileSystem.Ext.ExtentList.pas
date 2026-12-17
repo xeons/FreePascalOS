@@ -106,6 +106,7 @@ function GoalNearInode(Node: PExtNode): QWord;
 implementation
 
 uses
+  FileSystem.Ext.Checksums,
   Runtime.Memory,
   Memory.KernelHeap;
 
