@@ -48,6 +48,7 @@
                   removed by another case, a new folder inheriting the
                   flag; the plain folder stays case-sensitive
     bigalloc      (ExtAllocationScenarios) files sharing clusters
+    quota         (ExtQuotaScenarios) limits of users and projects
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
@@ -80,7 +81,8 @@ uses
   Io.BlockDevice,
   FileSystem.Types,
   FileSystem.Ext,
-  ExtAllocationScenarios;
+  ExtAllocationScenarios,
+  ExtQuotaScenarios;
 
 procedure Note(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 begin
@@ -733,6 +735,8 @@ begin
     Exit(@CaseFoldScenario);
   if Name = 'bigalloc' then
     Exit(@BigAllocationScenario);
+  if Name = 'quota' then
+    Exit(@QuotaScenario);
   if Name = 'fast-commits' then
     Exit(@FastCommitScenario);
   if Name = 'journal' then

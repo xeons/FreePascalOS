@@ -237,6 +237,7 @@ def feature_images(output, staging):
     external_journal_images(output)
     casefold_images(output)
     bigalloc_images(output, staging)
+    quota_images(output, staging)
     make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
@@ -637,6 +638,123 @@ def bigalloc_images(output, staging):
         image_name = f"ext4-bigalloc-{name}.img"
         variant(output, "ext4-bigalloc.img", image_name, cluster_field(offset, value))
         expect(image_name, "refuse", description)
+
+
+QUOTA_INODES = {"user": 0x240, "group": 0x244, "project": 0x26C}
+QUOTA_RECORD = struct.Struct("<II8Q")
+
+
+def quota_record_offset(image, kind, quota_id):
+    """Where the quota record of QUOTA_ID is in IMAGE: walks the quota
+    file's tree (root at quota block 1, a byte of the id per level)."""
+    data = read(image)
+    number = get32(data, SUPERBLOCK + QUOTA_INODES[kind])
+    scratch = tempfile.mkdtemp(prefix="fs-image-quota-")
+    try:
+        path = os.path.join(scratch, "quota")
+        debugfs(image, f"dump <{number}> {path}")
+        quota = read(path)
+    finally:
+        shutil.rmtree(scratch)
+    block = 1
+    for depth in range(4):
+        block = get32(quota, block * 1024 + ((quota_id >> ((3 - depth) * 8)) & 0xFF) * 4)
+        assert block, f"no quota record for {kind} {quota_id}"
+    for slot in range(14):
+        offset = block * 1024 + 16 + slot * QUOTA_RECORD.size
+        if get32(quota, offset) == quota_id and any(quota[offset:offset + QUOTA_RECORD.size]):
+            return number, offset
+    raise RuntimeError(f"no quota record for {kind} {quota_id}")
+
+
+def quota_file_offset(image, number, offset):
+    block_size = 1024 << get32(read(image), SUPERBLOCK + 0x18)
+    physical = int(debugfs(image, f"bmap <{number}> {offset // block_size}").strip())
+    return physical * block_size + offset % block_size
+
+
+def set_quota_limits(image, kind, quota_id, space_hard=0, space_soft=0, inode_hard=0, inode_soft=0):
+    """Limits as setquota gives them: space in blocks of 1 KiB."""
+    number, offset = quota_record_offset(image, kind, quota_id)
+    where = quota_file_offset(image, number, offset)
+    data = read(image)
+    fields = list(QUOTA_RECORD.unpack_from(data, where))
+    fields[2:4] = [inode_hard, inode_soft]
+    fields[5:7] = [space_hard, space_soft]
+    QUOTA_RECORD.pack_into(data, where, *fields)
+    write(image, data)
+
+
+def set_quota_grace(image, kind, space_grace, inode_grace):
+    data = read(image)
+    number = get32(data, SUPERBLOCK + QUOTA_INODES[kind])
+    where = quota_file_offset(image, number, 8)
+    put32(data, where, space_grace)
+    put32(data, where + 4, inode_grace)
+    write(image, data)
+
+
+def quota_images(output, staging):
+    """Volumes with user, group and project quotas (e2fsck counts the use
+    mke2fs -d leaves out)."""
+    options = ["-t", "ext4", "-O", "quota,project", "-E", "quotatype=usrquota:grpquota:prjquota", "-I", "256",
+               "-J", "size=1"]
+    image = make_ext(output, staging, "ext4-quota.img", *options, size_kib=16384)
+    subprocess.run(["e2fsck", "-fy", image], capture_output=True)
+    run("e2fsck", "-fn", image)
+    expect("ext4-quota.img", "clean", "user, group and project quotas kept as files come and go")
+
+    image = make_ext(output, staging, "ext4-quota-scenario.img", *options, size_kib=16384)
+    run("debugfs", "-w", "-R", "mkdir /limited", image)
+    run("debugfs", "-w", "-R", "sif /limited uid 2000", image)
+    run("debugfs", "-w", "-R", "mkdir /project", image)
+    flags = int(debugfs(image, "stat /project").split("Flags: ")[1].split()[0], 16)
+    run("debugfs", "-w", "-R", f"sif /project flags 0x{flags | 0x20000000:x}", image)
+    run("debugfs", "-w", "-R", "sif /project projid 7", image)
+    subprocess.run(["e2fsck", "-fy", image], capture_output=True)
+    run("e2fsck", "-fn", image)
+    # User 2000 owns /limited (an inode and a block): 64 KiB and 8 inodes
+    # at most, 32 KiB and 4 past their grace (100 seconds). Project 7:
+    # 32 KiB.
+    set_quota_limits(image, "user", 2000, space_hard=64, space_soft=32, inode_hard=8, inode_soft=4)
+    set_quota_grace(image, "user", 100, 100)
+    set_quota_limits(image, "project", 7, space_hard=32)
+    run("e2fsck", "-fn", image)
+    expect("ext4-quota-scenario.img", "scenario-quota",
+           "hard and soft limits with grace times, owners changed, a project folder")
+
+    image_path = os.path.join(output, "ext4-quota.img")
+    number = get32(read(image_path), SUPERBLOCK + QUOTA_INODES["user"])
+    header = quota_file_offset(image_path, number, 0)
+
+    def damaged_header(data):
+        put32(data, header, 0x12345678)
+    variant(output, "ext4-quota.img", "ext4-quota-header.img", damaged_header)
+    expect("ext4-quota-header.img", "readonly", "the user quota file's header is damaged")
+    root = quota_file_offset(image_path, number, 1024)
+
+    def damaged_tree(data):
+        for index in range(256):
+            put32(data, root + index * 4, 0xFFFFFF00 + (index & 0xFF))
+    variant(output, "ext4-quota.img", "ext4-quota-tree.img", damaged_tree)
+    expect("ext4-quota-tree.img", "survives", "the user quota tree leads past the file")
+
+    # Random damage inside the quota files (data blocks the fuzzer seldom
+    # reaches): free chains, counts and references gone wrong.
+    places = []
+    for kind in ("user", "group", "project"):
+        number = get32(read(image_path), SUPERBLOCK + QUOTA_INODES[kind])
+        for quota_block in range(6):
+            places.append(quota_file_offset(image_path, number, quota_block * 1024))
+    for seed in range(8):
+        def damaged_records(data, seed=seed):
+            chance = random.Random(seed)
+            for _ in range(24):
+                where = chance.choice(places) + chance.randrange(0, 1024, 4)
+                put32(data, where, chance.choice([0, 1, 2, 5, 6, 13, 0xFFFF, 0xFFFFFFFF, chance.getrandbits(32)]))
+        name = f"ext4-quota-damaged-{seed}.img"
+        variant(output, "ext4-quota.img", name, damaged_records)
+        expect(name, "survives", "random damage inside the quota files")
 
 
 def hostile_orphan_file(output):

@@ -16,7 +16,8 @@
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
 
-{ Host stand-in for the kernel clock (FileSystemImageTest): a fixed time. }
+{ Host stand-in for the kernel clock (FileSystemImageTest): a fixed time,
+  moved on only by the scenarios that wait (quota grace times). }
 unit Kernel.Clock;
 
 {$mode objfpc}
@@ -26,13 +27,16 @@ interface
 uses
   Runtime.Time;
 
+var
+  StandInClockAdvance: Int64 = 0;
+
 function CurrentWallClockTime: TUnixTime;
 
 implementation
 
 function CurrentWallClockTime: TUnixTime;
 begin
-  Result := 1700000000;
+  Result := 1700000000 + StandInClockAdvance;
 end;
 
 end.
