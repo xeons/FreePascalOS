@@ -20,10 +20,11 @@
   The host test262 expects (INTERPRETING.md, "Host-Defined Functions"):
   print, which the runner reads the asynchronous tests' results from,
   and the $262 object: createRealm (another realm sharing the runtime),
-  evalScript, detachArrayBuffer, gc, global and IsHTMLDDA (a function
+  evalScript, detachArrayBuffer, gc, global, IsHTMLDDA (a function
   with [[IsHTMLDDA]] that returns null, as document.all does for no
-  argument). $262.agent is left out: the engine has no shared-memory
-  agents (the runner skips the tests that use it).
+  argument) and agent, for this one agent (Test262.Agent: the engine
+  has no shared-memory agents; the runner skips the tests that start
+  others).
 
   Modules are files: a module's key is its path (the engine resolves
   "./x_FIXTURE.js" against the importing file's directory).
@@ -45,6 +46,8 @@ uses
   Js.Engine;
 
 type
+  TJsEngineArray = array of TJsEngine;
+
   TTestHost = class
   private
     FMainEngine: TJsEngine;
@@ -59,6 +62,8 @@ type
     { The engine whose realm a function was made in. }
     function EngineOf(R: TJsRealm): TJsEngine;
     function CreateRealm: TJsEngine;
+    { The main engine and those of the realms made. }
+    function Engines: TJsEngineArray;
     procedure AddPrinted(const Text: string);
     property MainEngine: TJsEngine read FMainEngine;
     { What print was given, one entry per call. }
@@ -77,7 +82,8 @@ uses
   Js.Compiler,
   Js.Lexer,
   Js.Interpreter,
-  Js.ArrayBuffers;
+  Js.ArrayBuffers,
+  Test262.Agent;
 
 var
   { The host of the test running in this process. }
@@ -211,6 +217,7 @@ begin
   HtmlDda := Engine.DefineFunction(Host, 'IsHTMLDDA', @HostHtmlDda, 0);
   HtmlDda.ObjectFlags := HtmlDda.ObjectFlags or ObjectHtmlDda;
   Engine.DefineValue(Host, 'global', JsObjectValue(Engine.GlobalObject));
+  InstallAgent(Engine, Host);
   Engine.DefineValue(Engine.GlobalObject, '$262', JsObjectValue(Host));
 end;
 
@@ -238,6 +245,17 @@ begin
   SetLength(FRealms, Length(FRealms) + 1);
   FRealms[High(FRealms)] := Result;
   Install(Result);
+end;
+
+function TTestHost.Engines: TJsEngineArray;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FRealms) + 1);
+  Result[0] := FMainEngine;
+  for Index := 0 to High(FRealms) do
+    Result[Index + 1] := FRealms[Index];
 end;
 
 procedure TTestHost.AddPrinted(const Text: string);

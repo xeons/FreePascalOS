@@ -81,7 +81,8 @@ uses
   Web.Fetch.Requests,
   Web.Fetch.CspChecks,
   Js.Functions,
-  Web.Bindings.UrlResolution;
+  Web.Bindings.UrlResolution,
+  Web.Script.EngineTimers;
 
 function TimersOf(Context: TBindingContext): TScriptTimers;
 begin

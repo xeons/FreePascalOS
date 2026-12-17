@@ -308,6 +308,14 @@ type
     Continuation: TJsValue;
   end;
 
+  { A timer of the engine's own (Atomics.waitAsync's timeout): its job
+    runs once JsMonotonicTime reaches Due. }
+  TJsTimer = record
+    Id: Integer;
+    Due: Double;
+    Job: TJsJob;
+  end;
+
   TJsCompileKind = (ckEval, ckFunction);
 
   { The host's HostEnsureCanCompileStrings (ECMAScript 19.2.1.2 with the
@@ -334,6 +342,9 @@ type
     FJobs: array of TJsJob;
     FJobHead: Integer;
     FJobCount: Integer;
+    FTimers: array of TJsTimer;
+    FTimerCount: Integer;
+    FLastTimerId: Integer;
     procedure MarkRoots(Tracer: TJsTracer);
   protected
     procedure TraceRealm(Tracer: TJsTracer); virtual;
@@ -424,6 +435,14 @@ type
       exception is left pending, the remaining jobs stay queued). }
     function RunJobs: Boolean;
     function PendingJobCount: Integer; inline;
+    { The engine's timers. The host's event loop runs RunDueTimers when
+      NextTimerDue (on JsMonotonicTime's clock; +Infinity: none) has
+      come, then the jobs. AddTimer gives the timer's id. }
+    function AddTimer(Delay: Double; Handler: TJsJobHandler; V0, V1, V2, V3: TJsValue): Integer;
+    procedure CancelTimer(Id: Integer);
+    function NextTimerDue: Double;
+    { Queues the jobs of the timers due (in the order they are due). }
+    procedure RunDueTimers;
 
     function NewObject(Prototype: TJsObject): TJsObject;
     function NewPlainObject: TJsObject;
@@ -463,6 +482,7 @@ implementation
 
 uses
   SysUtils,
+  Js.Platform,
   Js.BigIntegers;
 
 function JsAsObject(Value: TJsValue): TJsObject;
@@ -1905,6 +1925,8 @@ begin
   FJobCount := 0;
   FJobHead := 0;
   FJobs := nil;
+  FTimerCount := 0;
+  FTimers := nil;
 end;
 
 procedure TJsRealm.TraceRealm(Tracer: TJsTracer);
@@ -1917,6 +1939,8 @@ begin
     Tracer.MarkValues(@FJobs[Index].Values[0], 4);
     Tracer.MarkValue(FJobs[Index].Continuation);
   end;
+  for Index := 0 to FTimerCount - 1 do
+    Tracer.MarkValues(@FTimers[Index].Job.Values[0], 4);
   Tracer.MarkValue(ContinuationData);
   for Intrinsic := Low(TJsIntrinsic) to High(TJsIntrinsic) do
     if Intrinsics[Intrinsic] <> nil then
@@ -2051,6 +2075,73 @@ end;
 function TJsRealm.PendingJobCount: Integer;
 begin
   Result := FJobCount;
+end;
+
+function TJsRealm.AddTimer(Delay: Double; Handler: TJsJobHandler; V0, V1, V2, V3: TJsValue): Integer;
+var
+  Position: Integer;
+  Due: Double;
+begin
+  Due := JsMonotonicTime() + Delay;
+  if FTimerCount = Length(FTimers) then
+    System.SetLength(FTimers, FTimerCount * 2 + 4);
+  { Kept in the order they are due; equal ones in the order added. }
+  Position := FTimerCount;
+  while (Position > 0) and (FTimers[Position - 1].Due > Due) do
+  begin
+    FTimers[Position] := FTimers[Position - 1];
+    Dec(Position);
+  end;
+  Inc(FLastTimerId);
+  FTimers[Position].Id := FLastTimerId;
+  FTimers[Position].Due := Due;
+  FTimers[Position].Job.Handler := Handler;
+  FTimers[Position].Job.Values[0] := V0;
+  FTimers[Position].Job.Values[1] := V1;
+  FTimers[Position].Job.Values[2] := V2;
+  FTimers[Position].Job.Values[3] := V3;
+  FTimers[Position].Job.Continuation := JsUndefined;
+  Inc(FTimerCount);
+  Result := FLastTimerId;
+  if Assigned(JsTimerAdded) then
+    JsTimerAdded(Self, Due);
+end;
+
+procedure TJsRealm.CancelTimer(Id: Integer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to FTimerCount - 1 do
+    if FTimers[Index].Id = Id then
+    begin
+      if Index < FTimerCount - 1 then
+        Move(FTimers[Index + 1], FTimers[Index], (FTimerCount - 1 - Index) * SizeOf(TJsTimer));
+      Dec(FTimerCount);
+      Exit;
+    end;
+end;
+
+function TJsRealm.NextTimerDue: Double;
+begin
+  if FTimerCount = 0 then
+    Exit(BitsDouble(JsPositiveInfinityBits));
+  Result := FTimers[0].Due;
+end;
+
+procedure TJsRealm.RunDueTimers;
+var
+  Now: Double;
+  Job: TJsJob;
+begin
+  Now := JsMonotonicTime();
+  while (FTimerCount > 0) and (FTimers[0].Due <= Now) do
+  begin
+    Job := FTimers[0].Job;
+    Dec(FTimerCount);
+    if FTimerCount > 0 then
+      Move(FTimers[1], FTimers[0], FTimerCount * SizeOf(TJsTimer));
+    EnqueueJob(Job.Handler, Job.Values[0], Job.Values[1], Job.Values[2], Job.Values[3]);
+  end;
 end;
 
 function TJsRealm.NewObjectOfClass(ObjectType: TJsObjectClassType; Prototype: TJsObject;

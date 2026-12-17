@@ -133,6 +133,9 @@ type
     function SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer; override;
     function DeleteProperty(R: TJsRealm; Key: TJsValue): Integer; override;
     function OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsValueList): Boolean; override;
+    { Refused (0) unless the length is fixed: not length tracking, and
+      the buffer cannot shrink (fixed length or shared). }
+    function PreventExtensions(R: TJsRealm): Integer; override;
   end;
 
   TJsDataView = class(TJsObject)
@@ -734,6 +737,13 @@ begin
       Exit(False);
   end;
   Result := Data <> nil;
+end;
+
+function TJsTypedArray.PreventExtensions(R: TJsRealm): Integer;
+begin
+  if LengthTracking or (Buffer.Resizable and not Buffer.Shared) then
+    Exit(0);
+  Result := inherited PreventExtensions(R);
 end;
 
 function NewArrayBuffer(R: TJsRealm; Prototype: TJsObject; ByteLength: SizeInt; MaxByteLength: SizeInt;

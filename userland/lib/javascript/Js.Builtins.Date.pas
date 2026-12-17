@@ -209,10 +209,23 @@ begin
 end;
 
 function MakeTime(Hour, Minute, Second, Millisecond: Double): Double;
+var
+  Hours, Minutes, Seconds, Milliseconds: Double;
 begin
   if not (IsFiniteDouble(Hour) and IsFiniteDouble(Minute) and IsFiniteDouble(Second) and IsFiniteDouble(Millisecond)) then
     Exit(NaN_);
-  Result := Int(Hour) * 3600000.0 + Int(Minute) * 60000.0 + Int(Second) * 1000.0 + Int(Millisecond);
+  { Step by step in doubles: Int gives an extended on some hosts, whose
+    precision would change the sums. }
+  Hours := Int(Hour);
+  Minutes := Int(Minute);
+  Seconds := Int(Second);
+  Milliseconds := Int(Millisecond);
+  Hours := Hours * 3600000.0;
+  Minutes := Minutes * 60000.0;
+  Seconds := Seconds * 1000.0;
+  Result := Hours + Minutes;
+  Result := Result + Seconds;
+  Result := Result + Milliseconds;
 end;
 
 function MakeDay(Year, Month, Date: Double): Double;
@@ -239,7 +252,8 @@ function MakeDate(Day_, Time: Double): Double;
 begin
   if not (IsFiniteDouble(Day_) and IsFiniteDouble(Time)) then
     Exit(NaN_);
-  Result := Day_ * MillisecondsPerDay + Time;
+  Result := Day_ * MillisecondsPerDay;
+  Result := Result + Time;
 end;
 
 function TimeClip(Time: Double): Double;
@@ -416,6 +430,9 @@ begin
       Sign := 1;
     Inc(Position);
     if not Digits(6, Year) then
+      Exit;
+    { -000000 is not a year. }
+    if (Sign < 0) and (Year = 0) then
       Exit;
     Year := Year * Sign;
   end
@@ -684,6 +701,9 @@ begin
   Trimmed := Trim(Text);
   if ParseIso(Trimmed, Result) then
     Exit;
+  { Year -000000 is no year in either form. }
+  if Copy(Trimmed, 1, 7) = '-000000' then
+    Exit(NaN_);
   if ParseLoose(Trimmed, Result) then
     Exit;
   Result := NaN_;

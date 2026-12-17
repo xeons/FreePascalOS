@@ -368,6 +368,10 @@ begin
       Inc(Index, 3);
     end;
     CodePoint := Value;
+    { Overlong forms (fewer bytes would do) are not UTF-8. }
+    if ((Extra = 1) and (CodePoint < $80)) or ((Extra = 2) and (CodePoint < $800)) or
+      ((Extra = 3) and (CodePoint < $10000)) then
+      Exit(R.ThrowError(ekUri, 'URI malformed'));
     if (CodePoint >= $D800) and (CodePoint <= $DFFF) or (CodePoint > $10FFFF) then
       Exit(R.ThrowError(ekUri, 'URI malformed'));
     if CodePoint >= $10000 then
