@@ -421,6 +421,9 @@ begin
   RemoveListEntry(@Volume^.RootNode^.CacheLink);
   if Assigned(Volume^.Driver^.Unmount) then
     Volume^.Driver^.Unmount(Volume);
+  { Its batch of freed ranges goes with the driver data (the record
+    itself stays, see TVolume.IsGone). }
+  DetachVolumeDiscards(Volume);
   Volume^.IsUnmounted := True;
 end;
 
@@ -2491,6 +2494,9 @@ begin
   { Written back while it is still there: a gone volume writes nothing. }
   if not Volume^.IsReadOnly and Assigned(Volume^.Driver^.Sync) then
     Volume^.Driver^.Sync(Volume);
+  { What it freed goes to the disk too (a gone volume's batch is
+    dropped): SendVolumeDiscards flushes the cache first. }
+  SendVolumeDiscards(Volume);
   MarkVolumeGoneLocked(Volume);
   ReleaseMutex(Volume^.Lock);
   { What the driver wrote is in the cache; it goes to the disk now. }
