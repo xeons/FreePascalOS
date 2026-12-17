@@ -30,6 +30,12 @@
     orphans       removes files while they are open: some are closed,
                   the others are left for the next mount to free (as
                   after a crash), in the orphan file or on the list
+    journal       the image's journal holds a transaction debugfs wrote
+                  (it rewrote /replayed): the mount must have replayed it.
+                  Then files are written, and the last commit is left in
+                  the log as if the machine stopped: e2fsck must replay
+                  that log (written in the journal's checksum format)
+                  to the same files
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
@@ -55,8 +61,12 @@ implementation
 
 uses
   SysUtils,
+  Classes,
+  Process,
   Kernel.WallClock,
-  FileSystem.Types;
+  Io.BlockDevice,
+  FileSystem.Types,
+  FileSystem.Ext;
 
 procedure Note(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 begin
@@ -480,8 +490,75 @@ begin
   Note(Outcome, Driver^.Sync(Volume));
 end;
 
+{ --- Journal ------------------------------------------------------------------ }
+
+const
+  ReplayedPattern = 'REPLAYED-FROM-THE-JOURNAL'#10;
+  JournaledText = 'written through the journal'#10;
+  CrashText = 'this commit is only in the log'#10;
+
+function WriteNewFile(Volume: PVolume; const Name, Text: string; var Outcome: TImageOutcome): Boolean;
+var
+  Node: PNode;
+  Written: QWord;
+  Status: TFileSystemStatus;
+begin
+  Status := Volume^.Driver^.CreateNode(Volume^.RootNode, PChar(Name), NodeKindFile, nil, Node);
+  Note(Outcome, Status);
+  if Status <> StatusSuccess then
+    Exit(False);
+  Status := Volume^.Driver^.WriteFile(Node, 0, @Text[1], Length(Text), Written);
+  Note(Outcome, Status);
+  Volume^.Driver^.ReleaseNode(Node);
+  Result := Status = StatusSuccess;
+end;
+
+{ e2fsck replays the log of a copy of the volume as it is now; the
+  files must then read Expected. }
+procedure CheckReplayByE2fsck(Volume: PVolume; const Names, Expected: array of string; var Outcome: TImageOutcome);
+var
+  Path: string;
+  Stream: TFileStream;
+  Output: string;
+  ExitStatus: Integer;
+  Index: Integer;
+begin
+  Path := ExtractFilePath(ExpandFileName(ParamStr(ParamCount))) + 'journal-crash.img';
+  Stream := TFileStream.Create(Path, fmCreate);
+  try
+    Stream.WriteBuffer(Volume^.Device^.Image^, BlockDeviceSizeInBytes(Volume^.Device));
+  finally
+    Stream.Free;
+  end;
+  RunCommandInDir('', 'e2fsck', ['-fy', Path], Output, ExitStatus, [poStderrToOutPut]);
+  Expect(Outcome, ExitStatus in [0, 1], 'e2fsck -fy fails on the crashed volume: ' + Output);
+  RunCommandInDir('', 'e2fsck', ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
+  Expect(Outcome, ExitStatus = 0, 'the crashed volume is not clean after e2fsck replayed it: ' + Output);
+  for Index := 0 to High(Names) do
+  begin
+    RunCommandInDir('', 'debugfs', ['-R', 'cat /' + Names[Index], Path], Output, ExitStatus, []);
+    Expect(Outcome, Output = Expected[Index], Names[Index] + ' reads ' + Output + ' after e2fsck replayed the log');
+  end;
+  DeleteFile(Path);
+end;
+
+procedure JournalScenario(Volume: PVolume; var Outcome: TImageOutcome);
+begin
+  { The transaction debugfs left in the log was replayed at mount. }
+  ExpectContents(Volume, 'replayed', Copy(ReplayedPattern + ReplayedPattern, 1, 39), Outcome);
+  WriteNewFile(Volume, 'journaled.txt', JournaledText, Outcome);
+  WriteNewFile(Volume, 'to-be-renamed.txt', CrashText, Outcome);
+  Note(Outcome, Volume^.Driver^.Sync(Volume));
+  { The rename is committed to the log, never written in place. }
+  Expect(Outcome, SimulateCrashAfterNextCommit(Volume), 'the volume has no journal being written');
+  RenameName(Volume, Volume^.RootNode, 'to-be-renamed.txt', Volume^.RootNode, 'renamed-in-the-log.txt', Outcome);
+  CheckReplayByE2fsck(Volume, ['journaled.txt', 'renamed-in-the-log.txt'], [JournaledText, CrashText], Outcome);
+end;
+
 function FindExtScenario(const Name: string): TImageScenario;
 begin
+  if Name = 'journal' then
+    Exit(@JournalScenario);
   if Name = 'orphans' then
     Exit(@OrphansScenario);
   if Name = 'inline' then

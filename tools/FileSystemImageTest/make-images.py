@@ -215,6 +215,7 @@ def feature_images(output, staging):
     hostile_htree(output)
     hostile_extent_trees(output)
     inline_images(output)
+    journal_images(output)
     make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
@@ -225,6 +226,36 @@ def feature_images(output, staging):
     expect("ext4-orphan-list.img", "scenario-orphans", "files removed while open, on the classic list")
     make_ext(output, staging, "ext3-orphan-list.img", "-t", "ext3", "-J", "size=1", size_kib=8192)
     expect("ext3-orphan-list.img", "scenario-orphans", "the same on ext3")
+
+
+def journal_images(output):
+    """Volumes whose journal holds a transaction (debugfs wrote it,
+    replacing /replayed's block): plain, with v1, v2 and v3 checksums, with
+    32 and 64-bit block numbers, and with a fast commit area."""
+    staging = tempfile.mkdtemp(prefix="fs-image-journal-")
+    try:
+        with open(os.path.join(staging, "replayed"), "w") as file:
+            file.write("original contents of the replayed file\n")
+        pattern = os.path.join(staging, "..", os.path.basename(staging) + "-pattern")
+        with open(pattern, "wb") as file:
+            file.write(b"REPLAYED-FROM-THE-JOURNAL\n" * 40)
+        for name, options, journal_open, description in (
+                ("plain", ["-O", "^metadata_csum"], "jo", "no checksums"),
+                ("v1", ["-O", "^metadata_csum"], "jo -c", "version 1 checksums"),
+                ("v1-32", ["-O", "^metadata_csum,^64bit"], "jo -c", "version 1 checksums, 32-bit blocks"),
+                ("v2", [], "jo -c -v 2", "version 2 checksums"),
+                ("v2-32", ["-O", "^64bit"], "jo -c -v 2", "version 2 checksums, 32-bit blocks"),
+                ("v3", [], "jo -c -v 3", "version 3 checksums"),
+                ("fast-commit", ["-O", "fast_commit"], "jo -c -v 3", "a fast commit area")):
+            image_name = f"ext4-journal-{name}.img"
+            image = make_ext(output, staging, image_name, "-t", "ext4", "-J", "size=1", *options, size_kib=8192)
+            block = first_block(image, "/replayed")
+            run("debugfs", "-w", "-f", "-", image, stdin=f"{journal_open}\njw -b {block} {pattern}\njc\n")
+            assert "needs_recovery" in run("dumpe2fs", "-h", image)
+            expect(image_name, "scenario-journal", f"a transaction to replay, {description}; then a crash")
+        os.remove(pattern)
+    finally:
+        shutil.rmtree(staging)
 
 
 def hostile_orphan_file(output):
