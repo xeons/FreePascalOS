@@ -80,6 +80,9 @@ const
     (Js.SharedScripts): its inline caches do not keep their holders and
     prototypes alive. }
   CodeShared = 32768;
+  { Its arguments object is unmapped and its callee throws (strict
+    code, or parameters that are not simple). }
+  CodeUnmappedArguments = 65536;
 
 type
   PJsPropertyCacheExtra = ^TJsPropertyCacheExtra;

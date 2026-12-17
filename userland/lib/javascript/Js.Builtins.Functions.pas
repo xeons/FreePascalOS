@@ -236,6 +236,10 @@ end;
   3 async generator. }
 function FunctionConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+const
+  { The prototype of the function made, by the constructor's magic. }
+  KindPrototypes: array[0..3] of TJsIntrinsic = (inFunctionPrototype, inGeneratorFunctionPrototype,
+    inAsyncFunctionPrototype, inAsyncGeneratorFunctionPrototype);
 var
   Parameters, Body: UnicodeString;
   Index: Integer;
@@ -286,7 +290,7 @@ begin
   Closure := TJsInterpreterRealm(R).NewClosure(Code, nil);
   if (NewTarget <> JsUndefined) and (NewTarget <> JsObjectValue(Callee)) then
   begin
-    Prototype := PrototypeFromConstructor(R, NewTarget, inFunctionPrototype);
+    Prototype := PrototypeFromConstructor(R, NewTarget, KindPrototypes[Callee.Magic]);
     if Prototype = nil then
       Exit(JsException);
     Closure.Proto := Prototype;
@@ -311,7 +315,10 @@ begin
   DefineMethod(R, Prototype, 'bind', @FunctionPrototypeBind, 1);
   DefineMethod(R, Prototype, 'toString', @FunctionPrototypeToString, 0);
   DefineSymbolMethod(R, Prototype, wsHasInstance, '[Symbol.hasInstance]', @FunctionPrototypeHasInstance, 1, 0);
+  { %ThrowTypeError% is frozen. }
   Thrower := NewNativeFunction(R, '', @ThrowTypeErrorFunction, 0);
+  Thrower.DefineData(R, R.LengthKey, JsInteger(0), 0);
+  Thrower.DefineData(R, R.Atom(anName), R.Atom(anEmpty), 0);
   Thrower.PreventExtensions(R);
   R.Intrinsics[inThrowTypeError] := Thrower;
   Prototype.DefineAccessor(R, R.Atom(anCaller), JsObjectValue(Thrower), JsObjectValue(Thrower), PropertyConfigurable);
@@ -322,14 +329,17 @@ begin
   Constructor_ := DefineConstructor(R, nil, 'GeneratorFunction', @FunctionConstructor, 1, Hidden);
   Constructor_.Magic := 1;
   Constructor_.Proto := R.Intrinsics[inFunction];
+  Hidden.DefineData(R, R.Atom(anConstructor), JsObjectValue(Constructor_), PropertyConfigurable);
   Hidden := R.Intrinsics[inAsyncFunctionPrototype];
   Constructor_ := DefineConstructor(R, nil, 'AsyncFunction', @FunctionConstructor, 1, Hidden);
   Constructor_.Magic := 2;
   Constructor_.Proto := R.Intrinsics[inFunction];
+  Hidden.DefineData(R, R.Atom(anConstructor), JsObjectValue(Constructor_), PropertyConfigurable);
   Hidden := R.Intrinsics[inAsyncGeneratorFunctionPrototype];
   Constructor_ := DefineConstructor(R, nil, 'AsyncGeneratorFunction', @FunctionConstructor, 1, Hidden);
   Constructor_.Magic := 3;
   Constructor_.Proto := R.Intrinsics[inFunction];
+  Hidden.DefineData(R, R.Atom(anConstructor), JsObjectValue(Constructor_), PropertyConfigurable);
 end;
 
 end.

@@ -844,7 +844,7 @@ begin
   end;
   Result.DefineData(Self, LengthKey, JsInteger(Count), PropertyHidden);
   Result.DefineData(Self, Runtime.SymbolValue(wsIterator), JsObjectValue(Intrinsics[inArrayValues]), PropertyHidden);
-  if (Closure.Code.Flags and CodeStrict) <> 0 then
+  if (Closure.Code.Flags and CodeUnmappedArguments) <> 0 then
   begin
     Thrower := JsObjectValue(Intrinsics[inThrowTypeError]);
     Result.DefineAccessor(Self, Atom(anCallee), Thrower, Thrower, 0);

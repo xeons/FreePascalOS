@@ -311,6 +311,8 @@ begin
     Flags := Flags or CodeNeedsArguments;
   if FMappedArguments then
     Flags := Flags or CodeMappedArguments;
+  if FInfo.IsStrict or not FInfo.HasSimpleParameters then
+    Flags := Flags or CodeUnmappedArguments;
   FCode.Flags := Flags;
   FullName := FunctionFullName(FInfo, Name);
   FCode.Name := Runtime.Atoms.Intern(NewStringFromUnicode(Heap, FullName));
