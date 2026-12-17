@@ -41,6 +41,12 @@
                   added, a file unlinked, a file and a folder created, a
                   file cut short. Then a file is written in the new
                   folder
+    casefold      case-insensitive folders (utf8-12.1, strict): names found
+                  in other cases and normalization forms, in a small
+                  folder and an indexed one; names added (one that is
+                  not UTF-8 refused),
+                  removed by another case, a new folder inheriting the
+                  flag; the plain folder stays case-sensitive
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
@@ -625,8 +631,84 @@ begin
   Note(Outcome, Driver^.Sync(Volume));
 end;
 
+{ --- Case-insensitive folders ------------------------------------------------- }
+
+function CreateFileIn(Volume: PVolume; Directory: PNode; const Name: string): TFileSystemStatus;
+var
+  Node: PNode;
+begin
+  Node := nil;
+  Result := Volume^.Driver^.CreateNode(Directory, PChar(Name), NodeKindFile, nil, Node);
+  if Node <> nil then
+    Volume^.Driver^.ReleaseNode(Node);
+end;
+
+procedure CaseFoldScenario(Volume: PVolume; var Outcome: TImageOutcome);
+var
+  Driver: PFileSystemDriver;
+  Many, Sub: PNode;
+  Index: Integer;
+  Status: TFileSystemStatus;
+  Removed: PNode;
+begin
+  Driver := Volume^.Driver;
+  ExpectContents(Volume, 'folded/readme.txt', 'readme'#10, Outcome);
+  ExpectContents(Volume, 'folded/STRASSE.TXT', 'street'#10, Outcome);
+  { Decomposed, and in capitals. }
+  ExpectContents(Volume, 'folded/A'#$CC#$8A'NGSTRO'#$CC#$88'M', 'unit'#10, Outcome);
+  ExpectContents(Volume, 'plain/Case.txt', 'case'#10, Outcome);
+  Expect(Outcome, not NameExists(Volume, Volume^.RootNode, 'PLAIN'), 'the root folder ignores case');
+  if Lookup(Volume, Volume^.RootNode, 'folded-many', Many) <> StatusSuccess then
+  begin
+    Expect(Outcome, False, 'folded-many is not found');
+    Exit;
+  end;
+  for Index := 0 to 599 do
+    if Index mod 7 = 0 then
+      Expect(Outcome, NameExists(Volume, Many, Format('name-%.4d.txt', [Index])),
+        Format('name-%.4d.txt is not found', [Index]));
+  { New names, enough to split leaves; then each in another case. }
+  for Index := 0 to 399 do
+    Note(Outcome, CreateFileIn(Volume, Many, Format('Added-%.4d-'#$C3#$84'.dat', [Index])));
+  for Index := 0 to 399 do
+    if Index mod 5 = 0 then
+      Expect(Outcome, NameExists(Volume, Many, Format('ADDED-%.4d-a'#$CC#$88'.DAT', [Index])),
+        Format('added-%.4d is not found in capitals', [Index]));
+  { What the VFS looks up before it creates: the name is taken. }
+  Expect(Outcome, NameExists(Volume, Many, 'NAME-0001.txt'), 'NAME-0001.txt is not taken');
+  Status := CreateFileIn(Volume, Many, 'bad-'#$FF'.txt');
+  Expect(Outcome, Status = StatusInvalidName, 'a name that is not UTF-8 is added on a strict volume');
+  for Index := 0 to 99 do
+    if Lookup(Volume, Many, Format('NAME-%.4d.TXT', [Index * 3]), Removed) = StatusSuccess then
+    begin
+      Note(Outcome, Driver^.RemoveNode(Many, PChar(Format('name-%.4d.txt', [Index * 3])), Removed));
+      Driver^.ReleaseNode(Removed);
+    end
+    else
+      Expect(Outcome, False, Format('NAME-%.4d.TXT is not found', [Index * 3]));
+  Expect(Outcome, not NameExists(Volume, Many, 'Name-0003.TXT'), 'a removed name is still found');
+  Driver^.ReleaseNode(Many);
+
+  if Lookup(Volume, Volume^.RootNode, 'folded', Many) = StatusSuccess then
+  begin
+    Sub := nil;
+    Note(Outcome, Driver^.CreateNode(Many, 'Inner', NodeKindDirectory, nil, Sub));
+    if Sub <> nil then
+    begin
+      Note(Outcome, CreateFileIn(Volume, Sub, 'Deep.Txt'));
+      Driver^.ReleaseNode(Sub);
+    end;
+    Driver^.ReleaseNode(Many);
+  end;
+  Expect(Outcome, NameExists(Volume, Volume^.RootNode, 'folded'), 'folded is not found');
+  ExpectContents(Volume, 'folded/INNER/deep.txt', '', Outcome);
+  Note(Outcome, Driver^.Sync(Volume));
+end;
+
 function FindExtScenario(const Name: string): TImageScenario;
 begin
+  if Name = 'casefold' then
+    Exit(@CaseFoldScenario);
   if Name = 'fast-commits' then
     Exit(@FastCommitScenario);
   if Name = 'journal' then

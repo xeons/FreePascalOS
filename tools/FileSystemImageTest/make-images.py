@@ -181,6 +181,16 @@ HASH_NAMES = ["a", "hello", "x" * 31, "y" * 32, "z" * 33, "name-past-thirty-two-
               "abcdefghijklmnop", "abcdefghijklmnopq", "\u00e9t\u00e9", "\u00ff\u0080-high-bytes", "x" * 255]
 
 
+# Names whose case folding has something to show: full foldings that
+# lengthen, decompositions (precomposed and not, marks out of order),
+# Hangul, an ignorable, a character newer than Unicode 12.1 (not folded).
+CASEFOLD_NAMES = ["README.TXT", "readme.txt", "Stra\u00dfe", "STRASSE", "\u01c5emal", "\u0390", "\ufb03x",
+                  "\u00c5ngstr\u00f6m", "A\u030angstro\u0308m", "a\u0323\u0301", "a\u0301\u0323",
+                  "\ud55c\uae00", "a\u200bb", "a\U000e0002b", "\u2c2f", "\U0001e900", "\u0130stanbul",
+                  "\u03a3\u03af\u03c3\u03c5\u03c6\u03bf\u03c2", "\u1e9e", "\u1e9b\u0323", "\u01f0",
+                  "\U0001f600", "\uab70", "\u13a0", "\u00c6\u00d8\u00c5"]
+
+
 def directory_hashes(output, image):
     """Known answers for the htree name hashes, from debugfs dx_hash:
     lines of "VERSION SEED-WORDS HASH MINOR NAME-HEX"."""
@@ -194,6 +204,13 @@ def directory_hashes(output, image):
                 fields = text.split(" is ")[1].replace("(minor ", "").replace(")", "").split()
                 lines.append("%d %s %s %s %s" % (version, " ".join("%08x" % word for word in words),
                                                  fields[0][2:], fields[1][2:], name.encode().hex()))
+        # Case-insensitive folders hash the case folded name (utf8-12.1).
+        for name in CASEFOLD_NAMES:
+            for version in (1, 2):
+                text = debugfs(image, f"dx_hash -c -e utf8 -h {version} -s {seed} {name}")
+                fields = text.split(" is ")[-1].replace("(minor ", "").replace(")", "").split()
+                lines.append("%d %s %s %s %s casefold" % (version, " ".join("%08x" % word for word in words),
+                                                          fields[0][2:], fields[1][2:], name.encode().hex()))
     with open(os.path.join(output, "HASHES"), "w") as file:
         file.write("\n".join(lines) + "\n")
 
@@ -219,6 +236,7 @@ def feature_images(output, staging):
     journal_images(output)
     fast_commit_images(output)
     external_journal_images(output)
+    casefold_images(output)
     make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
@@ -556,6 +574,37 @@ def external_journal_images(output):
     journal[2048 + 0x100] ^= 0xFF
     write(os.path.join(output, "ext4-external-journal-stranger.img.journal"), journal)
     expect("ext4-external-journal-stranger.img", "readonly", "its journal device names another volume")
+
+
+def casefold_images(output):
+    """A volume with case folding (utf8-12.1, strict): two folders with
+    the casefold flag, one small, one indexed (e2fsck -D hashes the
+    folded names)."""
+    staging = tempfile.mkdtemp(prefix="fs-image-casefold-")
+    try:
+        os.makedirs(os.path.join(staging, "folded"))
+        os.makedirs(os.path.join(staging, "folded-many"))
+        os.makedirs(os.path.join(staging, "plain"))
+        for name, text in (("ReadMe.TXT", "readme\n"), ("Stra\u00dfe.txt", "street\n"),
+                           ("\u00c5ngstr\u00f6m", "unit\n")):
+            with open(os.path.join(staging, "folded", name), "w") as file:
+                file.write(text)
+        for index in range(600):
+            with open(os.path.join(staging, "folded-many", f"Name-{index:04d}.TXT"), "w") as file:
+                file.write(str(index))
+        with open(os.path.join(staging, "plain", "Case.txt"), "w") as file:
+            file.write("case\n")
+        image = make_ext(output, staging, "ext4-casefold.img", "-t", "ext4", "-O", "casefold",
+                         "-E", "encoding=utf8,encoding_flags=strict", "-N", "4096", size_kib=16384)
+    finally:
+        shutil.rmtree(staging)
+    for folder in ("/folded", "/folded-many"):
+        flags = int(debugfs(image, f"stat {folder}").split("Flags: ")[1].split()[0], 16)
+        run("debugfs", "-w", "-R", f"sif {folder} flags 0x{flags | 0x40000000:x}", image)
+    subprocess.run(["e2fsck", "-fyD", image], capture_output=True)
+    run("e2fsck", "-fn", image)
+    assert "Flags: 0x" in debugfs(image, "stat /folded-many")
+    expect("ext4-casefold.img", "scenario-casefold", "case-insensitive folders: lookups, names added and removed")
 
 
 def hostile_orphan_file(output):

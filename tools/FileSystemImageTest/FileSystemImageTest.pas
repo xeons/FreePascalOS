@@ -67,7 +67,8 @@ uses
   ImageHarness,
   ImageMutations,
   ExtScenarios,
-  FileSystem.Ext.DirectoryHash;
+  FileSystem.Ext.DirectoryHash,
+  Runtime.CaseFold;
 
 var
   Failures: Integer = 0;
@@ -242,7 +243,10 @@ var
   Word: Integer;
   Name: TBytes;
   Hash, Minor: LongWord;
+  Folded: TBytes;
+  FoldedLength: LongWord;
 begin
+  SetLength(Folded, MaximumFoldedLength);
   Lines := TStringList.Create;
   Fields := TStringList.Create;
   try
@@ -251,12 +255,15 @@ begin
     begin
       Fields.Clear;
       ExtractStrings([' '], [], PChar(Lines[Index]), Fields);
-      if Fields.Count <> 8 then
+      if (Fields.Count <> 8) and ((Fields.Count <> 9) or (Fields[8] <> 'casefold')) then
         Continue;
       for Word := 0 to 3 do
         Seed[Word] := LongWord(StrToInt64('$' + Fields[1 + Word]));
       SetLength(Name, Length(Fields[7]) div 2);
       HexToBin(PChar(Fields[7]), PChar(Name), Length(Name));
+      { A name that cannot be folded is hashed as it is. }
+      if (Fields.Count = 9) and FoldUtf8(@Name[0], Length(Name), @Folded[0], MaximumFoldedLength, FoldedLength) then
+        Name := Copy(Folded, 0, FoldedLength);
       Inc(Checks);
       if not ComputeDirectoryHash(StrToInt(Fields[0]), Seed, nil, @Name[0], Length(Name), Hash, Minor) or
          (Hash <> LongWord(StrToInt64('$' + Fields[5]))) or (Minor <> LongWord(StrToInt64('$' + Fields[6]))) then
