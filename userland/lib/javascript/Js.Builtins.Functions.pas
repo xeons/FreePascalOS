@@ -188,12 +188,34 @@ begin
   Result := JsObjectValue(Bound);
 end;
 
+{ A name NativeFunction syntax takes: an identifier name or a computed
+  [Symbol.x] one, after get or set for an accessor's. }
+function IsNativeFunctionName(const Name: string): Boolean;
+var
+  Text: string;
+  Index: Integer;
+begin
+  Text := Name;
+  if (Copy(Text, 1, 4) = 'get ') or (Copy(Text, 1, 4) = 'set ') then
+    Delete(Text, 1, 4);
+  if Text = '' then
+    Exit(False);
+  if (Text[1] = '[') and (Text[Length(Text)] = ']') then
+    Exit(Pos(']', Text) = Length(Text));
+  if Text[1] in ['0'..'9'] then
+    Exit(False);
+  for Index := 1 to Length(Text) do
+    if not (Text[Index] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '$', #128..#255]) then
+      Exit(False);
+  Result := True;
+end;
+
 function FunctionPrototypeToString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Target: TJsObject;
   Code: TJsCode;
-  NameValue: TJsValue;
+  Desc: TJsPropertyDescriptor;
   Name: string;
 begin
   if not JsIsCallable(This) then
@@ -206,10 +228,17 @@ begin
       Exit(JsStringValue(NewStringFromUnicode(R.Heap, Code.Source.Slice(Code.SourceStart,
         Code.SourceFinish - Code.SourceStart))));
   end;
+  { NativeFunction syntax: the name when it is one a property name can
+    be written as (a bound function's "bound f" is not), read without
+    running anything. }
   Name := '';
-  NameValue := Target.GetValue(R, R.Atom(anName));
-  if JsIsString(NameValue) then
-    Name := StringToUtf8(R.Heap, JsAsString(NameValue));
+  if not (Target is TJsBoundFunction) and (Target.GetOwnProperty(R, R.Atom(anName), Desc) > 0) and
+    ((Desc.Flags and PropertyAccessor) = 0) and JsIsString(Desc.Value) then
+  begin
+    Name := StringToUtf8(R.Heap, JsAsString(Desc.Value));
+    if not IsNativeFunctionName(Name) then
+      Name := '';
+  end;
   Result := R.NewString('function ' + Name + '() { [native code] }');
 end;
 
