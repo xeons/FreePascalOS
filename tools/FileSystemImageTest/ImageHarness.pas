@@ -64,13 +64,26 @@ type
     FreeAfterFill: QWord;
   end;
 
+  { A named piece of work for one image (ExtScenarios), run after the
+    writing pass; it notes what fails in Outcome. }
+  TImageScenario = procedure(Volume: PVolume; var Outcome: TImageOutcome);
+
 var
   { The writing pass also fills the volume with one file until a write
     is refused (and removes it). }
   FillVolume: Boolean = False;
+  { Run after the writing pass, if set. }
+  Scenario: TImageScenario = nil;
 
-{ Image is copied: the drivers write to the copy. }
+{ Image is copied: the drivers write to the copy, which is returned in
+  Final (after the second mount). }
 function RunImage(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome): Boolean;
+function RunImageKeeping(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome;
+  out Final: TBytes): Boolean;
+
+{ Notes a status in Outcome: the first failure, and whether the volume
+  was found corrupted. }
+procedure NoteOutcomeStatus(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 
 implementation
 
@@ -100,14 +113,19 @@ type
   end;
   PWalker = ^TWalker;
 
-procedure NoteStatus(Walker: PWalker; Status: TFileSystemStatus);
+procedure NoteOutcomeStatus(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 begin
   if (Status = StatusSuccess) or (Status = StatusEndOfDirectory) then
     Exit;
-  if Walker^.Outcome^.FirstError = StatusSuccess then
-    Walker^.Outcome^.FirstError := Status;
+  if Outcome.FirstError = StatusSuccess then
+    Outcome.FirstError := Status;
   if Status = StatusCorrupted then
-    Walker^.Outcome^.SawCorrupted := True;
+    Outcome.SawCorrupted := True;
+end;
+
+procedure NoteStatus(Walker: PWalker; Status: TFileSystemStatus);
+begin
+  NoteOutcomeStatus(Walker^.Outcome^, Status);
 end;
 
 procedure ReadWholeFile(Walker: PWalker; Node: PNode);
@@ -310,6 +328,8 @@ begin
       ExerciseWriting(Walker);
       if FillVolume then
         ExerciseFilling(Walker);
+      if Assigned(Scenario) then
+        Scenario(Volume, Outcome);
       WalkDirectory(Walker, Volume^.RootNode, 0);
     end;
   finally
@@ -358,6 +378,14 @@ end;
 
 function RunImage(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome): Boolean;
 var
+  Final: TBytes;
+begin
+  Result := RunImageKeeping(Image, DoWrites, Outcome, Final);
+end;
+
+function RunImageKeeping(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome;
+  out Final: TBytes): Boolean;
+var
   Device: TBlockDevice;
   Volume: TVolume;
   Leaked: Integer;
@@ -378,6 +406,9 @@ begin
 
   OperationCount := 0;
   OperationLimit := OperationsPerImage;
+  { Scenarios do far more than the walk (thousands of files). }
+  if Assigned(Scenario) then
+    OperationLimit := OperationsPerImage * 30;
   try
     MountAndWalk(@Volume, DoWrites, Outcome);
     { What the first mount wrote must leave a volume that mounts again
@@ -397,6 +428,9 @@ begin
   Leaked := ForgetKernelHeap;
   if (Outcome.Fault = '') and (Leaked > 0) then
     Outcome.Fault := IntToStr(Leaked) + ' kernel heap blocks leaked';
+  SetLength(Final, Length(Image));
+  if Length(Image) > 0 then
+    Move(Device.Image^, Final[0], Length(Image));
   FreeMem(Device.Image);
   Result := Outcome.Fault = '';
 end;

@@ -138,6 +138,154 @@ def make_ext(output, staging, name, *options, size_kib):
     return image
 
 
+def make_many_staging(folder, count):
+    os.makedirs(os.path.join(folder, "many"))
+    for index in range(count):
+        with open(os.path.join(folder, "many", f"file-{index:04d}"), "w") as file:
+            file.write(str(index))
+
+
+def indexed_ext(output, name, *options, size_kib):
+    """An ext volume whose folder "many" (600 names) has an htree index:
+    mke2fs -d writes folders linearly, e2fsck -D indexes them."""
+    staging = tempfile.mkdtemp(prefix="fs-image-many-")
+    try:
+        make_many_staging(staging, 600)
+        image = make_ext(output, staging, name, *options, size_kib=size_kib)
+    finally:
+        shutil.rmtree(staging)
+    subprocess.run(["e2fsck", "-fyD", image], capture_output=True)
+    run("e2fsck", "-fn", image)
+    assert "Flags: 0x" in debugfs(image, "stat /many")
+    return image
+
+
+HASH_NAMES = ["a", "hello", "x" * 31, "y" * 32, "z" * 33, "name-past-thirty-two-bytes-of-length-for-md4",
+              "abcdefghijklmnop", "abcdefghijklmnopq", "\u00e9t\u00e9", "\u00ff\u0080-high-bytes", "x" * 255]
+
+
+def directory_hashes(output, image):
+    """Known answers for the htree name hashes, from debugfs dx_hash:
+    lines of "VERSION SEED-WORDS HASH MINOR NAME-HEX"."""
+    seeds = ["00000000-0000-0000-0000-000000000000", "01234567-89ab-cdef-0011-223344556677"]
+    lines = []
+    for seed in seeds:
+        words = struct.unpack("<4I", bytes.fromhex(seed.replace("-", "")))
+        for name in HASH_NAMES:
+            for version in range(6):
+                text = debugfs(image, f"dx_hash -h {version} -s {seed} {name}")
+                fields = text.split(" is ")[1].replace("(minor ", "").replace(")", "").split()
+                lines.append("%d %s %s %s %s" % (version, " ".join("%08x" % word for word in words),
+                                                 fields[0][2:], fields[1][2:], name.encode().hex()))
+    with open(os.path.join(output, "HASHES"), "w") as file:
+        file.write("\n".join(lines) + "\n")
+
+
+def feature_images(output, staging):
+    """Volumes for the ext scenarios (ExtScenarios.pas): each is mounted,
+    driven hard through one feature, and checked with e2fsck."""
+    indexed_ext(output, "ext4-htree.img", "-t", "ext4", "-J", "size=1", "-N", "8192", size_kib=16384)
+    expect("ext4-htree.img", "scenario-htree", "an indexed folder grows two index levels, names move and go")
+    indexed_ext(output, "ext4-htree-plain.img", "-t", "ext4", "-J", "size=1", "-N", "8192", "-O",
+                "^metadata_csum", size_kib=16384)
+    expect("ext4-htree-plain.img", "scenario-htree", "the same without checksums")
+    indexed_ext(output, "ext3-htree.img", "-t", "ext3", "-J", "size=1", "-N", "8192", size_kib=16384)
+    expect("ext3-htree.img", "scenario-htree", "the same on ext3 (block maps)")
+    make_ext(output, staging, "ext4-deep.img", "-t", "ext4", "-J", "size=1", size_kib=24576)
+    expect("ext4-deep.img", "scenario-deep-extents", "files of 1500 extents: trees three levels deep")
+    make_ext(output, staging, "ext4-deep-plain.img", "-t", "ext4", "-J", "size=1", "-O", "^metadata_csum",
+             size_kib=24576)
+    expect("ext4-deep-plain.img", "scenario-deep-extents", "the same without checksums")
+    hostile_htree(output)
+    hostile_extent_trees(output)
+
+
+def hostile_htree(output):
+    """Damaged htree indexes. Lookups fall back to reading the folder
+    linearly, so these must only be survived (no hang, no crash)."""
+    base = os.path.join(output, "ext4-htree-plain.img")
+    block_size = 1024
+    root = first_block(base, "/many") * block_size
+
+    def root_byte(offset, value):
+        def change(data):
+            data[root + offset] = value
+        return change
+
+    def root_word(offset, value, width):
+        def change(data):
+            (put16 if width == 2 else put32)(data, root + offset, value)
+        return change
+
+    for name, change, description in (
+            ("levels", root_byte(30, 7), "an htree root claiming 7 index levels"),
+            ("info-length", root_byte(29, 200), "an htree root whose info length runs past the block"),
+            ("count", root_word(34, 0xFFFF, 2), "an htree root counting 65535 entries"),
+            ("limit", root_word(32, 0xFFFF, 2), "an htree root holding up to 65535 entries"),
+            ("child-past-end", root_word(32 + 8 + 4, 0xFFFFFF, 4), "an htree entry naming a block past the folder"),
+            ("child-self", root_word(32 + 8 + 4, 0, 4), "an htree entry naming the root itself")):
+        image_name = f"ext4-htree-{name}.img"
+        variant(output, "ext4-htree-plain.img", image_name, change)
+        expect(image_name, "survives", description)
+
+
+def hostile_extent_trees(output):
+    """Damaged extent trees below the inode: each must be noticed as
+    damage when the file is read."""
+    staging = tempfile.mkdtemp(prefix="fs-image-sparse-")
+    try:
+        with open(os.path.join(staging, "deep.bin"), "wb") as file:
+            for block in range(0, 3000, 2):
+                file.seek(block * 1024)
+                file.write(bytes([block % 251 + 1]) * 1024)
+        make_ext(output, staging, "ext4-sparse.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
+        make_ext(output, staging, "ext4-sparse-plain.img", "-t", "ext4", "-J", "size=1", "-O", "^metadata_csum",
+                 size_kib=8192)
+    finally:
+        shutil.rmtree(staging)
+    assert "Level Entries" in debugfs(os.path.join(output, "ext4-sparse.img"), "ex /deep.bin")
+    expect("ext4-sparse.img", "clean", "a file of 1500 extents, its tree two levels deep")
+
+    def tree_change(base, edit):
+        image = os.path.join(output, base)
+        number = inode_number(image, "/deep.bin")
+
+        def change(data):
+            inode = ext_inode_offset(data, number)
+            child = get32(data, inode + 40 + 12 + 4) | (get16(data, inode + 40 + 12 + 8) << 32)
+            edit(data, inode, child * 1024)
+        return change
+
+    def leaf_depth(data, inode, leaf):
+        put16(data, leaf + 6, 3)
+
+    def leaf_entries(data, inode, leaf):
+        put16(data, leaf + 2, get16(data, leaf + 4) + 1)
+
+    def leaf_loop(data, inode, leaf):
+        # The root claims two levels; the leaf, made an index, names itself.
+        put16(data, inode + 40 + 6, 2)
+        put16(data, leaf + 6, 1)
+        put32(data, leaf + 12 + 4, leaf // 1024)
+        put16(data, leaf + 12 + 8, 0)
+
+    def leaf_extent_past_end(data, inode, leaf):
+        put32(data, leaf + 12 + 8, 0x7FFFFFF0)
+
+    def leaf_checksum(data, inode, leaf):
+        data[leaf + 12 + 4] ^= 0x01
+
+    for base, name, edit, description in (
+            ("ext4-sparse-plain.img", "leaf-depth", leaf_depth, "an extent leaf claiming depth 3 under a depth-1 root"),
+            ("ext4-sparse-plain.img", "leaf-entries", leaf_entries, "an extent leaf with more entries than it holds"),
+            ("ext4-sparse-plain.img", "leaf-loop", leaf_loop, "an extent index block naming itself"),
+            ("ext4-sparse-plain.img", "leaf-past-end", leaf_extent_past_end, "a tree entry naming a block past the end of the volume"),
+            ("ext4-sparse.img", "leaf-checksum", leaf_checksum, "an extent leaf whose checksum does not match")):
+        image_name = f"ext4-extent-{name}.img"
+        variant(output, base, image_name, tree_change(base, edit))
+        expect(image_name, "corrupted", description)
+
+
 def ext_images(output, staging):
     # ext2 without the file type feature: names may claim 16-bit lengths.
     ext2 = make_ext(output, staging, "ext2.img", "-t", "ext2", "-O", "^filetype,^dir_index",
@@ -201,7 +349,7 @@ def ext_images(output, staging):
         put32(data, SUPERBLOCK + 0xE8, journal_inode)
         put16(data, ext_inode_offset(data, journal_inode) + 26, 0)
     variant(output, "ext4-plain.img", "ext4-orphan-journal.img", orphan_journal)
-    expect("ext4-orphan-journal.img", "clean", "the orphan list names the journal inode, without links")
+    expect("ext4-orphan-journal.img", "clean-damaged", "the orphan list names the journal inode, without links")
 
     def superblock_field(offset, value, width=4):
         def change(data):
@@ -566,6 +714,8 @@ def main():
     try:
         make_staging(staging)
         ext_images(output, staging)
+        feature_images(output, staging)
+        directory_hashes(output, os.path.join(output, "ext4.img"))
         fat_images(output, staging)
         exfat_images(output)
     finally:

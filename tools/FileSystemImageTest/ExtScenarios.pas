@@ -1,0 +1,334 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Work for FileSystemImageTest that drives one ext feature hard, named
+  in the manifest as "scenario-NAME":
+
+    htree         adds thousands of names to an indexed directory (leaf
+                  and index node splits, a second index level) and to a
+                  new one (which becomes indexed), renames and removes
+                  some, and checks every name is found or gone
+    deep-extents  writes a file in thousands of separate extents (an
+                  extent tree three levels deep), reads it back, cuts it
+                  short and checks it again
+
+  Each runs through the driver's entry points only; failures go into
+  the outcome (as a status, or StatusCorrupted when the volume answers
+  wrongly), and the test then runs e2fsck on the image.
+}
+unit ExtScenarios;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+uses
+  ImageHarness;
+
+{ The scenario called Name, nil if there is none. }
+function FindExtScenario(const Name: string): TImageScenario;
+
+implementation
+
+uses
+  SysUtils,
+  FileSystem.Types;
+
+procedure Note(var Outcome: TImageOutcome; Status: TFileSystemStatus);
+begin
+  NoteOutcomeStatus(Outcome, Status);
+end;
+
+{ A wrong answer from the volume counts as corruption. }
+procedure Expect(var Outcome: TImageOutcome; Condition: Boolean; const What: string);
+begin
+  if Condition then
+    Exit;
+  WriteLn('  scenario: ', What);
+  NoteOutcomeStatus(Outcome, StatusCorrupted);
+end;
+
+function Lookup(Volume: PVolume; Directory: PNode; const Name: string; out Found: PNode): TFileSystemStatus;
+begin
+  Result := Volume^.Driver^.Lookup(Directory, PChar(Name), Found);
+end;
+
+function NameExists(Volume: PVolume; Directory: PNode; const Name: string): Boolean;
+var
+  Found: PNode;
+begin
+  Result := Lookup(Volume, Directory, Name, Found) = StatusSuccess;
+  if Result then
+    Volume^.Driver^.ReleaseNode(Found);
+end;
+
+function CreateFile(Volume: PVolume; Directory: PNode; const Name: string; var Outcome: TImageOutcome): Boolean;
+var
+  Created: PNode;
+  Status: TFileSystemStatus;
+begin
+  Status := Volume^.Driver^.CreateNode(Directory, PChar(Name), NodeKindFile, nil, Created);
+  Note(Outcome, Status);
+  Result := Status = StatusSuccess;
+  if Result then
+    Volume^.Driver^.ReleaseNode(Created);
+end;
+
+function RemoveName(Volume: PVolume; Directory: PNode; const Name: string; var Outcome: TImageOutcome): Boolean;
+var
+  Found: PNode;
+  Status: TFileSystemStatus;
+begin
+  Status := Lookup(Volume, Directory, Name, Found);
+  Note(Outcome, Status);
+  if Status <> StatusSuccess then
+    Exit(False);
+  Status := Volume^.Driver^.RemoveNode(Directory, PChar(Name), Found);
+  Note(Outcome, Status);
+  Volume^.Driver^.ReleaseNode(Found);
+  Result := Status = StatusSuccess;
+end;
+
+function RenameName(Volume: PVolume; Source: PNode; const SourceName: string; Target: PNode;
+  const TargetName: string; var Outcome: TImageOutcome): Boolean;
+var
+  Found: PNode;
+  Status: TFileSystemStatus;
+begin
+  Status := Lookup(Volume, Source, SourceName, Found);
+  Note(Outcome, Status);
+  if Status <> StatusSuccess then
+    Exit(False);
+  Status := Volume^.Driver^.RenameNode(Source, PChar(SourceName), Found, Target, PChar(TargetName));
+  Note(Outcome, Status);
+  Volume^.Driver^.ReleaseNode(Found);
+  Result := Status = StatusSuccess;
+end;
+
+{ --- htree ---------------------------------------------------------------- }
+
+function ManyName(Index: Integer): string;
+begin
+  Result := Format('entry-%.5d-with-a-name-long-enough-to-fill-blocks', [Index]);
+end;
+
+{ Fills Directory with Count names, then removes every third, renames
+  every seventh (half within it, half to the root), and checks each. }
+procedure ExerciseIndexedDirectory(Volume: PVolume; Directory: PNode; Count: Integer; const Tag: string;
+  var Outcome: TImageOutcome);
+var
+  Root: PNode;
+  Index: Integer;
+  Name: string;
+begin
+  Root := Volume^.RootNode;
+  for Index := 0 to Count - 1 do
+    if not CreateFile(Volume, Directory, ManyName(Index), Outcome) then
+      Exit;
+  for Index := 0 to Count - 1 do
+    Expect(Outcome, NameExists(Volume, Directory, ManyName(Index)), 'added name not found: ' + ManyName(Index));
+  Index := 0;
+  while Index < Count do
+  begin
+    if not RemoveName(Volume, Directory, ManyName(Index), Outcome) then
+      Exit;
+    Inc(Index, 3);
+  end;
+  Index := 1;
+  while Index < Count do
+  begin
+    if (Index mod 3) <> 0 then
+    begin
+      if (Index mod 2) = 0 then
+        Name := 'renamed-' + ManyName(Index)
+      else
+        Name := 'moved-' + Tag + IntToStr(Index);
+      if (Index mod 2) = 0 then
+        RenameName(Volume, Directory, ManyName(Index), Directory, Name, Outcome)
+      else
+        RenameName(Volume, Directory, ManyName(Index), Root, Name, Outcome);
+    end;
+    Inc(Index, 7);
+  end;
+  for Index := 0 to Count - 1 do
+  begin
+    Name := ManyName(Index);
+    if (Index mod 3) = 0 then
+      Expect(Outcome, not NameExists(Volume, Directory, Name), 'removed name still found: ' + Name)
+    else if (Index mod 7) = 1 then
+    begin
+      Expect(Outcome, not NameExists(Volume, Directory, Name), 'renamed name still found: ' + Name);
+      if (Index mod 2) = 0 then
+        Expect(Outcome, NameExists(Volume, Directory, 'renamed-' + Name), 'new name not found: renamed-' + Name)
+      else
+        Expect(Outcome, NameExists(Volume, Root, 'moved-' + Tag + IntToStr(Index)), 'moved name not found');
+    end
+    else
+      Expect(Outcome, NameExists(Volume, Directory, Name), 'name lost: ' + Name);
+  end;
+end;
+
+procedure HtreeScenario(Volume: PVolume; var Outcome: TImageOutcome);
+var
+  Many: PNode;
+  Fresh: PNode;
+  Status: TFileSystemStatus;
+begin
+  { "many" was indexed by e2fsck -D when the image was made. }
+  Status := Lookup(Volume, Volume^.RootNode, 'many', Many);
+  Note(Outcome, Status);
+  if Status = StatusSuccess then
+  begin
+    ExerciseIndexedDirectory(Volume, Many, 3000, 'many-', Outcome);
+    Volume^.Driver^.ReleaseNode(Many);
+  end;
+  { A new directory: linear, then indexed when its block fills. }
+  Status := Volume^.Driver^.CreateNode(Volume^.RootNode, 'fresh', NodeKindDirectory, nil, Fresh);
+  Note(Outcome, Status);
+  if Status = StatusSuccess then
+  begin
+    ExerciseIndexedDirectory(Volume, Fresh, 2500, 'fresh-', Outcome);
+    Volume^.Driver^.ReleaseNode(Fresh);
+  end;
+  Note(Outcome, Volume^.Driver^.Sync(Volume));
+end;
+
+{ --- Deep extent trees ---------------------------------------------------- }
+
+const
+  ExtentScenarioBlock = 1024;
+
+procedure FillPattern(var Buffer: array of Byte; Block: Integer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Buffer) do
+    Buffer[Index] := Byte((Block * 7 + Index) and $FF);
+end;
+
+{ Every other block is written, so each written block is its own extent. }
+procedure CheckSparseFile(Volume: PVolume; Node: PNode; Blocks: Integer; var Outcome: TImageOutcome);
+var
+  Buffer: array[0..ExtentScenarioBlock - 1] of Byte;
+  Expected: array[0..ExtentScenarioBlock - 1] of Byte;
+  Block: Integer;
+  BytesRead: QWord;
+  Status: TFileSystemStatus;
+begin
+  Block := 0;
+  while Block < Blocks do
+  begin
+    Status := Volume^.Driver^.ReadFile(Node, QWord(Block) * ExtentScenarioBlock, @Buffer[0], SizeOf(Buffer),
+      BytesRead);
+    Note(Outcome, Status);
+    if Status <> StatusSuccess then
+      Exit;
+    if (Block mod 2) = 0 then
+      FillPattern(Expected, Block)
+    else
+      FillChar(Expected, SizeOf(Expected), 0);
+    if (BytesRead <> SizeOf(Buffer)) or not CompareMem(@Buffer[0], @Expected[0], SizeOf(Buffer)) then
+    begin
+      Expect(Outcome, False, Format('block %d of the sparse file reads back wrong', [Block]));
+      Exit;
+    end;
+    Inc(Block);
+  end;
+end;
+
+procedure DeepExtentsScenario(Volume: PVolume; var Outcome: TImageOutcome);
+const
+  { 1500 extents: more than a tree of depth 1 holds with 1 KiB blocks
+    (4 x 84). }
+  WrittenBlocks = 3000;
+  ShortBlocks = 400;
+var
+  Driver: PFileSystemDriver;
+  Node: PNode;
+  Buffer: array[0..ExtentScenarioBlock - 1] of Byte;
+  Block: Integer;
+  Written: QWord;
+  Status: TFileSystemStatus;
+begin
+  Driver := Volume^.Driver;
+  Status := Driver^.CreateNode(Volume^.RootNode, 'sparse.bin', NodeKindFile, nil, Node);
+  Note(Outcome, Status);
+  if Status <> StatusSuccess then
+    Exit;
+  Block := 0;
+  while Block < WrittenBlocks do
+  begin
+    FillPattern(Buffer, Block);
+    Status := Driver^.WriteFile(Node, QWord(Block) * ExtentScenarioBlock, @Buffer[0], SizeOf(Buffer), Written);
+    Note(Outcome, Status);
+    if Status <> StatusSuccess then
+      Break;
+    Inc(Block, 2);
+  end;
+  CheckSparseFile(Volume, Node, WrittenBlocks - 1, Outcome);
+  { Cut short: the tree shrinks again. }
+  Note(Outcome, Driver^.SetFileSize(Node, QWord(ShortBlocks) * ExtentScenarioBlock));
+  CheckSparseFile(Volume, Node, ShortBlocks, Outcome);
+  Driver^.ReleaseNode(Node);
+  { A second file kept deep for e2fsck, and one grown and removed. }
+  Status := Driver^.CreateNode(Volume^.RootNode, 'deep.bin', NodeKindFile, nil, Node);
+  Note(Outcome, Status);
+  if Status = StatusSuccess then
+  begin
+    Block := 0;
+    while Block < WrittenBlocks do
+    begin
+      FillPattern(Buffer, Block);
+      Note(Outcome, Driver^.WriteFile(Node, QWord(Block) * ExtentScenarioBlock, @Buffer[0], SizeOf(Buffer),
+        Written));
+      Inc(Block, 2);
+    end;
+    CheckSparseFile(Volume, Node, WrittenBlocks - 1, Outcome);
+    Driver^.ReleaseNode(Node);
+  end;
+  Status := Driver^.CreateNode(Volume^.RootNode, 'gone.bin', NodeKindFile, nil, Node);
+  Note(Outcome, Status);
+  if Status = StatusSuccess then
+  begin
+    Block := 0;
+    while Block < WrittenBlocks do
+    begin
+      FillPattern(Buffer, Block);
+      Note(Outcome, Driver^.WriteFile(Node, QWord(Block) * ExtentScenarioBlock, @Buffer[0], SizeOf(Buffer),
+        Written));
+      Inc(Block, 2);
+    end;
+    Note(Outcome, Driver^.RemoveNode(Volume^.RootNode, 'gone.bin', Node));
+    Driver^.ReleaseNode(Node);
+  end;
+  Note(Outcome, Driver^.Sync(Volume));
+end;
+
+function FindExtScenario(const Name: string): TImageScenario;
+begin
+  if Name = 'htree' then
+    Result := @HtreeScenario
+  else if Name = 'deep-extents' then
+    Result := @DeepExtentsScenario
+  else
+    Result := nil;
+end;
+
+end.

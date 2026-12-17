@@ -29,6 +29,8 @@
       Each line of MANIFEST is "IMAGE EXPECTATION DESCRIPTION": the image
       (made by make-images.py, relative to the manifest), then one of
         clean      mounts writable; walking and writing find no error
+        clean-damaged  the same, for an image damaged on purpose (so
+                   e2fsck is not asked about it afterwards)
         readonly   mounts, read-only
         refuse     no driver mounts it
         corrupted  StatusCorrupted, at the mount or while walking
@@ -36,6 +38,13 @@
         fills      mounts writable, and one file takes the free space the
                    driver reports before a write is refused (NoSpace),
                    leaving almost none
+        scenario-NAME  mounts writable and the ext scenario NAME
+                   (ExtScenarios) runs without an error
+      An ext volume written by a clean, fills or scenario run must then
+      pass "e2fsck -fn" (FS_IMAGE_KEEP set keeps what was written).
+    FileSystemImageTest --hashes HASHES
+      Checks the htree name hashes against known answers (from debugfs,
+      by make-images.py).
     FileSystemImageTest --fuzz IMAGE ITERATIONS SEED
       Damages copies of IMAGE at random (bytes, words set to extremes,
       runs of zeros) and runs each; any fault fails.
@@ -50,9 +59,13 @@ program FileSystemImageTest;
 uses
   SysUtils,
   Classes,
+  Process,
+  Runtime.Checksums,
   FileSystem.Types,
   ImageHarness,
-  ImageMutations;
+  ImageMutations,
+  ExtScenarios,
+  FileSystem.Ext.DirectoryHash;
 
 var
   Failures: Integer = 0;
@@ -92,7 +105,7 @@ end;
 
 function OutcomeMeets(const Outcome: TImageOutcome; const Expectation: string): Boolean;
 begin
-  if Expectation = 'clean' then
+  if (Expectation = 'clean') or (Expectation = 'clean-damaged') then
     Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess)
   else if Expectation = 'readonly' then
     Result := Outcome.Mounted and Outcome.IsReadOnly
@@ -100,6 +113,8 @@ begin
     Result := not Outcome.Mounted
   else if Expectation = 'corrupted' then
     Result := (not Outcome.Mounted and (Outcome.MountStatus = StatusCorrupted)) or Outcome.SawCorrupted
+  else if Copy(Expectation, 1, 9) = 'scenario-' then
+    Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess)
   else if Expectation = 'survives' then
     Result := True
   else if Expectation = 'fills' then
@@ -113,6 +128,44 @@ begin
     raise Exception.Create('unknown expectation ' + Expectation);
 end;
 
+procedure SaveImage(const Path: string; const Data: TBytes);
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(Path, fmCreate);
+  try
+    if Length(Data) > 0 then
+      Stream.WriteBuffer(Data[0], Length(Data));
+  finally
+    Stream.Free;
+  end;
+end;
+
+{ e2fsck must find nothing to fix in what the driver wrote. The image is
+  kept (as after-NAME) when it does. }
+procedure CheckWithE2fsck(const ManifestPath, ImageName: string; const Final: TBytes);
+var
+  Path: string;
+  Output: string;
+  ExitStatus: Integer;
+begin
+  Path := ExtractFilePath(ManifestPath) + 'after-' + ImageName;
+  SaveImage(Path, Final);
+  Output := '';
+  ExitStatus := -1;
+  RunCommandInDir('', 'e2fsck', ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
+  if ExitStatus <> 0 then
+    Fail(Format('%s: e2fsck -fn exits with %d on what the driver wrote (kept as %s):%s%s',
+      [ImageName, ExitStatus, Path, LineEnding, Output]))
+  else if GetEnvironmentVariable('FS_IMAGE_KEEP') = '' then
+    DeleteFile(Path);
+end;
+
+function ExpectationWrites(const Expectation: string): Boolean;
+begin
+  Result := (Expectation = 'clean') or (Expectation = 'fills') or (Copy(Expectation, 1, 9) = 'scenario-');
+end;
+
 procedure RunManifest(const ManifestPath: string);
 var
   Lines: TStringList;
@@ -122,6 +175,7 @@ var
   ImagePath: string;
   Expectation: string;
   Description: string;
+  Final: TBytes;
 begin
   Lines := TStringList.Create;
   Fields := TStringList.Create;
@@ -140,11 +194,59 @@ begin
       Description := Copy(Lines[Index], Length(Fields[0]) + Length(Fields[1]) + 3, MaxInt);
       Inc(Checks);
       FillVolume := Expectation = 'fills';
-      if not RunImage(LoadImage(ImagePath), True, Outcome) then
+      Scenario := nil;
+      if Copy(Expectation, 1, 9) = 'scenario-' then
+      begin
+        Scenario := FindExtScenario(Copy(Expectation, 10, MaxInt));
+        if not Assigned(Scenario) then
+        begin
+          Fail(Format('%s: no scenario %s', [Fields[0], Expectation]));
+          Continue;
+        end;
+      end;
+      if not RunImageKeeping(LoadImage(ImagePath), True, Outcome, Final) then
         Fail(Format('%s (%s): %s', [Fields[0], Description, Outcome.Fault]))
       else if not OutcomeMeets(Outcome, Expectation) then
         Fail(Format('%s (%s): expected %s, got %s', [Fields[0], Description, Expectation,
-          DescribeOutcome(Outcome)]));
+          DescribeOutcome(Outcome)]))
+      else if ExpectationWrites(Expectation) and (Outcome.DriverName = 'ext2/3/4') then
+        CheckWithE2fsck(ManifestPath, Fields[0], Final);
+    end;
+  finally
+    Fields.Free;
+    Lines.Free;
+  end;
+end;
+
+procedure CheckHashes(const Path: string);
+var
+  Lines: TStringList;
+  Fields: TStringList;
+  Index: Integer;
+  Seed: TDirectoryHashSeed;
+  Word: Integer;
+  Name: TBytes;
+  Hash, Minor: LongWord;
+begin
+  Lines := TStringList.Create;
+  Fields := TStringList.Create;
+  try
+    Lines.LoadFromFile(Path);
+    for Index := 0 to Lines.Count - 1 do
+    begin
+      Fields.Clear;
+      ExtractStrings([' '], [], PChar(Lines[Index]), Fields);
+      if Fields.Count <> 8 then
+        Continue;
+      for Word := 0 to 3 do
+        Seed[Word] := LongWord(StrToInt64('$' + Fields[1 + Word]));
+      SetLength(Name, Length(Fields[7]) div 2);
+      HexToBin(PChar(Fields[7]), PChar(Name), Length(Name));
+      Inc(Checks);
+      if not ComputeDirectoryHash(StrToInt(Fields[0]), Seed, nil, @Name[0], Length(Name), Hash, Minor) or
+         (Hash <> LongWord(StrToInt64('$' + Fields[5]))) or (Minor <> LongWord(StrToInt64('$' + Fields[6]))) then
+        Fail(Format('hash version %s of %s: %.8x %.8x, debugfs says %s %s',
+          [Fields[0], Fields[7], Hash, Minor, Fields[5], Fields[6]]));
     end;
   finally
     Fields.Free;
@@ -186,8 +288,13 @@ begin
 end;
 
 begin
+  { The ext driver checks and writes CRC32C checksums; the kernel builds
+    their tables at startup. }
+  InitializeChecksums;
   if (ParamCount = 4) and (ParamStr(1) = '--fuzz') then
     RunFuzz(ParamStr(2), StrToInt(ParamStr(3)), LongWord(StrToInt64(ParamStr(4))))
+  else if (ParamCount = 2) and (ParamStr(1) = '--hashes') then
+    CheckHashes(ParamStr(2))
   else if ParamCount = 1 then
     RunManifest(ParamStr(1))
   else
