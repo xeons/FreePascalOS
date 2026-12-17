@@ -193,9 +193,89 @@ an NVMe disk (ext4, batched discards) and a virtio disk (FAT16, fstrim)
 attached with `discard=unmap` shrink back after a 24 MiB file was
 written and removed.
 
-ext volumes are mounted read-only if they use features the
-driver cannot keep consistent (bigalloc, quota, encryption, case folding,
-multiple-mount protection).
+ext volumes are mounted read-only if they use features the driver
+cannot keep consistent (multiple-mount protection, an unknown case
+folding encoding, quota files it cannot use), and when fast commits
+would have to be replayed on a volume with bigalloc, quotas or
+encryption (the replay writes names and blocks the plain way).
+
+**Bigalloc** (ext4's clusters of 2^n blocks, `FileSystem.Ext.Allocation`):
+the bitmaps have a bit per cluster, the group descriptors count free
+clusters and the superblock free blocks. A file's logical cluster lives
+in one physical cluster at the same offset (block `l` of a file is at
+`l mod ratio` within its cluster): a new block goes into the cluster its
+neighbours already took (`ListClusterOf`), else a fresh cluster is
+taken, and `i_blocks` grows by a whole cluster. Each extent tree or
+attribute block takes a cluster of its own. A cluster is freed when no
+block of the file is left in it (truncation keeps the cluster a kept
+block shares). Block-mapped files cannot hold clusters. The superblock
+geometry is checked (clusters per group times the ratio is the blocks
+per group, a cluster at most 2^16 blocks, the first data block 0, which
+puts the group descriptors after block 0 even with 1 KiB blocks). The
+`bigalloc` scenario fills and frees files sharing clusters, and e2fsck
+checks the result.
+
+**Quotas** (`FileSystem.Ext.QuotaFile`, `FileSystem.Ext.Quota`; ext4's
+quota and project features): the user, group and project quota inodes
+the superblock names hold the version 2 (revision 1) quota format: a
+header, a radix tree four levels deep (a byte of the id per level) of
+1 KiB blocks, and data blocks of 72-byte records with the limits and
+the use (space in bytes, inodes). Every allocation and free charges the
+owner's, group's and project's records (`ChargeNode`, from the block
+count changes and inode allocation), creating records as needed, so
+e2fsck finds the use it counts. Hard limits are enforced, and soft ones
+once their grace time (from the quota file) is over: a write past them
+or a new inode fails with `StatusNoSpace` (there is no quota status).
+Root is not exempt. Files and folders in a folder with the project
+inherit flag get its project; names move into such a folder only from
+the same project (`StatusCrossesVolumes`, Linux's EXDEV). Owner and
+group changes move the use. The quota files' writes are journaled.
+Damaged quota files (header, sizes, tree pointers, free lists) make the
+volume read-only or the change `StatusCorrupted`. The `quota` scenario
+writes against limits make-images.py put in the files, moving the
+stand-in clock past a grace time.
+
+**Encryption** (`FileSystem.Encryption`, `FileSystem.EncryptionKeys`,
+`FileSystem.Ext.Encryption`, `FileSystem.Ext.EncryptedNames`; ext4's
+encrypt feature with Linux's fscrypt version 2 policies): AES-256-XTS
+for contents (the tweak is the logical block number), AES-256-CTS-CBC
+for names and link targets (zero IV, names padded with NULs to the
+policy's 4-32 bytes and at least 16), and per-file keys derived with
+HKDF-SHA512 from the master key and the 16-byte nonce in each inode's
+context (the attribute "c" of index 9 in the inode, so inodes larger
+than 128 bytes; `FileSystem.Ext.InodeAttributes` reads and adds such
+in-inode attributes for this and for inline data). The ciphers are in
+`kernel/cryptography` (constant-time AES with a computed S-box, XTS,
+CTS-CBC, SHA-256, SHA-512, HMAC, HKDF; `make kernel-crypto-test` checks
+them against FIPS 197, IEEE 1619, RFC 3962 and RFC 4231 vectors and
+answers from Python's hashlib and openssl). Master keys are added and
+removed by root through `CallEncryptionRequest` (Abi.Encryption.inc,
+`Processes.EncryptionCalls`; one store for the whole system, where
+Linux has one per file system); the store keeps the HKDF pseudorandom
+key, never the key, and identifiers are derived as Linux does. The same
+call lets a folder's owner give an empty folder a policy and anyone read
+a policy (`TFileSystemDriver.SetEncryptionPolicy`,
+`GetEncryptionPolicy`, `FileSystem.EncryptionPolicies`); the
+`encryption` command adds keys and sets policies. New files, folders
+and links in an encrypted folder get its policy with a random nonce; an
+unencrypted file or one of another policy cannot be moved or linked
+in (`StatusCrossesVolumes`). Without its key a folder lists no-key
+names (base64url of the ciphertext, or of its first 149 bytes and the
+SHA-256 of the rest), which find their files (by hash, or for long ones
+by a search of every block) and can be removed; reading, writing and
+creating there fail with `StatusAccessDenied` (Linux's ENOKEY). Node
+keys are derived on first use and dropped when the key store changes,
+so a removed key stops working on the next access, open files
+included. Only those modes and no optional flags (direct keys,
+inode-number IVs) are supported; folders both encrypted and
+case-insensitive are refused, and a block of zeros on disk is taken as
+a block just allocated (plain zeros) when part of it is written. The
+images are encrypted by `make-images.py` with its own reference
+(`fscrypt_reference.py`: hashlib, hmac and the openssl command), and
+the `encryption` scenario reads them with the key, writes new files,
+folders and links (partial blocks, holes, cuts), sets policies, moves
+files, then removes the key and works through no-key names; e2fsck then
+checks names, policies and links on a volume with metadata checksums.
 
 **Indexed directories** (htree, `FileSystem.Ext.DirectoryIndex`) are read
 and written. The name hashes (`FileSystem.Ext.DirectoryHash`: legacy,
@@ -354,8 +434,9 @@ damage one checksummed structure each, htree roots, extent tree blocks,
 inline attribute areas and fast commits (checksums right, contents
 hostile or damaged at random); `casefold` looks names up in other cases
 and normalization forms in a small and an indexed case-insensitive
-folder, adds hundreds (splitting leaves), removes some by another case.
-An image with `IMAGE.journal` next to it
+folder, adds hundreds (splitting leaves), removes some by another case;
+`bigalloc`, `quota` and `encryption` are described with their features
+above. An image with `IMAGE.journal` next to it
 gets that as a second block device (a journal device; `e2fsck -j`);
 `FS_IMAGE_DEBUG=1` shows the drivers' messages.
 

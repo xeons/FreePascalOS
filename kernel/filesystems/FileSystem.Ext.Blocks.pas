@@ -80,7 +80,8 @@ uses
   FileSystem.Ext.ExtentList,
   FileSystem.Ext.InlineData,
   FileSystem.Ext.Allocation,
-  FileSystem.Ext.Quota;
+  FileSystem.Ext.Quota,
+  FileSystem.Ext.Encryption;
 
 function NodeUsesExtents(Node: PExtNode): Boolean;
 begin
@@ -812,13 +813,19 @@ begin
   IsFileData := (InodeRecord(Node)^.Mode and ModeTypeMask) = ModeTypeRegular;
 
   { Small files may live inside the inode (FileSystem.Ext.InlineData);
-    they are moved to blocks before they are written. }
+    they are moved to blocks before they are written. Encrypted files
+    never are (Linux keeps them out of the inode). }
   if NodeHasInlineData(Node) then
   begin
+    if NodeIsEncrypted(Node) then
+      Exit(StatusUnsupported);
     if IsWrite then
       Exit(StatusUnsupported);
     Exit(ReadInlineData(Node, Offset, ByteCount, Buffer));
   end;
+
+  if IsFileData and NodeIsEncrypted(Node) then
+    Exit(TransferEncryptedData(Node, Offset, ByteCount, Buffer, IsWrite));
 
   while ByteCount > 0 do
   begin

@@ -45,7 +45,8 @@ uses
   FileSystem.Ext.Volume,
   FileSystem.Ext.Directories,
   FileSystem.Ext.Write,
-  FileSystem.Ext.Quota;
+  FileSystem.Ext.Quota,
+  FileSystem.Ext.Encryption;
 
 function ExtSetAttributes(Node: PNode; const Changes: TAttributeChanges): TFileSystemStatus;
 var
@@ -110,7 +111,7 @@ begin
   ExtNode := PExtNode(Node);
   if InodeRecord(ExtNode)^.LinksCount >= MaximumLinkCount then
     Exit(StatusTooManyLinks);
-  if not ProjectAccepts(Parent, ExtNode) then
+  if not ProjectAccepts(Parent, ExtNode) or not EncryptionAcceptsNode(Parent, ExtNode) then
     Exit(StatusCrossesVolumes);
   Result := PrepareDirectoryForChange(Parent);
   if Result <> StatusSuccess then

@@ -80,7 +80,32 @@ uses
   FileSystem.Ext.DirectoryBlocks,
   FileSystem.Ext.DirectoryIndex,
   FileSystem.Ext.DirectoryNames,
+  FileSystem.Ext.EncryptedNames,
+  FileSystem.Ext.Encryption,
   FileSystem.Ext.InlineData;
+
+{ The name of a record is "." or "..". }
+function IsDotRecord(Name: PChar; Length: LongWord): Boolean;
+begin
+  Result := ((Length = 1) and (Name[0] = '.')) or ((Length = 2) and (Name[0] = '.') and (Name[1] = '.'));
+end;
+
+{ A key for the stored name (a long no-key name matched through its
+  digest). }
+function OpenStoredNameKey(Directory: PExtNode; const Stored: TStoredName; out Key: PNameKey;
+  ExactOnly: Boolean = False): TFileSystemStatus;
+begin
+  Result := OpenNameKey(Directory, @Stored.Bytes[0], Stored.Length, Key, ExactOnly);
+  if (Result = StatusSuccess) and Stored.UsesNoKey then
+    Key^.NoKey := @Stored.NoKey;
+end;
+
+procedure CopyStoredName(const Stored: TStoredName; var Entry: TExtDirectoryEntry);
+begin
+  CopyMemory(@Entry.Name[0], @Stored.Bytes[0], Stored.Length);
+  Entry.Name[Stored.Length] := #0;
+  Entry.NameLength := Stored.Length;
+end;
 
 { --- Reading --------------------------------------------------------- }
 
@@ -124,12 +149,12 @@ begin
   FreeKernelMemory(Image.Buffer);
 end;
 
-function FindInlineEntry(Directory: PExtNode; Name: PChar; out Entry: TExtDirectoryEntry): TFileSystemStatus;
+function FindInlineEntry(Directory: PExtNode; const Stored: TStoredName; out Entry: TExtDirectoryEntry): TFileSystemStatus;
 var
   Cursor: TDirectoryCursor;
   Key: PNameKey;
 begin
-  Result := OpenNameKey(Directory, PByte(Name), TextLength(Name), Key);
+  Result := OpenStoredNameKey(Directory, Stored, Key);
   if Result <> StatusSuccess then
     Exit;
   Cursor.Position := 0;
@@ -202,7 +227,7 @@ begin
     end;
     if Item.InodeNumber = 0 then
       Continue;
-    if (not IncludeDots) and (TextIsEqual(@Entry.Name[0], '.') or TextIsEqual(@Entry.Name[0], '..')) then
+    if (not IncludeDots) and IsDotRecord(@Entry.Name[0], Entry.NameLength) then
       Continue;
     Result := StatusSuccess;
     Break;
@@ -218,11 +243,10 @@ begin
 end;
 
 { Searches every block in turn. }
-function FindLinearly(Directory: PExtNode; Name: PChar; out Entry: TExtDirectoryEntry;
+function FindLinearly(Directory: PExtNode; const Stored: TStoredName; out Entry: TExtDirectoryEntry;
   ExactOnly: Boolean = False): TFileSystemStatus;
 var
   Ext: PExtVolume;
-  NameLength: LongWord;
   BlockCount: LongWord;
   LogicalBlock: LongWord;
   Buffer: PByte;
@@ -232,9 +256,8 @@ var
   Key: PNameKey;
 begin
   Ext := ExtVolumeOf(@Directory^.Common);
-  NameLength := TextLength(Name);
   BlockCount := DirectoryBlockCount(Directory);
-  Result := OpenNameKey(Directory, PByte(Name), NameLength, Key, ExactOnly);
+  Result := OpenStoredNameKey(Directory, Stored, Key, ExactOnly);
   if Result <> StatusSuccess then
     Exit;
   LogicalBlock := 0;
@@ -257,9 +280,7 @@ begin
       end;
       if RecordNameMatches(Buffer, Item, Key) then
       begin
-        CopyMemory(@Entry.Name[0], Name, NameLength);
-        Entry.Name[NameLength] := #0;
-        Entry.NameLength := NameLength;
+        CopyStoredName(Stored, Entry);
         Entry.InodeNumber := Item.InodeNumber;
         Entry.FileType := Item.FileType;
         Entry.Offset := QWord(LogicalBlock) * Ext^.BlockSize + Offset;
@@ -276,28 +297,27 @@ begin
   Result := StatusNotFound;
 end;
 
-function FindDirectoryEntry(Directory: PExtNode; Name: PChar;
+{ Finds the entry of a stored name. }
+function FindStoredEntry(Directory: PExtNode; const Stored: TStoredName;
   out Entry: TExtDirectoryEntry): TFileSystemStatus;
 var
   Ext: PExtVolume;
-  NameLength: LongWord;
   Indexed: TIndexedEntry;
 begin
   Ext := ExtVolumeOf(@Directory^.Common);
-  NameLength := TextLength(Name);
-  if (NameLength = 0) or (NameLength > MaximumExtNameLength) then
+  if (Stored.Length = 0) or (Stored.Length > MaximumExtNameLength) then
     Exit(StatusNotFound);
   if NodeHasInlineData(Directory) then
-    Exit(FindInlineEntry(Directory, Name, Entry));
-  { "." and ".." are in block 0, not in the index. }
-  if DirectoryUsesIndex(Directory) and not TextIsEqual(Name, '.') and not TextIsEqual(Name, '..') then
+    Exit(FindInlineEntry(Directory, Stored, Entry));
+  { "." and ".." are in block 0, not in the index; a long no-key name
+    has no hash to follow. }
+  if DirectoryUsesIndex(Directory) and not IsDotRecord(PChar(@Stored.Bytes[0]), Stored.Length) and
+     not Stored.UsesNoKey then
   begin
-    Result := FindIndexedEntry(Directory, PByte(Name), NameLength, Indexed);
+    Result := FindIndexedEntry(Directory, @Stored.Bytes[0], Stored.Length, Indexed);
     if Result = StatusSuccess then
     begin
-      CopyMemory(@Entry.Name[0], Name, NameLength);
-      Entry.Name[NameLength] := #0;
-      Entry.NameLength := NameLength;
+      CopyStoredName(Stored, Entry);
       Entry.InodeNumber := Indexed.InodeNumber;
       Entry.FileType := Indexed.FileType;
       Entry.Offset := QWord(Indexed.LogicalBlock) * Ext^.BlockSize + Indexed.OffsetInBlock;
@@ -306,7 +326,27 @@ begin
     if Result <> StatusCorrupted then
       Exit;
   end;
-  Result := FindLinearly(Directory, Name, Entry);
+  Result := FindLinearly(Directory, Stored, Entry);
+end;
+
+function FindDirectoryEntry(Directory: PExtNode; Name: PChar;
+  out Entry: TExtDirectoryEntry): TFileSystemStatus;
+var
+  Stored: TStoredName;
+  NameLength: LongWord;
+begin
+  NameLength := TextLength(Name);
+  if (NameLength = 0) or (NameLength > MaximumExtNameLength) then
+    Exit(StatusNotFound);
+  Result := StoredNameForLookup(Directory, Name, Stored);
+  if Result = StatusSuccess then
+    Result := FindStoredEntry(Directory, Stored, Entry);
+  if Result = StatusSuccess then
+  begin
+    CopyMemory(@Entry.Name[0], Name, NameLength);
+    Entry.Name[NameLength] := #0;
+    Entry.NameLength := NameLength;
+  end;
 end;
 
 function DirectoryIsEmpty(Directory: PExtNode; out IsEmpty: Boolean): TFileSystemStatus;
@@ -329,10 +369,11 @@ type
     InodeNumber: LongWord;
     FileType: Byte;
     Name: TFileName;
+    NameLength: LongWord;
   end;
   PMovedEntry = ^TMovedEntry;
 
-function AddLinearly(Directory: PExtNode; Name: PChar; NameLength: LongWord; InodeNumber: LongWord;
+function AddLinearly(Directory: PExtNode; Name: PByte; NameLength: LongWord; InodeNumber: LongWord;
   FileType: Byte): TFileSystemStatus; forward;
 
 { Moves an inline directory into a block of its own: "." and "..", then
@@ -370,6 +411,7 @@ begin
       Entries[Count].InodeNumber := Entry.InodeNumber;
       Entries[Count].FileType := Entry.FileType;
       Entries[Count].Name := Entry.Name;
+      Entries[Count].NameLength := Entry.NameLength;
       Inc(Count);
     end;
   until Result <> StatusSuccess;
@@ -390,7 +432,7 @@ begin
   Index := 0;
   while (Result = StatusSuccess) and (Index < Count) do
   begin
-    Result := AddLinearly(Directory, @Entries[Index].Name[0], TextLength(@Entries[Index].Name[0]),
+    Result := AddLinearly(Directory, PByte(@Entries[Index].Name[0]), Entries[Index].NameLength,
       Entries[Index].InodeNumber, Entries[Index].FileType);
     Inc(Index);
   end;
@@ -410,7 +452,7 @@ end;
 
 { Adds Name to a linear directory: into the first block with room, or a
   new block at the end. }
-function AddLinearly(Directory: PExtNode; Name: PChar; NameLength: LongWord; InodeNumber: LongWord;
+function AddLinearly(Directory: PExtNode; Name: PByte; NameLength: LongWord; InodeNumber: LongWord;
   FileType: Byte): TFileSystemStatus;
 var
   Ext: PExtVolume;
@@ -427,7 +469,7 @@ begin
     Result := LoadDirectoryBlock(Directory, LogicalBlock, DirectoryBlockLeaf, True, Buffer, PhysicalBlock);
     if Result <> StatusSuccess then
       Exit;
-    if TryPlaceInBlock(Ext, Buffer, PByte(Name), NameLength, InodeNumber, FileType) then
+    if TryPlaceInBlock(Ext, Buffer, Name, NameLength, InodeNumber, FileType) then
     begin
       Result := StoreDirectoryBlock(Directory, PhysicalBlock, Buffer);
       FreeKernelMemory(Buffer);
@@ -444,7 +486,7 @@ begin
   Buffer := PByte(AllocateZeroedKernelMemory(Ext^.BlockSize));
   if Buffer = nil then
     Exit(StatusOutOfMemory);
-  WriteEntryAt(Ext, Buffer, 0, InodeNumber, UsableBlockBytes(Ext), PByte(Name), NameLength, FileType);
+  WriteEntryAt(Ext, Buffer, 0, InodeNumber, UsableBlockBytes(Ext), Name, NameLength, FileType);
   Result := StoreDirectoryBlock(Directory, PhysicalBlock, Buffer);
   FreeKernelMemory(Buffer);
   if Result = StatusSuccess then
@@ -467,7 +509,7 @@ end;
 
 { True when a linear directory of one full block should become indexed
   before this name is added. }
-function NeedsIndexFor(Directory: PExtNode; Name: PChar; NameLength: LongWord): Boolean;
+function NeedsIndexFor(Directory: PExtNode; Name: PByte; NameLength: LongWord): Boolean;
 var
   Ext: PExtVolume;
   Buffer: PByte;
@@ -489,6 +531,7 @@ end;
 function AddDirectoryEntry(Directory: PExtNode; Name: PChar; InodeNumber: LongWord;
   FileType: Byte): TFileSystemStatus;
 var
+  Stored: TStoredName;
   NameLength: LongWord;
   Converted: Boolean;
 begin
@@ -499,24 +542,28 @@ begin
   if (NameLength = 0) or (NameLength > MaximumExtNameLength) or
      not NameIsAcceptable(Directory, PByte(Name), NameLength) then
     Exit(StatusInvalidName);
+  Result := StoredNameForAdding(Directory, Name, Stored);
+  if Result <> StatusSuccess then
+    Exit;
   Result := DropUnusableIndexFlag(Directory);
   if Result <> StatusSuccess then
     Exit;
-  if not DirectoryUsesIndex(Directory) and NeedsIndexFor(Directory, Name, NameLength) then
+  if not DirectoryUsesIndex(Directory) and NeedsIndexFor(Directory, @Stored.Bytes[0], Stored.Length) then
   begin
     Result := ConvertToIndexedDirectory(Directory, Converted);
     if Result <> StatusSuccess then
       Exit;
   end;
   if DirectoryUsesIndex(Directory) then
-    Result := AddIndexedEntry(Directory, PByte(Name), NameLength, InodeNumber, FileType)
+    Result := AddIndexedEntry(Directory, @Stored.Bytes[0], Stored.Length, InodeNumber, FileType)
   else
-    Result := AddLinearly(Directory, Name, NameLength, InodeNumber, FileType);
+    Result := AddLinearly(Directory, @Stored.Bytes[0], Stored.Length, InodeNumber, FileType);
 end;
 
 function RemoveDirectoryEntry(Directory: PExtNode; Name: PChar): TFileSystemStatus;
 var
   Ext: PExtVolume;
+  Stored: TStoredName;
   Entry: TExtDirectoryEntry;
   Indexed: TIndexedEntry;
   Offset: QWord;
@@ -527,24 +574,26 @@ begin
   Result := PrepareDirectoryForChange(Directory);
   if Result = StatusSuccess then
     Result := DropUnusableIndexFlag(Directory);
+  if Result = StatusSuccess then
+    Result := StoredNameForLookup(Directory, Name, Stored);
   if Result <> StatusSuccess then
     Exit;
   { Through the index only: changing a directory whose index is damaged
     would make it worse. }
   { The very name first: in a folder that folds case another may fold
     the same (a rename that changes only case adds it before this goes). }
-  if DirectoryUsesIndex(Directory) then
+  if DirectoryUsesIndex(Directory) and not Stored.UsesNoKey then
   begin
-    Result := FindIndexedEntry(Directory, PByte(Name), TextLength(Name), Indexed, True);
+    Result := FindIndexedEntry(Directory, @Stored.Bytes[0], Stored.Length, Indexed, True);
     if (Result = StatusNotFound) and DirectoryFoldsCase(Directory) then
-      Result := FindIndexedEntry(Directory, PByte(Name), TextLength(Name), Indexed);
+      Result := FindIndexedEntry(Directory, @Stored.Bytes[0], Stored.Length, Indexed);
     Offset := QWord(Indexed.LogicalBlock) * Ext^.BlockSize + Indexed.OffsetInBlock;
   end
   else
   begin
-    Result := FindLinearly(Directory, Name, Entry, True);
+    Result := FindLinearly(Directory, Stored, Entry, True);
     if (Result = StatusNotFound) and DirectoryFoldsCase(Directory) then
-      Result := FindLinearly(Directory, Name, Entry);
+      Result := FindLinearly(Directory, Stored, Entry);
     Offset := Entry.Offset;
   end;
   if Result <> StatusSuccess then

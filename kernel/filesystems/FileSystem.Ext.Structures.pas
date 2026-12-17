@@ -86,6 +86,8 @@ const
   ModeTypeSocket = $C000;
   ModePermissionMask = $0FFF;
 
+  { Encrypted (fscrypt): its context is the attribute "c" of index 9. }
+  InodeFlagEncrypted = $00000800;
   InodeFlagIndexedDirectory = $00001000;
   InodeFlagHugeFile = $00040000;
   InodeFlagExtents = $00080000;

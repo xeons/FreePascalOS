@@ -95,6 +95,9 @@ uses
   FileSystem.Ext.Orphans,
   FileSystem.Ext.OrphanFile,
   FileSystem.Ext.Quota,
+  FileSystem.Ext.Encryption,
+  FileSystem.Ext.EncryptedNames,
+  FileSystem.EncryptionKeys,
   Debug.Output;
 
 const
@@ -108,7 +111,7 @@ const
 
   { Incompatible features that prevent writing. }
   WriteBlockingIncompatibleFeatures = IncompatibleNeedsRecovery or
-    IncompatibleMultipleMountProtection or IncompatibleEncryption;
+    IncompatibleMultipleMountProtection;
 
   { Read-only compatible features this driver keeps consistent. }
   WritableReadOnlyCompatibleFeatures = ReadOnlyCompatibleSparseSuper or ReadOnlyCompatibleLargeFile or
@@ -200,7 +203,11 @@ begin
   Result := NextDirectoryEntry(PExtNode(Directory), Cursor, False, ExtEntry);
   if Result <> StatusSuccess then
     Exit;
-  CopyText(@Entry.Name[0], @ExtEntry.Name[0], MaximumNameBytes);
+  { Encrypted folders' names are shown decrypted (or in no-key form). }
+  Result := ShownNameOf(PExtNode(Directory), PByte(@ExtEntry.Name[0]), ExtEntry.NameLength, @Entry.Name[0],
+    MaximumNameBytes);
+  if Result <> StatusSuccess then
+    Exit;
   Entry.Kind := KindFromFileType(ExtEntry.FileType);
   Entry.NodeNumber := ExtEntry.InodeNumber;
 end;
@@ -222,6 +229,29 @@ begin
     BytesRead := ByteCount;
 end;
 
+{ An encrypted link's target: its stored bytes (in the inode or a
+  block) decrypted. }
+function ReadEncryptedLink(Node: PExtNode; StoredSize: QWord; Target: PChar; Capacity: PtrUInt): TFileSystemStatus;
+var
+  Stored: PByte;
+begin
+  if (StoredSize < 2) or (StoredSize > ExtVolumeOf(@Node^.Common)^.BlockSize) then
+    Exit(StatusCorrupted);
+  Stored := PByte(AllocateKernelMemory(StoredSize));
+  if Stored = nil then
+    Exit(StatusOutOfMemory);
+  if IsFastSymbolicLink(@Node^.Common) then
+  begin
+    CopyMemory(Stored, @InodeRecord(Node)^.Block[0], StoredSize);
+    Result := StatusSuccess;
+  end
+  else
+    Result := ReadNodeData(Node, 0, StoredSize, Stored);
+  if Result = StatusSuccess then
+    Result := DecryptLinkTarget(Node, Stored, LongWord(StoredSize), Target, Capacity);
+  FreeKernelMemory(Stored);
+end;
+
 function ExtReadSymbolicLink(Node: PNode; Target: PChar; Capacity: PtrUInt): TFileSystemStatus;
 var
   ExtNode: PExtNode;
@@ -229,6 +259,8 @@ var
 begin
   ExtNode := PExtNode(Node);
   LinkLength := InodeSize(InodeRecord(ExtNode)^);
+  if NodeIsEncrypted(ExtNode) then
+    Exit(ReadEncryptedLink(ExtNode, LinkLength, Target, Capacity));
   if LinkLength + 1 > Capacity then
     Exit(StatusNameTooLong);
 
@@ -246,6 +278,7 @@ end;
 
 procedure ExtReleaseNode(Node: PNode);
 begin
+  ForgetNodeKeys(PExtNode(Node));
   ForgetOrphan(Node);
   FreeKernelMemory(Node);
 end;
@@ -371,6 +404,8 @@ begin
     ReportReadOnlyReason(Volume, 'fast commits on bigalloc volumes are not replayed')
   else if ((Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleQuota) <> 0) and ReplayingFastCommits then
     ReportReadOnlyReason(Volume, 'fast commits on volumes with quotas are not replayed')
+  else if ((Superblock.FeatureIncompatible and IncompatibleEncryption) <> 0) and ReplayingFastCommits then
+    ReportReadOnlyReason(Volume, 'fast commits on volumes with encryption are not replayed')
   else if (Superblock.State and StateHasErrors) <> 0 then
     ReportReadOnlyReason(Volume, 'it is marked as having errors')
   else if Ext^.HasMetadataChecksums and (SuperblockBytes[ChecksumTypeOffset] <> ChecksumTypeCrc32c) then
@@ -777,6 +812,9 @@ end;
 
 function ExtMount(Volume: PVolume): TFileSystemStatus;
 begin
+  { The key store is ready before an encrypted folder can be reached
+    (the first mount comes at boot, before any other thread uses it). }
+  InitializeEncryptionKeys;
   Result := MountVolume(Volume, nil);
 end;
 
@@ -862,6 +900,12 @@ begin
     ExtRenameNode(SourceDirectory, SourceName, Node, TargetDirectory, TargetName));
 end;
 
+function JournaledSetEncryptionPolicy(Node: PNode; const Policy: TEncryptionPolicy): TFileSystemStatus;
+begin
+  BeginTransaction(JournalOfVolume(Node^.Volume));
+  Result := FinishTransaction(Node^.Volume, ExtSetEncryptionPolicy(Node, Policy));
+end;
+
 function JournaledSetAttributes(Node: PNode; const Changes: TAttributeChanges): TFileSystemStatus;
 begin
   BeginTransaction(JournalOfVolume(Node^.Volume));
@@ -945,6 +989,8 @@ begin
   Driver.FinishRemoval := @JournaledFinishRemoval;
   Driver.BeginAtomicChange := @BeginExtAtomicChange;
   Driver.EndAtomicChange := @EndExtAtomicChange;
+  Driver.SetEncryptionPolicy := @JournaledSetEncryptionPolicy;
+  Driver.GetEncryptionPolicy := @ExtGetEncryptionPolicy;
   Result := @Driver;
 end;
 

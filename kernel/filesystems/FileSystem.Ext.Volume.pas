@@ -116,6 +116,9 @@ type
     CachedLogical: LongWord;
     CachedLength: LongWord;
     CachedPhysical: QWord;
+    { The keys of an encrypted file or folder (FileSystem.Encryption.
+      PFileKeys), derived on first use; freed with the node. }
+    Keys: Pointer;
   end;
 
 function ExtVolumeOf(Node: PNode): PExtVolume;

@@ -52,6 +52,10 @@ type
     FoldedLength: LongWord;
     { Where the names it is compared with are folded. }
     Scratch: array[0..MaximumFoldedLength - 1] of Byte;
+    { A long no-key name of an encrypted folder (FileSystem.Encryption.
+      PNoKeyName): names match it alone, by their first bytes and the
+      digest of the rest. }
+    NoKey: Pointer;
   end;
 
 function DirectoryFoldsCase(Directory: PExtNode): Boolean;
@@ -74,6 +78,7 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
+  FileSystem.Encryption,
   FileSystem.Ext.Structures,
   FileSystem.Ext.DirectoryHash;
 
@@ -91,6 +96,7 @@ begin
     Exit(StatusOutOfMemory);
   Key^.Name := Name;
   Key^.Length := Length;
+  Key^.NoKey := nil;
   Key^.MatchesFolded := not ExactOnly and DirectoryFoldsCase(Directory) and
     FoldUtf8(Name, Length, @Key^.Folded[0], MaximumFoldedLength, Key^.FoldedLength);
   Result := StatusSuccess;
@@ -106,6 +112,8 @@ function NameKeyMatches(Key: PNameKey; Name: PByte; Length: LongWord): Boolean;
 var
   FoldedLength: LongWord;
 begin
+  if Key^.NoKey <> nil then
+    Exit(NoKeyNameMatches(PNoKeyName(Key^.NoKey)^, Name, Length));
   if (Length = Key^.Length) and MemoryIsEqual(Name, Key^.Name, Length) then
     Exit(True);
   if not Key^.MatchesFolded then
