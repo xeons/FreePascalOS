@@ -774,10 +774,15 @@ how the existing pieces fit together.
       mounts (--bind, --rbind), propagation (shared/slave/private/unbindable), remounting
       ro <-> rw (refused while files are open for writing); mount/umount and /etc/fstab
       options; kernel fstest and mounttest check them
-- [ ] ext: TFileSystemDriver.PrepareForWriting, so a volume mounted read-only on request can
-      be remounted writable (journal, orphans; ErrorUnsupported until then)
-- [ ] Mounts: per-mount read-only and other flags (remount applies to the whole volume),
-      stacking a mount on a mount point, lazy unmount (umount -l), move mounts (--move)
+- [x] ext: TFileSystemDriver.PrepareForWriting, so a volume mounted read-only on request can
+      be remounted writable (journal and fast commits replayed, checks, orphans settled);
+      the image test remounts every kind of image (remount-EXPECTATION)
+- [x] Mounts: per-mount ro/noexec/nosuid (mount --bind -o ro, -o remount,bind,ro), mounts
+      stacked on a mount's root, lazy unmount (umount -l), move mounts (--move); a mount
+      namespace refused to a process with other threads (they would stay in the old one);
+      kernel fstest, MountTest and mounttest check them
+- [ ] Mounts: moves into or out of shared mounts (propagated as Linux does; refused now);
+      making a mount read-only judged by the files opened through it, not the volume's
 - [x] Watches across mount points: a subtree watch sees volumes mounted below it (also
       later, and through bind mounts) and gets WatchChangeUnmounted when one goes
 - [x] Setting times with nanoseconds (utimensat): per-time now/omit/given, path or handle,

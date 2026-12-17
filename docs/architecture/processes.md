@@ -157,7 +157,9 @@ Each process also holds a reference to a mount namespace
 (`TProcess.MountNamespace`, see "Mount points" in file-systems.md):
 the one it was started or forked in, or a copy when its creator passed
 `ProcessNewMountNamespace` (root only) or it asked for one itself
-(`CallMountVolume` with `MountNewNamespace`). It gives the reference up
+(`CallMountVolume` with `MountNewNamespace`; refused while the process
+has more than one thread running, since its threads share the reference
+and the others would go on in the old namespace). It gives the reference up
 when it ends (`EndProcess`, with no lock held, as the last one takes the
 namespace's mounts down); one that never ran does so when its object
 goes. The VFS finds the caller's namespace through the hook

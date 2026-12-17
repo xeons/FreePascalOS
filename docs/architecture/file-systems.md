@@ -605,15 +605,51 @@ and they pass on between mounts as Linux's propagation says.
   folder moved below itself is recognized by the nodes the target's
   parent was found through (its trail, under the volume's lock), so a
   symbolic link in the target's path does not hide it.
-- **Mounting** (`MountAtDirectory`) needs a folder that is not the root
-  of a view, nothing mounted on it already in the caller's namespace
-  and view, and the volume not mounted elsewhere in the namespace nor
-  above the folder (no cycles); mounting a volume where it is mounted
-  already only changes its options. **Bind mounts** (`BindAtDirectory`,
-  `mount --bind`) need a folder to show and a directory as for
-  mounting; `--rbind` copies the mounts inside the folder (and inside
-  those) into the new view (`CopySubmounts`). An unbindable source is
-  refused.
+- **Mounting** (`MountAtDirectory`) needs a folder with nothing mounted
+  on it already in the caller's namespace and view, and the volume not
+  mounted elsewhere in the namespace nor above the folder (no cycles);
+  mounting a volume where it is mounted already only changes its
+  options. **Bind mounts** (`BindAtDirectory`, `mount --bind`) need a
+  folder to show and a directory as for mounting; `--rbind` copies the
+  mounts inside the folder (and inside those) into the new view
+  (`CopySubmounts`). An unbindable source is refused.
+- **Stacked mounts.** Mounting (or binding) on the root of a mount
+  stacks the new mount on it: its record is keyed by the lower mount's
+  volume, view and root number, so `ResolveInVolume` crossing into the
+  lower mount finds it and crosses on (a loop, at most `MaximumMounts`
+  deep, else `StatusTooManyLinks`). The new mount covers the lower one
+  until it is unmounted: unmounting a directory takes the top one, and
+  both are listed at the directory. Only a root some record shows can
+  be stacked on (`MayMountOnViewRoot`): the root of a volume mounted
+  nowhere (seen as `/volumes/NAME`) is refused (`StatusInUse`).
+- **Per-mount flags** (`TMountRecord.Flags`: `MountFlagReadOnly`,
+  `MountFlagNoExecute`, `MountFlagNoSetId`) belong to one record, not
+  to its volume: `mount --bind -o ro` (the bind's options read as these
+  flags) and `mount -o remount,bind,ro DIRECTORY` (`ChangeMountFlags`,
+  `CallMountVolume` with `MountRemount` and `MountBind`) set them. A
+  view carries the flags of the record last crossed (`TMountView.Flags`,
+  set by `EnterCrossing`), so `IsReadOnlyThrough` refuses writes (create,
+  open for writing, name operations, attribute changes) through a
+  read-only mount while the folder stays writable through its other
+  views; an open file keeps the flags of its path (`TOpenFile.MountFlags`)
+  and `TNodeInformation.VolumeFlags` adds noexec and nosuid from them,
+  which `OpenProgramFile` checks. Making a mount read-only is refused
+  (`StatusInUse`) while any file of its volume is open for writing (a
+  coarse rule: the open files do not know which mount they came
+  through). Copies made by propagation, `--rbind` and namespace copies
+  keep the flags; the volume's own mount at `/` takes none. `nodev`,
+  `noatime` and `relatime` have nothing to apply to (no device nodes
+  on volumes, reads never move a time) and are accepted and ignored.
+- **Moving** (`MoveMount`, `FileSystem.MountChanges`, `CallMountVolume`
+  with `MountMove`, `mount --move MOUNT DIRECTORY`) re-keys a record to
+  a new mount point with what is mounted inside it (those records are
+  keyed by the moved mount's view, so they come along unchanged).
+  Refused: a source that is not the root of a mount, a target inside
+  the moved mount (`StatusInvalidPath`), a target with something mounted
+  on it or a root that cannot be stacked on (`StatusInUse`), and a
+  source or target whose containing mount is shared (moves do not
+  propagate yet; `StatusInvalidPath`). Watches see the mount leave its
+  old place and arrive at the new one.
 - **Propagation** (`ChangeMountPropagation`, `mount --make-shared`,
   `--make-slave`, `--make-private`, `--make-unbindable`, the `r` forms
   for the mounts inside too). A shared record has a peer group, a slave
@@ -633,7 +669,10 @@ and they pass on between mounts as Linux's propagation says.
   inherited by children and forks); `ProcessNewMountNamespace` (a
   `TAbiProcessCreation` flag) starts a program with a copy, and
   `CallMountVolume` with `MountNewNamespace` gives the caller one
-  (`unshare -m`); both root only. The VFS asks for the caller's
+  (`unshare -m`); both root only. The latter is refused
+  (`ErrorInvalidArgument`) while the process has another thread, as
+  Linux refuses `unshare(CLONE_NEWNS)` to a shared fs_struct: the
+  others would keep resolving in the old namespace. The VFS asks for the caller's
   namespace through a hook `Processes.MountCalls` installs (kernel
   threads: the initial one). When the last reference goes (the last
   process, and watches made in it) its records are taken away, and a
@@ -659,6 +698,16 @@ and they pass on between mounts as Linux's propagation says.
   (`DeviceHasLingeringVolume`). The system volume is never unmounted. A
   disk unplugged takes its volumes' records, and the mounts on them,
   with it (`ForgetMountsOfVolume`).
+- **Lazy unmounting** (`UnmountLazy`, `umount -l`) takes the mount and
+  every mount inside it (and their propagated copies) out of the table
+  at once, busy or not, inner first. A volume left with no record and
+  no mount on it is taken off the list and remembered as lingering
+  (`RememberLingeringVolume`), and `RetireVolumeWhenIdle` sets
+  `TVolume.RetiresWhenIdle`: it is written back, its discards sent and
+  marked gone at once if idle, else when the last node reference other
+  than its root goes (`FinishLazyUnmount`, from `ReleaseNodeReference`).
+  Its open files work until closed. A lazy unmount of `/volumes/NAME`
+  is refused while something is mounted on that volume.
 - **Remounting** (`RemountVolume`, `CallMountVolume` with `MountRemount`,
   `mount -o remount,ro DIRECTORY`) applies new options to the volume at
   the root of a mount and switches read-only either way: read-only is
@@ -669,8 +718,14 @@ and they pass on between mounts as Linux's propagation says.
   (`CanWrite`; else `ErrorReadOnly`) and a driver that readies it again
   (`TFileSystemDriver.PrepareForWriting`: FAT and exFAT count their
   free clusters and repair a main boot sector mounted from its backup;
-  an exFAT volume found dirty stays read-only), memory volumes need
-  nothing; ext has no such hook yet (`ErrorUnsupported`).
+  an exFAT volume found dirty stays read-only; ext, if the volume was
+  never writable (`TVolume.HasBeenWritable`), replays its journal and
+  fast commits, rereads the superblock and the nodes in use, runs the
+  writable mount's checks, opens the journal for writing and settles
+  orphans, as a writable mount would have), memory volumes need
+  nothing. The image test checks this on every kind of image
+  (`remount-EXPECTATION` manifest lines: the image mounted read-only,
+  then made writable and written).
 - **Locking.** `FileSystem.Mounts` holds its operation lock around every
   change of the table, taking volume locks inside it; the record lock
   (`FileSystem.MountViews`) is the innermost lock of the file systems,
@@ -687,23 +742,24 @@ and they pass on between mounts as Linux's propagation says.
   `defaults`, `atime`, `noatime`, `relatime` (ignored). New options on a
   mounted volume apply at once; `ro` writes it back first; a read-only
   volume becomes writable only by remounting (ext replays its journal
-  only when mounted writable).
+  when mounted writable, or then).
 
 The calls (172-175): `CallMountVolume` (a `TAbiMountRequest`: a device
 `/dev/disk1p2`, a volume `/volumes/NAME` or `tmpfs`, the folder, the
 type, the options; root only; its second argument takes `MountBind`,
-`MountRecursive`, `MountRemount`, `MountMake*` and `MountNewNamespace`),
+`MountRecursive`, `MountRemount`, `MountMake*`, `MountMove` and
+`MountNewNamespace`),
 `CallUnmountVolume` (the root of a mount or `/volumes/NAME`;
-`UnmountForce`), `CallListMounts` (a `TAbiMountInformation`: name,
+`UnmountForce`, `UnmountLazy`), `CallListMounts` (a `TAbiMountInformation`: name,
 device, type, where the caller sees it, the options as `mount` lists
 them, the folder shown and the propagation; every volume first, then
 the caller's bind mounts) and `CallGetFileTimes` (below); `Sys.Mounts`
-wraps them (`MountWithFlags`, `EnterNewMountNamespace`,
+wraps them (`MountWithFlags`, `UnmountLazily`, `EnterNewMountNamespace`,
 `SeparateMountFlags` for the `-o` words). `mount` lists the mounts
 (a bind mount's folder in brackets after its source, `shared:N` and
 `master:N` after the options), mounts (`-t`, `-o`, `LABEL=NAME`, `-a`
-for `/etc/fstab`, `--bind`, `--rbind`, `-o remount,...`, `--make-*`),
-`umount [-f]` unmounts, `unshare -m COMMAND` runs a program in a new
+for `/etc/fstab`, `--bind`, `--rbind`, `-o remount,...`,
+`-o remount,bind,ro`, `--move`, `--make-*`), `umount [-f|-l]` unmounts, `unshare -m COMMAND` runs a program in a new
 namespace; `df` shows each volume where it is mounted.
 
 **/etc/fstab** (`Sys.MountTable`: `SOURCE DIRECTORY TYPE OPTIONS [DUMP
