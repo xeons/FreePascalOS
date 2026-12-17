@@ -539,8 +539,9 @@ var
   Value: TJsValue;
   Found: Integer;
 begin
-  if JsIsObject(This) and IsDense(JsAsObject(This)) and ((JsAsObject(This).ObjectFlags and
-    (ObjectLengthReadOnly or ObjectElementsSealed)) = 0) then
+  { Moving the elements down moves holes too: right only while no
+    prototype has an index property a hole would read or a set call. }
+  if GrowsInPlace(This) then
   begin
     Target := JsAsObject(This);
     if Target.ElementCount = 0 then

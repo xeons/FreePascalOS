@@ -261,11 +261,20 @@ type
 
   TJsObjectClassType = class of TJsObject;
 
+  { An index property kept by name (not an element). }
+  TNamedIndex = record
+    Index: LongWord;
+    Key: TJsValue;
+  end;
+  TNamedIndexList = array of TNamedIndex;
+
   TJsArray = class(TJsObject)
   private
-    { The indices from NewLength on kept by name, deleted from the
-      last; False (the length stopped above it) when one cannot go. }
-    function DeleteNamedIndices(R: TJsRealm; NewLength: LongWord): Boolean;
+    { The index properties kept by name from First on, largest first. }
+    function NamedIndicesFrom(First: LongWord): TNamedIndexList;
+    { The elements from Limit on go; False (the length stopped above the
+      last) when they are sealed. }
+    function TruncateElements(Limit: LongWord): Boolean;
   public
     ArrayLength: LongWord;
     { The length set by assignment or defineProperty. }
@@ -441,6 +450,9 @@ function SameValueZero(First, Second: TJsValue; Heap: TJsHeap): Boolean;
 function StrictEquals(First, Second: TJsValue; Heap: TJsHeap): Boolean;
 { Sorts integer keys ascending (insertion sort; key lists are short). }
 procedure SortIndexKeys(var Keys: TJsValueList; Start, Count: Integer);
+{ Whether Key is an array index (below 2^32 - 1): an integer key, or one
+  of 2^31 and more, kept as a string. }
+function KeyArrayIndex(Key: TJsValue; out Index: LongWord): Boolean;
 
 var
   { ToNumber, for an array length set to something not a number; set by
@@ -550,6 +562,17 @@ begin
     end;
     Keys[Position + 1] := Key;
   end;
+end;
+
+function KeyArrayIndex(Key: TJsValue; out Index: LongWord): Boolean;
+begin
+  if JsIsInteger(Key) then
+  begin
+    Index := LongWord(JsAsInteger(Key));
+    Exit(JsAsInteger(Key) >= 0);
+  end;
+  Index := 0;
+  Result := JsIsString(Key) and JsAsString(Key).ArrayIndex(Index);
 end;
 
 { TJsAccessorPair }
@@ -752,7 +775,7 @@ begin
     ElementCount := Integer(Index) + 1;
     Exit(True);
   end;
-  if Index > 2147483646 then
+  if Index > 2147483647 then
     Result := AddNamed(R, IndexName(R, Index), PropertyDefault, Value)
   else
     Result := AddNamed(R, JsInteger(LongInt(Index)), PropertyDefault, Value);
@@ -986,9 +1009,8 @@ begin
         Exit(-1);
       end;
     end;
-    if JsIsInteger(Key) and (ObjectClass = ocArray) then
+    if (ObjectClass = ocArray) and KeyArrayIndex(Key, Index) then
     begin
-      Index := LongWord(JsAsInteger(Key));
       if Index >= TJsArray(Self).ArrayLength then
       begin
         if (ObjectFlags and ObjectLengthReadOnly) <> 0 then
@@ -1087,6 +1109,10 @@ begin
     end;
     if not TJsArray(Self).SetLength(R, LongWord(Trunc(NewLength))) then
     begin
+      { The length stopped above an index that cannot go; it is still
+        made read-only when asked. }
+      if ((Desc.Present and HasWritable) <> 0) and ((Desc.Flags and PropertyWritable) = 0) then
+        ObjectFlags := ObjectFlags or ObjectLengthReadOnly;
       if ThrowOnFailure then
       begin
         R.ThrowTypeError('Cannot delete array element');
@@ -1254,6 +1280,7 @@ end;
 function TJsObject.SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer;
 var
   Index: LongInt;
+  LargeIndex: LongWord;
   Slot: Integer;
   PropertyFlags: Byte;
   Current: TJsObject;
@@ -1365,6 +1392,13 @@ begin
     AddNamed(R, Key, PropertyDefault, Value);
     Exit(1);
   end;
+  if (ObjectClass = ocArray) and KeyArrayIndex(Key, LargeIndex) and
+    (LargeIndex >= TJsArray(Self).ArrayLength) then
+  begin
+    if (ObjectFlags and ObjectLengthReadOnly) <> 0 then
+      Exit(0);
+    TJsArray(Self).ArrayLength := LargeIndex + 1;
+  end;
   AddNamed(R, Key, PropertyDefault, Value);
   Result := 1;
 end;
@@ -1415,9 +1449,16 @@ begin
 end;
 
 function TJsObject.OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsValueList): Boolean;
+
+  function LargeIndexOf(Key: TJsValue): LongWord;
+  begin
+    JsAsString(Key).ArrayIndex(Result);
+  end;
+
 var
   Entries: TJsShapeEntryList;
-  Count, Index, IndexCount, NamedIntegers: Integer;
+  Count, Index, NamedIntegers, LargeStart, Position: Integer;
+  LargeIndex: LongWord;
   Key: TJsValue;
 begin
   Keys := nil;
@@ -1434,7 +1475,6 @@ begin
         Keys[Count] := JsInteger(Index);
         Inc(Count);
       end;
-    IndexCount := Count;
     NamedIntegers := 0;
     for Index := 0 to High(Entries) do
       if JsIsInteger(Entries[Index].Key) then
@@ -1445,10 +1485,22 @@ begin
       end;
     if NamedIntegers > 0 then
       SortIndexKeys(Keys, 0, Count);
-    if IndexCount < 0 then
-      Exit(False);
+    { Indices of 2^31 and more are strings: after the others, in order. }
+    LargeStart := Count;
     for Index := 0 to High(Entries) do
-      if JsIsString(Entries[Index].Key) then
+      if JsIsString(Entries[Index].Key) and JsAsString(Entries[Index].Key).ArrayIndex(LargeIndex) then
+      begin
+        Position := Count;
+        while (Position > LargeStart) and (LargeIndexOf(Keys[Position - 1]) > LargeIndex) do
+        begin
+          Keys[Position] := Keys[Position - 1];
+          Dec(Position);
+        end;
+        Keys[Position] := Entries[Index].Key;
+        Inc(Count);
+      end;
+    for Index := 0 to High(Entries) do
+      if JsIsString(Entries[Index].Key) and not JsAsString(Entries[Index].Key).ArrayIndex(LargeIndex) then
       begin
         Keys[Count] := Entries[Index].Key;
         Inc(Count);
@@ -1570,47 +1622,78 @@ end;
 
 function TJsArray.SetLength(R: TJsRealm; NewLength: LongWord): Boolean;
 var
+  Named: TNamedIndexList;
   Index: Integer;
 begin
   Result := True;
-  if NewLength < LongWord(ElementCount) then
+  if NewLength >= ArrayLength then
   begin
-    if (ObjectFlags and ObjectElementsSealed) <> 0 then
+    ArrayLength := NewLength;
+    Exit;
+  end;
+  { The indices from the length down are deleted from the last: one
+    that cannot go stops the length above it. }
+  Named := nil;
+  if ((ObjectFlags and ObjectIndexedByName) <> 0) or (ArrayLength > LongWord(High(LongInt)) + 1) then
+    Named := NamedIndicesFrom(NewLength);
+  for Index := 0 to High(Named) do
+  begin
+    if not TruncateElements(Named[Index].Index + 1) then
+      Exit(False);
+    if DeleteProperty(R, Named[Index].Key) = 0 then
     begin
-      { Sealed elements cannot go: the length stops above the last. }
-      ArrayLength := ElementCount;
+      ArrayLength := Named[Index].Index + 1;
       Exit(False);
     end;
-    for Index := Integer(NewLength) to ElementCount - 1 do
-      Elements^[Index] := JsHole;
-    ElementCount := Integer(NewLength);
   end;
-  if ((ObjectFlags and ObjectIndexedByName) <> 0) and (NewLength < ArrayLength) then
-    if not DeleteNamedIndices(R, NewLength) then
-      Exit(False);
+  if not TruncateElements(NewLength) then
+    Exit(False);
   ArrayLength := NewLength;
 end;
 
-function TJsArray.DeleteNamedIndices(R: TJsRealm; NewLength: LongWord): Boolean;
+function TJsArray.TruncateElements(Limit: LongWord): Boolean;
 var
   Index: Integer;
+begin
+  Result := True;
+  if Limit >= LongWord(ElementCount) then
+    Exit;
+  if (ObjectFlags and ObjectElementsSealed) <> 0 then
+  begin
+    { Sealed elements cannot go: the length stops above the last. }
+    ArrayLength := ElementCount;
+    Exit(False);
+  end;
+  for Index := Integer(Limit) to ElementCount - 1 do
+    Elements^[Index] := JsHole;
+  ElementCount := Integer(Limit);
+end;
+
+function TJsArray.NamedIndicesFrom(First: LongWord): TNamedIndexList;
+var
   Entries: TJsShapeEntryList;
-  Key: TJsValue;
+  Index, Count, Position: Integer;
+  Item: TNamedIndex;
 begin
   Entries := Shape.Entries;
-  for Index := High(Entries) downto 0 do
-  begin
-    Key := Entries[Index].Key;
-    if JsIsInteger(Key) and (LongWord(JsAsInteger(Key)) >= NewLength) then
+  Result := nil;
+  System.SetLength(Result, Length(Entries));
+  Count := 0;
+  for Index := 0 to High(Entries) do
+    if KeyArrayIndex(Entries[Index].Key, Item.Index) and (Item.Index >= First) then
     begin
-      if DeleteProperty(R, Key) = 0 then
+      Item.Key := Entries[Index].Key;
+      { Largest first. }
+      Position := Count;
+      while (Position > 0) and (Result[Position - 1].Index < Item.Index) do
       begin
-        ArrayLength := LongWord(JsAsInteger(Key)) + 1;
-        Exit(False);
+        Result[Position] := Result[Position - 1];
+        Dec(Position);
       end;
+      Result[Position] := Item;
+      Inc(Count);
     end;
-  end;
-  Result := True;
+  System.SetLength(Result, Count);
 end;
 
 function TJsArray.OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsValueList): Boolean;

@@ -228,7 +228,7 @@ begin
   if not AllDigits then
     Exit(True);
   { "0", "12": indices; "012" is a name. }
-  Result := (Length(Name) > 1) and (Name[1] = '0') or (StrToInt64Def(string(Name), MaxInt) > 2147483646);
+  Result := (Length(Name) > 1) and (Name[1] = '0') or (StrToInt64Def(string(Name), MaxInt) > 2147483647);
 end;
 
 function TJsExpressionCompiler.IsSimple(Node: TJsNode): Boolean;
