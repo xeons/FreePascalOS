@@ -475,13 +475,10 @@ var
   Unicode: UnicodeString;
 begin
   Unicode := StringToUnicode(R.Heap, Text);
-  if not Upper then
-    Unicode := JsLowerCase(Unicode)
+  if Upper then
+    Unicode := JsUpperCase(Unicode)
   else
-  begin
-    Unicode := JsUpperCase(Unicode);
-    Unicode := UnicodeStringReplace(Unicode, #$DF, 'SS', [rfReplaceAll]);
-  end;
+    Unicode := JsLowerCase(Unicode);
   Result := JsStringValue(NewStringFromUnicode(R.Heap, Unicode));
 end;
 

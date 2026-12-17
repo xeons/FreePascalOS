@@ -79,42 +79,6 @@ uses
   SysUtils,
   Js.UnicodePropertyData;
 
-type
-  TTextReader = record
-    Text: PChar;
-    Position: Integer;
-    Limit: Integer;
-    function AtEnd: Boolean; inline;
-    function ReadNumber: LongWord;
-  end;
-
-function TTextReader.AtEnd: Boolean;
-begin
-  Result := Position >= Limit;
-end;
-
-function TTextReader.ReadNumber: LongWord;
-var
-  Digit: LongWord;
-  Shift: Integer;
-begin
-  Result := 0;
-  Shift := 0;
-  repeat
-    Digit := LongWord(Ord(Text[Position]) - 48);
-    Inc(Position);
-    Result := Result or ((Digit and 31) shl Shift);
-    Inc(Shift, 5);
-  until Digit < 32;
-end;
-
-function TextReader(Text: PChar; First, Limit: Integer): TTextReader;
-begin
-  Result.Text := Text;
-  Result.Position := First;
-  Result.Limit := Limit;
-end;
-
 function FindSetIndex(const Name: string): Integer;
 var
   Low, High, Middle, Order: Integer;

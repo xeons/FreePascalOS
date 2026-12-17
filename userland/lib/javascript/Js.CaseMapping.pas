@@ -23,15 +23,18 @@
 }
 
 {
-  Unicode case mapping of JavaScript strings (UTF-16 that may hold lone
-  surrogates): the run-time library's mapping refuses a lone surrogate
-  (an exception), while String.prototype.toLowerCase and the rest leave
-  it as it is. Text is mapped a run of well-formed characters at a time.
+  Unicode's full case mapping of JavaScript strings (UTF-16 that may
+  hold lone surrogates, which stay as they are): the mappings of
+  UnicodeData.txt and SpecialCasing.txt without conditions
+  (Js.UnicodeTextData, read on first use), and the Final_Sigma
+  condition of the capital sigma. The languages' conditions are
+  Js.Intl.CaseMapping's.
 }
 unit Js.CaseMapping;
 
 {$mode objfpc}
 {$H+}
+{$R-}{$Q-}
 
 interface
 
@@ -43,61 +46,111 @@ function IsSurrogateUnit(Code: LongWord): Boolean; inline;
 implementation
 
 uses
-  Character;
+  SysUtils,
+  Js.UnicodeRanges,
+  Js.UnicodeProperties,
+  Js.UnicodeTextData;
+
+type
+  TFullMapping = record
+    CodePoint: LongWord;
+    { What it maps to in TCaseMappingTables.Parts. }
+    First: Integer;
+    Count: Integer;
+  end;
+  TFullMappings = array of TFullMapping;
+
+  TCaseMappingTables = class
+  public
+    Mappings: array[Boolean] of TFullMappings;
+    Parts: array of LongWord;
+    PartCount: Integer;
+    CaseIgnorable: TUnicodeRanges;
+    Cased: TUnicodeRanges;
+  end;
+
+var
+  Tables: TCaseMappingTables;
 
 function IsSurrogateUnit(Code: LongWord): Boolean;
 begin
   Result := (Code >= $D800) and (Code <= $DFFF);
 end;
 
-function MapRuns(const Text: UnicodeString; Upper: Boolean): UnicodeString;
+procedure ReadMappings(Target: TCaseMappingTables; Text: PChar; out Mappings: TFullMappings);
 var
-  Index, RunStart, Length_: Integer;
-  Code, Next: Word;
-
-  procedure FlushRun(Finish: Integer);
-  var
-    Run: UnicodeString;
-  begin
-    if Finish <= RunStart then
-      Exit;
-    Run := Copy(Text, RunStart, Finish - RunStart);
-    if Upper then
-      Result := Result + TCharacter.ToUpper(Run)
-    else
-      Result := Result + TCharacter.ToLower(Run);
-  end;
-
+  Reader: TTextReader;
+  Count, Part, PartsOfEntry: Integer;
+  CodePoint, Difference: LongWord;
 begin
-  Result := '';
-  Length_ := System.Length(Text);
-  RunStart := 1;
-  Index := 1;
-  while Index <= Length_ do
+  Mappings := nil;
+  Reader := TextReader(Text, 0, StrLen(Text));
+  Count := 0;
+  CodePoint := High(LongWord);
+  while not Reader.AtEnd do
   begin
-    Code := Ord(Text[Index]);
-    if (Code >= $D800) and (Code <= $DBFF) and (Index < Length_) then
+    if Count >= Length(Mappings) then
+      SetLength(Mappings, Count * 2 + 1024);
+    CodePoint := CodePoint + 1 + Reader.ReadNumber;
+    PartsOfEntry := Reader.ReadNumber;
+    Mappings[Count].CodePoint := CodePoint;
+    Mappings[Count].First := Target.PartCount;
+    Mappings[Count].Count := PartsOfEntry;
+    for Part := 1 to PartsOfEntry do
     begin
-      Next := Ord(Text[Index + 1]);
-      if (Next >= $DC00) and (Next <= $DFFF) then
-      begin
-        Inc(Index, 2);
-        Continue;
-      end;
+      Difference := Reader.ReadNumber;
+      if Target.PartCount >= Length(Target.Parts) then
+        SetLength(Target.Parts, Target.PartCount * 2 + 2048);
+      if (Difference and 1) = 0 then
+        Target.Parts[Target.PartCount] := CodePoint + (Difference shr 1)
+      else
+        Target.Parts[Target.PartCount] := CodePoint - (Difference shr 1) - 1;
+      Inc(Target.PartCount);
     end;
-    if IsSurrogateUnit(Code) then
-    begin
-      { A lone surrogate stays as it is. }
-      FlushRun(Index);
-      Result := Result + Text[Index];
-      RunStart := Index + 1;
-    end;
-    Inc(Index);
+    Inc(Count);
   end;
-  FlushRun(Length_ + 1);
+  SetLength(Mappings, Count);
 end;
 
-function CodePointAt(const Text: UnicodeString; Index: Integer; out Size: Integer): UCS4Char;
+function GetTables: TCaseMappingTables;
+var
+  Made: TCaseMappingTables;
+begin
+  Result := Tables;
+  if Result <> nil then
+    Exit;
+  Made := TCaseMappingTables.Create;
+  ReadMappings(Made, LowercaseData, Made.Mappings[False]);
+  ReadMappings(Made, UppercaseData, Made.Mappings[True]);
+  BinaryPropertyRanges('Case_Ignorable', Made.CaseIgnorable);
+  BinaryPropertyRanges('Cased', Made.Cased);
+  Result := TCaseMappingTables(InterlockedCompareExchange(Pointer(Tables), Pointer(Made), nil));
+  if Result = nil then
+    Result := Made
+  else
+    Made.Free;
+end;
+
+function FindMapping(const Mappings: TFullMappings; CodePoint: LongWord): Integer;
+var
+  Low, High, Middle: Integer;
+begin
+  Low := 0;
+  High := System.High(Mappings);
+  while Low <= High do
+  begin
+    Middle := (Low + High) div 2;
+    if CodePoint < Mappings[Middle].CodePoint then
+      High := Middle - 1
+    else if CodePoint > Mappings[Middle].CodePoint then
+      Low := Middle + 1
+    else
+      Exit(Middle);
+  end;
+  Result := -1;
+end;
+
+function CodePointAt(const Text: UnicodeString; Index: Integer; out Size: Integer): LongWord;
 begin
   Result := Ord(Text[Index]);
   Size := 1;
@@ -109,39 +162,12 @@ begin
   end;
 end;
 
-function CategoryOf(CodePoint: UCS4Char): TUnicodeCategory;
-begin
-  if IsSurrogateUnit(CodePoint) then
-    Exit(TUnicodeCategory.ucSurrogate);
-  Result := TCharacter.GetUnicodeCategory(TCharacter.ConvertFromUtf32(CodePoint), 1);
-end;
-
-{ Unicode's Case_Ignorable: marks, format characters, modifiers and the
-  word-internal punctuation (Word_Break MidLetter, MidNumLet and
-  Single_Quote). }
-function IsCaseIgnorable(CodePoint: UCS4Char): Boolean;
-begin
-  case CodePoint of
-    $0027, $002E, $003A, $00B7, $0387, $055F, $05F4, $2018, $2019, $2024, $2027, $FE13, $FE52, $FE55, $FF07, $FF0E,
-    $FF1A:
-      Exit(True);
-  end;
-  Result := CategoryOf(CodePoint) in [TUnicodeCategory.ucNonSpacingMark, TUnicodeCategory.ucEnclosingMark,
-    TUnicodeCategory.ucFormat, TUnicodeCategory.ucModifierLetter, TUnicodeCategory.ucModifierSymbol];
-end;
-
-{ Unicode's Cased (approximately: the letters with case). }
-function IsCased(CodePoint: UCS4Char): Boolean;
-begin
-  Result := CategoryOf(CodePoint) in [TUnicodeCategory.ucUppercaseLetter, TUnicodeCategory.ucLowercaseLetter,
-    TUnicodeCategory.ucTitlecaseLetter];
-end;
-
-{ The Final_Sigma condition of the capital sigma at Index. }
-function IsFinalSigma(const Text: UnicodeString; Index: Integer): Boolean;
+{ The Final_Sigma condition of the capital sigma at Index: a cased
+  letter before it and none after it, case-ignorable ones skipped. }
+function IsFinalSigma(Source: TCaseMappingTables; const Text: UnicodeString; Index: Integer): Boolean;
 var
   Position, Size: Integer;
-  CodePoint: UCS4Char;
+  CodePoint: LongWord;
   Before: Boolean;
 begin
   Before := False;
@@ -152,9 +178,9 @@ begin
       (Ord(Text[Position - 1]) >= $D800) and (Ord(Text[Position - 1]) <= $DBFF) then
       Dec(Position);
     CodePoint := CodePointAt(Text, Position, Size);
-    if not IsCaseIgnorable(CodePoint) then
+    if not RangesContain(Source.CaseIgnorable, CodePoint) then
     begin
-      Before := IsCased(CodePoint);
+      Before := RangesContain(Source.Cased, CodePoint);
       Break;
     end;
     Dec(Position);
@@ -165,39 +191,73 @@ begin
   while Position <= Length(Text) do
   begin
     CodePoint := CodePointAt(Text, Position, Size);
-    if not IsCaseIgnorable(CodePoint) then
-      Exit(not IsCased(CodePoint));
+    if not RangesContain(Source.CaseIgnorable, CodePoint) then
+      Exit(not RangesContain(Source.Cased, CodePoint));
     Inc(Position, Size);
   end;
   Result := True;
 end;
 
-{ The full lower case mapping: the run-time library's, with the special
-  casings it leaves out (U+0130 to i and a dot; the final sigma). }
-function JsLowerCase(const Text: UnicodeString): UnicodeString;
-var
-  Index, RunStart: Integer;
+procedure AppendCodePoint(var Output: UnicodeString; var Count: Integer; CodePoint: LongWord);
 begin
-  Result := '';
-  RunStart := 1;
-  for Index := 1 to Length(Text) do
-    if (Text[Index] = #$0130) or (Text[Index] = #$03A3) then
+  if Count + 2 > Length(Output) then
+    SetLength(Output, Length(Output) * 2 + 16);
+  Inc(Count);
+  if CodePoint >= $10000 then
+  begin
+    Dec(CodePoint, $10000);
+    Output[Count] := WideChar($D800 + (CodePoint shr 10));
+    Inc(Count);
+    Output[Count] := WideChar($DC00 + (CodePoint and $3FF));
+  end
+  else
+    Output[Count] := WideChar(CodePoint);
+end;
+
+function MapCase(const Text: UnicodeString; Upper: Boolean): UnicodeString;
+var
+  Source: TCaseMappingTables;
+  Index, Size, Count, Found, Part: Integer;
+  CodePoint: LongWord;
+begin
+  Source := GetTables;
+  SetLength(Result, Length(Text));
+  Count := 0;
+  Index := 1;
+  while Index <= Length(Text) do
+  begin
+    CodePoint := CodePointAt(Text, Index, Size);
+    if not Upper and (CodePoint = $03A3) then
     begin
-      Result := Result + MapRuns(Copy(Text, RunStart, Index - RunStart), False);
-      if Text[Index] = #$0130 then
-        Result := Result + 'i'#$0307
-      else if IsFinalSigma(Text, Index) then
-        Result := Result + #$03C2
+      if IsFinalSigma(Source, Text, Index) then
+        AppendCodePoint(Result, Count, $03C2)
       else
-        Result := Result + #$03C3;
-      RunStart := Index + 1;
+        AppendCodePoint(Result, Count, $03C3);
+    end
+    else
+    begin
+      Found := FindMapping(Source.Mappings[Upper], CodePoint);
+      if Found < 0 then
+        AppendCodePoint(Result, Count, CodePoint)
+      else
+        for Part := 0 to Source.Mappings[Upper][Found].Count - 1 do
+          AppendCodePoint(Result, Count, Source.Parts[Source.Mappings[Upper][Found].First + Part]);
     end;
-  Result := Result + MapRuns(Copy(Text, RunStart, MaxInt), False);
+    Inc(Index, Size);
+  end;
+  SetLength(Result, Count);
+end;
+
+function JsLowerCase(const Text: UnicodeString): UnicodeString;
+begin
+  Result := MapCase(Text, False);
 end;
 
 function JsUpperCase(const Text: UnicodeString): UnicodeString;
 begin
-  Result := MapRuns(Text, True);
+  Result := MapCase(Text, True);
 end;
 
+finalization
+  Tables.Free;
 end.

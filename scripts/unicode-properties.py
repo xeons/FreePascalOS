@@ -17,8 +17,9 @@
 
 """Writes libjavascript's Unicode property tables
 (userland/lib/javascript/Js.UnicodePropertyData.pas) from the Unicode
-Character Database, for the regular expressions' \\p escapes and case
-folding.
+Character Database, for the regular expressions' \\p escapes, case
+folding and the identifiers' ID_Start and ID_Continue, and its text
+tables (Js.UnicodeTextData.pas: normalization and full case mapping).
 
 The UCD files are downloaded into DIRECTORY (default
 ~/Downloads/sources/unicode-<version>) when they are not there yet:
@@ -47,6 +48,7 @@ UCD_FILES = ['UnicodeData.txt', 'PropList.txt', 'DerivedCoreProperties.txt', 'ex
 EMOJI_FILES = ['emoji-sequences.txt', 'emoji-zwj-sequences.txt']
 OUTPUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'userland', 'lib', 'javascript',
                       'Js.UnicodePropertyData.pas')
+TEXT_OUTPUT = os.path.join(os.path.dirname(OUTPUT), 'Js.UnicodeTextData.pas')
 
 # ECMA-262, table "Binary Unicode property aliases and their canonical
 # property names": the binary properties a \p escape may name. Any,
@@ -419,8 +421,143 @@ def write_unit(tables):
         output.write(''.join(out))
 
 
+def read_text_tables(directory):
+    path = lambda name: os.path.join(directory, name)
+    classes = []
+    decompositions = []
+    lower = {}
+    upper = {}
+    for fields in data_lines(path('UnicodeData.txt')):
+        code = int(fields[0], 16)
+        if fields[3] != '0':
+            classes.append((code, int(fields[3])))
+        if fields[5]:
+            parts = fields[5].split()
+            compatible = parts[0].startswith('<')
+            if compatible:
+                parts = parts[1:]
+            decompositions.append((code, compatible, [int(part, 16) for part in parts]))
+        if fields[13]:
+            lower[code] = [int(fields[13], 16)]
+        if fields[12]:
+            upper[code] = [int(fields[12], 16)]
+    for fields in data_lines(path('SpecialCasing.txt')):
+        if len(fields) >= 5 and fields[4]:
+            continue  # conditional mappings: Final_Sigma and the languages'
+        code = int(fields[0], 16)
+        lower[code] = [int(part, 16) for part in fields[1].split()]
+        upper[code] = [int(part, 16) for part in fields[3].split()]
+    exclusions = []
+    for fields in data_lines(path('DerivedNormalizationProps.txt')):
+        if len(fields) == 2 and fields[1] == 'Full_Composition_Exclusion':
+            exclusions.append(code_range(fields[0]))
+    return {
+        'classes': classes,
+        'decompositions': decompositions,
+        'exclusions': exclusions,
+        'lower': sorted((code, parts) for code, parts in lower.items() if parts != [code]),
+        'upper': sorted((code, parts) for code, parts in upper.items() if parts != [code]),
+    }
+
+
+def encode_classes(classes):
+    """Runs of consecutive code points of one class: the gap after the
+    previous run, the length minus one, the class."""
+    runs = []
+    for code, value in classes:
+        if runs and runs[-1][1] == code - 1 and runs[-1][2] == value:
+            runs[-1][1] = code
+        else:
+            runs.append([code, code, value])
+    out = []
+    following = 0
+    for first, last, value in runs:
+        encode_number(first - following, out)
+        encode_number(last - first, out)
+        encode_number(value, out)
+        following = last + 1
+    return ''.join(out)
+
+
+def encode_decompositions(decompositions):
+    """The step from the previous code point (less one), the count of
+    parts times two plus one for a compatibility mapping, the parts."""
+    out = []
+    previous = -1
+    for code, compatible, parts in decompositions:
+        encode_number(code - previous - 1, out)
+        encode_number(len(parts) * 2 + (1 if compatible else 0), out)
+        for part in parts:
+            encode_number(part, out)
+        previous = code
+    return ''.join(out)
+
+
+def encode_full_mappings(mappings):
+    """The step from the previous code point (less one), the count of
+    code points mapped to, each as its difference to the code point
+    (zigzag)."""
+    out = []
+    previous = -1
+    for code, parts in mappings:
+        encode_number(code - previous - 1, out)
+        encode_number(len(parts), out)
+        for part in parts:
+            difference = part - code
+            encode_number(difference * 2 if difference >= 0 else -difference * 2 - 1, out)
+        previous = code
+    return ''.join(out)
+
+
+TEXT_HEADER = HEADER.split('(*')[0] + '''(*
+  Unicode %(version)s text tables: normalization (canonical combining
+  classes, decompositions, composition exclusions) and the full case
+  mappings, written by scripts/unicode-properties.py from the Unicode
+  Character Database (do not edit). Js.Normalization and Js.CaseMapping
+  read them; numbers are encoded as in Js.UnicodePropertyData.
+*)
+unit Js.UnicodeTextData;
+
+{$mode objfpc}{$H+}
+
+interface
+
+const
+'''
+
+
+def write_text_unit(tables):
+    out = [TEXT_HEADER % {'version': UNICODE_VERSION}]
+    out.append('''  { Canonical combining classes other than 0: runs of code points of
+    one class, each the gap after the run before, its length less one
+    and the class. }
+''')
+    out.append('  CombiningClassData: PChar =\n    %s;\n\n' % pascal_text(encode_classes(tables['classes'])))
+    out.append('''  { Decomposition mappings (Hangul syllables are computed): each code
+    point as the step from the one before (less one), the count of parts
+    times two plus one for a compatibility mapping, then the parts. }
+''')
+    out.append('  DecompositionData: PChar =\n    %s;\n\n' % pascal_text(
+        encode_decompositions(tables['decompositions'])))
+    out.append('''  { Full_Composition_Exclusion, as code point ranges. }
+''')
+    out.append('  CompositionExclusionData: PChar =\n    %s;\n\n' % pascal_text(
+        encode_ranges(tables['exclusions'])))
+    out.append('''  { The full lowercase and uppercase mappings without conditions
+    (UnicodeData.txt and SpecialCasing.txt): each code point as the step
+    from the one before (less one), the count of code points it maps
+    to, then each as its difference to the code point (zigzag). }
+''')
+    out.append('  LowercaseData: PChar =\n    %s;\n\n' % pascal_text(encode_full_mappings(tables['lower'])))
+    out.append('  UppercaseData: PChar =\n    %s;\n\n' % pascal_text(encode_full_mappings(tables['upper'])))
+    out.append('implementation\n\nend.\n')
+    with open(TEXT_OUTPUT, 'w', encoding='utf-8') as output:
+        output.write(''.join(out))
+
+
 if __name__ == '__main__':
     DIRECTORY = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
         '~/Downloads/sources/unicode-' + UNICODE_VERSION)
     fetch(DIRECTORY)
     write_unit(read_tables(DIRECTORY))
+    write_text_unit(read_text_tables(DIRECTORY))
