@@ -313,6 +313,12 @@ type
       the disk took to Discarded. The volume lock is held and the cache
       flushed. }
     TrimFreeSpace: function(Volume: PVolume; var Discarded: QWord): TFileSystemStatus;
+    { Optional: readies a volume mounted read-only on request for
+      writing (remount rw), doing what mounting writable does (free
+      counts, repairs, journal); StatusReadOnly if it must stay
+      read-only. Volume lock held. Without it only virtual volumes are
+      made writable again. }
+    PrepareForWriting: function(Volume: PVolume): TFileSystemStatus;
     { The format has no owners and no permission bits (FAT, exFAT): the
       VFS makes them up from the mount options (uid, gid, umask, fmask,
       dmask), keeping the driver's read-only attribute. }
@@ -361,13 +367,14 @@ type
     { The driver and device allow writing: a volume mounted read-only on
       request may be made writable again. }
     CanWrite: Boolean;
-    { How many volumes are mounted on directories of this one
-      (FileSystem.Mounts); path resolution only looks for mount points
-      while there are any. Changed with Lock held. }
+    { How many mounts (of any namespace, volumes or bind mounts) have
+      their mount point on a directory of this one (FileSystem.Mounts);
+      path resolution only looks for mount points while there are any.
+      Changed with Lock held. }
     MountsOnVolume: LongInt;
-    { The mount record when the volume is mounted at a directory of
-      another one (FileSystem.Mounts), else nil. }
-    MountRecord: Pointer;
+    { Files open for writing on the volume (FileSystem.Files): a remount
+      read-only is refused while there are any. Changed with Lock held. }
+    OpenWriters: LongInt;
     { Set by the driver when the main boot sector was damaged and the
       volume was mounted from its backup copy (FAT32, exFAT); a writable
       volume then has its main copy repaired. }

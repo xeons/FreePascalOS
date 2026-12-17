@@ -359,7 +359,9 @@ begin
   { A volume left dirty may be inconsistent; do not make it worse. (The
     backup's flags are not kept up to date: a volume mounted from it
     counts as dirty only if the main boot sector, damaged, said so.) }
-  if (Chosen.BootSector.VolumeFlags and VolumeFlagDirty) <> 0 then
+  ExFat^.BytesPerSector := BytesPerSector;
+  ExFat^.WasFoundDirty := (Chosen.BootSector.VolumeFlags and VolumeFlagDirty) <> 0;
+  if ExFat^.WasFoundDirty then
     Volume^.IsReadOnly := True;
 
   Root := CreateRootNode(Volume);
@@ -384,6 +386,21 @@ begin
   end;
 
   Volume^.RootNode := @Root^.Common;
+end;
+
+{ Remounting writable: what mounting writable does; a volume found
+  dirty stays read-only. }
+function ExFatPrepareForWriting(Volume: PVolume): TFileSystemStatus;
+var
+  ExFat: PExFatVolume;
+begin
+  ExFat := PExFatVolume(Volume^.DriverData);
+  if ExFat^.WasFoundDirty then
+    Exit(StatusReadOnly);
+  Result := CountFreeClusters(Volume);
+  if (Result = StatusSuccess) and Volume^.UsedBackupBootSector and
+     not RepairMainBootRegion(Volume, LongWord(ExFat^.BytesPerSector)) then
+    Result := StatusIoError;
 end;
 
 procedure ExFatUnmount(Volume: PVolume);
@@ -411,6 +428,7 @@ begin
   Driver.RenameNode := @ExFatRenameNode;
   Driver.Sync := @ExFatSync;
   Driver.TrimFreeSpace := @TrimFreeClusters;
+  Driver.PrepareForWriting := @ExFatPrepareForWriting;
   Driver.SetAttributes := @ExFatSetAttributes;
   Driver.GetFreeSpace := @ExFatGetFreeSpace;
   Driver.RemoveOpenNode := @ExFatRemoveOpenNode;

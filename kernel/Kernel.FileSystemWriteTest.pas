@@ -628,6 +628,53 @@ end;
 
 { The same writes on a fresh memory volume (tmpfs), which must hold no
   page once its files are gone and give everything back on unmounting. }
+{ Times set to the nanosecond come back as precisely as the format keeps
+  them: tmpfs whole, exFAT's modification time to 10 ms, FAT's to 2
+  seconds; ext whole where its inodes have room (else whole seconds). }
+procedure TestPreciseTimes;
+const
+  ModificationSeconds = 1700000001;
+  ModificationNanoseconds = 123456789;
+  AccessSeconds = 1600000000;
+  AccessNanoseconds = 987654321;
+var
+  Path: array[0..MaximumPathBytes - 1] of Char;
+  Changes: TAttributeChanges;
+  Information: TNodeInformation;
+  TypeName: PChar;
+begin
+  WriteWholeFile('timed.txt', 'times');
+  BuildPath('timed.txt', @Path[0]);
+  ZeroMemory(@Changes, SizeOf(Changes));
+  Changes.Fields := AttributeChangeModificationTime or AttributeChangeAccessTime or AttributeChangeNanoseconds;
+  Changes.ModificationTime := ModificationSeconds;
+  Changes.ModificationNanoseconds := ModificationNanoseconds;
+  Changes.AccessTime := AccessSeconds;
+  Changes.AccessNanoseconds := AccessNanoseconds;
+  CheckStatus(SetPathAttributes(@Path[0], True, Changes), 'setting times to the nanosecond');
+  CheckStatus(DescribePath(@Path[0], True, Information), 'reading the times back');
+  TypeName := @CurrentVolume^.TypeName[0];
+  if (TypeName[0] = 'f') and (TypeName[1] = 'a') and (TypeName[2] = 't') then
+    Check((Information.ModificationTime = ModificationSeconds - 1) and (Information.ModificationNanoseconds = 0),
+      'FAT keeps the modification time to 2 seconds')
+  else if TextIsEqual(TypeName, 'exfat') then
+  begin
+    Check((Information.ModificationTime = ModificationSeconds) and
+      (Information.ModificationNanoseconds = 120000000), 'exFAT keeps the modification time to 10 ms');
+    Check(Information.AccessNanoseconds = 0, 'exFAT keeps the access time to seconds');
+  end
+  else if (TypeName[0] = 'e') and (TypeName[1] = 'x') and (TypeName[2] = 't') then
+    Check((Information.ModificationTime = ModificationSeconds) and
+      ((Information.ModificationNanoseconds = ModificationNanoseconds) or
+       (Information.ModificationNanoseconds = 0)), 'ext keeps the modification time')
+  else
+    Check((Information.ModificationTime = ModificationSeconds) and
+      (Information.ModificationNanoseconds = ModificationNanoseconds) and
+      (Information.AccessTime = AccessSeconds) and (Information.AccessNanoseconds = AccessNanoseconds),
+      'the times are kept to the nanosecond');
+  CheckStatus(RemoveRelative('timed.txt'), 'removing the timed file');
+end;
+
 procedure TestMemoryVolume;
 var
   Options: TMountOptions;
@@ -649,6 +696,7 @@ begin
   TestSparseFile;
   TestRemoveWhileOpen;
   TestRenameOverExisting;
+  TestPreciseTimes;
   Check(MemoryVolumeOf(Volume)^.Budget.PagesUsed > 0, 'tmpfs holds the files written');
   Check(RemoveTreeForTest(Volume, '') = StatusSuccess, 'removing everything on tmpfs');
   Check(MemoryVolumeOf(Volume)^.Budget.PagesUsed = 0, 'tmpfs gives every page back when files go');
@@ -684,6 +732,7 @@ begin
     TestSparseFile;
     TestRemoveWhileOpen;
     TestRenameOverExisting;
+  TestPreciseTimes;
     if VolumeHasJournal then
       TestCrashAfterCommit;
     ReportPassed(Volume);

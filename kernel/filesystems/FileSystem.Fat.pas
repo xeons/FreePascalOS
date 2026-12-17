@@ -233,6 +233,7 @@ begin
   Volume^.DriverData := Fat;
   Volume^.TotalBytes := Fat^.TotalBytes;
   Volume^.UsedBackupBootSector := Chosen.SectorNumber <> 0;
+  Fat^.BootSectorNumber := Chosen.SectorNumber;
 
   case Fat^.Variant of
     FatVariant12:
@@ -287,6 +288,18 @@ begin
   Result := StatusSuccess;
 end;
 
+{ Remounting writable: what mounting writable does. }
+function FatPrepareForWriting(Volume: PVolume): TFileSystemStatus;
+var
+  Fat: PFatVolume;
+begin
+  Fat := PFatVolume(Volume^.DriverData);
+  Result := CountFreeClusters(Volume);
+  if (Result = StatusSuccess) and Volume^.UsedBackupBootSector and
+     not RepairMainBootSector(Volume, Fat^.BootSectorNumber, Fat^.BytesPerSector) then
+    Result := StatusIoError;
+end;
+
 procedure FatUnmount(Volume: PVolume);
 begin
   FreeKernelMemory(Volume^.RootNode);
@@ -313,6 +326,7 @@ begin
   Driver.RenameNode := @FatRenameNode;
   Driver.Sync := @FatSync;
   Driver.TrimFreeSpace := @TrimFreeClusters;
+  Driver.PrepareForWriting := @FatPrepareForWriting;
   Driver.SetAttributes := @FatSetAttributes;
   Driver.GetFreeSpace := @FatGetFreeSpace;
   Driver.RemoveOpenNode := @FatRemoveOpenNode;

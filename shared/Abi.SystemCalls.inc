@@ -648,7 +648,8 @@ const
 
   { --- Mounting volumes and file times (172-175) -------------------------- }
 
-  { (RequestAddress): mounts a volume as a TAbiMountRequest says: a
+  { (RequestAddress, Flags): with Flags 0, mounts a volume as a
+    TAbiMountRequest says: a
     disk partition (Source "/dev/disk1p2" or "disk1p2"), a volume on the
     list (Source "/volumes/NAME") or a new memory volume (FileSystemType
     "tmpfs"), at the directory Target, with the mount options of Options
@@ -660,18 +661,38 @@ const
     know, ErrorNotFound for no such device or folder, ErrorBusy if the
     volume is mounted at a directory already, something is mounted on
     Target or the device's last volume still has open files,
-    ErrorUnsupported if no file system on the device is known. }
+    ErrorUnsupported if no file system on the device is known.
+    Mounts belong to the caller's mount namespace (ProcessNewMountNamespace).
+    Flags (Mount*) ask for something else instead:
+      MountBind: shows the folder Source at the directory Target too (a
+        bind mount; with MountRecursive the mounts inside come along);
+        ErrorInvalidArgument for an unbindable Source.
+      MountRemount: the volume whose root Target is takes Options,
+        read-only switched either way: ErrorBusy making it read-only
+        while files are open for writing, ErrorReadOnly (or
+        ErrorUnsupported) where it cannot be made writable.
+      MountMakeShared, MountMakeSlave, MountMakePrivate,
+        MountMakeUnbindable (one of them): the propagation of the mount
+        whose root Target is (with MountRecursive of the mounts inside
+        too), as on Linux.
+      MountNewNamespace: the caller gets a copy of its mount namespace
+        (Source and Target unused). }
   CallMountVolume = 172;
-  { (PathAddress, Flags): unmounts the volume mounted at Path (a mount
-    point, or /volumes/NAME): writes it back, takes it off /volumes and
-    from its directory. ErrorBusy while one of its files or folders is
-    open, a program works in it, or a volume is mounted on it, unless
+  { (PathAddress, Flags): unmounts what is mounted at Path (the root of
+    a mount, or /volumes/NAME). A bind mount, or a volume mounted
+    elsewhere too (another namespace, a bind mount of it), only leaves
+    Path. Otherwise the volume goes: written back, taken off /volumes
+    and from its directory; ErrorBusy while one of its files or folders
+    is open, a program works in it, or a volume is mounted on it, unless
     Flags has UnmountForce (its open files then fail with ErrorNoDevice).
-    The system volume is never unmounted (ErrorBusy). Root only. }
+    ErrorBusy too while something is mounted inside the mount. The
+    system volume is never unmounted (ErrorBusy). Root only. }
   CallUnmountVolume = 173;
-  { (Index, InformationAddress): the Index-th mounted volume (from 0; the
-    order of /volumes) as a TAbiMountInformation; returns 1, or 0 after
-    the last. Anyone may list them. }
+  { (Index, InformationAddress): the Index-th mount (from 0) as a
+    TAbiMountInformation: first every volume (the order of /volumes,
+    where the caller's namespace mounts it), then the bind mounts of the
+    caller's namespace (IsBindMount); returns 1, or 0 after the last.
+    Anyone may list them. }
   CallListMounts = 174;
   { (PathAddress or 0, Handle, Flags, TimesAddress): the four times of
     the file at Path (or, with PathAddress 0, behind Handle) to the
@@ -1603,6 +1624,15 @@ const
 
   { CallUnmountVolume flags. }
   UnmountForce = $01;
+  { CallMountVolume flags (see there). }
+  MountBind = $01;
+  MountRecursive = $02;
+  MountRemount = $04;
+  MountMakeShared = $08;
+  MountMakeSlave = $10;
+  MountMakePrivate = $20;
+  MountMakeUnbindable = $40;
+  MountNewNamespace = $80;
   { CallGetFileTimes flags. }
   FileTimesFollowLinks = $01;
   { TAbiFileTimes.Flags: the birth time is known. }
@@ -2316,6 +2346,11 @@ const
     attached to that debug port (CallAttachDebugPort), its first thread
     reporting DebugEventProcessStarted before it runs. }
   ProcessUnderDebugger = $04;
+  { The new process gets a copy of the caller's mount namespace: mounts
+    made or taken away in it from then on stay its own (and its
+    children's), except as shared mounts pass them on (CallMountVolume).
+    Root only (ErrorNotPermitted). }
+  ProcessNewMountNamespace = $08;
 
   { Flags of CallCreateWatch: what to report. }
   { Names created, removed and renamed (files, folders, links). }
@@ -2349,6 +2384,9 @@ const
   { Records were lost because nobody read them: look at the folder
     again. }
   WatchChangeOverflow = 9;
+  { Something mounted on a folder below a subtree watch's folder (Name:
+    the mount point's path) was unmounted. The watch goes on. }
+  WatchChangeUnmounted = 10;
 
   { TAbiWatchRecord.Flags: the item is a folder. }
   WatchRecordDirectory = $01;
@@ -3247,6 +3285,16 @@ type
     VolumeNumber: LongWord;
     { Mounted at a directory (not only at /volumes). }
     IsAtDirectory: LongWord;
+    { A bind mount: Root is the folder of the volume shown. }
+    IsBindMount: LongWord;
+    { Propagation (as Linux's mountinfo): the peer group it shares
+      mounts with (0: not shared), the group it receives them from (0:
+      not a slave), and whether it is unbindable. }
+    PeerGroup: LongWord;
+    MasterGroup: LongWord;
+    IsUnbindable: LongWord;
+    { The folder of the volume shown there ("/" for its root). }
+    Root: array[0..AbiMountTextCapacity - 1] of Char;
   end;
   PAbiMountInformation = ^TAbiMountInformation;
 

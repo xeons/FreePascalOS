@@ -35,9 +35,25 @@ interface
 uses
   FileSystem.Types;
 
+const
+  PathCapacity = 512;
+
+type
+  TPath = array[0..PathCapacity - 1] of Char;
+
 procedure RunMountWriteTests(TestVolume: PVolume);
 { Removes everything below RelativePath ("" for the root) on Volume. }
 function RemoveTreeForTest(Volume: PVolume; RelativePath: PChar): TFileSystemStatus;
+
+{ For the mount view tests (Kernel.MountViewWriteTest): a failure
+  panics. }
+procedure Expect(Status, Expected: TFileSystemStatus; Description: PChar);
+procedure Check(Condition: Boolean; Description: PChar);
+{ Path := "/" + Volume's name + "/" + Relative. }
+procedure VolumePath(Volume: PVolume; Relative: PChar; out Path: TPath);
+function WriteText(Path, Text: PChar): TFileSystemStatus;
+function ReadsAs(Path, Expected: PChar): Boolean;
+function VolumeNumberOf(Path: PChar): LongWord;
 
 implementation
 
@@ -48,14 +64,10 @@ uses
   FileSystem.Files,
   FileSystem.Volumes,
   FileSystem.Mounts,
+  FileSystem.MountViews,
+  Kernel.MountViewWriteTest,
   Debug.Output,
   Debug.FramebufferConsole;
-
-const
-  PathCapacity = 512;
-
-type
-  TPath = array[0..PathCapacity - 1] of Char;
 
 procedure Fail(Description: PChar; Status: TFileSystemStatus);
 begin
@@ -79,7 +91,6 @@ begin
     Fail(Description, StatusSuccess);
 end;
 
-{ Path := "/" + Volume's name + "/" + Relative. }
 procedure VolumePath(Volume: PVolume; Relative: PChar; out Path: TPath);
 var
   Length: PtrUInt;
@@ -197,6 +208,7 @@ var
   Other: TPath;
   OpenedFile: POpenFile;
   Found: PVolume;
+  View: TMountView;
   Relative: TPath;
   Information: TNodeInformation;
 begin
@@ -220,7 +232,7 @@ begin
   Check(ReadsAs(@InsideDirect[0], 'inside'), 'the file is on the mounted volume');
   Check(VolumeNumberOf(@Inside[0]) = Memory^.Number, 'paths below the mount point are on it');
   Check(VolumeNumberOf(@MountPoint[0]) = Memory^.Number, 'the mount point is the mounted root');
-  Expect(LocatePath(@Inside[0], True, Found, @Relative[0], PathCapacity), StatusSuccess, 'locating');
+  Expect(LocatePath(@Inside[0], True, Found, View, @Relative[0], PathCapacity), StatusSuccess, 'locating');
   Check((Found = Memory) and TextIsEqual(@Relative[0], '/inside.txt'), 'located on the mounted volume');
   VolumePath(TestVolume, 'mount-point/../fstype.txt', Other);
   Check(VolumeNumberOf(@Other[0]) = TestVolume^.Number, '".." leads back out');
@@ -252,6 +264,7 @@ begin
   Expect(GetPathInformation(@Inside[0], Information), StatusNotFound, 'the folder below shows again');
   Expect(RemovePath(@MountPoint[0]), StatusSuccess, 'removing the former mount point');
   ReportPassed(TestVolume, Memory);
+  RunMountViewWriteTests(TestVolume);
 end;
 
 end.

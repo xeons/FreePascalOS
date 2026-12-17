@@ -67,6 +67,9 @@ type
     FreeClusterCount: LongWord;
     NextFreeHint: LongWord;
     IsMarkedDirty: Boolean;
+    { The volume was found marked dirty: it stays read-only. }
+    WasFoundDirty: Boolean;
+    BytesPerSector: QWord;
   end;
 
   TExFatNode = record

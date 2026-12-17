@@ -70,6 +70,8 @@ type
     FileSystemInformationOffset: QWord; { FAT32 FSInfo sector, 0 if none }
     { The size the boot sector gives the volume. }
     TotalBytes: QWord;
+    { The sector the boot sector was read from (0: the main one). }
+    BootSectorNumber: LongWord;
   end;
 
   PFatNode = ^TFatNode;

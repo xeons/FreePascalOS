@@ -55,6 +55,7 @@ implementation
 
 uses
   Kernel.GroupRegistry,
+  FileSystem.MountNamespaces,
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
@@ -85,6 +86,8 @@ begin
   MoveIntoNamedGroup(@Child^.SchedulingGroup, NamedGroupIdOf(@Parent^.SchedulingGroup));
   CopyText(@Child^.CurrentDirectory[0], @Parent^.CurrentDirectory[0], ProcessPathCapacity);
   CopyText(@Child^.RootDirectory[0], @Parent^.RootDirectory[0], ProcessPathCapacity);
+  Child^.MountNamespace := Parent^.MountNamespace;
+  ReferenceMountNamespace(PMountNamespace(Child^.MountNamespace));
   CopyText(@Child^.CommandLine[0], @Parent^.CommandLine[0], ProcessCommandLineCapacity);
   Child^.GroupId := Parent^.GroupId;
   Child^.SessionId := Parent^.SessionId;
@@ -139,6 +142,8 @@ begin
   PublishAddressSpace(Child^.AddressSpace, nil, Space);
   ReleaseMutex(Child^.Lock);
   DestroyAddressSpace(Space);
+  ReleaseMountNamespace(PMountNamespace(Child^.MountNamespace));
+  Child^.MountNamespace := nil;
 end;
 
 function PerformForkProcess(Frame: PTrapFrame): Int64;

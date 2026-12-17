@@ -57,6 +57,7 @@ uses
   Kernel.WallClock,
   Kernel.Mutex,
   FileSystem.Files,
+  FileSystem.MountViews,
   FileSystem.Security,
   Io.BlockDevice,
   Processes.Process,
@@ -197,8 +198,9 @@ end;
 function VolumeOfKernelPath(Path: PChar): PVolume;
 var
   RelativePath: TPathBuffer;
+  View: TMountView;
 begin
-  if LocatePath(Path, True, Result, @RelativePath[0], SizeOf(RelativePath)) <> StatusSuccess then
+  if LocatePath(Path, True, Result, View, @RelativePath[0], SizeOf(RelativePath)) <> StatusSuccess then
     Result := nil;
 end;
 
