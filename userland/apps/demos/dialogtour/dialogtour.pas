@@ -24,17 +24,24 @@
 
   A window with a button for each common dialog: open a file (starting
   at /), save a file (starting at /tmp, showing *.txt), choose a colour,
-  choose a font, set up the page (Letter, portrait, at first) and print
-  (a document of nine pages). Prints what happens, a line each:
+  choose a font, choose a folder (the folder browser, at /tmp), set up
+  the page (Letter, portrait, at first) and print (a document of nine
+  pages). Prints what happens, a line each:
 
     place NAME X Y        where NAME is on the screen (pixels): the
                           buttons and the client area's top left
                           (tour-client) at start; a dialog's controls when it
                           appears (and the file dialogs' rows and client
                           area, dialog-client, whenever they show a
-                          folder)
+                          folder; their toolbar's buttons dialog-back,
+                          dialog-up, dialog-new-folder, dialog-view, the
+                          places bar's place-NAME, the name box
+                          dialog-name; the folder browser's nodes
+                          node-NAME, its buttons browse-ok and
+                          browse-new-folder)
     opened PATH           the open dialog's choice
     saved PATH            the save dialog's choice
+    folder PATH           the folder browser's choice
     color RRGGBB          the colour dialog's choice
     font TENTHS WEIGHT    the font dialog's choice (tenths of a point,
                           bold or regular; its sizes and styles are
@@ -73,8 +80,12 @@ uses
   Controls.Buttons,
   Controls.ListBox,
   Controls.ListView,
+  Controls.ItemView,
+  Controls.TreeView,
   Controls.CommonDialogs,
+  Controls.FileDialogFrame,
   Controls.FileDialog,
+  Controls.FolderBrowser,
   Controls.ColorDialog,
   Controls.FontDialog,
   Configuration.PaperSizes,
@@ -93,6 +104,7 @@ type
     FFontButton: TButton;
     FPageSetupButton: TButton;
     FPrintButton: TButton;
+    FFolderButton: TButton;
     FResult: TLabel;
     FPage: TPageSetup;
     FColor: TColor;
@@ -107,6 +119,8 @@ type
     procedure PrintClicked(Sender: TControl);
     procedure PageSetupShowing(Dialog: TCommonDialog);
     procedure PrintShowing(Dialog: TCommonDialog);
+    procedure FolderClicked(Sender: TControl);
+    procedure FolderBrowserShowing(Dialog: TCommonDialog);
     procedure FolderShown(Dialog: TCommonDialog);
     procedure FolderChanged(Dialog: TCommonDialog);
     procedure ColorDialogShowing(Dialog: TCommonDialog);
@@ -138,7 +152,7 @@ end;
 
 constructor TTourWindow.Create;
 begin
-  inherited Create('Dialog tour', 60, 40, 240, 180);
+  inherited Create('Dialog tour', 60, 40, 240, 210);
   IconName := 'app-dialogs';
   FOpenButton := AddTourButton('Open...', 12, 12);
   FOpenButton.OnClick := @OpenClicked;
@@ -153,8 +167,10 @@ begin
   FPrintButton := AddTourButton('Print...', 124, 42);
   FPrintButton.OnClick := @PrintClicked;
   FPage := DefaultPageSetup(UnitsInches);
+  FFolderButton := AddTourButton('Folder...', 12, 132);
+  FFolderButton.OnClick := @FolderClicked;
   FResult := TLabel.Create(Root);
-  FResult.SetBounds(12, 140, 216, 20);
+  FResult.SetBounds(12, 170, 216, 20);
   FColor := $FF336699;
   FPointTenths := 90;
 end;
@@ -174,6 +190,7 @@ begin
   TellMiddle('font-button', Self, FFontButton);
   TellMiddle('page-setup-button', Self, FPageSetupButton);
   TellMiddle('print-button', Self, FPrintButton);
+  TellMiddle('folder-button', Self, FFolderButton);
   TellPlace('tour-client', Self, Root, 0, 0);
 end;
 
@@ -186,37 +203,49 @@ end;
 procedure TTourWindow.FolderShown(Dialog: TCommonDialog);
 var
   FileDialog: TFileDialog;
-  List: TListView;
-  Row: LongInt;
+  List: TItemView;
+  Index: LongInt;
   Name: string;
+  Box: TRectangle;
 begin
-  { Every row that shows (names with spaces cannot be told apart in a
-    place line, so they are left out), and OK. }
+  { Every item whose name shows whole in the list (names with spaces
+    cannot be told apart in a place line, so they are left out), the
+    toolbar, the places bar, the name box and OK. }
   FileDialog := TFileDialog(Dialog);
   List := FileDialog.FileList;
-  for Row := 0 to List.RowCount - 1 do
+  for Index := 0 to List.Count - 1 do
   begin
-    Name := List.Cells[Row, 0];
-    if List.RowMiddle(Row) >= RectangleHeight(List.PixelBounds) then
-      Break;
+    Name := List[Index].Caption;
+    Box := List.NameBounds(Index);
+    if (Box.Left < 0) or (Box.Top < 0) or (Box.Right > RectangleWidth(List.PixelBounds)) or
+       (Box.Bottom > RectangleHeight(List.PixelBounds)) then
+      Continue;
     if Pos(' ', Name) = 0 then
-      TellPlace('file-' + Name, Dialog, List, Scaled(40), List.RowMiddle(Row));
+      TellPlace('file-' + Name, Dialog, List, Box.Left + Scaled(12), (Box.Top + Box.Bottom) div 2);
   end;
+  TellMiddle('dialog-back', Dialog, FileDialog.BackButton);
+  TellMiddle('dialog-up', Dialog, FileDialog.UpButton);
+  TellMiddle('dialog-new-folder', Dialog, FileDialog.NewFolderButton);
+  TellMiddle('dialog-view', Dialog, FileDialog.ViewButton);
+  TellMiddle('dialog-name', Dialog, FileDialog.NameBox);
+  for Index := 0 to FileDialog.PlacesBar.ButtonCount - 1 do
+    TellMiddle('place-' + FileDialog.PlacesBar.Button(Index).Text, Dialog, FileDialog.PlacesBar.Button(Index));
+  Say('look-in ' + FileDialog.LookInBox.Text);
   TellMiddle('file-ok', Dialog, Dialog.OkButton);
   TellPlace('dialog-client', Dialog, Dialog.Root, 0, 0);
 end;
 
 { The list was read again (another program changed the folder): every
-  row it has now. }
+  item it has now. }
 procedure TTourWindow.FolderChanged(Dialog: TCommonDialog);
 var
-  List: TListView;
-  Row: LongInt;
+  List: TItemView;
+  Index: LongInt;
 begin
   List := TFileDialog(Dialog).FileList;
   Say('folder changed');
-  for Row := 0 to List.RowCount - 1 do
-    Say('row ' + List.Cells[Row, 0]);
+  for Index := 0 to List.Count - 1 do
+    Say('row ' + List[Index].Caption);
 end;
 
 procedure TTourWindow.OpenClicked(Sender: TControl);
@@ -400,6 +429,43 @@ begin
     end
     else
       Report('cancelled print');
+  finally
+    Dialog.Free;
+  end;
+end;
+
+{ The folder browser's visible nodes and buttons. }
+procedure TTourWindow.FolderBrowserShowing(Dialog: TCommonDialog);
+var
+  Browser: TFolderBrowserDialog;
+  Index: LongInt;
+  Node: TTreeNode;
+begin
+  Browser := TFolderBrowserDialog(Dialog);
+  for Index := 0 to Browser.Tree.VisibleCount - 1 do
+  begin
+    Node := Browser.Tree.VisibleNode(Index);
+    if (Pos(' ', Node.Text) = 0) and (Browser.Tree.RowMiddle(Index) > 0) and
+       (Browser.Tree.RowMiddle(Index) < RectangleHeight(Browser.Tree.PixelBounds)) then
+      TellPlace('node-' + Node.Text, Dialog, Browser.Tree, Browser.Tree.NodeTextLeft(Node) + Scaled(8),
+        Browser.Tree.RowMiddle(Index));
+  end;
+  TellMiddle('browse-ok', Dialog, Dialog.OkButton);
+  TellMiddle('browse-new-folder', Dialog, Browser.NewFolderButton);
+end;
+
+procedure TTourWindow.FolderClicked(Sender: TControl);
+var
+  Dialog: TFolderBrowserDialog;
+begin
+  Dialog := TFolderBrowserDialog.CreateFolderBrowser('Choose a folder', 'Choose the folder for the tour:', '/tmp');
+  try
+    Dialog.ShowEditBox := True;
+    Dialog.OnShowing := @FolderBrowserShowing;
+    if Dialog.Execute then
+      Report('folder ' + Dialog.Path)
+    else
+      Report('cancelled folder');
   finally
     Dialog.Free;
   end;

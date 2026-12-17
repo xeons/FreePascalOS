@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwsdialogs.pp
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,795 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -12,17 +12,23 @@
 +  FposWSDialogs: the LCL's common dialogs on FreePascalOS's own
 +  (libcontrols): TOpenDialog and TSaveDialog on TOpenFileDialog and
 +  TSaveFileDialog (the LCL's filter list as it is, its 1-based filter
-+  index, the default extension, several files), TSelectDirectoryDialog
-+  on TChooseFolderDialog, TColorDialog on the colour dialog (its
-+  CustomColors, "ColorA=RRGGBB" .. "ColorP", the dialog's sixteen
-+  custom colours; cdFullOpen, cdPreventFullOpen, cdShowHelp,
-+  cdSolidColor) and TFontDialog on the full font dialog (any installed
-+  family, size, bold, italic, underline, strike-out; with fdEffects the
-+  colour (Font.Color) and script (Font.CharSet); fdFixedPitchOnly,
-+  fdScalableOnly, fdNoFaceSel, fdNoStyleSel, fdNoSizeSel,
-+  fdForceFontExist, fdNoSimulations, fdLimitSize with MinFontSize and
-+  MaxFontSize, fdShowHelp, and fdApplyButton, whose button gives the
-+  LCL's Font what is chosen and calls OnApplyClicked). Each runs modally in the native modal
++  index, the default extension, several files; the options the native
++  dialog has: overwrite and create prompts, file and path must exist,
++  the read-only box (shown unless ofHideReadOnly, ofReadOnly ticking it
++  and saying it was ticked), help button, hidden files, write-protected
++  files refused, no recent files; OnHelpClicked, OnTypeChange,
++  OnFolderChange and OnSelectionChange), TSelectDirectoryDialog on the
++  folder browser (its edit box, ofCreatePrompt making a folder typed
++  there), TColorDialog on the colour dialog (its CustomColors,
++  "ColorA=RRGGBB" .. "ColorP", the dialog's sixteen custom colours;
++  cdFullOpen, cdPreventFullOpen, cdShowHelp, cdSolidColor) and
++  TFontDialog on the full font dialog (any installed family, size, bold,
++  italic, underline, strike-out; with fdEffects the colour (Font.Color)
++  and script (Font.CharSet); fdFixedPitchOnly, fdScalableOnly,
++  fdNoFaceSel, fdNoStyleSel, fdNoSizeSel, fdForceFontExist,
++  fdNoSimulations, fdLimitSize with MinFontSize and MaxFontSize,
++  fdShowHelp, and fdApplyButton, whose button gives the LCL's Font what
++  is chosen and calls OnApplyClicked). Each runs modally in the native modal
 +  loop (TDialog.ShowModal, RunModal), which still serves the LCL's
 +  timers, posted messages and idle handler (FposInt's IdleHandler), and
 +  is owned by the active form's window so it stays above it.
@@ -48,7 +54,7 @@
 +
 +uses
 +  Windowing.Windows,
-+  Controls.ControlLooks, Controls.FileNames, Controls.CommonDialogs, Controls.FileDialog,
++  Controls.ControlLooks, Controls.FileNames, Controls.CommonDialogs, Controls.FileDialog, Controls.FolderBrowser,
 +  Controls.ColorDialog, Controls.FontDialog, Controls.FindDialog, Controls.Dialogs, Controls.TextSearch,
 +  Windowing.Fonts,
 +  Classes, SysUtils, Types,
@@ -105,6 +111,16 @@
 +implementation
 +
 +type
++  { An LCL file dialog's events, told by the native dialog showing it. }
++  TFposFileDialogLink = class
++  public
++    Dialog: TOpenDialog;
++    procedure HelpClicked(Sender: Controls.CommonDialogs.TCommonDialog);
++    procedure TypeChanged(Sender: Controls.CommonDialogs.TCommonDialog);
++    procedure FolderChanged(Sender: Controls.CommonDialogs.TCommonDialog);
++    procedure SelectionChanged(Sender: Controls.CommonDialogs.TCommonDialog);
++  end;
++
 +  { TFindDialog's protected parts. }
 +  TFindDialogAccess = class(TFindDialog);
 +
@@ -193,32 +209,123 @@
 +
 +{ TFposWSFileDialog }
 +
++procedure TFposFileDialogLink.HelpClicked(Sender: Controls.CommonDialogs.TCommonDialog);
++begin
++  if Assigned(Dialog.OnHelpClicked) then
++    Dialog.OnHelpClicked(Dialog);
++end;
++
++procedure TFposFileDialogLink.TypeChanged(Sender: Controls.CommonDialogs.TCommonDialog);
++begin
++  Dialog.FilterIndex := Controls.FileDialog.TFileDialog(Sender).FilterIndex + 1;
++  if Assigned(Dialog.OnTypeChange) then
++    Dialog.OnTypeChange(Dialog);
++end;
++
++procedure TFposFileDialogLink.FolderChanged(Sender: Controls.CommonDialogs.TCommonDialog);
++begin
++  if Assigned(Dialog.OnFolderChange) then
++    Dialog.OnFolderChange(Dialog);
++end;
++
++procedure TFposFileDialogLink.SelectionChanged(Sender: Controls.CommonDialogs.TCommonDialog);
++var
++  Native: Controls.FileDialog.TFileDialog;
++begin
++  Native := Controls.FileDialog.TFileDialog(Sender);
++  if Native.NameEdit.Text <> '' then
++    Dialog.FileName := CombinePath(Native.Folder, Native.NameEdit.Text);
++  if Assigned(Dialog.OnSelectionChange) then
++    Dialog.OnSelectionChange(Dialog);
++end;
++
++{ The native options an LCL file dialog's Options ask for. }
++function NativeFileOptions(const Options: TOpenOptions; IsSave: Boolean): TFileDialogOptions;
++begin
++  Result := [];
++  if ofOverwritePrompt in Options then
++    Include(Result, OptionOverwritePrompt);
++  if ofCreatePrompt in Options then
++    Include(Result, OptionCreatePrompt);
++  if ofFileMustExist in Options then
++    Include(Result, OptionFileMustExist);
++  if ofPathMustExist in Options then
++    Include(Result, OptionPathMustExist);
++  if not IsSave and not (ofHideReadOnly in Options) then
++    Include(Result, OptionReadOnlyBox);
++  if ofReadOnly in Options then
++    Include(Result, OptionReadOnlyChecked);
++  if ofShowHelp in Options then
++    Include(Result, OptionHelpButton);
++  if ofForceShowHidden in Options then
++    Include(Result, OptionShowHidden);
++  if ofNoReadOnlyReturn in Options then
++    Include(Result, OptionNoReadOnlyReturn);
++  if ofDontAddToRecent in Options then
++    Include(Result, OptionNoRecentFiles);
++  { The native open dialog always wants an existing file and folder,
++    the save dialog asks before replacing: the LCL's own defaults ask
++    for neither, so an LCL program gets what it asked for. }
++end;
++
++{ TSelectDirectoryDialog on the folder browser. }
++procedure ShowFolderBrowser(Dialog: TSelectDirectoryDialog);
++var
++  Native: TFolderBrowserDialog;
++  Title, StartFolder: string;
++begin
++  Title := Dialog.Title;
++  if Title = '' then
++    Title := 'Choose a folder';
++  StartFolder := Dialog.InitialDir;
++  if DirectoryExists(Dialog.FileName) then
++    StartFolder := Dialog.FileName;
++  if StartFolder = '' then
++    StartFolder := GetCurrentDir;
++  Native := TFolderBrowserDialog.CreateFolderBrowser(Title, 'Choose a folder:', StartFolder);
++  try
++    Native.Owner := ActiveWindow;
++    Native.ShowEditBox := True;
++    Native.AllowNewPath := ofCreatePrompt in Dialog.Options;
++    if Native.Execute then
++    begin
++      Dialog.FileName := Native.Path;
++      Dialog.Files.Clear;
++      Dialog.Files.Add(Native.Path);
++      Dialog.UserChoice := mrOk;
++    end
++    else
++      Dialog.UserChoice := mrCancel;
++  finally
++    Native.Free;
++  end;
++end;
++
 +class procedure TFposWSFileDialog.ShowModal(const ACommonDialog: TCommonDialog);
 +var
 +  Dialog: TOpenDialog;
 +  Native: Controls.FileDialog.TFileDialog;
++  Link: TFposFileDialogLink;
 +  Title, StartFolder, Extension: string;
 +  Index: Integer;
++  IsSave: Boolean;
 +begin
-+  Dialog := TOpenDialog(ACommonDialog);
-+  Title := Dialog.Title;
-+  StartFolder := Dialog.InitialDir;
-+  if (StartFolder = '') and (Dialog.FileName <> '') then
-+    StartFolder := ExtractFileDir(Dialog.FileName);
-+  if StartFolder = '' then
-+    StartFolder := GetCurrentDir;
 +  if ACommonDialog is TSelectDirectoryDialog then
 +  begin
-+    if Title = '' then
-+      Title := 'Choose a folder';
-+    if DirectoryExists(Dialog.FileName) then
-+      StartFolder := Dialog.FileName;
-+    Native := TChooseFolderDialog.CreateFileDialog(Title, StartFolder, '');
-+  end
-+  else if ACommonDialog is TSaveDialog then
++    ShowFolderBrowser(TSelectDirectoryDialog(ACommonDialog));
++    Exit;
++  end;
++  Dialog := TOpenDialog(ACommonDialog);
++  IsSave := ACommonDialog is TSaveDialog;
++  Title := Dialog.Title;
++  StartFolder := Dialog.InitialDir;
++  if (StartFolder = '') and (ExtractFileDir(Dialog.FileName) <> '') then
++    StartFolder := ExtractFileDir(Dialog.FileName);
++  { With neither, the folder this program last chose from. }
++  if IsSave then
 +  begin
 +    if Title = '' then
-+      Title := 'Save';
++      Title := 'Save As';
 +    Native := TSaveFileDialog.CreateFileDialog(Title, StartFolder, '');
 +  end
 +  else
@@ -227,24 +334,28 @@
 +      Title := 'Open';
 +    Native := TOpenFileDialog.CreateFileDialog(Title, StartFolder, '');
 +  end;
++  Link := TFposFileDialogLink.Create;
 +  try
++    Link.Dialog := Dialog;
 +    Native.Owner := ActiveWindow;
-+    if not (ACommonDialog is TSelectDirectoryDialog) then
++    Native.Options := NativeFileOptions(Dialog.Options, IsSave);
++    if Dialog.Filter <> '' then
 +    begin
-+      if Dialog.Filter <> '' then
-+      begin
-+        Native.SetFilters(NativeFilterSpec(Dialog.Filter));
-+        { The LCL's filter index counts from 1. }
-+        Native.FilterIndex := Dialog.FilterIndex - 1;
-+      end;
-+      Extension := Dialog.DefaultExt;
-+      if (Extension <> '') and (Extension[1] = '.') then
-+        Delete(Extension, 1, 1);
-+      Native.DefaultExtension := Extension;
-+      Native.MultiSelect := (ofAllowMultiSelect in Dialog.Options) and not (ACommonDialog is TSaveDialog);
-+      if Dialog.FileName <> '' then
-+        Native.NameEdit.Text := ExtractFileName(Dialog.FileName);
++      Native.SetFilters(NativeFilterSpec(Dialog.Filter));
++      { The LCL's filter index counts from 1. }
++      Native.FilterIndex := Dialog.FilterIndex - 1;
 +    end;
++    Extension := Dialog.DefaultExt;
++    if (Extension <> '') and (Extension[1] = '.') then
++      Delete(Extension, 1, 1);
++    Native.DefaultExtension := Extension;
++    Native.MultiSelect := (ofAllowMultiSelect in Dialog.Options) and not IsSave;
++    if Dialog.FileName <> '' then
++      Native.NameEdit.Text := ExtractFileName(Dialog.FileName);
++    Native.OnHelp := @Link.HelpClicked;
++    Native.OnTypeChange := @Link.TypeChanged;
++    Native.OnFolderShown := @Link.FolderChanged;
++    Native.OnSelectionChange := @Link.SelectionChanged;
 +    if Native.Execute then
 +    begin
 +      Dialog.FileName := Native.Path;
@@ -253,14 +364,19 @@
 +        Dialog.Files.Add(Native.Paths[Index]);
 +      if (Dialog.Files.Count = 0) and (Native.Path <> '') then
 +        Dialog.Files.Add(Native.Path);
-+      if not (ACommonDialog is TSelectDirectoryDialog) and (Dialog.Filter <> '') then
++      if Dialog.Filter <> '' then
 +        Dialog.FilterIndex := Native.FilterIndex + 1;
++      if Native.ReadOnlyChosen then
++        Dialog.Options := Dialog.Options + [ofReadOnly]
++      else
++        Dialog.Options := Dialog.Options - [ofReadOnly];
 +      Dialog.UserChoice := mrOk;
 +    end
 +    else
 +      Dialog.UserChoice := mrCancel;
 +  finally
 +    Native.Free;
++    Link.Free;
 +  end;
 +end;
 +

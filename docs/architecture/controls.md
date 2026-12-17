@@ -870,19 +870,67 @@ The common dialogs are built from the same controls, on a
 right, `Execute`, and `OnShowing` just before it appears; OK ends it only
 if the dialog's `Accept` agrees; a dialog may add a Help button telling
 `OnHelp` and an Apply button, which calls its `Apply` - by default
-telling `OnApply` - without ending it). `Controls.FileDialog` has the open and
-save dialogs (`ChooseFileToOpen`, `ChooseFileToSave`): the folder shown
-(type another one and press Enter to go there), a list view of it
-(`Controls.FolderListing`: "..", folders first, then the files that fit
-the filter, with size and kind; a link shows as what it points to), the
-file name box and a filter box ("*.txt;*.md", and "*"). A double click
-or Enter on a row opens a folder or takes the file; OK takes what the
-name box says: a folder is opened, a pattern becomes the filter, and
-anything else is the file, relative to the folder or absolute
-(`Controls.FileNames` cleans the path up as text). Open wants a file
-that exists; save wants the folder to exist and asks in a message box
-before replacing a file, and can start with a name in its box, selected
-so typing replaces it. `Controls.FindDialog` has the find dialog (what
+telling `OnApply` - without ending it).
+
+The file dialogs (`ChooseFileToOpen`, `ChooseFileToSave`,
+`ChooseFilesToOpen`, and `TOpenFileDialog`, `TSaveFileDialog` with
+options) are built in layers, each its own unit: `Controls.FileDialogFrame`
+(a resizable dialog, `TDialog.CreateResizableDialog`, with a size grip,
+`Controls.SizeGrip`, laying out a "Look in" box, a toolbar with Back,
+Up one level, New folder and a View drop-down: thumbnails, tiles, icons,
+list, details; the places bar on the left, `Controls.PlacesBar`: Recent,
+Desktop, Documents, Computer, Network; the item view of the files; the
+name box, the type box, the optional "Open as read-only" box and Help
+button, and OK as a split button with "Open as read-only" when asked),
+`Controls.FileDialogNavigation` (places, `Controls.FileDialogPlaces`:
+a folder, the recent files, Computer with its volumes, Network; the
+"Look in" rows, Desktop, Home, Documents, Computer, each volume with the
+folders down to the one shown; the history behind Back; reading a place
+into items, `Controls.FileDialogItems`, sorted by a header click, folders
+first; the filters; thumbnails; watching the folder shown so it is read
+again when another program changes it, keeping the selection),
+`Controls.FileDialogFiles` (what the file manager does to items, on a
+smaller scale: a context menu on an item, Select, Open, Cut, Copy,
+Delete, Rename, Properties, and on the empty space, View, Arrange icons
+by, Refresh, Paste, New > Folder, Properties; Backspace up, F2 renames
+in place, F5 reads again, Delete and Shift+Delete, Ctrl+X/C/V, Alt+Left
+and Alt+Up; dragging items onto a folder in the list, or out to other
+programs; deleting, pasting and dropping are done by the file manager,
+`files --trash`, `--delete`, `--copy-to`, `--move-to`, through
+`Controls.ShellCommands`, so they show its progress and conflict
+dialogs) and `Controls.FileDialog` (the name box and OK). The name box
+takes a name, several quoted names, a path relative to the folder or
+absolute ("~" for home) or a pattern: a folder is opened, a pattern with
+"*" or "?" (with a folder part too, "docs/*.md") becomes the filter, and
+anything else is the file. While typing, the names in the folder that
+start so drop under it (`Controls.NameCompletion` over
+`TSuggestionDropDown`), and its own drop-down has the names this program
+chose last. A name without an extension gets the chosen filter's
+("*.txt") or `DefaultExtension`; open tries the name as typed first.
+`Options` choose the checks: the file or its folder must exist, a
+prompt before creating or replacing, a write-protected file refused,
+the read-only box ticked, the Help button (`OnHelp`), hidden files shown
+whatever the setting (they follow the file manager's
+`Files/Options/ShowHidden` otherwise), and whether the file goes to the
+recent files (`Files/Recent`, shared with the file manager,
+`Controls.StandardPlaces`). `OnSelectionChange`, `OnTypeChange` and
+`OnFolderShown` follow the user. Each program's dialog remembers its
+size, view, the names chosen and the folder last chosen from, where it
+starts when not told (`FileDialogs/PROGRAM/...`,
+`Controls.FileDialogSettings`). `TChooseFolderDialog` is the same dialog
+listing folders only.
+
+`Controls.FolderBrowser` (`BrowseForFolder`, and `ChooseFolder` in
+`Controls.FileDialog`) is the folder browser: a prompt, a status line
+(the folder chosen, or the program's `StatusText`), a tree of Desktop,
+Home, Documents, Computer with its volumes and Network whose folders
+are read when opened, an optional edit box (a name relative to the
+folder chosen, or a path; `AllowNewPath` makes one that is missing),
+Make New Folder (named in place at once), `RootFolder` to show only one
+folder's tree, F5 to read it again, resizable and its size remembered.
+The LCL's `TOpenDialog`, `TSaveDialog` and `TSelectDirectoryDialog` map
+onto these with their options and events (the lazarus port's
+`fposwsdialogs.pp`). `Controls.FindDialog` has the find dialog (what
 to find, Match whole word only, Match case, Up or Down) and the replace
 dialog (what to put instead, Replace and Replace All; a direction only
 when asked): it stays open while the user finds one match after
@@ -1081,12 +1129,14 @@ by a header click (as numbers), a Ctrl+click and a Shift+click
 selection, and large icons (the stock document's lines on the screen;
 a Ctrl+click needs a key held, so the test holds it through QMP).
 `dialogtour` opens each common dialog from a button and prints the
-choice, and where the dialog's controls are when it appears (and the
-file dialogs' rows for each folder shown); the input test opens /etc
-and takes passwd in the open dialog, types a name in the save dialog,
-refuses to replace an existing file there, and picks a basic colour (green, the 19th), a
-size and bold, turns the page to landscape in the page setup (Letter's
-margins kept) and prints pages 2-3 twice, collated (2,3,2,3).
+choice, and where the dialog's controls are when it appears (the file
+dialogs' items, toolbar buttons, places and name box for each folder
+shown, and the folder browser's nodes and buttons); the input test opens
+/etc and takes passwd in the open dialog, types a name in the save
+dialog, refuses to replace an existing file there, chooses a folder in
+the folder browser, picks a basic colour (green, the 19th), a size and
+bold, turns the page to landscape in the page setup (Letter's margins
+kept) and prints pages 2-3 twice, collated (2,3,2,3).
 It also chooses Help > About from the keyboard four ways (Alt+H and
 Enter, Alt+H and the item's letter, F10 then Right and Down, Alt alone
 then Right and Down).

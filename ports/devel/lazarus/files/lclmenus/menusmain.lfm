@@ -201,6 +201,7 @@ object MenusForm: TMenusForm
     DefaultExt = '.txt'
     FileName = 'notes.txt'
     Filter = 'Text files|*.txt|All files|*.*'
+    Options = [ofOverwritePrompt, ofEnableSizing, ofViewDetail]
     Left = 120
     Top = 120
   end

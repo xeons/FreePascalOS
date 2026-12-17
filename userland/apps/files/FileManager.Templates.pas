@@ -52,6 +52,7 @@ function MakeFromTemplate(const Template: TFileTemplate; const Path: string): Lo
 implementation
 
 uses
+  Controls.StandardPlaces,
   Classes,
   Abi.SystemCalls,
   Sys.Files,

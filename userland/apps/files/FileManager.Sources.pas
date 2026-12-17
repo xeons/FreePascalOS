@@ -75,6 +75,7 @@ function ArchivedEntry(Reader: TArchiveReader; const ArchivePath: string; const 
 implementation
 
 uses
+  Controls.StandardPlaces,
   SysUtils,
   Abi.SystemCalls,
   Sys.Files,

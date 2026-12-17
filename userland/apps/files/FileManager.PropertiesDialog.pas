@@ -81,7 +81,7 @@ uses
   FileManager.FileTypes,
   FileManager.FileKinds,
   FileManager.Permissions,
-  FileManager.TimeTexts,
+  Controls.FileTimes,
   FileManager.FolderReading,
   FileManager.FolderSizeCounter,
   FileManager.FolderView,
