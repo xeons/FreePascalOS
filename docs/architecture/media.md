@@ -61,12 +61,14 @@ decoder can take the next packet after one it refused.
 ### Containers
 
 - **WAV** (`Media.Wav`): RIFF and RF64 WAVE, PCM 8 to 32 bits, floats
-  32 and 64-bit, WAVE_FORMAT_EXTENSIBLE, MP3 data (tag 0x55); packets of
+  32 and 64-bit (clipped to -1..1 and NaN made silence by their bits,
+  before any floating point operation could trap), WAVE_FORMAT_EXTENSIBLE, MP3 data (tag 0x55); packets of
   4096 frames, seeking by arithmetic.
 - **FLAC** (`Media.FlacFile`): "fLaC" and the metadata blocks (an ID3v2
   tag in front is skipped); frames have no length, so a frame ends where
   the next valid header starts and the CRC-16 of the bytes before it
-  comes out zero. Seeking uses the seek table, or bisects the file by
+  comes out zero. Seeking uses the seek table (points with a sample or
+  offset past 63 bits are dropped as damage), or bisects the file by
   frame headers' sample numbers, then steps to the frame holding the
   target.
 - **Ogg** (`Media.Ogg`, RFC 3533): pages with their CRC-32 checked,
