@@ -75,7 +75,8 @@ implementation
 
 uses
   SysUtils,
-  Js.Intl.ChineseCalendar;
+  Js.Intl.ChineseCalendar,
+  Js.Intl.UmmAlQura;
 
 const
   { The Julian day number of 1970-01-01. }
@@ -482,7 +483,7 @@ begin
       begin
         if Calendar = 'islamic-tbla' then
           IslamicFromFixed(Fixed, 227014, Year, Month, Day)
-        else
+        else if (Calendar <> 'islamic-umalqura') or not UmmAlQuraDateOf(EpochDay, Year, Month, Day) then
           IslamicFromFixed(Fixed, 227015, Year, Month, Day);
         Result.EraData := 'kislamic-civil.G';
         if Year >= 1 then

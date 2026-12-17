@@ -73,7 +73,8 @@ uses
   Js.Builtins.Temporal.CalendarCoptic,
   Js.Builtins.Temporal.CalendarSolar,
   Js.Builtins.Temporal.CalendarIslamic,
-  Js.Builtins.Temporal.CalendarHebrew;
+  Js.Builtins.Temporal.CalendarHebrew,
+  Js.Builtins.Temporal.CalendarChinese;
 
 procedure InstallTemporal(R: TJsInterpreterRealm);
 var

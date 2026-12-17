@@ -393,6 +393,10 @@ begin
       'U': AddPart(Parts, 'yearName', YearName(Settings, Fields.Date, Count));
       'M', 'L':
         begin
+          { The Hebrew calendar's months are always named (CLDR-15510):
+            a number would not tell Adar I from Adar II. }
+          if (Count <= 2) and (Settings.Calendar = 'hebrew') then
+            Count := 3;
           if Count <= 2 then
             Text := Digits(Settings, Padded(Fields.Date.Month, Count))
           else

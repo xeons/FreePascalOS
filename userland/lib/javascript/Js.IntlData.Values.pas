@@ -54,7 +54,7 @@ interface
 
 const
   { The calendars DateTimeFormat computes. }
-  SupportedCalendars: array[0..14] of PChar = (
+  SupportedCalendars: array[0..15] of PChar = (
     'buddhist',
     'chinese',
     'coptic',
@@ -66,6 +66,7 @@ const
     'indian',
     'islamic-civil',
     'islamic-tbla',
+    'islamic-umalqura',
     'iso8601',
     'japanese',
     'persian',
