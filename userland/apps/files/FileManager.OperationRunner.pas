@@ -107,7 +107,7 @@ uses
   Controls.FolderListing,
   Drawing.Rectangles,
   FileManager.Items,
-  FileManager.TimeTexts,
+  Controls.FileTimes,
   FileManager.Paths,
   FileManager.ConflictPolicy,
   FileManager.ErrorTexts,

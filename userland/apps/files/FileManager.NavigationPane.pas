@@ -119,13 +119,13 @@ type
 implementation
 
 uses
+  Controls.StandardPlaces,
   SysUtils,
   Abi.SystemCalls,
   Sys.Objects,
   Sys.Files,
   Sys.FileWatches,
   Sys.Volumes,
-  Sys.Mounts,
   Windowing.Windows,
   Windowing.HandleWatches,
   Windowing.Connection,
@@ -302,36 +302,13 @@ end;
 
 procedure TNavigationPane.AddVolume(const Name: string);
 var
-  Description: TVolumeDescription;
-  Caption: string;
+  Place: TVolumePlace;
   Node: TTreeNode;
-  MountPoint: string;
-  Mount: TMountDescription;
-  Index: LongInt;
-  Icon: string;
 begin
-  if (VolumeNode(Name) <> nil) or not FindVolumeDescription(PChar(Name), Description) then
+  if (VolumeNode(Name) <> nil) or not DescribeVolumePlace(Name, Place) then
     Exit;
-  Caption := StrPas(@Description.VolumeLabel[0]);
-  if Description.IsSystemVolume then
-    Caption := 'System (' + Name + ')'
-  else if Caption = '' then
-    Caption := Name
-  else
-    Caption := Caption + ' (' + Name + ')';
-  MountPoint := StrPas(@Description.MountPoint[0]);
-  Index := 0;
-  while GetMountDescription(Index, Mount) do
-  begin
-    if (Mount.Name = Name) and Mount.IsAtDirectory then
-      MountPoint := Mount.MountPoint;
-    Inc(Index);
-  end;
-  if Description.IsRemovable then
-    Icon := 'drive-usb'
-  else
-    Icon := 'drive';
-  Node := AddPlace(FComputerNode, Caption, MountPoint, MountPoint, Icon, 'tree-volume-' + Name, True);
+  Node := AddPlace(FComputerNode, Place.Caption, Place.MountPoint, Place.MountPoint, Place.IconName,
+    'tree-volume-' + Name, True);
   PlaceOf(Node).VolumeName := Name;
 end;
 

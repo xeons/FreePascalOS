@@ -74,6 +74,9 @@ type
     { Width and Height of the client area, logical units; AOwner: the
       window it belongs to and is centred on (nil: the screen). }
     constructor CreateDialog(const ATitle: string; Width, Height: LongInt; AOwner: TWindow = nil);
+    { The same with a frame the user can drag to resize it (no minimize
+      or maximize button): a file dialog. }
+    constructor CreateResizableDialog(const ATitle: string; Width, Height: LongInt; AOwner: TWindow = nil);
     function ShowModal: LongInt;
     { Shows it and returns at once: it ends (hidden, ModalResult set,
       OnClosed told) as ShowModal's loop would. }
@@ -97,10 +100,9 @@ uses
   Windowing.Connection,
   Windowing.Displays;
 
-constructor TDialog.CreateDialog(const ATitle: string; Width, Height: LongInt; AOwner: TWindow);
-var
-  Left: LongInt;
-  Top: LongInt;
+{ Where a dialog Width x Height goes: centred on its owner, or on the
+  first display. }
+procedure PlaceDialog(AOwner: TWindow; Width, Height: LongInt; out Left, Top: LongInt);
 begin
   { Connected first, for the display's size (creating the window fails
     if there is no display server). }
@@ -118,7 +120,25 @@ begin
   end;
   { All of it on the display it is on, the title bar first. }
   KeepOnDisplay(Left, Top, Width, Height);
+end;
+
+constructor TDialog.CreateDialog(const ATitle: string; Width, Height: LongInt; AOwner: TWindow);
+var
+  Left: LongInt;
+  Top: LongInt;
+begin
+  PlaceDialog(AOwner, Width, Height, Left, Top);
   inherited Create(ATitle, Left, Top, Width, Height, WindowFramed, AOwner);
+end;
+
+constructor TDialog.CreateResizableDialog(const ATitle: string; Width, Height: LongInt; AOwner: TWindow);
+var
+  Left: LongInt;
+  Top: LongInt;
+begin
+  PlaceDialog(AOwner, Width, Height, Left, Top);
+  inherited Create(ATitle, Left, Top, Width, Height, WindowFramed or WindowResizable or WindowNoMinimizeButton or
+    WindowNoMaximizeButton, AOwner);
 end;
 
 procedure TDialog.ButtonClicked(Sender: TControl);

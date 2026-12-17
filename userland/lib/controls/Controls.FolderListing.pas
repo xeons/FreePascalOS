@@ -45,12 +45,20 @@ type
     SizeInBytes: QWord;
     { A word for the Kind column: Folder, File, Program, Link, Device... }
     KindText: string;
+    { Seconds since 1970 (0 if unknown). }
+    ModificationTime: Int64;
+    { A program file (any execute bit). }
+    IsProgram: Boolean;
+    { A name starting with a dot: shown only when hidden items are. }
+    IsHidden: Boolean;
   end;
 
   TFolderEntries = array of TFolderEntry;
 
 { The entries of Folder, sorted; False if it cannot be read. }
 function ReadFolder(const Folder: string; out Entries: TFolderEntries): Boolean;
+{ One entry, as ReadFolder describes it. }
+function DescribeFolderEntry(const Folder, Name: string): TFolderEntry;
 { A size as people read it: "512 bytes", "12 KiB", "3.4 MiB". }
 function SizeText(SizeInBytes: QWord): string;
 
@@ -90,7 +98,9 @@ var
   Information: TFileInformation;
   Path: string;
 begin
+  Result := Default(TFolderEntry);
   Result.Name := Name;
+  Result.IsHidden := (Name <> '') and (Name[1] = '.');
   Path := CombinePath(Folder, Name);
   if (GetFileInformation(PChar(Path), Information) <> 0) and
      (GetLinkInformation(PChar(Path), Information) <> 0) then
@@ -103,6 +113,8 @@ begin
   Result.IsFolder := Information.Kind = KindDirectory;
   Result.SizeInBytes := Information.SizeInBytes;
   Result.KindText := KindTextFor(Information);
+  Result.ModificationTime := Information.ModificationTime;
+  Result.IsProgram := (Information.Kind = KindFile) and ((Information.Mode and ExecutableBits) <> 0);
 end;
 
 { True if First goes before Second: folders first, then by name. }
@@ -116,6 +128,11 @@ begin
   if Comparison = 0 then
     Comparison := CompareStr(First.Name, Second.Name);
   Result := Comparison < 0;
+end;
+
+function DescribeFolderEntry(const Folder, Name: string): TFolderEntry;
+begin
+  Result := DescribeEntry(Folder, Name);
 end;
 
 { Insertion sort: folders hold tens or hundreds of entries, and it keeps

@@ -193,6 +193,7 @@ function EntryIconName(Entry: TFolderEntry): string;
 implementation
 
 uses
+  Controls.StandardPlaces,
   SysUtils,
   Abi.SystemCalls,
   Sys.Objects,

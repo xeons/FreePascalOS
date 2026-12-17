@@ -61,13 +61,7 @@ type
   end;
   TBreadcrumbSegments = array of TBreadcrumbSegment;
 
-  TStandardFolder = (FolderDesktop, FolderDocuments, FolderDownloads, FolderPictures, FolderMusic, FolderVideos);
-
 const
-  StandardFolderNames: array[TStandardFolder] of string = ('Desktop', 'Documents', 'Downloads', 'Pictures', 'Music',
-    'Videos');
-  StandardFolderIcons: array[TStandardFolder] of string = ('folder-desktop', 'folder-documents', 'folder-downloads',
-    'folder-pictures', 'folder-music', 'folder-videos');
   HomeAddress = 'Home';
   GalleryAddress = 'Gallery';
   ComputerAddress = 'Computer';
@@ -95,62 +89,16 @@ function IsFileSystemLocation(const Location: TLocation): Boolean;
   inside an archive. }
 function SplitArchivePath(const Path: string; out Archive, Inner: string): Boolean;
 
-function HomeFolder: string;
-function StandardFolderPath(Folder: TStandardFolder): string;
-{ Makes the standard folders that are missing in the home folder. }
-procedure EnsureStandardFolders;
-{ The standard folder at Path, if it is one. }
-function StandardFolderAt(const Path: string; out Folder: TStandardFolder): Boolean;
-
 implementation
 
 uses
+  Controls.StandardPlaces,
   Abi.SystemCalls,
   Sys.Files,
   Sys.Environment,
   Controls.FileNames,
   FileManager.Paths,
   FileManager.FileKinds;
-
-function HomeFolder: string;
-var
-  Home: string;
-begin
-  Home := GetVariable('HOME');
-  if Home = '' then
-    Exit('/');
-  Result := CleanPath(Home);
-end;
-
-function StandardFolderPath(Folder: TStandardFolder): string;
-begin
-  Result := CombinePath(HomeFolder, StandardFolderNames[Folder]);
-end;
-
-procedure EnsureStandardFolders;
-var
-  Folder: TStandardFolder;
-begin
-  if HomeFolder = '/' then
-    Exit;
-  for Folder := Low(TStandardFolder) to High(TStandardFolder) do
-    if not PathExists(PChar(StandardFolderPath(Folder))) then
-      CreateDirectory(PChar(StandardFolderPath(Folder)));
-end;
-
-function StandardFolderAt(const Path: string; out Folder: TStandardFolder): Boolean;
-var
-  Each: TStandardFolder;
-begin
-  for Each := Low(TStandardFolder) to High(TStandardFolder) do
-    if StandardFolderPath(Each) = Path then
-    begin
-      Folder := Each;
-      Exit(True);
-    end;
-  Folder := FolderDesktop;
-  Result := False;
-end;
 
 function FolderLocation(const Path: string): TLocation;
 begin

@@ -30,7 +30,8 @@
   showing the items is TItemViewBase's (Controls.ItemViewBase); this
   adds choosing and handling them:
 
-  * Selection: a click selects an item, Ctrl+click adds or removes one,
+  * Selection: a click selects an item, Ctrl+click adds or removes one
+    (one at a time only, without MultiSelect),
     Shift+click selects the range from the anchor; dragging from empty
     space draws a rubber band selecting what it touches (Ctrl keeps the
     rest); a check box toggles its item alone; Ctrl+A selects all.
@@ -86,6 +87,8 @@ type
   private
     FUpdatingSelection: LongInt;
     FSelectionChanged: Boolean;
+    FSingleSelection: Boolean;
+    FKeepingOne: Boolean;
     FSingleClickOpens: Boolean;
     FDragEnabled: Boolean;
     FTypeAhead: TTypeAhead;
@@ -115,6 +118,9 @@ type
     function GetSelected(Index: LongInt): Boolean;
     procedure SetSelected(Index: LongInt; Value: Boolean);
     procedure SetItemIndex(Value: LongInt);
+    function GetMultiSelect: Boolean;
+    procedure SetMultiSelect(Value: Boolean);
+    procedure KeepOnlySelected(Kept: TItemViewItem);
     procedure BeginSelectionChange;
     procedure EndSelectionChange;
     procedure MoveFocus(Index: LongInt; Modifiers: LongWord);
@@ -153,6 +159,9 @@ type
     property ItemIndex: LongInt read FItemIndex write SetItemIndex;
     property Selected[Index: LongInt]: Boolean read GetSelected write SetSelected;
     property SingleClickOpens: Boolean read FSingleClickOpens write FSingleClickOpens;
+    { Several items may be chosen at once (True unless set): without,
+      choosing one leaves the others unchosen, whatever the keys held. }
+    property MultiSelect: Boolean read GetMultiSelect write SetMultiSelect;
     property DragEnabled: Boolean read FDragEnabled write FDragEnabled;
     property OnActivate: TControlEvent read FOnActivate write FOnActivate;
     property OnColumnClick: TItemColumnEvent read FOnColumnClick write FOnColumnClick;
@@ -192,11 +201,42 @@ end;
 
 { --- Selection ------------------------------------------------------------------------------ }
 
+function TItemView.GetMultiSelect: Boolean;
+begin
+  Result := not FSingleSelection;
+end;
+
+procedure TItemView.SetMultiSelect(Value: Boolean);
+begin
+  FSingleSelection := not Value;
+  if FSingleSelection and (FItemIndex >= 0) and (FItemIndex < Count) and Items[FItemIndex].Selected then
+    KeepOnlySelected(Items[FItemIndex]);
+end;
+
+{ Every item but Kept unchosen (one at a time: not MultiSelect). }
+procedure TItemView.KeepOnlySelected(Kept: TItemViewItem);
+var
+  Index: LongInt;
+begin
+  FKeepingOne := True;
+  BeginSelectionChange;
+  try
+    for Index := 0 to Count - 1 do
+      if (Items[Index] <> Kept) and Items[Index].Selected then
+        Items[Index].Selected := False;
+  finally
+    EndSelectionChange;
+    FKeepingOne := False;
+  end;
+end;
+
 procedure TItemView.ItemChanged(Item: TItemViewItem; SelectionChanged: Boolean);
 begin
   Invalidate;
   if not SelectionChanged then
     Exit;
+  if FSingleSelection and not FKeepingOne and Item.Selected then
+    KeepOnlySelected(Item);
   if FUpdatingSelection > 0 then
     FSelectionChanged := True
   else

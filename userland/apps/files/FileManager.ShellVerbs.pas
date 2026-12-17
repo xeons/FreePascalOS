@@ -31,6 +31,16 @@
                                  beside the first (named after it, or
                                  after its folder for several), with
                                  the progress dialog
+    files --trash PATH...        moves the paths to the recycle bin
+    files --delete PATH...       deletes the paths for good
+    files --copy-to FOLDER PATH...
+    files --move-to FOLDER PATH...
+                                 copies or moves the paths into FOLDER
+                                 (a name taken asks Replace, Skip or
+                                 Keep both)
+
+  The file dialogs ask for these (Controls.ShellCommands): they have
+  asked the user already, so none of them asks again before starting.
 
   Each ends when it is done (its dialogs closed); a folder given to
   --open is shown in a window instead, as `files PATH` would.
@@ -167,26 +177,17 @@ begin
   end;
 end;
 
-procedure Compress(Paths: TStrings);
+{ Runs Request with the progress dialog (and the questions a name
+  taken or an error asks), ending when it is done. }
+procedure RunOperation(const Request: TOperationRequest);
 var
   Runner: TOperationRunner;
   Ender: TVerbRunner;
-  Request: TOperationRequest;
-  Index: LongInt;
 begin
-  if Paths.Count = 0 then
-    Exit;
-  Request := Default(TOperationRequest);
-  Request.Kind := OperationCompress;
-  Request.TargetFolder := ArchivePathFor(Paths);
-  SetLength(Request.Sources, Paths.Count);
-  for Index := 0 to Paths.Count - 1 do
-    Request.Sources[Index] := Paths[Index];
   Ender := TVerbRunner.Create;
   Runner := TOperationRunner.Create(nil, 500);
   try
     Runner.OnIdle := @Ender.RunnerIdle;
-    Say('compressing ' + Request.TargetFolder);
     Runner.Start(Request);
     if Runner.Busy then
       RunMessageLoop;
@@ -194,6 +195,35 @@ begin
     Runner.Free;
     Ender.Free;
   end;
+end;
+
+{ Kind done to Paths (from the first on), into TargetFolder. }
+procedure RunOperationOn(Kind: TOperationKind; Paths: TStrings; First: LongInt; const TargetFolder: string);
+var
+  Request: TOperationRequest;
+  Index: LongInt;
+begin
+  if Paths.Count <= First then
+    Exit;
+  Request := Default(TOperationRequest);
+  Request.Kind := Kind;
+  Request.TargetFolder := TargetFolder;
+  SetLength(Request.Sources, Paths.Count - First);
+  for Index := First to Paths.Count - 1 do
+    Request.Sources[Index - First] := Paths[Index];
+  Say(Format('%s %d items', [LowerCase(OperationVerb(Kind)), Paths.Count - First]));
+  RunOperation(Request);
+end;
+
+procedure Compress(Paths: TStrings);
+var
+  Target: string;
+begin
+  if Paths.Count = 0 then
+    Exit;
+  Target := ArchivePathFor(Paths);
+  Say('compressing ' + Target);
+  RunOperationOn(OperationCompress, Paths, 0, Target);
 end;
 
 function RunShellVerb: Boolean;
@@ -206,7 +236,8 @@ begin
   if ParamCount < 2 then
     Exit;
   Verb := ParamStr(1);
-  if (Verb <> '--open') and (Verb <> '--open-with') and (Verb <> '--properties') and (Verb <> '--compress') then
+  if (Verb <> '--open') and (Verb <> '--open-with') and (Verb <> '--properties') and (Verb <> '--compress') and
+     (Verb <> '--trash') and (Verb <> '--delete') and (Verb <> '--copy-to') and (Verb <> '--move-to') then
     Exit;
   Result := True;
   Paths := TStringList.Create;
@@ -219,6 +250,14 @@ begin
       ChooseAndOpen(Paths[0])
     else if Verb = '--properties' then
       ShowItemProperties(Paths[0], nil)
+    else if Verb = '--trash' then
+      RunOperationOn(OperationTrash, Paths, 0, '')
+    else if Verb = '--delete' then
+      RunOperationOn(OperationDelete, Paths, 0, '')
+    else if Verb = '--copy-to' then
+      RunOperationOn(OperationCopy, Paths, 1, Paths[0])
+    else if Verb = '--move-to' then
+      RunOperationOn(OperationMove, Paths, 1, Paths[0])
     else
       Compress(Paths);
   finally

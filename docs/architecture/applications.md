@@ -98,7 +98,10 @@ own controls, icons and themes (Sunrise and Classic). PLACE is a folder
   archive (`/home/a/src.zip/docs`), or search results. Each has an
   address, a title, an icon and its breadcrumb segments. The standard
   folders (Desktop, Documents, Downloads, Pictures, Music, Videos) are
-  made in the home folder if missing.
+  made in the home folder if missing; they, the volumes' captions and
+  icons and the recent files are in libcontrols
+  (`Controls.StandardPlaces`), shared with the file dialogs, as are the
+  file times' texts (`Controls.FileTimes`).
 - **Pages** (`FileManager.Sources`): Home shows the pinned folders
   (the standard folders until the user changes the list), the
   favourite files and the recent files (opened from the file manager)
@@ -194,9 +197,13 @@ own controls, icons and themes (Sunrise and Classic). PLACE is a folder
   PATH` opens a path as a double click would, `--open-with PATH` asks
   which program, `--properties PATH` shows the properties dialog and
   `--compress PATH...` makes a ZIP file beside the first path with the
-  progress dialog, each without a window of its own and ending when done.
-  The desktop opens files, shows their properties and sends them to a
-  compressed folder this way.
+  progress dialog; `--trash PATH...` and `--delete PATH...` move to the
+  recycle bin or delete for good, `--copy-to FOLDER PATH...` and
+  `--move-to FOLDER PATH...` copy or move (with the conflict dialog),
+  each without a window of its own and ending when done. The desktop
+  opens files, shows their properties and sends them to a compressed
+  folder this way; the file dialogs delete, paste and drop files this
+  way (`Controls.ShellCommands`).
 - **File operations** run one after another on a thread
   (`FileManager.OperationRunner`, `FileManager.OperationWorker`): copy,
   move (a rename within a volume), delete for good, move to the recycle

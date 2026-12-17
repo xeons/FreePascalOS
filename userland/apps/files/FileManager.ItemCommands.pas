@@ -99,6 +99,7 @@ type
 implementation
 
 uses
+  Controls.StandardPlaces,
   SysUtils,
   Abi.SystemCalls,
   Sys.Files,

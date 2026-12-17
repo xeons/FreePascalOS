@@ -86,6 +86,7 @@ program Files;
 {$H+}
 
 uses
+  Controls.StandardPlaces,
   SysUtils,
   Abi.SystemCalls,
   Sys.Files,

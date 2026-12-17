@@ -1512,8 +1512,11 @@ checks.append(('controls tour: a button anchored to the bottom right follows the
 # each dialog are when it appears: the open dialog (a click on /etc and
 # Enter opens it, a click on passwd and OK takes it), the save dialog
 # (a name typed and Enter; then an existing file, whose replacement is
-# refused, and Escape), the colour dialog (a basic colour, OK) and the
-# font dialog (a size that shows in its list, Bold, OK).
+# refused, and Escape), the colour dialog (a basic colour, OK), the
+# font dialog (a size that shows in its list, Bold, OK) and the folder
+# browser (Make New Folder, named in place, OK; then a folder's name
+# typed in its edit box and Enter).
+type_on_serial(b'mkdir -p /tmp/typed\r')
 type_on_serial(b'displayserver &\r')
 wait_for('displayserver: ready', 20)
 type_on_serial(b'dialogtour > /tmp/d.log &\r')
@@ -1526,7 +1529,8 @@ def dialog_places(marker):
 
 
 place = dialog_places('DIALOGS')
-dialogs_started = all(name in place for name in ('open-button', 'save-button', 'color-button', 'font-button'))
+dialogs_started = all(name in place for name in ('open-button', 'save-button', 'color-button', 'font-button',
+                                                  'folder-button'))
 dialog_refreshed = False
 if dialogs_started:
     click_at(*place['open-button'])
@@ -1583,11 +1587,27 @@ if dialogs_started:
         click_at(*place['bold'])
         click_at(*place['font-ok'])
     time.sleep(1)
+    click_at(*place['folder-button'])
+    time.sleep(1)
+    place = dialog_places('BROWSE')
+    if 'browse-new-folder' in place:
+        click_at(*place['browse-new-folder'])
+        time.sleep(0.8)
+        type_on_keyboard('made')
+        press('ret')
+        time.sleep(0.8)
+        click_at(*place['browse-ok'])
+    time.sleep(1)
+    click_at(*place['folder-button'])
+    time.sleep(1)
+    type_on_keyboard('typed')
+    press('ret')
+    time.sleep(1)
 # (A marker of its own: "DIALOGS DONE" was already printed once above.)
 type_on_serial(b'm=DONE; cat /tmp/d.log; kill %1; wait; echo DIALOGS-ENDED $m\r')
 dialogs_ok = dialogs_started and wait_for('DIALOGS-ENDED DONE', 15)
 log_from_here = bytes(received[received.rfind(b'DIALOGS-ENDED $m'):])
-type_on_serial(b'rm /dialog-refresh.txt\r')
+type_on_serial(b'rm /dialog-refresh.txt; rmdir /tmp/made /tmp/typed\r')
 checks.append(('common dialogs: the file list follows a change another program made',
                dialogs_started and dialog_refreshed))
 checks.append(('common dialogs: open a file (a folder opened, a file chosen)',
@@ -1595,6 +1615,8 @@ checks.append(('common dialogs: open a file (a folder opened, a file chosen)',
 checks.append(('common dialogs: save a file (a name typed; replacing refused)',
                dialogs_ok and b'saved /tmp/notes.txt' in log_from_here and b'cancelled save' in log_from_here and
                b'saved /etc/passwd' not in log_from_here))
+checks.append(('common dialogs: the folder browser makes a folder named in place, and takes a name typed',
+               dialogs_ok and b'folder /tmp/made' in log_from_here and b'folder /tmp/typed' in log_from_here))
 checks.append(('common dialogs: choose a colour and a font',
                dialogs_ok and b'color 00FF00' in log_from_here and b'font 110 bold' in log_from_here))
 # Window icons: dialogtour names its window's icon (app-dialogs), drawn
