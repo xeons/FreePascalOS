@@ -45,6 +45,7 @@ uses
   TestChecks,
   Archive.Entries,
   Archive.Readers,
+  Archive.TarReader,
   Archive.Extraction,
   Archive.Folders,
   ArchiveTest.Support;
@@ -282,6 +283,66 @@ begin
     'tar.gz ExtractAll: pax time');
 end;
 
+type
+  { A file read at most Piece bytes at a time, as a pipe or a slow
+    network file gives it. }
+  TDribblingStream = class(TFileStream)
+  private
+    FPiece: LongInt;
+  public
+    constructor Create(const Path: string; Piece: LongInt);
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+  end;
+
+constructor TDribblingStream.Create(const Path: string; Piece: LongInt);
+begin
+  inherited Create(Path, fmOpenRead or fmShareDenyNone);
+  FPiece := Piece;
+end;
+
+function TDribblingStream.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  if Count > FPiece then
+    Count := FPiece;
+  Result := inherited Read(Buffer, Count);
+end;
+
+{ The compressed tar read from a source that gives a few bytes at a
+  time: the decoder often needs more input while it still holds a byte
+  of the last among its bits, and the reader must give it more instead
+  of calling it again for ever. }
+procedure TestDribbledSource(const FixtureDirectory: string);
+const
+  Pieces: array[0..2] of LongInt = (1, 3, 7);
+var
+  Source: TDribblingStream;
+  Reader: TArchiveReader;
+  Piece: LongInt;
+  Reference, Data: string;
+begin
+  Reader := OpenArchive(FixtureDirectory + '/tar-pax.tar.gz');
+  try
+    Reference := ExtractedData(Reader, Reader.IndexOf('top/big.bin'));
+  finally
+    Reader.Free;
+  end;
+  for Piece in Pieces do
+  begin
+    Source := TDribblingStream.Create(FixtureDirectory + '/tar-pax.tar.gz', Piece);
+    try
+      Reader := TTarReader.Create(Source, ArchiveTarGzip);
+      try
+        Data := ExtractedData(Reader, Reader.IndexOf('top/big.bin'));
+      finally
+        Reader.Free;
+      end;
+    finally
+      Source.Free;
+    end;
+    Check((Data = Reference) and (Data <> ''), Format('tar.gz read %d bytes at a time', [Piece]));
+  end;
+end;
+
 procedure TestRandomAccess(const FixtureDirectory: string);
 var
   Reader: TArchiveReader;
@@ -303,6 +364,7 @@ begin
   finally
     Reader.Free;
   end;
+  TestDribbledSource(FixtureDirectory);
 end;
 
 function HasItem(const Items: TArchiveFolderItems; const Name: string; IsFolder: Boolean;
