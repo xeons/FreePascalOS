@@ -38,7 +38,7 @@ unit; ext also has Blocks and Directories):
 |------------------|-----------------------|--------------------------------------------------------|
 | `FileSystem.Fat`   | FAT12, FAT16, FAT32 | VFAT long names with generated `~N` short names, NT lower-case flags, all FAT copies kept in sync, FSInfo free count |
 | `FileSystem.ExFat` | exFAT               | contiguous ("no FAT chain") and chained files, allocation bitmap, entry set checksums and name hashes, up-case table lookup, volume dirty flag |
-| `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees (writing up to depth 1), 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
+| `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees of any depth, htree indexed directories, 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
 
 FAT long names and exFAT names are UTF-16 on disk; `Runtime.Unicode`
 converts. Malformed UTF-8 in a name (overlong forms, surrogates, code
@@ -195,8 +195,35 @@ written and removed.
 
 ext volumes are mounted read-only if they use features the
 driver cannot keep consistent (bigalloc, quota, encryption, case folding,
-multiple-mount protection). htree indexed directories are read but not
-modified.
+multiple-mount protection).
+
+**Indexed directories** (htree, `FileSystem.Ext.DirectoryIndex`) are read
+and written. The name hashes (`FileSystem.Ext.DirectoryHash`: legacy,
+half-MD4 and TEA, signed and unsigned, and SipHash for encrypted
+case-folded folders) are checked against `debugfs dx_hash` answers by
+`make file-system-image-test`. A name goes into the leaf its hash
+selects; a full leaf is split at the middle of its hashes (equal hashes
+stay together, the continuation bit marks a split inside a run), a full
+index node is split or, when the root is full, the root's entries move
+to a new node below it, up to two index levels (three with large_dir).
+A folder with one full linear block becomes indexed when the volume has
+the dir_index feature, as Linux does. Lookups that find a damaged index
+(bad levels, counts, children past the folder, checksums) read the
+folder linearly instead; adding or removing a name in such a folder
+reports `StatusCorrupted`. Folder blocks are checked against their
+checksums (leaf tails and index tails) when read.
+
+**Extent trees** (`FileSystem.Ext.ExtentList`) are loaded whole into a
+sorted list of extents, changed, and written back as a tree as deep as
+the list needs: up to four extents in the inode, then leaves in order
+under an index in the inode, then index blocks, up to depth 5. Tree
+blocks keep their level where they can and are written only when their
+contents change, so appending changes the last leaf and the index above
+it; truncating frees leaves and makes the tree shallower again. If the
+volume has no room for the tree's own blocks, the data blocks the call
+took are given back and the tree is as it was. Reading walks the tree
+for each block (binary search per node) and keeps the last extent it
+found in the node.
 
 **Damaged disks.** USB sticks are mounted as soon as they arrive, so the
 drivers take whatever is on a disk as untrusted: a damaged or hostile
@@ -210,7 +237,10 @@ never more. In particular:
   counts that fit the groups and the device. Directory names are at most
   255 bytes (also on volumes without the file type feature, whose name
   length has 16 bits); extent headers hold no more entries than their
-  node and no deeper trees; bitmap blocks and inode numbers are range
+  node and no deeper trees, each tree block is exactly one level below
+  its parent (so a loop is caught), lies inside the volume and has the
+  right checksum, extents are in order, and a tree has no more blocks
+  than its inode owns; htree indexes are bounded the same way; bitmap blocks and inode numbers are range
   checked; sizes past the last 32-bit block are refused rather than
   truncated. The orphan list is measured first (tortoise and hare, at
   most 65536 entries) and never names a reserved inode such as the
@@ -242,7 +272,14 @@ blocks leaks; the cache stand-in reports a loop as a hang. Two images
 (`ext4-fill.img` with groups of 1024 blocks, `ext2-fill.img`) are also
 filled with one file until a write is refused: the free space the
 driver reported must all be written (but for the file's block map), and
-none be left.
+none be left. Every ext image written by a clean, fills or scenario run
+is then checked with `e2fsck -fn` (an image it does not pass is kept as
+`after-NAME.img`; `FS_IMAGE_KEEP=1` keeps them all). Scenarios
+(`ExtScenarios.pas`) drive one feature hard: `htree` adds thousands of
+names to an indexed folder (to two index levels), removes and renames a
+part of them, within and across folders; `deep-extents` writes every
+other block of a 3000-block file (a tree two levels deep) and truncates
+it back.
 
 The ext driver takes blocks from groups mke2fs left with
 `BLOCK_UNINIT` (the empty groups at the end of a volume, whose block

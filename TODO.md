@@ -739,8 +739,9 @@ how the existing pieces fit together.
       journals (replayed if possible, but the volume stays read-only)
 - [x] ext3/ext4 orphan list: files removed while open, freed at mount after a crash
 - [ ] ext4: the orphan file feature (orphans are kept on the classic list)
-- [ ] ext4: modify htree indexed directories (currently read-only)
-- [ ] ext4: extent trees deeper than one index level when writing
+- [x] ext4: modify htree indexed directories (add, remove, rename, leaf and index
+      splits, a second index level; checked with e2fsck)
+- [x] ext4: extent trees of any depth when writing (grow, split, shrink on truncate)
 - [x] ext4: allocate from block groups still marked BLOCK_UNINIT (their
       bitmap made first as ext4 makes it; FileSystemImageTest fills ext4
       and ext2 images to NoSpace)
