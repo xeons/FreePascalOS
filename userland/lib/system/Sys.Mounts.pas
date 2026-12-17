@@ -52,12 +52,36 @@ type
     Options: string;
     VolumeNumber: LongWord;
     IsAtDirectory: Boolean;
+    { A bind mount (listed after the volumes): Root is the folder of the
+      volume shown at MountPoint. }
+    IsBindMount: Boolean;
+    Root: string;
+    { Propagation: the peer group (0: not shared), the master group (0:
+      not a slave), unbindable. }
+    PeerGroup: LongWord;
+    MasterGroup: LongWord;
+    IsUnbindable: Boolean;
   end;
 
   TFileTimes = TAbiFileTimes;
 
 { Returns ErrorNone or an Abi error code. }
 function MountVolume(const Source, Target, FileSystemType, Options: string): LongInt;
+{ CallMountVolume with Mount* flags: a bind mount (MountBind, Source the
+  folder), a remount (MountRemount, Options the new ones), a
+  propagation change (MountMake*), each at Target. }
+function MountWithFlags(const Source, Target, FileSystemType, Options: string; Flags: QWord): LongInt;
+{ The caller gets a copy of its mount namespace (MountNewNamespace). }
+function EnterNewMountNamespace: LongInt;
+{ Takes the words that are no volume options out of Options (as mount
+  -o and /etc/fstab write them): bind, rbind, remount, shared, slave,
+  private, unbindable and their "r" forms; Flags gets the Mount* flags
+  they stand for. False (Problem: the word) if two of them clash. }
+function SeparateMountFlags(const Options: string; out VolumeOptions: string; out Flags: QWord;
+  out Problem: string): Boolean;
+{ The propagation as Linux's mountinfo writes it ("shared:3 master:1",
+  "unbindable", "" for private). }
+function PropagationText(const Description: TMountDescription): string;
 function UnmountVolume(const Path: string; Force: Boolean): LongInt;
 { The Index-th mounted volume (from 0); False after the last. }
 function GetMountDescription(Index: Integer; out Description: TMountDescription): Boolean;
@@ -69,6 +93,7 @@ function GetHandleFileTimes(Handle: Int64; out Times: TFileTimes): LongInt;
 implementation
 
 uses
+  SysUtils,
   Sys.Errors;
 
 procedure CopyField(const Text: string; Destination: PChar; Capacity: Integer);
@@ -93,6 +118,117 @@ begin
   CopyField(FileSystemType, @Request.FileSystemType[0], AbiTextCapacity);
   CopyField(Options, @Request.Options[0], AbiMountTextCapacity);
   Result := ErrorCodeOf(SystemCall(CallMountVolume, QWord(@Request), 0, 0, 0, 0, 0));
+end;
+
+function MountWithFlags(const Source, Target, FileSystemType, Options: string; Flags: QWord): LongInt;
+var
+  Request: TAbiMountRequest;
+begin
+  FillChar(Request, SizeOf(Request), 0);
+  CopyField(Source, @Request.Source[0], AbiMountTextCapacity);
+  CopyField(Target, @Request.Target[0], AbiMountTextCapacity);
+  CopyField(FileSystemType, @Request.FileSystemType[0], AbiTextCapacity);
+  CopyField(Options, @Request.Options[0], AbiMountTextCapacity);
+  Result := ErrorCodeOf(SystemCall(CallMountVolume, QWord(@Request), Flags, 0, 0, 0, 0));
+end;
+
+function EnterNewMountNamespace: LongInt;
+begin
+  Result := ErrorCodeOf(SystemCall(CallMountVolume, 0, MountNewNamespace, 0, 0, 0, 0));
+end;
+
+function FlagOfWord(const Word: string; out Flag: QWord): Boolean;
+begin
+  Result := True;
+  if Word = 'bind' then
+    Flag := MountBind
+  else if Word = 'rbind' then
+    Flag := MountBind or MountRecursive
+  else if Word = 'remount' then
+    Flag := MountRemount
+  else if Word = 'shared' then
+    Flag := MountMakeShared
+  else if Word = 'rshared' then
+    Flag := MountMakeShared or MountRecursive
+  else if Word = 'slave' then
+    Flag := MountMakeSlave
+  else if Word = 'rslave' then
+    Flag := MountMakeSlave or MountRecursive
+  else if Word = 'private' then
+    Flag := MountMakePrivate
+  else if Word = 'rprivate' then
+    Flag := MountMakePrivate or MountRecursive
+  else if Word = 'unbindable' then
+    Flag := MountMakeUnbindable
+  else if Word = 'runbindable' then
+    Flag := MountMakeUnbindable or MountRecursive
+  else
+  begin
+    Flag := 0;
+    Result := False;
+  end;
+end;
+
+function SeparateMountFlags(const Options: string; out VolumeOptions: string; out Flags: QWord;
+  out Problem: string): Boolean;
+const
+  PropagationFlags = MountMakeShared or MountMakeSlave or MountMakePrivate or MountMakeUnbindable;
+var
+  Position: Integer;
+  Start: Integer;
+  Word: string;
+  Flag: QWord;
+begin
+  VolumeOptions := '';
+  Flags := 0;
+  Problem := '';
+  Position := 1;
+  while Position <= Length(Options) do
+  begin
+    Start := Position;
+    while (Position <= Length(Options)) and (Options[Position] <> ',') do
+      Inc(Position);
+    Word := Copy(Options, Start, Position - Start);
+    Inc(Position);
+    if FlagOfWord(Word, Flag) then
+    begin
+      { One propagation at a time, and none with a bind or remount. }
+      if (((Flag and PropagationFlags) <> 0) and (Flags <> 0)) or
+         (((Flags and PropagationFlags) <> 0) and ((Flag and PropagationFlags) = 0)) then
+      begin
+        Problem := Word;
+        Exit(False);
+      end;
+      Flags := Flags or Flag;
+    end
+    else if Word <> '' then
+    begin
+      if VolumeOptions <> '' then
+        VolumeOptions := VolumeOptions + ',';
+      VolumeOptions := VolumeOptions + Word;
+    end;
+  end;
+  if ((Flags and MountBind) <> 0) and ((Flags and MountRemount) <> 0) then
+  begin
+    Problem := 'remount';
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+function PropagationText(const Description: TMountDescription): string;
+begin
+  Result := '';
+  if Description.PeerGroup <> 0 then
+    Result := 'shared:' + IntToStr(Description.PeerGroup);
+  if Description.MasterGroup <> 0 then
+  begin
+    if Result <> '' then
+      Result := Result + ' ';
+    Result := Result + 'master:' + IntToStr(Description.MasterGroup);
+  end;
+  if Description.IsUnbindable then
+    Result := 'unbindable';
 end;
 
 function UnmountVolume(const Path: string; Force: Boolean): LongInt;
@@ -121,6 +257,11 @@ begin
   Description.Options := PChar(@Information.Options[0]);
   Description.VolumeNumber := Information.VolumeNumber;
   Description.IsAtDirectory := Information.IsAtDirectory <> 0;
+  Description.IsBindMount := Information.IsBindMount <> 0;
+  Description.Root := PChar(@Information.Root[0]);
+  Description.PeerGroup := Information.PeerGroup;
+  Description.MasterGroup := Information.MasterGroup;
+  Description.IsUnbindable := Information.IsUnbindable <> 0;
 end;
 
 function GetFileTimes(const Path: string; FollowLinks: Boolean; out Times: TFileTimes): LongInt;

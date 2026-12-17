@@ -24,7 +24,10 @@
   Writes the volume back and takes it away: from its directory and
   from /volumes (a USB disk may then be unplugged safely). Refused
   while a file or folder on it is open or a program works in it,
-  unless -f is given (its open files then fail).
+  unless -f is given (its open files then fail). A bind mount, or a
+  volume that is mounted elsewhere too (another mount namespace, a
+  bind mount of it), only leaves the directory. Refused while
+  something is mounted inside the mount.
 }
 program umount;
 

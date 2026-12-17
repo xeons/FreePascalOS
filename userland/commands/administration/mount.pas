@@ -24,12 +24,20 @@
   mount -a                                mount what /etc/fstab says
   mount DIRECTORY                         mount what /etc/fstab says
                                           for DIRECTORY
+  mount --bind|--rbind FOLDER DIRECTORY   show FOLDER at DIRECTORY too
+  mount -o remount,OPTIONS DIRECTORY      new options (ro <-> rw too)
+  mount --make-shared|--make-slave|--make-private|--make-unbindable
+        [--make-rshared ...] DIRECTORY    the mount's propagation
 
   SOURCE is a device (/dev/disk1p2), a volume (/volumes/disk1p2), a
   label (LABEL=NAME) or, with -t tmpfs, any word. OPTIONS: ro, rw,
   noexec, nosuid, discard, uid=N, gid=N, umask=OCTAL, fmask=OCTAL,
   dmask=OCTAL (FAT and exFAT), size=N[k|m|g|%] and mode=OCTAL (tmpfs).
-  Without a directory the volume is only mounted at /volumes/NAME.
+  Without a directory the volume is only mounted at /volumes/NAME. The
+  -o words bind, rbind, remount, shared, slave, private and unbindable
+  (and their "r" forms) do what the options of the same names do.
+  Listing shows a bind mount's folder in brackets after its source,
+  and shared or slave mounts (shared:N, master:N) after the options.
 }
 program mount;
 
@@ -57,23 +65,45 @@ const
     '  -o, --options=LIST    ro, rw, noexec, nosuid, discard, uid=N, gid=N,'#10 +
     '                        umask=, fmask=, dmask= (FAT, exFAT),'#10 +
     '                        size=N[k|m|g|%], mode= (tmpfs)'#10 +
-    '  -v, --verbose         say what was mounted'#10;
+    '  -v, --verbose         say what was mounted'#10 +
+    '      --bind            show the folder SOURCE at DIRECTORY too'#10 +
+    '      --rbind           the same, with the mounts inside the folder'#10 +
+    '  -o remount,OPTIONS    give the volume at DIRECTORY new options'#10 +
+    '      --make-shared, --make-slave, --make-private, --make-unbindable'#10 +
+    '                        set the propagation of the mount at DIRECTORY'#10 +
+    '      --make-rshared, --make-rslave, --make-rprivate, --make-runbindable'#10 +
+    '                        the same for the mounts inside it too'#10;
 
   OptionAll = 1;
   OptionType = 2;
   OptionOptions = 3;
   OptionVerbose = 4;
+  OptionBind = 5;
+  OptionRecursiveBind = 6;
+  { --make-shared and the rest: OptionPropagation + their place in
+    PropagationWords. }
+  OptionPropagation = 10;
+  PropagationWords: array[0..7] of string = ('shared', 'slave', 'private', 'unbindable',
+    'rshared', 'rslave', 'rprivate', 'runbindable');
 
 procedure ListMounts;
 var
   Index: Integer;
   Description: TMountDescription;
+  Source: string;
+  Propagation: string;
 begin
   Index := 0;
   while GetMountDescription(Index, Description) do
   begin
-    PrintStringLine(Format('%s on %s type %s (%s)', [Description.Source, Description.MountPoint,
-      Description.FileSystemType, Description.Options]));
+    Source := Description.Source;
+    if Description.IsBindMount then
+      Source := Source + '[' + Description.Root + ']';
+    Propagation := PropagationText(Description);
+    if Propagation <> '' then
+      Propagation := ' ' + Propagation;
+    PrintStringLine(Format('%s on %s type %s (%s)%s', [Source, Description.MountPoint,
+      Description.FileSystemType, Description.Options, Propagation]));
     Inc(Index);
   end;
 end;
@@ -116,6 +146,51 @@ begin
   Result := 1;
 end;
 
+function JoinOption(const Options, Option: string): string;
+begin
+  if Options = '' then
+    Result := Option
+  else
+    Result := Options + ',' + Option;
+end;
+
+{ Bind mounts, remounting and propagation: "mount --bind FOLDER
+  DIRECTORY", "mount -o remount,ro DIRECTORY", "mount --make-shared
+  DIRECTORY". }
+function MountWithRequest(CommandLine: TCommandLine; const VolumeOptions: string; Flags: QWord;
+  Verbose: Boolean): Integer;
+var
+  Source: string;
+  Target: string;
+  Error: LongInt;
+begin
+  Result := 0;
+  Source := '';
+  if (Flags and MountBind) <> 0 then
+  begin
+    if CommandLine.OperandCount <> 2 then
+      FailWithUsageHint('a bind mount needs a folder and a directory');
+    Source := CommandLine.Operands[0];
+    Target := CommandLine.Operands[1];
+  end
+  else
+  begin
+    if CommandLine.OperandCount <> 1 then
+      FailWithUsageHint('give the directory of the mount alone');
+    Target := CommandLine.Operands[0];
+  end;
+  Error := MountWithFlags(Source, Target, '', VolumeOptions, Flags);
+  if Error = ErrorInvalidArgument then
+    Fail(1, Format('cannot change %s: not the root of a mount, unbindable, or wrong options', [Target]));
+  if Error = ErrorBusy then
+    Fail(1, Format('cannot change %s: busy (files open for writing, or something is mounted there)',
+      [Target]));
+  if Error <> ErrorNone then
+    FailWithError(1, Error, Format('cannot change %s', [Target]));
+  if Verbose then
+    PrintStringLine(Format('changed the mount at %s', [Target]));
+end;
+
 var
   CommandLine: TCommandLine;
   Code: Integer;
@@ -128,6 +203,9 @@ var
   Target: string;
   VolumeLabel: string;
   Error: LongInt;
+  VolumeOptions: string;
+  Flags: QWord;
+  Problem: string;
 begin
   All := False;
   Verbose := False;
@@ -137,16 +215,27 @@ begin
     CommandOption('a', 'all', False, OptionAll),
     CommandOption('t', 'types', True, OptionType),
     CommandOption('o', 'options', True, OptionOptions),
-    CommandOption('v', 'verbose', False, OptionVerbose)], Usage);
+    CommandOption('v', 'verbose', False, OptionVerbose),
+    CommandOption(#0, 'bind', False, OptionBind),
+    CommandOption(#0, 'rbind', False, OptionRecursiveBind),
+    CommandOption(#0, 'make-shared', False, OptionPropagation + 0),
+    CommandOption(#0, 'make-slave', False, OptionPropagation + 1),
+    CommandOption(#0, 'make-private', False, OptionPropagation + 2),
+    CommandOption(#0, 'make-unbindable', False, OptionPropagation + 3),
+    CommandOption(#0, 'make-rshared', False, OptionPropagation + 4),
+    CommandOption(#0, 'make-rslave', False, OptionPropagation + 5),
+    CommandOption(#0, 'make-rprivate', False, OptionPropagation + 6),
+    CommandOption(#0, 'make-runbindable', False, OptionPropagation + 7)], Usage);
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionAll: All := True;
+      OptionBind: Options := JoinOption(Options, 'bind');
+      OptionRecursiveBind: Options := JoinOption(Options, 'rbind');
+      { --make-rshared stands for the -o word rshared. }
+      OptionPropagation..OptionPropagation + 7:
+        Options := JoinOption(Options, PropagationWords[Code - OptionPropagation]);
       OptionType: FileSystemType := Value;
-      OptionOptions:
-        if Options = '' then
-          Options := Value
-        else
-          Options := Options + ',' + Value;
+      OptionOptions: Options := JoinOption(Options, Value);
       OptionVerbose: Verbose := True;
     end;
 
@@ -159,6 +248,10 @@ begin
   end;
   if CommandLine.OperandCount > 2 then
     FailWithUsageHint('too many operands');
+  if not SeparateMountFlags(Options, VolumeOptions, Flags, Problem) then
+    FailWithUsageHint(Format('%s cannot go with the other options', [Problem]));
+  if Flags <> 0 then
+    Halt(MountWithRequest(CommandLine, VolumeOptions, Flags, Verbose));
 
   Source := CommandLine.Operands[0];
   Target := '';
@@ -174,7 +267,7 @@ begin
     if not FindLabelledVolume(VolumeLabel, Source) then
       Fail(1, Format('no volume is labelled %s', [VolumeLabel]));
   end;
-  Error := MountVolume(Source, Target, FileSystemType, Options);
+  Error := MountVolume(Source, Target, FileSystemType, VolumeOptions);
   if Error = ErrorInvalidArgument then
     Fail(1, Format('cannot mount %s: wrong option, type or source', [Source]));
   if Error <> ErrorNone then

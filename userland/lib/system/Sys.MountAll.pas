@@ -30,7 +30,10 @@
   A LABEL= source is looked up among the volumes; an entry whose target
   already has a volume mounted on it is left alone, so mounting all
   twice does no harm; entries marked noauto are skipped. Every entry
-  tried gives a line saying what happened.
+  tried gives a line saying what happened. The options bind and rbind
+  make a bind mount of the folder in the source field (type "none");
+  shared, slave, private and unbindable (and their "r" forms) set the
+  propagation of the mount made.
 }
 unit Sys.MountAll;
 
@@ -138,10 +141,22 @@ begin
 end;
 
 function MountTableEntry(const Entry: TMountTableEntry): LongInt;
+const
+  PropagationFlags = MountMakeShared or MountMakeSlave or MountMakePrivate or MountMakeUnbindable;
 var
   Source: string;
   FileSystemType: string;
+  VolumeOptions: string;
+  Flags: QWord;
+  Problem: string;
 begin
+  { bind and rbind make a bind mount of the folder Source; a propagation
+    word (shared, slave, ...) is applied once the volume is mounted. }
+  if not SeparateMountFlags(Entry.Options, VolumeOptions, Flags, Problem) or
+     ((Flags and MountRemount) <> 0) then
+    Exit(ErrorInvalidArgument);
+  if (Flags and MountBind) <> 0 then
+    Exit(MountWithFlags(Entry.Source, Entry.Target, '', VolumeOptions, Flags));
   Source := Entry.Source;
   if Copy(Source, 1, Length(LabelPrefix)) = LabelPrefix then
   begin
@@ -153,9 +168,10 @@ begin
   if FileSystemType = 'auto' then
     FileSystemType := '';
   if Entry.Target = 'none' then
-    Result := MountVolume(Source, '', FileSystemType, Entry.Options)
-  else
-    Result := MountVolume(Source, Entry.Target, FileSystemType, Entry.Options);
+    Exit(MountVolume(Source, '', FileSystemType, VolumeOptions));
+  Result := MountVolume(Source, Entry.Target, FileSystemType, VolumeOptions);
+  if (Result = ErrorNone) and ((Flags and PropagationFlags) <> 0) then
+    Result := MountWithFlags('', Entry.Target, '', '', Flags);
 end;
 
 function LineText(Value: Integer): string;

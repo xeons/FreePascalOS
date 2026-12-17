@@ -900,10 +900,11 @@ const
     (Command: 'mkdir -p rootgone && mount LABEL=FAT16TEST rootgone && src=$(mount | grep " on /tmp/coretest/rootgone " | cut -d " " -f 1); (sleep 1; cat > /dev/null 2>&1; echo read-after) < rootgone & sleep 0.3; umount -f rootgone; wait; echo closed; mount $src && cat /volumes/$(basename $src)/hello.txt'; ExpectedOutput: 'read-after'#10'closed'#10'Hello from FreePascalOS!'#10; ExpectedStatus: 0),
     { A folder moved into itself through a symbolic link is refused (the
       loop check follows the nodes the target's path passes, not its
-      text); a folder with a volume mounted below it cannot be renamed
-      until the volume is unmounted. }
+      text); a folder with a volume mounted below it is renamed and the
+      mount follows (listed at the new path), the mount point itself
+      cannot be renamed. }
     (Command: 'mkdir -p loopdir/inner && ln -s loopdir/inner looplink && mv loopdir looplink/moved 2>/dev/null || echo refused; ls -d loopdir; rm -rf loopdir looplink'; ExpectedOutput: 'refused'#10'loopdir'#10; ExpectedStatus: 0),
-    (Command: 'mkdir -p outer/mp && mount LABEL=FAT16TEST outer/mp && src=$(mount | grep " on /tmp/coretest/outer/mp " | cut -d " " -f 1); mv outer outer2 2>/dev/null || echo busy; umount outer/mp && mv outer outer2 && echo moved; rm -rf outer2; mount $src && test -e /volumes/$(basename $src)/hello.txt && echo back'; ExpectedOutput: 'busy'#10'moved'#10'back'#10; ExpectedStatus: 0),
+    (Command: 'mkdir -p outer/mp && mount LABEL=FAT16TEST outer/mp && src=$(mount | grep " on /tmp/coretest/outer/mp " | cut -d " " -f 1); mv outer outer2 && mount | grep -c " on /tmp/coretest/outer2/mp "; mv outer2/mp outer2/mq 2>/dev/null || echo busy; umount outer2/mp && echo unmounted; rm -rf outer2; mount $src && test -e /volumes/$(basename $src)/hello.txt && echo back'; ExpectedOutput: '1'#10'busy'#10'unmounted'#10'back'#10; ExpectedStatus: 0),
     { chmod through a symbolic link to someone else's file is refused
       (checked on the file reached, under its volume's lock); anyone who
       may write a file may set its times to now, only its owner to
