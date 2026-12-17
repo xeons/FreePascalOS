@@ -213,6 +213,28 @@ folder linearly instead; adding or removing a name in such a folder
 reports `StatusCorrupted`. Folder blocks are checked against their
 checksums (leaf tails and index tails) when read.
 
+**Metadata checksums** (`FileSystem.Ext.Checksums`) are checked on
+everything read: a superblock whose checksum is wrong is refused (as
+Linux does); a damaged group descriptor makes the volume read-only, and
+the inodes of its group `StatusCorrupted`; inodes (but those all zero,
+never used), block and inode bitmaps (but those of groups marked never
+written), extent tree blocks, folder blocks and extended attribute
+blocks with a wrong checksum are `StatusCorrupted`. Allocation passes
+over groups whose descriptor or bitmap is damaged.
+
+**Inline data** (`FileSystem.Ext.InlineData`): files and folders kept in
+their inode are read, the first 60 bytes from the block array, the rest
+from the `system.data` attribute in the inode (folders: the parent's
+number, then records in both places). To be changed (written, cut, a
+name added or removed) they are moved to a block first, as Linux does
+once inline data no longer fits; moving an inline folder elsewhere only
+rewrites its parent's number. The attribute area is checked (entries
+and values inside the inode, a list that ends, a size the data holds).
+
+**Attribute blocks** (`FileSystem.Ext.AttributeBlock`): when an inode is
+freed, its extended attribute block loses a reference and is freed with
+the last one. The driver writes no attributes of its own.
+
 **Extent trees** (`FileSystem.Ext.ExtentList`) are loaded whole into a
 sorted list of extents, changed, and written back as a tree as deep as
 the list needs: up to four extents in the inode, then leaves in order
@@ -279,7 +301,10 @@ is then checked with `e2fsck -fn` (an image it does not pass is kept as
 names to an indexed folder (to two index levels), removes and renames a
 part of them, within and across folders; `deep-extents` writes every
 other block of a 3000-block file (a tree two levels deep) and truncates
-it back.
+it back; `inline` reads inline files and folders (one of them going on
+into the attribute, put together with debugfs) and changes each.
+Crafted images damage one checksummed structure each, htree roots,
+extent tree blocks and inline attribute areas.
 
 The ext driver takes blocks from groups mke2fs left with
 `BLOCK_UNINIT` (the empty groups at the end of a volume, whose block

@@ -750,8 +750,11 @@ how the existing pieces fit together.
 - [x] Replacing an existing file on rename (one journal transaction on ext3/ext4)
 - [x] Delete-on-last-close for files removed while open (FAT and exFAT lose the
       clusters if the system goes down before the close; fsck reclaims them)
-- [ ] ext4: inline data larger than the inode, encrypted and case-folded directories,
-      metadata checksum verification
+- [x] ext4: inline data larger than the inode (the system.data attribute), inline
+      folders; moved to blocks when changed
+- [x] ext4: metadata checksum verification on read (superblock, group descriptors,
+      inodes, bitmaps, extent, directory and attribute blocks)
+- [ ] ext4: encrypted and case-folded directories (read)
 - [ ] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
 - [x] Hierarchical mount points (mount a volume at any directory) and a boot volume alias
       (/volumes/system); mount, umount, /etc/fstab read by the service manager
@@ -768,7 +771,7 @@ how the existing pieces fit together.
 - [x] VFS: an open root survives a forced unmount; chmod/chown/utimes checked on the node
       under its volume's lock; exec checks the file it loads; unmount and rename checks
       under the lock; renaming a folder with a mount below refused; tmpfs files capped
-- [ ] ext: verify metadata checksums when reading (a damaged inode is only caught where
+- [x] ext: verify metadata checksums when reading (a damaged inode is only caught where
       its fields are used)
 - [ ] Discards: a gone volume's batch record stays in the registry (as its TVolume does)
 - [ ] Mount records keep paths as text: renaming above a mount point is refused rather
