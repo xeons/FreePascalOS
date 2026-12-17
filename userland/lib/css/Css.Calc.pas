@@ -166,6 +166,8 @@ type
     PercentAs: TCssUnitCategory;
     Failed: Boolean;
     Keywords: TCssCalcKeywords;
+    { Parentheses and functions around the value being parsed. }
+    Depth: Integer;
   end;
 
 constructor TCssCalcNode.CreateLeaf(AValue: Double; AUnit: TCssUnit);
@@ -458,11 +460,21 @@ begin
         else
           Parser.Failed := True;
       end;
-    tkOpenParen:
-      Result := ParseSum(Parser, Cursor.Contents(Token));
-    tkFunction:
-      if IsMathFunction(Token^.Text) then
-        Result := ParseFunctionBody(Parser, Token, Cursor.Contents(Token))
+    tkOpenParen, tkFunction:
+      if Parser.Depth >= CssNestingLimit then
+        Parser.Failed := True
+      else if Token^.Kind = tkOpenParen then
+      begin
+        Inc(Parser.Depth);
+        Result := ParseSum(Parser, Cursor.Contents(Token));
+        Dec(Parser.Depth);
+      end
+      else if IsMathFunction(Token^.Text) then
+      begin
+        Inc(Parser.Depth);
+        Result := ParseFunctionBody(Parser, Token, Cursor.Contents(Token));
+        Dec(Parser.Depth);
+      end
       else
         Parser.Failed := True;
   else
@@ -1418,6 +1430,7 @@ begin
   Parser.PercentAs := PercentAs;
   Parser.Failed := False;
   Parser.Keywords := Keywords;
+  Parser.Depth := 0;
   Result := ParseFunctionBody(Parser, Token, Cursor.Contents(Token));
   if Result = nil then
   begin
