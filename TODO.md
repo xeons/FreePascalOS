@@ -748,7 +748,12 @@ how the existing pieces fit together.
 - [x] ext4: allocate from block groups still marked BLOCK_UNINIT (their
       bitmap made first as ext4 makes it; FileSystemImageTest fills ext4
       and ext2 images to NoSpace)
-- [ ] ext4: bigalloc, quota, encryption and case folding (currently force read-only)
+- [x] ext4: case folding (casefold folders, utf8-12.1 with strict mode; folded
+      lookups and htree hashes, checked against e2fsprogs; read and written)
+- [ ] ext4: bigalloc, quota (usage tracking so e2fsck stays clean; limits), and
+      encryption (fscrypt v2: AES-256-XTS contents, AES-256-CTS-CBC names,
+      HKDF-SHA512 keys added by a privileged call; no-key names) - these still
+      force read-only
 - [x] Hard links (ext), attributes (mode, owner, group, times) on all formats
 - [x] Replacing an existing file on rename (one journal transaction on ext3/ext4)
 - [x] Delete-on-last-close for files removed while open (FAT and exFAT lose the
@@ -757,7 +762,8 @@ how the existing pieces fit together.
       folders; moved to blocks when changed
 - [x] ext4: metadata checksum verification on read (superblock, group descriptors,
       inodes, bitmaps, extent, directory and attribute blocks)
-- [ ] ext4: encrypted and case-folded directories (read)
+- [ ] ext4: encrypted directories (read; needs the encryption keys above).
+      Case-folded directories are done
 - [ ] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
 - [x] Hierarchical mount points (mount a volume at any directory) and a boot volume alias
       (/volumes/system); mount, umount, /etc/fstab read by the service manager

@@ -244,6 +244,28 @@ inodes are only cleared. The `orphans` scenario removes open files,
 closes some and leaves the rest for the next mount, on volumes with the
 file, without it, and on ext3.
 
+**Case-insensitive folders** (`FileSystem.Ext.DirectoryNames`, ext4's
+casefold feature): in a folder with the casefold flag, on a volume whose
+encoding is utf8-12.1, names match when their foldings are equal, and
+the htree hash is that of the folded name. `Runtime.CaseFold` folds as
+Linux and e2fsprogs do, with Unicode 12.1 only (the version the on-disk
+encoding names): full case folding and canonical decomposition until
+nothing changes, Hangul syllables by formula, default ignorable code
+points dropped (assigned or not), combining marks in canonical order;
+characters newer than 12.1 stay as they are. Its tables
+(`Runtime.CaseFoldData`) are written by `scripts/unicode-casefold.py`
+from the UCD files `unicode-properties.py` downloads, limited to what
+12.1 assigned (case folding, decompositions and combining classes of
+those never change). A name that is not UTF-8 matches only itself and
+is hashed as it is; with strict encoding it cannot be added there.
+Folders made in a casefold folder get the flag. Name lookups take a key
+from the heap (`OpenNameKey`), as the folding buffers are too large for
+a kernel stack. An unknown encoding leaves the volume read-only. The
+hash known answers (`debugfs dx_hash -c -e utf8`) cover lengthening
+foldings, decompositions, marks out of order, Hangul, ignorables and a
+character newer than 12.1; the `casefold` scenario's result is checked
+by e2fsck, which recomputes the folded hashes.
+
 **Allocation** (`FileSystem.Ext.Allocation`): block and inode bitmaps
 with their group counters; `ClaimBlocks` and `ClaimInode` mark given
 ones in use (fast commit replay), and `InodeIsInUse` reads an inode's
@@ -330,7 +352,10 @@ same files; `fast-commits` mounts a volume with fast commits to replay
 to the expected files, so they are what Linux writes). Crafted images
 damage one checksummed structure each, htree roots, extent tree blocks,
 inline attribute areas and fast commits (checksums right, contents
-hostile or damaged at random). An image with `IMAGE.journal` next to it
+hostile or damaged at random); `casefold` looks names up in other cases
+and normalization forms in a small and an indexed case-insensitive
+folder, adds hundreds (splitting leaves), removes some by another case.
+An image with `IMAGE.journal` next to it
 gets that as a second block device (a journal device; `e2fsck -j`);
 `FS_IMAGE_DEBUG=1` shows the drivers' messages.
 
