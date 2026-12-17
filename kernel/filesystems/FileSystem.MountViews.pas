@@ -53,10 +53,13 @@ uses
 type
   { Which view of a volume a path is in: Mount is the bind mount it came
     through (nil: the volume's own view), Generation the record's when it
-    was noted, so a view of a record taken out meanwhile is told apart. }
+    was noted, so a view of a record taken out meanwhile is told apart.
+    Flags are the per-mount flags of the record the path last crossed
+    (a volume's own mount or a bind mount; 0 from /volumes/NAME). }
   TMountView = record
     Mount: PMountRecord;
     Generation: QWord;
+    Flags: LongWord;
   end;
 
   TMountCrossing = record
@@ -79,6 +82,7 @@ type
     PeerGroup: LongWord;
     MasterGroup: LongWord;
     IsUnbindable: Boolean;
+    Flags: LongWord;
   end;
 
 var
@@ -88,6 +92,8 @@ var
 procedure InitializeMountViews;
 { The volume's own view. }
 function OwnView: TMountView;
+{ What is seen through View may not be changed (MountFlagReadOnly). }
+function ViewIsReadOnly(const View: TMountView): Boolean;
 procedure LockMountRecords;
 procedure UnlockMountRecords;
 
@@ -167,6 +173,12 @@ function OwnView: TMountView;
 begin
   Result.Mount := nil;
   Result.Generation := 0;
+  Result.Flags := 0;
+end;
+
+function ViewIsReadOnly(const View: TMountView): Boolean;
+begin
+  Result := (View.Flags and MountFlagReadOnly) <> 0;
 end;
 
 procedure LockMountRecords;
@@ -208,6 +220,7 @@ begin
   LockMountRecords;
   if MountRecord^.InUse and (MountRecord^.Generation = Crossing.Generation) then
   begin
+    View.Flags := MountRecord^.Flags;
     if MountRecord^.Kind = MountKindBind then
     begin
       Result := PNode(MountRecord^.RootNode);
@@ -513,6 +526,7 @@ begin
   Description.PeerGroup := MountRecord^.PeerGroup;
   Description.MasterGroup := MountRecord^.MasterGroup;
   Description.IsUnbindable := MountRecord^.IsUnbindable;
+  Description.Flags := MountRecord^.Flags;
   Description.Top := Description.Child;
   if MountRecord^.Kind = MountKindBind then
     ViewRootPathLocked(PMountNamespace(MountRecord^.Namespace), Description.Child, MountRecord, Top,

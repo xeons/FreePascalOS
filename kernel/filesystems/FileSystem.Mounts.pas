@@ -47,7 +47,7 @@
   while it is mounted elsewhere, unless forced). The system volume is
   never unmounted.
 
-  Locking: OperationLock serializes every change of the table, so the
+  Locking: the operation lock (FileSystem.MountRecords) serializes every change of the table, so the
   records cannot go while one is made; the volume locks and the record
   lock (FileSystem.MountViews) are taken inside it, never the other way
   round. A record is entered and taken out with the parent volume's
@@ -63,25 +63,38 @@ interface
 uses
   FileSystem.Types,
   FileSystem.MountTable,
-  FileSystem.MountNamespaces;
+  FileSystem.MountNamespaces,
+  FileSystem.MountViews;
 
 procedure InitializeMounts;
 
 { Mounts Child (a volume on the list) on the directory at the kernel
-  path Path, in the caller's namespace. StatusInUse if Child is mounted
-  in this namespace already, something is mounted on the directory, or
-  it is the root of a mount; StatusInvalidPath if the directory is on
-  Child or reached through it; StatusNoSpace if the table is full. }
+  path Path, in the caller's namespace; on the root of a mount, the new
+  one is stacked on it. StatusInUse if Child is mounted in this
+  namespace already, or the directory is the root of the namespace (or
+  of a volume mounted nowhere); StatusInvalidPath if the directory is
+  on Child or reached through it; StatusNoSpace if the table is full. }
 function MountAtDirectory(Child: PVolume; Path: PChar): TFileSystemStatus;
 { Shows the folder at SourcePath on the directory at TargetPath too
-  (mount --bind); with Recursive the mounts inside it come along
-  (--rbind). StatusInvalidPath for an unbindable source. }
-function BindAtDirectory(SourcePath, TargetPath: PChar; Recursive: Boolean): TFileSystemStatus;
+  (mount --bind), with the per-mount Flags (MountFlag*); with Recursive
+  the mounts inside it come along (--rbind). StatusInvalidPath for an
+  unbindable source. }
+function BindAtDirectory(SourcePath, TargetPath: PChar; Recursive: Boolean; Flags: LongWord): TFileSystemStatus;
 { Unmounts what is mounted at Path (a mount point or /volumes/NAME; see
   above). StatusInvalidPath if Path is no mount's root; StatusInUse
   while something is mounted inside it, or (not Force) while the volume
-  is busy. Volume gets the volume mounted there. }
-function UnmountAtPath(Path: PChar; Force: Boolean; out Volume: PVolume): TFileSystemStatus;
+  is busy. Lazy takes the mount and everything mounted inside it away
+  at once, busy or not, and a volume left mounted nowhere goes when it
+  is no longer in use (umount -l). Volume gets the volume mounted
+  there. }
+function UnmountAtPath(Path: PChar; Force, Lazy: Boolean; out Volume: PVolume): TFileSystemStatus;
+{ For FileSystem.MountChanges: the record whose root (Volume, View) is
+  in Namespace (a bind mount, or the volume's primary mount); nil if
+  none. Record lock held. }
+function MountOfViewRoot(Namespace: PMountNamespace; Volume: PVolume; const View: TMountView): PMountRecord;
+{ The same: a mount may be made on the root of a view only if that view
+  is mounted somewhere (it is stacked on that mount). Record lock held. }
+function MayMountOnViewRoot(Namespace: PMountNamespace; Volume: PVolume; const View: TMountView): Boolean;
 { The volume whose mount Path is the root of (a mount point, a bind
   mount, /volumes/NAME); StatusInvalidPath for a path inside one. }
 function VolumeAtMountRoot(Path: PChar; out Volume: PVolume): TFileSystemStatus;
@@ -107,32 +120,11 @@ uses
   Runtime.Text,
   Kernel.Mutex,
   FileSystem.NodeTrails,
-  FileSystem.MountViews,
+  FileSystem.MountRecords,
   FileSystem.Files,
   FileSystem.Volumes,
   FileSystem.Watches,
   Debug.Output;
-
-type
-  { What a new record is made of; the references and trails in it pass
-    to the record (or are given back if it cannot be made). }
-  TRecordParts = record
-    Kind: TMountKind;
-    Namespace: PMountNamespace;
-    Parent: PVolume;
-    ParentMount: PMountRecord;
-    MountPointNode: PNode;
-    MountPointTrail: PNodeTrail;
-    Child: PVolume;
-    RootNode: PNode;
-    RootTrail: PNodeTrail;
-    PeerGroup: LongWord;
-    MasterGroup: LongWord;
-    IsUnbindable: Boolean;
-  end;
-
-var
-  OperationLock: TMutex;
 
 procedure TakeDownNamespace(Namespace: PMountNamespace); forward;
 
@@ -140,244 +132,8 @@ procedure InitializeMounts;
 begin
   InitializeMountNamespaces;
   InitializeMountViews;
-  InitializeMutex(OperationLock);
+  InitializeMountRecords;
   SetNamespaceEndHook(@TakeDownNamespace);
-end;
-
-{ --- Reports ----------------------------------------------------------- }
-
-procedure ReportMount(MountRecord: PMountRecord);
-var
-  Description: TMountDescription;
-begin
-  LockMountRecords;
-  DescribeRecordLocked(MountRecord, Description);
-  UnlockMountRecords;
-  DebugBeginMessage;
-  DebugWriteTag('fs');
-  DebugWrite(@Description.Child^.Name[0]);
-  if Description.Kind = MountKindBind then
-  begin
-    DebugWrite(Description.Root);
-    DebugWrite(': bound at /');
-  end
-  else
-    DebugWrite(': mounted at /');
-  DebugWrite(@Description.Top^.Name[0]);
-  DebugWriteLine(@Description.MountPoint[0]);
-  DebugEndMessage;
-end;
-
-procedure ReportUnmount(Volume: PVolume; Forced: Boolean);
-begin
-  DebugBeginMessage;
-  DebugWriteTag('fs');
-  DebugWrite(@Volume^.Name[0]);
-  if Forced then
-    DebugWriteLine(': unmounted (forced)')
-  else
-    DebugWriteLine(': unmounted');
-  DebugEndMessage;
-end;
-
-{ --- Nodes and trails ---------------------------------------------------- }
-
-procedure ReferenceNodeOfVolume(Volume: PVolume; Node: PNode);
-begin
-  AcquireMutex(Volume^.Lock);
-  Inc(Node^.ReferenceCount);
-  ReleaseMutex(Volume^.Lock);
-end;
-
-function DuplicateTrail(Trail: PNodeTrail): PNodeTrail;
-begin
-  Result := nil;
-  if Trail = nil then
-    Exit;
-  Result := AllocateTrail;
-  if Result <> nil then
-    CopyTrail(Trail, Result);
-end;
-
-{ A trail of just Volume's root. }
-function RootTrailOf(Volume: PVolume): PNodeTrail;
-begin
-  Result := AllocateTrail;
-  if Result <> nil then
-    StartTrail(Result, Volume^.RootNode^.Information.NodeNumber);
-end;
-
-{ Gives back what Parts holds. }
-procedure ReleaseParts(var Parts: TRecordParts);
-begin
-  if Parts.MountPointNode <> nil then
-    ReleaseNodeOfVolume(Parts.Parent, Parts.MountPointNode);
-  if Parts.RootNode <> nil then
-    ReleaseNodeOfVolume(Parts.Child, Parts.RootNode);
-  FreeTrail(Parts.MountPointTrail);
-  FreeTrail(Parts.RootTrail);
-  Parts.MountPointNode := nil;
-  Parts.RootNode := nil;
-  Parts.MountPointTrail := nil;
-  Parts.RootTrail := nil;
-end;
-
-{ --- Records ----------------------------------------------------------- }
-
-{ Enters a record made of Parts (OperationLock held); nil, with Parts
-  given back, if the table is full or the parent volume went away. }
-function InsertRecord(var Parts: TRecordParts): PMountRecord;
-var
-  ParentLocked: Boolean;
-begin
-  Result := nil;
-  ParentLocked := Parts.Kind <> MountKindTop;
-  if ParentLocked then
-  begin
-    AcquireMutex(Parts.Parent^.Lock);
-    if Parts.Parent^.IsGone then
-    begin
-      ReleaseMutex(Parts.Parent^.Lock);
-      ReleaseParts(Parts);
-      Exit;
-    end;
-  end;
-  LockMountRecords;
-  Result := NewMountRecord(MountRecords, Parts.Kind, Parts.Namespace);
-  if Result <> nil then
-  begin
-    Result^.Parent := Parts.Parent;
-    Result^.ParentMount := Parts.ParentMount;
-    Result^.MountPointNode := Parts.MountPointNode;
-    if Parts.MountPointNode <> nil then
-      Result^.MountPointNumber := Parts.MountPointNode^.Information.NodeNumber;
-    Result^.MountPointTrail := Parts.MountPointTrail;
-    Result^.Child := Parts.Child;
-    Result^.RootNode := Parts.RootNode;
-    if Parts.RootNode <> nil then
-      Result^.RootNumber := Parts.RootNode^.Information.NodeNumber;
-    Result^.RootTrail := Parts.RootTrail;
-    Result^.PeerGroup := Parts.PeerGroup;
-    Result^.MasterGroup := Parts.MasterGroup;
-    Result^.IsUnbindable := Parts.IsUnbindable;
-  end;
-  UnlockMountRecords;
-  if ParentLocked then
-  begin
-    if Result <> nil then
-      Inc(Parts.Parent^.MountsOnVolume);
-    ReleaseMutex(Parts.Parent^.Lock);
-  end;
-  if Result = nil then
-    ReleaseParts(Parts)
-  else if Parts.Kind <> MountKindTop then
-    ReportMount(Result);
-end;
-
-{ Takes a record out (OperationLock held): watches below its mount
-  point hear of it, then its nodes are given back. }
-procedure DetachRecord(MountRecord: PMountRecord);
-var
-  Parts: TRecordParts;
-  WatchTrail: PNodeTrail;
-  Namespace: PMountNamespace;
-begin
-  FillMemory(@Parts, SizeOf(Parts), 0);
-  Parts.Kind := MountRecord^.Kind;
-  Parts.Parent := PVolume(MountRecord^.Parent);
-  Parts.Child := PVolume(MountRecord^.Child);
-  Namespace := PMountNamespace(MountRecord^.Namespace);
-
-  if Parts.Kind <> MountKindTop then
-  begin
-    WatchTrail := AllocateTrail;
-    if WatchTrail <> nil then
-    begin
-      LockMountRecords;
-      CopyTrail(PNodeTrail(MountRecord^.MountPointTrail), WatchTrail);
-      UnlockMountRecords;
-      ReportMountDeparture(Namespace, Parts.Parent, WatchTrail);
-      FreeTrail(WatchTrail);
-    end;
-    AcquireMutex(Parts.Parent^.Lock);
-  end;
-  LockMountRecords;
-  Parts.MountPointNode := PNode(MountRecord^.MountPointNode);
-  Parts.MountPointTrail := PNodeTrail(MountRecord^.MountPointTrail);
-  Parts.RootNode := PNode(MountRecord^.RootNode);
-  Parts.RootTrail := PNodeTrail(MountRecord^.RootTrail);
-  RemoveMount(MountRecords, MountRecord);
-  UnlockMountRecords;
-  if Parts.Kind <> MountKindTop then
-  begin
-    Dec(Parts.Parent^.MountsOnVolume);
-    ReleaseMutex(Parts.Parent^.Lock);
-  end;
-  { Out of the table first: a path resolution between the two can no
-    longer enter the bind's folder (FileSystem.MountViews). }
-  ReleaseParts(Parts);
-end;
-
-{ The records whose view hangs from MountRecord: mounts through a bind
-  mount, or on a volume's own view where MountRecord is its primary
-  mount. Record lock held. }
-function HasDependents(MountRecord: PMountRecord): Boolean;
-var
-  Index: Integer;
-  Other: PMountRecord;
-begin
-  for Index := 0 to MaximumMounts - 1 do
-  begin
-    Other := @MountRecords.Records[Index];
-    if not Other^.InUse or (Other = MountRecord) or (Other^.Kind = MountKindTop) or
-       (Other^.Namespace <> MountRecord^.Namespace) then
-      Continue;
-    if Other^.ParentMount = MountRecord then
-      Exit(True);
-    if (MountRecord^.Kind <> MountKindBind) and (Other^.ParentMount = nil) and
-       (Other^.Parent = MountRecord^.Child) then
-      Exit(True);
-  end;
-  Result := False;
-end;
-
-type
-  { Picks records for DetachSelected. Record lock held. }
-  TRecordSelector = function(MountRecord: PMountRecord; Context: Pointer): Boolean;
-
-{ Detaches every record Selected picks (OperationLock held), those
-  hanging from others first. The selections used are closed: what
-  hangs from a selected record is selected too. }
-procedure DetachSelected(Selected: TRecordSelector; Context: Pointer);
-var
-  Index: Integer;
-  Candidate: PMountRecord;
-  Found: PMountRecord;
-  Fallback: PMountRecord;
-begin
-  repeat
-    Found := nil;
-    Fallback := nil;
-    LockMountRecords;
-    for Index := 0 to MaximumMounts - 1 do
-    begin
-      Candidate := @MountRecords.Records[Index];
-      if not Candidate^.InUse or not Selected(Candidate, Context) then
-        Continue;
-      if Fallback = nil then
-        Fallback := Candidate;
-      if not HasDependents(Candidate) then
-      begin
-        Found := Candidate;
-        Break;
-      end;
-    end;
-    UnlockMountRecords;
-    if Found = nil then
-      Found := Fallback;
-    if Found <> nil then
-      DetachRecord(Found);
-  until Found = nil;
 end;
 
 { --- Propagation ---------------------------------------------------------- }
@@ -395,15 +151,6 @@ type
     Count: Integer;
     Items: array[0..MaximumMounts - 1] of TPropagationCopy;
   end;
-
-{ The view a record gives: a bind mount's own, a volume's own (nil). }
-function ViewOf(MountRecord: PMountRecord): PMountRecord;
-begin
-  if MountRecord^.Kind = MountKindBind then
-    Result := MountRecord
-  else
-    Result := nil;
-end;
 
 { Where a mount made at New (whose mount point is in Container's view)
   is copied to, and with which propagation. Record lock held. }
@@ -444,7 +191,7 @@ begin
 end;
 
 { Makes the copies propagation asks for of New, made inside Container
-  (OperationLock held). }
+  (operation lock held). }
 procedure PropagateMount(Container, New: PMountRecord);
 var
   Copies: TPropagationCopies;
@@ -485,6 +232,7 @@ begin
     Parts.Child := PVolume(New^.Child);
     Parts.PeerGroup := Copies.Items[Index].PeerGroup;
     Parts.MasterGroup := Copies.Items[Index].MasterGroup;
+    Parts.Flags := New^.Flags;
     if Copies.Items[Index].MakesPrimary then
       Parts.Kind := MountKindVolume
     else
@@ -509,11 +257,23 @@ end;
 
 { --- Mounting ------------------------------------------------------------- }
 
-{ True if View still names the record it was noted with. Record lock
-  held. }
-function ViewIsCurrent(const View: TMountView): Boolean;
+function MountOfViewRoot(Namespace: PMountNamespace; Volume: PVolume; const View: TMountView): PMountRecord;
 begin
-  Result := (View.Mount = nil) or (View.Mount^.InUse and (View.Mount^.Generation = View.Generation));
+  if View.Mount <> nil then
+    Result := View.Mount
+  else
+    Result := FindPrimaryMount(MountRecords, Namespace, Volume);
+end;
+
+function MayMountOnViewRoot(Namespace: PMountNamespace; Volume: PVolume; const View: TMountView): Boolean;
+begin
+  Result := MountOfViewRoot(Namespace, Volume, View) <> nil;
+end;
+
+{ True if Trail (from Volume's root) ends at the root of View. }
+function EndsAtViewRoot(Trail: PNodeTrail; const View: TMountView): Boolean;
+begin
+  Result := Trail^.Depth - 1 = ViewRootIndex(View.Mount);
 end;
 
 { True if Path is where Child is mounted already in the caller's
@@ -551,6 +311,7 @@ var
   Container: PMountRecord;
   New: PMountRecord;
   Namespace: PMountNamespace;
+  IsViewRoot: Boolean;
 begin
   if IsMountedThereAlready(Child, Path) then
     Exit(StatusSuccess);
@@ -564,6 +325,7 @@ begin
     FreeTrail(Trail);
     Exit;
   end;
+  IsViewRoot := EndsAtViewRoot(Trail, View);
   Namespace := CurrentMountNamespace;
   Parts.Kind := MountKindVolume;
   Parts.Namespace := Namespace;
@@ -571,7 +333,7 @@ begin
   Parts.MountPointTrail := Trail;
   Parts.Child := Child;
 
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   LockMountRecords;
   Container := nil;
   if Child^.IsGone then
@@ -579,6 +341,8 @@ begin
   else if not ViewIsCurrent(View) then
     Result := StatusVolumeGone
   else if FindPrimaryMount(MountRecords, Namespace, Child) <> nil then
+    Result := StatusInUse
+  else if IsViewRoot and not MayMountOnViewRoot(Namespace, Parts.Parent, View) then
     Result := StatusInUse
   else if IsMountedBelow(MountRecords, Namespace, Parts.Parent, View.Mount, Child) then
     Result := StatusInvalidPath
@@ -598,7 +362,7 @@ begin
   end
   else
     ReleaseParts(Parts);
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
 end;
 
 { --- Bind mounts ------------------------------------------------------------ }
@@ -636,7 +400,7 @@ end;
 { Copies into the view NewView the mounts of Namespace in the view
   (SourceVolume, SourceView) whose mount points lie below the folder
   numbered Below (any, if Below is 0), and recursively those inside
-  them (rbind). Unbindable mounts are left out. OperationLock held. }
+  them (rbind). Unbindable mounts are left out. Operation lock held. }
 procedure CopySubmounts(Namespace: PMountNamespace; SourceVolume: PVolume; SourceView: PMountRecord;
   Below: QWord; NewView: PMountRecord; Depth: Integer);
 var
@@ -677,6 +441,7 @@ begin
     Parts.Child := PVolume(Candidate^.Child);
     Parts.PeerGroup := Candidate^.PeerGroup;
     Parts.MasterGroup := Candidate^.MasterGroup;
+    Parts.Flags := Candidate^.Flags;
     ReferenceNodeOfVolume(SourceVolume, PNode(Candidate^.MountPointNode));
     Parts.MountPointNode := PNode(Candidate^.MountPointNode);
     LockMountRecords;
@@ -701,7 +466,7 @@ begin
   end;
 end;
 
-function BindAtDirectory(SourcePath, TargetPath: PChar; Recursive: Boolean): TFileSystemStatus;
+function BindAtDirectory(SourcePath, TargetPath: PChar; Recursive: Boolean; Flags: LongWord): TFileSystemStatus;
 var
   Parts: TRecordParts;
   SourceView: TMountView;
@@ -713,8 +478,10 @@ var
   New: PMountRecord;
   Namespace: PMountNamespace;
   RootNumber: QWord;
+  IsViewRoot: Boolean;
 begin
   FillMemory(@Parts, SizeOf(Parts), 0);
+  IsViewRoot := False;
   SourceTrail := AllocateTrail;
   TargetTrail := AllocateTrail;
   if (SourceTrail = nil) or (TargetTrail = nil) then
@@ -731,7 +498,11 @@ begin
     if Parts.RootNode^.Information.Kind <> NodeKindDirectory then
       Result := StatusNotADirectory
     else
+    begin
       Result := ResolveDirectoryForMount(TargetPath, Parts.Parent, TargetView, Parts.MountPointNode, TargetTrail);
+      if Result = StatusSuccess then
+        IsViewRoot := EndsAtViewRoot(TargetTrail, TargetView);
+    end;
   end;
   if Result <> StatusSuccess then
   begin
@@ -743,9 +514,10 @@ begin
   Parts.Kind := MountKindBind;
   Parts.Namespace := Namespace;
   Parts.ParentMount := TargetView.Mount;
+  Parts.Flags := Flags;
   RootNumber := Parts.RootNode^.Information.NodeNumber;
 
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   LockMountRecords;
   Container := nil;
   SourceRecord := ContainingRecord(MountRecords, Namespace, Parts.Child, SourceView.Mount);
@@ -753,6 +525,8 @@ begin
     Result := StatusVolumeGone
   else if (SourceRecord <> nil) and SourceRecord^.IsUnbindable then
     Result := StatusInvalidPath
+  else if IsViewRoot and not MayMountOnViewRoot(Namespace, Parts.Parent, TargetView) then
+    Result := StatusInUse
   else if FindMountAt(MountRecords, Namespace, Parts.Parent, TargetView.Mount,
           Parts.MountPointNode^.Information.NodeNumber) <> nil then
     Result := StatusInUse
@@ -782,28 +556,12 @@ begin
   end
   else
     ReleaseParts(Parts);
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
 end;
 
 { --- Unmounting ------------------------------------------------------------ }
 
-function SelectChildOf(MountRecord: PMountRecord; Context: Pointer): Boolean;
-begin
-  Result := MountRecord^.Child = Context;
-end;
-
-function SelectParentOrChildOf(MountRecord: PMountRecord; Context: Pointer): Boolean;
-begin
-  Result := (MountRecord^.Child = Context) or
-    ((MountRecord^.Kind <> MountKindTop) and (MountRecord^.Parent = Context));
-end;
-
-function SelectNamespace(MountRecord: PMountRecord; Context: Pointer): Boolean;
-begin
-  Result := MountRecord^.Namespace = Context;
-end;
-
-{ UnmountVolume with OperationLock held. }
+{ UnmountVolume with Operation lock held. }
 function UnmountVolumeLocked(Volume: PVolume; Force: Boolean): TFileSystemStatus;
 var
   Busy: Boolean;
@@ -811,7 +569,7 @@ var
 begin
   if Volume = SystemVolume then
     Exit(StatusInUse);
-  { Mounts on the volume are made and undone under OperationLock, so
+  { Mounts on the volume are made and undone under the operation lock, so
     none appears meanwhile. }
   LockMountRecords;
   MountsOn := CountMountsOn(MountRecords, Volume);
@@ -839,9 +597,9 @@ end;
 
 function UnmountVolume(Volume: PVolume; Force: Boolean): TFileSystemStatus;
 begin
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   Result := UnmountVolumeLocked(Volume, Force);
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
 end;
 
 { The copies propagation made of Removed (still in the table), which go
@@ -891,7 +649,125 @@ begin
   FreeTrail(Trail);
 end;
 
-function UnmountAtPath(Path: PChar; Force: Boolean; out Volume: PVolume): TFileSystemStatus;
+type
+  PMountRecordList = ^TMountRecordList;
+
+procedure CollectInside(MountRecord: PMountRecord; var List: TMountRecordList; Depth: Integer); forward;
+
+function SelectListed(MountRecord: PMountRecord; Context: Pointer): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to PMountRecordList(Context)^.Count - 1 do
+    if PMountRecordList(Context)^.Items[Index] = MountRecord then
+      Exit(True);
+  Result := False;
+end;
+
+procedure AddToList(var List: TMountRecordList; MountRecord: PMountRecord);
+var
+  Index: Integer;
+begin
+  for Index := 0 to List.Count - 1 do
+    if List.Items[Index] = MountRecord then
+      Exit;
+  if List.Count < MaximumMounts then
+  begin
+    List.Items[List.Count] := MountRecord;
+    Inc(List.Count);
+  end;
+end;
+
+{ Takes Volume off the list and retires it, now or once it is idle.
+  Operation lock held. }
+procedure RetireLazily(Volume: PVolume);
+begin
+  if not RemoveVolumeFromList(Volume) then
+    Exit;
+  RememberLingeringVolume(Volume);
+  ReportVolumeDeparture(Volume);
+  if RetireVolumeWhenIdle(Volume) then
+    ReportUnmount(Volume, False)
+  else
+    ReportLazyUnmount(Volume);
+end;
+
+{ umount -l: Target (nil: every mount of Volume, for /volumes/NAME, which
+  is refused while something is mounted on Volume) goes with what is
+  mounted inside it and the copies propagation made of it, busy or not;
+  each volume left mounted nowhere, with nothing mounted on it, goes
+  when it is no longer in use. Operation lock held. }
+function UnmountLazily(Volume: PVolume; Target: PMountRecord): TFileSystemStatus;
+var
+  Gone: TMountRecordList;
+  Victims: TMountRecordList;
+  Volumes: array[0..MaximumMounts - 1] of PVolume;
+  VolumeCountFound: Integer;
+  Index: Integer;
+  Search: Integer;
+  Child: PVolume;
+  Known: Boolean;
+  Retires: Boolean;
+begin
+  if Volume = SystemVolume then
+    Exit(StatusInUse);
+  Gone.Count := 0;
+  VolumeCountFound := 0;
+  LockMountRecords;
+  if Target = nil then
+  begin
+    if CountMountsOn(MountRecords, Volume) > 0 then
+    begin
+      UnlockMountRecords;
+      Exit(StatusInUse);
+    end;
+    for Index := 0 to MaximumMounts - 1 do
+      if MountRecords.Records[Index].InUse and (MountRecords.Records[Index].Child = Pointer(Volume)) then
+        AddToList(Gone, @MountRecords.Records[Index]);
+    Volumes[0] := Volume;
+    VolumeCountFound := 1;
+  end
+  else
+  begin
+    PlanUnmountPropagation(Target, Victims);
+    AddToList(Gone, Target);
+    CollectInside(Target, Gone, 0);
+    for Index := 0 to Victims.Count - 1 do
+      AddToList(Gone, Victims.Items[Index]);
+    { The volumes that may be left mounted nowhere. }
+    for Index := 0 to Gone.Count - 1 do
+    begin
+      if Gone.Items[Index]^.Kind <> MountKindVolume then
+        Continue;
+      Child := PVolume(Gone.Items[Index]^.Child);
+      Known := False;
+      for Search := 0 to VolumeCountFound - 1 do
+        if Volumes[Search] = Child then
+          Known := True;
+      if not Known then
+      begin
+        Volumes[VolumeCountFound] := Child;
+        Inc(VolumeCountFound);
+      end;
+    end;
+  end;
+  UnlockMountRecords;
+
+  DetachSelected(@SelectListed, @Gone);
+  for Index := 0 to VolumeCountFound - 1 do
+  begin
+    Child := Volumes[Index];
+    LockMountRecords;
+    Retires := (Child <> SystemVolume) and (CountMountsOf(MountRecords, Child) = 0) and
+      (CountMountsOn(MountRecords, Child) = 0);
+    UnlockMountRecords;
+    if Retires then
+      RetireLazily(Child);
+  end;
+  Result := StatusSuccess;
+end;
+
+function UnmountAtPath(Path: PChar; Force, Lazy: Boolean; out Volume: PVolume): TFileSystemStatus;
 var
   Trail: PNodeTrail;
   View: TMountView;
@@ -921,7 +797,7 @@ begin
     Exit;
 
   Namespace := CurrentMountNamespace;
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   LockMountRecords;
   Target := nil;
   Remaining := 0;
@@ -930,13 +806,11 @@ begin
     Result := StatusVolumeGone
   else
   begin
-    if View.Mount <> nil then
-      Target := View.Mount
-    else
-      Target := FindPrimaryMount(MountRecords, Namespace, Volume);
-    if (Target <> nil) and HasDependents(Target) then
+    Target := MountOfViewRoot(Namespace, Volume, View);
+    { A lazy unmount takes what is inside along (UnmountLazily). }
+    if not Lazy and (Target <> nil) and HasDependents(Target) then
       Result := StatusInUse
-    else if Target <> nil then
+    else if not Lazy and (Target <> nil) then
     begin
       PlanUnmountPropagation(Target, Victims);
       { Records that show the volume when these are gone. }
@@ -945,7 +819,9 @@ begin
   end;
   UnlockMountRecords;
 
-  if Result = StatusSuccess then
+  if (Result = StatusSuccess) and Lazy then
+    Result := UnmountLazily(Volume, Target)
+  else if Result = StatusSuccess then
   begin
     if Target = nil then
       { /volumes/NAME: the volume goes. }
@@ -973,21 +849,21 @@ begin
       DetachRecord(Target);
     end;
   end;
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
 end;
 
 procedure ForgetMountsOfVolume(Volume: PVolume);
 begin
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   DetachSelected(@SelectParentOrChildOf, Volume);
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
 end;
 
 { --- Propagation changes ------------------------------------------------------- }
 
 { The record a propagation change at the root of (Volume, View) is made
   to; for a volume mounted nowhere its top record, made if need be.
-  OperationLock held. }
+  Operation lock held. }
 function RecordForPropagation(Namespace: PMountNamespace; Volume: PVolume; const View: TMountView): PMountRecord;
 var
   Parts: TRecordParts;
@@ -1059,7 +935,7 @@ begin
     Exit;
 
   Namespace := CurrentMountNamespace;
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   Target := RecordForPropagation(Namespace, Volume, View);
   if Target = nil then
     Result := StatusNoSpace
@@ -1074,7 +950,7 @@ begin
       ChangePropagation(MountRecords, List.Items[Index], Change);
     UnlockMountRecords;
   end;
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
 end;
 
 { --- Namespaces ------------------------------------------------------------ }
@@ -1092,7 +968,7 @@ begin
   Result := NewMountNamespace;
   if Result = nil then
     Exit;
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   { Parents before what hangs from them: the table is searched in
     rounds, a record being taken once its view's record is copied. }
   Originals.Count := 0;
@@ -1122,6 +998,7 @@ begin
     Parts.PeerGroup := Original^.PeerGroup;
     Parts.MasterGroup := Original^.MasterGroup;
     Parts.IsUnbindable := Original^.IsUnbindable;
+    Parts.Flags := Original^.Flags;
     if Original^.Kind <> MountKindTop then
     begin
       ReferenceNodeOfVolume(Parts.Parent, PNode(Original^.MountPointNode));
@@ -1169,7 +1046,7 @@ begin
           end;
     UnlockMountRecords;
   end;
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
   if Failed then
   begin
     ReleaseMountNamespace(Result);
@@ -1184,7 +1061,7 @@ var
   Orphans: array[0..MaximumMounts - 1] of PVolume;
   OrphanCount: Integer;
 begin
-  AcquireMutex(OperationLock);
+  LockMountOperations;
   { Memory volumes mounted only here go with it (as a tmpfs does when
     its last mount goes on Linux). }
   OrphanCount := 0;
@@ -1204,7 +1081,7 @@ begin
   DetachSelected(@SelectNamespace, Namespace);
   for Index := 0 to OrphanCount - 1 do
     UnmountVolumeLocked(Orphans[Index], True);
-  ReleaseMutex(OperationLock);
+  UnlockMountOperations;
 end;
 
 end.

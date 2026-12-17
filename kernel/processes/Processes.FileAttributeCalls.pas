@@ -194,11 +194,10 @@ begin
 end;
 
 { The volume a kernel path leads to, through mount points ("/" names
-  no volume). }
-function VolumeOfKernelPath(Path: PChar): PVolume;
+  no volume), and the view of it the path came through. }
+function VolumeOfKernelPath(Path: PChar; out View: TMountView): PVolume;
 var
   RelativePath: TPathBuffer;
-  View: TMountView;
 begin
   if LocatePath(Path, True, Result, View, @RelativePath[0], SizeOf(RelativePath)) <> StatusSuccess then
     Result := nil;
@@ -209,16 +208,20 @@ var
   KernelPath: PPathBuffer;
   Information: TAbiVolumeInformation;
   Volume: PVolume;
+  View: TMountView;
   Error: LongInt;
 begin
   Error := FetchKernelPath(PathAddress, KernelPath);
   if Error <> ErrorNone then
     Exit(Failure(Error));
-  Volume := VolumeOfKernelPath(@KernelPath^[0]);
+  Volume := VolumeOfKernelPath(@KernelPath^[0], View);
   FreeKernelMemory(KernelPath);
   if Volume = nil then
     Exit(Failure(ErrorNotFound));
   FillVolumeInformation(Volume, Information);
+  { What is seen there may be read-only for that mount alone. }
+  if ViewIsReadOnly(View) then
+    Information.IsReadOnly := 1;
   Result := -Int64(CopyToUser(InformationAddress, @Information, SizeOf(Information)));
 end;
 

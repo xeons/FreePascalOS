@@ -659,24 +659,37 @@ const
     Target only mounts it (at /volumes/NAME). Root only
     (ErrorNotPermitted). ErrorInvalidArgument for an option it does not
     know, ErrorNotFound for no such device or folder, ErrorBusy if the
-    volume is mounted at a directory already, something is mounted on
-    Target or the device's last volume still has open files,
+    volume is mounted at a directory already, Target is the root of the
+    namespace or the device's last volume still has open files (on the
+    root of a mount, the new mount is stacked on it and covers it),
     ErrorUnsupported if no file system on the device is known.
     Mounts belong to the caller's mount namespace (ProcessNewMountNamespace).
     Flags (Mount*) ask for something else instead:
       MountBind: shows the folder Source at the directory Target too (a
         bind mount; with MountRecursive the mounts inside come along);
-        ErrorInvalidArgument for an unbindable Source.
+        ErrorInvalidArgument for an unbindable Source. Of Options, ro,
+        noexec and nosuid apply to this mount alone.
       MountRemount: the volume whose root Target is takes Options,
         read-only switched either way: ErrorBusy making it read-only
         while files are open for writing, ErrorReadOnly (or
         ErrorUnsupported) where it cannot be made writable.
+      MountRemount and MountBind: the mount whose root Target is (a
+        volume's own or a bind mount) takes ro, noexec and nosuid of
+        Options as flags of its own, the volume left alone; ErrorBusy
+        making it read-only while files of the volume are open for
+        writing.
+      MountMove: the mount whose root Source is moves to the directory
+        Target, with what is mounted inside it; ErrorInvalidArgument
+        if Target is inside it, or either side lies in a shared mount.
       MountMakeShared, MountMakeSlave, MountMakePrivate,
         MountMakeUnbindable (one of them): the propagation of the mount
         whose root Target is (with MountRecursive of the mounts inside
         too), as on Linux.
       MountNewNamespace: the caller gets a copy of its mount namespace
-        (Source and Target unused). }
+        (Source and Target unused); ErrorInvalidArgument while the
+        caller has other threads (they would go on in the old one; as
+        Linux refuses unshare(CLONE_NEWNS) to a process sharing its
+        file system information). }
   CallMountVolume = 172;
   { (PathAddress, Flags): unmounts what is mounted at Path (the root of
     a mount, or /volumes/NAME). A bind mount, or a volume mounted
@@ -686,7 +699,10 @@ const
     is open, a program works in it, or a volume is mounted on it, unless
     Flags has UnmountForce (its open files then fail with ErrorNoDevice).
     ErrorBusy too while something is mounted inside the mount. The
-    system volume is never unmounted (ErrorBusy). Root only. }
+    system volume is never unmounted (ErrorBusy). With UnmountLazy the
+    mount and everything mounted inside it go at once, busy or not; a
+    volume left mounted nowhere stays usable through what is open on it
+    and goes when that is closed (umount -l). Root only. }
   CallUnmountVolume = 173;
   { (Index, InformationAddress): the Index-th mount (from 0) as a
     TAbiMountInformation: first every volume (the order of /volumes,
@@ -1624,6 +1640,7 @@ const
 
   { CallUnmountVolume flags. }
   UnmountForce = $01;
+  UnmountLazy = $02;
   { CallMountVolume flags (see there). }
   MountBind = $01;
   MountRecursive = $02;
@@ -1633,6 +1650,7 @@ const
   MountMakePrivate = $20;
   MountMakeUnbindable = $40;
   MountNewNamespace = $80;
+  MountMove = $100;
   { CallGetFileTimes flags. }
   FileTimesFollowLinks = $01;
   { TAbiFileTimes.Flags: the birth time is known. }

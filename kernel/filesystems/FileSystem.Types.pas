@@ -384,6 +384,10 @@ type
       left over from before the mount to settle (ext: its journal and
       orphans). }
     HasBeenWritable: Boolean;
+    { Unmounted lazily while in use (FileSystem.Mounts): no longer on the
+      list or mounted anywhere, it is retired when its last node in use
+      is let go (FileSystem.Files). Changed with Lock held. }
+    RetiresWhenIdle: Boolean;
     { The node whose change the driver is making (its block cache tag,
       see BeginNodeChange), so that syncing that file later writes back
       only the blocks it dirtied. Changed with Lock held. }

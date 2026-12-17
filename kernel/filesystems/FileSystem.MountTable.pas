@@ -48,6 +48,17 @@
     record happens too on the same directory inside each of its peers,
     their slaves, the slaves' peers and so on (PropagationTargets).
 
+  Per-mount flags
+    A record may make what is seen through it read-only, keep programs
+    on it from starting or ignore their set-id bits (Flags), whatever
+    the volume's own options are; paths take the flags of the record
+    they last crossed (FileSystem.MountViews).
+
+  Stacked mounts
+    A mount may be made on the root of another (its mount point is that
+    root, in that mount's view): it covers the one below until it is
+    unmounted, as on Linux.
+
   The volumes, nodes, namespaces and trails are opaque pointers here and
   the table does no locking (FileSystem.Mounts does), so the host tests
   build it.
@@ -61,6 +72,11 @@ interface
 const
   MaximumMounts = 64;
   MaximumMountPathBytes = 1024;
+
+  { TMountRecord.Flags }
+  MountFlagReadOnly = $01;
+  MountFlagNoExecute = $02;
+  MountFlagNoSetId = $04;
 
 type
   TMountKind = (MountKindVolume, MountKindBind, MountKindTop);
@@ -92,6 +108,8 @@ type
     PeerGroup: LongWord;
     MasterGroup: LongWord;
     IsUnbindable: Boolean;
+    { Per-mount flags (MountFlag*, see above). }
+    Flags: LongWord;
   end;
 
   TMountTable = record
@@ -136,6 +154,11 @@ function TopVolumeOf(var Table: TMountTable; Namespace, Volume: Pointer; ViewMou
   mount on a directory of Ancestor's (in Namespace). }
 function IsMountedBelow(var Table: TMountTable; Namespace, Volume: Pointer; ViewMount: PMountRecord;
   Ancestor: Pointer): Boolean;
+
+{ True if (Volume, ViewMount) is reached through MountRecord: the view
+  is MountRecord's own, or hangs from a mount inside it (in Namespace). }
+function IsInsideMount(var Table: TMountTable; Namespace, Volume: Pointer; ViewMount: PMountRecord;
+  MountRecord: PMountRecord): Boolean;
 
 { Records (of any namespace) whose mount point is on Volume / that
   mount Volume (as Child). }
@@ -317,6 +340,24 @@ begin
   while (Above <> nil) and (Steps <= MaximumMounts) do
   begin
     if Above^.Parent = Ancestor then
+      Exit(True);
+    Above := MountAbove(Table, Namespace, Above^.Parent, Above^.ParentMount);
+    Inc(Steps);
+  end;
+  Result := False;
+end;
+
+function IsInsideMount(var Table: TMountTable; Namespace, Volume: Pointer; ViewMount: PMountRecord;
+  MountRecord: PMountRecord): Boolean;
+var
+  Above: PMountRecord;
+  Steps: Integer;
+begin
+  Steps := 0;
+  Above := MountAbove(Table, Namespace, Volume, ViewMount);
+  while (Above <> nil) and (Steps <= MaximumMounts) do
+  begin
+    if Above = MountRecord then
       Exit(True);
     Above := MountAbove(Table, Namespace, Above^.Parent, Above^.ParentMount);
     Inc(Steps);

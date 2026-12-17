@@ -123,6 +123,9 @@ type
     Trail: PSavedTrail;
     { Counted in Volume^.OpenWriters (opened for writing). }
     CountsAsWriter: Boolean;
+    { The per-mount flags of the view it was opened through
+      (FileSystem.MountTable, MountFlag*). }
+    MountFlags: LongWord;
   end;
 
 procedure InitializeFileObjects;
@@ -302,6 +305,11 @@ procedure MarkVolumeGone(Volume: PVolume);
   can be opened between the check and the end. StatusVolumeGone if it
   went away already. }
 function RetireVolume(Volume: PVolume; Force: Boolean; out WasBusy: Boolean): TFileSystemStatus;
+{ A lazy unmount (FileSystem.Mounts took the volume's mounts away and
+  off the list): retires the volume now if it is idle (True), else marks
+  it to be retired, as RetireVolume does, when its last node in use is
+  let go (its open files and folders go on working until then). }
+function RetireVolumeWhenIdle(Volume: PVolume): Boolean;
 
 procedure SyncAllVolumes;
 
@@ -352,7 +360,8 @@ uses
   FileSystem.Mounts,
   FileSystem.Security,
   FileSystem.Locks,
-  FileSystem.WatchGroups;
+  FileSystem.WatchGroups,
+  FileSystem.MountTable;
 
 const
   MaximumComponents = 128;
@@ -385,7 +394,7 @@ var
 
 function NodeFromCacheLink(Entry: PListEntry): PNode;
 begin
-  Result := PNode(ContainingRecord(Entry, FieldOffset(PNode(nil)^.CacheLink)));
+  Result := PNode(Runtime.LinkedList.ContainingRecord(Entry, FieldOffset(PNode(nil)^.CacheLink)));
 end;
 
 { Returns the cached node for Fresh's file if there is one (releasing
@@ -438,6 +447,17 @@ begin
   Volume^.IsUnmounted := True;
 end;
 
+function VolumeIsBusyLocked(Volume: PVolume): Boolean; forward;
+procedure RetireIdleVolumeLocked(Volume: PVolume); forward;
+
+{ A volume unmounted lazily goes once nothing of it is in use. Volume
+  lock held. }
+procedure FinishLazyUnmount(Volume: PVolume);
+begin
+  if Volume^.RetiresWhenIdle and not Volume^.IsGone and not VolumeIsBusyLocked(Volume) then
+    RetireIdleVolumeLocked(Volume);
+end;
+
 { Called with the volume lock held. A node removed while it was open
   gives its storage back with its last reference. }
 procedure ReleaseNodeReference(Volume: PVolume; Node: PNode);
@@ -451,6 +471,7 @@ begin
       longer open, that may happen now. }
     if Node^.ReferenceCount > 1 then
       Dec(Node^.ReferenceCount);
+    FinishLazyUnmount(Volume);
     FinishGoneVolume(Volume);
     Exit;
   end;
@@ -464,6 +485,7 @@ begin
       Volume^.Driver^.FinishRemoval(Node);
     Volume^.Driver^.ReleaseNode(Node);
     Dec(Volume^.NodesInUse);
+    FinishLazyUnmount(Volume);
     FinishGoneVolume(Volume);
   end;
 end;
@@ -692,6 +714,7 @@ var
   { The first component looked up on Volume (after a mount point). }
   FirstIndex: Integer;
   IsFinalComponent: Boolean;
+  StackDepth: Integer;
 begin
   Found := nil;
   Split := PSplitPath(AllocateKernelMemory(SizeOf(TSplitPath)));
@@ -751,17 +774,29 @@ begin
         Result := StatusCrossesVolumes;
         Break;
       end;
-      ReleaseNodeReference(Volume, Node);
-      Node := nil;
-      Result := SwitchVolume(Volume, MountCrossing.Child, True);
+      { A mount stacked on the root entered covers it in turn. }
+      StackDepth := 0;
+      repeat
+        ReleaseNodeReference(Volume, Node);
+        Node := nil;
+        Result := SwitchVolume(Volume, MountCrossing.Child, True);
+        if Result <> StatusSuccess then
+          Break;
+        Node := EnterCrossing(MountCrossing, Trail, View);
+        if Node = nil then
+        begin
+          Result := StatusVolumeGone; { unmounted meanwhile }
+          Break;
+        end;
+        Inc(StackDepth);
+        if StackDepth > MaximumMounts then
+        begin
+          Result := StatusTooManyLinks;
+          Break;
+        end;
+      until not MountCrossingOn(Volume, View, Node, MountCrossing);
       if Result <> StatusSuccess then
         Break;
-      Node := EnterCrossing(MountCrossing, Trail, View);
-      if Node = nil then
-      begin
-        Result := StatusVolumeGone; { unmounted meanwhile }
-        Break;
-      end;
       FirstIndex := ComponentIndex;
       Continue;
     end;
@@ -785,6 +820,20 @@ var
 begin
   View := OwnView;
   Result := ResolveInVolume(Volume, View, RelativePath, FollowFinalLink, 0, Trail, True, Found);
+end;
+
+{ ResolveFromVolumeRoot, telling the view Found is seen in too. }
+function ResolveFromVolumeRootInView(var Volume: PVolume; out View: TMountView; RelativePath: PChar;
+  FollowFinalLink: Boolean; Trail: PNodeTrail; out Found: PNode): TFileSystemStatus;
+begin
+  View := OwnView;
+  Result := ResolveInVolume(Volume, View, RelativePath, FollowFinalLink, 0, Trail, True, Found);
+end;
+
+{ Nothing seen through View on Volume may change. }
+function IsReadOnlyThrough(Volume: PVolume; const View: TMountView): Boolean;
+begin
+  Result := Volume^.IsReadOnly or ViewIsReadOnly(View);
 end;
 
 { Splits off the volume name (the first component) of an absolute path.
@@ -1000,13 +1049,12 @@ end;
 { Finds or creates the file for OpenFile. Volume lock held (Volume
   becomes the volume the file is on). Trail (if not nil) receives the
   trail of the node. }
-function ResolveForOpen(var Volume: PVolume; RemainingPath: PChar; Flags: LongWord; Trail: PNodeTrail;
-  out Node: PNode; out WasCreated: Boolean): TFileSystemStatus;
+function ResolveForOpen(var Volume: PVolume; out View: TMountView; RemainingPath: PChar; Flags: LongWord;
+  Trail: PNodeTrail; out Node: PNode; out WasCreated: Boolean): TFileSystemStatus;
 var
   Target: PParentAndName;
   Created: PNode;
   StartVolume: PVolume;
-  View: TMountView;
   MountCrossing: TMountCrossing;
 begin
   Node := nil;
@@ -1051,7 +1099,7 @@ begin
     end
     else if Result = StatusNotFound then
     begin
-      if Volume^.IsReadOnly then
+      if IsReadOnlyThrough(Volume, View) then
         Result := StatusReadOnly
       else if not MayChangeDirectory(Target^.Parent) then
         Result := StatusAccessDenied
@@ -1219,10 +1267,12 @@ var
   WasCreated: Boolean;
   Trail: PNodeTrail;
   SavedTrail: PSavedTrail;
+  View: TMountView;
 begin
   OpenedFile := nil;
   Node := nil;
   SavedTrail := nil;
+  View := OwnView;
   Result := SelectVolume(Path, Volume, RemainingPath);
   if Result <> StatusSuccess then
     Exit;
@@ -1243,7 +1293,7 @@ begin
       FreeTrail(Trail);
       Exit;
     end;
-    Result := ResolveForOpen(Volume, RemainingPath, Flags, Trail, Node, WasCreated);
+    Result := ResolveForOpen(Volume, View, RemainingPath, Flags, Trail, Node, WasCreated);
     { Nothing on a read-only volume changes, so there is nothing to
       report about the file. }
     if Volume^.IsReadOnly then
@@ -1254,7 +1304,7 @@ begin
     if (Result = StatusSuccess) and WantsWriteAccess(Flags) and
        (Node^.Information.Kind = NodeKindDirectory) then
       Result := StatusIsADirectory;
-    if (Result = StatusSuccess) and WantsWriteAccess(Flags) and Volume^.IsReadOnly then
+    if (Result = StatusSuccess) and WantsWriteAccess(Flags) and IsReadOnlyThrough(Volume, View) then
       Result := StatusReadOnly;
     { The creator of a file may open it whatever mode it got. }
     if (Result = StatusSuccess) and not WasCreated and
@@ -1316,6 +1366,7 @@ begin
   end;
 
   OpenedFile^.CountsAsWriter := (Volume <> nil) and WantsWriteAccess(Flags);
+  OpenedFile^.MountFlags := View.Flags;
   OpenedFile^.Volume := Volume;
   OpenedFile^.Node := Node;
   OpenedFile^.Flags := Flags;
@@ -1465,6 +1516,7 @@ begin
   Inc(OpenedFile^.Node^.ReferenceCount);
   ReleaseMutex(Volume^.Lock);
   Copy^.Volume := Volume;
+  Copy^.MountFlags := OpenedFile^.MountFlags;
   Copy^.Node := OpenedFile^.Node;
   Copy^.Flags := OpenForReading;
   Copy^.Position := 0;
@@ -1696,13 +1748,13 @@ begin
 end;
 
 { What file information tells about the volume a node is on. }
-procedure AddVolumeDetails(Volume: PVolume; var Information: TNodeInformation);
+procedure AddVolumeDetails(Volume: PVolume; MountFlags: LongWord; var Information: TNodeInformation);
 begin
   Information.VolumeNumber := Volume^.Number;
   Information.VolumeFlags := 0;
-  if Volume^.Options.NoExecute then
+  if Volume^.Options.NoExecute or ((MountFlags and MountFlagNoExecute) <> 0) then
     Information.VolumeFlags := Information.VolumeFlags or VolumeFlagNoExecute;
-  if Volume^.Options.NoSetId then
+  if Volume^.Options.NoSetId or ((MountFlags and MountFlagNoSetId) <> 0) then
     Information.VolumeFlags := Information.VolumeFlags or VolumeFlagNoSetId;
 end;
 
@@ -1720,7 +1772,7 @@ begin
     { The node's information stays readable on a gone volume. }
     AcquireMutex(OpenedFile^.Volume^.Lock);
     Information := OpenedFile^.Node^.Information;
-    AddVolumeDetails(OpenedFile^.Volume, Information);
+    AddVolumeDetails(OpenedFile^.Volume, OpenedFile^.MountFlags, Information);
     ReleaseMutex(OpenedFile^.Volume^.Lock);
   end;
   Result := StatusSuccess;
@@ -1732,6 +1784,7 @@ var
   Volume: PVolume;
   RemainingPath: PChar;
   Node: PNode;
+  View: TMountView;
 begin
   Result := SelectVolume(Path, Volume, RemainingPath);
   if Result <> StatusSuccess then
@@ -1745,11 +1798,11 @@ begin
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
-  Result := ResolveFromVolumeRoot(Volume, RemainingPath, FollowFinalLink, nil, Node);
+  Result := ResolveFromVolumeRootInView(Volume, View, RemainingPath, FollowFinalLink, nil, Node);
   if Result = StatusSuccess then
   begin
     Information := Node^.Information;
-    AddVolumeDetails(Volume, Information);
+    AddVolumeDetails(Volume, View.Flags, Information);
     ReleaseNodeReference(Volume, Node);
   end;
   ReleaseMutex(Volume^.Lock);
@@ -1820,7 +1873,7 @@ begin
     Exit;
   Target^.Trail := TrailForReporting;
   Result := ResolveParent(Volume, View, RemainingPath, Target, True);
-  if (Result = StatusSuccess) and Volume^.IsReadOnly then
+  if (Result = StatusSuccess) and IsReadOnlyThrough(Volume, View) then
   begin
     ReleaseNodeReference(Volume, Target^.Parent);
     Target^.Parent := nil;
@@ -1842,7 +1895,7 @@ begin
   Target^.Volume := Volume;
   Target^.Parent := nil;
   Target^.Trail := nil;
-  if Volume^.IsReadOnly then
+  if IsReadOnlyThrough(Volume, View) then
     Exit(StatusReadOnly);
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
@@ -2250,6 +2303,7 @@ var
   RemainingPath: PChar;
   Node: PNode;
   Trail: PNodeTrail;
+  View: TMountView;
 begin
   Result := SelectVolume(Path, Volume, RemainingPath);
   if Result <> StatusSuccess then
@@ -2261,10 +2315,10 @@ begin
   if Result <> StatusSuccess then
     Exit;
   Trail := TrailForReporting;
-  Result := ResolveFromVolumeRoot(Volume, RemainingPath, FollowLinks, Trail, Node);
+  Result := ResolveFromVolumeRootInView(Volume, View, RemainingPath, FollowLinks, Trail, Node);
   if Result = StatusSuccess then
   begin
-    if Volume^.IsReadOnly then
+    if IsReadOnlyThrough(Volume, View) then
       Result := StatusReadOnly
     else if not Assigned(Volume^.Driver^.SetAttributes) then
       Result := StatusUnsupported
@@ -2292,7 +2346,7 @@ begin
   Volume := OpenedFile^.Volume;
   if Volume = nil then
     Exit(StatusUnsupported);
-  if Volume^.IsReadOnly then
+  if Volume^.IsReadOnly or ((OpenedFile^.MountFlags and MountFlagReadOnly) <> 0) then
     Exit(StatusReadOnly);
   if not Assigned(Volume^.Driver^.SetAttributes) then
     Exit(StatusUnsupported);
@@ -2501,6 +2555,34 @@ begin
     ((Volume^.RootNode <> nil) and (Volume^.RootNode^.ReferenceCount > 1));
 end;
 
+{ Writes Volume back and marks it gone (it is idle or forced). Volume
+  lock held. }
+procedure RetireIdleVolumeLocked(Volume: PVolume);
+begin
+  Volume^.RetiresWhenIdle := False;
+  { Written back while it is still there: a gone volume writes nothing. }
+  if not Volume^.IsReadOnly and Assigned(Volume^.Driver^.Sync) then
+    Volume^.Driver^.Sync(Volume);
+  { What it freed goes to the disk too (a gone volume's batch is
+    dropped): SendVolumeDiscards flushes the cache first. }
+  SendVolumeDiscards(Volume);
+  MarkVolumeGoneLocked(Volume);
+end;
+
+function RetireVolumeWhenIdle(Volume: PVolume): Boolean;
+begin
+  if LockVolume(Volume) <> StatusSuccess then
+    Exit(True); { gone already }
+  Result := not VolumeIsBusyLocked(Volume);
+  if Result then
+    RetireIdleVolumeLocked(Volume)
+  else
+    Volume^.RetiresWhenIdle := True;
+  ReleaseMutex(Volume^.Lock);
+  if Result and (Volume^.Device <> nil) then
+    FlushCachedDevice(Volume^.Device);
+end;
+
 function RetireVolume(Volume: PVolume; Force: Boolean; out WasBusy: Boolean): TFileSystemStatus;
 begin
   WasBusy := False;
@@ -2513,13 +2595,7 @@ begin
     ReleaseMutex(Volume^.Lock);
     Exit(StatusInUse);
   end;
-  { Written back while it is still there: a gone volume writes nothing. }
-  if not Volume^.IsReadOnly and Assigned(Volume^.Driver^.Sync) then
-    Volume^.Driver^.Sync(Volume);
-  { What it freed goes to the disk too (a gone volume's batch is
-    dropped): SendVolumeDiscards flushes the cache first. }
-  SendVolumeDiscards(Volume);
-  MarkVolumeGoneLocked(Volume);
+  RetireIdleVolumeLocked(Volume);
   ReleaseMutex(Volume^.Lock);
   { What the driver wrote is in the cache; it goes to the disk now. }
   if Volume^.Device <> nil then
@@ -2616,10 +2692,10 @@ begin
   Result := ResolveWithTrail(Path, True, Volume, View, Node, Trail);
   if Result <> StatusSuccess then
     Exit;
+  { The root of a mount may be mounted on too (stacked, see
+    FileSystem.Mounts). }
   if Node^.Information.Kind <> NodeKindDirectory then
-    Result := StatusNotADirectory
-  else if Trail^.Depth - 1 = ViewRootIndex(View.Mount) then
-    Result := StatusInUse; { the root of a volume or bind mount: mount on a folder of it }
+    Result := StatusNotADirectory;
   if Result <> StatusSuccess then
   begin
     ReleaseNodeReference(Volume, Node);

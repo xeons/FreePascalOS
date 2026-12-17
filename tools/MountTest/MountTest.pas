@@ -265,6 +265,50 @@ begin
   Check(not JoinMountPath('/abc', 'def', @Joined[0], 6), 'a join that does not fit');
 end;
 
+{ Stacked mounts and moves: a mount on the root of another is found
+  where that root is entered, and IsInsideMount tells which views a
+  mount may not be moved into. }
+procedure TestStackingAndMoving;
+var
+  Table: TMountTable;
+  Initial: Integer;
+  Other: Integer;
+  System: Integer;
+  Memory: Integer;
+  Usb: Integer;
+  Spare: Integer;
+  Lower: PMountRecord;
+  Upper: PMountRecord;
+  Inner: PMountRecord;
+  Bind: PMountRecord;
+begin
+  InitializeMountTable(Table);
+  { Memory on /mnt (node 7 of the system volume), Usb stacked on
+    Memory's root (node 1), Spare on Usb's folder 30. }
+  Lower := AddRecord(Table, MountKindVolume, @Initial, @System, nil, 7, @Memory);
+  Upper := AddRecord(Table, MountKindVolume, @Initial, @Memory, nil, 1, @Usb);
+  Inner := AddRecord(Table, MountKindVolume, @Initial, @Usb, nil, 30, @Spare);
+  Check(FindMountAt(Table, @Initial, @System, nil, 7) = Lower, 'the lower mount at the directory');
+  Check(FindMountAt(Table, @Initial, @Memory, nil, 1) = Upper, 'the stacked one on its root');
+  Check(TopVolumeOf(Table, @Initial, @Usb, nil) = @System, 'a stacked mount leads up to the top');
+  Check(IsMountedBelow(Table, @Initial, @Usb, nil, @Memory), 'the stacked volume is below the one it covers');
+  Check(IsInsideMount(Table, @Initial, @Usb, nil, Upper), 'the stacked mount''s own view is inside it');
+  Check(IsInsideMount(Table, @Initial, @Spare, nil, Upper), 'a mount inside it is inside it');
+  Check(IsInsideMount(Table, @Initial, @Spare, nil, Lower), 'and inside the one it covers');
+  Check(not IsInsideMount(Table, @Initial, @System, nil, Lower), 'the top is inside no mount');
+  Check(not IsInsideMount(Table, @Initial, @Memory, nil, Upper), 'the covered volume is not inside the cover');
+  Check(not IsInsideMount(Table, @Other, @Spare, nil, Upper), 'another namespace has none of them');
+  { A bind of Usb's folder on the system volume: its view is its own. }
+  Bind := AddRecord(Table, MountKindBind, @Initial, @System, nil, 9, @Usb);
+  Check(IsInsideMount(Table, @Initial, @Usb, Bind, Bind), 'a bind''s view is inside the bind');
+  Check(not IsInsideMount(Table, @Initial, @Usb, Bind, Upper), 'and not inside the volume''s own mount');
+  { The flags a record keeps. }
+  Bind^.Flags := MountFlagReadOnly or MountFlagNoExecute;
+  Check(ContainingRecord(Table, @Initial, @Usb, Bind)^.Flags = MountFlagReadOnly or MountFlagNoExecute,
+    'a bind keeps its own flags');
+  Check(Upper^.Flags = 0, 'a new record has no flags');
+end;
+
 procedure TestTableFile;
 var
   Entries: TMountTableEntries;
@@ -306,6 +350,7 @@ begin
   TestOptions;
   TestOwnerMapping;
   TestTable;
+  TestStackingAndMoving;
   TestTableFile;
   if Failures > 0 then
   begin

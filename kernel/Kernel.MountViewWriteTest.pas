@@ -26,7 +26,8 @@
   away again, a mount namespace (a copy; an unmount in it leaves the
   initial one alone), remounting read-only and back, and a subtree
   watch seeing a change on a volume mounted below it and its unmount.
-  A failure panics.
+  Stacked and moved mounts, lazy unmounts and per-mount flags are in
+  Kernel.MountStackWriteTest. A failure panics.
 }
 unit Kernel.MountViewWriteTest;
 
@@ -38,6 +39,17 @@ uses
   FileSystem.Types;
 
 procedure RunMountViewWriteTests(TestVolume: PVolume);
+
+{ For Kernel.MountStackWriteTest: paths are relative to TestVolume's
+  root. }
+function NewMemoryVolume: PVolume;
+procedure MakeFolder(TestVolume: PVolume; Relative: PChar);
+function MountAt(Volume, TestVolume: PVolume; Relative: PChar): TFileSystemStatus;
+function UnmountAt(TestVolume: PVolume; Relative: PChar): TFileSystemStatus;
+function BindAt(TestVolume: PVolume; Source, Target: PChar; Recursive: Boolean): TFileSystemStatus;
+function IsOn(TestVolume: PVolume; Relative: PChar; Volume: PVolume): Boolean;
+function MountPointIs(Volume: PVolume; Expected: PChar): Boolean;
+procedure RemoveFolder(TestVolume: PVolume; Relative: PChar);
 
 implementation
 
@@ -54,6 +66,7 @@ uses
   FileSystem.Mounts,
   FileSystem.Watches,
   Kernel.MountWriteTest,
+  Kernel.MountStackWriteTest,
   Debug.Output,
   Debug.FramebufferConsole;
 
@@ -99,7 +112,7 @@ var
   Volume: PVolume;
 begin
   VolumePath(TestVolume, Relative, Path);
-  Result := UnmountAtPath(@Path[0], False, Volume);
+  Result := UnmountAtPath(@Path[0], False, False, Volume);
 end;
 
 function BindAt(TestVolume: PVolume; Source, Target: PChar; Recursive: Boolean): TFileSystemStatus;
@@ -109,7 +122,7 @@ var
 begin
   VolumePath(TestVolume, Source, SourcePath);
   VolumePath(TestVolume, Target, TargetPath);
-  Result := BindAtDirectory(@SourcePath[0], @TargetPath[0], Recursive);
+  Result := BindAtDirectory(@SourcePath[0], @TargetPath[0], Recursive, 0);
 end;
 
 function IsOn(TestVolume: PVolume; Relative: PChar; Volume: PVolume): Boolean;
@@ -213,7 +226,11 @@ begin
   VolumePath(TestVolume, 'bound/file.txt', Path);
   Check(ReadsAs(@Path[0], 'bound'), 'the folder shows at the bind mount');
   Check(BindRootIs(TestVolume, '/source/dir'), 'the bound folder listed');
-  Expect(BindAt(TestVolume, 'source/dir', 'bound', False), StatusInUse, 'binding on a bind mount');
+  { A second bind on it is stacked and covers it until unmounted. }
+  Expect(BindAt(TestVolume, 'source/dir/sub', 'bound', False), StatusSuccess, 'binding on a bind mount');
+  Check(not ReadsAs(@Path[0], 'bound'), 'the stacked bind covers the first');
+  Expect(UnmountAt(TestVolume, 'bound'), StatusSuccess, 'unmounting the stacked bind');
+  Check(ReadsAs(@Path[0], 'bound'), 'the first bind shows again');
 
   { One volume, two views: names do not move between them. }
   VolumePath(TestVolume, 'source/moved.txt', Other);
@@ -330,7 +347,8 @@ procedure ReportPassed;
 begin
   DebugBeginMessage;
   DebugWriteTag('selftest');
-  DebugWrite('mount views (renames, binds, propagation, namespaces, remount, watches): ');
+  DebugWrite('mount views (renames, binds, propagation, namespaces, remount, watches, stacks, moves, '
+    + 'lazy unmounts, per-mount flags): ');
   DebugSetColor(ColorGreen);
   DebugWrite('passed');
   DebugResetColor;
@@ -350,6 +368,7 @@ begin
   TestRemount(TestVolume, Memory);
   TestUnmountReported(TestVolume, Memory);
   Check(Memory^.IsGone, 'the memory volume went');
+  RunMountStackWriteTests(TestVolume);
   RemoveFolder(TestVolume, 'renamed');
   RemoveFolder(TestVolume, 'source2');
   RemoveFolder(TestVolume, 'bound');
