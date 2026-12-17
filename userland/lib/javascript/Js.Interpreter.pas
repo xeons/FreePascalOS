@@ -2739,7 +2739,7 @@ DispatchLoop:
           end;
           Inc(PC, 4);
         end;
-      opSetNamed:
+      opSetNamed, opSetNamedStrict:
         begin
           { A cached addition skips prototypes: theirs go the slow way, which
             bumps the prototype shape epoch. }
@@ -2796,7 +2796,7 @@ DispatchLoop:
             end;
           end;
           if not SetNamedSlow(A, Constants[Code[PC + 2]], Regs[Code[PC + 3]], Cache,
-            (CodeObject.Flags and CodeStrict) <> 0) then
+            ((CodeObject.Flags and CodeStrict) <> 0) or (Op = opSetNamedStrict)) then
             goto Unwind;
           Inc(PC, 5);
         end;
@@ -2860,7 +2860,7 @@ DispatchLoop:
           Regs[Code[PC + 1]] := Value;
           Inc(PC, 4);
         end;
-      opSetIndex:
+      opSetIndex, opSetIndexStrict:
         begin
           A := Regs[Code[PC + 1]];
           Key := Regs[Code[PC + 2]];
@@ -2906,17 +2906,19 @@ DispatchLoop:
               end;
             end;
           end;
-          if not SetProperty(Self, A, Key, Regs[Code[PC + 3]], (CodeObject.Flags and CodeStrict) <> 0) then
+          if not SetProperty(Self, A, Key, Regs[Code[PC + 3]], ((CodeObject.Flags and CodeStrict) <> 0) or
+            (Op = opSetIndexStrict)) then
             goto Unwind;
           Inc(PC, 4);
         end;
-      opDeleteNamed, opDeleteIndex:
+      opDeleteNamed, opDeleteIndex, opDeleteNamedStrict, opDeleteIndexStrict:
         begin
-          if Op = opDeleteNamed then
+          if Op in [opDeleteNamed, opDeleteNamedStrict] then
             Key := Constants[Code[PC + 3]]
           else
             Key := Regs[Code[PC + 3]];
-          Value := DeleteProperty(Self, Regs[Code[PC + 2]], Key, (CodeObject.Flags and CodeStrict) <> 0);
+          Value := DeleteProperty(Self, Regs[Code[PC + 2]], Key, ((CodeObject.Flags and CodeStrict) <> 0) or
+            (Op in [opDeleteNamedStrict, opDeleteIndexStrict]));
           if Value = JsException then
             goto Unwind;
           Regs[Code[PC + 1]] := Value;

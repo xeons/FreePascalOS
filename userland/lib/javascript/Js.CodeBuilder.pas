@@ -166,6 +166,10 @@ type
     function NumberConstant(Value: Double): Integer;
     function StringConstant(const Text: UnicodeString): Integer;
     function NewCache: Integer;
+    { Op (opSetNamed, opSetIndex, opDeleteNamed, opDeleteIndex), or its
+      strict form where the code is strict but the function is not (a
+      class's heritage and computed keys in sloppy code). }
+    function StrictOpcode(Op: TJsOpcode): TJsOpcode;
     function AddFunction(Code: TJsCode): Integer;
     procedure AddHandler(StartPC, EndPC, HandlerPC, Register, EnvironmentDepth: Integer; IsFinally: Boolean;
       const Gaps: array of TJsGap);
@@ -501,6 +505,19 @@ function TJsCodeBuilder.StringConstant(const Text: UnicodeString): Integer;
 begin
   { String literals are atoms: equal literals share one string. }
   Result := AtomConstant(Text);
+end;
+
+function TJsCodeBuilder.StrictOpcode(Op: TJsOpcode): TJsOpcode;
+begin
+  Result := Op;
+  if not FStrict or ((FInfo <> nil) and FInfo.IsStrict) then
+    Exit;
+  case Op of
+    opSetNamed: Result := opSetNamedStrict;
+    opSetIndex: Result := opSetIndexStrict;
+    opDeleteNamed: Result := opDeleteNamedStrict;
+    opDeleteIndex: Result := opDeleteIndexStrict;
+  end;
 end;
 
 function TJsCodeBuilder.NewCache: Integer;

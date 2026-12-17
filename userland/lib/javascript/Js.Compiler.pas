@@ -634,7 +634,7 @@ var
   DefaultConstructor: TJsCode;
   Variable: TJsVariable;
   Flags: Word;
-  IsStatic, Computed, NamedAtRunTime: Boolean;
+  IsStatic, Computed, NamedAtRunTime, SavedStrict: Boolean;
   Scope: TJsScope;
 begin
   if Target < 0 then
@@ -646,6 +646,9 @@ begin
     TheClassName := Name;
   Scope := Node.Scope;
   NoteLine(Node);
+  { A class is strict code: its heritage and computed keys too. }
+  SavedStrict := FStrict;
+  FStrict := True;
   EnterScope(Scope);
   { Private names: one new private symbol each. }
   for Index := 0 to Scope.VariableCount - 1 do
@@ -807,6 +810,7 @@ begin
   LeaveScope(Scope);
   Emit(opMove, Target, Pair);
   ReleaseTo(Mark);
+  FStrict := SavedStrict;
 end;
 
 { What opCheckGlobalDeclaration checks for a script's (eval's) global. }

@@ -1096,13 +1096,13 @@ begin
             if (Operand.Flags and MemberFlagOptional) <> 0 then
               OptionalExit(ObjectRegister);
             if (Operand.Flags and MemberFlagComputed) = 0 then
-              Emit(opDeleteNamed, Target, ObjectRegister, AtomConstant(Operand.Text))
+              Emit(StrictOpcode(opDeleteNamed), Target, ObjectRegister, AtomConstant(Operand.Text))
             else if (Operand.B.Kind = nkString) and KeyIsName(Operand.B, Name) then
-              Emit(opDeleteNamed, Target, ObjectRegister, AtomConstant(Name))
+              Emit(StrictOpcode(opDeleteNamed), Target, ObjectRegister, AtomConstant(Name))
             else
             begin
               Key := Expression(Operand.B, -1);
-              Emit(opDeleteIndex, Target, ObjectRegister, Key);
+              Emit(StrictOpcode(opDeleteIndex), Target, ObjectRegister, Key);
             end;
           end;
         nkSuperMember:
@@ -1123,9 +1123,9 @@ begin
             if (Operand.Flags and MemberFlagOptional) <> 0 then
               OptionalExit(ObjectRegister);
             if (Operand.Flags and MemberFlagComputed) = 0 then
-              Emit(opDeleteNamed, Target, ObjectRegister, AtomConstant(Operand.Text))
+              Emit(StrictOpcode(opDeleteNamed), Target, ObjectRegister, AtomConstant(Operand.Text))
             else
-              Emit(opDeleteIndex, Target, ObjectRegister, Expression(Operand.B, -1));
+              Emit(StrictOpcode(opDeleteIndex), Target, ObjectRegister, Expression(Operand.B, -1));
             Dec(FOptionalDepth);
             Value := EmitJump;
             PatchAll(FOptionalExits[FOptionalDepth], Here);
@@ -1176,11 +1176,11 @@ begin
   if (Member.Flags and MemberFlagPrivate) <> 0 then
     Emit(opSetPrivate, ObjectRegister, KeyRegister, Value)
   else if (Member.Flags and MemberFlagComputed) = 0 then
-    Emit(opSetNamed, ObjectRegister, AtomConstant(Member.Text), Value, NewCache)
+    Emit(StrictOpcode(opSetNamed), ObjectRegister, AtomConstant(Member.Text), Value, NewCache)
   else if (Member.B.Kind = nkString) and KeyIsName(Member.B, Name) then
-    Emit(opSetNamed, ObjectRegister, AtomConstant(Name), Value, NewCache)
+    Emit(StrictOpcode(opSetNamed), ObjectRegister, AtomConstant(Name), Value, NewCache)
   else
-    Emit(opSetIndex, ObjectRegister, KeyRegister, Value);
+    Emit(StrictOpcode(opSetIndex), ObjectRegister, KeyRegister, Value);
 end;
 
 function TJsExpressionCompiler.CompileUpdate(Node: TJsNode; Target: Integer; Discard: Boolean): Integer;
