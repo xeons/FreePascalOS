@@ -738,7 +738,8 @@ how the existing pieces fit together.
 - [ ] ext3/ext4: writing journals with v1/v2 checksums, fast commits, external
       journals (replayed if possible, but the volume stays read-only)
 - [x] ext3/ext4 orphan list: files removed while open, freed at mount after a crash
-- [ ] ext4: the orphan file feature (orphans are kept on the classic list)
+- [x] ext4: the orphan file feature (orphan slots, orphan_present, replayed at mount;
+      the classic list when the file is full or damaged)
 - [x] ext4: modify htree indexed directories (add, remove, rename, leaf and index
       splits, a second index level; checked with e2fsck)
 - [x] ext4: extent trees of any depth when writing (grow, split, shrink on truncate)

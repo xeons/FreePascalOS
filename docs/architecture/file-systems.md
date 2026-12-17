@@ -231,6 +231,19 @@ once inline data no longer fits; moving an inline folder elsewhere only
 rewrites its parent's number. The attribute area is checked (entries
 and values inside the inode, a list that ends, a size the data holds).
 
+**The orphan file** (`FileSystem.Ext.OrphanFile`, ext4's orphan_file,
+which mke2fs 1.47 turns on by default): a file removed while open goes
+into a free slot of the orphan file (its blocks are arrays of inode
+numbers, each with a magic number and a checksum over the inode number,
+generation and block number) rather than on the classic list through
+the inodes; the superblock carries orphan_present while any slot is
+used. At mount both the classic list and the file's slots are settled.
+A damaged orphan file (wrong magic or checksum, a block unmapped, a
+size that is not whole blocks) is not used, and slots naming reserved
+inodes are only cleared. The `orphans` scenario removes open files,
+closes some and leaves the rest for the next mount, on volumes with the
+file, without it, and on ext3.
+
 **Attribute blocks** (`FileSystem.Ext.AttributeBlock`): when an inode is
 freed, its extended attribute block loses a reference and is freed with
 the last one. The driver writes no attributes of its own.
