@@ -105,6 +105,10 @@ const
   JournalSuperblockIncompatible = 40;
   JournalSuperblockReadOnlyCompatible = 44;
   JournalSuperblockUuid = 48;
+  { The file systems sharing a journal on its own device: how many, and
+    their UUIDs. }
+  JournalSuperblockUserCount = $40;
+  JournalSuperblockUsers = $100;
   JournalSuperblockChecksumType = 80;
   JournalSuperblockFastCommitBlocks = $54;
   { Fast commit blocks when the superblock gives none. }

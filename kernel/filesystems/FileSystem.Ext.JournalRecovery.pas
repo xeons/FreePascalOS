@@ -118,7 +118,7 @@ var
   Address: QWord;
 begin
   Address := JournalBlockAddress(Journal, Block);
-  Result := (Address <> 0) and VolumeRead(Journal^.Volume, Address, Journal^.Format.BlockSize, Destination);
+  Result := (Address <> 0) and ReadJournalBytes(Journal, Address, Journal^.Format.BlockSize, Destination);
 end;
 
 function SequenceIsBefore(Left, Right: LongWord): Boolean;
@@ -402,11 +402,11 @@ end;
 function CloseRecoveredLog(Journal: PExtJournal; Sequence: LongWord): TFileSystemStatus;
 begin
   { The replayed blocks must be on the disk before the log is given up. }
-  if not FlushCachedDevice(Journal^.Volume^.Device) then
+  if not FlushJournal(Journal) then
     Exit(StatusIoError);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Sequence);
-  if not WriteJournalSuperblock(Journal) or not FlushCachedDevice(Journal^.Volume^.Device) then
+  if not WriteJournalSuperblock(Journal) or not FlushJournal(Journal) then
     Exit(StatusIoError);
   Journal^.Sequence := Sequence;
   Result := StatusSuccess;
@@ -459,7 +459,7 @@ begin
     if FastCommits.Length > 0 then
     begin
       FastCommits.Sequence := Recovery.EndSequence;
-      if not FlushCachedDevice(Journal^.Volume^.Device) then
+      if not FlushJournal(Journal) then
       begin
         FreeFastCommitLog(FastCommits);
         Exit(StatusIoError);

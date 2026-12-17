@@ -64,6 +64,7 @@ interface
 
 uses
   FileSystem.Types,
+  Io.BlockDevice,
   FileSystem.Ext.JournalFormat;
 
 type
@@ -85,9 +86,14 @@ type
   TExtJournal = record
     Volume: PVolume;
     Format: TJournalFormat;
-    { Where the journal file's blocks are. }
+    { The journal's own device, or nil for a journal file of the volume.
+      On a device, journal block numbers are the device's. }
+    Device: PBlockDevice;
+    { Where the journal file's blocks are (on a device: all of it). }
     Runs: PJournalRun;
     RunCount: LongWord;
+    { The block holding the journal superblock (0 in a journal file). }
+    SuperblockBlock: QWord;
     { Journal blocks in all, and the first block of the log. }
     TotalBlocks: QWord;
     FirstLogBlock: QWord;
@@ -138,6 +144,12 @@ procedure FreeJournal(Journal: PExtJournal);
 
 { The disk position of journal block LogicalBlock, 0 if outside. }
 function JournalBlockAddress(Journal: PExtJournal; LogicalBlock: QWord): QWord;
+{ Reads or writes (Buffer nil: zeros) bytes where the journal is (its
+  device, or the volume), at a byte Address from JournalBlockAddress. }
+function ReadJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+function WriteJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+{ Flushes the volume and the journal's device. }
+function FlushJournal(Journal: PExtJournal): Boolean;
 { Writes the journal superblock (Journal^.Superblock) to the disk. }
 function WriteJournalSuperblock(Journal: PExtJournal): Boolean;
 
@@ -211,12 +223,39 @@ begin
   Result := 0;
 end;
 
+function ReadJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+begin
+  if Journal^.Device <> nil then
+    Result := CachedRead(Journal^.Device, Address, ByteCount, Buffer)
+  else
+    Result := VolumeRead(Journal^.Volume, Address, ByteCount, Buffer);
+end;
+
+function WriteJournalBytes(Journal: PExtJournal; Address, ByteCount: QWord; Buffer: Pointer): Boolean;
+begin
+  if (Journal^.Device <> nil) and (Buffer = nil) then
+    Result := CachedWriteZeros(Journal^.Device, Address, ByteCount)
+  else if Journal^.Device <> nil then
+    Result := CachedWrite(Journal^.Device, Address, ByteCount, Buffer)
+  else if Buffer = nil then
+    Result := VolumeWriteZeros(Journal^.Volume, Address, ByteCount)
+  else
+    Result := VolumeWrite(Journal^.Volume, Address, ByteCount, Buffer);
+end;
+
+function FlushJournal(Journal: PExtJournal): Boolean;
+begin
+  Result := FlushCachedDevice(Journal^.Volume^.Device);
+  if Result and (Journal^.Device <> nil) then
+    Result := FlushCachedDevice(Journal^.Device);
+end;
+
 function WriteLogBlock(Journal: PExtJournal; LogicalBlock: QWord; Data: PByte): Boolean;
 var
   Address: QWord;
 begin
   Address := JournalBlockAddress(Journal, LogicalBlock);
-  Result := (Address <> 0) and VolumeWrite(Journal^.Volume, Address, Journal^.Format.BlockSize, Data);
+  Result := (Address <> 0) and WriteJournalBytes(Journal, Address, Journal^.Format.BlockSize, Data);
 end;
 
 function WriteJournalSuperblock(Journal: PExtJournal): Boolean;
@@ -224,14 +263,9 @@ var
   Address: QWord;
 begin
   SetJournalSuperblockChecksum(Journal^.Format, @Journal^.Superblock[0]);
-  Address := JournalBlockAddress(Journal, 0);
+  Address := JournalBlockAddress(Journal, Journal^.SuperblockBlock);
   Result := (Address <> 0) and
-    VolumeWrite(Journal^.Volume, Address, JournalSuperblockSize, @Journal^.Superblock[0]);
-end;
-
-function FlushVolume(Volume: PVolume): Boolean;
-begin
-  Result := FlushCachedDevice(Volume^.Device);
+    WriteJournalBytes(Journal, Address, JournalSuperblockSize, @Journal^.Superblock[0]);
 end;
 
 { --- Logged block set -------------------------------------------------- }
@@ -367,12 +401,12 @@ function ResetLog(Journal: PExtJournal): Boolean;
 begin
   { Everything checkpointed so far must be on the disk before the log
     that could replay it is given up. }
-  Result := FlushVolume(Journal^.Volume);
+  Result := FlushJournal(Journal);
   if not Result then
     Exit;
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], LongWord(Journal^.FirstLogBlock));
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Journal^.Sequence);
-  Result := WriteJournalSuperblock(Journal) and FlushVolume(Journal^.Volume);
+  Result := WriteJournalSuperblock(Journal) and FlushJournal(Journal);
   Journal^.Head := Journal^.FirstLogBlock;
   Journal^.LogStartSequence := Journal^.Sequence;
   ClearLoggedSet(Journal);
@@ -404,14 +438,14 @@ function MarkJournalClean(Journal: PExtJournal): TFileSystemStatus;
 begin
   if (Journal = nil) or not Journal^.IsDirty or Journal^.Halted then
     Exit(StatusSuccess);
-  if not FlushVolume(Journal^.Volume) then
+  if not FlushJournal(Journal) then
     Exit(StatusIoError);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Journal^.Sequence);
-  if not WriteJournalSuperblock(Journal) or not FlushVolume(Journal^.Volume) then
+  if not WriteJournalSuperblock(Journal) or not FlushJournal(Journal) then
     Exit(StatusIoError);
   if not SetNeedsRecovery(Journal^.Volume, False, Journal^.VolumeHasMetadataChecksums) or
-     not FlushVolume(Journal^.Volume) then
+     not FlushJournal(Journal) then
     Exit(StatusIoError);
   Journal^.IsDirty := False;
   Journal^.Head := Journal^.FirstLogBlock;
@@ -654,8 +688,8 @@ begin
     blocks and the file data written in place - is on the disk. }
   TransactionCrc := Crc32InitialValue;
   Written := WriteLoggedBlocks(Journal, Descriptor, Escaped, Position, TransactionCrc) and
-    WriteRevokeBlocks(Journal, Descriptor, Position) and FlushVolume(Journal^.Volume) and
-    WriteCommitBlock(Journal, Descriptor, Position, TransactionCrc) and FlushVolume(Journal^.Volume);
+    WriteRevokeBlocks(Journal, Descriptor, Position) and FlushJournal(Journal) and
+    WriteCommitBlock(Journal, Descriptor, Position, TransactionCrc) and FlushJournal(Journal);
   FreeKernelMemory(Descriptor);
   FreeKernelMemory(Escaped);
   if not Written then

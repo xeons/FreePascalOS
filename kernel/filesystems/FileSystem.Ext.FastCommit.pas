@@ -195,7 +195,7 @@ begin
   begin
     Address := JournalBlockAddress(Journal, First + BlockIndex);
     if (Address = 0) or
-       not VolumeRead(Journal^.Volume, Address, BlockSize, Log.Data + BlockIndex * BlockSize) then
+       not ReadJournalBytes(Journal, Address, BlockSize, Log.Data + BlockIndex * BlockSize) then
     begin
       FreeFastCommitLog(Log);
       Exit(StatusIoError);
@@ -263,7 +263,7 @@ begin
   if Count = 0 then
     Exit(True);
   Address := JournalBlockAddress(Journal, First);
-  Result := (Address <> 0) and VolumeWriteZeros(Journal^.Volume, Address, Journal^.Format.BlockSize);
+  Result := (Address <> 0) and WriteJournalBytes(Journal, Address, Journal^.Format.BlockSize, nil);
 end;
 
 end.

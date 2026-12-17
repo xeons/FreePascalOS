@@ -399,9 +399,16 @@ begin
   if not HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) or
      ((Superblock.FeatureCompatible and CompatibleHasJournal) = 0) or Volume^.IsReadOnly then
     Exit;
-  if LoadExtJournal(Volume, Superblock.JournalInode, Journal, Reason) <> StatusSuccess then
+  if LoadExtJournal(Volume, Superblock, Journal, Reason) <> StatusSuccess then
   begin
     ReportReadOnlyReason(Volume, Reason);
+    Exit;
+  end;
+  if not JournalCanBeReplayed(Journal, Reason) then
+  begin
+    ReportReadOnlyReason(Volume, Reason);
+    Volume^.IsReadOnly := True;
+    FreeJournal(Journal);
     Exit;
   end;
   Result := RecoverJournal(Journal, ReplayedBlocks, FastCommits);
@@ -433,7 +440,7 @@ begin
     Exit;
   if not FlushCachedDevice(Volume^.Device) then
     Exit(StatusIoError);
-  Result := LoadExtJournal(Volume, Superblock.JournalInode, Journal, Reason);
+  Result := LoadExtJournal(Volume, Superblock, Journal, Reason);
   if Result <> StatusSuccess then
     Exit;
   Result := CloseRecoveredLog(Journal, NextSequence(FastCommits.Sequence));
@@ -455,7 +462,7 @@ var
 begin
   if Volume^.IsReadOnly or ((Superblock.FeatureCompatible and CompatibleHasJournal) = 0) then
     Exit;
-  if LoadExtJournal(Volume, Superblock.JournalInode, Journal, Reason) <> StatusSuccess then
+  if LoadExtJournal(Volume, Superblock, Journal, Reason) <> StatusSuccess then
   begin
     ReportReadOnlyReason(Volume, Reason);
     Volume^.IsReadOnly := True;
