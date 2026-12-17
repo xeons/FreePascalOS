@@ -390,6 +390,8 @@ begin
 end;
 
 function NumberModulo(A, B: Double): Double;
+var
+  WholeA, WholeB: Int64;
 begin
   if IsNaNDouble(A) or IsNaNDouble(B) or not IsFiniteDouble(A) or (B = 0) then
     Exit(BitsDouble(JsNaN));
@@ -397,7 +399,19 @@ begin
     Exit(A);
   if A = 0 then
     Exit(A);
-  Result := ExactRemainder(A, B);
+  { Whole numbers below 2^53 are exact as Int64s, and so is their
+    remainder. }
+  WholeA := 0;
+  WholeB := 0;
+  if (Abs(A) < 9007199254740992.0) and (Abs(B) < 9007199254740992.0) then
+  begin
+    WholeA := Trunc(A);
+    WholeB := Trunc(B);
+  end;
+  if (WholeA = A) and (WholeB = B) then
+    Result := WholeA mod WholeB
+  else
+    Result := ExactRemainder(A, B);
   if (Result = 0) and (A < 0) then
     Result := -0.0;
 end;

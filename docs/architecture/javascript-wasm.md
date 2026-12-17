@@ -611,14 +611,12 @@ exactly. The result is correctly rounded but for rare cases: 3 of the
 632 powers of ten miss by one ulp, where glibc misses 2, and
 Math.pow(Math.PI, -100) gives the consensus value.
 
-`%` uses Js.FloatRemainder's exact shift-and-subtract remainder. The
-runtime's FMod was wrong once x / y passed 2^53 (1e100 % 10 gave
-4.86e83). Number::toString's shortest digits are exact for 16 and
-17 digits and for subnormals (Js.ShortestDigits, the Steele-White and
-Burger-Dybvig method on big integers, checked against Python's repr on
-20,000 doubles). The runtime rounds those digits from an 80-bit value
-and read them back with Val, which is not correctly rounded either, so
-Number.MIN_VALUE printed as 4.9e-324.
+`%` of whole numbers below 2^53 is an Int64 remainder; any other pair
+uses Js.FloatRemainder's exact remainder (the mantissa reduced modulo
+the divisor's, 11 exponent bits a step). The runtime's FMod was wrong
+once x / y passed 2^53 (1e100 % 10 gave 4.86e83). Number::toString's
+shortest digits come from Js.ShortestDigits (Grisu3 with an exact
+fallback, below).
 
 Not there yet: structuredClone (a host matter), private names inside
 direct eval code, named time zones other than the host's own on the

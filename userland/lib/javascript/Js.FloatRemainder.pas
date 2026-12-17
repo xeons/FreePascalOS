@@ -70,7 +70,7 @@ end;
 function ExactRemainder(X, Y: Double): Double;
 var
   XBits, YBits, XMantissa, YMantissa, Bits: QWord;
-  XExponent, YExponent: Integer;
+  XExponent, YExponent, Shift: Integer;
   Negative: Boolean;
 begin
   XBits := PQWord(@X)^;
@@ -86,23 +86,21 @@ begin
   end;
   Normalize(XBits, XMantissa, XExponent);
   Normalize(YBits, YMantissa, YExponent);
-  while XExponent > YExponent do
+  { X = XMantissa * 2^XExponent: reduced modulo YMantissa while the
+    exponent comes down to Y's, up to 11 bits a step (the mantissas have
+    53 bits, so the shifted value stays below 2^64). }
+  XMantissa := XMantissa mod YMantissa;
+  while (XExponent > YExponent) and (XMantissa <> 0) do
   begin
-    if XMantissa >= YMantissa then
-    begin
-      if XMantissa = YMantissa then
-        Exit(0 * X);
-      Dec(XMantissa, YMantissa);
-    end;
-    XMantissa := XMantissa shl 1;
-    Dec(XExponent);
+    Shift := XExponent - YExponent;
+    if Shift > 11 then
+      Shift := 11;
+    XMantissa := (XMantissa shl Shift) mod YMantissa;
+    Dec(XExponent, Shift);
   end;
-  if XMantissa >= YMantissa then
-  begin
-    if XMantissa = YMantissa then
-      Exit(0 * X);
-    Dec(XMantissa, YMantissa);
-  end;
+  if XMantissa = 0 then
+    Exit(0 * X);
+  XExponent := YExponent;
   while (XMantissa and HiddenBit) = 0 do
   begin
     XMantissa := XMantissa shl 1;
