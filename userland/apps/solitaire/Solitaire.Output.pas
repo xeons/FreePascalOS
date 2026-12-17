@@ -15,33 +15,28 @@
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
-
 {
-  Times as the file manager shows them: "2026-11-15 09:42", in
-  universal time (the system has no time zones yet).
+  What Solitaire tells its standard output as things happen, a line each
+  (the program's header lists them), so a test can follow it.
 }
-unit FileManager.TimeTexts;
+unit Solitaire.Output;
 
 {$mode objfpc}
 {$H+}
 
 interface
 
-{ Seconds since 1970 as a date and a time of day. }
-function TimeText(Time: Int64): string;
+procedure Say(const Text: string);
 
 implementation
 
 uses
-  SysUtils,
-  Sys.Time;
+  Sys.Streams;
 
-function TimeText(Time: Int64): string;
-var
-  Moment: Sys.Time.TDateTime;
+procedure Say(const Text: string);
 begin
-  DecodeTime(Time, Moment);
-  Result := Format('%.4d-%.2d-%.2d %.2d:%.2d', [Moment.Year, Moment.Month, Moment.Day, Moment.Hour, Moment.Minute]);
+  PrintStringLine(Text);
+  FlushStream(StandardOutput);
 end;
 
 end.

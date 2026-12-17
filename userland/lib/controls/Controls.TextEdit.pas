@@ -128,9 +128,15 @@ type
     procedure ClearUndo;
     { If the selection is Pattern, replaces it with Replacement; then
       finds the next match (True if there is one). }
-    function ReplaceNext(const Pattern, Replacement: string; MatchCase: Boolean): Boolean;
+    function ReplaceNext(const Pattern, Replacement: string; MatchCase: Boolean): Boolean; overload;
+    { The same with whole words, the direction and wrapping as Options
+      say. }
+    function ReplaceNext(const Pattern, Replacement: string; const Options: TSearchOptions): Boolean; overload;
     { Replaces every match of Pattern in the text; how many. }
-    function ReplaceAll(const Pattern, Replacement: string; MatchCase: Boolean): LongInt;
+    function ReplaceAll(const Pattern, Replacement: string; MatchCase: Boolean): LongInt; overload;
+    { The same with whole words as Options say (from the top, whatever
+      the direction and wrapping). }
+    function ReplaceAll(const Pattern, Replacement: string; const Options: TSearchOptions): LongInt; overload;
     property AcceptTabs: Boolean read FAcceptTabs write FAcceptTabs;
     { Enter starts a new line (True unless set; False leaves it for the
       window, its default button). }
@@ -386,27 +392,37 @@ end;
 
 function TTextEdit.ReplaceNext(const Pattern, Replacement: string; MatchCase: Boolean): Boolean;
 begin
-  if HasSelection and (Pattern <> '') and TextMatches(SelectedText, Pattern, MatchCase) then
+  Result := ReplaceNext(Pattern, Replacement, MakeSearchOptions(MatchCase, SearchDown));
+end;
+
+function TTextEdit.ReplaceNext(const Pattern, Replacement: string; const Options: TSearchOptions): Boolean;
+begin
+  if HasSelection and (Pattern <> '') and TextMatches(SelectedText, Pattern, Options.MatchCase) then
     ReplaceSelection(Replacement);
-  Result := FindText(Pattern, MakeSearchOptions(MatchCase, SearchDown));
+  Result := FindText(Pattern, Options);
 end;
 
 function TTextEdit.ReplaceAll(const Pattern, Replacement: string; MatchCase: Boolean): LongInt;
+begin
+  Result := ReplaceAll(Pattern, Replacement, MakeSearchOptions(MatchCase, SearchDown));
+end;
+
+function TTextEdit.ReplaceAll(const Pattern, Replacement: string; const Options: TSearchOptions): LongInt;
 var
   From: TTextPosition;
   MatchStart: TTextPosition;
   MatchEnd: TTextPosition;
-  Options: TSearchOptions;
+  Downward: TSearchOptions;
 begin
   Result := 0;
   if FReadOnly then
     Exit;
-  Options := MakeSearchOptions(MatchCase, SearchDown);
+  Downward := MakeSearchOptions(Options.MatchCase, SearchDown, Options.WholeWord, False);
   From := MakePosition(0, 0);
   FUndo.BeginGroup;
   Inc(FBatchDepth);
   FBatchEdited := False;
-  while FindInLines(FLines, Pattern, From, Options, MatchStart, MatchEnd) do
+  while FindInLines(FLines, Pattern, From, Downward, MatchStart, MatchEnd) do
   begin
     ReplaceRange(MatchStart, MatchEnd, Replacement, ChangeOther);
     { Searching goes on after the replacement, so a replacement holding

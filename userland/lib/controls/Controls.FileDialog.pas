@@ -24,39 +24,38 @@
 
 {
   The open and save dialogs: a user finds a folder and picks or names a
-  file in it.
+  file in it. They are built in layers: the controls and their places
+  (Controls.FileDialogFrame), going from place to place and listing each
+  (Controls.FileDialogNavigation), doing things to the files listed
+  (Controls.FileDialogFiles), and here what the name box and OK do.
 
-  At the top is the folder shown (typing another one there and pressing
-  Enter goes to it); below it a list view of the folder: ".." to go up,
-  then the folders, then the files that fit the filter, with their size
-  and kind. Choosing a file puts its name in the file name box; a double
-  click or Enter on a row opens a folder or takes the file. The filter
-  box below lists the given filter and "*" for every file. OK takes
-  what the file name box says: a folder there is opened, a pattern with
-  "*" or "?" becomes the filter, anything else is the file (relative to
-  the folder shown, or absolute).
+  The file name box takes a name, several quoted names (MultiSelect),
+  a path (relative to the folder shown or absolute; "~" is the home
+  folder) or a pattern: a folder is opened, a pattern with "*" or "?"
+  becomes the filter, anything else is the file. Its drop-down has the
+  names last chosen in this program; while typing, the names in the
+  folder that start so are offered under it (Controls.NameCompletion:
+  Up and Down choose one, Tab takes it, Enter takes it or, with none
+  chosen, presses OK). Choosing a file in the list puts its name there.
 
-  The open dialog only takes a file that exists; the save dialog asks
-  (in a message box) before a file is replaced, and wants the folder to
-  exist. Either ends with the chosen file's absolute path.
+  What OK asks for is the dialog's Options: the file must exist (open)
+  or the folder it goes in must; a new file is created only after
+  asking (CreatePrompt); replacing a file is asked first
+  (OverwritePrompt); a write-protected file is refused for saving
+  (NoReadOnlyReturn). A name typed without an extension gets the one of
+  the filter chosen when that names one ("*.txt"), else
+  DefaultExtension (the open dialog tries the name as typed first).
+  The read-only box (or the Open button's "Open as read-only") sets
+  ReadOnlyChosen; the Help button tells OnHelp.
 
-  The folder shown is watched (Sys.FileWatches): when any program
-  creates, removes, renames or writes something in it, the list is read
-  again, keeping the row chosen and what was typed. If the folder itself
-  goes away, the root is shown instead.
+  The dialog remembers, for each program (Controls.FileDialogSettings),
+  its size, the view, the folder last chosen from (where it starts when
+  not told) and the names chosen; a file chosen goes to the recent
+  files (the places bar's Recent) unless NoRecentFiles.
 
-  The folder dialog (ChooseFolder) takes the folder shown, or one named
-  in the name box.
-
-  For a toolkit's dialogs: a list of filters to choose from, each with
-  a description ("Text files|*.txt;*.md|All files|*", SetFilters,
-  FilterIndex: Controls.FileNames.ParseFilterList), several files
-  chosen at once in the open dialog (MultiSelect: Ctrl and Shift in the
-  list, the names quoted in the name box, the result in Paths), and an
-  extension added to a name typed without one (DefaultExtension). ChooseFileToOpen and ChooseFileToSave do it all in
-  one call; the
-  classes are there for a program that wants more (OnFolderShown, say,
-  to know when the list changed).
+  The folder dialog (TChooseFolderDialog) lists folders only and takes
+  the folder shown, or one named in the name box. ChooseFolder shows the
+  folder browser (Controls.FolderBrowser) instead.
 }
 unit Controls.FileDialog;
 
@@ -66,102 +65,124 @@ unit Controls.FileDialog;
 interface
 
 uses
+  Classes,
   Controls.Base,
   Controls.FileNames,
-  Controls.Labels,
   Controls.EditBox,
   Controls.ComboBox,
-  Controls.ListView,
+  Controls.ItemView,
+  Controls.SuggestionList,
   Controls.CommonDialogs,
-  Controls.FolderListing;
+  Controls.FileDialogPlaces,
+  Controls.FileDialogItems,
+  Controls.FileDialogSettings,
+  Controls.FileDialogFrame,
+  Controls.FileDialogNavigation,
+  Controls.FileDialogFiles;
 
 type
-  TFileDialog = class(TCommonDialog)
+  TFileDialogOption = (
+    { Asks before a file is replaced (save). }
+    OptionOverwritePrompt,
+    { Asks before a file that does not exist is created. }
+    OptionCreatePrompt,
+    { Only a file that exists is taken (open). }
+    OptionFileMustExist,
+    { Only a file in a folder that exists is taken. }
+    OptionPathMustExist,
+    { The "Open as read-only" box shows (ticked at first with
+      OptionReadOnlyChecked). }
+    OptionReadOnlyBox,
+    OptionReadOnlyChecked,
+    { The Open button drops a menu: Open, Open as read-only. }
+    OptionOpenMenu,
+    { The Help button shows (OnHelp). }
+    OptionHelpButton,
+    { No places bar. }
+    OptionNoPlacesBar,
+    { Hidden items show whatever the system says. }
+    OptionShowHidden,
+    { A write-protected file is not taken (save). }
+    OptionNoReadOnlyReturn,
+    { The file chosen is not added to the recent files. }
+    OptionNoRecentFiles);
+  TFileDialogOptions = set of TFileDialogOption;
+
+  TFileDialog = class(TFileDialogFiles)
   private
-    FFolder: string;
     FPath: string;
-    FEntries: TFolderEntries;
-    FHasParentRow: Boolean;
-    FFolderEdit: TEditBox;
-    FFileList: TListView;
-    FNameEdit: TEditBox;
-    FFilterBox: TComboBox;
-    FOnFolderShown: TCommonDialogEvent;
-    FOnFolderChanged: TCommonDialogEvent;
-    { The watch on the folder shown, -1 if none; set while the list is
-      filled again, so the row chosen anew changes nothing typed. }
-    FWatch: Int64;
-    FIsRefreshing: Boolean;
-    { The patterns of each entry of the filter box (its text is the
-      description). }
-    FFilterPatterns: array of string;
     FPaths: TNameList;
     FMultiSelect: Boolean;
     FDefaultExtension: string;
-    procedure AddFilterEntry(const Description, Patterns: string);
-    function GetFilterIndex: LongInt;
-    procedure SetFilterIndex(Value: LongInt);
+    FOptions: TFileDialogOptions;
+    FReadOnlyByMenu: Boolean;
+    FMemory: TFileDialogMemory;
+    FSettingName: Boolean;
+    FSuggestions: TSuggestionDropDown;
+    FOnHelp: TCommonDialogEvent;
+    FOnSelectionChange: TCommonDialogEvent;
+    FOnTypeChange: TCommonDialogEvent;
     procedure SetMultiSelect(Value: Boolean);
-    procedure BuildControls;
-    { Shows Entries (those that fit the filter) in the list. }
-    procedure FillList(const Entries: TFolderEntries);
-    procedure WatchFolder(const AFolder: string);
-    procedure StopWatchingFolder;
-    { The folder changed: the list is read again. }
-    procedure FolderChanged(Handle: Int64);
-    function CurrentFilter: string;
-    procedure FolderEditKeyDown(Sender: TControl; Code, Character, Modifiers: LongWord; var Handled: Boolean);
-    procedure FileListChanged(Sender: TControl);
-    procedure FileListActivated(Sender: TControl);
-    procedure FilterChanged(Sender: TControl);
-    { Filter becomes the filter box's choice (added to it if new). }
-    procedure UseFilter(const Filter: string);
-    { The folder entry shown in row Row, or -1 for "..". }
-    function EntryOfRow(Row: LongInt): LongInt;
-    { The files (not folders) chosen in the list. }
-    function SelectedFileNames: TNameList;
+    procedure SetOptions(Value: TFileDialogOptions);
+    function GetNameEdit: TEditBox;
+    function GetReadOnlyChosen: Boolean;
+    procedure ListSelectionChanged(Sender: TControl);
+    procedure NameChanged(Sender: TControl);
+    procedure SuggestionAccepted(Index: LongInt);
+    procedure SuggestionCompleted(Index: LongInt);
+    procedure FillNameHistory;
+    function ExtensionToAdd: string;
+    function WithExtension(const APath: string): string;
+    function TakeTyped(const Typed: string): Boolean;
   protected
     procedure Showing; override;
     function Accept: Boolean; override;
+    procedure ActivateItem(Index: LongInt); override;
+    procedure ApplyView(AView: TFileDialogView); override;
+    procedure FilterChosen; override;
+    procedure HelpRequested; override;
+    procedure OpenAsReadOnlyChosen; override;
+    { The name box says Value (not as typing: nothing is suggested). }
+    procedure SetName(const Value: string);
+    { The files chosen: the dialog ends with them. }
+    procedure TakePaths(const ChosenPaths: TNameList);
     { APath (absolute, cleaned) is the file the user chose: True to end the
       dialog with it. }
     function AcceptFile(const APath: string): Boolean; virtual; abstract;
+    { Whether a name typed without an extension is taken with it (a save
+      always adds it; an open only if the name as typed is not there). }
+    function ExtensionAdded(const APath, WithIt: string): Boolean; virtual;
   public
-    { Filter: patterns like "*.txt;*.md" ('' for every file). }
-    constructor CreateFileDialog(const ATitle, StartFolder, Filter: string);
+    { Filter: patterns like "*.txt;*.md" ('' for every file). StartFolder
+      '' starts in the folder this program last chose from (or the
+      current folder). }
+    constructor CreateFileDialog(const ATitle, StartFolder, Filter: string); virtual;
     destructor Destroy; override;
-    { Shows AFolder (False, and a message, if it cannot be read). }
-    function ShowFolder(const AFolder: string): Boolean;
-    { The row showing Name, or -1. }
-    function RowOfName(const Name: string): LongInt;
-    property Folder: string read FFolder;
     { The chosen file, once the dialog ended with OK. }
     property Path: string read FPath;
-    property FolderEdit: TEditBox read FFolderEdit;
-    property FileList: TListView read FFileList;
-    property NameEdit: TEditBox read FNameEdit;
-    property FilterBox: TComboBox read FFilterBox;
-    { The filters offered from now on ("Description|patterns|..."; the
-      "every file" entry stays after them), the first chosen. }
-    procedure SetFilters(const Spec: string);
-    { Which filter is chosen (from 0). }
-    property FilterIndex: LongInt read GetFilterIndex write SetFilterIndex;
-    { Several files may be chosen (the open dialog). }
-    property MultiSelect: Boolean read FMultiSelect write SetMultiSelect;
     { Every file chosen, once OK ended the dialog (Path is the first). }
     property Paths: TNameList read FPaths;
+    { The edit box of the file name box. }
+    property NameEdit: TEditBox read GetNameEdit;
+    { Several files may be chosen (the open dialog). }
+    property MultiSelect: Boolean read FMultiSelect write SetMultiSelect;
     { Added (without its dot) to a file name typed without an extension. }
     property DefaultExtension: string read FDefaultExtension write FDefaultExtension;
-    { The list shows a new folder (the first one too, before the dialog
-      appears). }
-    property OnFolderShown: TCommonDialogEvent read FOnFolderShown write FOnFolderShown;
-    { The list was read again: something in the folder changed. }
-    property OnFolderChanged: TCommonDialogEvent read FOnFolderChanged write FOnFolderChanged;
+    property Options: TFileDialogOptions read FOptions write SetOptions;
+    { The read-only box was ticked, or "Open as read-only" chosen. }
+    property ReadOnlyChosen: Boolean read GetReadOnlyChosen;
+    property OnHelp: TCommonDialogEvent read FOnHelp write FOnHelp;
+    { The items chosen in the list changed. }
+    property OnSelectionChange: TCommonDialogEvent read FOnSelectionChange write FOnSelectionChange;
+    { Another filter was chosen in "Files of type". }
+    property OnTypeChange: TCommonDialogEvent read FOnTypeChange write FOnTypeChange;
   end;
 
   TOpenFileDialog = class(TFileDialog)
   protected
     function AcceptFile(const APath: string): Boolean; override;
+  public
+    constructor CreateFileDialog(const ATitle, StartFolder, Filter: string); override;
   end;
 
   { Choosing a folder: OK takes the folder shown, or the folder named
@@ -170,18 +191,25 @@ type
   protected
     function Accept: Boolean; override;
     function AcceptFile(const APath: string): Boolean; override;
+    procedure ActivateItem(Index: LongInt); override;
+  public
+    constructor CreateFileDialog(const ATitle, StartFolder, Filter: string); override;
   end;
 
   TSaveFileDialog = class(TFileDialog)
   protected
     function AcceptFile(const APath: string): Boolean; override;
+    function ExtensionAdded(const APath, WithIt: string): Boolean; override;
+  public
+    constructor CreateFileDialog(const ATitle, StartFolder, Filter: string); override;
   end;
 
-{ Shows an open dialog at StartFolder ('' for the root) listing the
-  files that fit Filter; True and the file's absolute path if one was
-  chosen. }
+{ Shows an open dialog at StartFolder ('' for where this program last
+  chose from) listing the files that fit Filter; True and the file's
+  absolute path if one was chosen. }
 function ChooseFileToOpen(const Title, StartFolder, Filter: string; out Path: string): Boolean;
-{ Shows a folder dialog at StartFolder; True and the folder chosen. }
+{ Shows the folder browser (Controls.FolderBrowser) at StartFolder;
+  True and the folder chosen. }
 function ChooseFolder(const Title, StartFolder: string; out Path: string): Boolean;
 { The same for saving: the file may be new; replacing one is asked
   first. InitialName starts in the name box (selected, so typing
@@ -200,481 +228,515 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Sys.Files,
-  Sys.FileWatches,
-  Sys.Objects,
-  Windowing.HandleWatches,
-  Controls.Keys,
+  Controls.Text,
   Controls.Dialogs,
-  Controls.MessageBoxes;
+  Controls.MessageBoxes,
+  Controls.StandardPlaces,
+  Controls.NameCompletion,
+  Controls.FolderBrowser;
 
 const
-  DialogWidth = 440;
-  DialogHeight = 330;
-  LabelWidth = 64;
-  FieldHeight = 22;
-  ListTop = 38;
-  ListHeight = 200;
-  NameTop = 248;
-  FilterTop = 276;
-  FilterWidth = 200;
-  NameColumnWidth = 210;
-  SizeColumnWidth = 90;
-  KindColumnWidth = 90;
-  ParentRowName = '..';
-  EveryFileFilter = '*';
+  { Any write permission bit. }
+  WriteBits = $92;
+
+{ --- Making ---------------------------------------------------------------------------------- }
+
+function StartingFolder(const StartFolder, Remembered: string): string;
+var
+  Current: string;
+begin
+  if StartFolder <> '' then
+    Exit(CleanPath(StartFolder));
+  if (Remembered <> '') and IsDirectory(PChar(Remembered)) then
+    Exit(Remembered);
+  if (CurrentDirectoryPath(Current) = ErrorNone) and (Current <> '') then
+    Exit(CleanPath(Current));
+  Result := HomeFolder;
+end;
 
 constructor TFileDialog.CreateFileDialog(const ATitle, StartFolder, Filter: string);
 begin
-  inherited CreateDialog(ATitle, DialogWidth, DialogHeight);
-  FWatch := -1;
-  BuildControls;
+  FMemory := RecallFileDialog(FileViewList);
+  inherited CreateFileDialogFiles(ATitle, FileDialogWidth, FileDialogHeight);
+  if (FMemory.Width >= FileDialogMinimumWidth) and (FMemory.Height >= FileDialogMinimumHeight) then
+    SetClientSize(FMemory.Width, FMemory.Height);
+  ApplyView(FMemory.View);
   if (Filter <> '') and (Filter <> EveryFileFilter) then
     AddFilterEntry(Filter, Filter);
-  AddFilterEntry(EveryFileFilter, EveryFileFilter);
-  FFilterBox.ItemIndex := 0;
-  FFilterBox.OnChange := @FilterChanged;
-  if (StartFolder = '') or not ShowFolder(CleanPath(StartFolder)) then
-    ShowFolder('/');
+  AddFilterEntry('All files (*)', EveryFileFilter);
+  TypeBox.ItemIndex := 0;
+  FileList.MultiSelect := False;
+  FileList.OnChange := @ListSelectionChanged;
+  NameBox.OnChange := @NameChanged;
+  FSuggestions := TSuggestionDropDown.Create(NameBox, NameBox.EditBox);
+  FSuggestions.OnAccept := @SuggestionAccepted;
+  FSuggestions.OnComplete := @SuggestionCompleted;
+  FillNameHistory;
+  if not ShowFolder(StartingFolder(StartFolder, FMemory.Folder)) then
+    if not ShowFolder(HomeFolder) then
+      ShowFolder('/');
 end;
 
-procedure TFileDialog.BuildControls;
+destructor TFileDialog.Destroy;
+begin
+  { The size the user gave it, for the next time. }
+  if ((ClientWidth <> FMemory.Width) or (ClientHeight <> FMemory.Height)) and
+     ((FMemory.Width <> 0) or (ClientWidth <> FileDialogWidth) or (ClientHeight <> FileDialogHeight)) then
+    RememberFileDialogSize(ClientWidth, ClientHeight);
+  FSuggestions.Free;
+  inherited Destroy;
+end;
+
+procedure TFileDialog.FillNameHistory;
 var
-  Caption: TLabel;
-  FieldLeft: LongInt;
-  FieldWidth: LongInt;
-begin
-  FieldLeft := DialogMargin + LabelWidth;
-  FieldWidth := DialogWidth - DialogMargin - FieldLeft;
-  Caption := TLabel.Create(Root);
-  Caption.Text := 'Folder:';
-  Caption.SetBounds(DialogMargin, DialogMargin, LabelWidth, FieldHeight);
-  FFolderEdit := TEditBox.Create(Root);
-  FFolderEdit.SetBounds(FieldLeft, DialogMargin, FieldWidth, FieldHeight);
-  FFolderEdit.OnKeyDown := @FolderEditKeyDown;
-  FFileList := TListView.Create(Root);
-  FFileList.SetBounds(DialogMargin, ListTop, DialogWidth - 2 * DialogMargin, ListHeight);
-  FFileList.AddColumn('Name', NameColumnWidth);
-  FFileList.AddColumn('Size', SizeColumnWidth);
-  FFileList.AddColumn('Kind', KindColumnWidth);
-  FFileList.OnChange := @FileListChanged;
-  FFileList.OnActivate := @FileListActivated;
-  Caption := TLabel.Create(Root);
-  Caption.Text := 'File name:';
-  Caption.SetBounds(DialogMargin, NameTop, LabelWidth, FieldHeight);
-  FNameEdit := TEditBox.Create(Root);
-  FNameEdit.SetBounds(FieldLeft, NameTop, FieldWidth, FieldHeight);
-  Caption := TLabel.Create(Root);
-  Caption.Text := 'Show:';
-  Caption.SetBounds(DialogMargin, FilterTop, LabelWidth, FieldHeight);
-  FFilterBox := TComboBox.Create(Root);
-  FFilterBox.SetBounds(FieldLeft, FilterTop, FilterWidth, FieldHeight);
-  AddOkAndCancel(DialogWidth, DialogHeight);
-end;
-
-function TFileDialog.CurrentFilter: string;
-begin
-  if (FFilterBox.ItemIndex >= 0) and (FFilterBox.ItemIndex <= High(FFilterPatterns)) then
-    Result := FFilterPatterns[FFilterBox.ItemIndex]
-  else
-    Result := FFilterBox.Text;
-  if Result = EveryFileFilter then
-    Result := '';
-end;
-
-procedure TFileDialog.AddFilterEntry(const Description, Patterns: string);
-begin
-  FFilterBox.Items.Add(Description);
-  SetLength(FFilterPatterns, FFilterBox.Items.Count);
-  FFilterPatterns[High(FFilterPatterns)] := Patterns;
-end;
-
-procedure TFileDialog.SetFilters(const Spec: string);
-var
-  Entries: TFilterEntries;
   Index: LongInt;
 begin
-  Entries := ParseFilterList(Spec);
-  FFilterBox.OnChange := nil;
-  FFilterBox.Items.Clear;
-  FFilterPatterns := nil;
-  for Index := 0 to High(Entries) do
-    AddFilterEntry(Entries[Index].Description, Entries[Index].Patterns);
-  if Length(Entries) = 0 then
-    AddFilterEntry(EveryFileFilter, EveryFileFilter);
-  FFilterBox.ItemIndex := 0;
-  FFilterBox.OnChange := @FilterChanged;
-  ShowFolder(FFolder);
+  NameBox.Items.Clear;
+  for Index := 0 to High(FMemory.Names) do
+    NameBox.Items.Add(FMemory.Names[Index]);
 end;
 
-function TFileDialog.GetFilterIndex: LongInt;
+function TFileDialog.GetNameEdit: TEditBox;
 begin
-  Result := FFilterBox.ItemIndex;
-end;
-
-procedure TFileDialog.SetFilterIndex(Value: LongInt);
-begin
-  if (Value >= 0) and (Value < FFilterBox.Items.Count) then
-    FFilterBox.ItemIndex := Value;
+  Result := NameBox.EditBox;
 end;
 
 procedure TFileDialog.SetMultiSelect(Value: Boolean);
 begin
   FMultiSelect := Value;
-  FFileList.MultiSelect := Value;
+  FileList.MultiSelect := Value;
 end;
 
-destructor TFileDialog.Destroy;
+procedure TFileDialog.SetOptions(Value: TFileDialogOptions);
 begin
-  StopWatchingFolder;
-  inherited Destroy;
+  FOptions := Value;
+  ShowPlacesBar := not (OptionNoPlacesBar in Value);
+  ShowReadOnlyBox := OptionReadOnlyBox in Value;
+  ReadOnlyBox.Checked := OptionReadOnlyChecked in Value;
+  ShowHelpButton := OptionHelpButton in Value;
+  ShowOpenMenu := OptionOpenMenu in Value;
+  if OptionShowHidden in Value then
+    ShowHidden := True;
 end;
 
-procedure TFileDialog.WatchFolder(const AFolder: string);
+function TFileDialog.GetReadOnlyChosen: Boolean;
 begin
-  StopWatchingFolder;
-  FWatch := WatchPath(PChar(AFolder), WatchNames or WatchContents);
-  { Without a watch (too many handles) the list is simply not kept up
-    to date. }
-  if FWatch < 0 then
-    FWatch := -1
-  else if not WatchHandle(FWatch, @FolderChanged) then
-    StopWatchingFolder;
-end;
-
-procedure TFileDialog.StopWatchingFolder;
-begin
-  if FWatch < 0 then
-    Exit;
-  StopWatchingHandle(FWatch);
-  CloseHandle(FWatch);
-  FWatch := -1;
-end;
-
-procedure TFileDialog.FolderChanged(Handle: Int64);
-var
-  Reader: TFileChangeReader;
-  Change: TFileChange;
-  FolderIsGone: Boolean;
-  Entries: TFolderEntries;
-begin
-  { Whatever changed, the list is read again; the changes only tell
-    whether the folder itself is still there. }
-  FolderIsGone := False;
-  while ReadFileChanges(Reader, Handle) = ErrorNone do
-    while NextFileChange(Reader, Change) do
-      if (Change.Kind = FileChangeWatchedItemRemoved) or (Change.Kind = FileChangeVolumeGone) then
-        FolderIsGone := True;
-  if FolderIsGone or not ReadFolder(FFolder, Entries) then
-  begin
-    ShowFolder('/');
-    Exit;
-  end;
-  FillList(Entries);
-  if Assigned(FOnFolderChanged) then
-    FOnFolderChanged(Self);
-end;
-
-function TFileDialog.ShowFolder(const AFolder: string): Boolean;
-var
-  Entries: TFolderEntries;
-begin
-  if not ReadFolder(AFolder, Entries) then
-  begin
-    { Only worth saying once the dialog is up: at the start the root is
-      shown instead. }
-    if Visible then
-      ShowMessageBox(Title, 'The folder ' + AFolder + ' cannot be opened.', MessageOk, SignWarning);
-    Exit(False);
-  end;
-  FFolder := AFolder;
-  FFolderEdit.Text := AFolder;
-  { Nothing is chosen in a folder shown afresh. }
-  FFileList.Clear;
-  FillList(Entries);
-  WatchFolder(AFolder);
-  if Assigned(FOnFolderShown) then
-    FOnFolderShown(Self);
-  Result := True;
-end;
-
-procedure TFileDialog.FillList(const Entries: TFolderEntries);
-var
-  Index: LongInt;
-  Filter: string;
-  Shown: LongInt;
-  ChosenName: string;
-begin
-  ChosenName := '';
-  if FFileList.ItemIndex >= 0 then
-    ChosenName := FFileList.Cells[FFileList.ItemIndex, 0];
-  Filter := CurrentFilter;
-  { Folders are always shown, so a user can go on looking; files only
-    if they fit the filter. }
-  SetLength(FEntries, Length(Entries));
-  Shown := 0;
-  for Index := 0 to High(Entries) do
-    if Entries[Index].IsFolder or NameMatchesFilter(Entries[Index].Name, Filter) then
-    begin
-      FEntries[Shown] := Entries[Index];
-      Inc(Shown);
-    end;
-  SetLength(FEntries, Shown);
-  FFileList.Clear;
-  FHasParentRow := FFolder <> '/';
-  if FHasParentRow then
-    FFileList.AddRow([ParentRowName, '', 'Folder']);
-  for Index := 0 to High(FEntries) do
-    if FEntries[Index].IsFolder then
-      FFileList.AddRow([FEntries[Index].Name, '', FEntries[Index].KindText])
-    else
-      FFileList.AddRow([FEntries[Index].Name, SizeText(FEntries[Index].SizeInBytes), FEntries[Index].KindText]);
-  { The same row stays chosen when the list is read again. }
-  if ChosenName <> '' then
-  begin
-    FIsRefreshing := True;
-    FFileList.ItemIndex := RowOfName(ChosenName);
-    FIsRefreshing := False;
-  end;
-end;
-
-function TFileDialog.EntryOfRow(Row: LongInt): LongInt;
-begin
-  if FHasParentRow then
-    Result := Row - 1
-  else
-    Result := Row;
-end;
-
-function TFileDialog.RowOfName(const Name: string): LongInt;
-var
-  Row: LongInt;
-begin
-  for Row := 0 to FFileList.RowCount - 1 do
-    if FFileList.Cells[Row, 0] = Name then
-      Exit(Row);
-  Result := -1;
+  Result := FReadOnlyByMenu or (ShowReadOnlyBox and ReadOnlyBox.Checked);
 end;
 
 procedure TFileDialog.Showing;
 begin
-  FocusControl(FNameEdit);
-  FNameEdit.SelectAll;
+  FocusControl(NameEdit);
+  NameEdit.SelectAll;
   inherited Showing;
 end;
 
-procedure TFileDialog.FolderEditKeyDown(Sender: TControl; Code, Character, Modifiers: LongWord;
-  var Handled: Boolean);
+procedure TFileDialog.ApplyView(AView: TFileDialogView);
 begin
-  if not IsEnterKey(Code) then
-    Exit;
-  Handled := True;
-  ShowFolder(CombinePath(FFolder, Trim(FFolderEdit.Text)));
+  inherited ApplyView(AView);
+  if (FSuggestions <> nil) and (AView <> FMemory.View) then
+  begin
+    FMemory.View := AView;
+    RememberFileDialogView(AView);
+  end;
 end;
 
-procedure TFileDialog.FileListChanged(Sender: TControl);
+procedure TFileDialog.HelpRequested;
+begin
+  if Assigned(FOnHelp) then
+    FOnHelp(Self);
+end;
+
+procedure TFileDialog.FilterChosen;
+begin
+  inherited FilterChosen;
+  if Assigned(FOnTypeChange) then
+    FOnTypeChange(Self);
+end;
+
+procedure TFileDialog.OpenAsReadOnlyChosen;
+begin
+  FReadOnlyByMenu := True;
+  if Accept then
+    EndModal(ResultOk)
+  else
+    FReadOnlyByMenu := False;
+end;
+
+{ --- The name box -------------------------------------------------------------------------- }
+
+procedure TFileDialog.SetName(const Value: string);
+begin
+  FSettingName := True;
+  try
+    NameEdit.Text := Value;
+  finally
+    FSettingName := False;
+  end;
+end;
+
+procedure TFileDialog.ListSelectionChanged(Sender: TControl);
 var
-  Entry: LongInt;
+  Item: TDialogItem;
+  Names: TNameList;
 begin
   { A file chosen in the list is the one OK will take; choosing a folder
     leaves a typed name alone, and so does the list being read again. }
-  if FIsRefreshing then
+  if IsRefreshing then
     Exit;
-  if FMultiSelect and (FFileList.SelectedCount > 1) then
+  if Assigned(FOnSelectionChange) then
+    FOnSelectionChange(Self);
+  if FMultiSelect and (FileList.SelectedCount > 1) then
   begin
-    FNameEdit.Text := JoinQuotedNames(SelectedFileNames);
+    Names := SelectedFileNames;
+    if Length(Names) > 1 then
+      SetName(JoinQuotedNames(Names))
+    else if Length(Names) = 1 then
+      SetName(Names[0]);
     Exit;
   end;
-  Entry := EntryOfRow(FFileList.ItemIndex);
-  if (FFileList.ItemIndex < 0) or (Entry < 0) then
+  if (FileList.ItemIndex < 0) or not FileList.Selected[FileList.ItemIndex] then
     Exit;
-
-  if not FEntries[Entry].IsFolder then
-    FNameEdit.Text := FEntries[Entry].Name;
+  Item := ItemAt(FileList.ItemIndex);
+  if Item.IsFolder <> FoldersOnly then
+    Exit;
+  { A recent file is not in the folder names are typed relative to. }
+  if Place.Kind = PlaceFolder then
+    SetName(Item.Name)
+  else
+    SetName(Item.Path);
 end;
 
-procedure TFileDialog.FileListActivated(Sender: TControl);
+procedure TFileDialog.NameChanged(Sender: TControl);
 var
-  Entry: LongInt;
+  Suggestions: TStringList;
+  Index: LongInt;
 begin
-  if FFileList.ItemIndex < 0 then
+  if FSettingName or not NameEdit.Focused then
     Exit;
-  Entry := EntryOfRow(FFileList.ItemIndex);
-  if Entry < 0 then
-    ShowFolder(ParentFolderOf(FFolder))
-  else if FEntries[Entry].IsFolder then
-    ShowFolder(CombinePath(FFolder, FEntries[Entry].Name))
-  else
+  Suggestions := TStringList.Create;
+  try
+    CompleteFileName(Folder, NameEdit.Text, FoldersOnly, ShowHidden, Suggestions);
+    { A name typed whole adds nothing: no list in the way of OK. }
+    Index := Suggestions.IndexOf(NameEdit.Text);
+    if Index >= 0 then
+      Suggestions.Delete(Index);
+    if Suggestions.Count = 0 then
+      FSuggestions.Close
+    else
+      FSuggestions.Show(Suggestions);
+  finally
+    Suggestions.Free;
+  end;
+end;
+
+procedure TFileDialog.SuggestionAccepted(Index: LongInt);
+var
+  Text: string;
+begin
+  if Index < 0 then
   begin
-    FNameEdit.Text := FEntries[Entry].Name;
+    { Enter with no suggestion chosen: OK, as without the list. }
     if Accept then
       EndModal(ResultOk);
+    Exit;
   end;
+  Text := FSuggestions.ChosenText;
+  FSuggestions.Close;
+  SetName(Text);
+  NameEdit.SelectRange(CharacterCountOf(Text), 0);
 end;
 
-procedure TFileDialog.UseFilter(const Filter: string);
+procedure TFileDialog.SuggestionCompleted(Index: LongInt);
+var
+  Text: string;
+begin
+  Text := FSuggestions.ChosenText;
+  NameEdit.Text := Text;
+  NameEdit.SelectRange(CharacterCountOf(Text), 0);
+end;
+
+{ --- Taking a file --------------------------------------------------------------------------- }
+
+procedure TFileDialog.ActivateItem(Index: LongInt);
+var
+  Item: TDialogItem;
+begin
+  Item := ItemAt(Index);
+  if Item.IsFolder then
+  begin
+    ShowFolder(Item.Path);
+    Exit;
+  end;
+  if Place.Kind = PlaceFolder then
+    SetName(Item.Name)
+  else
+    SetName(Item.Path);
+  if Accept then
+    EndModal(ResultOk);
+end;
+
+{ The extension a name typed without one gets: the chosen filter's when
+  it names one extension ("*.txt"), else DefaultExtension; none
+  without a DefaultExtension. }
+function TFileDialog.ExtensionToAdd: string;
+var
+  First: string;
+begin
+  Result := '';
+  if FDefaultExtension = '' then
+    Exit;
+  Result := FDefaultExtension;
+  First := CurrentFilter;
+  if Pos(';', First) > 0 then
+    First := Copy(First, 1, Pos(';', First) - 1);
+  First := Trim(First);
+  if (Length(First) > 2) and (Copy(First, 1, 2) = '*.') and not HasWildcards(Copy(First, 3, Length(First))) then
+    Result := Copy(First, 3, Length(First));
+end;
+
+function TFileDialog.WithExtension(const APath: string): string;
+begin
+  Result := CombinePath(ParentFolderOf(APath), NameWithDefaultExtension(LastPartOf(APath), ExtensionToAdd));
+end;
+
+function TFileDialog.ExtensionAdded(const APath, WithIt: string): Boolean;
+begin
+  { Open: the name as typed if it is there. }
+  Result := not PathExists(PChar(APath)) and PathExists(PChar(WithIt));
+end;
+
+{ What was typed, made absolute ("~" the home folder). }
+function TypedPath(const AFolder, Typed: string): string;
+begin
+  if Typed = '~' then
+    Result := HomeFolder
+  else if Copy(Typed, 1, 2) = '~/' then
+    Result := CombinePath(HomeFolder, Copy(Typed, 3, Length(Typed)))
+  else
+    Result := CombinePath(AFolder, Typed);
+end;
+
+procedure TFileDialog.TakePaths(const ChosenPaths: TNameList);
 var
   Index: LongInt;
 begin
-  Index := FFilterBox.Items.IndexOf(Filter);
-  if Index < 0 then
-  begin
-    AddFilterEntry(Filter, Filter);
-    Index := FFilterBox.Items.Count - 1;
-  end;
-  { Choosing another entry lists the folder again (FilterChanged). }
-  if Index = FFilterBox.ItemIndex then
-    ShowFolder(FFolder)
-  else
-    FFilterBox.ItemIndex := Index;
+  FPaths := ChosenPaths;
+  FPath := ChosenPaths[0];
+  RememberFileDialogFolder(ParentFolderOf(FPath));
+  if Length(ChosenPaths) = 1 then
+    RememberFileDialogName(FPath);
+  if not (OptionNoRecentFiles in FOptions) then
+    for Index := High(ChosenPaths) downto 0 do
+      AddRecentFile(ChosenPaths[Index]);
 end;
 
-procedure TFileDialog.FilterChanged(Sender: TControl);
-begin
-  ShowFolder(FFolder);
-end;
-
-function TFileDialog.SelectedFileNames: TNameList;
+{ Typed (one name, trimmed) as the file, a folder to open or a filter
+  to use; True if it is the file and was accepted. }
+function TFileDialog.TakeTyped(const Typed: string): Boolean;
 var
-  Row: LongInt;
-  Entry: LongInt;
+  Chosen: string;
+  WithIt: string;
+  Pattern: string;
+  Names: TNameList;
 begin
-  Result := nil;
-  for Row := 0 to FFileList.RowCount - 1 do
-    if FFileList.Selected[Row] then
-    begin
-      Entry := EntryOfRow(Row);
-      if (Entry >= 0) and not FEntries[Entry].IsFolder then
-      begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := FEntries[Entry].Name;
-      end;
-    end;
+  Result := False;
+  if HasWildcards(Typed) then
+  begin
+    { "docs/*.md": the folder, then the pattern as the filter. }
+    Pattern := LastPartOf(TypedPath(Folder, Typed));
+    if Pos('/', Typed) > 0 then
+      if not ShowFolder(ParentFolderOf(TypedPath(Folder, Typed))) then
+        Exit;
+    UseFilter(Pattern);
+    SetName('');
+    Exit;
+  end;
+  Chosen := TypedPath(Folder, Typed);
+  if IsDirectory(PChar(Chosen)) then
+  begin
+    if ShowFolder(Chosen) then
+      SetName('');
+    Exit;
+  end;
+  WithIt := WithExtension(Chosen);
+  if (WithIt <> Chosen) and ExtensionAdded(Chosen, WithIt) then
+    Chosen := WithIt;
+  if not AcceptFile(Chosen) then
+    Exit;
+  Names := nil;
+  SetLength(Names, 1);
+  Names[0] := Chosen;
+  TakePaths(Names);
+  Result := True;
 end;
 
 function TFileDialog.Accept: Boolean;
 var
   Typed: string;
-  Chosen: string;
-  Entry: LongInt;
   Names: TNameList;
   Index: LongInt;
+  Item: TDialogItem;
 begin
   Result := False;
-  Typed := Trim(FNameEdit.Text);
+  FSuggestions.Close;
+  Typed := Trim(NameEdit.Text);
   { Several names, each quoted: every one must do. }
   if FMultiSelect and (Pos('"', Typed) > 0) then
   begin
     Names := SplitQuotedNames(Typed);
     if Length(Names) = 0 then
       Exit;
-    FPaths := nil;
-    SetLength(FPaths, Length(Names));
     for Index := 0 to High(Names) do
     begin
-      FPaths[Index] := CombinePath(FFolder, Names[Index]);
-      if not AcceptFile(FPaths[Index]) then
-      begin
-        FPaths := nil;
+      Names[Index] := TypedPath(Folder, Names[Index]);
+      if not AcceptFile(Names[Index]) then
         Exit;
-      end;
     end;
-    FPath := FPaths[0];
+    TakePaths(Names);
     Exit(True);
   end;
-  if (Typed <> '') and not HasWildcards(Typed) then
-    Typed := NameWithDefaultExtension(Typed, FDefaultExtension);
   if Typed = '' then
   begin
     { Nothing typed: OK on a folder in the list opens it. }
-    if FFileList.ItemIndex >= 0 then
+    if (FileList.ItemIndex >= 0) and FileList.Selected[FileList.ItemIndex] then
     begin
-      Entry := EntryOfRow(FFileList.ItemIndex);
-      if Entry < 0 then
-        ShowFolder(ParentFolderOf(FFolder))
-      else if FEntries[Entry].IsFolder then
-        ShowFolder(CombinePath(FFolder, FEntries[Entry].Name));
+      Item := ItemAt(FileList.ItemIndex);
+      if Item.IsFolder then
+        ShowFolder(Item.Path);
     end;
     Exit;
   end;
-  if HasWildcards(Typed) then
-  begin
-    UseFilter(Typed);
-    FNameEdit.Text := '';
-    Exit;
-  end;
-  Chosen := CombinePath(FFolder, Typed);
-  if IsDirectory(PChar(Chosen)) then
-  begin
-    if ShowFolder(Chosen) then
-      FNameEdit.Text := '';
-    Exit;
-  end;
-  if AcceptFile(Chosen) then
-  begin
-    FPath := Chosen;
-    FPaths := nil;
-    SetLength(FPaths, 1);
-    FPaths[0] := Chosen;
-    Result := True;
-  end;
+  Result := TakeTyped(Typed);
+end;
+
+{ --- The open dialog ------------------------------------------------------------------------- }
+
+constructor TOpenFileDialog.CreateFileDialog(const ATitle, StartFolder, Filter: string);
+begin
+  inherited CreateFileDialog(ATitle, StartFolder, Filter);
+  Options := [OptionFileMustExist, OptionPathMustExist];
 end;
 
 function TOpenFileDialog.AcceptFile(const APath: string): Boolean;
 begin
-  Result := PathExists(PChar(APath));
-  if not Result then
-    ShowMessageBox(Title, 'The file ' + APath + ' does not exist.', MessageOk, SignWarning);
+  if PathExists(PChar(APath)) then
+    Exit(True);
+  if (OptionPathMustExist in Options) and not IsDirectory(PChar(ParentFolderOf(APath))) then
+  begin
+    ShowMessageBox(Title, 'The folder ' + ParentFolderOf(APath) + ' does not exist.'#10 +
+      'Check the path and try again.', MessageOk, SignWarning, Self);
+    Exit(False);
+  end;
+  if OptionFileMustExist in Options then
+  begin
+    ShowMessageBox(Title, 'The file ' + APath + ' does not exist.'#10'Check the file name and try again.', MessageOk,
+      SignWarning, Self);
+    Exit(False);
+  end;
+  if OptionCreatePrompt in Options then
+    Exit(ShowMessageBox(Title, LastPartOf(APath) + ' does not exist.'#10'Do you want to create it?', MessageYesNo,
+      SignQuestion, Self) = ResultYes);
+  Result := True;
+end;
+
+{ --- The folder dialog ----------------------------------------------------------------------- }
+
+constructor TChooseFolderDialog.CreateFileDialog(const ATitle, StartFolder, Filter: string);
+begin
+  inherited CreateFileDialog(ATitle, StartFolder, '');
+  FoldersOnly := True;
+  Options := [OptionPathMustExist];
+  SetCaptions('Look &in:', 'Folder &name:', 'Files of &type:', '&OK');
+  TypeBox.Items.Clear;
+  AddFilterEntry('Folders', EveryFileFilter);
+  TypeBox.ItemIndex := 0;
+  TypeBox.Enabled := False;
+end;
+
+procedure TChooseFolderDialog.ActivateItem(Index: LongInt);
+begin
+  { A folder is opened, not taken: OK takes it. }
+  ShowFolder(ItemAt(Index).Path);
 end;
 
 function TChooseFolderDialog.Accept: Boolean;
 var
   Typed: string;
   Chosen: string;
+  Names: TNameList;
 begin
   Typed := Trim(NameEdit.Text);
   if Typed = '' then
-    Chosen := Folder
+  begin
+    if Place.Kind <> PlaceFolder then
+      Exit(False);
+    Chosen := Folder;
+  end
   else
-    Chosen := CombinePath(Folder, Typed);
+    Chosen := TypedPath(Folder, Typed);
   Result := AcceptFile(Chosen);
-  if Result then
-    FPath := Chosen;
+  if not Result then
+    Exit;
+  Names := nil;
+  SetLength(Names, 1);
+  Names[0] := Chosen;
+  TakePaths(Names);
 end;
 
 function TChooseFolderDialog.AcceptFile(const APath: string): Boolean;
 begin
   Result := IsDirectory(PChar(APath));
   if not Result then
-    ShowMessageBox(Title, 'The folder ' + APath + ' does not exist.', MessageOk, SignWarning);
+    ShowMessageBox(Title, 'The folder ' + APath + ' does not exist.', MessageOk, SignWarning, Self);
 end;
 
-function ChooseFolder(const Title, StartFolder: string; out Path: string): Boolean;
-var
-  Dialog: TChooseFolderDialog;
+{ --- The save dialog ------------------------------------------------------------------------- }
+
+constructor TSaveFileDialog.CreateFileDialog(const ATitle, StartFolder, Filter: string);
 begin
-  Path := '';
-  Dialog := TChooseFolderDialog.CreateFileDialog(Title, StartFolder, '');
-  try
-    Result := Dialog.Execute;
-    if Result then
-      Path := Dialog.Path;
-  finally
-    Dialog.Free;
-  end;
+  inherited CreateFileDialog(ATitle, StartFolder, Filter);
+  Options := [OptionOverwritePrompt, OptionPathMustExist];
+  SetCaptions('Save &in:', 'File &name:', 'Save as &type:', '&Save');
+end;
+
+function TSaveFileDialog.ExtensionAdded(const APath, WithIt: string): Boolean;
+begin
+  Result := True;
 end;
 
 function TSaveFileDialog.AcceptFile(const APath: string): Boolean;
+var
+  Information: TFileInformation;
 begin
   if not IsDirectory(PChar(ParentFolderOf(APath))) then
   begin
-    ShowMessageBox(Title, 'The folder ' + ParentFolderOf(APath) + ' does not exist.', MessageOk, SignWarning);
+    ShowMessageBox(Title, 'The folder ' + ParentFolderOf(APath) + ' does not exist.', MessageOk, SignWarning, Self);
     Exit(False);
   end;
   if not PathExists(PChar(APath)) then
+  begin
+    if OptionCreatePrompt in Options then
+      Exit(ShowMessageBox(Title, LastPartOf(APath) + ' does not exist.'#10'Do you want to create it?', MessageYesNo,
+        SignQuestion, Self) = ResultYes);
+    Exit(True);
+  end;
+  if IsDirectory(PChar(APath)) then
+    Exit(False);
+  if (OptionNoReadOnlyReturn in Options) and (GetFileInformation(PChar(APath), Information) = ErrorNone) and
+     ((Information.Mode and WriteBits) = 0) then
+  begin
+    ShowMessageBox(Title, LastPartOf(APath) + ' is write-protected.'#10'Save it under another name.', MessageOk,
+      SignWarning, Self);
+    Exit(False);
+  end;
+  if not (OptionOverwritePrompt in Options) then
     Exit(True);
   Result := ShowMessageBox(Title, LastPartOf(APath) + ' already exists.'#10'Do you want to replace it?', MessageYesNo,
-    SignQuestion) = ResultYes;
+    SignQuestion, Self) = ResultYes;
 end;
+
+{ --- In one call ------------------------------------------------------------------------------ }
 
 function ChooseFileToOpen(const Title, StartFolder, Filter: string; out Path: string): Boolean;
 var
@@ -691,6 +753,11 @@ begin
   end;
 end;
 
+function ChooseFolder(const Title, StartFolder: string; out Path: string): Boolean;
+begin
+  Result := BrowseForFolder(Title, StartFolder, Path);
+end;
+
 function ChooseFileToSave(const Title, StartFolder, Filter: string; out Path: string;
   const InitialName: string): Boolean;
 var
@@ -698,8 +765,8 @@ var
 begin
   Path := '';
   Dialog := TSaveFileDialog.CreateFileDialog(Title, StartFolder, Filter);
-  Dialog.NameEdit.Text := InitialName;
   try
+    Dialog.SetName(InitialName);
     Result := Dialog.Execute;
     if Result then
       Path := Dialog.Path;

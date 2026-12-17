@@ -31,6 +31,9 @@
 
   A page's own @page rule (its size and margins) wins over the paper
   and margins when UsePageRules is on (Web view printing reads it).
+
+  The paper sizes are the system's (Configuration.PaperSizes, shared
+  with every program's Page Setup and print dialogs).
 }
 unit WebView.PrintSettings;
 
@@ -39,9 +42,11 @@ unit WebView.PrintSettings;
 
 interface
 
-type
-  TPaperKind = (PaperA4, PaperLetter, PaperLegal, PaperA5, PaperA3);
+uses
+  Configuration.PaperSizes,
+  Configuration.PageRanges;
 
+type
   { What a header or footer place shows. }
   THeaderFooterField = (FieldBlank, FieldTitle, FieldUrl, FieldDate, FieldPageNumber, FieldPageOfPages);
 
@@ -58,6 +63,14 @@ type
     Footer: array[0..2] of THeaderFooterField;
     { First and last page printed (1-based); 0, 0: every page. }
     FirstPage, LastPage: Integer;
+    { The pages as the print dialog's ranges ("1-3,5", Configuration.
+      PageRanges); '' leaves it to FirstPage and LastPage. }
+    PageRanges: string;
+    { Copies (1 or more), each whole (Collate) or each page that many
+      times; BackToFront: the last page first. }
+    Copies: Integer;
+    Collate: Boolean;
+    BackToFront: Boolean;
     { The page's @page size and margins win. }
     UsePageRules: Boolean;
   end;
@@ -71,17 +84,16 @@ type
 const
   { CSS pixels to points. }
   PointsPerCssPixel = 0.75;
-  { Points per millimetre. }
-  PointsPerMillimetre = 72 / 25.4;
 
 function DefaultPrintSettings: TPrintSettings;
-procedure PaperSize(Paper: TPaperKind; out Width, Height: Double);
-function PaperName(Paper: TPaperKind): string;
 { The geometry the settings ask for (before any @page rule). }
 function SettingsGeometry(constref Settings: TPrintSettings): TPrintPageGeometry;
 function HeaderFooterFieldName(Field: THeaderFooterField): string;
 { Whether page Number (1-based) is in the settings' range. }
 function PageInRange(constref Settings: TPrintSettings; Number: Integer): Boolean;
+{ The pages (1-based) of a document of PageCount pages printed, in the
+  order they are written: the range, the order and the copies. }
+function PrintedPages(constref Settings: TPrintSettings; PageCount: Integer): TPageNumbers;
 
 implementation
 
@@ -100,48 +112,8 @@ begin
   Result.Footer[0] := FieldPageOfPages;
   Result.Footer[2] := FieldDate;
   Result.UsePageRules := True;
-end;
-
-procedure PaperSize(Paper: TPaperKind; out Width, Height: Double);
-begin
-  case Paper of
-    PaperA4:
-      begin
-        Width := 210 * PointsPerMillimetre;
-        Height := 297 * PointsPerMillimetre;
-      end;
-    PaperLetter:
-      begin
-        Width := 612;
-        Height := 792;
-      end;
-    PaperLegal:
-      begin
-        Width := 612;
-        Height := 1008;
-      end;
-    PaperA5:
-      begin
-        Width := 148 * PointsPerMillimetre;
-        Height := 210 * PointsPerMillimetre;
-      end;
-    PaperA3:
-      begin
-        Width := 297 * PointsPerMillimetre;
-        Height := 420 * PointsPerMillimetre;
-      end;
-  end;
-end;
-
-function PaperName(Paper: TPaperKind): string;
-begin
-  case Paper of
-    PaperA4: Result := 'A4';
-    PaperLetter: Result := 'Letter';
-    PaperLegal: Result := 'Legal';
-    PaperA5: Result := 'A5';
-    PaperA3: Result := 'A3';
-  end;
+  Result.Copies := 1;
+  Result.Collate := True;
 end;
 
 function SettingsGeometry(constref Settings: TPrintSettings): TPrintPageGeometry;
@@ -178,9 +150,38 @@ begin
 end;
 
 function PageInRange(constref Settings: TPrintSettings; Number: Integer): Boolean;
+var
+  Ranges: TPageRanges;
 begin
+  if (Settings.PageRanges <> '') and ParsePageRanges(Settings.PageRanges, Ranges) then
+    Exit(PageInRanges(Ranges, Number));
   Result := ((Settings.FirstPage <= 0) or (Number >= Settings.FirstPage)) and
     ((Settings.LastPage <= 0) or (Number <= Settings.LastPage));
+end;
+
+function PrintedPages(constref Settings: TPrintSettings; PageCount: Integer): TPageNumbers;
+var
+  Pages: TPageNumbers;
+  Number, Count, Index: Integer;
+begin
+  Pages := nil;
+  SetLength(Pages, PageCount);
+  Count := 0;
+  for Number := 1 to PageCount do
+    if PageInRange(Settings, Number) then
+    begin
+      Pages[Count] := Number;
+      Inc(Count);
+    end;
+  SetLength(Pages, Count);
+  if Settings.BackToFront then
+    for Index := 0 to Count div 2 - 1 do
+    begin
+      Number := Pages[Index];
+      Pages[Index] := Pages[Count - 1 - Index];
+      Pages[Count - 1 - Index] := Number;
+    end;
+  Result := PrintedPageOrder(Pages, Settings.Copies, Settings.Collate);
 end;
 
 end.

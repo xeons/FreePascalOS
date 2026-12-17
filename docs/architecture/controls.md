@@ -868,37 +868,200 @@ before it appears (`OnShowing`).
 The common dialogs are built from the same controls, on a
 `TCommonDialog` (`Controls.CommonDialogs`: OK and Cancel at the bottom
 right, `Execute`, and `OnShowing` just before it appears; OK ends it only
-if the dialog's `Accept` agrees). `Controls.FileDialog` has the open and
-save dialogs (`ChooseFileToOpen`, `ChooseFileToSave`): the folder shown
-(type another one and press Enter to go there), a list view of it
-(`Controls.FolderListing`: "..", folders first, then the files that fit
-the filter, with size and kind; a link shows as what it points to), the
-file name box and a filter box ("*.txt;*.md", and "*"). A double click
-or Enter on a row opens a folder or takes the file; OK takes what the
-name box says: a folder is opened, a pattern becomes the filter, and
-anything else is the file, relative to the folder or absolute
-(`Controls.FileNames` cleans the path up as text). Open wants a file
-that exists; save wants the folder to exist and asks in a message box
-before replacing a file, and can start with a name in its box, selected
-so typing replaces it. `Controls.FindDialog` has the find dialog (what
-to find, match case, up or down) and the replace dialog (what to put
-instead, Replace and Replace All): it stays open while the user finds
-one match after another, its buttons telling the program (`OnFindNext`,
-`OnReplace`, `OnReplaceAll`), which searches its own text and can say
-it found nothing in a message box owned by the dialog. `Controls.ColorDialog` (`ChooseColor`) has a
-grid of basic colours, a scroll bar and a number box for each of red,
-green and blue kept in step, and a swatch of the colour.
-`Controls.FontDialog` (`ChooseFont`; `ChooseFontOfFamily` also lets
-the user pick the family: the proportional DejaVu Sans, the bitmap
-Terminus or the monospaced DejaVu Sans Mono) lists sizes: for a
-TrueType family the usual point sizes from 6 to 72, and the size it
-started with if that is another; for Terminus the sizes its faces come
-in at this display's DPI (each listed as the smallest whole, or else
-half, point size that picks it, so no two entries look the same, found
-without reading any face); bold or regular, and a sample drawn with the
-face a program asking for that size gets (`Windowing.Fonts`). Notepad
+if the dialog's `Accept` agrees; a dialog may add a Help button telling
+`OnHelp` and an Apply button, which calls its `Apply` - by default
+telling `OnApply` - without ending it).
+
+The file dialogs (`ChooseFileToOpen`, `ChooseFileToSave`,
+`ChooseFilesToOpen`, and `TOpenFileDialog`, `TSaveFileDialog` with
+options) are built in layers, each its own unit: `Controls.FileDialogFrame`
+(a resizable dialog, `TDialog.CreateResizableDialog`, with a size grip,
+`Controls.SizeGrip`, laying out a "Look in" box, a toolbar with Back,
+Up one level, New folder and a View drop-down: thumbnails, tiles, icons,
+list, details; the places bar on the left, `Controls.PlacesBar`: Recent,
+Desktop, Documents, Computer, Network; the item view of the files; the
+name box, the type box, the optional "Open as read-only" box and Help
+button, and OK as a split button with "Open as read-only" when asked),
+`Controls.FileDialogNavigation` (places, `Controls.FileDialogPlaces`:
+a folder, the recent files, Computer with its volumes, Network; the
+"Look in" rows, Desktop, Home, Documents, Computer, each volume with the
+folders down to the one shown; the history behind Back; reading a place
+into items, `Controls.FileDialogItems`, sorted by a header click, folders
+first; the filters; thumbnails; watching the folder shown so it is read
+again when another program changes it, keeping the selection),
+`Controls.FileDialogFiles` (what the file manager does to items, on a
+smaller scale: a context menu on an item, Select, Open, Cut, Copy,
+Delete, Rename, Properties, and on the empty space, View, Arrange icons
+by, Refresh, Paste, New > Folder, Properties; Backspace up, F2 renames
+in place, F5 reads again, Delete and Shift+Delete, Ctrl+X/C/V, Alt+Left
+and Alt+Up; dragging items onto a folder in the list, or out to other
+programs; deleting, pasting and dropping are done by the file manager,
+`files --trash`, `--delete`, `--copy-to`, `--move-to`, through
+`Controls.ShellCommands`, so they show its progress and conflict
+dialogs) and `Controls.FileDialog` (the name box and OK). The name box
+takes a name, several quoted names, a path relative to the folder or
+absolute ("~" for home) or a pattern: a folder is opened, a pattern with
+"*" or "?" (with a folder part too, "docs/*.md") becomes the filter, and
+anything else is the file. While typing, the names in the folder that
+start so drop under it (`Controls.NameCompletion` over
+`TSuggestionDropDown`), and its own drop-down has the names this program
+chose last. A name without an extension gets the chosen filter's
+("*.txt") or `DefaultExtension`; open tries the name as typed first.
+`Options` choose the checks: the file or its folder must exist, a
+prompt before creating or replacing, a write-protected file refused,
+the read-only box ticked, the Help button (`OnHelp`), hidden files shown
+whatever the setting (they follow the file manager's
+`Files/Options/ShowHidden` otherwise), and whether the file goes to the
+recent files (`Files/Recent`, shared with the file manager,
+`Controls.StandardPlaces`). `OnSelectionChange`, `OnTypeChange` and
+`OnFolderShown` follow the user. Each program's dialog remembers its
+size, view, the names chosen and the folder last chosen from, where it
+starts when not told (`FileDialogs/PROGRAM/...`,
+`Controls.FileDialogSettings`). `TChooseFolderDialog` is the same dialog
+listing folders only.
+
+`Controls.FolderBrowser` (`BrowseForFolder`, and `ChooseFolder` in
+`Controls.FileDialog`) is the folder browser: a prompt, a status line
+(the folder chosen, or the program's `StatusText`), a tree of Desktop,
+Home, Documents, Computer with its volumes and Network whose folders
+are read when opened, an optional edit box (a name relative to the
+folder chosen, or a path; `AllowNewPath` makes one that is missing),
+Make New Folder (named in place at once), `RootFolder` to show only one
+folder's tree, F5 to read it again, resizable and its size remembered.
+The LCL's `TOpenDialog`, `TSaveDialog` and `TSelectDirectoryDialog` map
+onto these with their options and events (the lazarus port's
+`fposwsdialogs.pp`). `Controls.FindDialog` has the find dialog (what
+to find, Match whole word only, Match case, Up or Down) and the replace
+dialog (what to put instead, Replace and Replace All; a direction only
+when asked): it stays open while the user finds one match after
+another, its buttons telling the program (`OnFindNext`, `OnReplace`,
+`OnReplaceAll`), which searches its own text (`Options` as
+`Controls.TextSearch` takes them: whole words - no letter, digit, `_`
+or non-ASCII byte touching the match - and wrapping round from the
+other end, checked by `make text-test`; `TTextEdit.ReplaceNext` and
+`ReplaceAll` take them too) and can say it found nothing in a message
+box owned by the dialog. Find Next, Replace and Replace All are greyed
+while the find box is empty. `ExecuteModeless` is the usual way (the
+window searched still takes input; closing hides it and tells
+`OnClosed`, and the program shows it again), `Execute` the modal one.
+The program picks the parts (`CreateFindDialogWith`: match case, whole
+word, direction, Wrap around, a Help button telling `OnHelp`) and can
+grey any (`EnablePart`). The find and replace boxes are editable combo
+boxes holding what was used before, most recent first, 16 of each
+(`Controls.SearchHistory`): the session's, and kept in the user's
+settings for the next run (`FindDialog/PROGRAM/Find` and
+`FindDialog/PROGRAM/Replace`, lists; PROGRAM is the program's file
+name). `Controls.ColorDialog` (`ChooseColor`, `ChooseColorWith`
+for options and an owner) has the classic dialog's 48 basic colours
+and 16 custom colours (`Controls.ColorSwatches`: swatches that take
+the focus, the arrow keys moving between them, a click or Space taking
+one, a double click taking it and ending the dialog as OK does) and
+Define Custom Colors >>, which widens the dialog with the mixing part
+(`Controls.ColorSpectrum`): the spectrum of every hue across and
+saturation up with a cross hair, the luminance bar with an arrow
+beside it (clicks, drags and the arrow keys move both), the colour
+(Color|Solid: the screen shows every colour solid), boxes for hue,
+saturation and luminance (0 to 239, 240 and 240, `Controls.ColorModels`'
+whole-number arithmetic, so a colour goes there and back unchanged; a
+grey keeps the hue it had) and for red, green and blue, all kept in
+step, and Add to Custom Colors, which fills the custom colour chosen
+last and moves on to the next. Options (`TColorDialogOptions`):
+`ColorFullOpen` (the mixing part from the start; Paint's Edit Colours
+asks for it), `ColorPreventFullOpen`, `ColorShowHelp` (a Help button,
+`OnHelp`) and `ColorSolidOnly`. The custom colours are the program's
+(`Controls.CustomColors`): a dialog starts with them and keeps what the
+user put there when it is freed, whichever button ended it, in the
+user's settings (`ColorDialog/PROGRAM/CustomColors`, a list of
+`rrggbb`), unless the program set `CustomColors` itself and
+`KeepCustomColors` to False.
+`Controls.FontDialog` is laid out as the classic font dialog:
+the font, its style and its size, each a box to type in over a list
+(typing picks the first name that starts so; a size may be any number,
+halves too), Effects (strikeout, underline and a colour combo of the
+sixteen basic colours by name, with Automatic or Custom first when the
+colour is neither), a sample in a group drawn as chosen, the script the
+sample is written in (Western, Central European, Cyrillic, Greek,
+Turkish, Baltic, Vietnamese: those the family's face has the letters
+of) and a line saying what kind of font it is; OK and Cancel at the
+top right, Apply and Help under them when asked for
+(`Controls.FontDialogParts` has the sample, `TFontFamilyList` with a
+picture of each family's kind drawn in the theme's colours - an accent
+tile for a scalable family, a blocky letter for a bitmap one -, the
+colours, scripts and size text). A scalable family lists the usual
+point sizes from 6 to 72 and the size it started with; a bitmap family
+(Terminus) the sizes its faces come in at this display's DPI (each the
+smallest whole, or else half, point size that picks it, so no two
+entries look the same, found without reading any face). The styles are
+those the family has: Regular, Bold where it has a bold face, Italic
+and Bold Italic (slanted when it has no italic face of its own). Options
+(`TFontDialogOptions`): `FontEffects`, `FontShowApply`, `FontShowHelp`
+(`TCommonDialog`'s `OnApply`, `OnHelp`), `FontFixedPitchOnly`,
+`FontScalableOnly`, `FontNoFace`, `FontNoStyle`, `FontNoSize` (nothing
+chosen there at first), `FontLimitSize` (`MinimumSize`, `MaximumSize`
+in points: OK says "Size must be between N and M points." in a message
+box, as it says "Size must be a number." for anything else),
+`FontForceExists` (a typed face or style must be listed),
+`FontWeightOnly` (Regular and Bold only, for a program that cannot
+slant its text), `FontNoScriptChoice`, `FontNoSimulations` (no slanted
+italic). `ChooseFont` and `ChooseFontOfFamily` show the theme's three
+families (the proportional text family, the bitmap Terminus, DejaVu Sans
+Mono) with `FontWeightOnly`; `ChooseControlFont` every installed family
+with the Effects, as a whole `TControlFont`; `ChooseFontWith` (and
+`CreateFontDialogWith`) a font, a colour (`ThemeColor`: Automatic) and
+any options, owned by a window. Notepad
 remembers the family by name (`Notepad/Font/Family`: `text`, `fixed`
 or `mono`).
+
+**Page setup and printing** (the common dialogs for them, on a
+printing model in libconfiguration). `Configuration.PaperSizes` has the
+paper sizes (Letter, Legal, Tabloid, Executive, Statement, Folio, A3,
+A4, A5, B4, B5, envelopes #10, DL, C5 and Monarch, in points, named in
+the user's units) and paper sources; `Configuration.PageSetup` a page
+setup (paper, source, orientation, margins in points, header and
+footer), its geometry, the user's measurement units
+(`Regional/Measurement`: `metric` or `us`, millimetres or inches),
+margins as text in them and back, and `ReadPageSetup`/`WritePageSetup`
+under a program's group (`PROGRAM/PageSetup/Paper`, `Source`,
+`Landscape`, `Margins` - top, right, bottom, left in points -,
+`Header`, `Footer`); `Configuration.PageHeaders` expands a header or
+footer as the classic Notepad does (`&f` the file's name, `&p` the page,
+`&P` the pages, `&d`/`&D` the date short and long, `&t`/`&T` the time,
+`&w` the title, `&u` the address, `&l` `&c` `&r` or `&b` the part to
+the left, centre or right, `&&` an ampersand); `Configuration.PageRanges`
+reads page ranges ("1-3,5,8-": `ParsePageRanges`, `PagesInRanges`) and
+orders the pages printed (`PrintedPageOrder`: copies, collated or each
+page's copies together, front to back or back to front);
+`Configuration.Printers` the printers (`SystemPrinters`: the system's
+one printer, Save as PDF, which writes the pages as a PDF file the user
+names; the default one in `Printing/DefaultPrinter`) and a print job
+(printer, print to file, range, copies, collate, order, page setup;
+`PagesToPrint`). `Controls.PageSetupDialog` (`EditPageSetup`) is the
+page setup dialog: a picture of the page (`Controls.PagePreview`: the
+sheet in its shape, the margins dotted, grey lines for the text and the
+header and footer), Paper (size and source, as the printer has them),
+Orientation, Margins in the user's units (OK refuses one that is no
+number, under the minimum or leaves less than an inch), Header and
+Footer boxes (with `PageSetupHeaderFooter`; or with
+`PageSetupHeaderFooterPlaces` a choice for each side's left, centre and
+right, the browser's), Printer... (`Controls.PrinterChoice`: the printer
+with its status, type, where and comment, `Controls.PrinterDetails`,
+and Properties), Help, and room for a program's own group (`ExtraBox`:
+the browser's scale and backgrounds, Paint's scaling and centering);
+options grey the paper, orientation, margins or printer, or hide the
+picture. `Controls.PrintDialog` (`ChoosePrintJob`) is the print
+dialog: Select Printer (a list view of the printers, the chosen one's
+details, Print to file, Preferences - `Controls.PrinterPreferences`:
+Layout with orientation and page order, Paper with size and source -
+and Find Printer..., `Controls.FindPrinterDialog`: printers by name
+and location), Page Range (All, Selection, Current Page, Pages with a
+range typed, checked against the program's first and last page),
+Copies (a number box and Collate with its picture,
+`Controls.CollatePicture`), and Print, Cancel and Apply (which keeps
+the choices without printing: `Applied`, `AppliedJob`); a program adds
+pages of its own (`AddPage`: the browser's Options). Enter or a double
+click on a printer prints. Notepad and Paint print with them (File >
+Page Setup..., File > Print..., Ctrl+P), and the browser's page setup
+and print dialogs are them.
 
 Mnemonics: an ampersand in a caption marks the next character as the
 control's mnemonic ("&File", "&OK"; "&&" is an ampersand itself).
@@ -966,11 +1129,14 @@ by a header click (as numbers), a Ctrl+click and a Shift+click
 selection, and large icons (the stock document's lines on the screen;
 a Ctrl+click needs a key held, so the test holds it through QMP).
 `dialogtour` opens each common dialog from a button and prints the
-choice, and where the dialog's controls are when it appears (and the
-file dialogs' rows for each folder shown); the input test opens /etc
-and takes passwd in the open dialog, types a name in the save dialog,
-refuses to replace an existing file there, and picks a basic colour, a
-size and bold.
+choice, and where the dialog's controls are when it appears (the file
+dialogs' items, toolbar buttons, places and name box for each folder
+shown, and the folder browser's nodes and buttons); the input test opens
+/etc and takes passwd in the open dialog, types a name in the save
+dialog, refuses to replace an existing file there, chooses a folder in
+the folder browser, picks a basic colour (green, the 19th), a size and
+bold, turns the page to landscape in the page setup (Letter's margins
+kept) and prints pages 2-3 twice, collated (2,3,2,3).
 It also chooses Help > About from the keyboard four ways (Alt+H and
 Enter, Alt+H and the item's letter, F10 then Right and Down, Alt alone
 then Right and Down).
@@ -982,10 +1148,17 @@ stayed inactive, and that Enter still went to the box.
 `notepad` is the plain text editor (its units in `userland/apps/notepad`): a
 `TTextEdit` filling the window, titled with the file's name
 ("Untitled" for a new one), a menu bar (File: New, Open, Save, Save As,
-Exit; Edit: Undo, Redo, Cut, Copy, Paste, Delete, Find, Find Next,
+Page Setup, Print, Exit; Edit: Undo, Redo, Cut, Copy, Paste, Delete, Find, Find Next,
 Replace, Go To, Select All, Time/Date; Format: Word Wrap, Font; View:
 Status Bar; Help: About) with accelerators for the usual keys, and a
-status bar with the caret's line and column. New, Open, Exit and the
+status bar with the caret's line and column. Find and Replace open
+the find or replace dialog beside the text, modeless (one per window,
+kept while it is open; Ctrl+F or Ctrl+H brings it forward, starting
+with the selection when it is on one line), with whole words and match
+case (and the find dialog's direction); F3 finds again with what the
+open dialog says, or what was used last; "Cannot find" is said in a
+message box owned by the dialog. Replace replaces the match selected
+(if it is one) and selects the next. New, Open, Exit and the
 close button ask first whether to save changes (Yes, No, Cancel). Files
 are UTF-8 with lines ending in line feeds; a file whose first line ends
 with a carriage return and a line feed is read with every such pair a
@@ -997,7 +1170,9 @@ undo and redo, matches, word wrap's rows, the answer to saving), and
 the input test drives it from the keyboard: it opens /etc/passwd from
 the command line, types at its end, undoes the last word and redoes it,
 saves as /tmp/note.txt through the save dialog (reading the file back
-over the serial shell), finds a word and finds it again with F3, wraps
+over the serial shell), finds a word in the find dialog and, with the
+dialog closed, finds it again with F3, prints it (Ctrl+P, Enter, and
+Enter in the save dialog: /tmp/note.pdf, read back as a PDF), wraps
 a long line of a new document into rows (Home going to the start of
 the caret's row), and on Exit cancels the question to save, then
 answers No. Word wrap, the status bar and the font are kept in the
@@ -1006,3 +1181,13 @@ are chosen, and Notepad starts with them (it prints `settings word-wrap
 on|off, status-bar on|off, font ...`, and again when the settings
 change while it runs and differ from the window's); the input test turns word wrap on,
 ends Notepad and checks that the next one starts with it on.
+Printing (`Notepad.PrintCommands`, `Notepad.Printing`) uses the page
+setup kept in `Notepad/PageSetup` (header `&f`, footer `Page &p` until
+changed): the text in the editor's family and size (a bitmap family
+prints with DejaVu Sans Mono, the outlines it lacks), tabs every eight
+columns, long lines wrapped at the printable width, as many lines a
+page as the margins leave room for, the header and footer centred in
+the margins unless placed; the print dialog knows the page count, and
+Selection prints only what is selected. The PDF (libpdf's writer, the
+font embedded) is saved where a save dialog says, beside the document
+and named after it at first.

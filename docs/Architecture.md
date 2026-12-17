@@ -483,6 +483,7 @@ libwindowing and libcontrols: windows, controls, themes, dialogs
   - Hints ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
   - Timers ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
   - Pictures ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
+  - Page setup and printing ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
 
 ### [Desktop applications](architecture/applications.md)
 
@@ -1277,5 +1278,23 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
   - Element zapper and picker ([in The browser's interface](architecture/content-blocking.md#the-browsers-interface))
   - Logger and dashboard ([in The browser's interface](architecture/content-blocking.md#the-browsers-interface))
 - [Still to do](architecture/content-blocking.md#still-to-do)
+
+### [Games](architecture/games.md)
+
+The games in Programs > Games: libcards (vector cards, card backs, the felt table), Solitaire, Blackjack, Checkers, and the arcade games Shardfield and Stackwell with the library support they added
+
+- [Arcade games](architecture/games.md#arcade-games)
+  - Shardfield ([in Arcade games](architecture/games.md#arcade-games))
+  - Frame and input ([in Arcade games](architecture/games.md#arcade-games))
+  - Sounds ([in Arcade games](architecture/games.md#arcade-games))
+  - Scores ([in Arcade games](architecture/games.md#arcade-games))
+  - Menus ([in Arcade games](architecture/games.md#arcade-games))
+  - [Shardfield](architecture/games.md#shardfield)
+  - [Stackwell](architecture/games.md#stackwell)
+- [libcards](architecture/games.md#libcards)
+- [Solitaire](architecture/games.md#solitaire)
+- [Blackjack](architecture/games.md#blackjack)
+- [Checkers](architecture/games.md#checkers)
+- [Testing](architecture/games.md#testing)
 
 <!-- index:end -->

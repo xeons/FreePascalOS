@@ -17,15 +17,19 @@
 }
 
 {
-  The print dialog (File > Print...) and Page Setup (File > Page
-  Setup...): one dialog, Page Setup without the destination and the
-  range. The system has no printers, so the destination is Save as PDF.
-  - Print range: all pages, or pages from .. to;
-  - Page: paper, orientation, scale, margins, and whether the page's
-    own @page size and margins win;
-  - Headers and footers: left, centre and right of each (blank, title,
-    address, date, page number, page n of m), like Firefox's;
-  - Print background colours and images.
+  The browser's print dialog (File > Print...) and Page Setup (File >
+  Page Setup...), the system's own (Controls.PrintDialog, Controls.
+  PageSetupDialog) with the web's choices added:
+
+  - Page Setup: paper, source, orientation and margins in the user's
+    units with the page's picture, the header's and footer's left,
+    centre and right (blank, title, address, date, page number, page n
+    of m, as Firefox has them), and Options: the scale, background
+    colours and images, and whether the page's own @page size and
+    margins win;
+  - Print: the printer (Save as PDF), its preferences (paper and
+    orientation), the pages (all, or ranges such as 1-3,5), copies and
+    collation, and an Options page with the same three choices.
 }
 unit Browser.PrintDialog;
 
@@ -38,7 +42,8 @@ uses
   Windowing.Windows,
   WebView.PrintSettings;
 
-{ The print dialog; True (Settings changed) on Print. }
+{ The print dialog; True (Settings changed) on Print. Settings' pages,
+  copies and order are this print's. }
 function EditPrintSettings(Owner: TWindow; var Settings: TPrintSettings): Boolean;
 { Page Setup; True (Settings changed) on OK. }
 function EditPageSetup(Owner: TWindow; var Settings: TPrintSettings): Boolean;
@@ -47,70 +52,80 @@ implementation
 
 uses
   SysUtils,
+  Configuration.PaperSizes,
+  Configuration.PageSetup,
+  Configuration.PageHeaders,
+  Configuration.PageRanges,
+  Configuration.Printers,
   Controls.Base,
   Controls.Labels,
-  Controls.Panels,
   Controls.Toggles,
-  Controls.ComboBox,
   Controls.NumericUpDown,
-  Controls.CommonDialogs;
+  Controls.PageSetupDialog,
+  Controls.PrintDialog;
 
-const
-  DialogWidth = 470;
-  MarginNames: array[0..3] of string = ('Default (0.5 in)', 'None', 'Narrow (0.25 in)', 'Wide (1 in)');
-  MarginPoints: array[0..3] of Double = (36, 0, 18, 72);
-  PlaceNames: array[0..2] of string = ('Left', 'Centre', 'Right');
+var
+  { Where the paper comes from: the web view has no use for it, the
+    dialogs show it. }
+  PaperSource: TPaperSource = SourceAutomatic;
 
 type
-  TPrintDialog = class(TCommonDialog)
+  { The web's own choices, on a page or group of either dialog. }
+  TWebPrintOptions = class
   public
-    AllPages, SomePages: TRadioButton;
-    FromPage, ToPage: TNumericUpDown;
-    Paper, Margins: TComboBox;
-    Portrait, Landscape: TRadioButton;
     ScaleNumber: TNumericUpDown;
     PageRules, Backgrounds: TCheckBox;
-    Headers, Footers: array[0..2] of TComboBox;
-    procedure RangeEdited(Sender: TControl);
+    procedure Build(Parent: TControl; constref Settings: TPrintSettings);
+    procedure Take(var Settings: TPrintSettings);
   end;
 
-procedure TPrintDialog.RangeEdited(Sender: TControl);
-begin
-  SomePages.Checked := True;
-end;
-
-function AddLabel(Parent: TControl; const Text: string; Left, Top, Width: LongInt): TLabel;
-begin
-  Result := TLabel.Create(Parent);
-  Result.Text := Text;
-  Result.SetBounds(Left, Top + 3, Width, 18);
-end;
-
-function AddRadio(Parent: TControl; const Text: string; Left, Top, Width: LongInt): TRadioButton;
-begin
-  Result := TRadioButton.Create(Parent);
-  Result.Text := Text;
-  Result.SetBounds(Left, Top, Width, 20);
-end;
-
-function AddCombo(Parent: TControl; const Items: array of string; Left, Top, Width: LongInt): TComboBox;
+procedure TWebPrintOptions.Build(Parent: TControl; constref Settings: TPrintSettings);
 var
-  Index: Integer;
+  Caption: TLabel;
 begin
-  Result := TComboBox.Create(Parent);
-  for Index := 0 to High(Items) do
-    Result.Items.Add(Items[Index]);
-  Result.SetBounds(Left, Top, Width, 22);
-  Result.ItemIndex := 0;
+  Caption := TLabel.Create(Parent);
+  Caption.Text := '&Scale (%):';
+  Caption.SetBounds(12, 23, 80, 18);
+  ScaleNumber := TNumericUpDown.Create(Parent);
+  ScaleNumber.SetRange(30, 200);
+  ScaleNumber.Value := Settings.Scale;
+  ScaleNumber.SetBounds(96, 20, 70, 22);
+  Backgrounds := TCheckBox.Create(Parent);
+  Backgrounds.Text := 'Print &background colors and images';
+  Backgrounds.SetBounds(190, 21, 220, 20);
+  Backgrounds.Checked := Settings.PrintBackgrounds;
+  PageRules := TCheckBox.Create(Parent);
+  PageRules.Text := 'Use the page''s own page si&ze and margins (@page)';
+  PageRules.SetBounds(12, 48, 400, 20);
+  PageRules.Checked := Settings.UsePageRules;
 end;
 
-function AddNumber(Parent: TControl; Minimum, Maximum, Value: Double; Left, Top, Width: LongInt): TNumericUpDown;
+procedure TWebPrintOptions.Take(var Settings: TPrintSettings);
 begin
-  Result := TNumericUpDown.Create(Parent);
-  Result.Minimum := Minimum;
-  Result.Maximum := Maximum;
-  Result.Value := Value;
-  Result.SetBounds(Left, Top, Width, 22);
+  Settings.Scale := ScaleNumber.IntegerValue;
+  Settings.PrintBackgrounds := Backgrounds.Checked;
+  Settings.UsePageRules := PageRules.Checked;
+end;
+
+function PageSetupOf(constref Settings: TPrintSettings): TPageSetup;
+begin
+  Result := DefaultPageSetup(UserMeasurementUnits, '', '');
+  Result.Paper := Settings.Paper;
+  Result.Source := PaperSource;
+  Result.Landscape := Settings.Landscape;
+  Result.Margins := MakeMargins(Settings.MarginTop, Settings.MarginRight, Settings.MarginBottom,
+    Settings.MarginLeft);
+end;
+
+procedure TakePageSetup(constref Setup: TPageSetup; var Settings: TPrintSettings);
+begin
+  Settings.Paper := Setup.Paper;
+  PaperSource := Setup.Source;
+  Settings.Landscape := Setup.Landscape;
+  Settings.MarginTop := Setup.Margins.Top;
+  Settings.MarginRight := Setup.Margins.Right;
+  Settings.MarginBottom := Setup.Margins.Bottom;
+  Settings.MarginLeft := Setup.Margins.Left;
 end;
 
 function FieldNames: TStringArray;
@@ -123,163 +138,92 @@ begin
     Result[Ord(Field)] := HeaderFooterFieldName(Field);
 end;
 
-function PaperNames: TStringArray;
+function EditPageSetup(Owner: TWindow; var Settings: TPrintSettings): Boolean;
 var
-  Kind: TPaperKind;
+  Dialog: TPageSetupDialog;
+  Options: TWebPrintOptions;
+  Place: THeaderPlace;
 begin
-  Result := nil;
-  SetLength(Result, Ord(High(TPaperKind)) + 1);
-  for Kind := Low(TPaperKind) to High(TPaperKind) do
-    Result[Ord(Kind)] := PaperName(Kind);
-end;
-
-function MarginChoice(constref Settings: TPrintSettings): Integer;
-var
-  Index: Integer;
-begin
-  Result := 0;
-  for Index := 0 to High(MarginPoints) do
-    if (Abs(Settings.MarginTop - MarginPoints[Index]) < 0.5) and (Abs(Settings.MarginLeft - MarginPoints[Index]) < 0.5) then
-      Exit(Index);
-end;
-
-function RunDialog(Owner: TWindow; var Settings: TPrintSettings; WithRange: Boolean): Boolean;
-var
-  Dialog: TPrintDialog;
-  Group: TGroupBox;
-  Top, Height, Place: Integer;
-  Fields: TStringArray;
-begin
-  Height := 336;
-  if WithRange then
-    Height := Height + 88;
-  if WithRange then
-    Dialog := TPrintDialog.CreateDialog('Print', DialogWidth, Height, Owner)
-  else
-    Dialog := TPrintDialog.CreateDialog('Page Setup', DialogWidth, Height, Owner);
+  Dialog := TPageSetupDialog.CreatePageSetupDialog('Page Setup', PageSetupOf(Settings),
+    [PageSetupHeaderFooterPlaces], Owner, 78);
+  Options := TWebPrintOptions.Create;
   try
-    Top := DialogMargin;
-    if WithRange then
+    Dialog.SetPlaceChoices(FieldNames);
+    for Place := Low(THeaderPlace) to High(THeaderPlace) do
     begin
-      AddLabel(Dialog.Root, 'Printer:', DialogMargin, Top, 80);
-      AddLabel(Dialog.Root, 'Save as PDF (there are no printers on this system)', 96, Top, 360);
-      Inc(Top, 28);
-      Group := TGroupBox.Create(Dialog.Root);
-      Group.Text := 'Print range';
-      Group.SetBounds(DialogMargin, Top, DialogWidth - 2 * DialogMargin, 54);
-      Dialog.AllPages := AddRadio(Group, '&All pages', 12, 22, 120);
-      Dialog.SomePages := AddRadio(Group, 'Pa&ges', 140, 22, 70);
-      Dialog.FromPage := AddNumber(Group, 1, 9999, 1, 214, 21, 70);
-      AddLabel(Group, 'to', 292, 21, 20);
-      Dialog.ToPage := AddNumber(Group, 1, 9999, 1, 318, 21, 70);
-      if Settings.FirstPage > 0 then
-      begin
-        Dialog.SomePages.Checked := True;
-        Dialog.FromPage.Value := Settings.FirstPage;
-        Dialog.ToPage.Value := Settings.LastPage;
-      end
-      else
-        Dialog.AllPages.Checked := True;
-      Dialog.FromPage.OnValueChanged := @Dialog.RangeEdited;
-      Dialog.ToPage.OnValueChanged := @Dialog.RangeEdited;
-      Inc(Top, 60);
+      Dialog.HeaderPlace[Place] := Ord(Settings.Header[Ord(Place)]);
+      Dialog.FooterPlace[Place] := Ord(Settings.Footer[Ord(Place)]);
     end;
-
-    Group := TGroupBox.Create(Dialog.Root);
-    Group.Text := 'Page';
-    Group.SetBounds(DialogMargin, Top, DialogWidth - 2 * DialogMargin, 136);
-    AddLabel(Group, 'Pa&per:', 12, 22, 90);
-    Dialog.Paper := AddCombo(Group, PaperNames, 110, 22, 200);
-    Dialog.Paper.ItemIndex := Ord(Settings.Paper);
-    AddLabel(Group, 'Orientation:', 12, 50, 90);
-    Dialog.Portrait := AddRadio(Group, 'P&ortrait', 110, 50, 100);
-    Dialog.Landscape := AddRadio(Group, '&Landscape', 214, 50, 110);
-    Dialog.Portrait.Checked := not Settings.Landscape;
-    Dialog.Landscape.Checked := Settings.Landscape;
-    AddLabel(Group, '&Scale (%):', 12, 78, 90);
-    Dialog.ScaleNumber := AddNumber(Group, 30, 200, Settings.Scale, 110, 78, 80);
-    AddLabel(Group, '&Margins:', 210, 78, 70);
-    Dialog.Margins := AddCombo(Group, MarginNames, 280, 78, 150);
-    Dialog.Margins.ItemIndex := MarginChoice(Settings);
-    Dialog.PageRules := TCheckBox.Create(Group);
-    Dialog.PageRules.Text := 'Use the page''s own page si&ze and margins (@page)';
-    Dialog.PageRules.SetBounds(12, 108, 400, 20);
-    Dialog.PageRules.Checked := Settings.UsePageRules;
-    Inc(Top, 142);
-
-    Group := TGroupBox.Create(Dialog.Root);
-    Group.Text := 'Headers and footers';
-    Group.SetBounds(DialogMargin, Top, DialogWidth - 2 * DialogMargin, 104);
-    Fields := FieldNames;
-    for Place := 0 to 2 do
-      AddLabel(Group, PlaceNames[Place], 80 + Place * 124, 18, 110);
-    AddLabel(Group, '&Header:', 12, 40, 66);
-    AddLabel(Group, '&Footer:', 12, 70, 66);
-    for Place := 0 to 2 do
-    begin
-      Dialog.Headers[Place] := AddCombo(Group, Fields, 80 + Place * 124, 40, 116);
-      Dialog.Headers[Place].ItemIndex := Ord(Settings.Header[Place]);
-      Dialog.Footers[Place] := AddCombo(Group, Fields, 80 + Place * 124, 70, 116);
-      Dialog.Footers[Place].ItemIndex := Ord(Settings.Footer[Place]);
-    end;
-    Inc(Top, 110);
-
-    Dialog.Backgrounds := TCheckBox.Create(Dialog.Root);
-    Dialog.Backgrounds.Text := 'Print &background colors and images';
-    Dialog.Backgrounds.SetBounds(DialogMargin + 4, Top + 2, 400, 20);
-    Dialog.Backgrounds.Checked := Settings.PrintBackgrounds;
-
-    Dialog.AddOkAndCancel(DialogWidth, Height);
-    if WithRange then
-      Dialog.OkButton.Text := '&Print';
+    Options.Build(Dialog.ExtraBox, Settings);
     Result := Dialog.Execute;
     if not Result then
       Exit;
-    if WithRange then
+    TakePageSetup(Dialog.Setup, Settings);
+    for Place := Low(THeaderPlace) to High(THeaderPlace) do
     begin
-      Settings.FirstPage := 0;
-      Settings.LastPage := 0;
-      if Dialog.SomePages.Checked then
-      begin
-        Settings.FirstPage := Dialog.FromPage.IntegerValue;
-        Settings.LastPage := Dialog.ToPage.IntegerValue;
-        if Settings.LastPage < Settings.FirstPage then
-          Settings.LastPage := Settings.FirstPage;
-      end;
+      if Dialog.HeaderPlace[Place] >= 0 then
+        Settings.Header[Ord(Place)] := THeaderFooterField(Dialog.HeaderPlace[Place]);
+      if Dialog.FooterPlace[Place] >= 0 then
+        Settings.Footer[Ord(Place)] := THeaderFooterField(Dialog.FooterPlace[Place]);
     end;
-    if Dialog.Paper.ItemIndex >= 0 then
-      Settings.Paper := TPaperKind(Dialog.Paper.ItemIndex);
-    Settings.Landscape := Dialog.Landscape.Checked;
-    Settings.Scale := Dialog.ScaleNumber.IntegerValue;
-    if Dialog.Margins.ItemIndex >= 0 then
-    begin
-      Settings.MarginTop := MarginPoints[Dialog.Margins.ItemIndex];
-      Settings.MarginRight := Settings.MarginTop;
-      Settings.MarginBottom := Settings.MarginTop;
-      Settings.MarginLeft := Settings.MarginTop;
-    end;
-    Settings.UsePageRules := Dialog.PageRules.Checked;
-    for Place := 0 to 2 do
-    begin
-      if Dialog.Headers[Place].ItemIndex >= 0 then
-        Settings.Header[Place] := THeaderFooterField(Dialog.Headers[Place].ItemIndex);
-      if Dialog.Footers[Place].ItemIndex >= 0 then
-        Settings.Footer[Place] := THeaderFooterField(Dialog.Footers[Place].ItemIndex);
-    end;
-    Settings.PrintBackgrounds := Dialog.Backgrounds.Checked;
+    Options.Take(Settings);
   finally
+    Options.Free;
     Dialog.Free;
   end;
 end;
 
-function EditPrintSettings(Owner: TWindow; var Settings: TPrintSettings): Boolean;
+{ The print's job as the dialog takes it. }
+function JobOf(constref Settings: TPrintSettings): TPrintJobSettings;
+var
+  Ranges: TPageRanges;
 begin
-  Result := RunDialog(Owner, Settings, True);
+  Result := DefaultPrintJobSettings(PageSetupOf(Settings));
+  Result.Copies := Settings.Copies;
+  Result.Collate := Settings.Collate;
+  if Settings.BackToFront then
+    Result.Order := OrderBackToFront;
+  if (Settings.PageRanges <> '') and ParsePageRanges(Settings.PageRanges, Ranges) then
+  begin
+    Result.Range := RangePages;
+    Result.Pages := Ranges;
+    Result.PagesText := Settings.PageRanges;
+  end;
 end;
 
-function EditPageSetup(Owner: TWindow; var Settings: TPrintSettings): Boolean;
+procedure TakeJob(constref Job: TPrintJobSettings; var Settings: TPrintSettings);
 begin
-  Result := RunDialog(Owner, Settings, False);
+  TakePageSetup(Job.Page, Settings);
+  Settings.FirstPage := 0;
+  Settings.LastPage := 0;
+  Settings.PageRanges := '';
+  if Job.Range = RangePages then
+    Settings.PageRanges := PageRangesText(Job.Pages);
+  Settings.Copies := Job.Copies;
+  Settings.Collate := Job.Collate;
+  Settings.BackToFront := Job.Order = OrderBackToFront;
+end;
+
+function EditPrintSettings(Owner: TWindow; var Settings: TPrintSettings): Boolean;
+var
+  Dialog: TPrintDialog;
+  Options: TWebPrintOptions;
+begin
+  Dialog := TPrintDialog.CreatePrintDialog('Print', JobOf(Settings), [PrintShowFindPrinter], Owner);
+  Options := TWebPrintOptions.Create;
+  try
+    Options.Build(Dialog.AddPage('Options'), Settings);
+    Result := Dialog.Execute;
+    if Result then
+      TakeJob(Dialog.Job, Settings)
+    else if Dialog.Applied then
+      TakeJob(Dialog.AppliedJob, Settings);
+    if Result or Dialog.Applied then
+      Options.Take(Settings);
+  finally
+    Options.Free;
+    Dialog.Free;
+  end;
 end;
 
 end.

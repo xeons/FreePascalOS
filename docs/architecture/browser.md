@@ -544,20 +544,32 @@ session" starts that way.
 - Printing (`Browser.Printing`, `Browser.PrintDialog`,
   `Browser.PrintPreview`). The system has no printers, so a print is
   saved as a PDF. File > Print... (Ctrl+P, the toolbar's Print, and the
-  page's `window.print()`) shows the print dialog: the destination
-  (Save as PDF), the range (all pages, or from .. to), paper,
-  orientation, scale, margins (default 0.5 in, none, narrow, wide), the
-  page's own `@page` size and margins, the header's and footer's three
-  fields, and background colours and images (off by default, as in
-  Firefox). Print asks the view for the PDF and a save dialog (in
-  Downloads, named after the title) writes it. File > Page Setup... is
-  the same dialog without the destination and range. File > Print
+  page's `window.print()`) shows the system's print dialog
+  (`Controls.PrintDialog`): the printer (Save as PDF), the range (all
+  pages, the current page, or pages such as "1-3,5"), copies and
+  collation, the printer's preferences (orientation, page order, paper)
+  and an Options page of the browser's own (scale, background colours
+  and images - off by default, as in Firefox -, the page's own `@page`
+  size and margins); Apply keeps the choices for the session without
+  printing. File > Page Setup... is the system's page setup dialog
+  (`Controls.PageSetupDialog`: paper and source, orientation, margins in
+  the user's units, the header's and footer's three fields each a choice
+  of title, address, date, page, page of pages or nothing, the page's
+  picture, Printer...) with the same options under it. Print asks the
+  view for the PDF (the range, copies, collation and order travel in the
+  print request: `TIpcPrintRequest`'s `PageRanges`, `Copies`, `Collate`,
+  `BackToFront`, protocol version 10; `WebView.PrintJob` lays the pages
+  out in `PrintedPages`' order) and a save dialog (in Downloads, named
+  after the title) writes it. Paper sizes and page ranges are
+  libconfiguration's (`Configuration.PaperSizes`,
+  `Configuration.PageRanges`). File > Print
   Preview opens a window with Firefox 3.6's preview toolbar (Print...,
   Page Setup..., first, previous, next and last page with "Page n of
   m", the scale, portrait or landscape, Close; Page Up, Page Down, Home,
   End, Escape); it shows the pages of the same PDF drawn by libpdf, so
   it is what Print saves, and prints again when the scale, orientation
-  or page setup change. The settings are the session's (not saved).
+  or page setup change. The settings are the session's (not saved;
+  the range and copies only for the print they were chosen for).
   Replies come back by view (`PrintArrived`) to whoever asked; dialogs
   that follow a reply run from a timer, after the content process's
   message or the page's script.

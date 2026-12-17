@@ -38,7 +38,7 @@ implementation
 
 uses
   SysUtils, Classes, Math, TestChecks, Web.Dom, Web.Layout.Document, Pdf.Document, Pdf.TextExtraction, Pdf.Renderer,
-  WebView.PrintSettings, WebView.PrintPagination, WebView.PageRules, WebView.PrintJob, WebLayoutTest.Pages;
+  Configuration.PaperSizes, WebView.PrintSettings, WebView.PrintPagination, WebView.PageRules, WebView.PrintJob, WebLayoutTest.Pages;
 
 const
   PrintPage =

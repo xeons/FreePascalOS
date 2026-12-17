@@ -62,13 +62,14 @@ procedure RenameInLists(const OldPath, NewPath: string);
 implementation
 
 uses
+  Controls.StandardPlaces,
   Configuration.Settings,
   Configuration.Locations,
   FileManager.Paths,
   FileManager.Locations;
 
 const
-  ListKeys: array[TUserList] of string = ('Files/Pinned', 'Files/Favorites', 'Files/Recent', 'Files/SearchHistory');
+  ListKeys: array[TUserList] of string = ('Files/Pinned', 'Files/Favorites', RecentFilesKey, 'Files/SearchHistory');
   { Written once, so unpinning everything stays unpinned. }
   PinnedStartedKey = 'Files/PinnedStarted';
 

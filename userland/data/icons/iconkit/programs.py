@@ -352,3 +352,74 @@ def draw_generic(pen):
     ctx.transform(face)
     gear(pen, width / 2, -height / 2 + 2.5, 8.0 if not pen.small else 9.0, '#8f99aa', 8)
     ctx.restore()
+
+
+def translucent(pen, colour, alpha):
+    return pen.linear(0, 0, 0, 1, [(0, (colour, alpha)), (1, (colour, alpha))])
+
+
+@icon('app-shardfield', 'Shardfield')
+def draw_shardfield(pen):
+    # A square of deep space: a jagged amber rock glowing at the lower
+    # left, a cyan dart of a ship climbing to the upper right on a
+    # flame, a few stars.
+    ctx = pen.ctx
+    pen.shape(rect_path(3.0, 3.0, 42.0, 42.0, 7.0), pen.vertical('#141a44', '#05071a', 3, 45), '#03040c')
+    if not pen.small:
+        for x, y, r in ((12.0, 9.0, 0.8), (38.0, 34.0, 0.7), (24.0, 21.0, 0.6), (8.0, 24.0, 0.6), (40.0, 9.0, 0.6)):
+            pen.shape(circle_path(x, y, r), '#dfe6ff')
+    rock = [(7.5, 30.0), (11.0, 25.0), (14.5, 27.0), (18.0, 23.5), (23.5, 27.5), (21.0, 31.5), (24.0, 36.0),
+            (18.5, 40.5), (14.0, 38.0), (9.5, 39.5), (8.5, 35.0)]
+    if pen.small:
+        rock = [(7.0, 28.0), (14.0, 22.0), (22.0, 27.0), (21.0, 37.0), (12.0, 41.0), (7.0, 36.0)]
+    for width, alpha in ((4.0, 0.25), (2.2, 0.5)):
+        ctx.new_path()
+        pen.polygon(rock)
+        pen.stroke(('#ffb547', alpha), width)
+    pen.shape(poly_path(rock), translucent(pen, '#ffb547', 0.18), '#ffe2a8', pen.line * 1.2)
+    ctx.save()
+    ctx.translate(31.0, 18.0)
+    ctx.rotate(math.radians(40))
+    scale = 0.95 if not pen.small else 1.15
+    ctx.scale(scale, scale)
+    flame = [(-3.5, 7.0), (0.0, 15.0), (3.5, 7.0)]
+    pen.shape(poly_path(flame), translucent(pen, '#ffb347', 0.85), None)
+    ship = [(0.0, -13.0), (4.0, -1.5), (9.0, 8.5), (2.8, 5.0), (-2.8, 5.0), (-9.0, 8.5), (-4.0, -1.5)]
+    for width, alpha in ((5.0, 0.22), (2.6, 0.45)):
+        ctx.new_path()
+        pen.polygon(ship)
+        pen.stroke(('#5cf2ff', alpha), width)
+    pen.shape(poly_path(ship), translucent(pen, '#5cf2ff', 0.3), '#d8fdff', pen.line * 1.2)
+    ctx.restore()
+
+
+@icon('app-stackwell', 'Stackwell')
+def draw_stackwell(pen):
+    # A well seen from the front: a slate frame, glazed tiles stacked in
+    # it in Stackwell's colours, a piece coming down above them.
+    pen.shape(rect_path(5.0, 4.0, 38.0, 40.0, 6.0), pen.vertical('#2a3050', '#11131e', 4, 44), '#0a0c14')
+    pen.shape(rect_path(10.0, 8.0, 28.0, 32.0, 2.0), '#141826', '#3a4266', pen.thin)
+    cell = 5.6
+    left, bottom = 10.0, 40.0
+    rows = [
+        ['#4ea8f5', '#4ea8f5', None, '#f4b942', '#9b6bf2'],
+        ['#2ec4b6', '#4ea8f5', '#ff7a59', '#f4b942', '#9b6bf2'],
+        ['#2ec4b6', '#7ed957', '#ff7a59', '#f2547d', '#f2547d'],
+    ]
+    if pen.small:
+        rows = rows[1:]
+    for row_index, row in enumerate(reversed(rows)):
+        for column, colour in enumerate(row):
+            if colour is None:
+                continue
+            x = left + column * cell
+            y = bottom - (row_index + 1) * cell
+            pen.shape(rect_path(x + 0.4, y + 0.4, cell - 0.8, cell - 0.8, 1.3),
+                      pen.vertical(lighter(colour, 0.35), colour, y, y + cell), darker(colour, 0.4), pen.thin)
+    piece = [(1, 0), (2, 0), (2, 1), (3, 1)] if not pen.small else [(1, 0), (2, 0), (2, 1)]
+    top = 12.0
+    for column, row in piece:
+        x = left + column * cell
+        y = top + row * cell
+        pen.shape(rect_path(x + 0.4, y + 0.4, cell - 0.8, cell - 0.8, 1.3),
+                  pen.vertical(lighter('#f2547d', 0.35), '#f2547d', y, y + cell), darker('#f2547d', 0.4), pen.thin)

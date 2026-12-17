@@ -89,6 +89,7 @@ type
 implementation
 
 uses
+  Controls.StandardPlaces,
   SysUtils,
   Drawing.Rectangles,
   Windowing.Theme,

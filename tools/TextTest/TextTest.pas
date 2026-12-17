@@ -253,6 +253,30 @@ begin
       MatchStart, MatchEnd);
     Check('nothing after the last', not Found);
     Check('text matches ignoring case', TextMatches('Fox', 'fOX', False) and not TextMatches('Fox', 'fOX', True));
+    Lines.Clear;
+    Lines.Add('other theme the');
+    Lines.Add('bathe, the_x the.');
+    Found := FindInLines(Lines, 'the', MakePosition(0, 0), MakeSearchOptions(False, SearchDown, True),
+      MatchStart, MatchEnd);
+    CheckPosition('whole words skip "other" and "theme"', MatchStart, 0, 12);
+    Found := FindInLines(Lines, 'the', MakePosition(0, 15), MakeSearchOptions(False, SearchDown, True),
+      MatchStart, MatchEnd);
+    CheckPosition('...and "bathe" and "the_x" (an underscore is a word character)', MatchStart, 1, 13);
+    Found := FindInLines(Lines, 'the', MakePosition(1, 13), MakeSearchOptions(False, SearchUp, True),
+      MatchStart, MatchEnd);
+    CheckPosition('whole words searching up', MatchStart, 0, 12);
+    Found := FindInLines(Lines, 'the', MakePosition(1, 16), MakeSearchOptions(False, SearchDown, True),
+      MatchStart, MatchEnd);
+    Check('no whole word after the last without wrapping', not Found);
+    Found := FindInLines(Lines, 'the', MakePosition(1, 16), MakeSearchOptions(False, SearchDown, True, True),
+      MatchStart, MatchEnd);
+    CheckPosition('wrapping round goes on from the top', MatchStart, 0, 12);
+    Found := FindInLines(Lines, 'bat', MakePosition(0, 0), MakeSearchOptions(False, SearchUp, False, True),
+      MatchStart, MatchEnd);
+    CheckPosition('wrapping up from the start goes on from the bottom', MatchStart, 1, 0);
+    Found := FindInLines(Lines, 'oth', MakePosition(0, 2), MakeSearchOptions(False, SearchUp, False, True),
+      MatchStart, MatchEnd);
+    CheckPosition('...as far as where it started', MatchStart, 0, 0);
   finally
     Lines.Free;
   end;

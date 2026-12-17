@@ -66,6 +66,7 @@ implementation
 
 uses
   Math,
+  Configuration.PageRanges,
   Drawing.Colors,
   Font.Outlines,
   Web.Text.Fonts,
@@ -244,7 +245,8 @@ var
   Drawer: TDisplayListPdf;
   Decorator: TPageDecorator;
   Canvas: TPdfCanvas;
-  Page: Integer;
+  Page, Printed: Integer;
+  Order: TPageNumbers;
 begin
   Result := Default(TPrintOutput);
   Geometry := SettingsGeometry(Settings);
@@ -289,10 +291,12 @@ begin
     Decorator.Date := FormatDateTime('yyyy-mm-dd hh:nn', Now);
     Decorator.PageCount := Result.PageCount;
     Decorator.Prepare(Drawer);
-    for Page := 0 to High(Tops) do
+    { The range, the order and the copies: a page may come more than
+      once. }
+    Order := PrintedPages(Settings, Length(Tops));
+    for Printed := 0 to High(Order) do
     begin
-      if not PageInRange(Settings, Page + 1) then
-        Continue;
+      Page := Order[Printed] - 1;
       if Page < High(Tops) then
         SliceHeight := Tops[Page + 1] - Tops[Page]
       else

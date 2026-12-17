@@ -202,9 +202,10 @@ begin
   Settings := RememberedTerminalSettings;
   DefaultTextColor := Settings.TextColor;
   DefaultBackgroundColor := Settings.BackgroundColor;
-  if Settings.FontPointTenths <> TerminalPointTenths then
+  if (Settings.FontPointTenths <> TerminalPointTenths) or (Settings.FontFamily <> TerminalFontFamily) then
   begin
     TerminalPointTenths := Settings.FontPointTenths;
+    TerminalFontFamily := Settings.FontFamily;
     FView.SizeForGrid(FView.Emulator.Screen.Rows, FView.Emulator.Screen.Columns, Width, Height);
     SetClientSize(Unscaled(Width), Unscaled(Height));
   end;

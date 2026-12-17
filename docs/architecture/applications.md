@@ -55,7 +55,15 @@ the file dialog, or dropped on the window from the file manager) and
 save as their extension says (`Paint.FileFormats`,
 `Paint.PictureFiles`: PNG, also for a name without one; BMP; JPEG with
 a quality, put on white; GIF; TIFF; WebP); New, Open, a drop and closing
-ask to save changes first, as Notepad does. The pixel grid, the status
+ask to save changes first, as Notepad does. File > Page Setup and
+File > Print (Ctrl+P; `Paint.PrintCommands`, `Paint.Printing`) print
+the picture as the classic Paint does: the system's page setup dialog
+with Paint's Scaling (Adjust to a percentage of its size at 96 pixels
+an inch, or Fit to one page) and Centering (across, down) under it,
+kept in `Paint/PageSetup` and `Paint/Print/Scale`, `CenterAcross`,
+`CenterDown`; a picture larger than the page at its scale goes over
+as many pages as it needs, across then down, each the print dialog's
+page; the PDF is saved where a save dialog says. The pixel grid, the status
 bar, the JPEG quality, the last new size and the text's font are kept
 in the user's settings (group `Paint`). It is in the Start menu (and on
 the desktop, where a picture dropped on its icon opens in it).
@@ -98,7 +106,10 @@ own controls, icons and themes (Sunrise and Classic). PLACE is a folder
   archive (`/home/a/src.zip/docs`), or search results. Each has an
   address, a title, an icon and its breadcrumb segments. The standard
   folders (Desktop, Documents, Downloads, Pictures, Music, Videos) are
-  made in the home folder if missing.
+  made in the home folder if missing; they, the volumes' captions and
+  icons and the recent files are in libcontrols
+  (`Controls.StandardPlaces`), shared with the file dialogs, as are the
+  file times' texts (`Controls.FileTimes`).
 - **Pages** (`FileManager.Sources`): Home shows the pinned folders
   (the standard folders until the user changes the list), the
   favourite files and the recent files (opened from the file manager)
@@ -194,9 +205,13 @@ own controls, icons and themes (Sunrise and Classic). PLACE is a folder
   PATH` opens a path as a double click would, `--open-with PATH` asks
   which program, `--properties PATH` shows the properties dialog and
   `--compress PATH...` makes a ZIP file beside the first path with the
-  progress dialog, each without a window of its own and ending when done.
-  The desktop opens files, shows their properties and sends them to a
-  compressed folder this way.
+  progress dialog; `--trash PATH...` and `--delete PATH...` move to the
+  recycle bin or delete for good, `--copy-to FOLDER PATH...` and
+  `--move-to FOLDER PATH...` copy or move (with the conflict dialog),
+  each without a window of its own and ending when done. The desktop
+  opens files, shows their properties and sends them to a compressed
+  folder this way; the file dialogs delete, paste and drop files this
+  way (`Controls.ShellCommands`).
 - **File operations** run one after another on a thread
   (`FileManager.OperationRunner`, `FileManager.OperationWorker`): copy,
   move (a rename within a volume), delete for good, move to the recycle
@@ -338,7 +353,11 @@ arguments: the desktop's Run as administrator is `terminal -e /bin/su
   Alt as an ESC first). The mouse selects (`Terminal.Selection`, kept on
   its text while output scrolls); Ctrl+Shift+C copies, Ctrl+Shift+V or
   Shift+Insert pastes (line ends sent as CR), and a right click offers
-  Copy, Paste and Select All (`Controls.EditCommands`'s menu); the
+  Copy, Paste and Select All, Font... (the font dialog with only
+  monospaced families, their sizes and the text colour) and Text Color...
+  and Background Color... (the colour dialog) (`Terminal.ContextMenu`;
+  the choices go to `Terminal/FontFamily`, `FontSize`, `TextColor`,
+  `BackgroundColor`, which every open terminal takes at once); the
   wheel and Shift+Page Up/Down scroll back, and typing goes back to the
   bottom. A bell flashes the view.
 - `Terminal.Window`: the window holding them, 80 by 25 cells to start

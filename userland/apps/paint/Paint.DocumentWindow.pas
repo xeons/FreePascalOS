@@ -85,6 +85,8 @@ type
     destructor Destroy; override;
     { "Untitled", or the file's name. }
     function DocumentName: string;
+    { The picture's folder (the current one for a new picture). }
+    function DocumentFolder: string;
     procedure UpdateTitle;
     function ConfirmDiscard: Boolean;
     { A new white picture of Width x Height (no question asked). }
@@ -212,6 +214,11 @@ procedure TDocumentWindow.PictureReplaced;
 begin
   FSession.Editor.Forget;
   FSession.WholeImageChanged;
+end;
+
+function TDocumentWindow.DocumentFolder: string;
+begin
+  Result := StartFolder;
 end;
 
 function TDocumentWindow.StartFolder: string;

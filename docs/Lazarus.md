@@ -371,9 +371,9 @@ whole client area.
 |---|---|
 | `TOpenDialog`, `TSaveDialog` (`TWSFileDialog.ShowModal`) | `Controls.FileDialog`: `TOpenFileDialog` / `TSaveFileDialog` with a title and a start folder. `Filter` goes to `SetFilters` as it is ("Text|*.txt|All|*"), `FilterIndex` (1-based in the LCL) to `FilterIndex`, `DefaultExt` to `DefaultExtension`, `ofAllowMultiSelect` to `MultiSelect`. The results are `Path` (`FileName`) and `Paths` (`Files`). `ofOverwritePrompt` is always on for saving, and `ofFileMustExist` always on for opening. |
 | `TSelectDirectoryDialog` | `TChooseFolderDialog` / `ChooseFolder`. |
-| `TColorDialog` | `TColorDialog` / `ChooseColor` (`Color`, alpha `$FF`). |
-| `TFontDialog` | `TFontDialog.CreateControlFontDialog` / `ChooseControlFont(var TControlFont)`: every installed family by name, the size, bold, italic, underline and strike-out, shown in the sample. |
-| `TFindDialog`, `TReplaceDialog` | `TFindDialog` (`Controls.FindDialog`): find next, replace, replace all, match case, direction. |
+| `TColorDialog` | `TColorDialog.CreateColorDialog` (`Color`, alpha `$FF`; `CustomColors` "ColorA=RRGGBB".."ColorP" both ways, the system's own custom colours left alone; `cdFullOpen`, `cdPreventFullOpen`, `cdShowHelp`, `cdSolidColor`). |
+| `TFontDialog` | `TFontDialog.CreateFontDialogWith`: every installed family by name, the size, bold, italic, underline and strike-out, shown in the sample; with `fdEffects` `Font.Color` (`clDefault` as Automatic) and `Font.CharSet` as the script; `fdFixedPitchOnly`, `fdScalableOnly`, `fdNoFaceSel`, `fdNoStyleSel`, `fdNoSizeSel`, `fdLimitSize` (`MinFontSize`, `MaxFontSize`), `fdForceFontExist`, `fdNoSimulations`, `fdShowHelp`, and `fdApplyButton` (Apply gives `Font` the choice and calls `OnApplyClicked`). |
+| `TFindDialog`, `TReplaceDialog` | `TFindDialog` (`Controls.FindDialog`): find next, replace, replace all, match case, whole word, direction, `frShowHelp` (Help calls `OnHelpClicked`); what was typed is in the boxes' history. |
 | `MessageDlg`, `QuestionDlg`, `TTaskDialog` | `ShowMessageBox` / `ShowChoiceBox`. The LCL's own dialogs can be used where they need more. |
 
 ### Spin edits and buttons (`wsspin.pp`, `wsbuttons.pp`)
@@ -814,7 +814,7 @@ control children go into (`ClientControl`).
 | `TCustomTrayIcon` | `TFposWSCustomTrayIcon` | `Windowing.Notifications` | The icon's picture (`ShowNotificationIconPicture`, drawn by the desktop), hint, hiding, balloon hints as notifications, clicks and the popup menu. |
 | `TMainMenu`, `TPopupMenu`, `TMenuItem` | `TFposWSMainMenu`, `TFposWSPopupMenu`, `TFposWSMenuItem` | `TMenuBar`, `ShowPopupMenu`, `TMenuItem` | MDI menu merging (the bar built from the LCL's merged items, by `GroupIndex`, rebuilt before the form paints when the merge changes); items rebuilt where native menus only append; captions, shortcut text, visibility, checks and radio marks, enabled, right justified, icons; `LM_ACTIVATE` for a chosen item and for a submenu opening; the window grows by the menu bar. |
 | `TOpenDialog`, `TSaveDialog`, `TSelectDirectoryDialog`, `TColorDialog`, `TFontDialog` | `TFposWSOpenDialog` etc. | `Controls.FileDialog`, `TChooseFolderDialog`, `TColorDialog`, `ChooseControlFont` | Owned by the active form, in the native modal loop; filters, filter index, default extension, multi-select. |
-| `TFindDialog`, `TReplaceDialog` | (LCL hooks in `fposwsdialogs.pp`) | `Controls.FindDialog`, modeless | Find text, replace text, match case, whole word and direction in step with `Options` (`frHide*`, `frDisable*`); the buttons give `OnFind`/`OnReplace` with `frFindNext`, `frReplace` or `frReplaceAll`; closing gives `OnClose`. |
+| `TFindDialog`, `TReplaceDialog` | (LCL hooks in `fposwsdialogs.pp`) | `Controls.FindDialog`, modeless | Find text, replace text, match case, whole word and direction in step with `Options` (`frHide*`, `frDisable*`); the buttons give `OnFind`/`OnReplace` with `frFindNext`, `frReplace` or `frReplaceAll`; Help (`frShowHelp`) gives `OnHelpClicked`; closing gives `OnClose`. |
 | `TTreeView`, `TToolBar`, `TToolButton`, `THeaderControl`, `TCustomPanel`, `TNotebook`, `TUpDown`, `TCustomGrid`, `TSpeedButton`, `TSplitter`, `TShape`, `TImage`, `TBevel`, `TPaintBox`, `TLabel` | The LCL's own (on `TFposWSCustomControl` where windowed) | `TCanvasControl` or the parent's canvas | Drawn by the LCL, as on every widget set; buttons and arrows through the theme services. |
 
 ### Not done yet
@@ -824,6 +824,11 @@ control children go into (`ClientControl`).
   single-column lists only.
 - Memo scroll-bar styles: the native vertical bar shows when needed.
 - `TTaskDialog` is the LCL's own form.
+- `TPrintDialog`, `TPrinterSetupDialog` and `TPageSetupDialog`
+  (Printer4Lazarus, `components/printers`) have no FreePascalOS backend
+  yet: the native `Controls.PrintDialog` and `Controls.PageSetupDialog`
+  are there to map them onto, with a `TPrinter` whose canvas writes PDF
+  (the system's one printer, Save as PDF).
 - MDI children's icons and taskbar entries; the LCL has no window list
   menu to map.
 - Radial gradient brushes, raster operations other than inverting,

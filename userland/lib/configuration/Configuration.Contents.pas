@@ -66,7 +66,14 @@ uses
   Configuration.ProgramMenuLists,
   Configuration.ProgramMenuStore,
   Configuration.ProgramMenus,
-  Configuration.DesktopBackground;
+  Configuration.DesktopBackground,
+  Configuration.PaperSizes,
+  Configuration.PageSetup,
+  Configuration.PageHeaders,
+  Configuration.PageRanges,
+  Configuration.Printers,
+  Configuration.ScoreTables,
+  Configuration.HighScores;
 
 implementation
 

@@ -82,6 +82,7 @@ implementation
 
 uses
   Classes,
+  Configuration.PaperSizes,
   Controls.Timers,
   Controls.FileDialog,
   Controls.MessageBoxes,
@@ -243,10 +244,30 @@ begin
   FinishedJobs.Add(Job);
 end;
 
-procedure TPrintJob.AskSettings;
+{ The settings kept for the session: the pages and copies are one
+  print's. }
+procedure KeepSessionSettings(constref Settings: TPrintSettings);
 begin
-  if (View <> nil) and EditPrintSettings(Owner, BrowserPrintSettings) and (View <> nil) then
-    RequestPdf(View, BrowserPrintSettings, @Printed)
+  BrowserPrintSettings := Settings;
+  BrowserPrintSettings.PageRanges := '';
+  BrowserPrintSettings.FirstPage := 0;
+  BrowserPrintSettings.LastPage := 0;
+  BrowserPrintSettings.Copies := 1;
+  BrowserPrintSettings.Collate := True;
+  BrowserPrintSettings.BackToFront := False;
+end;
+
+procedure TPrintJob.AskSettings;
+var
+  Settings: TPrintSettings;
+  Chosen: Boolean;
+begin
+  Settings := BrowserPrintSettings;
+  Chosen := (View <> nil) and EditPrintSettings(Owner, Settings);
+  { Apply keeps the choices even when the dialog is cancelled. }
+  KeepSessionSettings(Settings);
+  if Chosen and (View <> nil) then
+    RequestPdf(View, Settings, @Printed)
   else
     FinishJob(Self);
 end;

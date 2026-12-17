@@ -77,7 +77,7 @@ uses
   Controls.FileNames,
   FileManager.Items,
   FileManager.FileTypes,
-  FileManager.TimeTexts,
+  Controls.FileTimes,
   FileManager.Permissions,
   FileManager.Paths;
 
