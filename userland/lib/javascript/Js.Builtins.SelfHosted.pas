@@ -78,8 +78,13 @@ const
     '    const usingSync = usingAsync === undefined || usingAsync === null ? asyncItems[iteratorSymbol] : undefined;'#10 +
     '    if ((usingAsync !== undefined && usingAsync !== null) || (usingSync !== undefined && usingSync !== null)) {'#10 +
     '      const result = isConstructor(C) ? construct(C, []) : arrayCreate(0);'#10 +
+    // The method was got once: for await is given an iterable that only
+    // hands out the iterator it makes.
+    '      const iterable = usingAsync !== undefined && usingAsync !== null ?'#10 +
+    '        { __proto__: null, [asyncIteratorSymbol]: () => apply(usingAsync, asyncItems, []) } :'#10 +
+    '        { __proto__: null, [iteratorSymbol]: () => apply(usingSync, asyncItems, []) };'#10 +
     '      let k = 0;'#10 +
-    '      for await (const value of asyncItems) {'#10 +
+    '      for await (const value of iterable) {'#10 +
     '        const mapped = mapping ? await apply(mapfn, thisArg, [value, k]) : value;'#10 +
     '        defineProperty(result, k, { value: mapped, writable: true, enumerable: true, configurable: true });'#10 +
     '        k++;'#10 +
@@ -212,6 +217,8 @@ begin
       Exit;
     R.Runtime.PushRoot(Builtins);
     Value := JsAsObject(Builtins).GetValue(R, R.Intern('fromAsync'));
+    { A built-in function, not an async one, for what it looks like. }
+    JsAsObject(Value).SetPrototype(R, R.Intrinsics[inFunctionPrototype]);
     R.Intrinsics[inArray].DefineData(R, R.Intern('fromAsync'), Value, PropertyHidden);
   finally
     R.Runtime.PopRoots(Mark);

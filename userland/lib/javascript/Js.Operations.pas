@@ -83,6 +83,8 @@ function UnaryArithmetic(R: TJsRealm; Opcode: TJsOpcode; Value: TJsValue): TJsVa
 function ConcatValues(R: TJsRealm; First, Second: TJsString): TJsValue;
 
 function GetIterator(R: TJsRealm; Value: TJsValue; Async: Boolean; out Iterator: TJsIteratorRecord): Boolean;
+{ The iterator Method (already got from Value) makes. }
+function GetIteratorFromMethod(R: TJsRealm; Value, Method: TJsValue; out Iterator: TJsIteratorRecord): Boolean;
 { The next value: False when the iterator is done (Value undefined) or
   threw (R.HasException). }
 function IteratorStep(R: TJsRealm; var Iterator: TJsIteratorRecord; out Value: TJsValue): Boolean;
@@ -657,7 +659,7 @@ end;
 
 function GetIterator(R: TJsRealm; Value: TJsValue; Async: Boolean; out Iterator: TJsIteratorRecord): Boolean;
 var
-  Method, Made: TJsValue;
+  Method: TJsValue;
   Sync: TJsIteratorRecord;
 begin
   Iterator.Iterator := JsUndefined;
@@ -693,6 +695,16 @@ begin
     ThrowNamingValue(R, ekType, '', Value, ' is not iterable');
     Exit(False);
   end;
+  Result := GetIteratorFromMethod(R, Value, Method, Iterator);
+end;
+
+function GetIteratorFromMethod(R: TJsRealm; Value, Method: TJsValue; out Iterator: TJsIteratorRecord): Boolean;
+var
+  Made: TJsValue;
+begin
+  Iterator.Iterator := JsUndefined;
+  Iterator.NextMethod := JsUndefined;
+  Iterator.Done := False;
   Made := R.Call(Method, Value, nil, 0);
   if Made = JsException then
     Exit(False);

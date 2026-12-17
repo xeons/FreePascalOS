@@ -380,7 +380,7 @@ begin
   if Arg(Args, ArgCount, 1) <> JsUndefined then
     if not ToIntegerOrInfinity(R, Args^[1], Number) then
       Exit(JsException);
-  Position := Trunc(Max(0, Min(Number, Text.Length)));
+  Position := Trunc(Max(Double(0), Min(Number, Double(Text.Length))));
   case Callee.Magic of
     0: Result := JsBoolean(StringRegionEquals(Text, Position, Search));
     1: Result := JsBoolean(StringRegionEquals(Text, Position - Search.Length, Search));
@@ -407,7 +407,7 @@ begin
   begin
     if not ToIntegerOrInfinity(R, Arg(Args, ArgCount, 1), Number) then
       Exit(JsException);
-    Position := Trunc(Max(0, Min(Number, Text.Length)));
+    Position := Trunc(Max(Double(0), Min(Number, Double(Text.Length))));
     Exit(JsInteger(StringIndexOf(Text, Search, Position)));
   end;
   if not ToDouble(R, Arg(Args, ArgCount, 1), Number) then
@@ -415,7 +415,7 @@ begin
   if IsNaNDouble(Number) then
     Position := Text.Length
   else
-    Position := Trunc(Max(0, Min(Int(Number), Text.Length)));
+    Position := Trunc(Max(Double(0), Min(Double(Int(Number)), Double(Text.Length))));
   Result := JsInteger(StringLastIndexOf(Text, Search, Position));
 end;
 
@@ -446,8 +446,8 @@ begin
         if Arg(Args, ArgCount, 1) <> JsUndefined then
           if not ToIntegerOrInfinity(R, Args^[1], B) then
             Exit(JsException);
-        Start := Trunc(Max(0, Min(A, Text.Length)));
-        Finish := Trunc(Max(0, Min(B, Text.Length)));
+        Start := Trunc(Max(Double(0), Min(Double(A), Double(Text.Length))));
+        Finish := Trunc(Max(Double(0), Min(Double(B), Double(Text.Length))));
         if Start > Finish then
         begin
           Swap := Start;
@@ -462,7 +462,7 @@ begin
     if Arg(Args, ArgCount, 1) <> JsUndefined then
       if not ToIntegerOrInfinity(R, Args^[1], B) then
         Exit(JsException);
-    Finish := Start + Trunc(Max(0, Min(B, Text.Length - Start)));
+    Finish := Start + Trunc(Max(Double(0), Min(Double(B), Double(Text.Length - Start))));
   end;
   if Finish <= Start then
     Exit(R.Atom(anEmpty));

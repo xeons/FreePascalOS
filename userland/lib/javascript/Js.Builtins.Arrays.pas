@@ -69,6 +69,8 @@ uses
 
 const
   MaximumSafeLength = 9007199254740991;
+  { The longest array (ArrayCreate refuses more). }
+  MaximumArrayLength = 4294967295;
 
 type
   { The receiver as an object and its length. }
@@ -362,34 +364,50 @@ begin
   Method := GetMethod(R, Items, R.Runtime.SymbolValue(wsIterator));
   if Method = JsException then
     Exit(JsException);
-  if UseConstructor then
+  { An array-like source is taken (and its length read) before the
+    result is made. }
+  Source := nil;
+  if Method = JsUndefined then
   begin
-    if Method <> JsUndefined then
-      Created := R.Construct(This, nil, 0, This)
+    Value := ToObject(R, Items);
+    if Value = JsException then
+      Exit(JsException);
+    Source := JsAsObject(Value);
+  end;
+  Mark := R.Runtime.PushRoot(JsUndefined);
+  if Source <> nil then
+    R.Runtime.PushRoot(JsObjectValue(Source))
+  else
+    R.Runtime.PushRoot(JsUndefined);
+  R.Runtime.PushRoot(Method);
+  try
+    Length := 0;
+    if (Source <> nil) and not LengthOfArrayLike(R, Source, Length) then
+      Exit(JsException);
+    if UseConstructor then
+    begin
+      if Source = nil then
+        Created := R.Construct(This, nil, 0, This)
+      else
+      begin
+        Pair[0] := JsNumber(Length);
+        Created := R.Construct(This, @Pair[0], 1, This);
+      end;
+      if Created = JsException then
+        Exit(JsException);
+    end
     else
     begin
-      Value := ToObject(R, Items);
-      if Value = JsException then
-        Exit(JsException);
-      if not LengthOfArrayLike(R, JsAsObject(Value), Length) then
-        Exit(JsException);
-      Pair[0] := JsNumber(Length);
-      Created := R.Construct(This, @Pair[0], 1, This);
+      if Length > MaximumArrayLength then
+        Exit(R.ThrowRangeError('Invalid array length'));
+      Created := JsObjectValue(R.NewArray(0));
     end;
-    if Created = JsException then
-      Exit(JsException);
-  end
-  else
-    Created := JsObjectValue(R.NewArray(0));
-  Target := JsAsObject(Created);
-  Mark := R.Runtime.PushRoot(Created);
-  R.Runtime.PushRoot(JsUndefined);
-  R.Runtime.PushRoot(JsUndefined);
-  try
+    R.Runtime.SetRoot(Mark, Created);
+    Target := JsAsObject(Created);
     Index := 0;
     if Method <> JsUndefined then
     begin
-      if not GetIterator(R, Items, False, Iterator) then
+      if not GetIteratorFromMethod(R, Items, Method, Iterator) then
         Exit(JsException);
       R.Runtime.SetRoot(Mark + 1, Iterator.Iterator);
       R.Runtime.SetRoot(Mark + 2, Iterator.NextMethod);
@@ -419,13 +437,6 @@ begin
     end
     else
     begin
-      Value := ToObject(R, Items);
-      if Value = JsException then
-        Exit(JsException);
-      Source := JsAsObject(Value);
-      R.Runtime.SetRoot(Mark + 1, Value);
-      if not LengthOfArrayLike(R, Source, Length) then
-        Exit(JsException);
       while Index < Length do
       begin
         Value := GetAt(R, Source, Index);
@@ -812,6 +823,12 @@ begin
       UpperValue := GetAt(R, Like.Target, Upper);
       if UpperValue = JsException then
         Exit(JsException);
+    end;
+    { Two holes stay as they are. }
+    if (LowerExists = 0) and (UpperExists = 0) then
+    begin
+      Inc(Lower);
+      Continue;
     end;
     if UpperExists > 0 then
     begin
@@ -1887,6 +1904,9 @@ begin
   if (Number < 0) or (Number >= Like.Length) then
     Exit(R.ThrowRangeError('Invalid index : ' + ValueToPascal(R, Arg(Args, ArgCount, 0))));
   Chosen := Trunc(Number);
+  { ArrayCreate(len) }
+  if Like.Length > MaximumArrayLength then
+    Exit(R.ThrowRangeError('Invalid array length'));
   Created := R.NewArray(0);
   Mark := R.Runtime.PushRoot(JsObjectValue(Created));
   try
@@ -1912,7 +1932,7 @@ function ArrayToSpliced(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; 
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Like: TArrayLike;
-  Start, Skip, Index, Position: Int64;
+  Start, Skip, Index, Position, NewLength: Int64;
   Number: Double;
   Created: TJsArray;
   Value: TJsValue;
@@ -1930,9 +1950,14 @@ begin
   begin
     if not ToIntegerOrInfinity(R, Args^[1], Number) then
       Exit(JsException);
-    Number := Max(0, Min(Number, Like.Length - Start));
+    Number := Max(Double(0), Min(Number, Double(Like.Length - Start)));
     Skip := Trunc(Number);
   end;
+  NewLength := Like.Length + Max(ArgCount - 2, 0) - Skip;
+  if NewLength > MaximumSafeLength then
+    Exit(R.ThrowTypeError('The array would be longer than 2^53 - 1'));
+  if NewLength > MaximumArrayLength then
+    Exit(R.ThrowRangeError('Invalid array length'));
   Created := R.NewArray(0);
   Mark := R.Runtime.PushRoot(JsObjectValue(Created));
   try
