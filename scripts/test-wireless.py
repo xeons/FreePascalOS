@@ -309,9 +309,11 @@ def one_radio_tests():
         log = shell('cat /tmp/wifisim.log')
         check('GuardNet: the station asked for beacon protection and got the BIGTK',
               'ap 8: beacon protection key sent' in log, log)
-        status = shell('wifi status')
+        # A slow machine can drop the link for inactivity and join again
+        # just after the join above, so the status is waited for.
+        protected, status = until('wifi status', 'BIP in software', 20)
         check('GuardNet: management frames and beacons are protected, in software',
-              'protection: management frames, beacons' in status and 'BIP in software' in status, status)
+              protected and 'protection: management frames, beacons' in status, status)
         shell('ping -c 1 192.168.78.1', 30)
         control('replay 8')
         dropped, status = until('wifi status', 'dropped: 1 replays', 20)
