@@ -40,6 +40,8 @@
 #                  libsystem <- libjavascript (the ECMAScript engine; js)
 #                  libsystem <- libwasm (the WebAssembly engine; libweb's WebAssembly object)
 #                  libwindowing, libimage <- libcontrols (controls and dialogs)
+#                  libcontrols <- libcards (the card games' cards, table and
+#                  card back dialog; Solitaire, Blackjack, Checkers)
 #                  libcontrols, libcoreutils <- libsystempanels (the processors'
 #                  layout, scheduling groups, affinity and real-time dialogs,
 #                  changes as an administrator; Control Panel, task manager)
@@ -132,6 +134,7 @@ FONT_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/font
 WINDOWING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/windowing
 CONTROLS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/controls
 SYSTEM_PANELS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/systempanels
+CARDS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/cards
 CONFIGURATION_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/configuration
 TLS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/tls
 IMAGE_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/image
@@ -167,6 +170,7 @@ FONT_LIBRARY := $(USER_LIBRARY_OUTPUT)/libfont.so
 WINDOWING_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwindowing.so
 CONTROLS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcontrols.so
 SYSTEM_PANELS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsystempanels.so
+CARDS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcards.so
 CONFIGURATION_LIBRARY := $(USER_LIBRARY_OUTPUT)/libconfiguration.so
 TLS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libtls.so
 IMAGE_LIBRARY := $(USER_LIBRARY_OUTPUT)/libimage.so
@@ -827,6 +831,20 @@ $(SYSTEM_PANELS_LIBRARY): $(CONTROLS_LIBRARY) $(CORE_LIBRARY) $(wildcard userlan
 		$(SYSTEM_PANELS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lcontrols -lwindowing -lconfiguration -lfont \
 		-limage -lcompression -ldrawing -lcoreutils -lcryptography -lsystem
 
+# libcards: what the card games share - cards and shuffling, faces and
+# backs drawn from vectors, the table they are dealt on, dragging and
+# gliding cards, the card back dialog.
+$(CARDS_LIBRARY): $(CONTROLS_LIBRARY) $(wildcard userland/lib/cards/*.pas)
+	@rm -rf $(CARDS_LIBRARY_OBJECTS)
+	@mkdir -p $(CARDS_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
+		-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
+		-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/cards -FU$(CARDS_LIBRARY_OBJECTS) userland/lib/cards/Cards.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libcards.so -o $@ \
+		$(CARDS_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lcontrols -lwindowing -lconfiguration -lfont \
+		-limage -lcompression -ldrawing -lsystem
+
 $(SYSTEM_FONTS_STAMP):
 	@test -f $(TERMINUS_LICENSE) || { echo "The Terminus licence is needed in $(TERMINUS_LICENSE) (set TERMINUS_LICENSE)"; exit 1; }
 	@mkdir -p $(SYSTEM_FONT_DIRECTORY)
@@ -944,6 +962,15 @@ $(SYSTEM_PANEL_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(AUDIO_LIBRARY_OBJECTS) \
 	-Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS)
 $(SYSTEM_PANEL_PROGRAMS): $(SYSTEM_PANELS_LIBRARY) $(AUDIO_LIBRARY)
+# The games share libcards (the card games its cards and table, Checkers
+# its random numbers).
+TABLE_GAME_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,solitaire blackjack checkers)
+$(TABLE_GAME_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcards -lcontrols -lwindowing -lconfiguration -lfont -limage \
+	-lcompression -ldrawing
+$(TABLE_GAME_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
+	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
+	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(CARDS_LIBRARY_OBJECTS)
+$(TABLE_GAME_PROGRAMS): $(CARDS_LIBRARY)
 # The network service reads its configuration from the settings; powerstat
 # keeps the power profile there.
 SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,settings settingstest network networktest timesync appearance powerstat netshare)

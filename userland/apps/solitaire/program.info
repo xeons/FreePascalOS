@@ -1,0 +1,11 @@
+# Solitaire: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/solitaire/program.info.
+
+[Program]
+Name = Solitaire
+Description = Klondike patience: draw one or three, standard or Vegas scoring
+Category = Games
+Icon = app-solitaire
+Executable = solitaire
+Keywords = ["cards", "patience", "klondike", "game"]
+Version = 1.0

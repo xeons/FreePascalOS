@@ -1278,4 +1278,14 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
   - Logger and dashboard ([in The browser's interface](architecture/content-blocking.md#the-browsers-interface))
 - [Still to do](architecture/content-blocking.md#still-to-do)
 
+### [Games](architecture/games.md)
+
+libcards (vector cards, card backs, the felt table), Solitaire, Blackjack, Checkers
+
+- [libcards](architecture/games.md#libcards)
+- [Solitaire](architecture/games.md#solitaire)
+- [Blackjack](architecture/games.md#blackjack)
+- [Checkers](architecture/games.md#checkers)
+- [Testing](architecture/games.md#testing)
+
 <!-- index:end -->

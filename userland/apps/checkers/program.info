@@ -1,0 +1,11 @@
+# Checkers: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/checkers/program.info.
+
+[Program]
+Name = Checkers
+Description = American checkers against the computer or a friend
+Category = Games
+Icon = app-checkers
+Executable = checkers
+Keywords = ["draughts", "board", "game"]
+Version = 1.0

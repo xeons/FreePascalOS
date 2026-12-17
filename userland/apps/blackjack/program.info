@@ -1,0 +1,11 @@
+# Blackjack: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/blackjack/program.info.
+
+[Program]
+Name = Blackjack
+Description = Play blackjack against the dealer
+Category = Games
+Icon = app-blackjack
+Executable = blackjack
+Keywords = ["twenty-one", "cards", "game"]
+Version = 1.0
