@@ -140,7 +140,7 @@ begin
   ExtNode := PExtNode(Node);
   if InodeRecord(ExtNode)^.LinksCount >= MaximumLinkCount then
     Exit(StatusTooManyLinks);
-  Result := DirectoryIsModifiable(Parent);
+  Result := PrepareDirectoryForChange(Parent);
   if Result <> StatusSuccess then
     Exit;
 

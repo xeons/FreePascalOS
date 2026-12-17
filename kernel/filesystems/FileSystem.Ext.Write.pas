@@ -72,6 +72,8 @@ uses
   Kernel.Clock,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Blocks,
+  FileSystem.Ext.InlineData,
+  FileSystem.Ext.AttributeBlock,
   FileSystem.Ext.Directories;
 
 const
@@ -253,6 +255,7 @@ procedure DiscardInode(Node: PExtNode; IsDirectory: Boolean);
 begin
   if not IsFastSymbolicLink(@Node^.Common) then
     ReleaseBlocksFrom(Node, 0);
+  ReleaseAttributeBlock(Node);
   InodeRecord(Node)^.LinksCount := 0;
   InodeRecord(Node)^.DeletionTime := DeletionTimeNow(ExtVolumeOf(@Node^.Common));
   SetInodeSize(InodeRecord(Node)^, 0);
@@ -276,7 +279,7 @@ begin
     Exit(StatusUnsupported);
   if TextLength(Name) > 255 then
     Exit(StatusNameTooLong);
-  Result := DirectoryIsModifiable(Parent);
+  Result := PrepareDirectoryForChange(Parent);
   if Result <> StatusSuccess then
     Exit;
 
@@ -363,7 +366,9 @@ begin
     Exit(StatusNoSpace);
 
   Result := StatusSuccess;
-  if Offset > OldSize then
+  if NodeHasInlineData(ExtNode) then
+    Result := MoveInlineFileToBlocks(ExtNode);
+  if (Result = StatusSuccess) and (Offset > OldSize) then
     Result := ZeroTailOfLastBlock(ExtNode, OldSize);
   if Result = StatusSuccess then
     Result := AllocateBlockRange(ExtNode, LongWord(FirstBlock), LongWord(LastBlock - FirstBlock + 1));
@@ -405,6 +410,12 @@ begin
   if NewSize > MaximumFileBytes(Ext) then
     Exit(StatusNoSpace);
 
+  if NodeHasInlineData(ExtNode) then
+  begin
+    Result := MoveInlineFileToBlocks(ExtNode);
+    if Result <> StatusSuccess then
+      Exit;
+  end;
   if NewSize < OldSize then
   begin
     KeepBlocks := (NewSize + Ext^.BlockSize - 1) div Ext^.BlockSize;
@@ -492,9 +503,9 @@ begin
   ExtNode := PExtNode(Node);
   IsDirectory := Node^.Information.Kind = NodeKindDirectory;
 
-  Result := DirectoryIsModifiable(Source);
+  Result := PrepareDirectoryForChange(Source);
   if Result = StatusSuccess then
-    Result := DirectoryIsModifiable(Target);
+    Result := PrepareDirectoryForChange(Target);
   if Result <> StatusSuccess then
     Exit;
   if IsDirectory and (Source <> Target) and (InodeRecord(Target)^.LinksCount >= MaximumLinkCount) then

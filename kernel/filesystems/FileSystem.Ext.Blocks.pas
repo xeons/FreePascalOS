@@ -77,7 +77,8 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
-  FileSystem.Ext.ExtentList;
+  FileSystem.Ext.ExtentList,
+  FileSystem.Ext.InlineData;
 
 function NodeUsesExtents(Node: PExtNode): Boolean;
 begin
@@ -689,8 +690,14 @@ end;
 
 function ReleaseBlocksFrom(Node: PExtNode; KeepBlocks: LongWord): TFileSystemStatus;
 begin
-  if (InodeRecord(Node)^.Flags and InodeFlagInlineData) <> 0 then
-    Exit(StatusUnsupported);
+  { Inline data owns no blocks: freeing everything drops it; a cut
+    elsewhere is the size's alone. }
+  if NodeHasInlineData(Node) then
+  begin
+    if KeepBlocks = 0 then
+      DropInlineData(Node);
+    Exit(StatusSuccess);
+  end;
   if NodeUsesExtents(Node) then
     Result := ReleaseExtentsFrom(Node, KeepBlocks)
   else
@@ -717,14 +724,13 @@ begin
     are metadata, journaled. }
   IsFileData := (InodeRecord(Node)^.Mode and ModeTypeMask) = ModeTypeRegular;
 
-  if (InodeRecord(Node)^.Flags and InodeFlagInlineData) <> 0 then
+  { Small files may live inside the inode (FileSystem.Ext.InlineData);
+    they are moved to blocks before they are written. }
+  if NodeHasInlineData(Node) then
   begin
-    { Small files may live entirely inside the inode's block array. Data
-      beyond that spills into an extended attribute, not supported yet. }
-    if IsWrite or (Offset + ByteCount > InlineDataCapacity) then
+    if IsWrite then
       Exit(StatusUnsupported);
-    CopyMemory(Buffer, PByte(@InodeRecord(Node)^.Block[0]) + Offset, ByteCount);
-    Exit(StatusSuccess);
+    Exit(ReadInlineData(Node, Offset, ByteCount, Buffer));
   end;
 
   while ByteCount > 0 do
