@@ -71,7 +71,9 @@ uses
   Configuration.PageSetup,
   Configuration.PageHeaders,
   Configuration.PageRanges,
-  Configuration.Printers;
+  Configuration.Printers,
+  Configuration.ScoreTables,
+  Configuration.HighScores;
 
 implementation
 

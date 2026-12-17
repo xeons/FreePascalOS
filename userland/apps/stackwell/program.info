@@ -1,0 +1,11 @@
+# Stackwell: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/stackwell/program.info.
+
+[Program]
+Name = Stackwell
+Description = Fill rows with falling pieces and clear the well
+Category = Games
+Icon = app-stackwell
+Executable = stackwell
+Keywords = ["game", "puzzle", "blocks", "falling", "rows"]
+Version = 1.0

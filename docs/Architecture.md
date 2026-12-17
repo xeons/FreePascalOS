@@ -1279,4 +1279,17 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
   - Logger and dashboard ([in The browser's interface](architecture/content-blocking.md#the-browsers-interface))
 - [Still to do](architecture/content-blocking.md#still-to-do)
 
+### [Games](architecture/games.md)
+
+The games in Programs > Games, and the library support they added
+
+- [Arcade games](architecture/games.md#arcade-games)
+  - Shardfield ([in Arcade games](architecture/games.md#arcade-games))
+  - Frame and input ([in Arcade games](architecture/games.md#arcade-games))
+  - Sounds ([in Arcade games](architecture/games.md#arcade-games))
+  - Scores ([in Arcade games](architecture/games.md#arcade-games))
+  - Menus ([in Arcade games](architecture/games.md#arcade-games))
+  - [Shardfield](architecture/games.md#shardfield)
+  - [Stackwell](architecture/games.md#stackwell)
+
 <!-- index:end -->

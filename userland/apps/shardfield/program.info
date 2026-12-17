@@ -1,0 +1,11 @@
+# Shardfield: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/shardfield/program.info.
+
+[Program]
+Name = Shardfield
+Description = Fly through a drifting field of rocks and break it to dust
+Category = Games
+Icon = app-shardfield
+Executable = shardfield
+Keywords = ["game", "space", "shooter", "rocks", "arcade"]
+Version = 1.0

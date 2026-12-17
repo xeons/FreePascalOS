@@ -47,6 +47,8 @@
 #                   cache on the host against FreeType (fixtures made by Python)
 #   make text-test  Check the multi-line edit box's plain logic on the host (undo,
 #                   word wrap, search)
+#   make arcade-test  Check the arcade games' logic (Stackwell, Shardfield) and
+#                   their frame pacing, key states, score tables and sounds
 #   make apps-test  Check the calculator's, image viewer's and volume control's
 #                   plain logic on the host
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
@@ -308,7 +310,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -706,7 +708,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1572,6 +1574,28 @@ apps-test: $(APPS_TEST)
 	@$(APPS_TEST) > build/tools/apps-test.out || \
 		{ grep FAIL build/tools/apps-test.out; echo "APPS TEST FAILED (build/tools/apps-test.out)"; exit 1; }
 	@echo "APPS TEST PASSED: $$(tail -n 1 build/tools/apps-test.out | cut -d ' ' -f 2-)"
+
+# The plain logic of the arcade games - Stackwell's pieces, turning,
+# rows and scoring, Shardfield's wrapping field, ship, rocks, collisions
+# and waves - and what they added to the libraries (frame pacing, key
+# states, score tables, synthesized sound effects) builds for the host
+# too, and is checked there.
+ARCADE_TEST := build/tools/ArcadeTest
+ARCADE_TEST_SOURCES := $(wildcard tools/ArcadeTest/*.pas) $(wildcard userland/apps/stackwell/Stackwell.*.pas) \
+	$(wildcard userland/apps/shardfield/Shardfield.*.pas) $(wildcard userland/apps/shardfield/Shardfield.*.inc) \
+	userland/lib/controls/Controls.FramePacing.pas userland/lib/controls/Controls.KeyStates.pas \
+	userland/lib/configuration/Configuration.ScoreTables.pas userland/lib/audio/Audio.SoundEffects.pas
+
+$(ARCADE_TEST): $(ARCADE_TEST_SOURCES)
+	@mkdir -p build/tools/arcade-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/ArcadeTest -Fuuserland/apps/stackwell -Fuuserland/apps/shardfield \
+		-Fiuserland/apps/shardfield -Fuuserland/lib/controls -Fuuserland/lib/configuration -Fuuserland/lib/audio \
+		-FUbuild/tools/arcade-test-units -o$@ tools/ArcadeTest/ArcadeTest.pas
+
+arcade-test: $(ARCADE_TEST)
+	@$(ARCADE_TEST) > build/tools/arcade-test.out || \
+		{ grep FAIL build/tools/arcade-test.out; echo "ARCADE TEST FAILED (build/tools/arcade-test.out)"; exit 1; }
+	@echo "ARCADE TEST PASSED: $$(tail -n 1 build/tools/arcade-test.out | cut -d ' ' -f 2-)"
 
 # The date and number logic behind libcontrols' calendar, date and time
 # picker and numeric up/down box (and where the calendar's parts go)

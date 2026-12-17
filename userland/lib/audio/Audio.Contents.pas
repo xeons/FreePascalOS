@@ -44,6 +44,8 @@
     Audio.Effects.*  built-in effects: Reverb, Echo, Equalizer, Dynamics
                      (volume meter and limiter)
     Audio.Spatial    3D audio: listener, emitters, panning, Doppler
+    Audio.SoundEffects  sound effects synthesized from recipes
+    Audio.EffectPlayer  sound effects fired and forgotten on a voice pool
 }
 unit Audio.Contents;
 
@@ -65,7 +67,9 @@ uses
   Audio.Effects.Echo,
   Audio.Effects.Equalizer,
   Audio.Effects.Reverb,
-  Audio.Spatial;
+  Audio.Spatial,
+  Audio.SoundEffects,
+  Audio.EffectPlayer;
 
 implementation
 
