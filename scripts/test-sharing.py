@@ -176,8 +176,11 @@ class Machine:
             '-m', '512M', '-smp', '2',
             '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
             '-drive', 'if=pflash,format=raw,file=' + os.path.join(self.directory, 'vars.fd'),
-            '-drive', 'format=raw,file=fat:rw:' + os.path.join(self.directory, 'esp'),
-            '-drive', 'format=raw,file=' + os.path.join(self.directory, 'system.img'),
+            # virtio disks: QEMU 11.1's firmware under KVM can stall before
+            # any boot entry when a SATA disk is attached (half the boots on
+            # some hosts); SATA itself is covered by the other QEMU tests.
+            '-drive', 'if=virtio,format=raw,file=fat:rw:' + os.path.join(self.directory, 'esp'),
+            '-drive', 'if=virtio,format=raw,file=' + os.path.join(self.directory, 'system.img'),
             '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
             *network_arguments,
             '-serial', 'pipe:' + os.path.join(self.directory, 'serial'),
