@@ -74,6 +74,7 @@ uses
   ImageHarness,
   ImageMutations,
   ExtScenarios,
+  ExtEncryptionScenarios,
   FileSystem.Ext.DirectoryHash,
   Runtime.CaseFold;
 
@@ -328,6 +329,8 @@ begin
   { The ext driver checks and writes CRC32C checksums; the kernel builds
     their tables at startup. }
   InitializeChecksums;
+  { The encrypted volumes are read with their key (make-images.py). }
+  AddTestEncryptionKey;
   if (ParamCount = 4) and (ParamStr(1) = '--fuzz') then
     RunFuzz(ParamStr(2), StrToInt(ParamStr(3)), LongWord(StrToInt64(ParamStr(4))))
   else if (ParamCount = 2) and (ParamStr(1) = '--hashes') then

@@ -44,18 +44,33 @@ uses
   FileSystem.Ext.Structures,
   FileSystem.Ext.Volume,
   FileSystem.Ext.Directories,
-  FileSystem.Ext.Write;
+  FileSystem.Ext.Write,
+  FileSystem.Ext.Quota,
+  FileSystem.Ext.Encryption;
 
 function ExtSetAttributes(Node: PNode; const Changes: TAttributeChanges): TFileSystemStatus;
 var
   ExtNode: PExtNode;
   Inode: PInode;
+  NewOwner, NewGroup: LongWord;
 begin
   ExtNode := PExtNode(Node);
   Inode := InodeRecord(ExtNode);
 
   if (Changes.Fields and AttributeChangeMode) <> 0 then
     Inode^.Mode := (Inode^.Mode and ModeTypeMask) or (Changes.Mode and ModePermissionMask);
+  { The quotas follow the new owner and group (never refused: only root
+    gives files away). }
+  if (Changes.Fields and (AttributeChangeOwner or AttributeChangeGroup)) <> 0 then
+  begin
+    NewOwner := Inode^.UserId or (LongWord(Inode^.UserIdHigh) shl 16);
+    NewGroup := Inode^.GroupId or (LongWord(Inode^.GroupIdHigh) shl 16);
+    if (Changes.Fields and AttributeChangeOwner) <> 0 then
+      NewOwner := Changes.OwnerId;
+    if (Changes.Fields and AttributeChangeGroup) <> 0 then
+      NewGroup := Changes.GroupId;
+    TransferNodeQuota(ExtNode, NewOwner, NewGroup);
+  end;
   if (Changes.Fields and AttributeChangeOwner) <> 0 then
   begin
     Inode^.UserId := Word(Changes.OwnerId and $FFFF);
@@ -96,6 +111,8 @@ begin
   ExtNode := PExtNode(Node);
   if InodeRecord(ExtNode)^.LinksCount >= MaximumLinkCount then
     Exit(StatusTooManyLinks);
+  if not ProjectAccepts(Parent, ExtNode) or not EncryptionAcceptsNode(Parent, ExtNode) then
+    Exit(StatusCrossesVolumes);
   Result := PrepareDirectoryForChange(Parent);
   if Result <> StatusSuccess then
     Exit;
@@ -121,7 +138,7 @@ var
   Ext: PExtVolume;
 begin
   Ext := PExtVolume(Volume^.DriverData);
-  FreeBytes := Ext^.FreeBlockCount * Ext^.BlockSize;
+  FreeBytes := (Ext^.FreeClusterCount shl Ext^.ClusterShift) * Ext^.BlockSize;
   Result := StatusSuccess;
 end;
 

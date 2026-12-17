@@ -76,7 +76,12 @@ uses
   FileSystem.Ext.AttributeBlock,
   FileSystem.Ext.Times,
   FileSystem.Ext.Directories,
-  FileSystem.Ext.Allocation;
+  FileSystem.Ext.Allocation,
+  FileSystem.Ext.QuotaFile,
+  FileSystem.Ext.Quota,
+  FileSystem.Ext.Encryption,
+  FileSystem.Encryption,
+  FileSystem.Security;
 
 const
   PermissionsFile = $1A4;          { rw-r--r-- }
@@ -117,7 +122,7 @@ begin
     Exit(False);
   ExtendedAttributeBlocks := 0;
   if Inode^.FileAclLow <> 0 then
-    ExtendedAttributeBlocks := LongWord(Ext^.BlockSize div 512);
+    ExtendedAttributeBlocks := LongWord(Ext^.BlockSize div 512) shl Ext^.ClusterShift;
   Result := Inode^.BlocksLow = ExtendedAttributeBlocks;
 end;
 
@@ -148,6 +153,9 @@ begin
   Result := MapLogicalBlock(Node, LongWord(FileSize div Ext^.BlockSize), PhysicalBlock);
   if (Result <> StatusSuccess) or (PhysicalBlock = 0) then
     Exit;
+  { An encrypted block is decrypted, cleared and encrypted again. }
+  if NodeIsEncrypted(Node) then
+    Exit(WriteNodeData(Node, FileSize, Ext^.BlockSize - BytesIntoBlock, nil));
   if not ExtWriteData(Node^.Common.Volume, PhysicalBlock * Ext^.BlockSize + BytesIntoBlock,
     Ext^.BlockSize - BytesIntoBlock, nil) then
     Result := StatusIoError;
@@ -219,9 +227,21 @@ function WriteLinkTarget(Node: PExtNode; LinkTarget: PChar): TFileSystemStatus;
 var
   Ext: PExtVolume;
   TargetLength: QWord;
+  Stored: array[0..MaximumEncryptedNameSize + 2] of Byte;
+  StoredSize: LongWord;
 begin
   Ext := ExtVolumeOf(@Node^.Common);
-  TargetLength := TextLength(LinkTarget);
+  { An encrypted link stores its target encrypted, behind its length. }
+  if NodeIsEncrypted(Node) then
+  begin
+    Result := EncryptLinkTarget(Node, LinkTarget, @Stored[0], StoredSize);
+    if Result <> StatusSuccess then
+      Exit;
+    LinkTarget := PChar(@Stored[0]);
+    TargetLength := StoredSize;
+  end
+  else
+    TargetLength := TextLength(LinkTarget);
   if TargetLength < InlineDataCapacity then
   begin
     CopyMemory(@InodeRecord(Node)^.Block[0], LinkTarget, TargetLength);
@@ -263,7 +283,41 @@ begin
   InodeRecord(Node)^.DeletionTime := DeletionTimeNow(ExtVolumeOf(@Node^.Common));
   SetInodeSize(InodeRecord(Node)^, 0);
   WriteNodeInode(Node);
+  ChargeNode(Node, 0, -1);
   FreeInode(Node^.Common.Volume, Node^.InodeNumber, IsDirectory);
+end;
+
+{ The owner, group and project a new node in Parent gets: the caller's,
+  and the folder's project if it hands it down. }
+procedure ChooseNewNodeIds(Parent: PExtNode; out Ids: TQuotaIds);
+begin
+  if not CallerCreationIds(Ids[QuotaKindUser], Ids[QuotaKindGroup]) then
+  begin
+    Ids[QuotaKindUser] := 0;
+    Ids[QuotaKindGroup] := 0;
+  end;
+  Ids[QuotaKindProject] := 0;
+  if (InodeRecord(Parent)^.Flags and InodeFlagProjectInherit) <> 0 then
+    Ids[QuotaKindProject] := ProjectIdOf(Parent);
+end;
+
+procedure ApplyNewNodeIds(Node, Parent: PExtNode; Kind: TNodeKind; const Ids: TQuotaIds);
+var
+  Inode: PInode;
+begin
+  Inode := InodeRecord(Node);
+  Inode^.UserId := Word(Ids[QuotaKindUser] and $FFFF);
+  Inode^.UserIdHigh := Word(Ids[QuotaKindUser] shr 16);
+  Inode^.GroupId := Word(Ids[QuotaKindGroup] and $FFFF);
+  Inode^.GroupIdHigh := Word(Ids[QuotaKindGroup] shr 16);
+  SetProjectId(Node, Ids[QuotaKindProject]);
+  { Folders in a case-insensitive folder are case-insensitive too; files
+    and folders keep handing the project down. }
+  if (Kind = NodeKindDirectory) and ((InodeRecord(Parent)^.Flags and InodeFlagCaseFold) <> 0) then
+    Inode^.Flags := Inode^.Flags or InodeFlagCaseFold;
+  if (Kind in [NodeKindDirectory, NodeKindFile]) and
+     ((InodeRecord(Parent)^.Flags and InodeFlagProjectInherit) <> 0) then
+    Inode^.Flags := Inode^.Flags or InodeFlagProjectInherit;
 end;
 
 function ExtCreateNode(Directory: PNode; Name: PChar; Kind: TNodeKind; LinkTarget: PChar;
@@ -274,6 +328,8 @@ var
   Node: PExtNode;
   InodeNumber: LongWord;
   IsDirectory: Boolean;
+  Ids: TQuotaIds;
+  ParentKeys: PFileKeys;
 begin
   Created := nil;
   Parent := PExtNode(Directory);
@@ -289,6 +345,17 @@ begin
   IsDirectory := Kind = NodeKindDirectory;
   if IsDirectory and (InodeRecord(Parent)^.LinksCount >= MaximumLinkCount) then
     Exit(StatusTooManyLinks);
+  { A new name in an encrypted folder needs its key. }
+  if NodeIsEncrypted(Parent) then
+  begin
+    Result := NodeKeysOf(Parent, ParentKeys);
+    if Result <> StatusSuccess then
+      Exit;
+  end;
+  ChooseNewNodeIds(Parent, Ids);
+  Result := CheckQuota(Directory^.Volume, Ids, 0, 1);
+  if Result <> StatusSuccess then
+    Exit;
   Result := AllocateInode(Directory^.Volume, GroupOfInode(Ext, Parent^.InodeNumber), IsDirectory,
     InodeNumber);
   if Result <> StatusSuccess then
@@ -303,10 +370,12 @@ begin
   Node^.Common.Volume := Directory^.Volume;
   Node^.InodeNumber := InodeNumber;
   InitializeInode(Node, Kind);
-  { Folders in a case-insensitive folder are case-insensitive too. }
-  if (Kind = NodeKindDirectory) and ((InodeRecord(Parent)^.Flags and InodeFlagCaseFold) <> 0) then
-    InodeRecord(Node)^.Flags := InodeRecord(Node)^.Flags or InodeFlagCaseFold;
+  ApplyNewNodeIds(Node, Parent, Kind, Ids);
+  { Charged before anything can fail: DiscardInode gives it back. }
+  ChargeNode(Node, 0, 1);
 
+  Result := InheritEncryption(Parent, Node);
+  if Result = StatusSuccess then
   case Kind of
     NodeKindDirectory:
       begin
@@ -331,6 +400,7 @@ begin
   if Result <> StatusSuccess then
   begin
     DiscardInode(Node, IsDirectory);
+    ForgetNodeKeys(Node);
     FreeKernelMemory(Node);
     Exit;
   end;
@@ -516,6 +586,8 @@ begin
     Exit;
   if IsDirectory and (Source <> Target) and (InodeRecord(Target)^.LinksCount >= MaximumLinkCount) then
     Exit(StatusTooManyLinks);
+  if not ProjectAccepts(Target, ExtNode) or not EncryptionAcceptsNode(Target, ExtNode) then
+    Exit(StatusCrossesVolumes);
 
   { Add the new name first, so the file is never without a name. }
   Result := AddDirectoryEntry(Target, TargetName, ExtNode^.InodeNumber,

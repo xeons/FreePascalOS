@@ -43,6 +43,11 @@ type
     InodeSize: LongWord;
     InodesPerGroup: LongWord;
     BlocksPerGroup: LongWord;
+    { Allocation is by clusters of ClusterRatio blocks (1 << ClusterShift;
+      more than one with bigalloc); the bitmaps have a bit per cluster. }
+    ClusterRatio: LongWord;
+    ClusterShift: LongWord;
+    ClustersPerGroup: LongWord;
     FirstDataBlock: LongWord;
     GroupCount: LongWord;
     DescriptorSize: LongWord;
@@ -68,7 +73,7 @@ type
     FoldsCase: Boolean;
     FoldingIsStrict: Boolean;
     { Free counters, written to the superblock by SyncSuperblock. }
-    FreeBlockCount: QWord;
+    FreeClusterCount: QWord;
     FreeInodeCount: LongWord;
     SuperblockNeedsWriting: Boolean;
     { The journal being written, nil for volumes written in place. }
@@ -79,6 +84,9 @@ type
     { The orphan file (FileSystem.Ext.OrphanFile), nil if the volume has
       none or it is not used. }
     OrphanFile: Pointer;
+    { The quota files (FileSystem.Ext.Quota), nil without quotas or on a
+      volume that is not written. }
+    Quotas: Pointer;
     { The earliest deletion time written into a freed inode: the
       superblock's inode count at least, since e2fsck reads a smaller
       deletion time as a link of the orphan list (a damaged one, as the
@@ -108,6 +116,9 @@ type
     CachedLogical: LongWord;
     CachedLength: LongWord;
     CachedPhysical: QWord;
+    { The keys of an encrypted file or folder (FileSystem.Encryption.
+      PFileKeys), derived on first use; freed with the node. }
+    Keys: Pointer;
   end;
 
 function ExtVolumeOf(Node: PNode): PExtVolume;
@@ -143,6 +154,11 @@ procedure RefreshNodeInformation(Node: PExtNode);
 function ReadInodeBytes(Volume: PVolume; InodeNumber: LongWord; Destination: PByte): TFileSystemStatus;
 { Writes Node's inode back, updating its checksum. }
 function WriteNodeInode(Node: PExtNode): TFileSystemStatus;
+{ True if the inode is large enough to hold the 32-bit field at
+  FieldOffset. }
+function InodeHasField(Node: PExtNode; FieldOffset: LongWord): Boolean;
+{ The bytes of storage the inode owns (its i_blocks). }
+function AllocatedBytesOf(Node: PExtNode): QWord;
 
 { --- Groups --- }
 function GroupHasSuperblockBackup(Ext: PExtVolume; Group: LongWord): Boolean;
@@ -218,16 +234,23 @@ var
   MetaGroup: LongWord;
   FirstGroupOfMeta: LongWord;
   DescriptorBlock: QWord;
+  SuperblockBlock: QWord;
 begin
+  { The descriptors follow the block the superblock is in (with bigalloc
+    the first data block is 0 even with 1 KiB blocks, and the superblock
+    is in block 1 then). }
+  SuperblockBlock := SuperblockOffset div Ext^.BlockSize;
   if (not HasIncompatibleFeature(Ext, IncompatibleMetaBlockGroups)) or
      (Group < Ext^.FirstMetaBlockGroup * Ext^.DescriptorsPerBlock) then
-    Exit((QWord(Ext^.FirstDataBlock) + 1) * Ext^.BlockSize + QWord(Group) * Ext^.DescriptorSize);
+    Exit((SuperblockBlock + 1) * Ext^.BlockSize + QWord(Group) * Ext^.DescriptorSize);
 
   { With META_BG each run of DescriptorsPerBlock groups keeps its single
     descriptor block in the first group of the run. }
   MetaGroup := Group div Ext^.DescriptorsPerBlock;
   FirstGroupOfMeta := MetaGroup * Ext^.DescriptorsPerBlock;
   DescriptorBlock := QWord(Ext^.FirstDataBlock) + QWord(FirstGroupOfMeta) * Ext^.BlocksPerGroup;
+  if FirstGroupOfMeta = 0 then
+    DescriptorBlock := SuperblockBlock;
   if GroupHasSuperblockBackup(Ext, FirstGroupOfMeta) then
     Inc(DescriptorBlock);
   Result := DescriptorBlock * Ext^.BlockSize + QWord(Group mod Ext^.DescriptorsPerBlock) * Ext^.DescriptorSize;
@@ -476,6 +499,7 @@ var
   Buffer: PByte;
   Superblock: PSuperblock;
   Checksum: LongWord;
+  FreeBlocks: QWord;
 begin
   Ext := PExtVolume(Volume^.DriverData);
   if not Ext^.SuperblockNeedsWriting then
@@ -491,9 +515,11 @@ begin
   end;
 
   Superblock := PSuperblock(Buffer);
-  Superblock^.FreeBlocksCountLow := LongWord(Ext^.FreeBlockCount);
+  { The superblock counts free blocks, the descriptors free clusters. }
+  FreeBlocks := Ext^.FreeClusterCount shl Ext^.ClusterShift;
+  Superblock^.FreeBlocksCountLow := LongWord(FreeBlocks);
   if HasIncompatibleFeature(Ext, Incompatible64Bit) then
-    Superblock^.FreeBlocksCountHigh := LongWord(Ext^.FreeBlockCount shr 32);
+    Superblock^.FreeBlocksCountHigh := LongWord(FreeBlocks shr 32);
   Superblock^.FreeInodesCount := Ext^.FreeInodeCount;
 
   if Ext^.HasMetadataChecksums then

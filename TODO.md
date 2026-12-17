@@ -750,10 +750,23 @@ how the existing pieces fit together.
       and ext2 images to NoSpace)
 - [x] ext4: case folding (casefold folders, utf8-12.1 with strict mode; folded
       lookups and htree hashes, checked against e2fsprogs; read and written)
-- [ ] ext4: bigalloc, quota (usage tracking so e2fsck stays clean; limits), and
-      encryption (fscrypt v2: AES-256-XTS contents, AES-256-CTS-CBC names,
-      HKDF-SHA512 keys added by a privileged call; no-key names) - these still
-      force read-only
+- [x] ext4: bigalloc (cluster bitmaps, files' blocks placed in their clusters,
+      clusters freed with their last block; checked with e2fsck)
+- [x] ext4: quotas (user, group and project use kept in the quota files on every
+      allocation and free; hard limits, soft limits with grace times; project
+      inheritance)
+- [x] ext4: encryption (fscrypt v2: AES-256-XTS contents, AES-256-CTS-CBC names and
+      link targets, HKDF-SHA512 per-file keys; keys added and removed by root through
+      CallEncryptionRequest, policies on empty folders, the `encryption` command;
+      no-key names without the key; new files take the folder's policy)
+- [ ] ext4 encryption: the remaining fscrypt options (DIRECT_KEY, IV_INO_LBLK_64/32,
+      Adiantum and AES-128-CBC modes, data units smaller than a block, version 1
+      policies), encrypted + case-folded folders (SipHash of the plain name), a
+      context in an attribute block (128-byte inodes), per-user key claims and
+      per-volume key stores as Linux has; open files losing access when the key
+      is removed (Linux keeps them working until closed)
+- [ ] ext4: fast commit replay on volumes with bigalloc, quotas or encryption
+      (they mount read-only when fast commits are pending)
 - [x] Hard links (ext), attributes (mode, owner, group, times) on all formats
 - [x] Replacing an existing file on rename (one journal transaction on ext3/ext4)
 - [x] Delete-on-last-close for files removed while open (FAT and exFAT lose the
@@ -762,8 +775,8 @@ how the existing pieces fit together.
       folders; moved to blocks when changed
 - [x] ext4: metadata checksum verification on read (superblock, group descriptors,
       inodes, bitmaps, extent, directory and attribute blocks)
-- [ ] ext4: encrypted directories (read; needs the encryption keys above).
-      Case-folded directories are done
+- [x] ext4: encrypted directories (read and written, with the key; no-key names
+      without it). Case-folded directories are done
 - [x] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
       (FAT32 copy, exFAT backup region with its checksum; logged, repaired when writable;
       FAT12/16 refused; make file-system-image-test has damaged-main cases)

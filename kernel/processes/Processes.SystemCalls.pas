@@ -48,6 +48,7 @@ uses
   Processes.PowerCalls,
   Processes.PerformanceCalls,
   Processes.WirelessCalls,
+  Processes.EncryptionCalls,
   Processes.ThreadSchedulingCalls,
   Processes.ClockInformation,
   Processes.PowerDeviceCalls,
@@ -925,6 +926,7 @@ begin
     CallSetPerformanceLimits: Result := PerformSetPerformanceLimits(Argument0, Argument1);
     { Wireless adapters (Processes.WirelessCalls). }
     CallWirelessRequest: Result := PerformWirelessRequest(Argument0, Argument1, Argument2, Argument3, Argument4);
+    CallEncryptionRequest: Result := PerformEncryptionRequest(Argument0, Argument1, Argument2);
     CallReadWirelessEvent: Result := PerformReadWirelessEvent(Argument0, Argument1, Argument2, Argument3);
     { --- Attributes of open files and volumes (Processes.FileAttributeCalls) --- }
     CallSetHandleAttributes: Result := PerformSetHandleAttributes(Int64(Argument0), Argument1);

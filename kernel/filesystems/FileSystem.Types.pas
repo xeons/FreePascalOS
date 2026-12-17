@@ -184,6 +184,22 @@ type
     TimesAreNow: Boolean;
   end;
 
+  { The identifier of an encryption master key (FileSystem.EncryptionKeys). }
+  TEncryptionKeyIdentifier = array[0..15] of Byte;
+
+  { The encryption policy of a folder or file (FileSystem.Encryption):
+    the layout of Linux's fscrypt version 2 policy, and of
+    TAbiEncryptionPolicy. }
+  TEncryptionPolicy = packed record
+    Version: Byte;
+    ContentsMode: Byte;
+    NamesMode: Byte;
+    Flags: Byte;
+    LogDataUnitSize: Byte;
+    Reserved: array[0..2] of Byte;
+    KeyIdentifier: TEncryptionKeyIdentifier;
+  end;
+
   PVolume = ^TVolume;
   PNode = ^TNode;
   PFileSystemDriver = ^TFileSystemDriver;
@@ -319,6 +335,12 @@ type
       read-only. Volume lock held. Without it only virtual volumes are
       made writable again. }
     PrepareForWriting: function(Volume: PVolume): TFileSystemStatus;
+    { Optional: encrypted folders (FileSystem.Encryption). Set gives an
+      empty folder a policy (StatusAlreadyExists if it has another one;
+      StatusAccessDenied without its key); Get reads the policy of a
+      folder or file (StatusNotFound if it is not encrypted). }
+    SetEncryptionPolicy: function(Node: PNode; const Policy: TEncryptionPolicy): TFileSystemStatus;
+    GetEncryptionPolicy: function(Node: PNode; out Policy: TEncryptionPolicy): TFileSystemStatus;
     { The format has no owners and no permission bits (FAT, exFAT): the
       VFS makes them up from the mount options (uid, gid, umask, fmask,
       dmask), keeping the driver's read-only attribute. }
