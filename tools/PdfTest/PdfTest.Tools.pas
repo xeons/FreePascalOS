@@ -251,6 +251,45 @@ begin
   end;
 end;
 
+{ An object stream whose /Length is an object the table puts in the
+  wrong place: reading the stream rebuilds the table, the rebuild reads
+  the stream again for its objects and caches it, and the first read
+  must not then overwrite (and lose) the cached copy. }
+procedure CheckRebuildWhileReading;
+var
+  Data: TBytes;
+  Text: string;
+  Document: TPdfDocument;
+  HeapBefore: PtrUInt;
+  Value: TPdfObject;
+  Found: Boolean;
+begin
+  Data := SmallPdf([
+    '<< /Type /Catalog /Pages 5 0 R /Extra 4 0 R >>',
+    '<< /Type /ObjStm /N 1 /First 4 /Length 3 0 R >>'#10'stream'#10'4 0 << /A 1 >>'#10'endstream',
+    '14',
+    '<< /Unused true >>',
+    '<< /Type /Pages /Kids [] /Count 0 >>']);
+  { Object 3's entry points into object 2's stream instead. }
+  SetLength(Text, Length(Data));
+  Move(Data[0], Text[1], Length(Data));
+  Text := StringReplace(Text, Format('%.10d 00000 n ', [Pos('3 0 obj', Text) - 1]),
+    Format('%.10d 00000 n ', [Pos('stream', Text) + 7]), []);
+  SetLength(Data, Length(Text));
+  Move(Text[1], Data[0], Length(Text));
+  HeapBefore := GetFPCHeapStatus.CurrHeapUsed;
+  Document := TPdfDocument.Create;
+  try
+    Document.OpenData(Data);
+    Value := Document.ResolveReference(2, 0);
+    Found := (Value <> nil) and (Value.Kind = PdfStream);
+  finally
+    Document.Free;
+  end;
+  Check(Found and (GetFPCHeapStatus.CurrHeapUsed = HeapBefore),
+    'an object read again by the table''s rebuild while it was being read is not lost');
+end;
+
 procedure RunToolChecks(const TestFolder, FontFolder: string);
 var
   Search: TSearchRec;
@@ -267,6 +306,7 @@ begin
     FindClose(Search);
   end;
   CheckNullZoomDestination;
+  CheckRebuildWhileReading;
 end;
 
 end.
