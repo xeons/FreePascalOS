@@ -249,7 +249,7 @@ in-inode attributes for this and for inline data). The ciphers are in
 CTS-CBC, SHA-256, SHA-512, HMAC, HKDF; `make kernel-crypto-test` checks
 them against FIPS 197, IEEE 1619, RFC 3962 and RFC 4231 vectors and
 answers from Python's hashlib and openssl). Master keys are added and
-removed by root through `CallEncryptionRequest` (Abi.Encryption.inc,
+removed by root through `CallEncryptionRequest` (321, Abi.Encryption.inc,
 `Processes.EncryptionCalls`; one store for the whole system, where
 Linux has one per file system); the store keeps the HKDF pseudorandom
 key, never the key, and identifiers are derived as Linux does. The same
