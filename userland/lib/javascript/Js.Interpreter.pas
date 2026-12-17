@@ -178,6 +178,13 @@ type
     function ThrowPascalException(Fault: Exception): Boolean;
     function EnterFrame(Closure: TJsClosure; Base, ArgumentCount: Integer; NewTarget: TJsValue;
       Flags, ReturnRegister: Integer): Boolean;
+    { A call in tail position (opTailCall) made in place of the frame:
+      the callee, this and the arguments move down to the frame's own,
+      and the callee's frame returns where this one would have. False
+      (nothing done) when the frame must stay: a generator, async
+      function, class constructor or a function not compiled yet is
+      called, another realm's, or the frame constructs or is suspended. }
+    function ReplaceFrameWithCall(Frame: PJsFrame; Closure: TJsClosure; CalleeRegister, Count: Integer): Boolean;
     function CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
       NewTarget: TJsValue; IsConstruct: Boolean): TJsValue;
     function CallClosureOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
@@ -914,6 +921,28 @@ begin
   FStackTop := Base + Count;
   Inc(FFrameCount);
   Result := True;
+end;
+
+function TJsInterpreterRealm.ReplaceFrameWithCall(Frame: PJsFrame; Closure: TJsClosure;
+  CalleeRegister, Count: Integer): Boolean;
+var
+  Code: TJsCode;
+  Base, ReturnRegister, Flags: Integer;
+begin
+  Result := False;
+  Code := Closure.Code;
+  if ((Code.Flags and (CodeGenerator or CodeAsync or CodeClassConstructor or CodeLazy)) <> 0) or
+    IsForeign(Closure.Realm) or ((Frame^.Flags and FrameConstruct) <> 0) or (Frame^.Suspension <> nil) then
+    Exit;
+  Base := Frame^.Base;
+  if Base + Count + Code.RegisterCount + 8 > FStackCapacity then
+    Exit;
+  Move(FStack[Base + CalleeRegister], FStack[Base - 2], (Count + 2) * SizeOf(TJsValue));
+  ReturnRegister := Frame^.ReturnRegister;
+  Flags := Frame^.Flags;
+  FStackTop := Frame^.SavedTop;
+  Dec(FFrameCount);
+  Result := EnterFrame(Closure, Base, Count, JsUndefined, Flags, ReturnRegister);
 end;
 
 function TJsInterpreterRealm.CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
@@ -3600,7 +3629,7 @@ DispatchLoop:
           else
             PC := Code[PC + 3];
         end;
-      opCall, opCallMethod:
+      opCall, opCallMethod, opTailCall:
         begin
           Index := Code[PC + 2];
           Callee := Regs[Index];
@@ -3608,6 +3637,15 @@ DispatchLoop:
           if JsIsObject(Callee) then
           begin
             Target := JsAsObject(Callee);
+            if (Op = opTailCall) and IsClosure(Target) and
+              ReplaceFrameWithCall(Frame, TJsClosure(Target), Index, Count) then
+            begin
+              FrameIndex := FFrameCount - 1;
+              if (Heap.BytesAllocated >= Heap.Threshold) or Runtime.InterruptRequested then
+                if not Safepoint then
+                  goto Unwind;
+              goto ReloadFrame;
+            end;
             if IsClosure(Target) and ((TJsClosure(Target).Code.Flags and
               (CodeGenerator or CodeAsync or CodeClassConstructor)) = 0) and
               not IsForeign(TJsClosure(Target).Realm) then
@@ -4365,11 +4403,17 @@ DispatchLoop:
             JsAsObject(A).DefineData(Self, Key, JsUndefined, PropertyDefault);
           Inc(PC, 5);
         end;
-      opDirectEval:
+      opDirectEval, opTailDirectEval:
         begin
           Index := Code[PC + 2];
           Callee := Regs[Index];
           Count := Code[PC + 3];
+          if (Op = opTailDirectEval) and JsIsObject(Callee) and IsClosure(JsAsObject(Callee)) and
+            ReplaceFrameWithCall(Frame, TJsClosure(JsAsObject(Callee)), Index, Count) then
+          begin
+            FrameIndex := FFrameCount - 1;
+            goto ReloadFrame;
+          end;
           FStackTop := Frame^.Base + CodeObject.RegisterCount;
           { A negative count: the arguments are spread from an array. }
           if Count < 0 then

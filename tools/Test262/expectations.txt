@@ -10,7 +10,6 @@ built-ins/Array/fromAsync/asyncitems-iterator-promise.js  # [non-strict] async T
 built-ins/Array/fromAsync/builtin.js  # [non-strict] runtime Test262Error: Prototype of Array.fromAsync is Function.prototype Expected SameValue(«[object Async...
 built-ins/Array/length/S15.4.5.2_A3_T4.js  # [non-strict] runtime Test262Error: The value of x[4294967294] is expected to equal undefined Expected SameValue(«429496...
 built-ins/Array/prototype/indexOf/15.4.4.14-9-9.js  # [non-strict] runtime Test262Error: a.indexOf(2,4294967290 ) Expected SameValue(«-1», «4294967294») to be true
-built-ins/Array/prototype/join/number-elements.js  # [non-strict] runtime Test262Error: single element: 5e-324 Expected SameValue(«"4.9e-324"», «"5e-324"») to be true
 built-ins/Array/prototype/lastIndexOf/15.4.4.15-5-12.js  # [non-strict] runtime Test262Error: arr.lastIndexOf(null, Infinity) Expected SameValue(«-1», «4294967294») to be true
 built-ins/Array/prototype/lastIndexOf/15.4.4.15-5-16.js  # [non-strict] runtime Test262Error: arr.lastIndexOf(true, "Infinity") Expected SameValue(«-1», «4294967294») to be tr...
 built-ins/Array/prototype/lastIndexOf/15.4.4.15-8-9.js  # [non-strict] runtime Test262Error: a.lastIndexOf(2) Expected SameValue(«-1», «4294967294») to be true
@@ -65,10 +64,6 @@ built-ins/JSON/parse/reviver-object-define-prop-err.js  # [non-strict] runtime T
 built-ins/JSON/parse/reviver-object-delete-err.js  # [non-strict] runtime Test262Error: Expected a Test262Error to be thrown but no exception was thrown at all
 built-ins/JSON/parse/reviver-object-get-prop-from-prototype.js  # [non-strict] runtime Test262Error: Expected true but got false
 built-ins/JSON/rawJSON/bigint-raw-json-can-be-stringified.js  # [non-strict] runtime TypeError: Cannot destructure 'undefined' as it is undefined.
-built-ins/JSON/stringify/value-number.js  # [non-strict] runtime Test262Error: top level: 5e-324 Expected SameValue(«"4.9e-324"», «"5e-324"») to be true
-
-# built-ins/Number
-built-ins/Number/prototype/toPrecision/exponential.js  # [non-strict] runtime Test262Error: Expected SameValue(«"2e+27"», «"1e+27"») to be true
 
 # built-ins/Object
 built-ins/Object/defineProperties/15.2.3.7-6-a-164.js  # [non-strict] runtime Test262Error: length descriptor should not be writable
@@ -82,22 +77,11 @@ built-ins/Object/prototype/setPrototypeOf-with-non-circular-values.js  # [non-st
 # built-ins/Reflect
 built-ins/Reflect/ownKeys/return-on-corresponding-order-large-index.js  # [non-strict] runtime Test262Error: Expected SameValue(«"12345678900"», «"4294967294"») to be true
 
-# built-ins/String
-built-ins/String/prototype/localeCompare/15.5.4.9_CE.js  # [non-strict] runtime Test262Error: String.prototype.localeCompare considers ṩ (\u1e69) ≠ ṩ (\u0073\u0323\u0307).
-built-ins/String/prototype/normalize/return-normalized-string-from-coerced-form.js  # [non-strict] runtime Test262Error: coerced array - NFC Expected SameValue(«"Å⫝̸क़Ω̈́"», «"Å⫝̸क़Ω̈́"...
-built-ins/String/prototype/normalize/return-normalized-string-using-default-parameter.js  # [non-strict] runtime Test262Error: Use NFC as the default form Expected SameValue(«"Å⫝̸क़Ω̈́"», «"Å⫝̸क़...
-built-ins/String/prototype/normalize/return-normalized-string.js  # [non-strict] runtime Test262Error: Normalized on NFD Expected SameValue(«"ẛ̣"», «"ẛ̣"») to be true
-built-ins/String/prototype/toLocaleUpperCase/special_casing.js  # [non-strict] runtime Test262Error: LATIN SMALL LETTER SHARP S Expected SameValue(«"ß"», «"SS"») to be true
-built-ins/String/prototype/toUpperCase/special_casing.js  # [non-strict] runtime Test262Error: LATIN SMALL LIGATURE FF Expected SameValue(«"ﬀ"», «"FF"») to be true
-
 # built-ins/ThrowTypeError
 built-ins/ThrowTypeError/frozen.js  # [non-strict] runtime Test262Error: Expected SameValue(«false», «true») to be true
 built-ins/ThrowTypeError/length.js  # [non-strict] runtime Test262Error: length descriptor should not be configurable
 built-ins/ThrowTypeError/name.js  # [non-strict] runtime Test262Error: name descriptor should not be configurable
 built-ins/ThrowTypeError/unique-per-realm-non-simple.js  # [non-strict] runtime Test262Error: callee.get Expected SameValue(«function () { [native code] }», «undefined») to be...
-
-# intl402/Collator
-intl402/Collator/prototype/compare/canonically-equivalent-strings.js  # [non-strict] runtime Test262Error: Collator.compare considers ṩ (\u1e69) ≠ ṩ (\u0073\u0323\u0307). Expected Same...
 
 # intl402/DateTimeFormat
 intl402/DateTimeFormat/prototype/format/temporal-objects-ignore-timezone.js  # [non-strict] runtime TypeError: The dateStyle and timeStyle options do not fit a Temporal object of this kind
@@ -125,92 +109,8 @@ intl402/Temporal/ZonedDateTime/prototype/toLocaleString/options-timeZoneName-aff
 # language/destructuring
 language/destructuring/binding/keyed-destructuring-property-reference-target-evaluation-order-with-bindings.js  # [non-strict] runtime Test262Error: Actual [binding::source, binding::sourceKey, sourceKey, get source, binding::defaultV...
 
-# language/expressions
-language/expressions/call/tco-call-args.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/call/tco-member-args.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/call/tco-non-eval-function-dynamic.js  # [non-strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/call/tco-non-eval-function.js  # [non-strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/call/tco-non-eval-global.js  # [non-strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/call/tco-non-eval-with.js  # [non-strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/coalesce/tco-pos-null.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/coalesce/tco-pos-undefined.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/comma/tco-final.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/conditional/tco-cond.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/conditional/tco-pos.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/logical-and/tco-right.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/logical-or/tco-right.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/tagged-template/tco-call.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/tagged-template/tco-member.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/expressions/tco-pos.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-
 # language/identifier-resolution
 language/identifier-resolution/assign-to-global-undefined.js  # [strict] expected ReferenceError at runtime but nothing was thrown
-
-# language/identifiers
-language/identifiers/part-unicode-10.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-10.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-10.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-10.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/part-unicode-11.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-11.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-11.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-11.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/part-unicode-12.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-12.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-12.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-12.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/part-unicode-13.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-13.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-13.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-13.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/part-unicode-14.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-14.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-14.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-14.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/part-unicode-15.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-15.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-15.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-15.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/part-unicode-16.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-16.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-16.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-16.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/part-unicode-17.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/part-unicode-17.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/part-unicode-17.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/part-unicode-17.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/start-unicode-10.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/start-unicode-10.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/start-unicode-10.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/start-unicode-10.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/start-unicode-11.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/start-unicode-11.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/start-unicode-11.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/start-unicode-11.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/start-unicode-12.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/start-unicode-12.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/start-unicode-12.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/start-unicode-12.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/start-unicode-13.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/start-unicode-13.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/start-unicode-13.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/start-unicode-13.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/start-unicode-14.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/start-unicode-14.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/start-unicode-14.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/start-unicode-14.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/start-unicode-16.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/start-unicode-16.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/start-unicode-16.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/start-unicode-16.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/start-unicode-17.0.0-class-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 19)
-language/identifiers/start-unicode-17.0.0-class.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 16)
-language/identifiers/start-unicode-17.0.0-escaped.js  # [non-strict] parse SyntaxError: Invalid identifier escape (line 16)
-language/identifiers/start-unicode-17.0.0.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 14)
-language/identifiers/vertical-tilde-continue-escaped.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
-language/identifiers/vertical-tilde-continue.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
-language/identifiers/vertical-tilde-start-escaped.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
-language/identifiers/vertical-tilde-start.js  # [non-strict] expected SyntaxError at parse, got runtime Test262: This statement should not be evaluated.
 
 # language/module-code
 language/module-code/import-attributes/import-attribute-key-identifiername.js  # [module] expected SyntaxError at resolution, got parse SyntaxError: Unsupported import attribute 'if' (/home/xeon/Downlo...
@@ -224,25 +124,7 @@ language/module-code/import-attributes/import-attribute-value-string-single.js  
 language/module-code/top-level-await/rejection-order.js  # [module] async test did not complete
 
 # language/statements
-language/statements/block/tco-stmt-list.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/block/tco-stmt.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/do-while/tco-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/for/tco-const-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/for/tco-let-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/for/tco-lhs-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/for/tco-var-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/if/tco-else-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/if/tco-if-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/labeled/tco.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/return/tco.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/switch/tco-case-body-dflt.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/switch/tco-case-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/switch/tco-dftl-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/try/tco-catch-finally.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/try/tco-catch.js  # [strict] runtime RangeError: Maximum call stack size exceeded
-language/statements/try/tco-finally.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 language/statements/variable/binding-resolution.js  # [non-strict] runtime Test262Error: Expected SameValue(«undefined», «true») to be true
-language/statements/while/tco-body.js  # [strict] runtime RangeError: Maximum call stack size exceeded
 
 # staging/built-ins
 staging/built-ins/Object/preventExtensions/preventExtensions-variable-length-typed-arrays.js  # [non-strict] runtime Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
@@ -278,9 +160,6 @@ staging/sm/Function/throw-type-error.js  # [non-strict] runtime Test262Error: le
 staging/sm/JSON/parse-with-source.js  # [non-strict] runtime Test262Error: Expected SameValue(«2», «3») to be true
 staging/sm/lexical-environment/block-scoped-functions-annex-b-arguments.js  # [non-strict] runtime Test262Error: Expected SameValue(«"object"», «"function"») to be true
 staging/sm/lexical-environment/block-scoped-functions-annex-b-eval.js  # [non-strict] runtime Test262Error: Expected SameValue(«"outer-gouter-geval-gtruefalseq"», «"outer-geval-gwith-gtruefa...
-staging/sm/Number/toExponential-values.js  # [non-strict] runtime Test262Error: Expected SameValue(«"1.79769313486885567767155760719658823500378842240410e+308"», ...
-staging/sm/Number/toPrecision-values.js  # [non-strict] runtime Test262Error: Expected SameValue(«"1.7976931349146354643555411963534009041647072842599e+308"», «...
-staging/sm/PrivateName/parse-utf8-non-ascii-identifier.js  # [non-strict] parse SyntaxError: Invalid or unexpected token (line 15)
 staging/sm/regress/regress-1507322-deep-weakmap.js  # timed out after 10 s
 staging/sm/regress/regress-577648-1.js  # [non-strict] runtime Test262Error: 1 Expected SameValue(«true», «false») to be true
 staging/sm/regress/regress-577648-2.js  # [non-strict] runtime Test262Error:  Expected SameValue(«true», «false») to be true
@@ -292,5 +171,3 @@ staging/sm/regress/regress-586482-4.js  # [non-strict] runtime Test262Error: ok 
 staging/sm/regress/regress-602621.js  # [non-strict] runtime Test262Error: function sub-statement must override arguments Expected SameValue(«"function"», «"...
 staging/sm/regress/regress-610026.js  # host exception EOutOfMemory: Out of memory
 staging/sm/String/replace-math.js  # host exception EOutOfMemory: Out of memory
-staging/sm/String/string-code-point-upper-lower-mapping.js  # [non-strict] runtime Test262Error: Expected SameValue(«66967», «66928») to be true
-staging/sm/String/string-upper-lower-mapping.js  # [non-strict] runtime Test262Error: Expected SameValue(«"ŉ"», «"ʼN"») to be true

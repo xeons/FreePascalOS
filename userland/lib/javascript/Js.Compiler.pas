@@ -483,7 +483,10 @@ begin
   else if FInfo.ExpressionBody <> nil then
   begin
     Value := AllocateRegister;
+    if CanCallInTailPosition then
+      FTailNode := FInfo.ExpressionBody;
     ExpressionInto(FInfo.ExpressionBody, Value);
+    FTailNode := nil;
     EmitReturnValue(Value);
   end
   else

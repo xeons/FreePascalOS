@@ -74,6 +74,8 @@ type
     FPendingLabels: array of UnicodeString;
     { Scripts: the value of the last expression statement. }
     FCompletionRegister: Integer;
+    { try blocks being compiled around the statement. }
+    FTryDepth: Integer;
     function TakeLabels: TJsControl;
     procedure CompileStatements(const List: array of TJsNode; Count: Integer);
     procedure HoistFunctions(const List: array of TJsNode; Count: Integer);
@@ -91,6 +93,11 @@ type
     procedure CompileLoopBody(Node: TJsNode; Value: Integer);
     procedure CompileJump(Node: TJsNode);
     procedure CompileReturn(Node: TJsNode);
+    { Whether a call that a return statement gives back may replace the
+      frame: in strict code of a plain function, method or arrow, with
+      no try block, finally block, for-of loop or using declaration
+      around it (each must run after the call). }
+    function CanCallInTailPosition: Boolean;
     procedure CompileTry(Node: TJsNode);
     procedure CompileSwitch(Node: TJsNode);
     procedure CompileLabeled(Node: TJsNode);
@@ -756,12 +763,32 @@ begin
   Emit(opReturn, Value);
 end;
 
+function TJsStatementCompiler.CanCallInTailPosition: Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  if not FInfo.IsStrict or FInfo.IsAsync or FInfo.IsGenerator or (FTryDepth > 0) or
+    not (FInfo.Kind in [fkNormal, fkArrow, fkMethod, fkGetter, fkSetter]) then
+    Exit;
+  for Index := 0 to FControlCount - 1 do
+    if FControls[Index].Kind in [ctFinally, ctIterator, ctDisposal] then
+      Exit;
+  Result := True;
+end;
+
 procedure TJsStatementCompiler.CompileReturn(Node: TJsNode);
 var
   Value: Integer;
 begin
   Value := AllocateRegister;
-  if Node.A <> nil then
+  if (Node.A <> nil) and CanCallInTailPosition then
+  begin
+    FTailNode := Node.A;
+    ExpressionInto(Node.A, Value);
+    FTailNode := nil;
+  end
+  else if Node.A <> nil then
     ExpressionInto(Node.A, Value)
   else
     Emit(opLoadUndefined, Value);
@@ -789,7 +816,9 @@ begin
     Finally_.FinallyBlock := Node.D;
   end;
   TryStart := Here;
+  Inc(FTryDepth);
   CompileBlock(Node.A);
+  Dec(FTryDepth);
   TryEnd := Here;
   CatchPC := -1;
   Caught := -1;

@@ -140,6 +140,8 @@ type
     opJumpIfStrictNotEqualFalse, { a, b, target }
     opCall,               { dst, f, argument count }
     opCallMethod,         { dst, f, argument count (same as call, marks a method call for messages) }
+    opTailCall,           { dst, f, argument count: a call in tail position of strict code, made in place
+                            of the frame when it can be, as a call followed by the return otherwise }
     opCallSpread,         { dst, f, arguments array }
     opNew,                { dst, f, argument count }
     opNewSpread,          { dst, f, arguments array }
@@ -195,6 +197,7 @@ type
     opToObject,           { dst, src }
     opDeclareEvalVar,     { hops, slot, name constant, value register or -1 }
     opDirectEval,         { dst, f, argument count, eval chain index }
+    opTailDirectEval,     { the same in tail position: a call of another function than eval is a tail call }
     opMapArguments,       { arguments register: links a sloppy function's arguments to its parameters }
     { Explicit resource management: a scope's resource list (Js.Disposal) }
     opDisposeCreate,      { dst: a new list }
@@ -265,7 +268,7 @@ begin
     opShiftRightUnsigned, opEqual, opNotEqual, opStrictEqual, opStrictNotEqual, opLess, opLessEqual,
     opGreater, opGreaterEqual, opInstanceof, opIn, opJumpIfLessFalse, opJumpIfLessEqualFalse,
     opJumpIfGreaterFalse, opJumpIfGreaterEqualFalse, opJumpIfStrictEqualFalse,
-    opJumpIfStrictNotEqualFalse, opCall, opCallMethod, opCallSpread, opNew, opNewSpread,
+    opJumpIfStrictNotEqualFalse, opCall, opCallMethod, opTailCall, opCallSpread, opNew, opNewSpread,
     opGetIterator, opIteratorNext, opForInNext, opRegExp, opSetClassSlot, opGetImport, opImportCall,
     opDeclareGlobalVar, opGetBindingValue, opSetBindingValue, opDisposeAdd, opDisposeStep:
       Result := 3;
@@ -275,7 +278,7 @@ begin
       Result := 4;
     opSuperCall:
       Result := 5;
-    opDeclareEvalVar, opDirectEval:
+    opDeclareEvalVar, opDirectEval, opTailDirectEval:
       Result := 4;
     opStoreDynamic, opDeleteDynamic, opResolveDynamic:
       Result := 6;

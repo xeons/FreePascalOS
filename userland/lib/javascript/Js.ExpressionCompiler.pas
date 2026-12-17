@@ -77,6 +77,11 @@ type
   protected
     FOptionalExits: array of TJsPatchList;
     FOptionalDepth: Integer;
+    { The expression in tail position of strict code (a return's or an
+      arrow body's), when calls there may replace the frame: a call
+      that is this node becomes opTailCall, and a conditional, logical
+      or comma expression that is passes it on to its last operands. }
+    FTailNode: TJsNode;
     procedure AddPatch(var Patches: TJsPatchList; Position: Integer);
     procedure PatchAll(const Patches: TJsPatchList; Target: Integer);
     function KeyIsName(Node: TJsNode; out Name: UnicodeString): Boolean;
@@ -495,6 +500,7 @@ var
   R: TJsRealm;
   Piece: TJsNode;
   Callee: TJsNode;
+  Tail: Boolean;
 begin
   { The template object is the realm's (made here, kept in the code):
     code that every realm runs cannot hold one. }
@@ -518,6 +524,7 @@ begin
     Inc(Index, 2);
   end;
   Strings := NewTemplateObject(R, Cooked, Raw);
+  Tail := FTailNode = Node;
   if Target < 0 then
     Target := AllocateRegister;
   Result := Target;
@@ -546,7 +553,10 @@ begin
     Inc(Index, 2);
   end;
   NoteLine(Node);
-  Emit(opCall, Target, Base, Count);
+  if Tail then
+    Emit(opTailCall, Target, Base, Count)
+  else
+    Emit(opCall, Target, Base, Count);
   ReleaseTo(Mark);
 end;
 
@@ -886,8 +896,9 @@ var
   Patches: TJsIntegerList;
   Mark, Base, Count, SpreadArray, Key, SuperBase: Integer;
   Callee: TJsNode;
-  IsMethod: Boolean;
+  IsMethod, Tail: Boolean;
 begin
+  Tail := FTailNode = Node;
   if Target < 0 then
     Target := AllocateRegister;
   Result := Target;
@@ -943,10 +954,14 @@ begin
   NoteLine(Node);
   if ((Node.Flags and CallFlagDirectEval) <> 0) and (SpreadArray >= 0) then
     Emit(opDirectEval, Target, Base, -1 - SpreadArray, AddEvalChain((Node.Flags and CallFlagInParameters) <> 0))
+  else if ((Node.Flags and CallFlagDirectEval) <> 0) and Tail then
+    Emit(opTailDirectEval, Target, Base, Count, AddEvalChain((Node.Flags and CallFlagInParameters) <> 0))
   else if (Node.Flags and CallFlagDirectEval) <> 0 then
     Emit(opDirectEval, Target, Base, Count, AddEvalChain((Node.Flags and CallFlagInParameters) <> 0))
   else if SpreadArray >= 0 then
     Emit(opCallSpread, Target, Base, SpreadArray)
+  else if Tail then
+    Emit(opTailCall, Target, Base, Count)
   else if IsMethod then
     Emit(opCallMethod, Target, Base, Count)
   else
@@ -1332,11 +1347,13 @@ end;
 function TJsExpressionCompiler.CompileLogical(Node: TJsNode; Target: Integer): Integer;
 var
   Mark, Skip: Integer;
+  Tail: Boolean;
 begin
   if (Target < 0) or IsLocalRegister(Target) then
     Result := AllocateRegister
   else
     Result := Target;
+  Tail := FTailNode = Node;
   Mark := FNextRegister;
   ExpressionInto(Node.A, Result);
   case Node.Op of
@@ -1345,6 +1362,8 @@ begin
   else
     Skip := EmitJumpIf(opJumpIfNotNullish, Result);
   end;
+  if Tail then
+    FTailNode := Node.B;
   ExpressionInto(Node.B, Result);
   PatchHere(Skip);
   ReleaseTo(Mark);
@@ -1359,7 +1378,9 @@ function TJsExpressionCompiler.CompileConditional(Node: TJsNode; Target: Integer
 var
   Mark, Skip: Integer;
   ElsePatches: TJsPatchList;
+  Tail: Boolean;
 begin
+  Tail := FTailNode = Node;
   if Target < 0 then
     Target := AllocateRegister;
   Result := Target;
@@ -1367,10 +1388,14 @@ begin
   ElsePatches := nil;
   Branch(Node.A, False, ElsePatches);
   ReleaseTo(Mark);
+  if Tail then
+    FTailNode := Node.B;
   ExpressionInto(Node.B, Target);
   ReleaseTo(Mark);
   Skip := EmitJump;
   PatchAll(ElsePatches, Here);
+  if Tail then
+    FTailNode := Node.C;
   ExpressionInto(Node.C, Target);
   PatchHere(Skip);
   ReleaseTo(Mark);
@@ -1379,9 +1404,13 @@ end;
 function TJsExpressionCompiler.CompileSequence(Node: TJsNode; Target: Integer): Integer;
 var
   Index: Integer;
+  Tail: Boolean;
 begin
+  Tail := FTailNode = Node;
   for Index := 0 to Node.Count - 2 do
     ExpressionDiscard(Node.List[Index]);
+  if Tail then
+    FTailNode := Node.List[Node.Count - 1];
   if Target = -1 then
     Result := Expression(Node.List[Node.Count - 1], -1)
   else
