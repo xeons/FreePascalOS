@@ -42,6 +42,7 @@ implementation
 
 uses
   Classes,
+  Math,
   TestChecks,
   Pdf.Objects,
   Pdf.Document,
@@ -188,6 +189,68 @@ begin
   WriteLn('fuzz: ', Result, ' failures');
 end;
 
+{ A PDF of the given objects (numbered from 1, the first the catalog)
+  with a correct cross-reference table. }
+function SmallPdf(const Objects: array of string): TBytes;
+var
+  Text: string;
+  Offsets: array of LongInt;
+  Index, TableStart: LongInt;
+begin
+  Text := '%PDF-1.7'#10;
+  SetLength(Offsets, Length(Objects));
+  for Index := 0 to High(Objects) do
+  begin
+    Offsets[Index] := Length(Text);
+    Text := Text + IntToStr(Index + 1) + ' 0 obj' + #10 + Objects[Index] + #10'endobj'#10;
+  end;
+  TableStart := Length(Text);
+  Text := Text + 'xref'#10'0 ' + IntToStr(Length(Objects) + 1) + #10'0000000000 65535 f '#10;
+  for Index := 0 to High(Objects) do
+    Text := Text + Format('%.10d 00000 n '#10, [Offsets[Index]]);
+  Text := Text + 'trailer'#10'<< /Size ' + IntToStr(Length(Objects) + 1) + ' /Root 1 0 R >>'#10 +
+    'startxref'#10 + IntToStr(TableStart) + #10'%%EOF'#10;
+  SetLength(Result, Length(Text));
+  Move(Text[1], Result[0], Length(Text));
+end;
+
+{ An outline item going to [page /XYZ left top null]: the null zoom is
+  NaN inside, and comparing it with 0 trapped (invalid operation, which
+  the system leaves unmasked) before it was tested for NaN. }
+procedure CheckNullZoomDestination;
+var
+  Document: TPdfDocument;
+  Outline: TPdfOutlineItem;
+  Good: Boolean;
+begin
+  Document := TPdfDocument.Create;
+  Outline := nil;
+  try
+    Document.OpenData(SmallPdf([
+      '<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+      '<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>',
+      '<< /Title (Start) /Parent 4 0 R /Dest [3 0 R /XYZ 0 792 null] >>']));
+    try
+      Outline := LoadOutline(Document);
+      Good := (Outline <> nil) and (Outline.ChildCount = 1) and
+        (Outline[0].Destination.Kind = DestinationXyz) and IsNan(Outline[0].Destination.Zoom) and
+        (Outline[0].Destination.Top = 792);
+    except
+      on Error: Exception do
+      begin
+        WriteLn('  ', Error.ClassName, ': ', Error.Message);
+        Good := False;
+      end;
+    end;
+    Check(Good, 'an outline item with a null zoom (XYZ) keeps the zoom');
+  finally
+    Outline.Free;
+    Document.Free;
+  end;
+end;
+
 procedure RunToolChecks(const TestFolder, FontFolder: string);
 var
   Search: TSearchRec;
@@ -203,6 +266,7 @@ begin
     until FindNext(Search) <> 0;
     FindClose(Search);
   end;
+  CheckNullZoomDestination;
 end;
 
 end.
