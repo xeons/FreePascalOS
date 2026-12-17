@@ -198,6 +198,97 @@ def feature_images(output, staging):
     expect("ext4-deep-plain.img", "scenario-deep-extents", "the same without checksums")
     hostile_htree(output)
     hostile_extent_trees(output)
+    inline_images(output)
+
+
+def inline_images(output):
+    inline_image(output, "ext4-inline.img")
+    expect("ext4-inline.img", "scenario-inline", "files and folders in their inodes, read and moved to blocks")
+    inline_image(output, "ext4-inline-plain.img", "-O", "^metadata_csum")
+    expect("ext4-inline-plain.img", "scenario-inline", "the same without checksums")
+    image = os.path.join(output, "ext4-inline-plain.img")
+    medium = inode_number(image, "/medium.txt")
+    mixed = inode_number(image, "/mixed")
+    sub = inode_number(image, "/sub")
+
+    def attribute_entry(data, number):
+        inode = ext_inode_offset(data, number)
+        return inode + 128 + get16(data, inode + 128) + 4
+
+    def value_past_end(data):
+        put16(data, attribute_entry(data, medium) + 2, 500)
+
+    def value_size(data):
+        put32(data, attribute_entry(data, medium) + 8, 0xFFFFFFF0)
+
+    def name_length(data):
+        data[attribute_entry(data, medium)] = 0xFF
+
+    def folder_size(data):
+        put32(data, ext_inode_offset(data, mixed) + 4, 4000)
+
+    def record_length(data):
+        put16(data, ext_inode_offset(data, sub) + 40 + 4 + 4, 200)
+
+    for name, change, expectation, description in (
+            ("value-offset", value_past_end, "corrupted", "an inline data value past the end of its inode"),
+            ("value-size", value_size, "corrupted", "an inline data value of 4 GiB"),
+            ("name-length", name_length, "corrupted", "an attribute entry whose name runs past its inode"),
+            ("folder-size", folder_size, "corrupted", "an inline folder larger than its inode holds"),
+            ("record-length", record_length, "corrupted", "an inline folder record running past the block array")):
+        image_name = f"ext4-inline-{name}.img"
+        variant(output, "ext4-inline-plain.img", image_name, change)
+        expect(image_name, expectation, description)
+
+
+def inline_image(output, image_name, *options):
+    """ext4 with inline data: files of 10 and 100 bytes (the second
+    partly in the system.data attribute), small folders in their inodes,
+    and one ("mixed") whose records go on into the attribute (mke2fs and
+    debugfs move such folders to blocks, so it is put together here)."""
+    staging = tempfile.mkdtemp(prefix="fs-image-inline-")
+    try:
+        with open(os.path.join(staging, "small.txt"), "w") as file:
+            file.write("short file")
+        with open(os.path.join(staging, "tiny.txt"), "w") as file:
+            file.write("tiny")
+        with open(os.path.join(staging, "medium.txt"), "w") as file:
+            file.write("m" * 100)
+        with open(os.path.join(staging, "one"), "w") as file:
+            file.write("hi\n")
+        for folder, names in (("sub", ["f1", "f2", "f3"]), ("keep", ["k"])):
+            os.makedirs(os.path.join(staging, folder))
+            for name in names:
+                with open(os.path.join(staging, folder, name), "w") as file:
+                    file.write("x\n")
+        image = make_ext(output, staging, image_name, "-t", "ext4", "-J", "size=1", "-O", "inline_data",
+                         "-I", "512", *options, size_kib=8192)
+        commands = ["mkdir mixed", "cd mixed", f"write {staging}/one x1", "cd /"]
+        commands += [f"write {staging}/one {name}" for name in ("y1", "y2", "y3")]
+        run("debugfs", "-w", "-f", "-", image, stdin="\n".join(commands) + "\n")
+        records = b""
+        names = ["y1", "y2", "y3"]
+        for index, name in enumerate(names):
+            length = 12 if index < len(names) - 1 else 40 - len(records)
+            records += struct.pack("<IHBB", inode_number(image, "/" + name), length, len(name), 1)
+            records += name.encode() + bytes(length - 8 - len(name))
+        value = os.path.join(staging, "value")
+        with open(value, "wb") as file:
+            file.write(records)
+        # An attribute too large for the inode: tiny.txt gets a block.
+        large = os.path.join(staging, "large")
+        with open(large, "wb") as file:
+            file.write(b"v" * 700)
+        commands = [f"ea_set -f {value} /mixed system.data", "sif /mixed size 100",
+                    f"ea_set -f {large} /tiny.txt user.large"]
+        commands += [f"unlink /{name}" for name in names]
+        run("debugfs", "-w", "-f", "-", image, stdin="\n".join(commands) + "\n")
+    finally:
+        shutil.rmtree(staging)
+    run("e2fsck", "-fn", image)
+    for path in ("/small.txt", "/medium.txt", "/sub", "/keep", "/mixed"):
+        assert "Size of inline data" in debugfs(image, f"stat {path}"), path
+    assert "File ACL: 0" not in debugfs(image, "stat /tiny.txt")
 
 
 def hostile_htree(output):
@@ -286,6 +377,37 @@ def hostile_extent_trees(output):
         expect(image_name, "corrupted", description)
 
 
+def checksum_images(output, image):
+    """One byte of metadata changed under its checksum each (ext4.img has
+    a single group, so a damaged bitmap or descriptor is noticed)."""
+    victim = inode_number(image, "/victim")
+    root_block = first_block(image, "/") * 1024
+    descriptor = 2 * 1024
+
+    def flip(offset_of):
+        def change(data):
+            data[offset_of(data)] ^= 0x10
+        return change
+
+    def bitmap(data, low, high):
+        return (get32(data, descriptor + low) | (get32(data, descriptor + high) << 32)) * 1024
+
+    for name, offset_of, expectation, description in (
+            ("superblock", lambda data: SUPERBLOCK + 0x78, "refuse", "the superblock's checksum does not match"),
+            ("descriptor", lambda data: descriptor + 0x0E, "corrupted", "a group descriptor's checksum does not match"),
+            ("inode", lambda data: ext_inode_offset(data, victim) + 8, "corrupted",
+             "an inode's checksum does not match"),
+            ("block-bitmap", lambda data: bitmap(data, 0x00, 0x20) + 1000, "corrupted",
+             "a block bitmap's checksum does not match"),
+            ("inode-bitmap", lambda data: bitmap(data, 0x04, 0x24) + 200, "corrupted",
+             "an inode bitmap's checksum does not match"),
+            ("directory", lambda data: root_block + 12 + 8, "corrupted",
+             "a folder block's checksum does not match")):
+        image_name = f"ext4-checksum-{name}.img"
+        variant(output, "ext4.img", image_name, flip(offset_of))
+        expect(image_name, expectation, description)
+
+
 def ext_images(output, staging):
     # ext2 without the file type feature: names may claim 16-bit lengths.
     ext2 = make_ext(output, staging, "ext2.img", "-t", "ext2", "-O", "^filetype,^dir_index",
@@ -311,8 +433,9 @@ def ext_images(output, staging):
     expect("ext2-long-name.img", "corrupted", "a directory record with a 16-bit name length past 255")
 
     # ext4 with extents, a journal and checksums: the fuzzer's base.
-    make_ext(output, staging, "ext4.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
+    ext4 = make_ext(output, staging, "ext4.img", "-t", "ext4", "-J", "size=1", size_kib=8192)
     expect("ext4.img", "clean", "ext4 with journal and metadata checksums, undamaged")
+    checksum_images(output, ext4)
     # Groups of 1024 blocks: mke2fs leaves the empty groups past the files
     # with block bitmaps never written (BLOCK_UNINIT), whose free blocks
     # count in the free space; a file must be able to use them all.

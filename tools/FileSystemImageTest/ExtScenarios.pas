@@ -27,6 +27,9 @@
     deep-extents  writes a file in thousands of separate extents (an
                   extent tree three levels deep), reads it back, cuts it
                   short and checks it again
+    inline        reads files and folders kept in their inodes (inline
+                  data, in the block array and in the system.data
+                  attribute), then changes each so it moves to blocks
 
   Each runs through the driver's entry points only; failures go into
   the outcome (as a status, or StatusCorrupted when the volume answers
@@ -321,8 +324,116 @@ begin
   Note(Outcome, Driver^.Sync(Volume));
 end;
 
+{ --- Inline data ----------------------------------------------------------- }
+
+function ReadText(Volume: PVolume; Node: PNode; Size: Integer; var Outcome: TImageOutcome): string;
+var
+  BytesRead: QWord;
+begin
+  SetLength(Result, Size);
+  if Size = 0 then
+    Exit;
+  Note(Outcome, Volume^.Driver^.ReadFile(Node, 0, @Result[1], Size, BytesRead));
+  SetLength(Result, BytesRead);
+end;
+
+{ The file at Path (names separated by "/") reads Expected. }
+procedure ExpectContents(Volume: PVolume; const Path, Expected: string; var Outcome: TImageOutcome);
+var
+  Parts: TStringArray;
+  Directory, Found: PNode;
+  Index: Integer;
+  Status: TFileSystemStatus;
+begin
+  Parts := Path.Split('/');
+  Directory := Volume^.RootNode;
+  for Index := 0 to High(Parts) do
+  begin
+    Status := Lookup(Volume, Directory, Parts[Index], Found);
+    if Directory <> Volume^.RootNode then
+      Volume^.Driver^.ReleaseNode(Directory);
+    Expect(Outcome, Status = StatusSuccess, Path + ' is not found');
+    if Status <> StatusSuccess then
+      Exit;
+    Directory := Found;
+  end;
+  Expect(Outcome, ReadText(Volume, Found, Length(Expected) + 16, Outcome) = Expected, Path + ' reads back wrong');
+  Volume^.Driver^.ReleaseNode(Found);
+end;
+
+procedure ExpectNames(Volume: PVolume; const Folder: string; const Names: array of string;
+  var Outcome: TImageOutcome);
+var
+  Directory: PNode;
+  Index: Integer;
+begin
+  if Lookup(Volume, Volume^.RootNode, Folder, Directory) <> StatusSuccess then
+  begin
+    Expect(Outcome, False, Folder + ' is not found');
+    Exit;
+  end;
+  for Index := 0 to High(Names) do
+    Expect(Outcome, NameExists(Volume, Directory, Names[Index]), Folder + '/' + Names[Index] + ' is not found');
+  Volume^.Driver^.ReleaseNode(Directory);
+end;
+
+procedure InlineScenario(Volume: PVolume; var Outcome: TImageOutcome);
+var
+  Driver: PFileSystemDriver;
+  Node, Mixed, Sub: PNode;
+  Written: QWord;
+  Tail: string;
+begin
+  Driver := Volume^.Driver;
+  { Reading: data in the block array and past it, folders likewise. }
+  ExpectContents(Volume, 'small.txt', 'short file', Outcome);
+  ExpectContents(Volume, 'medium.txt', StringOfChar('m', 100), Outcome);
+  ExpectNames(Volume, 'mixed', ['x1', 'y1', 'y2', 'y3'], Outcome);
+  ExpectNames(Volume, 'sub', ['f1', 'f2', 'f3'], Outcome);
+  ExpectContents(Volume, 'mixed/y3', 'hi'#10, Outcome);
+
+  { Changing: each moves to blocks first. }
+  Tail := 'and a tail';
+  if Lookup(Volume, Volume^.RootNode, 'medium.txt', Node) = StatusSuccess then
+  begin
+    Note(Outcome, Driver^.WriteFile(Node, 100, @Tail[1], Length(Tail), Written));
+    Driver^.ReleaseNode(Node);
+  end;
+  ExpectContents(Volume, 'medium.txt', StringOfChar('m', 100) + Tail, Outcome);
+  if Lookup(Volume, Volume^.RootNode, 'small.txt', Node) = StatusSuccess then
+  begin
+    Note(Outcome, Driver^.SetFileSize(Node, 5));
+    Driver^.ReleaseNode(Node);
+  end;
+  ExpectContents(Volume, 'small.txt', 'short', Outcome);
+  if Lookup(Volume, Volume^.RootNode, 'mixed', Mixed) = StatusSuccess then
+  begin
+    CreateFile(Volume, Mixed, 'a-new-name', Outcome);
+    { An inline folder moved: its parent changes in its inode. }
+    RenameName(Volume, Volume^.RootNode, 'keep', Mixed, 'kept', Outcome);
+    Driver^.ReleaseNode(Mixed);
+  end;
+  ExpectNames(Volume, 'mixed', ['x1', 'y1', 'y2', 'y3', 'a-new-name', 'kept'], Outcome);
+  if Lookup(Volume, Volume^.RootNode, 'sub', Sub) = StatusSuccess then
+  begin
+    RemoveName(Volume, Sub, 'f1', Outcome);
+    Expect(Outcome, not NameExists(Volume, Sub, 'f1'), 'sub/f1 is still there');
+    Driver^.ReleaseNode(Sub);
+  end;
+  ExpectNames(Volume, 'sub', ['f2', 'f3'], Outcome);
+  { Removing an inline file gives back nothing but its inode. }
+  if Lookup(Volume, Volume^.RootNode, 'tiny.txt', Node) = StatusSuccess then
+  begin
+    Note(Outcome, Driver^.RemoveNode(Volume^.RootNode, 'tiny.txt', Node));
+    Driver^.ReleaseNode(Node);
+  end;
+  Note(Outcome, Driver^.Sync(Volume));
+end;
+
 function FindExtScenario(const Name: string): TImageScenario;
 begin
+  if Name = 'inline' then
+    Exit(@InlineScenario);
   if Name = 'htree' then
     Result := @HtreeScenario
   else if Name = 'deep-extents' then
