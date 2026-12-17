@@ -440,19 +440,25 @@ def test_menus():
     time.sleep(2)
     type_keys('sub\n')
     sample.expect('folder %ssub' % folder, 'a folder chosen')
+    # The dialog opens with Define Custom Colors shown (cdFullOpen, the
+    # LCL's default): Alt+R goes to its Red box.
     key('ctrl-k')
     time.sleep(2)
-    key('tab')
+    key('alt-r')
     key('ctrl-a')
     type_keys('0')
     key('ret')
     sample.expect('colour 00FFFF', 'a colour mixed in the colour dialog (red taken out of white)')
     key('ctrl-t')
     time.sleep(2)
+    # Alt+S to the size box, Down twice moving its list's choice; Alt+Y
+    # to the style box, Bold typed.
     key('alt-s')
     key('down')
     key('down')
-    key('alt-b')
+    key('alt-y')
+    key('ctrl-a')
+    type_keys('Bold')
     key('ret')
     sample.expect_match(r'font \S+ 11 bold', 'a size two steps up and bold chosen in the font dialog')
     key('ctrl-f')
