@@ -41,7 +41,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/fpos-downloads
-          key: downloads-check-${{ hashFiles('ports/**', 'toolchain/**', 'scripts/*.list') }}
+          key: downloads-check-${{ hashFiles('ports/**/port.toml', 'toolchain/*.sh', 'scripts/*.list') }}
           restore-keys: downloads-check-
 
       - name: Build, then boot and run coretest
