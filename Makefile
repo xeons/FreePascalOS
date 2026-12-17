@@ -25,6 +25,8 @@
 #                   session as it normally starts; report pass/fail
 #   make aml-test   Run the kernel's AML interpreter on the host against captured
 #                   QEMU DSDTs and compare what it finds with the expected output
+#   make kernel-crypto-test  The kernel's AES (XTS, CTS-CBC), SHA-512, HMAC and HKDF
+#                   on the host against known answers
 #   make file-system-image-test  The ext, FAT and exFAT drivers on the host against
 #                   disk images damaged on purpose and at random
 #   make device-tree-test  Read a device tree laid out like the Raspberry Pi 5's (host)
@@ -278,6 +280,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/power \
 	kernel/network \
 	kernel/wireless \
+	kernel/cryptography \
 	kernel/drivers/storage \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
@@ -317,7 +320,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: library-fuzz unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -715,7 +718,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -972,6 +975,18 @@ $(HPET_TEST): tools/HpetTest/HpetTest.pas hal/amd64/Hal.HpetTable.pas hal/amd64/
 hpet-test: $(HPET_TEST)
 	$(HPET_TEST)
 
+# The kernel's cryptography (kernel/cryptography: AES, XTS, CTS-CBC,
+# SHA-512, HMAC, HKDF) on the host against known answers.
+KERNEL_CRYPTO_TEST := build/tools/KernelCryptoTest
+
+$(KERNEL_CRYPTO_TEST): tools/KernelCryptoTest/KernelCryptoTest.pas $(wildcard kernel/cryptography/*.pas) \
+		shared/Runtime.Memory.pas
+	@mkdir -p build/tools/kernel-crypto-units
+	$(FPC) -O2 -Cr -Co -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/kernel-crypto-units $<
+
+kernel-crypto-test: $(KERNEL_CRYPTO_TEST)
+	$(KERNEL_CRYPTO_TEST)
+
 # The kernel's UTF-8 / UTF-16 conversions for file names (Runtime.Unicode)
 # on the host: malformed UTF-8 (overlongs, surrogates, past U+10FFFF).
 UNICODE_TEST := build/tools/UnicodeTest
@@ -1049,7 +1064,7 @@ $(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(w
 		$(wildcard kernel/filesystems/FileSystem.ExFat*.pas) kernel/filesystems/FileSystem.Types.pas
 	@mkdir -p build/tools/fs-image-units
 	$(FPC) -O1 -gl -Cr -Futools/FileSystemImageTest/stubs -Futools/FileSystemImageTest -Fukernel/filesystems \
-		-Fukernel/runtime -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
+		-Fukernel/runtime -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
 
 $(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py
 	python3 -I $< $(FILE_SYSTEM_IMAGES)
@@ -2251,6 +2266,7 @@ tls-test: $(TLS_TEST)
 WIRELESS_TEST := build/tools/WirelessTest
 WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/*.inc) tools/CryptoTest/TestChecks.pas \
 	tools/TlsTest/Crypto.Random.pas $(wildcard userland/lib/wireless/*.pas) $(wildcard kernel/wireless/*.pas) \
+	$(wildcard kernel/cryptography/*.pas) \
 	kernel/wireless/Wireless.RegulatoryRules.inc $(wildcard kernel/drivers/network/wireless/IntelWireless.*.pas) \
 	$(wildcard kernel/drivers/network/wireless/RealtekWireless.*.pas kernel/drivers/network/wireless/MediatekWireless.*.pas) \
 	kernel/firmware/Firmware.SmbiosStrings.pas \
@@ -2259,7 +2275,7 @@ WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/
 $(WIRELESS_TEST): $(WIRELESS_TEST_SOURCES)
 	@mkdir -p build/tools/wireless-test-units
 	fpc -Mobjfpc -O2 -vew -Futools/WirelessTest -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/cryptography \
-		-Fuuserland/lib/wireless -Fuuserland/lib/tls -Fukernel/wireless -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
+		-Fuuserland/lib/wireless -Fuuserland/lib/tls -Fukernel/wireless -Fukernel/cryptography -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
 		-Fishared -FUbuild/tools/wireless-test-units -o$@ tools/WirelessTest/WirelessTest.pas
 
 .PHONY: wireless-test
