@@ -118,7 +118,8 @@ function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString; inline;
 implementation
 
 uses
-  Js.DecimalNumbers;
+  Js.DecimalNumbers,
+  Js.ShortestDigits;
 
 function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString;
 begin
@@ -508,13 +509,11 @@ end;
 { Value in exponent form with Precision significant digits, correctly
   rounded ("d.dddE+xx"), when that reads back as Value. }
 function RoundTripText(Value: Double; Precision: Integer; out Text: string): Boolean;
-var
-  Check: Double;
-  Code: Integer;
 begin
   Text := FloatToStrF(Value, ffExponent, Precision, 0, DefaultFormatSettings);
-  Val(Text, Check, Code);
-  Result := (Code = 0) and (Check = Value);
+  { Read back correctly rounded: the runtime's Val is not (it reads
+    5E-324 as zero). }
+  Result := DecimalTextToDouble(Text) = Value;
 end;
 
 { The shortest digits are those of the first precision whose correctly
@@ -522,23 +521,29 @@ end;
   try each: half a double's spacing is under a fifth of the spacing of
   15-digit decimals, so a round trip of k <= 15 digits exists exactly
   when the 15-digit rounding reads back, and is that rounding without
-  its trailing zeros. Only 16 and 17 digits are left to try. Subnormal
-  doubles have fewer bits, wider spacing, and try every precision. }
+  its trailing zeros. 16 and 17 digits, and subnormal doubles (fewer
+  bits, so any count of digits), are found exactly (Js.ShortestDigits). }
 procedure ShortestDigits(Value: Double; out Digits: string; out Exponent: Integer);
 const
   SmallestNormal = 2.2250738585072014e-308;
 var
-  Position, Code, ExponentPosition, Precision: Integer;
+  Position, Code, ExponentPosition: Integer;
   Text, Mantissa: string;
 begin
   Digits := '';
   Exponent := 0;
-  if Abs(Value) >= SmallestNormal then
-    Precision := 15
-  else
-    Precision := 1;
-  while not RoundTripText(Value, Precision, Text) and (Precision < 17) do
-    Inc(Precision);
+  if Abs(Value) < SmallestNormal then
+  begin
+    ExactShortestDigits(Value, Digits, Exponent);
+    Exit;
+  end;
+  if not RoundTripText(Value, 15, Text) then
+  begin
+    { 16 or 17 digits: the runtime's rounding of those can be off in
+      the last place, so they are found exactly. }
+    ExactShortestDigits(Value, Digits, Exponent);
+    Exit;
+  end;
   { Text: d.dddE+xx }
   { The runtime leaves out a zero exponent. }
   ExponentPosition := Pos('E', Text);

@@ -141,7 +141,9 @@ var
 implementation
 
 uses
-  Js.Builtins.AsyncFromSync;
+  Js.Builtins.AsyncFromSync,
+  Js.FloatRemainder,
+  Js.MathPower;
 
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue;
 begin
@@ -393,7 +395,7 @@ begin
     Exit(A);
   if A = 0 then
     Exit(A);
-  Result := FMod(A, B);
+  Result := ExactRemainder(A, B);
   if (Result = 0) and (A < 0) then
     Result := -0.0;
 end;
@@ -459,7 +461,7 @@ begin
   end;
   if (Base < 0) and (Int(Exponent) <> Exponent) then
     Exit(BitsDouble(JsNaN));
-  Result := Power(Base, Exponent);
+  Result := CorrectlyRoundedPower(Base, Exponent);
 end;
 
 function BigIntBinary(R: TJsRealm; Opcode: TJsOpcode; A, B: TJsBigInt): TJsValue;
