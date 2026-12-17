@@ -86,6 +86,7 @@ uses
   FileSystem.Ext.JournalRecovery,
   FileSystem.Ext.Journal,
   FileSystem.Ext.Orphans,
+  FileSystem.Ext.OrphanFile,
   Debug.Output;
 
 const
@@ -105,7 +106,7 @@ const
   WritableReadOnlyCompatibleFeatures = ReadOnlyCompatibleSparseSuper or ReadOnlyCompatibleLargeFile or
     $0004 { btree_dir, unused } or ReadOnlyCompatibleHugeFile or
     ReadOnlyCompatibleGroupDescriptorChecksum or ReadOnlyCompatibleDirectoryLinkCount or
-    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum;
+    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum or ReadOnlyCompatibleOrphanPresent;
 
   { Features that only exist from ext4 on. }
   Ext4OnlyIncompatibleFeatures = IncompatibleExtents or Incompatible64Bit or
@@ -446,7 +447,18 @@ procedure SettleOrphans(Volume: PVolume);
 var
   Count: LongWord;
   Status: TFileSystemStatus;
+  Reason: PChar;
 begin
+  if (OpenOrphanFile(Volume, Reason) <> StatusSuccess) and (Reason <> nil) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('ext');
+    DebugWrite(@Volume^.Name[0]);
+    DebugWrite(': ');
+    DebugWrite(Reason);
+    DebugWriteLine(', orphans go on the classic list');
+    DebugEndMessage;
+  end;
   BeginTransaction(JournalOfVolume(Volume));
   Status := FinishTransaction(Volume, ProcessOrphans(Volume, Count));
   if (Count > 0) or (Status <> StatusSuccess) then
@@ -640,6 +652,7 @@ begin
   begin
     MarkJournalClean(Ext^.Journal);
     FreeJournal(Ext^.Journal);
+    CloseOrphanFile(Volume);
   end;
   FreeKernelMemory(Volume^.RootNode);
   FreeKernelMemory(Volume^.DriverData);

@@ -78,6 +78,9 @@ type
     { Files removed while open, newest first: the in-memory copy of the
       orphan list that starts at the superblock (FileSystem.Ext.Orphans). }
     FirstOrphan: Pointer;
+    { The orphan file (FileSystem.Ext.OrphanFile), nil if the volume has
+      none or it is not used. }
+    OrphanFile: Pointer;
     { The earliest deletion time written into a freed inode: the
       superblock's inode count at least, since e2fsck reads a smaller
       deletion time as a link of the orphan list (a damaged one, as the
@@ -97,6 +100,9 @@ type
     { On the orphan list: removed while open; the next one on it. }
     IsOrphan: Boolean;
     NextOrphan: PExtNode;
+    { Its slot in the orphan file plus one (0: not there; it is on the
+      classic list if IsOrphan). }
+    OrphanSlot: LongWord;
     { The extent last mapped (extent files): blocks CachedLogical and
       CachedLength after it are at CachedPhysical on (0: read as zeros).
       Cleared whenever the tree changes. }
