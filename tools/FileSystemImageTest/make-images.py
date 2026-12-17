@@ -28,6 +28,7 @@ scripts/make-test-disk.sh does.
 """
 
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -216,6 +217,7 @@ def feature_images(output, staging):
     hostile_extent_trees(output)
     inline_images(output)
     journal_images(output)
+    fast_commit_images(output)
     make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
@@ -256,6 +258,241 @@ def journal_images(output):
         os.remove(pattern)
     finally:
         shutil.rmtree(staging)
+
+
+FAST_COMMIT_ADD_RANGE, FAST_COMMIT_DELETE_RANGE, FAST_COMMIT_CREATE = 1, 2, 3
+FAST_COMMIT_LINK, FAST_COMMIT_UNLINK, FAST_COMMIT_INODE = 4, 5, 6
+FAST_COMMIT_PAD, FAST_COMMIT_TAIL, FAST_COMMIT_HEAD = 7, 8, 9
+
+
+def fast_commit_tag(kind, body):
+    return struct.pack("<HH", kind, len(body)) + body
+
+
+def fast_commit_area(commits, sequence, block_size, corrupt_crc=False):
+    """Lays out fast commits (lists of tags) as ext4 writes them: the head
+    first, a pad tag where a tag does not fit its block, and a tail (the
+    CRC32C, seeded with zero, of everything since the head or the last
+    tail) ending each commit and filling its block."""
+    area = bytearray()
+    crc = 0
+
+    def emit(tag):
+        nonlocal crc
+        area.extend(tag)
+        crc = crc32c(crc, tag)
+
+    def pad_if_needed(length):
+        room = block_size - len(area) % block_size
+        if length > room:
+            emit(fast_commit_tag(FAST_COMMIT_PAD, bytes(room - 4)))
+
+    for index, tags in enumerate(commits):
+        if index == 0:
+            tags = [fast_commit_tag(FAST_COMMIT_HEAD, struct.pack("<II", 0, sequence))] + tags
+        for tag in tags:
+            pad_if_needed(len(tag))
+            emit(tag)
+        pad_if_needed(12)
+        room = block_size - len(area) % block_size
+        start = struct.pack("<HHI", FAST_COMMIT_TAIL, room - 4, sequence)
+        crc = crc32c(crc, start)
+        area.extend(start + struct.pack("<I", crc ^ (1 if corrupt_crc else 0)) + bytes(room - 12))
+        crc = 0
+    return area
+
+
+def journal_block_of(image, number):
+    return int(debugfs(image, f"bmap <8> {number}").strip())
+
+
+def put_fast_commits(image, area, sequence):
+    """Puts AREA in the fast commit area of IMAGE's journal and makes the
+    journal hold transaction SEQUENCE's fast commits (an empty log, the
+    fast commit feature on, the volume marked as needing recovery)."""
+    data = read(image)
+    block_size = 1024 << get32(data, SUPERBLOCK + 0x18)
+    journal = journal_block_of(image, 0) * block_size
+    total = struct.unpack_from(">I", data, journal + 0x10)[0]
+    fast_blocks = struct.unpack_from(">I", data, journal + 0x54)[0] or 256
+    first = total - fast_blocks + 1
+    assert len(area) <= (fast_blocks - 1) * block_size
+    for index in range(len(area) // block_size):
+        place = journal_block_of(image, first + index) * block_size
+        data[place:place + block_size] = area[index * block_size:(index + 1) * block_size]
+    incompatible = struct.unpack_from(">I", data, journal + 0x28)[0] | 0x20
+    struct.pack_into(">I", data, journal + 0x28, incompatible)
+    struct.pack_into(">I", data, journal + 0x18, sequence)
+    struct.pack_into(">I", data, journal + 0x1C, struct.unpack_from(">I", data, journal + 0x14)[0])
+    if incompatible & 0x18:
+        struct.pack_into(">I", data, journal + 0xFC, 0)
+        struct.pack_into(">I", data, journal + 0xFC, crc32c(0xFFFFFFFF, data[journal:journal + 1024]))
+    put32(data, SUPERBLOCK + 0x60, get32(data, SUPERBLOCK + 0x60) | 0x4)
+    if get32(data, SUPERBLOCK + 0x64) & 0x400:
+        put32(data, SUPERBLOCK + 0x3FC, crc32c(0xFFFFFFFF, data[SUPERBLOCK:SUPERBLOCK + 0x3FC]))
+    write(image, data)
+
+
+def raw_inode(image, number, links=None, size=None, sectors=None, generation=None):
+    data = read(image)
+    inode_size = get16(data, SUPERBLOCK + 0x58)
+    raw = bytearray(data[ext_inode_offset(data, number):][:inode_size])
+    if links is not None:
+        put16(raw, 26, links)
+    if size is not None:
+        put32(raw, 4, size & 0xFFFFFFFF)
+        put32(raw, 108, size >> 32)
+    if sectors is not None:
+        put32(raw, 28, sectors)
+    if generation is not None:
+        put32(raw, 100, generation)
+    return bytes(raw)
+
+
+def free_blocks(image, count, goal):
+    found = debugfs(image, f"ffb {count} {goal}").split(":")[-1].split()
+    return [int(block) for block in found]
+
+
+FAST_FILE_TEXT = b"created by a fast commit\n"
+
+
+def fast_commit_tags(image):
+    """Two fast commits doing what the fast-commits scenario expects."""
+    root = 2
+    a_file = inode_number(image, "/a.txt")
+    gone = inode_number(image, "/gone.txt")
+    big = inode_number(image, "/big.bin")
+    folder = inode_number(image, "/folder")
+    new_file = int(debugfs(image, "ffi").split()[-1])
+    new_folder = new_file + 1
+    assert "not in use" in debugfs(image, f"testi <{new_folder}>")
+    file_block, folder_block = free_blocks(image, 2, 3000)
+    # File data goes to the disk before the fast commit (ordered mode).
+    data = read(image)
+    data[file_block * 1024:file_block * 1024 + len(FAST_FILE_TEXT)] = FAST_FILE_TEXT
+    write(image, data)
+
+    def name(kind, parent, child, text):
+        return fast_commit_tag(kind, struct.pack("<II", parent, child) + text)
+
+    def add_range(inode, logical, count, physical):
+        return fast_commit_tag(FAST_COMMIT_ADD_RANGE, struct.pack("<IIHHI", inode, logical, count,
+                                                                    physical >> 32, physical & 0xFFFFFFFF))
+
+    def inode(number, raw):
+        return fast_commit_tag(FAST_COMMIT_INODE, struct.pack("<I", number) + raw)
+
+    root_links = get16(read(image), ext_inode_offset(read(image), root) + 26)
+    first = [
+        name(FAST_COMMIT_LINK, root, a_file, b"a-link.txt"),
+        name(FAST_COMMIT_UNLINK, root, gone, b"gone.txt"),
+        inode(a_file, raw_inode(image, a_file, links=2)),
+        inode(new_file, raw_inode(image, a_file, links=1, size=len(FAST_FILE_TEXT), sectors=2, generation=77)),
+        add_range(new_file, 0, 1, file_block),
+        name(FAST_COMMIT_CREATE, root, new_file, b"fast.txt"),
+    ]
+    second = [
+        fast_commit_tag(FAST_COMMIT_DELETE_RANGE, struct.pack("<III", big, 4, 60)),
+        inode(big, raw_inode(image, big, size=4096, sectors=8)),
+        inode(new_folder, raw_inode(image, folder, links=2, size=1024, sectors=2, generation=78)),
+        add_range(new_folder, 0, 1, folder_block),
+        name(FAST_COMMIT_CREATE, root, new_folder, b"fast-folder"),
+        inode(root, raw_inode(image, root, links=root_links + 1)),
+    ]
+    return [first, second]
+
+
+def fast_commit_images(output):
+    """ext4 volumes whose journal holds fast commits (synthesized: Linux
+    writes them, mke2fs and debugfs do not). e2fsck replays them first, as
+    the check that they are what Linux would write; the driver must replay
+    them the same way."""
+    staging = tempfile.mkdtemp(prefix="fs-image-fast-")
+    try:
+        with open(os.path.join(staging, "a.txt"), "w") as file:
+            file.write("alpha\n")
+        with open(os.path.join(staging, "gone.txt"), "w") as file:
+            file.write("to be unlinked\n")
+        with open(os.path.join(staging, "big.bin"), "wb") as file:
+            file.write(bytes(range(256)) * 256)
+        os.makedirs(os.path.join(staging, "folder"))
+        with open(os.path.join(staging, "folder", "inner.txt"), "w") as file:
+            file.write("inner\n")
+        base = make_ext(output, staging, "ext4-fast-commit-base.img", "-t", "ext4", "-O", "fast_commit",
+                        "-J", "size=1", size_kib=8192)
+    finally:
+        shutil.rmtree(staging)
+    sequence = 7
+
+    def fast_image(name, commits=None, corrupt_crc=False, area_sequence=sequence):
+        image = os.path.join(output, name)
+        shutil.copyfile(base, image)
+        if commits is None:
+            commits = fast_commit_tags(image)
+        put_fast_commits(image, fast_commit_area(commits, area_sequence, 1024, corrupt_crc), sequence)
+        return image
+
+    image = fast_image("ext4-fast-commits.img")
+    check = os.path.join(output, "fast-commits-e2fsck.img")
+    shutil.copyfile(image, check)
+    subprocess.run(["e2fsck", "-fy", check], capture_output=True)
+    run("e2fsck", "-fn", check)
+    listing = debugfs(check, "ls /")
+    assert "a-link.txt" in listing and "fast.txt" in listing and "fast-folder" in listing, listing
+    assert "gone.txt" not in listing, listing
+    assert debugfs(check, "cat /fast.txt").encode() == FAST_FILE_TEXT
+    assert "Size: 4096" in debugfs(check, "stat /big.bin")
+    os.remove(check)
+    expect("ext4-fast-commits.img", "scenario-fast-commits", "fast commits to replay: names, ranges, inodes")
+
+    # Fast commits that do not count: nothing of them is replayed.
+    fast_image("ext4-fast-commits-crc.img", corrupt_crc=True)
+    expect("ext4-fast-commits-crc.img", "clean", "fast commits whose tail checksum is wrong")
+    fast_image("ext4-fast-commits-sequence.img", area_sequence=sequence + 1)
+    expect("ext4-fast-commits-sequence.img", "clean", "fast commits of another transaction")
+
+    # Fast commits damaged at random, their checksums right: whatever the
+    # replay makes of them, nothing may fault.
+    generator = random.Random(1)
+    for index in range(8):
+        image = os.path.join(output, f"ext4-fast-commits-mutated-{index}.img")
+        shutil.copyfile(base, image)
+        commits = fast_commit_tags(image)
+        for _ in range(6):
+            tags = commits[generator.randrange(len(commits))]
+            which = generator.randrange(len(tags))
+            tag = bytearray(tags[which])
+            position = generator.randrange(4, len(tag))
+            tag[position] = generator.choice((0, 0xFF, generator.randrange(256), tag[position] ^ 1))
+            tags[which] = bytes(tag)
+        put_fast_commits(image, fast_commit_area(commits, sequence, 1024), sequence)
+        expect(os.path.basename(image), "survives", f"fast commits damaged at random (seed 1, {index})")
+    os.remove(base)
+
+    # Hostile fast commits, their checksums right.
+    hostile = (
+        ("range", [[fast_commit_tag(FAST_COMMIT_ADD_RANGE, struct.pack("<IIHHI", 12, 0, 8, 0, 8190))]],
+         "a range past the end of the volume"),
+        ("name", [[fast_commit_tag(FAST_COMMIT_CREATE, struct.pack("<II", 2, 12) + b"a/b")]],
+         "a name with a slash"),
+        ("parent", [[fast_commit_tag(FAST_COMMIT_LINK, struct.pack("<II", 12, 2) + b"loop")]],
+         "a name in something that is not a folder"),
+        ("inode-number", [[fast_commit_tag(FAST_COMMIT_INODE, struct.pack("<I", 0xFFFFFF) + bytes(256))]],
+         "an inode number past the last inode"),
+    )
+    staging = tempfile.mkdtemp(prefix="fs-image-fast-")
+    try:
+        with open(os.path.join(staging, "a.txt"), "w") as file:
+            file.write("alpha\n")
+        base = make_ext(output, staging, "ext4-fast-commit-base.img", "-t", "ext4", "-O", "fast_commit",
+                        "-J", "size=1", size_kib=8192)
+    finally:
+        shutil.rmtree(staging)
+    for name, commits, description in hostile:
+        fast_image(f"ext4-fast-commits-{name}.img", commits=commits)
+        expect(f"ext4-fast-commits-{name}.img", "corrupted", description)
+    os.remove(base)
 
 
 def hostile_orphan_file(output):

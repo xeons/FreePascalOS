@@ -36,6 +36,11 @@
                   the log as if the machine stopped: e2fsck must replay
                   that log (written in the journal's checksum format)
                   to the same files
+    fast-commits  the journal held fast commits (make-images.py made
+                  them; e2fsck replays them the same way): a hard link
+                  added, a file unlinked, a file and a folder created, a
+                  file cut short. Then a file is written in the new
+                  folder
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
@@ -555,8 +560,56 @@ begin
   CheckReplayByE2fsck(Volume, ['journaled.txt', 'renamed-in-the-log.txt'], [JournaledText, CrashText], Outcome);
 end;
 
+{ --- Fast commits ------------------------------------------------------------ }
+
+procedure FastCommitScenario(Volume: PVolume; var Outcome: TImageOutcome);
+var
+  Driver: PFileSystemDriver;
+  Node, Folder: PNode;
+  Written: QWord;
+  Text: string;
+begin
+  Driver := Volume^.Driver;
+  ExpectContents(Volume, 'a.txt', 'alpha'#10, Outcome);
+  ExpectContents(Volume, 'a-link.txt', 'alpha'#10, Outcome);
+  ExpectContents(Volume, 'fast.txt', 'created by a fast commit'#10, Outcome);
+  ExpectContents(Volume, 'folder/inner.txt', 'inner'#10, Outcome);
+  Expect(Outcome, not NameExists(Volume, Volume^.RootNode, 'gone.txt'), 'gone.txt is still there');
+  if Lookup(Volume, Volume^.RootNode, 'a.txt', Node) = StatusSuccess then
+  begin
+    Expect(Outcome, Node^.Information.LinkCount = 2, 'a.txt does not have two links');
+    Driver^.ReleaseNode(Node);
+  end;
+  if Lookup(Volume, Volume^.RootNode, 'big.bin', Node) = StatusSuccess then
+  begin
+    Expect(Outcome, Node^.Information.SizeInBytes = 4096, 'big.bin is not cut to 4096 bytes');
+    Driver^.ReleaseNode(Node);
+  end
+  else
+    Expect(Outcome, False, 'big.bin is not found');
+  if Lookup(Volume, Volume^.RootNode, 'fast-folder', Folder) <> StatusSuccess then
+  begin
+    Expect(Outcome, False, 'fast-folder is not found');
+    Exit;
+  end;
+  Expect(Outcome, Folder^.Information.Kind = NodeKindDirectory, 'fast-folder is not a folder');
+  Text := 'written in the new folder'#10;
+  Node := nil;
+  Note(Outcome, Driver^.CreateNode(Folder, 'new.txt', NodeKindFile, nil, Node));
+  if Node <> nil then
+  begin
+    Note(Outcome, Driver^.WriteFile(Node, 0, @Text[1], Length(Text), Written));
+    Driver^.ReleaseNode(Node);
+  end;
+  Driver^.ReleaseNode(Folder);
+  ExpectContents(Volume, 'fast-folder/new.txt', Text, Outcome);
+  Note(Outcome, Driver^.Sync(Volume));
+end;
+
 function FindExtScenario(const Name: string): TImageScenario;
 begin
+  if Name = 'fast-commits' then
+    Exit(@FastCommitScenario);
   if Name = 'journal' then
     Exit(@JournalScenario);
   if Name = 'orphans' then
