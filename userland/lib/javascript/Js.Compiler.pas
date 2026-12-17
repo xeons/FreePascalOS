@@ -284,16 +284,15 @@ var
 begin
   if (FInfo <> nil) and (FInfo.Kind = fkDerivedConstructor) then
   begin
-    { undefined gives this, which must be initialised by then. }
+    { undefined gives this, which must be initialised by then: the
+      return checks it (a hole), as [[Construct]] does after the body,
+      in the caller's realm. }
     Skip := EmitJumpIf(opJumpIfNotUndefined, Value);
     This := FInfo.ThisVariable;
     if This.Captured then
-      Emit(opGetEnvironmentChecked, Value, EnvironmentHops(This.Scope), This.Index, AtomConstant('this'))
+      Emit(opGetEnvironment, Value, EnvironmentHops(This.Scope), This.Index)
     else
-    begin
       Emit(opMove, Value, This.Index);
-      Emit(opCheckInitialized, Value, AtomConstant('this'));
-    end;
     PatchHere(Skip);
   end;
   Emit(opReturn, Value);

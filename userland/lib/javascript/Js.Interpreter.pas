@@ -172,6 +172,8 @@ type
     FMaximumFrames: Integer;
     FFrameCount: Integer;
     FRunDepth: Integer;
+    { The frame index a call from another realm entered at (-1: none). }
+    FForeignEntryFrame: Integer;
     FExit: TJsExitKind;
     function Run(StartThrowing: Boolean): TJsValue;
     function RunLoop(StartThrowing: Boolean): TJsValue;
@@ -256,6 +258,11 @@ type
     function IsForeign(Realm: TJsRealm): Boolean; inline;
     { Calls F in Realm, noting this realm as its caller. }
     function ForeignCall(Realm: TJsRealm; F, This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
+    function ForeignConstruct(Realm: TJsRealm; F: TJsValue; Args: PJsValue; Count: Integer;
+      NewTarget: TJsValue): TJsValue;
+    { The realm whose errors [[Construct]] throws after a constructor's
+      body: the caller's, when this frame was entered from another realm. }
+    function ConstructErrorRealm(FrameIndex: Integer): TJsRealm;
   protected
     procedure TraceRealm(Tracer: TJsTracer); override;
   public
@@ -449,6 +456,7 @@ begin
   TypedArrayValues := JsUndefined;
   FStackCapacity := StackCapacity;
   FMaximumFrames := MaximumFrames;
+  FForeignEntryFrame := -1;
   MaximumRunDepth := DefaultMaximumRunDepth;
   FunctionShape := ShapeWithProperty(Heap, ARuntime.RootShape, LengthKey, PropertyConfigurable);
   FunctionShape := ShapeWithProperty(Heap, FunctionShape, ARuntime.AtomValue(anName), PropertyConfigurable);
@@ -1431,14 +1439,43 @@ end;
 function TJsInterpreterRealm.ForeignCall(Realm: TJsRealm; F, This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
 var
   Saved: TJsRealm;
+  SavedEntry: Integer;
 begin
   Saved := Realm.CallerRealm;
+  SavedEntry := TJsInterpreterRealm(Realm).FForeignEntryFrame;
   Realm.CallerRealm := Self;
+  TJsInterpreterRealm(Realm).FForeignEntryFrame := TJsInterpreterRealm(Realm).FFrameCount;
   try
     Result := Realm.Call(F, This, Args, Count);
   finally
     Realm.CallerRealm := Saved;
+    TJsInterpreterRealm(Realm).FForeignEntryFrame := SavedEntry;
   end;
+end;
+
+function TJsInterpreterRealm.ForeignConstruct(Realm: TJsRealm; F: TJsValue; Args: PJsValue; Count: Integer;
+  NewTarget: TJsValue): TJsValue;
+var
+  Saved: TJsRealm;
+  SavedEntry: Integer;
+begin
+  Saved := Realm.CallerRealm;
+  SavedEntry := TJsInterpreterRealm(Realm).FForeignEntryFrame;
+  Realm.CallerRealm := Self;
+  TJsInterpreterRealm(Realm).FForeignEntryFrame := TJsInterpreterRealm(Realm).FFrameCount;
+  try
+    Result := Realm.Construct(F, Args, Count, NewTarget);
+  finally
+    Realm.CallerRealm := Saved;
+    TJsInterpreterRealm(Realm).FForeignEntryFrame := SavedEntry;
+  end;
+end;
+
+function TJsInterpreterRealm.ConstructErrorRealm(FrameIndex: Integer): TJsRealm;
+begin
+  Result := Self;
+  if (FrameIndex = FForeignEntryFrame) and (CallerRealm <> nil) and not CallerRealm.Detached then
+    Result := CallerRealm;
 end;
 
 function TJsInterpreterRealm.IsRunning: Boolean;
@@ -1517,7 +1554,7 @@ begin
   if IsClosure(Target) then
   begin
     if IsForeign(TJsClosure(Target).Realm) then
-      Exit(TJsClosure(Target).Realm.Construct(F, Args, Count, NewTarget));
+      Exit(ForeignConstruct(TJsClosure(Target).Realm, F, Args, Count, NewTarget));
     Exit(CallClosure(TJsClosure(Target), JsUndefined, Args, Count, NewTarget, True));
   end;
   if IsNativeFunction(Target) then
@@ -4538,11 +4575,18 @@ DoReturn:
   begin
     if (Frame^.Code.Flags and CodeDerivedConstructor) <> 0 then
     begin
+      { [[Construct]]'s errors, after the body: none of the body's
+        handlers take them. A hole: this, never initialised. }
+      if ReturnValue = JsHole then
+      begin
+        ConstructErrorRealm(FrameIndex).ThrowReferenceError(
+          'Must call super constructor in derived class before accessing ''this'' or returning from derived constructor');
+        Frame^.PC := -1;
+        goto Unwind;
+      end;
       if ReturnValue <> JsUndefined then
       begin
-        { [[Construct]]'s error, after the body: none of the body's
-          handlers take it. }
-        ThrowTypeError('Derived constructors may only return object or undefined');
+        ConstructErrorRealm(FrameIndex).ThrowTypeError('Derived constructors may only return object or undefined');
         Frame^.PC := -1;
         goto Unwind;
       end;
