@@ -180,7 +180,9 @@ lock, which is held while a batch goes out (sending never takes a volume
 lock). Before the disk gets a range, the cache forgets the lines lying
 wholly inside it, dirty or not. Volumes discard if their disk can and
 the kernel option `discard=off` is not given (`TVolume.Discards` is nil
-otherwise).
+otherwise). A volume going away (unplugged or unmounted) gives its batch
+back with its driver data (`DetachVolumeDiscards`), after unmounting
+sent what was pending.
 
 `fstrim [-v] MOUNTPOINT...` (`CallTrimVolume`, 168, root only;
 `FileSystem.Trim`) discards all of a volume's free space: with the
@@ -376,6 +378,14 @@ program's message loop waits on it like on any handle
   (and search permission on the folders of its path, as any path does).
   A subtree watch reports names in folders below that the watcher could
   not list itself.
+- **Across mounts.** A subtree watch also reports changes on what is
+  mounted below its folder, as the watch's mount namespace (taken when
+  it is made) has it then: volumes mounted after the watch started
+  too, and through bind mounts. The name is the path through the mount
+  point (`usb/docs/file`; `NameAcrossMounts` walks the records up from
+  the changed volume to the watched folder). When a mount below the
+  folder is taken away the watch gets `WatchChangeUnmounted` (the name:
+  the mount point's path) and goes on.
 - **Volumes.** `/volumes` (the namespace root) is the list of volumes: a
   watch on it reports a volume arriving (created) and going away
   (removed), named after it; with `WatchSubtree`, everything on every
@@ -399,54 +409,126 @@ exFAT and ext2 test volumes; `watch` prints the changes of any path and
 ### Mount points
 
 A volume may also be mounted on a directory of another one
-(`FileSystem.Mounts`, the table in `FileSystem.MountTable`): a memory
-volume on `/tmp`, a USB disk on `/mnt/usb`. It stays in `/volumes` as
-well.
+(`FileSystem.Mounts`, the records in `FileSystem.MountTable`, read
+through `FileSystem.MountViews`): a memory volume on `/tmp`, a USB disk
+on `/mnt/usb`. It stays in `/volumes` as well. A folder may be shown on
+another directory too (a bind mount), mounts belong to mount namespaces,
+and they pass on between mounts as Linux's propagation says.
 
-- **Resolution.** The table names the volume holding the mount point,
-  the mount point's node number (the record keeps a reference to the
-  node, so its volume is busy and the folder can be neither removed nor
-  renamed: `StatusInUse`, and neither can a folder above it, as the
-  record keeps the path as text), the volume mounted there, and the mount
-  point's path from the root of the volume at the top of the chain
-  ("/tmp"). `ResolveInVolume` looks each directory it passes up in the
-  table (only on volumes with `MountsOnVolume` > 0) and goes on at the
-  mounted volume's root, moving the operation's lock from one volume
-  to the other: two volume locks are never held at once, and the
-  operation goes on with the volume it ended on (`var Volume`). Being
-  by node number, letter case, symbolic and hard links lead in as
-  well. `..` of a path is textual, so `/tmp/x/../..` leaves the mounted
-  volume; a symbolic link is resolved afresh from the top volume's root
-  with the mount point's path in front of a relative target, so `..` in
-  a link leads out just the same.
+- **Records.** A record mounts its child on a directory: the volume
+  holding the mount point, the view it is seen in (`ParentMount`: the
+  bind mount the path came through, nil for the volume's own view,
+  which `/volumes/NAME` and the volume's own mount show), the mount
+  point's node (referenced, so the folder can be neither removed nor
+  renamed: `StatusInUse`, in any namespace) and number, and its trail
+  from the volume's root. Kinds: `MountKindVolume` (the child's own
+  mount, at most one per namespace), `MountKindBind` (a folder of the
+  child, its node referenced and its trail kept, shown there; a view of
+  its own: what is mounted through it is not mounted on the folder as
+  the volume's own view shows it) and `MountKindTop` (no mount point:
+  the propagation of a volume mounted nowhere, such as the system
+  volume's `/`). 64 records at most.
+- **Paths follow renames.** Mount points and bound folders are kept as
+  node trails, not text: a folder renamed above one rewrites the trails
+  (`FollowRenameInMounts`, from `RenamePath`; name operations keep
+  trails while mounts exist), so the paths made from them (listings,
+  symbolic links resolved from the top) are the current ones. Only the
+  mount point itself cannot be renamed.
+- **Resolution.** `ResolveInVolume` keeps the view along with the
+  volume (`var View: TMountView`: the record and its generation). Each
+  directory it passes is looked up (only on volumes with
+  `MountsOnVolume` > 0) by volume, view and node number in the caller's
+  namespace (`FindMountCrossing`, with the parent volume's lock held);
+  it goes on at the mounted volume's root or the bind's folder
+  (`EnterCrossing`, with the child's lock held, checking the record's
+  generation), moving the operation's lock from one volume to the
+  other: two volume locks are never held at once. `..` of a path is
+  textual, so `/tmp/x/../..` leaves the mounted volume; a symbolic link
+  is resolved afresh from the top volume's root with the path of the
+  view's root in front of a relative target (`ViewRootPath`), so `..`
+  in a link leads out just the same.
 - **Two names at once.** Rename and hard links locate both parents first
-  (`LocatePath`, `LocateParent`: the volume and the path there) and
-  refuse with `StatusCrossesVolumes` (`ErrorCrossVolume`, 18; `mv`
-  copies then) when the volumes differ; then they resolve on that one
-  volume without crossing. A folder moved below itself is recognized by
-  the nodes the target's parent was found through (its trail, under the
-  volume's lock), so a symbolic link in the target's path does not hide
-  it.
-- **Mounting** (`MountAtDirectory`) needs a folder that is not a
-  volume's root, nothing mounted on it already, and the volume not
-  mounted elsewhere nor above the folder (no cycles); mounting a volume
-  where it is mounted already only changes its options. 32 mounts at
-  most.
-- **Unmounting** (`UnmountVolume`) is refused while a node of the volume
-  besides its root is in use (an open file or folder, a mount point of
-  another volume on it) or its root is open, and (`CallUnmountVolume`)
-  while a program's current directory is in it, unless forced. The idle
-  check, writing the volume back (driver `Sync`) and marking it gone
-  happen in one hold of its lock (`RetireVolume`), then the disk is
-  flushed; it
-  takes it off the list and from its folder, and marks it gone as an
-  unplugged disk's volumes are (below): a forced unmount's open files
-  fail with `ErrorNoDevice` from then on, and the driver data goes
-  when the last is closed (an open root included: the volume's root
-  node stays until no handle names it). Its device cannot be mounted again until
-  then (`DeviceHasLingeringVolume`). The system volume is never
-  unmounted. A disk unplugged takes its volumes' mounts, and the mounts
-  on them, with it (`ForgetMountsOfVolume`).
+  (`LocatePath`, `LocateParent`: the volume, the view and the path from
+  the view's root) and refuse with `StatusCrossesVolumes`
+  (`ErrorCrossVolume`, 18; `mv` copies then) when the volumes or the
+  views differ (a bind mount and the folder it shows are two places,
+  as on Linux); then they resolve in that view without crossing. A
+  folder moved below itself is recognized by the nodes the target's
+  parent was found through (its trail, under the volume's lock), so a
+  symbolic link in the target's path does not hide it.
+- **Mounting** (`MountAtDirectory`) needs a folder that is not the root
+  of a view, nothing mounted on it already in the caller's namespace
+  and view, and the volume not mounted elsewhere in the namespace nor
+  above the folder (no cycles); mounting a volume where it is mounted
+  already only changes its options. **Bind mounts** (`BindAtDirectory`,
+  `mount --bind`) need a folder to show and a directory as for
+  mounting; `--rbind` copies the mounts inside the folder (and inside
+  those) into the new view (`CopySubmounts`). An unbindable source is
+  refused.
+- **Propagation** (`ChangeMountPropagation`, `mount --make-shared`,
+  `--make-slave`, `--make-private`, `--make-unbindable`, the `r` forms
+  for the mounts inside too). A shared record has a peer group, a slave
+  a master group it receives from. A mount made inside a shared record
+  is copied into every view of the same volume that receives from it
+  (`PropagationTargets`: its peers, their slaves, the slaves' peers),
+  where that view shows the mount point: as the volume's own mount where
+  that namespace has none, else as a bind of its root; copies at peers
+  are peers of the new mount, at slaves its slaves. Unmounting inside a
+  shared record takes the copies away too (those with nothing mounted
+  inside). A bind of a shared mount is its peer, of a slave a slave of
+  the same master; a namespace copy keeps every record's propagation,
+  so shared mounts stay peers across namespaces.
+- **Namespaces** (`FileSystem.MountNamespaces`): every record belongs to
+  one; the kernel and the first programs use the initial namespace. A
+  process holds a reference to its namespace (`TProcess.MountNamespace`,
+  inherited by children and forks); `ProcessNewMountNamespace` (a
+  `TAbiProcessCreation` flag) starts a program with a copy, and
+  `CallMountVolume` with `MountNewNamespace` gives the caller one
+  (`unshare -m`); both root only. The VFS asks for the caller's
+  namespace through a hook `Processes.MountCalls` installs (kernel
+  threads: the initial one). When the last reference goes (the last
+  process, and watches made in it) its records are taken away, and a
+  memory volume mounted only there goes with it. `/volumes` is the same
+  in every namespace.
+- **Unmounting** (`UnmountAtPath`, from `CallUnmountVolume`) at the root
+  of a mount is refused while something is mounted inside it. A bind
+  mount, or a volume mounted elsewhere too (another namespace, a bind of
+  it), only loses that record (and the copies propagation made of it).
+  Otherwise the volume itself goes (`UnmountVolume`, as for
+  `/volumes/NAME`): refused while a node of the volume besides its root
+  is in use (an open file or folder, a mount point on it, a bound
+  folder) or its root is open, and (`CallUnmountVolume`) while a
+  program's current directory is in it, unless forced. The idle check,
+  writing the volume back (driver `Sync`, then its pending discards
+  are sent) and marking it gone happen in one hold of its lock
+  (`RetireVolume`), then the disk is flushed; it is taken off the list
+  and every record of it goes, and it is marked gone as an unplugged
+  disk's volumes are (below): a forced unmount's open files fail with
+  `ErrorNoDevice` from then on, and the driver data goes when the last
+  is closed (an open root included: the volume's root node stays until
+  no handle names it). Its device cannot be mounted again until then
+  (`DeviceHasLingeringVolume`). The system volume is never unmounted. A
+  disk unplugged takes its volumes' records, and the mounts on them,
+  with it (`ForgetMountsOfVolume`).
+- **Remounting** (`RemountVolume`, `CallMountVolume` with `MountRemount`,
+  `mount -o remount,ro DIRECTORY`) applies new options to the volume at
+  the root of a mount and switches read-only either way: read-only is
+  refused (`ErrorBusy`) while files are open for writing on it
+  (`TVolume.OpenWriters`, counted under the volume's lock with the
+  read-only check of opening), and the volume is written back and
+  flushed first; writable needs a volume its driver and disk can write
+  (`CanWrite`; else `ErrorReadOnly`) and a driver that readies it again
+  (`TFileSystemDriver.PrepareForWriting`: FAT and exFAT count their
+  free clusters and repair a main boot sector mounted from its backup;
+  an exFAT volume found dirty stays read-only), memory volumes need
+  nothing; ext has no such hook yet (`ErrorUnsupported`).
+- **Locking.** `FileSystem.Mounts` holds its operation lock around every
+  change of the table, taking volume locks inside it; the record lock
+  (`FileSystem.MountViews`) is the innermost lock of the file systems,
+  taken with a volume's lock or the watch lock held and holding nothing
+  else. A record goes in and out with its parent volume's lock held, so
+  path resolution never sees one half made, and a bind's folder is let
+  go only after its record left the table.
 - **Options** (`FileSystem.MountOptions`, kept in `TVolume.Options`):
   `ro`/`rw`, `noexec` (programs on it do not start: `OpenProgramFile`
   sees `TNodeInformation.VolumeFlags`), `nosuid` (set-id bits ignored
@@ -455,25 +537,34 @@ well.
   `dmask=` (below), `size=` and `mode=` (memory volumes), and
   `defaults`, `atime`, `noatime`, `relatime` (ignored). New options on a
   mounted volume apply at once; `ro` writes it back first; a read-only
-  volume stays read-only until it is unmounted (ext replays its journal
+  volume becomes writable only by remounting (ext replays its journal
   only when mounted writable).
 
 The calls (172-175): `CallMountVolume` (a `TAbiMountRequest`: a device
 `/dev/disk1p2`, a volume `/volumes/NAME` or `tmpfs`, the folder, the
-type, the options; root only), `CallUnmountVolume` (a mount point or
-`/volumes/NAME`; `UnmountForce`), `CallListMounts` (a
-`TAbiMountInformation`: name, device, type, where programs see it, the
-options as `mount` lists them) and `CallGetFileTimes` (below);
-`Sys.Mounts` wraps them. `mount` lists the mounts, mounts (`-t`, `-o`,
-`LABEL=NAME`, `-a` for `/etc/fstab`) and `umount [-f]` unmounts; `df`
-shows each volume where it is mounted.
+type, the options; root only; its second argument takes `MountBind`,
+`MountRecursive`, `MountRemount`, `MountMake*` and `MountNewNamespace`),
+`CallUnmountVolume` (the root of a mount or `/volumes/NAME`;
+`UnmountForce`), `CallListMounts` (a `TAbiMountInformation`: name,
+device, type, where the caller sees it, the options as `mount` lists
+them, the folder shown and the propagation; every volume first, then
+the caller's bind mounts) and `CallGetFileTimes` (below); `Sys.Mounts`
+wraps them (`MountWithFlags`, `EnterNewMountNamespace`,
+`SeparateMountFlags` for the `-o` words). `mount` lists the mounts
+(a bind mount's folder in brackets after its source, `shared:N` and
+`master:N` after the options), mounts (`-t`, `-o`, `LABEL=NAME`, `-a`
+for `/etc/fstab`, `--bind`, `--rbind`, `-o remount,...`, `--make-*`),
+`umount [-f]` unmounts, `unshare -m COMMAND` runs a program in a new
+namespace; `df` shows each volume where it is mounted.
 
 **/etc/fstab** (`Sys.MountTable`: `SOURCE DIRECTORY TYPE OPTIONS [DUMP
 PASS]`, `#` comments, `LABEL=`, the table's own `noauto` and `nofail`)
 is mounted by the first service manager before any service starts
 (`Services.Mounts`), by coretest, which runs as the first program in
 the tests, and by `mount -a` (`Sys.MountAll`: an entry whose folder has
-a volume mounted on it already is left alone). The system's table
+a volume mounted on it already is left alone; `bind` and `rbind` make a
+bind mount of the folder in the source field, a propagation word is
+applied once the entry is mounted). The system's table
 mounts a memory volume on `/tmp` (`mode=1777,size=50%`); before that,
 and on a system without the table, `/tmp` is the system volume's own
 sticky folder.
@@ -527,13 +618,22 @@ four exactly. `TAbiFileInformation` is unchanged (whole seconds);
 (two more fields; programs built before pass the shorter record, which
 the kernel copies alone without the flag): ext writes them to a large
 inode's extra fields (with the two bits of seconds past 2038), memory
-volumes keep them, FAT and exFAT round down. "Now" times are filled in
-to the nanosecond. C programs: `stat` gives `st_atim`/`st_mtim`/
+volumes keep them; FAT keeps the modification time to 2 seconds (and
+the creation time to 10 ms), exFAT the modification and creation times
+to 10 ms (its 10 ms field holds the odd second too) and the access time
+to 2 seconds; both round down. "Now" times are filled in by the kernel
+to the nanosecond, per time (`ChangeFieldAccessTimeIsNow`,
+`ChangeFieldModificationTimeIsNow`: the other time may be given or left
+alone), so anyone who may write the file may set them. C programs: `stat` gives `st_atim`/`st_mtim`/
 `st_ctim` from CallGetFileTimes, `utimensat` and `futimens` set them
 (`UTIME_NOW`, `UTIME_OMIT`).
 `stat` shows the times to the nanosecond and the birth (`%w`, `%W`),
 `ls -l --time=atime|ctime|birth` (`-u`, `-c`) shows and sorts by
-another time, `touch -a` and `-m` set one of them.
+another time, `touch -a` and `-m` set one of them (`-r` copies another
+file's to the nanosecond); `Sys.Files.SetFileTimesPrecisely` (a path,
+following links or not) and `SetHandleFileTimes` (an open file) take
+each time as unchanged, now or given. `cp -p`, the file manager and
+archive extraction (pax fractions of a second) keep nanoseconds.
 
 ### Volumes going away
 

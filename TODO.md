@@ -757,9 +757,20 @@ how the existing pieces fit together.
 - [x] Hierarchical mount points (mount a volume at any directory) and a boot volume alias
       (/volumes/system); mount, umount, /etc/fstab read by the service manager
 - [x] tmpfs (FileSystem.Memory) on /tmp, pages from the page allocator, size= limit
-- [ ] Mount namespaces / bind mounts; mount propagation; remounting read-only to read-write
-- [ ] Watches across mount points (a subtree watch stops at a mounted volume)
-- [ ] Setting times with nanoseconds (utimensat); ext nanoseconds kept when stamping (now cleared)
+- [x] Mount namespaces (ProcessNewMountNamespace, MountNewNamespace, unshare -m), bind
+      mounts (--bind, --rbind), propagation (shared/slave/private/unbindable), remounting
+      ro <-> rw (refused while files are open for writing); mount/umount and /etc/fstab
+      options; kernel fstest and mounttest check them
+- [ ] ext: TFileSystemDriver.PrepareForWriting, so a volume mounted read-only on request can
+      be remounted writable (journal, orphans; ErrorUnsupported until then)
+- [ ] Mounts: per-mount read-only and other flags (remount applies to the whole volume),
+      stacking a mount on a mount point, lazy unmount (umount -l), move mounts (--move)
+- [x] Watches across mount points: a subtree watch sees volumes mounted below it (also
+      later, and through bind mounts) and gets WatchChangeUnmounted when one goes
+- [x] Setting times with nanoseconds (utimensat): per-time now/omit/given, path or handle,
+      follow or not; FAT 2 s, exFAT 10 ms, tmpfs and ext whole; touch, cp -p, tar, the file
+      manager
+- [ ] ext nanoseconds kept when stamping (now cleared)
 - [x] File timestamps beyond modification time; ext4 nanosecond timestamps (access, change,
       birth; CallGetFileTimes, stat, ls --time=)
 - [x] Damaged and hostile disks (file system audit): ext, FAT and exFAT refuse, mount
@@ -768,12 +779,13 @@ how the existing pieces fit together.
       limits); host test with crafted and fuzzed images (make file-system-image-test)
 - [x] VFS: an open root survives a forced unmount; chmod/chown/utimes checked on the node
       under its volume's lock; exec checks the file it loads; unmount and rename checks
-      under the lock; renaming a folder with a mount below refused; tmpfs files capped
+      under the lock; tmpfs files capped
 - [ ] ext: verify metadata checksums when reading (a damaged inode is only caught where
       its fields are used)
-- [ ] Discards: a gone volume's batch record stays in the registry (as its TVolume does)
-- [ ] Mount records keep paths as text: renaming above a mount point is refused rather
-      than followed
+- [x] Discards: a gone volume's batch record leaves the registry and is freed with its
+      driver data; an unmount sends what is pending first
+- [x] Mount records keep node trails, not text: renaming above a mount point (or a bound
+      folder) is followed, and listings show the current path
 
 ## User mode
 
