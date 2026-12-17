@@ -340,9 +340,43 @@ begin
   end;
 end;
 
+function NodesWithStyleData(Root: TNode): Integer;
+var
+  Node: TNode;
+begin
+  Result := 0;
+  Node := Root;
+  while Node <> nil do
+  begin
+    if Node.LayoutData <> nil then
+      Inc(Result);
+    Node := Node.NextInShadowIncludingTree(Root);
+  end;
+end;
+
+{ Script animations on the elements of a document nothing styles leave
+  no style data either. }
+procedure TestUnstyledAnimationsKeepNoData;
+var
+  Bed: TTestBed;
+begin
+  Bed := TTestBed.Create('unstyled animations');
+  try
+    Bed.Run('var moving = document.createElement("div"); document.body.appendChild(moving);' +
+      ' var animation = moving.animate([{ opacity: 0 }, { opacity: 1 }], 1000);' +
+      ' animation.effect.setKeyframes([{ opacity: 1 }, { opacity: 0.5 }]); animation.pause();');
+    Check(Bed.Evaluate('typeof animation.currentTime') = 'number', 'unstyled animations: the animation runs');
+    Check(NodesWithStyleData(Bed.Document) = 0, 'unstyled animations: no style data on the elements (' +
+      IntToStr(NodesWithStyleData(Bed.Document)) + ')');
+  finally
+    Bed.Free;
+  end;
+end;
+
 procedure RunLifetimeTests;
 begin
   TestUnstyledQueriesKeepNoData;
+  TestUnstyledAnimationsKeepNoData;
   TestSpeed;
   TestUnreachableWrappers;
   TestWrapperBytes;
