@@ -719,7 +719,7 @@ checks.append(('Sound: the volume reaches the output, is kept, and the volume ic
 # Date and Time: Europe/Berlin, which needs root's password; the taskbar
 # clock and date show the new local time.
 zones = run_and_read('timezone -l').decode(errors='replace')
-zone_names = re.findall(r'^([A-Z][A-Za-z_/]+) [-+]\d{4} ', zones, re.M)
+zone_names = re.findall(r'^([A-Z][A-Za-z0-9_/+-]+) [-+]\d{4} ', zones, re.M)
 click_place(found, 'page-datetime')
 part, found = wait_for_control_panel('page datetime', 20)
 click_place(found, 'datetime-zones')

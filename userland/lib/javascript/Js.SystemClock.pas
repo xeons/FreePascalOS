@@ -32,6 +32,10 @@
   the time zone database for the zone the program shows times in (TZ,
   else the system's), at the moment asked about, so dates in other
   seasons and years get their own rules.
+
+  Temporal and Intl take every zone and link of the database from
+  Sys.TimeZones too (its names, a zone's offsets and their changes), so
+  the database is read once per process, by the system library.
 }
 unit Js.SystemClock;
 
@@ -113,6 +117,44 @@ begin
   Result := True;
 end;
 
+function SystemTimeZoneNames(out Names: TJsTimeZoneNames): Boolean;
+var
+  Index, Count: Integer;
+  Zone: PTimeZone;
+begin
+  Names := nil;
+  Count := TimeZoneNameCount;
+  SetLength(Names, Count);
+  for Index := 0 to Count - 1 do
+  begin
+    Zone := TimeZoneNameAt(Index);
+    Names[Index].Name := Zone^.Name;
+    Names[Index].Target := '';
+    if Zone^.Target <> nil then
+      Names[Index].Target := Zone^.Target^.Name;
+    Names[Index].Primary := Zone^.IsListed;
+  end;
+  Result := Count > 0;
+end;
+
+function SystemFindZone(const Name: string): Pointer;
+begin
+  Result := FindTimeZone(PChar(Name));
+end;
+
+function SystemZoneOffsetSeconds(Zone: Pointer; Seconds: Int64): LongInt;
+begin
+  Result := ZoneOffsetAt(PTimeZone(Zone), Seconds).Offset;
+end;
+
+function SystemZoneOffsetChange(Zone: Pointer; Seconds: Int64; Forward: Boolean; out At: Int64): Boolean;
+begin
+  if Forward then
+    Result := NextZoneOffsetChange(PTimeZone(Zone), Seconds, At)
+  else
+    Result := PreviousZoneOffsetChange(PTimeZone(Zone), Seconds, At);
+end;
+
 function SystemMonotonicTime: Double;
 begin
   Result := UptimeMilliseconds;
@@ -125,4 +167,8 @@ initialization
   JsMonotonicTime := @SystemMonotonicTime;
   JsZoneIdentifier := @SystemZoneIdentifier;
   JsNamedZoneOffset := @SystemNamedZoneOffset;
+  JsTimeZoneNames := @SystemTimeZoneNames;
+  JsFindZone := @SystemFindZone;
+  JsZoneOffsetSeconds := @SystemZoneOffsetSeconds;
+  JsZoneOffsetChange := @SystemZoneOffsetChange;
 end.

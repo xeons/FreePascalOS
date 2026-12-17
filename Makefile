@@ -64,6 +64,8 @@
 #                   program menus, the Start menu's ranking, options, search
 #                   and recent item lists, and the display server's virtual
 #                   desktops, snapping and shaking on the host
+#   make time-zone-test  Check the system library's time zone database on the
+#                   host against the build machine's compiled zones (zic's)
 #   make settings-test  Check the settings library on the host (files, escaping,
 #                   layering, two writers, damaged files, the network's
 #                   settings and state files)
@@ -306,7 +308,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -704,7 +706,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1589,6 +1591,27 @@ date-controls-test: $(DATE_CONTROLS_TEST)
 	@$(DATE_CONTROLS_TEST) > build/tools/date-controls-test.out || \
 		{ grep FAIL build/tools/date-controls-test.out; echo "DATE CONTROLS TEST FAILED (build/tools/date-controls-test.out)"; exit 1; }
 	@echo "DATE CONTROLS TEST PASSED: $$(tail -n 1 build/tools/date-controls-test.out | cut -d ' ' -f 2-)"
+
+# The system library's time zone database (Sys.ZoneRules reading
+# tzdata.zi, Sys.ZoneTransitions working out a zone's changes, the
+# built-in table of Sys.ZoneFallback) builds for the host too, and is
+# checked there against every zone and link zic compiled on the build
+# machine (TIME_ZONE_SOURCE, its TZif files) from 1800 to 2037, and
+# past that against known dates.
+TIME_ZONE_TEST := build/tools/TimeZoneTest
+TIME_ZONE_TEST_SOURCES := tools/TimeZoneTest/TimeZoneTest.pas shared/Runtime.Time.pas \
+	userland/lib/system/Sys.ZoneRules.pas userland/lib/system/Sys.ZoneTransitions.pas \
+	userland/lib/system/Sys.ZoneFallback.pas
+
+$(TIME_ZONE_TEST): $(TIME_ZONE_TEST_SOURCES)
+	@mkdir -p build/tools/time-zone-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/TimeZoneTest -Fuuserland/lib/system -Fushared \
+		-FUbuild/tools/time-zone-test-units -o$@ tools/TimeZoneTest/TimeZoneTest.pas
+
+time-zone-test: $(TIME_ZONE_TEST)
+	@$(TIME_ZONE_TEST) $(TIME_ZONE_SOURCE) > build/tools/time-zone-test.out || \
+		{ grep FAIL build/tools/time-zone-test.out; echo "TIME ZONE TEST FAILED (build/tools/time-zone-test.out)"; exit 1; }
+	@echo "TIME ZONE TEST PASSED: $$(tail -n 1 build/tools/time-zone-test.out | cut -d ' ' -f 2-)"
 
 # The plain logic behind libcontrols' tab strip, breadcrumb bar, command
 # bar and progress dialog (where their parts go, transfer rates and
