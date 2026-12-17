@@ -61,6 +61,7 @@ uses
   Sys.Processors,
   Sys.SchedulingGroups,
   Sys.MemoryStatus,
+  Sys.Encryption,
   Sys.Restrictions,
   Sys.PriorityClasses,
   Sys.Jobs,

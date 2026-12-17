@@ -92,94 +92,32 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
+  FileSystem.Ext.InodeAttributes,
   FileSystem.Ext.Blocks;
 
 const
-  InodeAttributeMagic = $EA020000;
-  AttributeEntryHeaderSize = 16;
-  { e_name_index of "system." names. }
-  AttributeIndexSystem = 7;
-  DataAttributeName: array[0..3] of Char = ('d', 'a', 't', 'a');
-
-type
-  TAttributeEntry = packed record
-    NameLength: Byte;
-    NameIndex: Byte;
-    ValueOffset: Word;
-    ValueInode: LongWord;
-    ValueSize: LongWord;
-    Hash: LongWord;
-  end;
-  PAttributeEntry = ^TAttributeEntry;
+  DataAttributeName: PChar = 'data';
 
 function NodeHasInlineData(Node: PExtNode): Boolean;
 begin
   Result := (InodeRecord(Node)^.Flags and InodeFlagInlineData) <> 0;
 end;
 
-{ The in-inode attribute area: where its entries start (after the
-  magic) and where it ends. False if the inode has none. }
 function AttributeArea(Node: PExtNode; out First, Limit: LongWord): Boolean;
-var
-  Ext: PExtVolume;
-  ExtraSize: LongWord;
 begin
-  Ext := ExtVolumeOf(@Node^.Common);
-  First := 0;
-  Limit := 0;
-  if Ext^.InodeSize <= GoodOldInodeSize then
-    Exit(False);
-  ExtraSize := PWord(@Node^.InodeBytes[InodeExtraSizeOffset])^;
-  if (ExtraSize mod 4 <> 0) or (GoodOldInodeSize + ExtraSize + 4 > Ext^.InodeSize) then
-    Exit(False);
-  if PLongWord(@Node^.InodeBytes[GoodOldInodeSize + ExtraSize])^ <> InodeAttributeMagic then
-    Exit(False);
-  First := GoodOldInodeSize + ExtraSize + 4;
-  Limit := Ext^.InodeSize;
-  Result := True;
+  Result := InodeAttributeArea(Node, First, Limit);
 end;
 
 function EntrySize(NameLength: LongWord): LongWord;
 begin
-  Result := (AttributeEntryHeaderSize + NameLength + 3) and not LongWord(3);
+  Result := AttributeEntrySize(NameLength);
 end;
 
-{ Walks the entries: Index is the entry's offset; False when the list
-  is damaged. Found tells whether "system.data" was found at Index. }
+{ Index is the entry's offset; False when the list is damaged. Found
+  tells whether "system.data" was found at Index. }
 function FindDataEntry(Node: PExtNode; out Index: LongWord; out Found: Boolean): Boolean;
-var
-  First, Limit: LongWord;
-  Entry: PAttributeEntry;
-  Steps: LongWord;
 begin
-  Found := False;
-  Index := 0;
-  if not AttributeArea(Node, First, Limit) then
-    Exit(True);
-  Index := First;
-  Steps := 0;
-  while True do
-  begin
-    if Index + 4 > Limit then
-      Exit(False);
-    if PLongWord(@Node^.InodeBytes[Index])^ = 0 then
-      Exit(True); { the end of the list }
-    if Index + AttributeEntryHeaderSize > Limit then
-      Exit(False);
-    Entry := PAttributeEntry(@Node^.InodeBytes[Index]);
-    if Index + EntrySize(Entry^.NameLength) > Limit then
-      Exit(False);
-    if (Entry^.NameIndex = AttributeIndexSystem) and (Entry^.NameLength = 4) and
-       MemoryIsEqual(@Node^.InodeBytes[Index + AttributeEntryHeaderSize], @DataAttributeName[0], 4) then
-    begin
-      Found := True;
-      Exit(True);
-    end;
-    Index := Index + EntrySize(Entry^.NameLength);
-    Inc(Steps);
-    if Steps > MaximumInodeSize then
-      Exit(False);
-  end;
+  Result := FindInodeAttribute(Node, AttributeIndexSystem, DataAttributeName, 4, Index, Found);
 end;
 
 function FindInlineDataValue(Node: PExtNode; out ValueOffset, ValueSize: LongWord): Boolean;

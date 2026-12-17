@@ -1448,8 +1448,12 @@ const
     waiting at most TimeoutMilliseconds; returns the bytes copied.
     ErrorTimedOut when none came. Root only. }
   CallReadWirelessEvent = 320;
+  { (Operation, PathAddress, Address): encrypted folders and their keys,
+    Encryption* in Abi.Encryption.inc: adding and removing keys for
+    root, a folder's policy for its owner. }
+  CallEncryptionRequest = 321;
 
-  CallCount = 321;
+  CallCount = 322;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -3818,3 +3822,4 @@ const
 {$include Abi.HardwareData.inc}
 {$include Abi.Wireless.inc}
 {$include Abi.ConnectionSharing.inc}
+{$include Abi.Encryption.inc}
