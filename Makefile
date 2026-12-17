@@ -2593,14 +2593,14 @@ webrender: $(WEB_RENDER)
 # addresses on crafted headers and reassembly's overlap checks.
 IPV6_TEST := build/tools/Ipv6Test
 IPV6_TEST_SOURCES := tools/Ipv6Test/Ipv6Test.pas tools/CryptoTest/TestChecks.pas shared/AddressSelection.pas \
-	kernel/network/Network.Sha256.pas kernel/network/Network.InterfaceIdentifiers.pas \
+	kernel/cryptography/Cryptography.Sha256.pas kernel/network/Network.InterfaceIdentifiers.pas \
 	kernel/network/Network.DestinationTable.pas kernel/network/Network.FragmentBuilder.pas \
 	kernel/network/Network.InputFilter.pas kernel/network/Network.ReassemblyBlocks.pas \
 	kernel/network/Network.Ipv6Headers.pas
 
 $(IPV6_TEST): $(IPV6_TEST_SOURCES)
 	@mkdir -p build/tools/ipv6-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/Ipv6Test -Futools/CryptoTest -Fukernel/network -Fushared \
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/Ipv6Test -Futools/CryptoTest -Fukernel/network -Fukernel/cryptography -Fushared \
 		-FUbuild/tools/ipv6-test-units -o$@ tools/Ipv6Test/Ipv6Test.pas
 
 ipv6-test: $(IPV6_TEST)
