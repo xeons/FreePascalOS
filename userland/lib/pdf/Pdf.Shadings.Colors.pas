@@ -69,7 +69,6 @@ type
       one parameter between Low and High (values beyond are clamped). }
     constructor Create(Space: TPdfColorSpace; ParameterFunction: TPdfFunction; Low, High: Double);
     function ColorOfParameter(Parameter: Double): LongWord;
-    function ColorOfComponents(const Components: TColorComponents): LongWord;
     { The colour of ValueCount values at Values. }
     function ColorOfValues(Values: PDouble): LongWord;
     { The space's component count, or 1 with a function. }
@@ -212,11 +211,6 @@ end;
 function TShadingColorMap.UsesParameter: Boolean;
 begin
   Result := FFunction <> nil;
-end;
-
-function TShadingColorMap.ColorOfComponents(const Components: TColorComponents): LongWord;
-begin
-  Result := SpaceColor(FColorSpace, FKind, Components);
 end;
 
 function TShadingColorMap.ColorOfValues(Values: PDouble): LongWord;

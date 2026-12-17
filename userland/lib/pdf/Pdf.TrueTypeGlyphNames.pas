@@ -93,7 +93,6 @@ type
     function GlyphForName(const Name: string): LongInt;
     { Glyph's name, '' if none. }
     function GlyphName(Glyph: LongInt): string;
-    function HasNames: Boolean;
   end;
 
 implementation
@@ -240,11 +239,6 @@ begin
     Result := FNames[Glyph]
   else
     Result := '';
-end;
-
-function TTrueTypeGlyphNames.HasNames: Boolean;
-begin
-  Result := FGlyphs.Count > 0;
 end;
 
 end.
