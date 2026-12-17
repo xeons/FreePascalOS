@@ -108,6 +108,7 @@ var
 begin
   ObjectPrototype := R.NewObject(nil);
   R.NoteIsPrototype(ObjectPrototype);
+  ObjectPrototype.ObjectFlags := ObjectPrototype.ObjectFlags or ObjectImmutablePrototype;
   R.Intrinsics[inObjectPrototype] := ObjectPrototype;
   PrototypeFunction := TJsNativeFunction(R.NewObjectOfClass(TJsNativeFunction, ObjectPrototype, ocFunction));
   PrototypeFunction.ObjectFlags := PrototypeFunction.ObjectFlags or ObjectCallable;

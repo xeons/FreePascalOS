@@ -100,6 +100,9 @@ const
   { Some properties are made the first time they are looked up
     (Js.LazyMembers: an embedder's interface members). }
   ObjectLazyMembers = 8192;
+  { An immutable prototype exotic object (Object.prototype): its
+    prototype cannot change. }
+  ObjectImmutablePrototype = 16384;
 
   { Descriptor fields present. }
   HasValue = 1;
@@ -1477,7 +1480,7 @@ var
 begin
   if Prototype = Proto then
     Exit(1);
-  if (ObjectFlags and ObjectExtensible) = 0 then
+  if (ObjectFlags and (ObjectExtensible or ObjectImmutablePrototype)) <> ObjectExtensible then
     Exit(0);
   Walk := Prototype;
   while Walk <> nil do
