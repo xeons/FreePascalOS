@@ -74,6 +74,7 @@ uses
   FileSystem.Ext.Blocks,
   FileSystem.Ext.InlineData,
   FileSystem.Ext.AttributeBlock,
+  FileSystem.Ext.Times,
   FileSystem.Ext.Directories;
 
 const
@@ -121,12 +122,13 @@ end;
 
 procedure StampTimes(Node: PExtNode; Modified: Boolean);
 var
-  Now: LongWord;
+  Seconds: Int64;
+  Nanoseconds: LongWord;
 begin
-  Now := LongWord(CurrentWallClockTime);
-  InodeRecord(Node)^.ChangeTime := Now;
+  CurrentTime(Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeChange, Seconds, Nanoseconds);
   if Modified then
-    InodeRecord(Node)^.ModificationTime := Now;
+    StoreInodeTime(Node, InodeTimeModification, Seconds, Nanoseconds);
 end;
 
 { Zeroes the bytes after the end of file in its last block, so growing
@@ -157,6 +159,8 @@ var
   Ext: PExtVolume;
   Inode: PInode;
   Now: LongWord;
+  Seconds: Int64;
+  Nanoseconds: LongWord;
 begin
   Ext := ExtVolumeOf(@Node^.Common);
   Inode := InodeRecord(Node);
@@ -190,20 +194,18 @@ begin
       Inode^.LinksCount := 1;
     end;
   end;
-  Inode^.AccessTime := Now;
-  Inode^.ChangeTime := Now;
-  Inode^.ModificationTime := Now;
-
   if NextGeneration = 0 then
     NextGeneration := Now;
   Inc(NextGeneration);
   Inode^.Generation := NextGeneration;
 
   if Ext^.InodeSize > GoodOldInodeSize then
-  begin
     PWord(@Node^.InodeBytes[InodeExtraSizeOffset])^ := InodeExtraFieldsSize;
-    PLongWord(@Node^.InodeBytes[InodeCreationTimeOffset])^ := Now;
-  end;
+  CurrentTime(Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeAccess, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeChange, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeModification, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeCreation, Seconds, Nanoseconds);
 
   { Fast symbolic links keep their target where the block map would be;
     named pipes have no data at all (e2fsck rejects an extent tree). }

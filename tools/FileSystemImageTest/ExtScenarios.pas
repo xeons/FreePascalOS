@@ -52,6 +52,7 @@ implementation
 
 uses
   SysUtils,
+  Kernel.WallClock,
   FileSystem.Types;
 
 procedure Note(var Outcome: TImageOutcome; Status: TFileSystemStatus);
@@ -286,6 +287,10 @@ begin
     Inc(Block, 2);
   end;
   CheckSparseFile(Volume, Node, WrittenBlocks - 1, Outcome);
+  { Writing stamps the stand-in clock's time to the nanosecond. }
+  Expect(Outcome, (Node^.Information.ModificationNanoseconds = StandInNanoseconds) and
+    (Node^.Information.ChangeNanoseconds = StandInNanoseconds) and
+    (Node^.Information.BirthNanoseconds = StandInNanoseconds), 'times lost their nanoseconds');
   { Cut short: the tree shrinks again. }
   Note(Outcome, Driver^.SetFileSize(Node, QWord(ShortBlocks) * ExtentScenarioBlock));
   CheckSparseFile(Volume, Node, ShortBlocks, Outcome);

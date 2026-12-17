@@ -761,7 +761,8 @@ how the existing pieces fit together.
 - [x] tmpfs (FileSystem.Memory) on /tmp, pages from the page allocator, size= limit
 - [ ] Mount namespaces / bind mounts; mount propagation; remounting read-only to read-write
 - [ ] Watches across mount points (a subtree watch stops at a mounted volume)
-- [ ] Setting times with nanoseconds (utimensat); ext nanoseconds kept when stamping (now cleared)
+- [ ] Setting times with nanoseconds (utimensat)
+- [x] ext nanoseconds kept when stamping (FileSystem.Ext.Times; times past 2038 keep their epoch bits)
 - [x] File timestamps beyond modification time; ext4 nanosecond timestamps (access, change,
       birth; CallGetFileTimes, stat, ls --time=)
 - [x] Damaged and hostile disks (file system audit): ext, FAT and exFAT refuse, mount

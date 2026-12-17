@@ -576,7 +576,10 @@ four exactly. `TAbiFileInformation` is unchanged (whole seconds);
 the kernel copies alone without the flag): ext writes them to a large
 inode's extra fields (with the two bits of seconds past 2038), memory
 volumes keep them, FAT and exFAT round down. "Now" times are filled in
-to the nanosecond. C programs: `stat` gives `st_atim`/`st_mtim`/
+to the nanosecond, and ext stamps the times it changes itself (writes,
+new nodes, names added and removed, the change time of any attribute
+change) with the wall clock's nanoseconds too (`FileSystem.Ext.Times`);
+a time set in whole seconds has none. C programs: `stat` gives `st_atim`/`st_mtim`/
 `st_ctim` from CallGetFileTimes, `utimensat` and `futimens` set them
 (`UTIME_NOW`, `UTIME_OMIT`).
 `stat` shows the times to the nanosecond and the birth (`%w`, `%W`),
