@@ -284,16 +284,15 @@ var
 begin
   if (FInfo <> nil) and (FInfo.Kind = fkDerivedConstructor) then
   begin
-    { undefined gives this, which must be initialised by then. }
+    { undefined gives this, which must be initialised by then: the
+      return checks it (a hole), as [[Construct]] does after the body,
+      in the caller's realm. }
     Skip := EmitJumpIf(opJumpIfNotUndefined, Value);
     This := FInfo.ThisVariable;
     if This.Captured then
-      Emit(opGetEnvironmentChecked, Value, EnvironmentHops(This.Scope), This.Index, AtomConstant('this'))
+      Emit(opGetEnvironment, Value, EnvironmentHops(This.Scope), This.Index)
     else
-    begin
       Emit(opMove, Value, This.Index);
-      Emit(opCheckInitialized, Value, AtomConstant('this'));
-    end;
     PatchHere(Skip);
   end;
   Emit(opReturn, Value);
@@ -311,6 +310,8 @@ begin
     Flags := Flags or CodeNeedsArguments;
   if FMappedArguments then
     Flags := Flags or CodeMappedArguments;
+  if FInfo.IsStrict or not FInfo.HasSimpleParameters then
+    Flags := Flags or CodeUnmappedArguments;
   FCode.Flags := Flags;
   FullName := FunctionFullName(FInfo, Name);
   FCode.Name := Runtime.Atoms.Intern(NewStringFromUnicode(Heap, FullName));
@@ -483,7 +484,10 @@ begin
   else if FInfo.ExpressionBody <> nil then
   begin
     Value := AllocateRegister;
+    if CanCallInTailPosition then
+      FTailNode := FInfo.ExpressionBody;
     ExpressionInto(FInfo.ExpressionBody, Value);
+    FTailNode := nil;
     EmitReturnValue(Value);
   end
   else
@@ -629,7 +633,7 @@ var
   DefaultConstructor: TJsCode;
   Variable: TJsVariable;
   Flags: Word;
-  IsStatic, Computed, NamedAtRunTime: Boolean;
+  IsStatic, Computed, NamedAtRunTime, SavedStrict: Boolean;
   Scope: TJsScope;
 begin
   if Target < 0 then
@@ -641,6 +645,9 @@ begin
     TheClassName := Name;
   Scope := Node.Scope;
   NoteLine(Node);
+  { A class is strict code: its heritage and computed keys too. }
+  SavedStrict := FStrict;
+  FStrict := True;
   EnterScope(Scope);
   { Private names: one new private symbol each. }
   for Index := 0 to Scope.VariableCount - 1 do
@@ -802,6 +809,7 @@ begin
   LeaveScope(Scope);
   Emit(opMove, Target, Pair);
   ReleaseTo(Mark);
+  FStrict := SavedStrict;
 end;
 
 { What opCheckGlobalDeclaration checks for a script's (eval's) global. }
@@ -1049,6 +1057,7 @@ begin
   begin
     Module.Requests[Index].Specifier := Syntax.Requests[Index].Specifier;
     Module.Requests[Index].Json := Syntax.Requests[Index].Json;
+    Module.Requests[Index].Unsupported := Syntax.Requests[Index].Unsupported;
   end;
   SetLength(Module.Imports, Length(Syntax.Imports));
   SetLength(Module.ImportBindings, Length(Syntax.Imports));

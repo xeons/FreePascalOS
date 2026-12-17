@@ -76,12 +76,16 @@ uses
   Js.Modules,
   Js.Promises,
   Js.Engine,
-  Test262.Host;
+  Test262.Host,
+  Test262.Agent;
 
 const
   AsyncComplete = 'Test262:AsyncTestComplete';
   AsyncFailure = 'Test262:AsyncTestFailure:';
   StrictPrologue = '"use strict";'#10;
+  { How long the event loop waits for timers (a test has 10 s of CPU
+    time; sleeping takes none). }
+  EventLoopLimit = 5000.0;
 
 type
   TVariant = (vNonStrict, vStrict, vModule);
@@ -312,7 +316,9 @@ begin
     vModule:
       Outcome := RunModuleCode(Engine, Test.Source, Test.FullPath);
   end;
-  if (Outcome.Phase = npNone) and not Engine.Realm.RunJobs then
+  { The jobs, and the timers (of $262.agent and the engine's own) for
+    as long as a test may take. }
+  if (Outcome.Phase = npNone) and not RunEventLoop(Host.Engines, EventLoopLimit) then
     NoteThrown(Engine, npRuntime, Engine.Runtime.TakeException, Outcome);
   Result := Judge(Test, Outcome, Host, Message);
   { The process ends after the test: the host and its engines go with it

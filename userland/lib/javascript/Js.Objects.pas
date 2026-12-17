@@ -100,6 +100,9 @@ const
   { Some properties are made the first time they are looked up
     (Js.LazyMembers: an embedder's interface members). }
   ObjectLazyMembers = 8192;
+  { An immutable prototype exotic object (Object.prototype): its
+    prototype cannot change. }
+  ObjectImmutablePrototype = 16384;
 
   { Descriptor fields present. }
   HasValue = 1;
@@ -231,6 +234,10 @@ type
     { 1 set, 0 refused (read-only, no setter), -1 thrown. }
     function SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer; virtual;
     function DeleteProperty(R: TJsRealm; Key: TJsValue): Integer; virtual;
+    { Removes the named own property Key whatever its attributes (the
+      engine's own use: a built-in function made a WebIDL operation
+      drops its prototype); False when there was none. }
+    function ForgetNamedProperty(R: TJsRealm; Key: TJsValue): Boolean;
     function OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsValueList): Boolean; virtual;
     function GetPrototype(R: TJsRealm; out Prototype: TJsObject): Boolean; virtual;
     function SetPrototype(R: TJsRealm; Prototype: TJsObject): Integer; virtual;
@@ -258,11 +265,20 @@ type
 
   TJsObjectClassType = class of TJsObject;
 
+  { An index property kept by name (not an element). }
+  TNamedIndex = record
+    Index: LongWord;
+    Key: TJsValue;
+  end;
+  TNamedIndexList = array of TNamedIndex;
+
   TJsArray = class(TJsObject)
   private
-    { The indices from NewLength on kept by name, deleted from the
-      last; False (the length stopped above it) when one cannot go. }
-    function DeleteNamedIndices(R: TJsRealm; NewLength: LongWord): Boolean;
+    { The index properties kept by name from First on, largest first. }
+    function NamedIndicesFrom(First: LongWord): TNamedIndexList;
+    { The elements from Limit on go; False (the length stopped above the
+      last) when they are sealed. }
+    function TruncateElements(Limit: LongWord): Boolean;
   public
     ArrayLength: LongWord;
     { The length set by assignment or defineProperty. }
@@ -296,6 +312,14 @@ type
     Continuation: TJsValue;
   end;
 
+  { A timer of the engine's own (Atomics.waitAsync's timeout): its job
+    runs once JsMonotonicTime reaches Due. }
+  TJsTimer = record
+    Id: Integer;
+    Due: Double;
+    Job: TJsJob;
+  end;
+
   TJsCompileKind = (ckEval, ckFunction);
 
   { The host's HostEnsureCanCompileStrings (ECMAScript 19.2.1.2 with the
@@ -322,6 +346,9 @@ type
     FJobs: array of TJsJob;
     FJobHead: Integer;
     FJobCount: Integer;
+    FTimers: array of TJsTimer;
+    FTimerCount: Integer;
+    FLastTimerId: Integer;
     procedure MarkRoots(Tracer: TJsTracer);
   protected
     procedure TraceRealm(Tracer: TJsTracer); virtual;
@@ -412,6 +439,14 @@ type
       exception is left pending, the remaining jobs stay queued). }
     function RunJobs: Boolean;
     function PendingJobCount: Integer; inline;
+    { The engine's timers. The host's event loop runs RunDueTimers when
+      NextTimerDue (on JsMonotonicTime's clock; +Infinity: none) has
+      come, then the jobs. AddTimer gives the timer's id. }
+    function AddTimer(Delay: Double; Handler: TJsJobHandler; V0, V1, V2, V3: TJsValue): Integer;
+    procedure CancelTimer(Id: Integer);
+    function NextTimerDue: Double;
+    { Queues the jobs of the timers due (in the order they are due). }
+    procedure RunDueTimers;
 
     function NewObject(Prototype: TJsObject): TJsObject;
     function NewPlainObject: TJsObject;
@@ -438,6 +473,9 @@ function SameValueZero(First, Second: TJsValue; Heap: TJsHeap): Boolean;
 function StrictEquals(First, Second: TJsValue; Heap: TJsHeap): Boolean;
 { Sorts integer keys ascending (insertion sort; key lists are short). }
 procedure SortIndexKeys(var Keys: TJsValueList; Start, Count: Integer);
+{ Whether Key is an array index (below 2^32 - 1): an integer key, or one
+  of 2^31 and more, kept as a string. }
+function KeyArrayIndex(Key: TJsValue; out Index: LongWord): Boolean;
 
 var
   { ToNumber, for an array length set to something not a number; set by
@@ -448,6 +486,7 @@ implementation
 
 uses
   SysUtils,
+  Js.Platform,
   Js.BigIntegers;
 
 function JsAsObject(Value: TJsValue): TJsObject;
@@ -547,6 +586,17 @@ begin
     end;
     Keys[Position + 1] := Key;
   end;
+end;
+
+function KeyArrayIndex(Key: TJsValue; out Index: LongWord): Boolean;
+begin
+  if JsIsInteger(Key) then
+  begin
+    Index := LongWord(JsAsInteger(Key));
+    Exit(JsAsInteger(Key) >= 0);
+  end;
+  Index := 0;
+  Result := JsIsString(Key) and JsAsString(Key).ArrayIndex(Index);
 end;
 
 { TJsAccessorPair }
@@ -749,7 +799,7 @@ begin
     ElementCount := Integer(Index) + 1;
     Exit(True);
   end;
-  if Index > 2147483646 then
+  if Index > 2147483647 then
     Result := AddNamed(R, IndexName(R, Index), PropertyDefault, Value)
   else
     Result := AddNamed(R, JsInteger(LongInt(Index)), PropertyDefault, Value);
@@ -983,9 +1033,8 @@ begin
         Exit(-1);
       end;
     end;
-    if JsIsInteger(Key) and (ObjectClass = ocArray) then
+    if (ObjectClass = ocArray) and KeyArrayIndex(Key, Index) then
     begin
-      Index := LongWord(JsAsInteger(Key));
       if Index >= TJsArray(Self).ArrayLength then
       begin
         if (ObjectFlags and ObjectLengthReadOnly) <> 0 then
@@ -1084,6 +1133,10 @@ begin
     end;
     if not TJsArray(Self).SetLength(R, LongWord(Trunc(NewLength))) then
     begin
+      { The length stopped above an index that cannot go; it is still
+        made read-only when asked. }
+      if ((Desc.Present and HasWritable) <> 0) and ((Desc.Flags and PropertyWritable) = 0) then
+        ObjectFlags := ObjectFlags or ObjectLengthReadOnly;
       if ThrowOnFailure then
       begin
         R.ThrowTypeError('Cannot delete array element');
@@ -1251,6 +1304,7 @@ end;
 function TJsObject.SetValue(R: TJsRealm; Key, Value, Receiver: TJsValue): Integer;
 var
   Index: LongInt;
+  LargeIndex: LongWord;
   Slot: Integer;
   PropertyFlags: Byte;
   Current: TJsObject;
@@ -1362,6 +1416,13 @@ begin
     AddNamed(R, Key, PropertyDefault, Value);
     Exit(1);
   end;
+  if (ObjectClass = ocArray) and KeyArrayIndex(Key, LargeIndex) and
+    (LargeIndex >= TJsArray(Self).ArrayLength) then
+  begin
+    if (ObjectFlags and ObjectLengthReadOnly) <> 0 then
+      Exit(0);
+    TJsArray(Self).ArrayLength := LargeIndex + 1;
+  end;
   AddNamed(R, Key, PropertyDefault, Value);
   Result := 1;
 end;
@@ -1369,6 +1430,23 @@ end;
 function TJsObject.Put(R: TJsRealm; Key, Value: TJsValue): Boolean;
 begin
   Result := SetValue(R, Key, Value, JsObjectValue(Self)) >= 0;
+end;
+
+function TJsObject.ForgetNamedProperty(R: TJsRealm; Key: TJsValue): Boolean;
+var
+  Slot: Integer;
+  PropertyFlags: Byte;
+begin
+  PrepareKey(R, Key);
+  Slot := Shape.Find(Key, PropertyFlags);
+  if Slot < 0 then
+    Exit(False);
+  MakeDictionary(R);
+  SetSlot(Slot, JsUndefined);
+  DictionaryRemove(R.Heap, Shape, Key);
+  if (ObjectFlags and ObjectIsPrototype) <> 0 then
+    Inc(R.Runtime.PrototypeShapeEpoch);
+  Result := True;
 end;
 
 function TJsObject.DeleteProperty(R: TJsRealm; Key: TJsValue): Integer;
@@ -1412,9 +1490,16 @@ begin
 end;
 
 function TJsObject.OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsValueList): Boolean;
+
+  function LargeIndexOf(Key: TJsValue): LongWord;
+  begin
+    JsAsString(Key).ArrayIndex(Result);
+  end;
+
 var
   Entries: TJsShapeEntryList;
-  Count, Index, IndexCount, NamedIntegers: Integer;
+  Count, Index, NamedIntegers, LargeStart, Position: Integer;
+  LargeIndex: LongWord;
   Key: TJsValue;
 begin
   Keys := nil;
@@ -1431,7 +1516,6 @@ begin
         Keys[Count] := JsInteger(Index);
         Inc(Count);
       end;
-    IndexCount := Count;
     NamedIntegers := 0;
     for Index := 0 to High(Entries) do
       if JsIsInteger(Entries[Index].Key) then
@@ -1442,10 +1526,22 @@ begin
       end;
     if NamedIntegers > 0 then
       SortIndexKeys(Keys, 0, Count);
-    if IndexCount < 0 then
-      Exit(False);
+    { Indices of 2^31 and more are strings: after the others, in order. }
+    LargeStart := Count;
     for Index := 0 to High(Entries) do
-      if JsIsString(Entries[Index].Key) then
+      if JsIsString(Entries[Index].Key) and JsAsString(Entries[Index].Key).ArrayIndex(LargeIndex) then
+      begin
+        Position := Count;
+        while (Position > LargeStart) and (LargeIndexOf(Keys[Position - 1]) > LargeIndex) do
+        begin
+          Keys[Position] := Keys[Position - 1];
+          Dec(Position);
+        end;
+        Keys[Position] := Entries[Index].Key;
+        Inc(Count);
+      end;
+    for Index := 0 to High(Entries) do
+      if JsIsString(Entries[Index].Key) and not JsAsString(Entries[Index].Key).ArrayIndex(LargeIndex) then
       begin
         Keys[Count] := Entries[Index].Key;
         Inc(Count);
@@ -1477,7 +1573,7 @@ var
 begin
   if Prototype = Proto then
     Exit(1);
-  if (ObjectFlags and ObjectExtensible) = 0 then
+  if (ObjectFlags and (ObjectExtensible or ObjectImmutablePrototype)) <> ObjectExtensible then
     Exit(0);
   Walk := Prototype;
   while Walk <> nil do
@@ -1567,47 +1663,78 @@ end;
 
 function TJsArray.SetLength(R: TJsRealm; NewLength: LongWord): Boolean;
 var
+  Named: TNamedIndexList;
   Index: Integer;
 begin
   Result := True;
-  if NewLength < LongWord(ElementCount) then
+  if NewLength >= ArrayLength then
   begin
-    if (ObjectFlags and ObjectElementsSealed) <> 0 then
+    ArrayLength := NewLength;
+    Exit;
+  end;
+  { The indices from the length down are deleted from the last: one
+    that cannot go stops the length above it. }
+  Named := nil;
+  if ((ObjectFlags and ObjectIndexedByName) <> 0) or (ArrayLength > LongWord(High(LongInt)) + 1) then
+    Named := NamedIndicesFrom(NewLength);
+  for Index := 0 to High(Named) do
+  begin
+    if not TruncateElements(Named[Index].Index + 1) then
+      Exit(False);
+    if DeleteProperty(R, Named[Index].Key) = 0 then
     begin
-      { Sealed elements cannot go: the length stops above the last. }
-      ArrayLength := ElementCount;
+      ArrayLength := Named[Index].Index + 1;
       Exit(False);
     end;
-    for Index := Integer(NewLength) to ElementCount - 1 do
-      Elements^[Index] := JsHole;
-    ElementCount := Integer(NewLength);
   end;
-  if ((ObjectFlags and ObjectIndexedByName) <> 0) and (NewLength < ArrayLength) then
-    if not DeleteNamedIndices(R, NewLength) then
-      Exit(False);
+  if not TruncateElements(NewLength) then
+    Exit(False);
   ArrayLength := NewLength;
 end;
 
-function TJsArray.DeleteNamedIndices(R: TJsRealm; NewLength: LongWord): Boolean;
+function TJsArray.TruncateElements(Limit: LongWord): Boolean;
 var
   Index: Integer;
+begin
+  Result := True;
+  if Limit >= LongWord(ElementCount) then
+    Exit;
+  if (ObjectFlags and ObjectElementsSealed) <> 0 then
+  begin
+    { Sealed elements cannot go: the length stops above the last. }
+    ArrayLength := ElementCount;
+    Exit(False);
+  end;
+  for Index := Integer(Limit) to ElementCount - 1 do
+    Elements^[Index] := JsHole;
+  ElementCount := Integer(Limit);
+end;
+
+function TJsArray.NamedIndicesFrom(First: LongWord): TNamedIndexList;
+var
   Entries: TJsShapeEntryList;
-  Key: TJsValue;
+  Index, Count, Position: Integer;
+  Item: TNamedIndex;
 begin
   Entries := Shape.Entries;
-  for Index := High(Entries) downto 0 do
-  begin
-    Key := Entries[Index].Key;
-    if JsIsInteger(Key) and (LongWord(JsAsInteger(Key)) >= NewLength) then
+  Result := nil;
+  System.SetLength(Result, Length(Entries));
+  Count := 0;
+  for Index := 0 to High(Entries) do
+    if KeyArrayIndex(Entries[Index].Key, Item.Index) and (Item.Index >= First) then
     begin
-      if DeleteProperty(R, Key) = 0 then
+      Item.Key := Entries[Index].Key;
+      { Largest first. }
+      Position := Count;
+      while (Position > 0) and (Result[Position - 1].Index < Item.Index) do
       begin
-        ArrayLength := LongWord(JsAsInteger(Key)) + 1;
-        Exit(False);
+        Result[Position] := Result[Position - 1];
+        Dec(Position);
       end;
+      Result[Position] := Item;
+      Inc(Count);
     end;
-  end;
-  Result := True;
+  System.SetLength(Result, Count);
 end;
 
 function TJsArray.OwnPropertyKeys(R: TJsRealm; Filter: Integer; out Keys: TJsValueList): Boolean;
@@ -1819,6 +1946,8 @@ begin
   FJobCount := 0;
   FJobHead := 0;
   FJobs := nil;
+  FTimerCount := 0;
+  FTimers := nil;
 end;
 
 procedure TJsRealm.TraceRealm(Tracer: TJsTracer);
@@ -1831,6 +1960,8 @@ begin
     Tracer.MarkValues(@FJobs[Index].Values[0], 4);
     Tracer.MarkValue(FJobs[Index].Continuation);
   end;
+  for Index := 0 to FTimerCount - 1 do
+    Tracer.MarkValues(@FTimers[Index].Job.Values[0], 4);
   Tracer.MarkValue(ContinuationData);
   for Intrinsic := Low(TJsIntrinsic) to High(TJsIntrinsic) do
     if Intrinsics[Intrinsic] <> nil then
@@ -1965,6 +2096,73 @@ end;
 function TJsRealm.PendingJobCount: Integer;
 begin
   Result := FJobCount;
+end;
+
+function TJsRealm.AddTimer(Delay: Double; Handler: TJsJobHandler; V0, V1, V2, V3: TJsValue): Integer;
+var
+  Position: Integer;
+  Due: Double;
+begin
+  Due := JsMonotonicTime() + Delay;
+  if FTimerCount = Length(FTimers) then
+    System.SetLength(FTimers, FTimerCount * 2 + 4);
+  { Kept in the order they are due; equal ones in the order added. }
+  Position := FTimerCount;
+  while (Position > 0) and (FTimers[Position - 1].Due > Due) do
+  begin
+    FTimers[Position] := FTimers[Position - 1];
+    Dec(Position);
+  end;
+  Inc(FLastTimerId);
+  FTimers[Position].Id := FLastTimerId;
+  FTimers[Position].Due := Due;
+  FTimers[Position].Job.Handler := Handler;
+  FTimers[Position].Job.Values[0] := V0;
+  FTimers[Position].Job.Values[1] := V1;
+  FTimers[Position].Job.Values[2] := V2;
+  FTimers[Position].Job.Values[3] := V3;
+  FTimers[Position].Job.Continuation := JsUndefined;
+  Inc(FTimerCount);
+  Result := FLastTimerId;
+  if Assigned(JsTimerAdded) then
+    JsTimerAdded(Self, Due);
+end;
+
+procedure TJsRealm.CancelTimer(Id: Integer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to FTimerCount - 1 do
+    if FTimers[Index].Id = Id then
+    begin
+      if Index < FTimerCount - 1 then
+        Move(FTimers[Index + 1], FTimers[Index], (FTimerCount - 1 - Index) * SizeOf(TJsTimer));
+      Dec(FTimerCount);
+      Exit;
+    end;
+end;
+
+function TJsRealm.NextTimerDue: Double;
+begin
+  if FTimerCount = 0 then
+    Exit(BitsDouble(JsPositiveInfinityBits));
+  Result := FTimers[0].Due;
+end;
+
+procedure TJsRealm.RunDueTimers;
+var
+  Now: Double;
+  Job: TJsJob;
+begin
+  Now := JsMonotonicTime();
+  while (FTimerCount > 0) and (FTimers[0].Due <= Now) do
+  begin
+    Job := FTimers[0].Job;
+    Dec(FTimerCount);
+    if FTimerCount > 0 then
+      Move(FTimers[1], FTimers[0], FTimerCount * SizeOf(TJsTimer));
+    EnqueueJob(Job.Handler, Job.Values[0], Job.Values[1], Job.Values[2], Job.Values[3]);
+  end;
 end;
 
 function TJsRealm.NewObjectOfClass(ObjectType: TJsObjectClassType; Prototype: TJsObject;

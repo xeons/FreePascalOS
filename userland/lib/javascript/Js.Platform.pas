@@ -41,6 +41,12 @@
   database (Sys.TimeZones) and Js.SystemClock hands Temporal its names
   and zones through JsTimeZoneNames, JsFindZone, JsZoneOffsetSeconds
   and JsZoneOffsetChange instead, so it is read once per process.
+
+  The engine's own timers (Atomics.waitAsync's timeouts) are kept by
+  each realm (TJsRealm.AddTimer) on JsMonotonicTime's clock; the host's
+  event loop runs them (RunDueTimers) once due. A loop that polls asks
+  the realm when the next is due (NextTimerDue); one that schedules
+  tasks sets JsTimerAdded, which the engine calls for each new timer.
 }
 unit Js.Platform;
 
@@ -85,6 +91,9 @@ type
   { The zone's first change of offset after the moment (Forward), or its
     last before it; False when there is none. }
   TJsZoneOffsetChangeFunction = function(Zone: Pointer; Seconds: Int64; Forward: Boolean; out At: Int64): Boolean;
+  { A realm (a TJsRealm) has a new timer of its own, due at Due (on
+    JsMonotonicTime's clock): the host runs its RunDueTimers then. }
+  TJsTimerAddedProcedure = procedure(Realm: TObject; Due: Double);
 
 var
   JsCurrentTime: TJsClockFunction;
@@ -100,6 +109,8 @@ var
   JsFindZone: TJsFindZoneFunction;
   JsZoneOffsetSeconds: TJsZoneOffsetSecondsFunction;
   JsZoneOffsetChange: TJsZoneOffsetChangeFunction;
+  { nil: the host polls NextTimerDue instead. }
+  JsTimerAdded: TJsTimerAddedProcedure = nil;
 
 implementation
 

@@ -55,7 +55,12 @@ procedure InstallMath(R: TJsInterpreterRealm);
 implementation
 
 uses
-  Js.Builtins.SumPrecise;
+  Js.Builtins.SumPrecise,
+  Js.MathTrigonometry,
+  Js.MathInverseTrigonometry,
+  Js.MathExponential,
+  Js.MathHyperbolic,
+  Js.MathRoots;
 
 var
   RandomState0: QWord = QWord($9E3779B97F4A7C15);
@@ -98,136 +103,14 @@ begin
     Result := -0.0;
 end;
 
-{ Functions whose naive formulas lose precision near zero, written with
-  the usual cancellation-free identities. }
-
-{ Below 1/2 the Taylor series (its terms shrink at least fourfold a
-  step, so it stops within twenty), above it exp(x) - 1. }
-function Expm1Accurate(X: Double): Double;
-var
-  Term, Sum: Extended;
-  Index: Integer;
+{ The functions that keep a zero's sign: X itself for either zero (a
+  -0 kept as a double), else the computed value. }
+function ZeroOr(X, Value: Double): TJsValue; inline;
 begin
-  if IsNaNDouble(X) or (Abs(X) >= 0.5) then
-    Exit(Exp(X) - 1);
-  Term := X;
-  Sum := X;
-  Index := 1;
-  repeat
-    Inc(Index);
-    Term := Term * X / Index;
-    Sum := Sum + Term;
-  until Abs(Term) <= Abs(Sum) * 1e-20;
-  Result := Sum;
-end;
-
-{ Goldberg: the rounding error of 1 + x cancels in x / (u - 1). }
-function Log1pAccurate(X: Double): Double;
-var
-  U: Extended;
-begin
-  U := 1 + Extended(X);
-  if (U = 1) or IsNaNDouble(X) then
-    Exit(X);
-  if not IsFiniteDouble(X) then
-    Exit(X);
-  Result := Ln(U) * X / (U - 1);
-end;
-
-function SinhAccurate(X: Double): Double;
-var
-  A, T, W: Double;
-begin
-  A := Abs(X);
-  if A < 3.7252902984e-09 then
-    Exit(X);
-  if A < 22 then
-  begin
-    T := Expm1Accurate(A);
-    if A < 1 then
-      Result := 0.5 * (2 * T - T * T / (T + 1))
-    else
-      Result := 0.5 * (T + T / (T + 1));
-  end
-  else if A < 709.78 then
-    Result := 0.5 * Exp(A)
+  if X = 0 then
+    Result := JsDouble(X)
   else
-  begin
-    W := Exp(0.5 * A);
-    Result := (0.5 * W) * W;
-  end;
-  if X < 0 then
-    Result := -Result;
-end;
-
-function TanhAccurate(X: Double): Double;
-var
-  A, T: Double;
-begin
-  A := Abs(X);
-  if IsNaNDouble(X) or (A < 2.7755575615628914e-17) then
-    Exit(X);
-  if A < 1 then
-  begin
-    T := Expm1Accurate(-2 * A);
-    Result := -T / (T + 2);
-  end
-  else if A < 22 then
-  begin
-    T := Expm1Accurate(2 * A);
-    Result := 1 - 2 / (T + 2);
-  end
-  else
-    Result := 1;
-  if X < 0 then
-    Result := -Result;
-end;
-
-function AsinhAccurate(X: Double): Double;
-var
-  A: Extended;
-begin
-  A := Abs(X);
-  if A < 3.7252902984e-09 then
-    Exit(X);
-  if A > 268435456.0 then
-    Result := Ln(A) + Ln(2)
-  else if A > 2 then
-    Result := Ln(2 * A + 1 / (Sqrt(A * A + 1) + A))
-  else
-    Result := Log1pAccurate(A + A * A / (1 + Sqrt(1 + A * A)));
-  if X < 0 then
-    Result := -Result;
-end;
-
-{ X >= 1. }
-function AcoshAccurate(X: Double): Double;
-var
-  T: Double;
-begin
-  if X > 268435456.0 then
-    Result := Ln(X) + Ln(2)
-  else if X > 2 then
-    Result := Ln(2 * X - 1 / (X + Sqrt(X * X - 1)))
-  else
-  begin
-    T := X - 1;
-    Result := Log1pAccurate(T + Sqrt(2 * T + T * T));
-  end;
-end;
-
-{ A finite non-zero X: a Newton step on the power's estimate. }
-function CbrtAccurate(X: Double): Double;
-var
-  A, Root: Double;
-begin
-  A := Abs(X);
-  Root := Power(A, Double(1) / 3);
-  Root := (2 * Root + A / (Root * Root)) / 3;
-  if X < 0 then
-    Result := -Root
-  else
-    Result := Root;
+    Result := JsNumber(Value);
 end;
 
 function MathUnary(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -261,41 +144,13 @@ begin
     Exit(JsException);
   case Callee.Magic of
     FnAbs: Result := JsNumber(Abs(X));
-    FnAcos:
-      if (X < -1) or (X > 1) or IsNaNDouble(X) then
-        Result := JsNaN
-      else
-        Result := JsNumber(ArcCos(X));
-    FnAcosh:
-      if (X < 1) or IsNaNDouble(X) then
-        Result := JsNaN
-      else
-        Result := JsNumber(AcoshAccurate(X));
-    FnAsin:
-      if (X < -1) or (X > 1) or IsNaNDouble(X) then
-        Result := JsNaN
-      else
-        Result := JsNumber(ArcSin(X));
-    FnAsinh:
-      if X = 0 then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(AsinhAccurate(X));
-    FnAtan: Result := JsNumber(ArcTan(X));
-    FnAtanh:
-      if (X < -1) or (X > 1) or IsNaNDouble(X) then
-        Result := JsNaN
-      else if X = 1 then
-        Result := JsDouble(Infinity)
-      else if X = -1 then
-        Result := JsDouble(NegInfinity)
-      else
-        Result := JsNumber(ArcTanh(X));
-    FnCbrt:
-      if (X = 0) or IsNaNDouble(X) or not IsFiniteDouble(X) then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(CbrtAccurate(X));
+    FnAcos: Result := JsNumber(FdlibmAcos(X));
+    FnAcosh: Result := JsNumber(FdlibmAcosh(X));
+    FnAsin: Result := ZeroOr(X, FdlibmAsin(X));
+    FnAsinh: Result := ZeroOr(X, FdlibmAsinh(X));
+    FnAtan: Result := ZeroOr(X, FdlibmAtan(X));
+    FnAtanh: Result := ZeroOr(X, FdlibmAtanh(X));
+    FnCbrt: Result := ZeroOr(X, FdlibmCbrt(X));
     FnCeil:
       if IsNaNDouble(X) or not IsFiniteDouble(X) or (X = 0) then
         Result := JsDouble(X)
@@ -303,20 +158,10 @@ begin
         Result := JsDouble(-0.0)
       else
         Result := JsNumber(CeilDouble(X));
-    FnCos: Result := JsNumber(Cos(X));
-    FnCosh: Result := JsNumber(Cosh(X));
-    FnExp:
-      if IsNaNDouble(X) then
-        Result := JsNaN
-      else if X = NegInfinity then
-        Result := JsInteger(0)
-      else
-        Result := JsNumber(Exp(X));
-    FnExpm1:
-      if X = 0 then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(Expm1Accurate(X));
+    FnCos: Result := JsNumber(FdlibmCos(X));
+    FnCosh: Result := JsNumber(FdlibmCosh(X));
+    FnExp: Result := JsNumber(FdlibmExp(X));
+    FnExpm1: Result := ZeroOr(X, FdlibmExpm1(X));
     FnFloor:
       if IsNaNDouble(X) or not IsFiniteDouble(X) or (X = 0) then
         Result := JsDouble(X)
@@ -324,22 +169,8 @@ begin
         Result := JsNumber(FloorDouble(X));
     FnFround: Result := JsDouble(Single(X));
     FnF16round: Result := JsNumber(HalfToDouble(DoubleToHalf(X)));
-    FnLog:
-      if IsNaNDouble(X) or (X < 0) then
-        Result := JsNaN
-      else if X = 0 then
-        Result := JsDouble(NegInfinity)
-      else
-        Result := JsNumber(Ln(X));
-    FnLog1p:
-      if IsNaNDouble(X) or (X < -1) then
-        Result := JsNaN
-      else if X = -1 then
-        Result := JsDouble(NegInfinity)
-      else if X = 0 then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(Log1pAccurate(X));
+    FnLog: Result := JsNumber(FdlibmLog(X));
+    FnLog1p: Result := ZeroOr(X, FdlibmLog1p(X));
     FnLog10:
       if IsNaNDouble(X) or (X < 0) then
         Result := JsNaN
@@ -362,31 +193,15 @@ begin
         Result := JsInteger(1)
       else
         Result := JsInteger(-1);
-    FnSin:
-      if X = 0 then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(Sin(X));
-    FnSinh:
-      if X = 0 then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(SinhAccurate(X));
+    FnSin: Result := ZeroOr(X, FdlibmSin(X));
+    FnSinh: Result := ZeroOr(X, FdlibmSinh(X));
     FnSqrt:
       if IsNaNDouble(X) or (X < 0) then
         Result := JsNaN
       else
         Result := JsDouble(Sqrt(X));
-    FnTan:
-      if X = 0 then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(Tan(X));
-    FnTanh:
-      if X = 0 then
-        Result := JsDouble(X)
-      else
-        Result := JsNumber(TanhAccurate(X));
+    FnTan: Result := ZeroOr(X, FdlibmTan(X));
+    FnTanh: Result := ZeroOr(X, FdlibmTanh(X));
     FnTrunc:
       if IsNaNDouble(X) or not IsFiniteDouble(X) or (X = 0) then
         Result := JsDouble(X)
@@ -453,11 +268,12 @@ end;
 function MathAtan2(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
-  Y, X: Double;
+  Y, X, Angle: Double;
 begin
   if not ToDouble(R, Arg(Args, ArgCount, 0), Y) or not ToDouble(R, Arg(Args, ArgCount, 1), X) then
     Exit(JsException);
-  Result := JsNumber(ArcTan2(Y, X));
+  Angle := FdlibmAtan2(Y, X);
+  Result := ZeroOr(Angle, Angle);
 end;
 
 function MathHypot(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -468,6 +284,13 @@ var
   Values: array of Double;
   SawInfinity, SawNaN: Boolean;
 begin
+  { Two arguments as fdlibm's hypot (SpiderMonkey's choice too). }
+  if ArgCount = 2 then
+  begin
+    if not ToDouble(R, Args^[0], X) or not ToDouble(R, Args^[1], Largest) then
+      Exit(JsException);
+    Exit(JsNumber(FdlibmHypot(X, Largest)));
+  end;
   Values := nil;
   SetLength(Values, ArgCount);
   SawInfinity := False;

@@ -678,6 +678,11 @@ begin
         Exit;
       if Module.RequestedModules[Index] <> nil then
         InnerModuleLoading(Graph, Module.RequestedModules[Index])
+      else if Module.Requests[Index].Unsupported <> '' then
+      begin
+        FailLoad(Graph, JsObjectValue(FRealm.NewError(ekSyntax, UTF8Encode(Module.Requests[Index].Unsupported))));
+        Exit;
+      end
       else if not Resolve(UTF8Encode(Module.Requests[Index].Specifier), Module.Key, Key, Error) then
       begin
         FailLoad(Graph, Error);
@@ -1171,9 +1176,10 @@ begin
   Module.EvaluationError := Error;
   Module.Status := msEvaluated;
   Module.AsyncEvaluation := False;
+  { Its own promise first, then its parents': leaf to root. }
+  SettleTopLevel(FRealm, Module, False, Error);
   for Index := 0 to High(Module.AsyncParentModules) do
     AsyncModuleRejected(Module.AsyncParentModules[Index], Error);
-  SettleTopLevel(FRealm, Module, False, Error);
 end;
 
 { The job after a graph loaded: link, evaluate, settle the promise. }

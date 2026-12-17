@@ -57,6 +57,9 @@ function FunctionPrototypeItself(R: TJsRealm; const This: TJsValue; Args: PJsVal
 
 implementation
 
+uses
+  Js.Builtins.Reflect;
+
 function FunctionPrototypeCall(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 begin
@@ -188,12 +191,34 @@ begin
   Result := JsObjectValue(Bound);
 end;
 
+{ A name NativeFunction syntax takes: an identifier name or a computed
+  [Symbol.x] one, after get or set for an accessor's. }
+function IsNativeFunctionName(const Name: string): Boolean;
+var
+  Text: string;
+  Index: Integer;
+begin
+  Text := Name;
+  if (Copy(Text, 1, 4) = 'get ') or (Copy(Text, 1, 4) = 'set ') then
+    Delete(Text, 1, 4);
+  if Text = '' then
+    Exit(False);
+  if (Text[1] = '[') and (Text[Length(Text)] = ']') then
+    Exit(Pos(']', Text) = Length(Text));
+  if Text[1] in ['0'..'9'] then
+    Exit(False);
+  for Index := 1 to Length(Text) do
+    if not (Text[Index] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '$', #128..#255]) then
+      Exit(False);
+  Result := True;
+end;
+
 function FunctionPrototypeToString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
   Target: TJsObject;
   Code: TJsCode;
-  NameValue: TJsValue;
+  Desc: TJsPropertyDescriptor;
   Name: string;
 begin
   if not JsIsCallable(This) then
@@ -206,10 +231,18 @@ begin
       Exit(JsStringValue(NewStringFromUnicode(R.Heap, Code.Source.Slice(Code.SourceStart,
         Code.SourceFinish - Code.SourceStart))));
   end;
+  { NativeFunction syntax: the name when it is one a property name can
+    be written as (a bound function's "bound f" is not), read without
+    running anything (a proxy's names nothing: no trap runs). }
   Name := '';
-  NameValue := Target.GetValue(R, R.Atom(anName));
-  if JsIsString(NameValue) then
-    Name := StringToUtf8(R.Heap, JsAsString(NameValue));
+  if not (Target is TJsBoundFunction) and not (Target is TJsProxy) and
+    (Target.GetOwnProperty(R, R.Atom(anName), Desc) > 0) and
+    ((Desc.Flags and PropertyAccessor) = 0) and JsIsString(Desc.Value) then
+  begin
+    Name := StringToUtf8(R.Heap, JsAsString(Desc.Value));
+    if not IsNativeFunctionName(Name) then
+      Name := '';
+  end;
   Result := R.NewString('function ' + Name + '() { [native code] }');
 end;
 
@@ -236,6 +269,10 @@ end;
   3 async generator. }
 function FunctionConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
+const
+  { The prototype of the function made, by the constructor's magic. }
+  KindPrototypes: array[0..3] of TJsIntrinsic = (inFunctionPrototype, inGeneratorFunctionPrototype,
+    inAsyncFunctionPrototype, inAsyncGeneratorFunctionPrototype);
 var
   Parameters, Body: UnicodeString;
   Index: Integer;
@@ -286,7 +323,7 @@ begin
   Closure := TJsInterpreterRealm(R).NewClosure(Code, nil);
   if (NewTarget <> JsUndefined) and (NewTarget <> JsObjectValue(Callee)) then
   begin
-    Prototype := PrototypeFromConstructor(R, NewTarget, inFunctionPrototype);
+    Prototype := PrototypeFromConstructor(R, NewTarget, KindPrototypes[Callee.Magic]);
     if Prototype = nil then
       Exit(JsException);
     Closure.Proto := Prototype;
@@ -311,7 +348,10 @@ begin
   DefineMethod(R, Prototype, 'bind', @FunctionPrototypeBind, 1);
   DefineMethod(R, Prototype, 'toString', @FunctionPrototypeToString, 0);
   DefineSymbolMethod(R, Prototype, wsHasInstance, '[Symbol.hasInstance]', @FunctionPrototypeHasInstance, 1, 0);
+  { %ThrowTypeError% is frozen. }
   Thrower := NewNativeFunction(R, '', @ThrowTypeErrorFunction, 0);
+  Thrower.DefineData(R, R.LengthKey, JsInteger(0), 0);
+  Thrower.DefineData(R, R.Atom(anName), R.Atom(anEmpty), 0);
   Thrower.PreventExtensions(R);
   R.Intrinsics[inThrowTypeError] := Thrower;
   Prototype.DefineAccessor(R, R.Atom(anCaller), JsObjectValue(Thrower), JsObjectValue(Thrower), PropertyConfigurable);
@@ -322,14 +362,17 @@ begin
   Constructor_ := DefineConstructor(R, nil, 'GeneratorFunction', @FunctionConstructor, 1, Hidden);
   Constructor_.Magic := 1;
   Constructor_.Proto := R.Intrinsics[inFunction];
+  Hidden.DefineData(R, R.Atom(anConstructor), JsObjectValue(Constructor_), PropertyConfigurable);
   Hidden := R.Intrinsics[inAsyncFunctionPrototype];
   Constructor_ := DefineConstructor(R, nil, 'AsyncFunction', @FunctionConstructor, 1, Hidden);
   Constructor_.Magic := 2;
   Constructor_.Proto := R.Intrinsics[inFunction];
+  Hidden.DefineData(R, R.Atom(anConstructor), JsObjectValue(Constructor_), PropertyConfigurable);
   Hidden := R.Intrinsics[inAsyncGeneratorFunctionPrototype];
   Constructor_ := DefineConstructor(R, nil, 'AsyncGeneratorFunction', @FunctionConstructor, 1, Hidden);
   Constructor_.Magic := 3;
   Constructor_.Proto := R.Intrinsics[inFunction];
+  Hidden.DefineData(R, R.Atom(anConstructor), JsObjectValue(Constructor_), PropertyConfigurable);
 end;
 
 end.

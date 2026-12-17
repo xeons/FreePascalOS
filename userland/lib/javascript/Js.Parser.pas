@@ -223,8 +223,8 @@ type
     function ParseModuleItem: TJsNode;
     function ParseImportDeclaration: TJsNode;
     function ParseExportDeclaration: TJsNode;
-    function ParseModuleSpecifier(out Json: Boolean): UnicodeString;
-    function ParseImportAttributes: Boolean;
+    function ParseModuleSpecifier: TJsModuleRequestEntry;
+    procedure ParseImportAttributes(var Request: TJsModuleRequestEntry);
     function ParseModuleExportName(out IsString: Boolean): UnicodeString;
     procedure AddExportEntry(const Entry: TJsExportEntry);
     procedure AddLocalExport(const ExportName, LocalName: UnicodeString; const Token: TJsToken);
@@ -859,15 +859,15 @@ begin
   Result := ParseStatementListItem;
 end;
 
-{ The attributes after a module specifier (with, type json): True for
-  JSON. }
-function TJsParser.ParseImportAttributes: Boolean;
+{ The attributes after a module specifier (with { type: "json" }): an
+  attribute or type the host does not support is an error of loading,
+  not of the syntax. }
+procedure TJsParser.ParseImportAttributes(var Request: TJsModuleRequestEntry);
 var
   Key, Value: UnicodeString;
   Seen: array of UnicodeString;
   Index: Integer;
 begin
-  Result := False;
   if not ((FToken.Kind = tkWith) or (IsContextual(jwAssert) and not FToken.NewlineBefore)) then
     Exit;
   Next;
@@ -892,25 +892,29 @@ begin
       Unexpected;
     Value := StringText;
     Next;
-    if Key <> 'type' then
-      Fail('Unsupported import attribute ''' + string(Key) + '''');
-    if Value = 'json' then
-      Result := True
-    else
-      Fail('Unsupported module type ''' + string(Value) + '''');
+    if Request.Unsupported = '' then
+    begin
+      if Key <> 'type' then
+        Request.Unsupported := 'Unsupported import attribute ''' + Key + ''''
+      else if Value = 'json' then
+        Request.Json := True
+      else
+        Request.Unsupported := 'Unsupported module type ''' + Value + '''';
+    end;
     if not Accept(tkComma) then
       Break;
   end;
   Expect(tkRightBrace);
 end;
 
-function TJsParser.ParseModuleSpecifier(out Json: Boolean): UnicodeString;
+function TJsParser.ParseModuleSpecifier: TJsModuleRequestEntry;
 begin
   if FToken.Kind <> tkString then
     Unexpected;
-  Result := StringText;
+  Result := Default(TJsModuleRequestEntry);
+  Result.Specifier := StringText;
   Next;
-  Json := ParseImportAttributes;
+  ParseImportAttributes(Result);
 end;
 
 { An identifier name or a string (export a as "b c"). }
@@ -957,8 +961,8 @@ type
 var
   Syntax: TJsModuleSyntax;
   Pending: array of TPendingImport;
-  Specifier, ImportName: UnicodeString;
-  Json, IsString, NeedsMore: Boolean;
+  ImportName: UnicodeString;
+  IsString, NeedsMore: Boolean;
   Request, Index: Integer;
   NameToken: TJsToken;
   Variable: TJsVariable;
@@ -981,8 +985,7 @@ begin
   Pending := nil;
   if FToken.Kind = tkString then
   begin
-    Specifier := ParseModuleSpecifier(Json);
-    Syntax.AddRequest(Specifier, Json);
+    Syntax.AddRequest(ParseModuleSpecifier);
     ConsumeSemicolon;
     Exit;
   end;
@@ -1034,9 +1037,8 @@ begin
   if not IsContextual(jwFrom) then
     Unexpected;
   Next;
-  Specifier := ParseModuleSpecifier(Json);
+  Request := Syntax.AddRequest(ParseModuleSpecifier);
   ConsumeSemicolon;
-  Request := Syntax.AddRequest(Specifier, Json);
   for Index := 0 to High(Pending) do
   begin
     Variable := DeclareName(Pending[Index].LocalName, dkImport, Pending[Index].Token);
@@ -1123,8 +1125,7 @@ var
   StartToken, NameToken, Peeked: TJsToken;
   Pending: array of TPendingExport;
   Entry: TJsExportEntry;
-  Specifier: UnicodeString;
-  Json, IsString: Boolean;
+  IsString: Boolean;
   Request, Index: Integer;
   Variable: TJsVariable;
   Expression: TJsNode;
@@ -1149,8 +1150,7 @@ begin
           if not IsContextual(jwFrom) then
             Unexpected;
           Next;
-          Specifier := ParseModuleSpecifier(Json);
-          Entry.Request := Syntax.AddRequest(Specifier, Json);
+          Entry.Request := Syntax.AddRequest(ParseModuleSpecifier);
           Entry.ImportName := '*';
           Entry.IsNamespace := True;
           AddExportEntry(Entry);
@@ -1160,8 +1160,7 @@ begin
           if not IsContextual(jwFrom) then
             Unexpected;
           Next;
-          Specifier := ParseModuleSpecifier(Json);
-          Request := Syntax.AddRequest(Specifier, Json);
+          Request := Syntax.AddRequest(ParseModuleSpecifier);
           SetLength(Syntax.StarExports, Length(Syntax.StarExports) + 1);
           Syntax.StarExports[High(Syntax.StarExports)] := Request;
         end;
@@ -1192,8 +1191,7 @@ begin
         if IsContextual(jwFrom) then
         begin
           Next;
-          Specifier := ParseModuleSpecifier(Json);
-          Request := Syntax.AddRequest(Specifier, Json);
+          Request := Syntax.AddRequest(ParseModuleSpecifier);
           for Index := 0 to High(Pending) do
           begin
             Entry.ExportName := Pending[Index].ExportName;

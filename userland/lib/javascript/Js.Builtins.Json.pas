@@ -99,12 +99,90 @@ end;
 { Parsing }
 
 type
+  { A JSON Parse Record (JSON.parse source text access): what a value
+    parsed as, for a reviver's context while the value is still there. }
+  TJsonParseRecord = class
+  public
+    Value: TJsValue;
+    { A primitive value's source text. }
+    SourceStart: Integer;
+    SourceFinish: Integer;
+    Elements: array of TJsonParseRecord;
+    EntryKeys: array of TJsValue;
+    Entries: array of TJsonParseRecord;
+    procedure AddEntry(const Key: TJsValue; Entry: TJsonParseRecord);
+    function EntryFor(R: TJsRealm; const Key: TJsValue): TJsonParseRecord;
+  end;
+
+  { The records of one parse: they are freed together, and their values
+    are kept alive (Kept, a rooted array) so that a value the reviver
+    took out cannot be collected and another made at its address. }
+  TJsonParseRecords = class
+  private
+    FItems: array of TJsonParseRecord;
+    FCount: Integer;
+  public
+    Kept: TJsArray;
+    destructor Destroy; override;
+    function NewRecord: TJsonParseRecord;
+  end;
+
   TJsonParser = record
     Realm: TJsRealm;
     Text: TJsString;
     Position: Integer;
     Depth: Integer;
+    { With a reviver: the records made, and the record of the value
+      parsed last (nil otherwise). }
+    Records: TJsonParseRecords;
+    LastRecord: TJsonParseRecord;
   end;
+
+procedure TJsonParseRecord.AddEntry(const Key: TJsValue; Entry: TJsonParseRecord);
+begin
+  SetLength(EntryKeys, Length(EntryKeys) + 1);
+  EntryKeys[High(EntryKeys)] := Key;
+  SetLength(Entries, Length(Entries) + 1);
+  Entries[High(Entries)] := Entry;
+end;
+
+{ The record of the entry with this key (the last of duplicates). }
+function TJsonParseRecord.EntryFor(R: TJsRealm; const Key: TJsValue): TJsonParseRecord;
+var
+  Index: Integer;
+begin
+  for Index := High(Entries) downto 0 do
+    if SameValue(EntryKeys[Index], Key, R.Heap) then
+      Exit(Entries[Index]);
+  Result := nil;
+end;
+
+destructor TJsonParseRecords.Destroy;
+var
+  Index: Integer;
+begin
+  for Index := 0 to FCount - 1 do
+    FItems[Index].Free;
+  inherited Destroy;
+end;
+
+function TJsonParseRecords.NewRecord: TJsonParseRecord;
+begin
+  if FCount >= Length(FItems) then
+    SetLength(FItems, FCount * 2 + 16);
+  Result := TJsonParseRecord.Create;
+  FItems[FCount] := Result;
+  Inc(FCount);
+end;
+
+{ Notes a value parsed with the parse's records: kept alive, and the
+  last record made. }
+procedure NoteRecord(var Parser: TJsonParser; Recorded: TJsonParseRecord; const Value: TJsValue);
+begin
+  Recorded.Value := Value;
+  AppendElement(Parser.Realm, Parser.Records.Kept, Value);
+  Parser.LastRecord := Recorded;
+end;
 
 function Fail(var Parser: TJsonParser; const Message: string): TJsValue;
 var
@@ -349,8 +427,12 @@ var
   Target: TJsObject;
   Key, Value: TJsValue;
   Mark: Integer;
+  Recorded: TJsonParseRecord;
 begin
   Inc(Parser.Position);
+  Recorded := nil;
+  if Parser.Records <> nil then
+    Recorded := Parser.Records.NewRecord;
   Target := Parser.Realm.NewPlainObject;
   Mark := Parser.Realm.Runtime.PushRoot(JsObjectValue(Target));
   try
@@ -358,6 +440,8 @@ begin
     if Current(Parser) = Ord('}') then
     begin
       Inc(Parser.Position);
+      if Recorded <> nil then
+        NoteRecord(Parser, Recorded, JsObjectValue(Target));
       Exit(JsObjectValue(Target));
     end;
     while True do
@@ -376,6 +460,11 @@ begin
       if Value = JsException then
         Exit(JsException);
       Target.CreateDataProperty(Parser.Realm, Key, Value);
+      if Recorded <> nil then
+      begin
+        AppendElement(Parser.Realm, Parser.Records.Kept, Key);
+        Recorded.AddEntry(Key, Parser.LastRecord);
+      end;
       SkipSpace(Parser);
       if Current(Parser) = Ord(',') then
       begin
@@ -390,6 +479,8 @@ begin
       Exit(Fail(Parser, ''));
     end;
     Result := JsObjectValue(Target);
+    if Recorded <> nil then
+      NoteRecord(Parser, Recorded, Result);
   finally
     Parser.Realm.Runtime.PopRoots(Mark);
   end;
@@ -401,8 +492,12 @@ var
   Created: TJsArray;
   Value: TJsValue;
   Mark: Integer;
+  Recorded: TJsonParseRecord;
 begin
   Inc(Parser.Position);
+  Recorded := nil;
+  if Parser.Records <> nil then
+    Recorded := Parser.Records.NewRecord;
   Created := Parser.Realm.NewArray(0);
   Mark := Parser.Realm.Runtime.PushRoot(JsObjectValue(Created));
   try
@@ -410,6 +505,8 @@ begin
     if Current(Parser) = Ord(']') then
     begin
       Inc(Parser.Position);
+      if Recorded <> nil then
+        NoteRecord(Parser, Recorded, JsObjectValue(Created));
       Exit(JsObjectValue(Created));
     end;
     while True do
@@ -418,6 +515,11 @@ begin
       if Value = JsException then
         Exit(JsException);
       AppendElement(Parser.Realm, Created, Value);
+      if Recorded <> nil then
+      begin
+        SetLength(Recorded.Elements, Length(Recorded.Elements) + 1);
+        Recorded.Elements[High(Recorded.Elements)] := Parser.LastRecord;
+      end;
       SkipSpace(Parser);
       if Current(Parser) = Ord(',') then
       begin
@@ -432,14 +534,20 @@ begin
       Exit(Fail(Parser, ''));
     end;
     Result := JsObjectValue(Created);
+    if Recorded <> nil then
+      NoteRecord(Parser, Recorded, Result);
   finally
     Parser.Realm.Runtime.PopRoots(Mark);
   end;
 end;
 
 function ParseValue(var Parser: TJsonParser): TJsValue;
+var
+  Start: Integer;
+  Recorded: TJsonParseRecord;
 begin
   SkipSpace(Parser);
+  Start := Parser.Position;
   if Parser.Depth >= 5000 then
     Exit(Parser.Realm.ThrowRangeError('JSON nesting too deep'));
   Inc(Parser.Depth);
@@ -471,71 +579,116 @@ begin
     Result := Fail(Parser, '');
   end;
   Dec(Parser.Depth);
+  if (Parser.Records <> nil) and (Result <> JsException) and not JsIsObject(Result) then
+  begin
+    Recorded := Parser.Records.NewRecord;
+    Recorded.SourceStart := Start;
+    Recorded.SourceFinish := Parser.Position;
+    NoteRecord(Parser, Recorded, Result);
+  end;
 end;
 
-function Internalize(R: TJsRealm; Holder: TJsObject; Key: TJsValue; Reviver: TJsValue): TJsValue;
+{ InternalizeJSONProperty: the reviver is called for every value
+  from the leaves up, with a context whose source is the value's text
+  while the value is still the one parsed (Parsed). }
+function Internalize(R: TJsRealm; Holder: TJsObject; Key: TJsValue; Reviver: TJsValue; Text: TJsString;
+  Parsed: TJsonParseRecord): TJsValue;
 var
-  Value, Element, Revived: TJsValue;
-  Target: TJsObject;
+  Value, Element: TJsValue;
+  Target, Context: TJsObject;
   ValueIsArray: Boolean;
-  Length, Index: Int64;
-  Keys: TJsValueList;
-  KeyIndex, Mark: Integer;
-  Pair: array[0..1] of TJsValue;
+  Length_, Index: Int64;
+  Keys, EnumerableKeys: TJsValueList;
+  KeyIndex, Count, Mark: Integer;
+  Arguments: array[0..2] of TJsValue;
   Desc: TJsPropertyDescriptor;
+  Child: TJsonParseRecord;
 begin
   Value := Holder.GetValue(R, Key);
   if Value = JsException then
     Exit(JsException);
-  if JsIsObject(Value) then
-  begin
-    Target := JsAsObject(Value);
-    Mark := R.Runtime.PushRoot(Value);
-    try
+  Context := R.NewPlainObject;
+  Mark := R.Runtime.PushRoot(JsObjectValue(Context));
+  try
+    R.Runtime.PushRoot(Value);
+    if (Parsed <> nil) and not SameValue(Parsed.Value, Value, R.Heap) then
+      Parsed := nil;
+    if (Parsed <> nil) and not JsIsObject(Value) then
+      Context.CreateDataProperty(R, R.Intern('source'), JsStringValue(SubString(R.Heap, Text, Parsed.SourceStart,
+        Parsed.SourceFinish - Parsed.SourceStart)));
+    if JsIsObject(Value) then
+    begin
+      Target := JsAsObject(Value);
       if not IsArray(R, Value, ValueIsArray) then
         Exit(JsException);
       if ValueIsArray then
       begin
-        if not LengthOfArrayLike(R, Target, Length) then
+        if not LengthOfArrayLike(R, Target, Length_) then
           Exit(JsException);
-        for Index := 0 to Length - 1 do
+        for Index := 0 to Length_ - 1 do
         begin
-          Element := Internalize(R, Target, IndexKey(R, Index), Reviver);
+          Child := nil;
+          if (Parsed <> nil) and (Index <= High(Parsed.Elements)) then
+            Child := Parsed.Elements[Index];
+          Element := Internalize(R, Target, IndexKey(R, Index), Reviver, Text, Child);
           if Element = JsException then
             Exit(JsException);
           if Element = JsUndefined then
-            Target.DeleteProperty(R, IndexKey(R, Index))
-          else
-            Target.CreateDataProperty(R, IndexKey(R, Index), Element);
+          begin
+            if Target.DeleteProperty(R, IndexKey(R, Index)) < 0 then
+              Exit(JsException);
+          end
+          else if Target.DefineOwnProperty(R, IndexKey(R, Index), DataDescriptor(Element, PropertyDefault),
+            False) < 0 then
+            Exit(JsException);
         end;
       end
       else
       begin
+        { EnumerableOwnProperties: the keys as they are before the
+          reviver runs. }
         if not Target.OwnPropertyKeys(R, KeysStrings, Keys) then
           Exit(JsException);
+        EnumerableKeys := nil;
+        SetLength(EnumerableKeys, System.Length(Keys));
+        Count := 0;
         for KeyIndex := 0 to High(Keys) do
         begin
-          if Target.GetOwnProperty(R, Keys[KeyIndex], Desc) <= 0 then
-            Continue;
+          case Target.GetOwnProperty(R, Keys[KeyIndex], Desc) of
+            -1: Exit(JsException);
+            0: Continue;
+          end;
           if (Desc.Flags and PropertyEnumerable) = 0 then
             Continue;
-          Element := Internalize(R, Target, Keys[KeyIndex], Reviver);
+          EnumerableKeys[Count] := Keys[KeyIndex];
+          Inc(Count);
+        end;
+        for KeyIndex := 0 to Count - 1 do
+        begin
+          Child := nil;
+          if Parsed <> nil then
+            Child := Parsed.EntryFor(R, EnumerableKeys[KeyIndex]);
+          Element := Internalize(R, Target, EnumerableKeys[KeyIndex], Reviver, Text, Child);
           if Element = JsException then
             Exit(JsException);
           if Element = JsUndefined then
-            Target.DeleteProperty(R, Keys[KeyIndex])
-          else
-            Target.CreateDataProperty(R, Keys[KeyIndex], Element);
+          begin
+            if Target.DeleteProperty(R, EnumerableKeys[KeyIndex]) < 0 then
+              Exit(JsException);
+          end
+          else if Target.DefineOwnProperty(R, EnumerableKeys[KeyIndex], DataDescriptor(Element, PropertyDefault),
+            False) < 0 then
+            Exit(JsException);
         end;
       end;
-    finally
-      R.Runtime.PopRoots(Mark);
     end;
+    Arguments[0] := KeyToStringValue(R, Key);
+    Arguments[1] := Value;
+    Arguments[2] := JsObjectValue(Context);
+    Result := R.Call(Reviver, JsObjectValue(Holder), @Arguments[0], 3);
+  finally
+    R.Runtime.PopRoots(Mark);
   end;
-  Pair[0] := KeyToStringValue(R, Key);
-  Pair[1] := Value;
-  Revived := R.Call(Reviver, JsObjectValue(Holder), @Pair[0], 2);
-  Result := Revived;
 end;
 
 function JsonParse(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -545,32 +698,40 @@ var
   Text: TJsString;
   Root: TJsObject;
   Mark: Integer;
+  Reviving: Boolean;
 begin
   Text := ToJsString(R, Arg(Args, ArgCount, 0));
   if Text = nil then
     Exit(JsException);
   Text.Flatten(R.Heap);
+  Reviving := JsIsCallable(Arg(Args, ArgCount, 1));
+  Parser := Default(TJsonParser);
   Parser.Realm := R;
   Parser.Text := Text;
-  Parser.Position := 0;
-  Parser.Depth := 0;
   Mark := R.Runtime.PushRoot(JsStringValue(Text));
   try
+    if Reviving then
+    begin
+      Parser.Records := TJsonParseRecords.Create;
+      Parser.Records.Kept := R.NewArray(0);
+      R.Runtime.PushRoot(JsObjectValue(Parser.Records.Kept));
+    end;
     Result := ParseValue(Parser);
     if Result = JsException then
       Exit;
     SkipSpace(Parser);
     if Parser.Position < Text.Length then
       Exit(Fail(Parser, ''));
-    if JsIsCallable(Arg(Args, ArgCount, 1)) then
+    if Reviving then
     begin
       Root := R.NewPlainObject;
       Root.CreateDataProperty(R, R.Atom(anEmpty), Result);
       R.Runtime.PushRoot(JsObjectValue(Root));
-      Result := Internalize(R, Root, R.Atom(anEmpty), Args^[1]);
+      Result := Internalize(R, Root, R.Atom(anEmpty), Args^[1], Text, Parser.LastRecord);
     end;
   finally
     R.Runtime.PopRoots(Mark);
+    Parser.Records.Free;
   end;
 end;
 

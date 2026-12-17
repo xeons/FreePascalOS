@@ -165,6 +165,7 @@ type
     procedure CopyNames(From: TJsLexer);
     procedure Fail(const Text: string);
     function Peek(Offset: Integer = 0): WideChar; inline;
+    function PeekCodePoint(out Size: Integer): LongWord;
     procedure SkipComment;
     procedure SkipSpace;
     procedure ScanIdentifier(var Token: TJsToken);
@@ -223,7 +224,8 @@ implementation
 uses
   Js.Bytecode,
   Js.DecimalNumbers,
-  Character;
+  Js.UnicodeRanges,
+  Js.UnicodeProperties;
 
 const
   { What an empty source's text points at: its terminating zero. }
@@ -318,51 +320,32 @@ begin
   end;
 end;
 
-{ Unicode's Other_ID_Start: kept in ID_Start for compatibility though
-  their categories are not letters. }
-function IsOtherIdentifierStart(Character: LongWord): Boolean;
-begin
-  case Character of
-    $1885, $1886, $2118, $212E, $309B, $309C:
-      Result := True;
-  else
-    Result := False;
-  end;
-end;
-
-{ Other_ID_Continue (with ZWNJ and ZWJ, which ECMAScript adds). }
-function IsOtherIdentifierPart(Character: LongWord): Boolean;
-begin
-  case Character of
-    $00B7, $0387, $1369..$1371, $19DA, $200C, $200D, $30FB, $FF65:
-      Result := True;
-  else
-    Result := False;
-  end;
-end;
+{ ID_Start and ID_Continue of the Unicode version the regular
+  expressions use (Js.UnicodePropertyData), read once when the unit
+  starts; ECMAScript adds $ and _ (ASCII, above) and ZWNJ and ZWJ. }
+var
+  IdentifierStartRanges, IdentifierPartRanges: TUnicodeRanges;
 
 function IsIdentifierStart(Character: LongWord): Boolean;
 begin
   if Character < 128 then
     Exit(IdentifierParts[Character] and not ((Character >= Ord('0')) and (Character <= Ord('9'))));
-  if Character > $FFFF then
-    Exit(True);
-  if IsOtherIdentifierStart(Character) then
-    Exit(True);
-  Result := TCharacter.IsLetter(WideChar(Character)) or
-    (TCharacter.GetUnicodeCategory(WideChar(Character)) = TUnicodeCategory.ucLetterNumber);
+  Result := RangesContain(IdentifierStartRanges, Character);
 end;
 
 function IsIdentifierPart(Character: LongWord): Boolean;
 begin
   if Character < 128 then
     Exit(IdentifierParts[Character]);
-  if (Character > $FFFF) or IsOtherIdentifierPart(Character) then
+  if (Character = $200C) or (Character = $200D) then
     Exit(True);
-  Result := IsIdentifierStart(Character) or
-    (TCharacter.GetUnicodeCategory(WideChar(Character)) in [TUnicodeCategory.ucNonSpacingMark,
-    TUnicodeCategory.ucCombiningMark, TUnicodeCategory.ucDecimalNumber,
-    TUnicodeCategory.ucConnectPunctuation]);
+  Result := RangesContain(IdentifierPartRanges, Character);
+end;
+
+procedure ReadIdentifierRanges;
+begin
+  BinaryPropertyRanges('ID_Start', IdentifierStartRanges);
+  BinaryPropertyRanges('ID_Continue', IdentifierPartRanges);
 end;
 
 procedure FillCharacterClasses;
@@ -446,6 +429,26 @@ begin
     Result := FText[FPosition + Offset]
   else
     Result := #0;
+end;
+
+{ The code point at the position: a surrogate pair's, or the unit
+  itself (a lone surrogate too); Size is its count of units. }
+function TJsLexer.PeekCodePoint(out Size: Integer): LongWord;
+var
+  Lead, Trail: WideChar;
+begin
+  Lead := Peek;
+  Trail := Peek(1);
+  if (Lead >= #$D800) and (Lead <= #$DBFF) and (Trail >= #$DC00) and (Trail <= #$DFFF) then
+  begin
+    Size := 2;
+    Result := $10000 + (LongWord(Ord(Lead)) - $D800) shl 10 + (LongWord(Ord(Trail)) - $DC00);
+  end
+  else
+  begin
+    Size := 1;
+    Result := Ord(Lead);
+  end;
 end;
 
 function TJsLexer.SourceText(Start, Finish: Integer): UnicodeString;
@@ -896,6 +899,7 @@ var
   Character: WideChar;
   Dummy: TJsToken;
   CodePoint: LongInt;
+  Size: Integer;
 begin
   Name := '';
   while FPosition <= FLength do
@@ -916,16 +920,16 @@ begin
       Name := Name + CodePointText(CodePoint);
       Continue;
     end;
-    if (Character >= #$D800) and (Character <= #$DBFF) and (Peek(1) >= #$DC00) and (Peek(1) <= #$DFFF) then
+    CodePoint := PeekCodePoint(Size);
+    if Name = '' then
     begin
-      Name := Name + Character + Peek(1);
-      Inc(FPosition, 2);
-      Continue;
-    end;
-    if not IsIdentifierPart(Ord(Character)) then
+      if not IsIdentifierStart(CodePoint) then
+        Fail('Invalid or unexpected token');
+    end
+    else if not IsIdentifierPart(CodePoint) then
       Break;
-    Name := Name + Character;
-    Inc(FPosition);
+    Name := Name + Copy(FSource, FPosition - FBase, Size);
+    Inc(FPosition, Size);
   end;
   Token.Name := InternText(Name);
   Token.Word := FNameWords[Token.Name];
@@ -1605,6 +1609,7 @@ end;
 initialization
   NoteCodeShapingUnit('Js.Lexer', {$I %DATE%} + ' ' + {$I %TIME%});
   FillCharacterClasses;
+  ReadIdentifierRanges;
   WordsLexer := TJsLexer.Create('');
 finalization
   WordsLexer.Free;

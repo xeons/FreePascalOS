@@ -140,6 +140,8 @@ type
     opJumpIfStrictNotEqualFalse, { a, b, target }
     opCall,               { dst, f, argument count }
     opCallMethod,         { dst, f, argument count (same as call, marks a method call for messages) }
+    opTailCall,           { dst, f, argument count: a call in tail position of strict code, made in place
+                            of the frame when it can be, as a call followed by the return otherwise }
     opCallSpread,         { dst, f, arguments array }
     opNew,                { dst, f, argument count }
     opNewSpread,          { dst, f, arguments array }
@@ -195,6 +197,7 @@ type
     opToObject,           { dst, src }
     opDeclareEvalVar,     { hops, slot, name constant, value register or -1 }
     opDirectEval,         { dst, f, argument count, eval chain index }
+    opTailDirectEval,     { the same in tail position: a call of another function than eval is a tail call }
     opMapArguments,       { arguments register: links a sloppy function's arguments to its parameters }
     { Explicit resource management: a scope's resource list (Js.Disposal) }
     opDisposeCreate,      { dst: a new list }
@@ -203,6 +206,12 @@ type
     opDisposeStep,        { dst, list, done target: dst gets a value to await }
     opDisposeCaught,      { list, completion: an error the disposal goes on from (a return completion: none) }
     opDisposeFinish,      { list: throws the error the disposal ends with }
+    { The same as opSetNamed, opSetIndex, opDeleteNamed and opDeleteIndex,
+      strict in sloppy code: a class's heritage and computed keys. }
+    opSetNamedStrict,
+    opSetIndexStrict,
+    opDeleteNamedStrict,
+    opDeleteIndexStrict,
     opLast);
 
 const
@@ -258,24 +267,24 @@ begin
     opIteratorRest, opYield, opYieldDelegate, opAwait, opAsyncGeneratorYield,
     opCreateRestFromArguments, opRunClassFields, opGetClassSlot, opToObject, opGetSuperBase, opDisposeCaught:
       Result := 2;
-    opGetEnvironment, opSetEnvironment, opGetGlobal, opGetIndex, opSetIndex, opGetLength,
-    opDeleteNamed, opDeleteIndex, opDefineIndex, opCopyDataProperties, opGetPrivate, opSetPrivate,
+    opGetEnvironment, opSetEnvironment, opGetGlobal, opGetIndex, opSetIndex, opSetIndexStrict, opGetLength,
+    opDeleteNamed, opDeleteIndex, opDeleteNamedStrict, opDeleteIndexStrict, opDefineIndex, opCopyDataProperties, opGetPrivate, opSetPrivate,
     opDefinePrivate, opDefinePrivateMethod, opPrivateIn, opMakeClass, opSetFunctionName, opAdd, opSubtract, opMultiply,
     opDivide, opModulo, opExponent, opBitAnd, opBitOr, opBitXor, opShiftLeft, opShiftRight,
     opShiftRightUnsigned, opEqual, opNotEqual, opStrictEqual, opStrictNotEqual, opLess, opLessEqual,
     opGreater, opGreaterEqual, opInstanceof, opIn, opJumpIfLessFalse, opJumpIfLessEqualFalse,
     opJumpIfGreaterFalse, opJumpIfGreaterEqualFalse, opJumpIfStrictEqualFalse,
-    opJumpIfStrictNotEqualFalse, opCall, opCallMethod, opCallSpread, opNew, opNewSpread,
+    opJumpIfStrictNotEqualFalse, opCall, opCallMethod, opTailCall, opCallSpread, opNew, opNewSpread,
     opGetIterator, opIteratorNext, opForInNext, opRegExp, opSetClassSlot, opGetImport, opImportCall,
     opDeclareGlobalVar, opGetBindingValue, opSetBindingValue, opDisposeAdd, opDisposeStep:
       Result := 3;
-    opGetEnvironmentChecked, opSetEnvironmentChecked, opSetGlobal, opGetNamed, opSetNamed,
+    opGetEnvironmentChecked, opSetEnvironmentChecked, opSetGlobal, opGetNamed, opSetNamed, opSetNamedStrict,
     opDefineField, opDefineMethod, opDefineGetter, opDefineSetter, opDefinePrivateAccessor,
     opSuperCallSpread, opGetSuper, opSetSuper:
       Result := 4;
     opSuperCall:
       Result := 5;
-    opDeclareEvalVar, opDirectEval:
+    opDeclareEvalVar, opDirectEval, opTailDirectEval:
       Result := 4;
     opStoreDynamic, opDeleteDynamic, opResolveDynamic:
       Result := 6;

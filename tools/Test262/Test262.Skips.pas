@@ -20,8 +20,9 @@
   The tests not run, and why:
   - those of a feature in tools/Test262/skipped-features.txt (proposals
     the engine does not implement yet; the file says why for each);
-  - those needing what this host cannot give: $262.agent (concurrent
-    agents sharing memory: the engine has none) and CanBlockIsTrue (the
+  - those needing what this host cannot give: other agents
+    ($262.agent.start and the like: concurrent agents sharing memory,
+    which the engine has none of) and CanBlockIsTrue (the
     main thread here cannot block in Atomics.wait, so the CanBlockIsFalse
     tests are the ones that apply).
 }
@@ -100,7 +101,12 @@ begin
       Exit('feature ' + Metadata.Features[Index]);
   if tfCanBlockIsTrue in Metadata.Flags then
     Exit('CanBlockIsTrue');
-  if Pos('$262.agent', Source) > 0 then
+  { Other agents: those of the helpers too (atomicsHelper's waitUntil,
+    timeouts' ...). }
+  if (Pos('$262.agent.start', Source) > 0) or (Pos('$262.agent.broadcast', Source) > 0) or
+    (Pos('$262.agent.getReport', Source) > 0) or (Pos('$262.agent.safeBroadcast', Source) > 0) or
+    (Pos('$262.agent.waitUntil', Source) > 0) or (Pos('$262.agent.tryYield', Source) > 0) or
+    (Pos('$262.agent.trySleep', Source) > 0) then
     Exit('$262.agent');
   Result := '';
 end;

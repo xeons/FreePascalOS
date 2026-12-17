@@ -29,13 +29,14 @@ unit WebContent.DeviceInfo;
 
 interface
 
-{ Reads the device's memory and keyboard layout and gives them to the
-  engine. }
+{ Reads the device's memory, processors and keyboard layout and gives
+  them to the engine. }
 procedure RememberDeviceInfo;
 
 implementation
 
 uses
+  Sys.Information,
   Sys.SystemUsage,
   Sys.Keyboard,
   Web.DeviceInfo;
@@ -43,6 +44,7 @@ uses
 var
   MemoryBytes: Int64;
   LayoutName: string;
+  Processors: Integer;
 
 function RememberedMemory: Int64;
 begin
@@ -54,16 +56,25 @@ begin
   Result := LayoutName;
 end;
 
+function RememberedProcessors: Integer;
+begin
+  Result := Processors;
+end;
+
 procedure RememberDeviceInfo;
 var
   Usage: TSystemUsage;
   Settings: TKeyboardSettings;
+  Information: TSystemInformation;
 begin
   if GetSystemUsage(Usage) >= 0 then
     MemoryBytes := Int64(Usage.TotalMemory);
   if GetKeyboardSettings(Settings) >= 0 then
     LayoutName := Settings.Layout;
+  if GetSystemInformation(Information) >= 0 then
+    Processors := Information.ProcessorCount;
   DeviceMemoryQuery := @RememberedMemory;
+  ProcessorCountQuery := @RememberedProcessors;
   KeyboardLayoutQuery := @RememberedLayout;
 end;
 

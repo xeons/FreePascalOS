@@ -172,12 +172,21 @@ type
     FMaximumFrames: Integer;
     FFrameCount: Integer;
     FRunDepth: Integer;
+    { The frame index a call from another realm entered at (-1: none). }
+    FForeignEntryFrame: Integer;
     FExit: TJsExitKind;
     function Run(StartThrowing: Boolean): TJsValue;
     function RunLoop(StartThrowing: Boolean): TJsValue;
     function ThrowPascalException(Fault: Exception): Boolean;
     function EnterFrame(Closure: TJsClosure; Base, ArgumentCount: Integer; NewTarget: TJsValue;
       Flags, ReturnRegister: Integer): Boolean;
+    { A call in tail position (opTailCall) made in place of the frame:
+      the callee, this and the arguments move down to the frame's own,
+      and the callee's frame returns where this one would have. False
+      (nothing done) when the frame must stay: a generator, async
+      function, class constructor or a function not compiled yet is
+      called, another realm's, or the frame constructs or is suspended. }
+    function ReplaceFrameWithCall(Frame: PJsFrame; Closure: TJsClosure; CalleeRegister, Count: Integer): Boolean;
     function CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
       NewTarget: TJsValue; IsConstruct: Boolean): TJsValue;
     function CallClosureOnStack(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
@@ -249,6 +258,11 @@ type
     function IsForeign(Realm: TJsRealm): Boolean; inline;
     { Calls F in Realm, noting this realm as its caller. }
     function ForeignCall(Realm: TJsRealm; F, This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
+    function ForeignConstruct(Realm: TJsRealm; F: TJsValue; Args: PJsValue; Count: Integer;
+      NewTarget: TJsValue): TJsValue;
+    { The realm whose errors [[Construct]] throws after a constructor's
+      body: the caller's, when this frame was entered from another realm. }
+    function ConstructErrorRealm(FrameIndex: Integer): TJsRealm;
   protected
     procedure TraceRealm(Tracer: TJsTracer); override;
   public
@@ -442,6 +456,7 @@ begin
   TypedArrayValues := JsUndefined;
   FStackCapacity := StackCapacity;
   FMaximumFrames := MaximumFrames;
+  FForeignEntryFrame := -1;
   MaximumRunDepth := DefaultMaximumRunDepth;
   FunctionShape := ShapeWithProperty(Heap, ARuntime.RootShape, LengthKey, PropertyConfigurable);
   FunctionShape := ShapeWithProperty(Heap, FunctionShape, ARuntime.AtomValue(anName), PropertyConfigurable);
@@ -837,7 +852,7 @@ begin
   end;
   Result.DefineData(Self, LengthKey, JsInteger(Count), PropertyHidden);
   Result.DefineData(Self, Runtime.SymbolValue(wsIterator), JsObjectValue(Intrinsics[inArrayValues]), PropertyHidden);
-  if (Closure.Code.Flags and CodeStrict) <> 0 then
+  if (Closure.Code.Flags and CodeUnmappedArguments) <> 0 then
   begin
     Thrower := JsObjectValue(Intrinsics[inThrowTypeError]);
     Result.DefineAccessor(Self, Atom(anCallee), Thrower, Thrower, 0);
@@ -914,6 +929,28 @@ begin
   FStackTop := Base + Count;
   Inc(FFrameCount);
   Result := True;
+end;
+
+function TJsInterpreterRealm.ReplaceFrameWithCall(Frame: PJsFrame; Closure: TJsClosure;
+  CalleeRegister, Count: Integer): Boolean;
+var
+  Code: TJsCode;
+  Base, ReturnRegister, Flags: Integer;
+begin
+  Result := False;
+  Code := Closure.Code;
+  if ((Code.Flags and (CodeGenerator or CodeAsync or CodeClassConstructor or CodeLazy)) <> 0) or
+    IsForeign(Closure.Realm) or ((Frame^.Flags and FrameConstruct) <> 0) or (Frame^.Suspension <> nil) then
+    Exit;
+  Base := Frame^.Base;
+  if Base + Count + Code.RegisterCount + 8 > FStackCapacity then
+    Exit;
+  Move(FStack[Base + CalleeRegister], FStack[Base - 2], (Count + 2) * SizeOf(TJsValue));
+  ReturnRegister := Frame^.ReturnRegister;
+  Flags := Frame^.Flags;
+  FStackTop := Frame^.SavedTop;
+  Dec(FFrameCount);
+  Result := EnterFrame(Closure, Base, Count, JsUndefined, Flags, ReturnRegister);
 end;
 
 function TJsInterpreterRealm.CallClosure(Closure: TJsClosure; This: TJsValue; Args: PJsValue; Count: Integer;
@@ -1402,14 +1439,43 @@ end;
 function TJsInterpreterRealm.ForeignCall(Realm: TJsRealm; F, This: TJsValue; Args: PJsValue; Count: Integer): TJsValue;
 var
   Saved: TJsRealm;
+  SavedEntry: Integer;
 begin
   Saved := Realm.CallerRealm;
+  SavedEntry := TJsInterpreterRealm(Realm).FForeignEntryFrame;
   Realm.CallerRealm := Self;
+  TJsInterpreterRealm(Realm).FForeignEntryFrame := TJsInterpreterRealm(Realm).FFrameCount;
   try
     Result := Realm.Call(F, This, Args, Count);
   finally
     Realm.CallerRealm := Saved;
+    TJsInterpreterRealm(Realm).FForeignEntryFrame := SavedEntry;
   end;
+end;
+
+function TJsInterpreterRealm.ForeignConstruct(Realm: TJsRealm; F: TJsValue; Args: PJsValue; Count: Integer;
+  NewTarget: TJsValue): TJsValue;
+var
+  Saved: TJsRealm;
+  SavedEntry: Integer;
+begin
+  Saved := Realm.CallerRealm;
+  SavedEntry := TJsInterpreterRealm(Realm).FForeignEntryFrame;
+  Realm.CallerRealm := Self;
+  TJsInterpreterRealm(Realm).FForeignEntryFrame := TJsInterpreterRealm(Realm).FFrameCount;
+  try
+    Result := Realm.Construct(F, Args, Count, NewTarget);
+  finally
+    Realm.CallerRealm := Saved;
+    TJsInterpreterRealm(Realm).FForeignEntryFrame := SavedEntry;
+  end;
+end;
+
+function TJsInterpreterRealm.ConstructErrorRealm(FrameIndex: Integer): TJsRealm;
+begin
+  Result := Self;
+  if (FrameIndex = FForeignEntryFrame) and (CallerRealm <> nil) and not CallerRealm.Detached then
+    Result := CallerRealm;
 end;
 
 function TJsInterpreterRealm.IsRunning: Boolean;
@@ -1488,7 +1554,7 @@ begin
   if IsClosure(Target) then
   begin
     if IsForeign(TJsClosure(Target).Realm) then
-      Exit(TJsClosure(Target).Realm.Construct(F, Args, Count, NewTarget));
+      Exit(ForeignConstruct(TJsClosure(Target).Realm, F, Args, Count, NewTarget));
     Exit(CallClosure(TJsClosure(Target), JsUndefined, Args, Count, NewTarget, True));
   end;
   if IsNativeFunction(Target) then
@@ -2710,7 +2776,7 @@ DispatchLoop:
           end;
           Inc(PC, 4);
         end;
-      opSetNamed:
+      opSetNamed, opSetNamedStrict:
         begin
           { A cached addition skips prototypes: theirs go the slow way, which
             bumps the prototype shape epoch. }
@@ -2767,7 +2833,7 @@ DispatchLoop:
             end;
           end;
           if not SetNamedSlow(A, Constants[Code[PC + 2]], Regs[Code[PC + 3]], Cache,
-            (CodeObject.Flags and CodeStrict) <> 0) then
+            ((CodeObject.Flags and CodeStrict) <> 0) or (Op = opSetNamedStrict)) then
             goto Unwind;
           Inc(PC, 5);
         end;
@@ -2831,7 +2897,7 @@ DispatchLoop:
           Regs[Code[PC + 1]] := Value;
           Inc(PC, 4);
         end;
-      opSetIndex:
+      opSetIndex, opSetIndexStrict:
         begin
           A := Regs[Code[PC + 1]];
           Key := Regs[Code[PC + 2]];
@@ -2877,17 +2943,19 @@ DispatchLoop:
               end;
             end;
           end;
-          if not SetProperty(Self, A, Key, Regs[Code[PC + 3]], (CodeObject.Flags and CodeStrict) <> 0) then
+          if not SetProperty(Self, A, Key, Regs[Code[PC + 3]], ((CodeObject.Flags and CodeStrict) <> 0) or
+            (Op = opSetIndexStrict)) then
             goto Unwind;
           Inc(PC, 4);
         end;
-      opDeleteNamed, opDeleteIndex:
+      opDeleteNamed, opDeleteIndex, opDeleteNamedStrict, opDeleteIndexStrict:
         begin
-          if Op = opDeleteNamed then
+          if Op in [opDeleteNamed, opDeleteNamedStrict] then
             Key := Constants[Code[PC + 3]]
           else
             Key := Regs[Code[PC + 3]];
-          Value := DeleteProperty(Self, Regs[Code[PC + 2]], Key, (CodeObject.Flags and CodeStrict) <> 0);
+          Value := DeleteProperty(Self, Regs[Code[PC + 2]], Key, ((CodeObject.Flags and CodeStrict) <> 0) or
+            (Op in [opDeleteNamedStrict, opDeleteIndexStrict]));
           if Value = JsException then
             goto Unwind;
           Regs[Code[PC + 1]] := Value;
@@ -3600,7 +3668,7 @@ DispatchLoop:
           else
             PC := Code[PC + 3];
         end;
-      opCall, opCallMethod:
+      opCall, opCallMethod, opTailCall:
         begin
           Index := Code[PC + 2];
           Callee := Regs[Index];
@@ -3608,6 +3676,15 @@ DispatchLoop:
           if JsIsObject(Callee) then
           begin
             Target := JsAsObject(Callee);
+            if (Op = opTailCall) and IsClosure(Target) and
+              ReplaceFrameWithCall(Frame, TJsClosure(Target), Index, Count) then
+            begin
+              FrameIndex := FFrameCount - 1;
+              if (Heap.BytesAllocated >= Heap.Threshold) or Runtime.InterruptRequested then
+                if not Safepoint then
+                  goto Unwind;
+              goto ReloadFrame;
+            end;
             if IsClosure(Target) and ((TJsClosure(Target).Code.Flags and
               (CodeGenerator or CodeAsync or CodeClassConstructor)) = 0) and
               not IsForeign(TJsClosure(Target).Realm) then
@@ -4365,11 +4442,17 @@ DispatchLoop:
             JsAsObject(A).DefineData(Self, Key, JsUndefined, PropertyDefault);
           Inc(PC, 5);
         end;
-      opDirectEval:
+      opDirectEval, opTailDirectEval:
         begin
           Index := Code[PC + 2];
           Callee := Regs[Index];
           Count := Code[PC + 3];
+          if (Op = opTailDirectEval) and JsIsObject(Callee) and IsClosure(JsAsObject(Callee)) and
+            ReplaceFrameWithCall(Frame, TJsClosure(JsAsObject(Callee)), Index, Count) then
+          begin
+            FrameIndex := FFrameCount - 1;
+            goto ReloadFrame;
+          end;
           FStackTop := Frame^.Base + CodeObject.RegisterCount;
           { A negative count: the arguments are spread from an array. }
           if Count < 0 then
@@ -4492,11 +4575,18 @@ DoReturn:
   begin
     if (Frame^.Code.Flags and CodeDerivedConstructor) <> 0 then
     begin
+      { [[Construct]]'s errors, after the body: none of the body's
+        handlers take them. A hole: this, never initialised. }
+      if ReturnValue = JsHole then
+      begin
+        ConstructErrorRealm(FrameIndex).ThrowReferenceError(
+          'Must call super constructor in derived class before accessing ''this'' or returning from derived constructor');
+        Frame^.PC := -1;
+        goto Unwind;
+      end;
       if ReturnValue <> JsUndefined then
       begin
-        { [[Construct]]'s error, after the body: none of the body's
-          handlers take it. }
-        ThrowTypeError('Derived constructors may only return object or undefined');
+        ConstructErrorRealm(FrameIndex).ThrowTypeError('Derived constructors may only return object or undefined');
         Frame^.PC := -1;
         goto Unwind;
       end;

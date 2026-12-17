@@ -118,7 +118,8 @@ function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString; inline;
 implementation
 
 uses
-  Js.DecimalNumbers;
+  Js.DecimalNumbers,
+  Js.ShortestDigits;
 
 function StringFromValue(R: TJsRealm; Value: TJsValue): TJsString;
 begin
@@ -505,65 +506,12 @@ end;
 
 { Number to text }
 
-{ Value in exponent form with Precision significant digits, correctly
-  rounded ("d.dddE+xx"), when that reads back as Value. }
-function RoundTripText(Value: Double; Precision: Integer; out Text: string): Boolean;
-var
-  Check: Double;
-  Code: Integer;
-begin
-  Text := FloatToStrF(Value, ffExponent, Precision, 0, DefaultFormatSettings);
-  Val(Text, Check, Code);
-  Result := (Code = 0) and (Check = Value);
-end;
-
-{ The shortest digits are those of the first precision whose correctly
-  rounded text reads back as Value. Up to 15 digits there is no need to
-  try each: half a double's spacing is under a fifth of the spacing of
-  15-digit decimals, so a round trip of k <= 15 digits exists exactly
-  when the 15-digit rounding reads back, and is that rounding without
-  its trailing zeros. Only 16 and 17 digits are left to try. Subnormal
-  doubles have fewer bits, wider spacing, and try every precision. }
+{ The shortest digits that read back as Value (positive, finite):
+  Value is about 0.Digits * 10^Exponent. }
 procedure ShortestDigits(Value: Double; out Digits: string; out Exponent: Integer);
-const
-  SmallestNormal = 2.2250738585072014e-308;
-var
-  Position, Code, ExponentPosition, Precision: Integer;
-  Text, Mantissa: string;
 begin
-  Digits := '';
-  Exponent := 0;
-  if Abs(Value) >= SmallestNormal then
-    Precision := 15
-  else
-    Precision := 1;
-  while not RoundTripText(Value, Precision, Text) and (Precision < 17) do
-    Inc(Precision);
-  { Text: d.dddE+xx }
-  { The runtime leaves out a zero exponent. }
-  ExponentPosition := Pos('E', Text);
-  if ExponentPosition = 0 then
-  begin
-    Mantissa := Text;
-    Exponent := 0;
-  end
-  else
-  begin
-    Mantissa := Copy(Text, 1, ExponentPosition - 1);
-    Val(Copy(Text, ExponentPosition + 1, MaxInt), Exponent, Code);
-  end;
-  SetLength(Digits, System.Length(Mantissa));
-  Code := 0;
-  for Position := 1 to System.Length(Mantissa) do
-    if Mantissa[Position] in ['0'..'9'] then
-    begin
-      Inc(Code);
-      Digits[Code] := Mantissa[Position];
-    end;
-  while (Code > 1) and (Digits[Code] = '0') do
-    Dec(Code);
-  SetLength(Digits, Code);
-  Inc(Exponent);
+  if not TryShortestDigits(Value, Digits, Exponent) then
+    ShortestDecimalDigits(Value, Digits, Exponent);
 end;
 
 function NumberToString(Value: Double): string;

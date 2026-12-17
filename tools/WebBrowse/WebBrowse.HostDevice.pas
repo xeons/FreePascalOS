@@ -18,7 +18,7 @@
 
 {
   webbrowse's device for pages (Web.DeviceInfo): the Linux host's memory
-  from /proc/meminfo; the keyboard layout is the engine's default (us),
+  from /proc/meminfo and its processors from /proc/cpuinfo; the keyboard layout is the engine's default (us),
   as the host's layout is not the system's.
 }
 unit WebBrowse.HostDevice;
@@ -37,6 +37,7 @@ uses
 
 var
   HostMemoryBytes: Int64 = -1;
+  HostProcessorCount: Integer = -1;
 
 { MemTotal of /proc/meminfo, in bytes (0 when it cannot be read). }
 function ReadHostMemory: Int64;
@@ -67,6 +68,36 @@ begin
   end;
 end;
 
+{ The processors /proc/cpuinfo lists (0 when it cannot be read). }
+function ReadHostProcessors: Integer;
+var
+  Lines: TStringList;
+  Index: Integer;
+begin
+  Result := 0;
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile('/proc/cpuinfo');
+    except
+      on EStreamError do
+        Exit;
+    end;
+    for Index := 0 to Lines.Count - 1 do
+      if (Copy(Lines[Index], 1, 9) = 'processor') and (Pos(':', Lines[Index]) > 0) then
+        Inc(Result);
+  finally
+    Lines.Free;
+  end;
+end;
+
+function HostProcessors: Integer;
+begin
+  if HostProcessorCount < 0 then
+    HostProcessorCount := ReadHostProcessors;
+  Result := HostProcessorCount;
+end;
+
 function HostMemory: Int64;
 begin
   if HostMemoryBytes < 0 then
@@ -76,4 +107,5 @@ end;
 
 initialization
   DeviceMemoryQuery := @HostMemory;
+  ProcessorCountQuery := @HostProcessors;
 end.

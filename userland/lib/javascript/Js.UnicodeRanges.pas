@@ -65,7 +65,77 @@ function DifferenceOfRanges(const Left, Right: TUnicodeRanges): TUnicodeRanges;
 function ComplementOfRanges(const Ranges: TUnicodeRanges): TUnicodeRanges;
 function SingleRange(First, Last: LongWord): TUnicodeRanges;
 
+type
+  { Reads the numbers of the generated Unicode tables
+    (Js.UnicodePropertyData, Js.UnicodeTextData): each a little-endian
+    run of 5-bit digits, a character from '0' on, 32 added to every
+    digit but the last. }
+  TTextReader = record
+    Text: PChar;
+    Position: Integer;
+    Limit: Integer;
+    function AtEnd: Boolean; inline;
+    function ReadNumber: LongWord;
+  end;
+
+function TextReader(Text: PChar; First, Limit: Integer): TTextReader;
+{ A whole table text of ranges (each the gap after the range before and
+  its length less one). }
+function DecodeRanges(Text: PChar): TUnicodeRanges;
+
 implementation
+
+uses
+  SysUtils;
+
+function TTextReader.AtEnd: Boolean;
+begin
+  Result := Position >= Limit;
+end;
+
+function TTextReader.ReadNumber: LongWord;
+var
+  Digit: LongWord;
+  Shift: Integer;
+begin
+  Result := 0;
+  Shift := 0;
+  repeat
+    Digit := LongWord(Ord(Text[Position]) - 48);
+    Inc(Position);
+    Result := Result or ((Digit and 31) shl Shift);
+    Inc(Shift, 5);
+  until Digit < 32;
+end;
+
+function TextReader(Text: PChar; First, Limit: Integer): TTextReader;
+begin
+  Result.Text := Text;
+  Result.Position := First;
+  Result.Limit := Limit;
+end;
+
+function DecodeRanges(Text: PChar): TUnicodeRanges;
+var
+  Reader: TTextReader;
+  Count: Integer;
+  Next: LongWord;
+begin
+  Result := nil;
+  Reader := TextReader(Text, 0, StrLen(Text));
+  Count := 0;
+  Next := 0;
+  while not Reader.AtEnd do
+  begin
+    if Count >= Length(Result) then
+      SetLength(Result, Count * 2 + 16);
+    Result[Count].First := Next + Reader.ReadNumber;
+    Result[Count].Last := Result[Count].First + Reader.ReadNumber;
+    Next := Result[Count].Last + 1;
+    Inc(Count);
+  end;
+  SetLength(Result, Count);
+end;
 
 procedure TUnicodeRangeBuilder.Add(First, Last: LongWord);
 begin

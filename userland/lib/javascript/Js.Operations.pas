@@ -83,6 +83,8 @@ function UnaryArithmetic(R: TJsRealm; Opcode: TJsOpcode; Value: TJsValue): TJsVa
 function ConcatValues(R: TJsRealm; First, Second: TJsString): TJsValue;
 
 function GetIterator(R: TJsRealm; Value: TJsValue; Async: Boolean; out Iterator: TJsIteratorRecord): Boolean;
+{ The iterator Method (already got from Value) makes. }
+function GetIteratorFromMethod(R: TJsRealm; Value, Method: TJsValue; out Iterator: TJsIteratorRecord): Boolean;
 { The next value: False when the iterator is done (Value undefined) or
   threw (R.HasException). }
 function IteratorStep(R: TJsRealm; var Iterator: TJsIteratorRecord; out Value: TJsValue): Boolean;
@@ -141,7 +143,9 @@ var
 implementation
 
 uses
-  Js.Builtins.AsyncFromSync;
+  Js.Builtins.AsyncFromSync,
+  Js.FloatRemainder,
+  Js.MathPower;
 
 function Arg(Args: PJsValueArray; Count, Index: Integer): TJsValue;
 begin
@@ -386,6 +390,8 @@ begin
 end;
 
 function NumberModulo(A, B: Double): Double;
+var
+  WholeA, WholeB: Int64;
 begin
   if IsNaNDouble(A) or IsNaNDouble(B) or not IsFiniteDouble(A) or (B = 0) then
     Exit(BitsDouble(JsNaN));
@@ -393,7 +399,19 @@ begin
     Exit(A);
   if A = 0 then
     Exit(A);
-  Result := FMod(A, B);
+  { Whole numbers below 2^53 are exact as Int64s, and so is their
+    remainder. }
+  WholeA := 0;
+  WholeB := 0;
+  if (Abs(A) < 9007199254740992.0) and (Abs(B) < 9007199254740992.0) then
+  begin
+    WholeA := Trunc(A);
+    WholeB := Trunc(B);
+  end;
+  if (WholeA = A) and (WholeB = B) then
+    Result := WholeA mod WholeB
+  else
+    Result := ExactRemainder(A, B);
   if (Result = 0) and (A < 0) then
     Result := -0.0;
 end;
@@ -459,7 +477,7 @@ begin
   end;
   if (Base < 0) and (Int(Exponent) <> Exponent) then
     Exit(BitsDouble(JsNaN));
-  Result := Power(Base, Exponent);
+  Result := CorrectlyRoundedPower(Base, Exponent);
 end;
 
 function BigIntBinary(R: TJsRealm; Opcode: TJsOpcode; A, B: TJsBigInt): TJsValue;
@@ -657,7 +675,7 @@ end;
 
 function GetIterator(R: TJsRealm; Value: TJsValue; Async: Boolean; out Iterator: TJsIteratorRecord): Boolean;
 var
-  Method, Made: TJsValue;
+  Method: TJsValue;
   Sync: TJsIteratorRecord;
 begin
   Iterator.Iterator := JsUndefined;
@@ -693,6 +711,16 @@ begin
     ThrowNamingValue(R, ekType, '', Value, ' is not iterable');
     Exit(False);
   end;
+  Result := GetIteratorFromMethod(R, Value, Method, Iterator);
+end;
+
+function GetIteratorFromMethod(R: TJsRealm; Value, Method: TJsValue; out Iterator: TJsIteratorRecord): Boolean;
+var
+  Made: TJsValue;
+begin
+  Iterator.Iterator := JsUndefined;
+  Iterator.NextMethod := JsUndefined;
+  Iterator.Done := False;
   Made := R.Call(Method, Value, nil, 0);
   if Made = JsException then
     Exit(False);

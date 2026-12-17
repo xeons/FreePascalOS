@@ -29,8 +29,9 @@
   browser window: a TypeError), and pause returns at once.
   waitAsync's promises wait in the runtime's waiter list (one for the
   agent, keyed by the address of the element) until a notify of the
-  same element settles them with "ok"; the engine has no timers, so a
-  finite timeout other than zero waits as an infinite one.
+  same element settles them with "ok", or a finite timeout's timer (one
+  of the realm's, which the host's event loop runs: TJsRealm.AddTimer)
+  with "timed-out".
 }
 unit Js.Builtins.Atomics;
 
@@ -261,6 +262,9 @@ type
   TJsAtomicsWaiter = record
     Address: PByte;
     Promise: TJsPromise;
+    { The timeout's timer (0: none) and the realm that has it. }
+    TimerId: Integer;
+    TimerRealm: TJsRealm;
   end;
 
   TJsAtomicsWaiterList = class(TJsCell)
@@ -287,6 +291,29 @@ begin
     R.Runtime.AtomicsWaiters := Result;
   end;
   Result := TJsAtomicsWaiterList(R.Runtime.AtomicsWaiters);
+end;
+
+{ A waiter's timeout: the promise settles with "timed-out" unless a
+  notify took it first. }
+procedure WaitTimedOut(R: TJsRealm; const Values: array of TJsValue);
+var
+  List: TJsAtomicsWaiterList;
+  Index: Integer;
+  Promise: TJsPromise;
+begin
+  if R.Runtime.AtomicsWaiters = nil then
+    Exit;
+  List := WaiterList(R);
+  Promise := TJsPromise(JsAsObject(Values[0]));
+  for Index := 0 to List.Count - 1 do
+    if List.Waiters[Index].Promise = Promise then
+    begin
+      if Index < List.Count - 1 then
+        Move(List.Waiters[Index + 1], List.Waiters[Index], (List.Count - 1 - Index) * SizeOf(TJsAtomicsWaiter));
+      Dec(List.Count);
+      ResolvePromise(R, Promise, R.NewString('timed-out'));
+      Exit;
+    end;
 end;
 
 { The { async, value } object waitAsync gives. }
@@ -342,6 +369,15 @@ begin
     SetLength(List.Waiters, List.Count * 2 + 4);
   List.Waiters[List.Count].Address := Target.ElementAddress(Index);
   List.Waiters[List.Count].Promise := Promise;
+  List.Waiters[List.Count].TimerId := 0;
+  List.Waiters[List.Count].TimerRealm := nil;
+  { A finite timeout: a timer of the realm's (the host runs them). }
+  if not IsNaNDouble(Timeout) and IsFiniteDouble(Timeout) then
+  begin
+    List.Waiters[List.Count].TimerId := R.AddTimer(Timeout, @WaitTimedOut, JsObjectValue(Promise),
+      JsUndefined, JsUndefined, JsUndefined);
+    List.Waiters[List.Count].TimerRealm := R;
+  end;
   Inc(List.Count);
   Result := WaitResult(R, True, JsObjectValue(Promise));
 end;
@@ -382,6 +418,8 @@ begin
     begin
       SetLength(Woken, WokenCount + 1);
       Woken[WokenCount] := List.Waiters[Reading].Promise;
+      if List.Waiters[Reading].TimerId <> 0 then
+        List.Waiters[Reading].TimerRealm.CancelTimer(List.Waiters[Reading].TimerId);
       Inc(WokenCount);
     end
     else

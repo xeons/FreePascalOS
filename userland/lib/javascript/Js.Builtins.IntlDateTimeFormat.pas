@@ -154,7 +154,7 @@ var
   Wanted: TKeyValues;
   Resolved: TResolvedLocale;
   ZoneValue: TJsValue;
-  Components: TDateComponents;
+  Components, PatternComponents: TDateComponents;
   Settings: TDateFormatSettings;
   Items: TPatternItems;
   Index: Integer;
@@ -292,7 +292,12 @@ begin
       Components.Minute := 'numeric';
       Components.Second := 'numeric';
     end;
-    Pattern := ComponentsPattern(Settings.DataLocale, Settings.Prefix, Components, Settings.HourCycle,
+    { The Chinese and Korean calendars have no eras (their years are in
+      cycles): the pattern has none, as ICU's. }
+    PatternComponents := Components;
+    if (Settings.Calendar = 'chinese') or (Settings.Calendar = 'dangi') then
+      PatternComponents.Era := '';
+    Pattern := ComponentsPattern(Settings.DataLocale, Settings.Prefix, PatternComponents, Settings.HourCycle,
       NumberSymbol(Settings.DataLocale, Settings.NumberingSystem, 'dec'), Skeleton);
   end;
   Settings.Pattern := Pattern;

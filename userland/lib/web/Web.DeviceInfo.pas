@@ -25,12 +25,14 @@
 {
   What pages may learn of the device they run on, from the process that
   embeds the engine (the web content process asks the system, webbrowse
-  the host): its memory and the keyboard layout. Nothing is known until
-  the embedder sets the queries.
+  the host): its memory, its processors and the keyboard layout. Nothing
+  is known until the embedder sets the queries.
 
   - Device Memory: navigator.deviceMemory is the memory in GiB rounded
     to the nearest power of two and kept between 0.25 and 8, as the
     specification asks to make devices hard to tell apart.
+  - navigator.hardwareConcurrency: the logical processors the system
+    runs (at least 1).
   - The keyboard layout's name ("us", "uk", "de", "fr": the system's
     layouts), for the Keyboard Map API.
 }
@@ -44,6 +46,7 @@ interface
 type
   TDeviceMemoryQuery = function: Int64;
   TKeyboardLayoutQuery = function: string;
+  TProcessorCountQuery = function: Integer;
 
 var
   { The device's physical memory in bytes (nil, or 0 and under: not
@@ -51,6 +54,9 @@ var
   DeviceMemoryQuery: TDeviceMemoryQuery = nil;
   { The keyboard layout's name (nil or '': "us"). }
   KeyboardLayoutQuery: TKeyboardLayoutQuery = nil;
+  { The logical processors the system runs (nil, or 0 and under: not
+    known). }
+  ProcessorCountQuery: TProcessorCountQuery = nil;
 
 const
   DeviceMemoryLowerBound = 0.25;
@@ -64,6 +70,9 @@ function DeviceMemoryBucket(Bytes: Int64): Double;
 { navigator.deviceMemory for this device. }
 function DeviceMemoryGigabytes: Double;
 function KeyboardLayoutName: string;
+{ navigator.hardwareConcurrency: the logical processors (1 when not
+  known). }
+function LogicalProcessorCount: Integer;
 
 implementation
 
@@ -103,6 +112,15 @@ begin
     Result := KeyboardLayoutQuery();
   if Result = '' then
     Result := DefaultKeyboardLayout;
+end;
+
+function LogicalProcessorCount: Integer;
+begin
+  Result := 0;
+  if Assigned(ProcessorCountQuery) then
+    Result := ProcessorCountQuery();
+  if Result < 1 then
+    Result := 1;
 end;
 
 end.

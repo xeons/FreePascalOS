@@ -51,6 +51,7 @@ uses
   Js.Objects,
   Js.Functions,
   Js.BigIntegers,
+  Js.DecimalNumbers,
   Js.Conversions,
   Js.Operations,
   Js.Interpreter;
@@ -86,62 +87,28 @@ end;
 
 { Exact rounding }
 
-procedure DecomposeDouble(Value: Double; out Mantissa: QWord; out Exponent: Integer);
-var
-  Bits: QWord;
-  ExponentField: Integer;
-begin
-  Bits := DoubleBits(Value) and QWord($7FFFFFFFFFFFFFFF);
-  ExponentField := Integer(Bits shr 52);
-  Mantissa := Bits and QWord($000FFFFFFFFFFFFF);
-  if ExponentField = 0 then
-    Exponent := -1074
-  else
-  begin
-    Mantissa := Mantissa or QWord($0010000000000000);
-    Exponent := ExponentField - 1075;
-  end;
-end;
-
-{ The digits of round-half-up(|Value| * 10^Scale). }
-function ScaledRound(Heap: TJsHeap; Value: Double; Scale: Integer): string;
-var
-  Mantissa: QWord;
-  Exponent: Integer;
-  Numerator, Denominator, Quotient, Remainder, Two, Doubled: TJsBigInt;
-begin
-  DecomposeDouble(Value, Mantissa, Exponent);
-  Numerator := BigIntFromInt64(Heap, Int64(Mantissa));
-  Denominator := BigIntFromInt64(Heap, 1);
-  Two := BigIntFromInt64(Heap, 2);
-  if Exponent >= 0 then
-    Numerator := BigIntShiftLeft(Heap, Numerator, Exponent)
-  else
-    Denominator := BigIntShiftLeft(Heap, Denominator, -Exponent);
-  if Scale >= 0 then
-    Numerator := BigIntMultiply(Heap, Numerator, BigIntPower(Heap, BigIntFromInt64(Heap, 10), Scale))
-  else
-    Denominator := BigIntMultiply(Heap, Denominator, BigIntPower(Heap, BigIntFromInt64(Heap, 10), -Scale));
-  Quotient := BigIntDivide(Heap, Numerator, Denominator);
-  Remainder := BigIntRemainder(Heap, Numerator, Denominator);
-  Doubled := BigIntMultiply(Heap, Remainder, Two);
-  if BigIntCompare(Doubled, Denominator) >= 0 then
-    Quotient := BigIntAdd(Heap, Quotient, BigIntFromInt64(Heap, 1));
-  Result := BigIntToText(Quotient, 10);
-end;
-
-function DecimalExponent(Value: Double): Integer;
-begin
-  Result := Floor(Log10(Value));
-end;
-
+{ The digits of round-half-up(|Value| * 10^Fraction) with Fraction
+  digits after the point. }
 function FormatFixed(Heap: TJsHeap; Value: Double; Fraction: Integer): string;
 var
   Digits: string;
+  Exponent: Integer;
   Negative: Boolean;
 begin
   Negative := Value < 0;
-  Digits := ScaledRound(Heap, Abs(Value), Fraction);
+  Value := Abs(Value);
+  if Value = 0 then
+    Digits := '0'
+  else
+  begin
+    ExactDecimalDigits(Value, Digits, Exponent);
+    RoundDecimalDigits(Digits, Exponent, Exponent + Fraction);
+    { Now Digits * 10^(Exponent - Length) with Exponent - Length = -Fraction. }
+    if Digits = '' then
+      Digits := '0'
+    else if Length(Digits) < Exponent + Fraction then
+      Digits := Digits + StringOfChar('0', Exponent + Fraction - Length(Digits));
+  end;
   if Fraction > 0 then
   begin
     while Length(Digits) <= Fraction do
@@ -153,21 +120,13 @@ begin
   Result := Digits;
 end;
 
-{ Digits (exactly Count of them) and decimal exponent for Value. }
+{ Digits (exactly Count of them) and decimal exponent for Value:
+  Value is about d.ddd * 10^Exponent. }
 procedure PrecisionDigits(Heap: TJsHeap; Value: Double; Count: Integer; out Digits: string; out Exponent: Integer);
 begin
-  Exponent := DecimalExponent(Value);
-  Digits := ScaledRound(Heap, Value, Count - 1 - Exponent);
-  if Length(Digits) > Count then
-  begin
-    Inc(Exponent);
-    Digits := ScaledRound(Heap, Value, Count - 1 - Exponent);
-  end
-  else if Length(Digits) < Count then
-  begin
-    Dec(Exponent);
-    Digits := ScaledRound(Heap, Value, Count - 1 - Exponent);
-  end;
+  ExactDecimalDigits(Value, Digits, Exponent);
+  RoundDecimalDigits(Digits, Exponent, Count);
+  Dec(Exponent);
 end;
 
 function ExponentText(Exponent: Integer): string;

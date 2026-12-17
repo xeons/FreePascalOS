@@ -52,6 +52,7 @@ uses
   Js.Conversions,
   Js.Operations,
   Js.Builtins.BigInt,
+  Js.Builtins.Date,
   Js.Builtins.Temporal.Records,
   Js.Builtins.Temporal.Formatting,
   Js.Builtins.Temporal.Calendars,
@@ -304,6 +305,19 @@ begin
   Result := CreateZonedDateTime(R, Instant.EpochNanoseconds, TimeZone, IsoCalendarName);
 end;
 
+{ Date.prototype.toTemporalInstant }
+function DateToTemporalInstant(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
+  const NewTarget: TJsValue): TJsValue;
+var
+  Milliseconds: Double;
+begin
+  if not DateTimeOf(This, Milliseconds) then
+    ThrowTypeError('Date.prototype.toTemporalInstant needs a Date');
+  if IsNan(Milliseconds) then
+    ThrowRangeError('Invalid time value');
+  Result := CreateInstant(R, WideFromDouble(Milliseconds) * 1000000);
+end;
+
 procedure InstallTemporalInstant(R: TJsRealm; Temporal: TJsObject);
 var
   Prototype, Constructor_: TJsObject;
@@ -328,6 +342,7 @@ begin
   DefineTemporalMethod(R, Prototype, 'valueOf', @TemporalValueOf, 0);
   DefineTemporalMethod(R, Prototype, 'toZonedDateTimeISO', @InstantToZonedDateTimeISO, 1);
   DefineToStringTag(R, Prototype, 'Temporal.Instant');
+  DefineTemporalMethod(R, R.Intrinsics[inDatePrototype], 'toTemporalInstant', @DateToTemporalInstant, 0);
 end;
 
 end.

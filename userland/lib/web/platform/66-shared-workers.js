@@ -35,6 +35,7 @@
     constructor(scriptURL, options) {
       if (arguments.length < 1)
         throw new TypeError("Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
+      scriptURL = internal.workerScriptURL(scriptURL, "SharedWorker constructor");
       super();
       let url;
       try {

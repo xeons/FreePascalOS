@@ -19,7 +19,8 @@
 {
   The js shell's timers (setTimeout, setInterval) and its event loop:
   run the promise jobs, then the timer due first (sleeping until it is
-  due), and again, until nothing is left.
+  due; the engine's own timers count too), and again, until nothing is
+  left.
 }
 unit JsShell.Timers;
 
@@ -109,19 +110,30 @@ end;
 procedure RunPendingWork(Engine: TJsEngine);
 var
   Index, Best: Integer;
-  Wait: Double;
+  Wait, EngineDue: Double;
   Timer: TTimer;
   Arguments: array of TJsValue;
 begin
   while True do
   begin
     Engine.RunJobs;
-    if Length(Timers) = 0 then
+    EngineDue := Engine.Realm.NextTimerDue;
+    if (Length(Timers) = 0) and not IsFiniteDouble(EngineDue) then
       Exit;
-    Best := 0;
-    for Index := 1 to High(Timers) do
-      if Timers[Index].Due < Timers[Best].Due then
+    Best := -1;
+    for Index := 0 to High(Timers) do
+      if (Best < 0) or (Timers[Index].Due < Timers[Best].Due) then
         Best := Index;
+    { The engine's own timers (Atomics.waitAsync's timeouts) first when
+      they are due first. }
+    if (Best < 0) or (EngineDue <= Timers[Best].Due) then
+    begin
+      Wait := EngineDue - JsMonotonicTime();
+      if Wait > 0 then
+        Sleep(Trunc(Wait) + 1);
+      Engine.Realm.RunDueTimers;
+      Continue;
+    end;
     Wait := Timers[Best].Due - JsMonotonicTime();
     if Wait > 0 then
       Sleep(Trunc(Wait));

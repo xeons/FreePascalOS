@@ -523,17 +523,11 @@ begin
     'coptic':
       begin
         CopticFromJulianDay(JulianDay, 1824665, Year, Month, Day);
+        { One era (Anno Martyrum): the years before it count down from
+          0, as ICU has them since CLDR 46. }
         Result.EraData := 'kcoptic.G';
-        if Year > 0 then
-        begin
-          Result.Era := 1;
-          Result.Year := Year;
-        end
-        else
-        begin
-          Result.Era := 0;
-          Result.Year := 1 - Year;
-        end;
+        Result.Era := 1;
+        Result.Year := Year;
         Result.Month := Month;
         Result.Day := Day;
       end;

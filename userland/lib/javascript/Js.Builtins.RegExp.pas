@@ -1187,15 +1187,21 @@ begin
       begin
         Accumulated := ConcatStrings(R.Heap, Accumulated, SubString(R.Heap, Text, NextSourcePosition,
           Parts.Position - NextSourcePosition));
-        Accumulated := ConcatStrings(R.Heap, Accumulated, Piece);
+        if Accumulated <> nil then
+          Accumulated := ConcatStrings(R.Heap, Accumulated, Piece);
+        if Accumulated = nil then
+          Exit(R.ThrowRangeError('Invalid string length'));
         R.Runtime.SetRoot(AccumulatedRoot, JsStringValue(Accumulated));
         NextSourcePosition := Parts.Position + Parts.Matched.Length;
       end;
     end;
     if NextSourcePosition >= Text.Length then
       Exit(JsStringValue(Accumulated));
-    Result := JsStringValue(ConcatStrings(R.Heap, Accumulated, SubString(R.Heap, Text, NextSourcePosition,
-      Text.Length - NextSourcePosition)));
+    Accumulated := ConcatStrings(R.Heap, Accumulated, SubString(R.Heap, Text, NextSourcePosition,
+      Text.Length - NextSourcePosition));
+    if Accumulated = nil then
+      Exit(R.ThrowRangeError('Invalid string length'));
+    Result := JsStringValue(Accumulated);
   finally
     ReleaseMatches(Matches, MatchCount);
     R.Runtime.PopRoots(Mark);

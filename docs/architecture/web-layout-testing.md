@@ -91,7 +91,14 @@ engine lacks; `WebBrowse.MissingProperties`, over the realm's
 `MissingPropertyObserver` and `EngineErrorObserver`); `--reads FILE`
 lists every property read on platform objects (`PropertyReadObserver`;
 reads an inline cache answers are not seen), to compare what a site
-looks at with another browser; `--user-agent NAME` sends another
+looks at with another browser; `--capture PATTERN FILE` writes every
+request whose URL contains PATTERN to FILE as JSON. Each entry holds the
+time, method, URL, status, request headers, request body and the first
+256 KiB of the response, both bodies base64
+(`WebBrowse.TrafficCapture`, fed by the network log's monitor and the
+fetcher's `FetchBody` hook). It is for diffing a protocol exchange with
+another browser's capture, such as a media streamer's POSTed protobufs;
+`--user-agent NAME` sends another
 spelling of the engine's user agent (`EngineUserAgentVariant` in
 `Web.UserAgent`: `standard`, `no-safari` without the trailing Safari
 token, `engine` with no compatibility tokens, `gecko-compatible` with

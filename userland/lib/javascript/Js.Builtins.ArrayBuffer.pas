@@ -326,7 +326,7 @@ function ViewConstructor(R: TJsRealm; const This: TJsValue; Args: PJsValueArray;
 var
   BufferValue: TJsValue;
   Buffer: TJsArrayBuffer;
-  Offset, ViewLength: Int64;
+  Offset, ViewLength, BufferByteLength: Int64;
   Tracking: Boolean;
   Prototype: TJsObject;
   View: TJsDataView;
@@ -341,7 +341,10 @@ begin
     Exit(JsException);
   if Buffer.Detached then
     Exit(R.ThrowTypeError('Cannot construct a DataView on a detached ArrayBuffer'));
-  if Offset > Buffer.ByteLength then
+  { The length as it was then: byteLength's conversion may detach the
+    buffer, which the check after the prototype sees. }
+  BufferByteLength := Buffer.ByteLength;
+  if Offset > BufferByteLength then
     Exit(R.ThrowRangeError('Start offset ' + IntToStr(Offset) + ' is outside the bounds of the buffer'));
   Tracking := False;
   ViewLength := 0;
@@ -350,13 +353,13 @@ begin
     if Buffer.Resizable then
       Tracking := True
     else
-      ViewLength := Buffer.ByteLength - Offset;
+      ViewLength := BufferByteLength - Offset;
   end
   else
   begin
     if not ToIndex(R, Arg(Args, ArgCount, 2), ViewLength) then
       Exit(JsException);
-    if Offset + ViewLength > Buffer.ByteLength then
+    if Offset + ViewLength > BufferByteLength then
       Exit(R.ThrowRangeError('Invalid DataView length ' + IntToStr(ViewLength)));
   end;
   Prototype := PrototypeFromConstructor(R, NewTarget, inDataViewPrototype);
