@@ -234,7 +234,7 @@ begin
       Base := Constructor_;
       R.Intrinsics[inError] := Constructor_;
       DefineMethod(R, Prototype, 'toString', @ErrorPrototypeToString, 0);
-      DefineMethod(R, Constructor_, 'captureStackTrace', @ErrorCaptureStackTrace, 1);
+      DefineMethod(R, Constructor_, 'captureStackTrace', @ErrorCaptureStackTrace, 2);
       DefineMethod(R, Constructor_, 'isError', @ErrorIsError, 1);
       Constructor_.DefineData(R, R.Intern('stackTraceLimit'), JsInteger(10), PropertyDefault);
     end

@@ -135,7 +135,11 @@ begin
       end;
     mkOperation:
       begin
+        { WebIDL 3.7.7: the shortest overload's required arguments. }
         Length := BindingOverloads[Member^.FirstOverload].RequiredCount;
+        for Index := 1 to Member^.OverloadCount - 1 do
+          if BindingOverloads[Member^.FirstOverload + Index].RequiredCount < Length then
+            Length := BindingOverloads[Member^.FirstOverload + Index].RequiredCount;
         Target.DefineData(R, R.Intern(Name),
           JsObjectValue(NewFunction(Context, Name, @OperationEntry, Length, InterfaceId, Member)), PropertyDefault);
       end;

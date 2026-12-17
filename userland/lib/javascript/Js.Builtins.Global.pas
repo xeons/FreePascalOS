@@ -439,6 +439,10 @@ begin
   DefineMethod(R, Global, 'eval', @GlobalEval, 1);
   R.Intrinsics[inEval] := JsAsObject(Global.GetValue(R, R.Atom(anEval)));
   DefineMethod(R, Global, 'queueMicrotask', @GlobalQueueMicrotask, 1);
+  { A WebIDL operation of the global (HTML's WindowOrWorkerGlobalScope),
+    so enumerable unlike the language's own functions. }
+  Global.DefineData(R, R.Intern('queueMicrotask'), Global.GetValue(R, R.Intern('queueMicrotask')),
+    PropertyWritable or PropertyEnumerable or PropertyConfigurable);
 end;
 
 end.

@@ -524,7 +524,16 @@ runtime's owner, or its realm and host classes are kept until then.
 JavaScript (their sources are marked `Builtin`: Function.prototype.
 toString gives native code; a class gives its whole source text, also
 one without a constructor of its own, whose default constructor takes
-the class's range from its scope). Three realm observers serve debugging
+the class's range from its scope). A native function's text is
+`function NAME() { [native code] }` only when NAME is an IdentifierName,
+optionally prefixed "get " or "set ", or a bracketed symbol name, and
+`function () { [native code] }` otherwise. Bound functions and proxies
+always take the second form, so no proxy trap runs. Js.BuiltinShapes
+lets an embedder shape built-in closures like WebIDL operations: it
+lists a shape's keys without materializing lazy members, and
+`MakeOperation` takes away construct behaviour and the prototype.
+`ForgetNamedProperty` removes an own property whatever its attributes.
+Three realm observers serve debugging
 tools (nil and free otherwise): `MissingPropertyObserver` (a [[Get]]
 answering undefined or a [[HasProperty]] answering false),
 `PropertyReadObserver` (each [[Get]] reaching TJsObject.Get) and
@@ -535,6 +544,37 @@ call. Math.floor, ceil and round work on the whole double range (the
 runtime's Floor gives 32 bits), and assigning an object or array
 literal that reads the variable no longer builds it in that variable's
 register first (`b = {x: b}`).
+
+Numbers compute what the other engines compute, bit for bit. Math's
+transcendental functions are fdlibm, which V8 uses for all of them and
+SpiderMonkey for all but sin, cos and tan (those come from the platform's
+libm there). The ports were checked bit-exactly against SpiderMonkey's
+own fdlibm copy on 30,000 inputs, and they are split by family:
+Js.MathTrigonometry has sin, cos and tan with the Payne-Hanek reduction,
+so Math.tan(1e300) is a number and not NaN. Js.MathInverseTrigonometry
+has atan, atan2, asin and acos. Js.MathExponential has exp, expm1, log
+and log1p. Js.MathHyperbolic has cosh, sinh, tanh, acosh, asinh and
+atanh. Js.MathRoots has cbrt and two-argument hypot.
+Js.FloatWords holds their bit access, and every coefficient is a typed
+Double constant, because FPC types an inexact untyped float constant as
+Extended and would compute its expression in x87 precision.
+
+`**` and Math.pow use Js.MathPower, Arm's optimized-routines pow as musl
+carries it, with its tables (Js.MathPowerTables) written as bit
+patterns. It follows the FMA form of that algorithm. Each FMA there only
+recovers a product's rounding error, which Dekker's two-product finds
+exactly. The result is correctly rounded but for rare cases: 3 of the
+632 powers of ten miss by one ulp, where glibc misses 2, and
+Math.pow(Math.PI, -100) gives the consensus value.
+
+`%` uses Js.FloatRemainder's exact shift-and-subtract remainder. The
+runtime's FMod was wrong once x / y passed 2^53 (1e100 % 10 gave
+4.86e83). Number::toString's shortest digits are exact for 16 and
+17 digits and for subnormals (Js.ShortestDigits, the Steele-White and
+Burger-Dybvig method on big integers, checked against Python's repr on
+20,000 doubles). The runtime rounds those digits from an 80-bit value
+and read them back with Val, which is not correctly rounded either, so
+Number.MIN_VALUE printed as 4.9e-324.
 
 Not there yet: structuredClone (a host matter), private names inside
 direct eval code, named time zones other than the host's own on the

@@ -131,7 +131,7 @@
       return size.width >= size.height ? "landscape-primary" : "portrait-primary";
     }
     get angle() { return 0; }
-    lock() { return Promise.reject(internal.domException("Screen orientation cannot be locked.", "NotSupportedError")); }
+    lock(orientation) { return Promise.reject(internal.domException("Screen orientation cannot be locked.", "NotSupportedError")); }
     unlock() {}
   }
   internal.finishInterface(ScreenOrientation, "ScreenOrientation");
@@ -338,7 +338,7 @@
   }
   internal.finishInterface(Crypto, "Crypto");
   let cryptoObject = null;
-  internal.defineGetter(global, "crypto", function () {
+  internal.defineReadonly(global, "crypto", function () {
     if (cryptoObject === null) cryptoObject = new Crypto(token);
     return cryptoObject;
   });

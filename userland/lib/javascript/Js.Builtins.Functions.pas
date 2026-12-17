@@ -57,6 +57,9 @@ function FunctionPrototypeItself(R: TJsRealm; const This: TJsValue; Args: PJsVal
 
 implementation
 
+uses
+  Js.Builtins.Reflect;
+
 function FunctionPrototypeCall(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 begin
@@ -188,6 +191,32 @@ begin
   Result := JsObjectValue(Bound);
 end;
 
+{ The name a NativeFunction's text may show: an accessor's "get " or
+  "set " and then a PropertyName (an IdentifierName, or a computed name
+  such as "[Symbol.iterator]"); '' for any other name (a bound
+  function's "bound f"), so the text always parses as the grammar's
+  NativeFunction. }
+function NativeFunctionName(const Name: string): string;
+var
+  Rest: string;
+  Index: Integer;
+begin
+  Result := '';
+  Rest := Name;
+  if (Copy(Rest, 1, 4) = 'get ') or (Copy(Rest, 1, 4) = 'set ') then
+    Rest := Copy(Rest, 5, MaxInt);
+  if Rest = '' then
+    Exit;
+  if (Rest[1] = '[') and (Rest[Length(Rest)] = ']') then
+    Exit(Name);
+  if Rest[1] in ['0'..'9'] then
+    Exit;
+  for Index := 1 to Length(Rest) do
+    if not (Rest[Index] in ['A'..'Z', 'a'..'z', '0'..'9', '$', '_', #128..#255]) then
+      Exit;
+  Result := Name;
+end;
+
 function FunctionPrototypeToString(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
   Callee: TJsNativeFunction; const NewTarget: TJsValue): TJsValue;
 var
@@ -207,9 +236,13 @@ begin
         Code.SourceFinish - Code.SourceStart))));
   end;
   Name := '';
-  NameValue := Target.GetValue(R, R.Atom(anName));
-  if JsIsString(NameValue) then
-    Name := StringToUtf8(R.Heap, JsAsString(NameValue));
+  { A bound function's or a proxy's text names nothing (no trap runs). }
+  if not (Target is TJsBoundFunction) and not (Target is TJsProxy) then
+  begin
+    NameValue := Target.GetValue(R, R.Atom(anName));
+    if JsIsString(NameValue) then
+      Name := NativeFunctionName(StringToUtf8(R.Heap, JsAsString(NameValue)));
+  end;
   Result := R.NewString('function ' + Name + '() { [native code] }');
 end;
 
