@@ -76,7 +76,6 @@ type
     procedure SkipBits(Count: Int64);
     { Count (0 to 32) bits. }
     function ReadBits(Count: LongInt): LongWord;
-    function ReadBits64(Count: LongInt): QWord;
     function ReadBool: Boolean;
     function ReadU32(const D0, D1, D2, D3: TJxlU32Distribution): LongWord;
     function ReadU64: QWord;
@@ -218,16 +217,6 @@ begin
   FBuffer := FBuffer shr Count;
   Dec(FBufferedBits, Count);
   Inc(FConsumed, Count);
-end;
-
-function TJxlBitReader.ReadBits64(Count: LongInt): QWord;
-var
-  Low: QWord;
-begin
-  if Count <= 32 then
-    Exit(ReadBits(Count));
-  Low := ReadBits(32);
-  Result := Low or (QWord(ReadBits(Count - 32)) shl 32);
 end;
 
 function TJxlBitReader.ReadBool: Boolean;

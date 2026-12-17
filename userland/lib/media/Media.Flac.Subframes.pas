@@ -108,6 +108,11 @@ begin
   Result := True;
 end;
 
+{ A damaged or hostile stream's predictions can overflow 64 bits: they
+  wrap, as in the reference decoder, and give noise, which is all such a
+  stream can give. }
+{$push}
+{$overflowchecks off}
 procedure RestoreFixed(Samples: PInt64; BlockSize, Order: Integer);
 var
   Index: Integer;
@@ -147,6 +152,7 @@ begin
     Samples[Index] := Samples[Index] + SarInt64(Sum, Shift);
   end;
 end;
+{$pop}
 
 function DecodeFlacSubframe(var Reader: TFlacBitReader; BlockSize, BitsPerSample: Integer;
   Samples: PInt64): Boolean;

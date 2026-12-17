@@ -286,7 +286,9 @@ begin
     Result.Left := Coordinate(2);
     Result.Top := Coordinate(3);
     Result.Zoom := Coordinate(4);
-    if Result.Zoom = 0 then
+    { Null (NaN here) or 0: keep the zoom. NaN is tested first, comparing
+      it traps with invalid-operation exceptions unmasked. }
+    if not IsNan(Result.Zoom) and (Result.Zoom = 0) then
       Result.Zoom := NaN;
   end
   else if (Kind = 'FitH') or (Kind = 'FitBH') then

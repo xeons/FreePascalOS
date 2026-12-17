@@ -415,9 +415,10 @@ begin
   else
     Track.Kind := mkUnknown;
   end;
-  if Fields.OutputSamplingFrequency > 0 then
+  { A rate under 1 or past an Integer is damage (Round trapped past it). }
+  if (Fields.OutputSamplingFrequency >= 1) and (Fields.OutputSamplingFrequency < High(Integer)) then
     Track.SampleRate := Round(Fields.OutputSamplingFrequency)
-  else if Fields.SamplingFrequency > 0 then
+  else if (Fields.SamplingFrequency >= 1) and (Fields.SamplingFrequency < High(Integer)) then
     Track.SampleRate := Round(Fields.SamplingFrequency)
   else if Track.Kind = mkAudio then
     Track.SampleRate := 8000;

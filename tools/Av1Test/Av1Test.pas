@@ -181,6 +181,23 @@ begin
   end;
 end;
 
+procedure RunCutSequenceHeaderCase(const StreamFile: string);
+var
+  Failure: string;
+begin
+  Failure := CheckCutSequenceHeader(FixtureDirectory + '/' + StreamFile);
+  if Failure = '' then
+  begin
+    Inc(Passed);
+    WriteLn('ok   a sequence header cut short leaves the one in force whole (', StreamFile, ')');
+  end
+  else
+  begin
+    Inc(Failed);
+    WriteLn('FAIL a sequence header cut short leaves the one in force whole (', StreamFile, '): ', Failure);
+  end;
+end;
+
 { Damaged copies of a stream: decoded or refused, never anything worse. }
 procedure RunFuzzCase(const Name, StreamFile: string);
 var
@@ -264,6 +281,8 @@ begin
       else
         RunCase(Fields[0], Fields[1], Fields[2], StrToInt(Fields[3]));
     end;
+    if (FuzzRounds = 0) and (OnlyName = '') then
+      RunCutSequenceHeaderCase('inter-good.ivf');
   finally
     Fields.Free;
     Lines.Free;

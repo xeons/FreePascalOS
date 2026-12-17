@@ -90,7 +90,8 @@ function IsNegativeDouble(Value: Double): Boolean;
 implementation
 
 uses
-  SysUtils;
+  SysUtils,
+  Json.DecimalConversion;
 
 const
   ExponentMask = QWord($7FF0000000000000);
@@ -146,46 +147,6 @@ begin
     Result := 0;
 end;
 
-{ Text (decimal digits in Val's syntax) read as a Double. Val reads into
-  the widest float there is (x87's 80 bits on x86-64) and a value past
-  the largest Double would raise an overflow only once it is stored,
-  maybe after the reading returned: so the range is checked in the wide
-  form first. Past MaxDouble plus half its spacing (2^1024 - 2^970,
-  where rounding to even goes up) is infinity. }
-function TextToDouble(const Text: string; out Value: Double): Boolean;
-var
-  Wide: ValReal;
-  Code: Integer;
-{$ifdef FPC_HAS_TYPE_EXTENDED}
-  Threshold: ValReal;
-{$endif}
-begin
-  Value := 0;
-  Wide := 0;
-  try
-    Val(Text, Wide, Code);
-  except
-    on EOverflow do
-      Exit(False);
-    on EUnderflow do
-      Exit(True);
-  end;
-  if Code <> 0 then
-    Exit(False);
-{$ifdef FPC_HAS_TYPE_EXTENDED}
-  Threshold := ValReal(BitsDouble(QWord($7FEFFFFFFFFFFFFF))) + ValReal(BitsDouble(QWord(1993) shl 52));
-  if Abs(Wide) >= Threshold then
-  begin
-    Value := PositiveInfinity;
-    if Wide < 0 then
-      Value := -Value;
-    Exit(True);
-  end;
-{$endif}
-  Value := Wide;
-  Result := True;
-end;
-
 function IsJsonNumberText(const Text: string; NonFinite: Boolean): Boolean;
 var
   Position, Count: Integer;
@@ -230,21 +191,18 @@ begin
   Result := Position > Count;
 end;
 
-{ A JSON number with a fraction or an exponent as a Double. Its value is
-  0.d1d2... x 10^Order with d1 its first significant digit: past
-  10^310 it is infinite, under 10^-330 zero, whatever the digits. In
-  between, Val reads the significant digits (at most 40, more than its
-  precision) with Order as the exponent, so that neither thousands of
-  digits nor an exponent of a billion reach it. }
+{ A JSON number with a fraction or an exponent as a Double, correctly
+  rounded. Its value is 0.d1d2... x 10^Order with d1 its first
+  significant digit: past 10^310 it is infinite, under 10^-330 zero,
+  whatever the digits, so an exponent of a billion costs nothing. The
+  significant digits past those that can matter only tell whether
+  something nonzero follows. }
 function FloatFromText(const Text: string): Double;
-const
-  MostDigits = 40;
 var
-  Position, Count, IntegerDigits, LeadingZeros: Integer;
-  Negative, SawSignificant, ExponentNegative: Boolean;
+  Position, Count, IntegerDigits, LeadingZeros, SignificantCount: Integer;
+  Negative, SawSignificant, ExponentNegative, Sticky: Boolean;
   Exponent, Order: Int64;
-  Significant: string;
-  Value: Double;
+  Significant: array[0..MostSignificantDigits - 1] of Char;
 
   procedure TakeDigit(Digit: Char);
   begin
@@ -257,8 +215,13 @@ var
       end;
       SawSignificant := True;
     end;
-    if Length(Significant) < MostDigits then
-      Significant := Significant + Digit;
+    if SignificantCount < MostSignificantDigits then
+    begin
+      Significant[SignificantCount] := Digit;
+      Inc(SignificantCount);
+    end
+    else if Digit <> '0' then
+      Sticky := True;
   end;
 
 begin
@@ -270,7 +233,8 @@ begin
   IntegerDigits := 0;
   LeadingZeros := 0;
   SawSignificant := False;
-  Significant := '';
+  SignificantCount := 0;
+  Sticky := False;
   while (Position <= Count) and (Text[Position] in ['0'..'9']) do
   begin
     TakeDigit(Text[Position]);
@@ -309,21 +273,9 @@ begin
   if not SawSignificant then
     Exit(SignedZero(Negative));
   Order := Int64(IntegerDigits) - LeadingZeros + Exponent;
-  if Order > 310 then
-  begin
-    if Negative then
-      Exit(-PositiveInfinity);
-    Exit(PositiveInfinity);
-  end;
-  if Order < -330 then
-    Exit(SignedZero(Negative));
-  while (Length(Significant) > 1) and (Significant[Length(Significant)] = '0') do
-    SetLength(Significant, Length(Significant) - 1);
-  if not TextToDouble('0.' + Significant + 'E' + IntToStr(Order), Value) then
-    Value := NotANumber;
+  Result := DecimalDigitsToDouble(@Significant[0], SignificantCount, Order - SignificantCount, Sticky);
   if Negative then
-    Value := -Value;
-  Result := Value;
+    Result := -Result;
 end;
 
 function JsonNumberFromText(const Text: string; out Number: TJsonNumberData): Boolean;
@@ -453,15 +405,9 @@ end;
 
 { Whether d.ddd x 10^Exponent reads back as Value. }
 function ReadsBackAs(const Digits: string; Exponent: Integer; Value: Double): Boolean;
-var
-  Check: Double;
-  Text: string;
 begin
-  Text := Digits[1];
-  if Length(Digits) > 1 then
-    Text := Text + '.' + Copy(Digits, 2, MaxInt);
-  Text := Text + 'E' + IntToStr(Exponent);
-  Result := TextToDouble(Text, Check) and (Check = Value);
+  Result := DoubleBits(DecimalDigitsToDouble(PChar(Digits), Length(Digits), Int64(Exponent) - (Length(Digits) - 1),
+    False)) = DoubleBits(Value);
 end;
 
 { The shortest digits of a positive finite Value and its exponent n

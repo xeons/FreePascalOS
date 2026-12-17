@@ -36,6 +36,7 @@ the host too. The JavaScript engine keeps its own JSON object
   Json.Scanner        the tokenizer everything reads through (resumable)
   Json.TreeBuilder    tokens to values, duplicate keys
   Json.Numbers        exact integers, Doubles with their text, shortest output
+  Json.DecimalConversion  decimal digits to the nearest Double
   Json.Escaping  Json.Utf8  Json.TextBuffers  Json.KeyIndex
   Json.ValueTrees (copies, equality)  Json.ValuePaths (dotted paths)
   Json.Options (TJsonReaderOptions, TJsonWriterOptions)  Json.Errors
@@ -93,10 +94,15 @@ only past Int64's range). Anything else is a Double and keeps the text
 it was read from, which the writer prefers: a big integer, a long
 decimal, `1.0` or `1e400` (+Infinity) are written back as they came;
 `-0` is a negative zero. Text past 10^310 or under 10^-330 is decided
-by its order of magnitude; otherwise Val reads at most 40 significant
-digits with the exponent adjusted, in the widest float there is, with
-the range checked before it is stored (x87's overflow would only trap
-later). Doubles are written in the shortest form that reads back
+by its order of magnitude; otherwise `Json.DecimalConversion` gives
+the nearest Double, ties to even, for every input (Val read into an
+Extended and rounded twice, one unit off about once in ten thousand
+long numbers): one exact multiplication or division when the digits
+and the power of ten are exact Doubles, an exact 128-bit product or
+quotient for up to 19 digits with an exponent within 27 of them, big
+integers otherwise (800 significant digits kept, the rest a sticky
+digit), and the result built from its bits so that nothing traps. The
+same reading checks the writer's shortest form. Doubles are written in the shortest form that reads back
 exactly, laid out as JavaScript's Number::toString lays it out (the
 search libjavascript uses, from the runtime's 17 correctly rounded
 digits), except that -0 stays `-0`. Numbers compare by value, so `1`,

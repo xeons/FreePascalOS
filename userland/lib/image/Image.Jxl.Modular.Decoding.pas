@@ -67,9 +67,6 @@ procedure DecodeJxlModularStream(Reader: TJxlBitReader; Image: TJxlModularImage;
   MaximumChannelSize: Int64; GlobalTree: TJxlModularTreeCode; UndoTransforms: Boolean;
   out State: TJxlModularStreamState);
 procedure JxlUndoModularTransforms(Image: TJxlModularImage; const State: TJxlModularStreamState);
-{ True when channel Index of Image is decoded by a stream whose
-  channels may be at most MaximumChannelSize a side. }
-function JxlChannelDecodedHere(Image: TJxlModularImage; Index: LongInt; MaximumChannelSize: Int64): Boolean;
 
 implementation
 
@@ -94,16 +91,6 @@ type
 procedure RaiseBadModular(const Detail: string);
 begin
   RaiseImageError(ImageErrorMalformed, 'JPEG XL modular: ' + Detail);
-end;
-
-function JxlChannelDecodedHere(Image: TJxlModularImage; Index: LongInt; MaximumChannelSize: Int64): Boolean;
-var
-  Channel: LongInt;
-begin
-  for Channel := Image.MetaChannelCount to Index do
-    if (Image[Channel].Width > MaximumChannelSize) or (Image[Channel].Height > MaximumChannelSize) then
-      Exit(False);
-  Result := True;
 end;
 
 procedure PrepareTree(const Nodes: TJxlTreeNodes; Code: TJxlEntropyCode; out Tree: TDecodingTree);

@@ -1179,7 +1179,7 @@ ARM64 boot, discovery, memory, exceptions, device tree, Raspberry Pi 4 and 5
 
 ### [Diagnostics](architecture/diagnostics.md)
 
-Heap checking, logging, back traces and crash reports, hangs, network diagnostics, kernel debug shell
+Heap checking, library fuzzing, logging, back traces and crash reports, hangs, network diagnostics, kernel debug shell
 
 - [Heap checking](architecture/diagnostics.md#heap-checking)
   - Switching it on ([in Heap checking](architecture/diagnostics.md#heap-checking))
@@ -1191,6 +1191,7 @@ Heap checking, logging, back traces and crash reports, hangs, network diagnostic
   - Kernel ([in Heap checking](architecture/diagnostics.md#heap-checking))
   - Tests ([in Heap checking](architecture/diagnostics.md#heap-checking))
   - Not done ([in Heap checking](architecture/diagnostics.md#heap-checking))
+- [Fuzzing the libraries on the host](architecture/diagnostics.md#fuzzing-the-libraries-on-the-host)
 - [Logging](architecture/diagnostics.md#logging)
   - What there was, and where it goes now ([in Logging](architecture/diagnostics.md#logging))
   - Records ([in Logging](architecture/diagnostics.md#logging))

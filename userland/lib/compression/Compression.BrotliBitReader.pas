@@ -99,8 +99,6 @@ type
     function TakeBytes(Target: PByte; Count: SizeInt): SizeInt;
     { Whole bytes not used yet, held or in the caller's piece. }
     function BytesLeft: SizeInt;
-    { Bytes of the caller's piece not taken in yet. }
-    function InputLeft: SizeInt;
   end;
 
 implementation
@@ -308,11 +306,6 @@ end;
 function TBrotliBitReader.BytesLeft: SizeInt;
 begin
   Result := FBitCount div 8 + (FCarryLength - FCarryPosition) + (FInputLength - FInputPosition);
-end;
-
-function TBrotliBitReader.InputLeft: SizeInt;
-begin
-  Result := FInputLength - FInputPosition;
 end;
 
 end.

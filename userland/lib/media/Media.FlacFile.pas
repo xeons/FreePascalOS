@@ -268,8 +268,10 @@ begin
         begin
           Point.Sample := Int64(BigEndian64(Body, Index * 18));
           Point.Offset := Int64(BigEndian64(Body, Index * 18 + 8));
-          { Placeholders are all ones. }
-          if Point.Sample = -1 then
+          { Placeholders are all ones. A sample or an offset past 63 bits
+            is damage: such an offset sent the reader to a negative
+            position, from where it looked for a frame a byte at a time. }
+          if (Point.Sample < 0) or (Point.Offset < 0) or (Point.Offset >= High(Int64) div 2) then
             Continue;
           SetLength(FSeekPoints, Length(FSeekPoints) + 1);
           FSeekPoints[High(FSeekPoints)] := Point;

@@ -105,7 +105,6 @@ type
     function LookupColorSpace(const Name: string): TPdfObject;
     function ColorSpaceFor(Value: TPdfObject): TPdfColorSpace;
     function FillTarget: TPaintTarget;
-    function StrokeTarget: TPaintTarget;
     function TargetFor(Alpha: Double): TPaintTarget;
     function StrokeParameters: TStrokeParameters;
     function Visible: Boolean;
@@ -258,11 +257,6 @@ end;
 function TPdfInterpreter.FillTarget: TPaintTarget;
 begin
   Result := TargetFor(FState.FillAlpha);
-end;
-
-function TPdfInterpreter.StrokeTarget: TPaintTarget;
-begin
-  Result := TargetFor(FState.StrokeAlpha);
 end;
 
 function TPdfInterpreter.StrokeParameters: TStrokeParameters;

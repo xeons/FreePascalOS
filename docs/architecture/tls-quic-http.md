@@ -217,7 +217,10 @@ critical extension and, where it says, allow digital signatures and TLS
 servers. A path is then searched from it to a trust anchor: each step
 to an anchor (first) or a sent certificate whose subject is the issuer
 before and whose key verifies its signature, trying every candidate in
-turn (cross-signed roots), at most 8 issuers; a sent certificate that
+turn (cross-signed roots), at most 8 issuers and at most 100 signature
+checks in all (sent certificates sharing one issuer name and key would
+otherwise be tried in every order, stalling the client: past the budget
+the check fails as chain too long); a sent certificate that
 is itself an anchor ends the path (so a pinned server certificate
 works). Each issuer must be an authority (basic constraints), may sign
 certificates (key usage), must be valid, must allow the path below it

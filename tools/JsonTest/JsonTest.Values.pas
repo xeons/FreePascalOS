@@ -579,6 +579,47 @@ begin
   Check(Failures = 0, 'twenty thousand random Doubles written shortest and read back exactly');
 end;
 
+{ Numbers read as the nearest Double, ties to even: each of these came
+  out one unit off when Val read them into an Extended first, and the
+  rest test each way to a Double (an exact product, 128 bits, big
+  integers) and the subnormal and overflow edges. }
+procedure TestCorrectRounding;
+type
+  TCase = record
+    Text: string;
+    Bits: QWord;
+  end;
+const
+  Cases: array[0..11] of TCase = (
+    (Text: '83e25'; Bits: QWord($4585747ab143e353)),
+    (Text: '9.01804528138e+37'; Bits: QWord($47d0f607e68f4b1f)),
+    (Text: '-8676097e-28'; Bits: QWord($bb906380c93e0161)),
+    (Text: '535784487150105066e-25'; Bits: QWord($3e6cc3c41356057b)),
+    (Text: '9007199254740993.0'; Bits: QWord($4340000000000000)),
+    (Text: '9007199254740995.0'; Bits: QWord($4340000000000002)),
+    (Text: '4.9e-324'; Bits: QWord($0000000000000001)),
+    (Text: '2.4703282292062328e-324'; Bits: QWord($0000000000000001)),
+    (Text: '2.4703282292062327e-324'; Bits: QWord($0000000000000000)),
+    (Text: '1.7976931348623158e308'; Bits: QWord($7fefffffffffffff)),
+    (Text: '2.2250738585072011e-308'; Bits: QWord($000fffffffffffff)),
+    (Text: '0.1'; Bits: QWord($3fb999999999999a)));
+var
+  Index: Integer;
+  Number: TJsonNumberData;
+  Value: Double;
+  Wrong: string;
+begin
+  Wrong := '';
+  for Index := 0 to High(Cases) do
+  begin
+    JsonNumberFromText(Cases[Index].Text, Number);
+    Value := JsonNumberAsDouble(Number);
+    if PQWord(@Value)^ <> Cases[Index].Bits then
+      Wrong := Wrong + ' ' + Cases[Index].Text;
+  end;
+  Check(Wrong = '', 'numbers read as the nearest Double' + Wrong);
+end;
+
 procedure RunValueTests;
 begin
   TestBuilding;
@@ -589,6 +630,7 @@ begin
   TestWriter;
   TestRoundTrips;
   TestNumbers;
+  TestCorrectRounding;
 end;
 
 end.

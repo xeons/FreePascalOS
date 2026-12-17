@@ -1,6 +1,6 @@
 # Diagnostics
 
-<!-- summary: Heap checking, logging, back traces and crash reports, hangs, network diagnostics, kernel debug shell -->
+<!-- summary: Heap checking, library fuzzing, logging, back traces and crash reports, hangs, network diagnostics, kernel debug shell -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -199,6 +199,31 @@ an unmapped guard page, freed pages unmapped). The region tree would hold
 a region per block, but first-fit reuse would not keep freed addresses
 unused; it needs a reserve / commit / decommit system call first (see
 TODO.md).
+
+## Fuzzing the libraries on the host
+
+`make library-fuzz` (`tools/LibraryFuzz`, not part of `make test`) runs
+the parsers of the libraries that read untrusted input over mutated
+copies of their host tests' fixtures and of suites downloaded into
+`~/Downloads/sources`: image, compression (inflate, Brotli, zstd in
+uneven pieces), json, xml (with validation, canonical form, XPath),
+svg, pdf (opened, drawn, searched as the PDF test does), font, archive
+(zip and tar, extracted to nowhere), wasm (compiled, instantiated, its
+exports called under a watchdog), media (demuxers, decoders, seeking)
+and protocols (TLS handshake messages and certificates, HPACK, QPACK,
+QUIC frames and transport parameters, HTTP/1 heads and chunks,
+WebSocket and HTTP/3 frames, SSH keys and certificates, URLs, PEM; its
+seeds come from `make-protocol-seeds.py`). The libraries are compiled
+with range, overflow and stack checks, and the fuzzer's memory manager
+(`Fuzz.GuardedHeap`) puts every block of 128 bytes or more at the end
+of its own pages before an unmapped guard page and keeps freed blocks
+unmapped for a while, so pointer overruns and use after free fault
+where they happen. A finding is an exception the library does not
+raise on purpose, a hang (10 seconds), or heap growth that repeats when
+the input is read twice; each is saved under
+`build/tools/fuzz/<target>` and replayed with a back trace by
+`LibraryFuzz --replay <target> <file>`. Each run is capped by
+`ulimit -v` (FUZZ_MEMORY_KIB) and a time limit (FUZZ_SECONDS).
 
 ## Logging
 

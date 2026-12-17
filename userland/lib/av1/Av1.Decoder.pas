@@ -151,15 +151,29 @@ end;
 
 procedure TAv1Decoder.DecodeObu(ObuType, TemporalId, SpatialId: Integer; Data: PByte; Size: Integer);
 var
+  Parsed: TSequenceHeader;
   Reader: TBitReader;
   HeaderBytes: Integer;
 begin
   InitializeBitReader(Reader, Data, Size);
   case ObuType of
     OBU_SEQUENCE_HEADER:
+      { Within a frame (after its header, before its last tile group) a
+        sequence header must repeat the one in force: it is read but not
+        taken. Taking it let a damaged stream change the planes or the
+        bit depth under a frame already allocated (a chroma plane the
+        picture does not have was written). }
       begin
-        ParseSequenceHeader(Reader, FSequence);
-        FHaveSequence := True;
+        { Read whole before it is taken: a header that fails half way
+          left the one in force half overwritten (no planes, while
+          frames went on being decoded with it). }
+        Parsed := Default(TSequenceHeader);
+        ParseSequenceHeader(Reader, Parsed);
+        if not FSeenFrameHeader then
+        begin
+          FSequence := Parsed;
+          FHaveSequence := True;
+        end;
       end;
     OBU_TEMPORAL_DELIMITER:
       FSeenFrameHeader := False;

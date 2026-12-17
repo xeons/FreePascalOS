@@ -45,7 +45,8 @@ uses
   Media.Packets,
   Media.Demuxers,
   Media.Containers,
-  Media.Mp4;
+  Media.Mp4,
+  Media.Ebml;
 
 type
   TExpectedPacket = record
@@ -587,6 +588,100 @@ begin
   Check(Good, Name + ': cut short and damaged copies read without crashing');
 end;
 
+{ Matroska floats a stream may hold that no muxer writes: a duration and
+  a sampling frequency near the largest Double (the product with the
+  timestamp scale, and Round, trapped), a frequency under 1, and a
+  signalling NaN Single (widening it trapped). The file opens, the
+  duration unknown and the rate a usable one. }
+procedure TestDamagedMatroskaFloats(const Directory: string);
+const
+  LargestDouble: array[0..7] of Byte = ($7F, $EF, $FF, $FF, $FF, $FF, $FF, $FF);
+  Tenth: array[0..7] of Byte = ($3F, $B9, $99, $99, $99, $99, $99, $9A);
+var
+  Original, Data: TBytes;
+  Source: TFileStream;
+  Demuxer: TMediaDemuxer;
+  DurationAt, FrequencyAt, Round_: Integer;
+  Good: Boolean;
+  Reader: TEbmlReader;
+  Raw: TBytesStream;
+
+  function Find(const Pattern: array of Byte): Integer;
+  var
+    Index, Inner: Integer;
+  begin
+    for Index := 0 to Length(Original) - Length(Pattern) do
+    begin
+      Inner := 0;
+      while (Inner <= High(Pattern)) and (Original[Index + Inner] = Pattern[Inner]) do
+        Inc(Inner);
+      if Inner > High(Pattern) then
+        Exit(Index + Length(Pattern));
+    end;
+    Result := -1;
+  end;
+
+begin
+  Source := TFileStream.Create(Directory + 'opus.webm', fmOpenRead or fmShareDenyNone);
+  try
+    Original := nil;
+    SetLength(Original, Source.Size);
+    Source.ReadBuffer(Original[0], Length(Original));
+  finally
+    Source.Free;
+  end;
+  { Duration (0x4489) and SamplingFrequency (0xB5), 8-byte floats. }
+  DurationAt := Find([$44, $89, $88]);
+  FrequencyAt := Find([$B5, $88]);
+  if (DurationAt < 0) or (FrequencyAt < 0) then
+  begin
+    Check(False, 'opus.webm has an 8-byte duration and sampling frequency');
+    Exit;
+  end;
+  Good := True;
+  for Round_ := 0 to 1 do
+  begin
+    Data := Copy(Original);
+    Move(LargestDouble[0], Data[DurationAt], 8);
+    if Round_ = 0 then
+      Move(LargestDouble[0], Data[FrequencyAt], 8)
+    else
+      Move(Tenth[0], Data[FrequencyAt], 8);
+    try
+      Demuxer := OpenMediaStream(TBytesStream.Create(Data), True);
+      try
+        Good := Good and (Demuxer.Duration <= 0) and (Demuxer.Tracks[0].SampleRate >= 1);
+      finally
+        Demuxer.Free;
+      end;
+    except
+      on Error: Exception do
+      begin
+        WriteLn('  ', Error.ClassName, ': ', Error.Message);
+        Good := False;
+      end;
+    end;
+  end;
+  { A 4-byte float holding a signalling NaN. }
+  Raw := TBytesStream.Create(TBytes.Create($7F, $80, $00, $01));
+  Reader := TEbmlReader.Create(Raw);
+  try
+    try
+      Good := Good and (Reader.ReadFloat(4) = 0);
+    except
+      on Error: Exception do
+      begin
+        WriteLn('  ', Error.ClassName, ': ', Error.Message);
+        Good := False;
+      end;
+    end;
+  finally
+    Reader.Free;
+    Raw.Free;
+  end;
+  Check(Good, 'matroska floats past Double''s and Integer''s range, and a signalling NaN, read without a trap');
+end;
+
 procedure RunContainerTests(const FixtureRoot: string);
 var
   Directory, Line: string;
@@ -614,6 +709,7 @@ begin
   finally
     Lines.Free;
   end;
+  TestDamagedMatroskaFloats(Directory);
 end;
 
 end.

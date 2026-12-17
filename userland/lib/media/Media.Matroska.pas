@@ -229,6 +229,8 @@ begin
 end;
 
 procedure TMatroskaDemuxer.ReadInfo(EndAt: Int64);
+const
+  LongestDuration = 9.0e18;
 var
   Element: TEbmlElement;
   InfoDuration: Double;
@@ -244,8 +246,10 @@ begin
   end;
   if FTimestampScale <= 0 then
     FTimestampScale := 1000000;
-  if InfoDuration >= 0 then
-    FDuration := Round(InfoDuration * FTimestampScale / 1000);
+  { A duration past what microseconds in an Int64 hold is unknown (the
+  product overflowed, or Round trapped, on such a value). }
+  if (InfoDuration >= 0) and (InfoDuration < LongestDuration / (FTimestampScale / 1000)) then
+    FDuration := Round(InfoDuration * (FTimestampScale / 1000));
 end;
 
 function GreatestCommonDivisor(A, B: Int64): Int64;
