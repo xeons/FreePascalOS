@@ -55,7 +55,11 @@ type
   end;
 
 function DirectoryFoldsCase(Directory: PExtNode): Boolean;
-function OpenNameKey(Directory: PExtNode; Name: PByte; Length: LongWord; out Key: PNameKey): TFileSystemStatus;
+{ ExactOnly: the name must match byte for byte, even in a folder that
+  folds case (to remove one name of two that fold the same, as a rename
+  that only changes case leaves for a moment). }
+function OpenNameKey(Directory: PExtNode; Name: PByte; Length: LongWord; out Key: PNameKey;
+  ExactOnly: Boolean = False): TFileSystemStatus;
 procedure CloseNameKey(Key: PNameKey);
 function NameKeyMatches(Key: PNameKey; Name: PByte; Length: LongWord): Boolean;
 { Whether Name may be added to Directory (strict encoding refuses what
@@ -79,14 +83,15 @@ begin
     ((InodeRecord(Directory)^.Flags and InodeFlagCaseFold) <> 0);
 end;
 
-function OpenNameKey(Directory: PExtNode; Name: PByte; Length: LongWord; out Key: PNameKey): TFileSystemStatus;
+function OpenNameKey(Directory: PExtNode; Name: PByte; Length: LongWord; out Key: PNameKey;
+  ExactOnly: Boolean): TFileSystemStatus;
 begin
   Key := PNameKey(AllocateKernelMemory(SizeOf(TNameKey)));
   if Key = nil then
     Exit(StatusOutOfMemory);
   Key^.Name := Name;
   Key^.Length := Length;
-  Key^.MatchesFolded := DirectoryFoldsCase(Directory) and
+  Key^.MatchesFolded := not ExactOnly and DirectoryFoldsCase(Directory) and
     FoldUtf8(Name, Length, @Key^.Folded[0], MaximumFoldedLength, Key^.FoldedLength);
   Result := StatusSuccess;
 end;

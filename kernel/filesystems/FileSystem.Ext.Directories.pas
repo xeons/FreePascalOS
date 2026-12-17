@@ -218,7 +218,8 @@ begin
 end;
 
 { Searches every block in turn. }
-function FindLinearly(Directory: PExtNode; Name: PChar; out Entry: TExtDirectoryEntry): TFileSystemStatus;
+function FindLinearly(Directory: PExtNode; Name: PChar; out Entry: TExtDirectoryEntry;
+  ExactOnly: Boolean = False): TFileSystemStatus;
 var
   Ext: PExtVolume;
   NameLength: LongWord;
@@ -233,7 +234,7 @@ begin
   Ext := ExtVolumeOf(@Directory^.Common);
   NameLength := TextLength(Name);
   BlockCount := DirectoryBlockCount(Directory);
-  Result := OpenNameKey(Directory, PByte(Name), NameLength, Key);
+  Result := OpenNameKey(Directory, PByte(Name), NameLength, Key, ExactOnly);
   if Result <> StatusSuccess then
     Exit;
   LogicalBlock := 0;
@@ -530,14 +531,20 @@ begin
     Exit;
   { Through the index only: changing a directory whose index is damaged
     would make it worse. }
+  { The very name first: in a folder that folds case another may fold
+    the same (a rename that changes only case adds it before this goes). }
   if DirectoryUsesIndex(Directory) then
   begin
-    Result := FindIndexedEntry(Directory, PByte(Name), TextLength(Name), Indexed);
+    Result := FindIndexedEntry(Directory, PByte(Name), TextLength(Name), Indexed, True);
+    if (Result = StatusNotFound) and DirectoryFoldsCase(Directory) then
+      Result := FindIndexedEntry(Directory, PByte(Name), TextLength(Name), Indexed);
     Offset := QWord(Indexed.LogicalBlock) * Ext^.BlockSize + Indexed.OffsetInBlock;
   end
   else
   begin
-    Result := FindLinearly(Directory, Name, Entry);
+    Result := FindLinearly(Directory, Name, Entry, True);
+    if (Result = StatusNotFound) and DirectoryFoldsCase(Directory) then
+      Result := FindLinearly(Directory, Name, Entry);
     Offset := Entry.Offset;
   end;
   if Result <> StatusSuccess then

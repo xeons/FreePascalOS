@@ -85,7 +85,7 @@ function StoreIndexRoot(Directory: PExtNode; PhysicalBlock: QWord; Buffer: PByte
   StatusCorrupted if the index is damaged (the caller may read the
   directory linearly instead). }
 function FindIndexedEntry(Directory: PExtNode; Name: PByte; NameLength: LongWord;
-  out Found: TIndexedEntry): TFileSystemStatus;
+  out Found: TIndexedEntry; ExactOnly: Boolean = False): TFileSystemStatus;
 
 { Adds a record for Name, splitting leaves and index nodes as needed. }
 function AddIndexedEntry(Directory: PExtNode; Name: PByte; NameLength: LongWord; InodeNumber: LongWord;
@@ -534,7 +534,7 @@ begin
 end;
 
 function FindIndexedEntry(Directory: PExtNode; Name: PByte; NameLength: LongWord;
-  out Found: TIndexedEntry): TFileSystemStatus;
+  out Found: TIndexedEntry; ExactOnly: Boolean): TFileSystemStatus;
 var
   Path: TIndexPath;
   IsFound: Boolean;
@@ -543,7 +543,7 @@ var
   Key: PNameKey;
 begin
   FillMemory(@Found, SizeOf(Found), 0);
-  Result := OpenNameKey(Directory, Name, NameLength, Key);
+  Result := OpenNameKey(Directory, Name, NameLength, Key, ExactOnly);
   if Result <> StatusSuccess then
     Exit;
   Result := ProbeIndex(Directory, Name, NameLength, Path);
