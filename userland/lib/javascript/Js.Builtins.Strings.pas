@@ -118,10 +118,37 @@ type
   TUnitBuilder = record
     Units: array of Word;
     Count: Integer;
+    { The most units it may hold: what a string can, and no more than
+      the heap's memory limit leaves room for. }
+    Limit: Int64;
+    { More than Limit was added (and left out). }
+    TooLong: Boolean;
   end;
+
+procedure StartBuilder(R: TJsRealm; out Builder: TUnitBuilder);
+var
+  Room: Int64;
+begin
+  Builder.Units := nil;
+  Builder.Count := 0;
+  Builder.TooLong := False;
+  Builder.Limit := JsMaximumStringLength;
+  if R.Heap.MemoryLimit > 0 then
+  begin
+    { The units, their copy as the string, and growing room. }
+    Room := (R.Heap.MemoryLimit - R.Heap.BytesAllocated) div 6;
+    if Room < Builder.Limit then
+      Builder.Limit := Max(Room, 0);
+  end;
+end;
 
 procedure AddUnit(var Builder: TUnitBuilder; Value: Word); inline;
 begin
+  if Builder.Count >= Builder.Limit then
+  begin
+    Builder.TooLong := True;
+    Exit;
+  end;
   if Builder.Count >= Length(Builder.Units) then
     SetLength(Builder.Units, Length(Builder.Units) * 2 + 16);
   Builder.Units[Builder.Count] := Value;
@@ -132,6 +159,11 @@ procedure AddString(var Builder: TUnitBuilder; Text: TJsString; Start, Count: In
 var
   Index: Integer;
 begin
+  if Int64(Builder.Count) + Count > Builder.Limit then
+  begin
+    Builder.TooLong := True;
+    Exit;
+  end;
   if Builder.Count + Count > Length(Builder.Units) then
     SetLength(Builder.Units, (Builder.Count + Count) * 2 + 16);
   for Index := 0 to Count - 1 do
@@ -139,11 +171,27 @@ begin
   Inc(Builder.Count, Count);
 end;
 
+{ nil (a RangeError thrown) when it is too long. }
 function BuildString(R: TJsRealm; const Builder: TUnitBuilder): TJsString;
 begin
+  if Builder.TooLong then
+  begin
+    R.ThrowRangeError('Invalid string length');
+    Exit(nil);
+  end;
   if Builder.Count = 0 then
     Exit(R.Runtime.EmptyString);
   Result := NewUtf16String(R.Heap, @Builder.Units[0], Builder.Count);
+end;
+
+function BuiltValue(R: TJsRealm; const Builder: TUnitBuilder): TJsValue;
+var
+  Built: TJsString;
+begin
+  Built := BuildString(R, Builder);
+  if Built = nil then
+    Exit(JsException);
+  Result := JsStringValue(Built);
 end;
 
 { The constructor and statics }
@@ -185,15 +233,14 @@ var
 begin
   if (ArgCount = 1) and JsIsInteger(Args^[0]) then
     Exit(JsStringValue(R.Runtime.CharacterString(Word(JsAsInteger(Args^[0])))));
-  Builder.Units := nil;
-  Builder.Count := 0;
+  StartBuilder(R, Builder);
   for Index := 0 to ArgCount - 1 do
   begin
     if not ToUint32(R, Args^[Index], Unsigned) then
       Exit(JsException);
     AddUnit(Builder, Word(Unsigned));
   end;
-  Result := JsStringValue(BuildString(R, Builder));
+  Result := BuiltValue(R, Builder);
 end;
 
 function StringFromCodePoint(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -204,8 +251,7 @@ var
   Number: Double;
   CodePoint: LongWord;
 begin
-  Builder.Units := nil;
-  Builder.Count := 0;
+  StartBuilder(R, Builder);
   for Index := 0 to ArgCount - 1 do
   begin
     if not ToDouble(R, Args^[Index], Number) then
@@ -222,7 +268,7 @@ begin
     else
       AddUnit(Builder, CodePoint);
   end;
-  Result := JsStringValue(BuildString(R, Builder));
+  Result := BuiltValue(R, Builder);
 end;
 
 function StringRaw(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -576,8 +622,7 @@ begin
     Exit(JsStringValue(Text));
   if MaximumLength > JsMaximumStringLength then
     Exit(R.ThrowRangeError('Invalid string length'));
-  Builder.Units := nil;
-  Builder.Count := 0;
+  StartBuilder(R, Builder);
   FillCount := MaximumLength - Text.Length;
   if Callee.Magic = 1 then
     AddString(Builder, Text, 0, Text.Length);
@@ -585,7 +630,7 @@ begin
     AddUnit(Builder, Filler.CharAt(Index mod Filler.Length));
   if Callee.Magic = 0 then
     AddString(Builder, Text, 0, Text.Length);
-  Result := JsStringValue(BuildString(R, Builder));
+  Result := BuiltValue(R, Builder);
 end;
 
 function StringRepeat(R: TJsRealm; const This: TJsValue; Args: PJsValueArray; ArgCount: Integer;
@@ -722,8 +767,7 @@ var
   Capture, GroupName: TJsValue;
   Piece: TJsString;
 begin
-  Builder.Units := nil;
-  Builder.Count := 0;
+  StartBuilder(R, Builder);
   Replacement.Flatten(R.Heap);
   Text.Flatten(R.Heap);
   Matched.Flatten(R.Heap);
@@ -900,8 +944,7 @@ begin
   end;
   if Count = 0 then
     Exit(JsStringValue(Text));
-  Builder.Units := nil;
-  Builder.Count := 0;
+  StartBuilder(R, Builder);
   Previous := 0;
   NoCaptures := nil;
   for Index := 0 to Count - 1 do
@@ -920,13 +963,17 @@ begin
         Exit(JsException);
     end
     else
+    begin
       Piece := GetSubstitution(R, Search, Text, Positions[Index], NoCaptures, JsUndefined, Replacement);
+      if Piece = nil then
+        Exit(JsException);
+    end;
     Piece.Flatten(R.Heap);
     AddString(Builder, Piece, 0, Piece.Length);
     Previous := Positions[Index] + Search.Length;
   end;
   AddString(Builder, Text, Previous, Text.Length - Previous);
-  Result := JsStringValue(BuildString(R, Builder));
+  Result := BuiltValue(R, Builder);
 end;
 
 { match (0), matchAll (1), search (2): with a string pattern a RegExp is
@@ -1099,8 +1146,7 @@ begin
   Text := ThisString(R, This, 'isWellFormed');
   if Text = nil then
     Exit(JsException);
-  Builder.Units := nil;
-  Builder.Count := 0;
+  StartBuilder(R, Builder);
   Lone := False;
   Index := 0;
   while Index < Text.Length do
@@ -1129,7 +1175,7 @@ begin
     Exit(JsBoolean(not Lone));
   if not Lone then
     Exit(JsStringValue(Text));
-  Result := JsStringValue(BuildString(R, Builder));
+  Result := BuiltValue(R, Builder);
 end;
 
 procedure InstallString(R: TJsInterpreterRealm);
