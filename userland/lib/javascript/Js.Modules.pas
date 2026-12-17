@@ -678,6 +678,11 @@ begin
         Exit;
       if Module.RequestedModules[Index] <> nil then
         InnerModuleLoading(Graph, Module.RequestedModules[Index])
+      else if Module.Requests[Index].Unsupported <> '' then
+      begin
+        FailLoad(Graph, JsObjectValue(FRealm.NewError(ekSyntax, UTF8Encode(Module.Requests[Index].Unsupported))));
+        Exit;
+      end
       else if not Resolve(UTF8Encode(Module.Requests[Index].Specifier), Module.Key, Key, Error) then
       begin
         FailLoad(Graph, Error);

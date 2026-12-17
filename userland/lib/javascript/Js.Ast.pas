@@ -354,10 +354,13 @@ type
   end;
 
   { A module request: the specifier and whether it asks for JSON
-    (with type "json"). }
+    (with type "json"); Unsupported is the error of an attribute this
+    host does not support ('' when there is none), thrown when the
+    module's requests are loaded. }
   TJsModuleRequestEntry = record
     Specifier: UnicodeString;
     Json: Boolean;
+    Unsupported: UnicodeString;
   end;
 
   { import ImportName as LocalName from Request; ImportName '*' with
@@ -393,7 +396,7 @@ type
     { export * from: the requests. }
     StarExports: array of Integer;
     { The request for Specifier (made the first time). }
-    function AddRequest(const Specifier: UnicodeString; Json: Boolean): Integer;
+    function AddRequest(const Request: TJsModuleRequestEntry): Integer;
     function AddImport(Request: Integer; const ImportName, LocalName: UnicodeString; IsNamespace: Boolean;
       Variable: TJsVariable): Integer;
     function HasExport(const Name: UnicodeString): Boolean;
@@ -495,17 +498,17 @@ end;
 
 { TJsModuleSyntax }
 
-function TJsModuleSyntax.AddRequest(const Specifier: UnicodeString; Json: Boolean): Integer;
+function TJsModuleSyntax.AddRequest(const Request: TJsModuleRequestEntry): Integer;
 var
   Index: Integer;
 begin
   for Index := 0 to High(Requests) do
-    if (Requests[Index].Specifier = Specifier) and (Requests[Index].Json = Json) then
+    if (Requests[Index].Specifier = Request.Specifier) and (Requests[Index].Json = Request.Json) and
+      (Requests[Index].Unsupported = Request.Unsupported) then
       Exit(Index);
   Result := Length(Requests);
   SetLength(Requests, Result + 1);
-  Requests[Result].Specifier := Specifier;
-  Requests[Result].Json := Json;
+  Requests[Result] := Request;
 end;
 
 function TJsModuleSyntax.AddImport(Request: Integer; const ImportName, LocalName: UnicodeString;

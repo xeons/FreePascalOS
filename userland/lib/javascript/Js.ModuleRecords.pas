@@ -71,6 +71,8 @@ type
   TJsModuleRequest = record
     Specifier: UnicodeString;
     Json: Boolean;
+    { The SyntaxError's message for an unsupported import attribute. }
+    Unsupported: UnicodeString;
   end;
 
   TJsModuleImport = record

@@ -1052,6 +1052,7 @@ begin
   begin
     Module.Requests[Index].Specifier := Syntax.Requests[Index].Specifier;
     Module.Requests[Index].Json := Syntax.Requests[Index].Json;
+    Module.Requests[Index].Unsupported := Syntax.Requests[Index].Unsupported;
   end;
   SetLength(Module.Imports, Length(Syntax.Imports));
   SetLength(Module.ImportBindings, Length(Syntax.Imports));
