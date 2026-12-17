@@ -303,6 +303,9 @@ begin
   Node^.Common.Volume := Directory^.Volume;
   Node^.InodeNumber := InodeNumber;
   InitializeInode(Node, Kind);
+  { Folders in a case-insensitive folder are case-insensitive too. }
+  if (Kind = NodeKindDirectory) and ((InodeRecord(Parent)^.Flags and InodeFlagCaseFold) <> 0) then
+    InodeRecord(Node)^.Flags := InodeRecord(Node)^.Flags or InodeFlagCaseFold;
 
   case Kind of
     NodeKindDirectory:

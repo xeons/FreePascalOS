@@ -107,7 +107,7 @@ const
 
   { Incompatible features that prevent writing. }
   WriteBlockingIncompatibleFeatures = IncompatibleNeedsRecovery or
-    IncompatibleMultipleMountProtection or IncompatibleEncryption or IncompatibleCaseFolding;
+    IncompatibleMultipleMountProtection or IncompatibleEncryption;
 
   { Read-only compatible features this driver keeps consistent. }
   WritableReadOnlyCompatibleFeatures = ReadOnlyCompatibleSparseSuper or ReadOnlyCompatibleLargeFile or
@@ -128,6 +128,11 @@ const
   GoodOldFirstInode = 11;
   ChecksumTypeCrc32c = 1;
   ChecksumTypeOffset = $175;
+  { Case folding: the encoding (1: UTF-8, Unicode 12.1) and its flags. }
+  SuperblockEncodingOffset = $27C;
+  SuperblockEncodingFlagsOffset = $27E;
+  EncodingUtf8Version12 = 1;
+  EncodingFlagStrict = 1;
 
 var
   Driver: TFileSystemDriver;
@@ -326,6 +331,8 @@ begin
     ReportReadOnlyReason(Volume, 'it uses features that cannot be written yet')
   else if (Superblock.FeatureReadOnlyCompatible and not WritableReadOnlyCompatibleFeatures) <> 0 then
     ReportReadOnlyReason(Volume, 'it has read-only compatible features that are not supported')
+  else if HasIncompatibleFeature(Ext, IncompatibleCaseFolding) and not Ext^.FoldsCase then
+    ReportReadOnlyReason(Volume, 'its file name encoding is unknown')
   else if Superblock.LogClusterSize <> Superblock.LogBlockSize then
     ReportReadOnlyReason(Volume, 'clusters larger than blocks (bigalloc) are not supported')
   else if (Superblock.State and StateHasErrors) <> 0 then
@@ -604,6 +611,12 @@ begin
   CopyMemory(@Ext^.HashSeed[0], @Superblock.HashSeed[0], SizeOf(Ext^.HashSeed));
   Ext^.DefaultHashVersion := Superblock.DefaultHashVersion;
   Ext^.HashIsUnsigned := (PLongWord(@SuperblockBytes[SuperblockFlagsOffset])^ and SuperblockFlagUnsignedHash) <> 0;
+  if HasIncompatibleFeature(Ext, IncompatibleCaseFolding) and
+     (PWord(@SuperblockBytes[SuperblockEncodingOffset])^ = EncodingUtf8Version12) then
+  begin
+    Ext^.FoldsCase := True;
+    Ext^.FoldingIsStrict := (PWord(@SuperblockBytes[SuperblockEncodingFlagsOffset])^ and EncodingFlagStrict) <> 0;
+  end;
   Ext^.HasMetadataChecksums :=
     (Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleMetadataChecksum) <> 0;
   Ext^.HasGroupDescriptorChecksums :=

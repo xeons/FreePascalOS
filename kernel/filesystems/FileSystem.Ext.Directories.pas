@@ -79,6 +79,7 @@ uses
   FileSystem.Ext.Blocks,
   FileSystem.Ext.DirectoryBlocks,
   FileSystem.Ext.DirectoryIndex,
+  FileSystem.Ext.DirectoryNames,
   FileSystem.Ext.InlineData;
 
 { --- Reading --------------------------------------------------------- }
@@ -126,18 +127,19 @@ end;
 function FindInlineEntry(Directory: PExtNode; Name: PChar; out Entry: TExtDirectoryEntry): TFileSystemStatus;
 var
   Cursor: TDirectoryCursor;
-  NameLength: LongWord;
+  Key: PNameKey;
 begin
-  NameLength := TextLength(Name);
+  Result := OpenNameKey(Directory, PByte(Name), TextLength(Name), Key);
+  if Result <> StatusSuccess then
+    Exit;
   Cursor.Position := 0;
   Cursor.Extra := 0;
   repeat
     Result := NextInlineEntry(Directory, Cursor, True, Entry);
     if Result = StatusEndOfDirectory then
-      Exit(StatusNotFound);
-    if Result <> StatusSuccess then
-      Exit;
-  until (Entry.NameLength = NameLength) and MemoryIsEqual(@Entry.Name[0], Name, NameLength);
+      Result := StatusNotFound;
+  until (Result <> StatusSuccess) or NameKeyMatches(Key, @Entry.Name[0], Entry.NameLength);
+  CloseNameKey(Key);
 end;
 
 function NextDirectoryEntry(Directory: PExtNode; var Cursor: TDirectoryCursor;
@@ -208,12 +210,11 @@ begin
   FreeKernelMemory(Buffer);
 end;
 
-{ The name of a record matches Name. }
-function RecordNameMatches(Buffer: PByte; const Item: TDirectoryRecord; Name: PChar;
-  NameLength: LongWord): Boolean;
+{ The name of a record matches the name looked for. }
+function RecordNameMatches(Buffer: PByte; const Item: TDirectoryRecord; Key: PNameKey): Boolean;
 begin
-  Result := (Item.InodeNumber <> 0) and (Item.NameLength = NameLength) and
-    MemoryIsEqual(Buffer + Item.Offset + DirectoryEntryHeaderSize, Name, NameLength);
+  Result := (Item.InodeNumber <> 0) and
+    NameKeyMatches(Key, Buffer + Item.Offset + DirectoryEntryHeaderSize, Item.NameLength);
 end;
 
 { Searches every block in turn. }
@@ -227,25 +228,33 @@ var
   PhysicalBlock: QWord;
   Offset: LongWord;
   Item: TDirectoryRecord;
+  Key: PNameKey;
 begin
   Ext := ExtVolumeOf(@Directory^.Common);
   NameLength := TextLength(Name);
   BlockCount := DirectoryBlockCount(Directory);
+  Result := OpenNameKey(Directory, PByte(Name), NameLength, Key);
+  if Result <> StatusSuccess then
+    Exit;
   LogicalBlock := 0;
   while LogicalBlock < BlockCount do
   begin
     Result := LoadDirectoryBlock(Directory, LogicalBlock, DirectoryBlockEither, True, Buffer, PhysicalBlock);
     if Result <> StatusSuccess then
+    begin
+      CloseNameKey(Key);
       Exit;
+    end;
     Offset := 0;
     while Offset < Ext^.BlockSize do
     begin
       if not ReadRecordAt(Ext, Buffer, Offset, LongWord(Ext^.BlockSize), Item) then
       begin
         FreeKernelMemory(Buffer);
+        CloseNameKey(Key);
         Exit(StatusCorrupted);
       end;
-      if RecordNameMatches(Buffer, Item, Name, NameLength) then
+      if RecordNameMatches(Buffer, Item, Key) then
       begin
         CopyMemory(@Entry.Name[0], Name, NameLength);
         Entry.Name[NameLength] := #0;
@@ -254,6 +263,7 @@ begin
         Entry.FileType := Item.FileType;
         Entry.Offset := QWord(LogicalBlock) * Ext^.BlockSize + Offset;
         FreeKernelMemory(Buffer);
+        CloseNameKey(Key);
         Exit(StatusSuccess);
       end;
       Offset := Offset + Item.RecordLength;
@@ -261,6 +271,7 @@ begin
     FreeKernelMemory(Buffer);
     Inc(LogicalBlock);
   end;
+  CloseNameKey(Key);
   Result := StatusNotFound;
 end;
 
@@ -484,7 +495,8 @@ begin
   if Result <> StatusSuccess then
     Exit;
   NameLength := TextLength(Name);
-  if (NameLength = 0) or (NameLength > MaximumExtNameLength) then
+  if (NameLength = 0) or (NameLength > MaximumExtNameLength) or
+     not NameIsAcceptable(Directory, PByte(Name), NameLength) then
     Exit(StatusInvalidName);
   Result := DropUnusableIndexFlag(Directory);
   if Result <> StatusSuccess then

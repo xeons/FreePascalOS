@@ -105,6 +105,7 @@ uses
   Memory.KernelHeap,
   FileSystem.Ext.Blocks,
   FileSystem.Ext.DirectoryHash,
+  FileSystem.Ext.DirectoryNames,
   FileSystem.Ext.DirectoryBlocks;
 
 const
@@ -291,12 +292,10 @@ begin
     Result := Result + DirectoryHashUnsignedOffset;
 end;
 
-function HashName(Ext: PExtVolume; Version: Byte; Name: PByte; NameLength: LongWord;
+function HashName(Directory: PExtNode; Version: Byte; Name: PByte; NameLength: LongWord;
   out Hash: LongWord): Boolean;
-var
-  Minor: LongWord;
 begin
-  Result := ComputeDirectoryHash(Version, Ext^.HashSeed, nil, Name, NameLength, Hash, Minor);
+  Result := HashNameInDirectory(Directory, Version, Name, NameLength, Hash);
 end;
 
 { --- Walking the index ---------------------------------------------------- }
@@ -415,7 +414,7 @@ begin
   Result := LoadRoot(Directory, Path, IndirectLevels);
   if Result <> StatusSuccess then
     Exit;
-  if not HashName(Ext, Path.HashVersion, Name, NameLength, Path.Hash) then
+  if not HashName(Directory, Path.HashVersion, Name, NameLength, Path.Hash) then
     Exit(StatusCorrupted);
   Level := 0;
   repeat
@@ -494,7 +493,7 @@ end;
 { --- Looking names up ----------------------------------------------------- }
 
 { Searches one leaf for Name. }
-function SearchLeaf(Directory: PExtNode; LogicalBlock: LongWord; Name: PByte; NameLength: LongWord;
+function SearchLeaf(Directory: PExtNode; LogicalBlock: LongWord; Key: PNameKey;
   out Found: TIndexedEntry; out IsFound: Boolean): TFileSystemStatus;
 var
   Ext: PExtVolume;
@@ -519,8 +518,8 @@ begin
       Result := StatusCorrupted;
       Break;
     end;
-    if (Item.InodeNumber <> 0) and (Item.NameLength = NameLength) and
-       MemoryIsEqual(Buffer + Offset + DirectoryEntryHeaderSize, Name, NameLength) then
+    if (Item.InodeNumber <> 0) and
+       NameKeyMatches(Key, Buffer + Offset + DirectoryEntryHeaderSize, Item.NameLength) then
     begin
       IsFound := True;
       Found.LogicalBlock := LogicalBlock;
@@ -541,13 +540,17 @@ var
   IsFound: Boolean;
   Advanced: Boolean;
   Leaves: LongWord;
+  Key: PNameKey;
 begin
   FillMemory(@Found, SizeOf(Found), 0);
+  Result := OpenNameKey(Directory, Name, NameLength, Key);
+  if Result <> StatusSuccess then
+    Exit;
   Result := ProbeIndex(Directory, Name, NameLength, Path);
   Leaves := 0;
   while Result = StatusSuccess do
   begin
-    Result := SearchLeaf(Directory, LeafOf(Path), Name, NameLength, Found, IsFound);
+    Result := SearchLeaf(Directory, LeafOf(Path), Key, Found, IsFound);
     if (Result <> StatusSuccess) or IsFound then
       Break;
     { A chain of continuing leaves is never longer than the directory. }
@@ -562,6 +565,7 @@ begin
       Result := StatusNotFound;
   end;
   ReleasePath(Path);
+  CloseNameKey(Key);
 end;
 
 { --- Splitting ------------------------------------------------------------ }
@@ -618,7 +622,7 @@ begin
     begin
       Records[Count].Offset := Offset;
       Records[Count].Size := DirectoryRecordLength(Item.NameLength);
-      if not HashName(Ext, Version, Buffer + Offset + DirectoryEntryHeaderSize, Item.NameLength,
+      if not HashName(Directory, Version, Buffer + Offset + DirectoryEntryHeaderSize, Item.NameLength,
         Records[Count].Hash) then
         Exit(StatusCorrupted);
       Inc(Count);

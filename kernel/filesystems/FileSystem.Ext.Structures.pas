@@ -87,6 +87,8 @@ const
   InodeFlagHugeFile = $00040000;
   InodeFlagExtents = $00080000;
   InodeFlagInlineData = $10000000;
+  { A folder whose names match regardless of case (case folding). }
+  InodeFlagCaseFold = $40000000;
 
   { Byte offsets inside an inode. }
   InodeChecksumLowOffset = $7C;

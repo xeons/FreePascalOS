@@ -63,6 +63,10 @@ type
     HashSeed: TDirectoryHashSeed;
     DefaultHashVersion: Byte;
     HashIsUnsigned: Boolean;
+    { Case folding (utf8-12.1) for folders with the casefold flag, and
+      whether names that cannot be folded are refused there. }
+    FoldsCase: Boolean;
+    FoldingIsStrict: Boolean;
     { Free counters, written to the superblock by SyncSuperblock. }
     FreeBlockCount: QWord;
     FreeInodeCount: LongWord;
