@@ -34,7 +34,8 @@ uses
   Classes,
   Web.Fetch.Jobs,
   Web.Fetch.Monitors,
-  Web.Fetch.Responses;
+  Web.Fetch.Responses,
+  WebBrowse.TrafficCapture;
 
 type
   TRequestClock = function: Double of object;
@@ -57,6 +58,7 @@ type
     FRecords: TList;
     FClock: TRequestClock;
     FLive: Boolean;
+    FCapture: TTrafficCapture;
     function Find(Job: TFetchJob): TRequestRecord;
     procedure Finish(Job: TFetchJob; const Outcome: string);
   public
@@ -67,6 +69,7 @@ type
     procedure FetchFailed(Job: TFetchJob; const Reason: string); override;
     procedure FetchFinished(Job: TFetchJob; Success: Boolean); override;
     procedure FetchCanceled(Job: TFetchJob); override;
+    procedure FetchBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt); override;
     function Describe(Item: TRequestRecord): string;
     procedure Print(var Output: Text);
     function Count: Integer;
@@ -74,6 +77,8 @@ type
     function TotalBytes: Int64;
     { Print each request as it ends (to standard error). }
     property Live: Boolean read FLive write FLive;
+    { Bodies of the requests it matches (owned; nil: none kept). }
+    property Capture: TTrafficCapture read FCapture write FCapture;
   end;
 
 implementation
@@ -96,6 +101,7 @@ begin
   for Index := 0 to FRecords.Count - 1 do
     TRequestRecord(FRecords[Index]).Free;
   FRecords.Free;
+  FCapture.Free;
   inherited Destroy;
 end;
 
@@ -124,6 +130,8 @@ begin
   Item.Responded := -1;
   Item.Ended := -1;
   FRecords.Add(Item);
+  if FCapture <> nil then
+    FCapture.Started(Job);
 end;
 
 procedure TNetworkLog.FetchResponded(Job: TFetchJob; Response: TFetchResponse);
@@ -138,6 +146,14 @@ begin
   Item.Protocol := Response.Protocol;
   Item.FromCache := Response.FromCache;
   Item.Url := SerializeUrl(Job.Request.CurrentUrl);
+  if FCapture <> nil then
+    FCapture.Responded(Job, Response);
+end;
+
+procedure TNetworkLog.FetchBody(Job: TFetchJob; Data: Pointer; Count: PtrUInt);
+begin
+  if FCapture <> nil then
+    FCapture.BodyArrived(Job, Data, Count);
 end;
 
 procedure TNetworkLog.Finish(Job: TFetchJob; const Outcome: string);

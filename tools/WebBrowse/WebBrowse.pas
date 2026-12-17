@@ -39,6 +39,9 @@
     -b IMAGE       the content blocker with this filter image (a system
                    disk's build/ARCH/user/filters/default-filters.image)
     --live         each request as it ends, on standard error
+    --capture PATTERN FILE  the requests whose URL contains PATTERN, with
+                   their request bodies and the start of their responses,
+                   as JSON (base64 bodies) in FILE at the end
     -p             time in each phase (parse, style, layout, paint, script)
     -m             peak memory
     -t SECONDS     give up after this long (60)
@@ -147,7 +150,7 @@ begin
   if Problem <> '' then
     WriteLn(StdErr, 'webbrowse: ', Problem);
   WriteLn(StdErr, 'usage: webbrowse [-o OUT.png] [-w W] [-h H] [-s SCALE] [-y Y] [--full] [-l FILE] [--dom FILE] [-c] [-n] [-b FILTER-IMAGE]');
-  WriteLn(StdErr, '         [--live] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [--every-frame] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [--user-agent NAME] [-v] URL');
+  WriteLn(StdErr, '         [--live] [--capture PATTERN FILE] [-p] [-m] [-t SECONDS] [-q MS] [--stall S] [--memory-limit MIB] [--no-script] [--every-frame] [-e JS] [--do STEP]... [-f FONTDIR] [--user-fonts DIR] [--user-agent NAME] [-v] URL');
   Halt(2);
 end;
 
@@ -203,6 +206,11 @@ begin
     end
     else if Argument = '--live' then
       Options.LiveNetwork := True
+    else if Argument = '--capture' then
+    begin
+      Options.CapturePattern := NextArgument;
+      Options.CaptureFile := NextArgument;
+    end
     else if Argument = '-p' then
       Options.ShowPhases := True
     else if Argument = '-m' then
