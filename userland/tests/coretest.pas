@@ -665,14 +665,16 @@ const
     (Command: 'login -f root -e /bin/id; login -f user -e /bin/pwd; login -f user -e /bin/printenv; su user -c "login -f root -e /bin/id" 2>&1; echo $?'; ExpectedOutput: 'uid=0(root) gid=0(root) groups=0(root),10(wheel)'#10'/home/user'#10'HOME=/home/user'#10'SHELL=/bin/sh'#10'USER=user'#10'LOGNAME=user'#10'PATH=/bin:/usr/local/bin'#10'TERM=console'#10'login: only root may log users in'#10'1'#10; ExpectedStatus: 0),
 
     { --- the Control Panel's subsystems ------------------------------- }
-    { Time zones (Sys.TimeZones): offsets and abbreviations on both sides
-      of daylight saving's changes, north and south, half and quarter
-      hours; local times read back; an unknown TZ is UTC. }
+    { Time zones (Sys.TimeZones, from /usr/share/zoneinfo): offsets and
+      abbreviations on both sides of daylight saving's changes, north and
+      south, half and quarter hours; local times read back; history
+      (London kept summer time all year in 1970) and old names (Asmera);
+      an unknown TZ is UTC. }
     (Command: 'for t in 1774745999 1774746000 1792889999 1792890000; do TZ=Europe/Berlin date -d @$t "+%F %T %Z %z"; done'; ExpectedOutput: '2026-03-29 01:59:59 CET +0100'#10'2026-03-29 03:00:00 CEST +0200'#10'2026-10-25 02:59:59 CEST +0200'#10'2026-10-25 02:00:00 CET +0100'#10; ExpectedStatus: 0),
     (Command: 'for t in 1772953199 1772953200 1793512799 1793512800; do TZ=America/New_York date -d @$t "+%F %T %Z %z"; done'; ExpectedOutput: '2026-03-08 01:59:59 EST -0500'#10'2026-03-08 03:00:00 EDT -0400'#10'2026-11-01 01:59:59 EDT -0400'#10'2026-11-01 01:00:00 EST -0500'#10; ExpectedStatus: 0),
     (Command: 'for t in 1775318399 1775318400 1791043199 1791043200; do TZ=Australia/Sydney date -d @$t "+%F %T %Z %z"; done'; ExpectedOutput: '2026-04-05 02:59:59 AEDT +1100'#10'2026-04-05 02:00:00 AEST +1000'#10'2026-10-04 01:59:59 AEST +1000'#10'2026-10-04 03:00:00 AEDT +1100'#10; ExpectedStatus: 0),
     (Command: 'TZ=Pacific/Auckland date -d @1790431200 "+%F %T %Z %z"; TZ=Europe/London date -d @1782907200 "+%T %Z"; TZ=Asia/Kolkata date -d @1767225600 "+%T %z"; TZ=Asia/Kathmandu date -d @1767225600 "+%T %z"; TZ=America/St_Johns date -d @1782907200 "+%T %Z %z"'; ExpectedOutput: '2026-09-27 03:00:00 NZDT +1300'#10'13:00:00 BST'#10'05:30:00 +0530'#10'05:45:00 +0545'#10'09:30:00 NDT -0230'#10; ExpectedStatus: 0),
-    (Command: 'TZ=America/New_York date -d "2026-07-04 12:00" +%s; date -u -d "2026-07-04 12:00" +%s; TZ=Nowhere/City date -d @0 "+%F %T %Z"; timezone -l | wc -l; timezone -l | grep -c "^Europe/"; timezone; timezone Mars/Base 2>&1; echo $?'; ExpectedOutput: '1783180800'#10'1783166400'#10'1970-01-01 00:00:00 UTC'#10'66'#10'23'#10'UTC +0000 UTC'#10'timezone: unknown time zone ''Mars/Base'' (timezone -l lists them)'#10'1'#10; ExpectedStatus: 0),
+    (Command: 'TZ=America/New_York date -d "2026-07-04 12:00" +%s; date -u -d "2026-07-04 12:00" +%s; TZ=Nowhere/City date -d @0 "+%F %T %Z"; timezone -l | grep -c "^Europe/Paris "; TZ=Europe/London date -d @0 "+%H:%M %Z"; TZ=Africa/Asmera date -d @0 "+%H:%M %Z"; timezone; timezone Mars/Base 2>&1; echo $?'; ExpectedOutput: '1783180800'#10'1783166400'#10'1970-01-01 00:00:00 UTC'#10'1'#10'01:00 BST'#10'03:00 EAT'#10'UTC +0000 UTC'#10'timezone: unknown time zone ''Mars/Base'' (timezone -l lists them)'#10'1'#10; ExpectedStatus: 0),
     { The system settings service, started here (there is no service
       manager under coretest): the system's zone (kept, used by date,
       touch and ls), refused to a user with a wrong password and done

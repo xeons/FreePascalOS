@@ -34,6 +34,12 @@
   or the daylight saving flag are dropped: Temporal's transitions are
   changes of the UTC offset.
 
+  On FreePascalOS the system library has the database already
+  (Sys.TimeZones, worked out from tzdata.zi): Js.Platform's
+  JsTimeZoneNames gives the names and JsFindZone, JsZoneOffsetSeconds
+  and JsZoneOffsetChange a zone's offsets and changes, and no file is
+  read here.
+
   The files are read through Js.Platform's JsReadTimeZoneFile, once,
   and kept for the life of the process; the database is shared by all
   realms and threads, guarded by a lock while it loads. Without a
@@ -74,6 +80,9 @@ type
 
   TZoneInfo = class
   private
+    { A zone of the system's database (Js.Platform's JsFindZone), or
+      nil for one read from its TZif file. }
+    FSystemZone: Pointer;
     FTransitions: array of Int64;
     FOffsets: array of Integer;
     FInitialOffset: Integer;
@@ -84,6 +93,7 @@ type
     procedure RuleTransitionsOfYear(Year: Int64; out First, Second: Int64);
     function TableOffsetAt(Seconds: Int64): Integer;
   public
+    constructor CreateForSystemZone(SystemZone: Pointer);
     { The UTC offset in effect at the instant. }
     function OffsetAt(Seconds: Int64): Integer;
     { The first offset change after Seconds (strictly). }
@@ -329,6 +339,12 @@ end;
 
 { TZoneInfo }
 
+constructor TZoneInfo.CreateForSystemZone(SystemZone: Pointer);
+begin
+  inherited Create;
+  FSystemZone := SystemZone;
+end;
+
 procedure TZoneInfo.RuleTransitionsOfYear(Year: Int64; out First, Second: Int64);
 begin
   { First: daylight saving begins; Second: it ends. }
@@ -378,6 +394,8 @@ end;
 
 function TZoneInfo.OffsetAt(Seconds: Int64): Integer;
 begin
+  if FSystemZone <> nil then
+    Exit(JsZoneOffsetSeconds(FSystemZone, Seconds));
   if FRule.Valid and ((not FHasRawTransitions) or (Seconds >= FLastRawTransition)) then
     Result := RuleOffsetAt(Seconds)
   else
@@ -392,6 +410,8 @@ var
   YearIndex, Index: Integer;
 begin
   At := 0;
+  if FSystemZone <> nil then
+    Exit(JsZoneOffsetChange(FSystemZone, Seconds, True, At));
   { From the table. }
   if (Length(FTransitions) > 0) and (FTransitions[High(FTransitions)] > Seconds) then
   begin
@@ -448,6 +468,8 @@ var
   YearIndex, Index: Integer;
 begin
   At := 0;
+  if FSystemZone <> nil then
+    Exit(JsZoneOffsetChange(FSystemZone, Seconds, False, At));
   if FRule.Valid and FRule.HasDaylight and ((not FHasRawTransitions) or (Seconds > FLastRawTransition)) then
   begin
     Year := EpochDaysToISODate(FloorDivide(Seconds, 86400)).Year + 1;
@@ -709,12 +731,42 @@ begin
   SetLength(Lines, Count);
 end;
 
+{ The names from the system's database; False when it has none. }
+function LoadSystemNames: Boolean;
+var
+  List: TJsTimeZoneNames;
+  Count, Index, Found: Integer;
+begin
+  Result := Assigned(JsTimeZoneNames) and Assigned(JsFindZone) and JsTimeZoneNames(List) and (Length(List) > 0);
+  if not Result then
+    Exit;
+  Count := 0;
+  SetLength(Names, 0);
+  for Index := 0 to High(List) do
+    if List[Index].Name <> 'Factory' then
+      AddName(Count, List[Index].Name, List[Index].Target);
+  SetLength(Names, Count);
+  SortNames(Count);
+  for Index := 0 to High(List) do
+    if List[Index].Primary then
+    begin
+      Found := FindIndex(LowerCase(List[Index].Name));
+      if Found >= 0 then
+        Names[Found].InZoneTable := True;
+    end;
+end;
+
 procedure LoadDatabase;
 var
   Contents: RawByteString;
   Lines, Words: TStringArray;
   Count, Index, Found: Integer;
 begin
+  if LoadSystemNames then
+  begin
+    DatabaseLoaded := True;
+    Exit;
+  end;
   Count := 0;
   SetLength(Names, 0);
   if Assigned(JsReadTimeZoneFile) and JsReadTimeZoneFile('tzdata.zi', Contents) then
@@ -824,6 +876,7 @@ function GetZoneInfo(const CaseNormalized: string): TZoneInfo;
 var
   Index: Integer;
   Contents: RawByteString;
+  SystemZone: Pointer;
 begin
   EnsureDatabase;
   Index := FindIndex(LowerCase(CaseNormalized));
@@ -835,7 +888,12 @@ begin
     if not Names[Index].Loaded then
     begin
       Names[Index].Loaded := True;
-      if Assigned(JsReadTimeZoneFile) and JsReadTimeZoneFile(Names[Index].Name, Contents) then
+      SystemZone := nil;
+      if Assigned(JsFindZone) and Assigned(JsZoneOffsetSeconds) and Assigned(JsZoneOffsetChange) then
+        SystemZone := JsFindZone(Names[Index].Name);
+      if SystemZone <> nil then
+        Names[Index].Zone := TZoneInfo.CreateForSystemZone(SystemZone)
+      else if Assigned(JsReadTimeZoneFile) and JsReadTimeZoneFile(Names[Index].Name, Contents) then
         Names[Index].Zone := ParseZoneFile(Contents);
     end;
     Result := Names[Index].Zone;

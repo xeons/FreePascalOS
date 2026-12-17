@@ -23,39 +23,28 @@
 }
 
 {
-  The time zone database: a zone's offset from UTC at any moment.
+  The time zone database: a zone's offset from UTC at any moment, past,
+  present or future.
 
-  Each zone has a standard offset, the abbreviations of its standard and
-  daylight saving times, and one of a few daylight saving rules; its
-  daylight time is an hour ahead of its standard time. The rules are the
-  ones in force today, used for every year:
+  The IANA database (public domain) is on the system disk in
+  /usr/share/zoneinfo ($TZDIR when set): tzdata.zi, every zone with its
+  whole history and every link (old names such as Asia/Calcutta and
+  Africa/Asmera included), and zone.tab, the zones of each country,
+  which are the ones offered to choose from. It is read once per
+  process, when first asked for (Sys.ZoneRules), and a zone's moments of
+  change are worked out the first time it is used (Sys.ZoneTransitions);
+  both are kept for the life of the process and shared by its threads.
+  Without the files a built-in table of the zones people use most, with
+  today's daylight saving rules, stands in (Sys.ZoneFallback).
 
-    European        last Sunday of March 01:00 UTC to last Sunday of
-                    October 01:00 UTC (the European Union, the UK; since
-                    1996)
-    North American  second Sunday of March 02:00 local standard time to
-                    first Sunday of November 02:00 local daylight time
-                    (the US and Canada; since 2007)
-    Australian      first Sunday of October 02:00 standard time to first
-                    Sunday of April 03:00 daylight time (south-eastern
-                    Australia; since 2008)
-    New Zealand     last Sunday of September 02:00 standard time to first
-                    Sunday of April 03:00 daylight time (since 2007)
-
-  The zones are named as in the IANA database (Europe/Berlin), so names
-  people know work, and are the ones whose rules fit these: places that
-  change their rules often (Egypt, Iran, Israel, Chile, Morocco...) are
-  left out rather than shown wrong. Dates before a rule began are shown
-  with it all the same; the system has no need of historical times.
-
-  The table is compiled in, rather than read from files, so every
-  program (and the system settings service, before any file system
-  question) has it at once, and the conversions build on the host for
-  their tests. The zone a program shows times in is Sys.LocalTime's.
+  A zone is known by its name as in the database, any of its names; the
+  zone a program shows times in is Sys.LocalTime's. libjavascript's
+  Temporal and Intl read their zones from here on FreePascalOS
+  (Js.SystemClock), so a process parses the database once.
 }
 unit Sys.TimeZones;
 
-{$mode objfpc}
+{$mode objfpc}{$H+}
 
 interface
 
@@ -63,17 +52,18 @@ uses
   Runtime.Time;
 
 type
-  TDaylightRule = (RuleNone, RuleEuropean, RuleNorthAmerican, RuleAustralian, RuleNewZealand);
-
+  PTimeZone = ^TTimeZone;
   TTimeZone = record
     Name: PChar;
-    { Seconds east of UTC (Berlin +3600, New York -18000). }
-    StandardOffset: LongInt;
-    StandardAbbreviation: PChar;
-    DaylightAbbreviation: PChar;
-    Rule: TDaylightRule;
+    { For another name of a zone (a link: Asia/Calcutta), that zone; nil
+      for a zone's own name. }
+    Target: PTimeZone;
+    { In zone.tab: a country's zone, among those offered to choose
+      from. }
+    IsListed: Boolean;
+    { The zone's entry in the database (the target's, for a link). }
+    ZoneIndex: LongInt;
   end;
-  PTimeZone = ^TTimeZone;
 
   { What a zone's clocks say at one moment. }
   TZoneOffset = record
@@ -84,184 +74,291 @@ type
   end;
 
 const
-  DaylightSavingSeconds = 3600;
+  DefaultZoneInfoDirectory = '/usr/share/zoneinfo';
 
-function TimeZoneCount: Integer;
-{ The zones, from the farthest west to the farthest east; nil past the
+{ The zones to choose from (zone.tab's and UTC), from the farthest west
+  to the farthest east by their standard time today; nil past the
   last. }
+function TimeZoneCount: Integer;
 function TimeZoneAt(Index: Integer): PTimeZone;
-{ The zone called Name (exactly, as in the table), or nil. }
+{ Every name the database knows, zones and links, sorted by name. }
+function TimeZoneNameCount: Integer;
+function TimeZoneNameAt(Index: Integer): PTimeZone;
+{ The zone or link called Name (exactly, as in the database), or nil. }
 function FindTimeZone(Name: PChar): PTimeZone;
 function UtcTimeZone: PTimeZone;
+{ The database's version ("2026f"; "" for the built-in table). }
+function TimeZoneDatabaseVersion: string;
+{ True when the built-in table stands in for the database. }
+function UsingFallbackTimeZones: Boolean;
 
-{ The zone's offset at the moment Time (UTC). }
+{ The zone's offset at the moment Time (UTC); nil is UTC. }
 function ZoneOffsetAt(Zone: PTimeZone; Time: TUnixTime): TZoneOffset;
 { The moment the zone's clocks show the given local time. In the hour
-  that comes twice when clocks go back, the first (daylight) one; in the
-  hour skipped when they go forward, as if standard time went on. }
+  that comes twice when clocks go back, the first one; in the hour
+  skipped when they go forward, as if the time before went on. }
 function ZoneLocalTimeToUnixTime(Zone: PTimeZone; Year, Month, Day, Hour, Minute, Second: LongInt): TUnixTime;
-{ When daylight saving time starts and ends in Year (UTC moments);
-  False for a zone without it. }
-function DaylightSavingPeriod(Zone: PTimeZone; Year: LongInt; out Start, Finish: TUnixTime): Boolean;
+{ The first change of the zone's UTC offset after Time (strictly). }
+function NextZoneOffsetChange(Zone: PTimeZone; Time: TUnixTime; out At: TUnixTime): Boolean;
+{ The last change of the zone's UTC offset before Time (strictly). }
+function PreviousZoneOffsetChange(Zone: PTimeZone; Time: TUnixTime; out At: TUnixTime): Boolean;
 
 implementation
 
+uses
+  Abi.SystemCalls,
+  Sys.Files,
+  Sys.Locks,
+  Sys.Environment,
+  Sys.ZoneRules,
+  Sys.ZoneTransitions,
+  Sys.ZoneFallback;
+
 const
-  ZoneCount = 66;
-  Zones: array[0..ZoneCount - 1] of TTimeZone = (
-    (Name: 'Pacific/Honolulu'; StandardOffset: -36000; StandardAbbreviation: 'HST';
-      DaylightAbbreviation: 'HST'; Rule: RuleNone),
-    (Name: 'America/Anchorage'; StandardOffset: -32400; StandardAbbreviation: 'AKST';
-      DaylightAbbreviation: 'AKDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Los_Angeles'; StandardOffset: -28800; StandardAbbreviation: 'PST';
-      DaylightAbbreviation: 'PDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Vancouver'; StandardOffset: -28800; StandardAbbreviation: 'PST';
-      DaylightAbbreviation: 'PDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Denver'; StandardOffset: -25200; StandardAbbreviation: 'MST';
-      DaylightAbbreviation: 'MDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Edmonton'; StandardOffset: -25200; StandardAbbreviation: 'MST';
-      DaylightAbbreviation: 'MDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Phoenix'; StandardOffset: -25200; StandardAbbreviation: 'MST';
-      DaylightAbbreviation: 'MST'; Rule: RuleNone),
-    (Name: 'America/Chicago'; StandardOffset: -21600; StandardAbbreviation: 'CST';
-      DaylightAbbreviation: 'CDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Winnipeg'; StandardOffset: -21600; StandardAbbreviation: 'CST';
-      DaylightAbbreviation: 'CDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Mexico_City'; StandardOffset: -21600; StandardAbbreviation: 'CST';
-      DaylightAbbreviation: 'CST'; Rule: RuleNone),
-    (Name: 'America/New_York'; StandardOffset: -18000; StandardAbbreviation: 'EST';
-      DaylightAbbreviation: 'EDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Toronto'; StandardOffset: -18000; StandardAbbreviation: 'EST';
-      DaylightAbbreviation: 'EDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Bogota'; StandardOffset: -18000; StandardAbbreviation: '-05';
-      DaylightAbbreviation: '-05'; Rule: RuleNone),
-    (Name: 'America/Lima'; StandardOffset: -18000; StandardAbbreviation: '-05';
-      DaylightAbbreviation: '-05'; Rule: RuleNone),
-    (Name: 'America/Halifax'; StandardOffset: -14400; StandardAbbreviation: 'AST';
-      DaylightAbbreviation: 'ADT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Caracas'; StandardOffset: -14400; StandardAbbreviation: '-04';
-      DaylightAbbreviation: '-04'; Rule: RuleNone),
-    (Name: 'America/St_Johns'; StandardOffset: -12600; StandardAbbreviation: 'NST';
-      DaylightAbbreviation: 'NDT'; Rule: RuleNorthAmerican),
-    (Name: 'America/Sao_Paulo'; StandardOffset: -10800; StandardAbbreviation: '-03';
-      DaylightAbbreviation: '-03'; Rule: RuleNone),
-    (Name: 'America/Argentina/Buenos_Aires'; StandardOffset: -10800; StandardAbbreviation: '-03';
-      DaylightAbbreviation: '-03'; Rule: RuleNone),
-    (Name: 'Atlantic/Reykjavik'; StandardOffset: 0; StandardAbbreviation: 'GMT';
-      DaylightAbbreviation: 'GMT'; Rule: RuleNone),
-    (Name: 'UTC'; StandardOffset: 0; StandardAbbreviation: 'UTC';
-      DaylightAbbreviation: 'UTC'; Rule: RuleNone),
-    (Name: 'Europe/London'; StandardOffset: 0; StandardAbbreviation: 'GMT';
-      DaylightAbbreviation: 'BST'; Rule: RuleEuropean),
-    (Name: 'Europe/Dublin'; StandardOffset: 0; StandardAbbreviation: 'GMT';
-      DaylightAbbreviation: 'IST'; Rule: RuleEuropean),
-    (Name: 'Europe/Lisbon'; StandardOffset: 0; StandardAbbreviation: 'WET';
-      DaylightAbbreviation: 'WEST'; Rule: RuleEuropean),
-    (Name: 'Africa/Lagos'; StandardOffset: 3600; StandardAbbreviation: 'WAT';
-      DaylightAbbreviation: 'WAT'; Rule: RuleNone),
-    (Name: 'Europe/Amsterdam'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Berlin'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Brussels'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Budapest'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Copenhagen'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Madrid'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Oslo'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Paris'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Prague'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Rome'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Stockholm'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Vienna'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Warsaw'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Zurich'; StandardOffset: 3600; StandardAbbreviation: 'CET';
-      DaylightAbbreviation: 'CEST'; Rule: RuleEuropean),
-    (Name: 'Africa/Johannesburg'; StandardOffset: 7200; StandardAbbreviation: 'SAST';
-      DaylightAbbreviation: 'SAST'; Rule: RuleNone),
-    (Name: 'Europe/Athens'; StandardOffset: 7200; StandardAbbreviation: 'EET';
-      DaylightAbbreviation: 'EEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Bucharest'; StandardOffset: 7200; StandardAbbreviation: 'EET';
-      DaylightAbbreviation: 'EEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Helsinki'; StandardOffset: 7200; StandardAbbreviation: 'EET';
-      DaylightAbbreviation: 'EEST'; Rule: RuleEuropean),
-    (Name: 'Europe/Kyiv'; StandardOffset: 7200; StandardAbbreviation: 'EET';
-      DaylightAbbreviation: 'EEST'; Rule: RuleEuropean),
-    (Name: 'Africa/Nairobi'; StandardOffset: 10800; StandardAbbreviation: 'EAT';
-      DaylightAbbreviation: 'EAT'; Rule: RuleNone),
-    (Name: 'Asia/Riyadh'; StandardOffset: 10800; StandardAbbreviation: '+03';
-      DaylightAbbreviation: '+03'; Rule: RuleNone),
-    (Name: 'Europe/Istanbul'; StandardOffset: 10800; StandardAbbreviation: '+03';
-      DaylightAbbreviation: '+03'; Rule: RuleNone),
-    (Name: 'Europe/Moscow'; StandardOffset: 10800; StandardAbbreviation: 'MSK';
-      DaylightAbbreviation: 'MSK'; Rule: RuleNone),
-    (Name: 'Asia/Dubai'; StandardOffset: 14400; StandardAbbreviation: '+04';
-      DaylightAbbreviation: '+04'; Rule: RuleNone),
-    (Name: 'Asia/Karachi'; StandardOffset: 18000; StandardAbbreviation: 'PKT';
-      DaylightAbbreviation: 'PKT'; Rule: RuleNone),
-    (Name: 'Asia/Kolkata'; StandardOffset: 19800; StandardAbbreviation: 'IST';
-      DaylightAbbreviation: 'IST'; Rule: RuleNone),
-    (Name: 'Asia/Kathmandu'; StandardOffset: 20700; StandardAbbreviation: '+0545';
-      DaylightAbbreviation: '+0545'; Rule: RuleNone),
-    (Name: 'Asia/Dhaka'; StandardOffset: 21600; StandardAbbreviation: '+06';
-      DaylightAbbreviation: '+06'; Rule: RuleNone),
-    (Name: 'Asia/Bangkok'; StandardOffset: 25200; StandardAbbreviation: '+07';
-      DaylightAbbreviation: '+07'; Rule: RuleNone),
-    (Name: 'Asia/Jakarta'; StandardOffset: 25200; StandardAbbreviation: 'WIB';
-      DaylightAbbreviation: 'WIB'; Rule: RuleNone),
-    (Name: 'Asia/Hong_Kong'; StandardOffset: 28800; StandardAbbreviation: 'HKT';
-      DaylightAbbreviation: 'HKT'; Rule: RuleNone),
-    (Name: 'Asia/Shanghai'; StandardOffset: 28800; StandardAbbreviation: 'CST';
-      DaylightAbbreviation: 'CST'; Rule: RuleNone),
-    (Name: 'Asia/Singapore'; StandardOffset: 28800; StandardAbbreviation: '+08';
-      DaylightAbbreviation: '+08'; Rule: RuleNone),
-    (Name: 'Australia/Perth'; StandardOffset: 28800; StandardAbbreviation: 'AWST';
-      DaylightAbbreviation: 'AWST'; Rule: RuleNone),
-    (Name: 'Asia/Seoul'; StandardOffset: 32400; StandardAbbreviation: 'KST';
-      DaylightAbbreviation: 'KST'; Rule: RuleNone),
-    (Name: 'Asia/Tokyo'; StandardOffset: 32400; StandardAbbreviation: 'JST';
-      DaylightAbbreviation: 'JST'; Rule: RuleNone),
-    (Name: 'Australia/Adelaide'; StandardOffset: 34200; StandardAbbreviation: 'ACST';
-      DaylightAbbreviation: 'ACDT'; Rule: RuleAustralian),
-    (Name: 'Australia/Brisbane'; StandardOffset: 36000; StandardAbbreviation: 'AEST';
-      DaylightAbbreviation: 'AEST'; Rule: RuleNone),
-    (Name: 'Australia/Melbourne'; StandardOffset: 36000; StandardAbbreviation: 'AEST';
-      DaylightAbbreviation: 'AEDT'; Rule: RuleAustralian),
-    (Name: 'Australia/Sydney'; StandardOffset: 36000; StandardAbbreviation: 'AEST';
-      DaylightAbbreviation: 'AEDT'; Rule: RuleAustralian),
-    (Name: 'Pacific/Auckland'; StandardOffset: 43200; StandardAbbreviation: 'NZST';
-      DaylightAbbreviation: 'NZDT'; Rule: RuleNewZealand));
+  ReadChunkBytes = 16384;
+  UtcAbbreviation: PChar = 'UTC';
 
-function TimeZoneCount: Integer;
-begin
-  Result := ZoneCount;
-end;
-
-function TimeZoneAt(Index: Integer): PTimeZone;
-begin
-  if (Index < 0) or (Index >= ZoneCount) then
-    Exit(nil);
-  Result := @Zones[Index];
-end;
-
-function SameName(First, Second: PChar): Boolean;
 var
-  Index: Integer;
+  DatabaseLock: TLock;
+  Loaded: Boolean = False;
+  Database: TZoneDatabase = nil;
+  IsFallback: Boolean = False;
+  { Every name, sorted; their texts are kept in NameTexts. }
+  NameTexts: array of string;
+  Names: array of TTimeZone;
+  { The compiled zones, by their index in the database. }
+  CompiledZones: array of TCompiledZone;
+  ListLoaded: Boolean = False;
+  Listed: array of PTimeZone;
+
+function ReadWholeFile(const Path: string; out Text: string): Boolean;
+var
+  Handle: Int64;
+  Chunk: array[0..ReadChunkBytes - 1] of Char;
+  Read: Int64;
+  Used: SizeInt;
 begin
-  Index := 0;
-  while (First[Index] <> #0) and (First[Index] = Second[Index]) do
-    Inc(Index);
-  Result := First[Index] = Second[Index];
+  Text := '';
+  Handle := OpenFile(PChar(Path), OpenRead);
+  if Handle < 0 then
+    Exit(False);
+  Used := 0;
+  repeat
+    Read := ReadFile(Handle, @Chunk[0], SizeOf(Chunk));
+    if Read > 0 then
+    begin
+      if Used + Read > Length(Text) then
+        SetLength(Text, (Used + Read) * 2);
+      Move(Chunk[0], Text[Used + 1], Read);
+      Inc(Used, Read);
+    end;
+  until Read <= 0;
+  CloseFile(Handle);
+  SetLength(Text, Used);
+  Result := Read = 0;
+end;
+
+function ZoneInfoDirectory: string;
+begin
+  Result := GetVariable('TZDIR');
+  if Result = '' then
+    Result := DefaultZoneInfoDirectory;
+end;
+
+{ Name order: byte by byte. }
+function CompareNames(First, Second: PChar): Integer;
+begin
+  while (First^ <> #0) and (First^ = Second^) do
+  begin
+    Inc(First);
+    Inc(Second);
+  end;
+  Result := Ord(First^) - Ord(Second^);
+end;
+
+function FindNameIndex(Name: PChar): Integer;
+var
+  Low, High, Middle, Comparison: Integer;
+begin
+  Low := 0;
+  High := Length(Names) - 1;
+  while Low <= High do
+  begin
+    Middle := (Low + High) div 2;
+    Comparison := CompareNames(Names[Middle].Name, Name);
+    if Comparison = 0 then
+      Exit(Middle);
+    if Comparison < 0 then
+      Low := Middle + 1
+    else
+      High := Middle - 1;
+  end;
+  Result := -1;
+end;
+
+procedure SortNameTexts;
+var
+  Index, Slot, Gap: Integer;
+  Item: string;
+begin
+  Gap := Length(NameTexts) div 2;
+  while Gap > 0 do
+  begin
+    for Index := Gap to High(NameTexts) do
+    begin
+      Item := NameTexts[Index];
+      Slot := Index;
+      while (Slot >= Gap) and (NameTexts[Slot - Gap] > Item) do
+      begin
+        NameTexts[Slot] := NameTexts[Slot - Gap];
+        Dec(Slot, Gap);
+      end;
+      NameTexts[Slot] := Item;
+    end;
+    Gap := Gap div 2;
+  end;
+end;
+
+{ The names, sorted, each knowing its zone. }
+procedure BuildNames;
+var
+  Index, Count, Found, Hops: Integer;
+  LinkTarget: array of string;
+  Wanted: string;
+begin
+  Count := Length(Database.Zones) + Length(Database.Links);
+  SetLength(NameTexts, Count);
+  for Index := 0 to High(Database.Zones) do
+    NameTexts[Index] := Database.Zones[Index].Name;
+  for Index := 0 to High(Database.Links) do
+    NameTexts[Length(Database.Zones) + Index] := Database.Links[Index].Name;
+  SortNameTexts;
+  SetLength(Names, Count);
+  SetLength(LinkTarget, Count);
+  for Index := 0 to Count - 1 do
+  begin
+    Names[Index].Name := PChar(NameTexts[Index]);
+    Names[Index].Target := nil;
+    Names[Index].IsListed := False;
+    Names[Index].ZoneIndex := -1;
+    LinkTarget[Index] := '';
+  end;
+  for Index := 0 to High(Database.Zones) do
+  begin
+    Found := FindNameIndex(PChar(Database.Zones[Index].Name));
+    if Found >= 0 then
+      Names[Found].ZoneIndex := Index;
+  end;
+  for Index := 0 to High(Database.Links) do
+  begin
+    Found := FindNameIndex(PChar(Database.Links[Index].Name));
+    if (Found >= 0) and (Names[Found].ZoneIndex < 0) then
+      LinkTarget[Found] := Database.Links[Index].Target;
+  end;
+  { A link names a zone, or another link (followed to its zone). }
+  for Index := 0 to Count - 1 do
+  begin
+    if LinkTarget[Index] = '' then
+      Continue;
+    Wanted := LinkTarget[Index];
+    for Hops := 0 to 8 do
+    begin
+      Found := FindNameIndex(PChar(Wanted));
+      if (Found < 0) or (Names[Found].ZoneIndex >= 0) or (LinkTarget[Found] = '') then
+        Break;
+      Wanted := LinkTarget[Found];
+    end;
+    if (Found >= 0) and (Names[Found].ZoneIndex >= 0) then
+    begin
+      Names[Index].Target := @Names[Found];
+      Names[Index].ZoneIndex := Names[Found].ZoneIndex;
+    end;
+  end;
+  for Index := 0 to High(Database.CountryZoneNames) do
+  begin
+    Found := FindNameIndex(PChar(Database.CountryZoneNames[Index]));
+    if (Found >= 0) and (Names[Found].ZoneIndex >= 0) then
+      Names[Found].IsListed := True;
+  end;
+  SetLength(CompiledZones, Length(Database.Zones));
+end;
+
+procedure LoadDatabase;
+var
+  Directory, Text: string;
+begin
+  Database := TZoneDatabase.Create;
+  Directory := ZoneInfoDirectory;
+  IsFallback := not ReadWholeFile(Directory + '/tzdata.zi', Text) or not Database.ReadSource(Text);
+  if IsFallback then
+  begin
+    Database.Free;
+    Database := TZoneDatabase.Create;
+    Database.ReadSource(FallbackZoneSource);
+    Database.ReadZoneTable(FallbackZoneTable);
+  end
+  else if ReadWholeFile(Directory + '/zone.tab', Text) then
+    Database.ReadZoneTable(Text);
+  BuildNames;
+end;
+
+procedure EnsureLoaded;
+begin
+  if Loaded then
+  begin
+    ReadBarrier;
+    Exit;
+  end;
+  AcquireLock(DatabaseLock);
+  if not Loaded then
+  begin
+    LoadDatabase;
+    WriteBarrier;
+    Loaded := True;
+  end;
+  ReleaseLock(DatabaseLock);
+end;
+
+function CompiledZoneOf(Zone: PTimeZone): TCompiledZone;
+var
+  Index: LongInt;
+begin
+  Result := nil;
+  if Zone = nil then
+    Exit;
+  EnsureLoaded;
+  Index := Zone^.ZoneIndex;
+  if (Index < 0) or (Index > High(CompiledZones)) then
+    Exit;
+  Result := CompiledZones[Index];
+  if Result <> nil then
+  begin
+    ReadBarrier;
+    Exit;
+  end;
+  AcquireLock(DatabaseLock);
+  Result := CompiledZones[Index];
+  if Result = nil then
+  begin
+    Result := TCompiledZone.Create(Database, Index);
+    WriteBarrier;
+    CompiledZones[Index] := Result;
+  end;
+  ReleaseLock(DatabaseLock);
+end;
+
+function TimeZoneNameCount: Integer;
+begin
+  EnsureLoaded;
+  Result := Length(Names);
+end;
+
+function TimeZoneNameAt(Index: Integer): PTimeZone;
+begin
+  EnsureLoaded;
+  if (Index < 0) or (Index >= Length(Names)) then
+    Exit(nil);
+  Result := @Names[Index];
 end;
 
 function FindTimeZone(Name: PChar): PTimeZone;
@@ -270,10 +367,11 @@ var
 begin
   if Name = nil then
     Exit(nil);
-  for Index := 0 to ZoneCount - 1 do
-    if SameName(Zones[Index].Name, Name) then
-      Exit(@Zones[Index]);
-  Result := nil;
+  EnsureLoaded;
+  Index := FindNameIndex(Name);
+  if (Index < 0) or (Names[Index].ZoneIndex < 0) then
+    Exit(nil);
+  Result := @Names[Index];
 end;
 
 function UtcTimeZone: PTimeZone;
@@ -281,134 +379,157 @@ begin
   Result := FindTimeZone('UTC');
 end;
 
-{ 0 for Sunday. 1970-01-01 was a Thursday. }
-function WeekdayOfDate(Year, Month, Day: LongInt): LongInt;
-var
-  Days: Int64;
+function TimeZoneDatabaseVersion: string;
 begin
-  Days := DaysSinceUnixEpoch(Year, Month, Day);
-  Result := LongInt(((Days mod 7) + 7 + 4) mod 7);
+  EnsureLoaded;
+  Result := Database.Version;
 end;
 
-function DaysInMonth(Year, Month: LongInt): LongInt;
+function UsingFallbackTimeZones: Boolean;
 begin
-  if Month = 12 then
-    Result := LongInt(DaysSinceUnixEpoch(Year + 1, 1, 1) - DaysSinceUnixEpoch(Year, 12, 1))
+  EnsureLoaded;
+  Result := IsFallback;
+end;
+
+{ Today's standard offset: the last era's. }
+function StandardOffsetOf(Zone: PTimeZone): LongInt;
+var
+  Entry: TZoneEntry;
+begin
+  Entry := Database.Zones[Zone^.ZoneIndex];
+  Result := Database.Eras[Entry.FirstEra + Entry.EraCount - 1].StandardOffset;
+end;
+
+function ListedBefore(First, Second: PTimeZone): Boolean;
+var
+  FirstOffset, SecondOffset: LongInt;
+begin
+  FirstOffset := StandardOffsetOf(First);
+  SecondOffset := StandardOffsetOf(Second);
+  if FirstOffset <> SecondOffset then
+    Result := FirstOffset < SecondOffset
   else
-    Result := LongInt(DaysSinceUnixEpoch(Year, Month + 1, 1) - DaysSinceUnixEpoch(Year, Month, 1));
+    Result := CompareNames(First^.Name, Second^.Name) < 0;
 end;
 
-{ The day of the month of the Nth Sunday (N from 1). }
-function NthSunday(Year, Month, Count: LongInt): LongInt;
+procedure BuildList;
 var
-  FirstSunday: LongInt;
+  Index, Count, Slot: Integer;
+  Utc, Item: PTimeZone;
 begin
-  FirstSunday := 1 + (7 - WeekdayOfDate(Year, Month, 1)) mod 7;
-  Result := FirstSunday + 7 * (Count - 1);
-end;
-
-function LastSunday(Year, Month: LongInt): LongInt;
-var
-  LastDay: LongInt;
-begin
-  LastDay := DaysInMonth(Year, Month);
-  Result := LastDay - WeekdayOfDate(Year, Month, LastDay);
-end;
-
-{ The UTC moment of a wall clock time at Offset seconds east of UTC. }
-function MomentOf(Year, Month, Day, Hour: LongInt; Offset: LongInt): TUnixTime;
-begin
-  Result := CalendarToUnixTime(Year, Month, Day, Hour, 0, 0) - Offset;
-end;
-
-function DaylightSavingPeriod(Zone: PTimeZone; Year: LongInt; out Start, Finish: TUnixTime): Boolean;
-var
-  Standard: LongInt;
-  Daylight: LongInt;
-begin
-  Start := 0;
-  Finish := 0;
-  Standard := Zone^.StandardOffset;
-  Daylight := Standard + DaylightSavingSeconds;
-  Result := True;
-  case Zone^.Rule of
-    RuleEuropean:
-      begin
-        Start := MomentOf(Year, 3, LastSunday(Year, 3), 1, 0);
-        Finish := MomentOf(Year, 10, LastSunday(Year, 10), 1, 0);
-      end;
-    RuleNorthAmerican:
-      begin
-        Start := MomentOf(Year, 3, NthSunday(Year, 3, 2), 2, Standard);
-        Finish := MomentOf(Year, 11, NthSunday(Year, 11, 1), 2, Daylight);
-      end;
-    RuleAustralian:
-      begin
-        Start := MomentOf(Year, 10, NthSunday(Year, 10, 1), 2, Standard);
-        Finish := MomentOf(Year, 4, NthSunday(Year, 4, 1), 3, Daylight);
-      end;
-    RuleNewZealand:
-      begin
-        Start := MomentOf(Year, 9, LastSunday(Year, 9), 2, Standard);
-        Finish := MomentOf(Year, 4, NthSunday(Year, 4, 1), 3, Daylight);
-      end;
-  else
-    Result := False;
+  Count := 0;
+  SetLength(Listed, Length(Names) + 1);
+  for Index := 0 to High(Names) do
+    if Names[Index].IsListed then
+    begin
+      Listed[Count] := @Names[Index];
+      Inc(Count);
+    end;
+  Utc := UtcTimeZone;
+  if (Utc <> nil) and not Utc^.IsListed then
+  begin
+    Listed[Count] := Utc;
+    Inc(Count);
+  end;
+  SetLength(Listed, Count);
+  for Index := 1 to Count - 1 do
+  begin
+    Item := Listed[Index];
+    Slot := Index;
+    while (Slot > 0) and ListedBefore(Item, Listed[Slot - 1]) do
+    begin
+      Listed[Slot] := Listed[Slot - 1];
+      Dec(Slot);
+    end;
+    Listed[Slot] := Item;
   end;
 end;
 
-function IsDaylightAt(Zone: PTimeZone; Time: TUnixTime): Boolean;
-var
-  Year, Month, Day, Hour, Minute, Second: LongInt;
-  Start: TUnixTime;
-  Finish: TUnixTime;
+procedure EnsureList;
 begin
-  { The year by standard time: no rule changes near the new year. }
-  UnixTimeToCalendar(Time + Zone^.StandardOffset, Year, Month, Day, Hour, Minute, Second);
-  if not DaylightSavingPeriod(Zone, Year, Start, Finish) then
-    Exit(False);
-  if Start < Finish then
-    { Northern: daylight time in the middle of the year. }
-    Result := (Time >= Start) and (Time < Finish)
-  else
-    { Southern: daylight time at the start and the end of the year. }
-    Result := (Time < Finish) or (Time >= Start);
+  EnsureLoaded;
+  if ListLoaded then
+  begin
+    ReadBarrier;
+    Exit;
+  end;
+  AcquireLock(DatabaseLock);
+  if not ListLoaded then
+  begin
+    BuildList;
+    WriteBarrier;
+    ListLoaded := True;
+  end;
+  ReleaseLock(DatabaseLock);
+end;
+
+function TimeZoneCount: Integer;
+begin
+  EnsureList;
+  Result := Length(Listed);
+end;
+
+function TimeZoneAt(Index: Integer): PTimeZone;
+begin
+  EnsureList;
+  if (Index < 0) or (Index >= Length(Listed)) then
+    Exit(nil);
+  Result := Listed[Index];
 end;
 
 function ZoneOffsetAt(Zone: PTimeZone; Time: TUnixTime): TZoneOffset;
+var
+  Compiled: TCompiledZone;
+  State: TZoneState;
 begin
   if Zone = nil then
     Zone := UtcTimeZone;
-  Result.IsDaylight := IsDaylightAt(Zone, Time);
-  if Result.IsDaylight then
+  Compiled := CompiledZoneOf(Zone);
+  if Compiled = nil then
   begin
-    Result.Offset := Zone^.StandardOffset + DaylightSavingSeconds;
-    Result.Abbreviation := Zone^.DaylightAbbreviation;
-  end
-  else
-  begin
-    Result.Offset := Zone^.StandardOffset;
-    Result.Abbreviation := Zone^.StandardAbbreviation;
+    Result.Offset := 0;
+    Result.Abbreviation := UtcAbbreviation;
+    Result.IsDaylight := False;
+    Exit;
   end;
+  { The abbreviation's text belongs to the compiled zone, which is kept
+    for the life of the process. }
+  State := Compiled.StateAt(Time);
+  Result.Offset := State.Offset;
+  Result.IsDaylight := State.IsDaylight;
+  Result.Abbreviation := PChar(State.Abbreviation);
 end;
 
 function ZoneLocalTimeToUnixTime(Zone: PTimeZone; Year, Month, Day, Hour, Minute, Second: LongInt): TUnixTime;
 var
+  Compiled: TCompiledZone;
   Local: TUnixTime;
-  Candidate: TUnixTime;
 begin
   if Zone = nil then
     Zone := UtcTimeZone;
   Local := CalendarToUnixTime(Year, Month, Day, Hour, Minute, Second);
-  { The daylight reading first, so the hour that comes twice is taken
-    the first time; it holds only if the zone keeps daylight time then. }
-  if Zone^.Rule <> RuleNone then
-  begin
-    Candidate := Local - (Zone^.StandardOffset + DaylightSavingSeconds);
-    if ZoneOffsetAt(Zone, Candidate).IsDaylight then
-      Exit(Candidate);
-  end;
-  Result := Local - Zone^.StandardOffset;
+  Compiled := CompiledZoneOf(Zone);
+  if Compiled = nil then
+    Exit(Local);
+  Result := Compiled.LocalToUniversal(Local);
+end;
+
+function NextZoneOffsetChange(Zone: PTimeZone; Time: TUnixTime; out At: TUnixTime): Boolean;
+var
+  Compiled: TCompiledZone;
+begin
+  At := 0;
+  Compiled := CompiledZoneOf(Zone);
+  Result := (Compiled <> nil) and Compiled.NextOffsetChange(Time, At);
+end;
+
+function PreviousZoneOffsetChange(Zone: PTimeZone; Time: TUnixTime; out At: TUnixTime): Boolean;
+var
+  Compiled: TCompiledZone;
+begin
+  At := 0;
+  Compiled := CompiledZoneOf(Zone);
+  Result := (Compiled <> nil) and Compiled.PreviousOffsetChange(Time, At);
 end;
 
 end.

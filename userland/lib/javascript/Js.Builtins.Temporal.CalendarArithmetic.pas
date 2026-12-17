@@ -89,7 +89,8 @@ type
 
     function DateToEpochDays(Year: Int64; Month, Day: Integer): Int64;
     procedure EpochDaysToDate(EpochDays: Int64; out Year: Int64; out Month, Day: Integer);
-    procedure BalanceYearMonth(var Year, Month: Int64);
+    { Brings Month into Year's months, moving Year as far as needed. }
+    procedure BalanceYearMonth(var Year, Month: Int64); virtual;
     function FindEra(const Name: string; out Era: TEraDefinition): Boolean;
     procedure EraOfDate(Year: Int64; Month, Day: Integer; out Era: string; out EraYear: Int64);
   private

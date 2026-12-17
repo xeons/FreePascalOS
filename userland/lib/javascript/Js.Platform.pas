@@ -37,7 +37,10 @@
   identifiers) through JsReadTimeZoneFile, and asks JsLocalTimeZone for
   the system's zone name. The defaults read the host's zoneinfo
   directory ($TZDIR or /usr/share/zoneinfo) and take $TZ or the target
-  of /etc/localtime.
+  of /etc/localtime. On FreePascalOS the system library has the
+  database (Sys.TimeZones) and Js.SystemClock hands Temporal its names
+  and zones through JsTimeZoneNames, JsFindZone, JsZoneOffsetSeconds
+  and JsZoneOffsetChange instead, so it is read once per process.
 }
 unit Js.Platform;
 
@@ -64,6 +67,25 @@ type
     relative to the database ("tzdata.zi", "Europe/Berlin"). }
   TJsReadTimeZoneFileFunction = function(const RelativePath: string; out Contents: RawByteString): Boolean;
 
+  { A name of the system's time zone database: a zone's (Target '') or
+    a link's (Target the zone it names); Primary for zone.tab's. }
+  TJsTimeZoneName = record
+    Name, Target: string;
+    Primary: Boolean;
+  end;
+  TJsTimeZoneNames = array of TJsTimeZoneName;
+  { Every name of the system's database; False when the system has none
+    to give (then the files are read). }
+  TJsTimeZoneNamesFunction = function(out Names: TJsTimeZoneNames): Boolean;
+  { A zone of the system's database by its name (nil when unknown). }
+  TJsFindZoneFunction = function(const Name: string): Pointer;
+  { The zone's offset (seconds east of UTC) at the moment (seconds since
+    the epoch). }
+  TJsZoneOffsetSecondsFunction = function(Zone: Pointer; Seconds: Int64): LongInt;
+  { The zone's first change of offset after the moment (Forward), or its
+    last before it; False when there is none. }
+  TJsZoneOffsetChangeFunction = function(Zone: Pointer; Seconds: Int64; Forward: Boolean; out At: Int64): Boolean;
+
 var
   JsCurrentTime: TJsClockFunction;
   JsLocalOffset: TJsOffsetFunction;
@@ -72,6 +94,12 @@ var
   JsZoneIdentifier: TJsZoneIdentifierFunction;
   JsNamedZoneOffset: TJsNamedZoneOffsetFunction;
   JsReadTimeZoneFile: TJsReadTimeZoneFileFunction;
+  { Set where the system keeps the database itself (Js.SystemClock):
+    Temporal then takes its zones from there, not from the files. }
+  JsTimeZoneNames: TJsTimeZoneNamesFunction;
+  JsFindZone: TJsFindZoneFunction;
+  JsZoneOffsetSeconds: TJsZoneOffsetSecondsFunction;
+  JsZoneOffsetChange: TJsZoneOffsetChangeFunction;
 
 implementation
 

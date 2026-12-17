@@ -49,6 +49,9 @@
 #   /lib/fonts, /lib/pointers   the fonts and the pointer's shapes (its
 #                   pictures too, from <user-build-directory>/pointers)
 #   /usr/share/icons   the icon theme (from <user-build-directory>/icons)
+#   /usr/share/zoneinfo   the IANA time zone database (tzdata.zi,
+#                   zone.tab, zone1970.tab, iso3166.tab, its licence),
+#                   from the build machine (<user-build-directory>/zoneinfo)
 #   /usr/lib, /usr/bin  the C runtime (mlibc's ld.so and libc.so,
 #                   libgcc_s, libstdc++) and the C test programs (from
 #                   <user-build-directory>/usr, see toolchain/c-runtime.mk)
@@ -154,6 +157,12 @@ fi
 if compgen -G "$user_build_directory/icons/*.ico" > /dev/null; then
     mkdir -p "$staging_directory/usr/share/icons"
     cp "$user_build_directory"/icons/*.ico "$user_build_directory"/icons/index.txt "$staging_directory/usr/share/icons/"
+fi
+# The time zone database (Sys.TimeZones has a built-in table of the
+# common zones for a disk without it).
+if [[ -f "$user_build_directory/zoneinfo/tzdata.zi" ]]; then
+    mkdir -p "$staging_directory/usr/share/zoneinfo"
+    cp "$user_build_directory"/zoneinfo/* "$staging_directory/usr/share/zoneinfo/"
 fi
 # Firmware that drivers load into their devices, laid out as
 # linux-firmware is, licences and WHENCE included.

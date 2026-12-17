@@ -537,9 +537,8 @@ literal that reads the variable no longer builds it in that variable's
 register first (`b = {x: b}`).
 
 Not there yet: structuredClone (a host matter), private names inside
-direct eval code, the islamic-umalqura calendar's own tables (it is
-computed as the civil one), named time zones other than the host's own
-on the host, CLDR's full collation tables, the full Unicode tables for
+direct eval code, named time zones other than the host's own on the
+host, CLDR's full collation tables, the full Unicode tables for
 normalization; there is no JIT, and the collector's
 marking is neither incremental nor generational.
 
@@ -572,6 +571,12 @@ spec's steps read straight through without checking every call.
 primary identifiers) and each zone's TZif file (transitions and the
 POSIX footer rule for later years) through Js.Platform's
 `JsReadTimeZoneFile`, by default `$TZDIR` or `/usr/share/zoneinfo`.
+On FreePascalOS the system library has the database (`Sys.TimeZones`,
+from `/usr/share/zoneinfo/tzdata.zi`): `Js.SystemClock` sets
+`JsTimeZoneNames` (every zone and link, zone.tab's marked primary),
+`JsFindZone`, `JsZoneOffsetSeconds` and `JsZoneOffsetChange`, and
+ZoneInfo's zones then ask it for offsets and transitions instead of
+reading TZif files, so the database is parsed once per process.
 `Js.Intl.TimeZones` asks the same data for named zone offsets before it
 falls back to `JsNamedZoneOffset`, so DateTimeFormat knows every zone
 the database has.
@@ -589,8 +594,19 @@ month codes: Gregorian-year calendars (gregory, buddhist, roc,
 japanese with its eras starting mid-year), Coptic-family (coptic,
 ethiopic, ethioaa), Persian (33-year rule), Indian, the tabular Islamic
 calendars (islamic-civil, islamic-tbla) and Hebrew (molad arithmetic,
-M05L as Adar I). chinese, dangi and islamic-umalqura are not
-supported yet by Temporal (Intl formats them).
+M05L as Adar I), islamic-umalqura (the Umm al-Qura month lengths of
+1300-1600 AH from ICU's tables, Unicode License, in
+`Js.Intl.UmmAlQura`, the civil calendar outside them; DateTimeFormat
+uses the same table) and chinese and dangi
+(`Js.Builtins.Temporal.CalendarChinese`): years are related ISO years
+laid out from Js.Intl.ChineseCalendar's sun and moon (Beijing or Seoul
+time), twelve or thirteen months with the leap month coded after the
+one before it (M04L), no eras, a year's month starts kept for the last
+256 years, months balanced by counting lunations between new years,
+and a month-day's leap month that never has the day in 1900-2035 taken
+as the common month (with reject a RangeError). The Hebrew calendar's
+months are always named in DateTimeFormat, even when asked for a
+number (CLDR-15510).
 
 **Locale formatting** (`Js.Builtins.Temporal.LocaleFormat`,
 `LocaleValues`): a Temporal object in DateTimeFormat's format,

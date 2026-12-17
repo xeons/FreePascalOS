@@ -48,8 +48,9 @@ independent) against the Free Pascal runtime library:
   (buffered standard input, output and error, with strings written and
   lines read as strings), `Sys.Text` (character classes), `Sys.Files`, `Sys.Processes` (PATH search, then the
   program folders, start, wait), `Sys.ProgramFolders` (executables under `/app`),
-  `Sys.Environment`, `Sys.Time`, `Sys.TimeZones` (the time zone
-  database) and `Sys.LocalTime` (local times, the system's zone, setting
+  `Sys.Environment`, `Sys.Time`, `Sys.TimeZones` (the IANA time zone
+  database of `/usr/share/zoneinfo`, with `Sys.ZoneRules`,
+  `Sys.ZoneTransitions` and the built-in `Sys.ZoneFallback`) and `Sys.LocalTime` (local times, the system's zone, setting
   it and the clock), `Sys.Libraries`, `Sys.Information`,
   `Sys.FileWatches` (watching files and folders: a watch, its changes
   read and handed out one by one), `Sys.FileCopies` (a file's contents

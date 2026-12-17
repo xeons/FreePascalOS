@@ -293,6 +293,18 @@ FONT_SET ?= full
 endif
 OUTLINE_FONTS_STAMP := $(USER_BUILD_DIRECTORY)/fonts/.outline-fonts-$(FONT_SET)
 
+# The time zone database (/usr/share/zoneinfo): the IANA tz data (public
+# domain), taken from the build machine's copy when the system is built:
+# tzdata.zi (every zone with its history and every link, the old names
+# of the "backward" file included), zone.tab and zone1970.tab (the zones
+# of each country), iso3166.tab, and the licence. Sys.TimeZones reads
+# it; without it a built-in table of the common zones stands in.
+TIME_ZONE_SOURCE ?= $(or $(TZDIR),/usr/share/zoneinfo)
+TIME_ZONE_LICENSE ?= $(firstword $(wildcard /usr/share/licenses/tzdata/LICENSE /usr/share/doc/tzdata/copyright))
+TIME_ZONE_FILES := tzdata.zi zone.tab zone1970.tab iso3166.tab
+TIME_ZONE_OUTPUT := $(USER_BUILD_DIRECTORY)/zoneinfo
+TIME_ZONE_STAMP := $(TIME_ZONE_OUTPUT)/.collected
+
 # The icon theme (/usr/share/icons/NAME.ico, 16 to 96 pixels) and the
 # pointer's pictures (/lib/pointers/NAME.cur, several sizes): drawn
 # with vector shapes by userland/data/icons/make-icons.py (pycairo) when
@@ -310,7 +322,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
 	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
-	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP)
+	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP) $(TIME_ZONE_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
 # target, a different compiler), the whole runtime library and with it
@@ -675,6 +687,23 @@ $(CONTENT_BLOCKING_STAMP): $(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATAL
 	@mkdir -p $(CONTENT_BLOCKING_OUTPUT)
 	$(CONTENT_BLOCKING_COMPILER) $(CONTENT_BLOCKING_CATALOGUE) $(FILTER_LIST_DIRECTORY) $(CONTENT_BLOCKING_OUTPUT) LICENSE \
 		$(UBLOCK_SOURCES)
+	@touch $@
+
+# The time zone database, copied from the build machine (see
+# TIME_ZONE_SOURCE): a warning, not a failure, when it has none.
+$(TIME_ZONE_STAMP): $(wildcard $(addprefix $(TIME_ZONE_SOURCE)/,$(TIME_ZONE_FILES)))
+	@rm -rf $(TIME_ZONE_OUTPUT)
+	@mkdir -p $(TIME_ZONE_OUTPUT)
+	@if [ -f $(TIME_ZONE_SOURCE)/tzdata.zi ]; then \
+		for file in $(TIME_ZONE_FILES); do \
+			if [ -f $(TIME_ZONE_SOURCE)/$$file ]; then cp $(TIME_ZONE_SOURCE)/$$file $(TIME_ZONE_OUTPUT)/; fi; \
+		done; \
+		if [ -n "$(TIME_ZONE_LICENSE)" ]; then cp $(TIME_ZONE_LICENSE) $(TIME_ZONE_OUTPUT)/LICENSE; \
+		else echo "The tz code and data are in the public domain (https://www.iana.org/time-zones)." > $(TIME_ZONE_OUTPUT)/LICENSE; fi; \
+		echo "time zones: $$(head -n 1 $(TIME_ZONE_OUTPUT)/tzdata.zi) from $(TIME_ZONE_SOURCE)"; \
+	else \
+		echo "warning: no $(TIME_ZONE_SOURCE)/tzdata.zi: the system uses its built-in time zones"; \
+	fi
 	@touch $@
 
 # libpdf's predefined CMaps (/lib/pdf/cmaps): Adobe's cmap-resources,

@@ -111,7 +111,7 @@ SIMPLE_UNITS = ['acre', 'bit', 'byte', 'celsius', 'centimeter', 'day', 'degree',
 # The calendars DateTimeFormat computes.
 CALENDARS = ['buddhist', 'chinese', 'coptic', 'dangi', 'ethioaa', 'ethiopic', 'gregory', 'hebrew', 'indian',
              'islamic-civil',
-             'islamic-tbla', 'iso8601', 'japanese', 'persian', 'roc']
+             'islamic-tbla', 'islamic-umalqura', 'iso8601', 'japanese', 'persian', 'roc']
 
 
 class Cldr:

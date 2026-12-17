@@ -27,6 +27,10 @@
   (years Y with (14 + 11Y) mod 30 < 11). islamic-civil counts from the
   civil epoch (Friday 16 July 622 Julian), islamic-tbla from the
   astronomical one a day earlier.
+
+  islamic-umalqura is Saudi Arabia's calendar: its months as the Umm
+  al-Qura tables have them from 1300 to 1600 AH (Js.Intl.UmmAlQura), the
+  civil calendar before and after.
 }
 unit Js.Builtins.Temporal.CalendarIslamic;
 
@@ -52,10 +56,19 @@ type
     constructor CreateEpoch(const AIdentifier: string; EpochYear, EpochMonth, EpochDay: Int64);
   end;
 
+  TUmmAlQuraCalendar = class(TTabularIslamicCalendar)
+  protected
+    function StartOfYear(Year: Int64): Int64; override;
+    function DaysInMonth(Year: Int64; Month: Integer): Integer; override;
+    function DaysBeforeMonth(Year: Int64; Month: Integer): Int64; override;
+    function InLeapYear(Year: Int64): Boolean; override;
+  end;
+
 implementation
 
 uses
-  Js.Builtins.Temporal.Calendars;
+  Js.Builtins.Temporal.Calendars,
+  Js.Intl.UmmAlQura;
 
 constructor TTabularIslamicCalendar.CreateEpoch(const AIdentifier: string; EpochYear, EpochMonth, EpochDay: Int64);
 begin
@@ -94,7 +107,42 @@ begin
   Result := FloorModulo(14 + 11 * Year, 30) < 11;
 end;
 
+{ TUmmAlQuraCalendar }
+
+function TUmmAlQuraCalendar.StartOfYear(Year: Int64): Int64;
+begin
+  if (Year >= UmmAlQuraFirstYear) and (Year <= UmmAlQuraLastYear + 1) then
+    Result := UmmAlQuraYearStart(Year)
+  else
+    Result := inherited StartOfYear(Year);
+end;
+
+function TUmmAlQuraCalendar.DaysInMonth(Year: Int64; Month: Integer): Integer;
+begin
+  if InUmmAlQuraTable(Year) then
+    Result := UmmAlQuraMonthLength(Year, Month)
+  else
+    Result := inherited DaysInMonth(Year, Month);
+end;
+
+function TUmmAlQuraCalendar.DaysBeforeMonth(Year: Int64; Month: Integer): Int64;
+begin
+  if InUmmAlQuraTable(Year) then
+    Result := UmmAlQuraDaysBeforeMonth(Year, Month)
+  else
+    Result := inherited DaysBeforeMonth(Year, Month);
+end;
+
+function TUmmAlQuraCalendar.InLeapYear(Year: Int64): Boolean;
+begin
+  if InUmmAlQuraTable(Year) then
+    Result := StartOfYear(Year + 1) - StartOfYear(Year) = 355
+  else
+    Result := inherited InLeapYear(Year);
+end;
+
 initialization
   RegisterCalendarSystem(TTabularIslamicCalendar.CreateEpoch('islamic-civil', 622, 7, 19));
   RegisterCalendarSystem(TTabularIslamicCalendar.CreateEpoch('islamic-tbla', 622, 7, 18));
+  RegisterCalendarSystem(TUmmAlQuraCalendar.CreateEpoch('islamic-umalqura', 622, 7, 19));
 end.

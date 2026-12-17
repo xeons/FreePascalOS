@@ -58,6 +58,16 @@ type
 { The date of a day (days since 1970-01-01); Korean for dangi. }
 function LunisolarDateOf(EpochDay: Int64; Korean: Boolean): TLunisolarDate;
 
+{ For Temporal's chinese and dangi calendars, which lay out whole years.
+  The first day of the year whose sui (winter solstice to winter
+  solstice) holds Day: the new moon after the eleventh month's next,
+  or the one after that when a leap month comes between. }
+function LunisolarNewYearInSui(Day: Int64; Korean: Boolean): Int64;
+{ The first day of the month after the one Day is in. }
+function NextLunisolarMonthStart(Day: Int64; Korean: Boolean): Int64;
+{ Whether the month starting on MonthStart is a leap month. }
+function IsLunisolarLeapMonth(MonthStart: Int64; Korean: Boolean): Boolean;
+
 implementation
 
 uses
@@ -322,6 +332,32 @@ begin
     Current := NewMoonBefore(Current, Korean);
   end;
   Result := False;
+end;
+
+function LunisolarNewYearInSui(Day: Int64; Korean: Boolean): Int64;
+var
+  Solstice, NextSolstice, Month12, Month13, NextMonth11: Int64;
+begin
+  Solstice := WinterSolsticeOnOrBefore(Day, Korean);
+  NextSolstice := WinterSolsticeOnOrBefore(Solstice + 370, Korean);
+  Month12 := NewMoonOnOrAfter(Solstice + 1, Korean);
+  Month13 := NewMoonOnOrAfter(Month12 + 1, Korean);
+  NextMonth11 := NewMoonBefore(NextSolstice + 1, Korean);
+  if (Round((NextMonth11 - Month12) / MeanSynodicMonth) = 12) and
+    (HasNoMajorTerm(Month12, Korean) or HasNoMajorTerm(Month13, Korean)) then
+    Result := NewMoonOnOrAfter(Month13 + 1, Korean)
+  else
+    Result := Month13;
+end;
+
+function NextLunisolarMonthStart(Day: Int64; Korean: Boolean): Int64;
+begin
+  Result := NewMoonOnOrAfter(Day + 1, Korean);
+end;
+
+function IsLunisolarLeapMonth(MonthStart: Int64; Korean: Boolean): Boolean;
+begin
+  Result := LunisolarDateOf(MonthStart, Korean).LeapMonth;
 end;
 
 function LunisolarDateOf(EpochDay: Int64; Korean: Boolean): TLunisolarDate;

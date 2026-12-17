@@ -278,30 +278,47 @@ port that answers with a kiss of death) over UDP.
 ## Time zones
 
 The kernel keeps UTC (the wall clock, file times); people read local
-time. **The database** (`Sys.TimeZones` in libsystem) is a compiled
-table of 66 zones named as in the IANA database (`Europe/Berlin`,
-`America/New_York`, `Australia/Sydney`, `Asia/Kolkata`...), each with
-its standard offset, the abbreviations of its standard and daylight
-times, and one of four daylight saving rules (daylight time is an hour
-ahead):
+time. **The database** (`Sys.TimeZones` in libsystem) is the IANA tz
+database (public domain) on the system disk in `/usr/share/zoneinfo`
+(`$TZDIR` when set): `tzdata.zi` (every zone with its whole history,
+every link, the old names of the "backward" file such as
+`Asia/Calcutta` and `Africa/Asmera` included), `zone.tab` and
+`zone1970.tab` (each country's zones), `iso3166.tab` and the licence.
+The build takes them from the build machine's copy (`TIME_ZONE_SOURCE`,
+by default `$TZDIR` or `/usr/share/zoneinfo`) into
+`build/ARCH/user/zoneinfo`, which `scripts/make-system-disk.sh` copies
+to the disk; a build machine without `tzdata.zi` gets a warning.
 
-| Rule | Daylight time |
-|---|---|
-| European | last Sunday of March 01:00 UTC to last Sunday of October 01:00 UTC |
-| North American | second Sunday of March 02:00 standard time to first Sunday of November 02:00 daylight time |
-| Australian | first Sunday of October 02:00 standard to first Sunday of April 03:00 daylight time |
-| New Zealand | last Sunday of September 02:00 standard to first Sunday of April 03:00 daylight time |
-
-The rules are today's, used for every year; places whose rules change
-often (Egypt, Iran, Israel, Chile...) are left out rather than shown
-wrong. A southern zone's daylight time spans the new year: the year a
-moment falls in is taken by standard time, and daylight time is before
-the April change or after the October one. A local time is turned back
-into a moment by trying the daylight offset first (so the hour that
-comes twice is taken the first time) and then the standard one (the
-hour skipped when clocks go forward reads as if standard time went
-on). Compiled in, the table is there for every program at once, with no
-file to parse.
+A process reads the database once, when first asked, and keeps it for
+its life, shared by its threads (`Sys.ZoneRules`: zic's input, words
+shortened as zic allows). A zone's moments of change are worked out
+the first time it is used, the way zic does it (`Sys.ZoneTransitions`):
+era by era and year by year the rules of the era's set take effect in
+the order of their moments, each worked out with the offset and
+daylight saving in force before it (wall clock, standard or universal
+times), an era starting with the offset its rules last set, and
+moments that change nothing dropped. The table runs to the year after
+the last one the last era's rules name; later moments, up to the year
+275760 and past, come from the rules that run on for ever, worked out
+for the years around the moment asked about. A local time is turned
+back into a moment by trying the offsets a day before and after: the
+hour that comes twice is taken the first time, the hour skipped reads
+as if the offset before it went on. `ZoneOffsetAt` gives the offset,
+abbreviation and daylight flag at a moment, `NextZoneOffsetChange` and
+`PreviousZoneOffsetChange` the changes around one;
+`TimeZoneCount`/`TimeZoneAt` list the zones to choose from (zone.tab's
+and UTC, west to east by today's standard time) and
+`TimeZoneNameCount`/`TimeZoneNameAt` every name, links too, each
+knowing its zone. Without the files a built-in table
+(`Sys.ZoneFallback`, in tzdata.zi's own form) of 66 common zones with
+today's European, North American, Australian and New Zealand rules for
+every year since 1970 stands in. libjavascript's Temporal and Intl take
+their zones from here on FreePascalOS (`Js.SystemClock`), so a process
+parses the database once. `make time-zone-test` (`tools/TimeZoneTest`)
+builds the units for the host and compares every zone and link with
+what zic compiled on the build machine (its TZif files) from 1800 to
+2037, then later moments, the changes found forwards and backwards,
+local times and the built-in table.
 
 **The system's zone** is a name the kernel keeps (`CallGetTimeZone`,
 anyone; `CallSetTimeZone`, root; "UTC" at boot), as other systems keep
