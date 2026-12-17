@@ -218,6 +218,7 @@ def feature_images(output, staging):
     inline_images(output)
     journal_images(output)
     fast_commit_images(output)
+    external_journal_images(output)
     make_ext(output, staging, "ext4-orphan-file.img", "-t", "ext4", "-J", "size=1", "-O", "orphan_file",
              size_kib=8192)
     assert "Orphan file inode" in run("dumpe2fs", "-h", os.path.join(output, "ext4-orphan-file.img"))
@@ -493,6 +494,68 @@ def fast_commit_images(output):
         fast_image(f"ext4-fast-commits-{name}.img", commits=commits)
         expect(f"ext4-fast-commits-{name}.img", "corrupted", description)
     os.remove(base)
+
+
+def attach_journal_device(image, journal_device):
+    """Makes JOURNAL_DEVICE (made by mke2fs -O journal_dev) the journal of
+    IMAGE (made without one), as mke2fs -J device= does for block
+    devices: the volume names the journal's UUID, the journal superblock
+    names the volume as its user."""
+    data = read(image)
+    journal = read(journal_device)
+    put32(data, SUPERBLOCK + 0x5C, get32(data, SUPERBLOCK + 0x5C) | 0x4)
+    data[SUPERBLOCK + 0xD0:SUPERBLOCK + 0xE0] = journal[SUPERBLOCK + 0x68:SUPERBLOCK + 0x78]
+    put32(data, SUPERBLOCK + 0xE0, 0)
+    put32(data, SUPERBLOCK + 0xE4, 0x0701)
+    if get32(data, SUPERBLOCK + 0x64) & 0x400:
+        put32(data, SUPERBLOCK + 0x3FC, crc32c(0xFFFFFFFF, data[SUPERBLOCK:SUPERBLOCK + 0x3FC]))
+    block_size = 1024 << get32(journal, SUPERBLOCK + 0x18)
+    superblock = (1024 // block_size + 1) * block_size
+    struct.pack_into(">I", journal, superblock + 0x40, 1)
+    journal[superblock + 0x100:superblock + 0x110] = data[SUPERBLOCK + 0x68:SUPERBLOCK + 0x78]
+    write(image, data)
+    write(journal_device, journal)
+
+
+def external_journal_images(output):
+    """Volumes whose journal is on its own device (IMAGE.journal next to
+    the image), holding a transaction debugfs wrote."""
+    staging = tempfile.mkdtemp(prefix="fs-image-external-")
+    try:
+        with open(os.path.join(staging, "replayed"), "w") as file:
+            file.write("original contents of the replayed file\n")
+        pattern = os.path.join(staging, "..", os.path.basename(staging) + "-pattern")
+        with open(pattern, "wb") as file:
+            file.write(b"REPLAYED-FROM-THE-JOURNAL\n" * 40)
+        for name, options, journal_open, description in (
+                ("plain", ["-O", "^has_journal,^metadata_csum"], "jo", "no checksums"),
+                ("v3", ["-O", "^has_journal"], "jo -c", "version 3 checksums")):
+            image_name = f"ext4-external-journal-{name}.img"
+            image = make_ext(output, staging, image_name, "-t", "ext4", *options, size_kib=8192)
+            journal_device = image + ".journal"
+            run("mke2fs", "-q", "-F", "-b", "1024", "-O", "journal_dev", journal_device, "2048")
+            attach_journal_device(image, journal_device)
+            block = first_block(image, "/replayed")
+            run("debugfs", "-w", "-f", "-", image,
+                stdin=f"{journal_open} -f {journal_device}\njw -b {block} {pattern}\njc\n")
+            assert "needs_recovery" in run("dumpe2fs", "-h", image)
+            expect(image_name, "scenario-journal", f"a journal on its own device, {description}: replay, crash")
+        os.remove(pattern)
+    finally:
+        shutil.rmtree(staging)
+
+    # Without its journal device the volume is not replayed, and stays
+    # read-only; so it does with a journal device that names another
+    # volume as its user.
+    shutil.copyfile(os.path.join(output, "ext4-external-journal-plain.img"),
+                    os.path.join(output, "ext4-external-journal-missing.img"))
+    expect("ext4-external-journal-missing.img", "readonly", "its journal device is not there")
+    shutil.copyfile(os.path.join(output, "ext4-external-journal-plain.img"),
+                    os.path.join(output, "ext4-external-journal-stranger.img"))
+    journal = read(os.path.join(output, "ext4-external-journal-plain.img.journal"))
+    journal[2048 + 0x100] ^= 0xFF
+    write(os.path.join(output, "ext4-external-journal-stranger.img.journal"), journal)
+    expect("ext4-external-journal-stranger.img", "readonly", "its journal device names another volume")
 
 
 def hostile_orphan_file(output):

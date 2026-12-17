@@ -77,6 +77,13 @@ var
 
 { Image is copied: the drivers write to the copy, which is returned in
   Final (after the second mount). }
+var
+  { A second device (an ext journal device) listed with the image's
+    while it runs, if not empty; RunImageKeeping leaves what it holds
+    afterwards in CompanionFinal. }
+  CompanionImage: TBytes;
+  CompanionFinal: TBytes;
+
 function RunImage(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome): Boolean;
 function RunImageKeeping(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome;
   out Final: TBytes): Boolean;
@@ -387,6 +394,7 @@ function RunImageKeeping(const Image: TBytes; DoWrites: Boolean; out Outcome: TI
   out Final: TBytes): Boolean;
 var
   Device: TBlockDevice;
+  Companion: TBlockDevice;
   Volume: TVolume;
   Leaked: Integer;
 begin
@@ -398,6 +406,17 @@ begin
   GetMem(Device.Image, Length(Image) + 1);
   if Length(Image) > 0 then
     Move(Image[0], Device.Image^, Length(Image));
+  FillChar(Companion, SizeOf(Companion), 0);
+  Companion.BlockSize := SectorSize;
+  Companion.BlockCount := Length(CompanionImage) div SectorSize;
+  GetMem(Companion.Image, Length(CompanionImage) + 1);
+  if Length(CompanionImage) > 0 then
+  begin
+    Move(CompanionImage[0], Companion.Image^, Length(CompanionImage));
+    SetBlockDevices([@Device, @Companion]);
+  end
+  else
+    SetBlockDevices([@Device]);
   FillChar(Volume, SizeOf(Volume), 0);
   Volume.Device := @Device;
   Volume.Name := 'image';
@@ -432,6 +451,11 @@ begin
   if Length(Image) > 0 then
     Move(Device.Image^, Final[0], Length(Image));
   FreeMem(Device.Image);
+  SetLength(CompanionFinal, Length(CompanionImage));
+  if Length(CompanionImage) > 0 then
+    Move(Companion.Image^, CompanionFinal[0], Length(CompanionImage));
+  FreeMem(Companion.Image);
+  SetBlockDevices([]);
   Result := Outcome.Fault = '';
 end;
 

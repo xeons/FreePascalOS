@@ -27,7 +27,9 @@
 
     FileSystemImageTest MANIFEST
       Each line of MANIFEST is "IMAGE EXPECTATION DESCRIPTION": the image
-      (made by make-images.py, relative to the manifest), then one of
+      (made by make-images.py, relative to the manifest; IMAGE.journal
+      next to it, if there, is a second device: an ext journal device),
+      then one of
         clean      mounts writable; walking and writing find no error
         clean-damaged  the same, for an image damaged on purpose (so
                    e2fsck is not asked about it afterwards)
@@ -145,7 +147,7 @@ end;
   kept (as after-NAME) when it does. }
 procedure CheckWithE2fsck(const ManifestPath, ImageName: string; const Final: TBytes);
 var
-  Path: string;
+  Path, JournalPath: string;
   Output: string;
   ExitStatus: Integer;
 begin
@@ -153,7 +155,16 @@ begin
   SaveImage(Path, Final);
   Output := '';
   ExitStatus := -1;
-  RunCommandInDir('', 'e2fsck', ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
+  if Length(CompanionFinal) > 0 then
+  begin
+    JournalPath := Path + '.journal';
+    SaveImage(JournalPath, CompanionFinal);
+    RunCommandInDir('', 'e2fsck', ['-fn', '-j', JournalPath, Path], Output, ExitStatus, [poStderrToOutPut]);
+    if (ExitStatus = 0) and (GetEnvironmentVariable('FS_IMAGE_KEEP') = '') then
+      DeleteFile(JournalPath);
+  end
+  else
+    RunCommandInDir('', 'e2fsck', ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
   if ExitStatus <> 0 then
     Fail(Format('%s: e2fsck -fn exits with %d on what the driver wrote (kept as %s):%s%s',
       [ImageName, ExitStatus, Path, LineEnding, Output]))
@@ -204,6 +215,10 @@ begin
           Continue;
         end;
       end;
+      if FileExists(ImagePath + '.journal') then
+        CompanionImage := LoadImage(ImagePath + '.journal')
+      else
+        CompanionImage := nil;
       if not RunImageKeeping(LoadImage(ImagePath), True, Outcome, Final) then
         Fail(Format('%s (%s): %s', [Fields[0], Description, Outcome.Fault]))
       else if not OutcomeMeets(Outcome, Expectation) then

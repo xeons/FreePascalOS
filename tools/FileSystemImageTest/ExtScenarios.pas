@@ -52,6 +52,7 @@
 unit ExtScenarios;
 
 {$mode objfpc}
+{$modeswitch arrayoperators}
 {$H+}
 
 interface
@@ -520,24 +521,40 @@ end;
 
 { e2fsck replays the log of a copy of the volume as it is now; the
   files must then read Expected. }
-procedure CheckReplayByE2fsck(Volume: PVolume; const Names, Expected: array of string; var Outcome: TImageOutcome);
+procedure SaveDevice(Device: PBlockDevice; const Path: string);
 var
-  Path: string;
   Stream: TFileStream;
-  Output: string;
-  ExitStatus: Integer;
-  Index: Integer;
 begin
-  Path := ExtractFilePath(ExpandFileName(ParamStr(ParamCount))) + 'journal-crash.img';
   Stream := TFileStream.Create(Path, fmCreate);
   try
-    Stream.WriteBuffer(Volume^.Device^.Image^, BlockDeviceSizeInBytes(Volume^.Device));
+    Stream.WriteBuffer(Device^.Image^, BlockDeviceSizeInBytes(Device));
   finally
     Stream.Free;
   end;
-  RunCommandInDir('', 'e2fsck', ['-fy', Path], Output, ExitStatus, [poStderrToOutPut]);
+end;
+
+procedure CheckReplayByE2fsck(Volume: PVolume; const Names, Expected: array of string; var Outcome: TImageOutcome);
+var
+  Path, JournalPath: string;
+  Output: string;
+  ExitStatus: Integer;
+  Index: Integer;
+  JournalOption: array of string;
+begin
+  Path := ExtractFilePath(ExpandFileName(ParamStr(ParamCount))) + 'journal-crash.img';
+  SaveDevice(Volume^.Device, Path);
+  { A journal on its own device (the harness lists it second). }
+  JournalPath := '';
+  JournalOption := nil;
+  if BlockDeviceCount > 1 then
+  begin
+    JournalPath := Path + '.journal';
+    SaveDevice(BlockDeviceAt(1), JournalPath);
+    JournalOption := ['-j', JournalPath];
+  end;
+  RunCommandInDir('', 'e2fsck', JournalOption + ['-fy', Path], Output, ExitStatus, [poStderrToOutPut]);
   Expect(Outcome, ExitStatus in [0, 1], 'e2fsck -fy fails on the crashed volume: ' + Output);
-  RunCommandInDir('', 'e2fsck', ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
+  RunCommandInDir('', 'e2fsck', JournalOption + ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
   Expect(Outcome, ExitStatus = 0, 'the crashed volume is not clean after e2fsck replayed it: ' + Output);
   for Index := 0 to High(Names) do
   begin
@@ -545,6 +562,8 @@ begin
     Expect(Outcome, Output = Expected[Index], Names[Index] + ' reads ' + Output + ' after e2fsck replayed the log');
   end;
   DeleteFile(Path);
+  if JournalPath <> '' then
+    DeleteFile(JournalPath);
 end;
 
 procedure JournalScenario(Volume: PVolume; var Outcome: TImageOutcome);
