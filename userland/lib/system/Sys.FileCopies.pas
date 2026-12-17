@@ -83,15 +83,17 @@ function CopyFileData(Source, Target: PChar; Flags: LongWord; Progress: TCopyPro
   existing link or file at Target is replaced. }
 function CopySymbolicLink(Source, Target: PChar; Flags: LongWord): TCopyFailure;
 { Gives Target (not following a final link) Information's mode, times
-  and, where allowed, owner and group. 0 or the error setting the mode
-  and times. }
-function CopyAttributes(Target: PChar; const Information: TFileInformation): LongInt;
+  and, where allowed, owner and group. With Source (the item Information
+  describes; a final link is followed unless Information is the link's
+  own) the times are copied to the nanosecond. 0 or the error setting the mode and times. }
+function CopyAttributes(Target: PChar; const Information: TFileInformation; Source: PChar = nil): LongInt;
 
 implementation
 
 uses
   Sys.Errors,
-  Sys.Memory;
+  Sys.Memory,
+  Sys.Mounts;
 
 const
   PermissionBits = $FFF;
@@ -102,13 +104,23 @@ begin
   Result.AtTarget := AtTarget;
 end;
 
-function CopyAttributes(Target: PChar; const Information: TFileInformation): LongInt;
+function CopyAttributes(Target: PChar; const Information: TFileInformation; Source: PChar): LongInt;
 var
   Changes: TAttributeChanges;
+  Times: TFileTimes;
 begin
+  FillChar(Changes, SizeOf(Changes), 0);
   Changes.Fields := ChangeFieldModificationTime or ChangeFieldAccessTime or ChangeFieldOwner or ChangeFieldGroup;
   Changes.ModificationTime := Information.ModificationTime;
   Changes.AccessTime := Information.AccessTime;
+  if (Source <> nil) and (GetFileTimes(Source, Information.Kind <> KindSymbolicLink, Times) = ErrorNone) then
+  begin
+    Changes.Fields := Changes.Fields or ChangeFieldNanoseconds;
+    Changes.ModificationTime := Times.Modification.Seconds;
+    Changes.ModificationNanoseconds := Times.Modification.Nanoseconds;
+    Changes.AccessTime := Times.Access.Seconds;
+    Changes.AccessNanoseconds := Times.Access.Nanoseconds;
+  end;
   Changes.OwnerId := Information.OwnerId;
   Changes.GroupId := Information.GroupId;
   Changes.Mode := Information.Mode and PermissionBits;
@@ -201,7 +213,7 @@ begin
     Exit;
   end;
   if (Flags and CopyKeepAttributes) <> 0 then
-    CopyAttributes(Target, Information)
+    CopyAttributes(Target, Information, Source)
   else if not TargetExisted then
     ChangeMode(Target, Information.Mode and $1FF and not CurrentUmask);
 end;
@@ -222,7 +234,7 @@ begin
   if Error <> ErrorNone then
     Exit(Failure(Error, True));
   if ((Flags and CopyKeepAttributes) <> 0) and (GetLinkInformation(Source, Information) = ErrorNone) then
-    CopyAttributes(Target, Information);
+    CopyAttributes(Target, Information, Source);
   Result := Failure(ErrorNone, False);
 end;
 

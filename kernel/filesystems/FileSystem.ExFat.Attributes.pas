@@ -21,7 +21,9 @@
 
   As with FAT, permissions map onto the read-only attribute and owners
   are not supported. Times are written in UTC with a valid UTC offset of
-  zero.
+  zero. The modification time keeps 10 ms steps (its 10 ms field counts
+  0-199 on top of the even seconds of the timestamp); the access time
+  has no such field and keeps two seconds.
 }
 unit FileSystem.ExFat.Attributes;
 
@@ -57,8 +59,16 @@ begin
   Result := (LongWord(DateWord) shl 16) or TimeWord;
 end;
 
+{ The 10 ms field for a time: the odd second the timestamp cannot hold,
+  and the hundredths of the nanoseconds (rounded down). }
+function TenMillisecondSteps(Time: TUnixTime; Nanoseconds: LongWord): Byte;
+begin
+  Result := Byte((Time and 1) * 100 + (Nanoseconds mod 1000000000) div 10000000);
+end;
+
 function ExFatSetAttributes(Node: PNode; const Changes: TAttributeChanges): TFileSystemStatus;
 var
+  Nanoseconds: LongWord;
   ExFatNode: PExFatNode;
   EntrySet: TEntrySet;
   EntryIndex: Integer;
@@ -103,17 +113,23 @@ begin
   end;
   if (Changes.Fields and AttributeChangeModificationTime) <> 0 then
   begin
+    Nanoseconds := 0;
+    if (Changes.Fields and AttributeChangeNanoseconds) <> 0 then
+      Nanoseconds := Changes.ModificationNanoseconds;
     FileEntry^.LastModifiedTimestamp := ToTimestamp(Changes.ModificationTime);
-    FileEntry^.LastModified10ms := 0;
+    FileEntry^.LastModified10ms := TenMillisecondSteps(Changes.ModificationTime, Nanoseconds);
     FileEntry^.LastModifiedUtcOffset := UtcOffsetValid;
-    Node^.Information.ModificationTime := Changes.ModificationTime and not Int64(1);
+    Node^.Information.ModificationTime := Changes.ModificationTime;
+    Node^.Information.ModificationNanoseconds := (Nanoseconds mod 1000000000) div 10000000 * 10000000;
     Node^.Information.ChangeTime := Node^.Information.ModificationTime;
+    Node^.Information.ChangeNanoseconds := Node^.Information.ModificationNanoseconds;
   end;
   if (Changes.Fields and AttributeChangeAccessTime) <> 0 then
   begin
     FileEntry^.LastAccessedTimestamp := ToTimestamp(Changes.AccessTime);
     FileEntry^.LastAccessedUtcOffset := UtcOffsetValid;
     Node^.Information.AccessTime := Changes.AccessTime and not Int64(1);
+    Node^.Information.AccessNanoseconds := 0;
   end;
 
   FileEntry^.SetChecksum := ComputeSetChecksum(EntrySet, ExFatNode^.SetEntryCount);

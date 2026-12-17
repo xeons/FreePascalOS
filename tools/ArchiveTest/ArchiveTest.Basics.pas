@@ -127,11 +127,13 @@ begin
     '22 linkpath=a b=c d.e' + #10, Records);
   Check(Records.HasPath and (Records.Path = 'some/file.x'), 'pax path');
   Check(Records.HasModificationTime and (Records.ModificationTime = 1234), 'pax fractional mtime');
+  Check(Records.ModificationNanoseconds = 750000000, 'pax fractional mtime keeps its nanoseconds');
   Check(Records.HasSize and (Records.Size = 4096), 'pax size');
   Check(Records.HasLinkPath and (Records.LinkPath = 'a b=c d.e'), 'pax linkpath with = and spaces');
   Records := Default(TPaxRecords);
   ParsePaxRecords('14 mtime=-1.5' + #10, Records);
   Check(Records.HasModificationTime and (Records.ModificationTime = -2), 'pax negative fractional mtime');
+  Check(Records.ModificationNanoseconds = 500000000, 'pax negative fractional mtime counts up from -2');
   Records := Default(TPaxRecords);
   ParsePaxRecords('99 path=short' + #10, Records);
   Check(not Records.HasPath, 'pax record longer than the data refused');

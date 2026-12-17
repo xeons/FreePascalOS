@@ -233,9 +233,15 @@ begin
         else
           Entry.LinkTarget := TarText(Block, TarLinkNameOffset, TarLinkNameLength);
         if Local.HasModificationTime then
-          Entry.ModificationTime := Local.ModificationTime
+        begin
+          Entry.ModificationTime := Local.ModificationTime;
+          Entry.ModificationNanoseconds := Local.ModificationNanoseconds;
+        end
         else if Global.HasModificationTime then
-          Entry.ModificationTime := Global.ModificationTime
+        begin
+          Entry.ModificationTime := Global.ModificationTime;
+          Entry.ModificationNanoseconds := Global.ModificationNanoseconds;
+        end
         else if TarNumber(Block, TarModificationTimeOffset, 12, Number) then
           Entry.ModificationTime := Number;
         if TarNumber(Block, TarModeOffset, 8, Number) then

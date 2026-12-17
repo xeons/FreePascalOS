@@ -1956,6 +1956,12 @@ const
     AccessNanoseconds for the times given (utimensat); without it the
     record may end before them and the times are whole seconds. }
   ChangeFieldNanoseconds = $40;
+  { One time is "now" (utimensat's UTIME_NOW for that time alone): the
+    kernel fills it in to the nanosecond and the given value is not
+    read; it implies the time's own field. When every time changed is
+    "now" this counts as ChangeFieldTimesAreNow. }
+  ChangeFieldAccessTimeIsNow = $80;
+  ChangeFieldModificationTimeIsNow = $100;
 
   { Requests of CallControlHandle (on a console handle). }
   ControlGetConsoleMode = 1;

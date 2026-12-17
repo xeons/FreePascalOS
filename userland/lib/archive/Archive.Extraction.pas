@@ -141,7 +141,8 @@ begin
       Entry := Reader.Entries[Folders[PendingIndex].Index];
       if Entry.Mode <> 0 then
         SetPathMode(Folders[PendingIndex].Path, Entry.Mode or $1C0);
-      SetPathModificationTime(Folders[PendingIndex].Path, Entry.ModificationTime);
+      SetPathModificationTime(Folders[PendingIndex].Path, Entry.ModificationTime,
+        Entry.ModificationNanoseconds);
     end;
   finally
     Progress.Free;

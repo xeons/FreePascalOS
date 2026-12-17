@@ -170,7 +170,7 @@ begin
     end;
   end;
   if Result and Options.PreserveAttributes then
-    CopyAttributes(PChar(Target), Information);
+    CopyAttributes(PChar(Target), Information, PChar(Source));
 end;
 
 function WalkTree(const Path: string; Visit: TVisitPathMethod): Boolean;
