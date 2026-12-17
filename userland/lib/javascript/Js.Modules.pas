@@ -1176,9 +1176,10 @@ begin
   Module.EvaluationError := Error;
   Module.Status := msEvaluated;
   Module.AsyncEvaluation := False;
+  { Its own promise first, then its parents': leaf to root. }
+  SettleTopLevel(FRealm, Module, False, Error);
   for Index := 0 to High(Module.AsyncParentModules) do
     AsyncModuleRejected(Module.AsyncParentModules[Index], Error);
-  SettleTopLevel(FRealm, Module, False, Error);
 end;
 
 { The job after a graph loaded: link, evaluate, settle the promise. }
