@@ -158,6 +158,8 @@ function RevokeRecordSize(const Format: TJournalFormat): LongWord;
 function TailSize(const Format: TJournalFormat): LongWord;
 
 { Fills in the header of a journal block. }
+{ The transaction after Sequence: numbers wrap from 2^32-1 to 0. }
+function NextSequence(Sequence: LongWord): LongWord;
 procedure WriteJournalHeader(Block: PByte; BlockType: LongWord; Sequence: LongWord);
 { True if Block has the journal magic, the given type and sequence. }
 function HeaderMatches(Block: PByte; Sequence: LongWord): Boolean;
@@ -239,6 +241,14 @@ begin
     Result := JournalTailSize
   else
     Result := 0;
+end;
+
+function NextSequence(Sequence: LongWord): LongWord;
+begin
+  if Sequence = High(LongWord) then
+    Result := 0
+  else
+    Result := Sequence + 1;
 end;
 
 procedure WriteJournalHeader(Block: PByte; BlockType: LongWord; Sequence: LongWord);

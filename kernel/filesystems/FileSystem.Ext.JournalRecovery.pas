@@ -358,7 +358,7 @@ begin
         begin
           if (Pass = PassScan) and not CommitChecksumIsValid(Format, Recovery.Buffer) then
             Break;
-          Inc(Sequence);
+          Sequence := NextSequence(Sequence);
           if Pass = PassScan then
             Recovery.EndSequence := Sequence;
         end;

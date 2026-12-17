@@ -671,7 +671,7 @@ begin
   end;
 
   Journal^.Head := Position + 1;
-  Inc(Journal^.Sequence);
+  Journal^.Sequence := NextSequence(Journal^.Sequence);
   if not Checkpoint(Journal) then
     Result := StatusIoError
   else
