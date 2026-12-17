@@ -156,6 +156,7 @@ type
     procedure StyleListChanged(Sender: TControl);
     procedure StyleEditChanged(Sender: TControl);
     procedure SizeListChanged(Sender: TControl);
+    procedure BoxKeyDown(Sender: TControl; Code, Character, Modifiers: LongWord; var Handled: Boolean);
     procedure SizeEditChanged(Sender: TControl);
     procedure ColorChanged(Sender: TControl);
     procedure ChoiceChanged(Sender: TControl);
@@ -244,12 +245,14 @@ implementation
 
 uses
   SysUtils,
+  Abi.SystemCalls,
   Font.Faces,
   Font.Text,
   Windowing.Theme,
   Windowing.Connection,
   Windowing.FontFamilies,
   Controls.Text,
+  Controls.Keys,
   Controls.OutlinedParts,
   Controls.MessageBoxes;
 
@@ -384,6 +387,9 @@ begin
   FStyleEdit.OnChange := @StyleEditChanged;
   FSizeList.OnChange := @SizeListChanged;
   FSizeEdit.OnChange := @SizeEditChanged;
+  FFaceEdit.OnKeyDown := @BoxKeyDown;
+  FStyleEdit.OnKeyDown := @BoxKeyDown;
+  FSizeEdit.OnKeyDown := @BoxKeyDown;
   FStrikeOutBox.OnChange := @ChoiceChanged;
   FUnderlineBox.OnChange := @ChoiceChanged;
   FColorBox.OnChange := @ColorChanged;
@@ -1040,6 +1046,44 @@ begin
     FSyncing := False;
   end;
   ChoiceChanged(nil);
+end;
+
+{ Up, Down, Page Up and Page Down in the face, style or size box move
+  the choice in the list under it, as in a combo box. }
+procedure TFontDialog.BoxKeyDown(Sender: TControl; Code, Character, Modifiers: LongWord; var Handled: Boolean);
+const
+  PageRows = 8;
+var
+  List: TListBox;
+  Index: LongInt;
+begin
+  if Sender = FFaceEdit then
+    List := FFaceList
+  else if Sender = FStyleEdit then
+    List := FStyleList
+  else
+    List := FSizeList;
+  if (Modifiers and (ModifierControl or ModifierAlt)) <> 0 then
+    Exit;
+  Index := List.ItemIndex;
+  case Code of
+    KeyArrowUp: Dec(Index);
+    KeyArrowDown: Inc(Index);
+    KeyPageUp: Dec(Index, PageRows);
+    KeyPageDown: Inc(Index, PageRows);
+  else
+    Exit;
+  end;
+  Handled := True;
+  if List.Items.Count = 0 then
+    Exit;
+  if Index < 0 then
+    Index := 0;
+  if Index > List.Items.Count - 1 then
+    Index := List.Items.Count - 1;
+  List.ItemIndex := Index;
+  if Sender is TEditBox then
+    TEditBox(Sender).SelectAll;
 end;
 
 procedure TFontDialog.SizeListChanged(Sender: TControl);

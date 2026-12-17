@@ -977,7 +977,8 @@ user's settings (`ColorDialog/PROGRAM/CustomColors`, a list of
 `Controls.FontDialog` is laid out as the classic font dialog:
 the font, its style and its size, each a box to type in over a list
 (typing picks the first name that starts so; a size may be any number,
-halves too), Effects (strikeout, underline and a colour combo of the
+halves too; Up, Down, Page Up and Page Down in a box move its list's
+choice), Effects (strikeout, underline and a colour combo of the
 sixteen basic colours by name, with Automatic or Custom first when the
 colour is neither), a sample in a group drawn as chosen, the script the
 sample is written in (Western, Central European, Cyrillic, Greek,
