@@ -100,6 +100,7 @@ begin
     Fail(1, 'no display server');
   Remembered := RememberedTerminalSettings;
   TerminalPointTenths := Remembered.FontPointTenths;
+  TerminalFontFamily := Remembered.FontFamily;
   DefaultTextColor := Remembered.TextColor;
   DefaultBackgroundColor := Remembered.BackgroundColor;
   Window := TTerminalWindow.Create(Left, Top, Remembered.Rows, Remembered.Columns);

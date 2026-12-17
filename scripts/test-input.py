@@ -1512,8 +1512,10 @@ checks.append(('controls tour: a button anchored to the bottom right follows the
 # each dialog are when it appears: the open dialog (a click on /etc and
 # Enter opens it, a click on passwd and OK takes it), the save dialog
 # (a name typed and Enter; then an existing file, whose replacement is
-# refused, and Escape), the colour dialog (a basic colour, OK) and the
-# font dialog (a size that shows in its list, Bold, OK).
+# refused, and Escape), the colour dialog (a basic colour, OK), the
+# font dialog (a size that shows in its list, Bold, OK), the page setup
+# (Landscape, OK: Letter keeps its inch and three-quarter margins) and
+# the print dialog (pages 2-3 typed, two copies, collated: 2,3,2,3).
 type_on_serial(b'displayserver &\r')
 wait_for('displayserver: ready', 20)
 type_on_serial(b'dialogtour > /tmp/d.log &\r')
@@ -1571,17 +1573,37 @@ if dialogs_started:
     click_at(*place['color-button'])
     time.sleep(1)
     place = dialog_places('COLOR')
-    if 'color-3' in place:
-        click_at(*place['color-3'])
+    # Basic colour 18 is green (00FF00).
+    if 'color-18' in place:
+        click_at(*place['color-18'])
         click_at(*place['color-ok'])
     time.sleep(1)
     click_at(*place['font-button'])
     time.sleep(1)
     place = dialog_places('FONT')
-    if 'size-11' in place:
+    if 'size-11' in place and 'style-Bold' in place:
         click_at(*place['size-11'])
-        click_at(*place['bold'])
+        click_at(*place['style-Bold'])
         click_at(*place['font-ok'])
+    time.sleep(1)
+    click_at(*place['page-setup-button'])
+    time.sleep(1)
+    place = dialog_places('PAGESETUP')
+    if 'page-landscape' in place and 'page-ok' in place:
+        click_at(*place['page-landscape'])
+        click_at(*place['page-ok'])
+    time.sleep(1)
+    click_at(*place['print-button'])
+    time.sleep(1)
+    place = dialog_places('PRINT')
+    if all(name in place for name in ('print-pages', 'print-pages-edit', 'print-copies', 'print-ok')):
+        click_at(*place['print-pages'])
+        click_at(*place['print-pages-edit'])
+        type_on_keyboard('2-3')
+        click_at(*place['print-copies'])
+        press('up')
+        time.sleep(0.3)
+        click_at(*place['print-ok'])
     time.sleep(1)
 # (A marker of its own: "DIALOGS DONE" was already printed once above.)
 type_on_serial(b'm=DONE; cat /tmp/d.log; kill %1; wait; echo DIALOGS-ENDED $m\r')
@@ -1597,6 +1619,9 @@ checks.append(('common dialogs: save a file (a name typed; replacing refused)',
                b'saved /etc/passwd' not in log_from_here))
 checks.append(('common dialogs: choose a colour and a font',
                dialogs_ok and b'color 00FF00' in log_from_here and b'font 110 bold' in log_from_here))
+checks.append(('common dialogs: page setup (landscape) and print (a page range, copies collated)',
+               dialogs_ok and b'page-setup letter landscape 72 54 72 54' in log_from_here and
+               b'print Save-as-PDF 2,3,2,3 2 yes no' in log_from_here))
 # Window icons: dialogtour names its window's icon (app-dialogs), drawn
 # at the left of its title bar (16 pixels, 3 right of the client area's
 # left and 20 above its top); the open dialog, owned by it, names none
@@ -1625,7 +1650,9 @@ checks.append(('window icons: a window\'s icon in its title bar, and its dialog 
 # the last undone (Ctrl+Z) and done again (Ctrl+Y); saved as
 # /tmp/note.txt through the save dialog (File > Save As from the
 # keyboard, the name typed, Enter) and read back over the serial shell;
-# a word found (Ctrl+F, typed, Enter) and found again (F3); a new
+# a word found (Ctrl+F, typed, Enter) and found again (F3); printed
+# (Ctrl+P, Enter: the PDF printer, all pages; Enter in the save dialog
+# takes /tmp/note.pdf, read back as a PDF); a new
 # document (Ctrl+N: nothing to save) with a line too long for the
 # window, broken into rows by word wrap (Format > Word Wrap), where Home
 # goes to the start of the caret's row, and joined again; then File >
@@ -1654,6 +1681,7 @@ checks.append(('notepad: a file opened from the command line (title, first line)
 long_line = 'the quick brown fox jumps over the lazy dog ' * 3
 wrapped_status = (0, 0)
 file_ok = False
+printed_output = b''
 if notepad_started:
     press('ctrl-end')
     type_on_keyboard('hello world')
@@ -1685,6 +1713,15 @@ if notepad_started:
     time.sleep(0.8)
     press('f3')
     time.sleep(0.5)
+    press('ctrl-p')
+    time.sleep(1.5)
+    press('ret')
+    time.sleep(1.5)
+    press('ret')
+    time.sleep(1.5)
+    type_on_serial(b'head -c 8 /tmp/note.pdf; echo; rm -f /tmp/note.pdf; m=DONE; echo NOTE-PDF $m\r')
+    wait_for('NOTE-PDF DONE', 10)
+    printed_output = bytes(received[received.rfind(b'head -c 8 /tmp/note.pdf'):])
     press('ctrl-n')
     time.sleep(0.8)
     type_on_keyboard(long_line.strip())
@@ -1731,6 +1768,8 @@ checks.append(('notepad: undo a word, redo it', notepad_started and
 checks.append(('notepad: saved as a new file through the save dialog (its text read back)',
                notepad_started and b'saved /tmp/note.txt' in log_from_here and
                b'title note.txt - Notepad' in log_from_here and file_ok))
+checks.append(('notepad: printed to a PDF (Ctrl+P, the save dialog)',
+               notepad_started and b'printed /tmp/note.pdf 1' in log_from_here and b'%PDF-' in printed_output))
 checks.append(('notepad: find (Ctrl+F) and find next (F3)',
                notepad_started and b'found 2 1' in log_from_here and b'found 2 27' in log_from_here))
 checks.append(('notepad: word wrap breaks a long line into rows; Home goes to the row\'s start',

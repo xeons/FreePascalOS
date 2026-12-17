@@ -487,7 +487,7 @@ Who follows what:
 | display server | system `Display/N/Mode`, `Display/N/Scale`, `Mouse/*`, `Keyboard/*` (`Server.LiveSettings`) | the display gets its mode and scale again (what it has already is left alone, so its own remembering changes nothing); each mouse and keyboard value it still has from the system's settings takes the new one, a value someone set since (a user's, from the session manager) stays |
 | session manager | the logged-in user's `Mouse/*`, `Keyboard/*` over the system's; the system's after a session (`Session.UserSettings`) | gives them to the display server again (`user changed the mouse settings: speed 12, ...`) |
 | desktop | `Desktop/ClockFormat`, `Desktop/Wallpaper`, the system's `Time` | the clock in its format at once (and its room on the taskbar), the wallpaper drawn again, the clock again for a new zone |
-| terminal | `Terminal/FontSize`, `Terminal/TextColor`, `Terminal/BackgroundColor` | new colours repaint; a new size keeps the rows and columns and the window follows (`terminal: settings: font 110, text #d0d0d0, background #203040`) |
+| terminal | `Terminal/FontFamily`, `Terminal/FontSize`, `Terminal/TextColor`, `Terminal/BackgroundColor` | new colours repaint; a new family or size keeps the rows and columns and the window follows (`terminal: settings: font 110, text #d0d0d0, background #203040`) |
 | notepad | `Notepad/*` | word wrap, the status bar and the font as the settings say, if they differ from the window's |
 | Control Panel | each page's group (`Display`, `Mouse`, `Keyboard`, `Sound`, `Time`, `Network`) | the page shown is loaded again unless the user changed something on it (`refreshed PAGE`); the Mouse and Keyboard pages show what the user's settings say (the session manager passes them on) |
 | network service | system `Network` | read again and applied (`Network.settings changed`) |
@@ -498,8 +498,11 @@ Who follows what:
 |---|---|---|
 | display server | system | `Display/N/Mode`, `Display/N/Scale` when a change asks to be remembered (`displaymode -r`, `displayscale -r`); starts with the system's `Mouse/*` |
 | mousesettings `-r`, session manager | user | `Mouse/Speed`, `Mouse/Acceleration`, `Mouse/LeftHanded`: the session manager gives the display server the user's at login and the system's after the session (`Session.UserSettings`) |
-| notepad | user | `Notepad/WordWrap`, `Notepad/StatusBar`, `Notepad/Font/Family`, `Notepad/Font/Size`, `Notepad/Font/Bold` |
-| terminal | user | `Terminal/Rows`, `Terminal/Columns` (its size when it closed), `Terminal/FontSize`, `Terminal/TextColor`, `Terminal/BackgroundColor` (`#RRGGBB`) |
+| notepad | user | `Notepad/WordWrap`, `Notepad/StatusBar`, `Notepad/Font/Family`, `Notepad/Font/Size`, `Notepad/Font/Bold`, `Notepad/PageSetup/*` (paper, source, orientation, margins, header, footer) |
+| paint | user | `Paint/PageSetup/*`, `Paint/Print/Scale` (percent; 0: fit to one page), `Paint/Print/CenterAcross`, `Paint/Print/CenterDown`, besides its view and file settings |
+| page setup and print dialogs (read) | user (system) | `Regional/Measurement` (`metric` or `us`: margins in millimetres or inches, A4 or Letter first), `Printing/DefaultPrinter` (the printer chosen first) |
+| common dialogs | user | `FindDialog/PROGRAM/Find`, `FindDialog/PROGRAM/Replace` (what was searched for and put instead, 16 each), `ColorDialog/PROGRAM/CustomColors` (16 `rrggbb`) |
+| terminal | user | `Terminal/Rows`, `Terminal/Columns` (its size when it closed), `Terminal/FontFamily` (a monospaced family by name; unset: the theme's), `Terminal/FontSize`, `Terminal/TextColor`, `Terminal/BackgroundColor` (`#RRGGBB`) |
 | desktop | user | `Desktop/Wallpaper` (`-w`, kept for when images can be read), `Desktop/ClockFormat` (`24-hour` or `12-hour`) |
 | Control Panel (writes), session manager (reads) | user | `ScreenLock/AfterMinutes` (0: never), `ScreenLock/OnResume` (`Windowing.LockSettings`) |
 | files | user | `Files/View`, `Files/SortColumn`, `Files/SortAscending`, `Files/ShowHidden` (as chosen), `Files/Window/*` and `Files/PlacesWidth` (when it closes), `Files/ProgressDelay` |

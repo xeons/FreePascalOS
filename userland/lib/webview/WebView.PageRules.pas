@@ -40,6 +40,7 @@ interface
 
 uses
   Web.Dom,
+  Configuration.PaperSizes,
   WebView.PrintSettings;
 
 { Geometry with what the document's @page rules say put in. }

@@ -23,16 +23,35 @@
 }
 
 {
-  The colour dialog: a user picks one of the basic colours or mixes
-  one from red, green and blue.
+  The colour dialog: a user picks one of 48 basic colours or one of 16
+  custom colours, or mixes a colour of their own.
 
-  The basic colours are a grid of swatches; a click on one takes it.
-  Each of red, green and blue has a scroll bar and a box for its number
-  (0 to 255), kept in step: moving one changes the other, and both
-  change the colour. A larger swatch shows the colour as it is now.
+  The left part has the basic colours, the custom colours and "Define
+  Custom Colors >>", which widens the dialog to the right with the
+  mixing part (Controls.ColorSpectrum): the spectrum of hues and
+  saturations with its cross hair, the luminance bar with its arrow,
+  the colour as it is now (Color|Solid), boxes for hue, saturation and
+  luminance (0 to 239, 240, 240: Controls.ColorModels) and for red,
+  green and blue (0 to 255), all kept in step, and "Add to Custom
+  Colors", which puts the colour in the custom colour chosen last (the
+  first at the start) and moves on to the next one.
+
+  A click on a swatch takes its colour; the arrow keys move between
+  swatches; a double click takes it and ends the dialog as OK does.
+
+  Options: ColorFullOpen shows the mixing part from the start,
+  ColorPreventFullOpen disables the button that shows it, ColorShowHelp
+  adds a Help button (OnHelp), ColorSolidOnly asks for solid colours
+  only (every colour on the screen is solid: it changes nothing).
+
+  The custom colours are the program's (Controls.CustomColors): a
+  dialog starts with them, and what the user put there is kept when it
+  is freed (whichever button ended it), for the program's next dialog
+  and its next run. A program with colours of its own sets CustomColors
+  and KeepCustomColors False.
 
   ChooseColor does it in one call; TColorDialog is there for a program
-  that wants more (where the swatches are, say).
+  that wants more (the options, where the swatches are).
 }
 unit Controls.ColorDialog;
 
@@ -43,58 +62,99 @@ interface
 
 uses
   Drawing.Colors,
-  Drawing.Canvas,
+  Windowing.Windows,
   Controls.Base,
   Controls.EditBox,
-  Controls.ScrollBar,
+  Controls.Buttons,
+  Controls.ColorModels,
+  Controls.ColorSwatches,
+  Controls.ColorSpectrum,
+  Controls.CustomColors,
   Controls.CommonDialogs;
 
 const
   BasicColorColumns = 8;
-  BasicColorRows = 4;
+  BasicColorRows = 6;
   BasicColorCount = BasicColorColumns * BasicColorRows;
 
 type
-  TColorChannel = (ChannelRed, ChannelGreen, ChannelBlue);
+  TColorSwatch = Controls.ColorSwatches.TColorSwatch;
+  TCustomColors = Controls.CustomColors.TCustomColors;
 
-  { A swatch: a colour in a sunken frame, outlined when it is the one
-    chosen; clicking it is announced (OnClick). }
-  TColorSwatch = class(TControl)
-  private
-    FColor: TColor;
-    FChosen: Boolean;
-    procedure SetColor(Value: TColor);
-    procedure SetChosen(Value: Boolean);
-  protected
-    procedure Paint(var Canvas: TCanvas); override;
-    procedure PointerUp(X, Y: LongInt; Button: LongWord); override;
-  public
-    property Color: TColor read FColor write SetColor;
-    property Chosen: Boolean read FChosen write SetChosen;
-  end;
+  TColorDialogOption = (ColorFullOpen, ColorPreventFullOpen, ColorShowHelp, ColorSolidOnly);
+  TColorDialogOptions = set of TColorDialogOption;
+
+  { The number boxes of the mixing part. }
+  TColorField = (ColorFieldHue, ColorFieldSaturation, ColorFieldLuminance, ColorFieldRed, ColorFieldGreen, ColorFieldBlue);
 
   TColorDialog = class(TCommonDialog)
   private
     FColor: TColor;
+    FHsl: THslColor;
     FUpdating: Boolean;
-    FBasicSwatches: array[0..BasicColorCount - 1] of TColorSwatch;
-    FScrollBars: array[TColorChannel] of TScrollBar;
-    FNumberEdits: array[TColorChannel] of TEditBox;
-    FPreview: TColorSwatch;
+    FOptions: TColorDialogOptions;
+    FExpanded: Boolean;
+    FKeepCustomColors: Boolean;
+    FStartCustomColors: TCustomColors;
+    FBasicGrid: TSwatchGrid;
+    FCustomGrid: TSwatchGrid;
+    FDefineButton: TButton;
+    FMixingControls: array of TControl;
+    FSpectrum: TColorSpectrum;
+    FLuminanceBar: TLuminanceBar;
+    FPreview: TColorSolidBox;
+    FFields: array[TColorField] of TEditBox;
+    FAddButton: TButton;
     procedure BuildControls;
-    procedure BasicSwatchClicked(Sender: TControl);
-    procedure ScrollBarChanged(Sender: TControl);
-    procedure NumberChanged(Sender: TControl);
-    function ChannelValue(Channel: TColorChannel): Byte;
-    procedure SetChannel(Channel: TColorChannel; Value: Byte);
+    procedure BuildSwatches;
+    procedure BuildMixingPart;
+    procedure AddMixingControl(Control: TControl);
+    procedure BuildField(Field: TColorField; const Caption: string; Left, Top: LongInt);
+    procedure ShowColor;
     procedure SetColor(Value: TColor);
+    procedure SetHsl(const Value: THslColor);
+    function FieldValue(Field: TColorField): LongInt;
+    procedure BasicSwatchChosen(Sender: TControl);
+    procedure CustomSwatchChosen(Sender: TControl);
+    procedure SwatchDoubleClicked(Sender: TControl; X, Y: LongInt; Button: LongWord);
+    procedure DefineClicked(Sender: TControl);
+    procedure AddClicked(Sender: TControl);
+    procedure SpectrumChanged(Sender: TControl);
+    procedure LuminanceChanged(Sender: TControl);
+    procedure FieldChanged(Sender: TControl);
     function GetBasicSwatch(Index: LongInt): TColorSwatch;
+    function GetCustomSwatch(Index: LongInt): TColorSwatch;
+    function GetCustomColors: TCustomColors;
+    procedure SetCustomColors(const Value: TCustomColors);
+    procedure SetOptions(Value: TColorDialogOptions);
+    function GetField(Field: TColorField): TEditBox;
+  protected
+    procedure Showing; override;
   public
-    constructor CreateColorDialog(const ATitle: string; InitialColor: TColor);
+    constructor CreateColorDialog(const ATitle: string; InitialColor: TColor; AOptions: TColorDialogOptions = [];
+      AOwner: TWindow = nil);
+    destructor Destroy; override;
+    { Widens the dialog to show the mixing part (as Define Custom Colors
+      does). }
+    procedure Expand;
     { The colour chosen (opaque). }
     property Color: TColor read FColor write SetColor;
+    { The same as hue, saturation and luminance. }
+    property Hsl: THslColor read FHsl write SetHsl;
+    property Options: TColorDialogOptions read FOptions write SetOptions;
+    property Expanded: Boolean read FExpanded;
+    property CustomColors: TCustomColors read GetCustomColors write SetCustomColors;
+    { The custom colours are kept as the program's when the dialog is
+      freed (True unless the program says otherwise). }
+    property KeepCustomColors: Boolean read FKeepCustomColors write FKeepCustomColors;
     property BasicSwatches[Index: LongInt]: TColorSwatch read GetBasicSwatch;
-    property Preview: TColorSwatch read FPreview;
+    property CustomSwatches[Index: LongInt]: TColorSwatch read GetCustomSwatch;
+    property DefineButton: TButton read FDefineButton;
+    property AddButton: TButton read FAddButton;
+    property Spectrum: TColorSpectrum read FSpectrum;
+    property LuminanceBar: TLuminanceBar read FLuminanceBar;
+    property Preview: TColorSolidBox read FPreview;
+    property Fields[Field: TColorField]: TEditBox read GetField;
   end;
 
 { The basic colour at Index (0 to BasicColorCount - 1). }
@@ -102,232 +162,416 @@ function BasicColor(Index: LongInt): TColor;
 { Shows a colour dialog starting at Color; True and the colour chosen
   in Color if OK ended it. }
 function ChooseColor(var Color: TColor): Boolean;
+{ The same with options and an owner (the mixing part open from the
+  start for a program's "edit colours", say). }
+function ChooseColorWith(var Color: TColor; Options: TColorDialogOptions; Owner: TWindow): Boolean;
 
 implementation
 
 uses
   SysUtils,
-  Abi.SystemCalls,
-  Drawing.Rectangles,
-  Drawing.Bevels,
-  Windowing.Theme,
-  Windowing.Connection,
-  Controls.Labels,
-  Controls.Painting;
+  Windowing.Displays,
+  Controls.Dialogs,
+  Controls.Labels;
 
 const
-  { Row by row: strong colours, light ones, dark ones, and greys. }
+  { Row by row, as the classic dialog has them: pastels, strong colours,
+    then deeper and darker ones, the last row ending in grey, silver
+    and white. Green (00FF00) is index 18. }
   BasicColors: array[0..BasicColorCount - 1] of TColor = (
-    $FFFF0000, $FFFF8000, $FFFFFF00, $FF00FF00, $FF00FFFF, $FF0000FF, $FF8000FF, $FFFF00FF,
-    $FFFF8080, $FFFFC080, $FFFFFF80, $FF80FF80, $FF80FFFF, $FF8080FF, $FFC080FF, $FFFF80FF,
-    $FF800000, $FF804000, $FF808000, $FF008000, $FF008080, $FF000080, $FF400080, $FF800080,
-    $FF000000, $FF202020, $FF404040, $FF606060, $FF808080, $FFA0A0A0, $FFC0C0C0, $FFFFFFFF);
-  ChannelNames: array[TColorChannel] of string = ('Red:', 'Green:', 'Blue:');
+    $FFFF8080, $FFFFFF80, $FF80FF80, $FF00FF80, $FF80FFFF, $FF0080FF, $FFFF80C0, $FFFF80FF,
+    $FFFF0000, $FFFFFF00, $FF80FF00, $FF00FF40, $FF00FFFF, $FF0080C0, $FF8080C0, $FFFF00FF,
+    $FF804040, $FFFF8040, $FF00FF00, $FF008080, $FF004080, $FF8080FF, $FF800040, $FFFF0080,
+    $FF800000, $FFFF8000, $FF008000, $FF008040, $FF0000FF, $FF0000A0, $FF800080, $FF8000FF,
+    $FF400000, $FF804000, $FF004000, $FF004040, $FF000080, $FF000040, $FF400040, $FF400080,
+    $FF000000, $FF808000, $FF808040, $FF808080, $FF408080, $FFC0C0C0, $FF404040, $FFFFFFFF);
+  FieldHighest: array[TColorField] of LongInt = (HueSteps - 1, HighestSaturation, HighestLuminance,
+    HighestChannel, HighestChannel, HighestChannel);
 
-  DialogWidth = 360;
-  DialogHeight = 252;
+  { Logical units. The left part: }
   SwatchWidth = 24;
-  SwatchHeight = 20;
-  SwatchGap = 4;
-  GridTop = 26;
-  ChannelTop = 128;
-  ChannelSpacing = 28;
-  ChannelLabelWidth = 44;
-  ChannelScrollWidth = 132;
-  ChannelEditWidth = 44;
-  FieldHeight = 22;
-  PreviewLeft = 248;
-  PreviewWidth = 104;
-  PreviewHeight = 92;
-  HighestValue = 255;
+  SwatchHeight = 18;
+  SwatchStep = 28;
+  SwatchStepDown = 22;
+  BasicTop = 26;
+  CustomCaptionTop = 162;
+  CustomTop = 180;
+  DefineTop = 228;
+  ButtonsTop = 260;
+  PartButtonWidth = 70;
+  PartButtonGap = 4;
+  LeftPartWidth = 236;
+  DialogHeight = 291;
+  { The mixing part: }
+  RightLeft = 244;
+  SpectrumWidth = 180;
+  SpectrumHeight = 166;
+  LuminanceLeft = 430;
+  LuminanceWidth = 24;
+  PreviewTop = 182;
+  PreviewWidth = 64;
+  PreviewHeight = 44;
+  FieldRowStep = 24;
+  FieldLabelWidth = 34;
+  FieldEditWidth = 34;
+  FieldHeight = 21;
+  FullWidth = 464;
 
 function BasicColor(Index: LongInt): TColor;
 begin
   Result := BasicColors[Index];
 end;
 
-{ --- TColorSwatch ---------------------------------------------------------- }
+{ --- Building ---------------------------------------------------------------- }
 
-procedure TColorSwatch.SetColor(Value: TColor);
+constructor TColorDialog.CreateColorDialog(const ATitle: string; InitialColor: TColor;
+  AOptions: TColorDialogOptions; AOwner: TWindow);
 begin
-  if FColor = Value then
-    Exit;
-  FColor := Value;
-  Invalidate;
-end;
-
-procedure TColorSwatch.SetChosen(Value: Boolean);
-begin
-  if FChosen = Value then
-    Exit;
-  FChosen := Value;
-  Invalidate;
-end;
-
-procedure TColorSwatch.Paint(var Canvas: TCanvas);
-var
-  Box: TRectangle;
-begin
-  Box := MakeRectangle(0, 0, RectangleWidth(PixelBounds), RectangleHeight(PixelBounds));
-  DrawSunkenBevel(Canvas, Box);
-  FillRectangle(Canvas, InflateRectangle(Box, -2), FColor);
-  { The chosen one is ringed in the face text colour, a pixel outside
-    the colour, so it shows whatever the colour is. }
-  if FChosen then
-    DrawRectangleOutline(Canvas, Box, Theme.FaceText);
-end;
-
-procedure TColorSwatch.PointerUp(X, Y: LongInt; Button: LongWord);
-begin
-  if (Button = ButtonLeft) and RectangleContainsPoint(MakeRectangle(0, 0, RectangleWidth(PixelBounds),
-    RectangleHeight(PixelBounds)), X, Y) then
-    Click;
-end;
-
-{ --- TColorDialog ---------------------------------------------------------- }
-
-constructor TColorDialog.CreateColorDialog(const ATitle: string; InitialColor: TColor);
-begin
-  inherited CreateDialog(ATitle, DialogWidth, DialogHeight);
+  inherited CreateDialog(ATitle, LeftPartWidth, DialogHeight, AOwner);
+  FKeepCustomColors := True;
+  FStartCustomColors := ProgramCustomColors;
   BuildControls;
+  SetCustomColors(FStartCustomColors);
+  FCustomGrid.ChosenIndex := 0;
+  FHsl := MakeHslColor(0, 0, 0);
   { Different from any colour, so the first SetColor updates everything. }
   FColor := 0;
   SetColor(InitialColor);
+  SetOptions(AOptions);
+end;
+
+destructor TColorDialog.Destroy;
+begin
+  if FKeepCustomColors and (FCustomGrid <> nil) then
+    KeepProgramCustomColors(GetCustomColors);
+  FBasicGrid.Free;
+  FCustomGrid.Free;
+  inherited Destroy;
 end;
 
 procedure TColorDialog.BuildControls;
 var
+  Left: LongInt;
+begin
+  BuildSwatches;
+  FDefineButton := TButton.Create(Root);
+  FDefineButton.Text := '&Define Custom Colors >>';
+  FDefineButton.SetBounds(DialogMargin, DefineTop, LeftPartWidth - 2 * DialogMargin, DialogButtonHeight);
+  FDefineButton.OnClick := @DefineClicked;
+  AddOkAndCancel(LeftPartWidth, DialogHeight);
+  { OK, Cancel and Help along the left part's foot: they stay there when
+    the dialog widens. }
+  Left := DialogMargin;
+  OkButton.SetBounds(Left, ButtonsTop, PartButtonWidth, DialogButtonHeight);
+  OkButton.Anchors := [akLeft, akTop];
+  Inc(Left, PartButtonWidth + PartButtonGap);
+  CancelButton.SetBounds(Left, ButtonsTop, PartButtonWidth, DialogButtonHeight);
+  CancelButton.Anchors := [akLeft, akTop];
+  Inc(Left, PartButtonWidth + PartButtonGap);
+  AddHelpButton(Left, ButtonsTop);
+  HelpButton.SetBounds(Left, ButtonsTop, PartButtonWidth, DialogButtonHeight);
+  HelpButton.Visible := False;
+  BuildMixingPart;
+end;
+
+procedure TColorDialog.BuildSwatches;
+var
   Caption: TLabel;
   Index: LongInt;
-  Channel: TColorChannel;
-  Top: LongInt;
 begin
   Caption := TLabel.Create(Root);
-  Caption.Text := 'Basic colours:';
+  Caption.Text := '&Basic colors:';
   Caption.SetBounds(DialogMargin, DialogMargin, 200, 16);
+  FBasicGrid := TSwatchGrid.Create(Root, BasicColorCount, BasicColorColumns, DialogMargin, BasicTop, SwatchWidth,
+    SwatchHeight, SwatchStep, SwatchStepDown);
   for Index := 0 to BasicColorCount - 1 do
-  begin
-    FBasicSwatches[Index] := TColorSwatch.Create(Root);
-    FBasicSwatches[Index].Color := BasicColors[Index];
-    FBasicSwatches[Index].Tag := Index;
-    FBasicSwatches[Index].SetBounds(DialogMargin + (Index mod BasicColorColumns) * (SwatchWidth + SwatchGap),
-      GridTop + (Index div BasicColorColumns) * (SwatchHeight + SwatchGap), SwatchWidth, SwatchHeight);
-    FBasicSwatches[Index].OnClick := @BasicSwatchClicked;
-  end;
-  for Channel := Low(TColorChannel) to High(TColorChannel) do
-  begin
-    Top := ChannelTop + Ord(Channel) * ChannelSpacing;
-    Caption := TLabel.Create(Root);
-    Caption.Text := ChannelNames[Channel];
-    Caption.SetBounds(DialogMargin, Top, ChannelLabelWidth, FieldHeight);
-    FScrollBars[Channel] := TScrollBar.Create(Root);
-    FScrollBars[Channel].Kind := ScrollHorizontal;
-    FScrollBars[Channel].Tag := Ord(Channel);
-    { A page of 16 makes a click beside the thumb a big step; the range
-      is widened by the page so the thumb reaches 255. }
-    FScrollBars[Channel].SetRange(0, HighestValue + 16, 16);
-    FScrollBars[Channel].SetBounds(DialogMargin + ChannelLabelWidth, Top + 2, ChannelScrollWidth,
-      Theme.ScrollBarWidth);
-    FScrollBars[Channel].OnChange := @ScrollBarChanged;
-    FNumberEdits[Channel] := TEditBox.Create(Root);
-    FNumberEdits[Channel].Tag := Ord(Channel);
-    FNumberEdits[Channel].MaximumLength := 3;
-    FNumberEdits[Channel].SetBounds(DialogMargin + ChannelLabelWidth + ChannelScrollWidth + SwatchGap * 2, Top,
-      ChannelEditWidth, FieldHeight);
-    FNumberEdits[Channel].OnChange := @NumberChanged;
-  end;
+    FBasicGrid[Index].Color := BasicColors[Index];
+  FBasicGrid.OnChoose := @BasicSwatchChosen;
+  FBasicGrid.OnDoubleClick := @SwatchDoubleClicked;
   Caption := TLabel.Create(Root);
-  Caption.Text := 'Colour:';
-  Caption.SetBounds(PreviewLeft, DialogMargin, PreviewWidth, 16);
-  FPreview := TColorSwatch.Create(Root);
-  FPreview.SetBounds(PreviewLeft, GridTop, PreviewWidth, PreviewHeight);
-  AddOkAndCancel(DialogWidth, DialogHeight);
+  Caption.Text := '&Custom colors:';
+  Caption.SetBounds(DialogMargin, CustomCaptionTop, 200, 16);
+  FCustomGrid := TSwatchGrid.Create(Root, CustomColorCount, BasicColorColumns, DialogMargin, CustomTop, SwatchWidth,
+    SwatchHeight, SwatchStep, SwatchStepDown);
+  FCustomGrid.OnChoose := @CustomSwatchChosen;
+  FCustomGrid.OnDoubleClick := @SwatchDoubleClicked;
 end;
 
-function TColorDialog.GetBasicSwatch(Index: LongInt): TColorSwatch;
+procedure TColorDialog.AddMixingControl(Control: TControl);
 begin
-  Result := FBasicSwatches[Index];
+  Control.Visible := False;
+  SetLength(FMixingControls, Length(FMixingControls) + 1);
+  FMixingControls[High(FMixingControls)] := Control;
 end;
 
-function TColorDialog.ChannelValue(Channel: TColorChannel): Byte;
+procedure TColorDialog.BuildField(Field: TColorField; const Caption: string; Left, Top: LongInt);
+var
+  Text: TLabel;
 begin
-  case Channel of
-    ChannelRed: Result := RedOf(FColor);
-    ChannelGreen: Result := GreenOf(FColor);
+  Text := TLabel.Create(Root);
+  Text.Text := Caption;
+  Text.SetBounds(Left, Top + 3, FieldLabelWidth, 16);
+  AddMixingControl(Text);
+  FFields[Field] := TEditBox.Create(Root);
+  FFields[Field].Tag := Ord(Field);
+  FFields[Field].NumbersOnly := True;
+  FFields[Field].MaximumLength := 3;
+  FFields[Field].SetBounds(Left + FieldLabelWidth, Top, FieldEditWidth, FieldHeight);
+  FFields[Field].OnChange := @FieldChanged;
+  AddMixingControl(FFields[Field]);
+end;
+
+procedure TColorDialog.BuildMixingPart;
+const
+  Captions: array[TColorField] of string = ('Hu&e:', '&Sat:', '&Lum:', '&Red:', '&Green:', 'Bl&ue:');
+var
+  Caption: TLabel;
+  Field: TColorField;
+  Row: LongInt;
+  Left: LongInt;
+begin
+  FSpectrum := TColorSpectrum.Create(Root);
+  FSpectrum.SetBounds(RightLeft, DialogMargin, SpectrumWidth, SpectrumHeight);
+  FSpectrum.OnChange := @SpectrumChanged;
+  AddMixingControl(FSpectrum);
+  FLuminanceBar := TLuminanceBar.Create(Root);
+  FLuminanceBar.SetBounds(LuminanceLeft, DialogMargin, LuminanceWidth, SpectrumHeight);
+  FLuminanceBar.OnChange := @LuminanceChanged;
+  AddMixingControl(FLuminanceBar);
+  FPreview := TColorSolidBox.Create(Root);
+  FPreview.SetBounds(RightLeft, PreviewTop, PreviewWidth, PreviewHeight);
+  AddMixingControl(FPreview);
+  Caption := TLabel.Create(Root);
+  Caption.Text := 'Color|S&olid';
+  Caption.SetBounds(RightLeft, PreviewTop + PreviewHeight + 4, PreviewWidth + 8, 16);
+  AddMixingControl(Caption);
+  for Field := Low(TColorField) to High(TColorField) do
+  begin
+    Row := Ord(Field) mod 3;
+    if Field < ColorFieldRed then
+      Left := RightLeft + PreviewWidth + 6
+    else
+      Left := RightLeft + PreviewWidth + 6 + FieldLabelWidth + FieldEditWidth + 6;
+    BuildField(Field, Captions[Field], Left, PreviewTop + Row * FieldRowStep);
+  end;
+  FAddButton := TButton.Create(Root);
+  FAddButton.Text := '&Add to Custom Colors';
+  FAddButton.SetBounds(RightLeft, ButtonsTop, FullWidth - RightLeft - DialogMargin, DialogButtonHeight);
+  FAddButton.OnClick := @AddClicked;
+  AddMixingControl(FAddButton);
+end;
+
+{ --- Options and the mixing part --------------------------------------------- }
+
+procedure TColorDialog.SetOptions(Value: TColorDialogOptions);
+begin
+  FOptions := Value;
+  HelpButton.Visible := ColorShowHelp in FOptions;
+  FDefineButton.Enabled := not (ColorPreventFullOpen in FOptions) and not FExpanded;
+  if (ColorFullOpen in FOptions) and not FExpanded then
+    Expand;
+end;
+
+procedure TColorDialog.Expand;
+var
+  Index: LongInt;
+  Left, Top: LongInt;
+begin
+  if FExpanded then
+    Exit;
+  FExpanded := True;
+  SetClientSize(FullWidth, DialogHeight);
+  for Index := 0 to High(FMixingControls) do
+    FMixingControls[Index].Visible := True;
+  FDefineButton.Enabled := False;
+  { All of it on the display, the wider dialog too. }
+  Left := ScreenLeft;
+  Top := ScreenTop;
+  KeepOnDisplay(Left, Top, FullWidth, DialogHeight);
+  if (Left <> ScreenLeft) or (Top <> ScreenTop) then
+    MoveTo(Left, Top);
+  if Visible then
+    FocusControl(FSpectrum);
+end;
+
+procedure TColorDialog.DefineClicked(Sender: TControl);
+begin
+  Expand;
+end;
+
+procedure TColorDialog.Showing;
+begin
+  if (ColorFullOpen in FOptions) and not FExpanded then
+    Expand;
+  { The keyboard starts on the colour chosen, if it is a basic one. }
+  if FBasicGrid.ChosenIndex >= 0 then
+    FocusControl(FBasicGrid[FBasicGrid.ChosenIndex])
+  else if FExpanded then
+    FocusControl(FSpectrum)
+  else
+    FocusControl(FBasicGrid[0]);
+  inherited Showing;
+end;
+
+{ --- The colour -------------------------------------------------------------- }
+
+function TColorDialog.FieldValue(Field: TColorField): LongInt;
+begin
+  case Field of
+    ColorFieldHue: Result := FHsl.Hue;
+    ColorFieldSaturation: Result := FHsl.Saturation;
+    ColorFieldLuminance: Result := FHsl.Luminance;
+    ColorFieldRed: Result := RedOf(FColor);
+    ColorFieldGreen: Result := GreenOf(FColor);
   else
     Result := BlueOf(FColor);
   end;
 end;
 
-procedure TColorDialog.SetChannel(Channel: TColorChannel; Value: Byte);
-begin
-  case Channel of
-    ChannelRed: SetColor(RgbColor(Value, GreenOf(FColor), BlueOf(FColor)));
-    ChannelGreen: SetColor(RgbColor(RedOf(FColor), Value, BlueOf(FColor)));
-    ChannelBlue: SetColor(RgbColor(RedOf(FColor), GreenOf(FColor), Value));
-  end;
-end;
-
-procedure TColorDialog.SetColor(Value: TColor);
+{ Every control from FColor and FHsl; their own change events must not
+  set the colour back meanwhile (a half-typed number would). }
+procedure TColorDialog.ShowColor;
 var
-  Index: LongInt;
-  Channel: TColorChannel;
+  Field: TColorField;
   NumberText: string;
 begin
-  Value := WithAlpha(Value, 255);
-  if Value = FColor then
-    Exit;
-  FColor := Value;
-  { The controls are set from the colour; their own change events must
-    not set it back meanwhile (a half-typed number would). }
   FUpdating := True;
   try
-    for Index := 0 to BasicColorCount - 1 do
-      FBasicSwatches[Index].Chosen := FBasicSwatches[Index].Color = FColor;
-    for Channel := Low(TColorChannel) to High(TColorChannel) do
-    begin
-      FScrollBars[Channel].Position := ChannelValue(Channel);
-      NumberText := IntToStr(ChannelValue(Channel));
-      if FNumberEdits[Channel].Text <> NumberText then
-        FNumberEdits[Channel].Text := NumberText;
-    end;
+    FBasicGrid.MarkColor(FColor);
+    FSpectrum.SetHueAndSaturation(FHsl.Hue, FHsl.Saturation);
+    FLuminanceBar.SetColorAt(FHsl.Hue, FHsl.Saturation, FHsl.Luminance);
     FPreview.Color := FColor;
+    for Field := Low(TColorField) to High(TColorField) do
+    begin
+      NumberText := IntToStr(FieldValue(Field));
+      if FFields[Field].Text <> NumberText then
+        FFields[Field].Text := NumberText;
+    end;
   finally
     FUpdating := False;
   end;
 end;
 
-procedure TColorDialog.BasicSwatchClicked(Sender: TControl);
+procedure TColorDialog.SetColor(Value: TColor);
 begin
-  SetColor(FBasicSwatches[Sender.Tag].Color);
+  Value := WithAlpha(Value, 255);
+  if Value = FColor then
+    Exit;
+  FColor := Value;
+  FHsl := RgbToHsl(FColor, FHsl.Hue);
+  ShowColor;
 end;
 
-procedure TColorDialog.ScrollBarChanged(Sender: TControl);
+procedure TColorDialog.SetHsl(const Value: THslColor);
+begin
+  FHsl := Value;
+  FColor := HslColorToRgb(FHsl);
+  ShowColor;
+end;
+
+procedure TColorDialog.BasicSwatchChosen(Sender: TControl);
+begin
+  SetColor(FBasicGrid[Sender.Tag].Color);
+end;
+
+procedure TColorDialog.CustomSwatchChosen(Sender: TControl);
+begin
+  SetColor(FCustomGrid[Sender.Tag].Color);
+end;
+
+procedure TColorDialog.SwatchDoubleClicked(Sender: TControl; X, Y: LongInt; Button: LongWord);
+begin
+  if Accept then
+    EndModal(ResultOk);
+end;
+
+procedure TColorDialog.AddClicked(Sender: TControl);
+var
+  Slot: LongInt;
+begin
+  Slot := FCustomGrid.ChosenIndex;
+  if Slot < 0 then
+    Slot := 0;
+  FCustomGrid[Slot].Color := FColor;
+  FCustomGrid.ChosenIndex := (Slot + 1) mod CustomColorCount;
+end;
+
+procedure TColorDialog.SpectrumChanged(Sender: TControl);
 begin
   if not FUpdating then
-    SetChannel(TColorChannel(Sender.Tag), FScrollBars[TColorChannel(Sender.Tag)].Position);
+    SetHsl(MakeHslColor(FSpectrum.Hue, FSpectrum.Saturation, FHsl.Luminance));
 end;
 
-procedure TColorDialog.NumberChanged(Sender: TControl);
+procedure TColorDialog.LuminanceChanged(Sender: TControl);
+begin
+  if not FUpdating then
+    SetHsl(MakeHslColor(FHsl.Hue, FHsl.Saturation, FLuminanceBar.Luminance));
+end;
+
+procedure TColorDialog.FieldChanged(Sender: TControl);
 var
+  Field: TColorField;
   Value: LongInt;
 begin
   if FUpdating then
     Exit;
   { An empty box or one being typed in stays as it is until it holds a
-    number; numbers above 255 count as 255. }
+    number; numbers above the highest count as the highest. }
   if not TryStrToInt(Trim(Sender.Text), Value) or (Value < 0) then
     Exit;
-  if Value > HighestValue then
-    Value := HighestValue;
-  SetChannel(TColorChannel(Sender.Tag), Value);
+  Field := TColorField(Sender.Tag);
+  if Value > FieldHighest[Field] then
+    Value := FieldHighest[Field];
+  case Field of
+    ColorFieldHue: SetHsl(MakeHslColor(Value, FHsl.Saturation, FHsl.Luminance));
+    ColorFieldSaturation: SetHsl(MakeHslColor(FHsl.Hue, Value, FHsl.Luminance));
+    ColorFieldLuminance: SetHsl(MakeHslColor(FHsl.Hue, FHsl.Saturation, Value));
+    ColorFieldRed: SetColor(RgbColor(Value, GreenOf(FColor), BlueOf(FColor)));
+    ColorFieldGreen: SetColor(RgbColor(RedOf(FColor), Value, BlueOf(FColor)));
+    ColorFieldBlue: SetColor(RgbColor(RedOf(FColor), GreenOf(FColor), Value));
+  end;
 end;
 
-function ChooseColor(var Color: TColor): Boolean;
+{ --- Access ------------------------------------------------------------------ }
+
+function TColorDialog.GetBasicSwatch(Index: LongInt): TColorSwatch;
+begin
+  Result := FBasicGrid[Index];
+end;
+
+function TColorDialog.GetCustomSwatch(Index: LongInt): TColorSwatch;
+begin
+  Result := FCustomGrid[Index];
+end;
+
+function TColorDialog.GetField(Field: TColorField): TEditBox;
+begin
+  Result := FFields[Field];
+end;
+
+function TColorDialog.GetCustomColors: TCustomColors;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to CustomColorCount - 1 do
+    Result[Index] := FCustomGrid[Index].Color;
+end;
+
+procedure TColorDialog.SetCustomColors(const Value: TCustomColors);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to CustomColorCount - 1 do
+    FCustomGrid[Index].Color := WithAlpha(Value[Index], 255);
+end;
+
+{ --- In one call --------------------------------------------------------------- }
+
+function ChooseColorWith(var Color: TColor; Options: TColorDialogOptions; Owner: TWindow): Boolean;
 var
   Dialog: TColorDialog;
 begin
-  Dialog := TColorDialog.CreateColorDialog('Colour', Color);
+  Dialog := TColorDialog.CreateColorDialog('Colour', Color, Options, Owner);
   try
     Result := Dialog.Execute;
     if Result then
@@ -335,6 +579,11 @@ begin
   finally
     Dialog.Free;
   end;
+end;
+
+function ChooseColor(var Color: TColor): Boolean;
+begin
+  Result := ChooseColorWith(Color, [], nil);
 end;
 
 end.

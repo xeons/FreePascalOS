@@ -22,6 +22,8 @@
 
     Rows = 25, Columns = 80    the size of the last window when it closed,
                                which the next one starts at
+    FontFamily = "DejaVu Sans Mono"   a monospaced family by name ('' or
+                               unset: the theme's monospaced face)
     FontSize = 110             the text's size in tenths of a point (set
                                with the settings tool: settings set
                                Terminal/FontSize 140)
@@ -51,12 +53,17 @@ type
     Rows: LongInt;
     Columns: LongInt;
     FontPointTenths: LongWord;
+    FontFamily: string;
     TextColor: TColor;
     BackgroundColor: TColor;
   end;
 
 function RememberedTerminalSettings: TTerminalSettings;
 procedure RememberGridSize(Rows, Columns: LongInt);
+{ The font (Family '': the theme's monospaced face) and the colours, as
+  the terminal's menu chose them. }
+procedure RememberFont(const Family: string; PointTenths: LongWord);
+procedure RememberColors(TextColor, BackgroundColor: TColor);
 { True if Changes touch how the text looks (not the window's size). }
 function AppearanceChanged(const Changes: TSettingChanges): Boolean;
 
@@ -73,6 +80,7 @@ const
   RowsSetting = 'Terminal/Rows';
   ColumnsSetting = 'Terminal/Columns';
   FontSizeSetting = 'Terminal/FontSize';
+  FontFamilySetting = 'Terminal/FontFamily';
   TextColorSetting = 'Terminal/TextColor';
   BackgroundColorSetting = 'Terminal/BackgroundColor';
   DefaultRows = 25;
@@ -112,6 +120,7 @@ begin
     DefaultColumns);
   Result.FontPointTenths := WithinOrDefault(Store.ReadInteger(FontSizeSetting, DefaultTerminalPointTenths),
     SmallestPointTenths, LargestPointTenths, DefaultTerminalPointTenths);
+  Result.FontFamily := Store.ReadString(FontFamilySetting, '');
   Result.TextColor := ColorOrDefault(Store.ReadString(TextColorSetting, ''), StandardTextColor);
   Result.BackgroundColor := ColorOrDefault(Store.ReadString(BackgroundColorSetting, ''), StandardBackgroundColor);
   Store.Free;
@@ -119,7 +128,8 @@ end;
 
 function AppearanceChanged(const Changes: TSettingChanges): Boolean;
 begin
-  Result := ChangesInclude(Changes, FontSizeSetting) or ChangesInclude(Changes, TextColorSetting) or
+  Result := ChangesInclude(Changes, FontSizeSetting) or ChangesInclude(Changes, FontFamilySetting) or
+    ChangesInclude(Changes, TextColorSetting) or
     ChangesInclude(Changes, BackgroundColorSetting);
 end;
 
@@ -133,6 +143,32 @@ begin
   Store.WriteInteger(RowsSetting, Rows);
   Store.WriteInteger(ColumnsSetting, Columns);
   { Freeing the settings flushes them. }
+  Store.Free;
+end;
+
+procedure RememberFont(const Family: string; PointTenths: LongWord);
+var
+  Store: TSettings;
+begin
+  Store := OpenSettings;
+  Store.WriteString(FontFamilySetting, Family);
+  Store.WriteInteger(FontSizeSetting, WithinOrDefault(PointTenths, SmallestPointTenths, LargestPointTenths,
+    DefaultTerminalPointTenths));
+  Store.Free;
+end;
+
+function ColorText(Color: TColor): string;
+begin
+  Result := '#' + LowerCase(IntToHex(Color and $FFFFFF, 6));
+end;
+
+procedure RememberColors(TextColor, BackgroundColor: TColor);
+var
+  Store: TSettings;
+begin
+  Store := OpenSettings;
+  Store.WriteString(TextColorSetting, ColorText(TextColor));
+  Store.WriteString(BackgroundColorSetting, ColorText(BackgroundColor));
   Store.Free;
 end;
 

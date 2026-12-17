@@ -55,7 +55,15 @@ the file dialog, or dropped on the window from the file manager) and
 save as their extension says (`Paint.FileFormats`,
 `Paint.PictureFiles`: PNG, also for a name without one; BMP; JPEG with
 a quality, put on white; GIF; TIFF; WebP); New, Open, a drop and closing
-ask to save changes first, as Notepad does. The pixel grid, the status
+ask to save changes first, as Notepad does. File > Page Setup and
+File > Print (Ctrl+P; `Paint.PrintCommands`, `Paint.Printing`) print
+the picture as the classic Paint does: the system's page setup dialog
+with Paint's Scaling (Adjust to a percentage of its size at 96 pixels
+an inch, or Fit to one page) and Centering (across, down) under it,
+kept in `Paint/PageSetup` and `Paint/Print/Scale`, `CenterAcross`,
+`CenterDown`; a picture larger than the page at its scale goes over
+as many pages as it needs, across then down, each the print dialog's
+page; the PDF is saved where a save dialog says. The pixel grid, the status
 bar, the JPEG quality, the last new size and the text's font are kept
 in the user's settings (group `Paint`). It is in the Start menu (and on
 the desktop, where a picture dropped on its icon opens in it).
@@ -338,7 +346,11 @@ arguments: the desktop's Run as administrator is `terminal -e /bin/su
   Alt as an ESC first). The mouse selects (`Terminal.Selection`, kept on
   its text while output scrolls); Ctrl+Shift+C copies, Ctrl+Shift+V or
   Shift+Insert pastes (line ends sent as CR), and a right click offers
-  Copy, Paste and Select All (`Controls.EditCommands`'s menu); the
+  Copy, Paste and Select All, Font... (the font dialog with only
+  monospaced families, their sizes and the text colour) and Text Color...
+  and Background Color... (the colour dialog) (`Terminal.ContextMenu`;
+  the choices go to `Terminal/FontFamily`, `FontSize`, `TextColor`,
+  `BackgroundColor`, which every open terminal takes at once); the
   wheel and Shift+Page Up/Down scroll back, and typing goes back to the
   bottom. A bell flashes the view.
 - `Terminal.Window`: the window holding them, 80 by 25 cells to start

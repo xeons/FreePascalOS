@@ -483,6 +483,7 @@ libwindowing and libcontrols: windows, controls, themes, dialogs
   - Hints ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
   - Timers ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
   - Pictures ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
+  - Page setup and printing ([in Windows and controls for programs](architecture/controls.md#windows-and-controls-for-programs-1))
 
 ### [Desktop applications](architecture/applications.md)
 

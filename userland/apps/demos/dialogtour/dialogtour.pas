@@ -23,8 +23,9 @@
   dialogtour
 
   A window with a button for each common dialog: open a file (starting
-  at /), save a file (starting at /tmp, showing *.txt), choose a colour
-  and choose a font. Prints what happens, a line each:
+  at /), save a file (starting at /tmp, showing *.txt), choose a colour,
+  choose a font, set up the page (Letter, portrait, at first) and print
+  (a document of nine pages). Prints what happens, a line each:
 
     place NAME X Y        where NAME is on the screen (pixels): the
                           buttons and the client area's top left
@@ -36,7 +37,20 @@
     saved PATH            the save dialog's choice
     color RRGGBB          the colour dialog's choice
     font TENTHS WEIGHT    the font dialog's choice (tenths of a point,
-                          bold or regular)
+                          bold or regular; its sizes and styles are
+                          placed as size-N and style-NAME)
+    page-setup PAPER ORIENTATION TOP RIGHT BOTTOM LEFT
+                          the page setup's choice (the margins in
+                          points; the dialog's landscape button, top
+                          margin box and OK placed as page-landscape,
+                          page-top-margin, page-ok)
+    print PRINTER PAGES COPIES COLLATE FILE
+                          the print dialog's choice: the printer, the
+                          pages printed in order ("1,2,3"), copies,
+                          collated or not, printed to a file or not (its
+                          Pages button and box, copies box and Print
+                          button placed as print-pages, print-pages-edit,
+                          print-copies, print-ok)
     cancelled NAME        a dialog was cancelled
   It ends when its window is closed.
 }
@@ -57,11 +71,18 @@ uses
   Controls.Window,
   Controls.Labels,
   Controls.Buttons,
+  Controls.ListBox,
   Controls.ListView,
   Controls.CommonDialogs,
   Controls.FileDialog,
   Controls.ColorDialog,
-  Controls.FontDialog;
+  Controls.FontDialog,
+  Configuration.PaperSizes,
+  Configuration.PageSetup,
+  Configuration.PageRanges,
+  Configuration.Printers,
+  Controls.PageSetupDialog,
+  Controls.PrintDialog;
 
 type
   TTourWindow = class(TControlWindow)
@@ -70,15 +91,22 @@ type
     FSaveButton: TButton;
     FColorButton: TButton;
     FFontButton: TButton;
+    FPageSetupButton: TButton;
+    FPrintButton: TButton;
     FResult: TLabel;
+    FPage: TPageSetup;
     FColor: TColor;
     FPointTenths: LongWord;
     FBold: Boolean;
-    function AddTourButton(const Caption: string; Top: LongInt): TButton;
+    function AddTourButton(const Caption: string; Left, Top: LongInt): TButton;
     procedure OpenClicked(Sender: TControl);
     procedure SaveClicked(Sender: TControl);
     procedure ColorClicked(Sender: TControl);
     procedure FontClicked(Sender: TControl);
+    procedure PageSetupClicked(Sender: TControl);
+    procedure PrintClicked(Sender: TControl);
+    procedure PageSetupShowing(Dialog: TCommonDialog);
+    procedure PrintShowing(Dialog: TCommonDialog);
     procedure FolderShown(Dialog: TCommonDialog);
     procedure FolderChanged(Dialog: TCommonDialog);
     procedure ColorDialogShowing(Dialog: TCommonDialog);
@@ -112,25 +140,30 @@ constructor TTourWindow.Create;
 begin
   inherited Create('Dialog tour', 60, 40, 240, 180);
   IconName := 'app-dialogs';
-  FOpenButton := AddTourButton('Open...', 12);
+  FOpenButton := AddTourButton('Open...', 12, 12);
   FOpenButton.OnClick := @OpenClicked;
-  FSaveButton := AddTourButton('Save...', 42);
+  FSaveButton := AddTourButton('Save...', 12, 42);
   FSaveButton.OnClick := @SaveClicked;
-  FColorButton := AddTourButton('Colour...', 72);
+  FColorButton := AddTourButton('Colour...', 12, 72);
   FColorButton.OnClick := @ColorClicked;
-  FFontButton := AddTourButton('Font...', 102);
+  FFontButton := AddTourButton('Font...', 12, 102);
   FFontButton.OnClick := @FontClicked;
+  FPageSetupButton := AddTourButton('Page Setup...', 124, 12);
+  FPageSetupButton.OnClick := @PageSetupClicked;
+  FPrintButton := AddTourButton('Print...', 124, 42);
+  FPrintButton.OnClick := @PrintClicked;
+  FPage := DefaultPageSetup(UnitsInches);
   FResult := TLabel.Create(Root);
   FResult.SetBounds(12, 140, 216, 20);
   FColor := $FF336699;
   FPointTenths := 90;
 end;
 
-function TTourWindow.AddTourButton(const Caption: string; Top: LongInt): TButton;
+function TTourWindow.AddTourButton(const Caption: string; Left, Top: LongInt): TButton;
 begin
   Result := TButton.Create(Root);
   Result.Text := Caption;
-  Result.SetBounds(12, Top, 100, 24);
+  Result.SetBounds(Left, Top, 104, 24);
 end;
 
 procedure TTourWindow.TellPlaces;
@@ -139,6 +172,8 @@ begin
   TellMiddle('save-button', Self, FSaveButton);
   TellMiddle('color-button', Self, FColorButton);
   TellMiddle('font-button', Self, FFontButton);
+  TellMiddle('page-setup-button', Self, FPageSetupButton);
+  TellMiddle('print-button', Self, FPrintButton);
   TellPlace('tour-client', Self, Root, 0, 0);
 end;
 
@@ -218,6 +253,8 @@ var
 begin
   for Index := 0 to BasicColorCount - 1 do
     TellMiddle('color-' + IntToStr(Index), Dialog, TColorDialog(Dialog).BasicSwatches[Index]);
+  TellMiddle('color-define', Dialog, TColorDialog(Dialog).DefineButton);
+  TellMiddle('color-custom-0', Dialog, TColorDialog(Dialog).CustomSwatches[0]);
   TellMiddle('color-ok', Dialog, Dialog.OkButton);
 end;
 
@@ -243,22 +280,31 @@ end;
 procedure TTourWindow.FontDialogShowing(Dialog: TCommonDialog);
 var
   FontDialog: TFontDialog;
-  Index: LongInt;
-  ItemHeight: LongInt;
-  Middle: LongInt;
-begin
-  { The sizes that show in the list (from its top row; one whose middle
-    is past the bottom cannot be clicked). }
-  FontDialog := TFontDialog(Dialog);
-  ItemHeight := FontDialog.SizeList.ItemHeight;
-  for Index := FontDialog.SizeList.TopIndex to FontDialog.SizeList.Items.Count - 1 do
+
+  { The rows of List that show (from its top row; one whose middle is
+    past the bottom cannot be clicked), as PREFIX-ITEM (spaces made
+    dashes: style-Bold-Italic). }
+  procedure TellRows(const Prefix: string; List: TListBox);
+  var
+    Index: LongInt;
+    ItemHeight: LongInt;
+    Middle: LongInt;
   begin
-    Middle := 2 + (Index - FontDialog.SizeList.TopIndex) * ItemHeight + ItemHeight div 2;
-    if Middle >= RectangleHeight(FontDialog.SizeList.PixelBounds) - 2 then
-      Break;
-    TellPlace('size-' + FontDialog.SizeList.Items[Index], Dialog, FontDialog.SizeList, Scaled(30), Middle);
+    ItemHeight := List.ItemHeight;
+    for Index := List.TopIndex to List.Items.Count - 1 do
+    begin
+      Middle := 2 + (Index - List.TopIndex) * ItemHeight + ItemHeight div 2;
+      if Middle >= RectangleHeight(List.PixelBounds) - 2 then
+        Break;
+      TellPlace(Prefix + StringReplace(List.Items[Index], ' ', '-', [rfReplaceAll]), Dialog, List, Scaled(30),
+        Middle);
+    end;
   end;
-  TellPlace('bold', Dialog, FontDialog.BoldBox, Scaled(8), RectangleHeight(FontDialog.BoldBox.PixelBounds) div 2);
+
+begin
+  FontDialog := TFontDialog(Dialog);
+  TellRows('size-', FontDialog.SizeList);
+  TellRows('style-', FontDialog.StyleList);
   TellMiddle('font-ok', Dialog, Dialog.OkButton);
 end;
 
@@ -279,6 +325,81 @@ begin
     end
     else
       Report('cancelled font');
+  finally
+    Dialog.Free;
+  end;
+end;
+
+procedure TTourWindow.PageSetupShowing(Dialog: TCommonDialog);
+begin
+  TellMiddle('page-landscape', Dialog, TPageSetupDialog(Dialog).LandscapeButton);
+  TellMiddle('page-top-margin', Dialog, TPageSetupDialog(Dialog).MarginEdit[MarginTop]);
+  TellMiddle('page-ok', Dialog, Dialog.OkButton);
+end;
+
+procedure TTourWindow.PageSetupClicked(Sender: TControl);
+const
+  Orientations: array[Boolean] of string = ('portrait', 'landscape');
+var
+  Dialog: TPageSetupDialog;
+begin
+  Dialog := TPageSetupDialog.CreatePageSetupDialog('Page Setup', FPage, [PageSetupHeaderFooter], Self);
+  try
+    Dialog.OnShowing := @PageSetupShowing;
+    if Dialog.Execute then
+    begin
+      FPage := Dialog.Setup;
+      Report(Format('page-setup %s %s %d %d %d %d', [PaperSettingNames[FPage.Paper], Orientations[FPage.Landscape],
+        Round(FPage.Margins.Top), Round(FPage.Margins.Right), Round(FPage.Margins.Bottom),
+        Round(FPage.Margins.Left)]));
+    end
+    else
+      Report('cancelled page-setup');
+  finally
+    Dialog.Free;
+  end;
+end;
+
+procedure TTourWindow.PrintShowing(Dialog: TCommonDialog);
+begin
+  TellMiddle('print-pages', Dialog, TPrintDialog(Dialog).PagesButton);
+  TellMiddle('print-pages-edit', Dialog, TPrintDialog(Dialog).PagesEdit);
+  TellMiddle('print-copies', Dialog, TPrintDialog(Dialog).CopiesBox);
+  TellMiddle('print-ok', Dialog, Dialog.OkButton);
+end;
+
+procedure TTourWindow.PrintClicked(Sender: TControl);
+const
+  TourPageCount = 9;
+  Answers: array[Boolean] of string = ('no', 'yes');
+var
+  Dialog: TPrintDialog;
+  Job: TPrintJobSettings;
+  Order: TPageNumbers;
+  Pages: string;
+  Index: LongInt;
+begin
+  Dialog := TPrintDialog.CreatePrintDialog('Print', DefaultPrintJobSettings(FPage),
+    [PrintEnableSelection, PrintEnableCurrentPage, PrintShowFindPrinter], Self);
+  try
+    Dialog.SetPageLimits(1, TourPageCount);
+    Dialog.OnShowing := @PrintShowing;
+    if Dialog.Execute then
+    begin
+      Job := Dialog.Job;
+      Order := PagesToPrint(Job, TourPageCount, 1);
+      Pages := '';
+      for Index := 0 to High(Order) do
+      begin
+        if Pages <> '' then
+          Pages := Pages + ',';
+        Pages := Pages + IntToStr(Order[Index]);
+      end;
+      Report(Format('print %s %s %d %s %s', [StringReplace(Job.PrinterName, ' ', '-', [rfReplaceAll]), Pages,
+        Job.Copies, Answers[Job.Collate], Answers[Job.PrintToFile]]));
+    end
+    else
+      Report('cancelled print');
   finally
     Dialog.Free;
   end;

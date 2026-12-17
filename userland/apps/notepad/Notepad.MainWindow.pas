@@ -45,6 +45,7 @@ uses
   Controls.StatusBar,
   Controls.Menus,
   Controls.TextEdit,
+  Controls.Dialogs,
   Controls.FindDialog,
   Controls.TextSearch,
   Notepad.DocumentWindow;
@@ -66,7 +67,11 @@ type
     FFindText: string;
     FReplaceText: string;
     FMatchCase: Boolean;
+    FWholeWord: Boolean;
     FDirection: TSearchDirection;
+    { The find or replace dialog, kept (hidden once closed) until the
+      other one is asked for or the window goes. }
+    FFindDialog: TFindDialog;
     procedure BuildMenus;
     procedure BuildFileMenu;
     procedure BuildEditMenu;
@@ -81,6 +86,8 @@ type
     procedure OpenChosen(Item: TMenuItem);
     procedure SaveChosen(Item: TMenuItem);
     procedure SaveAsChosen(Item: TMenuItem);
+    procedure PageSetupChosen(Item: TMenuItem);
+    procedure PrintChosen(Item: TMenuItem);
     procedure ExitChosen(Item: TMenuItem);
     procedure UndoChosen(Item: TMenuItem);
     procedure RedoChosen(Item: TMenuItem);
@@ -102,7 +109,10 @@ type
     procedure AboutChosen(Item: TMenuItem);
     procedure ShowFindDialog(Replacing: Boolean);
     procedure RememberSearch(Dialog: TFindDialog);
-    procedure FindAgain(Dialog: TFindDialog);
+    function SearchOptions(Direction: TSearchDirection): TSearchOptions;
+    procedure SayNotFound(Dialog: TFindDialog);
+    procedure FindAgain(Dialog: TFindDialog; Direction: TSearchDirection);
+    procedure FindDialogClosed(Dialog: TDialog);
     procedure DialogFindNext(Dialog: TFindDialog);
     procedure DialogReplace(Dialog: TFindDialog);
     procedure DialogReplaceAll(Dialog: TFindDialog);
@@ -127,6 +137,7 @@ uses
   Controls.MessageBoxes,
   Controls.FontDialog,
   Notepad.GoToDialog,
+  Notepad.PrintCommands,
   Notepad.Settings,
   Notepad.Output;
 
@@ -152,6 +163,7 @@ end;
 destructor TNotepadWindow.Destroy;
 begin
   UnsubscribeFromSettings(@NotepadSettingsChanged);
+  FFindDialog.Free;
   inherited Destroy;
 end;
 
@@ -180,6 +192,9 @@ begin
   AddItem(Menu, '&Open...', @OpenChosen, 'Ctrl+O', KeyO, ModifierControl);
   AddItem(Menu, '&Save', @SaveChosen, 'Ctrl+S', KeyS, ModifierControl);
   AddItem(Menu, 'Save &As...', @SaveAsChosen, '', NoKey, 0);
+  Menu.AddSeparator;
+  AddItem(Menu, 'Page Set&up...', @PageSetupChosen, '', NoKey, 0);
+  AddItem(Menu, '&Print...', @PrintChosen, 'Ctrl+P', KeyP, ModifierControl);
   Menu.AddSeparator;
   AddItem(Menu, 'E&xit', @ExitChosen, '', NoKey, 0);
 end;
@@ -287,6 +302,16 @@ begin
   SaveDocumentAs;
 end;
 
+procedure TNotepadWindow.PageSetupChosen(Item: TMenuItem);
+begin
+  ShowNotepadPageSetup(Self);
+end;
+
+procedure TNotepadWindow.PrintChosen(Item: TMenuItem);
+begin
+  PrintNotepadText(Self, FEditor, DocumentName, DocumentFolder);
+end;
+
 procedure TNotepadWindow.ExitChosen(Item: TMenuItem);
 begin
   ExitIfAllowed;
@@ -355,82 +380,104 @@ procedure TNotepadWindow.RememberSearch(Dialog: TFindDialog);
 begin
   FFindText := Dialog.FindText;
   FMatchCase := Dialog.MatchCase;
+  FWholeWord := Dialog.WholeWord;
   if Dialog.Replacing then
     FReplaceText := Dialog.ReplaceText
   else
     FDirection := Dialog.Direction;
 end;
 
-{ Looks for the text remembered; says so in a message box (owned by the
-  dialog, when there is one) if there is no more. }
-procedure TNotepadWindow.FindAgain(Dialog: TFindDialog);
+function TNotepadWindow.SearchOptions(Direction: TSearchDirection): TSearchOptions;
+begin
+  Result := MakeSearchOptions(FMatchCase, Direction, FWholeWord);
+end;
+
+{ Says there is no more in a message box, owned by the dialog when it
+  is open. }
+procedure TNotepadWindow.SayNotFound(Dialog: TFindDialog);
 var
   MessageOwner: TWindow;
+begin
+  Say('not-found ' + FFindText);
+  MessageOwner := Self;
+  if (Dialog <> nil) and Dialog.Modeless then
+    MessageOwner := Dialog;
+  ShowMessageBox('Notepad', 'Cannot find "' + FFindText + '"', MessageOk, SignInformation, MessageOwner);
+end;
+
+{ Looks for the text remembered, Direction from the caret. }
+procedure TNotepadWindow.FindAgain(Dialog: TFindDialog; Direction: TSearchDirection);
+var
   Match: TTextPosition;
 begin
-  if FEditor.FindText(FFindText, MakeSearchOptions(FMatchCase, FDirection)) then
+  if FEditor.FindText(FFindText, SearchOptions(Direction)) then
   begin
     Match := FEditor.SelectionStart;
     Say('found ' + IntToStr(Match.Line + 1) + ' ' + IntToStr(Match.Column + 1));
     Exit;
   end;
-  Say('not-found ' + FFindText);
-  MessageOwner := Dialog;
-  if MessageOwner = nil then
-    MessageOwner := Self;
-  ShowMessageBox('Notepad', 'Cannot find "' + FFindText + '"', MessageOk, SignInformation, MessageOwner);
+  SayNotFound(Dialog);
 end;
 
+{ The replace dialog has no direction: it looks down. }
 procedure TNotepadWindow.DialogFindNext(Dialog: TFindDialog);
 begin
   RememberSearch(Dialog);
-  if Dialog.Replacing then
-    FDirection := SearchDown;
-  FindAgain(Dialog);
+  FindAgain(Dialog, Dialog.Direction);
 end;
 
+{ The match selected (if it is one) is replaced, and the next one
+  selected. }
 procedure TNotepadWindow.DialogReplace(Dialog: TFindDialog);
 begin
   RememberSearch(Dialog);
-  if not FEditor.ReplaceNext(FFindText, FReplaceText, FMatchCase) then
-  begin
-    Say('not-found ' + FFindText);
-    ShowMessageBox('Notepad', 'Cannot find "' + FFindText + '"', MessageOk, SignInformation, Dialog);
-  end;
+  if not FEditor.ReplaceNext(FFindText, FReplaceText, SearchOptions(SearchDown)) then
+    SayNotFound(Dialog);
 end;
 
 procedure TNotepadWindow.DialogReplaceAll(Dialog: TFindDialog);
 begin
   RememberSearch(Dialog);
-  Say('replaced ' + IntToStr(FEditor.ReplaceAll(FFindText, FReplaceText, FMatchCase)));
+  Say('replaced ' + IntToStr(FEditor.ReplaceAll(FFindText, FReplaceText, SearchOptions(SearchDown))));
 end;
 
-procedure TNotepadWindow.ShowFindDialog(Replacing: Boolean);
-var
-  Dialog: TFindDialog;
+{ Closed: the keyboard comes back to the text. }
+procedure TNotepadWindow.FindDialogClosed(Dialog: TDialog);
 begin
-  if Replacing then
-    Dialog := TFindDialog.CreateFindDialog('Replace', True, Self)
-  else
-    Dialog := TFindDialog.CreateFindDialog('Find', False, Self);
-  try
-    { What is selected (on one line) is what to look for, else what was
-      looked for last. }
-    if FEditor.HasSelection and (FEditor.SelectionStart.Line = FEditor.SelectionEnd.Line) then
-      Dialog.FindText := FEditor.SelectedText
-    else
-      Dialog.FindText := FFindText;
-    Dialog.ReplaceText := FReplaceText;
-    Dialog.MatchCase := FMatchCase;
-    Dialog.Direction := FDirection;
-    Dialog.OnFindNext := @DialogFindNext;
-    Dialog.OnReplace := @DialogReplace;
-    Dialog.OnReplaceAll := @DialogReplaceAll;
-    Dialog.Execute;
-    RememberSearch(Dialog);
-  finally
-    Dialog.Free;
+  RememberSearch(TFindDialog(Dialog));
+  Activate;
+end;
+
+{ The dialog beside the text (made again if the other kind was open),
+  starting with what is selected (on one line), else what was looked
+  for last; the window still takes input meanwhile. }
+procedure TNotepadWindow.ShowFindDialog(Replacing: Boolean);
+begin
+  if (FFindDialog <> nil) and (FFindDialog.Replacing <> Replacing) then
+  begin
+    if FFindDialog.Modeless then
+      FFindDialog.EndModal(ResultCancel);
+    FreeAndNil(FFindDialog);
   end;
+  if FFindDialog = nil then
+  begin
+    if Replacing then
+      FFindDialog := TFindDialog.CreateFindDialog('Replace', True, Self)
+    else
+      FFindDialog := TFindDialog.CreateFindDialog('Find', False, Self);
+    FFindDialog.OnFindNext := @DialogFindNext;
+    FFindDialog.OnReplace := @DialogReplace;
+    FFindDialog.OnReplaceAll := @DialogReplaceAll;
+    FFindDialog.OnClosed := @FindDialogClosed;
+    FFindDialog.FindText := FFindText;
+    FFindDialog.ReplaceText := FReplaceText;
+    FFindDialog.MatchCase := FMatchCase;
+    FFindDialog.WholeWord := FWholeWord;
+    FFindDialog.Direction := FDirection;
+  end;
+  if FEditor.HasSelection and (FEditor.SelectionStart.Line = FEditor.SelectionEnd.Line) then
+    FFindDialog.FindText := FEditor.SelectedText;
+  FFindDialog.ExecuteModeless;
 end;
 
 procedure TNotepadWindow.FindChosen(Item: TMenuItem);
@@ -438,12 +485,15 @@ begin
   ShowFindDialog(False);
 end;
 
+{ F3: what the open dialog says, else what was looked for last. }
 procedure TNotepadWindow.FindNextChosen(Item: TMenuItem);
 begin
+  if (FFindDialog <> nil) and FFindDialog.Modeless then
+    RememberSearch(FFindDialog);
   if FFindText = '' then
     ShowFindDialog(False)
   else
-    FindAgain(nil);
+    FindAgain(FFindDialog, FDirection);
 end;
 
 procedure TNotepadWindow.ReplaceChosen(Item: TMenuItem);

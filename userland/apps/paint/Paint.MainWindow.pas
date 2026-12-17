@@ -101,6 +101,8 @@ type
     procedure OpenChosen(Item: TMenuItem);
     procedure SaveChosen(Item: TMenuItem);
     procedure SaveAsChosen(Item: TMenuItem);
+    procedure PageSetupChosen(Item: TMenuItem);
+    procedure PrintChosen(Item: TMenuItem);
     procedure ExitChosen(Item: TMenuItem);
     procedure UndoChosen(Item: TMenuItem);
     procedure RedoChosen(Item: TMenuItem);
@@ -149,6 +151,7 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Drawing.Colors,
+  Paint.PrintCommands,
   Windowing.Windows,
   Controls.Keys,
   Controls.MessageBoxes,
@@ -244,6 +247,9 @@ begin
   AddItem(Menu, '&Open...', @OpenChosen, 'Ctrl+O', KeyO, ModifierControl);
   AddItem(Menu, '&Save', @SaveChosen, 'Ctrl+S', KeyS, ModifierControl);
   AddItem(Menu, 'Save &As...', @SaveAsChosen, '', NoKey, 0);
+  Menu.AddSeparator;
+  AddItem(Menu, 'Page Set&up...', @PageSetupChosen, '', NoKey, 0);
+  AddItem(Menu, '&Print...', @PrintChosen, 'Ctrl+P', KeyP, ModifierControl);
   Menu.AddSeparator;
   AddItem(Menu, 'E&xit', @ExitChosen, '', NoKey, 0);
 end;
@@ -552,6 +558,16 @@ begin
   SaveDocumentAs;
 end;
 
+procedure TPaintWindow.PageSetupChosen(Item: TMenuItem);
+begin
+  ShowPaintPageSetup(Self);
+end;
+
+procedure TPaintWindow.PrintChosen(Item: TMenuItem);
+begin
+  PrintPicture(Self, FSession.Document.Image, DocumentName, DocumentFolder);
+end;
+
 procedure TPaintWindow.ExitChosen(Item: TMenuItem);
 begin
   ExitIfAllowed;
@@ -816,7 +832,8 @@ var
   Color: TColor;
 begin
   Color := FSession.PrimaryColor;
-  if ChooseColor(Color) then
+  { The mixing part open, as Edit Colors is for mixing one's own. }
+  if ChooseColorWith(Color, [ColorFullOpen], Self) then
     FSession.PrimaryColor := Color;
 end;
 
@@ -825,7 +842,8 @@ var
   Color: TColor;
 begin
   Color := FSession.SecondaryColor;
-  if ChooseColor(Color) then
+  { The mixing part open, as Edit Colors is for mixing one's own. }
+  if ChooseColorWith(Color, [ColorFullOpen], Self) then
     FSession.SecondaryColor := Color;
 end;
 

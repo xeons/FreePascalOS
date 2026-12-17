@@ -54,6 +54,8 @@ type
     constructor Create;
     { "Untitled", or the file's name. }
     function DocumentName: string;
+    { The document's folder (the current one for a new document). }
+    function DocumentFolder: string;
     procedure UpdateTitle;
     { True if there are no changes to lose, or the user agreed to lose
       them or saved them. }
@@ -110,6 +112,11 @@ begin
     Result := 'Untitled'
   else
     Result := LastPartOf(FPath);
+end;
+
+function TDocumentWindow.DocumentFolder: string;
+begin
+  Result := StartFolder;
 end;
 
 procedure TDocumentWindow.UpdateTitle;

@@ -37,6 +37,7 @@ uses
   WebIpc.Wire,
   WebIpc.Messages,
   WebIpc.ViewMessages,
+  Configuration.PaperSizes,
   WebView.PrintSettings,
   WebView.PrintWire;
 
@@ -92,12 +93,21 @@ begin
   Settings.Footer[2] := FieldPageNumber;
   Settings.FirstPage := 2;
   Settings.LastPage := 5;
+  Settings.PageRanges := '1-3,5';
+  Settings.Copies := 3;
+  Settings.Collate := False;
+  Settings.BackToFront := True;
   Payload := EncodePrintRequest(PrintSettingsToWire(Settings));
   Back := PrintSettingsFromWire(DecodePrintRequest(Payload));
   Check((Back.Paper = PaperLetter) and Back.Landscape and (Back.MarginTop = 18) and (Back.MarginLeft = 72) and
     (Back.Scale = 80) and Back.PrintBackgrounds and not Back.UsePageRules and (Back.Header[1] = FieldDate) and
-    (Back.Footer[2] = FieldPageNumber) and (Back.FirstPage = 2) and (Back.LastPage = 5),
+    (Back.Footer[2] = FieldPageNumber) and (Back.FirstPage = 2) and (Back.LastPage = 5) and
+    (Back.PageRanges = '1-3,5') and (Back.Copies = 3) and not Back.Collate and Back.BackToFront,
     'printing: print settings both ways');
+  Check(PageInRange(Back, 5) and not PageInRange(Back, 4), 'printing: page ranges choose the pages');
+  Check(Length(PrintedPages(Back, 6)) = 12, 'printing: copies of the pages in range');
+  Check((PrintedPages(Back, 6)[0] = 5) and (PrintedPages(Back, 6)[2] = 5) and (PrintedPages(Back, 6)[3] = 3),
+    'printing: last page first, each page three times (not collated)');
   Check(RefusesEveryCut(@DecodeRequestOnly, Payload), 'printing: print settings cut short are refused');
 
   Wire := PrintSettingsToWire(Settings);
@@ -109,6 +119,9 @@ begin
   Wire := PrintSettingsToWire(Settings);
   Wire.FirstPage := -1;
   Check(Refuses(@DecodeRequestOnly, EncodePrintRequest(Wire)), 'printing: a negative page is refused');
+  Wire := PrintSettingsToWire(Settings);
+  Wire.Copies := 0;
+  Check(Refuses(@DecodeRequestOnly, EncodePrintRequest(Wire)), 'printing: no copies is refused');
   Wire := PrintSettingsToWire(Settings);
   Wire.Scale := 0;
   Check(Refuses(@DecodeRequestOnly, EncodePrintRequest(Wire)), 'printing: a scale of 0 is refused');

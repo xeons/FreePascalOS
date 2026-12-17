@@ -34,7 +34,8 @@
   (SettingsTest.Changes); the network's
   settings and the network service's state files
   (SettingsTest.Network); the programs' folders and their program.info
-  files (SettingsTest.Programs). Every check
+  files (SettingsTest.Programs); paper sizes, page setups, headers and
+  page ranges (SettingsTest.Printing). Every check
   prints a line; the exit code is 1 if any failed.
 
   This is a host tool, built with the normal Free Pascal runtime library.
@@ -58,7 +59,8 @@ uses
   SettingsTest.MemoryStorage,
   SettingsTest.Network,
   SettingsTest.Changes,
-  SettingsTest.Programs;
+  SettingsTest.Programs,
+  SettingsTest.Printing;
 
 var
   Failures: Integer = 0;
@@ -535,6 +537,7 @@ begin
   TestProgramInfo(@Check);
   TestProgramFolders(@Check);
   TestSourceProgramInfo(@Check);
+  TestPrinting(@Check);
   WriteLn('[settings] ', Checks - Failures, ' passed, ', Failures, ' failed');
   if Failures > 0 then
     Halt(1);

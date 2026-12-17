@@ -33,6 +33,7 @@ interface
 
 uses
   WebIpc.ViewMessages,
+  Configuration.PaperSizes,
   WebView.PrintSettings;
 
 function PrintSettingsToWire(constref Settings: TPrintSettings): TIpcPrintRequest;
@@ -61,6 +62,12 @@ begin
   end;
   Result.FirstPage := Settings.FirstPage;
   Result.LastPage := Settings.LastPage;
+  Result.PageRanges := Settings.PageRanges;
+  Result.Copies := Settings.Copies;
+  if Result.Copies < 1 then
+    Result.Copies := 1;
+  Result.Collate := Settings.Collate;
+  Result.BackToFront := Settings.BackToFront;
 end;
 
 function FieldOf(Value: Byte): THeaderFooterField;
@@ -93,6 +100,10 @@ begin
   end;
   Result.FirstPage := Wire.FirstPage;
   Result.LastPage := Wire.LastPage;
+  Result.PageRanges := Wire.PageRanges;
+  Result.Copies := Wire.Copies;
+  Result.Collate := Wire.Collate;
+  Result.BackToFront := Wire.BackToFront;
 end;
 
 end.

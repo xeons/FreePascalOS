@@ -2306,12 +2306,14 @@ WEB_IPC_TEST_SOURCES := $(wildcard tools/WebIpcTest/*.pas) tools/CryptoTest/Test
 	userland/lib/webipc/WebIpc.ViewMessages.pas userland/lib/webipc/WebIpc.NetworkMessages.pas \
 	userland/lib/webview/WebView.RemoteFrames.pas userland/lib/webview/WebView.PickerValues.pas userland/lib/web/Web.Paint.StickyAxis.pas \
 	userland/lib/webview/WebView.PrintSettings.pas userland/lib/webview/WebView.PrintWire.pas \
+	userland/lib/configuration/Configuration.PaperSizes.pas userland/lib/configuration/Configuration.PageRanges.pas \
 	$(wildcard userland/lib/drawing/*.pas)
 
 $(WEB_IPC_TEST): $(WEB_IPC_TEST_SOURCES)
 	@mkdir -p $(WEB_IPC_TEST_UNITS)
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebIpcTest -Futools/CryptoTest -Fuuserland/lib/webipc -Fuuserland/lib/web \
-		-Fuuserland/lib/drawing -Fuuserland/lib/webview -FU$(WEB_IPC_TEST_UNITS) -o$@ tools/WebIpcTest/WebIpcTest.pas
+		-Fuuserland/lib/drawing -Fuuserland/lib/webview -Fuuserland/lib/configuration -FU$(WEB_IPC_TEST_UNITS) -o$@ \
+		tools/WebIpcTest/WebIpcTest.pas
 
 web-ipc-test: $(WEB_IPC_TEST)
 	@$(WEB_IPC_TEST) > build/tools/web-ipc-test.out || \
@@ -2451,7 +2453,8 @@ WEB_RENDER_UNIT_PATHS := -Fuuserland/lib/web -Fuuserland/lib/css -Fuuserland/lib
 	-Fuuserland/lib/image -Fuuserland/lib/compression -Fuuserland/lib/svg -Fuuserland/lib/http -Fuuserland/lib/cryptography -Futools/TlsTest -Fushared -Fishared
 WEB_LAYOUT_TEST_SOURCES := $(wildcard tools/WebLayoutTest/*.pas) tools/CryptoTest/TestChecks.pas \
 	$(WEB_RENDER_LIBRARY_SOURCES) userland/lib/webview/WebView.ViewportBacking.pas userland/lib/webview/WebView.DirtyAreas.pas \
-	$(wildcard userland/lib/webview/WebView.Print*.pas) userland/lib/webview/WebView.PageRules.pas $(wildcard userland/lib/pdf/*.pas)
+	$(wildcard userland/lib/webview/WebView.Print*.pas) userland/lib/webview/WebView.PageRules.pas $(wildcard userland/lib/pdf/*.pas) \
+	userland/lib/configuration/Configuration.PaperSizes.pas userland/lib/configuration/Configuration.PageRanges.pas
 
 $(WEB_LAYOUT_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userland/lib/web/data/*.txt)
 	@mkdir -p $(WEB_LAYOUT_TEST_UNITS)
@@ -2461,8 +2464,8 @@ $(WEB_LAYOUT_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard 
 $(WEB_LAYOUT_TEST): $(WEB_LAYOUT_TEST_SOURCES) $(WEB_LAYOUT_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_LAYOUT_TEST_UNITS)
 	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebLayoutTest -Futools/CryptoTest $(WEB_RENDER_UNIT_PATHS) \
-		-Fuuserland/lib/webview -Fuuserland/lib/pdf -Fi$(WEB_LAYOUT_TEST_UNITS) -FU$(WEB_LAYOUT_TEST_UNITS) -o$@ \
-		tools/WebLayoutTest/WebLayoutTest.pas
+		-Fuuserland/lib/webview -Fuuserland/lib/pdf -Fuuserland/lib/configuration -Fi$(WEB_LAYOUT_TEST_UNITS) \
+		-FU$(WEB_LAYOUT_TEST_UNITS) -o$@ tools/WebLayoutTest/WebLayoutTest.pas
 
 web-layout-test: $(WEB_LAYOUT_TEST) $(BASE_FONTS_STAMP)
 	@WEB_HOST_FONTS=userland/data/fonts $(WEB_LAYOUT_TEST) tools/WebTest/render $(BASE_FONTS_DIRECTORY) \

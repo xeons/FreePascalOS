@@ -29,8 +29,8 @@
 
   The mouse selects text (by cells, in reading order); Ctrl+Shift+C
   copies it, Ctrl+Shift+V and Shift+Insert paste, and a right click
-  shows Copy, Paste and Select All in the edit commands' context menu
-  (Controls.EditCommands). The wheel, Shift+Page Up and Shift+Page Down
+  shows Copy, Paste and Select All, and the font and colour dialogs, in
+  the terminal's context menu (Terminal.ContextMenu). The wheel, Shift+Page Up and Shift+Page Down
   scroll back through what scrolled off the top; typing goes back to
   the bottom. A bell flashes the view (Flash).
 }
@@ -49,7 +49,8 @@ uses
   Controls.DragData,
   Controls.Base,
   Controls.ScrollBar,
-  Controls.EditCommands,
+  Controls.ControlLooks,
+  Terminal.ContextMenu,
   Terminal.Cells,
   Terminal.Emulator,
   Terminal.Selection;
@@ -61,6 +62,12 @@ var
   { The text's size, in tenths of a point: the terminal sets it from the
     user's settings before it makes its window. }
   TerminalPointTenths: LongWord = DefaultTerminalPointTenths;
+  { A monospaced family by name; '': the theme's monospaced face. }
+  TerminalFontFamily: string = '';
+
+{ The terminal's font as a control's font (its family by name, or the
+  theme's monospaced one). }
+function TerminalControlFont: TControlFont;
 
 type
   TInputEvent = procedure(const Bytes: string) of object;
@@ -96,7 +103,7 @@ type
     procedure PasteClipboard;
     procedure SendPastedText(const Pasted: string);
     procedure SelectAll;
-    procedure RunEditCommand(Command: TEditCommand);
+    procedure RunMenuCommand(Command: TTerminalCommand);
     procedure PaintCell(const Canvas: TCanvas; const Cell: TCell; X, Y: LongInt; Selected, IsCursor: Boolean);
   protected
     procedure Paint(var Canvas: TCanvas); override;
@@ -152,6 +159,12 @@ const
   InitialColumns = 80;
   WheelLines = 3;
 
+function TerminalControlFont: TControlFont;
+begin
+  Result := MakeControlFont(FontFamilyMono, TerminalPointTenths, False);
+  Result.Name := TerminalFontFamily;
+end;
+
 constructor TTerminalView.Create(AParent: TControl);
 begin
   inherited Create(AParent);
@@ -172,8 +185,21 @@ end;
   have moved to a display of another DPI. }
 procedure TTerminalView.PickFaces;
 begin
-  FRegularFace := FixedFontFace(TerminalPointTenths, False);
-  FBoldFace := FixedFontFace(TerminalPointTenths, True);
+  if TerminalFontFamily <> '' then
+  begin
+    FRegularFace := ResolveFace(TerminalControlFont, False);
+    FBoldFace := ResolveFace(TerminalControlFont, True);
+  end
+  else
+  begin
+    FRegularFace := nil;
+    FBoldFace := nil;
+  end;
+  if FRegularFace = nil then
+  begin
+    FRegularFace := FixedFontFace(TerminalPointTenths, False);
+    FBoldFace := FixedFontFace(TerminalPointTenths, True);
+  end;
   FCellWidth := 8;
   FCellHeight := 16;
   if FRegularFace <> nil then
@@ -421,12 +447,14 @@ begin
   Invalidate;
 end;
 
-procedure TTerminalView.RunEditCommand(Command: TEditCommand);
+procedure TTerminalView.RunMenuCommand(Command: TTerminalCommand);
 begin
   case Command of
-    EditCommandCopy: CopySelection;
-    EditCommandPaste: PasteClipboard;
-    EditCommandSelectAll: SelectAll;
+    TerminalCopy: CopySelection;
+    TerminalPaste: PasteClipboard;
+    TerminalSelectAll: SelectAll;
+  else
+    RunAppearanceCommand(Command, Self);
   end;
 end;
 
@@ -494,19 +522,19 @@ end;
 
 procedure TTerminalView.PointerUp(X, Y: LongInt; Button: LongWord);
 var
-  Commands: TEditCommands;
+  Commands: TTerminalCommands;
 begin
   FSelecting := False;
   if Button <> ButtonRight then
     Exit;
-  Commands := [EditCommandSelectAll];
+  Commands := [TerminalSelectAll, TerminalFont, TerminalTextColor, TerminalBackgroundColor];
   if not SelectionIsEmpty(FSelection) then
-    Include(Commands, EditCommandCopy);
+    Include(Commands, TerminalCopy);
   if ClipboardHasText then
-    Include(Commands, EditCommandPaste);
+    Include(Commands, TerminalPaste);
   { Opened as the button is let go, so the release does not land on the
     menu. }
-  ShowEditMenu(Self, X, Y, Commands, @RunEditCommand);
+  ShowTerminalMenu(Self, X, Y, Commands, @RunMenuCommand);
 end;
 
 procedure TTerminalView.Wheel(Steps: LongInt);

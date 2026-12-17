@@ -205,6 +205,12 @@ type
     UsePageRules: Boolean;
     Header, Footer: array[0..2] of Byte;
     FirstPage, LastPage: LongInt;
+    { Version 10: the pages as ranges ("1-3,5"; '' for the above), the
+      copies, collated or not, last page first. }
+    PageRanges: string;
+    Copies: LongInt;
+    Collate: Boolean;
+    BackToFront: Boolean;
   end;
 
   TIpcPrintResult = record
@@ -1023,6 +1029,10 @@ begin
       Writer.WriteByte(Value.Footer[Index]);
     Writer.WriteLongInt(Value.FirstPage);
     Writer.WriteLongInt(Value.LastPage);
+    Writer.WriteString(Value.PageRanges);
+    Writer.WriteLongInt(Value.Copies);
+    Writer.WriteBoolean(Value.Collate);
+    Writer.WriteBoolean(Value.BackToFront);
     Result := Writer.Data;
   finally
     Writer.Free;
@@ -1051,6 +1061,14 @@ begin
       Result.Footer[Index] := Reader.ReadByte;
     Result.FirstPage := Reader.ReadLongInt;
     Result.LastPage := Reader.ReadLongInt;
+    Result.PageRanges := Reader.ReadString;
+    Result.Copies := Reader.ReadLongInt;
+    Result.Collate := Reader.ReadBoolean;
+    Result.BackToFront := Reader.ReadBoolean;
+    if (Result.Copies < 1) or (Result.Copies > 999) then
+      raise EIpcMalformed.Create('a number of copies out of range');
+    if Length(Result.PageRanges) > 1000 then
+      raise EIpcMalformed.Create('page ranges too long');
     if (Result.FirstPage < 0) or (Result.LastPage < 0) then
       raise EIpcMalformed.Create('a negative page in a print range');
     if not (Result.Scale > 0) or (Result.Scale > 1000) then

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/lcl/interfaces/freepascalos/fposwsdialogs.pp
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,679 @@
 +{
 + *****************************************************************************
 +  This file is part of the Lazarus Component Library (LCL)
@@ -13,9 +13,16 @@
 +  (libcontrols): TOpenDialog and TSaveDialog on TOpenFileDialog and
 +  TSaveFileDialog (the LCL's filter list as it is, its 1-based filter
 +  index, the default extension, several files), TSelectDirectoryDialog
-+  on TChooseFolderDialog, TColorDialog on the colour dialog and
-+  TFontDialog on the full font dialog (any installed family, size, bold,
-+  italic, underline, strike-out). Each runs modally in the native modal
++  on TChooseFolderDialog, TColorDialog on the colour dialog (its
++  CustomColors, "ColorA=RRGGBB" .. "ColorP", the dialog's sixteen
++  custom colours; cdFullOpen, cdPreventFullOpen, cdShowHelp,
++  cdSolidColor) and TFontDialog on the full font dialog (any installed
++  family, size, bold, italic, underline, strike-out; with fdEffects the
++  colour (Font.Color) and script (Font.CharSet); fdFixedPitchOnly,
++  fdScalableOnly, fdNoFaceSel, fdNoStyleSel, fdNoSizeSel,
++  fdForceFontExist, fdNoSimulations, fdLimitSize with MinFontSize and
++  MaxFontSize, fdShowHelp, and fdApplyButton, whose button gives the
++  LCL's Font what is chosen and calls OnApplyClicked). Each runs modally in the native modal
 +  loop (TDialog.ShowModal, RunModal), which still serves the LCL's
 +  timers, posted messages and idle handler (FposInt's IdleHandler), and
 +  is owned by the active form's window so it stays above it.
@@ -26,7 +33,9 @@
 +  (dialogs.pp): what to find, what to put instead, match case, whole
 +  words and direction kept in step with FindText, ReplaceText and
 +  Options, its buttons the LCL's OnFind and OnReplace (frFindNext,
-+  frReplace, frReplaceAll), its closing OnClose. TTaskDialog and the
++  frReplace, frReplaceAll) and, with frShowHelp, OnHelpClicked, its
++  closing OnClose. What is typed is remembered in the native dialog's
++  history. TTaskDialog and the
 +  message dialogs are the LCL's own forms (they ask nothing of a widget
 +  set), made of the native controls this widget set gives every LCL
 +  form.
@@ -112,7 +121,15 @@
 +    procedure NativeReplace(Dialog: Controls.FindDialog.TFindDialog);
 +    procedure NativeReplaceAll(Dialog: Controls.FindDialog.TFindDialog);
 +    procedure NativeClosed(Dialog: TDialog);
++    procedure NativeHelp(Dialog: Controls.FindDialog.TFindDialog);
 +    procedure Act(Add, Remove: TFindOptions);
++  end;
++
++  { The LCL's font dialog while the native one shows: Apply and Help. }
++  TFposFontDialogLink = class
++  public
++    LCLDialog: TFontDialog;
++    procedure NativeApply(Dialog: Controls.CommonDialogs.TCommonDialog);
 +  end;
 +
 +var
@@ -249,22 +266,66 @@
 +
 +{ TFposWSColorDialog }
 +
++const
++  { The LCL's names for the sixteen custom colours. }
++  CustomColorNames = 'ABCDEFGHIJKLMNOP';
++
++{ The LCL's CustomColors ("ColorA=RRGGBB", hexadecimal, blue first as a
++  TColor is) as the native dialog's. }
++procedure ReadCustomColors(Strings: TStrings; var Colors: Controls.ColorDialog.TCustomColors);
++var
++  Index, Value: Integer;
++  Text: string;
++begin
++  for Index := 0 to High(Colors) do
++  begin
++    Text := Strings.Values['Color' + CustomColorNames[Index + 1]];
++    if (Text <> '') and TryStrToInt('$' + Text, Value) then
++      Colors[Index] := RGBToNativeColor(Value);
++  end;
++end;
++
++procedure WriteCustomColors(const Colors: Controls.ColorDialog.TCustomColors; Strings: TStrings);
++var
++  Index: Integer;
++begin
++  for Index := 0 to High(Colors) do
++    Strings.Values['Color' + CustomColorNames[Index + 1]] := IntToHex(NativeColorToRGB(Colors[Index]) and $FFFFFF, 6);
++end;
++
 +class procedure TFposWSColorDialog.ShowModal(const ACommonDialog: TCommonDialog);
 +var
 +  Dialog: TColorDialog;
 +  Native: Controls.ColorDialog.TColorDialog;
++  Options: Controls.ColorDialog.TColorDialogOptions;
++  Colors: Controls.ColorDialog.TCustomColors;
 +  Title: string;
 +begin
 +  Dialog := TColorDialog(ACommonDialog);
 +  Title := Dialog.Title;
 +  if Title = '' then
 +    Title := 'Colour';
-+  Native := Controls.ColorDialog.TColorDialog.CreateColorDialog(Title, RGBToNativeColor(ColorToRGB(Dialog.Color)));
++  Options := [];
++  if cdFullOpen in Dialog.Options then
++    Include(Options, ColorFullOpen);
++  if cdPreventFullOpen in Dialog.Options then
++    Include(Options, ColorPreventFullOpen);
++  if cdShowHelp in Dialog.Options then
++    Include(Options, ColorShowHelp);
++  if cdSolidColor in Dialog.Options then
++    Include(Options, ColorSolidOnly);
++  Native := Controls.ColorDialog.TColorDialog.CreateColorDialog(Title, RGBToNativeColor(ColorToRGB(Dialog.Color)),
++    Options, ActiveWindow);
 +  try
-+    Native.Owner := ActiveWindow;
++    { The program's custom colours, not the ones the system keeps. }
++    Native.KeepCustomColors := False;
++    Colors := Native.CustomColors;
++    ReadCustomColors(Dialog.CustomColors, Colors);
++    Native.CustomColors := Colors;
 +    if Native.Execute then
 +    begin
 +      Dialog.Color := TColor(NativeColorToRGB(Native.Color));
++      WriteCustomColors(Native.CustomColors, Dialog.CustomColors);
 +      Dialog.UserChoice := mrOk;
 +    end
 +    else
@@ -276,60 +337,153 @@
 +
 +{ TFposWSFontDialog }
 +
++const
++  { The LCL's character sets for the native dialog's scripts. }
++  ScriptCharSets: array[TFontScript] of TFontCharSet = (ANSI_CHARSET, EASTEUROPE_CHARSET, RUSSIAN_CHARSET,
++    GREEK_CHARSET, TURKISH_CHARSET, BALTIC_CHARSET, VIETNAMESE_CHARSET);
++
++function ScriptOfCharSet(CharSet: TFontCharSet; out Script: TFontScript): Boolean;
++var
++  Candidate: TFontScript;
++begin
++  for Candidate := Low(TFontScript) to High(TFontScript) do
++    if ScriptCharSets[Candidate] = CharSet then
++    begin
++      Script := Candidate;
++      Exit(True);
++    end;
++  Script := Low(TFontScript);
++  Result := False;
++end;
++
++{ The LCL's font as the native dialog's. }
++function NativeFontOf(LCLFont: TFont): TControlFont;
++begin
++  Result := DefaultControlFont;
++  if not SameText(LCLFont.Name, 'default') and (LCLFont.Name <> '') then
++    Result.Name := LCLFont.Name;
++  if LCLFont.Size <> 0 then
++    Result.PointTenths := Abs(LCLFont.Size) * 10;
++  Result.Bold := fsBold in LCLFont.Style;
++  if fsItalic in LCLFont.Style then
++    Include(Result.Styles, FontStyleItalic);
++  if fsUnderline in LCLFont.Style then
++    Include(Result.Styles, FontStyleUnderline);
++  if fsStrikeOut in LCLFont.Style then
++    Include(Result.Styles, FontStyleStrikeOut);
++end;
++
++{ What the native dialog shows, into the LCL's dialog's font. }
++procedure TakeNativeFont(Native: Controls.FontDialog.TFontDialog; Dialog: TFontDialog);
++var
++  Font: TControlFont;
++  Style: TFontStyles;
++begin
++  Font := Native.ControlFont;
++  if Font.Name <> '' then
++    Dialog.Font.Name := Font.Name
++  else if Font.Family in [FontFamilyFixed, FontFamilyMono] then
++    Dialog.Font.Name := 'monospace'
++  else
++    Dialog.Font.Name := 'default';
++  if Font.PointTenths <> 0 then
++    Dialog.Font.Size := (Font.PointTenths + 5) div 10;
++  Style := [];
++  if Font.Bold then
++    Include(Style, fsBold);
++  if FontStyleItalic in Font.Styles then
++    Include(Style, fsItalic);
++  if FontStyleUnderline in Font.Styles then
++    Include(Style, fsUnderline);
++  if FontStyleStrikeOut in Font.Styles then
++    Include(Style, fsStrikeOut);
++  Dialog.Font.Style := Style;
++  if fdEffects in Dialog.Options then
++  begin
++    if Native.Color = ThemeColor then
++      Dialog.Font.Color := clDefault
++    else
++      Dialog.Font.Color := TColor(NativeColorToRGB(Native.Color));
++    Dialog.Font.CharSet := ScriptCharSets[Native.Script];
++  end;
++end;
++
++procedure TFposFontDialogLink.NativeApply(Dialog: Controls.CommonDialogs.TCommonDialog);
++begin
++  TakeNativeFont(Controls.FontDialog.TFontDialog(Dialog), LCLDialog);
++  LCLDialog.ApplyClicked;
++end;
++
++function NativeFontOptions(Options: Dialogs.TFontDialogOptions): Controls.FontDialog.TFontDialogOptions;
++begin
++  Result := [];
++  if fdEffects in Options then
++    Include(Result, FontEffects)
++  else
++    Include(Result, FontNoScriptChoice);
++  if fdApplyButton in Options then
++    Include(Result, FontShowApply);
++  if fdShowHelp in Options then
++    Include(Result, FontShowHelp);
++  if fdFixedPitchOnly in Options then
++    Include(Result, FontFixedPitchOnly);
++  if fdScalableOnly in Options then
++    Include(Result, FontScalableOnly);
++  if fdNoFaceSel in Options then
++    Include(Result, FontNoFace);
++  if fdNoStyleSel in Options then
++    Include(Result, FontNoStyle);
++  if fdNoSizeSel in Options then
++    Include(Result, FontNoSize);
++  if fdLimitSize in Options then
++    Include(Result, FontLimitSize);
++  if fdForceFontExist in Options then
++    Include(Result, FontForceExists);
++  if fdNoSimulations in Options then
++    Include(Result, FontNoSimulations);
++end;
++
 +class procedure TFposWSFontDialog.ShowModal(const ACommonDialog: TCommonDialog);
 +var
 +  Dialog: TFontDialog;
 +  Native: Controls.FontDialog.TFontDialog;
-+  Font: TControlFont;
++  Link: TFposFontDialogLink;
++  Color: Graphics.TColor;
++  Script: TFontScript;
 +  Title: string;
-+  Style: TFontStyles;
 +begin
 +  Dialog := TFontDialog(ACommonDialog);
 +  Title := Dialog.Title;
 +  if Title = '' then
 +    Title := 'Font';
-+  Font := DefaultControlFont;
-+  if not SameText(Dialog.Font.Name, 'default') and (Dialog.Font.Name <> '') then
-+    Font.Name := Dialog.Font.Name;
-+  if Dialog.Font.Size <> 0 then
-+    Font.PointTenths := Abs(Dialog.Font.Size) * 10;
-+  Font.Bold := fsBold in Dialog.Font.Style;
-+  if fsItalic in Dialog.Font.Style then
-+    Include(Font.Styles, FontStyleItalic);
-+  if fsUnderline in Dialog.Font.Style then
-+    Include(Font.Styles, FontStyleUnderline);
-+  if fsStrikeOut in Dialog.Font.Style then
-+    Include(Font.Styles, FontStyleStrikeOut);
-+  Native := Controls.FontDialog.TFontDialog.CreateControlFontDialog(Title, Font);
++  Color := Dialog.Font.Color;
++  Link := TFposFontDialogLink.Create;
++  Link.LCLDialog := Dialog;
++  if (Color = clDefault) or (Color = clWindowText) then
++    Native := Controls.FontDialog.TFontDialog.CreateFontDialogWith(Title, NativeFontOf(Dialog.Font), ThemeColor,
++      NativeFontOptions(Dialog.Options), ActiveWindow)
++  else
++    Native := Controls.FontDialog.TFontDialog.CreateFontDialogWith(Title, NativeFontOf(Dialog.Font),
++      RGBToNativeColor(ColorToRGB(Color)), NativeFontOptions(Dialog.Options), ActiveWindow);
 +  try
-+    Native.Owner := ActiveWindow;
++    if fdLimitSize in Dialog.Options then
++    begin
++      Native.MinimumSize := Dialog.MinFontSize;
++      Native.MaximumSize := Dialog.MaxFontSize;
++    end;
++    if ScriptOfCharSet(Dialog.Font.CharSet, Script) then
++      Native.Script := Script;
++    Native.OnApply := @Link.NativeApply;
 +    if Native.Execute then
 +    begin
-+      Font := Native.ControlFont;
-+      if Font.Name <> '' then
-+        Dialog.Font.Name := Font.Name
-+      else if Font.Family in [FontFamilyFixed, FontFamilyMono] then
-+        Dialog.Font.Name := 'monospace'
-+      else
-+        Dialog.Font.Name := 'default';
-+      if Font.PointTenths <> 0 then
-+        Dialog.Font.Size := (Font.PointTenths + 5) div 10;
-+      Style := [];
-+      if Font.Bold then
-+        Include(Style, fsBold);
-+      if FontStyleItalic in Font.Styles then
-+        Include(Style, fsItalic);
-+      if FontStyleUnderline in Font.Styles then
-+        Include(Style, fsUnderline);
-+      if FontStyleStrikeOut in Font.Styles then
-+        Include(Style, fsStrikeOut);
-+      Dialog.Font.Style := Style;
++      TakeNativeFont(Native, Dialog);
 +      Dialog.UserChoice := mrOk;
 +    end
 +    else
 +      Dialog.UserChoice := mrCancel;
 +  finally
 +    Native.Free;
++    Link.Free;
 +  end;
 +end;
 +
@@ -423,6 +577,11 @@
 +  Act([frReplaceAll], [frFindNext, frReplace]);
 +end;
 +
++procedure TFposFindDialogLink.NativeHelp(Dialog: Controls.FindDialog.TFindDialog);
++begin
++  TFindDialogAccess(LCLDialog).Help;
++end;
++
 +procedure TFposFindDialogLink.NativeClosed(Dialog: TDialog);
 +begin
 +  ReadNative;
@@ -460,6 +619,8 @@
 +    Include(Parts, FindPartWholeWord);
 +  if not (frHideUpDown in ADialog.Options) then
 +    Include(Parts, FindPartDirection);
++  if frShowHelp in ADialog.Options then
++    Include(Parts, FindPartHelp);
 +  Title := ADialog.Title;
 +  if Title = '' then
 +    if Replacing then
@@ -471,6 +632,7 @@
 +  Link.Native.OnReplace := @Link.NativeReplace;
 +  Link.Native.OnReplaceAll := @Link.NativeReplaceAll;
 +  Link.Native.OnClosed := @Link.NativeClosed;
++  Link.Native.OnHelp := @Link.NativeHelp;
 +  Link.WriteNative;
 +  Link.Native.ExecuteModeless;
 +  if Assigned(ADialog.OnShow) then

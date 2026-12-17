@@ -910,7 +910,7 @@ $(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURC
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
 GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings wintest ownertest sessionmanager sysinfo hangtest) \
-	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlsdemo controlstour dialogtour notepad terminal calculator imageviewer paint)
+	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlsdemo controlstour dialogtour terminal calculator imageviewer)
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage -lcompression \
 	-ldrawing
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) \
@@ -1108,6 +1108,14 @@ $(PDF_VIEWER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(PDF_LIBRARY_OBJECTS) -Fu$(DR
 	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
 	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS)
 $(PDF_VIEWER_PROGRAMS): $(CONTROLS_LIBRARY) $(PDF_LIBRARY)
+# Notepad and Paint print: the system's printer writes PDF with libpdf.
+PRINTING_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,notepad paint)
+$(PRINTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lpdf -lcontrols -lwindowing -lconfiguration -lfont -limage \
+	-lcompression -ldrawing
+$(PRINTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(PDF_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
+	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
+	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS)
+$(PRINTING_PROGRAMS): $(CONTROLS_LIBRARY) $(PDF_LIBRARY)
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -laudio
 $(SOUND_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(AUDIO_LIBRARY_OBJECTS)
 $(SOUND_PROGRAMS): $(AUDIO_LIBRARY)
