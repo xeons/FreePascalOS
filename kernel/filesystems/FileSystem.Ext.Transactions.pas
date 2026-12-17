@@ -91,6 +91,8 @@ type
     { Journal blocks in all, and the first block of the log. }
     TotalBlocks: QWord;
     FirstLogBlock: QWord;
+    { The log wraps here; fast commit blocks (if any) follow it. }
+    LogLimit: QWord;
     { The log is used up to (not including) this block. }
     LogEnd: QWord;
     { The journal superblock as last written. }
@@ -278,7 +280,7 @@ function StartJournal(Journal: PExtJournal): Boolean;
 var
   LogBlocks: QWord;
 begin
-  LogBlocks := Journal^.TotalBlocks - Journal^.FirstLogBlock;
+  LogBlocks := Journal^.LogLimit - Journal^.FirstLogBlock;
   if LogBlocks > MaximumUsedLogBlocks then
     LogBlocks := MaximumUsedLogBlocks;
   Journal^.LogEnd := Journal^.FirstLogBlock + LogBlocks;
@@ -467,21 +469,15 @@ begin
   WriteBigEndian32(Tag + TagBlockLow, LongWord(Logged.Block));
   if HasJournal64Bit(Journal^.Format) then
     WriteBigEndian32(Tag + TagBlockHigh, LongWord(Logged.Block shr 32));
-  if HasChecksumV3(Journal^.Format) then
+  SetTagFlags(Journal^.Format, Tag, Flags);
+  if HasBlockChecksums(Journal^.Format) then
   begin
-    WriteBigEndian32(Tag + TagFlags32, Flags);
     { The checksum covers the block as logged, escaped. }
     FirstWord := PLongWord(Logged.Data)^;
     if Escaped then
       PLongWord(Logged.Data)^ := 0;
-    WriteBigEndian32(Tag + TagChecksumV3,
-      LoggedBlockChecksum(Journal^.Format, Journal^.Sequence, Logged.Data));
+    SetTagChecksum(Journal^.Format, Tag, LoggedBlockChecksum(Journal^.Format, Journal^.Sequence, Logged.Data));
     PLongWord(Logged.Data)^ := FirstWord;
-  end
-  else
-  begin
-    Tag[TagFlags16] := Byte(Flags shr 8);
-    Tag[TagFlags16 + 1] := Byte(Flags);
   end;
   Position := Position + TagSize(Journal^.Format);
   if IsFirst then
@@ -494,7 +490,7 @@ end;
 { Writes the transaction's descriptor and logged blocks from log block
   Position on, advancing it. }
 function WriteLoggedBlocks(Journal: PExtJournal; Descriptor, Escaped: PByte;
-  var Position: QWord): Boolean;
+  var Position: QWord; var TransactionCrc: LongWord): Boolean;
 var
   First: LongWord;
   Count: LongWord;
@@ -520,6 +516,7 @@ begin
       WriteTag(Journal, Descriptor, TagPosition, Logged^, Index = 0, Index = Count - 1, NeedsEscape);
     end;
     SetBlockTail(Journal^.Format, Descriptor);
+    TransactionCrc := Crc32BigEndianUpdate(TransactionCrc, Descriptor, Journal^.Format.BlockSize);
     if not WriteLogBlock(Journal, Position, Descriptor) then
       Exit(False);
     Inc(Position);
@@ -533,10 +530,14 @@ begin
       begin
         CopyMemory(Escaped, Logged^.Data, Journal^.Format.BlockSize);
         PLongWord(Escaped)^ := 0;
+        TransactionCrc := Crc32BigEndianUpdate(TransactionCrc, Escaped, Journal^.Format.BlockSize);
         Result := WriteLogBlock(Journal, Position, Escaped);
       end
       else
+      begin
+        TransactionCrc := Crc32BigEndianUpdate(TransactionCrc, Logged^.Data, Journal^.Format.BlockSize);
         Result := WriteLogBlock(Journal, Position, Logged^.Data);
+      end;
       if not Result then
         Exit;
       Inc(Position);
@@ -581,7 +582,8 @@ begin
   end;
 end;
 
-function WriteCommitBlock(Journal: PExtJournal; Buffer: PByte; Position: QWord): Boolean;
+function WriteCommitBlock(Journal: PExtJournal; Buffer: PByte; Position: QWord;
+  TransactionCrc: LongWord): Boolean;
 var
   Now: QWord;
 begin
@@ -589,7 +591,7 @@ begin
   WriteJournalHeader(Buffer, JournalBlockCommit, Journal^.Sequence);
   Now := QWord(CurrentWallClockTime);
   WriteBigEndian64(Buffer + CommitSeconds, Now);
-  SetCommitChecksum(Journal^.Format, Buffer);
+  SetCommitChecksum(Journal^.Format, Buffer, TransactionCrc);
   Result := WriteLogBlock(Journal, Position, Buffer);
 end;
 
@@ -611,6 +613,7 @@ end;
 
 function CommitTransaction(Journal: PExtJournal): TFileSystemStatus;
 var
+  TransactionCrc: LongWord;
   Descriptor: PByte;
   Escaped: PByte;
   Position: QWord;
@@ -649,9 +652,10 @@ begin
   Position := Journal^.Head;
   { The commit block goes only after everything before it - the logged
     blocks and the file data written in place - is on the disk. }
-  Written := WriteLoggedBlocks(Journal, Descriptor, Escaped, Position) and
+  TransactionCrc := Crc32InitialValue;
+  Written := WriteLoggedBlocks(Journal, Descriptor, Escaped, Position, TransactionCrc) and
     WriteRevokeBlocks(Journal, Descriptor, Position) and FlushVolume(Journal^.Volume) and
-    WriteCommitBlock(Journal, Descriptor, Position) and FlushVolume(Journal^.Volume);
+    WriteCommitBlock(Journal, Descriptor, Position, TransactionCrc) and FlushVolume(Journal^.Volume);
   FreeKernelMemory(Descriptor);
   FreeKernelMemory(Escaped);
   if not Written then

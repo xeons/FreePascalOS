@@ -28,7 +28,8 @@
   supported (the volume stays read-only).
 
   Writing a journal also needs its format to be one this driver writes:
-  a version 2 superblock, and no checksums or v3 checksums. The revoke
+  a version 2 superblock (any checksum version; a journal with fast
+  commits gets only full commits, its fast commit area left). The revoke
   feature is switched on (recovery then honours the revoke records this
   driver writes), and so are 64-bit block numbers on 64-bit volumes, as
   Linux does.
@@ -122,6 +123,7 @@ function ReadJournalFormat(Journal: PExtJournal; Ext: PExtVolume; FileBlocks: QW
 var
   Superblock: PByte;
   BlockType: LongWord;
+  FastCommitBlocks: LongWord;
 begin
   Superblock := @Journal^.Superblock[0];
   Result := StatusCorrupted;
@@ -152,9 +154,23 @@ begin
     Reason := 'the journal uses features that cannot be replayed';
     Exit(StatusUnsupported);
   end;
+  { The fast commit area at the end, the log before it. }
+  Journal^.LogLimit := Journal^.TotalBlocks;
+  if HasFastCommits(Journal^.Format) then
+  begin
+    FastCommitBlocks := ReadBigEndian32(Superblock + JournalSuperblockFastCommitBlocks);
+    if FastCommitBlocks = 0 then
+      FastCommitBlocks := DefaultFastCommitBlocks;
+    if FastCommitBlocks >= Journal^.TotalBlocks - Journal^.FirstLogBlock then
+    begin
+      Reason := 'the journal superblock does not fit the journal';
+      Exit;
+    end;
+    Journal^.LogLimit := Journal^.TotalBlocks - FastCommitBlocks;
+  end;
   CopyMemory(@Journal^.Format.Uuid[0], Superblock + JournalSuperblockUuid, JournalUuidSize);
   Journal^.Format.ChecksumSeed := Crc32cUpdate(Crc32InitialValue, @Journal^.Format.Uuid[0], JournalUuidSize);
-  if HasChecksumV3(Journal^.Format) and
+  if HasBlockChecksums(Journal^.Format) and
      ((Superblock[JournalSuperblockChecksumType] <> JournalChecksumTypeCrc32c) or
       (ReadBigEndian32(Superblock + JournalSuperblockChecksum) <> JournalSuperblockChecksumOf(Superblock))) then
   begin
@@ -231,8 +247,6 @@ begin
     Reason := 'version 1 journals are not written'
   else if (Journal^.Format.Incompatible and not JournalWritableIncompatible) <> 0 then
     Reason := 'the journal uses features that cannot be written'
-  else if (Journal^.Format.Compatible and JournalCompatibleChecksum) <> 0 then
-    Reason := 'journals with version 1 checksums are not written'
   else
     Result := True;
 end;

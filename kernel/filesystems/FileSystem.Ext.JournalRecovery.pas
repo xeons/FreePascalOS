@@ -55,6 +55,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Runtime.Checksums,
   Memory.KernelHeap,
   Io.BlockDevice,
   Io.BlockCache,
@@ -88,12 +89,16 @@ type
     RevokeCapacity: LongWord;
     Replayed: QWord;
     Failed: Boolean;
+    { Version 1 checksums: the CRC-32 of the transaction's descriptor and
+      logged blocks so far, and whether a commit carried one. }
+    TransactionCrc: LongWord;
+    ChecksumSeen: Boolean;
   end;
 
 function NextLogBlock(Journal: PExtJournal; Block: QWord): QWord;
 begin
   Result := Block + 1;
-  if Result >= Journal^.TotalBlocks then
+  if Result >= Journal^.LogLimit then
     Result := Journal^.FirstLogBlock;
 end;
 
@@ -272,8 +277,8 @@ begin
   end;
   { The checksum covers the block as logged, still escaped. A damaged
     copy is left out: the block keeps what it has. }
-  if HasChecksumV3(Format) and
-     (ReadBigEndian32(Tag + TagChecksumV3) <> LoggedBlockChecksum(Format, Sequence, Recovery.Data)) then
+  if HasBlockChecksums(Format) and
+     not TagChecksumMatches(Format, Tag, LoggedBlockChecksum(Format, Sequence, Recovery.Data)) then
     Exit;
   if (Flags and JournalTagEscaped) <> 0 then
     WriteBigEndian32(Recovery.Data, JournalMagic);
@@ -308,7 +313,14 @@ begin
     Flags := TagFlagsAt(Tag);
     Result := NextLogBlock(Journal, Result);
     if Pass = PassReplay then
-      ReplayLoggedBlock(Recovery, Tag, Flags, Result, Sequence);
+      ReplayLoggedBlock(Recovery, Tag, Flags, Result, Sequence)
+    else if (Pass = PassScan) and HasChecksumV1(Format) then
+    begin
+      if ReadLogBlock(Journal, Result, Recovery.Data) then
+        Recovery.TransactionCrc := Crc32BigEndianUpdate(Recovery.TransactionCrc, Recovery.Data, Format.BlockSize)
+      else
+        Recovery.Failed := True;
+    end;
     Position := Position + TagSize(Format);
     if (Flags and JournalTagSameUuid) = 0 then
       Position := Position + JournalUuidSize;
@@ -332,6 +344,7 @@ begin
   LogBlock := Recovery.StartBlock;
   Sequence := Recovery.StartSequence;
   Steps := 0;
+  Recovery.TransactionCrc := Crc32InitialValue;
   while Steps < Journal^.TotalBlocks do
   begin
     if (Pass <> PassScan) and (Sequence = Recovery.EndSequence) then
@@ -344,6 +357,9 @@ begin
         begin
           if (Pass = PassScan) and not BlockTailIsValid(Format, Recovery.Buffer) then
             Break;
+          if Pass = PassScan then
+            Recovery.TransactionCrc := Crc32BigEndianUpdate(Recovery.TransactionCrc, Recovery.Buffer,
+              Format.BlockSize);
           LogBlock := ProcessDescriptor(Recovery, LogBlock, Sequence, Pass);
           { The tags were read from Recovery.Buffer; it is reused below. }
         end;
@@ -356,8 +372,10 @@ begin
         end;
       JournalBlockCommit:
         begin
-          if (Pass = PassScan) and not CommitChecksumIsValid(Format, Recovery.Buffer) then
+          if (Pass = PassScan) and
+             not CommitChecksumIsValid(Format, Recovery.Buffer, Recovery.TransactionCrc, Recovery.ChecksumSeen) then
             Break;
+          Recovery.TransactionCrc := Crc32InitialValue;
           Sequence := NextSequence(Sequence);
           if Pass = PassScan then
             Recovery.EndSequence := Sequence;
@@ -380,10 +398,11 @@ begin
   Recovery.StartBlock := ReadBigEndian32(@Journal^.Superblock[JournalSuperblockStart]);
   Recovery.StartSequence := ReadBigEndian32(@Journal^.Superblock[JournalSuperblockSequence]);
   Recovery.EndSequence := Recovery.StartSequence;
+  Recovery.TransactionCrc := Crc32InitialValue;
 
   if Recovery.StartBlock <> 0 then
   begin
-    if (Recovery.StartBlock < Journal^.FirstLogBlock) or (Recovery.StartBlock >= Journal^.TotalBlocks) then
+    if (Recovery.StartBlock < Journal^.FirstLogBlock) or (Recovery.StartBlock >= Journal^.LogLimit) then
       Exit(StatusCorrupted);
     Recovery.Buffer := PByte(AllocateKernelMemory(Journal^.Format.BlockSize));
     Recovery.Data := PByte(AllocateKernelMemory(Journal^.Format.BlockSize));
@@ -409,10 +428,10 @@ begin
   if not FlushCachedDevice(Journal^.Volume^.Device) then
     Exit(StatusIoError);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
-  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Recovery.EndSequence + 1);
+  WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], NextSequence(Recovery.EndSequence));
   if not WriteJournalSuperblock(Journal) or not FlushCachedDevice(Journal^.Volume^.Device) then
     Exit(StatusIoError);
-  Journal^.Sequence := Recovery.EndSequence + 1;
+  Journal^.Sequence := NextSequence(Recovery.EndSequence);
   Result := StatusSuccess;
 end;
 

@@ -23,9 +23,12 @@
     Crc32c  The Castagnoli polynomial, used by ext4 metadata checksums.
     Crc16   The reflected 0x8005 polynomial (CRC-16/ARC), used by ext4
             group descriptors on file systems without metadata_csum.
+    Crc32BigEndian  The IEEE polynomial most significant bit first, used
+            by the ext3/ext4 journal's version 1 checksums.
 
-  Both use the reflected (least significant bit first) form. To checksum
-  data in pieces, pass the previous result as the starting value.
+  All but the last use the reflected (least significant bit first) form.
+  To checksum data in pieces, pass the previous result as the starting
+  value.
 }
 unit Runtime.Checksums;
 
@@ -50,16 +53,42 @@ function Crc32cUpdate(Crc: LongWord; Data: Pointer; ByteCount: PtrUInt): LongWor
 { Continues a CRC-16 computation (no inversion at either end). }
 function Crc16Update(Crc: Word; Data: Pointer; ByteCount: PtrUInt): Word;
 
+{ Continues a CRC-32 computed most significant bit first (no inversion
+  at either end; the journal starts from Crc32InitialValue). }
+function Crc32BigEndianUpdate(Crc: LongWord; Data: Pointer; ByteCount: PtrUInt): LongWord;
+
 implementation
 
 const
   Crc32Polynomial = LongWord($EDB88320);
   Crc32cPolynomial = LongWord($82F63B78);
   Crc16Polynomial = Word($A001);
+  Crc32BigEndianPolynomial = LongWord($04C11DB7);
 
 var
   Crc32Table: array[0..255] of LongWord;
   Crc32cTable: array[0..255] of LongWord;
+  Crc32BigEndianTable: array[0..255] of LongWord;
+
+procedure BuildBigEndianTable(var Table: array of LongWord; Polynomial: LongWord);
+var
+  TableIndex: Integer;
+  Bit: Integer;
+  Value: LongWord;
+begin
+  for TableIndex := 0 to 255 do
+  begin
+    Value := LongWord(TableIndex) shl 24;
+    for Bit := 1 to 8 do
+    begin
+      if (Value and $80000000) <> 0 then
+        Value := (Value shl 1) xor Polynomial
+      else
+        Value := Value shl 1;
+    end;
+    Table[TableIndex] := Value;
+  end;
+end;
 
 procedure BuildTable(var Table: array of LongWord; Polynomial: LongWord);
 var
@@ -85,6 +114,7 @@ procedure InitializeChecksums;
 begin
   BuildTable(Crc32Table, Crc32Polynomial);
   BuildTable(Crc32cTable, Crc32cPolynomial);
+  BuildBigEndianTable(Crc32BigEndianTable, Crc32BigEndianPolynomial);
 end;
 
 function UpdateWithTable(const Table: array of LongWord; Crc: LongWord; Data: PByte;
@@ -109,6 +139,21 @@ end;
 function Crc32cUpdate(Crc: LongWord; Data: Pointer; ByteCount: PtrUInt): LongWord;
 begin
   Result := UpdateWithTable(Crc32cTable, Crc, PByte(Data), ByteCount);
+end;
+
+function Crc32BigEndianUpdate(Crc: LongWord; Data: Pointer; ByteCount: PtrUInt): LongWord;
+var
+  Bytes: PByte;
+  Index: PtrUInt;
+begin
+  Bytes := PByte(Data);
+  Index := 0;
+  while Index < ByteCount do
+  begin
+    Crc := Crc32BigEndianTable[((Crc shr 24) xor Bytes[Index]) and $FF] xor (Crc shl 8);
+    Inc(Index);
+  end;
+  Result := Crc;
 end;
 
 function Crc16Update(Crc: Word; Data: Pointer; ByteCount: PtrUInt): Word;
