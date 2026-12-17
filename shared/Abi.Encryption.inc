@@ -71,13 +71,11 @@ const
   EncryptionPadding32 = 3;
 
 type
-  TAbiEncryptionKeyIdentifier = array[0..EncryptionKeyIdentifierSize - 1] of Byte;
-
   TAbiEncryptionKey = record
     KeySize: LongWord;
     Reserved: LongWord;
     Key: array[0..EncryptionMaximumKeySize - 1] of Byte;
-    Identifier: TAbiEncryptionKeyIdentifier;
+    Identifier: array[0..EncryptionKeyIdentifierSize - 1] of Byte;
   end;
 
   { As Linux's struct fscrypt_policy_v2. }
@@ -88,5 +86,5 @@ type
     Flags: Byte;
     LogDataUnitSize: Byte;
     Reserved: array[0..2] of Byte;
-    KeyIdentifier: TAbiEncryptionKeyIdentifier;
+    KeyIdentifier: array[0..EncryptionKeyIdentifierSize - 1] of Byte;
   end;

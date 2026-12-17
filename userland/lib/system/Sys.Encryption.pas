@@ -37,7 +37,7 @@ uses
   Abi.SystemCalls;
 
 type
-  TEncryptionKeyIdentifier = TAbiEncryptionKeyIdentifier;
+  TEncryptionKeyIdentifier = array[0..EncryptionKeyIdentifierSize - 1] of Byte;
   TEncryptionPolicy = TAbiEncryptionPolicy;
 
 { Key: 16 to 64 bytes. The results are Error* codes. }
@@ -77,7 +77,7 @@ begin
   Move(Key[0], Request.Key[0], Length(Key));
   Result := ErrorCodeOf(EncryptionRequest(EncryptionAddKey, nil, @Request));
   if Result = ErrorNone then
-    Identifier := Request.Identifier;
+    Move(Request.Identifier, Identifier, SizeOf(Identifier));
   FillChar(Request, SizeOf(Request), 0);
 end;
 
@@ -119,7 +119,7 @@ begin
   else
     Result.Flags := EncryptionPadding32;
   end;
-  Result.KeyIdentifier := Identifier;
+  Move(Identifier, Result.KeyIdentifier, SizeOf(Identifier));
 end;
 
 function KeyIdentifierText(const Identifier: TEncryptionKeyIdentifier): string;
