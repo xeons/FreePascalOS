@@ -68,8 +68,10 @@ type
 { Returns ErrorNone or an Abi error code. }
 function MountVolume(const Source, Target, FileSystemType, Options: string): LongInt;
 { CallMountVolume with Mount* flags: a bind mount (MountBind, Source the
-  folder), a remount (MountRemount, Options the new ones), a
-  propagation change (MountMake*), each at Target. }
+  folder; ro, noexec and nosuid of Options for it alone), a remount
+  (MountRemount, Options the new ones; with MountBind, ro, noexec and
+  nosuid for the mount alone), a propagation change (MountMake*), each
+  at Target, or a move of the mount at Source to Target (MountMove). }
 function MountWithFlags(const Source, Target, FileSystemType, Options: string; Flags: QWord): LongInt;
 { The caller gets a copy of its mount namespace (MountNewNamespace). }
 function EnterNewMountNamespace: LongInt;
@@ -83,6 +85,9 @@ function SeparateMountFlags(const Options: string; out VolumeOptions: string; ou
   "unbindable", "" for private). }
 function PropagationText(const Description: TMountDescription): string;
 function UnmountVolume(const Path: string; Force: Boolean): LongInt;
+{ umount -l: the mount and what is mounted inside it go at once, busy
+  or not; a volume left mounted nowhere goes when it is no longer used. }
+function UnmountLazily(const Path: string): LongInt;
 { The Index-th mounted volume (from 0); False after the last. }
 function GetMountDescription(Index: Integer; out Description: TMountDescription): Boolean;
 { The four times of a file; FollowLinks describes what a final link
@@ -208,7 +213,8 @@ begin
       VolumeOptions := VolumeOptions + Word;
     end;
   end;
-  if ((Flags and MountBind) <> 0) and ((Flags and MountRemount) <> 0) then
+  { bind with remount: flags of one mount (CallMountVolume). }
+  if ((Flags and MountRecursive) <> 0) and ((Flags and MountRemount) <> 0) then
   begin
     Problem := 'remount';
     Exit(False);
@@ -239,6 +245,11 @@ begin
   if Force then
     Flags := UnmountForce;
   Result := ErrorCodeOf(SystemCall(CallUnmountVolume, QWord(PChar(Path)), Flags, 0, 0, 0, 0));
+end;
+
+function UnmountLazily(const Path: string): LongInt;
+begin
+  Result := ErrorCodeOf(SystemCall(CallUnmountVolume, QWord(PChar(Path)), UnmountLazy, 0, 0, 0, 0));
 end;
 
 function GetMountDescription(Index: Integer; out Description: TMountDescription): Boolean;

@@ -25,7 +25,13 @@
   mount DIRECTORY                         mount what /etc/fstab says
                                           for DIRECTORY
   mount --bind|--rbind FOLDER DIRECTORY   show FOLDER at DIRECTORY too
+                                          (-o ro, noexec, nosuid for
+                                          this mount alone)
   mount -o remount,OPTIONS DIRECTORY      new options (ro <-> rw too)
+  mount -o remount,bind,ro DIRECTORY      ro, noexec, nosuid for the
+                                          mount at DIRECTORY alone
+  mount --move MOUNT DIRECTORY            move a mount (and what is
+                                          mounted inside it)
   mount --make-shared|--make-slave|--make-private|--make-unbindable
         [--make-rshared ...] DIRECTORY    the mount's propagation
 
@@ -33,7 +39,9 @@
   label (LABEL=NAME) or, with -t tmpfs, any word. OPTIONS: ro, rw,
   noexec, nosuid, discard, uid=N, gid=N, umask=OCTAL, fmask=OCTAL,
   dmask=OCTAL (FAT and exFAT), size=N[k|m|g|%] and mode=OCTAL (tmpfs).
-  Without a directory the volume is only mounted at /volumes/NAME. The
+  Without a directory the volume is only mounted at /volumes/NAME; on
+  the root of a mount, the new mount is stacked on it and covers it
+  until it is unmounted. The
   -o words bind, rbind, remount, shared, slave, private and unbindable
   (and their "r" forms) do what the options of the same names do.
   Listing shows a bind mount's folder in brackets after its source,
@@ -69,6 +77,8 @@ const
     '      --bind            show the folder SOURCE at DIRECTORY too'#10 +
     '      --rbind           the same, with the mounts inside the folder'#10 +
     '  -o remount,OPTIONS    give the volume at DIRECTORY new options'#10 +
+    '  -o remount,bind,ro    ro, noexec, nosuid for the mount at DIRECTORY alone'#10 +
+    '      --move            move the mount at SOURCE to DIRECTORY'#10 +
     '      --make-shared, --make-slave, --make-private, --make-unbindable'#10 +
     '                        set the propagation of the mount at DIRECTORY'#10 +
     '      --make-rshared, --make-rslave, --make-rprivate, --make-runbindable'#10 +
@@ -80,6 +90,7 @@ const
   OptionVerbose = 4;
   OptionBind = 5;
   OptionRecursiveBind = 6;
+  OptionMove = 7;
   { --make-shared and the rest: OptionPropagation + their place in
     PropagationWords. }
   OptionPropagation = 10;
@@ -166,10 +177,10 @@ var
 begin
   Result := 0;
   Source := '';
-  if (Flags and MountBind) <> 0 then
+  if ((Flags and (MountBind or MountMove)) <> 0) and ((Flags and MountRemount) = 0) then
   begin
     if CommandLine.OperandCount <> 2 then
-      FailWithUsageHint('a bind mount needs a folder and a directory');
+      FailWithUsageHint('give the folder (or mount) and the directory');
     Source := CommandLine.Operands[0];
     Target := CommandLine.Operands[1];
   end
@@ -181,7 +192,8 @@ begin
   end;
   Error := MountWithFlags(Source, Target, '', VolumeOptions, Flags);
   if Error = ErrorInvalidArgument then
-    Fail(1, Format('cannot change %s: not the root of a mount, unbindable, or wrong options', [Target]));
+    Fail(1, Format('cannot change %s: not the root of a mount, unbindable, inside the mount moved, ' +
+      'in a shared mount, or wrong options', [Target]));
   if Error = ErrorBusy then
     Fail(1, Format('cannot change %s: busy (files open for writing, or something is mounted there)',
       [Target]));
@@ -196,6 +208,7 @@ var
   Code: Integer;
   Value: string;
   All: Boolean;
+  Move: Boolean;
   Verbose: Boolean;
   FileSystemType: string;
   Options: string;
@@ -208,6 +221,7 @@ var
   Problem: string;
 begin
   All := False;
+  Move := False;
   Verbose := False;
   FileSystemType := '';
   Options := '';
@@ -218,6 +232,7 @@ begin
     CommandOption('v', 'verbose', False, OptionVerbose),
     CommandOption(#0, 'bind', False, OptionBind),
     CommandOption(#0, 'rbind', False, OptionRecursiveBind),
+    CommandOption(#0, 'move', False, OptionMove),
     CommandOption(#0, 'make-shared', False, OptionPropagation + 0),
     CommandOption(#0, 'make-slave', False, OptionPropagation + 1),
     CommandOption(#0, 'make-private', False, OptionPropagation + 2),
@@ -231,6 +246,7 @@ begin
       OptionAll: All := True;
       OptionBind: Options := JoinOption(Options, 'bind');
       OptionRecursiveBind: Options := JoinOption(Options, 'rbind');
+      OptionMove: Move := True;
       { --make-rshared stands for the -o word rshared. }
       OptionPropagation..OptionPropagation + 7:
         Options := JoinOption(Options, PropagationWords[Code - OptionPropagation]);
@@ -250,6 +266,12 @@ begin
     FailWithUsageHint('too many operands');
   if not SeparateMountFlags(Options, VolumeOptions, Flags, Problem) then
     FailWithUsageHint(Format('%s cannot go with the other options', [Problem]));
+  if Move then
+  begin
+    if (Flags <> 0) or (VolumeOptions <> '') then
+      FailWithUsageHint('--move takes no options');
+    Flags := MountMove;
+  end;
   if Flags <> 0 then
     Halt(MountWithRequest(CommandLine, VolumeOptions, Flags, Verbose));
 

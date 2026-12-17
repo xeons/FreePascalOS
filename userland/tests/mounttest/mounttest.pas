@@ -51,6 +51,10 @@
       (the creation flag, and unshare) unmounts there without touching
       ours.
 
+  Stacked and moved mounts, lazy unmounts, per-mount flags and the
+  namespace refused to a program with threads are in MountTest.Changes;
+  the shared helpers in MountTest.Support.
+
   Prints a line per check and "mounttest: N of N checks passed"; the
   exit status is 1 if any check failed.
 }
@@ -68,31 +72,14 @@ uses
   Sys.Processes,
   Sys.Streams,
   Sys.SystemUsage,
-  Util.FileTree;
+  Util.FileTree,
+  MountTest.Support,
+  MountTest.Changes;
 
 const
-  WorkDirectory = '/tmp/mounttest';
-  MountPoint = '/tmp/mounttest/mem';
   MegaByte = 1024 * 1024;
   { Other drivers may take or give back pages meanwhile. }
   MemorySlack = 512 * 1024;
-
-var
-  Failures: Integer = 0;
-  Checks: Integer = 0;
-
-procedure Check(const Name: string; Passed: Boolean);
-begin
-  Inc(Checks);
-  if Passed then
-    PrintStringLine('mounttest: pass: ' + Name)
-  else
-  begin
-    PrintStringLine('mounttest: FAIL: ' + Name);
-    Inc(Failures);
-  end;
-  FlushStream(StandardOutput);
-end;
 
 function DriverMemory: QWord;
 var
@@ -101,15 +88,6 @@ begin
   Result := 0;
   if GetSystemUsage(Usage) = ErrorNone then
     Result := Usage.DriverMemory;
-end;
-
-function VolumeNumberOf(const Path: string): LongWord;
-var
-  Information: TFileInformation;
-begin
-  Result := 0;
-  if GetFileInformation(PChar(Path), Information) = ErrorNone then
-    Result := Information.VolumeNumber;
 end;
 
 function ModeOf(const Path: string): LongWord;
@@ -151,48 +129,6 @@ begin
     Count := Count - Piece;
   end;
   CloseFile(Handle);
-end;
-
-function WriteText(const Path, Text: string): Boolean;
-var
-  Handle: Int64;
-begin
-  Handle := OpenFile(PChar(Path), OpenWrite or OpenCreate or OpenTruncate);
-  if Handle < 0 then
-    Exit(False);
-  Result := (Text = '') or (WriteAll(Handle, PChar(Text), Length(Text)) = ErrorNone);
-  CloseFile(Handle);
-end;
-
-function ReadText(const Path: string): string;
-var
-  Handle: Int64;
-  Buffer: array[0..255] of Char;
-  Count: Int64;
-begin
-  Result := '';
-  Handle := OpenFile(PChar(Path), OpenRead);
-  if Handle < 0 then
-    Exit;
-  Count := ReadFile(Handle, @Buffer[0], SizeOf(Buffer));
-  if Count > 0 then
-    SetString(Result, PChar(@Buffer[0]), Count);
-  CloseFile(Handle);
-end;
-
-function IsMounted(const Path: string): Boolean;
-var
-  Index: Integer;
-  Description: TMountDescription;
-begin
-  Index := 0;
-  while GetMountDescription(Index, Description) do
-  begin
-    if Description.IsAtDirectory and (Description.MountPoint = Path) then
-      Exit(True);
-    Inc(Index);
-  end;
-  Result := False;
 end;
 
 procedure TestMemoryVolume;
@@ -296,22 +232,6 @@ begin
   Check('the modification time stayed', After.Modification.Seconds = Before.Modification.Seconds);
 end;
 
-{ The bind mount listed at Path: its root, or '' if none. }
-function BindRootAt(const Path: string): string;
-var
-  Index: Integer;
-  Description: TMountDescription;
-begin
-  Index := 0;
-  while GetMountDescription(Index, Description) do
-  begin
-    if Description.IsBindMount and (Description.MountPoint = Path) then
-      Exit(Description.Root);
-    Inc(Index);
-  end;
-  Result := '';
-end;
-
 procedure TestPreciseTimes;
 var
   Path: string;
@@ -405,28 +325,6 @@ begin
     MountWithFlags('', WorkDirectory, '', 'ro', MountRemount) = ErrorInvalidArgument);
 end;
 
-{ Runs Arguments (a program and its arguments) and gives its exit
-  status; NewNamespace starts it with a mount namespace of its own. }
-function RunWith(const Arguments: array of string; NewNamespace: Boolean): LongInt;
-var
-  Options: TProcessOptions;
-  Pointers: array of PChar;
-  Index: Integer;
-  Handle: Int64;
-begin
-  Pointers := nil;
-  SetLength(Pointers, Length(Arguments) + 1);
-  for Index := 0 to High(Arguments) do
-    Pointers[Index] := PChar(Arguments[Index]);
-  Pointers[Length(Arguments)] := nil;
-  DefaultProcessOptions(Options);
-  Options.NewMountNamespace := NewNamespace;
-  Handle := StartProgram(PChar(Arguments[0]), @Pointers[0], Options);
-  if Handle < 0 then
-    Exit(-1);
-  Result := WaitForProgram(Handle);
-end;
-
 procedure TestNamespaces;
 var
   Inner: string;
@@ -456,6 +354,7 @@ begin
   TestBindMounts;
   TestRemount;
   TestNamespaces;
+  RunMountChangeChecks;
   if IsMounted(MountPoint) then
     UnmountVolume(MountPoint, True);
   RemoveTree(WorkDirectory);
