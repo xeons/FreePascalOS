@@ -41,10 +41,15 @@ byte per unit when Latin-1 and two otherwise; concatenations longer than
 40 units make ropes, flattened (iteratively, never recursively) on first
 read. Property keys are atoms (`Js.Atoms`: interned strings, compared by
 pointer; the table is weak) or symbols, or int32 values for array indices
-below 2^31. Case mapping (`Js.CaseMapping`: toLowerCase, toUpperCase,
-localeCompare's folding)
-maps runs of well-formed text and leaves lone surrogates as they are
-(the run-time library raises on them).
+below 2^31 (2^31 - 1 included); the indices from 2^31 to 2^32 - 2 are
+atoms, which arrays still treat as indices (`KeyArrayIndex`: they extend
+and truncate the length, and own keys order them after the int32 ones,
+by value). Case mapping (`Js.CaseMapping`: toLowerCase, toUpperCase,
+localeCompare's folding) uses the full Unicode mappings
+(SpecialCasing's unconditional ones included, from
+`Js.UnicodeTextData`) and Final_Sigma (Cased and Case_Ignorable around
+a capital sigma); it maps runs of well-formed text and leaves lone
+surrogates as they are.
 
 **Objects** (`Js.Objects`, `Js.Shapes`) have a shape (hidden class: a
 parent plus one property, with transitions to children that are weak and
@@ -125,7 +130,39 @@ class in the global lexical environment).
   parameters are bound. The defaults, and a closure's prototype object,
   come from the function's realm (`FunctionRealm`).
 - *Module code.* `await` is reserved at any depth, there are no
-  HTML-like comments, and top-level functions are lexical.
+  HTML-like comments, and top-level functions are lexical. An import
+  attribute the engine does not support (a key other than type, a type
+  other than json) is recorded by the parser (`Unsupported` in the
+  request) and fails the module's loading with a SyntaxError, not its
+  parse. A rejected async module settles its own promise before its
+  parents'.
+- *Identifiers* are ID_Start / ID_Continue (with ZWNJ and ZWJ) from the
+  Unicode tables (`Js.UnicodeProperties`), escapes and supplementary
+  code points included.
+- *Proper tail calls.* A call in tail position of strict code (a
+  return, an arrow's expression body, through ?:, &&, || and ,) outside
+  try, finally, for-of and using is `opTailCall` (`opTailDirectEval`
+  for a direct eval's shape); `ReplaceFrameWithCall` moves the callee,
+  this and the arguments down over the caller's frame and enters the
+  callee in its place. Calls it cannot replace (generators, async
+  functions, class constructors, foreign realms, native functions) are
+  ordinary calls.
+- *Class code is strict* in sloppy code too: its heritage and computed
+  keys set and delete with the strict opcodes (`opSetNamedStrict`,
+  `opSetIndexStrict`, `opDeleteNamedStrict`, `opDeleteIndexStrict`,
+  chosen by `StrictOpcode`), and an assignment to an undeclared name
+  throws.
+- *Derived constructors.* The checks after the body ([[Construct]]'s:
+  this never initialised, a return value that is not an object or
+  undefined) are made at the return (`DoReturn`), in the caller's realm
+  when the constructor was entered from another (`ConstructErrorRealm`).
+- *Parameter patterns* bind element by element: a later element's
+  default reads an earlier binding (`MarkParametersInitialized` puts
+  each element's dead zone end after it).
+- *Object.prototype* is an immutable prototype exotic object
+  (`ObjectImmutablePrototype`). JSON.parse gives a reviver the source
+  text of each primitive (`context.source`, from parse records), and
+  %ThrowTypeError% is frozen.
 - *Sloppy functions* get own `caller` (undefined) and `arguments` (null)
   properties. They are made with the prototype (`IsLazyMemberKey`), so
   the legacy reads never throw.
@@ -370,9 +407,8 @@ after a shrink or detach), %TypedArray% with all its methods working on
 the bytes (moves between same kinds, numeric sort without a comparator),
 Atomics (single agent: wait throws as on a main thread; waitAsync's
 promises wait in the runtime's waiter list, keyed by the element's
-address, until a notify of the same element settles them with "ok" -
-the engine has no timers, so a finite timeout other than 0 waits like
-an infinite one), Math.f16round,
+address, until a notify of the same element settles them with "ok" or
+a finite timeout's timer with "timed-out"), Math.f16round,
 and Uint8Array base64/hex. A buffer's block counts towards the heap and
 may be the host's memory (freed through the host's procedure).
 
@@ -425,6 +461,14 @@ Uncaught exceptions reach the host as `EJsError` with the stack text.
 `Js.Platform` holds the clock and time zone hooks; `Js.SystemClock`
 fills them on FreePascalOS from the kernel's clock and the time zone
 database (the host tests keep the runtime's).
+The engine's own timers (Atomics.waitAsync's timeouts) are kept by each
+realm (`TJsRealm.AddTimer`, `CancelTimer`), due on `JsMonotonicTime`'s
+clock; the host's event loop asks `NextTimerDue` and calls
+`RunDueTimers`, which queues their jobs. A host that schedules tasks
+instead sets Js.Platform's `JsTimerAdded`, called for each new timer:
+libweb's `Web.Script.EngineTimers` schedules a timer task on the
+window's event loop for it (running the due timers, then a microtask
+checkpoint); the js shell's loop and the test262 host poll.
 
 Self-hosted built-ins (`Js.Builtins.SelfHosted.RunSelfHosted`) are
 compiled once per runtime (`Js.SharedScripts`, keyed by the source
@@ -465,12 +509,12 @@ globalThis, the URI functions, parseInt/parseFloat, eval,
 queueMicrotask, console, Error.captureStackTrace and stackTraceLimit.
 Annex B: escape/unescape, the String HTML methods, __defineGetter__ and
 its kin, the RegExp statics ($1-$9, input, lastMatch...).
-String.prototype.normalize (`Js.Normalization`): UAX #15 over tables
-written by hand - Latin-1, Latin Extended-A, pinyin, Romanian and
-Vietnamese letters, basic Greek, Cyrillic, Hangul (computed), the
-combining marks' classes, and the common compatibility forms; Greek
-Extended, other Latin Extended Additional letters and other scripts'
-marks are left as they are. Intl (ECMA-402; `Js.Builtins.Intl` installs it): the
+String.prototype.normalize (`Js.Normalization`): UAX #15 over the whole
+Unicode 17 tables (`Js.UnicodeTextData`: canonical combining classes,
+canonical and compatibility decompositions, Full_Composition_Exclusion;
+the composition pairs are derived from them, Hangul is computed), made
+into lookup tables on first use; Intl.Collator and localeCompare
+compare the NFD forms, so canonically equivalent strings are equal. Intl (ECMA-402; `Js.Builtins.Intl` installs it): the
 locale data is CLDR's, made into tables by `scripts/intl-data.py`
 (`Js.IntlData.*`: tags and their aliases, likely subtags, supported
 values, a few dozen locales' data as "locale:path=text" entries that
@@ -538,8 +582,10 @@ register first (`b = {x: b}`).
 
 Not there yet: structuredClone (a host matter), private names inside
 direct eval code, named time zones other than the host's own on the
-host, CLDR's full collation tables, the full Unicode tables for
-normalization; there is no JIT, and the collector's
+host, CLDR's full collation tables, other agents (workers sharing
+memory with Atomics.wait), SpiderMonkey's date parsing heuristics (two
+digit years, written months anywhere); there is no JIT, and the
+collector's
 marking is neither incremental nor generational.
 
 `make javascript-test` (tools/JavaScriptTest) runs each
@@ -623,7 +669,14 @@ fields), and the unit installs DurationFormat's `DurationStringParser`.
 
 `Js.DecimalNumbers` converts decimal text and BigInts to correctly
 rounded doubles (used by Number parsing and Temporal's fractional
-fields).
+fields), and doubles to decimal digits exactly (`ExactDecimalDigits`,
+rounded half up by `RoundDecimalDigits` for toFixed, toExponential and
+toPrecision, at any digit count). Number to string takes the shortest
+digits that read back as the same double (ties to the even digit):
+Grisu3 (`Js.ShortestDigits`, cached powers of ten made at first use
+from `PowerOfTenSignificand`) answers almost every double, and the rare
+one it cannot settle goes to the exact search (`ShortestDecimalDigits`,
+from 15 digits up over bignums), so 5e-324 is "5e-324".
 
 ### Regular expressions
 
@@ -651,7 +704,8 @@ back references i), so the matcher reads only the u flag from the
 program. Back references with u or v compare code points.
 
 Unicode 17 (the version test262 is generated from) comes from
-`Js.UnicodePropertyData`, written by `scripts/unicode-properties.py`
+`Js.UnicodePropertyData` (and the normalization and case mapping data
+in `Js.UnicodeTextData`), written by `scripts/unicode-properties.py`
 from the Unicode Character Database (downloaded into
 `~/Downloads/sources/unicode-17.0.0`, never committed; the unit is
 about 95 KB: code point ranges as compact text). `Js.UnicodeProperties`
@@ -995,8 +1049,13 @@ directory, each with the error it failed with when the list was written
 fails only on a failure the list does not have, and names the listed
 tests that pass now. `tools/Test262/skipped-features.txt` lists the
 stage 3 proposals not implemented (each with why); the runner also
-skips what this host cannot give: `$262.agent` (no concurrent agents)
+skips what this host cannot give: other agents (`$262.agent.start`,
+broadcast, getReport and the helpers over them: no concurrent agents)
 and CanBlockIsTrue (the main thread cannot block in Atomics.wait).
+`$262.agent` itself is there for the one agent (`Test262.Agent`:
+setTimeout, also as a global, monotonicNow, sleep); after the test the
+host's event loop runs the jobs and timers (its own and the engine's)
+for up to 5 s.
 `$262.IsHTMLDDA` is a function with the engine's [[IsHTMLDDA]] flag
 (`ObjectHtmlDda`: typeof "undefined", ToBoolean false, loosely equal to
 null and undefined - libweb's document.all). Standard features the
