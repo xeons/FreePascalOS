@@ -78,7 +78,8 @@ uses
   Runtime.Memory,
   Memory.KernelHeap,
   FileSystem.Ext.ExtentList,
-  FileSystem.Ext.InlineData;
+  FileSystem.Ext.InlineData,
+  FileSystem.Ext.Allocation;
 
 function NodeUsesExtents(Node: PExtNode): Boolean;
 begin

@@ -77,6 +77,7 @@ uses
   Io.BlockCache,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Volume,
+  FileSystem.Ext.Allocation,
   FileSystem.Ext.Checksums,
   FileSystem.Ext.Blocks,
   FileSystem.Ext.Directories,

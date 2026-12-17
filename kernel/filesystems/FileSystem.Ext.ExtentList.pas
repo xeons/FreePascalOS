@@ -108,7 +108,8 @@ implementation
 uses
   FileSystem.Ext.Checksums,
   Runtime.Memory,
-  Memory.KernelHeap;
+  Memory.KernelHeap,
+  FileSystem.Ext.Allocation;
 
 function ExtentLength(RawLength: Word): LongWord;
 begin

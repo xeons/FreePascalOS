@@ -75,7 +75,8 @@ uses
   FileSystem.Ext.InlineData,
   FileSystem.Ext.AttributeBlock,
   FileSystem.Ext.Times,
-  FileSystem.Ext.Directories;
+  FileSystem.Ext.Directories,
+  FileSystem.Ext.Allocation;
 
 const
   PermissionsFile = $1A4;          { rw-r--r-- }

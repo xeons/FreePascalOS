@@ -47,7 +47,8 @@ uses
   Memory.KernelHeap,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Checksums,
-  FileSystem.Ext.ExtentList;
+  FileSystem.Ext.ExtentList,
+  FileSystem.Ext.Allocation;
 
 const
   AttributeBlockMagic = $EA020000;
