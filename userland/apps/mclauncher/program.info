@@ -1,0 +1,11 @@
+# The Minecraft launcher: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/mclauncher/program.info.
+
+[Program]
+Name = Minecraft Launcher
+Description = Sign in with a Microsoft account and play Minecraft: Java Edition
+Category = Games
+Icon = app-mclauncher
+Executable = mclauncher
+Keywords = ["minecraft", "java", "game", "launcher"]
+Version = 1.0
