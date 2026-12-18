@@ -378,6 +378,14 @@ static void test_writable_code(void) {
 #endif
 		if (((answer_function)(void *)code)() != 43)
 			_exit(5);
+		/* The program's own zeroed data (an emulator's recompiler that
+		   keeps its code cache in a static array, as Mupen64Plus does). */
+		static unsigned char static_cache[4 * PAGE] __attribute__((aligned(PAGE)));
+		if (mprotect(static_cache, sizeof(static_cache), PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
+			_exit(8);
+		write_answer(static_cache + PAGE);
+		if (((answer_function)(void *)(static_cache + PAGE))() != 42)
+			_exit(9);
 		/* mprotect to and from RWX too. */
 		if (mprotect(code, PAGE, PROT_READ | PROT_EXEC) != 0 ||
 			mprotect(code, PAGE, PROT_READ | PROT_WRITE | PROT_EXEC) != 0)

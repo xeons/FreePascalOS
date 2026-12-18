@@ -19,8 +19,48 @@
 /* dlopen and dlsym of libctestplugin.so (through mlibc's ld.so). */
 
 #include <dlfcn.h>
+#include <errno.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <freepascalos/memory-policy.h>
 
 #include "ctest.h"
+
+/* A library's zeroed data made writable and executable, in a child (the
+   memory policy is the process's). */
+static void check_library_data_as_code(void *plugin) {
+	unsigned char *cache = dlsym(plugin, "plugin_code_cache");
+	CHECK(cache != NULL, "dlsym plugin_code_cache");
+	if (!cache)
+		return;
+	pid_t child = fork();
+	if (child == 0) {
+		if (fpos_allow_writable_code() != 0)
+			_exit(2);
+		if (mprotect(cache, 4 * 4096, PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
+			_exit(10 + (errno & 0x3f));
+#if defined(__x86_64__)
+		static const unsigned char answer[] = {0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3}; /* mov eax, 42; ret */
+		memcpy(cache + 4096, answer, sizeof(answer));
+#else
+		static const unsigned int answer[] = {0x52800540, 0xd65f03c0}; /* mov w0, #42; ret */
+		memcpy(cache + 4096, answer, sizeof(answer));
+		__builtin___clear_cache((char *)cache + 4096, (char *)cache + 4096 + sizeof(answer));
+#endif
+		if (((int (*)(void))(void *)(cache + 4096))() != 42)
+			_exit(3);
+		/* And back to data. */
+		if (mprotect(cache, 4 * 4096, PROT_READ | PROT_WRITE) != 0)
+			_exit(4);
+		_exit(0);
+	}
+	int status = -1;
+	waitpid(child, &status, 0);
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	      "a library's data made writable and executable: child status %#x", status);
+}
 
 void test_dlopen(void) {
 	void *plugin = dlopen("libctestplugin.so", RTLD_NOW);
@@ -35,6 +75,7 @@ void test_dlopen(void) {
 		CHECK(*value == 1234, "plugin_value %d", *value);
 	}
 	CHECK(dlsym(plugin, "no_such_symbol") == NULL, "missing symbol");
+	check_library_data_as_code(plugin);
 	CHECK(dlclose(plugin) == 0, "dlclose");
 	CHECK(dlopen("libnothere.so", RTLD_NOW) == NULL, "missing library");
 }

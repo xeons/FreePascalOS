@@ -34,9 +34,10 @@
       the commit limit, zeros when touched), unless it is PROT_NONE:
       then they stay as they are.
 
-  A gap in the range is ErrorOutOfMemory (Linux's ENOMEM); memory other
-  than allocations and file mappings (program images, stacks) is
-  ErrorAccessDenied. A failure part way leaves the pieces before it
+  A program image's own pages (its file's copied on write, its zero
+  filled data: Processes.VirtualMemory) are protected like committed
+  memory. A gap in the range is ErrorOutOfMemory (Linux's ENOMEM);
+  other memory (an image's shared pages, stacks) is ErrorAccessDenied. A failure part way leaves the pieces before it
   changed, as on Linux.
 }
 unit Processes.MappingProtection;
@@ -64,8 +65,8 @@ uses
 type
   TPieceKind = (PieceCommitted, PieceReserved);
 
-{ Checks that every page of [Address, Finish) is mapped by allocations
-  or file mappings. Caller holds the lock. }
+{ Checks that every page of [Address, Finish) is mapped by allocations,
+  file mappings or a program image's own pages. Caller holds the lock. }
 function CheckCoverageLocked(Space: PAddressSpace; Address, Finish: QWord): LongInt;
 var
   Position: QWord;
@@ -77,7 +78,8 @@ begin
     Region := FindRegionLocked(Space, Position);
     if Region = nil then
       Exit(ErrorOutOfMemory);
-    if (Region^.Kind <> RegionKindAllocation) and (Region^.Kind <> RegionKindFileMapping) then
+    if (Region^.Kind <> RegionKindAllocation) and (Region^.Kind <> RegionKindFileMapping) and
+       not ImageRegionIsProtectable(Region^) then
       Exit(ErrorAccessDenied);
     Position := Region^.Start + Region^.Length;
   end;
@@ -92,22 +94,25 @@ begin
     Result := PieceCommitted;
 end;
 
-{ From Position: the end of the run of pieces of one allocation that are
-  alike (all committed or all reserved), at most Finish. Caller holds
-  the lock. }
+{ From Position: the end of the run of pieces of one allocation (or one
+  image load) that are alike (all committed or all reserved), at most
+  Finish. Caller holds the lock. }
 function RunEndLocked(Space: PAddressSpace; Position, Finish: QWord; out Kind: TPieceKind): QWord;
 var
   Region: PUserRegion;
   Base: QWord;
+  LoadTag: QWord;
 begin
   Region := FindRegionLocked(Space, Position);
   Kind := KindOfPiece(Region);
   Base := Region^.AllocationBase;
+  LoadTag := Region^.LoadTag;
   Result := Region^.Start + Region^.Length;
   while Result < Finish do
   begin
     Region := FindRegionLocked(Space, Result);
-    if (Region = nil) or (Region^.AllocationBase <> Base) or (KindOfPiece(Region) <> Kind) then
+    if (Region = nil) or (Region^.AllocationBase <> Base) or (Region^.LoadTag <> LoadTag) or
+       (KindOfPiece(Region) <> Kind) then
       Break;
     Result := Region^.Start + Region^.Length;
   end;

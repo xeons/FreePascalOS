@@ -30,3 +30,7 @@ int plugin_calls(void) {
 }
 
 int plugin_value = 1234;
+
+/* A library's zeroed data, page aligned: ctest makes it writable and
+   executable (as an emulator's recompiler does with its code cache). */
+unsigned char plugin_code_cache[4 * 4096] __attribute__((aligned(4096)));

@@ -41,6 +41,14 @@
   Program images and files mapped executable from the start are code
   from files, which needs no such permission.
 
+  A program image's private pages - those of its file, copied on write,
+  and its zero-filled data - may be protected too, as on Linux (an
+  emulator's recompiler keeps its code cache in a static array and
+  makes it executable): all the pages of one load (the same LoadTag), by
+  the same rules, so its data made executable needs the permission and
+  its code made writable is a copy. Pages shared between processes (a
+  section's) and the relocated ones stay as loaded.
+
   A guard (MemoryGuard) is a one-shot trap: the first touch raises
   ExceptionGuardPage and leaves an ordinary page behind
   (Processes.AddressSpace's fault resolver).
@@ -54,7 +62,8 @@ interface
 uses
   Abi.SystemCalls,
   Processes.AddressSpace,
-  Processes.MappedFiles;
+  Processes.MappedFiles,
+  Processes.UserRegions;
 
 { Reserves Length bytes (rounded up to pages). }
 function ReserveAddressRange(Space: PAddressSpace; Length: QWord; out Start: QWord): LongInt;
@@ -62,10 +71,14 @@ function ReserveAddressRange(Space: PAddressSpace; Length: QWord; out Start: QWo
   with a Memory* protection. }
 function CommitAddressRange(Space: PAddressSpace; Address, Length: QWord; Protection: LongWord): LongInt;
 function DecommitAddressRange(Space: PAddressSpace; Address, Length: QWord): LongInt;
-{ Changes the protection of committed pages; Previous is the first
-  page's. }
+{ Changes the protection of committed pages (of one allocation or file
+  mapping, or of one program image's private pages); Previous is the
+  first page's. }
 function ProtectAddressRange(Space: PAddressSpace; Address, Length: QWord; Protection: LongWord;
   out Previous: LongWord): LongInt;
+{ A program image's region whose pages are its process's own (its file's
+  copied on write, or zero filled), which mprotect may change. }
+function ImageRegionIsProtectable(const Region: TUserRegion): Boolean;
 procedure QueryAddress(Space: PAddressSpace; Address: QWord; out Information: TAbiMemoryInformation);
 { Maps Length bytes of MappedFile from Offset (page aligned; Length 0:
   to the file's end) with Map* Flags; HandleIsWritable if the file's
@@ -90,8 +103,7 @@ uses
   Kernel.SpinLock,
   Memory.CommitCharge,
   Processes.Process,
-  Processes.MemoryCharges,
-  Processes.UserRegions;
+  Processes.MemoryCharges;
 
 const
   ProtectionAccessMask = MemoryRead or MemoryWrite or MemoryExecute;
@@ -161,6 +173,36 @@ begin
     if AllocationBase = 0 then
       AllocationBase := Region^.AllocationBase
     else if Region^.AllocationBase <> AllocationBase then
+      Exit;
+    Position := Region^.Start + Region^.Length;
+  end;
+  Result := True;
+end;
+
+function ImageRegionIsProtectable(const Region: TUserRegion): Boolean;
+begin
+  Result := (Region.Kind = RegionKindImage) and Region.CommitsOnDemand and (Region.LoadTag <> 0);
+end;
+
+{ Whether [Address, Address + Length) is all protectable pages of one
+  program image load. Caller holds the lock. }
+function RangeIsOneImage(Space: PAddressSpace; Address, Length: QWord): Boolean;
+var
+  Position: QWord;
+  Region: PUserRegion;
+  LoadTag: QWord;
+begin
+  Result := False;
+  Position := Address;
+  LoadTag := 0;
+  while Position < Address + Length do
+  begin
+    Region := FindRegionLocked(Space, Position);
+    if (Region = nil) or not ImageRegionIsProtectable(Region^) then
+      Exit;
+    if LoadTag = 0 then
+      LoadTag := Region^.LoadTag
+    else if Region^.LoadTag <> LoadTag then
       Exit;
     Position := Region^.Start + Region^.Length;
   end;
@@ -356,7 +398,7 @@ begin
     Exit;
   Finish := Address + Length;
   PreviousLevel := AcquireSpinLock(Space^.Lock);
-  if not RangeIsOneAllocation(Space, Address, Length, True) then
+  if not RangeIsOneAllocation(Space, Address, Length, True) and not RangeIsOneImage(Space, Address, Length) then
     Result := ErrorInvalidArgument;
   Delta := 0;
   Position := Address;
@@ -372,10 +414,13 @@ begin
     else if (Region^.Kind = RegionKindFileMapping) and not Region^.BackingIsPrivate and
        not Region^.BackingIsWritable and ((Attributes and RegionWritable) <> 0) then
       Result := ErrorAccessDenied
-    { Code from a file shared read-only needs no permission; anything
+    { Code from a file shared read-only needs no permission, nor a
+      program's code kept executable and not made writable; anything
       else made executable does. }
     else if ((Attributes and RegionExecutable) <> 0) and not Space^.AllowsDynamicCode and
-       not ((Region^.Kind = RegionKindFileMapping) and not Region^.BackingIsPrivate) then
+       not ((Region^.Kind = RegionKindFileMapping) and not Region^.BackingIsPrivate) and
+       not ((Region^.Kind = RegionKindImage) and ((Region^.Attributes and RegionExecutable) <> 0) and
+            ((Attributes and RegionWritable) = 0)) then
       Result := ErrorAccessDenied
     else
       Delta := Delta + ChargeChange(Region, Address, Finish, Attributes);
