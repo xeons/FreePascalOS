@@ -499,13 +499,11 @@ libwindowing and libcontrols: windows, controls, themes, dialogs
 
 ### [Desktop applications](architecture/applications.md)
 
-Paint, file manager, terminal, desktop shell, task manager, log viewer, small apps, media player, control panel
+Paint, file manager, terminal, task manager, log viewer, small apps, media player, control panel
 
 - [Paint](architecture/applications.md#paint)
 - [The file manager](architecture/applications.md#the-file-manager)
 - [The terminal window](architecture/applications.md#the-terminal-window)
-- [The desktop shell](architecture/applications.md#the-desktop-shell)
-  - The Start menu ([in The desktop shell](architecture/applications.md#the-desktop-shell))
 - [The task manager](architecture/applications.md#the-task-manager)
 - [The Log Viewer](architecture/applications.md#the-log-viewer)
 - [The image viewer, the calculator and the volume control](architecture/applications.md#the-image-viewer-the-calculator-and-the-volume-control)
@@ -1303,6 +1301,13 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
   - Element zapper and picker ([in The browser's interface](architecture/content-blocking.md#the-browsers-interface))
   - Logger and dashboard ([in The browser's interface](architecture/content-blocking.md#the-browsers-interface))
 - [Still to do](architecture/content-blocking.md#still-to-do)
+
+### [The desktop shell](architecture/desktop-shell.md)
+
+the desktop, taskbar, Start menu, desktop switcher, notification area and window management of the shell
+
+- [The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1)
+  - The Start menu ([in The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1))
 
 ### [Game controllers](architecture/game-controllers.md)
 
