@@ -1,0 +1,69 @@
+# The cores scripts/test-libretro-cores.py runs, one a line:
+#   CORE CONTENT [frames=N] [input=FRAME:BUTTONS:COUNT,...] [option=KEY=VALUE]
+#                [sound] [state] [info]
+# CORE is the core's file name without _libretro.so. CONTENT is a file of
+# the test content (tools/LibretroRunner/content: built by
+# make-test-content.py or listed in downloads.list), a path on the system
+# disk (beginning with /) or - for a core that starts without content.
+# Every run checks that the core loads the content, shows frames and that
+# the last of them is a picture (not one colour) and the frame recorded
+# in expected-frames.txt; sound checks that it plays something, state
+# that a saved state loads back to the same frame, info only loads the
+# core and asks what it is (a core needing firmware nobody may ship).
+
+# Nintendo Entertainment System: the 240p test suite, its menu moved
+# through and a test opened.
+fceumm 240pee.nes frames=300 input=100:a:2,150:down:2,200:a:2 state
+nestopia 240pee.nes frames=300 input=100:a:2,150:down:2,200:a:2 state
+mesen 240pee.nes frames=300 input=100:a:2,150:down:2,200:a:2 state
+
+# Game Boy and Game Boy Color: the 240p test suite.
+gambatte gb240p.gb frames=300 input=100:a:2,150:down:2,200:a:2 state
+sameboy gb240p.gb frames=300 input=100:a:2,150:down:2,200:a:2 state
+
+# Game Boy Advance: the 240p test suite.
+mgba 240pee_mb.gba frames=400 input=200:a:2,250:down:2,300:a:2 state
+
+# Nintendo DS: a gradient on the top screen, with the free BIOS, through
+# the interpreter and the recompiler.
+melonds nintendods.nds frames=120 state
+melonds nintendods.nds frames=120 option=melonds_jit_enable=enabled
+
+# Super Nintendo: a gradient drawn by HDMA.
+bsnes snes.sfc frames=120 state
+
+# Genesis: the background colour cycling and a PSG tone.
+blastem genesis.md frames=300 sound state
+
+# PC Engine and SuperGrafx: a tone and the background colour cycling.
+mednafen_pce pcengine.pce frames=300 sound state
+mednafen_pce_fast pcengine.pce frames=300 sound state
+mednafen_supergrafx pcengine.pce frames=300 sound state
+
+# Atari 2600 and 7800: colour bars and a tone.
+stella atari2600.a26 frames=300 sound state
+prosystem atari7800.a78 frames=300 sound
+
+# WonderSwan and Neo Geo Pocket: the background colour.
+mednafen_wswan wonderswan.ws frames=300 state
+mednafen_ngp neogeopocket.ngc frames=300 state
+
+# PlayStation: colour bands drawn by the GPU, from a PS-X EXE, through
+# the built-in BIOS replacement and the recompiler (Lightrec).
+pcsx_rearmed playstation.exe frames=120 option=pcsx_rearmed_drc=enabled
+
+# DOS: mode 13h filled and the PC speaker, interpreted and recompiled.
+dosbox_pure dos.com frames=600 sound state
+dosbox_pure dos.com frames=600 sound option=dosbox_pure_cpu_core=dynamic
+
+# Doom: Freedoom's first episode (the freedoom package of the system
+# disk), its title screen and the demo.
+prboom /usr/local/share/games/doom/freedoom1.wad frames=600 sound
+
+# Cores that need firmware nobody may ship, or have no test content yet:
+# loaded only.
+handy - info
+mednafen_lynx - info
+mednafen_vb - info
+mednafen_psx - info
+mednafen_saturn - info

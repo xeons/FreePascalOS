@@ -1,0 +1,23 @@
+# The last frame each core shows of its content (scripts/test-libretro-cores.py):
+# core content[options] hash. LIBRETRO_TEST_RECORD=1 rewrites it from a verified run.
+blastem genesis.md 3bffb4c7751c6022
+bsnes snes.sfc d3d3fb051bce454a
+dosbox_pure dos.com c38d13c44ad9c67a
+dosbox_pure dos.com[dosbox_pure_cpu_core=dynamic] c38d13c44ad9c67a
+fceumm 240pee.nes 8f0d067dc63a1647
+gambatte gb240p.gb fa91856fa719164b
+mednafen_ngp neogeopocket.ngc e70483fe4240721d
+mednafen_pce pcengine.pce 1b8fd57de625333d
+mednafen_pce_fast pcengine.pce 81fc78be00fe745a
+mednafen_supergrafx pcengine.pce 81fc78be00fe745a
+mednafen_wswan wonderswan.ws 25bc3db554b6dcd5
+melonds nintendods.nds e10fde5a2efb3935
+melonds nintendods.nds[melonds_jit_enable=enabled] e10fde5a2efb3935
+mesen 240pee.nes 1b444fcadf31c9ac
+mgba 240pee_mb.gba 04261b36f7e25f50
+nestopia 240pee.nes 7bdfc37a96c504ce
+pcsx_rearmed playstation.exe[pcsx_rearmed_drc=enabled] 9de642bae046961a
+prboom freedoom1.wad c335be16afb2e9ee
+prosystem atari7800.a78 f5554d8262a540a5
+sameboy gb240p.gb 4aa6aebab1de1e80
+stella atari2600.a26 d48adffaa518e641

@@ -1,0 +1,12 @@
+# Test content downloaded rather than built: freely licensed test
+# programs, never commercial games or firmware. One file a line: its
+# name, SHA-256 and the folder of DISTDIR (~/Downloads/sources) it is
+# fetched into; the comment above it says where from and its licence.
+# scripts/test-libretro-cores.py checks each file before using it.
+
+# The 240p Test Suite's NES, Game Boy and Game Boy Advance versions by
+# Damian Yerrick (240p-test-mini 0.23, GPL-2.0-or-later):
+# https://github.com/pinobatch/240p-test-mini/releases/download/v0.23/FILE
+240pee.nes 04f01d7372f66ea2befe325b9bd655a9fcc395a31fa46d9466286bb8f9d2e62e 240p-test-mini-0.23
+gb240p.gb 733eb6e7ec0719752ddd5fcda4e715c2f2e20f4ac4bc971c4bd1d49272f9bb04 240p-test-mini-0.23
+240pee_mb.gba 47844f7140738a06f8f3bc09780da3ab095539a250b870f614feed561d9d6f34 240p-test-mini-0.23

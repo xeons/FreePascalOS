@@ -59,6 +59,8 @@
 #                   command line and sign-in answers on the host (sample JSON)
 #   make game-libraries-test  Check GLFW, OpenAL Soft and LWJGL's natives in the
 #                   guest's graphical session (KVM)
+#   make libretro-test  Run the libretro emulator cores on test content in the
+#                   guest (scripts/test-libretro-cores.py, KVM)
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
 #                   docking, flow and table panels, split containers), the Tab
 #                   order, scroll ranges, edit filters, window frames and clicks
@@ -758,6 +760,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-libretro-cores.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # The architecture notes' index (docs/Architecture.md) lists every section
@@ -812,6 +815,19 @@ openjdk-test: esp $(SYSTEM_DISK)
 .PHONY: game-libraries-test
 game-libraries-test: esp $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The libretro cores (ports/emulators) in the guest: the headless
+# frontend tools/LibretroRunner runs each core of
+# tools/LibretroRunner/cores.list on freely licensed test content
+# (built by make-test-content.py or downloaded and checked), for a
+# picture, sound, save states and the frame recorded in
+# expected-frames.txt. Cores not on the system disk come from their
+# ports' stages on a second disk; a core not built is skipped
+# (LIBRETRO_TEST_ONLY=core,... runs some; LIBRETRO_TEST_RECORD=1 records
+# the frames). Also run by make test.
+.PHONY: libretro-test
+libretro-test: esp $(SYSTEM_DISK)
+	scripts/test-libretro-cores.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The Media Player in the graphical session on clips the host's ffmpeg
 # makes (scripts/make-media-clips.py into build/media-clips): pictures,
