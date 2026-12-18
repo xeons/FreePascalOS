@@ -65,6 +65,16 @@ procedure DispatchInterrupt(Frame: PTrapFrame);
 
 function InterruptCountForVector(Vector: Byte): QWord;
 
+{ Raises again the interrupts this processor held (an interrupt that came
+  in at or below its level: ArchPriorityRegisterMayBeStale) whose level is
+  above Level, the processor's new one. Called as the level is lowered. }
+procedure RaiseHeldInterrupts(Level: Byte);
+{ Says once in the log that interrupts were held, if any were. At
+  PassiveLevel. }
+procedure ReportHeldInterrupts;
+{ Leaves Count held interrupts out of that report (a test's own). }
+procedure DiscountHeldInterrupts(Count: Int64);
+
 implementation
 
 uses
@@ -78,6 +88,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Panic,
   Kernel.ProcessorTime,
+  Kernel.Processors,
   Debug.Output;
 
 type
@@ -126,6 +137,75 @@ begin
   Result := QWord(Registrations[Vector].Count);
 end;
 
+var
+  HeldInterruptTotal: Int64 = 0;
+  HeldInterruptsReported: PtrUInt = 0;
+
+procedure HoldInterrupt(Vector: Byte);
+var
+  Processor: PProcessor;
+begin
+  Processor := CurrentProcessor;
+  Processor^.HeldInterrupts[Vector shr 6] :=
+    Processor^.HeldInterrupts[Vector shr 6] or (QWord(1) shl (Vector and 63));
+  AtomicIncrement(HeldInterruptTotal);
+end;
+
+function AnyHeld(Processor: PProcessor): Boolean;
+begin
+  Result := (Processor^.HeldInterrupts[0] or Processor^.HeldInterrupts[1] or
+    Processor^.HeldInterrupts[2] or Processor^.HeldInterrupts[3]) <> 0;
+end;
+
+procedure RaiseHeldInterrupts(Level: Byte);
+var
+  WereEnabled: Boolean;
+  Processor: PProcessor;
+  Word, Bit: Integer;
+  Vector: Byte;
+begin
+  if not ArchPriorityRegisterMayBeStale or not ProcessorBlocksAreReady then
+    Exit;
+  if not AnyHeld(CurrentProcessor) then
+    Exit;
+  WereEnabled := SaveAndDisableInterrupts;
+  Processor := CurrentProcessor;
+  for Word := 0 to 3 do
+    for Bit := 0 to 63 do
+      if (Processor^.HeldInterrupts[Word] and (QWord(1) shl Bit)) <> 0 then
+      begin
+        Vector := Byte(Word * 64 + Bit);
+        if ArchPriorityLevelOfVector(Vector) > Level then
+        begin
+          Processor^.HeldInterrupts[Word] :=
+            Processor^.HeldInterrupts[Word] and not (QWord(1) shl Bit);
+          HalRaiseInterruptAgain(Vector);
+        end;
+      end;
+  RestoreInterrupts(WereEnabled);
+end;
+
+procedure DiscountHeldInterrupts(Count: Int64);
+begin
+  AtomicFetchAndAdd(HeldInterruptTotal, -Count);
+end;
+
+procedure ReportHeldInterrupts;
+var
+  Total: Int64;
+begin
+  Total := HeldInterruptTotal;
+  if (Total = 0) or (HeldInterruptsReported <> 0) then
+    Exit;
+  if AtomicCompareExchange(HeldInterruptsReported, 1, 0) <> 0 then
+    Exit;
+  DebugBeginMessage;
+  DebugWriteTag('interrupts');
+  DebugWriteDecimal(Total);
+  DebugWriteLine(' came in below the priority level (the hypervisor brought back an old CR8) and were held for when it dropped');
+  DebugEndMessage;
+end;
+
 procedure ReportUnexpectedInterrupt(Vector: Byte);
 begin
   DebugBeginMessage;
@@ -149,9 +229,18 @@ begin
   InterruptLevel := ArchPriorityLevelOfVector(Vector);
   PreviousLevel := ArchGetPriorityLevel;
   if InterruptLevel <= PreviousLevel then
-    KernelPanicWithCode(PanicInvalidPriorityLevel,
-      'interrupt delivered at or below the current priority level',
-      Vector, PreviousLevel, 0, 0);
+  begin
+    if not ArchPriorityRegisterMayBeStale then
+      KernelPanicWithCode(PanicInvalidPriorityLevel,
+        'interrupt delivered at or below the current priority level',
+        Vector, PreviousLevel, 0, 0);
+    { The masking register was behind the level: held for later, and the
+      register set to the level again. }
+    HoldInterrupt(Vector);
+    ArchSetPriorityLevel(PreviousLevel);
+    HalEndOfInterrupt;
+    Exit;
+  end;
 
   ArchSetPriorityLevel(InterruptLevel);
   HalEndOfInterrupt;
@@ -166,6 +255,7 @@ begin
     ReportUnexpectedInterrupt(Vector);
 
   DisableInterrupts;
+  RaiseHeldInterrupts(PreviousLevel);
   ArchSetPriorityLevel(PreviousLevel);
 end;
 

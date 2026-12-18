@@ -122,19 +122,25 @@ chosen so its APIC priority class (vector div 16) equals its level (see
 `Hal.InterruptVectors`). Interrupt handlers run with interrupts enabled at
 their own level, so higher-priority interrupts nest naturally.
 
-CR8 is the APIC's task priority register seen through a control
-register, and writing it does not leave a virtual machine. Some nested
-hypervisors (KVM inside Hyper-V on AMD processors, as on GitHub's
-runners) lose such a write at the next exit and bring back the value of
-the exit before, which left a processor at `HighLevel` after a debug
-message. At start the HAL checks for that (`ControlRegisterKeepsPriority`:
-CR8 at 15 over one exit, then back, over two more) and, when CR8 does not
-keep its value, keeps the level in the APIC's task priority register
-itself (`KeepPriorityLevelInInterruptController`), whose writes the
-hypervisor sees: slower, since every change leaves the virtual machine,
-but correct. The kernel option `taskpriority=apic` asks for the register
-anyway, to test that path; `scripts/test-qemu.sh` takes `QEMU_CPU` (a
-processor model) and `TEST_KERNEL_OPTIONS`.
+The level itself is kept in memory, in the processor's block
+(`TProcessor.PriorityLevel`, read through GS), and CR8 is only written,
+never read back: setting a level writes both with interrupts held off
+for the moment, so an interrupt cannot come in between and leave them
+apart. The reason is KVM on AMD processors inside another hypervisor
+(Hyper-V, as on GitHub's runners): when it traps a CR8 write (it does
+while an interrupt waits that the old level holds off) it updates the
+APIC but can enter the guest again with the old CR8, so a CR8 read
+said 15 at level 0 and the idle loop's raise to `DispatchLevel`
+panicked. With the level in memory such a stale CR8 can only let an
+interrupt in that the level holds off: `Kernel.Interrupts` then holds
+it (acknowledged, one bit per vector in the processor's block, CR8 set
+to the level again) and raises it again on the same processor, as a
+self-interrupt, just before the level drops below it. The log says once
+if that happened (`[interrupts] N came in below the priority level`);
+the self test "held interrupts" forces it (CR8 written below the
+level). On AArch64 the GIC's mask is the level and nothing is held.
+`scripts/test-qemu.sh` takes `QEMU_CPU` (a processor model) and
+`TEST_KERNEL_OPTIONS`.
 
 Rules that follow from this:
 

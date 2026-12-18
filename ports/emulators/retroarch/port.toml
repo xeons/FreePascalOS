@@ -1,0 +1,123 @@
+# RetroArch, libretro's frontend, with FreePascalOS drivers of its own:
+# the frontend (paths, system information, batteries), a context driver
+# on the display server's windows (OpenGL through Mesa's EGL, Vulkan
+# through VK_FPOS_window_surface), the keyboard and mouse, game
+# controllers (/dev/gamepads) and sound (/dev/audio). The drivers are
+# new files the patches add (gfx/common/fpos_common.c and the files
+# named fpos_* or platform_fpos.c); the other patches register them,
+# make them the defaults and teach configure the system.
+#
+# Cores are not part of it: each is a port of its own (ports/emulators,
+# installed to /usr/local/lib/libretro with its information file in
+# /usr/local/share/libretro/info), so the core downloader and the core
+# information updater are left out. The menus' pictures and fonts come
+# from retroarch-assets (the themes the menus use; the rest is left out).
+
+[port]
+name = "retroarch"
+version = "1.22.2"
+revision = 0
+summary = "RetroArch, the libretro frontend: emulators and games behind one interface"
+description = """
+RetroArch runs libretro cores - emulators, game engines and media
+players built as libraries - behind one interface: menus (Ozone, XMB,
+Material UI and RGUI) driven by a keyboard, a mouse or a game
+controller, save states, rewind, shaders (slang shaders compiled by
+glslang and SPIRV-Cross for Vulkan and OpenGL core, GLSL shaders for
+OpenGL), netplay, RetroAchievements, screenshots and recording.
+
+On FreePascalOS it opens a window of the display server (full screen
+with F, or in Settings > Video), draws with OpenGL through Mesa's EGL
+(the default, "gl"; "glcore" for OpenGL 3.2 core) or with Vulkan
+("vulkan"), reads the keyboard (with the keyboard's layout for text) and
+the mouse (locked to the window when a core grabs it), plays sound
+through /dev/audio at the rate it asks with dynamic rate control, and
+takes game controllers from /dev/gamepads: Xbox 360, Xbox One and Series,
+DualShock 3, DualShock 4 and DualSense pads map themselves (the guide
+button opens the menu), with rumble and motion sensors; other HID pads
+are bound in Settings > Input.
+
+Its things are kept in ~/.config/retroarch (retroarch.cfg, saves,
+states, screenshots, playlists, system files for the cores, downloaded
+shaders, databases and cheats). Cores come from the system's packages,
+in /usr/local/lib/libretro, and from ~/.config/retroarch/cores.
+"""
+homepage = "https://www.retroarch.com/"
+license = "GPL-3.0-or-later AND CC-BY-4.0 AND OFL-1.1 AND Apache-2.0 AND Bitstream-Vera AND mplus"
+license_files = ["COPYING", "../assets/retroarch-assets-1.22.0/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators", "games"]
+status = "tested"
+architectures = ["x86_64"]
+notes = """
+RetroArch is GPL-3.0-or-later; its bundled libraries (glslang,
+SPIRV-Cross, mbed TLS, rcheevos, zlib, 7-Zip's decoder and the rest
+under deps/ and libretro-common/) are under permissive licences that
+COPYING's terms cover. The FreePascalOS drivers the patches add are
+GPL-3.0-or-later. The menu assets (retroarch-assets 1.22.0: Ozone's,
+XMB's monochrome theme's and Material UI's pictures, RGUI's themes and
+the fallback fonts) are CC-BY-4.0, their fonts under their own free
+licences: Inter (OFL-1.1, Ozone's), M+ (mplus, Material UI's), DejaVu
+Sans (Bitstream-Vera), Droid Sans Fallback (Apache-2.0) and Spoqa Han
+Sans (OFL-1.1); share/doc/retroarch/assets has their notes. The menu
+sounds are not installed: they are CC BY-NC 3.0, not for commercial use.
+
+configure is RetroArch's own (qb), taught the system: --host with a
+freepascalos triplet makes OS FreePascalOS, which turns on the
+FreePascalOS drivers (HAVE_FPOS) and takes desktop OpenGL without a
+libGL (Mesa gives every GL function through eglGetProcAddress, which is
+how RetroArch loads them). Left out: the core downloader and the core
+information updater (cores are ports; the "Load Core" list is the
+installed ones), the assets updater (the assets are this package's, in a
+folder the user cannot write), Discord presence and the CD-ROM support
+(Linux only). The other online updaters (controller profiles, cheats,
+databases, overlays, shaders, thumbnails) write into the user's folders.
+"""
+
+[[sources]]
+url = "https://github.com/libretro/RetroArch/releases/download/v1.22.2/retroarch-sourceonly-1.22.2.tar.xz"
+filename = "retroarch-sourceonly-1.22.2.tar.xz"
+sha256 = "2a8b1713f7f4d2b53bad3e2297e48d78f5666098cf00d583d3e08f3c213f8aa6"
+size = 13564476
+extract_dir = "retroarch-sourceonly-1.22.2"
+
+# The menus' pictures, fonts and sounds.
+[[sources]]
+url = "https://github.com/libretro/retroarch-assets/archive/refs/tags/v1.22.0.tar.gz"
+filename = "retroarch-assets-1.22.0.tar.gz"
+sha256 = "183c638bf2e9273c975e1f46c2d19eff2f63529312856a984c0a777f973672ac"
+size = 219257805
+extract_dir = "assets"
+
+[dependencies]
+host = ["make", "pkg-config"]
+build = ["mesa", "vulkan-loader"]
+run = ["mesa", "vulkan-loader"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+configure = [
+    "PKG_CONF_PATH=\"$PKG_CONFIG\" ./configure --host=${TRIPLET} --prefix=${PREFIX} --sysconfdir=${PREFIX}/etc --disable-update_cores --disable-update_core_info --disable-update_assets --disable-discord --disable-cdrom --disable-x11 --disable-glx --disable-wayland --disable-kms --disable-sdl --disable-sdl2 --disable-qt --disable-ffmpeg --disable-udev --disable-v4l2 --disable-videoprocessor --disable-parport --disable-libusb --disable-systemd --disable-oss --disable-alsa --disable-pulse --disable-pipewire --disable-jack --disable-freetype --disable-caca --disable-sixel --enable-builtinzlib --enable-builtinmbedtls --enable-builtinglslang --enable-builtinflac --enable-ssl --enable-networking --enable-threads --enable-dylib --enable-egl --enable-opengl --enable-vulkan --enable-slang --enable-spirv_cross",
+]
+build = [
+    "make -j${JOBS}",
+    # The test core (files/testcore): colour bars, a tone, and its input in
+    # the log, for scripts/test-retroarch.py
+    "$CC $CFLAGS $LDFLAGS -shared -fPIC -Wall -I libretro-common/include -o testcore_libretro.so ${FILES}/testcore/testcore.c -lm",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin ${STAGE}${PREFIX}/etc ${STAGE}${PREFIX}/share/doc/retroarch ${STAGE}${PREFIX}/lib/retroarch ${STAGE}${PREFIX}/app/retroarch",
+    "install -m 0755 retroarch ${STAGE}${PREFIX}/bin/retroarch",
+    "install -m 0755 testcore_libretro.so ${STAGE}${PREFIX}/lib/retroarch/testcore_libretro.so",
+    "install -m 0644 ${FILES}/program.info ${STAGE}${PREFIX}/app/retroarch/program.info",
+    "ln -s ../../bin/retroarch ${STAGE}${PREFIX}/app/retroarch/retroarch",
+    "install -m 0644 retroarch.cfg ${STAGE}${PREFIX}/etc/retroarch.cfg",
+    "install -m 0644 COPYING README.md ${STAGE}${PREFIX}/share/doc/retroarch/",
+    "sh ${FILES}/install-assets.sh ${WORK}/work/assets/retroarch-assets-1.22.0 ${STAGE}${PREFIX}/share/retroarch/assets ${STAGE}${PREFIX}/share/doc/retroarch",
+]
+
+[test]
+system = ["test -x /usr/local/bin/retroarch", "test -d /usr/local/share/retroarch/assets/ozone", "test -f /usr/local/lib/retroarch/testcore_libretro.so", "test -f /usr/local/app/retroarch/program.info"]

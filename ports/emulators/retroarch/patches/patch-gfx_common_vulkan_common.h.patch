@@ -1,0 +1,10 @@
+--- a/gfx/common/vulkan_common.h
++++ b/gfx/common/vulkan_common.h
+@@ -277,6 +277,7 @@
+    VULKAN_WSI_DISPLAY,
+    VULKAN_WSI_MVK_MACOS,
+    VULKAN_WSI_MVK_IOS,
++   VULKAN_WSI_FPOS
+ };
+ 
+ enum vulkan_context_flags

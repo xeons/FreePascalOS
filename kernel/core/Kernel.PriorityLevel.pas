@@ -65,6 +65,7 @@ implementation
 
 uses
   Kernel.Arch.PriorityLevel,
+  Kernel.Interrupts,
   Kernel.Panic;
 
 function CurrentPriorityLevel: TPriorityLevel;
@@ -91,7 +92,12 @@ begin
     KernelPanicWithCode(PanicInvalidPriorityLevel,
       'LowerPriorityLevel called with a level above the current one',
       Level, PreviousLevel, 0, 0);
+  { Raised while still at the higher level (no move to another processor
+    in between); they come in as soon as the level drops below theirs. }
+  RaiseHeldInterrupts(PreviousLevel);
   ArchSetPriorityLevel(PreviousLevel);
+  if PreviousLevel = PassiveLevel then
+    ReportHeldInterrupts;
 end;
 
 end.

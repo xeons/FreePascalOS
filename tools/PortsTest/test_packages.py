@@ -59,6 +59,20 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(format_manifest(again), text)
         self.assertTrue(text.startswith("format 1\nname m\n"))
 
+    def test_spaces_in_paths(self):
+        # RetroArch's assets have them: a path stays one word (\040)
+        manifest = parse_manifest("format 1\nname x\nversion 1\narchitecture x86_64\n")
+        manifest.directories = [support.DirectoryEntry("usr/local/share/x/My Folder", 0o755)]
+        manifest.files = [support.FileEntry("usr/local/share/x/My Folder/a b\\c.png", 0o644, 1, "0" * 64)]
+        manifest.links = [support.LinkEntry("usr/local/share/x/the link", "My Folder/a b\\c.png")]
+        manifest.license_files = ["usr/local/share/licenses/x/LICENSE TEXT"]
+        text = format_manifest(manifest)
+        self.assertIn("file 0644 1 " + "0" * 64 + " usr/local/share/x/My\\040Folder/a\\040b\\134c.png\n", text)
+        self.assertIn("link usr/local/share/x/the\\040link My\\040Folder/a\\040b\\134c.png\n", text)
+        self.assertEqual(parse_manifest(text), manifest)
+        with self.assertRaises(ManifestError):
+            parse_manifest(text.replace("\\040Folder/a", "\\04xFolder/a"))
+
     def test_refusals(self):
         good = "format 1\nname x\nversion 1\narchitecture x86_64\n"
         parse_manifest(good)
@@ -68,7 +82,7 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaises(ManifestError, msg=broken):
                 parse_manifest(broken)
         manifest = parse_manifest(good)
-        for path in ("/abs", "a/../b", "with space", ""):
+        for path in ("/abs", "a/../b", "tab\there", "new\nline", ""):
             manifest.files = [support.FileEntry(path, 0o644, 0, "0" * 64)]
             with self.assertRaises(ManifestError, msg=path):
                 format_manifest(manifest)

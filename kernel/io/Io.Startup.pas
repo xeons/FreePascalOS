@@ -70,8 +70,11 @@ implementation
 
 uses
   Drivers.UsbHid,
+  Drivers.UsbGamepads,
+  Drivers.VirtualGamepads,
   Drivers.Ps2Mouse,
   Io.InputEvents,
+  Io.Gamepads,
   Io.PciMessageInterrupts,
   Firmware.Acpi,
   Io.Pci,
@@ -151,6 +154,8 @@ var
   SerialByInterrupt: Boolean;
 begin
   InitializeInputEvents;
+  InitializeGamepads;
+  InitializeVirtualGamepads;
   SerialByInterrupt := InitializeSerialDevice;
   if SerialByInterrupt then
     AttachConsoleInput('serial0');
@@ -291,6 +296,8 @@ begin
   InitializeMediatekWirelessAdapters;
   InitializeSimulatedRadio;
   RegisterUsbStorageDriver;
+  { Before the HID driver: a game pad's X and Y are no pointer. }
+  RegisterUsbGamepadDriver;
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;
   InitializeXhciControllers;

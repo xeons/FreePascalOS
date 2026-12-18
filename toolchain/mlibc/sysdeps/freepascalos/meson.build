@@ -159,6 +159,7 @@ if not no_headers
 		'include/freepascalos/memory-policy.h',
 		'include/freepascalos/syscall.h',
 		'include/freepascalos/windowing.h',
+		'include/freepascalos/gamepads.h',
 		subdir: 'freepascalos',
 	)
 	# The same for the graphics devices' interface (docs/Graphics.md).

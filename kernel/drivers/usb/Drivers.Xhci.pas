@@ -272,6 +272,15 @@ function UsbBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Poin
 { CLEAR_FEATURE(ENDPOINT_HALT) on the device's endpoint Address: after
   a stall, what makes the device take transfers on it again. }
 function UsbClearEndpointHalt(Device: PUsbDevice; Address: Byte): Boolean;
+{ Makes the interrupt OUT endpoint Address (Interval as in its endpoint
+  descriptor) usable: game controllers take their rumble, lights and
+  handshakes there. False if it is no OUT endpoint or already open. }
+function UsbOpenInterruptOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte): Boolean;
+{ Sends Length bytes (at most UsbMaximumTransfer) on the interrupt OUT
+  endpoint Address (opened with UsbOpenInterruptOut), waiting until they
+  went. Passive level. }
+function UsbInterruptOutTransfer(Device: PUsbDevice; Address: Byte; Buffer: Pointer;
+  Length: LongWord): TUsbTransferStatus;
 
 implementation
 
@@ -373,6 +382,7 @@ const
   EndpointTypeControl = 4;
   EndpointTypeIsochronousOut = 1;
   EndpointTypeBulkOut = 2;
+  EndpointTypeInterruptOut = 3;
   EndpointTypeBulkIn = 6;
   EndpointTypeInterruptIn = 7;
 
@@ -915,12 +925,13 @@ begin
     UsbControlTransfer(Device, StandardToEndpoint, RequestClearFeature, FeatureEndpointHalt, Address, nil, 0);
 end;
 
-{ True if Address names an open bulk endpoint of the device; ContextIndex
-  is its context. }
+{ True if Address names an open bulk endpoint, or interrupt OUT
+  endpoint, of the device (both are fed by UsbBulkTransfer's normal
+  TRBs); ContextIndex is its context. }
 function IsOpenBulkEndpoint(Device: PUsbDevice; Address: Byte; out ContextIndex: LongWord): Boolean;
 begin
   Result := EndpointContextIndex(Address, ContextIndex) and (Device^.Rings[ContextIndex].Trbs <> nil) and
-    (Device^.EndpointTypes[ContextIndex] in [EndpointTypeBulkIn, EndpointTypeBulkOut]);
+    (Device^.EndpointTypes[ContextIndex] in [EndpointTypeBulkIn, EndpointTypeBulkOut, EndpointTypeInterruptOut]);
 end;
 
 function UsbBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Pointer; Length: LongWord;
@@ -1036,7 +1047,7 @@ begin
   FillEndpointContext(Context, EndpointType, MaximumPacket, Device^.Rings[ContextIndex].BusAddress,
     Device^.EndpointAverages[ContextIndex]);
   Context[0] := Device^.EndpointIntervals[ContextIndex] shl 16;
-  if EndpointType in [EndpointTypeInterruptIn, EndpointTypeIsochronousOut] then
+  if EndpointType in [EndpointTypeInterruptIn, EndpointTypeInterruptOut, EndpointTypeIsochronousOut] then
     { The most bytes per service interval. }
     Context[4] := Context[4] or (LongWord(MaximumPacket) shl 16);
   if EndpointType = EndpointTypeIsochronousOut then
@@ -1104,6 +1115,25 @@ begin
   Result := 0;
   while (LongWord(2) shl Result) <= Microframes do
     Inc(Result);
+end;
+
+function UsbOpenInterruptOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte): Boolean;
+begin
+  Result := ((Address and $80) = 0) and (MaximumPacket <= 1024) and
+    ConfigureEndpoint(Device, Address, EndpointTypeInterruptOut, MaximumPacket,
+      IntervalExponentFor(Device, Interval), MaximumPacket);
+end;
+
+function UsbInterruptOutTransfer(Device: PUsbDevice; Address: Byte; Buffer: Pointer;
+  Length: LongWord): TUsbTransferStatus;
+var
+  ContextIndex: LongWord;
+  Transferred: LongWord;
+begin
+  if ((Address and $80) <> 0) or not EndpointContextIndex(Address, ContextIndex) or
+     (Device^.EndpointTypes[ContextIndex] <> EndpointTypeInterruptOut) then
+    Exit(UsbTransferFailed);
+  Result := UsbBulkTransfer(Device, Address, Buffer, Length, Transferred);
 end;
 
 { True if one of the device's interrupt pipes reads endpoint context

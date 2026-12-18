@@ -17,17 +17,3 @@
    ],
    description : 'the window system EGL assumes for EGL_DEFAULT_DISPLAY',
  )
-@@ -385,6 +386,13 @@
- )
- 
- option(
-+  'egl-libgl',
-+  type : 'boolean',
-+  value : false,
-+  description : 'Without GLX and GLVND: build libGL (every GL function, as Mesa\'s libGL exports them) and libOpenGL (OpenGL 1.0 to 4.5, as GLVND\'s) without GLX, for systems whose programs make OpenGL contexts through EGL only.'
-+)
-+
-+option(
-   'glvnd',
-   type : 'feature',
-   deprecated: {'true': 'enabled', 'false': 'disabled'},

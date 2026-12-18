@@ -61,6 +61,8 @@
 #                   guest's graphical session (KVM)
 #   make libretro-test  Run the libretro emulator cores on test content in the
 #                   guest (scripts/test-libretro-cores.py, KVM)
+#   make retroarch-test  Check RetroArch's menus, a test core's video, audio,
+#                   keyboard and controller input in the graphical session (KVM)
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
 #                   docking, flow and table panels, split containers), the Tab
 #                   order, scroll ranges, edit filters, window frames and clicks
@@ -294,6 +296,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/storage \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
+	kernel/drivers/gamepads \
 	kernel/drivers/sound \
 	kernel/drivers/network \
 	kernel/drivers/network/wireless \
@@ -330,7 +333,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -740,7 +743,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -761,6 +764,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-libretro-cores.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # The architecture notes' index (docs/Architecture.md) lists every section
@@ -828,6 +832,14 @@ game-libraries-test: esp $(SYSTEM_DISK)
 .PHONY: libretro-test
 libretro-test: esp $(SYSTEM_DISK)
 	scripts/test-libretro-cores.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+# RetroArch (ports/emulators/retroarch) in the graphical session: its
+# menus drawn, the port's test core run on the glcore, gl and vulkan
+# drivers, its tone heard on the output's monitor, keys and a virtual Xbox
+# 360 controller reaching it, the core's rumble reaching the controller;
+# also run by make test.
+.PHONY: retroarch-test
+retroarch-test: esp $(SYSTEM_DISK)
+	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The Media Player in the graphical session on clips the host's ffmpeg
 # makes (scripts/make-media-clips.py into build/media-clips): pictures,
@@ -1348,6 +1360,22 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)
 	$(USB_DESCRIPTOR_TEST)
+
+# Game controllers' protocols (kernel/drivers/gamepads): generic HID
+# joysticks and game pads, Xbox 360 (wired and wireless), Xbox One and
+# Series (GIP), DualShock 3, DualShock 4 and DualSense, their reports read
+# and the messages they are sent checked byte for byte.
+GAMEPAD_REPORT_TEST := build/tools/GamepadReportTest
+
+$(GAMEPAD_REPORT_TEST): tools/GamepadReportTest/GamepadReportTest.pas $(wildcard tools/GamepadReportTest/*.pas) \
+		$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.HidReports.pas \
+		shared/Abi.SystemCalls.pas shared/Abi.Gamepads.inc shared/Runtime.Memory.pas
+	@mkdir -p build/tools/gamepad-report-units
+	$(FPC) -O2 -Cr -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fushared -Fishared \
+		-Futools/UsbDescriptorTest -Futools/GamepadReportTest -FEbuild/tools -FUbuild/tools/gamepad-report-units $<
+
+gamepad-report-test: $(GAMEPAD_REPORT_TEST)
+	$(GAMEPAD_REPORT_TEST)
 
 # NVMe queue pairs with the controller played in memory: identifiers,
 # phase wraps, and a late completion of a command given up dropped

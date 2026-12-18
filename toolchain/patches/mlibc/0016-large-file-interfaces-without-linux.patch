@@ -1,27 +1,6 @@
-diff -ruN a/abis/linux/statvfs.h b/abis/linux/statvfs.h
---- a/abis/linux/statvfs.h
-+++ b/abis/linux/statvfs.h
-@@ -39,7 +39,7 @@
- 	unsigned int f_spare[6];
- };
- 
--#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
-+#if defined(_LARGEFILE64_SOURCE)
- /* WARNING: keep `statvfs` and `statvfs64` in sync or bad things will happen! */
- struct statvfs64 {
- 	unsigned long f_bsize;
-@@ -58,7 +58,7 @@
- 	unsigned long f_namemax;
- 	unsigned int f_spare[6];
- };
--#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
-+#endif /* defined(_LARGEFILE64_SOURCE) */
- 
- #endif /* _ABIBITS_STATVFS_H */
- 
-diff -ruN a/options/ansi/generic/file-io.cpp b/options/ansi/generic/file-io.cpp
---- a/options/ansi/generic/file-io.cpp
-+++ b/options/ansi/generic/file-io.cpp
+diff -ru a/options/ansi/generic/file-io.cpp b/options/ansi/generic/file-io.cpp
+--- a/options/ansi/generic/file-io.cpp	2026-12-17 23:25:25.337116729 -0600
++++ b/options/ansi/generic/file-io.cpp	2026-12-17 23:25:25.366086052 -0600
 @@ -698,9 +698,7 @@
  			mlibc::file_dispose_cb<mlibc::fd_file>);
  }
@@ -32,24 +11,9 @@ diff -ruN a/options/ansi/generic/file-io.cpp b/options/ansi/generic/file-io.cpp
  
  int fclose(FILE *file_base) {
  	auto file = static_cast<mlibc::abstract_file *>(file_base);
-diff -ruN a/options/ansi/generic/stdio.cpp b/options/ansi/generic/stdio.cpp
---- a/options/ansi/generic/stdio.cpp
-+++ b/options/ansi/generic/stdio.cpp
-@@ -2538,3 +2538,11 @@
- 		}
- 	}
- }
-+
-+// The names of the large file interface (_LARGEFILE64_SOURCE): off_t is
-+// 64 bits wide already, so they are the functions themselves.
-+[[gnu::alias("tmpfile")]] FILE *tmpfile64(void);
-+[[gnu::alias("freopen")]] FILE *freopen64(const char *__restrict path, const char *__restrict mode,
-+		FILE *__restrict f);
-+[[gnu::alias("fgetpos")]] int fgetpos64(FILE *__restrict f, fpos_t *__restrict out);
-+[[gnu::alias("fsetpos")]] int fsetpos64(FILE *f, const fpos_t *pos);
-diff -ruN a/options/posix/generic/dirent.cpp b/options/posix/generic/dirent.cpp
---- a/options/posix/generic/dirent.cpp
-+++ b/options/posix/generic/dirent.cpp
+diff -ru a/options/posix/generic/dirent.cpp b/options/posix/generic/dirent.cpp
+--- a/options/posix/generic/dirent.cpp	2026-12-17 23:25:25.241088427 -0600
++++ b/options/posix/generic/dirent.cpp	2026-12-17 23:25:25.365969122 -0600
 @@ -102,9 +102,7 @@
  	return bytes_read;
  }
@@ -72,20 +36,19 @@ diff -ruN a/options/posix/generic/dirent.cpp b/options/posix/generic/dirent.cpp
  
  void seekdir(DIR *d, long off) {
  	d->__seek_offset = lseek(d->__handle, off, SEEK_SET);
-diff -ruN a/options/posix/generic/fcntl.cpp b/options/posix/generic/fcntl.cpp
---- a/options/posix/generic/fcntl.cpp
-+++ b/options/posix/generic/fcntl.cpp
-@@ -71,6 +71,5 @@
+diff -ru a/options/posix/generic/fcntl.cpp b/options/posix/generic/fcntl.cpp
+--- a/options/posix/generic/fcntl.cpp	2026-12-17 23:25:25.304623423 -0600
++++ b/options/posix/generic/fcntl.cpp	2026-12-17 23:25:25.366029504 -0600
+@@ -71,6 +71,4 @@
  	return fd;
  }
  
 -#if __MLIBC_LINUX_OPTION
  [[gnu::alias("open")]] int open64(const char *pathname, int flags, ...);
 -#endif /* !__MLIBC_LINUX_OPTION */
-+[[gnu::alias("openat")]] int openat64(int dirfd, const char *pathname, int flags, ...);
-diff -ruN a/options/posix/generic/posix_stdio.cpp b/options/posix/generic/posix_stdio.cpp
---- a/options/posix/generic/posix_stdio.cpp
-+++ b/options/posix/generic/posix_stdio.cpp
+diff -ru a/options/posix/generic/posix_stdio.cpp b/options/posix/generic/posix_stdio.cpp
+--- a/options/posix/generic/posix_stdio.cpp	2026-12-17 23:25:25.321097308 -0600
++++ b/options/posix/generic/posix_stdio.cpp	2026-12-17 23:25:25.366049132 -0600
 @@ -175,9 +175,7 @@
  	return 0;
  }
@@ -106,9 +69,9 @@ diff -ruN a/options/posix/generic/posix_stdio.cpp b/options/posix/generic/posix_
  
  int dprintf(int fd, const char *format, ...) {
  	va_list args;
-diff -ruN a/options/posix/generic/sys-file.cpp b/options/posix/generic/sys-file.cpp
---- a/options/posix/generic/sys-file.cpp
-+++ b/options/posix/generic/sys-file.cpp
+diff -ru a/options/posix/generic/sys-file.cpp b/options/posix/generic/sys-file.cpp
+--- a/options/posix/generic/sys-file.cpp	2026-12-17 23:25:25.208752075 -0600
++++ b/options/posix/generic/sys-file.cpp	2026-12-17 23:25:25.365930530 -0600
 @@ -13,6 +13,4 @@
  	return 0;
  }
@@ -116,9 +79,9 @@ diff -ruN a/options/posix/generic/sys-file.cpp b/options/posix/generic/sys-file.
 -#if __MLIBC_LINUX_OPTION
  [[gnu::alias("flock")]] int flock64(int fd, int opt);
 -#endif /* !__MLIBC_LINUX_OPTION */
-diff -ruN a/options/posix/generic/sys-mman.cpp b/options/posix/generic/sys-mman.cpp
---- a/options/posix/generic/sys-mman.cpp
-+++ b/options/posix/generic/sys-mman.cpp
+diff -ru a/options/posix/generic/sys-mman.cpp b/options/posix/generic/sys-mman.cpp
+--- a/options/posix/generic/sys-mman.cpp	2026-12-17 23:25:25.274321467 -0600
++++ b/options/posix/generic/sys-mman.cpp	2026-12-17 23:25:25.366001124 -0600
 @@ -71,9 +71,7 @@
  	return window;
  }
@@ -129,9 +92,9 @@ diff -ruN a/options/posix/generic/sys-mman.cpp b/options/posix/generic/sys-mman.
  
  int munmap(void *pointer, size_t size) {
  	if(int e = mlibc::sysdep<VmUnmap>(pointer, size); e) {
-diff -ruN a/options/posix/generic/sys-resource.cpp b/options/posix/generic/sys-resource.cpp
---- a/options/posix/generic/sys-resource.cpp
-+++ b/options/posix/generic/sys-resource.cpp
+diff -ru a/options/posix/generic/sys-resource.cpp b/options/posix/generic/sys-resource.cpp
+--- a/options/posix/generic/sys-resource.cpp	2026-12-17 23:25:25.224446059 -0600
++++ b/options/posix/generic/sys-resource.cpp	2026-12-17 23:25:25.365947527 -0600
 @@ -39,9 +39,7 @@
  	return 0;
  }
@@ -152,30 +115,29 @@ diff -ruN a/options/posix/generic/sys-resource.cpp b/options/posix/generic/sys-r
  
  int prlimit(pid_t, int, const struct rlimit *, struct rlimit *) {
  	__ensure(!"Not implemented");
-diff -ruN a/options/posix/generic/sys-stat.cpp b/options/posix/generic/sys-stat.cpp
---- a/options/posix/generic/sys-stat.cpp
-+++ b/options/posix/generic/sys-stat.cpp
-@@ -131,9 +131,8 @@
+diff -ru a/options/posix/generic/sys-stat.cpp b/options/posix/generic/sys-stat.cpp
+--- a/options/posix/generic/sys-stat.cpp	2026-12-17 23:25:25.289334424 -0600
++++ b/options/posix/generic/sys-stat.cpp	2026-12-17 23:25:25.366016011 -0600
+@@ -131,9 +131,7 @@
  	return 0;
  }
  
 -#if __MLIBC_LINUX_OPTION
  [[gnu::alias("lstat")]] int lstat64(const char *path, struct stat64 *result);
 -#endif /* !__MLIBC_LINUX_OPTION */
-+[[gnu::alias("fstatat")]] int fstatat64(int dirfd, const char *path, struct stat64 *result, int flags);
  
  int fstat(int fd, struct stat *result) {
  	if(int e = mlibc::sysdep_or_enosys<Stat>(mlibc::fsfd_target::fd, fd, "", 0, result); e) {
-@@ -143,6 +142,4 @@
+@@ -143,6 +141,4 @@
  	return 0;
  }
  
 -#if __MLIBC_LINUX_OPTION
  [[gnu::alias("fstat")]] int fstat64(int fd, struct stat64 *result);
 -#endif /* !__MLIBC_LINUX_OPTION */
-diff -ruN a/options/posix/generic/sys-statvfs.cpp b/options/posix/generic/sys-statvfs.cpp
---- a/options/posix/generic/sys-statvfs.cpp
-+++ b/options/posix/generic/sys-statvfs.cpp
+diff -ru a/options/posix/generic/sys-statvfs.cpp b/options/posix/generic/sys-statvfs.cpp
+--- a/options/posix/generic/sys-statvfs.cpp	2026-12-17 23:25:25.258274967 -0600
++++ b/options/posix/generic/sys-statvfs.cpp	2026-12-17 23:25:25.365984689 -0600
 @@ -13,9 +13,7 @@
  	return 0;
  }
@@ -193,9 +155,9 @@ diff -ruN a/options/posix/generic/sys-statvfs.cpp b/options/posix/generic/sys-st
 -#if __MLIBC_LINUX_OPTION
  [[gnu::alias("fstatvfs")]] int fstatvfs64(int, struct statvfs64 *);
 -#endif /* !__MLIBC_LINUX_OPTION */
-diff -ruN a/options/posix/generic/unistd.cpp b/options/posix/generic/unistd.cpp
---- a/options/posix/generic/unistd.cpp
-+++ b/options/posix/generic/unistd.cpp
+diff -ru a/options/posix/generic/unistd.cpp b/options/posix/generic/unistd.cpp
+--- a/options/posix/generic/unistd.cpp	2026-12-17 23:25:25.192311052 -0600
++++ b/options/posix/generic/unistd.cpp	2026-12-17 23:25:25.365896111 -0600
 @@ -288,9 +288,7 @@
  	return 0;
  }
@@ -236,10 +198,10 @@ diff -ruN a/options/posix/generic/unistd.cpp b/options/posix/generic/unistd.cpp
  
  char *ttyname(int fd) {
  	const size_t size = 128;
-diff -ruN a/options/posix/include/bits/posix/posix_stdio.h b/options/posix/include/bits/posix/posix_stdio.h
---- a/options/posix/include/bits/posix/posix_stdio.h
-+++ b/options/posix/include/bits/posix/posix_stdio.h
-@@ -46,10 +46,15 @@
+diff -ru a/options/posix/include/bits/posix/posix_stdio.h b/options/posix/include/bits/posix/posix_stdio.h
+--- a/options/posix/include/bits/posix/posix_stdio.h	2026-12-17 23:25:25.176822429 -0600
++++ b/options/posix/include/bits/posix/posix_stdio.h	2026-12-17 23:25:25.365649080 -0600
+@@ -46,11 +46,11 @@
  int renameat2(int __olddirfd, const char *__old_path, int __newdirfd, const char *__new_path, unsigned int __flags);
  #endif /* !__MLIBC_LINUX_OPTION && defined(_GNU_SOURCE) */
  
@@ -248,17 +210,14 @@ diff -ruN a/options/posix/include/bits/posix/posix_stdio.h b/options/posix/inclu
  int fseeko64(FILE *__stream, off64_t __offset, int __whence);
  off64_t ftello64(FILE *__stream);
  FILE *fopen64(const char *__restrict __filename, const char *__restrict __mode);
-+FILE *freopen64(const char *__restrict __filename, const char *__restrict __mode, FILE *__restrict __stream);
-+FILE *tmpfile64(void);
-+typedef fpos_t fpos64_t;
-+int fgetpos64(FILE *__restrict __stream, fpos64_t *__restrict __position);
-+int fsetpos64(FILE *__stream, const fpos64_t *__position);
- #endif /* !__MLIBC_LINUX_OPTION */
+-#endif /* !__MLIBC_LINUX_OPTION */
++#endif /* defined(_LARGEFILE64_SOURCE) */
  
  __attribute__((format(__printf__, 2, 3))) int dprintf(int __fd, const char *__format, ...);
-diff -ruN a/options/posix/include/dirent.h b/options/posix/include/dirent.h
---- a/options/posix/include/dirent.h
-+++ b/options/posix/include/dirent.h
+ __attribute__((format(__printf__, 2, 0)))
+diff -ru a/options/posix/include/dirent.h b/options/posix/include/dirent.h
+--- a/options/posix/include/dirent.h	2026-12-17 23:25:25.105360631 -0600
++++ b/options/posix/include/dirent.h	2026-12-17 23:25:25.365552039 -0600
 @@ -79,7 +79,7 @@
  		int (*__compare)(const struct dirent **__a, const struct dirent **__b));
  ssize_t posix_getdents(int __fildes, void *__buf, size_t __nbyte, int __flags);
@@ -277,9 +236,9 @@ diff -ruN a/options/posix/include/dirent.h b/options/posix/include/dirent.h
  
  #undef __MLIBC_DIRENT_BODY
  
-diff -ruN a/options/posix/include/fcntl.h b/options/posix/include/fcntl.h
---- a/options/posix/include/fcntl.h
-+++ b/options/posix/include/fcntl.h
+diff -ru a/options/posix/include/fcntl.h b/options/posix/include/fcntl.h
+--- a/options/posix/include/fcntl.h	2026-12-17 23:25:25.113081894 -0600
++++ b/options/posix/include/fcntl.h	2026-12-17 23:25:25.365573554 -0600
 @@ -35,7 +35,7 @@
  	pid_t l_pid;
  };
@@ -289,7 +248,7 @@ diff -ruN a/options/posix/include/fcntl.h b/options/posix/include/fcntl.h
  struct flock64 {
  	short l_type;
  	short l_whence;
-@@ -43,16 +43,17 @@
+@@ -43,16 +43,16 @@
  	off_t l_len;
  	pid_t l_pid;
  };
@@ -305,14 +264,13 @@ diff -ruN a/options/posix/include/fcntl.h b/options/posix/include/fcntl.h
 +#if defined(_LARGEFILE64_SOURCE)
  int open64(const char *__path, int __flags, ...);
 -#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
-+int openat64(int __dirfd, const char *__path, int __flags, ...);
 +#endif /* defined(_LARGEFILE64_SOURCE) */
  int openat(int __dirfd, const char *__path, int __flags, ...);
  int posix_fadvise(int __fd, off_t __offset, off_t __size, int __advice);
  int posix_fallocate(int __fd, off_t __offset, off_t __size);
-diff -ruN a/options/posix/include/sys/mman.h b/options/posix/include/sys/mman.h
---- a/options/posix/include/sys/mman.h
-+++ b/options/posix/include/sys/mman.h
+diff -ru a/options/posix/include/sys/mman.h b/options/posix/include/sys/mman.h
+--- a/options/posix/include/sys/mman.h	2026-12-17 23:25:25.135150674 -0600
++++ b/options/posix/include/sys/mman.h	2026-12-17 23:25:25.365604227 -0600
 @@ -17,9 +17,9 @@
  int mprotect(void *__addr, size_t __size, int __prot);
  int munmap(void *__addr, size_t __size);
@@ -325,9 +283,9 @@ diff -ruN a/options/posix/include/sys/mman.h b/options/posix/include/sys/mman.h
  
  int mlock(const void *__addr, size_t __size);
  int mlockall(int __flags);
-diff -ruN a/options/posix/include/sys/resource.h b/options/posix/include/sys/resource.h
---- a/options/posix/include/sys/resource.h
-+++ b/options/posix/include/sys/resource.h
+diff -ru a/options/posix/include/sys/resource.h b/options/posix/include/sys/resource.h
+--- a/options/posix/include/sys/resource.h	2026-12-17 23:25:25.125914436 -0600
++++ b/options/posix/include/sys/resource.h	2026-12-17 23:25:25.365589487 -0600
 @@ -41,10 +41,10 @@
  int getrlimit(int __resource, struct rlimit *__rlim);
  int setrlimit(int __resource, const struct rlimit *__rlim);
@@ -341,10 +299,10 @@ diff -ruN a/options/posix/include/sys/resource.h b/options/posix/include/sys/res
  
  #if defined(_GNU_SOURCE)
  int prlimit(pid_t __pid, int __resource, const struct rlimit *__new_limits, struct rlimit *__old_limits);
-diff -ruN a/options/posix/include/sys/stat.h b/options/posix/include/sys/stat.h
---- a/options/posix/include/sys/stat.h
-+++ b/options/posix/include/sys/stat.h
-@@ -36,9 +36,10 @@
+diff -ru a/options/posix/include/sys/stat.h b/options/posix/include/sys/stat.h
+--- a/options/posix/include/sys/stat.h	2026-12-17 23:25:25.161021510 -0600
++++ b/options/posix/include/sys/stat.h	2026-12-17 23:25:25.365631898 -0600
+@@ -36,7 +36,7 @@
  int mknodat(int __dirfd, const char *__pathname, mode_t __mode, dev_t __dev);
  #endif
  
@@ -352,13 +310,10 @@ diff -ruN a/options/posix/include/sys/stat.h b/options/posix/include/sys/stat.h
 +#if defined(_DEFAULT_SOURCE) || defined(_LARGEFILE64_SOURCE)
  int fstat64(int __fd, struct stat64 *__result);
  int lstat64(const char *__restrict __pathname, struct stat64 *__restrict __buf);
-+int fstatat64(int __dirfd, const char *__restrict __pathname, struct stat64 *__restrict __buf, int __flags);
  #endif
- 
- #endif /* !__MLIBC_ABI_ONLY */
-diff -ruN a/options/posix/include/sys/statvfs.h b/options/posix/include/sys/statvfs.h
---- a/options/posix/include/sys/statvfs.h
-+++ b/options/posix/include/sys/statvfs.h
+diff -ru a/options/posix/include/sys/statvfs.h b/options/posix/include/sys/statvfs.h
+--- a/options/posix/include/sys/statvfs.h	2026-12-17 23:25:25.144972664 -0600
++++ b/options/posix/include/sys/statvfs.h	2026-12-17 23:25:25.365618054 -0600
 @@ -14,10 +14,10 @@
  int statvfs(const char *__restrict __pathname, struct statvfs *__restrict __buf);
  int fstatvfs(int __fd, struct statvfs *__buf);
@@ -372,9 +327,9 @@ diff -ruN a/options/posix/include/sys/statvfs.h b/options/posix/include/sys/stat
  
  #endif /* !__MLIBC_ABI_ONLY */
  
-diff -ruN a/options/posix/include/unistd.h b/options/posix/include/unistd.h
---- a/options/posix/include/unistd.h
-+++ b/options/posix/include/unistd.h
+diff -ru a/options/posix/include/unistd.h b/options/posix/include/unistd.h
+--- a/options/posix/include/unistd.h	2026-12-17 23:25:25.099999042 -0600
++++ b/options/posix/include/unistd.h	2026-12-17 23:25:25.365079664 -0600
 @@ -440,7 +440,7 @@
  int unlinkat(int __dirfd, const char *__path, int __flags);
  ssize_t write(int __fd, const void *__buffer, size_t __size);

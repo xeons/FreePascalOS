@@ -1,0 +1,299 @@
+--- /dev/null
++++ b/gfx/drivers_context/fpos_vk_ctx.c
+@@ -0,0 +1,296 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* FreePascalOS: Vulkan on a window of the display server, through the
++ * Vulkan loader and VK_FPOS_window_surface (a surface made for a struct
++ * fpos_window, which Mesa's drivers present to). */
++
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#include <retro_timers.h>
++
++#include "../common/vulkan_common.h"
++#include "../common/fpos_common.h"
++
++#include "../../input/input_driver.h"
++#include "../../verbosity.h"
++#include "../video_driver.h"
++
++typedef struct gfx_ctx_fpos_vk_data
++{
++   gfx_ctx_vulkan_data_t vk;
++   fpos_window_data_t window;
++   int swap_interval;
++   bool surface_made;
++} gfx_ctx_fpos_vk_data_t;
++
++extern input_driver_t input_fpos;
++void *input_fpos_init_for(fpos_window_data_t *window, const char *joypad_driver);
++
++static void gfx_ctx_fpos_vk_destroy(void *data)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   if (!fpos)
++      return;
++   vulkan_context_destroy(&fpos->vk, fpos->surface_made);
++#if defined(HAVE_THREADS)
++   if (fpos->vk.context.queue_lock)
++      slock_free(fpos->vk.context.queue_lock);
++#endif
++   fpos_window_data_destroy(&fpos->window);
++   free(fpos);
++}
++
++static void *gfx_ctx_fpos_vk_init(void *video_driver)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)calloc(1, sizeof(*fpos));
++   (void)video_driver;
++   if (!fpos)
++      return NULL;
++   fpos->swap_interval = 1;
++   if (     !fpos_window_data_connect(&fpos->window)
++         || !vulkan_context_init(&fpos->vk, VULKAN_WSI_FPOS))
++   {
++      gfx_ctx_fpos_vk_destroy(fpos);
++      return NULL;
++   }
++   return fpos;
++}
++
++static bool gfx_ctx_fpos_vk_set_video_mode(void *data,
++      unsigned width, unsigned height, bool fullscreen)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++
++   if (!fpos_window_data_set_mode(&fpos->window, width, height, fullscreen,
++            "RetroArch"))
++      return false;
++   if (fpos->surface_made)
++   {
++      fpos->vk.flags |= VK_DATA_FLAG_NEED_NEW_SWAPCHAIN;
++      return true;
++   }
++   if (!vulkan_surface_create(&fpos->vk, VULKAN_WSI_FPOS,
++            &fpos->window.display, &fpos->window.window,
++            fpos->window.width, fpos->window.height, fpos->swap_interval))
++      return false;
++   fpos->surface_made = true;
++   return true;
++}
++
++static void gfx_ctx_fpos_vk_get_video_size(void *data,
++      unsigned *width, unsigned *height)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   *width  = fpos->window.width;
++   *height = fpos->window.height;
++   if (!*width || !*height)
++      fpos_window_data_screen_size(&fpos->window, width, height);
++}
++
++static float gfx_ctx_fpos_vk_get_refresh_rate(void *data)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   return fpos_window_data_refresh_rate(&fpos->window);
++}
++
++static bool gfx_ctx_fpos_vk_get_metrics(void *data,
++      enum display_metric_types type, float *value)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   bool ok = false;
++   fpos_window_data_get_metrics(&fpos->window, type, value, &ok);
++   return ok;
++}
++
++static void gfx_ctx_fpos_vk_update_title(void *data)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   char title[128];
++   title[0] = '\0';
++   video_driver_get_window_title(title, sizeof(title));
++   if (title[0])
++      fpos_window_data_set_title(&fpos->window, title);
++}
++
++static void gfx_ctx_fpos_vk_check_window(void *data, bool *quit,
++      bool *resize, unsigned *width, unsigned *height)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   /* Swapchains are made again in set_resize */
++   fpos_window_data_check(&fpos->window, quit, resize, width, height);
++   if (fpos->vk.flags & VK_DATA_FLAG_NEED_NEW_SWAPCHAIN)
++      *resize = true;
++}
++
++static bool gfx_ctx_fpos_vk_set_resize(void *data, unsigned width, unsigned height)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   if (vulkan_create_swapchain(&fpos->vk, width, height, fpos->swap_interval))
++   {
++      fpos->vk.context.flags |= VK_CTX_FLAG_INVALID_SWAPCHAIN;
++      if (fpos->vk.flags & VK_DATA_FLAG_CREATED_NEW_SWAPCHAIN)
++         vulkan_acquire_next_image(&fpos->vk);
++      fpos->vk.flags &= ~VK_DATA_FLAG_NEED_NEW_SWAPCHAIN;
++      return true;
++   }
++   RARCH_ERR("[Vulkan] Failed to update swapchain.\n");
++   return false;
++}
++
++static bool gfx_ctx_fpos_vk_has_focus(void *data)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   return fpos->window.focused;
++}
++
++static bool gfx_ctx_fpos_vk_suppress_screensaver(void *data, bool enable)
++{
++   (void)data;
++   (void)enable;
++   return false;
++}
++
++static enum gfx_ctx_api gfx_ctx_fpos_vk_get_api(void *data)
++{
++   (void)data;
++   return GFX_CTX_VULKAN_API;
++}
++
++static bool gfx_ctx_fpos_vk_bind_api(void *data,
++      enum gfx_ctx_api api, unsigned major, unsigned minor)
++{
++   (void)data;
++   (void)major;
++   (void)minor;
++   return api == GFX_CTX_VULKAN_API;
++}
++
++static void gfx_ctx_fpos_vk_swap_interval(void *data, int interval)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   if (fpos->swap_interval != interval)
++   {
++      fpos->swap_interval = interval;
++      if (fpos->vk.swapchain)
++         fpos->vk.flags |= VK_DATA_FLAG_NEED_NEW_SWAPCHAIN;
++   }
++}
++
++static void gfx_ctx_fpos_vk_swap_buffers(void *data)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   if (fpos->vk.context.flags & VK_CTX_FLAG_HAS_ACQUIRED_SWAPCHAIN)
++   {
++      fpos->vk.context.flags &= ~VK_CTX_FLAG_HAS_ACQUIRED_SWAPCHAIN;
++      if (fpos->vk.swapchain == VK_NULL_HANDLE)
++         retro_sleep(10);
++      else
++         vulkan_present(&fpos->vk, fpos->vk.context.current_swapchain_index);
++   }
++   vulkan_acquire_next_image(&fpos->vk);
++}
++
++static void gfx_ctx_fpos_vk_input_driver(void *data,
++      const char *joypad_name,
++      input_driver_t **input, void **input_data)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   void *fpos_input             = input_fpos_init_for(&fpos->window, joypad_name);
++   *input                       = fpos_input ? &input_fpos : NULL;
++   *input_data                  = fpos_input;
++   if (fpos_input)
++      input_driver_init_joypads();
++}
++
++static void gfx_ctx_fpos_vk_show_mouse(void *data, bool state)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   fpos_window_data_show_pointer(&fpos->window, state);
++}
++
++static gfx_ctx_proc_t gfx_ctx_fpos_vk_get_proc_address(const char *symbol)
++{
++   (void)symbol;
++   return NULL;
++}
++
++static void gfx_ctx_fpos_vk_bind_hw_render(void *data, bool enable)
++{
++   (void)data;
++   (void)enable;
++}
++
++static void *gfx_ctx_fpos_vk_get_context_data(void *data)
++{
++   gfx_ctx_fpos_vk_data_t *fpos = (gfx_ctx_fpos_vk_data_t*)data;
++   return &fpos->vk.context;
++}
++
++static uint32_t gfx_ctx_fpos_vk_get_flags(void *data)
++{
++   uint32_t flags = 0;
++   (void)data;
++#if defined(HAVE_SLANG) && defined(HAVE_SPIRV_CROSS)
++   BIT32_SET(flags, GFX_CTX_FLAGS_SHADERS_SLANG);
++#endif
++   return flags;
++}
++
++static void gfx_ctx_fpos_vk_set_flags(void *data, uint32_t flags)
++{
++   (void)data;
++   (void)flags;
++}
++
++const gfx_ctx_driver_t gfx_ctx_vk_fpos = {
++   gfx_ctx_fpos_vk_init,
++   gfx_ctx_fpos_vk_destroy,
++   gfx_ctx_fpos_vk_get_api,
++   gfx_ctx_fpos_vk_bind_api,
++   gfx_ctx_fpos_vk_swap_interval,
++   gfx_ctx_fpos_vk_set_video_mode,
++   gfx_ctx_fpos_vk_get_video_size,
++   gfx_ctx_fpos_vk_get_refresh_rate,
++   NULL, /* get_video_output_size */
++   NULL, /* get_video_output_prev */
++   NULL, /* get_video_output_next */
++   gfx_ctx_fpos_vk_get_metrics,
++   NULL, /* translate_aspect */
++   gfx_ctx_fpos_vk_update_title,
++   gfx_ctx_fpos_vk_check_window,
++   gfx_ctx_fpos_vk_set_resize,
++   gfx_ctx_fpos_vk_has_focus,
++   gfx_ctx_fpos_vk_suppress_screensaver,
++   true, /* has_windowed */
++   gfx_ctx_fpos_vk_swap_buffers,
++   gfx_ctx_fpos_vk_input_driver,
++   gfx_ctx_fpos_vk_get_proc_address,
++   NULL, /* image_buffer_init */
++   NULL, /* image_buffer_write */
++   gfx_ctx_fpos_vk_show_mouse,
++   "vk_freepascalos",
++   gfx_ctx_fpos_vk_get_flags,
++   gfx_ctx_fpos_vk_set_flags,
++   gfx_ctx_fpos_vk_bind_hw_render,
++   gfx_ctx_fpos_vk_get_context_data,
++   NULL  /* make_current */
++};

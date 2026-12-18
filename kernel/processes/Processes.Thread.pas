@@ -133,11 +133,18 @@ function CreateSystemThread(StartRoutine: TThreadStartRoutine; StartContext: Poi
   Priority: LongWord; Name: PChar; ReturnReference: Boolean;
   StackSize: QWord = DefaultKernelStackSize): PThread;
 
+type
+  { Sets up a new thread object before it is listed in its process and
+    started (what other threads may look at from then on). }
+  TThreadPreparation = procedure(Thread: PThread; Context: Pointer);
+
 { Creates and starts a thread in Process, running on the process's
-  address space. The thread starts in kernel mode at StartRoutine. }
+  address space. The thread starts in kernel mode at StartRoutine;
+  Prepare, if given, runs on it first. }
 function CreateThreadInProcess(Process: PProcess; StartRoutine: TThreadStartRoutine;
   StartContext: Pointer; Priority: LongWord; Name: PChar; ReturnReference: Boolean;
-  StackSize: QWord = DefaultKernelStackSize): PThread;
+  StackSize: QWord = DefaultKernelStackSize; Prepare: TThreadPreparation = nil;
+  PrepareContext: Pointer = nil): PThread;
 
 { The thread object and process of the running thread. }
 function CurrentThreadObject: PThread;
@@ -296,7 +303,8 @@ begin
 end;
 
 function CreateThreadInProcess(Process: PProcess; StartRoutine: TThreadStartRoutine;
-  StartContext: Pointer; Priority: LongWord; Name: PChar; ReturnReference: Boolean; StackSize: QWord): PThread;
+  StartContext: Pointer; Priority: LongWord; Name: PChar; ReturnReference: Boolean; StackSize: QWord;
+  Prepare: TThreadPreparation; PrepareContext: Pointer): PThread;
 var
   Thread: PThread;
 begin
@@ -332,6 +340,8 @@ begin
   { Its run time counts for its process's fair share. }
   if Process <> SystemProcess then
     Thread^.ControlBlock.SchedulingGroup := @Process^.SchedulingGroup;
+  if Assigned(Prepare) then
+    Prepare(Thread, PrepareContext);
 
   AttachToProcess(Thread, Process);
 

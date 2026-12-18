@@ -1,0 +1,12 @@
+--- a/audio/audio_driver.c
++++ b/audio/audio_driver.c
+@@ -115,6 +115,9 @@
+ #if defined(HAVE_AUDIOIO)
+    &audio_audioio,
+ #endif
++#ifdef HAVE_FPOS
++   &audio_fpos,
++#endif
+ #if defined(HAVE_OSS) || defined(HAVE_OSS_BSD)
+    &audio_oss,
+ #endif

@@ -1,0 +1,270 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  USB game controllers: the class driver that takes their interfaces
+  and carries their reports and messages (the protocols themselves are
+  in kernel/drivers/gamepads).
+
+  It is offered each interface before the HID driver, and takes:
+
+  - Xbox 360 pads (FFh/5Dh/01h) and an Xbox 360 Wireless Receiver's
+    four pad links (FFh/5Dh/81h; the headset links, 82h, are left);
+  - Xbox One and Xbox Series pads (FFh/47h/D0h), interface 0 only (the
+    others are the headset's audio);
+  - Sony's pads by vendor and product (HID interfaces);
+  - any other HID interface whose report descriptor has a joystick, game
+    pad or multi-axis controller application collection. A HID interface
+    with none (a keyboard, a mouse) is left to the HID driver.
+
+  Each interface needs an interrupt IN endpoint, read over and over
+  (each report to Drivers.GamepadHosts at dispatch level), and may have
+  an interrupt OUT endpoint, which is opened: Xbox pads take every
+  message there; HID pads take their output reports there when they
+  have one (as on other systems), and as SET_REPORT requests otherwise.
+  Feature reports always go as SET_REPORT and GET_REPORT requests.
+}
+unit Drivers.UsbGamepads;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+{ Registers the class driver with the USB core (before the HID driver,
+  so game pads are not taken for pointers). }
+procedure RegisterUsbGamepadDriver;
+
+implementation
+
+uses
+  Abi.SystemCalls,
+  Runtime.Memory,
+  Memory.KernelHeap,
+  Drivers.Xhci,
+  Drivers.UsbDescriptors,
+  Drivers.UsbInterfaces,
+  Drivers.GamepadMessages,
+  Drivers.GamepadProtocols,
+  Drivers.GamepadHosts,
+  Debug.Output;
+
+const
+  RequestGetDescriptor = 6;
+  StandardFromInterface = $81;
+  ClassRequestToInterface = $21;
+  ClassRequestFromInterface = $A1;
+  RequestGetReport = $01;
+  RequestSetReport = $09;
+  ReportTypeOutput = 2;
+  ReportTypeFeature = 3;
+  MaximumReportDescriptor = 4096;
+
+type
+  PUsbGamepad = ^TUsbGamepad;
+  TUsbGamepad = record
+    Host: TGamepadHost;
+    Usb: PUsbDevice;
+    InterfaceNumber: Byte;
+    { The interrupt OUT endpoint, 0 if none. }
+    OutAddress: Byte;
+  end;
+
+{ --- Sending (the Gamepads thread, passive level) ---------------------------------- }
+
+function SendOnInterruptOut(Pad: PUsbGamepad; const Message: TGamepadMessage): Boolean;
+begin
+  Result := (Pad^.OutAddress <> 0) and
+    (UsbInterruptOutTransfer(Pad^.Usb, Pad^.OutAddress, @Message.Data[0], Message.Length) = UsbTransferDone);
+end;
+
+function SendReportRequest(Pad: PUsbGamepad; const Message: TGamepadMessage; ReportType: Word): Boolean;
+var
+  Data: array[0..MaximumGamepadMessageBytes - 1] of Byte;
+begin
+  CopyMemory(@Data[0], @Message.Data[0], Message.Length);
+  Result := UsbControlTransfer(Pad^.Usb, ClassRequestToInterface, RequestSetReport,
+    (ReportType shl 8) or Message.ReportId, Pad^.InterfaceNumber, @Data[0], Message.Length);
+end;
+
+function AskForFeatureReport(Pad: PUsbGamepad; const Message: TGamepadMessage): Boolean;
+var
+  Answer: array[0..MaximumGamepadMessageBytes - 1] of Byte;
+begin
+  Result := UsbControlTransfer(Pad^.Usb, ClassRequestFromInterface, RequestGetReport,
+    (ReportTypeFeature shl 8) or Message.ReportId, Pad^.InterfaceNumber, @Answer[0], Message.Length);
+end;
+
+function SendUsbMessage(Host: PGamepadHost; const Message: TGamepadMessage): Boolean;
+var
+  Pad: PUsbGamepad;
+begin
+  Pad := PUsbGamepad(Host^.Transport);
+  if Pad^.Usb^.IsGone then
+    Exit(False);
+  case Message.Transport of
+    GamepadSendInterrupt:
+      Result := SendOnInterruptOut(Pad, Message);
+    GamepadSendOutputReport:
+      if Pad^.OutAddress <> 0 then
+        Result := SendOnInterruptOut(Pad, Message)
+      else
+        Result := SendReportRequest(Pad, Message, ReportTypeOutput);
+    GamepadSendFeatureReport:
+      Result := SendReportRequest(Pad, Message, ReportTypeFeature);
+    GamepadGetFeatureReport:
+      Result := AskForFeatureReport(Pad, Message);
+  else
+    Result := False;
+  end;
+end;
+
+{ --- Reports, removal, resume ---------------------------------------------------- }
+
+procedure HandleReport(Device: PUsbDevice; Data: PByte; Length: LongWord; Context: Pointer);
+begin
+  TakeHostReport(@PUsbGamepad(Context)^.Host, Data, Length);
+end;
+
+procedure RemoveUsbGamepad(Usb: PUsbDevice; Context: Pointer);
+begin
+  StopGamepadHost(@PUsbGamepad(Context)^.Host);
+end;
+
+procedure ResumeUsbGamepad(Usb: PUsbDevice; Context: Pointer);
+begin
+  RestartGamepadHost(@PUsbGamepad(Context)^.Host);
+end;
+
+{ --- Taking an interface ----------------------------------------------------------- }
+
+function ReadReportDescriptor(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; out Length: Word): PByte;
+begin
+  Result := nil;
+  Length := UsbInterface^.HidReportLength;
+  if (Length = 0) or (Length > MaximumReportDescriptor) then
+    Exit;
+  Result := PByte(AllocateKernelMemory(Length));
+  if Result = nil then
+    Exit;
+  if not UsbControlTransfer(Usb, StandardFromInterface, RequestGetDescriptor, Word(UsbDescriptorHidReport) shl 8,
+       UsbInterface^.Number, Result, Length) then
+  begin
+    FreeKernelMemory(Result);
+    Result := nil;
+  end;
+end;
+
+procedure WriteTaken(Usb: PUsbDevice; Number: Byte; const Device: TGamepadDevice; HasOut: Boolean);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  DebugWrite('Port ');
+  DebugWriteDecimal(Usb^.PortNumber);
+  DebugWrite(': interface ');
+  DebugWriteDecimal(Number);
+  DebugWrite(': game controller, ');
+  DebugWrite(@Device.Name[0]);
+  if not HasOut then
+    DebugWrite(', no interrupt OUT endpoint');
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+{ Sets up the device's protocol (reading a HID interface's report
+  descriptor); False if the interface is no game controller. }
+function PrepareDevice(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Protocol: Word;
+  out Device: TGamepadDevice): Boolean;
+var
+  Vendor: Word;
+  Product: Word;
+  Version: Word;
+  Descriptor: PByte;
+  DescriptorLength: Word;
+begin
+  Vendor := Word(Usb^.DeviceDescriptor[8]) or (Word(Usb^.DeviceDescriptor[9]) shl 8);
+  Product := Word(Usb^.DeviceDescriptor[10]) or (Word(Usb^.DeviceDescriptor[11]) shl 8);
+  Version := Word(Usb^.DeviceDescriptor[12]) or (Word(Usb^.DeviceDescriptor[13]) shl 8);
+  Descriptor := nil;
+  DescriptorLength := 0;
+  if Protocol = GamepadProtocolHid then
+  begin
+    Descriptor := ReadReportDescriptor(Usb, UsbInterface, DescriptorLength);
+    if Descriptor = nil then
+      Exit(False);
+  end;
+  Result := StartGamepadDevice(Device, Protocol, GamepadBusUsb, Vendor, Product, Version, nil, Descriptor,
+    DescriptorLength);
+  if Descriptor <> nil then
+    FreeKernelMemory(Descriptor);
+end;
+
+function ProbeUsbGamepad(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
+var
+  Protocol: Word;
+  InEndpoint: TUsbEndpointInfo;
+  OutEndpoint: TUsbEndpointInfo;
+  Device: TGamepadDevice;
+  Pad: PUsbGamepad;
+  Vendor: Word;
+  Product: Word;
+begin
+  Result := False;
+  Vendor := Word(Usb^.DeviceDescriptor[8]) or (Word(Usb^.DeviceDescriptor[9]) shl 8);
+  Product := Word(Usb^.DeviceDescriptor[10]) or (Word(Usb^.DeviceDescriptor[11]) shl 8);
+  Protocol := GamepadProtocolForInterface(UsbInterface^.InterfaceClass, UsbInterface^.Subclass,
+    UsbInterface^.Protocol, Vendor, Product);
+  if Protocol = 0 then
+    Exit;
+  if (Protocol = GamepadProtocolXboxOne) and (UsbInterface^.Number <> 0) then
+    Exit;
+  if not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, True, InEndpoint) then
+    Exit;
+  if not PrepareDevice(Usb, UsbInterface, Protocol, Device) then
+    Exit;
+  Pad := PUsbGamepad(AllocateZeroedKernelMemory(SizeOf(TUsbGamepad)));
+  if Pad = nil then
+    Exit;
+  Pad^.Usb := Usb;
+  Pad^.InterfaceNumber := UsbInterface^.Number;
+  if FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, False, OutEndpoint) and
+     UsbOpenInterruptOut(Usb, OutEndpoint.Address, OutEndpoint.MaximumPacket, OutEndpoint.Interval) then
+    Pad^.OutAddress := OutEndpoint.Address;
+  if not StartGamepadHost(@Pad^.Host, Device, @SendUsbMessage, Pad) then
+  begin
+    { No room for another controller: the interface is left (the pad's
+      memory too: its endpoint may have been opened). }
+    DebugWriteLine('[usb] too many game controllers');
+    Exit;
+  end;
+  Result := True;
+  WriteTaken(Usb, UsbInterface^.Number, Device, Pad^.OutAddress <> 0);
+  UsbAddResumeHandler(Usb, @ResumeUsbGamepad, Pad);
+  UsbAddRemovalHandler(Usb, @RemoveUsbGamepad, Pad);
+  if not UsbStartInterruptIn(Usb, InEndpoint.Address, InEndpoint.MaximumPacket, InEndpoint.Interval, @HandleReport,
+       Pad) then
+    DebugWriteLine('[usb] a game controller''s interrupt IN endpoint could not be started');
+end;
+
+procedure RegisterUsbGamepadDriver;
+begin
+  InitializeGamepadHosts;
+  RegisterUsbClassDriver('gamepad', @ProbeUsbGamepad);
+end;
+
+end.

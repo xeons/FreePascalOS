@@ -83,6 +83,7 @@ uses
   SerialLineSettings,
   Sys.SerialSettingsText,
   Sys.SerialPorts,
+  Sys.Gamepads,
   Sys.Display,
   Sys.Graphics,
   Sys.Kms,

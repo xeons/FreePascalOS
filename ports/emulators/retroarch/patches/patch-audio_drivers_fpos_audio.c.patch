@@ -1,0 +1,295 @@
+--- /dev/null
++++ b/audio/drivers/fpos_audio.c
+@@ -0,0 +1,292 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* FreePascalOS: sound through /dev/audio. Each open of the device is a
++ * stream of its own the system mixes with the others; the system output
++ * the user chose (FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT) plays it, at the
++ * rate RetroArch asks (the mixer converts). The stream is kept to the
++ * latency asked for, which is what dynamic rate control measures:
++ * write_avail is the room left in it. */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#include <boolean.h>
++#include <retro_timers.h>
++#include <compat/strl.h>
++#include <lists/string_list.h>
++
++#include <freepascalos/abi.h>
++#include <freepascalos/syscall.h>
++
++#include "../audio_driver.h"
++#include "../../verbosity.h"
++
++#define FPOS_AUDIO_DEVICES 8
++/* The queue the system keeps for a stream */
++#define FPOS_AUDIO_QUEUE_BYTES 65536
++/* Stereo, 32-bit floating point */
++#define FPOS_AUDIO_FRAME_BYTES 8
++
++typedef struct fpos_audio
++{
++   int fd;
++   /* The bytes kept queued at most: the latency */
++   size_t buffer_bytes;
++   unsigned rate;
++   bool nonblock;
++   bool paused;
++} fpos_audio_t;
++
++static long fpos_audio_control(int fd, unsigned request, unsigned long argument)
++{
++   return fpos_syscall3(FPOS_CALL_CONTROL_HANDLE, fd, (long)request, (long)argument);
++}
++
++static int fpos_audio_open_output(const char *device)
++{
++   int fd;
++   long number;
++
++   if (device && *device)
++      return open(device, O_WRONLY | O_CLOEXEC);
++
++   /* The first output says which the user chose */
++   fd = open("/dev/audio", O_WRONLY | O_CLOEXEC);
++   if (fd < 0)
++      return fd;
++   number = fpos_audio_control(fd, FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT, 0);
++   if (number > 0 && number < FPOS_AUDIO_DEVICES)
++   {
++      char path[32];
++      int other;
++      snprintf(path, sizeof(path), "/dev/audio%ld", number);
++      if ((other = open(path, O_WRONLY | O_CLOEXEC)) >= 0)
++      {
++         close(fd);
++         fd = other;
++      }
++   }
++   return fd;
++}
++
++static bool fpos_audio_set_format(int fd, unsigned rate)
++{
++   const unsigned long format = ((unsigned long)rate << 16)
++      | (2UL << 8) | FPOS_AUDIO_SAMPLE_FLOAT32;
++   return fpos_audio_control(fd, FPOS_CONTROL_AUDIO_SET_FORMAT, format) >= 0;
++}
++
++static size_t fpos_audio_queued(const fpos_audio_t *audio)
++{
++   long queued = fpos_audio_control(audio->fd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++   return queued > 0 ? (size_t)queued : 0;
++}
++
++static void *fpos_audio_init(const char *device,
++      unsigned rate, unsigned latency,
++      unsigned block_frames, unsigned *new_rate)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)calloc(1, sizeof(*audio));
++   size_t bytes;
++   (void)block_frames;
++
++   if (!audio)
++      return NULL;
++   if ((audio->fd = fpos_audio_open_output(device)) < 0)
++   {
++      RARCH_ERR("[FreePascalOS] No sound output to open.\n");
++      free(audio);
++      return NULL;
++   }
++   if (!fpos_audio_set_format(audio->fd, rate))
++   {
++      RARCH_WARN("[FreePascalOS] The output takes no %u Hz: 48000 Hz.\n", rate);
++      rate = 48000;
++      if (!fpos_audio_set_format(audio->fd, rate))
++      {
++         RARCH_ERR("[FreePascalOS] The output takes no stereo floating point samples.\n");
++         close(audio->fd);
++         free(audio);
++         return NULL;
++      }
++      *new_rate = rate;
++   }
++   audio->rate  = rate;
++   bytes        = (size_t)latency * rate / 1000 * FPOS_AUDIO_FRAME_BYTES;
++   bytes       -= bytes % FPOS_AUDIO_FRAME_BYTES;
++   if (bytes < 4096)
++      bytes = 4096;
++   if (bytes > FPOS_AUDIO_QUEUE_BYTES)
++      bytes = FPOS_AUDIO_QUEUE_BYTES;
++   audio->buffer_bytes = bytes;
++   RARCH_LOG("[FreePascalOS] Sound at %u Hz, %u ms queued at most.\n", rate,
++         (unsigned)(bytes / FPOS_AUDIO_FRAME_BYTES * 1000 / rate));
++   return audio;
++}
++
++static size_t fpos_audio_write_avail(void *data)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)data;
++   size_t queued       = fpos_audio_queued(audio);
++   if (queued >= audio->buffer_bytes)
++      return 0;
++   return (audio->buffer_bytes - queued) & ~(size_t)(FPOS_AUDIO_FRAME_BYTES - 1);
++}
++
++static ssize_t fpos_audio_write(void *data, const void *samples, size_t len)
++{
++   fpos_audio_t *audio  = (fpos_audio_t*)data;
++   const uint8_t *bytes = (const uint8_t*)samples;
++   size_t written       = 0;
++
++   len -= len % FPOS_AUDIO_FRAME_BYTES;
++   while (written < len)
++   {
++      size_t room = fpos_audio_write_avail(audio);
++      size_t part;
++      ssize_t wrote;
++
++      if (room == 0)
++      {
++         if (audio->nonblock)
++            break;
++         /* A millisecond of sound plays meanwhile */
++         retro_sleep(1);
++         continue;
++      }
++      part = len - written;
++      if (part > room)
++         part = room;
++      wrote = write(audio->fd, bytes + written, part);
++      if (wrote < 0)
++      {
++         if (errno == EINTR || errno == EAGAIN)
++            continue;
++         return -1;
++      }
++      written += (size_t)wrote;
++   }
++   return (ssize_t)written;
++}
++
++static bool fpos_audio_stop(void *data)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)data;
++   if (fpos_audio_control(audio->fd, FPOS_CONTROL_AUDIO_SET_PAUSED, 1) < 0)
++      return false;
++   audio->paused = true;
++   return true;
++}
++
++static bool fpos_audio_start(void *data, bool is_shutdown)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)data;
++   (void)is_shutdown;
++   if (!audio)
++      return false;
++   if (fpos_audio_control(audio->fd, FPOS_CONTROL_AUDIO_SET_PAUSED, 0) < 0)
++      return false;
++   audio->paused = false;
++   return true;
++}
++
++static bool fpos_audio_alive(void *data)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)data;
++   return audio && !audio->paused;
++}
++
++static void fpos_audio_set_nonblock_state(void *data, bool state)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)data;
++   audio->nonblock     = state;
++}
++
++static void fpos_audio_free(void *data)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)data;
++   if (!audio)
++      return;
++   fpos_audio_control(audio->fd, FPOS_CONTROL_AUDIO_DISCARD, 0);
++   close(audio->fd);
++   free(audio);
++}
++
++static bool fpos_audio_use_float(void *data)
++{
++   (void)data;
++   return true;
++}
++
++static size_t fpos_audio_buffer_size(void *data)
++{
++   fpos_audio_t *audio = (fpos_audio_t*)data;
++   return audio->buffer_bytes;
++}
++
++static void *fpos_audio_device_list_new(void *data)
++{
++   struct string_list *list = string_list_new();
++   union string_list_elem_attr attr;
++   unsigned number;
++   (void)data;
++
++   if (!list)
++      return NULL;
++   attr.i = 0;
++   for (number = 0; number < FPOS_AUDIO_DEVICES; number++)
++   {
++      char path[32];
++      if (number == 0)
++         strlcpy(path, "/dev/audio", sizeof(path));
++      else
++         snprintf(path, sizeof(path), "/dev/audio%u", number);
++      if (access(path, F_OK) == 0)
++         string_list_append(list, path, attr);
++   }
++   return list;
++}
++
++static void fpos_audio_device_list_free(void *data, void *array_list_data)
++{
++   (void)data;
++   string_list_free((struct string_list*)array_list_data);
++}
++
++audio_driver_t audio_fpos = {
++   fpos_audio_init,
++   fpos_audio_write,
++   fpos_audio_stop,
++   fpos_audio_start,
++   fpos_audio_alive,
++   fpos_audio_set_nonblock_state,
++   fpos_audio_free,
++   fpos_audio_use_float,
++   "freepascalos",
++   fpos_audio_device_list_new,
++   fpos_audio_device_list_free,
++   fpos_audio_write_avail,
++   fpos_audio_buffer_size
++};

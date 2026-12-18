@@ -1,0 +1,86 @@
+--- a/configuration.c
++++ b/configuration.c
+@@ -124,6 +124,7 @@
+    AUDIO_RSOUND             = VIDEO_NULL + 1,
+    AUDIO_AUDIOIO,
+    AUDIO_OSS,
++   AUDIO_FPOS,
+    AUDIO_ALSA,
+    AUDIO_ALSATHREAD,
+    AUDIO_TINYALSA,
+@@ -181,6 +182,7 @@
+    INPUT_SDL_DINGUX,
+    INPUT_X,
+    INPUT_WAYLAND,
++   INPUT_FPOS,
+    INPUT_DINPUT,
+    INPUT_PS4,
+    INPUT_PS3,
+@@ -217,6 +219,7 @@
+    JOYPAD_SWITCH,
+    JOYPAD_DINPUT,
+    JOYPAD_UDEV,
++   JOYPAD_FPOS,
+    JOYPAD_LINUXRAW,
+    JOYPAD_ANDROID,
+    JOYPAD_SDL,
+@@ -496,7 +499,9 @@
+ static const enum video_driver_enum VIDEO_DEFAULT_DRIVER = VIDEO_NULL;
+ #endif
+ 
+-#if defined(XENON)
++#if defined(HAVE_FPOS)
++static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_FPOS;
++#elif defined(XENON)
+ static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_XENON360;
+ #elif defined(GEKKO)
+ static const enum audio_driver_enum AUDIO_DEFAULT_DRIVER = AUDIO_WII;
+@@ -609,7 +614,9 @@
+ static const enum midi_driver_enum MIDI_DEFAULT_DRIVER = MIDI_NULL;
+ #endif
+ 
+-#if defined(HAVE_STEAM) && defined(__linux__) && defined(HAVE_SDL2)
++#if defined(HAVE_FPOS)
++static const enum input_driver_enum INPUT_DEFAULT_DRIVER = INPUT_FPOS;
++#elif defined(HAVE_STEAM) && defined(__linux__) && defined(HAVE_SDL2)
+ static const enum input_driver_enum INPUT_DEFAULT_DRIVER = INPUT_SDL2;
+ #elif defined(__WINRT__) || defined(WINAPI_FAMILY) && WINAPI_FAMILY == WINAPI_FAMILY_PHONE_APP
+ static const enum input_driver_enum INPUT_DEFAULT_DRIVER = INPUT_UWP;
+@@ -669,7 +676,9 @@
+ static const enum input_driver_enum INPUT_DEFAULT_DRIVER = INPUT_NULL;
+ #endif
+ 
+-#if defined(HAVE_STEAM) && defined(__linux__) && defined(HAVE_SDL2)
++#if defined(HAVE_FPOS)
++static const enum joypad_driver_enum JOYPAD_DEFAULT_DRIVER = JOYPAD_FPOS;
++#elif defined(HAVE_STEAM) && defined(__linux__) && defined(HAVE_SDL2)
+ static const enum joypad_driver_enum JOYPAD_DEFAULT_DRIVER = JOYPAD_SDL;
+ #elif defined(HAVE_XINPUT)
+ static const enum joypad_driver_enum JOYPAD_DEFAULT_DRIVER = JOYPAD_XINPUT;
+@@ -915,6 +924,8 @@
+          return "audioio";
+       case AUDIO_OSS:
+          return "oss";
++      case AUDIO_FPOS:
++         return "freepascalos";
+       case AUDIO_ALSA:
+          return "alsa";
+       case AUDIO_ALSATHREAD:
+@@ -1201,6 +1212,8 @@
+          return "x";
+       case INPUT_WAYLAND:
+          return "wayland";
++      case INPUT_FPOS:
++         return "freepascalos";
+       case INPUT_XENON360:
+          return "xenon360";
+       case INPUT_XINPUT:
+@@ -1271,6 +1284,8 @@
+          return "dinput";
+       case JOYPAD_UDEV:
+          return "udev";
++      case JOYPAD_FPOS:
++         return "freepascalos";
+       case JOYPAD_LINUXRAW:
+          return "linuxraw";
+       case JOYPAD_ANDROID:

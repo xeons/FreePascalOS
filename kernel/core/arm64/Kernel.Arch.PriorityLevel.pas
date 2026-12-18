@@ -44,6 +44,15 @@ function ArchGetPriorityLevel: Byte;
 procedure ArchSetPriorityLevel(Level: Byte);
 function ArchPriorityLevelOfVector(Vector: Byte): Byte;
 
+{ For a self test of held interrupts: nothing here (the mask is the
+  level, ArchPriorityRegisterMayBeStale is False). }
+procedure ArchMakePriorityRegisterStale(Level: Byte);
+
+const
+  { The GIC's priority mask is the level (Kernel.Interrupts): never
+    behind it, so an interrupt below the level is a fault. }
+  ArchPriorityRegisterMayBeStale = False;
+
 { The GIC priority value of an interrupt at Level, and the mask for it. }
 function GicPriorityOfLevel(Level: Byte): Byte;
 
@@ -125,6 +134,10 @@ begin
     is (UsePriorityMaskRegister). }
   ArchWriteGicPriorityMask(GicPriorityOfLevel(EarlyLevel));
   MaskKind := MaskSystemRegister;
+end;
+
+procedure ArchMakePriorityRegisterStale(Level: Byte);
+begin
 end;
 
 end.

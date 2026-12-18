@@ -1,0 +1,12 @@
+--- a/frontend/frontend_driver.c
++++ b/frontend/frontend_driver.c
+@@ -98,6 +98,9 @@
+ #if defined(__APPLE__) && defined(__MACH__)
+    &frontend_ctx_darwin,
+ #endif
++#if defined(__freepascalos__)
++   &frontend_ctx_fpos,
++#endif
+ #if defined(__linux__) || (defined(BSD) && !defined(__MACH__))
+    &frontend_ctx_unix,
+ #endif

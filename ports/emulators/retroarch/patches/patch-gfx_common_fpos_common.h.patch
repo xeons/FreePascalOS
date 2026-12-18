@@ -1,0 +1,118 @@
+--- /dev/null
++++ b/gfx/common/fpos_common.h
+@@ -0,0 +1,115 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* FreePascalOS: a window of the system's display server
++ * (<freepascalos/windowing.h>), shared by the OpenGL and Vulkan context
++ * drivers and read by the input driver. The window's client area is a
++ * surface Mesa's EGL and Vulkan drivers draw into; the program gives the
++ * window a surface of the new size when the server resizes it. */
++
++#ifndef __FPOS_COMMON_H
++#define __FPOS_COMMON_H
++
++#include <stdint.h>
++#include <boolean.h>
++
++#include <freepascalos/windowing.h>
++
++/* Key codes of the server: scan code set 1, FPOS_KEY_CODE_EXTENDED
++ * (0x100) added after E0 */
++#define FPOS_COMMON_KEY_CODES 512
++
++enum fpos_mouse_button
++{
++   FPOS_MOUSE_LEFT = 0,
++   FPOS_MOUSE_RIGHT,
++   FPOS_MOUSE_MIDDLE,
++   FPOS_MOUSE_BUTTON_4,
++   FPOS_MOUSE_BUTTON_5,
++   FPOS_MOUSE_BUTTONS
++};
++
++typedef struct fpos_window_data
++{
++   struct fpos_display display;
++   struct fpos_window window;
++   bool connected;
++   bool created;
++   bool visible;
++   bool focused;
++   bool fullscreen;
++   bool quit;
++   bool resized;
++   bool pointer_hidden;
++   bool pointer_lock_wanted;
++   bool pointer_locked;
++   bool display_mode_changed;
++   /* The surface, pixels */
++   unsigned width;
++   unsigned height;
++   unsigned windowed_width;
++   unsigned windowed_height;
++
++   /* What the input driver reads */
++   uint8_t key_state[FPOS_COMMON_KEY_CODES / 8];
++   uint32_t modifiers;
++   int mouse_x;
++   int mouse_y;
++   int mouse_delta_x;
++   int mouse_delta_y;
++   bool mouse_inside;
++   bool mouse_buttons[FPOS_MOUSE_BUTTONS];
++   bool wheel_up;
++   bool wheel_down;
++   bool wheel_left;
++   bool wheel_right;
++} fpos_window_data_t;
++
++/* Connects to the display server */
++bool fpos_window_data_connect(fpos_window_data_t *data);
++
++/* Makes the window (or gives the one there a surface of the new size),
++ * shows it, and puts it in full screen or takes it out */
++bool fpos_window_data_set_mode(fpos_window_data_t *data,
++      unsigned width, unsigned height, bool fullscreen, const char *title);
++
++void fpos_window_data_destroy(fpos_window_data_t *data);
++
++/* Reads the server's events: the keyboard, the pointer, the window */
++void fpos_window_data_pump(fpos_window_data_t *data);
++
++void fpos_window_data_check(fpos_window_data_t *data, bool *quit,
++      bool *resize, unsigned *width, unsigned *height);
++
++void fpos_window_data_set_title(fpos_window_data_t *data, const char *title);
++
++void fpos_window_data_show_pointer(fpos_window_data_t *data, bool show);
++
++/* The pointer locked to the window (relative motion) or not */
++void fpos_window_data_lock_pointer(fpos_window_data_t *data, bool lock);
++
++/* The first display's size, pixels; false if there is none */
++bool fpos_window_data_screen_size(fpos_window_data_t *data,
++      unsigned *width, unsigned *height);
++
++float fpos_window_data_refresh_rate(fpos_window_data_t *data);
++
++void fpos_window_data_get_metrics(fpos_window_data_t *data,
++      unsigned type, float *value, bool *ok);
++
++/* The window whose events the input driver reads */
++extern fpos_window_data_t *fpos_window_data_current;
++
++#endif

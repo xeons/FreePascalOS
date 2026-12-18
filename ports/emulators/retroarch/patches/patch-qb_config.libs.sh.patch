@@ -1,0 +1,11 @@
+--- a/qb/config.libs.sh
++++ b/qb/config.libs.sh
+@@ -58,6 +58,8 @@
+    SORT='gsort'
+ fi
+ 
++check_platform FreePascalOS FPOS 'The FreePascalOS drivers are' true
++
+ add_define MAKEFILE DATA_DIR "$SHARE_DIR"
+ add_define MAKEFILE DYLIB_LIB "$DYLIB"
+ 

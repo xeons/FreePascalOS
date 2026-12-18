@@ -1,7 +1,7 @@
 [port]
 name = "glfwdemos"
 version = "1.0"
-revision = 0
+revision = 1
 summary = "GLFW tests: windows, OpenGL contexts and input"
 description = """
 glfwtest checks GLFW's FreePascalOS platform as games use it: "info"

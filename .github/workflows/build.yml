@@ -53,3 +53,14 @@ jobs:
           name: FreePascalOS-usb-image
           path: dist/
           retention-days: 7
+
+      - name: Keep the boot test's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test-logs
+          path: |
+            build/amd64/test-serial.log
+            build/amd64/*.log
+          if-no-files-found: ignore
+          retention-days: 14

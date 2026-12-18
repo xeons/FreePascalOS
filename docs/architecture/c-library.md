@@ -414,14 +414,22 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   file system without them); sysconf's `_SC_LEVEL*_CACHE_*`
   (`processor-caches.cpp`, CPUID leaf 4 or 0x8000001D; the names in
   patch 0014); `FIONREAD` on a pipe (`ControlGetReadableBytes`). The
-  dynamic linker takes `DF_1_ORIGIN` (patch 0013). The large file
-  names (`fopen64`, `fseeko64`, `ftello64`, `fgetpos64`, `tmpfile64`,
-  `open64`, `openat64`, `lseek64`, `pread64`, `fstat64`, `fstatat64`,
-  `mmap64`, `readdir64`, ...) are declared with `_LARGEFILE64_SOURCE`
-  and exported as glibc has them, not only with mlibc's Linux option
-  (patch 0015; `off_t` is 64 bits, so they are the same functions).
-  `NULL` is GCC's `__null` in C++ as with glibc's headers, so code that
-  passes it where an integer goes compiles as on Linux (patch 0016).
+  dynamic linker takes `DF_1_ORIGIN` (patch 0013).
+- **What RetroArch asked for**: `<string.h>`'s GNU `basename` declared
+  as a function (with an assembler name) instead of mlibc's macro, which
+  renamed every struct member called `basename`; `<libgen.h>`'s XPG
+  `basename` is the one that is a macro, as in glibc (patch 0015). The
+  large file interfaces (`fopen64`, `fseeko64`, `ftello64`, `lseek64`,
+  `pread64`, `fstat64`, `open64`, `mmap64`, `readdir64`, ...) declared
+  and exported without mlibc's Linux option, with `_LARGEFILE64_SOURCE`
+  (which `_GNU_SOURCE` brings): the same functions, `off_t` being 64
+  bits (patch 0016). ctest's "strings" and "system extras" groups check
+  both.
+- **NULL and large file leftovers**: `NULL` is GCC's `__null` in C++ as
+  with glibc's headers, so code that passes it where an integer goes
+  compiles as on Linux (patch 0018). `struct statvfs64` and `tmpfile64`,
+  `freopen64`, `fgetpos64` and `fsetpos64` complete patch 0016's set
+  (patch 0017).
 - **Programs that make code** (JITs, emulators' recompilers): a process
   may not write and run the same memory unless it asks
   (`FPOS_CALL_SET_MEMORY_POLICY`); `<freepascalos/memory-policy.h>` has
@@ -1015,11 +1023,10 @@ desktop OpenGL context comes from EGL (`eglBindAPI(EGL_OPENGL_API)`,
 compatibility or core profile, on the display server's windows or the
 surfaceless platform's pbuffers). Programs and libretro cores still link
 OpenGL's functions by name (`-lGL`, CMake's `OpenGL::GL` and
-`OpenGL::OpenGL`, pkg-config `gl` and `opengl`), so Mesa is built with a
-meson option of the port's, `-Degl-libgl=true` (only with
-`-Dglx=disabled -Dglvnd=disabled`; `src/mesa/glapi/eglgl`), giving two
-libraries that are nothing but entry points into Mesa's dispatch, as
-`libGLESv2` is:
+`OpenGL::OpenGL`, pkg-config `gl` and `opengl`), so Mesa's port builds two
+libraries in `src/mesa/glapi/openglapi` (only with `-Dglx=disabled
+-Dglvnd=disabled`) that are nothing but entry points into Mesa's
+dispatch, as `libGLESv2` is:
 
 - `libGL.so.1` (pkg-config `gl`): every GL function Mesa's own libGL
   exports (its `libglapi_bridge`, `src/glx/libgl-symbols.txt`), the glX

@@ -298,6 +298,21 @@ begin
   end;
 end;
 
+{ The vendor-specific interfaces the system knows: Xbox controllers'. }
+function VendorKindName(Subclass, Protocol: Byte): PChar;
+begin
+  if (Subclass = $5D) and (Protocol = $01) then
+    Result := 'Xbox 360 controller'
+  else if (Subclass = $5D) and (Protocol = $81) then
+    Result := 'Xbox 360 wireless receiver pad link'
+  else if (Subclass = $5D) and (Protocol = $82) then
+    Result := 'Xbox 360 wireless receiver headset link'
+  else if (Subclass = $47) and (Protocol = $D0) then
+    Result := 'Xbox One controller (GIP)'
+  else
+    Result := 'vendor specific';
+end;
+
 function UsbInterfaceKindName(InterfaceClass, Subclass, Protocol: Byte): PChar;
 begin
   case InterfaceClass of
@@ -314,7 +329,7 @@ begin
     $E0: Result := 'wireless controller';
     $EF: Result := 'miscellaneous';
     $FE: Result := 'application specific';
-    UsbClassVendor: Result := 'vendor specific';
+    UsbClassVendor: Result := VendorKindName(Subclass, Protocol);
   else
     Result := 'unknown class';
   end;

@@ -54,3 +54,18 @@
    endif()
  
    if(SDL_TRAY)
+@@ -2067,6 +2096,14 @@
+   endif()
+ 
+   if(SDL_JOYSTICK)
++    if(FREEPASCALOS)
++      # The system's game controllers (/dev/gamepads)
++      set(SDL_JOYSTICK_FREEPASCALOS 1)
++      sdl_glob_sources(
++        "${SDL3_SOURCE_DIR}/src/joystick/freepascalos/*.c"
++      )
++      set(HAVE_SDL_JOYSTICK TRUE)
++    endif()
+     if(FREEBSD OR NETBSD OR OPENBSD OR BSDI)
+       CheckUSBHID()
+     endif()

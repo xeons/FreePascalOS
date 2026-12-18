@@ -1,0 +1,12 @@
+--- a/gfx/video_driver.c
++++ b/gfx/video_driver.c
+@@ -128,6 +128,9 @@
+ #if defined(__WINRT__) && defined(HAVE_OPENGLES)
+    &gfx_ctx_uwp,
+ #endif
++#if defined(HAVE_FPOS) && defined(HAVE_EGL)
++   &gfx_ctx_fpos,
++#endif
+ #if defined(HAVE_WAYLAND)
+    &gfx_ctx_wayland,
+ #endif

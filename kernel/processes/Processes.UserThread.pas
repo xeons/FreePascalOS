@@ -105,6 +105,7 @@ implementation
 uses
   Runtime.Atomic,
   Memory.KernelHeap,
+  Memory.KernelStacks,
   Memory.Arch.PageTables,
   Kernel.Arch.Cpu,
   Kernel.Arch.UserMode,
@@ -151,6 +152,20 @@ begin
   DisableInterrupts;
   CurrentThread^.UserThreadPointer := ThreadPointer;
   ArchSetUserThreadPointer(ThreadPointer);
+end;
+
+{ Before the thread is listed: from then on it is a user thread to the
+  others (found by its id for signals, scheduling, affinity, debugging),
+  with the signal mask and kind of work it will start with. }
+procedure PrepareUserThread(Thread: PThread; Context: Pointer);
+var
+  Start: PUserThreadStart;
+begin
+  Start := PUserThreadStart(Context);
+  Thread^.IsUserThread := True;
+  Thread^.Posix.SignalMask := Start^.SignalMask;
+  Thread^.ControlBlock.Qos := Start^.Qos;
+  Thread^.QosOffset := Start^.QosOffset;
 end;
 
 procedure UserThreadStart(Context: Pointer);
@@ -249,7 +264,7 @@ begin
     give. }
   Thread := CreateThreadInProcess(Process, @UserThreadStart, Start,
     OffsetPriority(ProcessThreadPriority(Process), Start^.QosOffset), Name,
-    ReturnReference);
+    ReturnReference, DefaultKernelStackSize, @PrepareUserThread, Start);
   if Thread = nil then
   begin
     AtomicDecrement(Process^.ActiveUserThreads);
@@ -280,7 +295,8 @@ begin
   Start^.AlternateStack := Fork.AlternateStack;
   AtomicIncrement(Process^.ActiveUserThreads);
   Thread := CreateThreadInProcess(Process, @UserThreadStart, Start,
-    ProcessThreadPriority(Process), Name, False);
+    ProcessThreadPriority(Process), Name, False, DefaultKernelStackSize,
+    @PrepareUserThread, Start);
   if Thread = nil then
   begin
     AtomicDecrement(Process^.ActiveUserThreads);

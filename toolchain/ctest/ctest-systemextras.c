@@ -532,7 +532,50 @@ static void test_processor_caches(void) {
 	CHECK(described || undescribed, "L1 data line %ld, size %ld, L2 %ld", line, size, level2);
 }
 
+/* With _GNU_SOURCE, <string.h>'s basename is GNU's (the last part of a
+ * path, "" for one ending in a slash) declared as a function, not a
+ * macro: "basename" stays usable as a member's name (RetroArch has one). */
+struct named_path {
+	const char *basename;
+};
+
+static void test_gnu_basename(void) {
+	struct named_path named = { "member" };
+	char *(*function)(const char *) = basename;
+	CHECK(strcmp(named.basename, "member") == 0, "a member named basename read '%s'", named.basename);
+	CHECK(strcmp(basename("/usr/local/lib/libretro"), "libretro") == 0, "basename of a path");
+	CHECK(strcmp(function("/usr/local/lib/"), "") == 0, "GNU basename of a path ending in a slash is empty");
+}
+
+/* The large file interfaces (_LARGEFILE64_SOURCE, which _GNU_SOURCE
+ * brings): the same functions as without 64, off_t being 64 bits. */
+static void test_large_file_interfaces(void) {
+	const char *path = "/tmp/ctest-large-file";
+	FILE *file = fopen64(path, "w+");
+	CHECK(file != NULL, "fopen64 opened %s", path);
+	if (!file)
+		return;
+	fputs("0123456789", file);
+	CHECK(fseeko64(file, 4, SEEK_SET) == 0, "fseeko64");
+	CHECK(ftello64(file) == 4, "ftello64 gave %lld", (long long)ftello64(file));
+	CHECK(fgetc(file) == '4', "the byte at 4");
+	CHECK(lseek64(fileno(file), 0, SEEK_END) == 10, "lseek64 to the end");
+	struct stat64 information;
+	CHECK(fstat64(fileno(file), &information) == 0 && information.st_size == 10, "fstat64");
+	CHECK(ftruncate64(fileno(file), 5) == 0, "ftruncate64");
+	CHECK(lstat64(path, &information) == 0 && information.st_size == 5, "lstat64 after ftruncate64");
+	fclose(file);
+	int descriptor = open64(path, O_RDONLY);
+	char byte = 0;
+	CHECK(descriptor >= 0 && pread64(descriptor, &byte, 1, 2) == 1 && byte == '2', "open64 and pread64");
+	if (descriptor >= 0)
+		close(descriptor);
+	unlink(path);
+}
+
 void test_system_extras(void) {
+	test_gnu_basename();
+	test_large_file_interfaces();
 	test_pipe_readable_bytes();
 	test_processor_caches();
 	test_avx_state();

@@ -1,11 +1,13 @@
 --- /dev/null
-+++ b/src/mesa/glapi/eglgl/libopengl_public.c
-@@ -0,0 +1,19 @@
++++ b/src/mesa/glapi/openglapi/libopengl_public.c
+@@ -0,0 +1,21 @@
 +/* Copyright (C) 2010 LunarG Inc.
 + * SPDX-License-Identifier: MIT
 + *
-+ * Authors:
-+ *    Chia-I Wu <olv@lunarg.com>
++ * libOpenGL: desktop OpenGL's entry points (GL 1.0 to 4.5, as libglvnd's
++ * libOpenGL exports them) for a system with EGL and no GLX, dispatched
++ * through the shared glapi as libGLESv2's are. Made from
++ * es2api/libgles2_public.c.
 + */
 +
 +#include "glapi/glapi_priv.h"

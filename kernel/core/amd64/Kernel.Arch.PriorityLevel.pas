@@ -19,21 +19,24 @@
 {
   x86-64 implementation of interrupt priority levels.
 
-  The priority level is stored directly in CR8, the task priority register.
   The local APIC holds off every interrupt whose vector's priority class
-  (vector div 16) is less than or equal to CR8, so an interrupt at level L
-  uses vectors L*16 .. L*16+15.
+  (vector div 16) is less than or equal to CR8 (the task priority
+  register seen through a control register), so an interrupt at level L
+  uses vectors L*16 .. L*16+15, and setting a level writes CR8.
 
-  CR8 is the local APIC's task priority register (bits 7..4) seen through
-  a control register. Some nested hypervisors lose a CR8 write when the
-  guest leaves for them next (the value from the exit before comes back),
-  so the HAL checks it once at start (ControlRegisterKeepsPriority) and
-  otherwise has the level kept in the APIC's register itself, whose
-  writes the hypervisor sees (KeepPriorityLevelInInterruptController).
+  The level itself is kept in the processor's block (TProcessor.
+  PriorityLevel, at GS:ProcessorPriorityLevelOffset; a variable until the
+  boot processor's block is in place), and CR8 is never read back. KVM on
+  AMD processors inside another hypervisor (Hyper-V, as on GitHub's
+  runners) can enter the guest with an old CR8 after a write it trapped,
+  so CR8 may say 15 at level 0, or 0 at level 15, until the next write.
+  An interrupt let through that way is held and raised again later
+  (Kernel.Interrupts, ArchPriorityRegisterMayBeStale).
 }
 unit Kernel.Arch.PriorityLevel;
 
 {$mode objfpc}
+{$asmmode intel}
 
 interface
 
@@ -41,85 +44,75 @@ function ArchGetPriorityLevel: Byte;
 procedure ArchSetPriorityLevel(Level: Byte);
 function ArchPriorityLevelOfVector(Vector: Byte): Byte;
 
-type
-  TReadPriorityRegister = function: Byte;
-  TWritePriorityRegister = procedure(Level: Byte);
+{ From now on the level is kept in the current processor's block, which
+  is in place on every processor before it sets a level (the boot
+  processor's level so far moves there). Once, on the boot processor,
+  right after its block was made current. }
+procedure ArchKeepPriorityLevelInProcessorBlocks;
 
-{ Whether a CR8 value written after one exit to a hypervisor is still
-  there after the next ones (always on real processors). Interrupts
-  disabled; the level is left as it was. }
-function ControlRegisterKeepsPriority: Boolean;
-{ From now on the level is read and written through Read and Write (the
-  interrupt controller's task priority register) instead of CR8, on
-  every processor. Interrupts disabled, at start. }
-procedure KeepPriorityLevelInInterruptController(Read: TReadPriorityRegister;
-  Write: TWritePriorityRegister);
-function PriorityLevelIsInInterruptController: Boolean;
+{ For a self test: sets only the masking register (CR8) to Level, as a
+  hypervisor bringing back an old value would. Interrupts disabled. }
+procedure ArchMakePriorityRegisterStale(Level: Byte);
+
+const
+  { Whether the masking register may disagree with the level for a
+    while (a hypervisor's doing), letting an interrupt through that the
+    level holds off. }
+  ArchPriorityRegisterMayBeStale = True;
 
 implementation
 
 uses
-  Kernel.Arch.Cpu;
+  Kernel.Arch.Cpu,
+  Kernel.Arch.ProcessorBlock;
 
 var
-  ReadRegister: TReadPriorityRegister = nil;
-  WriteRegister: TWritePriorityRegister = nil;
+  LevelIsInProcessorBlocks: Boolean = False;
+  LevelBeforeProcessorBlocks: Byte = 0;
+
+function ReadBlockLevel: Byte; assembler; nostackframe;
+asm
+  movzx eax, byte ptr gs:[ProcessorPriorityLevelOffset]
+end;
+
+procedure WriteBlockLevel(Level: Byte); assembler; nostackframe;
+asm
+  mov byte ptr gs:[ProcessorPriorityLevelOffset], dil
+end;
 
 function ArchGetPriorityLevel: Byte;
 begin
-  if ReadRegister <> nil then
-    Result := ReadRegister()
+  if LevelIsInProcessorBlocks then
+    Result := ReadBlockLevel
   else
-    Result := Byte(ReadTaskPriority);
+    Result := LevelBeforeProcessorBlocks;
 end;
 
+{ The level and CR8 change together, with interrupts held off: an
+  interrupt in between would end by setting both back to the level it
+  found, leaving CR8 and the level apart. }
 procedure ArchSetPriorityLevel(Level: Byte);
+var
+  WereEnabled: Boolean;
 begin
-  if WriteRegister <> nil then
-    WriteRegister(Level)
+  WereEnabled := SaveAndDisableInterrupts;
+  if LevelIsInProcessorBlocks then
+    WriteBlockLevel(Level)
   else
-    WriteTaskPriority(Level);
+    LevelBeforeProcessorBlocks := Level;
+  WriteTaskPriority(Level);
+  RestoreInterrupts(WereEnabled);
 end;
 
-{ CPUID always leaves for the hypervisor, under either virtualization
-  extension. }
-procedure LeaveForHypervisor;
-var
-  Registers: TCpuidResult;
+procedure ArchMakePriorityRegisterStale(Level: Byte);
 begin
-  ExecuteCpuid(0, 0, Registers);
+  WriteTaskPriority(Level);
 end;
 
-function ControlRegisterKeepsPriority: Boolean;
-const
-  MaskEverything = 15;
-var
-  Saved: Byte;
+procedure ArchKeepPriorityLevelInProcessorBlocks;
 begin
-  Saved := Byte(ReadTaskPriority);
-  WriteTaskPriority(MaskEverything);
-  LeaveForHypervisor;
-  WriteTaskPriority(Saved);
-  LeaveForHypervisor;
-  LeaveForHypervisor;
-  Result := Byte(ReadTaskPriority) = Saved;
-  WriteTaskPriority(Saved);
-end;
-
-procedure KeepPriorityLevelInInterruptController(Read: TReadPriorityRegister;
-  Write: TWritePriorityRegister);
-var
-  Level: Byte;
-begin
-  Level := Byte(ReadTaskPriority);
-  Write(Level);
-  ReadRegister := Read;
-  WriteRegister := Write;
-end;
-
-function PriorityLevelIsInInterruptController: Boolean;
-begin
-  Result := WriteRegister <> nil;
+  WriteBlockLevel(LevelBeforeProcessorBlocks);
+  LevelIsInProcessorBlocks := True;
 end;
 
 function ArchPriorityLevelOfVector(Vector: Byte): Byte;

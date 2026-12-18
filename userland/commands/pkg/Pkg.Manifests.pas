@@ -18,7 +18,8 @@
 
 {
   A package's manifest (+MANIFEST), as the ports tool writes it
-  (scripts/portstool/manifest.py describes the format): what the
+  (scripts/portstool/manifest.py describes the format, the escapes for
+  spaces in paths included): what the
   package is, what it needs, and every folder, file and link it
   installs, with each file's mode, size and SHA-256.
 }
@@ -121,7 +122,7 @@ begin
   if (Path = '') or (Path[1] = '/') then
     Exit(False);
   for Index := 1 to Length(Path) do
-    if Path[Index] <= ' ' then
+    if (Path[Index] < ' ') or (Path[Index] = #127) then
       Exit(False);
   Parts := Path.Split(['/']);
   for Index := 0 to High(Parts) do
@@ -138,6 +139,40 @@ begin
     if not (Text[Index] in ['0'..'9', 'a'..'f']) then
       Exit(False);
   Result := True;
+end;
+
+{ A path as the manifest writes it, one word: a space is \040 and a
+  backslash \134 (a backslash and three octal digits). }
+function DecodeManifestPath(const Word: string; Number: Integer): string;
+var
+  Index, Value, Digit: Integer;
+begin
+  if Pos('\', Word) = 0 then
+    Exit(Word);
+  Result := '';
+  Index := 1;
+  while Index <= Length(Word) do
+  begin
+    if Word[Index] <> '\' then
+    begin
+      Result := Result + Word[Index];
+      Inc(Index);
+      Continue;
+    end;
+    if Index + 3 > Length(Word) then
+      raise EManifestError.CreateFmt('line %d: a backslash needs three octal digits', [Number]);
+    Value := 0;
+    for Digit := 1 to 3 do
+    begin
+      if not (Word[Index + Digit] in ['0'..'7']) then
+        raise EManifestError.CreateFmt('line %d: a backslash needs three octal digits', [Number]);
+      Value := Value * 8 + Ord(Word[Index + Digit]) - Ord('0');
+    end;
+    if Value > 255 then
+      raise EManifestError.CreateFmt('line %d: an escape past 377', [Number]);
+    Result := Result + Chr(Value);
+    Inc(Index, 4);
+  end;
 end;
 
 { The first word of Line and the rest after one space. }
@@ -303,14 +338,14 @@ begin
   else if Key = 'license-file' then
   begin
     Need(1);
-    AppendText(LicenseFiles, Words[0]);
+    AppendText(LicenseFiles, DecodeManifestPath(Words[0], Number));
   end
   else if Key = 'dir' then
   begin
     Need(2);
     Entry.Kind := EntryDirectory;
     Entry.Mode := OctalMode(Words[0]);
-    Entry.Path := Words[1];
+    Entry.Path := DecodeManifestPath(Words[1], Number);
     AddEntry(Entry);
   end
   else if Key = 'file' then
@@ -323,15 +358,15 @@ begin
     if (Length(Words[2]) <> 64) or not IsLowerHex(Words[2]) then
       raise EManifestError.CreateFmt('line %d: a SHA-256 is 64 hex digits', [Number]);
     Entry.Sha256 := Words[2];
-    Entry.Path := Words[3];
+    Entry.Path := DecodeManifestPath(Words[3], Number);
     AddEntry(Entry);
   end
   else if Key = 'link' then
   begin
     Need(2);
     Entry.Kind := EntryLink;
-    Entry.Path := Words[0];
-    Entry.Target := Words[1];
+    Entry.Path := DecodeManifestPath(Words[0], Number);
+    Entry.Target := DecodeManifestPath(Words[1], Number);
     AddEntry(Entry);
   end
   else

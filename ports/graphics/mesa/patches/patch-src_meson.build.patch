@@ -1,11 +1,14 @@
 --- a/src/meson.build
 +++ b/src/meson.build
-@@ -138,6 +138,9 @@
+@@ -138,6 +138,12 @@
    if with_gles2 and not with_glvnd
      subdir('mesa/glapi/es2api')
    endif
-+  if with_opengl and get_option('egl-libgl') and with_glx == 'disabled' and not with_glvnd
-+    subdir('mesa/glapi/eglgl')
++  # Desktop OpenGL's entry points without GLX (libOpenGL, as libglvnd
++  # names it): for programs that link OpenGL and make their contexts
++  # with EGL.
++  if with_opengl and with_egl and with_glx == 'disabled' and not with_glvnd
++    subdir('mesa/glapi/openglapi')
 +  endif
    if with_tests
      subdir('mesa/main/tests')

@@ -1,0 +1,27 @@
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -186,6 +186,24 @@
+    HAVE_UNIX = 1
+ endif
+ 
++ifeq ($(HAVE_FPOS), 1)
++   # FreePascalOS: the frontend, the display server's windows (OpenGL
++   # through EGL, Vulkan through VK_FPOS_window_surface), the keyboard
++   # and mouse, game controllers (/dev/gamepads) and sound (/dev/audio)
++   DEFINES += -DHAVE_FPOS
++   OBJ += frontend/drivers/platform_fpos.o \
++          gfx/common/fpos_common.o \
++          input/drivers/fpos_input.o \
++          input/drivers_joypad/fpos_joypad.o \
++          audio/drivers/fpos_audio.o
++   ifeq ($(HAVE_EGL), 1)
++      OBJ += gfx/drivers_context/fpos_ctx.o
++   endif
++   ifeq ($(HAVE_VULKAN), 1)
++      OBJ += gfx/drivers_context/fpos_vk_ctx.o
++   endif
++endif
++
+ ifeq ($(HAVE_UNIX), 1)
+    OBJ += frontend/drivers/platform_unix.o
+ 

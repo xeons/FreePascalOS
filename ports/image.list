@@ -77,3 +77,7 @@ pcsx-rearmed
 melonds
 dosbox-pure
 prboom
+# RetroArch (libretro cores' frontend) with its menus' assets and a test
+# core (make retroarch-test), on x86-64 only (the Raspberry Pi boots
+# from a RAM disk). Skipped without the C toolchain.
+retroarch on x86_64

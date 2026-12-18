@@ -1,0 +1,604 @@
+--- /dev/null
++++ b/src/joystick/freepascalos/SDL_fposjoystick.c
+@@ -0,0 +1,601 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_JOYSTICK_FREEPASCALOS
++
++/*
++ * The system's game controllers (/dev/gamepads, <freepascalos/gamepads.h>).
++ *
++ * One descriptor carries every controller's events: Detect reads them,
++ * adds and removes devices, and sends the input of opened joysticks at
++ * once (the joystick lock is held there). Controllers of the standard
++ * layout (Xbox, PlayStation and the like, which the kernel's drivers
++ * translate) have SDL's gamepad buttons and axes in SDL's order, so
++ * their mapping is the driver's own (GetGamepadMapping) and their GUID
++ * is marked 'f' so that no database entry made for another driver's
++ * numbering takes it. Other HID game pads and joysticks keep their
++ * buttons, axes and hats in Linux's order, so the Linux entries of the
++ * mapping database (included for this driver) fit them.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <unistd.h>
++
++#include <freepascalos/gamepads.h>
++
++#include "../SDL_sysjoystick.h"
++#include "../SDL_joystick_c.h"
++
++typedef struct FPOS_JoystickDevice
++{
++    bool present;
++    struct fpos_gamepad_description description;
++    SDL_JoystickID instance_id;
++    SDL_GUID guid;
++    char path[32];
++    SDL_Joystick *joystick;
++    bool state_wanted;
++    Uint16 low_frequency_rumble;
++    Uint16 high_frequency_rumble;
++    Uint16 left_trigger_rumble;
++    Uint16 right_trigger_rumble;
++} FPOS_JoystickDevice;
++
++struct joystick_hwdata
++{
++    FPOS_JoystickDevice *device;
++};
++
++static int gamepads_fd = -1;
++static FPOS_JoystickDevice devices[FPOS_GAMEPAD_SLOTS];
++
++// The device_index'th present device, in slot order.
++static FPOS_JoystickDevice *FPOS_DeviceAt(int device_index)
++{
++    int slot;
++    for (slot = 0; slot < FPOS_GAMEPAD_SLOTS; slot++) {
++        if (devices[slot].present) {
++            if (device_index == 0) {
++                return &devices[slot];
++            }
++            device_index--;
++        }
++    }
++    return NULL;
++}
++
++static bool FPOS_IsStandard(const FPOS_JoystickDevice *device)
++{
++    return device->description.layout == FPOS_GAMEPAD_LAYOUT_STANDARD;
++}
++
++static void FPOS_AddDevice(int slot)
++{
++    FPOS_JoystickDevice *device;
++    struct fpos_gamepad_description description;
++
++    if (slot < 0 || slot >= FPOS_GAMEPAD_SLOTS) {
++        return;
++    }
++    if (fpos_gamepads_describe(gamepads_fd, slot, &description) < 0 || !description.connected) {
++        return;
++    }
++    device = &devices[slot];
++    if (device->present) {
++        if (device->description.generation == description.generation) {
++            return;
++        }
++        // Another controller took the slot before its removal was read
++        device->present = false;
++        SDL_PrivateJoystickRemoved(device->instance_id);
++    }
++    SDL_zerop(device);
++    device->description = description;
++    device->description.name[FPOS_GAMEPAD_NAME_LENGTH - 1] = '\0';
++    device->guid = SDL_CreateJoystickGUID((Uint16)description.bus, description.vendor, description.product,
++                                          description.version, NULL, description.name,
++                                          description.layout == FPOS_GAMEPAD_LAYOUT_STANDARD ? 'f' : 0, 0);
++    SDL_snprintf(device->path, sizeof(device->path), "/dev/gamepads/%d", slot);
++    device->instance_id = SDL_GetNextObjectID();
++    device->present = true;
++    SDL_PrivateJoystickAdded(device->instance_id);
++}
++
++static void FPOS_RemoveDevice(int slot)
++{
++    FPOS_JoystickDevice *device;
++
++    if (slot < 0 || slot >= FPOS_GAMEPAD_SLOTS || !devices[slot].present) {
++        return;
++    }
++    device = &devices[slot];
++    device->present = false;
++    if (device->joystick && device->joystick->hwdata) {
++        device->joystick->hwdata->device = NULL;
++    }
++    device->joystick = NULL;
++    SDL_PrivateJoystickRemoved(device->instance_id);
++}
++
++// The standard layout's triggers rest at 0; SDL's axes at -32768.
++static Sint16 FPOS_AxisValue(const FPOS_JoystickDevice *device, int axis, int value)
++{
++    if (FPOS_IsStandard(device) &&
++        (axis == FPOS_GAMEPAD_AXIS_LEFT_TRIGGER || axis == FPOS_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
++        value = (int)((Sint64)value * 65535 / FPOS_GAMEPAD_AXIS_MAXIMUM) - 32768;
++    }
++    if (value < SDL_JOYSTICK_AXIS_MIN) {
++        value = SDL_JOYSTICK_AXIS_MIN;
++    } else if (value > SDL_JOYSTICK_AXIS_MAX) {
++        value = SDL_JOYSTICK_AXIS_MAX;
++    }
++    return (Sint16)value;
++}
++
++static void FPOS_SendBattery(SDL_Joystick *joystick, int level, int state)
++{
++    SDL_PowerState power;
++    switch (state) {
++    case FPOS_GAMEPAD_BATTERY_DISCHARGING:
++        power = SDL_POWERSTATE_ON_BATTERY;
++        break;
++    case FPOS_GAMEPAD_BATTERY_CHARGING:
++        power = SDL_POWERSTATE_CHARGING;
++        break;
++    case FPOS_GAMEPAD_BATTERY_FULL:
++        power = SDL_POWERSTATE_CHARGED;
++        break;
++    case FPOS_GAMEPAD_BATTERY_WIRED:
++        power = SDL_POWERSTATE_NO_BATTERY;
++        break;
++    default:
++        power = SDL_POWERSTATE_UNKNOWN;
++        break;
++    }
++    SDL_SendJoystickPowerInfo(joystick, power, level);
++}
++
++static void FPOS_SendMotion(Uint64 timestamp, SDL_Joystick *joystick, SDL_SensorType type, int x, int y, int z)
++{
++    float data[3];
++    // Degrees a second (thousandths) as radians a second; thousandths of m/s².
++    const float scale = (type == SDL_SENSOR_GYRO) ? (SDL_PI_F / 180.0f / 1000.0f) : (1.0f / 1000.0f);
++    data[0] = (float)x * scale;
++    data[1] = (float)y * scale;
++    data[2] = (float)z * scale;
++    SDL_SendJoystickSensor(timestamp, joystick, type, timestamp, data, 3);
++}
++
++static void FPOS_SendEvent(const struct fpos_gamepad_event *event)
++{
++    FPOS_JoystickDevice *device;
++    SDL_Joystick *joystick;
++    Uint64 timestamp = SDL_GetTicksNS();
++
++    if (event->slot >= FPOS_GAMEPAD_SLOTS) {
++        return;
++    }
++    device = &devices[event->slot];
++    joystick = device->joystick;
++    if (!device->present || !joystick) {
++        return;
++    }
++    switch (event->kind) {
++    case FPOS_GAMEPAD_EVENT_BUTTON:
++        if (event->code < joystick->nbuttons) {
++            SDL_SendJoystickButton(timestamp, joystick, (Uint8)event->code, event->value != 0);
++        }
++        break;
++    case FPOS_GAMEPAD_EVENT_AXIS:
++        if (event->code < joystick->naxes) {
++            SDL_SendJoystickAxis(timestamp, joystick, (Uint8)event->code,
++                                 FPOS_AxisValue(device, event->code, event->value));
++        }
++        break;
++    case FPOS_GAMEPAD_EVENT_HAT:
++        if (event->code < joystick->nhats) {
++            SDL_SendJoystickHat(timestamp, joystick, (Uint8)event->code, (Uint8)event->value);
++        }
++        break;
++    case FPOS_GAMEPAD_EVENT_TOUCH:
++        if (joystick->ntouchpads > 0) {
++            SDL_SendJoystickTouchpad(timestamp, joystick, 0, event->code, event->value != 0,
++                                     (float)event->x / FPOS_GAMEPAD_TOUCH_MAXIMUM,
++                                     (float)event->y / FPOS_GAMEPAD_TOUCH_MAXIMUM, event->value ? 1.0f : 0.0f);
++        }
++        break;
++    case FPOS_GAMEPAD_EVENT_GYROSCOPE:
++        FPOS_SendMotion(timestamp, joystick, SDL_SENSOR_GYRO, event->x, event->y, event->z);
++        break;
++    case FPOS_GAMEPAD_EVENT_ACCELEROMETER:
++        FPOS_SendMotion(timestamp, joystick, SDL_SENSOR_ACCEL, event->x, event->y, event->z);
++        break;
++    case FPOS_GAMEPAD_EVENT_BATTERY:
++        FPOS_SendBattery(joystick, event->value, event->code);
++        break;
++    default:
++        break;
++    }
++}
++
++static void FPOS_JoystickDetect(void)
++{
++    struct fpos_gamepad_event events[64];
++    ssize_t bytes;
++    int count, index;
++
++    if (gamepads_fd < 0) {
++        return;
++    }
++    for (;;) {
++        bytes = read(gamepads_fd, events, sizeof(events));
++        if (bytes <= 0) {
++            break;
++        }
++        count = (int)(bytes / (ssize_t)sizeof(events[0]));
++        for (index = 0; index < count; index++) {
++            switch (events[index].kind) {
++            case FPOS_GAMEPAD_EVENT_CONNECTED:
++                FPOS_AddDevice(events[index].slot);
++                break;
++            case FPOS_GAMEPAD_EVENT_DISCONNECTED:
++                FPOS_RemoveDevice(events[index].slot);
++                break;
++            default:
++                FPOS_SendEvent(&events[index]);
++                break;
++            }
++        }
++        if (count < (int)SDL_arraysize(events)) {
++            break;
++        }
++    }
++}
++
++static bool FPOS_JoystickInit(void)
++{
++    SDL_zeroa(devices);
++    gamepads_fd = open(FPOS_GAMEPADS_PATH, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++    if (gamepads_fd < 0) {
++        // No controllers on this system (or no permission): no joysticks
++        return true;
++    }
++    // The open queues a connection event for each controller already there
++    FPOS_JoystickDetect();
++    return true;
++}
++
++static int FPOS_JoystickGetCount(void)
++{
++    int slot, count = 0;
++    for (slot = 0; slot < FPOS_GAMEPAD_SLOTS; slot++) {
++        if (devices[slot].present) {
++            count++;
++        }
++    }
++    return count;
++}
++
++static bool FPOS_JoystickIsDevicePresent(Uint16 vendor_id, Uint16 product_id, Uint16 version, const char *name)
++{
++    int slot;
++    (void)version;
++    (void)name;
++    for (slot = 0; slot < FPOS_GAMEPAD_SLOTS; slot++) {
++        if (devices[slot].present && devices[slot].description.vendor == vendor_id &&
++            devices[slot].description.product == product_id) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static const char *FPOS_JoystickGetDeviceName(int device_index)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++    return device ? device->description.name : NULL;
++}
++
++static const char *FPOS_JoystickGetDevicePath(int device_index)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++    return device ? device->path : NULL;
++}
++
++static int FPOS_JoystickGetDeviceSteamVirtualGamepadSlot(int device_index)
++{
++    (void)device_index;
++    return -1;
++}
++
++static int FPOS_JoystickGetDevicePlayerIndex(int device_index)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++    return device ? device->description.player : -1;
++}
++
++static void FPOS_JoystickSetDevicePlayerIndex(int device_index, int player_index)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++    if (device && player_index >= 0) {
++        device->description.player = player_index;
++        fpos_gamepads_set_player(gamepads_fd, (int)device->description.slot, player_index);
++    }
++}
++
++static SDL_GUID FPOS_JoystickGetDeviceGUID(int device_index)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++    SDL_GUID guid;
++    if (device) {
++        return device->guid;
++    }
++    SDL_zero(guid);
++    return guid;
++}
++
++static SDL_JoystickID FPOS_JoystickGetDeviceInstanceID(int device_index)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++    return device ? device->instance_id : 0;
++}
++
++static bool FPOS_JoystickOpen(SDL_Joystick *joystick, int device_index)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++    SDL_PropertiesID properties;
++    const Uint32 features = device ? device->description.features : 0;
++
++    if (!device) {
++        return SDL_SetError("No such game controller");
++    }
++    joystick->hwdata = (struct joystick_hwdata *)SDL_calloc(1, sizeof(*joystick->hwdata));
++    if (!joystick->hwdata) {
++        return false;
++    }
++    joystick->hwdata->device = device;
++    device->joystick = joystick;
++    joystick->nbuttons = (int)SDL_min(device->description.button_count, FPOS_GAMEPAD_MAXIMUM_BUTTONS);
++    joystick->naxes = (int)SDL_min(device->description.axis_count, FPOS_GAMEPAD_MAXIMUM_AXES);
++    joystick->nhats = (int)SDL_min(device->description.hat_count, FPOS_GAMEPAD_MAXIMUM_HATS);
++
++    if (features & FPOS_GAMEPAD_FEATURE_TOUCHPAD) {
++        SDL_PrivateJoystickAddTouchpad(joystick, (int)SDL_max(device->description.touch_count, 1));
++    }
++    if (features & FPOS_GAMEPAD_FEATURE_MOTION) {
++        SDL_PrivateJoystickAddSensor(joystick, SDL_SENSOR_GYRO, 250.0f);
++        SDL_PrivateJoystickAddSensor(joystick, SDL_SENSOR_ACCEL, 250.0f);
++    }
++    properties = SDL_GetJoystickProperties(joystick);
++    SDL_SetBooleanProperty(properties, SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, (features & FPOS_GAMEPAD_FEATURE_RUMBLE) != 0);
++    SDL_SetBooleanProperty(properties, SDL_PROP_JOYSTICK_CAP_TRIGGER_RUMBLE_BOOLEAN,
++                           (features & FPOS_GAMEPAD_FEATURE_TRIGGER_RUMBLE) != 0);
++    SDL_SetBooleanProperty(properties, SDL_PROP_JOYSTICK_CAP_RGB_LED_BOOLEAN, (features & FPOS_GAMEPAD_FEATURE_LIGHT_COLOR) != 0);
++    SDL_SetBooleanProperty(properties, SDL_PROP_JOYSTICK_CAP_PLAYER_LED_BOOLEAN,
++                           (features & FPOS_GAMEPAD_FEATURE_PLAYER_LIGHTS) != 0);
++
++    // SDL makes the joystick's arrays after Open: its state is sent at
++    // the first Update
++    device->state_wanted = true;
++    return true;
++}
++
++static FPOS_JoystickDevice *FPOS_OpenedDevice(SDL_Joystick *joystick)
++{
++    return joystick->hwdata ? joystick->hwdata->device : NULL;
++}
++
++static bool FPOS_SendRumble(FPOS_JoystickDevice *device)
++{
++    if (fpos_gamepads_set_rumble(gamepads_fd, (int)device->description.slot, device->low_frequency_rumble,
++                                 device->high_frequency_rumble, device->left_trigger_rumble,
++                                 device->right_trigger_rumble) < 0) {
++        return SDL_Unsupported();
++    }
++    return true;
++}
++
++static bool FPOS_JoystickRumble(SDL_Joystick *joystick, Uint16 low_frequency_rumble, Uint16 high_frequency_rumble)
++{
++    FPOS_JoystickDevice *device = FPOS_OpenedDevice(joystick);
++    if (!device || !(device->description.features & FPOS_GAMEPAD_FEATURE_RUMBLE)) {
++        return SDL_Unsupported();
++    }
++    device->low_frequency_rumble = low_frequency_rumble;
++    device->high_frequency_rumble = high_frequency_rumble;
++    return FPOS_SendRumble(device);
++}
++
++static bool FPOS_JoystickRumbleTriggers(SDL_Joystick *joystick, Uint16 left_rumble, Uint16 right_rumble)
++{
++    FPOS_JoystickDevice *device = FPOS_OpenedDevice(joystick);
++    if (!device || !(device->description.features & FPOS_GAMEPAD_FEATURE_TRIGGER_RUMBLE)) {
++        return SDL_Unsupported();
++    }
++    device->left_trigger_rumble = left_rumble;
++    device->right_trigger_rumble = right_rumble;
++    return FPOS_SendRumble(device);
++}
++
++static bool FPOS_JoystickSetLED(SDL_Joystick *joystick, Uint8 red, Uint8 green, Uint8 blue)
++{
++    FPOS_JoystickDevice *device = FPOS_OpenedDevice(joystick);
++    if (!device || !(device->description.features & FPOS_GAMEPAD_FEATURE_LIGHT_COLOR)) {
++        return SDL_Unsupported();
++    }
++    if (fpos_gamepads_set_color(gamepads_fd, (int)device->description.slot, red, green, blue) < 0) {
++        return SDL_Unsupported();
++    }
++    return true;
++}
++
++static bool FPOS_JoystickSendEffect(SDL_Joystick *joystick, const void *data, int size)
++{
++    (void)joystick;
++    (void)data;
++    (void)size;
++    return SDL_Unsupported();
++}
++
++static bool FPOS_JoystickSetSensorsEnabled(SDL_Joystick *joystick, bool enabled)
++{
++    FPOS_JoystickDevice *device = FPOS_OpenedDevice(joystick);
++    (void)enabled;
++    // The controller always reports its motion; SDL drops it while disabled
++    if (!device || !(device->description.features & FPOS_GAMEPAD_FEATURE_MOTION)) {
++        return SDL_Unsupported();
++    }
++    return true;
++}
++
++static void FPOS_JoystickUpdate(SDL_Joystick *joystick)
++{
++    FPOS_JoystickDevice *device = FPOS_OpenedDevice(joystick);
++    struct fpos_gamepad_state state;
++    Uint64 timestamp = SDL_GetTicksNS();
++    const Uint32 features = device ? device->description.features : 0;
++    int index;
++
++    // Detect sends the input as it comes; here only where everything was
++    // when the joystick was opened
++    if (!device || !device->state_wanted) {
++        return;
++    }
++    device->state_wanted = false;
++    if (fpos_gamepads_get_state(gamepads_fd, (int)device->description.slot, &state) == 0) {
++        for (index = 0; index < joystick->nbuttons; index++) {
++            SDL_SendJoystickButton(timestamp, joystick, (Uint8)index, ((state.buttons >> index) & 1) != 0);
++        }
++        for (index = 0; index < joystick->naxes; index++) {
++            SDL_SendJoystickAxis(timestamp, joystick, (Uint8)index, FPOS_AxisValue(device, index, state.axes[index]));
++        }
++        for (index = 0; index < joystick->nhats; index++) {
++            SDL_SendJoystickHat(timestamp, joystick, (Uint8)index, (Uint8)state.hats[index]);
++        }
++        if (features & FPOS_GAMEPAD_FEATURE_BATTERY) {
++            FPOS_SendBattery(joystick, state.battery_level, (int)state.battery_state);
++        }
++    }
++}
++
++static void FPOS_JoystickClose(SDL_Joystick *joystick)
++{
++    FPOS_JoystickDevice *device = FPOS_OpenedDevice(joystick);
++    if (device) {
++        if (device->low_frequency_rumble || device->high_frequency_rumble || device->left_trigger_rumble ||
++            device->right_trigger_rumble) {
++            device->low_frequency_rumble = device->high_frequency_rumble = 0;
++            device->left_trigger_rumble = device->right_trigger_rumble = 0;
++            FPOS_SendRumble(device);
++        }
++        device->joystick = NULL;
++    }
++    SDL_free(joystick->hwdata);
++    joystick->hwdata = NULL;
++}
++
++static void FPOS_JoystickQuit(void)
++{
++    if (gamepads_fd >= 0) {
++        close(gamepads_fd);
++    }
++    gamepads_fd = -1;
++    SDL_zeroa(devices);
++}
++
++static void FPOS_MapButton(SDL_InputMapping *mapping, const FPOS_JoystickDevice *device, Uint8 button)
++{
++    if (button < device->description.button_count) {
++        mapping->kind = EMappingKind_Button;
++        mapping->target = button;
++    }
++}
++
++static void FPOS_MapAxis(SDL_InputMapping *mapping, Uint8 axis)
++{
++    mapping->kind = EMappingKind_Axis;
++    mapping->target = axis;
++}
++
++static bool FPOS_JoystickGetGamepadMapping(int device_index, SDL_GamepadMapping *out)
++{
++    FPOS_JoystickDevice *device = FPOS_DeviceAt(device_index);
++
++    if (!device || !FPOS_IsStandard(device)) {
++        return false;
++    }
++    FPOS_MapButton(&out->a, device, FPOS_GAMEPAD_BUTTON_SOUTH);
++    FPOS_MapButton(&out->b, device, FPOS_GAMEPAD_BUTTON_EAST);
++    FPOS_MapButton(&out->x, device, FPOS_GAMEPAD_BUTTON_WEST);
++    FPOS_MapButton(&out->y, device, FPOS_GAMEPAD_BUTTON_NORTH);
++    FPOS_MapButton(&out->back, device, FPOS_GAMEPAD_BUTTON_BACK);
++    FPOS_MapButton(&out->guide, device, FPOS_GAMEPAD_BUTTON_GUIDE);
++    FPOS_MapButton(&out->start, device, FPOS_GAMEPAD_BUTTON_START);
++    FPOS_MapButton(&out->leftstick, device, FPOS_GAMEPAD_BUTTON_LEFT_STICK);
++    FPOS_MapButton(&out->rightstick, device, FPOS_GAMEPAD_BUTTON_RIGHT_STICK);
++    FPOS_MapButton(&out->leftshoulder, device, FPOS_GAMEPAD_BUTTON_LEFT_SHOULDER);
++    FPOS_MapButton(&out->rightshoulder, device, FPOS_GAMEPAD_BUTTON_RIGHT_SHOULDER);
++    FPOS_MapButton(&out->dpup, device, FPOS_GAMEPAD_BUTTON_DPAD_UP);
++    FPOS_MapButton(&out->dpdown, device, FPOS_GAMEPAD_BUTTON_DPAD_DOWN);
++    FPOS_MapButton(&out->dpleft, device, FPOS_GAMEPAD_BUTTON_DPAD_LEFT);
++    FPOS_MapButton(&out->dpright, device, FPOS_GAMEPAD_BUTTON_DPAD_RIGHT);
++    FPOS_MapButton(&out->misc1, device, FPOS_GAMEPAD_BUTTON_MISC);
++    FPOS_MapButton(&out->right_paddle1, device, FPOS_GAMEPAD_BUTTON_RIGHT_PADDLE1);
++    FPOS_MapButton(&out->left_paddle1, device, FPOS_GAMEPAD_BUTTON_LEFT_PADDLE1);
++    FPOS_MapButton(&out->right_paddle2, device, FPOS_GAMEPAD_BUTTON_RIGHT_PADDLE2);
++    FPOS_MapButton(&out->left_paddle2, device, FPOS_GAMEPAD_BUTTON_LEFT_PADDLE2);
++    FPOS_MapButton(&out->touchpad, device, FPOS_GAMEPAD_BUTTON_TOUCHPAD);
++    FPOS_MapAxis(&out->leftx, FPOS_GAMEPAD_AXIS_LEFT_X);
++    FPOS_MapAxis(&out->lefty, FPOS_GAMEPAD_AXIS_LEFT_Y);
++    FPOS_MapAxis(&out->rightx, FPOS_GAMEPAD_AXIS_RIGHT_X);
++    FPOS_MapAxis(&out->righty, FPOS_GAMEPAD_AXIS_RIGHT_Y);
++    FPOS_MapAxis(&out->lefttrigger, FPOS_GAMEPAD_AXIS_LEFT_TRIGGER);
++    FPOS_MapAxis(&out->righttrigger, FPOS_GAMEPAD_AXIS_RIGHT_TRIGGER);
++    return true;
++}
++
++SDL_JoystickDriver SDL_FREEPASCALOS_JoystickDriver = {
++    FPOS_JoystickInit,
++    FPOS_JoystickGetCount,
++    FPOS_JoystickDetect,
++    FPOS_JoystickIsDevicePresent,
++    FPOS_JoystickGetDeviceName,
++    FPOS_JoystickGetDevicePath,
++    FPOS_JoystickGetDeviceSteamVirtualGamepadSlot,
++    FPOS_JoystickGetDevicePlayerIndex,
++    FPOS_JoystickSetDevicePlayerIndex,
++    FPOS_JoystickGetDeviceGUID,
++    FPOS_JoystickGetDeviceInstanceID,
++    FPOS_JoystickOpen,
++    FPOS_JoystickRumble,
++    FPOS_JoystickRumbleTriggers,
++    FPOS_JoystickSetLED,
++    FPOS_JoystickSendEffect,
++    FPOS_JoystickSetSensorsEnabled,
++    FPOS_JoystickUpdate,
++    FPOS_JoystickClose,
++    FPOS_JoystickQuit,
++    FPOS_JoystickGetGamepadMapping,
++};
++
++#endif // SDL_JOYSTICK_FREEPASCALOS
