@@ -1,0 +1,184 @@
+# Sony PSP emulator (PPSSPP), a libretro core.
+
+[port]
+name = "ppsspp"
+version = "0.0.20261217"
+summary = "Sony PSP emulator (PPSSPP), a libretro core"
+description = """
+PPSSPP emulates Sony's PlayStation Portable, its MIPS Allegrex through
+a recompiler for x86-64 or AArch64 and its graphics through OpenGL,
+with its own high-level reimplementation of the PSP's firmware: no BIOS
+is needed.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/ppsspp_libretro.so to play its files (elf, iso, cso, chd, prx, pbp).
+"""
+homepage = "https://www.ppsspp.org"
+license = "GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND Apache-2.0 AND Zlib"
+license_files = ["LICENSE.TXT"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases of the core: a pinned commit's archive and the archives of the git submodules the libretro core needs (OpenXR-SDK and miniupnp for their headers only), versioned 0.0.DATE of that commit. FFmpeg off (no FFmpeg port: no video or AAC playback; ATRAC3 through its own decoder), Vulkan off, no networking helpers (UPnP, HTTPS)."
+
+[[sources]]
+url = "https://github.com/hrydgard/ppsspp/archive/cff8ff8fc30f6402ce731dc8cd92848865925974.tar.gz"
+filename = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974.tar.gz"
+sha256 = "f9bd1f8099adfe5bd41fe8b15898b7ecd30c66c7088074837aa2dcd90906b55f"
+size = 30941532
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974"
+
+[[sources]]
+url = "https://github.com/libretro/libretro-common/archive/4ed412f88fedd38750c898f75178b4f7d15274fb.tar.gz"
+filename = "libretro-common-4ed412f88fedd38750c898f75178b4f7d15274fb.tar.gz"
+sha256 = "4d4e8be52a3022b82c9170bf5cea78ad6c3309d4f23d15b6390432b6452c8f54"
+size = 4599694
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/libretro/libretro-common"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Kingcom/armips/archive/62adab4ef30da765f5cf22a451eb08a59c54dc8b.tar.gz"
+filename = "armips-62adab4ef30da765f5cf22a451eb08a59c54dc8b.tar.gz"
+sha256 = "f7a65102febb4811a336a06e6d93c7e84cc86548182d54e1b1b4e2bffe562f56"
+size = 230419
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/armips"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Kingcom/filesystem/archive/3f1c185ab414e764c694b8171d1c4d8c5c437517.tar.gz"
+filename = "filesystem-3f1c185ab414e764c694b8171d1c4d8c5c437517.tar.gz"
+sha256 = "cc1c5439d29031477868bdea25b68b4210dc8ed018bb63a65e708afe405db4e1"
+size = 163474
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/armips/ext/filesystem"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/hrydgard/glslang/archive/50e0708ec3a5c16020c4f845c654b80b8edb80bd.tar.gz"
+filename = "glslang-50e0708ec3a5c16020c4f845c654b80b8edb80bd.tar.gz"
+sha256 = "15941716c09bdb476e8eefcec24b8c8359e5e7bca3bfebe648b6a2206689c485"
+size = 3693855
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/glslang"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/KhronosGroup/SPIRV-Cross/archive/f11ba9f0b21ba8fc15153d50a2a1ae31ab1cf8f7.tar.gz"
+filename = "SPIRV-Cross-f11ba9f0b21ba8fc15153d50a2a1ae31ab1cf8f7.tar.gz"
+sha256 = "92b0458889ed77eac9892b3be5a41e3cf716849fd90f39632e159e555abf3d03"
+size = 2027619
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/SPIRV-Cross"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/facebook/zstd/archive/916e8e70b33317d469a41ee837e47317807815c8.tar.gz"
+filename = "zstd-916e8e70b33317d469a41ee837e47317807815c8.tar.gz"
+sha256 = "c6fef18ad5398c2d09fdacc58955ba5e8a088494b876aad9d8bb4d7258ead641"
+size = 2584920
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/zstd"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/google/cpu_features/archive/fd4ffc1632db7b4e763bd28ffa6fc9d761cf3587.tar.gz"
+filename = "cpu_features-fd4ffc1632db7b4e763bd28ffa6fc9d761cf3587.tar.gz"
+sha256 = "60b2e0e7adfbf40f0c69fb77ad197440a8435532285a83b19f99b4f886cca67a"
+size = 109050
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/cpu_features"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/RetroAchievements/rcheevos/archive/eea6461f172d37d36b0d56568f13a505e0a9fd86.tar.gz"
+filename = "rcheevos-eea6461f172d37d36b0d56568f13a505e0a9fd86.tar.gz"
+sha256 = "b7ef4553facaf2fc05d0231e0df6d5d19ac7f140dd47fa40b396107dad5618b0"
+size = 482440
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/rcheevos"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/rtissera/libchdr/archive/47d794151b2b64f6aba60304e6480f4f5a2bc24b.tar.gz"
+filename = "libchdr-47d794151b2b64f6aba60304e6480f4f5a2bc24b.tar.gz"
+sha256 = "ee1131e748a2c7d7559b7054540ebe49637433901f92071560df52e369f7c7af"
+size = 659167
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/libchdr"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/hrydgard/ppsspp-lua/archive/7648485f14e8e5ee45e8e39b1eb4d3206dbd405a.tar.gz"
+filename = "ppsspp-lua-7648485f14e8e5ee45e8e39b1eb4d3206dbd405a.tar.gz"
+sha256 = "ee31027159979d7be564e19710e10339179992f6d663d38337e78340dd31987b"
+size = 239843
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/lua"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/hrydgard/nanosvg/archive/478dbb8f7ed11c3d9b20b3986a8ee2283f483ef7.tar.gz"
+filename = "nanosvg-478dbb8f7ed11c3d9b20b3986a8ee2283f483ef7.tar.gz"
+sha256 = "0f5702795d506807c82a3d933827a3988cf4b9ffa6032cb67538de90791fc0a6"
+size = 298163
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/nanosvg"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Kethen/aemu_postoffice/archive/f9ac614f2962b7096beaf6d86bd00c727ce895a0.tar.gz"
+filename = "aemu_postoffice-f9ac614f2962b7096beaf6d86bd00c727ce895a0.tar.gz"
+sha256 = "316e4ed0cf631d91036f5ac1b3a766aac9fc684be68033bec1d52546d01b3b21"
+size = 817520
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/aemu_postoffice"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Tencent/rapidjson/archive/73063f5002612c6bf64fe24f851cd5cc0d83eef9.tar.gz"
+filename = "rapidjson-73063f5002612c6bf64fe24f851cd5cc0d83eef9.tar.gz"
+sha256 = "896eb817fb2bc62a0a84ca65fac3e3c385b410e6dbf70d69c411e25776663e39"
+size = 1054419
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/rapidjson"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/KhronosGroup/OpenXR-SDK/archive/be392bf6949adeeabad5082aa79d12aacbda781f.tar.gz"
+filename = "OpenXR-SDK-be392bf6949adeeabad5082aa79d12aacbda781f.tar.gz"
+sha256 = "f91007ec5cd5380184678cb282353a6b97b6ba2278ef4911e217472186a31762"
+size = 617434
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/OpenXR-SDK"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/miniupnp/miniupnp/archive/27d13ca9beeb5541f5fbf11959dced03dac39972.tar.gz"
+filename = "miniupnp-27d13ca9beeb5541f5fbf11959dced03dac39972.tar.gz"
+sha256 = "a07a32b2db1f6c5f2823847d47ba6e326b08fbcfe78690801fda9c3aeddf25a3"
+size = 464483
+extract_dir = "ppsspp-cff8ff8fc30f6402ce731dc8cd92848865925974/ext/miniupnp"
+strip_top_folder = true
+
+[dependencies]
+build = ["mesa"]
+host = ["cmake", "ninja"]
+run = ["libretro-core-info", "mesa"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DLIBRETRO=ON",
+    "-DUSE_FFMPEG=OFF",
+    "-DUSE_DISCORD=OFF",
+    "-DUSE_MINIUPNPC=OFF",
+    "-DHTTPS_NOT_AVAILABLE=ON",
+    "-DUSE_SYSTEM_LIBPNG=OFF",
+    "-DUSE_SYSTEM_LIBZIP=OFF",
+    "-DHEADLESS=OFF",
+    "-DUNITTEST=OFF",
+    "-DATLAS_TOOL=OFF",
+    "-DUSE_CCACHE=OFF",
+    "-DUSING_X11_VULKAN=OFF",
+    "-DUSE_WAYLAND_WSI=OFF",
+    "-DPPSSPP_NO_X11=ON",
+    "-DVULKAN=OFF",
+    "-DARMIPS_USE_STD_FILESYSTEM=ON",
+]
+
+[install]
+files = [{ from = "lib/ppsspp_libretro.so", to = "lib/libretro/ppsspp_libretro.so", mode = "0755" }]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/ppsspp_libretro.so"]

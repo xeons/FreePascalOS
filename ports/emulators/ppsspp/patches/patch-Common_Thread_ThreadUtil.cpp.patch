@@ -1,0 +1,15 @@
+--- a/Common/Thread/ThreadUtil.cpp
++++ b/Common/Thread/ThreadUtil.cpp
+@@ -57,9 +57,10 @@
+ #include <pthread.h>
+ #include <sys/types.h>
+ #include <unistd.h>
+-#if !PPSSPP_PLATFORM(SWITCH)
++// Only Linux's gettid below needs the system call numbers.
++#if PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(LINUX)
+ #include <sys/syscall.h>
+-#endif // !PPSSPP_PLATFORM(SWITCH)
++#endif
+ #endif
+ 
+ #if defined(__DragonFly__) || defined(__FreeBSD__) || defined(__OpenBSD__)

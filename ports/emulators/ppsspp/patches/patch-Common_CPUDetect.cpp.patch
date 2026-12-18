@@ -1,0 +1,14 @@
+--- a/Common/CPUDetect.cpp
++++ b/Common/CPUDetect.cpp
+@@ -67,7 +67,10 @@
+ 
+ #else  // !_WIN32
+ 
+-#ifdef _M_SSE
++// Any x86 processor GCC builds for: _M_SSE comes from SIMDHeaders.h, not
++// included yet, and the systems cpu_features knows (Linux, the BSDs) do
++// not use this path.
++#if defined(_M_SSE) || defined(__x86_64__) || defined(__i386__)
+ 
+ #include <emmintrin.h>
+ 

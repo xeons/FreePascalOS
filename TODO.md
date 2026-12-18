@@ -3867,7 +3867,11 @@ controllers: docs/architecture/game-controllers.md.
 - [x] Flycast (a package; loaded only)
 - [ ] Test content for Flycast: a Dreamcast program built in-tree (its
       HLE BIOS boots an ELF) drawing to the framebuffer
-- [ ] More open cores still: PPSSPP, DOSBox Pure's
+- [x] PPSSPP (a package; loaded only; FFmpeg off: no FFmpeg port, so
+      no PSP video or AAC)
+- [ ] Test content for PPSSPP: a PSP program built in-tree (an ELF with
+      sceDisplay imports) drawing to the framebuffer
+- [ ] More open cores still: DOSBox Pure's
       3dfx Voodoo through OpenGL, Dolphin and MAME (long builds;
       packages only)
 - [ ] Mupen64Plus-Next's ParaLLEl-RDP (Vulkan) and Beetle PSX's Vulkan

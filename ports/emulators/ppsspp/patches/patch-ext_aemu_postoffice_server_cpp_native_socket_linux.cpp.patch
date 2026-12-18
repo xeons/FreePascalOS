@@ -1,0 +1,11 @@
+--- a/ext/aemu_postoffice/server_cpp/native_socket_linux.cpp
++++ b/ext/aemu_postoffice/server_cpp/native_socket_linux.cpp
+@@ -180,7 +180,7 @@
+ 	setsockopt(accept_result, SOL_SOCKET, SO_SNDBUF, &sockopt, sizeof(sockopt));
+ 	setsockopt(accept_result, SOL_SOCKET, SO_RCVBUF, &sockopt, sizeof(sockopt));
+ 
+-	#ifndef __linux__
++	#ifdef SO_NOSIGPIPE // the BSDs'; Linux and others have MSG_NOSIGNAL
+ 	sockopt = 1;
+ 	setsockopt(accept_result, SOL_SOCKET, SO_NOSIGPIPE, &sockopt, sizeof(sockopt));
+ 	#endif

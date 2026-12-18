@@ -1,0 +1,15 @@
+--- a/ext/glew/CMakeLists.txt
++++ b/ext/glew/CMakeLists.txt
+@@ -25,6 +25,12 @@
+     add_library(Ext::GLEW ALIAS glew)
+     target_link_libraries(glew PUBLIC ${GLEW_GL_LIBRARIES})
+     target_compile_definitions(glew PUBLIC GLEW_STATIC)
++    # A system without X11 (PPSSPP_NO_X11): GLEW finds the functions
++    # through EGL, not GLX.
++    if(PPSSPP_NO_X11 AND NOT APPLE AND NOT WIN32)
++      target_compile_definitions(glew PUBLIC GLEW_EGL)
++      target_link_libraries(glew PUBLIC EGL)
++    endif()
+     target_include_directories(glew PUBLIC . ${GLEW_GL_INCLUDE_DIR})
+     set_target_properties(glew PROPERTIES
+       EXCLUDE_FROM_ALL ON

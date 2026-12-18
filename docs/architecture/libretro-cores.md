@@ -107,6 +107,7 @@ buffer:
 | melonDS | ARM to x86-64 | `fpos_allow_writable_code` before the code area is made executable |
 | DeSmuME | ARM to x86-64 (AsmJit) | `fpos_allow_writable_code` before the scratch area and AsmJit's memory are made executable |
 | SwanStation | MIPS to x86-64 (Xbyak) | `fpos_allow_writable_code` before the code buffer and the fastmem arena are mapped |
+| PPSSPP | MIPS Allegrex to x86-64 | both, in `retro_init` (it takes the writable-code path; its W^X path is for systems that refuse it) |
 | Flycast | SH-4 to x86-64 (Xbyak) | both, in `retro_init` (its code area is mapped writable and executable at once) |
 | Mupen64Plus-Next | MIPS to x86-64, ParaLLEl-RSP (GNU Lightning) | both, in a constructor that runs before the core's own (ParaLLEl-RSP compiles its thunks in one) |
 
@@ -225,6 +226,7 @@ VB) are only loaded (`--info`).
 | TIC-80 (tic-80) | TIC-80 carts | MIT AND others | yes | a Lua cart, sound |
 | ScummVM (scummvm) | adventure game engines | GPL-3.0-or-later AND others | no (package: 160 MiB) | its launcher without a game |
 | Flycast (flycast) | Dreamcast, NAOMI, Atomiswave | GPL-2.0-or-later AND others | no (package) | loaded only |
+| PPSSPP (ppsspp) | PlayStation Portable | GPL-2.0-or-later AND others | no (package) | loaded only |
 
 melonDS, DeSmuME, SwanStation and Mupen64Plus-Next are also run with
 their OpenGL renderers. The cores on the system disk take about 90 MiB.

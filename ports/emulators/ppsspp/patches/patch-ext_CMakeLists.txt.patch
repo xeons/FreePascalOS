@@ -1,0 +1,24 @@
+--- a/ext/CMakeLists.txt
++++ b/ext/CMakeLists.txt
+@@ -91,7 +91,9 @@
+ 	)
+ endif()
+ 
+-if(LINUX OR ANDROID OR MACOSX OR IOS OR BSD OR USE_LIBNX)
++# Any system with POSIX sockets (UNIX covers Linux, Android, the BSDs
++# and Apple's, and others such as FreePascalOS).
++if(UNIX OR USE_LIBNX)
+ 	list(APPEND aemu_postoffice_client_obj
+ 		aemu_postoffice/client/sock_impl_linux.c
+ 	)
+@@ -117,7 +119,9 @@
+ 	)
+ endif()
+ 
+-if(LINUX OR ANDROID OR MACOSX OR IOS OR BSD OR USE_LIBNX)
++# Any system with POSIX sockets (UNIX covers Linux, Android, the BSDs
++# and Apple's, and others such as FreePascalOS).
++if(UNIX OR USE_LIBNX)
+ 	list(APPEND aemu_postoffice_server_obj
+ 		aemu_postoffice/server_cpp/native_socket_linux.cpp
+ 	)

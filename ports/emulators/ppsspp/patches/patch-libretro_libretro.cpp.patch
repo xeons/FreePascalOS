@@ -1,0 +1,21 @@
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -1201,8 +1201,18 @@
+ // RetroLogCallback's handle, so retro_deinit() can remove it
+ static int log_callback_handle = -1;
+ 
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
++
+ void retro_init(void)
+ {
++#ifdef __freepascalos__
++   // The MIPS recompiler writes into its code space while it runs (the
++   // W^X path is for systems that refuse writable code).
++   fpos_allow_dynamic_code();
++   fpos_allow_writable_code();
++#endif
+    TimeInit();
+    SetCurrentThreadName("Main");
+    // The frontend scales the image itself.

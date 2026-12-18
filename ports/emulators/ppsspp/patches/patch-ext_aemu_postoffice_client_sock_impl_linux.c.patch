@@ -1,0 +1,11 @@
+--- a/ext/aemu_postoffice/client/sock_impl_linux.c
++++ b/ext/aemu_postoffice/client/sock_impl_linux.c
+@@ -155,7 +155,7 @@
+ 	setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sockopt, sizeof(sockopt));
+ 	setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &sockopt, sizeof(sockopt));
+ 
+-	#ifndef __linux__
++	#ifdef SO_NOSIGPIPE // the BSDs'; Linux and others have MSG_NOSIGNAL
+ 	sockopt = 1;
+ 	setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &sockopt, sizeof(sockopt));
+ 	#endif

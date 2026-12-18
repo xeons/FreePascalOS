@@ -105,3 +105,6 @@ scummvm - frames=120
 # Dreamcast (Flycast, a package): no freely licensed disc yet; loaded and
 # asked what it is.
 flycast - info
+# PSP (PPSSPP, a package): no freely licensed homebrew yet; loaded and
+# asked what it is.
+ppsspp - info
