@@ -59,6 +59,8 @@
 #                   command line and sign-in answers on the host (sample JSON)
 #   make game-libraries-test  Check GLFW, OpenAL Soft and LWJGL's natives in the
 #                   guest's graphical session (KVM)
+#   make retroarch-test  Check RetroArch's menus, a test core's video, audio,
+#                   keyboard and controller input in the graphical session (KVM)
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
 #                   docking, flow and table panels, split containers), the Tab
 #                   order, scroll ranges, edit filters, window frames and clicks
@@ -759,6 +761,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # The architecture notes' index (docs/Architecture.md) lists every section
@@ -813,6 +816,15 @@ openjdk-test: esp $(SYSTEM_DISK)
 .PHONY: game-libraries-test
 game-libraries-test: esp $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# RetroArch (ports/emulators/retroarch) in the graphical session: its
+# menus drawn, the port's test core run on the glcore, gl and vulkan
+# drivers, its tone heard on the output's monitor, keys and a virtual Xbox
+# 360 controller reaching it, the core's rumble reaching the controller;
+# also run by make test.
+.PHONY: retroarch-test
+retroarch-test: esp $(SYSTEM_DISK)
+	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The Media Player in the graphical session on clips the host's ffmpeg
 # makes (scripts/make-media-clips.py into build/media-clips): pictures,
