@@ -149,6 +149,12 @@ type
       processor went idle again with the tick it had been set for not
       taken yet), or a timer that runs a little fast (a hypervisor's). }
     EarlyClockInterruptCount: QWord;
+    { How late its clock interrupts came, in all: the time from when one
+      was set for to when it ran. The timer's own lateness (an emulator
+      whose main loop polled on through it, a long stretch with
+      interrupts off), which a sleep cannot end before; a lost wake-up
+      is a clock set for later, which shows as none. }
+    ClockInterruptLateNanoseconds: QWord;
     IdleStateEntries: array[0..MaximumIdleStates - 1] of QWord;
     { The timers set on it (Kernel.Timers), ordered by due time, the lock
       that protects them (taken with interrupts disabled) and the first

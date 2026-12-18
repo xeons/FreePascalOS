@@ -204,16 +204,65 @@ end;
 
 { --- Sleeping -------------------------------------------------------- }
 
+type
+  TClockLateness = array[0..MaximumProcessors - 1] of QWord;
+
+procedure RecordClockLateness(out Totals: TClockLateness);
+var
+  Index: LongWord;
+  Processor: PProcessor;
+begin
+  for Index := 0 to MaximumProcessors - 1 do
+  begin
+    Processor := ProcessorByIndex(Index);
+    if Processor <> nil then
+      Totals[Index] := Processor^.ClockInterruptLateNanoseconds
+    else
+      Totals[Index] := 0;
+  end;
+end;
+
+{ The most one processor's clock interrupts came late since Totals: time
+  a sleep could not end in, the kernel having set the clock on time. }
+function ClockLatenessSince(constref Totals: TClockLateness): QWord;
+var
+  Index: LongWord;
+  Processor: PProcessor;
+  Late: QWord;
+begin
+  Result := 0;
+  for Index := 0 to MaximumProcessors - 1 do
+  begin
+    Processor := ProcessorByIndex(Index);
+    if Processor = nil then
+      Continue;
+    Late := Processor^.ClockInterruptLateNanoseconds - Totals[Index];
+    if Late > Result then
+      Result := Late;
+  end;
+end;
+
+{ A sleep that overran by no more than the clock interrupts came late
+  passes, said in the log: the kernel set the clock on time and the
+  timer was late (QEMU's main loop polls on through a generic timer at
+  times, scripts/test-qemu-arm64.sh). A lost wake-up is a clock set for
+  later, which no lateness explains. }
 procedure CheckSleep(Milliseconds: QWord; Slack: QWord);
 var
   Start: QWord;
   Elapsed: QWord;
+  Lateness: TClockLateness;
+  Late: QWord;
+  Limit: QWord;
 begin
+  RecordClockLateness(Lateness);
   Start := ClockNanoseconds;
   SleepMilliseconds(Milliseconds);
   Elapsed := ClockNanoseconds - Start;
+  Late := ClockLatenessSince(Lateness);
   Check(Elapsed >= Milliseconds * NanosecondsPerMillisecond, 'sleep returned early');
-  if Elapsed > (Milliseconds + Slack) * NanosecondsPerMillisecond then
+  Limit := (Milliseconds + Slack) * NanosecondsPerMillisecond;
+  if Elapsed > Limit then
   begin
     { How long, before the panic: a lost clock interrupt shows as a
       fallback's length (the 1 s residual tick, the 4 s longest wait),
@@ -224,10 +273,12 @@ begin
     DebugWriteDecimal(Milliseconds);
     DebugWrite(' ms took ');
     DebugWriteDecimal(Elapsed div 1000);
-    DebugWriteLine(' us');
+    DebugWrite(' us; the clock interrupts came up to ');
+    DebugWriteDecimal(Late div 1000);
+    DebugWriteLine(' us after the time they were set for');
     DebugEndMessage;
   end;
-  Check(Elapsed <= (Milliseconds + Slack) * NanosecondsPerMillisecond, 'sleep took far too long');
+  Check(Elapsed <= Limit + Late, 'sleep took far too long');
 end;
 
 { Sleeps end when due, not at the next 10 ms tick: a sleep of 3 ms
@@ -239,13 +290,15 @@ const
 var
   Round: Integer;
   Start: QWord;
+  Lateness: TClockLateness;
 begin
   CheckSleep(200, 50);
   CheckSleep(1, 50);
+  RecordClockLateness(Lateness);
   Start := ClockNanoseconds;
   for Round := 1 to ShortSleeps do
     SleepMilliseconds(ShortSleepMilliseconds);
-  Check(ClockNanoseconds - Start < ShortSleeps * 8 * NanosecondsPerMillisecond,
+  Check(ClockNanoseconds - Start < ShortSleeps * 8 * NanosecondsPerMillisecond + ClockLatenessSince(Lateness),
     'short sleeps last a clock tick');
   ReportPassed('timed sleep');
 end;

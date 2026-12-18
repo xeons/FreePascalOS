@@ -133,7 +133,13 @@ Part of the architecture notes; the index of every section is in
   the interrupt was set for (`EarlyClockInterruptCount`: one already
   waiting when the processor went idle again and moved its time on, which
   a slow, busy virtual machine such as GitHub's runners sees about once a
-  wake-up, or a hypervisor's timer running a little fast): an idle QEMU guest takes about one a second
+  wake-up, or a hypervisor's timer running a little fast), and how late
+  they came in all, from the time each was set for
+  (`ClockInterruptLateNanoseconds`: QEMU's multi-threaded TCG at times
+  polls on through a generic timer set correctly for up to ~0.75 s, and
+  the kernel self test's sleep checks allow an overrun that lateness
+  explains, since a lost wake-up is a clock set too late and shows none):
+  an idle QEMU guest takes about one a second
   per idle processor rather than 100; what is left is due work (in the
   test machine, netlog's 100 ms poll and the services' timers). Kernel option `tickless=off` keeps
   the tick on idle processors too.
