@@ -17,7 +17,7 @@ license = "GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND Apache
 license_files = ["LICENSE.TXT"]
 maintainer = "FreePascalOS ports"
 categories = ["emulators"]
-status = "tested"
+status = "untested"
 architectures = ["x86_64", "aarch64"]
 notes = "No releases of the core: a pinned commit's archive and the archives of the git submodules the libretro core needs (OpenXR-SDK and miniupnp for their headers only), versioned 0.0.DATE of that commit. FFmpeg off (no FFmpeg port: no video or AAC playback; ATRAC3 through its own decoder), Vulkan off, no networking helpers (UPnP, HTTPS)."
 

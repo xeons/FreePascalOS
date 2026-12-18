@@ -17,7 +17,7 @@ license = "GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND BSL-1.0 AND MI
 license_files = ["LICENSE", "core/deps/xbyak/COPYRIGHT", "core/deps/libchdr/LICENSE.txt", "core/deps/asio/asio/LICENSE_1_0.txt", "core/deps/tinygettext/LICENSE.md"]
 maintainer = "FreePascalOS ports"
 categories = ["emulators"]
-status = "tested"
+status = "untested"
 architectures = ["x86_64", "aarch64"]
 notes = "No releases: a pinned commit's archive and the archives of the git submodules the libretro core needs (libchdr, asio, xbyak, tinygettext), versioned 0.0.DATE of that commit. The LZMA SDK in libchdr is public domain. Vulkan off (libretro-run gives OpenGL contexts only)."
 
