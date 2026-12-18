@@ -1,0 +1,29 @@
+--- a/core_info.c
++++ b/core_info.c
+@@ -1408,6 +1408,26 @@
+    dir_list_ok = dir_list_append(path_list->dir_list,
+          core_dir, exts, false, show_hidden_files, false, false);
+ 
++#if defined(__freepascalos__)
++   {
++      /* FreePascalOS: the user's own cores (~/.config/retroarch/cores)
++       * beside the system's packages */
++      char user_cores[PATH_MAX_LENGTH];
++      char application_data[PATH_MAX_LENGTH];
++      if (fill_pathname_application_data(application_data,
++               sizeof(application_data)))
++      {
++         fill_pathname_join(user_cores, application_data, "cores",
++               sizeof(user_cores));
++         if (     !string_is_equal(user_cores, core_dir)
++               && path_is_directory(user_cores)
++               && dir_list_append(path_list->dir_list, user_cores, exts,
++                  false, show_hidden_files, false, false))
++            dir_list_ok = true;
++      }
++   }
++#endif
++
+ #if defined(__WINRT__) || defined(WINAPI_FAMILY) && WINAPI_FAMILY == WINAPI_FAMILY_PHONE_APP
+    {
+       /* UWP: browse the optional packages for additional cores */

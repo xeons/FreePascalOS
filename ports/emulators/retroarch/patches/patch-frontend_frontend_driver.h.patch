@@ -1,0 +1,10 @@
+--- a/frontend/frontend_driver.h
++++ b/frontend/frontend_driver.h
+@@ -225,6 +225,7 @@
+ extern frontend_ctx_driver_t frontend_ctx_qnx;
+ extern frontend_ctx_driver_t frontend_ctx_darwin;
+ extern frontend_ctx_driver_t frontend_ctx_unix;
++extern frontend_ctx_driver_t frontend_ctx_fpos;
+ extern frontend_ctx_driver_t frontend_ctx_psp;
+ extern frontend_ctx_driver_t frontend_ctx_ps2;
+ extern frontend_ctx_driver_t frontend_ctx_ctr;

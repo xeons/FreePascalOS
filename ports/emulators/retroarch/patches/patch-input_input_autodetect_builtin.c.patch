@@ -1,0 +1,51 @@
+--- a/input/input_autodetect_builtin.c
++++ b/input/input_autodetect_builtin.c
+@@ -66,6 +66,38 @@
+ DECL_AXIS(r_y_plus,  -3) \
+ DECL_AXIS(r_y_minus, +3)
+ 
++#ifdef HAVE_FPOS
++/* FreePascalOS's standard controller layout (/dev/gamepads): SDL's
++ * gamepad buttons and axes, in SDL's order; the guide button opens the
++ * menu */
++#define FPOS_DEFAULT_BINDS \
++DECL_BTN_EX(a, 1, "East") \
++DECL_BTN_EX(b, 0, "South") \
++DECL_BTN_EX(x, 3, "North") \
++DECL_BTN_EX(y, 2, "West") \
++DECL_BTN_EX(start, 6, "Start") \
++DECL_BTN_EX(select, 4, "Back") \
++DECL_BTN_EX(up, 11, "D-Pad Up") \
++DECL_BTN_EX(down, 12, "D-Pad Down") \
++DECL_BTN_EX(left, 13, "D-Pad Left") \
++DECL_BTN_EX(right, 14, "D-Pad Right") \
++DECL_BTN_EX(l, 9, "Left Shoulder") \
++DECL_BTN_EX(r, 10, "Right Shoulder") \
++DECL_AXIS_EX(l2, +4, "Left Trigger") \
++DECL_AXIS_EX(r2, +5, "Right Trigger") \
++DECL_BTN_EX(l3, 7, "Left Stick") \
++DECL_BTN_EX(r3, 8, "Right Stick") \
++DECL_AXIS(l_x_plus,  +0) \
++DECL_AXIS(l_x_minus, -0) \
++DECL_AXIS(l_y_plus,  +1) \
++DECL_AXIS(l_y_minus, -1) \
++DECL_AXIS(r_x_plus,  +2) \
++DECL_AXIS(r_x_minus, -2) \
++DECL_AXIS(r_y_plus,  +3) \
++DECL_AXIS(r_y_minus, -3) \
++DECL_MENU(5)
++#endif
++
+ #if defined(DINGUX) && defined(HAVE_SDL_DINGUX)
+ #define DINGUX_SDL_DEFAULT_BINDS \
+ DECL_BTN_EX(a,           8, "A") \
+@@ -744,6 +776,9 @@
+ #ifdef HAVE_SDL2
+    DECL_AUTOCONF_DEVICE("Standard Gamepad", "sdl2", SDL2_DEFAULT_BINDS),
+ #endif
++#ifdef HAVE_FPOS
++   DECL_AUTOCONF_DEVICE("FreePascalOS Gamepad", "freepascalos", FPOS_DEFAULT_BINDS),
++#endif
+ #if defined(DINGUX) && defined(HAVE_SDL_DINGUX)
+    DECL_AUTOCONF_DEVICE("Dingux Gamepad", "sdl_dingux", DINGUX_SDL_DEFAULT_BINDS),
+ #endif

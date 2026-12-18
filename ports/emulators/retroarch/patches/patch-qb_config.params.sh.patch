@@ -1,0 +1,10 @@
+--- a/qb/config.params.sh
++++ b/qb/config.params.sh
+@@ -103,6 +103,7 @@
+ HAVE_DISPMANX=no           # Dispmanx video support
+ HAVE_SUNXI=no              # Sunxi video support
+ HAVE_WAYLAND=auto          # Wayland support
++HAVE_FPOS=auto             # FreePascalOS: display server windows, input, sound, game controllers
+ HAVE_LIBDECOR=auto         # libdecor support
+ C89_WAYLAND=no
+ CXX_WAYLAND=no

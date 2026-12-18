@@ -1,0 +1,475 @@
+--- /dev/null
++++ b/gfx/common/fpos_common.c
+@@ -0,0 +1,472 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#include <libretro.h>
++#include <compat/strl.h>
++
++#include "fpos_common.h"
++
++#include "../video_defines.h"
++#include "../../input/input_driver.h"
++#include "../../input/input_keymaps.h"
++#include "../../verbosity.h"
++
++fpos_window_data_t *fpos_window_data_current = NULL;
++
++static void fpos_set_key(fpos_window_data_t *data, unsigned code, bool down)
++{
++   if (code >= FPOS_COMMON_KEY_CODES)
++      return;
++   if (down)
++      data->key_state[code >> 3] |= (uint8_t)(1 << (code & 7));
++   else
++      data->key_state[code >> 3] &= (uint8_t)~(1 << (code & 7));
++}
++
++static uint16_t fpos_retro_modifiers(uint32_t modifiers)
++{
++   uint16_t mod = 0;
++   if (modifiers & FPOS_MODIFIER_SHIFT)
++      mod |= RETROKMOD_SHIFT;
++   if (modifiers & FPOS_MODIFIER_CONTROL)
++      mod |= RETROKMOD_CTRL;
++   if (modifiers & (FPOS_MODIFIER_ALT | FPOS_MODIFIER_ALT_GR))
++      mod |= RETROKMOD_ALT;
++   if (modifiers & FPOS_MODIFIER_SUPER)
++      mod |= RETROKMOD_META;
++   if (modifiers & FPOS_MODIFIER_NUM_LOCK)
++      mod |= RETROKMOD_NUMLOCK;
++   if (modifiers & FPOS_MODIFIER_CAPS_LOCK)
++      mod |= RETROKMOD_CAPSLOCK;
++   if (modifiers & FPOS_MODIFIER_SCROLL_LOCK)
++      mod |= RETROKMOD_SCROLLOCK;
++   return mod;
++}
++
++static void fpos_key_changed(fpos_window_data_t *data,
++      const struct fpos_window_message *message)
++{
++   const unsigned code   = message->code % FPOS_COMMON_KEY_CODES;
++   const bool down       = message->value != 0;
++   uint32_t character    = 0;
++   uint16_t mod          = fpos_retro_modifiers(message->modifiers);
++   enum retro_key key    = input_keymaps_translate_keysym_to_rk(code);
++
++   data->modifiers       = message->modifiers;
++   fpos_set_key(data, code, down);
++
++   /* Text: what the key types in the keyboard's layout; Ctrl or Alt with
++    * a key is a shortcut (AltGr types) */
++   if (     down
++         && message->character >= 32
++         && message->character != 127
++         && message->character <= 0x10FFFF
++         && !(message->modifiers & (FPOS_MODIFIER_CONTROL | FPOS_MODIFIER_ALT)))
++      character = message->character;
++
++   input_keyboard_event(down, key, character, mod, RETRO_DEVICE_KEYBOARD);
++}
++
++static int fpos_mouse_button_of(uint32_t button)
++{
++   switch (button)
++   {
++      case FPOS_BUTTON_LEFT:
++         return FPOS_MOUSE_LEFT;
++      case FPOS_BUTTON_RIGHT:
++         return FPOS_MOUSE_RIGHT;
++      case FPOS_BUTTON_MIDDLE:
++         return FPOS_MOUSE_MIDDLE;
++      case 4:
++         return FPOS_MOUSE_BUTTON_4;
++      case 5:
++         return FPOS_MOUSE_BUTTON_5;
++      default:
++         break;
++   }
++   return -1;
++}
++
++static void fpos_resize_surface(fpos_window_data_t *data,
++      int width, int height)
++{
++   if (width < 1)
++      width = 1;
++   if (height < 1)
++      height = 1;
++   if (     (unsigned)width  == data->width
++         && (unsigned)height == data->height)
++      return;
++   if (fpos_window_set_surface(&data->window, width, height) < 0)
++   {
++      RARCH_ERR("[FreePascalOS] The window's surface could not be made %dx%d.\n",
++            width, height);
++      return;
++   }
++   data->width   = (unsigned)width;
++   data->height  = (unsigned)height;
++   data->resized = true;
++}
++
++static void fpos_focus_changed(fpos_window_data_t *data, bool focused)
++{
++   data->focused = focused;
++   if (!focused)
++   {
++      /* Keys held when the keyboard went elsewhere are released there */
++      memset(data->key_state, 0, sizeof(data->key_state));
++      memset(data->mouse_buttons, 0, sizeof(data->mouse_buttons));
++      data->pointer_locked = false;
++   }
++   else if (data->pointer_lock_wanted)
++      fpos_window_set_pointer_lock(&data->window, 1);
++}
++
++static void fpos_handle_event(fpos_window_data_t *data,
++      const struct fpos_window_message *message)
++{
++   int button;
++
++   if (message->kind == FPOS_EVENT_SCALE_CHANGED && message->window == 0)
++   {
++      data->display.screen_width  = message->width;
++      data->display.screen_height = message->height;
++      data->display.dpi           = (uint32_t)message->value;
++      data->display.scale         = message->code;
++      return;
++   }
++   if (!data->created || message->window != data->window.number)
++      return;
++
++   switch (message->kind)
++   {
++      case FPOS_EVENT_KEY:
++         fpos_key_changed(data, message);
++         break;
++      case FPOS_EVENT_POINTER_MOVE:
++         if (message->flags & FPOS_POINTER_MOVE_LOCKED)
++         {
++            /* Locked: the device's own motion */
++            data->mouse_delta_x += message->width;
++            data->mouse_delta_y += message->height;
++         }
++         else
++         {
++            if (data->mouse_inside)
++            {
++               data->mouse_delta_x += message->left - data->mouse_x;
++               data->mouse_delta_y += message->top  - data->mouse_y;
++            }
++            data->mouse_x       = message->left;
++            data->mouse_y       = message->top;
++            data->mouse_inside  = true;
++         }
++         break;
++      case FPOS_EVENT_POINTER_BUTTON:
++         button = fpos_mouse_button_of(message->code);
++         if (!data->pointer_locked)
++         {
++            data->mouse_x      = message->left;
++            data->mouse_y      = message->top;
++            data->mouse_inside = true;
++         }
++         if (button >= 0)
++            data->mouse_buttons[button] = message->value != 0;
++         break;
++      case FPOS_EVENT_WHEEL:
++         if (message->code == FPOS_WHEEL_HORIZONTAL)
++         {
++            if (message->value > 0)
++               data->wheel_left  = true;
++            else if (message->value < 0)
++               data->wheel_right = true;
++         }
++         else if (message->value > 0)
++            data->wheel_up       = true;
++         else if (message->value < 0)
++            data->wheel_down     = true;
++         break;
++      case FPOS_EVENT_POINTER_LEAVE:
++         data->mouse_inside = false;
++         break;
++      case FPOS_EVENT_RESIZED:
++         fpos_resize_surface(data, message->surface_width, message->surface_height);
++         break;
++      case FPOS_EVENT_ACTIVATED:
++         fpos_focus_changed(data, message->value != 0);
++         break;
++      case FPOS_EVENT_CLOSE_REQUESTED:
++         data->quit = true;
++         break;
++      case FPOS_EVENT_SCALE_CHANGED:
++         data->window.scale = message->code;
++         break;
++      case FPOS_EVENT_VISIBILITY_CHANGED:
++         data->visible = message->value != 0;
++         break;
++      case FPOS_EVENT_POINTER_LOCK:
++         data->pointer_locked = message->value != 0;
++         break;
++      default:
++         break;
++   }
++}
++
++bool fpos_window_data_connect(fpos_window_data_t *data)
++{
++   if (data->connected)
++      return true;
++   if (fpos_display_connect(&data->display) < 0)
++   {
++      RARCH_ERR("[FreePascalOS] No display server to connect to.\n");
++      return false;
++   }
++   data->connected = true;
++   return true;
++}
++
++static bool fpos_make_window(fpos_window_data_t *data,
++      unsigned width, unsigned height, const char *title)
++{
++   const uint32_t scale = data->display.scale ? data->display.scale : 100;
++   char text[FPOS_WINDOW_TITLE_CAPACITY];
++   /* The client area in logical units, centred on the first display */
++   int32_t logical_width  = (int32_t)(width  * 100 + scale / 2) / (int32_t)scale;
++   int32_t logical_height = (int32_t)(height * 100 + scale / 2) / (int32_t)scale;
++   int32_t screen_width   = (int32_t)(data->display.screen_width  * 100) / (int32_t)scale;
++   int32_t screen_height  = (int32_t)(data->display.screen_height * 100) / (int32_t)scale;
++   int32_t left           = (screen_width  - logical_width)  / 2;
++   int32_t top            = (screen_height - logical_height) / 2;
++
++   if (left < 0)
++      left = 0;
++   if (top < 0)
++      top  = 0;
++   strlcpy(text, title ? title : "RetroArch", sizeof(text));
++   if (fpos_window_create(&data->display, left, top, (int32_t)width, (int32_t)height,
++            text, FPOS_WINDOW_FRAMED | FPOS_WINDOW_RESIZABLE, &data->window) < 0)
++   {
++      RARCH_ERR("[FreePascalOS] The window could not be made.\n");
++      return false;
++   }
++   data->created = true;
++   data->width   = width;
++   data->height  = height;
++   fpos_window_data_current = data;
++   return true;
++}
++
++bool fpos_window_data_screen_size(fpos_window_data_t *data,
++      unsigned *width, unsigned *height)
++{
++   if (data->display.screen_width <= 0 || data->display.screen_height <= 0)
++      return false;
++   *width  = (unsigned)data->display.screen_width;
++   *height = (unsigned)data->display.screen_height;
++   return true;
++}
++
++bool fpos_window_data_set_mode(fpos_window_data_t *data,
++      unsigned width, unsigned height, bool fullscreen, const char *title)
++{
++   unsigned screen_width  = 0;
++   unsigned screen_height = 0;
++
++   if (!fpos_window_data_connect(data))
++      return false;
++   fpos_window_data_screen_size(data, &screen_width, &screen_height);
++
++   /* A full screen of another size: the display is given that mode
++    * (one of its list), and the window covers it */
++   if (     fullscreen
++         && width && height
++         && (width != screen_width || height != screen_height))
++   {
++      struct fpos_screen_description description;
++      if (fpos_display_set_mode(&data->display, 0, (int32_t)width, (int32_t)height,
++               &description) && description.width == (int32_t)width
++            && description.height == (int32_t)height)
++      {
++         data->display_mode_changed = true;
++         screen_width               = width;
++         screen_height              = height;
++      }
++      else
++         RARCH_WARN("[FreePascalOS] The display has no mode %ux%u: full screen at its own.\n",
++               width, height);
++   }
++   if (fullscreen && screen_width && screen_height)
++   {
++      width  = screen_width;
++      height = screen_height;
++   }
++   if (!width || !height)
++   {
++      width  = 640;
++      height = 480;
++   }
++
++   if (!data->created)
++   {
++      if (!fpos_make_window(data, width, height, title))
++         return false;
++      fpos_window_show(&data->window, 1);
++      fpos_window_activate(&data->window);
++      data->visible = true;
++   }
++   else if (!fullscreen && !data->fullscreen)
++      fpos_resize_surface(data, (int)width, (int)height);
++
++   if (fullscreen != data->fullscreen)
++   {
++      if (fullscreen)
++      {
++         data->windowed_width  = data->width;
++         data->windowed_height = data->height;
++         fpos_window_manage(&data->window, FPOS_MANAGE_FULL_SCREEN);
++      }
++      else
++      {
++         fpos_window_manage(&data->window, FPOS_MANAGE_LEAVE_FULL_SCREEN);
++         if (data->windowed_width && data->windowed_height)
++            fpos_resize_surface(data, (int)data->windowed_width,
++                  (int)data->windowed_height);
++      }
++      data->fullscreen = fullscreen;
++   }
++   /* The server's answers (the full screen's size among them) */
++   fpos_window_data_pump(data);
++   data->resized = false;
++   return true;
++}
++
++void fpos_window_data_destroy(fpos_window_data_t *data)
++{
++   if (data->created)
++   {
++      if (data->pointer_lock_wanted)
++         fpos_window_set_pointer_lock(&data->window, 0);
++      fpos_window_destroy(&data->window);
++      data->created = false;
++   }
++   if (data->connected)
++   {
++      fpos_display_disconnect(&data->display);
++      data->connected = false;
++   }
++   if (fpos_window_data_current == data)
++      fpos_window_data_current = NULL;
++}
++
++void fpos_window_data_pump(fpos_window_data_t *data)
++{
++   struct fpos_window_message message;
++
++   if (!data->connected)
++      return;
++   while (fpos_display_next_event(&data->display, &message))
++   {
++      fpos_handle_event(data, &message);
++      fpos_message_release(&message);
++   }
++   if (data->display.broken)
++      data->quit = true;
++}
++
++void fpos_window_data_check(fpos_window_data_t *data, bool *quit,
++      bool *resize, unsigned *width, unsigned *height)
++{
++   fpos_window_data_pump(data);
++   *quit = data->quit;
++   if (data->resized)
++   {
++      *resize       = true;
++      data->resized = false;
++   }
++   *width  = data->width;
++   *height = data->height;
++}
++
++void fpos_window_data_set_title(fpos_window_data_t *data, const char *title)
++{
++   char text[FPOS_WINDOW_TITLE_CAPACITY];
++   if (!data->created || !title)
++      return;
++   strlcpy(text, title, sizeof(text));
++   fpos_window_set_title(&data->window, text);
++}
++
++void fpos_window_data_show_pointer(fpos_window_data_t *data, bool show)
++{
++   if (!data->created || data->pointer_hidden == !show)
++      return;
++   data->pointer_hidden = !show;
++   fpos_window_set_pointer_shape(&data->window,
++         show ? FPOS_POINTER_ARROW : FPOS_POINTER_HIDDEN);
++}
++
++void fpos_window_data_lock_pointer(fpos_window_data_t *data, bool lock)
++{
++   if (!data->created || data->pointer_lock_wanted == lock)
++      return;
++   data->pointer_lock_wanted = lock;
++   if (!lock)
++      data->pointer_locked   = false;
++   fpos_window_set_pointer_lock(&data->window, lock ? 1 : 0);
++}
++
++float fpos_window_data_refresh_rate(fpos_window_data_t *data)
++{
++   /* The server presents at the display's rate, which it does not tell
++    * yet: 60 Hz, what its displays run at */
++   (void)data;
++   return 60.0f;
++}
++
++void fpos_window_data_get_metrics(fpos_window_data_t *data,
++      unsigned type, float *value, bool *ok)
++{
++   const float dpi = data->display.dpi ? (float)data->display.dpi : 96.0f;
++   *ok = true;
++   switch (type)
++   {
++      case DISPLAY_METRIC_MM_WIDTH:
++         *value = (float)data->display.screen_width  * 25.4f / dpi;
++         break;
++      case DISPLAY_METRIC_MM_HEIGHT:
++         *value = (float)data->display.screen_height * 25.4f / dpi;
++         break;
++      case DISPLAY_METRIC_DPI:
++         *value = dpi;
++         break;
++      case DISPLAY_METRIC_PIXEL_WIDTH:
++         *value = (float)data->display.screen_width;
++         break;
++      case DISPLAY_METRIC_PIXEL_HEIGHT:
++         *value = (float)data->display.screen_height;
++         break;
++      default:
++         *value = 0.0f;
++         *ok    = false;
++         break;
++   }
++}
