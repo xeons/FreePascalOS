@@ -220,6 +220,12 @@ begin
   Check('rumble reaches the pad', AwaitOutputHex(Handle) = '000800FF40000000');
   Gamepads.SetPlayer(Slot, 3);
   Check('player 4''s lights', AwaitOutputHex(Handle) = '010309');
+  { Motors left running stop when the open that started them closes }
+  Second.SetRumble(Slot, $8000, 0);
+  Check('a second reader''s rumble', AwaitOutputHex(Handle) = '0008008000000000');
+  Second.Free;
+  Second := nil;
+  Check('closing it stops the motors', AwaitOutputHex(Handle) = '0008000000000000');
   Injector.Disconnect(Handle);
   Second.Free;
 end;

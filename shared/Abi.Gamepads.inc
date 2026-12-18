@@ -49,7 +49,8 @@
     in the slot is (Connected 0 if none).
   - ControlGamepadGetState: TAbiGamepadState, everything it reports now.
   - ControlGamepadSetRumble: TAbiGamepadRumble, its motors (until set
-    again; the controller may stop by itself after a few seconds).
+    again, or until the open that set them is closed; the controller
+    may stop by itself after a few seconds).
   - ControlGamepadSetLights: TAbiGamepadLights, its light bar colour and
     player number.
   - ControlGamepadListConnected (CallControlHandle): the connected

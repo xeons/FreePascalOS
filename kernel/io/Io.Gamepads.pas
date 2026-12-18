@@ -102,6 +102,10 @@ type
     State: TAbiGamepadState;
     Routines: TGamepadOutputRoutines;
     Context: Pointer;
+    { The open whose rumble the motors run with (nil: stopped), so that
+      closing it stops them: a game that exits or crashes mid-rumble
+      leaves no pad shaking. }
+    RumbleOwner: Pointer;
   end;
 
   PGamepadReader = ^TGamepadReader;
@@ -276,6 +280,7 @@ begin
       Slots[Slot].State := State;
       Slots[Slot].State.Slot := LongWord(Slot);
       Slots[Slot].Routines := Routines;
+      Slots[Slot].RumbleOwner := nil;
       Slots[Slot].Context := Context;
       QueueForEveryone(Slot, GamepadEventConnected, 0, 0);
       Result := Slot;
@@ -362,6 +367,26 @@ begin
   Result := ErrorNone;
 end;
 
+{ Stops the motors an open left running (Lock held). }
+procedure StopRumbleOf(Reader: PGamepadReader);
+var
+  Slot: LongInt;
+  Stop: TAbiGamepadRumble;
+begin
+  for Slot := 0 to GamepadSlots - 1 do
+    if Slots[Slot].InUse and (Slots[Slot].RumbleOwner = Pointer(Reader)) then
+    begin
+      Slots[Slot].RumbleOwner := nil;
+      Stop.Slot := LongWord(Slot);
+      Stop.LowFrequency := 0;
+      Stop.HighFrequency := 0;
+      Stop.LeftTrigger := 0;
+      Stop.RightTrigger := 0;
+      if Assigned(Slots[Slot].Routines.Rumble) then
+        Slots[Slot].Routines.Rumble(Slots[Slot].Context, Stop);
+    end;
+end;
+
 function CloseGamepads(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
   Reader: PGamepadReader;
@@ -372,6 +397,7 @@ begin
   if Reader = nil then
     Exit;
   PreviousLevel := AcquireSpinLock(Lock);
+  StopRumbleOf(Reader);
   if Reader^.Previous = nil then
     Readers := Reader^.Next
   else
@@ -525,13 +551,21 @@ begin
   ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
+function RumbleRunning(const Rumble: TAbiGamepadRumble): Boolean;
+begin
+  Result := (Rumble.LowFrequency <> 0) or (Rumble.HighFrequency <> 0) or (Rumble.LeftTrigger <> 0) or
+    (Rumble.RightTrigger <> 0);
+end;
+
 function SetSlotRumble(var Request: TIoRequest): LongInt;
 var
   Slot: LongInt;
   PreviousLevel: TPriorityLevel;
+  Rumble: PAbiGamepadRumble;
 begin
   if not SlotOfRecord(Request.Buffer, Request.Length, SizeOf(TAbiGamepadRumble), Slot) then
     Exit(ErrorInvalidArgument);
+  Rumble := PAbiGamepadRumble(Request.Buffer);
   Result := ErrorNone;
   PreviousLevel := AcquireSpinLock(Lock);
   if not Slots[Slot].InUse then
@@ -539,7 +573,13 @@ begin
   else if not Assigned(Slots[Slot].Routines.Rumble) then
     Result := ErrorUnsupported
   else
-    Slots[Slot].Routines.Rumble(Slots[Slot].Context, PAbiGamepadRumble(Request.Buffer)^);
+  begin
+    Slots[Slot].Routines.Rumble(Slots[Slot].Context, Rumble^);
+    if RumbleRunning(Rumble^) then
+      Slots[Slot].RumbleOwner := Request.OpenFile^.Context
+    else
+      Slots[Slot].RumbleOwner := nil;
+  end;
   ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
