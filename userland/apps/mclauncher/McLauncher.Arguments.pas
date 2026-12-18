@@ -28,7 +28,9 @@
     -Dos.name=Linux                LWJGL knows Windows, macOS, Linux and
                                    FreeBSD only; the system is a Unix it
                                    treats as Linux
-    -Dorg.lwjgl.librarypath=...    /usr/local/lib/lwjgl (the lwjgl port)
+    -Dorg.lwjgl.librarypath=...    /usr/local/lib/lwjgl/RELEASE: the
+                                   natives of the version's LWJGL
+                                   (the lwjgl and lwjgl343 ports)
     -Dorg.lwjgl.opengl.contextAPI=EGL
                                    OpenGL's functions through Mesa's EGL
     -Dorg.lwjgl.system.allocator=system
@@ -53,9 +55,14 @@ uses
 const
   LauncherName = 'freepascalos-launcher';
   LauncherVersion = '1.0';
-  SystemLwjglFolder = '/usr/local/lib/lwjgl';
-  { The LWJGL release of the system's native libraries (the lwjgl port). }
-  SystemLwjglVersion = '3.4.1';
+  { Where the LWJGL releases' native libraries are, a folder each. }
+  SystemLwjglRoot = '/usr/local/lib/lwjgl';
+  { The LWJGL releases the system has natives of: 3.4.1 with GLFW (the
+    lwjgl port), 3.4.3 with SDL 3, shaderc, SPIRV-Cross and VMA too
+    (lwjgl343). }
+  SystemLwjglReleases: array[0..1] of TSystemLwjgl = (
+    (Release: '3.4.1'; HasSdl: False; Games: 'Minecraft 26.1 to 26.2'),
+    (Release: '3.4.3'; HasSdl: True; Games: 'Minecraft 26.3 and later'));
 
 type
   TPlaceholder = record
@@ -90,8 +97,11 @@ function ClassPathOf(constref Details: TVersionDetails; const LibrariesFolder, C
 { The placeholders a version's arguments use. }
 function LaunchPlaceholders(constref Details: TVersionDetails; constref Choices: TLaunchChoices): TPlaceholders;
 
-{ The system's own VM options (above). }
-function SystemJvmOptions: TStringArray;
+{ The folder of the natives of Details' LWJGL. }
+function SystemLwjglFolder(constref Details: TVersionDetails): string;
+
+{ The system's own VM options (above) for Details. }
+function SystemJvmOptions(constref Details: TVersionDetails): TStringArray;
 
 { The arguments after the java program's name. }
 function GameCommandLine(constref Details: TVersionDetails; constref Choices: TLaunchChoices): TStringArray;
@@ -196,11 +206,16 @@ begin
   AddPlaceholder(Result, 'path', Choices.LoggingConfigPath);
 end;
 
-function SystemJvmOptions: TStringArray;
+function SystemLwjglFolder(constref Details: TVersionDetails): string;
+begin
+  Result := SystemLwjglRoot + '/' + LwjglRelease(Details.LwjglVersion);
+end;
+
+function SystemJvmOptions(constref Details: TVersionDetails): TStringArray;
 begin
   Result := nil;
   Append(Result, '-Dos.name=Linux');
-  Append(Result, '-Dorg.lwjgl.librarypath=' + SystemLwjglFolder);
+  Append(Result, '-Dorg.lwjgl.librarypath=' + SystemLwjglFolder(Details));
   Append(Result, '-Dorg.lwjgl.opengl.contextAPI=EGL');
   Append(Result, '-Dorg.lwjgl.system.allocator=system');
   Append(Result, '-Dio.netty.transport.noNative=true');
@@ -220,7 +235,7 @@ begin
     Memory := 512;
   Append(Result, '-Xmx' + IntToStr(Memory) + 'm');
   Append(Result, '-Xms' + IntToStr(Memory div 4) + 'm');
-  Options := SystemJvmOptions;
+  Options := SystemJvmOptions(Details);
   for Index := 0 to High(Options) do
     Append(Result, Options[Index]);
   for Index := 0 to High(Details.JvmArguments) do

@@ -226,10 +226,17 @@ begin
   CheckText('the logging argument', Details.LoggingArgument, '-Dlog4j.configurationFile=${path}');
   CheckText('the logging file', Details.LoggingFile.Path, 'client-1.21.2.xml');
   CheckText('its LWJGL', Details.LwjglVersion, '3.4.1');
-  CheckText('the system''s LWJGL runs it', UnsupportedBecause(Details, SystemLwjglVersion), '');
-  Check('another LWJGL does not', UnsupportedBecause(Details, '3.3.3') <> '');
+  CheckText('the system''s LWJGL runs it', UnsupportedBecause(Details, SystemLwjglReleases), '');
+  CheckText('its natives'' folder', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/3.4.1');
+  Details.LwjglVersion := '3.3.3';
+  Check('another LWJGL does not', Pos('3.4.1 (Minecraft 26.1 to 26.2) and 3.4.3 (Minecraft 26.3 and later)',
+    UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
+  Details.LwjglVersion := '3.4.1';
   Details.UsesSdl := True;
-  Check('nor SDL3', Pos('SDL3', UnsupportedBecause(Details, SystemLwjglVersion)) > 0);
+  Check('nor SDL3 on 3.4.1, whose natives have no SDL',
+    Pos('SDL3', UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
+  CheckText('Mojang''s build is its release', LwjglRelease('3.4.3-mojang'), '3.4.3');
+  CheckText('a release is itself', LwjglRelease('3.4.1'), '3.4.1');
 
   Check('an old version''s file parses', ParseVersionDetails(Sample('version_old.json'), SystemRuleContext, Details,
     Problem));
@@ -246,11 +253,23 @@ begin
   Check('a version with LWJGL''s SDL binding parses', ParseVersionDetails('{"id":"26.4","mainClass":"a.B",' +
     '"downloads":{"client":{"url":"https://x.invalid/c.jar","sha1":"","size":1}},"assets":"30",' +
     '"assetIndex":{"id":"30","url":"https://x.invalid/30.json","sha1":"","size":1},"libraries":[' +
-    '{"name":"org.lwjgl:lwjgl:3.4.3","downloads":{"artifact":{"path":"org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3.jar",' +
-    '"url":"https://x.invalid/l.jar","sha1":"","size":1}}},' +
-    '{"name":"org.lwjgl:lwjgl-sdl:3.4.3","downloads":{"artifact":{"path":"org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3.jar",' +
-    '"url":"https://x.invalid/s.jar","sha1":"","size":1}}}]}', SystemRuleContext, Details, Problem));
-  Check('it is seen to use SDL3', Details.UsesSdl and (Pos('SDL3', UnsupportedBecause(Details, SystemLwjglVersion)) > 0));
+    '{"name":"org.lwjgl:lwjgl:3.4.3-mojang","downloads":{"artifact":{"path":' +
+    '"org/lwjgl/lwjgl/3.4.3-mojang/lwjgl-3.4.3-mojang.jar","url":"https://x.invalid/l.jar","sha1":"","size":1}}},' +
+    '{"name":"org.lwjgl:lwjgl-sdl:3.4.3-mojang","downloads":{"artifact":{"path":' +
+    '"org/lwjgl/lwjgl-sdl/3.4.3-mojang/lwjgl-sdl-3.4.3-mojang.jar","url":"https://x.invalid/s.jar","sha1":"",' +
+    '"size":1}}}]}', SystemRuleContext, Details, Problem));
+  Check('it is seen to use SDL3', Details.UsesSdl);
+  CheckText('on LWJGL 3.4.3 (Mojang''s build)', Details.LwjglVersion, '3.4.3-mojang');
+  CheckText('the system''s LWJGL 3.4.3 runs it', UnsupportedBecause(Details, SystemLwjglReleases), '');
+  CheckText('with 3.4.3''s natives', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/3.4.3');
+  Check('a version on LWJGL 2 parses', ParseVersionDetails('{"id":"1.12.2","mainClass":"a.B",' +
+    '"downloads":{"client":{"url":"https://x.invalid/c.jar","sha1":"","size":1}},"assets":"1.12",' +
+    '"assetIndex":{"id":"1.12","url":"https://x.invalid/1.12.json","sha1":"","size":1},"libraries":[' +
+    '{"name":"org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209","downloads":{"artifact":{"path":' +
+    '"org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar","url":"https://x.invalid/l.jar",' +
+    '"sha1":"","size":1}}}]}', SystemRuleContext, Details, Problem));
+  Check('and is refused, with what the system has', Pos('LWJGL 2.9.4-nightly-20150209',
+    UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
   Check('a modded version is refused',
     not ParseVersionDetails('{"id":"x","inheritsFrom":"26.2","mainClass":"a.B"}', SystemRuleContext, Details, Problem));
 end;
@@ -305,7 +324,7 @@ begin
   Line := GameCommandLine(Details, Choices);
   CheckText('memory first', Line[0], '-Xmx4096m');
   Check('the system''s os.name', Contains(Line, '-Dos.name=Linux'));
-  Check('the system''s LWJGL', Contains(Line, '-Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl'));
+  Check('the system''s LWJGL, 3.4.1''s natives', Contains(Line, '-Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/3.4.1'));
   Check('OpenGL through EGL', Contains(Line, '-Dorg.lwjgl.opengl.contextAPI=EGL'));
   Check('the natives folder filled in',
     Contains(Line, '-Djava.library.path=/home/user/.minecraft/versions/26.2/natives'));

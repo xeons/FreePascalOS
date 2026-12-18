@@ -32,9 +32,10 @@
   Play fetches what the version needs from Mojang's servers into
   ~/.minecraft (McLauncher.GameFiles; each file checked by its SHA-1)
   and starts java (the openjdk package) with LWJGL's native libraries
-  from the system (the lwjgl package) in place of the Linux ones the
-  game lists (McLauncher.Arguments). Versions that use GLFW work
-  (LWJGL 3.4.1: up to 26.2); later ones use SDL3, not ported yet.
+  from the system in place of the Linux ones the game lists
+  (McLauncher.Arguments), those of the version's LWJGL: 3.4.1 with GLFW
+  (the lwjgl package: Minecraft 26.1 to 26.2) or 3.4.3 with SDL 3 (the
+  lwjgl343 package: 26.3 and later).
 
   Prints what happens, a line each:
 

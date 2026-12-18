@@ -26,7 +26,7 @@
   The system is "freepascalos": no rule names it, so what is only for
   Windows, macOS or Linux (their native libraries above all) is left out,
   and what Linux alone may use comes from the system instead (LWJGL's
-  native libraries, /usr/local/lib/lwjgl). Builds on the host too
+  native libraries, /usr/local/lib/lwjgl/RELEASE). Builds on the host too
   (tools/McLauncherTest).
 }
 unit McLauncher.Rules;

@@ -88,11 +88,20 @@ type
     LoggingFile: TDownloadFile;
     { The Java release it was made for (0 when it does not say). }
     JavaMajor: Integer;
-    { The LWJGL it is built on (org.lwjgl:lwjgl's version, '' none),
-      and whether it uses LWJGL's SDL binding (26.3 and later: SDL3 in
-      place of GLFW). }
+    { The LWJGL it is built on (org.lwjgl:lwjgl's version, or LWJGL 2's
+      org.lwjgl.lwjgl:lwjgl; '' none), and whether it uses LWJGL's SDL
+      binding (26.3 and later: SDL3 in place of GLFW). }
     LwjglVersion: string;
     UsesSdl: Boolean;
+  end;
+
+  { An LWJGL release whose native libraries the system has: its folder's
+    name (/usr/local/lib/lwjgl/RELEASE), whether SDL 3 is among them,
+    and the games built on it, for messages. }
+  TSystemLwjgl = record
+    Release: string;
+    HasSdl: Boolean;
+    Games: string;
   end;
 
 { The manifest in Text; False and why when it is not one. }
@@ -104,8 +113,12 @@ function FindVersion(constref List: TVersionList; const Id: string): Integer;
 function ParseVersionDetails(const Text: string; constref Context: TRuleContext; out Details: TVersionDetails;
   out Problem: string): Boolean;
 
-{ Whether the system's LWJGL can run Details ('' or why not). }
-function UnsupportedBecause(constref Details: TVersionDetails; const SystemLwjglVersion: string): string;
+{ The LWJGL release a library version is a build of: 3.4.3 for
+  Mojang's 3.4.3-mojang, the version itself without a suffix. }
+function LwjglRelease(const Version: string): string;
+
+{ Whether the system's LWJGL releases can run Details ('' or why not). }
+function UnsupportedBecause(constref Details: TVersionDetails; const Releases: array of TSystemLwjgl): string;
 
 implementation
 
@@ -210,7 +223,7 @@ var
   Parts: TStringArray;
 begin
   Parts := Name.Split([':']);
-  if (Length(Parts) < 3) or (Parts[0] <> 'org.lwjgl') then
+  if (Length(Parts) < 3) or ((Parts[0] <> 'org.lwjgl') and (Parts[0] <> 'org.lwjgl.lwjgl')) then
     Exit;
   if Parts[1] = 'lwjgl' then
     Details.LwjglVersion := Parts[2]
@@ -407,15 +420,53 @@ begin
   end;
 end;
 
-function UnsupportedBecause(constref Details: TVersionDetails; const SystemLwjglVersion: string): string;
+function LwjglRelease(const Version: string): string;
+var
+  Dash: Integer;
+begin
+  Dash := Pos('-', Version);
+  if Dash > 0 then
+    Result := Copy(Version, 1, Dash - 1)
+  else
+    Result := Version;
+end;
+
+{ What the system has, for messages: "3.4.1 (Minecraft 26.1 to 26.2) and
+  3.4.3 (...)". }
+function DescribeReleases(const Releases: array of TSystemLwjgl): string;
+var
+  Index: Integer;
 begin
   Result := '';
-  if Details.UsesSdl then
-    Result := Format('Minecraft %s uses SDL3, which the system does not have yet: choose 26.2 or an earlier ' +
-      'version built on LWJGL %s', [Details.Id, SystemLwjglVersion])
-  else if (Details.LwjglVersion <> '') and (Details.LwjglVersion <> SystemLwjglVersion) then
-    Result := Format('Minecraft %s is built on LWJGL %s; the system has LWJGL %s''s native libraries ' +
-      '(Minecraft 26.1 to 26.2)', [Details.Id, Details.LwjglVersion, SystemLwjglVersion]);
+  for Index := 0 to High(Releases) do
+  begin
+    if Index > 0 then
+      if Index = High(Releases) then
+        Result := Result + ' and '
+      else
+        Result := Result + ', ';
+    Result := Result + Releases[Index].Release + ' (' + Releases[Index].Games + ')';
+  end;
+end;
+
+function UnsupportedBecause(constref Details: TVersionDetails; const Releases: array of TSystemLwjgl): string;
+var
+  Release: string;
+  Index: Integer;
+begin
+  Result := '';
+  if Details.LwjglVersion = '' then
+    Exit;
+  Release := LwjglRelease(Details.LwjglVersion);
+  for Index := 0 to High(Releases) do
+    if Releases[Index].Release = Release then
+    begin
+      if Details.UsesSdl and not Releases[Index].HasSdl then
+        Result := Format('Minecraft %s uses SDL3, which the system''s LWJGL %s does not have', [Details.Id, Release]);
+      Exit;
+    end;
+  Result := Format('Minecraft %s is built on LWJGL %s; the system has the native libraries of LWJGL %s',
+    [Details.Id, Details.LwjglVersion, DescribeReleases(Releases)]);
 end;
 
 end.

@@ -214,7 +214,7 @@ begin
     Exit;
   if not ParseVersionDetails(ReadTextFile(JsonPath), SystemRuleContext, Details, FProblem) then
     Exit;
-  FProblem := UnsupportedBecause(Details, SystemLwjglVersion);
+  FProblem := UnsupportedBecause(Details, SystemLwjglReleases);
   if FProblem <> '' then
     Exit;
   FProgress(0, 1, 'the game (' + Id + '.jar)');
