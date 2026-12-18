@@ -28,7 +28,9 @@ its meson files pin - checks each against the SHA-256 in the script,
 applies `toolchain/patches/{binutils,gcc,mlibc}/*.patch`, copies
 `toolchain/mlibc/sysdeps/freepascalos` into mlibc and builds, each step
 remembered by a stamp (`build/toolchain/work/<triplet>/stamps`; name
-steps on the command line to run only those):
+steps on the command line to run only those). mlibc's steps run again
+when its patches or sysdeps change, GCC's (gcc, libgcc-static, libgcc,
+libstdcxx) when GCC's patches do:
 
 | Step | What |
 |---|---|
@@ -57,8 +59,11 @@ emulations, whose linker scripts keep the ELF header loaded for
 the start files `crt1.o crti.o crtbegin*.o ... crtend*.o crtn.o`, `-lc`,
 `-dynamic-linker /usr/lib/ld.so`, `--hash-style=both`,
 `--eh-frame-hdr`, 4 KiB pages; `-pthread` and `-rdynamic` from
-`gnu-user.opt`), the libgcc entries (shared libgcc, DWARF unwinding
-through `dl_iterate_phdr`), and libtool's knowledge of the OS (in
+`gnu-user.opt`; `libgcc.a` and, as needed, `libgcc_s` linked into
+shared libraries too, as on GNU/Linux - patch 0002), the libgcc entries
+(shared libgcc, DWARF unwinding through `dl_iterate_phdr`; on x86-64
+`libgcc_s` exports `__cpu_model` and `__cpu_indicator_init`, which
+`__builtin_cpu_supports` reads), and libtool's knowledge of the OS (in
 libstdc++'s configure: shared libraries named and versioned as on
 Linux). A port's own libtool needs the same: `freepascalos*` added to
 the `linux* | k*bsd*-gnu | kopensolaris*-gnu` cases of its configure.
@@ -409,7 +414,20 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   file system without them); sysconf's `_SC_LEVEL*_CACHE_*`
   (`processor-caches.cpp`, CPUID leaf 4 or 0x8000001D; the names in
   patch 0014); `FIONREAD` on a pipe (`ControlGetReadableBytes`). The
-  dynamic linker takes `DF_1_ORIGIN` (patch 0013).
+  dynamic linker takes `DF_1_ORIGIN` (patch 0013). The large file
+  names (`fopen64`, `fseeko64`, `ftello64`, `fgetpos64`, `tmpfile64`,
+  `open64`, `openat64`, `lseek64`, `pread64`, `fstat64`, `fstatat64`,
+  `mmap64`, `readdir64`, ...) are declared with `_LARGEFILE64_SOURCE`
+  and exported as glibc has them, not only with mlibc's Linux option
+  (patch 0015; `off_t` is 64 bits, so they are the same functions).
+  `NULL` is GCC's `__null` in C++ as with glibc's headers, so code that
+  passes it where an integer goes compiles as on Linux (patch 0016).
+- **Programs that make code** (JITs, emulators' recompilers): a process
+  may not write and run the same memory unless it asks
+  (`FPOS_CALL_SET_MEMORY_POLICY`); `<freepascalos/memory-policy.h>` has
+  `fpos_allow_dynamic_code()` (anonymous memory may become executable)
+  and `fpos_allow_writable_code()` (writable and executable at once),
+  each adding to the process's policy.
 - **Threads**: mlibc makes the TCB and TLS; `PrepareStack` maps the
   stack with a guard page below and leaves the start routine, the TCB
   and the argument on it; `Clone` starts a kernel thread there with

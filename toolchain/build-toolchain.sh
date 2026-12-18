@@ -114,11 +114,13 @@ mlibc_inputs_checksum() {
   } | sha256sum | cut -d ' ' -f 1
 }
 
-# A step's stamp; mlibc's steps remember the inputs they were built from.
+# A step's stamp; mlibc's and GCC's steps remember the inputs they were
+# built from, so that a changed patch builds them again.
 mark_step() {
   mkdir -p "$STAMPS"
   case "$1" in
     mlibc-headers|mlibc) mlibc_inputs_checksum > "$STAMPS/$1" ;;
+    gcc|libgcc-static|libgcc|libstdcxx) patches_checksum gcc > "$STAMPS/$1" ;;
     *) touch "$STAMPS/$1" ;;
   esac
 }
@@ -127,6 +129,7 @@ step_is_current() {
   done_step "$1" || return 1
   case "$1" in
     mlibc-headers|mlibc) [ "$(cat "$STAMPS/$1")" = "$(mlibc_inputs_checksum)" ] ;;
+    gcc|libgcc-static|libgcc|libstdcxx) [ "$(cat "$STAMPS/$1")" = "$(patches_checksum gcc)" ] ;;
   esac
 }
 

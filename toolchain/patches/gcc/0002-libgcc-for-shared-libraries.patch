@@ -1,0 +1,44 @@
+diff -ruN a/gcc/config/freepascalos.h b/gcc/config/freepascalos.h
+--- a/gcc/config/freepascalos.h
++++ b/gcc/config/freepascalos.h
+@@ -82,3 +82,10 @@
+ /* mlibc provides the C99 and later math functions and sincos.  */
+ #undef  TARGET_LIBC_HAS_FUNCTION
+ #define TARGET_LIBC_HAS_FUNCTION gnu_libc_has_function
++
++/* Link libgcc.a and, as needed, libgcc_s, as on GNU/Linux and the BSDs:
++   a shared library gets what only libgcc.a has (such as
++   __cpu_indicator_init, behind __builtin_cpu_supports) too.  */
++#ifdef HAVE_LD_AS_NEEDED
++#define USE_LD_AS_NEEDED 1
++#endif
+diff -ruN a/libgcc/config/i386/libgcc-freepascalos.ver b/libgcc/config/i386/libgcc-freepascalos.ver
+--- a/libgcc/config/i386/libgcc-freepascalos.ver
++++ b/libgcc/config/i386/libgcc-freepascalos.ver
+@@ -0,0 +1,6 @@
++# The processor model of __builtin_cpu_supports and __builtin_cpu_is
++# (config/i386/cpuinfo.c), as libgcc-glibc.ver exports it.
++GCC_4.8.0 {
++  __cpu_model
++  __cpu_indicator_init
++}
+diff -ruN a/libgcc/config/i386/t-freepascalos b/libgcc/config/i386/t-freepascalos
+--- a/libgcc/config/i386/t-freepascalos
++++ b/libgcc/config/i386/t-freepascalos
+@@ -0,0 +1,4 @@
++# libgcc_s exports the processor model that __builtin_cpu_supports and
++# __builtin_cpu_is read, as on GNU/Linux, so that every library in a
++# program shares one.
++SHLIB_MAPFILES += $(srcdir)/config/i386/libgcc-freepascalos.ver
+diff -ruN a/libgcc/config.host b/libgcc/config.host
+--- a/libgcc/config.host
++++ b/libgcc/config.host
+@@ -769,7 +769,7 @@
+ 	;;
+ x86_64-*-freepascalos*)
+ 	extra_parts="$extra_parts crtfastmath.o"
+-	tmake_file="${tmake_file} t-crtfm i386/t-crtstuff t-dfprules"
++	tmake_file="${tmake_file} t-crtfm i386/t-crtstuff t-dfprules i386/t-freepascalos"
+ 	tm_file="${tm_file} i386/elf-lib.h"
+ 	;;
+ x86_64-*-fuchsia*)
