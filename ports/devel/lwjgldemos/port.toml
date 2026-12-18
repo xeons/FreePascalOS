@@ -1,0 +1,41 @@
+[port]
+name = "lwjgldemos"
+version = "1.0"
+revision = 0
+summary = "Tests of LWJGL's native libraries without a Java VM"
+description = """
+lwjgltest calls LWJGL's native libraries (the lwjgl package) as LWJGL's
+Java side calls them, finding each JNI function by name: "core" the
+dynamic linker, libffi calls into GLFW and the C library, closures
+called back from C (GLFW's error callback, qsort's comparator, two
+thousand at once), memory, a PNG written and read back with stb, and
+tinyfiledialogs; "gl" OpenGL calls through LWJGL's per-thread function
+table in a GLFW window's OpenGL 3.2 core context.
+"""
+homepage = "https://www.lwjgl.org/"
+license = "GPL-3.0-or-later"
+license_files = ["port:files/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["devel"]
+status = "untested"
+architectures = ["x86_64"]
+
+[dependencies]
+build = ["libffi", "glfw", "mesa"]
+run = ["lwjgl", "glfw", "mesa"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "$CC $CFLAGS $LDFLAGS -Wall -Wextra -o lwjgltest ${FILES}/lwjgltest.c -lglfw -ldl",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin",
+    "install -m 0755 lwjgltest ${STAGE}${PREFIX}/bin/lwjgltest",
+]
+
+[test]
+system = ["lwjgltest core"]

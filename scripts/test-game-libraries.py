@@ -33,6 +33,10 @@ build on, as LWJGL uses them, from the serial console:
   the devices; a tone played through a looping source, recorded from
   the output's monitor (/dev/audiomonitor) and measured by soundinfo; a
   tone played by the system's tone program captured through OpenAL.
+- LWJGL's native libraries (lwjgltest, ports/devel/lwjgldemos), called
+  as its Java side calls them: libffi calls and closures (static
+  trampolines, the system having no writable and executable pages), stb
+  and tinyfd; OpenGL through LWJGL's per-thread function table.
 
 A screen dump of the GLFW window is kept in build/<arch>/game-libraries-test.
 
@@ -359,6 +363,12 @@ def test_openal():
     check('status 0' in output, 'altest move: a source moving across the listener')
 
 
+def test_lwjgl():
+    checks_passed(run('lwjgltest core', 60), 'lwjgltest',
+                  'lwjgltest core: libffi calls and closures, the dynamic linker, memory, stb and tinyfd')
+    checks_passed(run('lwjgltest gl', 60), 'lwjgltest', 'lwjgltest gl: OpenGL through liblwjgl_opengl.so')
+
+
 try:
     if not wait_for('fpos login: ', 180):
         check(False, 'a login prompt on the serial console')
@@ -371,7 +381,7 @@ try:
         print('test-game-libraries: no glfwtest on the system disk (the ports need the C toolchain), skipped')
         raise SystemExit(0)
     run('cd /tmp')
-    for test in (test_glfw_contexts, test_glfw_input, test_openal):
+    for test in (test_glfw_contexts, test_glfw_input, test_openal, test_lwjgl):
         if os.environ.get('GAME_TESTS', 'all') in ('all', test.__name__[5:]):
             test()
 finally:

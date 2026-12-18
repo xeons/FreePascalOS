@@ -41,3 +41,6 @@ lazarus on x86_64
 # toolchain.
 glfwdemos
 aldemos
+# LWJGL's native libraries for Java games (/usr/local/lib/lwjgl, with
+# GLFW, OpenAL Soft and FreeType), with their test (lwjgltest).
+lwjgldemos

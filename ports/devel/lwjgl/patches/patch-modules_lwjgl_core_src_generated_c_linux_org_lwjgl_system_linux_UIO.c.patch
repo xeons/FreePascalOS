@@ -1,0 +1,36 @@
+--- a/modules/lwjgl/core/src/generated/c/linux/org_lwjgl_system_linux_UIO.c
++++ b/modules/lwjgl/core/src/generated/c/linux/org_lwjgl_system_linux_UIO.c
+@@ -55,7 +55,16 @@
+     struct iovec const *__rvec = (struct iovec const *)(uintptr_t)__rvecAddress;
+     jlong __result;
+     UNUSED_PARAMS(__env, clazz)
++#ifdef __freepascalos__
++    /* No reading or writing another process's memory on FreePascalOS. */
++    UNUSED_PARAMS(__pid, __lvec)
++    UNUSED_PARAMS(__liovcnt, __rvec)
++    UNUSED_PARAMS(__riovcnt, __flags)
++    errno = ENOSYS;
++    __result = -1;
++#else
+     __result = (jlong)process_vm_readv((pid_t)__pid, __lvec, (unsigned long int)__liovcnt, __rvec, (unsigned long int)__riovcnt, (unsigned long int)__flags);
++#endif
+     if (_errno != NULL) *_errno = errno;
+     return __result;
+ }
+@@ -66,7 +75,16 @@
+     struct iovec const *__rvec = (struct iovec const *)(uintptr_t)__rvecAddress;
+     jlong __result;
+     UNUSED_PARAMS(__env, clazz)
++#ifdef __freepascalos__
++    /* No reading or writing another process's memory on FreePascalOS. */
++    UNUSED_PARAMS(__pid, __lvec)
++    UNUSED_PARAMS(__liovcnt, __rvec)
++    UNUSED_PARAMS(__riovcnt, __flags)
++    errno = ENOSYS;
++    __result = -1;
++#else
+     __result = (jlong)process_vm_writev((pid_t)__pid, __lvec, (unsigned long int)__liovcnt, __rvec, (unsigned long int)__riovcnt, (unsigned long int)__flags);
++#endif
+     if (_errno != NULL) *_errno = errno;
+     return __result;
+ }
