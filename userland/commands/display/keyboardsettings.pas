@@ -21,11 +21,17 @@
 
   keyboardsettings [-r] [-d DELAY] [-s RATE] [LAYOUT]
   keyboardsettings -l
+  keyboardsettings -k CODE
 
   LAYOUT                 us, uk, de or fr (-l lists them)
   -d, --delay MS         how long a key is held before it repeats: 250
                          to 1000 milliseconds
   -s, --rate N           how fast it then repeats: 2 to 30 a second
+  -k, --key CODE         what the key with scan code CODE (set 1,
+                         decimal) types in the layout there is now, plain,
+                         with Shift and with AltGr: "key 16 plain q
+                         shifted Q altgr @" ('-' for nothing, "dead"
+                         before a dead key's accent)
   -r, --remember         keep the settings in the user's settings
                          (Keyboard/Layout, Keyboard/RepeatDelay,
                          Keyboard/RepeatRate), which the session manager
@@ -61,15 +67,18 @@ uses
 const
   Usage = 'Usage: keyboardsettings [-r] [-d DELAY] [-s RATE] [LAYOUT]'#10 +
     '       keyboardsettings -l'#10 +
+    '       keyboardsettings -k CODE'#10 +
     'Show the keyboards'' layout and key repeat, or change them:'#10 +
     '  LAYOUT              us, uk, de or fr (-l lists them)'#10 +
     '  -d, --delay MS      250 to 1000 milliseconds before a key repeats'#10 +
     '  -s, --rate N        2 to 30 repeats a second'#10 +
+    '  -k, --key CODE      what the key with that scan code types'#10 +
     '  -r, --remember      keep them in the user''s settings'#10;
   OptionDelay = 1;
   OptionRate = 2;
   OptionList = 3;
   OptionRemember = 4;
+  OptionKey = 5;
 
 procedure SaySettings(const Settings: TKeyboardSettings);
 begin
@@ -112,6 +121,39 @@ begin
     FailWithUsageHint(Format('the %s must be a number from %d to %d', [What, Lowest, Highest]));
 end;
 
+function Utf8OfCodePoint(CodePoint: LongWord): string;
+begin
+  if CodePoint < $80 then
+    Result := Chr(CodePoint)
+  else if CodePoint < $800 then
+    Result := Chr($C0 or (CodePoint shr 6)) + Chr($80 or (CodePoint and $3F))
+  else if CodePoint < $10000 then
+    Result := Chr($E0 or (CodePoint shr 12)) + Chr($80 or ((CodePoint shr 6) and $3F)) +
+      Chr($80 or (CodePoint and $3F))
+  else
+    Result := Chr($F0 or (CodePoint shr 18)) + Chr($80 or ((CodePoint shr 12) and $3F)) +
+      Chr($80 or ((CodePoint shr 6) and $3F)) + Chr($80 or (CodePoint and $3F));
+end;
+
+function KeyLevelText(Code, Level: LongWord): string;
+var
+  Character: LongWord;
+begin
+  Character := KeyCharacter(Code, Level);
+  if Character = 0 then
+    Exit('-');
+  if (Character and KeyDeadFlag) <> 0 then
+    Exit('dead ' + Utf8OfCodePoint(Character and not KeyDeadFlag));
+  Result := Utf8OfCodePoint(Character);
+end;
+
+procedure DescribeKey(Code: LongWord);
+begin
+  PrintStringLine(Format('key %u plain %s shifted %s altgr %s', [Code, KeyLevelText(Code, KeyLevelPlain),
+    KeyLevelText(Code, KeyLevelShifted), KeyLevelText(Code, KeyLevelAltGr)]));
+  FlushStream(StandardOutput);
+end;
+
 procedure RememberForUser(const Settings: TKeyboardSettings);
 var
   Store: TSettings;
@@ -146,6 +188,7 @@ begin
   CommandLine := TCommandLine.Create([CommandOption('d', 'delay', True, OptionDelay),
     CommandOption('s', 'rate', True, OptionRate),
     CommandOption('l', 'list', False, OptionList),
+    CommandOption('k', 'key', True, OptionKey),
     CommandOption('r', 'remember', False, OptionRemember)], Usage);
   while CommandLine.NextOption(Code, OptionValue) do
     case Code of
@@ -160,6 +203,11 @@ begin
         end;
       OptionRemember:
         Remember := True;
+      OptionKey:
+        begin
+          DescribeKey(LongWord(NumberIn(OptionValue, 0, KeyCodeExtended - 1, 'key code')));
+          Halt(0);
+        end;
     end;
   if CommandLine.OperandCount > 1 then
     FailWithUsageHint(Format('extra operand ''%s''', [CommandLine.Operands[1]]));

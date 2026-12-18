@@ -1448,8 +1448,16 @@ const
     waiting at most TimeoutMilliseconds; returns the bytes copied.
     ErrorTimedOut when none came. Root only. }
   CallReadWirelessEvent = 320;
+  { (Code, Level): the character key Code (scan code set 1, below
+    KeyCodeExtended) types in the keyboards' layout at Level
+    (KeyLevelPlain, KeyLevelShifted, KeyLevelAltGr): its code point,
+    with KeyDeadFlag added for a dead key (an accent typed with the next
+    key); 0 if it types nothing there (a modifier, a function key, an
+    extended key). What a program shows as a key's name (a game's
+    controls), the same table the keyboards type through. }
+  CallDescribeKeyCharacter = 321;
 
-  CallCount = 321;
+  CallCount = 322;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -3520,6 +3528,14 @@ type
   end;
   PAbiKeyboardSettings = ^TAbiKeyboardSettings;
 
+const
+  { CallDescribeKeyCharacter's levels and its dead keys' flag. }
+  KeyLevelPlain = 0;
+  KeyLevelShifted = 1;
+  KeyLevelAltGr = 2;
+  KeyDeadFlag = LongWord($80000000);
+
+type
   { CallDescribeKeyboardLayout. }
   TAbiKeyboardLayout = record
     Name: array[0..KeyboardLayoutNameCapacity - 1] of Char;
