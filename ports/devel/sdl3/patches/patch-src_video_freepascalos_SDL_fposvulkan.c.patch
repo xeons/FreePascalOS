@@ -1,0 +1,203 @@
+--- /dev/null
++++ b/src/video/freepascalos/SDL_fposvulkan.c
+@@ -0,0 +1,200 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#if defined(SDL_VIDEO_VULKAN) && defined(SDL_VIDEO_DRIVER_FREEPASCALOS)
++
++/* Vulkan through the Vulkan loader (libvulkan.so.1) and the system's
++   window system extension, VK_FPOS_window_surface: a surface made for a
++   struct fpos_window, which Mesa's drivers present to. */
++
++#include "SDL_fposvideo.h"
++#include "SDL_fposvulkan.h"
++
++/* VK_FPOS_window_surface (Mesa's vulkan/vulkan_freepascalos.h), which
++   SDL's copy of the Vulkan headers does not have */
++#define FPOS_WINDOW_SURFACE_EXTENSION_NAME "VK_FPOS_window_surface"
++#define FPOS_STRUCTURE_TYPE_WINDOW_SURFACE_CREATE_INFO ((VkStructureType)1001998000)
++
++typedef struct WindowSurfaceCreateInfo
++{
++    VkStructureType sType;
++    const void *pNext;
++    VkFlags flags;
++    struct fpos_window *window;
++} WindowSurfaceCreateInfo;
++
++typedef VkResult(VKAPI_PTR *CreateWindowSurfaceFunction)(VkInstance instance,
++                                                         const WindowSurfaceCreateInfo *pCreateInfo,
++                                                         const VkAllocationCallbacks *pAllocator,
++                                                         VkSurfaceKHR *pSurface);
++typedef VkBool32(VKAPI_PTR *WindowPresentationSupportFunction)(VkPhysicalDevice physicalDevice,
++                                                               uint32_t queueFamilyIndex);
++
++static const char *const default_paths[] = { "libvulkan.so.1", "libvulkan.so" };
++
++bool FPOS_Vulkan_LoadLibrary(SDL_VideoDevice *_this, const char *path)
++{
++    VkExtensionProperties *extensions = NULL;
++    Uint32 count = 0, i, paths_count;
++    bool has_surface = false, has_window_surface = false;
++    PFN_vkGetInstanceProcAddr get_instance_proc_address;
++    const char *const *paths;
++    const char *found = NULL;
++
++    if (_this->vulkan_config.loader_handle) {
++        return SDL_SetError("Vulkan already loaded");
++    }
++    if (!path) {
++        path = SDL_GetHint(SDL_HINT_VULKAN_LIBRARY);
++    }
++    if (path) {
++        paths = &path;
++        paths_count = 1;
++    } else {
++        paths = default_paths;
++        paths_count = SDL_arraysize(default_paths);
++    }
++    for (i = 0; i < paths_count && !_this->vulkan_config.loader_handle; i++) {
++        found = paths[i];
++        _this->vulkan_config.loader_handle = SDL_LoadObject(found);
++    }
++    if (!_this->vulkan_config.loader_handle) {
++        return false;
++    }
++    SDL_strlcpy(_this->vulkan_config.loader_path, found, SDL_arraysize(_this->vulkan_config.loader_path));
++
++    get_instance_proc_address = (PFN_vkGetInstanceProcAddr)SDL_LoadFunction(
++        _this->vulkan_config.loader_handle, "vkGetInstanceProcAddr");
++    if (!get_instance_proc_address) {
++        goto fail;
++    }
++    _this->vulkan_config.vkGetInstanceProcAddr = (SDL_FunctionPointer)get_instance_proc_address;
++    _this->vulkan_config.vkEnumerateInstanceExtensionProperties =
++        (SDL_FunctionPointer)get_instance_proc_address(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties");
++    if (!_this->vulkan_config.vkEnumerateInstanceExtensionProperties) {
++        goto fail;
++    }
++
++    extensions = SDL_Vulkan_CreateInstanceExtensionsList(
++        (PFN_vkEnumerateInstanceExtensionProperties)_this->vulkan_config.vkEnumerateInstanceExtensionProperties,
++        &count);
++    if (!extensions) {
++        goto fail;
++    }
++    for (i = 0; i < count; i++) {
++        if (SDL_strcmp(VK_KHR_SURFACE_EXTENSION_NAME, extensions[i].extensionName) == 0) {
++            has_surface = true;
++        } else if (SDL_strcmp(FPOS_WINDOW_SURFACE_EXTENSION_NAME, extensions[i].extensionName) == 0) {
++            has_window_surface = true;
++        }
++    }
++    SDL_free(extensions);
++    if (!has_surface) {
++        SDL_SetError("Installed Vulkan doesn't implement the " VK_KHR_SURFACE_EXTENSION_NAME " extension");
++        goto fail;
++    }
++    if (!has_window_surface) {
++        SDL_SetError("Installed Vulkan doesn't implement the " FPOS_WINDOW_SURFACE_EXTENSION_NAME " extension");
++        goto fail;
++    }
++    return true;
++
++fail:
++    SDL_UnloadObject(_this->vulkan_config.loader_handle);
++    _this->vulkan_config.loader_handle = NULL;
++    return false;
++}
++
++void FPOS_Vulkan_UnloadLibrary(SDL_VideoDevice *_this)
++{
++    if (_this->vulkan_config.loader_handle) {
++        SDL_UnloadObject(_this->vulkan_config.loader_handle);
++        _this->vulkan_config.loader_handle = NULL;
++    }
++}
++
++char const *const *FPOS_Vulkan_GetInstanceExtensions(SDL_VideoDevice *_this, Uint32 *count)
++{
++    static const char *const extensions[] = { VK_KHR_SURFACE_EXTENSION_NAME, FPOS_WINDOW_SURFACE_EXTENSION_NAME };
++
++    if (count) {
++        *count = SDL_arraysize(extensions);
++    }
++    return extensions;
++}
++
++bool FPOS_Vulkan_CreateSurface(SDL_VideoDevice *_this, SDL_Window *window, VkInstance instance,
++                               const struct VkAllocationCallbacks *allocator, VkSurfaceKHR *surface)
++{
++    PFN_vkGetInstanceProcAddr get_instance_proc_address;
++    CreateWindowSurfaceFunction create;
++    WindowSurfaceCreateInfo info;
++    VkResult result;
++
++    *surface = VK_NULL_HANDLE;
++    if (!_this->vulkan_config.loader_handle) {
++        return SDL_SetError("Vulkan is not loaded");
++    }
++    get_instance_proc_address = (PFN_vkGetInstanceProcAddr)_this->vulkan_config.vkGetInstanceProcAddr;
++    create = (CreateWindowSurfaceFunction)get_instance_proc_address(instance, "vkCreateWindowSurfaceFPOS");
++    if (!create) {
++        return SDL_SetError(FPOS_WINDOW_SURFACE_EXTENSION_NAME " extension is not enabled in the Vulkan instance.");
++    }
++
++    SDL_zero(info);
++    info.sType = FPOS_STRUCTURE_TYPE_WINDOW_SURFACE_CREATE_INFO;
++    info.window = &window->internal->native;
++    result = create(instance, &info, allocator, surface);
++    if (result != VK_SUCCESS) {
++        return SDL_SetError("vkCreateWindowSurfaceFPOS failed: %s", SDL_Vulkan_GetResultString(result));
++    }
++    return true;
++}
++
++void FPOS_Vulkan_DestroySurface(SDL_VideoDevice *_this, VkInstance instance, VkSurfaceKHR surface,
++                                const struct VkAllocationCallbacks *allocator)
++{
++    if (_this->vulkan_config.loader_handle) {
++        SDL_Vulkan_DestroySurface_Internal(_this->vulkan_config.vkGetInstanceProcAddr, instance, surface,
++                                           allocator);
++    }
++}
++
++bool FPOS_Vulkan_GetPresentationSupport(SDL_VideoDevice *_this, VkInstance instance,
++                                        VkPhysicalDevice physicalDevice, Uint32 queueFamilyIndex)
++{
++    PFN_vkGetInstanceProcAddr get_instance_proc_address;
++    WindowPresentationSupportFunction supported;
++
++    if (!_this->vulkan_config.loader_handle) {
++        return SDL_SetError("Vulkan is not loaded");
++    }
++    get_instance_proc_address = (PFN_vkGetInstanceProcAddr)_this->vulkan_config.vkGetInstanceProcAddr;
++    supported = (WindowPresentationSupportFunction)get_instance_proc_address(
++        instance, "vkGetPhysicalDeviceWindowPresentationSupportFPOS");
++    if (!supported) {
++        return SDL_SetError(FPOS_WINDOW_SURFACE_EXTENSION_NAME " extension is not enabled in the Vulkan instance.");
++    }
++    return supported(physicalDevice, queueFamilyIndex) == VK_TRUE;
++}
++
++#endif /* SDL_VIDEO_VULKAN && SDL_VIDEO_DRIVER_FREEPASCALOS */

@@ -1,0 +1,544 @@
+--- /dev/null
++++ b/src/video/freepascalos/SDL_fposwindow.c
+@@ -0,0 +1,541 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_FREEPASCALOS
++
++/* Windows: one window of the display server each. The client area is a
++   surface the program draws in (shared memory, the window's size in
++   pixels); the frame, its title and buttons are the server's. Full
++   screen is the server's too: the client area covers the display, after
++   SDL gave the display the mode asked for. */
++
++#include "SDL_fposvideo.h"
++
++#include "../../events/SDL_windowevents_c.h"
++#include "../../events/SDL_mouse_c.h"
++#include "../../events/SDL_keyboard_c.h"
++
++/* The server's flags for what the SDL window asks */
++static uint32_t WindowFlags(SDL_WindowFlags flags)
++{
++    uint32_t result = 0;
++
++    if (!(flags & SDL_WINDOW_BORDERLESS)) {
++        result |= FPOS_WINDOW_FRAMED;
++        if (flags & SDL_WINDOW_RESIZABLE) {
++            result |= FPOS_WINDOW_RESIZABLE;
++        } else {
++            result |= FPOS_WINDOW_MINIMIZABLE;
++        }
++    }
++    if (flags & SDL_WINDOW_ALWAYS_ON_TOP) {
++        result |= FPOS_WINDOW_TOPMOST;
++    }
++    if (flags & SDL_WINDOW_TRANSPARENT) {
++        result |= FPOS_WINDOW_SURFACE_ALPHA;
++    }
++    if (flags & SDL_WINDOW_UTILITY) {
++        result |= FPOS_WINDOW_NO_TASKBAR;
++    }
++    if (flags & SDL_WINDOW_NOT_FOCUSABLE) {
++        result |= FPOS_WINDOW_NO_ACTIVATE;
++    }
++    return result;
++}
++
++/* The title cut to what a message carries, at a character's boundary */
++static void TitleToFit(const char *title, char *fitted)
++{
++    size_t length = title ? SDL_strlen(title) : 0;
++
++    if (length > FPOS_WINDOW_TITLE_CAPACITY - 1) {
++        length = FPOS_WINDOW_TITLE_CAPACITY - 1;
++        while (length > 0 && ((unsigned char)title[length] & 0xC0) == 0x80) {
++            length--;
++        }
++    }
++    if (length > 0) {
++        SDL_memcpy(fitted, title, length);
++    }
++    fitted[length] = 0;
++}
++
++/* The scale of the display the window will be on */
++static int ScaleForWindow(SDL_Window *window)
++{
++    SDL_VideoDisplay *display = SDL_GetVideoDisplayForWindow(window);
++
++    if (display && display->internal) {
++        return FPOS_DisplayScale(&display->internal->description);
++    }
++    return 100;
++}
++
++static void SendSizeLimits(SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    const int scale = FPOS_WindowScale(data);
++
++    fpos_window_set_size_limits(&data->native,
++                                window->min_w > 0 ? FPOS_PixelsToLogical(window->min_w, scale) : 0,
++                                window->min_h > 0 ? FPOS_PixelsToLogical(window->min_h, scale) : 0,
++                                window->max_w > 0 ? FPOS_PixelsToLogical(window->max_w, scale) : 0,
++                                window->max_h > 0 ? FPOS_PixelsToLogical(window->max_h, scale) : 0);
++}
++
++SDL_Window *FPOS_FindWindow(SDL_VideoDevice *_this, uint32_t number)
++{
++    SDL_Window *window;
++
++    if (number == 0) {
++        return NULL;
++    }
++    for (window = _this->windows; window; window = window->next) {
++        SDL_WindowData *data = window->internal;
++        if (data && data->created && data->native.number == number) {
++            return window;
++        }
++    }
++    return NULL;
++}
++
++/* Gives the window a surface of a new size (what the server or the
++   program asked for) and tells SDL */
++void FPOS_WindowResized(SDL_Window *window, int width, int height)
++{
++    SDL_WindowData *data = window->internal;
++
++    if (width < 1) {
++        width = 1;
++    }
++    if (height < 1) {
++        height = 1;
++    }
++    if (width != data->native.width || height != data->native.height) {
++        if (fpos_window_set_surface(&data->native, width, height) < 0) {
++            SDL_SetError("freepascalos: cannot make the window's surface");
++            return;
++        }
++    }
++    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, width, height);
++}
++
++bool FPOS_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
++{
++    SDL_VideoData *videodata = _this->internal;
++    SDL_WindowData *data;
++    char title[FPOS_WINDOW_TITLE_CAPACITY];
++    const int scale = ScaleForWindow(window);
++    int32_t left, top;
++
++    if (SDL_WINDOW_IS_POPUP(window)) {
++        return SDL_SetError("freepascalos: popup windows are not supported");
++    }
++
++    data = (SDL_WindowData *)SDL_calloc(1, sizeof(*data));
++    if (!data) {
++        return false;
++    }
++    data->sdl_window = window;
++
++    left = FPOS_PixelsToLogical(window->x, scale);
++    top = FPOS_PixelsToLogical(window->y, scale);
++    data->flags = WindowFlags(window->flags);
++    TitleToFit(window->title, title);
++
++    if (fpos_window_create(&videodata->display, left, top, window->w, window->h, title,
++                           data->flags, &data->native) < 0) {
++        SDL_free(data);
++        return SDL_SetError("freepascalos: the display server did not make the window");
++    }
++    data->created = true;
++    data->left = left;
++    data->top = top;
++    if (data->native.scale == 0) {
++        data->native.scale = (uint32_t)scale;
++    }
++    window->internal = data;
++
++#ifdef SDL_VIDEO_OPENGL_EGL
++    data->egl_surface = EGL_NO_SURFACE;
++    if (window->flags & SDL_WINDOW_OPENGL) {
++        // SDL_CreateWindow loaded EGL before asking for the window
++        if (!_this->egl_data) {
++            return SDL_SetError("freepascalos: EGL is not loaded");
++        }
++        data->egl_surface = SDL_EGL_CreateSurface(_this, window,
++                                                  (NativeWindowType)(uintptr_t)&data->native);
++        if (data->egl_surface == EGL_NO_SURFACE) {
++            return SDL_SetError("freepascalos: cannot create an EGL window surface");
++        }
++    }
++#endif
++
++    if (window->min_w || window->min_h || window->max_w || window->max_h) {
++        SendSizeLimits(window);
++    }
++    FPOS_ApplyPointerShape(_this, window);
++
++    SDL_PropertiesID props = SDL_GetWindowProperties(window);
++    SDL_SetPointerProperty(props, "SDL.window.freepascalos.window", &data->native);
++    SDL_SetPointerProperty(props, "SDL.window.freepascalos.display", &videodata->display);
++    (void)create_props;
++    return true;
++}
++
++void FPOS_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_VideoData *videodata = _this->internal;
++    SDL_WindowData *data = window->internal;
++
++    if (!data) {
++        return;
++    }
++    if (videodata->captured_window == window) {
++        videodata->captured_window = NULL;
++    }
++#ifdef SDL_VIDEO_OPENGL_EGL
++    if (data->egl_surface != EGL_NO_SURFACE) {
++        SDL_EGL_DestroySurface(_this, data->egl_surface);
++        data->egl_surface = EGL_NO_SURFACE;
++    }
++#endif
++    if (data->created) {
++        fpos_window_destroy(&data->native);
++    }
++    SDL_free(data);
++    window->internal = NULL;
++}
++
++void FPOS_SetWindowTitle(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    char title[FPOS_WINDOW_TITLE_CAPACITY];
++
++    TitleToFit(window->title, title);
++    fpos_window_set_title(&data->native, title);
++}
++
++bool FPOS_SetWindowIcon(SDL_VideoDevice *_this, SDL_Window *window, SDL_Surface *icon)
++{
++    SDL_WindowData *data = window->internal;
++    SDL_Surface *converted;
++    const uint32_t *pictures[1];
++    int32_t widths[1], heights[1];
++    uint32_t *pixels;
++    int y;
++
++    if (!icon) {
++        fpos_window_set_icon_pictures(&data->native, 0, NULL, NULL, NULL);
++        return true;
++    }
++    if (icon->w > FPOS_MAXIMUM_ICON_SIDE || icon->h > FPOS_MAXIMUM_ICON_SIDE ||
++        8 + (Sint64)icon->w * icon->h * 4 > FPOS_MAXIMUM_ICON_PICTURE_BYTES) {
++        return SDL_SetError("freepascalos: window icons are at most %d pixels a side", FPOS_MAXIMUM_ICON_SIDE);
++    }
++
++    // ARGB8888 words are the blue, green, red, alpha bytes the server takes
++    converted = SDL_ConvertSurface(icon, SDL_PIXELFORMAT_ARGB8888);
++    if (!converted) {
++        return false;
++    }
++    pixels = (uint32_t *)SDL_malloc((size_t)converted->w * converted->h * 4);
++    if (!pixels) {
++        SDL_DestroySurface(converted);
++        return false;
++    }
++    for (y = 0; y < converted->h; y++) {
++        SDL_memcpy(pixels + (size_t)y * converted->w,
++                   (const Uint8 *)converted->pixels + (size_t)y * converted->pitch,
++                   (size_t)converted->w * 4);
++    }
++    pictures[0] = pixels;
++    widths[0] = converted->w;
++    heights[0] = converted->h;
++    fpos_window_set_icon_pictures(&data->native, 1, pictures, widths, heights);
++
++    SDL_free(pixels);
++    SDL_DestroySurface(converted);
++    return true;
++}
++
++bool FPOS_SetWindowPosition(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    const int scale = FPOS_WindowScale(data);
++
++    if (data->full_screen) {
++        return true;
++    }
++    data->left = FPOS_PixelsToLogical(window->pending.x, scale);
++    data->top = FPOS_PixelsToLogical(window->pending.y, scale);
++    fpos_window_move(&data->native, data->left, data->top);
++    // The server tells nothing for a move the program made
++    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_MOVED, window->pending.x, window->pending.y);
++    return true;
++}
++
++void FPOS_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++
++    if (data->full_screen) {
++        return;
++    }
++    FPOS_WindowResized(window, window->pending.w, window->pending.h);
++}
++
++void FPOS_SetWindowMinimumSize(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SendSizeLimits(window);
++}
++
++void FPOS_SetWindowMaximumSize(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SendSizeLimits(window);
++}
++
++float FPOS_GetWindowContentScale(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    return FPOS_WindowScale(window->internal) / 100.0f;
++}
++
++void FPOS_GetWindowSizeInPixels(SDL_VideoDevice *_this, SDL_Window *window, int *w, int *h)
++{
++    SDL_WindowData *data = window->internal;
++
++    *w = data->native.width;
++    *h = data->native.height;
++}
++
++bool FPOS_SetWindowOpacity(SDL_VideoDevice *_this, SDL_Window *window, float opacity)
++{
++    SDL_WindowData *data = window->internal;
++
++    fpos_window_set_opacity(&data->native, (uint32_t)(SDL_clamp(opacity, 0.0f, 1.0f) * 255.0f + 0.5f));
++    return true;
++}
++
++void FPOS_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++
++    fpos_window_show(&data->native, 1);
++    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_SHOWN, 0, 0);
++    if (!(window->flags & SDL_WINDOW_NOT_FOCUSABLE) && !(window->flags & SDL_WINDOW_MINIMIZED)) {
++        fpos_window_activate(&data->native);
++    }
++}
++
++void FPOS_HideWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++
++    fpos_window_show(&data->native, 0);
++    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_HIDDEN, 0, 0);
++}
++
++void FPOS_RaiseWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    fpos_window_activate(&window->internal->native);
++}
++
++void FPOS_MaximizeWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    fpos_window_manage(&window->internal->native, FPOS_MANAGE_MAXIMIZE);
++}
++
++void FPOS_MinimizeWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    fpos_window_manage(&window->internal->native, FPOS_MANAGE_MINIMIZE);
++}
++
++void FPOS_RestoreWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    fpos_window_manage(&window->internal->native, FPOS_MANAGE_RESTORE);
++}
++
++/* Makes the server's window again with other flags (a frame's flags are
++   given once): the SDL window, its EGL surface (which reads the native
++   window at each frame) and what the program set stay */
++static void RemakeServerWindow(SDL_VideoDevice *_this, SDL_Window *window, uint32_t flags)
++{
++    SDL_VideoData *videodata = _this->internal;
++    SDL_WindowData *data = window->internal;
++    struct fpos_window fresh;
++    char title[FPOS_WINDOW_TITLE_CAPACITY];
++    const bool visible = !(window->flags & SDL_WINDOW_HIDDEN);
++
++    TitleToFit(window->title, title);
++    if (fpos_window_create(&videodata->display, data->left, data->top, data->native.width,
++                           data->native.height, title, flags, &fresh) < 0) {
++        return;
++    }
++    fresh.scale = data->native.scale;
++    fpos_window_destroy(&data->native);
++    data->native = fresh;
++    data->flags = flags;
++
++    SendSizeLimits(window);
++    if (window->opacity < 1.0f) {
++        FPOS_SetWindowOpacity(_this, window, window->opacity);
++    }
++    FPOS_ApplyPointerShape(_this, window);
++    if (visible) {
++        fpos_window_show(&data->native, 1);
++        fpos_window_activate(&data->native);
++    }
++    SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_EXPOSED, 0, 0);
++}
++
++void FPOS_SetWindowBordered(SDL_VideoDevice *_this, SDL_Window *window, bool bordered)
++{
++    SDL_WindowFlags flags = window->flags & ~SDL_WINDOW_BORDERLESS;
++    if (!bordered) {
++        flags |= SDL_WINDOW_BORDERLESS;
++    }
++    RemakeServerWindow(_this, window, WindowFlags(flags));
++}
++
++void FPOS_SetWindowResizable(SDL_VideoDevice *_this, SDL_Window *window, bool resizable)
++{
++    SDL_WindowFlags flags = window->flags & ~SDL_WINDOW_RESIZABLE;
++    if (resizable) {
++        flags |= SDL_WINDOW_RESIZABLE;
++    }
++    RemakeServerWindow(_this, window, WindowFlags(flags));
++}
++
++void FPOS_SetWindowAlwaysOnTop(SDL_VideoDevice *_this, SDL_Window *window, bool on_top)
++{
++    SDL_WindowData *data = window->internal;
++
++    if (on_top) {
++        data->flags |= FPOS_WINDOW_TOPMOST;
++    } else {
++        data->flags &= ~(uint32_t)FPOS_WINDOW_TOPMOST;
++    }
++    fpos_window_set_flags(&data->native, data->flags & FPOS_CHANGEABLE_WINDOW_FLAGS);
++}
++
++SDL_FullscreenResult FPOS_SetWindowFullscreen(SDL_VideoDevice *_this, SDL_Window *window,
++                                              SDL_VideoDisplay *display, SDL_FullscreenOp fullscreen)
++{
++    SDL_WindowData *data = window->internal;
++
++    if (fullscreen == SDL_FULLSCREEN_OP_LEAVE) {
++        if (data->full_screen) {
++            // The server gives the window its size back (EventResized)
++            fpos_window_manage(&data->native, FPOS_MANAGE_LEAVE_FULL_SCREEN);
++            data->full_screen = false;
++        }
++        return SDL_FULLSCREEN_SUCCEEDED;
++    }
++
++    if (display && display->internal) {
++        // On the display asked for: its top left first
++        const struct fpos_screen_description *d = &display->internal->description;
++        if (data->left != d->left || data->top != d->top) {
++            data->left = d->left;
++            data->top = d->top;
++            fpos_window_move(&data->native, data->left, data->top);
++        }
++    }
++    // The server answers with the display's size (EventResized)
++    fpos_window_manage(&data->native, FPOS_MANAGE_FULL_SCREEN);
++    data->full_screen = true;
++    return SDL_FULLSCREEN_SUCCEEDED;
++}
++
++bool FPOS_SetWindowMouseGrab(SDL_VideoDevice *_this, SDL_Window *window, bool grabbed)
++{
++    // The window keeps the pointer's events wherever it goes
++    fpos_window_set_capture(&window->internal->native, grabbed ? 1 : 0);
++    return true;
++}
++
++bool FPOS_SetWindowKeyboardGrab(SDL_VideoDevice *_this, SDL_Window *window, bool grabbed)
++{
++    // The active window has the keyboard already; the server keeps its
++    // own shortcuts
++    return true;
++}
++
++bool FPOS_FlashWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_FlashOperation operation)
++{
++    fpos_window_flash(&window->internal->native, operation != SDL_FLASH_CANCEL);
++    return true;
++}
++
++/* SDL's software framebuffer is the window's own surface: drawn in
++   place, the changed rectangles told to the server */
++bool FPOS_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format,
++                                  void **pixels, int *pitch)
++{
++    SDL_WindowData *data = window->internal;
++    int width, height;
++
++    SDL_GetWindowSizeInPixels(window, &width, &height);
++    if (width != data->native.width || height != data->native.height) {
++        if (fpos_window_set_surface(&data->native, width, height) < 0) {
++            return SDL_SetError("freepascalos: cannot make the window's surface");
++        }
++    }
++
++    *format = (window->flags & SDL_WINDOW_TRANSPARENT) ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_XRGB8888;
++    *pixels = data->native.pixels;
++    *pitch = data->native.width * 4;
++    data->framebuffer = true;
++    return true;
++}
++
++bool FPOS_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, const SDL_Rect *rects,
++                                  int numrects)
++{
++    SDL_WindowData *data = window->internal;
++    int i;
++
++    if (numrects <= 0 || !rects) {
++        fpos_window_damage(&data->native, 0, 0, data->native.width, data->native.height);
++        return true;
++    }
++    for (i = 0; i < numrects; i++) {
++        SDL_Rect clipped;
++        const SDL_Rect whole = { 0, 0, data->native.width, data->native.height };
++        if (SDL_GetRectIntersection(&rects[i], &whole, &clipped)) {
++            fpos_window_damage(&data->native, clipped.x, clipped.y, clipped.w, clipped.h);
++        }
++    }
++    return true;
++}
++
++void FPOS_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++
++    // The surface stays the window's: only SDL lets go of it
++    if (data) {
++        data->framebuffer = false;
++    }
++}
++
++#endif /* SDL_VIDEO_DRIVER_FREEPASCALOS */

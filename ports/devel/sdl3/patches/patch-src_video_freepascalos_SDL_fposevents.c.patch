@@ -1,0 +1,450 @@
+--- /dev/null
++++ b/src/video/freepascalos/SDL_fposevents.c
+@@ -0,0 +1,447 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_FREEPASCALOS
++
++/* Events: what the display server sends, as SDL's events. */
++
++#include "SDL_fposvideo.h"
++
++#include "../../events/SDL_events_c.h"
++#include "../../events/SDL_windowevents_c.h"
++#include "../../events/SDL_mouse_c.h"
++#include "../../events/SDL_keyboard_c.h"
++#include "../../events/SDL_dropevents_c.h"
++
++/* The server's buttons are numbered from 1: left, right, middle, then
++   the side buttons */
++static Uint8 TranslateButton(uint32_t button)
++{
++    switch (button) {
++    case FPOS_BUTTON_LEFT:
++        return SDL_BUTTON_LEFT;
++    case FPOS_BUTTON_RIGHT:
++        return SDL_BUTTON_RIGHT;
++    case FPOS_BUTTON_MIDDLE:
++        return SDL_BUTTON_MIDDLE;
++    case FPOS_BUTTON_FOURTH:
++        return SDL_BUTTON_X1;
++    case FPOS_BUTTON_FIFTH:
++        return SDL_BUTTON_X2;
++    default:
++        return button >= 6 && button < 32 ? (Uint8)button : 0;
++    }
++}
++
++static void PointerEntered(SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++
++    if (!data->hovered) {
++        data->hovered = true;
++        SDL_SetMouseFocus(window);
++    }
++}
++
++static void PointerMoved(SDL_Window *window, const struct fpos_window_message *message)
++{
++    if (message->flags & FPOS_POINTER_MOVE_LOCKED) {
++        // The pointer is locked to the window (SDL's relative mode): the
++        // motion is the device's own
++        SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, true,
++                            (float)message->width, (float)message->height);
++        return;
++    }
++
++    PointerEntered(window);
++    SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, false,
++                        (float)message->left, (float)message->top);
++}
++
++static void KeyChanged(SDL_Window *window, const struct fpos_window_message *message)
++{
++    const uint32_t code = message->code % FPOS_KEY_CODES;
++    const SDL_Scancode scancode = FPOS_TranslateScancode(code);
++    const bool down = message->value != 0;
++    uint32_t character = message->character;
++
++    if (SDL_GetKeyboardFocus() != window) {
++        SDL_SetKeyboardFocus(window);
++    }
++
++    SDL_SendKeyboardKey(0, SDL_DEFAULT_KEYBOARD_ID, (int)code, scancode, down);
++
++    // Ctrl or Alt with a key is a shortcut, not text (AltGr types)
++    if (down && character >= 32 && character != 127 &&
++        (character < 0xD800 || character > 0xDFFF) && character <= 0x10FFFF &&
++        (!(message->modifiers & (FPOS_MODIFIER_CONTROL | FPOS_MODIFIER_ALT)) ||
++         (message->modifiers & FPOS_MODIFIER_ALT_GR)) &&
++        SDL_TextInputActive(window)) {
++        char text[5];
++        SDL_UCS4ToUTF8(character, text)[0] = 0;
++        SDL_SendKeyboardText(text);
++    }
++}
++
++static void FocusChanged(SDL_VideoDevice *_this, SDL_Window *window, bool focused)
++{
++    SDL_WindowData *data = window->internal;
++
++    if (data->focused == focused) {
++        return;
++    }
++    data->focused = focused;
++    if (focused) {
++        // The layout may have changed while another program had the keys
++        FPOS_UpdateKeymap(_this, true);
++        SDL_SetKeyboardFocus(window);
++    } else if (SDL_GetKeyboardFocus() == window) {
++        SDL_SetKeyboardFocus(NULL);
++    }
++    FPOS_WindowFocusChanged(_this, window, focused);
++}
++
++static void StateChanged(SDL_Window *window, int32_t state)
++{
++    SDL_WindowData *data = window->internal;
++    const bool minimized = state == FPOS_WINDOW_STATE_MINIMIZED;
++    const bool maximized = state == FPOS_WINDOW_STATE_MAXIMIZED;
++
++    if (minimized && !data->minimized) {
++        data->minimized = true;
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_MINIMIZED, 0, 0);
++        return;
++    }
++    if (minimized) {
++        return;
++    }
++    data->minimized = false;
++    if (maximized) {
++        data->maximized = true;
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_MAXIMIZED, 0, 0);
++    } else {
++        data->maximized = false;
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESTORED, 0, 0);
++    }
++}
++
++/* The paths of a file list (a header line, then a file URI or a plain
++   path a line), as SDL's drop events */
++static void DropFiles(SDL_Window *window, char *text, uint32_t length)
++{
++    char *line = text;
++    char *end = text + length;
++    bool first = true;
++    bool any = false;
++
++    while (line < end) {
++        char *next = line;
++        char *stop;
++
++        while (next < end && *next != '\n') {
++            next++;
++        }
++        if (next == end) {
++            next = NULL;
++        }
++        stop = next ? next : end;
++
++        if (stop > line && stop[-1] == '\r') {
++            stop--;
++        }
++        *stop = 0;
++
++        if (first) {
++            first = false;
++            if (SDL_strncmp(line, "file-list", 9) != 0) {
++                break;
++            }
++        } else if (*line) {
++            char *path, *out;
++            if (SDL_strncmp(line, "file://", 7) == 0) {
++                line += 7;
++            }
++            path = (char *)SDL_malloc(SDL_strlen(line) + 1);
++            if (!path) {
++                break;
++            }
++            // %XX escapes back into bytes
++            for (out = path; *line; line++) {
++                if (line[0] == '%' && SDL_isxdigit((unsigned char)line[1]) &&
++                    SDL_isxdigit((unsigned char)line[2])) {
++                    char hex[3] = { line[1], line[2], 0 };
++                    *out++ = (char)SDL_strtol(hex, NULL, 16);
++                    line += 2;
++                } else {
++                    *out++ = *line;
++                }
++            }
++            *out = 0;
++            SDL_SendDropFile(window, NULL, path);
++            SDL_free(path);
++            any = true;
++        }
++        line = next ? next + 1 : end;
++    }
++    if (any) {
++        SDL_SendDropComplete(window);
++    }
++}
++
++static void Dropped(SDL_VideoDevice *_this, SDL_Window *window, const struct fpos_window_message *message)
++{
++    SDL_VideoData *videodata = _this->internal;
++    SDL_WindowData *data = window->internal;
++    const uint32_t file_list = 1u << (FPOS_DATA_FORMAT_FILE_LIST - 1);
++    int64_t section;
++    void *bytes;
++    uint32_t length;
++
++    if (!(message->flags & file_list) ||
++        !fpos_display_ask_data(&videodata->display, FPOS_DATA_SOURCE_DRAG, FPOS_DATA_FORMAT_FILE_LIST,
++                               5000, &section, &bytes, &length)) {
++        fpos_window_finish_drop(&data->native, message->value, 0);
++        return;
++    }
++
++    char *text = (char *)SDL_malloc((size_t)length + 1);
++    if (text) {
++        SDL_memcpy(text, bytes, length);
++        text[length] = 0;
++        DropFiles(window, text, length);
++        SDL_free(text);
++    }
++    fpos_section_destroy(section, bytes);
++    fpos_window_finish_drop(&data->native, message->value, FPOS_DROP_EFFECT_COPY);
++}
++
++static void DragOver(SDL_Window *window, const struct fpos_window_message *message)
++{
++    const uint32_t file_list = 1u << (FPOS_DATA_FORMAT_FILE_LIST - 1);
++    const bool takes = (message->flags & file_list) && (message->code & FPOS_DROP_EFFECT_COPY);
++
++    if (takes) {
++        SDL_SendDropPosition(window, (float)message->left, (float)message->top);
++    }
++    fpos_window_answer_drag(&window->internal->native, message->value, takes ? FPOS_DROP_EFFECT_COPY : 0);
++}
++
++static void HandleEvent(SDL_VideoDevice *_this, const struct fpos_window_message *message)
++{
++    SDL_VideoData *videodata = _this->internal;
++    SDL_Window *window;
++    SDL_WindowData *data;
++
++    if (message->kind == FPOS_EVENT_SCALE_CHANGED && message->window == 0) {
++        videodata->display.screen_width = message->width;
++        videodata->display.screen_height = message->height;
++        videodata->display.dpi = (uint32_t)message->value;
++        videodata->display.scale = message->code;
++        FPOS_RefreshDisplays(_this);
++        return;
++    }
++    if (message->kind == FPOS_EVENT_CLIPBOARD_LOST) {
++        if (message->code == videodata->clipboard_offer) {
++            SDL_free(videodata->clipboard_offered);
++            videodata->clipboard_offered = NULL;
++        }
++        SDL_SendClipboardUpdate(false, NULL, 0);
++        return;
++    }
++
++    window = FPOS_FindWindow(_this, message->window);
++    if (!window) {
++        return;
++    }
++    data = window->internal;
++
++    switch (message->kind) {
++    case FPOS_EVENT_KEY:
++        KeyChanged(window, message);
++        break;
++
++    case FPOS_EVENT_POINTER_MOVE:
++        PointerMoved(window, message);
++        break;
++
++    case FPOS_EVENT_POINTER_BUTTON:
++    {
++        const Uint8 button = TranslateButton(message->code);
++        if (!data->pointer_locked) {
++            PointerEntered(window);
++            SDL_SendMouseMotion(0, window, SDL_DEFAULT_MOUSE_ID, false,
++                                (float)message->left, (float)message->top);
++        }
++        if (button) {
++            SDL_SendMouseButton(0, window, SDL_DEFAULT_MOUSE_ID, button, message->value != 0);
++        }
++        break;
++    }
++
++    case FPOS_EVENT_WHEEL:
++        if (message->code == FPOS_WHEEL_HORIZONTAL) {
++            SDL_SendMouseWheel(0, window, SDL_DEFAULT_MOUSE_ID, (float)message->value, 0.0f,
++                               SDL_MOUSEWHEEL_NORMAL);
++        } else {
++            SDL_SendMouseWheel(0, window, SDL_DEFAULT_MOUSE_ID, 0.0f, (float)message->value,
++                               SDL_MOUSEWHEEL_NORMAL);
++        }
++        break;
++
++    case FPOS_EVENT_POINTER_LEAVE:
++        if (data->hovered) {
++            data->hovered = false;
++            if (!SDL_GetMouse()->relative_mode && SDL_GetMouseFocus() == window) {
++                SDL_SetMouseFocus(NULL);
++            }
++        }
++        break;
++
++    case FPOS_EVENT_RESIZED:
++        FPOS_WindowResized(window, message->surface_width, message->surface_height);
++        break;
++
++    case FPOS_EVENT_ACTIVATED:
++        FocusChanged(_this, window, message->value != 0);
++        break;
++
++    case FPOS_EVENT_CLOSE_REQUESTED:
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_CLOSE_REQUESTED, 0, 0);
++        break;
++
++    case FPOS_EVENT_MOVED:
++    {
++        const int scale = FPOS_WindowScale(data);
++        data->left = message->left;
++        data->top = message->top;
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_MOVED, message->left * scale / 100,
++                            message->top * scale / 100);
++        break;
++    }
++
++    case FPOS_EVENT_SCALE_CHANGED:
++        if (message->code != 0 && message->code != data->native.scale) {
++            data->native.scale = message->code;
++            SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED, 0, 0);
++        }
++        break;
++
++    case FPOS_EVENT_VISIBILITY_CHANGED:
++        if (message->value) {
++            SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_EXPOSED, 0, 0);
++        }
++        break;
++
++    case FPOS_EVENT_WINDOW_STATE:
++        StateChanged(window, message->value);
++        break;
++
++    case FPOS_EVENT_POINTER_LOCK:
++        data->pointer_locked = message->value != 0;
++        break;
++
++    case FPOS_EVENT_DRAG_ENTER:
++    case FPOS_EVENT_DRAG_OVER:
++        DragOver(window, message);
++        break;
++
++    case FPOS_EVENT_DROP:
++        Dropped(_this, window, message);
++        break;
++
++    default:
++        break;
++    }
++}
++
++void FPOS_PumpEvents(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *videodata = _this->internal;
++    struct fpos_window_message message;
++
++    if (!videodata->connected) {
++        return;
++    }
++    while (fpos_display_next_event(&videodata->display, &message)) {
++        HandleEvent(_this, &message);
++        fpos_message_release(&message);
++    }
++
++    if (videodata->display.broken) {
++        SDL_Window *window;
++        // The server is gone: every window is as good as closed
++        for (window = _this->windows; window; window = window->next) {
++            SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_CLOSE_REQUESTED, 0, 0);
++        }
++        SDL_SendQuit();
++        videodata->connected = false;
++    }
++}
++
++int FPOS_WaitEventTimeout(SDL_VideoDevice *_this, Sint64 timeoutNS)
++{
++    SDL_VideoData *videodata = _this->internal;
++    int64_t handles[2];
++    long count = 1;
++    int64_t milliseconds;
++    long result;
++
++    if (!videodata->connected) {
++        return -1;
++    }
++    if (videodata->display.kept_count > 0) {
++        FPOS_PumpEvents(_this);
++        return 1;
++    }
++
++    if (timeoutNS < 0) {
++        milliseconds = FPOS_INFINITE_WAIT;
++    } else {
++        milliseconds = (int64_t)SDL_NS_TO_MS(timeoutNS + SDL_NS_PER_MS - 1);
++    }
++
++    handles[0] = videodata->display.channel;
++    if (videodata->wake_event >= 0) {
++        handles[count++] = videodata->wake_event;
++    }
++    result = fpos_syscall4(FPOS_CALL_WAIT_FOR_HANDLES, (long)handles, count, (long)milliseconds, 0);
++    if (result < 0) {
++        return 0;
++    }
++    if (result == 0) {
++        FPOS_PumpEvents(_this);
++        return 1;
++    }
++    // The wake event: an event SDL queued from another thread
++    return 1;
++}
++
++void FPOS_SendWakeupEvent(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_VideoData *videodata = _this->internal;
++
++    if (videodata->wake_event >= 0) {
++        fpos_syscall1(FPOS_CALL_SET_EVENT, videodata->wake_event);
++    }
++}
++
++#endif /* SDL_VIDEO_DRIVER_FREEPASCALOS */

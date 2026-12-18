@@ -1,0 +1,91 @@
+[port]
+name = "sdl3"
+version = "3.4.14"
+revision = 0
+summary = "Simple DirectMedia Layer: windows, input, audio and graphics for games"
+description = """
+SDL (Simple DirectMedia Layer) gives games and other programs windows,
+OpenGL, OpenGL ES and Vulkan surfaces, the keyboard, the mouse, the
+clipboard, displays and their modes, audio playback and capture,
+threads, timers and files, one interface on every system. This port
+adds FreePascalOS drivers: the "freepascalos" video driver over the
+display server (windows, full screen with mode changes, EGL contexts
+through Mesa, Vulkan surfaces through VK_FPOS_window_surface, software
+framebuffers in the window's own surface, keys named from the keyboard
+layout, text input, relative mouse motion through the pointer lock,
+cursors, the clipboard, dropped files) and the "freepascalos" audio
+driver over the system's sound (/dev/audio, /dev/audioin and the output
+monitors). It installs libSDL3.so (LWJGL's SDL binding loads it by that
+name) and the headers.
+"""
+homepage = "https://www.libsdl.org/"
+license = "Zlib"
+license_files = ["LICENSE.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["devel", "games"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+The drivers are src/video/freepascalos (SDL_fposvideo.c and the files
+next to it) and src/audio/freepascalos, chosen by the build when
+CMAKE_SYSTEM_NAME is FreePascalOS. The Linux backends that look for
+libraries (X11, Wayland, KMSDRM, ALSA, PulseAudio, PipeWire, JACK,
+sndio, OSS, udev, D-Bus, IBus) are off. Joysticks are SDL's dummy
+driver: the system has no game controller input yet. Desktop OpenGL
+comes from Mesa's EGL (EGL 1.5 gives every function through
+eglGetProcAddress), as there is no libGL.
+"""
+
+[[sources]]
+url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.14/SDL3-3.4.14.tar.gz"
+sha256 = "30d4aa2b3037718142b32dffd4e72f917ebb6cc5227150e7bb9c45efb2153aeb"
+size = 15636700
+extract_dir = "SDL3-3.4.14"
+
+[dependencies]
+host = ["cmake", "ninja"]
+build = ["mesa"]
+run = ["mesa"]
+provides = ["libsdl3"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DSDL_SHARED=ON",
+    "-DSDL_STATIC=OFF",
+    "-DSDL_TESTS=OFF",
+    "-DSDL_EXAMPLES=OFF",
+    "-DSDL_INSTALL_TESTS=OFF",
+    "-DSDL_DISABLE_INSTALL_DOCS=ON",
+    "-DSDL_DLOPEN_NOTES=OFF",
+    "-DSDL_X11=OFF",
+    "-DSDL_WAYLAND=OFF",
+    "-DSDL_KMSDRM=OFF",
+    "-DSDL_OFFSCREEN=ON",
+    "-DSDL_ALSA=OFF",
+    "-DSDL_PULSEAUDIO=OFF",
+    "-DSDL_PIPEWIRE=OFF",
+    "-DSDL_JACK=OFF",
+    "-DSDL_SNDIO=OFF",
+    "-DSDL_OSS=OFF",
+    "-DSDL_LIBUDEV=OFF",
+    "-DSDL_DBUS=OFF",
+    "-DSDL_IBUS=OFF",
+    "-DSDL_LIBURING=OFF",
+    "-DSDL_HIDAPI=OFF",
+    "-DSDL_CAMERA=OFF",
+    "-DSDL_RPATH=OFF",
+    "-DSDL_VULKAN=ON",
+    "-DSDL_OPENGL=ON",
+    "-DSDL_OPENGLES=ON",
+    "-DSDL_GPU=ON",
+]
+
+[install]
+strip = true
+
+[test]
+system = ["test -f /usr/local/lib/libSDL3.so.0"]

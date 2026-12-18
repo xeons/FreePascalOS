@@ -33,6 +33,11 @@ build on, as LWJGL uses them, from the serial console:
   the devices; a tone played through a looping source, recorded from
   the output's monitor (/dev/audiomonitor) and measured by soundinfo; a
   tone played by the system's tone program captured through OpenAL.
+- SDL 3 (sdltest, ports/devel/sdldemos), as LWJGL 3.4.3 uses it: the
+  drivers, displays and audio devices; OpenGL and OpenGL ES contexts and
+  SDL's renderer read back; a window driven as GLFW's is, with relative
+  mouse mode in place of the disabled cursor; a tone played through an
+  audio stream heard on the monitor, and the monitor recorded.
 - LWJGL's native libraries (lwjgltest, ports/devel/lwjgldemos), called
   as its Java side calls them: libffi calls and closures (static
   trampolines, the system having no writable and executable pages), stb
@@ -367,6 +372,101 @@ def test_openal():
     check('status 0' in output, 'altest move: a source moving across the listener')
 
 
+def test_sdl_contexts():
+    checks_passed(run('sdltest info', 30), 'sdltest', 'sdltest info: the drivers, displays, modes and audio devices')
+    checks_passed(run('sdltest gl', 60), 'sdltest',
+                  'sdltest gl: an OpenGL 3.2 core context draws, intervals 1 and 0 timed, resized')
+    checks_passed(run('sdltest es', 60), 'sdltest', 'sdltest es: an OpenGL ES 3.0 context draws')
+    checks_passed(run('sdltest render', 60), 'sdltest', 'sdltest render: SDL\'s renderer in the window\'s surface')
+
+
+def test_sdl_input():
+    log = '/tmp/sdlinput.log'
+    run('sdltest input > %s 2>&1 &' % log)
+    text = expect_in_log(log, r'^sdltest: place ', 'sdltest input: its window shown', 20)
+    if text is None:
+        return
+    match = re.search(r'^sdltest: place (-?\d+) (-?\d+) (\d+) (\d+)', text, re.MULTILINE)
+    left, top, width, height = (int(value) for value in match.groups())
+    middle_x, middle_y = left + width // 2, top + height // 2
+    time.sleep(1)
+
+    click(middle_x, middle_y)
+    expect_in_log(log, r'^sdltest: focus 1', 'the window has the keyboard')
+    expect_in_log(log, r'^sdltest: button 1 down at %d %d' % (width // 2, height // 2),
+                  'a left click at the middle is button 1')
+    expect_in_log(log, r'^sdltest: enter', 'the pointer entered')
+    pointer_to(middle_x + 30, middle_y + 20)
+    expect_in_log(log, r'^sdltest: motion %d %d' % (width // 2 + 30, height // 2 + 20), 'pointer motion')
+    click(middle_x, middle_y, 'right')
+    expect_in_log(log, r'^sdltest: button 3 down', 'a right click is button 3')
+    wheel(middle_x, middle_y, 2)
+    expect_in_log(log, r'^sdltest: wheel 0 1', 'the wheel away from the user scrolls up')
+
+    key('a')
+    expect_in_log(log, r'^sdltest: key down scancode 4 \(A\) raw 0x1e mod 0x0 name A', 'A: scancode A, raw 0x1E')
+    expect_in_log(log, r'^sdltest: text "a"', 'A types a')
+    expect_in_log(log, r'^sdltest: key up scancode 4', 'A released')
+    key('shift-b')
+    expect_in_log(log, r'^sdltest: key down scancode 5 \(B\) raw 0x30 mod 0x1', 'Shift+B with left Shift')
+    expect_in_log(log, r'^sdltest: text "B"', 'Shift+B types B')
+    key('right')
+    expect_in_log(log, r'^sdltest: key down scancode 79 \(Right\) raw 0x14d', 'Right: an extended key (E0 4D)')
+    key('ctrl-x')
+    expect_in_log(log, r'^sdltest: key down scancode 27 \(X\) raw 0x2d mod 0x40', 'Ctrl+X with left Control')
+    check(not re.search(r'^sdltest: text "x"', log_of(log), re.MULTILINE), 'Ctrl+X types nothing')
+
+    key('c')
+    expect_in_log(log, r'^sdltest: clipboard set', 'C puts text on the clipboard')
+    key('v')
+    expect_in_log(log, r'^sdltest: clipboard "sdltest clipboard"', 'V reads it back')
+
+    key('i')
+    expect_in_log(log, r'^sdltest: pictures set', 'an icon and a cursor picture')
+    screenshot('sdltest-window')
+
+    # Relative mouse mode: the pointer locked to the window, relative
+    # motion reported as such.
+    key('r')
+    expect_in_log(log, r'^sdltest: relative 1', 'R: relative mouse mode')
+    time.sleep(1)
+    for _ in range(5):
+        pointer_by(20, 10)
+        time.sleep(0.2)
+    expect_in_log(log, r'^sdltest: relative motion -?[1-9]\d* -?\d+', 'relative motion while the pointer is locked')
+    key('r')
+    expect_in_log(log, r'^sdltest: relative 0', 'R again gives the pointer back')
+
+    key('f')
+    expect_in_log(log, r'^sdltest: full screen', 'F: full screen')
+    expect_in_log(log, r'^sdltest: size %d %d' % (SCREEN_WIDTH, SCREEN_HEIGHT), 'the window takes the display\'s size')
+    screenshot('sdltest-full-screen')
+    key('f')
+    expect_in_log(log, r'^sdltest: windowed', 'F again: windowed')
+    expect_in_log(log, r'^sdltest: size %d %d' % (width, height), 'back to its size')
+
+    key('esc')
+    expect_in_log(log, r'^sdltest: closing', 'Escape closes it')
+    expect_in_log(log, r'^sdltest: ended 0', 'sdltest input ended cleanly')
+    run('wait')
+
+
+def test_sdl_audio():
+    output = run('record -d /dev/audiomonitor -r 16000 -c 1 /tmp/sdl.wav 1 & sdltest play 660 1.5; wait; '
+                 'soundinfo /tmp/sdl.wav', 60)
+    check('sdltest: played 660 Hz' in output, 'sdltest play: a tone through an SDL audio stream')
+    check(re.search(r'/tmp/sdl.wav: 16000 Hz, 1 channel, s16, 1.00 s, peak \d+%, 660 Hz', output) is not None,
+          'what SDL played is heard at 660 Hz on the monitor')
+    if '660 Hz,' not in output:
+        print(output)
+
+    output = run('tone 900 1.5 & sdltest capture /dev/audiomonitor 0.5; wait', 60)
+    check(re.search(r'sdltest: captured 8000 frames from /dev/audiomonitor, peak \d+%, about 900 Hz', output)
+          is not None, 'sdltest capture: SDL records the monitor at 900 Hz')
+    if 'about 900 Hz' not in output:
+        print(output)
+
+
 def test_lwjgl():
     checks_passed(run('lwjgltest core', 60), 'lwjgltest',
                   'lwjgltest core: libffi calls and closures, the dynamic linker, memory, stb and tinyfd')
@@ -402,8 +502,10 @@ try:
         print('test-game-libraries: no glfwtest on the system disk (the ports need the C toolchain), skipped')
         raise SystemExit(0)
     run('cd /tmp')
-    for test in (test_glfw_contexts, test_glfw_input, test_openal, test_lwjgl, test_launcher):
-        if os.environ.get('GAME_TESTS', 'all') in ('all', test.__name__[5:]):
+    for test in (test_glfw_contexts, test_glfw_input, test_openal, test_sdl_contexts, test_sdl_input, test_sdl_audio,
+                 test_lwjgl, test_launcher):
+        chosen = os.environ.get('GAME_TESTS', 'all').split(',')
+        if 'all' in chosen or test.__name__[5:] in chosen:
             test()
 finally:
     qemu.kill()

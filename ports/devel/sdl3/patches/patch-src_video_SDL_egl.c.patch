@@ -1,0 +1,19 @@
+--- a/src/video/SDL_egl.c
++++ b/src/video/SDL_egl.c
+@@ -102,6 +102,16 @@
+ #define DEFAULT_OGL_ES2    "libGLESv2.so"
+ #define DEFAULT_OGL_ES_PVR "libGLES_CM.so"
+ #define DEFAULT_OGL_ES     "libGLESv1_CM.so"
++
++#elif defined(__freepascalos__)
++/* FreePascalOS: Mesa's EGL 1.5 gives every OpenGL function through
++   eglGetProcAddress, and there is no libGL: the library SDL opens for
++   desktop OpenGL is EGL's own. */
++#define DEFAULT_OGL        "libEGL.so.1"
++#define DEFAULT_EGL        "libEGL.so.1"
++#define DEFAULT_OGL_ES2    "libGLESv2.so.2"
++#define DEFAULT_OGL_ES_PVR "libGLESv2.so.2"
++#define DEFAULT_OGL_ES     "libGLESv1_CM.so.1"
+ 
+ #else
+ // Desktop Linux/Unix-like

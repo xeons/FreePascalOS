@@ -1,0 +1,18 @@
+--- a/include/build_config/SDL_build_config.h.cmake
++++ b/include/build_config/SDL_build_config.h.cmake
+@@ -277,6 +277,7 @@
+ #cmakedefine SDL_AUDIO_DRIVER_JACK 1
+ #cmakedefine SDL_AUDIO_DRIVER_JACK_DYNAMIC @SDL_AUDIO_DRIVER_JACK_DYNAMIC@
+ #cmakedefine SDL_AUDIO_DRIVER_NETBSD 1
++#cmakedefine SDL_AUDIO_DRIVER_FREEPASCALOS 1
+ #cmakedefine SDL_AUDIO_DRIVER_OSS 1
+ #cmakedefine SDL_AUDIO_DRIVER_PIPEWIRE 1
+ #cmakedefine SDL_AUDIO_DRIVER_PIPEWIRE_DYNAMIC @SDL_AUDIO_DRIVER_PIPEWIRE_DYNAMIC@
+@@ -409,6 +410,7 @@
+ #cmakedefine SDL_VIDEO_DRIVER_PS2 1
+ #cmakedefine SDL_VIDEO_DRIVER_PSP 1
+ #cmakedefine SDL_VIDEO_DRIVER_RISCOS 1
++#cmakedefine SDL_VIDEO_DRIVER_FREEPASCALOS 1
+ #cmakedefine SDL_VIDEO_DRIVER_ROCKCHIP 1
+ #cmakedefine SDL_VIDEO_DRIVER_RPI 1
+ #cmakedefine SDL_VIDEO_DRIVER_UIKIT 1

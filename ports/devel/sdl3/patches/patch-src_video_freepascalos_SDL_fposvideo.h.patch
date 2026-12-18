@@ -1,0 +1,162 @@
+--- /dev/null
++++ b/src/video/freepascalos/SDL_fposvideo.h
+@@ -0,0 +1,159 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++
++/* FreePascalOS: SDL's video over the display server
++   (<freepascalos/windowing.h>). A window is one window of the server; its
++   client area is a surface (shared memory) of the window's size in
++   pixels, which Mesa's EGL fills at each eglSwapBuffers, or SDL's
++   software framebuffer is. Positions and sizes are pixels; the server's
++   logical units (1/96 inch) are turned into pixels at the display's
++   scale. */
++
++#include "SDL_internal.h"
++
++#ifndef SDL_fposvideo_h_
++#define SDL_fposvideo_h_
++
++#include <freepascalos/abi.h>
++#include <freepascalos/syscall.h>
++#include <freepascalos/windowing.h>
++
++#include "../SDL_sysvideo.h"
++#include "../SDL_egl_c.h"
++
++/* Set 1 scan codes, the extended ones with FPOS_KEY_CODE_EXTENDED: the
++   table's size. */
++#define FPOS_KEY_CODES 0x200
++
++#define FPOS_MAXIMUM_DISPLAYS 16
++#define FPOS_REFRESH_RATE 60.0f
++
++struct SDL_VideoData
++{
++    struct fpos_display display;
++    bool connected;
++    /* An automatic reset event SendWakeupEvent sets, waited for with the
++       connection's channel. */
++    int64_t wake_event;
++
++    /* The clipboard text this program offers, and its offer's number. */
++    char *clipboard_offered;
++    uint32_t clipboard_offer;
++
++    /* The pointer shape SDL shows over our windows. */
++    uint32_t pointer_shape;
++    /* The window holding the pointer's capture (SDL_CaptureMouse). */
++    SDL_Window *captured_window;
++    /* SDL's relative mode: the pointer lock is asked of the window that
++       has the keyboard, again whenever one gets it. */
++    bool relative_wanted;
++};
++
++struct SDL_DisplayData
++{
++    uint32_t number;
++    struct fpos_screen_description description;
++};
++
++struct SDL_WindowData
++{
++    SDL_Window *sdl_window;
++    struct fpos_window native;
++    bool created;
++    uint32_t flags;
++    /* The client area's place, logical units of the desktop. */
++    int32_t left;
++    int32_t top;
++    bool focused;
++    bool hovered;
++    bool minimized;
++    bool maximized;
++    bool full_screen;
++    bool pointer_locked;
++    bool framebuffer;
++#ifdef SDL_VIDEO_OPENGL_EGL
++    EGLSurface egl_surface;
++#endif
++};
++
++/* SDL_fposvideo.c */
++extern int FPOS_WindowScale(SDL_WindowData *data);
++extern int FPOS_PixelsToLogical(int pixels, int scale);
++extern int FPOS_DisplayScale(const struct fpos_screen_description *description);
++extern void FPOS_RefreshDisplays(SDL_VideoDevice *_this);
++
++/* SDL_fposwindow.c */
++extern bool FPOS_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props);
++extern void FPOS_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_SetWindowTitle(SDL_VideoDevice *_this, SDL_Window *window);
++extern bool FPOS_SetWindowIcon(SDL_VideoDevice *_this, SDL_Window *window, SDL_Surface *icon);
++extern bool FPOS_SetWindowPosition(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_SetWindowMinimumSize(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_SetWindowMaximumSize(SDL_VideoDevice *_this, SDL_Window *window);
++extern float FPOS_GetWindowContentScale(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_GetWindowSizeInPixels(SDL_VideoDevice *_this, SDL_Window *window, int *w, int *h);
++extern bool FPOS_SetWindowOpacity(SDL_VideoDevice *_this, SDL_Window *window, float opacity);
++extern void FPOS_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_HideWindow(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_RaiseWindow(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_MaximizeWindow(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_MinimizeWindow(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_RestoreWindow(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_SetWindowBordered(SDL_VideoDevice *_this, SDL_Window *window, bool bordered);
++extern void FPOS_SetWindowResizable(SDL_VideoDevice *_this, SDL_Window *window, bool resizable);
++extern void FPOS_SetWindowAlwaysOnTop(SDL_VideoDevice *_this, SDL_Window *window, bool on_top);
++extern SDL_FullscreenResult FPOS_SetWindowFullscreen(SDL_VideoDevice *_this, SDL_Window *window, SDL_VideoDisplay *display, SDL_FullscreenOp fullscreen);
++extern bool FPOS_SetWindowMouseGrab(SDL_VideoDevice *_this, SDL_Window *window, bool grabbed);
++extern bool FPOS_SetWindowKeyboardGrab(SDL_VideoDevice *_this, SDL_Window *window, bool grabbed);
++extern bool FPOS_FlashWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_FlashOperation operation);
++extern bool FPOS_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format, void **pixels, int *pitch);
++extern bool FPOS_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, const SDL_Rect *rects, int numrects);
++extern void FPOS_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_WindowResized(SDL_Window *window, int width, int height);
++extern SDL_Window *FPOS_FindWindow(SDL_VideoDevice *_this, uint32_t number);
++
++/* SDL_fposevents.c */
++extern void FPOS_PumpEvents(SDL_VideoDevice *_this);
++extern int FPOS_WaitEventTimeout(SDL_VideoDevice *_this, Sint64 timeoutNS);
++extern void FPOS_SendWakeupEvent(SDL_VideoDevice *_this, SDL_Window *window);
++
++/* SDL_fposkeyboard.c */
++extern void FPOS_InitKeyboard(SDL_VideoDevice *_this);
++extern void FPOS_UpdateKeymap(SDL_VideoDevice *_this, bool send_event);
++extern SDL_Scancode FPOS_TranslateScancode(uint32_t code);
++extern bool FPOS_StartTextInput(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID props);
++extern bool FPOS_StopTextInput(SDL_VideoDevice *_this, SDL_Window *window);
++
++/* SDL_fposmouse.c */
++extern void FPOS_InitMouse(SDL_VideoDevice *_this);
++extern void FPOS_QuitMouse(SDL_VideoDevice *_this);
++extern void FPOS_ApplyPointerShape(SDL_VideoDevice *_this, SDL_Window *window);
++extern void FPOS_WindowFocusChanged(SDL_VideoDevice *_this, SDL_Window *window, bool focused);
++
++/* SDL_fposclipboard.c */
++extern bool FPOS_SetClipboardText(SDL_VideoDevice *_this, const char *text);
++extern char *FPOS_GetClipboardText(SDL_VideoDevice *_this);
++extern bool FPOS_HasClipboardText(SDL_VideoDevice *_this);
++extern void FPOS_RenderClipboard(struct fpos_display *display, const struct fpos_window_message *request, void *context);
++extern void FPOS_QuitClipboard(SDL_VideoDevice *_this);
++
++#endif /* SDL_fposvideo_h_ */

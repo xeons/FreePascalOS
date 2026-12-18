@@ -1,0 +1,11 @@
+--- a/cmake/sdlplatform.cmake
++++ b/cmake/sdlplatform.cmake
+@@ -30,6 +30,8 @@
+     set(sdl_cmake_platform RISCOS)
+   elseif(VITA)
+     set(sdl_cmake_platform Vita)
++  elseif(CMAKE_SYSTEM_NAME STREQUAL "FreePascalOS")
++    set(sdl_cmake_platform FreePascalOS)
+   elseif(CMAKE_SYSTEM_NAME MATCHES ".*Linux")
+     set(sdl_cmake_platform Linux)
+   elseif(CMAKE_SYSTEM_NAME MATCHES "kFreeBSD.*")
