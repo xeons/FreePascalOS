@@ -57,11 +57,16 @@ libc_sources += files(
 	'generic/threads.cpp',
 	'generic/process.cpp',
 	'generic/system.cpp',
+	'generic/resources.cpp',
+	'generic/affinity.cpp',
+	# The CPU_* helpers of processor sets (generic/affinity.cpp).
+	'../../options/linux/generic/cpuset.cpp',
 	'generic/polling.cpp',
 	'generic/sockets.cpp',
 	'generic/terminal.cpp',
 	'generic/device-control.cpp',
 	'generic/signals.cpp',
+	'generic/signal-contexts.cpp',
 	'generic/timers.cpp',
 	'generic/clocks.cpp',
 	'generic/event-descriptors.cpp',
@@ -154,6 +159,11 @@ if not no_headers
 		'include/freepascalos/drm/i915_drm.h',
 		'include/freepascalos/drm/fpos_drm.h',
 		subdir: 'freepascalos/drm',
+	)
+	# CPU_* over cpu_set_t (sched.h, as patched, brings them).
+	install_headers(
+		'include/bits/linux/cpu_set.h',
+		subdir: 'bits/linux',
 	)
 	install_headers(
 		'include/sys/inotify.h',

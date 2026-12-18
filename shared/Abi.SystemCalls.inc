@@ -173,7 +173,9 @@ const
     a TAbiContext (an exception's, possibly changed), like NtContinue.
     Does not return; fails with ErrorInvalidArgument if the context does
     not lead back into user memory. Of RFLAGS only the arithmetic flags
-    and the direction flag are taken. }
+    and the direction flag are taken. The floating point and vector
+    registers are left as they are (CallContinueWithState puts them back
+    too). }
   CallContinue = 69;
   { (Action): shuts the system down: ShutdownPowerOff, ShutdownReboot or
     ShutdownHalt. Root only (ErrorNotPermitted). Every process is asked
@@ -627,7 +629,16 @@ const
   { (Flags): MemoryPolicy* for the calling process (not inherited);
     returns the previous flags. }
   CallSetMemoryPolicy = 165;
-  { 166-167 are kept for this group. }
+  { (Address, Length): madvise MADV_DONTNEED: the pages of
+    [Address, Address + Length) (allocations and file mappings) give up
+    what they hold, keeping their protection and commitment: anonymous
+    and private copy on write pages read zeros, or the file again, when
+    next touched; a shared file mapping's pages are dropped from this
+    mapping only (the file keeps what was written). ErrorOutOfMemory
+    where nothing is mapped (Linux's ENOMEM); images, the main stack and
+    device memory: ErrorInvalidArgument. }
+  CallDiscardMemory = 166;
+  { 167 is kept for this group. }
 
   { --- Memory pressure and storage -------------------------------------- }
 
@@ -726,7 +737,7 @@ const
     its handler runs, SignalFlagResetHandler. }
   CallSetSignalDisposition = 189;
   { (RecordAddress): ends a handler: the thread goes on with the
-    record's context and mask. Does not return. }
+    record's context, floating point state and mask. Does not return. }
   CallReturnFromSignal = 190;
   { (MaskAddress): sigsuspend: waits with that mask until a signal is
     taken; returns ErrorInterrupted. }
@@ -751,7 +762,24 @@ const
     control blocks of the threads it starts this way (a thread made
     with CallCreateThreadOnStack then loads it). }
   CallCreateThreadStorage = 197;
-  { 198-199 are kept for this block. }
+  { (Address, Length, Protection): mprotect: the protection of every
+    page of [Address, Address + Length) - of any mappings and
+    allocations, one after another without a gap (ErrorOutOfMemory where
+    nothing is mapped, as Linux's ENOMEM). Pages of anonymous memory
+    that had no access (PROT_NONE, address space alone) become memory,
+    counted against the commit limit, filled with zeros when touched;
+    pages made inaccessible keep what they hold. Writable and executable
+    at once only with MemoryPolicyAllowWritableCode, executable
+    anonymous memory only with MemoryPolicyAllowDynamicCode (or that
+    flag); ErrorAccessDenied otherwise. }
+  CallProtectMapping = 198;
+  { (ProcessId (0: the caller), ThreadId, Signal): tgkill: sends Signal
+    to one thread of the process (pthread_kill). The thread takes it
+    unless it blocks it - then it waits for that thread alone; a signal
+    whose action is to end or stop the process does so. Signal 0 only
+    checks. ErrorNoSuchProcess if the process has no such thread,
+    ErrorNotPermitted as for CallSendSignal. }
+  CallSendThreadSignal = 199;
 
   { --- Named objects and the object namespace (200-207) -----------------
     Objects have names in a tree of directories, written with
@@ -1449,7 +1477,24 @@ const
     ErrorTimedOut when none came. Root only. }
   CallReadWirelessEvent = 320;
 
-  CallCount = 321;
+  { --- Processor state (321-) ------------------------------------------ }
+
+  { (ContextAddress, FloatingPointStateAddress or 0): CallContinue that
+    also loads the floating point and vector registers from the image
+    at FloatingPointStateAddress (an exception's or a signal's record
+    names one: AbiFloatingPointStateSize bytes, x86-64 FXSAVE's layout,
+    AArch64 V0-V31, FPCR, FPSR). The control and status values are
+    taken as far as the processor allows them (MXCSR's reserved bits
+    cleared). Does not return. }
+  CallContinueWithState = 321;
+  { (Who, UsageAddress): getrusage: the processor time and the most
+    memory of the calling process (ResourceUsageSelf: its threads, the
+    ended ones too), of the calling thread (ResourceUsageThread) or of
+    the children it has waited for and theirs (ResourceUsageChildren),
+    as a TAbiResourceUsage. }
+  CallGetResourceUsage = 322;
+
+  CallCount = 323;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -1557,6 +1602,8 @@ const
   SignalFromQueue = 2;
   { A POSIX timer's expiry. }
   SignalFromTimer = 3;
+  { Sent to one thread (CallSendThreadSignal: tgkill, pthread_kill). }
+  SignalFromThreadKill = 4;
   { CallSetSignalDisposition flags: a system call the handler cut short
     is made again (SA_RESTART; not the calls POSIX never restarts: the
     waits for signals, sleeps, poll and select), the handler runs on the
@@ -1812,7 +1859,7 @@ const
 
   AbiDebugPathCapacity = 1024;
 {$ifdef CPUAARCH64}
-  { V0-V31, FPSR and FPCR. }
+  { V0-V31, then FPCR and FPSR. }
   AbiFloatingPointStateSize = 528;
 {$else}
   { The FXSAVE area. }
@@ -1873,6 +1920,14 @@ const
   ThreadPriorityOffsetLowest = -15;
   ThreadPriorityOffsetHighest = 15;
   ThreadPriorityOffsetBias = 15;
+  { CallGetResourceUsage (the Linux RUSAGE_* values). }
+  ResourceUsageSelf = 0;
+  ResourceUsageThread = 1;
+  ResourceUsageChildren = -1;
+
+  { The main thread's stack (with its reserve at the bottom): the C
+    library's RLIMIT_STACK. }
+  MainThreadStackSize = 8 * 1024 * 1024;
   { Stack size CallCreateThread uses when given 0, and its limit. }
   DefaultThreadStackSize = 1024 * 1024;
   MaximumThreadStackSize = 64 * 1024 * 1024;
@@ -2270,6 +2325,11 @@ const
   { CallSetMemoryPolicy: memory may be made executable (CallProtectMemory
     after writing code into it, as a compiler at run time does). }
   MemoryPolicyAllowDynamicCode = $01;
+  { And writable and executable at once (CallProtectMapping, mmap): for
+    compilers at run time that change their code while it runs (a Java
+    virtual machine patches calls and inline caches in place). Implies
+    MemoryPolicyAllowDynamicCode. }
+  MemoryPolicyAllowWritableCode = $02;
 
   { CallMapHandle's flags for files. }
   MapPrivate = $01;
@@ -2539,6 +2599,20 @@ type
     Groups: array[0..MaximumSupplementaryGroups - 1] of LongWord;
   end;
   PAbiCredentials = ^TAbiCredentials;
+
+  { What CallGetResourceUsage gives. Times in nanoseconds. }
+  TAbiResourceUsage = record
+    UserNanoseconds: QWord;
+    KernelNanoseconds: QWord;
+    { The most memory it had resident at once (for the children: the
+      largest of them). }
+    PeakResidentBytes: QWord;
+    { Switches away from its threads because they waited, and because
+      another thread took the processor. }
+    VoluntarySwitches: QWord;
+    InvoluntarySwitches: QWord;
+  end;
+  PAbiResourceUsage = ^TAbiResourceUsage;
 
   { One process, as CallListProcessDetails describes it. Times are in
     nanoseconds of processor time; memory in bytes. }
@@ -3343,7 +3417,9 @@ type
     HandleCount: LongWord;
     HandleLimit: LongWord;
     ThreadCount: LongWord;
-    Reserved: LongWord;
+    { The most processes its real user may run at once while it starts
+      one (ProcessLimitProcesses; the default when it set none). }
+    ProcessCountLimit: LongWord;
     { The regions' sizes (stack guards left out), in bytes; the pages
       mapped now (resident), the most there ever were, and those of them
       shared with other processes. }
@@ -3634,6 +3710,18 @@ type
     { Access violations: the address that could not be accessed. }
     FaultAddress: QWord;
     Context: TAbiContext;
+    { Where the kernel left the floating point and vector registers as
+      they were (AbiFloatingPointStateSize bytes on the stack, 64-byte
+      aligned, above the record), for CallContinueWithState. }
+    FloatingPointState: QWord;
+    { The processor's own account of it (0 for an exception the kernel
+      raised itself, as a stack overflow found in a system call): on
+      x86-64 the vector (14 a page fault, 13 a general protection fault)
+      and its error code (a page fault's: 1 the page was present, 2 a
+      write, 16 an instruction fetch); on AArch64 the exception class
+      (ESR_EL1 bits 31-26) and ESR_EL1 itself. }
+    TrapNumber: QWord;
+    TrapErrorCode: QWord;
   end;
   PAbiExceptionRecord = ^TAbiExceptionRecord;
 
@@ -3693,6 +3781,9 @@ type
     { SignalFromTimer: the timer and its overrun. }
     TimerId: LongWord;
     Overrun: LongWord;
+    { The interrupted floating point and vector registers, as for an
+      exception: CallReturnFromSignal puts them back from there. }
+    FloatingPointState: QWord;
   end;
   PAbiSignalRecord = ^TAbiSignalRecord;
 

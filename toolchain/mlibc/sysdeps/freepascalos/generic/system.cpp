@@ -102,11 +102,14 @@ int Sysdeps<Sysconf>::operator()(int num, long *ret) {
 			*ret = fpos::processor_count();
 			return 0;
 		case _SC_OPEN_MAX:
-			*ret = 16384;
+		case _SC_CHILD_MAX: {
+			// The limits getrlimit gives (generic/resources.cpp).
+			struct rlimit limit;
+			if (int e = sysdep<GetRlimit>(num == _SC_OPEN_MAX ? RLIMIT_NOFILE : RLIMIT_NPROC, &limit))
+				return e;
+			*ret = (long)limit.rlim_cur;
 			return 0;
-		case _SC_CHILD_MAX:
-			*ret = 4096;
-			return 0;
+		}
 		case _SC_CLK_TCK:
 			*ret = 100;
 			return 0;
@@ -161,57 +164,5 @@ int Sysdeps<GetEntropy>::operator()(void *buffer, size_t length) {
 	return error;
 }
 
-int Sysdeps<GetRlimit>::operator()(int resource, struct rlimit *limit) {
-	switch (resource) {
-		case RLIMIT_NOFILE:
-			limit->rlim_cur = 16384;
-			limit->rlim_max = 65536;
-			return 0;
-		case RLIMIT_STACK:
-			limit->rlim_cur = 8 * 1024 * 1024;
-			limit->rlim_max = 8 * 1024 * 1024;
-			return 0;
-		case RLIMIT_NPROC:
-			limit->rlim_cur = 4096;
-			limit->rlim_max = 65536;
-			return 0;
-		default:
-			limit->rlim_cur = RLIM_INFINITY;
-			limit->rlim_max = RLIM_INFINITY;
-			return 0;
-	}
-}
-
-int Sysdeps<SetRlimit>::operator()(int resource, const struct rlimit *limit) {
-	(void)resource;
-	(void)limit;
-	return 0;
-}
-
-int Sysdeps<GetRusage>::operator()(int scope, struct rusage *usage) {
-	(void)scope;
-	memset(usage, 0, sizeof(*usage));
-	time_t secs;
-	long nanos;
-	if (sysdep<ClockGet>(CLOCK_PROCESS_CPUTIME_ID, &secs, &nanos) == 0) {
-		usage->ru_utime.tv_sec = secs;
-		usage->ru_utime.tv_usec = nanos / 1000;
-	}
-	return 0;
-}
-
-int Sysdeps<Times>::operator()(struct tms *tms, clock_t *out) {
-	time_t secs;
-	long nanos;
-	if (int e = sysdep<ClockGet>(CLOCK_MONOTONIC, &secs, &nanos))
-		return e;
-	clock_t ticks = (clock_t)(secs * 100 + nanos / 10000000);
-	if (tms) {
-		memset(tms, 0, sizeof(*tms));
-		tms->tms_utime = ticks;
-	}
-	*out = ticks;
-	return 0;
-}
 
 } // namespace mlibc

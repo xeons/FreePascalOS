@@ -48,6 +48,9 @@ function FrameIsPageFault(Frame: PTrapFrame): Boolean;
 function PageFaultAccessKind(Frame: PTrapFrame): LongWord;
 
 procedure CaptureUserContext(Frame: PTrapFrame; out Context: TAbiContext);
+{ TAbiExceptionRecord.TrapNumber and TrapErrorCode of an exception's
+  frame. }
+procedure CaptureTrapDetails(Frame: PTrapFrame; out Number, ErrorCode: QWord);
 { Replaces Frame's registers with Context; ErrorInvalidArgument (Frame
   unchanged) if it does not lead back into user memory. }
 function RestoreUserContext(Frame: PTrapFrame; const Context: TAbiContext): LongInt;
@@ -57,9 +60,14 @@ function RestoreUserContext(Frame: PTrapFrame; const Context: TAbiContext): Long
   return address), as if called. }
 procedure EnterExceptionDispatcher(Frame: PTrapFrame; Dispatcher, RecordAddress, ReturnSlot: QWord);
 
+{ Makes an FXSAVE image from a program safe for FXRSTOR, which faults
+  on MXCSR bits the processor does not have: they are cleared. }
+procedure SanitizeFloatingPointState(Image: Pointer);
+
 implementation
 
 uses
+  Kernel.Arch.ContextSwitch,
   Memory.Arch.PageTables,
   Kernel.Arch.PrivilegedInstructions,
   Processes.UserAccess;
@@ -149,6 +157,12 @@ begin
     Result := AccessKindRead;
 end;
 
+procedure CaptureTrapDetails(Frame: PTrapFrame; out Number, ErrorCode: QWord);
+begin
+  Number := TrapFrameVector(Frame);
+  ErrorCode := Frame^.ErrorCode;
+end;
+
 procedure CaptureUserContext(Frame: PTrapFrame; out Context: TAbiContext);
 begin
   Context.Rax := Frame^.Rax;
@@ -195,6 +209,27 @@ begin
   Frame^.Rflags := (Context.Rflags and RflagsUserSettable) or RflagsAlwaysOne or RflagsInterruptEnable;
   { The selectors stay the user ones the system call frame holds. }
   Result := ErrorNone;
+end;
+
+procedure SanitizeFloatingPointState(Image: Pointer);
+const
+  MxcsrOffset = 24;
+  MxcsrMaskOffset = 28;
+  { What MXCSR_MASK 0 means (processors before it was reported). }
+  DefaultMxcsrMask = $FFBF;
+var
+  Current: array[0..ArchFpuStateSize + 15] of Byte;
+  CurrentImage: Pointer;
+  Mask: LongWord;
+begin
+  { The processor's own mask, from an image of the current registers. }
+  CurrentImage := Pointer((PtrUInt(@Current[0]) + 15) and not PtrUInt(15));
+  ArchSaveFpuState(CurrentImage);
+  Mask := PLongWord(PByte(CurrentImage) + MxcsrMaskOffset)^;
+  if Mask = 0 then
+    Mask := DefaultMxcsrMask;
+  PLongWord(PByte(Image) + MxcsrOffset)^ := PLongWord(PByte(Image) + MxcsrOffset)^ and Mask;
+  PLongWord(PByte(Image) + MxcsrMaskOffset)^ := Mask;
 end;
 
 procedure EnterExceptionDispatcher(Frame: PTrapFrame; Dispatcher, RecordAddress, ReturnSlot: QWord);

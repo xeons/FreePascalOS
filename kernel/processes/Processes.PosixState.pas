@@ -97,6 +97,10 @@ type
     UserTimeLock: TSpinLock;
     ReportedUserNanoseconds: QWord;
     ReportedRunNanoseconds: QWord;
+    { What the children it has waited for used, with what theirs did
+      (getrusage's RUSAGE_CHILDREN; Processes.ResourceUsage). Guarded by
+      the process's Lock. }
+    ChildrenUsage: TAbiResourceUsage;
     { The signal that ended the process (0: it exited or was ended
       otherwise), for its parent's waitpid. }
     EndSignal: LongInt;
@@ -113,11 +117,19 @@ type
     StopReportedToParent: Boolean;
   end;
 
+  { Who sent a signal to one thread (tgkill). }
+  TThreadSignalSender = record
+    ProcessId: QWord;
+    UserId: LongWord;
+  end;
+
   TThreadPosixState = record
     { The signals the thread blocks (bit N - 1 for signal N). }
     SignalMask: QWord;
-    { Signals sent to the thread itself. }
+    { Signals sent to the thread itself (CallSendThreadSignal), one
+      instance of each, and who sent each. }
     PendingSignals: QWord;
+    PendingSenders: array[1..PosixHighestSignal] of TThreadSignalSender;
     { sigsuspend: the mask to give back once a signal is taken. }
     SavedSignalMask: QWord;
     HasSavedSignalMask: Boolean;

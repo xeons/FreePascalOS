@@ -55,6 +55,10 @@
   CallContinue (PerformContinue) lets a thread go on with a context of its
   choosing - typically an exception's, changed by a filter that dealt with
   the exception (skipped the instruction, fixed a register).
+  CallContinueWithState also puts back the floating point and vector
+  registers, from the image the kernel wrote above the record
+  (Processes.FloatingPointRecords): the C library's dispatcher runs
+  signal handlers, which use those registers themselves.
 }
 unit Processes.UserExceptions;
 
@@ -95,6 +99,9 @@ procedure DeliverPendingStackOverflow(Frame: PTrapFrame);
   ContextAddress. Returns ErrorNone, or an Abi error with Frame
   unchanged. }
 function PerformContinue(Frame: PTrapFrame; ContextAddress: QWord): LongInt;
+{ CallContinueWithState: the floating point and vector registers too,
+  from the image at StateAddress (0: left as they are). }
+function PerformContinueWithState(Frame: PTrapFrame; ContextAddress, StateAddress: QWord): LongInt;
 
 function PerformSetExceptionDispatcher(Address: QWord): Int64;
 function PerformExceptionDispatched: Int64;
@@ -114,6 +121,7 @@ uses
   Processes.UserAccess,
   Processes.UserProcess,
   Processes.AlternateSignalStacks,
+  Processes.FloatingPointRecords,
   Debug.Output;
 
 const
@@ -135,7 +143,8 @@ end;
   Frame so the thread continues in the dispatcher. Returns False if there
   is no dispatcher, the dispatcher failed or the record does not fit.
   Works with interrupts on or off and leaves them as they were. }
-function DeliverException(Frame: PTrapFrame; Code, Access: LongWord; FaultAddress: QWord): Boolean;
+function DeliverException(Frame: PTrapFrame; Code, Access: LongWord; FaultAddress: QWord;
+  FromTrap: Boolean): Boolean;
 var
   Process: PProcess;
   Thread: PThread;
@@ -150,6 +159,7 @@ var
   StackPointer: QWord;
   AlternateTop: QWord;
   OnAlternateStack: Boolean;
+  StateAddress: QWord;
 begin
   Result := False;
   Process := CurrentProcess;
@@ -162,6 +172,8 @@ begin
   ExceptionRecord.FaultAddress := FaultAddress;
   ExceptionRecord.Address := TrapFrameInstructionPointer(Frame);
   CaptureUserContext(Frame, ExceptionRecord.Context);
+  if FromTrap then
+    CaptureTrapDetails(Frame, ExceptionRecord.TrapNumber, ExceptionRecord.TrapErrorCode);
 
   { Below the red zone, 16-byte aligned, with a null return address under
     it, so the dispatcher starts as if called. A stack overflow's record
@@ -173,7 +185,8 @@ begin
   begin
     ReserveTop := StackReserveTop(Process^.AddressSpace, Thread^.OpenedStackReserve);
     if (ReserveTop <> 0) and
-       (StackPointer < Thread^.OpenedStackReserve + UserStackRedZoneSize + 2 * SizeOf(ExceptionRecord)) then
+       (StackPointer < Thread^.OpenedStackReserve + UserStackRedZoneSize + 2 * SizeOf(ExceptionRecord) +
+        AbiFloatingPointStateSize + FloatingPointStateAlignment) then
       RecordTop := ReserveTop;
   end;
   { A C program's handler of the signal this becomes may run on the
@@ -181,7 +194,10 @@ begin
   OnAlternateStack := AlternateStackTopForException(Process, Thread, Code, StackPointer, AlternateTop);
   if OnAlternateStack then
     RecordTop := AlternateTop;
-  RecordAddress := (RecordTop - SizeOf(ExceptionRecord)) and not QWord(15);
+  { The floating point registers above the record (Processes.FloatingPointRecords). }
+  StateAddress := FloatingPointStateAddressBelow(RecordTop);
+  ExceptionRecord.FloatingPointState := StateAddress;
+  RecordAddress := (StateAddress - SizeOf(ExceptionRecord)) and not QWord(15);
   ReturnSlot := RecordAddress - SizeOf(QWord);
   NoReturnAddress := 0;
   { Writing may fault (a stack page not yet touched), which needs
@@ -189,6 +205,7 @@ begin
   WereEnabled := SaveAndDisableInterrupts;
   EnableInterrupts;
   Written := ((RecordAddress < StackPointer) or (Code = ExceptionStackOverflow) or OnAlternateStack) and
+    (WriteFloatingPointState(StateAddress) = ErrorNone) and
     (CopyToUser(RecordAddress, @ExceptionRecord, SizeOf(ExceptionRecord)) = ErrorNone) and
     (CopyToUser(ReturnSlot, @NoReturnAddress, SizeOf(NoReturnAddress)) = ErrorNone);
   DisableInterrupts;
@@ -265,7 +282,7 @@ begin
     FaultAddress := 0;
   end;
   DisableInterrupts;
-  Result := DeliverException(Frame, Code, Access, FaultAddress);
+  Result := DeliverException(Frame, Code, Access, FaultAddress, True);
 end;
 
 function NoteKernelAccessToStack(FaultAddress: QWord): Boolean;
@@ -299,7 +316,7 @@ begin
   if (Thread = nil) or not Thread^.StackOverflowPending then
     Exit;
   Thread^.StackOverflowPending := False;
-  if DeliverException(Frame, ExceptionStackOverflow, AccessKindWrite, Thread^.PendingOverflowAddress) then
+  if DeliverException(Frame, ExceptionStackOverflow, AccessKindWrite, Thread^.PendingOverflowAddress, False) then
     Exit;
   { Nobody to pass it to, as for an overflow the program made itself. }
   DebugBeginMessage;
@@ -337,6 +354,19 @@ begin
   if Result <> ErrorNone then
     Exit;
   Result := RestoreUserContext(Frame, Context);
+end;
+
+function PerformContinueWithState(Frame: PTrapFrame; ContextAddress, StateAddress: QWord): LongInt;
+var
+  Context: TAbiContext;
+begin
+  Result := CopyFromUser(@Context, ContextAddress, SizeOf(Context));
+  if Result <> ErrorNone then
+    Exit;
+  { The registers last: once they are in the frame the call cannot fail. }
+  Result := LoadFloatingPointState(StateAddress);
+  if Result = ErrorNone then
+    Result := RestoreUserContext(Frame, Context);
 end;
 
 function PerformSetExceptionDispatcher(Address: QWord): Int64;

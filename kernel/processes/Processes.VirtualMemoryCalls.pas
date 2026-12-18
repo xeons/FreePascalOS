@@ -106,13 +106,17 @@ function PerformSetMemoryPolicy(Flags: QWord): Int64;
 var
   Space: PAddressSpace;
 begin
-  if (Flags and not QWord(MemoryPolicyAllowDynamicCode)) <> 0 then
+  if (Flags and not QWord(MemoryPolicyAllowDynamicCode or MemoryPolicyAllowWritableCode)) <> 0 then
     Exit(Failure(ErrorInvalidArgument));
   Space := CallerSpace;
   Result := 0;
   if Space^.AllowsDynamicCode then
     Result := MemoryPolicyAllowDynamicCode;
-  Space^.AllowsDynamicCode := (Flags and MemoryPolicyAllowDynamicCode) <> 0;
+  if Space^.AllowsWritableCode then
+    Result := Result or MemoryPolicyAllowWritableCode;
+  { Pages already writable and executable stay as they are. }
+  Space^.AllowsWritableCode := (Flags and MemoryPolicyAllowWritableCode) <> 0;
+  Space^.AllowsDynamicCode := ((Flags and MemoryPolicyAllowDynamicCode) <> 0) or Space^.AllowsWritableCode;
 end;
 
 end.

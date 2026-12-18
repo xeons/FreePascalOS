@@ -66,6 +66,7 @@ function GroupJoinable(Caller: PProcess; GroupId: QWord): Boolean;
 implementation
 
 uses
+  Processes.ResourceUsage,
   Runtime.Memory,
   Abi.SystemCalls,
   Memory.KernelHeap,
@@ -208,6 +209,7 @@ begin
       begin
         Status := StatusOf(Child);
         Result := Child^.ProcessId;
+        AddReapedChildUsage(Caller, Child);
         { Reaped: out of the list, its reference given back. }
         Last := Caller^.Posix.ChildCount - 1;
         Caller^.Posix.Children[Index] := Caller^.Posix.Children[Last];

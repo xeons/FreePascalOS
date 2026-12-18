@@ -32,10 +32,12 @@
 
   Protection is per region: changing it maps the pages already there
   again (a page the program may not touch stays, for the kernel only:
-  MappingNoAccess). User memory is never writable and executable at
-  once; and memory becomes executable only in a process that asked for
-  it (AllowsDynamicCode, CallSetMemoryPolicy) - a compiler at run time
-  writes code into read-write pages and then protects them read-execute.
+  MappingNoAccess). Memory becomes executable only in a process that
+  asked for it (AllowsDynamicCode, CallSetMemoryPolicy) - a compiler at
+  run time writes code into read-write pages and then protects them
+  read-execute - and is never writable and executable at once, unless
+  the process asked for that too (AllowsWritableCode: a compiler that
+  patches code while it runs).
   Program images and files mapped executable from the start are code
   from files, which needs no such permission.
 
@@ -94,8 +96,10 @@ uses
 const
   ProtectionAccessMask = MemoryRead or MemoryWrite or MemoryExecute;
 
-{ The region attributes for Protection. }
-function AttributesFor(Protection: LongWord; out Attributes: LongWord; out IsGuard: Boolean): LongInt;
+{ The region attributes for Protection; writable and executable at once
+  only in a Space that allows it. }
+function AttributesFor(Space: PAddressSpace; Protection: LongWord; out Attributes: LongWord;
+  out IsGuard: Boolean): LongInt;
 var
   Access: LongWord;
 begin
@@ -111,7 +115,8 @@ begin
     Attributes := Attributes or RegionWritable;
   if (Access and MemoryExecute) <> 0 then
     Attributes := Attributes or RegionExecutable;
-  if (Attributes and (RegionWritable or RegionExecutable)) = (RegionWritable or RegionExecutable) then
+  if ((Attributes and (RegionWritable or RegionExecutable)) = (RegionWritable or RegionExecutable)) and
+     not Space^.AllowsWritableCode then
     Exit(ErrorAccessDenied);
   Result := ErrorNone;
 end;
@@ -238,7 +243,7 @@ var
 begin
   if not NormalizeRange(Address, Length) then
     Exit(ErrorInvalidArgument);
-  Result := AttributesFor(Protection, Attributes, IsGuard);
+  Result := AttributesFor(Space, Protection, Attributes, IsGuard);
   if Result <> ErrorNone then
     Exit;
   Finish := Address + Length;
@@ -346,7 +351,7 @@ begin
   Previous := 0;
   if not NormalizeRange(Address, Length) then
     Exit(ErrorInvalidArgument);
-  Result := AttributesFor(Protection, Attributes, IsGuard);
+  Result := AttributesFor(Space, Protection, Attributes, IsGuard);
   if Result <> ErrorNone then
     Exit;
   Finish := Address + Length;

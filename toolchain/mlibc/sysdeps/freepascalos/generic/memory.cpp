@@ -42,7 +42,9 @@ int Sysdeps<VmUnmap>::operator()(void *pointer, size_t size) {
 }
 
 int Sysdeps<VmProtect>::operator()(void *pointer, size_t size, int prot) {
-	return fpos::call_checked(FPOS_CALL_PROTECT_MEMORY, pointer, size, prot);
+	// Linux's mprotect: across mappings, and over reservations
+	// (PROT_NONE address space becomes memory).
+	return fpos::call_checked(FPOS_CALL_PROTECT_MAPPING, pointer, size, prot);
 }
 
 #ifndef MLIBC_BUILDING_RTLD
@@ -56,14 +58,42 @@ int Sysdeps<Msync>::operator()(void *addr, size_t length, int flags) {
 	return e == EFAULT ? ENOMEM : e;
 }
 
-// Advice only: the kernel pages memory in as it is touched.
+// MADV_DONTNEED and MADV_FREE drop the pages' contents
+// (CallDiscardMemory: they read zeros, or the file, when next touched);
+// the rest is advice the kernel has no use for: it pages memory in as
+// it is touched, has no huge pages and writes no core files. The
+// advice it cannot follow (MADV_DONTFORK, MADV_REMOVE, merging) is
+// EINVAL, as Linux gives for advice it does not know.
 int Sysdeps<Madvise>::operator()(void *addr, size_t length, int advice) {
-	(void)addr;
+	if ((uintptr_t)addr & 4095)
+		return EINVAL;
+	switch (advice) {
+		case MADV_DONTNEED:
+		case MADV_FREE:
+			if (length == 0)
+				return 0;
+			return fpos::call_checked(FPOS_CALL_DISCARD_MEMORY, addr, length);
+		case MADV_NORMAL:
+		case MADV_RANDOM:
+		case MADV_SEQUENTIAL:
+		case MADV_WILLNEED:
+		case MADV_HUGEPAGE:
+		case MADV_NOHUGEPAGE:
+		case MADV_DONTDUMP:
+		case MADV_DODUMP:
+			return 0;
+		default:
+			return EINVAL;
+	}
+}
+
+// posix_madvise is advice alone, POSIX_MADV_DONTNEED too: unlike
+// madvise's MADV_DONTNEED it must not lose what the pages hold.
+int Sysdeps<PosixMadvise>::operator()(void *addr, size_t length, int advice) {
 	(void)length;
-	// MADV_NORMAL, MADV_RANDOM, MADV_SEQUENTIAL, MADV_WILLNEED and
-	// MADV_DONTNEED (0-4, the Linux values; mlibc's names for them come
-	// with its linux option).
-	if (advice < 0 || advice > 4)
+	if ((uintptr_t)addr & 4095)
+		return EINVAL;
+	if (advice < POSIX_MADV_NORMAL || advice > POSIX_MADV_DONTNEED)
 		return EINVAL;
 	return 0;
 }

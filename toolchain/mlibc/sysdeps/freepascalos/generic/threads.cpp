@@ -127,12 +127,25 @@ int Sysdeps<ThreadSetname>::operator()(void *tcb, const char *name) {
 	return fpos::call_checked(FPOS_CALL_SET_THREAD_NAME, thread->tid, name);
 }
 
+// A thread the C library started knows its stack; the main thread's is
+// the stack region the kernel made for the program (CallQueryMemory at
+// an address on it): its lowest address and size, the arguments and
+// environment at its top included, as Linux gives them.
 int Sysdeps<GetCurrentStackInfo>::operator()(void **stack_base, size_t *stack_size) {
 	Tcb *tcb = mlibc::get_current_tcb();
-	if (!tcb->stackAddr)
+	if (tcb->stackAddr) {
+		*stack_base = tcb->stackAddr;
+		*stack_size = tcb->stackSize;
+		return 0;
+	}
+	int marker = 0;
+	struct fpos_memory_information information;
+	if (int e = fpos::call_checked(FPOS_CALL_QUERY_MEMORY, &marker, &information))
+		return e;
+	if (information.kind != FPOS_MEMORY_KIND_STACK)
 		return ENOSYS;
-	*stack_base = tcb->stackAddr;
-	*stack_size = tcb->stackSize;
+	*stack_base = reinterpret_cast<void *>(information.base_address);
+	*stack_size = information.length;
 	return 0;
 }
 

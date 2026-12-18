@@ -139,6 +139,7 @@ uses
   { Signals and timers (240-249). }
   Processes.SignalWaits,
   Processes.SignalSending,
+  Processes.ResourceUsage,
   Processes.AlternateSignalStacks,
   Processes.PosixTimers,
   Processes.ProcessorClocks,
@@ -982,6 +983,7 @@ begin
     CallProtectMemory: Result := PerformProtectMemory(Argument0, Argument1, Argument2);
     CallQueryMemory: Result := PerformQueryMemory(Argument0, Argument1);
     CallSetMemoryPolicy: Result := PerformSetMemoryPolicy(Argument0);
+    CallDiscardMemory: Result := PerformDiscardMemory(Argument0, Argument1);
     CallTrimVolume: Result := PerformTrimVolume(Argument0);
     CallGetBlockCacheStatistics: Result := PerformGetBlockCacheStatistics(Argument0);
     CallGetMemoryPressure: Result := PerformGetMemoryPressure(Argument0);
@@ -998,11 +1000,14 @@ begin
     CallMapMemory: Result := PerformMapMemory(Argument0, Argument1, Argument2, Argument3, Int64(Argument4),
       Argument5);
     CallUnmapMemory: Result := PerformUnmapMemory(Argument0, Argument1);
+    CallProtectMapping: Result := PerformProtectMapping(Argument0, Argument1, Argument2);
     CallCreateThreadOnStack: Result := PerformCreateThreadOnStack(Argument0, Argument1, Argument2);
     CallCreateThreadStorage: Result := PerformCreateThreadStorage;
     CallWaitForChild: Result := PerformWaitForChild(Int64(Argument0), Argument1, Argument2);
     CallSetSignalDispatcher: Result := PerformSetSignalDispatcher(Argument0);
     CallSendSignal: Result := PerformSendSignal(Int64(Argument0), Argument1);
+    CallSendThreadSignal: Result := PerformSendThreadSignal(Argument0, Argument1, Argument2);
+    CallGetResourceUsage: Result := PerformGetResourceUsage(Int64(Argument0), Argument1);
     CallSetSignalMask: Result := PerformSetSignalMask(Argument0, Argument1, Argument2);
     CallSetSignalDisposition: Result := PerformSetSignalDisposition(Argument0, Argument1, Argument2, Argument3);
     CallSuspendForSignal: Result := PerformSuspendForSignal(Argument0);
@@ -1102,10 +1107,12 @@ begin
   end;
 
   { Leaving a signal handler and exec replace the whole frame too. }
-  if (Number = CallContinue) or (Number = CallReturnFromSignal) or (Number = CallExecuteProgram) then
+  if (Number = CallContinue) or (Number = CallContinueWithState) or (Number = CallReturnFromSignal) or
+     (Number = CallExecuteProgram) then
   begin
     case Number of
       CallContinue: Result := -Int64(PerformContinue(Frame, Argument0));
+      CallContinueWithState: Result := -Int64(PerformContinueWithState(Frame, Argument0, Argument1));
       CallReturnFromSignal: Result := -Int64(PerformReturnFromSignal(Frame, Argument0));
     else
       Result := -Int64(PerformExecuteProgram(Frame, Argument0));

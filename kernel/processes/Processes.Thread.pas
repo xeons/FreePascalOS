@@ -228,6 +228,8 @@ begin
   GetThreadTimes(@Thread^.ControlBlock, Times);
   PreviousLevel := AcquireSpinLock(Process^.ThreadListLock);
   AddThreadTimes(Process^.EndedThreadTimes, Times);
+  Inc(Process^.EndedThreadVoluntarySwitches, Thread^.ControlBlock.VoluntarySwitches);
+  Inc(Process^.EndedThreadInvoluntarySwitches, Thread^.ControlBlock.InvoluntarySwitches);
   RemoveListEntry(@Thread^.ProcessLink);
   Dec(Process^.ThreadCount);
   ReleaseSpinLock(Process^.ThreadListLock, PreviousLevel);

@@ -18,9 +18,10 @@
 
 {
   System calls of the POSIX block for memory and threads (the C
-  library's): CallMapMemory (mmap), CallUnmapMemory (munmap) and
-  CallCreateThreadOnStack (a thread on a stack the caller made, as
-  pthread_create wants) and CallCreateThreadStorage (the thread data of
+  library's): CallMapMemory (mmap), CallUnmapMemory (munmap),
+  CallProtectMapping (mprotect), CallDiscardMemory (madvise's
+  MADV_DONTNEED), CallCreateThreadOnStack (a thread on a stack the
+  caller made, as pthread_create wants) and CallCreateThreadStorage (the thread data of
   such a thread in a Pascal program, Processes.ThreadStorage). The
   mapping work is Processes.MemoryMapping's.
 }
@@ -32,6 +33,10 @@ interface
 
 function PerformMapMemory(Address, Length, Protection, Flags: QWord; Handle: Int64; Offset: QWord): Int64;
 function PerformUnmapMemory(Address, Length: QWord): Int64;
+{ CallProtectMapping (mprotect, Processes.MappingProtection). }
+function PerformProtectMapping(Address, Length, Protection: QWord): Int64;
+{ CallDiscardMemory (madvise MADV_DONTNEED). }
+function PerformDiscardMemory(Address, Length: QWord): Int64;
 function PerformCreateThreadOnStack(EntryPoint, Argument, StackPointer: QWord): Int64;
 function PerformCreateThreadStorage: Int64;
 
@@ -50,6 +55,7 @@ uses
   Processes.MappedFiles,
   Processes.MappedFileChanges,
   Processes.MemoryMapping,
+  Processes.MappingProtection,
   Processes.UserThread,
   Processes.AddressSpace,
   Processes.MappingCalls,
@@ -124,6 +130,16 @@ begin
   Result := -Int64(UnmapMemory(CurrentProcess^.AddressSpace, Address, Length));
   { What an unmapped writable mapping wrote reaches the file. }
   FlushPendingMappedFileWriteBacks;
+end;
+
+function PerformProtectMapping(Address, Length, Protection: QWord): Int64;
+begin
+  Result := -Int64(ProtectMapping(CurrentProcess^.AddressSpace, Address, Length, Protection));
+end;
+
+function PerformDiscardMemory(Address, Length: QWord): Int64;
+begin
+  Result := -Int64(DiscardMemory(CurrentProcess^.AddressSpace, Address, Length));
 end;
 
 function PerformCreateThreadOnStack(EntryPoint, Argument, StackPointer: QWord): Int64;

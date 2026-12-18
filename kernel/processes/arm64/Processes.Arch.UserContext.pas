@@ -47,6 +47,9 @@ function FrameIsPageFault(Frame: PTrapFrame): Boolean;
 function PageFaultAccessKind(Frame: PTrapFrame): LongWord;
 
 procedure CaptureUserContext(Frame: PTrapFrame; out Context: TAbiContext);
+{ TAbiExceptionRecord.TrapNumber and TrapErrorCode of an exception's
+  frame. }
+procedure CaptureTrapDetails(Frame: PTrapFrame; out Number, ErrorCode: QWord);
 { Replaces Frame's registers with Context; ErrorInvalidArgument (Frame
   unchanged) if it does not lead back into user memory. }
 function RestoreUserContext(Frame: PTrapFrame; const Context: TAbiContext): LongInt;
@@ -55,6 +58,10 @@ function RestoreUserContext(Frame: PTrapFrame; const Context: TAbiContext): Long
   and the stack pointer at RecordAddress (16-byte aligned), with a null
   link register, as if called. }
 procedure EnterExceptionDispatcher(Frame: PTrapFrame; Dispatcher, RecordAddress, ReturnSlot: QWord);
+
+{ Makes a floating point image from a program (V0-V31, then FPCR and
+  FPSR) safe to load: only the architecture's FPCR and FPSR bits stay. }
+procedure SanitizeFloatingPointState(Image: Pointer);
 
 implementation
 
@@ -106,6 +113,15 @@ begin
     Result := AccessKindRead;
 end;
 
+procedure CaptureTrapDetails(Frame: PTrapFrame; out Number, ErrorCode: QWord);
+const
+  ExceptionClassShift = 26;
+  ExceptionClassMask = $3F;
+begin
+  Number := (Frame^.Esr shr ExceptionClassShift) and ExceptionClassMask;
+  ErrorCode := Frame^.Esr;
+end;
+
 procedure CaptureUserContext(Frame: PTrapFrame; out Context: TAbiContext);
 var
   Index: Integer;
@@ -129,6 +145,20 @@ begin
   Frame^.Elr := Context.Pc;
   Frame^.Spsr := Context.Pstate and SavedConditionFlags;
   Result := ErrorNone;
+end;
+
+procedure SanitizeFloatingPointState(Image: Pointer);
+const
+  ControlOffset = 512;
+  StatusOffset = 520;
+  { FPCR: the trap enables (IOE-IXE, IDE), FZ16, Len and Stride, the
+    rounding mode, FZ, DN and AHP. FPSR: the cumulative exception bits,
+    QC and the condition flags. }
+  ControlBits = QWord($07FF9F00);
+  StatusBits = QWord($F800009F);
+begin
+  PQWord(PByte(Image) + ControlOffset)^ := PQWord(PByte(Image) + ControlOffset)^ and ControlBits;
+  PQWord(PByte(Image) + StatusOffset)^ := PQWord(PByte(Image) + StatusOffset)^ and StatusBits;
 end;
 
 procedure EnterExceptionDispatcher(Frame: PTrapFrame; Dispatcher, RecordAddress, ReturnSlot: QWord);

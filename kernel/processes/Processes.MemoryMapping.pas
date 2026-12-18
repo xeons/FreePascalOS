@@ -24,8 +24,9 @@
   space alone with PROT_NONE: a reservation) or a file's pages
   (Processes.MappedFiles: shared - writable if the file was opened for
   writing, its writes reaching the file - or private copy on write).
-  Without MAP_FIXED it goes where the run time allocation area has room
-  (at the hint if the hint is free). With MAP_FIXED it goes exactly at
+  Without MAP_FIXED it goes at the hint if that range is free (anywhere
+  from 64 KiB to the end of the run time allocation area), otherwise
+  where the allocation area has room. With MAP_FIXED it goes exactly at
   the address: into free address space, or over pieces of run time
   allocations and mappings, which it replaces - what a dynamic linker
   does when it reserves a library's span and maps each segment into
@@ -39,10 +40,11 @@
   allocations and mappings there, splitting them; pieces after the range
   whose allocation started inside it become an allocation of their own.
 
-  User memory is never writable and executable at once, and anonymous
-  memory is executable only in a process that asked for it
-  (Processes.VirtualMemory); a file may be mapped executable when it is
-  not writable.
+  User memory is writable and executable at once only in a process that
+  asked for it (MemoryPolicyAllowWritableCode: a Java VM's code cache),
+  and anonymous memory is executable only in a process that asked for
+  it (Processes.VirtualMemory); a file may be mapped executable when it
+  is not writable.
 }
 unit Processes.MemoryMapping;
 
@@ -64,6 +66,8 @@ const
   PosixMapFixed = $10;
   PosixMapAnonymous = $20;
   PosixMapFixedNoReplace = $100000;
+  { Below this an address hint is not taken (Linux's mmap_min_addr). }
+  LowestHintAddress = $10000;
 
 { Maps Length bytes; MappedFile nil for anonymous memory, else the file
   (whose reference the mapping takes over on success) from the page
@@ -76,6 +80,13 @@ function MapMemory(Space: PAddressSpace; Address, Length, Protection, Flags: QWo
 { Unmaps [Address, Address + Length); nothing mapped there is no error. }
 function UnmapMemory(Space: PAddressSpace; Address, Length: QWord): LongInt;
 
+{ madvise MADV_DONTNEED (CallDiscardMemory): the pages of
+  [Address, Address + Length), all of allocations and file mappings, give
+  up what they hold and are filled again when touched (zeros, or the
+  file); protection and commitment stay. ErrorOutOfMemory where nothing
+  is mapped, ErrorInvalidArgument for other kinds of memory. }
+function DiscardMemory(Space: PAddressSpace; Address, Length: QWord): LongInt;
+
 implementation
 
 uses
@@ -85,9 +96,10 @@ uses
   Memory.Arch.PageTables,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
-  Processes.UserRegions;
+  Processes.UserRegions,
+  Processes.MappedFileChanges;
 
-function AttributesForProtection(Protection: QWord; out Attributes: LongWord): LongInt;
+function AttributesForProtection(Space: PAddressSpace; Protection: QWord; out Attributes: LongWord): LongInt;
 begin
   Attributes := 0;
   if (Protection and not QWord(PosixProtectionRead or PosixProtectionWrite or PosixProtectionExecute)) <> 0 then
@@ -98,7 +110,8 @@ begin
     Attributes := Attributes or RegionWritable;
   if (Protection and PosixProtectionExecute) <> 0 then
     Attributes := Attributes or RegionExecutable;
-  if (Attributes and (RegionWritable or RegionExecutable)) = (RegionWritable or RegionExecutable) then
+  if ((Attributes and (RegionWritable or RegionExecutable)) = (RegionWritable or RegionExecutable)) and
+     not Space^.AllowsWritableCode then
     Exit(ErrorAccessDenied);
   Result := ErrorNone;
 end;
@@ -248,7 +261,7 @@ begin
   if (Length = 0) or (Length > UserAllocationLimit - UserAllocationBase) then
     Exit(ErrorInvalidArgument);
   Length := RoundUpToPage(Length);
-  Result := AttributesForProtection(Protection, Attributes);
+  Result := AttributesForProtection(Space, Protection, Attributes);
   if Result <> ErrorNone then
     Exit;
   IsPrivate := (Flags and PosixMapPrivate) <> 0;
@@ -298,8 +311,11 @@ begin
   end
   else
   begin
-    if (Address <> 0) and ((Address and PageOffsetMask) = 0) and (Address >= UserAllocationBase) and
-       (Address < UserSpaceLimit) and (Length <= UserSpaceLimit - Address) and
+    { A hint is taken wherever the range is free, below the allocation
+      area too (a Java VM puts its heap below 32 GiB that way, for
+      object references in 32 bits). }
+    if (Address >= LowestHintAddress) and ((Address and PageOffsetMask) = 0) and
+       (Address < UserAllocationLimit) and (Length <= UserAllocationLimit - Address) and
        RangeIsFree(Space, Address, Length) then
       Start := Address
     else if not FindAllocationRangeLocked(Space, Length, Space^.Layout.AllocationBase, Start) then
@@ -333,6 +349,50 @@ begin
   else
     Result := EmptyRangeLocked(Space, Address, Length);
   ReleaseSpinLock(Space^.Lock, PreviousLevel);
+end;
+
+function DiscardMemory(Space: PAddressSpace; Address, Length: QWord): LongInt;
+var
+  PreviousLevel: TPriorityLevel;
+  Covered: Boolean;
+  Base: QWord;
+  Position: QWord;
+  Finish: QWord;
+  Region: PUserRegion;
+  First: QWord;
+  Last: QWord;
+begin
+  if ((Address and PageOffsetMask) <> 0) or (Length = 0) or (Address >= UserSpaceLimit) or
+     (Length > UserSpaceLimit - Address) then
+    Exit(ErrorInvalidArgument);
+  Length := RoundUpToPage(Length);
+  Finish := Address + Length;
+  PreviousLevel := AcquireSpinLock(Space^.Lock);
+  if not SurveyRange(Space, Address, Length, Covered, Base) then
+    Result := ErrorInvalidArgument
+  else if not Covered then
+    Result := ErrorOutOfMemory
+  else
+  begin
+    Result := ErrorNone;
+    Position := Address;
+    while Position < Finish do
+    begin
+      Region := FindRegionLocked(Space, Position);
+      First := Position;
+      Last := Region^.Start + Region^.Length;
+      if Last > Finish then
+        Last := Finish;
+      { What a shared writable mapping wrote is the file's already; the
+        file is written out soon, as after munmap. }
+      if (Region^.Backing <> nil) and Region^.BackingIsWritable then
+        MarkMappedFileWriteBackPending(PMappedFile(Region^.Backing));
+      ReleaseRegionPagesLocked(Space, First, Last - First);
+      Position := Last;
+    end;
+  end;
+  ReleaseSpinLock(Space^.Lock, PreviousLevel);
+  FlushPendingMappedFileWriteBacks;
 end;
 
 end.

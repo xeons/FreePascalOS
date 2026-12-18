@@ -73,6 +73,13 @@ begin
   Result := -Int64(Error);
 end;
 
+function EffectiveProcessCountLimit(Process: PProcess): QWord;
+begin
+  Result := Process^.ProcessCountLimit;
+  if Result = 0 then
+    Result := DefaultProcessCountLimit;
+end;
+
 procedure DescribeResources(Process: PProcess; out Resources: TAbiProcessResources);
 var
   Usage: TAddressSpaceUsage;
@@ -83,6 +90,7 @@ begin
   Resources.HandleCount := CountOpenHandles(Process^.Handles);
   Resources.HandleLimit := Process^.Handles.Limit;
   Resources.ThreadCount := Process^.ThreadCount;
+  Resources.ProcessCountLimit := LongWord(EffectiveProcessCountLimit(Process));
   ReleaseMutex(Process^.Lock);
   { Gone once the process has ended; kept by the reference while it is
     looked at, even if an exec or exit lets it go meanwhile. }
@@ -148,13 +156,6 @@ begin
   VisitRunningProcessesLocked(@CountProcessOfUser, @Counting);
   UnlockProcessRegistry;
   Result := Counting.Count < Limit;
-end;
-
-function EffectiveProcessCountLimit(Process: PProcess): QWord;
-begin
-  Result := Process^.ProcessCountLimit;
-  if Result = 0 then
-    Result := DefaultProcessCountLimit;
 end;
 
 { ProcessLimitOomScoreAdjust: Value is the adjustment plus the offset. }

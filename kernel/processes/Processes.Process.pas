@@ -173,6 +173,12 @@ type
     { The processor time of its threads that have ended (their own goes
       with them; see Processes.Accounting). Guarded by ThreadListLock. }
     EndedThreadTimes: TThreadTimes;
+    { And their switches away (voluntary, involuntary), likewise. }
+    EndedThreadVoluntarySwitches: QWord;
+    EndedThreadInvoluntarySwitches: QWord;
+    { The most memory it had resident at once, kept when it ends (its
+      address space goes then) for its parent's getrusage. }
+    FinalPeakResidentBytes: QWord;
     { The arguments it was started with, joined by spaces. }
     CommandLine: array[0..ProcessCommandLineCapacity - 1] of Char;
 

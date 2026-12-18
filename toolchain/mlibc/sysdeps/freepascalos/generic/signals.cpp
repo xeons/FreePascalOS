@@ -23,9 +23,12 @@
 // FPOS_CALL_RETURN_FROM_SIGNAL. Processor exceptions (an access
 // violation, a division by zero, ...) come as exception records
 // (CallSetExceptionDispatcher) and become SIGSEGV, SIGFPE, SIGILL,
-// SIGBUS or SIGTRAP here.
+// SIGBUS or SIGTRAP here. Handlers get the interrupted registers and
+// floating point state as a ucontext_t (signal-contexts.cpp) and may
+// change them: the thread goes on with what they leave there.
 
 #include "kernel.hpp"
+#include "signal-contexts.hpp"
 
 #include <errno.h>
 #include <signal.h>
@@ -87,6 +90,8 @@ int si_code_of(uint32_t code) {
 			return SI_QUEUE;
 		case FPOS_SIGNAL_FROM_TIMER:
 			return SI_TIMER;
+		case FPOS_SIGNAL_FROM_THREAD_KILL:
+			return SI_TKILL;
 		default:
 			return SI_USER;
 	}
@@ -131,9 +136,12 @@ void call_handler(int signal, siginfo_t *info, ucontext_t *context) {
 	if (record->fault_address)
 		info.si_addr = reinterpret_cast<void *>(record->fault_address);
 	ucontext_t context;
-	memset(&context, 0, sizeof(context));
-	set_mask(&context.uc_sigmask, record->previous_mask);
+	make_signal_context(&context, record->context, record->floating_point_state, record->previous_mask,
+		0, 0, record->fault_address);
 	call_handler((int)record->signal, &info, &context);
+	take_signal_context(&context, &record->context, record->floating_point_state);
+	// The mask the handler left in its context, as sigreturn takes it.
+	record->previous_mask = mask_of(&context.uc_sigmask);
 	call(FPOS_CALL_RETURN_FROM_SIGNAL, record);
 	__builtin_trap();
 }
@@ -193,24 +201,43 @@ void report_fault(int signal, const struct fpos_exception_record *record) {
 	mlibc::sysdep<LibcLog>(line);
 }
 
+// A processor exception is the signal its kind says, raised in the
+// thread that caused it, as a kernel would deliver it: with the
+// handler's mask (sa_mask, and the signal unless SA_NODEFER) for as long
+// as the handler runs. A fault while that signal is blocked cannot be
+// held back for later: as on Linux, the program ends as if it had no
+// handler.
 [[noreturn]] void exception_dispatcher(struct fpos_exception_record *record) {
 	call(FPOS_CALL_EXCEPTION_DISPATCHED);
 	int signal = signal_of_exception(record->code);
-	if (!is_handler(actions[signal].sa_handler)) {
+	uint64_t previous_mask = 0;
+	call(FPOS_CALL_SET_SIGNAL_MASK, SIG_BLOCK, nullptr, &previous_mask);
+	if (!is_handler(actions[signal].sa_handler) || (previous_mask & bit_of(signal))) {
 		report_fault(signal, record);
 		die_of(signal);
 	}
 	siginfo_t info;
 	memset(&info, 0, sizeof(info));
 	info.si_signo = signal;
-	info.si_code = SI_KERNEL;
-	info.si_addr = reinterpret_cast<void *>(
-		signal == SIGSEGV || signal == SIGBUS ? record->fault_address : record->address);
+	info.si_code = fault_code_of(*record, signal);
+	if (info.si_code != SI_KERNEL)
+		info.si_addr = reinterpret_cast<void *>(
+			signal == SIGSEGV || signal == SIGBUS ? record->fault_address : record->address);
 	ucontext_t context;
-	memset(&context, 0, sizeof(context));
+	make_signal_context(&context, record->context, record->floating_point_state, previous_mask,
+		record->trap_number, record->trap_error_code, record->fault_address);
+	uint64_t handler_mask = mask_of(&actions[signal].sa_mask);
+	if (!(actions[signal].sa_flags & SA_NODEFER))
+		handler_mask |= bit_of(signal);
+	call(FPOS_CALL_SET_SIGNAL_MASK, SIG_BLOCK, &handler_mask, nullptr);
 	call_handler(signal, &info, &context);
-	// As on Unix, the faulting instruction runs again.
-	call(FPOS_CALL_CONTINUE, &record->context);
+	take_signal_context(&context, &record->context, record->floating_point_state);
+	// The mask the handler left in its context, as sigreturn takes it.
+	uint64_t restored_mask = mask_of(&context.uc_sigmask);
+	call(FPOS_CALL_SET_SIGNAL_MASK, SIG_SETMASK, &restored_mask, nullptr);
+	// As on Unix, the faulting instruction runs again (or wherever the
+	// handler moved the program counter).
+	call(FPOS_CALL_CONTINUE_WITH_STATE, &record->context, record->floating_point_state);
 	die_of(signal);
 }
 
@@ -282,8 +309,11 @@ int Sysdeps<Kill>::operator()(pid_t pid, int signal) {
 }
 
 int Sysdeps<Tgkill>::operator()(int tgid, int tid, int signal) {
-	(void)tid;
-	return Sysdeps<Kill>::operator()(tgid, signal);
+	if (signal < 0 || signal > fpos::highest_signal)
+		return EINVAL;
+	if (tid <= 0)
+		return EINVAL;
+	return fpos::call_checked(FPOS_CALL_SEND_THREAD_SIGNAL, tgid, tid, signal);
 }
 
 int Sysdeps<Sigaltstack>::operator()(const stack_t *ss, stack_t *oss) {

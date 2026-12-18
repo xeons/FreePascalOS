@@ -1,0 +1,20 @@
+diff -ru a/options/posix/include/sched.h b/options/posix/include/sched.h
+--- a/options/posix/include/sched.h	2026-12-17 18:14:29.485077106 -0600
++++ b/options/posix/include/sched.h	2026-12-17 18:14:29.494833359 -0600
+@@ -22,6 +22,16 @@
+ #include <bits/linux/cpu_set.h>
+ #endif
+ 
++/* Processor sets without the rest of the linux option (as FreeBSD has
++   them): the sysdeps give the functions and install the header. */
++#if !__MLIBC_LINUX_OPTION && __MLIBC_BSD_OPTION && defined(_GNU_SOURCE)
++#include <bits/linux/cpu_set.h>
++#ifndef __MLIBC_ABI_ONLY
++int sched_getaffinity(pid_t __pid, size_t __cpusetsize, cpu_set_t *__mask);
++int sched_setaffinity(pid_t __pid, size_t __cpusetsize, const cpu_set_t *__mask);
++#endif /* !__MLIBC_ABI_ONLY */
++#endif
++
+ #ifndef __MLIBC_ABI_ONLY
+ 
+ int sched_yield(void);

@@ -73,6 +73,12 @@ procedure PostSignalFromKernelLocked(Process: PProcess; Signal: LongInt; SenderP
   ErrorWouldBlock for a real-time signal the queue has no room for.
   Requires the registry lock. }
 function PostSignalWithInformationLocked(Process: PProcess; const Information: TAbiSignalInformation): LongInt;
+{ tgkill: Information.Signal for Thread alone (a thread of Process),
+  which takes it unless it blocks it; one instance of each signal waits
+  for a thread. A signal whose default action ends the process ends it
+  (once the thread unblocks it, if it blocks it). Stopping and
+  continuing are the sender's to do. Requires the registry lock. }
+procedure PostThreadSignalLocked(Process: PProcess; Thread: PThread; const Information: TAbiSignalInformation);
 { A timer's expiry, at any level up to DispatchLevel and without the
   registry lock: queues Entry (embedded in the timer) unless it waits
   already, in which case the expiry adds to its overrun; Missed earlier
@@ -137,6 +143,7 @@ uses
   Processes.UserAccess,
   Processes.SignalQueue,
   Processes.AlternateSignalStacks,
+  Processes.FloatingPointRecords,
   Processes.SystemCallRestart,
   Processes.PosixTimers,
   Processes.TimerSchedules,
@@ -390,6 +397,48 @@ begin
     (SIGCHLD, end requests) they do not come. }
 end;
 
+procedure PostThreadSignalLocked(Process: PProcess; Thread: PThread; const Information: TAbiSignalInformation);
+var
+  Signal: LongInt;
+  Blocked: Boolean;
+  PreviousLevel: TPriorityLevel;
+begin
+  Signal := LongInt(Information.Signal);
+  if (Signal < 1) or (Signal > HighestSignal) or not Process^.IsUserProcess or Process^.HasExited then
+    Exit;
+  if Signal = SignalKill then
+  begin
+    TerminateBySignalLocked(Process, Signal);
+    Exit;
+  end;
+  Blocked := (Thread^.Posix.SignalMask and SignalBit(Signal)) <> 0;
+  if IsDiscarded(Process, Signal) then
+  begin
+    { Ignored by default and blocked by the thread, it waits for its
+      sigwait or a signal descriptor, as WaitsWhileBlocked keeps a
+      process's. }
+    if not Blocked or (Process^.Posix.Dispositions[Signal] <> SignalDispositionDefault) then
+      Exit;
+  end
+  else if not IsHandled(Process, Signal) and (DefaultActionOf(Signal) = ActionTerminate) and not Blocked then
+  begin
+    TerminateBySignalLocked(Process, Signal);
+    Exit;
+  end;
+  PreviousLevel := AcquireSpinLock(Process^.Posix.SignalLock);
+  Thread^.Posix.PendingSignals := Thread^.Posix.PendingSignals or SignalBit(Signal);
+  Thread^.Posix.PendingSenders[Signal].ProcessId := QWord(Information.SenderProcessId);
+  Thread^.Posix.PendingSenders[Signal].UserId := LongWord(Information.SenderUserId);
+  ReleaseSpinLock(Process^.Posix.SignalLock, PreviousLevel);
+  NoteSignalWaiting(Process, Signal);
+  { The sending thread itself takes it as this system call ends. }
+  if ThreadTakes(Thread, Signal) and (Thread <> CurrentThreadObject) then
+  begin
+    Thread^.Posix.AlertedForSignal := True;
+    AlertThread(@Thread^.ControlBlock);
+  end;
+end;
+
 procedure PostSignalFromKernelLocked(Process: PProcess; Signal: LongInt; SenderProcessId: QWord);
 begin
   PostSignalWithInformationLocked(Process, KernelInformation(Signal, SenderProcessId));
@@ -520,7 +569,10 @@ begin
     if (Thread <> nil) and ((Thread^.Posix.PendingSignals and SignalBit(Result)) <> 0) then
     begin
       Thread^.Posix.PendingSignals := Thread^.Posix.PendingSignals and not SignalBit(Result);
-      Information := KernelInformation(Result, 0);
+      Information.Signal := LongWord(Result);
+      Information.Code := SignalFromThreadKill;
+      Information.SenderProcessId := Int64(Thread^.Posix.PendingSenders[Result].ProcessId);
+      Information.SenderUserId := Thread^.Posix.PendingSenders[Result].UserId;
     end
     else
       TakeProcessSignalLocked(Process, Result, Information, Spent);
@@ -530,14 +582,17 @@ begin
 end;
 
 { Where the record goes: on the alternate stack if the signal runs
-  there, else below the red zone; 16-byte aligned. }
-function SignalRecordAddress(Frame: PTrapFrame; Process: PProcess; Thread: PThread; Signal: LongInt): QWord;
+  there, else below the red zone; 16-byte aligned, below the image of
+  the floating point registers (StateAddress). }
+function SignalRecordAddress(Frame: PTrapFrame; Process: PProcess; Thread: PThread; Signal: LongInt;
+  out StateAddress: QWord): QWord;
 var
   Top: QWord;
 begin
   if not AlternateStackTopForSignal(Process, Thread, Signal, TrapFrameStackPointer(Frame), Top) then
     Top := TrapFrameStackPointer(Frame) - UserStackRedZoneSize;
-  Result := (Top - SizeOf(TAbiSignalRecord)) and not QWord(15);
+  StateAddress := FloatingPointStateAddressBelow(Top);
+  Result := (StateAddress - SizeOf(TAbiSignalRecord)) and not QWord(15);
 end;
 
 { Writes the record for Signal on the user stack and points Frame at
@@ -551,6 +606,7 @@ var
   ReturnSlot: QWord;
   NoReturnAddress: QWord;
   PreviousLevel: TPriorityLevel;
+  StateAddress: QWord;
 begin
   Signal := LongInt(Information.Signal);
   { A call the signal cut short is made again after the handler, or
@@ -565,7 +621,8 @@ begin
   SignalRecord.TimerId := Information.TimerId;
   SignalRecord.Overrun := Information.Overrun;
   CaptureUserContext(Frame, SignalRecord.Context);
-  RecordAddress := SignalRecordAddress(Frame, Process, Thread, Signal);
+  RecordAddress := SignalRecordAddress(Frame, Process, Thread, Signal, StateAddress);
+  SignalRecord.FloatingPointState := StateAddress;
 
   PreviousLevel := AcquireSpinLock(Process^.Posix.SignalLock);
   if Thread^.Posix.HasSavedSignalMask then
@@ -583,7 +640,8 @@ begin
 
   ReturnSlot := RecordAddress - SizeOf(QWord);
   NoReturnAddress := 0;
-  Result := (CopyToUser(RecordAddress, @SignalRecord, SizeOf(SignalRecord)) = ErrorNone) and
+  Result := (WriteFloatingPointState(StateAddress) = ErrorNone) and
+    (CopyToUser(RecordAddress, @SignalRecord, SizeOf(SignalRecord)) = ErrorNone) and
     (CopyToUser(ReturnSlot, @NoReturnAddress, SizeOf(NoReturnAddress)) = ErrorNone);
   if Result then
     EnterExceptionDispatcher(Frame, Process^.Posix.SignalDispatcher, RecordAddress, ReturnSlot)
@@ -781,6 +839,9 @@ var
   PreviousLevel: TPriorityLevel;
 begin
   Result := CopyFromUser(@SignalRecord, RecordAddress, SizeOf(SignalRecord));
+  if Result <> ErrorNone then
+    Exit;
+  Result := LoadFloatingPointState(SignalRecord.FloatingPointState);
   if Result <> ErrorNone then
     Exit;
   Result := RestoreUserContext(Frame, SignalRecord.Context);

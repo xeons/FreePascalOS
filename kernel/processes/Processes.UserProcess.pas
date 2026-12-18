@@ -634,6 +634,7 @@ end;
 procedure EndProcess(Process: PProcess; ExitCode: LongInt);
 var
   Space: PAddressSpace;
+  FinalUsage: TAddressSpaceUsage;
 begin
   UnregisterRunningProcess(Process);
   { Its debugger hears of the end, and lets it go. }
@@ -649,6 +650,11 @@ begin
   PublishAddressSpace(Process^.AddressSpace, nil, Space);
   ReleaseMutex(Process^.Lock);
 
+  if Space <> nil then
+  begin
+    GetAddressSpaceUsage(Space, FinalUsage);
+    Process^.FinalPeakResidentBytes := FinalUsage.PeakResidentPages * PageSize;
+  end;
   DestroyAddressSpace(Space);
   SignalEvent(Process^.ExitEvent);
   SignalEvent(Process^.StateChangedEvent);

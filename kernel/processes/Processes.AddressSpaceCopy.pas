@@ -165,6 +165,7 @@ begin
   Copy^.RegionLimit := Source^.RegionLimit;
   InheritCommitSettings(Source, Copy);
   Copy^.AllowsDynamicCode := Source^.AllowsDynamicCode;
+  Copy^.AllowsWritableCode := Source^.AllowsWritableCode;
   Context.Source := Source;
   Context.Target := Copy;
   Context.Error := ErrorNone;

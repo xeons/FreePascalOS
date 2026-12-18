@@ -139,6 +139,9 @@ const
   UserLibraryBase = FixedLibraryBase;
   UserStackTop = FixedStackTop;
   UserStackReserve = MainStackReserve;
+{$if MainStackReserve <> MainThreadStackSize}
+  {$error The main stack's size is told to programs as MainThreadStackSize}
+{$endif}
 
   { The regions a process may have unless it changes its limit, and the
     most any process may set (each costs a little kernel memory). }
@@ -189,6 +192,10 @@ type
       (CallSetMemoryPolicy); without it nothing but program images and
       files mapped executable is. }
     AllowsDynamicCode: Boolean;
+    { And memory writable and executable at once
+      (MemoryPolicyAllowWritableCode): a compiler that patches its code
+      while it runs, as a Java virtual machine does. }
+    AllowsWritableCode: Boolean;
     { The threads of a process share the space: region changes, page
       commits and lookups happen under this lock (held briefly, at
       dispatch level, so no thread is preempted halfway through). }

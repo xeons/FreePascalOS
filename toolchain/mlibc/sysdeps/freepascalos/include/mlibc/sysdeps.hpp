@@ -78,6 +78,7 @@ struct FreePascalOsSysdepTags :
 	Msync,
 	Mincore,
 	Madvise,
+	PosixMadvise,
 	// Names.
 	OpenDir,
 	ReadEntries,
