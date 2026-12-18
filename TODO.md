@@ -3728,9 +3728,9 @@ in the order they would be built:
 
 ## OpenJDK and Minecraft
 
-The native side of Java games (GLFW, OpenAL Soft, libffi, FreeType,
-LWJGL's natives) and the Minecraft launcher:
-docs/architecture/java-games.md.
+The native side of Java games (GLFW, SDL 3, the Vulkan loader, OpenAL
+Soft, libffi, FreeType, shaderc, SPIRV-Cross, LWJGL's natives) and the
+Minecraft launcher: docs/architecture/java-games.md.
 
 - [x] GLFW 3.4 with a FreePascalOS platform (windows, EGL and OSMesa
       contexts, Vulkan surfaces, keys and key names from the layout,
@@ -3755,14 +3755,23 @@ docs/architecture/java-games.md.
       for the launcher: today the player sets one
       (`MinecraftLauncher/ClientId`), as none is built in until Mojang
       approves one for the system
-- [ ] Minecraft 26.3 and later: LWJGL 3.4.3 with SDL3 in GLFW's place -
-      an SDL3 port with a FreePascalOS video, input, audio and clipboard
-      backend, LWJGL 3.4.3's natives (and lwjgl-sdl, shaderc, spvc, vma
-      and the Vulkan loader the new renderer asks for); the launcher
-      refuses those versions until then
+- [x] Minecraft 26.3 and later: SDL 3.4.14 with FreePascalOS video
+      (windows, EGL and Vulkan surfaces, keyboard with layouts and text
+      input, relative mouse, cursors, clipboard, displays and modes) and
+      audio (playback, capture, output monitors) drivers; the Vulkan
+      loader 1.4.363 with `VK_FPOS_window_surface`; shaderc 2026.3 and
+      SPIRV-Cross; libffi 3.8.3 (call plans); LWJGL 3.4.3's natives (core,
+      OpenGL, stb, tinyfd, VMA) in /usr/local/lib/lwjgl/3.4.3, 3.4.1's in
+      /usr/local/lib/lwjgl/3.4.1; the launcher starts each version with
+      its release's natives; mlibc's scheduling sysdeps (SDL's audio
+      thread); sdltest and lwjgltest -v 3.4.3 in game-libraries-test
+- [ ] Minecraft 26.3+'s Vulkan renderer on real hardware: tested on
+      lavapipe in the guest; the Vulkan swapchain of `VK_FPOS_window_surface`
+      on the Intel and AMD drivers once they run
 - [ ] Game controllers: joystick and gamepad input in the kernel and the
       display server (USB HID game controllers), then GLFW's joystick
-      functions (today the null ones)
+      functions (today the null ones) and SDL's joystick and gamepad
+      driver (today the dummy one)
 - [ ] A pointer confined to a window without hiding it (GLFW's
       `GLFW_CURSOR_CAPTURED` captures it today); the window frame's size
       from the display server (`glfwGetWindowFrameSize`); gamma ramps
@@ -3771,15 +3780,13 @@ docs/architecture/java-games.md.
       today); the Pause key in GLFW's key table
 - [ ] tinyfiledialogs through the system's common dialogs (it looks for
       zenity and the like, then asks on the console)
-- [ ] LWJGL's other natives: liburing (left out), jemalloc, and the
+- [ ] LWJGL's other natives: liburing (left out), jemalloc (26.4.1 lists
+      it; the launcher selects the system allocator), and the
       libraries Minecraft loads besides LWJGL (JNA's native dispatch,
       jtracy) - a JNA port, or checking that the game runs without them
 - [ ] Minecraft's window under GLFW: check the platform hints it sets
       (it asks for X11 or Wayland on Linux in some versions) and that
       GLFW's platform choice still lands on FreePascalOS
-- [ ] glfwGetKeyName's layout query (`CallDescribeKeyCharacter`, 322) in
-      coretest's keyboard settings group - written, not yet run in the
-      guest
 - [ ] Long term: the official Minecraft Launcher. It is a closed Linux ELF
       built against glibc, GTK3 and X11 with an embedded Chromium (CEF);
       it would take a Linux binary compatibility layer (the Linux system

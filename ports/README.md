@@ -46,9 +46,15 @@ The ports so far:
 | graphics/freetype | 2.14.1 | cmake (shared, its own zlib; no bzip2, PNG, HarfBuzz, Brotli) | untested (built for x86-64; LWJGL's binding needs a Java VM); on the system disk with lwjgl |
 | audio/openal-soft | 1.25.2 | cmake, a backend for the system's sound (`alc/backends/freepascalos.cpp`), every other backend off, 5 patches | tested (x86-64, through altest); on the system disk (with aldemos) |
 | audio/aldemos | 1.0 | custom, from `files/` (altest: devices, playback heard on the monitor, capture) | tested (x86-64, game-libraries-test); on the system disk |
-| devel/libffi | 3.5.2 | autotools (static, position independent), static trampolines found with dl_iterate_phdr (no writable and executable pages), 4 patches | built (x86-64); tested inside liblwjgl through lwjgltest |
-| devel/lwjgl | 3.4.1 | custom (`files/build-natives.sh`: LWJGL's Linux compile and link without Ant; OpenJDK's jni.h fetched), 2 patches | tested (x86-64, through lwjgltest; a Java VM not yet); on the system disk |
-| devel/lwjgldemos | 1.0 | custom, from `files/` (lwjgltest: LWJGL's JNI functions called without a VM) | tested (x86-64, game-libraries-test); on the system disk |
+| devel/libffi | 3.8.3 | autotools (static, position independent), static trampolines found with dl_iterate_phdr (no writable and executable pages), 4 patches | built (x86-64); tested inside liblwjgl through lwjgltest |
+| devel/lwjgl | 3.4.1 | custom (`files/build-natives.sh`: LWJGL's Linux compile and link without Ant; OpenJDK's jni.h fetched) into /usr/local/lib/lwjgl/3.4.1, 2 patches | tested (x86-64, through lwjgltest; a Java VM not yet); on the system disk |
+| devel/lwjgl343 | 3.4.3 | custom (as lwjgl, with C++ for the Vulkan Memory Allocator) into /usr/local/lib/lwjgl/3.4.3, with links to SDL 3, shaderc and SPIRV-Cross by LWJGL's names, 2 patches | tested (x86-64, through lwjgltest -v 3.4.3; a Java VM not yet); on the system disk |
+| devel/lwjgldemos | 1.0 | custom, from `files/` (lwjgltest: LWJGL's JNI functions called without a VM, 3.4.1's and 3.4.3's) | tested (x86-64, game-libraries-test); on the system disk |
+| devel/sdl3 | 3.4.14 | cmake, FreePascalOS video (`src/video/freepascalos`: windows, EGL, Vulkan surfaces, keyboard, mouse, clipboard, displays) and audio (`src/audio/freepascalos`) drivers, 22 patches | tested (x86-64, through sdltest); on the system disk |
+| devel/sdldemos | 1.0 | custom, from `files/` (sdltest: contexts, renderer, Vulkan, input, playback and capture) | tested (x86-64, game-libraries-test); on the system disk |
+| graphics/vulkan-loader | 1.4.363 | cmake, `VK_FPOS_window_surface` as a WSI platform of the loader, 10 patches | tested (x86-64, through sdltest vulkan on lavapipe); on the system disk |
+| graphics/spirv-cross | 2026.07.06 | cmake (the C API library alone) | tested (x86-64, through lwjgltest -v 3.4.3 shaderc); on the system disk |
+| graphics/shaderc | 2026.3 | cmake, with glslang, SPIRV-Tools and SPIRV-Headers at shaderc's DEPS (libshaderc_shared and glslc) | tested (x86-64, through lwjgltest -v 3.4.3 shaderc); on the system disk |
 | games/doomgeneric | 0.0.20261011 | custom (a Makefile of the port's own; the platform layer, sound and OPL music driver in `files/`), a pinned commit and Chocolate Doom 3.1.1's OPL music, nine patches | built (x86-64, AArch64); on the system disk (with the C toolchain) |
 | games/freedoom | 0.13.0 | none (data: the IWADs into share/games/doom), signed source | built; on the system disk with doomgeneric |
 

@@ -1,6 +1,6 @@
 # Java games: GLFW, OpenAL, LWJGL and the Minecraft launcher
 
-<!-- summary: The native side of Java games (Minecraft: Java Edition): GLFW's FreePascalOS platform, OpenAL Soft's system sound backend, libffi's static trampolines, FreeType, LWJGL's native libraries, the Minecraft launcher, and their tests -->
+<!-- summary: The native side of Java games (Minecraft: Java Edition): GLFW's FreePascalOS platform, SDL 3's video and audio drivers, the Vulkan loader's window surfaces, OpenAL Soft's system sound backend, libffi's static trampolines, FreeType, shaderc and SPIRV-Cross, LWJGL 3.4.1's and 3.4.3's native libraries, the Minecraft launcher, and their tests -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md). The Java VM itself is the
@@ -15,9 +15,12 @@ for positional sound; stb for images and Vorbis; FreeType for text;
 tinyfiledialogs for message boxes. The game's jars stay as Mojang ships
 them; the system supplies every native library, built from source as
 ports, and the launcher points LWJGL at them. Minecraft 26.1 and 26.2
-use LWJGL 3.4.1 with GLFW, which is what is built; from 26.3 on the game
-uses LWJGL 3.4.3 with SDL3 in GLFW's place (TODO.md, "OpenJDK and
-Minecraft").
+use LWJGL 3.4.1 with GLFW; from 26.3 on the game uses Mojang's build of
+LWJGL 3.4.3 ("3.4.3-mojang") with SDL 3 in GLFW's place, and with
+shaderc, SPIRV-Cross, the Vulkan Memory Allocator and the Vulkan loader
+for its renderer. Both are built, each release's natives in a folder of
+its own. Minecraft 26.4.1's natives also include jemalloc (the launcher
+selects the system allocator, so it is not ported) and no tinyfd.
 
 ## GLFW's platform
 
@@ -98,9 +101,78 @@ blocks. HRTF uses the built-in data set.
 and `move F S` (a looping tone, the source's offset polled), `capture DEV
 S` (frames, peak, frequency by zero crossings).
 
+## SDL 3's drivers
+
+**The port** (`ports/devel/sdl3`, SDL 3.4.14, zlib licence) adds a video
+driver and an audio driver, named `freepascalos`, chosen before the dummy
+and offscreen ones. Built with them: the OpenGL, OpenGL ES 2 and Vulkan
+renderers and the GPU API's Vulkan backend; joysticks are SDL's dummy
+ones until the system has game controllers.
+
+**Video** (`src/video/freepascalos`). Like GLFW's platform it is a client
+of the display server through windowing.h:
+
+- `SDL_fposvideo.c`: the driver, the displays (the screen's mode and
+  its modes), the event pump (the window's events turned into SDL's).
+- `SDL_fposwindow.c`: windows (title, size, position, minimum and
+  maximum, resizable, borderless, hidden, minimize, maximize, restore,
+  raise, always on top, opacity, icon, flash, keyboard and mouse grabs),
+  full screen (exclusive with mode changes, or desktop), the display
+  server's dimensions sent back as SDL expects
+  (`VIDEO_DEVICE_CAPS_SENDS_FULLSCREEN_DIMENSIONS`), and a framebuffer
+  for SDL's software renderer.
+- `SDL_fposkeyboard.c`: scancodes from the system's key codes, the
+  keymap from the layout (`CallDescribeKeyCharacter`), text input events
+  from the window's characters.
+- `SDL_fposmouse.c`: cursors (system shapes and colour ones), relative
+  mode through the display server's pointer lock, warping, the global
+  pointer state.
+- `SDL_fposclipboard.c`: text through the system clipboard.
+- `SDL_fposopengles.c`: OpenGL and OpenGL ES contexts through SDL's EGL
+  code on Mesa's EGL (`libEGL.so.1`, the window as the native window).
+- `SDL_fposvulkan.c`: `VK_FPOS_window_surface` for the window, loading
+  the system's `libvulkan.so.1`.
+
+**Audio** (`src/audio/freepascalos/SDL_fposaudio.c`). Playback devices
+are the system's outputs (`/dev/audio`, which follows the default output);
+recording devices are `/dev/audioin` and each output's monitor
+(`/dev/audiomonitorN`). SDL's formats map to U8, S16LE, S32LE and F32LE
+at 8 to 192 kHz with up to eight channels; the device thread waits on the
+queue's fill and records only what is queued.
+
+**sdltest** (`ports/devel/sdldemos`): `info`, `gl` and `es` (contexts
+read back), `render` (SDL's renderer), `vulkan` (an instance, the
+window's surface, its presentation support and its extent), `input`
+(keys, text, buttons, wheel and relative motion, the clipboard, full
+screen) and `play` and `capture` (tones checked as altest's are).
+
+## The Vulkan loader
+
+**The port** (`ports/graphics/vulkan-loader`, Vulkan-Loader and
+Vulkan-Headers 1.4.363, Apache-2.0) builds `libvulkan.so.1`, which finds
+Mesa's ICDs (`/usr/local/share/vulkan/icd.d`). The system's window
+surfaces are a WSI platform of the loader as QNX's screen surfaces are:
+the extension `VK_FPOS_window_surface` (`vulkan_freepascalos.h`,
+`VkWindowSurfaceCreateInfoFPOS` with the `struct fpos_window` of
+windowing.h), the ICD surface `VkIcdSurfaceFreePascalOS` (platform 16),
+`vkCreateWindowSurfaceFPOS` and the presentation support query in the
+loader's tables, so each driver makes its own surface for the window.
+LWJGL's `lwjgl-vulkan` has no natives: it loads the loader.
+
+## shaderc and SPIRV-Cross
+
+Minecraft 26.3's renderer compiles its GLSL to SPIR-V with shaderc and
+turns it into the GLSL or other languages a backend needs with
+SPIRV-Cross. **shaderc** (`ports/graphics/shaderc`, 2026.3, Apache-2.0)
+is built with the glslang, SPIRV-Tools and SPIRV-Headers commits its
+DEPS names (as extra sources) and installs `libshaderc_shared.so.1` and
+`glslc`. **SPIRV-Cross** (`ports/graphics/spirv-cross`, the commit of
+Minecraft 26.4's natives, Apache-2.0) installs the C API library,
+`libspirv-cross-c-shared.so.0`.
+
 ## libffi and FreeType
 
-**libffi** (`ports/devel/libffi`, 3.5.2, MIT): built static and position
+**libffi** (`ports/devel/libffi`, 3.8.3, MIT): built static and position
 independent, as LWJGL links it into `liblwjgl.so`. Closures (C function
 pointers that land in Java code) need executable code per closure, and
 the system lets no page be writable and executable at once. libffi's
@@ -110,7 +182,8 @@ next to a writable page of parameters, so the closure itself is plain
 memory. Linux finds the file in `/proc/self/maps`; the port's `tramp.c`
 finds it with `dl_iterate_phdr` (the loaded object holding the table,
 and the table's file offset from the segment), and falls back to a
-temporary file as on Linux.
+temporary file as on Linux. 3.8 adds call plans
+(`ffi_call_plan_alloc`, ...), which LWJGL 3.4.3 calls through.
 
 **FreeType** (`ports/graphics/freetype`, 2.14.1, FTL or GPL-2.0-or-later):
 the shared library, with FreeType's own zlib, no bzip2, PNG, HarfBuzz or
@@ -138,11 +211,25 @@ sources, used to compile only), and links:
   (tinyfiledialogs looks for zenity and the like; without them it asks on
   the console).
 
-They go into `/usr/local/lib/lwjgl`, with links named as LWJGL loads them
-to the system's GLFW, OpenAL Soft and FreeType. A game uses them with:
+They go into `/usr/local/lib/lwjgl/3.4.1`, with links named as LWJGL
+loads them to the system's GLFW, OpenAL Soft and FreeType.
+
+**LWJGL 3.4.3** (`ports/devel/lwjgl343`) is built the same way, with C++
+added for `liblwjgl_vma.so` (the Vulkan Memory Allocator, compiled with
+LWJGL's settings: Vulkan functions passed in, Vulkan 1.4). Its natives
+(core, OpenGL, stb, tinyfd, VMA) go into `/usr/local/lib/lwjgl/3.4.3`
+with links by the names LWJGL loads its bundled libraries by
+(`libSDL3.so`, `libshaderc.so`, `libspirv-cross.so`, and GLFW, OpenAL
+Soft and FreeType as for 3.4.1). The SDL, shaderc and SPIRV-Cross
+bindings have no natives of their own: LWJGL finds their functions in
+those libraries and calls them through `liblwjgl.so`. Mojang's
+`3.4.3-mojang` jars are 3.4.3's classes; the natives' JNI names are the
+same.
+
+A game uses a release's natives with:
 
     -Dos.name=Linux                       LWJGL knows no other Unix
-    -Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl
+    -Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/RELEASE
     -Dorg.lwjgl.opengl.contextAPI=EGL     GL functions from Mesa's EGL
     -Dorg.lwjgl.system.allocator=system   the C library's malloc
     -Dio.netty.transport.noNative=true    Netty without its Linux natives
@@ -159,7 +246,14 @@ and reads tinyfd's version; `gl` makes a GLFW window with an OpenGL 3.2
 core context and calls `glGetString`, `glGetIntegerv`, `glClearColor`,
 `glClear` and `glReadPixels` through `liblwjgl_opengl.so` with a JNIEnv
 whose `reserved3` holds the context's functions, as LWJGL's
-`ThreadLocalUtil` arranges.
+`ThreadLocalUtil` arranges. `-v 3.4.3` uses 3.4.3's folder and adds
+`sdl` (`SDL_Init`, the video driver's name, an OpenGL window and its
+context through LWJGL's `JNI.invoke*` functions, as the generated SDL
+classes call them, and the same GL checks through
+`SDL_GL_GetProcAddress`), `shaderc` (a vertex shader compiled to SPIR-V,
+then back to GLSL by SPIRV-Cross) and `vma` (an instance and device of
+the loader's first physical device, `vmaCreateAllocator` and a mapped
+64 KiB buffer through `liblwjgl_vma.so`'s JNI functions).
 
 ## The Minecraft launcher
 
@@ -200,13 +294,18 @@ a file already there is kept when they match (assets by size: their name
 is their hash). Rules are evaluated with the system as `freepascalos`, so
 Linux's, Windows' and macOS' native jars are left out (and any
 `natives-*` classifier, and old-style `natives`); Maven names and paths
-with `..`, absolute paths or control characters are refused. A version on
-SDL3 or on another LWJGL than the system's is refused with the reason
-before anything big is fetched. Versions made from another
+with `..`, absolute paths or control characters are refused. The
+version's LWJGL is `org.lwjgl:lwjgl`'s version (or LWJGL 2's
+`org.lwjgl.lwjgl:lwjgl`), a suffix such as Mojang's `-mojang` dropped to
+name the release; a version on a release the system has no natives of
+(`SystemLwjglReleases`: 3.4.1, and 3.4.3 with SDL 3), or on SDL 3 with a
+release without it, is refused with the reason before anything big is
+fetched. Versions made from another
 (`inheritsFrom`, modded) are not supported.
 
 **Starting the game** (`McLauncher.Arguments`, `McLauncher.Launching`).
-`java -Xmx -Xms`, the system's LWJGL options (above), the version's VM
+`java -Xmx -Xms`, the system's LWJGL options (above, with the folder
+of the version's release), the version's VM
 arguments, the logging argument, the main class and the game's
 arguments, with their placeholders filled (`auth_player_name`,
 `auth_uuid`, `auth_access_token`, `auth_xuid`, `user_type` msa,
@@ -241,6 +340,10 @@ QEMU's keys, the tablet's clicks and wheel and the mouse's relative
 motion under the pointer lock, full screen and back, the clipboard),
 altest (a tone played through OpenAL recorded from the output's monitor
 and measured by `soundinfo`; a tone from `tone` captured through
-OpenAL), lwjgltest (`core`, `gl`) and the launcher (its window lists the
-versions, or says why not without a network). `GAME_TESTS=glfw_contexts`,
-`glfw_input`, `openal`, `lwjgl` or `launcher` runs one group.
+OpenAL), sdltest (`info`, `gl`, `es`, `render`, `vulkan`; `input` as
+glfwtest's; `play` and `capture` as altest's), lwjgltest (`core`, `gl`,
+and with `-v 3.4.3` `core`, `sdl`, `shaderc`, `vma`) and the launcher
+(its window lists the versions, or says why not without a network).
+`GAME_TESTS` takes groups separated by commas: `glfw_contexts`,
+`glfw_input`, `openal`, `sdl_contexts`, `sdl_input`, `sdl_audio`, `lwjgl`,
+`launcher`.
