@@ -21,7 +21,7 @@ import os
 import shutil
 import sys
 
-from . import fetch, image, lint as lint_module, patching, repository
+from . import fetch, image, licenses, lint as lint_module, patching, repository
 from . import ed25519
 from .paths import BuildLayout
 from .phases import PHASES, PortBuild
@@ -286,6 +286,17 @@ def command_install_to_image(session, arguments):
                 names.append(entry.name)
             else:
                 companions.append(entry)
+    # Non-commercial software never goes on an image, as a port named
+    # or as what one needs to run; refused before anything is built.
+    allowlist = _allowlist(session)
+    for entry_names in (names, [entry.name for entry in companions]):
+        if not entry_names:
+            continue
+        for port in Resolver(session.tree, kinds=("run",)).order(_ports_from(session, entry_names)):
+            if licenses.is_noncommercial(port.license, allowlist):
+                print(f"ERROR {port.origin}: its licence ({port.license}) is non-commercial; "
+                      "non-commercial software is never put on a system image")
+                return 1
     os.makedirs(arguments.root, exist_ok=True)
     if names:
         status = run_phase(session, "package", names, with_run_dependencies=True,
@@ -317,8 +328,13 @@ def command_install_to_image(session, arguments):
         if not os.path.exists(path):
             print(f"SKIP {port.name}: no package (not buildable here)")
             continue
-        image.install_package_file(path, arguments.root, epoch)
+        image.install_package_file(path, arguments.root, epoch, allowlist=allowlist)
     return 0
+
+
+def _allowlist(session):
+    tree_allowlist = os.path.join(session.tree.root, "licenses.txt")
+    return licenses.load_allowlist(tree_allowlist if os.path.exists(tree_allowlist) else None)
 
 
 def command_repo(session, arguments):

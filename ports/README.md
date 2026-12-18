@@ -452,6 +452,14 @@ like any other package; their install scripts are not run), adds the
 package coretest installs (`/var/cache/pkg/pkg-selftest-*.pkg.tar.zst`),
 and `scripts/make-system-disk.sh` copies the folder onto the disk.
 
+Ports under a non-commercial licence (`noncommercial ID` in
+`licenses.txt`: free to copy and hand out, not to sell) are packages
+only. `install-to-image` refuses them, named in the list, needed by a
+port there or going with one, before building anything (and refuses
+such a package however it reaches the image), so no system or release
+image carries them; a licence expression offering a free choice
+(`X OR Y`) is no bar.
+
 ## pkg
 
 ```

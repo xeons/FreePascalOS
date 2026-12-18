@@ -3,10 +3,20 @@
 # here allows redistributing modified and unmodified copies, sources and
 # binaries. A port's licence (an SPDX expression) may use only these
 # identifiers (scripts/ports.py lint checks it). Add one only after
-# reading the licence: no "non-commercial", no "no modification", no
-# licences that forbid binary distribution.
+# reading the licence: no "no modification", no licences that forbid
+# binary distribution.
 #
-# One SPDX identifier a line; "exception ID" for a licence exception.
+# Non-commercial licences ("noncommercial ID", at the end) are the one
+# kind allowed with a condition: they let anyone copy and hand out the
+# software, sources and binaries, free of charge, but not sell it. Such
+# ports are packages only: install-to-image refuses them (named in
+# ports/image.list or needed by a port there), so no system image, which
+# may be sold or shipped with hardware, carries them. A licence
+# expression offering a free choice ("X OR Y") is not non-commercial.
+#
+# One SPDX identifier a line; "exception ID" for a licence exception;
+# "noncommercial ID" for a non-commercial licence (LicenseRef-NAME when
+# SPDX has none).
 
 0BSD
 Apache-2.0

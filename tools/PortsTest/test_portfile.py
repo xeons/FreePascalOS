@@ -194,6 +194,18 @@ class LicenseTests(unittest.TestCase):
         self.assertEqual(len(licenses.check_expression("MIT AND Proprietary-1", self.allowlist)), 1)
         self.assertEqual(len(licenses.check_expression("MIT WITH Odd-exception", self.allowlist)), 1)
 
+    def test_noncommercial(self):
+        allowlist = dict(self.allowlist, licenses=self.allowlist["licenses"] | {"LicenseRef-Hobby"},
+                         noncommercial={"LicenseRef-Hobby"})
+        self.assertEqual(licenses.check_expression("LicenseRef-Hobby", allowlist), [])
+        self.assertEqual(licenses.choices_of("MIT OR (GPL-2.0-or-later AND LGPL-2.1-only)"),
+                         [{"MIT"}, {"GPL-2.0-or-later", "LGPL-2.1-only"}])
+        self.assertTrue(licenses.is_noncommercial("LicenseRef-Hobby", allowlist))
+        self.assertTrue(licenses.is_noncommercial("MIT AND LicenseRef-Hobby", allowlist))
+        self.assertTrue(licenses.is_noncommercial("(MIT OR GPL-2.0-or-later) AND LicenseRef-Hobby", allowlist))
+        self.assertFalse(licenses.is_noncommercial("MIT OR LicenseRef-Hobby", allowlist))
+        self.assertFalse(licenses.is_noncommercial("GPL-2.0-or-later WITH GCC-exception-3.1", allowlist))
+
     def test_real_allowlist_reads(self):
         allowlist = licenses.load_allowlist()
         self.assertIn("MIT", allowlist["licenses"])

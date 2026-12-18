@@ -121,6 +121,17 @@ adds `pkg-selftest`'s package to `/var/cache/pkg` for coretest, and
 `scripts/make-system-disk.sh` copies the folder onto the disk with
 empty `/var/db/pkg`, `/var/cache/pkg` and `/etc/pkg/keys`.
 
+**Non-commercial licences.** `ports/licenses.txt` marks a few licences
+`noncommercial` (free to copy and hand out, sources and binaries, but
+not to sell: some emulators'). Lint allows them; `licenses.is_noncommercial`
+expands a port's SPDX expression into its choices (`A OR (B AND C)` is
+{A} or {B, C}) and is true when every choice takes one in. Such a port
+is a package only: `install-to-image` refuses it before building
+anything when image.list names it, a port there needs it to run or it
+goes with one, and `install_package_file` refuses its package too, so
+neither the system disk nor a release image (built the same way) can
+carry it. ports-test checks the refusal.
+
 ### pkg
 
 `pkg` (`userland/commands/pkg/pkg.pas`, units `userland/commands/pkg/Pkg.*`) installs

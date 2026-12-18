@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.join(SOURCE_ROOT, "scripts"))
 from portstool import manifest as manifest_module  # noqa: E402
 from portstool.manifest import FileEntry, LinkEntry, DirectoryEntry, Manifest  # noqa: E402,F401
 
-LICENSES = "MIT\nGPL-3.0-or-later\nZlib\nexception GCC-exception-3.1\n"
+LICENSES = "MIT\nGPL-3.0-or-later\nZlib\nexception GCC-exception-3.1\nnoncommercial LicenseRef-Hobby\n"
 
 
 def port_toml(name, version="1.0", category="misc", extra="", build='[build]\nsystem = "none"\n', revision=0):

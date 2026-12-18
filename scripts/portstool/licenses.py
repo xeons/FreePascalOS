@@ -21,6 +21,13 @@ AND and OR, an exception added by WITH, parentheses. Every identifier
 (and exception) must be on the allowlist, ports/licenses.txt: the
 licences that let the system carry and hand out the software, in source
 and binary form, as packages and on the system disk.
+
+Some licences there are non-commercial ("noncommercial ID"): the
+software may be built and handed out as a package, free of charge, but
+not sold, so it never goes on a system image (images may be sold or
+handed out with hardware). A port is non-commercial when every choice
+its expression offers takes in such a licence; install-to-image refuses
+it.
 """
 
 import os
@@ -36,11 +43,14 @@ class LicenseError(ValueError):
 
 
 def load_allowlist(path=None):
-    """{"licenses": set, "exceptions": set} from the allowlist file: one
-    identifier a line, "exception ID" for licence exceptions, # comments."""
+    """{"licenses": set, "exceptions": set, "noncommercial": set} from
+    the allowlist file: one identifier a line, "exception ID" for licence
+    exceptions, "noncommercial ID" for non-commercial licences (in
+    "licenses" too), # comments."""
     path = path or os.path.join(paths.PORTS_ROOT, "licenses.txt")
     licenses = set()
     exceptions = set()
+    noncommercial = set()
     with open(path, encoding="utf-8") as stream:
         for line in stream:
             line = line.split("#", 1)[0].strip()
@@ -49,11 +59,14 @@ def load_allowlist(path=None):
             words = line.split()
             if words[0] == "exception" and len(words) == 2:
                 exceptions.add(words[1])
+            elif words[0] == "noncommercial" and len(words) == 2:
+                licenses.add(words[1])
+                noncommercial.add(words[1])
             elif len(words) == 1:
                 licenses.add(words[0])
             else:
                 raise LicenseError(f"{path}: cannot read {line!r}")
-    return {"licenses": licenses, "exceptions": exceptions}
+    return {"licenses": licenses, "exceptions": exceptions, "noncommercial": noncommercial}
 
 
 def _tokens(expression):
@@ -90,40 +103,70 @@ class _Parser:
         self.position += 1
         return token
 
+    # Each rule returns the expression's choices: a list of sets of
+    # licence identifiers, any one set of which may be taken.
+
     def expression(self):
-        self.term()
+        choices = self.term()
         while self.peek() == "OR":
             self.take()
-            self.term()
+            choices = choices + self.term()
+        return choices
 
     def term(self):
-        self.factor()
+        choices = self.factor()
         while self.peek() == "AND":
             self.take()
-            self.factor()
+            right = self.factor()
+            choices = [left | other for left in choices for other in right]
+        return choices
 
     def factor(self):
         token = self.take()
         if token == "(":
-            self.expression()
+            choices = self.expression()
             if self.take() != ")":
                 raise LicenseError("a parenthesis is not closed")
-            return
+            return choices
         if token in ("AND", "OR", "WITH", ")"):
             raise LicenseError(f"{token} where a licence identifier belongs")
         self.identifiers.append(token)
         if self.peek() == "WITH":
             self.take()
             self.exceptions.append(self.take())
+        return [{token}]
+
+
+def _parse(expression):
+    parser = _Parser(_tokens(expression))
+    choices = parser.expression()
+    if parser.peek() is not None:
+        raise LicenseError(f"unexpected {parser.peek()!r} in the licence expression")
+    return parser, choices
 
 
 def parse_expression(expression):
     """The licence and exception identifiers of an SPDX expression."""
-    parser = _Parser(_tokens(expression))
-    parser.expression()
-    if parser.peek() is not None:
-        raise LicenseError(f"unexpected {parser.peek()!r} in the licence expression")
+    parser, _ = _parse(expression)
     return parser.identifiers, parser.exceptions
+
+
+def choices_of(expression):
+    """The sets of licences the expression lets one take: "A OR (B AND
+    C)" gives [{A}, {B, C}]."""
+    return _parse(expression)[1]
+
+
+def is_noncommercial(expression, allowlist):
+    """Whether every choice the expression offers takes in a
+    non-commercial licence: such software never goes on an image. An
+    expression that does not read counts as non-commercial."""
+    noncommercial = allowlist.get("noncommercial", set())
+    try:
+        choices = choices_of(expression)
+    except LicenseError:
+        return True
+    return all(choice & noncommercial for choice in choices)
 
 
 def check_expression(expression, allowlist):

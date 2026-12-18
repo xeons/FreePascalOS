@@ -30,11 +30,14 @@ could be built here): data that is no use without a program, such as
 game data without the game, is left out with it. "PORT on PROCESSOR"
 (x86_64, aarch64, or several joined by commas) puts it only on those
 processors' disks: the AArch64 disk is the Raspberry Pi's RAM disk.
+
+Ports under a non-commercial licence (ports/licenses.txt) are refused,
+named in the list or needed by one that is: they are packages only.
 """
 
 import os
 
-from . import database, versions
+from . import database, licenses, versions
 from .package import PackageReader
 from .portfile import PortError
 
@@ -89,13 +92,18 @@ def owners(root):
     return result
 
 
-def install_package_file(path, root, epoch, log=print):
+def install_package_file(path, root, epoch, log=print, allowlist=None):
+    """Installs a package under root. With an allowlist, a package under
+    a non-commercial licence is refused: it never goes on an image."""
     reader = PackageReader(path)
     try:
         problems = reader.verify()
         if problems:
             raise ImageError(f"{os.path.basename(path)}: " + "; ".join(problems))
         manifest = reader.manifest
+        if allowlist is not None and licenses.is_noncommercial(manifest.license, allowlist):
+            raise ImageError(f"{manifest.name}: its licence ({manifest.license}) is non-commercial; "
+                             "non-commercial software is never put on a system image")
         installed = database.installed_manifests(root)
         for text in manifest.depends:
             dependency = versions.parse_dependency(text)

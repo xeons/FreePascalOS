@@ -31,7 +31,7 @@ import tarfile
 import unittest
 
 import support
-from portstool import database, ed25519, repository
+from portstool import database, ed25519, image, licenses, repository
 from portstool.package import PackageReader
 
 TOOL = os.path.join(support.SOURCE_ROOT, "scripts", "ports.py")
@@ -399,6 +399,32 @@ class BuildTests(support.ScratchTestCase):
         output = self.ports("install-to-image", "--root", root, "--list", self.path("ports/image.list"))
         self.assertIn("SKIP pi: not on the x86_64 disk", output)
         self.assertEqual(sorted(database.installed_manifests(root)), ["app", "pc"])
+
+    def test_image_refuses_noncommercial_software(self):
+        hobby = self.none_port("hobby").replace('license = "MIT"', 'license = "LicenseRef-Hobby"')
+        either = self.none_port("either").replace('license = "MIT"', 'license = "LicenseRef-Hobby OR MIT"')
+        app = self.none_port("app").replace("[install]", '[dependencies]\nrun = ["hobby"]\n\n[install]')
+        self.make_tree({"misc/hobby": hobby, "misc/either": either, "misc/app": app,
+                        "misc/free": self.none_port("free")})
+        self.assertNotIn("ERROR", self.ports("lint", "hobby"))
+        self.ports("package", "hobby")
+        self.assertTrue(os.path.exists(self.package_path("hobby")))
+        root = self.path("image-root")
+        # Named in the list, needed by a port in it, or going with one:
+        # refused before anything is built or installed.
+        for listed in ("free\nhobby\n", "app\n", "free\nhobby with free\n"):
+            self.write("ports/image.list", listed)
+            output = self.ports("install-to-image", "--root", root, "--list", self.path("ports/image.list"), expect=1)
+            self.assertIn("ERROR misc/hobby: its licence (LicenseRef-Hobby) is non-commercial", output)
+            self.assertEqual(database.installed_manifests(root), {})
+        # A licence that offers a free choice is no bar.
+        self.write("ports/image.list", "either\n")
+        self.ports("install-to-image", "--root", root, "--list", self.path("ports/image.list"))
+        self.assertEqual(sorted(database.installed_manifests(root)), ["either"])
+        # The package itself is refused too, however it reaches the image.
+        allowlist = licenses.load_allowlist(self.path("ports/licenses.txt"))
+        with self.assertRaises(image.ImageError):
+            image.install_package_file(self.package_path("hobby"), root, 5, log=lambda text: None, allowlist=allowlist)
 
 
 if __name__ == "__main__":
