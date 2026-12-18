@@ -3681,3 +3681,48 @@ in the order they would be built:
       atexit handlers at the Pascal program's end; RTLD_NEXT precisely;
       versioned symbols (C++ libraries); the AArch64 side built and run
       (the Tcb offsets are checked when mlibc is built for AArch64)
+
+## OpenJDK and Minecraft
+
+What a Java VM asks of the system, and the port: docs/architecture/openjdk.md.
+
+- [x] Fault handlers with a real ucontext (read and write registers,
+      resume elsewhere), real si_code/si_addr, floating point state kept
+      across handlers, pthread_kill to one thread, mprotect over
+      reservations, madvise MADV_DONTNEED/MADV_FREE, writable code memory
+      on request, low mmap hints, rlimits, getrusage/times, the main
+      thread's stack, sched_getaffinity (ctest "vm support")
+- [ ] OpenJDK: the HotSpot OS layer `src/hotspot/os/freepascalos` (from
+      os/bsd, no /proc: the kernel's queries) and `os_cpu/freepascalos_x86`
+      (from linux_x86); the make and autoconf selections for
+      OPENJDK_TARGET_OS=freepascalos; java.base's freepascalos classes and
+      native code (epoll selector, inotify WatchService, jspawnhelper,
+      file system provider); jdk.attach and jdk.management. Not done in the
+      first session: thousands of lines of adaptation; configure succeeds
+      with ports/lang/openjdk's patches, the build stops at HotSpot
+- [ ] OpenJDK verification once it builds: java -version, threads, NIO
+      sockets against a host server, WatchService, ProcessBuilder, JNI,
+      G1 and Serial GC stress, -XX:+PrintCompilation hot loops, implicit
+      null checks and StackOverflowError caught, a jtreg tier1 subset;
+      an automated guest test and make target guarded by the JDK's presence
+- [ ] Byte-range fcntl record locks owned by the process (F_SETLK on a
+      range, F_GETLK reporting the holder); today they lock the whole file
+      per open file and F_GETLK always says unlocked (FileChannel.lock of a
+      region)
+- [ ] Futex waits, nanosleep and condition variable timeouts below a
+      millisecond (CallWaitOnAddress and CallSleep take milliseconds;
+      LockSupport.parkNanos rounds up to 1 ms)
+- [ ] SO_LINGER and IP_TOS (and IPV6_TCLASS) in the kernel's sockets:
+      setsockopt accepts and ignores them, getsockopt fails
+- [ ] Per-thread affinity (sched_setaffinity/pthread_setaffinity_np of a
+      thread); sched_getcpu
+- [ ] MAP_SHARED | MAP_ANONYMOUS shared with fork's children (today
+      private)
+- [ ] sendfile and copy_file_range (FileChannel.transferTo); getifaddrs
+      or another way for C programs to list network interfaces and their
+      addresses (NetworkInterface); membarrier
+- [ ] AVX/AVX-512 state: XSAVE in the context switch and signal records
+      (CR4.OSXSAVE, XCR0), so HotSpot may use AVX2 (it runs with UseAVX=0
+      until then)
+- [ ] The AArch64 C toolchain built and the ctest "vm support" group run
+      there (the sysdeps' AArch64 context code was only syntax-checked)

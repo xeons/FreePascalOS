@@ -372,12 +372,24 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   whole-file locks.
 - **Memory**: `mmap`, `munmap` and `mprotect` pass the Linux `PROT_*`
   and `MAP_*` values to `CallMapMemory`, `CallUnmapMemory` and
-  `CallProtectMemory`; mlibc's allocator takes its pages the same way.
+  `CallProtectMapping` (Linux's semantics: across mappings, committing
+  `PROT_NONE` reservations); mlibc's allocator takes its pages the same
+  way. `madvise` `MADV_DONTNEED`/`MADV_FREE` drop pages
+  (`CallDiscardMemory`); `posix_madvise` is advice only. The names the
+  system honours (`MAP_NORESERVE`, `MAP_STACK`, `MAP_FIXED_NOREPLACE`,
+  `MADV_*`) are the sysdeps' own `abi-bits/vm-flags.h`.
   `msync` and `mincore` are `CallSyncMemory` and
   `CallQueryMemoryResidency` (ENOMEM for memory not mapped; `mincore`
   gives bit 0, resident).
   W^X holds: anonymous memory never becomes executable without
-  `CallSetMemoryPolicy`, a file mapped executable needs no permission.
+  `CallSetMemoryPolicy`, nor writable and executable at once without
+  its `MemoryPolicyAllowWritableCode` (a JIT's code cache); a file
+  mapped executable needs no permission.
+- **Limits and usage** (`resources.cpp`): `getrlimit`/`setrlimit` over
+  the kernel's limits, `getrusage` (`RUSAGE_SELF`, `RUSAGE_THREAD`,
+  `RUSAGE_CHILDREN`) and `times` over `CallGetResourceUsage`;
+  `sched_getaffinity`/`sched_setaffinity` over the process affinity
+  (`affinity.cpp`). See docs/architecture/openjdk.md.
 - **Threads**: mlibc makes the TCB and TLS; `PrepareStack` maps the
   stack with a guard page below and leaves the start routine, the TCB
   and the argument on it; `Clone` starts a kernel thread there with
@@ -394,15 +406,20 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   the sender, or the faulting address) and returns through
   `CallReturnFromSignal`. Processor exceptions come to the exception
   dispatcher (`CallSetExceptionDispatcher`) and become SIGSEGV, SIGFPE,
-  SIGILL, SIGBUS or SIGTRAP: a handler runs and the instruction is
-  tried again (or the handler `siglongjmp`s out); without one the
+  SIGILL, SIGBUS or SIGTRAP: a handler runs with the real `si_code` and
+  address and a Linux-shaped `ucontext_t` (`signal-contexts.cpp`), and
+  the thread continues from the context as the handler left it
+  (`CallContinueWithState`: the instruction again, or wherever the
+  handler moved the pc) or the handler `siglongjmp`s out; floating
+  point state is kept across every handler; without one the
   program says where it faulted and ends as killed by the signal.
   Writing to a pipe nobody reads raises SIGPIPE. `SA_RESTART`,
   `SA_ONSTACK` and `SA_RESETHAND` go to the kernel as disposition
   flags; `sigaltstack`, `sigqueue`, `sigtimedwait`/`sigwaitinfo`/
   `sigwait` are the kernel's (calls 242, 240, 241), and `siginfo_t`
   carries `SI_USER`, `SI_QUEUE`, `SI_TIMER` or `SI_KERNEL`, the sender,
-  the value and a timer's id and overrun.
+  the value and a timer's id and overrun. `pthread_kill` reaches the
+  thread named (`CallSendThreadSignal`, `SI_TKILL`).
 - **Timers and clocks** (`timers.cpp`, `clocks.cpp`): `setitimer`,
   `getitimer` and `alarm` (all three interval timers) and
   `timer_create`/`timer_settime`/`timer_gettime`/`timer_delete`/

@@ -1,0 +1,197 @@
+# OpenJDK
+
+<!-- summary: what a Java VM asks of the system, the audit against the kernel and C library, the OpenJDK port -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+## OpenJDK on FreePascalOS
+
+The goal is OpenJDK 25 (the newest LTS) with the HotSpot server VM (C1
+and C2) running Java programs - Minecraft Java Edition among them - with
+everything it needs from the system done properly in the kernel and the
+C library, not faked in the port. This file holds the audit of what the
+JDK uses against what the system has, what was added for it, and the
+state of the port (`ports/lang/openjdk`). Open items are in TODO.md,
+"OpenJDK and Minecraft".
+
+### What a Java VM asks of the system
+
+HotSpot and the JDK's native libraries were read for the interfaces they
+use (`src/hotspot/os/{linux,bsd,posix}`, `os_cpu/*_x86`,
+`src/java.base/{unix,linux}/native`, the configure checks):
+
+- **Signals as part of execution.** Implicit null checks, division by
+  zero, stack banging and safepoint polls are loads, divisions and
+  touches of guard pages that fault on purpose; the SIGSEGV/SIGFPE/SIGBUS
+  handler reads the faulting pc, `si_addr` and `si_code` from the
+  `ucontext`, decides, and continues at a stub by writing the pc (and
+  other registers) back. A fault it does not expect must reach the
+  default action. Thread suspension for safepoints and async stack
+  walks uses `pthread_kill` to a given thread, with a handler that saves
+  and restores the context. Floating point and SSE state must survive
+  any handler.
+- **Memory.** The heap, metaspace and code cache are reserved as
+  `PROT_NONE` (`MAP_NORESERVE`) and committed piecewise by `mprotect` or
+  `mmap(MAP_FIXED)`, uncommitted by `mmap(MAP_FIXED, PROT_NONE)` or
+  `madvise(MADV_DONTNEED)`; partial `munmap`; address hints below 32 GiB
+  for compressed object references and the class-data archive; a code
+  cache that is written while executable (patching call sites) unless
+  the VM is told to use W^X; `membarrier` or a fallback (a page
+  mprotect round trip) for the serialization of thread states.
+- **Threads.** pthreads with explicit stack sizes and guard pages; the
+  main thread's stack bounds (`pthread_getattr_np` / `pthread_attr_get_np`);
+  thread CPU time (`pthread_getcpuclockid`, `CLOCK_THREAD_CPUTIME_ID`);
+  futex-based or condition-variable parking with nanosecond timeouts;
+  `sched_yield`, `sched_getaffinity` for the processor count.
+- **Process facts.** `getrlimit` (`RLIMIT_NOFILE` raised to the hard
+  limit at start, `RLIMIT_STACK`, `RLIMIT_AS`), `getrusage`, `times`,
+  `sysconf`, physical memory, and on Linux a lot of `/proc` (self/maps,
+  status, stat, cgroups).
+- **Libraries.** `dlopen`/`dlsym`/`dladdr` (JNI, LWJGL's natives),
+  `dl_iterate_phdr`, the C++ runtime.
+- **I/O.** epoll, poll, non-blocking sockets (IPv4/IPv6, connect in
+  progress, `SO_ERROR`, `TCP_NODELAY`, `SO_LINGER`, `IP_TOS`, keepalive
+  options), Unix sockets, `sendfile`/`copy_file_range`, `fcntl` record
+  locks (FileChannel.lock), inotify (WatchService), `statvfs`,
+  `realpath`, `getpwuid_r`, `posix_spawn` or `vfork` with
+  `jspawnhelper` (ProcessBuilder), pipes, `waitpid`, locale and
+  `nl_langinfo(CODESET)`, time zones.
+
+### The audit, and what was done
+
+Found missing or wrong, and now implemented in the kernel and the C
+library (tests: the C suite's "vm support" group, `toolchain/ctest/ctest-vmsupport.c`):
+
+- **ucontext.** The handler got a zeroed context. Now the sysdeps build
+  a Linux-shaped `ucontext_t` from the kernel's record
+  (`generic/signal-contexts.cpp`: general registers, `REG_TRAPNO`,
+  `REG_ERR`, `REG_CR2`; on AArch64 the registers, pc, pstate,
+  `fault_address`, and `fpsimd_context`/`esr_context` records) and
+  continue from it as the handler left it: `CallContinueWithState`
+  (exceptions) and `CallReturnFromSignal` load the registers and the
+  floating point state back.
+- **Floating point state.** It was not kept across handlers. The kernel
+  now writes the FXSAVE image (AArch64: V0-V31, FPCR, FPSR) with every
+  signal and exception record (`Processes.FloatingPointRecords`, the
+  `FloatingPointState` field of `TAbiSignalRecord`/`TAbiExceptionRecord`)
+  and restores it, sanitized (MXCSR to the processor's mask, FPCR/FPSR
+  to their defined bits), on return.
+- **si_code and si_addr.** Every fault was `SI_KERNEL`, which HotSpot
+  treats as fatal for a SIGSEGV at address 0 (an implicit null check).
+  The exception record carries the trap number and error code
+  (`TrapNumber`, `TrapErrorCode`); the C library gives `SEGV_MAPERR` or
+  `SEGV_ACCERR` from the page fault's present bit (AArch64: the fault
+  status code), `FPE_INTDIV`/`FPE_INTOVF`/`FPE_FLT*`, `ILL_ILLOPC`,
+  `BUS_ADRALN`, `TRAP_BRKPT`, and the address.
+- **Signals to one thread.** `pthread_kill` sent to the whole process.
+  `CallSendThreadSignal` (tgkill) posts to the thread named
+  (`PostThreadSignalLocked`; `si_code` `SI_TKILL` with the sender).
+- **mprotect.** It worked only inside one committed allocation, so
+  committing a `PROT_NONE` reservation failed. `CallProtectMapping`
+  (`Processes.MappingProtection`) has Linux's semantics: across
+  mappings and allocations without a gap (`ENOMEM` at a hole), reserved
+  pages committed (against the commit limit) when given access, pages
+  made inaccessible keeping their contents.
+- **madvise.** It was a no-op. `MADV_DONTNEED` and `MADV_FREE` drop the
+  pages (`CallDiscardMemory`: anonymous pages read zeros again, private
+  file pages the file); the other advice the system has no use for is
+  accepted; `posix_madvise` is advice only, as POSIX wants.
+- **Writable code.** User memory was never writable and executable at
+  once. A process may now ask for it (`MemoryPolicyAllowWritableCode`
+  through `CallSetMemoryPolicy`); without asking, W^X stays.
+- **Address hints.** Hints were taken only inside the allocation area
+  (from 16 TiB), so the heap could never sit below 32 GiB. A hint is
+  now taken wherever the range is free from 64 KiB up.
+- **Header names.** `MAP_NORESERVE`, `MAP_STACK`, `MAP_FIXED_NOREPLACE`,
+  `MADV_*` and `RUSAGE_THREAD` were hidden behind mlibc's linux option;
+  the sysdeps now declare the ones the system honours
+  (`include/abi-bits/vm-flags.h`, `resource.h`).
+- **Limits.** `getrlimit` returned constants and `setrlimit` did
+  nothing. They now map to the kernel's limits (`generic/resources.cpp`):
+  `RLIMIT_NOFILE` to the handle limit, `RLIMIT_NPROC` to the process
+  limit (`TAbiProcessResources.ProcessCountLimit`), `RLIMIT_DATA` to the
+  commit limit, `RLIMIT_STACK` the main stack's fixed size
+  (`MainThreadStackSize`), `RLIMIT_SIGPENDING` the queue's size,
+  `RLIMIT_CORE` 0; limits the system does not keep read as infinite and
+  setting them is `EINVAL`. `_SC_OPEN_MAX` and `_SC_CHILD_MAX` follow.
+- **Usage.** `getrusage` gave only the total time as user time;
+  `times()` gave the uptime as user time. `CallGetResourceUsage`
+  (`Processes.ResourceUsage`) gives user and kernel time, peak resident
+  memory and voluntary/involuntary switches for the process, the
+  calling thread, and the children waited for (added up at `waitpid`,
+  with their own children's).
+- **Main thread's stack.** `pthread_attr_get_np` failed for the main
+  thread (`ENOSYS`); the sysdeps now find the stack region the kernel
+  made (`CallQueryMemory`).
+- **Processor sets.** `sched_getaffinity`/`sched_setaffinity` and
+  `CPU_*` were missing (linux option); they now work over the process
+  affinity (`generic/affinity.cpp`, mlibc patch 0009).
+
+Already present and adequate: threads with guard pages and names,
+`CLOCK_THREAD_CPUTIME_ID` and `pthread_getcpuclockid`, futexes,
+`sigaltstack`, `SA_SIGINFO`/`SA_ONSTACK`/`SA_NODEFER`/`SA_RESTART`,
+epoll, eventfd, inotify, `poll`, IPv4/IPv6 and Unix sockets with
+non-blocking connect and `SO_ERROR`, `statvfs`, `realpath`,
+`getpwuid_r`, `posix_spawn`, `fork`/`execve`/`waitpid`, pipes,
+`dlopen`/`dladdr`/`dl_iterate_phdr`, `nl_langinfo`, libstdc++.
+
+Still open (TODO.md, "OpenJDK and Minecraft"): byte-range `fcntl` locks
+(they lock the whole file per open file, `F_GETLK` always says
+unlocked); timeouts below a millisecond for futex waits and
+`nanosleep`; `SO_LINGER` and `IP_TOS` are accepted and ignored, and
+cannot be read back; affinity is per process, not per thread
+(`sched_setaffinity` of a thread id is `ESRCH`); `MAP_SHARED |
+MAP_ANONYMOUS` is private after `fork`; no `/proc`, so the port queries
+the kernel itself; no AVX state (no XSAVE), so HotSpot runs with
+`UseAVX=0`; no `sched_getcpu`; no `sendfile` or `copy_file_range`
+(FileChannel.transferTo falls back to reading and writing); no
+`getifaddrs` nor any way to list the network interfaces from C
+(NetworkInterface); no `membarrier` (HotSpot's fallback is used).
+
+### Porting OpenJDK
+
+`ports/lang/openjdk` builds jdk25u (tag `jdk-25.0.5.1-ga`) with
+OpenJDK's configure and make, cross with the system's GCC
+(`--openjdk-target=x86_64-freepascalos`, the C sysroot) and a boot JDK
+of the same feature release (Temurin 25.0.5.1+2 for Linux x64 in
+`~/Downloads/sources/openjdk/bootjdk`, never committed). Headless
+(`--enable-headless-only`); freetype, zlib, libjpeg, giflib, libpng,
+lcms and harfbuzz bundled; CUPS and fontconfig give headers only.
+`files/host-tools` has Python `zip` and `unzip` with the options the
+JDK's build uses, for build machines without Info-ZIP.
+
+The platform is its own OS to the build: `OPENJDK_TARGET_OS=freepascalos`,
+`OPENJDK_TARGET_OS_TYPE=unix` (`make/autoconf/platform.m4`; the JDK's
+`config.sub` wrapper makes `x86_64-pc-freepascalos` of the triplet).
+With those two patches configure succeeds. What remains, planned:
+
+- **HotSpot OS layer** `src/hotspot/os/freepascalos`, modelled on
+  `os/bsd` (POSIX, no `/proc`) with Linux's ucontext layout: memory
+  through the calls above (reserve `PROT_NONE`, commit by `mprotect`,
+  uncommit by `MADV_DONTNEED` + `PROT_NONE`), the processor count from
+  `sched_getaffinity`, physical and free memory from `sysconf`,
+  thread CPU time from the clocks, the main stack from
+  `pthread_attr_get_np`, `os::Posix` for signals; the code cache asks
+  for `MemoryPolicyAllowWritableCode` at start. Memory maps for
+  diagnostics from `CallQueryMemory` walks instead of
+  `/proc/self/maps`.
+- **CPU layer** `src/hotspot/os_cpu/freepascalos_x86`, modelled on
+  `linux_x86` (the same `gregs` layout, `REG_TRAPNO` and `REG_ERR`).
+- **Build system**: `-DFREEPASCALOS`, the macros HotSpot's shared code
+  tests (`LINUX_ONLY`-style selections where Linux and FreePascalOS
+  share an interface), `make/autoconf/flags-*.m4` and
+  `make/common/native/Link.gmk` (`-Wl,--hash-style`, `$ORIGIN` rpaths),
+  `make/modules/*/Lib.gmk`.
+- **java.base** native and classes for `freepascalos`: epoll selector,
+  inotify WatchService, `jspawnhelper`/`posix_spawn` process launching,
+  the file system provider (the Linux one's interfaces exist: `statx`
+  is not needed, `stat` is), `UnixConstants`, network interface
+  enumeration (needs `getifaddrs` in the C library first).
+- **jdk.attach, jdk.management, jdk.net, jdk.sctp**: attach over a Unix
+  socket in `/tmp` as on Linux; `OperatingSystemMXBean` from the
+  kernel's process details; `jdk.net` and `jdk.sctp` left out.
+
+The package stays out of `ports/image.list`: the JDK is about 300 MB,
+far more than the system disk's other ports; it is meant as its own
+package (`pkg install openjdk`) once it builds.
