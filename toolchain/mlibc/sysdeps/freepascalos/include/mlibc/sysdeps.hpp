@@ -105,6 +105,10 @@ struct FreePascalOsSysdepTags :
 	Sleep,
 	ThreadSetname,
 	GetCurrentStackInfo,
+	GetSchedparam,
+	SetSchedparam,
+	GetMinPriority,
+	GetMaxPriority,
 	// Processes.
 	GetPid,
 	GetPpid,

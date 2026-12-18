@@ -19,7 +19,9 @@
 /* pthreads: mutexes, condition variables, joining, thread-local
    variables, once. */
 
+#include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
@@ -53,6 +55,48 @@ static void *count_up(void *argument) {
 	pthread_once(&once, run_once);
 	/* Each thread kept its own value. */
 	return (void *)(intptr_t)(thread_local_value * 10);
+}
+
+static volatile int waiter_release;
+
+static void *wait_for_release(void *argument) {
+	(void)argument;
+	while (!waiter_release)
+		sched_yield();
+	return NULL;
+}
+
+/* pthread_getschedparam and pthread_setschedparam (SDL's audio thread
+   sets its priority with them): the normal policy at priority 0, the
+   real-time priorities 16 to 30, and another thread's policy read. */
+static void check_scheduling(void) {
+	struct sched_param parameters;
+	int policy = -1;
+	pthread_t waiter;
+
+	CHECK(pthread_getschedparam(pthread_self(), &policy, &parameters) == 0 && policy == SCHED_OTHER &&
+		      parameters.sched_priority == 0,
+	      "pthread_getschedparam: SCHED_OTHER at 0 (policy %d)", policy);
+	CHECK(sched_get_priority_min(SCHED_OTHER) == 0 && sched_get_priority_max(SCHED_OTHER) == 0,
+	      "SCHED_OTHER's priorities are 0");
+	CHECK(sched_get_priority_min(SCHED_RR) == 16 && sched_get_priority_max(SCHED_FIFO) == 30,
+	      "the real-time priorities are 16 to 30");
+	parameters.sched_priority = 0;
+	CHECK(pthread_setschedparam(pthread_self(), SCHED_OTHER, &parameters) == 0,
+	      "pthread_setschedparam: SCHED_OTHER");
+	parameters.sched_priority = 5;
+	CHECK(pthread_setschedparam(pthread_self(), SCHED_OTHER, &parameters) == EINVAL,
+	      "SCHED_OTHER at 5 is refused");
+
+	waiter_release = 0;
+	CHECK(pthread_create(&waiter, NULL, wait_for_release, NULL) == 0, "a thread to look at");
+	policy = -1;
+	CHECK(pthread_getschedparam(waiter, &policy, &parameters) == 0 && policy == SCHED_OTHER,
+	      "another thread's policy (%d)", policy);
+	parameters.sched_priority = 0;
+	CHECK(pthread_setschedparam(waiter, SCHED_OTHER, &parameters) == 0, "another thread set to SCHED_OTHER");
+	waiter_release = 1;
+	pthread_join(waiter, NULL);
 }
 
 static void *produce(void *argument) {
@@ -104,4 +148,5 @@ void test_threads(void) {
 	pthread_join(small, NULL);
 	pthread_attr_destroy(&attributes);
 	CHECK(pthread_self() != 0, "pthread_self");
+	check_scheduling();
 }

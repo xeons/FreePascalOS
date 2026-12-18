@@ -55,6 +55,7 @@ libc_sources += files(
 	'generic/files.cpp',
 	'generic/directories.cpp',
 	'generic/threads.cpp',
+	'generic/scheduling.cpp',
 	'generic/process.cpp',
 	'generic/system.cpp',
 	'generic/polling.cpp',
