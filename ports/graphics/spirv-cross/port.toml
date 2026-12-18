@@ -15,7 +15,7 @@ license = "Apache-2.0 AND MIT"
 license_files = ["LICENSE", "LICENSES/MIT.txt", "LICENSES/LicenseRef-KhronosFreeUse.txt"]
 maintainer = "FreePascalOS ports"
 categories = ["graphics", "devel"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 SPIRV-Cross has no release of its own: this is the commit Minecraft

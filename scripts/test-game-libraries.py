@@ -41,7 +41,10 @@ build on, as LWJGL uses them, from the serial console:
 - LWJGL's native libraries (lwjgltest, ports/devel/lwjgldemos), called
   as its Java side calls them: libffi calls and closures (static
   trampolines, the system having no writable and executable pages), stb
-  and tinyfd; OpenGL through LWJGL's per-thread function table.
+  and tinyfd; OpenGL through LWJGL's per-thread function table; and 3.4.3's
+  (Minecraft 26.3 and later): SDL 3 through LWJGL's JNI.invoke calls,
+  shaderc and SPIRV-Cross, the Vulkan Memory Allocator on the Vulkan
+  loader.
 - The Minecraft launcher (mclauncher): its window lists the versions
   from Mojang's server (or, without a network, says why not).
 
@@ -473,6 +476,15 @@ def test_lwjgl():
     checks_passed(run('lwjgltest core', 60), 'lwjgltest',
                   'lwjgltest core: libffi calls and closures, the dynamic linker, memory, stb and tinyfd')
     checks_passed(run('lwjgltest gl', 60), 'lwjgltest', 'lwjgltest gl: OpenGL through liblwjgl_opengl.so')
+    # LWJGL 3.4.3's natives (Minecraft 26.3 and later)
+    checks_passed(run('lwjgltest -v 3.4.3 core', 60), 'lwjgltest',
+                  'lwjgltest -v 3.4.3 core: 3.4.3\'s liblwjgl.so on libffi 3.8, stb and tinyfd')
+    checks_passed(run('lwjgltest -v 3.4.3 sdl', 60), 'lwjgltest',
+                  'lwjgltest -v 3.4.3 sdl: SDL 3 through JNI.invoke, its OpenGL context drawn through LWJGL')
+    checks_passed(run('lwjgltest -v 3.4.3 shaderc', 60), 'lwjgltest',
+                  'lwjgltest -v 3.4.3 shaderc: GLSL to SPIR-V (shaderc) and back (SPIRV-Cross)')
+    checks_passed(run('lwjgltest -v 3.4.3 vma', 90), 'lwjgltest',
+                  'lwjgltest -v 3.4.3 vma: the Vulkan Memory Allocator on the Vulkan loader\'s device')
 
 
 def test_launcher():

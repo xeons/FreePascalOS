@@ -17,9 +17,11 @@
  */
 
 /*
- * lwjgltest: LWJGL's native libraries (/usr/local/lib/lwjgl) called as
- * LWJGL's Java side calls them, without a Java VM: each JNI function is
- * found by its name and given what the VM would give.
+ * lwjgltest: LWJGL's native libraries (/usr/local/lib/lwjgl/VERSION)
+ * called as LWJGL's Java side calls them, without a Java VM: each JNI
+ * function is found by its name and given what the VM would give.
+ *
+ *   lwjgltest [-v VERSION] MODE   VERSION 3.4.1 (the default) or 3.4.3
  *
  *   lwjgltest core   liblwjgl.so: the dynamic linker, libffi calls into
  *                    GLFW and the C library, closures called back from C
@@ -29,6 +31,13 @@
  *   lwjgltest gl     liblwjgl_opengl.so: GL calls through LWJGL's
  *                    per-thread function table in a GLFW window's
  *                    OpenGL 3.2 core context, a clear read back
+ *   lwjgltest sdl    (3.4.3) SDL 3 through LWJGL's JNI.invoke* calls: the
+ *                    video driver, a window with an OpenGL context, GL
+ *                    calls through liblwjgl_opengl.so's table
+ *   lwjgltest shaderc  (3.4.3) libshaderc.so compiles GLSL to SPIR-V,
+ *                    libspirv-cross.so turns it back into GLSL
+ *   lwjgltest vma    (3.4.3) liblwjgl_vma.so: an allocator on the Vulkan
+ *                    loader's first device, a mapped buffer written
  *
  * Prints "lwjgltest: all N checks passed" when every check passed.
  */
@@ -43,29 +52,15 @@
 
 #include <GLFW/glfw3.h>
 
-/* JNI's types, as jni.h and jni_md.h give them on x86-64 and AArch64.
-   Only the first four entries of a JNIEnv's function table are looked at
-   by LWJGL's code tested here: reserved3 holds the OpenGL functions. */
-typedef int32_t jint;
-typedef int64_t jlong;
-typedef float jfloat;
-typedef void *jclass;
-struct JNINativeInterface_ {
-	void *reserved0;
-	void *reserved1;
-	void *reserved2;
-	void *reserved3;
-	void *functions[256];
-};
-typedef const struct JNINativeInterface_ *JNIEnv;
+#include "lwjgltest.h"
 
-#define LWJGL_DIRECTORY "/usr/local/lib/lwjgl"
 #define CLOSURE_COUNT 2000
 
 static int checks;
 static int failures;
+char lwjgl_directory[128] = "/usr/local/lib/lwjgl/3.4.1";
 
-static void check(int passed, const char *what)
+void check(int passed, const char *what)
 {
 	checks++;
 	if (!passed)
@@ -73,20 +68,19 @@ static void check(int passed, const char *what)
 	printf("lwjgltest: %s %s\n", passed ? "ok  " : "FAIL", what);
 }
 
-static void *library(const char *name)
+void *library(const char *name)
 {
 	char path[256];
 	void *handle;
 
-	snprintf(path, sizeof path, LWJGL_DIRECTORY "/%s", name);
+	snprintf(path, sizeof path, "%s/%s", lwjgl_directory, name);
 	handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
 	if (!handle)
 		printf("lwjgltest: %s: %s\n", path, dlerror());
 	return handle;
 }
 
-/* A JNI function of a loaded library, by its exported name. */
-static void *jni(void *handle, const char *name)
+void *jni(void *handle, const char *name)
 {
 	void *address = dlsym(handle, name);
 	if (!address) {
@@ -95,9 +89,6 @@ static void *jni(void *handle, const char *name)
 	}
 	return address;
 }
-
-#define J(pointer) ((jlong)(uintptr_t)(pointer))
-#define P(value) ((void *)(uintptr_t)(value))
 
 /* --- liblwjgl.so: the JNI functions used --- */
 
@@ -209,7 +200,8 @@ static void test_core(void)
 	       (const char *)P(((NoArgumentsLong)jni(core, "Java_org_lwjgl_system_libffi_LibFFI_nffi_1get_1version"))(0, 0)));
 
 	/* The dynamic linker as LWJGL's Library.loadNative uses it. */
-	glfw = lwjgl.dlopen(0, 0, J(LWJGL_DIRECTORY "/libglfw.so"), RTLD_LAZY | RTLD_LOCAL);
+	snprintf(path, sizeof path, "%s/libglfw.so", lwjgl_directory);
+	glfw = lwjgl.dlopen(0, 0, J(path), RTLD_LAZY | RTLD_LOCAL);
 	check(glfw != 0, "DynamicLinkLoader.dlopen: libglfw.so through its LWJGL name");
 	if (!glfw)
 		return;
@@ -389,45 +381,25 @@ enum {
 	GL_FUNCTION_COUNT = 256
 };
 
-static void test_gl(void)
+/* GL calls through liblwjgl_opengl.so, in the current context: what
+   GL.createCapabilities and ThreadLocalUtil set up, the thread's JNIEnv
+   carrying the context's functions in reserved3 (from get_function). */
+void check_gl_clear(void *opengl, void *(*get_function)(const char *))
 {
-	void *opengl = library("liblwjgl_opengl.so");
 	struct JNINativeInterface_ interface;
 	JNIEnv environment = &interface;
 	void *functions[GL_FUNCTION_COUNT];
-	GLFWwindow *window;
 	unsigned char pixel[4] = {0, 0, 0, 0};
 	jint major = 0;
 	jlong version;
 
-	check(opengl != NULL, "liblwjgl_opengl.so loads");
-	if (!opengl)
-		return;
-	if (!glfwInit()) {
-		check(0, "glfwInit");
-		return;
-	}
-	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
-	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-	window = glfwCreateWindow(64, 64, "lwjgltest", NULL, NULL);
-	check(window != NULL, "an OpenGL 3.2 core window");
-	if (!window) {
-		glfwTerminate();
-		return;
-	}
-	glfwMakeContextCurrent(window);
-
-	/* What GL.createCapabilities and ThreadLocalUtil set up: the
-	   thread's JNIEnv carries the context's functions in reserved3. */
 	memset(&interface, 0, sizeof interface);
 	memset(functions, 0, sizeof functions);
-	functions[GL_FUNCTION_CLEAR] = (void *)glfwGetProcAddress("glClear");
-	functions[GL_FUNCTION_CLEAR_COLOR] = (void *)glfwGetProcAddress("glClearColor");
-	functions[GL_FUNCTION_GET_INTEGER] = (void *)glfwGetProcAddress("glGetIntegerv");
-	functions[GL_FUNCTION_GET_STRING] = (void *)glfwGetProcAddress("glGetString");
-	functions[GL_FUNCTION_READ_PIXELS] = (void *)glfwGetProcAddress("glReadPixels");
+	functions[GL_FUNCTION_CLEAR] = get_function("glClear");
+	functions[GL_FUNCTION_CLEAR_COLOR] = get_function("glClearColor");
+	functions[GL_FUNCTION_GET_INTEGER] = get_function("glGetIntegerv");
+	functions[GL_FUNCTION_GET_STRING] = get_function("glGetString");
+	functions[GL_FUNCTION_READ_PIXELS] = get_function("glReadPixels");
 	interface.reserved3 = functions;
 
 	version = ((jlong (*)(JNIEnv *, jclass, jint))jni(opengl, "Java_org_lwjgl_opengl_GL11C_nglGetString"))(
@@ -448,6 +420,37 @@ static void test_gl(void)
 	printf("lwjgltest: cleared pixel %u %u %u\n", pixel[0], pixel[1], pixel[2]);
 	check(abs(pixel[0] - 64) <= 1 && abs(pixel[1] - 128) <= 1 && abs(pixel[2] - 191) <= 1,
 	      "GL11C.glClearColor, glClear and glReadPixels: the colour cleared is read back");
+}
+
+static void *glfw_function(const char *name)
+{
+	return (void *)glfwGetProcAddress(name);
+}
+
+static void test_gl(void)
+{
+	void *opengl = library("liblwjgl_opengl.so");
+	GLFWwindow *window;
+
+	check(opengl != NULL, "liblwjgl_opengl.so loads");
+	if (!opengl)
+		return;
+	if (!glfwInit()) {
+		check(0, "glfwInit");
+		return;
+	}
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+	window = glfwCreateWindow(64, 64, "lwjgltest", NULL, NULL);
+	check(window != NULL, "an OpenGL 3.2 core window");
+	if (!window) {
+		glfwTerminate();
+		return;
+	}
+	glfwMakeContextCurrent(window);
+	check_gl_clear(opengl, glfw_function);
 	glfwSwapBuffers(window);
 	glfwDestroyWindow(window);
 	glfwTerminate();
@@ -455,15 +458,27 @@ static void test_gl(void)
 
 int main(int argc, char **argv)
 {
-	const char *mode = argc > 1 ? argv[1] : "core";
+	const char *mode;
+	int first = 1;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (argc > 2 && strcmp(argv[1], "-v") == 0) {
+		snprintf(lwjgl_directory, sizeof lwjgl_directory, "/usr/local/lib/lwjgl/%s", argv[2]);
+		first = 3;
+	}
+	mode = argc > first ? argv[first] : "core";
 	if (strcmp(mode, "core") == 0)
 		test_core();
 	else if (strcmp(mode, "gl") == 0)
 		test_gl();
+	else if (strcmp(mode, "sdl") == 0)
+		test_sdl();
+	else if (strcmp(mode, "shaderc") == 0)
+		test_shaderc();
+	else if (strcmp(mode, "vma") == 0)
+		test_vma();
 	else {
-		fprintf(stderr, "usage: lwjgltest core|gl\n");
+		fprintf(stderr, "usage: lwjgltest [-v VERSION] core|gl|sdl|shaderc|vma\n");
 		return 2;
 	}
 	if (failures) {

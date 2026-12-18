@@ -1,0 +1,98 @@
+# LWJGL 3.4.3's native libraries for Java programs on FreePascalOS, for
+# the games built on it (Minecraft 26.3 and later, on SDL 3). The Java
+# side (LWJGL's jars) is the program's own; it loads these from
+# -Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/3.4.3 with
+# -Dos.name=Linux (LWJGL knows no other Unix). SDL 3, shaderc,
+# SPIRV-Cross, GLFW, OpenAL and FreeType are the system's ports, linked
+# into that folder under the names LWJGL asks for; Vulkan is the system's
+# loader (libvulkan.so.1).
+
+[port]
+name = "lwjgl343"
+version = "3.4.3"
+revision = 0
+summary = "LWJGL 3.4.3 natives (core, OpenGL, stb, tinyfd, VMA), SDL 3 and shaderc"
+description = """
+LWJGL (the Lightweight Java Game Library) gives Java programs OpenGL,
+Vulkan, SDL, GLFW, OpenAL, stb, shaderc, SPIRV-Cross and other C
+libraries. Its jars carry the Java side; this package carries 3.4.3's
+native side for FreePascalOS in /usr/local/lib/lwjgl/3.4.3 (each LWJGL
+version's natives in a folder of their own: a game's jars need the
+natives of their version; the lwjgl port has 3.4.1's): liblwjgl.so
+(memory, dynamic linking, LWJGL's calls and libffi's callbacks),
+liblwjgl_opengl.so, liblwjgl_stb.so, liblwjgl_tinyfd.so and
+liblwjgl_vma.so (the Vulkan Memory Allocator), built from LWJGL's own
+sources, and links to the system's SDL 3 (libSDL3.so), shaderc
+(libshaderc.so), SPIRV-Cross (libspirv-cross.so), GLFW, OpenAL Soft and
+FreeType.
+"""
+homepage = "https://www.lwjgl.org/"
+license = "BSD-3-Clause AND MIT"
+license_files = ["LICENSE.md", "modules/lwjgl/vma/src/main/c/vk_mem_alloc.h"]
+maintainer = "FreePascalOS ports"
+categories = ["devel", "games"]
+status = "tested"
+architectures = ["x86_64"]
+notes = """
+Built without LWJGL's Ant build (which needs a JDK on the build machine)
+by files/build-natives.sh, the same compile and link as
+config/linux/build.xml. Not built: liburing (Linux's io_uring), jemalloc
+(-Dorg.lwjgl.system.allocator=system uses the C library's malloc) and
+the bindings games do not use. The JNI headers are OpenJDK's
+(GPL-2.0 WITH Classpath-exception-2.0), used to compile only. The
+Vulkan Memory Allocator (MIT) is compiled into liblwjgl_vma.so; its
+licence is at the top of vk_mem_alloc.h.
+"""
+
+[[sources]]
+url = "https://github.com/LWJGL/lwjgl3/archive/refs/tags/3.4.3.tar.gz"
+filename = "lwjgl3-3.4.3.tar.gz"
+sha256 = "039b5c4b9ef1927d56f6e63909ef3cbfba130d9f0294af37440d831048d2e724"
+size = 10452740
+extract_dir = "lwjgl3-3.4.3"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/openjdk/jdk25u/jdk-25.0.5.1-ga/src/java.base/share/native/include/jni.h"
+filename = "openjdk-25.0.5.1-jni.h"
+sha256 = "1e03bd83d1662ac00647f7a06c11d32333767ee537803ec1d153e89888414520"
+size = 76300
+
+[[sources]]
+url = "https://raw.githubusercontent.com/openjdk/jdk25u/jdk-25.0.5.1-ga/src/java.base/unix/native/include/jni_md.h"
+filename = "openjdk-25.0.5.1-jni_md.h"
+sha256 = "8232a5a68d36060aaa426fbfdb4537983ecfdfc5fe07a43230005ddd1a4b986a"
+size = 2191
+
+[dependencies]
+build = ["libffi"]
+run = ["sdl3", "shaderc", "spirv-cross", "vulkan-loader", "glfw", "openal-soft", "freetype", "mesa"]
+provides = ["liblwjgl343"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "rm -rf ${WORK}/jni && mkdir -p ${WORK}/jni",
+    "cp ${WORK}/work/openjdk-25.0.5.1-jni.h ${WORK}/jni/jni.h",
+    "cp ${WORK}/work/openjdk-25.0.5.1-jni_md.h ${WORK}/jni/jni_md.h",
+    "sh ${FILES}/build-natives.sh ${SOURCE} ${WORK}/jni ${SYSROOT} ${WORK}/natives",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/lib/lwjgl/3.4.3",
+    "install -m 0755 ${WORK}/natives/liblwjgl.so ${WORK}/natives/liblwjgl_opengl.so ${WORK}/natives/liblwjgl_stb.so ${WORK}/natives/liblwjgl_tinyfd.so ${WORK}/natives/liblwjgl_vma.so ${STAGE}${PREFIX}/lib/lwjgl/3.4.3/",
+    # The names LWJGL's Java side loads (Platform.mapLibraryNameBundled).
+    "ln -s ../../libSDL3.so.0 ${STAGE}${PREFIX}/lib/lwjgl/3.4.3/libSDL3.so",
+    "ln -s ../../libshaderc_shared.so.1 ${STAGE}${PREFIX}/lib/lwjgl/3.4.3/libshaderc.so",
+    "ln -s ../../libspirv-cross-c-shared.so.0 ${STAGE}${PREFIX}/lib/lwjgl/3.4.3/libspirv-cross.so",
+    "ln -s ../../libglfw.so.3 ${STAGE}${PREFIX}/lib/lwjgl/3.4.3/libglfw.so",
+    "ln -s ../../libopenal.so.1 ${STAGE}${PREFIX}/lib/lwjgl/3.4.3/libopenal.so",
+    "ln -s ../../libfreetype.so.6 ${STAGE}${PREFIX}/lib/lwjgl/3.4.3/libfreetype.so",
+]
+
+[install]
+strip = true
+
+[test]
+system = ["test -f /usr/local/lib/lwjgl/3.4.3/liblwjgl.so"]

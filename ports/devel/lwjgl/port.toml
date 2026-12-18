@@ -1,6 +1,6 @@
 # LWJGL's native libraries for Java programs on FreePascalOS. The Java
 # side (LWJGL's jars) is the program's own: a game ships it, and it
-# loads these from -Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl with
+# loads these from -Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/3.4.1 with
 # -Dos.name=Linux (LWJGL knows no other Unix) and
 # -Dorg.lwjgl.opengl.contextAPI=EGL. GLFW, OpenAL and FreeType are the
 # system's ports, linked into that folder under the names LWJGL asks for.
@@ -8,13 +8,15 @@
 [port]
 name = "lwjgl"
 version = "3.4.1"
-revision = 0
+revision = 1
 summary = "Lightweight Java Game Library natives: core, OpenGL, stb, tinyfd"
 description = """
 LWJGL (the Lightweight Java Game Library) gives Java programs OpenGL,
 GLFW, OpenAL, stb, FreeType and other C libraries. Its jars carry the
 Java side; this package carries the native side for FreePascalOS in
-/usr/local/lib/lwjgl: liblwjgl.so (memory, dynamic linking and libffi
+/usr/local/lib/lwjgl/3.4.1 (each LWJGL version's natives in a folder
+of their own: a game's jars need the natives of their version; the
+lwjgl343 port has 3.4.3's): liblwjgl.so (memory, dynamic linking and libffi
 calls and callbacks), liblwjgl_opengl.so, liblwjgl_stb.so and
 liblwjgl_tinyfd.so, built from LWJGL's own sources, and links to the
 system's GLFW, OpenAL Soft and FreeType.
@@ -73,12 +75,12 @@ build = [
     "sh ${FILES}/build-natives.sh ${SOURCE} ${WORK}/jni ${SYSROOT} ${WORK}/natives",
 ]
 install = [
-    "mkdir -p ${STAGE}${PREFIX}/lib/lwjgl",
-    "install -m 0755 ${WORK}/natives/liblwjgl.so ${WORK}/natives/liblwjgl_opengl.so ${WORK}/natives/liblwjgl_stb.so ${WORK}/natives/liblwjgl_tinyfd.so ${STAGE}${PREFIX}/lib/lwjgl/",
+    "mkdir -p ${STAGE}${PREFIX}/lib/lwjgl/3.4.1",
+    "install -m 0755 ${WORK}/natives/liblwjgl.so ${WORK}/natives/liblwjgl_opengl.so ${WORK}/natives/liblwjgl_stb.so ${WORK}/natives/liblwjgl_tinyfd.so ${STAGE}${PREFIX}/lib/lwjgl/3.4.1/",
     # The names LWJGL's Java side loads (Platform.mapLibraryName).
-    "ln -s ../libglfw.so.3 ${STAGE}${PREFIX}/lib/lwjgl/libglfw.so",
-    "ln -s ../libopenal.so.1 ${STAGE}${PREFIX}/lib/lwjgl/libopenal.so",
-    "ln -s ../libfreetype.so.6 ${STAGE}${PREFIX}/lib/lwjgl/libfreetype.so",
+    "ln -s ../../libglfw.so.3 ${STAGE}${PREFIX}/lib/lwjgl/3.4.1/libglfw.so",
+    "ln -s ../../libopenal.so.1 ${STAGE}${PREFIX}/lib/lwjgl/3.4.1/libopenal.so",
+    "ln -s ../../libfreetype.so.6 ${STAGE}${PREFIX}/lib/lwjgl/3.4.1/libfreetype.so",
 ]
 
 [install]
