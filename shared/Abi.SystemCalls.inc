@@ -3129,7 +3129,10 @@ type
     IdleStateEntries: array[0..AbiIdleStateCapacity - 1] of QWord;
     { 1 if it runs. }
     Online: LongWord;
-    Reserved: LongWord;
+    { Clock interrupts that came before the time they were set for (one
+      already waiting when the time was moved on, or a timer running a
+      little fast), modulo 2^32. }
+    EarlyInterrupts: LongWord;
   end;
 
   { What CallGetProcessorPower gives. }

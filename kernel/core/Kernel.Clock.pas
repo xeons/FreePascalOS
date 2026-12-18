@@ -330,6 +330,8 @@ begin
   Inc(Processor^.ClockInterruptCount);
   Processor^.LastTickInUserMode := ArchFrameIsFromUserMode(Frame);
   Now := ClockNanoseconds;
+  if Now < Processor^.ClockInterruptTime then
+    Inc(Processor^.EarlyClockInterruptCount);
   WereEnabled := SaveAndDisableInterrupts;
   ElapsedTicks := TakeElapsedTicks(Processor, Now);
   RestoreInterrupts(WereEnabled);
