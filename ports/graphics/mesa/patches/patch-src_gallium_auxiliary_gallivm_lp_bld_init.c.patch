@@ -6,18 +6,19 @@
  #include "util/u_debug.h"
 +#include "util/detect_os.h"
 +#if DETECT_OS_FREEPASCALOS
-+#include <freepascalos/syscall.h>
++#include <freepascalos/memory-policy.h>
 +#endif
  #include "util/u_memory.h"
  #include "util/os_time.h"
  #include "lp_bld.h"
-@@ -310,6 +314,11 @@
+@@ -310,6 +314,12 @@
     if (gallivm_initialized)
        return true;
  
 +#if DETECT_OS_FREEPASCALOS
-+   if (fpos_syscall1(FPOS_CALL_SET_MEMORY_POLICY,
-+                     FPOS_MEMORY_POLICY_ALLOW_DYNAMIC_CODE) < 0)
++   /* Added to the process's policy, not set: a program (an emulator
++      with a recompiler of its own) may have asked for more. */
++   if (fpos_allow_dynamic_code() != 0)
 +      return false;
 +#endif
  
