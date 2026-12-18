@@ -39,6 +39,7 @@ Zlib
 blessing          # SQLite's public domain dedication with a blessing
 bzip2-1.0.6
 curl
+FTL               # the FreeType Project licence: binaries must say they are based in part on the FreeType Team's work (in the package's description and licence files)
 
 exception Autoconf-exception-3.0
 exception Bison-exception-2.2

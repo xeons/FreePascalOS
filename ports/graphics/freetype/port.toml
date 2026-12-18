@@ -1,0 +1,52 @@
+[port]
+name = "freetype"
+version = "2.14.1"
+revision = 0
+summary = "The FreeType font engine: glyphs of TrueType, OpenType, Type 1 and other fonts"
+description = """
+FreeType loads font files (TrueType, OpenType with CFF outlines, Type 1,
+CID, Type 42, PFR, Windows FNT, BDF and PCF) and renders their glyphs
+into bitmaps, anti-aliased, hinted, or as signed distance fields; it
+also gives the glyphs' outlines and metrics, kerning, variable fonts'
+axes and its glyph cache. LWJGL's FreeType binding loads libfreetype.so
+(Minecraft draws its text with it). This software is based in part on
+the work of the FreeType Team (https://freetype.org).
+"""
+homepage = "https://freetype.org/"
+license = "FTL OR GPL-2.0-or-later"
+license_files = ["LICENSE.TXT", "docs/FTL.TXT", "docs/GPLv2.TXT"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+Built on its own: zlib (gzip-compressed fonts) is FreeType's own copy,
+and bzip2, libpng (colour bitmap glyphs), HarfBuzz and Brotli (WOFF2)
+are left out. The system's own font engine (libfont) is unrelated: this
+library is for ported software.
+"""
+
+[[sources]]
+url = "https://download.savannah.gnu.org/releases/freetype/freetype-2.14.1.tar.xz"
+mirrors = ["https://downloads.sourceforge.net/project/freetype/freetype2/2.14.1/freetype-2.14.1.tar.xz"]
+sha256 = "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc"
+size = 2664948
+extract_dir = "freetype-2.14.1"
+
+[dependencies]
+host = ["cmake", "ninja"]
+provides = ["libfreetype"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DBUILD_SHARED_LIBS=ON",
+    "-DFT_DISABLE_ZLIB=ON",
+    "-DFT_DISABLE_BZIP2=ON",
+    "-DFT_DISABLE_PNG=ON",
+    "-DFT_DISABLE_HARFBUZZ=ON",
+    "-DFT_DISABLE_BROTLI=ON",
+]
