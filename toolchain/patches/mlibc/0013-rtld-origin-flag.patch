@@ -1,0 +1,24 @@
+diff -ru a/options/elf/include/elf.h b/options/elf/include/elf.h
+--- a/options/elf/include/elf.h	2026-12-17 19:44:49.093553650 -0600
++++ b/options/elf/include/elf.h	2026-12-17 19:44:49.103009601 -0600
+@@ -498,6 +498,7 @@
+ 	/* For DT_FLAGS_1. */
+ 	DF_1_NOW = 0x00000001,
+ 	DF_1_NODELETE = 0x00000008,
++	DF_1_ORIGIN = 0x00000080,
+ 	DF_1_PIE = 0x08000000
+ };
+ 
+diff -ru a/options/rtld/generic/linker.cpp b/options/rtld/generic/linker.cpp
+--- a/options/rtld/generic/linker.cpp	2026-12-17 19:44:35.239261510 -0600
++++ b/options/rtld/generic/linker.cpp	2026-12-17 19:44:35.249968156 -0600
+@@ -863,7 +863,8 @@
+ 			// The DF_1_PIE flag is informational only. It is used by e.g file(1).
+ 			// The DF_1_NODELETE flag has a similar effect to RTLD_NODELETE, both of which we
+ 			// ignore because we don't implement dlclose().
+-			if(dynamic->d_un.d_val & ~(DF_1_NOW | DF_1_PIE | DF_1_NODELETE))
++			// DF_1_ORIGIN says the object uses $ORIGIN, which is always expanded.
++			if(dynamic->d_un.d_val & ~(DF_1_NOW | DF_1_PIE | DF_1_NODELETE | DF_1_ORIGIN))
+ 				mlibc::infoLogger() << "\e[31mrtld: DT_FLAGS_1(" << frg::hex_fmt{dynamic->d_un.d_val}
+ 						<< ") is not implemented correctly!\e[39m"
+ 						<< frg::endlog;

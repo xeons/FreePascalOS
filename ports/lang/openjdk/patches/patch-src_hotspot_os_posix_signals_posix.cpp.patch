@@ -1,0 +1,11 @@
+--- a/src/hotspot/os/posix/signals_posix.cpp
++++ b/src/hotspot/os/posix/signals_posix.cpp
+@@ -548,6 +548,8 @@
+ #define JVM_HANDLE_XXX_SIGNAL JVM_handle_aix_signal
+ #elif defined(LINUX)
+ #define JVM_HANDLE_XXX_SIGNAL JVM_handle_linux_signal
++#elif defined(FREEPASCALOS)
++#define JVM_HANDLE_XXX_SIGNAL JVM_handle_freepascalos_signal
+ #else
+ #error who are you?
+ #endif

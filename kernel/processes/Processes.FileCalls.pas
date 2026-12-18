@@ -1203,6 +1203,18 @@ end;
 
 { --- Device control -------------------------------------------------- }
 
+{ ControlGetReadableBytes on the read end of a pipe. }
+function PipeReadableBytes(Handle: Int64): Int64;
+var
+  Pipe: PPipe;
+begin
+  Pipe := PPipe(ReferenceHandleOfKind(Handle, HandleKindPipeReadEnd));
+  if Pipe = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := PipeBytesBuffered(Pipe);
+  DereferenceObject(Pipe);
+end;
+
 function PerformControlHandle(Handle: Int64; Request: QWord; Argument: QWord): Int64;
 var
   Kind: THandleKind;
@@ -1210,6 +1222,8 @@ var
 begin
   if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
     Exit(Failure(ErrorBadHandle));
+  if (Kind = HandleKindPipeReadEnd) and (Request = ControlGetReadableBytes) then
+    Exit(PipeReadableBytes(Handle));
   if (Kind = HandleKindFile) and ((Request = ControlLockFile) or (Request = ControlUnlockFile) or
      (Request = ControlSetRecordLock) or (Request = ControlGetRecordLock)) then
     Exit(PerformFileLockRequest(Handle, Request, Argument));

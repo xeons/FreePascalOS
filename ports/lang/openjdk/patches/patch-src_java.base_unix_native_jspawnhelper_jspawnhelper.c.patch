@@ -1,0 +1,12 @@
+--- a/src/java.base/unix/native/jspawnhelper/jspawnhelper.c
++++ b/src/java.base/unix/native/jspawnhelper/jspawnhelper.c
+@@ -35,7 +35,9 @@
+ 
+ #include "childproc.h"
+ 
++#if !defined(__freepascalos__)
+ extern int errno;
++#endif
+ 
+ #define ALLOC(X,Y) { \
+     void *mptr; \

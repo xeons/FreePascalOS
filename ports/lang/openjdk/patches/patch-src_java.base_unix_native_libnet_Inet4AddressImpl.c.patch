@@ -1,0 +1,20 @@
+--- a/src/java.base/unix/native/libnet/Inet4AddressImpl.c
++++ b/src/java.base/unix/native/libnet/Inet4AddressImpl.c
+@@ -296,7 +296,7 @@
+     case ENETUNREACH:   // Network Unreachable
+     case EAFNOSUPPORT:  // Address Family not supported
+     case EADDRNOTAVAIL: // address is not available on the remote machine
+-#if defined(__linux__) || defined(_AIX)
++#if (defined(__linux__) || defined(__freepascalos__)) || defined(_AIX)
+         // On some Linux versions, when a socket is bound to the loopback
+         // interface, connect will fail and errno will be set to EINVAL
+         // or EHOSTUNREACH.  When that happens, don't throw an exception,
+@@ -400,7 +400,7 @@
+         // send it
+         n = sendto(fd, sendbuf, plen, 0, &sa->sa, sizeof(struct sockaddr_in));
+         if (n < 0 && errno != EINPROGRESS) {
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+             /*
+              * On some Linux versions, when a socket is bound to the loopback
+              * interface, sendto will fail and errno will be set to

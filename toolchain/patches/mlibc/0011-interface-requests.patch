@@ -1,0 +1,17 @@
+diff -ru a/options/glibc/include/sys/ioctl.h b/options/glibc/include/sys/ioctl.h
+--- a/options/glibc/include/sys/ioctl.h	2026-12-17 19:24:51.464336324 -0600
++++ b/options/glibc/include/sys/ioctl.h	2026-12-17 19:24:51.474214044 -0600
+@@ -34,8 +34,13 @@
+ #define SIOCGIFCONF 0x8912
+ #define SIOCGIFFLAGS 0x8913
+ #define SIOCSIFFLAGS 0x8914
++#define SIOCGIFADDR 0x8915
++#define SIOCGIFDSTADDR 0x8917
++#define SIOCGIFBRDADDR 0x8919
++#define SIOCGIFNETMASK 0x891B
+ #define SIOCGIFMTU 0x8921
+ #define SIOCSIFMTU 0x8922
++#define SIOCGIFHWADDR 0x8927
+ #define SIOCGIFINDEX 0x8933
+ 
+ #define SIOCPROTOPRIVATE 0x89E0

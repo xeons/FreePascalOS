@@ -1,0 +1,27 @@
+--- a/make/common/Modules.gmk
++++ b/make/common/Modules.gmk
+@@ -61,6 +61,12 @@
+   MODULES_FILTER += jdk.graal.compiler.management
+ endif
+ 
++# The serviceability agent reads another process's memory (ptrace and
++# /proc on Linux): FreePascalOS has no interface for it yet.
++ifeq ($(call isTargetOs, freepascalos), true)
++  MODULES_FILTER += jdk.hotspot.agent
++endif
++
+ # jpackage is only on windows, macosx, and linux
+ ifeq ($(call isTargetOs, windows macosx linux), false)
+   MODULES_FILTER += jdk.jpackage
+@@ -80,6 +86,11 @@
+     #
+ 
+ SRC_SUBDIRS += $(OPENJDK_TARGET_OS)/classes
++# FreePascalOS offers what the Linux sources use (epoll, inotify, the
++# mount table, cgroup-less resource limits): they come after its own.
++ifeq ($(OPENJDK_TARGET_OS), freepascalos)
++  SRC_SUBDIRS += linux/classes
++endif
+ ifneq ($(OPENJDK_TARGET_OS), $(OPENJDK_TARGET_OS_TYPE))
+   SRC_SUBDIRS += $(OPENJDK_TARGET_OS_TYPE)/classes
+ endif

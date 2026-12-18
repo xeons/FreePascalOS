@@ -1,0 +1,12 @@
+--- a/make/modules/java.desktop/Lib.gmk
++++ b/make/modules/java.desktop/Lib.gmk
+@@ -37,7 +37,8 @@
+ include lib/AwtLibraries.gmk
+ include lib/ClientLibraries.gmk
+ 
+-ifeq ($(call isTargetOs, aix), false)
++# FreePascalOS has no ALSA: javax.sound finds no mixers.
++ifeq ($(call isTargetOs, aix freepascalos), false)
+   ##############################################################################
+   # Build libjsound
+   ##############################################################################

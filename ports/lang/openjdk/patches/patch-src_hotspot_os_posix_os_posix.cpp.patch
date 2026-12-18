@@ -1,0 +1,11 @@
+--- a/src/hotspot/os/posix/os_posix.cpp
++++ b/src/hotspot/os/posix/os_posix.cpp
+@@ -96,7 +96,7 @@
+ #endif
+ 
+ /* Input/Output types for mincore(2) */
+-typedef LINUX_ONLY(unsigned) char mincore_vec_t;
++typedef LINUX_ONLY(unsigned) FREEPASCALOS_ONLY(unsigned) char mincore_vec_t;
+ 
+ static jlong initial_time_count = 0;
+ 

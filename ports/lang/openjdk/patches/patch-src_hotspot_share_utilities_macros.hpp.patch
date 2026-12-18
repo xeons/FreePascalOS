@@ -1,0 +1,17 @@
+--- a/src/hotspot/share/utilities/macros.hpp
++++ b/src/hotspot/share/utilities/macros.hpp
+@@ -391,6 +391,14 @@
+ #define NOT_LP64(code) code
+ #endif // _LP64
+ 
++#ifdef FREEPASCALOS
++#define FREEPASCALOS_ONLY(code) code
++#define NOT_FREEPASCALOS(code)
++#else
++#define FREEPASCALOS_ONLY(code)
++#define NOT_FREEPASCALOS(code) code
++#endif
++
+ #ifdef LINUX
+ #define LINUX_ONLY(code) code
+ #define NOT_LINUX(code)

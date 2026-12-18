@@ -1,0 +1,11 @@
+--- a/src/hotspot/share/runtime/threadCrashProtection.hpp
++++ b/src/hotspot/share/runtime/threadCrashProtection.hpp
+@@ -27,7 +27,7 @@
+ #define SHARE_RUNTIME_THREADCRASHPROTECTION_HPP
+ 
+ #include "memory/allocation.hpp"
+-#if defined(LINUX) || defined(AIX) || defined(BSD)
++#if defined(LINUX) || defined(AIX) || defined(BSD) || defined(FREEPASCALOS)
+ # include "threadCrashProtection_posix.hpp"
+ #else
+ # include OS_HEADER(threadCrashProtection)

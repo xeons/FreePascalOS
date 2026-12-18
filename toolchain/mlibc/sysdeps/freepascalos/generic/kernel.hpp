@@ -62,4 +62,9 @@ inline int call_checked(long number, Args... args) {
 // for none.
 long milliseconds_of(const struct timespec *timeout);
 
+// Linux's interface requests (SIOCGIF*) on a socket, from the kernel's
+// list of interfaces (interface-addresses.cpp).
+bool is_interface_request(unsigned long request);
+int interface_request(int fd, unsigned long request, void *arg);
+
 } // namespace fpos

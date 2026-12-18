@@ -1,0 +1,11 @@
+--- a/src/hotspot/share/runtime/os.hpp
++++ b/src/hotspot/share/runtime/os.hpp
+@@ -1033,6 +1033,8 @@
+   class Bsd;
+ #elif defined(LINUX)
+   class Linux;
++#elif defined(FREEPASCALOS)
++  class FreePascalOS;
+ #elif defined(_WINDOWS)
+   class win32;
+ #endif

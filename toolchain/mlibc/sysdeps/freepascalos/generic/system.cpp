@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/sysinfo.h>
 #include <sys/times.h>
 #include <sys/utsname.h>
 #include <time.h>
@@ -166,3 +167,42 @@ int Sysdeps<GetEntropy>::operator()(void *buffer, size_t length) {
 
 
 } // namespace mlibc
+
+// sysinfo: the kernel's system information in Linux's form (memory in
+// bytes, mem_unit 1; the load averages in 1/65536ths; no swap).
+extern "C" int sysinfo(struct sysinfo *info) {
+	struct fpos_system_information information;
+	if (int e = fpos::system_information(&information)) {
+		errno = e;
+		return -1;
+	}
+	memset(info, 0, sizeof(*info));
+	info->uptime = (long)(information.uptime_milliseconds / 1000);
+	for (int i = 0; i < 3; i++)
+		info->loads[i] = (unsigned long)information.load_averages[i] * (1UL << SI_LOAD_SHIFT) / 100;
+	info->totalram = information.total_memory;
+	info->freeram = information.free_memory;
+	struct fpos_process_information process;
+	unsigned long processes = 0;
+	while (processes < 0xFFFF && fpos::call(FPOS_CALL_LIST_PROCESSES, processes, &process) >= 0)
+		processes++;
+	info->procs = (unsigned short)processes;
+	info->mem_unit = 1;
+	return 0;
+}
+
+extern "C" int get_nprocs(void) {
+	return (int)fpos::processor_count();
+}
+
+extern "C" int get_nprocs_conf(void) {
+	return (int)fpos::processor_count();
+}
+
+extern "C" long get_phys_pages(void) {
+	return sysconf(_SC_PHYS_PAGES);
+}
+
+extern "C" long get_avphys_pages(void) {
+	return sysconf(_SC_AVPHYS_PAGES);
+}

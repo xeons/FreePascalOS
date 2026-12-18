@@ -1,0 +1,29 @@
+--- a/src/java.base/unix/native/libjava/io_util_md.c
++++ b/src/java.base/unix/native/libjava/io_util_md.c
+@@ -30,7 +30,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ 
+-#if defined(__linux__) || defined(_ALLBSD_SOURCE) || defined(_AIX)
++#if (defined(__linux__) || defined(__freepascalos__)) || defined(_ALLBSD_SOURCE) || defined(_AIX)
+ #include <sys/ioctl.h>
+ #endif
+ 
+@@ -107,7 +107,7 @@
+     WITH_PLATFORM_STRING(env, path, ps) {
+         FD fd;
+ 
+-#if defined(__linux__) || defined(_ALLBSD_SOURCE)
++#if (defined(__linux__) || defined(__freepascalos__)) || defined(_ALLBSD_SOURCE)
+         /* Remove trailing slashes, since the kernel won't */
+         char *p = (char *)ps + strlen(ps) - 1;
+         while ((p > ps) && (*p == '/'))
+@@ -253,7 +253,7 @@
+     if (result < 0) {
+         return -1;
+     }
+-#if defined(__linux__) && defined(BLKGETSIZE64)
++#if (defined(__linux__) || defined(__freepascalos__)) && defined(BLKGETSIZE64)
+     if (S_ISBLK(sb.st_mode)) {
+         uint64_t size;
+         if(ioctl(fd, BLKGETSIZE64, &size) < 0) {

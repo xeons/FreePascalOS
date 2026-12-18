@@ -1,0 +1,20 @@
+--- a/src/java.base/unix/native/libnet/SdpSupport.c
++++ b/src/java.base/unix/native/libnet/SdpSupport.c
+@@ -27,7 +27,7 @@
+ #include <sys/socket.h>
+ #include <errno.h>
+ 
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+   #if !defined(AF_INET_SDP)
+     #define AF_INET_SDP     27
+   #endif
+@@ -44,7 +44,7 @@
+ {
+     int s;
+ 
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+     /**
+      * IPv6 not supported by SDP on Linux
+      */

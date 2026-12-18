@@ -2283,6 +2283,10 @@ const
     sets Kind to RecordLockUnlock if there is none. }
   ControlSetRecordLock = 302;
   ControlGetRecordLock = 303;
+  { The number of bytes a read of the handle would return at once
+    (FIONREAD): on the read end of a pipe, what is buffered in it. The
+    argument is not used. ErrorUnsupported on other kinds of handles. }
+  ControlGetReadableBytes = 304;
   RecordLockUnlock = 0;
   RecordLockRead = 1;
   RecordLockWrite = 2;

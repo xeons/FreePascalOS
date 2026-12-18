@@ -96,6 +96,10 @@ const
     stopped) before anything was transferred. }
   PipeInterrupted = -2;
 
+{ The bytes buffered in the pipe: what a read would return without
+  waiting. }
+function PipeBytesBuffered(Pipe: PPipe): LongWord;
+
 { Reads up to ByteCount bytes, waiting for some. Returns the count, 0 at
   end of file, or PipeInterrupted. }
 function ReadFromPipe(Pipe: PPipe; Destination: PByte; ByteCount: QWord): Int64;
@@ -256,6 +260,13 @@ begin
     SignalEvent(Pipe^.SpaceAvailable);
   end;
   UpdateReadinessLocked(Pipe);
+  ReleaseMutex(Pipe^.Lock);
+end;
+
+function PipeBytesBuffered(Pipe: PPipe): LongWord;
+begin
+  AcquireMutex(Pipe^.Lock);
+  Result := Pipe^.ByteCount;
   ReleaseMutex(Pipe^.Lock);
 end;
 

@@ -1,0 +1,65 @@
+--- a/src/java.base/unix/native/libnet/net_util_md.c
++++ b/src/java.base/unix/native/libnet/net_util_md.c
+@@ -30,7 +30,7 @@
+ #include <string.h>
+ #include <sys/time.h>
+ 
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+ #include <arpa/inet.h>
+ #include <net/route.h>
+ #include <sys/utsname.h>
+@@ -46,7 +46,7 @@
+ #include "java_net_SocketOptions.h"
+ #include "java_net_InetAddress.h"
+ 
+-#if defined(__linux__) && !defined(IPV6_FLOWINFO_SEND)
++#if (defined(__linux__) || defined(__freepascalos__)) && !defined(IPV6_FLOWINFO_SEND)
+ #define IPV6_FLOWINFO_SEND      33
+ #endif
+ 
+@@ -125,7 +125,7 @@
+      * Linux - check if any interface has an IPv6 address.
+      * Don't need to parse the line - we just need an indication.
+      */
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     {
+         FILE *fP = fopen("/proc/net/if_inet6", "r");
+         char buf[255];
+@@ -360,7 +360,7 @@
+         return rv;
+     }
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     /*
+      * On Linux SO_SNDBUF/SO_RCVBUF aren't symmetric. This
+      * stems from additional socket structures in the send
+@@ -439,7 +439,7 @@
+     if (level == IPPROTO_IP && opt == IP_TOS) {
+         int *iptos;
+ 
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+         if (ipv6_available()) {
+             int optval = 1;
+             if (setsockopt(fd, IPPROTO_IPV6, IPV6_FLOWINFO_SEND,
+@@ -492,7 +492,7 @@
+      * is that if SO_RCVBUF is too small then small packets
+      * must be discarded.
+      */
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     if (level == SOL_SOCKET && opt == SO_RCVBUF) {
+         int *bufsize = (int *)arg;
+         if (*bufsize < 1024) {
+@@ -583,7 +583,7 @@
+ {
+     int rv;
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     /*
+      * ## get bugId for this issue - goes back to 1.2.2 port ##
+      * ## When IPv6 is enabled this will be an IPv4-mapped

@@ -11,3 +11,15 @@
      *bsd*)
        VAR_OS=bsd
        VAR_OS_TYPE=unix
+@@ -621,6 +625,11 @@
+ [
+   if test "x$OPENJDK_TARGET_OS" = xmacosx; then
+     OPENJDK_MODULE_TARGET_OS_NAME="macos"
++  elif test "x$OPENJDK_TARGET_OS" = xfreepascalos; then
++    # The modules' target platform names an OS jlink knows; the class
++    # library takes Linux's paths on FreePascalOS (the internal
++    # OperatingSystem is LINUX there too; os.name is the real name).
++    OPENJDK_MODULE_TARGET_OS_NAME="linux"
+   else
+     OPENJDK_MODULE_TARGET_OS_NAME="$OPENJDK_TARGET_OS"
+   fi

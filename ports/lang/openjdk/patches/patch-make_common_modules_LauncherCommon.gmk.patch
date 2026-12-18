@@ -1,0 +1,10 @@
+--- a/make/common/modules/LauncherCommon.gmk
++++ b/make/common/modules/LauncherCommon.gmk
+@@ -157,6 +157,7 @@
+       DISABLED_WARNINGS_clang := unused-function, \
+       LDFLAGS := $$($1_LDFLAGS), \
+       LDFLAGS_linux := $$(call SET_EXECUTABLE_ORIGIN,/../lib), \
++      LDFLAGS_freepascalos := $$(call SET_EXECUTABLE_ORIGIN,/../lib), \
+       LDFLAGS_macosx := $$(call SET_EXECUTABLE_ORIGIN,/../lib), \
+       LDFLAGS_FILTER_OUT := $$($1_LDFLAGS_FILTER_OUT), \
+       JDK_LIBS := $$($1_JDK_LIBS), \

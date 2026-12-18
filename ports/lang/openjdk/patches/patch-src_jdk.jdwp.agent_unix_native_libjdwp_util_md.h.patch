@@ -1,0 +1,11 @@
+--- a/src/jdk.jdwp.agent/unix/native/libjdwp/util_md.h
++++ b/src/jdk.jdwp.agent/unix/native/libjdwp/util_md.h
+@@ -33,7 +33,7 @@
+ #include <sys/types.h>
+ #ifdef _ALLBSD_SOURCE
+ #include <machine/endian.h>
+-#elif defined(__linux__)
++#elif (defined(__linux__) || defined(__freepascalos__))
+ #include <endian.h>
+ #endif
+ 

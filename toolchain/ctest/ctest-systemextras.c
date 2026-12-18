@@ -26,15 +26,22 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <fcntl.h>
+#include <iconv.h>
 #include <ifaddrs.h>
+#include <malloc.h>
+#include <mntent.h>
 #include <net/if.h>
+#include <net/if_arp.h>
 #include <netinet/in.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/membarrier.h>
 #include <sys/sendfile.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysinfo.h>
+#include <sys/xattr.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -135,6 +142,150 @@ static void test_interface_addresses(void) {
 	}
 	CHECK(loopback_seen, "127.0.0.1 is listed");
 	freeifaddrs(list);
+}
+
+/* The mount table from the kernel: the system volume is at /, and the
+   entries read back through getmntent_r. */
+static void test_mount_entries(void) {
+	FILE *table = setmntent("/proc/mounts", "r");
+	CHECK(table != NULL, "setmntent /proc/mounts: %s", strerror(errno));
+	if (!table)
+		return;
+	struct mntent entry;
+	char line[1024];
+	int count = 0, root_seen = 0;
+	while (getmntent_r(table, &entry, line, sizeof(line))) {
+		count++;
+		if (strcmp(entry.mnt_dir, "/") == 0) {
+			root_seen = 1;
+			CHECK(entry.mnt_type[0] != 0 && entry.mnt_fsname[0] != 0, "the root's type and source");
+			CHECK(hasmntopt(&entry, "rw") || hasmntopt(&entry, "ro"), "the root's options: %s", entry.mnt_opts);
+		}
+	}
+	/* Read again after rewind, as the JDK does. */
+	rewind(table);
+	int again = 0;
+	while (getmntent_r(table, &entry, line, sizeof(line)))
+		again++;
+	endmntent(table);
+	CHECK(count > 0 && root_seen, "%d mounts, / listed: %d", count, root_seen);
+	CHECK(again == count, "rewind reads the table again (%d of %d)", again, count);
+	FILE *mtab = setmntent(MOUNTED, "r");
+	CHECK(mtab != NULL && getmntent(mtab) != NULL, "/etc/mtab lists the mounts too");
+	if (mtab)
+		endmntent(mtab);
+}
+
+/* Linux's interface requests on a socket, as getifaddrs sees them. */
+static void test_interface_requests(void) {
+	int sock = socket(AF_INET, SOCK_DGRAM, 0);
+	CHECK(sock >= 0, "a socket for the requests");
+	if (sock < 0)
+		return;
+	struct ifconf configuration;
+	memset(&configuration, 0, sizeof(configuration));
+	CHECK(ioctl(sock, SIOCGIFCONF, &configuration) == 0 && configuration.ifc_len >= (int)sizeof(struct ifreq),
+		"SIOCGIFCONF's length %d", configuration.ifc_len);
+	struct ifreq entries[8];
+	configuration.ifc_len = sizeof(entries);
+	configuration.ifc_req = entries;
+	int loopback_found = 0;
+	if (ioctl(sock, SIOCGIFCONF, &configuration) == 0) {
+		for (int i = 0; i < configuration.ifc_len / (int)sizeof(struct ifreq); i++) {
+			struct sockaddr_in *in = (struct sockaddr_in *)&entries[i].ifr_addr;
+			if (in->sin_addr.s_addr == htonl(0x7F000001))
+				loopback_found = 1;
+		}
+	}
+	CHECK(loopback_found, "SIOCGIFCONF lists 127.0.0.1");
+	struct ifreq request;
+	memset(&request, 0, sizeof(request));
+	strcpy(request.ifr_name, "lo");
+	CHECK(ioctl(sock, SIOCGIFFLAGS, &request) == 0 && (request.ifr_flags & IFF_LOOPBACK) && (request.ifr_flags & IFF_UP),
+		"SIOCGIFFLAGS lo %#x", request.ifr_flags);
+	CHECK(ioctl(sock, SIOCGIFINDEX, &request) == 0 && request.ifr_ifindex > 0, "SIOCGIFINDEX lo");
+	int index = request.ifr_ifindex;
+	memset(&request, 0, sizeof(request));
+	request.ifr_ifindex = index;
+	CHECK(ioctl(sock, SIOCGIFNAME, &request) == 0 && strcmp(request.ifr_name, "lo") == 0, "SIOCGIFNAME %d", index);
+	CHECK(ioctl(sock, SIOCGIFMTU, &request) == 0 && request.ifr_mtu > 0, "SIOCGIFMTU %d", request.ifr_mtu);
+	strcpy(request.ifr_name, "lo");
+	CHECK(ioctl(sock, SIOCGIFNETMASK, &request) == 0 &&
+		((struct sockaddr_in *)&request.ifr_netmask)->sin_addr.s_addr == htonl(0xFF000000), "SIOCGIFNETMASK lo");
+	CHECK(ioctl(sock, SIOCGIFHWADDR, &request) == 0 && request.ifr_hwaddr.sa_family == ARPHRD_LOOPBACK,
+		"SIOCGIFHWADDR lo family %d", request.ifr_hwaddr.sa_family);
+	strcpy(request.ifr_name, "nosuch9");
+	CHECK(ioctl(sock, SIOCGIFFLAGS, &request) < 0 && errno == ENODEV, "an unknown interface: %s", strerror(errno));
+	close(sock);
+}
+
+/* sysinfo, the extended attribute calls (none kept: ENOTSUP) and
+   glibc's XSI strerror_r. */
+extern int __xpg_strerror_r(int, char *, size_t);
+
+static void test_system_information(void) {
+	struct sysinfo info;
+	CHECK(sysinfo(&info) == 0 && info.totalram > 0 && info.freeram <= info.totalram && info.mem_unit == 1
+		&& info.procs > 0, "sysinfo: %lu of %lu bytes free, %u processes", info.freeram, info.totalram, info.procs);
+	CHECK(get_nprocs() >= 1 && get_nprocs_conf() >= get_nprocs(), "get_nprocs %d", get_nprocs());
+	char value[16];
+	CHECK(getxattr("/", "user.test", value, sizeof(value)) < 0 && errno == ENOTSUP, "getxattr: ENOTSUP");
+	CHECK(getxattr("/no/such/file", "user.test", value, sizeof(value)) < 0 && errno == ENOENT, "getxattr: ENOENT");
+	char text[64];
+	CHECK(__xpg_strerror_r(ENOENT, text, sizeof(text)) == 0 && text[0], "__xpg_strerror_r: %s", text);
+	CHECK(__xpg_strerror_r(ENOENT, text, 3) == ERANGE, "__xpg_strerror_r: short buffer");
+}
+
+/* iconv between UTF-8, Latin-1, UTF-16 and ASCII; memalign. */
+static void test_character_sets(void) {
+	iconv_t to_latin1 = iconv_open("ISO-8859-1", "UTF-8");
+	CHECK(to_latin1 != (iconv_t)-1, "iconv_open UTF-8 to Latin-1");
+	char source[] = "caf\xC3\xA9";
+	char target[16];
+	char *in = source, *out = target;
+	size_t in_left = 5, out_left = sizeof(target);
+	CHECK(iconv(to_latin1, &in, &in_left, &out, &out_left) == 0 && out - target == 4 &&
+		(unsigned char)target[3] == 0xE9 && in_left == 0, "UTF-8 to Latin-1");
+	iconv_close(to_latin1);
+	iconv_t to_utf16 = iconv_open("UTF-16LE", "UTF-8");
+	char pile[] = "\xF0\x9F\x98\x80";
+	in = pile;
+	in_left = 4;
+	out = target;
+	out_left = sizeof(target);
+	CHECK(iconv(to_utf16, &in, &in_left, &out, &out_left) == 0 && out - target == 4 &&
+		(unsigned char)target[0] == 0x3D && (unsigned char)target[1] == 0xD8, "UTF-8 to UTF-16LE (a surrogate pair)");
+	iconv_close(to_utf16);
+	iconv_t to_ascii = iconv_open("ASCII", "UTF-8");
+	in = source;
+	in_left = 5;
+	out = target;
+	out_left = sizeof(target);
+	CHECK(iconv(to_ascii, &in, &in_left, &out, &out_left) == (size_t)-1 && errno == EILSEQ && in_left == 2,
+		"ASCII cannot hold e-acute");
+	iconv_close(to_ascii);
+	iconv_t translit = iconv_open("ASCII//TRANSLIT", "UTF-8");
+	in = source;
+	in_left = 5;
+	out = target;
+	out_left = sizeof(target);
+	CHECK(iconv(translit, &in, &in_left, &out, &out_left) == 1 && memcmp(target, "caf?", 4) == 0, "//TRANSLIT");
+	iconv_close(translit);
+	char cut[] = "\xC3";
+	iconv_t utf8 = iconv_open("UTF-16", "UTF-8");
+	in = cut;
+	in_left = 1;
+	out = target;
+	out_left = sizeof(target);
+	CHECK(iconv(utf8, &in, &in_left, &out, &out_left) == (size_t)-1 && errno == EINVAL, "an incomplete character");
+	iconv_close(utf8);
+	CHECK(iconv_open("NO-SUCH-SET", "UTF-8") == (iconv_t)-1 && errno == EINVAL, "an unknown character set");
+	void *aligned = memalign(256, 1000);
+	CHECK(aligned && ((uintptr_t)aligned & 255) == 0, "memalign 256");
+	free(aligned);
+	void *page = valloc(10);
+	CHECK(page && ((uintptr_t)page & 4095) == 0, "valloc");
+	free(page);
 }
 
 static void test_memory_barrier(void) {
@@ -354,10 +505,31 @@ static void test_avx_state(void) {
 }
 #endif
 
+/* FIONREAD on a pipe: what is buffered (the JDK drains a finished
+   child's output by it). */
+static void test_pipe_readable_bytes(void) {
+	int ends[2];
+	CHECK(pipe(ends) == 0, "pipe: %s", strerror(errno));
+	int waiting = -1;
+	CHECK(ioctl(ends[0], FIONREAD, &waiting) == 0 && waiting == 0, "empty pipe: %d", waiting);
+	CHECK(write(ends[1], "twelve bytes", 12) == 12, "write: %s", strerror(errno));
+	close(ends[1]);
+	CHECK(ioctl(ends[0], FIONREAD, &waiting) == 0 && waiting == 12, "FIONREAD after a write: %d", waiting);
+	char text[8];
+	CHECK(read(ends[0], text, 5) == 5, "read: %s", strerror(errno));
+	CHECK(ioctl(ends[0], FIONREAD, &waiting) == 0 && waiting == 7, "FIONREAD after a read: %d", waiting);
+	close(ends[0]);
+}
+
 void test_system_extras(void) {
+	test_pipe_readable_bytes();
 	test_avx_state();
 	test_socket_options();
 	test_file_copies();
 	test_interface_addresses();
 	test_memory_barrier();
+	test_mount_entries();
+	test_interface_requests();
+	test_system_information();
+	test_character_sets();
 }

@@ -1,0 +1,12 @@
+--- a/src/hotspot/share/utilities/systemMemoryBarrier.hpp
++++ b/src/hotspot/share/utilities/systemMemoryBarrier.hpp
+@@ -33,6 +33,9 @@
+ #if defined(LINUX)
+ #include "systemMemoryBarrier_linux.hpp"
+ typedef LinuxSystemMemoryBarrier SystemMemoryBarrierDefault;
++#elif defined(FREEPASCALOS)
++#include "systemMemoryBarrier_freepascalos.hpp"
++typedef FreePascalOSSystemMemoryBarrier SystemMemoryBarrierDefault;
+ #elif defined(_WINDOWS)
+ #include "systemMemoryBarrier_windows.hpp"
+ typedef WindowsSystemMemoryBarrier SystemMemoryBarrierDefault;

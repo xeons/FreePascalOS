@@ -190,6 +190,12 @@ int Sysdeps<Ioctl>::operator()(int fd, unsigned long request, void *arg, int *re
 				*static_cast<int *>(arg) = (int)bytes;
 				return 0;
 			}
+			// The read end of a pipe says what is buffered in it.
+			long buffered = fpos::call(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_GET_READABLE_BYTES, 0);
+			if (buffered >= 0) {
+				*static_cast<int *>(arg) = (int)buffered;
+				return 0;
+			}
 			*static_cast<int *>(arg) = 0;
 			return 0;
 		}
@@ -208,6 +214,8 @@ int Sysdeps<Ioctl>::operator()(int fd, unsigned long request, void *arg, int *re
 		case TIOCNOTTY:
 			return fpos::ensure_terminal(fd);
 		default:
+			if (fpos::is_interface_request(request))
+				return fpos::interface_request(fd, request, arg);
 			// Anything else is the device's (device-control.cpp).
 			return fpos::control_device(fd, request, arg, result);
 	}

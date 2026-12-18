@@ -1,0 +1,11 @@
+--- a/src/java.desktop/unix/native/libawt/java2d/j2d_md.h
++++ b/src/java.desktop/unix/native/libawt/java2d/j2d_md.h
+@@ -30,7 +30,7 @@
+ /*
+  * Linux and MACOSX's version of <sys/types.h> does not define intptr_t
+  */
+-#if defined(__linux__) || defined(MACOSX)
++#if (defined(__linux__) || defined(__freepascalos__)) || defined(MACOSX)
+ #include <stdint.h>
+ #endif /* __linux__ || MACOSX */
+ 

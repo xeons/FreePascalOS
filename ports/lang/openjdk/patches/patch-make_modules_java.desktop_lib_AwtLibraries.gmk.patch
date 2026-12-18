@@ -1,0 +1,20 @@
+--- a/make/modules/java.desktop/lib/AwtLibraries.gmk
++++ b/make/modules/java.desktop/lib/AwtLibraries.gmk
+@@ -61,7 +61,7 @@
+       #
+ endif
+ 
+-ifeq ($(call isTargetOs, linux macosx aix), true)
++ifeq ($(call isTargetOs, linux macosx aix freepascalos), true)
+   LIBAWT_EXCLUDE_FILES += awt_Font.c CUPSfuncs.c fontpath.c X11Color.c
+ endif
+ 
+@@ -420,7 +420,7 @@
+   LIBJAWT_EXCLUDE_SRC_PATTERNS := /unix/
+ endif
+ 
+-ifeq ($(call isTargetOs, linux)+$(ENABLE_HEADLESS_ONLY), true+true)
++ifeq ($(call isTargetOs, linux freepascalos)+$(ENABLE_HEADLESS_ONLY), true+true)
+   LIBJAWT_CFLAGS += -DHEADLESS
+ endif
+ ifeq ($(call isTargetOs, aix)+$(ENABLE_HEADLESS_ONLY), true+true)

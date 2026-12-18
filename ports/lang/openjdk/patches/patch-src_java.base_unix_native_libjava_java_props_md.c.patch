@@ -1,0 +1,47 @@
+--- a/src/java.base/unix/native/libjava/java_props_md.c
++++ b/src/java.base/unix/native/libjava/java_props_md.c
+@@ -23,7 +23,7 @@
+  * questions.
+  */
+ 
+-#if defined(__linux__) || defined(_ALLBSD_SOURCE)
++#if (defined(__linux__) || defined(__freepascalos__)) || defined(_ALLBSD_SOURCE)
+ #include <stdio.h>
+ #include <ctype.h>
+ #endif
+@@ -57,7 +57,7 @@
+ #include "java_props.h"
+ 
+ #if !defined(_ALLBSD_SOURCE)
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+   #ifndef CODESET
+   #define CODESET _NL_CTYPE_CODESET_NAME
+   #endif
+@@ -106,7 +106,7 @@
+     lc = setlocale(cat, NULL);
+ #endif
+ 
+-#ifndef __linux__
++#if !defined(__linux__) && !defined(__freepascalos__)
+     if (lc == NULL) {
+         return 0;
+     }
+@@ -298,7 +298,7 @@
+          * in order to use optimizations. */
+         *std_encoding = (*p != '\0') ? p : "ISO8859-1";
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+         /*
+          * Remap the encoding string to a different value for japanese
+          * locales on linux so that customized converters are used instead
+@@ -487,7 +487,7 @@
+      sprops.unicode_encoding = "UnicodeBig";
+  #endif
+ #else /* !_ALLBSD_SOURCE */
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+ #if __BYTE_ORDER == __LITTLE_ENDIAN
+     sprops.unicode_encoding = "UnicodeLittle";
+ #else

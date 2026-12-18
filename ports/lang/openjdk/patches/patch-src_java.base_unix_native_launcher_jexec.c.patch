@@ -1,0 +1,83 @@
+--- a/src/java.base/unix/native/launcher/jexec.c
++++ b/src/java.base/unix/native/launcher/jexec.c
+@@ -76,7 +76,7 @@
+ #include <string.h>
+ #include <limits.h>
+ #include <errno.h>
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+ #  include <sys/types.h>
+ #  include <sys/stat.h>
+ #  include <fcntl.h>
+@@ -92,7 +92,7 @@
+ static const char * MISSING_JAVA_MSG = "can't locate java";
+ static const char * BAD_ARG_MSG      = "incorrect number of arguments";
+ static const char * MEM_FAILED_MSG   = "memory allocation failed";
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+ static const char * BAD_PATHNAME_MSG = "invalid path";
+ static const char * BAD_FILE_MSG     = "invalid file";
+ static const char * BAD_MAGIC_MSG    = "invalid file (bad magic number)";
+@@ -101,7 +101,7 @@
+ 
+ /* Define a constant that represents the number of directories to pop off the
+  * current location to find the java binary */
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+ static const int RELATIVE_DEPTH = 2;
+ #else /* Solaris */
+ static const int RELATIVE_DEPTH = 3;
+@@ -114,7 +114,7 @@
+ static const char * JAR_FLAG = "-jar";
+ 
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+ /* largest possible size for a local file header */
+ static const size_t CHUNK_SIZE = 65535;
+ 
+@@ -126,7 +126,7 @@
+ int main(int argc, const char * argv[]);
+ void errorExit(int error, const char * message);
+ int getJavaPath(const char * path, char * buf, int depth);
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+ const char * isJar(const char * path);
+ #endif
+ 
+@@ -169,7 +169,7 @@
+     /* Get the path to the java binary, which is in a known position relative
+      * to our current position, which is in argv[0]. */
+     int error = getJavaPath(argv[argi++], java, RELATIVE_DEPTH);
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     /* Try to read the symbolic link to the current binary
+      * if the java path can not be resolved from argv[0]. */
+     if (error != 0) {
+@@ -190,7 +190,7 @@
+     }
+     nargv[nargc++] = java;
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     /* The "-jar" flag is already in the original args list on Solaris,
+      * so it only needs to be added on Linux. */
+     nargv[nargc++] = JAR_FLAG;
+@@ -200,7 +200,7 @@
+         const char * jarfile = argv[argi++];
+         const char * message = NULL;
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+         /* On Linux we also need to make sure argv[1] is really a JAR
+          * file (this will also resolve any symlinks, which helps). */
+         char jarPath[PATH_MAX + 1];
+@@ -309,7 +309,7 @@
+ }
+ 
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+ /*
+  * Check if the given file is a JAR file.
+  *

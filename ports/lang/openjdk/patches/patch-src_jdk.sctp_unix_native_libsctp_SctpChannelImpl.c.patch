@@ -1,0 +1,20 @@
+--- a/src/jdk.sctp/unix/native/libsctp/SctpChannelImpl.c
++++ b/src/jdk.sctp/unix/native/libsctp/SctpChannelImpl.c
+@@ -332,7 +332,7 @@
+         case SCTP_ADDR_MADE_PRIM :
+             event = sun_nio_ch_sctp_PeerAddrChange_SCTP_ADDR_MADE_PRIM;
+             break;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+         case SCTP_ADDR_CONFIRMED :
+             event = sun_nio_ch_sctp_PeerAddrChange_SCTP_ADDR_CONFIRMED;
+             break;
+@@ -446,7 +446,7 @@
+             } else if (errno == EINTR) {
+                 return IOS_INTERRUPTED;
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+             } else if (errno == ENOTCONN) {
+                 /* ENOTCONN when EOF reached */
+                 rv = 0;

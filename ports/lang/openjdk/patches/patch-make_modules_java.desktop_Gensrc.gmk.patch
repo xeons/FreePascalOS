@@ -1,0 +1,11 @@
+--- a/make/modules/java.desktop/Gensrc.gmk
++++ b/make/modules/java.desktop/Gensrc.gmk
+@@ -31,7 +31,7 @@
+   include gensrc/GensrcIcons.gmk
+ endif
+ 
+-ifeq ($(call isTargetOs, linux aix), true)
++ifeq ($(call isTargetOs, linux aix freepascalos), true)
+   include gensrc/GensrcX11Wrappers.gmk
+ endif
+ 

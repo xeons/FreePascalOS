@@ -1,0 +1,12 @@
+--- a/make/modules/java.base/gensrc/GensrcCharsetMapping.gmk
++++ b/make/modules/java.base/gensrc/GensrcCharsetMapping.gmk
+@@ -42,6 +42,9 @@
+ CHARSET_STANDARD_JAVA_TEMPLATES := \
+     $(TOPDIR)/src/java.base/share/classes/sun/nio/cs/StandardCharsets.java.template
+ CHARSET_STANDARD_OS := stdcs-$(OPENJDK_TARGET_OS)
++ifeq ($(OPENJDK_TARGET_OS), freepascalos)
++  CHARSET_STANDARD_OS := stdcs-linux
++endif
+ 
+ $(CHARSET_DONE_BASE)-stdcs: $(CHARSET_DATA_DIR)/charsets \
+     $(wildcard $(CHARSET_DATA_DIR)/$(CHARSET_STANDARD_OS)) \

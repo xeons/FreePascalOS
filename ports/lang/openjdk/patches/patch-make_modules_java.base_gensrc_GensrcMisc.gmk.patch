@@ -1,0 +1,12 @@
+--- a/make/modules/java.base/gensrc/GensrcMisc.gmk
++++ b/make/modules/java.base/gensrc/GensrcMisc.gmk
+@@ -68,6 +68,9 @@
+ # Normalize OPENJDK_TARGET_OS operating system name to match jdk.internal.util.OperatingSystem enum
+ ifeq ($(OPENJDK_TARGET_OS), macosx)
+   OPENJDK_TARGET_OS_CANONICAL = macos
++else ifeq ($(OPENJDK_TARGET_OS), freepascalos)
++  # The Linux code paths (the system name, os.name, comes from uname).
++  OPENJDK_TARGET_OS_CANONICAL = linux
+ else
+   OPENJDK_TARGET_OS_CANONICAL := $(OPENJDK_TARGET_OS)
+ endif

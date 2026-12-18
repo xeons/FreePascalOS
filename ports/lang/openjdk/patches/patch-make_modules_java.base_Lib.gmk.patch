@@ -1,0 +1,11 @@
+--- a/make/modules/java.base/Lib.gmk
++++ b/make/modules/java.base/Lib.gmk
+@@ -185,7 +185,7 @@
+   TARGETS += $(BUILD_LIBFALLBACKLINKER)
+ endif
+ 
+-ifeq ($(call isTargetOs, linux)+$(call isTargetCpu, x86_64)+$(INCLUDE_COMPILER2)+$(filter $(TOOLCHAIN_TYPE), gcc), true+true+true+gcc)
++ifeq ($(call isTargetOs, linux freepascalos)+$(call isTargetCpu, x86_64)+$(INCLUDE_COMPILER2)+$(filter $(TOOLCHAIN_TYPE), gcc), true+true+true+gcc)
+   ##############################################################################
+   ## Build libsimdsort
+   ##############################################################################

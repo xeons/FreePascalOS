@@ -1,0 +1,12 @@
+diff -ru a/options/posix/include/netdb.h b/options/posix/include/netdb.h
+--- a/options/posix/include/netdb.h	2026-12-17 19:27:50.181651000 -0600
++++ b/options/posix/include/netdb.h	2026-12-17 19:27:50.199445519 -0600
+@@ -8,6 +8,8 @@
+ #include <abi-bits/socklen_t.h>
+ #include <mlibc-config.h>
+ #include <sys/socket.h>
++/* As glibc and musl: programs expect <netinet/in.h> with <netdb.h>. */
++#include <netinet/in.h>
+ 
+ #define AI_PASSIVE 0x01
+ #define AI_CANONNAME 0x02

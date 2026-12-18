@@ -171,6 +171,8 @@
 #   make system-disk  Build the ext4 system volume with /bin and /lib
 #   make c-toolchain  Build the C/C++ cross toolchain and mlibc for ARCH
 #                   (build/toolchain/<triplet>, sysroot build/sysroot/<arch>)
+#   make openjdk-test  The openjdk port's JDK in the guest (scripts/test-openjdk.py;
+#                   OPENJDK_IMAGE for another image than the port's)
 #   make c-test     Boot with the C test suite (/usr/bin/ctest) as the first
 #                   program: stdio, threads, fork/exec, signals, sockets, C++
 #   make docs-check  Check that docs/Architecture.md's section index is
@@ -788,6 +790,16 @@ logging-reboot-test: esp $(SYSTEM_DISK)
 .PHONY: lcl-test
 lcl-test: esp $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The openjdk port's JDK in the guest (on a second disk): java -version,
+# threads, the epoll selector, java.net.http to the build machine,
+# WatchService, ProcessBuilder, JNI, the file system provider, the
+# collectors, C1 and C2, null checks and stack overflows (KVM; not part
+# of make test: the JDK is a long build). OPENJDK_IMAGE: another JDK
+# image than the port's stage.
+.PHONY: openjdk-test
+openjdk-test: esp $(SYSTEM_DISK)
+	scripts/test-openjdk.py $(ESP_DIRECTORY) $(SYSTEM_DISK) $(OPENJDK_IMAGE)
 
 # The Media Player in the graphical session on clips the host's ffmpeg
 # makes (scripts/make-media-clips.py into build/media-clips): pictures,

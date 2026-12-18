@@ -1,0 +1,11 @@
+--- a/src/jdk.jdwp.agent/share/native/libjdwp/util.h
++++ b/src/jdk.jdwp.agent/share/native/libjdwp/util.h
+@@ -32,7 +32,7 @@
+ #include <stdlib.h>
+ #include <stdarg.h>
+ 
+-#ifdef LINUX
++#if defined(LINUX) || defined(FREEPASCALOS)
+ // Note. On Alpine Linux pthread.h includes calloc/malloc functions declaration.
+ // We need to include pthread.h before the following stdlib names poisoning.
+ #include <pthread.h>

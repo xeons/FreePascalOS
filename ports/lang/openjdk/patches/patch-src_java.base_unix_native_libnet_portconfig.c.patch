@@ -1,0 +1,11 @@
+--- a/src/java.base/unix/native/libnet/portconfig.c
++++ b/src/java.base/unix/native/libnet/portconfig.c
+@@ -47,7 +47,7 @@
+ 
+ static int getPortRange(struct portrange *range)
+ {
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     {
+         FILE *f;
+         int ret;

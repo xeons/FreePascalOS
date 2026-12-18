@@ -1,17 +1,23 @@
 # OpenJDK 25 (the newest LTS), headless, the HotSpot server VM (C1 and
-# C2), cross-built with the system's GCC by OpenJDK's own configure and
-# make. Work in progress (docs/architecture/openjdk.md, "Porting
-# OpenJDK"; TODO.md, "OpenJDK and Minecraft"): configure succeeds with
-# these patches; the HotSpot OS layer (src/hotspot/os/freepascalos,
-# os_cpu/freepascalos_x86) and java.base's native parts for
-# OPENJDK_TARGET_OS=freepascalos are still to be written, so the build
-# stops at HotSpot.
+# C2; Serial, Parallel, G1, Shenandoah and Epsilon), cross-built with the
+# system's GCC by OpenJDK's own configure and make
+# (docs/architecture/openjdk.md, "Porting OpenJDK").
 #
-# The build machine needs a boot JDK (the same feature release) in
-# ~/Downloads/sources/openjdk/bootjdk (BOOT_JDK overrides it), and zip
-# and unzip: files/host-tools has Python ones for machines without.
-# CUPS and fontconfig give headers only (libawt's headless parts compile
-# against them; neither library is linked).
+# files/src holds HotSpot's FreePascalOS layers (src/hotspot/os/
+# freepascalos, os_cpu/freepascalos_x86), copied into the tree before
+# configure; the patches teach configure and make the freepascalos
+# target (the class library takes Linux's sources after its own:
+# epoll, inotify, the mount table) and the native code its few
+# differences. JFR, JVMCI and ZGC are left out, and the
+# serviceability agent (jdk.hotspot.agent) and libjsound (no ALSA).
+#
+# The build machine needs a boot JDK of the same release in
+# ~/Downloads/sources/openjdk/bootjdk (BOOT_JDK overrides it; it is
+# also the build JDK, so no host HotSpot is compiled), and zip and
+# unzip: files/host-tools has Python ones for machines without. CUPS
+# and fontconfig give headers only (libawt's headless parts compile
+# against them; neither library is linked). make openjdk-test checks
+# the JDK in the guest.
 
 [port]
 name = "openjdk"
@@ -30,9 +36,8 @@ license = "GPL-2.0-only WITH Classpath-exception-2.0"
 license_files = ["LICENSE", "ADDITIONAL_LICENSE_INFO", "ASSEMBLY_EXCEPTION"]
 maintainer = "FreePascalOS ports"
 categories = ["lang"]
-status = "broken"
+status = "untested"
 architectures = ["x86_64"]
-notes = "configure succeeds; the HotSpot and java.base OS layers for freepascalos are not written yet"
 
 [[sources]]
 url = "https://github.com/openjdk/jdk25u/archive/refs/tags/jdk-25.0.5.1-ga.tar.gz"
@@ -60,9 +65,10 @@ toolchain = "c"
 
 [build.steps]
 configure = [
-    "cd ${SOURCE} && PATH=${FILES}/host-tools:$PATH bash configure --openjdk-target=${TRIPLET} --with-sysroot=${SYSROOT} --with-boot-jdk=${BOOT_JDK:-$HOME/Downloads/sources/openjdk/bootjdk/jdk-25.0.5.1+2} --enable-headless-only --with-jvm-variants=server --with-debug-level=release --with-native-debug-symbols=none --with-zlib=bundled --with-freetype=bundled --with-libjpeg=bundled --with-giflib=bundled --with-libpng=bundled --with-lcms=bundled --with-harfbuzz=bundled --with-cups-include=${WORK}/headers/cups-2.4.14 --with-fontconfig-include=${WORK}/headers/fontconfig-2.16.0 --disable-warnings-as-errors --with-version-opt=freepascalos --with-jobs=${JOBS}",
+    "cp -R ${FILES}/src/. ${SOURCE}/src/",
+    "cd ${SOURCE} && PATH=${FILES}/host-tools:$PATH bash configure --openjdk-target=${TRIPLET} --with-sysroot=${SYSROOT} --with-boot-jdk=${BOOT_JDK:-$HOME/Downloads/sources/openjdk/bootjdk/jdk-25.0.5.1+2} --with-build-jdk=${BOOT_JDK:-$HOME/Downloads/sources/openjdk/bootjdk/jdk-25.0.5.1+2} --enable-headless-only --with-jvm-variants=server --disable-jvm-feature-jfr --disable-jvm-feature-jvmci --disable-jvm-feature-zgc --with-debug-level=release --with-native-debug-symbols=none --with-zlib=bundled --with-freetype=bundled --with-libjpeg=bundled --with-giflib=bundled --with-libpng=bundled --with-lcms=bundled --with-harfbuzz=bundled --with-cups-include=${WORK}/headers/cups-2.4.14 --with-fontconfig-include=${WORK}/headers/fontconfig-2.16.0 --disable-warnings-as-errors --with-version-opt=freepascalos --with-jobs=${JOBS}",
 ]
-build = ["cd ${SOURCE} && PATH=${FILES}/host-tools:$PATH make images"]
+build = ["cd ${SOURCE} && PATH=${FILES}/host-tools:$PATH make images JOBS=${JOBS}"]
 install = [
     "mkdir -p ${STAGE}${PREFIX}/lib/jvm ${STAGE}${PREFIX}/bin",
     "cp -a ${SOURCE}/build/*/images/jdk ${STAGE}${PREFIX}/lib/jvm/openjdk-25",
@@ -70,4 +76,4 @@ install = [
 ]
 
 [test]
-system = ["java -version", "java -XX:+PrintFlagsFinal -version | grep -q UseSerialGC"]
+system = ["java -version", "java -XX:+UseSerialGC -XX:+PrintFlagsFinal -version | grep -q UseSerialGC"]

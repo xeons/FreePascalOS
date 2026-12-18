@@ -1,0 +1,11 @@
+--- a/src/hotspot/os/posix/attachListener_posix.cpp
++++ b/src/hotspot/os/posix/attachListener_posix.cpp
+@@ -266,7 +266,7 @@
+     }
+ 
+     // get the credentials of the peer and check the effective uid/guid
+-#ifdef LINUX
++#if defined(LINUX) || defined(FREEPASCALOS)
+     struct ucred cred_info;
+     socklen_t optlen = sizeof(cred_info);
+     if (::getsockopt(s, SOL_SOCKET, SO_PEERCRED, (void *)&cred_info, &optlen) ==

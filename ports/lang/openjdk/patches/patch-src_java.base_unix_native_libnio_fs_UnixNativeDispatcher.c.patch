@@ -1,0 +1,202 @@
+--- a/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
++++ b/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
+@@ -42,7 +42,7 @@
+ #endif
+ #include <sys/time.h>
+ 
+-#if defined(__linux__) || defined(_ALLBSD_SOURCE)
++#if (defined(__linux__) || defined(__freepascalos__)) || defined(_ALLBSD_SOURCE)
+ #include <sys/xattr.h>
+ #endif
+ 
+@@ -54,8 +54,10 @@
+ #include <pwd.h>
+ #include <grp.h>
+ 
+-#ifdef __linux__
++#if defined(__linux__)
+ #include <sys/syscall.h>
++#endif
++#if defined(__linux__) || defined(__freepascalos__)
+ #include <sys/sysmacros.h> // makedev macros
+ #endif
+ 
+@@ -63,7 +65,7 @@
+   #define statvfs statvfs64
+ #endif
+ 
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+ // Account for the case where we compile on a system without statx
+ // support. We still want to ensure we can call statx at runtime
+ // if the runtime glibc version supports it (>= 2.28). We do this
+@@ -182,10 +184,10 @@
+ static jfieldID attrs_st_ctime_sec;
+ static jfieldID attrs_st_ctime_nsec;
+ 
+-#if defined(_DARWIN_FEATURE_64_BIT_INODE) || defined(__linux__)
++#if defined(_DARWIN_FEATURE_64_BIT_INODE) || (defined(__linux__) || defined(__freepascalos__))
+ static jfieldID attrs_st_birthtime_sec;
+ #endif
+-#if defined(__linux__) // Linux has nsec granularity if supported
++#if (defined(__linux__) || defined(__freepascalos__)) // Linux has nsec granularity if supported
+ static jfieldID attrs_st_birthtime_nsec;
+ #endif
+ static jfieldID attrs_birthtime_available;
+@@ -209,7 +211,7 @@
+ typedef int unlinkat_func(int, const char*, int);
+ typedef int renameat_func(int, const char*, int, const char*);
+ typedef DIR* fdopendir_func(int);
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+ typedef int statx_func(int dirfd, const char *restrict pathname, int flags,
+                        unsigned int mask, struct my_statx *restrict statxbuf);
+ #endif
+@@ -219,14 +221,14 @@
+ static unlinkat_func* my_unlinkat_func = NULL;
+ static renameat_func* my_renameat_func = NULL;
+ static fdopendir_func* my_fdopendir_func = NULL;
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+ static statx_func* my_statx_func = NULL;
+ #endif
+ 
+ /**
+  * fstatat missing from glibc on Linux.
+  */
+-#if defined(__linux__) && (defined(__i386) || defined(__arm__))
++#if (defined(__linux__) || defined(__freepascalos__)) && (defined(__i386) || defined(__arm__))
+ #define FSTATAT64_SYSCALL_AVAILABLE
+ static int fstatat_wrapper(int dfd, const char *path,
+                              struct stat *statbuf, int flag)
+@@ -238,7 +240,7 @@
+ }
+ #endif
+ 
+-#if defined(__linux__) && defined(_LP64) && defined(__NR_newfstatat)
++#if (defined(__linux__) || defined(__freepascalos__)) && defined(_LP64) && defined(__NR_newfstatat)
+ #define FSTATAT64_SYSCALL_AVAILABLE
+ static int fstatat_wrapper(int dfd, const char *path,
+                            struct stat *statbuf, int flag)
+@@ -247,7 +249,7 @@
+ }
+ #endif
+ 
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+ static int statx_wrapper(int dirfd, const char *restrict pathname, int flags,
+                          unsigned int mask, struct my_statx *restrict statxbuf) {
+     return (*my_statx_func)(dirfd, pathname, flags, mask, statxbuf);
+@@ -306,11 +308,11 @@
+     attrs_st_ctime_nsec = (*env)->GetFieldID(env, clazz, "st_ctime_nsec", "J");
+     CHECK_NULL_RETURN(attrs_st_ctime_nsec, 0);
+ 
+-#if defined(_DARWIN_FEATURE_64_BIT_INODE) || defined(__linux__)
++#if defined(_DARWIN_FEATURE_64_BIT_INODE) || (defined(__linux__) || defined(__freepascalos__))
+     attrs_st_birthtime_sec = (*env)->GetFieldID(env, clazz, "st_birthtime_sec", "J");
+     CHECK_NULL_RETURN(attrs_st_birthtime_sec, 0);
+ #endif
+-#if defined (__linux__) // Linux has nsec granularity
++#if defined(__linux__) || defined(__freepascalos__) // Linux has nsec granularity
+     attrs_st_birthtime_nsec = (*env)->GetFieldID(env, clazz, "st_birthtime_nsec", "J");
+     CHECK_NULL_RETURN(attrs_st_birthtime_nsec, 0);
+ #endif
+@@ -381,7 +383,7 @@
+ #ifdef _DARWIN_FEATURE_64_BIT_INODE
+     capabilities |= sun_nio_fs_UnixNativeDispatcher_SUPPORTS_BIRTHTIME;
+ #endif
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+     my_statx_func = (statx_func*) dlsym(RTLD_DEFAULT, "statx");
+     if (my_statx_func != NULL) {
+         capabilities |= sun_nio_fs_UnixNativeDispatcher_SUPPORTS_BIRTHTIME;
+@@ -399,7 +401,7 @@
+ 
+ JNIEXPORT jboolean JNICALL
+ Java_sun_nio_fs_UnixNativeDispatcher_fchmodatNoFollowSupported0(JNIEnv* env, jclass this) {
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+     // Linux recognizes but does not support the AT_SYMLINK_NOFOLLOW flag
+     return JNI_FALSE;
+ #else
+@@ -573,7 +575,7 @@
+     return (jint)n;
+ }
+ 
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+ /**
+  * Copy statx members into sun.nio.fs.UnixFileAttributes
+  */
+@@ -652,7 +654,7 @@
+     int err;
+     struct stat buf;
+     const char* path = (const char*)jlong_to_ptr(pathAddress);
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+     struct my_statx statx_buf;
+     int flags = AT_STATX_SYNC_AS_STAT;
+     unsigned int mask = LOCAL_STATX_ALL;
+@@ -684,7 +686,7 @@
+     int err;
+     struct stat buf;
+     const char* path = (const char*)jlong_to_ptr(pathAddress);
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+     struct my_statx statx_buf;
+     int flags = AT_STATX_SYNC_AS_STAT | AT_SYMLINK_NOFOLLOW;
+     unsigned int mask = LOCAL_STATX_ALL;
+@@ -715,7 +717,7 @@
+ {
+     int err;
+     struct stat buf;
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+     struct my_statx statx_buf;
+     int flags = AT_EMPTY_PATH | AT_STATX_SYNC_AS_STAT;
+     unsigned int mask = LOCAL_STATX_ALL;
+@@ -748,7 +750,7 @@
+     int err;
+     struct stat buf;
+     const char* path = (const char*)jlong_to_ptr(pathAddress);
+-#if defined(__linux__)
++#if (defined(__linux__) || defined(__freepascalos__))
+     struct my_statx statx_buf;
+     int flags = AT_STATX_SYNC_AS_STAT;
+     unsigned int mask = LOCAL_STATX_ALL;
+@@ -1403,7 +1405,7 @@
+     const char* name = jlong_to_ptr(nameAddress);
+     void* value = jlong_to_ptr(valueAddress);
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     res = fgetxattr(fd, name, value, valueLen);
+ #elif defined(_ALLBSD_SOURCE)
+     res = fgetxattr(fd, name, value, valueLen, 0, 0);
+@@ -1426,7 +1428,7 @@
+     const char* name = jlong_to_ptr(nameAddress);
+     void* value = jlong_to_ptr(valueAddress);
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     res = fsetxattr(fd, name, value, valueLen, 0);
+ #elif defined(_ALLBSD_SOURCE)
+     res = fsetxattr(fd, name, value, valueLen, 0, 0);
+@@ -1447,7 +1449,7 @@
+     int res = -1;
+     const char* name = jlong_to_ptr(nameAddress);
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     res = fremovexattr(fd, name);
+ #elif defined(_ALLBSD_SOURCE)
+     res = fremovexattr(fd, name, 0);
+@@ -1468,7 +1470,7 @@
+     size_t res = -1;
+     char* list = jlong_to_ptr(listAddress);
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__freepascalos__)
+     res = flistxattr(fd, list, (size_t)size);
+ #elif defined(_ALLBSD_SOURCE)
+     res = flistxattr(fd, list, (size_t)size, 0);
