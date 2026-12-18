@@ -208,34 +208,82 @@ JDK's build uses, for build machines without Info-ZIP.
 The platform is its own OS to the build: `OPENJDK_TARGET_OS=freepascalos`,
 `OPENJDK_TARGET_OS_TYPE=unix` (`make/autoconf/platform.m4`; the JDK's
 `config.sub` wrapper makes `x86_64-pc-freepascalos` of the triplet).
-With those two patches configure succeeds. What remains, planned:
+The port's tree is `files/src` (HotSpot's two new directories, copied
+in before configure) and one patch per changed file
+(`patches/patch-PATH.patch`). JFR, JVMCI and ZGC are configured out;
+the build JDK is the boot JDK (no host HotSpot is compiled).
 
-- **HotSpot OS layer** `src/hotspot/os/freepascalos`, modelled on
-  `os/bsd` (POSIX, no `/proc`) with Linux's ucontext layout: memory
-  through the calls above (reserve `PROT_NONE`, commit by `mprotect`,
-  uncommit by `MADV_DONTNEED` + `PROT_NONE`), the processor count from
-  `sched_getaffinity`, physical and free memory from `sysconf`,
-  thread CPU time from the clocks, the main stack from
-  `pthread_attr_get_np`, `os::Posix` for signals; the code cache asks
-  for `MemoryPolicyAllowWritableCode` at start. Memory maps for
-  diagnostics from `CallQueryMemory` walks instead of
-  `/proc/self/maps`.
-- **CPU layer** `src/hotspot/os_cpu/freepascalos_x86`, modelled on
-  `linux_x86` (the same `gregs` layout, `REG_TRAPNO` and `REG_ERR`).
-- **Build system**: `-DFREEPASCALOS`, the macros HotSpot's shared code
-  tests (`LINUX_ONLY`-style selections where Linux and FreePascalOS
-  share an interface), `make/autoconf/flags-*.m4` and
-  `make/common/native/Link.gmk` (`-Wl,--hash-style`, `$ORIGIN` rpaths),
-  `make/modules/*/Lib.gmk`.
-- **java.base** native and classes for `freepascalos`: epoll selector,
-  inotify WatchService, `jspawnhelper`/`posix_spawn` process launching,
-  the file system provider (the Linux one's interfaces exist: `statx`
-  is not needed, `stat` is), `UnixConstants`, network interface
-  enumeration (needs `getifaddrs` in the C library first).
-- **jdk.attach, jdk.management, jdk.net, jdk.sctp**: attach over a Unix
-  socket in `/tmp` as on Linux; `OperatingSystemMXBean` from the
-  kernel's process details; `jdk.net` and `jdk.sctp` left out.
+**HotSpot.** `src/hotspot/os/freepascalos` started as `os/bsd` (POSIX,
+no `/proc`) and asks the system directly: memory sizes from `sysconf`
+and `sysinfo`, the processor count from `sched_getaffinity`, loaded
+modules from `dl_iterate_phdr`, thread CPU time from
+`pthread_getcpuclockid`, the current processor from `sched_getcpu`,
+thread names by `pthread_setname_np`, a thread's stack from
+`pthread_attr_get_np`, the system memory barrier by `membarrier`
+(`systemMemoryBarrier_freepascalos`), and at start
+`MemoryPolicyAllowWritableCode` for the code cache. Signals are
+`os/posix`'s (`JVM_handle_freepascalos_signal`), with
+`os_cpu/freepascalos_x86` from `linux_x86` (the same `gregs` layout):
+implicit null checks, stack banging with the yellow, red and reserved
+zones, safepoint polls. The shared code knows `FREEPASCALOS`
+(`-DFREEPASCALOS`; `FREEPASCALOS_ONLY`/`NOT_FREEPASCALOS` in
+`macros.hpp`) wherever it chose between Linux, BSD and AIX (semaphores,
+`globalDefinitions_gcc.hpp`, park, the attach listener's `SO_PEERCRED`).
 
-The package stays out of `ports/image.list`: the JDK is about 300 MB,
+**The class library takes Linux's sources.** The system offers the
+interfaces java.base's Linux code uses - epoll, inotify, the mount table
+(`setmntent` of `/proc/mounts`, which the C library makes from the
+kernel's list), `sendfile`, `getifaddrs` and `SIOCGIF*` - so the
+module sources are searched `freepascalos`, then `linux`, then `unix`
+(`make/common/Modules.gmk`, `JdkNativeCompilation.gmk`), and the C
+guards `__linux__` also accept `__freepascalos__` where the system has
+the interface (about thirty files; Linux-only headers such as
+`linux/fs.h` and `/proc` paths stay Linux's: IPv6 is found with
+`getifaddrs`, not `/proc/net/if_inet6`). Inside the JDK,
+`jdk.internal.util.OperatingSystem` is `LINUX` and the module platform
+is `linux-amd64` (so jlink and the selector, file system and process
+classes pick Linux's); `os.name` is the system's own (`uname`:
+`FreePascalOS`) - games that look for Linux are started with
+`-Dos.name=Linux` (the Minecraft launcher does). Left out:
+`jdk.hotspot.agent` and `libjsound` (ALSA).
+
+**What the JDK found missing, added to the system** (not worked around
+in the port):
+
+- C library: `<mntent.h>` (`generic/mount-entries.cpp`), the `SIOCGIF*`
+  interface requests (`interface-addresses.cpp`, patch 0011),
+  `sysinfo`/`get_nprocs`/`get_phys_pages`, `iconv` (UTF-8, Latin-1,
+  Windows-1252, UTF-16/32 and UCS-2/4 with `//TRANSLIT` and `//IGNORE`),
+  `<malloc.h>` with `memalign`/`valloc`/`pvalloc`, `<sys/xattr.h>`
+  (ENOTSUP: no kernel extended attributes yet), `__xpg_strerror_r`,
+  `<netdb.h>` bringing `<netinet/in.h>` (patch 0012), the dynamic
+  linker accepting `DF_1_ORIGIN` (patch 0013), and sysconf's
+  `_SC_LEVEL*_CACHE_*` from CPUID's cache parameters
+  (`processor-caches.cpp`, patch 0014; LWJGL asks for the line size).
+- Kernel: `ControlGetReadableBytes` on a pipe's read end, which is
+  `FIONREAD`. The JDK's process reaper drains a finished child's output
+  by `available()`; with 0 the output of a quickly ending child was lost.
+- Launchers get `$ORIGIN/../lib` as on Linux (`LauncherCommon.gmk`).
+
+**Verification.** `make openjdk-test` (`scripts/test-openjdk.py`, KVM,
+not part of `make test`: the JDK is a long build) puts a JDK image and
+`tools/OpenJdkTest` (JdkCheck, a JNI library) on a second ext4 disk and
+runs java -version and the checks: threads (monitors, atomics, parking,
+virtual threads), the epoll selector, java.net.http against a server
+on the build machine, WatchService, ProcessBuilder (exit codes, pipes,
+merged error, quickly ending children), JNI with direct buffers and
+Unsafe, the file system provider (file stores, mapped files, locks),
+NetworkInterface with an IPv6 socket on `::1`, Serial, Parallel and G1
+under allocation, the interpreter, C1 alone and C2 alone giving the
+same results, implicit null checks and StackOverflowError (in
+interpreted and compiled code, and on a small thread). `OPENJDK_IMAGE`
+names the image (default: the port's stage); `OPENJDK_TEST_ONLY`
+picks checks. With `LWJGL_JAR` (LWJGL's core jar) and optionally
+`LWJGL_NATIVES`, LwjglCheck runs LWJGL's Java side as the launcher
+starts games: native memory, a C function by `dlsym`, and a Java
+closure called from C (LWJGL 3.4.3 on Java 25 goes through the JDK's
+foreign function interface for both).
+
+The package stays out of `ports/image.list`: the JDK is about 270 MB,
 far more than the system disk's other ports; it is meant as its own
-package (`pkg install openjdk`) once it builds.
+package (`pkg install openjdk`).

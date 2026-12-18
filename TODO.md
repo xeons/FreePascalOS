@@ -3736,19 +3736,42 @@ What a Java VM asks of the system, and the port: docs/architecture/openjdk.md.
       reservations, madvise MADV_DONTNEED/MADV_FREE, writable code memory
       on request, low mmap hints, rlimits, getrusage/times, the main
       thread's stack, sched_getaffinity (ctest "vm support")
-- [ ] OpenJDK: the HotSpot OS layer `src/hotspot/os/freepascalos` (from
-      os/bsd, no /proc: the kernel's queries) and `os_cpu/freepascalos_x86`
-      (from linux_x86); the make and autoconf selections for
-      OPENJDK_TARGET_OS=freepascalos; java.base's freepascalos classes and
-      native code (epoll selector, inotify WatchService, jspawnhelper,
-      file system provider); jdk.attach and jdk.management. Not done in the
-      first session: thousands of lines of adaptation; configure succeeds
-      with ports/lang/openjdk's patches, the build stops at HotSpot
-- [ ] OpenJDK verification once it builds: java -version, threads, NIO
-      sockets against a host server, WatchService, ProcessBuilder, JNI,
-      G1 and Serial GC stress, -XX:+PrintCompilation hot loops, implicit
-      null checks and StackOverflowError caught, a jtreg tier1 subset;
-      an automated guest test and make target guarded by the JDK's presence
+- [x] OpenJDK 25 builds: HotSpot's `os/freepascalos` (from os/bsd, no
+      /proc) and `os_cpu/freepascalos_x86` (from linux_x86), the make and
+      autoconf selections for OPENJDK_TARGET_OS=freepascalos, the class
+      library on Linux's sources (epoll selector, inotify WatchService,
+      jspawnhelper, the file system provider over the mount table,
+      NetworkInterface over getifaddrs and SIOCGIF*), jdk.attach and
+      jdk.management; C library: mntent, SIOCGIF* requests, sysinfo,
+      iconv, malloc.h, sys/xattr.h, `__xpg_strerror_r`, sysconf's cache
+      names, DF_1_ORIGIN; kernel: FIONREAD on pipes
+- [x] OpenJDK verified in the guest (make openjdk-test, KVM): java -version,
+      threads and virtual threads, the epoll selector, java.net.http to the
+      host, WatchService, ProcessBuilder, JNI with direct buffers and
+      Unsafe, the file system provider, NetworkInterface with IPv6, Serial,
+      Parallel and G1 under allocation, the interpreter, C1 and C2 alone,
+      implicit null checks, StackOverflowError; with LWJGL_JAR, LWJGL
+      3.4.3's Java side (FFM downcalls and upcalls, native memory)
+- [ ] `make port-openjdk` end to end from the source archive (the port's
+      patches were exported from the tree that was built and tested, but
+      the package build itself has not been run), then the package in a
+      repository (`pkg install openjdk`; about 270 MB, kept out of
+      ports/image.list)
+- [ ] A jtreg tier1 subset of the JDK's own tests in the guest
+- [ ] OpenJDK features left out: JFR (needs per-thread CPU sampling
+      signals and /proc-like queries), JVMCI, ZGC (multi-mapping of the
+      heap), the serviceability agent (jdk.hotspot.agent: ptrace-style
+      access to another process), javax.sound (libjsound needs ALSA: a
+      backend on the system's sound instead), AWT with a display (headless
+      only: a toolkit on the display server)
+- [ ] Kernel extended attributes (getxattr and friends fail with ENOTSUP;
+      UserDefinedFileAttributeView needs them), a block device size
+      request (BLKGETSIZE64 for FileChannel.size on devices), per-interface
+      byte counters (os_perf's network utilization), and the program's own
+      path (readlink of /proc/self/exe; the launcher falls back to argv[0]
+      and PATH)
+- [ ] FIONREAD on the console (System.in.available() on the terminal
+      says 0; pipes and sockets answer)
 - [x] Byte-range fcntl record locks with F_GETLK and EDEADLK, nanosecond
       futex/nanosleep timeouts, per-thread affinity and sched_getcpu,
       MAP_SHARED | MAP_ANONYMOUS across fork, sendfile, copy_file_range,

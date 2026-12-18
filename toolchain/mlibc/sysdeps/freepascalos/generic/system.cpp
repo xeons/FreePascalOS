@@ -139,6 +139,10 @@ int Sysdeps<Sysconf>::operator()(int num, long *ret) {
 			*ret = 1024;
 			return 0;
 		default:
+			if (fpos::is_cache_name(num)) {
+				*ret = fpos::cache_parameter(num);
+				return 0;
+			}
 			return EINVAL;
 	}
 }

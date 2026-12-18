@@ -1353,5 +1353,9 @@ what a Java VM asks of the system, the audit against the kernel and C library, t
   - [What a Java VM asks of the system](architecture/openjdk.md#what-a-java-vm-asks-of-the-system)
   - [The audit, and what was done](architecture/openjdk.md#the-audit-and-what-was-done)
   - [Porting OpenJDK](architecture/openjdk.md#porting-openjdk)
+    - HotSpot ([in Porting OpenJDK](architecture/openjdk.md#porting-openjdk))
+    - The class library takes Linux's sources ([in Porting OpenJDK](architecture/openjdk.md#porting-openjdk))
+    - What the JDK found missing, added to the system ([in Porting OpenJDK](architecture/openjdk.md#porting-openjdk))
+    - Verification ([in Porting OpenJDK](architecture/openjdk.md#porting-openjdk))
 
 <!-- index:end -->

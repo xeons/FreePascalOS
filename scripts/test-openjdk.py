@@ -30,7 +30,12 @@ with root on the serial console (KVM, 4 processors, 3 GiB) and runs
     table, mapped files, locks), NetworkInterface;
   - the garbage collectors (Serial, Parallel, G1) under allocation;
   - C1 alone, C2 alone and the interpreter alone giving the same
-    results, implicit null checks and StackOverflowError.
+    results, implicit null checks and StackOverflowError;
+  - with LWJGL_JAR (LWJGL's core jar, e.g. Minecraft's
+    lwjgl-3.4.3-mojang.jar): LwjglCheck, LWJGL's Java side on its
+    natives (native memory, a C call by dlsym, a closure), run as the
+    launcher runs games (-Dos.name=Linux). LWJGL_NATIVES: a folder of
+    natives to put on the disk (else /usr/local/lib/lwjgl/3.4.3).
 
     test-openjdk.py <esp-directory> <system-disk-image> [<jdk-image>]
 
@@ -85,6 +90,15 @@ os.makedirs(checks_directory)
 shutil.copytree(jdk_image, os.path.join(content, 'jdk'), symlinks=True)
 subprocess.run([os.path.join(boot_jdk, 'bin', 'javac'), '--release', '25', '-d', checks_directory,
                 os.path.join(source_directory, 'tools', 'OpenJdkTest', 'JdkCheck.java')], check=True)
+lwjgl_jar = os.environ.get('LWJGL_JAR', '')
+lwjgl_natives = os.environ.get('LWJGL_NATIVES', '')
+if lwjgl_jar:
+    shutil.copy(lwjgl_jar, os.path.join(checks_directory, 'lwjgl.jar'))
+    subprocess.run([os.path.join(boot_jdk, 'bin', 'javac'), '--release', '25', '-cp', lwjgl_jar,
+                    '-d', checks_directory,
+                    os.path.join(source_directory, 'tools', 'OpenJdkTest', 'LwjglCheck.java')], check=True)
+    if lwjgl_natives:
+        shutil.copytree(lwjgl_natives, os.path.join(checks_directory, 'lwjgl-natives'))
 include_directories = [os.path.join(jdk_image, 'include')] + \
     [d for d in glob.glob(os.path.join(jdk_image, 'include', '*')) if os.path.isdir(d)]
 subprocess.run([compiler, '-shared', '-fPIC', '-O2', '-o', os.path.join(checks_directory, 'libjnicheck.so')] +
@@ -306,6 +320,13 @@ run_check('nullchecks', '-XX:-TieredCompilation')
 run_check('nullchecks', '-XX:TieredStopAtLevel=1')
 run_check('stackoverflow')
 run_check('stackoverflow', '-XX:-TieredCompilation')
+if lwjgl_jar and (not only or 'lwjgl' in only):
+    natives = volume + '/check/lwjgl-natives' if lwjgl_natives else '/usr/local/lib/lwjgl/3.4.3'
+    for options in ['', '-XX:-TieredCompilation']:
+        output = shell(java + ' ' + options + ' -Dos.name=Linux -Dorg.lwjgl.librarypath=' + natives +
+                       ' -Dorg.lwjgl.system.allocator=system --enable-native-access=ALL-UNNAMED'
+                       ' -cp lwjgl.jar:. LwjglCheck', 300)
+        check('lwjgl' + (' (' + options + ')' if options else ''), 'CHECK lwjgl ok' in output, output)
 
 type_on_serial(b'poweroff\r')
 qemu_ended = True

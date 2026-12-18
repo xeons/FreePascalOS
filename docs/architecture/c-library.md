@@ -396,6 +396,20 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   process's affinity, `pthread_{get,set}affinity_np` and `sched_getcpu`
   (`affinity.cpp`); `membarrier` (`memory-barrier.cpp`) and `getifaddrs`
   (`interface-addresses.cpp`). See docs/architecture/openjdk.md.
+- **What OpenJDK asked for**: the mount table (`mount-entries.cpp`:
+  `setmntent` of `/proc/mounts`, `/proc/self/mounts` or `/etc/mtab`
+  gives a seekable stream of the kernel's mounts in Linux's format;
+  `getmntent_r`, `addmntent`, `hasmntopt`); Linux's `SIOCGIF*` requests
+  on a socket (`interface-addresses.cpp`, the numbers in patch 0011);
+  `sysinfo`, `get_nprocs`, `get_phys_pages` (`system.cpp`); `iconv`
+  (`iconv.cpp`: UTF-8, ASCII, Latin-1, Windows-1252, UTF-16, UCS-2,
+  UTF-32, UCS-4, `WCHAR_T`; `//TRANSLIT`, `//IGNORE`); `<malloc.h>`,
+  `__xpg_strerror_r` (`glibc-names.cpp`); `<sys/xattr.h>`
+  (`extended-attributes.cpp`: ENOTSUP for a file that exists, as on a
+  file system without them); sysconf's `_SC_LEVEL*_CACHE_*`
+  (`processor-caches.cpp`, CPUID leaf 4 or 0x8000001D; the names in
+  patch 0014); `FIONREAD` on a pipe (`ControlGetReadableBytes`). The
+  dynamic linker takes `DF_1_ORIGIN` (patch 0013).
 - **Threads**: mlibc makes the TCB and TLS; `PrepareStack` maps the
   stack with a guard page below and leaves the start routine, the TCB
   and the argument on it; `Clone` starts a kernel thread there with

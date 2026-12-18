@@ -63,6 +63,7 @@ libc_sources += files(
 	'generic/file-copies.cpp',
 	'generic/interface-addresses.cpp',
 	'generic/memory-barrier.cpp',
+	'generic/processor-caches.cpp',
 	'generic/mount-entries.cpp',
 	'generic/glibc-names.cpp',
 	'generic/extended-attributes.cpp',

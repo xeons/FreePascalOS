@@ -521,8 +521,20 @@ static void test_pipe_readable_bytes(void) {
 	close(ends[0]);
 }
 
+/* The processor's caches by sysconf (LWJGL asks for the line size). */
+static void test_processor_caches(void) {
+	long line = sysconf(_SC_LEVEL1_DCACHE_LINESIZE);
+	long size = sysconf(_SC_LEVEL1_DCACHE_SIZE);
+	long level2 = sysconf(_SC_LEVEL2_CACHE_SIZE);
+	/* 0 for caches the processor does not describe (some emulated ones). */
+	int described = line >= 16 && (line & (line - 1)) == 0 && size >= 1024 && level2 >= size;
+	int undescribed = line == 0 && size == 0;
+	CHECK(described || undescribed, "L1 data line %ld, size %ld, L2 %ld", line, size, level2);
+}
+
 void test_system_extras(void) {
 	test_pipe_readable_bytes();
+	test_processor_caches();
 	test_avx_state();
 	test_socket_options();
 	test_file_copies();

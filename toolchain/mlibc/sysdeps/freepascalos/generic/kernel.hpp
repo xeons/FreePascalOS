@@ -67,4 +67,9 @@ long milliseconds_of(const struct timespec *timeout);
 bool is_interface_request(unsigned long request);
 int interface_request(int fd, unsigned long request, void *arg);
 
+// sysconf's _SC_LEVEL*_CACHE_* names: the processor's caches
+// (processor-caches.cpp); 0 for one it does not describe.
+bool is_cache_name(int name);
+long cache_parameter(int name);
+
 } // namespace fpos

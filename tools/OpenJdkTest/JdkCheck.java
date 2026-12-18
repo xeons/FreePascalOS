@@ -23,8 +23,13 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -345,18 +350,15 @@ public class JdkCheck {
     // ProcessBuilder (posix_spawn through jspawnhelper), pipes and exit codes.
     static void process() throws Exception {
         String plain = outputOf(new ProcessBuilder("/bin/echo", "plain"));
-        StringBuilder repeats = new StringBuilder();
-        for (int i = 0; i < 4; i++) {
-            repeats.append(outputOf(new ProcessBuilder("/bin/echo", "again" + i))).append(' ');
-            repeats.append(outputOf(new ProcessBuilder("/bin/printf", "p" + i))).append(' ');
-            repeats.append(outputOf(new ProcessBuilder("/bin/uname"))).append(' ');
+        // A child that ends at once: its output is drained from the pipe
+        // by FIONREAD when the reaper sees it end.
+        int quickOutputs = 0;
+        for (int i = 0; i < 8; i++) {
+            if (("again" + i + "/0").equals(outputOf(new ProcessBuilder("/bin/echo", "again" + i)))) {
+                quickOutputs++;
+            }
         }
-        System.out.println("process: repeats " + repeats);
         String merged = outputOf(new ProcessBuilder("/bin/sh", "-c", "echo out; echo err 1>&2").redirectErrorStream(true));
-        String viaShell = outputOf(new ProcessBuilder("/bin/sh", "-c", "/bin/echo viashell"));
-        String catFile = outputOf(new ProcessBuilder("/bin/cat", "/etc/hosts"));
-        String printf = outputOf(new ProcessBuilder("/bin/printf", "printed"));
-        System.out.println("process: via shell '" + viaShell + "', cat file '" + catFile + "', printf '" + printf + "'");
         Process echo = new ProcessBuilder("/bin/echo", "from", "a", "child").redirectErrorStream(true).start();
         String output;
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(echo.getInputStream()))) {
@@ -378,8 +380,7 @@ public class JdkCheck {
         String envOutput = new String(envProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
         envProcess.waitFor();
         long pid = ProcessHandle.current().pid();
-        System.out.println("process: plain '" + plain + "', merged '" + merged.replace('\n', '|') + "'");
-        expect("process", "plain/0".equals(plain) && merged.contains("out") && merged.contains("err")
+        expect("process", "plain/0".equals(plain) && quickOutputs == 8 && merged.contains("out") && merged.contains("err")
                 && "from a child".equals(output) && echoExit == 0 && failingExit == 7
                 && "piped text".equals(catOutput) && "forty-two".equals(envOutput) && pid > 0,
                 "echo '" + output + "' " + echoExit + ", sh " + failingExit + ", cat '" + catOutput + "', env '"
@@ -664,8 +665,14 @@ public class JdkCheck {
         List<String> names = new ArrayList<>();
         boolean loopback = false;
         boolean withAddress = false;
+        boolean withIpv6 = false;
         for (NetworkInterface item : Collections.list(NetworkInterface.getNetworkInterfaces())) {
             names.add(item.getName() + (item.isUp() ? "+" : "-") + item.getInterfaceAddresses().size());
+            for (InterfaceAddress address : item.getInterfaceAddresses()) {
+                if (address.getAddress() instanceof Inet6Address) {
+                    withIpv6 = true;
+                }
+            }
             if (item.isLoopback() && item.isUp()) {
                 loopback = true;
             }
@@ -673,6 +680,15 @@ public class JdkCheck {
                 withAddress = true;
             }
         }
-        expect("interfaces", loopback && withAddress, names.toString());
+        // IPv6 too: a socket to the loopback's ::1.
+        boolean ipv6Socket = false;
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("::1"));
+             Socket client = new Socket(InetAddress.getByName("::1"), server.getLocalPort());
+             Socket accepted = server.accept()) {
+            client.getOutputStream().write(6);
+            ipv6Socket = accepted.getInputStream().read() == 6;
+        }
+        expect("interfaces", loopback && withAddress && withIpv6 && ipv6Socket,
+                names + ", IPv6 addresses " + withIpv6 + ", IPv6 socket " + ipv6Socket);
     }
 }
