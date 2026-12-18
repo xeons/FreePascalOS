@@ -3848,3 +3848,33 @@ Minecraft launcher: docs/architecture/java-games.md.
       call ABI for ELF programs, glibc-built binaries and their loader),
       an X11 server or a bridge from X11 onto the display server, and
       ports of GTK3 and its stack and of CEF/Chromium
+
+## RetroArch and emulation
+
+- [x] libretro cores as ports (`ports/emulators`, docs/architecture/libretro-cores.md):
+      cores in /usr/local/lib/libretro, libretro-core-info's .info files,
+      upstream's Makefiles through `ports/helpers/libretro-core.sh`; the
+      headless test frontend `tools/LibretroRunner` (libretro-run) and
+      `make libretro-test` on freely licensed test content
+- [ ] More open cores: Mupen64Plus-Next (its GLideN64 and ParaLLEl-RDP
+      renderers want OpenGL or Vulkan contexts from the frontend; the
+      angrylion software renderer first), SwanStation, PPSSPP, DeSmuME
+      (its Makefile links -lGL unconditionally on unix), Flycast,
+      clownmdemu (Sega CD and 32X; git submodules as extra sources),
+      ScummVM, TIC-80, DOSBox Pure's 3dfx Voodoo through OpenGL, Dolphin
+      and MAME (long builds; packages only)
+- [ ] Cores under non-commercial licences (Snes9x, Genesis Plus GX,
+      PicoDrive, FinalBurn Neo, MAME 2003-Plus): a licence category in
+      `ports/licenses.txt` that ports may carry but `image.list`, lint and
+      image installation refuse, then the ports, packages only
+- [ ] The OpenGL renderers of the cores that have them (Beetle PSX HW,
+      melonDS, DOSBox Pure's Voodoo) once the frontend's contexts are
+      tested; Mesa has no libGL, so cores that link -lGL need it or a
+      patch to load GL through `get_proc_address`
+- [ ] Test content for the cores that are only loaded today: a Virtual Boy
+      program, and the Lynx, PlayStation and Saturn cores (firmware
+      nobody may ship: a check that they start and stop at the missing
+      BIOS)
+- [ ] AArch64: the cores build for it in principle (the recompilers
+      that are x86-64 only - BlastEm's - stay interpreters or are left
+      out); not built or tested yet

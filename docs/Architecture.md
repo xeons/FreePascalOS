@@ -1163,6 +1163,17 @@ libwebview, the browser, the browser process model
   - Tests ([in Browser process model](architecture/browser.md#browser-process-model))
   - Not yet ([in Browser process model](architecture/browser.md#browser-process-model))
 
+### [libretro cores](architecture/libretro-cores.md)
+
+Emulators as libretro cores (ports/emulators): where they install, how they are built from upstream's Makefiles, the licence policy (open licences on the system disk, non-commercial ones never), the recompilers' memory policy, and the headless test frontend libretro-run with its freely licensed test content
+
+- [Layout](architecture/libretro-cores.md#layout)
+- [Building](architecture/libretro-cores.md#building)
+- [Recompilers and the memory policy](architecture/libretro-cores.md#recompilers-and-the-memory-policy)
+- [Licences](architecture/libretro-cores.md#licences)
+- [The test frontend: libretro-run](architecture/libretro-cores.md#the-test-frontend-libretro-run)
+- [The cores](architecture/libretro-cores.md#the-cores)
+
 ### [The AArch64 port](architecture/aarch64.md)
 
 ARM64 boot, discovery, memory, exceptions, device tree, Raspberry Pi 4 and 5
