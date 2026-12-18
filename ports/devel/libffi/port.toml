@@ -1,0 +1,55 @@
+[port]
+name = "libffi"
+version = "3.5.2"
+revision = 0
+summary = "Calls to functions whose signatures are known only at run time, and closures"
+description = """
+libffi calls a C function described at run time (its argument and
+result types) and makes closures: functions any C code can call that
+land in an interpreter's or a virtual machine's handler. LWJGL links it
+into liblwjgl.so for its dynamic calls and the callbacks Java code
+gives to C libraries (GLFW's key and window callbacks, OpenAL's events).
+This port installs the static library, built position independent to be
+linked into shared libraries, its headers and pkg-config file.
+"""
+homepage = "https://sourceware.org/libffi/"
+license = "MIT"
+license_files = ["LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["devel"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+The system lets no memory be writable and executable at once, and makes
+anonymous memory executable only for programs that ask. Closures use
+libffi's static trampolines (FFI_EXEC_STATIC_TRAMP, as on Linux): the
+trampoline code is the library's own, mapped read-execute from the file
+it was loaded from (found with dl_iterate_phdr where Linux reads
+/proc/self/maps) next to a writable page of their parameters, or, if
+that file cannot be mapped, from a temporary file the code is written to;
+the closures themselves are ordinary writable memory.
+"""
+
+[[sources]]
+url = "https://github.com/libffi/libffi/releases/download/v3.5.2/libffi-3.5.2.tar.gz"
+sha256 = "f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc"
+size = 1423124
+extract_dir = "libffi-3.5.2"
+
+[dependencies]
+host = ["make"]
+provides = ["libffi"]
+
+[build]
+system = "autotools"
+toolchain = "c"
+configure_args = [
+    "--enable-static",
+    "--disable-shared",
+    "--with-pic",
+    "--disable-docs",
+    "--disable-multi-os-directory",
+]
+
+[install]
+remove = ["share/info/*", "share/man/*"]

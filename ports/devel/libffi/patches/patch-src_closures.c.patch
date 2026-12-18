@@ -1,0 +1,15 @@
+--- a/src/closures.c
++++ b/src/closures.c
+@@ -134,6 +134,12 @@
+    another executable.  */
+ #  define FFI_MMAP_EXEC_WRIT 1
+ #  define HAVE_MNTENT 1
++# endif
++# if defined(__freepascalos__)
++/* FreePascalOS lets no page be writable and executable at once: closures
++   are writable memory and their code the static trampolines (tramp.c),
++   mapped from a file.  */
++#  define FFI_MMAP_EXEC_WRIT 1
+ # endif
+ # if defined(__CYGWIN__) || defined(_WIN32) || defined(__OS2__)
+ /* Windows systems may have Data Execution Protection (DEP) enabled,
