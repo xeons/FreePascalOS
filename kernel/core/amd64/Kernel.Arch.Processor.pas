@@ -40,6 +40,7 @@ implementation
 uses
   Runtime.Text,
   Kernel.Arch.Cpu,
+  Kernel.Arch.ContextSwitch,
   Kernel.Arch.DescriptorTables,
   Kernel.Arch.InterruptTable,
   Kernel.Arch.ProcessorBlock,
@@ -99,6 +100,7 @@ var
   Processor: PProcessor;
 begin
   EnableFloatingPointExceptions;
+  ArchEnableExtendedState;
   Processor := InitializeBootProcessorBlock(ReadInitialApicId);
   InitializeBootDescriptorTables(Processor^.DescriptorTables);
   { After the segment registers were reloaded (which clears GS). }

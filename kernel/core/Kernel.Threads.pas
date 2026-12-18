@@ -52,9 +52,10 @@ const
     every processor. }
   AllProcessors = High(QWord);
 
-  { The floating point and SIMD register image (x86-64: FXSAVE's, 512
-    bytes; AArch64: V0-V31, FPCR, FPSR), which needs 16-byte alignment;
-    the field holds 15 spare bytes to align it in. }
+  { The floating point and SIMD register image (x86-64: XSAVE's, or
+    FXSAVE's on processors without it; AArch64: V0-V31, FPCR, FPSR),
+    which needs 64-byte alignment; the field holds 63 spare bytes to
+    align it in. }
   FpuStateSize = ArchFpuStateSize;
 
 type
@@ -223,7 +224,7 @@ type
 
     { The thread's floating point and SSE registers while it does not
       run (see FpuStateArea). }
-    FpuState: array[0..FpuStateSize + 15] of Byte;
+    FpuState: array[0..FpuStateSize + 63] of Byte;
     { Its debug registers (a debugger's watchpoints), loaded while it
       runs if they enable any (Kernel.Scheduler). }
     DebugRegisters: TArchDebugRegisters;
@@ -243,7 +244,8 @@ type
     OwnedMutexes: Pointer;
   end;
 
-{ The 16-byte aligned FXSAVE area inside Thread^.FpuState. }
+{ The 64-byte aligned register image inside Thread^.FpuState (XSAVE
+  needs 64, FXSAVE 16). }
 function FpuStateArea(Thread: PThreadControlBlock): Pointer;
 
 function ThreadFromSchedulerLink(Entry: PListEntry): PThreadControlBlock;
@@ -276,7 +278,7 @@ end;
 
 function FpuStateArea(Thread: PThreadControlBlock): Pointer;
 begin
-  Result := Pointer((PtrUInt(@Thread^.FpuState[0]) + 15) and not PtrUInt(15));
+  Result := Pointer((PtrUInt(@Thread^.FpuState[0]) + 63) and not PtrUInt(63));
 end;
 
 function ThreadFromSchedulerLink(Entry: PListEntry): PThreadControlBlock;

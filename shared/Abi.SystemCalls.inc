@@ -1518,49 +1518,52 @@ const
     root, a folder's policy for its owner. }
   CallEncryptionRequest = 321;
 
-  { --- Processor state (322-) ------------------------------------------ }
+  { 322: CallDescribeKeyCharacter (the keyboard calls, being added on
+    another branch). }
+
+  { --- Processor state (323-) ------------------------------------------ }
 
   { (ContextAddress, FloatingPointStateAddress or 0): CallContinue that
     also loads the floating point and vector registers from the image
     at FloatingPointStateAddress (an exception's or a signal's record
-    names one: AbiFloatingPointStateSize bytes, x86-64 FXSAVE's layout,
+    names one: AbiFloatingPointStateSize bytes, x86-64 XSAVE's layout,
     AArch64 V0-V31, FPCR, FPSR). The control and status values are
     taken as far as the processor allows them (MXCSR's reserved bits
     cleared). Does not return. }
-  CallContinueWithState = 322;
+  CallContinueWithState = 323;
   { (Who, UsageAddress): getrusage: the processor time and the most
     memory of the calling process (ResourceUsageSelf: its threads, the
     ended ones too), of the calling thread (ResourceUsageThread) or of
     the children it has waited for and theirs (ResourceUsageChildren),
     as a TAbiResourceUsage. }
-  CallGetResourceUsage = 323;
+  CallGetResourceUsage = 324;
   { (Address, ExpectedValue, Nanoseconds or -1): CallWaitOnAddress with
     the timeout in nanoseconds (-1: none), to the clock's precision. }
-  CallWaitOnAddressFor = 324;
+  CallWaitOnAddressFor = 325;
   { (Nanoseconds, RemainingAddress or 0): sleeps that long, to the
     clock's precision; ErrorInterrupted when a signal or the end of the
     process cuts it short, and then the nanoseconds left (a QWord) at
     RemainingAddress. }
-  CallSleepFor = 325;
+  CallSleepFor = 326;
   { (ThreadId or 0, BufferAddress, ByteCount): the processors one thread
     of the calling process may run on, as CallGetAffinitySet gives a
     process's (0: the calling thread). ErrorNoSuchProcess for an id that
     is no thread of the process. Returns the size of the kernel's sets. }
-  CallGetThreadAffinitySet = 326;
+  CallGetThreadAffinitySet = 327;
   { (ThreadId or 0, BufferAddress, ByteCount): sets it, for that thread
     alone (setting the process's affinity sets every thread's again).
     ErrorInvalidArgument if it names no online processor. }
-  CallSetThreadAffinitySet = 327;
+  CallSetThreadAffinitySet = 328;
   { (): the index of the processor the calling thread runs on (it may
     be moved right after). }
-  CallGetCurrentProcessor = 328;
+  CallGetCurrentProcessor = 329;
   { (Scope): a memory barrier on every processor running a thread of
     the calling process (MemoryBarrierProcess) or on all of them
     (MemoryBarrierAllProcessors): each was interrupted and answered
     before the call returns (membarrier). }
-  CallMemoryBarrier = 329;
+  CallMemoryBarrier = 330;
 
-  CallCount = 330;
+  CallCount = 331;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -1939,8 +1942,10 @@ const
   { V0-V31, then FPCR and FPSR. }
   AbiFloatingPointStateSize = 528;
 {$else}
-  { The FXSAVE area. }
-  AbiFloatingPointStateSize = 512;
+  { The XSAVE area in its standard layout: FXSAVE's 512 bytes (all a
+    processor without XSAVE fills), the XSAVE header, then AVX's upper
+    halves of YMM0-15 at 576. }
+  AbiFloatingPointStateSize = 1024;
 {$endif}
 
   { "Leave unchanged" for CallSetUserIds and CallSetGroupIds. }

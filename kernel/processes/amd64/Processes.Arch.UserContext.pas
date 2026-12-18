@@ -60,8 +60,10 @@ function RestoreUserContext(Frame: PTrapFrame; const Context: TAbiContext): Long
   return address), as if called. }
 procedure EnterExceptionDispatcher(Frame: PTrapFrame; Dispatcher, RecordAddress, ReturnSlot: QWord);
 
-{ Makes an FXSAVE image from a program safe for FXRSTOR, which faults
-  on MXCSR bits the processor does not have: they are cleared. }
+{ Makes a register image from a program safe for FXRSTOR / XRSTOR,
+  which fault on MXCSR bits the processor does not have (they are
+  cleared) and on an XSAVE header with components not enabled or
+  reserved bits set (ArchSanitizeExtendedHeader). }
 procedure SanitizeFloatingPointState(Image: Pointer);
 
 implementation
@@ -218,18 +220,19 @@ const
   { What MXCSR_MASK 0 means (processors before it was reported). }
   DefaultMxcsrMask = $FFBF;
 var
-  Current: array[0..ArchFpuStateSize + 15] of Byte;
+  Current: array[0..ArchFpuStateSize + 63] of Byte;
   CurrentImage: Pointer;
   Mask: LongWord;
 begin
   { The processor's own mask, from an image of the current registers. }
-  CurrentImage := Pointer((PtrUInt(@Current[0]) + 15) and not PtrUInt(15));
+  CurrentImage := Pointer((PtrUInt(@Current[0]) + 63) and not PtrUInt(63));
   ArchSaveFpuState(CurrentImage);
   Mask := PLongWord(PByte(CurrentImage) + MxcsrMaskOffset)^;
   if Mask = 0 then
     Mask := DefaultMxcsrMask;
   PLongWord(PByte(Image) + MxcsrOffset)^ := PLongWord(PByte(Image) + MxcsrOffset)^ and Mask;
   PLongWord(PByte(Image) + MxcsrMaskOffset)^ := Mask;
+  ArchSanitizeExtendedHeader(Image);
 end;
 
 procedure EnterExceptionDispatcher(Frame: PTrapFrame; Dispatcher, RecordAddress, ReturnSlot: QWord);

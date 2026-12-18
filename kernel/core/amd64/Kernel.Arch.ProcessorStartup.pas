@@ -70,6 +70,7 @@ uses
   Memory.PhysicalPages,
   Memory.Arch.PageTables,
   Kernel.Arch.Cpu,
+  Kernel.Arch.ContextSwitch,
   Kernel.Arch.DescriptorTables,
   Kernel.Arch.InterruptTable,
   Kernel.Arch.ProcessorBlock,
@@ -213,6 +214,7 @@ end;
 
 procedure InitializeThisSecondaryProcessor(Processor: PProcessor);
 begin
+  ArchEnableExtendedState;
   WriteControlRegister3(KernelPageTableRoot);
   Processor^.ActiveAddressSpace := KernelPageTableRoot;
   InitializeDescriptorTables(Processor^.DescriptorTables, Processor^.InterruptStackArea);
@@ -227,6 +229,7 @@ end;
 
 procedure ReinitializeThisProcessor(Processor: PProcessor);
 begin
+  ArchEnableExtendedState;
   WriteControlRegister3(Processor^.ActiveAddressSpace);
   ReloadDescriptorTables(Processor^.DescriptorTables);
   ArchSetProcessorBlock(Processor);

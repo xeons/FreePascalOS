@@ -22,6 +22,9 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <sched.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -266,7 +269,93 @@ static void test_socket_options(void) {
 	close(listener);
 }
 
+/* --- AVX state across thread switches and signal handlers ------------- */
+
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <pthread.h>
+#include <signal.h>
+#include <freepascalos/syscall.h>
+
+static int avx_usable(void) {
+	unsigned int eax, ebx, ecx, edx;
+	if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx))
+		return 0;
+	/* AVX and OSXSAVE, and the system enabled the YMM state in XCR0. */
+	if (!(ecx & (1u << 28)) || !(ecx & (1u << 27)))
+		return 0;
+	unsigned int low, high;
+	__asm__ volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
+	return (low & 6) == 6;
+}
+
+/* YMM7 filled with Pattern, then read back after Rounds of short
+   sleeps - system calls straight from here, as any call into the C
+   library may use the vector registers itself. */
+static int ymm_survives(unsigned int pattern, int rounds) {
+	unsigned int in[8], out[8];
+	for (int i = 0; i < 8; i++)
+		in[i] = pattern + i;
+	__asm__ volatile("vmovdqu %0, %%ymm7" : : "m"(in) : "xmm7");
+	for (int i = 0; i < rounds; i++)
+		fpos_syscall2(FPOS_CALL_SLEEP_FOR, 20000, 0);
+	__asm__ volatile("vmovdqu %%ymm7, %0" : "=m"(out));
+	return memcmp(in, out, sizeof(in)) == 0;
+}
+
+static void *ymm_thread(void *argument) {
+	unsigned int pattern = (unsigned int)(uintptr_t)argument;
+	int good = 1;
+	for (int i = 0; i < 20; i++)
+		good &= ymm_survives(pattern + i * 16, 20);
+	return (void *)(uintptr_t)good;
+}
+
+static void clobber_ymm(int signal_number) {
+	(void)signal_number;
+	unsigned int junk[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+	__asm__ volatile("vmovdqu %0, %%ymm7" : : "m"(junk) : "xmm7");
+}
+
+static void test_avx_state(void) {
+	if (!avx_usable()) {
+		printf("ctest: system extras: no AVX here, its checks skipped\n");
+		return;
+	}
+	pthread_t threads[4];
+	for (int i = 0; i < 4; i++)
+		pthread_create(&threads[i], NULL, ymm_thread, (void *)(uintptr_t)(0x10000000u * (i + 1)));
+	int good = 1;
+	for (int i = 0; i < 4; i++) {
+		void *result = NULL;
+		pthread_join(threads[i], &result);
+		good &= result == (void *)1;
+	}
+	CHECK(good, "YMM registers survive thread switches");
+
+	/* A handler that uses YMM7 leaves the interrupted code's alone. */
+	struct sigaction action;
+	memset(&action, 0, sizeof(action));
+	action.sa_handler = clobber_ymm;
+	sigaction(SIGUSR1, &action, NULL);
+	unsigned int in[8], out[8];
+	for (int i = 0; i < 8; i++)
+		in[i] = 0xA5A50000u + i;
+	long thread_id = fpos_syscall0(FPOS_CALL_GET_THREAD_ID);
+	__asm__ volatile("vmovdqu %0, %%ymm7" : : "m"(in) : "xmm7");
+	/* The handler runs on the way back from this call. */
+	fpos_syscall3(FPOS_CALL_SEND_THREAD_SIGNAL, 0, thread_id, SIGUSR1);
+	__asm__ volatile("vmovdqu %%ymm7, %0" : "=m"(out));
+	CHECK(memcmp(in, out, sizeof(in)) == 0, "YMM7 kept across a signal handler (%#x %#x)", out[0], out[7]);
+	signal(SIGUSR1, SIG_DFL);
+}
+#else
+static void test_avx_state(void) {
+}
+#endif
+
 void test_system_extras(void) {
+	test_avx_state();
 	test_socket_options();
 	test_file_copies();
 	test_interface_addresses();

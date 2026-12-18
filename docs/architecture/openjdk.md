@@ -136,18 +136,62 @@ non-blocking connect and `SO_ERROR`, `statvfs`, `realpath`,
 `getpwuid_r`, `posix_spawn`, `fork`/`execve`/`waitpid`, pipes,
 `dlopen`/`dladdr`/`dl_iterate_phdr`, `nl_langinfo`, libstdc++.
 
-Still open (TODO.md, "OpenJDK and Minecraft"): byte-range `fcntl` locks
-(they lock the whole file per open file, `F_GETLK` always says
-unlocked); timeouts below a millisecond for futex waits and
-`nanosleep`; `SO_LINGER` and `IP_TOS` are accepted and ignored, and
-cannot be read back; affinity is per process, not per thread
-(`sched_setaffinity` of a thread id is `ESRCH`); `MAP_SHARED |
-MAP_ANONYMOUS` is private after `fork`; no `/proc`, so the port queries
-the kernel itself; no AVX state (no XSAVE), so HotSpot runs with
-`UseAVX=0`; no `sched_getcpu`; no `sendfile` or `copy_file_range`
-(FileChannel.transferTo falls back to reading and writing); no
-`getifaddrs` nor any way to list the network interfaces from C
-(NetworkInterface); no `membarrier` (HotSpot's fallback is used).
+The second round closed the rest (tests: "vm support" and the new
+"system extras" group, `toolchain/ctest/ctest-systemextras.c`):
+
+- **Record locks.** `fcntl` `F_SETLK`/`F_SETLKW`/`F_GETLK` are POSIX
+  record locks (`FileSystem.RecordLocks`): per process and byte range
+  (to the end with length 0), on the file's node so every open file of
+  it sees them, split and merged as ranges are taken and given back,
+  released when any descriptor of the file is closed
+  (`Processes.Handles`, the table's `OwnerProcessId`) and at exit.
+  A wait that would close a cycle of processes waiting for each other
+  fails with `EDEADLK`, as on Linux; `F_GETLK` reports the holder's
+  range and pid. ABI: `ControlSetRecordLock`/`ControlGetRecordLock`,
+  `TAbiRecordLock`. The flock-style whole-file locks are unchanged.
+- **Nanosecond timeouts.** The scheduler's sleep queue already kept
+  nanosecond deadlines; the waits now take them
+  (`WaitCurrentThreadUntilLocked`, `WaitForEventUntil`,
+  `WaitOnAddressUntil`) and two calls pass them through:
+  `CallWaitOnAddressFor` (futex waits, so condition variable timeouts and
+  `LockSupport.parkNanos`) and `CallSleepFor` (`nanosleep`, which
+  reports the time left when a signal cuts it short). poll and epoll
+  timeouts are milliseconds by definition.
+- **Thread affinity.** `CallGetThreadAffinitySet`/`CallSetThreadAffinitySet`
+  for one thread of the process: `sched_setaffinity` with a thread id
+  (0: the caller) and `pthread_{get,set}affinity_np` (mlibc patch 0009
+  declares them without the linux option); a process id still sets the
+  whole process. `sched_getcpu` is `CallGetCurrentProcessor`.
+- **Shared anonymous memory.** `MAP_SHARED | MAP_ANONYMOUS` makes an
+  anonymous mapped file (`CreateAnonymousMappedFile`): zero-filled pages
+  on first touch, never written back nor evicted, charged to the
+  system's commitment, mapped shared by the children `fork` makes.
+- **membarrier.** `CallMemoryBarrier` interrupts every processor running
+  the process (or all of them) and waits for each to answer - the
+  translation shootdown request with no pages - which is
+  `MEMBARRIER_CMD_PRIVATE_EXPEDITED`'s promise; `membarrier()` in
+  `<sys/membarrier.h>` with Linux's command numbers.
+- **sendfile, copy_file_range, getifaddrs** are in the C library
+  (`generic/file-copies.cpp`, `generic/interface-addresses.cpp`), the
+  copies through a buffer with Linux's offset semantics, `getifaddrs`
+  over `CallListNetworkInterfaces` with glibc's `struct ifaddrs`
+  (IPv4/IPv6 entries, netmasks, broadcast, `IFF_*` flags).
+- **SO_LINGER, IP_TOS, IPV6_TCLASS.** The kernel keeps them
+  (`SocketOptionLinger`, `SocketOptionTrafficClass`): the traffic class
+  is written into the IPv4 type of service byte and the IPv6 traffic
+  class of everything the socket sends (UDP, TCP, ICMP); linger with no
+  time resets the connection on close, with time the last close waits
+  until what was sent and the FIN are acknowledged.
+- **AVX.** The kernel turns XSAVE on (CR4.OSXSAVE, XCR0 = x87, SSE and
+  AVX where the processor has them, on every processor at start and
+  resume) and saves and restores the XSAVE image at thread switches;
+  signal and exception records carry it (`AbiFloatingPointStateSize`
+  is 1024 on x86-64, XSAVE's standard layout; the C library's
+  `ucontext` shows its first 512 bytes, FXSAVE's), so a handler's use
+  of the YMM registers does not reach the interrupted code. AVX-512's
+  components are not turned on: their image would not fit.
+
+No `/proc`: the port asks the kernel directly.
 
 ### Porting OpenJDK
 

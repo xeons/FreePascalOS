@@ -236,6 +236,7 @@ begin
       processor's. }
     PLongWord(Area + MxcsrOffset)^ := PLongWord(Area + MxcsrOffset)^ and MxcsrMask;
     PLongWord(Area + MxcsrMaskOffset)^ := MxcsrMask;
+    ArchSanitizeExtendedHeader(Area);
   end;
   Result := ErrorNone;
 end;

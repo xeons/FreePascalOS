@@ -368,8 +368,12 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   `pread`/`pwrite` are `CallReadAt`/`CallWriteAt` (the descriptor's
   offset untouched, so threads sharing it do not race), `preadv` and
   `pwritev` gather into one of them (an mlibc patch; mlibc had none).
-  `fsync`/`fdatasync` are `CallSyncHandle`: only that file's blocks. `flock` and `fcntl` record locks are the kernel's
-  whole-file locks.
+  `fsync`/`fdatasync` are `CallSyncHandle`: only that file's blocks. `flock` is the kernel's
+  whole-file locks; `fcntl` record locks (`F_SETLK`, `F_SETLKW`, `F_GETLK`)
+  are its POSIX byte-range locks (`ControlSetRecordLock`,
+  `FileSystem.RecordLocks`), with the range made absolute here.
+  `sendfile` and `copy_file_range` copy through a buffer
+  (`file-copies.cpp`).
 - **Memory**: `mmap`, `munmap` and `mprotect` pass the Linux `PROT_*`
   and `MAP_*` values to `CallMapMemory`, `CallUnmapMemory` and
   `CallProtectMapping` (Linux's semantics: across mappings, committing
@@ -388,8 +392,10 @@ pool's rounding to pages can wrap. C++ `operator new` throws
 - **Limits and usage** (`resources.cpp`): `getrlimit`/`setrlimit` over
   the kernel's limits, `getrusage` (`RUSAGE_SELF`, `RUSAGE_THREAD`,
   `RUSAGE_CHILDREN`) and `times` over `CallGetResourceUsage`;
-  `sched_getaffinity`/`sched_setaffinity` over the process affinity
-  (`affinity.cpp`). See docs/architecture/openjdk.md.
+  `sched_getaffinity`/`sched_setaffinity` over a thread's or the
+  process's affinity, `pthread_{get,set}affinity_np` and `sched_getcpu`
+  (`affinity.cpp`); `membarrier` (`memory-barrier.cpp`) and `getifaddrs`
+  (`interface-addresses.cpp`). See docs/architecture/openjdk.md.
 - **Threads**: mlibc makes the TCB and TLS; `PrepareStack` maps the
   stack with a guard page below and leaves the start routine, the TCB
   and the argument on it; `Clone` starts a kernel thread there with

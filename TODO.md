@@ -3749,24 +3749,13 @@ What a Java VM asks of the system, and the port: docs/architecture/openjdk.md.
       G1 and Serial GC stress, -XX:+PrintCompilation hot loops, implicit
       null checks and StackOverflowError caught, a jtreg tier1 subset;
       an automated guest test and make target guarded by the JDK's presence
-- [ ] Byte-range fcntl record locks owned by the process (F_SETLK on a
-      range, F_GETLK reporting the holder); today they lock the whole file
-      per open file and F_GETLK always says unlocked (FileChannel.lock of a
-      region)
-- [ ] Futex waits, nanosleep and condition variable timeouts below a
-      millisecond (CallWaitOnAddress and CallSleep take milliseconds;
-      LockSupport.parkNanos rounds up to 1 ms)
-- [ ] SO_LINGER and IP_TOS (and IPV6_TCLASS) in the kernel's sockets:
-      setsockopt accepts and ignores them, getsockopt fails
-- [ ] Per-thread affinity (sched_setaffinity/pthread_setaffinity_np of a
-      thread); sched_getcpu
-- [ ] MAP_SHARED | MAP_ANONYMOUS shared with fork's children (today
-      private)
-- [ ] sendfile and copy_file_range (FileChannel.transferTo); getifaddrs
-      or another way for C programs to list network interfaces and their
-      addresses (NetworkInterface); membarrier
-- [ ] AVX/AVX-512 state: XSAVE in the context switch and signal records
-      (CR4.OSXSAVE, XCR0), so HotSpot may use AVX2 (it runs with UseAVX=0
-      until then)
+- [x] Byte-range fcntl record locks with F_GETLK and EDEADLK, nanosecond
+      futex/nanosleep timeouts, per-thread affinity and sched_getcpu,
+      MAP_SHARED | MAP_ANONYMOUS across fork, sendfile, copy_file_range,
+      getifaddrs, membarrier, SO_LINGER and IP_TOS/IPV6_TCLASS, XSAVE/AVX
+      state in thread switches and signal records (ctest "vm support",
+      "system extras")
+- [ ] AVX-512 state (opmask, ZMM): XCR0 bits 5-7 and an image of about
+      2.7 KiB in threads and signal records; HotSpot uses AVX2 until then
 - [ ] The AArch64 C toolchain built and the ctest "vm support" group run
       there (the sysdeps' AArch64 context code was only syntax-checked)
