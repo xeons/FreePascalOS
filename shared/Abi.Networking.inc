@@ -266,6 +266,18 @@ const
   SocketOptionPassCredentials = 28;
   { Read only, local sockets: 1 while it listens (SO_ACCEPTCONN). }
   SocketOptionListening = 29;
+  { The traffic class of what is sent (IP_TOS, IPV6_TCLASS): the IPv4
+    header's type of service byte, IPv6's traffic class; 0-255, 0 at
+    first. An accepted connection takes its listener's. }
+  SocketOptionTrafficClass = 30;
+  { TCP (SO_LINGER): 0 (the default) closes in the background;
+    SocketLingerOn or N: with N = 0 closing the last handle resets the
+    connection, dropping what was not sent; with N > 0 (seconds, at most
+    High(LongInt)) it waits up to N seconds for what was sent to be
+    acknowledged and the FIN with it (it then goes on in the
+    background). }
+  SocketOptionLinger = 31;
+  SocketLingerOn = QWord(1) shl 32;
 
   { The groups one socket may join. }
   MaximumSocketMemberships = 8;

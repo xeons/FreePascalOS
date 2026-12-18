@@ -378,6 +378,10 @@ begin
     SocketOptionBroadcast: Value := Ord(Socket^.BroadcastAllowed);
     SocketOptionReuseAddress: Value := Ord(Socket^.ReuseAddress);
     SocketOptionTimeToLive: Value := Socket^.TimeToLive;
+    SocketOptionTrafficClass: Value := Socket^.TrafficClass;
+    SocketOptionLinger:
+      if Socket^.LingerSeconds >= 0 then
+        Value := Int64(SocketLingerOn) or Socket^.LingerSeconds;
     SocketOptionNonBlocking: Value := Ord(Socket^.NonBlocking);
     SocketOptionError:
       begin
@@ -436,6 +440,18 @@ begin
         Result := ErrorInvalidArgument
       else
         Socket^.TimeToLive := Byte(Value);
+    SocketOptionTrafficClass:
+      if (Value < 0) or (Value > 255) then
+        Result := ErrorInvalidArgument
+      else
+        Socket^.TrafficClass := Byte(Value);
+    SocketOptionLinger:
+      if Value = 0 then
+        Socket^.LingerSeconds := -1
+      else if (QWord(Value) and not QWord(SocketLingerOn)) > QWord(High(LongInt)) then
+        Result := ErrorInvalidArgument
+      else
+        Socket^.LingerSeconds := LongInt(QWord(Value) and High(LongInt));
     SocketOptionNonBlocking: Socket^.NonBlocking := Value <> 0;
     SocketOptionNoDelay: Socket^.NoDelay := Value <> 0;
     SocketOptionKeepAlive: Socket^.KeepAlive := Value <> 0;

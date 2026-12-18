@@ -98,6 +98,9 @@ type
     ReuseAddress: Boolean;
     NoDelay: Boolean;
     TimeToLive: Byte;
+    { SocketOptionTrafficClass and SocketOptionLinger (-1: off). }
+    TrafficClass: Byte;
+    LingerSeconds: LongInt;
     BoundInterface: PNetworkInterface;
     { IPv6 sockets: IPv6 traffic only (no v4-mapped IPv4). }
     Ipv6Only: Boolean;
@@ -218,6 +221,7 @@ begin
   Result^.Protocol := Protocol;
   Result^.Owner := Owner;
   Result^.TimeToLive := 64;
+  Result^.LingerSeconds := -1;
   Result^.MulticastHops := 1;
   Result^.MulticastLoop := True;
   Result^.KeepAliveIdleSeconds := 7200;

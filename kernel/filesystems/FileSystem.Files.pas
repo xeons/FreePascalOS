@@ -349,6 +349,7 @@ procedure RemapOwnerlessNodes(Volume: PVolume);
 implementation
 
 uses
+  FileSystem.RecordLocks,
   Runtime.Memory,
   Runtime.Text,
   Runtime.LinkedList,
@@ -1044,6 +1045,7 @@ procedure InitializeFileObjects;
 begin
   RegisterObjectType(FileObjectType, 'File', SizeOf(TOpenFile), @DeleteOpenFile);
   InitializeFileLocks;
+  InitializeRecordLocks;
 end;
 
 function WantsWriteAccess(Flags: LongWord): Boolean;

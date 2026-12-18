@@ -44,6 +44,10 @@ function PerformSetAffinity(ProcessId: QWord; Mask: QWord): Int64;
   the kernel's sets in bytes. }
 function PerformGetAffinitySet(ProcessId: QWord; Address: QWord; ByteCount: QWord): Int64;
 function PerformSetAffinitySet(ProcessId: QWord; Address: QWord; ByteCount: QWord): Int64;
+{ The same for one thread of the calling process (0: the caller). }
+function PerformGetThreadAffinitySet(ThreadId: QWord; Address: QWord; ByteCount: QWord): Int64;
+function PerformSetThreadAffinitySet(ThreadId: QWord; Address: QWord; ByteCount: QWord): Int64;
+function PerformGetCurrentProcessor: Int64;
 
 implementation
 
@@ -52,6 +56,7 @@ uses
   Kernel.Mutex,
   Kernel.ProcessorSets,
   Kernel.Processors,
+  Kernel.Scheduler,
   Processes.Process,
   Processes.Thread,
   Processes.Security,
@@ -116,6 +121,109 @@ end;
 function PerformSetAffinity(ProcessId: QWord; Mask: QWord): Int64;
 begin
   Result := -Int64(SetMaskOf(ProcessId, ProcessorSetFromBits(Mask)));
+end;
+
+type
+  TThreadSearch = record
+    ThreadId: QWord;
+    Found: PThread;
+  end;
+  PThreadSearch = ^TThreadSearch;
+
+procedure FindThread(Thread: PThread; Context: Pointer);
+var
+  Search: PThreadSearch;
+begin
+  Search := PThreadSearch(Context);
+  if (Search^.Found = nil) and Thread^.IsUserThread and (Thread^.ControlBlock.ThreadId = Search^.ThreadId) then
+  begin
+    ReferenceObject(Thread);
+    Search^.Found := Thread;
+  end;
+end;
+
+{ The thread of the calling process with that id (0: the caller),
+  referenced; nil if there is none. }
+function ReferenceOwnThread(ThreadId: QWord): PThread;
+var
+  Search: TThreadSearch;
+begin
+  if ThreadId = 0 then
+  begin
+    Result := CurrentThreadObject;
+    ReferenceObject(Result);
+    Exit;
+  end;
+  Search.ThreadId := ThreadId;
+  Search.Found := nil;
+  VisitProcessThreads(CurrentProcess, @FindThread, @Search);
+  Result := Search.Found;
+end;
+
+{ Copies Mask into ByteCount bytes at Address (zeros past the kernel's
+  set); returns the kernel's set size or minus an error. }
+function CopyMaskOut(const Mask: TProcessorSet; Address: QWord; ByteCount: QWord): Int64;
+var
+  Copied: QWord;
+  Zero: Byte;
+  Offset: QWord;
+begin
+  if ByteCount > MaximumAffinityBytes then
+    Exit(Failure(ErrorInvalidArgument));
+  Copied := ByteCount;
+  if Copied > SizeOf(Mask) then
+    Copied := SizeOf(Mask);
+  if (Copied > 0) and (CopyToUser(Address, @Mask, Copied) <> ErrorNone) then
+    Exit(Failure(ErrorBadAddress));
+  Zero := 0;
+  Offset := Copied;
+  while Offset < ByteCount do
+  begin
+    if CopyToUser(Address + Offset, @Zero, 1) <> ErrorNone then
+      Exit(Failure(ErrorBadAddress));
+    Inc(Offset);
+  end;
+  Result := SizeOf(Mask);
+end;
+
+function PerformGetThreadAffinitySet(ThreadId: QWord; Address: QWord; ByteCount: QWord): Int64;
+var
+  Thread: PThread;
+  Mask: TProcessorSet;
+begin
+  Thread := ReferenceOwnThread(ThreadId);
+  if Thread = nil then
+    Exit(Failure(ErrorNoSuchProcess));
+  Mask := ProcessorSetAnd(Thread^.ControlBlock.AffinityMask, OnlineProcessorSet);
+  DereferenceObject(Thread);
+  Result := CopyMaskOut(Mask, Address, ByteCount);
+end;
+
+function PerformSetThreadAffinitySet(ThreadId: QWord; Address: QWord; ByteCount: QWord): Int64;
+var
+  Thread: PThread;
+  Mask: TProcessorSet;
+  Copied: QWord;
+begin
+  Mask := EmptyProcessorSet;
+  Copied := ByteCount;
+  if Copied > SizeOf(Mask) then
+    Copied := SizeOf(Mask);
+  if (Copied > 0) and (CopyFromUser(@Mask, Address, Copied) <> ErrorNone) then
+    Exit(Failure(ErrorBadAddress));
+  if not ProcessorSetsIntersect(Mask, OnlineProcessorSet) then
+    Exit(Failure(ErrorInvalidArgument));
+  Thread := ReferenceOwnThread(ThreadId);
+  if Thread = nil then
+    Exit(Failure(ErrorNoSuchProcess));
+  SetThreadAffinitySet(@Thread^.ControlBlock, Mask);
+  DereferenceObject(Thread);
+  Result := SizeOf(Mask);
+end;
+
+function PerformGetCurrentProcessor: Int64;
+begin
+  Result := CurrentProcessorIndexOrZero;
 end;
 
 function PerformGetAffinitySet(ProcessId: QWord; Address: QWord; ByteCount: QWord): Int64;

@@ -59,6 +59,7 @@ void test_unix_sockets(void);
 void test_terminals(void);
 void test_file_io(void);
 void test_vm_support(void);
+void test_system_extras(void);
 void test_event_descriptors(void);
 void test_epoll(void);
 void test_inotify(void);

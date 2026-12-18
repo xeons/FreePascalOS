@@ -398,10 +398,10 @@ begin
 end;
 
 procedure WriteHeader(Header: PByte; TotalLength: LongWord; Source, Destination: TIpv4Address;
-  Protocol, TimeToLive: Byte; DontFragment: Boolean);
+  Protocol, TimeToLive, TypeOfService: Byte; DontFragment: Boolean);
 begin
   Header[0] := $45;
-  Header[1] := 0;
+  Header[1] := TypeOfService;
   WriteBigEndian16(Header + 2, Word(TotalLength));
   WriteBigEndian16(Header + 4, NextIpv4Identification(Source, Destination, Protocol));
   if DontFragment then
@@ -460,7 +460,8 @@ begin
     FreePacket(Packet);
     Exit(ErrorOutOfMemory);
   end;
-  WriteHeader(Header, Packet^.Length, Source, Destination, Protocol, TimeToLive, DontFragment);
+  WriteHeader(Header, Packet^.Length, Source, Destination, Protocol, TimeToLive, Packet^.TrafficClass,
+    DontFragment);
   Packet^.NetworkInterface := NetworkInterface;
   if NetworkInterface^.IsLoopback then
     TransmitInterfaceFrame(NetworkInterface, Packet)

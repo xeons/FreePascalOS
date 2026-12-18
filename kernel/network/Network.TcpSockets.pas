@@ -45,6 +45,10 @@ uses
 procedure DescribeTcpReadiness(Socket: PSocket; out IsReadable, IsWritable: Boolean);
 { The socket is being deleted. }
 procedure CloseTcpSocket(Socket: PSocket);
+{ SO_LINGER with time: before the last handle of Socket goes, sends the
+  FIN and waits (up to the linger time) until everything sent was
+  acknowledged. Call at passive level, holding nothing. }
+procedure LingerBeforeLastClose(Socket: PSocket);
 function ListenOnTcpSocket(Socket: PSocket; Backlog: LongWord): LongInt;
 { NewSocket belongs to Owner, the process accepting. }
 function AcceptOnTcpSocket(Socket: PSocket; constref Owner: TSocketOwner; out NewSocket: PSocket): LongInt;
@@ -85,7 +89,9 @@ uses
   Network.TcpBuffers,
   Network.TcpWindows,
   Network.UnpredictableNumbers,
-  Network.Statistics;
+  Network.Statistics,
+  Kernel.Clock,
+  Kernel.Scheduler;
 
 function ConnectionOf(Socket: PSocket): PTcpConnection;
 begin
@@ -105,6 +111,7 @@ procedure CopySocketOptions(Socket: PSocket; Connection: PTcpConnection);
 begin
   Connection^.BoundInterface := Socket^.BoundInterface;
   Connection^.TimeToLive := Socket^.TimeToLive;
+  Connection^.TrafficClass := Socket^.TrafficClass;
   Connection^.NoDelay := Socket^.NoDelay;
   Connection^.KeepAlive := Socket^.KeepAlive;
   Connection^.KeepAliveIdleSeconds := Socket^.KeepAliveIdleSeconds;
@@ -203,7 +210,8 @@ begin
     TcpClosed, TcpSynSent:
       CloseTcpConnection(Connection, ErrorNone, False);
     TcpSynReceived, TcpEstablished, TcpCloseWait:
-      if Connection^.ReceiveBuffer.Count > 0 then
+      { Unread data, or SO_LINGER with no time: a reset (RFC 2525 2.17). }
+      if (Connection^.ReceiveBuffer.Count > 0) or (Socket^.LingerSeconds = 0) then
         CloseTcpConnection(Connection, ErrorNone, True)
       else
       begin
@@ -219,6 +227,36 @@ begin
         Connection^.CloseDeadline := NetworkNow + OrphanFinWaitNanoseconds;
         RequestNetworkWakeAt(Connection^.CloseDeadline);
       end;
+  end;
+end;
+
+{ Everything sent, the FIN with it, was acknowledged - or the connection
+  is gone. }
+function SendingIsDone(Connection: PTcpConnection): Boolean;
+begin
+  Result := (Connection = nil) or (Connection^.Error <> ErrorNone) or
+    (Connection^.State in [TcpClosed, TcpFinWait2, TcpTimeWait, TcpListen, TcpSynSent]);
+end;
+
+procedure LingerBeforeLastClose(Socket: PSocket);
+var
+  Deadline: QWord;
+  Done: Boolean;
+begin
+  if (Socket^.Protocol <> SocketProtocolTcp) or (Socket^.LingerSeconds <= 0) then
+    Exit;
+  Deadline := ClockNanoseconds + QWord(Socket^.LingerSeconds) * 1000000000;
+  LockNetwork;
+  if (ConnectionOf(Socket) <> nil) and not SendingIsDone(ConnectionOf(Socket)) then
+    ShutdownTcpSocket(Socket, SocketShutdownSend);
+  Done := SendingIsDone(ConnectionOf(Socket));
+  UnlockNetwork;
+  while not Done and (ClockNanoseconds < Deadline) do
+  begin
+    SleepMilliseconds(5);
+    LockNetwork;
+    Done := SendingIsDone(ConnectionOf(Socket));
+    UnlockNetwork;
   end;
 end;
 
@@ -290,6 +328,8 @@ begin
   NewSocket^.IsConnected := True;
   NewSocket^.Peer := Child^.Remote;
   NewSocket^.TimeToLive := Socket^.TimeToLive;
+  NewSocket^.TrafficClass := Socket^.TrafficClass;
+  NewSocket^.LingerSeconds := Socket^.LingerSeconds;
   NewSocket^.NoDelay := Socket^.NoDelay;
   NewSocket^.BoundInterface := Socket^.BoundInterface;
   NewSocket^.KeepAlive := Socket^.KeepAlive;

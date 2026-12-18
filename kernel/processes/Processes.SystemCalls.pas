@@ -104,6 +104,7 @@ uses
   Processes.Security,
   Processes.SecurityCalls,
   Processes.AffinityCalls,
+  Processes.MemoryBarrierCalls,
   Processes.TopologyCalls,
   Processes.GroupCalls,
   Processes.LimitCalls,
@@ -1035,6 +1036,12 @@ begin
     CallSendSignal: Result := PerformSendSignal(Int64(Argument0), Argument1);
     CallSendThreadSignal: Result := PerformSendThreadSignal(Argument0, Argument1, Argument2);
     CallGetResourceUsage: Result := PerformGetResourceUsage(Int64(Argument0), Argument1);
+    CallWaitOnAddressFor: Result := PerformWaitOnAddressFor(Argument0, Argument1, Int64(Argument2));
+    CallSleepFor: Result := PerformSleepFor(Argument0, Argument1);
+    CallGetThreadAffinitySet: Result := PerformGetThreadAffinitySet(Argument0, Argument1, Argument2);
+    CallSetThreadAffinitySet: Result := PerformSetThreadAffinitySet(Argument0, Argument1, Argument2);
+    CallGetCurrentProcessor: Result := PerformGetCurrentProcessor;
+    CallMemoryBarrier: Result := PerformMemoryBarrier(Argument0);
     CallSetSignalMask: Result := PerformSetSignalMask(Argument0, Argument1, Argument2);
     CallSetSignalDisposition: Result := PerformSetSignalDisposition(Argument0, Argument1, Argument2, Argument3);
     CallSuspendForSignal: Result := PerformSuspendForSignal(Argument0);

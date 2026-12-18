@@ -44,7 +44,9 @@ uses
   FileSystem.Types,
   FileSystem.Files,
   FileSystem.Locks,
+  FileSystem.RecordLocks,
   Processes.Process,
+  Processes.UserAccess,
   Processes.Handles,
   Processes.Thread;
 
@@ -96,6 +98,73 @@ begin
   end;
 end;
 
+function RecordKindOf(Kind: LongWord; out RecordKind: TRecordLockKind): Boolean;
+begin
+  Result := True;
+  case Kind of
+    RecordLockUnlock: RecordKind := RecordKindNone;
+    RecordLockRead: RecordKind := RecordKindRead;
+    RecordLockWrite: RecordKind := RecordKindWrite;
+  else
+    RecordKind := RecordKindNone;
+    Result := False;
+  end;
+end;
+
+function ErrorFromRecordResult(LockResult: TRecordLockResult): LongInt;
+begin
+  case LockResult of
+    RecordLockGranted: Result := ErrorNone;
+    RecordLockBusy: Result := ErrorWouldBlock;
+    RecordLockInterrupted: Result := ErrorInterrupted;
+    RecordLockDeadlock: Result := ErrorDeadlock;
+  else
+    Result := ErrorOutOfMemory;
+  end;
+end;
+
+{ ControlSetRecordLock and ControlGetRecordLock (the lock described at
+  LockAddress), the calling process the owner. }
+function PerformRecordLockRequest(OpenedFile: POpenFile; Request: QWord; LockAddress: QWord): Int64;
+var
+  Lock: TAbiRecordLock;
+  Kind: TRecordLockKind;
+  Description: TRecordLockDescription;
+  Owner: QWord;
+begin
+  Result := -Int64(CopyFromUser(@Lock, LockAddress, SizeOf(Lock)));
+  if Result <> 0 then
+    Exit;
+  if not RecordKindOf(Lock.Kind, Kind) or ((Lock.Flags and not LongWord(RecordLockNoWait)) <> 0) then
+    Exit(Failure(ErrorInvalidArgument));
+  if (OpenedFile^.Node = nil) or (OpenedFile^.Volume = nil) then
+    Exit(Failure(ErrorInvalidArgument));
+  Owner := CurrentProcess^.ProcessId;
+  if Request = ControlGetRecordLock then
+  begin
+    if Kind = RecordKindNone then
+      Exit(Failure(ErrorInvalidArgument));
+    FindConflictingRecordLock(OpenedFile^.Node, Owner, Kind, Lock.Start, Lock.Length, Description);
+    Lock.Kind := RecordLockUnlock;
+    if Description.Kind = RecordKindRead then
+      Lock.Kind := RecordLockRead
+    else if Description.Kind = RecordKindWrite then
+      Lock.Kind := RecordLockWrite;
+    if Lock.Kind <> RecordLockUnlock then
+    begin
+      Lock.Start := Description.Start;
+      Lock.Length := Description.Length;
+      Lock.ProcessId := Description.ProcessId;
+    end;
+    Exit(-Int64(CopyToUser(LockAddress, @Lock, SizeOf(Lock))));
+  end;
+  if ((Kind = RecordKindRead) and ((OpenedFile^.Flags and OpenForReading) = 0)) or
+     ((Kind = RecordKindWrite) and ((OpenedFile^.Flags and OpenForWriting) = 0)) then
+    Exit(Failure(ErrorBadHandle));
+  Result := Failure(ErrorFromRecordResult(SetRecordLock(OpenedFile^.Node, Owner, Kind, Lock.Start, Lock.Length,
+    (Lock.Flags and RecordLockNoWait) = 0)));
+end;
+
 function PerformFileLockRequest(Handle: Int64; Request: QWord; Argument: QWord): Int64;
 var
   OpenedFile: POpenFile;
@@ -107,6 +176,12 @@ begin
   OpenedFile := ReferenceOpenFile(Handle);
   if OpenedFile = nil then
     Exit(Failure(ErrorBadHandle));
+  if (Request = ControlSetRecordLock) or (Request = ControlGetRecordLock) then
+  begin
+    Result := PerformRecordLockRequest(OpenedFile, Request, Argument);
+    DereferenceObject(OpenedFile);
+    Exit;
+  end;
   Result := 0;
   if Request = ControlLockFile then
   begin

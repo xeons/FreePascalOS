@@ -341,6 +341,7 @@ begin
   InitializeListHead(Process^.Threads);
   InitializeMutex(Process^.Lock);
   InitializeHandleTable(Process^.Handles);
+  Process^.Handles.OwnerProcessId := Process^.ProcessId;
   InitializeEvent(Process^.ExitEvent, EventKindNotification, False);
   InitializeSpinLock(Process^.StopLock);
   InitializeEvent(Process^.ContinueEvent, EventKindNotification, True);

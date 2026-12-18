@@ -334,6 +334,7 @@ begin
     Header := AppendToPacket(Packet, UdpHeaderBytes + Length);
     CopyMemory(Header + UdpHeaderBytes, Data, Length);
     WriteUdpHeader(Header, Socket^.Local.Port, Source, Target, Length);
+    Packet^.TrafficClass := Socket^.TrafficClass;
     if EndpointIsMulticast(Target) and Socket^.MulticastLoop then
       LoopMulticastBack(Packet, Source, Target, HopLimit, OutInterface);
     Error := SendIpPacket(Packet, Source, Target, IpProtocolUdp, HopLimit, False, PNetworkInterface(OutInterface));

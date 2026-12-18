@@ -80,7 +80,19 @@ begin
   MappedFile := nil;
   IsPrivate := (Flags and PosixMapPrivate) <> 0;
   HandleIsWritable := False;
-  if (Flags and PosixMapAnonymous) = 0 then
+  if ((Flags and PosixMapAnonymous) <> 0) and ((Flags and PosixMapShared) <> 0) then
+  begin
+    { Shared anonymous memory: the same pages in the children fork
+      makes (an anonymous mapped file, not copied on write). }
+    if (Length = 0) or (Length > MaximumMappedFileBytes) then
+      Exit(Failure(ErrorInvalidArgument));
+    Error := CreateAnonymousMappedFile(Length, MappedFile);
+    if Error <> ErrorNone then
+      Exit(Failure(Error));
+    HandleIsWritable := True;
+    Offset := 0;
+  end
+  else if (Flags and PosixMapAnonymous) = 0 then
   begin
     { A device's memory (a graphics buffer object at its offset): a
       shared mapping wherever the kernel puts it. }

@@ -52,6 +52,9 @@ type
     { The interface a received packet came in on (a PNetworkInterface),
       or the one it goes out on. }
     NetworkInterface: Pointer;
+    { The traffic class of a packet sent (SocketOptionTrafficClass): the
+      IPv4 type of service byte or the IPv6 traffic class. }
+    TrafficClass: Byte;
     { Where the bytes in use begin, and how many there are. }
     Start: LongWord;
     Length: LongWord;
@@ -103,6 +106,7 @@ begin
   Result^.Link.Next := nil;
   Result^.Link.Previous := nil;
   Result^.NetworkInterface := nil;
+  Result^.TrafficClass := 0;
   Result^.Start := Headroom;
   Result^.Length := 0;
 end;
@@ -141,6 +145,7 @@ begin
   if Result = nil then
     Exit;
   Result^.NetworkInterface := Packet^.NetworkInterface;
+  Result^.TrafficClass := Packet^.TrafficClass;
   Result^.Length := Packet^.Length;
   CopyMemory(@Result^.Bytes[Result^.Start], @Packet^.Bytes[Packet^.Start], Packet^.Length);
 end;

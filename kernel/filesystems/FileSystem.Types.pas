@@ -216,6 +216,9 @@ type
     { Advisory locks held on the file (FileSystem.Locks), nil while
       nobody holds or waits for one. Drivers hand nodes out zeroed. }
     LockState: Pointer;
+    { POSIX record locks (FileSystem.RecordLocks), nil while there are
+      none and nobody waits for one. }
+    RecordLockState: Pointer;
     { On formats without owners (TFileSystemDriver.HasNoOwners): the
       driver reported the read-only attribute, which the permissions
       made up from the mount options keep (FileSystem.Security). }

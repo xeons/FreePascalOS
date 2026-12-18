@@ -59,6 +59,9 @@ libc_sources += files(
 	'generic/system.cpp',
 	'generic/resources.cpp',
 	'generic/affinity.cpp',
+	'generic/file-copies.cpp',
+	'generic/interface-addresses.cpp',
+	'generic/memory-barrier.cpp',
 	# The CPU_* helpers of processor sets (generic/affinity.cpp).
 	'../../options/linux/generic/cpuset.cpp',
 	'generic/polling.cpp',
@@ -160,6 +163,8 @@ if not no_headers
 		'include/freepascalos/drm/fpos_drm.h',
 		subdir: 'freepascalos/drm',
 	)
+	# getifaddrs (generic/interface-addresses.cpp).
+	install_headers('include/ifaddrs.h')
 	# CPU_* over cpu_set_t (sched.h, as patched, brings them).
 	install_headers(
 		'include/bits/linux/cpu_set.h',
@@ -168,6 +173,8 @@ if not no_headers
 	install_headers(
 		'include/sys/inotify.h',
 		'include/sys/ioccom.h',
+		'include/sys/membarrier.h',
+		'include/sys/sendfile.h',
 		'include/sys/sysmacros.h',
 		subdir: 'sys',
 	)

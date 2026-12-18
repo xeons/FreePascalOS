@@ -113,10 +113,12 @@ void Sysdeps<Yield>::operator()() {
 }
 
 int Sysdeps<Sleep>::operator()(time_t *secs, long *nanos) {
-	long milliseconds = *secs * 1000 + (*nanos + 999999) / 1000000;
-	int e = fpos::call_checked(FPOS_CALL_SLEEP, milliseconds);
-	*secs = 0;
-	*nanos = 0;
+	// To the nanosecond; cut short by a signal, what is left comes back.
+	uint64_t nanoseconds = (uint64_t)*secs * 1000000000ULL + (uint64_t)*nanos;
+	uint64_t remaining = 0;
+	int e = fpos::call_checked(FPOS_CALL_SLEEP_FOR, nanoseconds, &remaining);
+	*secs = (time_t)(remaining / 1000000000ULL);
+	*nanos = (long)(remaining % 1000000000ULL);
 	return e;
 }
 

@@ -154,6 +154,7 @@ procedure InheritFromListener(Child, Listener: PTcpConnection);
 begin
   Child^.BoundInterface := Listener^.BoundInterface;
   Child^.TimeToLive := Listener^.TimeToLive;
+  Child^.TrafficClass := Listener^.TrafficClass;
   Child^.NoDelay := Listener^.NoDelay;
   Child^.KeepAlive := Listener^.KeepAlive;
   Child^.KeepAliveIdleSeconds := Listener^.KeepAliveIdleSeconds;

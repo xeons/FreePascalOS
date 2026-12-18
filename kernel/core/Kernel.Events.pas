@@ -132,6 +132,8 @@ procedure WaitForEvent(var Event: TEvent);
   wait also ends when the thread is alerted (see AlertThread). }
 function WaitForEventWithOptions(var Event: TEvent; TimeoutMilliseconds: QWord;
   Alertable: Boolean): TWaitResult;
+{ The same until Deadline, a ClockNanoseconds time (NeverDue: no limit). }
+function WaitForEventUntil(var Event: TEvent; Deadline: QWord; Alertable: Boolean): TWaitResult;
 function EventIsSignaled(var Event: TEvent): Boolean;
 
 { Observers. Attaching tells Routine (with Observer, whose Context is
@@ -397,7 +399,7 @@ end;
 { The wait itself, with one wait block per event provided by the caller
   (on its stack: a single wait needs only one). }
 function WaitWithBlocks(Events: PPEvent; Count: LongInt; Blocks: PWaitBlock; WaitForAll: Boolean;
-  TimeoutMilliseconds: QWord; Alertable: Boolean; out Index: LongInt): TWaitResult;
+  Deadline: QWord; Alertable: Boolean; out Index: LongInt): TWaitResult;
 var
   PreviousLevel: TPriorityLevel;
   Thread: PThreadControlBlock;
@@ -422,7 +424,7 @@ begin
   Thread^.WaitBlockCount := Count;
   Thread^.WaitsForAll := WaitForAll;
   Thread^.SatisfiedWaitIndex := -1;
-  Result := WaitCurrentThreadWithOptionsLocked(TimeoutMilliseconds, Alertable);
+  Result := WaitCurrentThreadUntilLocked(Deadline, Alertable);
   { Whatever ended the wait took the blocks off. }
   Index := Thread^.SatisfiedWaitIndex;
   ReleaseDispatcherLock(PreviousLevel);
@@ -436,7 +438,17 @@ var
   Index: LongInt;
 begin
   Single := @Event;
-  Result := WaitWithBlocks(@Single, 1, @Block, False, TimeoutMilliseconds, Alertable, Index);
+  Result := WaitWithBlocks(@Single, 1, @Block, False, DeadlineForTimeout(TimeoutMilliseconds), Alertable, Index);
+end;
+
+function WaitForEventUntil(var Event: TEvent; Deadline: QWord; Alertable: Boolean): TWaitResult;
+var
+  Single: PEvent;
+  Block: TWaitBlock;
+  Index: LongInt;
+begin
+  Single := @Event;
+  Result := WaitWithBlocks(@Single, 1, @Block, False, Deadline, Alertable, Index);
 end;
 
 function WaitForAnyEvent(Events: PPEvent; Count: LongInt; TimeoutMilliseconds: QWord; Alertable: Boolean;
@@ -447,7 +459,8 @@ begin
   Index := -1;
   if (Count <= 0) or (Count > MaximumWaitEvents) then
     Exit(WaitTimedOut);
-  Result := WaitWithBlocks(Events, Count, @Blocks[0], False, TimeoutMilliseconds, Alertable, Index);
+  Result := WaitWithBlocks(Events, Count, @Blocks[0], False, DeadlineForTimeout(TimeoutMilliseconds), Alertable,
+    Index);
 end;
 
 function WaitForAllEvents(Events: PPEvent; Count: LongInt; TimeoutMilliseconds: QWord;
@@ -458,7 +471,8 @@ var
 begin
   if (Count <= 0) or (Count > MaximumWaitEvents) then
     Exit(WaitTimedOut);
-  Result := WaitWithBlocks(Events, Count, @Blocks[0], True, TimeoutMilliseconds, Alertable, Index);
+  Result := WaitWithBlocks(Events, Count, @Blocks[0], True, DeadlineForTimeout(TimeoutMilliseconds), Alertable,
+    Index);
 end;
 
 function EventIsSignaled(var Event: TEvent): Boolean;

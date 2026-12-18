@@ -133,6 +133,7 @@ type
     Remote: TNetworkEndpoint;
     BoundInterface: PNetworkInterface;
     TimeToLive: Byte;
+    TrafficClass: Byte;
     NoDelay: Boolean;
     { Keep-alives (SocketOptionKeepAlive and friends). }
     KeepAlive: Boolean;

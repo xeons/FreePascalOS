@@ -167,6 +167,7 @@ begin
     WriteBigEndian16(Message + 2, 0);
     WriteBigEndian16(Message + 2, InternetChecksum(Message, Length));
   end;
+  Packet^.TrafficClass := Socket^.TrafficClass;
   Error := SendIpPacket(Packet, Source, Target, Protocol, Socket^.TimeToLive, False, Socket^.BoundInterface);
   if Error <> ErrorNone then
     Exit(-Error);

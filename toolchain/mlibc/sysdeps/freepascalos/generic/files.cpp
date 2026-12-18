@@ -96,23 +96,67 @@ int unlock_whole_file(int fd) {
 	return call_checked(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_UNLOCK_FILE, 0);
 }
 
-// fcntl record locks, taken on the whole file (what the kernel has).
+// fcntl record locks: the kernel's per-process byte-range locks
+// (FPOS_CONTROL_SET_RECORD_LOCK, FPOS_CONTROL_GET_RECORD_LOCK). The
+// range is made absolute here (l_whence, a negative l_len).
 int record_lock(int fd, int request, struct flock *lock) {
-	if (request == F_GETLK) {
-		lock->l_type = F_UNLCK;
-		return 0;
-	}
-	bool wait = request == F_SETLKW;
-	switch (lock->l_type) {
-		case F_RDLCK:
-			return lock_whole_file(fd, FPOS_FILE_LOCK_SHARED, wait);
-		case F_WRLCK:
-			return lock_whole_file(fd, FPOS_FILE_LOCK_EXCLUSIVE, wait);
-		case F_UNLCK:
-			return unlock_whole_file(fd);
+	off_t base = 0;
+	switch (lock->l_whence) {
+		case SEEK_SET:
+			break;
+		case SEEK_CUR:
+			if (int e = mlibc::sysdep<Seek>(fd, 0, SEEK_CUR, &base))
+				return e;
+			break;
+		case SEEK_END: {
+			struct stat information;
+			if (int e = mlibc::sysdep<Stat>(mlibc::fsfd_target::fd, fd, "", 0, &information))
+				return e;
+			base = information.st_size;
+			break;
+		}
 		default:
 			return EINVAL;
 	}
+	off_t start = base + lock->l_start;
+	off_t length = lock->l_len;
+	if (length < 0) {
+		start += length;
+		length = -length;
+	}
+	if (start < 0)
+		return EINVAL;
+	struct fpos_record_lock kernel_lock = {};
+	switch (lock->l_type) {
+		case F_RDLCK: kernel_lock.kind = FPOS_RECORD_LOCK_READ; break;
+		case F_WRLCK: kernel_lock.kind = FPOS_RECORD_LOCK_WRITE; break;
+		case F_UNLCK: kernel_lock.kind = FPOS_RECORD_LOCK_UNLOCK; break;
+		default: return EINVAL;
+	}
+	kernel_lock.start = (uint64_t)start;
+	kernel_lock.length = length == 0 ? FPOS_RECORD_LOCK_TO_END : (uint64_t)length;
+	if (request == F_GETLK) {
+		if (lock->l_type == F_UNLCK)
+			return EINVAL;
+		if (int e = call_checked(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_GET_RECORD_LOCK, &kernel_lock))
+			return e;
+		if (kernel_lock.kind == FPOS_RECORD_LOCK_UNLOCK) {
+			lock->l_type = F_UNLCK;
+			return 0;
+		}
+		lock->l_type = kernel_lock.kind == FPOS_RECORD_LOCK_READ ? F_RDLCK : F_WRLCK;
+		lock->l_whence = SEEK_SET;
+		lock->l_start = (off_t)kernel_lock.start;
+		lock->l_len = kernel_lock.length == FPOS_RECORD_LOCK_TO_END ? 0 : (off_t)kernel_lock.length;
+		lock->l_pid = (pid_t)kernel_lock.process_id;
+		return 0;
+	}
+	if (request == F_SETLK)
+		kernel_lock.flags = FPOS_RECORD_LOCK_NO_WAIT;
+	long result = call(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_SET_RECORD_LOCK, &kernel_lock);
+	int e = error_of(result);
+	// POSIX: a lock in the way is EAGAIN (or EACCES) for F_SETLK.
+	return e == FPOS_ERROR_WOULD_BLOCK ? EAGAIN : e;
 }
 
 int set_status_flags(int fd, int flags) {

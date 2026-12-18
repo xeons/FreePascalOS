@@ -20,19 +20,23 @@
 // them for the bsd option too: toolchain/patches/mlibc/0009-*; the
 // CPU_* helpers are mlibc's options/linux/generic/cpuset.cpp).
 //
-// Affinity belongs to a process here, not to each thread: Pid is a
-// process id (0: the caller). Linux also takes a thread id; this kernel
-// has none of its own per thread, so a thread id is ESRCH rather than
-// the whole process changed under that name. A set larger than the
-// kernel's gets zeros after the kernel's AbiMaximumProcessors bits; a
-// smaller one the first processors only, and EINVAL if that leaves out
-// one the process may run on (as Linux, whose set must hold them all).
+// As on Linux, Pid is a thread or a process: 0 is the calling thread, a
+// thread id of the calling process that thread alone (the kernel keeps
+// a set per thread: CallGetThreadAffinitySet), the id of a process the
+// whole process (all its threads; CallGetAffinitySet). A set larger
+// than the kernel's gets zeros after the kernel's AbiMaximumProcessors
+// bits; a smaller one the first processors only, and EINVAL if that
+// leaves out one it may run on (Linux's set must hold them all).
+// pthread_getaffinity_np, pthread_setaffinity_np and sched_getcpu are
+// here too (mlibc keeps them in the linux option).
 
 #include "kernel.hpp"
 
 #include <errno.h>
 #include <sched.h>
 #include <string.h>
+#include <pthread.h>
+#include <mlibc/tcb.hpp>
 
 namespace {
 
@@ -43,20 +47,33 @@ int error_for(int e) {
 	return e == ENOENT ? ESRCH : e;
 }
 
-} // namespace
+// The set of Pid (see above) into Full.
+int read_set(pid_t pid, unsigned char *full) {
+	if (pid == 0)
+		return fpos::call_checked(FPOS_CALL_GET_THREAD_AFFINITY_SET, 0, full, kernel_set_bytes);
+	int e = fpos::call_checked(FPOS_CALL_GET_THREAD_AFFINITY_SET, (long)pid, full, kernel_set_bytes);
+	if (e != ESRCH)
+		return e;
+	return error_for(fpos::call_checked(FPOS_CALL_GET_AFFINITY_SET, (long)pid, full, kernel_set_bytes));
+}
 
-extern "C" int sched_getaffinity(pid_t pid, size_t cpusetsize, cpu_set_t *mask) {
+int write_set(pid_t pid, const unsigned char *full) {
+	if (pid == 0)
+		return fpos::call_checked(FPOS_CALL_SET_THREAD_AFFINITY_SET, 0, full, kernel_set_bytes);
+	int e = fpos::call_checked(FPOS_CALL_SET_THREAD_AFFINITY_SET, (long)pid, full, kernel_set_bytes);
+	if (e != ESRCH)
+		return e;
+	return error_for(fpos::call_checked(FPOS_CALL_SET_AFFINITY_SET, (long)pid, full, kernel_set_bytes));
+}
+
+int get_affinity(pid_t pid, size_t cpusetsize, cpu_set_t *mask) {
 	unsigned char full[kernel_set_bytes];
-	if (int e = fpos::call_checked(FPOS_CALL_GET_AFFINITY_SET, (long)pid, full, sizeof(full))) {
-		errno = error_for(e);
-		return -1;
-	}
+	if (int e = read_set(pid, full))
+		return e;
 	if (cpusetsize < sizeof(full)) {
 		for (size_t i = cpusetsize; i < sizeof(full); i++) {
-			if (full[i]) {
-				errno = EINVAL;
-				return -1;
-			}
+			if (full[i])
+				return EINVAL;
 		}
 		memcpy(mask, full, cpusetsize);
 	} else {
@@ -66,13 +83,39 @@ extern "C" int sched_getaffinity(pid_t pid, size_t cpusetsize, cpu_set_t *mask) 
 	return 0;
 }
 
-extern "C" int sched_setaffinity(pid_t pid, size_t cpusetsize, const cpu_set_t *mask) {
+int set_affinity(pid_t pid, size_t cpusetsize, const cpu_set_t *mask) {
 	unsigned char full[kernel_set_bytes];
 	memset(full, 0, sizeof(full));
 	memcpy(full, mask, cpusetsize < sizeof(full) ? cpusetsize : sizeof(full));
-	if (int e = fpos::call_checked(FPOS_CALL_SET_AFFINITY_SET, (long)pid, full, sizeof(full))) {
-		errno = error_for(e);
+	return write_set(pid, full);
+}
+
+} // namespace
+
+extern "C" int sched_getaffinity(pid_t pid, size_t cpusetsize, cpu_set_t *mask) {
+	if (int e = get_affinity(pid, cpusetsize, mask)) {
+		errno = e;
 		return -1;
 	}
 	return 0;
+}
+
+extern "C" int sched_setaffinity(pid_t pid, size_t cpusetsize, const cpu_set_t *mask) {
+	if (int e = set_affinity(pid, cpusetsize, mask)) {
+		errno = e;
+		return -1;
+	}
+	return 0;
+}
+
+extern "C" int pthread_getaffinity_np(pthread_t thread, size_t cpusetsize, cpu_set_t *mask) {
+	return get_affinity(reinterpret_cast<Tcb *>(thread)->tid, cpusetsize, mask);
+}
+
+extern "C" int pthread_setaffinity_np(pthread_t thread, size_t cpusetsize, const cpu_set_t *mask) {
+	return set_affinity(reinterpret_cast<Tcb *>(thread)->tid, cpusetsize, mask);
+}
+
+extern "C" int sched_getcpu(void) {
+	return (int)fpos::call(FPOS_CALL_GET_CURRENT_PROCESSOR);
 }

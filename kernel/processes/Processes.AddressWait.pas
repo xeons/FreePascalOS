@@ -46,6 +46,9 @@ uses
   ErrorTimedOut, ErrorInterrupted (alerted) or ErrorBadAddress. }
 function WaitOnAddress(Space: PAddressSpace; Address: QWord; ExpectedValue: LongWord;
   TimeoutMilliseconds: QWord): LongInt;
+{ The same until Deadline, a ClockNanoseconds time (NeverDue: no limit). }
+function WaitOnAddressUntil(Space: PAddressSpace; Address: QWord; ExpectedValue: LongWord;
+  Deadline: QWord): LongInt;
 
 { Wakes up to Count waiters on Address; returns how many. }
 function WakeAddress(Space: PAddressSpace; Address: QWord; Count: QWord): QWord;
@@ -60,6 +63,7 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Threads,
+  Kernel.Scheduler,
   Kernel.Events;
 
 type
@@ -89,6 +93,12 @@ end;
 
 function WaitOnAddress(Space: PAddressSpace; Address: QWord; ExpectedValue: LongWord;
   TimeoutMilliseconds: QWord): LongInt;
+begin
+  Result := WaitOnAddressUntil(Space, Address, ExpectedValue, DeadlineForTimeout(TimeoutMilliseconds));
+end;
+
+function WaitOnAddressUntil(Space: PAddressSpace; Address: QWord; ExpectedValue: LongWord;
+  Deadline: QWord): LongInt;
 var
   Waiter: TAddressWaiter;
   CurrentValue: LongWord;
@@ -118,7 +128,7 @@ begin
   if Result <> ErrorNone then
     Exit;
 
-  WaitResult := WaitForEventWithOptions(Waiter.Event, TimeoutMilliseconds, True);
+  WaitResult := WaitForEventUntil(Waiter.Event, Deadline, True);
 
   { A waker removes the waiter itself; otherwise it is still queued. The
     waiter (with its event) lives on this stack, so it must be off the

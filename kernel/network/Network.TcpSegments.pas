@@ -370,6 +370,7 @@ begin
     Connection^.SegmentsSinceAck := 0;
   end;
   CountSegmentSent(Connection, Sequence, Flags, DataLength);
+  Packet^.TrafficClass := Connection^.TrafficClass;
   Result := SendIpPacket(Packet, Connection^.Local, Connection^.Remote, IpProtocolTcp,
     Connection^.TimeToLive, True, Connection^.BoundInterface);
 end;

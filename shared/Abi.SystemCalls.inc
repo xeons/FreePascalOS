@@ -1534,8 +1534,33 @@ const
     the children it has waited for and theirs (ResourceUsageChildren),
     as a TAbiResourceUsage. }
   CallGetResourceUsage = 323;
+  { (Address, ExpectedValue, Nanoseconds or -1): CallWaitOnAddress with
+    the timeout in nanoseconds (-1: none), to the clock's precision. }
+  CallWaitOnAddressFor = 324;
+  { (Nanoseconds, RemainingAddress or 0): sleeps that long, to the
+    clock's precision; ErrorInterrupted when a signal or the end of the
+    process cuts it short, and then the nanoseconds left (a QWord) at
+    RemainingAddress. }
+  CallSleepFor = 325;
+  { (ThreadId or 0, BufferAddress, ByteCount): the processors one thread
+    of the calling process may run on, as CallGetAffinitySet gives a
+    process's (0: the calling thread). ErrorNoSuchProcess for an id that
+    is no thread of the process. Returns the size of the kernel's sets. }
+  CallGetThreadAffinitySet = 326;
+  { (ThreadId or 0, BufferAddress, ByteCount): sets it, for that thread
+    alone (setting the process's affinity sets every thread's again).
+    ErrorInvalidArgument if it names no online processor. }
+  CallSetThreadAffinitySet = 327;
+  { (): the index of the processor the calling thread runs on (it may
+    be moved right after). }
+  CallGetCurrentProcessor = 328;
+  { (Scope): a memory barrier on every processor running a thread of
+    the calling process (MemoryBarrierProcess) or on all of them
+    (MemoryBarrierAllProcessors): each was interrupted and answered
+    before the call returns (membarrier). }
+  CallMemoryBarrier = 329;
 
-  CallCount = 324;
+  CallCount = 330;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -2236,6 +2261,32 @@ const
   FileLockShared = 1;
   FileLockExclusive = 2;
   FileLockNoWait = $100;
+  { POSIX record locks (fcntl F_SETLK/F_SETLKW and F_GETLK) on a file
+    handle: the argument is the address of a TAbiRecordLock. They belong
+    to the process, cover the bytes [Start, Start + Length) (Length
+    RecordLockToEnd: to the end, however far the file grows), and are
+    given up when the process closes any handle of the file or ends.
+    ControlSetRecordLock sets the process's lock on the range to Kind
+    (RecordLockUnlock takes it away), waiting while another process's
+    lock is in the way unless Flags has RecordLockNoWait
+    (ErrorWouldBlock then); ErrorDeadlock when waiting would never end
+    (processes waiting for each other's locks), ErrorInterrupted when a
+    signal cuts the wait short. A read lock needs a handle opened for
+    reading, a write lock one opened for writing (ErrorBadHandle).
+    ControlGetRecordLock fills in the first lock of another process in
+    the way of the one described (its kind, range and ProcessId), or
+    sets Kind to RecordLockUnlock if there is none. }
+  ControlSetRecordLock = 302;
+  ControlGetRecordLock = 303;
+  RecordLockUnlock = 0;
+  RecordLockRead = 1;
+  RecordLockWrite = 2;
+  RecordLockNoWait = 1;
+
+  { CallMemoryBarrier's scopes. }
+  MemoryBarrierProcess = 0;
+  MemoryBarrierAllProcessors = 1;
+  RecordLockToEnd = High(QWord);
   { Request of CallControlHandle on an event descriptor (event counter,
     timer, signal descriptor, watch group): Argument 1 makes its reads and
     writes fail with ErrorWouldBlock instead of waiting, 0 wait again. }
@@ -2665,6 +2716,19 @@ type
     Groups: array[0..MaximumSupplementaryGroups - 1] of LongWord;
   end;
   PAbiCredentials = ^TAbiCredentials;
+
+  { A POSIX record lock (ControlSetRecordLock, ControlGetRecordLock). }
+  TAbiRecordLock = record
+    { RecordLock*. }
+    Kind: LongWord;
+    { RecordLockNoWait. }
+    Flags: LongWord;
+    Start: QWord;
+    Length: QWord;
+    { ControlGetRecordLock: the process holding the lock in the way. }
+    ProcessId: QWord;
+  end;
+  PAbiRecordLock = ^TAbiRecordLock;
 
   { What CallGetResourceUsage gives. Times in nanoseconds. }
   TAbiResourceUsage = record

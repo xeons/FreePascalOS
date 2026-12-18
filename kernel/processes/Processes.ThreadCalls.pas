@@ -39,6 +39,8 @@ function PerformWaitForThread(Handle: Int64; Timeout: Int64; ExitCodeAddress: QW
 function PerformSetThreadPointer(Address: QWord): Int64;
 function PerformGetThreadId(Handle: Int64): Int64;
 function PerformWaitOnAddress(Address: QWord; ExpectedValue: QWord; Timeout: Int64): Int64;
+function PerformWaitOnAddressFor(Address: QWord; ExpectedValue: QWord; Nanoseconds: Int64): Int64;
+function PerformSleepFor(Nanoseconds: QWord; RemainingAddress: QWord): Int64;
 function PerformWakeAddress(Address: QWord; Count: QWord): Int64;
 function PerformLockAddress(Address: QWord; Timeout: Int64): Int64;
 function PerformUnlockAddress(Address: QWord): Int64;
@@ -53,6 +55,7 @@ uses
   Kernel.Arch.ContextSwitch,
   Kernel.Mutex,
   Kernel.Scheduler,
+  Kernel.Clock,
   Objects.Manager,
   Processes.Process,
   Processes.AddressSpace,
@@ -211,6 +214,54 @@ begin
     Exit(Failure(ErrorBadAddress));
   Result := -Int64(WaitOnAddress(CurrentProcess^.AddressSpace, Address, LongWord(ExpectedValue),
     KernelTimeoutFrom(Timeout)));
+end;
+
+{ The ClockNanoseconds time Nanoseconds from now (NeverDue if that is
+  beyond the clock's range). }
+function DeadlineAfterNanoseconds(Nanoseconds: QWord): QWord;
+var
+  Now: QWord;
+begin
+  Now := ClockNanoseconds;
+  if Nanoseconds >= NeverDue - Now then
+    Result := NeverDue
+  else
+    Result := Now + Nanoseconds;
+end;
+
+function PerformWaitOnAddressFor(Address: QWord; ExpectedValue: QWord; Nanoseconds: Int64): Int64;
+var
+  Deadline: QWord;
+begin
+  if Address >= UserSpaceLimit then
+    Exit(Failure(ErrorBadAddress));
+  if Nanoseconds < 0 then
+    Deadline := NeverDue
+  else
+    Deadline := DeadlineAfterNanoseconds(QWord(Nanoseconds));
+  Result := -Int64(WaitOnAddressUntil(CurrentProcess^.AddressSpace, Address, LongWord(ExpectedValue), Deadline));
+end;
+
+function PerformSleepFor(Nanoseconds: QWord; RemainingAddress: QWord): Int64;
+var
+  Deadline: QWord;
+  Now: QWord;
+  Remaining: QWord;
+begin
+  Deadline := DeadlineAfterNanoseconds(Nanoseconds);
+  if SleepAlertableUntil(Deadline) then
+    Exit(0);
+  Now := ClockNanoseconds;
+  Remaining := 0;
+  if Deadline > Now then
+    Remaining := Deadline - Now;
+  if RemainingAddress <> 0 then
+  begin
+    Result := -Int64(CopyToUser(RemainingAddress, @Remaining, SizeOf(Remaining)));
+    if Result <> 0 then
+      Exit;
+  end;
+  Result := Failure(ErrorInterrupted);
 end;
 
 function PerformWakeAddress(Address: QWord; Count: QWord): Int64;

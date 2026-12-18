@@ -512,6 +512,25 @@ static void test_main_stack(void) {
 	pthread_attr_destroy(&attributes);
 }
 
+static void *pinned_thread(void *argument) {
+	(void)argument;
+	int target = sysconf(_SC_NPROCESSORS_ONLN) > 1 ? 1 : 0;
+	cpu_set_t one;
+	CPU_ZERO(&one);
+	CPU_SET(target, &one);
+	if (pthread_setaffinity_np(pthread_self(), sizeof(one), &one) != 0)
+		return (void *)2;
+	cpu_set_t now;
+	if (pthread_getaffinity_np(pthread_self(), sizeof(now), &now) != 0 || CPU_COUNT(&now) != 1)
+		return (void *)3;
+	for (int i = 0; i < 50; i++) {
+		sched_yield();
+		if (sched_getcpu() != target)
+			return (void *)4;
+	}
+	return (void *)1;
+}
+
 static void test_processor_sets(void) {
 	cpu_set_t set;
 	CPU_ZERO(&set);
@@ -523,7 +542,7 @@ static void test_processor_sets(void) {
 		cpu_set_t one;
 		CPU_ZERO(&one);
 		CPU_SET(0, &one);
-		if (sched_setaffinity(0, sizeof(one), &one) != 0)
+		if (sched_setaffinity(getpid(), sizeof(one), &one) != 0)
 			_exit(1);
 		cpu_set_t now;
 		if (sched_getaffinity(getpid(), sizeof(now), &now) != 0 || CPU_COUNT(&now) != 1 || !CPU_ISSET(0, &now))
@@ -535,9 +554,203 @@ static void test_processor_sets(void) {
 	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "narrowed in a child: status %#x", status);
 	errno = 0;
 	CHECK(sched_getaffinity(999999, sizeof(set), &set) < 0 && errno == ESRCH, "no such process");
+
+	/* One thread narrowed alone runs where it was put. */
+	pthread_t pinned;
+	pthread_create(&pinned, NULL, pinned_thread, NULL);
+	void *outcome = NULL;
+	pthread_join(pinned, &outcome);
+	CHECK(outcome == (void *)1, "a thread on processor %d only ran there", online > 1 ? 1 : 0);
+	CPU_ZERO(&set);
+	CHECK(sched_getaffinity(0, sizeof(set), &set) == 0 && CPU_COUNT(&set) == online, "the others keep theirs");
+	int cpu = sched_getcpu();
+	CHECK(cpu >= 0 && cpu < online, "sched_getcpu %d", cpu);
+}
+
+/* --- Timeouts below a millisecond ------------------------------------------ */
+
+static long elapsed_microseconds(const struct timespec *start) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (now.tv_sec - start->tv_sec) * 1000000L + (now.tv_nsec - start->tv_nsec) / 1000;
+}
+
+static void on_alarm_cut(int signal) {
+	(void)signal;
+}
+
+static void test_precise_timeouts(void) {
+	struct timespec start, short_sleep = {0, 100000};
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	for (int i = 0; i < 20; i++)
+		nanosleep(&short_sleep, NULL);
+	long average = elapsed_microseconds(&start) / 20;
+	CHECK(average >= 100 && average < 800, "nanosleep 100 us took %ld us", average);
+
+	pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+	pthread_cond_t condition;
+	pthread_condattr_t attributes;
+	pthread_condattr_init(&attributes);
+	pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+	pthread_cond_init(&condition, &attributes);
+	pthread_mutex_lock(&mutex);
+	int timed_out = 0;
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	for (int i = 0; i < 20; i++) {
+		struct timespec deadline;
+		clock_gettime(CLOCK_MONOTONIC, &deadline);
+		deadline.tv_nsec += 200000;
+		if (deadline.tv_nsec >= 1000000000) {
+			deadline.tv_sec++;
+			deadline.tv_nsec -= 1000000000;
+		}
+		if (pthread_cond_timedwait(&condition, &mutex, &deadline) == ETIMEDOUT)
+			timed_out++;
+	}
+	average = elapsed_microseconds(&start) / 20;
+	pthread_mutex_unlock(&mutex);
+	pthread_cond_destroy(&condition);
+	CHECK(timed_out == 20 && average >= 150 && average < 900, "cond_timedwait 200 us: %d timed out, %ld us",
+		timed_out, average);
+
+	/* Cut short by a signal: what is left comes back. */
+	struct sigaction action, old;
+	memset(&action, 0, sizeof(action));
+	action.sa_handler = on_alarm_cut;
+	sigaction(SIGALRM, &action, &old);
+	struct itimerval timer = {{0, 0}, {0, 20000}};
+	setitimer(ITIMER_REAL, &timer, NULL);
+	struct timespec long_sleep = {1, 0}, left = {0, 0};
+	errno = 0;
+	int result = nanosleep(&long_sleep, &left);
+	CHECK(result < 0 && errno == EINTR && left.tv_sec == 0 && left.tv_nsec > 500000000,
+		"interrupted: %d %s, %ld ns left", result, strerror(errno), left.tv_nsec);
+	sigaction(SIGALRM, &old, NULL);
+}
+
+/* --- fcntl record locks -------------------------------------------------- */
+
+static int set_lock(int fd, int command, short type, off_t start, off_t length) {
+	struct flock lock;
+	memset(&lock, 0, sizeof(lock));
+	lock.l_type = type;
+	lock.l_whence = SEEK_SET;
+	lock.l_start = start;
+	lock.l_len = length;
+	return fcntl(fd, command, &lock);
+}
+
+static void test_record_locks(void) {
+	const char *path = "/tmp/ctest-record-locks";
+	int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+	CHECK(fd >= 0, "open: %s", strerror(errno));
+	if (fd < 0)
+		return;
+	CHECK(set_lock(fd, F_SETLK, F_WRLCK, 0, 100) == 0, "write lock 0-99");
+	CHECK(set_lock(fd, F_SETLK, F_RDLCK, 200, 0) == 0, "read lock from 200 on");
+	int to_child[2], to_parent[2];
+	pipe(to_child);
+	pipe(to_parent);
+	pid_t parent = getpid();
+	pid_t child = fork();
+	if (child == 0) {
+		int failures = 0;
+		int own = open(path, O_RDWR);
+		errno = 0;
+		if (!(set_lock(own, F_SETLK, F_WRLCK, 50, 10) < 0 && (errno == EAGAIN || errno == EACCES)))
+			failures |= 1;
+		struct flock probe;
+		memset(&probe, 0, sizeof(probe));
+		probe.l_type = F_WRLCK;
+		probe.l_start = 90;
+		probe.l_len = 20;
+		if (fcntl(own, F_GETLK, &probe) != 0 || probe.l_type != F_WRLCK || probe.l_pid != parent ||
+			probe.l_start != 0 || probe.l_len != 100)
+			failures |= 2;
+		if (set_lock(own, F_SETLK, F_WRLCK, 100, 50) != 0)
+			failures |= 4;
+		/* Read locks share. */
+		if (set_lock(own, F_SETLK, F_RDLCK, 300, 10) != 0)
+			failures |= 8;
+		/* Hold 150 for the deadlock, tell the parent, then wait for 0-99. */
+		if (set_lock(own, F_SETLK, F_WRLCK, 150, 1) != 0)
+			failures |= 16;
+		char note = 'r';
+		write(to_parent[1], &note, 1);
+		/* Blocks until the parent closes a descriptor of the file. */
+		if (set_lock(own, F_SETLKW, F_WRLCK, 0, 10) != 0)
+			failures |= 32;
+		_exit(failures);
+	}
+	char note;
+	read(to_parent[0], &note, 1);
+	usleep(50000);
+	/* The child waits for 0-99, which the parent holds: the parent
+	   waiting for the child's 150 would never end. */
+	errno = 0;
+	CHECK(set_lock(fd, F_SETLKW, F_WRLCK, 150, 1) < 0 && errno == EDEADLK, "deadlock found: %s", strerror(errno));
+	/* Closing another descriptor of the file gives up every lock. */
+	int other = open(path, O_RDONLY);
+	close(other);
+	int status = -1;
+	waitpid(child, &status, 0);
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "child: status %#x", status);
+	struct flock probe;
+	memset(&probe, 0, sizeof(probe));
+	probe.l_type = F_WRLCK;
+	probe.l_len = 0;
+	CHECK(fcntl(fd, F_GETLK, &probe) == 0 && probe.l_type == F_UNLCK, "the child's locks went with it");
+	close(fd);
+	close(to_child[0]);
+	close(to_child[1]);
+	close(to_parent[0]);
+	close(to_parent[1]);
+	unlink(path);
+}
+
+/* --- MAP_SHARED | MAP_ANONYMOUS across fork ------------------------------- */
+
+static void test_shared_anonymous(void) {
+	size_t length = 3 * 4096;
+	volatile int *shared = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	CHECK(shared != MAP_FAILED, "mmap shared anonymous: %s", strerror(errno));
+	if (shared == MAP_FAILED)
+		return;
+	CHECK(shared[0] == 0 && shared[2048] == 0, "zero filled");
+	shared[0] = 7;
+	int ready[2];
+	pipe(ready);
+	pid_t child = fork();
+	if (child == 0) {
+		int failures = shared[0] == 7 ? 0 : 1;
+		shared[1] = 11;
+		shared[2048] = 13;
+		char note;
+		write(ready[1], "c", 1);
+		/* The parent writes after the fork: seen here too. */
+		for (int i = 0; i < 2000 && shared[3] != 17; i++)
+			usleep(1000);
+		if (shared[3] != 17)
+			failures |= 2;
+		(void)note;
+		_exit(failures);
+	}
+	char note;
+	read(ready[0], &note, 1);
+	CHECK(shared[1] == 11 && shared[2048] == 13, "the child's writes are seen (%d %d)", shared[1], shared[2048]);
+	shared[3] = 17;
+	int status = -1;
+	waitpid(child, &status, 0);
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "child status %#x", status);
+	close(ready[0]);
+	close(ready[1]);
+	CHECK(munmap((void *)shared, length) == 0, "munmap");
 }
 
 void test_vm_support(void) {
+	test_shared_anonymous();
+	test_record_locks();
+	test_precise_timeouts();
 	test_resuming_faults();
 	test_floating_point_kept();
 	test_thread_signals();

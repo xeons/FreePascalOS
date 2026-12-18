@@ -1,0 +1,16 @@
+diff -ru a/options/posix/include/unistd.h b/options/posix/include/unistd.h
+--- a/options/posix/include/unistd.h	2026-12-17 18:44:43.451964952 -0600
++++ b/options/posix/include/unistd.h	2026-12-17 18:44:43.459180490 -0600
+@@ -472,6 +472,12 @@
+ char *get_current_dir_name(void);
+ #endif
+ 
++/* Linux's, kept with the posix option where the linux one is off. */
++#if defined(_GNU_SOURCE) && !__MLIBC_LINUX_OPTION
++ssize_t copy_file_range(int __fd_in, off_t *__off_in, int __fd_out, off_t *__off_out, size_t __size,
++	unsigned int __flags);
++#endif
++
+ /* This is a Linux extension */
+ #if defined(_GNU_SOURCE)
+ pid_t gettid(void);

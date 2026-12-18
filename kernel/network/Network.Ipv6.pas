@@ -353,10 +353,12 @@ begin
 end;
 
 procedure WriteHeader(Header: PByte; PayloadLength: LongWord; constref Source, Destination: TIpv6Address;
-  NextHeader, HopLimit: Byte);
+  NextHeader, HopLimit, TrafficClass: Byte);
 begin
   FillMemory(Header, 4, 0);
-  Header[0] := $60;
+  { Version 6, then the traffic class across the next 8 bits. }
+  Header[0] := $60 or (TrafficClass shr 4);
+  Header[1] := Byte((TrafficClass and $0F) shl 4);
   WriteBigEndian16(Header + 4, Word(PayloadLength));
   Header[6] := NextHeader;
   Header[7] := HopLimit;
@@ -438,7 +440,8 @@ begin
   end;
   if HopLimit = 0 then
     HopLimit := NetworkInterface^.Ipv6.HopLimit;
-  WriteHeader(Header, Packet^.Length - Ipv6HeaderBytes, Source, Destination, NextHeader, HopLimit);
+  WriteHeader(Header, Packet^.Length - Ipv6HeaderBytes, Source, Destination, NextHeader, HopLimit,
+    Packet^.TrafficClass);
   Mtu := Ipv6PathMtu(NetworkInterface, Destination);
   if Packet^.Length <= Mtu then
   begin
@@ -486,7 +489,7 @@ begin
   end;
   if HopLimit = 0 then
     HopLimit := NetworkInterface^.Ipv6.HopLimit;
-  WriteHeader(Datagram, PayloadLength, ChosenSource, Destination, NextHeader, HopLimit);
+  WriteHeader(Datagram, PayloadLength, ChosenSource, Destination, NextHeader, HopLimit, 0);
   CopyMemory(Datagram + Ipv6HeaderBytes, Payload, PayloadLength);
   Result := SendFragments(Datagram, Ipv6HeaderBytes + PayloadLength, Ipv6PathMtu(NetworkInterface, Destination),
     Destination, NetworkInterface, NextHop);

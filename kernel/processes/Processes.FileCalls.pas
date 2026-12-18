@@ -1210,7 +1210,8 @@ var
 begin
   if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
     Exit(Failure(ErrorBadHandle));
-  if (Kind = HandleKindFile) and ((Request = ControlLockFile) or (Request = ControlUnlockFile)) then
+  if (Kind = HandleKindFile) and ((Request = ControlLockFile) or (Request = ControlUnlockFile) or
+     (Request = ControlSetRecordLock) or (Request = ControlGetRecordLock)) then
     Exit(PerformFileLockRequest(Handle, Request, Argument));
   if IsEventDescriptorKind(Kind) then
     Exit(ControlEventDescriptor(Kind, ObjectBody, Request, Argument));

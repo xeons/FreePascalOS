@@ -130,6 +130,9 @@ type
     LowestFree: LongWord;
     { Exclusive while entries change, shared for lookups. }
     EntryLock: TSharedLock;
+    { The process whose table it is: closing a file's handle gives up
+      that process's record locks on the file. }
+    OwnerProcessId: QWord;
   end;
   PHandleTable = ^THandleTable;
 
@@ -192,7 +195,11 @@ uses
   Io.Pipes,
   Processes.LocalSockets,
   Processes.EventPolls,
-  Processes.DebugPorts;
+  Processes.DebugPorts,
+  FileSystem.Files,
+  FileSystem.RecordLocks,
+  Network.Sockets,
+  Network.TcpSockets;
 
 procedure InitializeHandleTable(out Table: THandleTable);
 var
@@ -203,6 +210,7 @@ begin
   Table.Limit := DefaultHandleLimit;
   Table.OpenCount := 0;
   Table.LowestFree := 0;
+  Table.OwnerProcessId := 0;
   InitializeSharedLock(Table.EntryLock);
 end;
 
@@ -242,6 +250,9 @@ begin
       to it. }
     if Kind = HandleKindDebugPort then
       CloseDebugPort(PDebugPort(ObjectBody));
+    { SO_LINGER: the last close waits for what was sent. }
+    if Kind = HandleKindSocket then
+      LingerBeforeLastClose(PSocket(ObjectBody));
   end;
 end;
 
@@ -348,7 +359,7 @@ end;
   (ReleaseTakenEntry) is the caller's once the lock is given back. }
 function TakeEntryLocked(var Table: THandleTable; Handle: Int64; out Kind: THandleKind;
   out ObjectBody: Pointer): Boolean; forward;
-procedure ReleaseTakenEntry(Kind: THandleKind; ObjectBody: Pointer); forward;
+procedure ReleaseTakenEntry(const Table: THandleTable; Kind: THandleKind; ObjectBody: Pointer); forward;
 
 { SetHandle below Bound. }
 function StoreHandle(var Table: THandleTable; Handle: Integer; Kind: THandleKind; ObjectBody: Pointer;
@@ -372,7 +383,7 @@ begin
   end;
   ReleaseSharedLock(Table.EntryLock);
   if HadEntry then
-    ReleaseTakenEntry(OldKind, OldBody);
+    ReleaseTakenEntry(Table, OldKind, OldBody);
 end;
 
 function SetHandle(var Table: THandleTable; Handle: Integer; Kind: THandleKind; ObjectBody: Pointer): Boolean;
@@ -508,8 +519,12 @@ begin
   Result := True;
 end;
 
-procedure ReleaseTakenEntry(Kind: THandleKind; ObjectBody: Pointer);
+procedure ReleaseTakenEntry(const Table: THandleTable; Kind: THandleKind; ObjectBody: Pointer);
 begin
+  { POSIX: closing any descriptor of a file gives up the process's
+    record locks on it. }
+  if (Kind = HandleKindFile) and (Table.OwnerProcessId <> 0) then
+    ReleaseProcessRecordLocks(POpenFile(ObjectBody)^.Node, Table.OwnerProcessId);
   NoteHandleClosed(Kind, ObjectBody);
   DereferenceObject(ObjectBody);
 end;
@@ -523,7 +538,7 @@ begin
   Result := TakeEntryLocked(Table, Handle, Kind, ObjectBody);
   ReleaseSharedLock(Table.EntryLock);
   if Result then
-    ReleaseTakenEntry(Kind, ObjectBody);
+    ReleaseTakenEntry(Table, Kind, ObjectBody);
 end;
 
 procedure CloseAllHandles(var Table: THandleTable);

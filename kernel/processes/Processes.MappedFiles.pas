@@ -52,6 +52,14 @@
       back, so a copy on write mapping starts from what shared mappings
       wrote.
 
+  A third kind has no file: shared anonymous memory (mmap MAP_SHARED |
+  MAP_ANONYMOUS, CreateAnonymousMappedFile). Its pages come zero filled
+  when first touched and are the only copy of what was written, so they
+  are never written back nor evicted; it is in no registry (only the
+  mappings made from it, and the copies fork makes of them, share it),
+  and its size is charged to the system's commitment for as long as it
+  lives.
+
   The regions mapping a mapped file are on its list of mappers (the
   region nodes, AttachMappedFileMapper), so the pages can be taken from
   every mapping: write access before a page is written back (so a later
@@ -128,6 +136,8 @@ type
     { A snapshot that could not keep a page a change touched: pages not
       in memory are lost. }
     IsDamaged: Boolean;
+    { Shared anonymous memory: no file behind it (see above). }
+    IsAnonymous: Boolean;
     { A writable mapping of it went: its dirty pages are written back
       soon (FlushPendingMappedFileWriteBacks). }
     WriteBackPending: Boolean;
@@ -187,6 +197,9 @@ procedure SetMappedPageProtector(Protector: TMappedPageProtector);
   for reading), found in the registry or made, with a reference (a
   private one if IsPrivate). Returns 0 or an Abi error. Passive level. }
 function AcquireMappedFile(OpenedFile: POpenFile; IsPrivate: Boolean; out MappedFile: PMappedFile): LongInt;
+{ Shared anonymous memory of Length bytes (see above), with one shared
+  reference for the caller. }
+function CreateAnonymousMappedFile(Length: QWord; out MappedFile: PMappedFile): LongInt;
 { Lets shared writable mappings of MappedFile be made from OpenedFile
   (open for writing): the mapped file keeps a duplicate to write back
   through. ErrorAccessDenied if OpenedFile is not open for writing. }
@@ -272,6 +285,7 @@ implementation
 uses
   Runtime.Memory,
   Abi.SystemCalls,
+  Memory.CommitCharge,
   FileSystem.Types,
   Kernel.PriorityLevel,
   Kernel.Scheduler,
@@ -352,6 +366,11 @@ var
   Window: PByte;
 begin
   Window := PByte(PhysicalToVirtual(Physical));
+  if MappedFile^.IsAnonymous then
+  begin
+    ZeroMemory(Window, PageSize);
+    Exit(ErrorNone);
+  end;
   Wanted := BytesBeforeEnd(PageIndex, MappedFile^.SizeInBytes);
   BytesRead := 0;
   if (Wanted > 0) and (ReadFromFileAt(MappedFile^.OpenedFile, PageIndex * PageSize, Window, Wanted,
@@ -512,7 +531,8 @@ begin
   Entry := EntryOf(MappedFile, PageIndex);
   if (Entry <> nil) and (MappedPagePhysical(Entry^) = Physical) and (Physical <> 0) then
   begin
-    if not MappedPageIsDirty(Entry^) then
+    { Anonymous memory has nowhere to be written back to. }
+    if not MappedFile^.IsAnonymous and not MappedPageIsDirty(Entry^) then
     begin
       Entry^ := Entry^ or MappedPageDirty;
       if MappedFile^.DirtyPages = 0 then
@@ -698,12 +718,14 @@ var
   Index: QWord;
   Chunk: PQWord;
 begin
-  { Nothing maps it any more: what was written reaches the file. }
-  WriteBackMappedFile(MappedFile, 0, MappedFile^.PageCount);
-
-  PreviousLevel := AcquireSpinLock(RegistryLock);
-  UnlistLocked(MappedFile);
-  ReleaseSpinLock(RegistryLock, PreviousLevel);
+  if not MappedFile^.IsAnonymous then
+  begin
+    { Nothing maps it any more: what was written reaches the file. }
+    WriteBackMappedFile(MappedFile, 0, MappedFile^.PageCount);
+    PreviousLevel := AcquireSpinLock(RegistryLock);
+    UnlistLocked(MappedFile);
+    ReleaseSpinLock(RegistryLock, PreviousLevel);
+  end;
 
   for ChunkIndex := 1 to MappedFile^.ChunkCount do
   begin
@@ -716,10 +738,15 @@ begin
     FreeKernelMemory(Chunk);
   end;
   FreeKernelMemory(MappedFile^.Chunks);
-  ChangeMappedFileCount(MappedFile^.OpenedFile, -1);
-  CloseFile(MappedFile^.OpenedFile);
-  if MappedFile^.WriterFile <> nil then
-    CloseFile(MappedFile^.WriterFile);
+  if MappedFile^.IsAnonymous then
+    UnchargeSystemCommit(MappedFile^.PageCount)
+  else
+  begin
+    ChangeMappedFileCount(MappedFile^.OpenedFile, -1);
+    CloseFile(MappedFile^.OpenedFile);
+    if MappedFile^.WriterFile <> nil then
+      CloseFile(MappedFile^.WriterFile);
+  end;
   FreeKernelMemory(MappedFile);
 end;
 
@@ -924,6 +951,40 @@ begin
   Result := ErrorNone;
 end;
 
+function CreateAnonymousMappedFile(Length: QWord; out MappedFile: PMappedFile): LongInt;
+var
+  Pages: QWord;
+begin
+  MappedFile := nil;
+  Pages := (Length + PageSize - 1) div PageSize;
+  if Pages = 0 then
+    Exit(ErrorInvalidArgument);
+  if not TryChargeSystemCommit(Pages, False) then
+    Exit(ErrorOutOfMemory);
+  MappedFile := PMappedFile(AllocateZeroedKernelMemory(SizeOf(TMappedFile)));
+  if MappedFile = nil then
+  begin
+    UnchargeSystemCommit(Pages);
+    Exit(ErrorOutOfMemory);
+  end;
+  MappedFile^.IsAnonymous := True;
+  MappedFile^.SizeInBytes := Pages * PageSize;
+  MappedFile^.PageCount := Pages;
+  MappedFile^.ChunkCount := (Pages + MappedFileChunkPages - 1) div MappedFileChunkPages;
+  MappedFile^.Chunks := AllocateZeroedKernelMemory(MappedFile^.ChunkCount * SizeOf(PQWord));
+  if MappedFile^.Chunks = nil then
+  begin
+    FreeKernelMemory(MappedFile);
+    MappedFile := nil;
+    UnchargeSystemCommit(Pages);
+    Exit(ErrorOutOfMemory);
+  end;
+  InitializeSpinLock(MappedFile^.Lock);
+  InitializeMutex(MappedFile^.WriteBackLock);
+  MappedFile^.References := 1;
+  Result := ErrorNone;
+end;
+
 { Before a copy on write mapping starts: what shared mappings wrote
   reaches the file. }
 procedure WriteBackSharedPagesOf(Volume: Pointer; NodeNumber: QWord);
@@ -1040,7 +1101,8 @@ var
   Entry: PQWord;
 begin
   Result := 0;
-  if MappedFile^.IsDamaged or (MappedFile^.PageCount = 0) or (MappedFile^.ResidentPages = 0) then
+  if MappedFile^.IsDamaged or MappedFile^.IsAnonymous or (MappedFile^.PageCount = 0) or
+     (MappedFile^.ResidentPages = 0) then
     Exit;
   PreviousLevel := AcquireSpinLock(MappedFile^.Lock);
   Position := MappedFile^.EvictionCursor;

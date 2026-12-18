@@ -128,6 +128,8 @@ const OptionMapping option_mappings[] = {
 	{IPPROTO_IP, IP_TTL, FPOS_SOCKET_OPTION_TIME_TO_LIVE, false},
 	{IPPROTO_IPV6, IPV6_UNICAST_HOPS, FPOS_SOCKET_OPTION_TIME_TO_LIVE, false},
 	{IPPROTO_IPV6, IPV6_V6ONLY, FPOS_SOCKET_OPTION_IPV6_ONLY, false},
+	{IPPROTO_IP, IP_TOS, FPOS_SOCKET_OPTION_TRAFFIC_CLASS, false},
+	{IPPROTO_IPV6, IPV6_TCLASS, FPOS_SOCKET_OPTION_TRAFFIC_CLASS, false},
 };
 
 const OptionMapping *find_option(int layer, int number) {
@@ -376,6 +378,20 @@ int Sysdeps<GetSockopt>::operator()(int fd, int layer, int number, void *__restr
 		if (fpos::local_getsockopt(fd, layer, number, buffer, size, &e))
 			return e;
 	}
+	if (layer == SOL_SOCKET && number == SO_LINGER) {
+		// The kernel's 0 (off) or FPOS_SOCKET_LINGER_ON with the seconds.
+		// Local sockets have nothing to linger for: always off.
+		long value = local ? 0 : fpos::call(FPOS_CALL_GET_SOCKET_OPTION, fd, FPOS_SOCKET_OPTION_LINGER);
+		if (int e = fpos::error_of(value))
+			return e;
+		struct linger linger;
+		linger.l_onoff = (value & FPOS_SOCKET_LINGER_ON) != 0;
+		linger.l_linger = (int)(value & 0x7FFFFFFF);
+		size_t count = *size < sizeof(linger) ? *size : sizeof(linger);
+		memcpy(buffer, &linger, count);
+		*size = count;
+		return 0;
+	}
 	const fpos::OptionMapping *mapping = fpos::find_option(layer, number);
 	if (!mapping)
 		return ENOPROTOOPT;
@@ -411,9 +427,18 @@ int Sysdeps<SetSockopt>::operator()(int fd, int layer, int number, const void *b
 		if (fpos::local_setsockopt(fd, layer, number, buffer, size, &e))
 			return e;
 	}
+	if (layer == SOL_SOCKET && number == SO_LINGER) {
+		if (size < sizeof(struct linger))
+			return EINVAL;
+		auto linger = static_cast<const struct linger *>(buffer);
+		long value = linger->l_onoff ? (long)FPOS_SOCKET_LINGER_ON | (linger->l_linger < 0 ? 0 : linger->l_linger) : 0;
+		if (local)
+			return 0;
+		return fpos::call_checked(FPOS_CALL_SET_SOCKET_OPTION, fd, FPOS_SOCKET_OPTION_LINGER, value);
+	}
 	const fpos::OptionMapping *mapping = fpos::find_option(layer, number);
-	// Options the kernel does not have (SO_LINGER, IP_TOS...) are taken
-	// and have no effect, as programs rarely depend on them.
+	// Options the kernel does not have are taken and have no effect, as
+	// programs rarely depend on them.
 	if (!mapping)
 		return 0;
 	long value = 0;

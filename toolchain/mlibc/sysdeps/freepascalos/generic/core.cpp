@@ -112,8 +112,17 @@ pid_t Sysdeps<FutexTid>::operator()() {
 }
 
 int Sysdeps<FutexWait>::operator()(int *pointer, int expected, const struct timespec *time) {
-	long result = fpos::call(FPOS_CALL_WAIT_ON_ADDRESS, pointer, (unsigned int)expected,
-		fpos::milliseconds_of(time));
+	// The relative timeout to the nanosecond (-1: none).
+	long nanoseconds = -1;
+	if (time) {
+		if (time->tv_sec < 0 || (time->tv_sec == 0 && time->tv_nsec <= 0))
+			nanoseconds = 0;
+		else if (time->tv_sec >= 9000000000L)
+			nanoseconds = -1;
+		else
+			nanoseconds = time->tv_sec * 1000000000L + time->tv_nsec;
+	}
+	long result = fpos::call(FPOS_CALL_WAIT_ON_ADDRESS_FOR, pointer, (unsigned int)expected, nanoseconds);
 	switch (fpos::error_of(result)) {
 		case 0:
 			return 0;

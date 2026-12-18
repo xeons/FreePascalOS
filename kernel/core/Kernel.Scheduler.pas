@@ -163,6 +163,8 @@ procedure SleepMilliseconds(Milliseconds: QWord);
 { Like SleepMilliseconds, but ends early (returning False) if the thread
   is alerted. }
 function SleepAlertable(Milliseconds: QWord): Boolean;
+{ The same until Deadline (a ClockNanoseconds time). }
+function SleepAlertableUntil(Deadline: QWord): Boolean;
 
 { Makes every alertable wait of Thread end, now and in the future. }
 procedure AlertThread(Thread: PThreadControlBlock);
@@ -225,6 +227,12 @@ procedure WaitCurrentThreadLocked;
   every queue. }
 function WaitCurrentThreadWithOptionsLocked(TimeoutMilliseconds: QWord;
   Alertable: Boolean): TWaitResult;
+{ The same until Deadline, a ClockNanoseconds time (NeverDue: no limit;
+  one already past: the wait ends before it starts, timed out). }
+function WaitCurrentThreadUntilLocked(Deadline: QWord; Alertable: Boolean): TWaitResult;
+{ The deadline TimeoutMilliseconds (or InfiniteTimeout) from now: 0 for
+  no wait at all, NeverDue for none. }
+function DeadlineForTimeout(TimeoutMilliseconds: QWord): QWord;
 
 { Ends the wait of Thread with Result: takes it off its wait list and
   the sleep queue and makes it ready. }
@@ -1275,13 +1283,30 @@ begin
   ReadyThreadLocked(Thread);
 end;
 
+function DeadlineForTimeout(TimeoutMilliseconds: QWord): QWord;
+begin
+  if TimeoutMilliseconds = InfiniteTimeout then
+    Result := NeverDue
+  else if TimeoutMilliseconds = 0 then
+    Result := 0
+  else
+    Result := DeadlineAfterMilliseconds(TimeoutMilliseconds);
+end;
+
 function WaitCurrentThreadWithOptionsLocked(TimeoutMilliseconds: QWord;
   Alertable: Boolean): TWaitResult;
+begin
+  Result := WaitCurrentThreadUntilLocked(DeadlineForTimeout(TimeoutMilliseconds), Alertable);
+end;
+
+function WaitCurrentThreadUntilLocked(Deadline: QWord; Alertable: Boolean): TWaitResult;
 var
   Thread: PThreadControlBlock;
+  TimedOut: Boolean;
 begin
   Thread := CurrentProcessor^.RunningThread;
-  if (Alertable and Thread^.AlertPending) or (TimeoutMilliseconds = 0) then
+  TimedOut := (Deadline <> NeverDue) and (Deadline <= ClockNanoseconds);
+  if (Alertable and Thread^.AlertPending) or TimedOut then
   begin
     { The wait ends before it starts. }
     if Thread^.IsOnWaitList then
@@ -1290,18 +1315,17 @@ begin
       Thread^.IsOnWaitList := False;
     end;
     UnlinkWaitBlocksLocked(Thread);
-    if TimeoutMilliseconds = 0 then
+    if TimedOut then
       Exit(WaitTimedOut);
     Exit(WaitAlerted);
   end;
 
   Thread^.WaitIsAlertable := Alertable;
   Thread^.WaitResult := WaitSignaled;
-  if TimeoutMilliseconds <> InfiniteTimeout then
+  if Deadline <> NeverDue then
   begin
-    Thread^.WakeUpTime := DeadlineAfterMilliseconds(TimeoutMilliseconds);
-    if Thread^.WakeUpTime <> NeverDue then
-      InsertIntoSleepQueue(Thread);
+    Thread^.WakeUpTime := Deadline;
+    InsertIntoSleepQueue(Thread);
   end;
   WaitCurrentThreadLocked;
   Result := Thread^.WaitResult;
@@ -1714,11 +1738,16 @@ begin
 end;
 
 function SleepAlertable(Milliseconds: QWord): Boolean;
+begin
+  Result := SleepAlertableUntil(DeadlineForTimeout(Milliseconds));
+end;
+
+function SleepAlertableUntil(Deadline: QWord): Boolean;
 var
   PreviousLevel: TPriorityLevel;
 begin
   PreviousLevel := AcquireDispatcherLock;
-  Result := WaitCurrentThreadWithOptionsLocked(Milliseconds, True) <> WaitAlerted;
+  Result := WaitCurrentThreadUntilLocked(Deadline, True) <> WaitAlerted;
   ReleaseDispatcherLock(PreviousLevel);
 end;
 
