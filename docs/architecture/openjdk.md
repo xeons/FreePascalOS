@@ -198,8 +198,9 @@ No `/proc`: the port asks the kernel directly.
 `ports/lang/openjdk` builds jdk25u (tag `jdk-25.0.5.1-ga`) with
 OpenJDK's configure and make, cross with the system's GCC
 (`--openjdk-target=x86_64-freepascalos`, the C sysroot) and a boot JDK
-of the same feature release (Temurin 25.0.5.1+2 for Linux x64 in
-`~/Downloads/sources/openjdk/bootjdk`, never committed). Headless
+of the same feature release (Temurin 25.0.5.1+2 for Linux x64, a
+checksummed source of the port unpacked into its work folder; `BOOT_JDK`
+names another). Headless
 (`--enable-headless-only`); freetype, zlib, libjpeg, giflib, libpng,
 lcms and harfbuzz bundled; CUPS and fontconfig give headers only.
 `files/host-tools` has Python `zip` and `unzip` with the options the

@@ -65,14 +65,15 @@ build_directory = os.path.dirname(os.path.abspath(esp_directory))
 source_directory = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 jdk_image = (sys.argv[3] if len(sys.argv) > 3 else os.environ.get('OPENJDK_IMAGE')) or \
     os.path.join(build_directory, 'ports', 'openjdk', 'stage', 'usr', 'local', 'lib', 'jvm', 'openjdk-25')
-boot_jdk = os.environ.get('BOOT_JDK') or os.path.expanduser('~/Downloads/sources/openjdk/bootjdk/jdk-25.0.5.1+2')
+boot_jdk = os.environ.get('BOOT_JDK') or \
+    os.path.join(build_directory, 'ports', 'openjdk', 'work', 'bootjdk', 'jdk-25.0.5.1+2')
 compiler = os.path.join(source_directory, 'build', 'toolchain', 'x86_64-freepascalos', 'bin', 'x86_64-freepascalos-gcc')
 
 if not os.path.exists(os.path.join(jdk_image, 'bin', 'java')):
     print('OPENJDK TEST FAILED: no JDK image at ' + jdk_image + ' (make port-openjdk, or OPENJDK_IMAGE)')
     sys.exit(1)
 if not os.path.exists(os.path.join(boot_jdk, 'bin', 'javac')):
-    print('OPENJDK TEST FAILED: no build machine JDK at ' + boot_jdk + ' (BOOT_JDK)')
+    print('OPENJDK TEST FAILED: no build machine JDK at ' + boot_jdk + ' (make port-openjdk unpacks it, or BOOT_JDK)')
     sys.exit(1)
 
 work = os.path.abspath(os.path.join(build_directory, 'openjdk-test'))
