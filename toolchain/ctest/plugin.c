@@ -34,3 +34,13 @@ int plugin_value = 1234;
 /* A library's zeroed data, page aligned: ctest makes it writable and
    executable (as an emulator's recompiler does with its code cache). */
 unsigned char plugin_code_cache[4 * 4096] __attribute__((aligned(4096)));
+
+/* Static TLS in a library that is dlopen'ed: initial-exec accesses make
+   the linker mark it DF_STATIC_TLS, so ld.so must find room for it in the
+   static TLS block of the threads that already run (as for Mesa's drivers
+   and MAME 2003-Plus). Its first byte starts at 7. */
+__thread __attribute__((tls_model("initial-exec"))) unsigned char plugin_static_tls[512] = {7};
+
+unsigned char *plugin_static_tls_address(void) {
+	return plugin_static_tls;
+}

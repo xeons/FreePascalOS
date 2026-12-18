@@ -1,0 +1,35 @@
+diff -ruN a/options/rtld/generic/linker.cpp b/options/rtld/generic/linker.cpp
+--- a/options/rtld/generic/linker.cpp
++++ b/options/rtld/generic/linker.cpp
+@@ -1941,8 +1941,12 @@
+ 						<< ", alignment: " << object->tlsAlignment << frg::endlog;
+ 		}
+ 
+-		// Reserve some additional space for future libraries.
+-		runtimeTlsMap->initialLimit = runtimeTlsMap->initialPtr + 64;
++		// Reserve space for libraries loaded later that want static TLS
++		// (initial-exec accesses, DF_STATIC_TLS): Mesa's drivers, emulator
++		// cores built with -ftls-model=initial-exec. glibc keeps about as
++		// much (its static TLS surplus); 64 bytes held none of them.
++		constexpr size_t staticTlsSurplus = 2048;
++		runtimeTlsMap->initialLimit = runtimeTlsMap->initialPtr + staticTlsSurplus;
+ 	}else{
+ 		for(auto object : _linkBfs) {
+ 			if(object->tlsModel != TlsModel::null)
+diff -ruN a/options/rtld/generic/main.cpp b/options/rtld/generic/main.cpp
+--- a/options/rtld/generic/main.cpp
++++ b/options/rtld/generic/main.cpp
+@@ -242,7 +242,12 @@
+ extern "C" [[ gnu::visibility("default") ]] void *__rtld_allocateTcb() {
+ 	HOSTED_RTLD_DELEGATE(allocate_tcb());
+ 	auto tcb = allocateTcb();
+-	initTlsObjects(tcb, globalScope->_objects, false);
++	// Every object with static TLS, not only the global scope's: a library
++	// opened RTLD_LOCAL that wants static TLS has its block here as well.
++	{
++		frg::unique_lock lock{*runtimeTlsMapLock};
++		initTlsObjects(tcb, runtimeTlsMap->indices, false);
++	}
+ 	return tcb;
+ }
+ 

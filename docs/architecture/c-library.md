@@ -156,7 +156,13 @@ protector's canary), sets the thread pointer (`CallSetThreadPointer`),
 runs the initializers and jumps to `_start` (`crt1.o`), which calls
 `__mlibc_entry` and `main`. `dlopen` is the same `ld.so` at work (no
 `CallLoadLibrary`), and `dl_iterate_phdr` - what C++ exceptions unwind
-with - knows every object. A static program (`-static`) is an
+with - knows every object. The static TLS area keeps 2 KiB spare (mlibc
+patch 0021; upstream kept 64 bytes) for libraries opened later that
+want static TLS (`DF_STATIC_TLS`, initial-exec accesses: Mesa's drivers,
+MAME 2003-Plus); threads already running get the library's TLS image
+copied into their own area, and a new thread gets every such library's
+image, not only those of the global scope (upstream left an `RTLD_LOCAL`
+library's block zeroed). ctest's dlopen group checks both. A static program (`-static`) is an
 ordinary ET_EXEC at 0x400000 the kernel starts directly; mlibc's static
 startup does the same work for itself.
 

@@ -20,6 +20,7 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <pthread.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -62,6 +63,34 @@ static void check_library_data_as_code(void *plugin) {
 	      "a library's data made writable and executable: child status %#x", status);
 }
 
+/* The library's static TLS: each thread has its own copy, started from
+   the library's image, in threads that ran before the dlopen as well. */
+static unsigned char *(*static_tls_address)(void);
+
+static void *static_tls_thread(void *argument) {
+	(void)argument;
+	unsigned char *tls = static_tls_address();
+	int fresh = tls[0] == 7 && tls[511] == 0;
+	tls[0] = 9;
+	return (void *)(long)fresh;
+}
+
+static void check_library_static_tls(void *plugin) {
+	static_tls_address = (unsigned char *(*)(void))dlsym(plugin, "plugin_static_tls_address");
+	CHECK(static_tls_address != NULL, "dlsym plugin_static_tls_address");
+	if (!static_tls_address)
+		return;
+	unsigned char *mine = static_tls_address();
+	CHECK(mine[0] == 7, "static TLS starts from the library's image (%d)", mine[0]);
+	mine[0] = 8;
+	pthread_t thread;
+	void *fresh = NULL;
+	CHECK(pthread_create(&thread, NULL, static_tls_thread, NULL) == 0, "pthread_create");
+	pthread_join(thread, &fresh);
+	CHECK(fresh == (void *)1L, "a new thread has its own static TLS from the image");
+	CHECK(mine[0] == 8, "the thread's static TLS is not this thread's");
+}
+
 void test_dlopen(void) {
 	void *plugin = dlopen("libctestplugin.so", RTLD_NOW);
 	CHECK(plugin != NULL, "dlopen: %s", dlerror());
@@ -76,6 +105,7 @@ void test_dlopen(void) {
 	}
 	CHECK(dlsym(plugin, "no_such_symbol") == NULL, "missing symbol");
 	check_library_data_as_code(plugin);
+	check_library_static_tls(plugin);
 	CHECK(dlclose(plugin) == 0, "dlclose");
 	CHECK(dlopen("libnothere.so", RTLD_NOW) == NULL, "missing library");
 }
