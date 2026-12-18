@@ -31,6 +31,11 @@
  *                         V  prints the clipboard's text
  *                         F  full screen on the primary display, or back
  *                         I  an icon picture and a cursor picture
+ *   glfwtest gamepad    (root) virtual controllers made through
+ *                       /dev/gamepadinjector as GLFW joysticks and
+ *                       gamepads: an Xbox 360 pad's buttons, sticks and
+ *                       triggers, a HID pad mapped by the Linux database,
+ *                       connection and disconnection callbacks
  *
  * Every line starts with "glfwtest: "; checks say "ok" or "FAIL", and a
  * mode with checks ends with "glfwtest: all N checks passed" (status 0)
@@ -38,9 +43,13 @@
  */
 #include <GLFW/glfw3.h>
 #include <GL/glcorearb.h>
+#include <freepascalos/gamepads.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #define GLFW_PLATFORM_FPOS_ID 0x00060006
 
@@ -545,6 +554,159 @@ static int run_input(void)
 	return 0;
 }
 
+/* --- gamepad --------------------------------------------------------- */
+
+static int injector = -1;
+static int connections, disconnections;
+
+static int inject(struct fpos_gamepad_injection *injection)
+{
+	return fpos_gamepads_control(injector, FPOS_CONTROL_GAMEPAD_INJECT, injection, sizeof(*injection),
+				     FPOS_CONTROL_DATA_IN | FPOS_CONTROL_DATA_OUT);
+}
+
+static int inject_connect(uint16_t protocol, uint16_t vendor, uint16_t product, uint16_t version,
+			  const uint8_t *descriptor, uint32_t length)
+{
+	struct fpos_gamepad_injection injection;
+	memset(&injection, 0, sizeof(injection));
+	injection.operation = FPOS_GAMEPAD_INJECT_CONNECT;
+	injection.protocol = protocol;
+	injection.vendor = vendor;
+	injection.product = product;
+	injection.version = version;
+	injection.data_length = length;
+	if (length)
+		memcpy(injection.data, descriptor, length);
+	return inject(&injection) < 0 ? -1 : injection.handle;
+}
+
+static void inject_report(int handle, const uint8_t *data, uint32_t length)
+{
+	struct fpos_gamepad_injection injection;
+	memset(&injection, 0, sizeof(injection));
+	injection.operation = FPOS_GAMEPAD_INJECT_REPORT;
+	injection.handle = handle;
+	injection.data_length = length;
+	memcpy(injection.data, data, length);
+	inject(&injection);
+}
+
+static void inject_disconnect(int handle)
+{
+	struct fpos_gamepad_injection injection;
+	memset(&injection, 0, sizeof(injection));
+	injection.operation = FPOS_GAMEPAD_INJECT_DISCONNECT;
+	injection.handle = handle;
+	inject(&injection);
+}
+
+static void joystick_changed(int jid, int event)
+{
+	printf("glfwtest: joystick %d %s\n", jid, event == GLFW_CONNECTED ? "connected" : "disconnected");
+	if (event == GLFW_CONNECTED)
+		connections++;
+	else
+		disconnections++;
+}
+
+static void sleep_ms(int milliseconds)
+{
+	struct timespec time = { milliseconds / 1000, (milliseconds % 1000) * 1000000L };
+	nanosleep(&time, NULL);
+}
+
+/* Polls until condition holds, up to two seconds. */
+#define AWAIT(condition) do { \
+		int tries_ = 200; \
+		while (!(condition) && tries_-- > 0) { glfwPollEvents(); sleep_ms(10); } \
+	} while (0)
+
+static int first_joystick(void)
+{
+	int jid;
+	for (jid = GLFW_JOYSTICK_1; jid <= GLFW_JOYSTICK_LAST; jid++)
+		if (glfwJoystickPresent(jid))
+			return jid;
+	return -1;
+}
+
+static int run_gamepad(void)
+{
+	static const uint8_t generic_descriptor[] = {
+		0x05, 0x01, 0x09, 0x05, 0xA1, 0x01,
+		0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x04,
+		0x09, 0x32, 0x09, 0x35, 0x09, 0x30, 0x09, 0x31, 0x81, 0x02,
+		0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14,
+		0x75, 0x04, 0x95, 0x01, 0x09, 0x39, 0x81, 0x42,
+		0x65, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x01,
+		0x05, 0x09, 0x19, 0x01, 0x29, 0x0C, 0x15, 0x00, 0x25, 0x01,
+		0x75, 0x01, 0x95, 0x0C, 0x81, 0x02,
+		0x75, 0x04, 0x95, 0x01, 0x81, 0x01,
+		0xC0 };
+	uint8_t report[20];
+	GLFWgamepadstate state;
+	int handle, jid = -1;
+
+	injector = open(FPOS_GAMEPAD_INJECTOR_PATH, O_RDWR | O_CLOEXEC);
+	check(injector >= 0, "/dev/gamepadinjector opened (as root)");
+	if (injector < 0)
+		return finish();
+	glfwSetJoystickCallback(joystick_changed);
+	check(first_joystick() < 0, "no joystick before one is made");
+
+	handle = inject_connect(FPOS_GAMEPAD_PROTOCOL_XBOX360, 0x045E, 0x028E, 0x0114, NULL, 0);
+	AWAIT((jid = first_joystick()) >= 0 && connections > 0);
+	check(jid >= 0 && connections == 1, "an Xbox 360 pad connects (the callback told)");
+	if (jid >= 0) {
+		printf("glfwtest: joystick %s, gamepad %s, GUID %s\n", glfwGetJoystickName(jid),
+		       glfwGetGamepadName(jid) ? glfwGetGamepadName(jid) : "(none)", glfwGetJoystickGUID(jid));
+		check(glfwJoystickIsGamepad(jid), "it is a gamepad");
+		memset(report, 0, sizeof(report));
+		report[1] = 0x14;
+		report[3] = 0x20;                       /* B */
+		report[4] = 0xFF;                       /* left trigger */
+		report[8] = 0x00; report[9] = 0x80;     /* left stick up (the pad's Y is up positive) */
+		inject_report(handle, report, sizeof(report));
+		AWAIT(glfwGetGamepadState(jid, &state) && state.buttons[GLFW_GAMEPAD_BUTTON_B] == GLFW_PRESS);
+		check(glfwGetGamepadState(jid, &state) && state.buttons[GLFW_GAMEPAD_BUTTON_B] == GLFW_PRESS &&
+		      state.buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_RELEASE, "B pressed, A not");
+		check(state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] > 0.99f, "the left trigger pressed fully");
+		check(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] < -0.99f, "the right trigger at rest");
+		check(state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] > 0.99f, "the left stick down (GLFW's Y)");
+		printf("glfwtest: left y %.3f, triggers %.3f %.3f\n", state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y],
+		       state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER], state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER]);
+	}
+	inject_disconnect(handle);
+	AWAIT(disconnections > 0);
+	check(disconnections == 1 && first_joystick() < 0, "it disconnects");
+
+	handle = inject_connect(FPOS_GAMEPAD_PROTOCOL_HID, 0x0079, 0x0011, 0x0110, generic_descriptor,
+				sizeof(generic_descriptor));
+	AWAIT((jid = first_joystick()) >= 0);
+	check(jid >= 0, "a HID pad connects");
+	if (jid >= 0) {
+		int axes = 0, buttons = 0, hats = 0;
+		glfwGetJoystickAxes(jid, &axes);
+		glfwGetJoystickButtons(jid, &buttons);
+		glfwGetJoystickHats(jid, &hats);
+		printf("glfwtest: joystick %d %s: %d axes, %d buttons, %d hats, GUID %s\n", jid, glfwGetJoystickName(jid),
+		       axes, buttons, hats, glfwGetJoystickGUID(jid));
+		/* GLFW gives a hat's directions as four more buttons */
+		check(axes == 4 && buttons == 12 + 4 && hats == 1, "4 axes, 12 buttons and a hat");
+		check(glfwJoystickIsGamepad(jid), "the Linux database's entry for it applies");
+		uint8_t generic[7] = { 0x80, 0x80, 0x80, 0x80, 0x00, 0x04, 0x00 }; /* hat up, button 3 */
+		inject_report(handle, generic, sizeof(generic));
+		AWAIT(glfwGetGamepadState(jid, &state) && state.buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_PRESS);
+		check(glfwGetGamepadState(jid, &state) && state.buttons[GLFW_GAMEPAD_BUTTON_A] == GLFW_PRESS,
+		      "its button 3 is A");
+		check(glfwGetJoystickHats(jid, &hats)[0] == GLFW_HAT_UP, "the hat up");
+	}
+	inject_disconnect(handle);
+	close(injector);
+	return finish();
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "info";
@@ -563,8 +725,10 @@ int main(int argc, char **argv)
 		status = run_triangle(1);
 	else if (strcmp(mode, "input") == 0)
 		status = run_input();
+	else if (strcmp(mode, "gamepad") == 0)
+		status = run_gamepad();
 	else {
-		fprintf(stderr, "usage: glfwtest info|triangle|es|input\n");
+		fprintf(stderr, "usage: glfwtest info|triangle|es|input|gamepad\n");
 		status = 2;
 	}
 	glfwTerminate();

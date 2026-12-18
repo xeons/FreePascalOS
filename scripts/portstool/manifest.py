@@ -34,9 +34,11 @@ installs, one line each, as pkg reads it (userland/commands/pkg/Pkg.Manifests.pa
     link PATH TARGET
 
 Paths are relative to the root ("usr/local/bin/ptop") and hold no
-spaces or control characters; modes are octal. Words are separated by
-one space; summary, maintainer, test and license take the rest of the
-line. Lines in that order: the header, then dir, file and link lines
+control characters; in the manifest a space in a path (or a link's
+target, or a licence file's path) is written \040 and a backslash \134
+(three octal digits, as mtree writes them), so a path stays one word.
+Modes are octal. Words are separated by one space; summary, maintainer,
+test and license take the rest of the line. Lines in that order: the header, then dir, file and link lines
 sorted by path.
 """
 
@@ -103,10 +105,37 @@ class Manifest:
 
 
 def check_path(path):
-    if not path or path.startswith("/") or any(character.isspace() or ord(character) < 32 for character in path):
-        raise ManifestError(f"a package path must be relative and hold no spaces: {path!r}")
+    if not path or path.startswith("/") or any(
+            ord(character) < 32 or ord(character) == 127 or (character.isspace() and character != " ")
+            for character in path):
+        raise ManifestError(f"a package path must be relative and hold no control characters: {path!r}")
     if ".." in path.split("/"):
         raise ManifestError(f"a package path may not hold '..': {path!r}")
+
+
+def encode_path(path):
+    """A path as one manifest word: spaces and backslashes as \\ooo."""
+    return "".join(f"\\{ord(character):03o}" if character in " \\" else character for character in path)
+
+
+def decode_path(word):
+    """The path a manifest word holds (encode_path's inverse)."""
+    if "\\" not in word:
+        return word
+    decoded = []
+    index = 0
+    while index < len(word):
+        character = word[index]
+        if character == "\\":
+            digits = word[index + 1:index + 4]
+            if len(digits) != 3 or any(digit not in "01234567" for digit in digits):
+                raise ManifestError(f"a bad escape in {word!r}: a backslash is followed by three octal digits")
+            decoded.append(chr(int(digits, 8)))
+            index += 4
+        else:
+            decoded.append(character)
+            index += 1
+    return "".join(decoded)
 
 
 def format_manifest(manifest):
@@ -131,18 +160,18 @@ def format_manifest(manifest):
     lines += [f"conflict {name}" for name in manifest.conflicts]
     lines += [f"script {kind}" for kind in manifest.scripts]
     lines += [f"test {command}" for command in manifest.tests]
-    lines += [f"license-file {path}" for path in manifest.license_files]
+    lines += [f"license-file {encode_path(path)}" for path in manifest.license_files]
     for entry in sorted(manifest.directories, key=lambda item: item.path):
         check_path(entry.path)
-        lines.append(f"dir {entry.mode:04o} {entry.path}")
+        lines.append(f"dir {entry.mode:04o} {encode_path(entry.path)}")
     for entry in sorted(manifest.files, key=lambda item: item.path):
         check_path(entry.path)
-        lines.append(f"file {entry.mode:04o} {entry.size} {entry.sha256} {entry.path}")
+        lines.append(f"file {entry.mode:04o} {entry.size} {entry.sha256} {encode_path(entry.path)}")
     for entry in sorted(manifest.links, key=lambda item: item.path):
         check_path(entry.path)
-        if not entry.target or any(character.isspace() for character in entry.target):
-            raise ManifestError(f"a link target may not be empty or hold spaces: {entry.target!r}")
-        lines.append(f"link {entry.path} {entry.target}")
+        if not entry.target or any(ord(character) < 32 or ord(character) == 127 for character in entry.target):
+            raise ManifestError(f"a link target may not be empty or hold control characters: {entry.target!r}")
+        lines.append(f"link {encode_path(entry.path)} {encode_path(entry.target)}")
     return "\n".join(lines) + "\n"
 
 
@@ -191,18 +220,18 @@ def parse_manifest(text):
             manifest.scripts.append(words[0])
         elif key == "license-file":
             need(1)
-            manifest.license_files.append(words[0])
+            manifest.license_files.append(decode_path(words[0]))
         elif key == "dir":
             need(2)
-            manifest.directories.append(DirectoryEntry(words[1], int(words[0], 8)))
+            manifest.directories.append(DirectoryEntry(decode_path(words[1]), int(words[0], 8)))
         elif key == "file":
             need(4)
             if len(words[2]) != 64:
                 raise ManifestError(f"line {number}: a SHA-256 is 64 hex digits")
-            manifest.files.append(FileEntry(words[3], int(words[0], 8), int(words[1]), words[2]))
+            manifest.files.append(FileEntry(decode_path(words[3]), int(words[0], 8), int(words[1]), words[2]))
         elif key == "link":
             need(2)
-            manifest.links.append(LinkEntry(words[0], words[1]))
+            manifest.links.append(LinkEntry(decode_path(words[0]), decode_path(words[1])))
         else:
             raise ManifestError(f"line {number}: unknown key {key!r}")
     if not seen_format:

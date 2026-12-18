@@ -37,6 +37,12 @@
  *                               V  prints the clipboard's text
  *                               F  full screen on its display, or back
  *                               I  an icon and a cursor picture
+ *   sdltest gamepad           (root) virtual controllers made through
+ *                             /dev/gamepadinjector seen as SDL gamepads:
+ *                             an Xbox 360 pad's buttons, sticks,
+ *                             triggers, rumble and player lights; a
+ *                             DualSense's touch pad and motion sensors;
+ *                             a HID pad mapped by the Linux database
  *   sdltest play HZ SECONDS   a tone through an audio stream
  *   sdltest capture DEVICE S  records a device: frames, peak, frequency
  *
@@ -48,6 +54,9 @@
 #include <SDL3/SDL_opengl.h>
 #include <vulkan/vulkan.h>
 #include <SDL3/SDL_vulkan.h>
+#include <freepascalos/gamepads.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -708,6 +717,219 @@ static int run_capture(const char *name, double seconds)
 	return finish();
 }
 
+/* --- gamepad --------------------------------------------------------- */
+
+static int injector = -1;
+
+static int inject_connect(uint16_t protocol, uint16_t vendor, uint16_t product, uint16_t version,
+			  const uint8_t *descriptor, uint32_t length)
+{
+	struct fpos_gamepad_injection injection;
+	memset(&injection, 0, sizeof(injection));
+	injection.operation = FPOS_GAMEPAD_INJECT_CONNECT;
+	injection.protocol = protocol;
+	injection.vendor = vendor;
+	injection.product = product;
+	injection.version = version;
+	injection.data_length = length;
+	if (length)
+		memcpy(injection.data, descriptor, length);
+	if (fpos_gamepads_control(injector, FPOS_CONTROL_GAMEPAD_INJECT, &injection, sizeof(injection),
+				  FPOS_CONTROL_DATA_IN | FPOS_CONTROL_DATA_OUT) < 0)
+		return -1;
+	return injection.handle;
+}
+
+static void inject_report(int handle, const uint8_t *data, uint32_t length)
+{
+	struct fpos_gamepad_injection injection;
+	memset(&injection, 0, sizeof(injection));
+	injection.operation = FPOS_GAMEPAD_INJECT_REPORT;
+	injection.handle = handle;
+	injection.data_length = length;
+	memcpy(injection.data, data, length);
+	fpos_gamepads_control(injector, FPOS_CONTROL_GAMEPAD_INJECT, &injection, sizeof(injection),
+			      FPOS_CONTROL_DATA_IN | FPOS_CONTROL_DATA_OUT);
+}
+
+static void inject_disconnect(int handle)
+{
+	struct fpos_gamepad_injection injection;
+	memset(&injection, 0, sizeof(injection));
+	injection.operation = FPOS_GAMEPAD_INJECT_DISCONNECT;
+	injection.handle = handle;
+	fpos_gamepads_control(injector, FPOS_CONTROL_GAMEPAD_INJECT, &injection, sizeof(injection),
+			      FPOS_CONTROL_DATA_IN | FPOS_CONTROL_DATA_OUT);
+}
+
+/* Waits up to two seconds for the pad to be sent a message starting
+   with prefix (the messages before it are passed over). */
+static int await_output(int handle, const uint8_t *prefix, uint32_t length)
+{
+	Uint64 deadline = SDL_GetTicks() + 2000;
+	struct fpos_gamepad_injection injection;
+	while (SDL_GetTicks() < deadline) {
+		memset(&injection, 0, sizeof(injection));
+		injection.operation = FPOS_GAMEPAD_INJECT_READ_OUTPUT;
+		injection.handle = handle;
+		if (fpos_gamepads_control(injector, FPOS_CONTROL_GAMEPAD_INJECT, &injection, sizeof(injection),
+					  FPOS_CONTROL_DATA_IN | FPOS_CONTROL_DATA_OUT) == 0 &&
+		    injection.data_length > 0) {
+			if (injection.data_length >= length && memcmp(injection.data, prefix, length) == 0)
+				return 1;
+			continue;
+		}
+		SDL_Delay(10);
+	}
+	return 0;
+}
+
+/* Pumps SDL's events for up to two seconds; the gamepad added, if one was. */
+static SDL_JoystickID await_gamepad(void)
+{
+	Uint64 deadline = SDL_GetTicks() + 2000;
+	SDL_Event event;
+	while (SDL_GetTicks() < deadline) {
+		while (SDL_PollEvent(&event)) {
+			if (event.type == SDL_EVENT_GAMEPAD_ADDED)
+				return event.gdevice.which;
+		}
+		SDL_Delay(10);
+	}
+	return 0;
+}
+
+/* Pumps events until condition holds, up to two seconds. */
+#define AWAIT(condition) do { \
+		Uint64 until_ = SDL_GetTicks() + 2000; \
+		while (!(condition) && SDL_GetTicks() < until_) { SDL_PumpEvents(); SDL_UpdateGamepads(); SDL_Delay(10); } \
+	} while (0)
+
+static void print_gamepad(SDL_Gamepad *gamepad)
+{
+	const char *name = SDL_GetGamepadName(gamepad);
+	char *mapping = SDL_GetGamepadMapping(gamepad);
+	printf("sdltest: gamepad %s, mapping %s\n", name ? name : "(none)", mapping ? mapping : "(none)");
+	SDL_free(mapping);
+}
+
+static int run_gamepad(void)
+{
+	static const uint8_t generic_descriptor[] = {
+		0x05, 0x01, 0x09, 0x05, 0xA1, 0x01,
+		0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x04,
+		0x09, 0x32, 0x09, 0x35, 0x09, 0x30, 0x09, 0x31, 0x81, 0x02,
+		0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14,
+		0x75, 0x04, 0x95, 0x01, 0x09, 0x39, 0x81, 0x42,
+		0x65, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x01,
+		0x05, 0x09, 0x19, 0x01, 0x29, 0x0C, 0x15, 0x00, 0x25, 0x01,
+		0x75, 0x01, 0x95, 0x0C, 0x81, 0x02,
+		0x75, 0x04, 0x95, 0x01, 0x81, 0x01,
+		0xC0 };
+	uint8_t report[64];
+	SDL_Gamepad *gamepad;
+	SDL_JoystickID id;
+	int handle;
+	float finger_x = 0, finger_y = 0, pressure = 0;
+	bool down = false;
+
+	injector = open(FPOS_GAMEPAD_INJECTOR_PATH, O_RDWR | O_CLOEXEC);
+	check(injector >= 0, "/dev/gamepadinjector opened (as root)");
+	if (injector < 0)
+		return finish();
+	check(SDL_Init(SDL_INIT_GAMEPAD), "SDL_Init(SDL_INIT_GAMEPAD)");
+
+	/* An Xbox 360 pad */
+	handle = inject_connect(FPOS_GAMEPAD_PROTOCOL_XBOX360, 0x045E, 0x028E, 0x0114, NULL, 0);
+	id = await_gamepad();
+	check(id != 0, "an Xbox 360 pad arrives as a gamepad");
+	gamepad = id ? SDL_OpenGamepad(id) : NULL;
+	check(gamepad != NULL, "it opens");
+	if (gamepad) {
+		print_gamepad(gamepad);
+		check(SDL_GetGamepadType(gamepad) == SDL_GAMEPAD_TYPE_XBOX360, "its type is Xbox 360");
+		memset(report, 0, 20);
+		report[1] = 0x14;
+		report[3] = 0x10;                       /* A */
+		report[5] = 0xFF;                       /* right trigger */
+		report[6] = 0xFF; report[7] = 0x7F;     /* left stick right */
+		inject_report(handle, report, 20);
+		AWAIT(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH));
+		check(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH), "A is the south button");
+		AWAIT(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) == 32767);
+		check(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) == 32767, "the right trigger pressed fully");
+		check(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) == 0, "the left trigger at rest");
+		check(SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX) == 32767, "the left stick to the right");
+		report[3] = 0; report[2] = 0x01;        /* d-pad up */
+		inject_report(handle, report, 20);
+		AWAIT(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP));
+		check(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP) &&
+		      !SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH), "the d-pad, A released");
+		check(SDL_RumbleGamepad(gamepad, 0xFFFF, 0x8000, 1000), "SDL_RumbleGamepad");
+		{
+			static const uint8_t rumble[] = { 0x00, 0x08, 0x00, 0xFF, 0x80 };
+			check(await_output(handle, rumble, sizeof(rumble)), "the rumble reaches the pad");
+		}
+		check(SDL_SetGamepadPlayerIndex(gamepad, 2), "SDL_SetGamepadPlayerIndex");
+		{
+			static const uint8_t lights[] = { 0x01, 0x03, 0x08 };
+			check(await_output(handle, lights, sizeof(lights)), "the third player's light");
+		}
+		SDL_CloseGamepad(gamepad);
+	}
+	inject_disconnect(handle);
+
+	/* A DualSense: the touch pad and the motion sensors */
+	handle = inject_connect(FPOS_GAMEPAD_PROTOCOL_DUAL_SENSE, 0x054C, 0x0CE6, 0x0100, NULL, 0);
+	id = await_gamepad();
+	gamepad = id ? SDL_OpenGamepad(id) : NULL;
+	check(gamepad != NULL, "a DualSense arrives and opens");
+	if (gamepad) {
+		check(SDL_GetGamepadType(gamepad) == SDL_GAMEPAD_TYPE_PS5, "its type is PS5");
+		check(SDL_GetNumGamepadTouchpads(gamepad) == 1, "it has a touch pad");
+		check(SDL_GamepadHasSensor(gamepad, SDL_SENSOR_GYRO) && SDL_GamepadHasSensor(gamepad, SDL_SENSOR_ACCEL),
+		      "it has a gyroscope and an accelerometer");
+		check(SDL_SetGamepadLED(gamepad, 0, 0x80, 0xFF), "SDL_SetGamepadLED");
+		memset(report, 0, sizeof(report));
+		report[0] = 0x01;
+		report[1] = report[2] = report[3] = report[4] = 0x80;
+		report[8] = 0x28;                       /* cross, d-pad released */
+		report[33] = 0x01;                      /* finger 0 down (bit 7 clear) */
+		report[34] = 0xC0; report[35] = 0xC3;   /* x 960 (0x3C0), y 540 (0x21C) */
+		report[36] = 0x21;
+		report[37] = 0x80;                      /* finger 1 up */
+		inject_report(handle, report, 64);
+		AWAIT(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH));
+		check(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH), "cross is the south button");
+		AWAIT((SDL_GetGamepadTouchpadFinger(gamepad, 0, 0, &down, &finger_x, &finger_y, &pressure), down));
+		check(down && fabsf(finger_x - 0.5f) < 0.02f && fabsf(finger_y - 0.5f) < 0.02f,
+		      "a finger in the middle of the touch pad");
+		SDL_CloseGamepad(gamepad);
+	}
+	inject_disconnect(handle);
+
+	/* A HID pad: Linux's entry in SDL's database maps it */
+	handle = inject_connect(FPOS_GAMEPAD_PROTOCOL_HID, 0x0079, 0x0011, 0x0110, generic_descriptor,
+				sizeof(generic_descriptor));
+	id = await_gamepad();
+	gamepad = id ? SDL_OpenGamepad(id) : NULL;
+	check(gamepad != NULL, "a HID pad known to the database arrives as a gamepad");
+	if (gamepad) {
+		print_gamepad(gamepad);
+		memset(report, 0x80, 4);
+		report[4] = 0x08;
+		report[5] = 0x04;                       /* button 3: a:b2 */
+		report[6] = 0x00;
+		inject_report(handle, report, 7);
+		AWAIT(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH));
+		check(SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH), "its button 3 is the south button");
+		SDL_CloseGamepad(gamepad);
+	}
+	inject_disconnect(handle);
+	close(injector);
+	return finish();
+}
+
 int main(int argc, char **argv)
 {
 	const char *mode = argc > 1 ? argv[1] : "info";
@@ -725,11 +947,13 @@ int main(int argc, char **argv)
 		return run_vulkan();
 	if (strcmp(mode, "input") == 0)
 		return run_input();
+	if (strcmp(mode, "gamepad") == 0)
+		return run_gamepad();
 	if (strcmp(mode, "play") == 0 && argc > 3)
 		return run_play(atof(argv[2]), atof(argv[3]));
 	if (strcmp(mode, "capture") == 0 && argc > 3)
 		return run_capture(argv[2], atof(argv[3]));
-	fprintf(stderr, "usage: sdltest info | gl | es | render | vulkan | input | play HZ SECONDS | "
+	fprintf(stderr, "usage: sdltest info | gl | es | render | vulkan | input | gamepad | play HZ SECONDS | "
 			"capture DEVICE SECONDS\n");
 	return 2;
 }

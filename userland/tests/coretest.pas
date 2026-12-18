@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..478] of TCommandTest = (
+  CommandTests: array[0..480] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -611,6 +611,12 @@ const
       data, settings, timeouts, the UART's loopback, and the port wired
       to itself where the kernel option serialloop= says (serialtest). }
     (Command: 'serialtest > serial.log; echo $?; grep FAIL serial.log; tail -n 1 serial.log | cut -d " " -f 5-'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
+    { Game controllers: each kind made virtual through
+      /dev/gamepadinjector and read through /dev/gamepads (events,
+      descriptions, state, rumble and lights reaching the pad as its
+      messages); a user reads the controllers but may not make them. }
+    (Command: 'gamepadtest > gamepad.log; echo $?; grep FAIL gamepad.log; tail -n 1 gamepad.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
+    (Command: 'su user -c "gamepads list; gamepads inject xbox360 < /dev/null" 2>&1'; ExpectedOutput: 'no game controllers'#10'gamepads: /dev/gamepadinjector could not be opened (root only)'#10; ExpectedStatus: 0),
     { Notifications: end requests taken or not, groups, sessions, a
       handler thread, permissions, Ctrl-C and a new size on a terminal. }
     (Command: 'notifytest > notify.log; echo $?; grep -E ''FAIL|received'' notify.log; tail -n 1 notify.log | cut -d " " -f 3-'; ExpectedOutput: '0'#10'checks, 0 failed'#10; ExpectedStatus: 0),

@@ -1,0 +1,10 @@
+--- a/qb/qb.system.sh
++++ b/qb/qb.system.sh
+@@ -5,6 +5,7 @@
+ 	case "$CROSS_COMPILE" in
+ 		*'-mingw32'*) OS='Win32';;
+ 		*'-msdosdjgpp'*) OS='DOS';;
++		*'-freepascalos'*) OS='FreePascalOS';;
+ 		*);;
+ 	esac
+ fi

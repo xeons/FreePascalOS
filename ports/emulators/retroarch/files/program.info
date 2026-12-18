@@ -1,0 +1,13 @@
+# RetroArch: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as
+# /usr/local/app/retroarch/program.info, beside a link to
+# /usr/local/bin/retroarch.
+
+[Program]
+Name = RetroArch
+Description = Emulators and games (libretro cores) behind one interface
+Category = Games
+Icon = app-retroarch
+Executable = retroarch
+Keywords = ["retroarch", "libretro", "emulator", "emulation", "games", "cores"]
+Version = 1.22.2

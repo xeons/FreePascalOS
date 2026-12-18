@@ -1,0 +1,359 @@
+--- /dev/null
++++ b/input/drivers/fpos_input.c
+@@ -0,0 +1,356 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* FreePascalOS: the keyboard and the mouse of the display server's window
++ * (gfx/common/fpos_common.c reads the events). Keys are the server's
++ * codes, scan code set 1, mapped with rarch_key_map_fpos; the text a key
++ * types comes from the server in the keyboard's layout. A grabbed mouse
++ * is the pointer locked to the window, whose motion is the device's. */
++
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#include <boolean.h>
++#include <retro_miscellaneous.h>
++
++#include "../../gfx/common/fpos_common.h"
++#include "../../gfx/video_driver.h"
++#include "../input_driver.h"
++#include "../input_keymaps.h"
++
++typedef struct fpos_input
++{
++   fpos_window_data_t *window;
++   /* The mouse's motion over the last frame */
++   int mouse_delta_x;
++   int mouse_delta_y;
++   bool wheel_up;
++   bool wheel_down;
++   bool wheel_left;
++   bool wheel_right;
++} fpos_input_t;
++
++static bool fpos_input_key_pressed(const fpos_input_t *fpos, unsigned key)
++{
++   unsigned code;
++   if (!key || key >= RETROK_LAST)
++      return false;
++   code = (unsigned)rarch_keysym_lut[(enum retro_key)key];
++   if (!code || code >= FPOS_COMMON_KEY_CODES)
++      return false;
++   return (fpos->window->key_state[code >> 3] & (1 << (code & 7))) != 0;
++}
++
++void *input_fpos_init_for(fpos_window_data_t *window, const char *joypad_driver)
++{
++   fpos_input_t *fpos = (fpos_input_t*)calloc(1, sizeof(*fpos));
++   (void)joypad_driver;
++   if (!fpos)
++      return NULL;
++   fpos->window = window;
++   input_keymaps_init_keyboard_lut(rarch_key_map_fpos);
++   return fpos;
++}
++
++static void input_fpos_poll(void *data)
++{
++   fpos_input_t *fpos         = (fpos_input_t*)data;
++   fpos_window_data_t *window = fpos->window;
++
++   fpos_window_data_pump(window);
++
++   fpos->mouse_delta_x  = window->mouse_delta_x;
++   fpos->mouse_delta_y  = window->mouse_delta_y;
++   window->mouse_delta_x = 0;
++   window->mouse_delta_y = 0;
++   fpos->wheel_up       = window->wheel_up;
++   fpos->wheel_down     = window->wheel_down;
++   fpos->wheel_left     = window->wheel_left;
++   fpos->wheel_right    = window->wheel_right;
++   window->wheel_up     = false;
++   window->wheel_down   = false;
++   window->wheel_left   = false;
++   window->wheel_right  = false;
++}
++
++static int16_t input_fpos_mouse_state(fpos_input_t *fpos, unsigned id, bool screen)
++{
++   const fpos_window_data_t *window = fpos->window;
++   switch (id)
++   {
++      case RETRO_DEVICE_ID_MOUSE_X:
++         return screen ? window->mouse_x : fpos->mouse_delta_x;
++      case RETRO_DEVICE_ID_MOUSE_Y:
++         return screen ? window->mouse_y : fpos->mouse_delta_y;
++      case RETRO_DEVICE_ID_MOUSE_LEFT:
++         return window->mouse_buttons[FPOS_MOUSE_LEFT];
++      case RETRO_DEVICE_ID_MOUSE_RIGHT:
++         return window->mouse_buttons[FPOS_MOUSE_RIGHT];
++      case RETRO_DEVICE_ID_MOUSE_MIDDLE:
++         return window->mouse_buttons[FPOS_MOUSE_MIDDLE];
++      case RETRO_DEVICE_ID_MOUSE_BUTTON_4:
++         return window->mouse_buttons[FPOS_MOUSE_BUTTON_4];
++      case RETRO_DEVICE_ID_MOUSE_BUTTON_5:
++         return window->mouse_buttons[FPOS_MOUSE_BUTTON_5];
++      case RETRO_DEVICE_ID_MOUSE_WHEELUP:
++         return fpos->wheel_up;
++      case RETRO_DEVICE_ID_MOUSE_WHEELDOWN:
++         return fpos->wheel_down;
++      case RETRO_DEVICE_ID_MOUSE_HORIZ_WHEELUP:
++         return fpos->wheel_right;
++      case RETRO_DEVICE_ID_MOUSE_HORIZ_WHEELDOWN:
++         return fpos->wheel_left;
++      default:
++         break;
++   }
++   return 0;
++}
++
++static bool input_fpos_mouse_button_bound(const fpos_input_t *fpos, uint16_t button)
++{
++   const fpos_window_data_t *window = fpos->window;
++   switch (button)
++   {
++      case RETRO_DEVICE_ID_MOUSE_LEFT:
++         return window->mouse_buttons[FPOS_MOUSE_LEFT];
++      case RETRO_DEVICE_ID_MOUSE_RIGHT:
++         return window->mouse_buttons[FPOS_MOUSE_RIGHT];
++      case RETRO_DEVICE_ID_MOUSE_MIDDLE:
++         return window->mouse_buttons[FPOS_MOUSE_MIDDLE];
++      case RETRO_DEVICE_ID_MOUSE_BUTTON_4:
++         return window->mouse_buttons[FPOS_MOUSE_BUTTON_4];
++      case RETRO_DEVICE_ID_MOUSE_BUTTON_5:
++         return window->mouse_buttons[FPOS_MOUSE_BUTTON_5];
++      case RETRO_DEVICE_ID_MOUSE_WHEELUP:
++         return fpos->wheel_up;
++      case RETRO_DEVICE_ID_MOUSE_WHEELDOWN:
++         return fpos->wheel_down;
++      case RETRO_DEVICE_ID_MOUSE_HORIZ_WHEELUP:
++         return fpos->wheel_right;
++      case RETRO_DEVICE_ID_MOUSE_HORIZ_WHEELDOWN:
++         return fpos->wheel_left;
++      default:
++         break;
++   }
++   return false;
++}
++
++static bool input_fpos_bind_pressed(const fpos_input_t *fpos,
++      const struct retro_keybind *bind, bool keyboard_blocked, unsigned id)
++{
++   if (!bind->valid)
++      return false;
++   if (     (id == RARCH_GAME_FOCUS_TOGGLE || !keyboard_blocked)
++         && fpos_input_key_pressed(fpos, bind->key))
++      return true;
++   if (bind->mbutton != NO_BTN && input_fpos_mouse_button_bound(fpos, bind->mbutton))
++      return true;
++   return false;
++}
++
++static int16_t input_fpos_pointer_state(fpos_input_t *fpos,
++      unsigned idx, unsigned id, bool screen)
++{
++   const fpos_window_data_t *window = fpos->window;
++   struct video_viewport vp         = {0};
++   int16_t res_x                    = 0;
++   int16_t res_y                    = 0;
++   int16_t res_screen_x             = 0;
++   int16_t res_screen_y             = 0;
++
++   /* The mouse is three touches: left, right, middle */
++   if (idx >= 3)
++      return 0;
++   if (!video_driver_translate_coord_viewport_confined_wrap(&vp,
++            window->mouse_x, window->mouse_y,
++            &res_x, &res_y, &res_screen_x, &res_screen_y))
++      return 0;
++   if (screen)
++   {
++      res_x = res_screen_x;
++      res_y = res_screen_y;
++   }
++   switch (id)
++   {
++      case RETRO_DEVICE_ID_POINTER_X:
++         return res_x;
++      case RETRO_DEVICE_ID_POINTER_Y:
++         return res_y;
++      case RETRO_DEVICE_ID_POINTER_PRESSED:
++         if (idx == 0)
++            return window->mouse_buttons[FPOS_MOUSE_LEFT]
++               | window->mouse_buttons[FPOS_MOUSE_RIGHT]
++               | window->mouse_buttons[FPOS_MOUSE_MIDDLE];
++         if (idx == 1)
++            return window->mouse_buttons[FPOS_MOUSE_RIGHT]
++               | window->mouse_buttons[FPOS_MOUSE_MIDDLE];
++         return window->mouse_buttons[FPOS_MOUSE_MIDDLE];
++      case RETRO_DEVICE_ID_POINTER_IS_OFFSCREEN:
++         return input_driver_pointer_is_offscreen(res_x, res_y);
++      default:
++         break;
++   }
++   return 0;
++}
++
++static int16_t input_fpos_lightgun_state(fpos_input_t *fpos, unsigned id)
++{
++   const fpos_window_data_t *window = fpos->window;
++   struct video_viewport vp         = {0};
++   int16_t res_x                    = 0;
++   int16_t res_y                    = 0;
++   int16_t res_screen_x             = 0;
++   int16_t res_screen_y             = 0;
++
++   if (!video_driver_translate_coord_viewport_wrap(&vp,
++            window->mouse_x, window->mouse_y,
++            &res_x, &res_y, &res_screen_x, &res_screen_y))
++      return 0;
++   switch (id)
++   {
++      case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X:
++         return res_x;
++      case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y:
++         return res_y;
++      case RETRO_DEVICE_ID_LIGHTGUN_X:
++         return fpos->mouse_delta_x;
++      case RETRO_DEVICE_ID_LIGHTGUN_Y:
++         return fpos->mouse_delta_y;
++      case RETRO_DEVICE_ID_LIGHTGUN_TRIGGER:
++         return window->mouse_buttons[FPOS_MOUSE_LEFT];
++      case RETRO_DEVICE_ID_LIGHTGUN_RELOAD:
++         return window->mouse_buttons[FPOS_MOUSE_MIDDLE];
++      case RETRO_DEVICE_ID_LIGHTGUN_START:
++         return window->mouse_buttons[FPOS_MOUSE_RIGHT];
++      case RETRO_DEVICE_ID_LIGHTGUN_SELECT:
++         return window->mouse_buttons[FPOS_MOUSE_LEFT]
++            && window->mouse_buttons[FPOS_MOUSE_RIGHT];
++      case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN:
++         return input_driver_pointer_is_offscreen(res_x, res_y);
++      default:
++         break;
++   }
++   return 0;
++}
++
++static int16_t input_fpos_state(
++      void *data,
++      const input_device_driver_t *joypad,
++      const input_device_driver_t *sec_joypad,
++      rarch_joypad_info_t *joypad_info,
++      const retro_keybind_set *binds,
++      bool keyboard_mapping_blocked,
++      unsigned port,
++      unsigned device,
++      unsigned idx,
++      unsigned id)
++{
++   fpos_input_t *fpos = (fpos_input_t*)data;
++   (void)joypad;
++   (void)sec_joypad;
++   (void)joypad_info;
++
++   switch (device)
++   {
++      case RETRO_DEVICE_JOYPAD:
++         if (!binds)
++            break;
++         if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
++         {
++            unsigned i;
++            int16_t ret = 0;
++            for (i = 0; i < RARCH_FIRST_CUSTOM_BIND; i++)
++               if (input_fpos_bind_pressed(fpos, &binds[port][i],
++                        keyboard_mapping_blocked, i))
++                  ret |= (1 << i);
++            return ret;
++         }
++         if (id < RARCH_BIND_LIST_END)
++            return input_fpos_bind_pressed(fpos, &binds[port][id],
++                  keyboard_mapping_blocked, id);
++         break;
++      case RETRO_DEVICE_ANALOG:
++         if (binds)
++         {
++            unsigned id_minus = 0;
++            unsigned id_plus  = 0;
++            int16_t ret       = 0;
++            input_conv_analog_id_to_bind_id(idx, id, id_minus, id_plus);
++            if (input_fpos_bind_pressed(fpos, &binds[port][id_plus],
++                     keyboard_mapping_blocked, id_plus))
++               ret  = 0x7fff;
++            if (input_fpos_bind_pressed(fpos, &binds[port][id_minus],
++                     keyboard_mapping_blocked, id_minus))
++               ret += -0x7fff;
++            return ret;
++         }
++         break;
++      case RETRO_DEVICE_KEYBOARD:
++         return fpos_input_key_pressed(fpos, id);
++      case RETRO_DEVICE_MOUSE:
++      case RARCH_DEVICE_MOUSE_SCREEN:
++         return input_fpos_mouse_state(fpos, id, device == RARCH_DEVICE_MOUSE_SCREEN);
++      case RETRO_DEVICE_POINTER:
++      case RARCH_DEVICE_POINTER_SCREEN:
++         return input_fpos_pointer_state(fpos, idx, id,
++               device == RARCH_DEVICE_POINTER_SCREEN);
++      case RETRO_DEVICE_LIGHTGUN:
++         return input_fpos_lightgun_state(fpos, id);
++      default:
++         break;
++   }
++   return 0;
++}
++
++static void input_fpos_free(void *data)
++{
++   free(data);
++}
++
++static uint64_t input_fpos_get_capabilities(void *data)
++{
++   (void)data;
++   return (1 << RETRO_DEVICE_JOYPAD)
++        | (1 << RETRO_DEVICE_ANALOG)
++        | (1 << RETRO_DEVICE_KEYBOARD)
++        | (1 << RETRO_DEVICE_MOUSE)
++        | (1 << RETRO_DEVICE_POINTER)
++        | (1 << RETRO_DEVICE_LIGHTGUN);
++}
++
++static void input_fpos_grab_mouse(void *data, bool state)
++{
++   fpos_input_t *fpos = (fpos_input_t*)data;
++   fpos_window_data_lock_pointer(fpos->window, state);
++}
++
++input_driver_t input_fpos = {
++   NULL, /* init: made by the video context, with its window */
++   input_fpos_poll,
++   input_fpos_state,
++   input_fpos_free,
++   NULL, /* set_sensor_state */
++   NULL, /* get_sensor_input */
++   input_fpos_get_capabilities,
++   "freepascalos",
++   input_fpos_grab_mouse,
++   NULL, /* grab_stdin */
++   NULL  /* keypress_vibrate */
++};

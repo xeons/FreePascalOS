@@ -1,0 +1,50 @@
+--- a/gfx/common/vulkan_common.c
++++ b/gfx/common/vulkan_common.c
+@@ -887,6 +887,9 @@
+       case VULKAN_WSI_WAYLAND:
+          required_extensions[required_extension_count++] = "VK_KHR_wayland_surface";
+          break;
++      case VULKAN_WSI_FPOS:
++         required_extensions[required_extension_count++] = "VK_FPOS_window_surface";
++         break;
+       case VULKAN_WSI_ANDROID:
+          required_extensions[required_extension_count++] = "VK_KHR_android_surface";
+          break;
+@@ -1544,6 +1547,37 @@
+ {
+    switch (type)
+    {
++      case VULKAN_WSI_FPOS:
++#ifdef HAVE_FPOS
++         {
++            /* VK_FPOS_window_surface (Mesa's vulkan/vulkan_freepascalos.h):
++             * a surface for a struct fpos_window */
++            typedef struct fpos_window_surface_create_info
++            {
++               VkStructureType sType;
++               const void *pNext;
++               VkFlags flags;
++               void *window;
++            } fpos_window_surface_create_info_t;
++            typedef VkResult (VKAPI_PTR *create_window_surface_fpos_t)(
++                  VkInstance, const fpos_window_surface_create_info_t*,
++                  const VkAllocationCallbacks*, VkSurfaceKHR*);
++            fpos_window_surface_create_info_t surf_info;
++            create_window_surface_fpos_t create;
++            if (!VULKAN_SYMBOL_WRAPPER_LOAD_INSTANCE_SYMBOL(vk->context.instance, "vkCreateWindowSurfaceFPOS", create))
++               return false;
++
++            surf_info.sType  = (VkStructureType)1001998000;
++            surf_info.pNext  = NULL;
++            surf_info.flags  = 0;
++            surf_info.window = surface;
++
++            if (create(vk->context.instance,
++                     &surf_info, NULL, &vk->vk_surface) != VK_SUCCESS)
++               return false;
++         }
++#endif
++         break;
+       case VULKAN_WSI_WAYLAND:
+ #ifdef HAVE_WAYLAND
+          {

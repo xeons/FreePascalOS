@@ -1,0 +1,432 @@
+--- /dev/null
++++ b/frontend/drivers/platform_fpos.c
+@@ -0,0 +1,429 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* FreePascalOS: where RetroArch keeps its things, and what it learns of
++ * the machine. The user's things are in ~/.config/retroarch; cores come
++ * from the system's packages (/usr/local/lib/libretro, their information
++ * files in /usr/local/share/libretro/info) and the user's own
++ * ~/.config/retroarch/cores; the menus' pictures, shaders and databases
++ * are the port's, in /usr/local/share/retroarch. */
++
++#include <signal.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/stat.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#include <boolean.h>
++#include <retro_miscellaneous.h>
++#include <compat/strl.h>
++#include <file/file_path.h>
++#include <string/stdstring.h>
++
++#include <freepascalos/abi.h>
++#include <freepascalos/syscall.h>
++
++#ifdef HAVE_MENU
++#include "../../menu/menu_driver.h"
++#endif
++
++#include "../frontend_driver.h"
++#include "../../command.h"
++#include "../../defaults.h"
++#include "../../file_path_special.h"
++#include "../../paths.h"
++#include "../../retroarch.h"
++#include "../../verbosity.h"
++
++#define FPOS_SYSTEM_SHARE "/usr/local/share/retroarch"
++#define FPOS_SYSTEM_CORES "/usr/local/lib/libretro"
++#define FPOS_SYSTEM_CORE_INFO "/usr/local/share/libretro/info"
++#define FPOS_MAXIMUM_BATTERIES 4
++
++static volatile sig_atomic_t fpos_quit_signals;
++static enum frontend_fork fpos_fork_mode = FRONTEND_FORK_NONE;
++
++/* ~/.config/retroarch (or $XDG_CONFIG_HOME/retroarch) */
++static void fpos_user_folder(char *s, size_t len)
++{
++   const char *xdg  = getenv("XDG_CONFIG_HOME");
++   const char *home = getenv("HOME");
++   if (!string_is_empty(xdg))
++      fill_pathname_join(s, xdg, "retroarch", len);
++   else if (!string_is_empty(home))
++      fill_pathname_join(s, home, ".config/retroarch", len);
++   else
++      strlcpy(s, "/tmp/retroarch", len);
++}
++
++static void fpos_set_dir(enum default_dirs which, const char *base, const char *name)
++{
++   fill_pathname_join(g_defaults.dirs[which], base, name,
++         sizeof(g_defaults.dirs[which]));
++}
++
++/* The system's folder when the port installed it, else the user's */
++static void fpos_set_shared_dir(enum default_dirs which, const char *user,
++      const char *name)
++{
++   char system_dir[PATH_MAX_LENGTH];
++   fill_pathname_join(system_dir, FPOS_SYSTEM_SHARE, name, sizeof(system_dir));
++   if (path_is_directory(system_dir))
++      strlcpy(g_defaults.dirs[which], system_dir, sizeof(g_defaults.dirs[which]));
++   else
++      fpos_set_dir(which, user, name);
++}
++
++/* The shaders the package brings appear in the user's shader folder as
++ * "system" (the updater downloads the full sets beside them) */
++static void fpos_link_system_shaders(const char *shaders)
++{
++   char link_path[PATH_MAX_LENGTH];
++   struct stat information;
++
++   if (!path_is_directory(FPOS_SYSTEM_SHARE "/shaders"))
++      return;
++   fill_pathname_join(link_path, shaders, "system", sizeof(link_path));
++   if (lstat(link_path, &information) == 0)
++      return;
++   if (!path_is_directory(shaders) && !path_mkdir(shaders))
++      return;
++   if (symlink(FPOS_SYSTEM_SHARE "/shaders", link_path) != 0)
++      RARCH_WARN("[FreePascalOS] %s could not be made.\n", link_path);
++}
++
++static void frontend_fpos_get_env(int *argc, char *argv[],
++      void *data, void *params_data)
++{
++   char user[PATH_MAX_LENGTH];
++   (void)argc;
++   (void)argv;
++   (void)data;
++   (void)params_data;
++
++   fpos_user_folder(user, sizeof(user));
++
++   strlcpy(g_defaults.dirs[DEFAULT_DIR_CORE], FPOS_SYSTEM_CORES,
++         sizeof(g_defaults.dirs[DEFAULT_DIR_CORE]));
++   if (path_is_directory(FPOS_SYSTEM_CORE_INFO))
++      strlcpy(g_defaults.dirs[DEFAULT_DIR_CORE_INFO], FPOS_SYSTEM_CORE_INFO,
++            sizeof(g_defaults.dirs[DEFAULT_DIR_CORE_INFO]));
++   else
++      fpos_set_dir(DEFAULT_DIR_CORE_INFO, user, "info");
++
++   /* What the package brings; the user cannot change these folders */
++   fpos_set_shared_dir(DEFAULT_DIR_ASSETS, user, "assets");
++   fpos_set_shared_dir(DEFAULT_DIR_AUDIO_FILTER, user, "filters/audio");
++   fpos_set_shared_dir(DEFAULT_DIR_VIDEO_FILTER, user, "filters/video");
++
++   /* What the online updater fills: the user's */
++   fpos_set_dir(DEFAULT_DIR_SHADER, user, "shaders");
++   fpos_set_dir(DEFAULT_DIR_DATABASE, user, "database/rdb");
++   fpos_set_dir(DEFAULT_DIR_CHEATS, user, "cheats");
++   fpos_set_dir(DEFAULT_DIR_OVERLAY, user, "overlays");
++   fpos_set_dir(DEFAULT_DIR_OSK_OVERLAY, user, "overlays/keyboards");
++   fpos_link_system_shaders(g_defaults.dirs[DEFAULT_DIR_SHADER]);
++
++   fpos_set_dir(DEFAULT_DIR_AUTOCONFIG, user, "autoconfig");
++   fpos_set_dir(DEFAULT_DIR_MENU_CONFIG, user, "config");
++   fill_pathname_join(g_defaults.dirs[DEFAULT_DIR_REMAP],
++         g_defaults.dirs[DEFAULT_DIR_MENU_CONFIG], "remaps",
++         sizeof(g_defaults.dirs[DEFAULT_DIR_REMAP]));
++   fpos_set_dir(DEFAULT_DIR_PLAYLIST, user, "playlists");
++   fpos_set_dir(DEFAULT_DIR_RECORD_CONFIG, user, "records_config");
++   fpos_set_dir(DEFAULT_DIR_RECORD_OUTPUT, user, "records");
++   fpos_set_dir(DEFAULT_DIR_CORE_ASSETS, user, "downloads");
++   fpos_set_dir(DEFAULT_DIR_SCREENSHOT, user, "screenshots");
++   fpos_set_dir(DEFAULT_DIR_THUMBNAILS, user, "thumbnails");
++   fpos_set_dir(DEFAULT_DIR_LOGS, user, "logs");
++   fpos_set_dir(DEFAULT_DIR_SRAM, user, "saves");
++   fpos_set_dir(DEFAULT_DIR_SAVESTATE, user, "states");
++   fpos_set_dir(DEFAULT_DIR_SYSTEM, user, "system");
++   fpos_set_dir(DEFAULT_DIR_CACHE, user, "cache");
++
++#ifndef IS_SALAMANDER
++   dir_check_defaults("custom.ini");
++#endif
++}
++
++static void frontend_fpos_exec(const char *path, bool should_load_content)
++{
++   char *arguments[] = { (char*)path, NULL };
++   (void)should_load_content;
++   execv(path, arguments);
++}
++
++static void frontend_fpos_exitspawn(char *s, size_t len, char *args)
++{
++   (void)len;
++   (void)args;
++   if (fpos_fork_mode == FRONTEND_FORK_NONE)
++      return;
++   frontend_fpos_exec(s, fpos_fork_mode == FRONTEND_FORK_CORE_WITH_ARGS);
++}
++
++static bool frontend_fpos_set_fork(enum frontend_fork fork_mode)
++{
++   switch (fork_mode)
++   {
++      case FRONTEND_FORK_CORE:
++      case FRONTEND_FORK_CORE_WITH_ARGS:
++         fpos_fork_mode = fork_mode;
++         return true;
++      case FRONTEND_FORK_RESTART:
++      {
++         char executable[PATH_MAX_LENGTH] = {0};
++         fpos_fork_mode = FRONTEND_FORK_CORE;
++         fill_pathname_application_path(executable, sizeof(executable));
++         if (string_is_empty(executable))
++            strlcpy(executable, "/usr/local/bin/retroarch", sizeof(executable));
++         path_set(RARCH_PATH_CORE, executable);
++         command_event(CMD_EVENT_QUIT, NULL);
++         return true;
++      }
++      default:
++         break;
++   }
++   return false;
++}
++
++static bool fpos_system_information(struct fpos_system_information *information)
++{
++   memset(information, 0, sizeof(*information));
++   return fpos_syscall1(FPOS_CALL_GET_SYSTEM_INFORMATION, (long)information) >= 0;
++}
++
++static size_t frontend_fpos_get_os(char *s, size_t len, int *major, int *minor)
++{
++   struct fpos_system_information information;
++   *major = 0;
++   *minor = 0;
++   if (!fpos_system_information(&information) || !information.system_name[0])
++      return strlcpy(s, "FreePascalOS", len);
++   sscanf(information.release, "%d.%d", major, minor);
++   return strlcpy(s, information.system_name, len);
++}
++
++static enum frontend_architecture frontend_fpos_get_architecture(void)
++{
++#if defined(__x86_64__)
++   return FRONTEND_ARCH_X86_64;
++#elif defined(__aarch64__)
++   return FRONTEND_ARCH_ARMV8;
++#else
++   return FRONTEND_ARCH_NONE;
++#endif
++}
++
++static enum frontend_powerstate frontend_fpos_get_powerstate(int *seconds, int *percent)
++{
++   struct fpos_battery batteries[FPOS_MAXIMUM_BATTERIES];
++   long count, i;
++   bool charging    = false;
++   bool discharging = false;
++   bool any         = false;
++   unsigned total   = 0;
++   unsigned known   = 0;
++
++   *seconds = -1;
++   *percent = -1;
++   memset(batteries, 0, sizeof(batteries));
++   count = fpos_syscall2(FPOS_CALL_LIST_BATTERIES, (long)batteries,
++         FPOS_MAXIMUM_BATTERIES);
++   if (count <= 0)
++      return FRONTEND_POWERSTATE_NO_SOURCE;
++   if (count > FPOS_MAXIMUM_BATTERIES)
++      count = FPOS_MAXIMUM_BATTERIES;
++   for (i = 0; i < count; i++)
++   {
++      unsigned remaining;
++      if (!batteries[i].present)
++         continue;
++      any = true;
++      if (batteries[i].state & FPOS_BATTERY_CHARGING)
++         charging = true;
++      if (batteries[i].state & FPOS_BATTERY_DISCHARGING)
++         discharging = true;
++      if (batteries[i].percent != FPOS_BATTERY_VALUE_UNKNOWN)
++      {
++         total += batteries[i].percent;
++         known++;
++      }
++      /* Time left: the remaining capacity at the present rate */
++      remaining = batteries[i].remaining_capacity;
++      if (     discharging
++            && remaining != FPOS_BATTERY_VALUE_UNKNOWN
++            && batteries[i].present_rate != FPOS_BATTERY_VALUE_UNKNOWN
++            && batteries[i].present_rate > 0)
++         *seconds = (int)((uint64_t)remaining * 3600 / batteries[i].present_rate);
++   }
++   if (!any)
++      return FRONTEND_POWERSTATE_NO_SOURCE;
++   if (known)
++      *percent = (int)MIN(total / known, 100);
++   if (discharging)
++      return FRONTEND_POWERSTATE_ON_POWER_SOURCE;
++   if (charging)
++      return FRONTEND_POWERSTATE_CHARGING;
++   return FRONTEND_POWERSTATE_CHARGED;
++}
++
++static int frontend_fpos_parse_drive_list(void *data, bool load_content)
++{
++#ifdef HAVE_MENU
++   file_list_t *list            = (file_list_t*)data;
++   enum msg_hash_enums enum_idx = load_content
++      ? MENU_ENUM_LABEL_FILE_DETECT_CORE_LIST_PUSH_DIR
++      : MENU_ENUM_LABEL_FILE_BROWSER_DIRECTORY;
++   const char *home             = getenv("HOME");
++   char user[PATH_MAX_LENGTH];
++
++   fpos_user_folder(user, sizeof(user));
++   if (!string_is_empty(home))
++      menu_entries_append(list, home,
++            msg_hash_to_str(MENU_ENUM_LABEL_FILE_DETECT_CORE_LIST_PUSH_DIR),
++            enum_idx, FILE_TYPE_DIRECTORY, 0, 0, NULL);
++   menu_entries_append(list, user,
++         msg_hash_to_str(MENU_ENUM_LABEL_FILE_DETECT_CORE_LIST_PUSH_DIR),
++         enum_idx, FILE_TYPE_DIRECTORY, 0, 0, NULL);
++   menu_entries_append(list, "/",
++         msg_hash_to_str(MENU_ENUM_LABEL_FILE_DETECT_CORE_LIST_PUSH_DIR),
++         enum_idx, FILE_TYPE_DIRECTORY, 0, 0, NULL);
++#endif
++   return 0;
++}
++
++static uint64_t frontend_fpos_get_total_mem(void)
++{
++   struct fpos_system_information information;
++   return fpos_system_information(&information) ? information.total_memory : 0;
++}
++
++static uint64_t frontend_fpos_get_free_mem(void)
++{
++   struct fpos_system_information information;
++   return fpos_system_information(&information) ? information.free_memory : 0;
++}
++
++static void frontend_fpos_signal_handler(int signal_number)
++{
++   (void)signal_number;
++   fpos_quit_signals++;
++   /* A second asks again: the program is stuck */
++   if (fpos_quit_signals == 2)
++      exit(1);
++   if (fpos_quit_signals >= 3)
++      abort();
++}
++
++static void frontend_fpos_install_signal_handlers(void)
++{
++   struct sigaction action;
++   memset(&action, 0, sizeof(action));
++   action.sa_handler = frontend_fpos_signal_handler;
++   action.sa_flags   = SA_RESTART;
++   sigemptyset(&action.sa_mask);
++   sigaction(SIGINT, &action, NULL);
++   sigaction(SIGTERM, &action, NULL);
++}
++
++static int frontend_fpos_get_signal_handler_state(void)
++{
++   return (int)fpos_quit_signals;
++}
++
++static void frontend_fpos_set_signal_handler_state(int value)
++{
++   fpos_quit_signals = value;
++}
++
++static void frontend_fpos_destroy_signal_handler_state(void)
++{
++   fpos_quit_signals = 0;
++}
++
++static const char *frontend_fpos_get_cpu_model_name(void)
++{
++   static char model[FPOS_TEXT_CAPACITY + 1];
++   struct fpos_processor_description description;
++
++   if (model[0])
++      return model;
++   memset(&description, 0, sizeof(description));
++   if (fpos_syscall1(FPOS_CALL_GET_PROCESSOR_DESCRIPTION, (long)&description) >= 0)
++   {
++      strlcpy(model, description.model[0] ? description.model : description.vendor,
++            sizeof(model));
++      string_trim_whitespace_left(model);
++      string_trim_whitespace_right(model);
++   }
++   if (!model[0])
++      strlcpy(model, "Unknown", sizeof(model));
++   return model;
++}
++
++static enum retro_language frontend_fpos_get_user_language(void)
++{
++#ifdef HAVE_LANGEXTRA
++   const char *language = getenv("LANG");
++   if (!string_is_empty(language))
++      return retroarch_get_language_from_iso(language);
++#endif
++   return RETRO_LANGUAGE_ENGLISH;
++}
++
++frontend_ctx_driver_t frontend_ctx_fpos = {
++   frontend_fpos_get_env,
++   NULL,                         /* init */
++   NULL,                         /* deinit */
++   frontend_fpos_exitspawn,
++   NULL,                         /* process_args */
++   frontend_fpos_exec,
++   frontend_fpos_set_fork,
++   NULL,                         /* shutdown */
++   NULL,                         /* get_name */
++   frontend_fpos_get_os,
++   NULL,                         /* get_rating */
++   NULL,                         /* content_loaded */
++   frontend_fpos_get_architecture,
++   frontend_fpos_get_powerstate,
++   frontend_fpos_parse_drive_list,
++   frontend_fpos_get_total_mem,
++   frontend_fpos_get_free_mem,
++   frontend_fpos_install_signal_handlers,
++   frontend_fpos_get_signal_handler_state,
++   frontend_fpos_set_signal_handler_state,
++   frontend_fpos_destroy_signal_handler_state,
++   NULL,                         /* attach_console */
++   NULL,                         /* detach_console */
++   NULL,                         /* get_lakka_version */
++   NULL,                         /* set_screen_brightness */
++   NULL,                         /* watch_path_for_changes */
++   NULL,                         /* check_for_path_changes */
++   NULL,                         /* set_sustained_performance_mode */
++   frontend_fpos_get_cpu_model_name,
++   frontend_fpos_get_user_language,
++   NULL,                         /* is_narrator_running */
++   NULL,                         /* accessibility_speak */
++   NULL,                         /* set_gamemode */
++   "freepascalos",
++   NULL                          /* get_video_driver */
++};

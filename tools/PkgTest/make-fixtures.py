@@ -21,7 +21,8 @@ really writes:
 
     versions.txt          LEFT RIGHT ORDER, ordered by portstool.versions
     packages/*.pkg.tar.zst
-        alpha-1.0         files, a folder, a link, both kinds of scripts
+        alpha-1.0         files (one with a space in its name), a folder, a
+                          link, both kinds of scripts
         alpha-1.1         one file changed, one gone, one new
         beta-1.0          needs alpha >= 1.0
         needy-1.0         needs alpha >= 2.0 (refused)
@@ -124,6 +125,7 @@ def main():
     alpha_files = {
         "usr/local/bin/alpha": ("#!/bin/sh\necho alpha\n", 0o755),
         "usr/local/share/alpha/data.txt": ("alpha data\n", 0o644),
+        "usr/local/share/alpha/with space.txt": ("a path with a space\n", 0o644),
         "usr/local/share/alpha/old.txt": ("only in 1.0\n", 0o644),
         "usr/local/share/licenses/alpha/LICENSE": ("MIT\n", 0o644),
     }

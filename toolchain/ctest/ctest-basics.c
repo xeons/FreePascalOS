@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libgen.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -148,6 +149,9 @@ void test_strings(void) {
 	CHECK(copy && strcmp(copy, "duplicate") == 0, "strdup");
 	free(copy);
 	CHECK(strcasecmp("HeLLo", "hello") == 0, "strcasecmp");
+	/* <libgen.h>'s basename is XPG's: a trailing slash is not a part */
+	char path[] = "/usr/local/lib/";
+	CHECK(strcmp(basename(path), "lib") == 0, "XPG basename of a path ending in a slash");
 }
 
 void test_math(void) {

@@ -1291,6 +1291,27 @@ the browser's content blocker (uBlock Origin's filters): libcontentblocking, fil
   - Logger and dashboard ([in The browser's interface](architecture/content-blocking.md#the-browsers-interface))
 - [Still to do](architecture/content-blocking.md#still-to-do)
 
+### [Game controllers](architecture/game-controllers.md)
+
+/dev/gamepads (per-open event queues, descriptions, state, rumble, lights), the USB drivers for HID pads, Xbox 360, Xbox One/Series (GIP), DualShock 3/4 and DualSense, virtual controllers for tests, Sys.Gamepads and the gamepads command, gamepads.h, SDL 3's, GLFW's and RetroArch's drivers
+
+- [/dev/gamepads](architecture/game-controllers.md#devgamepads)
+  - Slots ([in /dev/gamepads](architecture/game-controllers.md#devgamepads))
+  - Description ([in /dev/gamepads](architecture/game-controllers.md#devgamepads))
+  - The standard layout ([in /dev/gamepads](architecture/game-controllers.md#devgamepads))
+  - Events ([in /dev/gamepads](architecture/game-controllers.md#devgamepads))
+  - State ([in /dev/gamepads](architecture/game-controllers.md#devgamepads))
+  - Rumble and lights ([in /dev/gamepads](architecture/game-controllers.md#devgamepads))
+- [The drivers](architecture/game-controllers.md#the-drivers)
+  - Virtual controllers ([in The drivers](architecture/game-controllers.md#the-drivers))
+- [Userland and C](architecture/game-controllers.md#userland-and-c)
+- [The libraries' drivers](architecture/game-controllers.md#the-libraries-drivers)
+  - SDL 3 ([in The libraries' drivers](architecture/game-controllers.md#the-libraries-drivers))
+  - GLFW ([in The libraries' drivers](architecture/game-controllers.md#the-libraries-drivers))
+  - RetroArch ([in The libraries' drivers](architecture/game-controllers.md#the-libraries-drivers))
+  - Java ([in The libraries' drivers](architecture/game-controllers.md#the-libraries-drivers))
+- [Not yet](architecture/game-controllers.md#not-yet)
+
 ### [Games](architecture/games.md)
 
 The games in Programs > Games: libcards (vector cards, card backs, the felt table), Solitaire, Blackjack, Checkers, and the arcade games Shardfield and Stackwell with the library support they added
@@ -1357,5 +1378,16 @@ what a Java VM asks of the system, the audit against the kernel and C library, t
     - The class library takes Linux's sources ([in Porting OpenJDK](architecture/openjdk.md#porting-openjdk))
     - What the JDK found missing, added to the system ([in Porting OpenJDK](architecture/openjdk.md#porting-openjdk))
     - Verification ([in Porting OpenJDK](architecture/openjdk.md#porting-openjdk))
+
+### [RetroArch](architecture/retroarch.md)
+
+The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context drivers on display server windows, keyboard and mouse input, the /dev/gamepads joypad driver, /dev/audio, the frontend's folders), the assets shipped, libOpenGL from Mesa, the test core and make retroarch-test
+
+- [The port](architecture/retroarch.md#the-port)
+  - Desktop OpenGL's library ([in The port](architecture/retroarch.md#the-port))
+- [The drivers](architecture/retroarch.md#the-drivers)
+  - Folders ([in The drivers](architecture/retroarch.md#the-drivers))
+- [The test core](architecture/retroarch.md#the-test-core)
+- [Not there yet](architecture/retroarch.md#not-there-yet)
 
 <!-- index:end -->

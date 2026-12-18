@@ -1,0 +1,12 @@
+--- a/gfx/drivers/vulkan.c
++++ b/gfx/drivers/vulkan.c
+@@ -2086,6 +2086,9 @@
+ #if defined(ANDROID)
+    &gfx_ctx_vk_android,
+ #endif
++#if defined(HAVE_FPOS)
++   &gfx_ctx_vk_fpos,
++#endif
+ #if defined(HAVE_WAYLAND)
+    &gfx_ctx_vk_wayland,
+ #endif

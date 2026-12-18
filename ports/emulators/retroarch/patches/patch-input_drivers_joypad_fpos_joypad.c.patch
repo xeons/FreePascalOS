@@ -1,0 +1,472 @@
+--- /dev/null
++++ b/input/drivers_joypad/fpos_joypad.c
+@@ -0,0 +1,469 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* FreePascalOS: game controllers through /dev/gamepads
++ * (<freepascalos/gamepads.h>, docs/architecture/game-controllers.md).
++ * A controller's slot is its port. Controllers of the standard layout
++ * (Xbox, PlayStation pads) number their buttons and axes as SDL's
++ * gamepads do and get the built-in "FreePascalOS Gamepad" profile; raw
++ * HID pads keep their own numbering (Linux's order) for a profile or
++ * binds the user makes. The system lights a pad's player number by its
++ * slot already. */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#include <compat/strl.h>
++#include <retro_miscellaneous.h>
++
++#include <freepascalos/gamepads.h>
++
++#include "../input_driver.h"
++#include "../../tasks/tasks_internal.h"
++#include "../../verbosity.h"
++
++/* The name the built-in profile for the standard layout goes by
++ * (input/input_autodetect_builtin.c) */
++#define FPOS_STANDARD_GAMEPAD_NAME "FreePascalOS Gamepad"
++#define FPOS_JOYPAD_AXES 16
++#define FPOS_JOYPAD_HATS 4
++#define FPOS_JOYPAD_EVENTS 64
++
++typedef struct fpos_joypad
++{
++   bool connected;
++   bool standard;
++   uint32_t generation;
++   uint32_t features;
++   unsigned button_count;
++   unsigned axis_count;
++   unsigned hat_count;
++   uint64_t buttons;
++   int32_t axes[FPOS_JOYPAD_AXES];
++   uint32_t hats[FPOS_JOYPAD_HATS];
++   int32_t gyroscope[3];
++   int32_t accelerometer[3];
++   bool gyroscope_enabled;
++   bool accelerometer_enabled;
++   uint16_t rumble_strong;
++   uint16_t rumble_weak;
++   char name[FPOS_GAMEPAD_NAME_LENGTH];
++} fpos_joypad_t;
++
++static int fpos_gamepads_fd = -1;
++static fpos_joypad_t fpos_pads[MAX_USERS];
++
++static const char *fpos_joypad_name(unsigned port)
++{
++   if (port >= MAX_USERS || !fpos_pads[port].connected)
++      return NULL;
++   return fpos_pads[port].name;
++}
++
++static void fpos_joypad_take_state(unsigned slot)
++{
++   fpos_joypad_t *pad = &fpos_pads[slot];
++   struct fpos_gamepad_state state;
++   unsigned i;
++
++   if (fpos_gamepads_get_state(fpos_gamepads_fd, (int)slot, &state) < 0)
++      return;
++   pad->buttons = state.buttons;
++   for (i = 0; i < FPOS_JOYPAD_AXES && i < FPOS_GAMEPAD_MAXIMUM_AXES; i++)
++      pad->axes[i] = state.axes[i];
++   for (i = 0; i < FPOS_JOYPAD_HATS && i < FPOS_GAMEPAD_MAXIMUM_HATS; i++)
++      pad->hats[i] = state.hats[i];
++   memcpy(pad->gyroscope, state.gyroscope, sizeof(pad->gyroscope));
++   memcpy(pad->accelerometer, state.accelerometer, sizeof(pad->accelerometer));
++}
++
++static void fpos_joypad_connect(unsigned slot)
++{
++   fpos_joypad_t *pad = &fpos_pads[slot];
++   struct fpos_gamepad_description description;
++
++   if (slot >= MAX_USERS)
++      return;
++   if (fpos_gamepads_describe(fpos_gamepads_fd, (int)slot, &description) < 0
++         || !description.connected)
++      return;
++   if (pad->connected && pad->generation == description.generation)
++      return;
++   if (pad->connected)
++      input_autoconfigure_disconnect(slot, pad->name);
++
++   memset(pad, 0, sizeof(*pad));
++   pad->connected    = true;
++   pad->standard     = description.layout == FPOS_GAMEPAD_LAYOUT_STANDARD;
++   pad->generation   = description.generation;
++   pad->features     = description.features;
++   pad->button_count = MIN(description.button_count, 64);
++   pad->axis_count   = MIN(description.axis_count, FPOS_JOYPAD_AXES);
++   pad->hat_count    = MIN(description.hat_count, FPOS_JOYPAD_HATS);
++   strlcpy(pad->name, description.name, sizeof(pad->name));
++   if (!pad->name[0])
++      strlcpy(pad->name, "Game controller", sizeof(pad->name));
++   fpos_joypad_take_state(slot);
++
++   RARCH_LOG("[FreePascalOS] Controller in slot %u: \"%s\" (%04x:%04x, %s layout).\n",
++         slot, pad->name, description.vendor, description.product,
++         pad->standard ? "standard" : "raw");
++
++   /* The standard layout is one profile whatever the device; a raw pad
++    * is found by its name and ids */
++   if (pad->standard)
++      input_autoconfigure_connect(FPOS_STANDARD_GAMEPAD_NAME, pad->name,
++            NULL, "freepascalos", slot, 0, 0);
++   else
++      input_autoconfigure_connect(pad->name, NULL, NULL, "freepascalos",
++            slot, description.vendor, description.product);
++}
++
++static void fpos_joypad_disconnect(unsigned slot)
++{
++   if (slot >= MAX_USERS || !fpos_pads[slot].connected)
++      return;
++   RARCH_LOG("[FreePascalOS] Controller in slot %u went away.\n", slot);
++   input_autoconfigure_disconnect(slot, fpos_pads[slot].name);
++   memset(&fpos_pads[slot], 0, sizeof(fpos_pads[slot]));
++}
++
++static void fpos_joypad_take_event(const struct fpos_gamepad_event *event)
++{
++   fpos_joypad_t *pad;
++   unsigned slot = event->slot;
++
++   if (slot >= MAX_USERS)
++      return;
++   switch (event->kind)
++   {
++      case FPOS_GAMEPAD_EVENT_CONNECTED:
++         fpos_joypad_connect(slot);
++         return;
++      case FPOS_GAMEPAD_EVENT_DISCONNECTED:
++         fpos_joypad_disconnect(slot);
++         return;
++      default:
++         break;
++   }
++   pad = &fpos_pads[slot];
++   if (!pad->connected)
++      return;
++   switch (event->kind)
++   {
++      case FPOS_GAMEPAD_EVENT_BUTTON:
++         if (event->code < 64)
++         {
++            if (event->value)
++               pad->buttons |=  ((uint64_t)1 << event->code);
++            else
++               pad->buttons &= ~((uint64_t)1 << event->code);
++         }
++         break;
++      case FPOS_GAMEPAD_EVENT_AXIS:
++         if (event->code < FPOS_JOYPAD_AXES)
++            pad->axes[event->code] = event->value;
++         break;
++      case FPOS_GAMEPAD_EVENT_HAT:
++         if (event->code < FPOS_JOYPAD_HATS)
++            pad->hats[event->code] = (uint32_t)event->value;
++         break;
++      case FPOS_GAMEPAD_EVENT_GYROSCOPE:
++         pad->gyroscope[0] = event->x;
++         pad->gyroscope[1] = event->y;
++         pad->gyroscope[2] = event->z;
++         break;
++      case FPOS_GAMEPAD_EVENT_ACCELEROMETER:
++         pad->accelerometer[0] = event->x;
++         pad->accelerometer[1] = event->y;
++         pad->accelerometer[2] = event->z;
++         break;
++      default:
++         break;
++   }
++}
++
++static void fpos_joypad_poll(void)
++{
++   struct fpos_gamepad_event events[FPOS_JOYPAD_EVENTS];
++   ssize_t bytes;
++
++   if (fpos_gamepads_fd < 0)
++      return;
++   for (;;)
++   {
++      size_t count, i;
++      bytes = read(fpos_gamepads_fd, events, sizeof(events));
++      if (bytes <= 0)
++         break;
++      count = (size_t)bytes / sizeof(events[0]);
++      for (i = 0; i < count; i++)
++         fpos_joypad_take_event(&events[i]);
++      if (count < FPOS_JOYPAD_EVENTS)
++         break;
++   }
++}
++
++static void *fpos_joypad_init(void *data)
++{
++   long connected;
++   unsigned slot;
++   (void)data;
++
++   memset(fpos_pads, 0, sizeof(fpos_pads));
++   fpos_gamepads_fd = open(FPOS_GAMEPADS_PATH, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++   if (fpos_gamepads_fd < 0)
++   {
++      RARCH_WARN("[FreePascalOS] %s could not be opened: no game controllers.\n",
++            FPOS_GAMEPADS_PATH);
++      /* Still a driver: the keyboard is the pad */
++      return (void*)-1;
++   }
++   connected = fpos_gamepads_connected(fpos_gamepads_fd);
++   for (slot = 0; connected > 0 && slot < MAX_USERS && slot < 64; slot++)
++      if (connected & (1L << slot))
++         fpos_joypad_connect(slot);
++   /* The connections are known: the events queued so far are old */
++   fpos_joypad_poll();
++   return (void*)-1;
++}
++
++static void fpos_joypad_destroy(void)
++{
++   unsigned slot;
++   for (slot = 0; slot < MAX_USERS; slot++)
++   {
++      if (!fpos_pads[slot].connected)
++         continue;
++      if (fpos_pads[slot].rumble_strong || fpos_pads[slot].rumble_weak)
++         fpos_gamepads_set_rumble(fpos_gamepads_fd, (int)slot, 0, 0, 0, 0);
++   }
++   if (fpos_gamepads_fd >= 0)
++      close(fpos_gamepads_fd);
++   fpos_gamepads_fd = -1;
++   memset(fpos_pads, 0, sizeof(fpos_pads));
++}
++
++static bool fpos_joypad_query_pad(unsigned port)
++{
++   return port < MAX_USERS && fpos_pads[port].connected;
++}
++
++static int32_t fpos_joypad_button_state(const fpos_joypad_t *pad, uint16_t joykey)
++{
++   unsigned hat_dir = GET_HAT_DIR(joykey);
++   if (hat_dir)
++   {
++      unsigned hat = GET_HAT(joykey);
++      if (hat >= pad->hat_count)
++         return 0;
++      switch (hat_dir)
++      {
++         case HAT_UP_MASK:
++            return (pad->hats[hat] & FPOS_GAMEPAD_HAT_UP) != 0;
++         case HAT_DOWN_MASK:
++            return (pad->hats[hat] & FPOS_GAMEPAD_HAT_DOWN) != 0;
++         case HAT_LEFT_MASK:
++            return (pad->hats[hat] & FPOS_GAMEPAD_HAT_LEFT) != 0;
++         case HAT_RIGHT_MASK:
++            return (pad->hats[hat] & FPOS_GAMEPAD_HAT_RIGHT) != 0;
++         default:
++            break;
++      }
++      return 0;
++   }
++   if (joykey < 64)
++      return (pad->buttons >> joykey) & 1;
++   return 0;
++}
++
++static int16_t fpos_joypad_axis_state(const fpos_joypad_t *pad, uint32_t joyaxis)
++{
++   if (AXIS_NEG_GET(joyaxis) < pad->axis_count)
++   {
++      int32_t value = pad->axes[AXIS_NEG_GET(joyaxis)];
++      if (value < 0)
++         return (int16_t)(value < -0x7fff ? -0x7fff : value);
++   }
++   else if (AXIS_POS_GET(joyaxis) < pad->axis_count)
++   {
++      int32_t value = pad->axes[AXIS_POS_GET(joyaxis)];
++      if (value > 0)
++         return (int16_t)(value > 0x7fff ? 0x7fff : value);
++   }
++   return 0;
++}
++
++static int32_t fpos_joypad_button(unsigned port, uint16_t joykey)
++{
++   if (port >= MAX_USERS || !fpos_pads[port].connected)
++      return 0;
++   return fpos_joypad_button_state(&fpos_pads[port], joykey);
++}
++
++static int16_t fpos_joypad_axis(unsigned port, uint32_t joyaxis)
++{
++   if (port >= MAX_USERS || !fpos_pads[port].connected)
++      return 0;
++   return fpos_joypad_axis_state(&fpos_pads[port], joyaxis);
++}
++
++static int16_t fpos_joypad_state(
++      rarch_joypad_info_t *joypad_info,
++      const struct retro_keybind *binds,
++      unsigned port)
++{
++   unsigned i;
++   int16_t ret             = 0;
++   uint16_t port_index     = joypad_info->joy_idx;
++   const fpos_joypad_t *pad;
++
++   if (port_index >= MAX_USERS || !fpos_pads[port_index].connected)
++      return 0;
++   pad = &fpos_pads[port_index];
++   for (i = 0; i < RARCH_FIRST_CUSTOM_BIND; i++)
++   {
++      /* Auto-binds are per joypad, not per user */
++      const uint64_t joykey  = (binds[i].joykey != NO_BTN)
++         ? binds[i].joykey  : joypad_info->auto_binds[i].joykey;
++      const uint32_t joyaxis = (binds[i].joyaxis != AXIS_NONE)
++         ? binds[i].joyaxis : joypad_info->auto_binds[i].joyaxis;
++      if (     (uint16_t)joykey != NO_BTN
++            && fpos_joypad_button_state(pad, (uint16_t)joykey))
++         ret |= (1 << i);
++      else if (joyaxis != AXIS_NONE
++            && ((float)abs(fpos_joypad_axis_state(pad, joyaxis)) / 0x8000)
++               > joypad_info->axis_threshold)
++         ret |= (1 << i);
++   }
++   return ret;
++}
++
++static void fpos_joypad_get_buttons(unsigned port, input_bits_t *state)
++{
++   if (port < MAX_USERS && fpos_pads[port].connected)
++   {
++      BITS_COPY64_PTR(state, fpos_pads[port].buttons);
++   }
++   else
++      BIT256_CLEAR_ALL_PTR(state);
++}
++
++static bool fpos_joypad_set_rumble(unsigned port,
++      enum retro_rumble_effect effect, uint16_t strength)
++{
++   fpos_joypad_t *pad;
++   if (port >= MAX_USERS || !fpos_pads[port].connected)
++      return false;
++   pad = &fpos_pads[port];
++   if (!(pad->features & FPOS_GAMEPAD_FEATURE_RUMBLE))
++      return false;
++   switch (effect)
++   {
++      case RETRO_RUMBLE_STRONG:
++         if (pad->rumble_strong == strength)
++            return true;
++         pad->rumble_strong = strength;
++         break;
++      case RETRO_RUMBLE_WEAK:
++         if (pad->rumble_weak == strength)
++            return true;
++         pad->rumble_weak = strength;
++         break;
++      default:
++         return false;
++   }
++   return fpos_gamepads_set_rumble(fpos_gamepads_fd, (int)port,
++         pad->rumble_strong, pad->rumble_weak, 0, 0) == 0;
++}
++
++static bool fpos_joypad_set_sensor_state(unsigned port,
++      enum retro_sensor_action action, unsigned rate)
++{
++   fpos_joypad_t *pad;
++   (void)rate;
++   if (port >= MAX_USERS || !fpos_pads[port].connected)
++      return false;
++   pad = &fpos_pads[port];
++   if (!(pad->features & FPOS_GAMEPAD_FEATURE_MOTION))
++      return false;
++   switch (action)
++   {
++      case RETRO_SENSOR_ACCELEROMETER_ENABLE:
++      case RETRO_SENSOR_ACCELEROMETER_DISABLE:
++         pad->accelerometer_enabled = action == RETRO_SENSOR_ACCELEROMETER_ENABLE;
++         return true;
++      case RETRO_SENSOR_GYROSCOPE_ENABLE:
++      case RETRO_SENSOR_GYROSCOPE_DISABLE:
++         pad->gyroscope_enabled = action == RETRO_SENSOR_GYROSCOPE_ENABLE;
++         return true;
++      default:
++         break;
++   }
++   return false;
++}
++
++static bool fpos_joypad_get_sensor_input(unsigned port, unsigned id, float *value)
++{
++   const fpos_joypad_t *pad;
++   if (port >= MAX_USERS || !fpos_pads[port].connected)
++      return false;
++   pad = &fpos_pads[port];
++   if (!(pad->features & FPOS_GAMEPAD_FEATURE_MOTION))
++      return false;
++   if (id >= RETRO_SENSOR_ACCELEROMETER_X && id <= RETRO_SENSOR_ACCELEROMETER_Z)
++   {
++      if (!pad->accelerometer_enabled)
++         return false;
++      /* Thousandths of a metre a second squared */
++      *value = (float)pad->accelerometer[id - RETRO_SENSOR_ACCELEROMETER_X] / 1000.0f;
++      return true;
++   }
++   if (id >= RETRO_SENSOR_GYROSCOPE_X && id <= RETRO_SENSOR_GYROSCOPE_Z)
++   {
++      if (!pad->gyroscope_enabled)
++         return false;
++      /* Thousandths of a degree a second */
++      *value = (float)pad->gyroscope[id - RETRO_SENSOR_GYROSCOPE_X]
++         / 1000.0f * 0.017453292519943295f;
++      return true;
++   }
++   return false;
++}
++
++input_device_driver_t fpos_joypad = {
++   fpos_joypad_init,
++   fpos_joypad_query_pad,
++   fpos_joypad_destroy,
++   fpos_joypad_button,
++   fpos_joypad_state,
++   fpos_joypad_get_buttons,
++   fpos_joypad_axis,
++   fpos_joypad_poll,
++   fpos_joypad_set_rumble,
++   NULL, /* set_rumble_gain */
++   fpos_joypad_set_sensor_state,
++   fpos_joypad_get_sensor_input,
++   fpos_joypad_name,
++   "freepascalos"
++};

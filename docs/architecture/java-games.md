@@ -64,8 +64,11 @@ X11 or Wayland. `glfwGetVersionString` says "FreePascalOS".
 - `fpos_monitor.c`: displays and their modes, positions and work areas,
   content scale; gamma ramps are not available.
 
-Not there: joysticks and gamepads (the null joystick functions: the
-system has no game controller input yet), gamma, mouse passthrough, the
+Joysticks and gamepads: `fpos_joystick.c` over `/dev/gamepads`
+(docs/architecture/game-controllers.md), standard-layout pads with a
+mapping of their own, others by GLFW's database.
+
+Not there: gamma, mouse passthrough, the
 frame size (the server draws frames and does not say their size), a
 pointer confined to a window without hiding it (`GLFW_CURSOR_CAPTURED`
 captures the pointer, close to it), a real refresh rate (60 Hz is
@@ -106,8 +109,9 @@ S` (frames, peak, frequency by zero crossings).
 **The port** (`ports/devel/sdl3`, SDL 3.4.14, zlib licence) adds a video
 driver and an audio driver, named `freepascalos`, chosen before the dummy
 and offscreen ones. Built with them: the OpenGL, OpenGL ES 2 and Vulkan
-renderers and the GPU API's Vulkan backend; joysticks are SDL's dummy
-ones until the system has game controllers.
+renderers and the GPU API's Vulkan backend, and a joystick driver,
+`freepascalos`, over `/dev/gamepads` (docs/architecture/game-controllers.md):
+gamepads with rumble, trigger rumble, LEDs, touch pads and motion sensors.
 
 **Video** (`src/video/freepascalos`). Like GLFW's platform it is a client
 of the display server through windowing.h:

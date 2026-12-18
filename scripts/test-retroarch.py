@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+# FreePascalOS
+# Copyright (C) 2026 Brandon Scott
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+"""
+RetroArch test: boots the system in its graphical mode (KVM, the session
+of user logged in automatically) and runs RetroArch (the port
+ports/emulators/retroarch) from the serial console:
+
+- Its menus: ozone, xmb, rgui and glui each drawn on the OpenGL core
+  driver (Mesa through EGL on a display server window), the screen dumped
+  and checked to hold the menu (many colours where the desktop was), the
+  keyboard moving through it.
+- The port's test core (/usr/local/lib/retroarch/testcore_libretro.so,
+  files/testcore): content loaded and its frames run on the glcore,
+  gl and vulkan video drivers, its colour bars on the screen; its 440 Hz
+  tone played through /dev/audio, recorded from the output's monitor and
+  measured by soundinfo; keys (QEMU's sendkey) reaching the core both as
+  joypad buttons and through its keyboard callback; a virtual Xbox 360
+  controller (gamepads inject, through su as root) configured by the
+  FreePascalOS joypad driver's profile, its buttons and stick reaching the
+  core, the core's rumble reaching the controller as a rumble report.
+- gamepadtest, and SDL 3's and GLFW's controller drivers: sdltest
+  gamepad and glfwtest gamepad (as root, through su: virtual controllers
+  are root's).
+
+Screen dumps are kept in build/<arch>/retroarch-test.
+
+    test-retroarch.py <esp-directory> <system-disk-image>
+
+Exits with 0 when every check passed, or when the system disk has no
+RetroArch (the ports need the C toolchain). RETROARCH_TESTS picks parts
+(menus, content, drivers, audio, keyboard, gamepad, libraries; all by
+default).
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+esp_directory, system_disk = sys.argv[1], sys.argv[2]
+build_directory = os.path.dirname(esp_directory)
+work = os.path.abspath(os.path.join(build_directory, 'retroarch-test'))
+shutil.rmtree(work, ignore_errors=True)
+os.makedirs(work)
+shutil.copytree(esp_directory, os.path.join(work, 'esp'))
+with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
+    options.write('autologin=user\n')
+shutil.copy(system_disk, os.path.join(work, 'system.img'))
+
+firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
+firmware_variables = '/usr/share/edk2/x64/OVMF_VARS.4m.fd'
+for candidate in ('/usr/share/OVMF/x64/OVMF_CODE.4m.fd', '/usr/share/OVMF/OVMF_CODE.fd'):
+    if not os.path.exists(firmware_code):
+        firmware_code = candidate
+for candidate in ('/usr/share/OVMF/x64/OVMF_VARS.4m.fd', '/usr/share/OVMF/OVMF_VARS.fd'):
+    if not os.path.exists(firmware_variables):
+        firmware_variables = candidate
+shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
+
+TEST_CORE = '/usr/local/lib/retroarch/testcore_libretro.so'
+LOG = '/tmp/retroarch.log'
+
+failures = []
+
+
+def check(condition, what):
+    print(('ok   ' if condition else 'FAIL ') + what)
+    sys.stdout.flush()
+    if not condition:
+        failures.append(what)
+
+
+for suffix in ('.in', '.out'):
+    os.mkfifo(os.path.join(work, 'serial' + suffix))
+qemu = subprocess.Popen(
+    ['qemu-system-x86_64', '-machine', 'q35', '-accel', 'kvm', '-cpu', 'host', '-m', '3G', '-smp', '4',
+     '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
+     '-drive', 'if=pflash,format=raw,file=vars.fd',
+     '-drive', 'format=raw,file=fat:rw:esp',
+     '-drive', 'format=raw,file=system.img',
+     '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0,id=tablet',
+     '-audiodev', 'none,id=sound', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=sound',
+     '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0',
+     '-serial', 'pipe:serial', '-display', 'none', '-no-reboot',
+     '-monitor', 'unix:monitor.sock,server,nowait'],
+    cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    stderr=open(os.path.join(work, 'qemu.log'), 'wb'))
+serial_out = os.open(os.path.join(work, 'serial.out'), os.O_RDONLY | os.O_NONBLOCK)
+time.sleep(1)
+serial_in = os.fdopen(os.open(os.path.join(work, 'serial.in'), os.O_WRONLY), 'wb', buffering=0)
+received = bytearray()
+monitor_connection = None
+
+
+def read_serial():
+    while True:
+        try:
+            chunk = os.read(serial_out, 4096)
+        except BlockingIOError:
+            return
+        if not chunk:
+            return
+        received.extend(chunk)
+
+
+def wait_for(text, seconds, start=0):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        read_serial()
+        if text.encode() in received[start:]:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def type_on_serial(data):
+    for byte in data:
+        serial_in.write(bytes([byte]))
+        time.sleep(0.01)
+
+
+def run(command, seconds=60):
+    """Runs command on the serial shell; its output."""
+    start = len(received)
+    joiner = b' ' if command.rstrip().endswith('&') else b'; '
+    type_on_serial(command.encode() + joiner + b'm=42; echo STEP-$m\r')
+    wait_for('STEP-42', seconds, start)
+    text = received[start:].decode('utf-8', 'replace').replace('\r', '')
+    lines = text.split('\n')
+    return '\n'.join(line for line in lines[1:] if 'STEP-' not in line and not line.endswith('$ '))
+
+
+def monitor(command):
+    global monitor_connection
+    if monitor_connection is None:
+        monitor_connection = socket.socket(socket.AF_UNIX)
+        # A relative name: the full path may be too long for a socket's
+        previous = os.getcwd()
+        os.chdir(work)
+        try:
+            monitor_connection.connect('monitor.sock')
+        finally:
+            os.chdir(previous)
+        time.sleep(0.3)
+    monitor_connection.sendall((command + '\n').encode())
+    time.sleep(0.05)
+
+
+def key(name, hold=None):
+    if hold is None:
+        monitor('sendkey ' + name)
+    else:
+        monitor('sendkey %s %d' % (name, hold))
+    time.sleep(0.3)
+
+
+def screenshot(name):
+    """The screen as (width, height, pixels): pixels a bytes of RGB."""
+    path = os.path.join(work, name + '.ppm')
+    monitor('screendump ' + path)
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        time.sleep(0.5)
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            time.sleep(0.5)
+            break
+    with open(path, 'rb') as picture:
+        data = picture.read()
+    fields = data.split(maxsplit=4)
+    width, height = int(fields[1]), int(fields[2])
+    return width, height, fields[4][-width * height * 3:]
+
+
+def colours_in(picture, step=4):
+    """The distinct colours on a grid of every step-th pixel."""
+    width, height, pixels = picture
+    seen = set()
+    for y in range(0, height, step):
+        row = y * width * 3
+        for x in range(0, width, step):
+            offset = row + x * 3
+            seen.add(pixels[offset:offset + 3])
+    return seen
+
+
+def differing_share(first, second, step=4):
+    """The share of grid pixels that differ between two screens."""
+    width, height, a = first
+    _, _, b = second
+    differing = total = 0
+    for y in range(0, height, step):
+        row = y * width * 3
+        for x in range(0, width, step):
+            offset = row + x * 3
+            total += 1
+            if a[offset:offset + 3] != b[offset:offset + 3]:
+                differing += 1
+    return differing / max(total, 1)
+
+
+def colour_bars_shown(picture):
+    """Whether the test core's yellow, cyan and magenta bars are on the
+    screen (in blocks of several pixels, as scaled)."""
+    found = {'yellow': 0, 'cyan': 0, 'magenta': 0}
+    width, height, pixels = picture
+    for y in range(0, height, 2):
+        row = y * width * 3
+        for x in range(0, width, 2):
+            r, g, b = pixels[row + x * 3:row + x * 3 + 3]
+            if r > 230 and g > 230 and b < 25:
+                found['yellow'] += 1
+            elif r < 25 and g > 230 and b > 230:
+                found['cyan'] += 1
+            elif r > 230 and g < 25 and b > 230:
+                found['magenta'] += 1
+    return all(count > 200 for count in found.values()), found
+
+
+def log_text():
+    return run('cat ' + LOG)
+
+
+def wait_in_log(pattern, seconds=15):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        text = log_text()
+        if re.search(pattern, text, re.MULTILINE):
+            return text
+        time.sleep(0.7)
+    return None
+
+
+def expect_in_log(pattern, what, seconds=15):
+    text = wait_in_log(pattern, seconds)
+    check(text is not None, '%s (/%s/)' % (what, pattern))
+    return text
+
+
+def write_config(path, settings):
+    lines = ''.join('%s = "%s"\\n' % (name, value) for name, value in settings.items())
+    run("printf '%s' > %s" % (lines, path))
+
+
+def start_retroarch(settings, content=True):
+    """Starts RetroArch with settings added to its configuration, the
+    test core and content when content is True."""
+    base = {
+        'pause_nonactive': 'false',
+        'config_save_on_exit': 'false',
+        'libretro_log_level': '0',
+        'frontend_log_level': '0',
+        'video_fullscreen': 'false',
+        'video_vsync': 'true',
+        'menu_show_load_content_animation': 'false',
+        'input_autodetect_enable': 'true',
+        'notification_show_autoconfig': 'true',
+        'video_window_custom_size_enable': 'true',
+        'video_windowed_position_width': '960',
+        'video_windowed_position_height': '720',
+        'audio_enable': 'true',
+    }
+    base.update(settings)
+    write_config('/tmp/retroarch-test.cfg', base)
+    arguments = '--verbose --appendconfig /tmp/retroarch-test.cfg'
+    if content:
+        arguments += ' -L %s /tmp/test.fptest' % TEST_CORE
+    run('rm -f %s; retroarch %s > %s 2>&1 &' % (LOG, arguments, LOG))
+
+
+def stop_retroarch():
+    run('kill $!; wait', 30)
+    text = log_text()
+    crashed = re.search(r'(segmentation|fault at|page fault|terminated by signal)', text, re.IGNORECASE)
+    if crashed:
+        print('\n'.join(text.splitlines()[-30:]))
+    return text
+
+
+def test_menus():
+    desktop = screenshot('desktop')
+    for driver in ('ozone', 'xmb', 'rgui', 'glui'):
+        start_retroarch({'video_driver': 'glcore', 'menu_driver': driver}, content=False)
+        text = expect_in_log(r'\[GLCore\] Found GL context: "freepascalos"',
+                             '%s: the glcore video driver on the freepascalos context' % driver, 40)
+        time.sleep(6)
+        menu = screenshot('menu-' + driver)
+        colours = len(colours_in(menu))
+        changed = differing_share(desktop, menu)
+        check(colours > 12 and changed > 0.05,
+              '%s: the menu is drawn (%d colours, %.0f%% of the screen changed)' % (driver, colours, changed * 100))
+        if driver == 'ozone':
+            for name in ('down', 'down', 'down', 'up', 'ret'):
+                key(name)
+            time.sleep(2)
+            moved = screenshot('menu-ozone-moved')
+            check(differing_share(menu, moved) > 0.002, 'ozone: the keyboard moves through the menu')
+        text = stop_retroarch()
+        if text is not None:
+            check(re.search(r'\[ERROR\].*(video|context|EGL)', text, re.IGNORECASE) is None,
+                  '%s: no video errors in the log' % driver)
+
+
+def test_content():
+    start_retroarch({'video_driver': 'glcore', 'menu_driver': 'ozone'})
+    expect_in_log(r'\[testcore\] content loaded: /tmp/test\.fptest, 4096 bytes, checksum [0-9a-f]{8}, rumble yes',
+                  'the test core loads the content, a rumble interface offered', 40)
+    expect_in_log(r'\[testcore\] frame 180', 'the core runs frames (180 of them)', 30)
+    time.sleep(1)
+    picture = screenshot('content-glcore')
+    shown, counts = colour_bars_shown(picture)
+    check(shown, 'the core\'s colour bars are on the screen (%s)' % counts)
+    stop_retroarch()
+
+
+def test_drivers():
+    for driver, pattern in (('gl', r'\[GL\] Found GL context: "freepascalos"'),
+                            ('vulkan', r'\[Vulkan\] Found vulkan context: "vk_freepascalos"')):
+        start_retroarch({'video_driver': driver, 'menu_driver': 'ozone'})
+        expect_in_log(pattern, '%s: its context driver' % driver, 40)
+        expect_in_log(r'\[testcore\] frame 120', '%s: the core runs frames' % driver, 40)
+        time.sleep(1)
+        shown, counts = colour_bars_shown(screenshot('content-' + driver))
+        check(shown, '%s: the colour bars are on the screen (%s)' % (driver, counts))
+        stop_retroarch()
+
+
+def test_audio():
+    start_retroarch({'video_driver': 'glcore', 'menu_driver': 'ozone', 'audio_driver': 'freepascalos'})
+    if expect_in_log(r'\[testcore\] frame 120', 'audio: the core runs', 40) is None:
+        stop_retroarch()
+        return
+    output = run('record -d /dev/audiomonitor -r 16000 -c 1 /tmp/retroarch.wav 1; soundinfo /tmp/retroarch.wav', 60)
+    check(re.search(r'/tmp/retroarch.wav: 16000 Hz, 1 channel, s16, 1.00 s, peak \d+%, 440 Hz', output) is not None,
+          'the core\'s 440 Hz tone is heard on the monitor')
+    if '440 Hz' not in output:
+        print(output)
+    stop_retroarch()
+
+
+def test_keyboard():
+    start_retroarch({'video_driver': 'glcore', 'menu_driver': 'ozone'})
+    if expect_in_log(r'\[testcore\] frame 60', 'keyboard: the core runs', 40) is None:
+        stop_retroarch()
+        return
+    time.sleep(1)
+    # x is player 1's A, z its B, the arrows its pad (RetroArch's defaults)
+    key('x', 300)
+    expect_in_log(r'\[testcore\] joypad 0 button a pressed', 'X held: the core\'s joypad A pressed')
+    expect_in_log(r'\[testcore\] joypad 0 button a released', 'X let go: A released')
+    key('left', 300)
+    expect_in_log(r'\[testcore\] joypad 0 button left pressed', 'Left: the pad\'s left')
+    # Keys bound to the RetroPad do not reach the keyboard callback
+    # outside game focus (RetroArch's rule): G is bound to nothing
+    key('g')
+    # (Num Lock, RETROKMOD_NUMLOCK 16, may be on)
+    if expect_in_log(r'\[testcore\] key down code 103 character 103 modifiers (0|16)$',
+                     'G through the keyboard callback (RETROK_g, the character g)') is None:
+        print('\n'.join(line for line in log_text().splitlines() if '[testcore] key' in line))
+    key('shift-b')
+    expect_in_log(r'\[testcore\] key down code 98 character 66 modifiers (1|17)$',
+                  'Shift+B: RETROK_b, the character B, the Shift modifier')
+    stop_retroarch()
+
+
+def run_as_root(command, output, seconds=60):
+    """Runs command as root through su (root's password typed), its
+    standard output and errors in the file output; that file's text."""
+    start = len(received)
+    type_on_serial(('su -c "%s > %s 2>&1" root; m=42; echo STEP-$m\r' % (command, output)).encode())
+    if wait_for('Password: ', 10, start):
+        type_on_serial(b'root\r')
+    wait_for('STEP-42', seconds, start)
+    return run('cat ' + output)
+
+
+def test_libraries():
+    # The controller device itself (coretest runs it on the test disk),
+    # then SDL 3's and GLFW's controller drivers on virtual controllers
+    # (the injector is root's)
+    output = run_as_root('gamepadtest', '/tmp/gamepadtest.out', 60)
+    passed = re.search(r'^gamepadtest: \d+ checks passed', output, re.MULTILINE) is not None
+    check(passed, 'gamepadtest: /dev/gamepads with virtual pads of every protocol')
+    if not passed:
+        print(output)
+    for program in ('sdltest', 'glfwtest'):
+        output = run_as_root(program + ' gamepad', '/tmp/%s-gamepad.out' % program, 90)
+        passed = re.search(r'%s: all \d+ checks passed' % program, output) is not None
+        check(passed, '%s gamepad: virtual Xbox 360, DualSense and HID pads as the library\'s gamepads' % program)
+        if not passed:
+            print(output)
+
+
+def test_gamepad():
+    start_retroarch({'video_driver': 'glcore', 'menu_driver': 'ozone', 'input_joypad_driver': 'freepascalos'})
+    if expect_in_log(r'\[testcore\] frame 60', 'gamepad: the core runs', 40) is None:
+        stop_retroarch()
+        return
+    script = ['sleep 3000', 'press south', 'sleep 700', 'outputs', 'release south', 'sleep 500',
+              'axis leftx 32767', 'sleep 500', 'axis leftx 0', 'sleep 500', 'press start', 'sleep 400',
+              'release start', 'sleep 500', 'quit']
+    run("printf '%s\\n' > /tmp/pad.txt" % '\\n'.join(script))
+    pad = run_as_root('gamepads inject xbox360 < /tmp/pad.txt', '/tmp/pad.out', 30)
+    check(re.search(r'slot \d+', pad) is not None, 'a virtual Xbox 360 controller connected (as root, through su)')
+    expect_in_log(r'\[Autoconf\].*(FreePascalOS Gamepad|Xbox 360).*configured',
+                  'RetroArch configures it with the FreePascalOS profile', 5)
+    expect_in_log(r'\[testcore\] joypad 0 button b pressed', 'its south button is the core\'s B', 5)
+    expect_in_log(r'\[testcore\] joypad 0 button b released', 'B released', 5)
+    expect_in_log(r'\[testcore\] joypad 0 left stick x 32767', 'its left stick reaches the core', 5)
+    expect_in_log(r'\[testcore\] joypad 0 button start pressed', 'Start reaches the core', 5)
+    expect_in_log(r'\[testcore\] rumble on', 'the core rumbles while B is held', 5)
+    check(re.search(r'^output \d+ \d+ 000800FF', pad, re.MULTILINE) is not None,
+          'the rumble reaches the controller (a rumble report with the strong motor at full)')
+    if 'output' not in pad:
+        print(pad)
+    stop_retroarch()
+
+
+try:
+    if not wait_for('fpos login: ', 180):
+        check(False, 'a login prompt on the serial console')
+        raise SystemExit(1)
+    type_on_serial(b'user\r')
+    wait_for('Password: ', 10)
+    type_on_serial(b'user\r')
+    time.sleep(8)
+    if 'yes' not in run('test -x /usr/local/bin/retroarch && echo yes'):
+        print('test-retroarch: no RetroArch on the system disk (the ports need the C toolchain), skipped')
+        raise SystemExit(0)
+    run('cd /tmp')
+    # Content for the test core: 4096 bytes of a known pattern
+    run("i=0; : > /tmp/test.fptest; while [ $i -lt 256 ]; do printf '0123456789abcdef' >> /tmp/test.fptest; "
+        "i=$((i+1)); done; ls -l /tmp/test.fptest")
+    for test in (test_menus, test_content, test_drivers, test_audio, test_keyboard, test_gamepad, test_libraries):
+        chosen = os.environ.get('RETROARCH_TESTS', 'all').split(',')
+        if 'all' in chosen or test.__name__[5:] in chosen:
+            test()
+finally:
+    qemu.kill()
+    qemu.wait()
+
+if failures:
+    print('%d check(s) failed' % len(failures))
+    sys.exit(1)
+print('test-retroarch: every check passed')

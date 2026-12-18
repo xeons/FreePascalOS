@@ -1,7 +1,7 @@
 [port]
 name = "glfw"
 version = "3.4"
-revision = 0
+revision = 1
 summary = "Windows, OpenGL and Vulkan contexts and input for games and demos"
 description = """
 GLFW is a library for programs drawing with OpenGL, OpenGL ES or Vulkan:
@@ -33,8 +33,10 @@ fpos_monitor.c, fpos_window.c, fpos_events.c, fpos_pointer.c,
 fpos_keys.c) over <freepascalos/windowing.h>. Screen coordinates are
 pixels, as on Win32 and X11 (a window's size is its framebuffer's); the
 server's logical units are turned into pixels at the window's scale.
-Joysticks and gamepads are the null joystick: the system has no game
-controller input yet. Gamma ramps and mouse passthrough are not
+Joysticks and gamepads come from /dev/gamepads (src/fpos_joystick.c):
+controllers of the system's standard layout get a mapping of their own,
+other HID pads number as on Linux and take the Linux entries of GLFW's
+mapping database (the mapping platform is "Linux"). Gamma ramps and mouse passthrough are not
 available. The server draws the frame and does not tell its size, so
 glfwGetWindowFrameSize gives zeros.
 """

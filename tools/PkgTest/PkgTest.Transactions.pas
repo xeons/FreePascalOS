@@ -95,6 +95,8 @@ begin
     Check(PathPermissions(Root + '/usr/local/bin/alpha', Mode) and ((Mode and &777) = &755),
       'install: the program''s mode');
     Check(TextOf(Root + '/usr/local/share/alpha/data.txt') = 'alpha data'#10, 'install: a file''s content');
+    Check(TextOf(Root + '/usr/local/share/alpha/with space.txt') = 'a path with a space'#10,
+      'install: a file with a space in its name');
     Check(Context.Database.Find('alpha') <> nil, 'install: recorded in the database');
     Check(FileExists(Root + '/var/db/pkg/alpha/+MANIFEST') and FileExists(Root + '/var/db/pkg/alpha/+pre-remove') and
       FileExists(Root + '/var/db/pkg/alpha/+post-remove') and not FileExists(Root + '/var/db/pkg/alpha/+post-install'),

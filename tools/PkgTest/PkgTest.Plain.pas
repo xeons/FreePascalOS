@@ -109,14 +109,16 @@ var
   Broken: Boolean;
 const
   Good = 'format 1'#10'name x'#10'version 1'#10'architecture x86_64'#10;
-  BrokenTexts: array[0..6] of string = (
+  BrokenTexts: array[0..8] of string = (
     'name x'#10'version 1'#10'architecture x86_64'#10,
     'format 2'#10'name x'#10'version 1'#10'architecture x86_64'#10,
     Good + 'file 0644 3 abc usr/x'#10,
     Good + 'bogus line'#10,
     Good + 'file 0644 3 ' + '0000000000000000000000000000000000000000000000000000000000000000' + ' /abs'#10,
     Good + 'link a/../b c'#10,
-    Good + 'dir 0999 usr/x'#10);
+    Good + 'dir 0999 usr/x'#10,
+    Good + 'dir 0755 usr/bad\04x'#10,
+    Good + 'dir 0755 usr/short\04'#10);
 begin
   Archive := TPackageArchive.Create(PackageFile('alpha-1.0-x86_64.pkg.tar.zst'));
   try
@@ -135,6 +137,8 @@ begin
       'manifest: a file entry');
     Check(Manifest.Entries[Manifest.FindPath('usr/local/share/alpha/current')].Target = 'data.txt',
       'manifest: a link entry');
+    Check(Manifest.FindPath('usr/local/share/alpha/with space.txt') >= 0,
+      'manifest: a path with a space (written \040)');
     Check(Archive.Description = 'The alpha package, for the tests.'#10, 'manifest: the description');
     Check(Archive.ScriptText('pre-remove') = 'echo removing'#10, 'manifest: a script''s text');
   finally
@@ -155,8 +159,15 @@ begin
     end;
   Check(Broken, 'manifest: damaged ones refused');
   Check(IsSafePackagePath('usr/local/bin/x') and not IsSafePackagePath('/usr') and not IsSafePackagePath('a/../b') and
-    not IsSafePackagePath('a b') and not IsSafePackagePath('a//b') and not IsSafePackagePath(''),
-    'manifest: safe paths');
+    IsSafePackagePath('a b') and not IsSafePackagePath('a'#9'b') and not IsSafePackagePath('a//b') and
+    not IsSafePackagePath(''), 'manifest: safe paths');
+  Manifest := TPackageManifest.Create(Good + 'dir 0755 usr/My\040Folder'#10 +
+    'link usr/My\040Folder/a\134b usr/x\040y'#10);
+  Check((Length(Manifest.Entries) = 2) and (Manifest.Entries[0].Path = 'usr/My Folder') and
+    (Manifest.FindPath('usr/My Folder/a\b') >= 0) and
+    (Manifest.Entries[Manifest.FindPath('usr/My Folder/a\b')].Target = 'usr/x y'),
+    'manifest: \040 and \134 in paths and link targets');
+  Manifest.Free;
 end;
 
 procedure TestIndex;
