@@ -1,0 +1,591 @@
+--- /dev/null
++++ b/alc/backends/freepascalos.cpp
+@@ -0,0 +1,588 @@
++/**
++ * OpenAL cross platform audio library
++ * Copyright (C) 2026 Brandon Scott
++ * This library is free software; you can redistribute it and/or
++ *  modify it under the terms of the GNU Library General Public
++ *  License as published by the Free Software Foundation; either
++ *  version 2 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ *  Library General Public License for more details.
++ *
++ * You should have received a copy of the GNU Library General Public
++ *  License along with this library; if not, write to the
++ *  Free Software Foundation, Inc.,
++ *  51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++ * Or go to http://www.gnu.org/copyleft/lgpl.html
++ */
++
++/*
++ * The FreePascalOS backend: the system's sound devices.
++ *
++ * Every open of an output (/dev/audio, /dev/audio1...) is a stream of its
++ * own, mixed by the system with every other program's: its format (any
++ * rate from 8 to 192 kHz, 1 to 8 channels in the WAVE order, 8-bit
++ * unsigned, 16 or 32-bit signed or 32-bit float samples) is set with
++ * FPOS_CONTROL_AUDIO_SET_FORMAT and its samples are written to it, waiting
++ * in a 64 KiB queue the system's mixer takes from. The mixer thread here
++ * keeps that queue at the device's buffer size (FPOS_CONTROL_AUDIO_GET_QUEUED)
++ * rather than letting it fill, so what plays follows the game closely; the
++ * latency is the queue plus what the system mixed ahead of the hardware
++ * (FPOS_CONTROL_AUDIO_GET_LATENCY).
++ *
++ * An input (/dev/audioin, or an output's monitor /dev/audiomonitor) is
++ * a capture stream of its own format, read as its queue fills
++ * (FPOS_CONTROL_AUDIO_GET_QUEUED).
++ */
++
++#include "config.h"
++
++#include "freepascalos.h"
++
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <time.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <atomic>
++#include <cerrno>
++#include <chrono>
++#include <cstring>
++#include <exception>
++#include <span>
++#include <string>
++#include <string_view>
++#include <system_error>
++#include <thread>
++#include <vector>
++
++#include "alc/alconfig.h"
++#include "althrd_setname.h"
++#include "core/device.h"
++#include "core/helpers.h"
++#include "gsl/gsl"
++#include "ringbuffer.h"
++
++#include <freepascalos/abi.h>
++#include <freepascalos/syscall.h>
++
++#if HAVE_CXXMODULES
++import logging;
++#else
++#include "core/logging.h"
++#endif
++
++
++namespace {
++
++using namespace std::string_view_literals;
++
++[[nodiscard]] constexpr auto GetDefaultName() noexcept { return "System Audio"sv; }
++[[nodiscard]] constexpr auto GetDefaultCaptureName() noexcept { return "System Audio Input"sv; }
++
++/* The outputs and inputs the system numbers: /dev/audio, /dev/audio1... */
++constexpr auto MaximumDevices = 8u;
++
++auto DevicePath(std::string_view const base, unsigned const number) -> std::string
++{
++    auto path = std::string{"/dev/"};
++    path += base;
++    if(number > 0)
++        path += std::to_string(number);
++    return path;
++}
++
++auto DeviceExists(std::string const &path) -> bool
++{
++    struct stat info{};
++    return stat(path.c_str(), &info) == 0;
++}
++
++auto ControlStream(int const fd, unsigned const request, unsigned long const argument) -> long
++{ return fpos_syscall3(FPOS_CALL_CONTROL_HANDLE, fd, request, static_cast<long>(argument)); }
++
++/* What the system calls the stream's samples, or 0 for none it takes. */
++auto SampleKindOf(DevFmtType const type) -> unsigned
++{
++    switch(type)
++    {
++    case DevFmtUByte: return FPOS_AUDIO_SAMPLE_UNSIGNED8;
++    case DevFmtShort: return FPOS_AUDIO_SAMPLE_SIGNED16;
++    case DevFmtInt: return FPOS_AUDIO_SAMPLE_SIGNED32;
++    case DevFmtFloat: return FPOS_AUDIO_SAMPLE_FLOAT32;
++    case DevFmtByte:
++    case DevFmtUShort:
++    case DevFmtUInt:
++        break;
++    }
++    return 0;
++}
++
++/* Sets the stream's format; false if the system refused it. */
++auto SetStreamFormat(int const fd, unsigned const rate, unsigned const channels,
++    unsigned const kind) -> bool
++{
++    auto const format = (static_cast<unsigned long>(rate) << 16) | (channels << 8) | kind;
++    return ControlStream(fd, FPOS_CONTROL_AUDIO_SET_FORMAT, format) >= 0;
++}
++
++auto Errno() -> std::string
++{ return std::generic_category().message(errno); }
++
++/* Opens the output named (empty: the system's default output). */
++auto OpenOutput(std::string const &path) -> int
++{
++    if(!path.empty())
++        return ::open(path.c_str(), O_WRONLY);
++
++    /* The default output is asked of the first; another one is opened
++     * instead when it is not the first.
++     */
++    auto fd = ::open("/dev/audio", O_WRONLY);
++    if(fd < 0)
++        return fd;
++    auto const number = ControlStream(fd, FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT, 0);
++    if(number > 0 && number < long{MaximumDevices})
++    {
++        auto const other = ::open(DevicePath("audio"sv, gsl::narrow_cast<unsigned>(number)).c_str(),
++            O_WRONLY);
++        if(other >= 0)
++        {
++            ::close(fd);
++            fd = other;
++        }
++    }
++    return fd;
++}
++
++
++struct FreePascalOSPlayback final : BackendBase {
++    explicit FreePascalOSPlayback(gsl::not_null<DeviceBase*> const device) noexcept
++        : BackendBase{device}
++    { }
++    ~FreePascalOSPlayback() override;
++
++    void mixerProc();
++
++    void open(std::string_view name) override;
++    auto reset() -> bool override;
++    void start() override;
++    void stop() override;
++    auto getClockLatency() -> ClockLatency override;
++
++    int mFd{-1};
++    unsigned mFrameSize{};
++    std::vector<std::byte> mBuffer;
++
++    std::atomic<bool> mKillNow{true};
++    std::thread mThread;
++};
++
++FreePascalOSPlayback::~FreePascalOSPlayback()
++{
++    if(mFd != -1)
++        ::close(mFd);
++    mFd = -1;
++}
++
++void FreePascalOSPlayback::mixerProc()
++{
++    SetRTPriority();
++    althrd_setname(GetMixerThreadName());
++
++    auto const frame_step = std::size_t{mDevice->channelsFromFmt()};
++    auto const update_size = mDevice->mUpdateSize;
++    auto const buffer_size = mDevice->mBufferSize;
++
++    while(!mKillNow.load(std::memory_order_acquire)
++        && mDevice->Connected.load(std::memory_order_acquire))
++    {
++        auto const queued_bytes = ControlStream(mFd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++        if(queued_bytes < 0)
++        {
++            mDevice->handleDisconnect("Failed to ask the stream's queue: error {}", -queued_bytes);
++            break;
++        }
++
++        /* Room for another update: rendered and written. Otherwise waited
++         * for, as long as the system takes to play what is beyond it.
++         */
++        auto const queued = gsl::narrow_cast<unsigned>(queued_bytes) / mFrameSize;
++        if(queued + update_size > buffer_size)
++        {
++            auto const excess = queued + update_size - buffer_size;
++            auto pause = timespec{};
++            auto const nanoseconds = std::max(std::uint64_t{excess} * 1'000'000'000u
++                / mDevice->mSampleRate, std::uint64_t{500'000});
++            pause.tv_sec = gsl::narrow_cast<time_t>(nanoseconds / 1'000'000'000u);
++            pause.tv_nsec = gsl::narrow_cast<long>(nanoseconds % 1'000'000'000u);
++            nanosleep(&pause, nullptr);
++            continue;
++        }
++
++        auto buffer = std::span{mBuffer};
++        mDevice->renderSamples(buffer.data(), update_size, frame_step);
++        while(!buffer.empty() && !mKillNow.load(std::memory_order_acquire))
++        {
++            auto const wrote = ::write(mFd, buffer.data(), buffer.size());
++            if(wrote < 0)
++            {
++                if(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
++                    continue;
++                auto const errstr = Errno();
++                ERR("write failed: {}", errstr);
++                mDevice->handleDisconnect("Failed to write playback samples: {}", errstr);
++                break;
++            }
++            buffer = buffer.subspan(gsl::narrow<std::size_t>(wrote));
++        }
++    }
++}
++
++void FreePascalOSPlayback::open(std::string_view name)
++{
++    auto path = std::string{};
++    if(name.empty())
++        name = GetDefaultName();
++    else if(name != GetDefaultName())
++    {
++        if(!name.starts_with("/dev/audio"sv) || !DeviceExists(std::string{name}))
++            throw al::backend_exception{al::backend_error::NoDevice,
++                "Device name \"{}\" not found", name};
++        path = name;
++    }
++
++    auto const fd = OpenOutput(path);
++    if(fd < 0)
++        throw al::backend_exception{al::backend_error::NoDevice, "Could not open {}: {}",
++            path.empty() ? "the default output"sv : std::string_view{path}, Errno()};
++
++    if(mFd != -1)
++        ::close(mFd);
++    mFd = fd;
++    mDeviceName = name;
++}
++
++auto FreePascalOSPlayback::reset() -> bool
++{
++    switch(mDevice->FmtType)
++    {
++    case DevFmtByte:
++        mDevice->FmtType = DevFmtUByte;
++        break;
++    case DevFmtUShort:
++        mDevice->FmtType = DevFmtShort;
++        break;
++    case DevFmtUInt:
++        mDevice->FmtType = DevFmtInt;
++        break;
++    case DevFmtUByte:
++    case DevFmtShort:
++    case DevFmtInt:
++    case DevFmtFloat:
++        break;
++    }
++
++    /* Up to 7.1 in the WAVE order; anything wider is mixed down to it. */
++    switch(mDevice->FmtChans)
++    {
++    case DevFmtMono:
++    case DevFmtStereo:
++    case DevFmtQuad:
++    case DevFmtX51:
++    case DevFmtX61:
++    case DevFmtX71:
++        break;
++    case DevFmtX714:
++    case DevFmtX7144:
++    case DevFmtX3D71:
++        mDevice->FmtChans = DevFmtX71;
++        break;
++    case DevFmtAmbi3D:
++        mDevice->FmtChans = DevFmtStereo;
++        break;
++    }
++
++    mDevice->mSampleRate = std::clamp(mDevice->mSampleRate, 8000u, 192000u);
++    if(!SetStreamFormat(mFd, mDevice->mSampleRate, mDevice->channelsFromFmt(),
++        SampleKindOf(mDevice->FmtType)))
++    {
++        ERR("The output refused {}Hz, {} channels of {}", mDevice->mSampleRate,
++            mDevice->channelsFromFmt(), DevFmtTypeString(mDevice->FmtType));
++        return false;
++    }
++
++    /* The queue the system keeps for the stream is 64 KiB: the buffer has
++     * to fit in it.
++     */
++    mFrameSize = mDevice->frameSizeFromFmt();
++    auto const queue_frames = 65536u / mFrameSize;
++    mDevice->mUpdateSize = std::clamp(mDevice->mUpdateSize, 64u, queue_frames / 4u);
++    mDevice->mBufferSize = std::clamp(mDevice->mBufferSize, mDevice->mUpdateSize * 2u,
++        queue_frames);
++
++    setDefaultWFXChannelOrder();
++
++    mBuffer.resize(std::size_t{mDevice->mUpdateSize} * mFrameSize);
++    std::ranges::fill(mBuffer, std::byte{});
++    return true;
++}
++
++void FreePascalOSPlayback::start()
++{
++    try {
++        ControlStream(mFd, FPOS_CONTROL_AUDIO_SET_PAUSED, 0);
++        mKillNow.store(false, std::memory_order_release);
++        mThread = std::thread{&FreePascalOSPlayback::mixerProc, this};
++    }
++    catch(std::exception& e) {
++        throw al::backend_exception{al::backend_error::DeviceError,
++            "Failed to start mixing thread: {}", e.what()};
++    }
++}
++
++void FreePascalOSPlayback::stop()
++{
++    if(mKillNow.exchange(true, std::memory_order_acq_rel) || !mThread.joinable())
++        return;
++    mThread.join();
++
++    /* What was queued is dropped, as a stopped device is silent. */
++    if(ControlStream(mFd, FPOS_CONTROL_AUDIO_DISCARD, 0) < 0)
++        ERR("Error discarding the stream's samples");
++}
++
++auto FreePascalOSPlayback::getClockLatency() -> ClockLatency
++{
++    auto ret = ClockLatency{};
++    auto queued = long{};
++
++    auto refcount = unsigned{};
++    do {
++        refcount = mDevice->waitForMix();
++        ret.ClockTime = mDevice->getClockTime();
++        queued = ControlStream(mFd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++        std::atomic_thread_fence(std::memory_order_acquire);
++    } while(refcount != mDevice->mMixCount.load(std::memory_order_relaxed));
++
++    /* What waits in the stream's queue, then what the system mixed ahead
++     * of the hardware.
++     */
++    if(queued > 0 && mFrameSize > 0)
++    {
++        ret.Latency = std::chrono::seconds{queued / mFrameSize};
++        ret.Latency /= mDevice->mSampleRate;
++    }
++    if(auto const ahead = ControlStream(mFd, FPOS_CONTROL_AUDIO_GET_LATENCY, 0); ahead > 0)
++        ret.Latency += std::chrono::microseconds{ahead};
++    return ret;
++}
++
++
++struct FreePascalOSCapture final : BackendBase {
++    explicit FreePascalOSCapture(gsl::not_null<DeviceBase*> const device) noexcept
++        : BackendBase{device}
++    { }
++    ~FreePascalOSCapture() override;
++
++    void recordProc() const;
++
++    void open(std::string_view name) override;
++    void start() override;
++    void stop() override;
++    void captureSamples(std::span<std::byte> outbuffer) override;
++    auto availableSamples() -> std::size_t override;
++
++    int mFd{-1};
++    RingBufferPtr<std::byte> mRing;
++
++    std::atomic<bool> mKillNow{true};
++    std::thread mThread;
++};
++
++FreePascalOSCapture::~FreePascalOSCapture()
++{
++    if(mFd != -1)
++        ::close(mFd);
++    mFd = -1;
++}
++
++void FreePascalOSCapture::recordProc() const
++{
++    SetRTPriority();
++    althrd_setname(GetRecordThreadName());
++
++    auto const frame_size = std::size_t{mDevice->frameSizeFromFmt()};
++    auto scratch = std::vector<std::byte>(std::size_t{mDevice->mUpdateSize} * frame_size);
++    while(!mKillNow.load(std::memory_order_acquire))
++    {
++        /* A read waits for a frame: only what is there is read, so that
++         * stopping does not wait for an input that delivers nothing (a
++         * monitor while nothing plays).
++         */
++        auto const queued = ControlStream(mFd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++        if(queued < 0)
++        {
++            mDevice->handleDisconnect("Failed to ask the input's queue: error {}", -queued);
++            break;
++        }
++        auto const length = std::min(gsl::narrow_cast<std::size_t>(queued) / frame_size
++            * frame_size, scratch.size());
++        if(length == 0)
++        {
++            auto const pause = timespec{0, 5'000'000};
++            nanosleep(&pause, nullptr);
++            continue;
++        }
++
++        auto const amt = ::read(mFd, scratch.data(), length);
++        if(amt < 0)
++        {
++            if(errno == EINTR || errno == EAGAIN)
++                continue;
++            auto const errstr = Errno();
++            ERR("read failed: {}", errstr);
++            mDevice->handleDisconnect("Failed reading capture samples: {}", errstr);
++            break;
++        }
++        /* Frames that do not fit are dropped: the oldest are kept. */
++        auto const frames = gsl::narrow_cast<std::size_t>(amt) / frame_size;
++        std::ignore = mRing->write(std::span{scratch}.first(frames * frame_size));
++    }
++}
++
++void FreePascalOSCapture::open(std::string_view name)
++{
++    auto path = std::string{"/dev/audioin"};
++    if(name.empty())
++        name = GetDefaultCaptureName();
++    if(name == GetDefaultCaptureName())
++        { }
++    else if((name.starts_with("/dev/audioin"sv) || name.starts_with("/dev/audiomonitor"sv))
++        && DeviceExists(std::string{name}))
++        path = name;
++    else
++        throw al::backend_exception{al::backend_error::NoDevice,
++            "Device name \"{}\" not found", name};
++
++    auto const kind = SampleKindOf(mDevice->FmtType);
++    if(kind == 0)
++        throw al::backend_exception{al::backend_error::DeviceError,
++            "{} capture samples not supported", DevFmtTypeString(mDevice->FmtType)};
++    if(mDevice->FmtChans != DevFmtMono && mDevice->FmtChans != DevFmtStereo
++        && mDevice->FmtChans != DevFmtQuad && mDevice->FmtChans != DevFmtX51
++        && mDevice->FmtChans != DevFmtX61 && mDevice->FmtChans != DevFmtX71)
++        throw al::backend_exception{al::backend_error::DeviceError,
++            "{} capture not supported", DevFmtChannelsString(mDevice->FmtChans)};
++    if(mDevice->mSampleRate < 8000 || mDevice->mSampleRate > 192000)
++        throw al::backend_exception{al::backend_error::DeviceError,
++            "{}Hz capture not supported", mDevice->mSampleRate};
++
++    auto const fd = ::open(path.c_str(), O_RDONLY);
++    if(fd < 0)
++        throw al::backend_exception{al::backend_error::NoDevice, "Could not open {}: {}", path,
++            Errno()};
++    if(!SetStreamFormat(fd, mDevice->mSampleRate, mDevice->channelsFromFmt(), kind))
++    {
++        ::close(fd);
++        throw al::backend_exception{al::backend_error::DeviceError,
++            "{} refused {}Hz, {} channels of {}", path, mDevice->mSampleRate,
++            mDevice->channelsFromFmt(), DevFmtTypeString(mDevice->FmtType)};
++    }
++
++    if(mFd != -1)
++        ::close(mFd);
++    mFd = fd;
++
++    /* Reads of about a hundredth of a second. */
++    mDevice->mUpdateSize = std::max(mDevice->mSampleRate / 100u, 64u);
++    mRing = RingBuffer<std::byte>::Create(std::max(mDevice->mBufferSize,
++        mDevice->mUpdateSize * 4u), mDevice->frameSizeFromFmt(), false);
++    mDevice->mBufferSize = gsl::narrow_cast<unsigned>(mRing->writeSpace());
++
++    mDeviceName = name;
++}
++
++void FreePascalOSCapture::start()
++{
++    try {
++        mKillNow.store(false, std::memory_order_release);
++        mThread = std::thread{&FreePascalOSCapture::recordProc, this};
++    }
++    catch(std::exception& e) {
++        throw al::backend_exception{al::backend_error::DeviceError,
++            "Failed to start recording thread: {}", e.what()};
++    }
++}
++
++void FreePascalOSCapture::stop()
++{
++    if(mKillNow.exchange(true, std::memory_order_acq_rel) || !mThread.joinable())
++        return;
++    mThread.join();
++}
++
++void FreePascalOSCapture::captureSamples(std::span<std::byte> outbuffer)
++{ std::ignore = mRing->read(outbuffer); }
++
++auto FreePascalOSCapture::availableSamples() -> std::size_t
++{ return mRing->readSpace(); }
++
++} // namespace
++
++
++auto FreePascalOSBackendFactory::getFactory() -> BackendFactory&
++{
++    static auto factory = FreePascalOSBackendFactory{};
++    return factory;
++}
++
++auto FreePascalOSBackendFactory::init() -> bool
++{ return DeviceExists("/dev/audio") || DeviceExists("/dev/audioin"); }
++
++auto FreePascalOSBackendFactory::querySupport(BackendType const type) -> bool
++{ return type == BackendType::Playback || type == BackendType::Capture; }
++
++auto FreePascalOSBackendFactory::enumerate(BackendType const type) -> std::vector<std::string>
++{
++    auto names = std::vector<std::string>{};
++    switch(type)
++    {
++    case BackendType::Playback:
++        if(DeviceExists("/dev/audio"))
++            names.emplace_back(GetDefaultName());
++        for(auto number = 0u;number < MaximumDevices;++number)
++        {
++            if(auto path = DevicePath("audio"sv, number); DeviceExists(path))
++                names.emplace_back(std::move(path));
++        }
++        break;
++
++    case BackendType::Capture:
++        if(DeviceExists("/dev/audioin"))
++            names.emplace_back(GetDefaultCaptureName());
++        for(auto const base : {"audioin"sv, "audiomonitor"sv})
++        {
++            for(auto number = 0u;number < MaximumDevices;++number)
++            {
++                if(auto path = DevicePath(base, number); DeviceExists(path))
++                    names.emplace_back(std::move(path));
++            }
++        }
++        break;
++    }
++    return names;
++}
++
++auto FreePascalOSBackendFactory::createBackend(gsl::not_null<DeviceBase*> const device,
++    BackendType const type) -> BackendPtr
++{
++    if(type == BackendType::Playback)
++        return BackendPtr{new FreePascalOSPlayback{device}};
++    if(type == BackendType::Capture)
++        return BackendPtr{new FreePascalOSCapture{device}};
++    return nullptr;
++}

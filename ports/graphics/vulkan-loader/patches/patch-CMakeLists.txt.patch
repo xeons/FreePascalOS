@@ -1,0 +1,15 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -162,6 +162,12 @@
+         # vulkan_core.h includes <directfb.h> but the header is installed to directfb/directfb.h
+         target_include_directories(platform_wsi INTERFACE ${DIRECTFB_INCLUDE_DIRS} ${DIRECTFB_INCLUDE_DIRS}/directfb)
+     endif()
++elseif(CMAKE_SYSTEM_NAME STREQUAL "FreePascalOS")
++    # The display server's windows (VK_FPOS_window_surface)
++    option(BUILD_WSI_FREEPASCALOS_SUPPORT "Build FreePascalOS WSI support" ON)
++    if(BUILD_WSI_FREEPASCALOS_SUPPORT)
++        target_compile_definitions(platform_wsi INTERFACE VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    endif()
+ elseif(CMAKE_SYSTEM_NAME MATCHES "QNX")
+     message(FATAL_ERROR "See BUILD.md for QNX build")
+ elseif(CMAKE_SYSTEM_NAME MATCHES "Fuchsia")

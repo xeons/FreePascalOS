@@ -1,0 +1,66 @@
+[port]
+name = "glfw"
+version = "3.4"
+revision = 0
+summary = "Windows, OpenGL and Vulkan contexts and input for games and demos"
+description = """
+GLFW is a library for programs drawing with OpenGL, OpenGL ES or Vulkan:
+it makes their windows and contexts and gives them the keyboard, the
+mouse, the displays and their modes, the clipboard and dropped files.
+This port adds a platform of its own for the display server
+(GLFW_PLATFORM_FPOS): windows with their frames, sizes, full screen
+(the display set to the mode asked), minimizing and maximizing, icons
+and opacity; OpenGL 1.x to 4.x core and compatibility and OpenGL ES
+contexts through Mesa's EGL, with swap intervals; keys by their place
+(scan codes) named after the keyboards' layout, typed text, modifiers;
+the pointer, its shapes and pictures, and the disabled cursor games use
+(the server's pointer lock: raw device motion); scrolling both ways;
+the clipboard's text; files dropped on a window; displays, their modes,
+work areas and scale. Vulkan surfaces come from VK_FPOS_window_surface.
+It installs libglfw.so (LWJGL's GLFW binding loads it by that name), the
+headers, the pkg-config file and CMake's package files.
+"""
+homepage = "https://www.glfw.org/"
+license = "Zlib"
+license_files = ["LICENSE.md"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics", "devel"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+The platform is src/fpos_*.c (fpos_platform.h, fpos_init.c,
+fpos_monitor.c, fpos_window.c, fpos_events.c, fpos_pointer.c,
+fpos_keys.c) over <freepascalos/windowing.h>. Screen coordinates are
+pixels, as on Win32 and X11 (a window's size is its framebuffer's); the
+server's logical units are turned into pixels at the window's scale.
+Joysticks and gamepads are the null joystick: the system has no game
+controller input yet. Gamma ramps and mouse passthrough are not
+available. The server draws the frame and does not tell its size, so
+glfwGetWindowFrameSize gives zeros.
+"""
+
+[[sources]]
+url = "https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.zip"
+sha256 = "b5ec004b2712fd08e8861dc271428f048775200a2df719ccf575143ba749a3e9"
+size = 1653725
+extract_dir = "glfw-3.4"
+
+[dependencies]
+host = ["cmake", "ninja"]
+run = ["mesa"]
+provides = ["libglfw"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DBUILD_SHARED_LIBS=ON",
+    "-DGLFW_BUILD_EXAMPLES=OFF",
+    "-DGLFW_BUILD_TESTS=OFF",
+    "-DGLFW_BUILD_DOCS=OFF",
+    "-DGLFW_BUILD_X11=OFF",
+    "-DGLFW_BUILD_WAYLAND=OFF",
+    "-DGLFW_BUILD_FPOS=ON",
+]

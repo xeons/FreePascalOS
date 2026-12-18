@@ -1,0 +1,11 @@
+--- a/src/vulkan.c
++++ b/src/vulkan.c
+@@ -142,6 +142,8 @@
+             _glfw.vk.KHR_xcb_surface = GLFW_TRUE;
+         else if (strcmp(ep[i].extensionName, "VK_KHR_wayland_surface") == 0)
+             _glfw.vk.KHR_wayland_surface = GLFW_TRUE;
++        else if (strcmp(ep[i].extensionName, "VK_FPOS_window_surface") == 0)
++            _glfw.vk.FPOS_window_surface = GLFW_TRUE;
+     }
+ 
+     _glfw_free(ep);

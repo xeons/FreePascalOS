@@ -1,0 +1,785 @@
+--- /dev/null
++++ b/src/fpos_window.c
+@@ -0,0 +1,782 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// Windows. A GLFW window is one window of the display server: its client
++// area is a surface (shared memory) of the window's size in pixels, which
++// Mesa's EGL fills at each eglSwapBuffers. The program sizes its window
++// by giving it a surface of another size; the frame, its title and its
++// buttons are the server's. Full screen is the server's too: the client
++// area covers the display, above the taskbar, after the display was given
++// the mode asked for.
++//
++//========================================================================
++
++#include "internal.h"
++
++#if defined(_GLFW_FPOS)
++
++#include <stdlib.h>
++#include <string.h>
++
++static int windowScale(const _GLFWwindow* window)
++{
++    return window->fpos.native.scale ? (int) window->fpos.native.scale : 100;
++}
++
++static int pixelsToLogical(int pixels, int scale)
++{
++    if (pixels >= 0)
++        return (pixels * 100 + scale / 2) / scale;
++    return -((-pixels * 100 + scale / 2) / scale);
++}
++
++// The server's window flags for what GLFW asks
++//
++static uint32_t windowFlags(GLFWbool decorated, GLFWbool resizable,
++                            GLFWbool floating, GLFWbool transparent)
++{
++    uint32_t flags = 0;
++
++    if (decorated)
++    {
++        flags |= FPOS_WINDOW_FRAMED;
++        if (resizable)
++            flags |= FPOS_WINDOW_RESIZABLE;
++        else
++            flags |= FPOS_WINDOW_MINIMIZABLE;
++    }
++    if (floating)
++        flags |= FPOS_WINDOW_TOPMOST;
++    if (transparent)
++        flags |= FPOS_WINDOW_SURFACE_ALPHA;
++
++    return flags;
++}
++
++// The title cut to what a message carries, at a character's boundary
++//
++static void titleToFit(const char* title, char* fitted)
++{
++    size_t length = strlen(title);
++
++    if (length > FPOS_WINDOW_TITLE_CAPACITY - 1)
++    {
++        length = FPOS_WINDOW_TITLE_CAPACITY - 1;
++        while (length > 0 && ((unsigned char) title[length] & 0xC0) == 0x80)
++            length--;
++    }
++
++    memcpy(fitted, title, length);
++    fitted[length] = 0;
++}
++
++static void sendSizeLimits(_GLFWwindow* window)
++{
++    const int scale = windowScale(window);
++    int32_t limits[4] = { 0, 0, 0, 0 };
++    const int values[4] =
++    {
++        window->minwidth, window->minheight, window->maxwidth, window->maxheight
++    };
++    int i;
++
++    for (i = 0;  i < 4;  i++)
++    {
++        if (values[i] != GLFW_DONT_CARE)
++            limits[i] = pixelsToLogical(values[i], scale);
++    }
++
++    fpos_window_set_size_limits(&window->fpos.native,
++                                limits[0], limits[1], limits[2], limits[3]);
++}
++
++// Gives the window a surface of a new size and tells the program
++//
++static void resizeSurface(_GLFWwindow* window, int width, int height)
++{
++    if (width < 1)
++        width = 1;
++    if (height < 1)
++        height = 1;
++
++    if (width == window->fpos.native.width && height == window->fpos.native.height)
++        return;
++
++    if (fpos_window_set_surface(&window->fpos.native, width, height) < 0)
++    {
++        _glfwInputError(GLFW_PLATFORM_ERROR,
++                        "FreePascalOS: Failed to make the window's surface");
++        return;
++    }
++
++    _glfwInputFramebufferSize(window, width, height);
++    _glfwInputWindowSize(window, width, height);
++    _glfwInputWindowDamage(window);
++}
++
++// Makes the server's window for the GLFW window: at its place (logical
++// units) with its title, flags and size, hidden
++//
++static GLFWbool makeServerWindow(_GLFWwindow* window, struct fpos_window* native,
++                                 int left, int top, int width, int height,
++                                 uint32_t flags)
++{
++    char title[FPOS_WINDOW_TITLE_CAPACITY];
++
++    titleToFit(window->title ? window->title : "", title);
++    if (fpos_window_create(&_glfw.fpos.display, left, top, width, height,
++                           title, flags, native) < 0)
++    {
++        _glfwInputError(GLFW_PLATFORM_ERROR,
++                        "FreePascalOS: Failed to create a window");
++        return GLFW_FALSE;
++    }
++
++    return GLFW_TRUE;
++}
++
++// Makes the server's window again with other flags (the frame's own are
++// given once): the GLFW window, its EGL surface (which reads the native
++// window at each frame) and what the program set stay
++//
++static void remakeServerWindow(_GLFWwindow* window, uint32_t flags)
++{
++    struct fpos_window fresh;
++
++    if (!makeServerWindow(window, &fresh, window->fpos.left, window->fpos.top,
++                          window->fpos.native.width, window->fpos.native.height,
++                          flags))
++    {
++        return;
++    }
++
++    fresh.scale = window->fpos.native.scale;
++    fpos_window_destroy(&window->fpos.native);
++    window->fpos.native = fresh;
++    window->fpos.flags = flags;
++
++    sendSizeLimits(window);
++    if (window->fpos.opacity < 1.f)
++        _glfwSetWindowOpacityFpos(window, window->fpos.opacity);
++    _glfwUpdatePointerShapeFpos(window);
++    if (window->fpos.visible)
++        fpos_window_show(&window->fpos.native, 1);
++    _glfwInputWindowDamage(window);
++}
++
++static GLFWbool createNativeWindow(_GLFWwindow* window,
++                                   const _GLFWwndconfig* wndconfig,
++                                   const _GLFWfbconfig* fbconfig)
++{
++    _GLFWmonitor* primary = _glfw.monitorCount > 0 ? _glfw.monitors[0] : NULL;
++    int scale = primary ? _glfwMonitorScaleFpos(primary) : 100;
++    int width = wndconfig->width, height = wndconfig->height;
++    int left, top;
++    uint32_t flags;
++
++    if (window->monitor)
++    {
++        GLFWvidmode mode;
++        _glfwGetVideoModeFpos(window->monitor, &mode);
++        scale = _glfwMonitorScaleFpos(window->monitor);
++        width = mode.width;
++        height = mode.height;
++    }
++    else if (wndconfig->scaleToMonitor)
++    {
++        width = width * scale / 100;
++        height = height * scale / 100;
++    }
++
++    if (window->monitor)
++    {
++        left = window->monitor->fpos.description.left;
++        top = window->monitor->fpos.description.top;
++    }
++    else if (wndconfig->xpos == GLFW_ANY_POSITION || wndconfig->ypos == GLFW_ANY_POSITION)
++    {
++        // In the middle of the primary display's work area
++        int32_t areaLeft = 0, areaTop = 0, areaWidth = 0, areaHeight = 0;
++        if (!fpos_display_describe_work_area(&_glfw.fpos.display, 0, &areaLeft,
++                                             &areaTop, &areaWidth, &areaHeight))
++        {
++            areaWidth = pixelsToLogical(_glfw.fpos.display.screen_width, scale);
++            areaHeight = pixelsToLogical(_glfw.fpos.display.screen_height, scale);
++        }
++        left = areaLeft + (areaWidth - pixelsToLogical(width, scale)) / 2;
++        top = areaTop + (areaHeight - pixelsToLogical(height, scale)) / 2;
++        if (left < areaLeft)
++            left = areaLeft;
++        if (top < areaTop)
++            top = areaTop;
++    }
++    else
++    {
++        left = pixelsToLogical(wndconfig->xpos, scale);
++        top = pixelsToLogical(wndconfig->ypos, scale);
++    }
++
++    flags = windowFlags(wndconfig->decorated, wndconfig->resizable,
++                        wndconfig->floating, fbconfig->transparent);
++
++    if (!makeServerWindow(window, &window->fpos.native, left, top,
++                          width, height, flags))
++    {
++        return GLFW_FALSE;
++    }
++
++    window->fpos.created = GLFW_TRUE;
++    window->fpos.flags = flags;
++    window->fpos.left = left;
++    window->fpos.top = top;
++    window->fpos.transparent = fbconfig->transparent;
++    window->fpos.opacity = 1.f;
++    window->fpos.windowedWidth = wndconfig->width;
++    window->fpos.windowedHeight = wndconfig->height;
++    return GLFW_TRUE;
++}
++
++static void enterFullScreen(_GLFWwindow* window)
++{
++    GLFWvidmode mode;
++
++    window->fpos.windowedWidth = window->fpos.native.width;
++    window->fpos.windowedHeight = window->fpos.native.height;
++
++    mode.width = window->videoMode.width;
++    mode.height = window->videoMode.height;
++    mode.redBits = window->videoMode.redBits;
++    mode.greenBits = window->videoMode.greenBits;
++    mode.blueBits = window->videoMode.blueBits;
++    mode.refreshRate = window->videoMode.refreshRate;
++    _glfwSetMonitorModeFpos(window->monitor, &mode);
++
++    // The server answers with the display's size (EventResized)
++    fpos_window_manage(&window->fpos.native, FPOS_MANAGE_FULL_SCREEN);
++    window->fpos.fullScreen = GLFW_TRUE;
++    _glfwInputMonitorWindow(window->monitor, window);
++}
++
++static void leaveFullScreen(_GLFWwindow* window)
++{
++    if (!window->fpos.fullScreen)
++        return;
++
++    fpos_window_manage(&window->fpos.native, FPOS_MANAGE_LEAVE_FULL_SCREEN);
++    window->fpos.fullScreen = GLFW_FALSE;
++
++    if (window->monitor)
++    {
++        _glfwRestoreMonitorModeFpos(window->monitor);
++        if (window->monitor->window == window)
++            _glfwInputMonitorWindow(window->monitor, NULL);
++    }
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW platform API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++GLFWbool _glfwCreateWindowFpos(_GLFWwindow* window,
++                               const _GLFWwndconfig* wndconfig,
++                               const _GLFWctxconfig* ctxconfig,
++                               const _GLFWfbconfig* fbconfig)
++{
++    if (!createNativeWindow(window, wndconfig, fbconfig))
++        return GLFW_FALSE;
++
++    if (ctxconfig->client != GLFW_NO_API)
++    {
++        if (ctxconfig->source == GLFW_NATIVE_CONTEXT_API ||
++            ctxconfig->source == GLFW_EGL_CONTEXT_API)
++        {
++            if (!_glfwInitEGL())
++                return GLFW_FALSE;
++            if (!_glfwCreateContextEGL(window, ctxconfig, fbconfig))
++                return GLFW_FALSE;
++        }
++        else if (ctxconfig->source == GLFW_OSMESA_CONTEXT_API)
++        {
++            if (!_glfwInitOSMesa())
++                return GLFW_FALSE;
++            if (!_glfwCreateContextOSMesa(window, ctxconfig, fbconfig))
++                return GLFW_FALSE;
++        }
++
++        if (!_glfwRefreshContextAttribs(window, ctxconfig))
++            return GLFW_FALSE;
++    }
++
++    if (wndconfig->mousePassthrough)
++        _glfwSetWindowMousePassthroughFpos(window, GLFW_TRUE);
++
++    if (window->monitor)
++    {
++        _glfwShowWindowFpos(window);
++        _glfwFocusWindowFpos(window);
++        enterFullScreen(window);
++    }
++    else if (wndconfig->visible)
++    {
++        _glfwShowWindowFpos(window);
++        if (wndconfig->maximized)
++            _glfwMaximizeWindowFpos(window);
++        if (wndconfig->focused)
++            _glfwFocusWindowFpos(window);
++    }
++    else if (wndconfig->maximized)
++        window->fpos.maximized = GLFW_TRUE;
++
++    return GLFW_TRUE;
++}
++
++void _glfwDestroyWindowFpos(_GLFWwindow* window)
++{
++    if (window->fpos.fullScreen)
++        leaveFullScreen(window);
++
++    if (_glfw.fpos.focusedWindow == window)
++        _glfw.fpos.focusedWindow = NULL;
++
++    if (window->context.destroy)
++        window->context.destroy(window);
++
++    if (window->fpos.created)
++        fpos_window_destroy(&window->fpos.native);
++    window->fpos.created = GLFW_FALSE;
++}
++
++void _glfwSetWindowTitleFpos(_GLFWwindow* window, const char* title)
++{
++    char fitted[FPOS_WINDOW_TITLE_CAPACITY];
++
++    titleToFit(title, fitted);
++    fpos_window_set_title(&window->fpos.native, fitted);
++}
++
++void _glfwSetWindowIconFpos(_GLFWwindow* window, int count, const GLFWimage* images)
++{
++    const uint32_t* pictures[FPOS_MAXIMUM_ICON_PICTURES];
++    int32_t widths[FPOS_MAXIMUM_ICON_PICTURES];
++    int32_t heights[FPOS_MAXIMUM_ICON_PICTURES];
++    uint32_t* converted[FPOS_MAXIMUM_ICON_PICTURES];
++    unsigned taken = 0;
++    uint64_t bytes = 0;
++    int i;
++
++    for (i = 0;  i < count && taken < FPOS_MAXIMUM_ICON_PICTURES;  i++)
++    {
++        const GLFWimage* image = images + i;
++        const uint64_t size = 8 + (uint64_t) image->width * image->height * 4;
++        uint32_t* pixels;
++        int p;
++
++        if (image->width < 1 || image->height < 1 ||
++            image->width > FPOS_MAXIMUM_ICON_SIDE ||
++            image->height > FPOS_MAXIMUM_ICON_SIDE ||
++            bytes + size > FPOS_MAXIMUM_ICON_PICTURE_BYTES)
++        {
++            continue;
++        }
++
++        pixels = _glfw_calloc((size_t) image->width * image->height, 4);
++        if (!pixels)
++            break;
++
++        // Red, green, blue, alpha bytes into blue, green, red, alpha
++        for (p = 0;  p < image->width * image->height;  p++)
++        {
++            const unsigned char* source = image->pixels + p * 4;
++            pixels[p] = ((uint32_t) source[3] << 24) | ((uint32_t) source[0] << 16) |
++                        ((uint32_t) source[1] << 8) | source[2];
++        }
++
++        converted[taken] = pixels;
++        pictures[taken] = pixels;
++        widths[taken] = image->width;
++        heights[taken] = image->height;
++        bytes += size;
++        taken++;
++    }
++
++    fpos_window_set_icon_pictures(&window->fpos.native, taken, pictures, widths, heights);
++
++    for (i = 0;  i < (int) taken;  i++)
++        _glfw_free(converted[i]);
++}
++
++void _glfwGetWindowPosFpos(_GLFWwindow* window, int* xpos, int* ypos)
++{
++    const int scale = windowScale(window);
++
++    if (xpos)
++        *xpos = window->fpos.left * scale / 100;
++    if (ypos)
++        *ypos = window->fpos.top * scale / 100;
++}
++
++void _glfwSetWindowPosFpos(_GLFWwindow* window, int xpos, int ypos)
++{
++    const int scale = windowScale(window);
++
++    if (window->monitor)
++        return;
++
++    window->fpos.left = pixelsToLogical(xpos, scale);
++    window->fpos.top = pixelsToLogical(ypos, scale);
++    fpos_window_move(&window->fpos.native, window->fpos.left, window->fpos.top);
++}
++
++void _glfwGetWindowSizeFpos(_GLFWwindow* window, int* width, int* height)
++{
++    if (width)
++        *width = window->fpos.native.width;
++    if (height)
++        *height = window->fpos.native.height;
++}
++
++void _glfwSetWindowSizeFpos(_GLFWwindow* window, int width, int height)
++{
++    if (window->monitor)
++    {
++        if (window->monitor->window == window)
++            enterFullScreen(window);
++        return;
++    }
++
++    resizeSurface(window, width, height);
++}
++
++void _glfwSetWindowSizeLimitsFpos(_GLFWwindow* window,
++                                  int minwidth, int minheight,
++                                  int maxwidth, int maxheight)
++{
++    (void) minwidth;
++    (void) minheight;
++    (void) maxwidth;
++    (void) maxheight;
++
++    // GLFW has stored them in the window already
++    sendSizeLimits(window);
++}
++
++void _glfwSetWindowAspectRatioFpos(_GLFWwindow* window, int numer, int denom)
++{
++    (void) window;
++    (void) numer;
++    (void) denom;
++    _glfwInputError(GLFW_FEATURE_UNAVAILABLE,
++                    "FreePascalOS: The display server keeps no aspect ratio for windows");
++}
++
++void _glfwGetFramebufferSizeFpos(_GLFWwindow* window, int* width, int* height)
++{
++    _glfwGetWindowSizeFpos(window, width, height);
++}
++
++void _glfwGetWindowFrameSizeFpos(_GLFWwindow* window,
++                                 int* left, int* top,
++                                 int* right, int* bottom)
++{
++    // The frame is drawn by the server from its theme, whose sizes it
++    // does not tell; the client area is all GLFW places and sizes
++    (void) window;
++    if (left)
++        *left = 0;
++    if (top)
++        *top = 0;
++    if (right)
++        *right = 0;
++    if (bottom)
++        *bottom = 0;
++}
++
++void _glfwGetWindowContentScaleFpos(_GLFWwindow* window, float* xscale, float* yscale)
++{
++    const float scale = windowScale(window) / 100.f;
++
++    if (xscale)
++        *xscale = scale;
++    if (yscale)
++        *yscale = scale;
++}
++
++void _glfwIconifyWindowFpos(_GLFWwindow* window)
++{
++    fpos_window_manage(&window->fpos.native, FPOS_MANAGE_MINIMIZE);
++}
++
++void _glfwRestoreWindowFpos(_GLFWwindow* window)
++{
++    if (window->monitor)
++    {
++        // A full screen window comes back full screen
++        if (window->fpos.iconified)
++            fpos_window_manage(&window->fpos.native, FPOS_MANAGE_RESTORE);
++        enterFullScreen(window);
++        return;
++    }
++
++    fpos_window_manage(&window->fpos.native, FPOS_MANAGE_RESTORE);
++}
++
++void _glfwMaximizeWindowFpos(_GLFWwindow* window)
++{
++    fpos_window_manage(&window->fpos.native, FPOS_MANAGE_MAXIMIZE);
++}
++
++void _glfwShowWindowFpos(_GLFWwindow* window)
++{
++    fpos_window_show(&window->fpos.native, 1);
++    window->fpos.visible = GLFW_TRUE;
++    if (window->fpos.maximized)
++        fpos_window_manage(&window->fpos.native, FPOS_MANAGE_MAXIMIZE);
++}
++
++void _glfwHideWindowFpos(_GLFWwindow* window)
++{
++    fpos_window_show(&window->fpos.native, 0);
++    window->fpos.visible = GLFW_FALSE;
++}
++
++void _glfwRequestWindowAttentionFpos(_GLFWwindow* window)
++{
++    fpos_window_flash(&window->fpos.native, 1);
++}
++
++void _glfwFocusWindowFpos(_GLFWwindow* window)
++{
++    fpos_window_activate(&window->fpos.native);
++}
++
++void _glfwSetWindowMonitorFpos(_GLFWwindow* window,
++                               _GLFWmonitor* monitor,
++                               int xpos, int ypos,
++                               int width, int height,
++                               int refreshRate)
++{
++    (void) refreshRate;
++
++    if (window->monitor == monitor)
++    {
++        if (monitor)
++            enterFullScreen(window);
++        else
++        {
++            _glfwSetWindowPosFpos(window, xpos, ypos);
++            resizeSurface(window, width, height);
++        }
++        return;
++    }
++
++    if (window->monitor)
++        leaveFullScreen(window);
++
++    _glfwInputWindowMonitor(window, monitor);
++
++    if (window->monitor)
++        enterFullScreen(window);
++    else
++    {
++        _glfwSetWindowPosFpos(window, xpos, ypos);
++        resizeSurface(window, width, height);
++    }
++}
++
++GLFWbool _glfwWindowFocusedFpos(_GLFWwindow* window)
++{
++    return window->fpos.focused;
++}
++
++GLFWbool _glfwWindowIconifiedFpos(_GLFWwindow* window)
++{
++    return window->fpos.iconified;
++}
++
++GLFWbool _glfwWindowVisibleFpos(_GLFWwindow* window)
++{
++    return window->fpos.visible;
++}
++
++GLFWbool _glfwWindowMaximizedFpos(_GLFWwindow* window)
++{
++    return window->fpos.maximized;
++}
++
++GLFWbool _glfwWindowHoveredFpos(_GLFWwindow* window)
++{
++    return window->fpos.hovered;
++}
++
++GLFWbool _glfwFramebufferTransparentFpos(_GLFWwindow* window)
++{
++    return window->fpos.transparent;
++}
++
++void _glfwSetWindowResizableFpos(_GLFWwindow* window, GLFWbool enabled)
++{
++    remakeServerWindow(window, windowFlags(window->decorated, enabled,
++                                           window->floating,
++                                           window->fpos.transparent));
++}
++
++void _glfwSetWindowDecoratedFpos(_GLFWwindow* window, GLFWbool enabled)
++{
++    remakeServerWindow(window, windowFlags(enabled, window->resizable,
++                                           window->floating,
++                                           window->fpos.transparent));
++}
++
++void _glfwSetWindowFloatingFpos(_GLFWwindow* window, GLFWbool enabled)
++{
++    if (enabled)
++        window->fpos.flags |= FPOS_WINDOW_TOPMOST;
++    else
++        window->fpos.flags &= ~(uint32_t) FPOS_WINDOW_TOPMOST;
++
++    fpos_window_set_flags(&window->fpos.native, window->fpos.flags);
++}
++
++void _glfwSetWindowMousePassthroughFpos(_GLFWwindow* window, GLFWbool enabled)
++{
++    (void) window;
++    if (enabled)
++    {
++        _glfwInputError(GLFW_FEATURE_UNAVAILABLE,
++                        "FreePascalOS: Windows always take the pointer");
++    }
++}
++
++float _glfwGetWindowOpacityFpos(_GLFWwindow* window)
++{
++    return window->fpos.opacity;
++}
++
++void _glfwSetWindowOpacityFpos(_GLFWwindow* window, float opacity)
++{
++    window->fpos.opacity = opacity;
++    fpos_window_set_opacity(&window->fpos.native, (uint32_t) (opacity * 255.f + 0.5f));
++}
++
++EGLNativeWindowType _glfwGetEGLNativeWindowFpos(_GLFWwindow* window)
++{
++    return (EGLNativeWindowType) &window->fpos.native;
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW internal API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++// What the server says of a window that the program did not ask
++//
++void _glfwWindowResizedFpos(_GLFWwindow* window, int width, int height)
++{
++    resizeSurface(window, width, height);
++}
++
++void _glfwWindowScaleChangedFpos(_GLFWwindow* window, uint32_t scale)
++{
++    const int old = windowScale(window);
++    int width, height;
++
++    if (scale == 0 || (int) scale == old)
++        return;
++
++    // The same logical size at the new scale
++    width = window->fpos.native.width * (int) scale / old;
++    height = window->fpos.native.height * (int) scale / old;
++    window->fpos.native.scale = scale;
++    _glfwInputWindowContentScale(window, scale / 100.f, scale / 100.f);
++    resizeSurface(window, width, height);
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                        Vulkan surfaces                       //////
++//////////////////////////////////////////////////////////////////////////
++
++void _glfwGetRequiredInstanceExtensionsFpos(char** extensions)
++{
++    if (!_glfw.vk.KHR_surface || !_glfw.vk.FPOS_window_surface)
++        return;
++
++    extensions[0] = "VK_KHR_surface";
++    extensions[1] = "VK_FPOS_window_surface";
++}
++
++GLFWbool _glfwGetPhysicalDevicePresentationSupportFpos(VkInstance instance,
++                                                      VkPhysicalDevice device,
++                                                      uint32_t queuefamily)
++{
++    PFN_vkGetPhysicalDeviceWindowPresentationSupportFPOS supported =
++        (PFN_vkGetPhysicalDeviceWindowPresentationSupportFPOS)
++        vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceWindowPresentationSupportFPOS");
++
++    if (!supported)
++    {
++        _glfwInputError(GLFW_API_UNAVAILABLE,
++                        "FreePascalOS: Vulkan instance missing VK_FPOS_window_surface extension");
++        return GLFW_FALSE;
++    }
++
++    return supported(device, queuefamily);
++}
++
++VkResult _glfwCreateWindowSurfaceFpos(VkInstance instance,
++                                      _GLFWwindow* window,
++                                      const VkAllocationCallbacks* allocator,
++                                      VkSurfaceKHR* surface)
++{
++    VkResult err;
++    VkWindowSurfaceCreateInfoFPOS sci;
++    PFN_vkCreateWindowSurfaceFPOS create = (PFN_vkCreateWindowSurfaceFPOS)
++        vkGetInstanceProcAddr(instance, "vkCreateWindowSurfaceFPOS");
++
++    if (!create)
++    {
++        _glfwInputError(GLFW_API_UNAVAILABLE,
++                        "FreePascalOS: Vulkan instance missing VK_FPOS_window_surface extension");
++        return VK_ERROR_EXTENSION_NOT_PRESENT;
++    }
++
++    memset(&sci, 0, sizeof(sci));
++    sci.sType = (VkStructureType) _GLFW_VK_STRUCTURE_TYPE_WINDOW_SURFACE_CREATE_INFO_FPOS;
++    sci.window = &window->fpos.native;
++
++    err = create(instance, &sci, allocator, surface);
++    if (err)
++    {
++        _glfwInputError(GLFW_PLATFORM_ERROR,
++                        "FreePascalOS: Failed to create Vulkan surface: %s",
++                        _glfwGetVulkanResultString(err));
++    }
++
++    return err;
++}
++
++#endif // _GLFW_FPOS

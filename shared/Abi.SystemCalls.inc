@@ -1517,9 +1517,14 @@ const
     Encryption* in Abi.Encryption.inc: adding and removing keys for
     root, a folder's policy for its owner. }
   CallEncryptionRequest = 321;
-
-  { 322: CallDescribeKeyCharacter (the keyboard calls, being added on
-    another branch). }
+  { (Code, Level): the character key Code (scan code set 1, below
+    KeyCodeExtended) types in the keyboards' layout at Level
+    (KeyLevelPlain, KeyLevelShifted, KeyLevelAltGr): its code point,
+    with KeyDeadFlag added for a dead key (an accent typed with the next
+    key); 0 if it types nothing there (a modifier, a function key, an
+    extended key). What a program shows as a key's name (a game's
+    controls), the same table the keyboards type through. }
+  CallDescribeKeyCharacter = 322;
 
   { --- Processor state (323-) ------------------------------------------ }
 
@@ -3745,6 +3750,14 @@ type
   end;
   PAbiKeyboardSettings = ^TAbiKeyboardSettings;
 
+const
+  { CallDescribeKeyCharacter's levels and its dead keys' flag. }
+  KeyLevelPlain = 0;
+  KeyLevelShifted = 1;
+  KeyLevelAltGr = 2;
+  KeyDeadFlag = LongWord($80000000);
+
+type
   { CallDescribeKeyboardLayout. }
   TAbiKeyboardLayout = record
     Name: array[0..KeyboardLayoutNameCapacity - 1] of Char;

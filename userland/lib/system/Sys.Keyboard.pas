@@ -65,6 +65,10 @@ function SetKeyboardSettings(const Settings: TKeyboardSettings): LongInt;
 { The layout numbered Index (from 0); False past the last. }
 function DescribeKeyboardLayout(Index: Integer; out Layout: TKeyboardLayoutDescription): Boolean;
 function KeyboardLayoutCount: Integer;
+{ The character key Code (scan code set 1) types at Level (KeyLevelPlain,
+  KeyLevelShifted, KeyLevelAltGr) in the layout the keyboards have now:
+  its code point, with KeyDeadFlag for a dead key; 0 for none. }
+function KeyCharacter(Code: LongWord; Level: LongWord): LongWord;
 { Settings with Layout as its layout, the repeat at the kernel's
   defaults. }
 function NewKeyboardSettings(const Layout: string): TKeyboardSettings;
@@ -138,6 +142,16 @@ begin
   Result := 0;
   while DescribeKeyboardLayout(Result, Layout) do
     Inc(Result);
+end;
+
+function KeyCharacter(Code: LongWord; Level: LongWord): LongWord;
+var
+  Answer: Int64;
+begin
+  Answer := KernelDescribeKeyCharacter(Code, Level);
+  if Answer < 0 then
+    Exit(0);
+  Result := LongWord(Answer);
 end;
 
 function NewKeyboardSettings(const Layout: string): TKeyboardSettings;

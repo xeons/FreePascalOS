@@ -1,0 +1,26 @@
+--- a/loader/wsi.h
++++ b/loader/wsi.h
+@@ -60,6 +60,9 @@
+ #if defined(VK_USE_PLATFORM_SCREEN_QNX)
+         VkIcdSurfaceScreen screen_surf;
+ #endif  // VK_USE_PLATFORM_SCREEN_QNX
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++        VkIcdSurfaceFreePascalOS fpos_surf;
++#endif  // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ #if defined(VK_USE_PLATFORM_VI_NN)
+         VkIcdSurfaceVi vi_surf;
+ #endif  // VK_USE_PLATFORM_VI_NN
+@@ -187,6 +190,13 @@
+                                                                                         uint32_t queueFamilyIndex,
+                                                                                         struct _screen_window *window);
+ #endif  // VK_USE_PLATFORM_SCREEN_QNX
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++VKAPI_ATTR VkResult VKAPI_CALL terminator_CreateWindowSurfaceFPOS(VkInstance instance,
++                                                                 const VkWindowSurfaceCreateInfoFPOS *pCreateInfo,
++                                                                 const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface);
++VKAPI_ATTR VkBool32 VKAPI_CALL terminator_GetPhysicalDeviceWindowPresentationSupportFPOS(VkPhysicalDevice physicalDevice,
++                                                                                        uint32_t queueFamilyIndex);
++#endif  // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ #if defined(VK_USE_PLATFORM_VI_NN)
+ VKAPI_ATTR VkResult VKAPI_CALL terminator_CreateViSurfaceNN(VkInstance instance, const VkViSurfaceCreateInfoNN *pCreateInfo,
+                                                             const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface);

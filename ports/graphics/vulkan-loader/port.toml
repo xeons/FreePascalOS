@@ -1,0 +1,81 @@
+[port]
+name = "vulkan-loader"
+version = "1.4.363"
+revision = 0
+summary = "Khronos's Vulkan loader: libvulkan.so.1, the drivers found by their ICD files"
+description = """
+The Vulkan loader is the library programs link to or open for Vulkan
+(libvulkan.so.1): it finds the drivers by their ICD manifests
+(share/vulkan/icd.d: Mesa's lavapipe and ANV), and the layers, and gives
+each instance every driver's physical devices. This port teaches it the
+system's window surfaces: VK_FPOS_window_surface (vkCreateWindowSurfaceFPOS
+and vkGetPhysicalDeviceWindowPresentationSupportFPOS) is a WSI platform
+of the loader, as the other systems' surfaces are, so a surface made
+through the loader is each driver's own surface. LWJGL's Vulkan binding,
+SDL's Vulkan support and other programs that open libvulkan.so.1 get
+Vulkan through it.
+"""
+homepage = "https://github.com/KhronosGroup/Vulkan-Loader"
+license = "Apache-2.0"
+license_files = ["LICENSE.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics", "devel"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+The headers of the same version (Vulkan-Headers 1.4.363, with the
+system's surface: vulkan_freepascalos.h, the FREEPASCALOS ICD platform)
+are built against but not installed: Mesa installs the headers. The
+loader's tables of the extension's commands (loader/generated) are
+patched in by hand, as its generator would write them from a registry
+with the extension. Unknown physical device and device functions (the
+assembly trampolines) are on for x86_64 and aarch64.
+"""
+
+[[sources]]
+url = "https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz"
+filename = "Vulkan-Loader-vulkan-sdk-1.4.363.0.tar.gz"
+sha256 = "941eff558fc74f248745fb7df367640cf89a8457f216dae498a74ae14b6ba6f7"
+size = 1866201
+extract_dir = "Vulkan-Loader-vulkan-sdk-1.4.363.0"
+
+[[sources]]
+url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz"
+filename = "Vulkan-Headers-vulkan-sdk-1.4.363.0.tar.gz"
+sha256 = "4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e"
+size = 3416321
+extract_dir = "Vulkan-Loader-vulkan-sdk-1.4.363.0/external"
+
+[dependencies]
+host = ["cmake", "ninja", "python3"]
+run = ["mesa"]
+provides = ["libvulkan"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DVulkanHeaders_DIR=${WORK}/vulkan-headers/share/cmake/VulkanHeaders",
+    "-DBUILD_TESTS=OFF",
+    "-DUPDATE_DEPS=OFF",
+    "-DBUILD_WSI_XCB_SUPPORT=OFF",
+    "-DBUILD_WSI_XLIB_SUPPORT=OFF",
+    "-DBUILD_WSI_WAYLAND_SUPPORT=OFF",
+    "-DBUILD_WSI_DIRECTFB_SUPPORT=OFF",
+    "-DBUILD_WSI_FREEPASCALOS_SUPPORT=ON",
+]
+
+[build.steps]
+# The headers, with the system's surface, where find_package finds them
+pre_configure = [
+    "cmake -S ${SOURCE}/external/Vulkan-Headers-vulkan-sdk-1.4.363.0 -B ${WORK}/vulkan-headers-build -DCMAKE_INSTALL_PREFIX=${WORK}/vulkan-headers -DVULKAN_HEADERS_ENABLE_MODULE=OFF -DVULKAN_HEADERS_ENABLE_TESTS=OFF",
+    "cmake --install ${WORK}/vulkan-headers-build",
+]
+
+[install]
+strip = true
+
+[test]
+system = ["test -f /usr/local/lib/libvulkan.so.1"]

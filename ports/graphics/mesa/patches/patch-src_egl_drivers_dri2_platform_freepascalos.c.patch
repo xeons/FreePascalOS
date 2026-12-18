@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/egl/drivers/dri2/platform_freepascalos.c
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,637 @@
 +/*
 + * Copyright © 2026 Brandon Scott
 + *
@@ -25,6 +25,7 @@
 +
 +#include <fcntl.h>
 +#include <stdio.h>
++#include <time.h>
 +#include <stdlib.h>
 +#include <string.h>
 +#include <unistd.h>
@@ -47,6 +48,48 @@
 +   if (dri2_surf->base.Type != EGL_WINDOW_BIT)
 +      return NULL;
 +   return dri2_surf->base.NativeSurface;
++}
++
++/* The display server does not tell when a display refreshes: frames of a
++ * swap interval of N are shown at most every N sixtieths of a second (the
++ * displays' usual rate), counted from the first frame so that the pace
++ * holds; a frame that came late starts the count again. Interval 0 does
++ * not wait. */
++#define FPOS_FRAME_NANOSECONDS (1000000000LL / 60)
++#define FPOS_MAXIMUM_SWAP_INTERVAL 10
++
++static int64_t
++fpos_now(void)
++{
++   struct timespec now;
++
++   clock_gettime(CLOCK_MONOTONIC, &now);
++   return (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
++}
++
++static void
++fpos_pace_frame(struct dri2_egl_surface *dri2_surf)
++{
++   const EGLint interval = dri2_surf->base.SwapInterval;
++   int64_t now = fpos_now();
++   int64_t deadline = dri2_surf->fpos_next_frame;
++
++   if (interval <= 0) {
++      dri2_surf->fpos_next_frame = 0;
++      return;
++   }
++   if (deadline > now) {
++      struct timespec pause;
++      pause.tv_sec = (deadline - now) / 1000000000LL;
++      pause.tv_nsec = (deadline - now) % 1000000000LL;
++      while (nanosleep(&pause, &pause) != 0)
++         ;
++      now = deadline;
++   }
++   /* Late by a frame or more (or the first one): counted from now. */
++   if (deadline == 0 || now - deadline >= FPOS_FRAME_NANOSECONDS)
++      deadline = now;
++   dri2_surf->fpos_next_frame = deadline + interval * FPOS_FRAME_NANOSECONDS;
 +}
 +
 +static void
@@ -237,6 +280,8 @@
 +   struct dri2_egl_surface *dri2_surf = dri2_egl_surface(draw);
 +
 +   driSwapBuffers(dri2_surf->dri_drawable, numRects, rects);
++   if (fpos_surface_window(dri2_surf))
++      fpos_pace_frame(dri2_surf);
 +   return EGL_TRUE;
 +}
 +
@@ -248,6 +293,8 @@
 +   return driSWRastQueryBufferAge(dri2_surf->dri_drawable);
 +}
 +
++/* eglSwapInterval keeps the interval in the surface (SwapInterval), which
++ * fpos_pace_frame reads; 0 to FPOS_MAXIMUM_SWAP_INTERVAL frames. */
 +static EGLBoolean
 +fpos_swap_interval(_EGLDisplay *disp, _EGLSurface *surf, EGLint interval)
 +{
@@ -476,6 +523,7 @@
 +             map + (size_t)row * stride, (size_t)width * 4);
 +   dri2_unmap_image(dri2_ctx->dri_context, dri2_surf->fpos_back, data);
 +   fpos_window_damage(window, 0, 0, width, height);
++   fpos_pace_frame(dri2_surf);
 +   return EGL_TRUE;
 +}
 +
@@ -555,6 +603,7 @@
 +      dri2_setup_screen(disp);
 +      disp->Extensions.EXT_buffer_age = EGL_TRUE;
 +      disp->Extensions.EXT_swap_buffers_with_damage = EGL_TRUE;
++      dri2_setup_swap_interval(disp, FPOS_MAXIMUM_SWAP_INTERVAL);
 +      fpos_add_configs(disp);
 +      dri2_dpy->vtbl = &fpos_hardware_display_vtbl;
 +      return EGL_TRUE;
@@ -580,6 +629,7 @@
 +   dri2_setup_screen(disp);
 +   disp->Extensions.EXT_buffer_age = EGL_TRUE;
 +   disp->Extensions.EXT_swap_buffers_with_damage = EGL_TRUE;
++   dri2_setup_swap_interval(disp, FPOS_MAXIMUM_SWAP_INTERVAL);
 +   fpos_add_configs(disp);
 +
 +   dri2_dpy->vtbl = &fpos_display_vtbl;

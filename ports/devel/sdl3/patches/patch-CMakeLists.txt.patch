@@ -1,0 +1,56 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -368,7 +368,7 @@
+ dep_option(SDL_RENDER_METAL        "Enable the Metal render driver" ON "SDL_RENDER;APPLE" OFF)
+ dep_option(SDL_RENDER_GPU          "Enable the SDL_GPU render driver" ON "SDL_RENDER;SDL_GPU" OFF)
+ dep_option(SDL_VIVANTE             "Use Vivante EGL video driver" ON "${UNIX_SYS};SDL_CPU_ARM32" OFF)
+-dep_option(SDL_VULKAN              "Enable Vulkan support" ON "SDL_VIDEO;ANDROID OR APPLE OR LINUX OR FREEBSD OR OPENBSD OR WINDOWS" OFF)
++dep_option(SDL_VULKAN              "Enable Vulkan support" ON "SDL_VIDEO;ANDROID OR APPLE OR LINUX OR FREEBSD OR OPENBSD OR WINDOWS OR FREEPASCALOS" OFF)
+ dep_option(SDL_RENDER_VULKAN       "Enable the Vulkan render driver" ON "SDL_RENDER;SDL_VULKAN" OFF)
+ dep_option(SDL_METAL               "Enable Metal support" ON "APPLE" OFF)
+ set_option(SDL_OPENVR              "Use OpenVR video driver" OFF)
+@@ -1794,7 +1794,15 @@
+   endif()
+ 
+   if(SDL_AUDIO)
+-    if(NETBSD)
++    if(FREEPASCALOS)
++        # The system's sound: /dev/audio, /dev/audioin and the monitors
++        set(SDL_AUDIO_DRIVER_FREEPASCALOS 1)
++        sdl_glob_sources(
++          "${SDL3_SOURCE_DIR}/src/audio/freepascalos/*.c"
++          "${SDL3_SOURCE_DIR}/src/audio/freepascalos/*.h"
++        )
++        set(HAVE_SDL_AUDIO TRUE)
++    elseif(NETBSD)
+         set(SDL_AUDIO_DRIVER_NETBSD 1)
+         sdl_glob_sources(
+           "${SDL3_SOURCE_DIR}/src/audio/netbsd/*.c"
+@@ -1837,6 +1845,27 @@
+     CheckVivante()
+     CheckVulkan()
+     CheckQNXScreen()
++    if(FREEPASCALOS)
++      # The display server's windows; GL and GL ES through Mesa's EGL
++      # (its own headers in the sysroot), Vulkan through the loader
++      set(SDL_VIDEO_DRIVER_FREEPASCALOS 1)
++      sdl_glob_sources(
++        "${SDL3_SOURCE_DIR}/src/video/freepascalos/*.c"
++        "${SDL3_SOURCE_DIR}/src/video/freepascalos/*.h"
++      )
++      set(SDL_VIDEO_OPENGL_EGL 1)
++      if(SDL_OPENGL)
++        set(SDL_VIDEO_OPENGL 1)
++        set(SDL_VIDEO_RENDER_OGL 1)
++        set(HAVE_OPENGL TRUE)
++      endif()
++      if(SDL_OPENGLES)
++        set(SDL_VIDEO_OPENGL_ES2 1)
++        set(SDL_VIDEO_RENDER_OGL_ES2 1)
++        set(HAVE_OPENGLES TRUE)
++      endif()
++      set(HAVE_SDL_VIDEO TRUE)
++    endif()
+   endif()
+ 
+   if(SDL_TRAY)

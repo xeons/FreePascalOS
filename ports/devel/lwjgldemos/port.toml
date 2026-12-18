@@ -1,0 +1,56 @@
+[port]
+name = "lwjgldemos"
+version = "1.0"
+revision = 1
+summary = "Tests of LWJGL's native libraries without a Java VM"
+description = """
+lwjgltest calls LWJGL's native libraries (the lwjgl package) as LWJGL's
+Java side calls them, finding each JNI function by name: "core" the
+dynamic linker, libffi calls into GLFW and the C library, closures
+called back from C (GLFW's error callback, qsort's comparator, two
+thousand at once), memory, a PNG written and read back with stb, and
+tinyfiledialogs; "gl" OpenGL calls through LWJGL's per-thread function
+table in a GLFW window's OpenGL 3.2 core context. With -v 3.4.3, the
+natives of the lwjgl343 package, and the bindings Minecraft 26.3 and
+later use: "sdl" SDL 3 through LWJGL's JNI.invoke calls, a window with
+an OpenGL context drawn through LWJGL's table; "shaderc" GLSL compiled
+to SPIR-V by shaderc and turned back into GLSL by SPIRV-Cross; "vma" the
+Vulkan Memory Allocator on the Vulkan loader's device, a mapped buffer.
+"""
+homepage = "https://www.lwjgl.org/"
+license = "GPL-3.0-or-later"
+license_files = ["port:files/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["devel"]
+status = "tested"
+architectures = ["x86_64"]
+
+# vk_mem_alloc.h, as liblwjgl_vma.so is compiled with it
+[[sources]]
+url = "https://github.com/LWJGL/lwjgl3/archive/refs/tags/3.4.3.tar.gz"
+filename = "lwjgl3-3.4.3.tar.gz"
+sha256 = "039b5c4b9ef1927d56f6e63909ef3cbfba130d9f0294af37440d831048d2e724"
+size = 10452740
+extract_dir = "lwjgl3-3.4.3"
+
+[dependencies]
+build = ["libffi", "glfw", "mesa"]
+run = ["lwjgl", "lwjgl343", "glfw", "mesa"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "$CC $CFLAGS -Wall -Wextra -c -o lwjgltest.o ${FILES}/lwjgltest.c",
+    "$CC $CFLAGS -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -I${SOURCE}/modules/lwjgl/vma/src/main/c -c -o lwjgltest-343.o ${FILES}/lwjgltest-343.c",
+    "$CC $LDFLAGS -o lwjgltest lwjgltest.o lwjgltest-343.o -lglfw -ldl",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin",
+    "install -m 0755 lwjgltest ${STAGE}${PREFIX}/bin/lwjgltest",
+]
+
+[test]
+system = ["lwjgltest core"]

@@ -174,6 +174,7 @@ function KernelSetTimeZone(Name: PChar): Int64;
 function KernelGetKeyboardSettings(out Settings: TAbiKeyboardSettings): Int64;
 function KernelSetKeyboardSettings(constref Settings: TAbiKeyboardSettings): Int64;
 function KernelDescribeKeyboardLayout(Index: QWord; out Layout: TAbiKeyboardLayout): Int64;
+function KernelDescribeKeyCharacter(Code, Level: QWord): Int64;
 { Job control: Target is a process id, -group, or 0 for the own group. }
 function KernelStopProcesses(Target: Int64): Int64;
 function KernelContinueProcesses(Target: Int64): Int64;
@@ -726,6 +727,11 @@ end;
 function KernelDescribeKeyboardLayout(Index: QWord; out Layout: TAbiKeyboardLayout): Int64;
 begin
   Result := SystemCall(CallDescribeKeyboardLayout, Index, QWord(@Layout), 0, 0, 0, 0);
+end;
+
+function KernelDescribeKeyCharacter(Code, Level: QWord): Int64;
+begin
+  Result := SystemCall(CallDescribeKeyCharacter, Code, Level, 0, 0, 0, 0);
 end;
 
 function KernelCreatePort(Name: PChar): Int64;

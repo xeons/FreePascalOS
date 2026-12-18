@@ -1,0 +1,371 @@
+--- /dev/null
++++ b/src/audio/freepascalos/SDL_fposaudio.c
+@@ -0,0 +1,368 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_AUDIO_DRIVER_FREEPASCALOS
++
++/* FreePascalOS: SDL's audio over the system's sound. Playback is a
++   stream of /dev/audio (the default output, followed to the one the
++   mixer program chose) or /dev/audioN in the device's format, kept a
++   buffer or two ahead of the system's mixer; recording reads
++   /dev/audioin, /dev/audioinN or an output's monitor, /dev/audiomonitorN. */
++
++#include <errno.h>
++#include <string.h>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <freepascalos/abi.h>
++#include <freepascalos/syscall.h>
++
++#include "SDL_fposaudio.h"
++
++#define FPOS_MAXIMUM_AUDIO_DEVICES 8
++/* The queue the system keeps for a stream */
++#define FPOS_STREAM_QUEUE_BYTES 65536
++
++static long ControlStream(int fd, unsigned request, unsigned long argument)
++{
++    return fpos_syscall3(FPOS_CALL_CONTROL_HANDLE, fd, (long)request, (long)argument);
++}
++
++static bool DeviceExists(const char *path)
++{
++    struct stat info;
++    return stat(path, &info) == 0;
++}
++
++static void DevicePath(char *path, size_t size, const char *base, unsigned number)
++{
++    if (number == 0) {
++        SDL_snprintf(path, size, "/dev/%s", base);
++    } else {
++        SDL_snprintf(path, size, "/dev/%s%u", base, number);
++    }
++}
++
++static void AddDevices(bool recording, const char *base)
++{
++    unsigned number;
++
++    for (number = 0; number < FPOS_MAXIMUM_AUDIO_DEVICES; number++) {
++        char path[64];
++        DevicePath(path, sizeof(path), base, number);
++        if (DeviceExists(path)) {
++            SDL_AddAudioDevice(recording, path, NULL, SDL_strdup(path));
++        }
++    }
++}
++
++static void FPOSAUDIO_DetectDevices(SDL_AudioDevice **default_playback, SDL_AudioDevice **default_recording)
++{
++    // The defaults have an empty path: the output the mixer program chose,
++    // and the first input
++    if (DeviceExists("/dev/audio")) {
++        *default_playback = SDL_AddAudioDevice(false, "System Audio", NULL, SDL_strdup(""));
++    }
++    if (DeviceExists("/dev/audioin")) {
++        *default_recording = SDL_AddAudioDevice(true, "System Audio Input", NULL, SDL_strdup(""));
++    }
++    AddDevices(false, "audio");
++    AddDevices(true, "audioin");
++    AddDevices(true, "audiomonitor");
++}
++
++static void FPOSAUDIO_FreeDeviceHandle(SDL_AudioDevice *device)
++{
++    SDL_free(device->handle);
++}
++
++static int OpenOutput(const char *path)
++{
++    int fd;
++    long number;
++
++    if (path && *path) {
++        return open(path, O_WRONLY | O_CLOEXEC);
++    }
++
++    // The default output is asked of the first; another one is opened
++    // instead when it is not the first
++    fd = open("/dev/audio", O_WRONLY | O_CLOEXEC);
++    if (fd < 0) {
++        return fd;
++    }
++    number = ControlStream(fd, FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT, 0);
++    if (number > 0 && number < FPOS_MAXIMUM_AUDIO_DEVICES) {
++        char other_path[64];
++        int other;
++        DevicePath(other_path, sizeof(other_path), "audio", (unsigned)number);
++        other = open(other_path, O_WRONLY | O_CLOEXEC);
++        if (other >= 0) {
++            close(fd);
++            fd = other;
++        }
++    }
++    return fd;
++}
++
++static unsigned SampleKindOf(SDL_AudioFormat format)
++{
++    switch (format) {
++    case SDL_AUDIO_U8:
++        return FPOS_AUDIO_SAMPLE_UNSIGNED8;
++    case SDL_AUDIO_S16LE:
++        return FPOS_AUDIO_SAMPLE_SIGNED16;
++    case SDL_AUDIO_S32LE:
++        return FPOS_AUDIO_SAMPLE_SIGNED32;
++    case SDL_AUDIO_F32LE:
++        return FPOS_AUDIO_SAMPLE_FLOAT32;
++    default:
++        return 0;
++    }
++}
++
++static bool SetStreamFormat(int fd, int rate, int channels, unsigned kind)
++{
++    const unsigned long format = ((unsigned long)rate << 16) | ((unsigned long)channels << 8) | kind;
++    return ControlStream(fd, FPOS_CONTROL_AUDIO_SET_FORMAT, format) >= 0;
++}
++
++static bool FPOSAUDIO_OpenDevice(SDL_AudioDevice *device)
++{
++    const char *path = (const char *)device->handle;
++    struct SDL_PrivateAudioData *hidden;
++    const SDL_AudioFormat *formats;
++    SDL_AudioFormat format;
++    unsigned kind = 0;
++    int frame_size, largest_frames;
++
++    hidden = (struct SDL_PrivateAudioData *)SDL_calloc(1, sizeof(*hidden));
++    if (!hidden) {
++        return false;
++    }
++    hidden->fd = -1;
++    device->hidden = hidden;
++
++    if (device->recording) {
++        hidden->fd = open((path && *path) ? path : "/dev/audioin", O_RDONLY | O_CLOEXEC);
++    } else {
++        hidden->fd = OpenOutput(path);
++    }
++    if (hidden->fd < 0) {
++        return SDL_SetError("Couldn't open %s: %s", (path && *path) ? path : device->name, strerror(errno));
++    }
++
++    // Up to 7.1, 8 to 192 kHz, 8, 16 or 32-bit integers or floats
++    if (device->spec.channels > 8) {
++        device->spec.channels = 8;
++    }
++    device->spec.freq = SDL_clamp(device->spec.freq, 8000, 192000);
++
++    formats = SDL_ClosestAudioFormats(device->spec.format);
++    while ((format = *(formats++)) != 0) {
++        kind = SampleKindOf(format);
++        if (kind != 0) {
++            break;
++        }
++    }
++    if (kind == 0) {
++        return SDL_SetError("freepascalos: no sample format the system takes");
++    }
++    device->spec.format = format;
++
++    if (!SetStreamFormat(hidden->fd, device->spec.freq, device->spec.channels, kind)) {
++        // An unusual channel count: stereo, which SDL converts to
++        device->spec.channels = device->recording ? 1 : 2;
++        if (!SetStreamFormat(hidden->fd, device->spec.freq, device->spec.channels, kind)) {
++            return SDL_SetError("freepascalos: %s refused %d Hz, %d channels", device->name,
++                                device->spec.freq, device->spec.channels);
++        }
++    }
++
++    // A buffer and the one waiting before it have to fit in the queue
++    frame_size = SDL_AUDIO_FRAMESIZE(device->spec);
++    largest_frames = FPOS_STREAM_QUEUE_BYTES / frame_size / 4;
++    if (device->sample_frames > largest_frames) {
++        device->sample_frames = largest_frames;
++    }
++    SDL_UpdatedAudioDeviceFormat(device);
++
++    hidden->queue_bytes = FPOS_STREAM_QUEUE_BYTES;
++    hidden->ahead_bytes = device->buffer_size;
++
++    if (!device->recording) {
++        hidden->mixbuf = (Uint8 *)SDL_malloc(device->buffer_size);
++        if (!hidden->mixbuf) {
++            return false;
++        }
++        SDL_memset(hidden->mixbuf, device->silence_value, device->buffer_size);
++        ControlStream(hidden->fd, FPOS_CONTROL_AUDIO_SET_PAUSED, 0);
++    }
++    return true;
++}
++
++static bool FPOSAUDIO_WaitDevice(SDL_AudioDevice *device)
++{
++    struct SDL_PrivateAudioData *hidden = device->hidden;
++    const int frame_size = SDL_AUDIO_FRAMESIZE(device->spec);
++
++    while (!SDL_GetAtomicInt(&device->shutdown)) {
++        const long queued = ControlStream(hidden->fd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++        Uint64 excess_frames;
++
++        if (queued < 0) {
++            return false;
++        }
++        // A buffer may wait in the queue while the next one is mixed
++        if (queued <= hidden->ahead_bytes) {
++            break;
++        }
++        excess_frames = (Uint64)(queued - hidden->ahead_bytes) / frame_size;
++        SDL_DelayNS(SDL_max(excess_frames * SDL_NS_PER_SECOND / device->spec.freq, SDL_NS_PER_MS / 2));
++    }
++    return true;
++}
++
++static bool FPOSAUDIO_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer, int buflen)
++{
++    struct SDL_PrivateAudioData *hidden = device->hidden;
++
++    while (buflen > 0) {
++        const ssize_t wrote = write(hidden->fd, buffer, (size_t)buflen);
++        if (wrote < 0) {
++            if (errno == EINTR || errno == EAGAIN) {
++                continue;
++            }
++            return SDL_SetError("freepascalos: writing samples failed: %s", strerror(errno));
++        }
++        buffer += wrote;
++        buflen -= (int)wrote;
++    }
++    return true;
++}
++
++static Uint8 *FPOSAUDIO_GetDeviceBuf(SDL_AudioDevice *device, int *buffer_size)
++{
++    return device->hidden->mixbuf;
++}
++
++static bool FPOSAUDIO_WaitRecordingDevice(SDL_AudioDevice *device)
++{
++    struct SDL_PrivateAudioData *hidden = device->hidden;
++
++    // A read waits for a frame: only what is there is read, so that
++    // closing does not wait for an input that delivers nothing (a monitor
++    // while nothing plays)
++    while (!SDL_GetAtomicInt(&device->shutdown)) {
++        const long queued = ControlStream(hidden->fd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++        if (queued < 0) {
++            return false;
++        }
++        if (queued >= device->buffer_size) {
++            break;
++        }
++        SDL_DelayNS(SDL_NS_PER_MS * 5);
++    }
++    return true;
++}
++
++static int FPOSAUDIO_RecordDevice(SDL_AudioDevice *device, void *buffer, int buflen)
++{
++    struct SDL_PrivateAudioData *hidden = device->hidden;
++    const int frame_size = SDL_AUDIO_FRAMESIZE(device->spec);
++    const long queued = ControlStream(hidden->fd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++    long length;
++    ssize_t got;
++
++    if (queued < 0) {
++        return -1;
++    }
++    length = SDL_min((long)buflen, queued) / frame_size * frame_size;
++    if (length <= 0) {
++        return 0;
++    }
++    got = read(hidden->fd, buffer, (size_t)length);
++    if (got < 0) {
++        return (errno == EINTR || errno == EAGAIN) ? 0 : -1;
++    }
++    return (int)got;
++}
++
++static void FPOSAUDIO_FlushRecording(SDL_AudioDevice *device)
++{
++    struct SDL_PrivateAudioData *hidden = device->hidden;
++    long queued = ControlStream(hidden->fd, FPOS_CONTROL_AUDIO_GET_QUEUED, 0);
++    Uint8 scratch[512];
++
++    while (queued > 0) {
++        const ssize_t got = read(hidden->fd, scratch, (size_t)SDL_min((long)sizeof(scratch), queued));
++        if (got <= 0) {
++            break;
++        }
++        queued -= got;
++    }
++}
++
++static void FPOSAUDIO_CloseDevice(SDL_AudioDevice *device)
++{
++    struct SDL_PrivateAudioData *hidden = device->hidden;
++
++    if (hidden) {
++        if (hidden->fd >= 0) {
++            if (!device->recording) {
++                // What is queued is dropped, as a closed device is silent
++                ControlStream(hidden->fd, FPOS_CONTROL_AUDIO_DISCARD, 0);
++            }
++            close(hidden->fd);
++        }
++        SDL_free(hidden->mixbuf);
++        SDL_free(hidden);
++        device->hidden = NULL;
++    }
++}
++
++static bool FPOSAUDIO_Init(SDL_AudioDriverImpl *impl)
++{
++    if (!DeviceExists("/dev/audio") && !DeviceExists("/dev/audioin")) {
++        return SDL_SetError("freepascalos: the system has no sound device");
++    }
++
++    impl->DetectDevices = FPOSAUDIO_DetectDevices;
++    impl->OpenDevice = FPOSAUDIO_OpenDevice;
++    impl->WaitDevice = FPOSAUDIO_WaitDevice;
++    impl->PlayDevice = FPOSAUDIO_PlayDevice;
++    impl->GetDeviceBuf = FPOSAUDIO_GetDeviceBuf;
++    impl->WaitRecordingDevice = FPOSAUDIO_WaitRecordingDevice;
++    impl->RecordDevice = FPOSAUDIO_RecordDevice;
++    impl->FlushRecording = FPOSAUDIO_FlushRecording;
++    impl->CloseDevice = FPOSAUDIO_CloseDevice;
++    impl->FreeDeviceHandle = FPOSAUDIO_FreeDeviceHandle;
++    impl->HasRecordingSupport = true;
++    return true;
++}
++
++AudioBootStrap FPOSAUDIO_bootstrap = {
++    "freepascalos", "FreePascalOS system sound", FPOSAUDIO_Init, false, false
++};
++
++#endif /* SDL_AUDIO_DRIVER_FREEPASCALOS */

@@ -1,0 +1,10 @@
+--- a/config_backends.h.in
++++ b/config_backends.h.in
+@@ -7,6 +7,7 @@
+ #cmakedefine01 HAVE_PIPEWIRE
+ 
+ #cmakedefine01 HAVE_SOLARIS
++#cmakedefine01 HAVE_FREEPASCALOS
+ 
+ #cmakedefine01 HAVE_SNDIO
+ 

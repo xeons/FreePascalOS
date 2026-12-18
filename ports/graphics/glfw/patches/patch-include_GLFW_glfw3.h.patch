@@ -1,0 +1,30 @@
+--- a/include/GLFW/glfw3.h
++++ b/include/GLFW/glfw3.h
+@@ -1341,6 +1341,7 @@
+ #define GLFW_PLATFORM_WAYLAND       0x00060003
+ #define GLFW_PLATFORM_X11           0x00060004
+ #define GLFW_PLATFORM_NULL          0x00060005
++#define GLFW_PLATFORM_FPOS          0x00060006
+ /*! @} */
+ 
+ #define GLFW_DONT_CARE              -1
+@@ -2506,7 +2507,8 @@
+  *
+  *  This function returns the platform that was selected during initialization.  The
+  *  returned value will be one of `GLFW_PLATFORM_WIN32`, `GLFW_PLATFORM_COCOA`,
+- *  `GLFW_PLATFORM_WAYLAND`, `GLFW_PLATFORM_X11` or `GLFW_PLATFORM_NULL`.
++ *  `GLFW_PLATFORM_WAYLAND`, `GLFW_PLATFORM_X11`, `GLFW_PLATFORM_FPOS` or
++ *  `GLFW_PLATFORM_NULL`.
+  *
+  *  @return The currently selected platform, or zero if an error occurred.
+  *
+@@ -2527,7 +2529,8 @@
+  *
+  *  This function returns whether the library was compiled with support for the specified
+  *  platform.  The platform must be one of `GLFW_PLATFORM_WIN32`, `GLFW_PLATFORM_COCOA`,
+- *  `GLFW_PLATFORM_WAYLAND`, `GLFW_PLATFORM_X11` or `GLFW_PLATFORM_NULL`.
++ *  `GLFW_PLATFORM_WAYLAND`, `GLFW_PLATFORM_X11`, `GLFW_PLATFORM_FPOS` or
++ *  `GLFW_PLATFORM_NULL`.
+  *
+  *  @param[in] platform The platform to query.
+  *  @return `GLFW_TRUE` if the platform is supported, or `GLFW_FALSE` otherwise.

@@ -35,3 +35,18 @@ freedoom with doomgeneric
 # building projects with the native compiler (ports/devel/lazarus); not on
 # the Raspberry Pi's RAM disk.
 lazarus on x86_64
+# GLFW (windows, OpenGL contexts and input for games, LWJGL's) and
+# OpenAL Soft (positional audio) on the system's display server and
+# sound, with their tests (glfwtest, altest). Skipped without the C
+# toolchain.
+glfwdemos
+aldemos
+# LWJGL's native libraries for Java games (/usr/local/lib/lwjgl/3.4.1,
+# with GLFW, OpenAL Soft and FreeType; /usr/local/lib/lwjgl/3.4.3, with
+# SDL 3, shaderc, SPIRV-Cross and the Vulkan loader too), with their
+# test (lwjgltest).
+lwjgldemos
+# SDL 3 (the windows, input and sound of LWJGL 3.4.3 and Minecraft 26.3
+# and later) on the display server and the system's sound, with its
+# test (sdltest).
+sdldemos

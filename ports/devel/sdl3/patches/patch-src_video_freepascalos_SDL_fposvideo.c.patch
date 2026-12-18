@@ -1,0 +1,362 @@
+--- /dev/null
++++ b/src/video/freepascalos/SDL_fposvideo.c
+@@ -0,0 +1,359 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_FREEPASCALOS
++
++/* The driver: the connection to the display server, its displays and
++   their modes. */
++
++#include "SDL_fposvideo.h"
++#include "SDL_fposopengles.h"
++#include "SDL_fposvulkan.h"
++
++#include "../../events/SDL_keyboard_c.h"
++#include "../../events/SDL_mouse_c.h"
++
++#define FPOS_DRIVER_NAME "freepascalos"
++
++int FPOS_WindowScale(SDL_WindowData *data)
++{
++    return data->native.scale ? (int)data->native.scale : 100;
++}
++
++int FPOS_PixelsToLogical(int pixels, int scale)
++{
++    if (scale <= 0) {
++        scale = 100;
++    }
++    if (pixels >= 0) {
++        return (pixels * 100 + scale / 2) / scale;
++    }
++    return -((-pixels * 100 + scale / 2) / scale);
++}
++
++int FPOS_DisplayScale(const struct fpos_screen_description *description)
++{
++    return description->scale ? (int)description->scale : 100;
++}
++
++static void FillMode(SDL_DisplayMode *mode, int width, int height)
++{
++    SDL_zerop(mode);
++    mode->format = SDL_PIXELFORMAT_XRGB8888;
++    mode->w = width;
++    mode->h = height;
++    mode->pixel_density = 1.0f;
++    mode->refresh_rate = FPOS_REFRESH_RATE;
++}
++
++static SDL_VideoDisplay *FindDisplay(uint32_t number)
++{
++    int count = 0;
++    SDL_DisplayID *displays = SDL_GetDisplays(&count);
++    SDL_VideoDisplay *found = NULL;
++    int i;
++
++    for (i = 0; displays && i < count; i++) {
++        SDL_VideoDisplay *display = SDL_GetVideoDisplay(displays[i]);
++        if (display && display->internal && display->internal->number == number) {
++            found = display;
++            break;
++        }
++    }
++    SDL_free(displays);
++    return found;
++}
++
++/* Finds the displays there are now: new ones added, gone ones removed,
++   the others described again. */
++void FPOS_RefreshDisplays(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *videodata = _this->internal;
++    uint32_t number, count = 0;
++    int i;
++
++    for (number = 0; number < FPOS_MAXIMUM_DISPLAYS; number++) {
++        struct fpos_screen_description description;
++        SDL_VideoDisplay *existing;
++
++        if (!fpos_display_describe(&videodata->display, number, &description)) {
++            break;
++        }
++        count = number + 1;
++
++        existing = FindDisplay(number);
++        if (existing) {
++            SDL_DisplayMode mode;
++            existing->internal->description = description;
++            FillMode(&mode, description.width, description.height);
++            SDL_SetDesktopDisplayMode(existing, &mode);
++            SDL_SetDisplayContentScale(existing, FPOS_DisplayScale(&description) / 100.0f);
++        } else {
++            SDL_VideoDisplay display;
++            SDL_DisplayData *data = (SDL_DisplayData *)SDL_calloc(1, sizeof(*data));
++            char name[32];
++
++            if (!data) {
++                break;
++            }
++            data->number = number;
++            data->description = description;
++
++            SDL_zero(display);
++            SDL_snprintf(name, sizeof(name), "Display %u", (unsigned)(number + 1));
++            display.name = name;
++            FillMode(&display.desktop_mode, description.width, description.height);
++            display.content_scale = FPOS_DisplayScale(&description) / 100.0f;
++            display.internal = data;
++            if (SDL_AddVideoDisplay(&display, _this->num_displays > 0) == 0) {
++                SDL_free(data);
++            }
++        }
++    }
++
++    for (i = _this->num_displays - 1; i >= 0; i--) {
++        SDL_VideoDisplay *display = _this->displays[i];
++        if (display->internal && display->internal->number >= count) {
++            SDL_DelVideoDisplay(display->id, true);
++        }
++    }
++}
++
++static bool FPOS_GetDisplayBounds(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_Rect *rect)
++{
++    const struct fpos_screen_description *d = &display->internal->description;
++    const int scale = FPOS_DisplayScale(d);
++
++    rect->x = d->left * scale / 100;
++    rect->y = d->top * scale / 100;
++    rect->w = display->current_mode ? display->current_mode->w : d->width;
++    rect->h = display->current_mode ? display->current_mode->h : d->height;
++    return true;
++}
++
++static bool FPOS_GetDisplayUsableBounds(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_Rect *rect)
++{
++    SDL_VideoData *videodata = _this->internal;
++    const struct fpos_screen_description *d = &display->internal->description;
++    const int scale = FPOS_DisplayScale(d);
++    int32_t left, top, width, height;
++
++    if (!fpos_display_describe_work_area(&videodata->display, display->internal->number,
++                                         &left, &top, &width, &height)) {
++        return FPOS_GetDisplayBounds(_this, display, rect);
++    }
++    rect->x = left * scale / 100;
++    rect->y = top * scale / 100;
++    rect->w = width * scale / 100;
++    rect->h = height * scale / 100;
++    return true;
++}
++
++static bool FPOS_GetDisplayModes(SDL_VideoDevice *_this, SDL_VideoDisplay *display)
++{
++    SDL_VideoData *videodata = _this->internal;
++    uint32_t index;
++
++    for (index = 0;; index++) {
++        int32_t width, height;
++        int current;
++        SDL_DisplayMode mode;
++
++        if (!fpos_display_describe_mode(&videodata->display, display->internal->number, index,
++                                        &width, &height, &current)) {
++            break;
++        }
++        FillMode(&mode, width, height);
++        SDL_AddFullscreenDisplayMode(display, &mode);
++    }
++    return true;
++}
++
++static bool FPOS_SetDisplayMode(SDL_VideoDevice *_this, SDL_VideoDisplay *display, SDL_DisplayMode *mode)
++{
++    SDL_VideoData *videodata = _this->internal;
++    struct fpos_screen_description description;
++
++    if (display->internal->description.width == mode->w &&
++        display->internal->description.height == mode->h) {
++        return true;
++    }
++    if (!fpos_display_set_mode(&videodata->display, display->internal->number, mode->w, mode->h,
++                               &description)) {
++        return SDL_SetError("freepascalos: the display server did not set the mode %dx%d", mode->w, mode->h);
++    }
++    display->internal->description = description;
++    return true;
++}
++
++static bool FPOS_VideoInit(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *videodata = _this->internal;
++    long event;
++
++    if (fpos_display_connect(&videodata->display) < 0) {
++        return SDL_SetError("freepascalos: cannot connect to the display server");
++    }
++    videodata->connected = true;
++    videodata->display.data_render = FPOS_RenderClipboard;
++    videodata->display.data_render_context = _this;
++    videodata->pointer_shape = FPOS_POINTER_ARROW;
++
++    // An automatic reset event: one wait wakes for each SendWakeupEvent
++    event = fpos_syscall1(FPOS_CALL_CREATE_EVENT, 0);
++    videodata->wake_event = event >= 0 ? event : -1;
++
++    FPOS_RefreshDisplays(_this);
++    if (_this->num_displays == 0) {
++        return SDL_SetError("freepascalos: the display server has no display");
++    }
++
++    FPOS_InitKeyboard(_this);
++    FPOS_InitMouse(_this);
++    return true;
++}
++
++static void FPOS_VideoQuit(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *videodata = _this->internal;
++
++    FPOS_QuitMouse(_this);
++    FPOS_QuitClipboard(_this);
++
++    if (videodata->connected) {
++        fpos_display_disconnect(&videodata->display);
++    }
++    videodata->connected = false;
++
++    if (videodata->wake_event >= 0) {
++        fpos_syscall1(FPOS_CALL_CLOSE, videodata->wake_event);
++    }
++    videodata->wake_event = -1;
++}
++
++static void FPOS_DeleteDevice(SDL_VideoDevice *device)
++{
++    SDL_free(device->internal);
++    SDL_free(device);
++}
++
++static SDL_VideoDevice *FPOS_CreateDevice(void)
++{
++    SDL_VideoDevice *device;
++    SDL_VideoData *videodata;
++
++    device = (SDL_VideoDevice *)SDL_calloc(1, sizeof(SDL_VideoDevice));
++    if (!device) {
++        return NULL;
++    }
++    videodata = (SDL_VideoData *)SDL_calloc(1, sizeof(SDL_VideoData));
++    if (!videodata) {
++        SDL_free(device);
++        return NULL;
++    }
++    videodata->wake_event = -1;
++    device->internal = videodata;
++
++    device->VideoInit = FPOS_VideoInit;
++    device->VideoQuit = FPOS_VideoQuit;
++    device->RefreshDisplays = FPOS_RefreshDisplays;
++    device->GetDisplayBounds = FPOS_GetDisplayBounds;
++    device->GetDisplayUsableBounds = FPOS_GetDisplayUsableBounds;
++    device->GetDisplayModes = FPOS_GetDisplayModes;
++    device->SetDisplayMode = FPOS_SetDisplayMode;
++
++    device->CreateSDLWindow = FPOS_CreateWindow;
++    device->DestroyWindow = FPOS_DestroyWindow;
++    device->SetWindowTitle = FPOS_SetWindowTitle;
++    device->SetWindowIcon = FPOS_SetWindowIcon;
++    device->SetWindowPosition = FPOS_SetWindowPosition;
++    device->SetWindowSize = FPOS_SetWindowSize;
++    device->SetWindowMinimumSize = FPOS_SetWindowMinimumSize;
++    device->SetWindowMaximumSize = FPOS_SetWindowMaximumSize;
++    device->GetWindowContentScale = FPOS_GetWindowContentScale;
++    device->GetWindowSizeInPixels = FPOS_GetWindowSizeInPixels;
++    device->SetWindowOpacity = FPOS_SetWindowOpacity;
++    device->ShowWindow = FPOS_ShowWindow;
++    device->HideWindow = FPOS_HideWindow;
++    device->RaiseWindow = FPOS_RaiseWindow;
++    device->MaximizeWindow = FPOS_MaximizeWindow;
++    device->MinimizeWindow = FPOS_MinimizeWindow;
++    device->RestoreWindow = FPOS_RestoreWindow;
++    device->SetWindowBordered = FPOS_SetWindowBordered;
++    device->SetWindowResizable = FPOS_SetWindowResizable;
++    device->SetWindowAlwaysOnTop = FPOS_SetWindowAlwaysOnTop;
++    device->SetWindowFullscreen = FPOS_SetWindowFullscreen;
++    device->SetWindowMouseGrab = FPOS_SetWindowMouseGrab;
++    device->SetWindowKeyboardGrab = FPOS_SetWindowKeyboardGrab;
++    device->FlashWindow = FPOS_FlashWindow;
++    device->CreateWindowFramebuffer = FPOS_CreateWindowFramebuffer;
++    device->UpdateWindowFramebuffer = FPOS_UpdateWindowFramebuffer;
++    device->DestroyWindowFramebuffer = FPOS_DestroyWindowFramebuffer;
++
++    device->PumpEvents = FPOS_PumpEvents;
++    device->WaitEventTimeout = FPOS_WaitEventTimeout;
++    device->SendWakeupEvent = FPOS_SendWakeupEvent;
++
++    device->StartTextInput = FPOS_StartTextInput;
++    device->StopTextInput = FPOS_StopTextInput;
++
++    device->SetClipboardText = FPOS_SetClipboardText;
++    device->GetClipboardText = FPOS_GetClipboardText;
++    device->HasClipboardText = FPOS_HasClipboardText;
++
++#ifdef SDL_VIDEO_OPENGL_EGL
++    device->GL_LoadLibrary = FPOS_GLES_LoadLibrary;
++    device->GL_GetProcAddress = FPOS_GLES_GetProcAddress;
++    device->GL_UnloadLibrary = FPOS_GLES_UnloadLibrary;
++    device->GL_CreateContext = FPOS_GLES_CreateContext;
++    device->GL_MakeCurrent = FPOS_GLES_MakeCurrent;
++    device->GL_SetSwapInterval = FPOS_GLES_SetSwapInterval;
++    device->GL_GetSwapInterval = FPOS_GLES_GetSwapInterval;
++    device->GL_SwapWindow = FPOS_GLES_SwapWindow;
++    device->GL_DestroyContext = FPOS_GLES_DestroyContext;
++    device->GL_GetEGLSurface = FPOS_GLES_GetEGLSurface;
++#endif
++
++#ifdef SDL_VIDEO_VULKAN
++    device->Vulkan_LoadLibrary = FPOS_Vulkan_LoadLibrary;
++    device->Vulkan_UnloadLibrary = FPOS_Vulkan_UnloadLibrary;
++    device->Vulkan_GetInstanceExtensions = FPOS_Vulkan_GetInstanceExtensions;
++    device->Vulkan_CreateSurface = FPOS_Vulkan_CreateSurface;
++    device->Vulkan_DestroySurface = FPOS_Vulkan_DestroySurface;
++    device->Vulkan_GetPresentationSupport = FPOS_Vulkan_GetPresentationSupport;
++#endif
++
++    device->free = FPOS_DeleteDevice;
++
++    // The server tells a window its size in full screen
++    device->device_caps = VIDEO_DEVICE_CAPS_SENDS_FULLSCREEN_DIMENSIONS;
++    return device;
++}
++
++VideoBootStrap FPOS_bootstrap = {
++    FPOS_DRIVER_NAME, "FreePascalOS display server",
++    FPOS_CreateDevice,
++    NULL, // no ShowMessageBox: SDL's own message box draws in a window
++    false
++};
++
++#endif /* SDL_VIDEO_DRIVER_FREEPASCALOS */

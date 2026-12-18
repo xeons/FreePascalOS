@@ -3759,3 +3759,69 @@ What a Java VM asks of the system, and the port: docs/architecture/openjdk.md.
       2.7 KiB in threads and signal records; HotSpot uses AVX2 until then
 - [ ] The AArch64 C toolchain built and the ctest "vm support" group run
       there (the sysdeps' AArch64 context code was only syntax-checked)
+
+The native side of Java games (GLFW, SDL 3, the Vulkan loader, OpenAL
+Soft, libffi, FreeType, shaderc, SPIRV-Cross, LWJGL's natives) and the
+Minecraft launcher: docs/architecture/java-games.md.
+
+- [x] GLFW 3.4 with a FreePascalOS platform (windows, EGL and OSMesa
+      contexts, Vulkan surfaces, keys and key names from the layout,
+      pointer lock for the disabled cursor, full screen with mode changes,
+      clipboard, drops); OpenAL Soft with a backend for the system's sound
+      (playback, capture, output monitors); Mesa's EGL swap interval as
+      60 Hz pacing; libffi with static trampolines (no writable and
+      executable pages); FreeType; LWJGL 3.4.1's natives (core, OpenGL,
+      stb, tinyfd); game-libraries-test
+- [x] Minecraft launcher (mclauncher): Microsoft device code sign-in, Xbox
+      Live, XSTS, Minecraft's services and the ownership check, the refresh
+      token alone kept (0600); versions, libraries and assets from Mojang's
+      servers checked by SHA-1; java started with the system's natives;
+      mclauncher-test on the host
+- [ ] Minecraft end to end once the OpenJDK port runs: the launcher's Play
+      with an owned account, the game's window, sound, input and
+      multiplayer, LWJGL's Java side through the system's natives
+      (Platform with os.name=Linux, contextAPI=EGL), and an automated
+      guest test of a world loading (with a test account kept outside
+      the repository)
+- [ ] An Azure application (client id) allowed to use Minecraft's services
+      for the launcher: today the player sets one
+      (`MinecraftLauncher/ClientId`), as none is built in until Mojang
+      approves one for the system
+- [x] Minecraft 26.3 and later: SDL 3.4.14 with FreePascalOS video
+      (windows, EGL and Vulkan surfaces, keyboard with layouts and text
+      input, relative mouse, cursors, clipboard, displays and modes) and
+      audio (playback, capture, output monitors) drivers; the Vulkan
+      loader 1.4.363 with `VK_FPOS_window_surface`; shaderc 2026.3 and
+      SPIRV-Cross; libffi 3.8.3 (call plans); LWJGL 3.4.3's natives (core,
+      OpenGL, stb, tinyfd, VMA) in /usr/local/lib/lwjgl/3.4.3, 3.4.1's in
+      /usr/local/lib/lwjgl/3.4.1; the launcher starts each version with
+      its release's natives; mlibc's scheduling sysdeps (SDL's audio
+      thread); sdltest and lwjgltest -v 3.4.3 in game-libraries-test
+- [ ] Minecraft 26.3+'s Vulkan renderer on real hardware: tested on
+      lavapipe in the guest; the Vulkan swapchain of `VK_FPOS_window_surface`
+      on the Intel and AMD drivers once they run
+- [ ] Game controllers: joystick and gamepad input in the kernel and the
+      display server (USB HID game controllers), then GLFW's joystick
+      functions (today the null ones) and SDL's joystick and gamepad
+      driver (today the dummy one)
+- [ ] A pointer confined to a window without hiding it (GLFW's
+      `GLFW_CURSOR_CAPTURED` captures it today); the window frame's size
+      from the display server (`glfwGetWindowFrameSize`); gamma ramps
+- [ ] The display's real refresh rate and a vblank event from the display
+      server, for GLFW's video modes and EGL's swap interval (paced at 60 Hz
+      today); the Pause key in GLFW's key table
+- [ ] tinyfiledialogs through the system's common dialogs (it looks for
+      zenity and the like, then asks on the console)
+- [ ] LWJGL's other natives: liburing (left out), jemalloc (26.4.1 lists
+      it; the launcher selects the system allocator), and the
+      libraries Minecraft loads besides LWJGL (JNA's native dispatch,
+      jtracy) - a JNA port, or checking that the game runs without them
+- [ ] Minecraft's window under GLFW: check the platform hints it sets
+      (it asks for X11 or Wayland on Linux in some versions) and that
+      GLFW's platform choice still lands on FreePascalOS
+- [ ] Long term: the official Minecraft Launcher. It is a closed Linux ELF
+      built against glibc, GTK3 and X11 with an embedded Chromium (CEF);
+      it would take a Linux binary compatibility layer (the Linux system
+      call ABI for ELF programs, glibc-built binaries and their loader),
+      an X11 server or a bridge from X11 onto the display server, and
+      ports of GTK3 and its stack and of CEF/Chromium

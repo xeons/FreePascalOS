@@ -18,7 +18,8 @@
 
 {
   System calls for the keyboards' settings (CallGetKeyboardSettings,
-  CallSetKeyboardSettings, CallDescribeKeyboardLayout).
+  CallSetKeyboardSettings, CallDescribeKeyboardLayout,
+  CallDescribeKeyCharacter).
 
   Keys become characters in the kernel, for the console and the display
   server's input alike (Drivers.KeyboardTranslation), so the layout is
@@ -37,6 +38,7 @@ interface
 function PerformGetKeyboardSettings(SettingsAddress: QWord): Int64;
 function PerformSetKeyboardSettings(SettingsAddress: QWord): Int64;
 function PerformDescribeKeyboardLayout(Index: QWord; LayoutAddress: QWord): Int64;
+function PerformDescribeKeyCharacter(Code: QWord; Level: QWord): Int64;
 
 implementation
 
@@ -93,6 +95,24 @@ begin
   CopyText(@Layout.Name[0], KeyboardLayoutName(Integer(Index)), KeyboardLayoutNameCapacity);
   CopyText(@Layout.Description[0], KeyboardLayoutDescription(Integer(Index)), KeyboardLayoutDescriptionCapacity);
   Result := -Int64(CopyToUser(LayoutAddress, @Layout, SizeOf(Layout)));
+end;
+
+function PerformDescribeKeyCharacter(Code: QWord; Level: QWord): Int64;
+var
+  KeyLevel: TKeyLevel;
+begin
+  case Level of
+    KeyLevelPlain: KeyLevel := LevelPlain;
+    KeyLevelShifted: KeyLevel := LevelShifted;
+    KeyLevelAltGr: KeyLevel := LevelAltGr;
+  else
+    Exit(Failure(ErrorInvalidArgument));
+  end;
+  { Extended keys (after an E0 prefix) and codes past the table type
+    nothing through the layout. }
+  if Code > LastLayoutKey then
+    Exit(0);
+  Result := LayoutCharacter(Byte(Code), KeyLevel);
 end;
 
 end.
