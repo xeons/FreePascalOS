@@ -1,0 +1,21 @@
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -362,8 +362,18 @@
+ }
+ 
+ // Now comes the interesting stuff
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
++
+ void retro_init()
+ {
++#ifdef __freepascalos__
++	// The SH-4 recompiler maps its code area readable, writable and
++	// executable at once.
++	fpos_allow_dynamic_code();
++	fpos_allow_writable_code();
++#endif
+ 	first_run = true;
+ 	memset(device_type, -1, sizeof(device_type));
+ 	

@@ -3864,7 +3864,10 @@ controllers: docs/architecture/game-controllers.md.
       (GLideN64 through the recompiler and the interpreter), TIC-80;
       git submodules as sources (`strip_top_folder`)
 - [x] ScummVM (a package: 160 MiB; its launcher tested without a game)
-- [ ] More open cores still: PPSSPP, Flycast, DOSBox Pure's
+- [x] Flycast (a package; loaded only)
+- [ ] Test content for Flycast: a Dreamcast program built in-tree (its
+      HLE BIOS boots an ELF) drawing to the framebuffer
+- [ ] More open cores still: PPSSPP, DOSBox Pure's
       3dfx Voodoo through OpenGL, Dolphin and MAME (long builds;
       packages only)
 - [ ] Mupen64Plus-Next's ParaLLEl-RDP (Vulkan) and Beetle PSX's Vulkan

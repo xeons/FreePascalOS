@@ -1,0 +1,97 @@
+# Sega Dreamcast and NAOMI emulator (Flycast), a libretro core.
+
+[port]
+name = "flycast"
+version = "0.0.20261216"
+summary = "Sega Dreamcast, NAOMI and Atomiswave emulator (Flycast), a libretro core"
+description = """
+Flycast emulates the Sega Dreamcast and the NAOMI, NAOMI 2 and
+Atomiswave arcade boards, with an SH-4 recompiler and OpenGL
+rendering; it starts Dreamcast discs without a BIOS through its own
+high-level boot (HLE BIOS).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/flycast_libretro.so to play its files (chd, cdi, iso, elf, cue, gdi, lst, bin, dat, zip, 7z, m3u).
+"""
+homepage = "https://github.com/flyinghead/flycast"
+license = "GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND BSL-1.0 AND MIT AND Zlib"
+license_files = ["LICENSE", "core/deps/xbyak/COPYRIGHT", "core/deps/libchdr/LICENSE.txt", "core/deps/asio/asio/LICENSE_1_0.txt", "core/deps/tinygettext/LICENSE.md"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive and the archives of the git submodules the libretro core needs (libchdr, asio, xbyak, tinygettext), versioned 0.0.DATE of that commit. The LZMA SDK in libchdr is public domain. Vulkan off (libretro-run gives OpenGL contexts only)."
+
+[[sources]]
+url = "https://github.com/flyinghead/flycast/archive/fbe185a064750d94dea8d6a81657a1a89b49d1a9.tar.gz"
+filename = "flycast-fbe185a064750d94dea8d6a81657a1a89b49d1a9.tar.gz"
+sha256 = "d14e31b58777df4417f5bdfbad5b8860ae8dfed11652700e81cd9dd6d1c20a04"
+size = 35805970
+extract_dir = "flycast-fbe185a064750d94dea8d6a81657a1a89b49d1a9"
+
+[[sources]]
+url = "https://github.com/flyinghead/libchdr/archive/5f82799f2c8cad1e9cd26d39a0f8d36369a5534b.tar.gz"
+filename = "libchdr-5f82799f2c8cad1e9cd26d39a0f8d36369a5534b.tar.gz"
+sha256 = "11b01f5d376128c78100e48ad5db34edd0d33510fd047a5a22c03aa8e35cfd00"
+size = 4222985
+extract_dir = "flycast-fbe185a064750d94dea8d6a81657a1a89b49d1a9/core/deps/libchdr"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/flyinghead/asio/archive/d3402006e84efb6114ff93e4f2b8508412ed80d5.tar.gz"
+filename = "asio-d3402006e84efb6114ff93e4f2b8508412ed80d5.tar.gz"
+sha256 = "0364ea2e2b9c1623e32a9587e0e2da08669f0f8d0f6be9abaa48e57d992ed079"
+size = 2858075
+extract_dir = "flycast-fbe185a064750d94dea8d6a81657a1a89b49d1a9/core/deps/asio"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/herumi/xbyak/archive/0d67fd1530016b7c56f3cd74b3fca920f4c3e2b4.tar.gz"
+filename = "xbyak-0d67fd1530016b7c56f3cd74b3fca920f4c3e2b4.tar.gz"
+sha256 = "18aa05ac8e4bd5f5cb52c5481b86ba02cac395ad8cdbec6fe5acac94ad546dc8"
+size = 293437
+extract_dir = "flycast-fbe185a064750d94dea8d6a81657a1a89b49d1a9/core/deps/xbyak"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/flyinghead/tinygettext/archive/41572a67f96013691685a38f0032f3c97aa34f79.tar.gz"
+filename = "tinygettext-41572a67f96013691685a38f0032f3c97aa34f79.tar.gz"
+sha256 = "1ceb1c0f77caaf500806cdd8a14e122762e43ce3a399a2aa228dfc0174ede709"
+size = 69459
+extract_dir = "flycast-fbe185a064750d94dea8d6a81657a1a89b49d1a9/core/deps/tinygettext"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Grumbel/tinycmmc/archive/9a51e13802d930feb7261ba8876940659b258cb7.tar.gz"
+filename = "tinycmmc-9a51e13802d930feb7261ba8876940659b258cb7.tar.gz"
+sha256 = "60ed6cd061401ad76ebcde9e4b8847b85b4dfa0a86cf2bd7d99fa01f9a233a1d"
+size = 10829
+extract_dir = "flycast-fbe185a064750d94dea8d6a81657a1a89b49d1a9/core/deps/tinygettext/external/tinycmmc"
+strip_top_folder = true
+
+[dependencies]
+build = ["mesa"]
+host = ["cmake", "ninja"]
+run = ["libretro-core-info", "mesa"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DLIBRETRO=ON",
+    "-DUSE_VULKAN=OFF",
+    "-DUSE_LUA=OFF",
+    "-DUSE_BREAKPAD=OFF",
+    "-DUSE_OPENMP=OFF",
+    "-DUSE_HOST_LIBZIP=OFF",
+    "-DUSE_ALSA=OFF",
+    "-DUSE_PULSEAUDIO=OFF",
+    "-DUSE_LIBAO=OFF",
+]
+
+[install]
+files = [{ from = "flycast_libretro.so", to = "lib/libretro/flycast_libretro.so", mode = "0755" }]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/flycast_libretro.so"]

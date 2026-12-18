@@ -102,3 +102,6 @@ mame2003_plus - info
 # ScummVM (a package: its engines make a 160 MiB core): its launcher,
 # started without a game.
 scummvm - frames=120
+# Dreamcast (Flycast, a package): no freely licensed disc yet; loaded and
+# asked what it is.
+flycast - info
