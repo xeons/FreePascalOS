@@ -1,0 +1,43 @@
+[port]
+name = "glfwdemos"
+version = "1.0"
+revision = 0
+summary = "GLFW tests: windows, OpenGL contexts and input"
+description = """
+glfwtest checks GLFW's FreePascalOS platform as games use it: "info"
+the platform, the displays, their modes and work areas, and the keys'
+scan codes and names; "triangle" an OpenGL 3.2 core context (and "es"
+an OpenGL ES 3.0 one) drawing a triangle that is read back, swap
+intervals 1 and 0 timed, and a resize; "input" a window telling every
+key, character, button, pointer motion, scroll, focus, size and drop on
+its standard output, with keys that switch the disabled cursor (the
+pointer lock), the hidden cursor, full screen, the clipboard and an icon
+and cursor picture.
+"""
+homepage = "https://www.glfw.org/"
+license = "GPL-3.0-or-later"
+license_files = ["port:files/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+
+[dependencies]
+build = ["mesa", "glfw"]
+run = ["glfw", "mesa"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "$CC $CFLAGS $LDFLAGS -Wall -o glfwtest ${FILES}/glfwtest.c -lglfw",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin",
+    "install -m 0755 glfwtest ${STAGE}${PREFIX}/bin/glfwtest",
+]
+
+[test]
+system = ["glfwtest triangle"]

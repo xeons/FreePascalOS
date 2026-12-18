@@ -1,0 +1,10 @@
+--- a/src/internal.h
++++ b/src/internal.h
+@@ -860,6 +860,7 @@
+         GLFWbool        KHR_xlib_surface;
+         GLFWbool        KHR_xcb_surface;
+         GLFWbool        KHR_wayland_surface;
++        GLFWbool        FPOS_window_surface;
+     } vk;
+ 
+     struct {

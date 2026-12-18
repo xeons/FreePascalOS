@@ -1,0 +1,235 @@
+--- /dev/null
++++ b/src/fpos_pointer.c
+@@ -0,0 +1,232 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// The pointer: its place, its shapes (the server's own, or pictures the
++// server keeps for the program) and the cursor modes. A disabled cursor
++// is the server's pointer lock: hidden, held still, every motion of the
++// device sent to the window, which is what raw motion is as well.
++//
++//========================================================================
++
++#include "internal.h"
++
++#if defined(_GLFW_FPOS)
++
++#include <string.h>
++
++static int windowScale(const _GLFWwindow* window)
++{
++    return window->fpos.native.scale ? (int) window->fpos.native.scale : 100;
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW internal API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++// Gives the window's client area the shape its cursor mode and cursor say
++//
++void _glfwUpdatePointerShapeFpos(_GLFWwindow* window)
++{
++    uint32_t shape = FPOS_POINTER_ARROW;
++
++    if (window->cursorMode == GLFW_CURSOR_HIDDEN ||
++        window->cursorMode == GLFW_CURSOR_DISABLED)
++    {
++        shape = FPOS_POINTER_HIDDEN;
++    }
++    else if (window->cursor)
++        shape = window->cursor->fpos.shape;
++
++    fpos_window_set_pointer_shape(&window->fpos.native, shape);
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW platform API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++void _glfwGetCursorPosFpos(_GLFWwindow* window, double* xpos, double* ypos)
++{
++    if (xpos)
++        *xpos = window->fpos.cursorX;
++    if (ypos)
++        *ypos = window->fpos.cursorY;
++}
++
++void _glfwSetCursorPosFpos(_GLFWwindow* window, double xpos, double ypos)
++{
++    const int scale = windowScale(window);
++
++    window->fpos.cursorX = xpos;
++    window->fpos.cursorY = ypos;
++
++    // The desktop's logical units, from the client area's place
++    fpos_display_set_pointer_position(&_glfw.fpos.display,
++                                      window->fpos.left + (int32_t) (xpos * 100.0 / scale),
++                                      window->fpos.top + (int32_t) (ypos * 100.0 / scale));
++}
++
++void _glfwSetCursorModeFpos(_GLFWwindow* window, int mode)
++{
++    const GLFWbool lock = mode == GLFW_CURSOR_DISABLED;
++
++    if (lock != window->fpos.pointerLockWanted)
++    {
++        window->fpos.pointerLockWanted = lock;
++        if (lock)
++        {
++            // Only an active window gets the lock; one that becomes active
++            // asks again
++            if (window->fpos.focused)
++                fpos_window_set_pointer_lock(&window->fpos.native, 1);
++        }
++        else
++        {
++            fpos_window_set_pointer_lock(&window->fpos.native, 0);
++            window->fpos.pointerLocked = GLFW_FALSE;
++        }
++    }
++
++    // Captured: the window keeps the pointer's events wherever it goes
++    fpos_window_set_capture(&window->fpos.native, mode == GLFW_CURSOR_CAPTURED);
++
++    _glfwUpdatePointerShapeFpos(window);
++}
++
++void _glfwSetRawMouseMotionFpos(_GLFWwindow* window, GLFWbool enabled)
++{
++    // The locked pointer's motion is the device's, unaccelerated, already
++    (void) window;
++    (void) enabled;
++}
++
++GLFWbool _glfwRawMouseMotionSupportedFpos(void)
++{
++    return GLFW_TRUE;
++}
++
++GLFWbool _glfwCreateCursorFpos(_GLFWcursor* cursor, const GLFWimage* image,
++                               int xhot, int yhot)
++{
++    uint32_t* pixels;
++    uint32_t shape;
++    int i;
++
++    if (image->width > FPOS_MAXIMUM_POINTER_PICTURE_SIDE ||
++        image->height > FPOS_MAXIMUM_POINTER_PICTURE_SIDE)
++    {
++        _glfwInputError(GLFW_INVALID_VALUE,
++                        "FreePascalOS: Cursor images are at most %i pixels a side",
++                        FPOS_MAXIMUM_POINTER_PICTURE_SIDE);
++        return GLFW_FALSE;
++    }
++
++    pixels = _glfw_calloc((size_t) image->width * image->height, 4);
++    if (!pixels)
++        return GLFW_FALSE;
++
++    // Red, green, blue, alpha bytes into blue, green, red, alpha
++    for (i = 0;  i < image->width * image->height;  i++)
++    {
++        const unsigned char* source = image->pixels + i * 4;
++        pixels[i] = ((uint32_t) source[3] << 24) | ((uint32_t) source[0] << 16) |
++                    ((uint32_t) source[1] << 8) | source[2];
++    }
++
++    shape = fpos_display_create_pointer_picture(&_glfw.fpos.display, xhot, yhot,
++                                                image->width, image->height, pixels);
++    _glfw_free(pixels);
++
++    if (shape == 0)
++    {
++        _glfwInputError(GLFW_PLATFORM_ERROR,
++                        "FreePascalOS: Failed to create a cursor");
++        return GLFW_FALSE;
++    }
++
++    cursor->fpos.shape = shape;
++    cursor->fpos.picture = GLFW_TRUE;
++    return GLFW_TRUE;
++}
++
++GLFWbool _glfwCreateStandardCursorFpos(_GLFWcursor* cursor, int shape)
++{
++    switch (shape)
++    {
++        case GLFW_ARROW_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_ARROW;
++            break;
++        case GLFW_IBEAM_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_TEXT_BEAM;
++            break;
++        case GLFW_CROSSHAIR_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_CROSSHAIR;
++            break;
++        case GLFW_POINTING_HAND_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_HAND;
++            break;
++        case GLFW_RESIZE_EW_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_RESIZE_HORIZONTAL;
++            break;
++        case GLFW_RESIZE_NS_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_RESIZE_VERTICAL;
++            break;
++        case GLFW_RESIZE_NWSE_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_RESIZE_DIAGONAL_DOWN;
++            break;
++        case GLFW_RESIZE_NESW_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_RESIZE_DIAGONAL_UP;
++            break;
++        case GLFW_RESIZE_ALL_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_MOVE;
++            break;
++        case GLFW_NOT_ALLOWED_CURSOR:
++            cursor->fpos.shape = FPOS_POINTER_NOT_ALLOWED;
++            break;
++        default:
++            _glfwInputError(GLFW_CURSOR_UNAVAILABLE,
++                            "FreePascalOS: Standard cursor shape unavailable");
++            return GLFW_FALSE;
++    }
++
++    cursor->fpos.picture = GLFW_FALSE;
++    return GLFW_TRUE;
++}
++
++void _glfwDestroyCursorFpos(_GLFWcursor* cursor)
++{
++    if (cursor->fpos.picture)
++        fpos_display_destroy_pointer_picture(&_glfw.fpos.display, cursor->fpos.shape);
++}
++
++void _glfwSetCursorFpos(_GLFWwindow* window, _GLFWcursor* cursor)
++{
++    (void) cursor;
++    _glfwUpdatePointerShapeFpos(window);
++}
++
++#endif // _GLFW_FPOS
