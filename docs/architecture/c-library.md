@@ -410,6 +410,16 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   (`processor-caches.cpp`, CPUID leaf 4 or 0x8000001D; the names in
   patch 0014); `FIONREAD` on a pipe (`ControlGetReadableBytes`). The
   dynamic linker takes `DF_1_ORIGIN` (patch 0013).
+- **What RetroArch asked for**: `<string.h>`'s GNU `basename` declared
+  as a function (with an assembler name) instead of mlibc's macro, which
+  renamed every struct member called `basename`; `<libgen.h>`'s XPG
+  `basename` is the one that is a macro, as in glibc (patch 0015). The
+  large file interfaces (`fopen64`, `fseeko64`, `ftello64`, `lseek64`,
+  `pread64`, `fstat64`, `open64`, `mmap64`, `readdir64`, ...) declared
+  and exported without mlibc's Linux option, with `_LARGEFILE64_SOURCE`
+  (which `_GNU_SOURCE` brings): the same functions, `off_t` being 64
+  bits (patch 0016). ctest's "strings" and "system extras" groups check
+  both.
 - **Threads**: mlibc makes the TCB and TLS; `PrepareStack` maps the
   stack with a guard page below and leaves the start routine, the TCB
   and the argument on it; `Clone` starts a kernel thread there with
@@ -964,7 +974,9 @@ renderers llvmpipe (the default: shaders compiled to machine code by
 LLVM at run time), softpipe (`GALLIUM_DRIVER=softpipe`, no LLVM) and the
 Vulkan 1.4 driver lavapipe, behind `libEGL.so.1`, `libGLESv1_CM.so.1`,
 `libGLESv2.so.2` (desktop OpenGL 4.x compatibility and core contexts
-through EGL and `eglGetProcAddress`; there is no GLX and no `libGL`) and
+through EGL and `eglGetProcAddress`; there is no GLX and no `libGL`, but
+`libOpenGL.so.0` exports desktop OpenGL's functions for programs that
+link them, as libglvnd's does: docs/architecture/retroarch.md) and
 `libvulkan_lvp.so` with its ICD file, all in `/usr/local/lib`, with
 `libgallium-26.3.1.so` holding the drivers. LLVM's libraries are the
 port `devel/llvm` (23.1.6, the host's code generator only, static and

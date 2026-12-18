@@ -3848,3 +3848,45 @@ Minecraft launcher: docs/architecture/java-games.md.
       call ABI for ELF programs, glibc-built binaries and their loader),
       an X11 server or a bridge from X11 onto the display server, and
       ports of GTK3 and its stack and of CEF/Chromium
+
+## RetroArch and emulation
+
+The port and its drivers: docs/architecture/retroarch.md; game
+controllers: docs/architecture/game-controllers.md.
+
+- [x] Game controllers: /dev/gamepads (per-open events, descriptions,
+      state, rumble and lights, motors stopped when the open that started
+      them closes), USB HID pads and joysticks, Xbox 360 wired and its
+      wireless receiver, Xbox One/Series (GIP), DualShock 3, DualShock 4,
+      DualSense and DualSense Edge; virtual controllers for tests
+      (/dev/gamepadinjector); Sys.Gamepads, the gamepads command,
+      `<freepascalos/gamepads.h>`; SDL 3's and GLFW's joystick drivers
+- [x] RetroArch 1.22.2 (`ports/emulators/retroarch`): EGL and Vulkan
+      context drivers on display server windows, keyboard and mouse
+      input, the /dev/gamepads joypad driver with a built-in profile for
+      standard-layout pads, /dev/audio, the frontend's folders; assets;
+      the test core and make retroarch-test; Mesa's libOpenGL.so.0 for
+      programs that link desktop OpenGL
+- [ ] Bluetooth game controllers (needs Bluetooth HID first): Xbox
+      wireless pads over Bluetooth, the DualShock 4 and DualSense over
+      Bluetooth (their reports differ: report 11h/31h with a CRC), Switch
+      Pro controllers, 8BitDo pads in their Bluetooth modes
+- [ ] The Xbox Wireless Adapter (its own radio protocol over USB), Switch
+      Pro and Joy-Con over USB, Steam controllers, GameCube adapters
+- [ ] The DualSense's adaptive trigger effects (an API for the effect
+      bytes the output report carries), HID force feedback (PID) for
+      wheels and joysticks, audio through a pad's headset jack
+- [ ] RetroArch: a microphone driver (/dev/audio's capture), the DSP and
+      video filter plugins (`gfx/video_filters`, `libretro-common/audio/dsp_filters`
+      as .so files in /usr/local/share/retroarch/filters), the display's
+      refresh rate (the display server reports none; 60 Hz is assumed),
+      RetroArch's LED driver for the pads' player lights, autoconfig
+      profiles for common raw HID pads shipped (converted from
+      retroarch-joypad-autoconfig's udev profiles)
+- [ ] A shader port (slang and GLSL shaders with clear licences, into
+      /usr/local/share/retroarch/shaders: they appear as "system" in the
+      user's shader folder)
+- [ ] SDL's platform name: SDL_GetPlatform() says "Unknown"; GLFW's
+      glfwWaitEvents is not woken by controller events (only window
+      events), so a GLFW program that waits for input misses a pad until
+      its next window event
