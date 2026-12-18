@@ -11,9 +11,9 @@
  #define _GNU_SOURCE 1
  #endif
  
-@@ -55,8 +55,12 @@
- #include <linux/limits.h>
+@@ -59,8 +59,12 @@
  #include <linux/types.h>
+ #include <link.h>
  #endif
 -#ifdef __CYGWIN__
 +#if defined (__CYGWIN__) || defined (__freepascalos__)
@@ -25,20 +25,29 @@
  #endif
  #endif
  
-@@ -260,7 +264,82 @@
- 
- #endif /* defined (__linux__) || defined (__CYGWIN__) */
+@@ -210,7 +214,7 @@
+  */
+ static int tramp_table_alloc (void);
  
 -#if defined (__linux__) || defined (__CYGWIN__)
++#if defined (__linux__) || defined (__CYGWIN__) || defined (__freepascalos__)
+ 
+ /*
+  * Setting up static trampolines can fail because they cannot be used in this
+@@ -342,6 +346,89 @@
+   return obj.found;
+ }
+ #endif /* __linux__ */
++
 +#ifdef __freepascalos__
 +
 +/*
-+ * FreePascalOS has no /proc/<pid>/maps: the object holding the trampoline
++ * FreePascalOS has no /proc/self/maps: the object holding the trampoline
 + * code table (libffi, or the library it is linked into) is found among the
 + * loaded objects with dl_iterate_phdr, and the table's place in its file
 + * from the loadable segment holding it.
 + */
-+struct tramp_object
++struct ffi_tramp_object
 +{
 +  uintptr_t addr;
 +  char file[PATH_MAX];
@@ -47,25 +56,25 @@
 +};
 +
 +static int
-+tramp_find_object (struct dl_phdr_info *info, size_t size, void *data)
++ffi_tramp_find_object (struct dl_phdr_info *info, size_t size MAYBE_UNUSED,
++		       void *data)
 +{
-+  struct tramp_object *object = data;
-+  int i;
++  struct ffi_tramp_object *object = data;
++  size_t i;
 +
-+  (void) size;
-+  for (i = 0; i < info->dlpi_phnum; i++)
++  for (i = 0; i < (size_t) info->dlpi_phnum; i++)
 +    {
 +      const ElfW(Phdr) *segment = &info->dlpi_phdr[i];
-+      uintptr_t start = info->dlpi_addr + segment->p_vaddr;
++      uintptr_t start = (uintptr_t) info->dlpi_addr + segment->p_vaddr;
 +
 +      if (segment->p_type != PT_LOAD
-+          || object->addr < start || object->addr >= start + segment->p_memsz)
-+        continue;
++	  || object->addr < start || object->addr >= start + segment->p_memsz)
++	continue;
 +      /* The table lies in what the segment maps of the file. */
 +      if (object->addr - start >= segment->p_filesz
-+          || info->dlpi_name == NULL || info->dlpi_name[0] != '/'
-+          || strlen (info->dlpi_name) >= sizeof (object->file))
-+        return 1;
++	  || info->dlpi_name == NULL || info->dlpi_name[0] != '/'
++	  || strlen (info->dlpi_name) >= sizeof (object->file))
++	return 1;
 +      strcpy (object->file, info->dlpi_name);
 +      object->offset = (off_t) (segment->p_offset + (object->addr - start));
 +      object->found = 1;
@@ -77,40 +86,61 @@
 +static int
 +ffi_tramp_get_libffi (void)
 +{
-+  struct tramp_object object;
++  struct ffi_tramp_object object;
++  int ret;
 +
 +  object.addr = (uintptr_t) tramp_globals.text;
 +  object.found = 0;
-+  dl_iterate_phdr (tramp_find_object, &object);
++  dl_iterate_phdr (ffi_tramp_find_object, &object);
 +  if (!object.found)
 +    return 0;
 +
 +  tramp_globals.offset = object.offset;
 +  tramp_globals.fd = open (object.file, O_RDONLY | O_CLOEXEC);
 +  if (tramp_globals.fd == -1)
-+    return 0;
-+
-+  /*
-+   * Allocate a trampoline table just to make sure that the trampoline code
-+   * table can be mapped.
-+   */
-+  if (!tramp_table_alloc ())
++    return tramp_failure ();
++  if (!ffi_tramp_fd_remember ())
 +    {
 +      close (tramp_globals.fd);
 +      tramp_globals.fd = -1;
 +      return 0;
 +    }
-+  return 1;
++
++  /*
++   * Allocate a trampoline table just to make sure that the trampoline code
++   * table can be mapped.  tramp_table_map () compares every code table
++   * mapped from the file with the one in our own text.
++   */
++  ret = tramp_table_alloc ();
++  if (ret <= 0)
++    {
++      close (tramp_globals.fd);
++      tramp_globals.fd = -1;
++    }
++  return ret;
 +}
 +
++#else /* !__freepascalos__ */
+ 
+ static int
+ ffi_tramp_get_libffi (void)
+@@ -512,9 +599,11 @@
+   return ret;
+ }
+ 
+-#endif /* defined (__linux__) || defined (__CYGWIN__) */
+-
+-#if defined (__linux__) || defined (__CYGWIN__)
 +#endif /* __freepascalos__ */
++
++#endif /* defined (__linux__) || defined (__CYGWIN__) || defined (__freepascalos__) */
 +
 +#if defined (__linux__) || defined (__CYGWIN__) || defined (__freepascalos__)
  
- static int
- ffi_tramp_get_temp_file (void)
-@@ -283,11 +362,11 @@
-   return 0;
+ /*
+  * Every trampoline code table is a private mapping of tramp_globals.fd, so a
+@@ -592,11 +681,11 @@
+   return ret;
  }
  
 -#endif /* defined (__linux__) || defined (__CYGWIN__) */
@@ -123,7 +153,7 @@
  
  static int
  ffi_tramp_init_os (void)
-@@ -297,11 +376,11 @@
+@@ -613,11 +702,11 @@
    return ffi_tramp_get_temp_file ();
  }
  
@@ -137,7 +167,7 @@
  
  static pthread_mutex_t tramp_globals_mutex = PTHREAD_MUTEX_INITIALIZER;
  
-@@ -317,7 +396,7 @@
+@@ -633,7 +722,7 @@
    pthread_mutex_unlock (&tramp_globals_mutex);
  }
  
@@ -146,7 +176,7 @@
  
  /* ------------------------ OS-specific Memory Mapping ----------------------*/
  
-@@ -336,7 +415,7 @@
+@@ -652,7 +741,7 @@
   * sizeof (struct tramp_parm) cannot exceed the size of a parameter block.
   */
  
@@ -155,3 +185,12 @@
  
  static int
  tramp_table_map (struct tramp_table *table)
+@@ -706,7 +795,7 @@
+   (void) munmap (table->parm_table, tramp_globals.map_size);
+ }
+ 
+-#endif /* defined (__linux__) || defined (__CYGWIN__) */
++#endif /* defined (__linux__) || defined (__CYGWIN__) || defined (__freepascalos__) */
+ 
+ /* ------------------------ Trampoline Initialization ----------------------*/
+ 
