@@ -1,0 +1,73 @@
+# OpenJDK 25 (the newest LTS), headless, the HotSpot server VM (C1 and
+# C2), cross-built with the system's GCC by OpenJDK's own configure and
+# make. Work in progress (docs/architecture/openjdk.md, "Porting
+# OpenJDK"; TODO.md, "OpenJDK and Minecraft"): configure succeeds with
+# these patches; the HotSpot OS layer (src/hotspot/os/freepascalos,
+# os_cpu/freepascalos_x86) and java.base's native parts for
+# OPENJDK_TARGET_OS=freepascalos are still to be written, so the build
+# stops at HotSpot.
+#
+# The build machine needs a boot JDK (the same feature release) in
+# ~/Downloads/sources/openjdk/bootjdk (BOOT_JDK overrides it), and zip
+# and unzip: files/host-tools has Python ones for machines without.
+# CUPS and fontconfig give headers only (libawt's headless parts compile
+# against them; neither library is linked).
+
+[port]
+name = "openjdk"
+version = "25.0.5.1"
+revision = 0
+summary = "Java Development Kit (OpenJDK 25, headless)"
+description = """
+OpenJDK is the open source implementation of the Java Platform, Standard
+Edition: the HotSpot virtual machine with its C1 and C2 compilers, the
+class libraries, and the java, javac, jar, jshell and jlink tools. This
+port builds the headless JDK and installs it under lib/jvm/openjdk-25,
+with java and the other tools linked into bin.
+"""
+homepage = "https://openjdk.org/projects/jdk-updates/"
+license = "GPL-2.0-only WITH Classpath-exception-2.0"
+license_files = ["LICENSE", "ADDITIONAL_LICENSE_INFO", "ASSEMBLY_EXCEPTION"]
+maintainer = "FreePascalOS ports"
+categories = ["lang"]
+status = "broken"
+architectures = ["x86_64"]
+notes = "configure succeeds; the HotSpot and java.base OS layers for freepascalos are not written yet"
+
+[[sources]]
+url = "https://github.com/openjdk/jdk25u/archive/refs/tags/jdk-25.0.5.1-ga.tar.gz"
+filename = "jdk25u-jdk-25.0.5.1-ga.tar.gz"
+sha256 = "b4a28f325bc5f38f87c13489a5825613bba78a0e55ebe4202a993e982c62922e"
+extract_dir = "jdk25u-jdk-25.0.5.1-ga"
+
+# Headers only: libawt's headless parts include them.
+[[sources]]
+url = "https://github.com/OpenPrinting/cups/releases/download/v2.4.14/cups-2.4.14-source.tar.gz"
+sha256 = "660288020dd6f79caf799811c4c1a3207a48689899ac2093959d70a3bdcb7699"
+extract_dir = "headers"
+
+[[sources]]
+url = "https://www.freedesktop.org/software/fontconfig/release/fontconfig-2.16.0.tar.xz"
+sha256 = "6a33dc555cc9ba8b10caf7695878ef134eeb36d0af366041f639b1da9b6ed220"
+extract_dir = "headers"
+
+[dependencies]
+host = ["make", "bash", "autoconf", "python3"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+configure = [
+    "cd ${SOURCE} && PATH=${FILES}/host-tools:$PATH bash configure --openjdk-target=${TRIPLET} --with-sysroot=${SYSROOT} --with-boot-jdk=${BOOT_JDK:-$HOME/Downloads/sources/openjdk/bootjdk/jdk-25.0.5.1+2} --enable-headless-only --with-jvm-variants=server --with-debug-level=release --with-native-debug-symbols=none --with-zlib=bundled --with-freetype=bundled --with-libjpeg=bundled --with-giflib=bundled --with-libpng=bundled --with-lcms=bundled --with-harfbuzz=bundled --with-cups-include=${WORK}/headers/cups-2.4.14 --with-fontconfig-include=${WORK}/headers/fontconfig-2.16.0 --disable-warnings-as-errors --with-version-opt=freepascalos --with-jobs=${JOBS}",
+]
+build = ["cd ${SOURCE} && PATH=${FILES}/host-tools:$PATH make images"]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/lib/jvm ${STAGE}${PREFIX}/bin",
+    "cp -a ${SOURCE}/build/*/images/jdk ${STAGE}${PREFIX}/lib/jvm/openjdk-25",
+    "for tool in java javac jar jshell jlink jcmd jps jstack keytool; do ln -s ../lib/jvm/openjdk-25/bin/$tool ${STAGE}${PREFIX}/bin/$tool; done",
+]
+
+[test]
+system = ["java -version", "java -XX:+PrintFlagsFinal -version | grep -q UseSerialGC"]

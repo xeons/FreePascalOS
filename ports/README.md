@@ -43,6 +43,7 @@ The ports so far:
 | graphics/drmtest | 1.0 | custom, from `files/` (drmtest: libdrm on the graphics devices) | tested (x86-64); on the system disk |
 | games/doomgeneric | 0.0.20261011 | custom (a Makefile of the port's own; the platform layer, sound and OPL music driver in `files/`), a pinned commit and Chocolate Doom 3.1.1's OPL music, nine patches | built (x86-64, AArch64); on the system disk (with the C toolchain) |
 | games/freedoom | 0.13.0 | none (data: the IWADs into share/games/doom), signed source | built; on the system disk with doomgeneric |
+| lang/openjdk | 25.0.5.1 | custom (OpenJDK's configure and make, cross with a boot JDK; CUPS and fontconfig headers; zip and unzip for build machines without in `files/host-tools`), the platform patches | broken: configure succeeds, the HotSpot and java.base OS layers for freepascalos are not written yet (docs/architecture/openjdk.md); not in image.list - a separate package once it builds |
 
 "untested" ports are committed but have not been built and run on the
 system yet: the C ports wait for the C toolchain (below) and are skipped

@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# FreePascalOS port of OpenJDK: the part of Info-ZIP's unzip the JDK's
+# build uses (Bundles.gmk, source-dirs.m4, lib-tests.m4), for build
+# machines without unzip: unzip [-q] [-qq] [-o] ARCHIVE [-d DIRECTORY],
+# also unzip -v (the version check configure makes).
+import os, sys, zipfile
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments == ['-v'] or arguments == ['--version']:
+        print('UnZip 6.00 (FreePascalOS port: Python zipfile)')
+        return
+    directory, archive, index = '.', None, 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == '-d':
+            directory = arguments[index + 1]
+            index += 1
+        elif argument.startswith('-'):
+            pass
+        elif archive is None:
+            archive = argument
+        index += 1
+    if archive is None:
+        sys.exit('unzip: no archive named')
+    with zipfile.ZipFile(archive) as source:
+        for info in source.infolist():
+            target = os.path.realpath(os.path.join(directory, info.filename))
+            if not target.startswith(os.path.realpath(directory) + os.sep) and target != os.path.realpath(directory):
+                sys.exit('unzip: %s lies outside the directory' % info.filename)
+            source.extract(info, directory)
+            mode = (info.external_attr >> 16) & 0o777
+            if mode and not info.is_dir():
+                os.chmod(target, mode)
+
+main()

@@ -1,0 +1,20 @@
+--- a/make/autoconf/build-aux/config.sub
++++ b/make/autoconf/build-aux/config.sub
+@@ -30,6 +30,17 @@
+ DIR=`dirname $0`
+ 
+ # Allow wsl
++# FreePascalOS (x86_64-freepascalos, aarch64-freepascalos): its triplets
++# are not in autoconf's list; canonical with the pc/unknown vendor.
++if echo $* | grep freepascalos >/dev/null ; then
++    case $1 in
++        x86_64-freepascalos) echo x86_64-pc-freepascalos ;;
++        aarch64-freepascalos) echo aarch64-unknown-freepascalos ;;
++        *) echo $* ;;
++    esac
++    exit
++fi
++
+ if echo $* | grep pc-wsl >/dev/null ; then
+     echo $*
+     exit
