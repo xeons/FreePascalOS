@@ -71,6 +71,7 @@ uses
   Sys.InterfaceText,
   Sys.Objects,
   Sys.Processes,
+  Sys.KernelOptions,
   Sys.Sockets,
   Sys.Streams,
   Sys.Threads,
@@ -585,6 +586,7 @@ end;
   fec0::2, DNS fec0::3). }
 procedure CheckIpv6OnEth0;
 var
+  HostDns6: string;
   Description: TAbiNetworkInterface;
   LinkLocal: TInternetAddress;
   Global: TInternetAddress;
@@ -603,7 +605,13 @@ begin
   Check('IPv6: and a temporary one beside it', WaitForIpv6AddressLike('eth0', Ipv6('fec0::'),
     InterfaceAddressFlagTemporary, 0, 10000, Temporary) and not AddressesAreEqual(Temporary, Global));
   Check('IPv6: the default route goes through fe80::2 on eth0', HasIpv6DefaultRoute('eth0', Router));
-  Check('IPv6: the router advertised the DNS server fec0::3', InterfaceHasIpv6DnsServer('eth0', Ipv6('fec0::3')));
+  { QEMU advertises it only when its host has an IPv6 name server
+    (scripts/test-qemu.sh says hostdns6=none otherwise). }
+  if GetKernelOption('hostdns6', HostDns6) and (HostDns6 = 'none') then
+    Check('IPv6: no DNS server advertised (the host has no IPv6 one, so QEMU advertises none)',
+      not InterfaceHasIpv6DnsServer('eth0', Ipv6('fec0::3')))
+  else
+    Check('IPv6: the router advertised the DNS server fec0::3', InterfaceHasIpv6DnsServer('eth0', Ipv6('fec0::3')));
   Check('IPv6: ping fec0::2 (QEMU''s host) answers', PingIpv6(Ipv6('fec0::2'), 3) > 0);
   Check('IPv6: fec0::2 is in the neighbour cache', NeighborIsKnown(Ipv6('fec0::2')));
   Check('IPv6: ping our own stable address answers', PingIpv6(Global, 1) = 1);
