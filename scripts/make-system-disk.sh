@@ -83,7 +83,7 @@ staging_directory="$user_build_directory/root"
 partition_image="$output_image.partition"
 
 rm -rf "$staging_directory"
-mkdir -p "$staging_directory"/{bin,lib,etc,etc/settings,tmp,dev,home/user,var/log,var/lib/network}
+mkdir -p "$staging_directory"/{bin,lib,etc,etc/settings,tmp,dev,dev/shm,home/user,var/log,var/lib/network}
 mkdir -p "$staging_directory"/{var/db/pkg,var/cache/pkg,etc/pkg/keys}
 # AUTHORIZED_KEYS (a public key file, e.g. ~/.ssh/id_ed25519.pub) lets
 # that key log in as "user" over SSH: for a board on the desk.

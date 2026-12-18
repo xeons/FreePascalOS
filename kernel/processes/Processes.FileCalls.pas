@@ -132,7 +132,8 @@ end;
 { --- Devices -------------------------------------------------------- }
 
 { Every device appears under /dev, whatever the program's root directory
-  is (Io.Manager). }
+  is (Io.Manager). A name there that is no device is looked up in the
+  file system, so folders of the system volume's /dev (/dev/shm) work. }
 
 const
   DeviceDirectoryPath = '/dev';
@@ -379,9 +380,10 @@ begin
         { /dev/tty is the program's own terminal. }
         if TextIsEqual(@DeviceName[0], ControllingTerminalName) then
           Device := PDeviceObject(CurrentProcess^.ControllingTerminal);
-        if Device = nil then
-          Exit(Failure(ErrorNotFound));
-        Exit(OpenDeviceForHandle(Device, LongWord(Flags)));
+        { A name that is no device is the system volume's: what is made
+          in its /dev folder (/dev/shm, a memory volume for shm_open). }
+        if Device <> nil then
+          Exit(OpenDeviceForHandle(Device, LongWord(Flags)));
       end;
   end;
   Error := FetchKernelPath(PathAddress, KernelPath);
@@ -800,10 +802,11 @@ begin
         { /dev/tty is the program's own terminal. }
         if TextIsEqual(@DeviceName[0], ControllingTerminalName) then
           Device := PDeviceObject(CurrentProcess^.ControllingTerminal);
-        if Device = nil then
-          Exit(Failure(ErrorNotFound));
-        DescribeDeviceForUser(Device, UserInformation);
-        Exit(-Int64(CopyToUser(InformationAddress, @UserInformation, SizeOf(UserInformation))));
+        if Device <> nil then
+        begin
+          DescribeDeviceForUser(Device, UserInformation);
+          Exit(-Int64(CopyToUser(InformationAddress, @UserInformation, SizeOf(UserInformation))));
+        end;
       end;
   end;
   Error := FetchKernelPath(PathAddress, KernelPath);

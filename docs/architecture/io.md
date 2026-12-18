@@ -310,7 +310,10 @@ itself, which lists the devices), checks the permission bits on open and
 sends reads, writes, seeks (block devices) and control requests to the
 device. The first program's standard handles are opened on `console`.
 `/dev/dri/NAME` is the device `NAME` (the graphics nodes `card0`,
-`renderD128`, as Linux programs open them; docs/Graphics.md).
+`renderD128`, as Linux programs open them; docs/Graphics.md). A name
+under `/dev` that is no device is looked up in the file system (the
+system volume's `/dev` folder), so folders made there are reached:
+`/dev/shm`, the memory volume `/etc/fstab` mounts for `shm_open`.
 
 A control request either carries a number (`CallControlHandle`) or a
 record (`CallControlHandleWithData`, 277: the kernel copies the record

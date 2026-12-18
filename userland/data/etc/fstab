@@ -11,4 +11,6 @@
 #
 # Every other volume is mounted at /volumes/NAME by itself.
 
-tmpfs   /tmp    tmpfs   mode=1777,size=50%   0 0
+tmpfs   /tmp      tmpfs  mode=1777,size=50%   0 0
+# POSIX shared memory (shm_open) lives in /dev/shm, as on Linux.
+tmpfs   /dev/shm  tmpfs  mode=1777,size=50%   0 0

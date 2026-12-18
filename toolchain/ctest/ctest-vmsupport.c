@@ -39,6 +39,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/times.h>
 #include <sys/wait.h>
@@ -753,8 +754,44 @@ static void test_shared_anonymous(void) {
 	CHECK(munmap((void *)shared, length) == 0, "munmap");
 }
 
+/* POSIX shared memory: shm_open's objects are files of /dev/shm, a folder
+   (a memory volume once /etc/fstab is mounted) reached through /dev
+   although it is no device. Emulators map one object twice to mirror
+   their RAM. */
+static void test_shared_memory_objects(void) {
+	struct stat information;
+	CHECK(stat("/dev/shm", &information) == 0 && S_ISDIR(information.st_mode), "/dev/shm is a folder: %s",
+		strerror(errno));
+	shm_unlink("/ctest-shm");
+	int object = shm_open("/ctest-shm", O_RDWR | O_CREAT | O_EXCL, 0600);
+	CHECK(object >= 0, "shm_open: %s", strerror(errno));
+	if (object < 0)
+		return;
+	CHECK(shm_unlink("/ctest-shm") == 0, "shm_unlink: %s", strerror(errno));
+	CHECK(ftruncate(object, 2 * 4096) == 0, "ftruncate: %s", strerror(errno));
+	unsigned char *views = mmap(NULL, 4 * 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	CHECK(views != MAP_FAILED, "reserve: %s", strerror(errno));
+	if (views == MAP_FAILED) {
+		close(object);
+		return;
+	}
+	unsigned char *first = mmap(views, 2 * 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, object, 0);
+	unsigned char *second = mmap(views + 2 * 4096, 2 * 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, object, 0);
+	CHECK(first == views && second == views + 2 * 4096, "two views at fixed addresses (%p %p)", first, second);
+	if (first == views && second == views + 2 * 4096) {
+		first[5] = 42;
+		second[4096 + 9] = 43;
+		CHECK(second[5] == 42 && first[4096 + 9] == 43, "a write through one view is seen through the other");
+	}
+	munmap(views, 4 * 4096);
+	close(object);
+	errno = 0;
+	CHECK(shm_open("/ctest-shm", O_RDWR, 0) < 0 && errno == ENOENT, "unlinked object gone (%s)", strerror(errno));
+}
+
 void test_vm_support(void) {
 	test_shared_anonymous();
+	test_shared_memory_objects();
 	test_record_locks();
 	test_precise_timeouts();
 	test_resuming_faults();

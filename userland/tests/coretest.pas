@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..478] of TCommandTest = (
+  CommandTests: array[0..479] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -823,6 +823,9 @@ const
       done when idle, the volume mounted again at /volumes; times
       (touch -a, -m, ls --time, a birth time on tmpfs). }
     (Command: 'mount | grep " on /tmp "; stat -c "%a %U" /tmp'; ExpectedOutput: 'tmpfs on /tmp type tmpfs (rw,size=50%,mode=1777)'#10'1777 root'#10; ExpectedStatus: 0),
+    { /dev/shm (shm_open's folder) is a memory volume too, reached through
+      /dev although it is no device. }
+    (Command: 'mount | grep " on /dev/shm "; stat -c "%a %U %F" /dev/shm; echo x > /dev/shm/coretest && cat /dev/shm/coretest && rm /dev/shm/coretest'; ExpectedOutput: 'tmpfs on /dev/shm type tmpfs (rw,size=50%,mode=1777)'#10'1777 root directory'#10'x'#10; ExpectedStatus: 0),
     (Command: 'mkdir -p mnt && mount LABEL=FAT16TEST mnt && cd mnt && pwd && cat hello.txt && cd .. && pwd && test "$(stat -c %d mnt)" != "$(stat -c %d .)" && echo other-volume; mount | grep -c " on /tmp/coretest/mnt type fat16 "'; ExpectedOutput: '/tmp/coretest/mnt'#10'Hello from FreePascalOS!'#10'/tmp/coretest'#10'other-volume'#10'1'#10; ExpectedStatus: 0),
     (Command: 'stat -c "%u %g %a" mnt/hello.txt mnt/docs; mount -o uid=1000,gid=1000,umask=027 LABEL=FAT16TEST mnt; stat -c "%u %g %a" mnt/hello.txt mnt/docs mnt'; ExpectedOutput: '0 0 644'#10'0 0 755'#10'1000 1000 750'#10'1000 1000 750'#10'1000 1000 750'#10; ExpectedStatus: 0),
     (Command: 'su user -c "echo hi > mnt/mine && cat mnt/mine && rm mnt/mine"; mount -o uid=0,gid=0,umask=022 LABEL=FAT16TEST mnt; su user -c "echo hi > mnt/mine" 2>/dev/null || echo denied'; ExpectedOutput: 'hi'#10'denied'#10; ExpectedStatus: 0),
