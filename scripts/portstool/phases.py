@@ -98,6 +98,8 @@ class PortBuild:
                     digest.update(hashlib.sha256(stream.read()).digest())
         digest.update(repr((self.port.flavor, sorted(self.port.options.items()))).encode())
         self.fingerprint_helpers(digest)
+        if self.port.toolchain == "c" and os.path.isdir(self.context.c_toolchain.base_sysroot):
+            digest.update(b"sysroot\0" + self.context.c_toolchain.sysroot_fingerprint().encode())
         settings = None
         if self.port.toolchain == "fpc":
             try:

@@ -29,6 +29,7 @@ from the build itself (build/ARCH/user/ports-fpc.settings, written by
 program is.
 """
 
+import hashlib
 import os
 import platform
 import shlex
@@ -63,6 +64,11 @@ def build_triplet():
     return f"{platform.machine()}-pc-linux-gnu"
 
 
+# Base sysroot -> its fingerprint, for this run (every port's context has
+# a toolchain object of its own).
+_sysroot_fingerprints = {}
+
+
 class CToolchain:
     def __init__(self, layout):
         self.layout = layout
@@ -72,6 +78,29 @@ class CToolchain:
         sysroot_base = os.path.join(layout.build_root, "sysroot")
         candidates = [os.path.join(sysroot_base, layout.arch), os.path.join(sysroot_base, self.processor)]
         self.base_sysroot = next((path for path in candidates if os.path.isdir(path)), candidates[0])
+
+    def sysroot_fingerprint(self):
+        """A digest of the base sysroot's contents (the C library, its
+        headers, the runtime libraries), worked out once per run: a C
+        port built against another sysroot (a header added since its
+        configure step) is built again from the start."""
+        cached = _sysroot_fingerprints.get(self.base_sysroot)
+        if cached is None:
+            digest = hashlib.sha256()
+            for directory, folders, files in os.walk(self.base_sysroot):
+                folders.sort()
+                for name in sorted(files):
+                    path = os.path.join(directory, name)
+                    digest.update(os.path.relpath(path, self.base_sysroot).encode() + b"\0")
+                    if os.path.islink(path):
+                        digest.update(b"link:" + os.readlink(path).encode())
+                        continue
+                    with open(path, "rb") as stream:
+                        for block in iter(lambda: stream.read(1 << 20), b""):
+                            digest.update(block)
+            cached = digest.hexdigest()
+            _sysroot_fingerprints[self.base_sysroot] = cached
+        return cached
 
     def tool(self, name):
         return os.path.join(self.bin_directory, f"{self.triplet}-{name}")
