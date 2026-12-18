@@ -71,6 +71,7 @@ static const struct test_group groups[] = {
 	{"epoll", test_epoll},
 	{"inotify", test_inotify},
 	{"allocation failure", test_allocation_failure},
+	{"vm support", test_vm_support},
 };
 
 /* Runs a program of the suite; its exit code 0 is a pass. */
