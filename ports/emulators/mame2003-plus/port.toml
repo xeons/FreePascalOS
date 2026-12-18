@@ -1,0 +1,45 @@
+# Arcade emulator (MAME 2003-Plus, MAME 0.78 with backports), a libretro core.
+
+[port]
+name = "mame2003-plus"
+version = "0.0.20261218"
+summary = "Arcade emulator (MAME 2003-Plus, MAME 0.78 with backports), a libretro core"
+description = """
+MAME 2003-Plus is MAME 0.78 kept up by libretro's team, with drivers
+and fixes from later MAME versions backported: arcade games from the
+1970s to the early 2000s at modest speed.
+Licensed for non-commercial use only (MAME's old licence): a package,
+never on the system disk.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mame2003_plus_libretro.so to play its files (zip).
+"""
+homepage = "https://github.com/libretro/mame2003-plus-libretro"
+license = "LicenseRef-MAME-0.78"
+license_files = ["LICENSE.md"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Non-commercial licence: a package only, never on a system image (install-to-image refuses it)."
+
+[[sources]]
+url = "https://github.com/libretro/mame2003-plus-libretro/archive/d2231edba07c03c502f131241aa6a7d5138767b2.tar.gz"
+filename = "mame2003-plus-libretro-d2231edba07c03c502f131241aa6a7d5138767b2.tar.gz"
+sha256 = "f559751855b1c052076085c72d13e66a0764861aed3206d1feb5e82135a7c833"
+size = 34261379
+extract_dir = "mame2003-plus-libretro-d2231edba07c03c502f131241aa6a7d5138767b2"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . GIT_VERSION=' d2231ed'"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mame2003_plus_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mame2003_plus_libretro.so"]

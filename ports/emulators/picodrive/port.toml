@@ -1,0 +1,77 @@
+# Sega Genesis, Mega CD and 32X emulator (PicoDrive), a libretro core.
+
+[port]
+name = "picodrive"
+version = "0.0.20261216"
+summary = "Sega Genesis, Mega CD and 32X emulator (PicoDrive), a libretro core"
+description = """
+PicoDrive emulates the Sega Genesis and Mega Drive, the Mega CD, the
+32X (its SH-2s through a recompiler), the Master System, Game Gear,
+SG-1000 and the Pico, fast enough for small machines.
+Licensed for non-commercial use only: a package, never on the system
+disk.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/picodrive_libretro.so to play its files (bin, gen, smd, md, 32x, cue, iso, chd, sms, gg, sg, sc, m3u, 68k, sgd, pco).
+"""
+homepage = "https://github.com/irixxxx/picodrive"
+license = "LicenseRef-NonCommercial-Redistribution AND MIT AND BSD-3-Clause AND Zlib AND (Unlicense OR MIT-0)"
+license_files = ["COPYING", "pico/sound/emu2413/LICENSE", "pico/cd/libchdr/LICENSE.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive and its git submodules' archives, versioned 0.0.DATE of that commit. Non-commercial licence: a package only, never on a system image (install-to-image refuses it)."
+
+[[sources]]
+url = "https://github.com/libretro/picodrive/archive/dbdec263599e9aed2a845899ee7e2c32ee74ef0c.tar.gz"
+filename = "picodrive-dbdec263599e9aed2a845899ee7e2c32ee74ef0c.tar.gz"
+sha256 = "4621bf999f23867d619f05bbbde7e29ed32b7ce0ea84297f53ff2b9157c7c284"
+size = 2221956
+extract_dir = "picodrive-dbdec263599e9aed2a845899ee7e2c32ee74ef0c"
+
+[[sources]]
+url = "https://github.com/irixxxx/libpicofe/archive/9ed5822606dd7ff20a782a882e8fd611cb53ba88.tar.gz"
+filename = "libpicofe-9ed5822606dd7ff20a782a882e8fd611cb53ba88.tar.gz"
+sha256 = "458519aaa70916528e593f1f052aa45f704670fba094b409478a8197e6f076a7"
+size = 92755
+extract_dir = "picodrive-dbdec263599e9aed2a845899ee7e2c32ee74ef0c/platform/libpicofe"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/digital-sound-antiques/emu2413/archive/a2dfc20ff507e4fd075cd325620bcea655e2c1f7.tar.gz"
+filename = "emu2413-a2dfc20ff507e4fd075cd325620bcea655e2c1f7.tar.gz"
+sha256 = "bd816079cfbf13c56a260c095d6b8e260c2f877e5b13f50d4e570b96e8b92830"
+size = 17892
+extract_dir = "picodrive-dbdec263599e9aed2a845899ee7e2c32ee74ef0c/pico/sound/emu2413"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/irixxxx/libchdr/archive/e62ac5995b1c7ef65ece35293914843b8ee57d49.tar.gz"
+filename = "libchdr-e62ac5995b1c7ef65ece35293914843b8ee57d49.tar.gz"
+sha256 = "59b99005d3d6317a0d1e45e1c4abf0e551070dbf32c8fdc66ed5b4ae6d8ea702"
+size = 4221062
+extract_dir = "picodrive-dbdec263599e9aed2a845899ee7e2c32ee74ef0c/pico/cd/libchdr"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/mackron/dr_libs/archive/dd762b861ecadf5ddd5fb03e9ca1db6707b54fbb.tar.gz"
+filename = "dr_libs-dd762b861ecadf5ddd5fb03e9ca1db6707b54fbb.tar.gz"
+sha256 = "8f0be8a4aa27cd4ddaba41acbb845b1641964f2cc2f5a5f7b4b72f73368c1c12"
+size = 514046
+extract_dir = "picodrive-dbdec263599e9aed2a845899ee7e2c32ee74ef0c/platform/common/dr_libs"
+strip_top_folder = true
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . -f Makefile.libretro GIT_REVISION=-dbdec26"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} picodrive_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/picodrive_libretro.so"]

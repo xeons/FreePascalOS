@@ -1,0 +1,45 @@
+# Sega 8 and 16-bit consoles emulator (Genesis Plus GX), a libretro core.
+
+[port]
+name = "genesis-plus-gx"
+version = "0.0.20261125"
+summary = "Sega 8 and 16-bit consoles emulator (Genesis Plus GX), a libretro core"
+description = """
+Genesis Plus GX emulates the Sega Genesis and Mega Drive, the Mega CD
+and Sega CD, the Master System, Game Gear, SG-1000 and Pico, with its
+YM2612 cores (MAME's and Nuked OPN2) and the cartridges' extra chips.
+Licensed for non-commercial use only: a package, never on the system
+disk.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/genesis_plus_gx_libretro.so to play its files (mdx, md, smd, gen, bin, cue, iso, chd, bms, sms, gg, sg, 68k, sgd, m3u).
+"""
+homepage = "https://github.com/ekeeke/Genesis-Plus-GX"
+license = "LicenseRef-NonCommercial-Redistribution AND LGPL-2.1-or-later AND BSD-3-Clause AND CC0-1.0 AND Zlib"
+license_files = ["LICENSE.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Non-commercial licence: a package only, never on a system image (install-to-image refuses it)."
+
+[[sources]]
+url = "https://github.com/libretro/Genesis-Plus-GX/archive/51348f65738b0c75f4b8b4488fbc67645e3769af.tar.gz"
+filename = "Genesis-Plus-GX-51348f65738b0c75f4b8b4488fbc67645e3769af.tar.gz"
+sha256 = "b7714f7956e36403f4c064af7c78b903c975e6fb5f2e373c14389b92c2f49848"
+size = 16990614
+extract_dir = "Genesis-Plus-GX-51348f65738b0c75f4b8b4488fbc67645e3769af"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . -f Makefile.libretro HAVE_CDROM=0 GIT_VERSION=' 51348f6'"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} genesis_plus_gx_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/genesis_plus_gx_libretro.so"]

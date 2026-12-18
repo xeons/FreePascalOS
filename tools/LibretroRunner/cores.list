@@ -44,10 +44,16 @@ mupen64plus_next nintendo64.z64 frames=120 option=mupen64plus-cpucore=pure_inter
 
 # Super Nintendo: a gradient drawn by HDMA.
 bsnes snes.sfc frames=120 state
+snes9x snes.sfc frames=120 state
 
 # Genesis: the background colour cycling and a PSG tone.
 blastem genesis.md frames=300 sound state
 clownmdemu genesis.md frames=300 sound state
+# Genesis Plus GX without the state check: the test program writes the
+# palette mid-line, and its state brings back a different position in the
+# line (the same on Linux), so the stripes move.
+genesis_plus_gx genesis.md frames=300 sound
+picodrive genesis.md frames=300 sound state
 
 # PC Engine and SuperGrafx: a tone and the background colour cycling.
 mednafen_pce pcengine.pce frames=300 sound state
@@ -89,3 +95,10 @@ mednafen_lynx - info
 mednafen_vb - info
 mednafen_psx_hw - info
 mednafen_saturn - info
+# Arcade (non-commercial licences, packages only): no freely licensed
+# arcade sets to load; the cores are loaded and asked what they are.
+fbneo - info
+mame2003_plus - info
+# ScummVM (a package: its engines make a 160 MiB core): its launcher,
+# started without a game.
+scummvm - frames=120

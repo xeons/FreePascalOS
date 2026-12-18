@@ -1,0 +1,45 @@
+# Super Nintendo emulator (Snes9x), a libretro core.
+
+[port]
+name = "snes9x"
+version = "0.0.20261213"
+summary = "Super Nintendo emulator (Snes9x), a libretro core"
+description = """
+Snes9x emulates the Super Nintendo and Super Famicom, with the
+enhancement chips (SuperFX, SA-1, DSP-1 to 4, S-DD1, SPC7110, C4, the
+BS-X Satellaview), accurate enough for nearly the whole library.
+Licensed for non-commercial use only: a package, never on the system
+disk.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/snes9x_libretro.so to play its files (smc, sfc, swc, fig, bs, st).
+"""
+homepage = "https://github.com/snes9xgit/snes9x"
+license = "LicenseRef-Snes9x"
+license_files = ["LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Non-commercial licence: a package only, never on a system image (install-to-image refuses it)."
+
+[[sources]]
+url = "https://github.com/libretro/snes9x/archive/af870e0e46e02c64818d02db221040cc06d4aafc.tar.gz"
+filename = "snes9x-af870e0e46e02c64818d02db221040cc06d4aafc.tar.gz"
+sha256 = "fb00fd185361db48c699550730ec6cd0523e068fdd017632b9d5c951719b4448"
+size = 906903
+extract_dir = "snes9x-af870e0e46e02c64818d02db221040cc06d4aafc"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} libretro GIT_VERSION=' af870e0'"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} libretro/snes9x_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/snes9x_libretro.so"]

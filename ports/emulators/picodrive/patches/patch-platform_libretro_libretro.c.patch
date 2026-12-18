@@ -1,0 +1,26 @@
+--- a/platform/libretro/libretro.c
++++ b/platform/libretro/libretro.c
+@@ -44,7 +44,10 @@
+ #include <platform/common/upscale.h>
+ #endif
+ #include <platform/common/emu.h>
+-#include <platform/libpicofe/plat.h> // need this for PXMAKE in readpng :-/
++#include <platform/libpicofe/plat.h>
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif // need this for PXMAKE in readpng :-/
+ 
+ #ifdef _3DS
+ #include "3ds/3ds_utils.h"
+@@ -531,6 +534,11 @@
+ #elif defined(VITA)
+    ret = sceKernelOpenVMDomain();
+ #else
++#ifdef __freepascalos__
++   /* The SH-2 recompiler patches its code while it runs. */
++   if (fpos_allow_writable_code() != 0)
++      return -1;
++#endif
+    ret = mprotect(ptr, size, PROT_READ | PROT_WRITE | PROT_EXEC);
+    if (ret != 0 && log_cb)
+       log_cb(RETRO_LOG_ERROR, "mprotect(%p, %zd) failed: %d\n", ptr, size, errno);

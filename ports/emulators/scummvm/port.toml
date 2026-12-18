@@ -1,0 +1,63 @@
+# Point-and-click adventure game engines (ScummVM), a libretro core.
+
+[port]
+name = "scummvm"
+version = "0.0.20261218"
+summary = "Point-and-click adventure game engines (ScummVM), a libretro core"
+description = """
+ScummVM runs classic adventure and role-playing games from their
+original data files, reimplementing their engines: LucasArts' SCUMM,
+Sierra's AGI and SCI, Revolution's Virtual Theatre, Westwood's,
+Adventure Game Studio's and many more. Beneath a Steel Sky, Flight of
+the Amazon Queen and Lure of the Temptress are freeware.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/scummvm_libretro.so to play a game's folder,
+or starts ScummVM's own launcher with no game.
+This software is based in part on the work of the FreeType Team.
+"""
+homepage = "https://www.scummvm.org"
+license = "GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause AND MIT AND Zlib AND IJG AND libpng-2.0 AND FTL AND Apache-2.0 AND BSL-1.0 AND ISC AND MPL-2.0 AND OFL-1.1 AND LicenseRef-Catharon"
+license_files = ["COPYING", "COPYRIGHT", "LICENSES/COPYING.Apache", "LICENSES/COPYING.BSD", "LICENSES/COPYING.BSL", "LICENSES/COPYING.GLAD", "LICENSES/COPYING.ISC", "LICENSES/COPYING.LGPL", "LICENSES/COPYING.LUA", "LICENSES/COPYING.MIT", "LICENSES/COPYING.MKV", "LICENSES/COPYING.MPL", "LICENSES/COPYING.OFL", "LICENSES/COPYING.TINYGL", "LICENSES/CatharonLicense.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators", "games"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases of the core: a pinned commit's archive, with the libretro-deps and libretro-common archives its backend's Makefile would clone, versioned 0.0.DATE of that commit. One patch: the Makefile takes those folders as they are when SUBMODULES_PRESENT=1 instead of cloning."
+
+[[sources]]
+url = "https://github.com/scummvm/scummvm/archive/57bc42e3b1f6c039dad56a0767bb84e36eff4cc2.tar.gz"
+filename = "scummvm-57bc42e3b1f6c039dad56a0767bb84e36eff4cc2.tar.gz"
+sha256 = "0495ab8e3839438344d8afacaeb266826b32bfac548bd896f978c6087d83af8b"
+size = 270380558
+extract_dir = "scummvm-57bc42e3b1f6c039dad56a0767bb84e36eff4cc2"
+
+[[sources]]
+url = "https://github.com/libretro/libretro-deps/archive/e639e0c26fdbbacd7a9ab70a831c4def406a4e3e.tar.gz"
+filename = "libretro-deps-e639e0c26fdbbacd7a9ab70a831c4def406a4e3e.tar.gz"
+sha256 = "53ab43af3ed9a13c49c9e78dcd3fa875e0a51e55ec973c9afafe31af795c055f"
+size = 13562653
+extract_dir = "scummvm-57bc42e3b1f6c039dad56a0767bb84e36eff4cc2/backends/platform/libretro/deps/libretro-deps"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/libretro/libretro-common/archive/879c8d507b0b52e77e27d759239c2b5df1e26dfd.tar.gz"
+filename = "libretro-common-879c8d507b0b52e77e27d759239c2b5df1e26dfd.tar.gz"
+sha256 = "b464f796ff9752f9fb53c4ced9a0346e428fdbf7786032abac79d106d7170fcd"
+size = 2563314
+extract_dir = "scummvm-57bc42e3b1f6c039dad56a0767bb84e36eff4cc2/backends/platform/libretro/deps/libretro-common"
+strip_top_folder = true
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} backends/platform/libretro SUBMODULES_PRESENT=1 \"AR=$AR cru\" GIT_HASH=57bc42e"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} backends/platform/libretro/scummvm_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/scummvm_libretro.so"]

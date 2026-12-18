@@ -1,0 +1,46 @@
+# Arcade emulator (FinalBurn Neo), a libretro core.
+
+[port]
+name = "fbneo"
+version = "0.0.20261217"
+summary = "Arcade emulator (FinalBurn Neo), a libretro core"
+description = """
+FinalBurn Neo emulates arcade boards - Capcom's CPS-1 to 3, SNK's Neo
+Geo, Sega's System 1 to 32, Konami's, Toaplan's, Cave's, IGS's and
+many more - and some consoles (PC Engine, Master System, ColecoVision,
+MSX, NES).
+Licensed for non-commercial use only: a package, never on the system
+disk.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/fbneo_libretro.so to play its files (zip, 7z, cue, ccd).
+"""
+homepage = "https://github.com/finalburnneo/FBNeo"
+license = "LicenseRef-FBNeo"
+license_files = ["src/license.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Non-commercial licence: a package only, never on a system image (install-to-image refuses it)."
+
+[[sources]]
+url = "https://github.com/libretro/FBNeo/archive/88957b22ab9c7803c7452d2eed65f54cd359f8d4.tar.gz"
+filename = "FBNeo-88957b22ab9c7803c7452d2eed65f54cd359f8d4.tar.gz"
+sha256 = "0c097c8b350a4498e843da8ace4483d98e57a08865afcccfcbb84863f972068e"
+size = 29740665
+extract_dir = "FBNeo-88957b22ab9c7803c7452d2eed65f54cd359f8d4"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} src/burner/libretro"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} src/burner/libretro/fbneo_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/fbneo_libretro.so"]

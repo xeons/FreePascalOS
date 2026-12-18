@@ -10,6 +10,7 @@ dosbox_pure dos.com c38d13c44ad9c67a
 dosbox_pure dos.com[dosbox_pure_cpu_core=dynamic] c38d13c44ad9c67a
 fceumm 240pee.nes 8f0d067dc63a1647
 gambatte gb240p.gb fa91856fa719164b
+genesis_plus_gx genesis.md 695ea1cf2041994a
 mednafen_ngp neogeopocket.ngc e70483fe4240721d
 mednafen_pce pcengine.pce 1b8fd57de625333d
 mednafen_pce_fast pcengine.pce 81fc78be00fe745a
@@ -24,9 +25,12 @@ mupen64plus_next nintendo64.z64 fb8ebc153ff9287e
 mupen64plus_next nintendo64.z64[mupen64plus-cpucore=pure_interpreter] fb8ebc153ff9287e
 nestopia 240pee.nes 7bdfc37a96c504ce
 pcsx_rearmed playstation.exe[pcsx_rearmed_drc=enabled] 9de642bae046961a
+picodrive genesis.md 4da78974a180f98a
 prboom freedoom1.wad c335be16afb2e9ee
 prosystem atari7800.a78 f5554d8262a540a5
 sameboy gb240p.gb 4aa6aebab1de1e80
+scummvm no-content fb96b3e2b9e98848
+snes9x snes.sfc a0efd194537db54a
 stella atari2600.a26 d48adffaa518e641
 swanstation playstation.exe[swanstation_GPU_Renderer=OpenGL] 0b75a8db067a7e7e
 swanstation playstation.exe[swanstation_GPU_Renderer=Software] addc6790ab2e2594

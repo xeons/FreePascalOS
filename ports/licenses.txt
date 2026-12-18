@@ -57,9 +57,17 @@ FTL               # the FreeType Project licence: binaries must say they are bas
 CC-BY-4.0         # Creative Commons Attribution: copies and changes for any use, crediting the authors (RetroArch's menu pictures)
 Bitstream-Vera    # Bitstream Vera's font licence (DejaVu Sans): copies and changes, not sold alone, renamed when changed
 mplus             # the M+ fonts' licence: use, copy, change and distribute freely
+IJG               # the Independent JPEG Group's licence (libjpeg): copies and changes, credit in the documentation
+LicenseRef-Catharon  # the Catharon Open Source licence (FreeType's old autohinter, in ScummVM's AGS engine): any use, credit kept
 
 exception Autoconf-exception-3.0
 exception Bison-exception-2.2
 exception Classpath-exception-2.0
 exception GCC-exception-3.1
 exception LLVM-exception
+
+# Non-commercial licences (packages only; never on a system image).
+noncommercial LicenseRef-Snes9x                  # Snes9x: use, copy, modify, distribute for non-commercial purposes
+noncommercial LicenseRef-NonCommercial-Redistribution  # Genesis Plus GX's and PicoDrive's: not sold nor used commercially, modified sources published
+noncommercial LicenseRef-FBNeo                   # FinalBurn Neo: no profit, changes made public, the licence included verbatim
+noncommercial LicenseRef-MAME-0.78               # MAME 0.78's: not sold; derivative works with their full source freely available

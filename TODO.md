@@ -3863,7 +3863,8 @@ controllers: docs/architecture/game-controllers.md.
       DeSmuME (interpreter, recompiler, OpenGL), Mupen64Plus-Next
       (GLideN64 through the recompiler and the interpreter), TIC-80;
       git submodules as sources (`strip_top_folder`)
-- [ ] More open cores still: PPSSPP, Flycast, ScummVM, DOSBox Pure's
+- [x] ScummVM (a package: 160 MiB; its launcher tested without a game)
+- [ ] More open cores still: PPSSPP, Flycast, DOSBox Pure's
       3dfx Voodoo through OpenGL, Dolphin and MAME (long builds;
       packages only)
 - [ ] Mupen64Plus-Next's ParaLLEl-RDP (Vulkan) and Beetle PSX's Vulkan
@@ -3872,8 +3873,9 @@ controllers: docs/architecture/game-controllers.md.
 - [x] Cores under non-commercial licences: the `noncommercial` licence
       category in `ports/licenses.txt`, refused by install-to-image (and
       so by image.list and release images), with its ports-test
-- [ ] The non-commercial cores as packages: Snes9x, Genesis Plus GX,
-      PicoDrive, FinalBurn Neo, MAME 2003-Plus
+- [x] The non-commercial cores as packages: Snes9x, Genesis Plus GX,
+      PicoDrive (tested on the test content), FinalBurn Neo and MAME
+      2003-Plus (loaded only: no freely licensed arcade sets)
 - [x] OpenGL renderers: melonDS, Beetle PSX HW, DeSmuME, SwanStation and
       Mupen64Plus-Next on Mesa's libGL.so.1 (desktop OpenGL without GLX),
       libretro-run's contexts from EGL surfaceless; the test's `opengl`

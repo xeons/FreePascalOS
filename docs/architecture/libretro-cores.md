@@ -122,6 +122,16 @@ licences (Snes9x, Genesis Plus GX, PicoDrive, FinalBurn Neo, MAME
 `noncommercial` line in `ports/licenses.txt` lets a port carry it, and
 `install-to-image` refuses such a port or package, so no system or
 release image has one (docs/architecture/ports-packages.md).
+Five are ported so: Snes9x, Genesis Plus GX, PicoDrive (its SH-2
+recompiler asks for writable code), FinalBurn Neo and MAME 2003-Plus,
+under `LicenseRef-Snes9x`, `LicenseRef-NonCommercial-Redistribution`
+(Genesis Plus GX's and PicoDrive's shared terms), `LicenseRef-FBNeo` and
+`LicenseRef-MAME-0.78`. The test runs them from their ports' stages,
+as it does DeSmuME and ScummVM: Snes9x, Genesis Plus GX and PicoDrive on
+the test content (Genesis Plus GX without the state check: the test
+program writes the palette mid-line, and its state brings the processor
+back at another point in the line, the same on Linux), FinalBurn Neo
+and MAME 2003-Plus only loaded (no freely licensed arcade sets).
 
 ## The test frontend: libretro-run
 
@@ -212,6 +222,7 @@ VB) are only loaded (`--info`).
 | DeSmuME (desmume) | Nintendo DS | GPL-2.0-or-later | no (package) | gradient, state, recompiler, OpenGL |
 | Mupen64Plus-Next (mupen64plus-next) | Nintendo 64 | GPL-2.0 AND others | yes | RDP bands on GLideN64, recompiler and interpreter |
 | TIC-80 (tic-80) | TIC-80 carts | MIT AND others | yes | a Lua cart, sound |
+| ScummVM (scummvm) | adventure game engines | GPL-3.0-or-later AND others | no (package: 160 MiB) | its launcher without a game |
 
 melonDS, DeSmuME, SwanStation and Mupen64Plus-Next are also run with
 their OpenGL renderers. The cores on the system disk take about 90 MiB.
