@@ -25,7 +25,7 @@ license = "Zlib"
 license_files = ["LICENSE.md"]
 maintainer = "FreePascalOS ports"
 categories = ["graphics", "devel"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 The platform is src/fpos_*.c (fpos_platform.h, fpos_init.c,

@@ -24,7 +24,7 @@ license = "BSD-3-Clause"
 license_files = ["LICENSE.md"]
 maintainer = "FreePascalOS ports"
 categories = ["devel", "games"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64"]
 notes = """
 Built without LWJGL's Ant build (which needs a JDK on the build machine)

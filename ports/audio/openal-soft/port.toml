@@ -22,7 +22,7 @@ license = "LGPL-2.0-or-later"
 license_files = ["COPYING"]
 maintainer = "FreePascalOS ports"
 categories = ["audio", "devel"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 The backend is alc/backends/freepascalos.cpp, found by the build when

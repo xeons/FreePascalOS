@@ -17,7 +17,7 @@ license = "GPL-3.0-or-later"
 license_files = ["port:files/COPYING"]
 maintainer = "FreePascalOS ports"
 categories = ["devel"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64"]
 
 [dependencies]

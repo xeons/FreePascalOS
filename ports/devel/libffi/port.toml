@@ -17,7 +17,7 @@ license = "MIT"
 license_files = ["LICENSE"]
 maintainer = "FreePascalOS ports"
 categories = ["devel"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 The system lets no memory be writable and executable at once, and makes

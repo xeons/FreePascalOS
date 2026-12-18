@@ -969,8 +969,12 @@ each frame, so after the program gives the window a new surface
 (`EventResized` → `fpos_window_set_surface`) the next frame has the new
 size. Configurations: 32-bit BGRA and BGRX (the surface's $AARRGGBB),
 window and pbuffer, with depth and stencil, buffer age and swap with
-damage; the swap interval is accepted and ignored (there is no vsync to
-wait for yet). EGL's surfaceless platform
+damage. The swap interval (0 to 10, 1 by default) paces
+`eglSwapBuffers`: the display server tells no refresh yet, so a frame
+of interval N may be shown N sixtieths of a second after the last one
+(`fpos_pace_frame`, CLOCK_MONOTONIC; a frame late by a whole period
+starts the count again), and interval 0 does not wait - what GLFW's
+`glfwSwapInterval` and games' VSync setting ask for. EGL's surfaceless platform
 (`EGL_PLATFORM_SURFACELESS_MESA`) gives pbuffers and framebuffer objects
 without a display server.
 
