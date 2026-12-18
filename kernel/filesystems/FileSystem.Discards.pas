@@ -44,7 +44,10 @@
   wholly inside them, dirty or not.
 
   Volumes discard if their disk can (Io.BlockDevice) and the kernel
-  option discard=off is not given. fstrim (CallTrimVolume,
+  option discard=off is not given. A volume's batch lives as long as its
+  driver data: an unmount sends what is pending first, and the batch is
+  taken off the registry and freed when the gone volume's driver data
+  goes (DetachVolumeDiscards), as the TVolume record itself is kept. fstrim (CallTrimVolume,
   Processes.TrimCalls) discards all of a volume's free space: each
   driver walks its own free space and calls TrimFreeRange.
 }
@@ -71,6 +74,12 @@ procedure InitializeVolumeDiscards;
   its disk cannot discard or discard=off). }
 procedure AttachVolumeDiscards(Volume: PVolume);
 function VolumeDiscards(Volume: PVolume): Boolean;
+{ The volume is gone and its driver data given back (its lock held):
+  nothing more is queued for it, so its batch leaves the registry and is
+  freed, whatever it still holds dropped. }
+procedure DetachVolumeDiscards(Volume: PVolume);
+{ Volumes with a batch in the registry (for tests). }
+function RegisteredVolumeDiscardCount: Integer;
 
 { ByteCount bytes at ByteOffset of the volume were freed. AfterCommit:
   only once the running journal transaction commits. }
@@ -173,6 +182,40 @@ end;
 function VolumeDiscards(Volume: PVolume): Boolean;
 begin
   Result := Volume^.Discards <> nil;
+end;
+
+procedure DetachVolumeDiscards(Volume: PVolume);
+var
+  Discards: PVolumeDiscards;
+begin
+  Discards := DiscardsOf(Volume);
+  if Discards = nil then
+    Exit;
+  { SendAllVolumeDiscards holds the registry lock for as long as it uses
+    a batch, and the drivers queue with the volume lock held (ours): once
+    off the list nobody can reach it. }
+  AcquireMutex(RegistryLock);
+  RemoveListEntry(@Discards^.Link);
+  ReleaseMutex(RegistryLock);
+  Volume^.Discards := nil;
+  FreeKernelMemory(Discards);
+end;
+
+function RegisteredVolumeDiscardCount: Integer;
+var
+  Entry: PListEntry;
+begin
+  Result := 0;
+  if not IsInitialized then
+    Exit;
+  AcquireMutex(RegistryLock);
+  Entry := Registry.Next;
+  while Entry <> @Registry do
+  begin
+    Inc(Result);
+    Entry := Entry^.Next;
+  end;
+  ReleaseMutex(RegistryLock);
 end;
 
 { Sends the pending batch (discard lock held). }

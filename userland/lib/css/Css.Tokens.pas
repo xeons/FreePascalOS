@@ -105,6 +105,12 @@ type
 
 const
   OpenerKinds = [tkFunction, tkOpenParen, tkOpenSquare, tkOpenCurly];
+  { How deep the parsers follow nested blocks, rules, parentheses and
+    functions (style rules in style rules, @media in @media, :is() in
+    :is(), calc() in calc(), conditions in parentheses): deeper ones are
+    dropped as invalid, so a hostile sheet cannot exhaust the stack. No
+    real sheet comes near it. }
+  CssNestingLimit = 128;
 
 var
   EofToken: TCssToken;

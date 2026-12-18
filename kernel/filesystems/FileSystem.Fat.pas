@@ -29,6 +29,7 @@
 
   The work is split over several units:
     FileSystem.Fat.Structures   on-disk records
+    FileSystem.Fat.BootSector   the boot sector, its layout and backup
     FileSystem.Fat.Names        short and long names
     FileSystem.Fat.Volume       allocation table, clusters, directories
     FileSystem.Fat.Write        creating, writing, removing, renaming
@@ -57,15 +58,11 @@ uses
   Io.BlockDevice,
   Io.BlockCache,
   FileSystem.Fat.Structures,
+  FileSystem.Fat.BootSector,
   FileSystem.Fat.Names,
   FileSystem.Fat.Volume,
   FileSystem.Fat.Write,
   FileSystem.Fat.Attributes;
-
-const
-  { Clusters 2 .. $0FFFFFF6: from $0FFFFFF7 on, FAT32 entries mean "bad
-    cluster" and "end of chain". }
-  MaximumFat32Clusters = $0FFFFFF5;
 
 var
   Driver: TFileSystemDriver;
@@ -164,38 +161,11 @@ end;
 
 { --- Mounting -------------------------------------------------------- }
 
-function IsPowerOfTwo(Value: LongWord): Boolean;
-begin
-  Result := (Value <> 0) and ((Value and (Value - 1)) = 0);
-end;
-
-function ReadBootSector(Device: PBlockDevice; out BootSector: TBootSector;
-  out Signature: Word): Boolean;
-begin
-  Result := CachedRead(Device, 0, SizeOf(TBootSector), @BootSector) and
-    CachedRead(Device, BootSignatureOffset, 2, @Signature);
-end;
-
-function BootSectorLooksValid(const BootSector: TBootSector; Signature: Word): Boolean;
-begin
-  Result := (Signature = BootSignature) and
-    ((BootSector.JumpInstruction[0] = $EB) or (BootSector.JumpInstruction[0] = $E9)) and
-    (BootSector.BytesPerSector >= 512) and (BootSector.BytesPerSector <= 4096) and
-    IsPowerOfTwo(BootSector.BytesPerSector) and
-    IsPowerOfTwo(BootSector.SectorsPerCluster) and
-    (BootSector.ReservedSectorCount > 0) and
-    (BootSector.NumberOfFats > 0) and
-    ((BootSector.FatSize16 <> 0) or (BootSector.FatSize32 <> 0)) and
-    ((BootSector.TotalSectors16 <> 0) or (BootSector.TotalSectors32 <> 0));
-end;
-
 function FatProbe(Device: PBlockDevice): Boolean;
 var
-  BootSector: TBootSector;
-  Signature: Word;
+  Chosen: TChosenBootSector;
 begin
-  Result := ReadBootSector(Device, BootSector, Signature) and
-    BootSectorLooksValid(BootSector, Signature);
+  Result := ChooseBootSector(Device, Chosen) = StatusSuccess;
 end;
 
 procedure CopyLabel(const Source: array of Char; var Destination: array of Char);
@@ -240,143 +210,46 @@ begin
   end;
 end;
 
-procedure DetermineVariant(Fat: PFatVolume);
-begin
-  if Fat^.ClusterCount < 4085 then
-  begin
-    Fat^.Variant := FatVariant12;
-    Fat^.EndOfChainMinimum := $FF8;
-    Fat^.EndOfChainMarker := $FFF;
-  end
-  else if Fat^.ClusterCount < 65525 then
-  begin
-    Fat^.Variant := FatVariant16;
-    Fat^.EndOfChainMinimum := $FFF8;
-    Fat^.EndOfChainMarker := $FFFF;
-  end
-  else
-  begin
-    Fat^.Variant := FatVariant32;
-    Fat^.EndOfChainMinimum := $0FFFFFF8;
-    Fat^.EndOfChainMarker := $0FFFFFFF;
-  end;
-end;
-
-{ The allocation table must have an entry for every cluster, FAT32
-  cluster numbers must stay below the values that mean "end of chain" or
-  "bad", and the active table of a FAT32 volume that does not mirror its
-  tables must be one of them. Linux refuses such volumes too. }
-function GeometryIsConsistent(Fat: PFatVolume; const BootSector: TBootSector; FatSize: QWord): Boolean;
-var
-  EntryBytesNeeded: QWord;
-  Entries: QWord;
-begin
-  Entries := QWord(Fat^.ClusterCount) + 2;
-  case Fat^.Variant of
-    FatVariant12: EntryBytesNeeded := (Entries * 3 + 1) div 2;
-    FatVariant16: EntryBytesNeeded := Entries * 2;
-  else
-    EntryBytesNeeded := Entries * 4;
-  end;
-  Result := (Fat^.ClusterCount > 0) and (Fat^.ClusterCount <= MaximumFat32Clusters) and
-    (FatSize * Fat^.BytesPerSector >= EntryBytesNeeded);
-  if Result and (Fat^.Variant = FatVariant32) and ((BootSector.ExtendedFlags and $80) <> 0) then
-    Result := (BootSector.ExtendedFlags and $0F) < BootSector.NumberOfFats;
-end;
-
 function FatMount(Volume: PVolume): TFileSystemStatus;
 var
-  BootSector: TBootSector;
-  Signature: Word;
+  Chosen: TChosenBootSector;
   Fat: PFatVolume;
-  FatSize: QWord;
-  TotalSectors: QWord;
-  RootDirectorySectors: QWord;
-  FirstDataSector: QWord;
   LabelText: array[0..11] of Char;
   Root: PFatNode;
 begin
-  if not ReadBootSector(Volume^.Device, BootSector, Signature) then
-    Exit(StatusIoError);
-  if not BootSectorLooksValid(BootSector, Signature) then
-    Exit(StatusCorrupted);
+  Result := ChooseBootSector(Volume^.Device, Chosen);
+  if Result <> StatusSuccess then
+    Exit;
 
   Fat := PFatVolume(AllocateZeroedKernelMemory(SizeOf(TFatVolume)));
   if Fat = nil then
     Exit(StatusOutOfMemory);
-
-  if BootSector.FatSize16 <> 0 then
-    FatSize := BootSector.FatSize16
-  else
-    FatSize := BootSector.FatSize32;
-  if BootSector.TotalSectors16 <> 0 then
-    TotalSectors := BootSector.TotalSectors16
-  else
-    TotalSectors := BootSector.TotalSectors32;
-
-  Fat^.BytesPerSector := BootSector.BytesPerSector;
-  Fat^.BytesPerCluster := Fat^.BytesPerSector * BootSector.SectorsPerCluster;
-  Fat^.RootEntryCount := BootSector.RootEntryCount;
-  Fat^.NumberOfFats := BootSector.NumberOfFats;
-  Fat^.FatSizeInBytes := FatSize * Fat^.BytesPerSector;
-  Fat^.FirstFatOffset := QWord(BootSector.ReservedSectorCount) * Fat^.BytesPerSector;
-
-  RootDirectorySectors := (QWord(BootSector.RootEntryCount) * DirectoryEntrySize +
-    Fat^.BytesPerSector - 1) div Fat^.BytesPerSector;
-  FirstDataSector := BootSector.ReservedSectorCount + BootSector.NumberOfFats * FatSize +
-    RootDirectorySectors;
-  if FirstDataSector >= TotalSectors then
+  if not LayOutVolume(Fat, Chosen.BootSector, 0) then
   begin
     FreeKernelMemory(Fat);
     Exit(StatusCorrupted);
   end;
-  Fat^.ClusterCount := LongWord((TotalSectors - FirstDataSector) div BootSector.SectorsPerCluster);
-  DetermineVariant(Fat);
-  if not GeometryIsConsistent(Fat, BootSector, FatSize) then
-  begin
-    FreeKernelMemory(Fat);
-    Exit(StatusCorrupted);
-  end;
-
-  { FAT32 may mirror all tables or use just one active table. }
-  Fat^.MirrorFats := True;
-  Fat^.ActiveFat := 0;
-  if (Fat^.Variant = FatVariant32) and ((BootSector.ExtendedFlags and $80) <> 0) then
-  begin
-    Fat^.MirrorFats := False;
-    Fat^.ActiveFat := BootSector.ExtendedFlags and $0F;
-  end;
-  Fat^.RootDirectoryOffset := Fat^.FirstFatOffset + BootSector.NumberOfFats * Fat^.FatSizeInBytes;
-  Fat^.DataOffset := FirstDataSector * Fat^.BytesPerSector;
-  Fat^.RootCluster := BootSector.RootCluster;
 
   Volume^.DriverData := Fat;
-  Volume^.TotalBytes := TotalSectors * Fat^.BytesPerSector;
+  Volume^.TotalBytes := Fat^.TotalBytes;
+  Volume^.UsedBackupBootSector := Chosen.SectorNumber <> 0;
+  Fat^.BootSectorNumber := Chosen.SectorNumber;
 
   case Fat^.Variant of
     FatVariant12:
       begin
         CopyText(@Volume^.TypeName[0], 'fat12', FileSystemTypeNameLength);
-        CopyLabel(BootSector.VolumeLabel16, LabelText);
+        CopyLabel(Chosen.BootSector.VolumeLabel16, LabelText);
       end;
     FatVariant16:
       begin
         CopyText(@Volume^.TypeName[0], 'fat16', FileSystemTypeNameLength);
-        CopyLabel(BootSector.VolumeLabel16, LabelText);
+        CopyLabel(Chosen.BootSector.VolumeLabel16, LabelText);
       end;
   else
     begin
       CopyText(@Volume^.TypeName[0], 'fat32', FileSystemTypeNameLength);
-      CopyLabel(BootSector.VolumeLabel32, LabelText);
-      if BootSector.FileSystemInformationSector <> 0 then
-        Fat^.FileSystemInformationOffset := QWord(BootSector.FileSystemInformationSector) *
-          Fat^.BytesPerSector;
-      if not IsValidDataCluster(Fat, Fat^.RootCluster) then
-      begin
-        FreeKernelMemory(Fat);
-        Volume^.DriverData := nil;
-        Exit(StatusCorrupted);
-      end;
+      CopyLabel(Chosen.BootSector.VolumeLabel32, LabelText);
     end;
   end;
   CopyText(@Volume^.VolumeLabel[0], @LabelText[0], VolumeLabelLength);
@@ -391,6 +264,16 @@ begin
       Volume^.DriverData := nil;
       Exit;
     end;
+    { Mounted from the copy: the main boot sector is made whole again
+      (the copy is what the volume was formatted with, as Windows and
+      fsck.fat keep it). }
+    if Volume^.UsedBackupBootSector and
+       not RepairMainBootSector(Volume, Chosen.SectorNumber, Fat^.BytesPerSector) then
+    begin
+      FreeKernelMemory(Fat);
+      Volume^.DriverData := nil;
+      Exit(StatusIoError);
+    end;
   end;
 
   Root := CreateRootNode(Volume);
@@ -403,6 +286,18 @@ begin
   Volume^.RootNode := @Root^.Common;
   ReadLabelFromRootDirectory(Volume, Root);
   Result := StatusSuccess;
+end;
+
+{ Remounting writable: what mounting writable does. }
+function FatPrepareForWriting(Volume: PVolume): TFileSystemStatus;
+var
+  Fat: PFatVolume;
+begin
+  Fat := PFatVolume(Volume^.DriverData);
+  Result := CountFreeClusters(Volume);
+  if (Result = StatusSuccess) and Volume^.UsedBackupBootSector and
+     not RepairMainBootSector(Volume, Fat^.BootSectorNumber, Fat^.BytesPerSector) then
+    Result := StatusIoError;
 end;
 
 procedure FatUnmount(Volume: PVolume);
@@ -431,6 +326,7 @@ begin
   Driver.RenameNode := @FatRenameNode;
   Driver.Sync := @FatSync;
   Driver.TrimFreeSpace := @TrimFreeClusters;
+  Driver.PrepareForWriting := @FatPrepareForWriting;
   Driver.SetAttributes := @FatSetAttributes;
   Driver.GetFreeSpace := @FatGetFreeSpace;
   Driver.RemoveOpenNode := @FatRemoveOpenNode;

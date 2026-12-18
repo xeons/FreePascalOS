@@ -32,8 +32,11 @@
   When a writable volume is mounted, orphans left by a crash (or by
   another system) are processed: inodes without names are freed, and
   inodes that still have names (Linux puts files being truncated on the
-  list) lose the blocks past their size. The newer "orphan file" ext4
-  feature is not used.
+  list) lose the blocks past their size.
+
+  Volumes with the ext4 orphan file (FileSystem.Ext.OrphanFile) keep
+  their orphans in its slots instead (the classic list is still read at
+  mount, and used when the file is full).
 }
 unit FileSystem.Ext.Orphans;
 
@@ -63,7 +66,8 @@ uses
   FileSystem.Ext.Volume,
   FileSystem.Ext.Blocks,
   FileSystem.Ext.Directories,
-  FileSystem.Ext.Write;
+  FileSystem.Ext.Write,
+  FileSystem.Ext.OrphanFile;
 
 const
   SuperblockLastOrphanOffset = $E8;
@@ -103,6 +107,7 @@ var
   Parent: PExtNode;
   ExtNode: PExtNode;
   Head: LongWord;
+  Slot: LongWord;
 begin
   Ext := ExtVolumeOf(Node);
   Parent := PExtNode(Directory);
@@ -120,13 +125,22 @@ begin
   StampTimes(ExtNode, False);
   if InodeRecord(ExtNode)^.LinksCount = 0 then
   begin
-    { First on the list, before the old first. }
-    InodeRecord(ExtNode)^.DeletionTime := Head;
-    Result := WriteLastOrphan(Node^.Volume, ExtNode^.InodeNumber);
-    ExtNode^.IsOrphan := True;
-    ExtNode^.NextOrphan := PExtNode(Ext^.FirstOrphan);
-    Ext^.FirstOrphan := ExtNode;
     Node^.RemovalPending := True;
+    { In a free slot of the orphan file, or else first on the list,
+      before the old first. }
+    if FindFreeOrphanSlot(Node^.Volume, Slot) = StatusSuccess then
+    begin
+      Result := WriteOrphanSlot(Node^.Volume, Slot, ExtNode^.InodeNumber);
+      ExtNode^.OrphanSlot := Slot + 1;
+    end
+    else
+    begin
+      InodeRecord(ExtNode)^.DeletionTime := Head;
+      Result := WriteLastOrphan(Node^.Volume, ExtNode^.InodeNumber);
+      ExtNode^.IsOrphan := True;
+      ExtNode^.NextOrphan := PExtNode(Ext^.FirstOrphan);
+      Ext^.FirstOrphan := ExtNode;
+    end;
   end;
   WriteNodeInode(ExtNode);
   RefreshNodeInformation(ExtNode);
@@ -169,6 +183,11 @@ begin
   Ext := ExtVolumeOf(Node);
   ExtNode := PExtNode(Node);
   Result := StatusSuccess;
+  if ExtNode^.OrphanSlot <> 0 then
+  begin
+    Result := WriteOrphanSlot(Node^.Volume, ExtNode^.OrphanSlot - 1, 0);
+    ExtNode^.OrphanSlot := 0;
+  end;
   if ExtNode^.IsOrphan then
   begin
     Next := InodeRecord(ExtNode)^.DeletionTime;
@@ -317,6 +336,35 @@ begin
     Result := MaximumOrphansAtMount;
 end;
 
+{ Settles the orphans in the orphan file's slots and frees the slots;
+  Count goes up by their number. }
+function ProcessOrphanFile(Volume: PVolume; InodesCount: LongWord; var Count: LongWord): TFileSystemStatus;
+var
+  Slot: LongWord;
+  InodeNumber: LongWord;
+  Node: PExtNode;
+begin
+  Result := StatusSuccess;
+  Slot := 0;
+  while (Result = StatusSuccess) and (Slot < OrphanSlotCount(Volume)) do
+  begin
+    Result := ReadOrphanSlot(Volume, Slot, InodeNumber);
+    if (Result = StatusSuccess) and (InodeNumber <> 0) then
+    begin
+      { A number that names no ordinary inode is only dropped. }
+      if IsOrphanNumber(PExtVolume(Volume^.DriverData), InodesCount, InodeNumber) and
+         (LoadOrphan(Volume, InodeNumber, Node) = StatusSuccess) then
+      begin
+        SettleOrphan(Node);
+        FreeKernelMemory(Node);
+        Inc(Count);
+      end;
+      Result := WriteOrphanSlot(Volume, Slot, 0);
+    end;
+    Inc(Slot);
+  end;
+end;
+
 function ProcessOrphans(Volume: PVolume; out Count: LongWord): TFileSystemStatus;
 var
   InodesCount: LongWord;
@@ -346,6 +394,8 @@ begin
   end;
   if (Count > 0) or (InodeNumber <> 0) then
     Result := WriteLastOrphan(Volume, 0);
+  if Result = StatusSuccess then
+    Result := ProcessOrphanFile(Volume, InodesCount, Count);
 end;
 
 end.

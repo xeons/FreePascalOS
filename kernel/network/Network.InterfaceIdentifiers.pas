@@ -67,7 +67,7 @@ function MakeTemporaryInterfaceIdentifier(RandomBits: QWord; out Identifier: TIn
 implementation
 
 uses
-  Network.Sha256;
+  Cryptography.Sha256;
 
 function IsReservedInterfaceIdentifier(constref Identifier: TInterfaceIdentifier): Boolean;
 var

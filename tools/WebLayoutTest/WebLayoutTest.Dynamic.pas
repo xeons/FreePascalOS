@@ -32,13 +32,14 @@ procedure CheckIncrementalLayout;
 procedure CheckStateInvalidation;
 procedure CheckOverflowChanges;
 procedure CheckHitTesting;
+procedure CheckScriptDeepTree;
 
 implementation
 
 uses
   SysUtils, TestChecks, Web.Dom, Web.Atoms, Web.Html.Serializer, Web.Layout.Document, Web.Layout.Dump,
   Web.Layout.Dispatch, Web.Layout.Boxes, Web.Layout.Resources, Web.Paint.Painter, Css.ElementAdapter, Css.Parser,
-  Css.Stylesheets, Image.Model, WebLayoutTest.Pages;
+  Css.Stylesheets, Image.Model, Drawing.Surfaces, Drawing.Rectangles, Drawing.Colors, WebLayoutTest.Pages;
 
 const
   DynamicPage =
@@ -376,6 +377,46 @@ begin
     Hit := Painter.HitTest(120, 10);
     Check((Hit.Element <> nil) and (Hit.Element.Id = 'c'), 'hit test: scrolled viewport');
   finally
+    Painter.Free;
+    FreeLayout(Layout, Document);
+  end;
+end;
+
+{ A tree script nests deeper than the parser ever does (a hostile
+  page's): it is styled, laid out and painted only to the parser's depth,
+  without exhausting the stack; what is within that depth still renders. }
+procedure CheckScriptDeepTree;
+const
+  Depth = 30000;
+var
+  Document: TDocument;
+  Layout: TDocumentLayout;
+  Painter: TDocumentPainter;
+  Parent, Child, Shallow: TElement;
+  Index: Integer;
+  Surface: TSurface;
+begin
+  Layout := LayoutText('<!doctype html><body style="margin:0"><div id=top></div>', 400, Document);
+  Painter := TDocumentPainter.Create(Layout);
+  CreateSurface(Surface, 400, 300, ColorWhite);
+  try
+    Parent := Document.GetElementById('top');
+    Shallow := nil;
+    for Index := 1 to Depth do
+    begin
+      Child := Document.CreateElement('div');
+      Parent.AppendChild(Child);
+      if Index = 10 then
+        Shallow := Child;
+      Parent := Child;
+    end;
+    Parent.AppendChild(Document.CreateTextNode('deepest'));
+    Layout.Update;
+    Painter.Paint(Surface, MakeRectangle(0, 0, 400, 300));
+    Check(Layout.BoxOf(Shallow) <> nil, 'deep tree: elements within the parser''s depth have boxes');
+    Check(Layout.BoxOf(Parent) = nil, 'deep tree: the ones script nested deeper are not rendered');
+  finally
+    FreeSurface(Surface);
     Painter.Free;
     FreeLayout(Layout, Document);
   end;

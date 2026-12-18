@@ -68,6 +68,9 @@ const
   FileChangeWatchedItemMoved = WatchChangeWatchedItemMoved;
   FileChangeVolumeGone = WatchChangeVolumeGone;
   FileChangeOverflow = WatchChangeOverflow;
+  { Something mounted below a subtree watch was unmounted (Name: its
+    mount point). }
+  FileChangeUnmounted = WatchChangeUnmounted;
 
   { Room for a full read: the most a watch hands out at once. }
   FileChangeBufferSize = 8192;
@@ -161,6 +164,7 @@ begin
     FileChangeWatchedItemRemoved: Result := 'watched item removed';
     FileChangeWatchedItemMoved: Result := 'watched item moved';
     FileChangeVolumeGone: Result := 'volume gone';
+    FileChangeUnmounted: Result := 'unmounted';
     FileChangeOverflow: Result := 'overflow';
   else
     Result := 'unknown';

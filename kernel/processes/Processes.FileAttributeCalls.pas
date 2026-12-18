@@ -57,6 +57,7 @@ uses
   Kernel.WallClock,
   Kernel.Mutex,
   FileSystem.Files,
+  FileSystem.MountViews,
   FileSystem.Security,
   Io.BlockDevice,
   Processes.Process,
@@ -85,11 +86,27 @@ end;
 procedure ConvertAttributeChanges(const UserChanges: TAbiAttributeChanges; out Changes: TAttributeChanges);
 const
   NanosecondsPerSecond = 1000000000;
+  NowFlags = ChangeFieldTimesAreNow or ChangeFieldAccessTimeIsNow or ChangeFieldModificationTimeIsNow;
 var
   Now: Int64;
+  Fields: LongWord;
+  AccessIsNow: Boolean;
+  ModificationIsNow: Boolean;
 begin
-  { The Abi field flags have the same values as the VFS ones. }
-  Changes.Fields := UserChanges.Fields;
+  Fields := UserChanges.Fields;
+  { A time marked "now" is changed, whether or not its field was given. }
+  if (Fields and ChangeFieldAccessTimeIsNow) <> 0 then
+    Fields := Fields or ChangeFieldAccessTime;
+  if (Fields and ChangeFieldModificationTimeIsNow) <> 0 then
+    Fields := Fields or ChangeFieldModificationTime;
+  AccessIsNow := ((Fields and ChangeFieldAccessTime) <> 0) and
+    ((Fields and (ChangeFieldTimesAreNow or ChangeFieldAccessTimeIsNow)) <> 0);
+  ModificationIsNow := ((Fields and ChangeFieldModificationTime) <> 0) and
+    ((Fields and (ChangeFieldTimesAreNow or ChangeFieldModificationTimeIsNow)) <> 0);
+
+  { The Abi field flags have the same values as the VFS ones; the "now"
+    markers are taken care of here. }
+  Changes.Fields := Fields and not NowFlags;
   Changes.Mode := UserChanges.Mode;
   Changes.OwnerId := UserChanges.OwnerId;
   Changes.GroupId := UserChanges.GroupId;
@@ -97,20 +114,29 @@ begin
   Changes.AccessTime := UserChanges.AccessTime;
   Changes.ModificationNanoseconds := 0;
   Changes.AccessNanoseconds := 0;
-  if (UserChanges.Fields and ChangeFieldNanoseconds) <> 0 then
+  if (Fields and ChangeFieldNanoseconds) <> 0 then
   begin
     Changes.ModificationNanoseconds := UserChanges.ModificationNanoseconds mod NanosecondsPerSecond;
     Changes.AccessNanoseconds := UserChanges.AccessNanoseconds mod NanosecondsPerSecond;
   end;
-  Changes.TimesAreNow := (UserChanges.Fields and ChangeFieldTimesAreNow) <> 0;
-  if Changes.TimesAreNow then
+  { Anyone who may write the file may set its times to now, provided
+    every time changed is "now" (and something is). }
+  Changes.TimesAreNow := (AccessIsNow or ModificationIsNow) and
+    (AccessIsNow = ((Fields and ChangeFieldAccessTime) <> 0)) and
+    (ModificationIsNow = ((Fields and ChangeFieldModificationTime) <> 0));
+  if not (AccessIsNow or ModificationIsNow) then
+    Exit;
+  Now := WallClockNanoseconds;
+  Changes.Fields := Changes.Fields or ChangeFieldNanoseconds;
+  if ModificationIsNow then
   begin
-    Now := WallClockNanoseconds;
-    Changes.Fields := (Changes.Fields and not ChangeFieldTimesAreNow) or ChangeFieldNanoseconds;
     Changes.ModificationTime := Now div NanosecondsPerSecond;
     Changes.ModificationNanoseconds := LongWord(Now mod NanosecondsPerSecond);
-    Changes.AccessTime := Changes.ModificationTime;
-    Changes.AccessNanoseconds := Changes.ModificationNanoseconds;
+  end;
+  if AccessIsNow then
+  begin
+    Changes.AccessTime := Now div NanosecondsPerSecond;
+    Changes.AccessNanoseconds := LongWord(Now mod NanosecondsPerSecond);
   end;
 end;
 
@@ -168,12 +194,12 @@ begin
 end;
 
 { The volume a kernel path leads to, through mount points ("/" names
-  no volume). }
-function VolumeOfKernelPath(Path: PChar): PVolume;
+  no volume), and the view of it the path came through. }
+function VolumeOfKernelPath(Path: PChar; out View: TMountView): PVolume;
 var
   RelativePath: TPathBuffer;
 begin
-  if LocatePath(Path, True, Result, @RelativePath[0], SizeOf(RelativePath)) <> StatusSuccess then
+  if LocatePath(Path, True, Result, View, @RelativePath[0], SizeOf(RelativePath)) <> StatusSuccess then
     Result := nil;
 end;
 
@@ -182,16 +208,20 @@ var
   KernelPath: PPathBuffer;
   Information: TAbiVolumeInformation;
   Volume: PVolume;
+  View: TMountView;
   Error: LongInt;
 begin
   Error := FetchKernelPath(PathAddress, KernelPath);
   if Error <> ErrorNone then
     Exit(Failure(Error));
-  Volume := VolumeOfKernelPath(@KernelPath^[0]);
+  Volume := VolumeOfKernelPath(@KernelPath^[0], View);
   FreeKernelMemory(KernelPath);
   if Volume = nil then
     Exit(Failure(ErrorNotFound));
   FillVolumeInformation(Volume, Information);
+  { What is seen there may be read-only for that mount alone. }
+  if ViewIsReadOnly(View) then
+    Information.IsReadOnly := 1;
   Result := -Int64(CopyToUser(InformationAddress, @Information, SizeOf(Information)));
 end;
 

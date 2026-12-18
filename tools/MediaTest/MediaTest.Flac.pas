@@ -240,6 +240,57 @@ begin
   end;
 end;
 
+{ A seek table whose points have offsets past 63 bits (negative as
+  Int64): a seek must land on a real frame, not hang searching from a
+  negative position. }
+procedure CheckDamagedSeekTable(const Directory, FlacName: string);
+var
+  Data: TBytes;
+  Source: TFileStream;
+  Demuxer: TFlacDemuxer;
+  Packet: TMediaPacket;
+  Position, BlockLength, Index: Integer;
+  Last, Patched, Read: Boolean;
+begin
+  Source := TFileStream.Create(FixturePath(Directory, FlacName), fmOpenRead or fmShareDenyNone);
+  try
+    Data := nil;
+    SetLength(Data, Source.Size);
+    Source.ReadBuffer(Data[0], Length(Data));
+  finally
+    Source.Free;
+  end;
+  Patched := False;
+  Position := 4;
+  repeat
+    Last := (Data[Position] and $80) <> 0;
+    BlockLength := (Data[Position + 1] shl 16) or (Data[Position + 2] shl 8) or Data[Position + 3];
+    if (Data[Position] and $7F) = 3 then
+      for Index := 0 to BlockLength div 18 - 1 do
+      begin
+        { Sample 0, offset $80000000000000xx. }
+        FillChar(Data[Position + 4 + Index * 18], 8, 0);
+        Data[Position + 4 + Index * 18 + 8] := $80;
+        Patched := True;
+      end;
+    Inc(Position, 4 + BlockLength);
+  until Last or (Position + 4 > Length(Data));
+  if not Patched then
+  begin
+    Check(False, 'flac fixture ' + FlacName + ' has a seek table');
+    Exit;
+  end;
+  Demuxer := TFlacDemuxer.Create(TBytesStream.Create(Data), True);
+  try
+    Demuxer.Open;
+    Demuxer.SeekTo(0);
+    Read := Demuxer.ReadPacket(Packet) and (Packet.PresentationTime = 0);
+  finally
+    Demuxer.Free;
+  end;
+  Check(Read, 'flac seek table offsets past 63 bits are ignored');
+end;
+
 procedure RunFlacTests(const FixtureRoot: string);
 var
   Directory: string;
@@ -267,7 +318,10 @@ begin
     if FlacCount = 0 then
       WriteLn('skip flac: no fixtures (no flac on the host)')
     else
+    begin
       CheckDamagedFrames(Directory, 's16-stereo-44100.flac');
+      CheckDamagedSeekTable(Directory, 's16-stereo-44100.flac');
+    end;
   finally
     Lines.Free;
   end;

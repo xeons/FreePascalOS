@@ -56,7 +56,7 @@ X11 or Wayland. `glfwGetVersionString` says "FreePascalOS".
   want; raw mouse motion is supported (the deltas are raw).
 - `fpos_keys.c`: the scan code table, and key names from the keyboard
   layout: `glfwGetKeyName` asks the kernel what the key types at the plain
-  level (`CallDescribeKeyCharacter`, 321; a German layout's Y key is
+  level (`CallDescribeKeyCharacter`, 322; a German layout's Y key is
   named "z"), dead keys without their flag.
 - `fpos_monitor.c`: displays and their modes, positions and work areas,
   content scale; gamma ramps are not available.

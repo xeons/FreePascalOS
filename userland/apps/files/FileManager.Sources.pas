@@ -236,7 +236,7 @@ begin
     MountIndex := 0;
     while GetMountDescription(MountIndex, Mount) do
     begin
-      if (Mount.Name = Name) and Mount.IsAtDirectory then
+      if (Mount.Name = Name) and Mount.IsAtDirectory and not Mount.IsBindMount then
         Entry.FullPath := Mount.MountPoint;
       Inc(MountIndex);
     end;

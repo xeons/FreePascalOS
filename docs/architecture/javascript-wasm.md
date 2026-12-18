@@ -729,7 +729,11 @@ cannot match empty compiled to splits without a counter).
 `Js.RegExpCompiler` ties them together; a search skips the positions
 where no match can begin (`Js.RegExpStartFilter`: first characters, ^
 anchor, a prefix of exactly compared characters), and compiled
-programs are shared by pattern and flags (`Js.RegExpCache`).
+programs are shared by pattern and flags (`Js.RegExpCache`). The
+parser, the code generator and freeing the tree all recurse, so groups
+nested past 500 levels are a syntax error; JSON.parse and JSON.stringify
+likewise raise a RangeError past 5000 levels of arrays and objects
+(`JsonNestingLimit`) instead of overflowing the stack.
 
 The whole ECMAScript 2025 pattern grammar with Annex B's leniency
 without u or v: named groups (names with escapes, duplicates in other

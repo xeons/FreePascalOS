@@ -24,7 +24,9 @@
   Sets the access and modification times of each FILE to now (or to the
   given time), creating it if it does not exist (unless -c). -a changes
   only the access time, -m only the modification time. DATE uses the
-  forms of Util.Dates; STAMP is [[CC]YY]MMDDhhmm[.ss].
+  forms of Util.Dates; STAMP is [[CC]YY]MMDDhhmm[.ss]. Times are set to
+  the nanosecond (-r copies the reference file's exactly, "now" is the
+  kernel's clock), as far as the file system keeps them.
 }
 program touch;
 
@@ -37,6 +39,7 @@ uses
   Runtime.Time,
   Sys.Errors,
   Sys.Files,
+  Sys.Mounts,
   Sys.Time,
   Util.CommandLine,
   Util.Dates,
@@ -69,9 +72,8 @@ var
   FollowLinks: Boolean;
   ChangeAccess: Boolean;
   ChangeModification: Boolean;
-  AccessTime: TUnixTime;
-  ModificationTime: TUnixTime;
-  UseNow: Boolean;
+  AccessTime: TFileTimeSetting;
+  ModificationTime: TFileTimeSetting;
 
 { Creates Path if needed and sets its times; False after reporting a
   failure. }
@@ -93,10 +95,7 @@ begin
     end;
     CloseFile(Handle);
   end;
-  if UseNow then
-    Error := SetFileTimesToNow(PChar(Path), ChangeModification, ChangeAccess, FollowLinks)
-  else
-    Error := SetFileTimes(PChar(Path), ModificationTime, AccessTime, FollowLinks);
+  Error := SetFileTimesPrecisely(PChar(Path), AccessTime, ModificationTime, FollowLinks);
   if Error <> ErrorNone then
   begin
     ReportError(Error, Format('setting times of ''%s''', [Path]));
@@ -108,20 +107,18 @@ var
   CommandLine: TCommandLine;
   Code: Integer;
   Value: string;
-  Information: TFileInformation;
+  ReferenceTimes: TFileTimes;
   Operand: string;
   Error: LongInt;
   ExitStatus: LongInt;
   Time: TUnixTime;
 begin
-  UseNow := True;
   NoCreate := False;
   FollowLinks := True;
   ChangeAccess := False;
   ChangeModification := False;
-  Time := CurrentTime;
-  AccessTime := Time;
-  ModificationTime := Time;
+  AccessTime := FileTimeNowSetting;
+  ModificationTime := FileTimeNowSetting;
   CommandLine := TCommandLine.Create([
     CommandOption('a', '', False, OptionAccessOnly),
     CommandOption('c', 'no-create', False, OptionNoCreate),
@@ -137,11 +134,10 @@ begin
       OptionNoCreate: NoCreate := True;
       OptionDate:
         begin
-          UseNow := False;
           if not ParseDateText(Value, Time) then
             Fail(1, Format('invalid date format ''%s''', [Value]));
-          AccessTime := Time;
-          ModificationTime := Time;
+          AccessTime := FileTimeGivenSetting(Time);
+          ModificationTime := AccessTime;
         end;
       OptionNoDereference:
         begin
@@ -151,20 +147,19 @@ begin
       OptionModificationOnly: ChangeModification := True;
       OptionReference:
         begin
-          UseNow := False;
-          Error := GetFileInformation(PChar(Value), Information);
+          Error := GetFileTimes(Value, True, ReferenceTimes);
           if Error <> ErrorNone then
             FailWithError(1, Error, Format('failed to get attributes of ''%s''', [Value]));
-          AccessTime := Information.AccessTime;
-          ModificationTime := Information.ModificationTime;
+          AccessTime := FileTimeGivenSetting(ReferenceTimes.Access.Seconds, ReferenceTimes.Access.Nanoseconds);
+          ModificationTime := FileTimeGivenSetting(ReferenceTimes.Modification.Seconds,
+            ReferenceTimes.Modification.Nanoseconds);
         end;
       OptionStamp:
         begin
-          UseNow := False;
           if not ParseTouchStamp(Value, Time) then
             Fail(1, Format('invalid date format ''%s''', [Value]));
-          AccessTime := Time;
-          ModificationTime := Time;
+          AccessTime := FileTimeGivenSetting(Time);
+          ModificationTime := AccessTime;
         end;
     end;
   { Neither -a nor -m: change both. }
@@ -174,9 +169,9 @@ begin
     ChangeModification := True;
   end;
   if not ChangeAccess then
-    AccessTime := -1;
+    AccessTime := FileTimeUnchangedSetting;
   if not ChangeModification then
-    ModificationTime := -1;
+    ModificationTime := FileTimeUnchangedSetting;
   if CommandLine.OperandCount = 0 then
     FailWithUsageHint('missing file operand');
 

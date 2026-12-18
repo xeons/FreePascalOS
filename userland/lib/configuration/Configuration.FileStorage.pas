@@ -222,7 +222,10 @@ begin
   if Result <> ErrorNone then
     Exit;
   NewFile := NewGroupFile(Group);
-  Handle := OpenFile(PChar(NewFile), OpenWrite or OpenCreate or OpenTruncate);
+  { A new file of our own, never one left behind that another program
+    may have open already (it would read what is written next). }
+  RemovePath(PChar(NewFile));
+  Handle := OpenFile(PChar(NewFile), OpenWrite or OpenCreate or OpenExclusive);
   if Handle < 0 then
     Exit(LongInt(-Handle));
   { The mode before the text, so it is never readable by others. }

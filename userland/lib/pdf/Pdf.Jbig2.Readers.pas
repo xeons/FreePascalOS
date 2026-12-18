@@ -69,8 +69,6 @@ function ReadBit(var Reader: TJbig2BitReader): LongInt; inline;
 function ReadBits(var Reader: TJbig2BitReader; Count: LongInt): LongWord;
 { Skips what is left of the byte being read. }
 procedure AlignBitReader(var Reader: TJbig2BitReader);
-{ The first byte not yet (wholly or partly) read. }
-function BitReaderBytePosition(constref Reader: TJbig2BitReader): SizeInt;
 
 implementation
 
@@ -164,13 +162,6 @@ begin
     Reader.Bit := 0;
     Inc(Reader.Position);
   end;
-end;
-
-function BitReaderBytePosition(constref Reader: TJbig2BitReader): SizeInt;
-begin
-  Result := Reader.Position;
-  if Reader.Bit <> 0 then
-    Inc(Result);
 end;
 
 end.

@@ -47,6 +47,12 @@ interface
 uses
   Web.Dom, Css.Atoms, Css.Declarations, Css.ElementAdapter, Css.ComputedStyle;
 
+const
+  { The deepest elements styled (and so laid out and painted): as deep
+    as the HTML parser nests (Web.Html.TreeBuilder's MaximumTreeDepth);
+    deeper ones, which only script makes, are not rendered. }
+  MaximumStyledDepth = 512;
+
 type
   TNodeDataFlag = (
     { The element's own style must be computed again. }
@@ -212,8 +218,16 @@ begin
 end;
 
 procedure MarkAnimationDirty(Node: TNode);
+var
+  Data: PNodeData;
 begin
-  Include(NodeDataOf(Node)^.Flags, ndAnimationDirty);
+  { No data: nothing styled the element yet (its first style takes the
+    animations in) or nothing styles its document; data made here would
+    outlive it. }
+  Data := ExistingNodeData(Node);
+  if Data = nil then
+    Exit;
+  Include(Data^.Flags, ndAnimationDirty);
   MarkAncestors(Node, ndDescendantStyleDirty);
 end;
 

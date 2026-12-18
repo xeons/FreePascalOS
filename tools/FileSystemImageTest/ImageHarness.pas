@@ -62,15 +62,43 @@ type
     BytesFilled: QWord;
     FillStatus: TFileSystemStatus;
     FreeAfterFill: QWord;
+    { The driver mounted from the backup boot sector the first time, and
+      the second time (after a writable mount repaired the main one). }
+    UsedBackupBootSector: Boolean;
+    UsedBackupBootSectorAgain: Boolean;
   end;
+
+  { A named piece of work for one image (ExtScenarios), run after the
+    writing pass; it notes what fails in Outcome. }
+  TImageScenario = procedure(Volume: PVolume; var Outcome: TImageOutcome);
 
 var
   { The writing pass also fills the volume with one file until a write
     is refused (and removes it). }
   FillVolume: Boolean = False;
+  { Run after the writing pass, if set. }
+  Scenario: TImageScenario = nil;
+  { Every mount is made read-only first, walked, then made writable
+    with the driver's PrepareForWriting (as a remount does), whose
+    failure is noted as an error. }
+  RemountWritable: Boolean = False;
 
-{ Image is copied: the drivers write to the copy. }
+{ Image is copied: the drivers write to the copy, which is returned in
+  Final (after the second mount). }
+var
+  { A second device (an ext journal device) listed with the image's
+    while it runs, if not empty; RunImageKeeping leaves what it holds
+    afterwards in CompanionFinal. }
+  CompanionImage: TBytes;
+  CompanionFinal: TBytes;
+
 function RunImage(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome): Boolean;
+function RunImageKeeping(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome;
+  out Final: TBytes): Boolean;
+
+{ Notes a status in Outcome: the first failure, and whether the volume
+  was found corrupted. }
+procedure NoteOutcomeStatus(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 
 implementation
 
@@ -100,14 +128,19 @@ type
   end;
   PWalker = ^TWalker;
 
-procedure NoteStatus(Walker: PWalker; Status: TFileSystemStatus);
+procedure NoteOutcomeStatus(var Outcome: TImageOutcome; Status: TFileSystemStatus);
 begin
   if (Status = StatusSuccess) or (Status = StatusEndOfDirectory) then
     Exit;
-  if Walker^.Outcome^.FirstError = StatusSuccess then
-    Walker^.Outcome^.FirstError := Status;
+  if Outcome.FirstError = StatusSuccess then
+    Outcome.FirstError := Status;
   if Status = StatusCorrupted then
-    Walker^.Outcome^.SawCorrupted := True;
+    Outcome.SawCorrupted := True;
+end;
+
+procedure NoteStatus(Walker: PWalker; Status: TFileSystemStatus);
+begin
+  NoteOutcomeStatus(Walker^.Outcome^, Status);
 end;
 
 procedure ReadWholeFile(Walker: PWalker; Node: PNode);
@@ -292,14 +325,50 @@ begin
   Result := False;
 end;
 
+{ Walks a volume mounted read-only, then makes it writable as a remount
+  does (FileSystem.Volumes.RemountVolume). }
+procedure MakeWritable(Volume: PVolume; var Outcome: TImageOutcome);
+var
+  Walker: PWalker;
+  Status: TFileSystemStatus;
+begin
+  New(Walker);
+  try
+    Walker^.Volume := Volume;
+    Walker^.Outcome := @Outcome;
+    WalkDirectory(Walker, Volume^.RootNode, 0);
+  finally
+    Dispose(Walker);
+  end;
+  if Assigned(Volume^.Driver^.PrepareForWriting) then
+    Status := Volume^.Driver^.PrepareForWriting(Volume)
+  else
+    Status := StatusUnsupported;
+  NoteOutcomeStatus(Outcome, Status);
+  if Status <> StatusSuccess then
+  begin
+    WriteLn('  remount: ', FileSystemStatusText(Status));
+    Exit;
+  end;
+  Volume^.IsReadOnly := False;
+  Volume^.HasBeenWritable := True;
+end;
+
 procedure MountAndWalk(Volume: PVolume; DoWrites: Boolean; var Outcome: TImageOutcome);
 var
   Walker: PWalker;
 begin
+  if RemountWritable then
+    Volume^.IsReadOnly := True;
   Outcome.Mounted := MountWithFirstDriver(Volume, Outcome);
   if not Outcome.Mounted then
     Exit;
+  { As the VFS notes it when it lists the volume. }
+  Volume^.HasBeenWritable := not Volume^.IsReadOnly;
+  if RemountWritable then
+    MakeWritable(Volume, Outcome);
   Outcome.IsReadOnly := Volume^.IsReadOnly;
+  Outcome.UsedBackupBootSector := Volume^.UsedBackupBootSector;
   New(Walker);
   try
     Walker^.Volume := Volume;
@@ -310,6 +379,8 @@ begin
       ExerciseWriting(Walker);
       if FillVolume then
         ExerciseFilling(Walker);
+      if Assigned(Scenario) then
+        Scenario(Volume, Outcome);
       WalkDirectory(Walker, Volume^.RootNode, 0);
     end;
   finally
@@ -351,6 +422,7 @@ begin
     Outcome.MountStatus := Again.MountStatus;
   end;
   Outcome.IsReadOnly := Outcome.IsReadOnly or Again.IsReadOnly;
+  Outcome.UsedBackupBootSectorAgain := Again.UsedBackupBootSector;
   if Outcome.FirstError = StatusSuccess then
     Outcome.FirstError := Again.FirstError;
   Outcome.SawCorrupted := Outcome.SawCorrupted or Again.SawCorrupted;
@@ -358,7 +430,16 @@ end;
 
 function RunImage(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome): Boolean;
 var
+  Final: TBytes;
+begin
+  Result := RunImageKeeping(Image, DoWrites, Outcome, Final);
+end;
+
+function RunImageKeeping(const Image: TBytes; DoWrites: Boolean; out Outcome: TImageOutcome;
+  out Final: TBytes): Boolean;
+var
   Device: TBlockDevice;
+  Companion: TBlockDevice;
   Volume: TVolume;
   Leaked: Integer;
 begin
@@ -370,6 +451,17 @@ begin
   GetMem(Device.Image, Length(Image) + 1);
   if Length(Image) > 0 then
     Move(Image[0], Device.Image^, Length(Image));
+  FillChar(Companion, SizeOf(Companion), 0);
+  Companion.BlockSize := SectorSize;
+  Companion.BlockCount := Length(CompanionImage) div SectorSize;
+  GetMem(Companion.Image, Length(CompanionImage) + 1);
+  if Length(CompanionImage) > 0 then
+  begin
+    Move(CompanionImage[0], Companion.Image^, Length(CompanionImage));
+    SetBlockDevices([@Device, @Companion]);
+  end
+  else
+    SetBlockDevices([@Device]);
   FillChar(Volume, SizeOf(Volume), 0);
   Volume.Device := @Device;
   Volume.Name := 'image';
@@ -378,6 +470,9 @@ begin
 
   OperationCount := 0;
   OperationLimit := OperationsPerImage;
+  { Scenarios do far more than the walk (thousands of files). }
+  if Assigned(Scenario) then
+    OperationLimit := OperationsPerImage * 30;
   try
     MountAndWalk(@Volume, DoWrites, Outcome);
     { What the first mount wrote must leave a volume that mounts again
@@ -397,7 +492,15 @@ begin
   Leaked := ForgetKernelHeap;
   if (Outcome.Fault = '') and (Leaked > 0) then
     Outcome.Fault := IntToStr(Leaked) + ' kernel heap blocks leaked';
+  SetLength(Final, Length(Image));
+  if Length(Image) > 0 then
+    Move(Device.Image^, Final[0], Length(Image));
   FreeMem(Device.Image);
+  SetLength(CompanionFinal, Length(CompanionImage));
+  if Length(CompanionImage) > 0 then
+    Move(Companion.Image^, CompanionFinal[0], Length(CompanionImage));
+  FreeMem(Companion.Image);
+  SetBlockDevices([]);
   Result := Outcome.Fault = '';
 end;
 

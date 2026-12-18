@@ -26,8 +26,10 @@
     * owners and modes of formats without them (FileSystem.OwnerMapping):
       the masks, the read-only attribute on files but not folders;
     * the mount table (FileSystem.MountTable): finding a mount by its
-      directory and by its volume, the top of a chain, cycles detected,
-      the paths of nested mounts, a full table, removal;
+      directory (in its namespace and view) and by its volume, the top
+      of a chain, cycles detected, bind mounts as views of their own,
+      propagation (peers, slaves, slaves of shared slaves, the groups of
+      copies, the changes), a full table, removal;
     * the mount table file (Sys.MountTable): fields, comments, noauto
       and nofail taken out of the options, defaults, wrong lines.
 
@@ -135,64 +137,176 @@ begin
   Check(ModeMeansReadOnly($124) and not ModeMeansReadOnly($1A4), 'driver modes');
 end;
 
+function AddRecord(var Table: TMountTable; Kind: TMountKind; Namespace, Parent: Pointer;
+  ParentMount: PMountRecord; NodeNumber: QWord; Child: Pointer): PMountRecord;
+begin
+  Result := NewMountRecord(Table, Kind, Namespace);
+  if Result = nil then
+    Exit;
+  Result^.Parent := Parent;
+  Result^.ParentMount := ParentMount;
+  Result^.MountPointNumber := NodeNumber;
+  Result^.Child := Child;
+end;
+
+function ListHolds(const List: TMountRecordList; MountRecord: PMountRecord): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to List.Count - 1 do
+    if List.Items[Index] = MountRecord then
+      Exit(True);
+  Result := False;
+end;
+
 procedure TestTable;
 var
   Table: TMountTable;
+  Initial: Integer;
+  Other: Integer;
   System: Integer;
   Memory: Integer;
   Usb: Integer;
-  Other: Integer;
-  MountPoint: Integer;
+  Spare: Integer;
   First: PMountRecord;
   Second: PMountRecord;
-  Path: array[0..MaximumMountPathBytes - 1] of Char;
+  Bind: PMountRecord;
+  Copy: PMountRecord;
+  Generation: QWord;
   Joined: array[0..MaximumMountPathBytes - 1] of Char;
   Index: Integer;
   Full: Boolean;
+  Targets: TMountRecordList;
+  PeerGroup: LongWord;
+  MasterGroup: LongWord;
 begin
   InitializeMountTable(Table);
-  First := AddMount(Table, @System, @MountPoint, 12, @Memory, @System, '/tmp');
+  First := AddRecord(Table, MountKindVolume, @Initial, @System, nil, 12, @Memory);
   Check(First <> nil, 'adding a mount');
-  Check(FindMountAt(Table, @System, 12) = First, 'found by its directory');
-  Check(FindMountAt(Table, @System, 13) = nil, 'another directory');
-  Check(FindMountAt(Table, @Memory, 12) = nil, 'another volume');
-  Check(FindMountOf(Table, @Memory) = First, 'found by its volume');
-  Check(TopVolumeOf(Table, @Memory) = @System, 'top of the chain');
-  Check(TopVolumeOf(Table, @System) = @System, 'a volume mounted nowhere is its own top');
+  Check(FindMountAt(Table, @Initial, @System, nil, 12) = First, 'found by its directory');
+  Check(FindMountAt(Table, @Initial, @System, nil, 13) = nil, 'another directory');
+  Check(FindMountAt(Table, @Initial, @Memory, nil, 12) = nil, 'another volume');
+  Check(FindMountAt(Table, @Other, @System, nil, 12) = nil, 'another namespace');
+  Check(FindPrimaryMount(Table, @Initial, @Memory) = First, 'found by its volume');
+  Check(TopVolumeOf(Table, @Initial, @Memory, nil) = @System, 'top of the chain');
+  Check(TopVolumeOf(Table, @Initial, @System, nil) = @System, 'a volume mounted nowhere is its own top');
+  Check(TopVolumeOf(Table, @Other, @Memory, nil) = @Memory, 'mounted nowhere in another namespace');
 
-  CopyVolumeRootPath(Table, @Memory, @Path[0], SizeOf(Path));
-  JoinMountPath(@Path[0], '/usb', @Joined[0], SizeOf(Joined));
-  Check(StrPas(PChar(@Joined[0])) = '/tmp/usb', 'nested mount path');
-  Second := AddMount(Table, @Memory, @MountPoint, 5, @Usb, TopVolumeOf(Table, @Memory), @Joined[0]);
-  Check(TopVolumeOf(Table, @Usb) = @System, 'top of a nested chain');
-  Check(IsMountedBelow(Table, @Usb, @System) and IsMountedBelow(Table, @Usb, @Memory) and
-    IsMountedBelow(Table, @Usb, @Usb), 'mounted below its ancestors');
-  Check(not IsMountedBelow(Table, @System, @Usb) and not IsMountedBelow(Table, @Other, @System),
-    'not below others');
+  Second := AddRecord(Table, MountKindVolume, @Initial, @Memory, nil, 5, @Usb);
+  Check(TopVolumeOf(Table, @Initial, @Usb, nil) = @System, 'top of a nested chain');
+  Check(IsMountedBelow(Table, @Initial, @Usb, nil, @System) and IsMountedBelow(Table, @Initial, @Usb, nil, @Memory) and
+    IsMountedBelow(Table, @Initial, @Usb, nil, @Usb), 'mounted below its ancestors');
+  Check(not IsMountedBelow(Table, @Initial, @System, nil, @Usb) and
+    not IsMountedBelow(Table, @Initial, @Spare, nil, @System), 'not below others');
   Check(CountMountsOn(Table, @System) = 1, 'one mount on the system volume');
-  Check(MountAt(Table, 1) = Second, 'listed in order');
-  Check(MountAt(Table, 2) = nil, 'listing ends');
-  CopyVolumeRootPath(Table, @Usb, @Path[0], SizeOf(Path));
-  Check(StrPas(PChar(@Path[0])) = '/tmp/usb', 'root path of a nested volume');
-  CopyVolumeRootPath(Table, @System, @Path[0], SizeOf(Path));
-  Check(Path[0] = #0, 'root path of a volume mounted nowhere');
+  Check(MountAt(Table, @Initial, 1) = Second, 'listed in order');
+  Check(MountAt(Table, @Initial, 2) = nil, 'listing ends');
+  Check(MountAt(Table, @Other, 0) = nil, 'another namespace lists nothing');
 
-  RemoveMount(Second);
-  Check(FindMountOf(Table, @Usb) = nil, 'removed');
+  { A bind mount is a view of its own: what is mounted through it is
+    not mounted on the folder as the volume's own view shows it. }
+  Bind := AddRecord(Table, MountKindBind, @Initial, @System, nil, 40, @Memory);
+  Check(CountMountsOf(Table, @Memory) = 2, 'a volume shown twice');
+  Copy := AddRecord(Table, MountKindVolume, @Initial, @Memory, Bind, 7, @Spare);
+  Check(FindMountAt(Table, @Initial, @Memory, Bind, 7) = Copy, 'found in the bind''s view');
+  Check(FindMountAt(Table, @Initial, @Memory, nil, 7) = nil, 'not in the volume''s own view');
+  Check(TopVolumeOf(Table, @Initial, @Memory, Bind) = @System, 'the top of a bind''s view');
+  Check(CountMountsThrough(Table, Bind) = 1, 'one mount through the bind');
+  Check(ContainingRecord(Table, @Initial, @Memory, Bind) = Bind, 'a bind contains its view');
+  Check(ContainingRecord(Table, @Initial, @Memory, nil) = First, 'the primary mount contains the own view');
+  Check(ContainingRecord(Table, @Initial, @System, nil) = nil, 'nothing contains the top without a top record');
+  RemoveMount(Table, Copy);
+
+  { Propagation. }
+  ChangePropagation(Table, First, PropagationMakeShared);
+  Check(First^.PeerGroup <> 0, 'shared: a peer group');
+  Copy := AddRecord(Table, MountKindVolume, @Other, @System, nil, 12, @Memory);
+  Copy^.PeerGroup := First^.PeerGroup;
+  Bind^.MasterGroup := First^.PeerGroup;
+  PropagationTargets(Table, First, Targets);
+  Check((Targets.Count = 2) and ListHolds(Targets, Copy) and ListHolds(Targets, Bind),
+    'peers and slaves receive');
+  PropagationTargets(Table, Bind, Targets);
+  Check(Targets.Count = 0, 'a slave passes nothing on');
+  ChangePropagation(Table, Bind, PropagationMakeShared);
+  Second^.MasterGroup := Bind^.PeerGroup;
+  PropagationTargets(Table, First, Targets);
+  Check(ListHolds(Targets, Second), 'the slaves of a slave that is shared receive too');
+  PropagatedGroups(Table, First, Copy, 99, PeerGroup, MasterGroup);
+  Check((PeerGroup = 99) and (MasterGroup = 0), 'a copy at a peer is a peer');
+  PropagatedGroups(Table, First, Bind, 99, PeerGroup, MasterGroup);
+  Check((PeerGroup = 0) and (MasterGroup = 99), 'a copy at a slave is a slave');
+  ChangePropagation(Table, Copy, PropagationMakeSlave);
+  Check((Copy^.PeerGroup = 0) and (Copy^.MasterGroup = First^.PeerGroup), 'a shared mount made a slave');
+  ChangePropagation(Table, Copy, PropagationMakeUnbindable);
+  Check(Copy^.IsUnbindable and (Copy^.MasterGroup = 0), 'unbindable is private');
+  ChangePropagation(Table, First, PropagationMakePrivate);
+  PropagationTargets(Table, First, Targets);
+  Check((First^.PeerGroup = 0) and (Targets.Count = 0), 'private passes nothing on');
+
+  Generation := Second^.Generation;
+  RemoveMount(Table, Second);
+  Check(FindPrimaryMount(Table, @Initial, @Usb) = nil, 'removed');
+  Check(Second^.Generation <> Generation, 'a removed record gets a new generation');
   Check(CountMountsOn(Table, @Memory) = 0, 'nothing on it any more');
 
+  InitializeMountTable(Table);
   Full := True;
-  for Index := 2 to MaximumMounts do
-    if AddMount(Table, @System, @MountPoint, 100 + Index, @Other, @System, '/x') = nil then
+  for Index := 1 to MaximumMounts do
+    if AddRecord(Table, MountKindVolume, @Initial, @System, nil, 100 + Index, @Spare) = nil then
       Full := False;
   Check(Full, 'the table holds MaximumMounts');
-  Check(AddMount(Table, @System, @MountPoint, 1, @Other, @System, '/y') = nil, 'a full table refuses');
+  Check(NewMountRecord(Table, MountKindBind, @Initial) = nil, 'a full table refuses');
 
   JoinMountPath('', '', @Joined[0], SizeOf(Joined));
   Check(StrPas(PChar(@Joined[0])) = '/', 'joining nothing');
   JoinMountPath('/a/', '/b', @Joined[0], SizeOf(Joined));
   Check(StrPas(PChar(@Joined[0])) = '/a/b', 'joining without doubled separators');
   Check(not JoinMountPath('/abc', 'def', @Joined[0], 6), 'a join that does not fit');
+end;
+
+{ Stacked mounts and moves: a mount on the root of another is found
+  where that root is entered, and IsInsideMount tells which views a
+  mount may not be moved into. }
+procedure TestStackingAndMoving;
+var
+  Table: TMountTable;
+  Initial: Integer;
+  Other: Integer;
+  System: Integer;
+  Memory: Integer;
+  Usb: Integer;
+  Spare: Integer;
+  Lower: PMountRecord;
+  Upper: PMountRecord;
+  Inner: PMountRecord;
+  Bind: PMountRecord;
+begin
+  InitializeMountTable(Table);
+  { Memory on /mnt (node 7 of the system volume), Usb stacked on
+    Memory's root (node 1), Spare on Usb's folder 30. }
+  Lower := AddRecord(Table, MountKindVolume, @Initial, @System, nil, 7, @Memory);
+  Upper := AddRecord(Table, MountKindVolume, @Initial, @Memory, nil, 1, @Usb);
+  Inner := AddRecord(Table, MountKindVolume, @Initial, @Usb, nil, 30, @Spare);
+  Check(FindMountAt(Table, @Initial, @System, nil, 7) = Lower, 'the lower mount at the directory');
+  Check(FindMountAt(Table, @Initial, @Memory, nil, 1) = Upper, 'the stacked one on its root');
+  Check(TopVolumeOf(Table, @Initial, @Usb, nil) = @System, 'a stacked mount leads up to the top');
+  Check(IsMountedBelow(Table, @Initial, @Usb, nil, @Memory), 'the stacked volume is below the one it covers');
+  Check(IsInsideMount(Table, @Initial, @Usb, nil, Upper), 'the stacked mount''s own view is inside it');
+  Check(IsInsideMount(Table, @Initial, @Spare, nil, Upper), 'a mount inside it is inside it');
+  Check(IsInsideMount(Table, @Initial, @Spare, nil, Lower), 'and inside the one it covers');
+  Check(not IsInsideMount(Table, @Initial, @System, nil, Lower), 'the top is inside no mount');
+  Check(not IsInsideMount(Table, @Initial, @Memory, nil, Upper), 'the covered volume is not inside the cover');
+  Check(not IsInsideMount(Table, @Other, @Spare, nil, Upper), 'another namespace has none of them');
+  { A bind of Usb's folder on the system volume: its view is its own. }
+  Bind := AddRecord(Table, MountKindBind, @Initial, @System, nil, 9, @Usb);
+  Check(IsInsideMount(Table, @Initial, @Usb, Bind, Bind), 'a bind''s view is inside the bind');
+  Check(not IsInsideMount(Table, @Initial, @Usb, Bind, Upper), 'and not inside the volume''s own mount');
+  { The flags a record keeps. }
+  Bind^.Flags := MountFlagReadOnly or MountFlagNoExecute;
+  Check(ContainingRecord(Table, @Initial, @Usb, Bind)^.Flags = MountFlagReadOnly or MountFlagNoExecute,
+    'a bind keeps its own flags');
+  Check(Upper^.Flags = 0, 'a new record has no flags');
 end;
 
 procedure TestTableFile;
@@ -236,6 +350,7 @@ begin
   TestOptions;
   TestOwnerMapping;
   TestTable;
+  TestStackingAndMoving;
   TestTableFile;
   if Failures > 0 then
   begin

@@ -19,12 +19,18 @@
 {
   umount - unmount volumes
 
-  umount [-f] DIRECTORY|/volumes/NAME|/dev/DEVICE...
+  umount [-f|-l] DIRECTORY|/volumes/NAME|/dev/DEVICE...
 
   Writes the volume back and takes it away: from its directory and
   from /volumes (a USB disk may then be unplugged safely). Refused
   while a file or folder on it is open or a program works in it,
-  unless -f is given (its open files then fail).
+  unless -f is given (its open files then fail). A bind mount, or a
+  volume that is mounted elsewhere too (another mount namespace, a
+  bind mount of it), only leaves the directory. Refused while
+  something is mounted inside the mount. With -l (lazy) the mount and
+  what is mounted inside it go at once, busy or not; a volume left
+  mounted nowhere goes once nothing of it is open any more (its open
+  files go on working until then). Of stacked mounts, the top one goes.
 }
 program umount;
 
@@ -45,10 +51,12 @@ const
     'Unmount the volumes at the directories (or /volumes/NAME, /dev/DEVICE).'#10 +
     #10 +
     '  -f, --force    unmount even while it is in use'#10 +
+    '  -l, --lazy     take the mount away now, the volume when no longer used'#10 +
     '  -v, --verbose  say what was unmounted'#10;
 
   OptionForce = 1;
   OptionVerbose = 2;
+  OptionLazy = 3;
 
 { /dev/DEVICE stands for the mounted volume of that device. }
 function PathOfDevice(const Path: string): string;
@@ -73,19 +81,23 @@ var
   Code: Integer;
   Value: string;
   Force: Boolean;
+  Lazy: Boolean;
   Verbose: Boolean;
   Operand: string;
   Error: LongInt;
   ExitStatus: LongInt;
 begin
   Force := False;
+  Lazy := False;
   Verbose := False;
   CommandLine := TCommandLine.Create([
     CommandOption('f', 'force', False, OptionForce),
+    CommandOption('l', 'lazy', False, OptionLazy),
     CommandOption('v', 'verbose', False, OptionVerbose)], Usage);
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionForce: Force := True;
+      OptionLazy: Lazy := True;
       OptionVerbose: Verbose := True;
     end;
   if CommandLine.OperandCount = 0 then
@@ -94,7 +106,10 @@ begin
   ExitStatus := 0;
   for Operand in CommandLine.Operands do
   begin
-    Error := UnmountVolume(PathOfDevice(Operand), Force);
+    if Lazy then
+      Error := UnmountLazily(PathOfDevice(Operand))
+    else
+      Error := UnmountVolume(PathOfDevice(Operand), Force);
     if Error = ErrorInvalidArgument then
     begin
       PrintErrorStringLine(Format('umount: %s: not a mount point', [Operand]));

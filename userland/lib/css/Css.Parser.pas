@@ -68,6 +68,8 @@ type
     Phase: TPhase;
     { How many @scope rules are around the rules being parsed. }
     ScopeDepth: Integer;
+    { How many blocks are around the one being parsed (CssNestingLimit). }
+    BlockDepth: Integer;
   end;
 
   TBlockMode = (
@@ -1150,6 +1152,10 @@ var
   end;
 
 begin
+  { Too deep: the block's contents are dropped. }
+  if Parser.BlockDepth >= CssNestingLimit then
+    Exit;
+  Inc(Parser.BlockDepth);
   SawRule := False;
   Pending := nil;
   while not Cursor.AtEnd do
@@ -1208,6 +1214,7 @@ begin
     end;
   end;
   EndRun;
+  Dec(Parser.BlockDepth);
 end;
 
 function ParseStyleSheet(const Source: string; Origin: TCssOrigin; const Href: string): TCssStyleSheet;
@@ -1224,6 +1231,7 @@ begin
   Parser.Sheet.Href := Href;
   Parser.Phase := phImports;
   Parser.ScopeDepth := 0;
+  Parser.BlockDepth := 0;
   Tokens := TokenizeCss(Parser.Source);
   Cursor := TCssTokenCursor.Create(Tokens);
   { Relative url() values resolve against the sheet's address. }

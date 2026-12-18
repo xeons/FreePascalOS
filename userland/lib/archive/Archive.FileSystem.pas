@@ -40,8 +40,10 @@ interface
   (following symbolic links). }
 function GetPathDetails(const Path: string; out ModificationTime: Int64; out Mode: LongWord): Boolean;
 { Sets the modification (and access) time of a path, not following a
-  final symbolic link where the system can. }
-function SetPathModificationTime(const Path: string; ModificationTime: Int64): Boolean;
+  final symbolic link where the system can; to the nanosecond where it
+  can. }
+function SetPathModificationTime(const Path: string; ModificationTime: Int64;
+  Nanoseconds: LongWord = 0): Boolean;
 { Sets the permission bits of Mode on a path. }
 function SetPathMode(const Path: string; Mode: LongWord): Boolean;
 function CreateSymbolicLink(const Target, Path: string): Boolean;
@@ -76,7 +78,8 @@ begin
   end;
 end;
 
-function SetPathModificationTime(const Path: string; ModificationTime: Int64): Boolean;
+function SetPathModificationTime(const Path: string; ModificationTime: Int64;
+  Nanoseconds: LongWord): Boolean;
 var
   Times: UTimBuf;
 begin
@@ -122,9 +125,13 @@ begin
   end;
 end;
 
-function SetPathModificationTime(const Path: string; ModificationTime: Int64): Boolean;
+function SetPathModificationTime(const Path: string; ModificationTime: Int64;
+  Nanoseconds: LongWord): Boolean;
+var
+  Time: TFileTimeSetting;
 begin
-  Result := SetFileTimes(PChar(Path), ModificationTime, ModificationTime, False) = 0;
+  Time := FileTimeGivenSetting(ModificationTime, Nanoseconds);
+  Result := SetFileTimesPrecisely(PChar(Path), Time, Time, False) = 0;
 end;
 
 function SetPathMode(const Path: string; Mode: LongWord): Boolean;

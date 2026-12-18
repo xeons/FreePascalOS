@@ -72,7 +72,16 @@ uses
   Kernel.Clock,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Blocks,
-  FileSystem.Ext.Directories;
+  FileSystem.Ext.InlineData,
+  FileSystem.Ext.AttributeBlock,
+  FileSystem.Ext.Times,
+  FileSystem.Ext.Directories,
+  FileSystem.Ext.Allocation,
+  FileSystem.Ext.QuotaFile,
+  FileSystem.Ext.Quota,
+  FileSystem.Ext.Encryption,
+  FileSystem.Encryption,
+  FileSystem.Security;
 
 const
   PermissionsFile = $1A4;          { rw-r--r-- }
@@ -113,18 +122,19 @@ begin
     Exit(False);
   ExtendedAttributeBlocks := 0;
   if Inode^.FileAclLow <> 0 then
-    ExtendedAttributeBlocks := LongWord(Ext^.BlockSize div 512);
+    ExtendedAttributeBlocks := LongWord(Ext^.BlockSize div 512) shl Ext^.ClusterShift;
   Result := Inode^.BlocksLow = ExtendedAttributeBlocks;
 end;
 
 procedure StampTimes(Node: PExtNode; Modified: Boolean);
 var
-  Now: LongWord;
+  Seconds: Int64;
+  Nanoseconds: LongWord;
 begin
-  Now := LongWord(CurrentWallClockTime);
-  InodeRecord(Node)^.ChangeTime := Now;
+  CurrentTime(Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeChange, Seconds, Nanoseconds);
   if Modified then
-    InodeRecord(Node)^.ModificationTime := Now;
+    StoreInodeTime(Node, InodeTimeModification, Seconds, Nanoseconds);
 end;
 
 { Zeroes the bytes after the end of file in its last block, so growing
@@ -143,6 +153,9 @@ begin
   Result := MapLogicalBlock(Node, LongWord(FileSize div Ext^.BlockSize), PhysicalBlock);
   if (Result <> StatusSuccess) or (PhysicalBlock = 0) then
     Exit;
+  { An encrypted block is decrypted, cleared and encrypted again. }
+  if NodeIsEncrypted(Node) then
+    Exit(WriteNodeData(Node, FileSize, Ext^.BlockSize - BytesIntoBlock, nil));
   if not ExtWriteData(Node^.Common.Volume, PhysicalBlock * Ext^.BlockSize + BytesIntoBlock,
     Ext^.BlockSize - BytesIntoBlock, nil) then
     Result := StatusIoError;
@@ -155,6 +168,8 @@ var
   Ext: PExtVolume;
   Inode: PInode;
   Now: LongWord;
+  Seconds: Int64;
+  Nanoseconds: LongWord;
 begin
   Ext := ExtVolumeOf(@Node^.Common);
   Inode := InodeRecord(Node);
@@ -188,20 +203,18 @@ begin
       Inode^.LinksCount := 1;
     end;
   end;
-  Inode^.AccessTime := Now;
-  Inode^.ChangeTime := Now;
-  Inode^.ModificationTime := Now;
-
   if NextGeneration = 0 then
     NextGeneration := Now;
   Inc(NextGeneration);
   Inode^.Generation := NextGeneration;
 
   if Ext^.InodeSize > GoodOldInodeSize then
-  begin
     PWord(@Node^.InodeBytes[InodeExtraSizeOffset])^ := InodeExtraFieldsSize;
-    PLongWord(@Node^.InodeBytes[InodeCreationTimeOffset])^ := Now;
-  end;
+  CurrentTime(Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeAccess, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeChange, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeModification, Seconds, Nanoseconds);
+  StoreInodeTime(Node, InodeTimeCreation, Seconds, Nanoseconds);
 
   { Fast symbolic links keep their target where the block map would be;
     named pipes have no data at all (e2fsck rejects an extent tree). }
@@ -214,9 +227,21 @@ function WriteLinkTarget(Node: PExtNode; LinkTarget: PChar): TFileSystemStatus;
 var
   Ext: PExtVolume;
   TargetLength: QWord;
+  Stored: array[0..MaximumEncryptedNameSize + 2] of Byte;
+  StoredSize: LongWord;
 begin
   Ext := ExtVolumeOf(@Node^.Common);
-  TargetLength := TextLength(LinkTarget);
+  { An encrypted link stores its target encrypted, behind its length. }
+  if NodeIsEncrypted(Node) then
+  begin
+    Result := EncryptLinkTarget(Node, LinkTarget, @Stored[0], StoredSize);
+    if Result <> StatusSuccess then
+      Exit;
+    LinkTarget := PChar(@Stored[0]);
+    TargetLength := StoredSize;
+  end
+  else
+    TargetLength := TextLength(LinkTarget);
   if TargetLength < InlineDataCapacity then
   begin
     CopyMemory(@InodeRecord(Node)^.Block[0], LinkTarget, TargetLength);
@@ -253,11 +278,46 @@ procedure DiscardInode(Node: PExtNode; IsDirectory: Boolean);
 begin
   if not IsFastSymbolicLink(@Node^.Common) then
     ReleaseBlocksFrom(Node, 0);
+  ReleaseAttributeBlock(Node);
   InodeRecord(Node)^.LinksCount := 0;
   InodeRecord(Node)^.DeletionTime := DeletionTimeNow(ExtVolumeOf(@Node^.Common));
   SetInodeSize(InodeRecord(Node)^, 0);
   WriteNodeInode(Node);
+  ChargeNode(Node, 0, -1);
   FreeInode(Node^.Common.Volume, Node^.InodeNumber, IsDirectory);
+end;
+
+{ The owner, group and project a new node in Parent gets: the caller's,
+  and the folder's project if it hands it down. }
+procedure ChooseNewNodeIds(Parent: PExtNode; out Ids: TQuotaIds);
+begin
+  if not CallerCreationIds(Ids[QuotaKindUser], Ids[QuotaKindGroup]) then
+  begin
+    Ids[QuotaKindUser] := 0;
+    Ids[QuotaKindGroup] := 0;
+  end;
+  Ids[QuotaKindProject] := 0;
+  if (InodeRecord(Parent)^.Flags and InodeFlagProjectInherit) <> 0 then
+    Ids[QuotaKindProject] := ProjectIdOf(Parent);
+end;
+
+procedure ApplyNewNodeIds(Node, Parent: PExtNode; Kind: TNodeKind; const Ids: TQuotaIds);
+var
+  Inode: PInode;
+begin
+  Inode := InodeRecord(Node);
+  Inode^.UserId := Word(Ids[QuotaKindUser] and $FFFF);
+  Inode^.UserIdHigh := Word(Ids[QuotaKindUser] shr 16);
+  Inode^.GroupId := Word(Ids[QuotaKindGroup] and $FFFF);
+  Inode^.GroupIdHigh := Word(Ids[QuotaKindGroup] shr 16);
+  SetProjectId(Node, Ids[QuotaKindProject]);
+  { Folders in a case-insensitive folder are case-insensitive too; files
+    and folders keep handing the project down. }
+  if (Kind = NodeKindDirectory) and ((InodeRecord(Parent)^.Flags and InodeFlagCaseFold) <> 0) then
+    Inode^.Flags := Inode^.Flags or InodeFlagCaseFold;
+  if (Kind in [NodeKindDirectory, NodeKindFile]) and
+     ((InodeRecord(Parent)^.Flags and InodeFlagProjectInherit) <> 0) then
+    Inode^.Flags := Inode^.Flags or InodeFlagProjectInherit;
 end;
 
 function ExtCreateNode(Directory: PNode; Name: PChar; Kind: TNodeKind; LinkTarget: PChar;
@@ -268,6 +328,8 @@ var
   Node: PExtNode;
   InodeNumber: LongWord;
   IsDirectory: Boolean;
+  Ids: TQuotaIds;
+  ParentKeys: PFileKeys;
 begin
   Created := nil;
   Parent := PExtNode(Directory);
@@ -276,13 +338,24 @@ begin
     Exit(StatusUnsupported);
   if TextLength(Name) > 255 then
     Exit(StatusNameTooLong);
-  Result := DirectoryIsModifiable(Parent);
+  Result := PrepareDirectoryForChange(Parent);
   if Result <> StatusSuccess then
     Exit;
 
   IsDirectory := Kind = NodeKindDirectory;
   if IsDirectory and (InodeRecord(Parent)^.LinksCount >= MaximumLinkCount) then
     Exit(StatusTooManyLinks);
+  { A new name in an encrypted folder needs its key. }
+  if NodeIsEncrypted(Parent) then
+  begin
+    Result := NodeKeysOf(Parent, ParentKeys);
+    if Result <> StatusSuccess then
+      Exit;
+  end;
+  ChooseNewNodeIds(Parent, Ids);
+  Result := CheckQuota(Directory^.Volume, Ids, 0, 1);
+  if Result <> StatusSuccess then
+    Exit;
   Result := AllocateInode(Directory^.Volume, GroupOfInode(Ext, Parent^.InodeNumber), IsDirectory,
     InodeNumber);
   if Result <> StatusSuccess then
@@ -297,7 +370,12 @@ begin
   Node^.Common.Volume := Directory^.Volume;
   Node^.InodeNumber := InodeNumber;
   InitializeInode(Node, Kind);
+  ApplyNewNodeIds(Node, Parent, Kind, Ids);
+  { Charged before anything can fail: DiscardInode gives it back. }
+  ChargeNode(Node, 0, 1);
 
+  Result := InheritEncryption(Parent, Node);
+  if Result = StatusSuccess then
   case Kind of
     NodeKindDirectory:
       begin
@@ -322,6 +400,7 @@ begin
   if Result <> StatusSuccess then
   begin
     DiscardInode(Node, IsDirectory);
+    ForgetNodeKeys(Node);
     FreeKernelMemory(Node);
     Exit;
   end;
@@ -363,7 +442,9 @@ begin
     Exit(StatusNoSpace);
 
   Result := StatusSuccess;
-  if Offset > OldSize then
+  if NodeHasInlineData(ExtNode) then
+    Result := MoveInlineFileToBlocks(ExtNode);
+  if (Result = StatusSuccess) and (Offset > OldSize) then
     Result := ZeroTailOfLastBlock(ExtNode, OldSize);
   if Result = StatusSuccess then
     Result := AllocateBlockRange(ExtNode, LongWord(FirstBlock), LongWord(LastBlock - FirstBlock + 1));
@@ -405,6 +486,12 @@ begin
   if NewSize > MaximumFileBytes(Ext) then
     Exit(StatusNoSpace);
 
+  if NodeHasInlineData(ExtNode) then
+  begin
+    Result := MoveInlineFileToBlocks(ExtNode);
+    if Result <> StatusSuccess then
+      Exit;
+  end;
   if NewSize < OldSize then
   begin
     KeepBlocks := (NewSize + Ext^.BlockSize - 1) div Ext^.BlockSize;
@@ -492,13 +579,15 @@ begin
   ExtNode := PExtNode(Node);
   IsDirectory := Node^.Information.Kind = NodeKindDirectory;
 
-  Result := DirectoryIsModifiable(Source);
+  Result := PrepareDirectoryForChange(Source);
   if Result = StatusSuccess then
-    Result := DirectoryIsModifiable(Target);
+    Result := PrepareDirectoryForChange(Target);
   if Result <> StatusSuccess then
     Exit;
   if IsDirectory and (Source <> Target) and (InodeRecord(Target)^.LinksCount >= MaximumLinkCount) then
     Exit(StatusTooManyLinks);
+  if not ProjectAccepts(Target, ExtNode) or not EncryptionAcceptsNode(Target, ExtNode) then
+    Exit(StatusCrossesVolumes);
 
   { Add the new name first, so the file is never without a name. }
   Result := AddDirectoryEntry(Target, TargetName, ExtNode^.InodeNumber,

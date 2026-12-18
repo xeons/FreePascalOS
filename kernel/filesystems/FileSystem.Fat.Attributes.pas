@@ -22,7 +22,9 @@
   FAT has no owners or permission bits: a mode without any write
   permission sets the read-only attribute, any other mode clears it, and
   changing the owner or group to anything but 0 is not supported. The
-  modification time is kept to two seconds, the access time to the day.
+  modification time is kept to two seconds, the access time to the day
+  (nanoseconds asked for are rounded down to those); the creation time's
+  10 ms are the driver's own, set when a name is made.
 }
 unit FileSystem.Fat.Attributes;
 
@@ -88,13 +90,16 @@ begin
     DirectoryRecord.WriteDate := DateWord;
     DirectoryRecord.WriteTime := TimeWord;
     Node^.Information.ModificationTime := DosDateTimeToUnixTime(DateWord, TimeWord);
+    Node^.Information.ModificationNanoseconds := 0;
     Node^.Information.ChangeTime := Node^.Information.ModificationTime;
+    Node^.Information.ChangeNanoseconds := 0;
   end;
   if (Changes.Fields and AttributeChangeAccessTime) <> 0 then
   begin
     UnixTimeToDosDateTime(Changes.AccessTime, DateWord, TimeWord);
     DirectoryRecord.LastAccessDate := DateWord;
     Node^.Information.AccessTime := DosDateTimeToUnixTime(DateWord, 0);
+    Node^.Information.AccessNanoseconds := 0;
   end;
 
   if not VolumeWrite(Node^.Volume, FatNode^.EntryOffset, DirectoryEntrySize, @DirectoryRecord) then

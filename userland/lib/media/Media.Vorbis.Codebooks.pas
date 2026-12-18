@@ -91,11 +91,28 @@ uses
   Math,
   Media.Errors;
 
+const
+  { Far beyond any real codebook's values (and their sums in the
+    transform stay well inside a Single). }
+  VectorLimit = 1e8;
+
+function ClampVectorValue(Value: Double): Single;
+begin
+  if Value > VectorLimit then
+    Result := VectorLimit
+  else if Value < -VectorLimit then
+    Result := -VectorLimit
+  else
+    Result := Value;
+end;
+
 function LookupOneValues(Entries, Dimensions: Integer): Integer;
 var
   Product: Int64;
   Index: Integer;
 begin
+  if (Entries <= 0) or (Dimensions <= 0) then
+    Exit(0);
   Result := Trunc(Math.Power(Entries, 1 / Dimensions));
   if Result < 0 then
     Result := 0;
@@ -137,7 +154,9 @@ begin
   Exponent := (Value and $7FE00000) shr 21;
   if (Value and $80000000) <> 0 then
     Mantissa := -Mantissa;
-  Result := Ldexp(Mantissa, Exponent - 788);
+  { Exponents up to 2^235: a value past VectorLimit is no codebook's, and
+    converting it to a Single would trap (overflow is unmasked). }
+  Result := ClampVectorValue(Ldexp(Mantissa, Exponent - 788));
 end;
 
 function ReverseBits(Value: LongWord; Count: Integer): LongWord;
@@ -205,7 +224,11 @@ begin
         if LookupType = 1 then
           LookupValues := LookupOneValues(Entries, Dimensions)
         else
+        begin
+          if Int64(Entries) * Dimensions > 64 * 1024 * 1024 then
+            MediaFail('Vorbis codebook too large');
           LookupValues := Entries * Dimensions;
+        end;
         if Int64(LookupValues) * ValueBits > Int64(Reader.ByteCount) * 8 then
           MediaFail('Vorbis codebook lookup table larger than the header');
         Multiplicands := nil;
@@ -252,9 +275,9 @@ begin
       else
         Offset := Entry * Dimensions + Dimension;
       if Offset < LookupValues then
-        Value := Multiplicands[Offset] * DeltaValue + MinimumValue + Last
+        Value := ClampVectorValue(Double(Multiplicands[Offset]) * DeltaValue + MinimumValue + Last)
       else
-        Value := MinimumValue + Last;
+        Value := ClampVectorValue(Double(MinimumValue) + Last);
       Vectors[Entry * Dimensions + Dimension] := Value;
       if SequenceP then
         Last := Value;

@@ -735,29 +735,72 @@ how the existing pieces fit together.
 - [x] Host side verification of written volumes in `make test`
 - [x] ext3/ext4: write through the journal (ordered mode, revoke records, v3
       checksums) and replay it on mount; disk flushes (AHCI FLUSH CACHE EXT)
-- [ ] ext3/ext4: writing journals with v1/v2 checksums, fast commits, external
-      journals (replayed if possible, but the volume stays read-only)
+- [x] ext3/ext4: journals with v1/v2 checksums (replayed and written), fast
+      commits (replayed; only full commits written, the area cleared), journals
+      on their own device (found by UUID among the block devices, replayed and
+      written; read-only when absent)
 - [x] ext3/ext4 orphan list: files removed while open, freed at mount after a crash
-- [ ] ext4: the orphan file feature (orphans are kept on the classic list)
-- [ ] ext4: modify htree indexed directories (currently read-only)
-- [ ] ext4: extent trees deeper than one index level when writing
+- [x] ext4: the orphan file feature (orphan slots, orphan_present, replayed at mount;
+      the classic list when the file is full or damaged)
+- [x] ext4: modify htree indexed directories (add, remove, rename, leaf and index
+      splits, a second index level; checked with e2fsck)
+- [x] ext4: extent trees of any depth when writing (grow, split, shrink on truncate)
 - [x] ext4: allocate from block groups still marked BLOCK_UNINIT (their
       bitmap made first as ext4 makes it; FileSystemImageTest fills ext4
       and ext2 images to NoSpace)
-- [ ] ext4: bigalloc, quota, encryption and case folding (currently force read-only)
+- [x] ext4: case folding (casefold folders, utf8-12.1 with strict mode; folded
+      lookups and htree hashes, checked against e2fsprogs; read and written)
+- [x] ext4: bigalloc (cluster bitmaps, files' blocks placed in their clusters,
+      clusters freed with their last block; checked with e2fsck)
+- [x] ext4: quotas (user, group and project use kept in the quota files on every
+      allocation and free; hard limits, soft limits with grace times; project
+      inheritance)
+- [x] ext4: encryption (fscrypt v2: AES-256-XTS contents, AES-256-CTS-CBC names and
+      link targets, HKDF-SHA512 per-file keys; keys added and removed by root through
+      CallEncryptionRequest, policies on empty folders, the `encryption` command;
+      no-key names without the key; new files take the folder's policy)
+- [ ] ext4 encryption: the remaining fscrypt options (DIRECT_KEY, IV_INO_LBLK_64/32,
+      Adiantum and AES-128-CBC modes, data units smaller than a block, version 1
+      policies), encrypted + case-folded folders (SipHash of the plain name), a
+      context in an attribute block (128-byte inodes), per-user key claims and
+      per-volume key stores as Linux has; open files losing access when the key
+      is removed (Linux keeps them working until closed)
+- [ ] ext4: fast commit replay on volumes with bigalloc, quotas or encryption
+      (they mount read-only when fast commits are pending)
 - [x] Hard links (ext), attributes (mode, owner, group, times) on all formats
 - [x] Replacing an existing file on rename (one journal transaction on ext3/ext4)
 - [x] Delete-on-last-close for files removed while open (FAT and exFAT lose the
       clusters if the system goes down before the close; fsck reclaims them)
-- [ ] ext4: inline data larger than the inode, encrypted and case-folded directories,
-      metadata checksum verification
-- [ ] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
+- [x] ext4: inline data larger than the inode (the system.data attribute), inline
+      folders; moved to blocks when changed
+- [x] ext4: metadata checksum verification on read (superblock, group descriptors,
+      inodes, bitmaps, extent, directory and attribute blocks)
+- [x] ext4: encrypted directories (read and written, with the key; no-key names
+      without it). Case-folded directories are done
+- [x] exFAT / FAT: verify and use the backup boot sector when the main one is damaged
+      (FAT32 copy, exFAT backup region with its checksum; logged, repaired when writable;
+      FAT12/16 refused; make file-system-image-test has damaged-main cases)
 - [x] Hierarchical mount points (mount a volume at any directory) and a boot volume alias
       (/volumes/system); mount, umount, /etc/fstab read by the service manager
 - [x] tmpfs (FileSystem.Memory) on /tmp, pages from the page allocator, size= limit
-- [ ] Mount namespaces / bind mounts; mount propagation; remounting read-only to read-write
-- [ ] Watches across mount points (a subtree watch stops at a mounted volume)
-- [ ] Setting times with nanoseconds (utimensat); ext nanoseconds kept when stamping (now cleared)
+- [x] Mount namespaces (ProcessNewMountNamespace, MountNewNamespace, unshare -m), bind
+      mounts (--bind, --rbind), propagation (shared/slave/private/unbindable), remounting
+      ro <-> rw (refused while files are open for writing); mount/umount and /etc/fstab
+      options; kernel fstest and mounttest check them
+- [x] ext: TFileSystemDriver.PrepareForWriting, so a volume mounted read-only on request can
+      be remounted writable (journal and fast commits replayed, checks, orphans settled);
+      the image test remounts every kind of image (remount-EXPECTATION)
+- [x] Mounts: per-mount ro/noexec/nosuid (mount --bind -o ro, -o remount,bind,ro), mounts
+      stacked on a mount's root, lazy unmount (umount -l), move mounts (--move); a mount
+      namespace refused to a process with other threads (they would stay in the old one);
+      kernel fstest, MountTest and mounttest check them
+- [ ] Mounts: moves into or out of shared mounts (propagated as Linux does; refused now)
+- [x] Watches across mount points: a subtree watch sees volumes mounted below it (also
+      later, and through bind mounts) and gets WatchChangeUnmounted when one goes
+- [x] Setting times with nanoseconds (utimensat): per-time now/omit/given, path or handle,
+      follow or not; FAT 2 s, exFAT 10 ms, tmpfs and ext whole; touch, cp -p, tar, the file
+      manager
+- [x] ext nanoseconds kept when stamping (FileSystem.Ext.Times; times past 2038 keep their epoch bits)
 - [x] File timestamps beyond modification time; ext4 nanosecond timestamps (access, change,
       birth; CallGetFileTimes, stat, ls --time=)
 - [x] Damaged and hostile disks (file system audit): ext, FAT and exFAT refuse, mount
@@ -766,12 +809,13 @@ how the existing pieces fit together.
       limits); host test with crafted and fuzzed images (make file-system-image-test)
 - [x] VFS: an open root survives a forced unmount; chmod/chown/utimes checked on the node
       under its volume's lock; exec checks the file it loads; unmount and rename checks
-      under the lock; renaming a folder with a mount below refused; tmpfs files capped
-- [ ] ext: verify metadata checksums when reading (a damaged inode is only caught where
+      under the lock; tmpfs files capped
+- [x] ext: verify metadata checksums when reading (a damaged inode is only caught where
       its fields are used)
-- [ ] Discards: a gone volume's batch record stays in the registry (as its TVolume does)
-- [ ] Mount records keep paths as text: renaming above a mount point is refused rather
-      than followed
+- [x] Discards: a gone volume's batch record leaves the registry and is freed with its
+      driver data; an unmount sends what is pending first
+- [x] Mount records keep node trails, not text: renaming above a mount point (or a bound
+      folder) is followed, and listings show the current path
 
 ## User mode
 
@@ -3733,7 +3777,7 @@ docs/architecture/java-games.md.
 - [ ] Minecraft's window under GLFW: check the platform hints it sets
       (it asks for X11 or Wayland on Linux in some versions) and that
       GLFW's platform choice still lands on FreePascalOS
-- [ ] glfwGetKeyName's layout query (`CallDescribeKeyCharacter`, 321) in
+- [ ] glfwGetKeyName's layout query (`CallDescribeKeyCharacter`, 322) in
       coretest's keyboard settings group - written, not yet run in the
       guest
 - [ ] Long term: the official Minecraft Launcher. It is a closed Linux ELF

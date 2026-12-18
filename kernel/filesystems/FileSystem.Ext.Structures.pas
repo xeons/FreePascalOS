@@ -44,8 +44,11 @@ const
   { Superblock fields beyond the TSuperblock record. }
   SuperblockChecksumSeedOffset = $270;
   SuperblockChecksumOffset = $3FC;
+  SuperblockFlagsOffset = $160;
+  SuperblockFlagUnsignedHash = $0002;
 
   CompatibleHasJournal = $0004;
+  CompatibleDirectoryIndex = $0020;
 
   IncompatibleCompression = $0001;
   IncompatibleFileType = $0002;
@@ -70,7 +73,10 @@ const
   ReadOnlyCompatibleGroupDescriptorChecksum = $0010;
   ReadOnlyCompatibleDirectoryLinkCount = $0020;
   ReadOnlyCompatibleExtraInodeSize = $0040;
+  ReadOnlyCompatibleQuota = $0100;
+  ReadOnlyCompatibleBigAllocation = $0200;
   ReadOnlyCompatibleMetadataChecksum = $0400;
+  ReadOnlyCompatibleProjectQuota = $2000;
 
   ModeTypeMask = $F000;
   ModeTypeDirectory = $4000;
@@ -80,10 +86,16 @@ const
   ModeTypeSocket = $C000;
   ModePermissionMask = $0FFF;
 
+  { Encrypted (fscrypt): its context is the attribute "c" of index 9. }
+  InodeFlagEncrypted = $00000800;
   InodeFlagIndexedDirectory = $00001000;
   InodeFlagHugeFile = $00040000;
   InodeFlagExtents = $00080000;
   InodeFlagInlineData = $10000000;
+  { A folder whose names match regardless of case (case folding). }
+  InodeFlagCaseFold = $40000000;
+  { New inodes in the folder get its project id. }
+  InodeFlagProjectInherit = $20000000;
 
   { Byte offsets inside an inode. }
   InodeChecksumLowOffset = $7C;

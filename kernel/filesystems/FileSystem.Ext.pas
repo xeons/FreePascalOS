@@ -35,8 +35,9 @@
 
   The work is split over several units:
     FileSystem.Ext.Structures    on-disk records and feature flags
-    FileSystem.Ext.Volume        checksums, group descriptors, inodes,
-                                 block and inode allocation
+    FileSystem.Ext.Volume        group descriptors, inodes
+    FileSystem.Ext.Allocation    block and inode allocation
+    FileSystem.Ext.Checksums     metadata checksums
     FileSystem.Ext.Blocks        block pointers and extent trees
     FileSystem.Ext.Directories   directory records
     FileSystem.Ext.Write         creating, writing, removing, renaming
@@ -44,6 +45,8 @@
     FileSystem.Ext.JournalFormat the journal's on-disk format
     FileSystem.Ext.Transactions  transactions: logging and checkpointing
     FileSystem.Ext.JournalRecovery  replaying the journal
+    FileSystem.Ext.FastCommit    the journal's fast commit area
+    FileSystem.Ext.FastCommitReplay  replaying fast commits
     FileSystem.Ext.Journal       finding and checking the journal
     FileSystem.Ext.Orphans       files removed while open, the orphan list
     FileSystem.Ext               (this unit) probing, mounting, reading
@@ -70,6 +73,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Runtime.LinkedList,
   Runtime.Text,
   Runtime.Checksums,
   Memory.KernelHeap,
@@ -77,14 +81,24 @@ uses
   Io.BlockCache,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Volume,
+  FileSystem.Ext.Allocation,
+  FileSystem.Ext.Checksums,
   FileSystem.Ext.Blocks,
   FileSystem.Ext.Directories,
   FileSystem.Ext.Write,
   FileSystem.Ext.Attributes,
   FileSystem.Ext.Transactions,
   FileSystem.Ext.JournalRecovery,
+  FileSystem.Ext.JournalFormat,
+  FileSystem.Ext.FastCommit,
+  FileSystem.Ext.FastCommitReplay,
   FileSystem.Ext.Journal,
   FileSystem.Ext.Orphans,
+  FileSystem.Ext.OrphanFile,
+  FileSystem.Ext.Quota,
+  FileSystem.Ext.Encryption,
+  FileSystem.Ext.EncryptedNames,
+  FileSystem.EncryptionKeys,
   Debug.Output;
 
 const
@@ -98,27 +112,34 @@ const
 
   { Incompatible features that prevent writing. }
   WriteBlockingIncompatibleFeatures = IncompatibleNeedsRecovery or
-    IncompatibleMultipleMountProtection or IncompatibleEncryption or IncompatibleCaseFolding;
+    IncompatibleMultipleMountProtection;
 
   { Read-only compatible features this driver keeps consistent. }
   WritableReadOnlyCompatibleFeatures = ReadOnlyCompatibleSparseSuper or ReadOnlyCompatibleLargeFile or
     $0004 { btree_dir, unused } or ReadOnlyCompatibleHugeFile or
     ReadOnlyCompatibleGroupDescriptorChecksum or ReadOnlyCompatibleDirectoryLinkCount or
-    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum;
+    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum or ReadOnlyCompatibleOrphanPresent or
+    ReadOnlyCompatibleBigAllocation or ReadOnlyCompatibleQuota or ReadOnlyCompatibleProjectQuota;
 
   { Features that only exist from ext4 on. }
   Ext4OnlyIncompatibleFeatures = IncompatibleExtents or Incompatible64Bit or
     IncompatibleFlexibleBlockGroups or IncompatibleInlineData or IncompatibleLargeDirectories;
   Ext4OnlyReadOnlyCompatibleFeatures = ReadOnlyCompatibleHugeFile or
     ReadOnlyCompatibleGroupDescriptorChecksum or ReadOnlyCompatibleDirectoryLinkCount or
-    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum;
+    ReadOnlyCompatibleExtraInodeSize or ReadOnlyCompatibleMetadataChecksum or ReadOnlyCompatibleBigAllocation;
 
   StateHasErrors = $0002;
   { The first inode that is not reserved on revision 0 volumes, and the
     lowest the superblock may name on later ones. }
   GoodOldFirstInode = 11;
+  MaximumClusterShift = 16;
   ChecksumTypeCrc32c = 1;
   ChecksumTypeOffset = $175;
+  { Case folding: the encoding (1: UTF-8, Unicode 12.1) and its flags. }
+  SuperblockEncodingOffset = $27C;
+  SuperblockEncodingFlagsOffset = $27E;
+  EncodingUtf8Version12 = 1;
+  EncodingFlagStrict = 1;
 
 var
   Driver: TFileSystemDriver;
@@ -183,7 +204,11 @@ begin
   Result := NextDirectoryEntry(PExtNode(Directory), Cursor, False, ExtEntry);
   if Result <> StatusSuccess then
     Exit;
-  CopyText(@Entry.Name[0], @ExtEntry.Name[0], MaximumNameBytes);
+  { Encrypted folders' names are shown decrypted (or in no-key form). }
+  Result := ShownNameOf(PExtNode(Directory), PByte(@ExtEntry.Name[0]), ExtEntry.NameLength, @Entry.Name[0],
+    MaximumNameBytes);
+  if Result <> StatusSuccess then
+    Exit;
   Entry.Kind := KindFromFileType(ExtEntry.FileType);
   Entry.NodeNumber := ExtEntry.InodeNumber;
 end;
@@ -205,6 +230,29 @@ begin
     BytesRead := ByteCount;
 end;
 
+{ An encrypted link's target: its stored bytes (in the inode or a
+  block) decrypted. }
+function ReadEncryptedLink(Node: PExtNode; StoredSize: QWord; Target: PChar; Capacity: PtrUInt): TFileSystemStatus;
+var
+  Stored: PByte;
+begin
+  if (StoredSize < 2) or (StoredSize > ExtVolumeOf(@Node^.Common)^.BlockSize) then
+    Exit(StatusCorrupted);
+  Stored := PByte(AllocateKernelMemory(StoredSize));
+  if Stored = nil then
+    Exit(StatusOutOfMemory);
+  if IsFastSymbolicLink(@Node^.Common) then
+  begin
+    CopyMemory(Stored, @InodeRecord(Node)^.Block[0], StoredSize);
+    Result := StatusSuccess;
+  end
+  else
+    Result := ReadNodeData(Node, 0, StoredSize, Stored);
+  if Result = StatusSuccess then
+    Result := DecryptLinkTarget(Node, Stored, LongWord(StoredSize), Target, Capacity);
+  FreeKernelMemory(Stored);
+end;
+
 function ExtReadSymbolicLink(Node: PNode; Target: PChar; Capacity: PtrUInt): TFileSystemStatus;
 var
   ExtNode: PExtNode;
@@ -212,6 +260,8 @@ var
 begin
   ExtNode := PExtNode(Node);
   LinkLength := InodeSize(InodeRecord(ExtNode)^);
+  if NodeIsEncrypted(ExtNode) then
+    Exit(ReadEncryptedLink(ExtNode, LinkLength, Target, Capacity));
   if LinkLength + 1 > Capacity then
     Exit(StatusNameTooLong);
 
@@ -229,6 +279,7 @@ end;
 
 procedure ExtReleaseNode(Node: PNode);
 begin
+  ForgetNodeKeys(PExtNode(Node));
   ForgetOrphan(Node);
   FreeKernelMemory(Node);
 end;
@@ -246,16 +297,45 @@ end;
   block (as Linux requires), and the first ordinary inode after the
   reserved ones. Checked at every mount, also the one after a journal
   replay (which may have rewritten the superblock). }
+function UsesBigAllocation(const Superblock: TSuperblock): Boolean;
+begin
+  Result := (Superblock.RevisionLevel <> GoodOldRevision) and
+    ((Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleBigAllocation) <> 0);
+end;
+
+{ Blocks per cluster as a shift: 0 without bigalloc. }
+function ClusterShiftOf(const Superblock: TSuperblock): LongWord;
+begin
+  Result := 0;
+  if UsesBigAllocation(Superblock) and (Superblock.LogClusterSize > Superblock.LogBlockSize) then
+    Result := Superblock.LogClusterSize - Superblock.LogBlockSize;
+end;
+
 function SuperblockGeometryIsValid(const Superblock: TSuperblock; DeviceBytes: QWord): Boolean;
 var
   BlockSize: QWord;
   BitsPerBitmap: QWord;
+  Shift: LongWord;
 begin
   if Superblock.LogBlockSize > 6 then
     Exit(False);
   BlockSize := QWord(1024) shl Superblock.LogBlockSize;
   BitsPerBitmap := BlockSize * 8;
-  Result := (Superblock.BlocksPerGroup > 0) and (Superblock.BlocksPerGroup <= BitsPerBitmap) and
+  { With bigalloc: clusters of up to 2^MaximumClusterShift blocks, whole
+    clusters to a group, a bitmap bit per cluster, and the clusters
+    aligned from block 0 (the first data block is 0 there). }
+  Shift := 0;
+  if UsesBigAllocation(Superblock) then
+  begin
+    if (Superblock.LogClusterSize < Superblock.LogBlockSize) or
+       (Superblock.LogClusterSize - Superblock.LogBlockSize > MaximumClusterShift) or
+       (Superblock.FirstDataBlock <> 0) then
+      Exit(False);
+    Shift := ClusterShiftOf(Superblock);
+    if (QWord(Superblock.ClustersPerGroup) shl Shift) <> Superblock.BlocksPerGroup then
+      Exit(False);
+  end;
+  Result := (Superblock.BlocksPerGroup > 0) and ((Superblock.BlocksPerGroup shr Shift) <= BitsPerBitmap) and
     (Superblock.InodesPerGroup > 0) and (Superblock.InodesPerGroup <= BitsPerBitmap) and
     (DeviceBytes >= BlockSize) and
     ((Superblock.RevisionLevel = GoodOldRevision) or (Superblock.FirstInode >= GoodOldFirstInode));
@@ -305,19 +385,28 @@ end;
 
 { Decides whether this driver can write the volume without breaking it. }
 procedure CheckWritability(Volume: PVolume; Ext: PExtVolume; const Superblock: TSuperblock;
-  SuperblockBytes: PByte);
+  SuperblockBytes: PByte; ReplayingFastCommits: Boolean);
 begin
   if Volume^.IsReadOnly then
     Exit;
 
-  if HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) then
+  if HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) and not ReplayingFastCommits then
     ReportReadOnlyReason(Volume, 'the journal needs recovery')
-  else if (Superblock.FeatureIncompatible and WriteBlockingIncompatibleFeatures) <> 0 then
+  else if (Superblock.FeatureIncompatible and WriteBlockingIncompatibleFeatures and
+           not IncompatibleNeedsRecovery) <> 0 then
     ReportReadOnlyReason(Volume, 'it uses features that cannot be written yet')
   else if (Superblock.FeatureReadOnlyCompatible and not WritableReadOnlyCompatibleFeatures) <> 0 then
     ReportReadOnlyReason(Volume, 'it has read-only compatible features that are not supported')
-  else if Superblock.LogClusterSize <> Superblock.LogBlockSize then
-    ReportReadOnlyReason(Volume, 'clusters larger than blocks (bigalloc) are not supported')
+  else if HasIncompatibleFeature(Ext, IncompatibleCaseFolding) and not Ext^.FoldsCase then
+    ReportReadOnlyReason(Volume, 'its file name encoding is unknown')
+  else if (Superblock.LogClusterSize <> Superblock.LogBlockSize) and not UsesBigAllocation(Superblock) then
+    ReportReadOnlyReason(Volume, 'its cluster size differs from its block size without bigalloc')
+  else if (Ext^.ClusterRatio > 1) and ReplayingFastCommits then
+    ReportReadOnlyReason(Volume, 'fast commits on bigalloc volumes are not replayed')
+  else if ((Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleQuota) <> 0) and ReplayingFastCommits then
+    ReportReadOnlyReason(Volume, 'fast commits on volumes with quotas are not replayed')
+  else if ((Superblock.FeatureIncompatible and IncompatibleEncryption) <> 0) and ReplayingFastCommits then
+    ReportReadOnlyReason(Volume, 'fast commits on volumes with encryption are not replayed')
   else if (Superblock.State and StateHasErrors) <> 0 then
     ReportReadOnlyReason(Volume, 'it is marked as having errors')
   else if Ext^.HasMetadataChecksums and (SuperblockBytes[ChecksumTypeOffset] <> ChecksumTypeCrc32c) then
@@ -337,7 +426,7 @@ var
   FreeInodes: QWord;
 begin
   Ext := PExtVolume(Volume^.DriverData);
-  Ext^.FreeBlockCount := 0;
+  Ext^.FreeClusterCount := 0;
   Ext^.FreeInodeCount := 0;
   FreeInodes := 0;
   Group := 0;
@@ -346,7 +435,7 @@ begin
     Result := ReadGroupDescriptor(Volume, Group, @Descriptor[0]);
     if Result <> StatusSuccess then
       Exit;
-    Ext^.FreeBlockCount := Ext^.FreeBlockCount + DescriptorValue(Ext, @Descriptor[0],
+    Ext^.FreeClusterCount := Ext^.FreeClusterCount + DescriptorValue(Ext, @Descriptor[0],
       DescriptorOffsetFreeBlocksLow, DescriptorOffsetFreeBlocksHigh, False);
     FreeInodes := FreeInodes + DescriptorValue(Ext, @Descriptor[0],
       DescriptorOffsetFreeInodesLow, DescriptorOffsetFreeInodesHigh, False);
@@ -377,31 +466,70 @@ end;
   marked if it is to be mounted read-only or the journal cannot be
   replayed. }
 function RecoverIfNeeded(Volume: PVolume; Ext: PExtVolume; const Superblock: TSuperblock;
-  out Replayed: Boolean): TFileSystemStatus;
+  out Replayed: Boolean; out FastCommits: TFastCommitLog): TFileSystemStatus;
 var
   Journal: PExtJournal;
   Reason: PChar;
   ReplayedBlocks: QWord;
 begin
   Replayed := False;
+  FillMemory(@FastCommits, SizeOf(FastCommits), 0);
   Result := StatusSuccess;
   if not HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) or
      ((Superblock.FeatureCompatible and CompatibleHasJournal) = 0) or Volume^.IsReadOnly then
     Exit;
-  if LoadExtJournal(Volume, Superblock.JournalInode, Journal, Reason) <> StatusSuccess then
+  if LoadExtJournal(Volume, Superblock, Journal, Reason) <> StatusSuccess then
   begin
     ReportReadOnlyReason(Volume, Reason);
     Exit;
   end;
-  Result := RecoverJournal(Journal, ReplayedBlocks);
+  if not JournalCanBeReplayed(Journal, Reason) then
+  begin
+    ReportReadOnlyReason(Volume, Reason);
+    Volume^.IsReadOnly := True;
+    FreeJournal(Journal);
+    Exit;
+  end;
+  Result := RecoverJournal(Journal, ReplayedBlocks, FastCommits);
   FreeJournal(Journal);
   if Result <> StatusSuccess then
+    Exit;
+  Replayed := True;
+  { The volume stays marked until its fast commits are replayed too. }
+  if FastCommits.Length > 0 then
     Exit;
   if not SetNeedsRecovery(Volume, False, Ext^.HasMetadataChecksums) or
      not FlushCachedDevice(Volume^.Device) then
     Exit(StatusIoError);
   ReportJournal(Volume, 'journal recovered, ', ReplayedBlocks, ' blocks replayed');
   Replayed := True;
+end;
+
+{ Replays the fast commits of a volume mounted for that (its log's full
+  commits replayed already, the volume still marked as needing
+  recovery), then closes the log and clears the mark. }
+function FinishFastCommitRecovery(Volume: PVolume; Ext: PExtVolume; const Superblock: TSuperblock;
+  const FastCommits: TFastCommitLog): TFileSystemStatus;
+var
+  Journal: PExtJournal;
+  Reason: PChar;
+begin
+  Result := ReplayFastCommits(Volume, FastCommits);
+  if Result <> StatusSuccess then
+    Exit;
+  if not FlushCachedDevice(Volume^.Device) then
+    Exit(StatusIoError);
+  Result := LoadExtJournal(Volume, Superblock, Journal, Reason);
+  if Result <> StatusSuccess then
+    Exit;
+  Result := CloseRecoveredLog(Journal, NextSequence(FastCommits.Sequence));
+  FreeJournal(Journal);
+  if Result <> StatusSuccess then
+    Exit;
+  if not SetNeedsRecovery(Volume, False, Ext^.HasMetadataChecksums) or
+     not FlushCachedDevice(Volume^.Device) then
+    Exit(StatusIoError);
+  ReportJournal(Volume, 'fast commits replayed, ', FastCommits.Length, ' bytes of them');
 end;
 
 { Opens the journal of a writable ext3/ext4 volume for transactions, or
@@ -413,7 +541,7 @@ var
 begin
   if Volume^.IsReadOnly or ((Superblock.FeatureCompatible and CompatibleHasJournal) = 0) then
     Exit;
-  if LoadExtJournal(Volume, Superblock.JournalInode, Journal, Reason) <> StatusSuccess then
+  if LoadExtJournal(Volume, Superblock, Journal, Reason) <> StatusSuccess then
   begin
     ReportReadOnlyReason(Volume, Reason);
     Volume^.IsReadOnly := True;
@@ -445,7 +573,18 @@ procedure SettleOrphans(Volume: PVolume);
 var
   Count: LongWord;
   Status: TFileSystemStatus;
+  Reason: PChar;
 begin
+  if (OpenOrphanFile(Volume, Reason) <> StatusSuccess) and (Reason <> nil) then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('ext');
+    DebugWrite(@Volume^.Name[0]);
+    DebugWrite(': ');
+    DebugWrite(Reason);
+    DebugWriteLine(', orphans go on the classic list');
+    DebugEndMessage;
+  end;
   BeginTransaction(JournalOfVolume(Volume));
   Status := FinishTransaction(Volume, ProcessOrphans(Volume, Count));
   if (Count > 0) or (Status <> StatusSuccess) then
@@ -474,8 +613,11 @@ begin
     Result := Second;
 end;
 
-function ExtMount(Volume: PVolume): TFileSystemStatus;
+{ Mounts Volume; FastCommits, if not nil, are fast commits to replay
+  first (the log's full commits are replayed already). }
+function MountVolume(Volume: PVolume; FastCommits: PFastCommitLog): TFileSystemStatus;
 var
+  PendingFastCommits: TFastCommitLog;
   Superblock: TSuperblock;
   SuperblockBytes: array[0..SuperblockSize - 1] of Byte;
   Ext: PExtVolume;
@@ -488,6 +630,10 @@ begin
     Exit(StatusIoError);
   Superblock := PSuperblock(@SuperblockBytes[0])^;
   if Superblock.Magic <> ExtMagic then
+    Exit(StatusCorrupted);
+  { With metadata checksums a damaged superblock is refused, as Linux
+    does. }
+  if not SuperblockChecksumIsValid(@SuperblockBytes[0]) then
     Exit(StatusCorrupted);
 
   if Superblock.RevisionLevel = GoodOldRevision then
@@ -524,6 +670,9 @@ begin
   Ext^.InodeSize := Superblock.InodeSize;
   Ext^.InodesPerGroup := Superblock.InodesPerGroup;
   Ext^.BlocksPerGroup := Superblock.BlocksPerGroup;
+  Ext^.ClusterShift := ClusterShiftOf(Superblock);
+  Ext^.ClusterRatio := LongWord(1) shl Ext^.ClusterShift;
+  Ext^.ClustersPerGroup := Superblock.BlocksPerGroup shr Ext^.ClusterShift;
   Ext^.FirstDataBlock := Superblock.FirstDataBlock;
   Ext^.FeatureCompatible := Superblock.FeatureCompatible;
   Ext^.FeatureIncompatible := Superblock.FeatureIncompatible;
@@ -534,6 +683,15 @@ begin
   Ext^.EarliestDeletionTime := LatestOf(Superblock.InodesCount,
     LatestOf(Superblock.WriteTime, Superblock.MakeFileSystemTime));
   CopyMemory(@Ext^.Uuid[0], @Superblock.Uuid[0], 16);
+  CopyMemory(@Ext^.HashSeed[0], @Superblock.HashSeed[0], SizeOf(Ext^.HashSeed));
+  Ext^.DefaultHashVersion := Superblock.DefaultHashVersion;
+  Ext^.HashIsUnsigned := (PLongWord(@SuperblockBytes[SuperblockFlagsOffset])^ and SuperblockFlagUnsignedHash) <> 0;
+  if HasIncompatibleFeature(Ext, IncompatibleCaseFolding) and
+     (PWord(@SuperblockBytes[SuperblockEncodingOffset])^ = EncodingUtf8Version12) then
+  begin
+    Ext^.FoldsCase := True;
+    Ext^.FoldingIsStrict := (PWord(@SuperblockBytes[SuperblockEncodingFlagsOffset])^ and EncodingFlagStrict) <> 0;
+  end;
   Ext^.HasMetadataChecksums :=
     (Superblock.FeatureReadOnlyCompatible and ReadOnlyCompatibleMetadataChecksum) <> 0;
   Ext^.HasGroupDescriptorChecksums :=
@@ -576,27 +734,62 @@ begin
   Volume^.DriverData := Ext;
   Volume^.TotalBytes := Ext^.BlockCount * Ext^.BlockSize;
 
-  Result := RecoverIfNeeded(Volume, Ext, Superblock, Replayed);
-  if (Result <> StatusSuccess) or Replayed then
+  if FastCommits = nil then
   begin
-    FreeKernelMemory(Ext);
-    Volume^.DriverData := nil;
-    if Result <> StatusSuccess then
+    Result := RecoverIfNeeded(Volume, Ext, Superblock, Replayed, PendingFastCommits);
+    if (Result <> StatusSuccess) or Replayed then
+    begin
+      FreeKernelMemory(Ext);
+      Volume^.DriverData := nil;
+      if Result <> StatusSuccess then
+        Exit;
+      { Everything may have changed, the superblock included. }
+      if PendingFastCommits.Length = 0 then
+        Exit(MountVolume(Volume, nil));
+      Result := MountVolume(Volume, @PendingFastCommits);
+      FreeFastCommitLog(PendingFastCommits);
       Exit;
-    { Everything may have changed, the superblock included. }
-    Exit(ExtMount(Volume));
+    end;
   end;
 
   DetermineVariantName(Volume, Superblock);
   CopyVolumeName(Volume, Superblock);
-  CheckWritability(Volume, Ext, Superblock, @SuperblockBytes[0]);
-  OpenJournalForWriting(Volume, Ext, Superblock);
+  CheckWritability(Volume, Ext, Superblock, @SuperblockBytes[0], FastCommits <> nil);
 
   { Allocation needs the free counters, and so does reporting free space;
-    only writing depends on them being readable. }
+    only writing depends on them being readable. A damaged descriptor
+    (its checksum wrong) leaves the volume readable where it is not. }
   Result := SumFreeCounters(Volume);
+  if (Result = StatusCorrupted) and not Volume^.IsReadOnly then
+  begin
+    ReportReadOnlyReason(Volume, 'a group descriptor is damaged');
+    Volume^.IsReadOnly := True;
+  end;
   if Volume^.IsReadOnly then
     Result := StatusSuccess;
+  { Fast commits are replayed on a volume that can be written (without
+    its journal), which is then mounted afresh. On one that cannot, they
+    stay in the journal. }
+  if (FastCommits <> nil) and (Result = StatusSuccess) then
+  begin
+    if Volume^.IsReadOnly then
+      ReportReadOnlyReason(Volume, 'the journal holds fast commits that are not replayed')
+    else
+    begin
+      Result := FinishFastCommitRecovery(Volume, Ext, Superblock, FastCommits^);
+      FreeKernelMemory(Ext);
+      Volume^.DriverData := nil;
+      if Result <> StatusSuccess then
+        Exit;
+      Exit(MountVolume(Volume, nil));
+    end;
+  end;
+  OpenJournalForWriting(Volume, Ext, Superblock);
+  if (Result = StatusSuccess) and not Volume^.IsReadOnly and (OpenQuotas(Volume) <> StatusSuccess) then
+  begin
+    ReportReadOnlyReason(Volume, 'its quota files cannot be used');
+    Volume^.IsReadOnly := True;
+  end;
   if Result = StatusSuccess then
     Result := LoadNode(Volume, RootInodeNumber, Root);
   if (Result = StatusSuccess) and (Root^.Common.Information.Kind <> NodeKindDirectory) then
@@ -606,6 +799,7 @@ begin
   end;
   if Result <> StatusSuccess then
   begin
+    CloseQuotas(Volume);
     FreeJournal(Ext^.Journal);
     FreeKernelMemory(Ext);
     Volume^.DriverData := nil;
@@ -617,6 +811,14 @@ begin
     SettleOrphans(Volume);
 end;
 
+function ExtMount(Volume: PVolume): TFileSystemStatus;
+begin
+  { The key store is ready before an encrypted folder can be reached
+    (the first mount comes at boot, before any other thread uses it). }
+  InitializeEncryptionKeys;
+  Result := MountVolume(Volume, nil);
+end;
+
 procedure ExtUnmount(Volume: PVolume);
 var
   Ext: PExtVolume;
@@ -626,11 +828,148 @@ begin
   begin
     MarkJournalClean(Ext^.Journal);
     FreeJournal(Ext^.Journal);
+    CloseOrphanFile(Volume);
+    CloseQuotas(Volume);
   end;
   FreeKernelMemory(Volume^.RootNode);
   FreeKernelMemory(Volume^.DriverData);
   Volume^.RootNode := nil;
   Volume^.DriverData := nil;
+end;
+
+{ --- Remounting writable ------------------------------------------------ }
+
+{ The node whose cache link Entry is (TNode.CacheLink). }
+function NodeOfCacheLink(Entry: PListEntry): PExtNode;
+begin
+  Result := PExtNode(PByte(Entry) - PtrUInt(@PNode(nil)^.CacheLink));
+end;
+
+procedure RereadNode(Volume: PVolume; Node: PExtNode);
+begin
+  if ReadInodeBytes(Volume, Node^.InodeNumber, @Node^.InodeBytes[0]) = StatusSuccess then
+  begin
+    Node^.HasCachedExtent := False;
+    RefreshNodeInformation(Node);
+  end;
+end;
+
+{ Reads the inodes of the root and the nodes in use again: a journal
+  replayed under them may have changed them. Volume lock held. }
+procedure RereadNodesInUse(Volume: PVolume);
+var
+  Entry: PListEntry;
+  Node: PExtNode;
+begin
+  RereadNode(Volume, PExtNode(Volume^.RootNode));
+  Entry := Volume^.NodeCache.Next;
+  while Entry <> @Volume^.NodeCache do
+  begin
+    Node := NodeOfCacheLink(Entry);
+    if PNode(Node) <> Volume^.RootNode then
+      RereadNode(Volume, Node);
+    Entry := Entry^.Next;
+  end;
+end;
+
+{ Reads the superblock for a remount; False if it is no longer an ext
+  superblock or its checksum is wrong. }
+function ReadSuperblockForRemount(Volume: PVolume; out Superblock: TSuperblock; Bytes: PByte): Boolean;
+begin
+  Result := CachedRead(Volume^.Device, SuperblockOffset, SuperblockSize, Bytes) and
+    (PSuperblock(Bytes)^.Magic = ExtMagic) and SuperblockChecksumIsValid(Bytes);
+  if not Result then
+    Exit;
+  Superblock := PSuperblock(Bytes)^;
+  if Superblock.RevisionLevel = GoodOldRevision then
+  begin
+    Superblock.InodeSize := GoodOldInodeSize;
+    Superblock.FirstInode := GoodOldFirstInode;
+    Superblock.FeatureIncompatible := 0;
+    Superblock.FeatureReadOnlyCompatible := 0;
+    Superblock.FeatureCompatible := 0;
+  end;
+end;
+
+{ Replays the journal of a volume mounted read-only while it needed
+  recovery (its fast commits too), then reads the superblock and the
+  nodes in use again. Volume^.IsReadOnly is False meanwhile. }
+function RecoverForRemount(Volume: PVolume; Ext: PExtVolume; var Superblock: TSuperblock;
+  SuperblockBytes: PByte): TFileSystemStatus;
+var
+  Replayed: Boolean;
+  FastCommits: TFastCommitLog;
+begin
+  Result := RecoverIfNeeded(Volume, Ext, Superblock, Replayed, FastCommits);
+  if (Result = StatusSuccess) and Replayed and (FastCommits.Length > 0) then
+    Result := FinishFastCommitRecovery(Volume, Ext, Superblock, FastCommits);
+  if Replayed then
+    FreeFastCommitLog(FastCommits);
+  if Result <> StatusSuccess then
+    Exit;
+  if not Replayed then
+    Exit(StatusReadOnly); { the journal could not be replayed (reported) }
+  if not ReadSuperblockForRemount(Volume, Superblock, SuperblockBytes) then
+    Exit(StatusCorrupted);
+  Ext^.FeatureCompatible := Superblock.FeatureCompatible;
+  Ext^.FeatureIncompatible := Superblock.FeatureIncompatible;
+  Ext^.FeatureReadOnlyCompatible := Superblock.FeatureReadOnlyCompatible;
+  RereadNodesInUse(Volume);
+end;
+
+{ TFileSystemDriver.PrepareForWriting: a volume mounted read-only on
+  request becomes writable. The first time in a mount, what mounting
+  writable would have done is done now: the journal replayed if it
+  needs it, the checks of CheckWritability, the free counters summed,
+  the journal opened for transactions, the quota files opened and the
+  orphans freed. Volume
+  lock held; IsReadOnly is still True on entry and stays so on failure. }
+function ExtPrepareForWriting(Volume: PVolume): TFileSystemStatus;
+var
+  Ext: PExtVolume;
+  Superblock: TSuperblock;
+  SuperblockBytes: array[0..SuperblockSize - 1] of Byte;
+begin
+  Ext := PExtVolume(Volume^.DriverData);
+  if Volume^.HasBeenWritable then
+  begin
+    { Its journal is open (or it has none), its orphans are its own. }
+    if (Ext^.Journal <> nil) and Ext^.Journal^.Halted then
+      Exit(StatusReadOnly);
+    Exit(StatusSuccess);
+  end;
+  if not ReadSuperblockForRemount(Volume, Superblock, @SuperblockBytes[0]) then
+    Exit(StatusCorrupted);
+  Volume^.IsReadOnly := False;
+  Result := StatusSuccess;
+  if HasIncompatibleFeature(Ext, IncompatibleNeedsRecovery) then
+    Result := RecoverForRemount(Volume, Ext, Superblock, @SuperblockBytes[0]);
+  if Result = StatusSuccess then
+  begin
+    CheckWritability(Volume, Ext, Superblock, @SuperblockBytes[0], False);
+    if Volume^.IsReadOnly then
+      Result := StatusReadOnly;
+  end;
+  if Result = StatusSuccess then
+    Result := SumFreeCounters(Volume);
+  if Result = StatusSuccess then
+  begin
+    OpenJournalForWriting(Volume, Ext, Superblock);
+    if Volume^.IsReadOnly then
+      Result := StatusReadOnly;
+  end;
+  { The quota files are kept up to date only on a writable mount. }
+  if (Result = StatusSuccess) and (OpenQuotas(Volume) <> StatusSuccess) then
+  begin
+    ReportReadOnlyReason(Volume, 'its quota files cannot be used');
+    Result := StatusReadOnly;
+  end;
+  if Result <> StatusSuccess then
+  begin
+    Volume^.IsReadOnly := True;
+    Exit;
+  end;
+  SettleOrphans(Volume);
 end;
 
 { --- Transactions -------------------------------------------------------- }
@@ -697,6 +1036,12 @@ begin
     ExtRenameNode(SourceDirectory, SourceName, Node, TargetDirectory, TargetName));
 end;
 
+function JournaledSetEncryptionPolicy(Node: PNode; const Policy: TEncryptionPolicy): TFileSystemStatus;
+begin
+  BeginTransaction(JournalOfVolume(Node^.Volume));
+  Result := FinishTransaction(Node^.Volume, ExtSetEncryptionPolicy(Node, Policy));
+end;
+
 function JournaledSetAttributes(Node: PNode; const Changes: TAttributeChanges): TFileSystemStatus;
 begin
   BeginTransaction(JournalOfVolume(Node^.Volume));
@@ -761,6 +1106,7 @@ begin
   Driver.Probe := @ExtProbe;
   Driver.Mount := @ExtMount;
   Driver.Unmount := @ExtUnmount;
+  Driver.PrepareForWriting := @ExtPrepareForWriting;
   Driver.Lookup := @ExtLookup;
   Driver.ReadDirectory := @ExtReadDirectory;
   Driver.ReadFile := @ExtReadFile;
@@ -780,6 +1126,8 @@ begin
   Driver.FinishRemoval := @JournaledFinishRemoval;
   Driver.BeginAtomicChange := @BeginExtAtomicChange;
   Driver.EndAtomicChange := @EndExtAtomicChange;
+  Driver.SetEncryptionPolicy := @JournaledSetEncryptionPolicy;
+  Driver.GetEncryptionPolicy := @ExtGetEncryptionPolicy;
   Result := @Driver;
 end;
 

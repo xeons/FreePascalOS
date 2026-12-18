@@ -338,7 +338,7 @@ makes its addresses; Ethernet interfaces start with
 none. The link-local and SLAAC addresses take a stable-privacy
 identifier (RFC 7217): the first 64 bits of SHA-256 over the prefix,
 the Ethernet address, the DAD counter and a 32-byte secret
-(`Network.Sha256`), skipping the identifiers RFC 5453 reserves; the
+(`Cryptography.Sha256`), skipping the identifiers RFC 5453 reserves; the
 same on one network for ever, different on each. A duplicate is made
 again with the next DAD counter (three times at most).
 `Ipv6OptionEui64Identifiers` goes back to the modified EUI-64 one. The

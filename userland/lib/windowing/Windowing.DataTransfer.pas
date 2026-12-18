@@ -307,6 +307,13 @@ begin
   Result := Length = 0;
   if Section < 0 then
     Exit;
+  { Another program says how long its data is: no more than a sender
+    may give is taken in. }
+  if Length > MaximumDataBytes then
+  begin
+    CloseHandle(Section);
+    Exit(False);
+  end;
   if Length > 0 then
   begin
     Bytes := MapSection(Section, 0, Length);

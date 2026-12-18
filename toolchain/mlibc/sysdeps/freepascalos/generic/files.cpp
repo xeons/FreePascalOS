@@ -434,30 +434,24 @@ int Sysdeps<Fchownat>::operator()(int dirfd, const char *pathname, uid_t owner, 
 	return fpos::attributes_at(dirfd, pathname, flags, &changes);
 }
 
-// Times to the nanosecond. Both "now" (or no times) lets the kernel
-// fill them in, which anyone who may write the file may ask; a single
-// UTIME_NOW is the clock's time given explicitly (owner only, as on
-// Linux).
+// Times to the nanosecond. A time given as UTIME_NOW is marked for the
+// kernel to fill in from its clock; when every time changed is "now" (or
+// no times are given) anyone who may write the file may do it, otherwise
+// only its owner.
 int Sysdeps<Utimensat>::operator()(int dirfd, const char *pathname, const struct timespec times[2],
 		int flags) {
 	struct fpos_attribute_changes changes = {};
-	bool both_now = !times || (times[0].tv_nsec == UTIME_NOW && times[1].tv_nsec == UTIME_NOW);
-	if (both_now) {
+	if (!times) {
 		changes.fields = FPOS_CHANGE_ACCESS_TIME | FPOS_CHANGE_MODIFICATION_TIME | FPOS_CHANGE_TIMES_ARE_NOW;
 	} else {
-		struct timespec now = {};
-		if (times[0].tv_nsec == UTIME_NOW || times[1].tv_nsec == UTIME_NOW) {
-			time_t seconds;
-			long nanoseconds;
-			if (int e = Sysdeps<ClockGet>::operator()(CLOCK_REALTIME, &seconds, &nanoseconds))
-				return e;
-			now.tv_sec = seconds;
-			now.tv_nsec = nanoseconds;
-		}
 		for (int i = 0; i < 2; i++) {
-			if (times[i].tv_nsec == UTIME_OMIT)
+			const struct timespec &given = times[i];
+			if (given.tv_nsec == UTIME_OMIT)
 				continue;
-			const struct timespec &given = times[i].tv_nsec == UTIME_NOW ? now : times[i];
+			if (given.tv_nsec == UTIME_NOW) {
+				changes.fields |= i == 0 ? FPOS_CHANGE_ACCESS_TIME_IS_NOW : FPOS_CHANGE_MODIFICATION_TIME_IS_NOW;
+				continue;
+			}
 			if (given.tv_nsec < 0 || given.tv_nsec > 999999999)
 				return EINVAL;
 			if (i == 0) {

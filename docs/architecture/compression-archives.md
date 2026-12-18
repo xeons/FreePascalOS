@@ -281,7 +281,10 @@ reader walks the headers once when opened (pax `path`, `linkpath`,
 decompresses forwards through libcompression's streaming decoders
 (`TInflatingDecoder`, `TZstdDecoder`; several gzip members or zstd
 frames read as one) and starts again only to go back, so listing and
-extracting in order decompresses it once per pass. libcompression's xz
+extracting in order decompresses it once per pass. It gives the decoder
+more input whenever the decoder asks, even while the decoder still
+counts a byte or two among its unused input (the bits it holds): waiting
+for that count to reach zero hung on a source read in small pieces. libcompression's xz
 decoder works on whole buffers (it is the one the kernel unpacks RAM
 disks with), so a .tar.xz is decompressed into memory when it is opened
 (at most 512 MiB, `Archive.XzStreams`). A zstd file is taken for a

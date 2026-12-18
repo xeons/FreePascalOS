@@ -85,6 +85,11 @@ function MayRemoveFromDirectory(Directory, Node: PNode): Boolean;
 
 function MayAccess(const Information: TNodeInformation; Access: LongWord): Boolean;
 
+{ The owner and group of a node the caller creates; False without a
+  caller to ask (no hooks yet): the driver's defaults stand. Drivers that
+  charge quotas ask before the node exists. }
+function CallerCreationIds(out OwnerId, GroupId: LongWord): Boolean;
+
 { Gives a node just created by the caller its owner, group and mode
   (DefaultMode, with the caller's mask removed if UseMask). Formats
   without owners keep their own. }
@@ -145,6 +150,15 @@ begin
   if not Assigned(AccessHook) then
     Exit(True);
   Result := AccessHook(Information, Access);
+end;
+
+function CallerCreationIds(out OwnerId, GroupId: LongWord): Boolean;
+var
+  Mask: LongWord;
+begin
+  OwnerId := 0;
+  GroupId := 0;
+  Result := Assigned(CreationHook) and CreationHook(OwnerId, GroupId, Mask);
 end;
 
 procedure ApplyCreationAttributes(Node: PNode; DefaultMode: LongWord; UseMask: Boolean);

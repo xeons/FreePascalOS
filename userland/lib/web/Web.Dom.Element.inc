@@ -187,6 +187,25 @@ begin
   FRareData.ClassAtomsValid := True;
 end;
 
+function TElement.ClassAtomList(out Count: Integer): PLongWord;
+var
+  Index: Integer;
+begin
+  Count := 0;
+  Result := nil;
+  if (FFlags and NodeFlagHasClass) = 0 then
+    Exit;
+  Index := AttributeIndexOf(AtomClass, NamespaceNone);
+  if Index < 0 then
+    Exit;
+  if (FRareData = nil) or not FRareData.ClassAtomsValid or
+     (Pointer(FRareData.ClassSource) <> Pointer(FAttributes[Index].Value)) then
+    ClassAtoms;
+  Count := System.Length(FRareData.ClassAtoms);
+  if Count > 0 then
+    Result := @FRareData.ClassAtoms[0];
+end;
+
 function TElement.HasClass(ClassAtom: TAtom): Boolean;
 var
   Atoms: TAtomArray;

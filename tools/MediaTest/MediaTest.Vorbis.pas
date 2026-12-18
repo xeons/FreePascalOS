@@ -53,6 +53,8 @@ uses
   Media.Frames,
   Media.Packets,
   Media.Vorbis,
+  Media.Vorbis.BitReader,
+  Media.Vorbis.Codebooks,
   Media.Vorbis.Mdct;
 
 const
@@ -90,6 +92,107 @@ begin
     Worst := Max(Worst, Abs(Expected - Output[Index]));
   end;
   Check(Worst < 1e-4, Format('vorbis: inverse MDCT of %d matches its definition (largest error %.2g)', [Size, Worst]));
+end;
+
+type
+  { Bits least significant first, as Vorbis packs them. }
+  TBitPacker = record
+    Bytes: TBytes;
+    BitCount: Integer;
+  end;
+
+procedure PackBits(var Packer: TBitPacker; Value: LongWord; Count: Integer);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Count - 1 do
+  begin
+    if Packer.BitCount mod 8 = 0 then
+    begin
+      SetLength(Packer.Bytes, Length(Packer.Bytes) + 1);
+      Packer.Bytes[High(Packer.Bytes)] := 0;
+    end;
+    if (Value shr Index) and 1 <> 0 then
+      Packer.Bytes[Packer.BitCount div 8] := Packer.Bytes[Packer.BitCount div 8] or (1 shl (Packer.BitCount mod 8));
+    Inc(Packer.BitCount);
+  end;
+end;
+
+{ A codebook header: one entry of one dimension and lookup type 1, its
+  minimum and delta the floats given (packed as Vorbis packs them). }
+function OneEntryCodebook(Dimensions, Entries: Integer; Minimum, Delta: LongWord): TBytes;
+var
+  Packer: TBitPacker;
+  Entry: Integer;
+begin
+  Packer := Default(TBitPacker);
+  PackBits(Packer, $564342, 24);
+  PackBits(Packer, Dimensions, 16);
+  PackBits(Packer, Entries, 24);
+  PackBits(Packer, 0, 1);
+  PackBits(Packer, 0, 1);
+  for Entry := 1 to Entries do
+    PackBits(Packer, 0, 5);
+  PackBits(Packer, 1, 4);
+  PackBits(Packer, Minimum, 32);
+  PackBits(Packer, Delta, 32);
+  PackBits(Packer, 0, 4);
+  PackBits(Packer, 0, 1);
+  for Entry := 1 to Entries do
+    PackBits(Packer, 1, 1);
+  PackBits(Packer, 0, 32);
+  Result := Packer.Bytes;
+end;
+
+{ Codebooks a stream may hold that no encoder writes: floats whose
+  exponent is far past a Single's, no entries and no dimensions. They
+  read without a floating point trap (overflow, division by zero and
+  invalid operation are unmasked), the values clipped. }
+procedure CheckHostileCodebooks;
+var
+  Book: TVorbisCodebook;
+  Reader: TVorbisBitReader;
+  Data: TBytes;
+  Good: Boolean;
+begin
+  Good := True;
+  Book := TVorbisCodebook.Create;
+  try
+    try
+      Data := OneEntryCodebook(1, 1, $7FE00001, $7FE00001);
+      StartBitReader(Reader, @Data[0], Length(Data));
+      Book.ReadFrom(Reader);
+      Good := (Length(Book.Vectors) = 1) and (Book.Vectors[0] > 0) and (Book.Vectors[0] <= 1e9);
+    except
+      on Error: Exception do
+      begin
+        WriteLn('  ', Error.ClassName, ': ', Error.Message);
+        Good := False;
+      end;
+    end;
+  finally
+    Book.Free;
+  end;
+  Check(Good, 'vorbis: a codebook of floats past a Single''s range reads, clipped');
+  Good := True;
+  Book := TVorbisCodebook.Create;
+  try
+    try
+      Data := OneEntryCodebook(0, 0, 0, 0);
+      StartBitReader(Reader, @Data[0], Length(Data));
+      Book.ReadFrom(Reader);
+    except
+      on EMediaError do ;
+      on Error: Exception do
+      begin
+        WriteLn('  ', Error.ClassName, ': ', Error.Message);
+        Good := False;
+      end;
+    end;
+  finally
+    Book.Free;
+  end;
+  Check(Good, 'vorbis: a lookup codebook without entries or dimensions reads or is refused, without a trap');
 end;
 
 procedure CheckHeaderHandling;
@@ -303,6 +406,7 @@ begin
   CheckMdct(256);
   CheckMdct(2048);
   CheckHeaderHandling;
+  CheckHostileCodebooks;
   Directory := FixturePath(FixtureRoot, 'vorbis');
   Lines := ReadManifestLines(FixturePath(Directory, 'manifest.txt'));
   try

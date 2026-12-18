@@ -34,7 +34,7 @@ implementation
 uses
   SysUtils, TestChecks, Css.Tokens, Css.Tokenizer, Css.Serialization, Css.Values, Css.Colors, Css.PropertyIds,
   Css.Properties, Css.Grammar, Css.Declarations, Css.Stylesheets, Css.Parser, Css.Shorthands,
-  Css.PropertyParsers;
+  Css.PropertyParsers, Css.Supports, Css.MediaQueries;
 
 { The tokens as "kind:text" words. }
 function Describe(const Source: string): string;
@@ -608,12 +608,91 @@ begin
   CheckSheet(':has(> img, + p) :lang(en, "fr-CA") :dir(rtl) { }', ':has(> img, + p) :lang(en, fr-CA) :dir(rtl) { }');
 end;
 
+function Repeated(const Piece: string; Count: Integer): string;
+var
+  Builder: TStringBuilder;
+  Index: Integer;
+begin
+  Builder := TStringBuilder.Create;
+  try
+    for Index := 1 to Count do
+      Builder.Append(Piece);
+    Result := Builder.ToString;
+  finally
+    Builder.Free;
+  end;
+end;
+
+{ The sheet parses (whatever it keeps) without running out of stack. }
+procedure CheckDeepSheet(const What, Source: string);
+var
+  Sheet: TCssStyleSheet;
+begin
+  Sheet := ParseStyleSheet(Source, coAuthor);
+  Check(Sheet <> nil, 'hostile nesting: ' + What + ' parses');
+  Sheet.Free;
+end;
+
+procedure CheckDeepDeclarations(const What, Source: string);
+var
+  Block: TCssDeclarationBlock;
+begin
+  Block := ParseStyleAttribute(Source);
+  Check(Block <> nil, 'hostile nesting: ' + What + ' parses');
+  Block.Free;
+end;
+
+{ Nesting far deeper than any real sheet (a hostile page's) is dropped
+  past CssNestingLimit instead of exhausting the stack; real depths
+  still parse. }
+procedure TestHostileNesting;
+const
+  Deep = 100000;
+  Shallow = 12;
+var
+  Queries: TCssMediaQueryList;
+  Sheet: TCssStyleSheet;
+begin
+  CheckDeepSheet('style rules in style rules', Repeated('a { ', Deep) + Repeated('}', Deep));
+  CheckDeepSheet('@media in @media', Repeated('@media screen { ', Deep) + Repeated('}', Deep));
+  CheckDeepSheet('@layer in @layer', Repeated('@layer x { ', Deep) + Repeated('}', Deep));
+  CheckDeepSheet('& rules in & rules', 'a { ' + Repeated('& b { ', Deep) + Repeated('}', Deep) + ' }');
+  CheckDeepSheet(':is() in :is()', Repeated(':is(', Deep) + 'a' + Repeated(')', Deep) + ' { color: red }');
+  CheckDeepSheet(':not() in :not()', Repeated(':not(', Deep) + 'a' + Repeated(')', Deep) + ' { color: red }');
+  CheckDeepSheet('@supports parentheses', '@supports ' + Repeated('(', Deep) + 'display: grid' + Repeated(')', Deep) +
+    ' { a { color: red } }');
+  CheckDeepSheet('@supports not', '@supports ' + Repeated('not (', Deep) + 'display: grid' + Repeated(')', Deep) +
+    ' { a { } }');
+  CheckDeepSheet('@media parentheses', '@media ' + Repeated('(', Deep) + 'width > 1px' + Repeated(')', Deep) +
+    ' { a { } }');
+  CheckDeepSheet('@container parentheses', '@container ' + Repeated('(', Deep) + 'width > 1px' + Repeated(')', Deep) +
+    ' { a { } }');
+  CheckDeepDeclarations('calc() in calc()', 'width: ' + Repeated('calc(', Deep) + '1px' + Repeated(')', Deep));
+  CheckDeepDeclarations('parentheses in calc()', 'width: calc(' + Repeated('(', Deep) + '1px' + Repeated(')', Deep) +
+    ')');
+  Sheet := ParseStyleSheet(Repeated('a { ', Shallow) + 'color: red' + Repeated(' }', Shallow), coAuthor);
+  Check(Pos('& a { color: red; }', Sheet.Serialize) > 0, 'hostile nesting: a real depth of style rules holds');
+  Sheet.Free;
+  CheckSheet(':is(' + Repeated(':is(', Shallow) + 'a' + Repeated(')', Shallow) + ') { }',
+    ':is(' + Repeated(':is(', Shallow) + 'a' + Repeated(')', Shallow) + ') { }');
+  CheckValue('width', Repeated('calc(', Shallow) + '1px + 2px' + Repeated(')', Shallow), 'calc(3px)');
+  CheckValue('width', Repeated('calc(', 2 * CssNestingLimit) + '1px' + Repeated(')', 2 * CssNestingLimit), '(invalid)');
+  Check(SupportsConditionText(Repeated('(', Shallow) + 'display: grid' + Repeated(')', Shallow)),
+    'hostile nesting: a real depth of @supports parentheses holds');
+  { A third "and" part that fails after the first two were joined. }
+  Queries := ParseMediaQueryText('(min-width: 1px) and (min-height: 1px) and foo');
+  Check((Queries <> nil) and (Queries.Serialize = 'not all'), 'media: a failing third "and" part leaves the query ' +
+    'not all (' + Queries.Serialize + ')');
+  Queries.Free;
+end;
+
 procedure RunSyntaxTests;
 begin
   TestTokenizer;
   TestValues;
   TestShorthands;
   TestSheets;
+  TestHostileNesting;
 end;
 
 end.

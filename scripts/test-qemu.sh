@@ -250,10 +250,12 @@ network_arguments=(-netdev "user,id=net0,guestfwd=tcp:10.0.2.100:7-cmd:cat,$web_
 # ACCEL=kvm runs on the real processor (faster, and with the processor's
 # own behaviour, such as SIMD floating point exceptions, which QEMU's
 # emulator does not raise).
+# QEMU_CPU picks another processor model (EPYC-Milan, as on GitHub's
+# runners, for instance).
 if [[ "${ACCEL:-}" == kvm ]]; then
-    cpu_arguments=(-accel kvm -cpu host)
+    cpu_arguments=(-accel kvm -cpu "${QEMU_CPU:-host}")
 else
-    cpu_arguments=(-cpu max)
+    cpu_arguments=(-cpu "${QEMU_CPU:-max}")
 fi
 
 # Checks the first partition of a disk image with e2fsck.

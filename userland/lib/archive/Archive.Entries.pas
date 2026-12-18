@@ -67,6 +67,8 @@ type
     CompressedSize: QWord;
     { Unix seconds, UTC. }
     ModificationTime: Int64;
+    { The part of a second, where the archive keeps it (pax). }
+    ModificationNanoseconds: LongWord;
     { Unix mode bits with the file type, or 0 if the archive says none. }
     Mode: LongWord;
     Encrypted: Boolean;

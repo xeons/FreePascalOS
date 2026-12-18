@@ -137,7 +137,10 @@ begin
   Text := '';
   for Index := 0 to High(Lines) do
     Text := Text + Lines[Index] + #10;
-  Handle := OpenFile(PChar(NewPath), OpenWrite or OpenCreate or OpenTruncate);
+  { A new file of our own, never one left behind that another program
+    may have open already (it would read what is written next). }
+  RemovePath(PChar(NewPath));
+  Handle := OpenFile(PChar(NewPath), OpenWrite or OpenCreate or OpenExclusive);
   if Handle < 0 then
     Exit(LongInt(-Handle));
   Result := ChangeMode(PChar(NewPath), Mode);

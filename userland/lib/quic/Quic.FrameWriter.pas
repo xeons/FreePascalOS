@@ -50,9 +50,7 @@ const
   first, with AckDelay already scaled down by the exponent; as many
   ranges as fit in the writer's room (at least the first). }
 procedure WriteAckFrame(var Writer: TQuicWriter; constref Received: TQuicRangeSet; AckDelay: QWord);
-function CryptoFrameHeaderLength(Offset, Length: QWord): Integer;
 procedure WriteCryptoFrameHeader(var Writer: TQuicWriter; Offset, Length: QWord);
-function StreamFrameHeaderLength(StreamId, Offset, Length: QWord): Integer;
 procedure WriteStreamFrameHeader(var Writer: TQuicWriter; StreamId, Offset, Length: QWord; Fin: Boolean);
 procedure WritePingFrame(var Writer: TQuicWriter);
 procedure WriteHandshakeDoneFrame(var Writer: TQuicWriter);
@@ -134,23 +132,11 @@ begin
   Writer := Scratch;
 end;
 
-function CryptoFrameHeaderLength(Offset, Length: QWord): Integer;
-begin
-  Result := 1 + VariableIntegerLength(Offset) + VariableIntegerLength(Length);
-end;
-
 procedure WriteCryptoFrameHeader(var Writer: TQuicWriter; Offset, Length: QWord);
 begin
   Writer.WriteByte(FrameCrypto);
   Writer.WriteVariable(Offset);
   Writer.WriteVariable(Length);
-end;
-
-function StreamFrameHeaderLength(StreamId, Offset, Length: QWord): Integer;
-begin
-  Result := 1 + VariableIntegerLength(StreamId) + VariableIntegerLength(Length);
-  if Offset > 0 then
-    Result := Result + VariableIntegerLength(Offset);
 end;
 
 procedure WriteStreamFrameHeader(var Writer: TQuicWriter; StreamId, Offset, Length: QWord; Fin: Boolean);

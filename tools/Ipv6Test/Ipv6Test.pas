@@ -18,7 +18,7 @@
 
 {
   The IPv6 stack's pure logic on the host:
-    - SHA-256 against FIPS 180-4's examples (Network.Sha256);
+    - SHA-256 against FIPS 180-4's examples (Cryptography.Sha256);
     - RFC 7217 stable-privacy identifiers (Network.InterfaceIdentifiers)
       against a digest worked out by hand from the same inputs, and the
       reserved identifiers of RFC 5453;
@@ -44,7 +44,7 @@ program Ipv6Test;
 uses
   SysUtils,
   TestChecks,
-  Network.Sha256,
+  Cryptography.Sha256,
   Network.InterfaceIdentifiers,
   Network.DestinationTable,
   Network.FragmentBuilder,

@@ -551,6 +551,10 @@ type
     procedure AddAttributeFromParser(LocalAtom: TAtom; Namespace: TNamespaceId; const Value: string);
     { The class names as atoms, cached until the class attribute changes. }
     function ClassAtoms: TAtomArray;
+    { The same without a reference to the array: Count atoms at the
+      result, valid until the class attribute changes (selector
+      matching, which reads them for every element it tries). }
+    function ClassAtomList(out Count: Integer): PLongWord;
     function HasClass(ClassAtom: TAtom): Boolean;
     { Element }
     function HasAttributes: Boolean; inline;

@@ -27,15 +27,33 @@
 
     FileSystemImageTest MANIFEST
       Each line of MANIFEST is "IMAGE EXPECTATION DESCRIPTION": the image
-      (made by make-images.py, relative to the manifest), then one of
+      (made by make-images.py, relative to the manifest; IMAGE.journal
+      next to it, if there, is a second device: an ext journal device),
+      then one of
         clean      mounts writable; walking and writing find no error
+        clean-damaged  the same, for an image damaged on purpose (so
+                   e2fsck is not asked about it afterwards)
         readonly   mounts, read-only
         refuse     no driver mounts it
         corrupted  StatusCorrupted, at the mount or while walking
         survives   anything but a fault
+        backup     mounts writable from the backup boot sector (FAT32,
+                   exFAT), cleanly, and mounts again from the main one,
+                   which the first mount repaired
         fills      mounts writable, and one file takes the free space the
                    driver reports before a write is refused (NoSpace),
                    leaving almost none
+        scenario-NAME  mounts writable and the ext scenario NAME
+                   (ExtScenarios) runs without an error
+        remount-EXPECTATION  as EXPECTATION, but every mount is made
+                   read-only first, walked, then made writable by the
+                   driver's PrepareForWriting (a remount: ext replays
+                   its journal and frees its orphans then)
+      An ext volume written by a clean, fills or scenario run must then
+      pass "e2fsck -fn" (FS_IMAGE_KEEP set keeps what was written).
+    FileSystemImageTest --hashes HASHES
+      Checks the htree name hashes against known answers (from debugfs,
+      by make-images.py).
     FileSystemImageTest --fuzz IMAGE ITERATIONS SEED
       Damages copies of IMAGE at random (bytes, words set to extremes,
       runs of zeros) and runs each; any fault fails.
@@ -50,9 +68,15 @@ program FileSystemImageTest;
 uses
   SysUtils,
   Classes,
+  Process,
+  Runtime.Checksums,
   FileSystem.Types,
   ImageHarness,
-  ImageMutations;
+  ImageMutations,
+  ExtScenarios,
+  ExtEncryptionScenarios,
+  FileSystem.Ext.DirectoryHash,
+  Runtime.CaseFold;
 
 var
   Failures: Integer = 0;
@@ -84,15 +108,17 @@ begin
   if not Outcome.Mounted then
     Result := Format('not mounted (%s: %s)', [Outcome.DriverName, FileSystemStatusText(Outcome.MountStatus)])
   else
-    Result := Format('mounted by %s%s, %d nodes, first error: %s; filled %d of %d free bytes (%s), %d left',
-      [Outcome.DriverName, BoolToStr(Outcome.IsReadOnly, ' read-only', ''), Outcome.NodesVisited,
+    Result := Format('mounted by %s%s%s%s, %d nodes, first error: %s; filled %d of %d free bytes (%s), %d left',
+      [Outcome.DriverName, BoolToStr(Outcome.IsReadOnly, ' read-only', ''),
+       BoolToStr(Outcome.UsedBackupBootSector, ' from the backup boot sector', ''),
+       BoolToStr(Outcome.UsedBackupBootSectorAgain, ', again from the backup', ''), Outcome.NodesVisited,
        FileSystemStatusText(Outcome.FirstError), Outcome.BytesFilled, Outcome.FreeBeforeFill,
        FileSystemStatusText(Outcome.FillStatus), Outcome.FreeAfterFill]);
 end;
 
 function OutcomeMeets(const Outcome: TImageOutcome; const Expectation: string): Boolean;
 begin
-  if Expectation = 'clean' then
+  if (Expectation = 'clean') or (Expectation = 'clean-damaged') then
     Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess)
   else if Expectation = 'readonly' then
     Result := Outcome.Mounted and Outcome.IsReadOnly
@@ -100,6 +126,11 @@ begin
     Result := not Outcome.Mounted
   else if Expectation = 'corrupted' then
     Result := (not Outcome.Mounted and (Outcome.MountStatus = StatusCorrupted)) or Outcome.SawCorrupted
+  else if Expectation = 'backup' then
+    Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess) and
+      Outcome.UsedBackupBootSector and not Outcome.UsedBackupBootSectorAgain
+  else if Copy(Expectation, 1, 9) = 'scenario-' then
+    Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess)
   else if Expectation = 'survives' then
     Result := True
   else if Expectation = 'fills' then
@@ -113,6 +144,53 @@ begin
     raise Exception.Create('unknown expectation ' + Expectation);
 end;
 
+procedure SaveImage(const Path: string; const Data: TBytes);
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(Path, fmCreate);
+  try
+    if Length(Data) > 0 then
+      Stream.WriteBuffer(Data[0], Length(Data));
+  finally
+    Stream.Free;
+  end;
+end;
+
+{ e2fsck must find nothing to fix in what the driver wrote. The image is
+  kept (as after-NAME) when it does. }
+procedure CheckWithE2fsck(const ManifestPath, ImageName: string; const Final: TBytes);
+var
+  Path, JournalPath: string;
+  Output: string;
+  ExitStatus: Integer;
+begin
+  Path := ExtractFilePath(ManifestPath) + 'after-' + ImageName;
+  SaveImage(Path, Final);
+  Output := '';
+  ExitStatus := -1;
+  if Length(CompanionFinal) > 0 then
+  begin
+    JournalPath := Path + '.journal';
+    SaveImage(JournalPath, CompanionFinal);
+    RunCommandInDir('', 'e2fsck', ['-fn', '-j', JournalPath, Path], Output, ExitStatus, [poStderrToOutPut]);
+    if (ExitStatus = 0) and (GetEnvironmentVariable('FS_IMAGE_KEEP') = '') then
+      DeleteFile(JournalPath);
+  end
+  else
+    RunCommandInDir('', 'e2fsck', ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
+  if ExitStatus <> 0 then
+    Fail(Format('%s: e2fsck -fn exits with %d on what the driver wrote (kept as %s):%s%s',
+      [ImageName, ExitStatus, Path, LineEnding, Output]))
+  else if GetEnvironmentVariable('FS_IMAGE_KEEP') = '' then
+    DeleteFile(Path);
+end;
+
+function ExpectationWrites(const Expectation: string): Boolean;
+begin
+  Result := (Expectation = 'clean') or (Expectation = 'fills') or (Copy(Expectation, 1, 9) = 'scenario-');
+end;
+
 procedure RunManifest(const ManifestPath: string);
 var
   Lines: TStringList;
@@ -122,6 +200,7 @@ var
   ImagePath: string;
   Expectation: string;
   Description: string;
+  Final: TBytes;
 begin
   Lines := TStringList.Create;
   Fields := TStringList.Create;
@@ -139,12 +218,73 @@ begin
       Expectation := Fields[1];
       Description := Copy(Lines[Index], Length(Fields[0]) + Length(Fields[1]) + 3, MaxInt);
       Inc(Checks);
+      RemountWritable := Copy(Expectation, 1, 8) = 'remount-';
+      if RemountWritable then
+        Delete(Expectation, 1, 8);
       FillVolume := Expectation = 'fills';
-      if not RunImage(LoadImage(ImagePath), True, Outcome) then
+      Scenario := nil;
+      if Copy(Expectation, 1, 9) = 'scenario-' then
+      begin
+        Scenario := FindExtScenario(Copy(Expectation, 10, MaxInt));
+        if not Assigned(Scenario) then
+        begin
+          Fail(Format('%s: no scenario %s', [Fields[0], Expectation]));
+          Continue;
+        end;
+      end;
+      if FileExists(ImagePath + '.journal') then
+        CompanionImage := LoadImage(ImagePath + '.journal')
+      else
+        CompanionImage := nil;
+      if not RunImageKeeping(LoadImage(ImagePath), True, Outcome, Final) then
         Fail(Format('%s (%s): %s', [Fields[0], Description, Outcome.Fault]))
       else if not OutcomeMeets(Outcome, Expectation) then
         Fail(Format('%s (%s): expected %s, got %s', [Fields[0], Description, Expectation,
-          DescribeOutcome(Outcome)]));
+          DescribeOutcome(Outcome)]))
+      else if ExpectationWrites(Expectation) and (Outcome.DriverName = 'ext2/3/4') then
+        CheckWithE2fsck(ManifestPath, Fields[0], Final);
+    end;
+  finally
+    Fields.Free;
+    Lines.Free;
+  end;
+end;
+
+procedure CheckHashes(const Path: string);
+var
+  Lines: TStringList;
+  Fields: TStringList;
+  Index: Integer;
+  Seed: TDirectoryHashSeed;
+  Word: Integer;
+  Name: TBytes;
+  Hash, Minor: LongWord;
+  Folded: TBytes;
+  FoldedLength: LongWord;
+begin
+  SetLength(Folded, MaximumFoldedLength);
+  Lines := TStringList.Create;
+  Fields := TStringList.Create;
+  try
+    Lines.LoadFromFile(Path);
+    for Index := 0 to Lines.Count - 1 do
+    begin
+      Fields.Clear;
+      ExtractStrings([' '], [], PChar(Lines[Index]), Fields);
+      if (Fields.Count <> 8) and ((Fields.Count <> 9) or (Fields[8] <> 'casefold')) then
+        Continue;
+      for Word := 0 to 3 do
+        Seed[Word] := LongWord(StrToInt64('$' + Fields[1 + Word]));
+      SetLength(Name, Length(Fields[7]) div 2);
+      HexToBin(PChar(Fields[7]), PChar(Name), Length(Name));
+      { A name that cannot be folded is hashed as it is. }
+      if (Fields.Count = 9) and FoldUtf8(@Name[0], Length(Name), @Folded[0], MaximumFoldedLength, FoldedLength) then
+        Name := Copy(Folded, 0, FoldedLength);
+      Inc(Checks);
+      if not ComputeDirectoryHash(StrToInt(Fields[0]), Seed, nil, @Name[0], Length(Name), Hash, Minor) or
+         (Hash <> LongWord(StrToInt64('$' + Fields[5]))) or (Minor <> LongWord(StrToInt64('$' + Fields[6]))) then
+        Fail(Format('hash version %s of %s: %.8x %.8x, debugfs says %s %s',
+          [Fields[0], Fields[7], Hash, Minor, Fields[5], Fields[6]]));
     end;
   finally
     Fields.Free;
@@ -186,8 +326,15 @@ begin
 end;
 
 begin
+  { The ext driver checks and writes CRC32C checksums; the kernel builds
+    their tables at startup. }
+  InitializeChecksums;
+  { The encrypted volumes are read with their key (make-images.py). }
+  AddTestEncryptionKey;
   if (ParamCount = 4) and (ParamStr(1) = '--fuzz') then
     RunFuzz(ParamStr(2), StrToInt(ParamStr(3)), LongWord(StrToInt64(ParamStr(4))))
+  else if (ParamCount = 2) and (ParamStr(1) = '--hashes') then
+    CheckHashes(ParamStr(2))
   else if ParamCount = 1 then
     RunManifest(ParamStr(1))
   else

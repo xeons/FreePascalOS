@@ -18,7 +18,8 @@
 
 {
   Host stand-in for the kernel's debug output (FileSystemImageTest):
-  shown only when ShowDebugOutput is set.
+  shown only when ShowDebugOutput is set (FS_IMAGE_DEBUG in the
+  environment sets it).
 }
 unit Debug.Output;
 
@@ -38,6 +39,9 @@ procedure DebugWriteHex(Value: QWord; MinimumDigits: LongWord);
 procedure DebugWriteTag(Component: PChar);
 
 implementation
+
+uses
+  SysUtils;
 
 procedure DebugBeginMessage;
 begin
@@ -77,4 +81,6 @@ begin
     Write('[', Component, '] ');
 end;
 
+initialization
+  ShowDebugOutput := GetEnvironmentVariable('FS_IMAGE_DEBUG') <> '';
 end.

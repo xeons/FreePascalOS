@@ -76,6 +76,8 @@ type
     LinkPath: string;
     Size: QWord;
     ModificationTime: Int64;
+    { The part of a second pax gives after the point. }
+    ModificationNanoseconds: LongWord;
     HasPath, HasLinkPath, HasSize, HasModificationTime: Boolean;
   end;
 
@@ -224,20 +226,48 @@ begin
 end;
 
 { Decimal seconds, maybe with a fraction (dropped) and a sign. }
-function ParsePaxTime(const Text: string; out Value: Int64): Boolean;
+{ A pax time: seconds, and nine digits of a fraction (more are cut
+  off) as nanoseconds. }
+function ParsePaxTime(const Text: string; out Value: Int64; out Nanoseconds: LongWord): Boolean;
 var
   WholePart: string;
+  Fraction: string;
   DotPosition: Integer;
+  Index: Integer;
 begin
+  Nanoseconds := 0;
   WholePart := Text;
+  Fraction := '';
   DotPosition := Pos('.', WholePart);
   if DotPosition > 0 then
-    WholePart := Copy(WholePart, 1, DotPosition - 1);
+  begin
+    WholePart := Copy(Text, 1, DotPosition - 1);
+    Fraction := Copy(Text, DotPosition + 1, Length(Text));
+  end;
   Result := TryStrToInt64(WholePart, Value);
-  { -1.5 is a second and a half before 1970: round towards -infinity. }
-  if Result and (DotPosition > 0) and (Text[1] = '-') and
-    (StringReplace(Copy(Text, DotPosition + 1, Length(Text)), '0', '', [rfReplaceAll]) <> '') then
+  if not Result then
+    Exit;
+  for Index := 1 to 9 do
+  begin
+    Nanoseconds := Nanoseconds * 10;
+    if Index <= Length(Fraction) then
+    begin
+      if not (Fraction[Index] in ['0'..'9']) then
+      begin
+        Nanoseconds := 0;
+        Exit;
+      end;
+      Nanoseconds := Nanoseconds + LongWord(Ord(Fraction[Index]) - Ord('0'));
+    end;
+  end;
+  { -1.5 is a second and a half before 1970: round towards -infinity,
+    the half second then counting from there. }
+  if (Text[1] = '-') and (StringReplace(Fraction, '0', '', [rfReplaceAll]) <> '') then
+  begin
     Dec(Value);
+    if Nanoseconds > 0 then
+      Nanoseconds := 1000000000 - Nanoseconds;
+  end;
 end;
 
 procedure ParsePaxRecords(const Data: string; var Records: TPaxRecords);
@@ -285,7 +315,7 @@ begin
     end
     else if Key = 'mtime' then
     begin
-      if ParsePaxTime(Value, Number) then
+      if ParsePaxTime(Value, Number, Records.ModificationNanoseconds) then
       begin
         Records.ModificationTime := Number;
         Records.HasModificationTime := True;
