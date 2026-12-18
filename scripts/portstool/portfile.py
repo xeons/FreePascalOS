@@ -51,6 +51,9 @@ class Source:
     size: int = -1
     extract: bool = True
     extract_dir: str = ""
+    # The archive's one top folder left out: its contents go straight
+    # into extract_dir (a git submodule's archive, at the submodule's path).
+    strip_top_folder: bool = False
     signature: Signature = None
 
     @property
@@ -213,6 +216,7 @@ class Port:
             size=item.get("size", -1),
             extract=item.get("extract", True),
             extract_dir=item.get("extract_dir", ""),
+            strip_top_folder=item.get("strip_top_folder", False),
             signature=Signature(**signature) if signature else None,
         )
 

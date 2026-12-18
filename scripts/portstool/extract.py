@@ -74,6 +74,25 @@ def extract_archive(path, target):
         raise ExtractError(f"{os.path.basename(path)}: {error}") from None
 
 
+def extract_without_top_folder(path, target):
+    """Unpacks the archive at path into target without its one top folder
+    (target may exist, empty, as a git submodule's folder does)."""
+    scratch = target.rstrip("/") + ".unpacking"
+    shutil.rmtree(scratch, ignore_errors=True)
+    extract_archive(path, scratch)
+    entries = os.listdir(scratch)
+    if len(entries) != 1 or not os.path.isdir(os.path.join(scratch, entries[0])):
+        raise ExtractError(f"{os.path.basename(path)}: strip_top_folder needs one top folder, not {len(entries)} entries")
+    top = os.path.join(scratch, entries[0])
+    os.makedirs(target, exist_ok=True)
+    for name in os.listdir(top):
+        destination = os.path.join(target, name)
+        if os.path.lexists(destination):
+            raise ExtractError(f"{os.path.basename(path)}: {name} is already in {target}")
+        os.rename(os.path.join(top, name), destination)
+    shutil.rmtree(scratch)
+
+
 def extract_sources(port, distfiles, work_directory):
     """Unpacks every distfile that is an archive into the work folder
     (into its extract_dir when it has one); copies the others in. The
@@ -84,7 +103,9 @@ def extract_sources(port, distfiles, work_directory):
     for index, (source, path) in enumerate(zip(port.sources, distfiles)):
         before = set(os.listdir(work_directory))
         if source.extract and is_archive(path):
-            if source.extract_dir and index > 0:
+            if source.strip_top_folder:
+                extract_without_top_folder(path, os.path.join(work_directory, source.extract_dir))
+            elif source.extract_dir and index > 0:
                 extract_archive(path, os.path.join(work_directory, source.extract_dir))
             else:
                 extract_archive(path, work_directory)

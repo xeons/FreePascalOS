@@ -79,6 +79,33 @@ class PatchTests(support.ScratchTestCase):
         with open(os.path.join(tree, "a.txt")) as stream:
             self.assertEqual(stream.read(), "line one\nline II\nline three\n")
 
+    def test_submodule_archive_without_top_folder(self):
+        # A git submodule's archive (NAME-COMMIT/...) lands at the
+        # submodule's path inside the source tree, without its top folder.
+        main = self.make_distfile({"a.txt": ORIGINAL, "libs/core/.keep": ""})
+        module = self.make_distfile({"core.c": "int core;\n", "include/core.h": "\n"},
+                                    name="core-0123abcd.tar.gz", top="core-0123abcd")
+        digests = [hashlib.sha256(open(path, "rb").read()).hexdigest() for path in (main, module)]
+        extra = f"""
+            [[sources]]
+            url = "https://example.invalid/sample-1.0.tar.gz"
+            sha256 = "{digests[0]}"
+            extract_dir = "sample-1.0"
+
+            [[sources]]
+            url = "https://example.invalid/core-0123abcd.tar.gz"
+            sha256 = "{digests[1]}"
+            extract_dir = "sample-1.0/libs/core"
+            strip_top_folder = true
+            """
+        self.write("ports/misc/sample/port.toml", support.port_toml("sample", extra=extra))
+        port = Port.load(self.path("ports/misc/sample"))
+        tree = extract.extract_sources(port, [main, module], self.path("work"))
+        self.assertTrue(os.path.isfile(os.path.join(tree, "libs", "core", "core.c")))
+        self.assertTrue(os.path.isfile(os.path.join(tree, "libs", "core", "include", "core.h")))
+        self.assertFalse(os.path.exists(os.path.join(tree, "libs", "core", "core-0123abcd")))
+        self.assertFalse(os.path.exists(os.path.join(tree, "libs", "core.unpacking")))
+
     def test_strip_level(self):
         distfile = self.make_distfile({"src/b.txt": "b\n"})
         port = self.make_port(distfile, strip=0)

@@ -42,6 +42,7 @@
           "size": {"type": "integer", "minimum": 0},
           "extract": {"type": "boolean"},
           "extract_dir": {"type": "string", "description": "The folder the archive unpacks into, relative to the work folder; the first source's is the source tree."},
+          "strip_top_folder": {"type": "boolean", "description": "Leave out the archive's one top folder: its contents go straight into extract_dir (a git submodule's archive at the submodule's path)."},
           "signature": {
             "type": "object",
             "required": ["url", "type", "key"],

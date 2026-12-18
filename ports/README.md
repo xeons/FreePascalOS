@@ -151,6 +151,9 @@ size = 3332984                   # optional, checked too
 extract = true                   # false: copied, not unpacked
 extract_dir = "sqlite-autoconf-3540100"   # first source: the folder it unpacks to (the
                                  # source tree); later ones: where to unpack them
+strip_top_folder = true          # the archive's one top folder left out: its contents
+                                 # go straight into extract_dir (git submodules'
+                                 # archives at their paths in the source tree)
 signature = { url = "https://.../x.tar.gz.sig", type = "gpg", key = "upstream.gpg" }
                                  # gpg: a keyring in the port's folder (gpgv checks);
                                  # ed25519: a "ed25519 HEX" key file, the signature file in hex
