@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -222,7 +223,37 @@ static void test_clock_page(void) {
 	CHECK(backwards == 0, "monotonic went back %d times", backwards);
 }
 
+/* The large file names (_LARGEFILE64_SOURCE, which _GNU_SOURCE brings), as
+   programs written for glibc call them: the same functions, off_t being
+   64 bits wide. */
+static void test_large_file_names(void) {
+	FILE *stream = fopen64(FILE_PATH, "w+");
+	CHECK(stream != NULL, "fopen64: %s", strerror(errno));
+	if (!stream)
+		return;
+	CHECK(fwrite("0123456789", 1, 10, stream) == 10, "fwrite");
+	CHECK(fseeko64(stream, 4, SEEK_SET) == 0 && ftello64(stream) == 4, "fseeko64 and ftello64");
+	fpos64_t position;
+	CHECK(fgetpos64(stream, &position) == 0 && fsetpos64(stream, &position) == 0, "fgetpos64 and fsetpos64");
+	fclose(stream);
+	int descriptor = open64(FILE_PATH, O_RDONLY);
+	CHECK(descriptor >= 0, "open64: %s", strerror(errno));
+	struct stat64 status;
+	CHECK(fstat64(descriptor, &status) == 0 && status.st_size == 10, "fstat64");
+	CHECK(lseek64(descriptor, 6, SEEK_SET) == 6, "lseek64");
+	char text[4] = {0};
+	CHECK(pread64(descriptor, text, 3, 1) == 3 && memcmp(text, "123", 3) == 0, "pread64");
+	close(descriptor);
+	CHECK(fstatat64(AT_FDCWD, FILE_PATH, &status, 0) == 0 && status.st_size == 10, "fstatat64");
+	CHECK(lstat64(FILE_PATH, &status) == 0, "lstat64");
+	stream = tmpfile64();
+	CHECK(stream != NULL, "tmpfile64: %s", strerror(errno));
+	if (stream)
+		fclose(stream);
+}
+
 void test_file_io(void) {
+	test_large_file_names();
 	test_positioned();
 	test_nanosecond_times();
 	test_mapping_sync();

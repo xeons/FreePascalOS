@@ -1,0 +1,22 @@
+diff -ruN a/options/internal/include/bits/null.h b/options/internal/include/bits/null.h
+--- a/options/internal/include/bits/null.h
++++ b/options/internal/include/bits/null.h
+@@ -9,12 +9,14 @@
+ #ifndef __cplusplus
+ #  define NULL ((void *)0)
+ #else
+-#  if __cplusplus >= 201103L
+-#    define NULL nullptr
+-#  else
++/* GCC's and Clang's __null in C++, as glibc has it (through the
++   compiler's <stddef.h>): a null pointer constant of integer type, which
++   code written for glibc passes where an integer or a pointer goes. */
++#  if defined(__GNUG__) || __cplusplus < 201103L
+ #    define NULL __null
++#  else
++#    define NULL nullptr
+ #  endif
+ #endif
+ 
+ #endif /* _MLIBC_INTERNAL_NULL_H */
+-

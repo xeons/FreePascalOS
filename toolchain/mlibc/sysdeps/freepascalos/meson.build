@@ -156,6 +156,7 @@ if not no_headers
 	# repository.
 	install_headers(
 		'include/freepascalos/abi.h',
+		'include/freepascalos/memory-policy.h',
 		'include/freepascalos/syscall.h',
 		'include/freepascalos/windowing.h',
 		subdir: 'freepascalos',

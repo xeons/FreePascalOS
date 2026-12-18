@@ -45,6 +45,7 @@
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include <freepascalos/memory-policy.h>
 #include <freepascalos/syscall.h>
 
 #include "ctest.h"
@@ -355,8 +356,13 @@ static void test_writable_code(void) {
 		void *refused = mmap(NULL, PAGE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (refused != MAP_FAILED)
 			_exit(1);
-		if (fpos_error_of(fpos_syscall1(FPOS_CALL_SET_MEMORY_POLICY, FPOS_MEMORY_POLICY_ALLOW_WRITABLE_CODE)))
+		/* Through <freepascalos/memory-policy.h>, which adds to the policy. */
+		if (fpos_allow_dynamic_code() != 0 || fpos_allow_writable_code() != 0)
 			_exit(2);
+		long policy = fpos_syscall1(FPOS_CALL_SET_MEMORY_POLICY,
+			FPOS_MEMORY_POLICY_ALLOW_DYNAMIC_CODE | FPOS_MEMORY_POLICY_ALLOW_WRITABLE_CODE);
+		if (policy != (FPOS_MEMORY_POLICY_ALLOW_DYNAMIC_CODE | FPOS_MEMORY_POLICY_ALLOW_WRITABLE_CODE))
+			_exit(7);
 		unsigned char *code = mmap(NULL, PAGE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (code == MAP_FAILED)
 			_exit(3);
