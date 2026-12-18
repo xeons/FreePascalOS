@@ -161,6 +161,40 @@ begin
   end;
 end;
 
+{ Float samples a file may hold that no signal has: a signalling NaN,
+  infinities, values past what a Single holds. They come out as finite
+  samples in -1..1 (silence for the NaN) instead of trapping when the
+  conversion or a later comparison meets them. }
+procedure CheckFloatPcmEdges;
+const
+  Raw64: array[0..5] of QWord = ($7FF0000000000001, $7FF0000000000000, QWord($FFF0000000000000), $7E37E43C8800759C,
+    $3FE0000000000000, QWord($FFF8000000000000));
+  Raw32: array[0..3] of LongWord = ($7F800001, $FF800000, $7F7FFFFF, $BF000000);
+  Expected64: array[0..5] of Single = (0, 1, -1, 1, 0.5, 0);
+  Expected32: array[0..3] of Single = (0, -1, 1, -0.5);
+var
+  Samples: array[0..5] of Single;
+  Index: Integer;
+  Good: Boolean;
+begin
+  Good := True;
+  try
+    ConvertPcmSamples(@Raw64[0], Length(Raw64), 64, True, False, @Samples[0]);
+    for Index := 0 to High(Raw64) do
+      Good := Good and (Samples[Index] = Expected64[Index]);
+    ConvertPcmSamples(@Raw32[0], Length(Raw32), 32, True, False, @Samples[0]);
+    for Index := 0 to High(Raw32) do
+      Good := Good and (Samples[Index] = Expected32[Index]);
+  except
+    on Error: Exception do
+    begin
+      WriteLn('  ', Error.ClassName, ': ', Error.Message);
+      Good := False;
+    end;
+  end;
+  Check(Good, 'pcm: NaN, infinite and huge float samples become finite samples in -1..1');
+end;
+
 procedure CheckWavFile(const Directory: string; Fields: TStringList);
 var
   Decoded: TDecodedAudio;
@@ -373,6 +407,7 @@ begin
   CheckColourConversion;
   CheckTimes;
   CheckPcmAndTrimming;
+  CheckFloatPcmEdges;
   CheckWavFiles(FixtureRoot);
   CheckResampler;
   CheckChannelMixer;

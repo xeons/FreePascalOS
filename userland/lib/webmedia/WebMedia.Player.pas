@@ -177,6 +177,18 @@ const
   EnoughAudioMicroseconds = 700000;
   EnoughVideoFrames = 2;
 
+{ Whether two durations are the same, NaN (not known) equal to itself.
+  A NaN must not reach "=": the control thread runs with
+  invalid-operation exceptions unmasked, and the trap would leave the
+  snapshot's lock held. }
+function SameDuration(A, B: Double): Boolean;
+begin
+  if IsNan(A) or IsNan(B) then
+    Result := IsNan(A) and IsNan(B)
+  else
+    Result := A = B;
+end;
+
 { TPlayerControlThread }
 
 constructor TPlayerControlThread.Create(Player: TNativeMediaPlayer);
@@ -653,7 +665,7 @@ begin
     (Next.Complete <> FSnapshot.Complete) or (Next.VideoWidth <> FSnapshot.VideoWidth) or
     (Next.VideoHeight <> FSnapshot.VideoHeight) or (Next.Error <> FSnapshot.Error) or
     (Next.Stalled <> FSnapshot.Stalled) or (Next.FrameVersion <> FSnapshot.FrameVersion) or
-    not ((IsNan(Next.Duration) and IsNan(FSnapshot.Duration)) or (Next.Duration = FSnapshot.Duration)) or
+    not SameDuration(Next.Duration, FSnapshot.Duration) or
     (Length(Next.Buffered) <> Length(FSnapshot.Buffered));
   FSnapshot := Next;
   LeaveCriticalSection(FLock);

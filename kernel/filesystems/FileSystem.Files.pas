@@ -85,6 +85,7 @@ uses
   Kernel.Mutex,
   FileSystem.Types,
   FileSystem.NodeTrails,
+  FileSystem.MountViews,
   FileSystem.Watches;
 
 const
@@ -120,6 +121,13 @@ type
     { The trail of Node as it was opened (nil on the root and on
       read-only volumes), for reporting its changes. }
     Trail: PSavedTrail;
+    { Counted in Volume^.OpenWriters (opened for writing), and in the
+      OpenWriters of WriterView's record last crossed. }
+    CountsAsWriter: Boolean;
+    WriterView: TMountView;
+    { The per-mount flags of the view it was opened through
+      (FileSystem.MountTable, MountFlag*). }
+    MountFlags: LongWord;
   end;
 
 procedure InitializeFileObjects;
@@ -299,21 +307,34 @@ procedure MarkVolumeGone(Volume: PVolume);
   can be opened between the check and the end. StatusVolumeGone if it
   went away already. }
 function RetireVolume(Volume: PVolume; Force: Boolean; out WasBusy: Boolean): TFileSystemStatus;
+{ A lazy unmount (FileSystem.Mounts took the volume's mounts away and
+  off the list): retires the volume now if it is idle (True), else marks
+  it to be retired, as RetireVolume does, when its last node in use is
+  let go (its open files and folders go on working until then). }
+function RetireVolumeWhenIdle(Volume: PVolume): Boolean;
 
 procedure SyncAllVolumes;
 
 { --- For the mount table (FileSystem.Mounts) and the system calls --- }
 
 { Resolves Path (following links, crossing mount points) and returns the
-  volume it ends on and its path there from the volume's root,
-  normalized ("/a/b"; "" for the root). No lock is held on return. }
-function LocatePath(Path: PChar; FollowFinalLink: Boolean; out Volume: PVolume;
+  volume it ends on, the view of it the path came through (a bind
+  mount's, or the volume's own) and its path there from the view's
+  root, normalized ("/a/b"; "" for the root). No lock is held on
+  return. }
+function LocatePath(Path: PChar; FollowFinalLink: Boolean; out Volume: PVolume; out View: TMountView;
   RelativePath: PChar; Capacity: PtrUInt): TFileSystemStatus;
-{ The directory at Path, for mounting a volume on it: its volume, its
-  node (one reference for the caller, to give back with
-  ReleaseNodeOfVolume) and its path from the volume's root. }
-function ResolveDirectoryForMount(Path: PChar; out Volume: PVolume; out Node: PNode;
-  RelativePath: PChar; Capacity: PtrUInt): TFileSystemStatus;
+{ The directory at Path, for mounting on it: its volume, the view the
+  path came through, its node (one reference for the caller, to give
+  back with ReleaseNodeOfVolume) and its trail from the volume's root
+  (refused at the root of a view: StatusInUse). }
+function ResolveDirectoryForMount(Path: PChar; out Volume: PVolume; out View: TMountView; out Node: PNode;
+  Trail: PNodeTrail): TFileSystemStatus;
+{ The node at Path, for a bind mount of it or unmounting at it: its
+  volume, the view, the node (one reference for the caller) and its
+  trail from the volume's root. }
+function ResolveNodeForMount(Path: PChar; out Volume: PVolume; out View: TMountView; out Node: PNode;
+  Trail: PNodeTrail): TFileSystemStatus;
 procedure ReleaseNodeOfVolume(Volume: PVolume; Node: PNode);
 { True while a node of Volume besides its root is in use, or its root
   is open. }
@@ -341,7 +362,8 @@ uses
   FileSystem.Mounts,
   FileSystem.Security,
   FileSystem.Locks,
-  FileSystem.WatchGroups;
+  FileSystem.WatchGroups,
+  FileSystem.MountTable;
 
 const
   MaximumComponents = 128;
@@ -374,7 +396,7 @@ var
 
 function NodeFromCacheLink(Entry: PListEntry): PNode;
 begin
-  Result := PNode(ContainingRecord(Entry, FieldOffset(PNode(nil)^.CacheLink)));
+  Result := PNode(Runtime.LinkedList.ContainingRecord(Entry, FieldOffset(PNode(nil)^.CacheLink)));
 end;
 
 { Returns the cached node for Fresh's file if there is one (releasing
@@ -421,7 +443,21 @@ begin
   RemoveListEntry(@Volume^.RootNode^.CacheLink);
   if Assigned(Volume^.Driver^.Unmount) then
     Volume^.Driver^.Unmount(Volume);
+  { Its batch of freed ranges goes with the driver data (the record
+    itself stays, see TVolume.IsGone). }
+  DetachVolumeDiscards(Volume);
   Volume^.IsUnmounted := True;
+end;
+
+function VolumeIsBusyLocked(Volume: PVolume): Boolean; forward;
+procedure RetireIdleVolumeLocked(Volume: PVolume); forward;
+
+{ A volume unmounted lazily goes once nothing of it is in use. Volume
+  lock held. }
+procedure FinishLazyUnmount(Volume: PVolume);
+begin
+  if Volume^.RetiresWhenIdle and not Volume^.IsGone and not VolumeIsBusyLocked(Volume) then
+    RetireIdleVolumeLocked(Volume);
 end;
 
 { Called with the volume lock held. A node removed while it was open
@@ -437,6 +473,7 @@ begin
       longer open, that may happen now. }
     if Node^.ReferenceCount > 1 then
       Dec(Node^.ReferenceCount);
+    FinishLazyUnmount(Volume);
     FinishGoneVolume(Volume);
     Exit;
   end;
@@ -450,6 +487,7 @@ begin
       Volume^.Driver^.FinishRemoval(Node);
     Volume^.Driver^.ReleaseNode(Node);
     Dec(Volume^.NodesInUse);
+    FinishLazyUnmount(Volume);
     FinishGoneVolume(Volume);
   end;
 end;
@@ -502,12 +540,16 @@ begin
   Result := StatusSuccess;
 end;
 
-{ The volume mounted on Node, or nil. Volume lock held. }
-function VolumeMountedOn(Volume: PVolume; Node: PNode): PVolume;
+{ True if something is mounted on Node as View shows it (Crossing then
+  tells what). Volume lock held. }
+function MountCrossingOn(Volume: PVolume; const View: TMountView; Node: PNode;
+  out MountCrossing: TMountCrossing): Boolean;
 begin
+  Result := False;
+  MountCrossing.MountRecord := nil;
   if (Volume^.MountsOnVolume = 0) or (Node^.Information.Kind <> NodeKindDirectory) then
-    Exit(nil);
-  Result := MountedVolumeAt(Volume, Node^.Information.NodeNumber);
+    Exit;
+  Result := FindMountCrossing(Volume, View, Node^.Information.NodeNumber, MountCrossing);
 end;
 
 function LookupAndIntern(Directory: PNode; Name: PChar; out Found: PNode): TFileSystemStatus;
@@ -587,7 +629,7 @@ end;
 
 { --- Resolution within a volume (volume lock held) -------------------- }
 
-function ResolveInVolume(var Volume: PVolume; RelativePath: PChar; FollowFinalLink: Boolean;
+function ResolveInVolume(var Volume: PVolume; var View: TMountView; RelativePath: PChar; FollowFinalLink: Boolean;
   Depth: Integer; Trail: PNodeTrail; Crossing: Boolean; out Found: PNode): TFileSystemStatus; forward;
 
 { Builds the path that results from replacing component LinkIndex of
@@ -596,7 +638,7 @@ function ResolveInVolume(var Volume: PVolume; RelativePath: PChar; FollowFinalLi
   and resolves it from the root of the volume at the top of Volume's
   chain of mounts: a relative target with Volume's own mount point path
   in front, so ".." may lead out of a mounted volume. }
-function FollowLink(var Volume: PVolume; LinkNode: PNode; Split: PSplitPath; FirstIndex, LinkIndex: Integer;
+function FollowLink(var Volume: PVolume; var View: TMountView; LinkNode: PNode; Split: PSplitPath; FirstIndex, LinkIndex: Integer;
   FollowFinalLink: Boolean; Depth: Integer; Trail: PNodeTrail; Crossing: Boolean;
   out Found: PNode): TFileSystemStatus;
 var
@@ -625,12 +667,17 @@ begin
 
   if Result = StatusSuccess then
   begin
-    TopVolume := TopVolumeOfVolume(Volume);
-    NewPath[0] := #0;
+    { The root of the view Volume is seen through, from the top. }
+    if not ViewRootPath(Volume, View.Mount, TopVolume, NewPath, MaximumPathBytes) then
+      Result := StatusNameTooLong;
+  end;
+  if Result = StatusSuccess then
+  begin
     { A relative target is resolved from the directory holding the link. }
-    if Target[0] <> '/' then
+    if Target[0] = '/' then
+      NewPath[0] := #0
+    else
     begin
-      CopyVolumeMountPath(Volume, NewPath, MaximumPathBytes);
       for ComponentIndex := FirstIndex to LinkIndex - 1 do
         AppendComponent(NewPath, Split^.Components[ComponentIndex]);
     end;
@@ -638,32 +685,38 @@ begin
     for ComponentIndex := LinkIndex + 1 to Split^.ComponentCount - 1 do
       AppendComponent(NewPath, Split^.Components[ComponentIndex]);
 
-    { The path is resolved afresh from the root, and so is the trail. }
+    { The path is resolved afresh from the root (of a volume mounted
+      nowhere: its own view), and so is the trail. }
     Result := SwitchVolume(Volume, TopVolume, Crossing);
     if Result = StatusSuccess then
-      Result := ResolveInVolume(Volume, NewPath, FollowFinalLink, Depth + 1, Trail, Crossing, Found);
+    begin
+      View := OwnView;
+      Result := ResolveInVolume(Volume, View, NewPath, FollowFinalLink, Depth + 1, Trail, Crossing, Found);
+    end;
   end;
 
   FreeKernelMemory(Target);
   FreeKernelMemory(NewPath);
 end;
 
-{ Resolves RelativePath from the volume's root, going on into volumes
-  mounted on directories it passes (Volume then names the volume Found
-  is on, whose lock is held instead; see SwitchVolume). Trail (if not
-  nil) receives the nodes passed through on that volume, ending with
-  Found. }
-function ResolveInVolume(var Volume: PVolume; RelativePath: PChar; FollowFinalLink: Boolean;
+{ Resolves RelativePath from the root of View (the volume's root, or a
+  bind mount's folder), going on into what is mounted on directories it
+  passes (Volume and View then name the volume and view Found is in;
+  that volume's lock is held instead, see SwitchVolume). Trail (if not
+  nil) receives the nodes passed through on that volume from its root,
+  ending with Found. }
+function ResolveInVolume(var Volume: PVolume; var View: TMountView; RelativePath: PChar; FollowFinalLink: Boolean;
   Depth: Integer; Trail: PNodeTrail; Crossing: Boolean; out Found: PNode): TFileSystemStatus;
 var
   Split: PSplitPath;
   Node: PNode;
   NextNode: PNode;
-  MountedVolume: PVolume;
+  MountCrossing: TMountCrossing;
   ComponentIndex: Integer;
   { The first component looked up on Volume (after a mount point). }
   FirstIndex: Integer;
   IsFinalComponent: Boolean;
+  StackDepth: Integer;
 begin
   Found := nil;
   Split := PSplitPath(AllocateKernelMemory(SizeOf(TSplitPath)));
@@ -671,12 +724,15 @@ begin
     Exit(StatusOutOfMemory);
 
   Result := SplitPath(RelativePath, Split);
-  Node := Volume^.RootNode;
-  ReferenceNode(Node);
+  Node := StartAtView(Volume, View, Trail);
+  if Node = nil then
+  begin
+    { The bind mount the path was found through is gone. }
+    FreeKernelMemory(Split);
+    Exit(StatusVolumeGone);
+  end;
   ComponentIndex := 0;
   FirstIndex := 0;
-  if Trail <> nil then
-    StartTrail(Trail, Node^.Information.NodeNumber);
 
   while (Result = StatusSuccess) and (ComponentIndex < Split^.ComponentCount) do
   begin
@@ -701,7 +757,7 @@ begin
     if (NextNode^.Information.Kind = NodeKindSymbolicLink) and
        ((not IsFinalComponent) or FollowFinalLink) then
     begin
-      Result := FollowLink(Volume, NextNode, Split, FirstIndex, ComponentIndex, FollowFinalLink, Depth,
+      Result := FollowLink(Volume, View, NextNode, Split, FirstIndex, ComponentIndex, FollowFinalLink, Depth,
         Trail, Crossing, Node);
       FreeKernelMemory(Split);
       if Result = StatusSuccess then
@@ -711,25 +767,39 @@ begin
 
     Node := NextNode;
     Inc(ComponentIndex);
-    MountedVolume := VolumeMountedOn(Volume, Node);
-    if MountedVolume <> nil then
+    if MountCrossingOn(Volume, View, Node, MountCrossing) then
     begin
-      { A mount point: go on at the root of the volume mounted there. }
+      { A mount point: go on at the root of what is mounted there (a
+        volume's root, or a bind mount's folder). }
       if not Crossing then
       begin
         Result := StatusCrossesVolumes;
         Break;
       end;
-      ReleaseNodeReference(Volume, Node);
-      Node := nil;
-      Result := SwitchVolume(Volume, MountedVolume, True);
+      { A mount stacked on the root entered covers it in turn. }
+      StackDepth := 0;
+      repeat
+        ReleaseNodeReference(Volume, Node);
+        Node := nil;
+        Result := SwitchVolume(Volume, MountCrossing.Child, True);
+        if Result <> StatusSuccess then
+          Break;
+        Node := EnterCrossing(MountCrossing, Trail, View);
+        if Node = nil then
+        begin
+          Result := StatusVolumeGone; { unmounted meanwhile }
+          Break;
+        end;
+        Inc(StackDepth);
+        if StackDepth > MaximumMounts then
+        begin
+          Result := StatusTooManyLinks;
+          Break;
+        end;
+      until not MountCrossingOn(Volume, View, Node, MountCrossing);
       if Result <> StatusSuccess then
         Break;
-      Node := Volume^.RootNode;
-      ReferenceNode(Node);
       FirstIndex := ComponentIndex;
-      if Trail <> nil then
-        StartTrail(Trail, Node^.Information.NodeNumber);
       Continue;
     end;
     if Trail <> nil then
@@ -741,6 +811,31 @@ begin
     Found := Node
   else
     ReleaseNodeReference(Volume, Node);
+end;
+
+{ ResolveInVolume from the root of Volume's own view (a path from the
+  list of volumes, /NAME/...). }
+function ResolveFromVolumeRoot(var Volume: PVolume; RelativePath: PChar; FollowFinalLink: Boolean;
+  Trail: PNodeTrail; out Found: PNode): TFileSystemStatus;
+var
+  View: TMountView;
+begin
+  View := OwnView;
+  Result := ResolveInVolume(Volume, View, RelativePath, FollowFinalLink, 0, Trail, True, Found);
+end;
+
+{ ResolveFromVolumeRoot, telling the view Found is seen in too. }
+function ResolveFromVolumeRootInView(var Volume: PVolume; out View: TMountView; RelativePath: PChar;
+  FollowFinalLink: Boolean; Trail: PNodeTrail; out Found: PNode): TFileSystemStatus;
+begin
+  View := OwnView;
+  Result := ResolveInVolume(Volume, View, RelativePath, FollowFinalLink, 0, Trail, True, Found);
+end;
+
+{ Nothing seen through View on Volume may change. }
+function IsReadOnlyThrough(Volume: PVolume; const View: TMountView): Boolean;
+begin
+  Result := Volume^.IsReadOnly or ViewIsReadOnly(View);
 end;
 
 { Splits off the volume name (the first component) of an absolute path.
@@ -795,7 +890,7 @@ end;
 { Resolves everything but the last component of RemainingPath (with the
   volume lock held; Volume becomes the volume the parent is on, see
   ResolveInVolume). The last component becomes Target^.Name. }
-function ResolveParent(var Volume: PVolume; RemainingPath: PChar; Target: PParentAndName;
+function ResolveParent(var Volume: PVolume; var View: TMountView; RemainingPath: PChar; Target: PParentAndName;
   Crossing: Boolean): TFileSystemStatus;
 var
   Split: PSplitPath;
@@ -833,7 +928,7 @@ begin
   if Result <> StatusSuccess then
     Exit;
 
-  Result := ResolveInVolume(Volume, @ParentPath[0], True, 0, Target^.Trail, Crossing, Target^.Parent);
+  Result := ResolveInVolume(Volume, View, @ParentPath[0], True, 0, Target^.Trail, Crossing, Target^.Parent);
   Target^.Volume := Volume;
   if (Result = StatusSuccess) and (Target^.Parent^.Information.Kind <> NodeKindDirectory) then
   begin
@@ -864,6 +959,11 @@ begin
   begin
     { Also on a volume that is gone: the node must be given back. }
     AcquireMutex(Volume^.Lock);
+    if OpenedFile^.CountsAsWriter then
+    begin
+      Dec(Volume^.OpenWriters);
+      UncountWriterThrough(OpenedFile^.WriterView);
+    end;
     ReleaseNodeReference(Volume, OpenedFile^.Node);
     ReleaseMutex(Volume^.Lock);
   end;
@@ -930,12 +1030,13 @@ begin
 end;
 
 { A trail for a name change, while watches exist (volume lock held, so
-  no watch on the volume can be made meanwhile); nil otherwise or if
-  memory ran out (then the change is not reported). }
+  no watch on the volume can be made meanwhile) or mounts do (a rename
+  above a mount point rewrites its trail, FollowRenameInMounts); nil
+  otherwise or if memory ran out (then the change is not reported). }
 function TrailForReporting: PNodeTrail;
 begin
   Result := nil;
-  if WatchesExist then
+  if WatchesExist or MountTrailsExist then
     Result := AllocateTrail;
 end;
 
@@ -953,23 +1054,27 @@ end;
 { Finds or creates the file for OpenFile. Volume lock held (Volume
   becomes the volume the file is on). Trail (if not nil) receives the
   trail of the node. }
-function ResolveForOpen(var Volume: PVolume; RemainingPath: PChar; Flags: LongWord; Trail: PNodeTrail;
-  out Node: PNode; out WasCreated: Boolean): TFileSystemStatus;
+function ResolveForOpen(var Volume: PVolume; out View: TMountView; RemainingPath: PChar; Flags: LongWord;
+  Trail: PNodeTrail; out Node: PNode; out WasCreated: Boolean): TFileSystemStatus;
 var
   Target: PParentAndName;
   Created: PNode;
+  StartVolume: PVolume;
+  MountCrossing: TMountCrossing;
 begin
   Node := nil;
   WasCreated := False;
+  View := OwnView;
   if (Flags and OpenCreate) = 0 then
-    Exit(ResolveInVolume(Volume, RemainingPath, True, 0, Trail, True, Node));
+    Exit(ResolveInVolume(Volume, View, RemainingPath, True, 0, Trail, True, Node));
+  StartVolume := Volume;
 
   Target := PParentAndName(AllocateKernelMemory(SizeOf(TParentAndName)));
   if Target = nil then
     Exit(StatusOutOfMemory);
 
   Target^.Trail := Trail;
-  Result := ResolveParent(Volume, RemainingPath, Target, True);
+  Result := ResolveParent(Volume, View, RemainingPath, Target, True);
   if Result = StatusSuccess then
   begin
     Result := LookupAndIntern(Target^.Parent, @Target^.Name[0], Node);
@@ -981,22 +1086,25 @@ begin
         Node := nil;
         Result := StatusAlreadyExists;
       end
-      else if (Node^.Information.Kind = NodeKindSymbolicLink) or (VolumeMountedOn(Volume, Node) <> nil) then
+      else if (Node^.Information.Kind = NodeKindSymbolicLink) or MountCrossingOn(Volume, View, Node, MountCrossing) then
       begin
-        { Open what the link points at, or the root of the volume
-          mounted there. }
+        { Open what the link points at, or the root of what is mounted
+          there: the path again from where it started. }
         ReleaseNodeReference(Volume, Target^.Parent);
         Target^.Parent := nil;
         ReleaseNodeReference(Volume, Node);
         Node := nil;
-        Result := ResolveInVolume(Volume, RemainingPath, True, 0, Trail, True, Node);
+        Result := SwitchVolume(Volume, StartVolume, True);
+        View := OwnView;
+        if Result = StatusSuccess then
+          Result := ResolveInVolume(Volume, View, RemainingPath, True, 0, Trail, True, Node);
       end
       else if Trail <> nil then
         ExtendTrail(Trail, Node^.Information.NodeNumber, @Target^.Name[0]);
     end
     else if Result = StatusNotFound then
     begin
-      if Volume^.IsReadOnly then
+      if IsReadOnlyThrough(Volume, View) then
         Result := StatusReadOnly
       else if not MayChangeDirectory(Target^.Parent) then
         Result := StatusAccessDenied
@@ -1164,10 +1272,12 @@ var
   WasCreated: Boolean;
   Trail: PNodeTrail;
   SavedTrail: PSavedTrail;
+  View: TMountView;
 begin
   OpenedFile := nil;
   Node := nil;
   SavedTrail := nil;
+  View := OwnView;
   Result := SelectVolume(Path, Volume, RemainingPath);
   if Result <> StatusSuccess then
     Exit;
@@ -1188,7 +1298,7 @@ begin
       FreeTrail(Trail);
       Exit;
     end;
-    Result := ResolveForOpen(Volume, RemainingPath, Flags, Trail, Node, WasCreated);
+    Result := ResolveForOpen(Volume, View, RemainingPath, Flags, Trail, Node, WasCreated);
     { Nothing on a read-only volume changes, so there is nothing to
       report about the file. }
     if Volume^.IsReadOnly then
@@ -1199,7 +1309,7 @@ begin
     if (Result = StatusSuccess) and WantsWriteAccess(Flags) and
        (Node^.Information.Kind = NodeKindDirectory) then
       Result := StatusIsADirectory;
-    if (Result = StatusSuccess) and WantsWriteAccess(Flags) and Volume^.IsReadOnly then
+    if (Result = StatusSuccess) and WantsWriteAccess(Flags) and IsReadOnlyThrough(Volume, View) then
       Result := StatusReadOnly;
     { The creator of a file may open it whatever mode it got. }
     if (Result = StatusSuccess) and not WasCreated and
@@ -1230,6 +1340,13 @@ begin
       ReleaseNodeReference(Volume, Node);
       Node := nil;
     end;
+    { In the same hold of the lock as the read-only check: a remount
+      read-only sees it. }
+    if (Result = StatusSuccess) and WantsWriteAccess(Flags) then
+    begin
+      Inc(Volume^.OpenWriters);
+      CountWriterThrough(View);
+    end;
     ReleaseMutex(Volume^.Lock);
     FreeTrail(Trail);
     if Result <> StatusSuccess then
@@ -1247,6 +1364,11 @@ begin
     if Volume <> nil then
     begin
       AcquireMutex(Volume^.Lock);
+      if WantsWriteAccess(Flags) then
+      begin
+        Dec(Volume^.OpenWriters);
+        UncountWriterThrough(View);
+      end;
       ReleaseNodeReference(Volume, Node);
       ReleaseMutex(Volume^.Lock);
     end;
@@ -1254,6 +1376,9 @@ begin
     Exit(StatusOutOfMemory);
   end;
 
+  OpenedFile^.CountsAsWriter := (Volume <> nil) and WantsWriteAccess(Flags);
+  OpenedFile^.MountFlags := View.Flags;
+  OpenedFile^.WriterView := View;
   OpenedFile^.Volume := Volume;
   OpenedFile^.Node := Node;
   OpenedFile^.Flags := Flags;
@@ -1403,6 +1528,8 @@ begin
   Inc(OpenedFile^.Node^.ReferenceCount);
   ReleaseMutex(Volume^.Lock);
   Copy^.Volume := Volume;
+  Copy^.MountFlags := OpenedFile^.MountFlags;
+  Copy^.WriterView := OpenedFile^.WriterView;
   Copy^.Node := OpenedFile^.Node;
   Copy^.Flags := OpenForReading;
   Copy^.Position := 0;
@@ -1439,6 +1566,11 @@ begin
   if Result <> StatusSuccess then
     Exit;
   Copy^.Flags := OpenForReading or OpenForWriting;
+  AcquireMutex(Copy^.Volume^.Lock);
+  Inc(Copy^.Volume^.OpenWriters);
+  CountWriterThrough(Copy^.WriterView);
+  ReleaseMutex(Copy^.Volume^.Lock);
+  Copy^.CountsAsWriter := True;
   { Watches hear of its writes as of the original's. }
   if OpenedFile^.Trail <> nil then
     Copy^.Trail := CopySavedTrail(OpenedFile^.Trail);
@@ -1630,13 +1762,13 @@ begin
 end;
 
 { What file information tells about the volume a node is on. }
-procedure AddVolumeDetails(Volume: PVolume; var Information: TNodeInformation);
+procedure AddVolumeDetails(Volume: PVolume; MountFlags: LongWord; var Information: TNodeInformation);
 begin
   Information.VolumeNumber := Volume^.Number;
   Information.VolumeFlags := 0;
-  if Volume^.Options.NoExecute then
+  if Volume^.Options.NoExecute or ((MountFlags and MountFlagNoExecute) <> 0) then
     Information.VolumeFlags := Information.VolumeFlags or VolumeFlagNoExecute;
-  if Volume^.Options.NoSetId then
+  if Volume^.Options.NoSetId or ((MountFlags and MountFlagNoSetId) <> 0) then
     Information.VolumeFlags := Information.VolumeFlags or VolumeFlagNoSetId;
 end;
 
@@ -1654,7 +1786,7 @@ begin
     { The node's information stays readable on a gone volume. }
     AcquireMutex(OpenedFile^.Volume^.Lock);
     Information := OpenedFile^.Node^.Information;
-    AddVolumeDetails(OpenedFile^.Volume, Information);
+    AddVolumeDetails(OpenedFile^.Volume, OpenedFile^.MountFlags, Information);
     ReleaseMutex(OpenedFile^.Volume^.Lock);
   end;
   Result := StatusSuccess;
@@ -1666,6 +1798,7 @@ var
   Volume: PVolume;
   RemainingPath: PChar;
   Node: PNode;
+  View: TMountView;
 begin
   Result := SelectVolume(Path, Volume, RemainingPath);
   if Result <> StatusSuccess then
@@ -1679,11 +1812,11 @@ begin
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
-  Result := ResolveInVolume(Volume, RemainingPath, FollowFinalLink, 0, nil, True, Node);
+  Result := ResolveFromVolumeRootInView(Volume, View, RemainingPath, FollowFinalLink, nil, Node);
   if Result = StatusSuccess then
   begin
     Information := Node^.Information;
-    AddVolumeDetails(Volume, Information);
+    AddVolumeDetails(Volume, View.Flags, Information);
     ReleaseNodeReference(Volume, Node);
   end;
   ReleaseMutex(Volume^.Lock);
@@ -1714,7 +1847,7 @@ begin
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
-  Result := ResolveInVolume(Volume, RemainingPath, False, 0, nil, True, Node);
+  Result := ResolveFromVolumeRoot(Volume, RemainingPath, False, nil, Node);
   if Result = StatusSuccess then
   begin
     if Node^.Information.Kind <> NodeKindSymbolicLink then
@@ -1736,8 +1869,10 @@ end;
 function BeginNameOperation(Path: PChar; Target: PParentAndName): TFileSystemStatus;
 var
   Volume: PVolume;
+  View: TMountView;
   RemainingPath: PChar;
 begin
+  View := OwnView;
   Target^.Volume := nil;
   Target^.Parent := nil;
   Target^.Trail := nil;
@@ -1751,8 +1886,8 @@ begin
   if Result <> StatusSuccess then
     Exit;
   Target^.Trail := TrailForReporting;
-  Result := ResolveParent(Volume, RemainingPath, Target, True);
-  if (Result = StatusSuccess) and Volume^.IsReadOnly then
+  Result := ResolveParent(Volume, View, RemainingPath, Target, True);
+  if (Result = StatusSuccess) and IsReadOnlyThrough(Volume, View) then
   begin
     ReleaseNodeReference(Volume, Target^.Parent);
     Target^.Parent := nil;
@@ -1767,20 +1902,20 @@ begin
 end;
 
 { Like BeginNameOperation for a path already located on Volume (its
-  path from the volume's root, LocateParent), not leaving the volume. }
-function BeginLocatedNameOperation(Volume: PVolume; RelativePath: PChar;
+  path from the root of View, LocateParent), not leaving the volume. }
+function BeginLocatedNameOperation(Volume: PVolume; View: TMountView; RelativePath: PChar;
   Target: PParentAndName): TFileSystemStatus;
 begin
   Target^.Volume := Volume;
   Target^.Parent := nil;
   Target^.Trail := nil;
-  if Volume^.IsReadOnly then
+  if IsReadOnlyThrough(Volume, View) then
     Exit(StatusReadOnly);
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
   Target^.Trail := TrailForReporting;
-  Result := ResolveParent(Volume, RelativePath, Target, False);
+  Result := ResolveParent(Volume, View, RelativePath, Target, False);
   if Result <> StatusSuccess then
   begin
     FreeTrail(Target^.Trail);
@@ -1789,10 +1924,12 @@ begin
   end;
 end;
 
-{ True if a volume is mounted on Node. Volume lock held. }
+{ True if something is mounted on Node, in any namespace or view.
+  Volume lock held. }
 function IsMountPoint(Volume: PVolume; Node: PNode): Boolean;
 begin
-  Result := (Node <> nil) and (VolumeMountedOn(Volume, Node) <> nil);
+  Result := (Node <> nil) and (Volume^.MountsOnVolume > 0) and
+    IsMountPointNode(Volume, Node^.Information.NodeNumber);
 end;
 
 procedure FinishNameOperation(Target: PParentAndName);
@@ -1939,60 +2076,6 @@ begin
   FreeKernelMemory(Target);
 end;
 
-{ True if a volume is mounted on a directory below Directory (on Volume,
-  whose lock is held): the mount records its path as text, which a
-  rename of Directory would leave behind. Each mount point's parent is
-  looked up afresh, and its trail tells whether Directory is on the way. }
-function HasMountBelow(Volume: PVolume; Directory: PNode): Boolean;
-var
-  MountPath: PChar;
-  Trail: PNodeTrail;
-  Index: Integer;
-  LastSeparator: PtrInt;
-  Position: PtrInt;
-  Found: PNode;
-  SameVolume: PVolume;
-begin
-  Result := False;
-  if Volume^.MountsOnVolume = 0 then
-    Exit;
-  MountPath := PChar(AllocateKernelMemory(MaximumPathBytes));
-  Trail := AllocateTrail;
-  if (MountPath = nil) or (Trail = nil) then
-  begin
-    FreeKernelMemory(MountPath);
-    FreeTrail(Trail);
-    Exit(True); { cannot tell: refuse rather than risk it }
-  end;
-  Index := 0;
-  while not Result and MountPointPathOnVolume(Volume, Index, MountPath, MaximumPathBytes) do
-  begin
-    { The mount point's parent: the mount point itself would lead into
-      the volume mounted there. }
-    LastSeparator := -1;
-    Position := 0;
-    while MountPath[Position] <> #0 do
-    begin
-      if MountPath[Position] = '/' then
-        LastSeparator := Position;
-      Inc(Position);
-    end;
-    if LastSeparator >= 0 then
-      MountPath[LastSeparator] := #0
-    else
-      MountPath[0] := #0;
-    SameVolume := Volume;
-    if ResolveInVolume(SameVolume, MountPath, True, 0, Trail, False, Found) = StatusSuccess then
-    begin
-      Result := FindInTrail(Trail, Directory^.Information.NodeNumber) >= 0;
-      ReleaseNodeReference(SameVolume, Found);
-    end;
-    Inc(Index);
-  end;
-  FreeKernelMemory(MountPath);
-  FreeTrail(Trail);
-end;
-
 { Renames Node onto the name of Existing, which goes (as on Unix: a file
   replaces a file, a directory an empty directory). On journaled formats
   both happen in one change. }
@@ -2046,10 +2129,10 @@ begin
   ReportChange(Report);
 end;
 
-{ The volume the parent of Path is on, and Path from that volume's root
-  (its parent located, its last name kept): what rename and hard links
-  compare and resolve. }
-function LocateParent(Path: PChar; out Volume: PVolume; RelativePath: PChar): TFileSystemStatus;
+{ The volume and view the parent of Path is in, and Path from that
+  view's root (its parent located, its last name kept): what rename and
+  hard links compare and resolve. }
+function LocateParent(Path: PChar; out Volume: PVolume; out View: TMountView; RelativePath: PChar): TFileSystemStatus;
 var
   Split: PSplitPath;
   ParentPath: PChar;
@@ -2057,6 +2140,7 @@ var
   ComponentIndex: Integer;
 begin
   Volume := nil;
+  View := OwnView;
   RelativePath[0] := #0;
   Split := PSplitPath(AllocateKernelMemory(SizeOf(TSplitPath)));
   ParentPath := PChar(AllocateKernelMemory(MaximumPathBytes));
@@ -2076,7 +2160,7 @@ begin
     for ComponentIndex := 0 to Split^.ComponentCount - 2 do
       AppendComponent(ParentPath, Split^.Components[ComponentIndex]);
     Name := Split^.Components[Split^.ComponentCount - 1];
-    Result := LocatePath(ParentPath, True, Volume, RelativePath, MaximumPathBytes);
+    Result := LocatePath(ParentPath, True, Volume, View, RelativePath, MaximumPathBytes);
     if Result = StatusSuccess then
       AppendComponent(RelativePath, Name);
   end;
@@ -2090,6 +2174,8 @@ var
   Target: PParentAndName;
   SourceVolume: PVolume;
   TargetVolume: PVolume;
+  SourceView: TMountView;
+  TargetView: TMountView;
   SourceLocation: PChar;
   TargetLocation: PChar;
   Node: PNode;
@@ -2114,14 +2200,15 @@ begin
   end;
 
   { Both names are found first: a rename cannot move between volumes
-    (that means copying), mount points included. }
-  Result := LocateParent(SourcePath, SourceVolume, SourceLocation);
+    (that means copying), mount points included, nor between two views
+    of one (bind mounts), as on Linux. }
+  Result := LocateParent(SourcePath, SourceVolume, SourceView, SourceLocation);
   if Result = StatusSuccess then
-    Result := LocateParent(TargetPath, TargetVolume, TargetLocation);
-  if (Result = StatusSuccess) and (SourceVolume <> TargetVolume) then
+    Result := LocateParent(TargetPath, TargetVolume, TargetView, TargetLocation);
+  if (Result = StatusSuccess) and ((SourceVolume <> TargetVolume) or (SourceView.Mount <> TargetView.Mount)) then
     Result := StatusCrossesVolumes;
   if Result = StatusSuccess then
-    Result := BeginLocatedNameOperation(SourceVolume, SourceLocation, Source);
+    Result := BeginLocatedNameOperation(SourceVolume, SourceView, SourceLocation, Source);
   if Result = StatusSuccess then
   begin
     { The target's trail is always kept: the directories its parent was
@@ -2131,7 +2218,7 @@ begin
     if Target^.Trail = nil then
       Result := StatusOutOfMemory
     else
-      Result := ResolveParent(SourceVolume, TargetLocation, Target, False);
+      Result := ResolveParent(SourceVolume, TargetView, TargetLocation, Target, False);
 
     if Result = StatusSuccess then
     begin
@@ -2156,9 +2243,6 @@ begin
             it (found through the nodes, so a symbolic link in the
             target's path changes nothing). }
           Result := StatusInvalidPath
-        else if (Node^.Information.Kind = NodeKindDirectory) and HasMountBelow(Source^.Volume, Node) then
-          { A mount further down records its path as text. }
-          Result := StatusInUse
         else
         begin
           if (Existing <> nil) and (Existing <> Node) then
@@ -2180,7 +2264,13 @@ begin
             EndNodeChange(Source^.Volume);
           end;
           if Result = StatusSuccess then
+          begin
             ReportRename(Source, Target, Node, OldNodeNumber);
+            { Mount points and bind mounts below a folder move with it. }
+            if Node^.Information.Kind = NodeKindDirectory then
+              FollowRenameInMounts(Source^.Volume, Source^.Trail, OldNodeNumber, Target^.Trail, @Target^.Name[0],
+                Node^.Information.NodeNumber);
+          end;
         end;
         if Existing <> nil then
           ReleaseNodeReference(Source^.Volume, Existing);
@@ -2227,6 +2317,7 @@ var
   RemainingPath: PChar;
   Node: PNode;
   Trail: PNodeTrail;
+  View: TMountView;
 begin
   Result := SelectVolume(Path, Volume, RemainingPath);
   if Result <> StatusSuccess then
@@ -2238,10 +2329,10 @@ begin
   if Result <> StatusSuccess then
     Exit;
   Trail := TrailForReporting;
-  Result := ResolveInVolume(Volume, RemainingPath, FollowLinks, 0, Trail, True, Node);
+  Result := ResolveFromVolumeRootInView(Volume, View, RemainingPath, FollowLinks, Trail, Node);
   if Result = StatusSuccess then
   begin
-    if Volume^.IsReadOnly then
+    if IsReadOnlyThrough(Volume, View) then
       Result := StatusReadOnly
     else if not Assigned(Volume^.Driver^.SetAttributes) then
       Result := StatusUnsupported
@@ -2269,7 +2360,7 @@ begin
   Volume := OpenedFile^.Volume;
   if Volume = nil then
     Exit(StatusUnsupported);
-  if Volume^.IsReadOnly then
+  if Volume^.IsReadOnly or ((OpenedFile^.MountFlags and MountFlagReadOnly) <> 0) then
     Exit(StatusReadOnly);
   if not Assigned(Volume^.Driver^.SetAttributes) then
     Exit(StatusUnsupported);
@@ -2289,6 +2380,8 @@ var
   Target: PParentAndName;
   ExistingVolume: PVolume;
   NewVolume: PVolume;
+  ExistingView: TMountView;
+  NewView: TMountView;
   ExistingLocation: PChar;
   NewLocation: PChar;
   Node: PNode;
@@ -2304,23 +2397,23 @@ begin
     FreeKernelMemory(NewLocation);
     Exit(StatusOutOfMemory);
   end;
-  { Links cannot cross volumes, mount points included. }
-  Result := LocateParent(ExistingPath, ExistingVolume, ExistingLocation);
+  { Links cannot cross volumes, mount points included, nor views. }
+  Result := LocateParent(ExistingPath, ExistingVolume, ExistingView, ExistingLocation);
   if Result = StatusInvalidPath then
     Result := StatusIsADirectory; { a volume's root }
   if Result = StatusSuccess then
-    Result := LocateParent(NewPath, NewVolume, NewLocation);
-  if (Result = StatusSuccess) and (NewVolume <> ExistingVolume) then
+    Result := LocateParent(NewPath, NewVolume, NewView, NewLocation);
+  if (Result = StatusSuccess) and ((NewVolume <> ExistingVolume) or (NewView.Mount <> ExistingView.Mount)) then
     Result := StatusCrossesVolumes;
   if Result = StatusSuccess then
-    Result := BeginLocatedNameOperation(NewVolume, NewLocation, Target);
+    Result := BeginLocatedNameOperation(NewVolume, NewView, NewLocation, Target);
   if Result = StatusSuccess then
   begin
     if not Assigned(Target^.Volume^.Driver^.CreateHardLink) then
       Result := StatusUnsupported
     else
     begin
-      Result := ResolveInVolume(ExistingVolume, ExistingLocation, False, 0, nil, False, Node);
+      Result := ResolveInVolume(ExistingVolume, ExistingView, ExistingLocation, False, 0, nil, False, Node);
       if Result = StatusSuccess then
       begin
         if Node^.Information.Kind = NodeKindDirectory then
@@ -2395,7 +2488,7 @@ begin
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
-  Result := ResolveInVolume(Volume, RemainingPath, True, 0, nil, True, Node);
+  Result := ResolveFromVolumeRoot(Volume, RemainingPath, True, nil, Node);
   if Result = StatusSuccess then
   begin
     Result := WatchNode(Volume, Node, Flags, Watch);
@@ -2443,7 +2536,7 @@ begin
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
-  Result := ResolveInVolume(Volume, RemainingPath, (Mask and GroupWatchDontFollow) = 0, 0, nil, True, Node);
+  Result := ResolveFromVolumeRoot(Volume, RemainingPath, (Mask and GroupWatchDontFollow) = 0, nil, Node);
   if Result = StatusSuccess then
   begin
     Result := AddNodeToGroup(Volume, Node, Group, Mask, Descriptor);
@@ -2476,6 +2569,34 @@ begin
     ((Volume^.RootNode <> nil) and (Volume^.RootNode^.ReferenceCount > 1));
 end;
 
+{ Writes Volume back and marks it gone (it is idle or forced). Volume
+  lock held. }
+procedure RetireIdleVolumeLocked(Volume: PVolume);
+begin
+  Volume^.RetiresWhenIdle := False;
+  { Written back while it is still there: a gone volume writes nothing. }
+  if not Volume^.IsReadOnly and Assigned(Volume^.Driver^.Sync) then
+    Volume^.Driver^.Sync(Volume);
+  { What it freed goes to the disk too (a gone volume's batch is
+    dropped): SendVolumeDiscards flushes the cache first. }
+  SendVolumeDiscards(Volume);
+  MarkVolumeGoneLocked(Volume);
+end;
+
+function RetireVolumeWhenIdle(Volume: PVolume): Boolean;
+begin
+  if LockVolume(Volume) <> StatusSuccess then
+    Exit(True); { gone already }
+  Result := not VolumeIsBusyLocked(Volume);
+  if Result then
+    RetireIdleVolumeLocked(Volume)
+  else
+    Volume^.RetiresWhenIdle := True;
+  ReleaseMutex(Volume^.Lock);
+  if Result and (Volume^.Device <> nil) then
+    FlushCachedDevice(Volume^.Device);
+end;
+
 function RetireVolume(Volume: PVolume; Force: Boolean; out WasBusy: Boolean): TFileSystemStatus;
 begin
   WasBusy := False;
@@ -2488,10 +2609,7 @@ begin
     ReleaseMutex(Volume^.Lock);
     Exit(StatusInUse);
   end;
-  { Written back while it is still there: a gone volume writes nothing. }
-  if not Volume^.IsReadOnly and Assigned(Volume^.Driver^.Sync) then
-    Volume^.Driver^.Sync(Volume);
-  MarkVolumeGoneLocked(Volume);
+  RetireIdleVolumeLocked(Volume);
   ReleaseMutex(Volume^.Lock);
   { What the driver wrote is in the cache; it goes to the disk now. }
   if Volume^.Device <> nil then
@@ -2522,26 +2640,15 @@ end;
 
 { --- For the mount table and the system calls ------------------------- }
 
-{ Copies the trail's path ("/a/b", "" at the root) into Path. }
-procedure CopyTrailPath(Trail: PNodeTrail; Path: PChar; Capacity: PtrUInt);
-begin
-  CopyTrailPathBelow(Trail, 0, Path, Capacity);
-  if (Path[0] <> #0) and (Path[0] <> '/') and (TextLength(Path) + 2 <= Capacity) then
-  begin
-    { CopyTrailPathBelow gives "a/b"; ours start with a separator. }
-    MoveMemory(Path + 1, Path, TextLength(Path) + 1);
-    Path[0] := '/';
-  end;
-end;
-
-{ Resolves Path and keeps the node and its trail. Volume lock held on
-  success (of the returned Volume). }
-function ResolveWithTrail(Path: PChar; FollowFinalLink: Boolean; out Volume: PVolume;
+{ Resolves Path and keeps the node, the view and the trail. Volume lock
+  held on success (of the returned Volume). }
+function ResolveWithTrail(Path: PChar; FollowFinalLink: Boolean; out Volume: PVolume; out View: TMountView;
   out Node: PNode; Trail: PNodeTrail): TFileSystemStatus;
 var
   RemainingPath: PChar;
 begin
   Node := nil;
+  View := OwnView;
   Result := SelectVolume(Path, Volume, RemainingPath);
   if Result <> StatusSuccess then
     Exit;
@@ -2550,64 +2657,65 @@ begin
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
-  Result := ResolveInVolume(Volume, RemainingPath, FollowFinalLink, 0, Trail, True, Node);
+  Result := ResolveInVolume(Volume, View, RemainingPath, FollowFinalLink, 0, Trail, True, Node);
   if Result <> StatusSuccess then
     ReleaseMutex(Volume^.Lock);
 end;
 
-function LocatePath(Path: PChar; FollowFinalLink: Boolean; out Volume: PVolume;
+function LocatePath(Path: PChar; FollowFinalLink: Boolean; out Volume: PVolume; out View: TMountView;
   RelativePath: PChar; Capacity: PtrUInt): TFileSystemStatus;
 var
   Trail: PNodeTrail;
   Node: PNode;
 begin
   RelativePath[0] := #0;
+  View := OwnView;
   Trail := AllocateTrail;
   if Trail = nil then
   begin
     Volume := nil;
     Exit(StatusOutOfMemory);
   end;
-  Result := ResolveWithTrail(Path, FollowFinalLink, Volume, Node, Trail);
+  Result := ResolveWithTrail(Path, FollowFinalLink, Volume, View, Node, Trail);
   if Result = StatusSuccess then
   begin
-    CopyTrailPath(Trail, RelativePath, Capacity);
+    { The trail runs from the volume's root; the path from the view's. }
+    CopyTrailPathBelow(Trail, ViewRootIndex(View.Mount), RelativePath, Capacity);
+    if (RelativePath[0] <> #0) and (TextLength(RelativePath) + 2 <= Capacity) then
+    begin
+      MoveMemory(RelativePath + 1, RelativePath, TextLength(RelativePath) + 1);
+      RelativePath[0] := '/';
+    end;
     ReleaseNodeReference(Volume, Node);
     ReleaseMutex(Volume^.Lock);
   end;
   FreeTrail(Trail);
 end;
 
-function ResolveDirectoryForMount(Path: PChar; out Volume: PVolume; out Node: PNode;
-  RelativePath: PChar; Capacity: PtrUInt): TFileSystemStatus;
-var
-  Trail: PNodeTrail;
+function ResolveNodeForMount(Path: PChar; out Volume: PVolume; out View: TMountView; out Node: PNode;
+  Trail: PNodeTrail): TFileSystemStatus;
 begin
-  RelativePath[0] := #0;
-  Node := nil;
-  Trail := AllocateTrail;
-  if Trail = nil then
-  begin
-    Volume := nil;
-    Exit(StatusOutOfMemory);
-  end;
-  Result := ResolveWithTrail(Path, True, Volume, Node, Trail);
+  Result := ResolveWithTrail(Path, True, Volume, View, Node, Trail);
   if Result = StatusSuccess then
-  begin
-    if Node^.Information.Kind <> NodeKindDirectory then
-      Result := StatusNotADirectory
-    else if Node = Volume^.RootNode then
-      Result := StatusInUse { a volume's root: mount on a folder of it }
-    else
-      CopyTrailPath(Trail, RelativePath, Capacity);
-    if Result <> StatusSuccess then
-    begin
-      ReleaseNodeReference(Volume, Node);
-      Node := nil;
-    end;
     ReleaseMutex(Volume^.Lock);
+end;
+
+function ResolveDirectoryForMount(Path: PChar; out Volume: PVolume; out View: TMountView; out Node: PNode;
+  Trail: PNodeTrail): TFileSystemStatus;
+begin
+  Result := ResolveWithTrail(Path, True, Volume, View, Node, Trail);
+  if Result <> StatusSuccess then
+    Exit;
+  { The root of a mount may be mounted on too (stacked, see
+    FileSystem.Mounts). }
+  if Node^.Information.Kind <> NodeKindDirectory then
+    Result := StatusNotADirectory;
+  if Result <> StatusSuccess then
+  begin
+    ReleaseNodeReference(Volume, Node);
+    Node := nil;
   end;
-  FreeTrail(Trail);
+  ReleaseMutex(Volume^.Lock);
 end;
 
 procedure ReleaseNodeOfVolume(Volume: PVolume; Node: PNode);

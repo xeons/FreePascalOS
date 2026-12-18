@@ -599,7 +599,10 @@ def make_animations():
         Frame(10, 10, 25, 2, solid_frame(10, 10, 25, 2, (0, 250, 250), seed=5), 0, 0, 2, 0),
         Frame(40, 30, 0, 0, solid_frame(40, 30, 0, 0, (90, 90, 90), hole=True, seed=6), 500, 1000, 0, 1),
     ]
-    write_animation("apng-default-frame.png", width, height, first, frames, 3, True, "exact")
+    # "soft": Pillow 13 leaves frame 3 (dispose to previous, blend over) on
+    # the canvas when frame 4 is drawn instead of restoring what was before
+    # it; the reference here follows the APNG specification, as Pillow 12 did.
+    write_animation("apng-default-frame.png", width, height, first, frames, 3, True, "soft")
     default = solid_frame(width, height, 0, 0, (10, 10, 10), seed=9)
     separate = [
         # Pillow takes the default image for what was before the first

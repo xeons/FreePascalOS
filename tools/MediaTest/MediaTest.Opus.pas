@@ -50,7 +50,8 @@ uses
   Media.Frames,
   Media.Packets,
   Media.Opus,
-  Media.Opus.CeltMdct;
+  Media.Opus.CeltMdct,
+  Media.Opus.CeltPitch;
 
 type
   TOpusVectorPacket = record
@@ -536,8 +537,44 @@ begin
   end;
 end;
 
+{ The pitch search of packet loss concealment over a history a damaged
+  stream sent wild (samples near Single's largest, a NaN): it finds no
+  pitch instead of trapping (overflow and invalid operation unmasked). }
+procedure CheckWildPitchHistory;
+const
+  Length_ = 1024;
+  Lag = 620;
+var
+  History: array of Single;
+  Index, Pitch: Integer;
+  Good: Boolean;
+  NaNBits: LongWord;
+begin
+  History := nil;
+  SetLength(History, Length_ + Lag);
+  for Index := 0 to High(History) do
+    History[Index] := 3e38 * Sin(Index * 0.3);
+  Good := True;
+  try
+    Pitch := CeltPitchSearch(@History[Lag shr 1], @History[0], Length_ - Lag, Lag);
+    Good := Pitch >= 0;
+    NaNBits := $7FC00000;
+    Move(NaNBits, History[10], 4);
+    Pitch := CeltPitchSearch(@History[Lag shr 1], @History[0], Length_ - Lag, Lag);
+    Good := Good and (Pitch >= 0);
+  except
+    on Error: Exception do
+    begin
+      WriteLn('  ', Error.ClassName, ': ', Error.Message);
+      Good := False;
+    end;
+  end;
+  Check(Good, 'opus: the pitch search over a wild or NaN history finds no pitch, without a trap');
+end;
+
 procedure RunOpusTests(const FixtureRoot, VectorDirectory: string);
 begin
+  CheckWildPitchHistory;
   RunPacketTests;
   RunVectorTests(VectorDirectory);
   RunFixtureTests(FixtureRoot);

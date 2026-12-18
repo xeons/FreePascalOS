@@ -14,7 +14,13 @@ once to the libcss atom of the same name, in an array indexed by the
 libweb atom; `TDomElementAdapter` (`Web.Style.Adapter`) then answers the
 selector matcher with array reads (local names, namespaces, attribute
 names) and the id and class atoms kept in the node's data (made again
-when the attribute changes), and allocates nothing per element. The states
+when the attribute changes), and allocates nothing per element. Only a
+styler makes node data (and frees it): for detached elements and those
+of documents nobody styles (DOMParser's, XHR's, the content filter's)
+the adapter reads the id and the element's own cached class atoms
+(`TElement.ClassAtomList`) each time, so querySelector there neither
+leaks data nor matches attributes as they were before a change; script
+animations likewise mark only elements that have data. The states
 of the dynamic pseudo-classes come from the node's data (set by the web
 view: hover, focus, active ...) plus those the document gives (links,
 disabled/enabled/checked controls, required, read-only, placeholder
@@ -25,6 +31,13 @@ Each styled node has a small record in its `LayoutData` slot
 ::after and ::marker, its parsed style attribute and presentational
 hints, its id and class atoms, its states, dirty bits and its first box. The record
 is freed when the node leaves the document.
+
+Styling goes down the tree recursively, and so do building boxes,
+layout and painting; script can nest elements far deeper than the HTML
+parser does (`MaximumTreeDepth`, 512). `StyleChildren` stops at
+`MaximumStyledDepth` (the same 512, like Gecko's frame depth limit):
+elements below are not styled, so they get no boxes and are not shown,
+and a 50000-deep tree built by script renders within a 1 MiB stack.
 
 `TDocumentStyler` (`Web.Style.Resolver`) owns the `TCssStyleEngine`: it
 keeps the engine's sheets in step with the document's

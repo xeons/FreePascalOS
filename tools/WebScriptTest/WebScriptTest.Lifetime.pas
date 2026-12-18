@@ -47,6 +47,8 @@ uses
   Web.Bindings.Context,
   Web.Script.Context,
   Web.Navigation.Events,
+  Web.Html.Parser,
+  Web.Bindings.Selectors,
   WebScriptTest.Harness;
 
 procedure Collect(Bed: TTestBed);
@@ -301,8 +303,80 @@ begin
   end;
 end;
 
+{ Matching selectors in a document nobody styles (DOMParser's, the
+  content filter's) leaves no style data on its elements: nothing would
+  free it with them. }
+procedure TestUnstyledQueriesKeepNoData;
+var
+  Document: TDocument;
+  Found: TNodeArray;
+  Node: TNode;
+  WithData: Integer;
+begin
+  Document := ParseHtmlText('<div class="a b" id="first"><p class="b">x</p><span id="second"></span></div>');
+  try
+    Found := QuerySelectorAll(Document, '.b, #second, div.a#first');
+    Check(Length(Found) = 3, 'unstyled: class and id selectors match in a parsed document');
+    Check(QuerySelector(Document, '#first.a > .b') <> nil, 'unstyled: a compound of id and class matches');
+    WithData := 0;
+    Node := Document;
+    while Node <> nil do
+    begin
+      if Node.LayoutData <> nil then
+        Inc(WithData);
+      Node := Node.NextInShadowIncludingTree(Document);
+    end;
+    Check(WithData = 0, 'unstyled: queries leave no style data on the elements (' + IntToStr(WithData) + ')');
+    { Nothing styles this document to tell a cache the attributes
+      changed: what matches must follow them. }
+    Document.GetElementById('first').SetAttribute('class', 'c');
+    Document.GetElementById('second').SetAttribute('id', 'third');
+    Check((QuerySelector(Document, 'div.a') = nil) and (QuerySelector(Document, 'div.c') <> nil),
+      'unstyled: a changed class is matched as it is now');
+    Check((QuerySelector(Document, '#second') = nil) and (QuerySelector(Document, 'span#third') <> nil),
+      'unstyled: a changed id is matched as it is now');
+  finally
+    Document.Release;
+  end;
+end;
+
+function NodesWithStyleData(Root: TNode): Integer;
+var
+  Node: TNode;
+begin
+  Result := 0;
+  Node := Root;
+  while Node <> nil do
+  begin
+    if Node.LayoutData <> nil then
+      Inc(Result);
+    Node := Node.NextInShadowIncludingTree(Root);
+  end;
+end;
+
+{ Script animations on the elements of a document nothing styles leave
+  no style data either. }
+procedure TestUnstyledAnimationsKeepNoData;
+var
+  Bed: TTestBed;
+begin
+  Bed := TTestBed.Create('unstyled animations');
+  try
+    Bed.Run('var moving = document.createElement("div"); document.body.appendChild(moving);' +
+      ' var animation = moving.animate([{ opacity: 0 }, { opacity: 1 }], 1000);' +
+      ' animation.effect.setKeyframes([{ opacity: 1 }, { opacity: 0.5 }]); animation.pause();');
+    Check(Bed.Evaluate('typeof animation.currentTime') = 'number', 'unstyled animations: the animation runs');
+    Check(NodesWithStyleData(Bed.Document) = 0, 'unstyled animations: no style data on the elements (' +
+      IntToStr(NodesWithStyleData(Bed.Document)) + ')');
+  finally
+    Bed.Free;
+  end;
+end;
+
 procedure RunLifetimeTests;
 begin
+  TestUnstyledQueriesKeepNoData;
+  TestUnstyledAnimationsKeepNoData;
   TestSpeed;
   TestUnreachableWrappers;
   TestWrapperBytes;

@@ -196,7 +196,7 @@ begin
   end;
   if Entry.Mode <> 0 then
     SetPathMode(Path, Entry.Mode);
-  SetPathModificationTime(Path, Entry.ModificationTime);
+  SetPathModificationTime(Path, Entry.ModificationTime, Entry.ModificationNanoseconds);
 end;
 
 procedure TArchiveReader.ExtractToFile(Index: Integer; const Path: string; OnProgress: TArchiveProgressEvent);

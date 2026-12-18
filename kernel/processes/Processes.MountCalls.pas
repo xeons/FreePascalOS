@@ -24,7 +24,10 @@
   (/dev/disk1p2), its place in /volumes, or made afresh (tmpfs). Before
   an unmount that is not forced, a program working in the volume (its
   current directory there) makes it busy, besides the open files and
-  folders the VFS counts (FileSystem.Mounts).
+  folders the VFS counts (FileSystem.Mounts). Bind mounts, remounting,
+  propagation and mount namespaces go through CallMountVolume's flags;
+  the VFS resolves paths in the caller's namespace through the hook
+  installed here (InitializeMountCalls).
 }
 unit Processes.MountCalls;
 
@@ -33,7 +36,10 @@ unit Processes.MountCalls;
 
 interface
 
-function PerformMountVolume(RequestAddress: QWord): Int64;
+{ Lets the VFS find the caller's mount namespace. }
+procedure InitializeMountCalls;
+
+function PerformMountVolume(RequestAddress: QWord; Flags: QWord): Int64;
 function PerformUnmountVolume(PathAddress: QWord; Flags: QWord): Int64;
 function PerformListMounts(Index: QWord; InformationAddress: QWord): Int64;
 function PerformGetFileTimes(PathAddress: QWord; Handle: Int64; Flags: QWord; TimesAddress: QWord): Int64;
@@ -52,6 +58,10 @@ uses
   FileSystem.Files,
   FileSystem.Volumes,
   FileSystem.Mounts,
+  FileSystem.MountChanges,
+  FileSystem.MountTable,
+  FileSystem.MountViews,
+  FileSystem.MountNamespaces,
   Processes.Process,
   Processes.Thread,
   Processes.Handles,
@@ -68,6 +78,21 @@ const
 function Failure(Error: LongInt): Int64;
 begin
   Result := -Int64(Error);
+end;
+
+function CallerMountNamespace: PMountNamespace;
+var
+  Process: PProcess;
+begin
+  Process := CurrentProcess;
+  if (Process = nil) or not Process^.IsUserProcess then
+    Exit(nil);
+  Result := PMountNamespace(Process^.MountNamespace);
+end;
+
+procedure InitializeMountCalls;
+begin
+  SetCurrentNamespaceHook(@CallerMountNamespace);
 end;
 
 function StartsWith(Text, Prefix: PChar): Boolean;
@@ -162,7 +187,155 @@ begin
   Result := ErrorNone;
 end;
 
-function PerformMountVolume(RequestAddress: QWord): Int64;
+{ CallMountVolume with MountNewNamespace: the caller (a process) gets a
+  copy of its namespace. }
+function EnterNewNamespace: LongInt;
+var
+  Process: PProcess;
+  Old: PMountNamespace;
+  New: PMountNamespace;
+begin
+  Process := CurrentProcess;
+  if (Process = nil) or not Process^.IsUserProcess then
+    Exit(ErrorInvalidArgument);
+  { Only the caller reads Process^.MountNamespace without a reference
+    (CallerMountNamespace): another thread could still be using the old
+    namespace after it is let go. Threads are only made by threads that
+    are running, so with one there is none to race with. }
+  if Process^.ActiveUserThreads > 1 then
+    Exit(ErrorInvalidArgument);
+  New := CopyMountNamespace(CurrentMountNamespace);
+  if New = nil then
+    Exit(ErrorOutOfMemory);
+  AcquireMutex(Process^.Lock);
+  Old := PMountNamespace(Process^.MountNamespace);
+  Process^.MountNamespace := New;
+  ReleaseMutex(Process^.Lock);
+  ReleaseMountNamespace(Old);
+  Result := ErrorNone;
+end;
+
+{ The one propagation change Flags asks for; False if none or several. }
+function PropagationChangeOf(Flags: QWord; out Change: TPropagationChange): Boolean;
+var
+  Count: Integer;
+begin
+  Count := 0;
+  Change := PropagationMakePrivate;
+  if (Flags and MountMakeShared) <> 0 then
+  begin
+    Change := PropagationMakeShared;
+    Inc(Count);
+  end;
+  if (Flags and MountMakeSlave) <> 0 then
+  begin
+    Change := PropagationMakeSlave;
+    Inc(Count);
+  end;
+  if (Flags and MountMakePrivate) <> 0 then
+  begin
+    Change := PropagationMakePrivate;
+    Inc(Count);
+  end;
+  if (Flags and MountMakeUnbindable) <> 0 then
+  begin
+    Change := PropagationMakeUnbindable;
+    Inc(Count);
+  end;
+  Result := Count = 1;
+end;
+
+{ CallMountVolume with MountRemount. }
+function RemountAt(TargetPath: PChar; var Options: TMountOptions): LongInt;
+var
+  Volume: PVolume;
+  Status: TFileSystemStatus;
+begin
+  Status := VolumeAtMountRoot(TargetPath, Volume);
+  if Status = StatusSuccess then
+    Status := RemountVolume(Volume, Options);
+  if Status = StatusInUse then
+    Result := ErrorBusy
+  else if Status = StatusInvalidPath then
+    Result := ErrorInvalidArgument
+  else
+    Result := ErrorFromStatus(Status);
+end;
+
+{ The per-mount flags (MountFlag*) Options asks for. }
+function MountFlagsOf(const Options: TMountOptions): LongWord;
+begin
+  Result := 0;
+  if Options.ReadOnly then
+    Result := Result or MountFlagReadOnly;
+  if Options.NoExecute then
+    Result := Result or MountFlagNoExecute;
+  if Options.NoSetId then
+    Result := Result or MountFlagNoSetId;
+end;
+
+function ErrorOfMountChange(Status: TFileSystemStatus): LongInt;
+begin
+  if Status = StatusInvalidPath then
+    Result := ErrorInvalidArgument
+  else if (Status = StatusInUse) or (Status = StatusNoSpace) then
+    Result := ErrorBusy { StatusNoSpace: the mount table is full }
+  else
+    Result := ErrorFromStatus(Status);
+end;
+
+{ The kinds of CallMountVolume request. }
+function ApplyMountFlags(Flags: QWord; const Request: TAbiMountRequest; TargetPath: PChar;
+  var Options: TMountOptions): LongInt;
+const
+  PropagationFlags = MountMakeShared or MountMakeSlave or MountMakePrivate or MountMakeUnbindable;
+var
+  SourcePath: TPathBuffer;
+  Status: TFileSystemStatus;
+  Change: TPropagationChange;
+begin
+  if (Flags and PropagationFlags) <> 0 then
+  begin
+    if ((Flags and not QWord(PropagationFlags or MountRecursive)) <> 0) or
+       not PropagationChangeOf(Flags, Change) then
+      Exit(ErrorInvalidArgument);
+    Status := ChangeMountPropagation(TargetPath, Change, (Flags and MountRecursive) <> 0);
+    if Status = StatusInvalidPath then
+      Exit(ErrorInvalidArgument);
+    if Status = StatusNoSpace then
+      Exit(ErrorBusy);
+    Exit(ErrorFromStatus(Status));
+  end;
+  if Flags = MountRemount or MountBind then
+    Exit(ErrorOfMountChange(ChangeMountFlags(TargetPath, MountFlagsOf(Options))));
+  if (Flags and MountRemount) <> 0 then
+  begin
+    if Flags <> MountRemount then
+      Exit(ErrorInvalidArgument);
+    Exit(RemountAt(TargetPath, Options));
+  end;
+  if (Flags and MountMove) <> 0 then
+  begin
+    if Flags <> MountMove then
+      Exit(ErrorInvalidArgument);
+    Result := TranslateUserPath(CurrentProcess, @Request.Source[0], @SourcePath[0], ProcessPathCapacity);
+    if Result = ErrorNone then
+      Result := ErrorOfMountChange(MoveMount(@SourcePath[0], TargetPath));
+    Exit;
+  end;
+  if (Flags and MountBind) = 0 then
+    Exit(ErrorInvalidArgument); { MountRecursive alone }
+  Result := TranslateUserPath(CurrentProcess, @Request.Source[0], @SourcePath[0], ProcessPathCapacity);
+  if Result <> ErrorNone then
+    Exit;
+  Status := BindAtDirectory(@SourcePath[0], TargetPath, (Flags and MountRecursive) <> 0, MountFlagsOf(Options));
+  Result := ErrorOfMountChange(Status);
+end;
+
+function PerformMountVolume(RequestAddress: QWord; Flags: QWord): Int64;
+const
+  KnownFlags = MountBind or MountRecursive or MountRemount or MountMakeShared or MountMakeSlave or
+    MountMakePrivate or MountMakeUnbindable or MountNewNamespace or MountMove;
 var
   Request: PAbiMountRequest;
   Options: TMountOptions;
@@ -175,6 +348,14 @@ var
 begin
   if not CallerMaySetAnyAttributes then
     Exit(Failure(ErrorNotPermitted));
+  if (Flags and not QWord(KnownFlags)) <> 0 then
+    Exit(Failure(ErrorInvalidArgument));
+  if (Flags and MountNewNamespace) <> 0 then
+  begin
+    if Flags <> MountNewNamespace then
+      Exit(Failure(ErrorInvalidArgument));
+    Exit(Failure(EnterNewNamespace));
+  end;
   Request := PAbiMountRequest(AllocateKernelMemory(SizeOf(TAbiMountRequest)));
   if Request = nil then
     Exit(Failure(ErrorOutOfMemory));
@@ -189,20 +370,26 @@ begin
     if not ParseMountOptions(@Request^.Options[0], Options, ErrorPosition) then
       Error := ErrorInvalidArgument;
   end;
+  if (Error = ErrorNone) and (Flags <> 0) and (Request^.Target[0] = #0) then
+    Error := ErrorInvalidArgument;
   if (Error = ErrorNone) and (Request^.Target[0] <> #0) then
     Error := TranslateUserPath(CurrentProcess, @Request^.Target[0], @KernelPath[0], ProcessPathCapacity);
-  if Error = ErrorNone then
-    Error := VolumeForRequest(Request^, Options, Volume, Created);
-  if (Error = ErrorNone) and (Request^.Target[0] <> #0) then
+  if (Error = ErrorNone) and (Flags <> 0) then
+    Error := ApplyMountFlags(Flags, Request^, @KernelPath[0], Options)
+  else if Error = ErrorNone then
   begin
-    Status := MountAtDirectory(Volume, @KernelPath[0]);
-    if Status <> StatusSuccess then
+    Error := VolumeForRequest(Request^, Options, Volume, Created);
+    if (Error = ErrorNone) and (Request^.Target[0] <> #0) then
     begin
-      Error := ErrorFromStatus(Status);
-      if Status = StatusNoSpace then
-        Error := ErrorBusy; { the mount table is full }
-      if Created then
-        UnmountVolume(Volume, True);
+      Status := MountAtDirectory(Volume, @KernelPath[0]);
+      if Status <> StatusSuccess then
+      begin
+        Error := ErrorFromStatus(Status);
+        if Status = StatusNoSpace then
+          Error := ErrorBusy; { the mount table is full }
+        if Created then
+          UnmountVolume(Volume, True);
+      end;
     end;
   end;
   FreeKernelMemory(Request);
@@ -285,15 +472,18 @@ var
   UserPath: TPathBuffer;
   Unrooted: TPathBuffer;
   KernelPath: TPathBuffer;
-  RelativePath: TPathBuffer;
   Volume: PVolume;
   Error: LongInt;
   Status: TFileSystemStatus;
   Force: Boolean;
+  Lazy: Boolean;
 begin
   if not CallerMaySetAnyAttributes then
     Exit(Failure(ErrorNotPermitted));
+  if (Flags and not QWord(UnmountForce or UnmountLazy)) <> 0 then
+    Exit(Failure(ErrorInvalidArgument));
   Force := (Flags and UnmountForce) <> 0;
+  Lazy := (Flags and UnmountLazy) <> 0;
   Error := CopyStringFromUser(PathAddress, @UserPath[0], ProcessPathCapacity);
   if Error = ErrorNone then
     Error := UnrootedUserPath(CurrentProcess, @UserPath[0], @Unrooted[0], ProcessPathCapacity);
@@ -301,15 +491,20 @@ begin
     Error := TranslateUserPath(CurrentProcess, @UserPath[0], @KernelPath[0], ProcessPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
-  Status := LocatePath(@KernelPath[0], True, Volume, @RelativePath[0], ProcessPathCapacity);
+  Status := VolumeAtMountRoot(@KernelPath[0], Volume);
   if Status <> StatusSuccess then
+  begin
+    if Status = StatusInvalidPath then
+      Exit(Failure(ErrorInvalidArgument)); { only the root of a mount names it }
     Exit(Failure(ErrorFromStatus(Status)));
-  { Only a volume's root names the volume. }
-  if RelativePath[0] <> #0 then
-    Exit(Failure(ErrorInvalidArgument));
-  if not Force and SomeoneWorksIn(Volume, @Unrooted[0]) then
+  end;
+  if not Force and not Lazy and SomeoneWorksIn(Volume, @Unrooted[0]) then
     Exit(Failure(ErrorBusy));
-  Result := Failure(ErrorFromStatus(UnmountVolume(Volume, Force)));
+  Status := UnmountAtPath(@KernelPath[0], Force, Lazy, Volume);
+  if Status = StatusInvalidPath then
+    Result := Failure(ErrorInvalidArgument)
+  else
+    Result := Failure(ErrorFromStatus(Status));
 end;
 
 { --- Listing --------------------------------------------------------- }
@@ -322,24 +517,64 @@ begin
   CopyText(Destination + Length, Text, Capacity - Length);
 end;
 
-{ Where programs see Volume. }
+{ Where programs see a mount: its mount point's path from the top
+  volume's root, the top volume being the system volume ("/tmp") or
+  another one ("/volumes/NAME/tmp"). }
+procedure UserMountPoint(const Description: TMountDescription; Path: PChar; Capacity: PtrUInt);
+begin
+  Path[0] := #0;
+  if Description.Top <> SystemVolume then
+  begin
+    AppendText(Path, Capacity, VolumesPrefix);
+    AppendText(Path, Capacity, @Description.Top^.Name[0]);
+  end;
+  AppendText(Path, Capacity, @Description.MountPoint[0]);
+  if Path[0] = #0 then
+    CopyText(Path, '/', Capacity);
+end;
+
+procedure DescribePropagation(const Description: TMountDescription; var Information: TAbiMountInformation);
+begin
+  Information.PeerGroup := Description.PeerGroup;
+  Information.MasterGroup := Description.MasterGroup;
+  Information.IsUnbindable := Ord(Description.IsUnbindable);
+end;
+
+{ The options of Volume as one mount with MountFlags shows them. }
+procedure DescribeOptions(Volume: PVolume; MountFlags: LongWord; var Information: TAbiMountInformation);
+var
+  Options: TMountOptions;
+begin
+  Options := Volume^.Options;
+  Options.ReadOnly := Options.ReadOnly or ((MountFlags and MountFlagReadOnly) <> 0);
+  Options.NoExecute := Options.NoExecute or ((MountFlags and MountFlagNoExecute) <> 0);
+  Options.NoSetId := Options.NoSetId or ((MountFlags and MountFlagNoSetId) <> 0);
+  FormatMountOptions(Options, Volume^.Driver^.HasNoOwners, Volume^.Driver^.IsVirtual,
+    @Information.Options[0], AbiMountTextCapacity);
+end;
+
+{ Where the caller sees Volume. }
 procedure DescribeMountPoint(Volume: PVolume; var Information: TAbiMountInformation);
 var
-  Top: PVolume;
-  Path: TPathBuffer;
+  Description: PMountDescription;
 begin
   Information.MountPoint[0] := #0;
-  if FindVolumeMountPoint(Volume, Top, @Path[0], ProcessPathCapacity) then
+  CopyText(@Information.Root[0], '/', AbiMountTextCapacity);
+  Description := PMountDescription(AllocateZeroedKernelMemory(SizeOf(TMountDescription)));
+  if (Description <> nil) and DescribeVolumeMount(CurrentMountNamespace, Volume, Description^) then
   begin
-    Information.IsAtDirectory := 1;
-    if Top <> SystemVolume then
+    DescribePropagation(Description^, Information);
+    DescribeOptions(Volume, Description^.Flags, Information);
+    if Description^.Kind = MountKindVolume then
     begin
-      AppendText(@Information.MountPoint[0], AbiMountTextCapacity, VolumesPrefix);
-      AppendText(@Information.MountPoint[0], AbiMountTextCapacity, @Top^.Name[0]);
+      Information.IsAtDirectory := 1;
+      UserMountPoint(Description^, @Information.MountPoint[0], AbiMountTextCapacity);
     end;
-    AppendText(@Information.MountPoint[0], AbiMountTextCapacity, @Path[0]);
-  end
-  else if Volume = SystemVolume then
+  end;
+  FreeKernelMemory(Description);
+  if Information.IsAtDirectory <> 0 then
+    Exit;
+  if Volume = SystemVolume then
     CopyText(@Information.MountPoint[0], '/', AbiMountTextCapacity)
   else
   begin
@@ -348,17 +583,8 @@ begin
   end;
 end;
 
-function PerformListMounts(Index: QWord; InformationAddress: QWord): Int64;
-var
-  Volume: PVolume;
-  Information: TAbiMountInformation;
+procedure DescribeVolume(Volume: PVolume; var Information: TAbiMountInformation);
 begin
-  if Index >= QWord(VolumeCount) then
-    Exit(0);
-  Volume := VolumeAt(Integer(Index));
-  if Volume = nil then
-    Exit(0);
-  FillMemory(@Information, SizeOf(Information), 0);
   CopyText(@Information.Name[0], @Volume^.Name[0], AbiTextCapacity);
   if Volume^.Device <> nil then
   begin
@@ -368,10 +594,66 @@ begin
   else
     CopyText(@Information.Source[0], @Volume^.TypeName[0], AbiTextCapacity);
   CopyText(@Information.FileSystemType[0], @Volume^.TypeName[0], AbiTextCapacity);
-  DescribeMountPoint(Volume, Information);
   FormatMountOptions(Volume^.Options, Volume^.Driver^.HasNoOwners, Volume^.Driver^.IsVirtual,
     @Information.Options[0], AbiMountTextCapacity);
   Information.VolumeNumber := Volume^.Number;
+end;
+
+{ The BindIndex-th bind mount of the caller's namespace; False after
+  the last. }
+function DescribeBindMount(BindIndex: QWord; var Information: TAbiMountInformation): Boolean;
+var
+  Description: PMountDescription;
+  Index: Integer;
+  Seen: QWord;
+begin
+  Result := False;
+  Description := PMountDescription(AllocateZeroedKernelMemory(SizeOf(TMountDescription)));
+  if Description = nil then
+    Exit;
+  Index := 0;
+  Seen := 0;
+  while DescribeMount(CurrentMountNamespace, Index, Description^) do
+  begin
+    if Description^.Kind = MountKindBind then
+    begin
+      if Seen = BindIndex then
+      begin
+        DescribeVolume(Description^.Child, Information);
+        DescribeOptions(Description^.Child, Description^.Flags, Information);
+        Information.IsAtDirectory := 1;
+        Information.IsBindMount := 1;
+        UserMountPoint(Description^, @Information.MountPoint[0], AbiMountTextCapacity);
+        CopyText(@Information.Root[0], @Description^.Root[0], AbiMountTextCapacity);
+        DescribePropagation(Description^, Information);
+        Result := True;
+        Break;
+      end;
+      Inc(Seen);
+    end;
+    Inc(Index);
+  end;
+  FreeKernelMemory(Description);
+end;
+
+function PerformListMounts(Index: QWord; InformationAddress: QWord): Int64;
+var
+  Volume: PVolume;
+  Information: TAbiMountInformation;
+  Count: QWord;
+begin
+  FillMemory(@Information, SizeOf(Information), 0);
+  Count := QWord(VolumeCount);
+  if Index < Count then
+  begin
+    Volume := VolumeAt(Integer(Index));
+    if Volume = nil then
+      Exit(0);
+    DescribeVolume(Volume, Information);
+    DescribeMountPoint(Volume, Information);
+  end
+  else if not DescribeBindMount(Index - Count, Information) then
+    Exit(0);
   Result := Failure(CopyToUser(InformationAddress, @Information, SizeOf(Information)));
   if Result = 0 then
     Result := 1;

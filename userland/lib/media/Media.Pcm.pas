@@ -52,7 +52,8 @@ type
   end;
 
 { Converts Count samples at Source (Bits wide, Float or integer, BigEndian
-  or not) to floats at Target. }
+  or not) to floats at Target. Float samples are clipped to -1..1, NaN
+  is silence. }
 procedure ConvertPcmSamples(Source: PByte; Count, Bits: Integer; Float, BigEndian: Boolean; Target: PSingle);
 
 implementation
@@ -73,6 +74,52 @@ begin
       Result := (Result shl 8) or Source[Index];
 end;
 
+{ A float sample from the file as a finite value in -1..1: NaN (whose
+  conversion or comparison traps with invalid-operation exceptions
+  unmasked) gives silence, infinities and values too large for a Single
+  are clipped, before any floating point operation touches them. }
+function FloatSample64(Raw: QWord): Single;
+var
+  Value: Double;
+begin
+  if (Raw shr 52) and $7FF = $7FF then
+  begin
+    if Raw and ((QWord(1) shl 52) - 1) <> 0 then
+      Exit(0);
+    if Raw shr 63 <> 0 then
+      Exit(-1);
+    Exit(1);
+  end;
+  Value := PDouble(@Raw)^;
+  if Value > 1 then
+    Result := 1
+  else if Value < -1 then
+    Result := -1
+  else
+    Result := Value;
+end;
+
+function FloatSample32(Raw: LongWord): Single;
+var
+  Value: Single;
+begin
+  if (Raw shr 23) and $FF = $FF then
+  begin
+    if Raw and $7FFFFF <> 0 then
+      Exit(0);
+    if Raw shr 31 <> 0 then
+      Exit(-1);
+    Exit(1);
+  end;
+  Value := PSingle(@Raw)^;
+  if Value > 1 then
+    Result := 1
+  else if Value < -1 then
+    Result := -1
+  else
+    Result := Value;
+end;
+
 procedure ConvertPcmSamples(Source: PByte; Count, Bits: Integer; Float, BigEndian: Boolean; Target: PSingle);
 var
   Index, Bytes: Integer;
@@ -89,13 +136,13 @@ begin
         Raw64 := (QWord(LoadSample(Source, 4, True)) shl 32) or LoadSample(Source + 4, 4, True)
       else
         Raw64 := LoadSample(Source, 4, False) or (QWord(LoadSample(Source + 4, 4, False)) shl 32);
-      Target[Index] := PDouble(@Raw64)^;
+      Target[Index] := FloatSample64(Raw64);
     end
     else
     begin
       Raw := LoadSample(Source, Bytes, BigEndian);
       if Float then
-        Target[Index] := PSingle(@Raw)^
+        Target[Index] := FloatSample32(Raw)
       else
         case Bits of
           8: Target[Index] := (LongInt(Raw) - 128) / 128;

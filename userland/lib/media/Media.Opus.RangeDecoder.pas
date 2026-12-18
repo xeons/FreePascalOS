@@ -102,7 +102,6 @@ type
     procedure Update(Low, High, Total: LongWord);
     function DecodeBitLogP(LogP: Integer): Boolean;
     function DecodeIcdf(Icdf: PByte; Bits: Integer): Integer;
-    function DecodeIcdf16(Icdf: PWord; Bits: Integer): Integer;
     function DecodeUInt(Total: LongWord): LongWord;
     function DecodeBits(Bits: Integer): LongWord;
     function DecodeLaplace(Frequency: LongWord; Decay: Integer): Integer;
@@ -251,24 +250,6 @@ begin
 end;
 
 function TOpusRangeDecoder.DecodeIcdf(Icdf: PByte; Bits: Integer): Integer;
-var
-  Scale, Value, Low, Previous: LongWord;
-begin
-  Low := FRange;
-  Value := FValue;
-  Scale := FRange shr Bits;
-  Result := -1;
-  repeat
-    Previous := Low;
-    Inc(Result);
-    Low := Scale * Icdf[Result];
-  until Value >= Low;
-  FValue := Value - Low;
-  FRange := Previous - Low;
-  Normalize;
-end;
-
-function TOpusRangeDecoder.DecodeIcdf16(Icdf: PWord; Bits: Integer): Integer;
 var
   Scale, Value, Low, Previous: LongWord;
 begin

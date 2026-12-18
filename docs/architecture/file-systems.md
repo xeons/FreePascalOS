@@ -38,7 +38,7 @@ unit; ext also has Blocks and Directories):
 |------------------|-----------------------|--------------------------------------------------------|
 | `FileSystem.Fat`   | FAT12, FAT16, FAT32 | VFAT long names with generated `~N` short names, NT lower-case flags, all FAT copies kept in sync, FSInfo free count |
 | `FileSystem.ExFat` | exFAT               | contiguous ("no FAT chain") and chained files, allocation bitmap, entry set checksums and name hashes, up-case table lookup, volume dirty flag |
-| `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees (writing up to depth 1), 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
+| `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees of any depth, htree indexed directories, 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
 
 FAT long names and exFAT names are UTF-16 on disk; `Runtime.Unicode`
 converts. Malformed UTF-8 in a name (overlong forms, surrogates, code
@@ -180,7 +180,9 @@ lock, which is held while a batch goes out (sending never takes a volume
 lock). Before the disk gets a range, the cache forgets the lines lying
 wholly inside it, dirty or not. Volumes discard if their disk can and
 the kernel option `discard=off` is not given (`TVolume.Discards` is nil
-otherwise).
+otherwise). A volume going away (unplugged or unmounted) gives its batch
+back with its driver data (`DetachVolumeDiscards`), after unmounting
+sent what was pending.
 
 `fstrim [-v] MOUNTPOINT...` (`CallTrimVolume`, 168, root only;
 `FileSystem.Trim`) discards all of a volume's free space: with the
@@ -193,10 +195,179 @@ an NVMe disk (ext4, batched discards) and a virtio disk (FAT16, fstrim)
 attached with `discard=unmap` shrink back after a 24 MiB file was
 written and removed.
 
-ext volumes are mounted read-only if they use features the
-driver cannot keep consistent (bigalloc, quota, encryption, case folding,
-multiple-mount protection). htree indexed directories are read but not
-modified.
+ext volumes are mounted read-only if they use features the driver
+cannot keep consistent (multiple-mount protection, an unknown case
+folding encoding, quota files it cannot use), and when fast commits
+would have to be replayed on a volume with bigalloc, quotas or
+encryption (the replay writes names and blocks the plain way).
+
+**Bigalloc** (ext4's clusters of 2^n blocks, `FileSystem.Ext.Allocation`):
+the bitmaps have a bit per cluster, the group descriptors count free
+clusters and the superblock free blocks. A file's logical cluster lives
+in one physical cluster at the same offset (block `l` of a file is at
+`l mod ratio` within its cluster): a new block goes into the cluster its
+neighbours already took (`ListClusterOf`), else a fresh cluster is
+taken, and `i_blocks` grows by a whole cluster. Each extent tree or
+attribute block takes a cluster of its own. A cluster is freed when no
+block of the file is left in it (truncation keeps the cluster a kept
+block shares). Block-mapped files cannot hold clusters. The superblock
+geometry is checked (clusters per group times the ratio is the blocks
+per group, a cluster at most 2^16 blocks, the first data block 0, which
+puts the group descriptors after block 0 even with 1 KiB blocks). The
+`bigalloc` scenario fills and frees files sharing clusters, and e2fsck
+checks the result.
+
+**Quotas** (`FileSystem.Ext.QuotaFile`, `FileSystem.Ext.Quota`; ext4's
+quota and project features): the user, group and project quota inodes
+the superblock names hold the version 2 (revision 1) quota format: a
+header, a radix tree four levels deep (a byte of the id per level) of
+1 KiB blocks, and data blocks of 72-byte records with the limits and
+the use (space in bytes, inodes). Every allocation and free charges the
+owner's, group's and project's records (`ChargeNode`, from the block
+count changes and inode allocation), creating records as needed, so
+e2fsck finds the use it counts. Hard limits are enforced, and soft ones
+once their grace time (from the quota file) is over: a write past them
+or a new inode fails with `StatusNoSpace` (there is no quota status).
+Root is not exempt. Files and folders in a folder with the project
+inherit flag get its project; names move into such a folder only from
+the same project (`StatusCrossesVolumes`, Linux's EXDEV). Owner and
+group changes move the use. The quota files' writes are journaled.
+Damaged quota files (header, sizes, tree pointers, free lists) make the
+volume read-only or the change `StatusCorrupted`. The `quota` scenario
+writes against limits make-images.py put in the files, moving the
+stand-in clock past a grace time.
+
+**Encryption** (`FileSystem.Encryption`, `FileSystem.EncryptionKeys`,
+`FileSystem.Ext.Encryption`, `FileSystem.Ext.EncryptedNames`; ext4's
+encrypt feature with Linux's fscrypt version 2 policies): AES-256-XTS
+for contents (the tweak is the logical block number), AES-256-CTS-CBC
+for names and link targets (zero IV, names padded with NULs to the
+policy's 4-32 bytes and at least 16), and per-file keys derived with
+HKDF-SHA512 from the master key and the 16-byte nonce in each inode's
+context (the attribute "c" of index 9 in the inode, so inodes larger
+than 128 bytes; `FileSystem.Ext.InodeAttributes` reads and adds such
+in-inode attributes for this and for inline data). The ciphers are in
+`kernel/cryptography` (constant-time AES with a computed S-box, XTS,
+CTS-CBC, SHA-256, SHA-512, HMAC, HKDF; `make kernel-crypto-test` checks
+them against FIPS 197, IEEE 1619, RFC 3962 and RFC 4231 vectors and
+answers from Python's hashlib and openssl). Master keys are added and
+removed by root through `CallEncryptionRequest` (321, Abi.Encryption.inc,
+`Processes.EncryptionCalls`; one store for the whole system, where
+Linux has one per file system); the store keeps the HKDF pseudorandom
+key, never the key, and identifiers are derived as Linux does. The same
+call lets a folder's owner give an empty folder a policy and anyone read
+a policy (`TFileSystemDriver.SetEncryptionPolicy`,
+`GetEncryptionPolicy`, `FileSystem.EncryptionPolicies`); the
+`encryption` command adds keys and sets policies. New files, folders
+and links in an encrypted folder get its policy with a random nonce; an
+unencrypted file or one of another policy cannot be moved or linked
+in (`StatusCrossesVolumes`). Without its key a folder lists no-key
+names (base64url of the ciphertext, or of its first 149 bytes and the
+SHA-256 of the rest), which find their files (by hash, or for long ones
+by a search of every block) and can be removed; reading, writing and
+creating there fail with `StatusAccessDenied` (Linux's ENOKEY). Node
+keys are derived on first use and dropped when the key store changes,
+so a removed key stops working on the next access, open files
+included. Only those modes and no optional flags (direct keys,
+inode-number IVs) are supported; folders both encrypted and
+case-insensitive are refused, and a block of zeros on disk is taken as
+a block just allocated (plain zeros) when part of it is written. The
+images are encrypted by `make-images.py` with its own reference
+(`fscrypt_reference.py`: hashlib, hmac and the openssl command), and
+the `encryption` scenario reads them with the key, writes new files,
+folders and links (partial blocks, holes, cuts), sets policies, moves
+files, then removes the key and works through no-key names; e2fsck then
+checks names, policies and links on a volume with metadata checksums.
+
+**Indexed directories** (htree, `FileSystem.Ext.DirectoryIndex`) are read
+and written. The name hashes (`FileSystem.Ext.DirectoryHash`: legacy,
+half-MD4 and TEA, signed and unsigned, and SipHash for encrypted
+case-folded folders) are checked against `debugfs dx_hash` answers by
+`make file-system-image-test`. A name goes into the leaf its hash
+selects; a full leaf is split at the middle of its hashes (equal hashes
+stay together, the continuation bit marks a split inside a run), a full
+index node is split or, when the root is full, the root's entries move
+to a new node below it, up to two index levels (three with large_dir).
+A folder with one full linear block becomes indexed when the volume has
+the dir_index feature, as Linux does. Lookups that find a damaged index
+(bad levels, counts, children past the folder, checksums) read the
+folder linearly instead; adding or removing a name in such a folder
+reports `StatusCorrupted`. Folder blocks are checked against their
+checksums (leaf tails and index tails) when read.
+
+**Metadata checksums** (`FileSystem.Ext.Checksums`) are checked on
+everything read: a superblock whose checksum is wrong is refused (as
+Linux does); a damaged group descriptor makes the volume read-only, and
+the inodes of its group `StatusCorrupted`; inodes (but those all zero,
+never used), block and inode bitmaps (but those of groups marked never
+written), extent tree blocks, folder blocks and extended attribute
+blocks with a wrong checksum are `StatusCorrupted`. Allocation passes
+over groups whose descriptor or bitmap is damaged.
+
+**Inline data** (`FileSystem.Ext.InlineData`): files and folders kept in
+their inode are read, the first 60 bytes from the block array, the rest
+from the `system.data` attribute in the inode (folders: the parent's
+number, then records in both places). To be changed (written, cut, a
+name added or removed) they are moved to a block first, as Linux does
+once inline data no longer fits; moving an inline folder elsewhere only
+rewrites its parent's number. The attribute area is checked (entries
+and values inside the inode, a list that ends, a size the data holds).
+
+**The orphan file** (`FileSystem.Ext.OrphanFile`, ext4's orphan_file,
+which mke2fs 1.47 turns on by default): a file removed while open goes
+into a free slot of the orphan file (its blocks are arrays of inode
+numbers, each with a magic number and a checksum over the inode number,
+generation and block number) rather than on the classic list through
+the inodes; the superblock carries orphan_present while any slot is
+used. At mount both the classic list and the file's slots are settled.
+A damaged orphan file (wrong magic or checksum, a block unmapped, a
+size that is not whole blocks) is not used, and slots naming reserved
+inodes are only cleared. The `orphans` scenario removes open files,
+closes some and leaves the rest for the next mount, on volumes with the
+file, without it, and on ext3.
+
+**Case-insensitive folders** (`FileSystem.Ext.DirectoryNames`, ext4's
+casefold feature): in a folder with the casefold flag, on a volume whose
+encoding is utf8-12.1, names match when their foldings are equal, and
+the htree hash is that of the folded name. `Runtime.CaseFold` folds as
+Linux and e2fsprogs do, with Unicode 12.1 only (the version the on-disk
+encoding names): full case folding and canonical decomposition until
+nothing changes, Hangul syllables by formula, default ignorable code
+points dropped (assigned or not), combining marks in canonical order;
+characters newer than 12.1 stay as they are. Its tables
+(`Runtime.CaseFoldData`) are written by `scripts/unicode-casefold.py`
+from the UCD files `unicode-properties.py` downloads, limited to what
+12.1 assigned (case folding, decompositions and combining classes of
+those never change). A name that is not UTF-8 matches only itself and
+is hashed as it is; with strict encoding it cannot be added there.
+Folders made in a casefold folder get the flag. Name lookups take a key
+from the heap (`OpenNameKey`), as the folding buffers are too large for
+a kernel stack. An unknown encoding leaves the volume read-only. The
+hash known answers (`debugfs dx_hash -c -e utf8`) cover lengthening
+foldings, decompositions, marks out of order, Hangul, ignorables and a
+character newer than 12.1; the `casefold` scenario's result is checked
+by e2fsck, which recomputes the folded hashes.
+
+**Allocation** (`FileSystem.Ext.Allocation`): block and inode bitmaps
+with their group counters; `ClaimBlocks` and `ClaimInode` mark given
+ones in use (fast commit replay), and `InodeIsInUse` reads an inode's
+bit.
+
+**Attribute blocks** (`FileSystem.Ext.AttributeBlock`): when an inode is
+freed, its extended attribute block loses a reference and is freed with
+the last one. The driver writes no attributes of its own.
+
+**Extent trees** (`FileSystem.Ext.ExtentList`) are loaded whole into a
+sorted list of extents, changed, and written back as a tree as deep as
+the list needs: up to four extents in the inode, then leaves in order
+under an index in the inode, then index blocks, up to depth 5. Tree
+blocks keep their level where they can and are written only when their
+contents change, so appending changes the last leaf and the index above
+it; truncating frees leaves and makes the tree shallower again. If the
+volume has no room for the tree's own blocks, the data blocks the call
+took are given back and the tree is as it was. Reading walks the tree
+for each block (binary search per node) and keeps the last extent it
+found in the node.
 
 **Damaged disks.** USB sticks are mounted as soon as they arrive, so the
 drivers take whatever is on a disk as untrusted: a damaged or hostile
@@ -210,7 +381,10 @@ never more. In particular:
   counts that fit the groups and the device. Directory names are at most
   255 bytes (also on volumes without the file type feature, whose name
   length has 16 bits); extent headers hold no more entries than their
-  node and no deeper trees; bitmap blocks and inode numbers are range
+  node and no deeper trees, each tree block is exactly one level below
+  its parent (so a loop is caught), lies inside the volume and has the
+  right checksum, extents are in order, and a tree has no more blocks
+  than its inode owns; htree indexes are bounded the same way; bitmap blocks and inode numbers are range
   checked; sizes past the last 32-bit block are refused rather than
   truncated. The orphan list is measured first (tortoise and hare, at
   most 65536 entries) and never names a reserved inode such as the
@@ -223,6 +397,18 @@ never more. In particular:
   cluster heap's end on the device are checked at mount, and so is the
   allocation bitmap's size; contiguous runs are summed in 64 bits and
   files are no larger than the cluster heap.
+- Boot sectors: a FAT boot sector is used only if the layout it
+  describes holds together; a damaged FAT32 one falls back to the copy
+  at the sector `BPB_BkBootSec` names (or sector 6), tried for sector
+  sizes from 512 bytes to 4 KiB, which must describe a FAT32 volume
+  that fits the device on a device without an ext or exFAT signature
+  (`FileSystem.Fat.BootSector`). FAT12 and FAT16 keep no copy and are
+  refused. exFAT checks the boot region's checksum (sectors 0-10 against
+  sector 11, as Linux does) besides the geometry, and falls back to the
+  backup region at sector 12 (`FileSystem.ExFat.BootRegion`). The
+  driver sets `TVolume.UsedBackupBootSector`, the mount is logged as
+  such, and a volume mounted writable from the copy has the main one
+  written back from it; read-only it stays as it is.
 - Both: a cluster chain longer than the volume is `StatusCorrupted`, as
   is a FAT folder past 65536 records or an exFAT folder past 256 MiB, so
   a chain that loops without an end marker no longer holds the volume
@@ -234,7 +420,9 @@ three drivers for the host on stand-ins for the block cache, heap, clock
 and mutexes, and runs them on disk images `make-images.py` makes with
 `mke2fs`, `mkfs.fat`, `mtools` and `mkfs.exfat`: valid ones, copies with
 one specific kind of damage each (expected to be refused, read-only or
-`StatusCorrupted`), and copies damaged at random (`--fuzz`, aimed at
+`StatusCorrupted`; `backup` for a damaged main boot sector: mounted
+from the copy, and from the repaired main one the second time), and
+copies damaged at random (`--fuzz`, aimed at
 the bytes that are not zero, the images' metadata). Each image is
 mounted, walked, written to, unmounted and mounted again; the heap
 stand-in's guard areas catch writes outside a block, and its count of
@@ -242,7 +430,31 @@ blocks leaks; the cache stand-in reports a loop as a hang. Two images
 (`ext4-fill.img` with groups of 1024 blocks, `ext2-fill.img`) are also
 filled with one file until a write is refused: the free space the
 driver reported must all be written (but for the file's block map), and
-none be left.
+none be left. Every ext image written by a clean, fills or scenario run
+is then checked with `e2fsck -fn` (an image it does not pass is kept as
+`after-NAME.img`; `FS_IMAGE_KEEP=1` keeps them all). Scenarios
+(`ExtScenarios.pas`) drive one feature hard: `htree` adds thousands of
+names to an indexed folder (to two index levels), removes and renames a
+part of them, within and across folders; `deep-extents` writes every
+other block of a 3000-block file (a tree two levels deep) and truncates
+it back; `inline` reads inline files and folders (one of them going on
+into the attribute, put together with debugfs) and changes each;
+`journal` mounts a volume whose journal holds a transaction debugfs
+wrote (plain, v1, v2 and v3 checksums, 32 and 64-bit tags, a fast
+commit area, a journal device), then leaves its own last commit in the
+log as if the machine stopped, and `e2fsck` must replay that log to the
+same files; `fast-commits` mounts a volume with fast commits to replay
+(synthesized by `make-images.py`, which first has `e2fsck` replay them
+to the expected files, so they are what Linux writes). Crafted images
+damage one checksummed structure each, htree roots, extent tree blocks,
+inline attribute areas and fast commits (checksums right, contents
+hostile or damaged at random); `casefold` looks names up in other cases
+and normalization forms in a small and an indexed case-insensitive
+folder, adds hundreds (splitting leaves), removes some by another case;
+`bigalloc`, `quota` and `encryption` are described with their features
+above. An image with `IMAGE.journal` next to it
+gets that as a second block device (a journal device; `e2fsck -j`);
+`FS_IMAGE_DEBUG=1` shows the drivers' messages.
 
 The ext driver takes blocks from groups mke2fs left with
 `BLOCK_UNINIT` (the empty groups at the end of a volume, whose block
@@ -257,7 +469,7 @@ disk refused writes with 40 MiB still free (five groups of 8192 blocks).
 ### The ext3/ext4 journal
 
 ext3 and ext4 volumes are written through their journal (JBD2, the file of
-inode 8), in "ordered" mode:
+inode 8, or a device of its own), in "ordered" mode:
 
 - **Transactions.** Every driver call that changes the volume is one
   transaction (`FileSystem.Ext` wraps the write entry points). All of the
@@ -291,9 +503,43 @@ inode 8), in "ordered" mode:
   commit block and on every logged block), 32 or 64-bit block numbers, and
   escaped blocks that start with the journal's magic number.
   `FileSystem.Ext.Journal` switches on the revoke feature, and 64-bit
-  block numbers on 64-bit volumes, as Linux does. Version 1 superblocks,
-  v1 and v2 checksums, fast commits and external journals are replayed
-  where possible, but the volume stays read-only.
+  block numbers on 64-bit volumes, as Linux does. v2 checksums are v3's
+  with 16-bit tag checksums (the tags two bytes longer than plain ones);
+  v1 checksums are one CRC-32, computed most significant bit first
+  (`Crc32BigEndianUpdate` in `Runtime.Checksums`), in each commit block,
+  over the transaction's descriptor and logged blocks as logged (a commit
+  without one is taken only before the first that has one). All are
+  replayed and written. Version 1 superblocks are replayed, but the
+  volume stays read-only.
+- **Fast commits** (ext4, `FileSystem.Ext.FastCommit`): the journal's
+  last blocks (the superblock's count, 256 if none; the first of them
+  unused) hold fast commits, and the log wraps before them. A fast commit
+  is a run of little-endian tags (head, inode, add range, delete range,
+  create, link, unlink, pad, tail), never crossing a block, ending in a
+  tail with a CRC32C seeded with zero; only tags of the transaction after
+  the last full commit, up to the last good tail, count. Recovery replays
+  the log, then, if there are fast commits, leaves the journal and the
+  needs-recovery mark alone: the volume is mounted (writable, without its
+  journal), `FileSystem.Ext.FastCommitReplay` applies the tags in place,
+  the log is closed and the volume mounted afresh. Replay is repeatable:
+  an inode tag keeps the extent tree on the disk (a new inode starts with
+  an empty one), range tags map and unmap extents (`MapListRange`,
+  `UnmapListRange`), names are added or removed only if not already, the
+  link count follows, and an inode losing its last name is freed. Blocks
+  that range tags map are claimed first, so new tree blocks never come
+  from them, and everything the changed inodes map is claimed at the end.
+  On a volume that cannot be written the fast commits stay in the
+  journal (read-only). The driver writes full commits only, and clears
+  the area's first block before writing, so nothing stale is replayed
+  later.
+- **A journal device** (the superblock names no inode, only the journal's
+  UUID): `BlockDeviceAt` is searched for an ext superblock with the
+  journal device feature, that UUID and the volume's block size; its
+  journal superblock (in the block after the ext superblock) must name
+  this volume as its one user. Journal block numbers are then the
+  device's, and `ReadJournalBytes`, `WriteJournalBytes` and
+  `FlushJournal` (which flushes both devices) reach it. Absent, or
+  write protected, the volume stays read-only and is not replayed.
 - **Limits.** A call that changes more blocks than a transaction holds (a
   quarter of the log, at most 2048 blocks) commits part way, so a crash in
   between can leave it half done (as Linux does for long truncates).
@@ -362,6 +608,14 @@ program's message loop waits on it like on any handle
   (and search permission on the folders of its path, as any path does).
   A subtree watch reports names in folders below that the watcher could
   not list itself.
+- **Across mounts.** A subtree watch also reports changes on what is
+  mounted below its folder, as the watch's mount namespace (taken when
+  it is made) has it then: volumes mounted after the watch started
+  too, and through bind mounts. The name is the path through the mount
+  point (`usb/docs/file`; `NameAcrossMounts` walks the records up from
+  the changed volume to the watched folder). When a mount below the
+  folder is taken away the watch gets `WatchChangeUnmounted` (the name:
+  the mount point's path) and goes on.
 - **Volumes.** `/volumes` (the namespace root) is the list of volumes: a
   watch on it reports a volume arriving (created) and going away
   (removed), named after it; with `WatchSubtree`, everything on every
@@ -385,54 +639,184 @@ exFAT and ext2 test volumes; `watch` prints the changes of any path and
 ### Mount points
 
 A volume may also be mounted on a directory of another one
-(`FileSystem.Mounts`, the table in `FileSystem.MountTable`): a memory
-volume on `/tmp`, a USB disk on `/mnt/usb`. It stays in `/volumes` as
-well.
+(`FileSystem.Mounts`, the records in `FileSystem.MountTable`, read
+through `FileSystem.MountViews`): a memory volume on `/tmp`, a USB disk
+on `/mnt/usb`. It stays in `/volumes` as well. A folder may be shown on
+another directory too (a bind mount), mounts belong to mount namespaces,
+and they pass on between mounts as Linux's propagation says.
 
-- **Resolution.** The table names the volume holding the mount point,
-  the mount point's node number (the record keeps a reference to the
-  node, so its volume is busy and the folder can be neither removed nor
-  renamed: `StatusInUse`, and neither can a folder above it, as the
-  record keeps the path as text), the volume mounted there, and the mount
-  point's path from the root of the volume at the top of the chain
-  ("/tmp"). `ResolveInVolume` looks each directory it passes up in the
-  table (only on volumes with `MountsOnVolume` > 0) and goes on at the
-  mounted volume's root, moving the operation's lock from one volume
-  to the other: two volume locks are never held at once, and the
-  operation goes on with the volume it ended on (`var Volume`). Being
-  by node number, letter case, symbolic and hard links lead in as
-  well. `..` of a path is textual, so `/tmp/x/../..` leaves the mounted
-  volume; a symbolic link is resolved afresh from the top volume's root
-  with the mount point's path in front of a relative target, so `..` in
-  a link leads out just the same.
+- **Records.** A record mounts its child on a directory: the volume
+  holding the mount point, the view it is seen in (`ParentMount`: the
+  bind mount the path came through, nil for the volume's own view,
+  which `/volumes/NAME` and the volume's own mount show), the mount
+  point's node (referenced, so the folder can be neither removed nor
+  renamed: `StatusInUse`, in any namespace) and number, and its trail
+  from the volume's root. Kinds: `MountKindVolume` (the child's own
+  mount, at most one per namespace), `MountKindBind` (a folder of the
+  child, its node referenced and its trail kept, shown there; a view of
+  its own: what is mounted through it is not mounted on the folder as
+  the volume's own view shows it) and `MountKindTop` (no mount point:
+  the propagation of a volume mounted nowhere, such as the system
+  volume's `/`). 64 records at most.
+- **Paths follow renames.** Mount points and bound folders are kept as
+  node trails, not text: a folder renamed above one rewrites the trails
+  (`FollowRenameInMounts`, from `RenamePath`; name operations keep
+  trails while mounts exist), so the paths made from them (listings,
+  symbolic links resolved from the top) are the current ones. Only the
+  mount point itself cannot be renamed.
+- **Resolution.** `ResolveInVolume` keeps the view along with the
+  volume (`var View: TMountView`: the record and its generation). Each
+  directory it passes is looked up (only on volumes with
+  `MountsOnVolume` > 0) by volume, view and node number in the caller's
+  namespace (`FindMountCrossing`, with the parent volume's lock held);
+  it goes on at the mounted volume's root or the bind's folder
+  (`EnterCrossing`, with the child's lock held, checking the record's
+  generation), moving the operation's lock from one volume to the
+  other: two volume locks are never held at once. `..` of a path is
+  textual, so `/tmp/x/../..` leaves the mounted volume; a symbolic link
+  is resolved afresh from the top volume's root with the path of the
+  view's root in front of a relative target (`ViewRootPath`), so `..`
+  in a link leads out just the same.
 - **Two names at once.** Rename and hard links locate both parents first
-  (`LocatePath`, `LocateParent`: the volume and the path there) and
-  refuse with `StatusCrossesVolumes` (`ErrorCrossVolume`, 18; `mv`
-  copies then) when the volumes differ; then they resolve on that one
-  volume without crossing. A folder moved below itself is recognized by
-  the nodes the target's parent was found through (its trail, under the
-  volume's lock), so a symbolic link in the target's path does not hide
-  it.
-- **Mounting** (`MountAtDirectory`) needs a folder that is not a
-  volume's root, nothing mounted on it already, and the volume not
-  mounted elsewhere nor above the folder (no cycles); mounting a volume
-  where it is mounted already only changes its options. 32 mounts at
-  most.
-- **Unmounting** (`UnmountVolume`) is refused while a node of the volume
-  besides its root is in use (an open file or folder, a mount point of
-  another volume on it) or its root is open, and (`CallUnmountVolume`)
-  while a program's current directory is in it, unless forced. The idle
-  check, writing the volume back (driver `Sync`) and marking it gone
-  happen in one hold of its lock (`RetireVolume`), then the disk is
-  flushed; it
-  takes it off the list and from its folder, and marks it gone as an
-  unplugged disk's volumes are (below): a forced unmount's open files
-  fail with `ErrorNoDevice` from then on, and the driver data goes
-  when the last is closed (an open root included: the volume's root
-  node stays until no handle names it). Its device cannot be mounted again until
-  then (`DeviceHasLingeringVolume`). The system volume is never
-  unmounted. A disk unplugged takes its volumes' mounts, and the mounts
-  on them, with it (`ForgetMountsOfVolume`).
+  (`LocatePath`, `LocateParent`: the volume, the view and the path from
+  the view's root) and refuse with `StatusCrossesVolumes`
+  (`ErrorCrossVolume`, 18; `mv` copies then) when the volumes or the
+  views differ (a bind mount and the folder it shows are two places,
+  as on Linux); then they resolve in that view without crossing. A
+  folder moved below itself is recognized by the nodes the target's
+  parent was found through (its trail, under the volume's lock), so a
+  symbolic link in the target's path does not hide it.
+- **Mounting** (`MountAtDirectory`) needs a folder with nothing mounted
+  on it already in the caller's namespace and view, and the volume not
+  mounted elsewhere in the namespace nor above the folder (no cycles);
+  mounting a volume where it is mounted already only changes its
+  options. **Bind mounts** (`BindAtDirectory`, `mount --bind`) need a
+  folder to show and a directory as for mounting; `--rbind` copies the
+  mounts inside the folder (and inside those) into the new view
+  (`CopySubmounts`). An unbindable source is refused.
+- **Stacked mounts.** Mounting (or binding) on the root of a mount
+  stacks the new mount on it: its record is keyed by the lower mount's
+  volume, view and root number, so `ResolveInVolume` crossing into the
+  lower mount finds it and crosses on (a loop, at most `MaximumMounts`
+  deep, else `StatusTooManyLinks`). The new mount covers the lower one
+  until it is unmounted: unmounting a directory takes the top one, and
+  both are listed at the directory. Only a root some record shows can
+  be stacked on (`MayMountOnViewRoot`): the root of a volume mounted
+  nowhere (seen as `/volumes/NAME`) is refused (`StatusInUse`).
+- **Per-mount flags** (`TMountRecord.Flags`: `MountFlagReadOnly`,
+  `MountFlagNoExecute`, `MountFlagNoSetId`) belong to one record, not
+  to its volume: `mount --bind -o ro` (the bind's options read as these
+  flags) and `mount -o remount,bind,ro DIRECTORY` (`ChangeMountFlags`,
+  `CallMountVolume` with `MountRemount` and `MountBind`) set them. A
+  view carries the flags of the record last crossed (`TMountView.Flags`,
+  set by `EnterCrossing`), so `IsReadOnlyThrough` refuses writes (create,
+  open for writing, name operations, attribute changes) through a
+  read-only mount while the folder stays writable through its other
+  views; an open file keeps the flags of its path (`TOpenFile.MountFlags`)
+  and `TNodeInformation.VolumeFlags` adds noexec and nosuid from them,
+  which `OpenProgramFile` checks; the read-only check reads the
+  record's current flags. Making a mount read-only is refused
+  (`StatusInUse`) while a file opened through it is open for writing:
+  an open file counts in the record its path last crossed
+  (`TMountRecord.OpenWriters`, `CountWriterThrough`, in the same hold
+  of the volume's lock as the read-only check), as Linux counts a
+  mount's writers. Copies made by propagation, `--rbind` and namespace copies
+  keep the flags; the volume's own mount at `/` takes none. `nodev`,
+  `noatime` and `relatime` have nothing to apply to (no device nodes
+  on volumes, reads never move a time) and are accepted and ignored.
+- **Moving** (`MoveMount`, `FileSystem.MountChanges`, `CallMountVolume`
+  with `MountMove`, `mount --move MOUNT DIRECTORY`) re-keys a record to
+  a new mount point with what is mounted inside it (those records are
+  keyed by the moved mount's view, so they come along unchanged).
+  Refused: a source that is not the root of a mount, a target inside
+  the moved mount (`StatusInvalidPath`), a target with something mounted
+  on it or a root that cannot be stacked on (`StatusInUse`), and a
+  source or target whose containing mount is shared (moves do not
+  propagate yet; `StatusInvalidPath`). Watches see the mount leave its
+  old place and arrive at the new one.
+- **Propagation** (`ChangeMountPropagation`, `mount --make-shared`,
+  `--make-slave`, `--make-private`, `--make-unbindable`, the `r` forms
+  for the mounts inside too). A shared record has a peer group, a slave
+  a master group it receives from. A mount made inside a shared record
+  is copied into every view of the same volume that receives from it
+  (`PropagationTargets`: its peers, their slaves, the slaves' peers),
+  where that view shows the mount point: as the volume's own mount where
+  that namespace has none, else as a bind of its root; copies at peers
+  are peers of the new mount, at slaves its slaves. Unmounting inside a
+  shared record takes the copies away too (those with nothing mounted
+  inside). A bind of a shared mount is its peer, of a slave a slave of
+  the same master; a namespace copy keeps every record's propagation,
+  so shared mounts stay peers across namespaces.
+- **Namespaces** (`FileSystem.MountNamespaces`): every record belongs to
+  one; the kernel and the first programs use the initial namespace. A
+  process holds a reference to its namespace (`TProcess.MountNamespace`,
+  inherited by children and forks); `ProcessNewMountNamespace` (a
+  `TAbiProcessCreation` flag) starts a program with a copy, and
+  `CallMountVolume` with `MountNewNamespace` gives the caller one
+  (`unshare -m`); both root only. The latter is refused
+  (`ErrorInvalidArgument`) while the process has another thread, as
+  Linux refuses `unshare(CLONE_NEWNS)` to a shared fs_struct: the
+  others would keep resolving in the old namespace. The VFS asks for the caller's
+  namespace through a hook `Processes.MountCalls` installs (kernel
+  threads: the initial one). When the last reference goes (the last
+  process, and watches made in it) its records are taken away, and a
+  memory volume mounted only there goes with it. `/volumes` is the same
+  in every namespace.
+- **Unmounting** (`UnmountAtPath`, from `CallUnmountVolume`) at the root
+  of a mount is refused while something is mounted inside it. A bind
+  mount, or a volume mounted elsewhere too (another namespace, a bind of
+  it), only loses that record (and the copies propagation made of it).
+  Otherwise the volume itself goes (`UnmountVolume`, as for
+  `/volumes/NAME`): refused while a node of the volume besides its root
+  is in use (an open file or folder, a mount point on it, a bound
+  folder) or its root is open, and (`CallUnmountVolume`) while a
+  program's current directory is in it, unless forced. The idle check,
+  writing the volume back (driver `Sync`, then its pending discards
+  are sent) and marking it gone happen in one hold of its lock
+  (`RetireVolume`), then the disk is flushed; it is taken off the list
+  and every record of it goes, and it is marked gone as an unplugged
+  disk's volumes are (below): a forced unmount's open files fail with
+  `ErrorNoDevice` from then on, and the driver data goes when the last
+  is closed (an open root included: the volume's root node stays until
+  no handle names it). Its device cannot be mounted again until then
+  (`DeviceHasLingeringVolume`). The system volume is never unmounted. A
+  disk unplugged takes its volumes' records, and the mounts on them,
+  with it (`ForgetMountsOfVolume`).
+- **Lazy unmounting** (`UnmountLazy`, `umount -l`) takes the mount and
+  every mount inside it (and their propagated copies) out of the table
+  at once, busy or not, inner first. A volume left with no record and
+  no mount on it is taken off the list and remembered as lingering
+  (`RememberLingeringVolume`), and `RetireVolumeWhenIdle` sets
+  `TVolume.RetiresWhenIdle`: it is written back, its discards sent and
+  marked gone at once if idle, else when the last node reference other
+  than its root goes (`FinishLazyUnmount`, from `ReleaseNodeReference`).
+  Its open files work until closed. A lazy unmount of `/volumes/NAME`
+  is refused while something is mounted on that volume.
+- **Remounting** (`RemountVolume`, `CallMountVolume` with `MountRemount`,
+  `mount -o remount,ro DIRECTORY`) applies new options to the volume at
+  the root of a mount and switches read-only either way: read-only is
+  refused (`ErrorBusy`) while files are open for writing on it
+  (`TVolume.OpenWriters`, counted under the volume's lock with the
+  read-only check of opening), and the volume is written back and
+  flushed first; writable needs a volume its driver and disk can write
+  (`CanWrite`; else `ErrorReadOnly`) and a driver that readies it again
+  (`TFileSystemDriver.PrepareForWriting`: FAT and exFAT count their
+  free clusters and repair a main boot sector mounted from its backup;
+  an exFAT volume found dirty stays read-only; ext, if the volume was
+  never writable (`TVolume.HasBeenWritable`), replays its journal and
+  fast commits, rereads the superblock and the nodes in use, runs the
+  writable mount's checks, opens the journal for writing and the quota
+  files and settles orphans, as a writable mount would have), memory volumes need
+  nothing. The image test checks this on every kind of image
+  (`remount-EXPECTATION` manifest lines: the image mounted read-only,
+  then made writable and written).
+- **Locking.** `FileSystem.Mounts` holds its operation lock around every
+  change of the table, taking volume locks inside it; the record lock
+  (`FileSystem.MountViews`) is the innermost lock of the file systems,
+  taken with a volume's lock or the watch lock held and holding nothing
+  else. A record goes in and out with its parent volume's lock held, so
+  path resolution never sees one half made, and a bind's folder is let
+  go only after its record left the table.
 - **Options** (`FileSystem.MountOptions`, kept in `TVolume.Options`):
   `ro`/`rw`, `noexec` (programs on it do not start: `OpenProgramFile`
   sees `TNodeInformation.VolumeFlags`), `nosuid` (set-id bits ignored
@@ -441,25 +825,35 @@ well.
   `dmask=` (below), `size=` and `mode=` (memory volumes), and
   `defaults`, `atime`, `noatime`, `relatime` (ignored). New options on a
   mounted volume apply at once; `ro` writes it back first; a read-only
-  volume stays read-only until it is unmounted (ext replays its journal
-  only when mounted writable).
+  volume becomes writable only by remounting (ext replays its journal
+  when mounted writable, or then).
 
 The calls (172-175): `CallMountVolume` (a `TAbiMountRequest`: a device
 `/dev/disk1p2`, a volume `/volumes/NAME` or `tmpfs`, the folder, the
-type, the options; root only), `CallUnmountVolume` (a mount point or
-`/volumes/NAME`; `UnmountForce`), `CallListMounts` (a
-`TAbiMountInformation`: name, device, type, where programs see it, the
-options as `mount` lists them) and `CallGetFileTimes` (below);
-`Sys.Mounts` wraps them. `mount` lists the mounts, mounts (`-t`, `-o`,
-`LABEL=NAME`, `-a` for `/etc/fstab`) and `umount [-f]` unmounts; `df`
-shows each volume where it is mounted.
+type, the options; root only; its second argument takes `MountBind`,
+`MountRecursive`, `MountRemount`, `MountMake*`, `MountMove` and
+`MountNewNamespace`),
+`CallUnmountVolume` (the root of a mount or `/volumes/NAME`;
+`UnmountForce`, `UnmountLazy`), `CallListMounts` (a `TAbiMountInformation`: name,
+device, type, where the caller sees it, the options as `mount` lists
+them, the folder shown and the propagation; every volume first, then
+the caller's bind mounts) and `CallGetFileTimes` (below); `Sys.Mounts`
+wraps them (`MountWithFlags`, `UnmountLazily`, `EnterNewMountNamespace`,
+`SeparateMountFlags` for the `-o` words). `mount` lists the mounts
+(a bind mount's folder in brackets after its source, `shared:N` and
+`master:N` after the options), mounts (`-t`, `-o`, `LABEL=NAME`, `-a`
+for `/etc/fstab`, `--bind`, `--rbind`, `-o remount,...`,
+`-o remount,bind,ro`, `--move`, `--make-*`), `umount [-f|-l]` unmounts, `unshare -m COMMAND` runs a program in a new
+namespace; `df` shows each volume where it is mounted.
 
 **/etc/fstab** (`Sys.MountTable`: `SOURCE DIRECTORY TYPE OPTIONS [DUMP
 PASS]`, `#` comments, `LABEL=`, the table's own `noauto` and `nofail`)
 is mounted by the first service manager before any service starts
 (`Services.Mounts`), by coretest, which runs as the first program in
 the tests, and by `mount -a` (`Sys.MountAll`: an entry whose folder has
-a volume mounted on it already is left alone). The system's table
+a volume mounted on it already is left alone; `bind` and `rbind` make a
+bind mount of the folder in the source field, a propagation word is
+applied once the entry is mounted). The system's table
 mounts a memory volume on `/tmp` (`mode=1777,size=50%`); before that,
 and on a system without the table, `/tmp` is the system volume's own
 sticky folder.
@@ -513,13 +907,26 @@ four exactly. `TAbiFileInformation` is unchanged (whole seconds);
 (two more fields; programs built before pass the shorter record, which
 the kernel copies alone without the flag): ext writes them to a large
 inode's extra fields (with the two bits of seconds past 2038), memory
-volumes keep them, FAT and exFAT round down. "Now" times are filled in
-to the nanosecond. C programs: `stat` gives `st_atim`/`st_mtim`/
+volumes keep them; FAT keeps the modification time to 2 seconds (and
+the creation time to 10 ms), exFAT the modification and creation times
+to 10 ms (its 10 ms field holds the odd second too) and the access time
+to 2 seconds; both round down. "Now" times are filled in by the kernel
+to the nanosecond, per time (`ChangeFieldAccessTimeIsNow`,
+`ChangeFieldModificationTimeIsNow`: the other time may be given or left
+alone), so anyone who may write the file may set them. ext stamps the
+times it changes itself (writes, new nodes, names added and removed, the
+change time of any attribute change) with the wall clock's nanoseconds
+too (`FileSystem.Ext.Times`); a time set in whole seconds has none. C
+programs: `stat` gives `st_atim`/`st_mtim`/
 `st_ctim` from CallGetFileTimes, `utimensat` and `futimens` set them
 (`UTIME_NOW`, `UTIME_OMIT`).
 `stat` shows the times to the nanosecond and the birth (`%w`, `%W`),
 `ls -l --time=atime|ctime|birth` (`-u`, `-c`) shows and sorts by
-another time, `touch -a` and `-m` set one of them.
+another time, `touch -a` and `-m` set one of them (`-r` copies another
+file's to the nanosecond); `Sys.Files.SetFileTimesPrecisely` (a path,
+following links or not) and `SetHandleFileTimes` (an open file) take
+each time as unchanged, now or given. `cp -p`, the file manager and
+archive extraction (pax fractions of a second) keep nanoseconds.
 
 ### Volumes going away
 

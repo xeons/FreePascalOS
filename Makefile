@@ -25,6 +25,8 @@
 #                   session as it normally starts; report pass/fail
 #   make aml-test   Run the kernel's AML interpreter on the host against captured
 #                   QEMU DSDTs and compare what it finds with the expected output
+#   make kernel-crypto-test  The kernel's AES (XTS, CTS-CBC), SHA-512, HMAC and HKDF
+#                   on the host against known answers
 #   make file-system-image-test  The ext, FAT and exFAT drivers on the host against
 #                   disk images damaged on purpose and at random
 #   make device-tree-test  Read a device tree laid out like the Raspberry Pi 5's (host)
@@ -108,6 +110,11 @@
 #                   TEST262_FLAGS=--list; fails on failures not in
 #                   tools/Test262/expectations.txt. make test262-expectations
 #                   rewrites that file from a whole run.
+#   make library-fuzz  Fuzz the userland libraries' parsers on the host (not part of
+#                   make test): FUZZ_TARGETS="image compression json xml svg pdf font
+#                   archive wasm media protocols", FUZZ_ITERATIONS (20000 each),
+#                   FUZZ_SEED; findings in build/tools/fuzz/<target>, each replayed
+#                   with build/tools/fuzz/LibraryFuzz --replay <target> <file>
 #   make tls-test   Check libtls on the host: certificates, chains, the RFC 8448
 #                   handshake, and whole connections to OpenSSL's s_server
 #   make wget-test  Check wget's URL, header and chunked decoding logic on the host
@@ -178,6 +185,8 @@
 #   make clang-toolchain  Build Clang and lld with the freepascalos targets
 #                   (build/toolchain/llvm; optional, long)
 #   make image      Build a GPT disk image that can be written to a USB stick
+#   make version    Print the system's version (shared/SystemVersion.pas)
+#   make release-images  The release files in dist/: the USB image (xz) and SHA256SUMS
 #   make font       Regenerate the console font include from a PSF font
 #   make update-fonts  Refresh the outline fonts in userland/data/fonts from the
 #                   build machine's font packages (scripts/fonts.list)
@@ -273,6 +282,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/power \
 	kernel/network \
 	kernel/wireless \
+	kernel/cryptography \
 	kernel/drivers/storage \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
@@ -312,7 +322,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: unicode-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -536,6 +546,18 @@ filter-lists:
 usb-image: esp $(SYSTEM_DISK)
 	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
 
+# The system's version (shared/SystemVersion.pas) and the release files
+# made from it in dist/: the USB image compressed, with its checksum
+# (scripts/make-release.sh; the GitHub release workflow publishes them).
+SYSTEM_VERSION := $(shell sed -n "s/^  SystemVersionText = '\(.*\)';/\1/p" shared/SystemVersion.pas)
+
+.PHONY: version release-images
+version:
+	@echo $(SYSTEM_VERSION)
+
+release-images: usb-image
+	scripts/make-release.sh $(SYSTEM_VERSION) $(USB_IMAGE) dist
+
 # Downloads the graphics firmware of scripts/gpu-firmware.list from
 # linux-firmware into ~/Downloads/sources/linux-firmware (not into the
 # repository); make system-disk then puts it in /lib/firmware.
@@ -710,7 +732,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -967,6 +989,18 @@ $(HPET_TEST): tools/HpetTest/HpetTest.pas hal/amd64/Hal.HpetTable.pas hal/amd64/
 hpet-test: $(HPET_TEST)
 	$(HPET_TEST)
 
+# The kernel's cryptography (kernel/cryptography: AES, XTS, CTS-CBC,
+# SHA-512, HMAC, HKDF) on the host against known answers.
+KERNEL_CRYPTO_TEST := build/tools/KernelCryptoTest
+
+$(KERNEL_CRYPTO_TEST): tools/KernelCryptoTest/KernelCryptoTest.pas $(wildcard kernel/cryptography/*.pas) \
+		shared/Runtime.Memory.pas
+	@mkdir -p build/tools/kernel-crypto-units
+	$(FPC) -O2 -Cr -Co -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/kernel-crypto-units $<
+
+kernel-crypto-test: $(KERNEL_CRYPTO_TEST)
+	$(KERNEL_CRYPTO_TEST)
+
 # The kernel's UTF-8 / UTF-16 conversions for file names (Runtime.Unicode)
 # on the host: malformed UTF-8 (overlongs, surrogates, past U+10FFFF).
 UNICODE_TEST := build/tools/UnicodeTest
@@ -1039,21 +1073,22 @@ FILE_SYSTEM_IMAGE_TEST := build/tools/FileSystemImageTest
 FILE_SYSTEM_IMAGES := build/tools/fs-images
 FILE_SYSTEM_FUZZ_ITERATIONS ?= 400
 
-$(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas tools/FileSystemImageTest/ImageHarness.pas \
-		tools/FileSystemImageTest/ImageMutations.pas $(wildcard tools/FileSystemImageTest/stubs/*.pas) \
+$(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(wildcard tools/FileSystemImageTest/*.pas) $(wildcard tools/FileSystemImageTest/stubs/*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.Ext*.pas) $(wildcard kernel/filesystems/FileSystem.Fat*.pas) \
+		$(wildcard kernel/filesystems/FileSystem.Encryption*.pas) $(wildcard kernel/cryptography/*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.ExFat*.pas) kernel/filesystems/FileSystem.Types.pas
 	@mkdir -p build/tools/fs-image-units
 	$(FPC) -O1 -gl -Cr -Futools/FileSystemImageTest/stubs -Futools/FileSystemImageTest -Fukernel/filesystems \
-		-Fukernel/runtime -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
+		-Fukernel/runtime -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
 
-$(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py
+$(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py tools/FileSystemImageTest/fscrypt_reference.py
 	python3 -I $< $(FILE_SYSTEM_IMAGES)
 
 .PHONY: file-system-image-test
 file-system-image-test: $(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
+	$(FILE_SYSTEM_IMAGE_TEST) --hashes $(FILE_SYSTEM_IMAGES)/HASHES
 	$(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
-	@for image in ext2 ext4 ext4-plain fat12 fat16 exfat; do \
+	@for image in ext2 ext4 ext4-plain ext4-htree-plain ext4-sparse-plain ext4-inline-plain ext4-fast-commits ext4-casefold ext4-bigalloc ext4-quota ext4-encrypted ext4-encrypted-foreign fat12 fat16 fat32 exfat; do \
 		$(FILE_SYSTEM_IMAGE_TEST) --fuzz $(FILE_SYSTEM_IMAGES)/$$image.img $(FILE_SYSTEM_FUZZ_ITERATIONS) 1 || exit 1; \
 	done
 
@@ -2181,6 +2216,35 @@ video-test: $(VIDEO_TEST) $(VIDEO_VECTORS)/.made $(VIDEO_CONFORMANCE)/.prepared
 # libtls but for its socket, file and clock units builds for the host too
 # (with a Crypto.Random of the host's), and is checked there; then its
 # client connects to OpenSSL's s_server (skipped without openssl).
+# LibraryFuzz: the parsers of the userland libraries over damaged copies
+# of their test corpora, with range, overflow and stack checks and a
+# heap with guard pages. The cryptography digests (and libcss, whose
+# hashes wrap on purpose) are compiled first without overflow checks.
+LIBRARY_FUZZ := build/tools/fuzz/LibraryFuzz
+LIBRARY_FUZZ_UNITS := build/tools/fuzz/units
+LIBRARY_FUZZ_LIBRARIES := image drawing compression archive json xml svg css font wasm pdf cryptography \
+	media audio video av1 webmedia system tls http quic ssh
+LIBRARY_FUZZ_SOURCES := $(wildcard tools/LibraryFuzz/*.pas) \
+	$(foreach Library,$(LIBRARY_FUZZ_LIBRARIES),$(wildcard userland/lib/$(Library)/*.pas))
+FUZZ_TARGETS ?= image compression json xml svg pdf font archive wasm media protocols
+FUZZ_ITERATIONS ?= 20000
+FUZZ_SEED ?= 1
+
+$(LIBRARY_FUZZ): $(LIBRARY_FUZZ_SOURCES)
+	@mkdir -p $(LIBRARY_FUZZ_UNITS)
+	@for Unit in Crypto.Digests Crypto.Aes Crypto.Rc4; do \
+		fpc -Mobjfpc -O1 -g -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(LIBRARY_FUZZ_UNITS) \
+			userland/lib/cryptography/$$Unit.pas > /dev/null || exit 1; done
+	@for Source in userland/lib/css/*.pas; do \
+		fpc -Mobjfpc -O1 -g -gl -Cr -vew -Fuuserland/lib/css -Fuuserland/lib/drawing -Fuuserland/lib/font \
+			-Fuuserland/lib/image -Fuuserland/lib/compression -FU$(LIBRARY_FUZZ_UNITS) $$Source > /dev/null || exit 1; done
+	fpc -Mobjfpc -O1 -g -gl -Cr -Co -Ct -vew -Futools/LibraryFuzz -Futools/TlsTest \
+		$(foreach Library,$(LIBRARY_FUZZ_LIBRARIES),-Fuuserland/lib/$(Library)) -Fushared -Fishared \
+		-FU$(LIBRARY_FUZZ_UNITS) -o$@ tools/LibraryFuzz/LibraryFuzz.pas
+
+library-fuzz: $(LIBRARY_FUZZ)
+	@sh tools/LibraryFuzz/run-fuzz.sh $(LIBRARY_FUZZ) build/tools/fuzz $(FUZZ_ITERATIONS) $(FUZZ_SEED) $(FUZZ_TARGETS)
+
 TLS_TEST := build/tools/TlsTest
 TLS_TEST_SOURCES := $(wildcard tools/TlsTest/*.pas) $(wildcard tools/TlsTest/*.inc) \
 	tools/CryptoTest/TestChecks.pas $(filter-out %/Crypto.Random.pas,$(wildcard userland/lib/cryptography/*.pas)) \
@@ -2217,6 +2281,7 @@ tls-test: $(TLS_TEST)
 WIRELESS_TEST := build/tools/WirelessTest
 WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/*.inc) tools/CryptoTest/TestChecks.pas \
 	tools/TlsTest/Crypto.Random.pas $(wildcard userland/lib/wireless/*.pas) $(wildcard kernel/wireless/*.pas) \
+	$(wildcard kernel/cryptography/*.pas) \
 	kernel/wireless/Wireless.RegulatoryRules.inc $(wildcard kernel/drivers/network/wireless/IntelWireless.*.pas) \
 	$(wildcard kernel/drivers/network/wireless/RealtekWireless.*.pas kernel/drivers/network/wireless/MediatekWireless.*.pas) \
 	kernel/firmware/Firmware.SmbiosStrings.pas \
@@ -2225,7 +2290,7 @@ WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/
 $(WIRELESS_TEST): $(WIRELESS_TEST_SOURCES)
 	@mkdir -p build/tools/wireless-test-units
 	fpc -Mobjfpc -O2 -vew -Futools/WirelessTest -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/cryptography \
-		-Fuuserland/lib/wireless -Fuuserland/lib/tls -Fukernel/wireless -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
+		-Fuuserland/lib/wireless -Fuuserland/lib/tls -Fukernel/wireless -Fukernel/cryptography -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
 		-Fishared -FUbuild/tools/wireless-test-units -o$@ tools/WirelessTest/WirelessTest.pas
 
 .PHONY: wireless-test
@@ -2543,14 +2608,14 @@ webrender: $(WEB_RENDER)
 # addresses on crafted headers and reassembly's overlap checks.
 IPV6_TEST := build/tools/Ipv6Test
 IPV6_TEST_SOURCES := tools/Ipv6Test/Ipv6Test.pas tools/CryptoTest/TestChecks.pas shared/AddressSelection.pas \
-	kernel/network/Network.Sha256.pas kernel/network/Network.InterfaceIdentifiers.pas \
+	kernel/cryptography/Cryptography.Sha256.pas kernel/network/Network.InterfaceIdentifiers.pas \
 	kernel/network/Network.DestinationTable.pas kernel/network/Network.FragmentBuilder.pas \
 	kernel/network/Network.InputFilter.pas kernel/network/Network.ReassemblyBlocks.pas \
 	kernel/network/Network.Ipv6Headers.pas
 
 $(IPV6_TEST): $(IPV6_TEST_SOURCES)
 	@mkdir -p build/tools/ipv6-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/Ipv6Test -Futools/CryptoTest -Fukernel/network -Fushared \
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/Ipv6Test -Futools/CryptoTest -Fukernel/network -Fukernel/cryptography -Fushared \
 		-FUbuild/tools/ipv6-test-units -o$@ tools/Ipv6Test/Ipv6Test.pas
 
 ipv6-test: $(IPV6_TEST)

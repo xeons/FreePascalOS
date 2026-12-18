@@ -99,6 +99,27 @@ function SetFileTimes(Path: PChar; ModificationTime, AccessTime: Int64;
   who may write the file, not just its owner. }
 function SetFileTimesToNow(Path: PChar; ChangeModification, ChangeAccess: Boolean;
   FollowLinks: Boolean): LongInt;
+
+type
+  { What to do with one time (utimensat): leave it, make it the current
+    time, or give it to the nanosecond. }
+  TFileTimeChoice = (FileTimeUnchanged, FileTimeNow, FileTimeGiven);
+  TFileTimeSetting = record
+    Choice: TFileTimeChoice;
+    Seconds: Int64;
+    Nanoseconds: LongWord;
+  end;
+
+function FileTimeUnchangedSetting: TFileTimeSetting;
+function FileTimeNowSetting: TFileTimeSetting;
+function FileTimeGivenSetting(Seconds: Int64; Nanoseconds: LongWord = 0): TFileTimeSetting;
+{ Sets the access and modification times of Path to the nanosecond
+  (ErrorInvalidArgument for nanoseconds past 999999999). When every time
+  changed is "now", anyone who may write the file may do it. }
+function SetFileTimesPrecisely(Path: PChar; const AccessTime, ModificationTime: TFileTimeSetting;
+  FollowLinks: Boolean): LongInt;
+{ The same for the file behind an open handle. }
+function SetHandleFileTimes(Handle: Int64; const AccessTime, ModificationTime: TFileTimeSetting): LongInt;
 { Creates a named pipe. }
 function CreateFifo(Path: PChar): LongInt;
 { The permission bits taken away from files this program creates. }
@@ -335,6 +356,80 @@ begin
   if ChangeAccess then
     Changes.Fields := Changes.Fields or ChangeFieldAccessTime;
   Result := ErrorCodeOf(KernelSetPathAttributes(Path, Changes, FollowLinks));
+end;
+
+function FileTimeUnchangedSetting: TFileTimeSetting;
+begin
+  Result.Choice := FileTimeUnchanged;
+  Result.Seconds := 0;
+  Result.Nanoseconds := 0;
+end;
+
+function FileTimeNowSetting: TFileTimeSetting;
+begin
+  Result.Choice := FileTimeNow;
+  Result.Seconds := 0;
+  Result.Nanoseconds := 0;
+end;
+
+function FileTimeGivenSetting(Seconds: Int64; Nanoseconds: LongWord): TFileTimeSetting;
+begin
+  Result.Choice := FileTimeGiven;
+  Result.Seconds := Seconds;
+  Result.Nanoseconds := Nanoseconds;
+end;
+
+{ The changes for two time settings; False for nanoseconds out of range. }
+function TimeChangesOf(const AccessTime, ModificationTime: TFileTimeSetting;
+  out Changes: TAttributeChanges): Boolean;
+begin
+  ZeroMemory(@Changes, SizeOf(Changes));
+  Result := ((AccessTime.Choice <> FileTimeGiven) or (AccessTime.Nanoseconds <= 999999999)) and
+    ((ModificationTime.Choice <> FileTimeGiven) or (ModificationTime.Nanoseconds <= 999999999));
+  if not Result then
+    Exit;
+  Changes.Fields := ChangeFieldNanoseconds;
+  case AccessTime.Choice of
+    FileTimeNow: Changes.Fields := Changes.Fields or ChangeFieldAccessTimeIsNow;
+    FileTimeGiven:
+      begin
+        Changes.Fields := Changes.Fields or ChangeFieldAccessTime;
+        Changes.AccessTime := AccessTime.Seconds;
+        Changes.AccessNanoseconds := AccessTime.Nanoseconds;
+      end;
+  end;
+  case ModificationTime.Choice of
+    FileTimeNow: Changes.Fields := Changes.Fields or ChangeFieldModificationTimeIsNow;
+    FileTimeGiven:
+      begin
+        Changes.Fields := Changes.Fields or ChangeFieldModificationTime;
+        Changes.ModificationTime := ModificationTime.Seconds;
+        Changes.ModificationNanoseconds := ModificationTime.Nanoseconds;
+      end;
+  end;
+end;
+
+function SetFileTimesPrecisely(Path: PChar; const AccessTime, ModificationTime: TFileTimeSetting;
+  FollowLinks: Boolean): LongInt;
+var
+  Changes: TAttributeChanges;
+begin
+  if not TimeChangesOf(AccessTime, ModificationTime, Changes) then
+    Exit(ErrorInvalidArgument);
+  if Changes.Fields = ChangeFieldNanoseconds then
+    Exit(ErrorNone);
+  Result := ErrorCodeOf(KernelSetPathAttributes(Path, Changes, FollowLinks));
+end;
+
+function SetHandleFileTimes(Handle: Int64; const AccessTime, ModificationTime: TFileTimeSetting): LongInt;
+var
+  Changes: TAttributeChanges;
+begin
+  if not TimeChangesOf(AccessTime, ModificationTime, Changes) then
+    Exit(ErrorInvalidArgument);
+  if Changes.Fields = ChangeFieldNanoseconds then
+    Exit(ErrorNone);
+  Result := ErrorCodeOf(SystemCall(CallSetHandleAttributes, QWord(Handle), QWord(@Changes), 0, 0, 0, 0));
 end;
 
 function CurrentUmask: LongWord;

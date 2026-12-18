@@ -328,7 +328,8 @@ begin
   StartParser(Parser, PByte(Decoded), First, 0);
   for Pair := 0 to Count - 1 do
   begin
-    if not ParserToken(Parser, Token) or (Token.Kind <> TokenInteger) or not ParserToken(Parser, OffsetToken) or
+    if not ParserToken(Parser, Token) or (Token.Kind <> TokenInteger) or (Token.IntegerValue < 0) or
+      (Token.IntegerValue > High(LongInt)) or not ParserToken(Parser, OffsetToken) or
       (OffsetToken.Kind <> TokenInteger) then
     begin
       SetLength(Entry.Numbers, Pair);
@@ -416,7 +417,19 @@ begin
         end;
       end;
       if (Result <> nil) and (Number < Length(FCache)) then
-        FCache[Number] := Result;
+      begin
+        { A rebuild of the cross-reference table started while this
+          object was being read (its stream's length was another
+          object) may have read and cached it already: that copy stays,
+          as something may hold it, and this one goes. }
+        if (FCache[Number] <> nil) and (FCache[Number] <> Result) then
+        begin
+          Result.Free;
+          Result := FCache[Number];
+        end
+        else
+          FCache[Number] := Result;
+      end;
     finally
       if Number < Length(FResolving) then
         FResolving[Number] := False;

@@ -148,7 +148,7 @@ end;
 
 function TRewindingDecoderStream.Read(var Buffer; Count: LongInt): LongInt;
 var
-  Written: SizeInt;
+  Written, Unused: SizeInt;
   Outcome: TDecompressResult;
 begin
   Result := 0;
@@ -161,11 +161,22 @@ begin
       FEnded := True;
       Break;
     end;
+    Unused := FDecoder.InputRemaining;
     Outcome := FDecoder.Decompress(PByte(@Buffer) + Result, Count - Result, Written);
     Inc(Result, Written);
     case Outcome of
-      DecompressNeedsInput, DecompressFinished:
-        FNeedsInput := FDecoder.InputRemaining = 0;
+      { The decoder may hold a byte or two of the input among its bits
+        (InputRemaining counts them) and still need more: asking for
+        more only when that count reached 0 called it again for ever. }
+      DecompressNeedsInput:
+        FNeedsInput := True;
+      { Data after the end: another gzip member or zstd frame, or else
+        nothing the decoder takes (it ends here, the rest ignored). }
+      DecompressFinished:
+        if FDecoder.InputRemaining = 0 then
+          FNeedsInput := True
+        else if (Written = 0) and (FDecoder.InputRemaining = Unused) then
+          FEnded := True;
       DecompressFailed:
         raise EArchiveError.CreateFmt('Damaged %s data: %s',
           [CompressionName, CompressionErrorMessage(FDecoder.Error)]);

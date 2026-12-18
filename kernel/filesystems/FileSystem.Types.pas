@@ -184,6 +184,22 @@ type
     TimesAreNow: Boolean;
   end;
 
+  { The identifier of an encryption master key (FileSystem.EncryptionKeys). }
+  TEncryptionKeyIdentifier = array[0..15] of Byte;
+
+  { The encryption policy of a folder or file (FileSystem.Encryption):
+    the layout of Linux's fscrypt version 2 policy, and of
+    TAbiEncryptionPolicy. }
+  TEncryptionPolicy = packed record
+    Version: Byte;
+    ContentsMode: Byte;
+    NamesMode: Byte;
+    Flags: Byte;
+    LogDataUnitSize: Byte;
+    Reserved: array[0..2] of Byte;
+    KeyIdentifier: TEncryptionKeyIdentifier;
+  end;
+
   PVolume = ^TVolume;
   PNode = ^TNode;
   PFileSystemDriver = ^TFileSystemDriver;
@@ -313,6 +329,18 @@ type
       the disk took to Discarded. The volume lock is held and the cache
       flushed. }
     TrimFreeSpace: function(Volume: PVolume; var Discarded: QWord): TFileSystemStatus;
+    { Optional: readies a volume mounted read-only on request for
+      writing (remount rw), doing what mounting writable does (free
+      counts, repairs, journal); StatusReadOnly if it must stay
+      read-only. Volume lock held. Without it only virtual volumes are
+      made writable again. }
+    PrepareForWriting: function(Volume: PVolume): TFileSystemStatus;
+    { Optional: encrypted folders (FileSystem.Encryption). Set gives an
+      empty folder a policy (StatusAlreadyExists if it has another one;
+      StatusAccessDenied without its key); Get reads the policy of a
+      folder or file (StatusNotFound if it is not encrypted). }
+    SetEncryptionPolicy: function(Node: PNode; const Policy: TEncryptionPolicy): TFileSystemStatus;
+    GetEncryptionPolicy: function(Node: PNode; out Policy: TEncryptionPolicy): TFileSystemStatus;
     { The format has no owners and no permission bits (FAT, exFAT): the
       VFS makes them up from the mount options (uid, gid, umask, fmask,
       dmask), keeping the driver's read-only attribute. }
@@ -361,13 +389,27 @@ type
     { The driver and device allow writing: a volume mounted read-only on
       request may be made writable again. }
     CanWrite: Boolean;
-    { How many volumes are mounted on directories of this one
-      (FileSystem.Mounts); path resolution only looks for mount points
-      while there are any. Changed with Lock held. }
+    { How many mounts (of any namespace, volumes or bind mounts) have
+      their mount point on a directory of this one (FileSystem.Mounts);
+      path resolution only looks for mount points while there are any.
+      Changed with Lock held. }
     MountsOnVolume: LongInt;
-    { The mount record when the volume is mounted at a directory of
-      another one (FileSystem.Mounts), else nil. }
-    MountRecord: Pointer;
+    { Files open for writing on the volume (FileSystem.Files): a remount
+      read-only is refused while there are any. Changed with Lock held. }
+    OpenWriters: LongInt;
+    { Set by the driver when the main boot sector was damaged and the
+      volume was mounted from its backup copy (FAT32, exFAT); a writable
+      volume then has its main copy repaired. }
+    UsedBackupBootSector: Boolean;
+    { Set by the VFS once the volume was writable in this mount (mounted
+      or remounted so): a driver's PrepareForWriting then has nothing
+      left over from before the mount to settle (ext: its journal and
+      orphans). }
+    HasBeenWritable: Boolean;
+    { Unmounted lazily while in use (FileSystem.Mounts): no longer on the
+      list or mounted anywhere, it is retired when its last node in use
+      is let go (FileSystem.Files). Changed with Lock held. }
+    RetiresWhenIdle: Boolean;
     { The node whose change the driver is making (its block cache tag,
       see BeginNodeChange), so that syncing that file later writes back
       only the blocks it dirtied. Changed with Lock held. }

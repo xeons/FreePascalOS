@@ -13,6 +13,7 @@ the [Makefile](../Makefile).
 - [Optional pieces](#optional-pieces)
 - [AArch64 and the Raspberry Pi](#aarch64-and-the-raspberry-pi)
 - [Real hardware](#real-hardware)
+- [Continuous integration and releases](#continuous-integration-and-releases)
 - [Make variables](#make-variables)
 - [Troubleshooting](#troubleshooting)
 
@@ -293,6 +294,44 @@ shell over TCP) work over the same network.
 Boot options, logs and the per-driver notes are in
 [architecture/real-hardware.md](architecture/real-hardware.md); the GPU
 drivers' staged bring-up is in [Graphics.md](Graphics.md).
+
+## Continuous integration and releases
+
+GitHub Actions builds the system in an Arch Linux container, with the
+same steps a developer's machine takes (`scripts/ci/`):
+
+| Workflow | When | What |
+|----------|------|------|
+| Build (`.github/workflows/build.yml`) | every push to `master`, every pull request, or by hand | the loader, kernel, userland, system and test disks; then a boot under QEMU (KVM) running coretest; the USB image is kept a week as the run's artifact |
+| Release (`.github/workflows/release.yml`) | by hand only: Actions, Release, Run workflow | the same with everything a release carries (the C toolchain and C ports, Wi-Fi and graphics firmware, the content blocker's lists, the PDF CMaps); then a **draft** release `vX.Y.Z` with `FreePascalOS-X.Y.Z-amd64-usb.img.xz` and `SHA256SUMS` |
+
+The full `make test` takes hours and stays on developers' machines; run
+it before a release. The same container build runs locally, with docker
+or podman:
+
+```
+scripts/ci/run-container.sh check      # what the Build workflow does
+scripts/ci/run-container.sh release    # what the Release workflow builds
+```
+
+### Versions
+
+The version is kept in one place, `shared/SystemVersion.pas`: the
+kernel prints it when it starts, `uname -r` reports it, `make version`
+prints it and the release files are named after it. Versions follow
+semantic versioning; 1.0 is kept for the first release that installs on,
+and has been checked against, real machines.
+
+To make a release:
+
+1. Raise the version in `shared/SystemVersion.pas` and run
+   `ACCEL=kvm make test` (and `make test` under TCG).
+2. Push, then run the Release workflow on `master`. It refuses a version
+   that already has a release or tag.
+3. Look the draft over on GitHub (notes, the image), then publish it;
+   publishing makes the `vX.Y.Z` tag.
+
+`make release-images` makes the same files in `dist/` locally.
 
 ## Make variables
 

@@ -160,11 +160,11 @@ uses
   Drivers.RamDisk,
   Io.Pipes,
   Debug.Output,
-  Debug.FramebufferConsole;
+  Debug.FramebufferConsole,
+  SystemVersion;
 
 const
   KernelName = 'FreePascalOS';
-  KernelVersion = '0.1.0';
   PhaseOneThreadPriority = DefaultThreadPriority + 4;
   { Above every user thread, boosts included (Kernel.PriorityBoosts):
     relieving memory pressure must never wait for the program causing
@@ -202,7 +202,7 @@ begin
   DebugSetColor(ColorWhite);
   DebugWrite(KernelName);
   DebugWrite(' ');
-  DebugWrite(KernelVersion);
+  DebugWrite(SystemVersionText);
   DebugResetColor;
   DebugWriteLine(' - kernel starting');
   if KernelCommandLine^ <> #0 then

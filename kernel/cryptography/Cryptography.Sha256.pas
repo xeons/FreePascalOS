@@ -17,15 +17,16 @@
 }
 
 {
-  SHA-256 (FIPS 180-4) for the network stack: the pseudo-random function
-  of stable-privacy interface identifiers (RFC 7217). Self-contained (no
-  other unit), so the host tests use it as it is.
+  SHA-256 (FIPS 180-4): the pseudo-random function of stable-privacy
+  interface identifiers (RFC 7217) and the digests in the no-key names
+  of encrypted folders (FileSystem.Encryption). Self-contained (no other
+  unit), so the host tests use it as it is.
 
   A hash is begun, fed any number of pieces and finished:
     BeginSha256(Context); AddToSha256(Context, Data, Length) ...;
     FinishSha256(Context, Digest)
 }
-unit Network.Sha256;
+unit Cryptography.Sha256;
 
 {$mode objfpc}
 {$pointermath on}

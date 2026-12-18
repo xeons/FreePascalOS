@@ -490,7 +490,11 @@ begin
   Result.Value2 := SecondValue;
 end;
 
-function ParseInParens(var Cursor: TCssTokenCursor): TCssMediaCondition;
+function ParseConditionAt(var Cursor: TCssTokenCursor; AllowOr: Boolean; Depth: Integer): TCssMediaCondition;
+  forward;
+
+{ Depth: the parentheses around it (CssNestingLimit). }
+function ParseInParens(var Cursor: TCssTokenCursor; Depth: Integer): TCssMediaCondition;
 var
   Token: PCssToken;
   Contents: TCssTokenCursor;
@@ -498,6 +502,8 @@ var
   Start: Integer;
 begin
   Result := nil;
+  if Depth >= CssNestingLimit then
+    Exit;
   Cursor.SkipWhitespace;
   Start := Cursor.Position;
   Token := Cursor.Peek;
@@ -506,7 +512,7 @@ begin
     Cursor.Next;
     Contents := Cursor.Contents(Token);
     { A nested condition, or a feature. }
-    Inner := ParseMediaCondition(Contents, True);
+    Inner := ParseConditionAt(Contents, True, Depth + 1);
     if (Inner <> nil) and Contents.AtEndIgnoringWhitespace then
       Exit(Inner);
     Inner.Free;
@@ -525,7 +531,7 @@ begin
   Result.Text := SerializeTokens(TCssTokenCursor.CreateRange(Cursor.Tokens, Start, Cursor.Position));
 end;
 
-function ParseMediaCondition(var Cursor: TCssTokenCursor; AllowOr: Boolean): TCssMediaCondition;
+function ParseConditionAt(var Cursor: TCssTokenCursor; AllowOr: Boolean; Depth: Integer): TCssMediaCondition;
 var
   First, Next: TCssMediaCondition;
   Keyword, Joiner: TCssKeyword;
@@ -536,7 +542,7 @@ begin
   if Keyword = kwNot then
   begin
     Cursor.NextNonWhitespace;
-    First := ParseInParens(Cursor);
+    First := ParseInParens(Cursor, Depth);
     if First = nil then
       Exit;
     Result := TCssMediaCondition.Create;
@@ -545,7 +551,7 @@ begin
     Result.Children[0] := First;
     Exit;
   end;
-  First := ParseInParens(Cursor);
+  First := ParseInParens(Cursor, Depth);
   if First = nil then
     Exit;
   Joiner := kwInvalid;
@@ -559,11 +565,14 @@ begin
       Break;
     end;
     Cursor.NextNonWhitespace;
-    Next := ParseInParens(Cursor);
+    Next := ParseInParens(Cursor, Depth);
     if Next = nil then
     begin
-      First.Free;
-      Result.Free;
+      { Once joined, First is Result's child (freed with it). }
+      if Result <> nil then
+        Result.Free
+      else
+        First.Free;
       Exit(nil);
     end;
     if Result = nil then
@@ -582,6 +591,11 @@ begin
   until False;
   if Result = nil then
     Result := First;
+end;
+
+function ParseMediaCondition(var Cursor: TCssTokenCursor; AllowOr: Boolean): TCssMediaCondition;
+begin
+  Result := ParseConditionAt(Cursor, AllowOr, 0);
 end;
 
 function ParseQuery(Cursor: TCssTokenCursor; out Query: TCssMediaQuery): Boolean;

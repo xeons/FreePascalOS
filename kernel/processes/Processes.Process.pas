@@ -110,6 +110,10 @@ type
     { The directory the program sees as "/": an absolute path as seen
       from the real root, normally "/" itself (see chroot). }
     RootDirectory: array[0..ProcessPathCapacity - 1] of Char;
+    { Its mount namespace (FileSystem.MountNamespaces), referenced; nil
+      once it ended (the initial one then). Changed only by the process
+      itself (CallMountVolume with MountNewNamespace) or its end. }
+    MountNamespace: Pointer;
 
     { Set by MarkProcessExited (the code first: a reader that sees
       HasExited reads the code after ReadExitCode's barrier). }
@@ -272,6 +276,7 @@ implementation
 uses
   Kernel.GroupRegistry,
   Abi.SystemCalls,
+  FileSystem.MountNamespaces,
   Kernel.SharedLocks,
   Runtime.Atomic,
   Runtime.Text,
@@ -317,6 +322,9 @@ begin
   DestroyAddressSpace(Space);
   if Process^.Job <> nil then
     DereferenceObject(Process^.Job);
+  { A process that never ran still holds it. }
+  ReleaseMountNamespace(PMountNamespace(Process^.MountNamespace));
+  Process^.MountNamespace := nil;
 end;
 
 function AllocateProcessOrThreadId: QWord;

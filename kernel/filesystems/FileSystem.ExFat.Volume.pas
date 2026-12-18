@@ -67,6 +67,9 @@ type
     FreeClusterCount: LongWord;
     NextFreeHint: LongWord;
     IsMarkedDirty: Boolean;
+    { The volume was found marked dirty: it stays read-only. }
+    WasFoundDirty: Boolean;
+    BytesPerSector: QWord;
   end;
 
   TExFatNode = record
@@ -796,13 +799,18 @@ begin
   Nanoseconds := LongWord(Hundredths mod 100) * 10000000;
 end;
 
-function CurrentTimestamp: LongWord;
+function TimestampOf(Time: TUnixTime): LongWord;
 var
   DateWord: Word;
   TimeWord: Word;
 begin
-  UnixTimeToDosDateTime(CurrentWallClockTime, DateWord, TimeWord);
+  UnixTimeToDosDateTime(Time, DateWord, TimeWord);
   Result := (LongWord(DateWord) shl 16) or TimeWord;
+end;
+
+function CurrentTimestamp: LongWord;
+begin
+  Result := TimestampOf(CurrentWallClockTime);
 end;
 
 function CreateNodeFromEntry(Volume: PVolume; const Entry: TExFatEntry): PExFatNode;
@@ -880,6 +888,7 @@ var
   FileEntry: PFileEntry;
   Stream: PStreamEntry;
   Timestamp: LongWord;
+  Now: TUnixTime;
 begin
   if Node^.IsRoot or Node^.IsDetached then
     Exit(StatusSuccess);
@@ -907,15 +916,19 @@ begin
 
   if Modify then
   begin
-    Timestamp := CurrentTimestamp;
+    Now := CurrentWallClockTime;
+    Timestamp := TimestampOf(Now);
     FileEntry^.LastModifiedTimestamp := Timestamp;
     FileEntry^.LastAccessedTimestamp := Timestamp;
-    FileEntry^.LastModified10ms := 0;
     FileEntry^.LastModifiedUtcOffset := UtcOffsetValid;
     FileEntry^.LastAccessedUtcOffset := UtcOffsetValid;
     if Node^.Common.Information.Kind = NodeKindFile then
       FileEntry^.FileAttributes := FileEntry^.FileAttributes or AttributeArchive;
-    Node^.Common.Information.ModificationTime := CurrentWallClockTime;
+    { The odd second the timestamp drops goes into the 10 ms field, so
+      what is read back is what the node says. }
+    Node^.Common.Information.ModificationTime := Now;
+    FileEntry^.LastModified10ms := Byte((Node^.Common.Information.ModificationTime and 1) * 100);
+    Node^.Common.Information.ModificationNanoseconds := 0;
   end;
 
   FileEntry^.SetChecksum := ComputeSetChecksum(EntrySet, Node^.SetEntryCount);

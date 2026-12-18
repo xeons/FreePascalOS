@@ -436,7 +436,7 @@ begin
   { Its permissions and times last: a read-only folder could not have
     been filled, and filling it changed its time. }
   if GetLinkInformation(PChar(SourcePath), Information) = ErrorNone then
-    CopyAttributes(PChar(TargetPath), Information);
+    CopyAttributes(PChar(TargetPath), Information, PChar(SourcePath));
 end;
 
 { Copies the item at SourcePath to TargetPath; True if all of it was

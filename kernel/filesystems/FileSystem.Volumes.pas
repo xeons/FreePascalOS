@@ -84,6 +84,14 @@ function MountMemoryVolume(const Options: TMountOptions): PVolume;
   back and makes it read-only. A read-only volume stays read-only
   (unmount and mount it again), which Options^.ReadOnly then says. }
 procedure ChangeVolumeOptions(Volume: PVolume; var Options: TMountOptions);
+{ Remounting: Options applied as ChangeVolumeOptions does, read-only
+  switched either way. Read-only is refused (StatusInUse) while files
+  are open for writing on the volume, and the volume is written back
+  and flushed first; writable only for a volume the driver and device
+  can write (StatusReadOnly) whose driver readies it again
+  (PrepareForWriting; virtual volumes need nothing; otherwise
+  StatusUnsupported). }
+function RemountVolume(Volume: PVolume; var Options: TMountOptions): TFileSystemStatus;
 
 { Takes Volume off the list; False if it was not on it. }
 function RemoveVolumeFromList(Volume: PVolume): Boolean;
@@ -194,6 +202,15 @@ begin
   else
     DebugWrite(', mounted read-write at /');
   DebugWriteLine(@Volume^.Name[0]);
+  if Volume^.UsedBackupBootSector then
+  begin
+    DebugWriteTag('fs');
+    DebugWrite(@Volume^.Name[0]);
+    if Volume^.IsReadOnly then
+      DebugWriteLine(': the main boot sector is damaged; mounted from the backup copy (read-only: not repaired)')
+    else
+      DebugWriteLine(': the main boot sector is damaged; mounted from the backup copy, which was written over it');
+  end;
   DebugEndMessage;
 end;
 
@@ -237,6 +254,7 @@ begin
   if Volume^.IsReadOnly and not Volume^.Options.ReadOnly then
     Volume^.CanWrite := False;
   Volume^.Options.ReadOnly := Volume^.IsReadOnly;
+  Volume^.HasBeenWritable := not Volume^.IsReadOnly;
   RegisterRootNode(Volume);
   AttachVolumeDiscards(Volume);
 
@@ -358,6 +376,72 @@ begin
   ReleaseMutex(Volume^.Lock);
   if BecomesReadOnly and (Volume^.Device <> nil) then
     FlushCachedDevice(Volume^.Device);
+end;
+
+procedure ReportRemount(Volume: PVolume);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('fs');
+  DebugWrite(@Volume^.Name[0]);
+  if Volume^.IsReadOnly then
+    DebugWriteLine(': remounted read-only')
+  else
+    DebugWriteLine(': remounted writable');
+  DebugEndMessage;
+end;
+
+function RemountVolume(Volume: PVolume; var Options: TMountOptions): TFileSystemStatus;
+var
+  BecomesReadOnly: Boolean;
+  BecomesWritable: Boolean;
+begin
+  AcquireMutex(Volume^.Lock);
+  if Volume^.IsGone then
+  begin
+    ReleaseMutex(Volume^.Lock);
+    Exit(StatusVolumeGone);
+  end;
+  BecomesReadOnly := Options.ReadOnly and not Volume^.IsReadOnly;
+  BecomesWritable := not Options.ReadOnly and Volume^.IsReadOnly;
+  Result := StatusSuccess;
+  if BecomesReadOnly and (Volume^.OpenWriters > 0) then
+    Result := StatusInUse
+  else if BecomesWritable then
+  begin
+    if not Volume^.CanWrite then
+      Result := StatusReadOnly
+    else if Assigned(Volume^.Driver^.PrepareForWriting) then
+      Result := Volume^.Driver^.PrepareForWriting(Volume)
+    else if not Volume^.Driver^.IsVirtual then
+      Result := StatusUnsupported;
+  end;
+  if Result <> StatusSuccess then
+  begin
+    ReleaseMutex(Volume^.Lock);
+    Exit;
+  end;
+  { Written back in the hold of the lock that makes it read-only (see
+    ChangeVolumeOptions). }
+  if BecomesReadOnly and Assigned(Volume^.Driver^.Sync) then
+    Volume^.Driver^.Sync(Volume);
+  Volume^.IsReadOnly := Options.ReadOnly;
+  if BecomesWritable then
+    Volume^.HasBeenWritable := True;
+  Options.SizeLimitBytes := Volume^.Options.SizeLimitBytes;
+  Options.SizePercent := Volume^.Options.SizePercent;
+  Options.RootMode := Volume^.Options.RootMode;
+  Volume^.Options := Options;
+  if Volume^.Driver^.HasNoOwners then
+    RemapOwnerlessNodes(Volume);
+  ReleaseMutex(Volume^.Lock);
+  if BecomesReadOnly then
+  begin
+    SendVolumeDiscards(Volume);
+    if (Volume^.Device <> nil) and not FlushCachedDevice(Volume^.Device) then
+      Result := StatusIoError;
+  end;
+  if BecomesReadOnly or BecomesWritable then
+    ReportRemount(Volume);
 end;
 
 function DiskHasPartitions(Disk: PBlockDevice): Boolean;

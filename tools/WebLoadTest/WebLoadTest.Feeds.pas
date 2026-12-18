@@ -93,6 +93,7 @@ var
   Navigable: TNavigable;
   Executor: TPageScriptExecutor;
   Document: TDocument;
+  Scripts: THtmlCollection;
   Text: string;
 begin
   Environment := TTestEnvironment.Create;
@@ -120,7 +121,10 @@ begin
         (Pos('parent.ran', Text) = 0), 'feeds: the items with their summaries as text (' + Text + ')');
       Check(LinkHrefs(Document) = 'https://f.test/ https://f.test/a ', 'feeds: links resolved, a script link dropped (' +
         LinkHrefs(Document) + ')');
-      Check(Document.GetElementsByTagName('script').Length = 0, 'feeds: the preview has no scripts');
+      Scripts := Document.GetElementsByTagName('script');
+      Check(Scripts.Length = 0, 'feeds: the preview has no scripts');
+      { The collection holds its root alive. }
+      Scripts.Free;
     end;
 
     Conditions.Wanted := 'https://f.test/atom.xml';

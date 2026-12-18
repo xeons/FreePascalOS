@@ -100,12 +100,55 @@ begin
   Result := Failure.Error = ErrorNone;
 end;
 
-function CopyDirectory(const Source, Target: string; const Options: TCopyOptions): Boolean;
+type
+  { The folders being copied, outermost first: a folder met again below
+    itself (through a followed link) is a loop. }
+  TFolderIdentity = record
+    VolumeNumber: LongWord;
+    NodeNumber: QWord;
+  end;
+  TFolderChain = array of TFolderIdentity;
+
+function CopyPathWithin(const Source, Target: string; const Options: TCopyOptions;
+  const Ancestors: TFolderChain): Boolean; forward;
+
+function SameNode(const First, Second: TFileInformation): Boolean;
+begin
+  Result := (First.VolumeNumber = Second.VolumeNumber) and (First.NodeNumber = Second.NodeNumber);
+end;
+
+{ Target is Source or below it (both made absolute, links followed):
+  copying a folder there would copy its own copy again and again. }
+function IsWithinFolder(const Source, Target: string): Boolean;
+var
+  CanonicalSource, CanonicalTarget: string;
+begin
+  Result := False;
+  if (CanonicalizePath(Source, CanonicalExisting, True, CanonicalSource) <> ErrorNone) or
+     (CanonicalizePath(Target, CanonicalMissingAllowed, True, CanonicalTarget) <> ErrorNone) then
+    Exit;
+  if CanonicalSource = '/' then
+    Exit(True);
+  Result := (CanonicalTarget = CanonicalSource) or
+    (Copy(CanonicalTarget, 1, Length(CanonicalSource) + 1) = CanonicalSource + '/');
+end;
+
+function CopyDirectory(const Source, Target: string; const Options: TCopyOptions;
+  const Information: TFileInformation; const Ancestors: TFolderChain): Boolean;
 var
   Names: TStringList;
   Name: string;
   Error: LongInt;
+  Chain: TFolderChain;
+  Index: Integer;
 begin
+  for Index := 0 to High(Ancestors) do
+    if (Ancestors[Index].VolumeNumber = Information.VolumeNumber) and
+       (Ancestors[Index].NodeNumber = Information.NodeNumber) then
+    begin
+      Report(Format('''%s'': a symbolic link loop; not copied again', [Source]));
+      Exit(False);
+    end;
   if not IsDirectory(PChar(Target)) then
   begin
     Error := CreateDirectory(PChar(Target));
@@ -115,6 +158,10 @@ begin
       Exit(False);
     end;
   end;
+  Chain := Copy(Ancestors);
+  SetLength(Chain, Length(Chain) + 1);
+  Chain[High(Chain)].VolumeNumber := Information.VolumeNumber;
+  Chain[High(Chain)].NodeNumber := Information.NodeNumber;
   Names := TStringList.Create;
   try
     Error := ListDirectory(Source, Names);
@@ -125,16 +172,17 @@ begin
     end;
     Result := True;
     for Name in Names do
-      if not CopyPath(JoinPath(Source, Name), JoinPath(Target, Name), Options) then
+      if not CopyPathWithin(JoinPath(Source, Name), JoinPath(Target, Name), Options, Chain) then
         Result := False;
   finally
     Names.Free;
   end;
 end;
 
-function CopyPath(const Source, Target: string; const Options: TCopyOptions): Boolean;
+function CopyPathWithin(const Source, Target: string; const Options: TCopyOptions;
+  const Ancestors: TFolderChain): Boolean;
 var
-  Information: TFileInformation;
+  Information, TargetInformation: TFileInformation;
   Error: LongInt;
 begin
   if Options.KeepLinks then
@@ -148,6 +196,14 @@ begin
   end;
   if Options.NoClobber and PathExists(PChar(Target)) and (Information.Kind <> KindDirectory) then
     Exit(True);
+  { Writing a file over itself would empty it before reading it. }
+  if (Information.Kind <> KindDirectory) and (Information.Kind <> KindSymbolicLink) and
+     (GetFileInformation(PChar(Target), TargetInformation) = ErrorNone) and
+     SameNode(Information, TargetInformation) then
+  begin
+    Report(Format('''%s'' and ''%s'' are the same file', [Source, Target]));
+    Exit(False);
+  end;
   if Options.Verbose then
     PrintString(Format('''%s'' -> ''%s'''#10, [Source, Target]));
 
@@ -159,7 +215,12 @@ begin
           Report(Format('-r not specified; omitting directory ''%s''', [Source]));
           Exit(False);
         end;
-        Result := CopyDirectory(Source, Target, Options);
+        if (Length(Ancestors) = 0) and IsWithinFolder(Source, Target) then
+        begin
+          Report(Format('cannot copy a directory, ''%s'', into itself, ''%s''', [Source, Target]));
+          Exit(False);
+        end;
+        Result := CopyDirectory(Source, Target, Options, Information, Ancestors);
       end;
     KindSymbolicLink:
       Result := CopyLink(Source, Target);
@@ -170,7 +231,12 @@ begin
     end;
   end;
   if Result and Options.PreserveAttributes then
-    CopyAttributes(PChar(Target), Information);
+    CopyAttributes(PChar(Target), Information, PChar(Source));
+end;
+
+function CopyPath(const Source, Target: string; const Options: TCopyOptions): Boolean;
+begin
+  Result := CopyPathWithin(Source, Target, Options, nil);
 end;
 
 function WalkTree(const Path: string; Visit: TVisitPathMethod): Boolean;

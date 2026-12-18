@@ -60,6 +60,7 @@ begin
   CheckStateInvalidation;
   CheckOverflowChanges;
   CheckHitTesting;
+  CheckScriptDeepTree;
   CheckPaintDamage;
   CheckScrollDamage;
   CheckImageAnimations;

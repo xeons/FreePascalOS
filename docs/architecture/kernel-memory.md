@@ -122,6 +122,20 @@ chosen so its APIC priority class (vector div 16) equals its level (see
 `Hal.InterruptVectors`). Interrupt handlers run with interrupts enabled at
 their own level, so higher-priority interrupts nest naturally.
 
+CR8 is the APIC's task priority register seen through a control
+register, and writing it does not leave a virtual machine. Some nested
+hypervisors (KVM inside Hyper-V on AMD processors, as on GitHub's
+runners) lose such a write at the next exit and bring back the value of
+the exit before, which left a processor at `HighLevel` after a debug
+message. At start the HAL checks for that (`ControlRegisterKeepsPriority`:
+CR8 at 15 over one exit, then back, over two more) and, when CR8 does not
+keep its value, keeps the level in the APIC's task priority register
+itself (`KeepPriorityLevelInInterruptController`), whose writes the
+hypervisor sees: slower, since every change leaves the virtual machine,
+but correct. The kernel option `taskpriority=apic` asks for the register
+anyway, to test that path; `scripts/test-qemu.sh` takes `QEMU_CPU` (a
+processor model) and `TEST_KERNEL_OPTIONS`.
+
 Rules that follow from this:
 
 - Mutexes, shared locks and semaphore waits may only be used at

@@ -34,6 +34,11 @@
       (written, attributes changed; renamed or moved, which the watch
       follows; removed, which ends the watch);
     * every watch on a volume when the volume goes away (it ends them);
+    * with WatchSubtree, changes on volumes mounted below the watched
+      folder too (in the watch's mount namespace, also volumes mounted
+      after the watch was made), the name a path through the mount
+      point; and WatchChangeUnmounted when a mount below the folder is
+      taken away (the name: the mount point's path);
     * a watch on the namespace root (Volume nil: the list of volumes,
       /volumes for programs), for volumes arriving and going away, and
       with WatchSubtree for every change on every volume, the name
@@ -73,7 +78,8 @@ uses
   Abi.SystemCalls,
   Kernel.Events,
   FileSystem.Types,
-  FileSystem.NodeTrails;
+  FileSystem.NodeTrails,
+  FileSystem.MountNamespaces;
 
 type
   PWatchRecord = ^TWatchRecord;
@@ -90,6 +96,9 @@ type
     Ready: TEvent;
     { nil: the namespace root (the list of volumes). }
     Volume: PVolume;
+    { The mount namespace it was made in (referenced): which mounts
+      below the watched folder it sees. }
+    Namespace: PMountNamespace;
     NodeNumber: QWord;
     IsDirectory: Boolean;
     { Abi Watch* flags. }
@@ -144,6 +153,9 @@ function WatchesExist: Boolean;
 procedure ReportChange(const Report: TChangeReport);
 procedure ReportVolumeArrival(Volume: PVolume);
 procedure ReportVolumeDeparture(Volume: PVolume);
+{ A mount of Namespace on the folder MountPointTrail ends at, on Parent,
+  is being taken away: subtree watches above it hear of it. }
+procedure ReportMountDeparture(Namespace: PMountNamespace; Parent: PVolume; MountPointTrail: PNodeTrail);
 
 { Moves the oldest records that fit into Buffer as Abi watch records
   and says how many bytes they took. }
@@ -164,6 +176,7 @@ uses
   Memory.KernelHeap,
   Kernel.Mutex,
   Objects.Manager,
+  FileSystem.MountViews,
   FileSystem.WatchGroups;
 
 const
@@ -319,6 +332,10 @@ begin
     FreeRecordNames(RecordAt(Watch, Position));
   Watch^.RecordCount := 0;
   ReleaseMutex(WatchLock);
+  { Outside the watch lock: the last reference takes the namespace's
+    mounts down, which reports to watches. }
+  ReleaseMountNamespace(Watch^.Namespace);
+  Watch^.Namespace := nil;
 end;
 
 procedure InitializeWatches;
@@ -336,6 +353,8 @@ begin
     Exit;
   InitializeEvent(Result^.Ready, EventKindNotification, False);
   Result^.Volume := Volume;
+  Result^.Namespace := CurrentMountNamespace;
+  ReferenceMountNamespace(Result^.Namespace);
   Result^.NodeNumber := NodeNumber;
   Result^.IsDirectory := IsDirectory;
   Result^.Flags := Flags;
@@ -397,7 +416,13 @@ begin
     Exit(True);
   end;
   if Watch^.Volume <> Volume then
-    Exit(False);
+  begin
+    { A volume mounted below a watched subtree. }
+    if ((Watch^.Flags and WatchSubtree) = 0) or not MountTrailsExist then
+      Exit(False);
+    Exit(NameAcrossMounts(Watch^.Namespace, Watch^.Volume, Watch^.NodeNumber, Volume, Trail, Name,
+      RelativeName, RelativeNameCapacity));
+  end;
   Index := FindInTrail(Trail, Watch^.NodeNumber);
   if Index < 0 then
     Exit(False);
@@ -537,6 +562,40 @@ begin
     Entry := Entry^.Next;
   end;
   ReleaseMutex(WatchLock);
+end;
+
+procedure ReportMountDeparture(Namespace: PMountNamespace; Parent: PVolume; MountPointTrail: PNodeTrail);
+var
+  Entry: PListEntry;
+  Watch: PWatch;
+  ParentTrail: PNodeTrail;
+  Name: array[0..MaximumNameBytes] of Char;
+  RelativeName: PChar;
+begin
+  if not WatchesExist or (MountPointTrail^.Depth < 2) then
+    Exit;
+  ParentTrail := AllocateTrail;
+  RelativeName := PChar(AllocateKernelMemory(RelativeNameCapacity));
+  if (ParentTrail <> nil) and (RelativeName <> nil) then
+  begin
+    CopyTrail(MountPointTrail, ParentTrail);
+    CopyLastTrailName(ParentTrail, @Name[0], SizeOf(Name));
+    ShortenTrail(ParentTrail);
+    AcquireMutex(WatchLock);
+    Entry := AllWatches.Next;
+    while Entry <> @AllWatches do
+    begin
+      Watch := WatchFromLink(Entry);
+      if not Watch^.HasEnded and (Watch^.Volume <> nil) and Watch^.IsDirectory and
+         ((Watch^.Flags and WatchSubtree) <> 0) and (Watch^.Namespace = Namespace) and
+         NameForWatch(Watch, Parent, ParentTrail, @Name[0], RelativeName) then
+        QueueRecord(Watch, WatchChangeUnmounted, True, RelativeName, nil);
+      Entry := Entry^.Next;
+    end;
+    ReleaseMutex(WatchLock);
+  end;
+  FreeTrail(ParentTrail);
+  FreeKernelMemory(RelativeName);
 end;
 
 { --- Reading ---------------------------------------------------------------- }

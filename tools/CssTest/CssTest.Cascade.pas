@@ -377,6 +377,7 @@ end;
 procedure TestMediaQueries;
 var
   Environment: TCssMediaEnvironment;
+  Queries: TCssMediaQueryList;
 begin
   Environment := DefaultMediaEnvironment;
   Environment.Width := 800;
@@ -427,8 +428,9 @@ begin
   CheckMedia('(min--moz-device-pixel-ratio: 1.5)', Environment, True);
   CheckMedia('(-webkit-transform-3d)', Environment, True);
   CheckMedia('(video-dynamic-range: standard)', Environment, True);
-  Check(ParseMediaQueryText('(-webkit-min-device-pixel-ratio: 2)').Serialize = '(-webkit-min-device-pixel-ratio: 2)',
-    '-webkit-min-device-pixel-ratio serializes as written');
+  Queries := ParseMediaQueryText('(-webkit-min-device-pixel-ratio: 2)');
+  Check(Queries.Serialize = '(-webkit-min-device-pixel-ratio: 2)', '-webkit-min-device-pixel-ratio serializes as written');
+  Queries.Free;
   Check(SupportsConditionText('(display: grid)'), '@supports (display: grid)');
   Check(not SupportsConditionText('(display: nonsense)'), '@supports (display: nonsense) is false');
   Check(SupportsConditionText('(not (color: nonsense)) and selector(a > b:has(c))'), '@supports with not, and, selector()');

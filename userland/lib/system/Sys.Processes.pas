@@ -61,6 +61,9 @@ type
       PassedHandles. }
     PassedHandles: PInt64;
     PassedHandleCount: LongWord;
+    { The program gets a copy of this program's mount namespace
+      (ProcessNewMountNamespace; root only). }
+    NewMountNamespace: Boolean;
   end;
 
 { Options with the standard handles and environment of this program. }
@@ -146,6 +149,7 @@ begin
   Options.GroupId := GroupInherit;
   Options.Identity := nil;
   Options.NewSession := False;
+  Options.NewMountNamespace := False;
   Options.PassedHandles := nil;
   Options.PassedHandleCount := 0;
 end;
@@ -220,6 +224,8 @@ begin
   Creation.PassedHandleCount := Options.PassedHandleCount;
   if Options.PassedHandleCount > 0 then
     Creation.Flags := Creation.Flags or ProcessPassHandles;
+  if Options.NewMountNamespace then
+    Creation.Flags := Creation.Flags or ProcessNewMountNamespace;
   Result := KernelCreateProcess(Creation);
 end;
 

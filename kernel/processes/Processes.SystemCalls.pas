@@ -37,6 +37,8 @@ procedure InitializeSystemCalls;
 implementation
 
 uses
+  FileSystem.MountNamespaces,
+  FileSystem.Mounts,
   Processes.ObjectCalls,
   Processes.WatchCalls,
   Processes.EventDescriptorCalls,
@@ -46,6 +48,7 @@ uses
   Processes.PowerCalls,
   Processes.PerformanceCalls,
   Processes.WirelessCalls,
+  Processes.EncryptionCalls,
   Processes.ThreadSchedulingCalls,
   Processes.ClockInformation,
   Processes.PowerDeviceCalls,
@@ -147,12 +150,13 @@ uses
   { Process control for debuggers (280-292). }
   Processes.DebugPorts,
   Processes.DebugEvents,
-  Processes.DebugCalls;
+  Processes.DebugCalls,
+  SystemVersion;
 
 const
   SystemName = 'FreePascalOS';
-  SystemRelease = '0.2.0';
-  SystemVersion = '#1 FreePascalOS kernel';
+  SystemRelease = SystemVersionText;
+  SystemBuildText = '#1 FreePascalOS kernel';
 
 function Failure(Error: LongInt): Int64;
 begin
@@ -268,6 +272,7 @@ var
   Child: PProcess;
   Error: LongInt;
   NewTerminal: Pointer;
+  NewNamespace: PMountNamespace;
 begin
   AcquireMutex(Caller^.Lock);
   CopyText(@WorkingDirectory[0], @Caller^.CurrentDirectory[0], ProcessPathCapacity);
@@ -389,11 +394,32 @@ begin
     Startup.ControllingTerminal := NewTerminal;
   end;
 
+  { Mounts as the caller sees them, or (root only) a copy of those of
+    its own (FileSystem.MountNamespaces). }
+  NewNamespace := nil;
+  Startup.MountNamespace := Caller^.MountNamespace;
+  if (Creation.Flags and ProcessNewMountNamespace) <> 0 then
+  begin
+    if Caller^.Credentials.EffectiveUserId <> RootUserId then
+      Error := ErrorNotPermitted
+    else
+    begin
+      NewNamespace := CopyMountNamespace(CurrentMountNamespace);
+      if NewNamespace = nil then
+        Error := ErrorOutOfMemory;
+      Startup.MountNamespace := NewNamespace;
+    end;
+  end;
+
   { Its user may run only so many processes at once. }
-  if not UserMayStartProcess(Startup.Credentials.RealUserId, Caller^.ProcessCountLimit) then
+  if Error <> ErrorNone then
+    { refused above }
+  else if not UserMayStartProcess(Startup.Credentials.RealUserId, Caller^.ProcessCountLimit) then
     Error := ErrorWouldBlock
   else
     Error := CreateUserProcess(Startup, Child);
+  { The process holds a reference of its own. }
+  ReleaseMountNamespace(NewNamespace);
   if (Error = ErrorNone) and (NewTerminal <> nil) then
     SetTerminalForegroundGroup(PLineDiscipline(PDeviceObject(NewTerminal)^.Terminal)^, Child^.GroupId);
 
@@ -665,7 +691,7 @@ begin
   FillMemory(@Information, SizeOf(Information), 0);
   CopyText(@Information.SystemName[0], SystemName, AbiTextCapacity);
   CopyText(@Information.Release[0], SystemRelease, AbiTextCapacity);
-  CopyText(@Information.Version[0], SystemVersion, AbiTextCapacity);
+  CopyText(@Information.Version[0], SystemBuildText, AbiTextCapacity);
   CopyText(@Information.Machine[0], MachineArchitectureName, AbiTextCapacity);
   GetNodeName(@Information.NodeName[0], AbiTextCapacity);
   GetPhysicalMemoryStatistics(Statistics);
@@ -902,6 +928,7 @@ begin
     CallSetPerformanceLimits: Result := PerformSetPerformanceLimits(Argument0, Argument1);
     { Wireless adapters (Processes.WirelessCalls). }
     CallWirelessRequest: Result := PerformWirelessRequest(Argument0, Argument1, Argument2, Argument3, Argument4);
+    CallEncryptionRequest: Result := PerformEncryptionRequest(Argument0, Argument1, Argument2);
     CallReadWirelessEvent: Result := PerformReadWirelessEvent(Argument0, Argument1, Argument2, Argument3);
     { --- Attributes of open files and volumes (Processes.FileAttributeCalls) --- }
     CallSetHandleAttributes: Result := PerformSetHandleAttributes(Int64(Argument0), Argument1);
@@ -987,7 +1014,7 @@ begin
     CallTrimVolume: Result := PerformTrimVolume(Argument0);
     CallGetBlockCacheStatistics: Result := PerformGetBlockCacheStatistics(Argument0);
     CallGetMemoryPressure: Result := PerformGetMemoryPressure(Argument0);
-    CallMountVolume: Result := PerformMountVolume(Argument0);
+    CallMountVolume: Result := PerformMountVolume(Argument0, Argument1);
     CallUnmountVolume: Result := PerformUnmountVolume(Argument0, Argument1);
     CallListMounts: Result := PerformListMounts(Argument0, Argument1);
     CallGetFileTimes: Result := PerformGetFileTimes(Argument0, Int64(Argument1), Argument2, Argument3);
@@ -1180,6 +1207,7 @@ begin
   InitializeEventDescriptorCalls;
   InitializeHardwareDataCalls;
   InitializeRequesterServices;
+  InitializeMountCalls;
   { From here on the kernel touches user memory only through checked
     copies, so SMAP can be turned on. }
   InitializeUserCopy;

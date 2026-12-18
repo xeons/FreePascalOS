@@ -90,6 +90,17 @@ function FindInTrail(Trail: PNodeTrail; NodeNumber: QWord): Integer;
   empty when Index is the last) into Path. }
 procedure CopyTrailPathBelow(Trail: PNodeTrail; Index: Integer; Path: PChar; Capacity: PtrUInt);
 
+{ Destination := Source. }
+procedure CopyTrail(Source, Destination: PNodeTrail);
+{ Copies the name of entry Index (empty for the root) into Name. }
+procedure CopyTrailName(Trail: PNodeTrail; Index: Integer; Name: PChar; Capacity: PtrUInt);
+{ After a rename moved the folder at entry Index of Trail (numbered
+  NodeNumber now) to Name in the folder NewParent ends at: Rebased gets
+  NewParent's entries, then the folder's, then Trail's after Index.
+  False (Rebased undefined) if that does not fit. }
+function RebaseTrail(Trail: PNodeTrail; Index: Integer; NewParent: PNodeTrail; NodeNumber: QWord;
+  Name: PChar; Rebased: PNodeTrail): Boolean;
+
 { A compact copy of Trail; nil if memory ran out. Free it with
   FreeKernelMemory. }
 function SaveTrail(Trail: PNodeTrail): PSavedTrail;
@@ -192,6 +203,48 @@ begin
   if Start < Trail^.TextLength then
     Inc(Start);
   CopyText(Path, @Trail^.Text[Start], Capacity);
+end;
+
+procedure CopyTrail(Source, Destination: PNodeTrail);
+begin
+  Destination^.Depth := Source^.Depth;
+  Destination^.TextLength := Source^.TextLength;
+  CopyMemory(@Destination^.NodeNumbers[0], @Source^.NodeNumbers[0], Source^.Depth * SizeOf(QWord));
+  CopyMemory(@Destination^.NameEnds[0], @Source^.NameEnds[0], Source^.Depth * SizeOf(Word));
+  CopyMemory(@Destination^.Text[0], @Source^.Text[0], Source^.TextLength + 1);
+end;
+
+procedure CopyTrailName(Trail: PNodeTrail; Index: Integer; Name: PChar; Capacity: PtrUInt);
+var
+  NameStart: Integer;
+  NameLength: Integer;
+begin
+  Name[0] := #0;
+  if (Index <= 0) or (Index >= Trail^.Depth) or (Capacity = 0) then
+    Exit;
+  NameStart := Trail^.NameEnds[Index - 1] + 1;
+  NameLength := Trail^.NameEnds[Index] - NameStart;
+  if PtrUInt(NameLength) >= Capacity then
+    NameLength := Integer(Capacity) - 1;
+  CopyMemory(Name, @Trail^.Text[NameStart], NameLength);
+  Name[NameLength] := #0;
+end;
+
+function RebaseTrail(Trail: PNodeTrail; Index: Integer; NewParent: PNodeTrail; NodeNumber: QWord;
+  Name: PChar; Rebased: PNodeTrail): Boolean;
+var
+  Entry: Integer;
+  EntryName: array[0..MaximumTrailTextBytes - 1] of Char;
+begin
+  CopyTrail(NewParent, Rebased);
+  Result := ExtendTrail(Rebased, NodeNumber, Name);
+  Entry := Index + 1;
+  while Result and (Entry < Trail^.Depth) do
+  begin
+    CopyTrailName(Trail, Entry, @EntryName[0], SizeOf(EntryName));
+    Result := ExtendTrail(Rebased, Trail^.NodeNumbers[Entry], @EntryName[0]);
+    Inc(Entry);
+  end;
 end;
 
 function SavedNodeNumbers(Saved: PSavedTrail): PQWord;

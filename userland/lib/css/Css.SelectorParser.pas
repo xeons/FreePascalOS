@@ -336,6 +336,8 @@ end;
   ::slotted()). }
 function ParseCompoundArgument(var Parser: TSelectorParser; Arguments: TCssTokenCursor): TCssSelectorList;
 begin
+  if Parser.Depth >= CssNestingLimit then
+    Exit(nil);
   Inc(Parser.Depth);
   Result := ParseList(Parser, Arguments, lmUnforgiving);
   Dec(Parser.Depth);
@@ -350,6 +352,9 @@ var
   Item: PCssToken;
 begin
   Result := False;
+  { Selectors in selectors in ... too deep are invalid. }
+  if Parser.Depth >= CssNestingLimit then
+    Exit;
   Simple.PseudoClass := PseudoClassByName(AsciiLowercase(Token^.Text));
   case Simple.PseudoClass of
     pcIs, pcWhere:

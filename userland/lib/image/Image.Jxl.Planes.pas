@@ -49,9 +49,6 @@ type
     { A Width x Height plane of zeros. }
     constructor Create(PlaneWidth, PlaneHeight: LongInt);
     function Row(Y: LongInt): PSingle; inline;
-    { The sample at (X, Y) with coordinates outside mirrored (the edge
-      sample repeated, then the ones inside: -1 is 0, -2 is 1). }
-    function MirroredSample(X, Y: LongInt): Single;
     function Clone: TJxlPlane;
     procedure Fill(Value: Single);
   end;
@@ -108,11 +105,6 @@ end;
 function TJxlPlane.Row(Y: LongInt): PSingle;
 begin
   Result := PSingle(@Samples[0]) + PtrInt(Y) * Width;
-end;
-
-function TJxlPlane.MirroredSample(X, Y: LongInt): Single;
-begin
-  Result := Samples[PtrInt(JxlMirror(Y, Height)) * Width + JxlMirror(X, Width)];
 end;
 
 function TJxlPlane.Clone: TJxlPlane;

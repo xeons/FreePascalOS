@@ -87,6 +87,11 @@ $(C_RUNTIME_STAMP): $(C_TEST_SOURCES) toolchain/c-runtime.mk $(wildcard $(C_SYSR
 	fi
 	@touch $@
 
+# The C ports the system disk carries (ports/image.list) are skipped
+# while there is no C toolchain: installing the ports again once it
+# appears (or changes) puts them on the disk.
+$(PORTS_IMAGE_STAMP): $(wildcard $(C_SYSROOT)/usr/lib/libc.so)
+
 .PHONY: c-runtime-files
 c-runtime-files:
 	@rm -rf $(C_RUNTIME_OUTPUT)

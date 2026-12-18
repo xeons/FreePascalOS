@@ -181,7 +181,7 @@ begin
   Index := 0;
   while GetMountDescription(Index, Mount) do
   begin
-    if (Mount.Name = Name) and Mount.IsAtDirectory then
+    if (Mount.Name = Name) and Mount.IsAtDirectory and not Mount.IsBindMount then
       Place.MountPoint := Mount.MountPoint;
     Inc(Index);
   end;

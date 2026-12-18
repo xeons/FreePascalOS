@@ -119,7 +119,7 @@ type
     procedure UpdateSheets;
     procedure NoteSheetChange(const Old, New: TCssStyleSheetArray; ContentsChanged: Boolean);
     procedure PrepareElement(Element: TElement; Data: PNodeData);
-    procedure StyleChildren(Parent: TNode; ParentStyle: TCssComputedStyle; Force: Boolean);
+    procedure StyleChildren(Parent: TNode; ParentStyle: TCssComputedStyle; Force: Boolean; Depth: Integer);
     function StyleElement(Element: TElement; Data: PNodeData; ParentStyle: TCssComputedStyle;
       Cascade: Boolean): Boolean;
     procedure ResolvePseudoStyles(Element: TElement; Data: PNodeData; AfterElement: Boolean;
@@ -892,13 +892,21 @@ begin
     FOnStyleChanged(Element, Change);
 end;
 
-procedure TDocumentStyler.StyleChildren(Parent: TNode; ParentStyle: TCssComputedStyle; Force: Boolean);
+{ Depth: how many elements are around Parent's children. Past
+  MaximumStyledDepth (a tree script built deeper than the parser ever
+  does) nothing is styled, so nothing there gets boxes, and styling,
+  layout and painting, which follow the tree recursively, stay within
+  the stack. }
+procedure TDocumentStyler.StyleChildren(Parent: TNode; ParentStyle: TCssComputedStyle; Force: Boolean;
+  Depth: Integer);
 var
   Child: TNode;
   Data: PNodeData;
   ForceChildren: Boolean;
   Cursor: TFlatTreeCursor;
 begin
+  if Depth >= MaximumStyledDepth then
+    Exit;
   { The flat tree: a host's children are its shadow tree's, a slot's the
     nodes assigned to it. }
   Child := FlatTreeFirstChild(Parent, Cursor);
@@ -925,7 +933,7 @@ begin
       else if (ForceChildren or (ndDescendantStyleDirty in Data^.Flags)) and not Data^.Style.IsDisplayNone then
       begin
         FEngine.PushAncestor(Child);
-        StyleChildren(Child, Data^.Style, ForceChildren);
+        StyleChildren(Child, Data^.Style, ForceChildren, Depth + 1);
         FEngine.PopAncestor;
         Exclude(Data^.Flags, ndDescendantStyleDirty);
       end
@@ -954,7 +962,7 @@ begin
     FTreeChanged := False;
   end;
   FEngine.ResetAncestors;
-  StyleChildren(FDocument, nil, False);
+  StyleChildren(FDocument, nil, False, 0);
   Data^.Flags := Data^.Flags - [ndStyleDirty, ndDescendantStyleDirty];
 end;
 

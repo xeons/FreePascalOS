@@ -47,6 +47,7 @@ unit Wireless.ManagementProtection;
 interface
 
 uses
+  Cryptography.Aes,
   Wireless.Aes;
 
 const

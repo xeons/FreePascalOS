@@ -114,7 +114,7 @@ var
   Pixels: Pointer;
 begin
   Result := nil;
-  if (Width <= 0) or (Height <= 0) or (StrideBytes < Width * 4) then
+  if (Width <= 0) or (Height <= 0) or (Int64(StrideBytes) < Int64(Width) * 4) then
   begin
     CloseHandle(Handle);
     Exit;

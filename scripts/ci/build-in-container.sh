@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# FreePascalOS
+# Copyright (C) 2026 Brandon Scott
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#
+# The continuous integration build, inside an Arch Linux container
+# (scripts/ci/run-container.sh starts it; .github/workflows/ use both):
+#
+#   build-in-container.sh check     the loader, kernel, userland and disks,
+#                                   then a boot of the system under QEMU
+#                                   (KVM when /dev/kvm is there) running coretest
+#   build-in-container.sh release   check's build with everything a release
+#                                   carries: the C toolchain and the C ports,
+#                                   firmware, the content blocker's lists and
+#                                   the PDF CMaps; then the release files in dist/
+#
+# The source is at /source; downloads go to ~/Downloads/sources as on a
+# developer's machine (the workflows keep that folder and the toolchain
+# between runs).
+
+set -euo pipefail
+
+mode=${1:-check}
+case "$mode" in
+    check|release) ;;
+    *) echo "usage: build-in-container.sh check|release" >&2; exit 2 ;;
+esac
+
+# The packages docs/Building.md lists, with what the C toolchain, the
+# ports and the downloads need.
+packages=(
+    base-devel git curl wget xz zstd unzip gnupg
+    fpc fpc-src patch
+    mtools dosfstools exfatprogs e2fsprogs util-linux
+    python python-pillow python-cairo freetype2
+    openssl terminus-font
+    qemu-system-x86 edk2-ovmf
+    cmake meson ninja pkgconf m4
+)
+pacman -Syu --noconfirm --needed "${packages[@]}"
+
+cd /source
+git config --global --add safe.directory /source
+jobs=$(nproc)
+
+section() {
+    echo "::group::$*"
+}
+end_section() {
+    echo "::endgroup::"
+}
+
+section "Compiler, loader and kernel"
+make -j"$jobs"
+end_section
+
+if [ "$mode" = release ]; then
+    section "C toolchain"
+    make c-toolchain JOBS="$jobs"
+    end_section
+    section "Firmware, filter lists and CMaps"
+    make wifi-firmware
+    make filter-lists
+    make pdf-cmaps
+    end_section
+fi
+
+section "Userland"
+make userland
+end_section
+
+section "System and test disks"
+make system-disk test-disk
+end_section
+
+section "Boot test (coretest)"
+if [ -c /dev/kvm ] && [ -w /dev/kvm ]; then
+    export ACCEL=kvm
+fi
+scripts/test-qemu.sh amd64 build/amd64/esp build/amd64/test-disk.img build/amd64/system-disk.img
+end_section
+
+section "Release files"
+make release-images
+end_section

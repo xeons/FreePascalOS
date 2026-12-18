@@ -23,6 +23,8 @@ cryptography package, valid from a day ago for ten years:
     an intermediate and on a root) and the verdict each should get;
   - Ed25519 and P-521 chains (also served by OpenSSL in the interop
     test);
+  - forty authorities sharing one name and key, which the path search
+    must give up on within its budget of signature checks;
   - OCSP responses about tools/TlsTest/certificates/server.pem (good,
     revoked, unknown, from a delegated responder, stale, for another
     certificate, badly signed) and a must-staple server certificate;
@@ -53,6 +55,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 NONE = 0
 NAME_MISMATCH = -43
 UNSUPPORTED = -47
+CHAIN_TOO_LONG = -48
 NAME_CONSTRAINT = -51
 REVOKED = -52
 STATUS_INVALID = -53
@@ -222,6 +225,23 @@ def make_algorithm_chains(directory, chains):
                        NAME_MISMATCH))
 
 
+def make_shared_key_chain(directory, chains):
+    """Forty authorities that all name the same issuer, share one key and
+    sign one another: every order of them is a path to try, and none
+    reaches the anchor. The search must give up (chain too long) after
+    its budget of signature checks instead of trying them all."""
+    key = p256()
+    loop_name = name("Shared Key Authority")
+    authorities = [certificate(loop_name, key.public_key(), loop_name, key, True) for _ in range(40)]
+    leaf_key = p256()
+    leaf = certificate(name("localhost"), leaf_key.public_key(), loop_name, key, False, names=dns("localhost"))
+    anchor_key = p256()
+    anchor = certificate(name("Unrelated Root"), anchor_key.public_key(), name("Unrelated Root"), anchor_key, True)
+    write(directory, "shared-key-chain.pem", pem(leaf, *authorities))
+    write(directory, "shared-key-root.pem", pem(anchor))
+    chains.append(("shared-key-loop", "shared-key-chain.pem", "shared-key-root.pem", "localhost", CHAIN_TOO_LONG))
+
+
 def load_pem_certificate(path):
     with open(path, "rb") as source:
         return x509.load_pem_x509_certificate(source.read())
@@ -351,6 +371,7 @@ def main():
     responses = []
     make_name_constraint_chains(directory, chains)
     make_algorithm_chains(directory, chains)
+    make_shared_key_chain(directory, chains)
     make_ocsp_fixtures(certificates, directory, responses)
     make_prf_vectors(directory)
     with open(os.path.join(directory, "chains.txt"), "w") as manifest:

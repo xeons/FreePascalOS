@@ -70,6 +70,9 @@ type
     ParentProcessId: QWord;
     { The program's "/" (see TProcess.RootDirectory); nil means "/". }
     RootDirectory: PChar;
+    { Its mount namespace (it takes a reference of its own); nil: the
+      initial one. }
+    MountNamespace: Pointer;
     { The group to join; 0 starts a new group led by the new process. }
     GroupId: QWord;
     { The session to join; 0 starts a new session led by the new
@@ -145,6 +148,7 @@ implementation
 
 uses
   Kernel.GroupRegistry,
+  FileSystem.MountNamespaces,
   Kernel.ClockPage,
   Runtime.Memory,
   Runtime.Text,
@@ -533,6 +537,10 @@ begin
   CopyText(@Process^.CurrentDirectory[0], Startup.WorkingDirectory, ProcessPathCapacity);
   if Startup.RootDirectory <> nil then
     CopyText(@Process^.RootDirectory[0], Startup.RootDirectory, ProcessPathCapacity);
+  Process^.MountNamespace := Startup.MountNamespace;
+  if Process^.MountNamespace = nil then
+    Process^.MountNamespace := InitialMountNamespace;
+  ReferenceMountNamespace(PMountNamespace(Process^.MountNamespace));
   if Startup.GroupId <> 0 then
     Process^.GroupId := Startup.GroupId
   else
@@ -635,6 +643,7 @@ procedure EndProcess(Process: PProcess; ExitCode: LongInt);
 var
   Space: PAddressSpace;
   FinalUsage: TAddressSpaceUsage;
+  Namespace: PMountNamespace;
 begin
   UnregisterRunningProcess(Process);
   { Its debugger hears of the end, and lets it go. }
@@ -656,6 +665,11 @@ begin
     Process^.FinalPeakResidentBytes := FinalUsage.PeakResidentPages * PageSize;
   end;
   DestroyAddressSpace(Space);
+  { Its mounts go if nobody else sees them (no lock held here: that
+    takes them down). }
+  Namespace := PMountNamespace(Process^.MountNamespace);
+  Process^.MountNamespace := nil;
+  ReleaseMountNamespace(Namespace);
   SignalEvent(Process^.ExitEvent);
   SignalEvent(Process^.StateChangedEvent);
   { POSIX: the children it never waited for are let go; its parent hears
