@@ -78,9 +78,9 @@ The ports so far:
 | emulators/beetle-wswan | 0.0.20260731 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
 | emulators/beetle-vb | 0.0.20261203 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | untested (loads; no test content yet); on the system disk |
 | emulators/pcsx-rearmed | 0.0.20261214 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh`, one patch (Lightrec's memory policy) | tested (x86-64, make libretro-test: Lightrec); on the system disk |
-| emulators/beetle-psx | 0.0.20261217 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` (software renderer), one patch (Lightrec's memory policy; shm_open, not Linux's memfd system call) | untested (loads; needs the PlayStation BIOS); a package only |
+| emulators/beetle-psx | 0.0.20261217 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` (software, OpenGL and Vulkan renderers), one patch (Lightrec's memory policy; shm_open, not Linux's memfd system call) | untested (loads; needs the PlayStation BIOS); a package only |
 | emulators/beetle-saturn | 0.0.20261217 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | untested (loads; needs the Saturn BIOS); a package only |
-| emulators/melonds | 0.0.20261115 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` (software renderer), three patches | tested (x86-64, make libretro-test: interpreter and recompiler); on the system disk |
+| emulators/melonds | 0.0.20261115 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` (software and OpenGL renderers), three patches | tested (x86-64, make libretro-test: interpreter, recompiler and OpenGL renderer); on the system disk |
 | emulators/dosbox-pure | 0.0.20261105 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh`, three patches (the dynamic recompiler's memory policy) | tested (x86-64, make libretro-test: normal and dynamic cores); on the system disk |
 | emulators/prboom | 0.0.20261122 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test on Freedoom); on the system disk |
 

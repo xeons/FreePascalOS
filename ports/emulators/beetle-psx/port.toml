@@ -6,11 +6,12 @@ version = "0.0.20261217"
 summary = "PlayStation emulator (Beetle PSX), a libretro core"
 description = """
 Beetle PSX (Mednafen's PlayStation emulation) runs Sony's PlayStation
-games accurately, with the software renderer at higher internal
-resolutions and the Lightrec recompiler; it needs the console's BIOS
+games accurately, with the software renderer, OpenGL or Vulkan
+renderers at higher internal resolutions (the frontend gives the
+context) and the Lightrec recompiler; it needs the console's BIOS
 (scph5501.bin and the others, in the system folder).
 A libretro core: a frontend (RetroArch) loads
-/usr/local/lib/libretro/mednafen_psx_libretro.so to play its files (cue, toc, m3u, ccd, exe, pbp, chd).
+/usr/local/lib/libretro/mednafen_psx_hw_libretro.so to play its files (cue, toc, m3u, ccd, exe, pbp, chd).
 """
 homepage = "https://github.com/libretro/beetle-psx-libretro"
 license = "GPL-2.0-or-later"
@@ -29,16 +30,17 @@ size = 8658243
 extract_dir = "beetle-psx-libretro-21860ce65b9a8f50412769273cf19cfd32b3df22"
 
 [dependencies]
+build = ["mesa"]
 host = ["make"]
-run = ["libretro-core-info"]
+run = ["libretro-core-info", "mesa"]
 
 [build]
 system = "custom"
 toolchain = "c"
 
 [build.steps]
-build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . HAVE_HW=0 HAVE_CDROM=0 HAVE_LIGHTREC=1"]
-install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_psx_libretro.so"]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . HAVE_HW=1 HAVE_CDROM=0 HAVE_LIGHTREC=1"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_psx_hw_libretro.so"]
 
 [test]
-system = ["test -f /usr/local/lib/libretro/mednafen_psx_libretro.so"]
+system = ["test -f /usr/local/lib/libretro/mednafen_psx_hw_libretro.so"]

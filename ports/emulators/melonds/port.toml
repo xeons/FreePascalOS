@@ -8,7 +8,8 @@ description = """
 melonDS emulates the Nintendo DS accurately, with its own free
 replacement BIOS and firmware (Nintendo's, bios7.bin, bios9.bin and
 firmware.bin, in the system folder are optional), software rendering
-and a recompiler for the ARM processors.
+or OpenGL (3.2 core, at higher internal resolutions; the frontend gives
+the context) and a recompiler for the ARM processors.
 A libretro core: a frontend (RetroArch) loads
 /usr/local/lib/libretro/melonds_libretro.so to play its files (nds).
 """
@@ -29,15 +30,16 @@ size = 2937031
 extract_dir = "melonDS-4081e8358e66f1ea11879560be6b813dfeaab75a"
 
 [dependencies]
+build = ["mesa"]
 host = ["make"]
-run = ["libretro-core-info"]
+run = ["libretro-core-info", "mesa"]
 
 [build]
 system = "custom"
 toolchain = "c"
 
 [build.steps]
-build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . DISABLE_OPENGL=1"]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
 install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} melonds_libretro.so"]
 
 [test]

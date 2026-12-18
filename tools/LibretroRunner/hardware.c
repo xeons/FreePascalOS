@@ -81,6 +81,8 @@ enum {
 	GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
 	GL_VERSION = 0x1F02,
 	GL_RENDERER = 0x1F01,
+	GL_PIXEL_PACK_BUFFER = 0x88EB,
+	GL_READ_FRAMEBUFFER = 0x8CA8,
 };
 
 static struct {
@@ -116,6 +118,7 @@ static struct {
 	unsigned (*check_framebuffer_status)(unsigned target);
 	void (*read_pixels)(int x, int y, int width, int height, unsigned format, unsigned type, void *pixels);
 	void (*pixel_storei)(unsigned name, int value);
+	void (*bind_buffer)(unsigned target, unsigned buffer);
 	const char *(*get_string)(unsigned name);
 } gl;
 
@@ -222,6 +225,7 @@ static bool load_gl(void)
 	GL_FUNCTION(check_framebuffer_status, "glCheckFramebufferStatus");
 	GL_FUNCTION(read_pixels, "glReadPixels");
 	GL_FUNCTION(pixel_storei, "glPixelStorei");
+	GL_FUNCTION(bind_buffer, "glBindBuffer");
 	GL_FUNCTION(get_string, "glGetString");
 #undef GL_FUNCTION
 	return gl.gen_framebuffers && gl.bind_framebuffer && gl.gen_textures && gl.tex_image_2d &&
@@ -344,7 +348,11 @@ void hardware_read_frame(unsigned width, unsigned height)
 		width = framebuffer_width;
 	if (height > framebuffer_height)
 		height = framebuffer_height;
-	gl.bind_framebuffer(GL_FRAMEBUFFER, framebuffer);
+	/* The core's state is its own: a pixel buffer it left bound would
+	   take the pixels read (RetroArch unbinds it too). */
+	gl.bind_framebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+	if (gl.bind_buffer)
+		gl.bind_buffer(GL_PIXEL_PACK_BUFFER, 0);
 	if (gl.pixel_storei)
 		gl.pixel_storei(GL_PACK_ALIGNMENT, 1);
 	gl.read_pixels(0, 0, (int)width, (int)height, GL_RGBA, GL_UNSIGNED_BYTE, read_back);

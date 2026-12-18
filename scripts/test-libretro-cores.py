@@ -34,7 +34,10 @@ scripted input, and must
   - show the same last frame as when the test was verified
     (tools/LibretroRunner/expected-frames.txt: a frame's hash per core
     and content; a missing one is printed to be recorded);
-  - with "state", save its state and give the same frames after loading it.
+  - with "state", save its state and give the same frames after loading it;
+  - with "opengl", draw through the libretro hardware interface: an
+    OpenGL context libretro-run makes on EGL's surfaceless platform
+    (Mesa's llvmpipe), the frames read back from its framebuffer.
 
 A core with "info" in the list (it needs firmware the system cannot
 carry, or content there is none for yet) is only loaded and asked what
@@ -356,6 +359,9 @@ for entry in cores:
         check(label + ': sound', sound and int(sound.group(3)) > 64, output)
     if 'state' in entry['checks']:
         check(label + ': save state', 'libretro-run: state: ok' in output, output)
+    if 'opengl' in entry['checks']:
+        check(label + ': drawn with OpenGL', re.search(r'libretro-run: rendering: OpenGL', output) is not None and
+              'libretro-run: renderer: llvmpipe' in output, output)
     if frame:
         key = (entry['core'], run_name(entry))
         if key in expected:
