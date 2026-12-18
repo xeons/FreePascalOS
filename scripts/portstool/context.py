@@ -22,7 +22,8 @@ The environment is made from nothing but PATH: LC_ALL=C, TZ=UTC, umask
 time of the port's last commit, else 1), so two builds of the same port
 give the same files. Variables: ${PREFIX} ${STAGE} (the DESTDIR)
 ${SOURCE} ${BUILD} ${WORK} ${SYSROOT} ${TRIPLET} ${ARCH} ${JOBS} ${PORT}
-${FILES} ${NAME} ${VERSION}.
+${FILES} ${NAME} ${VERSION} ${PORTS} (the ports tree, for the shared
+build helpers in ports/helpers).
 """
 
 import os
@@ -108,6 +109,7 @@ class BuildContext:
             "ARCH": self.layout.processor,
             "JOBS": str(self.jobs if self.port.parallel else 1),
             "PORT": self.port.directory,
+            "PORTS": os.path.dirname(os.path.dirname(os.path.abspath(self.port.directory))),
             "FILES": self.port.files_directory,
             "NAME": self.port.name,
             "VERSION": self.port.version,

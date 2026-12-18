@@ -97,6 +97,7 @@ class PortBuild:
                 with open(path, "rb") as stream:
                     digest.update(hashlib.sha256(stream.read()).digest())
         digest.update(repr((self.port.flavor, sorted(self.port.options.items()))).encode())
+        self.fingerprint_helpers(digest)
         settings = None
         if self.port.toolchain == "fpc":
             try:
@@ -114,6 +115,22 @@ class PortBuild:
                     info = os.stat(path)
                     digest.update(f"{path}:{info.st_size}:{info.st_mtime_ns}".encode())
         return digest.hexdigest()
+
+    def fingerprint_helpers(self, digest):
+        """The shared build helpers (ports/helpers) a port's steps run
+        through ${PORTS}: a changed helper builds its ports again."""
+        with open(os.path.join(self.port.directory, "port.toml"), "rb") as stream:
+            if b"${PORTS}" not in stream.read():
+                return
+        helpers = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(self.port.directory))), "helpers")
+        if not os.path.isdir(helpers):
+            return
+        for name in sorted(os.listdir(helpers)):
+            path = os.path.join(helpers, name)
+            if os.path.isfile(path):
+                digest.update(b"helpers/" + name.encode() + b"\0")
+                with open(path, "rb") as stream:
+                    digest.update(hashlib.sha256(stream.read()).digest())
 
     def forget_if_changed(self):
         """Starts again from extract when the port changed since its
