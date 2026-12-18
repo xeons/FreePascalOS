@@ -443,6 +443,9 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   compiles as on Linux (patch 0018). `struct statvfs64`, `fpos64_t`,
   `tmpfile64`, `freopen64`, `fgetpos64`, `fsetpos64`, `openat64` and
   `fstatat64` complete patch 0016's set (patch 0017).
+- **cfsetspeed**: BSD's and glibc's call setting both terminal speeds
+  (asio's serial ports, in Flycast; patch 0022); ctest's terminals
+  group checks it.
 - **Aligned allocations**: `posix_memalign`, `aligned_alloc` and
   `memalign` honour any power-of-two alignment. mlibc's slab allocator
   (frigg's) aligns a slab object to its bucket's size but a large object

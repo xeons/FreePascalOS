@@ -133,7 +133,21 @@ static void test_openpty(void) {
 	close(master);
 }
 
+/* The speed functions: BSD's cfsetspeed sets both. */
+static void test_speeds(void) {
+	struct termios settings;
+	memset(&settings, 0, sizeof settings);
+	CHECK(cfsetspeed(&settings, B115200) == 0, "cfsetspeed B115200");
+	CHECK(cfgetispeed(&settings) == B115200 && cfgetospeed(&settings) == B115200,
+	      "cfsetspeed set both speeds (%u, %u)", (unsigned)cfgetispeed(&settings),
+	      (unsigned)cfgetospeed(&settings));
+	CHECK(cfsetspeed(&settings, (speed_t)0x7fffffff) == -1 && errno == EINVAL,
+	      "cfsetspeed of no speed fails with EINVAL");
+	CHECK(cfgetospeed(&settings) == B115200, "a failed cfsetspeed leaves the speed");
+}
+
 void test_terminals(void) {
 	test_openpt();
 	test_openpty();
+	test_speeds();
 }

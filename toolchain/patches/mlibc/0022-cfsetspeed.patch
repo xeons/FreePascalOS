@@ -1,0 +1,28 @@
+diff -ruN a/options/posix/generic/termios.cpp b/options/posix/generic/termios.cpp
+--- a/options/posix/generic/termios.cpp
++++ b/options/posix/generic/termios.cpp
+@@ -32,6 +32,13 @@
+ 	return 0;
+ }
+ 
++/* BSD's (and glibc's): both speeds at once. */
++int cfsetspeed(struct termios *termios, speed_t speed) {
++	if(cfsetispeed(termios, speed))
++		return -1;
++	return cfsetospeed(termios, speed);
++}
++
+ void cfmakeraw(struct termios *t) {
+ 	t->c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+ 	t->c_oflag &= ~OPOST;
+diff -ruN a/options/posix/include/termios.h b/options/posix/include/termios.h
+--- a/options/posix/include/termios.h
++++ b/options/posix/include/termios.h
+@@ -95,6 +95,7 @@
+ 
+ #if defined(_DEFAULT_SOURCE)
+ void cfmakeraw(struct termios *__tios);
++int cfsetspeed(struct termios *__tios, speed_t __speed);
+ #endif /* defined(_DEFAULT_SOURCE) */
+ 
+ #endif /* !__MLIBC_ABI_ONLY */
