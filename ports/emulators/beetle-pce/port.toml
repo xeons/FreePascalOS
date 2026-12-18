@@ -1,0 +1,43 @@
+# PC Engine, TurboGrafx-16 and SuperGrafx emulator (Beetle PCE), a libretro core.
+
+[port]
+name = "beetle-pce"
+version = "0.0.20261122"
+summary = "PC Engine, TurboGrafx-16 and SuperGrafx emulator (Beetle PCE), a libretro core"
+description = """
+Beetle PCE (Mednafen's PC Engine emulation) runs the PC Engine, the
+TurboGrafx-16, the SuperGrafx and their CD-ROM games (the CD system
+card, syscard3.pce, in the system folder).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_pce_libretro.so to play its files (pce, sgx, cue, ccd, chd).
+"""
+homepage = "https://github.com/libretro/beetle-pce-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-pce-libretro/archive/974fe085a9842be2069afc95beaf469a90e9ae44.tar.gz"
+filename = "beetle-pce-libretro-974fe085a9842be2069afc95beaf469a90e9ae44.tar.gz"
+sha256 = "69b2fb8874f0376ca7cc9eaa6f5a9a0422a767e35c4cac875305173a67a32e94"
+size = 1504312
+extract_dir = "beetle-pce-libretro-974fe085a9842be2069afc95beaf469a90e9ae44"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . HAVE_CDROM=0"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_pce_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_pce_libretro.so"]

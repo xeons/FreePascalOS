@@ -1,0 +1,42 @@
+# WonderSwan and WonderSwan Color emulator (Beetle Cygne), a libretro core.
+
+[port]
+name = "beetle-wswan"
+version = "0.0.20260731"
+summary = "WonderSwan and WonderSwan Color emulator (Beetle Cygne), a libretro core"
+description = """
+Beetle Cygne (Mednafen's emulation, from Cygne) runs Bandai's
+WonderSwan, WonderSwan Color and SwanCrystal.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_wswan_libretro.so to play its files (ws, wsc, pc2).
+"""
+homepage = "https://github.com/libretro/beetle-wswan-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-wswan-libretro/archive/4b01295838ea89e3f1355bbe4cb5cf98aa6108cd.tar.gz"
+filename = "beetle-wswan-libretro-4b01295838ea89e3f1355bbe4cb5cf98aa6108cd.tar.gz"
+sha256 = "bce15c0e2505e15b7b55fa1d51b4a12219d07a67be62bbca5c26678d0d89c659"
+size = 207909
+extract_dir = "beetle-wswan-libretro-4b01295838ea89e3f1355bbe4cb5cf98aa6108cd"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_wswan_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_wswan_libretro.so"]

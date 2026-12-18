@@ -1,0 +1,43 @@
+# Game Boy and Game Boy Color emulator (SameBoy), a libretro core.
+
+[port]
+name = "sameboy"
+version = "0.0.20260722"
+summary = "Game Boy and Game Boy Color emulator (SameBoy), a libretro core"
+description = """
+SameBoy emulates the Game Boy, the Game Boy Color and the Super Game
+Boy very accurately, with its own boot ROMs (no Nintendo firmware is
+needed).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/sameboy_libretro.so to play its files (gb, gbc).
+"""
+homepage = "https://github.com/libretro/SameBoy"
+license = "MIT"
+license_files = ["LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/SameBoy/archive/aa158a889a48b538a0302873704a34577c8eb67d.tar.gz"
+filename = "SameBoy-aa158a889a48b538a0302873704a34577c8eb67d.tar.gz"
+sha256 = "6d80783ac470c15b5be1060e619eda01079f00c1c42fdfbcc65527b7dcd8b5b7"
+size = 3150120
+extract_dir = "SameBoy-aa158a889a48b538a0302873704a34577c8eb67d"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} libretro"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} libretro/sameboy_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/sameboy_libretro.so"]

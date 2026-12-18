@@ -1,0 +1,50 @@
+# The libretro cores' descriptions (.info files): what each core is
+# called, which systems and file types it runs, which firmware it looks
+# for. Frontends (RetroArch) read them from /usr/local/share/libretro/info
+# beside the cores in /usr/local/lib/libretro.
+
+[port]
+name = "libretro-core-info"
+version = "0.0.20261213"
+summary = "Descriptions of libretro cores for frontends"
+description = """
+The .info files of the libretro project: for each emulator core its
+name, the systems and file extensions it runs, the firmware (BIOS)
+files it uses, and what it supports (save states, cheats, hardware
+rendering). Frontends such as RetroArch show these in their core lists
+and use them to choose a core for a file. Installed into
+/usr/local/share/libretro/info; the cores of ports/emulators install
+into /usr/local/lib/libretro.
+"""
+homepage = "https://github.com/libretro/libretro-core-info"
+license = "MIT"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+No releases: a pinned commit's archive, versioned 0.0.DATE of that
+commit. Every core's file is installed (they are small text), not only
+the ported cores': a frontend lists only the cores it finds.
+"""
+
+[[sources]]
+url = "https://github.com/libretro/libretro-core-info/archive/949b1ff9db5ff6790e78c874c6a16dbe5cf3bb21.tar.gz"
+filename = "libretro-core-info-949b1ff9db5ff6790e78c874c6a16dbe5cf3bb21.tar.gz"
+sha256 = "8db23e6f4e05a506dd48972d6d1ef4fcaa69d6f5eded1f77797beac297fd24b1"
+size = 143625
+extract_dir = "libretro-core-info-949b1ff9db5ff6790e78c874c6a16dbe5cf3bb21"
+
+[build]
+system = "custom"
+toolchain = "none"
+
+[build.steps]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/share/libretro/info",
+    "install -m 0644 *.info ${STAGE}${PREFIX}/share/libretro/info/",
+]
+
+[test]
+system = ["test -f /usr/local/share/libretro/info/fceumm_libretro.info"]

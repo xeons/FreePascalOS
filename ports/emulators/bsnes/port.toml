@@ -1,0 +1,44 @@
+# Super Nintendo emulator (bsnes), a libretro core.
+
+[port]
+name = "bsnes"
+version = "0.0.20260904"
+summary = "Super Nintendo emulator (bsnes), a libretro core"
+description = """
+bsnes emulates the Super Nintendo Entertainment System and the Super
+Famicom accurately, with the coprocessors of its cartridges (the
+special chips' firmware in the system folder where they need it), the
+Super Game Boy and the Satellaview.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/bsnes_libretro.so to play its files (sfc, smc).
+"""
+homepage = "https://github.com/libretro/bsnes"
+license = "GPL-3.0-only AND ISC"
+license_files = ["LICENSE.txt", "GPLv3.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/bsnes/archive/63ee22f7af8f5d1ada295c2c98fd7bf261fa62a7.tar.gz"
+filename = "bsnes-63ee22f7af8f5d1ada295c2c98fd7bf261fa62a7.tar.gz"
+sha256 = "63ceded7a53e8bc5d9088f503330a79c5740b83525ffebabd6c3e2ec174b7c8b"
+size = 4155806
+extract_dir = "bsnes-63ee22f7af8f5d1ada295c2c98fd7bf261fa62a7"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . target=libretro binary=library"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} bsnes_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/bsnes_libretro.so"]

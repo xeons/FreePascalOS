@@ -1,0 +1,43 @@
+# Game Boy and Game Boy Color emulator (Gambatte), a libretro core.
+
+[port]
+name = "gambatte"
+version = "0.0.20261215"
+summary = "Game Boy and Game Boy Color emulator (Gambatte), a libretro core"
+description = """
+Gambatte emulates the Game Boy and the Game Boy Color accurately,
+with the Game Boy Color's colourization of Game Boy games, and the
+link cable between two instances.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/gambatte_libretro.so to play its files (gb, gbc, dmg).
+"""
+homepage = "https://github.com/libretro/gambatte-libretro"
+license = "GPL-2.0-only"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/gambatte-libretro/archive/c29be25df4e65241cb91830f138e2ef93a4cbdbd.tar.gz"
+filename = "gambatte-libretro-c29be25df4e65241cb91830f138e2ef93a4cbdbd.tar.gz"
+sha256 = "23de2a25553a6edba460f88100c40c15e07734700b21fc88cd1e6f411bbb1068"
+size = 1166993
+extract_dir = "gambatte-libretro-c29be25df4e65241cb91830f138e2ef93a4cbdbd"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} gambatte_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/gambatte_libretro.so"]

@@ -1,0 +1,42 @@
+# Atari Lynx emulator (Handy), a libretro core.
+
+[port]
+name = "handy"
+version = "0.0.20260420"
+summary = "Atari Lynx emulator (Handy), a libretro core"
+description = """
+Handy emulates the Atari Lynx handheld. It needs the Lynx's boot ROM,
+lynxboot.img, in the system folder (not included: it is Atari's).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/handy_libretro.so to play its files (lnx, o).
+"""
+homepage = "https://github.com/libretro/libretro-handy"
+license = "Zlib"
+license_files = ["lynx/license.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Loads in the guest (make libretro-test); not run on a game: it needs firmware nobody may ship, or there is no freely licensed test content for it yet."
+
+[[sources]]
+url = "https://github.com/libretro/libretro-handy/archive/bc55d462f0b2d6b073ea93dc552ebd73cec60fd1.tar.gz"
+filename = "libretro-handy-bc55d462f0b2d6b073ea93dc552ebd73cec60fd1.tar.gz"
+sha256 = "65ad333df22aab7f3c8156c21ffd0b8da1ef09c7a7f1775df964b89986aa7324"
+size = 228446
+extract_dir = "libretro-handy-bc55d462f0b2d6b073ea93dc552ebd73cec60fd1"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} handy_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/handy_libretro.so"]

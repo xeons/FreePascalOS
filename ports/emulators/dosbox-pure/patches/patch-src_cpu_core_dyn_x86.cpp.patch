@@ -1,0 +1,12 @@
+--- a/src/cpu/core_dyn_x86.cpp
++++ b/src/cpu/core_dyn_x86.cpp
+@@ -17,6 +17,9 @@
+  */
+ 
+ 
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
+ #include "dosbox.h"
+ 
+ #if (C_DYNAMIC_X86)

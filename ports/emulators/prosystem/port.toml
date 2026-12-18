@@ -1,0 +1,42 @@
+# Atari 7800 emulator (ProSystem), a libretro core.
+
+[port]
+name = "prosystem"
+version = "0.0.20260822"
+summary = "Atari 7800 emulator (ProSystem), a libretro core"
+description = """
+ProSystem emulates the Atari 7800 ProSystem (the 7800 BIOS, optional,
+in the system folder).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/prosystem_libretro.so to play its files (a78, bin).
+"""
+homepage = "https://github.com/libretro/prosystem-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["License.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/prosystem-libretro/archive/8a88014287c7a01cd568067e5a557d0a2b2a051f.tar.gz"
+filename = "prosystem-libretro-8a88014287c7a01cd568067e5a557d0a2b2a051f.tar.gz"
+sha256 = "23401c8b104ef24db111bbc4b13e37f224ffe16febfb89c704c70cdb269603bc"
+size = 180994
+extract_dir = "prosystem-libretro-8a88014287c7a01cd568067e5a557d0a2b2a051f"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} prosystem_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/prosystem_libretro.so"]

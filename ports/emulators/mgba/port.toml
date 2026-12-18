@@ -1,0 +1,62 @@
+# Game Boy Advance emulator (mGBA), a libretro core.
+
+[port]
+name = "mgba"
+version = "0.0.20261208"
+summary = "Game Boy Advance emulator (mGBA), a libretro core"
+description = """
+mGBA emulates the Game Boy Advance accurately and quickly, and the Game
+Boy and the Game Boy Color too, with its own replacement for the Game
+Boy Advance's BIOS (Nintendo's, gba_bios.bin, in the system folder is
+optional).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mgba_libretro.so to play its files (gba, gb, gbc, sgb).
+"""
+homepage = "https://github.com/libretro/mgba"
+license = "MPL-2.0"
+license_files = ["LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Only the libretro core is built (SKIP_LIBRARY), without optional libraries."
+
+[[sources]]
+url = "https://github.com/libretro/mgba/archive/0756cfb071bf1031b60777cfa02efa360a015c32.tar.gz"
+filename = "mgba-0756cfb071bf1031b60777cfa02efa360a015c32.tar.gz"
+sha256 = "c4364e8f998c265d6af75362185ffb55cd2903aa2b951d86e2bee8b0d21034f8"
+size = 16151896
+extract_dir = "mgba-0756cfb071bf1031b60777cfa02efa360a015c32"
+
+[dependencies]
+host = ["cmake", "ninja"]
+run = ["libretro-core-info"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DBUILD_LIBRETRO=ON",
+    "-DSKIP_LIBRARY=ON",
+    "-DLIBRETRO_LIBDIR=${PREFIX}/lib/libretro",
+    "-DDISABLE_DEPS=ON",
+    "-DBUILD_QT=OFF",
+    "-DBUILD_SDL=OFF",
+    "-DBUILD_GL=OFF",
+    "-DBUILD_GLES2=OFF",
+    "-DBUILD_GLES3=OFF",
+    "-DUSE_EPOXY=OFF",
+    "-DUSE_DISCORD_RPC=OFF",
+    "-DENABLE_SCRIPTING=OFF",
+    "-DUSE_ELF=OFF",
+    "-DUSE_LZMA=OFF",
+]
+
+[build.steps]
+# mGBA installs its headers even when the library itself is skipped.
+post_install = ["rm -rf ${STAGE}${PREFIX}/include"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mgba_libretro.so"]

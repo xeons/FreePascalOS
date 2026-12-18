@@ -1,0 +1,24 @@
+--- a/src/ARMJIT_x64/ARMJIT_Compiler.cpp
++++ b/src/ARMJIT_x64/ARMJIT_Compiler.cpp
+@@ -16,6 +16,9 @@
+     with melonDS. If not, see http://www.gnu.org/licenses/.
+ */
+ 
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
+ #include "ARMJIT_Compiler.h"
+ 
+ #include "../ARMInterpreter.h"
+@@ -254,6 +257,11 @@
+     #elif defined(__APPLE__)
+         pageAligned = (u8*)mmap(NULL, 1024*1024*32, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS ,-1, 0);
+     #else
++      #ifdef __freepascalos__
++        // the code is written and patched while it runs: the system allows memory
++        // that is writable and executable at once only when the process asks
++        fpos_allow_writable_code();
++      #endif
+         mprotect(pageAligned, alignedSize, PROT_EXEC | PROT_READ | PROT_WRITE);
+     #endif
+ 

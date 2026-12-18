@@ -1,0 +1,42 @@
+# Atari 2600 emulator (Stella), a libretro core.
+
+[port]
+name = "stella"
+version = "0.0.20261217"
+summary = "Atari 2600 emulator (Stella), a libretro core"
+description = """
+Stella emulates the Atari 2600 VCS with its many bank-switching
+cartridge types and controllers.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/stella_libretro.so to play its files (a26, bin).
+"""
+homepage = "https://github.com/stella-emu/stella"
+license = "GPL-2.0-or-later"
+license_files = ["License.txt", "Copyright.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/stella-emu/stella/archive/6c074b814c5f02e87dcd4f77f2df0c3c023a4e60.tar.gz"
+filename = "stella-6c074b814c5f02e87dcd4f77f2df0c3c023a4e60.tar.gz"
+sha256 = "8b4c7ca42b74148d3e6a5ab8544aedf7e42dc344e07559d7570cb49d722b09dc"
+size = 8544121
+extract_dir = "stella-6c074b814c5f02e87dcd4f77f2df0c3c023a4e60"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} src/os/libretro"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} src/os/libretro/stella_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/stella_libretro.so"]

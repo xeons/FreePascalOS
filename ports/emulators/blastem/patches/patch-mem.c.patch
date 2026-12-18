@@ -1,0 +1,24 @@
+--- a/mem.c
++++ b/mem.c
+@@ -13,6 +13,9 @@
+ 
+ #include "mem.h"
+ #include "arena.h"
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
+ #ifndef MAP_ANONYMOUS
+ #define MAP_ANONYMOUS MAP_ANON
+ #endif
+@@ -29,6 +32,11 @@
+ 	if (*size & (PAGE_SIZE -1)) {
+ 		*size += PAGE_SIZE - (*size & (PAGE_SIZE - 1));
+ 	}
++#ifdef __freepascalos__
++	//the translated code is patched while it runs: the system allows memory
++	//that is writable and executable at once only when the process asks
++	fpos_allow_writable_code();
++#endif
+ 	ret = mmap(next, *size, PROT_EXEC | PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+ 	if (ret == MAP_FAILED) {
+ 		perror("alloc_code");

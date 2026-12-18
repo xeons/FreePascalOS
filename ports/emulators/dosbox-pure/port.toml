@@ -1,0 +1,45 @@
+# DOS emulator (DOSBox Pure), a libretro core.
+
+[port]
+name = "dosbox-pure"
+version = "0.0.20261105"
+summary = "DOS emulator (DOSBox Pure), a libretro core"
+description = """
+DOSBox Pure is a DOSBox for playing DOS games: it starts games straight
+from ZIP files, mounts disc images, emulates sound cards (Sound Blaster,
+Gravis UltraSound, Roland MT-32 and General MIDI with the files for them
+in the system folder) and 3dfx Voodoo graphics, and translates 32-bit
+code into the computer's own as it runs.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/dosbox_pure_libretro.so to play its files (zip, dosz, exe, com, bat, iso, cue, ins, img, ima, vhd, jrc, tc, m3u, m3u8, conf).
+"""
+homepage = "https://github.com/libretro/dosbox-pure"
+license = "GPL-2.0-or-later"
+license_files = ["LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/dosbox-pure/archive/e39497e7c2a32c67c26e6598dd14f6d58c384bfd.tar.gz"
+filename = "dosbox-pure-e39497e7c2a32c67c26e6598dd14f6d58c384bfd.tar.gz"
+sha256 = "2ab3a532739450563a93e5cb833cfdff72c2aedb9aa8fe543694d1fd1dfc188c"
+size = 2302755
+extract_dir = "dosbox-pure-e39497e7c2a32c67c26e6598dd14f6d58c384bfd"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} dosbox_pure_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/dosbox_pure_libretro.so"]

@@ -1,0 +1,20 @@
+--- a/src/ARMJIT_Memory.cpp
++++ b/src/ARMJIT_Memory.cpp
+@@ -85,7 +85,7 @@
+     #define CONTEXT_PC Rip
+ #else
+     #if defined(__x86_64__)
+-        #if defined(__linux__)
++        #if defined(__linux__) || defined(__freepascalos__) // Linux's ucontext
+             #define CONTEXT_PC uc_mcontext.gregs[REG_RIP]
+         #elif defined(__APPLE__)
+             #define CONTEXT_PC uc_mcontext->__ss.__rip
+@@ -97,7 +97,7 @@
+             #define CONTEXT_PC uc_mcontext.__gregs[_REG_RIP]
+         #endif
+     #elif defined(__aarch64__)
+-        #if defined(__linux__)
++        #if defined(__linux__) || defined(__freepascalos__) // Linux's ucontext
+             #define CONTEXT_PC uc_mcontext.pc
+         #elif defined(__APPLE__)
+             #define CONTEXT_PC uc_mcontext->__ss.__pc

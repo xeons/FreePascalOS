@@ -1,0 +1,13 @@
+--- a/nall/intrinsics.hpp
++++ b/nall/intrinsics.hpp
+@@ -98,7 +98,9 @@
+   constexpr auto platform() -> Platform { return Platform::Horizon; }
+   constexpr auto api() -> API { return API::Posix; }
+   constexpr auto display() -> DisplayServer { return DisplayServer::Unknown; }
+-#elif defined(linux) || defined(__linux__)
++#elif defined(linux) || defined(__linux__) || defined(__freepascalos__)
++  //FreePascalOS offers the interfaces nall uses on Linux (dlopen, fork
++  //and exec, getrandom, <endian.h>)
+   #define PLATFORM_LINUX
+   #define API_POSIX
+   #define DISPLAY_XORG

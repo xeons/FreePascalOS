@@ -1,0 +1,43 @@
+# SuperGrafx emulator (Beetle SuperGrafx), a libretro core.
+
+[port]
+name = "beetle-supergrafx"
+version = "0.0.20261006"
+summary = "SuperGrafx emulator (Beetle SuperGrafx), a libretro core"
+description = """
+Beetle SuperGrafx (Mednafen's PC Engine emulation) runs NEC's
+SuperGrafx, the PC Engine and their CD-ROM games (the CD system card,
+syscard3.pce, in the system folder).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_supergrafx_libretro.so to play its files (pce, sgx, cue, ccd, chd).
+"""
+homepage = "https://github.com/libretro/beetle-supergrafx-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-supergrafx-libretro/archive/9c11dcd213a79d57d2c86313971631af801f2cdc.tar.gz"
+filename = "beetle-supergrafx-libretro-9c11dcd213a79d57d2c86313971631af801f2cdc.tar.gz"
+sha256 = "7fbe720bd6173bac54e76b1f772b11179a3c5aae0f2d6e14f040df71311e2976"
+size = 970600
+extract_dir = "beetle-supergrafx-libretro-9c11dcd213a79d57d2c86313971631af801f2cdc"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . HAVE_CDROM=0"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_supergrafx_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_supergrafx_libretro.so"]

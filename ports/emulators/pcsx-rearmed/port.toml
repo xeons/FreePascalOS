@@ -1,0 +1,44 @@
+# PlayStation emulator (PCSX ReARMed), a libretro core.
+
+[port]
+name = "pcsx-rearmed"
+version = "0.0.20261214"
+summary = "PlayStation emulator (PCSX ReARMed), a libretro core"
+description = """
+PCSX ReARMed emulates Sony's PlayStation quickly, translating the
+console's MIPS code into the computer's own as it runs (Lightrec), with
+a built-in replacement BIOS (Sony's, such as scph5501.bin, in the system
+folder plays more games).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/pcsx_rearmed_libretro.so to play its files (bin, cue, img, mdf, pbp, toc, cbn, m3u, chd, exe).
+"""
+homepage = "https://github.com/libretro/pcsx_rearmed"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/pcsx_rearmed/archive/e18c57469424764a191275868fa292da5899cb42.tar.gz"
+filename = "pcsx_rearmed-e18c57469424764a191275868fa292da5899cb42.tar.gz"
+sha256 = "cab06e724c17d0b5122dcfa735d548f92fc5debc17a3a726ab792b8572024aff"
+size = 5639549
+extract_dir = "pcsx_rearmed-e18c57469424764a191275868fa292da5899cb42"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . -f Makefile.libretro LIGHTREC_CUSTOM_MAP=0 HAVE_PHYSICAL_CDROM=0"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} pcsx_rearmed_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/pcsx_rearmed_libretro.so"]

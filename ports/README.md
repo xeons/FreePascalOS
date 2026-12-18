@@ -58,6 +58,31 @@ The ports so far:
 | games/doomgeneric | 0.0.20261011 | custom (a Makefile of the port's own; the platform layer, sound and OPL music driver in `files/`), a pinned commit and Chocolate Doom 3.1.1's OPL music, nine patches | built (x86-64, AArch64); on the system disk (with the C toolchain) |
 | games/freedoom | 0.13.0 | none (data: the IWADs into share/games/doom), signed source | built; on the system disk with doomgeneric |
 | lang/openjdk | 25.0.5.1 | custom (OpenJDK's configure and make, cross with a boot JDK; CUPS and fontconfig headers; zip and unzip for build machines without in `files/host-tools`), the platform patches | broken: configure succeeds, the HotSpot and java.base OS layers for freepascalos are not written yet (docs/architecture/openjdk.md); not in image.list - a separate package once it builds |
+| emulators/libretro-core-info | 0.0.20261213 | none (data: the cores' .info files into share/libretro/info) | tested; on the system disk |
+| emulators/fceumm | 0.0.20261122 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/nestopia | 0.0.20261213 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/mesen | 0.0.20261125 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/gambatte | 0.0.20261215 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/sameboy | 0.0.20260722 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/mgba | 0.0.20261208 | cmake (the libretro core alone, no optional libraries) | tested (x86-64, make libretro-test); on the system disk |
+| emulators/bsnes | 0.0.20260904 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh`, one patch (nall's platform) | tested (x86-64, make libretro-test); on the system disk |
+| emulators/blastem | 0.0.20261210 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh`, one patch (the recompiler's memory policy) | tested (x86-64, make libretro-test); on the system disk |
+| emulators/beetle-pce | 0.0.20261122 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); a package only |
+| emulators/beetle-pce-fast | 0.0.20261127 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/beetle-supergrafx | 0.0.20261006 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/stella | 0.0.20261217 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/prosystem | 0.0.20260822 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/handy | 0.0.20260420 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | untested (loads; needs the Lynx boot ROM); on the system disk |
+| emulators/beetle-lynx | 0.0.20260420 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | untested (loads; needs the Lynx boot ROM); a package only |
+| emulators/beetle-ngp | 0.0.20260614 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/beetle-wswan | 0.0.20260731 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test); on the system disk |
+| emulators/beetle-vb | 0.0.20261203 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | untested (loads; no test content yet); on the system disk |
+| emulators/pcsx-rearmed | 0.0.20261214 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh`, one patch (Lightrec's memory policy) | tested (x86-64, make libretro-test: Lightrec); on the system disk |
+| emulators/beetle-psx | 0.0.20261217 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` (software renderer), one patch (Lightrec's memory policy; shm_open, not Linux's memfd system call) | untested (loads; needs the PlayStation BIOS); a package only |
+| emulators/beetle-saturn | 0.0.20261217 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | untested (loads; needs the Saturn BIOS); a package only |
+| emulators/melonds | 0.0.20261115 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` (software renderer), three patches | tested (x86-64, make libretro-test: interpreter and recompiler); on the system disk |
+| emulators/dosbox-pure | 0.0.20261105 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh`, three patches (the dynamic recompiler's memory policy) | tested (x86-64, make libretro-test: normal and dynamic cores); on the system disk |
+| emulators/prboom | 0.0.20261122 | upstream's libretro Makefile through `ports/helpers/libretro-core.sh` | tested (x86-64, make libretro-test on Freedoom); on the system disk |
 
 "untested" ports are committed but have not been built and run on the
 system yet: the C ports wait for the C toolchain (below) and are skipped
@@ -203,7 +228,9 @@ system = ["sqlite3 --version"]   # on the system: recorded in the package (pkg t
 Variables in arguments, environments and steps: `${PREFIX}` `${STAGE}`
 (the DESTDIR) `${SOURCE}` `${BUILD}` `${WORK}` `${SYSROOT}` `${TRIPLET}`
 `${ARCH}` (x86_64, aarch64) `${JOBS}` `${PORT}` `${FILES}` `${NAME}`
-`${VERSION}`; for a port with `toolchain = "fpc"` also
+`${VERSION}` `${PORTS}` (the ports tree: build helpers several ports
+share live in `ports/helpers`, and a port that names `${PORTS}` is built
+again when one of them changes); for a port with `toolchain = "fpc"` also
 `${FPC_CROSS_COMPILER}` (the cross compiler's executable),
 `${FPC_CROSS_CONFIGURATION}` (the folder of its configuration for
 FreePascalOS programs, for `PPC_CONFIG_PATH`: the staged units and Free

@@ -50,3 +50,30 @@ lwjgldemos
 # and later) on the display server and the system's sound, with its
 # test (sdltest).
 sdldemos
+# Emulator cores for libretro frontends (RetroArch) in
+# /usr/local/lib/libretro, with the cores' descriptions: one or two
+# cores a console, all under open licences (never a non-commercial one;
+# docs/architecture/libretro-cores.md), about 85 MiB together. The
+# heavier and duplicate cores (Beetle PCE, Beetle Lynx, Beetle PSX,
+# Beetle Saturn) are packages only. Skipped without the C toolchain.
+libretro-core-info
+fceumm
+nestopia
+mesen
+gambatte
+sameboy
+mgba
+bsnes
+blastem
+beetle-pce-fast
+beetle-supergrafx
+stella
+prosystem
+handy
+beetle-ngp
+beetle-wswan
+beetle-vb
+pcsx-rearmed
+melonds
+dosbox-pure
+prboom

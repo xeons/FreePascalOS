@@ -1,0 +1,45 @@
+# Doom engine (PrBoom), a libretro core.
+
+[port]
+name = "prboom"
+version = "0.0.20261122"
+summary = "Doom engine (PrBoom), a libretro core"
+description = """
+PrBoom plays Doom, Doom II, Final Doom and Freedoom: load an IWAD
+(the freedoom package's /usr/local/share/games/doom/freedoom1.wad, or a
+Doom WAD of your own) as content. prboom.wad, the engine's own data, is
+installed into /usr/local/share/libretro/prboom; frontends look for it
+in their system folder.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/prboom_libretro.so to play its files (wad, iwad, pwad).
+"""
+homepage = "https://github.com/libretro/libretro-prboom"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/libretro-prboom/archive/ab781e69a8bdb1e8b086df960b09a786f69850f1.tar.gz"
+filename = "libretro-prboom-ab781e69a8bdb1e8b086df960b09a786f69850f1.tar.gz"
+sha256 = "e22ff0daac2a70989b762a6b7e34f8cccaf6ee3c38e3605fddf5ddb786b1f66c"
+size = 3872103
+extract_dir = "libretro-prboom-ab781e69a8bdb1e8b086df960b09a786f69850f1"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} prboom_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/prboom_libretro.so"]

@@ -1,0 +1,46 @@
+# FCEUmm as a libretro core: the Nintendo Entertainment System (NES,
+# Famicom, Famicom Disk System).
+
+[port]
+name = "fceumm"
+version = "0.0.20261122"
+summary = "NES and Famicom emulator core for libretro frontends"
+description = """
+FCEUmm (FCE Ultra mappers modified) emulates the Nintendo Entertainment
+System and the Famicom, with a very large number of cartridge mappers,
+the Famicom Disk System (with its BIOS, disksys.rom, in the system
+folder), the Zapper and other controllers, and Game Genie codes. A
+libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/fceumm_libretro.so to play .nes, .fds and .unf
+files.
+"""
+homepage = "https://github.com/libretro/libretro-fceumm"
+license = "GPL-2.0-or-later"
+license_files = ["Copying"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/libretro-fceumm/archive/fb919fb6fa881aaa6279b765d480220579e5c606.tar.gz"
+filename = "libretro-fceumm-fb919fb6fa881aaa6279b765d480220579e5c606.tar.gz"
+sha256 = "2e4c1dd61f20d5686d1dc6f7484ff7bad1e8140c5b17254b59c846e908f689a2"
+size = 1140048
+extract_dir = "libretro-fceumm-fb919fb6fa881aaa6279b765d480220579e5c606"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . -f Makefile.libretro"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} fceumm_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/fceumm_libretro.so"]

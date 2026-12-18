@@ -1,0 +1,22 @@
+--- a/libpcsxcore/lightrec/plugin.c
++++ b/libpcsxcore/lightrec/plugin.c
+@@ -1,3 +1,6 @@
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
+ #include <errno.h>
+ #include <stdbool.h>
+ #include <stdio.h>
+@@ -417,6 +420,12 @@
+ 
+ 	if (!LIGHTREC_CUSTOM_MAP) {
+ #if P_HAVE_MMAP
++#ifdef __freepascalos__
++		/* Lightrec writes and patches its code while it runs: the system
++		   allows memory that is writable and executable at once only when
++		   the process asks for it. */
++		fpos_allow_writable_code();
++#endif
+ 		code_buffer = mmap(0, CODE_BUFFER_SIZE,
+ 				   PROT_EXEC | PROT_READ | PROT_WRITE,
+ 				   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

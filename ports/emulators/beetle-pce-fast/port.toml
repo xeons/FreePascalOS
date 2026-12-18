@@ -1,0 +1,43 @@
+# Fast PC Engine and TurboGrafx-16 emulator (Beetle PCE Fast), a libretro core.
+
+[port]
+name = "beetle-pce-fast"
+version = "0.0.20261127"
+summary = "Fast PC Engine and TurboGrafx-16 emulator (Beetle PCE Fast), a libretro core"
+description = """
+Beetle PCE Fast (Mednafen's faster PC Engine emulation) runs the PC
+Engine, the TurboGrafx-16 and their CD-ROM games (the CD system card,
+syscard3.pce, in the system folder).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_pce_fast_libretro.so to play its files (pce, cue, ccd, chd).
+"""
+homepage = "https://github.com/libretro/beetle-pce-fast-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-pce-fast-libretro/archive/2e08e70fdb558ad865b738d48ffab5b03c4716e7.tar.gz"
+filename = "beetle-pce-fast-libretro-2e08e70fdb558ad865b738d48ffab5b03c4716e7.tar.gz"
+sha256 = "38d761d9fc71d87bbfe21d4599365910d34f9556fe836b3590418aba38e908ef"
+size = 1192809
+extract_dir = "beetle-pce-fast-libretro-2e08e70fdb558ad865b738d48ffab5b03c4716e7"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . HAVE_CDROM=0"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_pce_fast_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_pce_fast_libretro.so"]

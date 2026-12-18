@@ -1,0 +1,14 @@
+--- a/src/cpu/dyn_cache.h
++++ b/src/cpu/dyn_cache.h
+@@ -734,6 +734,11 @@
+ 			cache_code=cache_code+PAGESIZE_TEMP;
+ 
+ #if (C_HAVE_MPROTECT)
++#ifdef __freepascalos__
++			// the code cache is written while it runs: the system allows memory that
++			// is writable and executable at once only when the process asks for it
++			fpos_allow_writable_code();
++#endif
+ 			if(mprotect(cache_code_link_blocks,CACHE_TOTAL+CACHE_MAXSIZE+PAGESIZE_TEMP,PROT_WRITE|PROT_READ|PROT_EXEC))
+ 				LOG_MSG("Setting execute permission on the code cache has failed");
+ #endif

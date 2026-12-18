@@ -1,0 +1,43 @@
+# Atari Lynx emulator (Beetle Lynx), a libretro core.
+
+[port]
+name = "beetle-lynx"
+version = "0.0.20260420"
+summary = "Atari Lynx emulator (Beetle Lynx), a libretro core"
+description = """
+Beetle Lynx (Mednafen's Lynx emulation, from Handy) emulates the Atari
+Lynx handheld. It needs the Lynx's boot ROM, lynxboot.img, in the
+system folder (not included: it is Atari's).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_lynx_libretro.so to play its files (lnx, o).
+"""
+homepage = "https://github.com/libretro/beetle-lynx-libretro"
+license = "GPL-2.0-or-later AND Zlib"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Loads in the guest (make libretro-test); not run on a game: it needs firmware nobody may ship, or there is no freely licensed test content for it yet."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-lynx-libretro/archive/fcdefcfb3c11d6d2e71be076a5d3df2e88ab73ed.tar.gz"
+filename = "beetle-lynx-libretro-fcdefcfb3c11d6d2e71be076a5d3df2e88ab73ed.tar.gz"
+sha256 = "3dd45a6f6585c444a415cb097996c572467754748e7163eca466d89b31bd8b37"
+size = 210797
+extract_dir = "beetle-lynx-libretro-fcdefcfb3c11d6d2e71be076a5d3df2e88ab73ed"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_lynx_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_lynx_libretro.so"]

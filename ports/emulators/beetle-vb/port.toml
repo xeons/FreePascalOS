@@ -1,0 +1,42 @@
+# Virtual Boy emulator (Beetle VB), a libretro core.
+
+[port]
+name = "beetle-vb"
+version = "0.0.20261203"
+summary = "Virtual Boy emulator (Beetle VB), a libretro core"
+description = """
+Beetle VB (Mednafen's emulation) runs Nintendo's Virtual Boy, its
+stereo picture shown side by side, as anaglyph or one eye.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_vb_libretro.so to play its files (vb, vboy).
+"""
+homepage = "https://github.com/libretro/beetle-vb-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Loads in the guest (make libretro-test); not run on a game: it needs firmware nobody may ship, or there is no freely licensed test content for it yet."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-vb-libretro/archive/3d8052cfee21bf3987545edc684c37f150155d4f.tar.gz"
+filename = "beetle-vb-libretro-3d8052cfee21bf3987545edc684c37f150155d4f.tar.gz"
+sha256 = "8e6aeab637ed74b395e3dbd02b66031dd6f0c00cdacd2cc975b06b50111977d1"
+size = 301080
+extract_dir = "beetle-vb-libretro-3d8052cfee21bf3987545edc684c37f150155d4f"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_vb_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_vb_libretro.so"]

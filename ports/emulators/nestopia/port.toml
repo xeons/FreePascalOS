@@ -1,0 +1,44 @@
+# NES and Famicom emulator (Nestopia UE), a libretro core.
+
+[port]
+name = "nestopia"
+version = "0.0.20261213"
+summary = "NES and Famicom emulator (Nestopia UE), a libretro core"
+description = """
+Nestopia UE (Undead Edition) emulates the Nintendo Entertainment
+System and the Famicom with high accuracy: many cartridge mappers, the
+Famicom Disk System (with its BIOS, disksys.rom, in the system folder)
+and its game database.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/nestopia_libretro.so to play its files (nes, fds, unf).
+"""
+homepage = "https://github.com/libretro/nestopia"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/nestopia/archive/d071ee07c39b5501bb7de5122beae05e11649fc6.tar.gz"
+filename = "nestopia-d071ee07c39b5501bb7de5122beae05e11649fc6.tar.gz"
+sha256 = "d299095af1da260e3b57d0319a7313af4f8badbd701e91e9cce5774ea421f6b4"
+size = 1189020
+extract_dir = "nestopia-d071ee07c39b5501bb7de5122beae05e11649fc6"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} libretro"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} libretro/nestopia_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/nestopia_libretro.so"]

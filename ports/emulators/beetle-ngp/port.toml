@@ -1,0 +1,42 @@
+# Neo Geo Pocket and Pocket Color emulator (Beetle NeoPop), a libretro core.
+
+[port]
+name = "beetle-ngp"
+version = "0.0.20260614"
+summary = "Neo Geo Pocket and Pocket Color emulator (Beetle NeoPop), a libretro core"
+description = """
+Beetle NeoPop (Mednafen's emulation, from NeoPop) runs the SNK Neo Geo
+Pocket and Neo Geo Pocket Color, with a replacement for their BIOS.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_ngp_libretro.so to play its files (ngp, ngc, ngpc).
+"""
+homepage = "https://github.com/libretro/beetle-ngp-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-ngp-libretro/archive/a50d5ac288a81f2104ddf43195a4efdd15c72227.tar.gz"
+filename = "beetle-ngp-libretro-a50d5ac288a81f2104ddf43195a4efdd15c72227.tar.gz"
+sha256 = "ffeabf2a357548f3a55423d542c31bb1e08571d81d7104f8213df3bfa2eb9c9f"
+size = 208229
+extract_dir = "beetle-ngp-libretro-a50d5ac288a81f2104ddf43195a4efdd15c72227"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} ."]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_ngp_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_ngp_libretro.so"]

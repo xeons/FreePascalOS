@@ -1,0 +1,42 @@
+# Sega Genesis and Mega Drive emulator (BlastEm), a libretro core.
+
+[port]
+name = "blastem"
+version = "0.0.20261210"
+summary = "Sega Genesis and Mega Drive emulator (BlastEm), a libretro core"
+description = """
+BlastEm emulates the Sega Genesis (Mega Drive) accurately, translating
+the 68000's code into the computer's own as it runs.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/blastem_libretro.so to play its files (md, gen, bin, smd).
+"""
+homepage = "https://github.com/libretro/blastem"
+license = "GPL-3.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. BlastEm translates 68000 code into x86-64 only."
+
+[[sources]]
+url = "https://github.com/libretro/blastem/archive/b910633a2564a167939891c1c66b8b8de0c6f22f.tar.gz"
+filename = "blastem-b910633a2564a167939891c1c66b8b8de0c6f22f.tar.gz"
+sha256 = "45f2fe152733ed4f17eaa3aa7e7cd2f2f7419f96ffb63b7150a3b049b109dd98"
+size = 2110326
+extract_dir = "blastem-b910633a2564a167939891c1c66b8b8de0c6f22f"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . -f Makefile.libretro"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} blastem_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/blastem_libretro.so"]

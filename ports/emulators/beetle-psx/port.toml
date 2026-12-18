@@ -1,0 +1,44 @@
+# PlayStation emulator (Beetle PSX), a libretro core.
+
+[port]
+name = "beetle-psx"
+version = "0.0.20261217"
+summary = "PlayStation emulator (Beetle PSX), a libretro core"
+description = """
+Beetle PSX (Mednafen's PlayStation emulation) runs Sony's PlayStation
+games accurately, with the software renderer at higher internal
+resolutions and the Lightrec recompiler; it needs the console's BIOS
+(scph5501.bin and the others, in the system folder).
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mednafen_psx_libretro.so to play its files (cue, toc, m3u, ccd, exe, pbp, chd).
+"""
+homepage = "https://github.com/libretro/beetle-psx-libretro"
+license = "GPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Loads in the guest (make libretro-test); not run on a game: it needs firmware nobody may ship, or there is no freely licensed test content for it yet."
+
+[[sources]]
+url = "https://github.com/libretro/beetle-psx-libretro/archive/21860ce65b9a8f50412769273cf19cfd32b3df22.tar.gz"
+filename = "beetle-psx-libretro-21860ce65b9a8f50412769273cf19cfd32b3df22.tar.gz"
+sha256 = "f416c2931b5c757f9e4ef341add2fc11c250879f9fcd9469f6b3511738675410"
+size = 8658243
+extract_dir = "beetle-psx-libretro-21860ce65b9a8f50412769273cf19cfd32b3df22"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . HAVE_HW=0 HAVE_CDROM=0 HAVE_LIGHTREC=1"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mednafen_psx_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mednafen_psx_libretro.so"]

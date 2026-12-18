@@ -1,0 +1,44 @@
+# Nintendo DS emulator (melonDS), a libretro core.
+
+[port]
+name = "melonds"
+version = "0.0.20261115"
+summary = "Nintendo DS emulator (melonDS), a libretro core"
+description = """
+melonDS emulates the Nintendo DS accurately, with its own free
+replacement BIOS and firmware (Nintendo's, bios7.bin, bios9.bin and
+firmware.bin, in the system folder are optional), software rendering
+and a recompiler for the ARM processors.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/melonds_libretro.so to play its files (nds).
+"""
+homepage = "https://github.com/libretro/melonDS"
+license = "GPL-3.0-or-later"
+license_files = ["LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/melonDS/archive/4081e8358e66f1ea11879560be6b813dfeaab75a.tar.gz"
+filename = "melonDS-4081e8358e66f1ea11879560be6b813dfeaab75a.tar.gz"
+sha256 = "99950fba5385d03581f4416320ff1ba11f9f5675a1bfbca6605ff0e695b6c60a"
+size = 2937031
+extract_dir = "melonDS-4081e8358e66f1ea11879560be6b813dfeaab75a"
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . DISABLE_OPENGL=1"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} melonds_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/melonds_libretro.so"]

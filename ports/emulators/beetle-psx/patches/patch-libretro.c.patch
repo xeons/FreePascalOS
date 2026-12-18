@@ -1,0 +1,32 @@
+--- a/libretro.c
++++ b/libretro.c
+@@ -1,3 +1,6 @@
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
+ #include "mednafen/mednafen.h"
+ #include "mednafen/mempatcher.h"
+ #include "mednafen/git.h"
+@@ -72,7 +75,9 @@
+ #endif
+ 
+ #if defined(HAVE_SHM) || defined(HAVE_ASHMEM)
++#if !defined(__freepascalos__) /* no Linux system call numbers: shm_open */
+ #include <sys/syscall.h>
++#endif
+ #include <sys/stat.h>
+ #include <fcntl.h>
+ #endif
+@@ -3492,6 +3497,12 @@
+ {
+ 	int ret = 0;
+ 	int views = ram_size == PSX_RAM_WINDOW_SIZE ? 1 : NUM_MEM;
++#ifdef __freepascalos__
++	/* Lightrec writes and patches its code while it runs: the system
++	   allows memory that is writable and executable at once only when
++	   the process asks for it. */
++	fpos_allow_writable_code();
++#endif
+ #ifdef HAVE_ASHMEM
+ 	/* open memfd and set size */
+ 	memfd = open("/dev/ashmem", O_RDWR);
