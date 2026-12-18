@@ -1,0 +1,32 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -58,6 +58,10 @@
+ #include "libretro_memory.h"
+ 
+ #include "audio_plugin.h"
++
++#ifdef __freepascalos__
++#include <freepascalos/memory-policy.h>
++#endif
+ 
+ #ifndef PRESCALE_WIDTH
+ #define PRESCALE_WIDTH  640
+@@ -690,6 +694,18 @@
+     }
+ }
+ 
++#ifdef __freepascalos__
++/* The recompilers (the R4300's, the RSP's through GNU lightning) write
++   code into pages they run, or make written pages executable: the
++   system allows both to a program that asks. Asked before any other
++   initialiser runs, as ParaLLEl-RSP compiles its thunks in one. */
++__attribute__((constructor(101))) static void allow_recompiled_code(void)
++{
++    fpos_allow_dynamic_code();
++    fpos_allow_writable_code();
++}
++#endif
++
+ void retro_init(void)
+ {
+     char* sys_pathname;

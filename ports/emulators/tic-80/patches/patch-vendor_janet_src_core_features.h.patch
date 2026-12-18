@@ -1,0 +1,12 @@
+--- a/vendor/janet/src/core/features.h
++++ b/vendor/janet/src/core/features.h
+@@ -48,6 +48,9 @@
+ #ifdef __gnu_hurd__
+ #define _GNU_SOURCE
+ #endif
++#ifdef __freepascalos__
++#define _GNU_SOURCE
++#endif
+ 
+ #if defined(WIN32) || defined(_WIN32)
+ #define WIN32_LEAN_AND_MEAN

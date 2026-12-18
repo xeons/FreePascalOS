@@ -1,0 +1,38 @@
+--- a/desmume/src/OGLRender.h
++++ b/desmume/src/OGLRender.h
+@@ -58,6 +58,17 @@
+ 		#define glBindVertexArray(id)			glBindVertexArrayAPPLE(id)
+ 		#define glDeleteVertexArrays(n, ids)	glDeleteVertexArraysAPPLE(n, ids)
+ 	#endif
++#elif defined(__freepascalos__)
++	// No X server and no GLX: the context is EGL's, and so are the
++	// functions looked up by name; libGL exports OpenGL 1.3's.
++	#include <GL/gl.h>
++	#include <GL/glext.h>
++	#include <EGL/egl.h>
++	#define OGL_LIBGL_HAS_VERSION_1_3
++
++	#define OGLEXT(procPtr, func)		procPtr func = NULL;
++	#define INITOGLEXT(procPtr, func)	func = (procPtr)eglGetProcAddress(#func);
++	#define EXTERNOGLEXT(procPtr, func)	extern procPtr func;
+ #else
+ 	#include <GL/gl.h>
+ 	#include <GL/glext.h>
+@@ -103,7 +114,7 @@
+ #endif
+ 
+ // Textures
+-#if !defined(GLX_H)
++#if !defined(GLX_H) && !defined(OGL_LIBGL_HAS_VERSION_1_3)
+ EXTERNOGLEXT(PFNGLACTIVETEXTUREPROC, glActiveTexture) // Core in v1.3
+ EXTERNOGLEXT(PFNGLACTIVETEXTUREARBPROC, glActiveTextureARB)
+ #endif
+@@ -193,7 +204,7 @@
+ EXTERNOGLEXT(PFNGLCLEARBUFFERFIPROC, glClearBufferfi) // Core in v3.0
+ 
+ // Textures
+-#if !defined(GLX_H)
++#if !defined(GLX_H) && !defined(OGL_LIBGL_HAS_VERSION_1_3)
+ EXTERNOGLEXT(PFNGLACTIVETEXTUREPROC, glActiveTexture) // Core in v1.3
+ #endif
+ 

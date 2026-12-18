@@ -44,16 +44,34 @@ the target has: on a Linux build machine they turn on Linux's physical
 CD-ROM code or memfd mirrors. The ports switch those off with make
 arguments (`HAVE_CDROM=0`, `LIGHTREC_CUSTOM_MAP=0`,
 `HAVE_PHYSICAL_CDROM=0`), which is what the Makefiles do for the BSDs.
-OpenGL renderers stay off (`HAVE_HW=0`, `DISABLE_OPENGL=1`) until the
-frontend's OpenGL contexts are tested; the cores' software renderers
-are used.
+Their Makefiles also take the recompiler from the build machine's
+processor (`uname -m`): Mupen64Plus-Next is told `WITH_DYNAREC=x86_64`.
+
+Cores with OpenGL renderers (melonDS, Beetle PSX's hardware renderers,
+DeSmuME, SwanStation, Mupen64Plus-Next's GLideN64) link Mesa's
+`libGL.so.1`, desktop OpenGL's entry points without GLX
+(docs/architecture/c-library.md); the frontend gives them their context
+through the libretro hardware render interface. DeSmuME looks its
+functions up with `eglGetProcAddress` where Linux has `glXGetProcAddress`.
+Cores whose sources come with git submodules (clownmdemu, TIC-80) list
+each submodule's archive as a source with `strip_top_folder`, so it
+lands at its path in the tree.
 
 What the cores needed from the system was added there, not patched
 around:
 
 - the large file names (`fopen64`, `fseeko64`, ...) without mlibc's
   Linux option, and `NULL` as `__null` in C++ (Mesen, bsnes; mlibc
-  patches 0015 and 0016);
+  patches 0016 to 0018);
+- `scanf` reading narrow strings as bytes, not through the multibyte
+  conversion (clownmdemu's CD code scans a binary ROM with `%10s`;
+  mlibc patch 0019), and `%[` ranges that do not match skipped whole;
+- `posix_memalign` honouring alignments above a page for large
+  allocations (Mupen64Plus-Next; frigg patch 0001, mlibc patch 0020);
+- `mprotect` on a library's own data, so a code cache in a static
+  array can be made executable (Mupen64Plus-Next's recompiler), and
+  Mesa's llvmpipe adding to the memory policy instead of replacing it;
+- `libGL.so.1` in Mesa without GLX;
 - `libgcc.a` in shared libraries and `__cpu_indicator_init` exported
   (`__builtin_cpu_supports` in PCSX ReARMed; GCC patch 0002);
 - `mkdir` of `/volumes` or a volume's root says EEXIST, so `mkdir -p`
@@ -87,6 +105,9 @@ buffer:
 | Beetle PSX | Lightrec | `fpos_allow_writable_code` before the code buffer is mapped |
 | DOSBox Pure | dynrec (x86 to x86-64) | `fpos_allow_writable_code` before the cache is made executable |
 | melonDS | ARM to x86-64 | `fpos_allow_writable_code` before the code area is made executable |
+| DeSmuME | ARM to x86-64 (AsmJit) | `fpos_allow_writable_code` before the scratch area and AsmJit's memory are made executable |
+| SwanStation | MIPS to x86-64 (Xbyak) | `fpos_allow_writable_code` before the code buffer and the fastmem arena are mapped |
+| Mupen64Plus-Next | MIPS to x86-64, ParaLLEl-RSP (GNU Lightning) | both, in a constructor that runs before the core's own (ParaLLEl-RSP compiles its thunks in one) |
 
 Writable code (not only dynamic code) is asked for because all of them
 patch their code while it runs (block linking).
@@ -97,9 +118,10 @@ A core's port keeps its own licence (GPL-2.0, GPL-3.0, MPL-2.0, Zlib,
 MIT, ...; all on `ports/licenses.txt`). Only open-licensed cores may be
 on the system disk (`ports/image.list`). Cores under non-commercial
 licences (Snes9x, Genesis Plus GX, PicoDrive, FinalBurn Neo, MAME
-2003-Plus, ...) are not ported yet; when they are, they are packages
-only, marked with their real licence, and never in `image.list` or a
-release image (TODO.md, "RetroArch and emulation").
+2003-Plus, ...) are packages only, marked with their real licence: a
+`noncommercial` line in `ports/licenses.txt` lets a port carry it, and
+`install-to-image` refuses such a port or package, so no system or
+release image has one (docs/architecture/ports-packages.md).
 
 ## The test frontend: libretro-run
 
@@ -118,7 +140,14 @@ FNV-1a hash of it as XRGB8888, how many colours it has and whether it is
 a picture or one colour; the sound's frames, hash and peak; with
 `--state-check`, whether a state saved, run on and loaded back gives the
 same frame. Cores that render with OpenGL get a context from EGL
-(surfaceless, Mesa) and a framebuffer object it reads back.
+(surfaceless, or a pbuffer, on Mesa) and a framebuffer object of their
+largest picture, read back after each frame (with no pixel pack buffer
+bound: melonDS leaves one); as RetroArch does, the core hears that its
+context goes before its game is unloaded. The `opengl` check of
+`cores.list` asks that the core drew through that context, on
+llvmpipe. A core that crashes is reported with the signal and the
+offset in its library; one that aborts, with the addresses into it
+found on the stack.
 
 `scripts/test-libretro-cores.py` (`make libretro-test`, part of
 `make test`) builds libretro-run for the guest, puts it, the test
@@ -136,9 +165,11 @@ firmware:
 - `content/make-test-content.py` writes small programs for each console
   as machine code (an Atari 2600 and 7800 cartridge, a PC Engine
   HuCard, a Super NES LoROM, a Genesis cartridge, WonderSwan and Neo Geo
-  Pocket cartridges, a Nintendo DS cartridge started directly, a DOS
-  `.com` and a PlayStation PS-X EXE), each drawing colours and most
-  playing a tone;
+  Pocket cartridges, a Nintendo DS cartridge started directly, a
+  Nintendo 64 cartridge whose own boot code loads its program (the RDP
+  filling bands from a display list), a DOS `.com`, a PlayStation PS-X
+  EXE and a TIC-80 cart in Lua), each drawing colours and most playing
+  a tone;
 - `content/downloads.list` names downloaded test programs with their
   SHA-256 (the 240p Test Suite's NES, Game Boy and Game Boy Advance
   versions, GPL-2.0-or-later), fetched into `~/Downloads/sources`;
@@ -176,5 +207,11 @@ VB) are only loaded (`--info`).
 | melonDS (melonds) | Nintendo DS | GPL-3.0-or-later | yes | gradient, state, recompiler |
 | DOSBox Pure (dosbox-pure) | DOS | GPL-2.0-or-later | yes | mode 13h, speaker, state, dynrec |
 | PrBoom (prboom) | Doom | GPL-2.0-or-later | yes | Freedoom's demo, sound |
+| clownmdemu (clownmdemu) | Genesis, Mega CD | AGPL-3.0-or-later AND 0BSD AND MIT | yes | colours, tone, state |
+| SwanStation (swanstation) | PlayStation | GPL-3.0-or-later AND others | yes | GPU bands (no BIOS), software and OpenGL, state |
+| DeSmuME (desmume) | Nintendo DS | GPL-2.0-or-later | no (package) | gradient, state, recompiler, OpenGL |
+| Mupen64Plus-Next (mupen64plus-next) | Nintendo 64 | GPL-2.0 AND others | yes | RDP bands on GLideN64, recompiler and interpreter |
+| TIC-80 (tic-80) | TIC-80 carts | MIT AND others | yes | a Lua cart, sound |
 
-The cores on the system disk take about 65 MiB.
+melonDS, DeSmuME, SwanStation and Mupen64Plus-Next are also run with
+their OpenGL renderers. The cores on the system disk take about 90 MiB.

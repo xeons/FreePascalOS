@@ -1,0 +1,20 @@
+--- a/desmume/src/OGLRender.cpp
++++ b/desmume/src/OGLRender.cpp
+@@ -115,7 +115,7 @@
+ //------------------------------------------------------------
+ 
+ // Textures
+-#if !defined(GLX_H)
++#if !defined(GLX_H) && !defined(OGL_LIBGL_HAS_VERSION_1_3)
+ OGLEXT(PFNGLACTIVETEXTUREPROC, glActiveTexture) // Core in v1.3
+ OGLEXT(PFNGLACTIVETEXTUREARBPROC, glActiveTextureARB)
+ #endif
+@@ -196,7 +196,7 @@
+ static void OGLLoadEntryPoints_Legacy()
+ {
+ 	// Textures
+-	#if !defined(GLX_H)
++	#if !defined(GLX_H) && !defined(OGL_LIBGL_HAS_VERSION_1_3)
+ 	INITOGLEXT(PFNGLACTIVETEXTUREPROC, glActiveTexture) // Core in v1.3
+ 	INITOGLEXT(PFNGLACTIVETEXTUREARBPROC, glActiveTextureARB)
+ 	#endif

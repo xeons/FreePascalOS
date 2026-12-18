@@ -1,0 +1,231 @@
+# The TIC-80 fantasy computer, a libretro core.
+
+[port]
+name = "tic-80"
+version = "0.0.20261213"
+summary = "Fantasy computer for tiny games (TIC-80), a libretro core"
+description = """
+TIC-80 is a fantasy computer: a 240x136 screen with 16 colours, four
+sound channels and a gamepad, whose carts (tic) are small games written
+in Lua, MoonScript, Fennel, YueScript, JavaScript, Wren, Squirrel,
+Janet, Scheme, Python, WebAssembly, MiniScript, Gravity or Forth.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/tic80_libretro.so to play its carts (tic).
+"""
+homepage = "https://tic80.com/"
+license = "MIT AND LGPL-2.1-or-later AND Zlib AND libpng-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD AND Apache-2.0 AND (MIT OR Unlicense)"
+license_files = ["LICENSE", "THIRD_PARTY_LICENSES.md", "LICENSES/LGPL-2.1-or-later.txt",
+    "LICENSES/libpng-2.0.txt", "LICENSES/Zlib.txt", "LICENSES/BSD-3-Clause.txt", "LICENSES/0BSD.txt",
+    "LICENSES/Apache-2.0.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators", "games"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases since 1.1: a pinned commit's archive and its git submodules' archives (every language but Ruby, whose mruby builds with a Ruby on the build machine), versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/nesbox/TIC-80/archive/3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21.tar.gz"
+filename = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21.tar.gz"
+sha256 = "bc80d9a2237dcd381afe6d9f53efab0fca6416de6eacfa3e22b9b09b48a72d0e"
+size = 3316967
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21"
+
+[[sources]]
+url = "https://github.com/nesbox/blip-buf/archive/330226d9b55ecbeea644e17b5e0f096a165ca07e.tar.gz"
+filename = "blip-buf-330226d9b55ecbeea644e17b5e0f096a165ca07e.tar.gz"
+sha256 = "e86870ecb4b7c3feac6afbf5ddd0aff809e14b2d16d9bde251b712fd4ecd6d99"
+size = 51181
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/blip-buf"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/nesbox/giflib/archive/1aa11b06d0025eda77b56aec8254130654d4397b.tar.gz"
+filename = "giflib-1aa11b06d0025eda77b56aec8254130654d4397b.tar.gz"
+sha256 = "0061d8b362e1edce6d47c2cf6df218c3d7d4494bacae98d2f0552b8bb1ebc319"
+size = 411816
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/giflib"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/lua/lua/archive/75ea9ccbea7c4886f30da147fb67b693b2624c26.tar.gz"
+filename = "lua-75ea9ccbea7c4886f30da147fb67b693b2624c26.tar.gz"
+sha256 = "9f2f625653b8a6ce9e4489385370256831e71fe2fc15801d9b738aadde45e98d"
+size = 370215
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/lua"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/albertodemichelis/squirrel/archive/c02bf2dfd599a0b99b814d486512a3ee934667f1.tar.gz"
+filename = "squirrel-c02bf2dfd599a0b99b814d486512a3ee934667f1.tar.gz"
+sha256 = "f433ad83bf567b93a74923bad608c49c9d47fa9b320812387bc3596a6f2ac410"
+size = 183299
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/squirrel"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/wren-lang/wren/archive/4a18fc489f9ea3d253b20dd40f4cdad0d6bb40eb.tar.gz"
+filename = "wren-4a18fc489f9ea3d253b20dd40f4cdad0d6bb40eb.tar.gz"
+sha256 = "fb885f12767ea8b1101145b9d86735995e28c5298b712c1c3f71ed9bbf17f567"
+size = 1810731
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/wren"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/madler/zlib/archive/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf.tar.gz"
+filename = "zlib-51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf.tar.gz"
+sha256 = "d9e270d46252734aa49770fbc544125391617956266f220bd63216c834f3a522"
+size = 1572004
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/zlib"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/kuba--/zip/archive/296ff2421b6bdb82575dd943fb8b5d7d5d443903.tar.gz"
+filename = "zip-296ff2421b6bdb82575dd943fb8b5d7d5d443903.tar.gz"
+sha256 = "62d9fde7c175654d9d10f76460aae441b355b37cbec2263ef63dc9d149449269"
+size = 491330
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/zip"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/nesbox/moonscript/archive/17179283012b392bff972ad66231d73bfeec6e90.tar.gz"
+filename = "moonscript-17179283012b392bff972ad66231d73bfeec6e90.tar.gz"
+sha256 = "10f0ebf82ae92a1389d353b349bef25deea594aebb3a65d09f36cd1193d7de18"
+size = 192909
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/moonscript"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/cofyc/argparse/archive/0d5f5d0745df14a3f373f7eed85bf524714f4524.tar.gz"
+filename = "argparse-0d5f5d0745df14a3f373f7eed85bf524714f4524.tar.gz"
+sha256 = "b14cfe4b95a4cd1cf148eeecf0dba94ebf5b4312de12f5f5254e7040017477f1"
+size = 10152
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/argparse"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/glennrp/libpng/archive/ed217e3e601d8e462f7fd1e04bed43ac42212429.tar.gz"
+filename = "libpng-ed217e3e601d8e462f7fd1e04bed43ac42212429.tar.gz"
+sha256 = "3179215477e554acc3630b8a508488ade049a359c75253e377e136add1252c9d"
+size = 1555621
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/libpng"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/wasm3/wasm3/archive/139076a98b8321b67f850a844f558b5e91b5ac83.tar.gz"
+filename = "wasm3-139076a98b8321b67f850a844f558b5e91b5ac83.tar.gz"
+sha256 = "ae1107ad77365a6e5e3ec10c915cc3873fdd91d8e02c41d32ae6e0707ed3760b"
+size = 2597734
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/wasm3"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/janet-lang/janet/archive/e1963cdfe0148f83601907727e00bd672d798115.tar.gz"
+filename = "janet-e1963cdfe0148f83601907727e00bd672d798115.tar.gz"
+sha256 = "dfcfdf5c83b251252280efee07ced3765ca8610d1acba9eff7968d042bc9230e"
+size = 631430
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/janet"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/quickjs-ng/quickjs/archive/6d46d07d04041b40f4f49eaa7fdebe44c314c699.tar.gz"
+filename = "quickjs-6d46d07d04041b40f4f49eaa7fdebe44c314c699.tar.gz"
+sha256 = "a62cf1ff7d6d2f82b90a2d247a57e9eb56b81c03feb1f372a53923426e358cb0"
+size = 905853
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/quickjs"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/zserge/jsmn/archive/25647e692c7906b96ffd2b05ca54c097948e879c.tar.gz"
+filename = "jsmn-25647e692c7906b96ffd2b05ca54c097948e879c.tar.gz"
+sha256 = "02ac62537ea34ee33b55efa41a832b78086548715298a454b6f304e29a7c9d43"
+size = 12631
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/jsmn"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/pocketpy/pocketpy/archive/979addecf9cb180c59c16ac605ba75441ece5af6.tar.gz"
+filename = "pocketpy-979addecf9cb180c59c16ac605ba75441ece5af6.tar.gz"
+sha256 = "da8a45c9d8bae7b32dba04f210f804056c0fc1e41aaa445fb423f2db074661e4"
+size = 2579509
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/pocketpy"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/lz4/lz4/archive/ebb370ca83af193212df4dcbadcc5d87bc0de2f0.tar.gz"
+filename = "lz4-ebb370ca83af193212df4dcbadcc5d87bc0de2f0.tar.gz"
+sha256 = "eb1a93e934d4fd29df6e2061ba0bf447568561764d758f4a5662c0e29370ffa9"
+size = 387536
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/pocketpy/3rd/lz4/lz4"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/IppClub/YueScript/archive/4e3770ec50faf0b38c9bb4639191e4079df17155.tar.gz"
+filename = "YueScript-4e3770ec50faf0b38c9bb4639191e4079df17155.tar.gz"
+sha256 = "2c31b3af29b263d391948226072f29b23473574579f553cd782314afd7a512e3"
+size = 870971
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/yuescript"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/roberto-ieru/LPeg/archive/80ec9f932aa01d445e86c699523265359055e1bd.tar.gz"
+filename = "LPeg-80ec9f932aa01d445e86c699523265359055e1bd.tar.gz"
+sha256 = "90c17ee5719103b9b757b0d9c2994a862f68021922173b510cd4e714cb068e1e"
+size = 78877
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/lpeg"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/JoeStrout/miniscript2/archive/81caad80aba82b024591a572725d5bb0dff21807.tar.gz"
+filename = "miniscript2-81caad80aba82b024591a572725d5bb0dff21807.tar.gz"
+sha256 = "2c84b8cba52141cfaf498cfb05e4ac38b85c7dc6bbd7f94f269adac22cf5985c"
+size = 2043000
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/miniscript2"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/marcobambini/gravity/archive/07ebb9730761ee89a2b19873f5f6bf205574535c.tar.gz"
+filename = "gravity-07ebb9730761ee89a2b19873f5f6bf205574535c.tar.gz"
+sha256 = "91f8e0a45ae0e35789240cd15b8a2273c57886749d29cc69d9790003bda47607"
+size = 975188
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/gravity"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/luginf/lugforth/archive/3ca1a779002747e2e44217251caa866f86cebe64.tar.gz"
+filename = "lugforth-3ca1a779002747e2e44217251caa866f86cebe64.tar.gz"
+sha256 = "4488985a4762ef61739de289f0150d8396f1821f57130c4e6888d8ba717f7607"
+size = 86191
+extract_dir = "TIC-80-3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21/vendor/lugforth"
+strip_top_folder = true
+
+[dependencies]
+host = ["cmake", "ninja"]
+run = ["libretro-core-info"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=MinSizeRel",
+    "-DBUILD_LIBRETRO=ON",
+    "-DBUILD_SDL=OFF",
+    "-DBUILD_SOKOL=OFF",
+    "-DBUILD_PLAYER=OFF",
+    "-DBUILD_EDITORS=OFF",
+    "-DBUILD_SURF=OFF",
+    "-DBUILD_TOOLS=OFF",
+    "-DBUILD_STATIC=ON",
+    "-DBUILD_WITH_ALL=ON",
+    "-DBUILD_WITH_RUBY=OFF",
+]
+
+[build.steps]
+# The zip library installs itself; the core is all the package carries.
+post_install = ["rm -rf ${STAGE}${PREFIX}/lib/libzip.a ${STAGE}${PREFIX}/lib/cmake ${STAGE}${PREFIX}/include"]
+
+[install]
+files = [{ from = "bin/tic80_libretro.so", to = "lib/libretro/tic80_libretro.so", mode = "0755" }]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/tic80_libretro.so"]

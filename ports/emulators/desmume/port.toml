@@ -1,0 +1,46 @@
+# Nintendo DS emulator (DeSmuME), a libretro core.
+
+[port]
+name = "desmume"
+version = "0.0.20260920"
+summary = "Nintendo DS emulator (DeSmuME), a libretro core"
+description = """
+DeSmuME emulates the Nintendo DS, with its own replacement BIOS and
+firmware (Nintendo's, bios7.bin, bios9.bin and firmware.bin, in the
+system folder are optional), software or OpenGL 3D rendering (the
+frontend gives the context) at higher internal resolutions and a
+recompiler for the ARM processors. No Wi-Fi: there is no packet capture.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/desmume_libretro.so to play its files (nds, ids, dsi).
+"""
+homepage = "https://github.com/libretro/desmume"
+license = "GPL-2.0-or-later"
+license_files = ["license.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/desmume/archive/95b4d798731caa809125b6c3c11d17cc332ff6ef.tar.gz"
+filename = "desmume-95b4d798731caa809125b6c3c11d17cc332ff6ef.tar.gz"
+sha256 = "ecb657859366d5498e151cb804f19f9b0f2646fb8a4d7df21cc51cca0feca0f5"
+size = 2388725
+extract_dir = "desmume-95b4d798731caa809125b6c3c11d17cc332ff6ef"
+
+[dependencies]
+build = ["mesa"]
+host = ["make"]
+run = ["libretro-core-info", "mesa"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} desmume/src/frontend/libretro 'LIBS=-lpthread -lGL -lEGL' GIT_VERSION=' 95b4d79'"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} desmume/src/frontend/libretro/desmume_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/desmume_libretro.so"]

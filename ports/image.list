@@ -53,9 +53,9 @@ sdldemos
 # Emulator cores for libretro frontends (RetroArch) in
 # /usr/local/lib/libretro, with the cores' descriptions: one or two
 # cores a console, all under open licences (never a non-commercial one;
-# docs/architecture/libretro-cores.md), about 85 MiB together. The
+# docs/architecture/libretro-cores.md), about 110 MiB together. The
 # heavier and duplicate cores (Beetle PCE, Beetle Lynx, Beetle PSX,
-# Beetle Saturn) are packages only. Skipped without the C toolchain.
+# Beetle Saturn, DeSmuME) are packages only. Skipped without the C toolchain.
 libretro-core-info
 fceumm
 nestopia
@@ -77,6 +77,10 @@ pcsx-rearmed
 melonds
 dosbox-pure
 prboom
+clownmdemu
+swanstation
+mupen64plus-next
+tic-80
 # RetroArch (libretro cores' frontend) with its menus' assets and a test
 # core (make retroarch-test), on x86-64 only (the Raspberry Pi boots
 # from a RAM disk). Skipped without the C toolchain.

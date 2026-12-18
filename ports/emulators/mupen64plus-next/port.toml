@@ -1,0 +1,48 @@
+# Nintendo 64 emulator (Mupen64Plus-Next), a libretro core.
+
+[port]
+name = "mupen64plus-next"
+version = "0.0.20261124"
+summary = "Nintendo 64 emulator (Mupen64Plus-Next), a libretro core"
+description = """
+Mupen64Plus-Next emulates the Nintendo 64 with Mupen64Plus's recompiler
+and three renderers: GLideN64 (OpenGL, high-level, at higher
+resolutions), ParaLLEl-RDP (Vulkan, low-level and exact) and the RSP
+in high-level emulation, the ParaLLEl-RSP recompiler or cxd4; the
+frontend gives the OpenGL or Vulkan context.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/mupen64plus_next_libretro.so to play its files (n64, v64, z64, ndd, bin, u1).
+"""
+homepage = "https://github.com/libretro/mupen64plus-libretro-nx"
+license = "GPL-2.0-only AND GPL-2.0-or-later AND MIT AND CC0-1.0 AND LGPL-3.0-or-later AND BSD-2-Clause"
+license_files = ["LICENSE", "GLideN64/LICENSE", "mupen64plus-core/LICENSES", "mupen64plus-rsp-cxd4/COPYING",
+    "mupen64plus-rsp-paraLLEl/LICENSE", "mupen64plus-rsp-paraLLEl/LICENSE.MIT", "mupen64plus-rsp-paraLLEl/LICENSE.LESSER",
+    "mupen64plus-video-paraLLEl/parallel-rdp/LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit. Without the angrylion software renderer, whose files here carry no licence. x86-64 only for now: the Makefile picks the recompiler from the build machine's processor. Tested with GLideN64 (OpenGL) through the recompiler and the interpreter; ParaLLEl-RDP and ParaLLEl-RSP are built but untested (the test frontend gives OpenGL contexts only)."
+
+[[sources]]
+url = "https://github.com/libretro/mupen64plus-libretro-nx/archive/8623e490a8773fcb6c10f424cebbdb0ac44e88ea.tar.gz"
+filename = "mupen64plus-libretro-nx-8623e490a8773fcb6c10f424cebbdb0ac44e88ea.tar.gz"
+sha256 = "8a1221f45668effab37a0d1cf70585e8eb5b0402637c1dafbed9b6893f0c3533"
+size = 14971325
+extract_dir = "mupen64plus-libretro-nx-8623e490a8773fcb6c10f424cebbdb0ac44e88ea"
+
+[dependencies]
+build = ["mesa"]
+host = ["make", "nasm"]
+run = ["libretro-core-info", "mesa"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . WITH_DYNAREC=x86_64 ARCH=x86_64 LLE=1 HAVE_PARALLEL_RDP=1 HAVE_PARALLEL_RSP=1 HAVE_THR_AL=0 GIT_VERSION=' 8623e49'"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} mupen64plus_next_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/mupen64plus_next_libretro.so"]

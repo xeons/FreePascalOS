@@ -1,0 +1,21 @@
+--- a/desmume/src/OGLRender_3_2.h
++++ b/desmume/src/OGLRender_3_2.h
+@@ -42,6 +42,18 @@
+ 	#define OGLEXT(procPtr, func)
+ 	#define INITOGLEXT(procPtr, func)
+ 	#define EXTERNOGLEXT(procPtr, func)
++#elif defined(__freepascalos__)
++	// No X server and no GLX: the context is EGL's, and so are the
++	// functions looked up by name.
++	#include <GL/gl.h>
++	#include <GL/glext.h>
++	#include <EGL/egl.h>
++	#include "utils/glcorearb.h"
++	#define OGL_LIBGL_HAS_VERSION_1_3
++
++	#define OGLEXT(procPtr, func)		procPtr func = NULL;
++	#define INITOGLEXT(procPtr, func)	func = (procPtr)eglGetProcAddress(#func);
++	#define EXTERNOGLEXT(procPtr, func)	extern procPtr func;
+ #else
+ 	#include <GL/gl.h>
+ 	#include <GL/glext.h>

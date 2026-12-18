@@ -3859,21 +3859,25 @@ controllers: docs/architecture/game-controllers.md.
       upstream's Makefiles through `ports/helpers/libretro-core.sh`; the
       headless test frontend `tools/LibretroRunner` (libretro-run) and
       `make libretro-test` on freely licensed test content
-- [ ] More open cores: Mupen64Plus-Next (its GLideN64 and ParaLLEl-RDP
-      renderers want OpenGL or Vulkan contexts from the frontend; the
-      angrylion software renderer first), SwanStation, PPSSPP, DeSmuME
-      (its Makefile links -lGL unconditionally on unix), Flycast,
-      clownmdemu (Sega CD and 32X; git submodules as extra sources),
-      ScummVM, TIC-80, DOSBox Pure's 3dfx Voodoo through OpenGL, Dolphin
-      and MAME (long builds; packages only)
-- [ ] Cores under non-commercial licences (Snes9x, Genesis Plus GX,
-      PicoDrive, FinalBurn Neo, MAME 2003-Plus): a licence category in
-      `ports/licenses.txt` that ports may carry but `image.list`, lint and
-      image installation refuse, then the ports, packages only
-- [ ] The OpenGL renderers of the cores that have them (Beetle PSX HW,
-      melonDS, DOSBox Pure's Voodoo) once the frontend's contexts are
-      tested; Mesa has no libGL, so cores that link -lGL need it or a
-      patch to load GL through `get_proc_address`
+- [x] More open cores: clownmdemu, SwanStation (software and OpenGL),
+      DeSmuME (interpreter, recompiler, OpenGL), Mupen64Plus-Next
+      (GLideN64 through the recompiler and the interpreter), TIC-80;
+      git submodules as sources (`strip_top_folder`)
+- [ ] More open cores still: PPSSPP, Flycast, ScummVM, DOSBox Pure's
+      3dfx Voodoo through OpenGL, Dolphin and MAME (long builds;
+      packages only)
+- [ ] Mupen64Plus-Next's ParaLLEl-RDP (Vulkan) and Beetle PSX's Vulkan
+      renderer tested: libretro-run gives OpenGL contexts only (a Vulkan
+      hardware context on lavapipe next)
+- [x] Cores under non-commercial licences: the `noncommercial` licence
+      category in `ports/licenses.txt`, refused by install-to-image (and
+      so by image.list and release images), with its ports-test
+- [ ] The non-commercial cores as packages: Snes9x, Genesis Plus GX,
+      PicoDrive, FinalBurn Neo, MAME 2003-Plus
+- [x] OpenGL renderers: melonDS, Beetle PSX HW, DeSmuME, SwanStation and
+      Mupen64Plus-Next on Mesa's libGL.so.1 (desktop OpenGL without GLX),
+      libretro-run's contexts from EGL surfaceless; the test's `opengl`
+      check
 - [ ] Test content for the cores that are only loaded today: a Virtual Boy
       program, and the Lynx, PlayStation and Saturn cores (firmware
       nobody may ship: a check that they start and stop at the missing

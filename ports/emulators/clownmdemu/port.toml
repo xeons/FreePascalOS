@@ -1,0 +1,139 @@
+# Mega Drive, Mega CD and Sega CD emulator (ClownMDEmu), a libretro core.
+
+[port]
+name = "clownmdemu"
+version = "0.0.20261205"
+summary = "Mega Drive and Mega CD emulator (ClownMDEmu), a libretro core"
+description = """
+ClownMDEmu emulates the Sega Mega Drive (Genesis) and the Mega CD (Sega
+CD), written in portable C from documentation, with its own 68000 and
+Z80 cores; Mega CD games need the console's BIOS in the system folder.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/clownmdemu_libretro.so to play its files (bin, md, gen, smd, cue).
+"""
+homepage = "https://github.com/Clownacy/clownmdemu-libretro"
+license = "AGPL-3.0-or-later AND 0BSD AND MIT AND (Unlicense OR MIT-0)"
+license_files = ["LICENCE.txt", "common/clowncd/LICENCE.txt", "common/clowncd/libraries/clownresampler/LICENCE.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive and its git submodules' archives, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/Clownacy/clownmdemu-libretro/archive/a4e557c73258e890fd94542d88c6249d8d98ed75.tar.gz"
+filename = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75.tar.gz"
+sha256 = "61f875fb24d28c385caf7d0be4e92837cbc089d4cfdb6aef8ac3cc844f6289b7"
+size = 36231
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75"
+
+[[sources]]
+url = "https://github.com/Clownacy/clownmdemu-frontend-common/archive/4309aea5abc27e82ec296759f190dab5e75c2cb2.tar.gz"
+filename = "clownmdemu-frontend-common-4309aea5abc27e82ec296759f190dab5e75c2cb2.tar.gz"
+sha256 = "a303bc933b9abe1ac50af62d02cd30a688038a4e1a3ab52d63670d35de71356b"
+size = 19703
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clownmdemu/archive/f6af78d392f0068f4fb5ac066a7df0c1fb081e48.tar.gz"
+filename = "clownmdemu-f6af78d392f0068f4fb5ac066a7df0c1fb081e48.tar.gz"
+sha256 = "032cd3d6d1c2dd8ec8419e2b9a562f61610f8da0e0bccbaabd3ac0bc19aa90ef"
+size = 103509
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/core"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clowncommon/archive/db1bb0cfd4399e734687dd95b16183301bba828f.tar.gz"
+filename = "clowncommon-db1bb0cfd4399e734687dd95b16183301bba828f.tar.gz"
+sha256 = "f69b934762b720b4404f9a4d5e60098cd36f1fc17a5fd1d34d538abe96b11691"
+size = 3131
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/core/libraries/clowncommon"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clown68000/archive/d1fc5e36e47cf2e288d8eda4e82a1e500e8a0f92.tar.gz"
+filename = "clown68000-d1fc5e36e47cf2e288d8eda4e82a1e500e8a0f92.tar.gz"
+sha256 = "1e65c1754ca2eb5350a806db1f469a3b639bca334923c1b2b7289b97d98f286a"
+size = 45567
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/core/libraries/clown68000"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clowncommon/archive/db1bb0cfd4399e734687dd95b16183301bba828f.tar.gz"
+filename = "clowncommon-db1bb0cfd4399e734687dd95b16183301bba828f.tar.gz"
+sha256 = "f69b934762b720b4404f9a4d5e60098cd36f1fc17a5fd1d34d538abe96b11691"
+size = 3131
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/core/libraries/clown68000/libraries/clowncommon"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clownz80/archive/8217d3ff41dc180e10d38f9902ff13ba71000d61.tar.gz"
+filename = "clownz80-8217d3ff41dc180e10d38f9902ff13ba71000d61.tar.gz"
+sha256 = "8b2b2673b3fa7a63e7bf03cbc7d6a536f35abcfd463acb3a7d0d9bc7739c96ef"
+size = 25983
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/core/libraries/clownz80"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clowncommon/archive/db1bb0cfd4399e734687dd95b16183301bba828f.tar.gz"
+filename = "clowncommon-db1bb0cfd4399e734687dd95b16183301bba828f.tar.gz"
+sha256 = "f69b934762b720b4404f9a4d5e60098cd36f1fc17a5fd1d34d538abe96b11691"
+size = 3131
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/core/libraries/clownz80/libraries/clowncommon"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clowncd/archive/0b0b562f1f0a00b87403e59db665512f788bb752.tar.gz"
+filename = "clowncd-0b0b562f1f0a00b87403e59db665512f788bb752.tar.gz"
+sha256 = "961f07cdcd51e7b553ee3dbd2e0f514ac31d43eb9ec082032fe195d351cd8dc8"
+size = 187852
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/clowncd"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clowncommon/archive/8edd476301737a61870fadf43a2dd634ce40cf09.tar.gz"
+filename = "clowncommon-8edd476301737a61870fadf43a2dd634ce40cf09.tar.gz"
+sha256 = "d6d8c31497b818171b7a439716618e8a11ed9e2db29037b7a1a6e8edb342c468"
+size = 2247
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/clowncd/libraries/clowncommon"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/clownresampler/archive/916b7a7f8d9cf77d2910d9b36988bec07f25d4d3.tar.gz"
+filename = "clownresampler-916b7a7f8d9cf77d2910d9b36988bec07f25d4d3.tar.gz"
+sha256 = "2ad9124795be5760fdb21c07394483989aa4b21a5427bff8a85b5217b8f1680f"
+size = 10107337
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/clowncd/libraries/clownresampler"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/Clownacy/libchdr/archive/27fe0dd828710e4259f04e33aefd19acb512c80c.tar.gz"
+filename = "libchdr-27fe0dd828710e4259f04e33aefd19acb512c80c.tar.gz"
+sha256 = "b5535bbe4107e3109b221d5af7117a94dfd7c3d726e6aa474f0b863ebb1fb79b"
+size = 661246
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/common/clowncd/libraries/chd/libchdr"
+strip_top_folder = true
+
+[[sources]]
+url = "https://github.com/libretro/libretro-common/archive/e9a4ccc4a6b05f136ef5358218a5a94ebeccb7cb.tar.gz"
+filename = "libretro-common-e9a4ccc4a6b05f136ef5358218a5a94ebeccb7cb.tar.gz"
+sha256 = "553eb4855300a72ac00b79a69749bafa4bc35e9108f012a799901c6cfcaf17cc"
+size = 766845
+extract_dir = "clownmdemu-libretro-a4e557c73258e890fd94542d88c6249d8d98ed75/libretro-common"
+strip_top_folder = true
+
+[dependencies]
+host = ["make"]
+run = ["libretro-core-info"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = ["sh ${PORTS}/helpers/libretro-core.sh build ${SYSROOT} ${JOBS} . GIT_VERSION=' a4e557c'"]
+install = ["sh ${PORTS}/helpers/libretro-core.sh install ${STAGE}${PREFIX} clownmdemu_libretro.so"]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/clownmdemu_libretro.so"]

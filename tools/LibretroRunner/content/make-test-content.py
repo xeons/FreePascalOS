@@ -19,15 +19,16 @@
 Test programs for the emulator cores (scripts/test-libretro-cores.py),
 made from source here rather than downloaded: each is a few
 instructions of the system's processor, written out as machine code with
-comments, that puts colours on the screen (and a tone in the speaker
+comments (the TIC-80's is a Lua program), that puts colours on the screen (and a tone in the speaker
 where that is simple), and then loops. They need no firmware and carry
 no one's code or data but this file's (no logos, no boot code).
 
     make-test-content.py FOLDER
 
 writes atari2600.a26, atari7800.a78, pcengine.pce, snes.sfc,
-genesis.md, wonderswan.ws, neogeopocket.ngc, dos.com, playstation.exe
-and nintendods.nds into FOLDER.
+genesis.md, wonderswan.ws, neogeopocket.ngc, dos.com, playstation.exe,
+nintendods.nds, nintendo64.z64 and tic80.tic (a TIC-80 cart in Lua)
+into FOLDER.
 """
 
 import os
@@ -376,6 +377,115 @@ def nintendo_ds():
     return bytes(rom)
 
 
+def nintendo_64():
+    """A Nintendo 64 cartridge. Its boot code (the part of a ROM the
+    console runs first, from the RSP's data memory at $A4000040; none of
+    the console's own is in it, emulators start any cartridge's) copies
+    the program at $1000 into RDRAM at the header's entry point,
+    $80000400, by the peripheral interface's DMA and jumps there, as a
+    game's does. The program sets the video interface to 320x240 in
+    16-bit colour from a framebuffer at $00100000, writes a display list
+    into RDRAM and starts the RDP on it through the DP registers, which
+    fills four bands of colour into that framebuffer; then a loop."""
+    def lui(register, value):
+        return 0x3c000000 | register << 16 | value
+
+    def ori(target, source, value):
+        return 0x34000000 | source << 21 | target << 16 | value
+
+    def store_word(register, offset, base):
+        return 0xac000000 | base << 21 | register << 16 | offset
+
+    def store_all(base, address, values):
+        """base = address's upper half; values (offset, word) stored."""
+        words = [lui(base, address >> 16)]
+        for offset, value in values:
+            words += [lui(t1, value >> 16), ori(t1, t1, value & 0xffff), store_word(t1, offset, base)]
+        return words
+
+    t0, t1, t2 = 8, 9, 10
+    framebuffer, display_list = 0x00100000, 0x00200000
+    video = [
+        (0x04, framebuffer),                   # origin
+        (0x08, 320),                           # width
+        (0x0c, 2),                             # interrupt at line 2
+        (0x14, 0x03e52239),                    # burst (NTSC)
+        (0x18, 0x0000020d),                    # 525 lines
+        (0x1c, 0x00000c15),                    # line length
+        (0x20, 0x0c150c15),                    # leap
+        (0x24, 0x006c02ec),                    # horizontal video start and end
+        (0x28, 0x002501ff),                    # vertical video start and end
+        (0x2c, 0x000e0204),                    # vertical burst
+        (0x30, 0x00000200),                    # x scale 320/640
+        (0x34, 0x00000400),                    # y scale 240/240
+        (0x00, 0x00003302),                    # 16-bit colour, pixels replicated: on
+    ]
+    commands = [
+        (0x3f10013f, framebuffer),             # colour image: RGBA 16-bit, 320 wide
+        (0x2d000000, 320 << 2 << 12 | 240 << 2),   # scissor 0,0 - 320,240
+        (0x2f300000, 0x00000000),              # other modes: fill
+    ]
+    for band, color in enumerate((0xf801, 0x07c1, 0x003f, 0xffff)):   # red, green, blue, white
+        top, bottom = band * 60, band * 60 + 59
+        commands += [(0x27000000, 0),           # sync pipe
+                     (0x37000000, color << 16 | color),
+                     (0x36000000 | 319 << 2 << 12 | bottom << 2, top << 2)]
+    commands += [(0x29000000, 0)]              # sync full
+    command_words = [word for command in commands for word in command]
+    words = store_all(t0, 0xa4400000, video)
+    words += store_all(t2, 0xa0000000 | display_list, [(index * 4, word) for index, word in enumerate(command_words)])
+    words += store_all(t0, 0xa4100000, [(0x0c, 0x00000001),            # DP: commands from RDRAM
+                                         (0x00, display_list),
+                                         (0x04, display_list + len(command_words) * 4)])
+    words += [0x1000ffff, 0]                   # b *; nop
+    program = b''.join(struct.pack('>I', word) for word in words)
+
+    def load_word(register, offset, base):
+        return 0x8c000000 | base << 21 | register << 16 | offset
+
+    boot = store_all(t0, 0xa4600000, [(0x00, 0x00000400),      # PI: to RDRAM $400
+                                      (0x04, 0x10001000),      # from the cartridge's $1000
+                                      (0x0c, len(program) - 1)])  # the length - 1, DMA started
+    boot += [load_word(t1, 0x10, t0),          # PI status
+             0x30000000 | t1 << 21 | t1 << 16 | 3,   # andi t1, t1, 3 (DMA or I/O busy)
+             0x14000000 | t1 << 21 | 0xfffd,  # bnez t1, back to the load
+             0,
+             lui(t0, 0x8000), ori(t0, t0, 0x0400),
+             0x00000008 | t0 << 21,            # jr t0
+             0]
+    rom = bytearray(0x100000)
+    struct.pack_into('>IIII', rom, 0, 0x80371240, 0x0000000f, 0x80000400, 0x0000144c)
+    rom[0x20:0x34] = b'FREEPASCALOS TEST   '
+    rom[0x3b:0x3f] = b'NFPE'                   # cartridge, game id FP, North America
+    code = b''.join(struct.pack('>I', word) for word in boot)
+    assert len(code) <= 0x1000 - 0x40
+    rom[0x40:0x40 + len(code)] = code
+    rom[0x1000:0x1000 + len(program)] = program
+    return bytes(rom)
+
+
+def tic80_cart():
+    """A TIC-80 cart: its chunks (a byte of type and bank, two of size,
+    one reserved) - the default palette and waveforms, then a Lua
+    program that draws colour bars, a circle that grows and shrinks and
+    a line of text each frame, and plays a note of sound effect 0."""
+    code = (b'-- title: libretro-run test\n'
+            b'-- script: lua\n'
+            b't=0\n'
+            b'function TIC()\n'
+            b' if t==0 then sfx(0,"C-4",-1,0,15) end\n'
+            b' cls(0)\n'
+            b' for i=0,15 do rect(i*15,0,15,48,i) end\n'
+            b' circ(120,84,12+t%16,12)\n'
+            b' print("FreePascalOS",84,120,4)\n'
+            b' if btn(4) then rect(0,128,240,8,6) end\n'
+            b' t=t+1\n'
+            b'end\n')
+    def chunk(kind, data, bank=0):
+        return bytes([kind | bank << 5]) + little16(len(data)) + b'\0' + data
+    return chunk(17, b'') + chunk(5, code)
+
+
 PROGRAMS = {
     'atari2600.a26': atari2600,
     'atari7800.a78': atari7800,
@@ -387,6 +497,8 @@ PROGRAMS = {
     'dos.com': dos_program,
     'playstation.exe': playstation,
     'nintendods.nds': nintendo_ds,
+    'nintendo64.z64': nintendo_64,
+    'tic80.tic': tic80_cart,
 }
 
 

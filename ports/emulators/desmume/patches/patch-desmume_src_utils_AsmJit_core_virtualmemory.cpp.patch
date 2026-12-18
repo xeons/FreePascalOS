@@ -1,0 +1,25 @@
+--- a/desmume/src/utils/AsmJit/core/virtualmemory.cpp
++++ b/desmume/src/utils/AsmJit/core/virtualmemory.cpp
+@@ -110,6 +110,10 @@
+ 
+ #if defined(ASMJIT_POSIX)
+ 
++#if defined(__freepascalos__)
++#include <freepascalos/memory-policy.h>
++#endif
++
+ // MacOS uses MAP_ANON instead of MAP_ANONYMOUS.
+ #if !defined(MAP_ANONYMOUS)
+ # define MAP_ANONYMOUS MAP_ANON
+@@ -139,6 +143,11 @@
+   size_t msize = IntUtil::roundUp<size_t>(length, vm().pageSize);
+   int protection = PROT_READ | PROT_WRITE | (canExecute ? PROT_EXEC : 0);
+ 
++#if defined(__freepascalos__)
++  // Pages both writable and executable are the program's to ask for.
++  if (canExecute && fpos_allow_writable_code() != 0)
++    return NULL;
++#endif
+   void* mbase = ::mmap(NULL, msize, protection, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+   if (mbase == MAP_FAILED)
+     return NULL;

@@ -1,0 +1,20 @@
+--- a/vendor/gravity/src/utils/gravity_utils.c
++++ b/vendor/gravity/src/utils/gravity_utils.c
+@@ -14,7 +14,7 @@
+ #include <assert.h>
+ #include <sys/stat.h>
+ 
+-#if defined(__linux)
++#if defined(__linux) || defined(__freepascalos__)
+ #include <sys/time.h>
+ #endif
+ #if defined(__MACH__)
+@@ -62,7 +62,7 @@
+     value = (t / info.denom) * info.numer;
+     value += (t % info.denom) * info.numer / info.denom;
+     
+-    #elif defined(__linux)
++    #elif defined(__linux) || defined(__freepascalos__)
+     struct timespec ts;
+     int                r;
+     

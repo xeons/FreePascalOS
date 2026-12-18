@@ -19,6 +19,7 @@
 # SPDX has none).
 
 0BSD
+AGPL-3.0-or-later
 Apache-2.0
 Artistic-2.0
 BSD-2-Clause
@@ -44,6 +45,7 @@ OFL-1.1
 PSF-2.0
 Unicode-3.0
 Unlicense
+libpng-2.0
 X11
 Zlib
 blessing          # SQLite's public domain dedication with a blessing

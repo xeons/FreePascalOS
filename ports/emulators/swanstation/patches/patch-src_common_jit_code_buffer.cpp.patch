@@ -1,0 +1,59 @@
+--- a/src/common/jit_code_buffer.cpp
++++ b/src/common/jit_code_buffer.cpp
+@@ -19,6 +19,12 @@
+ #include <libkern/OSCacheControl.h>
+ #endif
+ 
++#if defined(__freepascalos__)
++// The recompiler writes code into pages it also runs (read, write and
++// execute at once), which the system allows a program that asks.
++#include <freepascalos/memory-policy.h>
++#endif
++
+ JitCodeBuffer::JitCodeBuffer() = default;
+ 
+ JitCodeBuffer::~JitCodeBuffer()
+@@ -36,14 +42,20 @@
+   m_code_ptr = static_cast<uint8_t*>(VirtualAlloc(nullptr, m_total_size, MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+   if (!m_code_ptr)
+     return false;
+-#elif defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(__HAIKU__) || defined(__FreeBSD__)
++#elif (defined(__linux__) || defined(__freepascalos__)) || defined(__ANDROID__) || defined(__APPLE__) || defined(__HAIKU__) || defined(__FreeBSD__)
+   int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+ #if defined(__APPLE__) && defined(__aarch64__)
+   // MAP_JIT and toggleable write protection is required on Apple Silicon.
+   flags |= MAP_JIT;
+ #endif
+ 
++#if defined(__freepascalos__)
++  if (fpos_allow_writable_code() != 0)
++    return false;
++#endif
+   m_code_ptr = static_cast<uint8_t*>(mmap(nullptr, m_total_size, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0));
++  if (m_code_ptr == MAP_FAILED)
++    m_code_ptr = nullptr;
+   if (!m_code_ptr)
+     return false;
+ #else
+@@ -87,7 +99,11 @@
+ 
+   m_code_ptr = static_cast<uint8_t*>(buffer);
+   m_old_protection = static_cast<uint32_t>(old_protect);
+-#elif defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(__HAIKU__) || defined(__FreeBSD__)
++#elif (defined(__linux__) || defined(__freepascalos__)) || defined(__ANDROID__) || defined(__APPLE__) || defined(__HAIKU__) || defined(__FreeBSD__)
++#if defined(__freepascalos__)
++  if (fpos_allow_writable_code() != 0)
++    return false;
++#endif
+   if (mprotect(buffer, size, PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
+     return false;
+ 
+@@ -129,7 +145,7 @@
+   {
+ #if defined(_WIN32)
+     VirtualFree(m_code_ptr, 0, MEM_RELEASE);
+-#elif defined(__linux__) || defined(__ANDROID__) || defined(__APPLE__) || defined(__HAIKU__) || defined(__FreeBSD__)
++#elif (defined(__linux__) || defined(__freepascalos__)) || defined(__ANDROID__) || defined(__APPLE__) || defined(__HAIKU__) || defined(__FreeBSD__)
+     munmap(m_code_ptr, m_total_size);
+ #endif
+   }

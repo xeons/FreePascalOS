@@ -1,0 +1,50 @@
+# PlayStation emulator (SwanStation), a libretro core.
+
+[port]
+name = "swanstation"
+version = "0.0.20261213"
+summary = "PlayStation emulator (SwanStation), a libretro core"
+description = """
+SwanStation (the libretro fork of DuckStation) emulates Sony's
+PlayStation fast and accurately, with a recompiler for the R3000A, the
+software renderer or OpenGL and Vulkan renderers at higher internal
+resolutions (the frontend gives the context), and PGXP. It carries the
+free OpenBIOS (PCSX-Redux's), which boots homebrew programs; games want
+the console's BIOS (scph5501.bin and the others) in the system folder.
+A libretro core: a frontend (RetroArch) loads
+/usr/local/lib/libretro/swanstation_libretro.so to play its files (exe, psexe, cue, bin, img, iso, chd, pbp, m3u).
+"""
+homepage = "https://github.com/libretro/swanstation"
+license = "GPL-3.0-or-later AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND Apache-2.0"
+license_files = ["LICENSE", "dep/openbios/LICENSE.txt", "dep/libchdr/LICENSE.txt", "dep/vixl/LICENCE",
+    "dep/xbyak/COPYRIGHT", "dep/xxhash/LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["emulators"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No releases: a pinned commit's archive, versioned 0.0.DATE of that commit."
+
+[[sources]]
+url = "https://github.com/libretro/swanstation/archive/c79458aa0b1ec2b19705e4d1f2a9971db9b2590e.tar.gz"
+filename = "swanstation-c79458aa0b1ec2b19705e4d1f2a9971db9b2590e.tar.gz"
+sha256 = "3d26764ff42abfb1bc4a678eb59db4cdc92baa66569d8041f0ad0400f6b5b0e2"
+size = 8970622
+extract_dir = "swanstation-c79458aa0b1ec2b19705e4d1f2a9971db9b2590e"
+
+[dependencies]
+host = ["cmake", "ninja"]
+run = ["libretro-core-info", "mesa"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+]
+
+[install]
+files = [{ from = "swanstation_libretro.so", to = "lib/libretro/swanstation_libretro.so", mode = "0755" }]
+
+[test]
+system = ["test -f /usr/local/lib/libretro/swanstation_libretro.so"]

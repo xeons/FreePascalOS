@@ -1,0 +1,11 @@
+--- a/desmume/src/wifi.cpp
++++ b/desmume/src/wifi.cpp
+@@ -70,7 +70,7 @@
+ #if defined(_WIN32)
+ #include "winpcap/pcap.h"
+ #elif defined(HAVE_LIBNX) || defined(__IOS__) || defined(ANDROID) || defined(GEKKO) || defined(_3DS) \
+-|| defined(__EMSCRIPTEN__) || defined(WEBOS)
++|| defined(__EMSCRIPTEN__) || defined(WEBOS) || defined(__freepascalos__) // no packet capture
+ #define NO_PCAP
+ typedef void* pcap_pkthdr;
+ #else
