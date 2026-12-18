@@ -71,6 +71,7 @@ static const struct test_group groups[] = {
 	{"epoll", test_epoll},
 	{"inotify", test_inotify},
 	{"allocation failure", test_allocation_failure},
+	{"aligned allocation", test_aligned_allocation},
 	{"vm support", test_vm_support},
 	{"system extras", test_system_extras},
 };

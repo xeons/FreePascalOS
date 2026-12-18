@@ -1,4 +1,4 @@
-diff -ruN a/abis/linux/statvfs.h b/abis/linux/statvfs.h
+diff -ruN --no-dereference a/abis/linux/statvfs.h b/abis/linux/statvfs.h
 --- a/abis/linux/statvfs.h
 +++ b/abis/linux/statvfs.h
 @@ -39,7 +39,7 @@
@@ -19,7 +19,7 @@ diff -ruN a/abis/linux/statvfs.h b/abis/linux/statvfs.h
  
  #endif /* _ABIBITS_STATVFS_H */
  
-diff -ruN a/options/ansi/generic/stdio.cpp b/options/ansi/generic/stdio.cpp
+diff -ruN --no-dereference a/options/ansi/generic/stdio.cpp b/options/ansi/generic/stdio.cpp
 --- a/options/ansi/generic/stdio.cpp
 +++ b/options/ansi/generic/stdio.cpp
 @@ -2538,3 +2538,11 @@
@@ -34,3 +34,56 @@ diff -ruN a/options/ansi/generic/stdio.cpp b/options/ansi/generic/stdio.cpp
 +		FILE *__restrict f);
 +[[gnu::alias("fgetpos")]] int fgetpos64(FILE *__restrict f, fpos_t *__restrict out);
 +[[gnu::alias("fsetpos")]] int fsetpos64(FILE *f, const fpos_t *pos);
+diff -ruN --no-dereference a/options/posix/generic/fcntl.cpp b/options/posix/generic/fcntl.cpp
+--- a/options/posix/generic/fcntl.cpp
++++ b/options/posix/generic/fcntl.cpp
+@@ -72,3 +72,4 @@
+ }
+ 
+ [[gnu::alias("open")]] int open64(const char *pathname, int flags, ...);
++[[gnu::alias("openat")]] int openat64(int dirfd, const char *pathname, int flags, ...);
+diff -ruN --no-dereference a/options/posix/generic/sys-stat.cpp b/options/posix/generic/sys-stat.cpp
+--- a/options/posix/generic/sys-stat.cpp
++++ b/options/posix/generic/sys-stat.cpp
+@@ -142,3 +142,4 @@
+ }
+ 
+ [[gnu::alias("fstat")]] int fstat64(int fd, struct stat64 *result);
++[[gnu::alias("fstatat")]] int fstatat64(int dirfd, const char *path, struct stat64 *result, int flags);
+diff -ruN --no-dereference a/options/posix/include/bits/posix/posix_stdio.h b/options/posix/include/bits/posix/posix_stdio.h
+--- a/options/posix/include/bits/posix/posix_stdio.h
++++ b/options/posix/include/bits/posix/posix_stdio.h
+@@ -50,6 +50,11 @@
+ int fseeko64(FILE *__stream, off64_t __offset, int __whence);
+ off64_t ftello64(FILE *__stream);
+ FILE *fopen64(const char *__restrict __filename, const char *__restrict __mode);
++typedef fpos_t fpos64_t;
++FILE *freopen64(const char *__restrict __filename, const char *__restrict __mode, FILE *__restrict __stream);
++FILE *tmpfile64(void);
++int fgetpos64(FILE *__restrict __stream, fpos64_t *__restrict __position);
++int fsetpos64(FILE *__stream, const fpos64_t *__position);
+ #endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ __attribute__((format(__printf__, 2, 3))) int dprintf(int __fd, const char *__format, ...);
+diff -ruN --no-dereference a/options/posix/include/fcntl.h b/options/posix/include/fcntl.h
+--- a/options/posix/include/fcntl.h
++++ b/options/posix/include/fcntl.h
+@@ -52,6 +52,7 @@
+ int open(const char *__path, int __flags, ...);
+ #if defined(_LARGEFILE64_SOURCE)
+ int open64(const char *__path, int __flags, ...);
++int openat64(int __dirfd, const char *__path, int __flags, ...);
+ #endif /* defined(_LARGEFILE64_SOURCE) */
+ int openat(int __dirfd, const char *__path, int __flags, ...);
+ int posix_fadvise(int __fd, off_t __offset, off_t __size, int __advice);
+diff -ruN --no-dereference a/options/posix/include/sys/stat.h b/options/posix/include/sys/stat.h
+--- a/options/posix/include/sys/stat.h
++++ b/options/posix/include/sys/stat.h
+@@ -39,6 +39,7 @@
+ #if defined(_DEFAULT_SOURCE) || defined(_LARGEFILE64_SOURCE)
+ int fstat64(int __fd, struct stat64 *__result);
+ int lstat64(const char *__restrict __pathname, struct stat64 *__restrict __buf);
++int fstatat64(int __dirfd, const char *__restrict __pathname, struct stat64 *__restrict __buf, int __flags);
+ #endif
+ 
+ #endif /* !__MLIBC_ABI_ONLY */

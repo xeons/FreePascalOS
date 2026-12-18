@@ -393,7 +393,14 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   W^X holds: anonymous memory never becomes executable without
   `CallSetMemoryPolicy`, nor writable and executable at once without
   its `MemoryPolicyAllowWritableCode` (a JIT's code cache); a file
-  mapped executable needs no permission.
+  mapped executable needs no permission. `mprotect` reaches a program's
+  or library's own pages too (its data, its zero-filled bss, its code
+  copied on write), as on Linux, by the same rules - an emulator that
+  keeps its recompiler's code cache in a static array makes that
+  executable (Mupen64Plus); an image's shared pages stay as loaded.
+  `<freepascalos/memory-policy.h>` adds to the policy; a library that
+  set `CallSetMemoryPolicy` outright would take away what the program
+  asked for (Mesa's llvmpipe did, until its patch used the header).
 - **Limits and usage** (`resources.cpp`): `getrlimit`/`setrlimit` over
   the kernel's limits, `getrusage` (`RUSAGE_SELF`, `RUSAGE_THREAD`,
   `RUSAGE_CHILDREN`) and `times` over `CallGetResourceUsage`;
@@ -427,9 +434,20 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   both.
 - **NULL and large file leftovers**: `NULL` is GCC's `__null` in C++ as
   with glibc's headers, so code that passes it where an integer goes
-  compiles as on Linux (patch 0018). `struct statvfs64` and `tmpfile64`,
-  `freopen64`, `fgetpos64` and `fsetpos64` complete patch 0016's set
-  (patch 0017).
+  compiles as on Linux (patch 0018). `struct statvfs64`, `fpos64_t`,
+  `tmpfile64`, `freopen64`, `fgetpos64`, `fsetpos64`, `openat64` and
+  `fstatat64` complete patch 0016's set (patch 0017).
+- **Aligned allocations**: `posix_memalign`, `aligned_alloc` and
+  `memalign` honour any power-of-two alignment. mlibc's slab allocator
+  (frigg's) aligns a slab object to its bucket's size but a large object
+  only to a page, and posix_memalign hoped for the best (it panicked
+  when Mupen64Plus-Next asked for its 512 MiB memory map aligned to
+  64 KiB);
+  `toolchain/patches/frigg/0001` gives the pool `allocate_aligned`,
+  which places a large object's header on the superblock below an
+  aligned address, and patch 0020 calls it. ctest's "aligned allocation"
+  group checks alignments from 16 bytes to 4 MiB with sizes up to
+  3 MiB.
 - **Programs that make code** (JITs, emulators' recompilers): a process
   may not write and run the same memory unless it asks
   (`FPOS_CALL_SET_MEMORY_POLICY`); `<freepascalos/memory-policy.h>` has

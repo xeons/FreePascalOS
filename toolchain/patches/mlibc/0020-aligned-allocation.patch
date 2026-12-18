@@ -1,0 +1,21 @@
+diff -ruN a/options/ansi/generic/stdlib.cpp b/options/ansi/generic/stdlib.cpp
+--- a/options/ansi/generic/stdlib.cpp
++++ b/options/ansi/generic/stdlib.cpp
+@@ -607,11 +607,15 @@
+ 		return EINVAL;
+ 	if(allocation_too_large(size))
+ 		return ENOMEM;
++#if !MLIBC_DEBUG_ALLOCATOR
++	// Any power of two: slab objects are aligned to their size, large
++	// objects placed on the alignment asked for.
++	auto p = getAllocator().allocate_aligned(align, size);
++#else
+ 	auto p = getAllocator().allocate(frg::max(align, size));
++#endif
+ 	if(!p)
+ 		return ENOMEM;
+-	// Hope that the alignment was respected. This works on the current allocator.
+-	// TODO: Make the allocator alignment-aware.
+ 	__ensure(!(reinterpret_cast<uintptr_t>(p) & (align - 1)));
+ 	*out = p;
+ 	return 0;

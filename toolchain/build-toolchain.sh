@@ -109,7 +109,7 @@ done_step() { [ -f "$STAMPS/$1" ]; }
 # What mlibc is built from: its patches and the sysdeps as copied, the
 # generated header included.
 mlibc_inputs_checksum() {
-  { cat "$ROOT/toolchain/patches/mlibc"/*.patch 2> /dev/null
+  { cat "$ROOT/toolchain/patches/mlibc"/*.patch "$ROOT/toolchain/patches/frigg"/*.patch 2> /dev/null
     find "$SRC/$MLIBC/sysdeps/freepascalos" -type f -print0 2> /dev/null | sort -z | xargs -0 -r cat
   } | sha256sum | cut -d ' ' -f 1
 }
@@ -237,6 +237,9 @@ step_unpack() {
     if [ -d "$SRC/$MLIBC/subprojects/packagefiles/$name" ]; then
       cp -r "$SRC/$MLIBC/subprojects/packagefiles/$name/." "$SRC/$MLIBC/subprojects/$name/"
     fi
+    # Our changes to a subproject (toolchain/patches/frigg: the slab
+    # allocator's aligned allocations).
+    apply_patches "$SRC/$MLIBC/subprojects/$name" "$name"
   done
 }
 

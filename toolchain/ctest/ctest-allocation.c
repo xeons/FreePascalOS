@@ -82,3 +82,36 @@ void test_allocation_failure(void) {
 		free(after);
 	}
 }
+
+/* Aligned allocations of every kind the allocator has: small ones (a slab
+   object of a bucket at least the alignment), alignments above a page
+   with small and large sizes, and above the allocator's 256 KiB
+   superblock (toolchain/patches/frigg/0001); each written whole, grown
+   by realloc and freed. */
+static void check_aligned(size_t alignment, size_t size) {
+	void *block = NULL;
+	int error = posix_memalign(&block, alignment, size);
+	CHECK(error == 0 && block && ((uintptr_t)block & (alignment - 1)) == 0,
+	      "posix_memalign(%zu, %zu): %d, %p", alignment, size, error, block);
+	if (error || !block)
+		return;
+	memset(block, 0x5a, size);
+	unsigned char *grown = realloc(block, size * 2);
+	CHECK(grown && grown[0] == 0x5a && grown[size - 1] == 0x5a, "realloc of the %zu-aligned block", alignment);
+	free(grown ? grown : block);
+}
+
+void test_aligned_allocation(void) {
+	static const size_t alignments[] = {16, 64, 4096, 8192, 65536, 262144, 1 << 20, 4 << 20};
+	static const size_t sizes[] = {1, 100, 5000, 40000, 300000, 3 << 20};
+	for (size_t a = 0; a < sizeof(alignments) / sizeof(alignments[0]); a++)
+		for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++)
+			check_aligned(alignments[a], sizes[s]);
+	void *block = aligned_alloc(32768, 65536);
+	CHECK(block && ((uintptr_t)block & 32767) == 0, "aligned_alloc(32768, 65536)");
+	free(block);
+	/* The heap goes on after them. */
+	char *after = malloc(1 << 20);
+	CHECK(after != NULL, "malloc after the aligned blocks");
+	free(after);
+}
