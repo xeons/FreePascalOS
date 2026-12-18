@@ -71,6 +71,9 @@ procedure HalDescribeTimers(out Description: TTimerDescription);
 
 procedure HalEndOfInterrupt;
 procedure HalRequestSoftwareInterrupt(Level: TPriorityLevel);
+{ Never needed here: the GIC's mask is never behind the level
+  (ArchPriorityRegisterMayBeStale is False). }
+procedure HalRaiseInterruptAgain(Vector: Byte);
 function HalClockInterruptVector: Byte;
 function HalDispatchInterruptVector: Byte;
 
@@ -274,6 +277,13 @@ begin
     KernelPanicWithCode(PanicInvalidPriorityLevel,
       'software interrupts are only supported at dispatch level', Level, 0, 0, 0);
   SendSoftwareInterruptToSelf(SoftwareInterruptDispatch);
+end;
+
+procedure HalRaiseInterruptAgain(Vector: Byte);
+begin
+  KernelPanicWithCode(PanicInvalidPriorityLevel,
+    'an interrupt was held on a processor whose mask follows its level',
+    Vector, 0, 0, 0);
 end;
 
 function HalClockInterruptVector: Byte;

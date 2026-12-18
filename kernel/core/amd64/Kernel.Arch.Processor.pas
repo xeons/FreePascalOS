@@ -44,6 +44,7 @@ uses
   Kernel.Arch.DescriptorTables,
   Kernel.Arch.InterruptTable,
   Kernel.Arch.ProcessorBlock,
+  Kernel.Arch.PriorityLevel,
   Kernel.Processors,
   Debug.Output;
 
@@ -105,6 +106,7 @@ begin
   InitializeBootDescriptorTables(Processor^.DescriptorTables);
   { After the segment registers were reloaded (which clears GS). }
   ArchSetProcessorBlock(Processor);
+  ArchKeepPriorityLevelInProcessorBlocks;
   MarkProcessorBlocksReady;
   InitializeInterruptTable;
 end;

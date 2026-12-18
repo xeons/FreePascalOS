@@ -44,6 +44,7 @@ const
   ProcessorRunningThreadOffset = 8;
   ProcessorSystemCallStackOffset = 16;
   ProcessorUserStackScratchOffset = 24;
+  ProcessorPriorityLevelOffset = 32;
 
 { Makes Block the current processor's block (GS base), with the user's
   GS base 0. Call once per processor, after its segment registers were

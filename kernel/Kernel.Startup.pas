@@ -83,6 +83,7 @@ uses
   Kernel.ObjectNamespaceSelfTest,
   Kernel.EventDescriptorSelfTest,
   Kernel.SynchronizationSelfTest,
+  Kernel.HeldInterruptSelfTest,
   Kernel.SchedulerLatencySelfTest,
   Kernel.ProcessorTopology,
   Power.HardwareFeedback,
@@ -439,6 +440,7 @@ begin
   RunBroadcastSelfTest;
   RunMemorySelfTests;
   RunSynchronizationSelfTests;
+  RunHeldInterruptSelfTest;
   RunObjectNamespaceSelfTests;
   RunEventDescriptorSelfTests;
   RunSchedulerLatencySelfTests;

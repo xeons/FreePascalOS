@@ -71,8 +71,16 @@ type
       thread's), and where it parks the user stack pointer meanwhile. }
     SystemCallStack: QWord;
     UserStackScratch: QWord;
+    { The processor's priority level (its low byte; Kernel.Arch.
+      PriorityLevel on x86-64, where CR8 only masks). }
+    PriorityLevel: QWord;
 
     { --- Everything else --- }
+    { Interrupts that came in at or below the processor's level (a
+      hypervisor that brought back an old CR8 let them through), one bit
+      per vector, raised again once the level is below theirs
+      (Kernel.Interrupts). Interrupts disabled while used. }
+    HeldInterrupts: array[0..3] of QWord;
     { 0 for the boot processor, then in the order they started. }
     Index: LongWord;
     { The interrupt controller's id, used to send it interrupts. }
