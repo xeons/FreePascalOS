@@ -35,3 +35,9 @@ freedoom with doomgeneric
 # building projects with the native compiler (ports/devel/lazarus); not on
 # the Raspberry Pi's RAM disk.
 lazarus on x86_64
+# GLFW (windows, OpenGL contexts and input for games, LWJGL's) and
+# OpenAL Soft (positional audio) on the system's display server and
+# sound, with their tests (glfwtest, altest). Skipped without the C
+# toolchain.
+glfwdemos
+aldemos

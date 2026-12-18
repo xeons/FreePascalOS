@@ -729,6 +729,7 @@ test: docs-check unicode-test runtime-text-test c-abi-check c-abi-layout-test c-
 	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # The architecture notes' index (docs/Architecture.md) lists every section
@@ -766,6 +767,13 @@ logging-reboot-test: esp $(SYSTEM_DISK)
 .PHONY: lcl-test
 lcl-test: esp $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# GLFW and OpenAL Soft as games (LWJGL's) use them: glfwtest's contexts
+# and a window driven with keys and the pointer, altest's sound heard on
+# the output's monitor and captured; also run by make test.
+.PHONY: game-libraries-test
+game-libraries-test: esp $(SYSTEM_DISK)
+	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The Media Player in the graphical session on clips the host's ffmpeg
 # makes (scripts/make-media-clips.py into build/media-clips): pictures,
