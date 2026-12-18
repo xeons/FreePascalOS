@@ -1947,13 +1947,18 @@ var
   Target: PParentAndName;
   Existing: PNode;
   Created: PNode;
+  Information: TNodeInformation;
 begin
   Target := PParentAndName(AllocateKernelMemory(SizeOf(TParentAndName)));
   if Target = nil then
     Exit(StatusOutOfMemory);
 
   Result := BeginNameOperation(Path, Target);
-  if Result = StatusSuccess then
+  { The list of volumes and a volume's root have no parent to create
+    them in, but they exist: mkdir -p and the like walk through them. }
+  if (Result = StatusInvalidPath) and (GetLinkInformation(Path, Information) = StatusSuccess) then
+    Result := StatusAlreadyExists
+  else if Result = StatusSuccess then
   begin
     Result := LookupAndIntern(Target^.Parent, @Target^.Name[0], Existing);
     if Result = StatusSuccess then

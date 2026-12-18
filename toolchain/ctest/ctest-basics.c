@@ -197,6 +197,11 @@ void test_files(void) {
 		"stat");
 	CHECK((status.st_mode & 0777) == 0600, "mode %o", (unsigned)(status.st_mode & 0777));
 	CHECK(mkdir("/tmp/ctest-dir/inner", 0755) == 0, "mkdir inner");
+	CHECK(mkdir("/tmp/ctest-dir/inner", 0755) < 0 && errno == EEXIST, "mkdir of a folder that exists");
+	/* The root, the list of volumes and a volume's root exist too (mkdir -p
+	   walks through them). */
+	CHECK(mkdir("/", 0755) < 0 && errno == EEXIST, "mkdir /: %s", strerror(errno));
+	CHECK(mkdir("/volumes", 0755) < 0 && errno == EEXIST, "mkdir /volumes: %s", strerror(errno));
 
 	int dirfd = open("/tmp/ctest-dir", O_RDONLY | O_DIRECTORY);
 	CHECK(dirfd >= 0, "open directory: %s", strerror(errno));
