@@ -50,7 +50,8 @@ MLIBC_SYSDEPS_DIRECTORY := toolchain/mlibc/sysdeps/freepascalos
 # whose FPOS_/fpos_ names must be declared.
 C_ABI_HAND_WRITTEN_HEADERS := $(MLIBC_SYSDEPS_DIRECTORY)/include/freepascalos/syscall.h \
 	$(MLIBC_SYSDEPS_DIRECTORY)/include/freepascalos/windowing.h \
-	$(MLIBC_SYSDEPS_DIRECTORY)/include/freepascalos/gamepads.h
+	$(MLIBC_SYSDEPS_DIRECTORY)/include/freepascalos/gamepads.h \
+	$(MLIBC_SYSDEPS_DIRECTORY)/include/freepascalos/memory-policy.h
 C_ABI_USERS = $(shell find $(MLIBC_SYSDEPS_DIRECTORY) ports toolchain/ctest -type f \
 	\( -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.hpp' \) | sort)
 C_ABI_WARNINGS := -Wall -Wextra -Werror -pedantic
@@ -64,7 +65,7 @@ $(C_ABI_HEADER): $(C_HEADER_GENERATOR) $(C_ABI_SOURCES)
 
 c-abi-check: $(C_ABI_HEADER)
 	@mkdir -p $(C_HEADERS_DIRECTORY)
-	@printf '#include <freepascalos/syscall.h>\n#include <freepascalos/windowing.h>\n#include <freepascalos/gamepads.h>\n' > $(C_HEADERS_DIRECTORY)/syscall-user.c
+	@printf '#include <freepascalos/syscall.h>\n#include <freepascalos/windowing.h>\n#include <freepascalos/gamepads.h>\n#include <freepascalos/memory-policy.h>\n' > $(C_HEADERS_DIRECTORY)/syscall-user.c
 	$(HOST_CC) -std=c11 $(C_ABI_WARNINGS) -fsyntax-only -I$(C_ABI_INCLUDE) -I$(MLIBC_SYSDEPS_DIRECTORY)/include \
 		$(C_HEADERS_DIRECTORY)/syscall-user.c
 	$(HOST_CXX) -std=c++20 $(C_ABI_WARNINGS) -fsyntax-only -I$(C_ABI_INCLUDE) -I$(MLIBC_SYSDEPS_DIRECTORY)/include \
