@@ -39,6 +39,8 @@ Zlib
 blessing          # SQLite's public domain dedication with a blessing
 bzip2-1.0.6
 curl
+AML-glslang       # NVIDIA's preprocessor licence in glslang: use, modify and redistribute, in source or binary form, keeping the notice
+MIT-Khronos-old   # MIT with Khronos's note that modified files may not reflect its standards
 FTL               # the FreeType Project licence: binaries must say they are based in part on the FreeType Team's work (in the package's description and licence files)
 
 exception Autoconf-exception-3.0

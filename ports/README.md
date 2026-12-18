@@ -102,6 +102,7 @@ description = """Paragraphs."""
 homepage = "https://www.sqlite.org/"
 license = "blessing"             # an SPDX expression: MIT OR (GPL-2.0-or-later WITH GCC-exception-3.1)
 license_files = ["LICENSE"]      # in the source tree, or port:files/...; installed as share/licenses/NAME/
+                                 # (two of one name: by their paths, / as _)
 maintainer = "FreePascalOS ports"
 categories = ["databases"]       # the first is the folder the port is in
 status = "untested"              # tested | untested | broken

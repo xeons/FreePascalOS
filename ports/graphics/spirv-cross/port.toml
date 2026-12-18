@@ -1,0 +1,54 @@
+[port]
+name = "spirv-cross"
+version = "2026.07.06"
+revision = 0
+summary = "SPIR-V to GLSL, HLSL and MSL, and SPIR-V reflection (C API library)"
+description = """
+SPIRV-Cross parses SPIR-V shader modules, reflects over their resources
+and writes them back as GLSL, GLSL ES, HLSL, MSL or C++. This port
+builds the C API as one shared library (libspirv-cross-c-shared.so),
+which LWJGL's Spvc binding loads (as libspirv-cross.so, in LWJGL's
+folder) for Minecraft's shaders.
+"""
+homepage = "https://github.com/KhronosGroup/SPIRV-Cross"
+license = "Apache-2.0 AND MIT"
+license_files = ["LICENSE", "LICENSES/MIT.txt", "LICENSES/LicenseRef-KhronosFreeUse.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics", "devel"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+SPIRV-Cross has no release of its own: this is the commit Minecraft
+26.4's LWJGL natives were built from (6c09849f, 2026-07-06), the version
+its date. The command-line program and the static libraries are not
+built.
+"""
+
+[[sources]]
+url = "https://github.com/KhronosGroup/SPIRV-Cross/archive/6c09849fe88c48eaed08413aa022aaa136a3a057.tar.gz"
+filename = "SPIRV-Cross-6c09849fe88c48eaed08413aa022aaa136a3a057.tar.gz"
+sha256 = "b81b9956289950570953738e666a031ca32ff64e4fc925eba89f227c42109518"
+size = 2007157
+extract_dir = "SPIRV-Cross-6c09849fe88c48eaed08413aa022aaa136a3a057"
+
+[dependencies]
+host = ["cmake", "ninja"]
+provides = ["libspirv-cross"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DSPIRV_CROSS_SHARED=ON",
+    "-DSPIRV_CROSS_STATIC=OFF",
+    "-DSPIRV_CROSS_CLI=OFF",
+    "-DSPIRV_CROSS_ENABLE_TESTS=OFF",
+]
+
+[install]
+strip = true
+
+[test]
+system = ["test -f /usr/local/lib/libspirv-cross-c-shared.so.0"]

@@ -83,11 +83,11 @@ def place_extra_files(context):
         if not os.path.exists(source):
             raise StageError(f"[install] docs: {document} is missing")
         _copy_into(source, os.path.join(prefix_root, "share", "doc", port.name, os.path.basename(source)), 0o644)
-    for license_file in port.license_files:
+    for license_file, name in zip(port.license_files, license_names(port)):
         source = port.resolve_port_path(license_file, context.source_tree)
         if not os.path.exists(source):
             raise StageError(f"license_files: {license_file} is missing")
-        _copy_into(source, os.path.join(prefix_root, "share", "licenses", port.name, os.path.basename(source)), 0o644)
+        _copy_into(source, os.path.join(prefix_root, "share", "licenses", port.name, name), 0o644)
 
 
 def remove_unwanted(context):
@@ -200,6 +200,15 @@ def collect_entries(stage_root):
     return sorted(directories, key=by_path), sorted(files, key=by_path), sorted(links, key=by_path)
 
 
+def license_names(port):
+    """The licence files' names in share/licenses/NAME: their own, or, when
+    two have the same name (each bundled project's LICENSE), their paths
+    with '/' as '_'."""
+    names = [os.path.basename(path) for path in port.license_files]
+    return [name if names.count(name) == 1 else path.replace("port:", "").strip("/").replace("/", "_")
+            for name, path in zip(names, port.license_files)]
+
+
 def license_paths(port):
     prefix = port.prefix.strip("/")
-    return [f"{prefix}/share/licenses/{port.name}/{os.path.basename(path)}" for path in port.license_files]
+    return [f"{prefix}/share/licenses/{port.name}/{name}" for name in license_names(port)]

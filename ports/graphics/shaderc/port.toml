@@ -1,0 +1,90 @@
+[port]
+name = "shaderc"
+version = "2026.3"
+revision = 0
+summary = "GLSL and HLSL to SPIR-V: libshaderc and glslc, on glslang and SPIRV-Tools"
+description = """
+shaderc compiles GLSL and HLSL shaders to SPIR-V for Vulkan and OpenGL:
+libshaderc (a C API over glslang, with SPIRV-Tools's optimizer and
+validator) and glslc, its command-line compiler. This port builds
+glslang, SPIRV-Tools and the SPIR-V headers at the versions shaderc
+2026.3 names (its DEPS file) into the one shared library,
+libshaderc_shared.so, which LWJGL's Shaderc binding loads (as
+libshaderc.so, in LWJGL's folder) for Minecraft's shaders.
+"""
+homepage = "https://github.com/google/shaderc"
+license = "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND MIT AND MIT-Khronos-old AND AML-glslang AND (GPL-3.0-or-later WITH Bison-exception-2.2)"
+license_files = ["LICENSE", "third_party/glslang-168d452a4f460d24b588fed08477a81c44ee27a1/LICENSE.txt",
+    "third_party/SPIRV-Tools-b707790a898e44038547df54580022fc1cf89c3d/LICENSE",
+    "third_party/SPIRV-Headers-29981f65241605e08b0ede4cfeb999fe3b723c6a/LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["graphics", "devel"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+glslang's parser is Bison's output (glslang_tab.cpp), under the GPL with
+Bison's exception, which lets it be used under any terms. glslang's and
+SPIRV-Tools's own programs, static libraries and headers are not
+installed; libshaderc_shared.so carries them.
+"""
+
+[[sources]]
+url = "https://github.com/google/shaderc/archive/refs/tags/v2026.3.tar.gz"
+filename = "shaderc-v2026.3.tar.gz"
+sha256 = "ee493ccf1b3038b4ef2fe024664c5eb2dc4bcc1f6b05b33e3909de0e19c81024"
+size = 230772
+extract_dir = "shaderc-2026.3"
+
+[[sources]]
+url = "https://github.com/KhronosGroup/glslang/archive/168d452a4f460d24b588fed08477a81c44ee27a1.tar.gz"
+filename = "glslang-168d452a4f460d24b588fed08477a81c44ee27a1.tar.gz"
+sha256 = "c167b2474af06cbab93abae8249efaf88fb79a09f30488e2a24d399e4258ce7a"
+size = 4416644
+extract_dir = "shaderc-2026.3/third_party"
+
+[[sources]]
+url = "https://github.com/KhronosGroup/SPIRV-Tools/archive/b707790a898e44038547df54580022fc1cf89c3d.tar.gz"
+filename = "SPIRV-Tools-b707790a898e44038547df54580022fc1cf89c3d.tar.gz"
+sha256 = "05d8af89737bde57571c48dbd36714c9f520a69623e14de72c3be6b600e277d6"
+size = 3521745
+extract_dir = "shaderc-2026.3/third_party"
+
+[[sources]]
+url = "https://github.com/KhronosGroup/SPIRV-Headers/archive/29981f65241605e08b0ede4cfeb999fe3b723c6a.tar.gz"
+filename = "SPIRV-Headers-29981f65241605e08b0ede4cfeb999fe3b723c6a.tar.gz"
+sha256 = "232899f1ad4104fb5bc377b94596c7621575eee62ad9a9e8f929b63a7dd8a7ad"
+size = 572275
+extract_dir = "shaderc-2026.3/third_party"
+
+[dependencies]
+host = ["cmake", "ninja", "python3"]
+provides = ["libshaderc"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DSHADERC_GLSLANG_DIR=${SOURCE}/third_party/glslang-168d452a4f460d24b588fed08477a81c44ee27a1",
+    "-DSHADERC_SPIRV_TOOLS_DIR=${SOURCE}/third_party/SPIRV-Tools-b707790a898e44038547df54580022fc1cf89c3d",
+    "-DSHADERC_SPIRV_HEADERS_DIR=${SOURCE}/third_party/SPIRV-Headers-29981f65241605e08b0ede4cfeb999fe3b723c6a",
+    "-DSHADERC_SKIP_TESTS=ON",
+    "-DSHADERC_SKIP_EXAMPLES=ON",
+    "-DSHADERC_SKIP_COPYRIGHT_CHECK=ON",
+    "-DSHADERC_ENABLE_WERROR_COMPILE=OFF",
+    "-DSPIRV_SKIP_TESTS=ON",
+    "-DSPIRV_SKIP_EXECUTABLES=ON",
+    "-DSPIRV_WERROR=OFF",
+    "-DENABLE_GLSLANG_BINARIES=OFF",
+    "-DENABLE_CTEST=OFF",
+]
+
+[install]
+strip = true
+remove = ["lib/*.a", "lib/cmake", "lib/pkgconfig/SPIRV-Tools*", "lib/pkgconfig/shaderc_static.pc",
+    "lib/pkgconfig/shaderc_combined.pc", "include/glslang", "include/spirv-tools", "include/spirv",
+    "lib/libSPIRV-Tools-shared.so", "share/spirv-headers", "share/pkgconfig", "share/cmake", "bin/spirv-*"]
+
+[test]
+system = ["glslc --version"]
