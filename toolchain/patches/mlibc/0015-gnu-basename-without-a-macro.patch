@@ -1,0 +1,67 @@
+diff -ru a/options/ansi/include/string.h b/options/ansi/include/string.h
+--- a/options/ansi/include/string.h	2026-12-17 23:22:22.406194360 -0600
++++ b/options/ansi/include/string.h	2026-12-17 23:22:22.415473675 -0600
+@@ -67,28 +67,25 @@
+ #endif
+ 
+ /* Handling the basename mess:
+- * If <libgen.h> is included *at all*, we use the XPG-defined basename
+- * implementation, otherwise, we use the GNU one. Since our ABI previously
+- * provided the XPG one under basename, we'll have to diverge from GNU here and
+- * provide __mlibc_gnu_basename instead.
++ * If <libgen.h> is included before, we use the XPG-defined basename
++ * implementation (and <libgen.h> included after turns basename into the
++ * XPG one from there on), otherwise, we use the GNU one. Since our ABI
++ * provides the XPG one under basename, the GNU one is a function declared
++ * under the name basename but linked to __mlibc_gnu_basename_c, as glibc
++ * declares its own: no macro, so that "basename" stays usable as the name
++ * of a structure's member or a local variable.
+  */
+ #if __MLIBC_GLIBC_OPTION && defined(_GNU_SOURCE) && !defined(basename)
+ char *__mlibc_gnu_basename_c(const char *__path);
+ 
+ # ifdef __cplusplus
+ extern "C++" {
+-static inline const char *__mlibc_gnu_basename(const char *__path) {
+-	return __mlibc_gnu_basename_c(__path);
+-}
+-static inline char *__mlibc_gnu_basename(char *__path) {
+-	return __mlibc_gnu_basename_c(__path);
+-}
++const char *basename(const char *__path) __asm__("__mlibc_gnu_basename_c");
++char *basename(char *__path) __asm__("__mlibc_gnu_basename_c");
+ }
+ # else
+-#  define __mlibc_gnu_basename __mlibc_gnu_basename_c
++char *basename(const char *__path) __asm__("__mlibc_gnu_basename_c");
+ # endif
+-
+-#define basename __mlibc_gnu_basename
+ #endif
+ 
+ #endif /* !__MLIBC_ABI_ONLY */
+diff -ru a/options/posix/include/libgen.h b/options/posix/include/libgen.h
+--- a/options/posix/include/libgen.h	2026-12-17 23:22:22.406935750 -0600
++++ b/options/posix/include/libgen.h	2026-12-17 23:22:22.415495884 -0600
+@@ -6,15 +6,14 @@
+ extern "C" {
+ #endif
+ 
+-#if defined(basename) && defined(_GNU_SOURCE)
+-/* see: ./options/ansi/include/string.h, search for __mlibc_gnu_basename */
+-# undef basename
+-#endif
+-
+ #ifndef __MLIBC_ABI_ONLY
+ 
+-char *basename(char *__path);
+-#define basename basename
++/* The XPG basename (the C library's basename symbol). <string.h> may have
++ * declared the GNU one under the same name already (see
++ * ./options/ansi/include/string.h, search for __mlibc_gnu_basename_c):
++ * from here on, basename is the XPG one, as with glibc. */
++char *__mlibc_xpg_basename(char *__path) __asm__("basename");
++#define basename __mlibc_xpg_basename
+ char *dirname(char *__path);
+ 
+ #endif /* !__MLIBC_ABI_ONLY */

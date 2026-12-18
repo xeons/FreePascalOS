@@ -1,0 +1,350 @@
+diff -ru a/options/ansi/generic/file-io.cpp b/options/ansi/generic/file-io.cpp
+--- a/options/ansi/generic/file-io.cpp	2026-12-17 23:25:25.337116729 -0600
++++ b/options/ansi/generic/file-io.cpp	2026-12-17 23:25:25.366086052 -0600
+@@ -698,9 +698,7 @@
+ 			mlibc::file_dispose_cb<mlibc::fd_file>);
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("fopen")]] FILE *fopen64(const char *path, const char *mode);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int fclose(FILE *file_base) {
+ 	auto file = static_cast<mlibc::abstract_file *>(file_base);
+diff -ru a/options/posix/generic/dirent.cpp b/options/posix/generic/dirent.cpp
+--- a/options/posix/generic/dirent.cpp	2026-12-17 23:25:25.241088427 -0600
++++ b/options/posix/generic/dirent.cpp	2026-12-17 23:25:25.365969122 -0600
+@@ -102,9 +102,7 @@
+ 	return bytes_read;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("readdir")]] struct dirent64 *readdir64(DIR *dir);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int readdir_r(DIR *dir, struct dirent *entry, struct dirent **result) {
+ 	if constexpr (!mlibc::IsImplemented<ReadEntries>) {
+@@ -194,11 +192,9 @@
+ 	return count;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("scandir")]] int scandir64(const char *path, struct dirent64 ***res, int (*select)(const struct dirent64 *),
+ 		int (*compare)(const struct dirent64 **, const struct dirent64 **));
+ [[gnu::alias("versionsort")]] int versionsort64(const struct dirent64 **__a, const struct dirent64 **__b);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ void seekdir(DIR *d, long off) {
+ 	d->__seek_offset = lseek(d->__handle, off, SEEK_SET);
+diff -ru a/options/posix/generic/fcntl.cpp b/options/posix/generic/fcntl.cpp
+--- a/options/posix/generic/fcntl.cpp	2026-12-17 23:25:25.304623423 -0600
++++ b/options/posix/generic/fcntl.cpp	2026-12-17 23:25:25.366029504 -0600
+@@ -71,6 +71,4 @@
+ 	return fd;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("open")]] int open64(const char *pathname, int flags, ...);
+-#endif /* !__MLIBC_LINUX_OPTION */
+diff -ru a/options/posix/generic/posix_stdio.cpp b/options/posix/generic/posix_stdio.cpp
+--- a/options/posix/generic/posix_stdio.cpp	2026-12-17 23:25:25.321097308 -0600
++++ b/options/posix/generic/posix_stdio.cpp	2026-12-17 23:25:25.366049132 -0600
+@@ -175,9 +175,7 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("fseeko")]] int fseeko64(FILE *file_base, off64_t offset, int whence);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ off_t ftello(FILE *file_base) {
+ 	auto file = static_cast<mlibc::abstract_file *>(file_base);
+@@ -189,9 +187,7 @@
+ 	return current_offset;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("ftello")]] off64_t ftello64(FILE *file_base);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int dprintf(int fd, const char *format, ...) {
+ 	va_list args;
+diff -ru a/options/posix/generic/sys-file.cpp b/options/posix/generic/sys-file.cpp
+--- a/options/posix/generic/sys-file.cpp	2026-12-17 23:25:25.208752075 -0600
++++ b/options/posix/generic/sys-file.cpp	2026-12-17 23:25:25.365930530 -0600
+@@ -13,6 +13,4 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("flock")]] int flock64(int fd, int opt);
+-#endif /* !__MLIBC_LINUX_OPTION */
+diff -ru a/options/posix/generic/sys-mman.cpp b/options/posix/generic/sys-mman.cpp
+--- a/options/posix/generic/sys-mman.cpp	2026-12-17 23:25:25.274321467 -0600
++++ b/options/posix/generic/sys-mman.cpp	2026-12-17 23:25:25.366001124 -0600
+@@ -71,9 +71,7 @@
+ 	return window;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("mmap")]] void *mmap64(void *hint, size_t size, int prot, int flags, int fd, off64_t offset);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int munmap(void *pointer, size_t size) {
+ 	if(int e = mlibc::sysdep<VmUnmap>(pointer, size); e) {
+diff -ru a/options/posix/generic/sys-resource.cpp b/options/posix/generic/sys-resource.cpp
+--- a/options/posix/generic/sys-resource.cpp	2026-12-17 23:25:25.224446059 -0600
++++ b/options/posix/generic/sys-resource.cpp	2026-12-17 23:25:25.365947527 -0600
+@@ -39,9 +39,7 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("getrlimit")]] int getrlimit64(int resource, struct rlimit *limit);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int setrlimit(int resource, const struct rlimit *limit) {
+ 	if(int e = mlibc::sysdep_or_enosys<SetRlimit>(resource, limit); e) {
+@@ -51,9 +49,7 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("setrlimit")]] int setrlimit64(int resource, const struct rlimit *limit);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int prlimit(pid_t, int, const struct rlimit *, struct rlimit *) {
+ 	__ensure(!"Not implemented");
+diff -ru a/options/posix/generic/sys-stat.cpp b/options/posix/generic/sys-stat.cpp
+--- a/options/posix/generic/sys-stat.cpp	2026-12-17 23:25:25.289334424 -0600
++++ b/options/posix/generic/sys-stat.cpp	2026-12-17 23:25:25.366016011 -0600
+@@ -131,9 +131,7 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("lstat")]] int lstat64(const char *path, struct stat64 *result);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int fstat(int fd, struct stat *result) {
+ 	if(int e = mlibc::sysdep_or_enosys<Stat>(mlibc::fsfd_target::fd, fd, "", 0, result); e) {
+@@ -143,6 +141,4 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("fstat")]] int fstat64(int fd, struct stat64 *result);
+-#endif /* !__MLIBC_LINUX_OPTION */
+diff -ru a/options/posix/generic/sys-statvfs.cpp b/options/posix/generic/sys-statvfs.cpp
+--- a/options/posix/generic/sys-statvfs.cpp	2026-12-17 23:25:25.258274967 -0600
++++ b/options/posix/generic/sys-statvfs.cpp	2026-12-17 23:25:25.365984689 -0600
+@@ -13,9 +13,7 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("statvfs")]] int statvfs64(const char *path, struct statvfs64 *out);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ int fstatvfs(int fd, struct statvfs *out) {
+ 	if(int e = mlibc::sysdep_or_enosys<Fstatvfs>(fd, out); e) {
+@@ -25,6 +23,4 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("fstatvfs")]] int fstatvfs64(int, struct statvfs64 *);
+-#endif /* !__MLIBC_LINUX_OPTION */
+diff -ru a/options/posix/generic/unistd.cpp b/options/posix/generic/unistd.cpp
+--- a/options/posix/generic/unistd.cpp	2026-12-17 23:25:25.192311052 -0600
++++ b/options/posix/generic/unistd.cpp	2026-12-17 23:25:25.365896111 -0600
+@@ -288,9 +288,7 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("ftruncate")]] int ftruncate64(int fd, off64_t size);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ char *getcwd(char *buffer, size_t size) {
+ 	if (buffer) {
+@@ -659,9 +657,7 @@
+ 	return num_read;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("pread")]] ssize_t pread64(int fd, void *buf, size_t n, off_t off);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off) {
+ 	ssize_t num_written;
+@@ -672,9 +668,7 @@
+ 	return num_written;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("pwrite")]] ssize_t pwrite64(int fd, const void *buf, size_t n, off_t off);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ ssize_t readlink(const char *__restrict path, char *__restrict buffer, size_t max_size) {
+ 	ssize_t length;
+@@ -1038,9 +1032,7 @@
+ 	return 0;
+ }
+ 
+-#if __MLIBC_LINUX_OPTION
+ [[gnu::alias("truncate")]] int truncate64(const char *, off64_t);
+-#endif /* !__MLIBC_LINUX_OPTION */
+ 
+ char *ttyname(int fd) {
+ 	const size_t size = 128;
+diff -ru a/options/posix/include/bits/posix/posix_stdio.h b/options/posix/include/bits/posix/posix_stdio.h
+--- a/options/posix/include/bits/posix/posix_stdio.h	2026-12-17 23:25:25.176822429 -0600
++++ b/options/posix/include/bits/posix/posix_stdio.h	2026-12-17 23:25:25.365649080 -0600
+@@ -46,11 +46,11 @@
+ int renameat2(int __olddirfd, const char *__old_path, int __newdirfd, const char *__new_path, unsigned int __flags);
+ #endif /* !__MLIBC_LINUX_OPTION && defined(_GNU_SOURCE) */
+ 
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ int fseeko64(FILE *__stream, off64_t __offset, int __whence);
+ off64_t ftello64(FILE *__stream);
+ FILE *fopen64(const char *__restrict __filename, const char *__restrict __mode);
+-#endif /* !__MLIBC_LINUX_OPTION */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ __attribute__((format(__printf__, 2, 3))) int dprintf(int __fd, const char *__format, ...);
+ __attribute__((format(__printf__, 2, 0)))
+diff -ru a/options/posix/include/dirent.h b/options/posix/include/dirent.h
+--- a/options/posix/include/dirent.h	2026-12-17 23:25:25.105360631 -0600
++++ b/options/posix/include/dirent.h	2026-12-17 23:25:25.365552039 -0600
+@@ -79,7 +79,7 @@
+ 		int (*__compare)(const struct dirent **__a, const struct dirent **__b));
+ ssize_t posix_getdents(int __fildes, void *__buf, size_t __nbyte, int __flags);
+ 
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ struct dirent64 {
+ 	__MLIBC_DIRENT_BODY
+ };
+@@ -88,7 +88,7 @@
+ int scandir64(const char *__pathname, struct dirent64 ***__res, int (*__select)(const struct dirent64 *__entry),
+ 		int (*__compare)(const struct dirent64 **__a, const struct dirent64 **__b));
+ int versionsort64(const struct dirent64 **__a, const struct dirent64 **__b);
+-#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ #undef __MLIBC_DIRENT_BODY
+ 
+diff -ru a/options/posix/include/fcntl.h b/options/posix/include/fcntl.h
+--- a/options/posix/include/fcntl.h	2026-12-17 23:25:25.113081894 -0600
++++ b/options/posix/include/fcntl.h	2026-12-17 23:25:25.365573554 -0600
+@@ -35,7 +35,7 @@
+ 	pid_t l_pid;
+ };
+ 
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ struct flock64 {
+ 	short l_type;
+ 	short l_whence;
+@@ -43,16 +43,16 @@
+ 	off_t l_len;
+ 	pid_t l_pid;
+ };
+-#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ #ifndef __MLIBC_ABI_ONLY
+ 
+ int creat(const char *__path, mode_t __mode);
+ int fcntl(int __fd, int __command, ...);
+ int open(const char *__path, int __flags, ...);
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ int open64(const char *__path, int __flags, ...);
+-#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ int openat(int __dirfd, const char *__path, int __flags, ...);
+ int posix_fadvise(int __fd, off_t __offset, off_t __size, int __advice);
+ int posix_fallocate(int __fd, off_t __offset, off_t __size);
+diff -ru a/options/posix/include/sys/mman.h b/options/posix/include/sys/mman.h
+--- a/options/posix/include/sys/mman.h	2026-12-17 23:25:25.135150674 -0600
++++ b/options/posix/include/sys/mman.h	2026-12-17 23:25:25.365604227 -0600
+@@ -17,9 +17,9 @@
+ int mprotect(void *__addr, size_t __size, int __prot);
+ int munmap(void *__addr, size_t __size);
+ 
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ void *mmap64(void *__addr, size_t __size, int __prot, int __flags, int __fd, off64_t __offset);
+-#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ int mlock(const void *__addr, size_t __size);
+ int mlockall(int __flags);
+diff -ru a/options/posix/include/sys/resource.h b/options/posix/include/sys/resource.h
+--- a/options/posix/include/sys/resource.h	2026-12-17 23:25:25.125914436 -0600
++++ b/options/posix/include/sys/resource.h	2026-12-17 23:25:25.365589487 -0600
+@@ -41,10 +41,10 @@
+ int getrlimit(int __resource, struct rlimit *__rlim);
+ int setrlimit(int __resource, const struct rlimit *__rlim);
+ 
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ int getrlimit64(int __resource, struct rlimit *__rlim);
+ int setrlimit64(int __resource, const struct rlimit *__rlim);
+-#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ #if defined(_GNU_SOURCE)
+ int prlimit(pid_t __pid, int __resource, const struct rlimit *__new_limits, struct rlimit *__old_limits);
+diff -ru a/options/posix/include/sys/stat.h b/options/posix/include/sys/stat.h
+--- a/options/posix/include/sys/stat.h	2026-12-17 23:25:25.161021510 -0600
++++ b/options/posix/include/sys/stat.h	2026-12-17 23:25:25.365631898 -0600
+@@ -36,7 +36,7 @@
+ int mknodat(int __dirfd, const char *__pathname, mode_t __mode, dev_t __dev);
+ #endif
+ 
+-#if __MLIBC_LINUX_OPTION && (defined(_DEFAULT_SOURCE) || defined(_LARGEFILE64_SOURCE))
++#if defined(_DEFAULT_SOURCE) || defined(_LARGEFILE64_SOURCE)
+ int fstat64(int __fd, struct stat64 *__result);
+ int lstat64(const char *__restrict __pathname, struct stat64 *__restrict __buf);
+ #endif
+diff -ru a/options/posix/include/sys/statvfs.h b/options/posix/include/sys/statvfs.h
+--- a/options/posix/include/sys/statvfs.h	2026-12-17 23:25:25.144972664 -0600
++++ b/options/posix/include/sys/statvfs.h	2026-12-17 23:25:25.365618054 -0600
+@@ -14,10 +14,10 @@
+ int statvfs(const char *__restrict __pathname, struct statvfs *__restrict __buf);
+ int fstatvfs(int __fd, struct statvfs *__buf);
+ 
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ int statvfs64(const char *__restrict __pathname, struct statvfs64 *__restrict __buf);
+ int fstatvfs64(int __fd, struct statvfs64 *__buf);
+-#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ #endif /* !__MLIBC_ABI_ONLY */
+ 
+diff -ru a/options/posix/include/unistd.h b/options/posix/include/unistd.h
+--- a/options/posix/include/unistd.h	2026-12-17 23:25:25.099999042 -0600
++++ b/options/posix/include/unistd.h	2026-12-17 23:25:25.365079664 -0600
+@@ -440,7 +440,7 @@
+ int unlinkat(int __dirfd, const char *__path, int __flags);
+ ssize_t write(int __fd, const void *__buffer, size_t __size);
+ 
+-#if __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE)
++#if defined(_LARGEFILE64_SOURCE)
+ 
+ int ftruncate64(int __fd, off64_t __size);
+ off64_t lseek64(int __fd, off64_t __offset, int __whence);
+@@ -448,7 +448,7 @@
+ ssize_t pwrite64(int __fd, const void *__buf, size_t __size, off_t __offset);
+ int truncate64(const char *__path, off64_t __size);
+ 
+-#endif /* __MLIBC_LINUX_OPTION && defined(_LARGEFILE64_SOURCE) */
++#endif /* defined(_LARGEFILE64_SOURCE) */
+ 
+ #if defined(_DEFAULT_SOURCE)
+ 
