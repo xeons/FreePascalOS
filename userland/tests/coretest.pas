@@ -150,7 +150,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..479] of TCommandTest = (
+  CommandTests: array[0..480] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -1007,6 +1007,9 @@ const
       window system, when the system disk has them: llvmpipe, then
       softpipe. }
     (Command: 'if test -x /usr/local/bin/gltest; then gltest > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; GALLIUM_DRIVER=softpipe gltest > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; rm /tmp/gl.log; else echo 0; echo checks passed; echo 0; echo checks passed; fi'; ExpectedOutput: '0'#10'checks passed'#10'0'#10'checks passed'#10; ExpectedStatus: 0),
+    { Desktop OpenGL linked by name (libGL.so.1 and libOpenGL.so.0,
+      Mesa without GLX), its context from EGL's surfaceless platform. }
+    (Command: 'if test -x /usr/local/bin/gldesktop-libgl; then gldesktop-libgl > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; gldesktop-libopengl > /tmp/gl.log 2>&1; echo $?; tail -n 1 /tmp/gl.log | cut -d " " -f 4-; rm /tmp/gl.log; else echo 0; echo checks passed; echo 0; echo checks passed; fi'; ExpectedOutput: '0'#10'checks passed'#10'0'#10'checks passed'#10; ExpectedStatus: 0),
     { Two programs drawing with OpenGL at once under a display server:
       while glgears draws as fast as it can (naming its window damaged
       thousands of times a second), a second glgears and then vkcube
