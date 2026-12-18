@@ -318,9 +318,10 @@ int main(int argc, char **argv)
 	if (state_check)
 		check_states(frame_time);
 
+	hardware_context_lost();
 	core.unload_game();
-	hardware_stop();
 	core.deinit();
+	hardware_stop();
 	if (!shown)
 		fail("the core showed no frame");
 	report("result: ok");

@@ -326,12 +326,21 @@ bool hardware_start(unsigned max_width, unsigned max_height)
 	return true;
 }
 
+/* The core told its context is going (before its game is unloaded, as
+   RetroArch does), while the context is still current. */
+void hardware_context_lost(void)
+{
+	if (!requested || !context || !request.context_destroy)
+		return;
+	request.context_destroy();
+	request.context_destroy = NULL;
+}
+
 void hardware_stop(void)
 {
 	if (!requested || !context)
 		return;
-	if (request.context_destroy)
-		request.context_destroy();
+	hardware_context_lost();
 	egl.make_current(display, NULL, NULL, NULL);
 	egl.destroy_context(display, context);
 	egl.terminate(display);

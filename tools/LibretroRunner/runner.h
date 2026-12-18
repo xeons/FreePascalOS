@@ -121,6 +121,7 @@ bool video_save_ppm(const char *path);
 bool hardware_request(struct retro_hw_render_callback *callback);
 bool hardware_requested(void);
 bool hardware_start(unsigned max_width, unsigned max_height);
+void hardware_context_lost(void);
 void hardware_stop(void);
 void hardware_read_frame(unsigned width, unsigned height);
 const char *hardware_description(void);
