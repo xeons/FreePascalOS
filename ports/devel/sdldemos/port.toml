@@ -19,12 +19,12 @@ license = "GPL-3.0-or-later"
 license_files = ["port:files/COPYING"]
 maintainer = "FreePascalOS ports"
 categories = ["devel", "games"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 
 [dependencies]
 build = ["sdl3", "mesa"]
-run = ["sdl3"]
+run = ["sdl3", "vulkan-loader"]
 
 [build]
 system = "custom"

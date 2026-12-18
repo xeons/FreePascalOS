@@ -378,6 +378,8 @@ def test_sdl_contexts():
                   'sdltest gl: an OpenGL 3.2 core context draws, intervals 1 and 0 timed, resized')
     checks_passed(run('sdltest es', 60), 'sdltest', 'sdltest es: an OpenGL ES 3.0 context draws')
     checks_passed(run('sdltest render', 60), 'sdltest', 'sdltest render: SDL\'s renderer in the window\'s surface')
+    checks_passed(run('sdltest vulkan', 90), 'sdltest',
+                  'sdltest vulkan: the Vulkan loader, an instance with VK_FPOS_window_surface, a window\'s surface')
 
 
 def test_sdl_input():

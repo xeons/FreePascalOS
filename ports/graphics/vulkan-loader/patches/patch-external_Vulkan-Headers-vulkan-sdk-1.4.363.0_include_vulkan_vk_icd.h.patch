@@ -1,0 +1,24 @@
+--- a/external/Vulkan-Headers-vulkan-sdk-1.4.363.0/include/vulkan/vk_icd.h
++++ b/external/Vulkan-Headers-vulkan-sdk-1.4.363.0/include/vulkan/vk_icd.h
+@@ -118,6 +118,7 @@
+     VK_ICD_WSI_PLATFORM_GGP,
+     VK_ICD_WSI_PLATFORM_SCREEN,
+     VK_ICD_WSI_PLATFORM_FUCHSIA,
++    VK_ICD_WSI_PLATFORM_FREEPASCALOS,
+ } VkIcdWsiPlatform;
+ 
+ typedef struct {
+@@ -237,6 +238,13 @@
+ } VkIcdSurfaceScreen;
+ #endif  // VK_USE_PLATFORM_SCREEN_QNX
+ 
++#ifdef VK_USE_PLATFORM_FREEPASCALOS_FPOS
++typedef struct {
++    VkIcdSurfaceBase base;
++    struct fpos_window *window;
++} VkIcdSurfaceFreePascalOS;
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++
+ #ifdef VK_USE_PLATFORM_FUCHSIA
+ typedef struct {
+   VkIcdSurfaceBase base;

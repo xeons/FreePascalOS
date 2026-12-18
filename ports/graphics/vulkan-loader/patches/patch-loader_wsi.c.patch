@@ -1,0 +1,161 @@
+--- a/loader/wsi.c
++++ b/loader/wsi.c
+@@ -241,6 +241,19 @@
+                     }
+                     break;
+ #endif  // VK_USE_PLATFORM_SCREEN_QNX
++
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++                case VK_ICD_WSI_PLATFORM_FREEPASCALOS:
++                    if (NULL != icd_term->dispatch.CreateWindowSurfaceFPOS &&
++                        icd_term->enabled_instance_extensions.fpos_window_surface) {
++                        result = icd_term->dispatch.CreateWindowSurfaceFPOS(
++                            icd_term->instance, (const VkWindowSurfaceCreateInfoFPOS *)icd_surface->create_info, pAllocator,
++                            &icd_term->surface_list.list[icd_surface->surface_index]);
++                    } else {
++                        result = VK_ERROR_EXTENSION_NOT_PRESENT;
++                    }
++                    break;
++#endif  // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ 
+ #if defined(VK_USE_PLATFORM_FUCHSIA)
+                 case VK_ICD_WSI_PLATFORM_FUCHSIA:
+@@ -293,6 +306,9 @@
+ #if !defined(VK_USE_PLATFORM_SCREEN_QNX)
+     if (!strcmp(ext_prop->extensionName, "VK_QNX_screen_surface")) return true;
+ #endif  // VK_USE_PLATFORM_SCREEN_QNX
++#if !defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    if (!strcmp(ext_prop->extensionName, "VK_FPOS_window_surface")) return true;
++#endif  // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ 
+     return false;
+ }
+@@ -1834,6 +1850,108 @@
+ }
+ #endif  // VK_USE_PLATFORM_SCREEN_QNX
+ 
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++
++// This is the trampoline entrypoint for CreateWindowSurfaceFPOS
++LOADER_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateWindowSurfaceFPOS(VkInstance instance,
++                                                                      const VkWindowSurfaceCreateInfoFPOS *pCreateInfo,
++                                                                      const VkAllocationCallbacks *pAllocator,
++                                                                      VkSurfaceKHR *pSurface) {
++    struct loader_instance *loader_inst = loader_get_instance(instance);
++    if (NULL == loader_inst) {
++        loader_log(NULL, VULKAN_LOADER_FATAL_ERROR_BIT | VULKAN_LOADER_ERROR_BIT | VULKAN_LOADER_VALIDATION_BIT, 0,
++                   "vkCreateWindowSurfaceFPOS: Invalid instance [VUID-vkCreateWindowSurfaceFPOS-instance-parameter]");
++        abort(); /* Intentionally fail so user can correct issue. */
++    }
++    return loader_inst->disp->layer_inst_disp.CreateWindowSurfaceFPOS(loader_inst->instance, pCreateInfo, pAllocator, pSurface);
++}
++
++// This is the instance chain terminator function for CreateWindowSurfaceFPOS
++VKAPI_ATTR VkResult VKAPI_CALL terminator_CreateWindowSurfaceFPOS(VkInstance instance,
++                                                                 const VkWindowSurfaceCreateInfoFPOS *pCreateInfo,
++                                                                 const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface) {
++    VkResult result = VK_SUCCESS;
++    VkIcdSurface *icd_surface = NULL;
++    loader_platform_thread_lock_mutex(&loader_lock);
++
++    // First, check to ensure the appropriate extension was enabled:
++    struct loader_instance *loader_inst = loader_get_instance(instance);
++    if (!loader_inst->enabled_extensions.fpos_window_surface) {
++        loader_log(loader_inst, VULKAN_LOADER_ERROR_BIT, 0,
++                   "VK_FPOS_window_surface extension not enabled. vkCreateWindowSurfaceFPOS not executed!");
++        result = VK_ERROR_EXTENSION_NOT_PRESENT;
++        goto out;
++    }
++
++    // Next, if so, proceed with the implementation of this function:
++    result = allocate_icd_surface_struct(loader_inst, sizeof(icd_surface->fpos_surf.base), sizeof(icd_surface->fpos_surf),
++                                         pAllocator, &icd_surface);
++    if (VK_SUCCESS != result) {
++        goto out;
++    }
++
++    icd_surface->fpos_surf.base.platform = VK_ICD_WSI_PLATFORM_FREEPASCALOS;
++    icd_surface->fpos_surf.window = pCreateInfo->window;
++
++    const struct loader_struct_type_info ci_types[] = {
++        {VK_STRUCTURE_TYPE_WINDOW_SURFACE_CREATE_INFO_FPOS, sizeof(VkWindowSurfaceCreateInfoFPOS)},
++    };
++    result = copy_surface_create_info(loader_inst, icd_surface, pCreateInfo, sizeof(ci_types) / sizeof(ci_types[0]), ci_types,
++                                      "VkWindowSurfaceCreateInfoFPOS", pAllocator);
++    if (VK_SUCCESS != result) {
++        goto out;
++    }
++
++    *pSurface = wrap_surface_handle(icd_surface);
++
++out:
++    cleanup_surface_creation(loader_inst, result, icd_surface, pAllocator);
++    loader_platform_thread_unlock_mutex(&loader_lock);
++
++    return result;
++}
++
++// This is the trampoline entrypoint for
++// GetPhysicalDeviceWindowPresentationSupportFPOS
++LOADER_EXPORT VKAPI_ATTR VkBool32 VKAPI_CALL vkGetPhysicalDeviceWindowPresentationSupportFPOS(VkPhysicalDevice physicalDevice,
++                                                                                             uint32_t queueFamilyIndex) {
++    VkPhysicalDevice unwrapped_phys_dev = loader_unwrap_physical_device(physicalDevice);
++    if (VK_NULL_HANDLE == unwrapped_phys_dev) {
++        loader_log(NULL, VULKAN_LOADER_FATAL_ERROR_BIT | VULKAN_LOADER_ERROR_BIT | VULKAN_LOADER_VALIDATION_BIT, 0,
++                   "vkGetPhysicalDeviceWindowPresentationSupportFPOS: Invalid physicalDevice "
++                   "[VUID-vkGetPhysicalDeviceWindowPresentationSupportFPOS-physicalDevice-parameter]");
++        abort(); /* Intentionally fail so user can correct issue. */
++    }
++    const VkLayerInstanceDispatchTable *disp = loader_get_instance_layer_dispatch(physicalDevice);
++    VkBool32 res = disp->GetPhysicalDeviceWindowPresentationSupportFPOS(unwrapped_phys_dev, queueFamilyIndex);
++    return res;
++}
++
++// This is the instance chain terminator function for
++// GetPhysicalDeviceWindowPresentationSupportFPOS
++VKAPI_ATTR VkBool32 VKAPI_CALL terminator_GetPhysicalDeviceWindowPresentationSupportFPOS(VkPhysicalDevice physicalDevice,
++                                                                                        uint32_t queueFamilyIndex) {
++    // First, check to ensure the appropriate extension was enabled:
++    struct loader_physical_device_term *phys_dev_term = (struct loader_physical_device_term *)physicalDevice;
++    struct loader_icd_term *icd_term = phys_dev_term->this_icd_term;
++    struct loader_instance *loader_inst = (struct loader_instance *)icd_term->this_instance;
++    if (!loader_inst->enabled_extensions.fpos_window_surface) {
++        loader_log(loader_inst, VULKAN_LOADER_ERROR_BIT, 0,
++                   "VK_FPOS_window_surface extension not enabled. vkGetPhysicalDeviceWindowPresentationSupportFPOS not executed!");
++        return VK_FALSE;
++    }
++
++    if (NULL == icd_term->dispatch.GetPhysicalDeviceWindowPresentationSupportFPOS) {
++        // return VK_FALSE as this driver doesn't support WSI functionality
++        loader_log(loader_inst, VULKAN_LOADER_ERROR_BIT, 0,
++                   "ICD for selected physical device does not export vkGetPhysicalDeviceWindowPresentationSupportFPOS!");
++        return VK_FALSE;
++    }
++
++    return icd_term->dispatch.GetPhysicalDeviceWindowPresentationSupportFPOS(phys_dev_term->phys_dev, queueFamilyIndex);
++}
++#endif  // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++
+ #if defined(VK_USE_PLATFORM_VI_NN)
+ 
+ // Functions for the VK_NN_vi_surface extension:
+@@ -3089,6 +3207,19 @@
+     }
+ #endif  // VK_USE_PLATFORM_SCREEN_QNX
+ 
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++
++    // Functions for the VK_FPOS_window_surface extension:
++    if (!strcmp("vkCreateWindowSurfaceFPOS", name)) {
++        *addr = loader_inst->enabled_extensions.fpos_window_surface ? (void *)vkCreateWindowSurfaceFPOS : NULL;
++        return true;
++    }
++    if (!strcmp("vkGetPhysicalDeviceWindowPresentationSupportFPOS", name)) {
++        *addr = loader_inst->enabled_extensions.fpos_window_surface ? (void *)vkGetPhysicalDeviceWindowPresentationSupportFPOS : NULL;
++        return true;
++    }
++#endif  // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++
+ #if defined(VK_USE_PLATFORM_VI_NN)
+ 
+     // Functions for the VK_NN_vi_surface extension:

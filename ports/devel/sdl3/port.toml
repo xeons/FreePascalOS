@@ -23,7 +23,7 @@ license = "Zlib"
 license_files = ["LICENSE.txt"]
 maintainer = "FreePascalOS ports"
 categories = ["devel", "games"]
-status = "untested"
+status = "tested"
 architectures = ["x86_64", "aarch64"]
 notes = """
 The drivers are src/video/freepascalos (SDL_fposvideo.c and the files

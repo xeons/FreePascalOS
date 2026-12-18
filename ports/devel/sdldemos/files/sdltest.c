@@ -414,8 +414,42 @@ static int run_vulkan(void)
 		return finish();
 	check(SDL_Vulkan_CreateSurface(window, instance, NULL, &surface) && surface != VK_NULL_HANDLE,
 	      "SDL_Vulkan_CreateSurface: a surface for the window");
-	if (surface != VK_NULL_HANDLE)
+	if (surface != VK_NULL_HANDLE) {
+		PFN_vkEnumeratePhysicalDevices enumerate =
+			(PFN_vkEnumeratePhysicalDevices)get_proc(instance, "vkEnumeratePhysicalDevices");
+		PFN_vkGetPhysicalDeviceProperties properties_of =
+			(PFN_vkGetPhysicalDeviceProperties)get_proc(instance, "vkGetPhysicalDeviceProperties");
+		PFN_vkGetPhysicalDeviceSurfaceSupportKHR support_of =
+			(PFN_vkGetPhysicalDeviceSurfaceSupportKHR)get_proc(instance, "vkGetPhysicalDeviceSurfaceSupportKHR");
+		PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR capabilities_of =
+			(PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)get_proc(
+				instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+		VkPhysicalDevice devices[8];
+		Uint32 device_count = 8, presenting = 0;
+
+		check(enumerate && properties_of && support_of && capabilities_of, "the surface functions");
+		if (enumerate && enumerate(instance, &device_count, devices) >= 0) {
+			for (i = 0; i < device_count; i++) {
+				VkPhysicalDeviceProperties properties;
+				VkSurfaceCapabilitiesKHR capabilities;
+				VkBool32 supported = VK_FALSE;
+
+				properties_of(devices[i], &properties);
+				support_of(devices[i], 0, surface, &supported);
+				memset(&capabilities, 0, sizeof(capabilities));
+				capabilities_of(devices[i], surface, &capabilities);
+				printf("sdltest: device %s: presents %d, extent %ux%u, %u-%u images, presentation support %d\n",
+				       properties.deviceName, (int)supported, capabilities.currentExtent.width,
+				       capabilities.currentExtent.height, capabilities.minImageCount, capabilities.maxImageCount,
+				       SDL_Vulkan_GetPresentationSupport(instance, devices[i], 0) ? 1 : 0);
+				if (supported && capabilities.currentExtent.width == 320 && capabilities.currentExtent.height == 240)
+					presenting++;
+			}
+		}
+		check(device_count > 0, "the loader lists the drivers' devices");
+		check(presenting > 0, "a device presents to the window's surface, at the window's size");
 		SDL_Vulkan_DestroySurface(instance, surface, NULL);
+	}
 	destroy_instance = (PFN_vkDestroyInstance)get_proc(instance, "vkDestroyInstance");
 	if (destroy_instance)
 		destroy_instance(instance, NULL);
