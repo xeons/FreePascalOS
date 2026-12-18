@@ -1,0 +1,92 @@
+diff -ruN a/options/ansi/generic/stdio.cpp b/options/ansi/generic/stdio.cpp
+--- a/options/ansi/generic/stdio.cpp
++++ b/options/ansi/generic/stdio.cpp
+@@ -981,6 +981,12 @@
+ 			if (c == L'\0') {
+ 				res = 1;
+ 				c_buf[0] = '\0';
++			} else if constexpr (std::is_same_v<Char, char>) {
++				// A narrow string scanned into a narrow buffer: its bytes,
++				// unchanged (whatever the locale makes of them), as C
++				// says for %s, %c and %[ without l.
++				res = 1;
++				c_buf[0] = (char)c;
+ 			} else {
+ 				mbstate_t shift_state = {};
+ 				res = wcrtomb(c_buf, c, &shift_state);
+@@ -1354,13 +1360,12 @@
+ 				if (invert)
+ 					fmt++;
+ 
++				// A narrow scan set and narrow input are matched byte by
++				// byte (glibc and musl do too); a byte of 0x80 and above
++				// is no character of its own in the C locale.
+ 				auto decodeChar = [](frg::basic_string_view<Char> view, size_t off) {
+ 					if constexpr (std::is_same_v<Char, char>) {
+-						mbstate_t mbs{};
+-						wchar_t wc;
+-						auto len = mbrtowc(&wc, &view[off], view.size() - off, &mbs);
+-						__ensure(len > 0);
+-						return std::make_pair(wc, len);
++						return std::make_pair((wchar_t)(unsigned char)view[off], size_t(1));
+ 					} else {
+ 						return std::make_pair(view[off], 1);
+ 					}
+@@ -1375,24 +1380,25 @@
+ 				auto inScanset = [&](wchar_t c) -> bool {
+ 					size_t off = 0;
+ 
++					// FIRST-LAST is a range, skipped whole when c is not in
++					// it (its '-' is no character of the set); a '-' first
++					// or last stands for itself.
+ 					while (off < scansetView.size()) {
+ 						auto [first_char, first_char_len] = decodeChar(scansetView, off);
++						size_t next = off + first_char_len;
+ 
+-						if (first_char == c)
+-							return !invert;
+-
+-						if (off + first_char_len + 1 == scansetView.size() && scansetView[off + first_char_len] == '-') {
+-							return (c == '-') ? !invert : invert;
+-						} else if ((off + first_char_len + 1) < scansetView.size() && scansetView[off + first_char_len] == L'-' && c > first_char) {
+-							// determine end of range
+-							auto [second_char, second_char_len] = decodeChar(scansetView, off + first_char_len + 1);
++						if (next + 1 < scansetView.size() && scansetView[next] == '-') {
++							auto [second_char, second_char_len] = decodeChar(scansetView, next + 1);
+ 
+-							if (c <= second_char)
++							if (c >= first_char && c <= second_char)
+ 								return !invert;
+-							off += first_char_len + 1 + second_char_len;
++							off = next + 1 + second_char_len;
+ 							continue;
+ 						}
+-						off++;
++
++						if (first_char == c)
++							return !invert;
++						off = next;
+ 					}
+ 
+ 					return invert;
+@@ -1402,19 +1408,7 @@
+ 
+ 				auto nextChar = [&]() -> wchar_t {
+ 					if constexpr (std::is_same_v<Char, char>) {
+-						wchar_t wc;
+-						char part = handler.look_ahead();
+-						mbstate_t state{};
+-
+-						int res = mbrtowc(&wc, &part, 1, &state);
+-
+-						while (res < 0) {
+-							handler.consume();
+-							part = handler.look_ahead();
+-							res = mbrtowc(&wc, &part, 1, &state);
+-						}
+-
+-						return wc;
++						return (wchar_t)(unsigned char)handler.look_ahead();
+ 					} else {
+ 						return handler.look_ahead();
+ 					}

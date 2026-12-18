@@ -61,6 +61,21 @@ void test_stdio(void) {
 	char word[16];
 	CHECK(sscanf("17 apples", "%d %15s", &value, word) == 2 && value == 17 && strcmp(word, "apples") == 0,
 		"sscanf");
+
+	/* Bytes of 0x80 and above (binary data, Latin-1 text) through %s, %c
+	   and %[ come back unchanged, as on glibc: emulators read a ROM's
+	   first line as a cue sheet to find out it is none. */
+	char bytes[8] = {0}, set[8] = {0}, one = 0;
+	CHECK(sscanf("\xc0\xff\x80z rest", "%7s", bytes) == 1 && strcmp(bytes, "\xc0\xff\x80z") == 0,
+		"sscanf %%s copies bytes of 0x80 and above");
+	CHECK(sscanf("\xe9", "%c", &one) == 1 && one == '\xe9', "sscanf %%c copies a byte of 0x80 and above");
+	CHECK(sscanf("\xe9\xe8\"x", "%7[^\"]", set) == 1 && strcmp(set, "\xe9\xe8") == 0,
+		"sscanf %%[ matches bytes of 0x80 and above");
+	CHECK(sscanf("\xa0\xa1-", "%7[\xa0-\xa1]", set) == 1 && strcmp(set, "\xa0\xa1") == 0,
+		"sscanf %%[ ranges of bytes of 0x80 and above");
+	CHECK(sscanf("abc-d", "%7[a-c]", set) == 1 && strcmp(set, "abc") == 0,
+		"sscanf %%[ a range's '-' is no character of the set");
+	CHECK(sscanf("a-b", "%7[a-]", set) == 1 && strcmp(set, "a-") == 0, "sscanf %%[ a '-' last stands for itself");
 }
 
 void test_memory(void) {
