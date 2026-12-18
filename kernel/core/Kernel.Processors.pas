@@ -144,6 +144,11 @@ type
     TickInterruptCount: QWord;
     TimerInterruptCount: QWord;
     WakeUpInterruptCount: QWord;
+    { The ones that came before the time the clock interrupt was set for:
+      one that was already waiting when its time was moved on (the
+      processor went idle again with the tick it had been set for not
+      taken yet), or a timer that runs a little fast (a hypervisor's). }
+    EarlyClockInterruptCount: QWord;
     IdleStateEntries: array[0..MaximumIdleStates - 1] of QWord;
     { The timers set on it (Kernel.Timers), ordered by due time, the lock
       that protects them (taken with interrupts disabled) and the first

@@ -107,6 +107,7 @@ begin
       Usage^.TickInterrupts := Processor^.TickInterruptCount;
       Usage^.TimerInterrupts := Processor^.TimerInterruptCount;
       Usage^.WakeUpInterrupts := Processor^.WakeUpInterruptCount;
+      Usage^.EarlyInterrupts := LongWord(Processor^.EarlyClockInterruptCount);
       for Entry := 0 to AbiIdleStateCapacity - 1 do
         if Entry < MaximumIdleStates then
           Usage^.IdleStateEntries[Entry] := Processor^.IdleStateEntries[Entry];

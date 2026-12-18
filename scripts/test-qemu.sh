@@ -79,6 +79,13 @@ cp -r "$esp_directory" "$test_esp_directory"
 # TEST_KERNEL_OPTIONS adds options of its own (noncoherentdma, say: every
 # device treated as not cache coherent).
 netlog_port=$((40000 + $$ % 20000))
+# QEMU's user networking (libslirp) advertises its DNS server fec0::3 in
+# router advertisements only when this machine has an IPv6 name server
+# in /etc/resolv.conf (none on GitHub's runners); networktest is told so.
+host_dns6_option=
+if ! grep -qE '^[[:space:]]*nameserver[[:space:]]+[0-9A-Fa-f:]*:[0-9A-Fa-f:.%a-z]*' /etc/resolv.conf 2> /dev/null; then
+    host_dns6_option=hostdns6=none
+fi
 netlog_received="$build_directory/test-netlog.log"
 # A second serial port wired to itself: QEMU's pipe backend reads
 # NAME.in and writes NAME.out, here one FIFO, so whatever the guest sends
@@ -94,7 +101,7 @@ mkfifo "$serial_loop.out"
 ln -s "$(basename "$serial_loop.out")" "$serial_loop.in"
 if [[ -n "${system_disk_image:-}" ]]; then
     # hangdump: if the tests stop making progress, the log shows why.
-    echo "test-exit fstest heapchecks init=/bin/coretest hangdump=20 netlog=10.0.2.2:$netlog_port netdhcp=0 serialloop=serial2 ${TEST_KERNEL_OPTIONS:-}" \
+    echo "test-exit fstest heapchecks init=/bin/coretest hangdump=20 netlog=10.0.2.2:$netlog_port netdhcp=0 serialloop=serial2 $host_dns6_option ${TEST_KERNEL_OPTIONS:-}" \
         > "$test_esp_directory/FreePascalOS/options.txt"
 else
     echo "test-exit fstest heapchecks ${TEST_KERNEL_OPTIONS:-}" > "$test_esp_directory/FreePascalOS/options.txt"

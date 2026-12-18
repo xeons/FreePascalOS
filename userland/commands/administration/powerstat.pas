@@ -159,7 +159,16 @@ begin
   Result := (Later - Earlier) / Seconds;
 end;
 
-{ Clock interrupts that found neither a timer nor a wake-up due. }
+function EarlyCount(const First, Second: TSample; Index: Integer): QWord;
+begin
+  { Modulo 2^32 in the record: the difference is right across a wrap. }
+  Result := LongWord(Second.Power.Processors[Index].EarlyInterrupts - First.Power.Processors[Index].EarlyInterrupts);
+end;
+
+{ Clock interrupts that found neither a timer nor a wake-up due, and did
+  not come early (before the time they were set for: one already waiting
+  when the processor went idle again, or a hypervisor's timer running a
+  little fast). }
 function UnexplainedRate(const First, Second: TSample; Index: Integer): Double;
 var
   All: QWord;
@@ -167,7 +176,8 @@ var
 begin
   All := Second.Power.Processors[Index].ClockInterrupts - First.Power.Processors[Index].ClockInterrupts;
   ForWork := (Second.Power.Processors[Index].TimerInterrupts - First.Power.Processors[Index].TimerInterrupts) +
-    (Second.Power.Processors[Index].WakeUpInterrupts - First.Power.Processors[Index].WakeUpInterrupts);
+    (Second.Power.Processors[Index].WakeUpInterrupts - First.Power.Processors[Index].WakeUpInterrupts) +
+    EarlyCount(First, Second, Index);
   if ForWork > All then
     ForWork := All;
   Result := PerSecond(First, Second, 0, All - ForWork);
@@ -179,14 +189,15 @@ begin
     Second.Power.Processors[Index].ClockInterrupts);
 end;
 
-{ "ticks 0.0, timers 1.0, wake-ups 0.3" per second. }
+{ "ticks 0.0, timers 1.0, wake-ups 0.3, early 0.0" per second. }
 function CauseText(const First, Second: TSample; Index: Integer): string;
 begin
-  Result := Format('ticks %.1f, timers %.1f, wake-ups %.1f',
+  Result := Format('ticks %.1f, timers %.1f, wake-ups %.1f, early %.1f',
     [PerSecond(First, Second, First.Power.Processors[Index].TickInterrupts, Second.Power.Processors[Index].TickInterrupts),
      PerSecond(First, Second, First.Power.Processors[Index].TimerInterrupts, Second.Power.Processors[Index].TimerInterrupts),
      PerSecond(First, Second, First.Power.Processors[Index].WakeUpInterrupts,
-       Second.Power.Processors[Index].WakeUpInterrupts)]);
+       Second.Power.Processors[Index].WakeUpInterrupts),
+     PerSecond(First, Second, 0, EarlyCount(First, Second, Index))]);
 end;
 
 procedure ShowProcessors(const First, Second: TSample);
