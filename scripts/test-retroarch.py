@@ -33,6 +33,10 @@ ports/emulators/retroarch) from the serial console:
   controller (gamepads inject, through su as root) configured by the
   FreePascalOS joypad driver's profile, its buttons and stick reaching the
   core, the core's rumble reaching the controller as a rumble report.
+- A libretro core of the system disk (ports/emulators, installed in
+  /usr/local/lib/libretro): DOSBox Pure running the DOS program of
+  tools/LibretroRunner/content/make-test-content.py (VGA mode 13h, all
+  256 colours), its picture on the screen.
 - gamepadtest, and SDL 3's and GLFW's controller drivers: sdltest
   gamepad and glfwtest gamepad (as root, through su: virtual controllers
   are root's).
@@ -43,9 +47,10 @@ Screen dumps are kept in build/<arch>/retroarch-test.
 
 Exits with 0 when every check passed, or when the system disk has no
 RetroArch (the ports need the C toolchain). RETROARCH_TESTS picks parts
-(menus, content, drivers, audio, keyboard, gamepad, libraries; all by
-default).
+(menus, content, drivers, audio, keyboard, gamepad, cores, libraries;
+all by default).
 """
+import importlib.util
 import json
 import os
 import re
@@ -259,9 +264,10 @@ def write_config(path, settings):
     run("printf '%s' > %s" % (lines, path))
 
 
-def start_retroarch(settings, content=True):
+def start_retroarch(settings, content=True, core=TEST_CORE, content_path='/tmp/test.fptest'):
     """Starts RetroArch with settings added to its configuration, the
-    test core and content when content is True."""
+    core and its content (the test core's by default) when content is
+    True."""
     base = {
         'pause_nonactive': 'false',
         'config_save_on_exit': 'false',
@@ -281,7 +287,7 @@ def start_retroarch(settings, content=True):
     write_config('/tmp/retroarch-test.cfg', base)
     arguments = '--verbose --appendconfig /tmp/retroarch-test.cfg'
     if content:
-        arguments += ' -L %s /tmp/test.fptest' % TEST_CORE
+        arguments += ' -L %s %s' % (core, content_path)
     run('rm -f %s; retroarch %s > %s 2>&1 &' % (LOG, arguments, LOG))
 
 
@@ -380,6 +386,31 @@ def test_keyboard():
     stop_retroarch()
 
 
+def test_cores():
+    core = '/usr/local/lib/libretro/dosbox_pure_libretro.so'
+    if 'yes' not in run('test -f %s && echo yes' % core):
+        print('test-retroarch: no DOSBox Pure core on the system disk, the cores part skipped')
+        return
+    maker = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'LibretroRunner',
+                         'content', 'make-test-content.py')
+    specification = importlib.util.spec_from_file_location('make_test_content', maker)
+    content = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(content)
+    program = content.dos_program()
+    run("printf '%s' > /tmp/dos.com; ls -l /tmp/dos.com" % ''.join('\\%03o' % byte for byte in program))
+    before = screenshot('core-before')
+    start_retroarch({'video_driver': 'glcore', 'menu_driver': 'ozone'}, core=core, content_path='/tmp/dos.com')
+    expect_in_log(r'(?i)dosbox[- ]pure', 'DOSBox Pure: the core loads', 40)
+    time.sleep(12)
+    picture = screenshot('core-dosbox-pure')
+    colours = len(colours_in(picture))
+    changed = differing_share(before, picture)
+    check(colours > 150 and changed > 0.2,
+          'DOSBox Pure: the DOS program\'s 256 colours are on the screen (%d colours, %.0f%% changed)'
+          % (colours, changed * 100))
+    stop_retroarch()
+
+
 def run_as_root(command, output, seconds=60):
     """Runs command as root through su (root's password typed), its
     standard output and errors in the file output; that file's text."""
@@ -448,7 +479,8 @@ try:
     # Content for the test core: 4096 bytes of a known pattern
     run("i=0; : > /tmp/test.fptest; while [ $i -lt 256 ]; do printf '0123456789abcdef' >> /tmp/test.fptest; "
         "i=$((i+1)); done; ls -l /tmp/test.fptest")
-    for test in (test_menus, test_content, test_drivers, test_audio, test_keyboard, test_gamepad, test_libraries):
+    for test in (test_menus, test_content, test_drivers, test_audio, test_keyboard, test_gamepad, test_cores,
+                 test_libraries):
         chosen = os.environ.get('RETROARCH_TESTS', 'all').split(',')
         if 'all' in chosen or test.__name__[5:] in chosen:
             test()
