@@ -103,6 +103,7 @@ configure_args = [
     "-Dgles1=enabled",
     "-Dgles2=enabled",
     "-Dglx=disabled",
+    "-Degl-libgl=true",
     "-Dgbm=disabled",
     "-Dglvnd=disabled",
     "-Dexpat=disabled",
@@ -133,5 +134,6 @@ post_install = [
 ]
 
 [test]
-system = ["test -f /usr/local/lib/libEGL.so.1", "test -f /usr/local/lib/libGLESv2.so.2", "test -f /usr/local/lib/libvulkan_lvp.so",
+system = ["test -f /usr/local/lib/libEGL.so.1", "test -f /usr/local/lib/libGLESv2.so.2",
+    "test -f /usr/local/lib/libGL.so.1", "test -f /usr/local/lib/libOpenGL.so.0", "test -f /usr/local/lib/libvulkan_lvp.so",
     "test -f /usr/local/lib/libvulkan_intel.so"]

@@ -4,12 +4,15 @@
 [port]
 name = "gldemos"
 version = "1.0"
-revision = 0
+revision = 1
 summary = "OpenGL, OpenGL ES and Vulkan tests and demonstrations"
 description = """
 gltest checks Mesa without a window system: OpenGL ES 2, OpenGL ES 1.1
 and desktop OpenGL contexts on EGL's surfaceless platform, drawing and
-reading pixels back. glgears turns three gears in a window of the
+reading pixels back. gldesktop-libgl and gldesktop-libopengl are desktop
+OpenGL linked by name against libGL and libOpenGL (fixed-function
+drawing, vertex arrays, a framebuffer object and GLSL), the context from
+EGL. glgears turns three gears in a window of the
 display server (OpenGL ES 2 through EGL's FreePascalOS platform).
 vkcube turns a cube with coloured corners in a window with Vulkan
 (lavapipe), presented through VK_FPOS_window_surface and a swapchain.
@@ -34,6 +37,8 @@ toolchain = "c"
 [build.steps]
 build = [
     "$CC $CFLAGS $LDFLAGS -Wall -o gltest ${FILES}/gltest.c -lEGL -lGLESv2",
+    "$CC $CFLAGS $LDFLAGS -Wall -o gldesktop-libgl ${FILES}/gldesktop.c -lEGL -lGL",
+    "$CC $CFLAGS $LDFLAGS -Wall -o gldesktop-libopengl ${FILES}/gldesktop.c -lEGL -lOpenGL",
     "$CC $CFLAGS $LDFLAGS -Wall -o glgears ${FILES}/glgears.c -lEGL -lGLESv2 -lm",
     "glslangValidator -V --vn cube_vertex_shader -o cube.vert.h ${FILES}/cube.vert",
     "glslangValidator -V --vn cube_fragment_shader -o cube.frag.h ${FILES}/cube.frag",
@@ -42,9 +47,11 @@ build = [
 install = [
     "mkdir -p ${STAGE}${PREFIX}/bin",
     "install -m 0755 gltest ${STAGE}${PREFIX}/bin/gltest",
+    "install -m 0755 gldesktop-libgl ${STAGE}${PREFIX}/bin/gldesktop-libgl",
+    "install -m 0755 gldesktop-libopengl ${STAGE}${PREFIX}/bin/gldesktop-libopengl",
     "install -m 0755 glgears ${STAGE}${PREFIX}/bin/glgears",
     "install -m 0755 vkcube ${STAGE}${PREFIX}/bin/vkcube",
 ]
 
 [test]
-system = ["gltest"]
+system = ["gltest", "gldesktop-libgl", "gldesktop-libopengl"]

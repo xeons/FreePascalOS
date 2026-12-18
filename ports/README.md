@@ -37,7 +37,7 @@ The ports so far:
 | devel/binutils | 2.47 | autotools (host = target), the cross toolchain's patch | tested; on the system disk (with the C toolchain) |
 | devel/llvm | 23.1.6 | cmake (LLVM's libraries only, the host target; TableGen built natively), two patches | built (x86-64, AArch64); a build dependency of mesa |
 | devel/llvm-runtime | 23.1.6 | custom: libLLVM.so from llvm's package | tested (x86-64, AArch64); on the system disk (with mesa) |
-| graphics/mesa | 26.3.1 | meson (llvmpipe, softpipe, lavapipe; EGL and Vulkan platforms for the display server), signed source, Mako as a build-time source | tested (x86-64; AArch64 headless: gltest); on the system disk |
+| graphics/mesa | 26.3.1 | meson (llvmpipe, softpipe, lavapipe; EGL and Vulkan platforms for the display server; libGL and libOpenGL without GLX), signed source, Mako as a build-time source | tested (x86-64; AArch64 headless: gltest); on the system disk |
 | graphics/gldemos | 1.0 | custom, from `files/` (gltest, glgears, vkcube) | tested (x86-64; AArch64: gltest); on the system disk |
 | graphics/libdrm | 2.4.134 | meson (the core library and modesetting), the platform patch (device discovery through `DRM_IOCTL_FPOS_GET_NODE`) | tested (x86-64, through drmtest on virtio-gpu) |
 | graphics/drmtest | 1.0 | custom, from `files/` (drmtest: libdrm on the graphics devices) | tested (x86-64); on the system disk |

@@ -981,8 +981,8 @@ Mesa 26.3.1 is a port (`ports/graphics/mesa`, meson): the software
 renderers llvmpipe (the default: shaders compiled to machine code by
 LLVM at run time), softpipe (`GALLIUM_DRIVER=softpipe`, no LLVM) and the
 Vulkan 1.4 driver lavapipe, behind `libEGL.so.1`, `libGLESv1_CM.so.1`,
-`libGLESv2.so.2` (desktop OpenGL 4.x compatibility and core contexts
-through EGL and `eglGetProcAddress`; there is no GLX and no `libGL`) and
+`libGLESv2.so.2`, `libGL.so.1` and `libOpenGL.so.0` (desktop OpenGL 4.x
+compatibility and core contexts through EGL; below) and
 `libvulkan_lvp.so` with its ICD file, all in `/usr/local/lib`, with
 `libgallium-26.3.1.so` holding the drivers. LLVM's libraries are the
 port `devel/llvm` (23.1.6, the host's code generator only, static and
@@ -1009,6 +1009,38 @@ kernel's W^X demands of a JIT (code written into read-write pages, then
 protected read-execute). LLVM's own patches: the `freepascalos` OS in
 target triples (the Clang toolchain's 0001) and its Support library on
 the system (`endian.h`, `statvfs`'s `f_flag`).
+
+**Desktop OpenGL without GLX.** There is no X server, so no GLX: a
+desktop OpenGL context comes from EGL (`eglBindAPI(EGL_OPENGL_API)`,
+compatibility or core profile, on the display server's windows or the
+surfaceless platform's pbuffers). Programs and libretro cores still link
+OpenGL's functions by name (`-lGL`, CMake's `OpenGL::GL` and
+`OpenGL::OpenGL`, pkg-config `gl` and `opengl`), so Mesa is built with a
+meson option of the port's, `-Degl-libgl=true` (only with
+`-Dglx=disabled -Dglvnd=disabled`; `src/mesa/glapi/eglgl`), giving two
+libraries that are nothing but entry points into Mesa's dispatch, as
+`libGLESv2` is:
+
+- `libGL.so.1` (pkg-config `gl`): every GL function Mesa's own libGL
+  exports (its `libglapi_bridge`, `src/glx/libgl-symbols.txt`), the glX
+  ones left out - what programs built for GNU/Linux's `-lGL` need, the
+  extension functions included;
+- `libOpenGL.so.0` (pkg-config `opengl`): OpenGL 1.0 to 4.5, the set
+  GLVND's libOpenGL exports, for programs linked the GLVND way
+  (`-lOpenGL -lEGL`).
+
+GLVND itself was the other choice: its dispatching libraries in front of
+Mesa's EGL as a vendor library. Without GLX it builds no `libGL` (only
+`libOpenGL`, whose set lacks the extension functions programs and cores
+call by name), it would add a second dispatch layer and vendor loading
+for the one implementation the system has, and Mesa's own entry points
+already reach the context EGL made current. Should a second driver
+stack come (a vendor's), GLVND can replace these two libraries without
+changing a program: the names, sonames and pkg-config files are the
+same. `gldesktop-libgl` and `gldesktop-libopengl` (the `gldemos` port)
+check both: a desktop context from EGL's surfaceless platform,
+fixed-function drawing, vertex arrays, a framebuffer object on a texture
+and a GLSL program, all called by name, read back and compared.
 
 **Windows for EGL.** EGL's native platform is the display server
 (`platform_freepascalos.c` in Mesa's `src/egl/drivers/dri2`,

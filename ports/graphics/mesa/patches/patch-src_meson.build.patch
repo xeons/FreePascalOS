@@ -1,0 +1,12 @@
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -138,6 +138,9 @@
+   if with_gles2 and not with_glvnd
+     subdir('mesa/glapi/es2api')
+   endif
++  if with_opengl and get_option('egl-libgl') and with_glx == 'disabled' and not with_glvnd
++    subdir('mesa/glapi/eglgl')
++  endif
+   if with_tests
+     subdir('mesa/main/tests')
+     subdir('mesa/state_tracker/tests')
