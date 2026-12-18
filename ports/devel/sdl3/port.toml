@@ -1,7 +1,7 @@
 [port]
 name = "sdl3"
 version = "3.4.14"
-revision = 0
+revision = 1
 summary = "Simple DirectMedia Layer: windows, input, audio and graphics for games"
 description = """
 SDL (Simple DirectMedia Layer) gives games and other programs windows,
@@ -30,8 +30,14 @@ The drivers are src/video/freepascalos (SDL_fposvideo.c and the files
 next to it) and src/audio/freepascalos, chosen by the build when
 CMAKE_SYSTEM_NAME is FreePascalOS. The Linux backends that look for
 libraries (X11, Wayland, KMSDRM, ALSA, PulseAudio, PipeWire, JACK,
-sndio, OSS, udev, D-Bus, IBus) are off. Joysticks are SDL's dummy
-driver: the system has no game controller input yet. Desktop OpenGL
+sndio, OSS, udev, D-Bus, IBus) are off. Joysticks are the
+"freepascalos" joystick driver (src/joystick/freepascalos) over
+/dev/gamepads: controllers of the system's standard layout (Xbox 360,
+Xbox One/Series, DualShock 3/4, DualSense) map themselves, with rumble,
+trigger rumble, light bars, player lights, touch pads, motion sensors and
+batteries; other HID pads number as on Linux, so the Linux entries of
+SDL's mapping database are compiled in for them. HIDAPI stays off (the
+kernel drives the controllers). Desktop OpenGL
 comes from Mesa's EGL (EGL 1.5 gives every function through
 eglGetProcAddress), as there is no libGL.
 """

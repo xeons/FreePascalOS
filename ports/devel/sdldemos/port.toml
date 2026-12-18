@@ -1,7 +1,7 @@
 [port]
 name = "sdldemos"
 version = "1.0"
-revision = 0
+revision = 1
 summary = "Checks of SDL 3 on the display server and the system's sound"
 description = """
 sdltest exercises SDL 3 as games use it on FreePascalOS: the drivers,

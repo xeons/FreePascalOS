@@ -1,0 +1,302 @@
+--- /dev/null
++++ b/src/fpos_joystick.c
+@@ -0,0 +1,299 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// Game controllers. Every controller's events come through one
++// descriptor of /dev/gamepads, read whenever a joystick is polled and
++// at each event poll, so connections are reported as they happen.
++//
++// Controllers of the system's standard layout (Xbox, PlayStation and
++// the like, whose buttons and axes the kernel's drivers put in SDL's
++// gamepad order) get a mapping of their own, made when they connect,
++// under a GUID marked 'f' (the driver signature byte) that no database
++// entry has. Other HID game pads and joysticks number their buttons,
++// axes and hats as Linux does, with Linux's GUIDs, so the mapping
++// database's Linux entries fit them: the mapping platform is "Linux".
++//
++//========================================================================
++
++#include "internal.h"
++
++#if defined(_GLFW_FPOS)
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++// An axis value as GLFW's -1..1; the standard layout's triggers rest at
++// 0 there, at -1 for GLFW.
++//
++static float axisValue(const _GLFWjoystick* js, int axis, int value)
++{
++    float result;
++
++    if (js->fpos.standard &&
++        (axis == FPOS_GAMEPAD_AXIS_LEFT_TRIGGER || axis == FPOS_GAMEPAD_AXIS_RIGHT_TRIGGER))
++    {
++        result = (float) value / FPOS_GAMEPAD_AXIS_MAXIMUM * 2.f - 1.f;
++    }
++    else
++        result = (value + 0.5f) / 32767.5f;
++
++    if (result < -1.f)
++        result = -1.f;
++    else if (result > 1.f)
++        result = 1.f;
++    return result;
++}
++
++static void guidText(const struct fpos_gamepad_description* description, char* text)
++{
++    uint8_t guid[16];
++    int i;
++
++    fpos_gamepad_guid(description, guid);
++    for (i = 0;  i < 16;  i++)
++        sprintf(text + i * 2, "%02x", guid[i]);
++}
++
++// The controller in slot: a joystick of GLFW's
++//
++static void connectSlot(int slot)
++{
++    struct fpos_gamepad_description description;
++    struct fpos_gamepad_state state;
++    char guid[33];
++    char name[FPOS_GAMEPAD_NAME_LENGTH];
++    _GLFWjoystick* js;
++    int i;
++
++    if (slot < 0 || slot >= FPOS_GAMEPAD_SLOTS)
++        return;
++    if (fpos_gamepads_describe(_glfw.fposjs.fd, slot, &description) < 0 || !description.connected)
++        return;
++
++    js = _glfw.fposjs.slots[slot];
++    if (js)
++    {
++        if (js->fpos.generation == description.generation)
++            return;
++        // Another controller took the slot before the removal was read
++        _glfw.fposjs.slots[slot] = NULL;
++        _glfwInputJoystick(js, GLFW_DISCONNECTED);
++        _glfwFreeJoystick(js);
++    }
++
++    memcpy(name, description.name, sizeof(name));
++    name[sizeof(name) - 1] = '\0';
++    // A mapping's fields are separated by commas
++    for (i = 0;  name[i];  i++)
++    {
++        if (name[i] == ',')
++            name[i] = ' ';
++    }
++    guidText(&description, guid);
++
++    if (description.layout == FPOS_GAMEPAD_LAYOUT_STANDARD)
++    {
++        char mapping[512];
++        snprintf(mapping, sizeof(mapping), "%s,%s,%s,platform:Linux,",
++                 guid, name, FPOS_GAMEPAD_STANDARD_MAPPING);
++        glfwUpdateGamepadMappings(mapping);
++    }
++
++    js = _glfwAllocJoystick(name, guid,
++                            _glfw_min((int) description.axis_count, FPOS_GAMEPAD_MAXIMUM_AXES),
++                            _glfw_min((int) description.button_count, FPOS_GAMEPAD_MAXIMUM_BUTTONS),
++                            _glfw_min((int) description.hat_count, FPOS_GAMEPAD_MAXIMUM_HATS));
++    if (!js)
++        return;
++
++    js->fpos.slot = slot;
++    js->fpos.generation = description.generation;
++    js->fpos.standard = description.layout == FPOS_GAMEPAD_LAYOUT_STANDARD;
++    _glfw.fposjs.slots[slot] = js;
++
++    if (fpos_gamepads_get_state(_glfw.fposjs.fd, slot, &state) == 0)
++    {
++        for (i = 0;  i < js->buttonCount;  i++)
++            _glfwInputJoystickButton(js, i, (state.buttons >> i) & 1 ? GLFW_PRESS : GLFW_RELEASE);
++        for (i = 0;  i < js->axisCount;  i++)
++            _glfwInputJoystickAxis(js, i, axisValue(js, i, state.axes[i]));
++        for (i = 0;  i < js->hatCount;  i++)
++            _glfwInputJoystickHat(js, i, (char) state.hats[i]);
++    }
++    else
++    {
++        for (i = 0;  i < js->axisCount;  i++)
++            _glfwInputJoystickAxis(js, i, axisValue(js, i, 0));
++    }
++
++    _glfwInputJoystick(js, GLFW_CONNECTED);
++}
++
++static void disconnectSlot(int slot)
++{
++    _GLFWjoystick* js;
++
++    if (slot < 0 || slot >= FPOS_GAMEPAD_SLOTS)
++        return;
++    js = _glfw.fposjs.slots[slot];
++    if (!js)
++        return;
++    _glfw.fposjs.slots[slot] = NULL;
++    _glfwInputJoystick(js, GLFW_DISCONNECTED);
++    _glfwFreeJoystick(js);
++}
++
++static void handleEvent(const struct fpos_gamepad_event* event)
++{
++    _GLFWjoystick* js;
++
++    if (event->slot >= FPOS_GAMEPAD_SLOTS)
++        return;
++    if (event->kind == FPOS_GAMEPAD_EVENT_CONNECTED)
++    {
++        connectSlot(event->slot);
++        return;
++    }
++    if (event->kind == FPOS_GAMEPAD_EVENT_DISCONNECTED)
++    {
++        disconnectSlot(event->slot);
++        return;
++    }
++
++    js = _glfw.fposjs.slots[event->slot];
++    if (!js)
++        return;
++
++    switch (event->kind)
++    {
++        case FPOS_GAMEPAD_EVENT_BUTTON:
++            if (event->code < js->buttonCount)
++                _glfwInputJoystickButton(js, event->code, event->value ? GLFW_PRESS : GLFW_RELEASE);
++            break;
++        case FPOS_GAMEPAD_EVENT_AXIS:
++            if (event->code < js->axisCount)
++                _glfwInputJoystickAxis(js, event->code, axisValue(js, event->code, event->value));
++            break;
++        case FPOS_GAMEPAD_EVENT_HAT:
++            // GLFW's hat bits are the system's
++            if (event->code < js->hatCount)
++                _glfwInputJoystickHat(js, event->code, (char) event->value);
++            break;
++        default:
++            // Touch pads, motion and batteries have no place in GLFW
++            break;
++    }
++}
++
++// Reads the events waiting
++//
++static void readEvents(void)
++{
++    struct fpos_gamepad_event events[64];
++    ssize_t bytes;
++    int count, i;
++
++    if (_glfw.fposjs.fd < 0)
++        return;
++
++    for (;;)
++    {
++        bytes = read(_glfw.fposjs.fd, events, sizeof(events));
++        if (bytes <= 0)
++            break;
++        count = (int) (bytes / (ssize_t) sizeof(events[0]));
++        for (i = 0;  i < count;  i++)
++            handleEvent(&events[i]);
++        if (count < (int) (sizeof(events) / sizeof(events[0])))
++            break;
++    }
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW internal API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++// Takes connections and input as they come, at each event poll
++//
++void _glfwDetectJoystickConnectionFpos(void)
++{
++    if (_glfw.joysticksInitialized)
++        readEvents();
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW platform API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++GLFWbool _glfwInitJoysticksFpos(void)
++{
++    memset(&_glfw.fposjs, 0, sizeof(_glfw.fposjs));
++    // No controllers here (or no right to them): no joysticks, no error
++    _glfw.fposjs.fd = open(FPOS_GAMEPADS_PATH, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++    // The open queued a connection for each controller already there
++    readEvents();
++    return GLFW_TRUE;
++}
++
++void _glfwTerminateJoysticksFpos(void)
++{
++    int slot;
++
++    for (slot = 0;  slot < FPOS_GAMEPAD_SLOTS;  slot++)
++    {
++        if (_glfw.fposjs.slots[slot])
++            _glfwFreeJoystick(_glfw.fposjs.slots[slot]);
++    }
++    if (_glfw.fposjs.fd >= 0)
++        close(_glfw.fposjs.fd);
++    memset(&_glfw.fposjs, 0, sizeof(_glfw.fposjs));
++    _glfw.fposjs.fd = -1;
++}
++
++GLFWbool _glfwPollJoystickFpos(_GLFWjoystick* js, int mode)
++{
++    (void) mode;
++    readEvents();
++    return js->connected;
++}
++
++const char* _glfwGetMappingNameFpos(void)
++{
++    return "Linux";
++}
++
++void _glfwUpdateGamepadGUIDFpos(char* guid)
++{
++    (void) guid;
++}
++
++#endif // _GLFW_FPOS
++

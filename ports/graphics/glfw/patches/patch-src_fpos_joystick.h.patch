@@ -1,0 +1,63 @@
+--- /dev/null
++++ b/src/fpos_joystick.h
+@@ -0,0 +1,60 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// Game controllers: the system's /dev/gamepads (<freepascalos/gamepads.h>).
++//
++//========================================================================
++
++#include <freepascalos/gamepads.h>
++
++#define GLFW_FPOS_JOYSTICK_STATE         _GLFWjoystickFpos fpos;
++#define GLFW_FPOS_LIBRARY_JOYSTICK_STATE _GLFWlibraryJoystickFpos fposjs;
++
++// A controller as a joystick
++//
++typedef struct _GLFWjoystickFpos
++{
++    // Its slot in /dev/gamepads and the connection's generation there
++    int         slot;
++    uint32_t    generation;
++    GLFWbool    standard;
++} _GLFWjoystickFpos;
++
++// The descriptor every controller's events come through
++//
++typedef struct _GLFWlibraryJoystickFpos
++{
++    int             fd;
++    _GLFWjoystick*  slots[FPOS_GAMEPAD_SLOTS];
++} _GLFWlibraryJoystickFpos;
++
++GLFWbool _glfwInitJoysticksFpos(void);
++void _glfwTerminateJoysticksFpos(void);
++GLFWbool _glfwPollJoystickFpos(_GLFWjoystick* js, int mode);
++const char* _glfwGetMappingNameFpos(void);
++void _glfwUpdateGamepadGUIDFpos(char* guid);
++void _glfwDetectJoystickConnectionFpos(void);
++

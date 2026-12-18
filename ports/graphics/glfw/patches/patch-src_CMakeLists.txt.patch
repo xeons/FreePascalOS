@@ -8,7 +8,7 @@
 +    target_compile_definitions(glfw PRIVATE _GLFW_FPOS)
 +    target_sources(glfw PRIVATE fpos_platform.h fpos_init.c fpos_monitor.c
 +                                fpos_window.c fpos_events.c fpos_pointer.c
-+                                fpos_keys.c)
++                                fpos_keys.c fpos_joystick.h fpos_joystick.c)
 +endif()
 +
  if (GLFW_BUILD_X11 OR GLFW_BUILD_WAYLAND)

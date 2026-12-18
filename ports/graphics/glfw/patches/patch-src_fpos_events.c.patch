@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/fpos_events.c
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,498 @@
 +//========================================================================
 +// GLFW 3.4 FreePascalOS - www.glfw.org
 +//------------------------------------------------------------------------
@@ -454,6 +454,8 @@
 +void _glfwPollEventsFpos(void)
 +{
 +    struct fpos_window_message message;
++
++    _glfwDetectJoystickConnectionFpos();
 +
 +    while (fpos_display_next_event(&_glfw.fpos.display, &message))
 +    {
