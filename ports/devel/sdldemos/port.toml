@@ -1,0 +1,43 @@
+[port]
+name = "sdldemos"
+version = "1.0"
+revision = 0
+summary = "Checks of SDL 3 on the display server and the system's sound"
+description = """
+sdltest exercises SDL 3 as games use it on FreePascalOS: the drivers,
+displays and their modes, audio devices and key names (info); OpenGL 3.2
+core and OpenGL ES 3.0 contexts drawing a triangle that is read back,
+with swap intervals timed and a resize (gl, es); SDL's software renderer
+in the window's own surface (render); a Vulkan instance and a window
+surface through the Vulkan loader (vulkan); a window that prints every
+event, with keys for relative mouse mode, the cursor, the clipboard, full
+screen and pictures (input); a tone through an audio stream (play) and
+a recording's frequency (capture).
+"""
+homepage = "https://www.libsdl.org/"
+license = "GPL-3.0-or-later"
+license_files = ["port:files/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["devel", "games"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+
+[dependencies]
+build = ["sdl3", "mesa"]
+run = ["sdl3", "vulkan-loader"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "$CC $CFLAGS $LDFLAGS -Wall -o sdltest ${FILES}/sdltest.c -lSDL3 -lm",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin",
+    "install -m 0755 sdltest ${STAGE}${PREFIX}/bin/sdltest",
+]
+
+[test]
+system = ["sdltest info"]

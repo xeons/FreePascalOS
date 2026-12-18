@@ -1,0 +1,10 @@
+--- a/configure.ac
++++ b/configure.ac
+@@ -415,6 +415,7 @@
+        fi
+      ;;
+      *arm*-*-linux-* | aarch64*-*-linux-* | i*86-*-linux-* | x86_64-*-linux-* \
++     | aarch64*-*-freepascalos* | x86_64-*-freepascalos* \
+      | loongarch*-*-linux-* | s390x*-linux-* | powerpc*-linux-* \
+      | riscv*-linux-*)
+        AC_DEFINE(FFI_EXEC_STATIC_TRAMP, 1,

@@ -1,0 +1,105 @@
+--- /dev/null
++++ b/src/video/freepascalos/SDL_fposclipboard.c
+@@ -0,0 +1,102 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_FREEPASCALOS
++
++/* The clipboard: text offered to the display server (and given at once,
++   so it stays after the program ends) and asked of it. */
++
++#include "SDL_fposvideo.h"
++
++/* The server asks for the clipboard text this program offered */
++void FPOS_RenderClipboard(struct fpos_display *display, const struct fpos_window_message *request,
++                          void *context)
++{
++    SDL_VideoDevice *_this = (SDL_VideoDevice *)context;
++    const char *text = _this->internal->clipboard_offered;
++
++    if (request->code == FPOS_DATA_FORMAT_TEXT && text) {
++        fpos_display_provide_data(display, (uint32_t)request->value, request->code, text,
++                                  (uint32_t)SDL_strlen(text));
++    } else {
++        fpos_display_provide_data(display, (uint32_t)request->value, request->code, NULL, 0);
++    }
++}
++
++bool FPOS_SetClipboardText(SDL_VideoDevice *_this, const char *text)
++{
++    SDL_VideoData *videodata = _this->internal;
++    char *copy = SDL_strdup(text ? text : "");
++
++    if (!copy) {
++        return false;
++    }
++    SDL_free(videodata->clipboard_offered);
++    videodata->clipboard_offered = copy;
++    videodata->clipboard_offer++;
++
++    fpos_display_offer_data(&videodata->display, FPOS_DATA_SOURCE_CLIPBOARD,
++                            1u << (FPOS_DATA_FORMAT_TEXT - 1), videodata->clipboard_offer);
++    fpos_display_provide_data(&videodata->display, FPOS_DATA_SOURCE_CLIPBOARD, FPOS_DATA_FORMAT_TEXT,
++                              copy, (uint32_t)SDL_strlen(copy));
++    return true;
++}
++
++char *FPOS_GetClipboardText(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *videodata = _this->internal;
++    int64_t section;
++    void *data;
++    uint32_t length;
++    char *text;
++
++    if (!fpos_display_ask_data(&videodata->display, FPOS_DATA_SOURCE_CLIPBOARD, FPOS_DATA_FORMAT_TEXT,
++                               5000, &section, &data, &length)) {
++        return SDL_strdup("");
++    }
++    text = (char *)SDL_malloc((size_t)length + 1);
++    if (text) {
++        if (length > 0) {
++            SDL_memcpy(text, data, length);
++        }
++        text[length] = 0;
++    }
++    fpos_section_destroy(section, data);
++    return text;
++}
++
++bool FPOS_HasClipboardText(SDL_VideoDevice *_this)
++{
++    char *text = FPOS_GetClipboardText(_this);
++    const bool has = text && *text;
++
++    SDL_free(text);
++    return has;
++}
++
++void FPOS_QuitClipboard(SDL_VideoDevice *_this)
++{
++    SDL_free(_this->internal->clipboard_offered);
++    _this->internal->clipboard_offered = NULL;
++}
++
++#endif /* SDL_VIDEO_DRIVER_FREEPASCALOS */

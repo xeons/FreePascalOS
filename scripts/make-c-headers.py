@@ -31,6 +31,9 @@ from the naming rule, are in scripts/c_headers/interfaces.py.
     make-c-headers.py check-names INTERFACE HEADER... -- SOURCE...
         checks that every FPOS_/fpos_ name the C or C++ SOURCEs use is
         declared by the generated header or one of the HEADERs
+    make-c-headers.py check-windowing HEADER PROTOCOL-UNIT
+        checks that the constants of <freepascalos/windowing.h> have the
+        values of Windowing.Protocol's
     make-c-headers.py dependencies INTERFACE
         prints the Pascal files INTERFACE's header is made from
     make-c-headers.py list
@@ -51,6 +54,7 @@ from c_headers.translation import Translation  # noqa: E402
 from c_headers.header_writer import write_header  # noqa: E402
 from c_headers.layout_test import write_layout_test  # noqa: E402
 from c_headers.name_check import check_names  # noqa: E402
+from c_headers import windowing_check  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -86,6 +90,8 @@ def main(arguments):
             for problem in problems:
                 sys.stderr.write('make-c-headers: %s\n' % problem)
             return 1 if problems else 0
+        elif command == 'check-windowing' and len(arguments) == 3:
+            return windowing_check.main(arguments[1], arguments[2])
         elif command == 'dependencies' and len(arguments) == 2:
             translation = translation_of(arguments[1])
             print(' '.join(os.path.relpath(path, ROOT) for path in translation.included_files))

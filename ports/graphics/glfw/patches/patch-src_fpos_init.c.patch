@@ -1,0 +1,249 @@
+--- /dev/null
++++ b/src/fpos_init.c
+@@ -0,0 +1,246 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// Connecting to the display server, and the clipboard.
++//
++//========================================================================
++
++#include "internal.h"
++
++#if defined(_GLFW_FPOS)
++
++#include <stdlib.h>
++#include <string.h>
++
++// The server asks for the clipboard text this program offered
++//
++static void renderData(struct fpos_display* display,
++                       const struct fpos_window_message* request,
++                       void* context)
++{
++    const char* text = _glfw.fpos.clipboardOffered;
++    (void) context;
++
++    if (request->code == FPOS_DATA_FORMAT_TEXT && text)
++    {
++        fpos_display_provide_data(display, (uint32_t) request->value,
++                                  request->code, text, (uint32_t) strlen(text));
++    }
++    else
++    {
++        fpos_display_provide_data(display, (uint32_t) request->value,
++                                  request->code, NULL, 0);
++    }
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW platform API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++GLFWbool _glfwConnectFpos(int platformID, _GLFWplatform* platform)
++{
++    const _GLFWplatform fpos =
++    {
++        .platformID = GLFW_PLATFORM_FPOS,
++        .init = _glfwInitFpos,
++        .terminate = _glfwTerminateFpos,
++        .getCursorPos = _glfwGetCursorPosFpos,
++        .setCursorPos = _glfwSetCursorPosFpos,
++        .setCursorMode = _glfwSetCursorModeFpos,
++        .setRawMouseMotion = _glfwSetRawMouseMotionFpos,
++        .rawMouseMotionSupported = _glfwRawMouseMotionSupportedFpos,
++        .createCursor = _glfwCreateCursorFpos,
++        .createStandardCursor = _glfwCreateStandardCursorFpos,
++        .destroyCursor = _glfwDestroyCursorFpos,
++        .setCursor = _glfwSetCursorFpos,
++        .getScancodeName = _glfwGetScancodeNameFpos,
++        .getKeyScancode = _glfwGetKeyScancodeFpos,
++        .setClipboardString = _glfwSetClipboardStringFpos,
++        .getClipboardString = _glfwGetClipboardStringFpos,
++        .initJoysticks = _glfwInitJoysticksNull,
++        .terminateJoysticks = _glfwTerminateJoysticksNull,
++        .pollJoystick = _glfwPollJoystickNull,
++        .getMappingName = _glfwGetMappingNameNull,
++        .updateGamepadGUID = _glfwUpdateGamepadGUIDNull,
++        .freeMonitor = _glfwFreeMonitorFpos,
++        .getMonitorPos = _glfwGetMonitorPosFpos,
++        .getMonitorContentScale = _glfwGetMonitorContentScaleFpos,
++        .getMonitorWorkarea = _glfwGetMonitorWorkareaFpos,
++        .getVideoModes = _glfwGetVideoModesFpos,
++        .getVideoMode = _glfwGetVideoModeFpos,
++        .getGammaRamp = _glfwGetGammaRampFpos,
++        .setGammaRamp = _glfwSetGammaRampFpos,
++        .createWindow = _glfwCreateWindowFpos,
++        .destroyWindow = _glfwDestroyWindowFpos,
++        .setWindowTitle = _glfwSetWindowTitleFpos,
++        .setWindowIcon = _glfwSetWindowIconFpos,
++        .getWindowPos = _glfwGetWindowPosFpos,
++        .setWindowPos = _glfwSetWindowPosFpos,
++        .getWindowSize = _glfwGetWindowSizeFpos,
++        .setWindowSize = _glfwSetWindowSizeFpos,
++        .setWindowSizeLimits = _glfwSetWindowSizeLimitsFpos,
++        .setWindowAspectRatio = _glfwSetWindowAspectRatioFpos,
++        .getFramebufferSize = _glfwGetFramebufferSizeFpos,
++        .getWindowFrameSize = _glfwGetWindowFrameSizeFpos,
++        .getWindowContentScale = _glfwGetWindowContentScaleFpos,
++        .iconifyWindow = _glfwIconifyWindowFpos,
++        .restoreWindow = _glfwRestoreWindowFpos,
++        .maximizeWindow = _glfwMaximizeWindowFpos,
++        .showWindow = _glfwShowWindowFpos,
++        .hideWindow = _glfwHideWindowFpos,
++        .requestWindowAttention = _glfwRequestWindowAttentionFpos,
++        .focusWindow = _glfwFocusWindowFpos,
++        .setWindowMonitor = _glfwSetWindowMonitorFpos,
++        .windowFocused = _glfwWindowFocusedFpos,
++        .windowIconified = _glfwWindowIconifiedFpos,
++        .windowVisible = _glfwWindowVisibleFpos,
++        .windowMaximized = _glfwWindowMaximizedFpos,
++        .windowHovered = _glfwWindowHoveredFpos,
++        .framebufferTransparent = _glfwFramebufferTransparentFpos,
++        .getWindowOpacity = _glfwGetWindowOpacityFpos,
++        .setWindowResizable = _glfwSetWindowResizableFpos,
++        .setWindowDecorated = _glfwSetWindowDecoratedFpos,
++        .setWindowFloating = _glfwSetWindowFloatingFpos,
++        .setWindowOpacity = _glfwSetWindowOpacityFpos,
++        .setWindowMousePassthrough = _glfwSetWindowMousePassthroughFpos,
++        .pollEvents = _glfwPollEventsFpos,
++        .waitEvents = _glfwWaitEventsFpos,
++        .waitEventsTimeout = _glfwWaitEventsTimeoutFpos,
++        .postEmptyEvent = _glfwPostEmptyEventFpos,
++        .getEGLPlatform = _glfwGetEGLPlatformFpos,
++        .getEGLNativeDisplay = _glfwGetEGLNativeDisplayFpos,
++        .getEGLNativeWindow = _glfwGetEGLNativeWindowFpos,
++        .getRequiredInstanceExtensions = _glfwGetRequiredInstanceExtensionsFpos,
++        .getPhysicalDevicePresentationSupport = _glfwGetPhysicalDevicePresentationSupportFpos,
++        .createWindowSurface = _glfwCreateWindowSurfaceFpos
++    };
++
++    // Whether a display server runs is found out by glfwInit (connecting
++    // to it), whose error then says so
++    (void) platformID;
++
++    *platform = fpos;
++    return GLFW_TRUE;
++}
++
++int _glfwInitFpos(void)
++{
++    long event;
++
++    if (fpos_display_connect(&_glfw.fpos.display) < 0)
++    {
++        _glfwInputError(GLFW_PLATFORM_ERROR,
++                        "FreePascalOS: Failed to connect to the display server");
++        return GLFW_FALSE;
++    }
++
++    _glfw.fpos.connected = GLFW_TRUE;
++    _glfw.fpos.display.data_render = renderData;
++    _glfw.fpos.display.data_render_context = NULL;
++
++    // An automatic reset event: one wait wakes for each glfwPostEmptyEvent
++    event = fpos_syscall1(FPOS_CALL_CREATE_EVENT, 0);
++    _glfw.fpos.wakeEvent = event >= 0 ? event : -1;
++
++    _glfwInitKeyTablesFpos();
++    _glfwPollMonitorsFpos();
++    return GLFW_TRUE;
++}
++
++void _glfwTerminateFpos(void)
++{
++    _glfwTerminateEGL();
++
++    if (_glfw.fpos.connected)
++        fpos_display_disconnect(&_glfw.fpos.display);
++    _glfw.fpos.connected = GLFW_FALSE;
++
++    if (_glfw.fpos.wakeEvent >= 0)
++        fpos_syscall1(FPOS_CALL_CLOSE, _glfw.fpos.wakeEvent);
++    _glfw.fpos.wakeEvent = -1;
++
++    _glfw_free(_glfw.fpos.clipboardString);
++    _glfw.fpos.clipboardString = NULL;
++    _glfw_free(_glfw.fpos.clipboardOffered);
++    _glfw.fpos.clipboardOffered = NULL;
++}
++
++void _glfwSetClipboardStringFpos(const char* string)
++{
++    char* copy = _glfw_strdup(string);
++    if (!copy)
++        return;
++
++    _glfw_free(_glfw.fpos.clipboardOffered);
++    _glfw.fpos.clipboardOffered = copy;
++    _glfw.fpos.clipboardOffer++;
++
++    // Offered and given at once, so it stays after the program ends
++    fpos_display_offer_data(&_glfw.fpos.display, FPOS_DATA_SOURCE_CLIPBOARD,
++                            1u << (FPOS_DATA_FORMAT_TEXT - 1),
++                            _glfw.fpos.clipboardOffer);
++    fpos_display_provide_data(&_glfw.fpos.display, FPOS_DATA_SOURCE_CLIPBOARD,
++                              FPOS_DATA_FORMAT_TEXT, copy, (uint32_t) strlen(copy));
++}
++
++const char* _glfwGetClipboardStringFpos(void)
++{
++    int64_t section;
++    void* data;
++    uint32_t length;
++
++    if (!fpos_display_ask_data(&_glfw.fpos.display, FPOS_DATA_SOURCE_CLIPBOARD,
++                               FPOS_DATA_FORMAT_TEXT, 5000,
++                               &section, &data, &length))
++    {
++        _glfwInputError(GLFW_FORMAT_UNAVAILABLE,
++                        "FreePascalOS: The clipboard holds no text");
++        return NULL;
++    }
++
++    _glfw_free(_glfw.fpos.clipboardString);
++    _glfw.fpos.clipboardString = _glfw_calloc(length + 1, 1);
++    if (_glfw.fpos.clipboardString && length > 0)
++        memcpy(_glfw.fpos.clipboardString, data, length);
++
++    fpos_section_destroy(section, data);
++    return _glfw.fpos.clipboardString;
++}
++
++EGLenum _glfwGetEGLPlatformFpos(EGLint** attribs)
++{
++    // eglGetDisplay with the connection: the system's native platform
++    (void) attribs;
++    return 0;
++}
++
++EGLNativeDisplayType _glfwGetEGLNativeDisplayFpos(void)
++{
++    return (EGLNativeDisplayType) &_glfw.fpos.display;
++}
++
++#endif // _GLFW_FPOS

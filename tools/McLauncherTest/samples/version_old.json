@@ -1,0 +1,14 @@
+{
+  "assetIndex": {"id": "1.12", "sha1": "9999999999999999999999999999999999999999", "size": 100, "url": "https://piston-meta.mojang.com/v1/packages/9999999999999999999999999999999999999999/1.12.json"},
+  "assets": "1.12",
+  "downloads": {"client": {"sha1": "1212121212121212121212121212121212121212", "size": 10000, "url": "https://piston-data.mojang.com/v1/objects/1212121212121212121212121212121212121212/client.jar"}},
+  "id": "1.12.2",
+  "libraries": [
+    {"name": "net.minecraft:launchwrapper:1.12", "url": "https://maven.example.invalid/repo"},
+    {"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.4", "natives": {"linux": "natives-linux", "windows": "natives-windows"}, "downloads": {"classifiers": {"natives-linux": {"path": "x.jar", "sha1": "1313131313131313131313131313131313131313", "size": 1, "url": "https://example.invalid/x.jar"}}}},
+    {"name": "com.google.guava:guava:21.0"}
+  ],
+  "mainClass": "net.minecraft.client.main.Main",
+  "minecraftArguments": "--username ${auth_player_name} --version ${version_name}  --gameDir ${game_directory} --accessToken ${auth_access_token} --userType ${user_type}",
+  "type": "release"
+}

@@ -1,0 +1,499 @@
+--- /dev/null
++++ b/src/fpos_events.c
+@@ -0,0 +1,496 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// Events: the display server's messages to the program, turned into
++// GLFW's input and window events. Waiting is the kernel's wait for the
++// connection's channel and an event glfwPostEmptyEvent sets.
++//
++//========================================================================
++
++#include "internal.h"
++
++#if defined(_GLFW_FPOS)
++
++#include <stdlib.h>
++#include <string.h>
++
++static _GLFWwindow* findWindow(uint32_t number)
++{
++    _GLFWwindow* window;
++
++    if (number == 0)
++        return NULL;
++
++    for (window = _glfw.windowListHead;  window;  window = window->next)
++    {
++        if (window->fpos.created && window->fpos.native.number == number)
++            return window;
++    }
++
++    return NULL;
++}
++
++// The server's buttons are numbered from 1 (left, right, middle, then the
++// side buttons)
++//
++static int translateButton(uint32_t button)
++{
++    switch (button)
++    {
++        case FPOS_BUTTON_LEFT:
++            return GLFW_MOUSE_BUTTON_LEFT;
++        case FPOS_BUTTON_RIGHT:
++            return GLFW_MOUSE_BUTTON_RIGHT;
++        case FPOS_BUTTON_MIDDLE:
++            return GLFW_MOUSE_BUTTON_MIDDLE;
++        default:
++            if (button >= 4 && button - 4 + GLFW_MOUSE_BUTTON_4 <= GLFW_MOUSE_BUTTON_LAST)
++                return (int) (button - 4) + GLFW_MOUSE_BUTTON_4;
++            return -1;
++    }
++}
++
++static void pointerEntered(_GLFWwindow* window)
++{
++    if (!window->fpos.hovered)
++    {
++        window->fpos.hovered = GLFW_TRUE;
++        _glfwInputCursorEnter(window, GLFW_TRUE);
++    }
++}
++
++static void pointerMoved(_GLFWwindow* window, const struct fpos_window_message* message)
++{
++    if (message->flags & FPOS_POINTER_MOVE_LOCKED)
++    {
++        // The pointer is locked to the window: the motion is the device's
++        // own, which is what raw mouse motion is too
++        if (window->cursorMode == GLFW_CURSOR_DISABLED)
++        {
++            _glfwInputCursorPos(window,
++                                window->virtualCursorPosX + message->width,
++                                window->virtualCursorPosY + message->height);
++        }
++        return;
++    }
++
++    pointerEntered(window);
++
++    if (window->cursorMode == GLFW_CURSOR_DISABLED)
++    {
++        // Not locked yet (the window is not active): its motion still turns
++        // the view
++        const double dx = message->left - window->fpos.cursorX;
++        const double dy = message->top - window->fpos.cursorY;
++        window->fpos.cursorX = message->left;
++        window->fpos.cursorY = message->top;
++        _glfwInputCursorPos(window,
++                            window->virtualCursorPosX + dx,
++                            window->virtualCursorPosY + dy);
++        return;
++    }
++
++    window->fpos.cursorX = message->left;
++    window->fpos.cursorY = message->top;
++    _glfwInputCursorPos(window, message->left, message->top);
++}
++
++static void keyChanged(_GLFWwindow* window, const struct fpos_window_message* message)
++{
++    const uint32_t code = message->code % _GLFW_FPOS_KEY_CODES;
++    const int key = _glfw.fpos.keycodes[code];
++    const int mods = _glfwTranslateModifiersFpos(message->modifiers);
++    const int action = message->value ? GLFW_PRESS : GLFW_RELEASE;
++
++    _glfwInputKey(window, key, (int) code, action, mods);
++
++    if (action == GLFW_PRESS && message->character >= 32 &&
++        message->character != 127 &&
++        (message->character < 0xD800 || message->character > 0xDFFF) &&
++        message->character <= 0x10FFFF)
++    {
++        // Ctrl or Alt with a key is a shortcut, not text (AltGr types)
++        const GLFWbool plain = !(mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT));
++        _glfwInputChar(window, message->character, mods, plain);
++    }
++}
++
++static void focusChanged(_GLFWwindow* window, GLFWbool focused)
++{
++    if (window->fpos.focused == focused)
++        return;
++
++    window->fpos.focused = focused;
++    if (focused)
++        _glfw.fpos.focusedWindow = window;
++    else if (_glfw.fpos.focusedWindow == window)
++        _glfw.fpos.focusedWindow = NULL;
++
++    // The lock ends with the keyboard; it is asked again when it comes back
++    if (!focused)
++        window->fpos.pointerLocked = GLFW_FALSE;
++    else if (window->cursorMode == GLFW_CURSOR_DISABLED)
++        fpos_window_set_pointer_lock(&window->fpos.native, 1);
++
++    _glfwInputWindowFocus(window, focused);
++}
++
++static void stateChanged(_GLFWwindow* window, int32_t state)
++{
++    const GLFWbool iconified = state == FPOS_WINDOW_STATE_MINIMIZED;
++    const GLFWbool maximized = state == FPOS_WINDOW_STATE_MAXIMIZED;
++
++    if (window->fpos.iconified != iconified)
++    {
++        window->fpos.iconified = iconified;
++        _glfwInputWindowIconify(window, iconified);
++    }
++
++    if (!iconified && window->fpos.maximized != maximized)
++    {
++        window->fpos.maximized = maximized;
++        _glfwInputWindowMaximize(window, maximized);
++    }
++}
++
++// The paths of a file list (Controls.FileLists: a header line, then a
++// file URI or a plain path a line)
++//
++static void dropFiles(_GLFWwindow* window, char* text, uint32_t length)
++{
++    char** paths = NULL;
++    int count = 0;
++    char* line = text;
++    char* end = text + length;
++    int first = 1;
++
++    while (line < end)
++    {
++        char* next = memchr(line, '\n', (size_t) (end - line));
++        char* stop = next ? next : end;
++        char* path;
++        char* out;
++        char** larger;
++
++        if (stop > line && stop[-1] == '\r')
++            stop--;
++        *stop = 0;
++
++        if (first)
++        {
++            first = 0;
++            if (strncmp(line, "file-list", 9) != 0)
++                break;
++        }
++        else if (*line)
++        {
++            if (strncmp(line, "file://", 7) == 0)
++                line += 7;
++
++            path = _glfw_calloc((size_t) (stop - line) + 1, 1);
++            if (!path)
++                break;
++
++            // %XX escapes back into bytes
++            for (out = path;  *line;  line++)
++            {
++                if (line[0] == '%' && line[1] && line[2])
++                {
++                    char hex[3] = { line[1], line[2], 0 };
++                    *out++ = (char) strtol(hex, NULL, 16);
++                    line += 2;
++                }
++                else
++                    *out++ = *line;
++            }
++
++            larger = _glfw_realloc(paths, sizeof(char*) * (count + 1));
++            if (!larger)
++            {
++                _glfw_free(path);
++                break;
++            }
++            paths = larger;
++            paths[count++] = path;
++        }
++
++        line = next ? next + 1 : end;
++    }
++
++    if (count > 0)
++        _glfwInputDrop(window, count, (const char**) paths);
++
++    while (count > 0)
++        _glfw_free(paths[--count]);
++    _glfw_free(paths);
++}
++
++static void dropped(_GLFWwindow* window, const struct fpos_window_message* message)
++{
++    int64_t section;
++    void* data;
++    uint32_t length;
++    const uint32_t formats = message->flags;
++    const uint32_t fileList = 1u << (FPOS_DATA_FORMAT_FILE_LIST - 1);
++
++    if (!(formats & fileList) ||
++        !fpos_display_ask_data(&_glfw.fpos.display, FPOS_DATA_SOURCE_DRAG,
++                               FPOS_DATA_FORMAT_FILE_LIST, 5000,
++                               &section, &data, &length))
++    {
++        fpos_window_finish_drop(&window->fpos.native, message->value, 0);
++        return;
++    }
++
++    {
++        char* text = _glfw_calloc(length + 1, 1);
++        if (text)
++        {
++            memcpy(text, data, length);
++            dropFiles(window, text, length);
++            _glfw_free(text);
++        }
++    }
++
++    fpos_section_destroy(section, data);
++    fpos_window_finish_drop(&window->fpos.native, message->value, FPOS_DROP_EFFECT_COPY);
++}
++
++static void dragOver(_GLFWwindow* window, const struct fpos_window_message* message)
++{
++    const uint32_t fileList = 1u << (FPOS_DATA_FORMAT_FILE_LIST - 1);
++    const GLFWbool takes = (message->flags & fileList) &&
++                           (message->code & FPOS_DROP_EFFECT_COPY);
++
++    fpos_window_answer_drag(&window->fpos.native, message->value,
++                            takes ? FPOS_DROP_EFFECT_COPY : 0);
++}
++
++// Waits for something from the server or glfwPostEmptyEvent, up to
++// timeout milliseconds (FPOS_INFINITE_WAIT: for ever)
++//
++static void waitForEvents(int64_t timeout)
++{
++    int64_t handles[2];
++    long count = 1;
++
++    if (_glfw.fpos.display.kept_count > 0)
++        return;
++
++    handles[0] = _glfw.fpos.display.channel;
++    if (_glfw.fpos.wakeEvent >= 0)
++        handles[count++] = _glfw.fpos.wakeEvent;
++
++    fpos_syscall4(FPOS_CALL_WAIT_FOR_HANDLES, (long) handles, count, (long) timeout, 0);
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW internal API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++void _glfwHandleEventFpos(const struct fpos_window_message* message)
++{
++    _GLFWwindow* window = findWindow(message->window);
++
++    if (message->kind == FPOS_EVENT_SCALE_CHANGED && message->window == 0)
++    {
++        _glfw.fpos.display.screen_width = message->width;
++        _glfw.fpos.display.screen_height = message->height;
++        _glfw.fpos.display.dpi = (uint32_t) message->value;
++        _glfw.fpos.display.scale = message->code;
++        _glfwPollMonitorsFpos();
++        return;
++    }
++
++    if (message->kind == FPOS_EVENT_CLIPBOARD_LOST)
++    {
++        if (message->code == _glfw.fpos.clipboardOffer)
++        {
++            _glfw_free(_glfw.fpos.clipboardOffered);
++            _glfw.fpos.clipboardOffered = NULL;
++        }
++        return;
++    }
++
++    if (!window)
++        return;
++
++    switch (message->kind)
++    {
++        case FPOS_EVENT_KEY:
++            keyChanged(window, message);
++            break;
++
++        case FPOS_EVENT_POINTER_MOVE:
++            pointerMoved(window, message);
++            break;
++
++        case FPOS_EVENT_POINTER_BUTTON:
++        {
++            const int button = translateButton(message->code);
++            if (!(window->cursorMode == GLFW_CURSOR_DISABLED))
++            {
++                pointerEntered(window);
++                if (message->left != (int32_t) window->fpos.cursorX ||
++                    message->top != (int32_t) window->fpos.cursorY)
++                {
++                    window->fpos.cursorX = message->left;
++                    window->fpos.cursorY = message->top;
++                    _glfwInputCursorPos(window, message->left, message->top);
++                }
++            }
++            if (button >= 0)
++            {
++                _glfwInputMouseClick(window, button,
++                                     message->value ? GLFW_PRESS : GLFW_RELEASE,
++                                     _glfwTranslateModifiersFpos(message->modifiers));
++            }
++            break;
++        }
++
++        case FPOS_EVENT_WHEEL:
++            // GLFW's horizontal offset is positive to the left
++            if (message->code == FPOS_WHEEL_HORIZONTAL)
++                _glfwInputScroll(window, -(double) message->value, 0.0);
++            else
++                _glfwInputScroll(window, 0.0, (double) message->value);
++            break;
++
++        case FPOS_EVENT_POINTER_LEAVE:
++            if (window->fpos.hovered)
++            {
++                window->fpos.hovered = GLFW_FALSE;
++                _glfwInputCursorEnter(window, GLFW_FALSE);
++            }
++            break;
++
++        case FPOS_EVENT_RESIZED:
++            _glfwWindowResizedFpos(window, message->surface_width, message->surface_height);
++            break;
++
++        case FPOS_EVENT_ACTIVATED:
++            focusChanged(window, message->value != 0);
++            break;
++
++        case FPOS_EVENT_CLOSE_REQUESTED:
++            _glfwInputWindowCloseRequest(window);
++            break;
++
++        case FPOS_EVENT_MOVED:
++        {
++            const int scale = window->fpos.native.scale ? (int) window->fpos.native.scale : 100;
++            window->fpos.left = message->left;
++            window->fpos.top = message->top;
++            _glfwInputWindowPos(window, message->left * scale / 100, message->top * scale / 100);
++            break;
++        }
++
++        case FPOS_EVENT_SCALE_CHANGED:
++            _glfwWindowScaleChangedFpos(window, message->code);
++            break;
++
++        case FPOS_EVENT_VISIBILITY_CHANGED:
++            // Hidden by the server too when minimized, which GLFW counts
++            // as still visible: only what the program shows or hides is
++            // its visibility
++            if (message->value)
++                _glfwInputWindowDamage(window);
++            break;
++
++        case FPOS_EVENT_WINDOW_STATE:
++            stateChanged(window, message->value);
++            break;
++
++        case FPOS_EVENT_POINTER_LOCK:
++            window->fpos.pointerLocked = message->value != 0;
++            break;
++
++        case FPOS_EVENT_DRAG_ENTER:
++        case FPOS_EVENT_DRAG_OVER:
++            dragOver(window, message);
++            break;
++
++        case FPOS_EVENT_DROP:
++            dropped(window, message);
++            break;
++
++        default:
++            break;
++    }
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW platform API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++void _glfwPollEventsFpos(void)
++{
++    struct fpos_window_message message;
++
++    while (fpos_display_next_event(&_glfw.fpos.display, &message))
++    {
++        _glfwHandleEventFpos(&message);
++        fpos_message_release(&message);
++    }
++
++    if (_glfw.fpos.display.broken)
++    {
++        _GLFWwindow* window;
++
++        // The server is gone: every window is as good as closed
++        for (window = _glfw.windowListHead;  window;  window = window->next)
++            _glfwInputWindowCloseRequest(window);
++    }
++}
++
++void _glfwWaitEventsFpos(void)
++{
++    waitForEvents(FPOS_INFINITE_WAIT);
++    _glfwPollEventsFpos();
++}
++
++void _glfwWaitEventsTimeoutFpos(double timeout)
++{
++    double milliseconds = timeout * 1000.0;
++
++    if (milliseconds > 2147483647.0)
++        milliseconds = 2147483647.0;
++    if (milliseconds < 0.0)
++        milliseconds = 0.0;
++
++    waitForEvents((int64_t) milliseconds);
++    _glfwPollEventsFpos();
++}
++
++void _glfwPostEmptyEventFpos(void)
++{
++    if (_glfw.fpos.wakeEvent >= 0)
++        fpos_syscall1(FPOS_CALL_SET_EVENT, _glfw.fpos.wakeEvent);
++}
++
++#endif // _GLFW_FPOS

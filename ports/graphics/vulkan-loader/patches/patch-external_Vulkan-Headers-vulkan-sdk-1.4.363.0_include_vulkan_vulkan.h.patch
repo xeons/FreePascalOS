@@ -1,0 +1,14 @@
+--- a/external/Vulkan-Headers-vulkan-sdk-1.4.363.0/include/vulkan/vulkan.h
++++ b/external/Vulkan-Headers-vulkan-sdk-1.4.363.0/include/vulkan/vulkan.h
+@@ -78,6 +78,11 @@
+ #endif
+ 
+ 
++#ifdef VK_USE_PLATFORM_FREEPASCALOS_FPOS
++#include "vulkan_freepascalos.h"
++#endif
++
++
+ #ifdef VK_USE_PLATFORM_SCREEN_QNX
+ #include <screen/screen.h>
+ #include "vulkan_screen.h"

@@ -63,7 +63,7 @@ $(C_ABI_HEADER): $(C_HEADER_GENERATOR) $(C_ABI_SOURCES)
 
 c-abi-check: $(C_ABI_HEADER)
 	@mkdir -p $(C_HEADERS_DIRECTORY)
-	@echo '#include <freepascalos/syscall.h>' > $(C_HEADERS_DIRECTORY)/syscall-user.c
+	@printf '#include <freepascalos/syscall.h>\n#include <freepascalos/windowing.h>\n' > $(C_HEADERS_DIRECTORY)/syscall-user.c
 	$(HOST_CC) -std=c11 $(C_ABI_WARNINGS) -fsyntax-only -I$(C_ABI_INCLUDE) -I$(MLIBC_SYSDEPS_DIRECTORY)/include \
 		$(C_HEADERS_DIRECTORY)/syscall-user.c
 	$(HOST_CXX) -std=c++20 $(C_ABI_WARNINGS) -fsyntax-only -I$(C_ABI_INCLUDE) -I$(MLIBC_SYSDEPS_DIRECTORY)/include \
@@ -77,6 +77,8 @@ c-abi-check: $(C_ABI_HEADER)
 	fi
 	@echo "python3 -B scripts/make-c-headers.py check-names system-calls ... -- (mlibc's sysdeps, ports, ctest)"
 	@python3 -B scripts/make-c-headers.py check-names system-calls $(C_ABI_HAND_WRITTEN_HEADERS) -- $(C_ABI_USERS)
+	python3 -B scripts/make-c-headers.py check-windowing $(MLIBC_SYSDEPS_DIRECTORY)/include/freepascalos/windowing.h \
+		userland/lib/windowing/Windowing.Protocol.pas
 	@echo "c-abi-check: abi.h compiles and declares every name its users take"
 
 C_ABI_LAYOUT_DIRECTORY := $(C_HEADERS_DIRECTORY)/layout

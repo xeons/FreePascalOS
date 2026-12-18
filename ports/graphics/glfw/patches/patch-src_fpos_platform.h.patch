@@ -1,0 +1,220 @@
+--- /dev/null
++++ b/src/fpos_platform.h
+@@ -0,0 +1,217 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// The FreePascalOS platform: windows of the system's display server,
++// through its protocol for C (<freepascalos/windowing.h>), and OpenGL and
++// OpenGL ES contexts through Mesa's EGL, whose native window there is the
++// same struct fpos_window.
++//
++// Screen coordinates are the display's pixels, as on Win32 and X11: a
++// window's size is its surface's (its framebuffer's), the pointer's place
++// is in the surface's pixels as the server tells it, and the content scale
++// is the display's scale. The server places windows in logical units;
++// they are turned into pixels at the scale of the display involved.
++//
++//========================================================================
++
++#include <freepascalos/windowing.h>
++
++#define GLFW_FPOS_WINDOW_STATE          _GLFWwindowFpos fpos;
++#define GLFW_FPOS_LIBRARY_WINDOW_STATE  _GLFWlibraryFpos fpos;
++#define GLFW_FPOS_MONITOR_STATE         _GLFWmonitorFpos fpos;
++#define GLFW_FPOS_CURSOR_STATE          _GLFWcursorFpos fpos;
++
++// Key codes the server sends: scan code set 1, plus 0x100 after E0.
++#define _GLFW_FPOS_KEY_CODES 512
++
++typedef VkFlags VkWindowSurfaceCreateFlagsFPOS;
++
++typedef struct VkWindowSurfaceCreateInfoFPOS
++{
++    VkStructureType                 sType;
++    const void*                     pNext;
++    VkWindowSurfaceCreateFlagsFPOS  flags;
++    struct fpos_window*             window;
++} VkWindowSurfaceCreateInfoFPOS;
++
++typedef VkResult (APIENTRY *PFN_vkCreateWindowSurfaceFPOS)(VkInstance,const VkWindowSurfaceCreateInfoFPOS*,const VkAllocationCallbacks*,VkSurfaceKHR*);
++typedef VkBool32 (APIENTRY *PFN_vkGetPhysicalDeviceWindowPresentationSupportFPOS)(VkPhysicalDevice,uint32_t);
++
++#define _GLFW_VK_STRUCTURE_TYPE_WINDOW_SURFACE_CREATE_INFO_FPOS 1001998000
++
++// A window of the display server
++//
++typedef struct _GLFWwindowFpos
++{
++    // The server's window and its surface (Mesa's EGL draws into it)
++    struct fpos_window  native;
++    GLFWbool            created;
++    uint32_t            flags;
++    // The client area's place, logical units of the desktop
++    int                 left, top;
++    GLFWbool            visible;
++    GLFWbool            focused;
++    GLFWbool            iconified;
++    GLFWbool            maximized;
++    GLFWbool            fullScreen;
++    GLFWbool            hovered;
++    GLFWbool            transparent;
++    float               opacity;
++    // Where the pointer was last seen, surface pixels
++    double              cursorX, cursorY;
++    // The pointer is locked to the window (GLFW_CURSOR_DISABLED), or the
++    // lock was asked for and not yet given
++    GLFWbool            pointerLocked;
++    GLFWbool            pointerLockWanted;
++    // The size it had before going full screen, to give back
++    int                 windowedWidth, windowedHeight;
++} _GLFWwindowFpos;
++
++// A display
++//
++typedef struct _GLFWmonitorFpos
++{
++    uint32_t            number;
++    struct fpos_screen_description description;
++    // The mode it had before a full screen window changed it
++    int                 originalWidth, originalHeight;
++    GLFWbool            modeChanged;
++} _GLFWmonitorFpos;
++
++// A pointer shape
++//
++typedef struct _GLFWcursorFpos
++{
++    uint32_t            shape;
++    GLFWbool            picture;
++} _GLFWcursorFpos;
++
++// The connection and what goes with it
++//
++typedef struct _GLFWlibraryFpos
++{
++    struct fpos_display display;
++    GLFWbool            connected;
++    // Set by glfwPostEmptyEvent (any thread) to wake a wait
++    int64_t             wakeEvent;
++
++    short int           keycodes[_GLFW_FPOS_KEY_CODES];
++    short int           scancodes[GLFW_KEY_LAST + 1];
++    char                keynames[GLFW_KEY_LAST + 1][8];
++
++    // The clipboard's text as last offered or read
++    char*               clipboardString;
++    char*               clipboardOffered;
++    uint32_t            clipboardOffer;
++
++    // The window the server last said has the keyboard
++    _GLFWwindow*        focusedWindow;
++} _GLFWlibraryFpos;
++
++GLFWbool _glfwConnectFpos(int platformID, _GLFWplatform* platform);
++int _glfwInitFpos(void);
++void _glfwTerminateFpos(void);
++
++void _glfwFreeMonitorFpos(_GLFWmonitor* monitor);
++void _glfwGetMonitorPosFpos(_GLFWmonitor* monitor, int* xpos, int* ypos);
++void _glfwGetMonitorContentScaleFpos(_GLFWmonitor* monitor, float* xscale, float* yscale);
++void _glfwGetMonitorWorkareaFpos(_GLFWmonitor* monitor, int* xpos, int* ypos, int* width, int* height);
++GLFWvidmode* _glfwGetVideoModesFpos(_GLFWmonitor* monitor, int* found);
++GLFWbool _glfwGetVideoModeFpos(_GLFWmonitor* monitor, GLFWvidmode* mode);
++GLFWbool _glfwGetGammaRampFpos(_GLFWmonitor* monitor, GLFWgammaramp* ramp);
++void _glfwSetGammaRampFpos(_GLFWmonitor* monitor, const GLFWgammaramp* ramp);
++void _glfwPollMonitorsFpos(void);
++GLFWbool _glfwSetMonitorModeFpos(_GLFWmonitor* monitor, const GLFWvidmode* desired);
++void _glfwRestoreMonitorModeFpos(_GLFWmonitor* monitor);
++_GLFWmonitor* _glfwMonitorOfWindowFpos(_GLFWwindow* window);
++int _glfwMonitorScaleFpos(_GLFWmonitor* monitor);
++
++GLFWbool _glfwCreateWindowFpos(_GLFWwindow* window, const _GLFWwndconfig* wndconfig, const _GLFWctxconfig* ctxconfig, const _GLFWfbconfig* fbconfig);
++void _glfwDestroyWindowFpos(_GLFWwindow* window);
++void _glfwSetWindowTitleFpos(_GLFWwindow* window, const char* title);
++void _glfwSetWindowIconFpos(_GLFWwindow* window, int count, const GLFWimage* images);
++void _glfwGetWindowPosFpos(_GLFWwindow* window, int* xpos, int* ypos);
++void _glfwSetWindowPosFpos(_GLFWwindow* window, int xpos, int ypos);
++void _glfwGetWindowSizeFpos(_GLFWwindow* window, int* width, int* height);
++void _glfwSetWindowSizeFpos(_GLFWwindow* window, int width, int height);
++void _glfwSetWindowSizeLimitsFpos(_GLFWwindow* window, int minwidth, int minheight, int maxwidth, int maxheight);
++void _glfwSetWindowAspectRatioFpos(_GLFWwindow* window, int n, int d);
++void _glfwGetFramebufferSizeFpos(_GLFWwindow* window, int* width, int* height);
++void _glfwGetWindowFrameSizeFpos(_GLFWwindow* window, int* left, int* top, int* right, int* bottom);
++void _glfwGetWindowContentScaleFpos(_GLFWwindow* window, float* xscale, float* yscale);
++void _glfwIconifyWindowFpos(_GLFWwindow* window);
++void _glfwRestoreWindowFpos(_GLFWwindow* window);
++void _glfwMaximizeWindowFpos(_GLFWwindow* window);
++void _glfwShowWindowFpos(_GLFWwindow* window);
++void _glfwHideWindowFpos(_GLFWwindow* window);
++void _glfwRequestWindowAttentionFpos(_GLFWwindow* window);
++void _glfwFocusWindowFpos(_GLFWwindow* window);
++void _glfwSetWindowMonitorFpos(_GLFWwindow* window, _GLFWmonitor* monitor, int xpos, int ypos, int width, int height, int refreshRate);
++GLFWbool _glfwWindowFocusedFpos(_GLFWwindow* window);
++GLFWbool _glfwWindowIconifiedFpos(_GLFWwindow* window);
++GLFWbool _glfwWindowVisibleFpos(_GLFWwindow* window);
++GLFWbool _glfwWindowMaximizedFpos(_GLFWwindow* window);
++GLFWbool _glfwWindowHoveredFpos(_GLFWwindow* window);
++GLFWbool _glfwFramebufferTransparentFpos(_GLFWwindow* window);
++void _glfwSetWindowResizableFpos(_GLFWwindow* window, GLFWbool enabled);
++void _glfwSetWindowDecoratedFpos(_GLFWwindow* window, GLFWbool enabled);
++void _glfwSetWindowFloatingFpos(_GLFWwindow* window, GLFWbool enabled);
++void _glfwSetWindowMousePassthroughFpos(_GLFWwindow* window, GLFWbool enabled);
++float _glfwGetWindowOpacityFpos(_GLFWwindow* window);
++void _glfwSetWindowOpacityFpos(_GLFWwindow* window, float opacity);
++void _glfwPollEventsFpos(void);
++void _glfwWaitEventsFpos(void);
++void _glfwWaitEventsTimeoutFpos(double timeout);
++void _glfwPostEmptyEventFpos(void);
++
++void _glfwGetCursorPosFpos(_GLFWwindow* window, double* xpos, double* ypos);
++void _glfwSetCursorPosFpos(_GLFWwindow* window, double xpos, double ypos);
++void _glfwSetCursorModeFpos(_GLFWwindow* window, int mode);
++void _glfwSetRawMouseMotionFpos(_GLFWwindow* window, GLFWbool enabled);
++GLFWbool _glfwRawMouseMotionSupportedFpos(void);
++GLFWbool _glfwCreateCursorFpos(_GLFWcursor* cursor, const GLFWimage* image, int xhot, int yhot);
++GLFWbool _glfwCreateStandardCursorFpos(_GLFWcursor* cursor, int shape);
++void _glfwDestroyCursorFpos(_GLFWcursor* cursor);
++void _glfwSetCursorFpos(_GLFWwindow* window, _GLFWcursor* cursor);
++const char* _glfwGetScancodeNameFpos(int scancode);
++int _glfwGetKeyScancodeFpos(int key);
++void _glfwSetClipboardStringFpos(const char* string);
++const char* _glfwGetClipboardStringFpos(void);
++void _glfwUpdatePointerShapeFpos(_GLFWwindow* window);
++void _glfwHandleEventFpos(const struct fpos_window_message* message);
++
++EGLenum _glfwGetEGLPlatformFpos(EGLint** attribs);
++EGLNativeDisplayType _glfwGetEGLNativeDisplayFpos(void);
++EGLNativeWindowType _glfwGetEGLNativeWindowFpos(_GLFWwindow* window);
++
++void _glfwGetRequiredInstanceExtensionsFpos(char** extensions);
++GLFWbool _glfwGetPhysicalDevicePresentationSupportFpos(VkInstance instance, VkPhysicalDevice device, uint32_t queuefamily);
++VkResult _glfwCreateWindowSurfaceFpos(VkInstance instance, _GLFWwindow* window, const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface);
++
++void _glfwInitKeyTablesFpos(void);
++int _glfwTranslateModifiersFpos(uint32_t modifiers);
++void _glfwWindowResizedFpos(_GLFWwindow* window, int width, int height);
++void _glfwWindowScaleChangedFpos(_GLFWwindow* window, uint32_t scale);

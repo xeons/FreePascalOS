@@ -1,0 +1,263 @@
+--- /dev/null
++++ b/src/fpos_keys.c
+@@ -0,0 +1,260 @@
++//========================================================================
++// GLFW 3.4 FreePascalOS - www.glfw.org
++//------------------------------------------------------------------------
++// Copyright (c) 2026 Brandon Scott
++//
++// This software is provided 'as-is', without any express or implied
++// warranty. In no event will the authors be held liable for any damages
++// arising from the use of this software.
++//
++// Permission is granted to anyone to use this software for any purpose,
++// including commercial applications, and to alter it and redistribute it
++// freely, subject to the following restrictions:
++//
++// 1. The origin of this software must not be misrepresented; you must not
++//    claim that you wrote the original software. If you use this software
++//    in a product, an acknowledgment in the product documentation would
++//    be appreciated but is not required.
++//
++// 2. Altered source versions must be plainly marked as such, and must not
++//    be misrepresented as being the original software.
++//
++// 3. This notice may not be removed or altered from any source
++//    distribution.
++//
++//========================================================================
++//
++// Keys: the server's key codes (scan code set 1, 0x100 added after E0,
++// the key's place whatever the layout) are GLFW's scancodes; the table
++// below gives each its GLFW key, named after the key at that place on a
++// US keyboard as GLFW's keys are. A printable key's name is what it types
++// in the layout the keyboards have (the kernel's CallDescribeKeyCharacter).
++//
++//========================================================================
++
++#include "internal.h"
++
++#if defined(_GLFW_FPOS)
++
++#include <string.h>
++
++#define EXTENDED FPOS_KEY_CODE_EXTENDED
++
++static const struct
++{
++    short int code;
++    short int key;
++} keyTable[] =
++{
++    { 0x01, GLFW_KEY_ESCAPE },
++    { 0x02, GLFW_KEY_1 }, { 0x03, GLFW_KEY_2 }, { 0x04, GLFW_KEY_3 },
++    { 0x05, GLFW_KEY_4 }, { 0x06, GLFW_KEY_5 }, { 0x07, GLFW_KEY_6 },
++    { 0x08, GLFW_KEY_7 }, { 0x09, GLFW_KEY_8 }, { 0x0A, GLFW_KEY_9 },
++    { 0x0B, GLFW_KEY_0 },
++    { 0x0C, GLFW_KEY_MINUS },
++    { 0x0D, GLFW_KEY_EQUAL },
++    { 0x0E, GLFW_KEY_BACKSPACE },
++    { 0x0F, GLFW_KEY_TAB },
++    { 0x10, GLFW_KEY_Q }, { 0x11, GLFW_KEY_W }, { 0x12, GLFW_KEY_E },
++    { 0x13, GLFW_KEY_R }, { 0x14, GLFW_KEY_T }, { 0x15, GLFW_KEY_Y },
++    { 0x16, GLFW_KEY_U }, { 0x17, GLFW_KEY_I }, { 0x18, GLFW_KEY_O },
++    { 0x19, GLFW_KEY_P },
++    { 0x1A, GLFW_KEY_LEFT_BRACKET },
++    { 0x1B, GLFW_KEY_RIGHT_BRACKET },
++    { 0x1C, GLFW_KEY_ENTER },
++    { 0x1D, GLFW_KEY_LEFT_CONTROL },
++    { 0x1E, GLFW_KEY_A }, { 0x1F, GLFW_KEY_S }, { 0x20, GLFW_KEY_D },
++    { 0x21, GLFW_KEY_F }, { 0x22, GLFW_KEY_G }, { 0x23, GLFW_KEY_H },
++    { 0x24, GLFW_KEY_J }, { 0x25, GLFW_KEY_K }, { 0x26, GLFW_KEY_L },
++    { 0x27, GLFW_KEY_SEMICOLON },
++    { 0x28, GLFW_KEY_APOSTROPHE },
++    { 0x29, GLFW_KEY_GRAVE_ACCENT },
++    { 0x2A, GLFW_KEY_LEFT_SHIFT },
++    { 0x2B, GLFW_KEY_BACKSLASH },
++    { 0x2C, GLFW_KEY_Z }, { 0x2D, GLFW_KEY_X }, { 0x2E, GLFW_KEY_C },
++    { 0x2F, GLFW_KEY_V }, { 0x30, GLFW_KEY_B }, { 0x31, GLFW_KEY_N },
++    { 0x32, GLFW_KEY_M },
++    { 0x33, GLFW_KEY_COMMA },
++    { 0x34, GLFW_KEY_PERIOD },
++    { 0x35, GLFW_KEY_SLASH },
++    { 0x36, GLFW_KEY_RIGHT_SHIFT },
++    { 0x37, GLFW_KEY_KP_MULTIPLY },
++    { 0x38, GLFW_KEY_LEFT_ALT },
++    { 0x39, GLFW_KEY_SPACE },
++    { 0x3A, GLFW_KEY_CAPS_LOCK },
++    { 0x3B, GLFW_KEY_F1 }, { 0x3C, GLFW_KEY_F2 }, { 0x3D, GLFW_KEY_F3 },
++    { 0x3E, GLFW_KEY_F4 }, { 0x3F, GLFW_KEY_F5 }, { 0x40, GLFW_KEY_F6 },
++    { 0x41, GLFW_KEY_F7 }, { 0x42, GLFW_KEY_F8 }, { 0x43, GLFW_KEY_F9 },
++    { 0x44, GLFW_KEY_F10 },
++    { 0x45, GLFW_KEY_NUM_LOCK },
++    { 0x46, GLFW_KEY_SCROLL_LOCK },
++    { 0x47, GLFW_KEY_KP_7 }, { 0x48, GLFW_KEY_KP_8 }, { 0x49, GLFW_KEY_KP_9 },
++    { 0x4A, GLFW_KEY_KP_SUBTRACT },
++    { 0x4B, GLFW_KEY_KP_4 }, { 0x4C, GLFW_KEY_KP_5 }, { 0x4D, GLFW_KEY_KP_6 },
++    { 0x4E, GLFW_KEY_KP_ADD },
++    { 0x4F, GLFW_KEY_KP_1 }, { 0x50, GLFW_KEY_KP_2 }, { 0x51, GLFW_KEY_KP_3 },
++    { 0x52, GLFW_KEY_KP_0 },
++    { 0x53, GLFW_KEY_KP_DECIMAL },
++    // The key between left Shift and Z on ISO keyboards
++    { 0x56, GLFW_KEY_WORLD_2 },
++    { 0x57, GLFW_KEY_F11 },
++    { 0x58, GLFW_KEY_F12 },
++    { 0x59, GLFW_KEY_KP_EQUAL },
++    { 0x64, GLFW_KEY_F13 }, { 0x65, GLFW_KEY_F14 }, { 0x66, GLFW_KEY_F15 },
++    { 0x67, GLFW_KEY_F16 }, { 0x68, GLFW_KEY_F17 }, { 0x69, GLFW_KEY_F18 },
++    { 0x6A, GLFW_KEY_F19 }, { 0x6B, GLFW_KEY_F20 }, { 0x6C, GLFW_KEY_F21 },
++    { 0x6D, GLFW_KEY_F22 }, { 0x6E, GLFW_KEY_F23 }, { 0x76, GLFW_KEY_F24 },
++    { EXTENDED | 0x1C, GLFW_KEY_KP_ENTER },
++    { EXTENDED | 0x1D, GLFW_KEY_RIGHT_CONTROL },
++    { EXTENDED | 0x35, GLFW_KEY_KP_DIVIDE },
++    { EXTENDED | 0x37, GLFW_KEY_PRINT_SCREEN },
++    { EXTENDED | 0x38, GLFW_KEY_RIGHT_ALT },
++    { EXTENDED | 0x45, GLFW_KEY_PAUSE },
++    { EXTENDED | 0x46, GLFW_KEY_PAUSE },
++    { EXTENDED | 0x47, GLFW_KEY_HOME },
++    { EXTENDED | 0x48, GLFW_KEY_UP },
++    { EXTENDED | 0x49, GLFW_KEY_PAGE_UP },
++    { EXTENDED | 0x4B, GLFW_KEY_LEFT },
++    { EXTENDED | 0x4D, GLFW_KEY_RIGHT },
++    { EXTENDED | 0x4F, GLFW_KEY_END },
++    { EXTENDED | 0x50, GLFW_KEY_DOWN },
++    { EXTENDED | 0x51, GLFW_KEY_PAGE_DOWN },
++    { EXTENDED | 0x52, GLFW_KEY_INSERT },
++    { EXTENDED | 0x53, GLFW_KEY_DELETE },
++    { EXTENDED | 0x5B, GLFW_KEY_LEFT_SUPER },
++    { EXTENDED | 0x5C, GLFW_KEY_RIGHT_SUPER },
++    { EXTENDED | 0x5D, GLFW_KEY_MENU },
++};
++
++// Whether GLFW names the key (the keys that type something)
++//
++static GLFWbool isPrintableKey(int key)
++{
++    return (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_WORLD_2) ||
++           (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_ADD) ||
++           key == GLFW_KEY_KP_EQUAL;
++}
++
++// A code point in UTF-8, at most four bytes and a zero
++//
++static void encodeUtf8(uint32_t codepoint, char* text)
++{
++    if (codepoint < 0x80)
++    {
++        text[0] = (char) codepoint;
++        text[1] = 0;
++    }
++    else if (codepoint < 0x800)
++    {
++        text[0] = (char) (0xC0 | (codepoint >> 6));
++        text[1] = (char) (0x80 | (codepoint & 0x3F));
++        text[2] = 0;
++    }
++    else if (codepoint < 0x10000)
++    {
++        text[0] = (char) (0xE0 | (codepoint >> 12));
++        text[1] = (char) (0x80 | ((codepoint >> 6) & 0x3F));
++        text[2] = (char) (0x80 | (codepoint & 0x3F));
++        text[3] = 0;
++    }
++    else
++    {
++        text[0] = (char) (0xF0 | (codepoint >> 18));
++        text[1] = (char) (0x80 | ((codepoint >> 12) & 0x3F));
++        text[2] = (char) (0x80 | ((codepoint >> 6) & 0x3F));
++        text[3] = (char) (0x80 | (codepoint & 0x3F));
++        text[4] = 0;
++    }
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW internal API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++void _glfwInitKeyTablesFpos(void)
++{
++    size_t i;
++
++    memset(_glfw.fpos.keycodes, -1, sizeof(_glfw.fpos.keycodes));
++    memset(_glfw.fpos.scancodes, -1, sizeof(_glfw.fpos.scancodes));
++
++    for (i = 0;  i < sizeof(keyTable) / sizeof(keyTable[0]);  i++)
++    {
++        const int code = keyTable[i].code;
++        const int key = keyTable[i].key;
++
++        _glfw.fpos.keycodes[code] = (short int) key;
++        if (_glfw.fpos.scancodes[key] < 0)
++            _glfw.fpos.scancodes[key] = (short int) code;
++    }
++}
++
++int _glfwTranslateModifiersFpos(uint32_t modifiers)
++{
++    int mods = 0;
++
++    if (modifiers & FPOS_MODIFIER_SHIFT)
++        mods |= GLFW_MOD_SHIFT;
++    if (modifiers & FPOS_MODIFIER_CONTROL)
++        mods |= GLFW_MOD_CONTROL;
++    if (modifiers & FPOS_MODIFIER_ALT)
++        mods |= GLFW_MOD_ALT;
++    if (modifiers & FPOS_MODIFIER_SUPER)
++        mods |= GLFW_MOD_SUPER;
++    if (modifiers & FPOS_MODIFIER_CAPS_LOCK)
++        mods |= GLFW_MOD_CAPS_LOCK;
++    if (modifiers & FPOS_MODIFIER_NUM_LOCK)
++        mods |= GLFW_MOD_NUM_LOCK;
++
++    return mods;
++}
++
++
++//////////////////////////////////////////////////////////////////////////
++//////                       GLFW platform API                      //////
++//////////////////////////////////////////////////////////////////////////
++
++const char* _glfwGetScancodeNameFpos(int scancode)
++{
++    long character;
++    int key;
++
++    if (scancode < 0 || scancode >= _GLFW_FPOS_KEY_CODES)
++    {
++        _glfwInputError(GLFW_INVALID_VALUE, "Invalid scancode %i", scancode);
++        return NULL;
++    }
++
++    key = _glfw.fpos.keycodes[scancode];
++    if (key < 0 || !isPrintableKey(key))
++        return NULL;
++
++    // The keypad's keys type the same whatever the layout
++    if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_ADD)
++    {
++        static const char* const keypad = "0123456789./*-+";
++        _glfw.fpos.keynames[key][0] = keypad[key - GLFW_KEY_KP_0];
++        _glfw.fpos.keynames[key][1] = 0;
++        return _glfw.fpos.keynames[key];
++    }
++    if (key == GLFW_KEY_KP_EQUAL)
++        return "=";
++
++    character = fpos_syscall2(FPOS_CALL_DESCRIBE_KEY_CHARACTER, scancode,
++                              FPOS_KEY_LEVEL_PLAIN);
++    if (character <= 0)
++        return NULL;
++
++    // A dead key is named after its accent
++    encodeUtf8((uint32_t) character & ~(uint32_t) FPOS_KEY_DEAD_FLAG,
++               _glfw.fpos.keynames[key]);
++    return _glfw.fpos.keynames[key];
++}
++
++int _glfwGetKeyScancodeFpos(int key)
++{
++    return _glfw.fpos.scancodes[key];
++}
++
++#endif // _GLFW_FPOS

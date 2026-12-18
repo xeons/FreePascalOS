@@ -1,0 +1,17 @@
+--- a/loader/generated/vk_layer_dispatch_table.h
++++ b/loader/generated/vk_layer_dispatch_table.h
+@@ -288,6 +288,14 @@
+ #if defined(VK_USE_PLATFORM_SCREEN_QNX)
+     PFN_vkGetPhysicalDeviceScreenPresentationSupportQNX GetPhysicalDeviceScreenPresentationSupportQNX;
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
++
++    // ---- VK_FPOS_window_surface extension commands
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    PFN_vkCreateWindowSurfaceFPOS CreateWindowSurfaceFPOS;
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    PFN_vkGetPhysicalDeviceWindowPresentationSupportFPOS GetPhysicalDeviceWindowPresentationSupportFPOS;
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ 
+     // ---- VK_ARM_tensors extension commands
+     PFN_vkGetPhysicalDeviceExternalTensorPropertiesARM GetPhysicalDeviceExternalTensorPropertiesARM;

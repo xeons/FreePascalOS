@@ -1,0 +1,12 @@
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -88,6 +88,9 @@
+ static VideoBootStrap *bootstrap[] = {
+ #ifdef SDL_VIDEO_DRIVER_PRIVATE
+     &PRIVATE_bootstrap,
++#endif
++#ifdef SDL_VIDEO_DRIVER_FREEPASCALOS
++    &FPOS_bootstrap,
+ #endif
+ #ifdef SDL_VIDEO_DRIVER_COCOA
+     &COCOA_bootstrap,

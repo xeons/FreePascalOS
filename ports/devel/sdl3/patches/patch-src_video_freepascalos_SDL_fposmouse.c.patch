@@ -1,0 +1,346 @@
+--- /dev/null
++++ b/src/video/freepascalos/SDL_fposmouse.c
+@@ -0,0 +1,343 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 2026 Brandon Scott
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_FREEPASCALOS
++
++/* The mouse: cursors (the server's shapes and pictures the program
++   gives), moving the pointer, capture, and SDL's relative mode as the
++   server's pointer lock (the pointer hidden and held, its motion the
++   device's). */
++
++#include "SDL_fposvideo.h"
++
++#include "../../events/SDL_mouse_c.h"
++
++struct SDL_CursorData
++{
++    uint32_t shape;
++    bool picture;
++};
++
++static SDL_VideoDevice *VideoDevice(void)
++{
++    return SDL_GetVideoDevice();
++}
++
++static SDL_Cursor *MakeCursor(uint32_t shape, bool picture)
++{
++    SDL_Cursor *cursor = (SDL_Cursor *)SDL_calloc(1, sizeof(*cursor));
++    SDL_CursorData *data;
++
++    if (!cursor) {
++        return NULL;
++    }
++    data = (SDL_CursorData *)SDL_calloc(1, sizeof(*data));
++    if (!data) {
++        SDL_free(cursor);
++        return NULL;
++    }
++    data->shape = shape;
++    data->picture = picture;
++    cursor->internal = data;
++    return cursor;
++}
++
++static SDL_Cursor *FPOS_CreateCursor(SDL_Surface *surface, int hot_x, int hot_y)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++    SDL_VideoData *videodata = _this->internal;
++    SDL_Surface *converted;
++    uint32_t *pixels;
++    uint32_t shape;
++    SDL_Cursor *cursor;
++    int y;
++
++    if (surface->w > FPOS_MAXIMUM_POINTER_PICTURE_SIDE || surface->h > FPOS_MAXIMUM_POINTER_PICTURE_SIDE) {
++        SDL_SetError("freepascalos: cursors are at most %d pixels a side", FPOS_MAXIMUM_POINTER_PICTURE_SIDE);
++        return NULL;
++    }
++
++    // ARGB8888 words are the blue, green, red, alpha bytes the server takes
++    converted = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
++    if (!converted) {
++        return NULL;
++    }
++    pixels = (uint32_t *)SDL_malloc((size_t)converted->w * converted->h * 4);
++    if (!pixels) {
++        SDL_DestroySurface(converted);
++        return NULL;
++    }
++    for (y = 0; y < converted->h; y++) {
++        SDL_memcpy(pixels + (size_t)y * converted->w,
++                   (const Uint8 *)converted->pixels + (size_t)y * converted->pitch,
++                   (size_t)converted->w * 4);
++    }
++    shape = fpos_display_create_pointer_picture(&videodata->display, hot_x, hot_y, converted->w,
++                                                converted->h, pixels);
++    SDL_free(pixels);
++    SDL_DestroySurface(converted);
++
++    if (shape == 0) {
++        SDL_SetError("freepascalos: the display server refused the cursor");
++        return NULL;
++    }
++    cursor = MakeCursor(shape, true);
++    if (!cursor) {
++        fpos_display_destroy_pointer_picture(&videodata->display, shape);
++    }
++    return cursor;
++}
++
++static SDL_Cursor *FPOS_CreateSystemCursor(SDL_SystemCursor id)
++{
++    uint32_t shape;
++
++    switch (id) {
++    case SDL_SYSTEM_CURSOR_TEXT:
++        shape = FPOS_POINTER_TEXT_BEAM;
++        break;
++    case SDL_SYSTEM_CURSOR_WAIT:
++    case SDL_SYSTEM_CURSOR_PROGRESS:
++        shape = FPOS_POINTER_BUSY;
++        break;
++    case SDL_SYSTEM_CURSOR_CROSSHAIR:
++        shape = FPOS_POINTER_CROSSHAIR;
++        break;
++    case SDL_SYSTEM_CURSOR_NWSE_RESIZE:
++    case SDL_SYSTEM_CURSOR_NW_RESIZE:
++    case SDL_SYSTEM_CURSOR_SE_RESIZE:
++        shape = FPOS_POINTER_RESIZE_DIAGONAL_DOWN;
++        break;
++    case SDL_SYSTEM_CURSOR_NESW_RESIZE:
++    case SDL_SYSTEM_CURSOR_NE_RESIZE:
++    case SDL_SYSTEM_CURSOR_SW_RESIZE:
++        shape = FPOS_POINTER_RESIZE_DIAGONAL_UP;
++        break;
++    case SDL_SYSTEM_CURSOR_EW_RESIZE:
++    case SDL_SYSTEM_CURSOR_E_RESIZE:
++    case SDL_SYSTEM_CURSOR_W_RESIZE:
++        shape = FPOS_POINTER_RESIZE_HORIZONTAL;
++        break;
++    case SDL_SYSTEM_CURSOR_NS_RESIZE:
++    case SDL_SYSTEM_CURSOR_N_RESIZE:
++    case SDL_SYSTEM_CURSOR_S_RESIZE:
++        shape = FPOS_POINTER_RESIZE_VERTICAL;
++        break;
++    case SDL_SYSTEM_CURSOR_MOVE:
++        shape = FPOS_POINTER_MOVE;
++        break;
++    case SDL_SYSTEM_CURSOR_NOT_ALLOWED:
++        shape = FPOS_POINTER_NOT_ALLOWED;
++        break;
++    case SDL_SYSTEM_CURSOR_POINTER:
++        shape = FPOS_POINTER_HAND;
++        break;
++    default:
++        shape = FPOS_POINTER_ARROW;
++        break;
++    }
++    return MakeCursor(shape, false);
++}
++
++static void FPOS_FreeCursor(SDL_Cursor *cursor)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++
++    if (cursor->internal) {
++        if (cursor->internal->picture && _this && _this->internal->connected) {
++            fpos_display_destroy_pointer_picture(&_this->internal->display, cursor->internal->shape);
++        }
++        SDL_free(cursor->internal);
++    }
++    SDL_free(cursor);
++}
++
++/* The shape SDL shows goes on every window of ours: the server shows it
++   over whichever the pointer is */
++void FPOS_ApplyPointerShape(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++
++    if (data && data->created) {
++        fpos_window_set_pointer_shape(&data->native, _this->internal->pointer_shape);
++    }
++}
++
++static bool FPOS_ShowCursor(SDL_Cursor *cursor)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++    SDL_Window *window;
++
++    if (!_this) {
++        return true;
++    }
++    _this->internal->pointer_shape = (cursor && cursor->internal) ? cursor->internal->shape : FPOS_POINTER_HIDDEN;
++    for (window = _this->windows; window; window = window->next) {
++        FPOS_ApplyPointerShape(_this, window);
++    }
++    return true;
++}
++
++static bool FPOS_WarpMouseGlobal(float x, float y)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++    SDL_VideoData *videodata = _this->internal;
++    const int scale = videodata->display.scale ? (int)videodata->display.scale : 100;
++
++    fpos_display_set_pointer_position(&videodata->display, FPOS_PixelsToLogical((int)x, scale),
++                                      FPOS_PixelsToLogical((int)y, scale));
++    return true;
++}
++
++static bool FPOS_WarpMouse(SDL_Window *window, float x, float y)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++    SDL_WindowData *data = window->internal;
++    const int scale = FPOS_WindowScale(data);
++
++    // The desktop's logical units, from the client area's place
++    fpos_display_set_pointer_position(&_this->internal->display,
++                                      data->left + FPOS_PixelsToLogical((int)x, scale),
++                                      data->top + FPOS_PixelsToLogical((int)y, scale));
++    SDL_SendMouseMotion(0, window, SDL_GLOBAL_MOUSE_ID, false, x, y);
++    return true;
++}
++
++static SDL_Window *RelativeModeWindow(SDL_VideoDevice *_this)
++{
++    SDL_Window *window = SDL_GetKeyboardFocus();
++
++    if (!window) {
++        window = SDL_GetMouseFocus();
++    }
++    return window;
++}
++
++static bool FPOS_SetRelativeMouseMode(bool enabled)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++    SDL_VideoData *videodata = _this->internal;
++    SDL_Window *window = RelativeModeWindow(_this);
++
++    videodata->relative_wanted = enabled;
++    if (window && window->internal) {
++        SDL_WindowData *data = window->internal;
++        // Only an active window gets the lock; one that becomes active
++        // asks again
++        if (!enabled || data->focused) {
++            fpos_window_set_pointer_lock(&data->native, enabled ? 1 : 0);
++        }
++        if (!enabled) {
++            data->pointer_locked = false;
++        }
++    }
++    return true;
++}
++
++void FPOS_WindowFocusChanged(SDL_VideoDevice *_this, SDL_Window *window, bool focused)
++{
++    SDL_VideoData *videodata = _this->internal;
++    SDL_WindowData *data = window->internal;
++
++    // The lock ends with the keyboard; it is asked again when it comes back
++    if (!focused) {
++        data->pointer_locked = false;
++    } else if (videodata->relative_wanted) {
++        fpos_window_set_pointer_lock(&data->native, 1);
++    }
++}
++
++static bool FPOS_CaptureMouse(SDL_Window *window)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++    SDL_VideoData *videodata = _this->internal;
++
++    if (videodata->captured_window && videodata->captured_window != window &&
++        videodata->captured_window->internal) {
++        fpos_window_set_capture(&videodata->captured_window->internal->native, 0);
++    }
++    videodata->captured_window = window;
++    if (window && window->internal) {
++        fpos_window_set_capture(&window->internal->native, 1);
++    }
++    return true;
++}
++
++static SDL_MouseButtonFlags FPOS_GetGlobalMouseState(float *x, float *y)
++{
++    SDL_VideoDevice *_this = VideoDevice();
++    SDL_VideoData *videodata = _this->internal;
++    const int scale = videodata->display.scale ? (int)videodata->display.scale : 100;
++    int32_t left = 0, top = 0;
++    uint32_t buttons = 0;
++    SDL_MouseButtonFlags result = 0;
++
++    if (!fpos_display_describe_pointer(&videodata->display, &left, &top, &buttons)) {
++        *x = 0.0f;
++        *y = 0.0f;
++        return 0;
++    }
++    *x = (float)(left * scale / 100);
++    *y = (float)(top * scale / 100);
++
++    // Bit N for the server's button N
++    if (buttons & (1u << FPOS_BUTTON_LEFT)) {
++        result |= SDL_BUTTON_LMASK;
++    }
++    if (buttons & (1u << FPOS_BUTTON_RIGHT)) {
++        result |= SDL_BUTTON_RMASK;
++    }
++    if (buttons & (1u << FPOS_BUTTON_MIDDLE)) {
++        result |= SDL_BUTTON_MMASK;
++    }
++    if (buttons & (1u << FPOS_BUTTON_FOURTH)) {
++        result |= SDL_BUTTON_X1MASK;
++    }
++    if (buttons & (1u << FPOS_BUTTON_FIFTH)) {
++        result |= SDL_BUTTON_X2MASK;
++    }
++    return result;
++}
++
++void FPOS_InitMouse(SDL_VideoDevice *_this)
++{
++    SDL_Mouse *mouse = SDL_GetMouse();
++
++    mouse->CreateCursor = FPOS_CreateCursor;
++    mouse->CreateSystemCursor = FPOS_CreateSystemCursor;
++    mouse->ShowCursor = FPOS_ShowCursor;
++    mouse->FreeCursor = FPOS_FreeCursor;
++    mouse->WarpMouse = FPOS_WarpMouse;
++    mouse->WarpMouseGlobal = FPOS_WarpMouseGlobal;
++    mouse->SetRelativeMouseMode = FPOS_SetRelativeMouseMode;
++    mouse->CaptureMouse = FPOS_CaptureMouse;
++    mouse->GetGlobalMouseState = FPOS_GetGlobalMouseState;
++
++    SDL_AddMouse(SDL_DEFAULT_MOUSE_ID, "System mouse");
++    SDL_SetDefaultCursor(FPOS_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT));
++}
++
++void FPOS_QuitMouse(SDL_VideoDevice *_this)
++{
++}
++
++#endif /* SDL_VIDEO_DRIVER_FREEPASCALOS */

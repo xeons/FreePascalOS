@@ -971,6 +971,16 @@ $(TABLE_GAME_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(CARDS_LIBRARY_OBJECTS)
 $(TABLE_GAME_PROGRAMS): $(CARDS_LIBRARY)
+# The Minecraft launcher signs in and fetches over libhttp, reads the
+# game's JSON with libjson.
+LAUNCHER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,mclauncher)
+$(LAUNCHER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lhttp -ltls -lcompression -ljson -lcontrols -lwindowing \
+	-lconfiguration -lfont -limage -ldrawing
+$(LAUNCHER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
+	-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
+	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
+	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS)
+$(LAUNCHER_PROGRAMS): $(CONTROLS_LIBRARY) $(HTTP_LIBRARY) $(JSON_LIBRARY)
 # The network service reads its configuration from the settings; powerstat
 # keeps the power profile there.
 SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,settings settingstest network networktest timesync appearance powerstat netshare)

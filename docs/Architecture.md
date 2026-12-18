@@ -1309,6 +1309,42 @@ The games in Programs > Games: libcards (vector cards, card backs, the felt tabl
 - [Checkers](architecture/games.md#checkers)
 - [Testing](architecture/games.md#testing)
 
+### [Java games: GLFW, OpenAL, LWJGL and the Minecraft launcher](architecture/java-games.md)
+
+The native side of Java games (Minecraft: Java Edition): GLFW's FreePascalOS platform, SDL 3's video and audio drivers, the Vulkan loader's window surfaces, OpenAL Soft's system sound backend, libffi's static trampolines, FreeType, shaderc and SPIRV-Cross, LWJGL 3.4.1's and 3.4.3's native libraries, the Minecraft launcher, and their tests
+
+- [What a Java game needs from the system](architecture/java-games.md#what-a-java-game-needs-from-the-system)
+- [GLFW's platform](architecture/java-games.md#glfws-platform)
+  - The port ([in GLFW's platform](architecture/java-games.md#glfws-platform))
+  - Swap intervals ([in GLFW's platform](architecture/java-games.md#glfws-platform))
+  - glfwtest ([in GLFW's platform](architecture/java-games.md#glfws-platform))
+- [OpenAL Soft's backend](architecture/java-games.md#openal-softs-backend)
+  - The port ([in OpenAL Soft's backend](architecture/java-games.md#openal-softs-backend))
+  - altest ([in OpenAL Soft's backend](architecture/java-games.md#openal-softs-backend))
+- [SDL 3's drivers](architecture/java-games.md#sdl-3s-drivers)
+  - The port ([in SDL 3's drivers](architecture/java-games.md#sdl-3s-drivers))
+  - Video ([in SDL 3's drivers](architecture/java-games.md#sdl-3s-drivers))
+  - Audio ([in SDL 3's drivers](architecture/java-games.md#sdl-3s-drivers))
+  - sdltest ([in SDL 3's drivers](architecture/java-games.md#sdl-3s-drivers))
+- [The Vulkan loader](architecture/java-games.md#the-vulkan-loader)
+  - The port ([in The Vulkan loader](architecture/java-games.md#the-vulkan-loader))
+- [shaderc and SPIRV-Cross](architecture/java-games.md#shaderc-and-spirv-cross)
+- [libffi and FreeType](architecture/java-games.md#libffi-and-freetype)
+  - libffi ([in libffi and FreeType](architecture/java-games.md#libffi-and-freetype))
+  - FreeType ([in libffi and FreeType](architecture/java-games.md#libffi-and-freetype))
+- [LWJGL's native libraries](architecture/java-games.md#lwjgls-native-libraries)
+  - The port ([in LWJGL's native libraries](architecture/java-games.md#lwjgls-native-libraries))
+  - LWJGL 3.4.3 ([in LWJGL's native libraries](architecture/java-games.md#lwjgls-native-libraries))
+  - lwjgltest ([in LWJGL's native libraries](architecture/java-games.md#lwjgls-native-libraries))
+- [The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher)
+  - mclauncher ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
+  - Signing in ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
+  - Getting a version ready ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
+  - Starting the game ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
+  - The window ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
+  - Tests ([in The Minecraft launcher](architecture/java-games.md#the-minecraft-launcher))
+- [The guest test](architecture/java-games.md#the-guest-test)
+
 ### [OpenJDK](architecture/openjdk.md)
 
 what a Java VM asks of the system, the audit against the kernel and C library, the OpenJDK port

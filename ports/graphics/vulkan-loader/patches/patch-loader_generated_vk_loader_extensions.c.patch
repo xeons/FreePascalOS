@@ -1,0 +1,88 @@
+--- a/loader/generated/vk_loader_extensions.c
++++ b/loader/generated/vk_loader_extensions.c
+@@ -312,6 +312,14 @@
+ #if defined(VK_USE_PLATFORM_SCREEN_QNX)
+     LOOKUP_GIPA(GetPhysicalDeviceScreenPresentationSupportQNX);
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
++
++    // ---- VK_FPOS_window_surface extension commands
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    LOOKUP_GIPA(CreateWindowSurfaceFPOS);
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    LOOKUP_GIPA(GetPhysicalDeviceWindowPresentationSupportFPOS);
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ 
+     // ---- VK_ARM_tensors extension commands
+     LOOKUP_GIPA(GetPhysicalDeviceExternalTensorPropertiesARM);
+@@ -1739,6 +1747,14 @@
+     table->GetPhysicalDeviceScreenPresentationSupportQNX = (PFN_vkGetPhysicalDeviceScreenPresentationSupportQNX)gpa(inst, "vkGetPhysicalDeviceScreenPresentationSupportQNX");
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
+ 
++    // ---- VK_FPOS_window_surface extension commands
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    table->CreateWindowSurfaceFPOS = (PFN_vkCreateWindowSurfaceFPOS)gpa(inst, "vkCreateWindowSurfaceFPOS");
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    table->GetPhysicalDeviceWindowPresentationSupportFPOS = (PFN_vkGetPhysicalDeviceWindowPresentationSupportFPOS)gpa(inst, "vkGetPhysicalDeviceWindowPresentationSupportFPOS");
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++
+     // ---- VK_ARM_tensors extension commands
+     table->GetPhysicalDeviceExternalTensorPropertiesARM = (PFN_vkGetPhysicalDeviceExternalTensorPropertiesARM)gpa(inst, "vkGetPhysicalDeviceExternalTensorPropertiesARM");
+ 
+@@ -5496,6 +5512,18 @@
+             break;
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
+ 
++        // ---- VK_FPOS_window_surface extension commands
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++        case 0x33a10474u:
++            if (!strcmp(name, "CreateWindowSurfaceFPOS")) return (void *)table->CreateWindowSurfaceFPOS;
++            break;
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++        case 0x43bec49bu:
++            if (!strcmp(name, "GetPhysicalDeviceWindowPresentationSupportFPOS")) return (void *)table->GetPhysicalDeviceWindowPresentationSupportFPOS;
++            break;
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++
+         // ---- VK_ARM_tensors extension commands
+         case 0xa2eb3b67u:
+             if (!strcmp(name, "GetPhysicalDeviceExternalTensorPropertiesARM")) return (void *)table->GetPhysicalDeviceExternalTensorPropertiesARM;
+@@ -18490,6 +18518,11 @@
+         else if (0 == strcmp(extension_list[i], VK_QNX_SCREEN_SURFACE_EXTENSION_NAME)) { enables->qnx_screen_surface = 1; }
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
+ 
++    // ---- VK_FPOS_window_surface extension commands
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++        else if (0 == strcmp(extension_list[i], VK_FPOS_WINDOW_SURFACE_EXTENSION_NAME)) { enables->fpos_window_surface = 1; }
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++
+     // ---- VK_GOOGLE_surfaceless_query extension commands
+         else if (0 == strcmp(extension_list[i], VK_GOOGLE_SURFACELESS_QUERY_EXTENSION_NAME)) { enables->google_surfaceless_query = 1; }
+ 
+@@ -18855,6 +18888,14 @@
+ #if defined(VK_USE_PLATFORM_SCREEN_QNX)
+     .GetPhysicalDeviceScreenPresentationSupportQNX = terminator_GetPhysicalDeviceScreenPresentationSupportQNX,
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
++
++    // ---- VK_FPOS_window_surface extension commands
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    .CreateWindowSurfaceFPOS = terminator_CreateWindowSurfaceFPOS,
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    .GetPhysicalDeviceWindowPresentationSupportFPOS = terminator_GetPhysicalDeviceWindowPresentationSupportFPOS,
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ 
+     // ---- VK_ARM_tensors extension commands
+     .GetPhysicalDeviceExternalTensorPropertiesARM = terminator_GetPhysicalDeviceExternalTensorPropertiesARM,
+@@ -18971,6 +19012,9 @@
+ #if defined(VK_USE_PLATFORM_SCREEN_QNX)
+                                                   VK_QNX_SCREEN_SURFACE_EXTENSION_NAME,
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++                                                  VK_FPOS_WINDOW_SURFACE_EXTENSION_NAME,
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+                                                   VK_GOOGLE_SURFACELESS_QUERY_EXTENSION_NAME,
+                                                   VK_LUNARG_DIRECT_DRIVER_LOADING_EXTENSION_NAME,
+                                                   VK_EXT_LAYER_SETTINGS_EXTENSION_NAME,

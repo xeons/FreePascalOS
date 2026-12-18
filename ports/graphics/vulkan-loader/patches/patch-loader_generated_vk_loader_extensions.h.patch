@@ -1,0 +1,27 @@
+--- a/loader/generated/vk_loader_extensions.h
++++ b/loader/generated/vk_loader_extensions.h
+@@ -481,6 +481,14 @@
+ #if defined(VK_USE_PLATFORM_SCREEN_QNX)
+     PFN_vkGetPhysicalDeviceScreenPresentationSupportQNX GetPhysicalDeviceScreenPresentationSupportQNX;
+ #endif // VK_USE_PLATFORM_SCREEN_QNX
++
++    // ---- VK_FPOS_window_surface extension commands
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    PFN_vkCreateWindowSurfaceFPOS CreateWindowSurfaceFPOS;
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    PFN_vkGetPhysicalDeviceWindowPresentationSupportFPOS GetPhysicalDeviceWindowPresentationSupportFPOS;
++#endif // VK_USE_PLATFORM_FREEPASCALOS_FPOS
+ 
+     // ---- VK_ARM_tensors extension commands
+     PFN_vkGetPhysicalDeviceExternalTensorPropertiesARM GetPhysicalDeviceExternalTensorPropertiesARM;
+@@ -593,6 +601,9 @@
+ #if defined(VK_USE_PLATFORM_SCREEN_QNX)
+     uint8_t qnx_screen_surface;
+ #endif // defined(VK_USE_PLATFORM_SCREEN_QNX)
++#if defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
++    uint8_t fpos_window_surface;
++#endif // defined(VK_USE_PLATFORM_FREEPASCALOS_FPOS)
+     uint8_t google_surfaceless_query;
+     uint8_t lunarg_direct_driver_loading;
+     uint8_t ext_layer_settings;

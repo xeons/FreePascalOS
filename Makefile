@@ -55,6 +55,10 @@
 #                   plain logic on the host
 #   make games-test  Check the card and board games' rules on the host (libcards,
 #                   Solitaire, Checkers, Blackjack)
+#   make mclauncher-test  Check the Minecraft launcher's version files, rules,
+#                   command line and sign-in answers on the host (sample JSON)
+#   make game-libraries-test  Check GLFW, OpenAL Soft and LWJGL's natives in the
+#                   guest's graphical session (KVM)
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
 #                   docking, flow and table panels, split containers), the Tab
 #                   order, scroll ranges, edit filters, window frames and clicks
@@ -322,7 +326,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -732,7 +736,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -751,6 +755,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # The architecture notes' index (docs/Architecture.md) lists every section
@@ -788,6 +793,13 @@ logging-reboot-test: esp $(SYSTEM_DISK)
 .PHONY: lcl-test
 lcl-test: esp $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# GLFW and OpenAL Soft as games (LWJGL's) use them: glfwtest's contexts
+# and a window driven with keys and the pointer, altest's sound heard on
+# the output's monitor and captured; also run by make test.
+.PHONY: game-libraries-test
+game-libraries-test: esp $(SYSTEM_DISK)
+	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The Media Player in the graphical session on clips the host's ffmpeg
 # makes (scripts/make-media-clips.py into build/media-clips): pictures,
@@ -1655,6 +1667,27 @@ games-test: $(GAMES_TEST)
 	@$(GAMES_TEST) > build/tools/games-test.out || \
 		{ grep FAIL build/tools/games-test.out; echo "GAMES TEST FAILED (build/tools/games-test.out)"; exit 1; }
 	@echo "GAMES TEST PASSED: $$(tail -n 1 build/tools/games-test.out | cut -d ' ' -f 2-)"
+
+# The Minecraft launcher's plain parts (rules, version files, asset
+# indexes, the Java command line, the sign-in's requests and answers)
+# build for the host too, and are checked there against sample answers
+# written for the test (tools/McLauncherTest/samples).
+MCLAUNCHER_TEST := build/tools/McLauncherTest
+MCLAUNCHER_TEST_SOURCES := tools/McLauncherTest/McLauncherTest.pas $(wildcard tools/McLauncherTest/samples/*.json) \
+	userland/apps/mclauncher/McLauncher.Rules.pas userland/apps/mclauncher/McLauncher.Paths.pas \
+	userland/apps/mclauncher/McLauncher.Versions.pas userland/apps/mclauncher/McLauncher.Assets.pas \
+	userland/apps/mclauncher/McLauncher.Arguments.pas userland/apps/mclauncher/McLauncher.Accounts.pas \
+	$(wildcard userland/lib/json/*.pas) userland/lib/http/Url.FormEncoding.pas userland/lib/http/Url.PercentEncoding.pas
+
+$(MCLAUNCHER_TEST): $(MCLAUNCHER_TEST_SOURCES)
+	@mkdir -p build/tools/mclauncher-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/McLauncherTest -Fuuserland/apps/mclauncher -Fuuserland/lib/json \
+		-Fuuserland/lib/http -FUbuild/tools/mclauncher-test-units -o$@ tools/McLauncherTest/McLauncherTest.pas
+
+mclauncher-test: $(MCLAUNCHER_TEST)
+	@$(MCLAUNCHER_TEST) tools/McLauncherTest/samples > build/tools/mclauncher-test.out || \
+		{ grep FAIL build/tools/mclauncher-test.out; echo "MCLAUNCHER TEST FAILED (build/tools/mclauncher-test.out)"; exit 1; }
+	@echo "MCLAUNCHER TEST PASSED: $$(tail -n 1 build/tools/mclauncher-test.out | cut -d ' ' -f 2-)"
 
 # The date and number logic behind libcontrols' calendar, date and time
 # picker and numeric up/down box (and where the calendar's parts go)

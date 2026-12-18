@@ -1,0 +1,10 @@
+--- a/src/audio/SDL_sysaudio.h
++++ b/src/audio/SDL_sysaudio.h
+@@ -370,6 +370,7 @@
+ extern AudioBootStrap PIPEWIRE_bootstrap;
+ extern AudioBootStrap PULSEAUDIO_bootstrap;
+ extern AudioBootStrap ALSA_bootstrap;
++extern AudioBootStrap FPOSAUDIO_bootstrap;
+ extern AudioBootStrap JACK_bootstrap;
+ extern AudioBootStrap SNDIO_bootstrap;
+ extern AudioBootStrap NETBSDAUDIO_bootstrap;

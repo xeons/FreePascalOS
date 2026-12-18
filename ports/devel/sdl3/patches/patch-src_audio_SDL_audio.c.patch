@@ -1,0 +1,12 @@
+--- a/src/audio/SDL_audio.c
++++ b/src/audio/SDL_audio.c
+@@ -46,6 +46,9 @@
+ #endif
+ #ifdef SDL_AUDIO_DRIVER_NETBSD
+     &NETBSDAUDIO_bootstrap,
++#endif
++#ifdef SDL_AUDIO_DRIVER_FREEPASCALOS
++    &FPOSAUDIO_bootstrap,
+ #endif
+ #ifdef SDL_AUDIO_DRIVER_WASAPI
+     &WASAPI_bootstrap,
