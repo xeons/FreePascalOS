@@ -1,0 +1,9 @@
+{
+  "latest": {"release": "26.2", "snapshot": "26w51a"},
+  "versions": [
+    {"id": "26w51a", "type": "snapshot", "url": "https://piston-meta.mojang.com/v1/packages/1111111111111111111111111111111111111111/26w51a.json", "time": "2026-12-16T12:00:00+00:00", "releaseTime": "2026-12-16T12:00:00+00:00", "sha1": "1111111111111111111111111111111111111111", "complianceLevel": 1},
+    {"id": "26.2", "type": "release", "url": "https://piston-meta.mojang.com/v1/packages/2222222222222222222222222222222222222222/26.2.json", "time": "2026-11-01T10:00:00+00:00", "releaseTime": "2026-11-01T10:00:00+00:00", "sha1": "2222222222222222222222222222222222222222", "complianceLevel": 1},
+    {"id": "../escape", "type": "release", "url": "https://example.invalid/x.json", "sha1": "3333333333333333333333333333333333333333"},
+    {"id": "1.12.2", "type": "release", "url": "https://piston-meta.mojang.com/v1/packages/4444444444444444444444444444444444444444/1.12.2.json", "sha1": "4444444444444444444444444444444444444444"}
+  ]
+}

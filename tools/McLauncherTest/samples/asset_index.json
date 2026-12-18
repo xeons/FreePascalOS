@@ -1,0 +1,6 @@
+{"objects": {
+  "minecraft/sounds/ambient/cave/cave1.ogg": {"hash": "f2b1a3e4c5d6e7f8091a2b3c4d5e6f708192a3b4", "size": 41000},
+  "minecraft/lang/de_de.json": {"hash": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", "size": 400000},
+  "icons/icon_16x16.png": {"hash": "BD7C6E5F4A3B2C1D0E9F8A7B6C5D4E3F2A1B0C9D", "size": 3600},
+  "minecraft/sounds/ambient/cave/cave1_copy.ogg": {"hash": "f2b1a3e4c5d6e7f8091a2b3c4d5e6f708192a3b4", "size": 41000}
+}}

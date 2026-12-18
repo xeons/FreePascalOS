@@ -37,8 +37,11 @@ build on, as LWJGL uses them, from the serial console:
   as its Java side calls them: libffi calls and closures (static
   trampolines, the system having no writable and executable pages), stb
   and tinyfd; OpenGL through LWJGL's per-thread function table.
+- The Minecraft launcher (mclauncher): its window lists the versions
+  from Mojang's server (or, without a network, says why not).
 
-A screen dump of the GLFW window is kept in build/<arch>/game-libraries-test.
+Screen dumps of the GLFW window and the launcher are kept in
+build/<arch>/game-libraries-test.
 
     test-game-libraries.py <esp-directory> <system-disk-image>
 
@@ -97,6 +100,7 @@ qemu = subprocess.Popen(
      '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0,id=tablet',
      '-device', 'usb-mouse,bus=xhci.0,id=mouse',
      '-audiodev', 'none,id=sound', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=sound',
+     '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0',
      '-serial', 'pipe:serial', '-display', 'none', '-no-reboot',
      '-monitor', 'unix:monitor.sock,server,nowait', '-qmp', 'unix:control.sock,server,nowait'],
     cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -369,6 +373,23 @@ def test_lwjgl():
     checks_passed(run('lwjgltest gl', 60), 'lwjgltest', 'lwjgltest gl: OpenGL through liblwjgl_opengl.so')
 
 
+def test_launcher():
+    # The Minecraft launcher's window lists the versions from Mojang's
+    # server at once (no account needed for that). Without a network
+    # it says why it could not, and that is all that is checked.
+    run('mclauncher > /tmp/mclauncher.log 2>&1 &')
+    text = wait_in_log('/tmp/mclauncher.log', r'^(versions \d+, latest release|failed: )', 90)
+    check(text is not None, 'mclauncher: its window lists the versions or says why not')
+    if text is not None and 'failed: ' in text:
+        print('test-game-libraries: mclauncher could not list the versions (no network?): ' +
+              text.strip().splitlines()[-1])
+    elif text is not None:
+        check(re.search(r'^versions [1-9]\d*, latest release \S+', text, re.MULTILINE) is not None,
+              'mclauncher: Mojang\'s version list read over HTTPS')
+    screenshot('launcher')
+    run('kill $!; wait')
+
+
 try:
     if not wait_for('fpos login: ', 180):
         check(False, 'a login prompt on the serial console')
@@ -381,7 +402,7 @@ try:
         print('test-game-libraries: no glfwtest on the system disk (the ports need the C toolchain), skipped')
         raise SystemExit(0)
     run('cd /tmp')
-    for test in (test_glfw_contexts, test_glfw_input, test_openal, test_lwjgl):
+    for test in (test_glfw_contexts, test_glfw_input, test_openal, test_lwjgl, test_launcher):
         if os.environ.get('GAME_TESTS', 'all') in ('all', test.__name__[5:]):
             test()
 finally:
