@@ -1,0 +1,22 @@
+--- a/alc/alc.cpp
++++ b/alc/alc.cpp
+@@ -139,6 +139,9 @@
+ #if HAVE_SOLARIS
+ #include "backends/solaris.h"
+ #endif
++#if HAVE_FREEPASCALOS
++#include "backends/freepascalos.h"
++#endif
+ #if HAVE_SNDIO
+ #include "backends/sndio.hpp"
+ #endif
+@@ -252,6 +255,9 @@
+ #endif
+ #if HAVE_ALSA
+     BackendInfo{"alsa"sv, AlsaBackendFactory::getFactory},
++#endif
++#if HAVE_FREEPASCALOS
++    BackendInfo{"freepascalos"sv, FreePascalOSBackendFactory::getFactory},
+ #endif
+ #if HAVE_SOLARIS
+     BackendInfo{"solaris"sv, SolarisBackendFactory::getFactory},

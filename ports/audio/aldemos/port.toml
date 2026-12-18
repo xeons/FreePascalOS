@@ -1,0 +1,40 @@
+[port]
+name = "aldemos"
+version = "1.0"
+revision = 0
+summary = "OpenAL tests: playing, positional sound and capture"
+description = """
+altest checks OpenAL Soft on the system's sound as games use it: "info"
+the devices and the one opened; "play" a sine tone from a looping source
+in front of the listener, following the source's offset; "move" the same
+tone travelling from the listener's left to its right; "capture" records
+an input (/dev/audioin, or /dev/audiomonitor: what plays) and tells its
+peak and frequency.
+"""
+homepage = "https://openal-soft.org/"
+license = "GPL-3.0-or-later"
+license_files = ["port:files/COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["audio"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+
+[dependencies]
+build = ["openal-soft"]
+run = ["openal-soft"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "$CC $CFLAGS $LDFLAGS -Wall -o altest ${FILES}/altest.c -lopenal -lm",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/bin",
+    "install -m 0755 altest ${STAGE}${PREFIX}/bin/altest",
+]
+
+[test]
+system = ["altest info"]

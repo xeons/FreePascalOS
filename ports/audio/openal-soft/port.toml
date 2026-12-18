@@ -1,0 +1,74 @@
+[port]
+name = "openal-soft"
+version = "1.25.2"
+revision = 0
+summary = "OpenAL: 3D positional audio for games"
+description = """
+OpenAL Soft implements OpenAL 1.1 with its extensions (EFX effects,
+HRTF, Ambisonics, the source and buffer extensions games use): sources
+placed in space around a listener, mixed into the system's audio. This
+port adds a backend for the system's sound (freepascalos): playback is a
+stream of /dev/audio in the device's format (8, 16 or 32-bit integer or
+float samples, up to 7.1 channels, 8 to 192 kHz), kept a few periods
+ahead of the system's mixer, and capture reads /dev/audioin (or any
+input, /dev/audiomonitor too). It installs libopenal.so (LWJGL's OpenAL
+binding loads it by that name), the headers, openal-info, the AmbDec
+presets and the sample configuration (alsoft.conf). HRTF uses the data
+built into the library (the "Default HRTF.mhr" file is not installed:
+package paths hold no spaces).
+"""
+homepage = "https://openal-soft.org/"
+license = "LGPL-2.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["audio", "devel"]
+status = "untested"
+architectures = ["x86_64", "aarch64"]
+notes = """
+The backend is alc/backends/freepascalos.cpp, found by the build when
+CMAKE_SYSTEM_NAME is FreePascalOS; the other backends that would look
+for libraries (ALSA, OSS, PipeWire, PulseAudio, JACK, PortAudio, SDL,
+sndio) are off. Devices: "System Audio" plays on the default output
+(/dev/audio, or the one the mixer program chose); outputs and inputs are
+also listed by their device names (/dev/audio1, /dev/audiomonitor...).
+"""
+
+[[sources]]
+url = "https://github.com/kcat/openal-soft/archive/refs/tags/1.25.2.tar.gz"
+filename = "openal-soft-1.25.2.tar.gz"
+sha256 = "fb27e5839aa11f0e5b9d33756965291fad5d6909ab928ea1f796f4a1a6877894"
+size = 1407972
+extract_dir = "openal-soft-1.25.2"
+
+[dependencies]
+host = ["cmake", "ninja"]
+provides = ["libopenal"]
+
+[build]
+system = "cmake"
+toolchain = "c"
+configure_args = [
+    "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DALSOFT_EXAMPLES=OFF",
+    "-DALSOFT_TESTS=OFF",
+    "-DALSOFT_NO_CONFIG_UTIL=ON",
+    "-DALSOFT_UPDATE_BUILD_VERSION=OFF",
+    "-DALSOFT_INSTALL_HRTF_DATA=OFF",
+    "-DALSOFT_ENABLE_MODULES=OFF",
+    "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF",
+    "-DALSOFT_RTKIT=OFF",
+    "-DALSOFT_BACKEND_PIPEWIRE=OFF",
+    "-DALSOFT_BACKEND_PULSEAUDIO=OFF",
+    "-DALSOFT_BACKEND_ALSA=OFF",
+    "-DALSOFT_BACKEND_OSS=OFF",
+    "-DALSOFT_BACKEND_SOLARIS=OFF",
+    "-DALSOFT_BACKEND_SNDIO=OFF",
+    "-DALSOFT_BACKEND_JACK=OFF",
+    "-DALSOFT_BACKEND_PORTAUDIO=OFF",
+    "-DALSOFT_BACKEND_SDL2=OFF",
+    "-DALSOFT_BACKEND_SDL3=OFF",
+    "-DALSOFT_BACKEND_OPENSL=OFF",
+    "-DALSOFT_BACKEND_OBOE=OFF",
+    "-DALSOFT_REQUIRE_FREEPASCALOS=ON",
+]
