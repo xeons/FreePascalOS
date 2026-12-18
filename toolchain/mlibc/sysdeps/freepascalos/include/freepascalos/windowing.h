@@ -341,7 +341,9 @@ static inline void fpos_message_release(struct fpos_window_message *message)
 }
 
 /* Sends RequestProvideData: length bytes of a format (a section made for
-   them), for the clipboard or the drag going on. 0, or a negative error. */
+   them), for the clipboard or the drag going on; data NULL: the program
+   has none to give after all (the format is dropped). 0, or a negative
+   error. */
 static inline int fpos_display_provide_data(struct fpos_display *display, uint32_t source, uint32_t format,
 					    const void *data, uint32_t length);
 
@@ -994,13 +996,15 @@ static inline int fpos_display_provide_data(struct fpos_display *display, uint32
 	int error;
 	message.value = (int32_t)source;
 	message.code = format;
-	if (length > FPOS_MAXIMUM_DATA_BYTES)
-		length = FPOS_MAXIMUM_DATA_BYTES;
+	if (!data || length > FPOS_MAXIMUM_DATA_BYTES)
+		return fpos_display_send(display, &message, -1);
+	message.flags = FPOS_DATA_AVAILABLE;
 	message.width = (int32_t)length;
 	if (length == 0)
 		return fpos_display_send(display, &message, -1);
 	error = fpos_section_create(length, &section, &address);
 	if (error < 0) {
+		message.flags = 0;
 		message.width = 0;
 		fpos_display_send(display, &message, -1);
 		return error;
