@@ -41,6 +41,10 @@ function LocalApicId: LongWord;
 function LocalApicUsesX2ApicMode: Boolean;
 
 procedure LocalApicEndOfInterrupt;
+{ The task priority register's priority class (bits 7..4): the same value
+  CR8 shows, read and written through the APIC itself. }
+function LocalApicTaskPriority: Byte;
+procedure SetLocalApicTaskPriority(Level: Byte);
 { The vector being serviced now (the highest in service), -1 if none. }
 function LocalApicVectorInService: LongInt;
 procedure LocalApicSendSelfInterrupt(Vector: Byte);
@@ -186,6 +190,16 @@ begin
     end;
   end;
   Result := -1;
+end;
+
+function LocalApicTaskPriority: Byte;
+begin
+  Result := Byte((ReadApicRegister(RegisterTaskPriority) shr 4) and $F);
+end;
+
+procedure SetLocalApicTaskPriority(Level: Byte);
+begin
+  WriteApicRegister(RegisterTaskPriority, LongWord(Level and $F) shl 4);
 end;
 
 procedure LocalApicEndOfInterrupt;

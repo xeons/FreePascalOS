@@ -176,6 +176,7 @@ uses
   Hal.TimerSummary,
   Runtime.Text,
   Kernel.Arch.Cpu,
+  Kernel.Arch.PriorityLevel,
   Kernel.Options,
   Kernel.Panic,
   Debug.Output;
@@ -202,10 +203,35 @@ begin
   StartTimeStampClock(Calibration.CounterHertz);
 end;
 
+{ Where the priority level is kept: CR8, unless the hypervisor loses CR8
+  writes (Kernel.Arch.PriorityLevel), when the APIC's task priority
+  register takes its place; taskpriority=apic asks for that anyway (to
+  test it on a hypervisor that keeps CR8). }
+procedure ChoosePriorityRegister;
+var
+  Choice: array[0..15] of Char;
+  Asked: Boolean;
+begin
+  Asked := GetKernelOptionValue('taskpriority', @Choice[0], SizeOf(Choice))
+    and TextIsEqual(@Choice[0], 'apic');
+  if not Asked and ControlRegisterKeepsPriority then
+    Exit;
+  KeepPriorityLevelInInterruptController(@LocalApicTaskPriority, @SetLocalApicTaskPriority);
+  DebugBeginMessage;
+  DebugWriteTag('cpu');
+  if Asked then
+    DebugWrite('taskpriority=apic')
+  else
+    DebugWrite('the hypervisor does not keep CR8 across exits');
+  DebugWriteLine(': the priority level is kept in the APIC''s task priority register');
+  DebugEndMessage;
+end;
+
 procedure InitializeHal;
 begin
   RemapAndMaskLegacyPic(LegacyPicMasterVectorBase, LegacyPicSlaveVectorBase);
   InitializeLocalApic(ApicSpuriousVector);
+  ChoosePriorityRegister;
   { Before the rates: the best reference to measure them against. }
   InitializeHpet;
   MeasureTimerFrequencies;
