@@ -62,12 +62,15 @@ procedure MinimizeOrBringBack(WindowList: TWindowList; Current: LongInt; KeepAct
 var
   Index: LongInt;
   Entry: TTaskWindow;
-  Minimized: TLongWordArray;
+  Order, Minimized: TLongWordArray;
 begin
+  { Taken in the order they were active, the last first, so that
+    bringing them back stacks them as they were. }
+  Order := WindowList.WindowsByActivation;
   Minimized := nil;
-  for Index := 0 to WindowList.Count - 1 do
+  for Index := 0 to High(Order) do
   begin
-    Entry := WindowList[Index];
+    Entry := WindowList[WindowList.IndexOf(Order[Index])];
     if not IsShownOn(Entry, Current) then
       Continue;
     if KeepActive and ((Entry.Flags and ShellWindowActive) <> 0) then
@@ -82,7 +85,8 @@ begin
     Exit;
   end;
   { Nothing was shown: back come the windows minimized last time, the
-    first of them on top. }
+    one active last on top and active again, the others below it in the
+    order they had. }
   for Index := High(Remembered) downto 0 do
     if WindowList.IndexOf(Remembered[Index]) >= 0 then
       ManageWindow(Remembered[Index], ManageActivate);
