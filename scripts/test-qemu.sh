@@ -190,6 +190,18 @@ if [[ -n "$test_disk_image" && -f "${test_disk_image%.img}-cdrom.img" ]]; then
         -device ide-cd,drive=cdrom0,bus=ide.4)
 fi
 
+# A blank 64 MiB disk on the sixth AHCI port (disk5), found by its model
+# FPOS-SPARE: coretest partitions it with the partition command (a GPT,
+# partitions added, deleted and resized, the table read again) and the
+# host checks the table it left (check-spare-disk.sh).
+spare_disk_image="$build_directory/test-spare-disk.img"
+if [[ -n "$system_disk_image" ]]; then
+    rm -f "$spare_disk_image"
+    truncate -s 64M "$spare_disk_image"
+    disk_arguments+=(-drive if=none,id=spare0,format=raw,cache=unsafe,file="$spare_disk_image"
+        -device ide-hd,drive=spare0,bus=ide.5,model=FPOS-SPARE)
+fi
+
 # Sound: an HD Audio controller with an output codec (/dev/audio) and a
 # microphone codec (/dev/audioin, fed silence by the "none" backend), an
 # AC'97 controller (/dev/audio1) and a USB audio device on the xHCI
@@ -436,6 +448,10 @@ case "$qemu_status" in
         # journal); it must be consistent and its journal empty.
         if [[ -n "$system_disk_image" ]] && ! check_system_disk "$run_system_disk_image"; then
             echo "TEST FAILED: the system disk did not pass e2fsck"
+            exit 1
+        fi
+        if [[ -n "$system_disk_image" ]] && ! "$(dirname "$0")/check-spare-disk.sh" "$spare_disk_image"; then
+            echo "TEST FAILED: the table the partition command wrote on the spare disk is not what it should be"
             exit 1
         fi
         # The disk statistics filter saw the journal's flushes.

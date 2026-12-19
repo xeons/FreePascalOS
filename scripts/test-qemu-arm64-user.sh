@@ -27,7 +27,8 @@
 # and the kernel numbers virtio disks first on AArch64), then on ports
 # 1-4 of an AHCI controller disk1 the test disk, disk2 the system disk,
 # disk3 a disk that fails to read sector 100 (the AHCI driver's error
-# path) and disk4 the optical drive; a virtio network card with the wget
+# path) and disk4 the optical drive, and on port 5 disk5, a blank disk
+# coretest partitions (scripts/check-spare-disk.sh checks it after); a virtio network card with the wget
 # test's web servers, a second network card (e1000e), HD Audio recorded
 # into a WAV file, AC'97 on a PCI interrupt line (its I/O ports through
 # the root bridge's window) and USB audio, each recorded too, and
@@ -91,6 +92,12 @@ if [[ -f "$cdrom_image" ]]; then
     devices+=(-drive if=none,id=cdrom0,format=raw,media=cdrom,readonly=on,file="$cdrom_image"
         -device ide-cd,drive=cdrom0,bus=ahci.4)
 fi
+# The blank disk coretest partitions (disk5), as on x86-64.
+spare_disk="$build_directory/test-arm64-spare-disk.img"
+rm -f "$spare_disk"
+truncate -s 64M "$spare_disk"
+devices+=(-drive if=none,id=sparedisk,format=raw,cache=unsafe,file="$spare_disk"
+    -device ide-hd,drive=sparedisk,bus=ahci.5,model=FPOS-SPARE)
 audio_recording="$build_directory/test-arm64-audio$log_suffix.wav"
 ac97_recording="$build_directory/test-arm64-audio-ac97$log_suffix.wav"
 usb_audio_recording="$build_directory/test-arm64-audio-usb$log_suffix.wav"
@@ -146,6 +153,10 @@ if [[ "$result" == passed ]]; then
     elif ! python3 -I "$script_directory/check-audio.py" "$usb_audio_recording" 500:0.5 > /dev/null; then
         result="failed (the USB audio recording does not hold the 500 Hz tone)"
     fi
+fi
+# The table the partition command left on the spare disk.
+if [[ "$result" == passed ]] && ! "$script_directory/check-spare-disk.sh" "$spare_disk"; then
+    result="failed (the table the partition command wrote on the spare disk is not what it should be)"
 fi
 # The kernel's report of coretest --crash-without-dispatcher, with its
 # back trace (scripts/test-symbolize.py, as on x86-64).

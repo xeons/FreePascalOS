@@ -148,9 +148,14 @@ const
   KeyboardDescribed = 'character special file 600'#10;
 {$endif}
 
+  { The blank 64 MiB disk the test scripts give on the sixth AHCI port,
+    found by its model (scripts/test-qemu.sh): the partitioning tests
+    name it $d, and print it as "D". }
+  FindSpareDisk = 'd=$(partition list -p | grep FPOS-SPARE | cut -f 1); ';
+
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..482] of TCommandTest = (
+  CommandTests: array[0..487] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -497,6 +502,18 @@ const
     (Command: 'dd if=/dev/zero of=/dev/disk1p1 count=1 2>/dev/null; echo $?; su user -c "head -c 1 /dev/disk1p1" 2>/dev/null; echo $?; find /dev -type b -name "disk1p1"'; ExpectedOutput: '1'#10'1'#10'/dev/disk1p1'#10; ExpectedStatus: 0),
     (Command: 'ls /dev | grep -x -e keyboard -e serial0; stat -c "%F %a" /dev/keyboard; cat /dev/keyboard 2>/dev/null; echo $?; ls /dev | grep ahci || echo hidden'; ExpectedOutput: KeyboardListed + 'serial0'#10 + KeyboardDescribed + '1'#10'hidden'#10; ExpectedStatus: 0),
     (Command: 'dd if=/dev/disk3 bs=512 skip=100 count=1 2>/dev/null; echo $?; dd if=/dev/disk3 bs=512 count=1 2>/dev/null | wc -c; dd if=/dev/disk3 bs=512 skip=100 count=1 2>/dev/null; dd if=/dev/disk3 bs=512 skip=99 count=1 2>/dev/null | wc -c'; ExpectedOutput: '1'#10'512'#10'512'#10; ExpectedStatus: 0),
+    { Partitioning the spare disk with the partition command (a GPT;
+      partitions added, deleted and resized; the kernel reading the table
+      again, so that they appear as /dev/diskNpM); the host checks the
+      table left with sfdisk (scripts/check-spare-disk.sh). }
+    (Command: FindSpareDisk + 'partition list -p | grep FPOS-SPARE | cut -f 2-5; partition show $d | tail -n 1'; ExpectedOutput: 'disk'#9'67108864'#9'512'#9'none'#10'no partition table'#10; ExpectedStatus: 0),
+    (Command: FindSpareDisk + '{ partition create-table $d gpt && partition add $d -t efi -s 16M -n ESP && partition add $d -s 8M -n "FreePascalOS root" && partition add $d -t swap -s 4M; } | sed "s/^$d:/D:/"; ls /dev | grep -c "^${d}p[123]$"'; ExpectedOutput: 'D: new gpt table, sectors 34-131038 usable'#10'D: table read again: 0 partitions'#10'D: partition 1 added, sectors 2048-34815 (16M)'#10'D: table read again: 1 partition'#10'D: partition 2 added, sectors 34816-51199 (8.0M)'#10'D: table read again: 2 partitions'#10'D: partition 3 added, sectors 51200-59391 (4.0M)'#10'D: table read again: 3 partitions'#10'3'#10; ExpectedStatus: 0),
+    (Command: FindSpareDisk + '{ partition delete $d 3 && partition resize $d 2 max && partition check $d; } | sed "s/^$d:/D:/"; ls /dev | grep -c "^${d}p"; partition -p free $d; partition -p show $d | tail -n 2'; ExpectedOutput: 'D: partition 3 deleted'#10'D: table read again: 2 partitions'#10'D: partition 2 is now 47M (96223 sectors)'#10'D: table read again: 2 partitions'#10'D: gpt table with 2 partitions: no problems found'#10'2'#10'34'#9'2047'#9'2014'#9'-'#10'1'#9'2048'#9'34815'#9'32768'#9'efi'#9'-'#9'ESP'#10'2'#9'34816'#9'131038'#9'96223'#9'linux'#9'-'#9'FreePascalOS root'#10; ExpectedStatus: 0),
+    { Only root opens disks; no write reaches a mounted volume, through
+      its partition or the whole disk; the table of a disk in use is not
+      read again. }
+    (Command: FindSpareDisk + 'su user -c "partition show $d; partition list" 2>&1 | sed "s/$d/D/"; su user -c "partition add $d" 2>/dev/null; echo $?'; ExpectedOutput: 'partition: D: Permission denied (only root opens disks)'#10'partition: the disks cannot be opened: Permission denied (only root opens disks)'#10'1'#10; ExpectedStatus: 0),
+    (Command: 'f=$(partition list -p | grep "^disk1p1" | cut -f 6); dd if=/dev/zero of=/dev/disk1 bs=512 seek=$f count=1 conv=notrunc 2>/dev/null; echo $?; partition delete disk1 1 2>&1; echo $?; partition rescan disk2 2>&1; echo $?'; ExpectedOutput: '1'#10'partition: disk1: partition 1 holds a mounted volume (--force to change it anyway)'#10'1'#10'partition: disk2: the disk is in use (a partition is mounted or open): the system keeps its old partitions until "partition rescan disk2" runs on the idle disk'#10'1'#10; ExpectedStatus: 0),
     { Sound (HD Audio, recorded by QEMU and checked by the host): the
       mixer, a tone, and a WAV file written by tone and played by play. }
     (Command: 'voicetest'; ExpectedOutput: 'voicetest: 44 checks passed'#10; ExpectedStatus: 0),
