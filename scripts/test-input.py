@@ -3585,6 +3585,14 @@ for name, expected in (('hda', '1000:0.5'), ('ac97', '700:0.5'), ('usb', '500:0.
     checks.append(('suspend to RAM: ' + name + ' sound after waking (' + played.stdout.decode().strip() + ')',
                    played.returncode == 0))
 
+# A laptop's platform (the lid, the AC adapter, the backlight, the
+# Framework embedded controller) is not there on QEMU's q35: found as
+# none, no controller probed (no port touched without SMBIOS saying
+# Framework), and the power button above still shut down.
+checks.append(('no laptop platform on q35: no lid, adapter, backlight or controller',
+               b'lid no, AC adapters 0, backlight no, embedded controller none' in received and
+               b'Framework machine (' not in received))
+
 # Both keyboards delivered keys (QEMU sent them where the test meant).
 counts = re.search(rb'keys pressed: PS/2 (\d+), USB (\d+)', received)
 checks.append(('keys came from the PS/2 and the USB keyboard',

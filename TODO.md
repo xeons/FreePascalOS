@@ -614,11 +614,16 @@ how the existing pieces fit together.
   - [ ] USB storage: logical units past 0 (GET MAX LUN; card readers with
         several slots), subclasses other than SCSI (02h, 05h SFF-8070i), an
         unusual-devices quirk table (Linux's unusual_devs.h behaviour)
-  - [ ] USB HID: consumer control and system control reports (volume, brightness,
+  - [x] USB HID: consumer control and system control reports (volume, brightness,
         media keys, sleep; the Framework keyboard's airplane mode key, Generic
-        Desktop C6h) as key events; a raw HID device node (hidraw: the Framework
-        modules' VIA and console interfaces, fingerprint and expansion card
-        firmware tools)
+        Desktop C6h) as key events (Drivers.HidControlReports,
+        Drivers.UsbControlKeys; docs/architecture/laptop-platform.md)
+  - [ ] USB HID: a raw HID device node (hidraw: the Framework modules' VIA and
+        console interfaces, fingerprint and expansion card firmware tools); the
+        keyboard modules' backlight through QMK VIA's raw HID (interface 1,
+        usage page FF60h: id_custom_set_value for the RGB matrix / backlight
+        brightness), then the brightness keys' Fn+Space counterpart on the
+        desktop
   - [ ] USB core: a configuration chosen as Linux's usb_choose_configuration
         (the first one whose first interface is not vendor specific, within
         the port's power budget) instead of always the first; BOS and string
@@ -3726,6 +3731,22 @@ in the order they would be built:
       5, 6 and 8 (IH ring, SMU, GMC, GFX/SDMA with MES) and DC modesetting;
       Intel full modesetting, RC6/RPS, preemption; virgl and venus on
       virtio-gpu; Mesa's radeonsi/RADV and iris/ANV (see docs/Graphics.md)
+- [ ] Laptop platform (docs/architecture/laptop-platform.md), what is left:
+      check on the Framework Laptop 16 that the EC is found at E00h and
+      answers (HELLO, version, charge limit 3E03h), that the charge limit
+      holds, the fans' duty and auto, and the memory map's battery against
+      ACPI's; the Intel Framework models' Microchip MEC controller (EMI
+      ports, the ECMT AML mutex shared with the firmware); the power
+      button as a system key on the desktop (now the kernel shuts down at
+      once); Bluetooth in airplane mode (no Bluetooth stack yet); the media
+      keys for a media player in the background (only the active window
+      gets them); an ACPI video Notify (0x86/0x87: firmware's own
+      brightness keys) followed; keyboard modifiers kept across keyboards
+      (a control key event carries none); suspend from the lid tested on
+      the machine; the backlight from the Intel display driver (BLC_PWM)
+      registered as a backend; the battery's charge limit on non-Framework
+      laptops (Linux's charge_control_end_threshold through ACPI WMI or
+      vendor methods); hibernation on lid close
 - [ ] AMD on the Framework Laptop 16 (docs/architecture/amd-laptop-graphics.md):
       the stage-1 power-off's cause from a real log (amdgpu.stage=1; the
       live image now keeps its log on the stick's ESP); posting an

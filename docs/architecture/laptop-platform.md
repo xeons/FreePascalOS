@@ -1,0 +1,291 @@
+# Laptop platform
+
+<!-- summary: system keys, backlight, lid and AC adapter, the Framework embedded controller, the Laptop page -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+What a laptop has besides its processor, disks and display: the keys for
+volume and brightness, the panel's backlight, the lid and the power
+adapter, and an embedded controller that keeps the battery, the fans and
+the temperatures. The first machine it was written for is the Framework
+Laptop 16 (AMD Ryzen 7040, Phoenix); nothing here needs it, and on a
+machine without these parts every piece finds nothing and stays quiet.
+
+## System keys
+
+**Where they come from.** A keyboard's volume, media, brightness, sleep
+and airplane mode keys are not in its boot keyboard report: they come in
+HID reports of the Consumer page (0Ch: volume, mute, play/pause, stop,
+previous, next, brightness 6Fh/70h, calculator 192h, browser keys 22xh)
+and of the Generic Desktop page's System Control collection (81h power
+down, 82h sleep, 83h wake, C6h the wireless radio button). The Framework
+Laptop 16's keyboard and numpad modules (QMK, 32AC:0012 and 0014) send
+them on interface 2 as reports 3 (system control: an 8-bit array
+81h-83h), 4 (consumer control: a 16-bit array 1-2A0h) and 5 (the radio
+button: one bit, Generic Desktop C6h); their Fn layer turns F1-F12 into
+them (F1 mute, F2/F3 volume, F4-F6 media, F7/F8 brightness, F10 airplane
+mode).
+
+**Parsing** (`Drivers.HidControlReports`, plain, kept apart from the
+keyboard and pointer parser `Drivers.HidReports`). Its own walk of the
+report descriptor keeps every Input main item whose usages are on those
+two pages: arrays (a usage range, or a list of usages), and bitmaps (one
+bit per usage, variable items). `ReadHeldControls` gives the usages held
+in one report; `ControlKeyCode` maps a usage to a key code. Descriptors
+longer than the parser takes, reports shorter than their fields, array
+indices outside the logical range and usages without a key all give
+nothing; the host test fuzzes it (`make usb-descriptor-test`).
+
+**Key codes.** The keys travel as ordinary key events (Abi
+`TAbiInputEvent`, `InputEventKey`), with the codes a PS/2 keyboard's
+set 1 extended (E0) scan codes give them, so a PS/2 laptop keyboard's
+media keys would be the same keys: `KeyCodeMute` 120h, `KeyCodeVolumeDown`
+12Eh, `KeyCodeVolumeUp` 130h, `KeyCodePlayPause` 122h, `KeyCodeStopMedia`
+124h, `KeyCodePreviousTrack` 110h, `KeyCodeNextTrack` 119h,
+`KeyCodeCalculator` 121h, the browser keys 132h and 165h-16Ah,
+`KeyCodeMyComputer` 16Bh, `KeyCodeMail` 16Ch, `KeyCodePower` 15Eh,
+`KeyCodeSleep` 15Fh, `KeyCodeWake` 163h. Those set 1 has no code for
+come after `KeyCodeNoScanCode` (200h): `KeyCodeBrightnessDown` 201h,
+`KeyCodeBrightnessUp` 202h, `KeyCodeAirplaneMode` 203h. They carry no
+modifiers and no character.
+
+**The driver** (`Drivers.UsbControlKeys`). The USB HID driver
+(`Drivers.UsbHid`) parses a report descriptor's control fields when it
+reads it; an interface with only control keys (the QMK modules'
+interface 2 has a mouse and a programmable button collection too, but no
+keyboard) is driven for its reports and gets an input source of its own.
+Each report id's held usages are kept; a report sends a press for each
+usage newly held and a release for each one let go. A resumed or removed
+device releases what it held. Each press is logged:
+`[input] control key Volume Up (usage 0C:00E9)`, and the HID summary line
+names the reports (`..., control keys report 3 4 5`).
+
+**On the desktop** (`Desktop.ShellKeys`, `Desktop.SystemKeyActions`).
+The shell takes Volume Up/Down, Mute, Brightness Up/Down, the airplane
+mode key, Sleep, Power, Calculator, Browser Home and My Computer as
+hotkeys (with no modifiers), whatever window is active:
+
+- volume: the default output by 5% (unmuting it), Mute toggles;
+- brightness: `StepBacklightLevel` (below), through `CallSetBacklight`;
+- airplane mode: the wireless service's radio (`WirelessRequestSetRadio`)
+  off, or back on if it was off;
+- Sleep: `SuspendComputer` (the session manager locks first if the user
+  asked); Power: the Shut down question (`CarryOutPowerAction`);
+- Calculator, Browser Home, My Computer: those programs.
+
+Volume and brightness show a card above the middle of the taskbar for
+1.5 s (`Desktop.LevelIndicator`: the name, the level as a bar and in
+percent, or Muted; airplane mode shows On or Off). When it goes the
+last level is kept (`SystemRequestSetVolume`, `SystemRequestSetBrightness`)
+so a held key writes the settings once. The media keys are not taken:
+they go to the active window, and the media player's key map always
+maps them (`MediaPlayer.KeyMap.CommandFor`). The shell says `key volume
+N`, `key brightness N`, `key airplane mode on|off`, `level NAME N`.
+
+## The backlight
+
+**Backends** (`Io.Backlight`). The system has one backlight level, 0 to
+`BacklightLevelScale` (1000). Drivers that can set a panel's brightness
+offer themselves with `RegisterBacklight(Name, Priority, Steps, Level,
+SetLevel, Context)`: a native driver (`BacklightPriorityNative`, 20)
+replaces the firmware's (`BacklightPriorityFirmware`, 10) whenever it
+comes; an equal or lower one is logged and not used. The chosen one is
+logged: `[backlight] using acpi-video (11 levels, now 60%)`.
+`SetBacklightLevel` only notes the level wanted and wakes the Backlight
+thread, which calls the backend at passive level with a 256 KiB stack
+(ACPI's backend runs AML); so a caller at any level, the lid's handler
+included, can set it. `SetBacklightBlanked` turns the light off without
+forgetting the level (the lid); a failed set is logged the first three
+times.
+
+**ACPI video** (`Firmware.AcpiLaptopDevices`, `Power.Platform`). Every
+device with `_BCL` and `_BCM` is a backlight output (the ACPI spec's
+video extensions, appendix B). `_BCL` lists the AC level, the battery
+level, then every level `_BCM` takes; `FirmwareLevelsFromList`
+(`shared/BacklightLevels`) skips the first two, sorts and dedupes. The
+system's scale is spread evenly over the levels (level N of K is
+N * 1000 / (K - 1)), as Linux's acpi_video spreads its brightness
+indices, so a key press always moves at least one firmware level.
+`_BQC` (if there) gives the level at start; the first output with levels
+is the one used (`[backlight] ACPI video output \_SB_.PCI0.GP17.VGA_.LCD_:
+101 levels, 0-100`).
+
+**AMD's panel** (`AmdGpu.Backlight`). When the AMD driver's display
+stage has found the eDP panel (`amdgpu.stage` at the display stage or
+higher; not the default), it offers `amd-dpcd` if the panel takes its
+brightness over the DPCD (eDP's `EDP_GENERAL_CAPABILITY_2`, AUX
+brightness), else `amd-abm` (DMCUB's ABM on the PWM pin) if DMCUB was
+left running by the firmware; both through `SetAmdPanelBrightness` with
+the level as 16 bits. Otherwise it logs that ACPI's backlight is left.
+
+**Keys and the scale** (`StepBacklightLevel`). Up goes to the next
+multiple of 100 (a tenth), down to the previous one; down stops at
+`BacklightLowestKeyLevel` (1%), so the keys never leave the panel black.
+The Display page's slider stops at 1% too. Host-tested in
+`make laptop-platform-test`.
+
+**Kept** (`SystemSettings.Platform`). The system settings service keeps
+the level as `Display/Brightness` (0-1000) and sets it again at start.
+
+## The lid and the AC adapter
+
+**Found** (`Firmware.AcpiLaptopDevices.FindAcpiLaptopDevices`): the lid
+switch (`PNP0C0D`), up to two AC adapters (`ACPI0003`), the backlight
+outputs, and whether the Framework controller's device (`FRMWC004`, or
+ChromeOS's `GOOG0004`) is described. `_LID` and `_PSR` are read at
+start (`[lid] open at start`, `[ac] adapter online`) and again on their
+Notify 0x80 (`Io.AcpiEvents.RegisterNotifyHandler`: the handler only
+notes which and signals the Platform thread, since it runs while AML
+does). On a machine with neither, the Framework controller's memory map
+switch (`EC_SWITCH_LID_OPEN`) gives the lid, and its battery flags the
+adapter.
+
+**Events.** Each change is an input event of kind `InputEventSwitch`
+(16): `Code` `InputSwitchLid` (`Value` 1 closed) or `InputSwitchAdapter`
+(`Value` 1 online), from the platform's own input source; the display
+server passes over kinds it does not know.
+
+**The lid's action** (`CallSetPlatformControl`,
+`PlatformControlLidAction`): `LidActionSuspend` (the default) suspends
+to RAM when the firmware has S3 (`SleepStateIsSupported(3)`), else
+turns the backlight off; `LidActionBlank` turns the backlight off;
+`LidActionNothing` does nothing. Opening the lid turns the backlight
+back on. Each closing is logged with what it did (`[lid] closed:
+suspending to RAM (lid action: suspend)`). The setting is kept as
+`Power/LidAction` (nothing, blank, suspend).
+
+**The power button** stays the kernel's (`Kernel.Startup.HandlePowerEvent`:
+the ACPI fixed event or `PNP0C0C`'s Notify shuts the system down); a
+keyboard's Power key (System Control 81h) is the desktop's, which asks.
+
+## The Framework embedded controller
+
+**Which controller.** The Framework Laptop 16 and the AMD Framework
+Laptop 13 have a Nuvoton NPCX controller running ChromeOS EC firmware
+(Framework's fork, `lotus` on the 16); it speaks the ChromeOS EC host
+command protocol over LPC. Linux's cros_ec_lpc drives it with the quirk
+`CROS_EC_LPC_QUIRK_REMAP_MEMORY`: its memory map is at I/O E00h, not the
+usual 900h. The Intel Framework Laptop 13s have a Microchip MEC
+controller instead, reached through its EMI ports and an AML mutex
+(`ECMT`) shared with the firmware; that one is not driven.
+
+**Found safely** (`Drivers.FrameworkEc.StartFrameworkEc`). No port is
+touched unless SMBIOS's system manufacturer (type 1) is "Framework".
+Then the memory map is read (reads only) at E00h, else 900h, and must
+hold the "EC" signature at 20h and the host command protocol 3 flag
+(27h); then `EC_CMD_HELLO` (01h) must answer its input plus 01020304h.
+Only then is anything else sent. Each step that fails is logged and
+leaves the controller alone: `[ec] Framework machine (Laptop 16 (AMD
+Ryzen 7040 Series)): ChromeOS EC memory map at 0xE00, ACPI device
+present`.
+
+**The protocol** (`Drivers.ChromeEcCommands`, plain; `Drivers.ChromeEcLpc`,
+the transport). A version 3 request is an 8-byte header (struct
+version 3, a checksum byte making the whole packet sum to zero, the
+command, its version, the parameter length) and the parameters, written
+at 800h; `EC_COMMAND_PROTOCOL_3` (DAh) is written at 204h; the status
+port 204h is polled until its busy bits (06h) clear, 250 us first, then
+every millisecond up to a second; the result is read at 200h, then the
+answer's header and data at 800h, checked (version 3, length within
+what the caller has room for, checksum). The constants and layouts
+come from ChromeOS's `ec_commands.h` (BSD-3-Clause), Framework's
+additions from their EC sources; Linux's driver only for behaviour. The
+transport takes its port, sleep and clock routines as procedure
+variables (`TEcPorts`), so the host test plays a controller.
+
+**What it gives** (`PollFrameworkEc`, every 5 s on the Platform thread):
+
+- `EC_CMD_GET_VERSION` (02h): both images' versions and which runs
+  (`[ec] firmware: read-only lotus_v3.0.3-..., read-write ...`);
+- the battery from the memory map (40h-7Fh): voltage, rate, remaining,
+  design and last full capacity, cycle count, flags (AC present,
+  charging, discharging), model and chemistry. When ACPI lists no
+  battery, `CallListBatteries` lists this one (`embedded controller`,
+  mAh); otherwise ACPI's is listed and the controller's figures add the
+  health (last full against design) and the cycles;
+- the temperatures (00h-0Fh, 18h-1Fh with thermal version 2: Kelvin -
+  200; not present, error, not powered and not calibrated told apart)
+  and their names (`EC_CMD_TEMP_SENSOR_GET_INFO`, 70h);
+- the fans (10h-17h: rpm, FFFFh none, FFFEh stalled);
+- the lid switch (30h, bit 0).
+
+**Controls** (`CallSetPlatformControl`, root only; the settings service
+asks for the others):
+
+- the charge limit: Framework's `EC_CMD_CHARGE_LIMIT_CONTROL` (3E03h:
+  mode, maximum, minimum; mode 2 sets, 8 reads, 1 disables). 50-100%;
+  100 disables the limit. The controller forgets it without power, so
+  the service sets `Power/ChargeLimit` again at every start
+  (`[battery] charge limit (embedded controller): 80%`, and `charge
+  limit set to 80% (the controller reads back 80%)` when set);
+- the fans' duty: `EC_CMD_PWM_SET_FAN_DUTY` (24h, version 0: every fan)
+  0-100%, or back to automatic (`EC_CMD_THERMAL_AUTO_FAN_CTRL`, 52h).
+  Manual duty is never kept: each boot starts automatic.
+
+## Calls, settings and pages
+
+**Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags
+(`PlatformHasLid`, `HasAdapter`, `HasBacklight`, `HasController`,
+`HasChargeLimit`, `HasControllerBattery`, `FanManual`,
+`BacklightBlanked`, `CanSuspend`), the lid and adapter states, the lid
+action, the backlight's level, steps and backend name, the controller's
+name and version, the charge limit, the controller battery's cycles,
+capacities, voltage, current and state, up to 4 fans (rpm, duty) and 16
+sensors (name, millidegrees). `CallSetBacklight` (158) is anyone's: the
+desktop's keys and the Display page set it directly, as the volume is.
+`CallSetPlatformControl` (159) is root's. `Sys.Platform` wraps them.
+
+**System settings service.** `SystemRequestSetBrightness` (24),
+`SetChargeLimit` (25) and `SetLidAction` (26) are anyone's (the person
+at the machine, as with the volume and the power profile) and kept;
+`SetFanDuty` (27) needs an administrator and is not kept.
+
+**Control Panel.** The Display page has a Brightness slider (live as it
+moves, kept when let go; off without a backlight, naming the backend
+otherwise). The Laptop page shows the battery's health and cycles, the
+charge limit (slider 50-100%), what closing the lid does, the lid,
+adapter and brightness, the controller and its firmware, the fans and
+temperatures (every second), and fans set by hand (administrator, this
+boot only). `sysinfo` adds Battery health, Charge limit, Brightness and
+EC lines.
+
+## Logs on a real machine
+
+At start the Platform thread logs one summary: `[platform] lid yes, AC
+adapters 1, backlight yes, embedded controller Framework` (a desktop or
+QEMU: `lid no, AC adapters 0, backlight no, embedded controller none`,
+which `scripts/test-input.py` checks, with no controller probed). The
+lines to look for on the Framework Laptop 16:
+
+- `[input] control key Volume Up (usage 0C:00E9)` and the HID summary's
+  `control keys report 3 4 5` for each keyboard module;
+- `[backlight] ACPI video output ...: N levels` and `[backlight] using
+  acpi-video (...)` (or `amd-dpcd` / `amd-abm` with `amdgpu.stage`);
+- `[lid] lid switch \_SB_.LID0`, `[lid] open at start`, `[ac] AC adapter
+  ...`, `[ac] adapter online`;
+- `[ec] Framework machine (...): ChromeOS EC memory map at 0xE00`, `[ec]
+  firmware: read-only ..., read-write ...`, `[battery] embedded
+  controller: MODEL (CHEMISTRY): N of M mAh (design D mAh), ... cycles`,
+  `[battery] charge limit (embedded controller): N%`, the fans and
+  temperatures line.
+
+## Tests
+
+- `make usb-descriptor-test`: the QMK modules' control reports (3, 4, 5)
+  parsed from their real descriptor, each key's code, presses and
+  releases, short and out-of-range reports, the boot, raw and console
+  interfaces having none; a bitmap and a listed array layout; fuzzing.
+- `make laptop-platform-test` (`tools/LaptopPlatformTest`): requests
+  byte for byte (HELLO, the charge limit) and their checksums; responses
+  checked (version, length, checksum); a Framework Laptop 16's memory map
+  decoded (battery, temperatures in both banks, fans, stalled fan, lid);
+  the LPC transport against a played controller (the request at 800h,
+  DAh at 204h, busy bits, a silent controller timing out after a second,
+  a corrupted answer, an error result, an answer too long); the
+  backlight levels and the keys' steps.
+- `make acpi-power-test`: the lid's `_LID`, the adapter's `_PSR`, the LCD
+  output's `_BCL`/`_BCM`/`_BQC` and the controller's `FRMWC004` from a
+  hand-assembled table.
+- `scripts/test-input.py`: on QEMU no platform part is found, no
+  controller probed, the power button still shuts down.

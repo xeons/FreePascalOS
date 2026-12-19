@@ -391,6 +391,32 @@ begin
     Say('lid', 'no suspend to RAM (S3) in the firmware: closing the lid turns the backlight off');
 end;
 
+{ What was found, in one line: "[platform] lid yes, AC adapters 1,
+  backlight yes, embedded controller none". A desktop or a virtual
+  machine has none of them. }
+procedure WriteSummary;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('platform');
+  if (Devices.Lid <> nil) or (LidState <> PlatformStateUnknown) then
+    DebugWrite('lid yes')
+  else
+    DebugWrite('lid no');
+  DebugWrite(', AC adapters ');
+  DebugWriteDecimal(Devices.AdapterCount);
+  DebugWrite(', backlight ');
+  if BacklightIsPresent then
+    DebugWrite('yes')
+  else
+    DebugWrite('no');
+  DebugWrite(', embedded controller ');
+  if FrameworkEcIsPresent then
+    DebugWriteLine('Framework')
+  else
+    DebugWriteLine('none');
+  DebugEndMessage;
+end;
+
 procedure RunPlatform(Context: Pointer);
 var
   CheckLid: Boolean;
@@ -402,6 +428,7 @@ begin
   ReadAdapters;
   StartFrameworkEc(Devices.HasChromeEc);
   TakeControllerLid;
+  WriteSummary;
   while True do
   begin
     WaitForEventWithOptions(WorkArrived, PollMilliseconds, False);

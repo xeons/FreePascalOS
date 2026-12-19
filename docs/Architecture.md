@@ -181,6 +181,40 @@ Clock and timers, idle states, power and temperature, multiprocessor bring-up
   - Tests ([in Power, idle states and temperature](architecture/clock-power-processors.md#power-idle-states-and-temperature))
 - [Several processors](architecture/clock-power-processors.md#several-processors)
 
+### [Laptop platform](architecture/laptop-platform.md)
+
+system keys, backlight, lid and AC adapter, the Framework embedded controller, the Laptop page
+
+- [System keys](architecture/laptop-platform.md#system-keys)
+  - Where they come from ([in System keys](architecture/laptop-platform.md#system-keys))
+  - Parsing ([in System keys](architecture/laptop-platform.md#system-keys))
+  - Key codes ([in System keys](architecture/laptop-platform.md#system-keys))
+  - The driver ([in System keys](architecture/laptop-platform.md#system-keys))
+  - On the desktop ([in System keys](architecture/laptop-platform.md#system-keys))
+- [The backlight](architecture/laptop-platform.md#the-backlight)
+  - Backends ([in The backlight](architecture/laptop-platform.md#the-backlight))
+  - ACPI video ([in The backlight](architecture/laptop-platform.md#the-backlight))
+  - AMD's panel ([in The backlight](architecture/laptop-platform.md#the-backlight))
+  - Keys and the scale ([in The backlight](architecture/laptop-platform.md#the-backlight))
+  - Kept ([in The backlight](architecture/laptop-platform.md#the-backlight))
+- [The lid and the AC adapter](architecture/laptop-platform.md#the-lid-and-the-ac-adapter)
+  - Found ([in The lid and the AC adapter](architecture/laptop-platform.md#the-lid-and-the-ac-adapter))
+  - Events ([in The lid and the AC adapter](architecture/laptop-platform.md#the-lid-and-the-ac-adapter))
+  - The lid's action ([in The lid and the AC adapter](architecture/laptop-platform.md#the-lid-and-the-ac-adapter))
+  - The power button ([in The lid and the AC adapter](architecture/laptop-platform.md#the-lid-and-the-ac-adapter))
+- [The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller)
+  - Which controller ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
+  - Found safely ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
+  - The protocol ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
+  - What it gives ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
+  - Controls ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
+- [Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages)
+  - Calls ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
+  - System settings service ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
+  - Control Panel ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
+- [Logs on a real machine](architecture/laptop-platform.md#logs-on-a-real-machine)
+- [Tests](architecture/laptop-platform.md#tests)
+
 ### [Device interrupts and ACPI](architecture/interrupts-acpi.md)
 
 Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
