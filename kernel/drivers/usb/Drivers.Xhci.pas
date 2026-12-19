@@ -1694,15 +1694,19 @@ begin
   Device^.HubPortCount := PortCount;
   Device^.HubThinkTime := ThinkTime and 3;
   Device^.HubIsMultipleTranslator := IsMultipleTranslator;
-  { Interface version 0.96 and later evaluate a hub's fields with
-    Evaluate Context; before that only Configure Endpoint takes them.
-    Each is tried after the other fails. }
-  First := TrbTypeEvaluateContext;
-  Second := TrbTypeConfigureEndpoint;
+  { Interface version 0.96 and later take a hub's fields (Hub, Number of
+    Ports, TT Think Time, MTT) only with Configure Endpoint: Evaluate
+    Context evaluates just the slot's Max Exit Latency and Interrupter
+    Target, and succeeds leaving the hub unknown (so the translator of
+    a full speed keyboard behind it is not scheduled). Version 0.95
+    took them with Evaluate Context. Linux does the same. Each is tried
+    after the other fails. }
+  First := TrbTypeConfigureEndpoint;
+  Second := TrbTypeEvaluateContext;
   if Controller^.InterfaceVersion < $96 then
   begin
-    First := TrbTypeConfigureEndpoint;
-    Second := TrbTypeEvaluateContext;
+    First := TrbTypeEvaluateContext;
+    Second := TrbTypeConfigureEndpoint;
   end;
   FillMemory(Device^.InputContext, 4096, 0);
   InputControlContext(Device)[1] := 1;
