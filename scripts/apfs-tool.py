@@ -378,10 +378,12 @@ class VolumeBuilder:
             value += xfields([(DREC_EXT_TYPE_SIBLING_ID, 0, struct.pack("<Q", sibling))])
         self.add(key, value)
 
-    def xattr(self, inode_id, name, value, flags=0):
+    def xattr(self, inode_id, name, value, flags=0, stream=False):
+        """An extended attribute: embedded when small, unless STREAM (a
+        resource fork is always a stream)."""
         encoded = name.encode() + b"\0"
         key = j_key(inode_id, APFS_TYPE_XATTR) + struct.pack("<H", len(encoded)) + encoded
-        if len(value) <= XATTR_MAX_EMBEDDED:
+        if len(value) <= XATTR_MAX_EMBEDDED and not stream:
             self.add(key, struct.pack("<HH", XATTR_DATA_EMBEDDED | flags, len(value)) + value)
             return False
         stream_id = self.new_id()
@@ -538,7 +540,7 @@ class VolumeBuilder:
                 flags = INODE_HAS_RSRC_FORK
             self.xattr(inode_id, "com.apple.decmpfs", value)
             if resource is not None:
-                self.xattr(inode_id, "com.apple.ResourceFork", resource)
+                self.xattr(inode_id, "com.apple.ResourceFork", resource, stream=True)
             self.files[inode_id] = (0, [])
         elif data:
             sparse = relative_path in self.options.get("sparse", ())
