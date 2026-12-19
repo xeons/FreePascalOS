@@ -358,6 +358,27 @@ end;
 
 { A package's unit, if the package was built: an ordinary unit of the
   target. }
+{ The compiler's version, as the folder its units are under is named
+  (3.2.2, or 3.2.4 when it was built from those sources); 3.2.2 if
+  there is none, so the checks name the missing folder. }
+function InstalledVersion(const Root: string): string;
+var
+  Search: TSearchRec;
+begin
+  Result := '3.2.2';
+  if FindFirst(Root + 'usr/lib/fpc/*', faDirectory, Search) <> 0 then
+    Exit;
+  try
+    repeat
+      if ((Search.Attr and faDirectory) <> 0) and (Search.Name <> '.') and (Search.Name <> '..')
+        and DirectoryExists(Root + 'usr/lib/fpc/' + Search.Name + '/units') then
+        Exit(Search.Name);
+    until FindNext(Search) <> 0;
+  finally
+    FindClose(Search);
+  end;
+end;
+
 procedure CheckPackageUnit(const UnitDirectory, PackageUnit: string; Target: Word);
 begin
   if DirectoryExists(UnitDirectory + ExtractFileDir(PackageUnit)) then
@@ -388,7 +409,7 @@ begin
     Target := TargetX86_64FreePascalOS;
     CompilerName := 'ppcx64';
   end;
-  UnitDirectory := Root + 'usr/lib/fpc/3.2.2/units/' + Cpu + '-freepascalos/';
+  UnitDirectory := Root + 'usr/lib/fpc/' + InstalledVersion(Root) + '/units/' + Cpu + '-freepascalos/';
 
   CheckProgram(Root + 'bin/' + CompilerName, Machine);
   CheckProgram(Root + 'bin/fpc', Machine);

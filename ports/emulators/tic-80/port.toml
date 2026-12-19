@@ -221,6 +221,12 @@ configure_args = [
 ]
 
 [build.steps]
+# TIC-80's CMake asks git for its checkout's root and applies its Gravity
+# patch (into the build folder) relative to it: the port's own folder,
+# which holds the source and the build folder, is made a repository, so
+# git does not climb to the folder the ports are built in (in CI a
+# checkout another user owns, which git refuses as of dubious ownership).
+pre_configure = ["git -C ${WORK}/.. init -q"]
 # The zip library installs itself; the core is all the package carries.
 post_install = ["rm -rf ${STAGE}${PREFIX}/lib/libzip.a ${STAGE}${PREFIX}/lib/cmake ${STAGE}${PREFIX}/include"]
 

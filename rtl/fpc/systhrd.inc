@@ -187,6 +187,11 @@ begin
   InitThreadVars(@SysRelocateThreadVar);
   { The threadvars of libraries loaded so far keep their values too. }
   CopyThreadvarLibraryValues;
+{$if FPC_FULLVERSION >= 30204}
+  { What units put off until a second thread exists (FPC 3.2.4's
+    RegisterLazyInitThreadingProc), run before it does, as on Unix. }
+  LazyInitThreading;
+{$endif}
   IsMultiThread := True;
 end;
 
@@ -517,8 +522,14 @@ begin
   SignalEventWord(PEventWord(State));
 end;
 
-{ Returns wrSignaled (0) or wrTimeout (1). }
+{ Returns wrSignaled (0) or wrTimeout (1). FPC 3.2.4 added UseComWait
+  (a Windows COM wait), which means nothing here. }
+{$if FPC_FULLVERSION >= 30204}
+function IntBasicEventWaitFor(Timeout: Cardinal; State: PEventState;
+  UseComWait: Boolean = False): LongInt;
+{$else}
 function IntBasicEventWaitFor(Timeout: Cardinal; State: PEventState): LongInt;
+{$endif}
 var
   Milliseconds: Int64;
 begin

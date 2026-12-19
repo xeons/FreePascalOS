@@ -22,7 +22,7 @@
 #   /bin/ppcx64, /bin/ppca64    the compiler, for x86_64- or
 #                               aarch64-freepascalos
 #   /etc/fpc.cfg                its configuration (toolchain/fpc/fpc.cfg)
-#   /usr/lib/fpc/3.2.2/units/<cpu>-freepascalos/
+#   /usr/lib/fpc/<version>/units/<cpu>-freepascalos/
 #       rtl/                    the runtime library's units (in
 #                               libsystem.so) and si_prc, si_dll
 #       system/ cryptography/ coreutils/ ...
@@ -44,7 +44,14 @@
 # graphical ones the LCL's widget set needs; "all" for every one).
 
 NATIVE_FPC ?= yes
-FPC_VERSION := 3.2.2
+# The version of the sources the compiler is built from (3.2.2, or
+# 3.2.4 where the host has it): the folders under /usr/lib/fpc and
+# /usr/share/fpcsrc are named after it, as the compiler's $$fpcversion.
+FPC_VERSION := $(shell sed -nE "s/^[[:space:]]*(version|release|patch)_nr[[:space:]]*=[[:space:]]*'([0-9]+)'.*/\2/p" \
+	$(FPC_SOURCE)/compiler/version.pas 2>/dev/null | paste -sd.)
+ifeq ($(FPC_VERSION),)
+  FPC_VERSION := 3.2.2
+endif
 ifeq ($(ARCH),arm64)
   FPC_TARGET_CPU := aarch64
   NATIVE_COMPILER_NAME := ppca64

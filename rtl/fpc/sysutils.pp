@@ -90,6 +90,15 @@ uses
 
 {$i sysutils.inc}
 
+type
+  { A packed DOS file date as FileAge, FileGetDate and FileSetDate take
+    it: FPC 3.2.4 widened it from LongInt to Int64. }
+{$if FPC_FULLVERSION >= 30204}
+  TFileDateValue = Int64;
+{$else}
+  TFileDateValue = LongInt;
+{$endif}
+
 const
   SecondsPerDay = 86400;
   OwnerWrite = $80;
@@ -232,7 +241,7 @@ begin
   Result := not CallFailed(SystemCall(CallSetFileSize, QWord(Int64(Handle)), QWord(Size), 0, 0, 0, 0));
 end;
 
-function FileAge(const FileName: RawByteString): LongInt;
+function FileAge(const FileName: RawByteString): TFileDateValue;
 var
   Information: TAbiFileInformation;
 begin
@@ -278,7 +287,7 @@ begin
   Result := PathInformation(Directory, FollowLink, Information) and (Information.Kind = KindDirectory);
 end;
 
-function FileGetDate(Handle: THandle): LongInt;
+function FileGetDate(Handle: THandle): TFileDateValue;
 var
   Information: TAbiFileInformation;
 begin
@@ -289,7 +298,7 @@ begin
 end;
 
 { Changes setting both times to the file date Age. }
-procedure TimeChanges(Age: LongInt; out Changes: TAbiAttributeChanges);
+procedure TimeChanges(Age: TFileDateValue; out Changes: TAbiAttributeChanges);
 var
   Seconds: Int64;
 begin
@@ -309,7 +318,7 @@ begin
     Result := 0;
 end;
 
-function FileSetDate(Handle: THandle; Age: LongInt): LongInt;
+function FileSetDate(Handle: THandle; Age: TFileDateValue): LongInt;
 var
   Changes: TAbiAttributeChanges;
 begin
@@ -319,7 +328,7 @@ end;
 
 { By path, so it also works without write access to the file (for its
   owner) and on directories. }
-function FileSetDate(const FileName: RawByteString; Age: LongInt): LongInt;
+function FileSetDate(const FileName: RawByteString; Age: TFileDateValue): LongInt;
 var
   Changes: TAbiAttributeChanges;
 begin

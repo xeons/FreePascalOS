@@ -107,5 +107,6 @@ fi
 
 # Debian's full version string, when its version.pas wants one.
 if grep -qi 'include version.inc' "$compiler_directory/version.pas" && [ ! -f "$compiler_directory/version.inc" ]; then
-    echo "'3.2.2'" > "$compiler_directory/version.inc"
+    sed -nE "s/^[[:space:]]*(version|release|patch)_nr[[:space:]]*=[[:space:]]*'([0-9]+)'.*/\\2/p" \
+        "$compiler_directory/version.pas" | paste -sd. | sed "s/.*/'&'/" > "$compiler_directory/version.inc"
 fi
