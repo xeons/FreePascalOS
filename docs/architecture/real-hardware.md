@@ -19,9 +19,10 @@ report of the hardware to bring back.
 256 MiB, label FPOSBOOT: the loader as `\EFI\BOOT\BOOTX64.EFI`, the
 kernel, `boot/usb/menu.txt` as the boot menu, an empty
 `\FreePascalOS\reports`) and the system volume of `make system-disk`,
-taken out of its image, checked and grown by 1 GiB (`USB_SPARE_MIB`) with
-resize2fs, for the boot logs and whatever is tried there. The image is
-sparse (about 360 MiB of its 1.7 GiB hold data). Firmware finds the
+taken out of its image, checked and grown with resize2fs to fill the image
+(`USB_IMAGE_MIB`, 7400 MiB: any 8 GB stick), for the boot logs, packages
+and whatever is tried there. The image is sparse (about 1.1 GiB of its
+7.2 GiB hold data; the release's xz file leaves the empty space out). Firmware finds the
 loader by the removable media path, so no boot entry is needed; Secure
 Boot must be off, as the loader is not signed. The kernel finds the
 system volume by its label on the USB disk (`/disk1p2` behind QEMU's

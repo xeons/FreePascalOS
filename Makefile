@@ -533,7 +533,7 @@ SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
 # disk with the EFI system partition (the loader, the kernel, the boot
 # menu of boot/usb) and the system volume with room to spare for the
 # boot logs and hardware reports. Written with dd or any image writer.
-# USB_SPARE_MIB sets the free space (1024), USB_ESP_MIB the ESP's size.
+# USB_IMAGE_MIB sets its whole size (7400: an 8 GB stick), USB_ESP_MIB the ESP's size.
 USB_IMAGE := $(BUILD_DIRECTORY)/usb.img
 
 .PHONY: pdf-cmaps

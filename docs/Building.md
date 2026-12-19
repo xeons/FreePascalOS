@@ -244,10 +244,11 @@ Raspberry Pi 4", "Trying it on a Raspberry Pi 5").
 
 ## Real hardware
 
-`make usb-image` builds `build/amd64/usb.img` (about 1.7 GB, so a stick
-of 2 GB or more): the EFI partition with the loader, the kernel and a
-boot menu, and the system volume with 1 GB to spare for logs and
-reports. It boots on UEFI PCs from about 2012 on.
+`make usb-image` builds `build/amd64/usb.img` (7400 MiB, so any stick
+of 8 GB or more): the EFI partition with the loader, the kernel and a
+boot menu, and the system volume filling the rest, with about 6 GB to
+spare for logs, reports and packages. `USB_IMAGE_MIB=3600` makes one
+for a 4 GB stick. It boots on UEFI PCs from about 2012 on.
 
 1. **Firmware settings.** Turn **Secure Boot off**: the loader is not
    signed. The boot mode must be UEFI (not legacy or CSM only); some
@@ -346,7 +347,7 @@ To make a release:
 | `JOBS` | all processors | parallel jobs for the toolchain builds |
 | `PORTS` | | the ports `make ports` builds |
 | `SYSTEM_IMAGE_COMPRESSION` | `xz` | how a network-booted system image is served (`xz`, `gzip`, `none`) |
-| `USB_SPARE_MIB` | `1024` | free space on the USB image's system volume |
+| `USB_IMAGE_MIB` | `7400` | the USB image's whole size (fits an 8 GB stick); its system volume takes what the EFI partition leaves |
 | `CMAP_RESOURCES` | `~/Downloads/sources/cmap-resources` | where `make pdf-cmaps` puts Adobe's CMaps |
 | `POPPLER_CMAPS` | `/usr/share/poppler/cMap` | the CMaps used when there is no download |
 

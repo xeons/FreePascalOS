@@ -29,8 +29,11 @@
 #      menu: normal, safe graphics, text mode, hardware report, ...);
 #      \FreePascalOS\reports is where hwreport puts its reports.
 #   2  the system volume (ext4, label FPOSROOT) of <system-disk-image>,
-#      grown by USB_SPARE_MIB (1024) MiB of free space for the boot logs
-#      (/var/log/boot-N.log), reports and whatever is tried there.
+#      grown to fill the rest of USB_IMAGE_MIB (7400) MiB: room for the
+#      boot logs (/var/log/boot-N.log), reports, packages (the JDK takes
+#      about 270 MiB) and whatever is tried there. 7400 MiB fits any
+#      stick sold as 8 GB (8,000,000,000 bytes or a little less, about
+#      7450-7630 MiB).
 #
 # The image is sparse: the stick takes about the files' size plus the
 # partition tables, whatever the partitions' sizes. Needs sfdisk, mtools
@@ -44,7 +47,7 @@ usb_files_directory="$3"
 output_image="$4"
 
 esp_mib=${USB_ESP_MIB:-256}
-spare_mib=${USB_SPARE_MIB:-1024}
+image_mib=${USB_IMAGE_MIB:-7400}
 sector_size=512
 first_partition_sector=2048          # 1 MiB, the usual alignment
 efi_system_partition_type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
@@ -66,7 +69,15 @@ read -r system_start system_sectors < <(sfdisk --dump "$system_disk_image" |
 system_partition="$work_directory/system.ext4"
 dd if="$system_disk_image" of="$system_partition" bs=$sector_size skip="$system_start" \
     count="$system_sectors" conv=sparse status=none
-system_mib=$(( system_sectors * sector_size / 1048576 + spare_mib ))
+# The image: 1 MiB before the first partition, 1 MiB after the last for
+# the backup GPT.
+system_mib=$(( image_mib - 1 - esp_mib - 1 ))
+content_mib=$(( system_sectors * sector_size / 1048576 ))
+if (( system_mib < content_mib )); then
+    echo "make-usb-image: USB_IMAGE_MIB=$image_mib MiB leaves the system volume $system_mib MiB;" \
+        "its files need $content_mib MiB" >&2
+    exit 1
+fi
 e2fsck -fy "$system_partition" > /dev/null 2>&1 || [[ $? -le 1 ]]
 resize2fs -f "$system_partition" "${system_mib}M" > /dev/null 2>&1
 
@@ -103,4 +114,4 @@ dd if="$system_partition" of="$output_image" bs=$sector_size seek="$system_first
 
 used_mib=$(du -m "$output_image" | cut -f1)
 echo "USB image: $output_image ($total_mib MiB: EFI system partition $esp_mib MiB," \
-    "system volume $system_mib MiB with $spare_mib MiB to spare; $used_mib MiB used)"
+    "system volume $system_mib MiB grown from $content_mib MiB; $used_mib MiB used)"
