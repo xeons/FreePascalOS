@@ -297,10 +297,21 @@ pointer, or nowhere: a receiver's mouse interface typically has report
 is used. Keyboard reports in the report protocol (a key array or a
 bitmap of keys, and the modifier bits) are turned into the boot form
 (`ReadKeyboardAsBoot`), so the keyboard code is the same for both.
-`make usb-descriptor-test` checks the configuration walking, report
-routing and both keyboard forms on the host, over a two-interface
-receiver's descriptors written from the HID specification's examples
-(QEMU has no composite HID device).
+Before the report descriptor is read (up to three times, 4096 bytes at
+most) the interface gets SET_IDLE 0, as Linux does. An NKRO bitmap that
+runs on past E0h (QMK's goes to EFh) does not take the modifiers' place:
+the first field of a modifier usage is its. Keyboards and pointers (16
+of each) are kept when their device goes: the next device to need one
+takes it again, with its name (`usbkeyboardN`), so devices set up again
+and again never use them up. A HID interface with neither (raw HID,
+a QMK console, vendor pages) is logged as not taken; Linux's hid-generic
+binds those too, for hidraw. `make usb-descriptor-test` checks the
+configuration walking, report routing and both keyboard forms on the
+host, over a two-interface receiver's descriptors written from the HID
+specification's examples and a QMK keyboard's four interfaces (the
+Framework Laptop 16's keyboard and numpad modules: boot keyboard, raw
+HID, the shared endpoint's system, consumer, airplane mode and NKRO
+reports, the console). QEMU has no composite HID device.
 
 USB keyboards' interrupt IN endpoint is read over and over (a report
 handler called from the xHCI event processing, which queues the next

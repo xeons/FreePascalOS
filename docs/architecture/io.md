@@ -171,18 +171,27 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    from buffers that end at a protected page (a read past them crashes
    the test) and the ring and transfer bookkeeping in memory. USB mass storage (`Drivers.UsbStorage`,
    Bulk-Only Transport) sends SCSI commands in command block wrappers:
-   INQUIRY, TEST UNIT READY with REQUEST SENSE, READ CAPACITY(10),
-   READ/WRITE(10) and SYNCHRONIZE CACHE(10). Each device becomes a disk of
-   the `usb-storage` driver, whose requests run in the caller's thread,
-   marked removable. Unplugged, its requests fail and its removal is
-   announced (below). Errors are recovered from as Bulk-Only Transport
-   says: a stalled data stage is cleared and the status still read, a
-   stalled status read cleared and tried once more, anything else (a
-   failed or timed out command or status, a status that is not this
-   command's, a phase error) gets reset recovery (Bulk-Only Mass Storage
-   Reset, both halts cleared). A probe stops at the first timeout. The
+   INQUIRY, TEST UNIT READY with REQUEST SENSE, START STOP UNIT, READ
+   CAPACITY(10) and (16), MODE SENSE(6), READ/WRITE(10) or (16) and
+   SYNCHRONIZE CACHE(10). Each device becomes a disk of the `usb-storage`
+   driver, whose requests run in the caller's thread, marked removable
+   (read-only if MODE SENSE's header has write protect set). Unplugged,
+   its requests fail and its removal is announced (below). Errors are
+   recovered from as Bulk-Only Transport says: a stalled data stage is
+   cleared and the status still read, a stalled status read cleared and
+   tried once more, anything else (a failed or timed out command or
+   status, a status that is not valid: not one, not this command's, a
+   residue larger than asked, a phase error) gets reset recovery
+   (Bulk-Only Mass Storage Reset, both halts cleared). Reads and writes
+   must move all their data; INQUIRY, REQUEST SENSE, MODE SENSE and READ
+   CAPACITY may answer short. Getting ready follows Linux's sd: a unit
+   attention is asked again at once, "becoming ready" waited for (10 s
+   at most), "initializing command required" answered with START STOP
+   UNIT, no medium ends the wait; a probe stops at the first timeout. The
    capacity must give a power of two block size from 512 to 4096 bytes;
-   a last block of FFFFFFFFh (READ(10)'s limit) uses that much. The tests attach a USB stick holding a copy of the
+   a last block of FFFFFFFFh has READ CAPACITY(16) asked, and blocks past
+   2^32 are read and written with the 16-byte commands. Only logical
+   unit 0 is used, and UAS sticks through their Bulk-Only setting 0. The tests attach a USB stick holding a copy of the
    exFAT test partition, and the input test plugs a second one in and
    out while the system runs.
 
@@ -774,8 +783,9 @@ depth 5 gets "hub too deep" and its ports are not used).
   speed hub with a TT per port (device protocol 2) is switched to them
   (alternate setting 1); the controller is told it is a hub
   (`UsbConfigureHub`: the slot context's Hub flag, number of ports, TT
-  think time, MTT, by Evaluate Context on xHCI 0.96 and later, Configure
-  Endpoint before, each tried after the other fails); a USB 3 hub gets
+  think time, MTT, by Configure Endpoint on xHCI 0.96 and later, whose
+  Evaluate Context does not take them, Evaluate Context on 0.95, each
+  tried after the other fails, as Linux); a USB 3 hub gets
   SET_HUB_DEPTH. Its status change endpoint is read over and over; every
   port's power is switched on and, after the hub's power-on time (at
   least 100 ms), every port is looked at.
@@ -784,11 +794,14 @@ depth 5 gets "hub too deep" and its ports are not used).
   changed ports are read (GET_PORT_STATUS) and their change bits
   cleared. A device whose port lost its connection, saw a new one, or
   was disabled by the hub is taken away; a port with a connection and no
-  device has it set up once the connection settled (100 ms): the port is
-  reset (a warm reset for a USB 3 link that is inactive or in compliance
+  device has it set up once the connection is steady (debounced as USB
+  2.0 7.1.7.3 and Linux: unchanged for 100 ms, looked at every 25 ms, at
+  most 1.5 s): the port is reset (a warm reset for a USB 3 link that is inactive or in compliance
   mode, or that a hot reset did not bring up), the device's speed read
   from the port status and checked against the hub's, and the device
-  enumerated as on a root port (`UsbEnumerateHubDevice`). At startup the
+  enumerated as on a root port (`UsbEnumerateHubDevice`). A device that
+  fails is reset and tried again, three times in all, then left alone
+  until it is unplugged. At startup the
   same pass runs right after the root ports, so a disk behind a hub is
   there before the file systems are mounted.
 - **Taking a hub away** takes the devices behind it away first

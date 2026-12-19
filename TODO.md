@@ -600,7 +600,27 @@ how the existing pieces fit together.
   - [ ] EHCI (USB 2.0) host controllers, with their companion controllers
   - [ ] UHCI and OHCI (USB 1.x) host controllers
   - [ ] Interrupt, bulk, control and isochronous transfers on every controller
-  - [ ] USB Attached SCSI (UAS) for USB 3 disks
+  - [ ] USB Attached SCSI (UAS) for USB 3 disks (UAS sticks are used through
+        their Bulk-Only setting 0 meanwhile)
+  - [ ] USB storage: logical units past 0 (GET MAX LUN; card readers with
+        several slots), subclasses other than SCSI (02h, 05h SFF-8070i), an
+        unusual-devices quirk table (Linux's unusual_devs.h behaviour)
+  - [ ] USB HID: consumer control and system control reports (volume, brightness,
+        media keys, sleep; the Framework keyboard's airplane mode key, Generic
+        Desktop C6h) as key events; a raw HID device node (hidraw: the Framework
+        modules' VIA and console interfaces, fingerprint and expansion card
+        firmware tools)
+  - [ ] USB core: a configuration chosen as Linux's usb_choose_configuration
+        (the first one whose first interface is not vendor specific, within
+        the port's power budget) instead of always the first; BOS and string
+        descriptors read; a quirks table (Linux's drivers/usb/core/quirks.c);
+        root port devices retried like hub port ones (reset and enumerate up
+        to three times)
+  - [ ] Framework Laptop 16 keyboard and numpad modules (QMK, 32AC:0012/0014
+        behind a Genesys 05E3:0610 hub): check on the machine that they get the
+        hid driver (the first test showed every interface without one; slots
+        now reused, connections debounced, hub slot fields by Configure
+        Endpoint) and type
 - [x] Block cache: write-back with flush and a background writer, a lock per line
       (no lock held across I/O, devices work in parallel), read-ahead
 - [x] Block cache sized from RAM (blockcache=, blockcachemin=, blockcacheshare=): grows
@@ -613,7 +633,7 @@ how the existing pieces fit together.
       frees pages; ext/FAT/exFAT discard what they free (batched, after the metadata is
       durable, ext after its commit; discard=off); fstrim (CallTrimVolume)
 - [x] Hostile or faulty devices fail only themselves (driver audit): HID report
-      offsets in 64 bits, reports over 1 KiB refused, key arrays cut at 256; endpoint
+      offsets in 64 bits, reports over 1 KiB refused (report descriptors up to 4 KiB), key arrays cut at 256; endpoint
       0, reserved bits and repeated endpoints refused; xHCI gives up timed out
       transfers (Stop Endpoint, Set TR Dequeue Pointer, else the slot disabled),
       recovers halted bulk endpoints, aborts timed out commands, frees the slot and
