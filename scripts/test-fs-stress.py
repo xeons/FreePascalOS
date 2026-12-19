@@ -22,7 +22,8 @@ stack and disk controllers, then the build machine's checkers on every
 image.
 
 For each controller (AHCI: every format; virtio-blk and NVMe: three
-each), fresh images are made (ext2, ext4 with and without the journal,
+each; FAT32, whose limits write a 4 GiB file, boots on AHCI alone so
+that the others are not starved), fresh images are made (ext2, ext4 with and without the journal,
 FAT12, FAT16, FAT32 big enough for a 4 GiB - 1 file, exFAT, NTFS, each a
 whole disk labelled FSS...; a results disk FSSRESULTS), the system boots
 in text mode with root on the serial console (fswrite=ntfs, KVM, 4
@@ -44,7 +45,7 @@ kill (fsstress verify --crash) and runs e2fsck -fn.
 
 FS_STRESS_ONLY=fs,...    formats (ext2 ext4 ext4nj fat12 fat16 fat32 exfat ntfs
                          tmpfs) and "crash"
-FS_STRESS_CONTROLLERS=ahci,virtio,nvme  the controllers to run
+FS_STRESS_CONTROLLERS=ahci,ahci-fat32,virtio,nvme  the runs to make
 FS_STRESS_SECONDS=N      how long the workers run per boot (60)
 FS_STRESS_SEED=N         the seed (printed by every run) to replay one
 FS_STRESS_CRASH_AFTER=N  seconds of the crash run before the kill (20)
@@ -69,7 +70,8 @@ seconds = int(os.environ.get('FS_STRESS_SECONDS', '60'))
 seed = int(os.environ.get('FS_STRESS_SEED', '0')) or random.randrange(1, 1 << 48)
 crash_after = int(os.environ.get('FS_STRESS_CRASH_AFTER', '20'))
 only = [name for name in os.environ.get('FS_STRESS_ONLY', '').split(',') if name]
-controllers = [name for name in os.environ.get('FS_STRESS_CONTROLLERS', 'ahci,virtio,nvme').split(',') if name]
+controllers = [name for name in os.environ.get('FS_STRESS_CONTROLLERS', 'ahci,ahci-fat32,virtio,nvme').split(',')
+               if name]
 
 MIB = 1024 * 1024
 
@@ -87,10 +89,13 @@ FORMATS = {
     'ntfs': ('FSSNTFS', 256, ['mkntfs', '-q', '-F', '-Q', '-L', 'FSSNTFS']),
 }
 CONTROLLER_FORMATS = {
-    'ahci': ['ext2', 'ext4', 'ext4nj', 'fat12', 'fat16', 'fat32', 'exfat', 'ntfs'],
+    'ahci': ['ext2', 'ext4', 'ext4nj', 'fat12', 'fat16', 'exfat', 'ntfs'],
+    'ahci-fat32': ['fat32'],
     'virtio': ['ext4', 'exfat', 'ntfs'],
     'nvme': ['ext2', 'fat16', 'ext4nj'],
 }
+# The bus each run's disks are on.
+CONTROLLER_BUS = {'ahci': 'ahci', 'ahci-fat32': 'ahci', 'virtio': 'virtio', 'nvme': 'nvme'}
 
 firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
 firmware_variables = '/usr/share/edk2/x64/OVMF_VARS.4m.fd'
@@ -326,7 +331,7 @@ def run_controller(controller):
         label, size_mib, command = FORMATS[name]
         image = os.path.join(directory, name + '.img')
         make_image(image, size_mib, command)
-        disks.append((image, controller))
+        disks.append((image, CONTROLLER_BUS[controller]))
     results_image = os.path.join(directory, 'results.img')
     make_image(results_image, 64, ['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'FSSRESULTS'])
     disks.append((results_image, 'virtio'))
