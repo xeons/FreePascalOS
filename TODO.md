@@ -839,8 +839,37 @@ how the existing pieces fit together.
       mounted), and replay $LogFile instead of refusing to write after an unclean stop
 - [ ] NTFS: WOF-compressed (XPRESS, LZX) and deduplicated files read (NodeKindOther now)
 - [ ] Write policy: a switch in the Control Panel or the file manager's volume properties
-      for FileSystems/NAME/AllowWrite (now the settings command or mount --allow-write);
-      APFS and HFS+ drivers to use it
+      for FileSystems/NAME/AllowWrite (now the settings command or mount --allow-write)
+- [x] HFS+ and HFSX (FileSystem.HfsPlus): read (catalog, extents overflow and attributes
+      B-trees, decomposed and case-folded names, hard links, symbolic links, owners,
+      decmpfs zlib/LZVN/LZFSE/stored, HFS-wrapped volumes) and write when allowed
+      (fswrite=hfsplus: create, write, resize, rename, remove, hard links, attributes;
+      B-tree splits, allocation bitmap, extents overflow, journal transactions)
+- [ ] HFS+: resource forks and extended attributes are read only for decmpfs; the VFS
+      has no way to name them (macOS "file/..namedfork/rsrc", xattrs)
+- [ ] HFS+ writing: compressed (decmpfs) files are not written (StatusUnsupported); a
+      write could decompress them first, as macOS does
+- [ ] HFS+ writing: a B-tree that outgrows its header node's map (a few thousand nodes)
+      needs map nodes, not made yet (the tree stops growing there)
+- [ ] HFS+ writing: removing a directory hard link (Time Machine backups) is refused
+      (StatusUnsupported); catalog ids are not reused after 2^32 - 1 (the volume's
+      kHFSCatalogNodeIDsReused bit), external journals and HFS-wrapped volumes stay
+      read-only
+- [x] APFS (FileSystem.Apfs): read-only: newest checkpoint, object maps, one volume per
+      device (data volume first, FileVault volumes passed over), hashed and plain names,
+      sparse, cloned and compressed files, links, sealed volumes' extents
+- [ ] APFS writing (refused now: the driver has no write routines, so writable mounts and
+      remounts are refused even with fswrite=apfs): copy-on-write B-tree nodes and
+      object map entries per transaction, the space manager (chunk bitmaps, free queues,
+      internal pool), new checkpoints (descriptor and data areas, ephemeral objects),
+      the reaper, extent reference counts for clones, keeping snapshots' blocks
+- [ ] APFS: show the container's other volumes (now only the one chosen is mounted;
+      the others are logged), and snapshots (read-only views by name)
+- [ ] APFS: unlock FileVault volumes (keybags, the volume key unwrapped with the user's
+      password, AES-XTS per block), and software-encrypted extents (crypto ids)
+- [ ] APFS: checkpoint descriptor areas kept as B-trees (nx_xp_desc_blocks top bit),
+      Fusion containers (two devices), extended attributes and resource forks named
+      through the VFS
 
 ## User mode
 

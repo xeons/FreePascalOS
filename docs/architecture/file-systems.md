@@ -40,6 +40,8 @@ unit; ext also has Blocks and Directories):
 | `FileSystem.ExFat` | exFAT               | contiguous ("no FAT chain") and chained files, allocation bitmap, entry set checksums and name hashes, up-case table lookup, volume dirty flag |
 | `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees of any depth, htree indexed directories, 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
 | `FileSystem.Ntfs`  | NTFS 3.1            | read-only by default (see "NTFS" below); attribute lists, sparse and LZNT1-compressed streams, B+ tree indexes collated by `$UpCase`, reparse points as links |
+| `FileSystem.HfsPlus` | HFS+, HFSX        | read-only by default (see "HFS+ and HFSX" below); catalog, extents overflow and attributes B-trees, hard links, decmpfs compression, journal |
+| `FileSystem.Apfs`  | APFS                | reads only (see "APFS" below); one volume of the container, hashed names, sparse, cloned and compressed files |
 
 FAT long names and exFAT names are UTF-16 on disk; `Runtime.Unicode`
 converts. Malformed UTF-8 in a name (overlong forms, surrogates, code
@@ -642,11 +644,139 @@ too: read, held read-only, then written with writing allowed
 (`Kernel.FileSystemWriteTest`), and checked on the host with
 `ntfs-tool.py check` and `ntfscat`.
 
+### HFS+ and HFSX
+
+`FileSystem.HfsPlus` (split over `FileSystem.HfsPlus.*`) reads HFS+ and
+HFSX as Mac OS X 10.0 to macOS 15 write them, and writes them when
+allowed (policy name `hfsplus`; type names `hfsplus` and `hfsx`). It is
+written from Apple's TN1150 ("HFS Plus Volume Format"); Linux's hfsplus
+(GPL-2.0-only) and Apple's hfs and fsck_hfs sources (APSL) were only read
+for behaviour, never translated.
+
+- **Mounting.** The volume header at 1024 (signature `H+` or `HX`,
+  version 4 or 5) or, inside an HFS wrapper (`BD` with an embedded
+  volume), the header of the embedded volume; the alternate header (1024
+  before the end) is kept in step when writing.
+- **B-trees.** Catalog, extents overflow and attributes files, each a
+  B-tree of nodes with descriptors, record offsets and a header node;
+  every node read is checked (kind, height, offsets inside the node,
+  keys in order). Files' forks map through their eight inline extents
+  and then the extents overflow file (`FileSystem.HfsPlus.BTrees`).
+- **Names.** UTF-16 on disk, decomposed as TN1150's table says
+  (`Runtime.AppleUnicode`); HFS+ and case-insensitive HFSX compare with
+  FastUnicodeCompare, case-sensitive HFSX by code units. A `:` in a
+  name is stored as `/`, as the Mac's POSIX layer stores it.
+- **Kinds.** Files, folders, symbolic links (type `slnk`), file hard
+  links (an `hlnk` file pointing at an inode in the private folder
+  `\0\0\0\0HFS+ Private Data`) and folder hard links (Time Machine;
+  in `.HFS+ Private Directory Data\r`), FIFOs, sockets and devices.
+  Owners and modes come from the BSD information; the private folders
+  are not listed.
+- **Compression.** Files the Mac compressed (`UF_COMPRESSED`) are read
+  through `FileSystem.Decmpfs`: the `com.apple.decmpfs` attribute holds
+  a header and, for small files, the data; larger ones keep chunks in
+  the resource fork (zlib and stored chunks in the Resource Manager
+  layout, LZVN and LZFSE behind a table of offsets). zlib
+  (`Runtime.Inflate`), LZVN (`Runtime.Lzvn`), LZFSE (`Runtime.Lzfse`,
+  translated from Apple's BSD-licensed lzfse) and stored chunks.
+
+**Writing** (only when allowed: `fswrite=hfsplus`,
+`FileSystems/HFSPlus/AllowWrite`, `mount --allow-write hfsplus`): create,
+write, extend, truncate, rename, remove (also while open: the file moves
+to the private folder as `temp<id>`, removed when closed or at the next
+writable mount), file hard links, owners, modes and times. Catalog and
+attributes records go in with node splits and new roots
+(`FileSystem.HfsPlus.BTreeEdit`), space comes from the allocation
+bitmap near the file's last block (`FileSystem.HfsPlus.Allocation`),
+and extents past the eighth go to the extents overflow file. On a
+journaled volume every change is a transaction in the journal
+(`FileSystem.HfsPlus.Journal`: block lists with checksums, as TN1150
+and the Mac write them) written in place after it is committed; a
+journal left with transactions is replayed when mounting (into memory
+when the volume is mounted read-only). A writable mount marks the volume
+in use; a sync marks it unmounted again once everything is written, and
+the next change marks it in use (as NTFS's sync marks its volume clean),
+so a system that stops without unmounting leaves it clean. A volume
+stays read-only, with the reason logged, when it is locked, was not
+unmounted cleanly and has no journal (fsck_hfs is due), has a journal
+this driver cannot use (external) or lies in an HFS wrapper. Not written (see TODO.md):
+compressed files, folder hard links' removal, map nodes for B-trees
+that outgrow their header node.
+
+`make file-system-image-test` builds HFS+ images with
+`scripts/hfsplus-tool.py` (written from TN1150: format, populate with
+compressed, fragmented, linked files, a journal left to replay, and
+`check`), and checks what the driver wrote with `hfsplus-tool.py check`
+and, where it is installed (`FSCK_HFS` or the PATH), fsck_hfs from
+hfsprogs, which must say the volume "appears to be OK". The test disk
+has a journaled HFS+ partition: read, held read-only, then written with
+writing allowed, and checked on the host by `hfsplus-tool.py`.
+
+### APFS
+
+`FileSystem.Apfs` reads APFS (type name `apfs`), written from Apple's
+"Apple File System Reference"; linux-apfs and apfsprogs (GPL-2.0-only)
+were only read for behaviour. It never writes.
+
+- **Container.** Block 0 holds a copy of the container superblock
+  (`NXSB`, block size 4-64 KiB); the newest valid one is the copy in the
+  checkpoint descriptor area with the highest transaction whose
+  Fletcher-64 checksum holds (`FileSystem.Apfs.Structures`). Fusion
+  containers and unknown incompatible features are refused. Free space
+  comes from the space manager the checkpoint maps.
+- **Objects and trees** (`FileSystem.Apfs.Trees`). Every object read
+  has its checksum and type checked; B-tree nodes their table of
+  contents, keys and values inside the node, and levels going down by
+  one. Physical trees name children by block, the file-system tree by
+  virtual ids the volume's object map turns into blocks for the
+  checkpoint's transaction. Leaves have no sibling links, so a cursor
+  keeps its path from the root.
+- **Volumes.** A device is one volume to the VFS, so one of the
+  container's volumes is mounted: the first data volume (role `DATA`,
+  the Mac's user data), else one without a role, else any; encrypted
+  volumes (FileVault) are passed over and logged, and a container of
+  only encrypted volumes is refused (`StatusAccessDenied`, "unlocking is
+  not supported"). The others are logged as not mounted. The volume's
+  name is the label.
+- **Records** (`FileSystem.Apfs.Records`). Inodes (owner, mode, times to
+  the nanosecond, link count, data stream size), directory entries
+  keyed by a hash of the normalized name on normalization- or
+  case-insensitive volumes (CRC-32C of the NFD, case-folded where
+  insensitive, UTF-32 code points; names then compared normalized) or
+  by the name itself, file extents (a hole is an extent at block 0, or
+  none; clones share extents, which reading need not know) and, on
+  sealed volumes, the file extent tree. Symbolic links keep their target
+  in the `com.apple.fs.symlink` attribute; hard links are one inode with
+  several entries. Compressed files are read through `FileSystem.Decmpfs`
+  as on HFS+ (the resource fork is the `com.apple.ResourceFork`
+  attribute's stream). Snapshots are not shown.
+
+**Writing is not supported**: copy-on-write trees and object maps, the
+space manager, checkpoints and the reaper are not written (see TODO.md).
+The driver has no write routines, so its volumes are never writable:
+without `fswrite=apfs` a writable mount is refused with the write
+policy's message, and with it the volume still mounts read-only and a
+writable remount is refused (`StatusReadOnly`).
+
+`make file-system-image-test` builds APFS containers with
+`scripts/apfs-tool.py` (written from the reference: a checkpoint, the
+space manager, object maps and volumes made from host folders, with
+compressed, sparse, cloned and fragmented files, links, extended
+attributes, case- or normalization-sensitive names, several volumes,
+encrypted ones flagged); apfsck from apfsprogs accepts them, except
+LZVN and LZFSE resource forks (which apfsck reads in the Resource
+Manager layout) and more volumes than a small container is due. The
+reading scenarios (`read-scenario-apfs-*`, `ApfsScenarios`) check what
+the driver reads; damaged superblocks, checkpoints, object maps and
+tree roots must be refused or reported. The test disk has an APFS
+partition: read, writable mounts refused, and on the host it must be
+byte for byte as it was made (and pass apfsck where installed).
+
 ### Formats read-only by default
 
 Some formats are written by drivers built from documentation and other
-implementations rather than their makers' (NTFS now; APFS and HFS+ when
-they come). Their drivers set `TFileSystemDriver.IsReadOnlyByDefault`,
+implementations rather than their makers' (NTFS, HFS+; APFS is only
+read). Their drivers set `TFileSystemDriver.IsReadOnlyByDefault`,
 and `FileSystem.WritePolicy` decides whether their volumes may be
 written. Writing is allowed by either:
 
