@@ -55,6 +55,9 @@ const
 { Picks the system volume. Returns False if there is none. }
 function SelectSystemVolume: Boolean;
 function SystemVolumeName: PChar;
+{ The label of the volume looked for: the live volume's (FPOSLIVE) on a
+  live system, else FPOSROOT. For the messages of the wait for it. }
+function WantedSystemVolumeLabel: PChar;
 { Finds the volume SelectSystemVolume would pick without picking it:
   its name into Name (VolumeNameLength characters), and whether it lies
   on the RAM disk. For those that must not change the choice (the boot
@@ -228,6 +231,14 @@ begin
   Result := LocateSystemVolume(@Name[0], OnRamDisk);
   if Result then
     CopyText(@SystemVolume[0], @Name[0], VolumeNameLength);
+end;
+
+function WantedSystemVolumeLabel: PChar;
+begin
+  if LiveModeEnabled then
+    Result := LiveVolumeLabel
+  else
+    Result := SystemVolumeLabel;
 end;
 
 function SystemVolumeName: PChar;

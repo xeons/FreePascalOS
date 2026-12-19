@@ -726,7 +726,8 @@ translated) and the BSDs' as a check:
   for (up to 1023, the array over more than one page if needed; a
   controller whose page size is not 4 KiB is refused); 64 slots; up to 8
   controllers; MSI-X, else MSI, else polling.
-- **What a photograph shows**: when no system volume comes,
+- **What a photograph shows**: when no system volume came within
+  `rootwait=` (the first program then waits on, with no end),
   `WriteUsbPortSummary` lists every controller (ports without power),
   each port with something on it (connected, enabled, power,
   over-current, USB 2 or 3, speed ID, link state, the device and its

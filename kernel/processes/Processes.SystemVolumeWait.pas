@@ -22,16 +22,19 @@
   The system volume may be on a disk that comes a moment after start-up:
   a USB stick whose port needed its power switched on, whose link took
   long to train, or that sits behind a hub. So when Processes.Paths finds
-  none, the first program waits for one, at most rootwait=SECONDS (30 by
-  default; 0 under test-exit, where the test set the disks up before
-  booting, unless the option is given). It says once that it waits, and
+  none, the first program waits for one. It says once that it waits, and
   looks again whenever a volume is mounted (FileSystem.Volumes'
   arrival event), at least every 250 ms.
 
-  When none came, what storage there was goes on the screen, so a
-  photograph of it says why: every block device and volume (with its
-  label), then every xHCI controller's ports with something on them and
-  the USB devices behind them (Drivers.Xhci.WriteUsbPortSummary).
+  After rootwait=SECONDS (30 by default) without one, what storage there
+  was goes on the screen, so a photograph of it says why: every block
+  device and volume (with its label), then every xHCI controller's ports
+  with something on them and the USB devices behind them
+  (Drivers.Xhci.WriteUsbPortSummary). Then it waits on, with no end, as
+  Linux's rootwait does: a stick that comes later still starts the
+  system, and its boot log (Io.BootLogFile) then says how late it came.
+  Only rootwait=0 (the default under test-exit, where the test set the
+  disks up before booting) gives up at once.
 }
 unit Processes.SystemVolumeWait;
 
@@ -40,7 +43,8 @@ unit Processes.SystemVolumeWait;
 interface
 
 { Selects the system volume (Processes.Paths), waiting for it as above.
-  False if none came; the storage seen is then written to the log. }
+  False only under rootwait=0 when there is none; the storage seen is
+  then written to the log. }
 function WaitForSystemVolume: Boolean;
 
 implementation
@@ -83,7 +87,19 @@ begin
   DebugWriteTag('init');
   DebugWrite('Waiting up to ');
   DebugWriteDecimal(Milliseconds div 1000);
-  DebugWriteLine(' s for the system volume (labelled ' + SystemVolumeLabel + ', rootwait= changes the wait)');
+  DebugWrite(' s for the system volume (labelled ');
+  DebugWrite(WantedSystemVolumeLabel);
+  DebugWriteLine(', rootwait= changes the wait)');
+  DebugEndMessage;
+end;
+
+procedure SayStillWaiting;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('init');
+  DebugWrite('Still waiting for the system volume (labelled ');
+  DebugWrite(WantedSystemVolumeLabel);
+  DebugWriteLine('): the system starts when it comes');
   DebugEndMessage;
 end;
 
@@ -126,35 +142,47 @@ begin
   WriteUsbPortSummary;
 end;
 
+{ Looks again whenever a volume is mounted, at least every 250 ms,
+  until Deadline (none: no end). }
+function WaitUntil(Deadline: QWord; HasDeadline: Boolean): Boolean;
+var
+  Now: QWord;
+  Remaining: QWord;
+begin
+  repeat
+    Remaining := LookIntervalMilliseconds;
+    if HasDeadline then
+    begin
+      Now := UptimeMilliseconds;
+      if Now >= Deadline then
+        Exit(False);
+      if Deadline - Now < Remaining then
+        Remaining := Deadline - Now;
+    end;
+    WaitForVolumeArrival(Remaining);
+  until SelectSystemVolume;
+  Result := True;
+end;
+
 function WaitForSystemVolume: Boolean;
 var
   Wait: QWord;
-  Deadline: QWord;
-  Now: QWord;
-  Remaining: QWord;
 begin
   Result := SelectSystemVolume;
   if Result then
     Exit;
   Wait := WaitMilliseconds;
-  if Wait > 0 then
+  if Wait = 0 then
   begin
-    SayWaiting(Wait);
-    Deadline := UptimeMilliseconds + Wait;
-    repeat
-      Now := UptimeMilliseconds;
-      if Now >= Deadline then
-        Break;
-      Remaining := Deadline - Now;
-      if Remaining > LookIntervalMilliseconds then
-        Remaining := LookIntervalMilliseconds;
-      WaitForVolumeArrival(Remaining);
-      Result := SelectSystemVolume;
-    until Result;
-    if Result then
-      Exit;
+    WriteStorageSeen;
+    Exit;
   end;
+  SayWaiting(Wait);
+  if WaitUntil(UptimeMilliseconds + Wait, True) then
+    Exit(True);
   WriteStorageSeen;
+  SayStillWaiting;
+  Result := WaitUntil(0, False);
 end;
 
 end.

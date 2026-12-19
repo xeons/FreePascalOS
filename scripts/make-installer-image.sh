@@ -172,6 +172,9 @@ timeout = 5
 Try or install FreePascalOS | panicreset=0
 Safe graphics: firmware framebuffer only | gpu=safe panicreset=0
 Text mode: the text installer (setup) | mode=text gpu=safe panicreset=0
+AMD graphics: the firmware's display as KMS (Phoenix eDP too) | gpu.only=amdgpu amdgpu.stage=7 panicreset=0
+AMD graphics: probe only, nothing changed (for the log) | gpu.only=amdgpu amdgpu.stage=1 amdgpu.dumpdiscovery panicreset=0
+Kernel debug shell before the system starts | kshell gpu=safe panicreset=0
 EOF
 
 # The whole image: sized to its files (the live system writes nothing).

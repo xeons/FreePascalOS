@@ -116,7 +116,12 @@ begin
   Result := InitialProgramNotStarted;
   if not WaitForSystemVolume then
   begin
-    Report('No system volume (labelled ', SystemVolumeLabel + ' or named by root=); user mode not started');
+    DebugBeginMessage;
+    DebugWriteTag('init');
+    DebugWrite('No system volume (labelled ');
+    DebugWrite(WantedSystemVolumeLabel);
+    DebugWriteLine(' or named by root=); user mode not started');
+    DebugEndMessage;
     Exit;
   end;
   Report('System volume: /', SystemVolumeName);

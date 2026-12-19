@@ -67,8 +67,8 @@ procedure StartBootLogFile;
 function FlushBootLogFile(TimeoutMilliseconds: QWord): Boolean;
 
 { Waits, at most TimeoutMilliseconds, until the file is open and being
-  written (True), or until there will be none (False: not wanted, no
-  system volume came, or it could not be made). For a driver about to
+  written (True), or until there will be none (False: not wanted, or
+  it could not be made; or no system volume came yet). For a driver about to
   try something that may stop the machine early in the boot, before
   USB storage has brought the system volume: with the file open, the
   log of the attempt reaches the disk. }
@@ -110,7 +110,6 @@ const
     system volume (USB storage may take a few seconds). }
   WriteIntervalMilliseconds = 1000;
   VolumeSearchIntervalMilliseconds = 250;
-  VolumeSearchMilliseconds = 120 * 1000;
   FlushPollMilliseconds = 10;
   WaitPollMilliseconds = 50;
   FinishTimeoutMilliseconds = 2000;
@@ -406,19 +405,13 @@ begin
   FlushedSequence := NextToWrite;
 end;
 
-{ Waits for the system volume; False if none came. }
-function WaitForSystemVolume(Name: PChar; out OnRamDisk: Boolean): Boolean;
-var
-  Waited: QWord;
+{ Waits for the system volume, with no end: as the first program does
+  (Processes.SystemVolumeWait), a USB stick that comes late is still
+  waited for, and the log of how late it came is then on it. }
+procedure WaitForSystemVolume(Name: PChar; out OnRamDisk: Boolean);
 begin
-  Waited := 0;
-  repeat
-    if LocateSystemVolume(Name, OnRamDisk) then
-      Exit(True);
+  while not LocateSystemVolume(Name, OnRamDisk) do
     SleepMilliseconds(VolumeSearchIntervalMilliseconds);
-    Inc(Waited, VolumeSearchIntervalMilliseconds);
-  until Waited >= VolumeSearchMilliseconds;
-  Result := False;
 end;
 
 { The system volume is a live system's, whose writes go to memory. }
@@ -455,12 +448,7 @@ var
   OnRamDisk: Boolean;
   OnBootPartition: Boolean;
 begin
-  if not WaitForSystemVolume(@VolumeName[0], OnRamDisk) then
-  begin
-    Say('not kept: no system volume came', '');
-    IsStarting := False;
-    Exit;
-  end;
+  WaitForSystemVolume(@VolumeName[0], OnRamDisk);
   if OnRamDisk then
   begin
     Say('not kept: the system volume is the RAM disk, gone at the next reset', '');

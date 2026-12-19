@@ -36,15 +36,19 @@ gpu=safe`); AMD or Intel native graphics only (`gpu.only=`); the kernel
 debug shell. Every choice but the report adds `panicreset=0`, so a
 panic's message stays on the screen.
 
-**When the stick is not found** ("[init] No system volume"): the first
-program waits for the system volume up to `rootwait=SECONDS` (30 by
-default) and then writes what storage it saw: block devices, volumes
-with their labels, and every xHCI controller's ports with what is on
-them (power, USB 2 or 3, speed ID, link state, device, drivers, the
-devices behind hubs). A photograph of that screen says whether the
-controller was found, whether its ports had power, whether the stick's
-port saw a connection and how far its device got (docs/architecture/io.md,
-"xHCI on real controllers" and "USB hubs").
+**When the stick is not found** ("[init] Waiting up to 30 s for the
+system volume"): the first program waits for the system volume. After
+`rootwait=SECONDS` (30 by default) without it, it writes what storage it
+saw: block devices, volumes with their labels, and every xHCI
+controller's ports with what is on them (power, USB 2 or 3, speed ID,
+link state, device, drivers, the devices behind hubs). A photograph of
+that screen says whether the controller was found, whether its ports
+had power, whether the stick's port saw a connection and how far its
+device got (docs/architecture/io.md, "xHCI on real controllers" and "USB
+hubs"). Then it waits on with no end, as Linux's rootwait does: a stick
+that comes later still starts the system, and the boot log on it says
+how late it came. Only `rootwait=0` gives up at once ("[init] No system
+volume").
 
 **The boot log** (`Io.BootLogFile`). Every boot writes its kernel log to
 `/var/log/boot-N.log` on the system volume, N one more than the newest
@@ -53,7 +57,8 @@ there; logs older than the last 10 are removed (`bootlog=N` keeps N,
 one (relative, so it works with the volume mounted elsewhere). A system
 thread started right after the drivers (`StartBootLogFile`, before the
 displays, the network and the self tests) looks for the system volume
-every 250 ms for up to two minutes, without choosing it
+every 250 ms until it comes (with no end, as the first program
+waits), without choosing it
 (`Processes.Paths.LocateSystemVolume`: USB storage comes a moment after
 its controller), opens the file, writes everything `Debug.LogRing` kept
 from line 1 (`[  UPTIME] TEXT`, a line too long for a ring slot joined
