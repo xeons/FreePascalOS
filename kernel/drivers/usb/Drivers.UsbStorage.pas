@@ -24,8 +24,10 @@
   block wrapper on the bulk OUT endpoint, its data (if any) follows on
   the bulk IN or OUT endpoint, and a 13-byte status wrapper comes back on
   bulk IN. The SCSI commands used: INQUIRY (the model), TEST UNIT READY
-  with REQUEST SENSE (until the device is ready), READ CAPACITY(10),
-  READ(10), WRITE(10) and SYNCHRONIZE CACHE(10).
+  with REQUEST SENSE (until the device is ready), START STOP UNIT (for a
+  device that says it needs it), READ CAPACITY(10) and (16), MODE
+  SENSE(6) (write protection), READ and WRITE (10, or 16 past 2^32
+  blocks) and SYNCHRONIZE CACHE(10).
 
   Each device becomes a disk of the driver "usb-storage" (logical unit 0
   only), marked removable. Its requests are carried out synchronously by
@@ -41,11 +43,27 @@
   endpoints' halts cleared. So one stall or one confused command fails
   that command, not the disk.
 
+  A status is used only if it is valid (its signature, this command's
+  tag, a residue no larger than the data asked for). Reads and writes
+  must move all their data; INQUIRY, REQUEST SENSE, MODE SENSE and READ
+  CAPACITY may answer short, as long as what is needed came.
+
+  Getting ready follows Linux's sd: each refusal of TEST UNIT READY has
+  its sense data read; a unit attention is asked again at once, "becoming
+  ready" waited for (10 s at most), "initializing command required"
+  answered with START STOP UNIT, no medium taken as no disk.
+
   The capacity the device reports must be usable: a block size that is
   a power of two from 512 to 4096 bytes (so 64 KiB pieces hold whole
-  blocks), and at most 2^32 - 1 blocks (READ(10) addresses 32 bits: a
-  device reporting FFFFFFFFh as its last block is larger, and only that
-  much of it is used).
+  blocks). A device whose READ CAPACITY(10) says FFFFFFFFh is asked
+  READ CAPACITY(16), and its blocks past 2^32 are read and written with
+  the 16-byte commands. A write protect switch (MODE SENSE's header)
+  makes the disk read-only.
+
+  Not done (TODO.md): logical units past 0 (GET MAX LUN is not asked),
+  the USB Attached SCSI protocol (UAS sticks are used through their
+  Bulk-Only setting 0, as UAS ones all have), and subclasses other than
+  SCSI (06h).
 
   A disk plugged in after startup is announced (Io.DiskArrival), which
   mounts its volumes. When it is unplugged, its requests fail from then
@@ -96,8 +114,26 @@ const
   ScsiRead10 = $28;
   ScsiWrite10 = $2A;
   ScsiSynchronizeCache10 = $35;
+  ScsiStartStopUnit = $1B;
+  ScsiModeSense6 = $1A;
+  ScsiRead16 = $88;
+  ScsiWrite16 = $8A;
+  ScsiServiceActionIn16 = $9E;
+  ServiceActionReadCapacity16 = $10;
+  ModePageAll = $3F;
 
-  ReadyAttempts = 10;
+  SenseNotReady = $02;
+  SenseUnitAttention = $06;
+  AscNotReady = $04;
+  AscqInitializingCommandRequired = $02;
+  AscMediumNotPresent = $3A;
+
+  { How long a device that says it is becoming ready is waited for (it
+    holds up the port watcher meanwhile), how often it is asked, and how
+    many times in all. }
+  ReadyMilliseconds = 10000;
+  ReadyPollMilliseconds = 100;
+  ReadyAttempts = 120;
 
 type
   TCommandBlock = packed record
@@ -178,10 +214,11 @@ end;
 
 { Runs one SCSI command: Command (CommandLength bytes), then DataLength
   bytes in (IsIn) or out of Data, then the status. True if the device
-  reports success. A failure is recovered from (see the unit's header)
-  before returning. }
-function RunScsiCommand(Disk: PUsbDisk; const Command: TScsiCommand; CommandLength: Byte;
-  Data: Pointer; DataLength: LongWord; IsIn: Boolean): Boolean;
+  reports success (status 0); Residue is then what of DataLength it did
+  not move, as its status says. A failure is recovered from (see the
+  unit's header) before returning. }
+function RunScsiCommandWithResidue(Disk: PUsbDisk; const Command: TScsiCommand; CommandLength: Byte;
+  Data: Pointer; DataLength: LongWord; IsIn: Boolean; out Residue: LongWord): Boolean;
 var
   Block: TCommandBlock;
   Status: TCommandStatus;
@@ -189,6 +226,7 @@ var
   Endpoint: Byte;
   Outcome: TUsbTransferStatus;
 begin
+  Residue := DataLength;
   FillMemory(@Block, SizeOf(Block), 0);
   Inc(Disk^.NextTag);
   Block.Signature := CommandBlockSignature;
@@ -206,6 +244,7 @@ begin
     ResetRecovery(Disk);
     Exit(False);
   end;
+  Transferred := 0;
   if DataLength > 0 then
   begin
     if IsIn then
@@ -224,14 +263,45 @@ begin
       Exit(False);
     end;
   end;
+  { A status is valid if it is one, this command's, and its residue fits
+    the command (Bulk-Only 6.3); meaningful if its status is 0-2. A
+    phase error (2) needs reset recovery, as does anything not valid. }
   if not ReadCommandStatus(Disk, Status) or (Status.Signature <> CommandStatusSignature) or
-     (Status.Tag <> Block.Tag) or (Status.Status > 1) then
+     (Status.Tag <> Block.Tag) or (Status.Residue > DataLength) or (Status.Status > 1) then
   begin
-    { No status, not a status, not this command's, or a phase error. }
     ResetRecovery(Disk);
     Exit(False);
   end;
-  Result := (Status.Status = 0) and (Status.Residue = 0);
+  Result := Status.Status = 0;
+  { Some devices report no residue after a short data stage: the
+    larger of the two counts. }
+  Residue := Status.Residue;
+  if DataLength - Transferred > Residue then
+    Residue := DataLength - Transferred;
+end;
+
+{ A command that must move all of its data: a read or write (a short
+  one is a failure, as the block layer has no use for part of it). }
+function RunScsiCommand(Disk: PUsbDisk; const Command: TScsiCommand; CommandLength: Byte;
+  Data: Pointer; DataLength: LongWord; IsIn: Boolean): Boolean;
+var
+  Residue: LongWord;
+begin
+  Result := RunScsiCommandWithResidue(Disk, Command, CommandLength, Data, DataLength, IsIn, Residue) and
+    (Residue = 0);
+end;
+
+{ A command whose answer may be shorter than asked (INQUIRY, REQUEST
+  SENSE, MODE SENSE, READ CAPACITY): True if it succeeded with at least
+  Needed bytes of it. }
+function RunScsiQuery(Disk: PUsbDisk; const Command: TScsiCommand; CommandLength: Byte;
+  Data: Pointer; DataLength, Needed: LongWord): Boolean;
+var
+  Residue: LongWord;
+begin
+  FillMemory(Data, DataLength, 0);
+  Result := RunScsiCommandWithResidue(Disk, Command, CommandLength, Data, DataLength, True, Residue) and
+    (DataLength - Residue >= Needed);
 end;
 
 { A power of two from 512 to 4096: whole blocks fit every piece. }
@@ -259,31 +329,102 @@ begin
     (LongWord(Source[2]) shl 8) or Source[3];
 end;
 
-{ Waits for the device to report itself ready; asking for the sense data
-  after each refusal clears the condition (a fresh device starts with a
-  "unit attention"). }
-function WaitUntilReady(Disk: PUsbDisk): Boolean;
+{ What REQUEST SENSE says after a command failed. }
+procedure ReadSense(Disk: PUsbDisk; out Key, Code, Qualifier: Byte);
 var
   Command: TScsiCommand;
   Sense: array[0..17] of Byte;
-  Attempt: Integer;
+begin
+  Key := 0;
+  Code := 0;
+  Qualifier := 0;
+  ClearCommand(Command);
+  Command[0] := ScsiRequestSense;
+  Command[4] := SizeOf(Sense);
+  if not RunScsiQuery(Disk, Command, 6, @Sense[0], SizeOf(Sense), 14) then
+    Exit;
+  Key := Sense[2] and $0F;
+  Code := Sense[12];
+  Qualifier := Sense[13];
+end;
+
+{ START STOP UNIT with Start: what a device saying "initializing command
+  required" waits for. }
+procedure StartUnit(Disk: PUsbDisk);
+var
+  Command: TScsiCommand;
+begin
+  ClearCommand(Command);
+  Command[0] := ScsiStartStopUnit;
+  Command[4] := $01;
+  RunScsiCommand(Disk, Command, 6, nil, 0, False);
+end;
+
+{ Waits for the device to report itself ready, as Linux's sd does: each
+  refusal's sense data is read (which clears it). A unit attention (a
+  fresh or reset device says so once or twice) is asked again at once;
+  "not ready, becoming ready" is waited for, up to ReadyMilliseconds;
+  "initializing command required" gets START STOP UNIT; no medium (a
+  card reader without a card) ends the wait. }
+function WaitUntilReady(Disk: PUsbDisk): Boolean;
+var
+  Command: TScsiCommand;
+  Key: Byte;
+  Code: Byte;
+  Qualifier: Byte;
+  Waited: LongWord;
+  Attempts: Integer;
+  Started: Boolean;
 begin
   Disk^.TimedOut := False;
-  for Attempt := 1 to ReadyAttempts do
+  Waited := 0;
+  Attempts := 0;
+  Started := False;
+  while (Waited < ReadyMilliseconds) and (Attempts < ReadyAttempts) do
   begin
     if Disk^.TimedOut or Disk^.Usb^.IsGone then
       Exit(False);
+    Inc(Attempts);
     ClearCommand(Command);
     Command[0] := ScsiTestUnitReady;
     if RunScsiCommand(Disk, Command, 6, nil, 0, False) then
       Exit(True);
-    ClearCommand(Command);
-    Command[0] := ScsiRequestSense;
-    Command[4] := SizeOf(Sense);
-    RunScsiCommand(Disk, Command, 6, @Sense[0], SizeOf(Sense), True);
-    SleepMilliseconds(50);
+    ReadSense(Disk, Key, Code, Qualifier);
+    if Key = SenseUnitAttention then
+      Continue;
+    if (Key = SenseNotReady) and (Code = AscMediumNotPresent) then
+      Exit(False);
+    if (Key = SenseNotReady) and (Code = AscNotReady) and (Qualifier = AscqInitializingCommandRequired) and
+       not Started then
+    begin
+      Started := True;
+      StartUnit(Disk);
+    end;
+    SleepMilliseconds(ReadyPollMilliseconds);
+    Inc(Waited, ReadyPollMilliseconds);
   end;
   Result := False;
+end;
+
+{ READ CAPACITY(16): the last block in 64 bits, for a disk past 2 TiB
+  of 512-byte blocks. }
+function ReadCapacity16(Disk: PUsbDisk): Boolean;
+var
+  Command: TScsiCommand;
+  Capacity: array[0..31] of Byte;
+begin
+  ClearCommand(Command);
+  Command[0] := ScsiServiceActionIn16;
+  Command[1] := ServiceActionReadCapacity16;
+  Command[13] := SizeOf(Capacity);
+  Result := RunScsiQuery(Disk, Command, 16, @Capacity[0], SizeOf(Capacity), 12);
+  if not Result then
+    Exit;
+  Disk^.BlockCount := (QWord(GetBigEndian32(@Capacity[0])) shl 32) or GetBigEndian32(@Capacity[4]);
+  Result := Disk^.BlockCount < High(QWord);
+  if Result then
+    Inc(Disk^.BlockCount);
+  Disk^.BlockSize := GetBigEndian32(@Capacity[8]);
 end;
 
 function ReadCapacity(Disk: PUsbDisk): Boolean;
@@ -293,16 +434,41 @@ var
 begin
   ClearCommand(Command);
   Command[0] := ScsiReadCapacity10;
-  Result := RunScsiCommand(Disk, Command, 10, @Capacity[0], SizeOf(Capacity), True);
+  Result := RunScsiQuery(Disk, Command, 10, @Capacity[0], SizeOf(Capacity), SizeOf(Capacity));
   if not Result then
     Exit;
-  { A last block of FFFFFFFFh means more than READ(10) reaches: only
-    what it reaches is used. }
   Disk^.BlockCount := GetBigEndian32(@Capacity[0]);
-  if Disk^.BlockCount <> $FFFFFFFF then
-    Inc(Disk^.BlockCount);
   Disk^.BlockSize := GetBigEndian32(@Capacity[4]);
-  Result := UsbBlockSizeIsUsable(Disk^.BlockSize);
+  if Disk^.BlockCount = $FFFFFFFF then
+  begin
+    { More than READ CAPACITY(10) can say: READ CAPACITY(16) says it,
+      and READ(16)/WRITE(16) reach it. A device that refuses it is used
+      as far as 32 bits reach. }
+    if not ReadCapacity16(Disk) then
+    begin
+      Disk^.BlockCount := $FFFFFFFF;
+      Disk^.BlockSize := GetBigEndian32(@Capacity[4]);
+    end;
+  end
+  else
+    Inc(Disk^.BlockCount);
+  Result := UsbBlockSizeIsUsable(Disk^.BlockSize) and (Disk^.BlockCount > 0);
+end;
+
+{ MODE SENSE(6) for every page (the header is all that is used): its
+  write protect bit. A device that refuses it is taken as writable,
+  as Linux does. 192 bytes asked, as Linux asks USB devices (some
+  break on other lengths). }
+function ReadWriteProtect(Disk: PUsbDisk): Boolean;
+var
+  Command: TScsiCommand;
+  Header: array[0..191] of Byte;
+begin
+  ClearCommand(Command);
+  Command[0] := ScsiModeSense6;
+  Command[2] := ModePageAll;
+  Command[4] := SizeOf(Header);
+  Result := RunScsiQuery(Disk, Command, 6, @Header[0], SizeOf(Header), 4) and ((Header[2] and $80) <> 0);
 end;
 
 { Appends the Count characters at Source, without trailing spaces, to
@@ -331,7 +497,7 @@ begin
   ClearCommand(Command);
   Command[0] := ScsiInquiry;
   Command[4] := SizeOf(Inquiry);
-  if not RunScsiCommand(Disk, Command, 6, @Inquiry[0], SizeOf(Inquiry), True) then
+  if not RunScsiQuery(Disk, Command, 6, @Inquiry[0], SizeOf(Inquiry), SizeOf(Inquiry)) then
     Exit;
   { Vendor (8 bytes) and product (16 bytes), each padded with spaces. }
   Length := 0;
@@ -351,15 +517,29 @@ function TransferPiece(Disk: PUsbDisk; IsWrite: Boolean; FirstBlock: QWord; Buff
   ByteCount: LongWord): Boolean;
 var
   Command: TScsiCommand;
+  Blocks: LongWord;
 begin
   ClearCommand(Command);
+  Blocks := ByteCount div Disk^.BlockSize;
+  if FirstBlock + Blocks > $FFFFFFFF then
+  begin
+    { Past what READ(10) addresses: READ(16) and WRITE(16). }
+    if IsWrite then
+      Command[0] := ScsiWrite16
+    else
+      Command[0] := ScsiRead16;
+    PutBigEndian32(@Command[2], LongWord(FirstBlock shr 32));
+    PutBigEndian32(@Command[6], LongWord(FirstBlock));
+    PutBigEndian32(@Command[10], Blocks);
+    Exit(RunScsiCommand(Disk, Command, 16, Buffer, ByteCount, not IsWrite));
+  end;
   if IsWrite then
     Command[0] := ScsiWrite10
   else
     Command[0] := ScsiRead10;
   PutBigEndian32(@Command[2], LongWord(FirstBlock));
-  Command[7] := Byte((ByteCount div Disk^.BlockSize) shr 8);
-  Command[8] := Byte(ByteCount div Disk^.BlockSize);
+  Command[7] := Byte(Blocks shr 8);
+  Command[8] := Byte(Blocks);
   Result := RunScsiCommand(Disk, Command, 10, Buffer, ByteCount, not IsWrite);
 end;
 
@@ -497,6 +677,7 @@ begin
   BlockDevice^.BlockCount := Disk^.BlockCount;
   BlockDevice^.StorageDevice := Disk^.Device;
   BlockDevice^.IsRemovable := True;
+  BlockDevice^.WriteProtected := ReadWriteProtect(Disk);
   Disk^.BlockDevice := BlockDevice;
   RegisterBlockDevice(BlockDevice);
   WriteBlockDeviceDescription(BlockDevice);
