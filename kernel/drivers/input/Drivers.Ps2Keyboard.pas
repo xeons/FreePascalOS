@@ -25,10 +25,11 @@
   one byte per key press, the same byte plus 0x80 on release, and a 0xE0
   prefix for the keys added after the original PC keyboard.
 
-  Key presses become characters for the console by the layout chosen
-  with the kernel option keymap=us|uk|de|fr, as for every keyboard
-  (Drivers.KeyboardTranslation: modifiers, locks, dead keys, escape
-  sequences for the cursor keys).
+  Key presses become characters for the console by the active layout,
+  as for every keyboard (Drivers.KeyboardTranslation: modifiers, locks,
+  dead keys, escape sequences for the cursor keys): the kernel's own US
+  layout until user mode loads the system's (the kernel option
+  keymap=NAME is read there, Windowing.KeyboardSettings).
 
   The characters become input of the device /dev/keyboard (a driver
   object "ps2keyboard" with one exclusive device, Io.InputDevice), which
@@ -58,7 +59,6 @@ implementation
 uses
   Io.PowerManagement,
   Kernel.Arch.TrapFrame,
-  Kernel.Options,
   Hal.PortIo,
   Io.InterruptRouting,
   Runtime.Memory,
@@ -81,7 +81,6 @@ const
   KeyboardResend = $FE;
 
   MaximumFlushBytes = 32;
-  LayoutNameCapacity = 16;
 
   ScanCodeExtended = $E0;
   ScanCodeReleased = $80;
@@ -279,25 +278,6 @@ begin
   Ps2ServiceController;
 end;
 
-{ The layout from the keymap option; US if none or unknown. }
-procedure ChooseLayout;
-var
-  Name: array[0..LayoutNameCapacity - 1] of Char;
-begin
-  SelectKeyboardLayout('us');
-  if not GetKernelOptionValue('keymap', @Name[0], LayoutNameCapacity) then
-    Exit;
-  if not SelectKeyboardLayout(@Name[0]) then
-  begin
-    DebugBeginMessage;
-    DebugWriteTag('input');
-    DebugWrite('unknown keymap "');
-    DebugWrite(@Name[0]);
-    DebugWriteLine('", using us');
-    DebugEndMessage;
-  end;
-end;
-
 function CreateKeyboardDevice: Boolean;
 const
   OwnerReadWrite = $180; { rw------- }
@@ -379,8 +359,6 @@ begin
   Result := False;
   if not Ps2ControllerIsPresent then
     Exit;
-  ChooseLayout;
-
   if not ConfigureController then
     Exit;
   if not CreateKeyboardDevice then

@@ -17,13 +17,23 @@
 }
 
 {
-  The Keyboard page: the layout (the kernel's tables: US, UK, German,
-  French), the delay before a held key repeats and how fast it then
-  repeats (a slider and a numeric up/down box each, kept together), and
-  a box to try them in. Applying gives them to the display
-  server (which asks the kernel: the next key typed anywhere uses them)
-  and keeps them in the user's settings (Windowing.KeyboardSettings),
+  The Keyboard page: the layouts, the keys that switch between them, the
+  delay before a held key repeats and how fast it then repeats (a slider
+  and a numeric up/down box each, kept together), and a box to try them
+  in.
+
+  The layouts are the layout files (Sys.KeyboardLayoutFiles), many, so a
+  box above the list finds them by name or description. The chosen row
+  is the layout typed with first; checked ones are those the switching
+  keys go on to (at most MaximumKeyboardLayoutSlots with the chosen
+  one), in the list's order. Applying gives them to the display server
+  (which asks the kernel: the next key typed anywhere uses them) and
+  keeps them in the user's settings (Configuration.KeyboardSettings),
   where the session manager finds them at the next login.
+
+  For the session test the page says "keyboard find TEXT" and tells its
+  places again when the found rows change (keyboard-layout-NAME for each
+  row shown).
 }
 unit ControlPanel.KeyboardPage;
 
@@ -34,11 +44,14 @@ interface
 
 uses
   SysUtils,
+  Abi.SystemCalls,
   Sys.Keyboard,
+  Sys.KeyboardLayoutFiles,
   Controls.Base,
   Controls.Window,
   Controls.Labels,
-  Controls.ListBox,
+  Controls.CheckedListBox,
+  Controls.ComboBox,
   Controls.EditBox,
   Controls.Slider,
   Controls.NumericUpDown,
@@ -47,18 +60,32 @@ uses
 type
   TKeyboardPage = class(TSettingsPage)
   private
-    FLayouts: TListBox;
-    FLayoutNames: array of string;
+    FFind: TEditBox;
+    FLayouts: TCheckedListBox;
+    { Every layout file, and whether each is switched to; the rows shown
+      (FShown: indexes into them). }
+    FAll: TKeyboardLayoutListings;
+    FSwitchedTo: array of Boolean;
+    FShown: array of Integer;
+    FChosen: string;
+    FSwitchKeys: TComboBox;
     FDelay: TSlider;
     FDelayValue: TNumericUpDown;
     FRate: TSlider;
     FRateValue: TNumericUpDown;
     FTryBox: TEditBox;
+    FShowing: Boolean;
+    procedure FindChanged(Sender: TControl);
+    procedure LayoutChosen(Sender: TControl);
+    procedure LayoutChecked(Sender: TControl; Index: LongInt; Checked: Boolean);
     procedure SliderChanged(Sender: TControl);
     procedure ValueBoxChanged(Sender: TControl);
     procedure TryBoxChanged(Sender: TControl);
+    procedure ShowRows;
     procedure ShowValues;
     procedure ShowSettings(const Settings: TKeyboardSettings);
+    function IndexOfLayout(const Name: string): Integer;
+    function WantedLayouts: TStringArray;
   protected
     procedure LoadSettings; override;
     procedure ReloadSettings(const Group: string); override;
@@ -73,11 +100,11 @@ type
 implementation
 
 uses
-  Abi.SystemCalls,
   Windowing.Connection,
   Windowing.KeyboardSettings,
   Configuration.Settings,
   Configuration.Locations,
+  Configuration.KeyboardSettings,
   Controls.MessageBoxes,
   ControlPanel.Report;
 
@@ -89,83 +116,163 @@ const
   UnitLeft = ValueLeft + ValueWidth + 4;
   { The delay goes in quarter seconds, what PS/2 keyboards can do. }
   DelayStep = 250;
+  SwitchKeysCaptions: array[KeyboardSwitchNone..KeyboardSwitchLast] of string =
+    ('No keys', 'Alt+Shift', 'Ctrl+Shift', 'Super+Space');
+
+function AddCaption(Page: TControl; const Text: string; Top: LongInt; Anchors: TAnchors): TLabel;
+begin
+  Result := TLabel.Create(Page);
+  Result.Text := Text;
+  Result.SetBounds(PageMargin, Top, LabelWidth - 6, 18);
+  Result.Anchors := Anchors;
+end;
+
+procedure AddUnit(Page: TControl; const Text: string; Top: LongInt);
+var
+  Caption: TLabel;
+begin
+  Caption := TLabel.Create(Page);
+  Caption.ShowsMnemonic := False;
+  Caption.Text := Text;
+  Caption.SetBounds(UnitLeft, Top, PageWidth - PageMargin - UnitLeft, 18);
+  Caption.Anchors := StretchAcrossBottom;
+end;
 
 constructor TKeyboardPage.CreatePage(AParent: TControl; AWindow: TControlWindow; const ATitle: string);
 var
-  Caption: TLabel;
-  Index: Integer;
-  Description: TKeyboardLayoutDescription;
+  Keys: LongWord;
 begin
   inherited CreatePage(AParent, AWindow, ATitle);
   { Made as tall as what is on it: the list of layouts takes what more
     there is. }
-  SetDesignSize(PageWidth, 268);
-  Caption := TLabel.Create(Self);
-  Caption.Text := '&Layout:';
-  Caption.SetBounds(PageMargin, 30, LabelWidth - 6, 18);
-  FLayouts := TListBox.Create(Self);
-  FLayouts.SetBounds(SliderLeft, 28, PageWidth - SliderLeft - PageMargin, 96);
+  SetDesignSize(PageWidth, 324);
+  FAll := ListKeyboardLayoutFiles;
+  SetLength(FSwitchedTo, Length(FAll));
+  AddCaption(Self, '&Find a layout:', 30, [akLeft, akTop]);
+  FFind := TEditBox.Create(Self);
+  FFind.SetBounds(SliderLeft, 28, PageWidth - SliderLeft - PageMargin, 22);
+  FFind.Anchors := StretchAcross;
+  FFind.OnChange := @FindChanged;
+  AddCaption(Self, '&Layouts:', 60, [akLeft, akTop]);
+  FLayouts := TCheckedListBox.Create(Self);
+  FLayouts.SetBounds(SliderLeft, 58, PageWidth - SliderLeft - PageMargin, 96);
   FLayouts.Anchors := StretchBoth;
-  Index := 0;
-  while DescribeKeyboardLayout(Index, Description) do
-  begin
-    SetLength(FLayoutNames, Index + 1);
-    FLayoutNames[Index] := Description.Name;
-    FLayouts.Items.Add(Description.Description);
-    Inc(Index);
-  end;
-  FLayouts.OnChange := @ControlChanged;
-  Caption := TLabel.Create(Self);
-  Caption.Text := 'Repeat &delay:';
-  Caption.SetBounds(PageMargin, 142, LabelWidth - 6, 18);
-  Caption.Anchors := KeepBottomLeft;
+  FLayouts.OnChange := @LayoutChosen;
+  FLayouts.OnItemCheck := @LayoutChecked;
+  AddCaption(Self, '&Switch with:', 170, KeepBottomLeft);
+  FSwitchKeys := TComboBox.Create(Self);
+  FSwitchKeys.SetBounds(SliderLeft, 168, 160, 22);
+  FSwitchKeys.Anchors := KeepBottomLeft;
+  for Keys := KeyboardSwitchNone to KeyboardSwitchLast do
+    FSwitchKeys.Items.Add(SwitchKeysCaptions[Keys]);
+  FSwitchKeys.OnChange := @ControlChanged;
+
+  AddCaption(Self, 'Repeat &delay:', 202, KeepBottomLeft);
   FDelay := TSlider.Create(Self);
-  FDelay.SetBounds(SliderLeft, 140, SliderWidth, 30);
+  FDelay.SetBounds(SliderLeft, 200, SliderWidth, 30);
   FDelay.Anchors := KeepBottomLeft;
   FDelay.SetRange(MinimumKeyRepeatDelay div DelayStep, MaximumKeyRepeatDelay div DelayStep);
   FDelay.TickStep := 1;
   FDelay.PageStep := 1;
   FDelay.OnChange := @SliderChanged;
   FDelayValue := TNumericUpDown.Create(Self);
-  FDelayValue.SetBounds(ValueLeft, 144, ValueWidth, 22);
+  FDelayValue.SetBounds(ValueLeft, 204, ValueWidth, 22);
   FDelayValue.Anchors := KeepBottomLeft;
   FDelayValue.SetRange(MinimumKeyRepeatDelay, MaximumKeyRepeatDelay);
   FDelayValue.Increment := DelayStep;
   FDelayValue.OnValueChanged := @ValueBoxChanged;
-  Caption := TLabel.Create(Self);
-  Caption.ShowsMnemonic := False;
-  Caption.Text := 'ms';
-  Caption.SetBounds(UnitLeft, 146, PageWidth - PageMargin - UnitLeft, 18);
-  Caption.Anchors := StretchAcrossBottom;
-  Caption := TLabel.Create(Self);
-  Caption.Text := 'Repeat &rate:';
-  Caption.SetBounds(PageMargin, 186, LabelWidth - 6, 18);
-  Caption.Anchors := KeepBottomLeft;
+  AddUnit(Self, 'ms', 206);
+  AddCaption(Self, 'Repeat &rate:', 246, KeepBottomLeft);
   FRate := TSlider.Create(Self);
-  FRate.SetBounds(SliderLeft, 184, SliderWidth, 30);
+  FRate.SetBounds(SliderLeft, 244, SliderWidth, 30);
   FRate.Anchors := KeepBottomLeft;
   FRate.SetRange(MinimumKeyRepeatRate, MaximumKeyRepeatRate);
   FRate.TickStep := 4;
   FRate.PageStep := 4;
   FRate.OnChange := @SliderChanged;
   FRateValue := TNumericUpDown.Create(Self);
-  FRateValue.SetBounds(ValueLeft, 188, ValueWidth, 22);
+  FRateValue.SetBounds(ValueLeft, 248, ValueWidth, 22);
   FRateValue.Anchors := KeepBottomLeft;
   FRateValue.SetRange(MinimumKeyRepeatRate, MaximumKeyRepeatRate);
   FRateValue.OnValueChanged := @ValueBoxChanged;
-  Caption := TLabel.Create(Self);
-  Caption.ShowsMnemonic := False;
-  Caption.Text := 'a second';
-  Caption.SetBounds(UnitLeft, 190, PageWidth - PageMargin - UnitLeft, 18);
-  Caption.Anchors := StretchAcrossBottom;
-  Caption := TLabel.Create(Self);
-  Caption.Text := '&Try them here:';
-  Caption.SetBounds(PageMargin, 234, LabelWidth - 6, 18);
-  Caption.Anchors := KeepBottomLeft;
+  AddUnit(Self, 'a second', 250);
+  AddCaption(Self, '&Try them here:', 290, KeepBottomLeft);
   FTryBox := TEditBox.Create(Self);
-  FTryBox.SetBounds(SliderLeft, 232, PageWidth - SliderLeft - PageMargin, 22);
+  FTryBox.SetBounds(SliderLeft, 288, PageWidth - SliderLeft - PageMargin, 22);
   FTryBox.Anchors := StretchAcrossBottom;
   FTryBox.OnChange := @TryBoxChanged;
+  ShowRows;
+end;
+
+function TKeyboardPage.IndexOfLayout(const Name: string): Integer;
+begin
+  for Result := 0 to High(FAll) do
+    if FAll[Result].Name = Name then
+      Exit;
+  Result := -1;
+end;
+
+function Matches(const Listing: TKeyboardLayoutListing; const Wanted: string): Boolean;
+begin
+  Result := (Wanted = '') or (Pos(Wanted, LowerCase(Listing.Name)) = 1) or
+    (Pos(Wanted, LowerCase(Listing.Description)) > 0);
+end;
+
+{ The rows the find box lets through, checked and chosen as they are. }
+procedure TKeyboardPage.ShowRows;
+var
+  Wanted: string;
+  Index: Integer;
+  Row: Integer;
+begin
+  FShowing := True;
+  Wanted := LowerCase(Trim(FFind.Text));
+  FShown := nil;
+  FLayouts.Items.BeginUpdate;
+  FLayouts.Items.Clear;
+  for Index := 0 to High(FAll) do
+    if Matches(FAll[Index], Wanted) then
+    begin
+      SetLength(FShown, Length(FShown) + 1);
+      FShown[High(FShown)] := Index;
+      FLayouts.Items.Add(FAll[Index].Description + ' (' + FAll[Index].Name + ')');
+    end;
+  FLayouts.Items.EndUpdate;
+  FLayouts.ItemIndex := -1;
+  for Row := 0 to High(FShown) do
+  begin
+    FLayouts.Checked[Row] := FSwitchedTo[FShown[Row]] or (FAll[FShown[Row]].Name = FChosen);
+    if FAll[FShown[Row]].Name = FChosen then
+      FLayouts.ItemIndex := Row;
+  end;
+  FShowing := False;
+end;
+
+procedure TKeyboardPage.FindChanged(Sender: TControl);
+begin
+  ShowRows;
+  Say('keyboard find ' + Trim(FFind.Text));
+  TellPlaces;
+end;
+
+{ The chosen layout is always switched to. }
+procedure TKeyboardPage.LayoutChosen(Sender: TControl);
+begin
+  if FShowing or (FLayouts.ItemIndex < 0) then
+    Exit;
+  FChosen := FAll[FShown[FLayouts.ItemIndex]].Name;
+  FShowing := True;
+  FLayouts.Checked[FLayouts.ItemIndex] := True;
+  FShowing := False;
+  MarkModified;
+end;
+
+procedure TKeyboardPage.LayoutChecked(Sender: TControl; Index: LongInt; Checked: Boolean);
+begin
+  if FShowing or (Index < 0) or (Index > High(FShown)) then
+    Exit;
+  FSwitchedTo[FShown[Index]] := Checked;
+  MarkModified;
 end;
 
 procedure TKeyboardPage.TryBoxChanged(Sender: TControl);
@@ -178,7 +285,7 @@ function TKeyboardPage.SettingsGroups: TStringArray;
 begin
   Result := nil;
   SetLength(Result, 1);
-  Result[0] := 'Keyboard';
+  Result[0] := KeyboardSettingsGroup;
 end;
 
 function TKeyboardPage.PageName: string;
@@ -233,13 +340,38 @@ end;
 procedure TKeyboardPage.ShowSettings(const Settings: TKeyboardSettings);
 var
   Index: Integer;
+  Names: TStringArray;
 begin
-  for Index := 0 to High(FLayoutNames) do
-    if FLayoutNames[Index] = Settings.Layout then
-      FLayouts.ItemIndex := Index;
+  FChosen := Settings.Layout;
+  for Index := 0 to High(FSwitchedTo) do
+    FSwitchedTo[Index] := False;
+  Names := SwitchListOf(Settings);
+  for Index := 0 to High(Names) do
+    if IndexOfLayout(Names[Index]) >= 0 then
+      FSwitchedTo[IndexOfLayout(Names[Index])] := True;
+  ShowRows;
+  if Settings.SwitchKeys <= KeyboardSwitchLast then
+    FSwitchKeys.ItemIndex := Settings.SwitchKeys;
   FDelay.Position := (Settings.RepeatDelay + DelayStep div 2) div DelayStep;
   FRate.Position := Settings.RepeatRate;
   ShowValues;
+end;
+
+{ The chosen layout first, then the checked ones in the list's order (as
+  many as the kernel holds). }
+function TKeyboardPage.WantedLayouts: TStringArray;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := FChosen;
+  for Index := 0 to High(FAll) do
+    if FSwitchedTo[Index] and (FAll[Index].Name <> FChosen) and (Length(Result) < MaximumKeyboardLayoutSlots) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := FAll[Index].Name;
+    end;
 end;
 
 function TKeyboardPage.Apply: Boolean;
@@ -249,9 +381,12 @@ var
   Store: TSettings;
 begin
   Result := True;
-  if FLayouts.ItemIndex < 0 then
+  if FChosen = '' then
     Exit;
-  Wanted := NewKeyboardSettings(FLayoutNames[FLayouts.ItemIndex]);
+  Wanted := NewKeyboardSettings(FChosen);
+  Wanted.Layouts := WantedLayouts;
+  if FSwitchKeys.ItemIndex >= 0 then
+    Wanted.SwitchKeys := LongWord(FSwitchKeys.ItemIndex);
   Wanted.RepeatDelay := FDelay.Position * DelayStep;
   Wanted.RepeatRate := FRate.Position;
   Result := ChangeKeyboardSettings(Wanted, Applied);
@@ -268,21 +403,28 @@ begin
     Store.Flush;
   end;
   Store.Free;
-  Say(Format('applied keyboard layout %s, repeat delay %d, rate %d', [Applied.Layout,
-    Applied.RepeatDelay, Applied.RepeatRate]));
+  Say(Format('applied keyboard layout %s, layouts %s, switch %s, repeat delay %d, rate %d', [Applied.Layout,
+    JoinLayoutNames(SwitchListOf(Applied)), SwitchKeysName(Applied.SwitchKeys), Applied.RepeatDelay,
+    Applied.RepeatRate]));
   inherited Apply;
 end;
 
+{ The rows shown in the list now (a row scrolled out of it has no
+  place). }
 procedure TKeyboardPage.TellPlaces;
 var
-  Index: Integer;
+  Row: Integer;
   RowMiddle: LongInt;
 begin
-  for Index := 0 to High(FLayoutNames) do
+  SayControlPlace('keyboard-find', Window, FFind);
+  for Row := FLayouts.TopIndex to FLayouts.TopIndex + FLayouts.VisibleCount - 1 do
   begin
-    RowMiddle := 2 + Index * FLayouts.ItemHeight + FLayouts.ItemHeight div 2;
-    SayPlace('keyboard-layout-' + FLayoutNames[Index], Window, FLayouts, Scaled(40), RowMiddle);
+    if Row > High(FShown) then
+      Break;
+    RowMiddle := 2 + (Row - FLayouts.TopIndex) * FLayouts.ItemHeight + FLayouts.ItemHeight div 2;
+    SayPlace('keyboard-layout-' + FAll[FShown[Row]].Name, Window, FLayouts, Scaled(60), RowMiddle);
   end;
+  SayControlPlace('keyboard-switch', Window, FSwitchKeys);
   SayControlPlace('keyboard-try', Window, FTryBox);
 end;
 

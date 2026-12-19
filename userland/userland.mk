@@ -976,7 +976,7 @@ $(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURC
 # Programs that need more libraries than the usual three.
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
-GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings wintest ownertest sessionmanager sysinfo hangtest) \
+GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest) \
 	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlgallery terminal calculator imageviewer)
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage -lcompression \
 	-ldrawing
@@ -1032,7 +1032,7 @@ $(LAUNCHER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS
 $(LAUNCHER_PROGRAMS): $(CONTROLS_LIBRARY) $(HTTP_LIBRARY) $(JSON_LIBRARY)
 # The network service reads its configuration from the settings; powerstat
 # keeps the power profile there.
-SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,settings settingstest network networktest timesync appearance powerstat netshare)
+SETTINGS_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,settings settingstest network networktest timesync appearance powerstat netshare firstboot)
 $(SETTINGS_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lconfiguration
 $(SETTINGS_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(SETTINGS_PROGRAMS): $(CONFIGURATION_LIBRARY)
@@ -1309,9 +1309,18 @@ ifeq ($(ARCH),amd64)
 LINUX_FIRMWARE ?= $(HOME)/Downloads/sources/linux-firmware
 endif
 
-$(SYSTEM_DISK): userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
+# FIRST_BOOT=yes: a disk that sets itself up at its first boot
+# (Sys.FirstBoot); the disk is made again when the choice changes.
+FIRST_BOOT ?= no
+FIRST_BOOT_STAMP := $(BUILD_DIRECTORY)/first-boot-$(FIRST_BOOT).stamp
+$(FIRST_BOOT_STAMP):
+	@mkdir -p $(dir $@)
+	@rm -f $(BUILD_DIRECTORY)/first-boot-yes.stamp $(BUILD_DIRECTORY)/first-boot-no.stamp
+	@touch $@
+
+$(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
-		$(wildcard userland/data/pointers/*) $(AUTHORIZED_KEYS)
+		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS)
 	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
-		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" \
+		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" FIRST_BOOT="$(FIRST_BOOT)" \
 		scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@

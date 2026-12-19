@@ -215,12 +215,14 @@ port.
 Every keyboard turns keys into characters the same way
 (Drivers.KeyboardTranslation, one TKeyboardState per keyboard): keys are
 numbered as PS/2 scan codes (set 1, with E0 for the extended keys), and
-the characters come from a layout (Drivers.KeyboardLayouts: us, uk, de
-or fr, chosen with the kernel option `keymap=`), written as the keys that
-differ from US, with a third level on AltGr. The accent keys of de
-(´ ` ^) and fr (^ ¨) are dead keys: their accent goes on the next letter
-(é, è, ê, ë, upper case too); space, or the dead key again, gives the
-accent alone, and any other key gives the accent followed by it.
+the characters come from a layout (Drivers.KeyboardLayouts: four
+levels, plain, Shift, AltGr and Shift+AltGr, dead keys and their
+compositions). The layouts are text files read in userland and loaded
+into the kernel's slots; the kernel has only US of its own
+([Keyboard layouts](keyboard-layouts.md)). A dead key's accent goes on
+the next letter (é, è, ê, ë, upper case too); space, or the dead key
+again, gives the accent alone, and any other key gives the accent
+followed by it.
 Characters beyond ASCII are sent in UTF-8; with Num Lock off the keypad
 sends cursor and editing keys. The PS/2 driver sets the Caps, Num and
 Scroll Lock lights (keyboard command 0xED, answered by interrupts).
@@ -228,9 +230,11 @@ Scroll Lock lights (keyboard command 0xED, answered by interrupts).
 **Keyboard layouts and the key repeat.** These tables are the system's
 only ones: the console and the display server's input both type through
 them, so a layout is chosen in one place, the kernel. The boot's comes
-from `keymap=`; while the system runs, `CallSetKeyboardSettings` (root
-only; `CallGetKeyboardSettings` and `CallDescribeKeyboardLayout` for
-anyone, `Sys.Keyboard` in libsystem) chooses another and the key
+from the system's settings (or `keymap=`), which the system settings
+service loads at start; while the system runs, `CallLoadKeyboardLayout`
+and `CallSetKeyboardSettings` (root only; `CallGetKeyboardSettings` and
+`CallDescribeKeyboardLayout` for anyone, `Sys.Keyboard` in libsystem)
+load others, choose the active one, the switching keys and the key
 repeat. A new layout is built in a spare table and then made the active
 one, so a key typed meanwhile sees one whole layout or the other. The
 repeat (`Drivers.KeyboardRepeat`: a delay of 250 to 1000 ms and 2 to

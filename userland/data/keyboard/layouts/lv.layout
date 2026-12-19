@@ -1,0 +1,61 @@
+# The lv keyboard layout: Latvian.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/lv(basic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout lv
+description Latvian
+
+key TLDE  `  ~  ´  ~
+key AE01  1  !  ¹  ¡
+key AE02  2  @  ²  ⅛
+key AE03  3  #  ³  £
+key AE04  4  $  €  ¢
+key AE05  5  %  ½  ⅜
+key AE06  6  ^  ¾  ⅝
+key AE07  7  &  {  ⅞
+key AE08  8  *  [  ™
+key AE09  9  (  ]  ±
+key AE10  0  )  }  °
+key AE11  -  _  \  ¿
+key AE12  =  +  –  —
+key AD01  q  Q  q  Q
+key AD02  w  W  w  W
+key AD03  e  E  ē  Ē
+key AD04  r  R  ŗ  Ŗ
+key AD05  t  T  t  T
+key AD06  y  Y  y  Y
+key AD07  u  U  ū  Ū
+key AD08  i  I  ī  Ī
+key AD09  o  O  ō  Ō
+key AD10  p  P  p  P
+key AD11  [  {  «  “
+key AD12  ]  }  »  ”
+key AC01  a  A  ā  Ā
+key AC02  s  S  š  Š
+key AC03  d  D  d  D
+key AC04  f  F  f  F
+key AC05  g  G  ģ  Ģ
+key AC06  h  H  h  H
+key AC07  j  J  j  J
+key AC08  k  K  ķ  Ķ
+key AC09  l  L  ļ  Ļ
+key AC10  ;  :  ;  :
+key AC11  '  "  “  „
+key BKSL  \  |  `  ˘
+key AB01  z  Z  ž  Ž
+key AB02  x  X  x  X
+key AB03  c  C  č  Č
+key AB04  v  V  v  V
+key AB05  b  B  b  B
+key AB06  n  N  ņ  Ņ
+key AB07  m  M  m  M
+key AB08  ,  <  •  ×
+key AB09  .  >  ·  ÷
+key AB10  /  ?  /  ˙
+key SPCE  space  space  space  space

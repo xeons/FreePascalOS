@@ -47,7 +47,9 @@ uses
   Runtime.Atomic,
   Runtime.LinkedList,
   Runtime.Memory,
+  Runtime.Text,
   Abi.SystemCalls,
+  Memory.KernelHeap,
   Kernel.Threads,
   Kernel.Scheduler,
   Kernel.Events,
@@ -298,50 +300,137 @@ begin
   TestInput.RingCount := 0;
 end;
 
-{ Dead keys of the de and fr layouts, fed straight to the translation. }
+{ A test layout loaded into slot 0, as user mode would: US letters, a
+  dead acute on the key right of 0 (0Dh, with Shift a dead grave), z and
+  y swapped, AltGr+q @, AltGr+Shift+q a capital Omega, and the
+  compositions those accents need. }
+procedure BuildTestLayout(var Table: TAbiKeyboardLayoutTable);
+const
+  Letters: PChar = 'qwertyuiopasdfghjklzxcvbnm';
+  LetterKeys: array[0..25] of Byte = ($10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+    $1E, $1F, $20, $21, $22, $23, $24, $25, $26, $2C, $2D, $2E, $2F, $30, $31, $32);
+var
+  Index: Integer;
+
+  procedure AddComposition(Accent, Base, Composed: LongWord);
+  begin
+    Table.Compositions[Table.CompositionCount].Accent := Accent;
+    Table.Compositions[Table.CompositionCount].Base := Base;
+    Table.Compositions[Table.CompositionCount].Composed := Composed;
+    Inc(Table.CompositionCount);
+  end;
+
+begin
+  FillMemory(@Table, SizeOf(Table), 0);
+  CopyText(@Table.Name[0], 'test', KeyboardLayoutNameCapacity);
+  CopyText(@Table.Description[0], 'Test layout', KeyboardLayoutDescriptionCapacity);
+  for Index := 0 to 25 do
+  begin
+    Table.Keys[LetterKeys[Index]].Levels[0] := Ord(Letters[Index]);
+    Table.Keys[LetterKeys[Index]].Levels[1] := Ord(Letters[Index]) - $20;
+    Table.Keys[LetterKeys[Index]].Flags := KeyFlagCapsLock;
+  end;
+  { QWERTZ: the y key types z and the z key y. }
+  Table.Keys[$15].Levels[0] := Ord('z');
+  Table.Keys[$15].Levels[1] := Ord('Z');
+  Table.Keys[$2C].Levels[0] := Ord('y');
+  Table.Keys[$2C].Levels[1] := Ord('Y');
+  Table.Keys[$10].Levels[2] := Ord('@');
+  Table.Keys[$10].Levels[3] := $3A9;
+  Table.Keys[$0D].Levels[0] := $B4 or KeyDeadFlag;
+  Table.Keys[$0D].Levels[1] := Ord('`') or KeyDeadFlag;
+  Table.Keys[$39].Levels[0] := Ord(' ');
+  Table.Keys[$39].Levels[1] := Ord(' ');
+  AddComposition($B4, Ord('e'), $E9);
+  AddComposition(Ord('`'), Ord('E'), $C8);
+end;
+
+{ Dead keys, the AltGr levels and switching between two loaded layouts,
+  fed straight to the translation. }
 procedure TestDeadKeys;
 const
-  KeyAcute = $0D;       { de: ´, with Shift ` }
-  KeyCircumflexDe = $29;
-  KeyCircumflexFr = $1A; { fr: ^, with Shift ¨ }
+  KeyAcute = $0D;
   KeyE = $12;
-  KeyU = $16;
+  KeyQ = $10;
+  KeyY = $15;
   KeyX = $2D;
   KeySpace = $39;
+  KeyLeftShift = $2A;
+  KeyAlt = $38;
+  KeyTab = $0F;
+  KeyC = $2E;
+  KeyControl = $1D;
 var
-  PreviousLayout: PChar;
+  Table: PAbiKeyboardLayoutTable;
+  PreviousSwitchKeys: LongWord;
 begin
-  PreviousLayout := CurrentKeyboardLayoutName;
   InitializeInputDevice(TestInput);
   InitializeKeyboardState(TestKeys, @TestInput);
+  Table := PAbiKeyboardLayoutTable(AllocateKernelMemory(SizeOf(TAbiKeyboardLayoutTable)));
+  if Table = nil then
+  begin
+    Check(False, 'no memory for the test layout');
+    Exit;
+  end;
+  BuildTestLayout(Table^);
+  Check(LoadKeyboardLayout(0, Table), 'the test layout loads');
+  CopyText(@Table^.Name[0], 'test2', KeyboardLayoutNameCapacity);
+  Table^.Keys[KeyY].Levels[0] := Ord('y');
+  Check(LoadKeyboardLayout(1, Table), 'a second layout loads');
+  FreeKernelMemory(Table);
+  Check(SelectKeyboardLayout('test'), 'the test layout is selected');
 
-  SelectKeyboardLayout('de');
+  PressKey(KeyY);
+  Check(TypedText('z'), 'the layout''s own letter');
   PressKey(KeyAcute);
   PressKey(KeyE);
-  Check(TypedText(#$C3#$A9), 'de: dead acute then e gives e acute');
+  Check(TypedText(#$C3#$A9), 'dead acute then e gives e acute');
   PressShifted(KeyAcute);
   PressShifted(KeyE);
-  Check(TypedText(#$C3#$88), 'de: dead grave then E gives E grave');
-  PressKey(KeyCircumflexDe);
+  Check(TypedText(#$C3#$88), 'dead grave then E gives E grave');
+  PressKey(KeyAcute);
   PressKey(KeySpace);
-  Check(TypedText('^'), 'de: dead circumflex then space gives the accent');
-  PressKey(KeyCircumflexDe);
-  PressKey(KeyCircumflexDe);
-  Check(TypedText('^'), 'de: the dead key twice gives the accent once');
+  Check(TypedText(#$C2#$B4), 'dead acute then space gives the accent');
+  PressKey(KeyAcute);
+  PressKey(KeyAcute);
+  Check(TypedText(#$C2#$B4), 'the dead key twice gives the accent once');
   PressKey(KeyAcute);
   PressKey(KeyX);
-  Check(TypedText(#$C2#$B4'x'), 'de: dead acute then x gives both');
+  Check(TypedText(#$C2#$B4'x'), 'dead acute then x gives both');
+  TranslateKey(TestKeys, KeyAlt, True, False);
+  PressKey(KeyQ);
+  PressShifted(KeyQ);
+  TranslateKey(TestKeys, KeyAlt, True, True);
+  Check(TypedText('@'#$CE#$A9), 'AltGr and AltGr with Shift');
+  TranslateKey(TestKeys, KeyControl, False, False);
+  PressKey(KeyC);
+  TranslateKey(TestKeys, KeyControl, False, True);
+  Check(TypedText(#3), 'Ctrl-C');
 
-  SelectKeyboardLayout('fr');
-  PressKey(KeyCircumflexFr);
-  PressKey(KeyE);
-  Check(TypedText(#$C3#$AA), 'fr: dead circumflex then e gives e circumflex');
-  PressShifted(KeyCircumflexFr);
-  PressKey(KeyU);
-  Check(TypedText(#$C3#$BC), 'fr: dead diaeresis then u gives u diaeresis');
+  PreviousSwitchKeys := KeyboardSwitchKeys;
+  SetKeyboardSwitchKeys(KeyboardSwitchAltShift);
+  TranslateKey(TestKeys, KeyAlt, False, False);
+  TranslateKey(TestKeys, KeyLeftShift, False, False);
+  TranslateKey(TestKeys, KeyLeftShift, False, True);
+  TranslateKey(TestKeys, KeyAlt, False, True);
+  Check(TextIsEqual(CurrentKeyboardLayoutName, 'test2'), 'Alt+Shift moves to the next layout');
+  PressKey(KeyY);
+  Check(TypedText('y'), 'the next layout types');
+  { Alt+Shift with another key is a shortcut (Alt+Shift+Tab): no switch. }
+  TranslateKey(TestKeys, KeyAlt, False, False);
+  TranslateKey(TestKeys, KeyLeftShift, False, False);
+  TranslateKey(TestKeys, KeyTab, False, False);
+  TranslateKey(TestKeys, KeyTab, False, True);
+  TranslateKey(TestKeys, KeyLeftShift, False, True);
+  TranslateKey(TestKeys, KeyAlt, False, True);
+  Check(TextIsEqual(CurrentKeyboardLayoutName, 'test2'), 'Alt+Shift+Tab does not switch');
+  SetKeyboardSwitchKeys(PreviousSwitchKeys);
 
-  SelectKeyboardLayout(PreviousLayout);
-  ReportPassed('dead keys');
+  { Back to the kernel's own US layout, as before the test. }
+  LoadKeyboardLayout(0, nil);
+  LoadKeyboardLayout(1, nil);
+  Check(TextIsEqual(CurrentKeyboardLayoutName, 'us'), 'emptied slots leave the built-in layout');
+  ReportPassed('keyboard layouts');
 end;
 
 procedure RunIoSelfTests;

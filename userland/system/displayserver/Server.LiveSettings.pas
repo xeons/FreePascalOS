@@ -72,6 +72,7 @@ uses
   Windowing.ThemeSettings,
   Windowing.MouseSettings,
   Windowing.KeyboardSettings,
+  Configuration.KeyboardSettings,
   Server.Screen,
   Server.MouseSettings,
   Server.KeyboardSettings,
@@ -148,13 +149,18 @@ begin
   Wanted := Present;
   if Present.Layout = SystemKeyboard.Layout then
     Wanted.Layout := Latest.Layout;
+  if JoinLayoutNames(SwitchListOf(Present)) = JoinLayoutNames(SwitchListOf(SystemKeyboard)) then
+    Wanted.Layouts := Latest.Layouts;
+  if Present.SwitchKeys = SystemKeyboard.SwitchKeys then
+    Wanted.SwitchKeys := Latest.SwitchKeys;
   if Present.RepeatDelay = SystemKeyboard.RepeatDelay then
     Wanted.RepeatDelay := Latest.RepeatDelay;
   if Present.RepeatRate = SystemKeyboard.RepeatRate then
     Wanted.RepeatRate := Latest.RepeatRate;
   SystemKeyboard := Latest;
   if (Wanted.Layout = Present.Layout) and (Wanted.RepeatDelay = Present.RepeatDelay) and
-     (Wanted.RepeatRate = Present.RepeatRate) then
+     (Wanted.RepeatRate = Present.RepeatRate) and (Wanted.SwitchKeys = Present.SwitchKeys) and
+     (JoinLayoutNames(SwitchListOf(Wanted)) = JoinLayoutNames(SwitchListOf(Present))) then
     Exit;
   Server.KeyboardSettings.ChangeKeyboardSettings(Wanted);
   Present := CurrentKeyboardSettings;

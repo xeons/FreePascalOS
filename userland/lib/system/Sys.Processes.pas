@@ -73,6 +73,8 @@ procedure DefaultProcessOptions(out Options: TProcessOptions);
   it as a path if it contains '/'); False (and Path empty) if it is not
   there. }
 function FindProgramPath(const Name: string; out Path: string): Boolean;
+{ True if Path is a file (a program to start, if it may be run). }
+function IsProgramFile(const Path: string): Boolean;
 
 { Starts a program; returns a process handle or a negative error. }
 function StartProgram(Path: PChar; Arguments: PPChar; const Options: TProcessOptions): Int64;

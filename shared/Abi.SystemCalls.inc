@@ -464,13 +464,16 @@ const
   { (SettingsAddress): the keyboards' layout and key repeat, as a
     TAbiKeyboardSettings. }
   CallGetKeyboardSettings = 101;
-  { (SettingsAddress): a new layout and key repeat for every keyboard
-    (the console's and the display server's input alike). Root only;
-    ErrorNotFound for a layout the kernel does not have, the repeat
-    kept within its range. }
+  { (SettingsAddress): a new layout, switching keys and key repeat for
+    every keyboard (the console's and the display server's input alike).
+    Root only; ErrorNotFound for a layout no slot holds
+    (CallLoadKeyboardLayout loads them), ErrorInvalidArgument for
+    switching keys out of range; the repeat is kept within its range. }
   CallSetKeyboardSettings = 102;
-  { (Index, LayoutAddress): the layout numbered Index (from 0) as a
-    TAbiKeyboardLayout; ErrorNotFound after the last. }
+  { (Index, LayoutAddress): the layout in slot Index (from 0) as a
+    TAbiKeyboardLayout; ErrorNotFound for an empty slot or past the last
+    (MaximumKeyboardLayoutSlots). With no slot loaded, slot 0 is the
+    kernel's own US layout. }
   CallDescribeKeyboardLayout = 103;
 
   { 104-124: networking (sockets, interfaces, routes, statistics), in
@@ -1529,7 +1532,8 @@ const
   CallEncryptionRequest = 321;
   { (Code, Level): the character key Code (scan code set 1, below
     KeyCodeExtended) types in the keyboards' layout at Level
-    (KeyLevelPlain, KeyLevelShifted, KeyLevelAltGr): its code point,
+    (KeyLevelPlain, KeyLevelShifted, KeyLevelAltGr,
+    KeyLevelShiftedAltGr): its code point,
     with KeyDeadFlag added for a dead key (an accent typed with the next
     key); 0 if it types nothing there (a modifier, a function key, an
     extended key). What a program shows as a key's name (a game's
@@ -1580,8 +1584,9 @@ const
   { (Request): reads, writes or lists a UEFI variable (a
     TAbiFirmwareVariableRequest, Abi.FirmwareVariables.inc). Root only. }
   CallFirmwareVariable = 331;
+  { 332: CallLoadKeyboardLayout (Abi.KeyboardLayouts.inc). }
 
-  CallCount = 332;
+  CallCount = 333;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -3756,7 +3761,8 @@ type
 
   { CallGetKeyboardSettings and CallSetKeyboardSettings. }
   TAbiKeyboardSettings = record
-    { us, uk, de, fr: see CallDescribeKeyboardLayout. }
+    { The active layout's name (us, de, ...): one of the loaded slots,
+      see CallDescribeKeyboardLayout. }
     Layout: array[0..KeyboardLayoutNameCapacity - 1] of Char;
     { Milliseconds before a held key repeats (MinimumKeyRepeatDelay to
       MaximumKeyRepeatDelay). }
@@ -3764,6 +3770,10 @@ type
     { Characters a second while it repeats (MinimumKeyRepeatRate to
       MaximumKeyRepeatRate). }
     RepeatRate: LongWord;
+    { What moves to the next loaded layout: KeyboardSwitch*. }
+    SwitchKeys: LongWord;
+    { Get only: the active layout's slot. }
+    ActiveSlot: LongWord;
   end;
   PAbiKeyboardSettings = ^TAbiKeyboardSettings;
 
@@ -4092,3 +4102,4 @@ const
 {$include Abi.Gamepads.inc}
 {$include Abi.FirmwareVariables.inc}
 {$include Abi.Disks.inc}
+{$include Abi.KeyboardLayouts.inc}

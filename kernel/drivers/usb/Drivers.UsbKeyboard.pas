@@ -115,7 +115,8 @@ const
   ScanScrollLock = $46;
 
   { HID usage codes 00h-64h as set 1 scan codes (Extended: after E0);
-    0 for keys left out. }
+    0 for keys left out. The international keys past them are in
+    ScanCodeOfUsage. }
   UsageToScanCode: array[0..$64] of Word = (
     0, 0, 0, 0,
     $1E, $30, $2E, $20, $12, $21, $22, $23, $17, $24, $25, $26, $32, $31, $18, $19,  { a-p }
@@ -131,6 +132,12 @@ const
     $45, Extended or $35, $37, $4A, $4E, Extended or $1C,                           { num / * - + enter }
     $4F, $50, $51, $4B, $4C, $4D, $47, $48, $49, $52, $53,                          { keypad 1-9 0 . }
     $56);                                                                           { ISO key }
+
+  { Keypad comma (Brazilian), International1 (Japanese Ro) and
+    International3 (Yen), as a PS/2 keyboard sends them. }
+  UsageKeypadComma = $85;
+  UsageInternational1 = $87;
+  UsageInternational3 = $89;
 
   { The modifier bits, in report order, as scan codes. }
   ModifierScanCodes: array[0..7] of Word = (
@@ -178,6 +185,19 @@ begin
     Exit;
   if TranslateKey(Keyboard^.Keys, Byte(ScanCode), (ScanCode and Extended) <> 0, Released) then
     SetWantedLights(@Keyboard^.Lights, HidLights(KeyboardLights(Keyboard^.Keys)));
+end;
+
+{ The set 1 scan code of HID usage Usage, 0 for keys left out. }
+function ScanCodeOfUsage(Usage: Byte): Word;
+begin
+  case Usage of
+    0..High(UsageToScanCode): Result := UsageToScanCode[Usage];
+    UsageKeypadComma: Result := $7E;
+    UsageInternational1: Result := $73;
+    UsageInternational3: Result := $7D;
+  else
+    Result := 0;
+  end;
 end;
 
 function KeyRepeats(ScanCode: Word): Boolean;
@@ -255,9 +275,9 @@ begin
   for Index := 2 to BootKeyboardReportSize - 1 do
   begin
     Usage := Keyboard^.Previous[Index];
-    if (Usage <= High(UsageToScanCode)) and (Usage <> 0) and not ReportHolds(Report, Usage) then
+    if (Usage <> 0) and not ReportHolds(Report, Usage) then
     begin
-      ScanCode := UsageToScanCode[Usage];
+      ScanCode := ScanCodeOfUsage(Usage);
       if ScanCode = Keyboard^.RepeatScanCode then
         StopRepeat(Keyboard);
       SendKey(Keyboard, ScanCode, True);
@@ -266,9 +286,9 @@ begin
   for Index := 2 to BootKeyboardReportSize - 1 do
   begin
     Usage := Report[Index];
-    if (Usage <= High(UsageToScanCode)) and (Usage <> 0) and not ReportHolds(Keyboard^.Previous, Usage) then
+    if (Usage <> 0) and (ScanCodeOfUsage(Usage) <> 0) and not ReportHolds(Keyboard^.Previous, Usage) then
     begin
-      ScanCode := UsageToScanCode[Usage];
+      ScanCode := ScanCodeOfUsage(Usage);
       SendKey(Keyboard, ScanCode, False);
       { The newest key repeats, as on a PS/2 keyboard. }
       StopRepeat(Keyboard);

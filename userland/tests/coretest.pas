@@ -72,7 +72,8 @@
     * the Control Panel's subsystems: time zones and local times (date,
       timezone), the system settings service (the zone, the clock, the
       volumes and default output kept, refusals), accounts (useradd,
-      usermod, userdel) and the keyboards' layouts (keyboardsettings),
+      usermod, userdel) and the keyboards' layouts (keyboardsettings, the
+      layout files),
     * networking (networktest): loopback ping, UDP and TCP echo over
       loopback (a megabyte through many windows), refused connections,
       waiting on sockets, the network service (DHCP from QEMU on eth0,
@@ -718,7 +719,7 @@ const
     (Command: 'userdel -r tester; grep -c "^tester:" /etc/passwd /etc/group /etc/shadow; test -e /home/tester || echo gone; stat -c %a /etc/shadow /etc/passwd /etc/group'; ExpectedOutput: '/etc/passwd:0'#10'/etc/group:0'#10'/etc/shadow:0'#10'gone'#10'600'#10'644'#10'644'#10; ExpectedStatus: 0),
     { The keyboards' layout and repeat (the kernel's tables; with no
       display server only root changes them); then the service ends. }
-    (Command: 'keyboardsettings; keyboardsettings -l; keyboardsettings -d 250 -s 30 de; keyboardsettings -k 21; keyboardsettings -k 16; keyboardsettings -k 13; su user -c "keyboardsettings fr" 2>&1; keyboardsettings xx 2>&1; keyboardsettings -d 500 -s 11 us; pkill -x systemsettings; echo $?'; ExpectedOutput: 'layout us, repeat delay 500, rate 11'#10'us English (US)'#10'uk English (UK)'#10'de German (QWERTZ)'#10'fr French (AZERTY)'#10'layout de, repeat delay 250, rate 30'#10'key 21 plain z shifted Z altgr -'#10'key 16 plain q shifted Q altgr @'#10'key 13 plain dead '#$C2#$B4' shifted dead ` altgr -'#10'keyboardsettings: cannot change the keyboard settings: Operation not permitted'#10'keyboardsettings: there is no keyboard layout ''xx'' (keyboardsettings -l lists them)'#10'layout us, repeat delay 500, rate 11'#10'0'#10; ExpectedStatus: 0),
+    (Command: 'keyboardsettings; keyboardsettings -l | grep -E ''^(us|uk|de|fr) ''; keyboardsettings -d 250 -s 30 de; keyboardsettings -k 21; keyboardsettings -k 16; keyboardsettings -k 13; su user -c "keyboardsettings fr" 2>&1; keyboardsettings xx 2>&1; keyboardsettings -d 500 -s 11 us; pkill -x systemsettings; echo $?'; ExpectedOutput: 'layout us, repeat delay 500, rate 11'#10'de German'#10'fr French'#10'uk English (UK)'#10'us English (US)'#10'layout de, repeat delay 250, rate 30'#10'key 21 plain z shifted Z altgr '#$E2#$86#$90#10'key 16 plain q shifted Q altgr @'#10'key 13 plain dead '#$C2#$B4' shifted dead ` altgr dead '#$C2#$B8#10'keyboardsettings: cannot change the keyboard settings: Operation not permitted'#10'keyboardsettings: there is no keyboard layout ''xx'' (keyboardsettings -l lists them)'#10'layout us, repeat delay 500, rate 11'#10'0'#10; ExpectedStatus: 0),
 
     { --- a crashing program ends alone: with an unhandled exception
       (coretest has SysUtils, through libcoreutils, so the fault becomes

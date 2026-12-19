@@ -175,6 +175,8 @@ function KernelGetKeyboardSettings(out Settings: TAbiKeyboardSettings): Int64;
 function KernelSetKeyboardSettings(constref Settings: TAbiKeyboardSettings): Int64;
 function KernelDescribeKeyboardLayout(Index: QWord; out Layout: TAbiKeyboardLayout): Int64;
 function KernelDescribeKeyCharacter(Code, Level: QWord): Int64;
+{ Table nil empties the slot. }
+function KernelLoadKeyboardLayout(Slot: QWord; Table: PAbiKeyboardLayoutTable): Int64;
 { Job control: Target is a process id, -group, or 0 for the own group. }
 function KernelStopProcesses(Target: Int64): Int64;
 function KernelContinueProcesses(Target: Int64): Int64;
@@ -732,6 +734,11 @@ end;
 function KernelDescribeKeyCharacter(Code, Level: QWord): Int64;
 begin
   Result := SystemCall(CallDescribeKeyCharacter, Code, Level, 0, 0, 0, 0);
+end;
+
+function KernelLoadKeyboardLayout(Slot: QWord; Table: PAbiKeyboardLayoutTable): Int64;
+begin
+  Result := SystemCall(CallLoadKeyboardLayout, Slot, QWord(Table), 0, 0, 0, 0);
 end;
 
 function KernelCreatePort(Name: PChar): Int64;

@@ -25,7 +25,8 @@
 #   build-in-container.sh release   check's build with everything a release
 #                                   carries: the C toolchain and the C ports,
 #                                   firmware, the content blocker's lists and
-#                                   the PDF CMaps; then the release files in dist/
+#                                   the PDF CMaps; a live boot of the installer
+#                                   image; then the release files in dist/
 #
 # The source is at /source; downloads go to ~/Downloads/sources as on a
 # developer's machine (the workflows keep that folder and the toolchain
@@ -103,6 +104,13 @@ if [ -c /dev/kvm ] && [ -w /dev/kvm ]; then
 fi
 scripts/test-qemu.sh amd64 build/amd64/esp build/amd64/test-disk.img build/amd64/system-disk.img
 end_section
+
+if [ "$mode" = release ]; then
+    section "Installer image (live boot)"
+    make installer-image
+    scripts/test-installer-image.py build/amd64/installer.img
+    end_section
+fi
 
 section "Release files"
 make release-images

@@ -35,7 +35,8 @@
                 double free detection and, unless "fill", a quarantine
                 of freed blocks. It is also the default for user programs
                 that have no HEAP_CHECKS in their environment.
-    fstest, hangdump=SECONDS, keymap=LAYOUT, root=VOLUME: see their units.
+    fstest, hangdump=SECONDS, live, root=VOLUME: see their units (live:
+                Io.LiveMedium).
     netlog=HOST[:PORT] | broadcast[:PORT]
                 The kernel log as UDP datagrams (Network.LogStreaming).
     netshell=PORT
@@ -108,7 +109,10 @@
   User mode reads the line too (CallGetKernelOptions): the service
   manager takes mode=text, mode=graphical or mode=report (the boot mode,
   graphical by default; report writes the hardware report and powers
-  off), and login and the session manager autologin=USER.
+  off), login and the session manager autologin=USER, and the keyboard
+  settings keymap=LAYOUT (Configuration.KeyboardSettings: the layout
+  until one is kept), and firstboot asks the first-boot questions
+  (Sys.FirstBoot) as if the system were not set up yet.
 }
 unit Kernel.Options;
 

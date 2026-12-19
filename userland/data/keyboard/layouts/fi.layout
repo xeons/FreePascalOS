@@ -1,0 +1,62 @@
+# The fi keyboard layout: Finnish.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/fi(classic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout fi
+description Finnish
+
+key TLDE  §  ½  ¼  ¾
+key AE01  1  !  ¡  ¹
+key AE02  2  "  @  ²
+key AE03  3  #  £  ³
+key AE04  4  ¤  $  ¢
+key AE05  5  %  €  º
+key AE06  6  &  ¥  ª
+key AE07  7  /  {  ±
+key AE08  8  (  [  <
+key AE09  9  )  ]  >
+key AE10  0  =  }  °
+key AE11  +  ?  \  ¿
+key AE12  dead-acute  dead-grave  dead-cedilla  dead-ogonek
+key AD01  q  Q  q  Q
+key AD02  w  W  w  W
+key AD03  e  E  €  ¢
+key AD04  r  R  ®
+key AD05  t  T  þ  Þ
+key AD06  y  Y  y  Y
+key AD07  u  U  u  U
+key AD08  i  I  ı  |
+key AD09  o  O  o  O
+key AD10  p  P  ¶
+key AD11  å  Å  œ  Œ
+key AD12  dead-diaeresis  dead-circumflex  dead-tilde  dead-caron
+key AC01  a  A  ə  Ə
+key AC02  s  S  š  Š
+key AC03  d  D  ð  Ð
+key AC04  f  F  f  F
+key AC05  g  G  ŋ  Ŋ
+key AC06  h  H  h  H
+key AC07  j  J  j  J
+key AC08  k  K  ĸ
+key AC09  l  L
+key AC10  ö  Ö  ø  Ø
+key AC11  ä  Ä  æ  Æ
+key BKSL  '  *  dead-caron  dead-breve
+key AB01  z  Z  ž  Ž
+key AB02  x  X  ×  ÷
+key AB03  c  C  ©  ¢
+key AB04  v  V  v  V
+key AB05  b  B  ß  ẞ
+key AB06  n  N  ñ  Ñ
+key AB07  m  M  µ
+key AB08  ,  ;  dead-cedilla  dead-ogonek
+key AB09  .  :  ·  ¬
+key AB10  -  _  U+00AD  dead-macron
+key LSGT  <  >  |  ¦
+key SPCE  space  space  space  U+202F

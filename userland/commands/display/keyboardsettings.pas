@@ -23,7 +23,9 @@
   keyboardsettings -l
   keyboardsettings -k CODE
 
-  LAYOUT                 us, uk, de or fr (-l lists them)
+  LAYOUT                 a layout file's name: us, de, fr, ... (-l
+                         lists them; the keyboard command also sets
+                         layouts to switch between)
   -d, --delay MS         how long a key is held before it repeats: 250
                          to 1000 milliseconds
   -s, --rate N           how fast it then repeats: 2 to 30 a second
@@ -56,20 +58,23 @@ uses
   Abi.SystemCalls,
   Sys.Streams,
   Sys.Keyboard,
+  Sys.KeyboardLayoutFormat,
+  Sys.KeyboardLayoutFiles,
   Util.CommandLine,
   Util.Messages,
   Util.Numbers,
   Windowing.Connection,
   Windowing.KeyboardSettings,
   Configuration.Settings,
-  Configuration.Locations;
+  Configuration.Locations,
+  Configuration.KeyboardSettings;
 
 const
   Usage = 'Usage: keyboardsettings [-r] [-d DELAY] [-s RATE] [LAYOUT]'#10 +
     '       keyboardsettings -l'#10 +
     '       keyboardsettings -k CODE'#10 +
     'Show the keyboards'' layout and key repeat, or change them:'#10 +
-    '  LAYOUT              us, uk, de or fr (-l lists them)'#10 +
+    '  LAYOUT              us, de, fr, ... (-l lists them)'#10 +
     '  -d, --delay MS      250 to 1000 milliseconds before a key repeats'#10 +
     '  -s, --rate N        2 to 30 repeats a second'#10 +
     '  -k, --key CODE      what the key with that scan code types'#10 +
@@ -87,52 +92,20 @@ begin
   FlushStream(StandardOutput);
 end;
 
-function IsKnownLayout(const Name: string): Boolean;
-var
-  Index: Integer;
-  Layout: TKeyboardLayoutDescription;
-begin
-  Index := 0;
-  while DescribeKeyboardLayout(Index, Layout) do
-  begin
-    if Layout.Name = Name then
-      Exit(True);
-    Inc(Index);
-  end;
-  Result := False;
-end;
-
 procedure ListLayouts;
 var
+  Listings: TKeyboardLayoutListings;
   Index: Integer;
-  Layout: TKeyboardLayoutDescription;
 begin
-  Index := 0;
-  while DescribeKeyboardLayout(Index, Layout) do
-  begin
-    PrintStringLine(Layout.Name + ' ' + Layout.Description);
-    Inc(Index);
-  end;
+  Listings := ListKeyboardLayoutFiles;
+  for Index := 0 to High(Listings) do
+    PrintStringLine(Listings[Index].Name + ' ' + Listings[Index].Description);
 end;
 
 function NumberIn(const Text: string; Lowest, Highest: Int64; const What: string): Int64;
 begin
   if not ParseDecimal(Text, Result) or (Result < Lowest) or (Result > Highest) then
     FailWithUsageHint(Format('the %s must be a number from %d to %d', [What, Lowest, Highest]));
-end;
-
-function Utf8OfCodePoint(CodePoint: LongWord): string;
-begin
-  if CodePoint < $80 then
-    Result := Chr(CodePoint)
-  else if CodePoint < $800 then
-    Result := Chr($C0 or (CodePoint shr 6)) + Chr($80 or (CodePoint and $3F))
-  else if CodePoint < $10000 then
-    Result := Chr($E0 or (CodePoint shr 12)) + Chr($80 or ((CodePoint shr 6) and $3F)) +
-      Chr($80 or (CodePoint and $3F))
-  else
-    Result := Chr($F0 or (CodePoint shr 18)) + Chr($80 or ((CodePoint shr 12) and $3F)) +
-      Chr($80 or ((CodePoint shr 6) and $3F)) + Chr($80 or (CodePoint and $3F));
 end;
 
 function KeyLevelText(Code, Level: LongWord): string;
@@ -228,7 +201,10 @@ begin
   if Changing then
   begin
     if CommandLine.OperandCount = 1 then
-      Settings.Layout := Copy(CommandLine.Operands[0], 1, KeyboardLayoutNameCapacity - 1);
+    begin
+      Settings.Layout := CommandLine.Operands[0];
+      Settings.Layouts := nil;
+    end;
     if Delay >= 0 then
       Settings.RepeatDelay := LongWord(Delay);
     if Rate >= 0 then

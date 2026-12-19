@@ -667,6 +667,10 @@ checks.append(('Mouse: the speed chosen reaches the display server',
 # Control Panel's box and in a terminal; then US again.
 click_place(found, 'page-keyboard')
 part, found = wait_for_control_panel('page keyboard', 20)
+# Many layouts: the find box narrows the list to the German ones.
+click_place(found, 'keyboard-find')
+type_on_keyboard('german')
+part, found = wait_for_control_panel('keyboard find german', 20)
 click_place(found, 'keyboard-layout-de')
 click_place(found, 'apply')
 part, found = wait_for_control_panel('applied keyboard layout de', 20)
@@ -695,6 +699,12 @@ typed_in_terminal = run_and_read('cat /tmp/kb')
 part, found = control_panel_part()
 click_place(found, 'page-keyboard')
 time.sleep(1)
+# The find box still says german: US is found again (u, s and a are
+# where they are on US keys on German ones).
+click_place(found, 'keyboard-find')
+press('ctrl-a')
+type_on_keyboard('us')
+part, found = wait_for_control_panel('keyboard find us', 20)
 click_place(found, 'keyboard-layout-us')
 click_place(found, 'apply')
 part, found = wait_for_control_panel('applied keyboard layout us', 20)

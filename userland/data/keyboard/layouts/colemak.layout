@@ -1,0 +1,62 @@
+# The colemak keyboard layout: English (Colemak).
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/us(colemak) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout colemak
+description English (Colemak)
+
+key TLDE  `  ~  dead-tilde  ~
+key AE01  1  !  ¡  ¹
+key AE02  2  @  º  ²
+key AE03  3  #  ª  ³
+key AE04  4  $  ¢  £
+key AE05  5  %  €  ¥
+key AE06  6  ^  ħ  Ħ
+key AE07  7  &  ð  Ð
+key AE08  8  *  þ  Þ
+key AE09  9  (  ‘  “
+key AE10  0  )  ’  ”
+key AE11  -  _  –  —
+key AE12  =  +  ×  ÷
+key AD01  q  Q  ä  Ä
+key AD02  w  W  å  Å
+key AD03  f  F  ã  Ã
+key AD04  p  P  ø  Ø
+key AD05  g  G  dead-ogonek  ~
+key AD06  j  J  đ  Đ
+key AD07  l  L  ł  Ł
+key AD08  u  U  ú  Ú
+key AD09  y  Y  ü  Ü
+key AD10  ;  :  ö  Ö
+key AD11  [  {  «  ‹
+key AD12  ]  }  »  ›
+key AC01  a  A  á  Á
+key AC02  r  R  dead-grave  ~
+key AC03  s  S  ß  ẞ
+key AC04  t  T  dead-acute  dead-doubleacute
+key AC05  d  D  dead-diaeresis  ~
+key AC06  h  H  dead-caron  ~
+key AC07  n  N  ñ  Ñ
+key AC08  e  E  é  É
+key AC09  i  I  í  Í
+key AC10  o  O  ó  Ó
+key AC11  '  "  õ  Õ
+key BKSL  \  |  ~  ~
+key AB01  z  Z  æ  Æ
+key AB02  x  X  dead-circumflex  ~
+key AB03  c  C  ç  Ç
+key AB04  v  V  œ  Œ
+key AB05  b  B  dead-breve  ~
+key AB06  k  K  dead-abovering  ~
+key AB07  m  M  dead-macron  ~
+key AB08  ,  <  dead-cedilla  ~
+key AB09  .  >  dead-abovedot  ~
+key AB10  /  ?  ¿  ~
+key LSGT  -  _  –  —
+key SPCE  space  space  space  U+00A0

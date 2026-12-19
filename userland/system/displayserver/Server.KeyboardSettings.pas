@@ -17,38 +17,56 @@
 }
 
 {
-  The keyboards' layout and key repeat, for whoever sits at the screen.
+  The keyboards' layouts, switching keys and key repeat, for whoever sits
+  at the screen.
 
-  Keys become characters in the kernel, which keeps the layout and the
-  repeat for every keyboard and lets only root change them (Sys.Keyboard).
-  The server runs as root and changes them for any program
-  (RequestSetKeyboardSettings), as it does the mouse's settings: the
-  session manager gives it each user's when they log in and the system's
-  when they log off (Windowing.KeyboardSettings), and the server starts
-  with the system's (Server.RememberedSettings). The characters in the
-  key events the server passes on are typed with the new layout from
-  the next key on.
+  Keys become characters in the kernel, which keeps the layouts and the
+  repeat for every keyboard and lets only root change them (Sys.Keyboard,
+  which reads the layout files). The server runs as root and changes them
+  for any program (RequestSetKeyboardSettings), as it does the mouse's
+  settings: the session manager gives it each user's when they log in
+  and the system's when they log off (Windowing.KeyboardSettings), and
+  the server starts with the system's (Server.RememberedSettings). The
+  characters in the key events the server passes on are typed with the
+  new layout from the next key on.
+
+  When the switching keys move to another layout the kernel says so (an
+  input event); the server tells the shell, whose taskbar shows the
+  layout (EventKeyboardSettings), and prints "displayserver: keyboard
+  layout NAME (switched)".
 }
 unit Server.KeyboardSettings;
 
 {$mode objfpc}
+{$H+}
 
 interface
 
 uses
   Sys.Keyboard;
 
-{ Gives the kernel new settings. A layout the kernel does not have
-  leaves the layout as it is (the repeat is still taken). }
+{ Gives the kernel new settings. A layout without a file leaves the
+  layout as it is (the repeat is still taken). }
 procedure ChangeKeyboardSettings(const Settings: TKeyboardSettings);
 { What the kernel has now. }
 function CurrentKeyboardSettings: TKeyboardSettings;
+{ The switching keys moved to another layout: tells the shell. }
+procedure KeyboardLayoutSwitched;
 
 implementation
 
 uses
   Abi.SystemCalls,
-  Runtime.Text;
+  Sys.Streams,
+  Windowing.Protocol,
+  Windowing.KeyboardSettings,
+  Server.Shell;
+
+procedure Say(const Text: string);
+begin
+  WriteString(StandardOutput, 'displayserver: ' + Text + #10);
+  FlushStream(StandardOutput);
+end;
 
 function CurrentKeyboardSettings: TKeyboardSettings;
 begin
@@ -58,14 +76,29 @@ end;
 procedure ChangeKeyboardSettings(const Settings: TKeyboardSettings);
 var
   KeptLayout: TKeyboardSettings;
+  Problem: string;
 begin
-  if SetKeyboardSettings(Settings) = ErrorNotFound then
+  if SetKeyboardSettings(Settings, Problem) = ErrorNotFound then
   begin
     KeptLayout := CurrentKeyboardSettings;
     KeptLayout.RepeatDelay := Settings.RepeatDelay;
     KeptLayout.RepeatRate := Settings.RepeatRate;
     SetKeyboardSettings(KeptLayout);
   end;
+  if Problem <> '' then
+    Say('keyboard layouts: ' + Problem);
+end;
+
+procedure KeyboardLayoutSwitched;
+var
+  Message: TWindowMessage;
+  Settings: TKeyboardSettings;
+begin
+  Settings := CurrentKeyboardSettings;
+  Say('keyboard layout ' + Settings.Layout + ' (switched)');
+  Message := NewMessage(EventKeyboardSettings, 0);
+  PutKeyboardSettings(Message, Settings);
+  SendToShell(Message);
 end;
 
 end.

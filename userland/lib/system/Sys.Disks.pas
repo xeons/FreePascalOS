@@ -84,6 +84,9 @@ type
       (0FC63DAF-8483-4772-8E79-3D69D8477DE4); empty otherwise. What
       /etc/fstab's PARTUUID= and the kernel option rootpartition= name. }
     PartitionGuid: string;
+    { The live system's medium (kernel option live): not a place to
+      install to. }
+    IsLiveMedium: Boolean;
   end;
   TDiskInformationArray = array of TDiskInformation;
 
@@ -181,6 +184,7 @@ begin
   Information.IsInUse := (Raw.Flags and DiskFlagInUse) <> 0;
   if (Raw.Flags and DiskFlagPartitionGuid) <> 0 then
     Information.PartitionGuid := FirmwareGuidToText(TFirmwareGuid(Raw.PartitionGuid));
+  Information.IsLiveMedium := (Raw.Flags and DiskFlagLiveMedium) <> 0;
 end;
 
 function DescribeHandle(Handle: Int64; out Information: TDiskInformation): LongInt;

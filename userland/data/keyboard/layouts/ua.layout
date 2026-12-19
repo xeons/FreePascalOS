@@ -1,0 +1,62 @@
+# The ua keyboard layout: Ukrainian.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/ua(basic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout ua
+description Ukrainian
+
+key TLDE  '  ʼ  U+0301  ~
+key AE01  1  !  ¹
+key AE02  2  "  ²  ’
+key AE03  3  №  §  ₴
+key AE04  4  ;  $  €
+key AE05  5  %  °
+key AE06  6  :  <
+key AE07  7  ?  >
+key AE08  8  *  •
+key AE09  9  (  [  {
+key AE10  0  )  ]  }
+key AE11  -  _  —  –
+key AE12  =  +  ≠  ±
+key AD01  й  Й  ј  Ј
+key AD02  ц  Ц  џ  Џ
+key AD03  у  У  ў  Ў
+key AD04  к  К  ®
+key AD05  е  Е  ё  Ё
+key AD06  н  Н  њ  Њ
+key AD07  г  Г  ґ  Ґ
+key AD08  ш  Ш
+key AD09  щ  Щ
+key AD10  з  З
+key AD11  х  Х
+key AD12  ї  Ї  ъ  Ъ
+key AC01  ф  Ф
+key AC02  і  І  ы  Ы
+key AC03  в  В
+key AC04  а  А
+key AC05  п  П
+key AC06  р  Р
+key AC07  о  О
+key AC08  л  Л  љ  Љ
+key AC09  д  Д  ђ  Ђ
+key AC10  ж  Ж
+key AC11  є  Є  э  Э
+key BKSL  ґ  Ґ  \  |
+key AB01  я  Я
+key AB02  ч  Ч  ћ  Ћ
+key AB03  с  С  ©
+key AB04  м  М
+key AB05  и  И
+key AB06  т  Т  ™
+key AB07  ь  Ь
+key AB08  б  Б  «  „
+key AB09  ю  Ю  »  “
+key AB10  .  ,  /  …
+key LSGT  /  |
+key SPCE  space  space

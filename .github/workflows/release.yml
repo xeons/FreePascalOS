@@ -4,9 +4,10 @@
 # already released is refused, so bump it first. The run builds
 # everything a release carries (the C toolchain and C ports, firmware,
 # the content blocker's lists, the PDF CMaps), boots the result under
-# QEMU to run coretest, and makes a draft release vX.Y.Z of the commit
-# with the USB image and its checksum. Nothing is public, and no tag
-# exists, until the draft is published on GitHub.
+# QEMU to run coretest and the installer image's live boot, and makes a
+# draft release vX.Y.Z of the commit with the USB image, the installer
+# image and their checksums. Nothing is public, and no tag exists, until
+# the draft is published on GitHub.
 name: Release
 
 on:

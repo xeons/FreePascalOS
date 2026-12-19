@@ -34,13 +34,13 @@ ORDER = [
     'toolchain', 'boot', 'kernel-memory', 'scheduling',
     'clock-power-processors', 'interrupts-acpi', 'io', 'file-systems', 'disks-partitioning', 'installer',
     'processes', 'process-control', 'services-settings', 'userland',
-    'c-library', 'terminals', 'display', '../Graphics', 'controls',
+    'c-library', 'terminals', 'keyboard-layouts', 'display', '../Graphics', 'controls',
     'applications', 'sound', 'media', 'networking', 'network-drivers',
     'wireless', 'tls-quic-http', 'ssh', 'compression-archives',
     'ports-packages', '../Lazarus', 'javascript-wasm', 'document-formats', 'pdf',
     'web-engine', 'web-script-bindings', 'web-memory', 'web-workers-storage', 'web-layout', 'web-painting',
     'web-layout-testing', 'browser', 'libretro-cores', 'aarch64',
-    'diagnostics', 'real-hardware',
+    'diagnostics', 'real-hardware', 'installer-image',
 ]
 
 

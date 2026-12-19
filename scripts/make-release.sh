@@ -18,24 +18,27 @@
 #
 # Packs the release files into dist/ (make release-images):
 #
-#   make-release.sh <version> <usb-image> <output-directory>
+#   make-release.sh <version> <usb-image> <installer-image> <output-directory>
 #
-#   FreePascalOS-<version>-amd64-usb.img.xz   the USB stick image (make usb-image):
-#                                              boots a UEFI PC or QEMU, system volume included
-#   SHA256SUMS                                 the files' SHA-256 checksums
+#   FreePascalOS-<version>-amd64-usb.img.xz        the USB stick image (make usb-image):
+#                                                   boots a UEFI PC or QEMU, system volume included
+#   FreePascalOS-<version>-amd64-installer.img.xz  the installer image (make installer-image):
+#                                                   a live system that installs FreePascalOS
+#   SHA256SUMS                                      the files' SHA-256 checksums
 #
-# The image is sparse; xz keeps the holes out of the download. Write it with
+# The images are sparse; xz keeps the holes out of the download. Write one with
 #   xz -dc FreePascalOS-<version>-amd64-usb.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync
 
 set -euo pipefail
 
-if [ $# -ne 3 ]; then
-    echo "usage: make-release.sh <version> <usb-image> <output-directory>" >&2
+if [ $# -ne 4 ]; then
+    echo "usage: make-release.sh <version> <usb-image> <installer-image> <output-directory>" >&2
     exit 2
 fi
 version=$1
 usb_image=$2
-output=$3
+installer_image=$3
+output=$4
 
 case "$version" in
     [0-9]*.[0-9]*.[0-9]*) ;;
@@ -43,9 +46,15 @@ case "$version" in
 esac
 
 mkdir -p "$output"
-name="FreePascalOS-$version-amd64-usb.img.xz"
-xz -T0 -6 -c "$usb_image" > "$output/$name.part"
-mv "$output/$name.part" "$output/$name"
-(cd "$output" && sha256sum "$name" > SHA256SUMS)
+names=()
+for pair in "usb:$usb_image" "installer:$installer_image"; do
+    kind=${pair%%:*}
+    image=${pair#*:}
+    name="FreePascalOS-$version-amd64-$kind.img.xz"
+    xz -T0 -6 -c "$image" > "$output/$name.part"
+    mv "$output/$name.part" "$output/$name"
+    names+=("$name")
+done
+(cd "$output" && sha256sum "${names[@]}" > SHA256SUMS)
 echo "release files in $output:"
 ls -l "$output"

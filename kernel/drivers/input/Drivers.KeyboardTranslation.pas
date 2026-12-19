@@ -27,12 +27,19 @@
 
   Characters follow the layout (Drivers.KeyboardLayouts): Shift and Caps
   Lock for capitals, AltGr (the right Alt key) for the third character
-  of a key, Ctrl with a letter for control characters (Ctrl-C is 3), dead
-  keys putting their accent on the next letter, and the arrow, Home, End,
+  of a key and AltGr with Shift for the fourth, Ctrl with a letter for
+  control characters (Ctrl-C is 3; on a Cyrillic or Greek layout the US
+  layout's letter of the key), dead keys putting their accent on the
+  next letter, and the arrow, Home, End,
   Insert and Delete keys as the escape sequences a terminal sends
   (ESC [ A, ...). With Num Lock on the numeric keypad gives digits, with
   it off the cursor and editing keys printed on it. Characters beyond
   ASCII go out in UTF-8, as bytes of the keyboard's input device.
+
+  The switching keys (SetKeyboardSwitchKeys: Alt+Shift, Ctrl+Shift or
+  Super+Space) make the next loaded layout the active one, for every
+  keyboard, and report it as an input event (InputEventKeyboardLayout)
+  so the display server can show it.
 
   Every press and release is also an input event (Io.InputEvents): its
   key code, the modifiers, and the character it typed. While a program
@@ -75,6 +82,9 @@ type
     Source: Word;
     TypedCharacter: LongWord;
     SendingSequence: Boolean;
+    { Alt+Shift (or Ctrl+Shift) is held with no other key pressed since:
+      letting go of one of them switches the layout. }
+    SwitchArmed: Boolean;
   end;
 
 procedure InitializeKeyboardState(out State: TKeyboardState; Input: PInputDevice);
@@ -82,6 +92,11 @@ procedure InitializeKeyboardState(out State: TKeyboardState; Input: PInputDevice
   changed the locks (the keyboard's lights should follow). }
 function TranslateKey(var State: TKeyboardState; Code: Byte; Extended, Released: Boolean): Boolean;
 function KeyboardLights(const State: TKeyboardState): Byte;
+
+{ What moves to the next layout (KeyboardSwitch*); False for a value out
+  of range. }
+function SetKeyboardSwitchKeys(Keys: LongWord): Boolean;
+function KeyboardSwitchKeys: LongWord;
 
 implementation
 
@@ -110,6 +125,23 @@ const
   { The numeric keypad, 0x47-0x53, with Num Lock on. }
   KeypadDigits: array[ScanFirstKeypad..ScanLastKeypad] of Char = (
     '7', '8', '9', '-', '4', '5', '6', '+', '1', '2', '3', '0', '.');
+  ScanSpace = $39;
+
+var
+  SwitchKeys: LongWord = KeyboardSwitchAltShift;
+
+function SetKeyboardSwitchKeys(Keys: LongWord): Boolean;
+begin
+  if Keys > KeyboardSwitchLast then
+    Exit(False);
+  SwitchKeys := Keys;
+  Result := True;
+end;
+
+function KeyboardSwitchKeys: LongWord;
+begin
+  Result := SwitchKeys;
+end;
 
 procedure InitializeKeyboardState(out State: TKeyboardState; Input: PInputDevice);
 begin
@@ -247,17 +279,40 @@ var
 begin
   Result := 0;
   if State.AltGrPressed then
-    Result := LayoutCharacter(Code, LevelAltGr);
+  begin
+    UseShifted := State.ShiftPressed;
+    if State.CapsLockOn and KeyIsCapsLockable(Code, True) then
+      UseShifted := not UseShifted;
+    if UseShifted then
+      Result := LayoutCharacter(Code, LevelShiftedAltGr);
+    { A key without a fourth level gives its third. }
+    if Result = 0 then
+      Result := LayoutCharacter(Code, LevelAltGr);
+  end;
   if Result <> 0 then
     Exit;
   { Caps Lock works like Shift, for letters only. }
   UseShifted := State.ShiftPressed;
-  if State.CapsLockOn and KeyIsCapsLockable(Code) then
+  if State.CapsLockOn and KeyIsCapsLockable(Code, False) then
     UseShifted := not UseShifted;
   if UseShifted then
     Result := LayoutCharacter(Code, LevelShifted)
   else
     Result := LayoutCharacter(Code, LevelPlain);
+end;
+
+{ Ctrl's control character for the key, 0 if none: from the layout's
+  character, or on a non-Latin layout from the US layout's letter. }
+function ControlCharacterOfKey(Code: Byte; CodePoint: LongWord): LongWord;
+begin
+  if ActiveLayoutIsNonLatin and (CodePoint >= $80) then
+    CodePoint := LatinCharacter(Code);
+  if (CodePoint >= Ord('a')) and (CodePoint <= Ord('z')) then
+    Result := CodePoint - Ord('a') + 1
+  else if (CodePoint >= Ord('@')) and (CodePoint <= Ord('_')) then
+    Result := CodePoint - Ord('@')
+  else
+    Result := 0;
 end;
 
 procedure HandleCharacterKey(var State: TKeyboardState; Code: Byte);
@@ -287,11 +342,8 @@ begin
   if State.ControlPressed then
   begin
     { Ctrl with a letter (or @[\]^_) gives the control character. }
-    if (CodePoint >= Ord('a')) and (CodePoint <= Ord('z')) then
-      CodePoint := CodePoint - Ord('a') + 1
-    else if (CodePoint >= Ord('@')) and (CodePoint <= Ord('_')) then
-      CodePoint := CodePoint - Ord('@')
-    else
+    CodePoint := ControlCharacterOfKey(Code, CodePoint);
+    if CodePoint = 0 then
       Exit;
     FlushPendingAccent(State);
     DeliverCodePoint(State, CodePoint);
@@ -356,10 +408,103 @@ end;
 function TranslateKeyCharacters(var State: TKeyboardState; Code: Byte; Extended, Released: Boolean): Boolean;
 forward;
 
+procedure ReportLayoutChange(var State: TKeyboardState; Slot: LongWord);
+var
+  Event: TAbiInputEvent;
+begin
+  FillMemory(@Event, SizeOf(Event), 0);
+  Event.Kind := InputEventKeyboardLayout;
+  Event.Source := State.Source;
+  Event.Code := Slot;
+  Event.Modifiers := ModifiersOf(State);
+  AddInputEvent(Event);
+end;
+
+{ True when the key just pressed completes the switching keys: the
+  other one of the pair is held, nothing else is. }
+function CompletesSwitchKeys(const State: TKeyboardState; Code: Byte; Extended: Boolean): Boolean;
+var
+  IsShift: Boolean;
+begin
+  IsShift := not Extended and ((Code = ScanLeftShift) or (Code = ScanRightShift));
+  case SwitchKeys of
+    KeyboardSwitchAltShift:
+      Result := not State.ControlPressed and not State.AltGrPressed and not State.SuperPressed and
+        ((IsShift and State.AltPressed) or (not Extended and (Code = ScanAlt) and State.ShiftPressed));
+    KeyboardSwitchControlShift:
+      Result := not State.AltPressed and not State.AltGrPressed and not State.SuperPressed and
+        ((IsShift and State.ControlPressed) or ((Code = ScanControl) and State.ShiftPressed));
+    KeyboardSwitchSuperSpace:
+      Result := not Extended and (Code = ScanSpace) and State.SuperPressed and not State.ShiftPressed and
+        not State.ControlPressed and not State.AltPressed;
+  else
+    Result := False;
+  end;
+end;
+
+{ True if the key is one of the pair the switching keys are made of
+  (Shift, and Alt or Ctrl). }
+function IsSwitchModifier(Code: Byte; Extended: Boolean): Boolean;
+begin
+  if Extended then
+    Exit(False);
+  case SwitchKeys of
+    KeyboardSwitchAltShift:
+      Result := (Code = ScanLeftShift) or (Code = ScanRightShift) or (Code = ScanAlt);
+    KeyboardSwitchControlShift:
+      Result := (Code = ScanLeftShift) or (Code = ScanRightShift) or (Code = ScanControl);
+  else
+    Result := False;
+  end;
+end;
+
+{ Moves to the next layout when the switching keys are done; True if it
+  did (a Space that switched types nothing). Super+Space switches as the
+  Space goes down. Alt+Shift and Ctrl+Shift switch when one of the two
+  is let go with no other key pressed meanwhile, so Alt+Shift+Tab and
+  Ctrl+Shift+a key stay what they are. }
+procedure SwitchLayout(var State: TKeyboardState);
+begin
+  State.PendingAccent := 0;
+  ReportLayoutChange(State, SelectNextKeyboardLayout);
+end;
+
+function HandleSwitchKeys(var State: TKeyboardState; Code: Byte; Extended, Released: Boolean): Boolean;
+begin
+  Result := False;
+  if Released then
+  begin
+    if State.SwitchArmed and IsSwitchModifier(Code, Extended) then
+    begin
+      State.SwitchArmed := False;
+      SwitchLayout(State);
+      Result := True;
+    end;
+    Exit;
+  end;
+  if not CompletesSwitchKeys(State, Code, Extended) then
+  begin
+    { Another key: what is held is a shortcut, not a switch. }
+    if not IsSwitchModifier(Code, Extended) then
+      State.SwitchArmed := False;
+    Exit;
+  end;
+  if SwitchKeys = KeyboardSwitchSuperSpace then
+  begin
+    SwitchLayout(State);
+    Result := True;
+  end
+  else
+    State.SwitchArmed := True;
+end;
+
 function TranslateKey(var State: TKeyboardState; Code: Byte; Extended, Released: Boolean): Boolean;
 begin
   State.TypedCharacter := 0;
-  Result := TranslateKeyCharacters(State, Code, Extended, Released);
+  if HandleSwitchKeys(State, Code, Extended, Released) and (Code = ScanSpace) then
+    Result := False
+  else
+    Result := TranslateKeyCharacters(State, Code, Extended, Released);
   { E0 2A and E0 B6 are fake shifts some keys send, not keys. }
   if not (Extended and ((Code = ScanLeftShift) or (Code = ScanRightShift))) then
     ReportKeyEvent(State, Code, Extended, Released);

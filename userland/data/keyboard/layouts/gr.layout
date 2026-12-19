@@ -1,0 +1,62 @@
+# The gr keyboard layout: Greek.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/gr(basic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout gr
+description Greek
+
+key TLDE  `  ~  ―
+key AE01  1  !  •  ¹
+key AE02  2  @  ½  ²
+key AE03  3  #  £  ³
+key AE04  4  $  ¼  ¾
+key AE05  5  %  €  ‰
+key AE06  6  ^  ϰ  ¶
+key AE07  7  &  ϗ  Ϗ
+key AE08  8  *  ₯  ¤
+key AE09  9  (  ¦  ‘
+key AE10  0  )  °  ’
+key AE11  -  _  ±
+key AE12  =  +
+key AD01  ;  :  ·
+key AD02  ς  Σ  ϛ  Ϛ
+key AD03  ε  Ε  €  ϵ
+key AD04  ρ  Ρ  ®  ϱ
+key AD05  τ  Τ
+key AD06  υ  Υ  ϒ  ¥
+key AD07  θ  Θ  ϑ  ϴ
+key AD08  ι  Ι  ͻ  Ͻ
+key AD09  ο  Ο  ϙ  Ϙ
+key AD10  π  Π  ϡ  Ϡ
+key AD11  [  {  dead-tilde  dead-macron
+key AD12  ]  }  -  dead-breve
+key AC01  α  Α
+key AC02  σ  Σ  §
+key AC03  δ  Δ  ↓  ↑
+key AC04  φ  Φ  ϕ  Φ
+key AC05  γ  Γ  ϝ  Ϝ
+key AC06  η  Η  ϳ  Ϳ
+key AC07  ξ  Ξ  ͼ  Ͼ
+key AC08  κ  Κ  ϟ  Ϟ
+key AC09  λ  Λ  ϲ  Ϲ
+key AC10  dead-acute  dead-diaeresis  dead-acute
+key AC11  '  "  dead-grave
+key BKSL  \  |  ¬
+key AB01  ζ  Ζ  ͽ  Ͽ
+key AB02  χ  Χ  →  ←
+key AB03  ψ  Ψ  ©
+key AB04  ω  Ω  ϖ
+key AB05  β  Β  ϐ
+key AB06  ν  Ν  ʹ  ͵
+key AB07  μ  Μ  ϻ  Ϻ
+key AB08  ,  <  «  …
+key AB09  .  >  »  ·
+key AB10  /  ?
+key LSGT  «  »
+key SPCE  space  space

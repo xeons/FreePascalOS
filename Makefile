@@ -210,7 +210,12 @@
 #                   (build/toolchain/llvm; optional, long)
 #   make image      Build a GPT disk image that can be written to a USB stick
 #   make version    Print the system's version (shared/SystemVersion.pas)
-#   make release-images  The release files in dist/: the USB image (xz) and SHA256SUMS
+#   make release-images  The release files in dist/: the USB and installer images (xz)
+#                   and SHA256SUMS
+#   make installer-image  The installer image (build/ARCH/installer.img): a live
+#                   system that installs FreePascalOS, for a USB stick
+#   make installer-image-test  Boot the installer image as a USB disk beside an
+#                   internal disk (live user, installer started, nothing written)
 #   make font       Regenerate the console font include from a PSF font
 #   make update-fonts  Refresh the outline fonts in userland/data/fonts from the
 #                   build machine's font packages (scripts/fonts.list)
@@ -348,7 +353,7 @@ LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
-	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test formatting-qemu-test firmware-variables-qemu-test install-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
@@ -571,6 +576,22 @@ filter-lists:
 usb-image: esp $(SYSTEM_DISK)
 	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
 
+# The installer image (docs/architecture/installer-image.md): a USB stick
+# image that boots a live system (kernel option live: every write goes
+# to memory, the machine's disks are not mounted) with the live user
+# logged in and the installer started, a package cache of the system
+# disk's ports and the boot files to install. scripts/test-installer-image.py
+# boots it as a USB disk beside an internal disk (make installer-image-test).
+INSTALLER_IMAGE := $(BUILD_DIRECTORY)/installer.img
+
+.PHONY: installer-image installer-image-test
+installer-image: esp $(SYSTEM_DISK)
+	scripts/make-installer-image.sh $(ESP_DIRECTORY) $(USER_BUILD_DIRECTORY) $(PORTS_BUILD_DIRECTORY) \
+		$(INSTALLER_IMAGE)
+
+installer-image-test: installer-image
+	scripts/test-installer-image.py $(INSTALLER_IMAGE)
+
 # The system's version (shared/SystemVersion.pas) and the release files
 # made from it in dist/: the USB image compressed, with its checksum
 # (scripts/make-release.sh; the GitHub release workflow publishes them).
@@ -580,8 +601,8 @@ SYSTEM_VERSION := $(shell sed -n "s/^  SystemVersionText = '\(.*\)';/\1/p" share
 version:
 	@echo $(SYSTEM_VERSION)
 
-release-images: usb-image
-	scripts/make-release.sh $(SYSTEM_VERSION) $(USB_IMAGE) dist
+release-images: usb-image installer-image
+	scripts/make-release.sh $(SYSTEM_VERSION) $(USB_IMAGE) $(INSTALLER_IMAGE) dist
 
 # Downloads the graphics firmware of scripts/gpu-firmware.list from
 # linux-firmware into ~/Downloads/sources/linux-firmware (not into the
@@ -758,7 +779,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -767,6 +788,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-responsiveness.sh $(ARCH) $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-topology.sh $(ESP_DIRECTORY)
 	scripts/test-input.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-keyboard-layouts.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-clock-sources.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -783,6 +805,8 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-libretro-cores.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	$(MAKE) installer-image
+	scripts/test-installer-image.py $(INSTALLER_IMAGE)
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # The architecture notes' index (docs/Architecture.md) lists every section
@@ -2275,6 +2299,25 @@ formatting-test: $(FORMATTING_TEST)
 		{ cat build/tools/formatting-test.out; echo "FORMATTING TEST FAILED"; exit 1; }
 	@echo "FORMATTING TEST PASSED: $$(tail -n 1 build/tools/formatting-test.out)"
 
+# The keyboard layout files of userland/data/keyboard/layouts and their
+# tables (Sys.KeyboardLayoutFormat, Sys.KeyboardLayoutTables) on the
+# host: every file parses and resolves, chosen keys type what they should
+# through a model of the kernel's translation, the parser's refusals.
+KEYBOARD_LAYOUT_TEST := build/tools/KeyboardLayoutTest
+KEYBOARD_LAYOUT_TEST_UNITS := build/tools/keyboard-layout-units
+
+$(KEYBOARD_LAYOUT_TEST): tools/KeyboardLayoutTest/KeyboardLayoutTest.pas userland/lib/system/Sys.KeyboardLayoutFormat.pas \
+		userland/lib/system/Sys.KeyboardLayoutTables.pas userland/lib/system/Sys.KeyboardCompositionData.pas \
+		shared/Abi.SystemCalls.pas shared/Abi.SystemCalls.inc shared/Abi.KeyboardLayouts.inc
+	@mkdir -p $(KEYBOARD_LAYOUT_TEST_UNITS)
+	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fishared -Fushared -Fuuserland/lib/system -FU$(KEYBOARD_LAYOUT_TEST_UNITS) -o$@ $<
+
+
+keyboard-layout-test: $(KEYBOARD_LAYOUT_TEST)
+	@$(KEYBOARD_LAYOUT_TEST) userland/data/keyboard/layouts > build/tools/keyboard-layout-test.out || \
+		{ grep FAIL build/tools/keyboard-layout-test.out; echo "KEYBOARD LAYOUT TEST FAILED"; exit 1; }
+	@echo "KEYBOARD LAYOUT TEST PASSED"
+
 # Sys.LoadOptions, the UEFI boot entries bootentries reads and writes,
 # on the host.
 BOOT_ENTRIES_TEST := build/tools/BootEntriesTest
@@ -2289,6 +2332,13 @@ boot-entries-test: $(BOOT_ENTRIES_TEST)
 	@$(BOOT_ENTRIES_TEST) > build/tools/boot-entries-test.out || \
 		{ grep FAIL build/tools/boot-entries-test.out; echo "BOOT ENTRIES TEST FAILED"; exit 1; }
 	@echo "BOOT ENTRIES TEST PASSED"
+
+# Keyboard layouts in the system (scripts/test-keyboard-layouts.py):
+# keymap=de loads the German layout file at boot, keys typed through
+# QEMU's PS/2 keyboard give German characters (dead keys, AltGr), Alt+Shift
+# goes on to Russian, keyboard list/key/check.
+keyboard-layout-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-keyboard-layouts.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # mkfs in the system: an image file and a blank disk made ext4, FAT32
 # and exFAT, mounted by the system's own drivers, files written and read

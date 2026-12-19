@@ -146,6 +146,7 @@ uses
   FileSystem.Mounts,
   FileSystem.Watches,
   Io.BlockCache,
+  Io.LiveMedium,
   FileSystem.Fat,
   FileSystem.ExFat,
   FileSystem.Ext,
@@ -531,7 +532,8 @@ begin
     Device := BlockDeviceAt(DeviceIndex);
     if (not BlockDeviceIsPartition(Device)) and DiskHasPartitions(Device) then
       Continue;
-    MountVolume(Device);
+    if MayMountAutomatically(Device) then
+      MountVolume(Device);
   end;
 end;
 
@@ -543,14 +545,15 @@ begin
   Result := 0;
   if not DiskHasPartitions(Disk) then
   begin
-    if MountVolume(Disk) <> nil then
+    if MayMountAutomatically(Disk) and (MountVolume(Disk) <> nil) then
       Inc(Result);
     Exit;
   end;
   for DeviceIndex := 0 to BlockDeviceCount - 1 do
   begin
     Device := BlockDeviceAt(DeviceIndex);
-    if (Device <> nil) and (Device^.Parent = Disk) and (MountVolume(Device) <> nil) then
+    if (Device <> nil) and (Device^.Parent = Disk) and MayMountAutomatically(Device) and
+       (MountVolume(Device) <> nil) then
       Inc(Result);
   end;
 end;

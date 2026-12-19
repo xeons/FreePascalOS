@@ -32,7 +32,8 @@
   off, or when the desktop ended by itself and the rest went the same
   way - the login window comes back. The kernel option autologin=USER
   logs USER in without asking for the first session of a boot (after
-  logging off, the window asks).
+  logging off, the window asks). A system not set up yet
+  (Sys.FirstBoot) is set up first (Session.FirstBoot).
 
   Asked to end itself (its service stopped, the system shutting down),
   it ends the user's session the same way first (telling the programs
@@ -69,8 +70,8 @@
 
   Its units are in userland/system/sessionmanager: Session.LoginWindow,
   Session.UserSession, Session.UserSettings, Session.LockWindow,
-  Session.ScreenLock, Session.Suspend, Session.Requests and
-  Session.Report.
+  Session.ScreenLock, Session.Suspend, Session.Requests,
+  Session.FirstBoot and Session.Report.
 }
 program sessionmanager;
 
@@ -89,6 +90,7 @@ uses
   Windowing.Connection,
   Windowing.EndRequests,
   Windowing.Windows,
+  Session.FirstBoot,
   Session.LoginWindow,
   Session.Report,
   Session.Requests,
@@ -109,6 +111,7 @@ type
     procedure SessionEnded(ExitCode: LongInt);
     function StartSessionOf(const Name: string): Boolean;
     procedure EndRequested(Reason: LongWord);
+    procedure LogInOrAsk;
   public
     constructor Create;
     { Logs the automatic user in, or asks. }
@@ -182,6 +185,13 @@ begin
 end;
 
 procedure TSessionManager.Start;
+begin
+  { A system not set up yet asks its questions first (Session.FirstBoot). }
+  if not StartFirstBootSetup(@LogInOrAsk) then
+    LogInOrAsk;
+end;
+
+procedure TSessionManager.LogInOrAsk;
 var
   AutomaticName: string;
 begin

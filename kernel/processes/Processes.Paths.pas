@@ -96,6 +96,7 @@ uses
   FileSystem.Types,
   FileSystem.Volumes,
   Io.PartitionGuids,
+  Io.LiveMedium,
   Debug.Output,
   Drivers.RamDisk;
 
@@ -174,6 +175,18 @@ begin
       Exit(True);
     end;
   end;
+
+  { A live system runs from its own volume (Io.LiveMedium). }
+  if LiveModeEnabled then
+    for Index := 0 to VolumeCount - 1 do
+    begin
+      Volume := VolumeAt(Index);
+      if TextIsEqual(@Volume^.VolumeLabel[0], LiveVolumeLabel) then
+      begin
+        CopyText(Name, @Volume^.Name[0], VolumeNameLength);
+        Exit(True);
+      end;
+    end;
 
   Volume := VolumeOnRootPartition;
   if Volume <> nil then

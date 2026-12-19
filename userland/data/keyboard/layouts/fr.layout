@@ -1,0 +1,61 @@
+# The fr keyboard layout: French.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/fr(basic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout fr
+description French
+
+key TLDE  ²  ~  ¬  ¬
+key AE01  &  1  ¹  ¡
+key AE02  é  2  ~  ⅛
+key AE03  "  3  #  £
+key AE04  '  4  {  $
+key AE05  (  5  [  ⅜
+key AE06  -  6  |  ⅝
+key AE07  è  7  `  ⅞
+key AE08  _  8  \  ™
+key AE09  ç  9  ^  ±
+key AE10  à  0  @  °
+key AE11  )  °  ]  ¿
+key AE12  =  +  }  dead-ogonek
+key AD01  a  A  æ  Æ
+key AD02  z  Z  «  <
+key AD03  e  E  €  ¢
+key AD04  r  R  ¶  ®
+key AD05  t  T  ŧ  Ŧ
+key AD06  y  Y  ←  ¥
+key AD07  u  U  ↓  ↑
+key AD08  i  I  →  ı
+key AD09  o  O  ø  Ø
+key AD10  p  P  þ  Þ
+key AD11  dead-circumflex  dead-diaeresis  dead-diaeresis  dead-abovering
+key AD12  $  £  ¤  dead-macron
+key AC01  q  Q  @  Ω
+key AC02  s  S  ß  ẞ
+key AC03  d  D  ð  Ð
+key AC04  f  F  đ  ª
+key AC05  g  G  ŋ  Ŋ
+key AC06  h  H  ħ  Ħ
+key AC07  j  J
+key AC08  k  K  ĸ  &
+key AC09  l  L  ł  Ł
+key AC10  m  M  µ  º
+key AC11  ù  %  dead-circumflex  dead-caron
+key BKSL  *  µ  dead-grave  dead-breve
+key AB01  w  W  ł  Ł
+key AB02  x  X  »  >
+key AB03  c  C  ¢  ©
+key AB04  v  V  „  ‚
+key AB05  b  B  “  ‘
+key AB06  n  N  ”  ’
+key AB07  ,  ?  dead-acute  dead-doubleacute
+key AB08  ;  .  •  ×
+key AB09  :  /  ·  ÷
+key AB10  !  §  -  dead-abovedot
+key SPCE  space  space

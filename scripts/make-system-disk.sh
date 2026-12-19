@@ -46,6 +46,9 @@
 #   /lib/pdf/cmaps  libpdf's predefined CMaps, compiled from Adobe's
 #                   cmap-resources (make pdf-cmaps) or poppler-data's,
 #                   with their licence
+#   /lib/keyboard/layouts   the keyboard layouts (NAME.layout, from
+#                   userland/data/keyboard/layouts, with xkeyboard-config's
+#                   licence they were translated under)
 #   /lib/fonts, /lib/pointers   the fonts and the pointer's shapes (its
 #                   pictures too, from <user-build-directory>/pointers)
 #   /usr/share/icons   the icon theme (from <user-build-directory>/icons)
@@ -65,6 +68,22 @@
 #
 # The image is a whole disk with a GPT partition table and one partition,
 # populated with mke2fs -d, so no root privileges are needed.
+#
+# For other systems built from the same files (the installer image's
+# live system, scripts/make-installer-image.sh):
+#   SYSTEM_VOLUME_LABEL     the volume's label (FPOSROOT)
+#   STAGING_NAME            the folder under <user-build-directory> the
+#                           files are put together in (root)
+#   EXTRA_ROOT_DIRECTORY    a folder copied over the files last (its files
+#                           replace those of the same path)
+#   EXTRA_DEBUGFS_SCRIPT    debugfs commands run after the ownership ones
+#                           (owners and modes of what the extra folder
+#                           brought)
+#
+# FIRST_BOOT=yes puts the first-boot marker /etc/firstboot on the disk
+# (Sys.FirstBoot): an image to write to a machine ready-made, which asks
+# for the language, time zone, keyboard, first user, computer name and
+# network at its first boot (make system-disk FIRST_BOOT=yes).
 
 set -euo pipefail
 
@@ -79,7 +98,8 @@ partition_start_sector=2048
 
 script_directory=$(dirname "$0")
 source_directory=$(cd "$script_directory/.." && pwd)
-staging_directory="$user_build_directory/root"
+volume_label=${SYSTEM_VOLUME_LABEL:-FPOSROOT}
+staging_directory="$user_build_directory/${STAGING_NAME:-root}"
 partition_image="$output_image.partition"
 
 rm -rf "$staging_directory"
@@ -149,6 +169,12 @@ fi
 if [[ -f "$user_build_directory/pdf-cmaps/LICENSE" ]]; then
     mkdir -p "$staging_directory/lib/pdf/cmaps"
     cp "$user_build_directory"/pdf-cmaps/* "$staging_directory/lib/pdf/cmaps/"
+fi
+# The keyboard layouts (Sys.KeyboardLayoutFiles reads them; the kernel
+# has only US of its own).
+if compgen -G "$source_directory/userland/data/keyboard/layouts/*.layout" > /dev/null; then
+    mkdir -p "$staging_directory/lib/keyboard/layouts"
+    cp "$source_directory"/userland/data/keyboard/layouts/* "$staging_directory/lib/keyboard/layouts/"
 fi
 # The pointer's shapes, which the display server reads (it has built-in
 # ones for any that are missing).
@@ -268,6 +294,14 @@ copy_program pgrep pkill
 copy_program gzip gunzip
 copy_program gzip zcat
 
+if [[ -n "${EXTRA_ROOT_DIRECTORY:-}" ]]; then
+    cp -a "$EXTRA_ROOT_DIRECTORY"/. "$staging_directory/"
+fi
+rm -f "$staging_directory/etc/firstboot"
+if [[ "${FIRST_BOOT:-no}" == yes ]]; then
+    echo 'This system is set up at its first boot (Sys.FirstBoot).' > "$staging_directory/etc/firstboot"
+fi
+
 staged_mib=$(du -sm "$staging_directory" | cut -f1)
 image_size_mib=$(( (staged_mib + staged_mib / 7 + 24 + 2 + 7) / 8 * 8 ))
 if (( image_size_mib < minimum_image_size_mib )); then
@@ -275,7 +309,7 @@ if (( image_size_mib < minimum_image_size_mib )); then
 fi
 partition_size_mib=$((image_size_mib - 2))
 rm -f "$partition_image"
-mke2fs -q -t ext4 -L FPOSROOT -d "$staging_directory" -E root_owner=0:0 \
+mke2fs -q -t ext4 -L "$volume_label" -d "$staging_directory" -E root_owner=0:0 \
     "$partition_image" "${partition_size_mib}M"
 
 # mke2fs -d copies the building user's ids: everything belongs to root,
@@ -310,14 +344,17 @@ ownership_script="$partition_image.debugfs"
     if [[ -f "$staging_directory/usr/bin/ctest-suid" ]]; then
         echo 'set_inode_field /usr/bin/ctest-suid mode 0104755'
     fi
+    if [[ -n "${EXTRA_DEBUGFS_SCRIPT:-}" ]]; then
+        cat "$EXTRA_DEBUGFS_SCRIPT"
+    fi
 } > "$ownership_script"
 debugfs -w -f "$ownership_script" "$partition_image" > /dev/null 2>&1
 rm -f "$ownership_script"
 
 rm -f "$output_image"
 truncate -s "${image_size_mib}M" "$output_image"
-printf 'label: gpt\nstart=%d, size=%dMiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=FPOSROOT\n' \
-    "$partition_start_sector" "$partition_size_mib" | sfdisk --quiet "$output_image"
+printf 'label: gpt\nstart=%d, size=%dMiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=%s\n' \
+    "$partition_start_sector" "$partition_size_mib" "$volume_label" | sfdisk --quiet "$output_image"
 dd if="$partition_image" of="$output_image" bs=512 seek=$partition_start_sector \
     conv=notrunc status=none
 rm -f "$partition_image"

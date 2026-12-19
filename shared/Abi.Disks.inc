@@ -67,6 +67,10 @@ const
   DiskFlagInUse = $10;
   { A GPT partition: PartitionGuid holds its unique partition GUID. }
   DiskFlagPartitionGuid = $20;
+  { The live system's medium (kernel option live) or a partition of it:
+    its writes go to memory. An installer does not offer it as a
+    target. }
+  DiskFlagLiveMedium = $40;
 
   DiskModelCapacity = 48;
 
