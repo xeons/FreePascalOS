@@ -35,9 +35,11 @@ kernel goes on using its old partitions until the table is read again.
 - `ControlDiskGetInformation` (600, data out: `TAbiDiskInformation`):
   the device's name, the model the controller reports, the parent disk
   of a partition, the sector size and count, the first sector of a
-  partition on its disk and its number, and flags: partition,
-  removable, read-only, discard, in use (it or one of its partitions
-  holds a mounted volume). Any open handle may ask, even one opened
+  partition on its disk and its number, a GPT partition's unique GUID
+  (`PartitionGuid`, as stored, with `DiskFlagPartitionGuid`; the
+  kernel keeps it on the partition device from the scan), and flags:
+  partition, removable, read-only, discard, in use (it or one of its
+  partitions holds a mounted volume). Any open handle may ask, even one opened
   with no access (open flags 0).
 - `ControlDiskRescanPartitions` (601, the handle opened for writing):
   reads the disk's partition table again (`Io.PartitionRescan`). It is

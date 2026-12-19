@@ -58,17 +58,26 @@ def write_options(esp, text):
 
 
 class SerialMachine:
-    def __init__(self, work, name, drive_arguments, memory='512M'):
+    def __init__(self, work, name, drive_arguments, memory='512M', keep_variables=False, prompt='fpos:/$ ',
+                 log_name='serial.log'):
+        """keep_variables: start with the variable store an earlier
+        machine in work left (vars.fd), not a fresh one; prompt: what
+        the shell's prompt ends with."""
         self.work = work
         self.name = name
+        self.prompt = prompt
         self.received = bytearray()
         self.checks = []
-        self.serial_log = os.path.join(work, 'serial.log')
+        self.serial_log = os.path.join(work, log_name)
         code, variables = firmware_files()
         self.variables = os.path.join(work, 'vars.fd')
-        shutil.copy(variables, self.variables)
+        if not (keep_variables and os.path.exists(self.variables)):
+            shutil.copy(variables, self.variables)
         for suffix in ('.in', '.out'):
-            os.mkfifo(os.path.join(work, 'serial' + suffix))
+            path = os.path.join(work, 'serial' + suffix)
+            if os.path.exists(path):
+                os.remove(path)
+            os.mkfifo(path)
         accelerated = os.environ.get('ACCEL', 'kvm') == 'kvm' and os.path.exists('/dev/kvm')
         self.qemu = subprocess.Popen([
             'qemu-system-x86_64', '-machine', 'q35',
@@ -136,7 +145,7 @@ class SerialMachine:
             self.give_up('QEMU ended during the test')
 
     def wait_for_shell(self, start=0, seconds=180):
-        if not self.wait_for('fpos:/$ ', seconds, start):
+        if not self.wait_for(self.prompt, seconds, start):
             self.give_up('the shell did not start')
 
     def shell(self, command, marker, seconds=60):

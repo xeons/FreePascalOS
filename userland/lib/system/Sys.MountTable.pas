@@ -33,7 +33,8 @@
     LABEL=FAT16TEST    /mnt/fat   vfat   uid=1000,umask=022,nofail
 
   SOURCE is a device (/dev/disk1p2), a volume (/volumes/NAME), a label
-  (LABEL=NAME: the volume of that label) or, for a memory volume, any
+  (LABEL=NAME: the volume of that label), a GPT partition's unique GUID
+  (PARTUUID=GUID, as the installer writes them) or, for a memory volume, any
   word (tmpfs); TYPE is the file system ("auto" for any); OPTIONS are
   the kernel's mount options ("defaults" for none) plus two of the
   table's own, which are not passed on: noauto (not mounted at start or

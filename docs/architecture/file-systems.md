@@ -1087,7 +1087,9 @@ for `/etc/fstab`, `--bind`, `--rbind`, `-o remount,...`,
 namespace; `df` shows each volume where it is mounted.
 
 **/etc/fstab** (`Sys.MountTable`: `SOURCE DIRECTORY TYPE OPTIONS [DUMP
-PASS]`, `#` comments, `LABEL=`, the table's own `noauto` and `nofail`)
+PASS]`, `#` comments, `LABEL=`, `PARTUUID=` (a GPT partition's unique
+GUID, `Sys.Disks.FindPartitionByGuid`; the installer writes these), the
+table's own `noauto` and `nofail`)
 is mounted by the first service manager before any service starts
 (`Services.Mounts`), by coretest, which runs as the first program in
 the tests, and by `mount -a` (`Sys.MountAll`: an entry whose folder has

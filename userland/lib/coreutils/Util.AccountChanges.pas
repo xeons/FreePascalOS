@@ -38,6 +38,10 @@
     - /bin/sh, and the password given (salted SHA-256 in /etc/shadow);
     - membership of "wheel", the administrators, when asked.
 
+  Each also has an ...In form taking the root folder of another system
+  (its mount point, as the installer has the new one): its account
+  files and homes are changed instead of this system's.
+
   Names are what the account files and paths can hold safely: a small
   letter, then small letters, digits, '_' or '-', 31 at most. A full
   name may not hold a colon or a line end.
@@ -71,6 +75,12 @@ function IsValidFullName(const FullName: string): Boolean;
 function AddUser(const Name, FullName: string; Password: PChar; Administrator: Boolean): LongInt;
 function RemoveUser(const Name: string; RemoveHome: Boolean): LongInt;
 function ChangePassword(const Name: string; Password: PChar): LongInt;
+function AddUserIn(const SystemRoot, Name, FullName: string; Password: PChar; Administrator: Boolean): LongInt;
+function RemoveUserIn(const SystemRoot, Name: string; RemoveHome: Boolean): LongInt;
+function ChangePasswordIn(const SystemRoot, Name: string; Password: PChar): LongInt;
+{ No password logs Name in any more ("!" in the shadow file): root's,
+  when the installer leaves administration to the administrators. }
+function DisablePasswordIn(const SystemRoot, Name: string): LongInt;
 function ChangeFullName(const Name, FullName: string): LongInt;
 { The user's supplementary groups become exactly Groups (their primary
   group stays theirs whatever the list says). }
@@ -84,6 +94,7 @@ function JoinGroupList(const Groups: TGroupNames): string;
 implementation
 
 uses
+  SysUtils,
   Abi.SystemCalls,
   Sys.Errors,
   Sys.Files,
@@ -96,6 +107,8 @@ uses
 type
   { The three files, read under the lock. }
   TAccountTables = record
+    { The system's root folder ('' for this one). }
+    Root: string;
     Lock: Int64;
     Users: TAccountLines;
     Groups: TAccountLines;
@@ -136,20 +149,21 @@ begin
 end;
 
 { Takes the lock and reads the files; on an error nothing stays held. }
-function OpenTables(out Tables: TAccountTables): LongInt;
+function OpenTables(out Tables: TAccountTables; const Root: string = ''): LongInt;
 begin
+  Tables.Root := Root;
   Tables.Users := nil;
   Tables.Groups := nil;
   Tables.Shadow := nil;
-  Tables.Lock := LockAccountFiles;
+  Tables.Lock := LockAccountFilesIn(Root);
   if Tables.Lock < 0 then
     Exit(ErrorCodeOf(Tables.Lock));
-  Result := ReadAccountFile(PasswordFilePath, Tables.Users);
+  Result := ReadAccountFile(Root + PasswordFilePath, Tables.Users);
   if Result = ErrorNone then
-    Result := ReadAccountFile(GroupFilePath, Tables.Groups);
+    Result := ReadAccountFile(Root + GroupFilePath, Tables.Groups);
   if Result = ErrorNone then
   begin
-    Result := ReadAccountFile(ShadowFilePath, Tables.Shadow);
+    Result := ReadAccountFile(Root + ShadowFilePath, Tables.Shadow);
     if Result = ErrorNotFound then
       Result := ErrorNone;
   end;
@@ -164,11 +178,11 @@ begin
   Result := ErrorNone;
   if WriteThem then
   begin
-    Result := WriteAccountFile(GroupFilePath, Tables.Groups, PublicAccountFileMode);
+    Result := WriteAccountFile(Tables.Root + GroupFilePath, Tables.Groups, PublicAccountFileMode);
     if Result = ErrorNone then
-      Result := WriteAccountFile(PasswordFilePath, Tables.Users, PublicAccountFileMode);
+      Result := WriteAccountFile(Tables.Root + PasswordFilePath, Tables.Users, PublicAccountFileMode);
     if Result = ErrorNone then
-      Result := WriteAccountFile(ShadowFilePath, Tables.Shadow, ShadowFileMode);
+      Result := WriteAccountFile(Tables.Root + ShadowFilePath, Tables.Shadow, ShadowFileMode);
   end;
   UnlockAccountFiles(Tables.Lock);
 end;
@@ -244,10 +258,13 @@ begin
 end;
 
 function MakeHome(const Home: string; UserId, GroupId: LongWord): LongInt;
+var
+  HomesFolder: string;
 begin
-  if not IsDirectory(HomeFolderRoot) then
+  HomesFolder := ExcludeTrailingPathDelimiter(ExtractFilePath(Home));
+  if (HomesFolder <> '') and not IsDirectory(PChar(HomesFolder)) then
   begin
-    Result := CreateDirectory(HomeFolderRoot);
+    Result := CreateDirectory(PChar(HomesFolder));
     if Result <> ErrorNone then
       Exit;
   end;
@@ -262,6 +279,11 @@ begin
 end;
 
 function AddUser(const Name, FullName: string; Password: PChar; Administrator: Boolean): LongInt;
+begin
+  Result := AddUserIn('', Name, FullName, Password, Administrator);
+end;
+
+function AddUserIn(const SystemRoot, Name, FullName: string; Password: PChar; Administrator: Boolean): LongInt;
 var
   Tables: TAccountTables;
   Id: Int64;
@@ -270,7 +292,7 @@ var
 begin
   if not IsValidUserName(Name) or not IsValidFullName(FullName) then
     Exit(ErrorInvalidArgument);
-  Result := OpenTables(Tables);
+  Result := OpenTables(Tables, SystemRoot);
   if Result <> ErrorNone then
     Exit;
   if (FindAccountLine(Tables.Users, Name) >= 0) or (FindAccountLine(Tables.Groups, Name) >= 0) then
@@ -297,10 +319,15 @@ begin
   end;
   Result := CloseTables(Tables, True);
   if Result = ErrorNone then
-    Result := MakeHome(Home, LongWord(Id), LongWord(Id));
+    Result := MakeHome(SystemRoot + Home, LongWord(Id), LongWord(Id));
 end;
 
 function RemoveUser(const Name: string; RemoveHome: Boolean): LongInt;
+begin
+  Result := RemoveUserIn('', Name, RemoveHome);
+end;
+
+function RemoveUserIn(const SystemRoot, Name: string; RemoveHome: Boolean): LongInt;
 var
   Tables: TAccountTables;
   UserIndex: Integer;
@@ -311,7 +338,7 @@ var
   PrimaryGroupId: Int64;
   GroupStillUsed: Boolean;
 begin
-  Result := OpenTables(Tables);
+  Result := OpenTables(Tables, SystemRoot);
   if Result <> ErrorNone then
     Exit;
   UserIndex := FindAccountLine(Tables.Users, Name);
@@ -353,16 +380,21 @@ begin
   Result := CloseTables(Tables, True);
   { Only a home under /home is removed: never / or a shared folder. }
   if (Result = ErrorNone) and RemoveHome and (Copy(Home, 1, Length(HomeFolderRoot) + 1) = HomeFolderRoot + '/') and
-     (Pos('..', Home) = 0) and IsDirectory(PChar(Home)) then
-    if not RemoveTree(PChar(Home)) then
+     (Pos('..', Home) = 0) and IsDirectory(PChar(SystemRoot + Home)) then
+    if not RemoveTree(SystemRoot + Home) then
       Result := ErrorIo;
 end;
 
 function ChangePassword(const Name: string; Password: PChar): LongInt;
+begin
+  Result := ChangePasswordIn('', Name, Password);
+end;
+
+function ChangePasswordIn(const SystemRoot, Name: string; Password: PChar): LongInt;
 var
   Tables: TAccountTables;
 begin
-  Result := OpenTables(Tables);
+  Result := OpenTables(Tables, SystemRoot);
   if Result <> ErrorNone then
     Exit;
   if FindAccountLine(Tables.Users, Name) < 0 then
@@ -371,6 +403,36 @@ begin
     Exit(ErrorNotFound);
   end;
   PutPasswordInLines(Tables.Shadow, Name, Password);
+  Result := CloseTables(Tables, True);
+end;
+
+function DisablePasswordIn(const SystemRoot, Name: string): LongInt;
+const
+  NoPassword = '!';
+var
+  Tables: TAccountTables;
+  ShadowIndex: Integer;
+  Fields: TAccountFields;
+begin
+  Result := OpenTables(Tables, SystemRoot);
+  if Result <> ErrorNone then
+    Exit;
+  if FindAccountLine(Tables.Users, Name) < 0 then
+  begin
+    CloseTables(Tables, False);
+    Exit(ErrorNotFound);
+  end;
+  ShadowIndex := FindAccountLine(Tables.Shadow, Name);
+  if ShadowIndex < 0 then
+    AppendAccountLine(Tables.Shadow, Name + ':' + NoPassword + ':')
+  else
+  begin
+    Fields := SplitAccountLine(Tables.Shadow[ShadowIndex]);
+    if Length(Fields) < 3 then
+      SetLength(Fields, 3);
+    Fields[1] := NoPassword;
+    Tables.Shadow[ShadowIndex] := JoinAccountFields(Fields);
+  end;
   Result := CloseTables(Tables, True);
 end;
 

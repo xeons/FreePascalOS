@@ -88,6 +88,11 @@ unsupported, invalid argument. Deleting is a `Set` with no data.
   IPv4, Uri, Fv, FvFile; others as `Path(type,subtype,hex)`), `BootOrder`,
   `Boot####` names. A load option is refused unless its device path list
   is nodes that fill it exactly, the last one an end node.
+- `Sys.BootEntries`: the entries as a whole: `ReadBootOrder`,
+  `WriteBootOrder`, `ListBootEntryNumbers`, and `CreateBootEntry` (a
+  `Boot####` for a file on a GPT partition, the first free number or a
+  given one, first or last in BootOrder), which `bootentries create` and
+  the installer (`Installation.BootEntry`) both use.
 
 ## bootentries
 
@@ -109,7 +114,8 @@ byte sectors), takes the first free number unless `-n` gives one, writes
 it first in BootOrder (`--last`: last). `delete` takes it out of
 BootOrder too.
 
-The installer will use the same calls for its boot entry.
+The installer makes its boot entry with the same `CreateBootEntry`
+(docs/architecture/installer.md).
 
 ## Tests
 

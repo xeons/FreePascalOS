@@ -77,6 +77,7 @@ uses
   Sys.Volumes,
   Sys.Disks,
   Sys.FirmwareGuids,
+  Sys.BootEntries,
   Sys.FirmwareVariables,
   Sys.LoadOptions,
   Sys.Mounts,

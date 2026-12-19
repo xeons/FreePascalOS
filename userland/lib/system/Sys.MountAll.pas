@@ -27,7 +27,10 @@
   service manager does it at start, "mount -a" on request, and coretest
   (which runs as the first program) before its checks.
 
-  A LABEL= source is looked up among the volumes; an entry whose target
+  A LABEL= source is looked up among the volumes, a PARTUUID= source
+  (a GPT partition's unique GUID, which the installer writes: labels
+  repeat when a second system's disk is plugged in) among the disks'
+  partitions (Sys.Disks, so root's); an entry whose target
   already has a volume mounted on it is left alone, so mounting all
   twice does no harm; entries marked noauto are skipped. Every entry
   tried gives a line saying what happened. The options bind and rbind
@@ -68,10 +71,12 @@ uses
   Sys.Errors,
   Sys.Files,
   Sys.Mounts,
-  Sys.Volumes;
+  Sys.Volumes,
+  Sys.Disks;
 
 const
   LabelPrefix = 'LABEL=';
+  PartitionGuidPrefix = 'PARTUUID=';
 
 procedure AddMessage(var Messages: TMountMessages; const Message: string);
 begin
@@ -149,6 +154,7 @@ var
   VolumeOptions: string;
   Flags: QWord;
   Problem: string;
+  Partition: TDiskInformation;
 begin
   { bind and rbind make a bind mount of the folder Source; a propagation
     word (shared, slave, ...) is applied once the volume is mounted. }
@@ -163,6 +169,12 @@ begin
     Source := VolumeWithLabel(Copy(Source, Length(LabelPrefix) + 1, Length(Source)));
     if Source = '' then
       Exit(ErrorNotFound);
+  end
+  else if Copy(Source, 1, Length(PartitionGuidPrefix)) = PartitionGuidPrefix then
+  begin
+    if not FindPartitionByGuid(Copy(Source, Length(PartitionGuidPrefix) + 1, Length(Source)), Partition) then
+      Exit(ErrorNotFound);
+    Source := Partition.Path;
   end;
   FileSystemType := Entry.FileSystemType;
   if FileSystemType = 'auto' then

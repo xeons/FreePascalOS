@@ -32,6 +32,9 @@
 #                  libcompression <- libarchive (zip, tar, tar.gz; the file manager)
 #                  libsystem <- libformatting (making ext4, FAT and exFAT file
 #                  systems, resize bounds; mkfs, the installer)
+#                  libformatting, libpartitions, libconfiguration, libcoreutils
+#                  <- libinstallation (installing the system on a disk; setup,
+#                  installer)
 #                  libsystem <- libxml (XML: reader, SAX, DOM, writer, C14N, XPath; xmltool)
 #                  libsystem <- libcryptography <- libssh (SSH; sshd, ssh)
 #                  libtls, libcompression <- libhttp (URLs, HTTP/1.1 and HTTP/2; wget)
@@ -144,6 +147,7 @@ COMPRESSION_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/compression
 ARCHIVE_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/archive
 PARTITIONS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/partitions
 FORMATTING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/formatting
+INSTALLATION_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/installation
 XML_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/xml
 SSH_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/ssh
 QUIC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/quic
@@ -182,6 +186,7 @@ COMPRESSION_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcompression.so
 ARCHIVE_LIBRARY := $(USER_LIBRARY_OUTPUT)/libarchive.so
 PARTITIONS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libpartitions.so
 FORMATTING_LIBRARY := $(USER_LIBRARY_OUTPUT)/libformatting.so
+INSTALLATION_LIBRARY := $(USER_LIBRARY_OUTPUT)/libinstallation.so
 XML_LIBRARY := $(USER_LIBRARY_OUTPUT)/libxml.so
 SSH_LIBRARY := $(USER_LIBRARY_OUTPUT)/libssh.so
 QUIC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libquic.so
@@ -331,7 +336,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(INSTALLATION_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP) $(TIME_ZONE_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -810,6 +815,21 @@ $(FORMATTING_LIBRARY): $(SYSTEM_LIBRARY) $(PARTITIONS_LIBRARY) $(wildcard userla
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libformatting.so -o $@ \
 		$(FORMATTING_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lpartitions -lcompression -lsystem
 
+# libinstallation: an installation of the running system onto a disk
+# from a plan (partitioning, formatting, the copy, the boot files and
+# entry, fstab, settings, the user); setup and the installer.
+$(INSTALLATION_LIBRARY): $(FORMATTING_LIBRARY) $(CONFIGURATION_LIBRARY) $(CORE_LIBRARY) \
+		$(wildcard userland/lib/installation/*.pas)
+	@rm -rf $(INSTALLATION_LIBRARY_OBJECTS)
+	@mkdir -p $(INSTALLATION_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
+		-Fu$(CORE_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+		-Fu$(PARTITIONS_LIBRARY_OBJECTS) -Fu$(FORMATTING_LIBRARY_OBJECTS) -Fuuserland/lib/installation \
+		-FU$(INSTALLATION_LIBRARY_OBJECTS) userland/lib/installation/Installation.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libinstallation.so -o $@ \
+		$(INSTALLATION_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lformatting -lpartitions -lconfiguration \
+		-lcompression -lcoreutils -lcryptography -lsystem
+
 # libxml: XML 1.0 and Namespaces in XML (a pull reader, SAX and a DOM
 # over one parser; push parsing, encodings, DTDs and validation, limits
 # against hostile documents), a streaming writer, Canonical XML and
@@ -1029,6 +1049,23 @@ $(FORMATTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lformatting -lpartitions -lc
 $(FORMATTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
 	-Fu$(FORMATTING_LIBRARY_OBJECTS)
 $(FORMATTING_PROGRAMS): $(FORMATTING_LIBRARY)
+
+# setup installs the system on a disk through libinstallation.
+INSTALLATION_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,setup)
+$(INSTALLATION_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -linstallation -lformatting -lpartitions -lconfiguration \
+	-lcompression
+$(INSTALLATION_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
+	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS)
+$(INSTALLATION_PROGRAMS): $(INSTALLATION_LIBRARY)
+# The graphical installer: libinstallation under libcontrols.
+INSTALLER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,installer)
+$(INSTALLER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -linstallation -lformatting -lpartitions -lcontrols -lwindowing \
+	-lconfiguration -lfont -limage -lcompression -ldrawing
+$(INSTALLER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
+	-Fu$(FORMATTING_LIBRARY_OBJECTS) -Fu$(INSTALLATION_LIBRARY_OBJECTS) -Fu$(DRAWING_LIBRARY_OBJECTS) \
+	-Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) -Fu$(WINDOWING_LIBRARY_OBJECTS) \
+	-Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(IMAGE_LIBRARY_OBJECTS)
+$(INSTALLER_PROGRAMS): $(INSTALLATION_LIBRARY) $(CONTROLS_LIBRARY)
 # pkg installs packages (tar.zst, read by libarchive) and fetches
 # repositories through libhttp; its units are in userland/commands/pkg.
 PKG_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,pkg)

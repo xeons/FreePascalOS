@@ -94,6 +94,11 @@ type
     Parent: PBlockDevice;
     FirstBlockOnParent: QWord;
     PartitionNumber: LongWord;
+    { GPT partitions: the entry's unique partition GUID, as the table
+      stores it (mixed endian); what the kernel option rootpartition=
+      and /etc/fstab's PARTUUID= name a partition by. }
+    HasPartitionGuid: Boolean;
+    PartitionGuid: array[0..15] of Byte;
   end;
 
   { One run of blocks for WriteBlocksTogether; Request and Completed
@@ -119,7 +124,7 @@ procedure RegisterBlockDevice(Device: PBlockDevice);
 
 { Creates and registers a partition of Disk. }
 function CreatePartitionDevice(Disk: PBlockDevice; PartitionNumber: LongWord;
-  FirstBlock, BlockCount: QWord): PBlockDevice;
+  FirstBlock, BlockCount: QWord; PartitionGuid: PByte = nil): PBlockDevice;
 
 { Builds the next free whole-disk name, for example "disk2". }
 procedure GenerateDiskName(Name: PChar);
@@ -245,7 +250,7 @@ begin
 end;
 
 function CreatePartitionDevice(Disk: PBlockDevice; PartitionNumber: LongWord;
-  FirstBlock, BlockCount: QWord): PBlockDevice;
+  FirstBlock, BlockCount: QWord; PartitionGuid: PByte): PBlockDevice;
 var
   Name: array[0..BlockDeviceNameLength - 1] of Char;
   NumberText: TNumberText;
@@ -264,6 +269,11 @@ begin
   Result^.BlockCount := BlockCount;
   Result^.BlockSize := Disk^.BlockSize;
   Result^.PartitionNumber := PartitionNumber;
+  if PartitionGuid <> nil then
+  begin
+    Result^.HasPartitionGuid := True;
+    CopyMemory(@Result^.PartitionGuid[0], PartitionGuid, SizeOf(Result^.PartitionGuid));
+  end;
   CopyText(@Result^.Model[0], @Disk^.Model[0], BlockDeviceModelLength);
   RegisterBlockDevice(Result);
 end;

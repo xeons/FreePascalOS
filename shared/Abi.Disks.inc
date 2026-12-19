@@ -65,6 +65,8 @@ const
   { A mounted volume lives on the device (or, for a whole disk, on one
     of its partitions). }
   DiskFlagInUse = $10;
+  { A GPT partition: PartitionGuid holds its unique partition GUID. }
+  DiskFlagPartitionGuid = $20;
 
   DiskModelCapacity = 48;
 
@@ -84,5 +86,9 @@ type
     FirstSectorOnDisk: QWord;
     PartitionNumber: LongWord;
     Reserved: LongWord;
+    { With DiskFlagPartitionGuid: the GPT entry's unique partition GUID,
+      16 bytes as the table stores them (the first three fields little
+      endian). }
+    PartitionGuid: array[0..15] of Byte;
   end;
   PAbiDiskInformation = ^TAbiDiskInformation;

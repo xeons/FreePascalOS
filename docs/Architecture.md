@@ -257,6 +257,27 @@ Whole disks from user mode (Sys.Disks, disk control requests, re-reading a table
 - [Partition tables](architecture/disks-partitioning.md#partition-tables)
 - [The partition command](architecture/disks-partitioning.md#the-partition-command)
 
+### [Installer](architecture/installer.md)
+
+libinstallation (plan, answers files, disk preparation, system copy, boot files and entry, fstab, settings, user), setup, the installer app, rootpartition=, make install-test
+
+- [Overview](architecture/installer.md#overview)
+- [The plan](architecture/installer.md#the-plan)
+- [Answers files](architecture/installer.md#answers-files)
+- [Disks](architecture/installer.md#disks)
+- [The installation](architecture/installer.md#the-installation)
+  - [The copy](architecture/installer.md#the-copy)
+  - [Boot files and how the new system finds itself](architecture/installer.md#boot-files-and-how-the-new-system-finds-itself)
+  - [fstab](architecture/installer.md#fstab)
+  - [Settings](architecture/installer.md#settings)
+  - [The user](architecture/installer.md#the-user)
+  - [Packages](architecture/installer.md#packages)
+  - [The boot entry](architecture/installer.md#the-boot-entry)
+  - [Finishing](architecture/installer.md#finishing)
+- [setup](architecture/installer.md#setup)
+- [The installer app](architecture/installer.md#the-installer-app)
+- [Tests](architecture/installer.md#tests)
+
 ### [Objects, processes and memory](architecture/processes.md)
 
 Object namespace, user mode source layout, processes, ASLR, virtual memory, threads, TLS, system calls, memory pressure, exceptions

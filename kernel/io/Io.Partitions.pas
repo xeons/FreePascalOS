@@ -135,7 +135,8 @@ begin
   Result := True;
 end;
 
-function AddPartition(Disk: PBlockDevice; Number: LongWord; FirstBlock, BlockCount: QWord): Boolean;
+function AddPartition(Disk: PBlockDevice; Number: LongWord; FirstBlock, BlockCount: QWord;
+  PartitionGuid: PByte = nil): Boolean;
 var
   Partition: PBlockDevice;
 begin
@@ -143,7 +144,7 @@ begin
   if (BlockCount = 0) or (FirstBlock >= Disk^.BlockCount) or
      (BlockCount > Disk^.BlockCount - FirstBlock) then
     Exit;
-  Partition := CreatePartitionDevice(Disk, Number, FirstBlock, BlockCount);
+  Partition := CreatePartitionDevice(Disk, Number, FirstBlock, BlockCount, PartitionGuid);
   if Partition = nil then
     Exit;
   WriteBlockDeviceDescription(Partition);
@@ -207,7 +208,8 @@ begin
       Inc(EntryIndex);
       if GuidIsZero(Entry^.TypeGuid) or (Entry^.LastLba < Entry^.FirstLba) then
         Continue;
-      if AddPartition(Disk, EntryIndex, Entry^.FirstLba, Entry^.LastLba - Entry^.FirstLba + 1) then
+      if AddPartition(Disk, EntryIndex, Entry^.FirstLba, Entry^.LastLba - Entry^.FirstLba + 1,
+        @Entry^.UniqueGuid[0]) then
         Inc(Result);
     end;
   end

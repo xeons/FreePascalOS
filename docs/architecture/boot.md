@@ -141,7 +141,8 @@ driver memory) and `Drivers.RamDisk` offers them as the block device
 `ramdisk0`: writable, its changes lost at reset. Its partition is scanned
 like any disk's, and the system volume is an FPOSROOT volume on the RAM
 disk in preference to one on a disk (`Processes.Paths`), unless `root=`
-names another. The image is the whole 64 MiB system disk; the Pi in ACPI
+names another, or `rootpartition=GUID` names the GPT partition (an
+installed system's options.txt does: docs/architecture/installer.md). The image is the whole 64 MiB system disk; the Pi in ACPI
 mode has 3 GiB, of which the firmware gives the image any free range.
 
 **A compressed RAM disk.** The image is served compressed: a Raspberry

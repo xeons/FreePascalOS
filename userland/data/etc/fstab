@@ -3,7 +3,8 @@
 #
 #   SOURCE  DIRECTORY  TYPE  OPTIONS  [DUMP PASS]
 #
-# SOURCE: /dev/DEVICE, /volumes/NAME, LABEL=NAME, or a word for tmpfs.
+# SOURCE: /dev/DEVICE, /volumes/NAME, LABEL=NAME, PARTUUID=GUID (a GPT
+# partition's unique GUID), or a word for tmpfs.
 # TYPE: tmpfs, vfat, exfat, ext2, ext3, ext4 or auto.
 # OPTIONS: defaults, ro, noexec, nosuid, discard, uid=, gid=, umask=,
 # fmask=, dmask= (FAT, exFAT), size=, mode= (tmpfs), and noauto (only

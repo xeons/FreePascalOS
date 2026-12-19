@@ -61,6 +61,11 @@ begin
     Information^.FirstSectorOnDisk := Disk^.FirstBlockOnParent;
     Information^.PartitionNumber := Disk^.PartitionNumber;
     Information^.Flags := Information^.Flags or DiskFlagPartition;
+    if Disk^.HasPartitionGuid then
+    begin
+      CopyMemory(@Information^.PartitionGuid[0], @Disk^.PartitionGuid[0], SizeOf(Information^.PartitionGuid));
+      Information^.Flags := Information^.Flags or DiskFlagPartitionGuid;
+    end;
   end;
   if BlockDeviceIsRemovable(Disk) then
     Information^.Flags := Information^.Flags or DiskFlagRemovable;

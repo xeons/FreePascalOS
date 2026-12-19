@@ -80,6 +80,10 @@ type
     CanDiscard: Boolean;
     { A mounted volume is on it (a disk: on one of its partitions). }
     IsInUse: Boolean;
+    { A GPT partition: its unique partition GUID as text, in capitals
+      (0FC63DAF-8483-4772-8E79-3D69D8477DE4); empty otherwise. What
+      /etc/fstab's PARTUUID= and the kernel option rootpartition= name. }
+    PartitionGuid: string;
   end;
   TDiskInformationArray = array of TDiskInformation;
 
@@ -124,6 +128,9 @@ function ListDisks(out Disks: TDiskInformationArray; WholeDisksOnly: Boolean = F
 function GetDiskInformation(const Name: string; out Information: TDiskInformation): LongInt;
 { The partitions of the disk named DiskName, by number. }
 function ListPartitionsOf(const DiskName: string; out Partitions: TDiskInformationArray): LongInt;
+{ The GPT partition whose unique GUID is GuidText (either case); False
+  when no disk the caller can open has it. }
+function FindPartitionByGuid(const GuidText: string; out Information: TDiskInformation): Boolean;
 
 implementation
 
@@ -131,7 +138,8 @@ uses
   SysUtils,
   Sys.Kernel,
   Sys.Errors,
-  Sys.Files;
+  Sys.Files,
+  Sys.FirmwareGuids;
 
 const
   DevicePrefix = '/dev/';
@@ -171,6 +179,8 @@ begin
   Information.IsReadOnly := (Raw.Flags and DiskFlagReadOnly) <> 0;
   Information.CanDiscard := (Raw.Flags and DiskFlagDiscard) <> 0;
   Information.IsInUse := (Raw.Flags and DiskFlagInUse) <> 0;
+  if (Raw.Flags and DiskFlagPartitionGuid) <> 0 then
+    Information.PartitionGuid := FirmwareGuidToText(TFirmwareGuid(Raw.PartitionGuid));
 end;
 
 function DescribeHandle(Handle: Int64; out Information: TDiskInformation): LongInt;
@@ -310,6 +320,23 @@ destructor TDisk.Destroy;
 begin
   Close;
   inherited Destroy;
+end;
+
+function FindPartitionByGuid(const GuidText: string; out Information: TDiskInformation): Boolean;
+var
+  Disks: TDiskInformationArray;
+  Index: Integer;
+begin
+  Information := Default(TDiskInformation);
+  if (GuidText = '') or (ListDisks(Disks) <> ErrorNone) then
+    Exit(False);
+  for Index := 0 to High(Disks) do
+    if (Disks[Index].PartitionGuid <> '') and SameText(Disks[Index].PartitionGuid, GuidText) then
+    begin
+      Information := Disks[Index];
+      Exit(True);
+    end;
+  Result := False;
 end;
 
 function TDisk.GetIsOpen: Boolean;

@@ -50,6 +50,7 @@ uses
   Sys.FirmwareGuids,
   Sys.FirmwareVariables,
   Sys.LoadOptions,
+  Sys.BootEntries,
   Util.CommandLine,
   BootEntries.Partitions;
 
@@ -113,56 +114,28 @@ end;
 
 function ReadBootOrder: TBootOrder;
 var
-  Data: TFirmwareData;
   Error: LongInt;
 begin
-  Result := nil;
-  Error := ReadGlobal('BootOrder', Data);
-  if Error = ErrorNotFound then
-    Exit;
-  Check(Error, 'BootOrder');
-  if not ParseBootOrder(Data, Result) then
+  Error := Sys.BootEntries.ReadBootOrder(Result);
+  if Error = ErrorInvalidArgument then
     Fail('BootOrder is malformed');
+  Check(Error, 'BootOrder');
 end;
 
 procedure WriteBootOrder(const Order: TBootOrder);
 begin
-  Check(SetFirmwareVariable('BootOrder', GlobalVariableGuid, BootVariableAttributes, BuildBootOrder(Order)),
-    'writing BootOrder');
+  Check(Sys.BootEntries.WriteBootOrder(Order), 'writing BootOrder');
 end;
 
 { The numbers of every Boot#### variable, in the firmware's order. }
 function ListEntryNumbers: TBootOrder;
-var
-  Name: UnicodeString;
-  Vendor: TFirmwareGuid;
-  Number: Word;
-  Error: LongInt;
 begin
-  Result := nil;
-  Name := '';
-  FillChar(Vendor, SizeOf(Vendor), 0);
-  repeat
-    Error := NextFirmwareVariable(Name, Vendor);
-    if Error = ErrorNotFound then
-      Break;
-    Check(Error, 'listing the variables');
-    if FirmwareGuidsEqual(Vendor, GlobalVariableGuid) and ParseBootOptionName(Name, Number) then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Number;
-    end;
-  until False;
+  Check(ListBootEntryNumbers(Result), 'listing the variables');
 end;
 
 function Contains(const Order: TBootOrder; Number: Word): Boolean;
-var
-  Index: Integer;
 begin
-  for Index := 0 to High(Order) do
-    if Order[Index] = Number then
-      Exit(True);
-  Result := False;
+  Result := BootOrderContains(Order, Number);
 end;
 
 function OrderText(const Order: TBootOrder): string;
@@ -247,49 +220,17 @@ var
   Drive: THardDrivePath;
   Problem: string;
   Option: TLoadOption;
-  All, Order, NewOrder: TBootOrder;
+  Requested: LongInt;
   Number: Word;
-  Index: Integer;
 begin
   if (Description = '') or (Partition = '') or (FilePath = '') then
     Fail('create needs -d DESCRIPTION, -p PARTITION and -f FILE');
   if not DescribeGptPartition(Partition, Drive, Problem) then
     Fail(Problem);
-  All := ListEntryNumbers;
+  Requested := FirstFreeBootEntry;
   if RequestedNumber <> '' then
-    Number := ParseNumber(RequestedNumber)
-  else
-  begin
-    Number := 0;
-    while Contains(All, Number) do
-      Inc(Number);
-  end;
-  Option := Default(TLoadOption);
-  Option.Attributes := LoadOptionActive;
-  Option.Description := UTF8Decode(Description);
-  Option.FilePath := BuildHardDriveFilePath(Drive, UTF8Decode(StringReplace(FilePath, '/', '\', [rfReplaceAll])));
-  Check(SetFirmwareVariable(BootOptionName(Number), GlobalVariableGuid, BootVariableAttributes,
-    BuildLoadOption(Option)), 'writing Boot' + NumberText(Number));
-
-  Order := ReadBootOrder;
-  NewOrder := nil;
-  if not AtEnd then
-  begin
-    SetLength(NewOrder, 1);
-    NewOrder[0] := Number;
-  end;
-  for Index := 0 to High(Order) do
-    if Order[Index] <> Number then
-    begin
-      SetLength(NewOrder, Length(NewOrder) + 1);
-      NewOrder[High(NewOrder)] := Order[Index];
-    end;
-  if AtEnd then
-  begin
-    SetLength(NewOrder, Length(NewOrder) + 1);
-    NewOrder[High(NewOrder)] := Number;
-  end;
-  WriteBootOrder(NewOrder);
+    Requested := ParseNumber(RequestedNumber);
+  Check(CreateBootEntry(Description, Drive, FilePath, Requested, AtEnd, Number, Option), 'creating the entry');
   WriteLn('Boot', NumberText(Number), ' created: ', Description, ' ', DevicePathToText(Option.FilePath));
 end;
 

@@ -25,9 +25,13 @@
   volume is also reachable as /volumes/<name>. Relative paths start at the
   process's current directory.
 
-  The system volume is the one named by the kernel option "root=", or else
-  the first volume labelled FPOSROOT, preferring one on the RAM disk (a
-  network boot's system image, Drivers.RamDisk) to those on disks.
+  The system volume is the one named by the kernel option "root=", else
+  the one on the GPT partition whose unique GUID the option
+  "rootpartition=" gives (what an installed system's boot volume says:
+  Io.PartitionGuids), else the first volume labelled FPOSROOT, preferring
+  one on the RAM disk (a network boot's system image, Drivers.RamDisk) to
+  those on disks. A rootpartition= naming no volume is reported and the
+  label decides.
 
   A process may have its own root directory (chroot): its paths are then
   taken relative to that directory, and ".." never leads above it.
@@ -91,6 +95,8 @@ uses
   Kernel.Options,
   FileSystem.Types,
   FileSystem.Volumes,
+  Io.PartitionGuids,
+  Debug.Output,
   Drivers.RamDisk;
 
 const
@@ -101,11 +107,53 @@ var
 
 function FindSystemVolume: Boolean; forward;
 
+var
+  RootPartitionProblemReported: Boolean;
+
+procedure ReportRootPartitionProblem(Problem, GuidText: PChar);
+begin
+  if RootPartitionProblemReported then
+    Exit;
+  RootPartitionProblemReported := True;
+  DebugWriteTag('paths');
+  DebugWrite(Problem);
+  DebugWrite(GuidText);
+  DebugWriteLine('; the system volume is the one labelled ' + SystemVolumeLabel);
+end;
+
 function SelectSystemVolume: Boolean;
 begin
   Result := FindSystemVolume;
   if Result then
     SetSystemVolume(FindVolumeByName(@SystemVolume[0]));
+end;
+
+{ The volume on the partition rootpartition= names; nil when the option
+  is not given or names none (said once). }
+function VolumeOnRootPartition: PVolume;
+const
+  GuidTextCapacity = 40;
+var
+  GuidText: array[0..GuidTextCapacity - 1] of Char;
+  Guid: TPartitionGuidBytes;
+  Index: Integer;
+  Volume: PVolume;
+begin
+  Result := nil;
+  if not GetKernelOptionValue('rootpartition', @GuidText[0], GuidTextCapacity) then
+    Exit;
+  if not ParsePartitionGuidText(@GuidText[0], Guid) then
+  begin
+    ReportRootPartitionProblem('rootpartition= is not a partition GUID: ', @GuidText[0]);
+    Exit;
+  end;
+  for Index := 0 to VolumeCount - 1 do
+  begin
+    Volume := VolumeAt(Index);
+    if DeviceHasPartitionGuid(Volume^.Device, Guid) then
+      Exit(Volume);
+  end;
+  ReportRootPartitionProblem('no volume on the partition rootpartition= names: ', @GuidText[0]);
 end;
 
 function LocateSystemVolume(Name: PChar; out OnRamDisk: Boolean): Boolean;
@@ -125,6 +173,14 @@ begin
       OnRamDisk := IsRamDiskDevice(Volume^.Device);
       Exit(True);
     end;
+  end;
+
+  Volume := VolumeOnRootPartition;
+  if Volume <> nil then
+  begin
+    CopyText(Name, @Volume^.Name[0], VolumeNameLength);
+    OnRamDisk := IsRamDiskDevice(Volume^.Device);
+    Exit(True);
   end;
 
   for Index := 0 to VolumeCount - 1 do

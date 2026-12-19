@@ -1,0 +1,11 @@
+# The installer: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/installer/program.info.
+
+[Program]
+Name = Install FreePascalOS
+Description = Install the system on this computer's disk
+Category = System
+Icon = drive-harddisk
+Executable = installer
+Keywords = ["install", "setup", "disk", "partition"]
+Version = 1.0

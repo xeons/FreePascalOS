@@ -1,0 +1,104 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
+}
+
+{
+  Small file chores the installation's steps share: folders made with
+  their parents, a text file written whole.
+}
+unit Installation.Files;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+{ Makes Path and the folders above it that are missing. }
+function MakeFolders(const Path: string): Boolean;
+{ Writes Text as the whole of Path; False (Problem: why) on failure. }
+function WriteTextFile(const Path, Text: string; out Problem: string): Boolean;
+{ Adds Text at the end of Path (made if missing). }
+function AppendTextFile(const Path, Text: string; out Problem: string): Boolean;
+
+implementation
+
+uses
+  SysUtils,
+  Classes,
+  Abi.SystemCalls,
+  Sys.Files;
+
+function MakeFolders(const Path: string): Boolean;
+var
+  Parent: string;
+  Error: LongInt;
+begin
+  if (Path = '') or IsDirectory(PChar(Path)) then
+    Exit(True);
+  Parent := ExcludeTrailingPathDelimiter(ExtractFilePath(Path));
+  if (Parent <> '') and (Parent <> Path) and not MakeFolders(Parent) then
+    Exit(False);
+  Error := CreateDirectory(PChar(Path));
+  Result := (Error = ErrorNone) or (Error = ErrorExists);
+end;
+
+function SaveText(const Path, Text: string; Append: Boolean; out Problem: string): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Problem := '';
+  try
+    if Append and FileExists(Path) then
+    begin
+      Stream := TFileStream.Create(Path, fmOpenReadWrite);
+      Stream.Seek(0, soEnd);
+    end
+    else
+      Stream := TFileStream.Create(Path, fmCreate);
+    try
+      if Text <> '' then
+        Stream.WriteBuffer(Text[1], Length(Text));
+    finally
+      Stream.Free;
+    end;
+    Result := True;
+  except
+    on Error: Exception do
+    begin
+      Problem := Error.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+function WriteTextFile(const Path, Text: string; out Problem: string): Boolean;
+begin
+  Result := SaveText(Path, Text, False, Problem);
+end;
+
+function AppendTextFile(const Path, Text: string; out Problem: string): Boolean;
+begin
+  Result := SaveText(Path, Text, True, Problem);
+end;
+
+end.

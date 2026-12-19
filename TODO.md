@@ -3707,20 +3707,48 @@ in the order they would be built:
 - [ ] A bootable installer image (UEFI, hybrid ISO + USB image; an SD
       image for the Raspberry Pi) running a live session with the
       installer program, and a text-mode fallback.
-- [ ] Steps: language, region and time zone, keyboard layout (with a test
-      field), network (optional; for package repositories and time),
-      disk setup (guided "erase disk" and manual partitioning: GPT
-      tables, create, delete, resize where the file system allows,
-      format ext4 / FAT32 / exFAT, the EFI system partition, swap later,
-      mount points written to /etc/fstab), user account (name, login,
-      password, administrator rights, automatic login), computer name,
-      optional packages from the ports repository, a summary, then the
-      installation with progress and a log.
-- [ ] Installing: copy the system, write fstab and settings (keyboard,
-      locale, time zone, hostname), create the user and home folder, and
-      install the boot loader: the ESP files plus a UEFI boot entry
-      (Sys.FirmwareVariables and Sys.LoadOptions, as `bootentries
-      create` makes it), or the Pi's boot partition and config.txt.
+- [x] The installation from a plan, shared by both front ends
+      (libinstallation, docs/architecture/installer.md): guided "erase
+      disk" (GPT, a 256 MiB ESP and an ext4 system partition, laid out
+      like the shipped disks) and manual partitioning (create, delete,
+      resize within the file system's bounds, format ext4 / FAT32 /
+      exFAT, the ESP, the system partition, mount points by PARTUUID in
+      /etc/fstab), previewed before anything is written; the copy of the
+      running system (modes, owners, times, attributes, links, hard
+      links), the ESP files, settings (time zone, host name, keyboard,
+      language, region), the user (home, password, wheel, automatic
+      login; root's password or none), packages from the live cache or
+      the repositories, the UEFI boot entry (Sys.BootEntries) or the
+      removable media path, a log kept on the new system
+- [x] The installed system finds its own volume: `rootpartition=GUID`
+      in its ESP's options.txt, matched against the GPT unique GUIDs the
+      kernel keeps per partition (before the FPOSROOT label); the GUID
+      reaches userland in TAbiDiskInformation (`FindPartitionByGuid`)
+- [x] `setup`, the text installer: the same steps asked on the console
+      (manual partitioning as a command loop over the previewed disk),
+      or fully scripted with `setup -y -a ANSWERS`
+- [x] `installer`, the graphical wizard (userland/apps/installer):
+      welcome and language, region and time zone, keyboard with a test
+      field (set live), network (state, the Control Panel's Network
+      page), disk (guided or manual over a partition map), user,
+      computer name, packages, summary, progress with the log on a
+      worker thread, finish with Restart Now
+- [ ] Installer leftovers: MBR disks in manual partitioning (only GPT
+      is changed now; guided makes a new GPT); swap partitions; the Pi's
+      boot partition and config.txt instead of an ESP; a locale system
+      that reads Regional/Language and Region (written, read by
+      nothing); the keyboard layout system reading Keyboard/Layout so
+      options.txt needs no `keymap=`; the installer's own translations;
+      Wi-Fi joined from the network page itself rather than the Control
+      Panel; the network's time (sntp) set before installing; checking
+      free space for packages before pkg runs.
+- [ ] ext4 group commit: every write call is a journal transaction of
+      its own, committed with four device flushes and a checkpoint, so
+      copying many files is bound by flush latency (the installer's copy
+      runs at about 0.5 MB/s on a QEMU disk whose flushes reach the
+      host's disk; `make install-test` gives its target `cache=unsafe`).
+      Commit transactions together (a timer, a size, or fsync), as
+      jbd2 does.
 - [x] Whole disks from user mode: root opens `/dev/diskN`, reads and
       writes at byte offsets, flushes, gets its size, sector size, model
       and flags (control request 600); writes into a mounted volume's
@@ -3773,9 +3801,13 @@ in the order they would be built:
       (not installed on the build host; the tests run it when it is).
 - [ ] First-boot setup for preinstalled images (the same steps without
       disk setup), and an "upgrade an existing installation" path.
-- [ ] Tests: a scripted install in QEMU onto an empty virtual disk
-      (guided and manual), then booting the installed system and checking
-      the user, settings and boot entry.
+- [x] Tests: `make install-test` installs with setup onto an empty disk
+      (guided) and beside a kept data partition (manual), checks the
+      disks on the host (sfdisk, fsck.fat, e2fsck, debugfs), boots the
+      installed system on the same OVMF variables (BootCurrent, the
+      user logs in, host name, time zone, keyboard, the data partition
+      mounted, the right FPOSROOT chosen with two attached), and drives
+      the installer app with the tablet to its summary
 
 ## C library and toolchain
 

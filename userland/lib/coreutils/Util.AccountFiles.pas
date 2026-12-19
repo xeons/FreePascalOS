@@ -75,6 +75,10 @@ procedure DeleteAccountLine(var Lines: TAccountLines; Index: Integer);
   writes them; a handle to give back with UnlockAccountFiles, or minus
   an error. }
 function LockAccountFiles: Int64;
+{ The same lock on the account folder of the system whose root is
+  SystemRoot ('' for this one; the installer edits the new system's
+  files at its mount point). }
+function LockAccountFilesIn(const SystemRoot: string): Int64;
 procedure UnlockAccountFiles(Handle: Int64);
 
 implementation
@@ -216,10 +220,15 @@ begin
 end;
 
 function LockAccountFiles: Int64;
+begin
+  Result := LockAccountFilesIn('');
+end;
+
+function LockAccountFilesIn(const SystemRoot: string): Int64;
 var
   Error: LongInt;
 begin
-  Result := OpenFile(AccountFolder, OpenRead);
+  Result := OpenFile(PChar(SystemRoot + AccountFolder), OpenRead);
   if Result < 0 then
     Exit;
   Error := LockFile(Result, FileLockExclusive);
