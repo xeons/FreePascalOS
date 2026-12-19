@@ -43,8 +43,12 @@
   A volume is mounted read-write when its driver implements the write
   routines, its device accepts writes, the driver did not ask for
   read-only (for example because of unknown on-disk features), the
-  kernel option "read-only-volumes" is not set and the mount options
-  (FileSystem.MountOptions) do not say "ro".
+  kernel option "read-only-volumes" is not set, the mount options
+  (FileSystem.MountOptions) do not say "ro" and, for a format read-only
+  by default (NTFS), the write policy allows writing it
+  (FileSystem.WritePolicy). Without that such a volume is held
+  read-only: an explicit "rw" is refused, and allowing writing later
+  (SetFileSystemWritePolicy) remounts it writable.
 
   Unmounted volumes leave the list (FileSystem.Mounts.UnmountVolume);
   one whose files are still open lingers until they are closed, and
@@ -76,6 +80,10 @@ procedure MountAllVolumes;
 function MountVolume(Device: PBlockDevice): PVolume;
 { The same with mount options (read-only, noexec, owners, ...). }
 function MountVolumeWithOptions(Device: PBlockDevice; const Options: TMountOptions): PVolume;
+{ The same, saying why nothing was mounted (StatusReadOnly: writing was
+  asked for, on a format the write policy keeps read-only). }
+function MountVolumeReporting(Device: PBlockDevice; const Options: TMountOptions;
+  out Status: TFileSystemStatus): PVolume;
 { A new memory volume (tmpfs) with Options (size=, mode=, ...); nil if
   memory ran out or the list is full. }
 function MountMemoryVolume(const Options: TMountOptions): PVolume;
@@ -92,6 +100,12 @@ procedure ChangeVolumeOptions(Volume: PVolume; var Options: TMountOptions);
   (PrepareForWriting; virtual volumes need nothing; otherwise
   StatusUnsupported). }
 function RemountVolume(Volume: PVolume; var Options: TMountOptions): TFileSystemStatus;
+
+{ Sets whether the format whose driver is called Name may be written
+  (FileSystem.WritePolicy); allowing it remounts the volumes held
+  read-only for it writable. StatusNotFound if no driver read-only by
+  default has that name. }
+function SetFileSystemWritePolicy(Name: PChar; Allowed: Boolean): TFileSystemStatus;
 
 { Takes Volume off the list; False if it was not on it. }
 function RemoveVolumeFromList(Volume: PVolume): Boolean;
@@ -135,6 +149,8 @@ uses
   FileSystem.Fat,
   FileSystem.ExFat,
   FileSystem.Ext,
+  FileSystem.Ntfs,
+  FileSystem.WritePolicy,
   FileSystem.Discards,
   FileSystem.Memory,
   Debug.Output;
@@ -173,10 +189,12 @@ begin
   InitializeBlockCache;
   InitializeVolumeDiscards;
   InitializeMounts;
+  InitializeWritePolicy;
 
   RegisterFileSystemDriver(FatFileSystemDriver);
   RegisterFileSystemDriver(ExFatFileSystemDriver);
   RegisterFileSystemDriver(ExtFileSystemDriver);
+  RegisterFileSystemDriver(NtfsFileSystemDriver);
 end;
 
 procedure ReportMountedVolume(Volume: PVolume);
@@ -240,6 +258,14 @@ begin
   Result^.CanWrite := DriverSupportsWriting(Driver) and
     ((Device = nil) or not BlockDeviceIsReadOnly(Device)) and not KernelOptionIsSet('read-only-volumes');
   Result^.IsReadOnly := not Result^.CanWrite or Options.ReadOnly;
+  { Held read-only by the write policy: as if mounted "ro", so that the
+    driver mounts it read-only and it can be made writable later. }
+  if not Result^.IsReadOnly and not WritingAllowed(Driver) then
+  begin
+    Result^.IsReadOnly := True;
+    Result^.Options.ReadOnly := True;
+    Result^.HeldReadOnlyByPolicy := True;
+  end;
   InitializeMutex(Result^.Lock);
   InitializeListHead(Result^.NodeCache);
   Result^.Number := LongWord(AtomicIncrement(LastVolumeNumber));
@@ -272,23 +298,46 @@ begin
   Result := Volume;
 end;
 
-function MountVolumeWithOptions(Device: PBlockDevice; const Options: TMountOptions): PVolume;
+procedure ReportWritingRefused(Device: PBlockDevice; Driver: PFileSystemDriver);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('fs');
+  DebugWrite(@Device^.Name[0]);
+  DebugWrite(': ');
+  DebugWrite(Driver^.Name);
+  DebugWrite(' is mounted read-only unless writing it is allowed (setting FileSystems/');
+  DebugWrite(Driver^.Name);
+  DebugWriteLine('/AllowWrite, or the kernel option fswrite=)');
+  DebugEndMessage;
+end;
+
+function MountVolumeReporting(Device: PBlockDevice; const Options: TMountOptions;
+  out Status: TFileSystemStatus): PVolume;
 var
   DriverIndex: Integer;
   Driver: PFileSystemDriver;
   Volume: PVolume;
-  Status: TFileSystemStatus;
 begin
   Result := nil;
+  Status := StatusUnsupported;
   for DriverIndex := 0 to DriverCount - 1 do
   begin
     Driver := Drivers[DriverIndex];
     if Driver^.IsVirtual or not Driver^.Probe(Device) then
       Continue;
+    if Options.ReadWriteRequested and not Options.ReadOnly and not WritingAllowed(Driver) then
+    begin
+      ReportWritingRefused(Device, Driver);
+      Status := StatusReadOnly;
+      Exit;
+    end;
 
     Volume := NewVolume(Driver, Device, Options);
     if Volume = nil then
+    begin
+      Status := StatusOutOfMemory;
       Exit;
+    end;
     CopyText(@Volume^.Name[0], @Device^.Name[0], VolumeNameLength);
 
     Status := Driver^.Mount(Volume);
@@ -300,6 +349,13 @@ begin
     end;
     Exit(ListVolume(Volume));
   end;
+end;
+
+function MountVolumeWithOptions(Device: PBlockDevice; const Options: TMountOptions): PVolume;
+var
+  Status: TFileSystemStatus;
+begin
+  Result := MountVolumeReporting(Device, Options, Status);
 end;
 
 function MountVolume(Device: PBlockDevice): PVolume;
@@ -408,7 +464,7 @@ begin
     Result := StatusInUse
   else if BecomesWritable then
   begin
-    if not Volume^.CanWrite then
+    if not Volume^.CanWrite or (Volume^.HeldReadOnlyByPolicy and not WritingAllowed(Volume^.Driver)) then
       Result := StatusReadOnly
     else if Assigned(Volume^.Driver^.PrepareForWriting) then
       Result := Volume^.Driver^.PrepareForWriting(Volume)
@@ -426,7 +482,10 @@ begin
     Volume^.Driver^.Sync(Volume);
   Volume^.IsReadOnly := Options.ReadOnly;
   if BecomesWritable then
+  begin
     Volume^.HasBeenWritable := True;
+    Volume^.HeldReadOnlyByPolicy := False;
+  end;
   Options.SizeLimitBytes := Volume^.Options.SizeLimitBytes;
   Options.SizePercent := Volume^.Options.SizePercent;
   Options.RootMode := Volume^.Options.RootMode;
@@ -499,6 +558,44 @@ begin
   DebugWrite(@Volume^.Name[0]);
   DebugWriteLine(': gone (its disk was removed)');
   DebugEndMessage;
+end;
+
+function SetFileSystemWritePolicy(Name: PChar; Allowed: Boolean): TFileSystemStatus;
+var
+  Index: Integer;
+  Known: Boolean;
+  Held: array[0..MaximumVolumes - 1] of PVolume;
+  HeldCount: Integer;
+  Options: TMountOptions;
+begin
+  Known := False;
+  for Index := 0 to DriverCount - 1 do
+    if Drivers[Index]^.IsReadOnlyByDefault and DriverHasName(Drivers[Index], Name) then
+      Known := True;
+  if not Known then
+    Exit(StatusNotFound);
+  SetWritingAllowed(Name, Allowed);
+  Result := StatusSuccess;
+  if not Allowed then
+    Exit;
+  { The volumes held read-only for it become writable (each as far as
+    its driver lets it: a volume Windows did not shut down cleanly
+    stays read-only). }
+  HeldCount := 0;
+  AcquireSharedLockShared(VolumeListLock);
+  for Index := 0 to MountedVolumeCount - 1 do
+    if Volumes[Index]^.HeldReadOnlyByPolicy and DriverHasName(Volumes[Index]^.Driver, Name) then
+    begin
+      Held[HeldCount] := Volumes[Index];
+      Inc(HeldCount);
+    end;
+  ReleaseSharedLock(VolumeListLock);
+  for Index := 0 to HeldCount - 1 do
+  begin
+    Options := Held[Index]^.Options;
+    Options.ReadOnly := False;
+    RemountVolume(Held[Index], Options);
+  end;
 end;
 
 function RemoveVolumeFromList(Volume: PVolume): Boolean;

@@ -25,7 +25,9 @@
   an unmount that is not forced, a program working in the volume (its
   current directory there) makes it busy, besides the open files and
   folders the VFS counts (FileSystem.Mounts). Bind mounts, remounting,
-  propagation and mount namespaces go through CallMountVolume's flags;
+  propagation, mount namespaces and the write policy of formats
+  read-only by default (FileSystem.WritePolicy) go through
+  CallMountVolume's flags;
   the VFS resolves paths in the caller's namespace through the hook
   installed here (InitializeMountCalls).
 }
@@ -121,14 +123,16 @@ begin
   Result := nil;
 end;
 
-{ "vfat", "msdos" and "fat" stand for every FAT; "auto" or nothing for
-  anything. }
+{ "vfat", "msdos" and "fat" stand for every FAT, "ntfs-3g" and "ntfs3"
+  (Linux's names) for NTFS; "auto" or nothing for anything. }
 function TypeMatches(Wanted, Actual: PChar): Boolean;
 begin
   if (Wanted^ = #0) or TextIsEqual(Wanted, 'auto') then
     Exit(True);
   if TextIsEqual(Wanted, 'vfat') or TextIsEqual(Wanted, 'msdos') or TextIsEqual(Wanted, 'fat') then
     Exit(StartsWith(Actual, 'fat'));
+  if TextIsEqual(Wanted, 'ntfs-3g') or TextIsEqual(Wanted, 'ntfs3') then
+    Exit(TextIsEqual(Actual, 'ntfs'));
   Result := TextIsEqual(Wanted, Actual);
 end;
 
@@ -138,6 +142,7 @@ function VolumeForRequest(const Request: TAbiMountRequest; var Options: TMountOp
 var
   Source: PChar;
   Device: PBlockDevice;
+  Status: TFileSystemStatus;
 begin
   Volume := nil;
   Created := False;
@@ -169,12 +174,19 @@ begin
     begin
       if DeviceHasLingeringVolume(Device) then
         Exit(ErrorBusy);
-      Volume := MountVolumeWithOptions(Device, Options);
+      Volume := MountVolumeReporting(Device, Options, Status);
       if Volume = nil then
+      begin
+        if Status = StatusReadOnly then
+          Exit(ErrorReadOnly);
         Exit(ErrorUnsupported);
+      end;
       Created := True;
     end;
   end;
+  { Writing asked for, on a volume the write policy holds read-only. }
+  if not Created and Options.ReadWriteRequested and not Options.ReadOnly and Volume^.HeldReadOnlyByPolicy then
+    Exit(ErrorReadOnly);
   if not TypeMatches(@Request.FileSystemType[0], @Volume^.TypeName[0]) then
   begin
     if Created then
@@ -284,6 +296,18 @@ begin
     Result := ErrorFromStatus(Status);
 end;
 
+{ CallMountVolume with MountWritePolicy: Options "rw" allows writing
+  the format FileSystemType, "ro" stops it. }
+function ChangeWritePolicy(const Request: TAbiMountRequest; const Options: TMountOptions): LongInt;
+var
+  Status: TFileSystemStatus;
+begin
+  if (Request.FileSystemType[0] = #0) or (Options.ReadOnly = Options.ReadWriteRequested) then
+    Exit(ErrorInvalidArgument);
+  Status := SetFileSystemWritePolicy(@Request.FileSystemType[0], Options.ReadWriteRequested);
+  Result := ErrorFromStatus(Status);
+end;
+
 { The kinds of CallMountVolume request. }
 function ApplyMountFlags(Flags: QWord; const Request: TAbiMountRequest; TargetPath: PChar;
   var Options: TMountOptions): LongInt;
@@ -335,7 +359,7 @@ end;
 function PerformMountVolume(RequestAddress: QWord; Flags: QWord): Int64;
 const
   KnownFlags = MountBind or MountRecursive or MountRemount or MountMakeShared or MountMakeSlave or
-    MountMakePrivate or MountMakeUnbindable or MountNewNamespace or MountMove;
+    MountMakePrivate or MountMakeUnbindable or MountNewNamespace or MountMove or MountWritePolicy;
 var
   Request: PAbiMountRequest;
   Options: TMountOptions;
@@ -369,6 +393,12 @@ begin
     SetDefaultMountOptions(Options);
     if not ParseMountOptions(@Request^.Options[0], Options, ErrorPosition) then
       Error := ErrorInvalidArgument;
+  end;
+  if (Error = ErrorNone) and (Flags = MountWritePolicy) then
+  begin
+    Error := ChangeWritePolicy(Request^, Options);
+    FreeKernelMemory(Request);
+    Exit(Failure(Error));
   end;
   if (Error = ErrorNone) and (Flags <> 0) and (Request^.Target[0] = #0) then
     Error := ErrorInvalidArgument;

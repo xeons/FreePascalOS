@@ -30,6 +30,11 @@
                           power-saver (powerstat --profile keeps it)
     Power/MinimumLevel    the range the processors' clock requests are
     Power/MaximumLevel    held within (0-1024; Control Panel, Power)
+    FileSystems/NAME/AllowWrite
+                          true: volumes of the format NAME (NTFS), one
+                          the kernel keeps read-only by default, may be
+                          written (FileSystem.WritePolicy); only read,
+                          set with "settings" as root
 
   At start the service gives the kernel what is kept (the kernel starts
   in UTC, every output at its driver's volume, the first output the
@@ -42,7 +47,8 @@ unit SystemSettings.Remembered;
 
 interface
 
-{ Gives the kernel the kept zone, volumes, mutes and default output. }
+{ Gives the kernel the kept zone, volumes, mutes, default output, power
+  settings and file system write policy. }
 procedure ApplyRememberedSettings;
 
 { Each returns the settings' write error (ErrorNone if kept). }
@@ -62,6 +68,7 @@ uses
   Configuration.Settings,
   Configuration.Locations,
   Sys.LocalTime,
+  Sys.Mounts,
   Sys.Processors,
   Sys.TimeZones,
   Audio.Outputs,
@@ -72,6 +79,8 @@ const
   DefaultOutputSetting = 'Sound/DefaultOutput';
   ThemeSetting = 'Appearance/Theme';
   AccentSetting = 'Appearance/Accent';
+  FileSystemsGroup = 'FileSystems';
+  AllowWriteKey = 'AllowWrite';
 
 function VolumeSetting(Output: Integer): string;
 begin
@@ -152,6 +161,25 @@ begin
     Say(Format('the kept performance limits %d-%d were refused', [Minimum, Maximum]));
 end;
 
+{ FileSystems/NAME/AllowWrite: only "true" changes anything (the kernel
+  starts with every such format read-only, or as fswrite= says). }
+procedure ApplyWritePolicies(Store: TSettings);
+var
+  Name: string;
+  Error: LongInt;
+begin
+  for Name in Store.ListSections(FileSystemsGroup) do
+  begin
+    if not Store.ReadBoolean(FileSystemsGroup + '/' + Name + '/' + AllowWriteKey, False) then
+      Continue;
+    Error := SetFileSystemWritePolicy(LowerCase(Name), True);
+    if Error = ErrorNone then
+      Say('writing ' + Name + ' volumes allowed')
+    else
+      Say(Format('writing %s volumes cannot be allowed (error %d)', [Name, Error]));
+  end;
+end;
+
 procedure ApplyRememberedSettings;
 var
   Store: TSettings;
@@ -161,6 +189,7 @@ begin
   ApplyOutputs(Store);
   ApplyPowerProfile(Store);
   ApplyPerformanceLimits(Store);
+  ApplyWritePolicies(Store);
   Store.Free;
 end;
 

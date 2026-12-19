@@ -34,6 +34,9 @@
                                           mounted inside it)
   mount --make-shared|--make-slave|--make-private|--make-unbindable
         [--make-rshared ...] DIRECTORY    the mount's propagation
+  mount --allow-write|--deny-write TYPE   whether a format read-only
+                                          by default (ntfs) may be
+                                          written, until the next boot
 
   SOURCE is a device (/dev/disk1p2), a volume (/volumes/disk1p2), a
   label (LABEL=NAME) or, with -t tmpfs, any word. OPTIONS: ro, rw,
@@ -46,6 +49,11 @@
   (and their "r" forms) do what the options of the same names do.
   Listing shows a bind mount's folder in brackets after its source,
   and shared or slave mounts (shared:N, master:N) after the options.
+
+  NTFS volumes are mounted read-only unless writing them is allowed:
+  the setting FileSystems/NTFS/AllowWrite (applied at boot), the kernel
+  option fswrite=ntfs or --allow-write ntfs. Without it "-o rw" is
+  refused (FileSystem.WritePolicy in the kernel).
 }
 program mount;
 
@@ -82,7 +90,12 @@ const
     '      --make-shared, --make-slave, --make-private, --make-unbindable'#10 +
     '                        set the propagation of the mount at DIRECTORY'#10 +
     '      --make-rshared, --make-rslave, --make-rprivate, --make-runbindable'#10 +
-    '                        the same for the mounts inside it too'#10;
+    '                        the same for the mounts inside it too'#10 +
+    '      --allow-write=TYPE, --deny-write=TYPE'#10 +
+    '                        whether a format read-only by default (ntfs)'#10 +
+    '                        may be written, until the next boot'#10;
+  WritePolicyHint = 'writing %s is not allowed (setting FileSystems/%s/AllowWrite, ' +
+    'kernel option fswrite=%s, or mount --allow-write %s)';
 
   OptionAll = 1;
   OptionType = 2;
@@ -91,6 +104,8 @@ const
   OptionBind = 5;
   OptionRecursiveBind = 6;
   OptionMove = 7;
+  OptionAllowWrite = 8;
+  OptionDenyWrite = 9;
   { --make-shared and the rest: OptionPropagation + their place in
     PropagationWords. }
   OptionPropagation = 10;
@@ -157,6 +172,52 @@ begin
   Result := 1;
 end;
 
+{ The type of the volume at Source (a device or /volumes/NAME), or ''. }
+function TypeOfVolumeAt(const Source: string): string;
+var
+  Index: Integer;
+  Description: TMountDescription;
+begin
+  Index := 0;
+  while GetMountDescription(Index, Description) do
+  begin
+    if (Description.Source = Source) or (Description.MountPoint = Source) or
+       ('/volumes/' + ExtractFileName(Description.Source) = Source) then
+      Exit(Description.FileSystemType);
+    Inc(Index);
+  end;
+  Result := '';
+end;
+
+{ Why writing was refused, for a format the write policy keeps
+  read-only. }
+procedure FailWritingNotAllowed(const What, FileSystemType: string);
+var
+  Name: string;
+begin
+  Name := FileSystemType;
+  if Name = '' then
+    Name := 'this format';
+  Fail(1, Format('cannot mount %s writable: ' + WritePolicyHint,
+    [What, Name, UpperCase(Name), LowerCase(Name), LowerCase(Name)]));
+end;
+
+function ChangeWritePolicy(const FileSystemType: string; Allowed: Boolean; Verbose: Boolean): Integer;
+const
+  Verb: array[Boolean] of string = ('denied', 'allowed');
+var
+  Error: LongInt;
+begin
+  Error := SetFileSystemWritePolicy(LowerCase(FileSystemType), Allowed);
+  if Error = ErrorNotFound then
+    Fail(1, Format('%s is not a format kept read-only by default', [FileSystemType]));
+  if Error <> ErrorNone then
+    FailWithError(1, Error, Format('cannot change the write policy of %s', [FileSystemType]));
+  if Verbose then
+    PrintStringLine(Format('writing %s %s until the next boot', [FileSystemType, Verb[Allowed]]));
+  Result := 0;
+end;
+
 function JoinOption(const Options, Option: string): string;
 begin
   if Options = '' then
@@ -197,6 +258,8 @@ begin
   if Error = ErrorBusy then
     Fail(1, Format('cannot change %s: busy (files open for writing, or something is mounted there)',
       [Target]));
+  if (Error = ErrorReadOnly) and ((Flags and MountRemount) <> 0) and (TypeOfVolumeAt(Target) = 'ntfs') then
+    FailWritingNotAllowed(Target, 'ntfs');
   if Error <> ErrorNone then
     FailWithError(1, Error, Format('cannot change %s', [Target]));
   if Verbose then
@@ -219,7 +282,11 @@ var
   VolumeOptions: string;
   Flags: QWord;
   Problem: string;
+  PolicyType: string;
+  PolicyAllowed: Boolean;
 begin
+  PolicyType := '';
+  PolicyAllowed := False;
   All := False;
   Move := False;
   Verbose := False;
@@ -240,7 +307,9 @@ begin
     CommandOption(#0, 'make-rshared', False, OptionPropagation + 4),
     CommandOption(#0, 'make-rslave', False, OptionPropagation + 5),
     CommandOption(#0, 'make-rprivate', False, OptionPropagation + 6),
-    CommandOption(#0, 'make-runbindable', False, OptionPropagation + 7)], Usage);
+    CommandOption(#0, 'make-runbindable', False, OptionPropagation + 7),
+    CommandOption(#0, 'allow-write', True, OptionAllowWrite),
+    CommandOption(#0, 'deny-write', True, OptionDenyWrite)], Usage);
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionAll: All := True;
@@ -253,7 +322,19 @@ begin
       OptionType: FileSystemType := Value;
       OptionOptions: Options := JoinOption(Options, Value);
       OptionVerbose: Verbose := True;
+      OptionAllowWrite, OptionDenyWrite:
+        begin
+          PolicyType := Value;
+          PolicyAllowed := Code = OptionAllowWrite;
+        end;
     end;
+
+  if PolicyType <> '' then
+  begin
+    if CommandLine.OperandCount <> 0 then
+      FailWithUsageHint('--allow-write and --deny-write take only the type');
+    Halt(ChangeWritePolicy(PolicyType, PolicyAllowed, Verbose));
+  end;
 
   if All then
     Halt(Ord(MountAll(Verbose) > 0));
@@ -290,6 +371,13 @@ begin
       Fail(1, Format('no volume is labelled %s', [VolumeLabel]));
   end;
   Error := MountVolume(Source, Target, FileSystemType, VolumeOptions);
+  if Error = ErrorReadOnly then
+  begin
+    if FileSystemType = '' then
+      FileSystemType := TypeOfVolumeAt(Source);
+    if (FileSystemType = '') or (Pos('ntfs', LowerCase(FileSystemType)) = 1) then
+      FailWritingNotAllowed(Source, 'ntfs');
+  end;
   if Error = ErrorInvalidArgument then
     Fail(1, Format('cannot mount %s: wrong option, type or source', [Source]));
   if Error <> ErrorNone then
