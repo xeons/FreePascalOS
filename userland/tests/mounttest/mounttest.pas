@@ -49,7 +49,10 @@
       then done (writing fails), and writable again;
     * mount namespaces: a program started with a namespace of its own
       (the creation flag, and unshare) unmounts there without touching
-      ours.
+      ours;
+    * the write policy of formats read-only by default: NTFS's allowed
+      and denied (the call and mount --allow-write/--deny-write), a
+      format that is not one of them or none refused.
 
   Stacked and moved mounts, lazy unmounts, per-mount flags and the
   namespace refused to a program with threads are in MountTest.Changes;
@@ -340,6 +343,20 @@ begin
   Check('then it is gone', not IsMounted(Inner));
 end;
 
+{ The kernel's fstest has already denied writing NTFS again after its
+  own checks; this leaves it denied too. }
+procedure TestWritePolicy;
+begin
+  Check('allowing writing NTFS', SetFileSystemWritePolicy('ntfs', True) = ErrorNone);
+  Check('denying it again', SetFileSystemWritePolicy('ntfs', False) = ErrorNone);
+  Check('FAT is not read-only by default', SetFileSystemWritePolicy('fat12', True) = ErrorNotFound);
+  Check('a write policy needs a format', SetFileSystemWritePolicy('', True) = ErrorInvalidArgument);
+  Check('mount --allow-write ntfs', RunWith(['/bin/mount', '--allow-write', 'ntfs'], False) = 0);
+  Check('mount --deny-write ntfs', RunWith(['/bin/mount', '--deny-write', 'ntfs'], False) = 0);
+  Check('mount --allow-write of another format fails',
+    RunWith(['/bin/mount', '--allow-write', 'exfat'], False) <> 0);
+end;
+
 begin
   if PathExists(WorkDirectory) then
     RemoveTree(WorkDirectory);
@@ -354,6 +371,7 @@ begin
   TestBindMounts;
   TestRemount;
   TestNamespaces;
+  TestWritePolicy;
   RunMountChangeChecks;
   if IsMounted(MountPoint) then
     UnmountVolume(MountPoint, True);

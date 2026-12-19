@@ -109,7 +109,8 @@ uses
   Memory.KernelHeap,
   FileSystem.Fat,
   FileSystem.ExFat,
-  FileSystem.Ext;
+  FileSystem.Ext,
+  FileSystem.Ntfs;
 
 const
   SectorSize = 512;
@@ -154,6 +155,10 @@ begin
   begin
     Status := Walker^.Volume^.Driver^.ReadFile(Node, Offset, @Walker^.Buffer[0], SizeOf(Walker^.Buffer),
       BytesRead);
+    { A file nobody may read here (an NTFS file encrypted by Windows) is
+      a right answer, not an error. }
+    if Status = StatusAccessDenied then
+      Exit;
     NoteStatus(Walker, Status);
     if (Status <> StatusSuccess) or (BytesRead = 0) then
       Exit;
@@ -307,12 +312,13 @@ end;
 
 function MountWithFirstDriver(Volume: PVolume; var Outcome: TImageOutcome): Boolean;
 var
-  Drivers: array[0..2] of PFileSystemDriver;
+  Drivers: array[0..3] of PFileSystemDriver;
   Index: Integer;
 begin
   Drivers[0] := FatFileSystemDriver;
   Drivers[1] := ExFatFileSystemDriver;
   Drivers[2] := ExtFileSystemDriver;
+  Drivers[3] := NtfsFileSystemDriver;
   for Index := 0 to High(Drivers) do
     if Drivers[Index]^.Probe(Volume^.Device) then
     begin

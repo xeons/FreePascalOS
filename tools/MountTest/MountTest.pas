@@ -86,6 +86,10 @@ begin
     Options.NoSetId and Options.Discard, 'flags');
   Check(Parsed('ro,rw,noexec,exec,nosuid,suid,discard,nodiscard', Options, Position) and not Options.ReadOnly and
     not Options.NoExecute and not Options.NoSetId and not Options.Discard, 'flags undone');
+  Check(Parsed('', Options, Position) and not Options.ReadWriteRequested, 'writing not asked for by default');
+  Check(Parsed('rw', Options, Position) and Options.ReadWriteRequested, 'rw asks for writing');
+  Check(Parsed('rw,ro', Options, Position) and Options.ReadOnly and not Options.ReadWriteRequested,
+    'ro after rw takes the request back');
   Check(Parsed('defaults,noatime,relatime,atime,,', Options, Position), 'ignored options and empty items');
   Check(Parsed('uid=1000,gid=100,umask=027', Options, Position) and (Options.OwnerId = 1000) and
     (Options.GroupId = 100) and (Options.FileMask = $17) and (Options.DirectoryMask = $17), 'owners and umask');

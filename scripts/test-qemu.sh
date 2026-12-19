@@ -46,7 +46,7 @@ if [[ "${ACCEL:-}" == kvm ]]; then
 else
     timeout_seconds=${TEST_TIMEOUT:-900}
 fi
-expected_file_systems=(fat12 fat16 fat32 exfat ext2 ext3 ext4)
+expected_file_systems=(fat12 fat16 fat32 exfat ext2 ext3 ext4 ntfs)
 
 build_directory=$(dirname "$esp_directory")
 test_esp_directory="$build_directory/test-esp"

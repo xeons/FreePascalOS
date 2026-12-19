@@ -44,7 +44,7 @@ esac
 packages=(
     base-devel git curl wget xz zstd unzip gnupg
     fpc fpc-src patch
-    mtools dosfstools exfatprogs e2fsprogs util-linux
+    mtools dosfstools exfatprogs e2fsprogs ntfs-3g util-linux
     python python-pillow python-cairo freetype2
     openssl terminus-font
     qemu-system-x86 edk2-ovmf

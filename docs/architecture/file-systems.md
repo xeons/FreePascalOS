@@ -1,6 +1,6 @@
 # File systems
 
-<!-- summary: Block cache, discard, ext4 journal, change notification, mounts, tmpfs, FAT/exFAT owners, file times -->
+<!-- summary: Block cache, discard, ext4 journal, NTFS and the write policy, change notification, mounts, tmpfs, FAT/exFAT owners, file times -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -39,6 +39,7 @@ unit; ext also has Blocks and Directories):
 | `FileSystem.Fat`   | FAT12, FAT16, FAT32 | VFAT long names with generated `~N` short names, NT lower-case flags, all FAT copies kept in sync, FSInfo free count |
 | `FileSystem.ExFat` | exFAT               | contiguous ("no FAT chain") and chained files, allocation bitmap, entry set checksums and name hashes, up-case table lookup, volume dirty flag |
 | `FileSystem.Ext`   | ext2, ext3, ext4    | block maps and extent trees of any depth, htree indexed directories, 64-bit, flex_bg, META_BG, all metadata checksums, fast and slow symlinks, holes |
+| `FileSystem.Ntfs`  | NTFS 3.1            | read-only by default (see "NTFS" below); attribute lists, sparse and LZNT1-compressed streams, B+ tree indexes collated by `$UpCase`, reparse points as links |
 
 FAT long names and exFAT names are UTF-16 on disk; `Runtime.Unicode`
 converts. Malformed UTF-8 in a name (overlong forms, surrogates, code
@@ -559,6 +560,115 @@ Afterwards `scripts/verify-test-disk.sh`
 checks every partition on the host with the format's own consistency
 checker and reads the written files back through independent
 implementations.
+
+### NTFS
+
+`FileSystem.Ntfs` (split over `FileSystem.Ntfs.*`, the list in the
+main unit) reads NTFS 3.1 as Windows XP to 11 write it, and writes it
+when allowed. It follows ntfs-3g (GPL-2.0-or-later) where it does what
+Windows does; Linux's ntfs3 and old ntfs drivers (GPL-2.0-only) were
+only read for behaviour, never translated.
+
+- **Probing and mounting.** A boot sector with the OEM name `NTFS    `
+  and sane geometry (sector size 256-4096, cluster up to 2 MiB, record
+  sizes as clusters or 2^-n), whatever the partition type (MBR 0x07, GPT
+  basic data), so `/volumes` and automounting find it like the other
+  formats. `$MFT`'s own record is read first (its runs map the rest of
+  the MFT, through an attribute list if it has one), then `$MFTMirr`
+  compared with the first records (a mismatch keeps it read-only),
+  `$Volume` (label, version, flags), `$UpCase`, `$Bitmap` and the root.
+- **Records.** Every MFT record and index block has its update
+  sequence (fixups) checked and undone on read and applied on write.
+  Attribute lists (`$ATTRIBUTE_LIST`) gather a file's attributes from
+  extension records; a stream may be spread over several extents, each
+  with its own run list. Resident and non-resident values, holes
+  (sparse runs read as zeros), the initialized size (beyond it zeros)
+  and LZNT1 compression (16-cluster units; `FileSystem.Ntfs.Compression`)
+  are read.
+- **Directories.** `$INDEX_ROOT` and `$INDEX_ALLOCATION` with the
+  `$I30` B+ tree, names compared through the volume's `$UpCase` table:
+  lookups ignore case (an exact match first), listings skip the DOS 8.3
+  duplicates (a name in the DOS name space only) and the system files
+  (records below 16: `$MFT`, `$Extend` and the rest).
+- **Kinds.** A reparse point that is a link (symbolic links, junctions
+  and mount points, WSL symbolic links) is a symbolic link; an absolute
+  Windows target (`\??\C:\dir\file`) points into the same volume
+  (`/dir/file`). Other reparse points (deduplicated, cloud or WOF files,
+  whose data lies elsewhere) are `NodeKindOther` and cannot be read
+  (`StatusUnsupported`); encrypted (EFS) files read as
+  `StatusAccessDenied`.
+- **Owners and times.** As on FAT and exFAT, nodes get the owner and
+  permissions of the mount options (`HasNoOwners`), the read-only
+  attribute taking the write permissions away; times come from
+  `$STANDARD_INFORMATION` in 100 ns units.
+
+**Writing** (only when allowed, below, and only a volume Windows left
+clean, `FileSystem.Ntfs.Journal`, as ntfs-3g decides it): the volume is
+not marked dirty, `$LogFile`'s newer restart area says it is clean (or
+the log is empty) and is not version 2.0 (which Windows writes with
+Fast Startup), and `hiberfil.sys` does not start `hibr`. Otherwise it
+stays read-only with the reason logged. This driver does not write the
+journal: before the first change of a mount the volume is marked dirty
+and `$LogFile` emptied (all `$FF`, as ntfs-3g resets it), and `Sync`
+marks it clean again, so Windows starts a new log and runs chkdsk only
+if the system went down in between. Writing covers creating files and
+folders, writing, extending and truncating (resident values move out of
+their record when they grow), renaming (a new `$FILE_NAME` and index
+entry, the old ones dropped with any DOS name), removing (also while
+open) and setting the read-only attribute and times. MFT records come
+from the MFT's bitmap (the MFT grows when full), clusters from
+`$Bitmap` near the file's last cluster; index entries are added and
+removed in the B+ tree with node splits, the root moved out into an
+index block when it outgrows the record, and empty leaves taken out
+(`FileSystem.Ntfs.IndexEdit`, after ntfs-3g's index.c). New records get
+`$STANDARD_INFORMATION` with the volume's default security id, or a
+resident security descriptor granting everyone access where the root
+has none (volumes made by mkntfs). Not written yet (StatusUnsupported,
+see TODO.md): compressed or sparse streams, streams spread over several
+extents, symbolic links, hard links.
+
+`make file-system-image-test` builds NTFS images with mkntfs and ntfscp
+(ntfs-3g) and `scripts/ntfs-tool.py`, which makes what ntfs-3g cannot
+without mounting through FUSE (folders, compressed and sparse files,
+reparse points, DOS names, `$LogFile` and `$Volume` states) and checks a
+volume afterwards (`check`: the MFT and cluster bitmaps against what the
+records use, every index tree sorted and balanced with its entries
+matching the records' names). The images cover hundreds of names added,
+renamed and removed (index splits), data growing out of a record,
+compressed, sparse, encrypted and link files, and dirty, unclean-log,
+Fast Startup and hibernated volumes (read-only); after writing, `check`
+and `ntfsls` must accept the image. The test disk has an NTFS partition
+too: read, held read-only, then written with writing allowed
+(`Kernel.FileSystemWriteTest`), and checked on the host with
+`ntfs-tool.py check` and `ntfscat`.
+
+### Formats read-only by default
+
+Some formats are written by drivers built from documentation and other
+implementations rather than their makers' (NTFS now; APFS and HFS+ when
+they come). Their drivers set `TFileSystemDriver.IsReadOnlyByDefault`,
+and `FileSystem.WritePolicy` decides whether their volumes may be
+written. Writing is allowed by either:
+
+- the kernel option `fswrite=ntfs` (a comma separated list of driver
+  names, or `all`), or
+- the setting `FileSystems/NTFS/AllowWrite = true` in the system's
+  settings (`settings set --system FileSystems/NTFS/AllowWrite true`),
+  which the system settings service gives the kernel at start
+  (`CallMountVolume` with `MountWritePolicy`, `Sys.Mounts.SetFileSystemWritePolicy`);
+  `mount --allow-write ntfs` (or `--deny-write`) does the same until
+  the next boot.
+
+Without it a volume of such a format is mounted read-only quietly and
+marked `HeldReadOnlyByPolicy` (`FileSystem.Volumes.NewVolume`). Asking
+for writing explicitly is refused with `ErrorReadOnly`: `mount -o rw`
+(`TMountOptions.ReadWriteRequested`, which `rw` sets and `ro` clears;
+the kernel logs the setting and option to use) and remounting
+writable; `mount` says how to allow it. When writing is allowed later,
+the volumes held read-only for that format are remounted writable at
+once (each as far as its driver lets it: an NTFS volume Windows did not
+shut down cleanly stays read-only); denying it again leaves mounted
+volumes as they are and applies to later mounts.
 
 ### Watching for changes
 

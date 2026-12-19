@@ -75,6 +75,11 @@ function MountVolume(const Source, Target, FileSystemType, Options: string): Lon
 function MountWithFlags(const Source, Target, FileSystemType, Options: string; Flags: QWord): LongInt;
 { The caller gets a copy of its mount namespace (MountNewNamespace). }
 function EnterNewMountNamespace: LongInt;
+{ Whether volumes of FileSystemType ("ntfs"), a format read-only by
+  default, may be written until the next boot (MountWritePolicy);
+  allowing it makes those mounted read-only for that reason writable.
+  ErrorNotFound if the format is not read-only by default. Root only. }
+function SetFileSystemWritePolicy(const FileSystemType: string; Allowed: Boolean): LongInt;
 { Takes the words that are no volume options out of Options (as mount
   -o and /etc/fstab write them): bind, rbind, remount, shared, slave,
   private, unbindable and their "r" forms; Flags gets the Mount* flags
@@ -140,6 +145,13 @@ end;
 function EnterNewMountNamespace: LongInt;
 begin
   Result := ErrorCodeOf(SystemCall(CallMountVolume, 0, MountNewNamespace, 0, 0, 0, 0));
+end;
+
+function SetFileSystemWritePolicy(const FileSystemType: string; Allowed: Boolean): LongInt;
+const
+  OptionOf: array[Boolean] of string = ('ro', 'rw');
+begin
+  Result := MountWithFlags('', '', FileSystemType, OptionOf[Allowed], MountWritePolicy);
 end;
 
 function FlagOfWord(const Word: string; out Flag: QWord): Boolean;

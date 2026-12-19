@@ -21,11 +21,11 @@
 #   verify-test-disk.sh <disk-image>
 #
 # Every partition is extracted and checked with its file system's own
-# tools: the consistency checker (fsck.fat, fsck.exfat, e2fsck) must find
-# no errors, and the files the kernel's write test leaves behind (see
-# kernel/Kernel.FileSystemWriteTest.pas) must read back with the expected
-# contents through an independent implementation (mtools, debugfs, or the
-# exFAT helper).
+# tools: the consistency checker (fsck.fat, fsck.exfat, e2fsck, for NTFS
+# scripts/ntfs-tool.py check) must find no errors, and the files the
+# kernel's write test leaves behind (see kernel/Kernel.FileSystemWriteTest.pas)
+# must read back with the expected contents through an independent
+# implementation (mtools, debugfs, the exFAT helper, ntfs-3g's ntfscat).
 #
 # The kernel leaves ext3 and ext4 in the state of a crash right after a
 # committed transaction (a rename): the change must be in the journal
@@ -57,6 +57,7 @@ read_file() {
         fat*)  mtype -i "$image" "::/$path" 2>/dev/null ;;
         exfat) python3 -I "$script_directory/exfat-tool.py" cat "$image" "$path" 2>/dev/null ;;
         ext*)  debugfs -R "cat \"/$path\"" "$image" 2>/dev/null ;;
+        ntfs)  ntfscat "$image" "$path" 2>/dev/null ;;
     esac
 }
 
@@ -66,6 +67,8 @@ check_consistency() {
         fat*)  output=$(fsck.fat -n "$image" 2>&1) ;;
         exfat) output=$(fsck.exfat -n "$image" 2>&1) ;;
         ext*)  output=$(e2fsck -fn "$image" 2>&1) ;;
+        ntfs)  output=$(python3 -I "$script_directory/ntfs-tool.py" check "$image" 2>&1 &&
+                   ntfsls -R -a "$image" 2>&1 > /dev/null) ;;
     esac
     local status=$?
     if (( status != 0 )); then
@@ -125,12 +128,13 @@ path_exists() {
     debugfs -R "stat \"/$path\"" "$image" 2>&1 | grep -q '^Inode:'
 }
 
-# Whether a file or folder is there (FAT and ext; exFAT never says yes).
+# Whether a file or folder is there (FAT, ext, NTFS; exFAT never says yes).
 name_exists() {
     local type="$1" image="$2" path="$3"
     case "$type" in
         fat*) mdir -b -i "$image" "::/$path" > /dev/null 2>&1 ;;
         ext*) path_exists "$image" "$path" ;;
+        ntfs) ntfsls -p "/$path" "$image" > /dev/null 2>&1 ;;
         *)    return 1 ;;
     esac
 }

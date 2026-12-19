@@ -700,7 +700,17 @@ const
         (Source and Target unused); ErrorInvalidArgument while the
         caller has other threads (they would go on in the old one; as
         Linux refuses unshare(CLONE_NEWNS) to a process sharing its
-        file system information). }
+        file system information).
+      MountWritePolicy: whether the format named by FileSystemType
+        ("ntfs"), one read-only by default, may be written: Options
+        "rw" allows it (the volumes held read-only for it become
+        writable, as far as each is safe to write), "ro" stops it
+        again for volumes mounted later (FileSystem.WritePolicy in the
+        kernel; the settings service applies FileSystems/NAME/AllowWrite
+        at start). ErrorNotFound for a format not read-only by default.
+    Asking for writing ("rw") on a format the write policy keeps
+    read-only fails with ErrorReadOnly; without "rw" it is mounted
+    read-only. }
   CallMountVolume = 172;
   { (PathAddress, Flags): unmounts what is mounted at Path (the root of
     a mount, or /volumes/NAME). A bind mount, or a volume mounted
@@ -1735,6 +1745,7 @@ const
   MountMakeUnbindable = $40;
   MountNewNamespace = $80;
   MountMove = $100;
+  MountWritePolicy = $200;
   { CallGetFileTimes flags. }
   FileTimesFollowLinks = $01;
   { TAbiFileTimes.Flags: the birth time is known. }

@@ -23,7 +23,7 @@ On an Arch based Linux system:
 
 ```
 sudo pacman -S fpc fpc-src patch qemu-system-x86 edk2-ovmf mtools dosfstools \
-    exfatprogs e2fsprogs python openssl terminus-font python-pillow freetype2 python-cairo
+    exfatprogs e2fsprogs ntfs-3g python openssl terminus-font python-pillow freetype2 python-cairo
 make -j8           # the compiler for the system's own target, the loader, the kernel
 make userland      # the libraries and programs
 make system-disk   # the system volume
@@ -50,7 +50,7 @@ Needed for the build:
 | GNU binutils (`ld`, `objcopy`, `objdump`, `nm`) | links the loader and kernel |
 | Python 3 with Pillow, FreeType (`freetype2` or `freetype-py`) and cairo (`python-cairo`) | the disk builders, test fixtures, and the icons and pointers drawn when the system disk is built |
 | Terminus (`terminus-font`) | the console font; the outline fonts come with the source (`userland/data/fonts`) |
-| `sfdisk`, mtools, dosfstools, exfatprogs, e2fsprogs | the disk images (system, test, USB) |
+| `sfdisk`, mtools, dosfstools, exfatprogs, e2fsprogs, ntfs-3g | the disk images (system, test, USB) |
 
 Needed to run and test it:
 

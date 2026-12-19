@@ -207,7 +207,7 @@ Block I/O, drivers/devices/requests, SD cards, platform devices, serial ports, D
 
 ### [File systems](architecture/file-systems.md)
 
-Block cache, discard, ext4 journal, change notification, mounts, tmpfs, FAT/exFAT owners, file times
+Block cache, discard, ext4 journal, NTFS and the write policy, change notification, mounts, tmpfs, FAT/exFAT owners, file times
 
 - [File systems](architecture/file-systems.md#file-systems-1)
   - Advisory locks ([in File systems](architecture/file-systems.md#file-systems-1))
@@ -230,6 +230,9 @@ Block cache, discard, ext4 journal, change notification, mounts, tmpfs, FAT/exFA
     - Extent trees ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
     - Damaged disks ([in Discarding freed space](architecture/file-systems.md#discarding-freed-space))
   - [The ext3/ext4 journal](architecture/file-systems.md#the-ext3ext4-journal)
+  - [NTFS](architecture/file-systems.md#ntfs)
+    - Writing ([in NTFS](architecture/file-systems.md#ntfs))
+  - [Formats read-only by default](architecture/file-systems.md#formats-read-only-by-default)
   - [Watching for changes](architecture/file-systems.md#watching-for-changes)
   - [Mount points](architecture/file-systems.md#mount-points)
     - /etc/fstab ([in Mount points](architecture/file-systems.md#mount-points))

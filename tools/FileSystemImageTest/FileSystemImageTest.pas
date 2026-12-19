@@ -50,7 +50,8 @@
                    driver's PrepareForWriting (a remount: ext replays
                    its journal and frees its orphans then)
       An ext volume written by a clean, fills or scenario run must then
-      pass "e2fsck -fn" (FS_IMAGE_KEEP set keeps what was written).
+      pass "e2fsck -fn", an NTFS one "scripts/ntfs-tool.py check" and
+      ntfs-3g's "ntfsls -R" (FS_IMAGE_KEEP set keeps what was written).
     FileSystemImageTest --hashes HASHES
       Checks the htree name hashes against known answers (from debugfs,
       by make-images.py).
@@ -75,6 +76,7 @@ uses
   ImageMutations,
   ExtScenarios,
   ExtEncryptionScenarios,
+  NtfsScenarios,
   FileSystem.Ext.DirectoryHash,
   Runtime.CaseFold;
 
@@ -186,6 +188,34 @@ begin
     DeleteFile(Path);
 end;
 
+{ What the NTFS driver wrote must pass ntfs-tool.py's check and be
+  listed whole by ntfs-3g's ntfsls (kept as after-NAME when not). }
+procedure CheckWithNtfsTools(const ManifestPath, ImageName: string; const Final: TBytes);
+var
+  Path: string;
+  Output: string;
+  ExitStatus: Integer;
+begin
+  Path := ExtractFilePath(ManifestPath) + 'after-' + ImageName;
+  SaveImage(Path, Final);
+  Output := '';
+  ExitStatus := -1;
+  RunCommandInDir('', 'python3', ['-I', 'scripts/ntfs-tool.py', 'check', Path], Output, ExitStatus,
+    [poStderrToOutPut]);
+  if ExitStatus <> 0 then
+  begin
+    Fail(Format('%s: ntfs-tool.py check exits with %d on what the driver wrote (kept as %s):%s%s',
+      [ImageName, ExitStatus, Path, LineEnding, Output]));
+    Exit;
+  end;
+  RunCommandInDir('', 'ntfsls', ['-R', '-a', Path], Output, ExitStatus, [poStderrToOutPut]);
+  if (ExitStatus <> 0) or (Pos('rror', Output) > 0) then
+    Fail(Format('%s: ntfsls exits with %d on what the driver wrote (kept as %s):%s%s',
+      [ImageName, ExitStatus, Path, LineEnding, Output]))
+  else if GetEnvironmentVariable('FS_IMAGE_KEEP') = '' then
+    DeleteFile(Path);
+end;
+
 function ExpectationWrites(const Expectation: string): Boolean;
 begin
   Result := (Expectation = 'clean') or (Expectation = 'fills') or (Copy(Expectation, 1, 9) = 'scenario-');
@@ -227,6 +257,8 @@ begin
       begin
         Scenario := FindExtScenario(Copy(Expectation, 10, MaxInt));
         if not Assigned(Scenario) then
+          Scenario := FindNtfsScenario(Copy(Expectation, 10, MaxInt));
+        if not Assigned(Scenario) then
         begin
           Fail(Format('%s: no scenario %s', [Fields[0], Expectation]));
           Continue;
@@ -242,7 +274,9 @@ begin
         Fail(Format('%s (%s): expected %s, got %s', [Fields[0], Description, Expectation,
           DescribeOutcome(Outcome)]))
       else if ExpectationWrites(Expectation) and (Outcome.DriverName = 'ext2/3/4') then
-        CheckWithE2fsck(ManifestPath, Fields[0], Final);
+        CheckWithE2fsck(ManifestPath, Fields[0], Final)
+      else if ExpectationWrites(Expectation) and (Outcome.DriverName = 'NTFS') then
+        CheckWithNtfsTools(ManifestPath, Fields[0], Final);
     end;
   finally
     Fields.Free;

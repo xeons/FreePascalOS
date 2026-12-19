@@ -348,6 +348,11 @@ type
       VFS makes them up from the mount options (uid, gid, umask, fmask,
       dmask), keeping the driver's read-only attribute. }
     HasNoOwners: Boolean;
+    { The driver can write the format, but writing it is risky enough
+      (formats of other systems known only from their behaviour, such as
+      NTFS) that its volumes are mounted read-only unless the write
+      policy allows it (FileSystem.WritePolicy). }
+    IsReadOnlyByDefault: Boolean;
     { The format lives in memory, not on a block device (tmpfs): its
       volumes are made by FileSystem.Volumes.MountMemoryVolume, never
       probed. }
@@ -409,6 +414,10 @@ type
       left over from before the mount to settle (ext: its journal and
       orphans). }
     HasBeenWritable: Boolean;
+    { Read-only only because its format is read-only by default and
+      writing it is not allowed (FileSystem.WritePolicy): allowing it
+      makes the volume writable. }
+    HeldReadOnlyByPolicy: Boolean;
     { Unmounted lazily while in use (FileSystem.Mounts): no longer on the
       list or mounted anywhere, it is retired when its last node in use
       is let go (FileSystem.Files). Changed with Lock held. }

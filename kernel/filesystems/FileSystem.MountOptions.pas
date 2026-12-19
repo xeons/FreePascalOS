@@ -22,7 +22,12 @@
   The text is a comma separated list, as on Unix:
 
     ro, rw            read-only (or writable, the default where the
-                      driver and the device allow it)
+                      driver and the device allow it). An explicit "rw"
+                      asks for writing: on a format read-only by
+                      default (NTFS) the mount is refused unless the
+                      write policy allows it (FileSystem.WritePolicy),
+                      where without it the volume is quietly mounted
+                      read-only
     noexec, exec      programs on the volume may not (may) be started
     nosuid, suid      set-user-ID and set-group-ID bits are (not) ignored
                       when a program on the volume starts
@@ -65,6 +70,10 @@ const
 type
   TMountOptions = record
     ReadOnly: Boolean;
+    { "rw" was given (and no "ro" after it): writing was asked for, not
+      only left as the default. Not kept with a mounted volume's
+      options. }
+    ReadWriteRequested: Boolean;
     NoExecute: Boolean;
     NoSetId: Boolean;
     Discard: Boolean;
@@ -97,6 +106,7 @@ implementation
 procedure SetDefaultMountOptions(out Options: TMountOptions);
 begin
   Options.ReadOnly := False;
+  Options.ReadWriteRequested := False;
   Options.NoExecute := False;
   Options.NoSetId := False;
   Options.Discard := False;
@@ -263,9 +273,15 @@ function ApplyFlagOption(Name: PChar; var Options: TMountOptions): Boolean;
 begin
   Result := True;
   if SameText(Name, 'ro') then
-    Options.ReadOnly := True
+  begin
+    Options.ReadOnly := True;
+    Options.ReadWriteRequested := False;
+  end
   else if SameText(Name, 'rw') then
-    Options.ReadOnly := False
+  begin
+    Options.ReadOnly := False;
+    Options.ReadWriteRequested := True;
+  end
   else if SameText(Name, 'noexec') then
     Options.NoExecute := True
   else if SameText(Name, 'exec') then

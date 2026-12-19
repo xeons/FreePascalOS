@@ -816,6 +816,31 @@ how the existing pieces fit together.
       driver data; an unmount sends what is pending first
 - [x] Mount records keep node trails, not text: renaming above a mount point (or a bound
       folder) is followed, and listings show the current path
+- [x] NTFS 3.1 (FileSystem.Ntfs): read (attribute lists, sparse and LZNT1 streams,
+      $UpCase-collated indexes, DOS names hidden, reparse points as links, EFS refused)
+      and write (create, write, extend, truncate, rename, remove; MFT and cluster
+      allocation, index splits; only volumes Windows left clean, $LogFile reset)
+- [x] Formats read-only by default (FileSystem.WritePolicy): NTFS written only with
+      fswrite=ntfs or FileSystems/NTFS/AllowWrite; explicit rw refused otherwise;
+      mount --allow-write/--deny-write
+- [ ] NTFS: named data streams ($DATA with a name) are read by nothing; the VFS has no
+      way to name them yet (Windows "file:stream", Linux ntfs-3g "file:stream" or xattrs)
+- [ ] NTFS: hidden and system attributes are not shown (the VFS has no such flags); the
+      file manager could use them to hide files as Windows does
+- [ ] NTFS writing: compressed and sparse streams, streams spread over several extents or
+      records (attribute lists made or extended), so files in fragmented volumes or
+      with many runs can be written (StatusUnsupported now)
+- [ ] NTFS writing: symbolic links (reparse points, indexed in $Extend\$Reparse) and hard
+      links (another $FILE_NAME), creating and removing them
+- [ ] NTFS writing: security ids from $Secure for new files (now the volume's default id,
+      or a resident "everyone" descriptor), $ObjId and $Quota kept up to date, the
+      USN journal ($Extend\$UsnJrnl) stamped as changed
+- [ ] NTFS: use $MFTMirr when $MFT's first records are damaged (now: read-only, or not
+      mounted), and replay $LogFile instead of refusing to write after an unclean stop
+- [ ] NTFS: WOF-compressed (XPRESS, LZX) and deduplicated files read (NodeKindOther now)
+- [ ] Write policy: a switch in the Control Panel or the file manager's volume properties
+      for FileSystems/NAME/AllowWrite (now the settings command or mount --allow-write);
+      APFS and HFS+ drivers to use it
 
 ## User mode
 
