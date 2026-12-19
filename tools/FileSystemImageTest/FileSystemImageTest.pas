@@ -51,7 +51,9 @@
                    its journal and frees its orphans then)
       An ext volume written by a clean, fills or scenario run must then
       pass "e2fsck -fn", an NTFS one "scripts/ntfs-tool.py check" and
-      ntfs-3g's "ntfsls -R" (FS_IMAGE_KEEP set keeps what was written).
+      ntfs-3g's "ntfsls -R", an HFS+ one "scripts/hfsplus-tool.py check"
+      and fsck_hfs where it is installed (FSCK_HFS or the PATH)
+      (FS_IMAGE_KEEP set keeps what was written).
     FileSystemImageTest --hashes HASHES
       Checks the htree name hashes against known answers (from debugfs,
       by make-images.py).
@@ -77,6 +79,7 @@ uses
   ExtScenarios,
   ExtEncryptionScenarios,
   NtfsScenarios,
+  HfsPlusScenarios,
   FileSystem.Ext.DirectoryHash,
   Runtime.CaseFold;
 
@@ -216,6 +219,45 @@ begin
     DeleteFile(Path);
 end;
 
+{ What the HFS+ driver wrote must pass hfsplus-tool.py's check and,
+  where it is installed (FSCK_HFS names it, else the PATH), Apple's
+  fsck_hfs (kept as after-NAME when not). }
+procedure CheckWithHfsPlusTools(const ManifestPath, ImageName: string; const Final: TBytes);
+var
+  Path: string;
+  Output: string;
+  ExitStatus: Integer;
+  Checker: string;
+begin
+  Path := ExtractFilePath(ManifestPath) + 'after-' + ImageName;
+  SaveImage(Path, Final);
+  Output := '';
+  ExitStatus := -1;
+  RunCommandInDir('', 'python3', ['-I', 'scripts/hfsplus-tool.py', 'check', Path], Output, ExitStatus,
+    [poStderrToOutPut]);
+  if ExitStatus <> 0 then
+  begin
+    Fail(Format('%s: hfsplus-tool.py check exits with %d on what the driver wrote (kept as %s):%s%s',
+      [ImageName, ExitStatus, Path, LineEnding, Output]));
+    Exit;
+  end;
+  Checker := GetEnvironmentVariable('FSCK_HFS');
+  if Checker = '' then
+    Checker := ExeSearch('fsck_hfs', GetEnvironmentVariable('PATH'));
+  if Checker <> '' then
+  begin
+    RunCommandInDir('', Checker, ['-fn', Path], Output, ExitStatus, [poStderrToOutPut]);
+    if (ExitStatus <> 0) or (Pos('appears to be OK', Output) = 0) then
+    begin
+      Fail(Format('%s: fsck_hfs exits with %d on what the driver wrote (kept as %s):%s%s',
+        [ImageName, ExitStatus, Path, LineEnding, Output]));
+      Exit;
+    end;
+  end;
+  if GetEnvironmentVariable('FS_IMAGE_KEEP') = '' then
+    DeleteFile(Path);
+end;
+
 function ExpectationWrites(const Expectation: string): Boolean;
 begin
   Result := (Expectation = 'clean') or (Expectation = 'fills') or (Copy(Expectation, 1, 9) = 'scenario-');
@@ -259,6 +301,8 @@ begin
         if not Assigned(Scenario) then
           Scenario := FindNtfsScenario(Copy(Expectation, 10, MaxInt));
         if not Assigned(Scenario) then
+          Scenario := FindHfsPlusScenario(Copy(Expectation, 10, MaxInt));
+        if not Assigned(Scenario) then
         begin
           Fail(Format('%s: no scenario %s', [Fields[0], Expectation]));
           Continue;
@@ -276,7 +320,9 @@ begin
       else if ExpectationWrites(Expectation) and (Outcome.DriverName = 'ext2/3/4') then
         CheckWithE2fsck(ManifestPath, Fields[0], Final)
       else if ExpectationWrites(Expectation) and (Outcome.DriverName = 'NTFS') then
-        CheckWithNtfsTools(ManifestPath, Fields[0], Final);
+        CheckWithNtfsTools(ManifestPath, Fields[0], Final)
+      else if ExpectationWrites(Expectation) and (Outcome.DriverName = 'HFSPlus') then
+        CheckWithHfsPlusTools(ManifestPath, Fields[0], Final);
     end;
   finally
     Fields.Free;

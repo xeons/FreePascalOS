@@ -22,7 +22,8 @@ file system audit found.  Writes the images and MANIFEST into the output
 folder.
 
 Needs mke2fs, debugfs, mkfs.fat, mtools (mcopy, mmd), mkfs.exfat and
-ntfs-3g's mkntfs and ntfscp, as scripts/make-test-disk.sh does.
+ntfs-3g's mkntfs and ntfscp, as scripts/make-test-disk.sh does; HFS+
+images are made by scripts/hfsplus-tool.py alone.
 
     make-images.py OUTPUT_FOLDER
 """
@@ -40,6 +41,8 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fscrypt_reference  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+import apple_compression  # noqa: E402
 
 MANIFEST = []
 
@@ -1814,6 +1817,165 @@ def ntfs_images(output, staging):
     expect("ntfs-root-record.img", "corrupted", "the root folder's record is not a record")
 
 
+# --- HFS+ -----------------------------------------------------------------
+
+HFSPLUS_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "hfsplus-tool.py")
+HFSPLUS_COMPRESSED = (("zlib-inline", 30000), ("zlib-rsrc", 200000), ("lzvn-inline", 30000), ("lzvn-rsrc", 200000),
+                      ("lzfse-rsrc", 200000), ("raw-inline", 30000), ("raw-rsrc", 200000))
+
+
+def hfsplus_tool(*arguments):
+    return run(sys.executable, "-I", HFSPLUS_TOOL, *arguments)
+
+
+def hfsplus_staging(folder):
+    """What HfsPlusScenarios.ReadFeatures expects to find."""
+    def put(relative, data, mode=None):
+        path = os.path.join(folder, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as file:
+            file.write(data)
+        if mode is not None:
+            os.chmod(path, mode)
+        return path
+    put("hello.txt", b"hello\n")
+    for index in range(300):
+        put(f"docs/file{index:03d}", f"file {index}\n".encode())
+    put("docs/deep/deeper/note.txt", b"deep\n")
+    for kind, size in HFSPLUS_COMPRESSED:
+        put(f"compressed/{kind}.txt", compressible_text(size))
+    put("compressed/sample.txt", apple_compression.lzfse_sample_text())
+    put("frag.bin", bytes((index * 7) % 251 for index in range(20 * 4096 + 100)))
+    os.symlink("hello.txt", os.path.join(folder, "link-to-hello"))
+    os.symlink("/nowhere/x", os.path.join(folder, "dangling"))
+    shared = put("hard1", b"shared\n")
+    os.link(shared, os.path.join(folder, "docs", "hard2"))
+    os.link(shared, os.path.join(folder, "hard3"))
+    put("mode600.txt", b"secret\n", 0o600)
+    put("caf\u00e9.txt", b"cafe\n")
+    put("a:b.txt", b"colon\n")
+    os.makedirs(os.path.join(folder, "empty"))
+    put("big.bin", bytes(300 * 1024))
+    put("victim", bytes(80 * 1024))
+
+
+def make_hfsplus(output, staging, name, size_mib, *options, leaf_records=None):
+    image = os.path.join(output, name)
+    hfsplus_tool("format", image, str(size_mib), *options)
+    if staging:
+        arguments = ["populate", image, staging, "--fragment", "frag.bin"]
+        for kind, _ in HFSPLUS_COMPRESSED:
+            arguments += ["--compress", f"{kind}:compressed/{kind}.txt"]
+        arguments += ["--compress", "lzfse-rsrc:compressed/sample.txt"]
+        if leaf_records:
+            arguments += ["--leaf-records", str(leaf_records)]
+        hfsplus_tool(*arguments)
+    return image
+
+
+def hfsplus_header(data, change):
+    """Applies CHANGE to the volume header (offset 1024) of DATA."""
+    header = data[1024:1536]
+    change(header)
+    data[1024:1536] = header
+
+
+def hfsplus_node(data, fork_offset, node):
+    """Where node NODE of the special file whose fork is at FORK_OFFSET in
+    the volume header lies (its first eight extents only)."""
+    block_size = struct.unpack_from(">I", data, 1024 + 40)[0]
+    first = struct.unpack_from(">I", data, 1024 + fork_offset + 16)[0] * block_size
+    node_size = struct.unpack_from(">H", data, first + 14 + 18)[0]
+    position = node * node_size
+    for index in range(8):
+        start, count = struct.unpack_from(">II", data, 1024 + fork_offset + 16 + 8 * index)
+        if position < count * block_size:
+            return start * block_size + position
+        position -= count * block_size
+    raise ValueError("node past the first extents")
+
+
+def hfsplus_images(output):
+    staging = tempfile.mkdtemp(prefix="hfsplus-staging-")
+    try:
+        hfsplus_staging(staging)
+        make_hfsplus(output, staging, "hfsplus.img", 8, leaf_records=8)
+        expect("hfsplus.img", "clean", "HFS+ made by hfsplus-tool.py, files copied in, undamaged")
+        expect("hfsplus.img", "remount-clean", "the same mounted read-only, then remounted writable")
+        expect("hfsplus.img", "scenario-hfsplus-features",
+               "compressed files (zlib, LZVN, LZFSE, stored), many extents, hard links, symbolic links, names")
+        expect("hfsplus.img", "scenario-hfsplus-links", "hard links made and removed, a file removed while open")
+        make_hfsplus(output, staging, "hfsx-journaled.img", 8, "--hfsx", "--case-sensitive", "--journal")
+        expect("hfsx-journaled.img", "clean", "case-sensitive HFSX with a journal, undamaged")
+        expect("hfsx-journaled.img", "scenario-hfsplus-case-sensitive", "another case is another name")
+        expect("hfsx-journaled.img", "scenario-hfsplus-links", "hard links on a journaled volume")
+        make_hfsplus(output, staging, "hfsx-folded.img", 8, "--hfsx", "--journal")
+        expect("hfsx-folded.img", "scenario-hfsplus-features", "case-insensitive HFSX with a journal")
+        make_hfsplus(output, None, "hfsplus-tree.img", 16)
+        expect("hfsplus-tree.img", "scenario-hfsplus-tree", "hundreds of names added and removed, files grown")
+        make_hfsplus(output, None, "hfsx-tree.img", 16, "--hfsx", "--case-sensitive", "--journal")
+        expect("hfsx-tree.img", "scenario-hfsplus-tree", "the same, journaled")
+        make_hfsplus(output, None, "hfsplus-fills.img", 4)
+        expect("hfsplus-fills.img", "fills", "a file takes all the free space")
+
+        # The journal holds the last change: a Mac that stopped.
+        image = make_hfsplus(output, staging, "hfsplus-replayed.img", 8, "--journal")
+        crash = tempfile.mkdtemp(prefix="hfsplus-crash-")
+        try:
+            os.makedirs(os.path.join(crash, "replayed"))
+            with open(os.path.join(crash, "replayed", "after-crash.txt"), "wb") as file:
+                file.write(b"made before the crash\n")
+            hfsplus_tool("populate", image, crash, "--in-journal")
+        finally:
+            shutil.rmtree(crash)
+        expect("hfsplus-replayed.img", "scenario-hfsplus-replayed", "the journal is replayed by a writable mount")
+        expect("hfsplus-replayed.img", "remount-scenario-hfsplus-replayed",
+               "mounted read-only (replayed in memory), then remounted writable (replayed on disk)")
+    finally:
+        shutil.rmtree(staging)
+
+    def unmounted_clear(header):
+        struct.pack_into(">I", header, 4, struct.unpack_from(">I", header, 4)[0] & ~0x100)
+    variant(output, "hfsplus.img", "hfsplus-dirty.img", lambda data: hfsplus_header(data, unmounted_clear))
+    expect("hfsplus-dirty.img", "readonly", "not unmounted cleanly and no journal: fsck_hfs is due")
+
+    def software_lock(header):
+        struct.pack_into(">I", header, 4, struct.unpack_from(">I", header, 4)[0] | 0x8000)
+    variant(output, "hfsplus.img", "hfsplus-locked.img", lambda data: hfsplus_header(data, software_lock))
+    expect("hfsplus-locked.img", "readonly", "the volume is locked")
+
+    def bad_journal(data):
+        info = struct.unpack_from(">I", data, 1024 + 12)[0] * 4096
+        journal = struct.unpack_from(">Q", data, info + 36)[0]
+        data[journal + 32] ^= 0xFF
+    variant(output, "hfsplus-replayed.img", "hfsplus-bad-journal.img", bad_journal)
+    expect("hfsplus-bad-journal.img", "readonly", "the journal header's checksum is wrong")
+
+    def bad_signature(data):
+        data[1024:1026] = b"XY"
+        data[-1024:-1022] = b"XY"
+    variant(output, "hfsplus.img", "hfsplus-signature.img", bad_signature)
+    expect("hfsplus-signature.img", "refuse", "no volume signature")
+
+    def catalog_root(data):
+        root = struct.unpack_from(">I", data, hfsplus_node(data, 272, 0) + 14 + 2)[0]
+        data[hfsplus_node(data, 272, root) + 8] = 7
+    variant(output, "hfsplus.img", "hfsplus-catalog-root.img", catalog_root)
+    expect("hfsplus-catalog-root.img", "corrupted", "the catalog's root node is of no kind")
+
+    def catalog_loop(data):
+        first_leaf = struct.unpack_from(">I", data, hfsplus_node(data, 272, 0) + 14 + 10)[0]
+        struct.pack_into(">I", data, hfsplus_node(data, 272, first_leaf), first_leaf)
+    variant(output, "hfsplus.img", "hfsplus-leaf-loop.img", catalog_loop)
+    expect("hfsplus-leaf-loop.img", "survives", "the first catalog leaf links to itself")
+
+    def overflow_lost(data):
+        root = struct.unpack_from(">I", data, hfsplus_node(data, 192, 0) + 14 + 2)[0]
+        struct.pack_into(">H", data, hfsplus_node(data, 192, root) + 10, 0)
+    variant(output, "hfsplus.img", "hfsplus-overflow-lost.img", overflow_lost)
+    expect("hfsplus-overflow-lost.img", "survives", "the extents overflow file's root lists nothing")
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -1828,6 +1990,7 @@ def main():
         fat_images(output, staging)
         exfat_images(output)
         ntfs_images(output, staging)
+        hfsplus_images(output)
     finally:
         shutil.rmtree(staging)
     with open(os.path.join(output, "MANIFEST"), "w") as file:

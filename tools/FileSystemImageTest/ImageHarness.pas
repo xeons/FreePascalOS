@@ -17,7 +17,7 @@
 }
 
 {
-  Runs the kernel's file system drivers (ext2/3/4, FAT, exFAT) on a disk
+  Runs the kernel's file system drivers (ext2/3/4, FAT, exFAT, NTFS, HFS+) on a disk
   image in memory, for FileSystemImageTest: probe and mount it, walk every
   directory (looking each name up, reading files and symbolic links),
   then, on a writable volume, create, write, shorten, rename and remove a
@@ -110,7 +110,8 @@ uses
   FileSystem.Fat,
   FileSystem.ExFat,
   FileSystem.Ext,
-  FileSystem.Ntfs;
+  FileSystem.Ntfs,
+  FileSystem.HfsPlus;
 
 const
   SectorSize = 512;
@@ -312,13 +313,14 @@ end;
 
 function MountWithFirstDriver(Volume: PVolume; var Outcome: TImageOutcome): Boolean;
 var
-  Drivers: array[0..3] of PFileSystemDriver;
+  Drivers: array[0..4] of PFileSystemDriver;
   Index: Integer;
 begin
   Drivers[0] := FatFileSystemDriver;
   Drivers[1] := ExFatFileSystemDriver;
   Drivers[2] := ExtFileSystemDriver;
   Drivers[3] := NtfsFileSystemDriver;
+  Drivers[4] := HfsPlusFileSystemDriver;
   for Index := 0 to High(Drivers) do
     if Drivers[Index]^.Probe(Volume^.Device) then
     begin
