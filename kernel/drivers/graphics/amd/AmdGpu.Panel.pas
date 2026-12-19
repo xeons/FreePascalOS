@@ -40,8 +40,9 @@ uses
 { Asks every AUX engine; fills Gpu^.Sinks and Gpu^.PanelSink. }
 procedure FindAmdSinks(Gpu: PAmdGpu);
 
-{ The panel's backlight through the DPCD, Level 0..65535; False if the
-  panel does not take it so (its backlight is DMCUB's or the PWM pin's). }
+{ The panel's backlight, Level 0..65535: through the DPCD when the
+  panel takes it so, else through DMCUB's ABM (the PWM pin) when the
+  firmware left DMCUB running; False if neither can. }
 function SetAmdPanelBrightness(Gpu: PAmdGpu; Level: Word): Boolean;
 
 implementation
@@ -52,7 +53,8 @@ uses
   Drivers.Edid,
   AmdGpu.Log,
   AmdGpu.DpMessages,
-  AmdGpu.DisplayAux;
+  AmdGpu.DisplayAux,
+  AmdGpu.Dmcub;
 
 procedure LogSink(Gpu: PAmdGpu; const Sink: TAmdSink);
 var
@@ -105,7 +107,7 @@ begin
     if Backlight.AuxBrightness then
       DebugWrite(', backlight set through the DPCD')
     else if Backlight.PwmPin then
-      DebugWrite(', backlight through the PWM pin (DMCUB''s)')
+      DebugWrite(', backlight through the PWM pin (DMCUB''s ABM)')
     else
       DebugWrite(', backlight not controllable through the DPCD');
   end;
@@ -161,7 +163,7 @@ begin
   Sink := @Gpu^.Sinks[Gpu^.PanelSink];
   ParseEdpBacklightCaps(@Sink^.EdpCaps[0], Backlight);
   if not Backlight.AuxBrightness then
-    Exit;
+    Exit(OpenAmdDmcub(Gpu) and SetAmdDmcubBacklight(Gpu, Level, 0));
   { Brightness from the DPCD rather than the PWM pin, then the level. }
   if not ReadAmdDpcd(Gpu, Sink^.AuxEngine, DpcdEdpBacklightModeSet, @Mode, 1) then
     Exit;

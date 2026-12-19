@@ -83,6 +83,7 @@ uses
   AmdGpu.PciPath,
   AmdGpu.PlatformPower,
   AmdGpu.Panel,
+  AmdGpu.Dmcub,
   AmdGpu.Identify,
   AmdGpu.Common,
   AmdGpu.Psp,
@@ -349,6 +350,8 @@ begin
   { The panel and monitors behind the AUX engines: their kinds, EDIDs and
     backlight control. }
   FindAmdSinks(Gpu);
+  if Gpu^.Integrated then
+    OpenAmdDmcub(Gpu);
   if (Gpu^.VramWindow = nil) and (AmdLitPipeCount(Gpu) > 0) and not OpenVramWindow(Gpu) then
   begin
     SayFailed(Gpu, AmdStageDisplay);

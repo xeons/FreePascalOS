@@ -545,6 +545,7 @@ The AMD driver on hybrid laptops: stage 0, the PCI path and ACPI power, Phoenix'
 - [Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated)
   - VRAM is the carve-out ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - The sinks ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
+  - DMCUB ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
   - KMS ([in Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated))
 - [Tests](architecture/amd-laptop-graphics.md#tests)
 

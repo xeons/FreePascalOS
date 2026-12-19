@@ -123,6 +123,18 @@ DMCUB drives. The log says each sink's DPCD revision, lanes, rate,
 EDID size and backlight control. The AUX messages and the DPCD's
 layouts are pure (`AmdGpu.DpMessages`).
 
+**DMCUB.** On DCN 3.1 the panel's power sequencing, its PWM backlight
+(ABM) and PSR belong to DMCUB, the display's microcontroller. When the
+firmware left it running (`DMCUB_CNTL` enabled, `DMCUB_SCRATCH0`'s boot
+status saying the firmware and its mailbox are ready), `AmdGpu.Dmcub`
+finds its command ring, inbox 1: DMCUB sees it at
+`INBOX1_BASE_ADDRESS` inside memory window 4, whose offset registers
+give its MC address; inside the carve-out the processor maps it. A
+command is 64 bytes (`AmdGpu.DmcubCommands`: header and payload, pure)
+written at the write pointer; `INBOX1_WPTR` starts it and the read
+pointer catching up says DMCUB took it. `SetAmdPanelBrightness` uses
+ABM's `SET_BACKLIGHT` for a panel whose backlight is not the DPCD's.
+
 **KMS.** The display stage takes the pipes the GOP lit as on a
 discrete card (`AmdGpu.Kms`: surface flips on the lit pipe, DMCUB left
 as the firmware started it), after checking that the console is where
@@ -133,9 +145,9 @@ EDID's exact timing when it is what the timing generator runs. The
 menu's "AMD graphics: the firmware's display as KMS" (`gpu.only=amdgpu
 amdgpu.stage=7`) tries it.
 
-Not done (TODO.md): loading DMCUB (its firmware through PSP 13.0.4,
-then the inbox commands: ABM backlight for PWM panels, panel power
-sequencing, PSR), the display clocks through SMU 13.0.4's messages,
+Not done (TODO.md): loading DMCUB when the firmware did not (its
+firmware through PSP 13.0.4, the windows set up; then panel power
+sequencing and PSR commands), the display clocks through SMU 13.0.4's messages,
 eDP and DP link training and mode setting (OTG, OPTC, DPP, MPC, OPP,
 DIO, DCCG programming) for other modes than the firmware's, USB-C
 DisplayPort outputs the firmware did not light, a system brightness

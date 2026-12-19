@@ -20,7 +20,8 @@
   AmdGpu.DpMessages: AUX requests as the engine sends them (a DPCD
   read, a write with its data, an I2C address-only stop), reply codes,
   the receiver capabilities of an eDP 1.4 panel and of a DisplayPort
-  monitor, and an eDP panel's backlight capabilities.
+  monitor, and an eDP panel's backlight capabilities; DMCUB's ABM
+  backlight command (AmdGpu.DmcubCommands).
 }
 unit DisplayPortTests;
 
@@ -34,7 +35,8 @@ implementation
 
 uses
   AmdTestSupport,
-  AmdGpu.DpMessages;
+  AmdGpu.DpMessages,
+  AmdGpu.DmcubCommands;
 
 procedure TestRequests;
 var
@@ -100,10 +102,26 @@ begin
   CheckNumber(Most, $AB, 'one byte: the level''s high byte');
 end;
 
+procedure TestDmcubCommands;
+var
+  Command: TDmcubCommand;
+begin
+  MakeDmcubBacklightCommand(Command, $8000, 1);
+  CheckNumber(Command[0], 66, 'DMUB_CMD__ABM');
+  CheckNumber(Command[1], 2, 'DMUB_CMD__ABM_SET_BACKLIGHT');
+  CheckNumber(Command[3], 32, 'the payload is dmub_cmd_abm_set_backlight_data');
+  CheckNumber(Command[4] or Command[5] or Command[6] or Command[7], 0, 'no frame ramp');
+  CheckNumber(Command[8] or (Command[9] shl 8), $8000, 'the level, little-endian');
+  CheckNumber(Command[12], 1, 'control version 1');
+  CheckNumber(Command[13], 2, 'panel 1''s mask');
+  CheckNumber(Command[63], 0, 'the rest zero');
+end;
+
 procedure RunDisplayPortTests;
 begin
   TestRequests;
   TestCaps;
+  TestDmcubCommands;
 end;
 
 end.

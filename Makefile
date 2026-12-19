@@ -1389,6 +1389,7 @@ AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas) $(wildcard kerne
 	kernel/drivers/graphics/amd/AmdGpu.ChipFamilies.pas kernel/drivers/graphics/amd/AmdGpu.FirmwareNames.pas \
 	kernel/drivers/graphics/amd/AmdGpu.VramLocation.pas kernel/drivers/graphics/amd/AmdGpu.DisplayRegisters.pas \
 	kernel/drivers/graphics/amd/AmdGpu.BusPath.pas kernel/drivers/graphics/amd/AmdGpu.DpMessages.pas \
+	kernel/drivers/graphics/amd/AmdGpu.DmcubCommands.pas \
 	kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
 
 $(AMDGPU_LOGIC_TEST): $(AMDGPU_LOGIC_SOURCES)
