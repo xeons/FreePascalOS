@@ -42,6 +42,12 @@
                                before or after, which is shown
     Alt+Tab (Shift+Alt+Tab)    the window switcher, held while Alt is
 
+  and a keyboard's system keys (Desktop.SystemKeyActions): Volume Up,
+  Volume Down and Mute, Brightness Up and Down, the airplane mode key,
+  Sleep, Power, Calculator, Browser Home and My Computer. The
+  media keys (Play/Pause, Stop, Previous, Next) are not taken: they go
+  to the active window, the media player when it is.
+
   Super+T and Alt+Tab hold the keyboard (HotkeyHoldsKeyboard): the keys
   after them come to the shell until their modifiers are let go. The
   Super keys alone count when let go with no key pressed between
@@ -60,7 +66,10 @@ type
     ShellCommandMaximize, ShellCommandRestoreOrMinimize, ShellCommandMaximizeVertically, ShellCommandTaskView,
     ShellCommandPreviousDesktop, ShellCommandNextDesktop, ShellCommandNewDesktop, ShellCommandRemoveDesktop,
     ShellCommandWindowToPreviousDesktop, ShellCommandWindowToNextDesktop, ShellCommandSwitchWindows,
-    ShellCommandSwitchWindowsBack, ShellCommandStartMenu, ShellCommandRun);
+    ShellCommandSwitchWindowsBack, ShellCommandStartMenu, ShellCommandRun, ShellCommandVolumeUp,
+    ShellCommandVolumeDown, ShellCommandMute, ShellCommandBrightnessUp, ShellCommandBrightnessDown,
+    ShellCommandAirplaneMode, ShellCommandSleep, ShellCommandPowerKey, ShellCommandCalculator,
+    ShellCommandBrowser, ShellCommandFiles);
 
 { Takes every key of the list from the display server. }
 procedure RegisterShellKeys;
@@ -92,7 +101,7 @@ const
   LeftSuperKey = $5B or KeyCodeExtended;
   RightSuperKey = $5C or KeyCodeExtended;
 
-  ShellKeys: array[0..25] of TShellKey = (
+  ShellKeys: array[0..36] of TShellKey = (
     (Code: LeftSuperKey; Modifiers: 0; Command: ShellCommandStartMenu; Flags: HotkeyAlone),
     (Code: RightSuperKey; Modifiers: 0; Command: ShellCommandStartMenu; Flags: HotkeyAlone),
     (Code: KeyEscape; Modifiers: ModifierControl; Command: ShellCommandStartMenu; Flags: 0),
@@ -122,7 +131,18 @@ const
       Command: ShellCommandWindowToNextDesktop; Flags: 0),
     (Code: KeyTab; Modifiers: ModifierAlt; Command: ShellCommandSwitchWindows; Flags: HotkeyHoldsKeyboard),
     (Code: KeyTab; Modifiers: ModifierAlt or ModifierShift; Command: ShellCommandSwitchWindowsBack;
-      Flags: HotkeyHoldsKeyboard));
+      Flags: HotkeyHoldsKeyboard),
+    (Code: KeyCodeVolumeUp; Modifiers: 0; Command: ShellCommandVolumeUp; Flags: 0),
+    (Code: KeyCodeVolumeDown; Modifiers: 0; Command: ShellCommandVolumeDown; Flags: 0),
+    (Code: KeyCodeMute; Modifiers: 0; Command: ShellCommandMute; Flags: 0),
+    (Code: KeyCodeBrightnessUp; Modifiers: 0; Command: ShellCommandBrightnessUp; Flags: 0),
+    (Code: KeyCodeBrightnessDown; Modifiers: 0; Command: ShellCommandBrightnessDown; Flags: 0),
+    (Code: KeyCodeAirplaneMode; Modifiers: 0; Command: ShellCommandAirplaneMode; Flags: 0),
+    (Code: KeyCodeSleep; Modifiers: 0; Command: ShellCommandSleep; Flags: 0),
+    (Code: KeyCodePower; Modifiers: 0; Command: ShellCommandPowerKey; Flags: 0),
+    (Code: KeyCodeCalculator; Modifiers: 0; Command: ShellCommandCalculator; Flags: 0),
+    (Code: KeyCodeBrowserHome; Modifiers: 0; Command: ShellCommandBrowser; Flags: 0),
+    (Code: KeyCodeMyComputer; Modifiers: 0; Command: ShellCommandFiles; Flags: 0));
 
 procedure RegisterShellKeys;
 var

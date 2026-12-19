@@ -325,6 +325,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/serial \
 	kernel/drivers/devices \
 	kernel/drivers/bus \
+	kernel/drivers/platform \
 	kernel/drivers/graphics \
 	kernel/drivers/graphics/intel \
 	kernel/drivers/graphics/amd \
@@ -354,7 +355,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -786,7 +787,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 test-disk: $(TEST_DISK)
 
 test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
-		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
+		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
@@ -1103,6 +1104,20 @@ clock-page-test: $(CLOCK_PAGE_TEST)
 # HPET's units and 32-bit wrap, CPUID 15h/16h and kvmclock frequencies and
 # the clock watchdog's rule (Hal.HpetTable, Hal.HpetMath, Hal.TimerFrequencies),
 # the calibration's bracketed samples and median (Hal.CalibrationSamples).
+# A laptop's platform without the laptop: the ChromeOS EC's host commands
+# and memory map, its LPC transport against a played controller, and the
+# backlight's levels (tools/LaptopPlatformTest).
+LAPTOP_PLATFORM_TEST := build/tools/LaptopPlatformTest
+
+$(LAPTOP_PLATFORM_TEST): tools/LaptopPlatformTest/LaptopPlatformTest.pas \
+		kernel/drivers/platform/Drivers.ChromeEcCommands.pas kernel/drivers/platform/Drivers.ChromeEcLpc.pas \
+		shared/BacklightLevels.pas shared/Runtime.Memory.pas
+	@mkdir -p build/tools/laptop-platform-units
+	$(FPC) -O2 -Cr -Co -Fukernel/drivers/platform -Fushared -FEbuild/tools -FUbuild/tools/laptop-platform-units $<
+
+laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
+	$(LAPTOP_PLATFORM_TEST)
+
 HPET_TEST := build/tools/HpetTest
 
 $(HPET_TEST): tools/HpetTest/HpetTest.pas hal/amd64/Hal.HpetTable.pas hal/amd64/Hal.HpetMath.pas \
@@ -1267,7 +1282,8 @@ acpi-device-test: $(ACPI_DEVICE_TEST) $(ACPI_DEVICE_TABLE)
 ACPI_POWER_TEST := build/tools/AcpiPowerTest
 ACPI_POWER_TABLE := build/tools/acpi-power-test.aml
 
-$(ACPI_POWER_TEST): tools/AcpiPowerTest/AcpiPowerTest.pas tools/AcpiPowerTest/AcpiPowerDeviceTests.pas $(AML_TEST_SOURCES)
+$(ACPI_POWER_TEST): tools/AcpiPowerTest/AcpiPowerTest.pas tools/AcpiPowerTest/AcpiPowerDeviceTests.pas \
+		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas shared/BacklightLevels.pas $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/acpi-power-units
 	$(FPC) -O2 -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units $<
 
@@ -1456,9 +1472,10 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.XhciTransfers.pas kernel/drivers/usb/Drivers.UsbTopology.pas \
 		kernel/drivers/usb/Drivers.UsbHubDescriptors.pas kernel/drivers/usb/Drivers.XhciProtocols.pas \
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
+		kernel/drivers/usb/Drivers.HidControlReports.pas shared/Abi.SystemCalls.inc \
 		shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)

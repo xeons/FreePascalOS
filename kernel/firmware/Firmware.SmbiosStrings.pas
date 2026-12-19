@@ -37,6 +37,8 @@ const
   SmbiosTypeSystem = 1;
   SmbiosTypeBoard = 2;
   SmbiosManufacturerField = 4;
+  { Type 1's product name (DMI_PRODUCT_NAME). }
+  SmbiosProductNameField = 5;
 
 { The string field FieldOffset of the first structure of StructureType,
   copied into Text (Capacity bytes, zero-terminated); False if there is

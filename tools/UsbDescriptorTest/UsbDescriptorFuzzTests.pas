@@ -42,6 +42,7 @@ uses
   SysUtils,
   Drivers.UsbDescriptors,
   Drivers.HidReports,
+  Drivers.HidControlReports,
   UsbTestChecks;
 
 const
@@ -231,6 +232,32 @@ begin
     ReadPointerState(Description.PointerLayout, Report, Length, State);
 end;
 
+{ Control fields stay inside the longest report, and reading random
+  reports of every length (guarded) holds no more keys than may be. }
+function ControlsHoldTogether(Data: PByte; Length: LongWord): Boolean;
+var
+  Layout: THidControlLayout;
+  Held: THidHeldControls;
+  Index: Integer;
+  Report: PByte;
+  Bytes: array[0..63] of Byte;
+  ReportLength: LongWord;
+begin
+  Result := True;
+  ParseHidControls(Data, Length, Layout);
+  for Index := 0 to Layout.FieldCount - 1 do
+    if QWord(Layout.Fields[Index].BitOffset) + QWord(Layout.Fields[Index].Count) * Layout.Fields[Index].BitSize >
+       MaximumHidReportBits then
+      Result := False;
+  for Index := 0 to SizeOf(Bytes) - 1 do
+    Bytes[Index] := Random(256);
+  ReportLength := Random(SizeOf(Bytes) + 1);
+  Report := GuardedCopy(@Bytes[0], ReportLength);
+  ReadHeldControls(Layout, Report, ReportLength, Held);
+  if (Held.Count < 0) or (Held.Count > MaximumControlsHeld) then
+    Result := False;
+end;
+
 procedure FuzzReportDescriptor(Data: PByte; Length: LongWord);
 var
   Round: Integer;
@@ -246,6 +273,8 @@ begin
     if not DescriptionHoldsTogether(Description) then
       Inc(Broken);
     ReadRandomReport(Description);
+    if not ControlsHoldTogether(GuardedCopy(@Mutant.Bytes[0], Mutant.Length), Mutant.Length) then
+      Inc(Broken);
   end;
   CheckNumber(Broken, 0, 'mutated report descriptors that did not hold together');
 end;

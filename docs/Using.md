@@ -79,7 +79,7 @@ The Control Panel's kernel options page edits options.txt in place.
 ## Settings
 
 The Control Panel (Start menu, or `controlpanel [display|mouse|keyboard|
-sound|datetime|network|users|power|...]`) changes the machine's
+sound|datetime|network|users|power|laptop|...]`) changes the machine's
 settings.
 
 Underneath, settings live in `/etc/settings` (the system's) and in
@@ -91,6 +91,34 @@ list` shows the groups, `settings list Notepad` a group's keys,
 `settings get -s Display/0/Scale` one value of the system's, `settings
 set Terminal/FontSize 140` changes one; `settings delete -s Display`
 forgets the remembered display modes and scales.
+
+## Laptops
+
+A laptop keyboard's volume, mute, brightness, airplane mode, sleep and
+calculator keys work anywhere on the desktop (on the Framework Laptop
+16, the Fn row); volume and brightness show their level for a moment
+and are kept for the next start. The media keys (play/pause, stop,
+previous, next) work in the Media Player while it is the active window.
+The airplane mode key turns Wi-Fi off, or back on.
+
+The Display page's Brightness slider sets the panel's brightness (off
+where the system cannot set it). The Laptop page (`controlpanel
+laptop`) shows the battery's health (its full charge against its design
+capacity) and charge cycles, the fans and the temperatures, and sets:
+
+- **Stop charging at** (50-100%): the battery stops charging there, which
+  makes it last longer; 100% charges fully. On the Framework laptops it
+  is set in the embedded controller, again at every start.
+- **When the lid is closed**: Sleep (or the display off where the
+  machine cannot sleep), Turn off the display, or Do nothing.
+- **Set the fans by hand** (an administrator's): every fan at a fixed
+  speed until the next start; unchecked, the embedded controller runs
+  them again.
+
+They are kept as `Display/Brightness` (0-1000), `Power/ChargeLimit` and
+`Power/LidAction` (`nothing`, `blank`, `suspend`) in the system's
+settings. `sysinfo` shows the battery health, charge limit, brightness
+and the embedded controller's firmware.
 
 ## Forms in web pages
 

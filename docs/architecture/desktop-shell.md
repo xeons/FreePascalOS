@@ -359,7 +359,11 @@ minimizes it, Shift+Super+Up stretches it to the work area's height,
 Super+Tab opens the overview, Ctrl+Super+Left and Right show the desktop
 before or after, Ctrl+Super+D adds a desktop, Ctrl+Super+F4 removes the
 one shown, Shift+Ctrl+Super+Left and Right take the active window along,
-and Alt+Tab switches windows.
+and Alt+Tab switches windows. A keyboard's system keys (volume, mute,
+brightness, airplane mode, sleep, power, calculator, browser, files) are
+`Desktop.SystemKeyActions`', with their level shown a moment by
+`Desktop.LevelIndicator` (docs/architecture/laptop-platform.md, "System
+keys").
 
 The notification area (`Desktop.TaskbarTray`, `Desktop.NotificationArea`)
 is a sunken panel (flat in the outlined look) with the icons, in the

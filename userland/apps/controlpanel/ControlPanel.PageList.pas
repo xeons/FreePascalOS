@@ -84,6 +84,8 @@ begin
     Result := 'file-image'
   else if PageName = 'power' then
     Result := 'status-ac-power'
+  else if PageName = 'laptop' then
+    Result := 'status-battery-full'
   else if PageName = 'processors' then
     Result := 'device-processor'
   else

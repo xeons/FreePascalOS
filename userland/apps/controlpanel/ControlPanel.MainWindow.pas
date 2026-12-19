@@ -136,6 +136,7 @@ uses
   ControlPanel.AppearancePage,
   ControlPanel.BackgroundPage,
   ControlPanel.PowerPage,
+  ControlPanel.LaptopPage,
   ControlPanel.ProcessorsPage,
   ControlPanel.Report;
 
@@ -267,6 +268,7 @@ begin
   AddPage(TAppearancePage.CreatePage(FPageArea, Self, 'Appearance'));
   AddPage(TBackgroundPage.CreatePage(FPageArea, Self, 'Desktop background'));
   AddPage(TPowerPage.CreatePage(FPageArea, Self, 'Power'));
+  AddPage(TLaptopPage.CreatePage(FPageArea, Self, 'Laptop'));
   AddPage(TProcessorsPage.CreatePage(FPageArea, Self, 'Processors'));
   FPageList.OnChange := @PageChosen;
   DefaultControl := FOkButton;

@@ -54,6 +54,7 @@ uses
   Sys.TimeZones,
   Sys.Time,
   Sys.Power,
+  Sys.Platform,
   Sys.Files,
   Sys.Console,
   Sys.PseudoTerminals,
@@ -260,6 +261,28 @@ begin
   end;
 end;
 
+{ A laptop's: the battery's health and charge limit, the brightness,
+  the embedded controller's firmware (each left out where there is
+  none). }
+procedure AddPlatformFacts(var Facts: TFactList);
+var
+  State: TAbiPlatformState;
+  Health: LongInt;
+begin
+  if GetPlatformState(State) <> 0 then
+    Exit;
+  Health := BatteryHealthPercent(State);
+  if Health >= 0 then
+    AddFact(Facts, 'Battery health', Format('%d%%, %d cycles', [Health, State.BatteryCycleCount]));
+  if (State.Flags and PlatformHasChargeLimit) <> 0 then
+    AddFact(Facts, 'Charge limit', IntToStr(State.ChargeLimitPercent) + '%');
+  if (State.Flags and PlatformHasBacklight) <> 0 then
+    AddFact(Facts, 'Brightness', BacklightPercentText(State.BacklightLevel) + ' (' +
+      StrPas(@State.BacklightName[0]) + ')');
+  if (State.Flags and PlatformHasController) <> 0 then
+    AddFact(Facts, 'EC', StrPas(@State.ControllerName[0]) + ' ' + StrPas(@State.ControllerVersion[0]));
+end;
+
 { The processors' clock, the hottest temperature and the batteries
   (each left out where the machine does not tell it). }
 procedure AddPowerFacts(var Facts: TFactList);
@@ -284,6 +307,7 @@ begin
       Name := Format('Battery %d', [Index + 1]);
     AddFact(Facts, Name, BatteryStateText(Batteries[Index]));
   end;
+  AddPlatformFacts(Facts);
 end;
 
 function GatherFacts: TFactList;

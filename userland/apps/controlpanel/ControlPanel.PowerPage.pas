@@ -23,8 +23,8 @@
   driver the kernel uses, the level asked for and the clock rate it
   means, what the processor is rated for, a thermal ceiling) and, for
   an administrator, the range the processors' speed is held within.
-  Below, what the power button and sleep do, which the system does not
-  let anyone change yet.
+  Below, what the power button and sleep do (the lid's action and the
+  battery's charge limit are the Laptop page's).
 
   The profile is anyone's to choose (the system settings service sets
   and keeps it, as powerstat --profile does); the limits are an
@@ -176,9 +176,9 @@ begin
   FLimitNote := AddLabel(LimitTop + 23, PageMargin + 22, PageWidth - 2 * PageMargin - 22, '');
   AddLabel(ButtonsTop, PageMargin, 200, 'Buttons and sleep', True);
   AddLabel(ButtonsTop + 17, PageMargin + 8, PageWidth - 2 * PageMargin - 8,
-    'The power button shuts the computer down. Sleep (suspend to RAM)');
+    'The power button shuts the computer down. Sleep (suspend to RAM) is on the');
   AddLabel(ButtonsTop + 34, PageMargin + 8, PageWidth - 2 * PageMargin - 8,
-    'is on the Start menu; the Screen Lock page locks the screen first.');
+    'Start menu; the lid and the charge limit are on the Laptop page.');
 end;
 
 function TPowerPage.PageName: string;

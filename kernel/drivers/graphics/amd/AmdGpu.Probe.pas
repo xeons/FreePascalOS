@@ -83,6 +83,7 @@ uses
   AmdGpu.PciPath,
   AmdGpu.PlatformPower,
   AmdGpu.Panel,
+  AmdGpu.Backlight,
   AmdGpu.Dmcub,
   AmdGpu.Identify,
   AmdGpu.Common,
@@ -352,6 +353,7 @@ begin
   FindAmdSinks(Gpu);
   if Gpu^.Integrated then
     OpenAmdDmcub(Gpu);
+  RegisterAmdBacklight(Gpu);
   if (Gpu^.VramWindow = nil) and (AmdLitPipeCount(Gpu) > 0) and not OpenVramWindow(Gpu) then
   begin
     SayFailed(Gpu, AmdStageDisplay);

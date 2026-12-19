@@ -38,7 +38,9 @@
     - root may ask for anything, without a password;
     - anyone may set the sound (the volumes, the mute, the default
       output), as anyone at the machine could turn its knobs, the
-      theme (the look of every window) and the power profile;
+      theme (the look of every window), the power profile, the
+      backlight's brightness, the battery's charge limit and what
+      closing the lid does;
     - a user may change their own password and full name with their own
       password;
     - everything else needs an administrator: root's password, or the
@@ -155,6 +157,21 @@ const
     boot volume's options file (Util.BootOptions); ErrorNotFound when
     there is no boot volume to write to (a network boot). }
   SystemRequestSetBootOption = 23;
+  { PlatformValue: the backlight's level (0 to BacklightLevelScale),
+    applied and remembered (Display/Brightness). Anyone may, as with the
+    volume. }
+  SystemRequestSetBrightness = 24;
+  { PlatformValue: the battery's charge limit in percent (50-100; 100:
+    none), applied and remembered (Power/ChargeLimit). Anyone may, as
+    with the power profile. }
+  SystemRequestSetChargeLimit = 25;
+  { PlatformValue: what closing the lid does (LidAction*), applied and
+    remembered (Power/LidAction). Anyone may. }
+  SystemRequestSetLidAction = 26;
+  { PlatformValue: every fan's duty in percent, or PlatformFanAutomatic
+    to give the fans back to the embedded controller. For this boot
+    only (the fans start automatic). }
+  SystemRequestSetFanDuty = 27;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;
@@ -214,6 +231,9 @@ type
     PeriodNanoseconds: QWord;
     RuntimeNanoseconds: QWord;
     DeadlineNanoseconds: QWord;
+    { The laptop's platform (codes 24-27). }
+    PlatformValue: LongWord;
+    Reserved: LongWord;
   end;
 
   TSystemSettingsReply = record

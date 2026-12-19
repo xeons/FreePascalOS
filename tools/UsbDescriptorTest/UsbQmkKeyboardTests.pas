@@ -30,7 +30,13 @@
   keyboard is driven in the boot protocol; the shared interface is a
   keyboard (its NKRO report) whose modifiers are the modifier byte's,
   not the bitmap's bits for E0h-E7h; the raw HID and console interfaces
-  are neither keyboard nor pointer.
+  are neither keyboard nor pointer. Its control keys
+  (Drivers.HidControlReports): system control, consumer control and the
+  radio button are found by report id; volume, brightness, sleep and
+  airplane mode keys read as held and let go; values outside the
+  logical range and usages without a key hold nothing; the boot
+  keyboard and the vendor interfaces have no control keys; a consumer
+  bitmap (variables) and a listed array are read too.
 }
 unit UsbQmkKeyboardTests;
 
@@ -44,8 +50,10 @@ implementation
 
 uses
   SysUtils,
+  Abi.SystemCalls,
   Drivers.UsbDescriptors,
   Drivers.HidReports,
+  Drivers.HidControlReports,
   UsbTestChecks,
   UsbDescriptorFuzzTests;
 
@@ -207,8 +215,101 @@ begin
     'the console is neither keyboard nor pointer');
 end;
 
+function HeldOf(const Layout: THidControlLayout; Id: Byte; Low, High: Byte; Length: LongWord;
+  out Held: THidHeldControls): Boolean;
+var
+  Report: array[0..3] of Byte;
+begin
+  Report[0] := Id;
+  Report[1] := Low;
+  Report[2] := High;
+  Report[3] := 0;
+  Result := ReadHeldControls(Layout, @Report[0], Length, Held);
+end;
+
+procedure TestQmkControls;
+var
+  Layout: THidControlLayout;
+  Held: THidHeldControls;
+begin
+  Check(ParseHidControls(@QmkSharedReportDescriptor[0], Length(QmkSharedReportDescriptor), Layout),
+    'the QMK shared interface has control keys');
+  Check(Layout.UsesReportIds, 'its control reports have ids');
+  CheckNumber(Layout.FieldCount, 3, 'control fields: system, consumer, radio');
+  CheckNumber(Layout.Fields[0].ReportId, 3, 'system control is report 3');
+  CheckNumber(Layout.Fields[1].ReportId, 4, 'consumer control is report 4');
+  CheckNumber(Layout.Fields[2].ReportId, 5, 'the radio button is report 5');
+  Check(Layout.Fields[1].IsArray and (Layout.Fields[1].BitSize = 16), 'consumer control: a 16-bit array');
+  { Volume Up (E9h), then let go. }
+  Check(HeldOf(Layout, 4, $E9, $00, 3, Held) and (Held.Count = 1) and (Held.Usages[0] = $0C00E9),
+    'report 4 holds Volume Up');
+  CheckNumber(ControlKeyCode(Held.Usages[0]), KeyCodeVolumeUp, 'Volume Up''s key code');
+  Check(HeldOf(Layout, 4, $00, $00, 3, Held) and (Held.Count = 0), 'report 4 with 0: let go');
+  { Brightness Up (6Fh) and Down (70h). }
+  Check(HeldOf(Layout, 4, $6F, $00, 3, Held) and (Held.Count = 1) and
+    (ControlKeyCode(Held.Usages[0]) = KeyCodeBrightnessUp), 'Brightness Up');
+  Check(HeldOf(Layout, 4, $70, $00, 3, Held) and (Held.Count = 1) and
+    (ControlKeyCode(Held.Usages[0]) = KeyCodeBrightnessDown), 'Brightness Down');
+  { Play/Pause, Mute, Calculator (192h: two bytes). }
+  Check(HeldOf(Layout, 4, $CD, $00, 3, Held) and (ControlKeyCode(Held.Usages[0]) = KeyCodePlayPause), 'Play/Pause');
+  Check(HeldOf(Layout, 4, $E2, $00, 3, Held) and (ControlKeyCode(Held.Usages[0]) = KeyCodeMute), 'Mute');
+  Check(HeldOf(Layout, 4, $92, $01, 3, Held) and (ControlKeyCode(Held.Usages[0]) = KeyCodeCalculator), 'Calculator');
+  { Past the logical maximum (2A0h): nothing. A usage with no key: nothing. }
+  Check(HeldOf(Layout, 4, $A1, $02, 3, Held) and (Held.Count = 0), 'a value past the logical maximum holds nothing');
+  Check(HeldOf(Layout, 4, $01, $00, 3, Held) and (Held.Count = 0), 'a usage without a key holds nothing');
+  { A short report: nothing read. }
+  Check(HeldOf(Layout, 4, $E9, $00, 2, Held) and (Held.Count = 0), 'a report too short holds nothing');
+  { System control: Sleep (82h), Power Down (81h). }
+  Check(HeldOf(Layout, 3, $82, $00, 3, Held) and (Held.Count = 1) and
+    (ControlKeyCode(Held.Usages[0]) = KeyCodeSleep), 'System Sleep');
+  Check(HeldOf(Layout, 3, $81, $00, 3, Held) and (ControlKeyCode(Held.Usages[0]) = KeyCodePower), 'System Power Down');
+  { The airplane mode key: one bit. }
+  Check(HeldOf(Layout, 5, $01, $00, 2, Held) and (Held.Count = 1) and
+    (ControlKeyCode(Held.Usages[0]) = KeyCodeAirplaneMode), 'the radio button pressed');
+  Check(HeldOf(Layout, 5, $00, $00, 2, Held) and (Held.Count = 0), 'the radio button let go');
+  { The NKRO report (6) has no control fields. }
+  Check(not HeldOf(Layout, 6, $00, $00, 3, Held), 'report 6 is not a control report');
+  Check(not ParseHidControls(@QmkKeyboardReportDescriptor[0], Length(QmkKeyboardReportDescriptor), Layout),
+    'the boot keyboard has no control keys');
+  Check(not ParseHidControls(@QmkRawReportDescriptor[0], Length(QmkRawReportDescriptor), Layout),
+    'raw HID has no control keys');
+  Check(not ParseHidControls(@QmkConsoleReportDescriptor[0], Length(QmkConsoleReportDescriptor), Layout),
+    'the console has no control keys');
+end;
+
+{ A consumer control bitmap (one bit per key, no ids) and an array of
+  listed usages (index 1: Mute, 2: Volume Up, 3: Volume Down). }
+procedure TestOtherControlLayouts;
+const
+  BitmapDescriptor: array[0..30] of Byte = (
+    $05, $0C, $09, $01, $A1, $01, $15, $00, $25, $01, $09, $E9, $09, $EA, $09, $E2,
+    $09, $CD, $75, $01, $95, $04, $81, $02, $75, $04, $95, $01, $81, $03, $C0);
+  ListedDescriptor: array[0..23] of Byte = (
+    $05, $0C, $09, $01, $A1, $01, $15, $01, $25, $03, $09, $E2, $09, $E9, $09, $EA,
+    $75, $08, $95, $01, $81, $00, $C0, $00);
+var
+  Layout: THidControlLayout;
+  Held: THidHeldControls;
+  Report: array[0..0] of Byte;
+begin
+  Check(ParseHidControls(@BitmapDescriptor[0], Length(BitmapDescriptor), Layout) and not Layout.UsesReportIds,
+    'a consumer bitmap parses');
+  CheckNumber(Layout.FieldCount, 4, 'one field per bit');
+  Report[0] := $05;
+  Check(ReadHeldControls(Layout, @Report[0], 1, Held) and (Held.Count = 2) and
+    HeldControlsHold(Held, $0C00E9) and HeldControlsHold(Held, $0C00E2), 'bits 0 and 2: Volume Up and Mute');
+  Check(ParseHidControls(@ListedDescriptor[0], Length(ListedDescriptor) - 1, Layout), 'a listed array parses');
+  Report[0] := 3;
+  Check(ReadHeldControls(Layout, @Report[0], 1, Held) and (Held.Count = 1) and (Held.Usages[0] = $0C00EA),
+    'entry 3 of the list: Volume Down');
+  Report[0] := 0;
+  Check(ReadHeldControls(Layout, @Report[0], 1, Held) and (Held.Count = 0), 'entry 0 (below the minimum): nothing');
+end;
+
 procedure TestQmkKeyboard;
 begin
+  TestQmkControls;
+  TestOtherControlLayouts;
   TestQmkConfiguration;
   TestQmkBootKeyboard;
   TestQmkSharedInterface;

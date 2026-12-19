@@ -39,7 +39,7 @@ type
   end;
 
 const
-  SettingPages: array[0..11] of TSettingPage = (
+  SettingPages: array[0..12] of TSettingPage = (
     (Caption: 'Display'; PageName: 'display'; Keywords: 'screen resolution scale monitor mode';
       IconName: 'device-display'),
     (Caption: 'Mouse'; PageName: 'mouse'; Keywords: 'pointer speed buttons double click';
@@ -60,8 +60,11 @@ const
       IconName: 'app-themes'),
     (Caption: 'Desktop background'; PageName: 'background'; Keywords: 'wallpaper picture slideshow personalize';
       IconName: 'file-image'),
-    (Caption: 'Power'; PageName: 'power'; Keywords: 'battery sleep suspend energy lid';
+    (Caption: 'Power'; PageName: 'power'; Keywords: 'battery sleep suspend energy profile';
       IconName: 'status-ac-power'),
+    (Caption: 'Laptop'; PageName: 'laptop';
+      Keywords: 'battery health charge limit lid brightness fan fans temperature sensors embedded controller';
+      IconName: 'status-battery-full'),
     (Caption: 'Processors'; PageName: 'processors'; Keywords: 'cpu cores performance';
       IconName: 'device-processor'));
 

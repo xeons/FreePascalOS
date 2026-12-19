@@ -42,13 +42,20 @@
 #   \_SB_.PCI0  a root bridge with XHC_ (_PRW GPE 6Dh, S3, power resource
 #               PRW0, _DSW keeping its argument in DSWA) and GLAN (_PRW
 #               6Dh, S4, _PSW into PSWA); \_SB_.PWRB (power button, _PRW
-#               1Dh S5) and \_SB_.LID0 (_PRW of a GPE block device).
+#               1Dh S5) and \_SB_.LID0 (_PRW of a GPE block device, _LID
+#               open);
+#   \_SB_.ADP1  an AC adapter (ACPI0003, _PSR online);
+#   \_SB_.GFX0  a graphics adapter with CRT1 (no levels) and LCD0 (_BCL 0-100
+#               by tens after the defaults 80 and 50; _BCM keeps its
+#               argument in BCMV, _BQC returns it, 60 at first);
+#   \_SB_.CREC  the Framework embedded controller's id (FRMWC004).
 #
 #   make-table.py <output.aml> [--ssdt]
 #
-# With --ssdt the same thermal zones and batteries come as an SSDT for
-# QEMU's -acpitable (QEMU has no thermal zone or battery of its own),
-# without the processor (QEMU's are devices of its own DSDT).
+# With --ssdt the same thermal zones, batteries and laptop devices (the AC
+# adapter, the backlight output, the controller's id) come as an SSDT for
+# QEMU's -acpitable (QEMU has none of its own), without the processor
+# (QEMU's are devices of its own DSDT).
 
 import struct
 import sys
@@ -355,6 +362,45 @@ controller = scope(
         "LID0",
         name("_HID", eisa_id("PNP0C0D")),
         name("_PRW", package(package(path_string("\\_SB_.PCI0"), integer(2)), integer(3))),
+        name("LIDS", integer(1)),
+        method("_LID", 0, return_value(path_string("LIDS"))),
+    ),
+)
+
+# A laptop's other devices (Firmware.AcpiLaptopDevices): an AC adapter
+# (online), a graphics adapter whose LCD output (_ADR 400h) lists 0-100 by
+# tens after its defaults and remembers the level _BCM was given, a CRT
+# output without levels, and the Framework embedded controller's id.
+laptop = scope(
+    "\\_SB_",
+    device(
+        "ADP1",
+        name("_HID", string("ACPI0003")),
+        name("ADPS", integer(1)),
+        method("_PSR", 0, return_value(path_string("ADPS"))),
+    ),
+    device(
+        "GFX0",
+        name("_ADR", integer(0x00020000)),
+        device(
+            "CRT1",
+            name("_ADR", integer(0x100)),
+        ),
+        device(
+            "LCD0",
+            name("_ADR", integer(0x400)),
+            name("_BCL", package(integer(80), integer(50), integer(0), integer(10), integer(20), integer(30),
+                                 integer(40), integer(50), integer(60), integer(70), integer(80), integer(90),
+                                 integer(100))),
+            name("BCMV", integer(60)),
+            method("_BCM", 1, store(argument(0), path_string("BCMV"))),
+            method("_BQC", 0, return_value(path_string("BCMV"))),
+        ),
+    ),
+    device(
+        "CREC",
+        name("_HID", string("FRMWC004")),
+        name("_STA", integer(0x0F)),
     ),
 )
 
@@ -383,10 +429,10 @@ control_processors = scope(
 
 as_ssdt = len(sys.argv) > 2 and sys.argv[2] == "--ssdt"
 if as_ssdt:
-    signature, body, table_id = b"SSDT", thermal + batteries, b"PWRTEST "
+    signature, body, table_id = b"SSDT", thermal + batteries + laptop, b"PWRTEST "
 else:
     signature, body, table_id = b"DSDT", (thermal + batteries + processors + controller + cooled_zone +
-                                          control_processors), b"PWRTEST "
+                                          control_processors + laptop), b"PWRTEST "
 
 header_length = 36
 table = bytearray(signature + struct.pack("<I", header_length + len(body)) + bytes([2, 0]) + b"FPOS  " +

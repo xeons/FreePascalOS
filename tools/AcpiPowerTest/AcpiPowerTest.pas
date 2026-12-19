@@ -27,7 +27,9 @@
       remaining, voltage; an unknown figure kept as unknown);
     - Firmware.AcpiProcessorIdle: the processor's _CST gives its two
       MWAIT states (hints, types, latencies), not the halt or the port
-      state.
+      state;
+    - Firmware.AcpiLaptopDevices (AcpiLaptopDeviceTests): the lid, the
+      AC adapter, the backlight output's levels and _BCM/_BQC.
   The QEMU machines' DSDTs (tools/AmlTest) have none of these: the
   same calls find nothing there. Prints every failed check and exits
   with 1 if there was one.
@@ -45,7 +47,8 @@ uses
   Firmware.AcpiThermal,
   Firmware.AcpiBatteries,
   Firmware.AcpiProcessorIdle,
-  AcpiPowerDeviceTests;
+  AcpiPowerDeviceTests,
+  AcpiLaptopDeviceTests;
 
 var
   Failures: Integer;
@@ -281,7 +284,8 @@ begin
   CheckBatteries;
   CheckIdleStates;
   RunDeviceTests;
-  Failures := Failures + DeviceFailures;
+  RunLaptopDeviceTests;
+  Failures := Failures + DeviceFailures + LaptopFailures;
   if Failures > 0 then
   begin
     WriteLn('ACPI POWER TEST FAILED: ', Failures, ' checks');

@@ -192,7 +192,9 @@ asking whether a password is an administrator's.
 Who may (`SystemSettings.Authorization`) is decided by who connected
 (the kernel says, `CallGetChannelPeer`) and the password the request
 carries: root asks for anything without one; anyone may set the sound,
-the theme and the power profile;
+the theme, the power profile, the brightness, the battery's charge
+limit and the lid's action (`SystemSettings.Platform`,
+docs/architecture/laptop-platform.md);
 a user may change their own password and full name with their own
 password; everything else needs an administrator's password - root's,
 or the caller's own when they are in `wheel`, as sudo asks. A wrong

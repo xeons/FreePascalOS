@@ -24,7 +24,8 @@
   same routines useradd, userdel and usermod use, and the network's
   settings into the file the network service applies
   (SystemSettings.Network), the processors and the scheduler through the
-  kernel (SystemSettings.Processors). What is to last is kept in the system's
+  kernel (SystemSettings.Processors), a laptop's backlight, charge
+  limit, lid and fans through the kernel (SystemSettings.Platform). What is to last is kept in the system's
   settings (SystemSettings.Remembered).
 }
 unit SystemSettings.Requests;
@@ -52,6 +53,7 @@ uses
   SystemSettings.Remembered,
   SystemSettings.Network,
   SystemSettings.Processors,
+  SystemSettings.Platform,
   SystemSettings.Report;
 
 function TextOf(const Field: array of Char): string;
@@ -237,6 +239,10 @@ begin
     SystemRequestMoveToSchedulingGroup: Result := MoveToGroupRequest(Request);
     SystemRequestSetThreadScheduling: Result := SetThreadSchedulingRequest(Request);
     SystemRequestSetBootOption: Result := SetBootOptionRequest(Request);
+    SystemRequestSetBrightness: Result := SetBrightnessRequest(Request);
+    SystemRequestSetChargeLimit: Result := SetChargeLimitRequest(Request);
+    SystemRequestSetLidAction: Result := SetLidActionRequest(Request);
+    SystemRequestSetFanDuty: Result := SetFanDutyRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

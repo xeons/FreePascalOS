@@ -603,7 +603,20 @@ const
     batteries) as up to Capacity TAbiBattery records; returns how many
     there are. }
   CallListBatteries = 156;
-  { 157-159 are kept for this group. }
+  { (InformationAddress): a laptop's platform as a TAbiPlatformState:
+    the lid, the AC adapter, the backlight, and what its embedded
+    controller reports (battery health, the charge limit, fans and
+    temperatures). Anyone may read it. }
+  CallGetPlatformState = 157;
+  { (Level): the backlight's level, 0 to BacklightLevelScale, set by the
+    backlight's thread soon after (the level read back is the one
+    wanted). Anyone may, as anyone at the machine could press its
+    brightness keys. ErrorNotFound without a backlight that can be set. }
+  CallSetBacklight = 158;
+  { (Control, Value): one of the platform's controls (PlatformControl*).
+    Root only (ErrorNotPermitted); ErrorNotFound where the machine has
+    no such control, ErrorInvalidArgument for a value out of range. }
+  CallSetPlatformControl = 159;
 
   { --- Virtual memory (160-167) --------------------------------------------- }
 
@@ -1832,6 +1845,56 @@ const
   WakeSourceNetwork = 5;
   WakeSourceAlarm = 6;
   AbiWakeSourceNameCapacity = 48;
+  { The backlight's levels (CallSetBacklight, TAbiPlatformState). }
+  BacklightLevelScale = 1000;
+  { TAbiPlatformState.LidState and AdapterState. }
+  PlatformStateUnknown = 0;
+  LidOpen = 1;
+  LidClosed = 2;
+  AdapterOnline = 1;
+  AdapterOffline = 2;
+  { What closing the lid does (PlatformControlLidAction). }
+  LidActionNothing = 0;
+  { The backlight goes off until the lid opens. }
+  LidActionBlank = 1;
+  { Suspend to RAM (the backlight off where the machine cannot). }
+  LidActionSuspend = 2;
+  LidActionLast = LidActionSuspend;
+  { CallSetPlatformControl's controls. }
+  { Value: the battery's charge limit in percent (PlatformChargeLimitMinimum
+    to 100; 100: none). The embedded controller keeps it until power is
+    lost; the system settings service gives it again at every boot. }
+  PlatformControlChargeLimit = 1;
+  { Value: (fan shl 8) or the duty in percent (0-100); or (fan shl 8) or
+    PlatformFanAutomatic to give the fan back to the embedded
+    controller. Fan 255: every fan. }
+  PlatformControlFanDuty = 2;
+  { Value: LidAction*. }
+  PlatformControlLidAction = 3;
+  PlatformChargeLimitMinimum = 50;
+  PlatformFanAutomatic = $FF;
+  PlatformAllFans = $FF;
+  { TAbiPlatformState.Flags. }
+  PlatformHasLid = $0001;
+  PlatformHasAdapter = $0002;
+  PlatformHasBacklight = $0004;
+  { The embedded controller answers (TAbiPlatformState.ControllerName). }
+  PlatformHasController = $0008;
+  PlatformHasChargeLimit = $0010;
+  { The embedded controller's battery fields are read. }
+  PlatformHasControllerBattery = $0020;
+  { A fan runs at a duty set by hand. }
+  PlatformFanManual = $0040;
+  { The backlight is off because the lid is closed. }
+  PlatformBacklightBlanked = $0080;
+  { Suspend to RAM is possible (the lid's suspend action can work). }
+  PlatformCanSuspend = $0100;
+  AbiPlatformNameCapacity = 32;
+  AbiPlatformFanCapacity = 4;
+  AbiPlatformSensorCapacity = 16;
+  { A temperature not known. }
+  PlatformTemperatureUnknown = Low(LongInt);
+
   { TAbiCoolingDevice.Kind. }
   CoolingAcpiFan = 1;
   CoolingBoardFan = 2;
@@ -3374,6 +3437,55 @@ type
   end;
   PAbiBattery = ^TAbiBattery;
 
+  TAbiPlatformSensor = record
+    { The embedded controller's name ("Battery", "F75303_Local"). }
+    Name: array[0..AbiPlatformNameCapacity - 1] of Char;
+    { Thousandths of a degree Celsius, or PlatformTemperatureUnknown. }
+    TemperatureMilliCelsius: LongInt;
+    Reserved: LongWord;
+  end;
+
+  TAbiPlatformState = record
+    { Platform* flags. }
+    Flags: LongWord;
+    { PlatformStateUnknown, LidOpen or LidClosed. }
+    LidState: LongWord;
+    { LidAction*. }
+    LidAction: LongWord;
+    { PlatformStateUnknown, AdapterOnline or AdapterOffline. }
+    AdapterState: LongWord;
+    { 0 to BacklightLevelScale. }
+    BacklightLevel: LongWord;
+    { How many distinct levels the backlight has (0 when not known). }
+    BacklightSteps: LongWord;
+    { Who sets it: "amd-dpcd", "amd-abm", "acpi-video". }
+    BacklightName: array[0..AbiPlatformNameCapacity - 1] of Char;
+    { The embedded controller: "Framework (ChromeOS EC)", and its
+      running firmware's version. }
+    ControllerName: array[0..AbiPlatformNameCapacity - 1] of Char;
+    ControllerVersion: array[0..AbiPlatformNameCapacity - 1] of Char;
+    { Percent (100: none; 0 when it cannot be set). }
+    ChargeLimitPercent: LongWord;
+    { The battery as the embedded controller reads it (BatteryValueUnknown
+      where not known): charge cycles, mAh, mV, mA (positive charging). }
+    BatteryCycleCount: LongWord;
+    BatteryDesignCapacity: LongWord;
+    BatteryFullCapacity: LongWord;
+    BatteryRemainingCapacity: LongWord;
+    BatteryVoltage: LongWord;
+    BatteryCurrent: LongInt;
+    { Battery* state bits. }
+    BatteryState: LongWord;
+    FanCount: LongWord;
+    FanRpm: array[0..AbiPlatformFanCapacity - 1] of LongWord;
+    { The duty set by hand (percent), or PlatformFanAutomatic. }
+    FanDuty: array[0..AbiPlatformFanCapacity - 1] of LongWord;
+    SensorCount: LongWord;
+    Reserved: LongWord;
+    Sensors: array[0..AbiPlatformSensorCapacity - 1] of TAbiPlatformSensor;
+  end;
+  PAbiPlatformState = ^TAbiPlatformState;
+
   TAbiWakeSource = record
     { The ACPI device's path ("\_SB_.PCI0.XHC_"), or "alarm". }
     Name: array[0..AbiWakeSourceNameCapacity - 1] of Char;
@@ -4072,8 +4184,43 @@ const
   InputEventWheel = 5;
   InputWheelVertical = 0;
   InputWheelHorizontal = 1;
+  { A switch changed (Code: InputSwitch*; Value: 1 closed or online, 0
+    open or offline): the lid, the AC adapter. }
+  InputEventSwitch = 16;
+  InputSwitchLid = 0;
+  InputSwitchAdapter = 1;
 
   KeyCodeExtended = $100;
+  { A keyboard's media and system keys (USB HID consumer and system
+    controls, Drivers.HidControlReports), as the set 1 codes a PS/2
+    keyboard's multimedia keys send after E0. }
+  KeyCodeMute = $20 or KeyCodeExtended;
+  KeyCodeVolumeDown = $2E or KeyCodeExtended;
+  KeyCodeVolumeUp = $30 or KeyCodeExtended;
+  KeyCodePlayPause = $22 or KeyCodeExtended;
+  KeyCodeStopMedia = $24 or KeyCodeExtended;
+  KeyCodePreviousTrack = $10 or KeyCodeExtended;
+  KeyCodeNextTrack = $19 or KeyCodeExtended;
+  KeyCodeCalculator = $21 or KeyCodeExtended;
+  KeyCodeBrowserHome = $32 or KeyCodeExtended;
+  KeyCodeBrowserSearch = $65 or KeyCodeExtended;
+  KeyCodeBrowserFavorites = $66 or KeyCodeExtended;
+  KeyCodeBrowserRefresh = $67 or KeyCodeExtended;
+  KeyCodeBrowserStop = $68 or KeyCodeExtended;
+  KeyCodeBrowserForward = $69 or KeyCodeExtended;
+  KeyCodeBrowserBack = $6A or KeyCodeExtended;
+  KeyCodeMyComputer = $6B or KeyCodeExtended;
+  KeyCodeMail = $6C or KeyCodeExtended;
+  KeyCodeMediaSelect = $6D or KeyCodeExtended;
+  KeyCodePower = $5E or KeyCodeExtended;
+  KeyCodeSleep = $5F or KeyCodeExtended;
+  KeyCodeWake = $63 or KeyCodeExtended;
+  { Keys set 1 has no code for: past every scan code. }
+  KeyCodeNoScanCode = $200;
+  KeyCodeBrightnessDown = KeyCodeNoScanCode + 1;
+  KeyCodeBrightnessUp = KeyCodeNoScanCode + 2;
+  { The wireless radio button (airplane mode). }
+  KeyCodeAirplaneMode = KeyCodeNoScanCode + 3;
   ButtonLeft = 1;
   ButtonRight = 2;
   ButtonMiddle = 3;
