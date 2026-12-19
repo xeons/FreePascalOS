@@ -399,13 +399,21 @@ begin
       Inc(FillerSize, ExtentScenarioBlock);
   until Status <> StatusSuccess;
   Expect(Outcome, Status = StatusNoSpace, 'filling the volume: ' + FileSystemStatusText(Status));
-  { Two blocks free again; a write of eight past the end takes them and
-    fails. }
+  { Two blocks free again; a write of eight past the end, a block after
+    it, takes them and fails. }
   Note(Outcome, Driver^.SetFileSize(Filler, FillerSize - 2 * ExtentScenarioBlock));
-  Status := Driver^.WriteFile(Grown, ExtentScenarioBlock, @Buffer[0], SizeOf(Buffer), Written);
+  Status := Driver^.WriteFile(Grown, 2 * ExtentScenarioBlock, @Buffer[0], SizeOf(Buffer), Written);
   Expect(Outcome, Status = StatusNoSpace, 'a write past the free space: ' + FileSystemStatusText(Status));
   Expect(Outcome, Grown^.Information.SizeInBytes = ExtentScenarioBlock,
     Format('the failed write left the size at %d', [Grown^.Information.SizeInBytes]));
+  { What the file holds still reads (FAT grew the size over the gap the
+    write never had clusters for: reads failed as damaged). }
+  FillChar(Buffer, SizeOf(Buffer), 0);
+  Status := Driver^.ReadFile(Grown, 0, @Buffer[0], ExtentScenarioBlock, Written);
+  Expect(Outcome, (Status = StatusSuccess) and (Written = ExtentScenarioBlock) and (Buffer[0] = $A5) and
+    (Buffer[ExtentScenarioBlock - 1] = $A5), 'reading the file after the failed write: ' +
+    FileSystemStatusText(Status));
+  FillChar(Buffer, SizeOf(Buffer), $A5);
   { What it took is free again (for another file; e2fsck then finds
     no block of grown.bin past its end). }
   Status := Driver^.WriteFile(Filler, FillerSize - 2 * ExtentScenarioBlock, @Buffer[0], 2 * ExtentScenarioBlock,

@@ -74,6 +74,8 @@ function PlanName(Name: PChar; out Plan: TNamePlan): TFileSystemStatus;
 
 { Puts "~Number" into the short name of Plan, shortening the base. }
 procedure ApplyNumericTail(var Plan: TNamePlan; Number: LongWord);
+{ The same on a short name alone: its base ends in "~Number". }
+procedure ApplyNumericTailTo(var ShortName: TShortName; Number: LongWord);
 
 function LongNameRecordCount(const Plan: TNamePlan): Integer;
 
@@ -365,7 +367,7 @@ begin
   Result := StatusSuccess;
 end;
 
-procedure ApplyNumericTail(var Plan: TNamePlan; Number: LongWord);
+procedure ApplyNumericTailTo(var ShortName: TShortName; Number: LongWord);
 var
   NumberText: TNumberText;
   Digits: PChar;
@@ -377,16 +379,21 @@ begin
   TailLength := Integer(TextLength(Digits)) + 1;
 
   BaseLength := 8;
-  while (BaseLength > 0) and (Plan.ShortName[BaseLength - 1] = Ord(' ')) do
+  while (BaseLength > 0) and (ShortName[BaseLength - 1] = Ord(' ')) do
     Dec(BaseLength);
   if BaseLength > 8 - TailLength then
     BaseLength := 8 - TailLength;
 
-  Plan.ShortName[BaseLength] := Ord('~');
+  ShortName[BaseLength] := Ord('~');
   for Index := 0 to TailLength - 2 do
-    Plan.ShortName[BaseLength + 1 + Index] := Byte(Digits[Index]);
+    ShortName[BaseLength + 1 + Index] := Byte(Digits[Index]);
   for Index := BaseLength + TailLength to 7 do
-    Plan.ShortName[Index] := Ord(' ');
+    ShortName[Index] := Ord(' ');
+end;
+
+procedure ApplyNumericTail(var Plan: TNamePlan; Number: LongWord);
+begin
+  ApplyNumericTailTo(Plan.ShortName, Number);
 end;
 
 function LongNameRecordCount(const Plan: TNamePlan): Integer;
