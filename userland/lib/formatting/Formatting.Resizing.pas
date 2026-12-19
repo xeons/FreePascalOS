@@ -37,7 +37,8 @@
   room first.
 
   Formatting.Ext4Bounds and Formatting.FatBounds say how each format
-  is measured. Changing a volume's size is not done here yet (TODO.md,
+  is measured; what the target holds is told by libpartitions'
+  Partitions.FileSystems. Changing a volume's size is not done here yet (TODO.md,
   installer).
 }
 unit Formatting.Resizing;
@@ -60,31 +61,53 @@ implementation
 
 uses
   SysUtils,
-  Formatting.Bytes,
+  Partitions.FileSystems,
+  Formatting.SectorTargets,
   Formatting.Ext4Bounds,
   Formatting.FatBounds;
 
 const
   Ext4SuperblockOffset = 1024;
-  Ext4Magic = $EF53;
 
 function GetResizeBounds(Target: TBlockTarget): TResizeBounds;
 var
-  Sector: array[0..4095] of Byte;
+  Sector: array[0..511] of Byte;
   Superblock: array[0..1023] of Byte;
+  Device: TTargetSectorDevice;
+  Found: Partitions.FileSystems.TFileSystemKind;
 begin
   if Target.SizeInBytes < 4096 then
     raise EFormatError.Create(Target.Name + ': too small to hold a volume');
-  Target.ReadAt(Ext4SuperblockOffset, @Superblock[0], SizeOf(Superblock));
-  if GetLittle16(@Superblock[0], $38) = Ext4Magic then
-    Exit(GetExt4Bounds(Target, @Superblock[0]));
-  Target.ReadAt(0, @Sector[0], 512);
-  if CompareMem(@Sector[3], PChar('EXFAT   '), 8) then
-    Exit(GetExFatBounds(Target, @Sector[0]));
-  if (Sector[510] = $55) and (Sector[511] = $AA) and (GetLittle16(@Sector[0], 11) >= 512) and
-    (Sector[13] <> 0) and (Sector[16] <> 0) then
-    Exit(GetFatBounds(Target, @Sector[0]));
-  raise EFormatError.Create(Target.Name + ': no ext4, FAT or exFAT volume found');
+  Device := TTargetSectorDevice.Create(Target);
+  try
+    Found := ProbeFileSystem(Device, 0, Device.SectorCount);
+  finally
+    Device.Free;
+  end;
+  case Found of
+    Partitions.FileSystems.FileSystemExt2, Partitions.FileSystems.FileSystemExt3,
+    Partitions.FileSystems.FileSystemExt4:
+      begin
+        Target.ReadAt(Ext4SuperblockOffset, @Superblock[0], SizeOf(Superblock));
+        Result := GetExt4Bounds(Target, @Superblock[0]);
+      end;
+    Partitions.FileSystems.FileSystemFat12, Partitions.FileSystems.FileSystemFat16,
+    Partitions.FileSystems.FileSystemFat32:
+      begin
+        Target.ReadAt(0, @Sector[0], SizeOf(Sector));
+        Result := GetFatBounds(Target, @Sector[0]);
+      end;
+    Partitions.FileSystems.FileSystemExFat:
+      begin
+        Target.ReadAt(0, @Sector[0], SizeOf(Sector));
+        Result := GetExFatBounds(Target, @Sector[0]);
+      end;
+    Partitions.FileSystems.FileSystemNone:
+      raise EFormatError.Create(Target.Name + ': no file system found');
+  else
+    raise EFormatError.CreateFmt('%s: %s volumes are not measured (only ext4, FAT and exFAT)',
+      [Target.Name, FileSystemName(Found)]);
+  end;
 end;
 
 end.

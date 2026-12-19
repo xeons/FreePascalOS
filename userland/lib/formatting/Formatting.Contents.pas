@@ -55,6 +55,8 @@ uses
   Formatting.Bounds,
   Formatting.Ext4Bounds,
   Formatting.FatBounds,
+  Formatting.SectorTargets,
+  Formatting.DiskTargets,
   Formatting.Resizing;
 
 implementation

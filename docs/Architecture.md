@@ -1328,6 +1328,28 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 - [The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1)
   - The Start menu ([in The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1))
 
+### [File system creation](architecture/file-system-creation.md)
+
+libformatting and mkfs: ext4, FAT12/16/32 and exFAT made in the system, block targets, identifiers, resize bounds, tests
+
+- [libformatting](architecture/file-system-creation.md#libformatting)
+  - [ext4](architecture/file-system-creation.md#ext4)
+  - [FAT](architecture/file-system-creation.md#fat)
+  - [exFAT](architecture/file-system-creation.md#exfat)
+  - [Resize bounds](architecture/file-system-creation.md#resize-bounds)
+- [mkfs](architecture/file-system-creation.md#mkfs)
+- [Tests](architecture/file-system-creation.md#tests)
+
+### [Firmware variables](architecture/firmware-variables.md)
+
+UEFI runtime services after boot (1:1 address space, serialized calls), CallFirmwareVariable, Sys.FirmwareVariables, Sys.LoadOptions, bootentries
+
+- [Runtime services after boot](architecture/firmware-variables.md#runtime-services-after-boot)
+- [CallFirmwareVariable](architecture/firmware-variables.md#callfirmwarevariable)
+- [Userland](architecture/firmware-variables.md#userland)
+- [bootentries](architecture/firmware-variables.md#bootentries)
+- [Tests](architecture/firmware-variables.md#tests)
+
 ### [Game controllers](architecture/game-controllers.md)
 
 /dev/gamepads (per-open event queues, descriptions, state, rumble, lights), the USB drivers for HID pads, Xbox 360, Xbox One/Series (GIP), DualShock 3/4 and DualSense, virtual controllers for tests, Sys.Gamepads and the gamepads command, gamepads.h, SDL 3's, GLFW's and RetroArch's drivers

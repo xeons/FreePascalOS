@@ -14,7 +14,9 @@ the system's drivers (`kernel/filesystems`) are only its readers.
 
 | Unit | What it holds |
 | --- | --- |
-| `Formatting.Targets` | `TBlockTarget` (read and write at a byte offset, size, sector size, the partition's first sector, `ReadsAsZero`), `TFileBlockTarget` (a device or an image file; a new image is made sparse), `TMemoryBlockTarget`, `EFormatError` |
+| `Formatting.Targets` | `TBlockTarget` (read and write at a byte offset, size, sector size, the partition's first sector, `ReadsAsZero`), `TFileBlockTarget` (an image file; a new one is made sparse), `TMemoryBlockTarget`, `EFormatError` |
+| `Formatting.DiskTargets` | `TDiskBlockTarget`: a disk or partition through `Sys.Disks` (its sector size, a partition's first sector on the disk; "holds a mounted volume" for the kernel's busy) |
+| `Formatting.SectorTargets` | a block target as libpartitions' `TSectorDevice`, for `Partitions.FileSystems`' probe |
 | `Formatting.Options` | `TFileSystemKind`, `TFormatOptions` (label, cluster size, zeroing ext4's inode tables, no journal, creation time), `TFormatReport`, the names `mkfs -t` takes |
 | `Formatting.Identifiers` | volume UUIDs (version 4) and serial numbers from `/dev/urandom`, the kernel's random source |
 | `Formatting.Creation` | `CreateFileSystem(Target, Kind, Options, Report)` |
@@ -88,7 +90,9 @@ the root folder's entry. Labels are UTF-16, up to 11 characters.
 
 ### Resize bounds
 
-`GetResizeBounds(Target)` recognizes ext4, FAT and exFAT and returns a
+`GetResizeBounds(Target)` asks libpartitions' `Partitions.FileSystems`
+what the target holds (ext2, ext3 and ext4 are measured alike; NTFS, HFS+,
+APFS and the rest are refused by name) and returns a
 `TResizeBounds`: the size now, the bytes in use, the least the volume
 could shrink to when data may be moved (`MinimumBytes`), the least without
 moving anything (`MinimumInPlaceBytes`: whole groups at the end that hold
@@ -115,18 +119,16 @@ Resizing itself is not done yet (TODO.md, installer).
     mkfs -t ext4|fat|fat12|fat16|fat32|exfat [-L LABEL] [-c BYTES] [-s SIZE] [-z] [-J] [-q] TARGET
     mkfs --bounds TARGET
 
-TARGET is a disk or a partition (`disk1`, `disk1p2`, `/dev/disk1p2`) or an
-image file; `-s` makes the image when it does not exist. Writing to
-`/dev/diskN` and `/dev/diskNpM` needs root, and the kernel refuses writes
-to a disk that holds a mounted volume (`Drivers.DiskDevices`), so mkfs
-cannot overwrite a mounted file system; the error says which write failed
-and why. The system's drivers see the new file system at the next mount
-(`mount /dev/disk1p2 /mnt`).
-
-Partitions are still found by the kernel's scan when a disk arrives
-(`Io.Partitions`); once a library for whole disks and partitions is there,
-`TBlockTarget` gets a subclass over it, with `StartSector` and the sector
-size from the partition (FAT's hidden sectors use them).
+TARGET is a disk or a partition (`disk1`, `disk1p2`, `/dev/disk1p2`),
+opened through `Sys.Disks` (`TDiskBlockTarget`), or an image file; `-s`
+makes the image when it does not exist. Disks are root's, and the kernel
+refuses writes to a disk that holds a mounted volume
+(`Drivers.DiskDevices`), so mkfs cannot overwrite a mounted file system:
+it says the target holds a mounted volume. On a partition FAT's hidden
+sectors and exFAT's partition offset are the partition's first sector.
+The system's drivers see the new file system at the next mount
+(`mount /dev/disk1p2 /mnt`). Partition tables themselves are libpartitions'
+and the `partition` command's.
 
 ## Tests
 
@@ -140,7 +142,9 @@ size from the partition (FAT's hidden sectors use them).
 - `make formatting-qemu-test` (`scripts/test-formatting.py`, KVM): a blank
   virtio disk made exFAT, FAT32 and ext4 in turn by mkfs in the system,
   each mounted by the system's driver, written, mounted again and read
-  back, mkfs refused while it is mounted; image files made on the system
-  volume; afterwards the host checks the disk's ext4 volume (with what the
-  system wrote) and the image files (taken out of the system disk with
-  debugfs).
+  back, mkfs refused while it is mounted; then a GPT made by `partition`
+  with FAT32 and ext4 partitions made by mkfs, mounted, written and
+  measured; image files made on the system volume; afterwards the host
+  checks the partitions (e2fsck on the ext4 one with what the system
+  wrote, fsck.fat and the hidden sectors on the FAT32 one) and the image
+  files (taken out of the system disk with debugfs).

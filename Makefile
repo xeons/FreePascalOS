@@ -2256,11 +2256,13 @@ archive-test: $(ARCHIVE_TEST) $(ARCHIVE_FIXTURES)/manifest.txt
 FORMATTING_TEST := build/tools/FormattingTest
 FORMATTING_TEST_UNITS := build/tools/formatting-test-units
 FORMATTING_TEST_SOURCES := tools/FormattingTest/FormattingTest.pas \
-	$(filter-out %/Formatting.Contents.pas,$(wildcard userland/lib/formatting/*.pas))
+	$(filter-out %/Formatting.Contents.pas %/Formatting.DiskTargets.pas,$(wildcard userland/lib/formatting/*.pas)) \
+	userland/lib/partitions/Partitions.Sectors.pas userland/lib/partitions/Partitions.FileSystems.pas
 
 $(FORMATTING_TEST): $(FORMATTING_TEST_SOURCES)
 	@mkdir -p $(FORMATTING_TEST_UNITS)
-	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fuuserland/lib/formatting -FU$(FORMATTING_TEST_UNITS) -o$@ \
+	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fuuserland/lib/formatting -Fuuserland/lib/partitions \
+		-FU$(FORMATTING_TEST_UNITS) -o$@ \
 		tools/FormattingTest/FormattingTest.pas
 
 formatting-test: $(FORMATTING_TEST)

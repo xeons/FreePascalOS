@@ -24,11 +24,17 @@ and a blank 256 MiB virtio disk, then
     disk, mount mounts it with the system's own driver, a file is
     written and read back (and after mounting it again), mkfs refuses
     the disk while it is mounted, umount;
+  - the disk gets a GPT (partition, libpartitions) with an EFI system
+    partition and a Linux one; mkfs makes FAT32 and ext4 on them
+    (diskNp1, diskNp2), both are mounted, written and measured
+    (mkfs --bounds);
   - mkfs makes an ext4 and a FAT32 image file on the system volume and
     reports their bounds;
-  - the host then checks with e2fsck -fn the ext4 volume left on the
-    disk (with the files the system wrote) and, taken out of the system
-    disk with debugfs, the image files with e2fsck and fsck.fat.
+  - the host then checks the partitions (e2fsck -fn on the ext4 one
+    with the files the system wrote, fsck.fat on the FAT32 one, whose
+    hidden sectors must be its first sector) and, taken out of the
+    system disk with debugfs, the image files with e2fsck and
+    fsck.fat.
 
     test-formatting.py <esp-directory> <system-disk-image>
 
@@ -90,7 +96,8 @@ for kind, label in (('exfat', 'GuestExFat'), ('fat32', 'GUESTFAT'), ('ext4', 'gu
     check('mount lists it as %s' % kind, kind[:3] in listed.split('LISTED_')[0].lower() or
           kind in listed.lower(), listed)
     refused = shell('mkfs -q -t %s %s' % (kind, disk), 'REFUSED_' + kind)
-    check('mkfs refuses the disk while %s is mounted' % kind, 'DONE 0' not in refused, refused)
+    check('mkfs refuses the disk while %s is mounted' % kind, 'DONE 0' not in refused and
+          'mounted volume' in refused, refused)
     shell('umount /mnt/formatted', 'UMOUNT_' + kind)
     again = shell('mount %s /mnt/formatted && sha256sum /fmtwork/sample.bin /mnt/formatted/sample.bin && '
                   'cat /mnt/formatted/folder/note.txt' % disk, 'AGAIN_' + kind)
@@ -101,6 +108,20 @@ for kind, label in (('exfat', 'GuestExFat'), ('fat32', 'GUESTFAT'), ('ext4', 'gu
         shell('umount /mnt/formatted', 'UMOUNT2_' + kind)
 shell('umount /mnt/formatted; sync', 'UMOUNT_LAST')
 
+name = disk[len('/dev/'):]
+table = shell('partition create-table %s gpt && partition add %s -t efi -s 100m && partition add %s -t linux && '
+              'ls /dev/%sp1 /dev/%sp2' % (name, name, name, name, name), 'TABLE')
+check('the disk gets a GPT with two partitions', 'DONE 0' in table, table)
+for number, kind in ((1, 'fat32'), (2, 'ext4')):
+    partition = '%sp%d' % (name, number)
+    made = shell('mkfs -t %s -L PART%d %s && mount /dev/%s /mnt/formatted && '
+                 'cp /fmtwork/sample.bin /mnt/formatted/sample.bin && echo part > /mnt/formatted/part.txt && '
+                 'sha256sum /fmtwork/sample.bin /mnt/formatted/sample.bin && umount /mnt/formatted && '
+                 'mkfs --bounds %s' % (kind, number, partition, partition, partition), 'PART%d' % number)
+    sums = [line.split()[0] for line in made.splitlines() if 'sample.bin' in line and len(line.split()[0]) == 64]
+    check('mkfs -t %s on partition %s, mounted and written' % (kind, partition),
+          'DONE 0' in made and len(sums) == 2 and sums[0] == sums[1] and 'shrinks to' in made, made)
+
 images = shell('mkfs -t ext4 -L imagefile -s 64m /fmtwork/ext4.img && mkfs -t fat32 -s 48m /fmtwork/fat32.img && '
                'mkfs --bounds /fmtwork/ext4.img && sync', 'IMAGES', seconds=120)
 check('mkfs makes image files and measures them', 'DONE 0' in images and 'shrinks to' in images, images)
@@ -109,11 +130,35 @@ machine.power_off()
 e2fsck = shutil.which('e2fsck') or '/usr/sbin/e2fsck'
 debugfs = shutil.which('debugfs') or '/usr/sbin/debugfs'
 fsck_fat = shutil.which('fsck.fat') or '/usr/sbin/fsck.fat'
-result = subprocess.run([e2fsck, '-fn', blank], capture_output=True, text=True)
-check('e2fsck finds the ext4 volume the system made and wrote clean', result.returncode == 0,
+
+
+def partition_start(image, number):
+    """The first sector of GPT partition number (entries at LBA 2)."""
+    with open(image, 'rb') as handle:
+        handle.seek(1024 + (number - 1) * 128 + 32)
+        first = int.from_bytes(handle.read(8), 'little')
+        last = int.from_bytes(handle.read(8), 'little')
+    return first, last
+
+
+first, last = partition_start(blank, 2)
+result = subprocess.run([e2fsck, '-fn', '%s?offset=%d' % (blank, first * 512)], capture_output=True, text=True)
+check('e2fsck finds the ext4 partition the system made and wrote clean', result.returncode == 0,
       result.stdout + result.stderr)
-listing = subprocess.run([debugfs, '-R', 'ls -l /folder', blank], capture_output=True, text=True)
-check('the folder the system wrote is there for debugfs', 'note.txt' in listing.stdout, listing.stdout)
+listing = subprocess.run([debugfs, '-R', 'ls -l /', '%s?offset=%d' % (blank, first * 512)],
+                         capture_output=True, text=True)
+check('the file the system wrote is there for debugfs', 'part.txt' in listing.stdout, listing.stdout)
+first, last = partition_start(blank, 1)
+fat_copy = os.path.join(work, 'partition1.img')
+with open(blank, 'rb') as source, open(fat_copy, 'wb') as target:
+    source.seek(first * 512)
+    target.write(source.read((last - first + 1) * 512))
+result = subprocess.run([fsck_fat, '-n', fat_copy], capture_output=True, text=True)
+check('fsck.fat finds the FAT32 partition clean', result.returncode == 0, result.stdout + result.stderr)
+with open(fat_copy, 'rb') as handle:
+    boot = handle.read(512)
+check('its hidden sectors are the partition\'s first sector', int.from_bytes(boot[28:32], 'little') == first)
+os.remove(fat_copy)
 with open(os.path.join(work, 'system.img'), 'rb') as handle:
     # The system volume is the first GPT partition.
     handle.seek(1024 + 32)

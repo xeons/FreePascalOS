@@ -801,13 +801,14 @@ $(ARCHIVE_LIBRARY): $(COMPRESSION_LIBRARY) $(wildcard userland/lib/archive/*.pas
 # libformatting: making ext4, FAT12/16/32 and exFAT file systems on a
 # disk, a partition or an image file, and how far a volume could shrink
 # or grow (mkfs; the installer).
-$(FORMATTING_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/formatting/*.pas)
+$(FORMATTING_LIBRARY): $(SYSTEM_LIBRARY) $(PARTITIONS_LIBRARY) $(wildcard userland/lib/formatting/*.pas)
 	@rm -rf $(FORMATTING_LIBRARY_OBJECTS)
 	@mkdir -p $(FORMATTING_LIBRARY_OBJECTS)
-	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/formatting \
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
+		-Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) -Fuuserland/lib/formatting \
 		-FU$(FORMATTING_LIBRARY_OBJECTS) userland/lib/formatting/Formatting.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libformatting.so -o $@ \
-		$(FORMATTING_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+		$(FORMATTING_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lpartitions -lcompression -lsystem
 
 # libxml: XML 1.0 and Namespaces in XML (a pull reader, SAX and a DOM
 # over one parser; push parsing, encodings, DTDs and validation, limits
@@ -1024,8 +1025,9 @@ $(QUIC_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(QUIC_LIBRARY_OBJECTS) -Fu$(HTTP_LI
 $(QUIC_PROGRAMS): $(QUIC_LIBRARY)
 # mkfs makes file systems through libformatting.
 FORMATTING_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,mkfs)
-$(FORMATTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lformatting
-$(FORMATTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(FORMATTING_LIBRARY_OBJECTS)
+$(FORMATTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lformatting -lpartitions -lcompression
+$(FORMATTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(COMPRESSION_LIBRARY_OBJECTS) -Fu$(PARTITIONS_LIBRARY_OBJECTS) \
+	-Fu$(FORMATTING_LIBRARY_OBJECTS)
 $(FORMATTING_PROGRAMS): $(FORMATTING_LIBRARY)
 # pkg installs packages (tar.zst, read by libarchive) and fetches
 # repositories through libhttp; its units are in userland/commands/pkg.

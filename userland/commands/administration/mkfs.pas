@@ -51,6 +51,7 @@ uses
   Util.CommandLine,
   Util.Sizes,
   Formatting.Targets,
+  Formatting.DiskTargets,
   Formatting.Options,
   Formatting.Creation,
   Formatting.Bounds,
@@ -79,22 +80,23 @@ const
   OptionQuiet = 7;
   OptionBounds = 8;
 
-{ disk1p2 is /dev/disk1p2; anything with a slash, or a file that
-  exists, is itself. }
-function TargetPath(const Name: string): string;
+{ A disk or partition ("disk1p2", "/dev/disk1p2") through Sys.Disks,
+  anything else an image file (made NewSize bytes when it does not
+  exist and NewSize > 0). }
+function OpenTarget(const Name: string; NewSize: QWord; Writable: Boolean): TBlockTarget;
 begin
-  if (Pos('/', Name) = 0) and not FileExists(Name) and FileExists('/dev/' + Name) then
-    Result := '/dev/' + Name
+  if (not FileExists(Name) and IsDiskName(Name)) or (Copy(Name, 1, 9) = '/dev/disk') then
+    Result := TDiskBlockTarget.Create(Name, Writable)
   else
-    Result := Name;
+    Result := TFileBlockTarget.Create(Name, NewSize);
 end;
 
 procedure PrintBounds(const Path: string);
 var
-  Target: TFileBlockTarget;
+  Target: TBlockTarget;
   Bounds: TResizeBounds;
 begin
-  Target := TFileBlockTarget.Create(Path);
+  Target := OpenTarget(Path, 0, False);
   try
     Bounds := GetResizeBounds(Target);
   finally
@@ -114,10 +116,10 @@ end;
 procedure MakeFileSystem(const Path: string; Kind: TFileSystemKind; const Options: TFormatOptions;
   NewSize: QWord; Quiet: Boolean);
 var
-  Target: TFileBlockTarget;
+  Target: TBlockTarget;
   Report: TFormatReport;
 begin
-  Target := TFileBlockTarget.Create(Path, NewSize);
+  Target := OpenTarget(Path, NewSize, True);
   try
     if not Quiet then
       WriteLn('mkfs: making ', FileSystemKindName(Kind), ' on ', Path, ' (',
@@ -211,9 +213,9 @@ begin
   end;
   try
     if ShowBounds then
-      PrintBounds(TargetPath(CommandLine.Operands[0]))
+      PrintBounds(CommandLine.Operands[0])
     else
-      MakeFileSystem(TargetPath(CommandLine.Operands[0]), Kind, Options, NewSize, Quiet);
+      MakeFileSystem(CommandLine.Operands[0], Kind, Options, NewSize, Quiet);
   except
     on Error: Exception do
     begin

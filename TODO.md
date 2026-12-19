@@ -3719,8 +3719,8 @@ in the order they would be built:
 - [ ] Installing: copy the system, write fstab and settings (keyboard,
       locale, time zone, hostname), create the user and home folder, and
       install the boot loader: the ESP files plus a UEFI boot entry
-      through the runtime variable services (needs SetVariable support
-      in the kernel), or the Pi's boot partition and config.txt.
+      (Sys.FirmwareVariables and Sys.LoadOptions, as `bootentries
+      create` makes it), or the Pi's boot partition and config.txt.
 - [x] Whole disks from user mode: root opens `/dev/diskN`, reads and
       writes at byte offsets, flushes, gets its size, sector size, model
       and flags (control request 600); writes into a mounted volume's
@@ -3732,12 +3732,41 @@ in the order they would be built:
       resize, rename, types, free space, file system probes) with a host
       test against sfdisk (`make partition-test`), and the `partition`
       command; coretest partitions a spare disk and the host checks it
-- [ ] Libraries/tools it still needs: mkfs tools for ext4, FAT and exFAT
-      inside the OS (check which exist), file system resize (ext4
-      grow/shrink, FAT; libpartitions only moves the table entry now),
-      UEFI variable access, and a keyboard layout system (layouts as
-      data files, a setting, switching in the display server and the
-      console).
+- [x] File systems made in the system: libformatting (ext4 with
+      journal, extents, 64bit, flex_bg, metadata_csum; FAT12/16/32;
+      exFAT) over image files and `Sys.Disks` disks and partitions, the
+      `mkfs` command, `make formatting-test` (e2fsck, fsck.fat,
+      fsck.exfat, debugfs, mtools, resize2fs) and
+      `make formatting-qemu-test` (mounted by the system's drivers)
+      (docs/architecture/file-system-creation.md)
+- [x] Resize bounds: how far ext4, FAT and exFAT volumes could shrink
+      (moving data, or in place) and grow (in place, or at all)
+      (`Formatting.Resizing`, `mkfs --bounds`)
+- [x] UEFI variables after boot: runtime services called through a 1:1
+      address space of their own on x86-64 and AArch64, CallFirmwareVariable
+      (root), the `bootentries` command (list, create on a GPT ESP,
+      delete, order, next, activate), `make boot-entries-test` and
+      `make firmware-variables-qemu-test` (an entry made, kept by OVMF
+      across a reboot and booted) (docs/architecture/firmware-variables.md)
+- [ ] File system resize itself: ext4 grow (new groups in the free
+      descriptor room, then meta_bg or moving blocks for the
+      descriptors beyond `MaximumInPlaceBytes`; resize_inode is not made)
+      and shrink (move blocks and inodes out of the groups that go, fix
+      extent trees and the journal's place, then cut the groups:
+      `MinimumBytes` is what it may need), FAT grow and shrink (sectors
+      per FAT and the cluster count within the type's range; moving
+      clusters for a shrink below `MinimumInPlaceBytes`), exFAT
+      likewise (FAT, bitmap, up-case table positions); then
+      `partition resize` calls it.
+- [ ] Formatting and firmware leftovers: ext4 with 1 KiB and 2 KiB
+      blocks mounted in the system (checked by e2fsck on the host only),
+      discarding the whole target before making a file system, mkfs in
+      an AArch64 QEMU run, the runtime services' other calls (GetTime and
+      SetTime, ResetSystem, QueryVariableInfo for the variable store's
+      free space), a scripted AArch64 bootentries test (QEMU_EFI with a
+      writable variable store; checked by hand with init=/bin/bootentries).
+- [ ] A keyboard layout system (layouts as data files, a setting,
+      switching in the display server and the console).
 - [ ] Partitioning leftovers: writing MBR logical partitions (read only
       now), hybrid MBRs, freeing the partition objects a rescan drops
       (kept allocated, as for removed disks), checking against sgdisk

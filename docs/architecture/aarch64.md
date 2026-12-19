@@ -280,8 +280,10 @@ have no fixed hardware); a reset that PSCI does not carry out falls back
 to the hardware watchdog (on the Pi, the PM watchdog with a count of 10
 ticks). The UEFI ResetSystem runtime service is not used: after
 ExitBootServices without SetVirtualAddressMap it would need the runtime
-regions mapped at their physical addresses for the call, and the Pi's
-firmware implements it with PSCI anyway. Under test (`test-exit`) the kernel ends QEMU
+regions mapped at their physical addresses for the call (which
+`Firmware.UefiRuntime` now does for the variable services: [Firmware
+variables](firmware-variables.md)), and the Pi's firmware implements it
+with PSCI anyway. Under test (`test-exit`) the kernel ends QEMU
 through semihosting with the x86-64 exit codes.
 
 Suspend to RAM is PSCI SYSTEM_SUSPEND where PSCI_FEATURES offers it
