@@ -582,16 +582,25 @@ how the existing pieces fit together.
         acted on (ports powered again)
   - [ ] xHCI on real AMD laptops (Framework Laptop 16: 1022:15B9/15BA/15C0/15C1):
         firmware handoff with SMIs off, port power, USB 3 link training waits,
-        warm reset and per-protocol port ranges are in; still to try on the
-        machine and fix what it shows (the boot screen's storage summary)
+        warm reset and per-protocol port ranges are in; checked against Linux:
+        every device reset before setup (hot reset on USB 3), five resets and
+        four setup attempts (descriptor first for USB 2, as Windows), debounce,
+        endpoint contexts from the companion descriptor, soft retry, halted
+        interrupt pipes recovered, replug while busy, dead controllers; still to
+        try on the machine and fix what it shows (the boot screen's storage
+        summary and the setup failure lines)
+  - [ ] xHCI: CLEAR_TT_BUFFER to a hub after a control or bulk endpoint of a
+        low or full speed device behind its TT halted (Linux's
+        xhci_clear_hub_tt_buffer); power-cycling a root port halfway through
+        the setup attempts on controllers with port power switches; Reset
+        Device after a port reset of a set-up device; bulk streams (for UAS)
   - [ ] USB4 host routers (AMD 1022:1668/1669, Intel Thunderbolt 4): a
         connection manager (router discovery over the host interface's rings,
         lane bonding, USB 3 / PCIe / DisplayPort tunnels through USB4 hubs and
         docks). Without one a USB 3 device on a USB-C port still works in plain
         USB 3.2 mode (the port's mux, set by the PD controller and EC, takes the
         xHCI's USB 3 lanes), but nothing behind a USB4 dock or hub tunnels
-  - [ ] Interrupt moderation (IMOD) and more than one interrupter/event ring segment
-        on xHCI
+  - [ ] More than one interrupter/event ring segment on xHCI (IMOD is 40 us)
   - [x] Composite devices: a class driver per interface, several per device
         (Drivers.UsbInterfaces; interrupt IN endpoints on several interfaces;
         a driver may claim more interfaces of its function: audio)
