@@ -111,7 +111,8 @@ uses
   FileSystem.ExFat,
   FileSystem.Ext,
   FileSystem.Ntfs,
-  FileSystem.HfsPlus;
+  FileSystem.HfsPlus,
+  FileSystem.Apfs;
 
 const
   SectorSize = 512;
@@ -313,7 +314,7 @@ end;
 
 function MountWithFirstDriver(Volume: PVolume; var Outcome: TImageOutcome): Boolean;
 var
-  Drivers: array[0..4] of PFileSystemDriver;
+  Drivers: array[0..5] of PFileSystemDriver;
   Index: Integer;
 begin
   Drivers[0] := FatFileSystemDriver;
@@ -321,6 +322,7 @@ begin
   Drivers[2] := ExtFileSystemDriver;
   Drivers[3] := NtfsFileSystemDriver;
   Drivers[4] := HfsPlusFileSystemDriver;
+  Drivers[5] := ApfsFileSystemDriver;
   for Index := 0 to High(Drivers) do
     if Drivers[Index]^.Probe(Volume^.Device) then
     begin
@@ -390,7 +392,10 @@ begin
       if Assigned(Scenario) then
         Scenario(Volume, Outcome);
       WalkDirectory(Walker, Volume^.RootNode, 0);
-    end;
+    end
+    else if Assigned(Scenario) and Volume^.IsReadOnly then
+      { A scenario that only reads (read-scenario-NAME). }
+      Scenario(Volume, Outcome);
   finally
     Dispose(Walker);
   end;

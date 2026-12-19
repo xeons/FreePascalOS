@@ -1976,6 +1976,163 @@ def hfsplus_images(output):
     expect("hfsplus-overflow-lost.img", "survives", "the extents overflow file's root lists nothing")
 
 
+APFS_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "apfs-tool.py")
+
+
+def apfs_tool(*arguments):
+    return run(sys.executable, "-I", APFS_TOOL, *arguments)
+
+
+def apfs_staging(folder):
+    """What ApfsScenarios expects: HFS+'s files, a sparse file and the
+    original of a clone."""
+    hfsplus_staging(folder)
+    with open(os.path.join(folder, "sparse.bin"), "wb") as file:
+        for block in range(16):
+            file.write(bytes(4096) if block % 4 == 1 else bytes([1 + block % 7]) * 4096)
+    with open(os.path.join(folder, "original.bin"), "wb") as file:
+        file.write(bytes((index * 13) % 256 for index in range(50000)))
+
+
+def apfs_fletcher64(block):
+    """The checksum of an APFS object (its first eight bytes)."""
+    first = second = 0
+    for (word,) in struct.iter_unpack("<I", bytes(block[8:])):
+        first = (first + word) % 0xFFFFFFFF
+        second = (second + first) % 0xFFFFFFFF
+    low = 0xFFFFFFFF - ((first + second) % 0xFFFFFFFF)
+    high = 0xFFFFFFFF - ((first + low) % 0xFFFFFFFF)
+    return (high << 32) | low
+
+
+def apfs_block(data, number, change=None):
+    """Applies CHANGE to block NUMBER of DATA and sets its checksum again
+    (CHANGE None: the checksum is spoilt instead)."""
+    block = data[number * 4096:(number + 1) * 4096]
+    if change is None:
+        block[0] ^= 0xFF
+    else:
+        change(block)
+        struct.pack_into("<Q", block, 0, apfs_fletcher64(block))
+    data[number * 4096:(number + 1) * 4096] = block
+
+
+def apfs_map_lookup(data, omap_block, oid):
+    """The block object map OMAP_BLOCK gives OID (its tree one leaf, as in
+    the small images apfs-tool.py writes)."""
+    tree = struct.unpack_from("<Q", data, omap_block * 4096 + 48)[0] * 4096
+    count = struct.unpack_from("<I", data, tree + 36)[0]
+    toc_offset, toc_length = struct.unpack_from("<HH", data, tree + 40)
+    keys = tree + 56 + toc_offset + toc_length
+    values = tree + 4096 - 40
+    for index in range(count):
+        key_offset, value_offset = struct.unpack_from("<HH", data, tree + 56 + toc_offset + 4 * index)
+        if struct.unpack_from("<Q", data, keys + key_offset)[0] == oid:
+            return struct.unpack_from("<Q", data, values - value_offset + 8)[0]
+    raise ValueError(f"object {oid:#x} is not mapped")
+
+
+def apfs_volume_blocks(data):
+    """The first volume's superblock and file-system tree root blocks."""
+    container_omap = struct.unpack_from("<Q", data, 160)[0]
+    volume = apfs_map_lookup(data, container_omap, struct.unpack_from("<Q", data, 184)[0])
+    volume_omap = struct.unpack_from("<Q", data, volume * 4096 + 128)[0]
+    root = apfs_map_lookup(data, volume_omap, struct.unpack_from("<Q", data, volume * 4096 + 136)[0])
+    return volume, root
+
+
+def make_apfs(output, name, size_mib, *volumes, options=()):
+    image = os.path.join(output, name)
+    arguments = ["build", image, str(size_mib)]
+    for volume in volumes:
+        arguments += ["--volume", volume]
+    apfs_tool(*arguments, *options)
+    return image
+
+
+def apfs_images(output):
+    staging = tempfile.mkdtemp(prefix="apfs-staging-")
+    small = tempfile.mkdtemp(prefix="apfs-small-")
+    try:
+        apfs_staging(staging)
+        options = ["--fragment", "frag.bin", "--sparse", "sparse.bin", "--clone", "clone.bin=original.bin",
+                   "--xattr", "hello.txt:user.note:a-note"]
+        for kind, _ in HFSPLUS_COMPRESSED:
+            options += ["--compress", f"{kind}:compressed/{kind}.txt"]
+        options += ["--compress", "lzfse-rsrc:compressed/sample.txt"]
+        make_apfs(output, "apfs.img", 32, f"label=Data,source={staging},role=data", options=options)
+        expect("apfs.img", "read-scenario-apfs-features",
+               "APFS made by apfs-tool.py: compressed, sparse, cloned and fragmented files, links, names")
+        expect("apfs.img", "readonly", "a writable mount stays read-only (writing is not supported)")
+        expect("apfs.img", "remount-readonly", "a writable remount is refused")
+        make_apfs(output, "apfs-sensitive.img", 32, f"label=Data,source={staging},case=sensitive", options=options)
+        expect("apfs-sensitive.img", "read-scenario-apfs-case-sensitive", "another case is another name")
+        make_apfs(output, "apfs-unhashed.img", 32,
+                  f"label=Data,source={staging},case=sensitive,normalization=sensitive", options=options)
+        expect("apfs-unhashed.img", "read-scenario-apfs-unhashed",
+               "names kept without hashes: another case or another normalization is another name")
+
+        for folder, text in (("other", b"other\n"), ("data", b"data\n")):
+            os.makedirs(os.path.join(small, folder))
+            with open(os.path.join(small, folder, folder + ".txt"), "wb") as file:
+                file.write(text)
+        other = os.path.join(small, "other")
+        data = os.path.join(small, "data")
+        make_apfs(output, "apfs-volumes.img", 32, f"label=Locked,source={data},role=data,encrypted=1",
+                  f"label=Other,source={other}", f"label=Data,source={data},role=data")
+        expect("apfs-volumes.img", "read-scenario-apfs-volumes",
+               "three volumes: an encrypted one passed over, the data volume mounted")
+        make_apfs(output, "apfs-encrypted.img", 16, f"label=Locked,source={data},encrypted=1")
+        expect("apfs-encrypted.img", "refuse", "the only volume is encrypted (FileVault)")
+        make_apfs(output, "apfs-small.img", 16, f"label=Small,source={other}")
+        expect("apfs-small.img", "readonly", "a small container, one volume")
+    finally:
+        shutil.rmtree(staging)
+        shutil.rmtree(small)
+
+    def bad_magic(data):
+        data[32:36] = b"XXXX"
+    variant(output, "apfs-small.img", "apfs-signature.img", bad_magic)
+    expect("apfs-signature.img", "refuse", "no container superblock")
+
+    def fusion(data):
+        def set_fusion(block):
+            struct.pack_into("<Q", block, 64, struct.unpack_from("<Q", block, 64)[0] | 0x100)
+        apfs_block(data, 0, set_fusion)
+        base, count = struct.unpack_from("<Q", data, 112)[0], struct.unpack_from("<I", data, 104)[0]
+        for number in range(base, base + count):
+            if data[number * 4096 + 32:number * 4096 + 36] == b"NXSB":
+                apfs_block(data, number, set_fusion)
+    variant(output, "apfs-small.img", "apfs-fusion.img", fusion)
+    expect("apfs-fusion.img", "refuse", "a Fusion container (two devices)")
+
+    def checkpoint_spoilt(data):
+        base, count = struct.unpack_from("<Q", data, 112)[0], struct.unpack_from("<I", data, 104)[0]
+        for number in range(base, base + count):
+            if data[number * 4096 + 32:number * 4096 + 36] == b"NXSB":
+                apfs_block(data, number)
+    variant(output, "apfs-small.img", "apfs-checkpoint.img", checkpoint_spoilt)
+    expect("apfs-checkpoint.img", "readonly", "the checkpoint's superblock is damaged: block 0's copy serves")
+
+    def container_map(data):
+        omap = struct.unpack_from("<Q", data, 160)[0]
+        apfs_block(data, struct.unpack_from("<Q", data, omap * 4096 + 48)[0])
+    variant(output, "apfs-small.img", "apfs-container-map.img", container_map)
+    expect("apfs-container-map.img", "corrupted", "the container's object map tree is damaged")
+
+    def tree_root(data):
+        apfs_block(data, apfs_volume_blocks(data)[1])
+    variant(output, "apfs-small.img", "apfs-tree-root.img", tree_root)
+    expect("apfs-tree-root.img", "corrupted", "the volume's file-system tree root is damaged")
+
+    def tree_level(data):
+        def deepen(block):
+            struct.pack_into("<H", block, 34, 9)
+        apfs_block(data, apfs_volume_blocks(data)[1], deepen)
+    variant(output, "apfs-small.img", "apfs-tree-level.img", tree_level)
+    expect("apfs-tree-level.img", "corrupted", "the file-system tree's root leaf says it is level 9")
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -1991,6 +2148,7 @@ def main():
         exfat_images(output)
         ntfs_images(output, staging)
         hfsplus_images(output)
+        apfs_images(output)
     finally:
         shutil.rmtree(staging)
     with open(os.path.join(output, "MANIFEST"), "w") as file:

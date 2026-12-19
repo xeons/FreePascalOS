@@ -1115,11 +1115,12 @@ $(MOUNT_TEST): tools/MountTest/MountTest.pas kernel/filesystems/FileSystem.Mount
 mount-test: $(MOUNT_TEST)
 	$(MOUNT_TEST)
 
-# The kernel's ext2/3/4, FAT, exFAT, NTFS and HFS+ drivers on the host, against
-# disk images damaged on purpose (made by make-images.py with mke2fs, mkfs.fat,
-# mtools, mkfs.exfat, ntfs-3g and scripts/hfsplus-tool.py) and copies damaged
-# at random: they may refuse, mount read-only or report corruption, never crash,
-# hang, leak or write outside their buffers. The kernel's block cache, heap,
+# The kernel's ext2/3/4, FAT, exFAT, NTFS, HFS+ and APFS drivers on the host,
+# against disk images damaged on purpose (made by make-images.py with mke2fs,
+# mkfs.fat, mtools, mkfs.exfat, ntfs-3g, scripts/hfsplus-tool.py and
+# scripts/apfs-tool.py) and copies damaged at random: they may refuse, mount
+# read-only or report corruption, never crash, hang, leak or write outside
+# their buffers. The kernel's block cache, heap,
 # clock and mutexes are stood in for (tools/FileSystemImageTest/stubs).
 FILE_SYSTEM_IMAGE_TEST := build/tools/FileSystemImageTest
 FILE_SYSTEM_IMAGES := build/tools/fs-images
@@ -1130,6 +1131,7 @@ $(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(w
 		$(wildcard kernel/filesystems/FileSystem.Encryption*.pas) $(wildcard kernel/cryptography/*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.ExFat*.pas) $(wildcard kernel/filesystems/FileSystem.Ntfs*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.HfsPlus*.pas) kernel/filesystems/FileSystem.Decmpfs.pas \
+		$(wildcard kernel/filesystems/FileSystem.Apfs*.pas) \
 		$(wildcard kernel/runtime/Runtime.Apple*.pas) kernel/runtime/Runtime.Inflate.pas \
 		kernel/runtime/Runtime.Lzvn.pas kernel/runtime/Runtime.Lzfse.pas \
 		kernel/filesystems/FileSystem.Types.pas
@@ -1138,14 +1140,14 @@ $(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(w
 		-Fukernel/runtime -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
 
 $(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py tools/FileSystemImageTest/fscrypt_reference.py \
-		scripts/ntfs-tool.py scripts/hfsplus-tool.py scripts/apple_compression.py
+		scripts/ntfs-tool.py scripts/hfsplus-tool.py scripts/apple_compression.py scripts/apfs-tool.py
 	python3 -I $< $(FILE_SYSTEM_IMAGES)
 
 .PHONY: file-system-image-test
 file-system-image-test: $(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
 	$(FILE_SYSTEM_IMAGE_TEST) --hashes $(FILE_SYSTEM_IMAGES)/HASHES
 	$(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
-	@for image in ext2 ext4 ext4-plain ext4-htree-plain ext4-sparse-plain ext4-inline-plain ext4-fast-commits ext4-casefold ext4-bigalloc ext4-quota ext4-encrypted ext4-encrypted-foreign fat12 fat16 fat32 exfat ntfs ntfs-features hfsplus hfsx-journaled; do \
+	@for image in ext2 ext4 ext4-plain ext4-htree-plain ext4-sparse-plain ext4-inline-plain ext4-fast-commits ext4-casefold ext4-bigalloc ext4-quota ext4-encrypted ext4-encrypted-foreign fat12 fat16 fat32 exfat ntfs ntfs-features hfsplus hfsx-journaled apfs apfs-unhashed; do \
 		$(FILE_SYSTEM_IMAGE_TEST) --fuzz $(FILE_SYSTEM_IMAGES)/$$image.img $(FILE_SYSTEM_FUZZ_ITERATIONS) 1 || exit 1; \
 	done
 

@@ -43,8 +43,10 @@
         fills      mounts writable, and one file takes the free space the
                    driver reports before a write is refused (NoSpace),
                    leaving almost none
-        scenario-NAME  mounts writable and the ext scenario NAME
-                   (ExtScenarios) runs without an error
+        scenario-NAME  mounts writable and the scenario NAME (ext,
+                   NTFS or HFS+) runs without an error
+        read-scenario-NAME  mounts read-only and the reading scenario
+                   NAME (ApfsScenarios) runs without an error
         remount-EXPECTATION  as EXPECTATION, but every mount is made
                    read-only first, walked, then made writable by the
                    driver's PrepareForWriting (a remount: ext replays
@@ -80,6 +82,7 @@ uses
   ExtEncryptionScenarios,
   NtfsScenarios,
   HfsPlusScenarios,
+  ApfsScenarios,
   FileSystem.Ext.DirectoryHash,
   Runtime.CaseFold;
 
@@ -136,6 +139,8 @@ begin
       Outcome.UsedBackupBootSector and not Outcome.UsedBackupBootSectorAgain
   else if Copy(Expectation, 1, 9) = 'scenario-' then
     Result := Outcome.Mounted and not Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess)
+  else if Copy(Expectation, 1, 14) = 'read-scenario-' then
+    Result := Outcome.Mounted and Outcome.IsReadOnly and (Outcome.FirstError = StatusSuccess)
   else if Expectation = 'survives' then
     Result := True
   else if Expectation = 'fills' then
@@ -295,6 +300,15 @@ begin
         Delete(Expectation, 1, 8);
       FillVolume := Expectation = 'fills';
       Scenario := nil;
+      if Copy(Expectation, 1, 14) = 'read-scenario-' then
+      begin
+        Scenario := FindApfsScenario(Copy(Expectation, 15, MaxInt));
+        if not Assigned(Scenario) then
+        begin
+          Fail(Format('%s: no scenario %s', [Fields[0], Expectation]));
+          Continue;
+        end;
+      end;
       if Copy(Expectation, 1, 9) = 'scenario-' then
       begin
         Scenario := FindExtScenario(Copy(Expectation, 10, MaxInt));
