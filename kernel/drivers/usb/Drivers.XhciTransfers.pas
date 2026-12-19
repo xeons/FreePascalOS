@@ -33,6 +33,13 @@
   and that one, less the residue. A residue larger than its TRB (a
   faulty controller) counts as nothing moved by that TRB, so the count
   can never wrap past the transfer's length.
+
+  Each TRB of a transfer says how much of it is left after that TRB
+  (TD Size, status bits 17-21): from interface version 1.0 on, the
+  packets still to come once this TRB's bytes went (0 in the last TRB),
+  at most 31; before 1.0 the bytes from this TRB on, in KiB. A
+  controller may end a transfer early or split packets wrongly when it
+  is wrong.
 }
 unit Drivers.XhciTransfers;
 
@@ -67,6 +74,13 @@ function IsPendingTrb(const Pending: TPendingTransfer; Trb: QWord): Boolean;
   over (at most the transfer's length; 0 if EventTrb is not one of
   its TRBs). }
 function CompletedBytes(const Pending: TPendingTransfer; EventTrb: QWord; Residue: LongWord): LongWord;
+{ The TD Size field (already shifted to bits 17-21) of a TRB of
+  TrbLength bytes after Before bytes of a transfer of TotalLength bytes,
+  on an endpoint of MaximumPacket bytes a packet, for a controller of
+  interface version InterfaceVersion; IsLast for the transfer's last
+  TRB. }
+function XhciTdSizeField(InterfaceVersion: Word; TotalLength, Before, TrbLength, MaximumPacket: LongWord;
+  IsLast: Boolean): LongWord;
 
 implementation
 
@@ -123,6 +137,35 @@ begin
     Before := Before + Pending.Lengths[Index];
   end;
   Result := 0;
+end;
+
+function XhciTdSizeField(InterfaceVersion: Word; TotalLength, Before, TrbLength, MaximumPacket: LongWord;
+  IsLast: Boolean): LongWord;
+const
+  Largest = 31;
+  Shift = 17;
+var
+  Packets: LongWord;
+  Sent: LongWord;
+begin
+  Result := 0;
+  if InterfaceVersion < $100 then
+  begin
+    if TotalLength > Before then
+      Result := (TotalLength - Before) shr 10;
+  end
+  else
+  begin
+    if IsLast or (MaximumPacket = 0) or (TrbLength >= TotalLength) then
+      Exit(0);
+    Packets := (TotalLength + MaximumPacket - 1) div MaximumPacket;
+    Sent := (Before + TrbLength) div MaximumPacket;
+    if Packets > Sent then
+      Result := Packets - Sent;
+  end;
+  if Result > Largest then
+    Result := Largest;
+  Result := Result shl Shift;
 end;
 
 end.

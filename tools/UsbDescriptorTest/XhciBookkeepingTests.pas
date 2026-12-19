@@ -23,7 +23,8 @@
   Dequeue Pointer gets after a transfer is given up (past every TRB
   queued, with the ring's cycle bit), the event ring taking only what
   the controller completed, and the bytes a transfer moved from its
-  event (a residue larger than its TRB never wraps the count).
+  event (a residue larger than its TRB never wraps the count); then the
+  contexts and port decisions (XhciContextTests).
 }
 unit XhciBookkeepingTests;
 
@@ -40,7 +41,8 @@ uses
   SysUtils,
   Drivers.XhciTrbs,
   Drivers.XhciTransfers,
-  UsbTestChecks;
+  UsbTestChecks,
+  XhciContextTests;
 
 const
   RingBusAddress = QWord($12340000);
@@ -176,6 +178,7 @@ begin
   TestProducerRing;
   TestEventRing;
   TestPendingTransfers;
+  TestXhciContexts;
 end;
 
 end.
