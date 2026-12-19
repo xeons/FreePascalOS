@@ -19,7 +19,8 @@
 {
   Host test of the AMD driver's pure logic (make amdgpu-logic-test,
   docs/Graphics.md "The AMD driver", "Tests"): IP discovery and the chip
-  families (Navi 2x, 3x, 4x), the video BIOS's ATOM tables and the VFCT,
+  families (Navi 2x, 3x, 4x, Phoenix), the video BIOS's ATOM tables and
+  the VFCT, the PCI path to a GPU (bridge windows, power and link),
   firmware names and headers (linux-firmware's own files from the folder
   given as the argument, else ~/Downloads/sources/linux-firmware, when
   they are there), VRAM's place, the display registers, page table
@@ -37,7 +38,8 @@ uses
   DiscoveryTests,
   BiosTests,
   MemoryTests,
-  ChipTests;
+  ChipTests,
+  BusPathTests;
 
 begin
   RunDiscoveryTests;
@@ -49,6 +51,7 @@ begin
   RunVramLocationTests;
   RunRingTests;
   RunRegisterTests;
+  RunBusPathTests;
   if Failures > 0 then
   begin
     WriteLn('AMDGPU LOGIC TEST: ', Failures, ' of ', Checks, ' checks failed');
