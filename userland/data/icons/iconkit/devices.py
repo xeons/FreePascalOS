@@ -170,6 +170,21 @@ def draw_mouse(pen):
     pen.shape(rect_path(22.3, 13.0, 3.4, 7.0, 1.7), '#3a3f4a', None)
 
 
+@icon('device-touchpad', 'Touchpad')
+def draw_touchpad(pen):
+    ctx = pen.ctx
+    # The pad, its click line near the bottom, and a fingertip on it.
+    pen.shape(rect_path(5.0, 9.0, 38.0, 30.0, 4.5),
+              pen.linear(5, 9, 43, 39, [(0, '#f4f6f9'), (1, '#aab2bf')]), SILVER_OUTLINE)
+    ctx.new_path()
+    ctx.move_to(8.0, 31.0)
+    ctx.line_to(40.0, 31.0)
+    pen.stroke(SILVER_OUTLINE, pen.thin * 1.2)
+    ctx.new_path()
+    ctx.arc(26.0, 20.0, 4.0, 0, 2 * math.pi)
+    pen.fill('#5b8fd6', '#2f5a96', pen.thin)
+
+
 @icon('device-display', 'Display')
 def draw_display(pen):
     monitor(pen, 5.0, 36.0, 34.0, 25.0, 4.0)

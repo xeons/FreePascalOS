@@ -39,11 +39,13 @@ type
   end;
 
 const
-  SettingPages: array[0..11] of TSettingPage = (
+  SettingPages: array[0..12] of TSettingPage = (
     (Caption: 'Display'; PageName: 'display'; Keywords: 'screen resolution scale monitor mode';
       IconName: 'device-display'),
     (Caption: 'Mouse'; PageName: 'mouse'; Keywords: 'pointer speed buttons double click';
       IconName: 'device-mouse'),
+    (Caption: 'Touchpad'; PageName: 'touchpad'; Keywords: 'trackpad tap click scroll gestures swipe pinch palm';
+      IconName: 'device-touchpad'),
     (Caption: 'Keyboard'; PageName: 'keyboard'; Keywords: 'layout repeat typing language';
       IconName: 'device-keyboard'),
     (Caption: 'Sound'; PageName: 'sound'; Keywords: 'audio volume speakers output';
