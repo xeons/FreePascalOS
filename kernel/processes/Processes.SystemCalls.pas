@@ -46,6 +46,7 @@ uses
   Processes.SystemUsage,
   Processes.ClockCalls,
   Processes.PowerCalls,
+  Processes.PlatformCalls,
   Processes.PerformanceCalls,
   Processes.WirelessCalls,
   Processes.EncryptionCalls,
@@ -895,6 +896,9 @@ begin
     CallGetProcessorPower: Result := PerformGetProcessorPower(Argument0);
     CallListThermalZones: Result := PerformListThermalZones(Argument0, Argument1);
     CallListBatteries: Result := PerformListBatteries(Argument0, Argument1);
+    CallGetPlatformState: Result := PerformGetPlatformState(Argument0);
+    CallSetBacklight: Result := PerformSetBacklight(Argument0);
+    CallSetPlatformControl: Result := PerformSetPlatformControl(Argument0, Argument1);
     { Wake sources, cooling, performance states (Processes.PowerDeviceCalls). }
     CallSetWakeAlarm: Result := PerformSetWakeAlarm(Argument0);
     CallListWakeSources: Result := PerformListWakeSources(Argument0, Argument1);

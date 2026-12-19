@@ -49,6 +49,7 @@ uses
   Kernel.IdleStates,
   Io.AcpiPower,
   Power.PerformanceStates,
+  Power.Platform,
   Kernel.BroadcastSelfTest,
   Kernel.BroadcastTimer,
   Kernel.ClockWatchdog,
@@ -425,6 +426,9 @@ begin
   StartFallbackAddressing(NetworkLogIsWanted or NetworkShellIsWanted);
   InitializeDisplays(PBootInformation(Context)^.Framebuffer);
   StartAcpiEvents;
+  { The lid, the AC adapter, ACPI's backlight and a Framework laptop's
+    embedded controller (Power.Platform). }
+  StartPlatform;
   if CreateSystemThread(@RunBlockCacheWriter, nil, PhaseOneThreadPriority, 'CacheWriter', False) = nil then
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the cache writer', 0, 0, 0, 0);
   if CreateSystemThread(@RunMemoryPressureWatcher, nil, MemoryPressureThreadPriority, 'MemoryPressure', False) = nil then
