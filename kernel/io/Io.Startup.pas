@@ -96,6 +96,9 @@ uses
   Drivers.Nvme,
   Drivers.Sdhci,
   Drivers.Xhci,
+  Drivers.AmdGpio,
+  Drivers.DesignWareI2c,
+  Drivers.I2cHid,
   Drivers.UsbStorage,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
@@ -297,6 +300,12 @@ begin
   InitializeRealtekWirelessAdapters;
   InitializeMediatekWirelessAdapters;
   InitializeSimulatedRadio;
+  { Laptop touchpads and touch screens on I2C (HID over I2C): the GPIO
+    controller their attention lines go through and the I2C controllers
+    first; each device is brought up by a thread of its own. }
+  InitializeAmdGpioControllers;
+  InitializeDesignWareI2cControllers;
+  InitializeI2cHidDevices;
   RegisterUsbStorageDriver;
   { Before the HID driver: a game pad's X and Y are no pointer. }
   RegisterUsbGamepadDriver;
