@@ -401,7 +401,9 @@ the store across machines and wait for another prompt):
   installed one that runs (host name, system volume), and `/data` holds
   the kept file.
 
-Each variant copies the whole system (about 500 MiB); the target disk is
-given `cache=unsafe`, as every write the ext4 driver commits flushes the
-device several times and those flushes reaching the host's disk would
-make the copy take a quarter of an hour instead of two minutes.
+Each variant copies the whole system (about 500 MiB) to a target disk
+with QEMU's default cache, so the guest's flushes reach the host's disk:
+`setup` takes about 20 seconds (the test prints it), the three variants
+together under four minutes. That rests on the ext4 driver's group
+commit (file-systems.md, "The ext3/ext4 journal"); when every write call
+committed on its own, the copy ran at 0.5 MB/s and needed `cache=unsafe`.

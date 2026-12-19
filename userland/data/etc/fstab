@@ -7,7 +7,8 @@
 # partition's unique GUID), or a word for tmpfs.
 # TYPE: tmpfs, vfat, exfat, ext2, ext3, ext4 or auto.
 # OPTIONS: defaults, ro, noexec, nosuid, discard, uid=, gid=, umask=,
-# fmask=, dmask= (FAT, exFAT), size=, mode= (tmpfs), and noauto (only
+# fmask=, dmask= (FAT, exFAT), size=, mode= (tmpfs), commit= (ext3,
+# ext4: seconds between journal commits), and noauto (only
 # by hand) and nofail (no complaint if the source is missing).
 #
 # Every other volume is mounted at /volumes/NAME by itself.

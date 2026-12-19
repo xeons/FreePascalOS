@@ -42,7 +42,8 @@
   SOURCE is a device (/dev/disk1p2), a volume (/volumes/disk1p2), a
   label (LABEL=NAME) or, with -t tmpfs, any word. OPTIONS: ro, rw,
   noexec, nosuid, discard, uid=N, gid=N, umask=OCTAL, fmask=OCTAL,
-  dmask=OCTAL (FAT and exFAT), size=N[k|m|g|%] and mode=OCTAL (tmpfs).
+  dmask=OCTAL (FAT and exFAT), size=N[k|m|g|%] and mode=OCTAL (tmpfs),
+  commit=SECONDS (ext3, ext4: how often the journal commits, 5 s).
   Without a directory the volume is only mounted at /volumes/NAME; on
   the root of a mount, the new mount is stacked on it and covers it
   until it is unmounted. The
@@ -83,7 +84,8 @@ const
     '  -t, --types=TYPE      the file system: tmpfs makes a memory volume'#10 +
     '  -o, --options=LIST    ro, rw, noexec, nosuid, discard, uid=N, gid=N,'#10 +
     '                        umask=, fmask=, dmask= (FAT, exFAT),'#10 +
-    '                        size=N[k|m|g|%], mode= (tmpfs)'#10 +
+    '                        size=N[k|m|g|%], mode= (tmpfs),'#10 +
+    '                        commit=SECONDS (ext3, ext4)'#10 +
     '  -v, --verbose         say what was mounted'#10 +
     '      --bind            show the folder SOURCE at DIRECTORY too'#10 +
     '      --rbind           the same, with the mounts inside the folder'#10 +

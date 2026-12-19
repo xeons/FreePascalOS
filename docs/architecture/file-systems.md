@@ -105,9 +105,10 @@ tag and the shared ones (those dirty when it began), then flushes the
 device; `SyncFile` (CallSyncHandle, fsync and fdatasync) first writes
 the file's pages kept by shared writable mappings back to it (the file
 sync hook of `Processes.MappedFileChanges`), so one program's fsync
-leaves other files' dirty blocks to the background writer. The ext3/4
-journal flushes the disk at every commit anyway; ext2, FAT and exFAT
-gain the most. Memory volumes have nothing to write.
+leaves other files' dirty blocks to the background writer. On ext3/4
+the driver's `SyncNode` commits the journal's running transaction when
+it holds the file's inode, which writes the whole device out (see "The
+ext3/ext4 journal"); ext2, FAT and exFAT gain the most. Memory volumes have nothing to write.
 
 **Size.** The block cache (`Io.BlockCache`, 4 KiB lines) starts at its
 minimum and takes a new line for a miss, instead of reusing the least
@@ -474,28 +475,63 @@ disk refused writes with 40 MiB still free (five groups of 8192 blocks).
 ext3 and ext4 volumes are written through their journal (JBD2, the file of
 inode 8, or a device of its own), in "ordered" mode:
 
-- **Transactions.** Every driver call that changes the volume is one
-  transaction (`FileSystem.Ext` wraps the write entry points). All of the
-  driver's disk accesses go through `ExtRead`, `ExtWriteMetadata` and
-  `ExtWriteData`. While a call runs, metadata blocks (inodes, bitmaps,
-  group descriptors, the superblock and its free counters, directory,
-  extent and block pointer blocks, symbolic link targets) are not written
-  in place: each changed block is copied into the transaction, and reads
-  see the copy. File data is written in place right away.
-- **Commit.** When the call ends (`FileSystem.Ext.Transactions`) the
-  blocks go to the log after a descriptor block, followed by a revoke
-  block if needed. Then the disk is flushed, the commit block written and
-  flushed again; from then on the change survives a crash. Then the blocks
-  are written in place. Because data was written before the flush, a
-  committed file never points at stale data.
+- **Transactions.** Every driver call that changes the volume joins the
+  running transaction (`FileSystem.Ext` wraps the write entry points in
+  `BeginTransaction` / `EndTransaction`). All of the driver's disk
+  accesses go through `ExtRead`, `ExtWriteMetadata` and `ExtWriteData`.
+  Metadata blocks (inodes, bitmaps, group descriptors, the superblock and
+  its free counters, directory, extent and block pointer blocks, symbolic
+  link targets) are not written in place: each changed block is copied
+  into the transaction (found again through a hash table), and reads see
+  the copy. File data is written in place right away.
+- **Group commit.** A transaction gathers the calls of a few seconds, as
+  jbd2's does, and is committed when one of these comes first:
+  - it is older than the commit interval: 5 seconds, or the mount option
+    `commit=SECONDS` (up to a day; `mount -o remount,commit=N` changes it).
+    The end of a call checks; on a volume nobody writes any more, the
+    block cache writer's round (twice a second) commits it
+    (`FileSystem.Ext.CommitTimer`, which only tries the volume lock,
+    `TryAcquireMutex`, and leaves a busy volume to its running call);
+  - at the end of a call it holds three quarters of the blocks or revoke
+    records a transaction may hold, or 16384 ranges of freed blocks;
+  - fsync or fdatasync of a file whose inode it holds (`SyncNode`): the
+    file's data, inode, its name and everything else changed since the
+    last commit become durable together;
+  - the volume is synced: `sync`, unmounting, remounting
+    read-only, shutting down and suspending all reach `Driver.Sync`, whose
+    `MarkJournalClean` commits first;
+  - the allocator finds no free block but those the transaction freed.
+- **Commit.** The blocks go to the log after a descriptor block, followed
+  by a revoke block if needed. Then the disk is flushed, the commit block
+  written and flushed again; from then on the change survives a crash.
+  Those two flushes are all a commit costs: when the journal superblock
+  or the needs-recovery mark change (the first commit after the volume
+  was clean, a reset log) they are written before the first flush and go
+  with it. Then the blocks are written in place through the cache. In
+  ordered mode the first flush is also what puts the file data written in
+  place on the disk before the commit that makes it part of a file, so a
+  committed file never points at stale data. That is also why jbd2's
+  `async_commit` (no flush before the commit block, recovery checking the
+  transaction's checksum instead) is not used: no checksum covers the
+  data. No FUA write is used for the commit block; the disk drivers send
+  none.
+- **Freed blocks.** File data written in place must never land in a
+  block whose free is not committed yet: after a crash the block would
+  still belong to its old file, or have an older metadata copy replayed
+  over it. So the blocks a transaction frees are kept in a set of ranges
+  (`FileSystem.Ext.FreedBlocks`) and the allocator passes over them until
+  it commits, as ext3's allocator did with jbd2's committed bitmaps.
 - **The log** holds transactions one after another and is reset to its
   start when the next one does not fit. Recovery replays everything since
   the reset, so freeing a block that is in the log adds a revoke record:
   the old metadata copy must not overwrite whatever the block holds now.
-  While the log holds anything, the superblock carries the needs-recovery
-  feature and the journal superblock names the log's start. Syncing or
-  unmounting empties the journal and clears the mark; the kernel syncs
-  every volume before `test-exit` leaves the emulator.
+  Resetting flushes first (every checkpoint on the disk before the log
+  that could replay it is given up). While the log holds anything, the
+  superblock carries the needs-recovery feature and the journal
+  superblock names the log's start. Syncing or unmounting commits,
+  flushes, then empties the journal and clears the mark together and
+  flushes again; the kernel syncs every volume before `test-exit` leaves
+  the emulator.
 - **Recovery** (`FileSystem.Ext.JournalRecovery`) runs when a writable
   volume that needs it is mounted. It makes three passes: scan for the
   last valid commit, collect revoke records, replay the logged blocks.
@@ -543,9 +579,17 @@ inode 8, or a device of its own), in "ordered" mode:
   device's, and `ReadJournalBytes`, `WriteJournalBytes` and
   `FlushJournal` (which flushes both devices) reach it. Absent, or
   write protected, the volume stays read-only and is not replayed.
-- **Limits.** A call that changes more blocks than a transaction holds (a
-  quarter of the log, at most 2048 blocks) commits part way, so a crash in
-  between can leave it half done (as Linux does for long truncates).
+- **Limits.** A transaction holds at most a quarter of the log (at most
+  2048 blocks, 8 MiB of copies at 4 KiB). A single call that changes more
+  commits part way, so a crash in between can leave it half done (as
+  Linux does for long truncates).
+- **Speed.** Committing once per call cost two device flushes for every
+  file created or written (about 25 ms a file under fsstress); the
+  installer's 500 MiB system copy ran at 0.5 MB/s on a QEMU disk whose
+  flushes reach the host's disk (over 15 minutes; about 2 minutes with
+  QEMU's `cache=unsafe`). With group commit the whole `setup` takes about
+  20 seconds on that disk without `cache=unsafe` (see "Tests" in
+  installer.md).
 
 The flush is a new I/O request, `IoFunctionFlush`. AHCI sends it as FLUSH
 CACHE EXT, and `FlushBlockDevice` sends it to the disk holding a
@@ -1062,7 +1106,8 @@ and they pass on between mounts as Linux's propagation says.
   sees `TNodeInformation.VolumeFlags`), `nosuid` (set-id bits ignored
   when they start), `discard` (kept for drivers that tell the disk
   which blocks were freed), `uid=`, `gid=`, `umask=`, `fmask=`,
-  `dmask=` (below), `size=` and `mode=` (memory volumes), and
+  `dmask=` (below), `size=` and `mode=` (memory volumes), `commit=`
+  (seconds between ext3/ext4 journal commits, see "Group commit"), and
   `defaults`, `atime`, `noatime`, `relatime` (ignored). New options on a
   mounted volume apply at once; `ro` writes it back first; a read-only
   volume becomes writable only by remounting (ext replays its journal

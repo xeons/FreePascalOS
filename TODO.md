@@ -878,10 +878,15 @@ how the existing pieces fit together.
       256, so such a name written by another system is listed cut short (maybe in the
       middle of a character) and cannot be opened by it; needs a longer directory entry in
       the ABI (a new call, or a length and a second buffer)
-- [ ] ext: every driver call commits its own journal transaction (two device flushes), and
-      ext2 writes metadata straight through: under fsstress a file is created or removed in
-      about 25 ms, so filling a folder with 1700 names takes over a minute; group commit
-      (transactions batched until fsync or a timer, as jbd2) and written-back metadata
+- [x] ext journals: every driver call committed its own transaction (two device flushes,
+      about 25 ms a file created or removed under fsstress); now group commit as jbd2 does:
+      one running transaction for many calls, committed after the commit interval
+      (`commit=`, 5 s; the cache writer's round on idle volumes), near its size limit, on
+      fsync/fdatasync of a file it holds, and on sync, unmount, remount read-only, shutdown
+      and suspend, with two flushes a commit; blocks it frees are not used again before it
+      commits
+- [ ] ext2: metadata is written in place as each call makes it (no journal to gather it);
+      check whether fsstress on ext2 is still bound by it
 - [ ] FAT and exFAT: making a name still reads the whole folder (a free run of records,
       the short names for a clash; exFAT one 32-byte entry per cache access), so filling a
       folder is quadratic; keep a free-record hint and a folder's names in memory. A cluster
@@ -3742,13 +3747,10 @@ in the order they would be built:
       Wi-Fi joined from the network page itself rather than the Control
       Panel; the network's time (sntp) set before installing; checking
       free space for packages before pkg runs.
-- [ ] ext4 group commit: every write call is a journal transaction of
-      its own, committed with four device flushes and a checkpoint, so
-      copying many files is bound by flush latency (the installer's copy
-      runs at about 0.5 MB/s on a QEMU disk whose flushes reach the
-      host's disk; `make install-test` gives its target `cache=unsafe`).
-      Commit transactions together (a timer, a size, or fsync), as
-      jbd2 does.
+- [x] ext4 group commit: the installer's copy was bound by a journal
+      commit per write call (0.5 MB/s on a QEMU disk whose flushes reach
+      the host's disk); transactions are now committed together, and
+      `make install-test` no longer gives its target `cache=unsafe`.
 - [x] Whole disks from user mode: root opens `/dev/diskN`, reads and
       writes at byte offsets, flushes, gets its size, sector size, model
       and flags (control request 600); writes into a mounted volume's

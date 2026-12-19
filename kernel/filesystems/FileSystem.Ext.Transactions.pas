@@ -19,18 +19,42 @@
 {
   Journaled transactions for ext3 and ext4.
 
-  Every change the driver makes to a journaled volume - one driver call,
-  such as creating a file - is a transaction. Metadata (inodes, bitmaps,
-  group descriptors, the superblock, directory, extent and block pointer
-  blocks) is not written in place while the call runs: each block it
+  Every driver call that changes a journaled volume, such as creating a
+  file, joins the running transaction (BeginTransaction and
+  EndTransaction bracket it; nested brackets join it too). Metadata
+  (inodes, bitmaps, group descriptors, the superblock, directory, extent
+  and block pointer blocks) is not written in place: each block a call
   changes is copied into the transaction, which reads see in place of
-  the disk. When the call ends the transaction is committed:
+  the disk. The transaction gathers the calls of a while and is
+  committed as one ("group commit", as jbd2 does) when
+
+    - it is older than the commit interval (5 seconds, or the mount
+      option commit=), at the end of a call or by the cache writer's
+      round (FileSystem.Ext.CommitTimer) on an idle volume;
+    - it grows near the most it may hold (at the end of a call; a call
+      that fills it alone commits part way and goes on in a new one);
+    - a file is synced (fsync, fdatasync: when its inode is in the
+      transaction), the volume is synced (sync, unmounting, remounting
+      read-only, shutting down, suspending: MarkJournalClean commits
+      first);
+    - the allocator needs space only the transaction's frees would give.
+
+  Committing:
 
     1. its blocks are written to the log, after a descriptor block naming
        where each belongs, followed by a revoke block if needed;
-    2. the disk is flushed, the commit block written, and flushed again:
-       from now on the change survives a crash, as recovery replays it;
-    3. the blocks are written in place ("checkpointed").
+    2. the disk is flushed (the logged blocks, and the file data written
+       in place, are on it), the commit block written, and flushed again:
+       from now on the change survives a crash, as recovery replays it.
+       These two flushes are all a commit costs; the journal superblock
+       and the needs-recovery mark, when they change, are written before
+       the first one and go with it. (jbd2's async_commit, which leaves
+       the first flush out and has recovery check the transaction's
+       checksum instead, is not used: in ordered mode the flush is what
+       puts the file data on the disk before the commit that makes it
+       part of a file, and no checksum covers that data.)
+    3. the blocks are written in place ("checkpointed") through the
+       cache, which writes them out in its own time.
 
   File data is not journaled ("ordered" mode): it is written in place
   right away, so it is on the disk before the commit that makes it part
@@ -44,13 +68,12 @@
   reset, so a metadata block freed and then used for file data must not
   get its old contents back: freeing a block that is in the log adds a
   revoke record to the transaction, and recovery skips older copies of
-  revoked blocks.
+  revoked blocks. A block freed in the running transaction is not handed
+  out again until it commits (FileSystem.Ext.FreedBlocks).
 
   While the log holds anything, the file system is marked as needing
   recovery and the journal superblock names the log's start; marking it
-  clean (when the volume is synced or unmounted) undoes both. A call
-  that changes more blocks than a transaction may hold commits part way
-  and goes on in a new transaction.
+  clean (when the volume is synced or unmounted) undoes both.
 
   Volumes without a journal (ext2) have no TExtJournal: their writes go
   straight to the disk, as before.
@@ -65,7 +88,8 @@ interface
 uses
   FileSystem.Types,
   Io.BlockDevice,
-  FileSystem.Ext.JournalFormat;
+  FileSystem.Ext.JournalFormat,
+  FileSystem.Ext.FreedBlocks;
 
 type
   { Consecutive journal file blocks that are consecutive on the disk. }
@@ -120,9 +144,20 @@ type
     BlockCount: LongWord;
     MaximumBlocks: LongWord;
     LastFound: LongWord;
+    { Where each block of the transaction is in Blocks (a hash table of
+      index + 1, 0 for free slots). }
+    BlockIndex: PLongWord;
+    BlockIndexCapacity: LongWord;
     Revoked: PQWord;
     RevokedCount: LongWord;
     MaximumRevoked: LongWord;
+    { The blocks it freed, not to be used again before it commits. }
+    Freed: TFreedBlocks;
+    { The clock tick of its first change. }
+    StartedTicks: QWord;
+    { On the commit timer's list (FileSystem.Ext.CommitTimer). }
+    IsWatched: Boolean;
+    NextWatched: PExtJournal;
 
     { File system blocks in the log since its start (a hash set holding
       block + 1, 0 for free slots). }
@@ -153,11 +188,26 @@ function FlushJournal(Journal: PExtJournal): Boolean;
 { Writes the journal superblock (Journal^.Superblock) to the disk. }
 function WriteJournalSuperblock(Journal: PExtJournal): Boolean;
 
+{ A call joins the running transaction (starting one if there is none). }
 procedure BeginTransaction(Journal: PExtJournal);
-{ Ends a transaction begun with BeginTransaction, committing it when the
-  outermost one ends. }
+{ Ends a call begun with BeginTransaction. When the outermost one ends,
+  the transaction is committed if it is due (old or big enough, see
+  JournalCommitIsDue), otherwise left running for the calls after it. }
 function EndTransaction(Journal: PExtJournal): TFileSystemStatus;
-{ Empties the log and clears the needs-recovery mark. }
+{ Commits the running transaction now, if it holds anything. }
+function CommitRunningTransaction(Journal: PExtJournal): TFileSystemStatus;
+{ The running transaction holds changes. }
+function HasRunningTransaction(Journal: PExtJournal): Boolean;
+{ The running transaction is to be committed: older than the commit
+  interval, near its size limit, or a simulated crash waits for it. }
+function JournalCommitIsDue(Journal: PExtJournal): Boolean;
+{ Block (metadata) is changed in the running transaction. }
+function TransactionHoldsBlock(Journal: PExtJournal; Block: QWord): Boolean;
+{ Block was freed in the running transaction: it may not be used again
+  before that commits. Journal may be nil. }
+function BlockIsFreedUncommitted(Journal: PExtJournal; Block: QWord): Boolean;
+{ Commits the running transaction, then empties the log and clears the
+  needs-recovery mark. }
 function MarkJournalClean(Journal: PExtJournal): TFileSystemStatus;
 
 { Reads through the running transaction. Journal may be nil. }
@@ -171,8 +221,10 @@ function JournalWriteMetadata(Journal: PExtJournal; Volume: PVolume; Offset, Byt
   transaction for blocks it holds. }
 function JournalWriteData(Journal: PExtJournal; Volume: PVolume; Offset, ByteCount: QWord;
   Buffer: Pointer): Boolean;
-{ Block was freed: its older copies in the log must not be replayed. }
-procedure JournalNoteFreedBlock(Journal: PExtJournal; Block: QWord);
+{ Block is about to be freed: its older copies in the log must not be
+  replayed, and it is not used again before the transaction commits.
+  False if memory is short (it must then stay in use). }
+function JournalNoteFreedBlock(Journal: PExtJournal; Block: QWord): Boolean;
 
 { Sets or clears the needs-recovery feature in the ext superblock. }
 function SetNeedsRecovery(Volume: PVolume; NeedsRecovery, HasMetadataChecksums: Boolean): Boolean;
@@ -194,6 +246,12 @@ const
   MaximumUsedLogBlocks = 8192;
   MaximumTransactionBlocks = 2048;
   MinimumTransactionBlocks = 16;
+  { At the end of a call a transaction this full (in quarters) is
+    committed, so that a later call seldom fills it part way. }
+  CommitWhenFullQuarters = 3;
+  { Or with this many freed ranges kept. }
+  CommitWhenFreedRanges = 16384;
+  DefaultCommitIntervalSeconds = 5;
   SuperblockFeatureIncompatibleOffset = $60;
 
 { --- The journal file -------------------------------------------------- }
@@ -331,12 +389,16 @@ begin
   Journal^.LoggedSetCapacity := 1;
   while Journal^.LoggedSetCapacity < 2 * LogBlocks do
     Journal^.LoggedSetCapacity := Journal^.LoggedSetCapacity * 2;
+  Journal^.BlockIndexCapacity := 1;
+  while Journal^.BlockIndexCapacity < 2 * Journal^.MaximumBlocks do
+    Journal^.BlockIndexCapacity := Journal^.BlockIndexCapacity * 2;
 
   Journal^.Blocks := PLoggedBlock(AllocateZeroedKernelMemory(Journal^.MaximumBlocks * SizeOf(TLoggedBlock)));
   Journal^.Revoked := PQWord(AllocateZeroedKernelMemory(Journal^.MaximumRevoked * SizeOf(QWord)));
   Journal^.LoggedSet := PQWord(AllocateZeroedKernelMemory(Journal^.LoggedSetCapacity * SizeOf(QWord)));
+  Journal^.BlockIndex := PLongWord(AllocateZeroedKernelMemory(Journal^.BlockIndexCapacity * SizeOf(LongWord)));
   Result := (Journal^.MaximumBlocks >= MinimumTransactionBlocks) and (Journal^.Blocks <> nil) and
-    (Journal^.Revoked <> nil) and (Journal^.LoggedSet <> nil);
+    (Journal^.Revoked <> nil) and (Journal^.LoggedSet <> nil) and (Journal^.BlockIndex <> nil);
 end;
 
 procedure DropTransaction(Journal: PExtJournal);
@@ -345,9 +407,12 @@ var
 begin
   for Index := 1 to Journal^.BlockCount do
     FreeKernelMemory(Journal^.Blocks[Index - 1].Data);
+  if (Journal^.BlockCount > 0) and (Journal^.BlockIndex <> nil) then
+    FillMemory(Journal^.BlockIndex, Journal^.BlockIndexCapacity * SizeOf(LongWord), 0);
   Journal^.BlockCount := 0;
   Journal^.RevokedCount := 0;
   Journal^.LastFound := 0;
+  ClearFreedBlocks(Journal^.Freed);
   { Released already if it committed; otherwise its frees did not happen. }
   if Journal^.Volume <> nil then
     DropUncommittedDiscards(Journal^.Volume);
@@ -362,6 +427,8 @@ begin
   FreeKernelMemory(Journal^.Blocks);
   FreeKernelMemory(Journal^.Revoked);
   FreeKernelMemory(Journal^.LoggedSet);
+  FreeKernelMemory(Journal^.BlockIndex);
+  ReleaseFreedBlocks(Journal^.Freed);
   FreeKernelMemory(Journal^.Runs);
   FreeKernelMemory(Journal);
 end;
@@ -404,9 +471,13 @@ begin
   Result := FlushJournal(Journal);
   if not Result then
     Exit;
+  { The commit's first flush puts the new journal superblock on the disk
+    before the commit block that it leads recovery to. Should it get
+    there before the transaction's blocks, recovery finds only older
+    sequence numbers at the log's start and replays nothing. }
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], LongWord(Journal^.FirstLogBlock));
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Journal^.Sequence);
-  Result := WriteJournalSuperblock(Journal) and FlushJournal(Journal);
+  Result := WriteJournalSuperblock(Journal);
   Journal^.Head := Journal^.FirstLogBlock;
   Journal^.LogStartSequence := Journal^.Sequence;
   ClearLoggedSet(Journal);
@@ -434,17 +505,26 @@ begin
       Journal^.VolumeHasMetadataChecksums);
 end;
 
+function CommitTransaction(Journal: PExtJournal): TFileSystemStatus; forward;
+
 function MarkJournalClean(Journal: PExtJournal): TFileSystemStatus;
 begin
-  if (Journal = nil) or not Journal^.IsDirty or Journal^.Halted then
+  if Journal = nil then
     Exit(StatusSuccess);
+  Result := CommitTransaction(Journal);
+  if Result <> StatusSuccess then
+    Exit;
+  if not Journal^.IsDirty or Journal^.Halted then
+    Exit(StatusSuccess);
+  { The checkpoints reach the disk before the log is given up; then the
+    empty log and the clean mark go together (either one alone already
+    keeps recovery from replaying what is in place). }
   if not FlushJournal(Journal) then
     Exit(StatusIoError);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockStart], 0);
   WriteBigEndian32(@Journal^.Superblock[JournalSuperblockSequence], Journal^.Sequence);
-  if not WriteJournalSuperblock(Journal) or not FlushJournal(Journal) then
-    Exit(StatusIoError);
-  if not SetNeedsRecovery(Journal^.Volume, False, Journal^.VolumeHasMetadataChecksums) or
+  if not WriteJournalSuperblock(Journal) or
+     not SetNeedsRecovery(Journal^.Volume, False, Journal^.VolumeHasMetadataChecksums) or
      not FlushJournal(Journal) then
     Exit(StatusIoError);
   Journal^.IsDirty := False;
@@ -723,20 +803,67 @@ begin
     Inc(Journal^.Depth);
 end;
 
+function HasRunningTransaction(Journal: PExtJournal): Boolean;
+begin
+  Result := (Journal <> nil) and
+    ((Journal^.BlockCount > 0) or (Journal^.RevokedCount > 0) or (Journal^.Freed.Count > 0));
+end;
+
+function CommitIntervalTicks(Journal: PExtJournal): QWord;
+var
+  Seconds: QWord;
+begin
+  Seconds := Journal^.Volume^.Options.CommitIntervalSeconds;
+  if Seconds = 0 then
+    Seconds := DefaultCommitIntervalSeconds;
+  Result := MillisecondsToTicks(Seconds * 1000);
+end;
+
+function JournalCommitIsDue(Journal: PExtJournal): Boolean;
+begin
+  if not HasRunningTransaction(Journal) then
+    Exit(False);
+  Result := Journal^.StopBeforeCheckpoint or
+    (Journal^.BlockCount >= Journal^.MaximumBlocks div 4 * CommitWhenFullQuarters) or
+    (Journal^.RevokedCount >= Journal^.MaximumRevoked div 4 * CommitWhenFullQuarters) or
+    (Journal^.Freed.Count >= CommitWhenFreedRanges) or
+    (ClockTickCount - Journal^.StartedTicks >= CommitIntervalTicks(Journal));
+end;
+
 function EndTransaction(Journal: PExtJournal): TFileSystemStatus;
 begin
   if Journal = nil then
     Exit(StatusSuccess);
   Dec(Journal^.Depth);
-  if Journal^.Depth > 0 then
+  if (Journal^.Depth > 0) or not JournalCommitIsDue(Journal) then
     Exit(StatusSuccess);
   Result := CommitTransaction(Journal);
 end;
 
+function CommitRunningTransaction(Journal: PExtJournal): TFileSystemStatus;
+begin
+  if Journal = nil then
+    Exit(StatusSuccess);
+  Result := CommitTransaction(Journal);
+end;
+
+{ The transaction's first change: its age counts from here. }
+procedure NoteChange(Journal: PExtJournal);
+begin
+  if not HasRunningTransaction(Journal) then
+    Journal^.StartedTicks := ClockTickCount;
+end;
+
 { --- Reading and writing through the transaction ------------------------ }
+
+function BlockIndexSlot(Journal: PExtJournal; Block: QWord): LongWord;
+begin
+  Result := LongWord((Block * QWord($9E3779B97F4A7C15)) shr 40) and (Journal^.BlockIndexCapacity - 1);
+end;
 
 function FindLoggedBlock(Journal: PExtJournal; Block: QWord): PLoggedBlock;
 var
+  Slot: LongWord;
   Index: LongWord;
 begin
   if Journal^.BlockCount = 0 then
@@ -744,13 +871,38 @@ begin
   if (Journal^.LastFound < Journal^.BlockCount) and
      (Journal^.Blocks[Journal^.LastFound].Block = Block) then
     Exit(@Journal^.Blocks[Journal^.LastFound]);
-  for Index := 0 to Journal^.BlockCount - 1 do
+  Slot := BlockIndexSlot(Journal, Block);
+  while Journal^.BlockIndex[Slot] <> 0 do
+  begin
+    Index := Journal^.BlockIndex[Slot] - 1;
     if Journal^.Blocks[Index].Block = Block then
     begin
       Journal^.LastFound := Index;
       Exit(@Journal^.Blocks[Index]);
     end;
+    Slot := (Slot + 1) and (Journal^.BlockIndexCapacity - 1);
+  end;
   Result := nil;
+end;
+
+procedure IndexLoggedBlock(Journal: PExtJournal; Index: LongWord);
+var
+  Slot: LongWord;
+begin
+  Slot := BlockIndexSlot(Journal, Journal^.Blocks[Index].Block);
+  while Journal^.BlockIndex[Slot] <> 0 do
+    Slot := (Slot + 1) and (Journal^.BlockIndexCapacity - 1);
+  Journal^.BlockIndex[Slot] := Index + 1;
+end;
+
+function TransactionHoldsBlock(Journal: PExtJournal; Block: QWord): Boolean;
+begin
+  Result := (Journal <> nil) and (FindLoggedBlock(Journal, Block) <> nil);
+end;
+
+function BlockIsFreedUncommitted(Journal: PExtJournal; Block: QWord): Boolean;
+begin
+  Result := (Journal <> nil) and FreedBlocksContain(Journal^.Freed, Block);
 end;
 
 procedure CancelRevoke(Journal: PExtJournal; Block: QWord);
@@ -790,9 +942,11 @@ begin
     Exit(nil);
   end;
   CancelRevoke(Journal, Block);
+  NoteChange(Journal);
   Result := @Journal^.Blocks[Journal^.BlockCount];
   Result^.Block := Block;
   Result^.Data := Data;
+  IndexLoggedBlock(Journal, Journal^.BlockCount);
   Journal^.LastFound := Journal^.BlockCount;
   Inc(Journal^.BlockCount);
 end;
@@ -875,7 +1029,13 @@ var
   Logged: PLoggedBlock;
 begin
   if not InTransaction(Journal) then
+  begin
+    { Outside a call (mounting): what runs is committed first, so that
+      its checkpoint cannot undo this write. }
+    if HasRunningTransaction(Journal) and (CommitTransaction(Journal) <> StatusSuccess) then
+      Exit(False);
     Exit(WriteInPlace(Volume, Offset, ByteCount, Buffer));
+  end;
   if Journal^.Failed or Journal^.Halted then
     Exit(False);
   if ByteCount = 0 then
@@ -907,7 +1067,7 @@ begin
   if (Journal <> nil) and Journal^.Halted then
     Exit(False);
   Result := WriteInPlace(Volume, Offset, ByteCount, Buffer);
-  if not Result or not InTransaction(Journal) or (Journal^.BlockCount = 0) or (ByteCount = 0) then
+  if not Result or (Journal = nil) or (Journal^.BlockCount = 0) or (ByteCount = 0) then
     Exit;
   Block := Offset div Journal^.Format.BlockSize;
   LastBlock := (Offset + ByteCount - 1) div Journal^.Format.BlockSize;
@@ -920,21 +1080,32 @@ begin
   end;
 end;
 
-procedure JournalNoteFreedBlock(Journal: PExtJournal; Block: QWord);
+function IsRevoked(Journal: PExtJournal; Block: QWord): Boolean;
 var
   Index: LongWord;
 begin
-  if not InTransaction(Journal) then
-    Exit;
-  if not IsInLog(Journal, Block) and (FindLoggedBlock(Journal, Block) = nil) then
-    Exit;
   for Index := 1 to Journal^.RevokedCount do
     if Journal^.Revoked[Index - 1] = Block then
-      Exit;
-  if (Journal^.RevokedCount = Journal^.MaximumRevoked) and (CommitTransaction(Journal) <> StatusSuccess) then
-    Exit;
-  Journal^.Revoked[Journal^.RevokedCount] := Block;
-  Inc(Journal^.RevokedCount);
+      Exit(True);
+  Result := False;
+end;
+
+function JournalNoteFreedBlock(Journal: PExtJournal; Block: QWord): Boolean;
+begin
+  if not InTransaction(Journal) then
+    Exit(True);
+  if (IsInLog(Journal, Block) or (FindLoggedBlock(Journal, Block) <> nil)) and not IsRevoked(Journal, Block) then
+  begin
+    { A full revoke table commits first; the free itself is then part of
+      the next transaction. }
+    if (Journal^.RevokedCount = Journal^.MaximumRevoked) and (CommitTransaction(Journal) <> StatusSuccess) then
+      Exit(False);
+    NoteChange(Journal);
+    Journal^.Revoked[Journal^.RevokedCount] := Block;
+    Inc(Journal^.RevokedCount);
+  end;
+  NoteChange(Journal);
+  Result := AddFreedBlocks(Journal^.Freed, Block, 1);
 end;
 
 end.

@@ -60,6 +60,8 @@ type
 
 procedure InitializeMutex(out Mutex: TMutex);
 procedure AcquireMutex(var Mutex: TMutex);
+{ Acquires Mutex if no other thread owns it (True), without waiting. }
+function TryAcquireMutex(var Mutex: TMutex): Boolean;
 procedure ReleaseMutex(var Mutex: TMutex);
 function MutexIsOwnedByCurrentThread(var Mutex: TMutex): Boolean;
 
@@ -107,6 +109,30 @@ begin
         QWord(@Mutex), QWord(Mutex.Inheritance.Owner), QWord(Thread), 0);
   end;
 
+  ReleaseDispatcherLock(PreviousLevel);
+end;
+
+function TryAcquireMutex(var Mutex: TMutex): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  Thread: PThreadControlBlock;
+begin
+  if CurrentPriorityLevel <> PassiveLevel then
+    KernelPanicWithCode(PanicInvalidPriorityLevel, 'mutex acquired above passive level',
+      CurrentPriorityLevel, QWord(@Mutex), 0, 0);
+
+  PreviousLevel := AcquireDispatcherLock;
+  Thread := CurrentThread;
+  Result := True;
+  if Mutex.Inheritance.Owner = nil then
+  begin
+    Mutex.Inheritance.Owner := Thread;
+    Mutex.RecursionCount := 1;
+  end
+  else if Mutex.Inheritance.Owner = Thread then
+    Inc(Mutex.RecursionCount)
+  else
+    Result := False;
   ReleaseDispatcherLock(PreviousLevel);
 end;
 

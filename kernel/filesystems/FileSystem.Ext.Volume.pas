@@ -154,6 +154,8 @@ procedure RefreshNodeInformation(Node: PExtNode);
 function ReadInodeBytes(Volume: PVolume; InodeNumber: LongWord; Destination: PByte): TFileSystemStatus;
 { Writes Node's inode back, updating its checksum. }
 function WriteNodeInode(Node: PExtNode): TFileSystemStatus;
+{ Where an inode is on the disk, in bytes. }
+function InodeOffset(Volume: PVolume; InodeNumber: LongWord; out Offset: QWord): TFileSystemStatus;
 { True if the inode is large enough to hold the 32-bit field at
   FieldOffset. }
 function InodeHasField(Node: PExtNode; FieldOffset: LongWord): Boolean;

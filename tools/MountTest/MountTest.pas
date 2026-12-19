@@ -104,6 +104,9 @@ begin
   Check(Parsed('size=12345', Options, Position) and (Options.SizeLimitBytes = 12345), 'size in bytes');
   Check(Parsed('size=25%', Options, Position) and (Options.SizePercent = 25) and (Options.SizeLimitBytes = 0),
     'size as a share');
+  Check(Parsed('commit=30', Options, Position) and (Options.CommitIntervalSeconds = 30), 'commit interval');
+  Check(Parsed('', Options, Position) and (Options.CommitIntervalSeconds = 0), 'default commit interval');
+  Check(not Parsed('commit=86401', Options, Position), 'commit interval too long');
   Check(not Parsed('ro,bogus', Options, Position) and (Position = 3), 'unknown option at its place');
   Check(not Parsed('uid=x', Options, Position) and (Position = 0), 'uid not a number');
   Check(not Parsed('umask=9', Options, Position), 'umask not octal');
@@ -123,6 +126,8 @@ begin
   Parsed('size=1536k', Options, Position);
   Check(Formatted(Options, False, True) = 'rw,size=1536k,mode=1777', 'listed size in KiB');
   Check(Formatted(Options, False, False) = 'rw', 'listed plain');
+  Parsed('noexec,commit=15', Options, Position);
+  Check(Formatted(Options, False, False) = 'rw,noexec,commit=15', 'listed commit interval');
 end;
 
 procedure TestOwnerMapping;

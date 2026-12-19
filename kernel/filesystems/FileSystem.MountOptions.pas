@@ -42,6 +42,9 @@
     size=N[k|m|g|%]   the most a memory volume (tmpfs) holds: bytes,
                       KiB, MiB, GiB or a share of the RAM
     mode=OCTAL        the permissions of a memory volume's root folder
+    commit=SECONDS    how long a journaled volume (ext3, ext4) gathers
+                      changes into one transaction before committing it
+                      (0: the driver's default, 5 seconds)
     defaults, atime, noatime, relatime   accepted and ignored
 
   Without owner options files on FAT and exFAT belong to root and get
@@ -67,6 +70,9 @@ const
 
   MountOptionsTextCapacity = 256;
 
+  { commit= takes at most a day. }
+  MaximumCommitIntervalSeconds = 86400;
+
 type
   TMountOptions = record
     ReadOnly: Boolean;
@@ -85,6 +91,8 @@ type
     SizeLimitBytes: QWord;
     SizePercent: LongWord;
     RootMode: LongWord;
+    { commit=: seconds between journal commits, 0 for the default. }
+    CommitIntervalSeconds: LongWord;
   end;
 
 { The options of a volume mounted without any. }
@@ -117,6 +125,7 @@ begin
   Options.SizeLimitBytes := 0;
   Options.SizePercent := DefaultMemorySizePercent;
   Options.RootMode := DefaultMemoryRootMode;
+  Options.CommitIntervalSeconds := 0;
 end;
 
 { --- Reading --------------------------------------------------------- }
@@ -269,6 +278,16 @@ begin
   Result := True;
 end;
 
+function ParseCommitInterval(Text: PChar; out Seconds: LongWord): Boolean;
+var
+  Value: QWord;
+begin
+  Seconds := 0;
+  Result := ParseUnsigned(Text, 10, MaximumCommitIntervalSeconds, Value);
+  if Result then
+    Seconds := LongWord(Value);
+end;
+
 function ApplyFlagOption(Name: PChar; var Options: TMountOptions): Boolean;
 begin
   Result := True;
@@ -324,6 +343,8 @@ begin
     Result := ParseMode(Value, $FFF, Options.RootMode)
   else if SameText(Name, 'size') then
     Result := ParseSize(Value, Options)
+  else if SameText(Name, 'commit') then
+    Result := ParseCommitInterval(Value, Options.CommitIntervalSeconds)
   else
     Result := False;
 end;
@@ -451,6 +472,8 @@ begin
     WriteText(Writer, ',nosuid');
   if Options.Discard then
     WriteText(Writer, ',discard');
+  if Options.CommitIntervalSeconds <> 0 then
+    WriteNamedNumber(Writer, 'commit', Options.CommitIntervalSeconds, 10, 1);
   if OwnerOptions then
   begin
     WriteNamedNumber(Writer, 'uid', Options.OwnerId, 10, 1);

@@ -304,6 +304,12 @@ type
     { Brings on-disk summary information (free space counters and the
       like) up to date. }
     Sync: function(Volume: PVolume): TFileSystemStatus;
+    { Optional: makes what the driver keeps of Node's changes outside the
+      cache durable, for fsync (DataOnly: fdatasync) - a journaled
+      format commits the transaction holding them. DeviceFlushed: every
+      dirty cache line of the device was written and the device flushed
+      on the way, so the caller need not. Volume lock held. }
+    SyncNode: function(Node: PNode; DataOnly: Boolean; out DeviceFlushed: Boolean): TFileSystemStatus;
 
     { Optional: changes permissions, owner, group or times of Node. A
       format that cannot store a requested change returns

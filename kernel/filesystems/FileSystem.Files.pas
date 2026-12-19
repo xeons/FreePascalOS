@@ -2756,22 +2756,27 @@ function SyncFile(OpenedFile: POpenFile; DataOnly: Boolean): TFileSystemStatus;
 var
   Volume: PVolume;
   Tag: QWord;
+  DeviceFlushed: Boolean;
 begin
   if IsRootDirectory(OpenedFile) then
     Exit(StatusSuccess);
   Volume := OpenedFile^.Volume;
   CallFileSyncHooks(Volume, OpenedFile^.Node^.Information.NodeNumber);
-  { The volume lock is only taken to see the volume is still there: what
-    the file's changes dirtied is in the cache, and a change made while
+  { The volume lock is taken to see the volume is still there and for
+    the driver's part (a journal commit); what the file's changes
+    dirtied in the cache is written after it, and a change made while
     the lines are written back is not part of this sync. }
   Result := LockVolume(Volume);
   if Result <> StatusSuccess then
     Exit;
   Tag := NodeChangeTag(OpenedFile^.Node);
+  DeviceFlushed := False;
+  if not Volume^.IsReadOnly and Assigned(Volume^.Driver^.SyncNode) then
+    Result := Volume^.Driver^.SyncNode(OpenedFile^.Node, DataOnly, DeviceFlushed);
   ReleaseMutex(Volume^.Lock);
   { Memory volumes keep everything where it is. }
-  if Volume^.Device = nil then
-    Exit(StatusSuccess);
+  if (Result <> StatusSuccess) or DeviceFlushed or (Volume^.Device = nil) then
+    Exit;
   if not FlushCachedTag(Volume^.Device, Tag) then
     Result := StatusIoError;
 end;

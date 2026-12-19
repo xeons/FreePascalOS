@@ -31,6 +31,10 @@
   in it in use) gets its bitmap made when it is first changed. Bitmaps
   read with a wrong checksum are StatusCorrupted, and allocation passes
   such groups over.
+
+  On a journaled volume a cluster freed in the running transaction is
+  not handed out again before that commits (FileSystem.Ext.FreedBlocks);
+  when nothing else is free, the transaction is committed first.
 }
 unit FileSystem.Ext.Allocation;
 
@@ -345,6 +349,14 @@ end;
 
 { --- Blocks ------------------------------------------------------------ }
 
+{ Free in the bitmap, and not freed by the journal's running transaction
+  (whose free may not survive a crash yet). }
+function ClusterIsAvailable(Ext: PExtVolume; Group: LongWord; Bitmap: PByte; Index: LongWord): Boolean;
+begin
+  Result := not BitIsSet(Bitmap, Index) and
+    not BlockIsFreedUncommitted(Ext^.Journal, GroupFirstBlock(Ext, Group) + (QWord(Index) shl Ext^.ClusterShift));
+end;
+
 { Searches one group for a free cluster at or after StartIndex and
   takes it; Block is its first block. }
 function TryAllocateInGroup(Volume: PVolume; Group: LongWord; StartIndex: LongWord;
@@ -376,7 +388,7 @@ begin
   Index := StartIndex;
   while Index < Limit do
   begin
-    if not BitIsSet(Bits.Bitmap, Index) then
+    if ClusterIsAvailable(Ext, Group, Bits.Bitmap, Index) then
     begin
       Found := True;
       Break;
@@ -388,7 +400,7 @@ begin
     Index := 0;
     while Index < StartIndex do
     begin
-      if not BitIsSet(Bits.Bitmap, Index) then
+      if ClusterIsAvailable(Ext, Group, Bits.Bitmap, Index) then
       begin
         Found := True;
         Break;
@@ -421,7 +433,7 @@ begin
     Result := StatusIoError;
 end;
 
-function AllocateBlock(Volume: PVolume; Goal: QWord; out Block: QWord;
+function SearchForBlock(Volume: PVolume; Goal: QWord; out Block: QWord;
   OffsetInCluster: LongWord): TFileSystemStatus;
 var
   Ext: PExtVolume;
@@ -471,6 +483,23 @@ begin
     Result := StatusNoSpace;
 end;
 
+function AllocateBlock(Volume: PVolume; Goal: QWord; out Block: QWord;
+  OffsetInCluster: LongWord): TFileSystemStatus;
+var
+  Journal: PExtJournal;
+begin
+  Result := SearchForBlock(Volume, Goal, Block, OffsetInCluster);
+  { What is left free may be only what the running transaction freed:
+    once that commits, it can be used. }
+  Journal := PExtVolume(Volume^.DriverData)^.Journal;
+  if (Result = StatusNoSpace) and (Journal <> nil) and (Journal^.Freed.Count > 0) then
+  begin
+    Result := CommitRunningTransaction(Journal);
+    if Result = StatusSuccess then
+      Result := SearchForBlock(Volume, Goal, Block, OffsetInCluster);
+  end;
+end;
+
 function FreeBlock(Volume: PVolume; Block: QWord): TFileSystemStatus;
 var
   Ext: PExtVolume;
@@ -492,14 +521,20 @@ begin
     CloseGroupBitmap(Bits);
     Exit;
   end;
-  SetBit(Bits.Bitmap, Index, False);
-  ChangeDescriptorCount(Ext, Bits, DescriptorOffsetFreeBlocksLow, DescriptorOffsetFreeBlocksHigh, 1);
+  { Noted before the bitmap changes: one the journal cannot note stays
+    in use. }
   Offset := 0;
   while Offset < Count do
   begin
-    JournalNoteFreedBlock(Ext^.Journal, ClusterFirst + Offset);
+    if not JournalNoteFreedBlock(Ext^.Journal, ClusterFirst + Offset) then
+    begin
+      CloseGroupBitmap(Bits);
+      Exit(StatusOutOfMemory);
+    end;
     Inc(Offset);
   end;
+  SetBit(Bits.Bitmap, Index, False);
+  ChangeDescriptorCount(Ext, Bits, DescriptorOffsetFreeBlocksLow, DescriptorOffsetFreeBlocksHigh, 1);
   Result := SaveGroupBitmap(Volume, Bits);
   Inc(Ext^.FreeClusterCount);
   Ext^.SuperblockNeedsWriting := True;

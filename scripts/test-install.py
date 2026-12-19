@@ -91,12 +91,10 @@ def run(arguments, **options):
 
 
 def live_machine(name, target):
-    # The target is a scratch file: QEMU need not make the guest's many
-    # flushes (a journal commit for every write) reach the host's disk.
     machine = SerialMachine(work, name, [
         '-drive', 'format=raw,file=' + live_esp_image,
         '-drive', 'format=raw,file=' + live_system,
-        '-drive', 'if=none,id=target,format=raw,cache=unsafe,file=' + target,
+        '-drive', 'if=none,id=target,format=raw,file=' + target,
         '-device', 'virtio-blk-pci,drive=target'], memory='1G', log_name=name.lower() + '-live.log')
     machine.checks = all_checks
     machine.wait_for_shell()
@@ -129,7 +127,9 @@ def run_setup(machine, label):
     planned = machine.shell('setup -y -n -a /tmp/answers.txt', label + '-PLAN')
     machine.check(label + ': setup -n prints the plan', 'DONE 0' in planned and 'The installation:' in planned,
                   planned)
-    installed = machine.shell('setup -y -a /tmp/answers.txt', label + '-SETUP', seconds=2400)
+    started = time.monotonic()
+    installed = machine.shell('setup -y -a /tmp/answers.txt', label + '-SETUP', seconds=1200)
+    print('%s: setup took %.0f s' % (label, time.monotonic() - started), flush=True)
     machine.check(label + ': setup installs the system', 'DONE 0' in installed and 'the system is installed' in
                   installed, installed)
     entry = re.search(r'boot entry: Boot([0-9A-F]{4})', installed)

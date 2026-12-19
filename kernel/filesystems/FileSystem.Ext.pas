@@ -26,8 +26,9 @@
   volumes are mounted read-only.
 
   ext3 and ext4 volumes are written through their journal: every driver
-  call that changes the volume is one transaction, committed to the
-  journal before anything is written in place. A volume whose journal
+  call that changes the volume joins the running transaction, which is
+  committed to the journal (every few seconds, when it is big, or when a
+  file or the volume is synced) before anything is written in place. A volume whose journal
   needs recovery (it was not unmounted cleanly) has its journal replayed
   when it is mounted, unless it is to be mounted read-only.
 
@@ -44,6 +45,8 @@
     FileSystem.Ext.Attributes    permissions, owners, times, hard links
     FileSystem.Ext.JournalFormat the journal's on-disk format
     FileSystem.Ext.Transactions  transactions: logging and checkpointing
+    FileSystem.Ext.FreedBlocks   blocks freed by the running transaction
+    FileSystem.Ext.CommitTimer   committing transactions on idle volumes
     FileSystem.Ext.JournalRecovery  replaying the journal
     FileSystem.Ext.FastCommit    the journal's fast commit area
     FileSystem.Ext.FastCommitReplay  replaying fast commits
@@ -63,10 +66,11 @@ uses
 
 function ExtFileSystemDriver: PFileSystemDriver;
 
-{ For tests: the next transaction committed on Volume stops before it is
-  written in place, as if the machine crashed right after the commit;
-  nothing more is written to the volume, which becomes read-only. False
-  if Volume has no journal being written. }
+{ For tests: commits what the running transaction holds; the next
+  transaction committed on Volume (with the changes made from now on)
+  stops before it is written in place, as if the machine crashed right
+  after the commit; nothing more is written to the volume, which becomes
+  read-only. False if Volume has no journal being written. }
 function SimulateCrashAfterNextCommit(Volume: PVolume): Boolean;
 
 implementation
@@ -88,6 +92,7 @@ uses
   FileSystem.Ext.Write,
   FileSystem.Ext.Attributes,
   FileSystem.Ext.Transactions,
+  FileSystem.Ext.CommitTimer,
   FileSystem.Ext.JournalRecovery,
   FileSystem.Ext.JournalFormat,
   FileSystem.Ext.FastCommit,
@@ -99,6 +104,7 @@ uses
   FileSystem.Ext.Encryption,
   FileSystem.Ext.EncryptedNames,
   FileSystem.EncryptionKeys,
+  Kernel.Mutex,
   Debug.Output;
 
 const
@@ -817,6 +823,8 @@ begin
     (the first mount comes at boot, before any other thread uses it). }
   InitializeEncryptionKeys;
   Result := MountVolume(Volume, nil);
+  if Result = StatusSuccess then
+    WatchJournal(PExtVolume(Volume^.DriverData)^.Journal);
 end;
 
 procedure ExtUnmount(Volume: PVolume);
@@ -826,6 +834,7 @@ begin
   Ext := PExtVolume(Volume^.DriverData);
   if Ext <> nil then
   begin
+    UnwatchJournal(Ext^.Journal);
     MarkJournalClean(Ext^.Journal);
     FreeJournal(Ext^.Journal);
     CloseOrphanFile(Volume);
@@ -970,20 +979,22 @@ begin
     Exit;
   end;
   SettleOrphans(Volume);
+  WatchJournal(Ext^.Journal);
 end;
 
 { --- Transactions -------------------------------------------------------- }
 
-{ Every call that changes the volume is one transaction. }
+{ Every call that changes the volume joins the running transaction. }
 
 function JournalOfVolume(Volume: PVolume): PExtJournal;
 begin
   Result := PExtVolume(Volume^.DriverData)^.Journal;
 end;
 
-{ Commits the transaction of a call that ended with Status. What the
-  call changed is committed even if it failed part way, as it was
-  written in place before there was a journal. }
+{ Ends the part in the running transaction of a call that ended with
+  Status (committing it if it is due). What the call changed goes with
+  the transaction even if it failed part way, as it was written in
+  place before there was a journal. }
 function FinishTransaction(Volume: PVolume; Status: TFileSystemStatus): TFileSystemStatus;
 var
   CommitStatus: TFileSystemStatus;
@@ -1064,6 +1075,29 @@ begin
     Result := MarkJournalClean(JournalOfVolume(Volume));
 end;
 
+{ fsync and fdatasync: a file whose inode the running transaction holds
+  (created, written, resized, renamed, ... since the last commit) needs
+  that transaction committed; its commit writes the whole cache of the
+  device out and flushes it. }
+function JournaledSyncNode(Node: PNode; DataOnly: Boolean; out DeviceFlushed: Boolean): TFileSystemStatus;
+var
+  Journal: PExtJournal;
+  Offset: QWord;
+begin
+  DeviceFlushed := False;
+  Journal := JournalOfVolume(Node^.Volume);
+  if (Journal = nil) or Journal^.Halted then
+    Exit(StatusSuccess);
+  Result := InodeOffset(Node^.Volume, PExtNode(Node)^.InodeNumber, Offset);
+  if (Result <> StatusSuccess) or
+     not TransactionHoldsBlock(Journal, Offset div PExtVolume(Node^.Volume^.DriverData)^.BlockSize) then
+    Exit;
+  Result := CommitRunningTransaction(Journal);
+  if Journal^.Halted then
+    Node^.Volume^.IsReadOnly := True;
+  DeviceFlushed := Result = StatusSuccess;
+end;
+
 function JournaledRemoveOpenNode(Directory: PNode; Name: PChar; Node: PNode): TFileSystemStatus;
 begin
   BeginTransaction(JournalOfVolume(Directory^.Volume));
@@ -1096,12 +1130,18 @@ begin
   Journal := JournalOfVolume(Volume);
   if Journal = nil then
     Exit;
-  Journal^.StopBeforeCheckpoint := True;
-  Result := True;
+  { What runs already is committed (and checkpointed) first, so that
+    the crash takes only the changes made from now on. }
+  AcquireMutex(Volume^.Lock);
+  Result := CommitRunningTransaction(Journal) = StatusSuccess;
+  if Result then
+    Journal^.StopBeforeCheckpoint := True;
+  ReleaseMutex(Volume^.Lock);
 end;
 
 function ExtFileSystemDriver: PFileSystemDriver;
 begin
+  InitializeCommitTimer;
   Driver.Name := 'ext2/3/4';
   Driver.Probe := @ExtProbe;
   Driver.Mount := @ExtMount;
@@ -1118,6 +1158,7 @@ begin
   Driver.RemoveNode := @JournaledRemoveNode;
   Driver.RenameNode := @JournaledRenameNode;
   Driver.Sync := @JournaledSync;
+  Driver.SyncNode := @JournaledSyncNode;
   Driver.TrimFreeSpace := @TrimFreeBlocks;
   Driver.SetAttributes := @JournaledSetAttributes;
   Driver.CreateHardLink := @JournaledCreateHardLink;
