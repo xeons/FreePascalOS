@@ -90,7 +90,7 @@ The user mode sources are in `userland/`, sorted by what a program is:
 | Folder | What is in it | Installed as |
 |---|---|---|
 | `apps/NAME/` | a desktop program: `NAME.pas`, its units, `program.info`, its own `icons/` (browser, files, paint, terminal, taskmanager, logviewer, notepad, calculator, imageviewer, controlpanel, volumecontrol) | `/app/NAME/` |
-| `apps/demos/NAME/` | the same for the demos and tours (controlsdemo, controlstour, dialogtour) | `/app/NAME/` |
+| `apps/demos/NAME/` | the same for the demos (controlgallery, the Control Gallery) | `/app/NAME/` |
 | `system/` | services, the session programs and the browser's content process: a folder each for those with units (servicemanager, logservice, displayserver, sessionmanager, desktop, network, timesync, systemsettings, sshd, sftp-server, webcontent), `login.pas` | `/bin/NAME` |
 | `commands/` | command line tools: `coreutils/` (the standard utilities, a file each), `files/`, `networking/`, `administration/`, `display/`, `media/` and `web/` (the other single-file tools by topic), and a folder each for the tools with units of their own (sh, sed, printf, wget, ssh, pkg, log, nc, netstat, ss, js, mediaplay, sysinfo, webrender) | `/bin/NAME` |
 | `tests/` | test and benchmark programs: a file each, a folder each for those with units (av1check, dnstest, hangtest, networktest, threadtest) | `/bin/NAME` |

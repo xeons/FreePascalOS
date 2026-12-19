@@ -110,10 +110,20 @@ if [[ -d "$user_build_directory/loadertest" ]]; then
 fi
 # The graphical programs, each in a folder of its own (/app/NAME: the
 # executable, program.info and its own icons), without the build's
-# stamps.
+# stamps. Only programs the source still has (userland/apps/NAME or
+# userland/apps/demos/NAME with a program.info): a folder an older
+# build left for a program since removed or renamed stays off the disk.
 if [[ -d "$user_build_directory/app" ]]; then
     mkdir -p "$staging_directory/app"
-    cp -r "$user_build_directory"/app/* "$staging_directory/app/"
+    for app_folder in "$user_build_directory"/app/*/; do
+        app_name=$(basename "$app_folder")
+        if [[ -f "$source_directory/userland/apps/$app_name/program.info" ||
+              -f "$source_directory/userland/apps/demos/$app_name/program.info" ]]; then
+            cp -r "$app_folder" "$staging_directory/app/$app_name"
+        else
+            echo "make-system-disk: leaving out $app_name (no such program in the source)"
+        fi
+    done
     find "$staging_directory/app" -name .installed -delete
 fi
 # The fonts graphical programs draw with (libfont).

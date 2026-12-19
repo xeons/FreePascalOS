@@ -87,6 +87,9 @@ type
     FVerticalBar: TScrollBar;
     FHorizontalBar: TScrollBar;
     FItemIndex: LongInt;
+    { An item EnsureVisible was asked for before the view had a size
+      (-1: none), brought into view at its first layout. }
+    FVisibleWhenLaidOut: LongInt;
     FAnchor: LongInt;
     FHotIndex: LongInt;
     FHotGroup: LongInt;
@@ -154,6 +157,8 @@ type
     procedure SortItems(Compare: TItemCompare);
     { Shows the arrow on a column's header (-1: none). }
     procedure ShowSortArrow(Column: LongInt; Ascending: Boolean);
+    { Scrolls so item Index shows; asked before the view has a size (an
+      item selected as it is made), done when it is first laid out. }
     procedure EnsureVisible(Index: LongInt);
     { Geometry as shown now, in this control's pixels (for tests and
       for the editor and menus). }
@@ -215,6 +220,7 @@ begin
   CanFocus := True;
   FItems := TList.Create;
   FItemIndex := -1;
+  FVisibleWhenLaidOut := -1;
   FAnchor := -1;
   FHotIndex := -1;
   FHotGroup := -1;
@@ -759,9 +765,18 @@ begin
 end;
 
 procedure TItemViewBase.Layout;
+var
+  Index: LongInt;
 begin
   FLayoutDirty := True;
   EnsureLayout;
+  if (FVisibleWhenLaidOut >= 0) and not RectangleIsEmpty(ItemArea) then
+  begin
+    Index := FVisibleWhenLaidOut;
+    FVisibleWhenLaidOut := -1;
+    if Index < FItems.Count then
+      EnsureVisible(Index);
+  end;
   inherited Layout;
 end;
 
@@ -899,8 +914,16 @@ var
 begin
   if not IsItemShown(Index) then
     Exit;
-  Box := FLayout.ItemRects[Index];
   Area := ItemArea;
+  { No size yet: scrolling now would go by a layout for no width or
+    height (to the end); the first real layout does it. }
+  if RectangleIsEmpty(Area) then
+  begin
+    FVisibleWhenLaidOut := Index;
+    Exit;
+  end;
+  FVisibleWhenLaidOut := -1;
+  Box := FLayout.ItemRects[Index];
   X := FScrollX;
   Y := FScrollY;
   if FLayout.Across or (FMode <> ItemViewDetails) then

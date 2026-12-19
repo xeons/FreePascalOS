@@ -645,7 +645,7 @@ with 12 pictures (the hidden pointer).
 
 The rest is the native libraries' run-time behaviour. It needs the
 display server and the guest: windows, painting, focus, the caret and
-the controls' events. Check it in the guest with the controls tour, and
+the controls' events. Check it in the guest with the Control Gallery, and
 later with the widgetset's own tests.
 
 ## The widget set as built

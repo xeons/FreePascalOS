@@ -47,8 +47,8 @@ taken by `scripts/take-screenshots.py` from the plans in
 | A program that stopped responding: End task or Wait, with the Task Manager | Files and the image viewer |
 | ![A terminal running sysinfo](docs/screenshots/sysinfo.png) | ![Paint and the calculator](docs/screenshots/paint-calculator.png) |
 | A terminal running `sysinfo` | Paint and the calculator |
-| ![The controls tour](docs/screenshots/controls.png) | ![Doom with Freedoom](docs/screenshots/doom.png) |
-| The controls tour: lists, group boxes, split buttons, progress | Doom (the doomgeneric port) playing Freedoom: Phase 1 |
+| ![The Control Gallery](docs/screenshots/controls.png) | ![Doom with Freedoom](docs/screenshots/doom.png) |
+| The Control Gallery: every control and common dialog, by category, with an event log | Doom (the doomgeneric port) playing Freedoom: Phase 1 |
 | ![A taskbar button's thumbnail](docs/screenshots/taskbar-thumbnails.png) | ![The overview of the virtual desktops](docs/screenshots/taskbar-overview.png) |
 | The taskbar: pinned programs, a button per window, a window's live thumbnail with its program's buttons, the desktop switcher | The overview (Super+Tab): the desktop's windows, and a tile for each virtual desktop to show, add, remove or drag a window onto |
 | ![The Start menu with Notepad's recent items](docs/screenshots/start-menu.png) | ![The Start menu's search](docs/screenshots/start-menu-search.png) |

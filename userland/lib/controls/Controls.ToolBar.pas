@@ -39,7 +39,11 @@
   need, measured again whenever the toolbar is laid out (the scale or
   the text face changed, its Text or picture changed): when it needs
   another width, it grows or shrinks and what comes after it moves
-  along, so a caption is never cut short.
+  along, so a caption is never cut short. A button whose picture and
+  text need more than a button's usual height (CaptionBelow, a large
+  IconSize) is made that tall, as far as the toolbar's height allows,
+  in the middle of it; back to the usual height when it no longer
+  needs more.
 
   A button may drop a menu down (DropDownMenu, filled in OnDropDown):
   DropDownOnHold clicks as usual but opens the menu when held for a
@@ -84,6 +88,8 @@ type
     FBadgeText: string;
     { Added without a width: sized to what it shows. }
     FAutoWidth: Boolean;
+    { Made taller than ButtonHeight by its toolbar for what it shows. }
+    FTallerForContent: Boolean;
     procedure SetDown(Value: Boolean);
     procedure SetBadgeText(const Value: string);
     procedure PaintBadge(var Canvas: TCanvas; const ImageBox: TRectangle);
@@ -142,6 +148,7 @@ type
     function AutomaticWidth(Button: TToolButton): LongInt;
     function AppendButton(const AText: string; ImageIndex, Width: LongInt; AOnClick: TControlEvent): TToolButton;
     procedure FitAutomaticButtons;
+    procedure FitButtonHeights;
   protected
     procedure Paint(var Canvas: TCanvas); override;
     procedure Layout; override;
@@ -657,9 +664,49 @@ begin
   end;
 end;
 
+{ Each button as tall as its picture and text need (no taller than the
+  toolbar), in the middle of the toolbar; those that need no more than
+  ButtonHeight keep the height they were given. }
+procedure TToolBar.FitButtonHeights;
+var
+  Index: LongInt;
+  Button: TToolButton;
+  Box: TRectangle;
+  Room: LongInt;
+  Wanted: LongInt;
+begin
+  Room := RectangleHeight(Bounds);
+  if Room <= 0 then
+    Room := ToolBarHeight;
+  for Index := 0 to ChildCount - 1 do
+  begin
+    if not (Children[Index] is TToolButton) then
+      Continue;
+    Button := TToolButton(Children[Index]);
+    if Button.FIsSeparator then
+      Continue;
+    Wanted := Button.PreferredSize.Height;
+    if Wanted > ButtonHeight then
+      Button.FTallerForContent := True
+    else if Button.FTallerForContent then
+    begin
+      Button.FTallerForContent := False;
+      Wanted := ButtonHeight;
+    end
+    else
+      Continue;
+    if Wanted > Room then
+      Wanted := Room;
+    Box := Button.Bounds;
+    if RectangleHeight(Box) <> Wanted then
+      Button.SetBounds(Box.Left, (Room - Wanted) div 2, RectangleWidth(Box), Wanted);
+  end;
+end;
+
 procedure TToolBar.Layout;
 begin
   FitAutomaticButtons;
+  FitButtonHeights;
   inherited Layout;
 end;
 

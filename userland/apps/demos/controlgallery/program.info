@@ -1,0 +1,11 @@
+# Control Gallery: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/controlgallery/program.info.
+
+[Program]
+Name = Control Gallery
+Description = Every control and common dialog of the controls library, to try them
+Category = Development
+Icon = app-components
+Executable = controlgallery
+Keywords = ["controls", "widgets", "dialogs", "demo", "gallery"]
+Version = 1.0

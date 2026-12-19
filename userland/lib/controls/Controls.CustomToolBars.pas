@@ -156,7 +156,9 @@ type
     procedure DefineItem(const Id, Caption: string; ImageIndex: LongInt; Flexible: Boolean = False;
       FlexWeight: LongInt = 1; MinimumWidth: LongInt = 0);
     function Definition(const Id: string): TToolbarItemDefinition;
-    { A new toolbar at the bottom of the toolbox. }
+    { A new toolbar at the bottom of the toolbox, empty: SetItems puts
+      in what the user kept (its DefaultItems the first time), or
+      RestoreDefaults every toolbar's defaults. }
     function AddToolbar(const Name, DefaultItems: string): TCustomToolBar;
     function ToolbarByName(const Name: string): TCustomToolBar;
     function ToolbarCount: LongInt;
