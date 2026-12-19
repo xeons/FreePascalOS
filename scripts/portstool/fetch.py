@@ -22,10 +22,13 @@ for one, is checked too: gpg against a keyring kept in the port's folder,
 or Ed25519 against a public key file there."""
 
 import hashlib
+import http.client
 import os
 import shutil
 import subprocess
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 from . import ed25519, paths
@@ -46,7 +49,33 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
+# A failed download is tried again after these pauses (seconds): a TLS
+# handshake or connection timing out, a reset, or a server error (5xx,
+# 429) is often gone a moment later; a missing file (404 and the other
+# 4xx) is not tried again.
+DOWNLOAD_RETRY_PAUSES = (5, 20, 60)
+
+
+def download_is_retryable(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500 or error.code == 429
+    return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException))
+
+
 def download(url, target):
+    """Downloads url into target, trying again after a passing failure."""
+    for pause in DOWNLOAD_RETRY_PAUSES + (None,):
+        try:
+            download_once(url, target)
+            return
+        except Exception as error:
+            if pause is None or not download_is_retryable(error):
+                raise
+            print(f"  {url}: {error}; trying again in {pause} s", flush=True)
+            time.sleep(pause)
+
+
+def download_once(url, target):
     """Downloads url into target through a temporary file."""
     directory = os.path.dirname(target)
     os.makedirs(directory, exist_ok=True)

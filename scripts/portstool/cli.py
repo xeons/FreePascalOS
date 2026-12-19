@@ -300,7 +300,7 @@ def command_install_to_image(session, arguments):
     os.makedirs(arguments.root, exist_ok=True)
     if names:
         status = run_phase(session, "package", names, with_run_dependencies=True,
-                           strict=False, keep_going=False)
+                           strict=arguments.strict, keep_going=False)
         if status:
             return status
     # A port that goes with another: built and installed only when the
@@ -315,7 +315,7 @@ def command_install_to_image(session, arguments):
         accompanying.append(entry.name)
     if accompanying:
         status = run_phase(session, "package", accompanying, with_run_dependencies=True,
-                           strict=False, keep_going=False)
+                           strict=arguments.strict, keep_going=False)
         if status:
             return status
     names += accompanying
@@ -326,6 +326,9 @@ def command_install_to_image(session, arguments):
     for port in Resolver(session.tree, kinds=("run",)).order(requested):
         path = os.path.join(session.layout.packages, port.package_file_name(session.layout.processor))
         if not os.path.exists(path):
+            if arguments.strict:
+                print(f"ERROR {port.name}: no package, and --strict wants every port of the image")
+                return 2
             print(f"SKIP {port.name}: no package (not buildable here)")
             continue
         image.install_package_file(path, arguments.root, epoch, allowlist=allowlist)
@@ -384,6 +387,8 @@ def make_parser():
     sub = commands.add_parser("install-to-image", help="install packages into a system disk root")
     sub.add_argument("--root", required=True)
     sub.add_argument("--list", help="a list file (ports/image.list)")
+    sub.add_argument("--strict", action="store_true",
+                     help="a port that cannot be built fails (status 2) instead of being left out (releases)")
     sub.add_argument("ports", nargs="*")
     sub.set_defaults(handler=command_install_to_image)
 
