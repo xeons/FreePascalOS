@@ -17,19 +17,19 @@
 }
 
 {
-  The controls tour's pictures, drawn when it starts (there are no
+  The control gallery's pictures, drawn when it starts (there are no
   picture files on the system to show):
 
   - an image list of four 16 x 16 pictures (play, stop, zoom, a
     picture): the first three the icon theme's (every size it has;
     without the theme drawn in strips of 16, 24 and 32 pixels), the
-    last from an icon file the tour writes (/tmp/controlstour.ico) and
+    last from an icon file the gallery writes (/tmp/controlgallery.ico) and
     reads back, as a program would load its icons;
-  - an animation written as an APNG (/tmp/controlstour.png) for the
+  - an animation written as an APNG (/tmp/controlgallery.png) for the
     picture box to read: a blue frame round a transparent middle, an
     orange ball going to and fro across it.
 }
-unit Tour.Artwork;
+unit Gallery.Artwork;
 
 {$mode objfpc}
 {$H+}
@@ -44,18 +44,18 @@ const
   StopPicture = 1;
   ZoomPicture = 2;
   PicturePicture = 3;
-  AnimationFileName = '/tmp/controlstour.png';
-  IconFileName = '/tmp/controlstour.ico';
+  AnimationFileName = '/tmp/controlgallery.png';
+  IconFileName = '/tmp/controlgallery.ico';
   { The animation's frame (the same in every frame), and its size. }
   AnimationBorderColor = $FF3060C0;
   AnimationWidth = 64;
   AnimationHeight = 48;
   AnimationBorder = 4;
 
-{ The tour's image list (16 x 16 logical units). }
-function MakeTourImages: TImageList;
+{ The gallery's image list (16 x 16 logical units). }
+function MakeGalleryImages: TImageList;
 { Writes the animation; False if it could not be. }
-function WriteTourAnimation: Boolean;
+function WriteGalleryAnimation: Boolean;
 
 implementation
 
@@ -197,7 +197,7 @@ begin
   end;
 end;
 
-function MakeTourImages: TImageList;
+function MakeGalleryImages: TImageList;
 var
   Strip: TImage;
   First: LongInt;
@@ -250,7 +250,7 @@ begin
   FillSmoothEllipse(Canvas, MakeRectangle(BallLeft, AnimationHeight div 2 - 8, 16, 16), BallColor);
 end;
 
-function WriteTourAnimation: Boolean;
+function WriteGalleryAnimation: Boolean;
 var
   Animation: TAnimatedImage;
   Frame: TImageFrame;

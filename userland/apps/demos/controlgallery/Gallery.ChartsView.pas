@@ -17,9 +17,9 @@
 }
 
 {
-  The controls tour's Charts page: one chart of each kind, two by two,
-  filling the page, and a button under them that switches every chart
-  to its other variant.
+  The Charts page's view: one chart of each kind, two by two, filling
+  the page, and a button under them that switches every chart to its
+  other variant.
 
     a line chart that scrolls: a value every half second, the last 30
       on a time axis counted back from now (the variant: stepped, with
@@ -31,10 +31,10 @@
     a pie with percentages and a slice drawn out (the variant: a
       doughnut with the slices' names and percentages beside it)
 
-  Clicking a legend entry hides or shows its series; the page prints
-  "chart toggled NAME 0|1" and "chart variant N" (0 or 1).
+  Clicking a legend entry hides or shows its series; the view tells
+  OnLog "chart toggled NAME 0|1" and "chart variant N" (0 or 1).
 }
-unit Tour.Charts;
+unit Gallery.ChartsView;
 
 {$mode objfpc}
 {$H+}
@@ -48,8 +48,12 @@ uses
   Controls.Charts;
 
 type
-  TChartsPage = class(TControl)
+  TChartsLogEvent = procedure(const Line: string) of object;
+
+  TChartsView = class(TControl)
   private
+    FOnLog: TChartsLogEvent;
+    FRunning: Boolean;
     FLive: TChart;
     FAreas: TChart;
     FBars: TChart;
@@ -58,6 +62,7 @@ type
     FVariant: LongInt;
     FTicks: LongInt;
     FTimer: TTimer;
+    procedure Say(const Line: string);
     procedure TimerTicked(Sender: TTimer);
     procedure BuildLive;
     procedure BuildAreas;
@@ -76,6 +81,9 @@ type
     procedure Tick;
     property Live: TChart read FLive;
     property VariantButton: TButton read FVariantButton;
+    { The live chart moves on only while this is set (its page shown). }
+    property Running: Boolean read FRunning write FRunning;
+    property OnLog: TChartsLogEvent read FOnLog write FOnLog;
   end;
 
 implementation
@@ -87,8 +95,7 @@ uses
   Controls.ChartSeries,
   Controls.ChartModel,
   Controls.ChartFormat,
-  Controls.ChartScale,
-  Tour.Output;
+  Controls.ChartScale;
 
 const
   { Logical units. }
@@ -100,7 +107,7 @@ const
   TickMilliseconds = 500;
   Mebibyte = 1024 * 1024;
 
-constructor TChartsPage.Create(AParent: TControl);
+constructor TChartsView.Create(AParent: TControl);
 begin
   inherited Create(AParent);
   BuildLive;
@@ -115,17 +122,23 @@ begin
   FTimer.OnTimer := @TimerTicked;
 end;
 
-destructor TChartsPage.Destroy;
+destructor TChartsView.Destroy;
 begin
   FTimer.Free;
   inherited Destroy;
 end;
 
 { The live chart moves on only while its page is shown. }
-procedure TChartsPage.TimerTicked(Sender: TTimer);
+procedure TChartsView.TimerTicked(Sender: TTimer);
 begin
-  if (Parent <> nil) and Parent.Visible then
+  if FRunning then
     Tick;
+end;
+
+procedure TChartsView.Say(const Line: string);
+begin
+  if Assigned(FOnLog) then
+    FOnLog(Line);
 end;
 
 { The value the live chart shows at tick Tick: two waves together. }
@@ -134,7 +147,7 @@ begin
   Result := 50 + 30 * Sin(Tick / 5 + Phase) + 12 * Sin(Tick / 1.7 + 2 * Phase);
 end;
 
-procedure TChartsPage.BuildLive;
+procedure TChartsView.BuildLive;
 var
   Series: TChartSeries;
   Step: LongInt;
@@ -163,7 +176,7 @@ begin
   FLive.EndUpdate;
 end;
 
-procedure TChartsPage.BuildAreas;
+procedure TChartsView.BuildAreas;
 const
   Names: array[0..2] of string = ('Programs', 'Cache', 'Kernel');
   Sizes: array[0..2, 0..5] of LongInt = ((40, 55, 70, 62, 90, 84), (20, 35, 30, 48, 52, 60), (12, 12, 14, 13, 15, 15));
@@ -191,7 +204,7 @@ begin
   FAreas.EndUpdate;
 end;
 
-procedure TChartsPage.BuildBars;
+procedure TChartsView.BuildBars;
 const
   Names: array[0..2] of string = ('North', 'South', 'West');
   Quarters: array[0..3] of string = ('Q1', 'Q2', 'Q3', 'Q4');
@@ -215,7 +228,7 @@ begin
   FBars.EndUpdate;
 end;
 
-procedure TChartsPage.BuildPie;
+procedure TChartsView.BuildPie;
 var
   Series: TChartSeries;
 begin
@@ -234,7 +247,7 @@ begin
   FPie.EndUpdate;
 end;
 
-procedure TChartsPage.ShowVariant;
+procedure TChartsView.ShowVariant;
 var
   Index: LongInt;
   Other: Boolean;
@@ -274,14 +287,14 @@ begin
   FPie.EndUpdate;
 end;
 
-procedure TChartsPage.VariantClicked(Sender: TControl);
+procedure TChartsView.VariantClicked(Sender: TControl);
 begin
   FVariant := 1 - FVariant;
   ShowVariant;
   Say('chart variant ' + IntToStr(FVariant));
 end;
 
-procedure TChartsPage.SeriesToggled(Sender: TChart; SeriesIndex, PointIndex: LongInt);
+procedure TChartsView.SeriesToggled(Sender: TChart; SeriesIndex, PointIndex: LongInt);
 var
   Series: TChartSeries;
 begin
@@ -292,7 +305,7 @@ begin
     Say('chart toggled ' + Series.Name + ' ' + IntToStr(Ord(Series.Visible)));
 end;
 
-procedure TChartsPage.Tick;
+procedure TChartsView.Tick;
 begin
   FLive.BeginUpdate;
   FLive.Series[0].AddPoint(FTicks / 2, LiveValue(FTicks, 0));
@@ -301,7 +314,7 @@ begin
   Inc(FTicks);
 end;
 
-procedure TChartsPage.Layout;
+procedure TChartsView.Layout;
 var
   Width: LongInt;
   Height: LongInt;
