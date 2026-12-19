@@ -101,6 +101,8 @@ type
     { Whether it has a box to open it: children, or MayHaveChildren. }
     function ShowsToggle: Boolean;
     property Text: string read FText write SetText;
+    { The node it is under; a top-level node's is the tree's holder of
+      them (Depth -1, no text), never nil while in a tree. }
     property Parent: TTreeNode read FParent;
     property Count: LongInt read GetCount;
     property Children[Index: LongInt]: TTreeNode read GetChild; default;
@@ -133,6 +135,8 @@ type
     FOnExpandChanged: TTreeNodeEvent;
     FOnActivate: TTreeNodeEvent;
     procedure SetImages(Value: TImageList);
+    function GetRootCount: LongInt;
+    function GetRoot(Index: LongInt): TTreeNode;
     procedure SetDropTarget(Value: TTreeNode);
     procedure Rebuild;
     procedure AddVisible(Node: TTreeNode);
@@ -182,6 +186,9 @@ type
       control's pixels. }
     function RowMiddle(Index: LongInt): LongInt;
     property Selected: TTreeNode read FSelected write SetSelected;
+    { The top-level nodes. }
+    property RootCount: LongInt read GetRootCount;
+    property Roots[Index: LongInt]: TTreeNode read GetRoot;
     property ShowLines: Boolean read FShowLines write SetShowLines;
     { The node shown as where a drop would go (nil: none). }
     property DropTarget: TTreeNode read FDropTarget write SetDropTarget;
@@ -364,6 +371,16 @@ end;
 function TTreeView.InsertRoot(Position: LongInt; const AText: string): TTreeNode;
 begin
   Result := FRoots.Insert(Position, AText);
+end;
+
+function TTreeView.GetRootCount: LongInt;
+begin
+  Result := FRoots.Count;
+end;
+
+function TTreeView.GetRoot(Index: LongInt): TTreeNode;
+begin
+  Result := FRoots[Index];
 end;
 
 procedure TTreeView.Clear;

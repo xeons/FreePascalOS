@@ -28,7 +28,7 @@
   chosen pane under it, and OK, Cancel and Help along the bottom.
 
     Window := TPreferencesWindow.CreatePreferences('Options', 520, 440, Owner);
-    Page := Window.AddPane('Main', 'app-settings');   { controls go on Page }
+    Page := Window.AddPane('Main', 'app-settings');   // controls go on Page
     if Window.Execute then ...
 
   A click on an icon, Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+Page Down and
