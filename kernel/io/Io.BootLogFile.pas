@@ -62,6 +62,14 @@ procedure StartBootLogFile;
   it did not finish in time. }
 function FlushBootLogFile(TimeoutMilliseconds: QWord): Boolean;
 
+{ Waits, at most TimeoutMilliseconds, until the file is open and being
+  written (True), or until there will be none (False: not wanted, no
+  system volume came, or it could not be made). For a driver about to
+  try something that may stop the machine early in the boot, before
+  USB storage has brought the system volume: with the file open, the
+  log of the attempt reaches the disk. }
+function WaitForBootLogFile(TimeoutMilliseconds: QWord): Boolean;
+
 { The shutdown's last flush. }
 procedure FinishBootLogFile;
 
@@ -96,6 +104,7 @@ const
   VolumeSearchIntervalMilliseconds = 250;
   VolumeSearchMilliseconds = 120 * 1000;
   FlushPollMilliseconds = 10;
+  WaitPollMilliseconds = 50;
   FinishTimeoutMilliseconds = 2000;
   { A boot that logs this much is not kept any further. }
   MaximumFileBytes = QWord(64) * 1024 * 1024;
@@ -115,6 +124,9 @@ type
 var
   { Set once the file is open and the thread writes it. }
   IsWriting: Boolean;
+  { Set once the thread is running and until it gives up looking for
+    the volume or making the file. }
+  IsStarting: Boolean;
   WakeEvent: TEvent;
   LogFile: POpenFile;
   { The sequence number of the next line to write, and those on the
@@ -420,21 +432,25 @@ begin
   if not WaitForSystemVolume(@VolumeName[0], OnRamDisk) then
   begin
     Say('not kept: no system volume came', '');
+    IsStarting := False;
     Exit;
   end;
   if OnRamDisk then
   begin
     Say('not kept: the system volume is the RAM disk, gone at the next reset', '');
+    IsStarting := False;
     Exit;
   end;
   Staging := PChar(AllocateKernelMemory(StagingBytes));
   if (Staging = nil) or not OpenNewLogFile(@VolumeName[0]) then
   begin
     Say('not kept: could not make a file in /var/log on /', @VolumeName[0]);
+    IsStarting := False;
     Exit;
   end;
   Say('writing the kernel log to ', @FilePath[0]);
   IsWriting := True;
+  IsStarting := False;
   while WriteNewLines do
     WaitForEventWithOptions(WakeEvent, WriteIntervalMilliseconds, False);
   { The file is full or the volume went away: the lines stay in memory
@@ -448,8 +464,25 @@ begin
   if not BootLogIsWanted then
     Exit;
   InitializeEvent(WakeEvent, EventKindSynchronization, False);
+  IsStarting := True;
   if CreateSystemThread(@RunBootLogFile, nil, BootLogThreadPriority, 'BootLog', False) = nil then
+  begin
+    IsStarting := False;
     Say('not kept: could not start its thread', '');
+  end;
+end;
+
+function WaitForBootLogFile(TimeoutMilliseconds: QWord): Boolean;
+var
+  Waited: QWord;
+begin
+  Waited := 0;
+  while IsStarting and not IsWriting and (Waited < TimeoutMilliseconds) do
+  begin
+    SleepMilliseconds(WaitPollMilliseconds);
+    Inc(Waited, WaitPollMilliseconds);
+  end;
+  Result := IsWriting;
 end;
 
 function FlushBootLogFile(TimeoutMilliseconds: QWord): Boolean;
