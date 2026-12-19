@@ -822,7 +822,7 @@ openjdk-test: esp $(SYSTEM_DISK)
 # formats' limits on AHCI, virtio-blk and NVMe, checked live, in full,
 # after a remount and after a reboot, then by the build machine's fsck;
 # and a crash run on ext4 killed hard, checked after the journal
-# replayed (KVM; not part of make test: it takes about ten minutes).
+# replayed (KVM; not part of make test: it takes over twenty minutes).
 # FS_STRESS_ONLY=fs,...,crash  FS_STRESS_CONTROLLERS=ahci,ahci-fat32,virtio,nvme
 # FS_STRESS_SECONDS (60)  FS_STRESS_SEED  FS_STRESS_CRASH_AFTER (20).
 .PHONY: fs-stress-test

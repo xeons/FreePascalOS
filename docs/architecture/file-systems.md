@@ -1077,7 +1077,8 @@ file would starve the others, in a second; ext4, exFAT and NTFS again on
 virtio-blk, ext2, FAT16 and ext4 without a journal on NVMe.
 Afterwards each image is checked on the host: `e2fsck -fn`,
 `fsck.fat -n`, `fsck.exfat -n`, `ntfsfix -n` and `ntfs-tool.py check`.
-It is not part of `make test`: the run takes about half an hour.
+It is not part of `make test`: with `FS_STRESS_SECONDS=30` the whole run
+took 21 minutes under KVM (the default 60 s adds about four).
 
 `fsstress run LABEL,... --seconds N --seed N --results DIR` works on
 every volume at once (a child per volume; `--serial` one after the
