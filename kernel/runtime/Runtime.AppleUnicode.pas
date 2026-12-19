@@ -461,7 +461,7 @@ function ApfsNameHash(Name: PByte; Length: LongWord; CaseFold: Boolean): LongWor
 var
   Codes: array[0..MaximumApfsNormalizedLength - 1] of LongWord;
   Count: LongWord;
-  Index: LongWord;
+  Index: LongInt;
   Bytes: array[0..3] of Byte;
   Crc: LongWord;
 begin
