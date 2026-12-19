@@ -386,15 +386,17 @@ var
   Entry: TRawEntry;
   ClusterCount: LongWord;
   LastCluster: LongWord;
+  Reader: TEntryReader;
 begin
   ExFat := ExFatVolumeOf(@Directory^.Common);
   FirstIndex := 0;
   Index := 0;
   RunStart := 0;
   RunLength := 0;
+  StartEntryReading(Reader, Directory);
 
   repeat
-    Result := ReadRawEntry(Directory, Index, Entry);
+    Result := ReadRawEntryThrough(Reader, Index, Entry);
     if Result = StatusEndOfDirectory then
     begin
       Result := CountNodeClusters(Directory, ClusterCount, LastCluster);
