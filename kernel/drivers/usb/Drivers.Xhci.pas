@@ -263,6 +263,10 @@ procedure UsbAddRemovalHandler(Device: PUsbDevice; Handler: TUsbRemovalHandler; 
 function XhciControllerCount: Integer;
 { The port watcher thread: notices devices plugged in and unplugged. }
 procedure RunUsbPortWatcher(Context: Pointer);
+{ Writes every controller, its ports with something on them (or in an
+  odd state) and the device on each, to the log: what a photograph of
+  the screen needs when a USB disk was not found. }
+procedure WriteUsbPortSummary;
 procedure UsbStopIsochronous(Device: PUsbDevice);
 { Moves up to Length (at most UsbMaximumTransfer) bytes on the bulk
   endpoint EndpointAddress (opened with UsbOpenBulkEndpoints);
@@ -1846,6 +1850,124 @@ end;
 function XhciControllerCount: Integer;
 begin
   Result := ControllerCount;
+end;
+
+const
+  PortLinkStateShift = 5;
+  PortLinkStateMask = $F;
+  PortOverCurrentActive = LongWord(1) shl 3;
+  LinkStateRxDetect = 5;
+  LinkStateDisabled = 4;
+
+function LinkStateName(State: LongWord): PChar;
+begin
+  case State of
+    0: Result := 'U0';
+    1: Result := 'U1';
+    2: Result := 'U2';
+    3: Result := 'U3 (suspended)';
+    4: Result := 'disabled';
+    5: Result := 'Rx.Detect';
+    6: Result := 'inactive';
+    7: Result := 'polling';
+    8: Result := 'recovery';
+    9: Result := 'hot reset';
+    10: Result := 'compliance';
+    11: Result := 'test';
+    15: Result := 'resume';
+  else
+    Result := 'reserved';
+  end;
+end;
+
+procedure WriteControllerName(Controller: PXhciController); forward;
+
+{ One line for a port: its state and the device on it. }
+procedure WritePortSummary(Controller: PXhciController; PortNumber: LongWord; Status: LongWord);
+var
+  Device: PUsbDevice;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  DebugWrite('  port ');
+  DebugWriteDecimal(PortNumber);
+  if (Status and PortConnected) <> 0 then
+    DebugWrite(': connected')
+  else
+    DebugWrite(': nothing connected');
+  if (Status and PortEnabled) <> 0 then
+    DebugWrite(', enabled')
+  else
+    DebugWrite(', not enabled');
+  if (Status and PortPower) = 0 then
+    DebugWrite(', no power');
+  if (Status and PortOverCurrentActive) <> 0 then
+    DebugWrite(', over-current');
+  DebugWrite(', speed ');
+  DebugWriteDecimal((Status shr PortSpeedShift) and $F);
+  DebugWrite(', link ');
+  DebugWrite(LinkStateName((Status shr PortLinkStateShift) and PortLinkStateMask));
+  Device := Controller^.PortDevices[PortNumber];
+  if Device <> nil then
+  begin
+    DebugWrite(', device ');
+    DebugWriteHex(Device^.DeviceDescriptor[8] or (Word(Device^.DeviceDescriptor[9]) shl 8), 4);
+    DebugWrite(':');
+    DebugWriteHex(Device^.DeviceDescriptor[10] or (Word(Device^.DeviceDescriptor[11]) shl 8), 4);
+    if Device^.IsGone then
+      DebugWrite(' (gone)');
+  end
+  else if Controller^.PortFailed[PortNumber] then
+    DebugWrite(', its device could not be set up');
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+procedure WriteUsbPortSummary;
+var
+  Index: Integer;
+  Controller: PXhciController;
+  PortNumber: LongWord;
+  Status: LongWord;
+  LinkState: LongWord;
+  Unpowered: LongWord;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  DebugWriteDecimal(ControllerCount);
+  DebugWriteLine(' xHCI controllers running');
+  DebugEndMessage;
+  for Index := 0 to ControllerCount - 1 do
+  begin
+    Controller := Controllers[Index];
+    AcquireMutex(Controller^.PortLock);
+    Unpowered := 0;
+    for PortNumber := 1 to Controller^.MaximumPorts do
+      if (Read32(Controller^.Operational, PortOffset(PortNumber)) and PortPower) = 0 then
+        Inc(Unpowered);
+    DebugBeginMessage;
+    DebugWriteTag('usb');
+    DebugWrite('Controller ');
+    WriteControllerName(Controller);
+    DebugWrite(': ');
+    DebugWriteDecimal(Controller^.MaximumPorts);
+    DebugWrite(' ports, ');
+    DebugWriteDecimal(Unpowered);
+    DebugWriteLine(' without power');
+    DebugEndMessage;
+    for PortNumber := 1 to Controller^.MaximumPorts do
+    begin
+      Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+      LinkState := (Status shr PortLinkStateShift) and PortLinkStateMask;
+      { An empty port sits in Rx.Detect (USB 3) or disabled (USB 2). }
+      if ((Status and (PortConnected or PortEnabled or PortOverCurrentActive)) <> 0) or
+         (Controller^.PortDevices[PortNumber] <> nil) or
+         (((Status and PortPower) <> 0) and (LinkState <> LinkStateRxDetect) and
+          (LinkState <> LinkStateDisabled)) then
+        WritePortSummary(Controller, PortNumber, Status);
+    end;
+    ReleaseMutex(Controller^.PortLock);
+  end;
 end;
 
 procedure RunUsbPortWatcher(Context: Pointer);

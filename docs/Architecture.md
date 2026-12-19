@@ -127,6 +127,7 @@ UEFI boot, the boot menu, network boot
 - [Boot sequence](architecture/boot.md#boot-sequence-1)
   - [The boot menu](architecture/boot.md#the-boot-menu)
   - [Network boot](architecture/boot.md#network-boot)
+    - Waiting for the system volume ([in Network boot](architecture/boot.md#network-boot))
     - A compressed RAM disk ([in Network boot](architecture/boot.md#network-boot))
 
 ### [Kernel memory and priority levels](architecture/kernel-memory.md)

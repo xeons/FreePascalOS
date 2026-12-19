@@ -132,6 +132,12 @@ function VolumeCount: Integer;
 function VolumeAt(Index: Integer): PVolume;
 function FindVolumeByName(Name: PChar): PVolume;
 
+{ Waits up to TimeoutMilliseconds for a volume to be mounted; True if
+  one was meanwhile. For whoever waits for a volume that is not there
+  yet (the system volume on a USB disk). It wakes one waiter: with more
+  than one, the others should wait for short times and look again. }
+function WaitForVolumeArrival(TimeoutMilliseconds: QWord): Boolean;
+
 implementation
 
 uses
@@ -140,6 +146,8 @@ uses
   Runtime.Atomic,
   Memory.KernelHeap,
   Kernel.Mutex,
+  Kernel.Events,
+  Kernel.Threads,
   Kernel.SharedLocks,
   Kernel.Options,
   FileSystem.Files,
@@ -173,6 +181,8 @@ var
   { The last number in a memory volume's name (tmpfs1, ...). }
   LastMemoryVolumeNumber: Int64;
   TheSystemVolume: PVolume;
+  { Signaled when a volume is listed (WaitForVolumeArrival). }
+  VolumeArrived: TEvent;
   LingeringVolumes: array[0..MaximumVolumes - 1] of PVolume;
 
 procedure RegisterFileSystemDriver(Driver: PFileSystemDriver);
@@ -189,6 +199,7 @@ begin
   DriverCount := 0;
   MountedVolumeCount := 0;
   InitializeSharedLock(VolumeListLock);
+  InitializeEvent(VolumeArrived, EventKindSynchronization, False);
   InitializeBlockCache;
   InitializeVolumeDiscards;
   InitializeMounts;
@@ -300,7 +311,14 @@ begin
 
   ReportMountedVolume(Volume);
   ReportVolumeArrival(Volume);
+  if Listed then
+    SignalEvent(VolumeArrived);
   Result := Volume;
+end;
+
+function WaitForVolumeArrival(TimeoutMilliseconds: QWord): Boolean;
+begin
+  Result := WaitForEventWithOptions(VolumeArrived, TimeoutMilliseconds, False) = WaitSignaled;
 end;
 
 procedure ReportWritingRefused(Device: PBlockDevice; Driver: PFileSystemDriver);

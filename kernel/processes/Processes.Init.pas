@@ -59,6 +59,7 @@ uses
   Processes.Process,
   Processes.Handles,
   Processes.Paths,
+  Processes.SystemVolumeWait,
   Processes.UserProcess,
   Processes.PriorityClassCalls,
   Processes.Security,
@@ -113,7 +114,7 @@ var
   ConsoleFile: PDeviceFile;
 begin
   Result := InitialProgramNotStarted;
-  if not SelectSystemVolume then
+  if not WaitForSystemVolume then
   begin
     Report('No system volume (labelled ', SystemVolumeLabel + ' or named by root=); user mode not started');
     Exit;
