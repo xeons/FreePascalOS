@@ -49,7 +49,9 @@
   and flush of it and its partitions fail at once, and
   UnlistBlockDevices takes them off the list. The objects themselves
   stay: the block cache and file systems may still hold their
-  addresses.
+  addresses. A partition dropped when its disk's table is read again
+  (Io.PartitionRescan) goes the same way on its own: marked removed,
+  then UnlistBlockDevice.
 }
 unit Io.BlockDevice;
 
@@ -78,7 +80,8 @@ type
     { Supplied by the driver for whole devices; nil for partitions. }
     StorageDevice: PDeviceObject;
     WriteProtected: Boolean;
-    { Whole disks: can be unplugged; has been. }
+    { Whole disks: can be unplugged. Disks: has been unplugged;
+      partitions: also when dropped by a rescan of the table. }
     IsRemovable: Boolean;
     IsRemoved: Boolean;
     { Whole disks: the driver takes discard requests (TRIM, deallocate,
@@ -154,6 +157,8 @@ function BlockDeviceIsRemoved(Device: PBlockDevice): Boolean;
 procedure MarkDiskRemoved(Disk: PBlockDevice);
 { Takes Disk and its partitions off the list of block devices. }
 procedure UnlistBlockDevices(Disk: PBlockDevice);
+{ Takes only Device off the list (a partition a rescan dropped). }
+procedure UnlistBlockDevice(Device: PBlockDevice);
 function BlockDeviceSizeInBytes(Device: PBlockDevice): QWord;
 
 function BlockDeviceCount: Integer;
@@ -524,10 +529,12 @@ end;
 
 function BlockDeviceIsRemoved(Device: PBlockDevice): Boolean;
 begin
+  if Device^.IsRemoved then
+    Exit(True);
   if Device^.Parent <> nil then
     Result := BlockDeviceIsRemoved(Device^.Parent)
   else
-    Result := Device^.IsRemoved;
+    Result := False;
 end;
 
 procedure MarkDiskRemoved(Disk: PBlockDevice);
@@ -554,9 +561,27 @@ begin
   ReleaseMutex(DeviceListLock);
 end;
 
+procedure UnlistBlockDevice(Device: PBlockDevice);
+var
+  Index: Integer;
+  Kept: Integer;
+begin
+  AcquireMutex(DeviceListLock);
+  Kept := 0;
+  for Index := 0 to DeviceCount - 1 do
+    if Devices[Index] <> Device then
+    begin
+      Devices[Kept] := Devices[Index];
+      Inc(Kept);
+    end;
+  for Index := Kept to DeviceCount - 1 do
+    Devices[Index] := nil;
+  DeviceCount := Kept;
+  ReleaseMutex(DeviceListLock);
+end;
+
 function BlockDeviceSizeInBytes(Device: PBlockDevice): QWord;
 begin
-
   Result := Device^.BlockCount * Device^.BlockSize;
 end;
 

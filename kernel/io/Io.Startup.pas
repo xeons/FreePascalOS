@@ -124,6 +124,7 @@ uses
   Drivers.Ps2Keyboard,
   Io.ConsoleInput,
   Drivers.DiskDevices,
+  Io.PartitionRescan,
   Drivers.DiskStatistics,
   Drivers.VideoCoreMailbox,
   Drivers.RaspberryPiBoard,
@@ -306,6 +307,7 @@ begin
   AttachDiskStatistics;
   ScanAllDisksForPartitions;
   InitializeDiskDevices;
+  InitializePartitionRescan;
 
   InitializeFileSystems;
   MountAllVolumes;

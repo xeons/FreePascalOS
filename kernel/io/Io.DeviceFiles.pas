@@ -70,6 +70,10 @@ function WriteDeviceAt(OpenFile: PDeviceFile; Buffer: Pointer; Length: QWord; Of
   mapping). Returns ErrorNone or an Abi error code. }
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;
   out WriteCombining: Boolean; out Pages: Pointer): LongInt;
+{ Sends a flush request (fsync of a device: a disk writes its cache to
+  the medium). ErrorNone also for a device whose driver has nothing to
+  flush. }
+function FlushDevice(OpenFile: PDeviceFile): LongInt;
 { Block devices only; Origin is an Abi Seek* value. Returns the new
   position or minus an Abi error. }
 function SeekDevice(OpenFile: PDeviceFile; Offset: Int64; Origin: QWord): Int64;
@@ -262,6 +266,18 @@ begin
   if Error <> ErrorNone then
     Exit(-Int64(Error));
   Result := Request.Information;
+end;
+
+function FlushDevice(OpenFile: PDeviceFile): LongInt;
+var
+  Request: TIoRequest;
+begin
+  if OpenFile^.IsDirectory or (OpenFile^.Device^.Driver^.Dispatch[IoFunctionFlush] = nil) then
+    Exit(ErrorNone);
+  FillMemory(@Request, SizeOf(Request), 0);
+  Request.Operation := IoFunctionFlush;
+  Request.OpenFile := OpenFile;
+  Result := CallDriverAndWaitBounded(OpenFile^.Device, Request, True);
 end;
 
 function QueryDeviceMapping(OpenFile: PDeviceFile; Offset, Length: QWord; out Physical: QWord;

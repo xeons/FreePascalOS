@@ -33,6 +33,8 @@
 #   make gem-descriptor-test  The Pi 5 Ethernet's (Cadence GEM) DMA descriptors (host)
 #   make serial-port-test  The serial ports' rings, settings, UART divisors and line
 #                   control, and settings as text (host)
+#   make partition-test  The partitioning library: GPT and MBR written, read, damaged
+#                   and repaired, editing and alignment, against sfdisk/sgdisk (host)
 #   make nvme-queue-test      NVMe queue pairs: identifiers, phases, late completions (host)
 #   make acpi-table-test      ACPI table lengths and checksums checked before use (host)
 #   make virtio-used-ring-test  Virtio used ring ids, lengths and queue sizes checked (host)
@@ -345,7 +347,7 @@ LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
-	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test formatting-test boot-entries-test formatting-qemu-test firmware-variables-qemu-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test formatting-qemu-test firmware-variables-qemu-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
@@ -755,7 +757,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test formatting-test boot-entries-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1293,6 +1295,23 @@ $(SERIAL_PORT_TEST): tools/SerialPortTest/SerialPortTest.pas kernel/drivers/seri
 
 serial-port-test: $(SERIAL_PORT_TEST)
 	$(SERIAL_PORT_TEST)
+
+# The partitioning library (userland/lib/partitions, docs/Architecture.md,
+# "Partition tables") on the host: GPT and MBR tables written, read back,
+# damaged and repaired, edited; compared with sfdisk --dump and sgdisk -v
+# when they are installed (skipped, and said so, when not).
+PARTITION_TEST := build/tools/PartitionTest
+PARTITION_TEST_SOURCES := tools/PartitionTest/PartitionTest.pas \
+	$(filter-out %/Partitions.DiskSectors.pas %/Partitions.Contents.pas,$(wildcard userland/lib/partitions/*.pas)) \
+	userland/lib/compression/Compression.CyclicRedundancy.pas
+
+$(PARTITION_TEST): $(PARTITION_TEST_SOURCES)
+	@mkdir -p build/tools/partition-test-units
+	$(FPC) -Mobjfpc -O2 -Cr -vew -Futools/PartitionTest -Fuuserland/lib/partitions -Fuuserland/lib/compression \
+		-FUbuild/tools/partition-test-units -o$@ tools/PartitionTest/PartitionTest.pas
+
+partition-test: $(PARTITION_TEST)
+	PARTITION_TEST_DIRECTORY=build/tools/partition-test $(PARTITION_TEST)
 
 # The graphics framework's pure logic (docs/Graphics.md): range allocator,
 # memory manager, fences and timelines, scheduler, handle tables, KMS checks.

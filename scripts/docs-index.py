@@ -32,7 +32,7 @@ SIZE_LIMIT_LINES = 1500
 # Reading order; topic files not listed here follow in alphabetical order.
 ORDER = [
     'toolchain', 'boot', 'kernel-memory', 'scheduling',
-    'clock-power-processors', 'interrupts-acpi', 'io', 'file-systems',
+    'clock-power-processors', 'interrupts-acpi', 'io', 'file-systems', 'disks-partitioning',
     'processes', 'process-control', 'services-settings', 'userland',
     'c-library', 'terminals', 'display', '../Graphics', 'controls',
     'applications', 'sound', 'media', 'networking', 'network-drivers',

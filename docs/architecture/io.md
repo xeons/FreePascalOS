@@ -205,7 +205,9 @@ flush of it and its partitions fails at once; its volumes are taken away
 a removed disk are dropped, not written), and it and its partitions
 leave `/dev` (`UnlistDevice`) and the list of block devices. The
 objects stay, since the cache and the file systems may still hold their
-addresses.
+addresses. A disk's partitions are also dropped, the same way, when its
+table is read again on request (`Io.PartitionRescan`, see "Disks from
+user mode"), and the new ones go through steps 4 to 6.
 
 Block devices are objects of type `BlockDevice`. All file system metadata
 and data reads go through `Io.BlockCache`, which caches 4 KiB lines per
@@ -295,7 +297,7 @@ The drivers so far:
 | `memory` (`Drivers.MemoryDevices`) | `null`, `zero`, `full`, `random`, `urandom` (RDRAND, or a TSC-seeded xorshift without it), all `rw-rw-rw-` |
 | `console` (`Drivers.ConsoleDevice`) | `console` and `tty` (which opens the program's controlling terminal, see "Pseudo-terminals"): reads and control requests go through the console's line discipline, writes to `Io.Console`; control requests get and set the modes, the size and the foreground group and take a pending Ctrl-C |
 | `pts` and `ptmaster` (`Drivers.PseudoTerminalDevices`) | `ptsN`, `rw-rw-rw-`, made as pseudo-terminals are first needed: a terminal like the console; and an unnamed master device for each, opened only by `CallCreatePseudoTerminal` |
-| `disk` (`Drivers.DiskDevices`) | one block device per disk and partition, `rw-------` for root; any offset and length (through a one-block buffer, around the block cache: reads write the cache back first, writes drop what it holds of the disk); writing to a device that holds a mounted volume, or to a disk with a mounted partition, is refused |
+| `disk` (`Drivers.DiskDevices`) | one block device per disk and partition, `rw-------` for root; any offset and length (through a one-block buffer, around the block cache: reads write the cache back first, writes drop what it holds of the disk and of its partitions); a write that reaches into a mounted volume (through its partition, or the whole disk at its sectors) is refused; flushes reach the disk; control requests describe the disk and have its partition table read again (see "Disks from user mode") |
 | `ps2keyboard` (`Drivers.Ps2Keyboard`) | `keyboard`, exclusive, `rw-------`: the characters typed (`Io.InputDevice`) |
 | `serial` (`Drivers.SerialDevice`) | `serial0`, exclusive, `rw-------`: the characters received on the console's UART (COM1, or the SPCR's or stdout-path's), which the console holds open |
 | `serialport` (`Drivers.SerialPorts`) | `serial1`, `serial2`..., `rw-rw-rw-`: every other UART, for programs (see "Serial ports") |

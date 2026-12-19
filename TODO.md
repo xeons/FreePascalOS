@@ -3721,12 +3721,27 @@ in the order they would be built:
       install the boot loader: the ESP files plus a UEFI boot entry
       through the runtime variable services (needs SetVariable support
       in the kernel), or the Pi's boot partition and config.txt.
-- [ ] Libraries/tools it needs: a partitioning library (GPT/MBR reading
-      and writing, alignment, resize checks), mkfs tools for ext4, FAT
-      and exFAT inside the OS (check which exist), file system resize
-      (ext4 grow/shrink, FAT), UEFI variable access, and a keyboard
-      layout system (layouts as data files, a setting, switching in the
-      display server and the console).
+- [x] Whole disks from user mode: root opens `/dev/diskN`, reads and
+      writes at byte offsets, flushes, gets its size, sector size, model
+      and flags (control request 600); writes into a mounted volume's
+      sectors refused; the partition table read again on request (601,
+      refused while the disk is in use) so new partitions appear as
+      `diskNpM`; `Sys.Disks` (docs/architecture/disks-partitioning.md)
+- [x] A partitioning library (libpartitions: GPT and MBR reading and
+      writing, CRC-32s, the backup GPT, 1 MiB alignment, create, delete,
+      resize, rename, types, free space, file system probes) with a host
+      test against sfdisk (`make partition-test`), and the `partition`
+      command; coretest partitions a spare disk and the host checks it
+- [ ] Libraries/tools it still needs: mkfs tools for ext4, FAT and exFAT
+      inside the OS (check which exist), file system resize (ext4
+      grow/shrink, FAT; libpartitions only moves the table entry now),
+      UEFI variable access, and a keyboard layout system (layouts as
+      data files, a setting, switching in the display server and the
+      console).
+- [ ] Partitioning leftovers: writing MBR logical partitions (read only
+      now), hybrid MBRs, freeing the partition objects a rescan drops
+      (kept allocated, as for removed disks), checking against sgdisk
+      (not installed on the build host; the tests run it when it is).
 - [ ] First-boot setup for preinstalled images (the same steps without
       disk setup), and an "upgrade an existing installation" path.
 - [ ] Tests: a scripted install in QEMU onto an empty virtual disk

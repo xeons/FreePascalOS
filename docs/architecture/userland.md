@@ -43,6 +43,10 @@ independent) against the Free Pascal runtime library:
   (`TInflater`, `TDeflater`), stream adapters and one-call functions on
   `TBytes`, the `Compression.*` units (see "Compression"); it needs only
   libsystem. libimage and gzip use it.
+- **libpartitions.so** – partition tables (GPT and MBR) read, checked,
+  changed and written on a disk or a disk image, the `Partitions.*`
+  units (see "Partition tables"); it needs libcompression (CRC-32) and
+  libsystem. The partition command uses it.
 - **libsystem.so** – `Sys.Kernel` (one wrapper per system call),
   `Sys.Memory` (the runtime's heap: one heap per process), `Sys.Streams`
   (buffered standard input, output and error, with strings written and
@@ -59,8 +63,9 @@ independent) against the Free Pascal runtime library:
   copied as links; permissions, times and, where allowed, owners kept),
   `Sys.Volumes` (the volumes with
   their labels, file systems, sizes, free space and mount points, and a
-  watch on them coming and going),
-
+  watch on them coming and going), `Sys.Disks` (the disks and
+  partitions, and a whole disk opened for reading and writing at byte
+  offsets: see "Disks from user mode"),
   `Sys.Display` (the display devices: a framebuffer mapped, its size,
   format, DPI and modes), `Sys.Console` (terminal modes and size, on
   any terminal), `Sys.PseudoTerminals` (creating one, starting a

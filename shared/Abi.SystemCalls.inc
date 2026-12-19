@@ -4091,3 +4091,4 @@ const
 {$include Abi.Encryption.inc}
 {$include Abi.Gamepads.inc}
 {$include Abi.FirmwareVariables.inc}
+{$include Abi.Disks.inc}
