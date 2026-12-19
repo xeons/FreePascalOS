@@ -3679,6 +3679,17 @@ in the order they would be built:
       5, 6 and 8 (IH ring, SMU, GMC, GFX/SDMA with MES) and DC modesetting;
       Intel full modesetting, RC6/RPS, preemption; virgl and venus on
       virtio-gpu; Mesa's radeonsi/RADV and iris/ANV (see docs/Graphics.md)
+- [ ] AMD on the Framework Laptop 16 (docs/architecture/amd-laptop-graphics.md):
+      the stage-1 power-off's cause from a real log (amdgpu.stage=1 with
+      the boot log on a disk, not the live image); Phoenix: loading DMCUB
+      (dcn_3_1_4_dmcub.bin) and PSP 13.0.4's parts for real mode setting,
+      eDP link training and panel power sequencing, the backlight (ATIF,
+      ABM, ACPI _BCM), USB-C DisplayPort outputs; posting an unposted
+      discrete GPU (an ATOM interpreter for asic_init); runtime D3cold
+      (ATPX/_PR3) for the idle RX 7700S
+- [ ] Boot log on the live installer image: it is written to the RAM
+      overlay and lost at a reset or power-off; write it to the ESP (or
+      another persistent volume) when the system volume is the live one
 - [x] **libgl / libvulkan via Mesa**, software rendering: the ports
       graphics/mesa (26.3.1: llvmpipe, softpipe, lavapipe) and devel/llvm
       (23.1.6, LLVM's libraries for the system); EGL's native platform

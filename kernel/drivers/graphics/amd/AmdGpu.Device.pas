@@ -39,7 +39,9 @@ uses
 
 const
   { The bring-up stages (docs/Graphics.md, "Order of bring-up and
-    options"); amdgpu.stage=N stops after stage N. }
+    options"); amdgpu.stage=N stops after stage N. Stage 0 reads only
+    configuration space and ACPI: the GPU's registers are not touched. }
+  AmdStageIdentify = 0;
   AmdStageProbe = 1;
   AmdStageCommon = 2;
   AmdStageInterrupts = 3;
@@ -51,11 +53,18 @@ const
   AmdLastStage = AmdStageEngines;
 
   MaximumAmdDisplayPipes = MaximumAmdDcnPipes;
+  { Bridges between a GPU and its host bridge (root port, switch ports). }
+  MaximumAmdUpstreamBridges = 6;
 
 type
   TAmdOptions = record
-    { The last stage to run. }
+    { The last stage to run; whether amdgpu.stage said so (without it
+      the driver stops after stage 0). }
     LastStage: LongInt;
+    StageGiven: Boolean;
+    { amdgpu.rombar=on: read the video BIOS through the expansion ROM BAR
+      even of a GPU that does not show the console. }
+    ReadRomBar: Boolean;
     DisplayEnabled: Boolean;
     EnginesEnabled: Boolean;
     { Every register write of the bring-up logged. }
@@ -77,9 +86,47 @@ type
     SurfaceAddress: QWord;
   end;
 
+  { Where the video BIOS came from (AmdGpu.VideoBios). }
+  TAmdBiosSource = (AmdBiosNone, AmdBiosFromVfct, AmdBiosFromAtrm, AmdBiosFromRom);
+
+  { What ACPI says about the GPU's power and the methods amdgpu uses on
+    laptops with two GPUs (AmdGpu.PlatformPower). }
+  TAmdPlatformFacts = record
+    { The GPU's and its root port's ACPI device nodes were found. }
+    HasNode: Boolean;
+    HasRootPortNode: Boolean;
+    NodePath: array[0..63] of Char;
+    { Power resources for D0 and D3hot (the platform can cut the power,
+      "D3cold"), and the methods that change the power state. }
+    HasPowerResourcesD0: Boolean;
+    HasPowerResourcesD3: Boolean;
+    HasPs0: Boolean;
+    HasPs3: Boolean;
+    RootPortHasPowerResourcesD0: Boolean;
+    RootPortHasPowerResourcesD3: Boolean;
+    { amdgpu's ACPI methods: ATPX (the switch between two GPUs), ATRM
+      (the video BIOS of a GPU with no ROM of its own), ATIF (backlight
+      and display events), ATCS (link speed requests). }
+    HasAtpx: Boolean;
+    HasAtrm: Boolean;
+    HasAtif: Boolean;
+    HasAtcs: Boolean;
+  end;
+
   PAmdGpu = ^TAmdGpu;
   TAmdGpu = record
     Pci: PPciDevice;
+    { The function's place in Io.Pci's list (for Io.PciSizes). }
+    PciIndex: LongInt;
+    { The bridges above it, nearest first; the last is the root port. }
+    UpstreamBridges: array[0..MaximumAmdUpstreamBridges - 1] of PPciDevice;
+    UpstreamBridgeCount: LongInt;
+    { D0 to D3 as the probe found it. }
+    PowerState: LongInt;
+    Platform: TAmdPlatformFacts;
+    { An integrated GPU (Phoenix): memory, PSP and SMU are the
+      platform's; only the display is driven. }
+    Integrated: Boolean;
     { "amdgpu 0000:03:00.0", the log's tag. }
     Name: array[0..31] of Char;
     Options: TAmdOptions;
@@ -100,7 +147,7 @@ type
     { The video BIOS (kernel memory) and what its tables say. }
     Bios: PByte;
     BiosBytes: LongWord;
-    BiosFromVfct: Boolean;
+    BiosSource: TAmdBiosSource;
     Atom: TAmdAtomBios;
     HasAtom: Boolean;
 
@@ -127,6 +174,9 @@ type
     { RCC_CONFIG_MEMSIZE: VRAM in bytes; 0 means the card is not posted. }
     VramBytes: QWord;
     Posted: Boolean;
+    { BIOS_SCRATCH_7 says the firmware ran the video BIOS's ASIC init
+      (False also when it cannot be told). }
+    AsicInitDone: Boolean;
     { The MC address VRAM starts at (MMHUB's FB_LOCATION_BASE). }
     VramMcBase: QWord;
     VramMcTop: QWord;
@@ -164,6 +214,10 @@ function AmdRegisterBase(Gpu: PAmdGpu; Block: TAmdIpBlock; Instance, Segment: Lo
 
 function AmdStageName(Stage: LongInt): PChar;
 
+{ Whether the firmware's framebuffer (the console) lies in this GPU's
+  VRAM BAR: the GPU shows the console. }
+function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
+
 implementation
 
 function AmdRegisterBase(Gpu: PAmdGpu; Block: TAmdIpBlock; Instance, Segment: LongWord; out Base: LongWord): Boolean;
@@ -184,6 +238,7 @@ end;
 function AmdStageName(Stage: LongInt): PChar;
 begin
   case Stage of
+    AmdStageIdentify: Result := 'identify';
     AmdStageProbe: Result := 'probe';
     AmdStageCommon: Result := 'common';
     AmdStageInterrupts: Result := 'interrupts';
@@ -195,6 +250,13 @@ begin
   else
     Result := '?';
   end;
+end;
+
+function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
+begin
+  Result := (Gpu^.FirmwareFramebufferPhysical <> 0) and (Gpu^.VramBarPhysical <> 0) and
+    (Gpu^.FirmwareFramebufferPhysical >= Gpu^.VramBarPhysical) and
+    (Gpu^.FirmwareFramebufferPhysical < Gpu^.VramBarPhysical + Gpu^.VramBarBytes);
 end;
 
 end.

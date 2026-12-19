@@ -1334,6 +1334,15 @@ The USB image, boot options and logs for real machines
 - [First boot of a preinstalled system](architecture/installer-image.md#first-boot-of-a-preinstalled-system)
 - [The tests](architecture/installer-image.md#the-tests)
 
+### [AMD graphics on laptops](architecture/amd-laptop-graphics.md)
+
+The AMD driver on hybrid laptops: stage 0, the PCI path and ACPI power, Phoenix's display
+
+- [Two GPUs: what can stop the machine](architecture/amd-laptop-graphics.md#two-gpus-what-can-stop-the-machine)
+- [Stage 0 and what stage 1 checks first](architecture/amd-laptop-graphics.md#stage-0-and-what-stage-1-checks-first)
+- [Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated)
+- [Tests](architecture/amd-laptop-graphics.md#tests)
+
 ### [Content blocking](architecture/content-blocking.md)
 
 the browser's content blocker (uBlock Origin's filters): libcontentblocking, filter images, fetch and style hooks, bundled lists

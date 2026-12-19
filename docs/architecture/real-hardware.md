@@ -59,7 +59,12 @@ cannot count on - so the file ends at most a second before it; the
 screen (`panicreset=0`) and the network log keep the panic itself. A
 system volume on the RAM disk (a network boot) gets no file: it is gone
 at the next reset. Under `test-exit` there is no boot log unless
-`bootlog=` asks for one.
+`bootlog=` asks for one. A driver that starts before the system volume
+is there (the AMD driver's thread starts with the displays) calls
+`WaitForBootLogFile` first, which waits until the file is being written
+or the search ended, so its flushes before risky steps are not lost.
+The live installer image's system volume is its RAM overlay: its log
+is lost at a reset (TODO.md).
 
 **The network log** for a machine on the desk: `netlog=ADDRESS` in the
 menu or options.txt and `scripts/netlog.py --output FILE` on the other

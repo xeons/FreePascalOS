@@ -1029,9 +1029,12 @@ The driver runs on a thread of its own, so the boot never waits for
 it; the firmware's framebuffer stays the console until KMS is
 registered:
 
-1. probe: the PCI ids, `GraphicsDriverMayStart('amdgpu', ...)`, the
-   BARs (registers at BAR 5, doorbells at BAR 2, VRAM at BAR 0), the
-   video BIOS, IP discovery, the IP versions checked, posted or not;
+0. identify: the PCI ids, `GraphicsDriverMayStart('amdgpu', ...)`, the
+   BARs as the firmware assigned them, the path from the root port, the
+   platform's power control, where the console is: configuration space
+   and ACPI only (docs/architecture/amd-laptop-graphics.md);
+1. probe: the video BIOS, IP discovery, the IP versions checked, posted
+   or not (registers at BAR 5, doorbells at BAR 2, VRAM at BAR 0);
 2. common: bus mastering, NBIO (the doorbell aperture, the HDP's
    remapping);
 3. the IH ring and MSI-X;
@@ -1045,8 +1048,10 @@ registered:
    and the uAPI.
 
 Kernel options, besides `gpu.disable=amdgpu` and `gpu.only=amdgpu`:
-`amdgpu.stage=N` (stop after step N, logging the state; default 1, the
-probe, until the stages are known to work on the cards),
+`amdgpu.stage=N` (stop after step N, logging the state; default 0: no
+register of an AMD GPU is read on a boot that did not ask, since stage
+1 on the Framework Laptop 16's RX 7700S turned the machine off),
+`amdgpu.rombar=on` (the ROM BAR read even on a GPU without the console),
 `amdgpu.display=off` (no DCN takeover: the GOP's framebuffer stays),
 `amdgpu.gfx=off` (no engines, no render node), `amdgpu.verbose` (the
 bring-up's register writes logged), `amdgpu.dumpdiscovery` (the
@@ -1126,10 +1131,10 @@ laptop):
    stages are expected to fail); `the firmware's framebuffer (the
    console) at 0x... is not in this GPU's VRAM` (the integrated GPU
    shows the console) and `DCN 3.2.1: 4 pipes, 0 lit by the firmware`.
-   An integrated AMD GPU next to it shows as `AMD display device
-   1002:15bf ... left alone`. Registers reading all ones (`PCI power
-   state D3`, `RCC_CONFIG_MEMSIZE reads all ones`) mean the firmware
-   powered the discrete GPU down.
+   The integrated Phoenix GPU next to it (1002:15bf) is probed too
+   (`RDNA3 integrated (Phoenix)`, DCN 3.1.4). Stage 0's lines say first
+   whether the discrete GPU and its bridges are in D0 with the link up
+   and what ACPI offers (docs/architecture/amd-laptop-graphics.md).
 4. Then the later stages one by one (`amdgpu.stage=4`, `5`, `6`, `7`,
    editing `menu.txt` or the menu's AMD lines), each with the lines it
    logs: PSP (`PSP 13.0.7: the driver sets the TMR up, the SMU firmware
@@ -1175,7 +1180,8 @@ Done (built, host-tested where pure; not yet run on the cards):
   Navi 22, Navi 3x and Navi 48 files), VRAM's place, the display
   registers, page table entries of GMC 10 (and 11) and 12, the IH
   ring's and command rings' arithmetic, register fields;
-- stage 1 (probe): PCI ids, options, BARs, the PCI power state, the
+- stage 0 (identify) and the laptop safety around it
+  (docs/architecture/amd-laptop-graphics.md); stage 1 (probe): the
   video BIOS, IP discovery, versions and generation, VRAM's size and
   place, whether the firmware ran ASIC init, where the console is, the
   GOP's pipes - read only; the hardware report's AMD items
