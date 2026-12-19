@@ -622,7 +622,7 @@ program in lower case, holding its executable, a description of it
 
 Installed so: `notepad`, `calculator`, `paint`, `terminal`, `files`,
 `taskmanager`, `imageviewer`, `volumecontrol`, `controlpanel` (its
-pages are part of it), `controlstour`, `controlsdemo` and `dialogtour`.
+pages are part of it) and `controlgallery`.
 System programs with windows (`displayserver`, `desktop`,
 `sessionmanager`), the tests' window programs (`wintest`, `ownertest`,
 `drawtest`) and command line tools, graphical settings included

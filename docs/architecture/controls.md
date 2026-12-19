@@ -208,8 +208,9 @@ with an etched line beside it; the calendar's month bar is a filled
 blue bar with button arrows (`CalendarHeaderFilled`); status bars are
 one sunken strip with etched separators and a size grip
 (`StatusBarEtched`); tooltips have a thin dark frame
-(`TooltipBorder`). The controls tour's Lists page shows the bands and
-buttons, its Layout page a marquee (`Tour.Looks`).
+(`TooltipBorder`). The Control Gallery's Panels and groups page shows
+the bands, its Buttons page the buttons and its Sliders and progress
+page a marquee.
 
 **libcontrols** builds windows out of controls. `TControl`
 (`Controls.Base`) has a parent, children, bounds in logical units within
@@ -454,7 +455,7 @@ needs more height than there is (`VerticalScrollLayout` in
 `Controls.SplitRules`, checked by `make controls-test`). A
 `TScrollBox` (`Controls.ScrollBox`) is such a panel: a page made for
 one size goes in docked to the client area, with that design size, and
-scrolls when the window is smaller. The controls tour's
+scrolls when the window is smaller. The Control Gallery's
 Layout page shows them all; the Control Panel's password dialog is laid
 out by a table (pixel for pixel where it was), and the common dialogs'
 OK and Cancel are anchored to the bottom right.
@@ -533,7 +534,7 @@ Laying out (`Controls.ChartLayout`), stacking and pie angles
 need no window, only libdrawing and libfont (`Controls.ChartStyle`
 carries the colours, faces and scale), so `tools/ChartTest` (make
 chart-test, part of make test) checks the logic and draws charts on
-surfaces on the host, looking at their pixels. The controls tour has a
+surfaces on the host, looking at their pixels. The Control Gallery has a
 Charts page with one of each kind; Task Manager's graphs are charts.
 
 **Context menus and dragging** belong to every control
@@ -642,7 +643,7 @@ icons, the desktop's icons and the Start menu's
 Shut down too), the notification area's pictures (the
 `NotificationPicture*` numbers are unchanged: information, warning,
 sound on and muted, network online, connecting, limited, no cable, no
-adapter), the message boxes' signs, the Files and controls tour
+adapter), the message boxes' signs, the Files and Control Gallery
 toolbars and the Control Panel's page list (`ControlPanel.PageList`).
 With `MultiSelect` several items are selected (Ctrl+click toggles one,
 Shift+click and Shift with the moving keys select from the anchor,
@@ -789,7 +790,7 @@ the wait again), gone on another target, on leaving, on a press or key
 (then not again until another target) or after 10 s; from one shown
 hint to the next target the next shows after 50 ms (also within 500 ms
 of leaving one). `Hints.OnShown` tells the program (the taskbar and the
-controls tour print it).
+Control Gallery print it).
 
 **Timers.** `TTimer` (`Controls.Timers`): `Interval` (ms), `Enabled`,
 `OnTimer`, an optional `Owner` whose display scale is selected first.
@@ -1108,39 +1109,69 @@ for the program to enable and check its items as things are now;
 `AddItemAccelerator` makes a window accelerator that chooses an item
 (after its menu's `OnOpening`, and only if the item is enabled then).
 
-`controlsdemo` has one of each, and a swatch made in the program (a
-`TControl` subclass that posts a message of the program's own when
-clicked). The input test types into it, tabs, clicks a radio button,
-the scroll bar and the swatch with the USB tablet, toggles the check box
-with Alt+R and goes back to the edit box with the label's Alt+N, presses
-Enter, and checks what it printed and the swatch's colour; it changes
-the scale to 150% and back with `displayscale` and checks that the
-window's client area became 1.5 times as many pixels (`controlsdemo`
-prints its size in `ScaleChanged`) and the swatch is where its logical
-place is at each scale. `controlstour` has the
-rest (a menu bar, a toolbar, a tab control with a list box and combo
-box, a multi-line edit box and edit boxes to copy and paste between, a
-tree view and a list view with buttons for its views, a page of
-pickers: a checked list box, numeric up/down boxes, date and time
-pickers and a month calendar; message boxes);
-it prints where its controls are on the screen, and the input test
-clicks them there and checks what it printed: text copied with Ctrl+C
-and pasted with Ctrl+V and from the context menu, the list view sorted
-by a header click (as numbers), a Ctrl+click and a Shift+click
-selection, and large icons (the stock document's lines on the screen;
-a Ctrl+click needs a key held, so the test holds it through QMP).
-`dialogtour` opens each common dialog from a button and prints the
-choice, and where the dialog's controls are when it appears (the file
-dialogs' items, toolbar buttons, places and name box for each folder
-shown, and the folder browser's nodes and buttons); the input test opens
-/etc and takes passwd in the open dialog, types a name in the save
-dialog, refuses to replace an existing file there, chooses a folder in
-the folder browser, picks a basic colour (green, the 19th), a size and
-bold, turns the page to landscape in the page setup (Letter's margins
-kept) and prints pages 2-3 twice, collated (2,3,2,3).
-It also chooses Help > About from the keyboard four ways (Alt+H and
-Enter, Alt+H and the item's letter, F10 then Right and Down, Alt alone
-then Right and Down).
+The Control Gallery (`controlgallery`, its units in
+`userland/apps/demos/controlgallery`) shows every control and common
+dialog of libcontrols. Its window has a menu bar (File, View, Help), a
+toolbar, the categories in a tree at the left (Overview, Buttons, Text,
+Lists and trees, Ranges and dates, Containers, Menus and bars,
+Pictures, Dialogs), each category's pages in a tab control beside it,
+an event log under the pages (every event the page's controls raise,
+newest last, also printed on the standard output) and a status bar
+(the page's path, the number of events). Each page (a
+`TGalleryPage`, `Gallery.PageBase`) shows its controls in their states
+(normal, disabled, read-only, checked, mixed, with pictures) and an
+Options group that changes their key properties (Enabled for all of
+them, then the page's own: sorted, several selected, word wrap, tick
+marks, orientation, tab side, right to left, and so on). The pages are
+listed in one place (`Gallery.Catalog`); a page is built the first time
+it shows. The Overview's Checklist page lists every control and dialog
+class with what it is and its page, narrowed by a word typed, and goes
+to the page on a double click. View > Theme preview paints the
+gallery's controls in another built-in theme (Contour, Sunrise,
+Classic) while the system keeps its own. `controlgallery PAGE` starts
+on a page (its id: `form`, `checklist`, `buttons`, ..., `messages`).
+The few classes not on a page are parts of other controls (a combo's
+dropped list, a date picker's calendar, a menu's pop-up, a list view's
+rename box, the file dialogs' panes) or the abstract classes the
+controls share.
+
+It prints where its controls are on the screen ("place NAME X Y": the
+tree's categories as `nav-ID`, a category's tabs as `tab-ID`, and each
+page's own controls when the page shows), and the input test clicks
+them there. The Form page is a small form with one of each basic
+control and a swatch made in the program (a `TControl` subclass that
+posts a message of the program's own when clicked). The input test
+types into it, tabs, clicks a radio button, the scroll bar and the
+swatch with the USB tablet, toggles the check box with Alt+R and goes
+back to the edit box with the label's Alt+N, presses Enter, and checks
+what it printed and the swatch's colour; it changes the scale to 150%
+and back with `displayscale` and checks that the window's client area
+became 1.5 times as many pixels (the gallery prints its size in
+`ScaleChanged`) and the swatch is where its logical place is at each
+scale. On the other pages the test chooses Help > About with the
+mouse and from the keyboard four ways (Alt+H and Enter, Alt+H and the
+item's letter, F10 then Right twice and Down, Alt alone then Right
+twice and Down), opens a split button's menu, copies text with Ctrl+C
+and pastes it with Ctrl+V and from the context menu, picks a list box
+item, a combo box item and a checked list box item (Space), moves in
+the tree view, sorts the list view by a header click (as numbers),
+selects with a Ctrl+click and a Shift+click (a Ctrl+click needs a key
+held, so the test holds it through QMP) and shows large icons (the
+stock document's lines on the screen), steps a numeric up/down box with
+the wheel, picks a day in the date picker's calendar, checks a hint, a
+timer, an animation read back from a file, the caret's blinking, a
+60-item menu that scrolls, and a button anchored to the bottom right of
+a bar that follows the window's corner when it is resized.
+Started as `controlgallery filedialogs`, the test opens each common
+dialog from its button on the Dialogs pages, which print the choice
+and where the dialog's controls are when it appears (the file dialogs'
+items, toolbar buttons, places and name box for each folder shown,
+and the folder browser's nodes and buttons); it opens /etc and takes
+passwd in the open dialog, types a name in the save dialog, refuses to
+replace an existing file there, chooses a folder in the folder
+browser, picks a basic colour (green, the 19th), a size and bold,
+turns the page to landscape in the page setup (Letter's margins kept)
+and prints pages 2-3 twice, collated (2,3,2,3).
 Its message boxes are owned by its window: the test clicks the window's
 title bar while one is open and checks that nothing in the window's
 client area changed (the box is still above it), that its title bar

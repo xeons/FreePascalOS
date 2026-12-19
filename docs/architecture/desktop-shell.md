@@ -450,8 +450,8 @@ that maximized it is 1280x738 (the work area less its title bar) with
 the taskbar still showing, and that its button's window menu (a
 Shift+right click) restores it; that
 a new window low on the screen is moved up into the work area; that a
-double click on an icon starts controlstour, whose button's program menu
-closes it; that the Start menu starts dialogtour (All Programs, Development) and that Shut down asks
+double click on an icon starts controlgallery, whose button's program menu
+closes it; that the Start menu starts it again (All Programs, Development) and that Shut down asks
 first (Escape says no); that wintest's icon (the third, after the
 shell's volume and network icons) shows its tooltip and goes when
 wintest ends; that a wintest window's overlay and thumbnail buttons

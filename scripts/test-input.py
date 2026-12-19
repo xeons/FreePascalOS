@@ -1092,93 +1092,136 @@ checks.append(('owned windows: the owner changed later, the window stays above i
                owners_ok and b'step 7' in log_from_here and
                overlaps == ['4040c0', '40c040', '4040c0', '40c040', '4040c0', '4040c0', '40c040']))
 
-# Controls (libcontrols, controlsdemo, client area at 120,80): keys to
-# the edit box, Tab to the check box and Space, a click on a radio
-# button, three on the scroll bar's arrow, one on the swatch (a control
-# the program made itself, which posts a message of its own); mnemonics:
-# Alt+R toggles the check box back, Alt+N (the label's) goes back to the
-# edit box for an x; the display's scale changed to 150% and back (the
-# window is told, and gets a client area of the same logical size: 1.5
-# times the pixels, the swatch where its logical place is now); Enter
-# presses the default button.
+# Controls (libcontrols, controlgallery's Form page, the first it
+# shows; the gallery says where its controls are): keys to the edit box,
+# Tab to the check box and Space, a click on a radio button, three on
+# the scroll bar's arrow, one on the swatch (a control the program made
+# itself, which posts a message of its own); mnemonics: Alt+R toggles
+# the check box back, Alt+N (the label's) goes back to the edit box for
+# an x; the display's scale changed to 150% and back (the window is
+# told, and gets a client area of the same logical size: 1.5 times the
+# pixels, the swatch where its logical place is now); Enter presses the
+# default button.
+def places():
+    return {match.group(1).decode(): (int(match.group(2)), int(match.group(3)))
+            for match in re.finditer(rb'place (\S+) (\d+) (\d+)', bytes(received))}
+
+
+def gallery_places(log_path, marker):
+    type_and_wait_for_marker(b'm=DONE; cat ' + log_path.encode() + b'; echo ' + marker.encode() + b' $m\r',
+                             marker, 10)
+    return places()
+
+
+def show_gallery_page(log_path, category, page, marker):
+    # A page of the control gallery: its category in the tree at the
+    # left, then the page's tab; the places it tells, once it shows.
+    place = gallery_places(log_path, marker + '-NAV')
+    if 'nav-' + category in place:
+        click_at(*place['nav-' + category])
+        time.sleep(0.8)
+        place = gallery_places(log_path, marker + '-CATEGORY')
+    if 'tab-' + page in place:
+        click_at(*place['tab-' + page])
+        time.sleep(0.8)
+    return gallery_places(log_path, marker)
+
+
 type_on_serial(b'displayserver &\r')
 wait_for('displayserver: ready', 20)
-type_on_serial(b'controlsdemo > /tmp/c.log &\r')
-time.sleep(2.5)
-for key in ('h', 'i', 'tab', 'spc'):
-    press(key)
-time.sleep(0.5)
-click_at(147, 204)
-for step in range(3):
-    click_at(384, 242)
-click_at(438, 120)
-swatch = take_screen()(430, 110)
-press('alt-r')
-press('alt-n')
-press('x')
-time.sleep(0.5)
-# Over the edit box (196-396 x 92-114) the pointer is the text beam: its
-# stem, 7 pixels above the hotspot, black either side of the middle.
-point_tablet_at(350, 103)
-time.sleep(0.5)
-pixel = take_screen()
-checks.append(('pointer shapes: the text beam over an edit box',
-               pixel(349, 96) == '000000' and pixel(351, 96) == '000000'))
-type_on_serial(b'displayscale 150\r')
-time.sleep(2)
-# The client area at 150%: from 180,120, the swatch at 615,138 (84 square).
-swatch_at_150 = take_screen()(645, 165)
-type_on_serial(b'displayscale 100\r')
-time.sleep(2)
-swatch_at_100 = take_screen()(430, 110)
-press('ret')
-time.sleep(1)
+type_on_serial(b'controlgallery > /tmp/c.log &\r')
+time.sleep(3)
+place = gallery_places('/tmp/c.log', 'FORM')
+form_started = all(name in place for name in ('edit-name', 'radio-large', 'scroll-arrow', 'swatch'))
+swatch = swatch_at_150 = swatch_at_100 = ''
+beam_pixels = ('', '')
+if form_started:
+    for key in ('h', 'i', 'tab', 'spc'):
+        press(key)
+    time.sleep(0.5)
+    click_at(*place['radio-large'])
+    for step in range(3):
+        click_at(*place['scroll-arrow'])
+    click_at(*place['swatch'])
+    # Above and left of the click, where the pointer is not drawn.
+    swatch_x, swatch_y = place['swatch'][0] - 10, place['swatch'][1] - 10
+    swatch = take_screen()(swatch_x, swatch_y)
+    press('alt-r')
+    press('alt-n')
+    press('x')
+    time.sleep(0.5)
+    # Over the edit box (at the right of its text) the pointer is the
+    # text beam: its stem, 7 pixels above the hotspot, black either side
+    # of the middle.
+    beam_x, beam_y = place['edit-name']
+    point_tablet_at(beam_x, beam_y)
+    time.sleep(0.5)
+    pixel = take_screen()
+    beam_pixels = (pixel(beam_x - 1, beam_y - 7), pixel(beam_x + 1, beam_y - 7))
+    type_on_serial(b'displayscale 150\r')
+    time.sleep(2)
+    # The window's place scales with the display, so everything in it is
+    # at 1.5 times its pixel place.
+    swatch_at_150 = take_screen()(swatch_x * 3 // 2, swatch_y * 3 // 2)
+    type_on_serial(b'displayscale 100\r')
+    time.sleep(2)
+    swatch_at_100 = take_screen()(swatch_x, swatch_y)
+    press('ret')
+    time.sleep(1)
+checks.append(('pointer shapes: the text beam over an edit box', beam_pixels == ('000000', '000000')))
 type_on_serial(b'cat /tmp/c.log; kill %1; wait; m=DONE; echo CONTROLS $m\r')
-controls_ok = wait_for('CONTROLS DONE', 15)
+controls_ok = form_started and wait_for('CONTROLS DONE', 15)
+log_from_here = bytes(received[received.rfind(b'FORM $m'):])
 checks.append(('controls: edit box, check box, radio button, scroll bar, default button',
-               controls_ok and b'edit hi' in received and b'check 1' in received and
-               b'radio Large' in received and b'scroll 3' in received and b'clicked OK' in received))
+               controls_ok and b'edit hi' in log_from_here and b'check 1' in log_from_here and
+               b'radio Large' in log_from_here and b'scroll 3' in log_from_here and b'clicked OK' in log_from_here))
 checks.append(('controls: mnemonics (Alt+R on the check box, Alt+N on the label)',
-               controls_ok and b'check 0' in received and b'edit hix' in received))
+               controls_ok and b'check 0' in log_from_here and b'edit hix' in log_from_here))
 checks.append(('controls: a control of the program\'s own, and its posted message',
-               b'swatch 1' in received and swatch == '30a040'))
+               b'swatch 1' in log_from_here and swatch == '30a040'))
 checks.append(('display server: the scale changed to 150% and back, the window laid out again',
-               b'scale 150%, 150 DPI' in received and b'scale 150 540 450' in received and
-               b'scale 100 360 300' in received and swatch_at_150 == '30a040' and swatch_at_100 == '30a040'))
+               b'scale 150%, 150 DPI' in log_from_here and b'scale 150 1140 735' in log_from_here and
+               b'scale 100 760 490' in log_from_here and swatch_at_150 == '30a040' and swatch_at_100 == '30a040'))
 
 # A program started while the scale is 150% lays its controls out for
-# its whole client area (180,120, 540x450 pixels): the status bar runs
-# along its bottom, in the face colour, not black.
+# its whole client area (90,60, 1140x735 pixels): the status bar runs
+# along its bottom, in the face colour, not black (at the right of its
+# second panel's text).
 type_on_serial(b'displayserver &\r')
 wait_for('displayserver: ready', 20)
-type_on_serial(b'displayscale 150; controlsdemo > /tmp/c150.log &\r')
+type_on_serial(b'displayscale 150; controlgallery > /tmp/c150.log &\r')
 time.sleep(3)
+status_at_150 = gallery_places('/tmp/c150.log', 'AT150').get('status')
 pixel = take_screen()
-checks.append(('controls: a program started at 150% fills its window', pixel(700, 556) == 'cbc6bd'))
+checks.append(('controls: a program started at 150% fills its window',
+               status_at_150 is not None and status_at_150[1] > 700 and pixel(900, status_at_150[1]) == 'cbc6bd'))
 type_on_serial(b'kill %2 %1 2>/dev/null; wait; m=DONE; echo STARTED-AT-150 $m\r')
 wait_for('STARTED-AT-150 DONE', 15)
 
-# The rest of the controls (controlstour), which prints where its
-# controls are: a toolbar toggle, a list box, a combo box's dropped
-# list, a menu bar's menu and a message box (Help > About, Enter), an
+# The rest of the controls (controlgallery's other pages; it prints
+# where its controls are and "page ID" for each page shown): a toolbar
+# toggle, a menu bar's menu and a message box (Help > About, Enter), an
 # accelerator's message box (Ctrl+M, Escape), the menus from the
-# keyboard (Alt+H then Enter; Alt+H then A; F10, Right, Down, Enter;
-# Alt alone, Right, Down, Enter: About each time), the tab control, the
-# clipboard (Ctrl+A and Ctrl+C in one edit box, Ctrl+V in another, Paste
-# from the context menu, lines pasted into the multi-line edit box), the
-# tree view (a click, Right, Down) and the list view (a row, a header,
-# sorting by a header as numbers, a click, a Ctrl+click and a
-# Shift+click, then large icons), the pickers (a checked list box item
-# toggled with Space, a numeric up/down box stepped by the wheel, a date
-# picked from the date picker's calendar), and layout without positions
-# (the Layout page: the window resized by its corner, 60 wider and 40
-# taller, moves the button anchored to the bottom right of the page by
-# as much). The message boxes are owned by the
-# window: a click on its title bar while one is open changes nothing in
-# its client area (the box stays above it) and leaves its title bar
-# inactive (it is disabled), and Enter still goes to the box.
+# keyboard (Alt+H then Enter; Alt+H then A; F10, Right twice, Down,
+# Enter; Alt alone, Right twice, Down, Enter: About each time), a split
+# button's menu, the clipboard (Ctrl+A and Ctrl+C in one edit box,
+# Ctrl+V in another, Paste from the context menu, lines pasted into the
+# multi-line edit box), a list box and a combo box's dropped list, a
+# checked list box item toggled with Space, the tree view (a click on
+# System, open with its folders shown: Right to its first, bin, Down to
+# lib) and the list view (a row, a header, sorting by a header
+# as numbers, a click, a Ctrl+click and a Shift+click, then large
+# icons), a numeric up/down box stepped by the wheel, a date picked from
+# the date picker's calendar, and layout without positions (the Layout
+# page: the window resized by its corner, 60 wider and 40 taller, moves
+# the button anchored to the bottom right of its bar by as much). The
+# message boxes are owned by the window: a click on its title bar while
+# one is open changes nothing in its client area (the box stays above
+# it) and leaves its title bar inactive (it is disabled), and Enter
+# still goes to the box.
 def client_area_of_tour(pixel):
-    # Every fourth pixel of the window's client area (60,40, 480x360).
+    # Every fourth pixel of the top left of the window's client area
+    # (60,40, 760x490).
     return [pixel(x, y) for x in range(60, 540, 4) for y in range(40, 400, 4)]
 
 
@@ -1226,28 +1269,17 @@ def caret_pixels_at(x, y):
 
 hint_pixels = []
 picture_pixels = ('', '')
-def places():
-    return {match.group(1).decode(): (int(match.group(2)), int(match.group(3)))
-            for match in re.finditer(rb'place (\S+) (\d+) (\d+)', bytes(received))}
-
-
 type_on_serial(b'displayserver &\r')
 wait_for('displayserver: ready', 20)
-type_on_serial(b'controlstour > /tmp/t.log &\r')
+type_on_serial(b'controlgallery > /tmp/t.log &\r')
 time.sleep(3)
-type_on_serial(b'm=DONE; cat /tmp/t.log; echo PLACES $m\r')
-wait_for('PLACES DONE', 10)
-place = places()
-tour_started = all(name in place for name in ('help', 'bold', 'text-tab', 'tree-tab', 'details-tab', 'list-item-3',
-                                               'combo', 'combo-second'))
+place = gallery_places('/tmp/t.log', 'PLACES')
+tour_started = all(name in place for name in ('help', 'menu-file', 'bold', 'status', 'nav-buttons', 'nav-lists'))
 icon_pixels = []
 anchored_before = None
 anchored_after = None
 if tour_started:
     click_at(*place['bold'])
-    click_at(*place['list-item-3'])
-    click_at(*place['combo'])
-    click_at(*place['combo-second'])
     # Moving between the menu bar's menus with the mouse: File, then
     # Help, then File again (each press on another heading switches),
     # File's own heading closes it, File opens again and a press outside
@@ -1255,7 +1287,7 @@ if tour_started:
     # outside it was once freed while the menu bar still pointed at it,
     # so the next press on a heading crashed the program.
     menus_from = len(received)
-    file_heading = (place['help'][0] - 35, place['help'][1])
+    file_heading = place['menu-file']
     for heading in (file_heading, place['help'], file_heading, file_heading, file_heading):
         click_at(*heading)
         time.sleep(0.3)
@@ -1278,17 +1310,24 @@ if tour_started:
     time.sleep(1)
     press('esc')
     time.sleep(0.8)
+    # The menu bar has File, View and Help: Help is two to the right.
+    for keys in (('alt-h', 'ret'), ('alt-h', 'a'), ('f10', 'right', 'right', 'down', 'ret'),
+                 ('alt', 'right', 'right', 'down', 'ret')):
+        for key in keys:
+            press(key)
+            time.sleep(0.3)
+        time.sleep(1)
+        press('ret')
+        time.sleep(0.8)
     # The split button's arrow opens its menu; its second item.
+    place = show_gallery_page('/tmp/t.log', 'buttons', 'buttons', 'BUTTONS')
     if 'split-arrow' in place and 'split-menu-2' in place:
         click_at(*place['split-arrow'])
         time.sleep(0.5)
         click_at(*place['split-menu-2'])
         time.sleep(0.5)
-    click_at(*place['text-tab'])
-    type_on_serial(b'm=DONE; cat /tmp/t.log; echo TEXT $m\r')
-    wait_for('TEXT DONE', 10)
-    place = places()
-    if all(name in place for name in ('copy-box', 'paste-box', 'text-edit')):
+    place = show_gallery_page('/tmp/t.log', 'text', 'editboxes', 'EDITBOXES')
+    if all(name in place for name in ('copy-box', 'paste-box')):
         click_at(*place['copy-box'])
         press('ctrl-a')
         press('ctrl-c')
@@ -1300,34 +1339,32 @@ if tour_started:
         # padding).
         right_click_at(*place['paste-box'])
         click_at(place['paste-box'][0] + 30, place['paste-box'][1] + 5 + 2 * 24 + 12)
-        # Three lines copied from the multi-line edit box and pasted at
-        # the end of its last line: five lines.
+    # Three lines copied from the multi-line edit box and pasted at the
+    # end of its last line: five lines.
+    place = show_gallery_page('/tmp/t.log', 'text', 'text', 'TEXT')
+    if 'text-edit' in place:
         click_at(*place['text-edit'])
         press('ctrl-a')
         press('ctrl-c')
         press('end')
         press('ctrl-v')
         time.sleep(0.5)
-    for keys in (('alt-h', 'ret'), ('alt-h', 'a'), ('f10', 'right', 'down', 'ret'),
-                 ('alt', 'right', 'down', 'ret')):
-        for key in keys:
-            press(key)
-            time.sleep(0.3)
-        time.sleep(1)
-        press('ret')
-        time.sleep(0.8)
-    click_at(*place['tree-tab'])
-    type_on_serial(b'm=DONE; cat /tmp/t.log; echo TREE $m\r')
-    wait_for('TREE DONE', 10)
-    place = places()
+    # The List boxes page: a list box's third item, the combo box's
+    # dropped list, an item of the checked list box picked by a click on
+    # its text and toggled with Space.
+    place = show_gallery_page('/tmp/t.log', 'lists', 'listboxes', 'LISTBOXES')
+    if all(name in place for name in ('list-item-3', 'combo', 'combo-second', 'checked-item-2')):
+        click_at(*place['list-item-3'])
+        click_at(*place['combo'])
+        click_at(*place['combo-second'])
+        click_at(*place['checked-item-2'])
+        press('spc')
+    place = show_gallery_page('/tmp/t.log', 'lists', 'trees', 'TREE')
     if 'tree-line-1' in place:
         click_at(*place['tree-line-1'])
-    press('right')
-    press('down')
-    click_at(*place['details-tab'])
-    type_on_serial(b'm=DONE; cat /tmp/t.log; echo DETAILS $m\r')
-    wait_for('DETAILS DONE', 10)
-    place = places()
+        press('right')
+        press('down')
+    place = show_gallery_page('/tmp/t.log', 'lists', 'listviews', 'DETAILS')
     if 'details-row-2' in place:
         click_at(*place['details-row-2'])
     if 'details-header-1' in place:
@@ -1338,63 +1375,50 @@ if tour_started:
         click_holding('ctrl', *place['details-row-3'])
         click_holding('shift', *place['details-row-2'])
         click_at(*place['large-icons'])
-        type_on_serial(b'm=DONE; cat /tmp/t.log; echo ICONS $m\r')
-        wait_for('ICONS DONE', 10)
-        place = places()
+        place = gallery_places('/tmp/t.log', 'ICONS')
         if 'details-icon-1' in place:
             icon_x, icon_y = place['details-icon-1']
             pixel = take_screen()
             icon_pixels = [pixel(x, y) for x in range(icon_x - 8, icon_x + 9) for y in range(icon_y - 8, icon_y + 9)]
-    # The Pickers page: an item of the checked list box picked by a click
-    # on its text and toggled with Space, the numeric up/down box stepped
-    # by the wheel (a PS/2 notch, the pointer resting on the box), and a
-    # day picked from the date picker's dropped calendar (a pop-up, whose
-    # 20th the tour says where it is when it drops).
-    click_at(*place['pickers-tab'])
-    type_on_serial(b'm=DONE; cat /tmp/t.log; echo PICKERS $m\r')
-    wait_for('PICKERS DONE', 10)
-    place = places()
-    if all(name in place for name in ('checked-item-2', 'quantity', 'date-button')):
-        click_at(*place['checked-item-2'])
-        press('spc')
+    # The numeric up/down box stepped by the wheel (a PS/2 notch, the
+    # pointer resting on the box), and a day picked from the date
+    # picker's dropped calendar (a pop-up, whose 20th the gallery says
+    # where it is when it drops).
+    place = show_gallery_page('/tmp/t.log', 'ranges', 'ranges', 'RANGES')
+    if 'quantity' in place:
         point_tablet_at(*place['quantity'])
         move_ps2_mouse('mouse_move 0 0 1\n')
         time.sleep(0.5)
+    place = show_gallery_page('/tmp/t.log', 'ranges', 'dates', 'DATES')
+    if 'date-button' in place:
         click_at(*place['date-button'])
         time.sleep(1)
-        type_on_serial(b'm=DONE; cat /tmp/t.log; echo DROPPED $m\r')
-        wait_for('DROPPED DONE', 10)
-        place = places()
+        place = gallery_places('/tmp/t.log', 'DROPPED')
         if 'calendar-day-20' in place:
             click_at(*place['calendar-day-20'])
     # Hints, timers and pictures: the pointer resting on the Bold button
     # shows its hint (two lines, in a tooltip above it); the Pictures
-    # page's timer ticks; its picture box shows the animation the tour
-    # wrote and read back, zoomed: its blue frame, and the page through
-    # its transparent middle.
-    if 'pictures-tab' in place:
-        bold_x, bold_y = place['bold']
-        point_tablet_at(bold_x, bold_y)
-        time.sleep(1.5)
+    # page's timer ticks; its picture box shows the animation the
+    # gallery wrote and read back, zoomed: its blue frame, and the page
+    # through its transparent middle.
+    bold_x, bold_y = place['bold']
+    point_tablet_at(bold_x, bold_y)
+    time.sleep(1.5)
+    pixel = take_screen()
+    hint_pixels = [pixel(x, y) for x in range(bold_x - 40, bold_x + 41, 2) for y in range(bold_y - 60, bold_y - 8, 2)]
+    place = show_gallery_page('/tmp/t.log', 'pictures', 'pictures', 'PICTURES')
+    if all(name in place for name in ('picture-border', 'picture-inside')):
+        # (The pointer off the picture, so no hint covers it.)
+        point_tablet_at(80, 30)
+        time.sleep(0.8)
         pixel = take_screen()
-        hint_pixels = [pixel(x, y) for x in range(bold_x - 40, bold_x + 41, 2) for y in range(bold_y - 60, bold_y - 8, 2)]
-        click_at(*place['pictures-tab'])
-        type_on_serial(b'm=DONE; cat /tmp/t.log; echo PICTURES $m\r')
-        wait_for('PICTURES DONE', 10)
-        place = places()
-        if all(name in place for name in ('picture-border', 'picture-inside')):
-            # (The pointer off the picture, so no hint covers it.)
-            point_tablet_at(80, 30)
-            time.sleep(0.8)
-            pixel = take_screen()
-            picture_pixels = (pixel(*place['picture-border']), pixel(*place['picture-inside']))
-    # The caret, in the empty edit box on the Text page: while the window
-    # is active it blinks (dark pixels at the left of the box in some
-    # quick screen dumps and not in others); while a message box is
+        picture_pixels = (pixel(*place['picture-border']), pixel(*place['picture-inside']))
+    # The caret, in the empty edit box on the Edit boxes page: while the
+    # window is active it blinks (dark pixels at the left of the box in
+    # some quick screen dumps and not in others); while a message box is
     # active instead (Ctrl+M) the window shows no caret at all.
-    if all(name in place for name in ('text-tab', 'caret-box', 'caret-box-inside')):
-        click_at(*place['text-tab'])
-        time.sleep(0.5)
+    place = show_gallery_page('/tmp/t.log', 'text', 'editboxes', 'CARET')
+    if all(name in place for name in ('caret-box', 'caret-box-inside')):
         click_at(*place['caret-box'])
         point_tablet_at(80, 30)
         time.sleep(0.3)
@@ -1414,102 +1438,100 @@ if tour_started:
     # taskbar, and scrolls: End picks the last item, the wheel scrolls
     # (a press in its middle then picks an item further down than the
     # one there when it opened).
-    if 'status' in place:
-        long_from = len(received)
-        right_click_at(*place['status'])
-        time.sleep(1)
-        press('end')
+    long_from = len(received)
+    right_click_at(*place['status'])
+    time.sleep(1)
+    press('end')
+    time.sleep(0.3)
+    press('ret')
+    time.sleep(0.5)
+    right_click_at(*place['status'])
+    time.sleep(1)
+    place = gallery_places('/tmp/t.log', 'LONG')
+    opened = re.findall(rb'long-menu (-?\d+) (-?\d+) (\d) (\d+)', bytes(received[long_from:]))
+    if opened and 'long-menu-middle' in place:
+        long_menu_opened = tuple(int(value) for value in opened[-1])
+        point_tablet_at(*place['long-menu-middle'])
         time.sleep(0.3)
-        press('ret')
+        move_ps2_mouse('mouse_move 0 0 -1\n')
+        move_ps2_mouse('mouse_move 0 0 -1\n')
         time.sleep(0.5)
-        right_click_at(*place['status'])
-        time.sleep(1)
-        type_on_serial(b'm=DONE; cat /tmp/t.log; echo LONG $m\r')
-        wait_for('LONG DONE', 10)
-        place = places()
-        opened = re.findall(rb'long-menu (-?\d+) (-?\d+) (\d) (\d+)', bytes(received[long_from:]))
-        if opened and 'long-menu-middle' in place:
-            long_menu_opened = tuple(int(value) for value in opened[-1])
-            point_tablet_at(*place['long-menu-middle'])
-            time.sleep(0.3)
-            move_ps2_mouse('mouse_move 0 0 -1\n')
-            move_ps2_mouse('mouse_move 0 0 -1\n')
-            time.sleep(0.5)
-            click_at(*place['long-menu-middle'])
-            time.sleep(0.5)
-        else:
-            press('esc')
+        click_at(*place['long-menu-middle'])
+        time.sleep(0.5)
+    else:
+        press('esc')
     # The Layout page, then the window's bottom right corner (its client
-    # area ends at 540,400; the frame is 4 wide) dragged 60 right and 40
-    # down: the tour says where the anchored button is each time.
-    if 'layout-tab' in place:
-        click_at(*place['layout-tab'])
-        type_on_serial(b'm=DONE; cat /tmp/t.log; echo LAYOUT $m\r')
-        wait_for('LAYOUT DONE', 10)
-        anchored_before = places().get('anchored-apply')
-        drag(542, 402, 602, 442)
+    # area ends at window-corner; the frame is 4 wide) dragged 60 right
+    # and 40 down: the gallery says where the anchored button is each
+    # time.
+    place = show_gallery_page('/tmp/t.log', 'containers', 'layout', 'LAYOUT')
+    if 'anchored-apply' in place and 'window-corner' in place:
+        anchored_before = place['anchored-apply']
+        corner_x, corner_y = place['window-corner']
+        drag(corner_x + 2, corner_y + 2, corner_x + 62, corner_y + 42)
         time.sleep(1)
-        type_on_serial(b'm=DONE; cat /tmp/t.log; echo RESIZED $m\r')
-        wait_for('RESIZED DONE', 10)
-        anchored_after = places().get('anchored-apply')
+        anchored_after = gallery_places('/tmp/t.log', 'RESIZED').get('anchored-apply')
 type_on_serial(b'm=DONE; cat /tmp/t.log; kill %1; wait; echo TOUR $m\r')
 tour_ok = tour_started and wait_for('TOUR DONE', 15)
 log_from_here = bytes(received[received.rfind(b'TOUR $m'):])
-checks.append(('controls tour: toolbar, list box, combo box', tour_ok and b'toolbar Bold 1' in log_from_here and
+checks.append(('control gallery: toolbar, list box, combo box', tour_ok and b'toolbar Bold 1' in log_from_here and
                b'list Item 3' in log_from_here and b'combo Second' in log_from_here))
-checks.append(('controls tour: menu, message box, accelerator', tour_ok and b'menu About' in log_from_here and
+checks.append(('control gallery: menu, message box, accelerator', tour_ok and b'menu About' in log_from_here and
                b'answer 1' in log_from_here and b'answer 2' in log_from_here))
-checks.append(('controls tour: switching menus with the mouse, closing one by a press outside',
+checks.append(('control gallery: switching menus with the mouse, closing one by a press outside',
                tour_ok and menus_survived and b'menu About' in log_from_here))
-checks.append(('controls tour: menus from the keyboard (Alt+H, a mnemonic letter, F10, Alt alone)',
+checks.append(('control gallery: menus from the keyboard (Alt+H, a mnemonic letter, F10, Alt alone)',
                tour_ok and log_from_here.count(b'menu About') == 5 and log_from_here.count(b'answer 1') == 5))
 checks.append(('owned windows: a message box stays above its disabled owner and keeps the keyboard',
                tour_ok and owned_box_above and b'answer 1' in log_from_here))
-checks.append(('controls tour: tabs, tree view, list view', tour_ok and b'page 2' in log_from_here and
-               b'tree System' in log_from_here and b'tree lib' in log_from_here and b'page 3' in log_from_here and
+checks.append(('control gallery: categories and pages, tree view, list view',
+               tour_ok and b'page trees' in log_from_here and b'tree bin' in log_from_here and
+               b'tree lib' in log_from_here and b'page listviews' in log_from_here and
                b'row picture.bmp' in log_from_here and b'column 0' in log_from_here))
-checks.append(('controls tour: clipboard keys and context menu in edit boxes',
+checks.append(('control gallery: clipboard keys and context menu in edit boxes',
                tour_ok and re.search(rb'pasted copy me\r?\n', log_from_here) is not None and
                b'pasted copy mecopy me' in log_from_here and b'edit 5' in log_from_here))
-checks.append(('controls tour: list view sorted by a header (as numbers)',
-               tour_ok and b'column 1' in log_from_here and b'order notes.txt,tour,picture.bmp' in log_from_here))
-checks.append(('controls tour: list view selection with Ctrl+click and Shift+click',
+checks.append(('control gallery: list view sorted by a header (as numbers)',
+               tour_ok and b'column 1' in log_from_here and b'order notes.txt,gallery,picture.bmp' in log_from_here))
+checks.append(('control gallery: list view selection with Ctrl+click and Shift+click',
                tour_ok and b'selected notes.txt,picture.bmp' in log_from_here and
-               b'selected tour,picture.bmp' in log_from_here))
+               b'selected gallery,picture.bmp' in log_from_here))
 # The document icon's lines of text are blue.
-checks.append(('controls tour: list view large icons',
+checks.append(('control gallery: list view large icons',
                tour_ok and b'view 3' in log_from_here and any(is_blue(colour, 60) for colour in icon_pixels)))
-checks.append(('controls tour: checked list box (Space), numeric up/down (the wheel), a date from the calendar pop-up',
+checks.append(('control gallery: checked list box (Space), numeric up/down (the wheel), a date from the calendar pop-up',
                tour_ok and b'checked Pears 1' in log_from_here and
                (b'quantity 6' in log_from_here or b'quantity 4' in log_from_here) and
                b'date 2026-11-20' in log_from_here))
-checks.append(('controls tour: a hint shows when the pointer rests on a control (two lines, in a tooltip)',
+checks.append(('control gallery: a hint shows when the pointer rests on a control (two lines, in a tooltip)',
                tour_ok and b'hint Bold / Makes the text bold (stays down)' in log_from_here and
                'f4efd8' in hint_pixels))
-checks.append(('controls tour: a timer ticks', tour_ok and b'tick 3' in log_from_here))
-checks.append(('controls tour: the caret blinks in a focused edit box (shown, hidden, shown again)',
+checks.append(('control gallery: a timer ticks', tour_ok and b'tick 3' in log_from_here))
+checks.append(('control gallery: the caret blinks in a focused edit box (shown, hidden, shown again)',
                len(caret_while_active) == 12 and min(caret_while_active) >= 0 and
                sum(1 for before, after in zip(caret_while_active, caret_while_active[1:])
                    if (before > 0) != (after > 0)) >= 2))
-checks.append(('controls tour: no caret in a window that is not active',
+checks.append(('control gallery: no caret in a window that is not active',
                len(caret_while_inactive) == 6 and all(count == 0 for count in caret_while_inactive)))
-checks.append(('controls tour: a 60-item menu stays on the screen above the taskbar and scrolls',
+checks.append(('control gallery: a 60-item menu stays on the screen above the taskbar and scrolls',
                long_menu_opened is not None and long_menu_opened[0] >= 0 and long_menu_opened[1] <= 800 and
                long_menu_opened[2] == 1))
 long_chosen = [int(number) for number in re.findall(rb'long Item (\d+)', log_from_here)]
-checks.append(('controls tour: End picks a long menu\'s last item, the wheel scrolls it',
+checks.append(('control gallery: End picks a long menu\'s last item, the wheel scrolls it',
                tour_ok and long_menu_opened is not None and len(long_chosen) >= 2 and long_chosen[0] == 60 and
                long_chosen[1] > long_menu_opened[3]))
-checks.append(('controls tour: a split button\'s arrow opens its menu',
+checks.append(('control gallery: a split button\'s arrow opens its menu',
                tour_ok and b'looks Second choice' in log_from_here))
-checks.append(('controls tour: a picture box shows an animation read from a file, transparent in its middle',
+checks.append(('control gallery: a picture box shows an animation read from a file, transparent in its middle',
                tour_ok and b'picture 12' in log_from_here and picture_pixels == ('3060c0', 'cbc6bd')))
-checks.append(('controls tour: a button anchored to the bottom right follows the corner of a resized window',
+checks.append(('control gallery: a button anchored to the bottom right follows the corner of a resized window',
                tour_ok and anchored_before is not None and anchored_after is not None and
                anchored_after == (anchored_before[0] + 60, anchored_before[1] + 40)))
 
-# The common dialogs (dialogtour), which prints where the controls of
-# each dialog are when it appears: the open dialog (a click on /etc and
+# The common dialogs (controlgallery started on its File dialogs page,
+# which it names on its command line; its Common dialogs page beside
+# it), which prints where the controls of each dialog are when it
+# appears: the open dialog (a click on /etc and
 # Enter opens it, a click on passwd and OK takes it), the save dialog
 # (a name typed and Enter; then an existing file, whose replacement is
 # refused, and Escape), the colour dialog (a basic colour, OK), the
@@ -1521,18 +1543,17 @@ checks.append(('controls tour: a button anchored to the bottom right follows the
 type_on_serial(b'mkdir -p /tmp/typed\r')
 type_on_serial(b'displayserver &\r')
 wait_for('displayserver: ready', 20)
-type_on_serial(b'dialogtour > /tmp/d.log &\r')
+type_on_serial(b'controlgallery filedialogs > /tmp/d.log &\r')
 time.sleep(3)
 
 
 def dialog_places(marker):
-    type_and_wait_for_marker(b'm=DONE; cat /tmp/d.log; echo ' + marker.encode() + b' $m\r', marker, 10)
-    return places()
+    return gallery_places('/tmp/d.log', marker)
 
 
 place = dialog_places('DIALOGS')
-dialogs_started = all(name in place for name in ('open-button', 'save-button', 'color-button', 'font-button',
-                                                  'folder-button'))
+dialogs_started = all(name in place for name in ('open-button', 'save-button', 'folder-button',
+                                                  'tab-commondialogs'))
 dialog_refreshed = False
 if dialogs_started:
     click_at(*place['open-button'])
@@ -1574,22 +1595,6 @@ if dialogs_started:
     time.sleep(0.8)
     press('esc')
     time.sleep(0.8)
-    click_at(*place['color-button'])
-    time.sleep(1)
-    place = dialog_places('COLOR')
-    # Basic colour 18 is green (00FF00).
-    if 'color-18' in place:
-        click_at(*place['color-18'])
-        click_at(*place['color-ok'])
-    time.sleep(1)
-    click_at(*place['font-button'])
-    time.sleep(1)
-    place = dialog_places('FONT')
-    if 'size-11' in place and 'style-Bold' in place:
-        click_at(*place['size-11'])
-        click_at(*place['style-Bold'])
-        click_at(*place['font-ok'])
-    time.sleep(1)
     click_at(*place['folder-button'])
     time.sleep(1)
     place = dialog_places('BROWSE')
@@ -1605,6 +1610,25 @@ if dialogs_started:
     time.sleep(1)
     type_on_keyboard('typed')
     press('ret')
+    time.sleep(1)
+    click_at(*place['tab-commondialogs'])
+    time.sleep(0.8)
+    place = dialog_places('COMMON')
+    click_at(*place['color-button'])
+    time.sleep(1)
+    place = dialog_places('COLOR')
+    # Basic colour 18 is green (00FF00).
+    if 'color-18' in place:
+        click_at(*place['color-18'])
+        click_at(*place['color-ok'])
+    time.sleep(1)
+    click_at(*place['font-button'])
+    time.sleep(1)
+    place = dialog_places('FONT')
+    if 'size-11' in place and 'style-Bold' in place:
+        click_at(*place['size-11'])
+        click_at(*place['style-Bold'])
+        click_at(*place['font-ok'])
     time.sleep(1)
     click_at(*place['page-setup-button'])
     time.sleep(1)
@@ -1644,23 +1668,23 @@ checks.append(('common dialogs: choose a colour and a font',
 checks.append(('common dialogs: page setup (landscape) and print (a page range, copies collated)',
                dialogs_ok and b'page-setup letter landscape 72 54 72 54' in log_from_here and
                b'print Save-as-PDF 2,3,2,3 2 yes no' in log_from_here))
-# Window icons: dialogtour names its window's icon (app-dialogs), drawn
+# Window icons: controlgallery names its window's icon (app-components), drawn
 # at the left of its title bar (16 pixels, 3 right of the client area's
 # left and 20 above its top); the open dialog, owned by it, names none
 # and shows its owner's: the opaque pixels of the two icons are alike
 # (the owner's bar is inactive, the dialog's active, so only the icon's
-# own pixels match), and the owner's has the white of its little
-# windows, which the plain navy bar has not.
+# own pixels match), and the owner's has the red and gold of its
+# blocks, which neither title bar has.
 def title_icon_pixels(screen, client):
     left, top = client[0] + 3, client[1] - 20
     return [screen(x, y) for y in range(top, top + 16) for x in range(left, left + 16)]
 
 
-if dialogs_started and 'tour-client' in place and 'dialog-client' in place:
-    owner_icon = title_icon_pixels(open_screen, place['tour-client'])
+if dialogs_started and 'gallery-client' in place and 'dialog-client' in place:
+    owner_icon = title_icon_pixels(open_screen, place['gallery-client'])
     dialog_icon = title_icon_pixels(open_screen, place['dialog-client'])
     alike = sum(1 for a, b in zip(owner_icon, dialog_icon) if a == b)
-    owner_has_icon = any(len(colour) == 6 and all(int(colour[i:i + 2], 16) >= 0xdc for i in (0, 2, 4))
+    owner_has_icon = any(len(colour) == 6 and int(colour[0:2], 16) >= 0xa0 and int(colour[4:6], 16) <= 0x80
                          for colour in owner_icon)
 else:
     alike, owner_has_icon = 0, False
@@ -2642,7 +2666,7 @@ checks.append(('terminal: the next window starts at the size the last one closed
 # (1280x738: the work area less the title bar), and its button's window
 # menu (Shift+right click) restores it. A new window low on the screen
 # is moved into the work area. A double click on an icon starts
-# controlstour, whose button's program menu (a right click) closes it; the Start menu starts dialogtour, and its Shut down
+# controlgallery, whose button's program menu (a right click) closes it; the Start menu starts it again, and its Shut down
 # asks first (Escape says no). The pointer resting on wintest's icon
 # shows its tooltip; when wintest ends, its icon and button go.
 def colour_near(colour, expected, tolerance):
@@ -2714,7 +2738,7 @@ first = take_screen()
 second = take_screen('video1')
 place = shell_places('SHELL')
 shell_log = log_since('SHELL $m')
-shell_started = all(name in place for name in ('start', 'icon-controlstour', 'clock', 'notification-1'))
+shell_started = all(name in place for name in ('start', 'icon-controlgallery', 'clock', 'notification-1'))
 checks.append(('desktop: wallpaper on both displays, the taskbar along the bottom of the first',
                shell_started and colour_near(first(640, 4), '0f2c42', 4) and colour_near(second(500, 4), '0f2c42', 4) and
                first(640, 785) == 'cbc6bd' and second(500, 785) != 'cbc6bd'))
@@ -2791,15 +2815,15 @@ if 'task-First' in place:
         click_at(*place['context-minimize'])
         time.sleep(1)
 place = shell_places('ICONS-UNCOVERED')
-if 'icon-controlstour' in place:
-    double_click_at(*place['icon-controlstour'])
-    wait_for_shell_log(['place help', 'place task-Controls-tour'], 30)
+if 'icon-controlgallery' in place:
+    double_click_at(*place['icon-controlgallery'])
+    wait_for_shell_log(['place help', 'place task-Control-Gallery'], 30)
 place = shell_places('TOUR')
 tour_log = log_since('ICONS $m')
 checks.append(('desktop: a double click on an icon starts its program',
-               b'started controlstour' in tour_log and b'place help' in tour_log and
-               re.search(rb'task \d+ active Controls tour', tour_log) is not None))
-# Window icons: controlstour names its icon (app-components: red, gold,
+               b'started controlgallery' in tour_log and b'place help' in tour_log and
+               re.search(rb'task \d+ active Control Gallery', tour_log) is not None))
+# Window icons: controlgallery names its icon (app-components: red, gold,
 # blue and green blocks); the desktop hears it ("task-icon N
 # app-components") and draws it on the window's button, and the display
 # server at the left of its title bar (its client area at 60,40: the
@@ -2812,13 +2836,13 @@ def is_red(colour):
 
 tour_screen = take_screen()
 title_icon_red = any(is_red(tour_screen(x, y)) for x in range(63, 79) for y in range(20, 36))
-button_icon_red = 'task-icon-Controls-tour' in place and \
-    any(is_red(colour) for colour in near_pixels(tour_screen, *place['task-icon-Controls-tour'], 8))
+button_icon_red = 'task-icon-Control-Gallery' in place and \
+    any(is_red(colour) for colour in near_pixels(tour_screen, *place['task-icon-Control-Gallery'], 8))
 checks.append(('window icons: a program\'s icon in its title bar and on its taskbar button',
                re.search(rb'task-icon \d+ app-components', tour_log) is not None and title_icon_red and
                button_icon_red))
-if 'task-Controls-tour' in place:
-    right_click_at(*place['task-Controls-tour'])
+if 'task-Control-Gallery' in place:
+    right_click_at(*place['task-Control-Gallery'])
     wait_for_shell_log(['place menu-close-window'], 10)
     place = shell_places('TOURMENU')
     if 'menu-close-window' in place:
@@ -2829,7 +2853,8 @@ checks.append(('desktop: a taskbar button\'s program menu closes its window',
                b'program-menu-chose close window' in log_since('TOUR $m') and
                re.search(rb'task-gone \d+', log_since('TOURMENU $m')) is not None))
 # The programs are in All Programs, in a folder for each category: the
-# Dialogs tour in Development's.
+# Control Gallery in Development's. (The shell's log is read whole each
+# time: the gallery started again is a second "started controlgallery".)
 if 'start' in place:
     click_at(*place['start'])
     place = shell_places('START')
@@ -2839,14 +2864,18 @@ if 'start' in place:
     if 'start-category-development' in place:
         click_at(*place['start-category-development'])
         place = shell_places('SUBMENU')
-    if 'start-dialogtour' in place:
-        click_at(*place['start-dialogtour'])
-        wait_for_shell_log(['place open-button', 'place task-Dialog-tour'], 30)
+    if 'start-controlgallery' in place:
+        click_at(*place['start-controlgallery'])
+        for attempt in range(30):
+            if shell_log_count('started controlgallery') >= 2 and shell_log_count('place gallery-client ') >= 2:
+                break
+            time.sleep(1)
 place = shell_places('STARTED')
 checks.append(('desktop: the Start menu starts a program from its category\'s folder in All Programs',
                b'place start-category-development' in log_since('CLOSED $m') and
-               b'menu Dialogs tour' in log_since('CLOSED $m') and b'started dialogtour' in log_since('CLOSED $m') and
-               b'place open-button' in log_since('CLOSED $m')))
+               b'menu Control Gallery' in log_since('CLOSED $m') and
+               log_since('STARTED $m').count(b'started controlgallery') == 2 and
+               log_since('STARTED $m').count(b'place gallery-client ') == 2))
 if 'start' in place:
     click_at(*place['start'])
     place = shell_places('SHUTDOWN')
