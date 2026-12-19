@@ -192,7 +192,9 @@ def level_text(value):
         return value
     if value == 0x20:
         return 'space'
-    if value == 0xA0 or value == 0xAD or 0x300 <= value < 0x370 or 0x2000 <= value <= 0x200F or value == 0x202F:
+    # A bare '-' is a level with nothing on it: the hyphen-minus itself is
+    # written by its code point.
+    if value == 0x2D or value == 0xA0 or value == 0xAD or 0x300 <= value < 0x370 or 0x2000 <= value <= 0x200F or value == 0x202F:
         return f'U+{value:04X}'
     return chr(value)
 

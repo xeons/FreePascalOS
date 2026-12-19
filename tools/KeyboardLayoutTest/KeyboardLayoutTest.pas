@@ -251,6 +251,7 @@ var
   Count: Integer;
   Letters: Integer;
   Code: Integer;
+  Minus: Boolean;
 begin
   Count := 0;
   if FindFirst(IncludeTrailingPathDelimiter(LayoutDirectory) + '*.layout', faAnyFile, Search) = 0 then
@@ -271,6 +272,11 @@ begin
           Inc(Letters);
       Expect(Letters >= 20, Format('%s: %d letter keys with Caps Lock', [Name, Letters]));
       Expect(Table.Keys[$39].Levels[0] = $20, Name + ': the space bar types a space');
+      Minus := False;
+      for Code := 0 to High(Table.Keys) do
+        if (Table.Keys[Code].Levels[0] = $2D) or (Table.Keys[Code].Levels[1] = $2D) then
+          Minus := True;
+      Expect(Minus, Name + ': a key types the hyphen-minus');
     until FindNext(Search) <> 0;
     FindClose(Search);
   end;
@@ -286,6 +292,8 @@ var
 begin
   ExpectTyped('us', 'AD01 +AD01 AE01 +AE02 SPCE', 'qQ1@ ');
   ExpectTyped('us', 'CAPS AD01 +AD01 AE01', 'Qq1');
+  ExpectTyped('us', 'AE11 +AE11 AE12', '-_=');
+  ExpectTyped('de', 'AB10 +AB10', '-_');
   ExpectTyped('de', 'AD06 AB01 AE11 +AE11', 'zyß?');
   ExpectTyped('de', '^AD01 *AD01 ^AE08 ^AD03', '@Ω[€');
   ExpectTyped('de', 'AE12 AD03 +AE12 +AD03 TLDE AD07', 'éÈû');
@@ -357,7 +365,8 @@ begin
     'the levels are what they say');
   Expect(Definition.Description = 'x', 'the description defaults to the name');
   Expect(ParseLevelText('ÿ', Value) and (Value = $FF) and (LevelText($FF) = 'ÿ') and
-    (LevelText($2C7 or KeyDeadFlag) = 'dead-caron') and (LevelText($A0) = 'U+00A0'), 'levels as text and back');
+    (LevelText($2C7 or KeyDeadFlag) = 'dead-caron') and (LevelText($A0) = 'U+00A0') and
+    (LevelText($2D) = 'U+002D') and ParseLevelText('U+002D', Value) and (Value = $2D), 'levels as text and back');
 
   AddMemoryFile('based', 'layout based'#10'based-on de'#10'key AD06 y Y'#10'compose dead-acute x U+1E8B'#10 +
     'caps AE11 on');

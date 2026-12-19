@@ -57,6 +57,6 @@ key AB06  n  N  ”  ’
 key AB07  m  M  µ  º
 key AB08  ,  ;  •  ×
 key AB09  .  :  ·  ÷
-key AB10  -  _  -  dead-abovedot
+key AB10  U+002D  _  -  dead-abovedot
 key LSGT  <  >  \  ¦
 key SPCE  space  space

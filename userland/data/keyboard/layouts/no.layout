@@ -57,6 +57,6 @@ key AB06  n  N  ”  ’
 key AB07  m  M  µ  º
 key AB08  ,  ;  dead-cedilla  dead-ogonek
 key AB09  .  :  …  ·
-key AB10  -  _  –  —
+key AB10  U+002D  _  –  —
 key LSGT  <  >  ½  ¾
 key SPCE  space  space

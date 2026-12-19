@@ -306,7 +306,9 @@ begin
     Result := DeadPrefix + DeadKeyNameOf(CodePoint and not LayoutDeadKeyFlag)
   else if CodePoint = $20 then
     Result := 'space'
-  else if (CodePoint < $20) or ((CodePoint >= $7F) and (CodePoint <= $A0)) or (CodePoint = $AD) or
+  { A bare '-' is a level with nothing on it, so the hyphen-minus itself is
+    written by its code point. }
+  else if (CodePoint = $2D) or (CodePoint < $20) or ((CodePoint >= $7F) and (CodePoint <= $A0)) or (CodePoint = $AD) or
           (CodePoint = $202F) or
           ((CodePoint >= $300) and (CodePoint < $370)) or ((CodePoint >= $2000) and (CodePoint <= $200F)) then
     Result := 'U+' + IntToHex(CodePoint, 4)

@@ -22,7 +22,7 @@ key AE07  7  &  ½
 key AE08  8  *  ¾  dead-ogonek
 key AE09  9  (  ‘  dead-breve
 key AE10  0  )  ’  dead-abovering
-key AE11  -  _  ¥
+key AE11  U+002D  _  ¥
 key AE12  =  +  ×  ÷
 key AD01  q  Q  ä  Ä
 key AD02  w  W  å  Å

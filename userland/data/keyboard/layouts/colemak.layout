@@ -22,7 +22,7 @@ key AE07  7  &  ð  Ð
 key AE08  8  *  þ  Þ
 key AE09  9  (  ‘  “
 key AE10  0  )  ’  ”
-key AE11  -  _  –  —
+key AE11  U+002D  _  –  —
 key AE12  =  +  ×  ÷
 key AD01  q  Q  ä  Ä
 key AD02  w  W  å  Å
@@ -58,5 +58,5 @@ key AB07  m  M  dead-macron  ~
 key AB08  ,  <  dead-cedilla  ~
 key AB09  .  >  dead-abovedot  ~
 key AB10  /  ?  ¿  ~
-key LSGT  -  _  –  —
+key LSGT  U+002D  _  –  —
 key SPCE  space  space  space  U+00A0

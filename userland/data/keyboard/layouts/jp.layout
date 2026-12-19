@@ -21,7 +21,7 @@ key AE07  7  '
 key AE08  8  (
 key AE09  9  )
 key AE10  0  ~
-key AE11  -  =
+key AE11  U+002D  =
 key AE12  ^  ~
 key AE13  \  |
 key AD01  q  Q

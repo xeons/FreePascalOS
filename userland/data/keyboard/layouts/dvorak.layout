@@ -46,7 +46,7 @@ key AC07  h  H
 key AC08  t  T
 key AC09  n  N
 key AC10  s  S
-key AC11  -  _
+key AC11  U+002D  _
 key BKSL  \  |
 key AB01  ;  :  dead-ogonek  dead-doubleacute
 key AB02  q  Q

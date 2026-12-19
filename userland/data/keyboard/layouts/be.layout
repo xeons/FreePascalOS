@@ -23,7 +23,7 @@ key AE08  !  8  [  ™
 key AE09  ç  9  {  ±
 key AE10  à  0  }  °
 key AE11  )  °  \  ¿
-key AE12  -  _  dead-cedilla  dead-ogonek
+key AE12  U+002D  _  dead-cedilla  dead-ogonek
 key AD01  a  A  @  Ω
 key AD02  z  Z  ſ  §
 key AD03  e  E  €  ¢

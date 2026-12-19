@@ -41,7 +41,7 @@ its own for them).
 
 **Levels**: up to four, plain, Shift, AltGr (the right Alt) and Shift
 with AltGr. A level is one character (as UTF-8), `U+XXXX`, `space`, `-`
-for nothing, or a dead key: `dead-grave`, `dead-acute`,
+for nothing (the hyphen-minus itself is `U+002D`), or a dead key: `dead-grave`, `dead-acute`,
 `dead-circumflex`, `dead-tilde`, `dead-macron`, `dead-breve`,
 `dead-abovedot`, `dead-diaeresis`, `dead-abovering`,
 `dead-doubleacute`, `dead-caron`, `dead-cedilla`, `dead-ogonek`. Levels
