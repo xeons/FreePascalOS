@@ -54,6 +54,7 @@ uses
   Kernel.ClockWatchdog,
   Firmware.Acpi,
   Firmware.BootFacts,
+  Firmware.UefiRuntime,
   Objects.Events,
   Objects.Semaphores,
   Objects.Timers,
@@ -561,6 +562,9 @@ begin
   { The memory map, the firmware's framebuffer and SMBIOS, for the
     hardware report once the boot data is gone. }
   KeepBootFacts(BootInformation^);
+  { The firmware's runtime services (UEFI variables), mapped 1:1 in an
+    address space of their own. }
+  InitializeUefiRuntime(BootInformation^);
   InitializeExecutiveServices;
 
   { The HAL looks up its timers in the ACPI tables (the HPET). }

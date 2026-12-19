@@ -123,6 +123,11 @@ procedure DestroyAddressSpaceRoot(Root: TPhysicalAddress);
 { The same operations as above for a user address space. }
 function MapPageInAddressSpace(Root: TPhysicalAddress; VirtualAddress: QWord;
   PhysicalAddress: TPhysicalAddress; Attributes: LongWord): Boolean;
+{ A page in the lower half of Root that only kernel mode reaches (the
+  firmware's runtime ranges, Firmware.UefiRuntime): Attributes without
+  MappingUser. }
+function MapSupervisorPageInAddressSpace(Root: TPhysicalAddress; VirtualAddress: QWord;
+  PhysicalAddress: TPhysicalAddress; Attributes: LongWord): Boolean;
 function UnmapPageInAddressSpace(Root: TPhysicalAddress; VirtualAddress: QWord): TPhysicalAddress;
 procedure UnmapPageRunInAddressSpace(Root: TPhysicalAddress; StartAddress: QWord;
   PageCount: LongWord; out PhysicalPages: TPhysicalPageRun);
@@ -574,6 +579,15 @@ begin
     Exit(False);
   Result := MapPageInTable(TableFromRoot(Root), VirtualAddress, PhysicalAddress,
     Attributes or MappingUser);
+end;
+
+function MapSupervisorPageInAddressSpace(Root: TPhysicalAddress; VirtualAddress: QWord;
+  PhysicalAddress: TPhysicalAddress; Attributes: LongWord): Boolean;
+begin
+  if VirtualAddress >= UserSpaceLimit then
+    Exit(False);
+  Result := MapPageInTable(TableFromRoot(Root), VirtualAddress, PhysicalAddress,
+    Attributes and not MappingUser);
 end;
 
 procedure UnmapPageRunInAddressSpace(Root: TPhysicalAddress; StartAddress: QWord;

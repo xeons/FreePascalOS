@@ -263,6 +263,28 @@ begin
   BootInformation.MemoryRegionCount := WriteIndex + 1;
 end;
 
+{ A descriptor with the runtime attribute: the firmware's runtime
+  services need it mapped when they are called. }
+procedure NoteRuntimeRange(const Descriptor: TEfiMemoryDescriptor; var BootInformation: TBootInformation);
+var
+  Range: PFirmwareRuntimeRange;
+begin
+  if ((Descriptor.Attribute and EfiMemoryRuntime) = 0) or
+    (BootInformation.FirmwareRuntimeRangeCount >= MaximumFirmwareRuntimeRanges) then
+    Exit;
+  Range := @BootInformation.FirmwareRuntimeRanges[BootInformation.FirmwareRuntimeRangeCount];
+  Range^.PhysicalStart := Descriptor.PhysicalStart;
+  Range^.PageCount := Descriptor.NumberOfPages;
+  case Descriptor.MemoryType of
+    EfiRuntimeServicesCode: Range^.Kind := FirmwareRangeCode;
+    EfiMemoryMappedIo, EfiMemoryMappedIoPortSpace: Range^.Kind := FirmwareRangeDevice;
+  else
+    Range^.Kind := FirmwareRangeData;
+  end;
+  Range^.Caching := LongWord(Descriptor.Attribute and $F);
+  Inc(BootInformation.FirmwareRuntimeRangeCount);
+end;
+
 procedure TranslateMemoryMap(const Map: TFirmwareMemoryMap;
   var BootInformation: TBootInformation);
 var
@@ -271,6 +293,7 @@ var
   Region: PMemoryRegion;
 begin
   BootInformation.MemoryRegionCount := 0;
+  BootInformation.FirmwareRuntimeRangeCount := 0;
 
   DescriptorIndex := 0;
   while DescriptorIndex < DescriptorCount(Map) do
@@ -280,6 +303,7 @@ begin
 
     Descriptor := GetDescriptor(Map, DescriptorIndex);
     Inc(DescriptorIndex);
+    NoteRuntimeRange(Descriptor^, BootInformation);
     Region := @BootInformation.MemoryRegions[BootInformation.MemoryRegionCount];
     Region^.PhysicalStart := Descriptor^.PhysicalStart;
     Region^.PageCount := Descriptor^.NumberOfPages;

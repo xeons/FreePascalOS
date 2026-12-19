@@ -251,6 +251,8 @@ begin
   BootInformation^.AcpiRootPointer := FindAcpiRootPointer;
   BootInformation^.SmbiosEntryPoint := FindSmbiosEntryPoint;
   BootInformation^.FirmwareTime := ReadFirmwareTime;
+  BootInformation^.FirmwareRuntimeServices := QWord(FirmwareSystemTable^.RuntimeServices);
+  BootInformation^.FirmwareRuntimeRangeCount := 0;
   LoadLocalOptions(BootInformation^);
   BootingFromNetwork := StartBootFromNetwork(BootInformation^);
   RunBootMenu(BootInformation^);

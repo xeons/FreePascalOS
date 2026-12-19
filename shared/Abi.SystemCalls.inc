@@ -1577,8 +1577,11 @@ const
     (MemoryBarrierAllProcessors): each was interrupted and answered
     before the call returns (membarrier). }
   CallMemoryBarrier = 330;
+  { (Request): reads, writes or lists a UEFI variable (a
+    TAbiFirmwareVariableRequest, Abi.FirmwareVariables.inc). Root only. }
+  CallFirmwareVariable = 331;
 
-  CallCount = 331;
+  CallCount = 332;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -4087,3 +4090,4 @@ const
 {$include Abi.ConnectionSharing.inc}
 {$include Abi.Encryption.inc}
 {$include Abi.Gamepads.inc}
+{$include Abi.FirmwareVariables.inc}

@@ -49,6 +49,7 @@ uses
   Processes.PerformanceCalls,
   Processes.WirelessCalls,
   Processes.EncryptionCalls,
+  Processes.FirmwareVariableCalls,
   Processes.ThreadSchedulingCalls,
   Processes.ClockInformation,
   Processes.PowerDeviceCalls,
@@ -1047,6 +1048,7 @@ begin
     CallSetThreadAffinitySet: Result := PerformSetThreadAffinitySet(Argument0, Argument1, Argument2);
     CallGetCurrentProcessor: Result := PerformGetCurrentProcessor;
     CallMemoryBarrier: Result := PerformMemoryBarrier(Argument0);
+    CallFirmwareVariable: Result := PerformFirmwareVariable(Argument0);
     CallSetSignalMask: Result := PerformSetSignalMask(Argument0, Argument1, Argument2);
     CallSetSignalDisposition: Result := PerformSetSignalDisposition(Argument0, Argument1, Argument2, Argument3);
     CallSuspendForSignal: Result := PerformSuspendForSignal(Argument0);

@@ -109,6 +109,10 @@ const
   EfiPalCode = 13;
   EfiPersistentMemory = 14;
 
+  { EFI_MEMORY_RUNTIME: the range is used by the runtime services, which
+    need it mapped after boot. }
+  EfiMemoryRuntime = QWord($8000000000000000);
+
   { Memory types 0x80000000 and above are reserved for operating system
     loaders. The loader tags its own allocations with these so the memory
     map handed to the kernel says exactly what each region holds. }

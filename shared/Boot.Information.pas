@@ -37,9 +37,16 @@ interface
 const
   { 'FPOSBOOT' in little endian ASCII. }
   BootInformationSignature = QWord($544F4F42534F5046);
-  BootInformationVersion = 7;
+  BootInformationVersion = 8;
 
   MaximumMemoryRegions = 512;
+  { The firmware's runtime ranges (its runtime services' code, data and
+    devices) the kernel maps to call them. }
+  MaximumFirmwareRuntimeRanges = 64;
+  FirmwareRangeCode = 1;
+  FirmwareRangeData = 2;
+  { Device registers (the variable store's flash, a clock). }
+  FirmwareRangeDevice = 3;
 
   { Kinds of physical memory reported to the kernel. }
   MemoryRegionUsable = 1;
@@ -92,6 +99,18 @@ type
     Padding: LongWord;
     Edid: array[0..EdidBlockSize - 1] of Byte;
   end;
+
+  { A range of memory the firmware's runtime services use: a UEFI memory
+    map descriptor with the runtime attribute. }
+  TFirmwareRuntimeRange = record
+    PhysicalStart: QWord;
+    PageCount: QWord;
+    Kind: LongWord;
+    { The descriptor's caching attributes (EFI_MEMORY_UC, WC, WT, WB:
+      bits 0-3). }
+    Caching: LongWord;
+  end;
+  PFirmwareRuntimeRange = ^TFirmwareRuntimeRange;
 
   TKernelImageInformation = record
     PhysicalBase: QWord;
@@ -148,6 +167,15 @@ type
       "_SM_"), or zero: the machine's and the board's maker and model,
       for the hardware report (since version 7). }
     SmbiosEntryPoint: QWord;
+
+    { Physical address of the firmware's runtime services table, or zero
+      (a native boot; since version 8). The services are called at
+      their physical addresses (SetVirtualAddressMap is never called),
+      the ranges below mapped 1:1 while they run
+      (Firmware.UefiRuntime). }
+    FirmwareRuntimeServices: QWord;
+    FirmwareRuntimeRangeCount: QWord;
+    FirmwareRuntimeRanges: array[0..MaximumFirmwareRuntimeRanges - 1] of TFirmwareRuntimeRange;
 
     MemoryRegionCount: QWord;
     MemoryRegions: array[0..MaximumMemoryRegions - 1] of TMemoryRegion;
