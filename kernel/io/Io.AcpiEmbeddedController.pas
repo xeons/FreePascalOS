@@ -108,6 +108,7 @@ procedure HandleEmbeddedControllerEvent(Number: LongWord);
 var
   Query: Byte;
   Count: Integer;
+  Ran: Boolean;
 begin
   LockAmlInterpreter;
   Count := 0;
@@ -115,11 +116,14 @@ begin
     Query := QueryEmbeddedController(Controller);
     if Query = 0 then
       Break;
+    { The method runs before its line is written: a message holds the
+      log at HighLevel, and AML allocates and waits. }
+    Ran := RunEmbeddedControllerQuery(Controller, Query);
     DebugBeginMessage;
     DebugWriteTag('acpi');
     DebugWrite('embedded controller query 0x');
     DebugWriteHex(Query, 2);
-    if not RunEmbeddedControllerQuery(Controller, Query) then
+    if not Ran then
       DebugWrite(' (no method)');
     DebugWriteLine('');
     DebugEndMessage;

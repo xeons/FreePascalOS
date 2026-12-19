@@ -134,8 +134,14 @@ var
   Aux: LongInt;
   Caps: array[0..DpcdCapabilityBytes - 1] of Byte;
   Edid: array[0..127] of Byte;
+  Answered: Boolean;
+  EdidRead: Boolean;
 begin
+  { The transfers come first: a message holds the log at HighLevel, and
+    they may spin for milliseconds. }
   Aux := AuxIndexOf(Gpu, Child.AuxChannel);
+  Answered := (Aux >= 0) and ReadIntelDpcd(Gpu, Aux, 0, @Caps[0], DpcdCapabilityBytes);
+  EdidRead := Answered and ReadIntelEdidOverAux(Gpu, Aux, 0, @Edid[0]) and (Edid[0] = 0) and (Edid[1] = $FF);
   DebugBeginMessage;
   DebugWriteTag('intel');
   if Child.IsEdp then
@@ -147,7 +153,7 @@ begin
   DebugWrite(' (AUX index ');
   DebugWriteDecimal(Aux);
   DebugWrite('): ');
-  if (Aux < 0) or not ReadIntelDpcd(Gpu, Aux, 0, @Caps[0], DpcdCapabilityBytes) then
+  if not Answered then
   begin
     DebugWriteLine('no DPCD answer (nothing connected, or its AUX power well is off)');
     DebugEndMessage;
@@ -167,7 +173,7 @@ begin
     DebugWrite(', TPS4');
   if (Caps[2] and $80) <> 0 then
     DebugWrite(', enhanced framing');
-  if ReadIntelEdidOverAux(Gpu, Aux, 0, @Edid[0]) and (Edid[0] = 0) and (Edid[1] = $FF) then
+  if EdidRead then
     DebugWrite(', EDID over AUX read')
   else
     DebugWrite(', no EDID over AUX');
@@ -178,7 +184,10 @@ end;
 procedure ProbeHdmi(Gpu: PIntelGpu; const Child: TIntelVbtChild);
 var
   Edid: array[0..127] of Byte;
+  EdidRead: Boolean;
 begin
+  EdidRead := (Child.DdcPin <> 0) and ReadIntelEdidOverGmbus(Gpu, Child.DdcPin, 0, @Edid[0]) and
+    (Edid[0] = 0) and (Edid[1] = $FF);
   DebugBeginMessage;
   DebugWriteTag('intel');
   DebugWrite('HDMI on port ');
@@ -186,8 +195,7 @@ begin
   DebugWrite(' (GMBUS pin ');
   DebugWriteDecimal(Child.DdcPin);
   DebugWrite('): ');
-  if (Child.DdcPin <> 0) and ReadIntelEdidOverGmbus(Gpu, Child.DdcPin, 0, @Edid[0]) and (Edid[0] = 0) and
-     (Edid[1] = $FF) then
+  if EdidRead then
     DebugWriteLine('EDID read over GMBUS')
   else
     DebugWriteLine('no EDID (nothing connected)');
