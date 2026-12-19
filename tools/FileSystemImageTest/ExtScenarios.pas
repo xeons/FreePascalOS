@@ -54,6 +54,10 @@
     inline        reads files and folders kept in their inodes (inline
                   data, in the block array and in the system.data
                   attribute), then changes each so it moves to blocks
+    failed-write  a write past a file's end that runs out of space part
+                  of the way: it fails, the size stays, and the blocks it
+                  took come back (the file owns nothing past its end;
+                  found by fsstress)
 
   Each runs through the driver's entry points only; failures go into
   the outcome (as a status, or StatusCorrupted when the volume answers
@@ -358,6 +362,57 @@ begin
     Note(Outcome, Driver^.RemoveNode(Volume^.RootNode, 'gone.bin', Node));
     Driver^.ReleaseNode(Node);
   end;
+  Note(Outcome, Driver^.Sync(Volume));
+end;
+
+{ --- A write that runs out of space ---------------------------------------- }
+
+procedure FailedWriteScenario(Volume: PVolume; var Outcome: TImageOutcome);
+const
+  FailingBlocks = 8;
+var
+  Driver: PFileSystemDriver;
+  Grown, Filler: PNode;
+  Buffer: array[0..FailingBlocks * ExtentScenarioBlock - 1] of Byte;
+  Written, FillerSize: QWord;
+  Status: TFileSystemStatus;
+begin
+  Driver := Volume^.Driver;
+  FillChar(Buffer, SizeOf(Buffer), $A5);
+  Status := Driver^.CreateNode(Volume^.RootNode, 'grown.bin', NodeKindFile, nil, Grown);
+  Note(Outcome, Status);
+  if Status <> StatusSuccess then
+    Exit;
+  Note(Outcome, Driver^.WriteFile(Grown, 0, @Buffer[0], ExtentScenarioBlock, Written));
+  Status := Driver^.CreateNode(Volume^.RootNode, 'filler.bin', NodeKindFile, nil, Filler);
+  Note(Outcome, Status);
+  if Status <> StatusSuccess then
+  begin
+    Driver^.ReleaseNode(Grown);
+    Exit;
+  end;
+  { Every block taken. }
+  FillerSize := 0;
+  repeat
+    Status := Driver^.WriteFile(Filler, FillerSize, @Buffer[0], ExtentScenarioBlock, Written);
+    if Status = StatusSuccess then
+      Inc(FillerSize, ExtentScenarioBlock);
+  until Status <> StatusSuccess;
+  Expect(Outcome, Status = StatusNoSpace, 'filling the volume: ' + FileSystemStatusText(Status));
+  { Two blocks free again; a write of eight past the end takes them and
+    fails. }
+  Note(Outcome, Driver^.SetFileSize(Filler, FillerSize - 2 * ExtentScenarioBlock));
+  Status := Driver^.WriteFile(Grown, ExtentScenarioBlock, @Buffer[0], SizeOf(Buffer), Written);
+  Expect(Outcome, Status = StatusNoSpace, 'a write past the free space: ' + FileSystemStatusText(Status));
+  Expect(Outcome, Grown^.Information.SizeInBytes = ExtentScenarioBlock,
+    Format('the failed write left the size at %d', [Grown^.Information.SizeInBytes]));
+  { What it took is free again (for another file; e2fsck then finds
+    no block of grown.bin past its end). }
+  Status := Driver^.WriteFile(Filler, FillerSize - 2 * ExtentScenarioBlock, @Buffer[0], 2 * ExtentScenarioBlock,
+    Written);
+  Expect(Outcome, Status = StatusSuccess, 'two blocks after the failed write: ' + FileSystemStatusText(Status));
+  Driver^.ReleaseNode(Filler);
+  Driver^.ReleaseNode(Grown);
   Note(Outcome, Driver^.Sync(Volume));
 end;
 
@@ -750,6 +805,8 @@ begin
     Exit(@OrphansScenario);
   if Name = 'inline' then
     Exit(@InlineScenario);
+  if Name = 'failed-write' then
+    Exit(@FailedWriteScenario);
   if Name = 'htree' then
     Result := @HtreeScenario
   else if Name = 'deep-extents' then

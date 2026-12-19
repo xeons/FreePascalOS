@@ -418,6 +418,22 @@ end;
 
 { --- Data ------------------------------------------------------------ }
 
+{ A write that failed (out of space part of the way) leaves the size as
+  it was, so the blocks it took past the end go back: the file must not
+  own blocks beyond its size (e2fsck: "end of extent exceeds allowed
+  value"), and their space is the caller's to use again. Blocks it
+  filled in holes inside the file stay (they read as zeros). }
+procedure ReleaseBlocksPastEnd(Node: PExtNode; Size: QWord; LastBlock: QWord);
+var
+  KeepBlocks: QWord;
+begin
+  if NodeHasInlineData(Node) then
+    Exit;
+  KeepBlocks := (Size + ExtVolumeOf(@Node^.Common)^.BlockSize - 1) div ExtVolumeOf(@Node^.Common)^.BlockSize;
+  if LastBlock >= KeepBlocks then
+    ReleaseBlocksFrom(Node, LongWord(KeepBlocks));
+end;
+
 function ExtWriteFile(Node: PNode; Offset: QWord; Buffer: Pointer; ByteCount: QWord;
   out BytesWritten: QWord): TFileSystemStatus;
 var
@@ -455,7 +471,9 @@ begin
     BytesWritten := ByteCount;
     if Offset + ByteCount > OldSize then
       SetInodeSize(InodeRecord(ExtNode)^, Offset + ByteCount);
-  end;
+  end
+  else
+    ReleaseBlocksPastEnd(ExtNode, OldSize, LastBlock);
 
   { Even after a failure the inode records the blocks taken so far. }
   StampTimes(ExtNode, True);
