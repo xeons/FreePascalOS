@@ -21,7 +21,9 @@
   modifiers held) for each command, the defaults those of the classic
   players (Space plays and pauses, the arrows jump and change the
   volume, Alt+1/2/3 zoom, Ctrl+G goes to a time, Enter is full screen,
-  the full stop steps a frame), changed on the options' Keys page.
+  the full stop steps a frame), changed on the options' Keys page. A
+  keyboard's media keys (Play/Pause, Stop, Previous Track, Next Track)
+  always do what they say, whatever the bindings.
 
   Keys are named as menus show them ("Ctrl+Left", "Alt+1", "Space"),
   and the changed ones are kept in the settings as NAME=KEY lines
@@ -189,7 +191,14 @@ begin
   for Command := FirstCommand to LastCommand do
     if (FKeys[Command].Code = Code) and (FKeys[Command].Modifiers = Modifiers) then
       Exit(Command);
-  Result := CommandNone;
+  case Code of
+    KeyCodePlayPause: Result := CommandPlayPause;
+    KeyCodeStopMedia: Result := CommandStop;
+    KeyCodePreviousTrack: Result := CommandPrevious;
+    KeyCodeNextTrack: Result := CommandNext;
+  else
+    Result := CommandNone;
+  end;
 end;
 
 procedure TKeyMap.Bind(Command: TPlayerCommand; Code, Modifiers: LongWord);

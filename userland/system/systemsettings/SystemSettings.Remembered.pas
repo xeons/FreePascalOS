@@ -35,6 +35,9 @@
                           the kernel keeps read-only by default, may be
                           written (FileSystem.WritePolicy); only read,
                           set with "settings" as root
+    Display/Brightness    the backlight's level (0-1000), Power/ChargeLimit
+    Power/LidAction       the battery's charge limit (50-100) and what
+                          closing the lid does (SystemSettings.Platform)
     Keyboard/...          the console's (and the login window's)
                           keyboard layouts, switching keys and repeat
                           (Configuration.KeyboardSettings; keymap=LAYOUT
@@ -80,6 +83,7 @@ uses
   Sys.Processors,
   Sys.TimeZones,
   Audio.Outputs,
+  SystemSettings.Platform,
   SystemSettings.Report;
 
 const
@@ -219,6 +223,7 @@ begin
   ApplyPerformanceLimits(Store);
   ApplyWritePolicies(Store);
   ApplyKeyboard(Store);
+  ApplyPlatformSettings(Store);
   Store.Free;
 end;
 

@@ -37,6 +37,7 @@ interface
 
 uses
   Runtime.Memory,
+  BacklightLevels,
   Runtime.Text,
   Runtime.Time,
   Abi.SystemCalls,
@@ -67,6 +68,7 @@ uses
   Sys.Jobs,
   Sys.Debugging,
   Sys.Power,
+  Sys.Platform,
   Sys.Time,
   Sys.TimeZones,
   Sys.LocalTime,

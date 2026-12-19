@@ -37,7 +37,8 @@
   menu), Super+L and Ctrl+Alt+L lock the screen (Desktop.Locking), the
   Super keys work the taskbar, the windows and the virtual desktops,
   and Alt+Tab shows the window switcher (Desktop.WindowSwitcher) while
-  Alt is held.
+  Alt is held; a keyboard's volume, brightness, airplane mode, sleep and
+  program keys are Desktop.SystemKeyActions'.
 
   Asked to end (the user logs off, the system shuts down), the shell
   simply ends: its windows hold nothing to save, and its end tells the
@@ -58,6 +59,7 @@ uses
   Desktop.WindowSwitcher,
   Desktop.TaskView,
   Desktop.ShellKeys,
+  Desktop.SystemKeyActions,
   Desktop.Taskbar;
 
 type
@@ -74,6 +76,8 @@ type
     FHeldCommand: TShellCommand;
     { The task manager the shell started last (0: none). }
     FTaskManagerProcessId: QWord;
+    { The keyboard's volume, brightness and other system keys. }
+    FSystemKeys: TSystemKeyActions;
     procedure LayOut;
     procedure PlaceDesktop(Number: LongInt; Left, Top, Width, Height: LongInt);
     procedure ShellEvent(const Message: TWindowMessage);
@@ -149,6 +153,7 @@ begin
   FTaskbar.OnTaskViewChosen := @ToggleTaskView;
   FTaskbar.OnPlaced := @TaskbarPlaced;
   TaskbarPlaced;
+  FSystemKeys := TSystemKeyActions.Create(FTaskbar);
 end;
 
 destructor TShell.Destroy;
@@ -157,6 +162,7 @@ var
 begin
   OnShellEvent := nil;
   OnEndRequested := nil;
+  FSystemKeys.Free;
   FSwitcher.Free;
   FTaskView.Free;
   FTaskbar.Free;
@@ -256,6 +262,8 @@ var
 begin
   Command := CommandOfKey(Message.Code, Message.Modifiers, Number);
   if Command = ShellCommandNone then
+    Exit;
+  if (FSystemKeys <> nil) and FSystemKeys.Carry(Command) then
     Exit;
   Carry(Command, Number);
 end;

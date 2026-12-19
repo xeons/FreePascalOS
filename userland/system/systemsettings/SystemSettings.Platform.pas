@@ -1,0 +1,166 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The system settings service's requests about a laptop's platform
+  (codes 24-27 of Sys.SystemSettings) and what it keeps of them, in the
+  system's settings:
+
+    Display/Brightness   the backlight's level, 0-1000
+    Power/ChargeLimit    the battery's charge limit, 50-100 (percent)
+    Power/LidAction      nothing, blank or suspend
+
+  ApplyPlatformSettings gives them to the kernel at start (the embedded
+  controller keeps its charge limit only while it has power, the kernel
+  starts with the lid suspending and the backlight where the firmware
+  left it). The fans' duty is for this boot only.
+}
+unit SystemSettings.Platform;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+uses
+  Configuration.Settings,
+  Sys.SystemSettings;
+
+function SetBrightnessRequest(const Request: TSystemSettingsRequest): LongInt;
+function SetChargeLimitRequest(const Request: TSystemSettingsRequest): LongInt;
+function SetLidActionRequest(const Request: TSystemSettingsRequest): LongInt;
+function SetFanDutyRequest(const Request: TSystemSettingsRequest): LongInt;
+{ The kept brightness, charge limit and lid action, given to the kernel. }
+procedure ApplyPlatformSettings(Store: TSettings);
+
+implementation
+
+uses
+  SysUtils,
+  Abi.SystemCalls,
+  Configuration.Locations,
+  Sys.Platform,
+  SystemSettings.Report;
+
+const
+  BrightnessSetting = 'Display/Brightness';
+  ChargeLimitSetting = 'Power/ChargeLimit';
+  LidActionSetting = 'Power/LidAction';
+
+function Keep(const Key: string; Value: Int64): LongInt;
+var
+  Store: TSettings;
+begin
+  Store := OpenSystemSettings;
+  Store.WriteInteger(Key, Value, ScopeSystem);
+  Result := Store.Flush;
+  Store.Free;
+end;
+
+function KeepText(const Key, Value: string): LongInt;
+var
+  Store: TSettings;
+begin
+  Store := OpenSystemSettings;
+  Store.WriteString(Key, Value, ScopeSystem);
+  Result := Store.Flush;
+  Store.Free;
+end;
+
+function SetBrightnessRequest(const Request: TSystemSettingsRequest): LongInt;
+begin
+  if Request.PlatformValue > BacklightLevelScale then
+    Exit(ErrorInvalidArgument);
+  Result := SetBacklightLevel(Request.PlatformValue);
+  if Result = ErrorNone then
+    Result := Keep(BrightnessSetting, Request.PlatformValue);
+  if Result = ErrorNone then
+    Say('brightness ' + BacklightPercentText(Request.PlatformValue) + ' kept');
+end;
+
+function SetChargeLimitRequest(const Request: TSystemSettingsRequest): LongInt;
+begin
+  if (Request.PlatformValue < PlatformChargeLimitMinimum) or (Request.PlatformValue > 100) then
+    Exit(ErrorInvalidArgument);
+  Result := SetPlatformControl(PlatformControlChargeLimit, Request.PlatformValue);
+  if Result = ErrorNone then
+    Result := Keep(ChargeLimitSetting, Request.PlatformValue);
+  if Result = ErrorNone then
+    Say(Format('charge limit %d%% kept', [Request.PlatformValue]));
+end;
+
+function SetLidActionRequest(const Request: TSystemSettingsRequest): LongInt;
+begin
+  if Request.PlatformValue > LidActionLast then
+    Exit(ErrorInvalidArgument);
+  Result := SetPlatformControl(PlatformControlLidAction, Request.PlatformValue);
+  if Result = ErrorNone then
+    Result := KeepText(LidActionSetting, LidActionNames[Request.PlatformValue]);
+  if Result = ErrorNone then
+    Say('lid action ' + LidActionNames[Request.PlatformValue] + ' kept');
+end;
+
+function SetFanDutyRequest(const Request: TSystemSettingsRequest): LongInt;
+begin
+  if (Request.PlatformValue > 100) and (Request.PlatformValue <> PlatformFanAutomatic) then
+    Exit(ErrorInvalidArgument);
+  Result := SetPlatformControl(PlatformControlFanDuty, (PlatformAllFans shl 8) or Request.PlatformValue);
+  if Result <> ErrorNone then
+    Exit;
+  if Request.PlatformValue = PlatformFanAutomatic then
+    Say('fans automatic')
+  else
+    Say(Format('fans at %d%% (this boot only)', [Request.PlatformValue]));
+end;
+
+procedure ApplyPlatformSettings(Store: TSettings);
+var
+  State: TAbiPlatformState;
+  Level: Int64;
+  Limit: Int64;
+  Action: LongWord;
+  Name: string;
+begin
+  if GetPlatformState(State) <> ErrorNone then
+    Exit;
+  Level := Store.ReadIntegerWithin(BrightnessSetting, -1, -1, BacklightLevelScale);
+  if (Level >= 0) and ((State.Flags and PlatformHasBacklight) <> 0) then
+  begin
+    if SetBacklightLevel(LongWord(Level)) = ErrorNone then
+      Say('brightness ' + BacklightPercentText(LongWord(Level)))
+    else
+      Say('the kept brightness could not be set');
+  end;
+  Limit := Store.ReadIntegerWithin(ChargeLimitSetting, -1, -1, 100);
+  if (Limit >= PlatformChargeLimitMinimum) and ((State.Flags and PlatformHasChargeLimit) <> 0) then
+  begin
+    if SetPlatformControl(PlatformControlChargeLimit, LongWord(Limit)) = ErrorNone then
+      Say(Format('charge limit %d%%', [Limit]))
+    else
+      Say(Format('the kept charge limit %d%% was refused', [Limit]));
+  end;
+  Name := Store.ReadString(LidActionSetting, '');
+  if Name = '' then
+    Exit;
+  if ParseLidAction(Name, Action) and (SetPlatformControl(PlatformControlLidAction, Action) = ErrorNone) then
+    Say('lid action ' + Name)
+  else
+    Say('the kept lid action ' + Name + ' is not known');
+end;
+
+end.

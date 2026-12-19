@@ -96,7 +96,8 @@ begin
     Exit(ErrorNone);
   case Request.Code of
     SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetTheme, SystemRequestSetAccent,
-    SystemRequestSetPowerProfile:
+    SystemRequestSetPowerProfile, SystemRequestSetBrightness, SystemRequestSetChargeLimit,
+    SystemRequestSetLidAction:
       Exit(ErrorNone);
   end;
   Password := @Request.Authorization[0];

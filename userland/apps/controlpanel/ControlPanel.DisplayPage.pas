@@ -26,6 +26,12 @@
   again with the server's DisplayRemember, which keeps them in the
   system's settings for the next start (a display's mode and scale are
   the machine's); otherwise they go back as they were.
+
+  Below, a laptop panel's brightness (the kernel's backlight, Sys.Platform):
+  the slider moves it at once, and letting go keeps it for the next boot
+  through the system settings service (anyone may, as with the volume
+  and the brightness keys). Without a backlight the slider is off and
+  says so.
 }
 unit ControlPanel.DisplayPage;
 
@@ -40,6 +46,7 @@ uses
   Controls.Window,
   Controls.Labels,
   Controls.ComboBox,
+  Controls.Slider,
   ControlPanel.Pages;
 
 type
@@ -54,6 +61,9 @@ type
     FModes: TComboBox;
     FScales: TComboBox;
     FDetails: TLabel;
+    FBrightness: TSlider;
+    FBrightnessValue: TLabel;
+    FBacklight: TLabel;
     FModeList: array of TDisplayMode;
     FLoadedMode: LongInt;
     FLoadedScale: LongInt;
@@ -61,6 +71,9 @@ type
     procedure LoadDisplay;
     function DisplayNumber: LongInt;
     procedure SetDisplay(ModeIndex, ScaleIndex: LongInt; Remember: Boolean);
+    procedure LoadBrightness;
+    procedure BrightnessMoved(Sender: TControl);
+    procedure BrightnessReleased(Sender: TControl);
   protected
     procedure LoadSettings; override;
   public
@@ -74,6 +87,11 @@ type
 implementation
 
 uses
+  Abi.SystemCalls,
+  Sys.Platform,
+  Sys.SystemSettings,
+  Controls.Text,
+  SystemPanels.Administrator,
   Windowing.Connection,
   Windowing.Displays,
   ControlPanel.KeepSettingsDialog,
@@ -83,6 +101,7 @@ const
   ControlLeft = PageMargin + LabelWidth;
   ScaleCount = 9;
   ScalePercents: array[0..ScaleCount - 1] of LongInt = (100, 125, 150, 175, 200, 225, 250, 275, 300);
+  BrightnessTop = 186;
 
 constructor TDisplayPage.CreatePage(AParent: TControl; AWindow: TControlWindow; const ATitle: string);
 var
@@ -116,6 +135,66 @@ begin
   FDetails.SetBounds(ControlLeft, 146, PageWidth - ControlLeft - PageMargin, 18);
   FDetails.Anchors := StretchAcross;
   FDetails.WordWrap := True;
+  Caption := TLabel.Create(Self);
+  Caption.Text := '&Brightness:';
+  Caption.SetBounds(PageMargin, BrightnessTop + 6, LabelWidth - 6, 18);
+  FBrightness := TSlider.Create(Self);
+  FBrightness.SetBounds(ControlLeft, BrightnessTop, PageWidth - ControlLeft - PageMargin - 50, 30);
+  FBrightness.Anchors := StretchAcross;
+  FBrightness.SetRange(0, 100);
+  FBrightness.OnChange := @BrightnessMoved;
+  FBrightness.OnRelease := @BrightnessReleased;
+  FBrightnessValue := TLabel.Create(Self);
+  FBrightnessValue.ShowsMnemonic := False;
+  FBrightnessValue.Alignment := AlignTextRight;
+  FBrightnessValue.SetBounds(PageWidth - PageMargin - 46, BrightnessTop + 6, 46, 18);
+  FBrightnessValue.Anchors := [akTop, akRight];
+  FBacklight := TLabel.Create(Self);
+  FBacklight.ShowsMnemonic := False;
+  FBacklight.SetBounds(ControlLeft, BrightnessTop + 34, PageWidth - ControlLeft - PageMargin, 18);
+  FBacklight.Anchors := StretchAcross;
+  FBacklight.WordWrap := True;
+end;
+
+procedure TDisplayPage.LoadBrightness;
+var
+  State: TAbiPlatformState;
+  Present: Boolean;
+begin
+  Present := (GetPlatformState(State) = ErrorNone) and ((State.Flags and PlatformHasBacklight) <> 0);
+  FBrightness.Enabled := Present;
+  if not Present then
+  begin
+    FBrightnessValue.Text := '';
+    FBacklight.Text := 'This display''s brightness is not adjustable here.';
+    Exit;
+  end;
+  { Not moved by the update itself (OnChange would set it again). }
+  FBrightness.OnChange := nil;
+  FBrightness.Position := BacklightPercentOfLevel(State.BacklightLevel);
+  FBrightness.OnChange := @BrightnessMoved;
+  FBrightnessValue.Text := IntToStr(FBrightness.Position) + '%';
+  FBacklight.Text := Format('Set through %s (%d steps). The brightness keys move it too.',
+    [StrPas(@State.BacklightName[0]), State.BacklightSteps]);
+end;
+
+procedure TDisplayPage.BrightnessMoved(Sender: TControl);
+begin
+  { Never all the way to black from here: 1% is the least. }
+  if FBrightness.Position < 1 then
+    FBrightness.Position := 1;
+  FBrightnessValue.Text := IntToStr(FBrightness.Position) + '%';
+  SetBacklightLevel(BacklightLevelOfPercent(FBrightness.Position));
+end;
+
+procedure TDisplayPage.BrightnessReleased(Sender: TControl);
+var
+  Request: TSystemSettingsRequest;
+begin
+  Request := NewSystemSettingsRequest(SystemRequestSetBrightness);
+  Request.PlatformValue := BacklightLevelOfPercent(FBrightness.Position);
+  if SendAsAnyone(Request) = ErrorNone then
+    Say(Format('kept brightness %d', [FBrightness.Position]));
 end;
 
 function TDisplayPage.SettingsGroups: TStringArray;
@@ -203,6 +282,7 @@ begin
     Chosen := 0;
   FDisplays.ItemIndex := Chosen;
   LoadDisplay;
+  LoadBrightness;
 end;
 
 procedure TDisplayPage.SetDisplay(ModeIndex, ScaleIndex: LongInt; Remember: Boolean);
@@ -258,6 +338,7 @@ procedure TDisplayPage.TellPlaces;
 begin
   SayControlPlace('display-modes', Window, FModes);
   SayControlPlace('display-scales', Window, FScales);
+  SayControlPlace('display-brightness', Window, FBrightness);
 end;
 
 end.
