@@ -232,6 +232,9 @@ begin
     EventNotificationShown:
       if FTaskbar <> nil then
         FTaskbar.NotificationShown(Message);
+    EventKeyboardSettings:
+      if FTaskbar <> nil then
+        FTaskbar.KeyboardChanged;
     EventShellWindowMenu:
       if FTaskbar <> nil then
       begin

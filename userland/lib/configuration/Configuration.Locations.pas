@@ -65,6 +65,9 @@ function OpenSystemSettings: TSettings;
 { The settings of the user whose home is Home over the system's: for
   root acting for a user (the session manager reading what a user chose). }
 function OpenSettingsOfHome(const Home: string): TSettings;
+{ The system's settings of another system whose root folder is Root
+  (ROOT/etc/settings): for the installer writing the new system's. }
+function OpenSystemSettingsOfRoot(const Root: string): TSettings;
 
 implementation
 
@@ -114,6 +117,13 @@ end;
 function OpenSettingsOfHome(const Home: string): TSettings;
 begin
   Result := TSettings.Create(UserScope(Home), SystemScope);
+end;
+
+function OpenSystemSettingsOfRoot(const Root: string): TSettings;
+begin
+  Result := TSettings.Create(nil, TSettingsScope.Create(TFileSettingsStorage.Create(
+    ExcludeTrailingPathDelimiter(Root) + SystemSettingsFolder, SystemSettingsFileMode, SystemSettingsFolderMode),
+    True));
 end;
 
 end.

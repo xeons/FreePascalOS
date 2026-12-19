@@ -956,7 +956,7 @@ $(USER_PROGRAM_OUTPUT)/sqlitetest: EXTRA_PROGRAM_UNITS := -Fu$(FPC_PACKAGE_SOURC
 # Programs that need more libraries than the usual three.
 $(USER_PROGRAM_OUTPUT)/threadtest: EXTRA_PROGRAM_LIBRARIES := -ltlstest
 $(USER_PROGRAM_OUTPUT)/threadtest: $(TLSTEST_LIBRARY)
-GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings wintest ownertest sessionmanager sysinfo hangtest) \
+GRAPHICAL_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,drawtest displayserver displayscale displaymode mousesettings keyboardsettings keyboard wintest ownertest sessionmanager sysinfo hangtest) \
 	$(addprefix $(APP_PROGRAM_OUTPUT)/,controlgallery terminal calculator imageviewer)
 $(GRAPHICAL_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lcontrols -lwindowing -lconfiguration -lfont -limage -lcompression \
 	-ldrawing
@@ -1274,7 +1274,7 @@ endif
 
 $(SYSTEM_DISK): userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scripts/make-system-disk.sh $(wildcard userland/data/etc/*) $(wildcard userland/data/etc/*/*) \
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
-		$(wildcard userland/data/pointers/*) $(AUTHORIZED_KEYS)
+		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS)
 	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
 		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" \
 		scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@

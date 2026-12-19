@@ -133,7 +133,8 @@ uses
   Windowing.WindowGeometry,
   Server.Desktop,
   Server.Clients,
-  Server.ScreenLock;
+  Server.ScreenLock,
+  Server.KeyboardSettings;
 
 const
   EventsPath: PChar = '/dev/events';
@@ -839,6 +840,8 @@ begin
         WheelTurned(Events[Index].Value, Events[Index].Code);
       InputEventKey:
         KeyChanged(Events[Index]);
+      InputEventKeyboardLayout:
+        KeyboardLayoutSwitched;
     end;
   end;
 end;

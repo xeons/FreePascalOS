@@ -1,0 +1,63 @@
+# The br keyboard layout: Portuguese (Brazil).
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/br(abnt2) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout br
+description Portuguese (Brazil)
+
+key TLDE  '  "  ¬  ¬
+key AE01  1  !  ¹  ¡
+key AE02  2  @  ²  ½
+key AE03  3  #  ³  ¾
+key AE04  4  $  £  ¼
+key AE05  5  %  ¢  ⅜
+key AE06  6  dead-diaeresis  ¬  ¨
+key AE07  7  &  {  ⅞
+key AE08  8  *  [  ™
+key AE09  9  (  ]  ±
+key AE10  0  )  }  °
+key AE11  -  _  \  ¿
+key AE12  =  +  §  dead-ogonek
+key AD01  q  Q  /  /
+key AD02  w  W  ?  ?
+key AD03  e  E  °  °
+key AD04  r  R  ®  ®
+key AD05  t  T  ŧ  Ŧ
+key AD06  y  Y  ←  ¥
+key AD07  u  U  ↓  ↑
+key AD08  i  I  →  ı
+key AD09  o  O  ø  Ø
+key AD10  p  P  þ  Þ
+key AD11  dead-acute  dead-grave  ´  `
+key AD12  [  {  ª  dead-macron
+key AC01  a  A  æ  Æ
+key AC02  s  S  ß  ẞ
+key AC03  d  D  ð  Ð
+key AC04  f  F  đ  ª
+key AC05  g  G  ŋ  Ŋ
+key AC06  h  H  ħ  Ħ
+key AC07  j  J
+key AC08  k  K  ĸ  &
+key AC09  l  L  ł  Ł
+key AC10  ç  Ç  dead-acute  dead-doubleacute
+key AC11  dead-tilde  dead-circumflex  ~  ^
+key BKSL  ]  }  º  º
+key AB01  z  Z  «  <
+key AB02  x  X  »  >
+key AB03  c  C  ©  ©
+key AB04  v  V  „  ‚
+key AB05  b  B  “  ‘
+key AB06  n  N  ”  ’
+key AB07  m  M  µ  µ
+key AB08  ,  <  •  ×
+key AB09  .  >  ·  ÷
+key AB10  ;  :  -  dead-abovedot
+key AB11  /  ?  °  ¿
+key LSGT  \  |  dead-caron  dead-breve
+key SPCE  space  space

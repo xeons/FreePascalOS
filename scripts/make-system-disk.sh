@@ -46,6 +46,9 @@
 #   /lib/pdf/cmaps  libpdf's predefined CMaps, compiled from Adobe's
 #                   cmap-resources (make pdf-cmaps) or poppler-data's,
 #                   with their licence
+#   /lib/keyboard/layouts   the keyboard layouts (NAME.layout, from
+#                   userland/data/keyboard/layouts, with xkeyboard-config's
+#                   licence they were translated under)
 #   /lib/fonts, /lib/pointers   the fonts and the pointer's shapes (its
 #                   pictures too, from <user-build-directory>/pointers)
 #   /usr/share/icons   the icon theme (from <user-build-directory>/icons)
@@ -149,6 +152,12 @@ fi
 if [[ -f "$user_build_directory/pdf-cmaps/LICENSE" ]]; then
     mkdir -p "$staging_directory/lib/pdf/cmaps"
     cp "$user_build_directory"/pdf-cmaps/* "$staging_directory/lib/pdf/cmaps/"
+fi
+# The keyboard layouts (Sys.KeyboardLayoutFiles reads them; the kernel
+# has only US of its own).
+if compgen -G "$source_directory/userland/data/keyboard/layouts/*.layout" > /dev/null; then
+    mkdir -p "$staging_directory/lib/keyboard/layouts"
+    cp "$source_directory"/userland/data/keyboard/layouts/* "$staging_directory/lib/keyboard/layouts/"
 fi
 # The pointer's shapes, which the display server reads (it has built-in
 # ones for any that are missing).

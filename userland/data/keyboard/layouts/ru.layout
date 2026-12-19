@@ -1,0 +1,62 @@
+# The ru keyboard layout: Russian.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/ru(basic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout ru
+description Russian
+
+key TLDE  ё  Ё
+key AE01  1  !
+key AE02  2  "
+key AE03  3  №
+key AE04  4  ;
+key AE05  5  %
+key AE06  6  :
+key AE07  7  ?
+key AE08  8  *  ₽
+key AE09  9  (
+key AE10  0  )
+key AE11  -  _
+key AE12  =  +
+key AD01  й  Й
+key AD02  ц  Ц
+key AD03  у  У
+key AD04  к  К
+key AD05  е  Е
+key AD06  н  Н
+key AD07  г  Г
+key AD08  ш  Ш
+key AD09  щ  Щ
+key AD10  з  З
+key AD11  х  Х
+key AD12  ъ  Ъ
+key AC01  ф  Ф
+key AC02  ы  Ы
+key AC03  в  В
+key AC04  а  А
+key AC05  п  П
+key AC06  р  Р
+key AC07  о  О
+key AC08  л  Л
+key AC09  д  Д
+key AC10  ж  Ж
+key AC11  э  Э
+key BKSL  \  /
+key AB01  я  Я
+key AB02  ч  Ч
+key AB03  с  С
+key AB04  м  М
+key AB05  и  И
+key AB06  т  Т
+key AB07  ь  Ь
+key AB08  б  Б
+key AB09  ю  Ю
+key AB10  .  ,
+key LSGT  /  |
+key SPCE  space  space

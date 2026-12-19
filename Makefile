@@ -347,7 +347,7 @@ LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
-	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test formatting-qemu-test firmware-variables-qemu-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test formatting-qemu-test firmware-variables-qemu-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
@@ -757,7 +757,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -766,6 +766,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-responsiveness.sh $(ARCH) $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-topology.sh $(ESP_DIRECTORY)
 	scripts/test-input.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-keyboard-layouts.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-clock-sources.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -2273,6 +2274,25 @@ formatting-test: $(FORMATTING_TEST)
 		{ cat build/tools/formatting-test.out; echo "FORMATTING TEST FAILED"; exit 1; }
 	@echo "FORMATTING TEST PASSED: $$(tail -n 1 build/tools/formatting-test.out)"
 
+# The keyboard layout files of userland/data/keyboard/layouts and their
+# tables (Sys.KeyboardLayoutFormat, Sys.KeyboardLayoutTables) on the
+# host: every file parses and resolves, chosen keys type what they should
+# through a model of the kernel's translation, the parser's refusals.
+KEYBOARD_LAYOUT_TEST := build/tools/KeyboardLayoutTest
+KEYBOARD_LAYOUT_TEST_UNITS := build/tools/keyboard-layout-units
+
+$(KEYBOARD_LAYOUT_TEST): tools/KeyboardLayoutTest/KeyboardLayoutTest.pas userland/lib/system/Sys.KeyboardLayoutFormat.pas \
+		userland/lib/system/Sys.KeyboardLayoutTables.pas userland/lib/system/Sys.KeyboardCompositionData.pas \
+		shared/Abi.SystemCalls.pas shared/Abi.SystemCalls.inc shared/Abi.KeyboardLayouts.inc
+	@mkdir -p $(KEYBOARD_LAYOUT_TEST_UNITS)
+	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fishared -Fushared -Fuuserland/lib/system -FU$(KEYBOARD_LAYOUT_TEST_UNITS) -o$@ $<
+
+
+keyboard-layout-test: $(KEYBOARD_LAYOUT_TEST)
+	@$(KEYBOARD_LAYOUT_TEST) userland/data/keyboard/layouts > build/tools/keyboard-layout-test.out || \
+		{ grep FAIL build/tools/keyboard-layout-test.out; echo "KEYBOARD LAYOUT TEST FAILED"; exit 1; }
+	@echo "KEYBOARD LAYOUT TEST PASSED"
+
 # Sys.LoadOptions, the UEFI boot entries bootentries reads and writes,
 # on the host.
 BOOT_ENTRIES_TEST := build/tools/BootEntriesTest
@@ -2287,6 +2307,13 @@ boot-entries-test: $(BOOT_ENTRIES_TEST)
 	@$(BOOT_ENTRIES_TEST) > build/tools/boot-entries-test.out || \
 		{ grep FAIL build/tools/boot-entries-test.out; echo "BOOT ENTRIES TEST FAILED"; exit 1; }
 	@echo "BOOT ENTRIES TEST PASSED"
+
+# Keyboard layouts in the system (scripts/test-keyboard-layouts.py):
+# keymap=de loads the German layout file at boot, keys typed through
+# QEMU's PS/2 keyboard give German characters (dead keys, AltGr), Alt+Shift
+# goes on to Russian, keyboard list/key/check.
+keyboard-layout-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-keyboard-layouts.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # mkfs in the system: an image file and a blank disk made ext4, FAT32
 # and exFAT, mounted by the system's own drivers, files written and read

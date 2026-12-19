@@ -56,6 +56,7 @@ uses
   Configuration.Watcher,
   Configuration.FileStorage,
   Configuration.Locations,
+  Configuration.KeyboardSettings,
   Configuration.Ipv6Checks,
   Configuration.NetworkSettings,
   Configuration.SharingSettings,

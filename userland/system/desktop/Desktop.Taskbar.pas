@@ -155,6 +155,8 @@ type
     procedure WindowsChanged;
     { Takes an EventNotificationIconChanged. }
     procedure NotificationIconChanged(const Message: TWindowMessage);
+    { The keyboard's layouts changed. }
+    procedure KeyboardChanged;
     { Takes an EventNotificationShown. }
     procedure NotificationShown(const Message: TWindowMessage);
     { The display was laid out again: this is its place and size now. }
@@ -699,6 +701,11 @@ end;
 procedure TTaskbarWindow.NotificationIconChanged(const Message: TWindowMessage);
 begin
   FTray.IconChanged(Message);
+end;
+
+procedure TTaskbarWindow.KeyboardChanged;
+begin
+  FTray.KeyboardChanged;
 end;
 
 procedure TTaskbarWindow.NotificationShown(const Message: TWindowMessage);

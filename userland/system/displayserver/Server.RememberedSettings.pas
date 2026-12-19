@@ -67,7 +67,7 @@ uses
   Sys.Streams,
   Configuration.Locations,
   Windowing.MouseSettings,
-  Windowing.KeyboardSettings,
+  Configuration.KeyboardSettings,
   Sys.Keyboard,
   Server.Modes,
   Server.Scale,

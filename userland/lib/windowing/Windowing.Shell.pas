@@ -27,8 +27,9 @@
 
   RegisterAsShell asks the display server for the role (one program has
   it at a time). From then on the server tells the shell about every
-  other program's top-level windows, the displays being laid out again
-  and the notification icons; the message loop (Windowing.Windows)
+  other program's top-level windows, the displays being laid out again,
+  the notification icons and the keyboard layout the switching keys went
+  on to (EventKeyboardSettings); the message loop (Windowing.Windows)
   hands those events to OnShellEvent, as they are about no window of the
   shell's own. The shell sets each display's work area (what its
   taskbar leaves), manages other programs' windows and may take keys
@@ -160,7 +161,7 @@ begin
   Result := (Kind = EventShellWindowChanged) or (Kind = EventShellWindowGone) or (Kind = EventDisplaysChanged) or
     (Kind = EventNotificationIconChanged) or (Kind = EventHotkey) or (Kind = EventShellEndTaskOffered) or
     (Kind = EventShellDesktops) or (Kind = EventNotificationShown) or (Kind = EventShellWindowMenu) or
-    (Kind = EventShellWindowOverlay) or (Kind = EventShellThumbnailButton);
+    (Kind = EventShellWindowOverlay) or (Kind = EventShellThumbnailButton) or (Kind = EventKeyboardSettings);
 end;
 
 procedure ManageWindowWith(Id: LongWord; Command: LongWord; Value: LongInt);

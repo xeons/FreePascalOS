@@ -63,7 +63,7 @@ USB stick's boot menu adds more per choice. The full list is in
 | `init=/bin/program` | another first program |
 | `root=VOLUME` | the system volume |
 | `processors=N` | use at most N processors |
-| `keymap=us\|uk\|de\|fr` | the console's keyboard layout |
+| `keymap=LAYOUT` | the keyboard layout when none is kept (`keyboard list` names them) |
 | `gpu=safe`, `gpu.only=amdgpu\|intel`, `gpu.disable=amdgpu,intel` | which graphics drivers start |
 | `heapchecks`, `heapchecks=fill` | heap checking (below) |
 | `netlog=ADDRESS` | send the kernel log to `scripts/netlog.py` on that machine |

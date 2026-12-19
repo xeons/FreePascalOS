@@ -59,6 +59,7 @@ uses
   Windowing.SettingsChanges,
   Windowing.MouseSettings,
   Windowing.KeyboardSettings,
+  Configuration.KeyboardSettings,
   Sys.Keyboard,
   Session.Report;
 

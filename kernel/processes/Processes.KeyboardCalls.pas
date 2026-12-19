@@ -19,15 +19,16 @@
 {
   System calls for the keyboards' settings (CallGetKeyboardSettings,
   CallSetKeyboardSettings, CallDescribeKeyboardLayout,
-  CallDescribeKeyCharacter).
+  CallDescribeKeyCharacter, CallLoadKeyboardLayout).
 
   Keys become characters in the kernel, for the console and the display
-  server's input alike (Drivers.KeyboardTranslation), so the layout is
-  the kernel's: one set of tables (Drivers.KeyboardLayouts) for every
-  keyboard and every program. Changing it is root's: the display server
-  (root) changes it for whoever sits at the screen, as it does the
-  mouse's settings, and the system settings service sets the system's
-  at start.
+  server's input alike (Drivers.KeyboardTranslation), through the tables
+  user mode loads (Drivers.KeyboardLayouts; the layout files and their
+  reading are user mode's, Sys.KeyboardLayoutFiles): one set for every
+  keyboard and every program. Changing them is root's: the display
+  server (root) changes them for whoever sits at the screen, as it does
+  the mouse's settings, and the system settings service sets the
+  system's at start.
 }
 unit Processes.KeyboardCalls;
 
@@ -39,6 +40,7 @@ function PerformGetKeyboardSettings(SettingsAddress: QWord): Int64;
 function PerformSetKeyboardSettings(SettingsAddress: QWord): Int64;
 function PerformDescribeKeyboardLayout(Index: QWord; LayoutAddress: QWord): Int64;
 function PerformDescribeKeyCharacter(Code: QWord; Level: QWord): Int64;
+function PerformLoadKeyboardLayout(Slot: QWord; TableAddress: QWord): Int64;
 
 implementation
 
@@ -49,7 +51,9 @@ uses
   Processes.Process,
   Processes.Thread,
   Processes.UserAccess,
+  Memory.KernelHeap,
   Drivers.KeyboardLayouts,
+  Drivers.KeyboardTranslation,
   Drivers.KeyboardRepeat;
 
 function Failure(Error: LongInt): Int64;
@@ -65,6 +69,8 @@ begin
   CopyText(@Settings.Layout[0], CurrentKeyboardLayoutName, KeyboardLayoutNameCapacity);
   Settings.RepeatDelay := KeyRepeatDelay;
   Settings.RepeatRate := KeyRepeatRate;
+  Settings.SwitchKeys := KeyboardSwitchKeys;
+  Settings.ActiveSlot := CurrentKeyboardLayoutSlot;
   Result := -Int64(CopyToUser(SettingsAddress, @Settings, SizeOf(Settings)));
 end;
 
@@ -79,8 +85,11 @@ begin
   if Error <> ErrorNone then
     Exit(Failure(Error));
   Settings.Layout[KeyboardLayoutNameCapacity - 1] := #0;
+  if Settings.SwitchKeys > KeyboardSwitchLast then
+    Exit(Failure(ErrorInvalidArgument));
   if not SelectKeyboardLayout(@Settings.Layout[0]) then
     Exit(Failure(ErrorNotFound));
+  SetKeyboardSwitchKeys(Settings.SwitchKeys);
   SetKeyRepeat(Settings.RepeatDelay, Settings.RepeatRate);
   Result := 0;
 end;
@@ -105,6 +114,7 @@ begin
     KeyLevelPlain: KeyLevel := LevelPlain;
     KeyLevelShifted: KeyLevel := LevelShifted;
     KeyLevelAltGr: KeyLevel := LevelAltGr;
+    KeyLevelShiftedAltGr: KeyLevel := LevelShiftedAltGr;
   else
     Exit(Failure(ErrorInvalidArgument));
   end;
@@ -113,6 +123,33 @@ begin
   if Code > LastLayoutKey then
     Exit(0);
   Result := LayoutCharacter(Byte(Code), KeyLevel);
+end;
+
+function PerformLoadKeyboardLayout(Slot: QWord; TableAddress: QWord): Int64;
+var
+  Table: PAbiKeyboardLayoutTable;
+  Error: LongInt;
+begin
+  if CurrentProcess^.Credentials.EffectiveUserId <> RootUserId then
+    Exit(Failure(ErrorNotPermitted));
+  if Slot >= MaximumKeyboardLayoutSlots then
+    Exit(Failure(ErrorInvalidArgument));
+  if TableAddress = 0 then
+  begin
+    LoadKeyboardLayout(LongWord(Slot), nil);
+    Exit(0);
+  end;
+  { Too large for the stack: a copy on the heap, checked, then taken. }
+  Table := PAbiKeyboardLayoutTable(AllocateKernelMemory(SizeOf(TAbiKeyboardLayoutTable)));
+  if Table = nil then
+    Exit(Failure(ErrorOutOfMemory));
+  Error := CopyFromUser(Table, TableAddress, SizeOf(TAbiKeyboardLayoutTable));
+  if (Error = ErrorNone) and not KeyboardLayoutTableIsValid(Table^) then
+    Error := ErrorInvalidArgument;
+  if Error = ErrorNone then
+    LoadKeyboardLayout(LongWord(Slot), Table);
+  FreeKernelMemory(Table);
+  Result := Failure(Error);
 end;
 
 end.

@@ -1,0 +1,62 @@
+# The fr-ca keyboard layout: French (Canada).
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/ca(fr) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout fr-ca
+description French (Canada)
+
+key TLDE  #  |  \
+key AE01  1  !  ±
+key AE02  2  "  @
+key AE03  3  /  £
+key AE04  4  $  ¢
+key AE05  5  %  ¤
+key AE06  6  ?  ¬
+key AE07  7  &  ¦
+key AE08  8  *  ²
+key AE09  9  (  ³
+key AE10  0  )  ¼
+key AE11  -  _  ½
+key AE12  =  +  ¾
+key AD01  q  Q
+key AD02  w  W
+key AD03  e  E  €
+key AD04  r  R
+key AD05  t  T
+key AD06  y  Y  ¥
+key AD07  u  U
+key AD08  i  I
+key AD09  o  O  §
+key AD10  p  P  ¶
+key AD11  dead-circumflex  dead-circumflex  [
+key AD12  dead-cedilla  dead-diaeresis  ]
+key AC01  a  A
+key AC02  s  S
+key AC03  d  D
+key AC04  f  F
+key AC05  g  G
+key AC06  h  H
+key AC07  j  J
+key AC08  k  K
+key AC09  l  L
+key AC10  ;  :  ~
+key AC11  dead-grave  dead-grave  {
+key BKSL  <  >  }
+key AB01  z  Z
+key AB02  x  X
+key AB03  c  C
+key AB04  v  V
+key AB05  b  B
+key AB06  n  N
+key AB07  m  M  µ
+key AB08  ,  '  ¯
+key AB09  .  .  U+00AD
+key AB10  é  É  dead-acute
+key LSGT  «  »  °
+key SPCE  space  space  U+00A0

@@ -1,0 +1,61 @@
+# The pl keyboard layout: Polish.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/pl(basic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout pl
+description Polish
+
+key TLDE  `  ~  ¬  ∨
+key AE01  1  !  ≠  ¡
+key AE02  2  @  ²  ¿
+key AE03  3  #  ³  £
+key AE04  4  $  ¢  ¼
+key AE05  5  %  €  ‰
+key AE06  6  ^  ½  ∧
+key AE07  7  &  §  ≈
+key AE08  8  *  ⋅  ¾
+key AE09  9  (  «  ±
+key AE10  0  )  »  °
+key AE11  -  _  –  —
+key AE12  =  +  dead-cedilla  dead-ogonek
+key AD01  q  Q  π  Ω
+key AD02  w  W  œ  Œ
+key AD03  e  E  ę  Ę
+key AD04  r  R  ©  ®
+key AD05  t  T  ß  ™
+key AD06  y  Y  ←  ¥
+key AD07  u  U  ↓  ↑
+key AD08  i  I  →  ↔
+key AD09  o  O  ó  Ó
+key AD10  p  P  þ  Þ
+key AD11  [  {  dead-diaeresis  dead-abovering
+key AD12  ]  }  dead-tilde  dead-macron
+key AC01  a  A  ą  Ą
+key AC02  s  S  ś  Ś
+key AC03  d  D  ð  Ð
+key AC04  f  F  æ  Æ
+key AC05  g  G  ŋ  Ŋ
+key AC06  h  H  ’  •
+key AC07  j  J  ə  Ə
+key AC08  k  K  …
+key AC09  l  L  ł  Ł
+key AC10  ;  :  dead-acute  dead-doubleacute
+key AC11  '  "  dead-circumflex  dead-caron
+key BKSL  \  |  dead-grave  dead-breve
+key AB01  z  Z  ż  Ż
+key AB02  x  X  ź  Ź
+key AB03  c  C  ć  Ć
+key AB04  v  V  „  ‘
+key AB05  b  B  ”  “
+key AB06  n  N  ń  Ń
+key AB07  m  M  μ  ∞
+key AB08  ,  <  ≤  ×
+key AB09  .  >  ≥  ÷
+key AB10  /  ?  -  dead-abovedot
+key SPCE  space  space  U+00A0  U+00A0

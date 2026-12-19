@@ -19,9 +19,10 @@
 {
   The taskbar's notification area and what opens from it: the icons
   (Desktop.NotificationArea) with the shell's own volume and network
-  ones (Desktop.VolumeIndicator, Desktop.NetworkIndicator, looked at
-  every second with the clock), the volume control and the list of
-  network interfaces from those, a click on a program's icon passed to
+  ones (Desktop.VolumeIndicator, Desktop.NetworkIndicator,
+  Desktop.KeyboardIndicator, looked at every second with the clock), the
+  volume control and the list of network interfaces from those, the next
+  keyboard layout from the keyboard's, a click on a program's icon passed to
   the program, the hidden icons (Desktop.NotificationOverflow) and the
   user's choices about them (Desktop.NotificationIconsDialog), the
   calendar from the clock (Desktop.CalendarFlyout) and the programs'
@@ -45,6 +46,7 @@ uses
   Desktop.VolumeIndicator,
   Desktop.NetworkIndicator,
   Desktop.WirelessIndicator,
+  Desktop.KeyboardIndicator,
   Desktop.Balloons;
 
 type
@@ -57,6 +59,7 @@ type
     FVolumeIndicator: TVolumeIndicator;
     FNetworkIndicator: TNetworkIndicator;
     FWirelessIndicator: TWirelessIndicator;
+    FKeyboardIndicator: TKeyboardIndicator;
     FBalloons: TBalloons;
     FExtraClocks: TStringArray;
     FOnLayoutChanged: TTrayEvent;
@@ -72,6 +75,8 @@ type
     { Every second: the clock, the volume and the network. }
     procedure Tick;
     procedure SetClock(const TimeText: string);
+    { The keyboard's layouts changed (EventKeyboardSettings). }
+    procedure KeyboardChanged;
     { Takes an EventNotificationIconChanged, an EventNotificationShown. }
     procedure IconChanged(const Message: TWindowMessage);
     procedure NotificationShown(const Message: TWindowMessage);
@@ -121,6 +126,8 @@ begin
   FNetworkIndicator.Refresh;
   FWirelessIndicator := TWirelessIndicator.Create;
   FWirelessIndicator.Refresh;
+  FKeyboardIndicator := TKeyboardIndicator.Create;
+  FKeyboardIndicator.Refresh;
 end;
 
 destructor TTaskbarTray.Destroy;
@@ -129,6 +136,7 @@ begin
   FVolumeIndicator.Free;
   FNetworkIndicator.Free;
   FWirelessIndicator.Free;
+  FKeyboardIndicator.Free;
   inherited Destroy;
 end;
 
@@ -154,6 +162,12 @@ begin
   FVolumeIndicator.Refresh;
   FNetworkIndicator.Refresh;
   FWirelessIndicator.Refresh;
+  FKeyboardIndicator.Refresh;
+end;
+
+procedure TTaskbarTray.KeyboardChanged;
+begin
+  FKeyboardIndicator.Refresh;
 end;
 
 procedure TTaskbarTray.SetClock(const TimeText: string);
@@ -210,6 +224,11 @@ begin
     TNetworkPopup.CreateNetworkPopup(FOwner, X, Y).Open
   else if (Button = ButtonLeft) and IsWirelessPicture(Picture) then
     TWirelessPopup.CreateWirelessPopup(FOwner, X, Y).Open
+  else if IsKeyboardIcon(FArea.Icons[Index]) then
+  begin
+    if Button = ButtonLeft then
+      FKeyboardIndicator.SwitchToNext;
+  end
   else
   begin
     { Another program's icon: the program hears of the click. }

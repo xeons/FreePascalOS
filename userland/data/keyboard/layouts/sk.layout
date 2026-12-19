@@ -1,0 +1,62 @@
+# The sk keyboard layout: Slovak.
+#
+# Translated by scripts/xkb-layouts.py from xkeyboard-config's
+# symbols/sk(basic) (xkeyboard-config 2.49). xkeyboard-config is
+# distributed under the MIT-style permission notices in
+# LICENSE.xkeyboard-config beside this file, which apply to this file too.
+#
+# Format: docs/architecture/keyboard-layouts.md. A key line is the key's
+# name and its levels: plain, Shift, AltGr, AltGr with Shift.
+
+layout sk
+description Slovak
+
+key TLDE  ;  dead-abovering  `  ~
+key AE01  +  1  !  dead-tilde
+key AE02  ľ  2  @  dead-caron
+key AE03  š  3  #  dead-circumflex
+key AE04  č  4  $  dead-breve
+key AE05  ť  5  %  dead-abovering
+key AE06  ž  6  ^  dead-ogonek
+key AE07  ý  7  &  dead-grave
+key AE08  á  8  *  dead-abovedot
+key AE09  í  9  {  dead-acute
+key AE10  é  0  }  dead-doubleacute
+key AE11  =  %  \  dead-diaeresis
+key AE12  dead-acute  dead-caron  dead-macron  dead-cedilla
+key AD01  q  Q  \  Ω
+key AD02  w  W  |  §
+key AD03  e  E  €  E
+key AD04  r  R  ¶  ®
+key AD05  t  T  ŧ  Ŧ
+key AD06  z  Z  ←  ¥
+key AD07  u  U  ↓  ↑
+key AD08  i  I  →  ı
+key AD09  o  O  ø  Ø
+key AD10  p  P  þ  Þ
+key AD11  ú  /  [  ÷
+key AD12  ä  (  ]  ×
+key AC01  a  A  ~  Æ
+key AC02  s  S  đ  ẞ
+key AC03  d  D  Đ  Ð
+key AC04  f  F  [  ª
+key AC05  g  G  ]  Ŋ
+key AC06  h  H  `  Ħ
+key AC07  j  J  '
+key AC08  k  K  ł  &
+key AC09  l  L  Ł  Ł
+key AC10  ô  "  $  dead-doubleacute
+key AC11  §  !  '  ß
+key BKSL  ň  )  \  |
+key AB01  y  Y  °  <
+key AB02  x  X  #  >
+key AB03  c  C  &  ©
+key AB04  v  V  @  ‚
+key AB05  b  B  {  ‘
+key AB06  n  N  }  ’
+key AB07  m  M  ^  º
+key AB08  ,  ?  <  ×
+key AB09  .  :  >  ÷
+key AB10  -  _  *  dead-abovedot
+key LSGT  \  |  /
+key SPCE  space  space  U+00A0  U+00A0

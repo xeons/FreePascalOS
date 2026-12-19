@@ -419,6 +419,24 @@ Ctrl-C, job control, pseudo-terminals
   - `/dev/ptmx` ([in Pseudo-terminals](architecture/terminals.md#pseudo-terminals))
   - Keyboard layouts and the key repeat ([in Pseudo-terminals](architecture/terminals.md#pseudo-terminals))
 
+### [Keyboard layouts](architecture/keyboard-layouts.md)
+
+- [Layout files](architecture/keyboard-layouts.md#layout-files)
+  - Keys ([in Layout files](architecture/keyboard-layouts.md#layout-files))
+  - Levels ([in Layout files](architecture/keyboard-layouts.md#layout-files))
+  - Dead keys ([in Layout files](architecture/keyboard-layouts.md#layout-files))
+  - Caps Lock ([in Layout files](architecture/keyboard-layouts.md#layout-files))
+  - Non-Latin layouts ([in Layout files](architecture/keyboard-layouts.md#layout-files))
+  - based-on ([in Layout files](architecture/keyboard-layouts.md#layout-files))
+  - [The layouts there are, and where they come from](architecture/keyboard-layouts.md#the-layouts-there-are-and-where-they-come-from)
+- [In the kernel](architecture/keyboard-layouts.md#in-the-kernel)
+  - Switching ([in In the kernel](architecture/keyboard-layouts.md#in-the-kernel))
+- [In userland](architecture/keyboard-layouts.md#in-userland)
+  - Who applies them ([in In userland](architecture/keyboard-layouts.md#in-userland))
+  - For the installer ([in In userland](architecture/keyboard-layouts.md#in-userland))
+- [The keyboard command, the Control Panel and the taskbar](architecture/keyboard-layouts.md#the-keyboard-command-the-control-panel-and-the-taskbar)
+- [Tests](architecture/keyboard-layouts.md#tests)
+
 ### [Display and the display server](architecture/display.md)
 
 Display devices, DRM/KMS entry points (see Graphics.md), the display server

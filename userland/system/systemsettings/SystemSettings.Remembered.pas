@@ -35,6 +35,11 @@
                           the kernel keeps read-only by default, may be
                           written (FileSystem.WritePolicy); only read,
                           set with "settings" as root
+    Keyboard/...          the console's (and the login window's)
+                          keyboard layouts, switching keys and repeat
+                          (Configuration.KeyboardSettings; keymap=LAYOUT
+                          on the kernel's command line when none are
+                          kept)
 
   At start the service gives the kernel what is kept (the kernel starts
   in UTC, every output at its driver's volume, the first output the
@@ -48,7 +53,7 @@ unit SystemSettings.Remembered;
 interface
 
 { Gives the kernel the kept zone, volumes, mutes, default output, power
-  settings and file system write policy. }
+  settings, file system write policy and keyboard layouts. }
 procedure ApplyRememberedSettings;
 
 { Each returns the settings' write error (ErrorNone if kept). }
@@ -67,6 +72,9 @@ uses
   Abi.SystemCalls,
   Configuration.Settings,
   Configuration.Locations,
+  Configuration.KeyboardSettings,
+  Sys.Keyboard,
+  Sys.KernelOptions,
   Sys.LocalTime,
   Sys.Mounts,
   Sys.Processors,
@@ -180,6 +188,26 @@ begin
   end;
 end;
 
+{ The kept keyboard settings, or the layout keymap= names: the kernel
+  starts with its own US layout, which stays when neither is there. }
+procedure ApplyKeyboard(Store: TSettings);
+var
+  Settings: TKeyboardSettings;
+  Problem: string;
+  BootLayout: string;
+begin
+  if (Store.ListKeys(KeyboardSettingsGroup) = nil) and not GetKernelOption(BootLayoutOption, BootLayout) then
+    Exit;
+  Settings := RememberedKeyboardSettings(Store);
+  if SetKeyboardSettings(Settings, Problem) = 0 then
+    Say(Format('keyboard layout %s, layouts %s, switch %s', [Settings.Layout,
+      JoinLayoutNames(SwitchListOf(Settings)), SwitchKeysName(Settings.SwitchKeys)]))
+  else
+    Say('the kept keyboard layout ' + Settings.Layout + ' cannot be read: ' + Problem);
+  if (Problem <> '') then
+    Say('keyboard layouts: ' + Problem);
+end;
+
 procedure ApplyRememberedSettings;
 var
   Store: TSettings;
@@ -190,6 +218,7 @@ begin
   ApplyPowerProfile(Store);
   ApplyPerformanceLimits(Store);
   ApplyWritePolicies(Store);
+  ApplyKeyboard(Store);
   Store.Free;
 end;
 

@@ -333,14 +333,18 @@ key repeat are the kernel's (keys become characters there, for the
 console too), and only root may change them; the server runs as root
 and changes them for any program (`RequestGetKeyboardSettings`,
 `RequestSetKeyboardSettings`, answered with `EventKeyboardSettings`:
-the layout's name in Text, the delay and the rate), as it does the
-mouse's: they belong to whoever sits at the screen. A layout the kernel
-does not have leaves the layout as it was. They are a user's settings
-too (`Keyboard/Layout`, `Keyboard/RepeatDelay`, `Keyboard/RepeatRate`,
-`Windowing.KeyboardSettings`): the server starts with the system's
-(over the machine's own: the layout `keymap=` chose, else US), the
+"LAYOUT;LAYOUTS;SWITCH-KEYS" in Text, the delay and the rate), as it
+does the mouse's: they belong to whoever sits at the screen. A layout
+without a file leaves the layout as it was. They are a user's settings
+too (`Keyboard/Layout`, `Keyboard/Layouts`, `Keyboard/SwitchKeys`,
+`Keyboard/RepeatDelay`, `Keyboard/RepeatRate`,
+`Configuration.KeyboardSettings`): the server starts with the system's
+(over the machine's own: the layout `keymap=` names, else US), the
 session manager gives it a user's at login and the system's after the
-session.
+session. When the switching keys go on to another layout the kernel
+says so (`InputEventKeyboardLayout`) and the server tells the shell
+(`EventKeyboardSettings`), whose taskbar shows the layout
+([Keyboard layouts](keyboard-layouts.md)).
 
 Remembered display settings (`Server.RememberedSettings`): a request to
 change a display's scale or mode with the flag `DisplayRemember`

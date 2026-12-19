@@ -108,6 +108,7 @@ uses
   Server.MouseSettings,
   Server.KeyboardSettings,
   Sys.Keyboard,
+  Windowing.KeyboardSettings,
   Server.RememberedSettings,
   Server.PointerAreas,
   Server.WorkAreas,
@@ -383,20 +384,13 @@ var
 begin
   Settings := CurrentKeyboardSettings;
   Reply := NewMessage(EventKeyboardSettings, 0);
-  SetMessageText(Reply, Settings.Layout);
-  Reply.Code := Settings.RepeatDelay;
-  Reply.Value := LongInt(Settings.RepeatRate);
+  PutKeyboardSettings(Reply, Settings);
   SendToClient(Client, Reply);
 end;
 
 procedure TakeKeyboardSettings(const Message: TWindowMessage);
-var
-  Settings: TKeyboardSettings;
 begin
-  Settings := NewKeyboardSettings(MessageText(Message));
-  Settings.RepeatDelay := Message.Code;
-  Settings.RepeatRate := LongWord(Message.Value);
-  ChangeKeyboardSettings(Settings);
+  Server.KeyboardSettings.ChangeKeyboardSettings(KeyboardSettingsOfMessage(Message));
 end;
 
 { The requests about no window in particular (Window 0): the greeting,

@@ -23,21 +23,22 @@
 }
 
 {
-  The keyboards' settings on the screen: the layout and the key repeat,
-  asked of the display server, changed there, and kept in the settings
-  (libconfiguration).
+  The keyboards' settings on the screen: the layouts, the switching keys
+  and the key repeat, asked of the display server and changed there; the
+  settings that keep them are Configuration.KeyboardSettings'.
 
   Keys become characters in the kernel (one set of layout tables for the
   console and the display server, Sys.Keyboard), and changing them is
   root's; the display server, which runs as root, changes them for any
-  program at the screen, as it does the mouse's settings. They are the
-  user's: the group Keyboard of their settings (Layout, RepeatDelay,
-  RepeatRate), over the system's (what the login window has), over the
-  machine's own (the layout the kernel option keymap= chose at boot,
-  else US, and the kernel's repeat). The session manager gives the
-  server a user's settings when they log in and the system's when they
-  log off; a program that changes them for the user (keyboardsettings
-  --remember, the Control Panel) keeps them in the user's settings.
+  program at the screen, as it does the mouse's settings. The session
+  manager gives the server a user's settings when they log in and the
+  system's when they log off; a program that changes them for the user
+  (keyboard --remember, the Control Panel) keeps them in the user's
+  settings.
+
+  The messages carry the settings as text, "LAYOUT;LAYOUTS;SWITCH-KEYS"
+  ("de;de,us;alt-shift"; a text of the layout alone means it alone), the
+  repeat in Code and Value.
 
   The calls that talk to the server wait for its answer (other events
   are kept, Windowing.Connection); the program must be connected.
@@ -51,54 +52,54 @@ interface
 
 uses
   Sys.Keyboard,
-  Configuration.Settings;
-
-const
-  KeyboardLayoutSetting = 'Keyboard/Layout';
-  KeyRepeatDelaySetting = 'Keyboard/RepeatDelay';
-  KeyRepeatRateSetting = 'Keyboard/RepeatRate';
+  Windowing.Protocol;
 
 { What the server (the kernel) has now; False if it did not answer. }
 function AskKeyboardSettings(out Settings: TKeyboardSettings): Boolean;
 { Gives the server new settings; Applied is what it has then (the old
-  layout if the kernel has no such one). }
+  layout if there is no such one). }
 function ChangeKeyboardSettings(const Settings: TKeyboardSettings; out Applied: TKeyboardSettings): Boolean;
-
-{ The settings Store holds (each one missing, or out of its range, is
-  the machine's own). }
-function RememberedKeyboardSettings(Store: TSettings): TKeyboardSettings;
-{ Keeps Settings in one of Store's scopes (flushed by the caller). }
-procedure RememberKeyboardSettings(Store: TSettings; const Settings: TKeyboardSettings;
-  Scope: TSettingsScopeKind = ScopeUser);
-{ The machine's own: the boot's layout (keymap=, else us) and the
-  kernel's default repeat. }
-function DefaultKeyboardSettings: TKeyboardSettings;
+{ The settings as a message's text and repeat, and back. }
+procedure PutKeyboardSettings(var Message: TWindowMessage; const Settings: TKeyboardSettings);
+function KeyboardSettingsOfMessage(const Message: TWindowMessage): TKeyboardSettings;
 
 implementation
 
 uses
-  Abi.SystemCalls,
-  Sys.KernelOptions,
-  Windowing.Protocol,
-  Windowing.Connection;
+  SysUtils,
+  Windowing.Connection,
+  Configuration.KeyboardSettings;
 
 const
   ReplyTimeout = 5000;
-  BootLayoutOption = 'keymap';
 
-{ Settings with another layout, the same repeat. }
-function WithLayout(const Settings: TKeyboardSettings; const Layout: string): TKeyboardSettings;
+procedure PutKeyboardSettings(var Message: TWindowMessage; const Settings: TKeyboardSettings);
 begin
-  Result := NewKeyboardSettings(Layout);
-  Result.RepeatDelay := Settings.RepeatDelay;
-  Result.RepeatRate := Settings.RepeatRate;
+  SetMessageText(Message, Settings.Layout + ';' + JoinLayoutNames(SwitchListOf(Settings)) + ';' +
+    SwitchKeysName(Settings.SwitchKeys));
+  Message.Code := Settings.RepeatDelay;
+  Message.Value := LongInt(Settings.RepeatRate);
 end;
 
-function SettingsFromEvent(const Event: TWindowMessage): TKeyboardSettings;
+function KeyboardSettingsOfMessage(const Message: TWindowMessage): TKeyboardSettings;
+var
+  Parts: TStringArray;
+  SwitchKeys: LongWord;
 begin
-  Result := NewKeyboardSettings(MessageText(Event));
-  Result.RepeatDelay := Event.Code;
-  Result.RepeatRate := LongWord(Event.Value);
+  Parts := MessageText(Message).Split([';']);
+  if Length(Parts) = 0 then
+    Result := NewKeyboardSettings(DefaultKeyboardLayout)
+  else
+    Result := NewKeyboardSettings(Trim(Parts[0]));
+  if Length(Parts) > 1 then
+  begin
+    Result.Layouts := SplitLayoutNames(Parts[1]);
+    Result.Layouts := SwitchListOf(Result);
+  end;
+  if (Length(Parts) > 2) and ParseSwitchKeys(Parts[2], SwitchKeys) then
+    Result.SwitchKeys := SwitchKeys;
+  Result.RepeatDelay := Message.Code;
+  Result.RepeatRate := LongWord(Message.Value);
 end;
 
 function AskKeyboardSettings(out Settings: TKeyboardSettings): Boolean;
@@ -111,7 +112,7 @@ begin
   SendRequest(Request, -1);
   Result := WaitForEvent(EventKeyboardSettings, ReplyTimeout, Reply);
   if Result then
-    Settings := SettingsFromEvent(Reply);
+    Settings := KeyboardSettingsOfMessage(Reply);
 end;
 
 function ChangeKeyboardSettings(const Settings: TKeyboardSettings; out Applied: TKeyboardSettings): Boolean;
@@ -121,65 +122,11 @@ var
 begin
   Applied := Settings;
   Request := NewMessage(RequestSetKeyboardSettings, 0);
-  SetMessageText(Request, Settings.Layout);
-  Request.Code := Settings.RepeatDelay;
-  Request.Value := LongInt(Settings.RepeatRate);
+  PutKeyboardSettings(Request, Settings);
   SendRequest(Request, -1);
   Result := WaitForEvent(EventKeyboardSettings, ReplyTimeout, Reply);
   if Result then
-    Applied := SettingsFromEvent(Reply);
-end;
-
-function IsKnownLayout(const Name: string): Boolean;
-var
-  Index: Integer;
-  Layout: TKeyboardLayoutDescription;
-begin
-  Index := 0;
-  while DescribeKeyboardLayout(Index, Layout) do
-  begin
-    if Layout.Name = Name then
-      Exit(True);
-    Inc(Index);
-  end;
-  Result := False;
-end;
-
-{ The layout the kernel option keymap= names, or ''. }
-function BootLayout: string;
-begin
-  GetKernelOption(BootLayoutOption, Result);
-end;
-
-function DefaultKeyboardSettings: TKeyboardSettings;
-var
-  Layout: string;
-begin
-  Result := NewKeyboardSettings(DefaultKeyboardLayout);
-  Layout := BootLayout;
-  if (Layout <> '') and IsKnownLayout(Layout) then
-    Result := WithLayout(Result, Layout);
-end;
-
-function RememberedKeyboardSettings(Store: TSettings): TKeyboardSettings;
-var
-  Layout: string;
-begin
-  Result := DefaultKeyboardSettings;
-  Layout := Store.ReadString(KeyboardLayoutSetting, '');
-  if (Layout <> '') and IsKnownLayout(Layout) then
-    Result := WithLayout(Result, Layout);
-  Result.RepeatDelay := Store.ReadIntegerWithin(KeyRepeatDelaySetting, Result.RepeatDelay,
-    MinimumKeyRepeatDelay, MaximumKeyRepeatDelay);
-  Result.RepeatRate := Store.ReadIntegerWithin(KeyRepeatRateSetting, Result.RepeatRate,
-    MinimumKeyRepeatRate, MaximumKeyRepeatRate);
-end;
-
-procedure RememberKeyboardSettings(Store: TSettings; const Settings: TKeyboardSettings; Scope: TSettingsScopeKind);
-begin
-  Store.WriteString(KeyboardLayoutSetting, Settings.Layout, Scope);
-  Store.WriteInteger(KeyRepeatDelaySetting, Settings.RepeatDelay, Scope);
-  Store.WriteInteger(KeyRepeatRateSetting, Settings.RepeatRate, Scope);
+    Applied := KeyboardSettingsOfMessage(Reply);
 end;
 
 end.
