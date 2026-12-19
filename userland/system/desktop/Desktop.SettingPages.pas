@@ -39,7 +39,7 @@ type
   end;
 
 const
-  SettingPages: array[0..12] of TSettingPage = (
+  SettingPages: array[0..13] of TSettingPage = (
     (Caption: 'Display'; PageName: 'display'; Keywords: 'screen resolution scale monitor mode';
       IconName: 'device-display'),
     (Caption: 'Mouse'; PageName: 'mouse'; Keywords: 'pointer speed buttons double click';

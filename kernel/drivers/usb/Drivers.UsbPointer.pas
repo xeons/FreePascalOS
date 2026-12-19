@@ -55,15 +55,14 @@ type
   one unplugged before if there is one, else a new one; nil if there are
   too many already. }
 function CreateUsbPointer(const Layout: THidPointerLayout): PUsbPointer;
-{ Unplugged: its buttons count as released, and it waits to be taken
-  again. Port watcher thread, after the device's reports stopped. }
+{ Unplugged: its buttons count as released, it is no longer counted as
+  a connected pointing device, and it waits to be taken again. Port
+  watcher thread, after the device's reports stopped. }
 procedure StopUsbPointer(Pointer: PUsbPointer);
 { One of its reports (called at dispatch level). }
 procedure HandleUsbPointerReport(Pointer: PUsbPointer; Report: PByte; Length: LongWord);
 { Every button counts as released (after waking from suspend to RAM). }
 procedure ResetUsbPointer(Pointer: PUsbPointer);
-{ Unplugged: no longer counted as a connected mouse. }
-procedure StopUsbPointer(Pointer: PUsbPointer);
 
 implementation
 
