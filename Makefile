@@ -587,8 +587,12 @@ usb-image: esp $(SYSTEM_DISK)
 INSTALLER_IMAGE := $(BUILD_DIRECTORY)/installer.img
 
 .PHONY: installer-image installer-image-test
+# The live volume gets the graphics and Wi-Fi firmware as the system disk
+# does (LINUX_FIRMWARE, userland/userland.mk), and the installed system
+# from it.
 installer-image: esp $(SYSTEM_DISK)
-	scripts/make-installer-image.sh $(ESP_DIRECTORY) $(USER_BUILD_DIRECTORY) $(PORTS_BUILD_DIRECTORY) \
+	LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" \
+		scripts/make-installer-image.sh $(ESP_DIRECTORY) $(USER_BUILD_DIRECTORY) $(PORTS_BUILD_DIRECTORY) \
 		$(INSTALLER_IMAGE)
 
 installer-image-test: installer-image
