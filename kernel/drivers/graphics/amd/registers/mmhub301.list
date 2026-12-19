@@ -1,0 +1,7 @@
+# MMHUB 3.0.1 (Phoenix's integrated GPU, GC 11.0.1), Linux's mmhub_v3_0_1.c:
+# where its memory (a carve-out of system memory) is for the GPU.
+unit AmdGpu.Reg.Mmhub301
+header mmhub/mmhub_3_0_1
+MMMC_VM_FB_LOCATION_BASE FB_BASE
+MMMC_VM_FB_LOCATION_TOP FB_TOP
+MMMC_VM_FB_OFFSET FB_OFFSET

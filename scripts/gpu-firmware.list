@@ -39,6 +39,19 @@ amdgpu/sdma_6_0_3*.bin              LICENSE.amdgpu
 amdgpu/vcn_4_0_0*.bin               LICENSE.amdgpu
 amdgpu/vcn_4_0_4*.bin               LICENSE.amdgpu
 
+# AMD Phoenix (Ryzen 7040 / 8040 integrated Radeon 740M-780M; GC 11.0.1,
+# PSP 13.0.4, DCN 3.1.4, SDMA 6.0.1, VCN 4.0.2) and Phoenix 2 (GC 11.0.4):
+# the display microcontroller (DMCUB), the PSP's table of contents and
+# trusted applications, CP, RLC, MES, IMU, SDMA, VCN. No secure OS or SMU
+# file: the processor's own PSP and SMU run the platform's firmware.
+amdgpu/dcn_3_1_4_dmcub*.bin         LICENSE.amdgpu
+amdgpu/psp_13_0_4_*.bin             LICENSE.amdgpu
+amdgpu/psp_13_0_11_*.bin            LICENSE.amdgpu
+amdgpu/gc_11_0_1_*.bin              LICENSE.amdgpu
+amdgpu/gc_11_0_4_*.bin              LICENSE.amdgpu
+amdgpu/sdma_6_0_1*.bin              LICENSE.amdgpu
+amdgpu/vcn_4_0_2*.bin               LICENSE.amdgpu
+
 # AMD Navi 48 (RX 9070 XT; GC 12.0.1): CP, RLC, MES, IMU, TOC; PSP 14.0.3;
 # SDMA 7.0.1; SMU 14.0.3; DCN 4.0.1; VCN 5.0.0.
 amdgpu/gc_12_0_1_*.bin              LICENSE.amdgpu

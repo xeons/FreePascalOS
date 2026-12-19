@@ -416,6 +416,8 @@ var
   Ips: specialize TArray<TTestIp>;
   Binary: TBuiltBinary;
   Discovery: TAmdDiscovery;
+  MmhubRegisters: TAmdMmhubRegisters;
+  DcnRegisters: TAmdDcnRegisters;
 begin
   CheckNavi3x(Navi3xIps(0, 0, 0, 0, 0, 0), 'Navi 31', 'MMHUB 3.0.0', 'DCN 3.2.0', 'amdgpu/psp_13_0_0_sos.bin',
     'amdgpu/gc_11_0_0_mes_2.bin');
@@ -423,13 +425,20 @@ begin
     'amdgpu/gc_11_0_3_mes_2.bin');
   CheckNavi3x(Navi3xIps(2, 2, 7, 1, 2, 4), 'Navi 33', 'MMHUB 3.0.2', 'DCN 3.2.1', 'amdgpu/psp_13_0_7_sos.bin',
     'amdgpu/gc_11_0_2_mes_2.bin');
-  { Phoenix: GC 11.0.1 is no generation the driver has routines for. }
+  { Phoenix (the Framework Laptop 16's Radeon 780M): GC 11.0.1 is the
+    RDNA3 integrated generation, with MMHUB 3.0.1, DCN 3.1.4, PSP 13.0.4. }
   Ips := Navi3xIps(1, 1, 4, 1, 1, 2);
+  Ips[6] := MakeIp(AmdHwIdDmu, 0, 3, 1, 4, 0, [$12, $C0, $34C0, $9000, $2403C00]);
   Binary := BuildBinary(2, 4, Ips);
   CheckNumber(Ord(ParseAmdDiscovery(@Binary.Data[0], AmdDiscoveryBytes, Discovery)), Ord(DiscoveryParsed),
     'Phoenix binary parses');
-  Check(AmdGenerationOfGc(AmdIpVersionOf(Discovery, AmdIpGc)) = AmdGenerationUnknown, 'Phoenix is refused');
+  Check(AmdGenerationOfGc(AmdIpVersionOf(Discovery, AmdIpGc)) = AmdGenerationRdna3Apu,
+    'Phoenix is the RDNA3 integrated generation');
   Check(AmdIsRdna3Apu(AmdIpVersionOf(Discovery, AmdIpGc)), 'Phoenix is named an RDNA3 integrated GPU');
+  Check(ChooseAmdMmhubRegisters(AmdGenerationRdna3Apu, AmdIpVersionOf(Discovery, AmdIpMmhub), MmhubRegisters) and
+    (StrPas(MmhubRegisters.Name) = 'MMHUB 3.0.1'), 'Phoenix gets MMHUB 3.0.1');
+  Check(ChooseAmdDcnRegisters(AmdGenerationRdna3Apu, AmdIpVersionOf(Discovery, AmdIpDcn), DcnRegisters) and
+    (StrPas(DcnRegisters.Name) = 'DCN 3.1.4') and (DcnRegisters.PipeCount = 4), 'Phoenix gets DCN 3.1.4');
 end;
 
 procedure RunDiscoveryTests;

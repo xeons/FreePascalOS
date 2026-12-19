@@ -23,8 +23,10 @@
   (navy_flounder_sos.bin), the chips after it by the version of the IP
   block each file is for (psp_13_0_7_sos.bin, smu_13_0_7.bin,
   gc_11_0_2_rlc.bin, dcn_3_2_1_dmcub.bin, sdma_6_0_2.bin, vcn_4_0_4.bin),
-  so Navi 3x and Navi 4x need no table per chip. Pure, for the host
-  tests.
+  so Navi 3x and Navi 4x need no table per chip. Phoenix's integrated
+  GPU has no secure OS or SMU file (the processor's PSP and SMU run the
+  platform's own firmware); its PSP's table of contents is
+  psp_13_0_4_toc.bin. Pure, for the host tests.
 
   The names follow Linux's drivers/gpu/drm/amd/amdgpu/amdgpu_ucode.c
   (amdgpu_ucode_ip_version_decode), amdgpu_mes.c (amdgpu_mes_init_microcode:
@@ -229,6 +231,20 @@ begin
           Add(Builder, Navi22Names[Part]);
       end;
     AmdGenerationNavi3x, AmdGenerationNavi4x: Result := AddVersionedName(Builder, Chip, Part);
+    { psp_v13_0_init_microcode for MP0 13.0.4 asks for the TOC and the
+      trusted applications only; smu_v13_0_4 has no firmware file. }
+    AmdGenerationRdna3Apu:
+      case Part of
+        AmdFirmwareSecureOs, AmdFirmwareSmu: Result := False;
+        AmdFirmwareToc:
+          begin
+            AddPrefix(Builder, 'psp', AmdIpVersionBase(Chip.Mp0Version));
+            Add(Builder, '_toc');
+            Result := True;
+          end;
+      else
+        Result := AddVersionedName(Builder, Chip, Part);
+      end;
   else
     Result := False;
   end;
