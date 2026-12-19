@@ -82,7 +82,10 @@ const
   ClassRequestToInterface = $21;
   BootProtocol = 0;
   ReportProtocol = 1;
-  MaximumReportDescriptor = 1024;
+  { The longest report descriptor read (Linux's limit too): the longest
+    control transfer the USB core makes. }
+  MaximumReportDescriptor = 4096;
+  ReportDescriptorAttempts = 3;
 
 type
   PHidInterface = ^THidInterface;
@@ -121,13 +124,14 @@ begin
   Hid := PHidInterface(Context);
   case Hid^.Mode of
     HidModeBootKeyboard:
-      if Length >= BootKeyboardReportSize then
+      if (Length >= BootKeyboardReportSize) and (Hid^.Keyboard <> nil) then
       begin
         CopyMemory(@Boot[0], Data, BootKeyboardReportSize);
         HandleUsbKeyboardReport(Hid^.Keyboard, Boot);
       end;
     HidModeBootMouse:
-      HandleUsbPointerReport(Hid^.Pointer, Data, Length);
+      if Hid^.Pointer <> nil then
+        HandleUsbPointerReport(Hid^.Pointer, Data, Length);
     HidModeReports:
       HandleRoutedReport(Hid, Data, Length);
   end;
@@ -200,7 +204,8 @@ begin
   ChooseProtocol(Hid);
 end;
 
-{ Unplugged: a held key must not go on repeating. }
+{ Unplugged: a held key must not go on repeating, a held button not
+  stay down; the keyboard and pointer are left for the next device. }
 procedure RemoveHidInterface(Usb: PUsbDevice; Context: Pointer);
 var
   Hid: PHidInterface;
@@ -208,14 +213,23 @@ begin
   Hid := PHidInterface(Context);
   if Hid^.Keyboard <> nil then
     StopUsbKeyboard(Hid^.Keyboard);
+  if Hid^.Pointer <> nil then
+    StopUsbPointer(Hid^.Pointer);
+  Hid^.Keyboard := nil;
+  Hid^.Pointer := nil;
 end;
 
-{ The interface's report descriptor, parsed. }
+{ The interface's report descriptor, parsed. Asked for after SET_IDLE
+  (some devices answer nothing else first, as Linux found), and up to
+  ReportDescriptorAttempts times: a device that has just been
+  configured may not answer the first request. }
 function ReadReportDescriptor(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo;
   out Description: THidDescription): Boolean;
 var
   Length: Word;
   Descriptor: PByte;
+  Attempt: Integer;
+  Read: Boolean;
 begin
   ZeroMemory(@Description, SizeOf(Description));
   Length := UsbInterface^.HidReportLength;
@@ -224,8 +238,16 @@ begin
   Descriptor := PByte(AllocateKernelMemory(Length));
   if Descriptor = nil then
     Exit(False);
-  Result := UsbControlTransfer(Usb, StandardFromInterface, RequestGetDescriptor, Word(UsbDescriptorHidReport) shl 8,
-    UsbInterface^.Number, Descriptor, Length) and ParseHidDescription(Descriptor, Length, Description);
+  UsbControlTransfer(Usb, ClassRequestToInterface, RequestSetIdle, 0, UsbInterface^.Number, nil, 0);
+  Read := False;
+  Attempt := 0;
+  while not Read and (Attempt < ReportDescriptorAttempts) and not Usb^.IsGone do
+  begin
+    Read := UsbControlTransfer(Usb, StandardFromInterface, RequestGetDescriptor,
+      Word(UsbDescriptorHidReport) shl 8, UsbInterface^.Number, Descriptor, Length);
+    Inc(Attempt);
+  end;
+  Result := Read and ParseHidDescription(Descriptor, Length, Description);
   FreeKernelMemory(Descriptor);
 end;
 

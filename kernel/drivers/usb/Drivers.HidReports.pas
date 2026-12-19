@@ -399,7 +399,13 @@ begin
   Keyboard := @Report.KeyboardFields;
   Code := Usage and $FFFF;
   if (Code >= UsageLeftControl) and (Code <= UsageRightGui) then
-    Keyboard^.Modifiers[Code - UsageLeftControl] := Field
+  begin
+    { The first field of a modifier is its: an NKRO bitmap running on
+      past E0h (QMK's goes to EFh) has bits for them too, which the
+      keyboard leaves clear and sends in its modifier byte. }
+    if not Keyboard^.Modifiers[Code - UsageLeftControl].Present then
+      Keyboard^.Modifiers[Code - UsageLeftControl] := Field;
+  end
   else if Field.BitSize = 1 then
   begin
     { A bitmap of keys: one bit after another, usage after usage. }

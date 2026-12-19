@@ -78,7 +78,8 @@ uses
   Debug.Output;
 
 const
-  MaximumKeyboards = 8;
+  { As many as Drivers.UsbKeyboard keeps. }
+  MaximumKeyboards = 16;
 
 var
   Keyboards: array[0..MaximumKeyboards - 1] of PKeyboardLights;

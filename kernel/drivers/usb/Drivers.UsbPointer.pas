@@ -47,11 +47,17 @@ type
     ButtonsHeld: LongWord;
     LastX: LongInt;
     LastY: LongInt;
+    { Unplugged: waiting to be taken again by CreateUsbPointer. }
+    IsGone: Boolean;
   end;
 
-{ A new pointing device with this layout (logged as a USB mouse or
-  tablet); nil if there are too many already. }
+{ A pointing device with this layout (logged as a USB mouse or tablet):
+  one unplugged before if there is one, else a new one; nil if there are
+  too many already. }
 function CreateUsbPointer(const Layout: THidPointerLayout): PUsbPointer;
+{ Unplugged: its buttons count as released, and it waits to be taken
+  again. Port watcher thread, after the device's reports stopped. }
+procedure StopUsbPointer(Pointer: PUsbPointer);
 { One of its reports (called at dispatch level). }
 procedure HandleUsbPointerReport(Pointer: PUsbPointer; Report: PByte; Length: LongWord);
 { Every button counts as released (after waking from suspend to RAM). }
@@ -67,9 +73,10 @@ uses
   Debug.Output;
 
 const
-  MaximumPointers = 4;
+  MaximumPointers = 16;
 
 var
+  Pointers: array[0..MaximumPointers - 1] of PUsbPointer;
   PointerCount: Integer;
 
 procedure SendEvent(Pointer: PUsbPointer; Kind: Word; Code: LongWord; Value, X, Y: LongInt);
@@ -148,19 +155,49 @@ begin
   Pointer^.ButtonsHeld := 0;
 end;
 
-function CreateUsbPointer(const Layout: THidPointerLayout): PUsbPointer;
+procedure StopUsbPointer(Pointer: PUsbPointer);
+var
+  Button: Integer;
 begin
+  { A button held as it went: released, or it stays down for programs. }
+  for Button := 1 to MaximumPointerButtons do
+    if (Pointer^.ButtonsHeld and (LongWord(1) shl Button)) <> 0 then
+      SendEvent(Pointer, InputEventButton, Button, 0, 0, 0);
+  Pointer^.ButtonsHeld := 0;
+  Pointer^.IsGone := True;
+end;
+
+{ An unplugged pointer's record, or a new one; nil if there is no room. }
+function TakePointerRecord: PUsbPointer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to PointerCount - 1 do
+    if Pointers[Index]^.IsGone then
+    begin
+      Result := Pointers[Index];
+      FillMemory(Result, SizeOf(TUsbPointer), 0);
+      Exit;
+    end;
   Result := nil;
   if PointerCount = MaximumPointers then
     Exit;
   Result := PUsbPointer(AllocateZeroedKernelMemory(SizeOf(TUsbPointer)));
   if Result = nil then
     Exit;
+  Pointers[PointerCount] := Result;
+  Inc(PointerCount);
+end;
+
+function CreateUsbPointer(const Layout: THidPointerLayout): PUsbPointer;
+begin
+  Result := TakePointerRecord;
+  if Result = nil then
+    Exit;
   Result^.Layout := Layout;
   Result^.Source := NewInputSource;
   Result^.LastX := -1;
   Result^.LastY := -1;
-  Inc(PointerCount);
   DebugBeginMessage;
   DebugWriteTag('input');
   if Layout.X.Relative then

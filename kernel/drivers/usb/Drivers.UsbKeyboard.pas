@@ -75,8 +75,9 @@ type
     Lights: TKeyboardLights;
   end;
 
-{ A new keyboard with its input device (usbkeyboardN), attached to the
-  console; nil if there are too many already. }
+{ A keyboard with its input device (usbkeyboardN), attached to the
+  console: one unplugged before if there is one (it keeps its name),
+  else a new one; nil if there are too many already. }
 function CreateUsbKeyboard: PUsbKeyboard;
 { A report from the keyboard, in the boot protocol's form (called at
   dispatch level). }
@@ -84,7 +85,8 @@ procedure HandleUsbKeyboardReport(Keyboard: PUsbKeyboard; const Report: TBootKey
 { Every key counts as released (after waking from suspend to RAM), the
   repeat stops, and the lights are sent again. }
 procedure ResetUsbKeyboard(Keyboard: PUsbKeyboard);
-{ Unplugged: the repeat stops for good. }
+{ Unplugged: the repeat stops, and the keyboard (with its input
+  device) waits to be taken again by CreateUsbKeyboard. }
 procedure StopUsbKeyboard(Keyboard: PUsbKeyboard);
 { How the keyboard's lights are set (nil: it has none). }
 procedure SetUsbKeyboardLightsRoutine(Keyboard: PUsbKeyboard; Routine: TSendLightsRoutine; Context: Pointer);
@@ -107,7 +109,10 @@ uses
   Debug.Output;
 
 const
-  MaximumKeyboards = 4;
+  { Keyboards at once: a laptop's keyboard and numpad modules have two
+    each (the boot keyboard and the NKRO report of their shared
+    interface), and an unplugged one's slot is taken again. }
+  MaximumKeyboards = 16;
   Extended = $100;
   { Lock keys toggle on each press: they do not repeat. }
   ScanCapsLock = $3A;
@@ -348,21 +353,73 @@ begin
   InitializeInputDevice(Result^);
 end;
 
+{ A keyboard unplugged before, taken again with its input device: a
+  keyboard that comes and goes (a laptop's keyboard module, a stick
+  re-plugged, a device set up again after failing) keeps its name and
+  never uses up the slots. Called by the port watcher thread only. }
+function ReuseGoneKeyboard: PUsbKeyboard;
+var
+  Index: Integer;
+  Keyboard: PUsbKeyboard;
+  PreviousLevel: TPriorityLevel;
+begin
+  Result := nil;
+  for Index := 0 to KeyboardCount - 1 do
+  begin
+    Keyboard := Keyboards[Index];
+    PreviousLevel := AcquireSpinLock(Keyboard^.Lock);
+    if Keyboard^.IsGone then
+    begin
+      InitializeKeyboardState(Keyboard^.Keys, Keyboard^.Keys.Input);
+      FillMemory(@Keyboard^.Previous[0], SizeOf(Keyboard^.Previous), 0);
+      Keyboard^.RepeatScanCode := 0;
+      Keyboard^.IsGone := False;
+      Result := Keyboard;
+    end;
+    ReleaseSpinLock(Keyboard^.Lock, PreviousLevel);
+    if Result <> nil then
+      Break;
+  end;
+  if Result = nil then
+    Exit;
+  SetWantedLights(@Result^.Lights, HidLights(KeyboardLights(Result^.Keys)));
+  ResendLights(@Result^.Lights);
+  DebugBeginMessage;
+  DebugWriteTag('input');
+  DebugWrite('USB keyboard ');
+  DebugWrite(@Result^.Lights.Name[0]);
+  DebugWriteLine(' again');
+  DebugEndMessage;
+end;
+
+procedure MakeKeyboardName(Name: PChar; Capacity: Integer; Number: Integer);
+var
+  Length: Integer;
+begin
+  CopyText(Name, 'usbkeyboard', Capacity);
+  Length := 11;
+  if Number >= 10 then
+  begin
+    Name[Length] := Char(Ord('0') + Number div 10);
+    Inc(Length);
+  end;
+  Name[Length] := Char(Ord('0') + Number mod 10);
+  Name[Length + 1] := #0;
+end;
+
 function CreateUsbKeyboard: PUsbKeyboard;
 var
   Keyboard: PUsbKeyboard;
   Input: PInputDevice;
   Name: array[0..15] of Char;
 begin
-  Result := nil;
-  if KeyboardCount = MaximumKeyboards then
+  Result := ReuseGoneKeyboard;
+  if (Result <> nil) or (KeyboardCount = MaximumKeyboards) then
     Exit;
   Keyboard := PUsbKeyboard(AllocateZeroedKernelMemory(SizeOf(TUsbKeyboard)));
   if Keyboard = nil then
     Exit;
-  CopyText(@Name[0], 'usbkeyboard', SizeOf(Name));
-  Name[11] := Char(Ord('0') + KeyboardCount);
-  Name[12] := #0;
+  MakeKeyboardName(@Name[0], SizeOf(Name), KeyboardCount);
   Input := CreateKeyboardDevice(@Name[0]);
   if Input = nil then
   begin

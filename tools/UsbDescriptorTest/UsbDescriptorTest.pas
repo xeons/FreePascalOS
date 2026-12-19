@@ -39,7 +39,9 @@
   their end crashes the test, and the xHCI driver's ring and transfer
   bookkeeping (XhciBookkeepingTests), and hubs: route strings,
   translators, hub descriptors, port status and the controller's
-  supported protocols (UsbHubTests).
+  supported protocols (UsbHubTests); a QMK keyboard's four HID
+  interfaces, NKRO bitmap and all (UsbQmkKeyboardTests: the Framework
+  Laptop 16's keyboard modules).
 
   Prints every failed check and exits with 1 if there was one.
 }
@@ -55,7 +57,8 @@ uses
   UsbHostileDescriptorTests,
   UsbDescriptorFuzzTests,
   XhciBookkeepingTests,
-  UsbHubTests;
+  UsbHubTests,
+  UsbQmkKeyboardTests;
 
 const
   { HID specification, appendix E.6: the boot keyboard (63 bytes). }
@@ -462,6 +465,7 @@ begin
   TestBootMouse;
   TestKeyboardLights;
   TestModes;
+  TestQmkKeyboard;
   TestHostileConfigurations;
   TestHostileReportDescriptors;
   FuzzConfiguration(@ReceiverConfiguration[0], Length(ReceiverConfiguration));
