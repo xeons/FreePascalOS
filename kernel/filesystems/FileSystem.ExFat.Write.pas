@@ -626,7 +626,10 @@ begin
       BytesWritten := ByteCount;
   end;
 
-  if Offset + BytesWritten > ExFatNode^.ValidDataLength then
+  { Only what was written becomes valid: a write past the end that got
+    no clusters (out of space) moves nothing, or the gap before it,
+    never zeroed, would count as data. }
+  if (BytesWritten > 0) and (Offset + BytesWritten > ExFatNode^.ValidDataLength) then
     ExFatNode^.ValidDataLength := Offset + BytesWritten;
   if NewEnd > Node^.Information.SizeInBytes then
   begin
@@ -635,6 +638,10 @@ begin
     else if ExFatNode^.ValidDataLength > Node^.Information.SizeInBytes then
       Node^.Information.SizeInBytes := ExFatNode^.ValidDataLength;
   end;
+  { Out of space part of the way: the clusters taken past the size go
+    back (while DataLength still covers them, for a contiguous node). }
+  if Result <> StatusSuccess then
+    ShrinkNode(ExFatNode, ClustersFor(ExFat, Node^.Information.SizeInBytes));
   ExFatNode^.DataLength := Node^.Information.SizeInBytes;
   if ExFatNode^.ValidDataLength > ExFatNode^.DataLength then
     ExFatNode^.ValidDataLength := ExFatNode^.DataLength;
@@ -664,7 +671,12 @@ begin
       Result := WriteNodeBytes(ExFatNode, ExFatNode^.ValidDataLength,
         NewSize - ExFatNode^.ValidDataLength, nil);
     if Result <> StatusSuccess then
+    begin
+      { Out of space part of the way: the clusters taken go back. }
+      ShrinkNode(ExFatNode, ClustersFor(ExFat, Node^.Information.SizeInBytes));
+      ExFatNode^.DataLength := Node^.Information.SizeInBytes;
       Exit;
+    end;
     ExFatNode^.ValidDataLength := NewSize;
   end
   else
