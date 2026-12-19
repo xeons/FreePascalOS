@@ -37,6 +37,7 @@ command that
 Prints "LOGGING TEST PASSED" and exits with 0 when every check passed.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -186,7 +187,11 @@ for line in kernel.splitlines():
         kernel_count = int(line.strip())
 check('the boot\'s kernel lines are in System (%d)' % kernel_count, kernel_count > 20, kernel)
 manager = shell('log -s servicemanager -g "started logservice"', 'MANAGER')
-check('the service manager\'s messages are records', 'started logservice' in manager.split('MANAGER')[0], manager)
+# The record itself (the command's echo names the text too, and kernel
+# lines can land inside that echo).
+check('the service manager\'s messages are records',
+      re.search(r'servicemanager\[\d+\] \S+: started logservice \(process \d+\)', manager.split('MANAGER DONE')[0]),
+      manager)
 output = shell('log -s network -n 5; log -s network -n 1 -x | grep -c "Origin: forwarded"', 'NETWORK')
 check('a service\'s output is a record of its name, forwarded', 'network[' in output and '\n1' in output.replace('\r', ''),
       output)
