@@ -72,6 +72,12 @@ const
   TrbInterruptOnCompletion = LongWord(1) shl 5;
   TrbImmediateData = LongWord(1) shl 6;
   TrbTypeShift = 10;
+  { Address Device: set up the slot without sending SET_ADDRESS (Block
+    Set Address Request). }
+  TrbBlockSetAddress = LongWord(1) shl 9;
+  { Reset Endpoint: keep the transfer's state, so the TRB that failed is
+    tried again when the doorbell rings (Transfer State Preserve). }
+  TrbTransferStatePreserve = LongWord(1) shl 9;
 
   CompletionSuccess = 1;
   { These halt the endpoint: it needs a Reset Endpoint command. }
@@ -79,6 +85,9 @@ const
   CompletionTransactionError = 4;
   CompletionStall = 6;
   CompletionShortPacket = 13;
+  { A periodic endpoint was not served within its interval: the TRB is
+    retired, the endpoint keeps running. }
+  CompletionMissedService = 23;
   { A command on an endpoint or slot in the wrong state (Stop Endpoint
     on a halted endpoint, say). }
   CompletionContextStateError = 19;
@@ -88,6 +97,10 @@ const
   { What a transfer stopped by Stop Endpoint ends with. }
   CompletionStopped = 26;
   CompletionStoppedLengthInvalid = 27;
+  { A low or full speed device behind a hub's transaction translator
+    did not answer a split transaction: halts the endpoint as a
+    transaction error does. }
+  CompletionSplitTransactionError = 36;
 
 type
   TTrb = packed record
@@ -139,7 +152,8 @@ function EventDequeuePointer(const Ring: TEventRing): QWord;
 function TrbType(const Trb: TTrb): LongWord;
 function CompletionCode(const Trb: TTrb): LongWord;
 { True for a completion that halts the endpoint (stall, babble,
-  transaction error). }
+  transaction error, split transaction error), as long as it is not an
+  isochronous one. }
 function IsHaltingCompletion(Code: LongWord): Boolean;
 
 implementation
@@ -236,7 +250,8 @@ end;
 
 function IsHaltingCompletion(Code: LongWord): Boolean;
 begin
-  Result := (Code = CompletionStall) or (Code = CompletionBabble) or (Code = CompletionTransactionError);
+  Result := (Code = CompletionStall) or (Code = CompletionBabble) or (Code = CompletionTransactionError) or
+    (Code = CompletionSplitTransactionError);
 end;
 
 end.

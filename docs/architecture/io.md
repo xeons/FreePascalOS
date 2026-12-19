@@ -718,18 +718,102 @@ translated) and the BSDs' as a check:
   (default IDs when none are listed: 5 and up are SuperSpeedPlus). The
   controller's start-up line lists them (`USB 2.0 ports 9-16, USB 3.0
   ports 1-8`).
-- **Root ports** (`Drivers.XhciRootPorts`): a controller with port power
-  control (HCCPARAMS1 PPC) has every port off after its reset - nothing
-  connects until PORTSC's PP is set, so it is, then 20 ms until power is
-  good (`power switched on for N ports` in the log). Then the ports get
-  at least 100 ms, and while any USB 3 link is still polling or a port
-  resetting up to a second more, before they are looked at. A USB 2
-  port is reset (PR) to enable it; a USB 3 port enables itself after
-  training, is waited for while it polls, and gets a warm reset (WPR)
-  when its link is inactive, in compliance mode or connected without
-  coming up. Every PORTSC write starts from the status with the bits
-  that act when written taken out (change bits, enable, resets, link
-  strobe) and the power bit kept.
+- **Root ports** (`Drivers.XhciRootPorts`; the PORTSC bits and the
+  watcher's decisions in `Drivers.XhciPortStatus`, pure): a controller
+  with port power control (HCCPARAMS1 PPC) has every port off after its
+  reset - nothing connects until PORTSC's PP is set, so it is, then 20
+  ms until power is good (`power switched on for N ports` in the log).
+  At start the ports get at least 100 ms, then until no USB 3 link is
+  polling, no port resetting and no connection changed for 100 ms (up
+  to 2 s). A connection seen later is debounced as Linux does: stable
+  for 100 ms, looked at every 25 ms, within 2 s. **Every device is
+  reset before it is set up**, also on a USB 3 port that enabled itself
+  after training (Linux does the same): the stick the firmware booted
+  from may still hold the address and configuration the firmware gave
+  it and refuse a new address until reset. A USB 2 port gets PR; a USB
+  3 port a hot reset (PR), or a warm reset (WPR) when its link is in
+  SS.Inactive or compliance mode or a hot reset did not bring it up;
+  up to five tries (Linux's PORT_RESET_TRIES), each waited for up to
+  800 ms (warm: 1 s), then 50 ms of reset recovery (TRSTRCY is 10 ms;
+  Linux gives 50). The changes a reset causes (PRC, WRC, PLC, CSC, PEC)
+  are cleared with it. Every PORTSC write starts from the status with
+  the bits that act when written taken out (change bits, enable,
+  resets, link strobe) and the power bit kept.
+- **Setting a device up** (`Drivers.Xhci`, the rules pure in
+  `Drivers.XhciContexts`), as Linux's hub_port_connect and
+  hub_port_init: up to four attempts, each with a fresh slot (Enable
+  Slot; a failed attempt gives it back with Disable Slot), the port
+  reset again between them (a USB 3 root port's warm from the third).
+  The first two attempts of a USB 2 device read the device descriptor
+  first, as Windows does (Address Device with BSR set, so the device
+  stays at address 0; GET_DESCRIPTOR of 64 bytes; the port reset again;
+  Address Device again, which sends SET_ADDRESS); the last two, and
+  every attempt of a USB 3 device (Linux: the extra state change
+  confuses USB 3 devices), set the address first and read 8 bytes.
+  After SET_ADDRESS the device gets 10 ms. The default control
+  endpoint starts at 512 bytes a packet on USB 3, 64 on high and full
+  speed, 8 on low speed, and is corrected by Evaluate Context to the
+  descriptor's bMaxPacketSize0 (8/16/32/64 on full and high speed, 8 on
+  low speed, 2^n on USB 3; anything else fails the attempt). Each
+  failed attempt is logged with the step that failed and the last
+  command and transfer completion codes (`Port 1-7: setting up the
+  device failed (attempt 1 of 4): Address Device (SET_ADDRESS) refused
+  (command completion 4, transfer completion 0)`), the device that came
+  up with its control packet size.
+- **Endpoint contexts** (`Drivers.XhciContexts`, as Linux's
+  xhci_endpoint_init): the raw wMaxPacketSize and the SuperSpeed
+  endpoint companion are found in the configuration descriptor (the
+  endpoint of that address and packet size, so alternate settings are
+  told apart). Max Burst is the companion's bMaxBurst on USB 3 and a
+  high speed periodic endpoint's extra transactions (wMaxPacketSize
+  bits 11-12); Mult is a SuperSpeed isochronous companion's (0 when
+  the controller has LEC); Max ESIT Payload the companion's
+  wBytesPerInterval on USB 3, packet size times transactions below; the
+  interval an exponent of microframes: bInterval - 1 on high speed and
+  USB 3, full speed isochronous bInterval - 1 + 3, full and low speed
+  interrupt the milliseconds rounded down to a power of two (3-10).
+  High speed bulk endpoints get 512-byte packets and full speed ones a
+  power of two from 8 to 64, whatever the device says. CErr 3 (0 for
+  isochronous). The slot context (route string, speed, root port, the
+  TT's hub slot and port, MTT, a hub's ports and think time) is filled
+  there too.
+- **Transfers**: a TD spans the device's DMA pages, a TRB a page, each
+  with its TD Size (packets left after it, at most 31; KiB before
+  interface 1.0) - also a control transfer's data stage, so a
+  configuration descriptor longer than a page is read. A short IN data
+  stage is a success, and the bytes not sent read as zero. Stall,
+  babble, transaction and split transaction errors halt an endpoint
+  (Reset Endpoint, Set TR Dequeue Pointer past the TD). A bulk transfer
+  ending with a transaction error is first tried again up to three
+  times with Reset Endpoint keeping its state (TSP), as Linux's soft
+  retry - not for a device behind a TT. An interrupt IN pipe goes on
+  after a missed service interval; one whose read halted is recovered
+  by the port watcher (Reset Endpoint, Set TR Dequeue Pointer, a stall
+  also cleared on the device with CLEAR_FEATURE(ENDPOINT_HALT)), a
+  little later each time, and given up after eight recoveries without a
+  report between (it used to stop at the first error: a keyboard behind
+  a TT that saw one split transaction error was dead).
+- **Events**: the interrupt handler acknowledges the interrupt itself
+  (USBSTS EINT, IMAN IP), so a level-triggered line cannot interrupt
+  again before the deferred call runs; the deferred call takes at most a
+  ring's worth of events per run and always writes ERDP with Event
+  Handler Busy cleared (while it is set the interrupter raises no
+  interrupt). Interrupt moderation is 40 us (IMOD 160), as Linux.
+- **Plugging in and out** (`DecideRootPortAction`, host-tested): no
+  connection takes the device away; a connection change while a device
+  is there (unplugged and plugged in again while the watcher was busy
+  with something else, or a bounce) takes the old device away and sets
+  up the new one, as does a device whose port was disabled by an error
+  or whose USB 3 link fell into SS.Inactive; a port whose device could
+  not be set up is tried again once its connection changes. A
+  controller that reads as all ones (gone from the bus), or reports a
+  host system or controller error, is marked dead: every command fails
+  at once, waits on its registers end at once, and its devices are
+  taken away so their drivers stop waiting.
+- **Low power**: nothing is enabled. USB 2 LPM (PORTPMSC HLE) and USB 3
+  U1/U2 timeouts stay 0 as the reset leaves them, so the ports refuse
+  U1 and U2 and no device is asked to enter them (Linux enables them
+  only with the device's BOS and exit latencies checked).
 - **Contexts and memory**: 64-byte contexts (HCCPARAMS1 CSZ) are used
   where the controller has them; scratchpad pages as many as it asks
   for (up to 1023, the array over more than one page if needed; a
@@ -743,9 +827,14 @@ translated) and the BSDs' as a check:
   drivers) and the devices behind hubs.
 
 Not needed on AMD: Intel's port routing between EHCI and xHCI
-(XUSB2PR/USB3_PSSEN; the chipsets that had both). Not done: interrupt
-moderation (IMOD stays at its default), more than one event ring
-segment.
+(XUSB2PR/USB3_PSSEN; the chipsets that had both). None of Linux's AMD
+quirks in xhci-pci.c names the Framework Laptop 16's controllers
+(1022:15B9, 15BA, 15C0, 15C1): the interval limit, PLL fix, 0x96 host,
+suspend delay and broken D3cold ones are for older chips. Not done:
+more than one event ring segment, streams, Reset Device, clearing a
+hub's TT buffer after a halted control or bulk endpoint of a device
+behind it (CLEAR_TT_BUFFER), power-cycling a port halfway through the
+setup attempts (Linux does when the port has a power switch).
 
 **USB4 (TODO).** The Framework Laptop 16's USB-C ports on bus C7 belong
 to the xHCIs 1022:15C0/15C1 and the USB4 host routers 1022:1668/1669. A
