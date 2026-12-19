@@ -35,6 +35,9 @@ uses
 var
   { -y: every question takes its default without asking. }
   TakeDefaults: Boolean = False;
+  { The input ended (Ctrl+D) before the questions did: nothing more is
+    asked, and nothing may be done with the defaults it left. }
+  InputEnded: Boolean = False;
 
 function Ask(const Question, Default: string): string;
 function AskYesNo(const Question: string; Default: Boolean): Boolean;
@@ -74,6 +77,7 @@ begin
   if EOF(Input) then
   begin
     TakeDefaults := True;
+    InputEnded := True;
     WriteLn;
     Exit;
   end;
@@ -164,6 +168,7 @@ begin
       ForgetPassword(First);
       ForgetPassword(Second);
       TakeDefaults := True;
+      InputEnded := True;
       Exit;
     end;
     if StrComp(First, Second) = 0 then

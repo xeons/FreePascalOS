@@ -18,7 +18,8 @@
 
 {
   The installation off the window's thread: the worker runs
-  Installation.Runner with a reporter of its own and keeps what it
+  Installation.Runner (Installation.FirstBootSetup for a first boot)
+  with a reporter of its own and keeps what it
   hears - the step, the overall fraction, the new log lines - under a
   lock; the progress page takes them a few times a second (TakeState).
   The worker never touches the window.
@@ -35,7 +36,8 @@ uses
   SysUtils,
   Installation.Plan,
   Installation.Progress,
-  Installation.Runner;
+  Installation.Runner,
+  Installation.FirstBootSetup;
 
 type
   TInstallerState = record
@@ -118,7 +120,10 @@ begin
     if FPlan.LogPath <> '' then
       FReporter.OpenLogFile(FPlan.LogPath);
     try
-      Succeeded := RunInstallation(FPlan, FReporter, Outcome);
+      if FPlan.IsFirstBoot then
+        Succeeded := RunFirstBootSetup(FPlan, FReporter)
+      else
+        Succeeded := RunInstallation(FPlan, FReporter, Outcome);
     except
       on Error: Exception do
       begin

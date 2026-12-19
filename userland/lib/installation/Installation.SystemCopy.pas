@@ -36,7 +36,8 @@
   logs, the homes, the package downloads, root's own settings), and
   whatever the live medium's /etc/installation/exclude lists, one path
   a line (# for comments): a folder listed is made empty, a file listed
-  is left out. A live image puts its installer's own start-up there.
+  is left out. The installer image's /etc/live-image and
+  /var/cache/installer are left out altogether.
 
   The sizes are counted first, so the progress is by bytes. Each
   problem is logged; the copy goes on and fails at the end if anything
@@ -108,11 +109,25 @@ uses
   Sys.Files,
   Sys.FileCopies,
   Util.Directories,
-  Installation.Sizes;
+  Installation.Sizes,
+  Installation.LiveSystem;
 
 const
   TransientFolders: array[0..6] of string = ('/tmp', '/home', '/var/log', '/var/cache/pkg', '/.settings',
     '/volumes', '/etc/installation');
+  { The installer image's own (Installation.LiveSystem), not even made
+    empty; Installation.LiveLeftovers puts back what they replaced. }
+  LiveImagePaths: array[0..1] of string = (LiveImageMarker, InstallerCacheFolder);
+
+function IsLiveImagePath(const RelativePath: string): Boolean;
+var
+  Path: string;
+begin
+  for Path in LiveImagePaths do
+    if Path = RelativePath then
+      Exit(True);
+  Result := False;
+end;
 
 function TransientFolderCount: Integer;
 begin
@@ -226,7 +241,8 @@ var
   Names: TStringList;
   Name: string;
 begin
-  if GetLinkInformation(PChar(FSourceRoot + RelativePath), Information) <> ErrorNone then
+  if IsLiveImagePath(RelativePath) or (GetLinkInformation(PChar(FSourceRoot + RelativePath), Information) <>
+    ErrorNone) then
     Exit;
   if Information.Kind = KindFile then
     Inc(FTotalBytes, Information.SizeInBytes)
@@ -330,7 +346,7 @@ begin
     Problem(RelativePath, Error);
     Exit;
   end;
-  if (Information.Kind <> KindDirectory) and IsExcluded(RelativePath) then
+  if IsLiveImagePath(RelativePath) or ((Information.Kind <> KindDirectory) and IsExcluded(RelativePath)) then
     Exit;
   case Information.Kind of
     KindDirectory:

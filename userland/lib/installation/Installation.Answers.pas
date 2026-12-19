@@ -42,8 +42,8 @@
     system = 2                     manual: the system partition
     mount = 3, /data, nosuid       manual: NUMBER, FOLDER[, OPTIONS]
     language = en                  region = US
-    timezone = Europe/Berlin       keyboard = de
-    hostname = workstation
+    timezone = Europe/Berlin       keyboard = de,us (typed with de)
+    hostname = workstation         network = dhcp (or none)
     user = ada                     user-full-name = Ada Lovelace
     user-password = secret         user-administrator = yes
     user-autologin = no            root-password = (empty: disabled)
@@ -70,8 +70,8 @@ uses
 type
   { Which answers a file gave, so that a front end asks for the rest. }
   TAnsweredItem = (AnsweredDisk, AnsweredPartitioning, AnsweredLanguage, AnsweredRegion, AnsweredTimeZone,
-    AnsweredKeyboard, AnsweredHostName, AnsweredUser, AnsweredUserPassword, AnsweredRootPassword,
-    AnsweredPackages);
+    AnsweredKeyboard, AnsweredHostName, AnsweredNetwork, AnsweredUser, AnsweredUserPassword,
+    AnsweredRootPassword, AnsweredPackages);
   TAnsweredItems = set of TAnsweredItem;
 
 { Applies the answers in Text to Plan; Problems are "line N: why" for
@@ -291,6 +291,11 @@ begin
     begin
       Settings.HostName := Value;
       Include(Reader.Answered, AnsweredHostName);
+    end
+    else if Key = 'network' then
+    begin
+      Settings.Network := LowerCase(Value);
+      Include(Reader.Answered, AnsweredNetwork);
     end
     else if Key = 'user' then
     begin

@@ -24,7 +24,9 @@
   which a page may refuse (a message box says why). The pages, in
   order: welcome and language, region and time zone, keyboard, network,
   disk, user, computer name, packages, summary, progress, finish.
-  Cancel is refused while the installation runs.
+  Cancel is refused while the installation runs. For a first boot
+  (installer --first-boot) the same wizard without the disk and the
+  packages sets the running system up (Installation.FirstBootSetup).
 }
 unit Installer.MainWindow;
 
@@ -74,7 +76,7 @@ type
   protected
     procedure CloseRequested; override;
   public
-    constructor Create;
+    constructor Create(FirstBoot: Boolean);
     { "place" lines for the frame's buttons and the page's controls. }
     procedure TellPlaces;
   end;
@@ -88,6 +90,7 @@ uses
   Controls.FlowArrangement,
   Controls.MessageBoxes,
   Controls.Dialogs,
+  Installation.FirstBootSetup,
   Installer.Output,
   Installer.LanguagePage,
   Installer.RegionPage,
@@ -101,18 +104,30 @@ uses
 
 const
   ProgramName = 'Install FreePascalOS';
+  FirstBootProgramName = 'Set Up FreePascalOS';
   WindowWidth = 880;
   WindowHeight = 600;
   StepListWidth = 180;
   Padding = 12;
   HeadingPointTenths = 140;
 
-constructor TInstallerWindow.Create;
+constructor TInstallerWindow.Create(FirstBoot: Boolean);
 begin
-  inherited Create(ProgramName, 60, 40, WindowWidth, WindowHeight);
+  if FirstBoot then
+    inherited Create(FirstBootProgramName, 60, 40, WindowWidth, WindowHeight)
+  else
+    inherited Create(ProgramName, 60, 40, WindowWidth, WindowHeight);
   IconName := 'drive-harddisk';
-  DefaultInstallationPlan(FPlan);
-  FPlan.LogPath := '/tmp/installation.log';
+  if FirstBoot then
+  begin
+    DefaultFirstBootPlan(FPlan);
+    FPlan.LogPath := '/var/log/first-boot.log';
+  end
+  else
+  begin
+    DefaultInstallationPlan(FPlan);
+    FPlan.LogPath := '/tmp/installation.log';
+  end;
   BuildFrame;
   BuildPages;
   ShowPage(0);
@@ -194,18 +209,24 @@ begin
   Network := TNetworkPage.CreatePage(FPageArea, Self, @FPlan);
   Network.Build;
   AddPage(Network);
-  Disk := TDiskPage.CreatePage(FPageArea, Self, @FPlan);
-  Disk.Build;
-  AddPage(Disk);
+  if not FPlan.IsFirstBoot then
+  begin
+    Disk := TDiskPage.CreatePage(FPageArea, Self, @FPlan);
+    Disk.Build;
+    AddPage(Disk);
+  end;
   User := TUserPage.CreatePage(FPageArea, Self, @FPlan);
   User.Build;
   AddPage(User);
   Computer := TComputerPage.CreatePage(FPageArea, Self, @FPlan);
   Computer.Build;
   AddPage(Computer);
-  Packages := TPackagesPage.CreatePage(FPageArea, Self, @FPlan);
-  Packages.Build;
-  AddPage(Packages);
+  if not FPlan.IsFirstBoot then
+  begin
+    Packages := TPackagesPage.CreatePage(FPageArea, Self, @FPlan);
+    Packages.Build;
+    AddPage(Packages);
+  end;
   Summary := TSummaryPage.CreatePage(FPageArea, Self, @FPlan);
   Summary.Build;
   AddPage(Summary);
@@ -235,7 +256,9 @@ begin
   FSteps.ItemIndex := Index;
   FBack.Enabled := (Index > 0) and Page.AllowsBack;
   FNext.Visible := Page.AllowsNext;
-  if Index = FSummaryIndex then
+  if (Index = FSummaryIndex) and FPlan.IsFirstBoot then
+    FNext.Text := '&Set Up'
+  else if Index = FSummaryIndex then
     FNext.Text := '&Install'
   else
     FNext.Text := '&Next';
@@ -271,8 +294,9 @@ begin
     ShowMessageBox(ProgramName, Problem, MessageOk, SignWarning, Self);
     Exit;
   end;
-  if (FCurrent = FSummaryIndex) and (ShowMessageBox(ProgramName, 'Install FreePascalOS on ' + FPlan.Disk.DiskName +
-    ' now? What the summary says is erased is lost.', MessageYesNo, SignWarning, Self) <> ResultYes) then
+  if (FCurrent = FSummaryIndex) and not FPlan.IsFirstBoot and (ShowMessageBox(ProgramName,
+    'Install FreePascalOS on ' + FPlan.Disk.DiskName + ' now? What the summary says is erased is lost.',
+    MessageYesNo, SignWarning, Self) <> ResultYes) then
     Exit;
   ShowPage(FCurrent + 1);
 end;

@@ -43,6 +43,9 @@
 #          offline
 #        - /var/cache/installer/esp: the EFI system partition's files
 #          for the installed system (loader, kernel)
+#        - /var/cache/installer/system: the files the live system
+#          replaces (the account files, the console's service) as an
+#          installed system has them, for the installer to put back
 #        - /etc/live-image: the image's version (the installer checks it)
 #      sized to its files: the live system writes to memory (kernel
 #      option live, Io.LiveMedium), never to the stick.
@@ -106,6 +109,14 @@ EOF
 
 echo "$version" > "$live_root/etc/live-image"
 
+# The files replaced above as an installed system has them: the
+# installer puts them back on the system it installs
+# (Installation.LiveLeftovers).
+originals="$live_root/var/cache/installer/system"
+mkdir -p "$originals/etc/services"
+cp "$etc/passwd" "$etc/group" "$etc/shadow" "$originals/etc/"
+cp "$etc/services/console.service" "$originals/etc/services/"
+
 # The package cache: the packages the system disk carries installed.
 cache="$live_root/var/cache/installer/packages"
 if [[ -d "$ports_directory/image-root/var/db/pkg" ]]; then
@@ -139,6 +150,7 @@ cp -r "$esp_directory"/. "$live_root/var/cache/installer/esp/"
     echo "set_inode_field \"/home/live/Desktop/Install FreePascalOS\" gid $live_user_id"
     echo "set_inode_field /bin/liveinstaller mode 0104755"
     echo "set_inode_field /etc/shadow mode 0100600"
+    echo "set_inode_field /var/cache/installer/system/etc/shadow mode 0100600"
 } > "$debugfs_script"
 
 SYSTEM_VOLUME_LABEL=FPOSLIVE STAGING_NAME=live-staging EXTRA_ROOT_DIRECTORY="$live_root" \

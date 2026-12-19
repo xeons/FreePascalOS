@@ -20,8 +20,8 @@
   setup: the text installer. Installs the running system on another
   disk through libinstallation, asking what the graphical installer
   asks, in the same order: language, region and time zone, keyboard,
-  disk (guided or manual), user, computer name, packages, then a
-  summary to confirm. An answers file (-a FILE, key=value lines, see
+  disk (guided or manual), user, computer name, network, packages,
+  then a summary to confirm. An answers file (-a FILE, key=value lines, see
   docs/architecture/installer.md) gives any of the answers; with -y
   nothing is asked (what is not given takes its default) and the
   summary needs no confirmation, so a whole installation can be
@@ -29,6 +29,12 @@
 
   setup [-a FILE] [-y] [-n]    install (-n: only print the plan)
   setup -l                     list the disks
+  setup --first-boot           the first-boot setup (Setup.FirstBootMode)
+
+  On the installer image liveinstaller starts it as root with --live
+  (the image's own disk is never offered; its packages are the offline
+  repository's). The questions are Setup.PlanQuestions', which firstboot
+  asks too.
 }
 program setup;
 
@@ -43,146 +49,44 @@ uses
   Util.Messages,
   Installation.Plan,
   Installation.Answers,
-  Installation.Choices,
   Installation.DiskSurvey,
   Installation.Progress,
   Installation.Summary,
-  Installation.Packages,
   Installation.Runner,
   Setup.Questions,
+  Setup.PlanQuestions,
+  Setup.ConsoleProgress,
+  Setup.FirstBootMode,
   Setup.DiskListing,
   Setup.DiskQuestions;
 
 const
-  Usage = 'Usage: setup [-a FILE] [-y] [-n]'#10 +
+  Usage = 'Usage: setup [-a FILE] [-y] [-n] [--live]'#10 +
+    '       setup --first-boot [-a FILE] [-y] [--force]'#10 +
     '       setup -l'#10 +
-    'Install the system on a disk.'#10 +
+    'Install the system on a disk, or set up a preinstalled one at its first boot.'#10 +
     #10 +
     '  -a, --answers FILE   key=value answers (disk=, partitioning=, user=, ...)'#10 +
     '  -y, --yes            ask nothing: answers or defaults, no confirmation'#10 +
     '  -n, --dry-run        print the plan and stop'#10 +
-    '  -l, --list           list the disks and their partitions'#10;
+    '  -l, --list           list the disks and their partitions'#10 +
+    '      --live           started by liveinstaller on the installer image'#10 +
+    '      --first-boot     set this system up (language, keyboard, user, ...), no disk'#10 +
+    '      --force          with --first-boot: even if it is set up already'#10;
   OptionAnswers = 1;
   OptionYes = 2;
   OptionDryRun = 3;
   OptionList = 4;
-
-type
-  { Prints the installation's progress on the console. }
-  TConsoleProgress = class
-  private
-    FLastPercent: Integer;
-  public
-    procedure StepStarted(Step: TInstallationStep; const Title: string);
-    procedure Progressed(Fraction: Double);
-    procedure LogLine(const Line: string);
-  end;
-
-procedure TConsoleProgress.StepStarted(Step: TInstallationStep; const Title: string);
-begin
-  WriteLn('== ', Title);
-end;
-
-procedure TConsoleProgress.Progressed(Fraction: Double);
-var
-  Percent: Integer;
-begin
-  Percent := Trunc(Fraction * 100);
-  if Percent div 10 <> FLastPercent div 10 then
-    WriteLn('   ', Percent, '%');
-  FLastPercent := Percent;
-end;
-
-procedure TConsoleProgress.LogLine(const Line: string);
-begin
-  WriteLn('   ', Line);
-end;
-
-procedure AskSettings(var Plan: TInstallationPlan; Answered: TAnsweredItems);
-var
-  Zones: TChoices;
-  Language: string;
-begin
-  if not (AnsweredLanguage in Answered) then
-  begin
-    Language := AskChoice('Language', LanguageChoices, Plan.Settings.Language);
-    if Language <> Plan.Settings.Language then
-    begin
-      Plan.Settings.Language := Language;
-      if not (AnsweredRegion in Answered) then
-        Plan.Settings.Region := RegionOfLanguage(Language);
-      if not (AnsweredKeyboard in Answered) then
-        Plan.Settings.KeyboardLayout := KeyboardLayoutOfLanguage(Language);
-    end;
-  end;
-  if not (AnsweredRegion in Answered) then
-    Plan.Settings.Region := AskChoice('Region (a country code, or part of its name)', RegionChoices,
-      Plan.Settings.Region);
-  if not (AnsweredTimeZone in Answered) then
-  begin
-    Zones := TimeZonesOfRegion(Plan.Settings.Region);
-    if (Length(Zones) > 0) and (Plan.Settings.TimeZone = DefaultTimeZone) then
-      Plan.Settings.TimeZone := Zones[0].Code;
-    if Length(Zones) = 0 then
-      Zones := TimeZoneChoices;
-    Plan.Settings.TimeZone := AskChoice('Time zone', Zones, Plan.Settings.TimeZone);
-  end;
-  if not (AnsweredKeyboard in Answered) then
-    Plan.Settings.KeyboardLayout := AskChoice('Keyboard layout', KeyboardLayoutChoices,
-      Plan.Settings.KeyboardLayout);
-end;
-
-procedure AskUser(var Plan: TInstallationPlan; Answered: TAnsweredItems);
-begin
-  if not (AnsweredUser in Answered) then
-  begin
-    Plan.User.FullName := Ask('Your full name', Plan.User.FullName);
-    Plan.User.Name := Ask('Your user name', Plan.User.Name);
-    Plan.User.IsAdministrator := AskYesNo('An administrator (sudo, the system''s settings)',
-      Plan.User.IsAdministrator);
-    Plan.User.LogsInAutomatically := AskYesNo('Log in automatically', Plan.User.LogsInAutomatically);
-  end;
-  if not (AnsweredUserPassword in Answered) then
-    Plan.User.Password := AskPassword('Password for ' + Plan.User.Name, Plan.User.LogsInAutomatically);
-  if not (AnsweredRootPassword in Answered) and AskYesNo('Give root a password of its own', False) then
-    Plan.RootPassword := AskPassword('Password for root', False);
-  if not (AnsweredHostName in Answered) then
-    Plan.Settings.HostName := Ask('Computer name', Plan.Settings.HostName);
-end;
-
-procedure AskPackages(var Plan: TInstallationPlan; Answered: TAnsweredItems);
-var
-  Offered: TStringArray;
-  Line: string;
-begin
-  if AnsweredPackages in Answered then
-    Exit;
-  Offered := CachedPackageNames;
-  if Length(Offered) > 0 then
-    Say('Packages on this medium: ' + String.Join(' ', Offered));
-  Line := Ask('Packages to add (names, separated by spaces; none for none)', 'none');
-  if LowerCase(Line) <> 'none' then
-    for Line in Line.Split([' ', ','], TStringSplitOptions.ExcludeEmpty) do
-      AddPackage(Plan, Line);
-end;
+  OptionLive = 5;
+  OptionFirstBoot = 6;
+  OptionForce = 7;
 
 function BuildPlan(const AnswersPath: string): TInstallationPlan;
 var
   Answered: TAnsweredItems;
-  Problems: TStringArray;
-  Problem: string;
 begin
   DefaultInstallationPlan(Result);
-  Answered := [];
-  if AnswersPath <> '' then
-  begin
-    if not ApplyAnswersFile(AnswersPath, Result, Answered, Problems) then
-      Answered := [];
-    for Problem in Problems do
-      Report(AnswersPath + ': ' + Problem);
-    if Length(Problems) > 0 then
-      Halt(2);
-  end;
+  StartPlan(Result, AnswersPath, Answered);
   AskSettings(Result, Answered);
   if not (AnsweredDisk in Answered) or not (AnsweredPartitioning in Answered) then
     AskDisk(Result);
@@ -199,9 +103,7 @@ begin
   Reporter := TInstallationReporter.Create;
   Console := TConsoleProgress.Create;
   try
-    Reporter.OnStepStarted := @Console.StepStarted;
-    Reporter.OnProgress := @Console.Progressed;
-    Reporter.OnLogLine := @Console.LogLine;
+    Console.Attach(Reporter);
     if (Plan.LogPath <> '') and not Reporter.OpenLogFile(Plan.LogPath) then
       Report('cannot write the log ' + Plan.LogPath);
     if RunInstallation(Plan, Reporter, Outcome) then
@@ -226,21 +128,28 @@ var
   Value, AnswersPath, Problem: string;
   Plan: TInstallationPlan;
   Disks: TDiskSurveys;
-  DryRun: Boolean;
+  DryRun, FirstBoot, Force: Boolean;
   Line: string;
 begin
   CommandLine := TCommandLine.Create([
     CommandOption('a', 'answers', True, OptionAnswers),
     CommandOption('y', 'yes', False, OptionYes),
     CommandOption('n', 'dry-run', False, OptionDryRun),
-    CommandOption('l', 'list', False, OptionList)], Usage);
+    CommandOption('l', 'list', False, OptionList),
+    CommandOption(#0, 'live', False, OptionLive),
+    CommandOption(#0, 'first-boot', False, OptionFirstBoot),
+    CommandOption(#0, 'force', False, OptionForce)], Usage);
   AnswersPath := '';
   DryRun := False;
+  FirstBoot := False;
+  Force := False;
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionAnswers: AnswersPath := Value;
       OptionYes: TakeDefaults := True;
       OptionDryRun: DryRun := True;
+      OptionFirstBoot: FirstBoot := True;
+      OptionForce: Force := True;
       OptionList:
         begin
           SurveyDisks(Disks);
@@ -252,8 +161,12 @@ begin
     FailWithUsageHint('setup takes no operands');
   if CurrentUserId <> RootId then
     Fail(1, 'setup needs root (sudo setup)');
+  if FirstBoot then
+    Halt(RunFirstBootMode(AnswersPath, Force));
 
   Plan := BuildPlan(AnswersPath);
+  if InputEnded then
+    Fail(1, 'the input ended before the questions did; nothing was changed');
   WriteLn;
   WriteLn('The installation:');
   for Line in PlanSummary(Plan) do

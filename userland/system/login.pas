@@ -231,7 +231,7 @@ begin
      not IsProgramFile(FirstBootProgram) then
     Exit;
   Arguments[0] := FirstBootProgram;
-  Arguments[1] := '--text';
+  Arguments[1] := FirstBootModeOption;
   Arguments[2] := nil;
   RunProgram(FirstBootProgram, @Arguments[0]);
 end;

@@ -24,7 +24,8 @@
 
 {
   Small file chores the installation's steps share: folders made with
-  their parents, a text file written whole.
+  their parents, a text file written whole, files and folders copied
+  with their attributes.
 }
 unit Installation.Files;
 
@@ -33,12 +34,22 @@ unit Installation.Files;
 
 interface
 
+uses
+  Installation.Progress;
+
 { Makes Path and the folders above it that are missing. }
 function MakeFolders(const Path: string): Boolean;
 { Writes Text as the whole of Path; False (Problem: why) on failure. }
 function WriteTextFile(const Path, Text: string; out Problem: string): Boolean;
 { Adds Text at the end of Path (made if missing). }
 function AppendTextFile(const Path, Text: string; out Problem: string): Boolean;
+{ Copies the file Source to Target (its folder made, a file there
+  replaced, modes and times kept); a failure is told to Reporter. }
+function CopyFileInto(const Source, Target: string; Reporter: TInstallationReporter): Boolean;
+{ Copies the folder Source into Target, files and folders, but the
+  names at its top that LeftOutAtTop holds (compared ignoring case). }
+function CopyFolderInto(const Source, Target: string; const LeftOutAtTop: array of string;
+  Reporter: TInstallationReporter): Boolean;
 
 implementation
 
@@ -46,7 +57,10 @@ uses
   SysUtils,
   Classes,
   Abi.SystemCalls,
-  Sys.Files;
+  Sys.Errors,
+  Sys.Files,
+  Sys.FileCopies,
+  Util.Directories;
 
 function MakeFolders(const Path: string): Boolean;
 var
@@ -99,6 +113,67 @@ end;
 function AppendTextFile(const Path, Text: string; out Problem: string): Boolean;
 begin
   Result := SaveText(Path, Text, True, Problem);
+end;
+
+function CopyFileInto(const Source, Target: string; Reporter: TInstallationReporter): Boolean;
+var
+  Failure: TCopyFailure;
+begin
+  Result := MakeFolders(ExcludeTrailingPathDelimiter(ExtractFilePath(Target)));
+  if Result then
+  begin
+    Failure := CopyFileData(PChar(Source), PChar(Target), CopyKeepAttributes or CopyReplace, nil, nil);
+    Result := Failure.Error = ErrorNone;
+    if not Result then
+      Reporter.Fail('cannot copy ' + Source + ' to ' + Target + ': ' + string(ErrorMessage(Failure.Error)));
+  end
+  else
+    Reporter.Fail('cannot make the folder for ' + Target);
+end;
+
+function IsLeftOut(const Name: string; const LeftOut: array of string): Boolean;
+var
+  Each: string;
+begin
+  for Each in LeftOut do
+    if SameText(Each, Name) then
+      Exit(True);
+  Result := False;
+end;
+
+function CopyFolderInto(const Source, Target: string; const LeftOutAtTop: array of string;
+  Reporter: TInstallationReporter): Boolean;
+var
+  Names: TStringList;
+  Name: string;
+begin
+  Result := MakeFolders(Target);
+  if not Result then
+  begin
+    Reporter.Fail('cannot make ' + Target);
+    Exit;
+  end;
+  Names := TStringList.Create;
+  try
+    if ListDirectory(Source, Names) <> ErrorNone then
+    begin
+      Reporter.Fail('cannot list ' + Source);
+      Exit(False);
+    end;
+    for Name in Names do
+    begin
+      if (Name = '.') or (Name = '..') or IsLeftOut(Name, LeftOutAtTop) then
+        Continue;
+      if IsDirectory(PChar(Source + '/' + Name)) then
+        Result := CopyFolderInto(Source + '/' + Name, Target + '/' + Name, [], Reporter)
+      else
+        Result := CopyFileInto(Source + '/' + Name, Target + '/' + Name, Reporter);
+      if not Result then
+        Exit;
+    end;
+  finally
+    Names.Free;
+  end;
 end;
 
 end.

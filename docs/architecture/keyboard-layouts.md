@@ -179,9 +179,17 @@ through the display server (it is root); without one only root may.
 * `ListKeyboardLayoutFiles` (Sys.KeyboardLayoutFiles) for the list to
   choose from, `IsKnownLayout` to check a scripted choice.
 
-A scripted installation names the layouts in its answers (say
-`keyboard = de,us`: the first typed with, the rest switched to) and
-calls the two functions.
+libinstallation uses them so ([Installer](installer.md)): the
+keyboard page lists the layout files and applies the one chosen at
+once for its test field; a plan's layouts are one name or a list (the
+answer `keyboard = de,us`: the first typed with, the rest switched
+to; checked with `IsKnownLayout`), kept as the new system's settings
+by `Installation.SystemSettings` (`RememberKeyboardSettings` in the
+same settings store as its other system settings), and given to the
+running system at once by the first-boot setup. The installed system
+needs no `keymap=` option: the system settings service applies the
+kept layouts to the console at every start and the display server
+takes them for the login window.
 
 ## The keyboard command, the Control Panel and the taskbar
 

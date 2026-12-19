@@ -23,12 +23,17 @@
 }
 
 {
-  Packages added to the new system (pkg -r TARGET install): each name
-  the plan gives is looked for first in the running system's package
-  cache (/var/cache/pkg: a live medium carries the packages it offers
-  there, NAME-VERSION-ARCH.pkg.tar.zst), so no network is needed;
-  names not there go to pkg as names, for its repositories. A plan
-  entry that is a file's path is installed from that file.
+  Packages added to the new system (pkg -r TARGET install).
+
+  On the installer image the packages it carries are an offline
+  repository with its index (/var/cache/installer/packages,
+  Installation.LiveSystem): for the installation the new system's
+  /etc/pkg/repositories gets it first (unsigned, a local folder), pkg
+  takes the names from there with what they need, and the file is put
+  back as it was. Elsewhere each name is looked for in the running
+  system's package cache (/var/cache/pkg, NAME-VERSION-ARCH.pkg.tar.zst)
+  and installed from that file, else by name from the repositories. A
+  plan entry that is a file's path is installed from that file.
 }
 unit Installation.Packages;
 
@@ -58,7 +63,54 @@ implementation
 uses
   Classes,
   Util.Directories,
+  Installation.Files,
+  Installation.LiveSystem,
   Installation.Programs;
+
+const
+  RepositoryIndexName = 'INDEX';
+  RepositoriesFilePath = '/etc/pkg/repositories';
+  OfflineRepositoryName = 'installer';
+  { Where pkg update keeps the repository's index (Pkg.Repositories). }
+  OfflineIndexCacheFolder = '/var/cache/pkg/repos/' + OfflineRepositoryName;
+
+function ReadTextFile(const Path: string; out Text: string): Boolean;
+var
+  Lines: TStringList;
+begin
+  Text := '';
+  Lines := TStringList.Create;
+  try
+    try
+      Lines.LoadFromFile(Path);
+      Text := Lines.Text;
+      Result := True;
+    except
+      Result := False;
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+{ The cached index's folder, its files and itself. }
+procedure RemoveCachedIndex(const Folder: string);
+var
+  Names: TStringList;
+  Name: string;
+begin
+  Names := TStringList.Create;
+  try
+    if ListDirectory(Folder, Names) <> 0 then
+      Names.Clear;
+    for Name in Names do
+      if (Name <> '.') and (Name <> '..') then
+        DeleteFile(Folder + '/' + Name);
+  finally
+    Names.Free;
+  end;
+  RemoveDir(Folder);
+end;
 
 { NAME of NAME-VERSION-ARCH.pkg.tar.zst (the name may hold hyphens; the
   last two fields are the version and the architecture). }
@@ -81,12 +133,22 @@ begin
     end;
 end;
 
-function CachedFiles: TStringList;
+function FilesOf(const Folder: string): TStringList;
 begin
   Result := TStringList.Create;
-  if ListDirectory(PackageCacheFolder, Result) <> 0 then
+  if ListDirectory(Folder, Result) <> 0 then
     Result.Clear;
   Result.Sort;
+end;
+
+function CachedFiles: TStringList;
+begin
+  Result := FilesOf(PackageCacheFolder);
+end;
+
+function HasOfflineRepository: Boolean;
+begin
+  Result := FileExists(InstallerPackagesFolder + '/' + RepositoryIndexName);
 end;
 
 function CachedPackageFile(const Name: string): string;
@@ -112,7 +174,10 @@ var
   Name: string;
 begin
   Result := nil;
-  Files := CachedFiles;
+  if HasOfflineRepository then
+    Files := FilesOf(InstallerPackagesFolder)
+  else
+    Files := CachedFiles;
   try
     for Index := 0 to Files.Count - 1 do
     begin
@@ -128,6 +193,65 @@ begin
   end;
 end;
 
+{ The names (or paths) of the plan's packages, from the offline
+  repository through the new system's repositories file. }
+function InstallFromOfflineRepository(constref Plan: TInstallationPlan; const TargetRoot: string;
+  Reporter: TInstallationReporter): Boolean;
+var
+  ListPath, Saved, Problem: string;
+  HadList: Boolean;
+  Arguments: array of string;
+  Name: string;
+  ExitCode: LongInt;
+begin
+  Result := False;
+  ListPath := TargetRoot + RepositoriesFilePath;
+  HadList := FileExists(ListPath);
+  Saved := '';
+  if HadList and not ReadTextFile(ListPath, Saved) then
+  begin
+    Reporter.Fail('cannot read ' + RepositoriesFilePath + ' of the new system');
+    Exit;
+  end;
+  if not MakeFolders(ExtractFileDir(ListPath)) or
+     not WriteTextFile(ListPath, OfflineRepositoryName + ' ' + InstallerPackagesFolder + ' signature=none'#10 +
+       Saved, Problem) then
+  begin
+    Reporter.Fail('cannot write ' + RepositoriesFilePath + ' of the new system: ' + Problem);
+    Exit;
+  end;
+  try
+    Reporter.Log('packages from the image''s offline repository (' + InstallerPackagesFolder + ')');
+    ExitCode := RunLoggedProgram('pkg', ['-r', TargetRoot, 'update'], Reporter);
+    if ExitCode <> 0 then
+    begin
+      Reporter.Fail('pkg could not read the offline repository (exit status ' + IntToStr(ExitCode) + ')');
+      Exit;
+    end;
+    Arguments := nil;
+    SetLength(Arguments, 3);
+    Arguments[0] := '-r';
+    Arguments[1] := TargetRoot;
+    Arguments[2] := 'install';
+    for Name in Plan.Packages do
+    begin
+      SetLength(Arguments, Length(Arguments) + 1);
+      Arguments[High(Arguments)] := Name;
+    end;
+    ExitCode := RunLoggedProgram('pkg', Arguments, Reporter);
+    Result := ExitCode = 0;
+    if not Result then
+      Reporter.Fail('pkg could not install the packages (exit status ' + IntToStr(ExitCode) + ')');
+  finally
+    { The image's folder is not there on the new system. }
+    if HadList then
+      WriteTextFile(ListPath, Saved, Problem)
+    else
+      DeleteFile(ListPath);
+    RemoveCachedIndex(TargetRoot + OfflineIndexCacheFolder);
+  end;
+end;
+
 function InstallPackages(constref Plan: TInstallationPlan; const TargetRoot: string;
   Reporter: TInstallationReporter): Boolean;
 var
@@ -140,6 +264,8 @@ begin
     Reporter.Log('no packages to add');
     Exit(True);
   end;
+  if HasOfflineRepository then
+    Exit(InstallFromOfflineRepository(Plan, TargetRoot, Reporter));
   SetLength(Arguments, 3);
   Arguments[0] := '-r';
   Arguments[1] := TargetRoot;

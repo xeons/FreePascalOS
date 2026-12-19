@@ -29,7 +29,9 @@
   also from an answers file) fill in: disk preparation (guided or
   manual, over libpartitions and libformatting), the system's copy,
   the boot files and the firmware's boot entry, the mount table, the
-  settings and the user account. docs/architecture/installer.md.
+  settings and the user account; and the first-boot setup of a
+  preinstalled system, from the same plan without its disk
+  (Installation.FirstBootSetup). docs/architecture/installer.md.
 
   Compiling this unit compiles every unit of the library; programs use
   the individual units.
@@ -54,6 +56,7 @@ uses
   Installation.DiskPreview,
   Installation.TargetVolumes,
   Installation.SystemCopy,
+  Installation.LiveLeftovers,
   Installation.BootFiles,
   Installation.MountTable,
   Installation.SystemSettings,
@@ -62,7 +65,8 @@ uses
   Installation.Packages,
   Installation.BootEntry,
   Installation.Summary,
-  Installation.Runner;
+  Installation.Runner,
+  Installation.FirstBootSetup;
 
 implementation
 

@@ -17,9 +17,11 @@
 }
 
 {
-  The keyboard layout: the layouts the kernel has; the one chosen is
-  put in use at once (root sets the kernel's layout), so the test field
-  under the list types with it.
+  The keyboard layout: the layout files (Installation.Choices); the one
+  chosen is put in use at once (Configuration.KeyboardSettings.
+  ApplyKeyboardSettingsNow: root gives the kernel its layouts), so the
+  test field under the list types with it. The installed system keeps
+  it in its settings (Installation.SystemSettings).
 }
 unit Installer.KeyboardPage;
 
@@ -54,7 +56,9 @@ type
 implementation
 
 uses
+  SysUtils,
   Sys.Keyboard,
+  Configuration.KeyboardSettings,
   Installer.Output;
 
 procedure TKeyboardPage.Build;
@@ -86,16 +90,27 @@ begin
 end;
 
 procedure TKeyboardPage.LayoutChosen(Sender: TControl);
+var
+  Problem: string;
 begin
   if FList.ItemIndex < 0 then
     Exit;
-  SetKeyboardSettings(NewKeyboardSettings(FLayouts[FList.ItemIndex].Code));
-  Say('layout ' + FLayouts[FList.ItemIndex].Code);
+  if ApplyKeyboardSettingsNow(NewKeyboardSettings(FLayouts[FList.ItemIndex].Code), Problem) <> 0 then
+    Say('layout ' + FLayouts[FList.ItemIndex].Code + ' not in use: ' + Problem)
+  else
+    Say('layout ' + FLayouts[FList.ItemIndex].Code);
 end;
 
 procedure TKeyboardPage.Enter;
+var
+  Names: TStringArray;
 begin
-  FList.ItemIndex := IndexOfChoice(FLayouts, FPlan^.Settings.KeyboardLayout);
+  { The first of a plan's layouts ("de,us") is the one typed with. }
+  Names := SplitLayoutNames(FPlan^.Settings.KeyboardLayout);
+  if Length(Names) > 0 then
+    FList.ItemIndex := IndexOfChoice(FLayouts, Names[0])
+  else
+    FList.ItemIndex := -1;
   LayoutChosen(nil);
 end;
 

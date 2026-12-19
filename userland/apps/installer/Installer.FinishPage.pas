@@ -21,6 +21,8 @@
   firmware's new boot entry, or the disk's removable media path) or
   the installation failed (the log is in the window before, and in
   the file it was written to). Restart Now restarts the computer.
+  After a first boot's setup: the system is set up, and Log In ends the
+  installer, so the session manager shows the login window.
 }
 unit Installer.FinishPage;
 
@@ -42,6 +44,7 @@ type
     FMessage: TLabel;
     FRestart: TButton;
     procedure RestartClicked(Sender: TControl);
+    procedure LogInClicked(Sender: TControl);
   public
     procedure Build;
     procedure ShowOutcome(constref State: TInstallerState);
@@ -49,6 +52,7 @@ type
     function Name: string; override;
     function AllowsNext: Boolean; override;
     function AllowsBack: Boolean; override;
+    procedure TellPlaces; override;
   end;
 
 implementation
@@ -59,6 +63,7 @@ uses
   Sys.Objects,
   Sys.Processes,
   Util.Commands,
+  Windowing.Windows,
   Installer.Output;
 
 procedure TFinishPage.Build;
@@ -70,14 +75,34 @@ begin
   FRestart := TButton.Create(Self);
   FRestart.Text := '&Restart Now';
   PlaceNext(FRestart, 140, FieldHeight + 4);
-  FRestart.OnClick := @RestartClicked;
+  if FPlan^.IsFirstBoot then
+  begin
+    FRestart.Text := '&Log In';
+    FRestart.OnClick := @LogInClicked;
+  end
+  else
+    FRestart.OnClick := @RestartClicked;
+end;
+
+procedure TFinishPage.LogInClicked(Sender: TControl);
+begin
+  Say('exit');
+  QuitMessageLoop(0);
 end;
 
 procedure TFinishPage.ShowOutcome(constref State: TInstallerState);
 var
   Message: string;
 begin
-  if State.Succeeded then
+  if FPlan^.IsFirstBoot then
+  begin
+    if State.Succeeded then
+      Message := 'The system is set up. Log in as ' + FPlan^.User.Name + '.'
+    else
+      Message := 'The setup did not complete. The log on the page before says why; it is asked again at the ' +
+        'next start.';
+  end
+  else if State.Succeeded then
   begin
     Message := 'FreePascalOS is installed on ' + FPlan^.Disk.DiskName + '.' + LineEnding + LineEnding;
     if State.Outcome.BootEntryNumber >= 0 then
@@ -109,6 +134,11 @@ begin
   Process := StartProgram(PChar(FullPath), @Arguments[0], Options);
   if Process >= 0 then
     CloseHandle(Process);
+end;
+
+procedure TFinishPage.TellPlaces;
+begin
+  TellMiddle(FWindow, 'finish', FRestart);
 end;
 
 function TFinishPage.Title: string;

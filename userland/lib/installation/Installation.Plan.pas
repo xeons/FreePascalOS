@@ -62,6 +62,8 @@ const
   SystemPartitionName = 'FPOSROOT';
   DefaultBootDescription = 'FreePascalOS';
   DefaultTimeZone = 'UTC';
+  NetworkDhcp = 'dhcp';
+  NetworkNone = 'none';
   { 0 for a size: the rest of the free space. }
   RestOfDisk = 0;
 
@@ -139,9 +141,13 @@ type
     Region: string;
     { An IANA zone name (Europe/Berlin). }
     TimeZone: string;
-    { A keyboard layout's name (us, de). }
+    { The keyboard layouts, the first typed with, the rest switched to
+      ("de", "de,us"; Sys.Keyboard.SplitLayoutNames). }
     KeyboardLayout: string;
     HostName: string;
+    { NetworkDhcp (every interface, as the system comes) or NetworkNone
+      (the first interface left down). }
+    Network: string;
   end;
 
   PInstallationPlan = ^TInstallationPlan;
@@ -162,6 +168,10 @@ type
     ExtraKernelOptions: string;
     { Where the log goes besides the front end ('' for none). }
     LogPath: string;
+    { The first-boot setup of the running system (Installation.
+      FirstBootSetup): no disk, no copy, no packages, no boot files; the
+      settings and the user only. }
+    IsFirstBoot: Boolean;
   end;
 
 procedure DefaultInstallationPlan(out Plan: TInstallationPlan);
@@ -190,7 +200,8 @@ function IsValidHostName(const Name: string): Boolean;
 implementation
 
 uses
-  Util.AccountChanges;
+  Util.AccountChanges,
+  Installation.Choices;
 
 procedure DefaultInstallationPlan(out Plan: TInstallationPlan);
 begin
@@ -203,6 +214,7 @@ begin
   Plan.Settings.TimeZone := DefaultTimeZone;
   Plan.Settings.KeyboardLayout := 'us';
   Plan.Settings.HostName := 'fpos';
+  Plan.Settings.Network := NetworkDhcp;
   Plan.User.IsAdministrator := True;
   Plan.MakeBootEntry := True;
   Plan.BootDescription := DefaultBootDescription;
@@ -359,7 +371,8 @@ end;
 function PlanProblems(constref Plan: TInstallationPlan): TStringArray;
 begin
   Result := nil;
-  CheckDiskPlan(Plan.Disk, Result);
+  if not Plan.IsFirstBoot then
+    CheckDiskPlan(Plan.Disk, Result);
   if not IsValidUserName(Plan.User.Name) then
     AddProblem(Result, 'the user name must start with a small letter, then small letters, digits, _ or -');
   if (Plan.User.Name = 'root') or (Plan.User.Name = 'nobody') then
@@ -373,7 +386,13 @@ begin
   if Plan.Settings.TimeZone = '' then
     AddProblem(Result, 'no time zone was chosen');
   if Plan.Settings.KeyboardLayout = '' then
-    AddProblem(Result, 'no keyboard layout was chosen');
+    AddProblem(Result, 'no keyboard layout was chosen')
+  else if KeyboardLayoutsProblem(Plan.Settings.KeyboardLayout) <> '' then
+    AddProblem(Result, KeyboardLayoutsProblem(Plan.Settings.KeyboardLayout));
+  if (Plan.Settings.Network <> NetworkDhcp) and (Plan.Settings.Network <> NetworkNone) then
+    AddProblem(Result, 'the network is dhcp or none');
+  if Plan.IsFirstBoot and Plan.User.LogsInAutomatically then
+    AddProblem(Result, 'automatic login is chosen when installing, not at the first boot');
 end;
 
 end.

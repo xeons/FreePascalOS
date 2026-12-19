@@ -25,21 +25,31 @@ it, twice:
     volume gets its memory overlay, the internal disk is not mounted, the
     live user is logged in by itself, the desktop starts
     /bin/liveinstaller (Desktop/StartupPrograms), which starts the
-    installer, or says it is not on the image (until the installer
-    program is: either line passes, and the test says which); a file
+    installer (installer --live: its welcome page shows); a file
     written on the live system reads back; the package cache and the
     boot files are there;
   * text mode, from a copy of the image whose options.txt adds
     mode=text and firstboot (and without the boot menu): the console's
-    liveinstaller --console offers setup (or says it is not on the
-    image), then login asks the first-boot questions (Sys.FirstBoot,
-    firstboot --text: the kernel option stands for the marker of a
-    preinstalled image) and sets the system up (a user, the time zone,
+    liveinstaller --console starts setup, which the test ends with
+    Ctrl+D at its first question (nothing is changed), then login runs
+    the first-boot setup (Sys.FirstBoot, setup --first-boot: the kernel
+    option stands for the marker of a preinstalled image), which asks
+    its questions and sets the system up (a user, the time zone,
     keyboard layouts, the computer's name), then the live user's
     shell.
 
 After each, the image and the internal disk must be byte for byte what
 they were: the live system writes to memory only.
+
+  * installing, from a text-mode copy of the image with an empty disk
+    (no internal one): setup ended at its first question again, the
+    live user runs liveinstaller --text --answers FILE (setup --live -a
+    FILE -y as root): a guided installation with a user, a root
+    password, keyboard layouts and a package from the image's offline
+    repository. Then the installed disk boots alone: the user logs in
+    and nothing of the live session is left (/etc/live-image,
+    /var/cache/installer, the live user, the console's and the
+    desktop's installer, live in the boot options).
 
     test-installer-image.py <installer-image>
 
@@ -104,7 +114,7 @@ slowness = 1 if os.environ.get('ACCEL') == 'kvm' else 4
 class Machine:
     """One boot of the stick, its serial line through a FIFO pair."""
 
-    def __init__(self, name, image):
+    def __init__(self, name, image, disk=internal, image_is_stick=True):
         self.name = name
         self.folder = os.path.join(work, name)
         os.makedirs(self.folder)
@@ -120,9 +130,9 @@ class Machine:
             '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
             '-drive', 'if=pflash,format=raw,file=' + os.path.join(self.folder, 'vars.fd'),
             '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0',
-            '-drive', 'if=none,id=stick,format=raw,file=' + image,
-            '-device', 'usb-storage,bus=xhci.0,drive=stick,bootindex=0',
-            '-drive', 'if=none,id=internal,format=raw,file=' + internal,
+            *(['-drive', 'if=none,id=stick,format=raw,file=' + image,
+               '-device', 'usb-storage,bus=xhci.0,drive=stick,bootindex=0'] if image_is_stick else []),
+            '-drive', 'if=none,id=internal,format=raw,file=' + disk,
             '-device', 'virtio-blk-pci,drive=internal',
             '-serial', 'pipe:' + os.path.join(self.folder, 'serial'),
             '-monitor', 'unix:' + os.path.relpath(os.path.join(self.folder, 'monitor.sock')) + ',server,nowait',
@@ -213,6 +223,18 @@ def check(name, passed):
     checks.append((name, passed))
 
 
+def end_setup(machine):
+    """Ends the setup liveinstaller --console started: Ctrl+D at its
+    first question. True when it ended changing nothing."""
+    if not machine.wait_for('Language [en]: ', 60):
+        return False
+    machine.settle(0.5, 10)
+    start = len(machine.received)
+    machine.type('\x04')
+    return machine.wait_for('/bin/setup ended with status 1', 30, start) and \
+        b'the input ended before the questions did; nothing was changed' in machine.received[start:]
+
+
 # --- The graphical boot ---------------------------------------------------------
 
 machine = Machine('graphical', stick)
@@ -236,11 +258,14 @@ if booted:
     check('the live user is logged in by itself', b'logging live in automatically' in session and
           b'login window shown' not in session)
     check('the desktop starts the installer (Desktop/StartupPrograms)', b'startup /bin/liveinstaller' in session)
-    started = b'liveinstaller: starting /app/installer/installer --live' in session
-    placeholder = b'liveinstaller: the installer program is not on this image' in session
-    check('liveinstaller starts the installer (or says it is not on the image yet)', started or placeholder)
-    print('note: ' + ('the installer program started' if started else
-                      'the installer program is not on the image yet (placeholder check)'))
+    check('liveinstaller starts the installer as root', b'liveinstaller: starting /app/installer/installer --live'
+          in session)
+    welcome = session
+    deadline = time.time() + 30 * slowness
+    while b'\npage language' not in welcome and time.time() < deadline:
+        time.sleep(2)
+        welcome = machine.output_of('cat /var/log/session.log', 'WELCOME')
+    check('the installer shows its welcome page', b'\npage language' in welcome)
     volumes = machine.output_of('volumes', 'VOLUMES')
     check('the system volume is the live one (FPOSLIVE), the internal disk not among the volumes',
           re.search(rb'FPOSLIVE +ext4 .* system', volumes) is not None and b'INTERNAL' not in volumes)
@@ -261,16 +286,17 @@ machine = Machine('text', text_stick)
 text_booted = machine.wait_for('This is FreePascalOS running from the installer image', 150)
 check('text mode: the console says it is the live system', text_booted)
 log = bytes(machine.received)
-check('text mode: setup is offered (or said not to be on the image)',
-      b'Starting setup, the text installer' in log or b'the text installer is not on this image' in log)
-answers = [('Language [en-US]: ', ''), ('Time zone', 'Europe/Berlin'), ('Keyboard layouts', 'de,us'),
-           ('Your user name: ', 'anna'), ('Your full name: ', 'Anna Example'), ('Password: ', 'secret'),
-           ('The password again: ', 'secret'), ('Computer name [fpos]: ', 'livebox'),
-           ('Network: dhcp or none [dhcp]: ', '')]
+check('text mode: setup is offered', b'Starting setup, the text installer' in log)
+check('text mode: Ctrl+D ends setup and nothing is changed', end_setup(machine))
+answers = [('Language [en]: ', ''), ('Region (a country code', 'DE'), ('Time zone [Europe/Berlin]: ', ''),
+           ('Keyboard layouts', 'de,us'), ('Your full name: ', 'Anna Example'), ('Your user name', 'anna'),
+           ('An administrator', ''), ('Password for anna: ', 'secret'), ('Again: ', 'secret'),
+           ('Give root a password', ''), ('Computer name [fpos]: ', 'livebox'), ('Network [dhcp]: ', ''),
+           ('Set the system up so', '')]
 asked = True
 # Each question is looked for in what came after the answer before it
-# (the first anywhere after the banner).
-asked_from = machine.received.find(b'This is FreePascalOS running from the installer image')
+# (the first anywhere after setup ended).
+asked_from = machine.received.rfind(b'nothing was changed')
 for question, answer in answers:
     if not machine.wait_for(question, 60, asked_from):
         asked = False
@@ -279,7 +305,7 @@ for question, answer in answers:
     asked_from = len(machine.received)
     machine.type(answer + '\r')
 check('first boot: the questions are asked on the console', asked)
-check('first boot: the system is set up', machine.wait_for('firstboot: done: the system is set up', 30))
+check('first boot: the system is set up', machine.wait_for('setup: done: the system is set up', 30))
 check('text mode: then the live user\'s shell', machine.wait_for('live$ ', 60) and
       machine.run('id -un', '\nlive'))
 check('first boot: the user is there, an administrator', b'wheel' in machine.output_of('id anna', 'USER'))
@@ -287,6 +313,92 @@ check('first boot: the computer name', b'\nlivebox' in machine.output_of('hostna
 check('first boot: the time zone', b'Europe/Berlin' in machine.output_of('timezone', 'ZONE'))
 check('first boot: the keyboard layouts', b'layout de, layouts de,us' in machine.output_of('keyboard', 'KEYS'))
 machine.finish()
+
+# --- Installing from the image ----------------------------------------------------
+
+MARKER = 'INSTALLERIMAGETARGET'
+USER_PASSWORD = 'tester-secret'
+ROOT_PASSWORD = 'root-secret'
+install_stick = os.path.join(work, 'install-stick.img')
+subprocess.run(['cp', '--sparse=always', installer_image, install_stick], check=True)
+with open(text_options, 'w') as options:
+    options.write('live autologin=live mode=text\n')
+esp_in_install_stick = install_stick + '@@1M'
+subprocess.run(['mcopy', '-o', '-i', esp_in_install_stick, text_options, '::/FreePascalOS/options.txt'], check=True)
+subprocess.run(['mdel', '-i', esp_in_install_stick, '::/FreePascalOS/menu.txt'], check=True)
+target = os.path.join(work, 'target.img')
+with open(target, 'wb') as disk:
+    disk.write(MARKER.encode())
+os.truncate(target, 3 * 1024 * 1024 * 1024)
+
+machine = Machine('install', install_stick, disk=target)
+check('install: the live system boots with the empty disk', machine.wait_for(
+    'This is FreePascalOS running from the installer image', 150))
+check('install: Ctrl+D ends the setup it offers', end_setup(machine))
+installed = False
+if machine.wait_for('live$ ', 60):
+    devices = machine.output_of('ls /dev', 'DEVICES').decode(errors='replace')
+    # The empty disk is the one without partitions (the stick has two).
+    disks = [name for name in sorted(set(re.findall(r'\b(disk\d+)\b', devices)))
+             if name + 'p1' not in devices]
+    check('install: the empty disk is the one disk without partitions', len(disks) == 1)
+    disk_name = disks[0] if disks else 'disk0'
+    machine.run('rm -f /tmp/answers.txt', 'live$ ')
+    for line in ('disk = ' + disk_name, 'partitioning = guided', 'language = de', 'region = DE',
+                 'timezone = Europe/Berlin', 'keyboard = de,us', 'hostname = installed-live', 'user = tester',
+                 'user-full-name = Test User', 'user-password = ' + USER_PASSWORD, 'user-administrator = yes',
+                 'user-autologin = no', 'root-password = ' + ROOT_PASSWORD, 'packages = hello',
+                 'kernel-options = mode=text', 'log = /tmp/setup.log'):
+        machine.run("echo '%s' >> /tmp/answers.txt" % line, 'live$ ')
+    started = time.time()
+    finished = machine.output_of('liveinstaller --text --answers /tmp/answers.txt', 'INSTALL', seconds=900)
+    print('install: setup took %.0f s' % (time.time() - started), flush=True)
+    installed = b'setup: the system is installed on ' + disk_name.encode() in finished
+    check('install: liveinstaller --text --answers installs the system', installed)
+    check('install: the packages come from the image\'s offline repository',
+          b'offline repository' in finished and b'hello' in finished)
+    if not installed:
+        print(finished.decode(errors='replace')[-3000:])
+machine.finish()
+
+if installed:
+    machine = Machine('installed', None, disk=target, image_is_stick=False)
+    booted = machine.wait_for('fpos login: ', 240)
+    check('installed: the installed disk boots alone', booted)
+    if booted:
+        machine.type('tester\r')
+        machine.wait_for('Password: ', 30)
+        machine.type(USER_PASSWORD + '\r')
+        check('installed: tester logs in', machine.wait_for('$ ', 30) and machine.run('id -un', '\ntester'))
+        leftovers = machine.output_of('for p in /etc/live-image /var/cache/installer /home/live; do '
+                                      'test -e $p && echo "left $p"; done; cat /etc/passwd /etc/group', 'LEFT')
+        check('installed: nothing of the live session is left (files, the live user)',
+              b'left /' not in leftovers and b'live:x:' not in leftovers and b',live' not in leftovers and
+              b'tester:x:' in leftovers)
+        console = machine.output_of('cat /etc/services/console.service', 'CONSOLE')
+        check('installed: the console runs login, not liveinstaller',
+              b'/bin/login' in console and b'liveinstaller' not in console)
+        desktop = machine.output_of('cat /etc/settings/Desktop.settings', 'DESKTOP')
+        check('installed: the desktop starts no installer', b'liveinstaller' not in desktop)
+        options = machine.output_of('cat /volumes/%sp1/FreePascalOS/options.txt' % disk_name, 'OPTIONS')
+        check('installed: the boot options are its own (rootpartition=, no live)',
+              b'rootpartition=' in options and re.search(rb'\blive\b', options.split(b'\n', 1)[-1]) is None)
+        check('installed: the keyboard layouts are the answer', b'layout de, layouts de,us' in
+              machine.output_of('keyboard', 'KEYS'))
+        check('installed: the host name is the answer', b'installed-live' in machine.output_of('hostname', 'HOST'))
+        check('installed: the package is installed', b'hello' in machine.output_of('pkg list -q', 'PKG'))
+        check('installed: the system volume is the installed ext4 partition',
+              re.search(rb'FPOSROOT\s+ext4.*\ssystem', machine.output_of('volumes', 'VOLUMES')) is not None)
+        machine.type('su -c poweroff\r')
+        if machine.wait_for('assword', 30, len(machine.received) - 200):
+            machine.type(ROOT_PASSWORD + '\r')
+    try:
+        machine.qemu.wait(timeout=90)
+    except subprocess.TimeoutExpired:
+        machine.finish()
+    else:
+        with open(os.path.join(machine.folder, 'serial.log'), 'wb') as log:
+            log.write(machine.received)
 
 check('the installer image is unchanged (the live system wrote to memory only)',
       digest(stick) == stick_before and digest(text_stick) == text_stick_before)

@@ -31,7 +31,9 @@
     2. the disk is partitioned and formatted (Installation.
        DiskPreparation);
     3. the new system volume is mounted and the system copied onto it
-       (Installation.SystemCopy), the folders it needs made;
+       (Installation.SystemCopy), the folders it needs made (and, from
+       the installer image, its live session undone: Installation.
+       LiveLeftovers);
     4. the new EFI system partition is mounted and given the boot files
        and options (Installation.BootFiles);
     5. /etc/fstab, the settings, the user, the packages, then the boot
@@ -83,6 +85,7 @@ uses
   Installation.LiveSystem,
   Installation.GuidedLayout,
   Installation.SystemCopy,
+  Installation.LiveLeftovers,
   Installation.TargetVolumes,
   Installation.BootFiles,
   Installation.MountTable,
@@ -190,7 +193,7 @@ begin
   finally
     Copier.Free;
   end;
-  if not MakeSkeleton(TargetRoot, Reporter) then
+  if not MakeSkeleton(TargetRoot, Reporter) or not UndoLiveSessionChanges(TargetRoot, Reporter) then
     Exit;
 
   Reporter.StartStep(StepBootFiles);

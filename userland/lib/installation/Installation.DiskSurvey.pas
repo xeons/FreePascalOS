@@ -191,7 +191,8 @@ begin
   if Result <> ErrorNone then
     Exit;
   for Index := 0 to High(Found) do
-    if SurveyDisk(Found[Index].Name, Survey) = ErrorNone then
+    { The installer image's own disk is no place to install to. }
+    if not Found[Index].IsLiveMedium and (SurveyDisk(Found[Index].Name, Survey) = ErrorNone) then
     begin
       SetLength(Disks, Length(Disks) + 1);
       Disks[High(Disks)] := Survey;

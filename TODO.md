@@ -3757,8 +3757,9 @@ in the order they would be built:
       is changed now; guided makes a new GPT); swap partitions; the Pi's
       boot partition and config.txt instead of an ESP; a locale system
       that reads Regional/Language and Region (written, read by
-      nothing); the keyboard layout system reading Keyboard/Layout so
-      options.txt needs no `keymap=`; the installer's own translations;
+      nothing); the installer's own translations; choosing several
+      keyboard layouts on the installer's keyboard page (setup and the
+      answers take a list);
       Wi-Fi joined from the network page itself rather than the Control
       Panel; the network's time (sntp) set before installing; checking
       free space for packages before pkg runs.
@@ -3822,15 +3823,28 @@ in the order they would be built:
       (not installed on the build host; the tests run it when it is).
 - [x] First-boot setup for preinstalled images: the marker
       /etc/firstboot (`make system-disk FIRST_BOOT=yes`, `MarkFirstBoot`)
-      or the kernel option `firstboot`; `firstboot` asks for the language,
-      time zone, keyboard, first user, computer name and network (or reads
-      `--answers FILE`) and removes the marker; login runs it on a text
-      console, the session manager runs `installer --first-boot` (or a
-      terminal with `firstboot --text`) before the login window
-      (Sys.FirstBoot, Session.FirstBoot)
-- [ ] The installer's own first-boot mode (`installer --first-boot`, the
-      graphical steps without disk setup), and an "upgrade an existing
-      installation" path.
+      or the kernel option `firstboot`; login runs `setup --first-boot`
+      on a text console, the session manager runs `installer
+      --first-boot` (or a terminal with `setup --first-boot`) before the
+      login window (Sys.FirstBoot, Session.FirstBoot)
+- [x] The installer's own first-boot mode: `installer --first-boot` and
+      `setup --first-boot` are the installation's questions without the
+      disk and packages, applied to the running system through
+      libinstallation (Installation.FirstBootSetup: the same settings
+      and user steps, the time zone, computer name and keyboard given
+      to the running system at once, the marker removed);
+      `make first-boot-test` drives the graphical one on a
+      FIRST_BOOT=yes disk to the new user's desktop
+- [x] The installer joined to the installer image: the live medium left
+      out of the disks, the live session undone on the installed system
+      (Installation.LiveLeftovers: /etc/live-image, /var/cache/installer,
+      the live user, the console's and the desktop's installer), the
+      boot files from /var/cache/installer/esp, the packages from the
+      image's offline repository, the keyboard as a setting (no
+      `keymap=`), `liveinstaller --text --answers FILE` for unattended
+      installations; `make installer-image-test` installs from the image
+      to an empty disk and boots it
+- [ ] An "upgrade an existing installation" path in the installer.
 - [x] Tests: `make install-test` installs with setup onto an empty disk
       (guided) and beside a kept data partition (manual), checks the
       disks on the host (sfdisk, fsck.fat, e2fsck, debugfs), boots the

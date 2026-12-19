@@ -101,6 +101,8 @@
 #                   load options, device paths and BootOrder against the specification
 #   make formatting-qemu-test  mkfs in the system, mounted by its drivers (KVM)
 #   make install-test  setup installs on an empty disk and beside a kept partition (KVM)
+#   make first-boot-test  a FIRST_BOOT=yes disk set up by the installer's first-boot
+#                   mode, then the new user logs in (KVM)
 #   make firmware-variables-qemu-test  bootentries in the system on OVMF: an entry
 #                   made, kept by the firmware across a reboot and booted
 #   make ports-test Check the ports tool (scripts/ports.py) on the host: port.toml and
@@ -353,7 +355,7 @@ LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
-	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
@@ -807,6 +809,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	$(MAKE) installer-image
 	scripts/test-installer-image.py $(INSTALLER_IMAGE)
+	$(MAKE) --no-print-directory first-boot-test
 	@$(MAKE) --no-print-directory arm64-test-if-available
 
 # The architecture notes' index (docs/Architecture.md) lists every section
@@ -2359,6 +2362,16 @@ firmware-variables-qemu-test: esp $(SYSTEM_DISK)
 # also run by make test.
 install-test: esp $(SYSTEM_DISK)
 	scripts/test-install.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The first boot of a preinstalled system: a system disk with the
+# first-boot marker (FIRST_BOOT=yes) boots in the graphical mode, the
+# installer's first-boot mode is driven to the login window and the new
+# user logs in (scripts/test-first-boot.py). The system disk is made
+# again without the marker by the next make that needs it.
+.PHONY: first-boot-test
+first-boot-test: esp
+	$(MAKE) --no-print-directory system-disk FIRST_BOOT=yes
+	scripts/test-first-boot.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The whole-buffer decoders the kernel unpacks a compressed RAM disk
 # with (xz/LZMA2 and gzip, userland/lib/compression), on the host, over

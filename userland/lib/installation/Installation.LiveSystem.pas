@@ -32,6 +32,13 @@
   loader in EFI/BOOT, preferring one on the system volume's disk (as
   Util.BootOptions finds it, but read-only ones too: a live medium's
   may be).
+
+  On the installer image (docs/architecture/installer-image.md) the
+  live system keeps what it installs under /var/cache/installer: the
+  EFI system partition's files (esp, taken as the boot files then), an
+  offline package repository (packages), and the files the image
+  replaced for its live session as the installed system has them
+  (system). /etc/live-image names the image's version.
 }
 unit Installation.LiveSystem;
 
@@ -49,6 +56,11 @@ const
 {$else}
   LoaderFileName = 'BOOTX64.EFI';
 {$endif}
+  InstallerCacheFolder = '/var/cache/installer';
+  InstallerEspFolder = InstallerCacheFolder + '/esp';
+  InstallerPackagesFolder = InstallerCacheFolder + '/packages';
+  InstallerSystemFilesFolder = InstallerCacheFolder + '/system';
+  LiveImageMarker = '/etc/live-image';
 
 type
   TLiveSystem = record
@@ -60,12 +72,15 @@ type
       a whole disk). }
     SystemDisk: string;
     BootDisk: string;
+    { Running from the installer image (LiveImageMarker). }
+    IsInstallerImage: Boolean;
   end;
 
 procedure FindLiveSystem(out Live: TLiveSystem);
 { The disk a partition or volume is on: "disk2" for "disk2p1". }
 function DiskOfDevice(const DeviceName: string): string;
-{ True for a disk the running system needs. }
+{ True for a disk the running system needs, and for the live medium
+  (Sys.Disks IsLiveMedium): never installed to. }
 function IsLiveSystemDisk(constref Live: TLiveSystem; const DiskName: string): Boolean;
 
 implementation
@@ -129,11 +144,20 @@ begin
     end;
     Inc(Index);
   end;
+  Live.IsInstallerImage := FileExists(LiveImageMarker);
+  { The image keeps the boot files of the system it installs. }
+  if Live.IsInstallerImage and HoldsBootFiles(InstallerEspFolder) then
+    Live.BootFolder := InstallerEspFolder;
 end;
 
 function IsLiveSystemDisk(constref Live: TLiveSystem; const DiskName: string): Boolean;
+var
+  Information: TDiskInformation;
 begin
   Result := (DiskName <> '') and ((DiskName = Live.SystemDisk) or (DiskName = Live.BootDisk));
+  { The live medium (kernel option live), whatever is mounted from it. }
+  if not Result and (DiskName <> '') and (GetDiskInformation(DiskName, Information) = 0) then
+    Result := Information.IsLiveMedium;
 end;
 
 end.

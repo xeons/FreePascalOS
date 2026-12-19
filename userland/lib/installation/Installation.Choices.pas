@@ -31,7 +31,9 @@
     time zones       the database's zones (Sys.TimeZones), and those
                      of one country (zone.tab), the first of which is
                      the region's suggestion
-    keyboard layouts the layouts the kernel has (Sys.Keyboard)
+    keyboard layouts the layout files (/lib/keyboard/layouts,
+                     Sys.KeyboardLayoutFiles); a plan's are one or a
+                     list ("de,us")
 }
 unit Installation.Choices;
 
@@ -50,6 +52,9 @@ type
 function LanguageChoices: TChoices;
 function RegionChoices: TChoices;
 function KeyboardLayoutChoices: TChoices;
+{ What is wrong with the keyboard layouts Text names ("de,us"); '' for
+  nothing. }
+function KeyboardLayoutsProblem(const Text: string): string;
 { Every zone to choose from, by name. }
 function TimeZoneChoices: TChoices;
 { The zones of country Region (zone.tab's order: the most populous
@@ -67,7 +72,9 @@ uses
   SysUtils,
   Classes,
   Sys.Keyboard,
-  Sys.TimeZones;
+  Sys.KeyboardLayoutFiles,
+  Sys.TimeZones,
+  Configuration.KeyboardSettings;
 
 const
   ZoneInfoFolder = '/usr/share/zoneinfo';
@@ -76,15 +83,15 @@ const
     ('en', 'English', 'us', 'US'),
     ('de', 'Deutsch', 'de', 'DE'),
     ('fr', 'Français', 'fr', 'FR'),
-    ('es', 'Español', 'us', 'ES'),
-    ('it', 'Italiano', 'us', 'IT'),
+    ('es', 'Español', 'es', 'ES'),
+    ('it', 'Italiano', 'it', 'IT'),
     ('nl', 'Nederlands', 'us', 'NL'),
-    ('pt', 'Português', 'us', 'PT'),
-    ('sv', 'Svenska', 'us', 'SE'),
-    ('pl', 'Polski', 'us', 'PL'),
+    ('pt', 'Português', 'pt', 'PT'),
+    ('sv', 'Svenska', 'se', 'SE'),
+    ('pl', 'Polski', 'pl', 'PL'),
     ('en-GB', 'English (United Kingdom)', 'uk', 'GB'),
-    ('fr-CA', 'Français (Canada)', 'us', 'CA'),
-    ('de-CH', 'Deutsch (Schweiz)', 'de', 'CH'));
+    ('fr-CA', 'Français (Canada)', 'fr-ca', 'CA'),
+    ('de-CH', 'Deutsch (Schweiz)', 'de-ch', 'CH'));
   FallbackRegions: array[0..9, 0..1] of string = (
     ('AU', 'Australia'), ('CA', 'Canada'), ('DE', 'Germany'), ('ES', 'Spain'), ('FR', 'France'),
     ('GB', 'Britain (UK)'), ('IT', 'Italy'), ('JP', 'Japan'), ('NL', 'Netherlands'), ('US', 'United States'));
@@ -224,18 +231,27 @@ end;
 
 function KeyboardLayoutChoices: TChoices;
 var
-  Index: Integer;
-  Layout: TKeyboardLayoutDescription;
+  Listing: TKeyboardLayoutListing;
 begin
   Result := nil;
-  Index := 0;
-  while DescribeKeyboardLayout(Index, Layout) do
-  begin
-    AddChoice(Result, Layout.Name, Layout.Description);
-    Inc(Index);
-  end;
+  for Listing in ListKeyboardLayoutFiles do
+    AddChoice(Result, Listing.Name, Listing.Description);
   if Result = nil then
     AddChoice(Result, 'us', 'English (US)');
+end;
+
+function KeyboardLayoutsProblem(const Text: string): string;
+var
+  Names: TStringArray;
+  Name: string;
+begin
+  Names := SplitLayoutNames(Text);
+  if Length(Names) = 0 then
+    Exit('which keyboard layout?');
+  for Name in Names do
+    if not IsKnownLayout(Name) then
+      Exit('there is no keyboard layout ' + Name + ' (keyboard list names them)');
+  Result := '';
 end;
 
 function IndexOfChoice(const Choices: TChoices; const Code: string): Integer;

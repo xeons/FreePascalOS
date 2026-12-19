@@ -31,11 +31,12 @@
   network before anyone logs in. Setting it up removes the marker.
 
   Who asks: in text mode login (on the console, before its prompt or
-  automatic login) runs FirstBootProgram (/bin/firstboot --text); in
+  automatic login) runs FirstBootProgram (/bin/setup --first-boot); in
   graphical mode the session manager runs the installer's first-boot
   mode (/app/installer/installer --first-boot) when the image has the
-  installer, else a terminal with firstboot --text, before the login
-  window. An image is made with the marker by make system-disk
+  installer, else a terminal with setup --first-boot, before the login
+  window. Both set the system up through libinstallation
+  (Installation.FirstBootSetup). An image is made with the marker by make system-disk
   FIRST_BOOT=yes, or by an installer with MarkFirstBoot.
 }
 unit Sys.FirstBoot;
@@ -48,9 +49,10 @@ interface
 const
   FirstBootMarker = '/etc/firstboot';
   FirstBootOption = 'firstboot';
-  FirstBootProgram = '/bin/firstboot';
+  FirstBootProgram = '/bin/setup';
   FirstBootInstaller = '/app/installer/installer';
-  FirstBootInstallerOption = '--first-boot';
+  { The option of both. }
+  FirstBootModeOption = '--first-boot';
 
 { The system is not set up yet: the marker is there, or the kernel
   option firstboot is given. }

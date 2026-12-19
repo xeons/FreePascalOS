@@ -259,7 +259,7 @@ Whole disks from user mode (Sys.Disks, disk control requests, re-reading a table
 
 ### [Installer](architecture/installer.md)
 
-libinstallation (plan, answers files, disk preparation, system copy, boot files and entry, fstab, settings, user), setup, the installer app, rootpartition=, make install-test
+libinstallation (plan, answers files, disk preparation, system copy, boot files and entry, fstab, settings, user, first-boot setup), setup, the installer app, installing from the installer image, rootpartition=, make install-test, make first-boot-test
 
 - [Overview](architecture/installer.md#overview)
 - [The plan](architecture/installer.md#the-plan)
@@ -272,6 +272,8 @@ libinstallation (plan, answers files, disk preparation, system copy, boot files 
   - [Settings](architecture/installer.md#settings)
   - [The user](architecture/installer.md#the-user)
   - [Packages](architecture/installer.md#packages)
+  - [From the installer image](architecture/installer.md#from-the-installer-image)
+- [First boot](architecture/installer.md#first-boot)
   - [The boot entry](architecture/installer.md#the-boot-entry)
   - [Finishing](architecture/installer.md#finishing)
 - [setup](architecture/installer.md#setup)
@@ -1328,9 +1330,9 @@ The USB image, boot options and logs for real machines
   - The machine's disks are not mounted ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
   - The system volume is the live one ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
 - [The live session](architecture/installer-image.md#the-live-session)
-- [For the installer](architecture/installer-image.md#for-the-installer)
+- [What the installer does with it](architecture/installer-image.md#what-the-installer-does-with-it)
 - [First boot of a preinstalled system](architecture/installer-image.md#first-boot-of-a-preinstalled-system)
-- [The test](architecture/installer-image.md#the-test)
+- [The tests](architecture/installer-image.md#the-tests)
 
 ### [Content blocking](architecture/content-blocking.md)
 

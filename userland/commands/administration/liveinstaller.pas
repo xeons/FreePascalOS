@@ -23,6 +23,10 @@
   liveinstaller --text     the text installer (/bin/setup)
   liveinstaller --console  the live console: offers setup once a boot,
                            then logs the live user in (login -a)
+  liveinstaller --text --answers FILE
+                           an unattended installation: setup --live
+                           -a FILE -y (docs/architecture/installer.md
+                           has the answers)
 
   Only on the installer image, where it is set-user-ID root (the
   installer partitions and formats disks, which is root's) and the
@@ -52,10 +56,11 @@ uses
   Util.Messages;
 
 const
-  Usage = 'Usage: liveinstaller [--text | --console]'#10 +
+  Usage = 'Usage: liveinstaller [--text [--answers FILE] | --console]'#10 +
     'Start the installer on a live system:'#10 +
-    '  --text      the text installer (setup)'#10 +
-    '  --console   offer setup on the console, then log in'#10;
+    '  --text            the text installer (setup)'#10 +
+    '  --answers FILE    with --text: install unattended from FILE (setup -a FILE -y)'#10 +
+    '  --console         offer setup on the console, then log in'#10;
   GraphicalInstaller = '/app/installer/installer';
   TextInstaller = '/bin/setup';
   LoginProgram = '/bin/login';
@@ -64,6 +69,7 @@ const
   OfferedMarker = '/tmp/.setup-offered';
   OptionText = 1;
   OptionConsole = 2;
+  OptionAnswers = 3;
 
 procedure Say(const Text: string);
 begin
@@ -100,7 +106,7 @@ begin
     Say('the installer program is not on this image (' + Path + ')');
     Exit(2);
   end;
-  Say('starting ' + Path + ' --live');
+  Say('starting ' + Path + ' ' + String.Join(' ', Arguments));
   Result := RunAsRoot(Path, Arguments);
   Say(Format('%s ended with status %d', [Path, Result]));
 end;
@@ -134,20 +140,31 @@ var
   Code: Integer;
   OptionValue: string;
   Mode: Integer;
+  AnswersPath: string;
 begin
   Mode := 0;
+  AnswersPath := '';
   CommandLine := TCommandLine.Create([CommandOption(#0, 'text', False, OptionText),
-    CommandOption(#0, 'console', False, OptionConsole)], Usage);
+    CommandOption(#0, 'console', False, OptionConsole),
+    CommandOption(#0, 'answers', True, OptionAnswers)], Usage);
   while CommandLine.NextOption(Code, OptionValue) do
-    Mode := Code;
+    if Code = OptionAnswers then
+      AnswersPath := OptionValue
+    else
+      Mode := Code;
   if CommandLine.OperandCount > 0 then
     FailWithUsageHint('no operands are taken');
+  if (AnswersPath <> '') and (Mode <> OptionText) then
+    FailWithUsageHint('--answers goes with --text');
   if not KernelOptionIsSet('live') then
     Fail(1, 'this is not a live system (the kernel option live is not given)');
   BecomeRoot;
   case Mode of
     OptionText:
-      Halt(StartInstaller(TextInstaller, ['--live']));
+      if AnswersPath <> '' then
+        Halt(StartInstaller(TextInstaller, ['--live', '-a', AnswersPath, '-y']))
+      else
+        Halt(StartInstaller(TextInstaller, ['--live']));
     OptionConsole:
       Halt(RunConsole);
   else

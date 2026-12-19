@@ -55,8 +55,11 @@ uses
 
 procedure TSummaryPage.Build;
 begin
-  AddText('Ready to install. Check what will happen; Install starts it, and the disk changes cannot be taken ' +
-    'back.');
+  if FPlan^.IsFirstBoot then
+    AddText('Ready to set the system up. Check the settings; Set Up applies them.')
+  else
+    AddText('Ready to install. Check what will happen; Install starts it, and the disk changes cannot be taken ' +
+      'back.');
   FText := TTextView.Create(Self);
   PlaceNext(FText, 2 * FieldWidth, 330);
 end;
@@ -86,7 +89,10 @@ begin
   if Length(Problems) > 0 then
   begin
     FText.Lines.Add('');
-    FText.Lines.Add('This cannot be installed yet:');
+    if FPlan^.IsFirstBoot then
+      FText.Lines.Add('This cannot be set up yet:')
+    else
+      FText.Lines.Add('This cannot be installed yet:');
     for Line in Problems do
       FText.Lines.Add('  ' + Line);
   end;

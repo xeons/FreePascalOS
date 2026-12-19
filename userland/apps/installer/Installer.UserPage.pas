@@ -135,6 +135,8 @@ begin
   FRepeated.Text := FPlan^.User.Password;
   FAdministrator.Checked := FPlan^.User.IsAdministrator;
   FAutomatic.Checked := FPlan^.User.LogsInAutomatically;
+  { Automatic login is the boot options', which a first boot leaves be. }
+  FAutomatic.Visible := not FPlan^.IsFirstBoot;
 end;
 
 function TUserPage.Leave(out Problem: string): Boolean;
@@ -143,7 +145,7 @@ begin
   FPlan^.User.FullName := FFullName.Text;
   FPlan^.User.Name := FUserName.Text;
   FPlan^.User.IsAdministrator := FAdministrator.Checked;
-  FPlan^.User.LogsInAutomatically := FAutomatic.Checked;
+  FPlan^.User.LogsInAutomatically := FAutomatic.Checked and not FPlan^.IsFirstBoot;
   if FPassword.Text <> FRepeated.Text then
     Problem := 'The two passwords are not the same.'
   else if (FPassword.Text = '') and not FAutomatic.Checked then

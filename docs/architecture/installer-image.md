@@ -137,9 +137,14 @@ kernel option `live`. It becomes root (real and effective) and runs:
 |------|------|
 | `liveinstaller` | `/app/installer/installer --live` |
 | `liveinstaller --text` | `/bin/setup --live` |
+| `liveinstaller --text --answers FILE` | `/bin/setup --live -a FILE -y`: an unattended installation (the answers are [the installer's](installer.md)) |
 | `liveinstaller --console` | on the text console: a banner, `setup --live` once a boot (`/tmp/.setup-offered`), then `login -a` (the live user's shell) |
 
-It prints `liveinstaller: starting PROGRAM --live`; when the program is
+Ending setup's questions with Ctrl+D changes nothing (setup says `the
+input ended before the questions did; nothing was changed` and ends
+with status 1), so the console goes on to the live user's shell.
+
+It prints `liveinstaller: starting PROGRAM ARGUMENTS`; when the program is
 not on the image it prints `liveinstaller: the installer program is not
 on this image (/app/installer/installer)` (or the text installer's) and
 ends with status 2.
@@ -147,32 +152,41 @@ ends with status 2.
 `login` does not ask for the password of an account that has none, so
 the live user logs in on the serial console with the name alone.
 
-## For the installer
+## What the installer does with it
 
-What the installer and `setup` find on the live system:
+The installer (`/app/installer/installer`) and `setup` are started as
+root with `--live`; libinstallation ([Installer](installer.md)) finds
+the image by `/etc/live-image` (`Installation.LiveSystem`
+`IsInstallerImage`) and:
 
-- **Their place**: `/app/installer/installer` (an app folder) and
-  `/bin/setup`, both started as root with `--live`.
-- **Targets**: `Sys.Disks` lists the disks; leave out those with
-  `IsLiveMedium`, and those that are removable unless asked.
-- **Files to copy**: the live root is the system to install. Copy it
-  without `/etc/live-image`, `/etc/services/console.service`,
-  `/var/cache/installer`, the live user (its lines in `passwd`, `group`
-  and `shadow`, its home) and the `StartupPrograms` line, then write
-  the choices.
-- **Boot files**: `/var/cache/installer/esp` holds the EFI partition's
-  files (`EFI/BOOT/BOOTX64.EFI`, `FreePascalOS/kernel.elf`, ...); write
-  `options.txt` without `live` and `autologin=live`, and make the boot
-  entry with `Sys.LoadOptions` (as `bootentries create` does).
+- **Targets**: leaves out the live medium (`Sys.Disks` `IsLiveMedium`,
+  `DiskFlagLiveMedium`) in the disk survey and refuses it as a target.
+- **Files**: copies the live root without `/etc/live-image`,
+  `/var/cache/installer` and the homes (`Installation.SystemCopy`),
+  then puts back the files the image replaced for its live session
+  (`Installation.LiveLeftovers`): `/var/cache/installer/system` holds
+  them as an installed system has them (`passwd`, `group`, `shadow`
+  without the live user, the console's `console.service`), and the
+  `Desktop/StartupPrograms` setting is taken out of the new system's
+  settings. The live user goes with the other people of the copied
+  system (`Installation.UserAccount`).
+- **Boot files**: from `/var/cache/installer/esp` (the EFI partition's
+  files, `EFI/BOOT/BOOTX64.EFI`, `FreePascalOS/kernel.elf`, ...); the
+  new `options.txt` is the new system's own (`rootpartition=`, no
+  `live`, no `autologin=live`).
 - **Packages**: `/var/cache/installer/packages` is a package repository
-  (`*.pkg.tar.zst` and its index) of what the image carries, for an
-  offline install of the ports chosen.
-- **Keyboard**: `Configuration.KeyboardSettings`:
-  `ListKeyboardLayoutFiles`, `IsKnownLayout`, `ApplyKeyboardSettingsNow`
-  (the live session's keyboard at once) and
-  `WriteKeyboardSettingsToRoot(Root, Settings)` (the installed system's;
-  see [Keyboard layouts](keyboard-layouts.md)).
-- **The version**: `/etc/live-image`.
+  (`*.pkg.tar.zst` and its `INDEX`) of what the image carries; for the
+  installation the new system's `/etc/pkg/repositories` names it first
+  (`installer /var/cache/installer/packages signature=none`), `pkg -r
+  TARGET update` and `install NAME...` take the chosen packages from it
+  with what they need, and the file is put back as it was
+  (`Installation.Packages`).
+- **Keyboard**: the keyboard page lists the layout files
+  (`ListKeyboardLayoutFiles`) and puts the chosen one in use at once
+  (`ApplyKeyboardSettingsNow`) for its test field; the new system keeps
+  the layouts as its settings (`RememberKeyboardSettings`, see
+  [Keyboard layouts](keyboard-layouts.md)), which its console and its
+  display server read: no `keymap=` boot option.
 
 ## First boot of a preinstalled system
 
@@ -185,47 +199,76 @@ while the marker `/etc/firstboot` is there, or while the kernel option
   (`make-system-disk.sh`; the disk is made again when the choice
   changes). The default images do not have it. An installer can put it
   on the system it wrote with `MarkFirstBoot(Root)`.
-- `firstboot` (root) asks for the language (`Region/Language`, kept
-  for when programs are translated), the time zone (through the system
-  settings service), the keyboard layouts, the first user (name, full
-  name, password; an administrator), the computer's name
-  (`Network/HostName`) and the network (`dhcp`, or `none`: eth0 left
-  down). `--answers FILE` reads them as `key = value` lines (`language`,
-  `timezone`, `keyboard`, `user`, `fullname`, `password`, `hostname`,
-  `network`) for scripted images. It applies them, removes the marker
-  and prints `firstboot: done: the system is set up`. On a system set
-  up already it does nothing (`--force` sets it up anyway).
-- In text mode `login` runs `firstboot --text` before its prompt (or
+- The setup is the installer's without the disk, the packages, the
+  copy and the boot files, applied to the running system
+  (`Installation.FirstBootSetup`, the plan's `IsFirstBoot`): the
+  language and region, the time zone, the keyboard layouts, the first
+  user (an administrator by default; nobody else is removed, and root's
+  password changes only when one is given), the computer's name and
+  the network (`dhcp`, or `none`: eth0 left down) are written as an
+  installation writes them (`Installation.SystemSettings`,
+  `Installation.UserAccount`), then the running system takes the time
+  zone (through the system settings service), the computer name and
+  the keyboard at once, and the marker is removed
+  (`ClearFirstBootMarker`).
+- `setup --first-boot` (root) asks for them on the terminal, the same
+  questions as an installation's (`Setup.PlanQuestions`), shows the
+  summary and prints `setup: done: the system is set up`. `-a FILE`
+  takes the installer's answers file (`language`, `region`,
+  `timezone`, `keyboard`, `user`, `user-full-name`, `user-password`,
+  `root-password`, `hostname`, `network`), `-y` asks nothing. On a
+  system set up already it does nothing (`--force` sets it up anyway).
+- `installer --first-boot` is the same in a window: welcome and
+  language, region and time zone, keyboard, network, user, computer
+  name, summary (Set Up), progress; the last page's Log In ends it.
+  Its log is `/var/log/first-boot.log`.
+- In text mode `login` runs `setup --first-boot` before its prompt (or
   the automatic login).
 - In graphical mode the session manager (`Session.FirstBoot`) runs
   `/app/installer/installer --first-boot` when there is one, else a
-  terminal with `firstboot --text`, before the login window:
+  terminal with `setup --first-boot`, before the login window:
   `session: first-boot setup started (PROGRAM)`, then `session:
-  first-boot setup ended (status S)`. The installer's first-boot mode
-  is its steps without disk setup; it ends by calling
-  `ClearFirstBootMarker`.
+  first-boot setup ended (status S)`, then the login window.
 
-## The test
+## The tests
 
 `make installer-image-test` (`scripts/test-installer-image.py`) copies
-the image and boots it twice under OVMF, as a USB disk on QEMU's xHCI
-controller beside a virtio disk with an ext4 volume labelled `INTERNAL`:
+the image and boots it under OVMF, as a USB disk on QEMU's xHCI
+controller, twice beside a virtio disk with an ext4 volume labelled
+`INTERNAL`:
 
 - **Graphical**: the live medium's overlay, the internal disk not
   mounted, the live user logged in by itself, the desktop starting
-  `liveinstaller` and that starting the installer. Until the installer
-  program is on the image the test accepts liveinstaller's "not on this
-  image" line instead and says so (`note: ... placeholder check`).
+  `liveinstaller`, that starting `installer --live` as root, and the
+  installer's welcome page (`page language` in the session log).
   Over the serial console (the live user, no password): FPOSLIVE is the
   system volume, INTERNAL is not mounted, a file written reads back,
   the package cache, the ESP files and `/etc/live-image` are there.
 - **Text**: a copy whose `options.txt` adds `mode=text firstboot` (and
-  has no menu): the console's banner, setup offered, then the
-  first-boot questions answered over the serial line (a user, a time
-  zone, `de,us`, a computer name), and the result checked (`id`,
-  `hostname`, `timezone`, `keyboard`) in the live user's shell.
+  has no menu): the console's banner, setup offered and ended with
+  Ctrl+D (nothing changed), then the first-boot questions of `setup
+  --first-boot` answered over the serial line (a region, `de,us`, a
+  user, a computer name), and the result checked (`id`, `hostname`,
+  `timezone`, `keyboard`) in the live user's shell.
 
-Last, both stick images and the internal disk must be byte for byte
-what they were. It prints `INSTALLER IMAGE TEST PASSED`; `make test`
+Then both stick images and the internal disk must be byte for byte
+what they were. Last, the installation end to end: a text-mode copy
+of the image boots with an empty 3 GiB virtio disk alone, the live
+user runs `liveinstaller --text --answers FILE` (guided, a user and a
+root password, `de,us`, the package `hello` from the offline
+repository), and the installed disk then boots by itself: the user
+logs in, the keyboard, host name, package and system volume are the
+answers, and nothing of the live session is left (`/etc/live-image`,
+`/var/cache/installer`, the live user, liveinstaller in the console's
+service or the desktop's settings, `live` in `options.txt`).
+
+`make first-boot-test` (`scripts/test-first-boot.py`) makes the system
+disk with `FIRST_BOOT=yes` and boots it in the graphical mode: the
+session manager runs `installer --first-boot` before the login window,
+the test drives its pages with the USB tablet and keys (QMP) to Set Up
+and Log In, the new user logs in through the login window and their
+desktop starts; over the serial console (root) the user is an
+administrator, the computer has the suggested name, the marker is gone
+and `/var/log/first-boot.log` is kept. It prints `INSTALLER IMAGE TEST PASSED`; `make test`
 runs it after the RetroArch test, and the release build runs it before
 making the release files.

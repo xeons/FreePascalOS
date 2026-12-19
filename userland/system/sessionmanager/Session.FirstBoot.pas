@@ -21,7 +21,7 @@
   graphical mode: before the login window, the session manager runs the
   installer's first-boot mode (/app/installer/installer --first-boot)
   when the image has the installer, else a terminal running
-  /bin/firstboot --text, as root, and shows the login window (or logs
+  /bin/setup --first-boot, as root, and shows the login window (or logs
   the automatic user in) once it ends. Says "session: first-boot setup
   started (PROGRAM)" and "session: first-boot setup ended (status S)".
 }
@@ -84,9 +84,9 @@ end;
 function SetupArguments: TStringArray;
 begin
   if IsProgramFile(FirstBootInstaller) then
-    Result := TStringArray.Create(FirstBootInstaller, FirstBootInstallerOption)
+    Result := TStringArray.Create(FirstBootInstaller, FirstBootModeOption)
   else
-    Result := TStringArray.Create(TerminalProgram, '-e', FirstBootProgram, '--text');
+    Result := TStringArray.Create(TerminalProgram, '-e', FirstBootProgram, FirstBootModeOption);
 end;
 
 function StartFirstBootSetup(OnEnded: TFirstBootEndedEvent): Boolean;

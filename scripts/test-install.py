@@ -51,13 +51,13 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from serial_machine import SerialMachine, write_options  # noqa: E402
+from qmp_controller import Controller  # noqa: E402
 
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 variants = (sys.argv[3] if len(sys.argv) > 3 else 'guided,manual,graphical').replace('all', 'guided,manual,graphical')
@@ -368,74 +368,6 @@ def manual():
     os.remove(target)
 
 
-class Controller:
-    """QEMU's QMP socket: the USB tablet, keys and screen dumps."""
-
-    def __init__(self, path):
-        self.socket = socket.socket(socket.AF_UNIX)
-        deadline = time.time() + 30
-        while True:
-            try:
-                self.socket.connect(path)
-                break
-            except OSError:
-                if time.time() > deadline:
-                    raise
-                time.sleep(0.2)
-        self.socket.settimeout(2)
-        self.read()
-        self.execute('qmp_capabilities')
-
-    def read(self):
-        try:
-            return self.socket.recv(65536)
-        except OSError:
-            return b''
-
-    def execute(self, command, **arguments):
-        message = {'execute': command}
-        if arguments:
-            message['arguments'] = arguments
-        self.socket.sendall(json.dumps(message).encode() + b'\n')
-        time.sleep(0.1)
-        return self.read()
-
-    def keep_screen(self, name):
-        """A screen dump kept in work (NAME.ppm), to look at after."""
-        self.execute('screendump', filename=os.path.join(work, name + '.ppm'))
-        time.sleep(1)
-
-    def screen_size(self):
-        path = os.path.join(work, 'screen.ppm')
-        self.execute('screendump', filename=path)
-        time.sleep(1)
-        with open(path, 'rb') as dump:
-            header = re.match(rb'P6\s+(\d+)\s+(\d+)\s', dump.read(64))
-        os.remove(path)
-        return int(header.group(1)), int(header.group(2))
-
-    def click(self, x, y, size):
-        width, height = size
-        self.execute('input-send-event', events=[
-            {'type': 'abs', 'data': {'axis': 'x', 'value': x * 32767 // (width - 1)}},
-            {'type': 'abs', 'data': {'axis': 'y', 'value': y * 32767 // (height - 1)}}])
-        time.sleep(0.3)
-        for down in (True, False):
-            self.execute('input-send-event', events=[{'type': 'btn', 'data': {'down': down, 'button': 'left'}}])
-            time.sleep(0.2)
-        time.sleep(0.5)
-
-    def type_text(self, text):
-        names = {' ': 'spc', '-': 'minus', '.': 'dot'}
-        for character in text:
-            keys = []
-            if character.isupper():
-                keys.append({'type': 'qcode', 'data': 'shift'})
-            keys.append({'type': 'qcode', 'data': names.get(character, character.lower())})
-            self.execute('send-key', keys=keys)
-            time.sleep(0.05)
-
-
 def graphical():
     """The installer app driven with the tablet and keys to its summary
     page (nothing is installed: Cancel there)."""
@@ -453,7 +385,7 @@ def graphical():
         '-qmp', 'unix:' + control_path + ',server,nowait'], memory='1G', log_name='graphical-live.log')
     machine.checks = all_checks
     machine.wait_for_shell()
-    controller = Controller(control_path)
+    controller = Controller(control_path, work)
     size = controller.screen_size()
     # (The shell takes no "&;": background commands are typed alone.)
     machine.type_text(b'displayserver &\r')

@@ -1,6 +1,6 @@
 # Installer
 
-<!-- summary: libinstallation (plan, answers files, disk preparation, system copy, boot files and entry, fstab, settings, user), setup, the installer app, rootpartition=, make install-test -->
+<!-- summary: libinstallation (plan, answers files, disk preparation, system copy, boot files and entry, fstab, settings, user, first-boot setup), setup, the installer app, installing from the installer image, rootpartition=, make install-test, make first-boot-test -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -25,10 +25,13 @@ Both front ends fill in an `Installation.Plan.TInstallationPlan` and call
 (disks are opened raw, the target is mounted, the firmware's variables
 are written).
 
-The installer image (the live medium that starts `installer`, or `setup`
-in text mode), the keyboard layout data files and first-boot setup for
-preinstalled images are separate pieces of work; the names `installer`
-and `setup` are what they start.
+The same plan without its disk sets a preinstalled system up at its
+first boot (`Installation.FirstBootSetup`, `setup --first-boot`,
+`installer --first-boot`; below). The installer image
+([installer-image.md](installer-image.md)) starts `installer --live`, or
+`setup --live` in text mode, through `liveinstaller`; what the
+installation does differently from it is under "From the installer
+image".
 
 ## The plan
 
@@ -42,17 +45,20 @@ and `setup` are what they start.
   FAT32 or exFAT, a label), the EFI system partition's and the system
   partition's numbers, and extra mount points (`TMountPointChoice`: N,
   folder, options);
-- `TSettingsPlan`: language, region, time zone, keyboard layout, host
-  name;
+- `TSettingsPlan`: language, region, time zone, keyboard layouts (one
+  name or a list, `de,us`: the first typed with), host name, network
+  (`dhcp`, or `none`: the first interface left down);
 - `TUserPlan`: user name, full name, password, administrator, automatic
   login; and root's password ('' disables it);
 - packages, whether to make a boot entry and its description, extra
-  kernel options for the new system, and a log file.
+  kernel options for the new system, a log file, and `IsFirstBoot` (a
+  first boot's plan: no disk).
 
 `DefaultInstallationPlan` gives guided partitioning, `en`/`US`/`UTC`/`us`,
 host name `fpos`, an administrator, a boot entry. `PlanProblems` lists
-what keeps a plan from being installed (no disk, a bad user name, no
-password without automatic login, a bad host name, a system partition
+what keeps a plan from being installed (no disk - not asked of a first
+boot -, a bad user name, no password without automatic login, a bad
+host name, a network other than `dhcp` or `none`, a system partition
 that is not formatted ext4, an EFI system partition formatted as
 anything but FAT32, a mount folder that is not absolute or is a system
 folder, the two partitions the same). The front ends show these words
@@ -84,8 +90,8 @@ resize = 2, 4G                 format = 2, ext4, FPOSROOT
 esp = 1                        system = 2
 mount = 3, /data, nosuid
 language = en                  region = US
-timezone = Europe/Berlin       keyboard = de
-hostname = workstation
+timezone = Europe/Berlin       keyboard = de,us
+hostname = workstation         network = dhcp
 user = ada                     user-full-name = Ada Lovelace
 user-password = secret         user-administrator = yes
 user-autologin = no            root-password =
@@ -104,8 +110,10 @@ problem per line it could not take ("line 4: not a size: 12Q").
 `Installation.LiveSystem.FindLiveSystem` finds the running system: the
 system volume (the volume flagged as the system's), and the boot volume
 (a mounted volume holding `FreePascalOS/kernel.elf` and
-`EFI/BOOT/BOOTX64.EFI`, preferring one on the system volume's disk). The
-disks they are on are never offered and `PrepareDisk` refuses them.
+`EFI/BOOT/BOOTX64.EFI`, preferring one on the system volume's disk; on
+the installer image `/var/cache/installer/esp`). The disks they are on,
+and the live medium (`Sys.Disks` `IsLiveMedium`), are never offered
+and `PrepareDisk` refuses them; the survey leaves the live medium out.
 
 `Installation.DiskSurvey` describes every whole disk (`Sys.Disks`): size,
 model, table kind, partitions (number, sectors, type's short name and
@@ -154,7 +162,7 @@ first `Fail` stops the installation):
 | Copying | SystemCopy | the running system onto the new system volume |
 | Boot files | BootFiles | the loader, kernel and options onto the new ESP |
 | Mount table | MountTable | /etc/fstab lines for the extra partitions |
-| Settings | SystemSettings | time zone, host name, keyboard, language, region |
+| Settings | SystemSettings | time zone, host name, keyboard, language, region, network |
 | User | UserAccount | the user, their home, root's password |
 | Packages | Packages | `pkg -r TARGET install` |
 | Boot entry | BootEntry | Boot#### first in BootOrder |
@@ -177,7 +185,9 @@ copies these folders empty: `/tmp`, `/home`, `/var/log`, `/var/cache/pkg`,
 `/etc/installation/exclude` on the running system (a live medium lists
 what only the live session needs there). Progress is by bytes, counted
 first (`CountBytes`, also what the system partition's size is checked
-against). After the copy, `MakeSkeleton` makes the folders the system
+against). The installer image's `/etc/live-image` and
+`/var/cache/installer` are left out altogether. After the copy,
+`MakeSkeleton` makes the folders the system
 needs whatever the running one had mounted on them (`/dev`, `/dev/shm`,
 `/tmp` 1777, `/home`, `/var/log`, `/var/cache/pkg`, `/volumes`,
 `/etc/settings`).
@@ -192,7 +202,9 @@ needs whatever the running one had mounted on them (`/dev`, `/dev/shm`,
 - the `FreePascalOS` folder (kernel, RAM disk, drivers, fonts) without
   the running system's `options.txt`, `menu.txt` and reports;
 - a new `FreePascalOS\options.txt`:
-  `rootpartition=GUID keymap=LAYOUT [autologin=USER] EXTRA`.
+  `rootpartition=GUID [autologin=USER] EXTRA` (the live medium's
+  `live autologin=live` are not the new system's; the keyboard is a
+  setting).
 
 The loader reads `options.txt` from its own boot volume (the device of
 its loaded image), so each installation's ESP carries its own options.
@@ -243,15 +255,16 @@ settings (`/etc/settings/GROUP.settings` under the target,
 | --- | --- | --- |
 | Time/Zone | time zone | systemsettings at boot, `timezone` |
 | Network/HostName | host name | the network service |
-| Keyboard/Layout | keyboard layout | Windowing.KeyboardSettings (the session) |
+| Keyboard/Layout, Layouts, ... | keyboard layouts | the system settings service at every start (the console), the display server (the login window) |
 | Regional/Language, Region | language, region | nothing yet |
 | Regional/Measurement | metric, or US for US, LR, MM | Configuration.PageSetup |
+| Network/Interfaces/eth0/Method, Up | network `none` | the network service |
 
-and `/etc/hosts` gets `127.0.1.1 HOSTNAME`. The kernel's PS/2 driver takes
-its layout from the `keymap=` kernel option, which `options.txt` carries;
-the keyboard layout system (layouts as data files) will read
-Keyboard/Layout itself and make the option unnecessary. The language and
-region are recorded for the locale work to come.
+and `/etc/hosts` gets `127.0.1.1 HOSTNAME`. The keyboard settings are
+`Configuration.KeyboardSettings.RememberKeyboardSettings`' (see
+[keyboard-layouts.md](keyboard-layouts.md)), so no `keymap=` boot
+option is needed. The language and region are recorded for the locale
+work to come.
 
 ### The user
 
@@ -262,13 +275,15 @@ account files through the `...In(SystemRoot)` forms of
 `useradd`, `userdel` and `passwd` use:
 
 - the live session's people (uid 1000 up to below 65534) are removed
-  from the copy, with their homes;
+  from the copy, with their homes (not at a first boot: the accounts
+  are the system's own);
 - the user is added (uid from 1000, a group of their own, an empty
   `/home/NAME` of theirs, mode 755, `wheel` for an administrator) with
   their password hashed as `passwd` hashes it;
 - root gets the plan's password, or none (`!` in `/etc/shadow`: no
   password logs in as root; administrators use `su` with root's
-  password where one is set).
+  password where one is set); at a first boot root's password changes
+  only when the plan gives one.
 
 Automatic login is the kernel option `autologin=USER` in the new
 `options.txt` (`Util.Logins`: the session manager, and `login -a` in text
@@ -276,12 +291,46 @@ mode).
 
 ### Packages
 
-`Installation.Packages` runs `pkg -r TARGET install` once, with each
-package taken from the running system's cache (`/var/cache/pkg`,
-`NAME-VERSION-ARCH.pkg.tar.zst`, the newest), so a live medium that
-carries packages installs them offline; a name not in the cache goes to
-pkg as a name, for its repositories. What pkg prints goes into the log
-(`Installation.Programs.RunLoggedProgram`).
+`Installation.Packages` runs `pkg -r TARGET install` once. On the
+installer image the packages come from its offline repository
+(`/var/cache/installer/packages` with its `INDEX`): the new system's
+`/etc/pkg/repositories` names it first for the installation
+(`installer /var/cache/installer/packages signature=none`), `pkg -r
+TARGET update` reads its index and `install NAME...` takes the names
+with what they need (one installed already is said so and kept); then
+the file is put back as it was and the index's cached copy removed.
+Elsewhere each package is taken from the running system's cache
+(`/var/cache/pkg`, `NAME-VERSION-ARCH.pkg.tar.zst`, the newest); a name
+not in the cache goes to pkg as a name, for its repositories. What pkg
+prints goes into the log (`Installation.Programs.RunLoggedProgram`).
+
+### From the installer image
+
+On the installer image (`/etc/live-image`, `TLiveSystem.IsInstallerImage`)
+the copy is the live root, and after it `Installation.LiveLeftovers`
+undoes the live session's changes on the new system: the files the
+image replaced for its live session (`/etc/passwd`, `group`, `shadow`
+with the live user, `/etc/services/console.service` running
+`liveinstaller --console`) are put back from
+`/var/cache/installer/system`, where `make-installer-image.sh` keeps
+them as an installed system has them, and `Desktop/StartupPrograms`
+(which starts the installer) is deleted from the new system's
+settings. The boot files are `/var/cache/installer/esp`'s.
+
+## First boot
+
+A system written ready-made with the first-boot marker (`Sys.FirstBoot`,
+[installer-image.md](installer-image.md)) is set up from a plan without
+its disk (`DefaultFirstBootPlan`: the defaults, `IsFirstBoot`, no
+automatic login). `Installation.FirstBootSetup.RunFirstBootSetup` checks
+it (`PlanProblems`), writes the settings and the user with the same
+steps as an installation on the root `''` (Settings, User), gives the
+running system the time zone (a request to the system settings
+service), the computer name (the kernel's node name) and the keyboard
+layouts (`ApplyKeyboardSettingsNow`) at once, and removes the marker.
+Its front ends are `setup --first-boot` (text) and `installer
+--first-boot` (the wizard without the disk and packages pages, Set Up
+on the summary, Log In on the last page).
 
 ### The boot entry
 
@@ -301,17 +350,24 @@ The log is kept as `/var/log/installation.log` on the new system (mode
 ## setup
 
 ```
-setup [-a FILE] [-y] [-n]
+setup [-a FILE] [-y] [-n] [--live]
+setup --first-boot [-a FILE] [-y] [--force]
 setup -l
 ```
 
 `setup` asks, in the installer's order: language (a list), region (a
 country code or part of its name), time zone (the region's zones, the
-first suggested), keyboard layout, disk (`setup -l`'s listing, the live
-system's disks marked and not offered) and guided or manual, user (full
-name, user name, administrator, automatic login, password twice without
-echo), root's own password (optional), computer name, packages (those in
-the cache listed). Then it prints the summary and asks to install.
+first suggested), keyboard layouts (`de,us`, checked against the
+layout files), disk (`setup -l`'s listing, the live system's disks
+marked and not offered) and guided or manual, user (full name, user
+name, administrator, automatic login, password twice without echo),
+root's own password (optional), computer name, network (`dhcp` or
+`none`), packages (those on the medium listed). Then it prints the
+summary and asks to install. Ctrl+D at a question ends it without
+changing anything (status 1). The questions but the disk's are
+`Setup.PlanQuestions`, which `--first-boot` asks too (without the
+disk, automatic login and packages; `Setup.FirstBootMode`). `--live`
+is how `liveinstaller` starts it on the installer image.
 
 Manual partitioning is a command loop that prints the disk as it will be
 after each command (`Setup.DiskQuestions`):
@@ -343,7 +399,7 @@ message box).
 | --- | --- | --- |
 | Welcome | LanguagePage | the language; it suggests region, zone and keyboard |
 | Region and time zone | RegionPage | country, its zones (or every zone) |
-| Keyboard | KeyboardPage | the kernel's layouts, set live (root), a test field |
+| Keyboard | KeyboardPage | the layout files, the chosen one applied at once (root), a test field |
 | Network | NetworkPage | interfaces and addresses, refreshed; opens `controlpanel network` |
 | Disk | DiskPage | disk, guided or manual, the partition map, problems |
 | User | UserPage | full name, user name (suggested), password twice, administrator, automatic login |
@@ -351,7 +407,12 @@ message box).
 | Packages | PackagesPage | the cache's packages ticked, more names typed |
 | Summary | SummaryPage | `PlanSummary`, `PlanProblems` |
 | Installing | ProgressPage | step, overall progress bar, the log |
-| Finished | FinishPage | how the computer starts it; Restart Now |
+| Finished | FinishPage | how the computer starts it; Restart Now (Log In after a first boot) |
+
+`installer --live` is how `liveinstaller` starts it on the installer
+image; `installer --first-boot` (the session manager, before the login
+window) leaves out the Disk and Packages pages, applies the plan with
+`RunFirstBootSetup` and ends on Log In.
 
 The partition map (`Installer.PartitionMap`) draws the previewed disk as
 rounded blocks sized by their share (a minimum width so small ones show),
@@ -369,7 +430,9 @@ Cancel and closing are refused while it runs.
 Like the control gallery, the installer prints what happens on standard
 output for tests (`Installer.Output`): `page NAME`, `place NAME X Y`
 (screen pixels of the controls a test clicks), `summary LINE`,
-`refused PROBLEM`, `step TITLE`, `finished ok|failed`.
+`refused PROBLEM`, `step TITLE`, `finished ok|failed`, `exit`. Started
+by the session manager or the desktop, these lines go to
+`/var/log/session.log`.
 
 ## Tests
 
@@ -407,3 +470,11 @@ with QEMU's default cache, so the guest's flushes reach the host's disk:
 together under four minutes. That rests on the ext4 driver's group
 commit (file-systems.md, "The ext3/ext4 journal"); when every write call
 committed on its own, the copy ran at 0.5 MB/s and needed `cache=unsafe`.
+
+`make installer-image-test` installs from the installer image end to end
+(liveinstaller `--text --answers`, then the installed disk booted alone;
+[installer-image.md](installer-image.md), "The tests"), and `make
+first-boot-test` (`scripts/test-first-boot.py`) drives `installer
+--first-boot` on a `FIRST_BOOT=yes` disk to the new user's desktop. The
+tests that click the screen share `scripts/qmp_controller.py` (QMP: the
+USB tablet, keys, screen dumps).

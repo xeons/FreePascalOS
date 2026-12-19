@@ -31,6 +31,10 @@
   administrator) and root gets the plan's root password, or none that
   logs in (the administrators administer: the system settings service
   asks for one of their passwords).
+
+  At the first boot of a preinstalled system (Plan.IsFirstBoot) the
+  accounts are the system's own: nobody is removed, and root's password
+  changes only when the plan gives one.
 }
 unit Installation.UserAccount;
 
@@ -94,16 +98,17 @@ var
   Error: LongInt;
 begin
   Result := False;
-  for Name in PeopleOf(TargetRoot) do
-  begin
-    Error := RemoveUserIn(TargetRoot, Name, True);
-    if Error <> ErrorNone then
+  if not Plan.IsFirstBoot then
+    for Name in PeopleOf(TargetRoot) do
     begin
-      Reporter.Fail('cannot remove the live system''s user ' + Name + ': ' + ErrorText(Error));
-      Exit;
+      Error := RemoveUserIn(TargetRoot, Name, True);
+      if Error <> ErrorNone then
+      begin
+        Reporter.Fail('cannot remove the live system''s user ' + Name + ': ' + ErrorText(Error));
+        Exit;
+      end;
+      Reporter.Log('the live system''s user ' + Name + ' left out');
     end;
-    Reporter.Log('the live system''s user ' + Name + ' left out');
-  end;
   Error := AddUserIn(TargetRoot, Plan.User.Name, Plan.User.FullName, PChar(Plan.User.Password),
     Plan.User.IsAdministrator);
   if Error <> ErrorNone then
@@ -121,7 +126,7 @@ begin
     Error := ChangePasswordIn(TargetRoot, RootName, PChar(Plan.RootPassword));
     Reporter.Log('root''s password set');
   end
-  else
+  else if not Plan.IsFirstBoot then
   begin
     Error := DisablePasswordIn(TargetRoot, RootName);
     Reporter.Log('root has no password that logs in');

@@ -56,8 +56,12 @@ procedure TLanguagePage.Build;
 var
   Choice: TChoice;
 begin
-  AddText('Welcome. This installs FreePascalOS on a disk of this computer: the system you are running now, ' +
-    'with your settings and a user of your own. Nothing is changed until you confirm the summary.');
+  if FPlan^.IsFirstBoot then
+    AddText('Welcome to FreePascalOS. Before the first login: your language, time zone, keyboard, a user of ' +
+      'your own and the computer''s name. Nothing is changed until you confirm the summary.')
+  else
+    AddText('Welcome. This installs FreePascalOS on a disk of this computer: the system you are running now, ' +
+      'with your settings and a user of your own. Nothing is changed until you confirm the summary.');
   AddCaption('&Language:');
   FList := TListBox.Create(Self);
   PlaceNext(FList, FieldWidth, 220);

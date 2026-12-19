@@ -104,11 +104,16 @@ var
   Name: string;
 begin
   Result := nil;
-  SummarizeDisk(Plan.Disk, Result);
+  if not Plan.IsFirstBoot then
+    SummarizeDisk(Plan.Disk, Result);
   Add(Result, 'Language: ' + Plan.Settings.Language + ', region: ' + Plan.Settings.Region);
   Add(Result, 'Time zone: ' + Plan.Settings.TimeZone);
-  Add(Result, 'Keyboard layout: ' + Plan.Settings.KeyboardLayout);
+  Add(Result, 'Keyboard layouts: ' + Plan.Settings.KeyboardLayout);
   Add(Result, 'Computer name: ' + Plan.Settings.HostName);
+  if Plan.Settings.Network = NetworkNone then
+    Add(Result, 'Network: none for now')
+  else
+    Add(Result, 'Network: every interface by DHCP');
   Name := Plan.User.Name;
   if Plan.User.FullName <> '' then
     Name := Plan.User.FullName + ' (' + Plan.User.Name + ')';
@@ -116,8 +121,12 @@ begin
     YesNo(Plan.User.LogsInAutomatically));
   if Plan.RootPassword <> '' then
     Add(Result, 'Root: a password of its own')
+  else if Plan.IsFirstBoot then
+    Add(Result, 'Root: its password unchanged')
   else
     Add(Result, 'Root: no password (the administrators administer)');
+  if Plan.IsFirstBoot then
+    Exit;
   if Length(Plan.Packages) > 0 then
     Add(Result, 'Packages: ' + String.Join(', ', Plan.Packages))
   else

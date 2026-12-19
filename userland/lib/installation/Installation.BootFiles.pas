@@ -38,8 +38,11 @@
     \FreePascalOS\options.txt      rootpartition=GUID (the new system
                                    volume, so a second system's disk
                                    plugged in is never taken for it),
-                                   keymap=, autologin= and the plan's
-                                   extra options
+                                   autologin= and the plan's extra
+                                   options (not the live medium's live
+                                   and autologin=live; the keyboard is
+                                   a setting, Installation.
+                                   SystemSettings)
 
   (BOOTAA64.EFI on AArch64.)
 }
@@ -68,12 +71,6 @@ implementation
 
 uses
   SysUtils,
-  Classes,
-  Abi.SystemCalls,
-  Sys.Errors,
-  Sys.Files,
-  Sys.FileCopies,
-  Util.Directories,
   Installation.Files,
   Installation.LiveSystem;
 
@@ -84,74 +81,10 @@ const
 function NewSystemKernelOptions(constref Plan: TInstallationPlan; const SystemPartitionGuid: string): string;
 begin
   Result := 'rootpartition=' + SystemPartitionGuid;
-  if Plan.Settings.KeyboardLayout <> '' then
-    Result := Result + ' keymap=' + Plan.Settings.KeyboardLayout;
   if Plan.User.LogsInAutomatically and (Plan.User.Name <> '') then
     Result := Result + ' autologin=' + Plan.User.Name;
   if Trim(Plan.ExtraKernelOptions) <> '' then
     Result := Result + ' ' + Trim(Plan.ExtraKernelOptions);
-end;
-
-function CopyOneFile(const Source, Target: string; Reporter: TInstallationReporter): Boolean;
-var
-  Failure: TCopyFailure;
-begin
-  Result := MakeFolders(ExcludeTrailingPathDelimiter(ExtractFilePath(Target)));
-  if Result then
-  begin
-    Failure := CopyFileData(PChar(Source), PChar(Target), CopyKeepAttributes or CopyReplace, nil, nil);
-    Result := Failure.Error = ErrorNone;
-    if not Result then
-      Reporter.Fail('cannot copy ' + Source + ' to ' + Target + ': ' + string(ErrorMessage(Failure.Error)));
-  end
-  else
-    Reporter.Fail('cannot make the folder for ' + Target);
-end;
-
-function IsLiveOnly(const Name: string): Boolean;
-var
-  Each: string;
-begin
-  for Each in LiveOnlyFiles do
-    if SameText(Each, Name) then
-      Exit(True);
-  Result := False;
-end;
-
-{ Copies the folder Source to Target, files and folders, leaving out
-  the live medium's own files at its top when TopLevel. }
-function CopyFolder(const Source, Target: string; TopLevel: Boolean; Reporter: TInstallationReporter): Boolean;
-var
-  Names: TStringList;
-  Name: string;
-begin
-  Result := MakeFolders(Target);
-  if not Result then
-  begin
-    Reporter.Fail('cannot make ' + Target);
-    Exit;
-  end;
-  Names := TStringList.Create;
-  try
-    if ListDirectory(Source, Names) <> ErrorNone then
-    begin
-      Reporter.Fail('cannot list ' + Source);
-      Exit(False);
-    end;
-    for Name in Names do
-    begin
-      if (Name = '.') or (Name = '..') or (TopLevel and IsLiveOnly(Name)) then
-        Continue;
-      if IsDirectory(PChar(Source + '/' + Name)) then
-        Result := CopyFolder(Source + '/' + Name, Target + '/' + Name, False, Reporter)
-      else
-        Result := CopyOneFile(Source + '/' + Name, Target + '/' + Name, Reporter);
-      if not Result then
-        Exit;
-    end;
-  finally
-    Names.Free;
-  end;
 end;
 
 function InstallBootFiles(constref Plan: TInstallationPlan; const SourceFolder, TargetFolder,
@@ -166,11 +99,12 @@ begin
     Reporter.Fail('the running system''s boot volume has no ' + LoaderFolder + '/' + LoaderFileName);
     Exit;
   end;
-  if not CopyOneFile(Loader, TargetFolder + '/' + LoaderFolder + '/' + LoaderFileName, Reporter) or
-     not CopyOneFile(Loader, TargetFolder + '/' + VendorLoaderFolder + '/' + LoaderFileName, Reporter) then
+  if not CopyFileInto(Loader, TargetFolder + '/' + LoaderFolder + '/' + LoaderFileName, Reporter) or
+     not CopyFileInto(Loader, TargetFolder + '/' + VendorLoaderFolder + '/' + LoaderFileName, Reporter) then
     Exit;
   Reporter.StepProgress(0.3);
-  if not CopyFolder(SourceFolder + '/' + BootFolderName, TargetFolder + '/' + BootFolderName, True, Reporter) then
+  if not CopyFolderInto(SourceFolder + '/' + BootFolderName, TargetFolder + '/' + BootFolderName, LiveOnlyFiles,
+       Reporter) then
     Exit;
   Reporter.StepProgress(0.9);
   Options := NewSystemKernelOptions(Plan, SystemPartitionGuid);
