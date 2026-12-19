@@ -274,6 +274,8 @@ type
     Endpoints: array[1..MaximumEndpointContexts - 1] of TXhciEndpointSettings;
     ResumeHandlers: array[0..MaximumDeviceHandlers - 1] of TUsbResumeEntry;
     ResumeHandlerCount: Integer;
+    { Its interfaces are being offered to the class drivers. }
+    IsBinding: Boolean;
     { Unplugged: every transfer fails. }
     IsGone: Boolean;
     { Its class drivers were told it went (only once). }
@@ -666,7 +668,9 @@ begin
       DebugWrite(Device^.InterfaceDrivers[Index]);
       First := False;
     end;
-  if First then
+  if Device^.IsBinding then
+    DebugWrite(', being set up')
+  else if First then
     DebugWrite(', no driver');
   if Device^.IsGone then
     DebugWrite(' (gone)');
@@ -1990,7 +1994,9 @@ begin
   { Before the class drivers: one may wait long enough for the device
     to be unplugged meanwhile. }
   Place^ := Device;
+  Device^.IsBinding := True;
   BindUsbInterfaces(Device);
+  Device^.IsBinding := False;
   Result := SetUpDone;
 end;
 
@@ -2055,15 +2061,16 @@ begin
   Device^.HubPortCount := PortCount;
   Device^.HubThinkTime := ThinkTime and 3;
   Device^.HubIsMultipleTranslator := IsMultipleTranslator;
-  { Interface version 0.96 and later evaluate a hub's fields with
-    Evaluate Context; before that only Configure Endpoint takes them.
+  { Configure Endpoint takes a hub's slot fields (Hub, ports, TT think
+    time, MTT); Evaluate Context only takes Max Exit Latency and the
+    interrupter, so it comes first only on interface 0.95, as Linux.
     Each is tried after the other fails. }
-  First := TrbTypeEvaluateContext;
-  Second := TrbTypeConfigureEndpoint;
+  First := TrbTypeConfigureEndpoint;
+  Second := TrbTypeEvaluateContext;
   if Controller^.InterfaceVersion < $96 then
   begin
-    First := TrbTypeConfigureEndpoint;
-    Second := TrbTypeEvaluateContext;
+    First := TrbTypeEvaluateContext;
+    Second := TrbTypeConfigureEndpoint;
   end;
   FillMemory(Device^.InputContext, 4096, 0);
   InputControlContext(Device)[1] := 1;
