@@ -41,14 +41,16 @@
   and its change bits cleared. A device whose port lost its connection,
   or saw a new one (unplugged and plugged in again in between), or was
   disabled by the hub (babble), is taken away. A port with a connection
-  and no device has it set up once the connection has settled (100 ms):
-  the port is reset (a warm reset for a USB 3 link that needs one), the
-  device's speed read from the port, and the device enumerated by the
-  xHCI driver (UsbEnumerateHubDevice: route string, root port, the
-  translator of a low or full speed device behind a high speed hub).
-  A device that could not be set up is not tried again until it is
-  unplugged, and a device that failed while plugged in is taken away
-  the same way.
+  and no device has it set up once the connection is steady (unchanged
+  for 100 ms, the debounce of USB 2.0 7.1.7.3): the port is reset (a
+  warm reset for a USB 3 link that needs one), the device's speed read
+  from the port, and the device enumerated by the xHCI driver
+  (UsbEnumerateHubDevice: route string, root port, the translator of a
+  low or full speed device behind a high speed hub). A device that
+  fails is reset and tried again, three times in all (as Linux tries
+  more than once); then it is not tried again until it is unplugged,
+  and a device that failed while plugged in is taken away the same
+  way.
 
   Taking a hub away takes the devices behind it away first, deepest
   first (TakeUsbHubDevicesAway, which Drivers.Xhci's UsbTakeDeviceAway
@@ -101,8 +103,14 @@ uses
   Debug.Output;
 
 const
-  { A new connection settles for this long before the port is reset. }
-  ConnectionSettleMilliseconds = 100;
+  { A new connection must stay for this long before the port is reset
+    (looked at this often, for at most the last). }
+  ConnectionStableMilliseconds = 100;
+  ConnectionPollMilliseconds = 25;
+  ConnectionDebounceMilliseconds = 1500;
+  { A device that cannot be set up is tried this many times in all. }
+  SetUpAttempts = 3;
+  SetUpRetryMilliseconds = 100;
   { At least this long from switching the ports' power on until they are
     looked at (as long as the hub says, if longer). }
   MinimumPowerOnMilliseconds = 100;
@@ -283,30 +291,78 @@ end;
 
 { --- Ports ------------------------------------------------------------------------ }
 
-{ A port with a connection and no device: once the connection settled,
-  the port is reset and its device set up. }
-procedure SetUpPortDevice(Hub: PUsbHub; Port: LongWord);
+{ Waits until the port's connection has stayed as it is for
+  ConnectionStableMilliseconds (the debounce of USB 2.0 section 7.1.7.3,
+  as Linux does it: looked at every ConnectionPollMilliseconds, its
+  connection change cleared, at most ConnectionDebounceMilliseconds in
+  all). True if it is then connected. }
+function WaitForSteadyConnection(Hub: PUsbHub; Port: LongWord): Boolean;
 var
   PortStatus: TUsbHubPortStatus;
-  Speed: LongWord;
+  Waited: LongWord;
+  Steady: LongWord;
+  WasConnected: Boolean;
+  IsConnected: Boolean;
 begin
-  SleepMilliseconds(ConnectionSettleMilliseconds);
-  if not GetPortStatus(Hub, Port, PortStatus) or ((PortStatus.Status and HubPortConnection) = 0) then
+  Result := False;
+  Waited := 0;
+  Steady := 0;
+  WasConnected := False;
+  while Waited < ConnectionDebounceMilliseconds do
+  begin
+    if Hub^.Device^.IsGone or not GetPortStatus(Hub, Port, PortStatus) then
+      Exit;
+    IsConnected := (PortStatus.Status and HubPortConnection) <> 0;
+    if (PortStatus.Change and HubPortConnectionChange) <> 0 then
+      ClearPortFeature(Hub, Port, PortFeatureConnectionChange);
+    if (IsConnected = WasConnected) and ((PortStatus.Change and HubPortConnectionChange) = 0) then
+    begin
+      if Steady >= ConnectionStableMilliseconds then
+        Exit(IsConnected);
+    end
+    else
+    begin
+      Steady := 0;
+      WasConnected := IsConnected;
+    end;
+    SleepMilliseconds(ConnectionPollMilliseconds);
+    Inc(Waited, ConnectionPollMilliseconds);
+    Inc(Steady, ConnectionPollMilliseconds);
+  end;
+end;
+
+{ A port with a connection and no device: once the connection is
+  steady, the port is reset and its device set up. A device that fails
+  is tried again (reset and all) up to SetUpAttempts times, as Linux
+  does: a device fresh from power on may not answer at first. }
+procedure SetUpPortDevice(Hub: PUsbHub; Port: LongWord);
+var
+  Speed: LongWord;
+  Attempt: Integer;
+begin
+  if not WaitForSteadyConnection(Hub, Port) then
     Exit;
   ReportPort(Hub, Port, ': device plugged in');
-  if not ResetPortForDevice(Hub, Port, Speed) then
+  for Attempt := 1 to SetUpAttempts do
   begin
-    Hub^.PortFailed[Port] := True;
-    ReportPort(Hub, Port, ': the port could not be reset');
-    Exit;
-  end;
-  if not UsbChildSpeedFitsHub(Speed, Hub^.Device^.Speed) or
-     not UsbEnumerateHubDevice(Hub^.Device, Port, Speed, @Hub^.Devices[Port]) then
-  begin
+    if Hub^.Device^.IsGone then
+      Exit;
+    if Attempt > 1 then
+    begin
+      ReportPort(Hub, Port, ': trying the device again');
+      SleepMilliseconds(SetUpRetryMilliseconds);
+    end;
+    if not ResetPortForDevice(Hub, Port, Speed) then
+      Continue;
+    if not UsbChildSpeedFitsHub(Speed, Hub^.Device^.Speed) then
+      Break;
+    if UsbEnumerateHubDevice(Hub^.Device, Port, Speed, @Hub^.Devices[Port]) then
+      Exit;
     Hub^.Devices[Port] := nil;
-    Hub^.PortFailed[Port] := True;
-    ReportPort(Hub, Port, ': the device could not be set up');
   end;
+  Hub^.Devices[Port] := nil;
+  Hub^.PortFailed[Port] := True;
+  ReportPort(Hub, Port, ': the device could not be set up');
 end;
 
 procedure TakePortDeviceAway(Hub: PUsbHub; Port: LongWord; What: PChar);
