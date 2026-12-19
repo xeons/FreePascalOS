@@ -32,6 +32,8 @@ type
 procedure InitializeMutex(out Mutex: TMutex);
 procedure AcquireMutex(var Mutex: TMutex);
 procedure ReleaseMutex(var Mutex: TMutex);
+{ One thread here: a mutex is always free to take. }
+function TryAcquireMutex(var Mutex: TMutex): Boolean;
 
 implementation
 
@@ -48,6 +50,12 @@ end;
 procedure ReleaseMutex(var Mutex: TMutex);
 begin
   Dec(Mutex.RecursionCount);
+end;
+
+function TryAcquireMutex(var Mutex: TMutex): Boolean;
+begin
+  Inc(Mutex.RecursionCount);
+  Result := True;
 end;
 
 end.

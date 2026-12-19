@@ -17,7 +17,9 @@
 }
 
 { Host stand-in for the kernel clock (FileSystemImageTest): a fixed time,
-  moved on only by the scenarios that wait (quota grace times). }
+  moved on only by the scenarios that wait (quota grace times). The tick
+  count follows the same advance, so a journal's running transaction
+  comes due by age only when a scenario moves the clock on. }
 unit Kernel.Clock;
 
 {$mode objfpc}
@@ -27,16 +29,31 @@ interface
 uses
   Runtime.Time;
 
+const
+  ClockTicksPerSecond = 100;
+
 var
   StandInClockAdvance: Int64 = 0;
 
 function CurrentWallClockTime: TUnixTime;
+function ClockTickCount: QWord;
+function MillisecondsToTicks(Milliseconds: QWord): QWord;
 
 implementation
 
 function CurrentWallClockTime: TUnixTime;
 begin
   Result := 1700000000 + StandInClockAdvance;
+end;
+
+function ClockTickCount: QWord;
+begin
+  Result := QWord(StandInClockAdvance) * ClockTicksPerSecond;
+end;
+
+function MillisecondsToTicks(Milliseconds: QWord): QWord;
+begin
+  Result := (Milliseconds * ClockTicksPerSecond + 999) div 1000;
 end;
 
 end.

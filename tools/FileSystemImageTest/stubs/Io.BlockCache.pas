@@ -44,6 +44,9 @@ const
 type
   EOperationLimit = class(TObject)
   end;
+  { There is no writer thread here: registered tasks are never run (a
+    journal's running transaction commits on sync and at unmount). }
+  TCacheWriterTask = procedure;
 
 var
   { 0: no limit. }
@@ -57,6 +60,7 @@ function CachedWriteTagged(Device: PBlockDevice; ByteOffset: QWord; ByteCount: Q
   Buffer: Pointer; Tag: QWord): Boolean;
 function FlushCachedDevice(Device: PBlockDevice): Boolean;
 function FlushCachedTag(Device: PBlockDevice; Tag: QWord): Boolean;
+procedure RegisterCacheWriterTask(Task: TCacheWriterTask);
 
 implementation
 
@@ -118,6 +122,10 @@ end;
 function FlushCachedTag(Device: PBlockDevice; Tag: QWord): Boolean;
 begin
   Result := FlushCachedDevice(Device);
+end;
+
+procedure RegisterCacheWriterTask(Task: TCacheWriterTask);
+begin
 end;
 
 end.
