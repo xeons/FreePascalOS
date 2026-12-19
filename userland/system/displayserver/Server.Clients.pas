@@ -107,6 +107,8 @@ uses
   Server.Modes,
   Server.MouseSettings,
   Server.KeyboardSettings,
+  Server.Touchpad,
+  Windowing.TouchpadOptions,
   Sys.Keyboard,
   Windowing.KeyboardSettings,
   Server.RememberedSettings,
@@ -377,6 +379,17 @@ begin
   SendToClient(Client, Reply);
 end;
 
+procedure SendTouchpadSettings(Client: TClient);
+var
+  Reply: TWindowMessage;
+begin
+  Reply := NewMessage(EventTouchpadSettings, 0);
+  PackTouchpadSettings(CurrentTouchpadSettings, @Reply.Text[0]);
+  Reply.Value := TouchpadsSeen;
+  Reply.Code := LongWord(ExternalPointerDevices);
+  SendToClient(Client, Reply);
+end;
+
 procedure SendKeyboardSettings(Client: TClient);
 var
   Reply: TWindowMessage;
@@ -440,6 +453,13 @@ begin
         ChangeMouseSettings(Message.Code, LongWord(Message.Value),
           (Message.Flags and MouseLeftHanded) <> 0);
         SendMouseSettings(Client);
+      end;
+    RequestGetTouchpadSettings:
+      SendTouchpadSettings(Client);
+    RequestSetTouchpadSettings:
+      begin
+        ApplyTouchpadSettings(UnpackTouchpadSettings(@Message.Text[0]));
+        SendTouchpadSettings(Client);
       end;
     RequestGetKeyboardSettings:
       SendKeyboardSettings(Client);
