@@ -49,7 +49,7 @@ interface
 
 uses
   FileSystem.Types,
-  FileSystem.Ext.Transactions,
+  FileSystem.Ext.JournalLog,
   FileSystem.Ext.FastCommit;
 
 { Replays Journal's log, if any, and marks the journal empty. Journal

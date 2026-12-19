@@ -473,7 +473,13 @@ disk refused writes with 40 MiB still free (five groups of 8192 blocks).
 ### The ext3/ext4 journal
 
 ext3 and ext4 volumes are written through their journal (JBD2, the file of
-inode 8, or a device of its own), in "ordered" mode:
+inode 8, or a device of its own), in "ordered" mode. The units:
+`FileSystem.Ext.Transactions` (calls joining the running transaction,
+when it is due, reading and writing through it),
+`FileSystem.Ext.RunningTransaction` (its tables),
+`FileSystem.Ext.CommitWriting` (committing, checkpointing, resetting the
+log, the needs-recovery mark) and `FileSystem.Ext.JournalLog` (the
+journal record and its I/O).
 
 - **Transactions.** Every driver call that changes the volume joins the
   running transaction (`FileSystem.Ext` wraps the write entry points in

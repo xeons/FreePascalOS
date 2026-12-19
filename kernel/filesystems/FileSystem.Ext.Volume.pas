@@ -34,6 +34,7 @@ uses
   FileSystem.Types,
   FileSystem.Ext.Structures,
   FileSystem.Ext.DirectoryHash,
+  FileSystem.Ext.JournalLog,
   FileSystem.Ext.Transactions;
 
 type

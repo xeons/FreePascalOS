@@ -52,7 +52,8 @@ uses
   FileSystem.Types,
   FileSystem.Ext.Structures,
   FileSystem.Ext.Volume,
-  FileSystem.Ext.Transactions;
+  FileSystem.Ext.JournalLog,
+  FileSystem.Ext.RunningTransaction;
 
 { Loads the journal the volume's Superblock names: its blocks,
   superblock and format. Reason explains a failure (a journal that

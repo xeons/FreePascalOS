@@ -48,7 +48,7 @@ interface
 
 uses
   FileSystem.Types,
-  FileSystem.Ext.Transactions;
+  FileSystem.Ext.JournalLog;
 
 const
   FastCommitTagAddRange = 1;

@@ -37,6 +37,7 @@ unit FileSystem.Ext.CommitTimer;
 interface
 
 uses
+  FileSystem.Ext.JournalLog,
   FileSystem.Ext.Transactions;
 
 procedure InitializeCommitTimer;

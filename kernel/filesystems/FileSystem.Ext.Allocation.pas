@@ -79,6 +79,8 @@ uses
   Memory.KernelHeap,
   FileSystem.Discards,
   FileSystem.Ext.Structures,
+  FileSystem.Ext.JournalLog,
+  FileSystem.Ext.RunningTransaction,
   FileSystem.Ext.Transactions,
   FileSystem.Ext.Checksums;
 

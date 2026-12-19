@@ -44,7 +44,11 @@
     FileSystem.Ext.Write         creating, writing, removing, renaming
     FileSystem.Ext.Attributes    permissions, owners, times, hard links
     FileSystem.Ext.JournalFormat the journal's on-disk format
-    FileSystem.Ext.Transactions  transactions: logging and checkpointing
+    FileSystem.Ext.Transactions  transactions: calls joining them, reading
+                                 and writing through them
+    FileSystem.Ext.JournalLog    the journal record and its I/O
+    FileSystem.Ext.RunningTransaction  the running transaction's tables
+    FileSystem.Ext.CommitWriting committing and checkpointing
     FileSystem.Ext.FreedBlocks   blocks freed by the running transaction
     FileSystem.Ext.CommitTimer   committing transactions on idle volumes
     FileSystem.Ext.JournalRecovery  replaying the journal
@@ -91,6 +95,9 @@ uses
   FileSystem.Ext.Directories,
   FileSystem.Ext.Write,
   FileSystem.Ext.Attributes,
+  FileSystem.Ext.JournalLog,
+  FileSystem.Ext.RunningTransaction,
+  FileSystem.Ext.CommitWriting,
   FileSystem.Ext.Transactions,
   FileSystem.Ext.CommitTimer,
   FileSystem.Ext.JournalRecovery,
