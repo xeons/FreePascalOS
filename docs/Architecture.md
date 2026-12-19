@@ -240,6 +240,7 @@ Block cache, discard, ext4 journal, NTFS and the write policy, change notificati
   - [Owners on FAT and exFAT](architecture/file-systems.md#owners-on-fat-and-exfat)
   - [File times](architecture/file-systems.md#file-times)
   - [Volumes going away](architecture/file-systems.md#volumes-going-away)
+  - [The stress test (fsstress)](architecture/file-systems.md#the-stress-test-fsstress)
 
 ### [Objects, processes and memory](architecture/processes.md)
 

@@ -1065,3 +1065,75 @@ only in the journal, replays it with `e2fsck`, and requires the result to
 be clean. That checks the kernel's journal format, revoke records
 included, against e2fsprogs. The system disk, written by the user mode
 tests, must pass `e2fsck` too.
+
+### The stress test (fsstress)
+
+`make fs-stress-test` (`scripts/test-fs-stress.py`, under KVM) runs
+`fsstress` (`userland/tests/fsstress`) on a scratch disk of every
+format: ext2, ext4 with and without a journal, FAT12, FAT16, FAT32,
+exFAT and NTFS (the kernel started with `fswrite=ntfs`), and a memory
+volume. All of them go on AHCI in one machine, but FAT32, whose 4 GiB
+file would starve the others, in a second; ext4, exFAT and NTFS again on
+virtio-blk, ext2, FAT16 and ext4 without a journal on NVMe.
+Afterwards each image is checked on the host: `e2fsck -fn`,
+`fsck.fat -n`, `fsck.exfat -n`, `ntfsfix -n` and `ntfs-tool.py check`.
+It is not part of `make test`: the run takes about half an hour.
+
+`fsstress run LABEL,... --seconds N --seed N --results DIR` works on
+every volume at once (a child per volume; `--serial` one after the
+other). On each, threads of the program and of two child processes
+(`fsstress worker`) change files at random in four shared folders and
+folders they make: create, write at random offsets, append, overwrite,
+truncate up and down, rename within and across folders, hard and
+symbolic links where the format has them, remove names, make and remove
+folders, write through a shared mapping, fsync the file and its folders.
+What a file holds is a function of its id, a generation number and the
+offset (`FsStress.Content`), so the program keeps no copy of the data:
+its model (`FsStress.Model`) is, per file, its names, size and the
+generation of each byte range, updated only after the call returned.
+Checks run during the workload (a thread reads a file back), on every
+file and the folder listings at the end, again after the volume is
+unmounted and mounted, and after a reboot: `fsstress verify` reads the
+models each process saved on the results volume (another disk), whose
+files are written with `.new`, fsync and rename. A failure names the
+file, the offset and the expected and found bytes.
+
+The limits are tried while the workload runs (`FsStress.Limits`,
+`FsStress.Fill`, `FsStress.SharedFile`): names of 255 bytes in ASCII
+and in characters of two, three and four bytes of UTF-8 (one byte more
+must give "name too long"; 255 bytes is the system's limit, so the
+UTF-16 formats' 255 units are not reached with characters past ASCII),
+a file at a path of exactly 1023 bytes, a folder filled until no inode
+or entry is left (the root folder of FAT12 and FAT16 too, which cannot
+grow), 2000 handles open on one file, a sparse file with data at 1 TiB
+(ext; a byte at 1 PiB refused), FAT's largest file (4 GiB - 1; a byte
+past it refused), writers on stripes of one file with readers checking
+that every word they see is of a generation written there, and the
+volume filled until a write is refused. A write refused part of the way
+must leave each byte old or new and the size at most where it stopped;
+nothing else may change, which the full check then confirms.
+
+`FS_STRESS_ONLY` (formats, `tmpfs`, `crash`), `FS_STRESS_CONTROLLERS`,
+`FS_STRESS_SECONDS` (60) and `FS_STRESS_SEED` (printed, to run the same
+draw again) narrow a run. The crash part runs `fsstress run FSSCRASH
+--crash` on an ext4 volume with a journal: every fsync that returned is
+logged on the results disk (`TSyncLog`, a line with a checksum, synced
+each time), the machine is killed after `FS_STRESS_CRASH_AFTER` seconds
+(20) without warning, and after the reboot (the journal is replayed at
+mount) `fsstress verify --crash` reads each file whose fsync returned
+and has not been changed since; then `e2fsck -fn` must find the volume
+and the results disk clean.
+
+The images are made sparse in `build/amd64/fs-stress/`, with the serial
+log of each boot. Bugs found by it: a write that ran out of space past a
+file's end left blocks mapped past the end on ext, and on FAT and exFAT
+moved the size (the valid length) over a gap that never got clusters or
+zeros, so reads failed as damaged; all three now give back what such a
+write took (the image test's `failed-write` scenario, on ext4, ext2,
+FAT12 and exFAT). Paths of exactly 1023 bytes were refused, and on the
+system volume, whose name the kernel puts in front, up to 33 bytes less
+(mounttest checks both). It also showed FAT slow under load: a folder
+scan read one 32-byte record per cache access and a numeric tail took a
+scan per number tried, so a few formats busy at once queued on the
+cache's lock; scans now read 16 records at a time and the tails are
+settled in one pass (exFAT's scans likewise read 16 entries at a time).
