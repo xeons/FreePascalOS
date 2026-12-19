@@ -74,6 +74,8 @@ procedure RaiseHeldInterrupts(Level: Byte);
 procedure ReportHeldInterrupts;
 { Leaves Count held interrupts out of that report (a test's own). }
 procedure DiscountHeldInterrupts(Count: Int64);
+{ How many interrupts were held so far (less those discounted). }
+function HeldInterruptCount: Int64;
 
 implementation
 
@@ -190,12 +192,18 @@ begin
   AtomicFetchAndAdd(HeldInterruptTotal, -Count);
 end;
 
+function HeldInterruptCount: Int64;
+begin
+  { An aligned 64-bit read is whole on both architectures. }
+  Result := PInt64(@HeldInterruptTotal)^;
+end;
+
 procedure ReportHeldInterrupts;
 var
   Total: Int64;
 begin
-  Total := HeldInterruptTotal;
-  if (Total = 0) or (HeldInterruptsReported <> 0) then
+  Total := HeldInterruptCount;
+  if (Total <= 0) or (HeldInterruptsReported <> 0) then
     Exit;
   if AtomicCompareExchange(HeldInterruptsReported, 1, 0) <> 0 then
     Exit;

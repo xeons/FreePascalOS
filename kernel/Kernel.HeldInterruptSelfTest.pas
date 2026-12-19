@@ -21,6 +21,11 @@
   register made to say less than the level, as a hypervisor that brings
   back an old CR8 does, an interrupt between the two is held rather than
   run, and runs once the level drops below it.
+
+  On a real interrupt controller the test's own interrupt (sent to this
+  processor) may come a moment after interrupts are enabled, so the test
+  waits for it to be held (a bounded spin), and leaves out of the log's
+  report only what it held itself.
 }
 unit Kernel.HeldInterruptSelfTest;
 
@@ -47,6 +52,9 @@ const
   { The level the test's interrupt (a free device vector, level 3) is held
     at. }
   RaisedLevel = 4;
+  { How long to spin for the interrupt to come in (far more than any
+    controller takes to send one to its own processor). }
+  ArrivalSpins = 10000000;
 
 var
   HandlerRuns: Int64;
@@ -73,6 +81,8 @@ var
   Vector: Byte;
   Previous: TPriorityLevel;
   WereEnabled: Boolean;
+  HeldBefore: Int64;
+  Spins: LongWord;
 begin
   if not ArchPriorityRegisterMayBeStale then
     Exit;
@@ -80,6 +90,7 @@ begin
   Check(Vector <> 0, 'no free vector for the held interrupt test');
   Check(ArchPriorityLevelOfVector(Vector) < RaisedLevel, 'the held interrupt test''s vector is not below its level');
   HandlerRuns := 0;
+  HeldBefore := HeldInterruptCount;
 
   Previous := RaisePriorityLevel(RaisedLevel);
   WereEnabled := SaveAndDisableInterrupts;
@@ -87,8 +98,15 @@ begin
   HalRaiseInterruptAgain(Vector);
   { The register lets it in here, below the level: it must be held. }
   RestoreInterrupts(WereEnabled);
+  Spins := 0;
+  while (HeldInterruptCount = HeldBefore) and (Spins < ArrivalSpins) do
+  begin
+    CpuRelax;
+    Inc(Spins);
+  end;
   Check(HandlerRuns = 0, 'an interrupt below the priority level ran');
-  DiscountHeldInterrupts(1);
+  Check(HeldInterruptCount > HeldBefore, 'the held interrupt test''s interrupt did not come in');
+  DiscountHeldInterrupts(HeldInterruptCount - HeldBefore);
   LowerPriorityLevel(Previous);
   Check(HandlerRuns = 1, 'a held interrupt did not run once the level dropped');
 
