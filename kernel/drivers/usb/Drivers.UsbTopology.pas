@@ -75,6 +75,16 @@ type
 function UsbSpeedIsSuper(Speed: LongWord): Boolean;
 { "low", "full", "high", "super", "super plus" (or "unknown"). }
 function UsbSpeedName(Speed: LongWord): PChar;
+{ The default control endpoint's packet size before the device
+  descriptor says: 512 on every USB 3 speed (SuperSpeed and
+  SuperSpeedPlus alike: a controller refuses Address Device for a USB 3
+  device with less), 64 on high speed, 8 on full and low speed (a full
+  speed device's own size is read after). }
+function UsbDefaultControlPacketSize(Speed: LongWord): Word;
+{ True if an endpoint's bInterval is an exponent (2^(bInterval-1)
+  microframes): on high speed and every USB 3 speed. On full and low
+  speed it counts milliseconds. }
+function UsbIntervalIsExponent(Speed: LongWord): Boolean;
 
 { The route string of a device on port Port of a hub whose route string
   is HubRoute, at depth HubDepth. False if it cannot have one: the hub
@@ -97,6 +107,21 @@ implementation
 function UsbSpeedIsSuper(Speed: LongWord): Boolean;
 begin
   Result := Speed >= UsbSpeedSuper;
+end;
+
+function UsbDefaultControlPacketSize(Speed: LongWord): Word;
+begin
+  if UsbSpeedIsSuper(Speed) then
+    Result := 512
+  else if Speed = UsbSpeedHigh then
+    Result := 64
+  else
+    Result := 8;
+end;
+
+function UsbIntervalIsExponent(Speed: LongWord): Boolean;
+begin
+  Result := (Speed = UsbSpeedHigh) or UsbSpeedIsSuper(Speed);
 end;
 
 function UsbSpeedName(Speed: LongWord): PChar;

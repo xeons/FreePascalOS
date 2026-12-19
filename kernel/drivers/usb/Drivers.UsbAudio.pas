@@ -218,7 +218,7 @@ begin
   Interval := Audio^.Interval;
   if Interval = 0 then
     Interval := 1;
-  if Audio^.Device^.Speed in [UsbSpeedHigh, UsbSpeedSuper] then
+  if UsbIntervalIsExponent(Audio^.Device^.Speed) then
     Microseconds := LongWord(125) shl (Interval - 1)
   else
     Microseconds := LongWord(Interval) * 1000;

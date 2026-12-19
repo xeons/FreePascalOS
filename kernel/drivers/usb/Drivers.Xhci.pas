@@ -1241,7 +1241,7 @@ end;
 
 { The interval exponent (125 us units) of an endpoint descriptor's
   bInterval: milliseconds on full and low speed, an exponent itself on
-  high and super speed. }
+  high speed and every USB 3 speed. }
 function IntervalExponentFor(Device: PUsbDevice; Interval: Byte): LongWord;
 var
   Microframes: LongWord;
@@ -1249,7 +1249,7 @@ begin
   if Interval = 0 then
     Interval := 1;
   { The endpoint context takes exponents 0-15 (bInterval 1-16). }
-  if (Device^.Speed = UsbSpeedHigh) or (Device^.Speed = UsbSpeedSuper) then
+  if UsbIntervalIsExponent(Device^.Speed) then
   begin
     if Interval > 16 then
       Interval := 16;
@@ -1399,16 +1399,6 @@ begin
   BusAddress := Buffer.DeviceAddress;
 end;
 
-function DefaultControlPacketSize(Speed: LongWord): Word;
-begin
-  case Speed of
-    UsbSpeedSuper: Result := 512;
-    UsbSpeedHigh: Result := 64;
-  else
-    Result := 8;
-  end;
-end;
-
 function GetDescriptor(Device: PUsbDevice; DescriptorType: Byte; Buffer: Pointer; Length: Word): Boolean;
 const
   RequestGetDescriptor = 6;
@@ -1526,7 +1516,7 @@ begin
   InputControlContext(Device)[1] := 3;
   FillSlotContext(Device, InputSlotContext(Device), 1);
   FillEndpointContext(InputEndpointContext(Device, 1), EndpointTypeControl,
-    DefaultControlPacketSize(Device^.Speed), Device^.Rings[1].BusAddress, 8);
+    UsbDefaultControlPacketSize(Device^.Speed), Device^.Rings[1].BusAddress, 8);
   Result := RunCommand(Controller, Device^.InputContextBusAddress,
     (TrbTypeAddressDevice shl TrbTypeShift) or (Slot shl 24), Ignored);
   if not Result then

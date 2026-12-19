@@ -22,7 +22,8 @@
   transaction translator a device is reached through (a high speed
   hub's, with its port and multiple TTs, inherited through full speed
   hubs, none on root ports and for high and SuperSpeed devices); which
-  speeds a hub can have behind it; USB 2 and USB 3 hub descriptors
+  speeds a hub can have behind it; each speed's default control packet
+  size and interval units (SuperSpeedPlus as SuperSpeed); USB 2 and USB 3 hub descriptors
   (power switching, think time, power-on time, non-removable ports, a
   hub declaring more ports than a route string names, and broken ones
   read from guarded buffers at every length); port status words (speed,
@@ -116,6 +117,22 @@ const
   Usb3HubDescriptor: array[0..11] of Byte = ($0C, $2A, $04, $08, $00, $0A, $00, $00, $00, $00, $04, $00);
   { A USB 2 hub declaring 20 ports (more than a route string names). }
   WideHubDescriptor: array[0..10] of Byte = ($0B, $29, $14, $02, $00, $01, $00, $00, $00, $00, $00);
+
+{ What each speed's default control endpoint and intervals are: every
+  USB 3 speed (SuperSpeedPlus too: a USB 3.2 Gen 2 stick on a laptop's
+  port, refused by the controller with an 8-byte packet) as SuperSpeed. }
+procedure TestSpeedRules;
+begin
+  CheckNumber(UsbDefaultControlPacketSize(UsbSpeedSuperPlus), 512, 'SuperSpeedPlus control packets');
+  CheckNumber(UsbDefaultControlPacketSize(UsbSpeedSuper), 512, 'SuperSpeed control packets');
+  CheckNumber(UsbDefaultControlPacketSize(UsbSpeedHigh), 64, 'high speed control packets');
+  CheckNumber(UsbDefaultControlPacketSize(UsbSpeedFull), 8, 'full speed control packets (first read)');
+  CheckNumber(UsbDefaultControlPacketSize(UsbSpeedLow), 8, 'low speed control packets');
+  Check(UsbIntervalIsExponent(UsbSpeedSuperPlus) and UsbIntervalIsExponent(UsbSpeedSuper) and
+    UsbIntervalIsExponent(UsbSpeedHigh), 'high speed and USB 3 intervals are exponents');
+  Check(not UsbIntervalIsExponent(UsbSpeedFull) and not UsbIntervalIsExponent(UsbSpeedLow),
+    'full and low speed intervals are milliseconds');
+end;
 
 procedure TestHubDescriptors;
 var
@@ -291,6 +308,7 @@ begin
   TestRouteStrings;
   TestTranslators;
   TestSpeedsBehindHubs;
+  TestSpeedRules;
   TestHubDescriptors;
   TestPortStatus;
   TestXhciProtocols;
