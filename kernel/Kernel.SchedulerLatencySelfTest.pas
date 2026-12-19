@@ -27,7 +27,11 @@
   while the test makes a thread pinned there ready - its dispatch
   interrupt arrives inside the window - and then lets it wait. The
   thread must run at once, not at the processor's next timer (with the
-  tick stopped, seconds away).
+  tick stopped, seconds away). A second thread pinned there, made ready
+  in the same window, must run too, right after: a processor that
+  dispatches the first must not lose the other queued behind it (a
+  device's thread placed on the idle processor at that moment, as when
+  a USB stick is set up during the self tests).
 
   Priority lowering: a running thread whose priority drops below a
   ready thread's must give way at once (SetThreadPriority asks its
@@ -138,6 +142,11 @@ var
   SleeperWoke: PtrUInt;
   StopSleeper: PtrUInt;
   SleeperFinished: TEvent;
+  BystanderWake: TEvent;
+  BystanderParked: PtrUInt;
+  BystanderRanAt: QWord;
+  BystanderRan: PtrUInt;
+  BystanderFinished: TEvent;
 
 { The idle window hook: on the test processor, once per arming, says it
   is in the window and stays there until released (interrupts are off,
@@ -168,24 +177,46 @@ begin
   SignalEvent(SleeperFinished);
 end;
 
+{ The other thread on the test processor: notes that it ran each time
+  it is woken (StopSleeper ends it too). }
+procedure BystanderMain(Context: Pointer);
+begin
+  MoveToTestProcessor;
+  while AtomicLoad(StopSleeper) = 0 do
+  begin
+    AtomicStore(BystanderParked, 1);
+    WaitForEvent(BystanderWake);
+    BystanderRanAt := ClockNanoseconds;
+    AtomicStore(BystanderRan, 1);
+  end;
+  SignalEvent(BystanderFinished);
+end;
+
 procedure TestIdleWakeupInWindow;
 var
   Thread: PThread;
+  Bystander: PThread;
   Round: Integer;
   SignaledAt: QWord;
   SlowWakes: Integer;
 begin
   InitializeEvent(SleeperWake, EventKindSynchronization, False);
   InitializeEvent(SleeperFinished, EventKindNotification, False);
+  InitializeEvent(BystanderWake, EventKindSynchronization, False);
+  InitializeEvent(BystanderFinished, EventKindNotification, False);
   StopSleeper := 0;
   SleeperParked := 0;
+  BystanderParked := 0;
   Thread := CreateSystemThread(@SleeperMain, nil, DefaultThreadPriority, 'IdleSleeper', True);
   Check(Thread <> nil, 'could not create the idle wake-up thread');
+  Bystander := CreateSystemThread(@BystanderMain, nil, DefaultThreadPriority, 'IdleBystander', True);
+  Check(Bystander <> nil, 'could not create the second idle wake-up thread');
   SetIdleWindowHookForTest(@HoldInIdleWindow);
   SlowWakes := 0;
   for Round := 1 to WindowRounds do
   begin
     Check(WaitForFlag(SleeperParked), 'the idle wake-up thread did not wait');
+    Check(WaitForFlag(BystanderParked), 'the second idle wake-up thread did not wait');
     { Let the processor go idle, then hold it in the window: its
       dispatch interrupt takes it through the idle loop once more. }
     SleepMilliseconds(10);
@@ -193,22 +224,31 @@ begin
     AtomicStore(WindowReleased, 0);
     AtomicStore(SleeperWoke, 0);
     AtomicStore(SleeperParked, 0);
+    AtomicStore(BystanderRan, 0);
+    AtomicStore(BystanderParked, 0);
     AtomicStore(WindowArmed, 1);
     RequestDispatchOnProcessor(ProcessorByIndex(TestProcessor));
     Check(WaitForFlag(InWindow), 'the idle processor never reached the window');
     SignaledAt := ClockNanoseconds;
     SignalEvent(SleeperWake);
+    SignalEvent(BystanderWake);
     AtomicStore(WindowReleased, 1);
     Check(WaitForFlag(SleeperWoke), 'a thread woken in the idle window never ran (lost wake-up)');
-    if SleeperWokeAt - SignaledAt > WakeLimitNanoseconds then
+    Check(WaitForFlag(BystanderRan),
+      'a second thread made ready for the processor in the idle window never ran (lost behind the first)');
+    if (SleeperWokeAt - SignaledAt > WakeLimitNanoseconds) or
+       (BystanderRanAt - SignaledAt > WakeLimitNanoseconds) then
       Inc(SlowWakes);
   end;
   SetIdleWindowHookForTest(nil);
   AtomicStore(WindowArmed, 0);
   AtomicStore(StopSleeper, 1);
   SignalEvent(SleeperWake);
+  SignalEvent(BystanderWake);
   WaitForEvent(SleeperFinished);
+  WaitForEvent(BystanderFinished);
   DereferenceObject(Thread);
+  DereferenceObject(Bystander);
   { One slow round may be the emulator falling behind; a lost wake-up
     is slow every time. }
   Check(SlowWakes <= 1, 'a wake-up sent between the idle check and the wait waited for a later interrupt');

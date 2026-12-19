@@ -22,12 +22,19 @@
   have no such states, so for the test every idle wait of the other
   processors is made one (as with idlebroadcast=force: their timer left
   at its longest, 4 s): this thread, pinned to the last processor,
-  sleeps 20 ms ten times, and each sleep must end on time - only the
-  boot processor's clock interrupt can wake that processor then - and
-  the broadcast must have woken it at least that often, less the device
-  interrupts that came meanwhile: those go to the last processor too (a
-  USB stick being set up during the test), and one that wakes it after
-  a sleep's end ends that sleep before the broadcast does.
+  sleeps 20 ms at a time, and each sleep must end on time - only the
+  broadcast can wake that processor then.
+
+  The processor is not the test's alone: a device interrupt, a thread
+  the scheduler places there because it is idle, a TLB shootdown may
+  end a wait first (a USB stick being set up during the test does all
+  three), and a thread running there past the sleep's end leaves the
+  sleep to the processor's own timer, set again when it left the idle
+  loop. Such a sleep still ends on time, but says nothing about the
+  broadcast. So a sleep counts only if the broadcast woke this
+  processor during it (BroadcastWakeCountOf: its own wakes, not the
+  other processors'), and the test sleeps until ten did, at most 60
+  times; at least one must have.
 }
 unit Kernel.BroadcastSelfTest;
 
@@ -47,42 +54,30 @@ uses
   Kernel.Processors,
   Kernel.IdleStates,
   Kernel.BroadcastTimer,
-  Kernel.Interrupts,
-  Hal.InterruptVectors,
   Kernel.SelfTest;
 
 const
-  SleepCount = 10;
+  ServedSleepsWanted = 10;
+  MaximumSleeps = 60;
   SleepLength = 20;
   { Late by more than this: the broadcast did not wake it (the
     processor's own stopped timer would take seconds). }
   LatenessLimitNanoseconds = 40 * NanosecondsPerMillisecond;
   MaximumMoveYields = 1000;
 
-{ Every device interrupt taken so far, on any processor. }
-function DeviceInterruptTotal: QWord;
-var
-  Vector: Integer;
-begin
-  Result := 0;
-  for Vector := DeviceInterruptVectorFirst to DeviceInterruptVectorFirst + DeviceInterruptVectorCount - 1 do
-    Inc(Result, InterruptCountForVector(Byte(Vector)));
-end;
-
 procedure RunBroadcastSelfTest;
 var
-  DeviceInterruptsBefore: QWord;
-  Woken: QWord;
   Thread: PThreadControlBlock;
   OldMask: TProcessorSet;
   Target: LongWord;
   Yields: Integer;
-  Before: QWord;
   Start: QWord;
   Elapsed: QWord;
   Longest: QWord;
-  Index: Integer;
+  Sleeps: Integer;
+  ServedSleeps: Integer;
   WasForced: Boolean;
+  WakesBefore: QWord;
 begin
   if OnlineProcessorCount < 2 then
   begin
@@ -101,24 +96,27 @@ begin
   Check(CurrentProcessor^.Index = Target, 'broadcast timer: the test thread did not move');
   WasForced := ForcedBroadcastIsOn;
   SetForcedBroadcast(True);
-  Before := BroadcastWakeCount;
-  DeviceInterruptsBefore := DeviceInterruptTotal;
   Longest := 0;
-  for Index := 1 to SleepCount do
+  Sleeps := 0;
+  ServedSleeps := 0;
+  while (ServedSleeps < ServedSleepsWanted) and (Sleeps < MaximumSleeps) do
   begin
+    WakesBefore := BroadcastWakeCountOf(CurrentProcessor);
     Start := ClockNanoseconds;
     SleepMilliseconds(SleepLength);
     Elapsed := ClockNanoseconds - Start;
+    Inc(Sleeps);
     Check(Elapsed >= SleepLength * NanosecondsPerMillisecond, 'broadcast timer: a sleep ended early');
     if Elapsed > Longest then
       Longest := Elapsed;
+    if BroadcastWakeCountOf(CurrentProcessor) > WakesBefore then
+      Inc(ServedSleeps);
   end;
   SetForcedBroadcast(WasForced);
   ExchangeThreadAffinitySet(Thread, OldMask);
   Check(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,
     'broadcast timer: a sleep ended late (the boot processor did not wake its processor)');
-  Woken := (BroadcastWakeCount - Before) + (DeviceInterruptTotal - DeviceInterruptsBefore);
-  Check(Woken >= SleepCount, 'broadcast timer: the boot processor woke the processor too rarely');
+  Check(ServedSleeps > 0, 'broadcast timer: the boot processor never woke the processor');
   ReportPassed('broadcast timer (idle processors whose timer stops are woken on time)');
 end;
 
