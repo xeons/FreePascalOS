@@ -27,7 +27,7 @@
 #                   QEMU DSDTs and compare what it finds with the expected output
 #   make kernel-crypto-test  The kernel's AES (XTS, CTS-CBC), SHA-512, HMAC and HKDF
 #                   on the host against known answers
-#   make file-system-image-test  The ext, FAT and exFAT drivers on the host against
+#   make file-system-image-test  The ext, FAT, exFAT and NTFS drivers on the host against
 #                   disk images damaged on purpose and at random
 #   make device-tree-test  Read a device tree laid out like the Raspberry Pi 5's (host)
 #   make gem-descriptor-test  The Pi 5 Ethernet's (Cadence GEM) DMA descriptors (host)
@@ -1115,9 +1115,9 @@ $(MOUNT_TEST): tools/MountTest/MountTest.pas kernel/filesystems/FileSystem.Mount
 mount-test: $(MOUNT_TEST)
 	$(MOUNT_TEST)
 
-# The kernel's ext2/3/4, FAT and exFAT drivers on the host, against disk
+# The kernel's ext2/3/4, FAT, exFAT and NTFS drivers on the host, against disk
 # images damaged on purpose (made by make-images.py with mke2fs, mkfs.fat,
-# mtools and mkfs.exfat) and copies damaged at random: they may refuse,
+# mtools, mkfs.exfat and ntfs-3g) and copies damaged at random: they may refuse,
 # mount read-only or report corruption, never crash, hang, leak or write
 # outside their buffers. The kernel's block cache, heap, clock and mutexes
 # are stood in for (tools/FileSystemImageTest/stubs).
@@ -1128,19 +1128,21 @@ FILE_SYSTEM_FUZZ_ITERATIONS ?= 400
 $(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(wildcard tools/FileSystemImageTest/*.pas) $(wildcard tools/FileSystemImageTest/stubs/*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.Ext*.pas) $(wildcard kernel/filesystems/FileSystem.Fat*.pas) \
 		$(wildcard kernel/filesystems/FileSystem.Encryption*.pas) $(wildcard kernel/cryptography/*.pas) \
-		$(wildcard kernel/filesystems/FileSystem.ExFat*.pas) kernel/filesystems/FileSystem.Types.pas
+		$(wildcard kernel/filesystems/FileSystem.ExFat*.pas) $(wildcard kernel/filesystems/FileSystem.Ntfs*.pas) \
+		kernel/filesystems/FileSystem.Types.pas
 	@mkdir -p build/tools/fs-image-units
 	$(FPC) -O1 -gl -Cr -Futools/FileSystemImageTest/stubs -Futools/FileSystemImageTest -Fukernel/filesystems \
 		-Fukernel/runtime -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
 
-$(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py tools/FileSystemImageTest/fscrypt_reference.py
+$(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py tools/FileSystemImageTest/fscrypt_reference.py \
+		scripts/ntfs-tool.py
 	python3 -I $< $(FILE_SYSTEM_IMAGES)
 
 .PHONY: file-system-image-test
 file-system-image-test: $(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
 	$(FILE_SYSTEM_IMAGE_TEST) --hashes $(FILE_SYSTEM_IMAGES)/HASHES
 	$(FILE_SYSTEM_IMAGE_TEST) $(FILE_SYSTEM_IMAGES)/MANIFEST
-	@for image in ext2 ext4 ext4-plain ext4-htree-plain ext4-sparse-plain ext4-inline-plain ext4-fast-commits ext4-casefold ext4-bigalloc ext4-quota ext4-encrypted ext4-encrypted-foreign fat12 fat16 fat32 exfat; do \
+	@for image in ext2 ext4 ext4-plain ext4-htree-plain ext4-sparse-plain ext4-inline-plain ext4-fast-commits ext4-casefold ext4-bigalloc ext4-quota ext4-encrypted ext4-encrypted-foreign fat12 fat16 fat32 exfat ntfs ntfs-features; do \
 		$(FILE_SYSTEM_IMAGE_TEST) --fuzz $(FILE_SYSTEM_IMAGES)/$$image.img $(FILE_SYSTEM_FUZZ_ITERATIONS) 1 || exit 1; \
 	done
 

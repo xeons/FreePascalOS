@@ -21,8 +21,8 @@ of them with one specific kind of damage each - the shapes of the bugs the
 file system audit found.  Writes the images and MANIFEST into the output
 folder.
 
-Needs mke2fs, debugfs, mkfs.fat, mtools (mcopy, mmd) and mkfs.exfat, as
-scripts/make-test-disk.sh does.
+Needs mke2fs, debugfs, mkfs.fat, mtools (mcopy, mmd), mkfs.exfat and
+ntfs-3g's mkntfs and ntfscp, as scripts/make-test-disk.sh does.
 
     make-images.py OUTPUT_FOLDER
 """
@@ -1704,6 +1704,116 @@ def exfat_images(output):
     expect("exfat-short-bitmap.img", "refuse", "an allocation bitmap with fewer bits than clusters")
 
 
+# --- NTFS -----------------------------------------------------------------
+
+NTFS_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "ntfs-tool.py")
+
+
+def ntfs_tool(*arguments):
+    run(sys.executable, "-I", NTFS_TOOL, *arguments)
+
+
+def make_ntfs(output, staging, name, size_mib):
+    image = os.path.join(output, name)
+    write(image, bytes(size_mib * 1024 * 1024))
+    run("mkntfs", "-q", "-F", "-L", "NTFSTEST", image)
+    if staging:
+        ntfs_tool("populate", image, staging)
+    return image
+
+
+def compressible_text(length):
+    """The text NtfsScenarios.TextPattern makes."""
+    out = bytearray()
+    index = 0
+    while index < length:
+        line = f"line {index // 40} of a file that compresses well\n".encode()
+        out += line
+        index += len(line)
+    return bytes(out[:length])
+
+
+def ntfs_images(output, staging):
+    make_ntfs(output, staging, "ntfs.img", 8)
+    expect("ntfs.img", "clean", "NTFS made by mkntfs, files copied in by ntfscp, undamaged")
+    expect("ntfs.img", "remount-clean", "the same mounted read-only, then remounted writable")
+    make_ntfs(output, staging, "ntfs-index.img", 16)
+    expect("ntfs-index.img", "scenario-ntfs-index", "hundreds of names added, renamed and removed")
+    make_ntfs(output, staging, "ntfs-data.img", 8)
+    expect("ntfs-data.img", "scenario-ntfs-data", "a file growing out of its record, cut short and lengthened")
+
+    image = make_ntfs(output, staging, "ntfs-features.img", 8)
+    extra = tempfile.mkdtemp(prefix="ntfs-features-")
+    try:
+        def put(name, data):
+            path = os.path.join(extra, name)
+            with open(path, "wb") as file:
+                file.write(data)
+            return path
+        run("ntfscp", "-q", image, put("compressed.txt", compressible_text(200000)), "compressed.txt")
+        ntfs_tool("compress", image, "compressed.txt")
+        pattern = bytearray(16 * 4096)
+        for index in range(len(pattern)):
+            if (index // 4096) % 4 != 1:
+                pattern[index] = 1 + index % 7
+        run("ntfscp", "-q", image, put("sparse.bin", bytes(pattern)), "sparse.bin")
+        for cluster in (1, 5, 9, 13):
+            ntfs_tool("sparsify", image, "sparse.bin", str(cluster), "1")
+        empty = put("empty", b"")
+        for name, target, kind in (("link-relative", "hello.txt", "symlink"),
+                                   ("link-absolute", "/docs/nested/deep.txt", "symlink"),
+                                   ("link-wsl", "../hello.txt", "lx")):
+            run("ntfscp", "-q", image, empty, name)
+            ntfs_tool("link", image, name, target, "--kind", kind)
+        ntfs_tool("mkdir", image, "junction")
+        ntfs_tool("link", image, "junction", "/docs", "--kind", "junction")
+        run("ntfscp", "-q", image, put("secret.txt", b"not really encrypted\n"), "secret.txt")
+        ntfs_tool("set-attributes", image, "secret.txt", "--encrypted")
+        ntfs_tool("mkdir", image, "Long folder name", "--dos-name", "LONGFO~1")
+        run("ntfscp", "-q", image, put("streams.txt", b"main stream\n"), "streams.txt")
+        for index in range(12):
+            run("ntfscp", "-q", "-N", f"stream{index}", image, put("stream", bytes([65 + index]) * 300),
+                "streams.txt")
+        ntfs_tool("free-leaked", image)
+        run("ntfscp", "-q", image, put("hidden.txt", b"hidden\n"), "hidden.txt")
+        ntfs_tool("set-attributes", image, "hidden.txt", "--hidden", "--system")
+    finally:
+        shutil.rmtree(extra)
+    expect("ntfs-features.img", "scenario-ntfs-features",
+           "compressed, sparse, encrypted files, links, a DOS name, named streams")
+
+    image = make_ntfs(output, staging, "ntfs-dirty.img", 8)
+    ntfs_tool("volume-flags", image, "1")
+    expect("ntfs-dirty.img", "readonly", "the volume is marked dirty: chkdsk is due")
+    image = make_ntfs(output, staging, "ntfs-journal.img", 8)
+    ntfs_tool("log-restart", image, "--unclean")
+    expect("ntfs-journal.img", "readonly", "$LogFile holds changes to replay (Windows stopped)")
+    image = make_ntfs(output, staging, "ntfs-logged-clean.img", 8)
+    ntfs_tool("log-restart", image)
+    expect("ntfs-logged-clean.img", "clean", "$LogFile as Windows leaves it after a clean shut down")
+    image = make_ntfs(output, staging, "ntfs-fast-startup.img", 8)
+    ntfs_tool("log-restart", image, "--version", "2.0")
+    expect("ntfs-fast-startup.img", "readonly", "$LogFile as Windows 8 and later leave it with Fast Startup")
+    image = make_ntfs(output, staging, "ntfs-hibernated.img", 8)
+    hibernation = tempfile.mkdtemp(prefix="ntfs-hibernated-")
+    try:
+        path = os.path.join(hibernation, "hiberfil.sys")
+        with open(path, "wb") as file:
+            file.write(b"hibr" + bytes(8188))
+        run("ntfscp", "-q", image, path, "hiberfil.sys")
+    finally:
+        shutil.rmtree(hibernation)
+    expect("ntfs-hibernated.img", "readonly", "Windows hibernated on the volume")
+
+    def record_magic(data):
+        boot = data[:512]
+        cluster = struct.unpack_from("<H", boot, 11)[0] * boot[13]
+        mft = struct.unpack_from("<Q", boot, 0x30)[0] * cluster
+        data[mft + 5 * 1024:mft + 5 * 1024 + 4] = b"XXXX"
+    variant(output, "ntfs.img", "ntfs-root-record.img", record_magic)
+    expect("ntfs-root-record.img", "corrupted", "the root folder's record is not a record")
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -1717,6 +1827,7 @@ def main():
         directory_hashes(output, os.path.join(output, "ext4.img"))
         fat_images(output, staging)
         exfat_images(output)
+        ntfs_images(output, staging)
     finally:
         shutil.rmtree(staging)
     with open(os.path.join(output, "MANIFEST"), "w") as file:
