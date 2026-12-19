@@ -1,0 +1,313 @@
+# Touchpads
+
+<!-- summary: laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD GPIO controller, DesignWare I2C masters, HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+A laptop's touchpad is rarely on USB. On the Framework Laptop 16 (AMD
+Ryzen 7040, "Phoenix") it is a PixArt precision touchpad (HID 093A:0274,
+ACPI `PIXA3854`, compatible `PNP0C50`) on one of the chipset's
+DesignWare I2C controllers (`AMDI0010`), and it says it has input by
+pulling a GPIO pin of the AMD GPIO controller (`AMDI0030`) low. Each of
+those pieces is a driver of its own, and the kernel stops at *touch
+frames*: where every finger is, in hundredths of a millimetre. What the
+fingers mean - pointer motion, clicks, scrolling, gestures - is the
+display server's, by the user's settings.
+
+```
+ACPI namespace           _CRS: I2cSerialBus (bus path, address, speed), GpioInt (controller path, pin)
+  Io.PlatformDevices     binds drivers by _HID/_CID
+  Drivers.AmdGpio        AMDI0030: pins, trigger, debounce, the shared interrupt
+  Drivers.DesignWareI2c  AMDI0010: the bus (timing, FIFOs, transfers)
+  Drivers.I2cHid         PNP0C50: a thread per device
+    Drivers.HidDigitizer, Drivers.TouchpadFrames   reports into frames
+    Drivers.Touchpad     frames as input events (InputEventTouchContact/Frame)
+/dev/events
+  Server.Touchpad        frames back together, settings, on/off
+  Server.TouchpadEngine  taps, clicks, motion, scrolling, pinch, swipes, palms
+  Server.Input           the actions carried out (pointer, buttons, wheel, shell keys)
+```
+
+## Connections in ACPI
+
+**Connection resources** (`kernel/firmware/Firmware.AcpiConnections.pas`).
+ACPI 5 describes what a device is wired to with large resource
+descriptors in its `_CRS`: `GpioInt` and `GpioIo` (0x8C) name a GPIO
+controller by its namespace path and the pins, with the trigger
+(level or edge), polarity, sharing, wake capability, pin configuration
+and debounce (hundredths of a millisecond); `I2cSerialBus` (0x8E, type 1)
+names the I2C controller, the device's 7- or 10-bit address and the bus
+speed. `Firmware.AcpiResourceList` decodes up to four GPIO and two
+serial-bus connections per device next to its memory, I/O and
+interrupts; `Io.PlatformDevices` writes them in the device summary at
+boot (`bus \_SB.I2CA address 0x2c at 400000 Hz`, `gpioint \_SB.GPIO pin
+8`). The pin table and the source name are found by the offsets the
+descriptor carries (the pin table follows the vendor-data length, at
+byte 24 of a descriptor without vendor data).
+
+**Controllers by path.** `Io.PlatformConnections.FindConnectedPlatformDevice`
+resolves a resource's source path (`\_SB.GPIO`, relative ones from the
+device) through the namespace and finds the platform device on that
+node; `Io.GpioControllers` and `Io.I2cBuses` keep the registered
+controllers and buses and find the one a device names.
+
+**Device functions** (`Firmware.AcpiDeviceFunctions.pas`). `_DSM` with a
+UUID, a revision and a function index; function 0 answers which
+functions there are. HID over I2C's UUID
+`3CDFF6F7-4267-4555-AD05-B30A3D8938DE`, revision 1, function 1 answers
+the register of the HID descriptor (`HidDescriptorRegister`; some
+firmware has `hid-descr-addr` in `_DSD` instead, which is tried next).
+
+The ACPI device test (`tools/AcpiDeviceTest`, `make acpi-device-test`)
+builds a table with an AMD laptop's GPIO controller, an I2C controller
+and a touchpad under it (`_CRS` with both connections, `_DSM`) and checks
+the decoding and the descriptor register.
+
+## AMD GPIO
+
+`kernel/drivers/gpio/Drivers.AmdGpio.pas` (ids `AMDI0030`, `AMD0030`),
+the register bits in `Drivers.AmdGpioPins.pas` (host-tested). The
+controller has a 32-bit register per pin (pin × 4): debounce count and
+unit (61 µs, 244 µs, 15.6 ms, 62.5 ms steps; "remove glitch" control),
+level or edge trigger, active level (high, low, both edges), interrupt
+enable and mask, wake bits, the pin's level, and the interrupt and wake
+status. All pins share one interrupt; the status registers at 0x2F8
+summarise them (four pins a bit), and writing the end-of-interrupt bit
+of the wake/interrupt master register (0xFC) lets the next one come.
+
+**Connecting a pin** (`ConnectGpioInterrupt` in `Io.GpioControllers`)
+sets its trigger and polarity from the GpioInt, the debounce
+(`DebounceTimeout` × 10 µs), enables and unmasks it (waiting for the
+enable bit to read back, as the hardware needs), and logs the register
+before and after.
+
+**The interrupt.** The handler walks the pending pins, clears each one's
+status by writing it back, and calls the pin's handler after letting go
+of the lock. A level-triggered pin is masked before its handler runs
+(the device holds the line until it is served, which takes I2C
+transfers no interrupt handler can make): the driver's thread unmasks it
+(`UnmaskGpioLine`) once it has read the device. A pending pin nobody
+connected is masked (and counted) so it cannot storm. `GpioLineIsAsserted`
+reads a pin's level, so a driver can tell whether its device still
+wants attention.
+
+## DesignWare I2C
+
+`kernel/drivers/i2c/Drivers.DesignWareI2c.pas` (ids `AMDI0010`,
+`AMD0010`; `AMDI0019`, the bus the platform security processor shares,
+is left alone), transfers in `Drivers.DesignWareI2cTransfers.pas`, the
+register map in `Drivers.DesignWareI2cRegisters.pas`, timing in
+`Drivers.DesignWareI2cTiming.pas` (host-tested).
+
+**Set up when first used.** The probe maps the registers and registers
+the bus; nothing touches the controller until a device on it is used
+(`PrepareI2cBus`, from the device's thread): power (`_PS0`), the
+component type check (`0x44570140`), the FIFO depths (`COMP_PARAM_1`),
+the timing, master mode with restart, the thresholds, the interrupt.
+
+**Timing.** The input clock is 150 MHz on `AMDI0010` and 133 MHz on
+`AMD0010` (what Linux's ACPI platform data says for those ids). The SCL
+high and low counts come from the firmware's `SSCN`, `FMCN` and `FPCN`
+methods when it has them, else are computed for the bus speed (standard
+100 kHz: 4.0/4.7 µs; fast 400 kHz: 0.6/1.3 µs; fast-plus 1 MHz:
+0.26/0.5 µs; 300 ns fall time): at 150 MHz 642/749, 132/239 and 81/119.
+The SDA hold is the firmware's, else 300 ns.
+
+**A transfer** (`TransferOnDesignWare`) is a write, a read, or a write
+then a read with a repeated start: the controller is disabled, given
+the target address and enabled; commands are fed as the transmit FIFO
+has room (never more reads outstanding than the receive FIFO holds),
+the first read with RESTART and the last command with STOP; received
+bytes are drained as they come. An abort (`TX_ABRT_SOURCE`: no
+acknowledge of the address or of data, arbitration lost, ...) ends it
+with an `I2cNoAnswer`/`I2cDataRefused`/`I2cArbitrationLost` result; 250
+ms without the stop is `I2cTimedOut` (the controller is disabled, which
+ends the transfer on the bus). Waiting is by interrupt (the handler
+masks the controller's interrupts and queues a deferred call that wakes
+the thread); a controller whose interrupt does not come is noticed
+(three waits that timed out with the awaited status raised) and polled
+from then on. Transfers on a bus are taken in turn (`Io.I2cBuses`'
+mutex).
+
+## HID over I2C
+
+`kernel/drivers/hid/Drivers.I2cHid.pas` (ids `PNP0C50`, `ACPI0C50`), the
+device's operations in `Drivers.I2cHidDevice.pas`, the bring-up and the
+dispatch in `Drivers.I2cHidSetup.pas`, the protocol's bytes in
+`Drivers.I2cHidProtocol.pas` (host-tested), after the HID over I2C
+specification 1.0.
+
+**The device's thread.** Each device gets a thread with a 256 KiB stack
+(the bring-up waits, and evaluates AML): it finds its bus and readies it
+at the device's speed, powers the device (`_PS0`), finds the HID
+descriptor's register (`_DSM`), reads the 30-byte descriptor (version
+1.00, the report descriptor's length and register, the input, output,
+command and data registers, vendor, product and version), connects the
+attention line, then SET_POWER on (tried twice, 60 ms to settle), RESET
+(its end is an input of length 0, waited for up to a second; 100 ms
+when polled), SET_POWER on again, and reads the report descriptor.
+
+**Attention.** The device's `GpioInt` (through the GPIO controller), else
+an edge interrupt of the interrupt controller's, else polling every 10
+ms. With a GPIO line the thread reads inputs while the line stays
+asserted (at most 16 a turn), then unmasks it; it also looks every 8 ms,
+so a lost interrupt only slows it down.
+
+**Commands.** The command register gets the opcode with the report type
+and id (an id of 15 or more goes in a third byte), then the data
+register for GET_REPORT and SET_REPORT; a SET_REPORT's data is its
+length (counting itself) and the report, id first. An input read is
+the maximum input length, length-prefixed: 0 is a reset the device did
+by itself (it is set up again, its fingers released), 0xFFFF or a
+length of 2 is nothing.
+
+**What the device is.** The report descriptor is read into a field table
+(`Drivers.HidFieldTable`: every field's report, bit offset and size,
+usage, logical and physical range, unit, collection; a buffer of many
+elements with one usage, like the 256-byte certification blob, is one
+field). A precision touchpad (`Drivers.HidDigitizer`): a Touch Pad
+application collection (digitizer page 0x0D usage 0x05) whose input
+report has fingers (logical collections with Tip Switch, Contact
+Identifier, X and Y; optionally Confidence, Width, Height, Pressure),
+Contact Count, Scan Time and buttons; its features Contact Count
+Maximum, Pad Type, and, in the Device Configuration collection, Input
+Mode, Surface Switch and Button Switch, and Latency Mode. The pad's size
+is the X and Y physical ranges (centimetres or inches with the unit
+exponent), else 10 units a millimetre is assumed (and logged). Anything
+else with a pointer collection goes to the USB pointer driver
+(`Drivers.UsbPointer`: it is HID either way).
+
+**Switching it on.** A precision touchpad starts as a mouse. Its Contact
+Count Maximum and Pad Type are read (GET_REPORT feature), then Input
+Mode is set to 3 (multi-touch) and Surface and Button switches to 1, as
+Windows does. Linux's hid-multitouch knows the Framework's touchpad as
+an ordinary precision touchpad ("Win8" class); i2c-hid has no quirk for
+it.
+
+**Frames** (`Drivers.TouchpadFrames`, host-tested). A report carries
+some fingers; Contact Count says how many the whole frame has. *Parallel*
+pads send every finger in one report; *hybrid* ones (two fingers a
+report) send the rest in further reports whose Contact Count is 0. The
+assembler collects reports until the frame's count has arrived, keeps
+each contact in a slot by its Contact Identifier for as long as it
+touches, sends a contact that lifts once more as not touching, and
+releases one the device stopped reporting. Positions are scaled to
+hundredths of a millimetre of the pad.
+
+**Logging.** `[i2c]`, `[gpio]`, `[i2c-hid]` and `[touchpad]` lines say
+the controller and its timing, the pin's configuration, the device's
+address and speed, its HID descriptor, its report descriptor (in
+hexadecimal), the touchpad's layout (size, ranges, fingers a report,
+contact maximum, hybrid, clickpad, confidence, size) and the input mode
+set, and the first three inputs in hexadecimal; every failure says which
+step and the I2C result.
+
+## Touch events
+
+`shared/Abi.Touchpads.inc` (part of `Abi.SystemCalls`; `abi.h` for C)
+adds three input event kinds to `/dev/events` (`Drivers.Touchpad` sends
+them):
+
+- `InputEventTouchContact` (16): Code the slot, Value
+  `TouchContactTouching` and `TouchContactConfident`, X and Y the
+  position in hundredths of a millimetre, Character and Modifiers the
+  contact's width and height (0 if unknown), Reserved its pressure
+  (0-255);
+- `InputEventTouchFrame` (17), after a frame's contacts: Code the pad's
+  buttons (`TouchButtonLeft` - a clickpad's click -, `Right`, `Middle`),
+  Value the fingers touching, X and Y the pad's size, Character the scan
+  time (100 µs units), Modifiers what the pad is (`TouchpadClickpad`,
+  `TouchpadSeparateButtons`, `TouchpadReportsConfidence`, `...ContactSize`,
+  `...Pressure`);
+- `InputEventPointerDevices` (18): Code how many mice (and other external
+  pointing devices: USB ones; a PS/2 mouse is a laptop's own) are
+  connected, sent when that changes and when `/dev/events` is opened
+  (`Io.PointerDevices`).
+
+## The gesture engine
+
+In the display server, pure units with no clock or calls of their own
+(`tools/TouchpadGestureTest`, `make touchpad-gesture-test`, plays them
+timed finger sequences):
+
+- `Server.TouchpadTypes`: frames in, actions out (move in 1/256 pixel,
+  button, scroll in 1/120 wheel step, zoom steps, swipe begin, step and
+  end), each finger's track;
+- `Server.TouchpadPointer`: the jitter filter (a finger's centre only
+  moves when pushed beyond 0.25 mm) and the acceleration curve (on the
+  finger's speed: 60% below 7 mm/s for precision, 5 pixels a millimetre
+  to 25 mm/s, faster ones gaining up to 1 + 0.35 × the acceleration
+  setting; the speed setting doubles everything every 6 steps);
+- `Server.TouchpadPalms`: unconfident contacts, contacts larger than 25
+  mm, touches starting at the left or right side (an eighth of the pad,
+  at most 8 mm) that do not leave it within 200 ms, touches starting
+  within the typing delay after a key;
+- `Server.TouchpadTaps`: libinput's timings - fingers lifting within 180
+  ms having moved under 2 mm are a tap (1 left, 2 right, 3 middle); a
+  one-finger tap holds left 300 ms for tap-and-drag (touch again and
+  move) or a double click (touch again and lift); drag lock keeps a drag
+  through a lift of up to a second;
+- `Server.TouchpadScrolling`: 7 mm a wheel step at normal speed, natural
+  or not, mostly-one-axis movements locked to it; a flick (over 30 mm/s
+  in the last 80 ms) goes on, halving every 250 ms, until under 6 mm/s
+  or a touch;
+- `Server.TouchpadGestures`: two fingers scroll (their centre moves 1.5
+  mm) or pinch (their distance changes 4 mm and over twice the centre's
+  movement; a zoom step every 10%); three or four swipe after 10 mm, a
+  further sideways step every 25 mm;
+- `Server.TouchpadEngine`: follows the fingers and decides by how many
+  count: one moves the pointer (or edge-scrolls), two scroll or pinch,
+  three or four swipe; after a gesture of several fingers nothing moves
+  the pointer until all have lifted. A clickpad's click is the left
+  button, the right with two fingers or in the bottom right corner (each
+  as set), the middle with three; while it is held the finger that moves
+  drags.
+
+`Server.Touchpad` puts the kernel's events back into frames, keeps the
+settings and the timers (`TouchpadWaitTime` joins the main loop's wait),
+and turns the touchpad off (releasing what it held) by its setting or
+while a mouse is connected if asked. `Server.Input` carries out the
+actions: motion (into a pointer lock too), buttons (left-handed swaps
+apply), the wheel - whole steps, the rest kept -, a pinch as Ctrl and
+the wheel, and swipes as the shell's own keys (`Server.TouchpadShortcuts`)
+sent down the keyboard path, so the hotkeys take them: up Super+Tab (the
+overview), down Super+D, sideways either Alt+Tab with Alt held while the
+fingers stay (each step another Tab, lifting picks) or Ctrl+Super+Left
+and Right (virtual desktops). Keys other than modifiers note typing.
+
+## Settings
+
+`userland/lib/windowing/Windowing.TouchpadOptions.pas` lists every
+setting with its key, range and default (Windows' precision touchpad
+defaults): `On`, `OffWithMouse`, `Speed` (1-20), `Acceleration` (0-10),
+`TapToClick`, `TapAndDrag`, `DragLock`, `FingerCountClick`,
+`RightClickArea`, `TwoFingerScroll`, `EdgeScroll`, `NaturalScroll`,
+`HorizontalScroll`, `KineticScroll`, `ScrollSpeed`, `PinchZoom`,
+`ThreeFingerSwipes` and `FourFingerSwipes` (0 nothing, 1 windows, 2
+desktops), `PalmRejection`, `OffWhileTyping`, `TypingDelay` (ms).
+They travel packed in a message's text (two bytes each):
+`RequestGetTouchpadSettings` (70), `RequestSetTouchpadSettings` (71),
+answered by `EventTouchpadSettings` (161, with how many touchpads the
+server has heard from and how many mice are connected).
+`Windowing.TouchpadSettings` asks and changes them and keeps them in the
+settings group `Touchpad`, as the mouse's: the server starts from the
+system's (`Server.RememberedSettings`) and follows their changes
+(`Server.LiveSettings`); the session manager hands it the user's at login
+(`Session.UserSettings`). The Control Panel's Touchpad page
+(`ControlPanel.TouchpadPage`) shows them on four tabs, built from the
+table.
+
+## Testing
+
+- `make touchpad-test`: HID over I2C's descriptor and commands byte for
+  byte, a five-finger parallel precision touchpad descriptor and a
+  PixArt-like hybrid one read into layouts and features, their reports
+  into frames (lifts, vanished contacts, hybrid frames, a frame cut
+  short), the AMD pin bits and the DesignWare counts;
+- `make touchpad-gesture-test`: the engine (above);
+- `make acpi-device-test`: the connection resources and `_DSM`.
+
+QEMU has no DesignWare I2C or AMD GPIO; the drivers only find nothing
+there. On a real laptop the boot log is the feedback: see
+[Trying drivers on a real PC](real-hardware.md).

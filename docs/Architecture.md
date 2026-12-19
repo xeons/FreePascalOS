@@ -1319,6 +1319,7 @@ The USB image, boot options and logs for real machines
   - Intel graphics on real hardware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The hardware report ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Graphics firmware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - Touchpads on I2C ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
 
 ### [Installer image](architecture/installer-image.md)
 
@@ -1503,5 +1504,33 @@ The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context dr
   - Folders ([in The drivers](architecture/retroarch.md#the-drivers))
 - [The test core](architecture/retroarch.md#the-test-core)
 - [Not there yet](architecture/retroarch.md#not-there-yet)
+
+### [Touchpads](architecture/touchpad.md)
+
+laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD GPIO controller, DesignWare I2C masters, HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page
+
+- [Connections in ACPI](architecture/touchpad.md#connections-in-acpi)
+  - Connection resources ([in Connections in ACPI](architecture/touchpad.md#connections-in-acpi))
+  - Controllers by path ([in Connections in ACPI](architecture/touchpad.md#connections-in-acpi))
+  - Device functions ([in Connections in ACPI](architecture/touchpad.md#connections-in-acpi))
+- [AMD GPIO](architecture/touchpad.md#amd-gpio)
+  - Connecting a pin ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
+  - The interrupt ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
+- [DesignWare I2C](architecture/touchpad.md#designware-i2c)
+  - Set up when first used ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - Timing ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - A transfer ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+- [HID over I2C](architecture/touchpad.md#hid-over-i2c)
+  - The device's thread ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+  - Attention ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+  - Commands ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+  - What the device is ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+  - Switching it on ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+  - Frames ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+  - Logging ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+- [Touch events](architecture/touchpad.md#touch-events)
+- [The gesture engine](architecture/touchpad.md#the-gesture-engine)
+- [Settings](architecture/touchpad.md#settings)
+- [Testing](architecture/touchpad.md#testing)
 
 <!-- index:end -->

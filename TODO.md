@@ -549,6 +549,31 @@ how the existing pieces fit together.
       x2APIC id above 255 (needs a guest with that many processors)
 - [ ] Wake from USB and network on real hardware (QEMU's xHCI and e1000
       never wake the machine; only the host test checks the arming)
+- [x] Laptop touchpads on I2C (docs/architecture/touchpad.md): ACPI GpioInt and
+      I2cSerialBus resources and _DSM, the AMD GPIO controller (AMDI0030),
+      DesignWare I2C masters (AMDI0010/AMD0010), HID over I2C (PNP0C50),
+      precision touchpads (parallel and hybrid reports, input mode, surface and
+      button switches) as touch frames; the display server's gesture engine
+      (taps, tap-and-drag, drag lock, clickpad clicks, acceleration, two-finger,
+      edge and kinetic scrolling, pinch, three- and four-finger swipes, palms,
+      typing, off with a mouse) and the Control Panel's Touchpad page
+- [ ] Touchpads: try on the Framework Laptop 16 (boot log: [gpio], [i2c],
+      [i2c-hid], [touchpad]); its report descriptor into tools/TouchpadTest
+- [ ] Touchpads: pixel-smooth scrolling (a wheel event with fractions of a step
+      and controls that scroll by pixels); today the engine's 1/120 steps are
+      gathered into whole wheel steps
+- [ ] Touchpads: precision touchpads on USB (the same digitizer parsing over
+      Drivers.UsbHid; today a USB touchpad is a mouse)
+- [ ] Touchpads: pressure pads (Pad Type 1) and force clicks; thumb detection
+      in the click area; a pointer-speed curve tuned on real hardware
+- [ ] I2C: bus recovery (nine clocks on SCL when SDA is held low; the AMD
+      controller's SDA stuck recovery), ten-bit addresses, I2C on other chipsets
+      (Intel LPSS DesignWare at its own clocks, the Raspberry Pi's)
+- [ ] GPIO: wake from a GPIO (the pins' wake bits), GpioIo for other drivers,
+      Intel GPIO controllers; GPIO interrupts for other devices (lid, buttons)
+- [ ] HID over I2C: suspend and resume (SET_POWER sleep, re-initialise after S3),
+      touch screens and pens (digitizer application collections other than Touch
+      Pad), keyboards on I2C
 - [x] Interactive kernel debug console (kernel option kshell: ls, cat, volumes, disks,
       ps, mem, cache, uptime)
 - [x] Shadow buffer for the framebuffer console so scrolling never reads
