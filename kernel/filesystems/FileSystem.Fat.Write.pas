@@ -393,7 +393,10 @@ begin
 end;
 
 { Makes sure Node owns enough clusters for NewSize bytes. }
-function EnsureCapacity(Node: PFatNode; NewSize: QWord): TFileSystemStatus;
+{ Grows Node's chain to hold NewSize bytes. Clusters it adds are zeroed
+  (AllocateCluster); ZeroedFrom is where they start in the file, so
+  zeroing a gap past the old size can stop there. }
+function EnsureCapacity(Node: PFatNode; NewSize: QWord; out ZeroedFrom: QWord): TFileSystemStatus;
 var
   Fat: PFatVolume;
   Volume: PVolume;
@@ -407,6 +410,7 @@ begin
   NeededClusters := (NewSize + Fat^.BytesPerCluster - 1) div Fat^.BytesPerCluster;
 
   Result := MeasureChain(Node, ClusterCount, LastCluster);
+  ZeroedFrom := QWord(ClusterCount) * Fat^.BytesPerCluster;
   if Result <> StatusSuccess then
     Exit;
 
@@ -578,6 +582,7 @@ var
   OldSize: QWord;
   NewEnd: QWord;
   GapWritten: QWord;
+  ZeroedFrom: QWord;
   UpdateStatus: TFileSystemStatus;
 begin
   BytesWritten := 0;
@@ -587,9 +592,11 @@ begin
     Exit(StatusNoSpace);
   NewEnd := Offset + ByteCount;
 
-  Result := EnsureCapacity(FatNode, NewEnd);
-  if (Result = StatusSuccess) and (Offset > OldSize) then
-    Result := WriteIntoClusters(FatNode, OldSize, nil, Offset - OldSize, GapWritten);
+  Result := EnsureCapacity(FatNode, NewEnd, ZeroedFrom);
+  if ZeroedFrom > Offset then
+    ZeroedFrom := Offset;
+  if (Result = StatusSuccess) and (ZeroedFrom > OldSize) then
+    Result := WriteIntoClusters(FatNode, OldSize, nil, ZeroedFrom - OldSize, GapWritten);
   if Result = StatusSuccess then
     Result := WriteIntoClusters(FatNode, Offset, PByte(Buffer), ByteCount, BytesWritten);
 
@@ -610,6 +617,7 @@ var
   FatNode: PFatNode;
   OldSize: QWord;
   Written: QWord;
+  ZeroedFrom: QWord;
 begin
   FatNode := PFatNode(Node);
   OldSize := Node^.Information.SizeInBytes;
@@ -618,9 +626,11 @@ begin
 
   if NewSize > OldSize then
   begin
-    Result := EnsureCapacity(FatNode, NewSize);
-    if Result = StatusSuccess then
-      Result := WriteIntoClusters(FatNode, OldSize, nil, NewSize - OldSize, Written);
+    Result := EnsureCapacity(FatNode, NewSize, ZeroedFrom);
+    if ZeroedFrom > NewSize then
+      ZeroedFrom := NewSize;
+    if (Result = StatusSuccess) and (ZeroedFrom > OldSize) then
+      Result := WriteIntoClusters(FatNode, OldSize, nil, ZeroedFrom - OldSize, Written);
     if Result <> StatusSuccess then
     begin
       { Out of space part of the way: the clusters taken go back. }
