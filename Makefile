@@ -181,6 +181,9 @@
 #                   (build/toolchain/<triplet>, sysroot build/sysroot/<arch>)
 #   make openjdk-test  The openjdk port's JDK in the guest (scripts/test-openjdk.py;
 #                   OPENJDK_IMAGE for another image than the port's)
+#   make fs-stress-test  fsstress on every writable format in the guest (AHCI, virtio-blk,
+#                   NVMe), checked after remount, reboot and a crash, then by the host's
+#                   fsck (FS_STRESS_ONLY, FS_STRESS_CONTROLLERS, FS_STRESS_SECONDS, FS_STRESS_SEED)
 #   make c-test     Boot with the C test suite (/usr/bin/ctest) as the first
 #                   program: stdio, threads, fork/exec, signals, sockets, C++
 #   make docs-check  Check that docs/Architecture.md's section index is
@@ -812,6 +815,19 @@ lcl-test: esp $(SYSTEM_DISK)
 .PHONY: openjdk-test
 openjdk-test: esp $(SYSTEM_DISK)
 	scripts/test-openjdk.py $(ESP_DIRECTORY) $(SYSTEM_DISK) $(OPENJDK_IMAGE)
+
+# fsstress in the guest (scripts/test-fs-stress.py): a scratch disk per
+# format (ext2, ext4 with and without the journal, FAT12/16/32, exFAT,
+# NTFS) and a memory volume, stressed by threads and processes up to the
+# formats' limits on AHCI, virtio-blk and NVMe, checked live, in full,
+# after a remount and after a reboot, then by the build machine's fsck;
+# and a crash run on ext4 killed hard, checked after the journal
+# replayed (KVM; not part of make test: it takes about ten minutes).
+# FS_STRESS_ONLY=fs,...,crash  FS_STRESS_CONTROLLERS=ahci,virtio,nvme
+# FS_STRESS_SECONDS (60)  FS_STRESS_SEED  FS_STRESS_CRASH_AFTER (20).
+.PHONY: fs-stress-test
+fs-stress-test: esp $(SYSTEM_DISK)
+	scripts/test-fs-stress.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # GLFW and OpenAL Soft as games (LWJGL's) use them: glfwtest's contexts
 # and a window driven with keys and the pointer, altest's sound heard on

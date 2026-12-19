@@ -54,6 +54,11 @@ function WriteFile(Handle: Int64; Buffer: Pointer; Count: QWord): Int64;
 function WriteAll(Handle: Int64; Buffer: Pointer; Count: QWord): LongInt;
 function SeekFile(Handle: Int64; Offset: Int64; Origin: LongWord): Int64;
 function SetFileSize(Handle: Int64; Size: QWord): LongInt;
+{ Reads or writes Count bytes at Offset of the file without moving the
+  handle's position (pread, pwrite); the bytes moved or a negative error
+  code. }
+function ReadFileAt(Handle: Int64; Buffer: Pointer; Count, Offset: QWord): Int64;
+function WriteFileAt(Handle: Int64; Buffer: Pointer; Count, Offset: QWord): Int64;
 
 function GetFileInformation(Path: PChar; out Information: TFileInformation): LongInt;
 { Describes a symbolic link itself rather than what it points to. }
@@ -201,6 +206,16 @@ end;
 function SetFileSize(Handle: Int64; Size: QWord): LongInt;
 begin
   Result := ErrorCodeOf(KernelSetFileSize(Handle, Size));
+end;
+
+function ReadFileAt(Handle: Int64; Buffer: Pointer; Count, Offset: QWord): Int64;
+begin
+  Result := SystemCall(CallReadAt, QWord(Handle), QWord(Buffer), Count, Offset, 0, 0);
+end;
+
+function WriteFileAt(Handle: Int64; Buffer: Pointer; Count, Offset: QWord): Int64;
+begin
+  Result := SystemCall(CallWriteAt, QWord(Handle), QWord(Buffer), Count, Offset, 0, 0);
 end;
 
 function GetFileInformation(Path: PChar; out Information: TFileInformation): LongInt;
