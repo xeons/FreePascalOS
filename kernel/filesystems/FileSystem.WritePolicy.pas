@@ -21,13 +21,13 @@
 
   Some drivers can write their format but are not trusted to by default:
   the formats of other systems, known from their documentation and
-  other implementations rather than their makers' (NTFS; APFS and HFS+
-  later). Such a driver sets TFileSystemDriver.IsReadOnlyByDefault, and
-  its volumes are mounted read-only unless writing is allowed for it,
-  by either
+  other implementations rather than their makers' (NTFS, HFS+, APFS).
+  Such a driver sets TFileSystemDriver.IsReadOnlyByDefault, and its
+  volumes are mounted read-only unless writing is allowed for it, by
+  either
 
     the kernel option   fswrite=NAME[,NAME...] (or fswrite=all), NAME a
-                        driver's name as mount shows the type (ntfs)
+                        driver's name (ntfs, hfsplus, apfs)
     the setting         FileSystems/NAME/AllowWrite = true in the
                         system's settings (/etc/settings), which the
                         settings service hands to the kernel when it

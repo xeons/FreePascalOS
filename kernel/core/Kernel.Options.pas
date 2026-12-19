@@ -83,9 +83,9 @@
     discard=off File systems do not discard what they free
                 (FileSystem.Discards); fstrim still works.
     fswrite=NAME[,NAME] | all
-                Formats read-only by default (ntfs) may be written, as
-                the setting FileSystems/NAME/AllowWrite allows
-                (FileSystem.WritePolicy).
+                Formats read-only by default (ntfs, hfsplus, apfs) may
+                be written, as the setting FileSystems/NAME/AllowWrite
+                allows (FileSystem.WritePolicy).
     read-only-volumes
                 Every volume is mounted read-only (FileSystem.Volumes).
     commitlimit=PERCENT|off

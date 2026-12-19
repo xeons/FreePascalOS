@@ -124,7 +124,8 @@ begin
 end;
 
 { "vfat", "msdos" and "fat" stand for every FAT, "ntfs-3g" and "ntfs3"
-  (Linux's names) for NTFS; "auto" or nothing for anything. }
+  (Linux's names) for NTFS, "hfsplus" for HFSX too; "auto" or nothing
+  for anything. }
 function TypeMatches(Wanted, Actual: PChar): Boolean;
 begin
   if (Wanted^ = #0) or TextIsEqual(Wanted, 'auto') then
@@ -133,6 +134,8 @@ begin
     Exit(StartsWith(Actual, 'fat'));
   if TextIsEqual(Wanted, 'ntfs-3g') or TextIsEqual(Wanted, 'ntfs3') then
     Exit(TextIsEqual(Actual, 'ntfs'));
+  if TextIsEqual(Wanted, 'hfsplus') or TextIsEqual(Wanted, 'hfs+') then
+    Exit(TextIsEqual(Actual, 'hfsplus') or TextIsEqual(Actual, 'hfsx'));
   Result := TextIsEqual(Wanted, Actual);
 end;
 

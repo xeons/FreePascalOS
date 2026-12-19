@@ -35,8 +35,9 @@
   mount --make-shared|--make-slave|--make-private|--make-unbindable
         [--make-rshared ...] DIRECTORY    the mount's propagation
   mount --allow-write|--deny-write TYPE   whether a format read-only
-                                          by default (ntfs) may be
-                                          written, until the next boot
+                                          by default (ntfs, hfsplus,
+                                          apfs) may be written, until
+                                          the next boot
 
   SOURCE is a device (/dev/disk1p2), a volume (/volumes/disk1p2), a
   label (LABEL=NAME) or, with -t tmpfs, any word. OPTIONS: ro, rw,
@@ -50,10 +51,12 @@
   Listing shows a bind mount's folder in brackets after its source,
   and shared or slave mounts (shared:N, master:N) after the options.
 
-  NTFS volumes are mounted read-only unless writing them is allowed:
-  the setting FileSystems/NTFS/AllowWrite (applied at boot), the kernel
-  option fswrite=ntfs or --allow-write ntfs. Without it "-o rw" is
-  refused (FileSystem.WritePolicy in the kernel).
+  NTFS, HFS+ (HFSX too) and APFS volumes are mounted read-only unless
+  writing them is allowed: the setting FileSystems/NTFS/AllowWrite
+  (FileSystems/HFSPlus/AllowWrite, FileSystems/APFS/AllowWrite; applied
+  at boot), the kernel option fswrite=ntfs (hfsplus, apfs) or
+  --allow-write ntfs (hfsplus, apfs). Without it "-o rw" is refused
+  (FileSystem.WritePolicy in the kernel).
 }
 program mount;
 
@@ -92,7 +95,8 @@ const
     '      --make-rshared, --make-rslave, --make-rprivate, --make-runbindable'#10 +
     '                        the same for the mounts inside it too'#10 +
     '      --allow-write=TYPE, --deny-write=TYPE'#10 +
-    '                        whether a format read-only by default (ntfs)'#10 +
+    '                        whether a format read-only by default (ntfs,'#10 +
+    '                        hfsplus, apfs)'#10 +
     '                        may be written, until the next boot'#10;
   WritePolicyHint = 'writing %s is not allowed (setting FileSystems/%s/AllowWrite, ' +
     'kernel option fswrite=%s, or mount --allow-write %s)';
@@ -189,6 +193,19 @@ begin
   Result := '';
 end;
 
+{ The name the write policy knows the format of a volume of type
+  TypeName by ('' for formats always writable). }
+function WritePolicyNameOf(const TypeName: string): string;
+begin
+  Result := LowerCase(TypeName);
+  if (Result = 'ntfs') or (Result = 'ntfs-3g') or (Result = 'ntfs3') then
+    Result := 'ntfs'
+  else if (Result = 'hfsplus') or (Result = 'hfsx') or (Result = 'hfs+') then
+    Result := 'hfsplus'
+  else if Result <> 'apfs' then
+    Result := '';
+end;
+
 { Why writing was refused, for a format the write policy keeps
   read-only. }
 procedure FailWritingNotAllowed(const What, FileSystemType: string);
@@ -258,8 +275,9 @@ begin
   if Error = ErrorBusy then
     Fail(1, Format('cannot change %s: busy (files open for writing, or something is mounted there)',
       [Target]));
-  if (Error = ErrorReadOnly) and ((Flags and MountRemount) <> 0) and (TypeOfVolumeAt(Target) = 'ntfs') then
-    FailWritingNotAllowed(Target, 'ntfs');
+  if (Error = ErrorReadOnly) and ((Flags and MountRemount) <> 0) and
+     (WritePolicyNameOf(TypeOfVolumeAt(Target)) <> '') then
+    FailWritingNotAllowed(Target, WritePolicyNameOf(TypeOfVolumeAt(Target)));
   if Error <> ErrorNone then
     FailWithError(1, Error, Format('cannot change %s', [Target]));
   if Verbose then
@@ -375,8 +393,11 @@ begin
   begin
     if FileSystemType = '' then
       FileSystemType := TypeOfVolumeAt(Source);
-    if (FileSystemType = '') or (Pos('ntfs', LowerCase(FileSystemType)) = 1) then
-      FailWritingNotAllowed(Source, 'ntfs');
+    if WritePolicyNameOf(FileSystemType) <> '' then
+      FailWritingNotAllowed(Source, WritePolicyNameOf(FileSystemType));
+    if FileSystemType = '' then
+      Fail(1, Format('cannot mount %s writable: writing its format is not allowed (mount --allow-write ' +
+        'ntfs, hfsplus or apfs)', [Source]));
   end;
   if Error = ErrorInvalidArgument then
     Fail(1, Format('cannot mount %s: wrong option, type or source', [Source]));
