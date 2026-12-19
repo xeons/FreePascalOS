@@ -302,6 +302,21 @@ begin
   Gpu^.VramMcBase := Location.McBase;
   Gpu^.VramMcTop := Location.McTop;
   Gpu^.VramBaseOffset := Location.BaseOffset;
+  Gpu^.VramCpuPhysical := Gpu^.VramBarPhysical;
+  Gpu^.VramCpuBytes := Gpu^.VramBarBytes;
+  if Gpu^.Integrated and (Location.BaseOffset <> 0) and (Gpu^.VramBytes <> 0) then
+  begin
+    { The carve-out, where the memory controller puts VRAM. }
+    Gpu^.VramCpuPhysical := Location.BaseOffset;
+    Gpu^.VramCpuBytes := Gpu^.VramBytes;
+    AmdLogBegin(Gpu);
+    DebugWrite('the carve-out (its VRAM) at physical 0x');
+    DebugWriteHex(Location.BaseOffset, 1);
+    DebugWrite(', ');
+    DebugWriteDecimal(Gpu^.VramBytes shr 20);
+    DebugWriteLine(' MiB: the processor reaches it there, not through BAR 0');
+    AmdLogEnd;
+  end;
 end;
 
 procedure ReadPipe(Gpu: PAmdGpu; Pipe: LongInt; var State: TAmdPipeState);

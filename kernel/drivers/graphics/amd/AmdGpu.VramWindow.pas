@@ -19,7 +19,8 @@
 {
   The processor's window on an AMD GPU's VRAM before the memory manager
   runs (docs/architecture/amd-graphics.md, "Memory: VRAM, the GART, GPU addresses"): the
-  start of BAR 0 mapped uncached, and an allocator that hands out pieces
+  start of BAR 0 (an integrated GPU's carve-out where it is in system
+  memory: VramCpuPhysical) mapped uncached, and an allocator that hands out pieces
   of it for what the bring-up needs before the GART exists (the PSP's
   buffers, ring and trusted memory region; the firmware copies). It
   never gives out the firmware's framebuffer (the pipes the GOP lit,
@@ -103,24 +104,25 @@ var
   Bytes: QWord;
 begin
   Result := False;
-  Bytes := Gpu^.VramBarBytes;
+  Bytes := Gpu^.VramCpuBytes;
   if Bytes > MaximumWindowBytes then
     Bytes := MaximumWindowBytes;
   if Bytes > Gpu^.VramBytes then
     Bytes := Gpu^.VramBytes;
   Gpu^.VramReservedLow := FirmwareFramebufferEnd(Gpu);
-  if (Gpu^.VramBarPhysical = 0) or (Bytes < Gpu^.VramReservedLow + 64 * MegaByte) then
+  if (Gpu^.VramCpuPhysical = 0) or (Bytes < Gpu^.VramReservedLow + 64 * MegaByte) then
   begin
     AmdLogBegin(Gpu);
-    DebugWrite('VRAM BAR of ');
-    DebugWriteDecimal(Gpu^.VramBarBytes shr 20);
+    DebugWrite('VRAM visible to the processor (');
+    DebugWriteDecimal(Gpu^.VramCpuBytes shr 20);
+    DebugWrite(' MiB)');
     DebugWrite(' MiB leaves no room above the firmware''s framebuffer (');
     DebugWriteDecimal(Gpu^.VramReservedLow shr 20);
     DebugWriteLine(' MiB)');
     AmdLogEnd;
     Exit;
   end;
-  Gpu^.VramWindow := MapDeviceMemory(Gpu^.VramBarPhysical, Bytes);
+  Gpu^.VramWindow := MapDeviceMemory(Gpu^.VramCpuPhysical, Bytes);
   if Gpu^.VramWindow = nil then
   begin
     AmdLog(Gpu, 'the VRAM window could not be mapped');

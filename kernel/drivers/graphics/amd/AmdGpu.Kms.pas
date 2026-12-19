@@ -218,7 +218,7 @@ begin
     Exit(ErrorOutOfMemory);
   end;
   Buffer^.DeviceMemory.Allocation := Node;
-  Buffer^.DeviceMemory.Physical := Kms^.Gpu^.VramBarPhysical + Node^.Start;
+  Buffer^.DeviceMemory.Physical := Kms^.Gpu^.VramCpuPhysical + Node^.Start;
   Buffer^.DeviceMemory.Kernel := Kms^.Gpu^.VramWindow + Node^.Start;
   Buffer^.DeviceMemory.DeviceAddress := Kms^.Gpu^.VramMcBase + Node^.Start;
   Result := ErrorNone;
@@ -425,10 +425,10 @@ begin
     (Gpu^.Pipes[Pipe].SurfaceAddress >= Gpu^.VramMcBase) and (Gpu^.Pipes[Pipe].SurfaceAddress <= Gpu^.VramMcTop);
 end;
 
-{ Where the console is in VRAM, if the GPU shows it, must be where a lit
-  pipe scans out: the processor's BAR 0 then maps VRAM from its start,
-  as the buffers' addresses assume (on an integrated GPU too, whose
-  "VRAM" is the carve-out). False, logged, when they disagree. }
+{ Where the console is in VRAM, if the GPU shows it (through BAR 0 or
+  an integrated GPU's carve-out), must be where a lit pipe scans out:
+  then the offsets the buffers' addresses are made of mean the same to
+  the processor and to the display. False, logged, when they disagree. }
 function ConsoleMatchesPipes(Gpu: PAmdGpu): Boolean;
 var
   Pipe: LongInt;
@@ -437,14 +437,14 @@ begin
   Result := True;
   if not AmdFirmwareFramebufferIsOurs(Gpu) then
     Exit;
-  ConsoleOffset := Gpu^.FirmwareFramebufferPhysical - Gpu^.VramBarPhysical;
+  AmdVramOffsetOf(Gpu, Gpu^.FirmwareFramebufferPhysical, ConsoleOffset);
   for Pipe := 0 to Gpu^.PipeCount - 1 do
     if PipeIsTakeable(Gpu, Pipe) and (Gpu^.Pipes[Pipe].SurfaceAddress - Gpu^.VramMcBase = ConsoleOffset) then
       Exit;
   AmdLogBegin(Gpu);
   DebugWrite('KMS: the console is at VRAM offset 0x');
   DebugWriteHex(ConsoleOffset, 1);
-  DebugWriteLine(' of BAR 0, but no lit pipe scans out there: BAR 0 does not map VRAM as the driver expects; ' +
+  DebugWriteLine(', but no lit pipe scans out there: the processor''s view of VRAM is not the display''s; ' +
     'the display is left alone');
   AmdLogEnd;
   Result := False;

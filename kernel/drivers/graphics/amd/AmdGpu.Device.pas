@@ -183,6 +183,12 @@ type
     { Where VRAM is for the memory controller's own physical addresses
       (MC_VM_FB_OFFSET; Linux's vm_manager.vram_base_offset). }
     VramBaseOffset: QWord;
+    { The processor's view of VRAM, from its start: BAR 0 on a discrete
+      card; on an integrated GPU the carve-out itself in system memory
+      (MC_VM_FB_OFFSET, as Linux's gmc.aper_base on x86 APUs), so that
+      nothing depends on how BAR 0 maps it. Set with VRAM's place. }
+    VramCpuPhysical: QWord;
+    VramCpuBytes: QWord;
 
     { Where the firmware's framebuffer (the console) is, physically: in
       this GPU's VRAM BAR, or elsewhere (on a laptop, the integrated
@@ -218,6 +224,11 @@ function AmdStageName(Stage: LongInt): PChar;
   VRAM BAR: the GPU shows the console. }
 function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
 
+{ Where a processor physical address lies in VRAM (an offset from its
+  start), through BAR 0 or, on an integrated GPU, the carve-out; False
+  if it is in neither. }
+function AmdVramOffsetOf(Gpu: PAmdGpu; Physical: QWord; out Offset: QWord): Boolean;
+
 implementation
 
 function AmdRegisterBase(Gpu: PAmdGpu; Block: TAmdIpBlock; Instance, Segment: LongWord; out Base: LongWord): Boolean;
@@ -252,11 +263,31 @@ begin
   end;
 end;
 
-function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
+function AmdVramOffsetOf(Gpu: PAmdGpu; Physical: QWord; out Offset: QWord): Boolean;
 begin
-  Result := (Gpu^.FirmwareFramebufferPhysical <> 0) and (Gpu^.VramBarPhysical <> 0) and
-    (Gpu^.FirmwareFramebufferPhysical >= Gpu^.VramBarPhysical) and
-    (Gpu^.FirmwareFramebufferPhysical < Gpu^.VramBarPhysical + Gpu^.VramBarBytes);
+  Offset := 0;
+  Result := False;
+  if Physical = 0 then
+    Exit;
+  if (Gpu^.VramBarPhysical <> 0) and (Physical >= Gpu^.VramBarPhysical) and
+     (Physical - Gpu^.VramBarPhysical < Gpu^.VramBarBytes) then
+  begin
+    Offset := Physical - Gpu^.VramBarPhysical;
+    Exit(True);
+  end;
+  if Gpu^.Integrated and (Gpu^.VramBaseOffset <> 0) and (Physical >= Gpu^.VramBaseOffset) and
+     (Physical - Gpu^.VramBaseOffset < Gpu^.VramBytes) then
+  begin
+    Offset := Physical - Gpu^.VramBaseOffset;
+    Exit(True);
+  end;
+end;
+
+function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
+var
+  Offset: QWord;
+begin
+  Result := AmdVramOffsetOf(Gpu, Gpu^.FirmwareFramebufferPhysical, Offset);
 end;
 
 end.
