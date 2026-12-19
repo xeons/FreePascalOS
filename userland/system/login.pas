@@ -49,6 +49,8 @@ uses
   Sys.Console,
   Sys.Processes,
   Sys.Streams,
+  Sys.FirstBoot,
+  Sys.KernelOptions,
   Util.Accounts,
   Util.CommandLine,
   Util.Commands,
@@ -149,6 +151,9 @@ begin
     if Name = '' then
       Continue;
     Known := FindLoginAccount(Name, Account);
+    { An account without a password (the live system's) is not asked one. }
+    if Known and HasEmptyPassword(Name) then
+      Exit(True);
     Password := ReadPassword('Password: ');
     if Password = nil then
       Exit;
@@ -215,12 +220,29 @@ begin
   Result := WaitForProgram(Process);
 end;
 
+{ A system not set up yet (Sys.FirstBoot) is set up on the text console
+  before anyone logs in; in graphical mode the session manager does it. }
+procedure RunFirstBootSetup;
+var
+  Mode: string;
+  Arguments: array[0..2] of PChar;
+begin
+  if not FirstBootPending or not GetKernelOption('mode', Mode) or (Mode <> 'text') or
+     not IsProgramFile(FirstBootProgram) then
+    Exit;
+  Arguments[0] := FirstBootProgram;
+  Arguments[1] := '--text';
+  Arguments[2] := nil;
+  RunProgram(FirstBootProgram, @Arguments[0]);
+end;
+
 var
   Account: TLoginAccount;
 begin
   ReadOptions;
   if CurrentUserId <> RootId then
     Fail(StatusNobodyLoggedIn, 'only root may log users in');
+  RunFirstBootSetup;
   if not ChooseAccount(Account) then
     Halt(StatusNobodyLoggedIn);
   LogToChannel(ChannelSecurity, 'login', SeverityNotice, LoginEventLoggedOn, Account.Name + ' logged on',

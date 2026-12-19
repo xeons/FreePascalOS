@@ -52,6 +52,13 @@
   addresses. A partition dropped when its disk's table is read again
   (Io.PartitionRescan) goes the same way on its own: marked removed,
   then UnlistBlockDevice.
+
+  A device may get a memory overlay (AttachMemoryOverlay, the live
+  system's volume): from then on its writes go to memory
+  (Io.BlockOverlay) and its reads take what was written from there and
+  the rest from the device, which is never written again (and may be
+  write-protected: a CD-ROM). Flushes have nothing to do, discards are
+  not offered.
 }
 unit Io.BlockDevice;
 
@@ -94,6 +101,10 @@ type
     Parent: PBlockDevice;
     FirstBlockOnParent: QWord;
     PartitionNumber: LongWord;
+
+    { Where its writes go instead of the device (a PBlockOverlay), nil
+      for none. }
+    Overlay: Pointer;
   end;
 
   { One run of blocks for WriteBlocksTogether; Request and Completed
@@ -148,7 +159,15 @@ function DiscardBlocks(Device: PBlockDevice; FirstBlock, BlockCount: QWord): Boo
 function BlockDeviceSupportsDiscard(Device: PBlockDevice): Boolean;
 
 function BlockDeviceIsPartition(Device: PBlockDevice): Boolean;
+{ True if the device cannot be written: write-protected and without an
+  overlay. }
 function BlockDeviceIsReadOnly(Device: PBlockDevice): Boolean;
+{ From now on Device's writes go to memory; False without memory or for
+  a block size an overlay cannot take (not a divisor of 4096). }
+function AttachMemoryOverlay(Device: PBlockDevice): Boolean;
+function BlockDeviceHasOverlay(Device: PBlockDevice): Boolean;
+{ The memory the device's overlay holds, 0 without one. }
+function BlockDeviceOverlayBytes(Device: PBlockDevice): QWord;
 { These look at the disk for a partition. }
 function BlockDeviceIsRemovable(Device: PBlockDevice): Boolean;
 function BlockDeviceIsRemoved(Device: PBlockDevice): Boolean;
@@ -182,6 +201,7 @@ uses
   Io.BoundedRequests,
   Kernel.Panic,
   Objects.Manager,
+  Io.BlockOverlay,
   Debug.Output;
 
 var
@@ -362,16 +382,185 @@ begin
   LeaveGate;
 end;
 
+{ The device's own blocks, below any overlay. }
+function ReadBlocksBelow(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
+  Buffer: Pointer): Boolean;
+begin
+  if Device^.Parent <> nil then
+    Result := ReadBlocks(Device^.Parent, Device^.FirstBlockOnParent + FirstBlock, BlockCount, Buffer)
+  else
+    Result := TransferBlocks(Device, IoFunctionRead, FirstBlock, BlockCount, Buffer);
+end;
+
+{ --- The memory overlay ------------------------------------------------------- }
+
+function BlocksPerChunk(Device: PBlockDevice): LongWord;
+begin
+  Result := OverlayChunkBytes div Device^.BlockSize;
+end;
+
+{ Reads through the overlay: each chunk written comes from memory, each
+  run of blocks of chunks never written from the device in one read. }
+function ReadThroughOverlay(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
+  Buffer: PByte): Boolean;
+var
+  Overlay: PBlockOverlay;
+  PerChunk: LongWord;
+  Block: QWord;
+  LastBlock: QWord;
+  RunEnd: QWord;
+  Chunk: Pointer;
+begin
+  Overlay := PBlockOverlay(Device^.Overlay);
+  PerChunk := BlocksPerChunk(Device);
+  Block := FirstBlock;
+  LastBlock := FirstBlock + BlockCount;
+  while Block < LastBlock do
+  begin
+    Chunk := FindOverlayChunk(Overlay, Block div PerChunk);
+    if Chunk <> nil then
+    begin
+      CopyMemory(Buffer + (Block - FirstBlock) * Device^.BlockSize,
+        PByte(Chunk) + (Block mod PerChunk) * Device^.BlockSize, Device^.BlockSize);
+      Inc(Block);
+      Continue;
+    end;
+    { To the end of this chunk, and on through chunks never written. }
+    RunEnd := (Block div PerChunk + 1) * PerChunk;
+    while (RunEnd < LastBlock) and (FindOverlayChunk(Overlay, RunEnd div PerChunk) = nil) do
+      RunEnd := RunEnd + PerChunk;
+    if RunEnd > LastBlock then
+      RunEnd := LastBlock;
+    if not ReadBlocksBelow(Device, Block, LongWord(RunEnd - Block),
+       Buffer + (Block - FirstBlock) * Device^.BlockSize) then
+      Exit(False);
+    Block := RunEnd;
+  end;
+  Result := True;
+end;
+
+{ The chunk for a write, copied up from the device when the write does
+  not cover all of it. The caller holds the overlay's lock. }
+function ChunkForWrite(Device: PBlockDevice; Index: QWord; Covered: Boolean): Pointer;
+var
+  Overlay: PBlockOverlay;
+  PerChunk: LongWord;
+  First: QWord;
+  Count: QWord;
+begin
+  Overlay := PBlockOverlay(Device^.Overlay);
+  Result := FindOverlayChunk(Overlay, Index);
+  if Result <> nil then
+    Exit;
+  Result := AddOverlayChunk(Overlay, Index);
+  if Result = nil then
+  begin
+    if not Overlay^.RanOut then
+    begin
+      Overlay^.RanOut := True;
+      DebugBeginMessage;
+      DebugWriteTag('block');
+      DebugWrite(@Device^.Name[0]);
+      DebugWriteLine(': the memory overlay is full, writes fail');
+      DebugEndMessage;
+    end;
+    Exit;
+  end;
+  if Covered then
+    Exit;
+  PerChunk := BlocksPerChunk(Device);
+  First := Index * PerChunk;
+  Count := PerChunk;
+  if First + Count > Device^.BlockCount then
+    Count := Device^.BlockCount - First;
+  if not ReadBlocksBelow(Device, First, LongWord(Count), Result) then
+    Result := nil;
+end;
+
+function WriteThroughOverlay(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
+  Buffer: PByte): Boolean;
+var
+  Overlay: PBlockOverlay;
+  PerChunk: LongWord;
+  Block: QWord;
+  LastBlock: QWord;
+  ChunkIndex: QWord;
+  ChunkFirst: QWord;
+  ChunkEnd: QWord;
+  Covered: Boolean;
+  Chunk: PByte;
+  Piece: QWord;
+begin
+  Overlay := PBlockOverlay(Device^.Overlay);
+  PerChunk := BlocksPerChunk(Device);
+  Result := True;
+  LockOverlay(Overlay);
+  Block := FirstBlock;
+  LastBlock := FirstBlock + BlockCount;
+  while Block < LastBlock do
+  begin
+    ChunkIndex := Block div PerChunk;
+    ChunkFirst := ChunkIndex * PerChunk;
+    ChunkEnd := ChunkFirst + PerChunk;
+    if ChunkEnd > LastBlock then
+      Piece := LastBlock - Block
+    else
+      Piece := ChunkEnd - Block;
+    Covered := (Block = ChunkFirst) and (Piece = PerChunk);
+    Chunk := ChunkForWrite(Device, ChunkIndex, Covered);
+    if Chunk = nil then
+    begin
+      Result := False;
+      Break;
+    end;
+    CopyMemory(Chunk + (Block - ChunkFirst) * Device^.BlockSize, Buffer + (Block - FirstBlock) * Device^.BlockSize,
+      Piece * Device^.BlockSize);
+    Block := Block + Piece;
+  end;
+  UnlockOverlay(Overlay);
+end;
+
+function AttachMemoryOverlay(Device: PBlockDevice): Boolean;
+var
+  Overlay: PBlockOverlay;
+begin
+  if Device^.Overlay <> nil then
+    Exit(True);
+  if (Device^.BlockSize = 0) or (Device^.BlockSize > OverlayChunkBytes) or
+     (OverlayChunkBytes mod Device^.BlockSize <> 0) then
+    Exit(False);
+  Overlay := CreateBlockOverlay;
+  if Overlay = nil then
+    Exit(False);
+  Device^.Overlay := Overlay;
+  Result := True;
+end;
+
+function BlockDeviceHasOverlay(Device: PBlockDevice): Boolean;
+begin
+  Result := Device^.Overlay <> nil;
+end;
+
+function BlockDeviceOverlayBytes(Device: PBlockDevice): QWord;
+begin
+  if Device^.Overlay = nil then
+    Result := 0
+  else
+    Result := OverlayBytesUsed(PBlockOverlay(Device^.Overlay));
+end;
+
+{ --- Reading and writing ------------------------------------------------------- }
+
 function ReadBlocks(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
   Buffer: Pointer): Boolean;
 begin
   if not RangeIsValid(Device, FirstBlock, BlockCount) or BlockDeviceIsRemoved(Device) then
     Exit(False);
 
-  if Device^.Parent <> nil then
-    Result := ReadBlocks(Device^.Parent, Device^.FirstBlockOnParent + FirstBlock, BlockCount, Buffer)
+  if Device^.Overlay <> nil then
+    Result := ReadThroughOverlay(Device, FirstBlock, BlockCount, Buffer)
   else
-    Result := TransferBlocks(Device, IoFunctionRead, FirstBlock, BlockCount, Buffer);
+    Result := ReadBlocksBelow(Device, FirstBlock, BlockCount, Buffer);
 end;
 
 function WriteBlocks(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
@@ -381,7 +570,9 @@ begin
      BlockDeviceIsRemoved(Device) then
     Exit(False);
 
-  if Device^.Parent <> nil then
+  if Device^.Overlay <> nil then
+    Result := WriteThroughOverlay(Device, FirstBlock, BlockCount, Buffer)
+  else if Device^.Parent <> nil then
     Result := WriteBlocks(Device^.Parent, Device^.FirstBlockOnParent + FirstBlock, BlockCount, Buffer)
   else
     Result := TransferBlocks(Device, IoFunctionWrite, FirstBlock, BlockCount, Buffer);
@@ -400,7 +591,21 @@ begin
       Exit(False);
   if BlockDeviceIsReadOnly(Device) or BlockDeviceIsRemoved(Device) then
     Exit(False);
-  { Partitions forward to their disk, shifted. }
+  { Partitions forward to their disk, shifted; an overlay on the way
+    takes the writes one by one. }
+  Disk := Device;
+  while Disk <> nil do
+  begin
+    if Disk^.Overlay <> nil then
+    begin
+      Result := True;
+      for Index := 0 to Count - 1 do
+        if not WriteBlocks(Device, Writes[Index].FirstBlock, Writes[Index].BlockCount, Writes[Index].Buffer) then
+          Result := False;
+      Exit;
+    end;
+    Disk := Disk^.Parent;
+  end;
   Disk := Device;
   Shift := 0;
   while Disk^.Parent <> nil do
@@ -442,6 +647,8 @@ var
   Request: TIoRequest;
   Status: LongInt;
 begin
+  if Device^.Overlay <> nil then
+    Exit(not BlockDeviceIsRemoved(Device));
   if Device^.Parent <> nil then
     Exit(FlushBlockDevice(Device^.Parent));
   if Device^.StorageDevice = nil then
@@ -500,7 +707,9 @@ end;
 
 function BlockDeviceSupportsDiscard(Device: PBlockDevice): Boolean;
 begin
-  if Device^.Parent <> nil then
+  if Device^.Overlay <> nil then
+    Result := False
+  else if Device^.Parent <> nil then
     Result := BlockDeviceSupportsDiscard(Device^.Parent)
   else
     Result := Device^.SupportsDiscard and (Device^.StorageDevice <> nil);
@@ -513,7 +722,9 @@ end;
 
 function BlockDeviceIsReadOnly(Device: PBlockDevice): Boolean;
 begin
-  if Device^.Parent <> nil then
+  if Device^.Overlay <> nil then
+    Result := False
+  else if Device^.Parent <> nil then
     Result := BlockDeviceIsReadOnly(Device^.Parent)
   else
     Result := Device^.WriteProtected;

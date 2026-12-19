@@ -80,6 +80,9 @@ type
     CanDiscard: Boolean;
     { A mounted volume is on it (a disk: on one of its partitions). }
     IsInUse: Boolean;
+    { The live system's medium (kernel option live): not a place to
+      install to. }
+    IsLiveMedium: Boolean;
   end;
   TDiskInformationArray = array of TDiskInformation;
 
@@ -171,6 +174,7 @@ begin
   Information.IsReadOnly := (Raw.Flags and DiskFlagReadOnly) <> 0;
   Information.CanDiscard := (Raw.Flags and DiskFlagDiscard) <> 0;
   Information.IsInUse := (Raw.Flags and DiskFlagInUse) <> 0;
+  Information.IsLiveMedium := (Raw.Flags and DiskFlagLiveMedium) <> 0;
 end;
 
 function DescribeHandle(Handle: Int64; out Information: TDiskInformation): LongInt;

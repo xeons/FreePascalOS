@@ -65,6 +65,10 @@ const
   { A mounted volume lives on the device (or, for a whole disk, on one
     of its partitions). }
   DiskFlagInUse = $10;
+  { The live system's medium (kernel option live) or a partition of it:
+    its writes go to memory. An installer does not offer it as a
+    target. }
+  DiskFlagLiveMedium = $20;
 
   DiskModelCapacity = 48;
 

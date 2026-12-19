@@ -47,7 +47,9 @@
   (Desktop/Wallpaper), so a desktop started without -w shows the one
   chosen last. Its settings are taken at once when they change while it
   runs (Desktop.Settings, Desktop.TaskbarSettings): the clock's format,
-  the wallpaper, a new time zone and the taskbar's options.
+  the wallpaper, a new time zone and the taskbar's options. Once ready it
+  starts the programs Desktop/StartupPrograms names
+  (Desktop.StartupPrograms).
 
   Prints what happens, a line each:
 
@@ -137,7 +139,8 @@ uses
   Desktop.Wallpaper,
   Desktop.Report,
   Desktop.Shell,
-  Desktop.Settings;
+  Desktop.Settings,
+  Desktop.StartupPrograms;
 
 const
   Usage = 'Usage: desktop [-w IMAGE]'#10 +
@@ -191,6 +194,7 @@ begin
   QuitWhenLastWindowCloses := False;
   Shell := TShell.Create;
   Say('desktop: ready');
+  StartStartupPrograms;
   RunMessageLoop;
   Shell.Free;
 end.

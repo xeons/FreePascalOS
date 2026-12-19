@@ -28,7 +28,8 @@
 #      and from <usb-files-directory> options.txt and menu.txt (the boot
 #      menu: normal, safe graphics, text mode, hardware report, ...);
 #      \FreePascalOS\reports is where hwreport puts its reports.
-#   2  the system volume (ext4, label FPOSROOT) of <system-disk-image>,
+#   2  the system volume (ext4, label FPOSROOT; USB_SYSTEM_PARTITION_NAME
+#      names the partition) of <system-disk-image>,
 #      grown to fill the rest of USB_IMAGE_MIB (7400) MiB: room for the
 #      boot logs (/var/log/boot-N.log), reports, packages (the JDK takes
 #      about 270 MiB) and whatever is tried there. 7400 MiB fits any
@@ -48,6 +49,8 @@ output_image="$4"
 
 esp_mib=${USB_ESP_MIB:-256}
 image_mib=${USB_IMAGE_MIB:-7400}
+# The system partition's GPT name (the installer image's is FPOSLIVE).
+system_partition_name=${USB_SYSTEM_PARTITION_NAME:-FPOSROOT}
 sector_size=512
 first_partition_sector=2048          # 1 MiB, the usual alignment
 efi_system_partition_type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
@@ -106,7 +109,7 @@ truncate -s "${total_mib}M" "$output_image"
 sfdisk --quiet "$output_image" <<EOF
 label: gpt
 start=${first_partition_sector}, size=${esp_mib}MiB, type=${efi_system_partition_type}, name="EFI System"
-start=${system_first_sector}, size=${system_mib}MiB, type=${linux_file_system_type}, name="FPOSROOT"
+start=${system_first_sector}, size=${system_mib}MiB, type=${linux_file_system_type}, name="${system_partition_name}"
 EOF
 dd if="$esp_partition" of="$output_image" bs=1M seek=1 conv=notrunc,sparse status=none
 dd if="$system_partition" of="$output_image" bs=$sector_size seek="$system_first_sector" \

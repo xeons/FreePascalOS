@@ -75,6 +75,7 @@ uses
   Sys.KeyboardLayoutFormat,
   Sys.KeyboardLayoutTables,
   Sys.KeyboardLayoutFiles,
+  Sys.FirstBoot,
   Sys.Libraries,
   Sys.Information,
   Sys.FileWatches,

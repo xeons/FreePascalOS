@@ -81,6 +81,8 @@ architecture, `build/toolchain/` for compilers); `make clean` removes it.
 | `make test-disk` | `build/amd64/test-disk.img`: a disk with a partition of every supported file system | used by `make run` and the tests |
 | `make image` | `build/amd64/FreePascalOS.img`: a GPT disk with one EFI partition | the loader and kernel only |
 | `make usb-image` | `build/amd64/usb.img`: a bootable stick for real PCs | boot menu, system volume, room for logs; see [Real hardware](#real-hardware) |
+| `make installer-image` | `build/amd64/installer.img`: the installer image, a stick that runs a live system | writes only to memory, leaves the machine's disks alone, starts the installer; see [Installer image](architecture/installer-image.md) |
+| `make system-disk FIRST_BOOT=yes` | the system disk with the first-boot marker | the system asks for the language, time zone, keyboard, first user, computer name and network at its first boot |
 
 `make -j8` (or more) parallelizes the kernel and host tools;
 `make userland` parallelizes itself. Incremental builds work: units whose
@@ -124,6 +126,11 @@ make fs-stress-test      # not part of make test: every file system format under
                          # load on AHCI, virtio-blk and NVMe, a reboot, a crash,
                          # then the host's fsck (FS_STRESS_ONLY, FS_STRESS_SECONDS,
                          # FS_STRESS_SEED; docs/architecture/file-systems.md)
+make keyboard-layout-test        # the layout files read and resolved on the host
+make keyboard-layout-qemu-test   # keys sent to QEMU in several layouts
+make installer-image-test        # the installer image booted from a USB disk:
+                                 # live session, memory-only writes, text mode,
+                                 # first-boot setup
 ```
 
 `make test` runs, in order:
@@ -314,7 +321,7 @@ same steps a developer's machine takes (`scripts/ci/`):
 | Workflow | When | What |
 |----------|------|------|
 | Build (`.github/workflows/build.yml`) | every push to `master`, every pull request, or by hand | the loader, kernel, userland, system and test disks; then a boot under QEMU (KVM) running coretest; the USB image is kept a week as the run's artifact |
-| Release (`.github/workflows/release.yml`) | by hand only: Actions, Release, Run workflow | the same with everything a release carries (the C toolchain and C ports, Wi-Fi and graphics firmware, the content blocker's lists, the PDF CMaps); then a **draft** release `vX.Y.Z` with `FreePascalOS-X.Y.Z-amd64-usb.img.xz` and `SHA256SUMS` |
+| Release (`.github/workflows/release.yml`) | by hand only: Actions, Release, Run workflow | the same with everything a release carries (the C toolchain and C ports, Wi-Fi and graphics firmware, the content blocker's lists, the PDF CMaps); and a live boot of the installer image; then a **draft** release `vX.Y.Z` with `FreePascalOS-X.Y.Z-amd64-usb.img.xz`, `FreePascalOS-X.Y.Z-amd64-installer.img.xz` and `SHA256SUMS` |
 
 The full `make test` takes hours and stays on developers' machines; run
 it before a release. The same container build runs locally, with docker

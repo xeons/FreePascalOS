@@ -76,6 +76,7 @@ uses
   Io.InputEvents,
   Io.Gamepads,
   Io.PciMessageInterrupts,
+  Io.LiveMedium,
   Firmware.Acpi,
   Io.Pci,
   Memory.Layout,
@@ -310,6 +311,8 @@ begin
   InitializePartitionRescan;
 
   InitializeFileSystems;
+  { A live system's volume writes to memory from the start. }
+  PrepareLiveMedium;
   MountAllVolumes;
   { Firmware drivers asked for comes from /lib/firmware on the system
     volume, now mounted. }

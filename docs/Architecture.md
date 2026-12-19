@@ -1297,6 +1297,20 @@ The USB image, boot options and logs for real machines
   - The hardware report ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Graphics firmware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
 
+### [Installer image](architecture/installer-image.md)
+
+- [The image](architecture/installer-image.md#the-image)
+  - [ISO](architecture/installer-image.md#iso)
+  - [Raspberry Pi](architecture/installer-image.md#raspberry-pi)
+- [Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel)
+  - Writes go to memory ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
+  - The machine's disks are not mounted ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
+  - The system volume is the live one ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
+- [The live session](architecture/installer-image.md#the-live-session)
+- [For the installer](architecture/installer-image.md#for-the-installer)
+- [First boot of a preinstalled system](architecture/installer-image.md#first-boot-of-a-preinstalled-system)
+- [The test](architecture/installer-image.md#the-test)
+
 ### [Content blocking](architecture/content-blocking.md)
 
 the browser's content blocker (uBlock Origin's filters): libcontentblocking, filter images, fetch and style hooks, bundled lists

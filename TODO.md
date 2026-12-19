@@ -3704,9 +3704,24 @@ in the order they would be built:
 
 ## Planned: installer image
 
-- [ ] A bootable installer image (UEFI, hybrid ISO + USB image; an SD
-      image for the Raspberry Pi) running a live session with the
-      installer program, and a text-mode fallback.
+- [x] The installer image (`make installer-image`, build/ARCH/installer.img):
+      a UEFI USB image whose system volume (FPOSLIVE) runs a live session,
+      the kernel option `live` sending every write to the medium into
+      memory (Io.BlockOverlay, Io.LiveMedium) and leaving the machine's
+      disks unmounted; the live user logged in by itself, the installer
+      started by the desktop (Desktop/StartupPrograms, `liveinstaller`)
+      and an "Install FreePascalOS" icon; a text mode whose console
+      offers `setup`; the image.list packages and the ESP files kept on
+      it for the installer; xz-compressed in the releases with a
+      checksum; `make installer-image-test` (docs/architecture/installer-image.md)
+- [ ] Installer image leftovers: a hybrid ISO (needs xorriso or a
+      native El Torito writer: the build host has neither; the USB image
+      boots from DVD-sized sticks), an SD image for the Raspberry Pi
+      (`make pi5-sd-image`'s boot partition with an AArch64 live volume
+      as its system image and `live` in cmdline.txt), an AArch64 build of the image, the
+      overlay's pages given back when files are deleted (discard into
+      the overlay), and copying the live medium to memory whole (`toram`)
+      so the stick can be pulled.
 - [ ] Steps: language, region and time zone, keyboard layout (with a test
       field), network (optional; for package repositories and time),
       disk setup (guided "erase disk" and manual partitioning: GPT
@@ -3765,14 +3780,27 @@ in the order they would be built:
       SetTime, ResetSystem, QueryVariableInfo for the variable store's
       free space), a scripted AArch64 bootentries test (QEMU_EFI with a
       writable variable store; checked by hand with init=/bin/bootentries).
-- [ ] A keyboard layout system (layouts as data files, a setting,
-      switching in the display server and the console).
+- [x] A keyboard layout system: 36 layouts as data files from
+      xkeyboard-config, four levels, dead keys, a setting with a switch
+      list and switching keys for the console and the display server,
+      the `keyboard` command, the Control Panel page, the taskbar
+      indicator, the installer's functions in Configuration.KeyboardSettings
+      (docs/architecture/keyboard-layouts.md)
 - [ ] Partitioning leftovers: writing MBR logical partitions (read only
       now), hybrid MBRs, freeing the partition objects a rescan drops
       (kept allocated, as for removed disks), checking against sgdisk
       (not installed on the build host; the tests run it when it is).
-- [ ] First-boot setup for preinstalled images (the same steps without
-      disk setup), and an "upgrade an existing installation" path.
+- [x] First-boot setup for preinstalled images: the marker
+      /etc/firstboot (`make system-disk FIRST_BOOT=yes`, `MarkFirstBoot`)
+      or the kernel option `firstboot`; `firstboot` asks for the language,
+      time zone, keyboard, first user, computer name and network (or reads
+      `--answers FILE`) and removes the marker; login runs it on a text
+      console, the session manager runs `installer --first-boot` (or a
+      terminal with `firstboot --text`) before the login window
+      (Sys.FirstBoot, Session.FirstBoot)
+- [ ] The installer's own first-boot mode (`installer --first-boot`, the
+      graphical steps without disk setup), and an "upgrade an existing
+      installation" path.
 - [ ] Tests: a scripted install in QEMU onto an empty virtual disk
       (guided and manual), then booting the installed system and checking
       the user, settings and boot entry.

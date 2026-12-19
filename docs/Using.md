@@ -64,6 +64,8 @@ USB stick's boot menu adds more per choice. The full list is in
 | `root=VOLUME` | the system volume |
 | `processors=N` | use at most N processors |
 | `keymap=LAYOUT` | the keyboard layout when none is kept (`keyboard list` names them) |
+| `live` | a live system (the installer image's): writes to its medium go to memory, the machine's disks are not mounted by themselves |
+| `firstboot` | ask the first-boot questions (language, time zone, keyboard, user, computer name, network) as if the system were new |
 | `gpu=safe`, `gpu.only=amdgpu\|intel`, `gpu.disable=amdgpu,intel` | which graphics drivers start |
 | `heapchecks`, `heapchecks=fill` | heap checking (below) |
 | `netlog=ADDRESS` | send the kernel log to `scripts/netlog.py` on that machine |

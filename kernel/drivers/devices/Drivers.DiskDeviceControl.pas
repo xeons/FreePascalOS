@@ -40,6 +40,7 @@ uses
   Abi.SystemCalls,
   Io.BlockDevice,
   Io.DiskUse,
+  Io.LiveMedium,
   Io.PartitionRescan,
   Drivers.DiskDevices;
 
@@ -70,6 +71,8 @@ begin
     Information^.Flags := Information^.Flags or DiskFlagDiscard;
   if RangeTouchesMountedVolume(Disk, 0, Disk^.BlockCount) then
     Information^.Flags := Information^.Flags or DiskFlagInUse;
+  if BlockDeviceIsLiveMedium(Disk) then
+    Information^.Flags := Information^.Flags or DiskFlagLiveMedium;
   Request.Information := 0;
   Result := ErrorNone;
 end;
