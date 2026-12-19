@@ -30,6 +30,8 @@
 #                  libsystem <- libcryptography <- libtls (TLS 1.3 and 1.2 client; wget)
 #                  libsystem <- libcompression (deflate, zlib, gzip; brotli, zstd)
 #                  libcompression <- libarchive (zip, tar, tar.gz; the file manager)
+#                  libsystem <- libformatting (making ext4, FAT and exFAT file
+#                  systems, resize bounds; mkfs, the installer)
 #                  libsystem <- libxml (XML: reader, SAX, DOM, writer, C14N, XPath; xmltool)
 #                  libsystem <- libcryptography <- libssh (SSH; sshd, ssh)
 #                  libtls, libcompression <- libhttp (URLs, HTTP/1.1 and HTTP/2; wget)
@@ -140,6 +142,7 @@ TLS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/tls
 IMAGE_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/image
 COMPRESSION_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/compression
 ARCHIVE_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/archive
+FORMATTING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/formatting
 XML_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/xml
 SSH_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/ssh
 QUIC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/quic
@@ -176,6 +179,7 @@ TLS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libtls.so
 IMAGE_LIBRARY := $(USER_LIBRARY_OUTPUT)/libimage.so
 COMPRESSION_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcompression.so
 ARCHIVE_LIBRARY := $(USER_LIBRARY_OUTPUT)/libarchive.so
+FORMATTING_LIBRARY := $(USER_LIBRARY_OUTPUT)/libformatting.so
 XML_LIBRARY := $(USER_LIBRARY_OUTPUT)/libxml.so
 SSH_LIBRARY := $(USER_LIBRARY_OUTPUT)/libssh.so
 QUIC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libquic.so
@@ -325,7 +329,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP) $(TIME_ZONE_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -781,6 +785,17 @@ $(ARCHIVE_LIBRARY): $(COMPRESSION_LIBRARY) $(wildcard userland/lib/archive/*.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libarchive.so -o $@ \
 		$(ARCHIVE_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lcompression -lsystem
 
+# libformatting: making ext4, FAT12/16/32 and exFAT file systems on a
+# disk, a partition or an image file, and how far a volume could shrink
+# or grow (mkfs; the installer).
+$(FORMATTING_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/formatting/*.pas)
+	@rm -rf $(FORMATTING_LIBRARY_OBJECTS)
+	@mkdir -p $(FORMATTING_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/formatting \
+		-FU$(FORMATTING_LIBRARY_OBJECTS) userland/lib/formatting/Formatting.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libformatting.so -o $@ \
+		$(FORMATTING_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+
 # libxml: XML 1.0 and Namespaces in XML (a pull reader, SAX and a DOM
 # over one parser; push parsing, encodings, DTDs and validation, limits
 # against hostile documents), a streaming writer, Canonical XML and
@@ -994,6 +1009,11 @@ $(QUIC_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lquic -lhttp -ltls -lcompression
 $(QUIC_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(QUIC_LIBRARY_OBJECTS) -Fu$(HTTP_LIBRARY_OBJECTS) -Fu$(TLS_LIBRARY_OBJECTS) \
 	-Fu$(COMPRESSION_LIBRARY_OBJECTS)
 $(QUIC_PROGRAMS): $(QUIC_LIBRARY)
+# mkfs makes file systems through libformatting.
+FORMATTING_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,mkfs)
+$(FORMATTING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lformatting
+$(FORMATTING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(FORMATTING_LIBRARY_OBJECTS)
+$(FORMATTING_PROGRAMS): $(FORMATTING_LIBRARY)
 # pkg installs packages (tar.zst, read by libarchive) and fetches
 # repositories through libhttp; its units are in userland/commands/pkg.
 PKG_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,pkg)

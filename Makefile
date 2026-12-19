@@ -92,6 +92,14 @@
 #                   decompress what it compresses
 #   make archive-test  Check libarchive on the host: zip and tar files made by
 #                   Python read, and the zips it writes checked by Python's zipfile
+#   make formatting-test  Check libformatting (mkfs) on the host: ext4, FAT and
+#                   exFAT images of several sizes checked by e2fsck, fsck.fat,
+#                   fsck.exfat, debugfs and mtools; resize2fs to its bounds
+#   make boot-entries-test  Check Sys.LoadOptions (bootentries) on the host: UEFI
+#                   load options, device paths and BootOrder against the specification
+#   make formatting-qemu-test  mkfs in the system, mounted by its drivers (KVM)
+#   make firmware-variables-qemu-test  bootentries in the system on OVMF: an entry
+#                   made, kept by the firmware across a reboot and booted
 #   make ports-test Check the ports tool (scripts/ports.py) on the host: port.toml and
 #                   its schema, licences, dependencies, patches, packages, repositories,
 #                   whole builds in a tree of its own (Python unittest)
@@ -290,7 +298,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/memory kernel/memory/$(ARCH) \
 	kernel/objects \
 	kernel/processes kernel/processes/$(ARCH) \
-	kernel/firmware \
+	kernel/firmware kernel/firmware/$(ARCH) \
 	kernel/io \
 	kernel/power \
 	kernel/network \
@@ -337,7 +345,7 @@ LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
-	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test \
+	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test formatting-test boot-entries-test formatting-qemu-test firmware-variables-qemu-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
 all: esp
@@ -747,7 +755,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test formatting-test boot-entries-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -764,6 +772,8 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-wireless.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-sharing.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-logging.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-formatting.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-firmware-variables.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -2219,6 +2229,55 @@ archive-test: $(ARCHIVE_TEST) $(ARCHIVE_FIXTURES)/manifest.txt
 	@python3 -I tools/ArchiveTest/check-written.py $(ARCHIVE_SAMPLES) > build/tools/archive-written.out || \
 		{ cat build/tools/archive-written.out; echo "ARCHIVE TEST FAILED (Python's zipfile disagrees with what was written)"; exit 1; }
 	@echo "ARCHIVE TEST PASSED: $$(tail -n 1 build/tools/archive-test.out | cut -d ' ' -f 3-); $$(tail -n 1 build/tools/archive-written.out)"
+
+# libformatting (mkfs) builds for the host: check-images.py has it make
+# ext4, FAT and exFAT images of several sizes and checks each with the
+# other systems' own tools (e2fsck, fsck.fat, fsck.exfat, debugfs,
+# mtools; resize2fs to the bounds it gives), none of them mounted.
+FORMATTING_TEST := build/tools/FormattingTest
+FORMATTING_TEST_UNITS := build/tools/formatting-test-units
+FORMATTING_TEST_SOURCES := tools/FormattingTest/FormattingTest.pas \
+	$(filter-out %/Formatting.Contents.pas,$(wildcard userland/lib/formatting/*.pas))
+
+$(FORMATTING_TEST): $(FORMATTING_TEST_SOURCES)
+	@mkdir -p $(FORMATTING_TEST_UNITS)
+	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fuuserland/lib/formatting -FU$(FORMATTING_TEST_UNITS) -o$@ \
+		tools/FormattingTest/FormattingTest.pas
+
+formatting-test: $(FORMATTING_TEST)
+	@$(FORMATTING_TEST) units > build/tools/formatting-units.out || \
+		{ grep FAIL build/tools/formatting-units.out; echo "FORMATTING TEST FAILED (build/tools/formatting-units.out)"; exit 1; }
+	@python3 -I tools/FormattingTest/check-images.py $(FORMATTING_TEST) build/tools/formatting-images \
+		> build/tools/formatting-test.out || \
+		{ cat build/tools/formatting-test.out; echo "FORMATTING TEST FAILED"; exit 1; }
+	@echo "FORMATTING TEST PASSED: $$(tail -n 1 build/tools/formatting-test.out)"
+
+# Sys.LoadOptions, the UEFI boot entries bootentries reads and writes,
+# on the host.
+BOOT_ENTRIES_TEST := build/tools/BootEntriesTest
+BOOT_ENTRIES_TEST_UNITS := build/tools/boot-entries-units
+
+$(BOOT_ENTRIES_TEST): tools/BootEntriesTest/BootEntriesTest.pas userland/lib/system/Sys.LoadOptions.pas \
+		userland/lib/system/Sys.FirmwareGuids.pas
+	@mkdir -p $(BOOT_ENTRIES_TEST_UNITS)
+	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fuuserland/lib/system -FU$(BOOT_ENTRIES_TEST_UNITS) -o$@ $<
+
+boot-entries-test: $(BOOT_ENTRIES_TEST)
+	@$(BOOT_ENTRIES_TEST) > build/tools/boot-entries-test.out || \
+		{ grep FAIL build/tools/boot-entries-test.out; echo "BOOT ENTRIES TEST FAILED"; exit 1; }
+	@echo "BOOT ENTRIES TEST PASSED"
+
+# mkfs in the system: an image file and a blank disk made ext4, FAT32
+# and exFAT, mounted by the system's own drivers, files written and read
+# back; also run by make test.
+formatting-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-formatting.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# UEFI variables in the system on OVMF with a writable variable store:
+# bootentries lists the entries, makes one for the system's loader, the
+# firmware keeps it across a reboot and boots it; also run by make test.
+firmware-variables-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-firmware-variables.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The whole-buffer decoders the kernel unpacks a compressed RAM disk
 # with (xz/LZMA2 and gzip, userland/lib/compression), on the host, over
