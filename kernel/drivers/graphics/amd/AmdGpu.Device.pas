@@ -55,6 +55,7 @@ const
   MaximumAmdDisplayPipes = MaximumAmdDcnPipes;
   { Bridges between a GPU and its host bridge (root port, switch ports). }
   MaximumAmdUpstreamBridges = 6;
+  MaximumAmdSinks = 6;
 
 type
   TAmdOptions = record
@@ -114,6 +115,17 @@ type
   end;
 
   PAmdGpu = ^TAmdGpu;
+  { A DisplayPort or eDP sink an AUX engine answered for. }
+  TAmdSink = record
+    AuxEngine: LongInt;
+    Caps: array[0..15] of Byte;
+    IsEdp: Boolean;
+    { eDP registers 700h-703h (the backlight's DPCD control). }
+    EdpCaps: array[0..3] of Byte;
+    Edid: array[0..127] of Byte;
+    HasEdid: Boolean;
+  end;
+
   TAmdGpu = record
     Pci: PPciDevice;
     { The function's place in Io.Pci's list (for Io.PciSizes). }
@@ -208,6 +220,11 @@ type
 
     Pipes: array[0..MaximumAmdDisplayPipes - 1] of TAmdPipeState;
     PipeCount: LongInt;
+    { The sinks the AUX engines found (AmdGpu.Panel), the eDP panel's
+      index among them (-1: none). }
+    Sinks: array[0..MaximumAmdSinks - 1] of TAmdSink;
+    SinkCount: LongInt;
+    PanelSink: LongInt;
 
     { The stage the bring-up reached, and why it stopped. }
     StageReached: LongInt;

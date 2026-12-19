@@ -102,6 +102,7 @@ uses
   Io.Dma,
   Debug.Output,
   Drivers.GraphicsOptions,
+  Drivers.Edid,
   Graphics.RangeAllocator,
   Graphics.KmsState,
   Graphics.KmsObjects,
@@ -340,6 +341,45 @@ begin
   Result.VRefresh := Refresh;
 end;
 
+{ The sink (AmdGpu.Panel) whose EDID's preferred mode is the pipe's
+  size: the eDP panel first; -1 if none. }
+function SinkOfPipe(Gpu: PAmdGpu; Pipe: LongInt): LongInt;
+var
+  Index: LongInt;
+  Size: TEdidSize;
+begin
+  Result := -1;
+  for Index := 0 to Gpu^.SinkCount - 1 do
+    if Gpu^.Sinks[Index].HasEdid and ParseEdid(@Gpu^.Sinks[Index].Edid[0], Size) and
+       (Size.PreferredWidth = Gpu^.Pipes[Pipe].Width) and (Size.PreferredHeight = Gpu^.Pipes[Pipe].Height) then
+      if (Result < 0) or Gpu^.Sinks[Index].IsEdp then
+        Result := Index;
+end;
+
+{ The EDID's first detailed timing, when it is the mode the timing
+  generator runs (same size and totals): its exact clock and syncs. }
+procedure TakeEdidTiming(const Sink: TAmdSink; var Mode: TDrmModeModeinfo);
+var
+  Timing: TEdidDetailedTiming;
+  HorizontalTotal: LongWord;
+  VerticalTotal: LongWord;
+begin
+  if not ReadEdidDetailedTiming(@Sink.Edid[0], 0, Timing) or Timing.Interlaced then
+    Exit;
+  HorizontalTotal := Timing.HorizontalActive + Timing.HorizontalBlank;
+  VerticalTotal := Timing.VerticalActive + Timing.VerticalBlank;
+  if (Timing.HorizontalActive <> Mode.HDisplay) or (Timing.VerticalActive <> Mode.VDisplay) or
+     (HorizontalTotal <> Mode.HTotal) or (VerticalTotal <> Mode.VTotal) then
+    Exit;
+  Mode.Clock := Timing.ClockKilohertz;
+  Mode.HSyncStart := Timing.HorizontalActive + Timing.HorizontalSyncOffset;
+  Mode.HSyncEnd := Mode.HSyncStart + Timing.HorizontalSyncWidth;
+  Mode.VSyncStart := Timing.VerticalActive + Timing.VerticalSyncOffset;
+  Mode.VSyncEnd := Mode.VSyncStart + Timing.VerticalSyncWidth;
+  Mode.VRefresh := LongWord((QWord(Timing.ClockKilohertz) * 1000 + QWord(HorizontalTotal) * VerticalTotal div 2) div
+    (QWord(HorizontalTotal) * VerticalTotal));
+end;
+
 procedure DescribeDevice(Kms: PAmdKms);
 var
   Graphics: PGraphicsDevice;
@@ -378,6 +418,8 @@ var
   Encoder: LongInt;
   Connector: LongInt;
   Modes: array[0..0] of TDrmModeModeinfo;
+  Sink: LongInt;
+  Size: TEdidSize;
 begin
   Graphics := @Kms^.Graphics;
   Entry := @Kms^.Pipes[Kms^.PipeCount];
@@ -387,10 +429,28 @@ begin
     Exit;
   Entry^.PrimaryPlane := AddKmsPlane(Graphics, KmsPlanePrimary, LongWord(1) shl Entry^.Crtc, Formats, False);
   Encoder := AddKmsEncoder(Graphics, DrmModeEncoderTmds, LongWord(1) shl Entry^.Crtc);
-  Connector := AddKmsConnector(Graphics, DrmModeConnectorUnknown, Encoder);
   Entry^.Mode := FirmwareMode(Kms^.Gpu, Pipe);
   Modes[0] := Entry^.Mode;
-  SetKmsConnectorModes(Graphics, Connector, DrmConnectionConnected, Modes, 0, 0, nil, 0);
+  Sink := SinkOfPipe(Kms^.Gpu, Pipe);
+  if Sink < 0 then
+  begin
+    Connector := AddKmsConnector(Graphics, DrmModeConnectorUnknown, Encoder);
+    SetKmsConnectorModes(Graphics, Connector, DrmConnectionConnected, Modes, 0, 0, nil, 0);
+  end
+  else
+  begin
+    { The panel or monitor the AUX engines found: its kind, its EDID
+      (programs see the panel's name and size) and its exact timing. }
+    if Kms^.Gpu^.Sinks[Sink].IsEdp then
+      Connector := AddKmsConnector(Graphics, DrmModeConnectorEdp, Encoder)
+    else
+      Connector := AddKmsConnector(Graphics, DrmModeConnectorDisplayPort, Encoder);
+    TakeEdidTiming(Kms^.Gpu^.Sinks[Sink], Entry^.Mode);
+    Modes[0] := Entry^.Mode;
+    ParseEdid(@Kms^.Gpu^.Sinks[Sink].Edid[0], Size);
+    SetKmsConnectorModes(Graphics, Connector, DrmConnectionConnected, Modes, Size.WidthMillimetres,
+      Size.HeightMillimetres, @Kms^.Gpu^.Sinks[Sink].Edid[0], Length(Kms^.Gpu^.Sinks[Sink].Edid));
+  end;
   Entry^.ShownAddress := Kms^.Gpu^.Pipes[Pipe].SurfaceAddress;
   Entry^.ShownPitchPixels := Kms^.Gpu^.Pipes[Pipe].Pitch;
   Inc(Kms^.PipeCount);

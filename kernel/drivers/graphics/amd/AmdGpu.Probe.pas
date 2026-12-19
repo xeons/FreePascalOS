@@ -82,6 +82,7 @@ uses
   AmdGpu.Log,
   AmdGpu.PciPath,
   AmdGpu.PlatformPower,
+  AmdGpu.Panel,
   AmdGpu.Identify,
   AmdGpu.Common,
   AmdGpu.Psp,
@@ -345,6 +346,9 @@ begin
     Exit;
   end;
   AmdAnnounceStep(Gpu, 'stage 7 (display): the GOP''s pipes as a KMS device');
+  { The panel and monitors behind the AUX engines: their kinds, EDIDs and
+    backlight control. }
+  FindAmdSinks(Gpu);
   if (Gpu^.VramWindow = nil) and (AmdLitPipeCount(Gpu) > 0) and not OpenVramWindow(Gpu) then
   begin
     SayFailed(Gpu, AmdStageDisplay);

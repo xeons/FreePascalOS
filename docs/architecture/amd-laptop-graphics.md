@@ -101,19 +101,46 @@ VCN 4.0.2; no secure OS or SMU file (the processor's PSP and SMU run
 them). `scripts/gpu-firmware.list` fetches them.
 
 The bus interface, interrupts, PSP, SMU and memory stages (2 to 6)
-belong to the platform on an integrated GPU and are not run. The
-display stage takes the eDP pipe the GOP lit the same way as on a
-discrete card (`AmdGpu.Kms`: surface flips on the lit pipe, DMCUB left
-as the firmware started it), after checking that the console's offset
-in BAR 0 is the lit pipe's surface (`ConsoleMatchesPipes`: else BAR 0
-does not map the carve-out from its start and the display is left
-alone). The menu's "AMD graphics: the firmware's display as KMS"
-(`gpu.only=amdgpu amdgpu.stage=7`) tries it.
+belong to the platform on an integrated GPU and are not run.
 
-Not done (TODO.md): loading DMCUB and PSP 13.0.4's parts the driver
-would need to set modes itself, eDP link training and panel power
-sequencing, the backlight (ATIF, ABM or `_BCM`), USB-C DisplayPort
-outputs, posting an unposted discrete GPU.
+**VRAM is the carve-out.** An integrated GPU's "VRAM" is memory the
+firmware set aside; MMHUB's MC_VM_FB_OFFSET says where it is physically
+(MMHUB 3.0.1 on Phoenix), and the driver reaches it there
+(`VramCpuPhysical`, as Linux's `gmc.aper_base` on x86 APUs), not
+through BAR 0: the VRAM window, KMS buffers and the console's place
+(`AmdVramOffsetOf`: through BAR 0 or the carve-out) all use it.
+
+**The sinks.** The display stage first asks each of DCN 3.1.4's five
+AUX engines (`AmdGpu.DisplayAux`, translated from DC's `dce_aux.c`:
+the arbiter taken for software unless DMCUB holds it, the request's
+bytes into the engine's buffer, deferred replies sent again) for the
+DPCD's receiver capabilities (`AmdGpu.Panel`); an engine that answers
+has a sink, whose EDID is read over I2C over AUX. A sink whose
+`EDP_CONFIGURATION_CAP` is set is the panel; its eDP registers (700h)
+say whether its backlight is set through the DPCD (eDP 1.4's 720h-723h:
+`SetAmdPanelBrightness`) or by the PWM pin, which on DCN 3.1 only
+DMCUB drives. The log says each sink's DPCD revision, lanes, rate,
+EDID size and backlight control. The AUX messages and the DPCD's
+layouts are pure (`AmdGpu.DpMessages`).
+
+**KMS.** The display stage takes the pipes the GOP lit as on a
+discrete card (`AmdGpu.Kms`: surface flips on the lit pipe, DMCUB left
+as the firmware started it), after checking that the console is where
+a lit pipe scans out (`ConsoleMatchesPipes`). A pipe whose size is a
+sink's EDID's preferred mode gets that sink's connector: eDP or
+DisplayPort, its EDID (programs see the panel's name and size) and the
+EDID's exact timing when it is what the timing generator runs. The
+menu's "AMD graphics: the firmware's display as KMS" (`gpu.only=amdgpu
+amdgpu.stage=7`) tries it.
+
+Not done (TODO.md): loading DMCUB (its firmware through PSP 13.0.4,
+then the inbox commands: ABM backlight for PWM panels, panel power
+sequencing, PSR), the display clocks through SMU 13.0.4's messages,
+eDP and DP link training and mode setting (OTG, OPTC, DPP, MPC, OPP,
+DIO, DCCG programming) for other modes than the firmware's, USB-C
+DisplayPort outputs the firmware did not light, a system brightness
+path (none exists yet: no backlight device or keys), posting an
+unposted discrete GPU.
 
 ## Tests
 
@@ -122,4 +149,5 @@ classification, DCN 3.1.4 and MMHUB 3.0.1/3.3 registers, a carve-out's
 location, Phoenix's firmware names and linux-firmware's Phoenix files'
 headers; `BusPathTests`: the RX 7700S path's bridge windows (32-bit,
 64-bit prefetchable, closed), forwarding, power states, link states, a
-missing function.
+missing function; `DisplayPortTests`: AUX requests and replies, an eDP
+1.4 panel's and a DisplayPort monitor's capabilities, the backlight's.

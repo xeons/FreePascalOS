@@ -129,6 +129,102 @@ const
     (Offset: $1C4C; Segment: 2),
     (Offset: $1CCC; Segment: 2));
   FieldOtgOtgStatusFrameCountOtgFrameCount: TAmdRegisterField = (Shift: 0; Mask: $00FFFFFF);
+  { DP_AUXn_AUX_CONTROL, n = 0 to 4 }
+  RegDpAuxAuxControl: array[0..4] of TAmdRegister = (
+    (Offset: $1F50; Segment: 2),
+    (Offset: $1F6C; Segment: 2),
+    (Offset: $1F88; Segment: 2),
+    (Offset: $1FA4; Segment: 2),
+    (Offset: $1FC0; Segment: 2));
+  FieldDpAuxAuxControlAuxEn: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDpAuxAuxControlAuxReset: TAmdRegisterField = (Shift: 4; Mask: $00000010);
+  FieldDpAuxAuxControlAuxResetDone: TAmdRegisterField = (Shift: 5; Mask: $00000020);
+  { DP_AUXn_AUX_ARB_CONTROL, n = 0 to 4 }
+  RegDpAuxAuxArbControl: array[0..4] of TAmdRegister = (
+    (Offset: $1F52; Segment: 2),
+    (Offset: $1F6E; Segment: 2),
+    (Offset: $1F8A; Segment: 2),
+    (Offset: $1FA6; Segment: 2),
+    (Offset: $1FC2; Segment: 2));
+  FieldDpAuxAuxArbControlAuxRegRwCntlStatus: TAmdRegisterField = (Shift: 2; Mask: $0000000C);
+  FieldDpAuxAuxArbControlAuxSwUseAuxRegReq: TAmdRegisterField = (Shift: 16; Mask: $00010000);
+  FieldDpAuxAuxArbControlAuxSwDoneUsingAuxReg: TAmdRegisterField = (Shift: 17; Mask: $00020000);
+  { DP_AUXn_AUX_SW_CONTROL, n = 0 to 4 }
+  RegDpAuxAuxSwControl: array[0..4] of TAmdRegister = (
+    (Offset: $1F51; Segment: 2),
+    (Offset: $1F6D; Segment: 2),
+    (Offset: $1F89; Segment: 2),
+    (Offset: $1FA5; Segment: 2),
+    (Offset: $1FC1; Segment: 2));
+  FieldDpAuxAuxSwControlAuxSwGo: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDpAuxAuxSwControlAuxSwStartDelay: TAmdRegisterField = (Shift: 4; Mask: $000000F0);
+  FieldDpAuxAuxSwControlAuxSwWrBytes: TAmdRegisterField = (Shift: 16; Mask: $001F0000);
+  { DP_AUXn_AUX_SW_DATA, n = 0 to 4 }
+  RegDpAuxAuxSwData: array[0..4] of TAmdRegister = (
+    (Offset: $1F56; Segment: 2),
+    (Offset: $1F72; Segment: 2),
+    (Offset: $1F8E; Segment: 2),
+    (Offset: $1FAA; Segment: 2),
+    (Offset: $1FC6; Segment: 2));
+  FieldDpAuxAuxSwDataAuxSwDataRw: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDpAuxAuxSwDataAuxSwData: TAmdRegisterField = (Shift: 8; Mask: $0000FF00);
+  FieldDpAuxAuxSwDataAuxSwIndex: TAmdRegisterField = (Shift: 16; Mask: $001F0000);
+  FieldDpAuxAuxSwDataAuxSwAutoincrementDisable: TAmdRegisterField = (Shift: 31; Mask: $80000000);
+  { DP_AUXn_AUX_SW_STATUS, n = 0 to 4 }
+  RegDpAuxAuxSwStatus: array[0..4] of TAmdRegister = (
+    (Offset: $1F54; Segment: 2),
+    (Offset: $1F70; Segment: 2),
+    (Offset: $1F8C; Segment: 2),
+    (Offset: $1FA8; Segment: 2),
+    (Offset: $1FC4; Segment: 2));
+  FieldDpAuxAuxSwStatusAuxSwDone: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  FieldDpAuxAuxSwStatusAuxSwReq: TAmdRegisterField = (Shift: 1; Mask: $00000002);
+  FieldDpAuxAuxSwStatusAuxSwRxTimeoutState: TAmdRegisterField = (Shift: 4; Mask: $00000070);
+  FieldDpAuxAuxSwStatusAuxSwRxTimeout: TAmdRegisterField = (Shift: 7; Mask: $00000080);
+  FieldDpAuxAuxSwStatusAuxSwRxOverflow: TAmdRegisterField = (Shift: 8; Mask: $00000100);
+  FieldDpAuxAuxSwStatusAuxSwHpdDiscon: TAmdRegisterField = (Shift: 9; Mask: $00000200);
+  FieldDpAuxAuxSwStatusAuxSwRxPartialByte: TAmdRegisterField = (Shift: 10; Mask: $00000400);
+  FieldDpAuxAuxSwStatusAuxSwNonAuxMode: TAmdRegisterField = (Shift: 11; Mask: $00000800);
+  FieldDpAuxAuxSwStatusAuxSwRxMinCountViol: TAmdRegisterField = (Shift: 12; Mask: $00001000);
+  FieldDpAuxAuxSwStatusAuxSwRxInvalidStop: TAmdRegisterField = (Shift: 14; Mask: $00004000);
+  FieldDpAuxAuxSwStatusAuxSwRxSyncInvalidL: TAmdRegisterField = (Shift: 17; Mask: $00020000);
+  FieldDpAuxAuxSwStatusAuxSwRxSyncInvalidH: TAmdRegisterField = (Shift: 18; Mask: $00040000);
+  FieldDpAuxAuxSwStatusAuxSwRxInvalidStart: TAmdRegisterField = (Shift: 19; Mask: $00080000);
+  FieldDpAuxAuxSwStatusAuxSwRxRecvNoDet: TAmdRegisterField = (Shift: 20; Mask: $00100000);
+  FieldDpAuxAuxSwStatusAuxSwRxRecvInvalidH: TAmdRegisterField = (Shift: 22; Mask: $00400000);
+  FieldDpAuxAuxSwStatusAuxSwRxRecvInvalidL: TAmdRegisterField = (Shift: 23; Mask: $00800000);
+  FieldDpAuxAuxSwStatusAuxSwReplyByteCount: TAmdRegisterField = (Shift: 24; Mask: $1F000000);
+  FieldDpAuxAuxSwStatusAuxArbStatus: TAmdRegisterField = (Shift: 29; Mask: $E0000000);
+  { DP_AUXn_AUX_INTERRUPT_CONTROL, n = 0 to 4 }
+  RegDpAuxAuxInterruptControl: array[0..4] of TAmdRegister = (
+    (Offset: $1F53; Segment: 2),
+    (Offset: $1F6F; Segment: 2),
+    (Offset: $1F8B; Segment: 2),
+    (Offset: $1FA7; Segment: 2),
+    (Offset: $1FC3; Segment: 2));
+  FieldDpAuxAuxInterruptControlAuxSwDoneAck: TAmdRegisterField = (Shift: 1; Mask: $00000002);
+  { DMCUB_INBOX1_BASE_ADDRESS }
+  RegDmcubInbox1BaseAddress: TAmdRegister = (Offset: $01D4; Segment: 2);
+  { DMCUB_INBOX1_SIZE }
+  RegDmcubInbox1Size: TAmdRegister = (Offset: $01D5; Segment: 2);
+  { DMCUB_INBOX1_WPTR }
+  RegDmcubInbox1Wptr: TAmdRegister = (Offset: $01D6; Segment: 2);
+  { DMCUB_INBOX1_RPTR }
+  RegDmcubInbox1Rptr: TAmdRegister = (Offset: $01D7; Segment: 2);
+  { DMCUB_REGION3_CW4_BASE_ADDRESS }
+  RegDmcubRegion3Cw4BaseAddress: TAmdRegister = (Offset: $01A9; Segment: 2);
+  { DMCUB_REGION3_CW4_TOP_ADDRESS }
+  RegDmcubRegion3Cw4TopAddress: TAmdRegister = (Offset: $01B1; Segment: 2);
+  FieldDmcubRegion3Cw4TopAddressDmcubRegion3Cw4TopAddress: TAmdRegisterField = (Shift: 0; Mask: $1FFFFFFF);
+  FieldDmcubRegion3Cw4TopAddressDmcubRegion3Cw4Enable: TAmdRegisterField = (Shift: 31; Mask: $80000000);
+  { DMCUB_REGION3_CW4_OFFSET }
+  RegDmcubRegion3Cw4Offset: TAmdRegister = (Offset: $01BD; Segment: 2);
+  { DMCUB_REGION3_CW4_OFFSET_HIGH }
+  RegDmcubRegion3Cw4OffsetHigh: TAmdRegister = (Offset: $01BE; Segment: 2);
+  { DMCUB_SCRATCH7 }
+  RegDmcubScratch7: TAmdRegister = (Offset: $01EA; Segment: 2);
+  { DMCUB_SCRATCH15 }
+  RegDmcubScratch15: TAmdRegister = (Offset: $01F2; Segment: 2);
 
 implementation
 
