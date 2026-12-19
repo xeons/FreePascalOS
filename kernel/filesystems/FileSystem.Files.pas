@@ -89,7 +89,7 @@ uses
   FileSystem.Watches;
 
 const
-  MaximumPathBytes = 1024;
+  MaximumPathBytes = KernelPathCapacity;
   MaximumSymbolicLinkDepth = 8;
   MaximumNameLengthInBytes = 255;
 

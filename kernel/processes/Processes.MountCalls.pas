@@ -342,14 +342,14 @@ begin
   begin
     if Flags <> MountMove then
       Exit(ErrorInvalidArgument);
-    Result := TranslateUserPath(CurrentProcess, @Request.Source[0], @SourcePath[0], ProcessPathCapacity);
+    Result := TranslateUserPath(CurrentProcess, @Request.Source[0], @SourcePath[0], KernelPathCapacity);
     if Result = ErrorNone then
       Result := ErrorOfMountChange(MoveMount(@SourcePath[0], TargetPath));
     Exit;
   end;
   if (Flags and MountBind) = 0 then
     Exit(ErrorInvalidArgument); { MountRecursive alone }
-  Result := TranslateUserPath(CurrentProcess, @Request.Source[0], @SourcePath[0], ProcessPathCapacity);
+  Result := TranslateUserPath(CurrentProcess, @Request.Source[0], @SourcePath[0], KernelPathCapacity);
   if Result <> ErrorNone then
     Exit;
   Status := BindAtDirectory(@SourcePath[0], TargetPath, (Flags and MountRecursive) <> 0, MountFlagsOf(Options));
@@ -403,7 +403,7 @@ begin
   if (Error = ErrorNone) and (Flags <> 0) and (Request^.Target[0] = #0) then
     Error := ErrorInvalidArgument;
   if (Error = ErrorNone) and (Request^.Target[0] <> #0) then
-    Error := TranslateUserPath(CurrentProcess, @Request^.Target[0], @KernelPath[0], ProcessPathCapacity);
+    Error := TranslateUserPath(CurrentProcess, @Request^.Target[0], @KernelPath[0], KernelPathCapacity);
   if (Error = ErrorNone) and (Flags <> 0) then
     Error := ApplyMountFlags(Flags, Request^, @KernelPath[0], Options)
   else if Error = ErrorNone then
@@ -518,7 +518,7 @@ begin
   if Error = ErrorNone then
     Error := UnrootedUserPath(CurrentProcess, @UserPath[0], @Unrooted[0], ProcessPathCapacity);
   if Error = ErrorNone then
-    Error := TranslateUserPath(CurrentProcess, @UserPath[0], @KernelPath[0], ProcessPathCapacity);
+    Error := TranslateUserPath(CurrentProcess, @UserPath[0], @KernelPath[0], KernelPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
   Status := VolumeAtMountRoot(@KernelPath[0], Volume);

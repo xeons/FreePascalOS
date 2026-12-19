@@ -78,7 +78,7 @@ const
   HexDigits: array[0..15] of Char = '0123456789abcdef';
 
 type
-  TKernelPath = array[0..ProcessPathCapacity - 1] of Char;
+  TKernelPath = array[0..KernelPathCapacity - 1] of Char;
   PKernelPath = ^TKernelPath;
 
 var

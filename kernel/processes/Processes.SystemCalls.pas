@@ -220,7 +220,7 @@ var
   Creation: TAbiProcessCreation;
   Caller: PProcess;
   UserPath: array[0..ProcessPathCapacity - 1] of Char;
-  KernelPath: array[0..ProcessPathCapacity - 1] of Char;
+  KernelPath: array[0..KernelPathCapacity - 1] of Char;
   ProgramFile: POpenFile;
   ImageUnreadable: Boolean;
   Error: LongInt;
@@ -246,7 +246,7 @@ begin
   { Absolute, for the new program's AT_EXECFN. }
   Error := NormalizeUserPath(Caller, @UserPath[0], @UserPath[0], ProcessPathCapacity);
   if Error = ErrorNone then
-    Error := TranslateUserPath(Caller, @UserPath[0], @KernelPath[0], ProcessPathCapacity);
+    Error := TranslateUserPath(Caller, @UserPath[0], @KernelPath[0], KernelPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
   InheritCredentials(Caller, Credentials);
@@ -609,7 +609,7 @@ end;
 function PerformLoadLibrary(PathAddress: QWord): Int64;
 var
   UserPath: array[0..ProcessPathCapacity - 1] of Char;
-  KernelPath: array[0..ProcessPathCapacity - 1] of Char;
+  KernelPath: array[0..KernelPathCapacity - 1] of Char;
   Process: PProcess;
   ModuleHandle: Integer;
   Error: LongInt;
@@ -627,7 +627,7 @@ begin
   BareName := (UserPath[0] <> '/') and (UserPath[0] <> '.');
   if not BareName then
   begin
-    Error := TranslateUserPath(Process, @UserPath[0], @KernelPath[0], ProcessPathCapacity);
+    Error := TranslateUserPath(Process, @UserPath[0], @KernelPath[0], KernelPathCapacity);
     if Error <> ErrorNone then
       Exit(Failure(Error));
   end;
