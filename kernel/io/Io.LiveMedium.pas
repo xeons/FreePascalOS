@@ -29,7 +29,14 @@
   writes to any of its partitions, logs and settings and the user's
   files on the live volume, the FAT's bookkeeping on the EFI system
   partition, goes to memory and is gone when it stops; the medium is
-  never written.
+  never written - but for its EFI system partition (the FAT volume
+  labelled FPOSBOOT) when the boot log is wanted: that partition is let
+  past the overlay (Io.BlockDevice.LetPartitionBypassOverlay), so the
+  boot log (Io.BootLogFile) is kept on the medium, \FreePascalOS\logs,
+  and survives a reset or power-off (the way to see why a machine
+  stopped). A medium that arrives after the boot's first look (a USB
+  stick that came late) is prepared the same way before its volumes are
+  mounted (Io.DiskArrival).
 
   The other disks are left alone: at boot and when they are plugged in,
   volumes on disks that cannot be unplugged (the machine's own disks)
@@ -49,6 +56,8 @@ uses
 
 const
   LiveVolumeLabel = 'FPOSLIVE';
+  { The EFI system partition of the installer image and the USB image. }
+  BootVolumeLabel = 'FPOSBOOT';
   LiveModeOption = 'live';
 
 { The kernel option live was given. }
@@ -57,6 +66,11 @@ function LiveModeEnabled: Boolean;
 function DeviceHoldsLiveVolume(Device: PBlockDevice): Boolean;
 { In live mode: gives the live volume its memory overlay. }
 procedure PrepareLiveMedium;
+{ In live mode, for a disk that arrives later: the same for Disk. }
+procedure PrepareLiveDisk(Disk: PBlockDevice);
+{ True if Device is the live medium's EFI system partition, written on
+  the medium itself (the boot logs go there). }
+function BlockDeviceKeepsLiveBootLogs(Device: PBlockDevice): Boolean;
 { Whether the volume on Device is mounted without being asked for (at
   boot, or when its disk arrives). }
 function MayMountAutomatically(Device: PBlockDevice): Boolean;
@@ -70,6 +84,7 @@ uses
   Runtime.Text,
   Runtime.Memory,
   Kernel.Options,
+  Io.BootLogOptions,
   Memory.KernelHeap,
   Debug.Output;
 
@@ -80,6 +95,15 @@ const
   ExtMagic = $EF53;
   ExtLabelOffset = $78;
   ExtLabelLength = 16;
+  { A FAT boot sector: the extended boot signature (0x29) and the label
+    after it, FAT32's and FAT12/16's places. }
+  FatBootSectorBytes = 512;
+  FatExtendedSignature = $29;
+  Fat32SignatureOffset = $42;
+  Fat32LabelOffset = $47;
+  Fat16SignatureOffset = $26;
+  Fat16LabelOffset = $2B;
+  FatLabelLength = 11;
 
 var
   LiveModeChecked: Boolean = False;
@@ -147,6 +171,109 @@ begin
   Result := False;
 end;
 
+{ The FAT boot sector's label, without its padding, is FPOSBOOT. }
+function FatLabelIs(BootSector: PByte; SignatureOffset, LabelOffset: Integer): Boolean;
+var
+  VolumeLabel: array[0..FatLabelLength] of Char;
+  Length: Integer;
+begin
+  Result := False;
+  if BootSector[SignatureOffset] <> FatExtendedSignature then
+    Exit;
+  CopyMemory(@VolumeLabel[0], BootSector + LabelOffset, FatLabelLength);
+  Length := FatLabelLength;
+  while (Length > 0) and (VolumeLabel[Length - 1] = ' ') do
+    Dec(Length);
+  VolumeLabel[Length] := #0;
+  Result := TextIsEqual(@VolumeLabel[0], BootVolumeLabel);
+end;
+
+{ True if Device holds a FAT volume labelled FPOSBOOT. }
+function DeviceHoldsBootVolume(Device: PBlockDevice): Boolean;
+var
+  Buffer: PByte;
+  Count: LongWord;
+begin
+  Result := False;
+  if (Device = nil) or (Device^.BlockSize = 0) or (Device^.BlockSize > 4096) then
+    Exit;
+  Count := (FatBootSectorBytes + Device^.BlockSize - 1) div Device^.BlockSize;
+  if Count > Device^.BlockCount then
+    Exit;
+  Buffer := AllocateKernelMemory(Count * Device^.BlockSize);
+  if Buffer = nil then
+    Exit;
+  if ReadBlocks(Device, 0, Count, Buffer) and (Buffer[510] = $55) and (Buffer[511] = $AA) then
+    Result := FatLabelIs(Buffer, Fat32SignatureOffset, Fat32LabelOffset) or
+      FatLabelIs(Buffer, Fat16SignatureOffset, Fat16LabelOffset);
+  FreeKernelMemory(Buffer);
+end;
+
+{ The partition of Disk that holds the live volume, Disk itself if it
+  holds it unpartitioned, else nil. }
+function LiveVolumeOn(Disk: PBlockDevice): PBlockDevice;
+var
+  Index: Integer;
+  Device: PBlockDevice;
+begin
+  if not DiskHasPartitions(Disk) then
+  begin
+    if DeviceHoldsLiveVolume(Disk) then
+      Exit(Disk);
+    Exit(nil);
+  end;
+  for Index := 0 to BlockDeviceCount - 1 do
+  begin
+    Device := BlockDeviceAt(Index);
+    if (Device <> nil) and (Device^.Parent = Disk) and DeviceHoldsLiveVolume(Device) then
+      Exit(Device);
+  end;
+  Result := nil;
+end;
+
+{ The live medium's EFI system partition goes to the medium itself when
+  there is a boot log to keep. }
+procedure LetBootPartitionPast(Disk: PBlockDevice);
+var
+  Index: Integer;
+  Device: PBlockDevice;
+  KeptLogs: QWord;
+begin
+  if not BootLogIsWanted(KeptLogs) then
+    Exit;
+  for Index := 0 to BlockDeviceCount - 1 do
+  begin
+    Device := BlockDeviceAt(Index);
+    if (Device = nil) or (Device^.Parent <> Disk) or not DeviceHoldsBootVolume(Device) then
+      Continue;
+    if LetPartitionBypassOverlay(Device) then
+      Report(Device, ': the EFI system partition; written on the medium (it keeps the boot logs)')
+    else
+      Report(Device, ': the EFI system partition, but the medium is write-protected: no boot logs kept');
+    Exit;
+  end;
+end;
+
+procedure PrepareLiveDisk(Disk: PBlockDevice);
+var
+  LiveVolume: PBlockDevice;
+begin
+  if not LiveModeEnabled or (Disk = nil) or BlockDeviceIsPartition(Disk) or BlockDeviceHasOverlay(Disk) then
+    Exit;
+  LiveVolume := LiveVolumeOn(Disk);
+  if LiveVolume = nil then
+    Exit;
+  Report(LiveVolume, ': the live volume');
+  { The whole disk: its other partitions are not written either. }
+  if not AttachMemoryOverlay(Disk) then
+  begin
+    Report(Disk, ': the live medium, but no memory overlay could be made');
+    Exit;
+  end;
+  Report(Disk, ': the live medium; its writes go to memory');
+  LetBootPartitionPast(Disk);
+end;
+
 procedure PrepareLiveMedium;
 var
   Index: Integer;
@@ -157,19 +284,14 @@ begin
   for Index := 0 to BlockDeviceCount - 1 do
   begin
     Device := BlockDeviceAt(Index);
-    if not BlockDeviceIsPartition(Device) and DiskHasPartitions(Device) then
-      Continue;
-    if not DeviceHoldsLiveVolume(Device) then
-      Continue;
-    Report(Device, ': the live volume');
-    { The whole disk: its other partitions are not written either. }
-    while Device^.Parent <> nil do
-      Device := Device^.Parent;
-    if AttachMemoryOverlay(Device) then
-      Report(Device, ': the live medium; its writes go to memory')
-    else
-      Report(Device, ': the live medium, but no memory overlay could be made');
+    if (Device <> nil) and not BlockDeviceIsPartition(Device) then
+      PrepareLiveDisk(Device);
   end;
+end;
+
+function BlockDeviceKeepsLiveBootLogs(Device: PBlockDevice): Boolean;
+begin
+  Result := (Device <> nil) and Device^.BypassesOverlay;
 end;
 
 function MayMountAutomatically(Device: PBlockDevice): Boolean;

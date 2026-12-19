@@ -39,7 +39,10 @@ it, twice:
     shell.
 
 After each, the image and the internal disk must be byte for byte what
-they were: the live system writes to memory only.
+they were - the live system writes to memory only - but for the image's
+EFI system partition, which keeps the boot logs
+(\FreePascalOS\logs\boot-N.log: one a boot, holding the kernel's log)
+and must still be a sound FAT volume.
 
   * installing, from a text-mode copy of the image with an empty disk
     (no internal one): setup ended at its first question again, the
@@ -85,12 +88,66 @@ for candidate in ('/usr/share/OVMF/x64/OVMF_VARS.4m.fd', '/usr/share/OVMF/OVMF_V
         firmware_variables = candidate
 
 
-def digest(path):
+def first_partition(path):
+    """The first GPT partition's byte range: (start, end)."""
+    with open(path, 'rb') as image:
+        image.seek(512)
+        header = image.read(92)
+        entries_lba = int.from_bytes(header[72:80], 'little')
+        image.seek(entries_lba * 512)
+        entry = image.read(128)
+    first = int.from_bytes(entry[32:40], 'little')
+    last = int.from_bytes(entry[40:48], 'little')
+    return first * 512, (last + 1) * 512
+
+
+def digest(path, skipped=None):
+    """The image's SHA-256, the bytes in skipped (start, end) left out."""
     hasher = hashlib.sha256()
     with open(path, 'rb') as image:
+        offset = 0
         for block in iter(lambda: image.read(1 << 20), b''):
+            if skipped is not None:
+                start, end = skipped
+                low = max(0, min(len(block), start - offset))
+                high = max(0, min(len(block), end - offset))
+                block = block[:low] + block[high:]
+            offset += 1 << 20
             hasher.update(block)
     return hasher.hexdigest()
+
+
+def boot_logs(path):
+    """The boot logs on the image's EFI system partition: name to text."""
+    esp = path + '@@1M'
+    listing = subprocess.run(['mdir', '-b', '-i', esp, '::/FreePascalOS/logs'],
+                             capture_output=True, text=True).stdout
+    logs = {}
+    for line in listing.split():
+        name = line.rsplit('/', 1)[-1]
+        if name.lower().startswith('boot-') and name.lower().endswith('.log'):
+            logs[name.lower()] = subprocess.run(['mtype', '-i', esp, '::/FreePascalOS/logs/' + name],
+                                                capture_output=True).stdout
+    return logs
+
+
+def esp_is_sound(path):
+    """fsck.fat finds nothing to mend on the image's EFI system partition
+    but FAT32's free cluster count, a hint the boot log (which may stop
+    at any moment: that is what it is for) does not keep."""
+    start, end = first_partition(path)
+    copy = os.path.join(work, 'esp-check.img')
+    with open(path, 'rb') as image, open(copy, 'wb') as out:
+        image.seek(start)
+        out.write(image.read(end - start))
+    result = subprocess.run(['fsck.fat', '-n', copy], capture_output=True, text=True)
+    os.remove(copy)
+    if result.returncode == 0:
+        return True
+    findings = [line for line in result.stdout.splitlines()
+                if line and not line.startswith(('fsck.fat', 'Leaving filesystem', copy))
+                and line.strip() != 'Auto-correcting.']
+    return all(line.startswith('Free cluster summary wrong') for line in findings)
 
 
 # The text boot's stick: the same image, mode=text added, no menu.
@@ -103,8 +160,9 @@ esp_in_image = text_stick + '@@1M'
 subprocess.run(['mcopy', '-o', '-i', esp_in_image, text_options, '::/FreePascalOS/options.txt'], check=True)
 subprocess.run(['mdel', '-i', esp_in_image, '::/FreePascalOS/menu.txt'], check=True)
 
-stick_before = digest(stick)
-text_stick_before = digest(text_stick)
+esp_range = first_partition(stick)
+stick_before = digest(stick, esp_range)
+text_stick_before = digest(text_stick, esp_range)
 internal_before = digest(internal)
 checks = []
 # Under QEMU's emulator (no ACCEL=kvm) everything takes longer.
@@ -403,8 +461,13 @@ if installed:
         with open(os.path.join(machine.folder, 'serial.log'), 'wb') as log:
             log.write(machine.received)
 
-check('the installer image is unchanged (the live system wrote to memory only)',
-      digest(stick) == stick_before and digest(text_stick) == text_stick_before)
+check('the installer image is unchanged but for its EFI system partition (the live system wrote to memory only)',
+      digest(stick, esp_range) == stick_before and digest(text_stick, esp_range) == text_stick_before)
+for name, image in (('graphical', stick), ('text', text_stick)):
+    logs = boot_logs(image)
+    check(name + ': the boot log is kept on the EFI system partition (FreePascalOS/logs/boot-1.log)',
+          b'[bootlog] writing the kernel log to' in logs.get('boot-1.log', b''))
+    check(name + ': the EFI system partition is a sound FAT volume', esp_is_sound(image))
 check('the internal disk is unchanged', digest(internal) == internal_before)
 
 failed = [name for name, passed in checks if not passed]

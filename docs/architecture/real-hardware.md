@@ -63,8 +63,13 @@ at the next reset. Under `test-exit` there is no boot log unless
 is there (the AMD driver's thread starts with the displays) calls
 `WaitForBootLogFile` first, which waits until the file is being written
 or the search ended, so its flushes before risky steps are not lost.
-The live installer image's system volume is its RAM overlay: its log
-is lost at a reset (TODO.md).
+The live installer image's system volume writes to memory, so a live
+system keeps its logs on the stick's EFI system partition instead:
+`\FreePascalOS\logs\boot-N.log` (no `boot-latest.log`: FAT has no
+links), readable on any machine. `Io.LiveMedium` lets that partition
+(the FAT volume labelled FPOSBOOT on the live medium) past the memory
+overlay when a boot log is wanted; the FAT32 free cluster count there
+may be stale after a power-off (a hint, which other systems recount).
 
 **The network log** for a machine on the desk: `netlog=ADDRESS` in the
 menu or options.txt and `scripts/netlog.py --output FILE` on the other
@@ -87,8 +92,8 @@ tried in QEMU. `InitializeDisplays` first writes a line with the options
 in effect. Each display's driver is in its log line (`..., 16 modes,
 driver bochs`) and in the hardware report (`TDisplayAdapter.DriverName`).
 
-**Intel graphics on real hardware** (`Drivers.IntelGpu`, docs/Graphics.md
-"The Intel driver"). On Alder Lake-P (and Raptor Lake-P/U, Alder Lake-N,
+**Intel graphics on real hardware** (`Drivers.IntelGpu`,
+docs/architecture/intel-graphics.md). On Alder Lake-P (and Raptor Lake-P/U, Alder Lake-N,
 Tiger Lake) the driver takes the firmware's display over before the
 firmware's framebuffer would be registered: it keeps the mode, the link
 and the clocks the firmware set and owns the planes, so the console, the
@@ -202,7 +207,7 @@ with `report.txt` and the binary files it names:
   register window `MM_INDEX`/`MM_DATA`) and the registers the AMD
   driver's first stage reads (`amdgpu-registers-BUS-DEV.FN.txt`, also in
   report.txt: memory size, the PSP's mailboxes, VRAM's place, the display
-  pipes the GOP lit; docs/Graphics.md, "The AMD driver");
+  pipes the GOP lit; docs/architecture/amd-graphics.md);
 - every ACPI table saved as `acpi/SIGNATURE[N].dat` (acpidump's names,
   for `iasl -d`), listed with its revision and makers' IDs; the VFCT's
   AMD video BIOS images saved as `vbios-vfct-*.rom`; the names graphics

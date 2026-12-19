@@ -3687,9 +3687,8 @@ in the order they would be built:
       ABM, ACPI _BCM), USB-C DisplayPort outputs; posting an unposted
       discrete GPU (an ATOM interpreter for asic_init); runtime D3cold
       (ATPX/_PR3) for the idle RX 7700S
-- [ ] Boot log on the live installer image: it is written to the RAM
-      overlay and lost at a reset or power-off; write it to the ESP (or
-      another persistent volume) when the system volume is the live one
+- [x] Boot log on the live installer image: kept on the stick's EFI
+      system partition (\FreePascalOS\logs), let past the memory overlay
 - [x] **libgl / libvulkan via Mesa**, software rendering: the ports
       graphics/mesa (26.3.1: llvmpipe, softpipe, lavapipe) and devel/llvm
       (23.1.6, LLVM's libraries for the system); EGL's native platform

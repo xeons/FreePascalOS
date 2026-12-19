@@ -58,7 +58,10 @@
   (Io.BlockOverlay) and its reads take what was written from there and
   the rest from the device, which is never written again (and may be
   write-protected: a CD-ROM). Flushes have nothing to do, discards are
-  not offered.
+  not offered. One partition of such a disk may be let past the overlay
+  (LetPartitionBypassOverlay, before its volume is mounted): its reads
+  and writes go to the disk itself. The live system keeps its boot logs
+  so on the medium's EFI system partition (Io.LiveMedium).
 }
 unit Io.BlockDevice;
 
@@ -110,6 +113,9 @@ type
     { Where its writes go instead of the device (a PBlockOverlay), nil
       for none. }
     Overlay: Pointer;
+    { Partitions only: reads and writes go to the disk, past an overlay
+      on the way. }
+    BypassesOverlay: Boolean;
   end;
 
   { One run of blocks for WriteBlocksTogether; Request and Completed
@@ -171,6 +177,10 @@ function BlockDeviceIsReadOnly(Device: PBlockDevice): Boolean;
   a block size an overlay cannot take (not a divisor of 4096). }
 function AttachMemoryOverlay(Device: PBlockDevice): Boolean;
 function BlockDeviceHasOverlay(Device: PBlockDevice): Boolean;
+{ From now on Partition's reads and writes go to its disk, past the
+  disk's overlay; False for a write-protected disk or not a partition.
+  Before its volume is mounted, so nothing of it is in the overlay. }
+function LetPartitionBypassOverlay(Partition: PBlockDevice): Boolean;
 { The memory the device's overlay holds, 0 without one. }
 function BlockDeviceOverlayBytes(Device: PBlockDevice): QWord;
 { These look at the disk for a partition. }
@@ -393,6 +403,29 @@ begin
 end;
 
 { The device's own blocks, below any overlay. }
+{ The disk under Device and where Device starts on it. }
+function DiskUnder(Device: PBlockDevice; out Shift: QWord): PBlockDevice;
+begin
+  Shift := 0;
+  Result := Device;
+  while Result^.Parent <> nil do
+  begin
+    Shift := Shift + Result^.FirstBlockOnParent;
+    Result := Result^.Parent;
+  end;
+end;
+
+{ A partition let past the overlay: straight to the disk. }
+function TransferPastOverlay(Device: PBlockDevice; Operation: TIoFunction; FirstBlock: QWord;
+  BlockCount: LongWord; Buffer: Pointer): Boolean;
+var
+  Disk: PBlockDevice;
+  Shift: QWord;
+begin
+  Disk := DiskUnder(Device, Shift);
+  Result := TransferBlocks(Disk, Operation, Shift + FirstBlock, BlockCount, Buffer);
+end;
+
 function ReadBlocksBelow(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
   Buffer: Pointer): Boolean;
 begin
@@ -546,6 +579,15 @@ begin
   Result := True;
 end;
 
+function LetPartitionBypassOverlay(Partition: PBlockDevice): Boolean;
+var
+  Shift: QWord;
+begin
+  Result := (Partition^.Parent <> nil) and not DiskUnder(Partition, Shift)^.WriteProtected;
+  if Result then
+    Partition^.BypassesOverlay := True;
+end;
+
 function BlockDeviceHasOverlay(Device: PBlockDevice): Boolean;
 begin
   Result := Device^.Overlay <> nil;
@@ -567,7 +609,9 @@ begin
   if not RangeIsValid(Device, FirstBlock, BlockCount) or BlockDeviceIsRemoved(Device) then
     Exit(False);
 
-  if Device^.Overlay <> nil then
+  if Device^.BypassesOverlay then
+    Result := TransferPastOverlay(Device, IoFunctionRead, FirstBlock, BlockCount, Buffer)
+  else if Device^.Overlay <> nil then
     Result := ReadThroughOverlay(Device, FirstBlock, BlockCount, Buffer)
   else
     Result := ReadBlocksBelow(Device, FirstBlock, BlockCount, Buffer);
@@ -580,7 +624,9 @@ begin
      BlockDeviceIsRemoved(Device) then
     Exit(False);
 
-  if Device^.Overlay <> nil then
+  if Device^.BypassesOverlay then
+    Result := TransferPastOverlay(Device, IoFunctionWrite, FirstBlock, BlockCount, Buffer)
+  else if Device^.Overlay <> nil then
     Result := WriteThroughOverlay(Device, FirstBlock, BlockCount, Buffer)
   else if Device^.Parent <> nil then
     Result := WriteBlocks(Device^.Parent, Device^.FirstBlockOnParent + FirstBlock, BlockCount, Buffer)
@@ -604,6 +650,8 @@ begin
   { Partitions forward to their disk, shifted; an overlay on the way
     takes the writes one by one. }
   Disk := Device;
+  if Device^.BypassesOverlay then
+    Disk := nil;
   while Disk <> nil do
   begin
     if Disk^.Overlay <> nil then
@@ -656,8 +704,11 @@ function FlushBlockDevice(Device: PBlockDevice): Boolean;
 var
   Request: TIoRequest;
   Status: LongInt;
+  Shift: QWord;
 begin
-  if Device^.Overlay <> nil then
+  if Device^.BypassesOverlay then
+    Device := DiskUnder(Device, Shift)
+  else if Device^.Overlay <> nil then
     Exit(not BlockDeviceIsRemoved(Device));
   if Device^.Parent <> nil then
     Exit(FlushBlockDevice(Device^.Parent));
@@ -731,8 +782,12 @@ begin
 end;
 
 function BlockDeviceIsReadOnly(Device: PBlockDevice): Boolean;
+var
+  Shift: QWord;
 begin
-  if Device^.Overlay <> nil then
+  if Device^.BypassesOverlay then
+    Result := DiskUnder(Device, Shift)^.WriteProtected
+  else if Device^.Overlay <> nil then
     Result := False
   else if Device^.Parent <> nil then
     Result := BlockDeviceIsReadOnly(Device^.Parent)

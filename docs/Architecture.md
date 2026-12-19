@@ -509,36 +509,56 @@ GPU framework: GEM, VM binding, command submission, KMS, the Intel and AMD drive
 - [Resets and hang recovery](Graphics.md#resets-and-hang-recovery)
 - [How drivers plug in](Graphics.md#how-drivers-plug-in)
   - [Order of work for the Intel and AMD drivers](Graphics.md#order-of-work-for-the-intel-and-amd-drivers)
-- [The AMD driver (amdgpu)](Graphics.md#the-amd-driver-amdgpu)
-  - [Structure: a common core and IP blocks per version](Graphics.md#structure-a-common-core-and-ip-blocks-per-version)
-  - [Chip facts come from IP discovery](Graphics.md#chip-facts-come-from-ip-discovery)
-  - [The video BIOS](Graphics.md#the-video-bios)
-  - [Memory: VRAM, the GART, GPU addresses](Graphics.md#memory-vram-the-gart-gpu-addresses)
-  - [Interrupts](Graphics.md#interrupts)
-  - [Firmware: the PSP loads it](Graphics.md#firmware-the-psp-loads-it)
-  - [Display: DC through DMCUB](Graphics.md#display-dc-through-dmcub)
-    - A GPU that drives no display ([in Display: DC through DMCUB](Graphics.md#display-dc-through-dmcub))
-    - Taking over the GOP's framebuffer ([in Display: DC through DMCUB](Graphics.md#display-dc-through-dmcub))
-  - [Graphics and copy engines, and the uAPI](Graphics.md#graphics-and-copy-engines-and-the-uapi)
-  - [Order of bring-up and options](Graphics.md#order-of-bring-up-and-options)
-  - [Tests](Graphics.md#tests)
-  - [Trying the AMD driver on the real cards](Graphics.md#trying-the-amd-driver-on-the-real-cards)
-  - [State of the work](Graphics.md#state-of-the-work)
+- [The AMD and Intel drivers](Graphics.md#the-amd-and-intel-drivers)
 - [virtio-gpu, the first driver](Graphics.md#virtio-gpu-the-first-driver)
   - virgl (3D) ([in virtio-gpu, the first driver](Graphics.md#virtio-gpu-the-first-driver))
-- [The Intel driver (Iris Xe, Gen12)](Graphics.md#the-intel-driver-iris-xe-gen12)
-  - [Where it comes from](Graphics.md#where-it-comes-from)
-  - [Bring-up order](Graphics.md#bring-up-order)
-  - [Display](Graphics.md#display)
-  - [GT: memory, engines, submission](Graphics.md#gt-memory-engines-submission)
-  - [The i915 interface served](Graphics.md#the-i915-interface-served)
-  - [Tests](Graphics.md#tests-1)
-  - [Status of the Intel driver](Graphics.md#status-of-the-intel-driver)
-    - Mesa on the Intel driver ([in Status of the Intel driver](Graphics.md#status-of-the-intel-driver))
-    - Presenting GPU frames ([in Status of the Intel driver](Graphics.md#status-of-the-intel-driver))
 - [User mode](Graphics.md#user-mode)
-- [Tests](Graphics.md#tests-2)
+- [Tests](Graphics.md#tests)
 - [What is done](Graphics.md#what-is-done)
+
+### [The AMD driver](architecture/amd-graphics.md)
+
+amdgpu: structure, IP discovery, the video BIOS, memory, PSP firmware, display, bring-up stages, trying it on the cards
+
+- [The AMD driver (amdgpu)](architecture/amd-graphics.md#the-amd-driver-amdgpu)
+  - [Structure: a common core and IP blocks per version](architecture/amd-graphics.md#structure-a-common-core-and-ip-blocks-per-version)
+  - [Chip facts come from IP discovery](architecture/amd-graphics.md#chip-facts-come-from-ip-discovery)
+  - [The video BIOS](architecture/amd-graphics.md#the-video-bios)
+  - [Memory: VRAM, the GART, GPU addresses](architecture/amd-graphics.md#memory-vram-the-gart-gpu-addresses)
+  - [Interrupts](architecture/amd-graphics.md#interrupts)
+  - [Firmware: the PSP loads it](architecture/amd-graphics.md#firmware-the-psp-loads-it)
+  - [Display: DC through DMCUB](architecture/amd-graphics.md#display-dc-through-dmcub)
+    - A GPU that drives no display ([in Display: DC through DMCUB](architecture/amd-graphics.md#display-dc-through-dmcub))
+    - Taking over the GOP's framebuffer ([in Display: DC through DMCUB](architecture/amd-graphics.md#display-dc-through-dmcub))
+  - [Graphics and copy engines, and the uAPI](architecture/amd-graphics.md#graphics-and-copy-engines-and-the-uapi)
+  - [Order of bring-up and options](architecture/amd-graphics.md#order-of-bring-up-and-options)
+  - [Tests](architecture/amd-graphics.md#tests)
+  - [Trying the AMD driver on the real cards](architecture/amd-graphics.md#trying-the-amd-driver-on-the-real-cards)
+  - [State of the work](architecture/amd-graphics.md#state-of-the-work)
+
+### [AMD graphics on laptops](architecture/amd-laptop-graphics.md)
+
+The AMD driver on hybrid laptops: stage 0, the PCI path and ACPI power, Phoenix's display
+
+- [Two GPUs: what can stop the machine](architecture/amd-laptop-graphics.md#two-gpus-what-can-stop-the-machine)
+- [Stage 0 and what stage 1 checks first](architecture/amd-laptop-graphics.md#stage-0-and-what-stage-1-checks-first)
+- [Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated)
+- [Tests](architecture/amd-laptop-graphics.md#tests)
+
+### [The Intel driver](architecture/intel-graphics.md)
+
+Iris Xe (Gen12): display, DMC, engines, execlists, the i915 render node
+
+- [The Intel driver (Iris Xe, Gen12)](architecture/intel-graphics.md#the-intel-driver-iris-xe-gen12)
+  - [Where it comes from](architecture/intel-graphics.md#where-it-comes-from)
+  - [Bring-up order](architecture/intel-graphics.md#bring-up-order)
+  - [Display](architecture/intel-graphics.md#display)
+  - [GT: memory, engines, submission](architecture/intel-graphics.md#gt-memory-engines-submission)
+  - [The i915 interface served](architecture/intel-graphics.md#the-i915-interface-served)
+  - [Tests](architecture/intel-graphics.md#tests)
+  - [Status of the Intel driver](architecture/intel-graphics.md#status-of-the-intel-driver)
+    - Mesa on the Intel driver ([in Status of the Intel driver](architecture/intel-graphics.md#status-of-the-intel-driver))
+    - Presenting GPU frames ([in Status of the Intel driver](architecture/intel-graphics.md#status-of-the-intel-driver))
 
 ### [Windows and controls for programs](architecture/controls.md)
 
@@ -1327,21 +1347,13 @@ The USB image, boot options and logs for real machines
   - [Raspberry Pi](architecture/installer-image.md#raspberry-pi)
 - [Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel)
   - Writes go to memory ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
+  - The boot logs are the exception ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
   - The machine's disks are not mounted ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
   - The system volume is the live one ([in Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel))
 - [The live session](architecture/installer-image.md#the-live-session)
 - [What the installer does with it](architecture/installer-image.md#what-the-installer-does-with-it)
 - [First boot of a preinstalled system](architecture/installer-image.md#first-boot-of-a-preinstalled-system)
 - [The tests](architecture/installer-image.md#the-tests)
-
-### [AMD graphics on laptops](architecture/amd-laptop-graphics.md)
-
-The AMD driver on hybrid laptops: stage 0, the PCI path and ACPI power, Phoenix's display
-
-- [Two GPUs: what can stop the machine](architecture/amd-laptop-graphics.md#two-gpus-what-can-stop-the-machine)
-- [Stage 0 and what stage 1 checks first](architecture/amd-laptop-graphics.md#stage-0-and-what-stage-1-checks-first)
-- [Phoenix (RDNA3 integrated)](architecture/amd-laptop-graphics.md#phoenix-rdna3-integrated)
-- [Tests](architecture/amd-laptop-graphics.md#tests)
 
 ### [Content blocking](architecture/content-blocking.md)
 
