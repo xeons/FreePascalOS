@@ -738,7 +738,8 @@ pi5-netboot-serve:
 pi5-eeprom-test:
 	scripts/test-pi5-eeprom-image.py
 
-$(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.py
+$(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.py scripts/hfsplus-tool.py \
+		scripts/apfs-tool.py scripts/apple_compression.py
 	scripts/make-test-disk.sh $@
 
 test-disk: $(TEST_DISK)

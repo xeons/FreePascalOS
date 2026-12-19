@@ -38,12 +38,14 @@
                                       every multiple of SparseStride, zeros elsewhere
     written/replaced.txt              "replacement\n" (renamed over an older file)
 
-  A test volume of a format read-only by default (NTFS) is first checked
-  to be held read-only (FileSystem.WritePolicy): remounting it writable
-  and mounting it again with "rw" are refused. Writing the format is
-  then allowed (as the setting FileSystems/NTFS/AllowWrite does), which
-  must make it writable, and it is tested like the others; the policy
-  is set back to read-only afterwards.
+  A test volume of a format read-only by default (NTFS, HFS+) is first
+  checked to be held read-only (FileSystem.WritePolicy): remounting it
+  writable and mounting it again with "rw" are refused. Writing the
+  format is then allowed (as the setting FileSystems/NTFS/AllowWrite
+  does), which must make it writable, and it is tested like the others;
+  the policy is set back to read-only afterwards. A format the kernel
+  only reads (APFS) is refused the same way, and stays read-only when
+  writing it is allowed.
 
   ext3 and ext4 volumes end with a simulated crash: the last change, the
   rename of written/journal-pending.txt to written/journal-committed.txt
@@ -214,9 +216,16 @@ begin
 end;
 
 { ext and tmpfs compare names exactly; FAT and exFAT ignore letter case. }
-function VolumeIgnoresCase: Boolean;
+{ FAT and exFAT: no owners, no symbolic links, names in any case. }
+function VolumeHasNoSymbolicLinks: Boolean;
 begin
   Result := CurrentVolume^.Driver^.HasNoOwners;
+end;
+
+{ FAT, exFAT and HFS+ (not HFSX) find a name in another case. }
+function VolumeIgnoresCase: Boolean;
+begin
+  Result := CurrentVolume^.Driver^.HasNoOwners or TextIsEqual(@CurrentVolume^.TypeName[0], 'hfsplus');
 end;
 
 function BigFileByte(Position: QWord): Byte;
@@ -431,7 +440,7 @@ var
   Path: array[0..MaximumPathBytes - 1] of Char;
 begin
   BuildPath('written/short-link', @Path[0]);
-  if VolumeIgnoresCase then
+  if VolumeHasNoSymbolicLinks then
   begin
     { FAT and exFAT cannot store symbolic links. }
     CheckExpectedStatus(CreateSymbolicLink(@Path[0], 'final.txt'), StatusUnsupported,
@@ -698,6 +707,89 @@ begin
     TestWritePolicy(Held[VolumeIndex]);
 end;
 
+procedure ReportReadOnlyPassed(Volume: PVolume);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('selftest');
+  DebugWrite('filesystem read-only ');
+  DebugWrite(@Volume^.TypeName[0]);
+  DebugWrite(' on ');
+  DebugWrite(@Volume^.Name[0]);
+  DebugWrite(': ');
+  DebugSetColor(ColorGreen);
+  DebugWrite('passed');
+  DebugResetColor;
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+{ A test volume of a format the kernel only reads (APFS): writing it is
+  refused by the write policy, and stays refused (read-only) when the
+  policy allows it. }
+procedure TestReadOnlyFormat(Volume: PVolume);
+var
+  Options: TMountOptions;
+  ErrorPosition: Integer;
+  Device: PBlockDevice;
+  Status: TFileSystemStatus;
+  Driver: PFileSystemDriver;
+begin
+  CurrentVolume := Volume;
+  Driver := Volume^.Driver;
+  Check(Volume^.IsReadOnly and not Volume^.CanWrite, 'a format only read is not mounted read-only');
+  Options := Volume^.Options;
+  Check(ParseMountOptions('rw', Options, ErrorPosition), 'rw');
+  CheckExpectedStatus(RemountVolume(Volume, Options), StatusReadOnly, 'remounting a format only read writable');
+  Check(Volume^.IsReadOnly, 'a refused remount left the volume writable');
+
+  Device := Volume^.Device;
+  CheckStatus(UnmountVolume(Volume, False), 'unmounting the volume to mount it again');
+  SetDefaultMountOptions(Options);
+  Check(ParseMountOptions('rw', Options, ErrorPosition), 'rw');
+  Volume := MountVolumeReporting(Device, Options, Status);
+  Check(Volume = nil, 'mounted with rw while writing the format is not allowed');
+  CheckExpectedStatus(Status, StatusReadOnly, 'mounting with rw while writing the format is not allowed');
+  SetDefaultMountOptions(Options);
+  Volume := MountVolumeWithOptions(Device, Options);
+  Check(Volume <> nil, 'mounting the volume again');
+  CurrentVolume := Volume;
+
+  CheckStatus(SetFileSystemWritePolicy(Driver^.Name, True), 'allowing writing');
+  Check(Volume^.IsReadOnly, 'allowing writing made a format only read writable');
+  Options := Volume^.Options;
+  Check(ParseMountOptions('rw', Options, ErrorPosition), 'rw');
+  CheckExpectedStatus(RemountVolume(Volume, Options), StatusReadOnly,
+    'remounting a format only read writable, writing it allowed');
+  Check(Volume^.IsReadOnly, 'a refused remount left the volume writable');
+  CheckStatus(SetFileSystemWritePolicy(Driver^.Name, False), 'denying writing again');
+  ReportReadOnlyPassed(Volume);
+end;
+
+{ The test volumes of formats only read. }
+procedure TestReadOnlyFormats;
+const
+  MaximumFound = 4;
+var
+  Found: array[0..MaximumFound - 1] of PVolume;
+  FoundCount: Integer;
+  VolumeIndex: Integer;
+  Volume: PVolume;
+begin
+  FoundCount := 0;
+  for VolumeIndex := 0 to VolumeCount - 1 do
+  begin
+    Volume := VolumeAt(VolumeIndex);
+    if Volume^.Driver^.IsReadOnlyByDefault and not DriverSupportsWriting(Volume^.Driver) and
+       (FoundCount < MaximumFound) and VolumeIsTestVolume(Volume) then
+    begin
+      Found[FoundCount] := Volume;
+      Inc(FoundCount);
+    end;
+  end;
+  for VolumeIndex := 0 to FoundCount - 1 do
+    TestReadOnlyFormat(Found[VolumeIndex]);
+end;
+
 { Writing formats read-only by default is denied again (volumes mounted
   stay writable). }
 procedure RestoreWritePolicies;
@@ -717,7 +809,8 @@ end;
   page once its files are gone and give everything back on unmounting. }
 { Times set to the nanosecond come back as precisely as the format keeps
   them: tmpfs whole, NTFS to 100 ns, exFAT's modification time to 10
-  ms, FAT's to 2 seconds; ext whole where its inodes have room (else whole seconds). }
+  ms, FAT's to 2 seconds, HFS+ to the second; ext whole where its inodes
+  have room (else whole seconds). }
 procedure TestPreciseTimes;
 const
   ModificationSeconds = 1700000001;
@@ -755,6 +848,10 @@ begin
       (Information.ModificationNanoseconds = ModificationNanoseconds - ModificationNanoseconds mod 100) and
       (Information.AccessNanoseconds = AccessNanoseconds - AccessNanoseconds mod 100),
       'NTFS keeps the times to 100 ns')
+  else if TextIsEqual(TypeName, 'hfsplus') or TextIsEqual(TypeName, 'hfsx') then
+    Check((Information.ModificationTime = ModificationSeconds) and (Information.ModificationNanoseconds = 0) and
+      (Information.AccessTime = AccessSeconds) and (Information.AccessNanoseconds = 0),
+      'HFS+ keeps the times to the second')
   else if (TypeName[0] = 'e') and (TypeName[1] = 'x') and (TypeName[2] = 't') then
     Check((Information.ModificationTime = ModificationSeconds) and
       ((Information.ModificationNanoseconds = ModificationNanoseconds) or
@@ -806,6 +903,7 @@ var
 begin
   Result := 0;
   FirstTestVolume := nil;
+  TestReadOnlyFormats;
   AllowWritingHeldVolumes;
   for VolumeIndex := 0 to VolumeCount - 1 do
   begin

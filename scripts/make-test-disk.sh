@@ -22,7 +22,7 @@
 #   make-test-disk.sh <output-image>
 #
 # Partitions:   1 fat12   2 fat16   3 fat32   4 exfat   5 ext2   6 ext3   7 ext4
-#               8 ntfs
+#               8 ntfs    9 hfsplus (journaled)   10 apfs
 #
 # Every partition contains:
 #   fstype.txt                          the expected file system type name
@@ -31,9 +31,10 @@
 #   docs/nested/deep.txt                tests nested directories
 #   big.bin                             300 KiB, byte N = N mod 251
 #
-# The ext and NTFS partitions also contain (on NTFS the links are
-# reparse points, made by scripts/ntfs-tool.py, and big.bin is stored
-# LZNT1 compressed):
+# The ext, NTFS, HFS+ and APFS partitions also contain (on NTFS the links
+# are reparse points, made by scripts/ntfs-tool.py, and big.bin is stored
+# LZNT1 compressed; on APFS sparse.bin's holes are left unwritten and
+# big.bin is stored zlib compressed in its resource fork):
 #   sparse.bin                          1 MiB with holes, data blocks of 'D'
 #   link-to-hello                       relative symbolic link
 #   docs/up-link                        symbolic link using ".."
@@ -54,6 +55,8 @@
 # went down): an inode without names on the superblock's orphan list,
 # which the kernel frees when it mounts them.
 #
+# HFS+ and APFS are made by scripts/hfsplus-tool.py and scripts/apfs-tool.py.
+#
 # Needs: sfdisk, mkfs.fat, mtools, mkfs.exfat, mke2fs, ntfs-3g (mkntfs,
 # ntfscp), python3.
 
@@ -66,8 +69,8 @@ rm -rf "$work_directory"
 mkdir -p "$work_directory"
 
 # Size of each partition in MiB, in partition order.
-partition_names=(fat12 fat16 fat32 exfat ext2 ext3 ext4 ntfs)
-partition_sizes=(8 32 64 32 16 16 32 32)
+partition_names=(fat12 fat16 fat32 exfat ext2 ext3 ext4 ntfs hfsplus apfs)
+partition_sizes=(8 32 64 32 16 16 32 32 32 32)
 
 create_common_content() {
     local directory="$1"
@@ -189,6 +192,23 @@ make_ntfs() {
     python3 -I "$script_directory/ntfs-tool.py" check "$image" > /dev/null
 }
 
+# HFS+ with a journal (case-insensitive, as a Mac formats it).
+make_hfsplus() {
+    local image="$1" size="$2" content="$3"
+    rm -f "$image"
+    python3 -I "$script_directory/hfsplus-tool.py" format "$image" "$size" --journal --label HFSTEST
+    python3 -I "$script_directory/hfsplus-tool.py" populate "$image" "$content"
+    python3 -I "$script_directory/hfsplus-tool.py" check "$image" > /dev/null
+}
+
+# An APFS container with one data volume (case-insensitive).
+make_apfs() {
+    local image="$1" size="$2" content="$3"
+    rm -f "$image"
+    python3 -I "$script_directory/apfs-tool.py" build "$image" "$size" \
+        --volume "label=APFSTEST,source=$content,role=data" --sparse sparse.bin --compress zlib-rsrc:big.bin
+}
+
 make_ext() {
     local image="$1" size="$2" type="$3" label="$4" content="$5"
     shift 5
@@ -202,7 +222,7 @@ for index in "${!partition_names[@]}"; do
     create_common_content "$content"
     printf '%s\n' "$name" > "$content/fstype.txt"
     case "$name" in
-        ext*) create_ext_extras "$content" ;;
+        ext*|hfsplus|apfs) create_ext_extras "$content" ;;
         ntfs) create_sparse_file "$content" ;;
     esac
     case "$name" in
@@ -223,6 +243,8 @@ make_orphan "$work_directory/ext4.img"
 write_dirty_journal "$work_directory/ext3.img" ""
 write_dirty_journal "$work_directory/ext4.img" "-c"
 make_ntfs  "$work_directory/ntfs.img"  32 "$work_directory/content-ntfs"
+make_hfsplus "$work_directory/hfsplus.img" 32 "$work_directory/content-hfsplus"
+make_apfs  "$work_directory/apfs.img"  32 "$work_directory/content-apfs"
 
 fsck.exfat -n "$work_directory/exfat.img" > /dev/null
 

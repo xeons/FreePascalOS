@@ -22,10 +22,16 @@
 #
 # Every partition is extracted and checked with its file system's own
 # tools: the consistency checker (fsck.fat, fsck.exfat, e2fsck, for NTFS
-# scripts/ntfs-tool.py check) must find no errors, and the files the
-# kernel's write test leaves behind (see kernel/Kernel.FileSystemWriteTest.pas)
-# must read back with the expected contents through an independent
-# implementation (mtools, debugfs, the exFAT helper, ntfs-3g's ntfscat).
+# scripts/ntfs-tool.py check, for HFS+ scripts/hfsplus-tool.py check and
+# fsck_hfs where it is installed: FSCK_HFS or the PATH) must find no
+# errors, and the files the kernel's write test leaves behind (see
+# kernel/Kernel.FileSystemWriteTest.pas) must read back with the expected
+# contents through an independent implementation (mtools, debugfs, the
+# exFAT helper, ntfs-3g's ntfscat, the HFS+ helper).
+#
+# The kernel only reads APFS: its partition must be as make-test-disk.sh
+# made it (test-disk-work/apfs.img next to the disk), and pass apfsck
+# where it is installed (APFSCK or the PATH).
 #
 # The kernel leaves ext3 and ext4 in the state of a crash right after a
 # committed transaction (a rename): the change must be in the journal
@@ -58,7 +64,29 @@ read_file() {
         exfat) python3 -I "$script_directory/exfat-tool.py" cat "$image" "$path" 2>/dev/null ;;
         ext*)  debugfs -R "cat \"/$path\"" "$image" 2>/dev/null ;;
         ntfs)  ntfscat "$image" "$path" 2>/dev/null ;;
+        hfsplus) python3 -I "$script_directory/hfsplus-tool.py" cat "$image" "/$path" 2>/dev/null ;;
     esac
+}
+
+# fsck_hfs (hfsprogs) where it is installed.
+fsck_hfs_command() {
+    if [[ -n "${FSCK_HFS:-}" ]]; then
+        echo "$FSCK_HFS"
+    else
+        command -v fsck_hfs || command -v fsck.hfsplus || true
+    fi
+}
+
+check_hfsplus() {
+    local image="$1" checker
+    python3 -I "$script_directory/hfsplus-tool.py" check "$image" 2>&1 || return 1
+    checker=$(fsck_hfs_command)
+    if [[ -n "$checker" ]]; then
+        "$checker" -fn "$image" 2>&1 | grep -q "appears to be OK" || {
+            "$checker" -fn "$image" 2>&1
+            return 1
+        }
+    fi
 }
 
 check_consistency() {
@@ -69,6 +97,7 @@ check_consistency() {
         ext*)  output=$(e2fsck -fn "$image" 2>&1) ;;
         ntfs)  output=$(python3 -I "$script_directory/ntfs-tool.py" check "$image" 2>&1 &&
                    ntfsls -R -a "$image" 2>&1 > /dev/null) ;;
+        hfsplus) output=$(check_hfsplus "$image") ;;
     esac
     local status=$?
     if (( status != 0 )); then
@@ -135,6 +164,8 @@ name_exists() {
         fat*) mdir -b -i "$image" "::/$path" > /dev/null 2>&1 ;;
         ext*) path_exists "$image" "$path" ;;
         ntfs) ntfsls -p "/$path" "$image" > /dev/null 2>&1 ;;
+        hfsplus) python3 -I "$script_directory/hfsplus-tool.py" ls "$image" 2>/dev/null |
+                     grep -q "^/$path "  ;;
         *)    return 1 ;;
     esac
 }
@@ -167,9 +198,27 @@ check_crash_recovery() {
     check_contents "$type" "$image" "written/journal-committed.txt" $'committed\n'
 }
 
+# The APFS partition, which the kernel only reads, is unchanged.
+check_untouched_apfs() {
+    local image="$1" original checker output
+    original="$(dirname "$disk_image")/test-disk-work/apfs.img"
+    if [[ -f "$original" ]] && ! cmp -s "$image" "$original"; then
+        report_failure "apfs: the partition was changed (the kernel only reads APFS)"
+    fi
+    checker=${APFSCK:-$(command -v apfsck || true)}
+    if [[ -n "$checker" ]] && ! output=$("$checker" "$image" 2>&1); then
+        report_failure "apfs: apfsck reported problems"
+        echo "$output" | sed 's/^/    /' | head -30
+    fi
+}
+
 check_partition() {
     local type="$1" image="$2"
     echo "Checking $type"
+    if [[ "$type" == apfs ]]; then
+        check_untouched_apfs "$image"
+        return
+    fi
     case "$type" in
         ext3|ext4)
             check_crash_recovery "$type" "$image"

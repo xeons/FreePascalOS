@@ -352,18 +352,22 @@ begin
   CheckFileContents(Volume, 'journal-escaped.txt', EscapedContents);
 end;
 
-{ The ext and NTFS test volumes also hold sparse.bin and symbolic links. }
+{ The ext, NTFS, HFS+ and APFS test volumes also hold sparse.bin and
+  symbolic links. }
 function VolumeHasLinksAndHoles(Volume: PVolume): Boolean;
 begin
-  Result := VolumeTypeIsExt(Volume) or TextIsEqual(@Volume^.TypeName[0], 'ntfs');
+  Result := VolumeTypeIsExt(Volume) or TextIsEqual(@Volume^.TypeName[0], 'ntfs') or
+    TextIsEqual(@Volume^.TypeName[0], 'hfsplus') or TextIsEqual(@Volume^.TypeName[0], 'apfs');
 end;
 
-{ NTFS is mounted read-only unless writing it is allowed
-  (FileSystem.WritePolicy). }
+{ NTFS and HFS+ are mounted read-only unless writing them is allowed
+  (FileSystem.WritePolicy); APFS, which the kernel only reads, always. }
 procedure CheckHeldReadOnly(Volume: PVolume);
 begin
-  Check(Volume^.IsReadOnly and Volume^.HeldReadOnlyByPolicy,
-    'NTFS is not mounted read-only by default');
+  if DriverSupportsWriting(Volume^.Driver) then
+    Check(Volume^.IsReadOnly and Volume^.HeldReadOnlyByPolicy, 'not mounted read-only by default')
+  else
+    Check(Volume^.IsReadOnly and not Volume^.CanWrite, 'a format only read is not mounted read-only');
 end;
 
 function VolumeHasJournal(Volume: PVolume): Boolean;

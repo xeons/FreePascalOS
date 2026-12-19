@@ -46,7 +46,9 @@ if [[ "${ACCEL:-}" == kvm ]]; then
 else
     timeout_seconds=${TEST_TIMEOUT:-900}
 fi
-expected_file_systems=(fat12 fat16 fat32 exfat ext2 ext3 ext4 ntfs)
+expected_file_systems=(fat12 fat16 fat32 exfat ext2 ext3 ext4 ntfs hfsplus apfs)
+# Formats the kernel only reads: their writable mounts are refused instead.
+read_only_file_systems=(apfs)
 
 build_directory=$(dirname "$esp_directory")
 test_esp_directory="$build_directory/test-esp"
@@ -313,7 +315,11 @@ if [[ -n "$test_disk_image" ]]; then
         if ! grep -q "filesystem $file_system on .*passed" "$serial_log"; then
             missing_file_systems+=("$file_system")
         fi
-        if ! grep -q "filesystem writes $file_system on .*passed" "$serial_log"; then
+        if [[ " ${read_only_file_systems[*]} " == *" $file_system "* ]]; then
+            if ! grep -q "filesystem read-only $file_system on .*passed" "$serial_log"; then
+                missing_file_systems+=("$file_system (writing refused)")
+            fi
+        elif ! grep -q "filesystem writes $file_system on .*passed" "$serial_log"; then
             missing_file_systems+=("$file_system (writes)")
         fi
     done
