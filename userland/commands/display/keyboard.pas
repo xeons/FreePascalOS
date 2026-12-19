@@ -105,9 +105,12 @@ begin
     FailWithUsageHint(Format('the %s must be a number from %d to %d', [What, Lowest, Highest]));
 end;
 
+{ Through the display server when one runs (it applies the settings
+  live), else straight from the settings: keyboard runs in text mode too,
+  so it does not wait for a server that may never start. }
 function CurrentSettings: TKeyboardSettings;
 begin
-  ThroughServer := ConnectToDisplay = ErrorNone;
+  ThroughServer := ConnectToDisplay(False) = ErrorNone;
   if ThroughServer then
   begin
     if not AskKeyboardSettings(Result) then
