@@ -99,6 +99,10 @@ function NextBroadcastDue(Now: QWord): QWord;
 procedure ServeBroadcastRequest;
 { How many times a processor was woken by the broadcast. }
 function BroadcastWakeCount: QWord;
+{ How many times Processor was: the broadcast found its due time come
+  and took its slot (a slot already given back, by a processor woken
+  earlier by something else, is not served). }
+function BroadcastWakeCountOf(Processor: PProcessor): QWord;
 { On the boot processor, once device interrupts can be routed: the
   platform's timer takes the broadcast over where there is one. }
 procedure StartBroadcastDevice;
@@ -153,6 +157,7 @@ var
   DueTimes: array[0..MaximumProcessors - 1] of PtrUInt;
   PowerStates: array[0..MaximumProcessors - 1] of PtrUInt;
   WakeRequests: array[0..MaximumProcessors - 1] of PtrUInt;
+  WakeCounts: array[0..MaximumProcessors - 1] of Int64;
   ReprogramRequested: PtrUInt = 0;
   WakeCount: Int64 = 0;
   Initialized: Boolean = False;
@@ -239,6 +244,7 @@ begin
   if not WakePoweredDownProcessor(Processor) then
     HalRequestDispatchOn(Processor^.ApicId);
   AtomicIncrement(WakeCount);
+  AtomicIncrement(WakeCounts[Processor^.Index]);
 end;
 
 procedure ServeBroadcast(Now: QWord);
@@ -296,6 +302,11 @@ end;
 function BroadcastWakeCount: QWord;
 begin
   Result := QWord(AtomicFetchAndAdd(WakeCount, 0));
+end;
+
+function BroadcastWakeCountOf(Processor: PProcessor): QWord;
+begin
+  Result := QWord(AtomicFetchAndAdd(WakeCounts[Processor^.Index], 0));
 end;
 
 { The device's interrupt (on the boot processor, at the clock's level). }

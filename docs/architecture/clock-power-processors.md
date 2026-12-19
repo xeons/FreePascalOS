@@ -408,9 +408,22 @@ periodic mode (about one interrupt per 2 ms period). `idlebroadcast=off`
 keeps to states whose timer runs; `idlebroadcast=force` treats every
 state of the other processors as stopping the timer and really leaves
 it at its longest (4 s), so only the broadcast wakes them on time: the
-test on machines without such states. The kernel self test does that
-for ten 20 ms sleeps on the last processor (each on time, the broadcast
-counted).
+test on machines without such states. The kernel self test
+(`Kernel.BroadcastSelfTest`) does that for 20 ms sleeps on the last
+processor: each must end on time, and it sleeps until the broadcast
+woke that processor during ten of them (`BroadcastWakeCountOf`, the
+wakes of that processor alone; at most 60 sleeps, at least one served).
+A sleep during which something else woke the processor first - a
+device interrupt, a thread the scheduler placed on it because it was
+idle, a TLB shootdown, all of which a USB stick being set up during the
+self tests brings - or during which a thread ran there past the
+sleep's end (the processor's own timer, set again as it left the idle
+loop, ends the sleep then) says nothing about the broadcast and does
+not count. Counting every wake of every processor, or every device
+interrupt, does not tell these apart: with a stick plugged in at that
+moment the old count of ten sleeps against ten wakes failed about one
+boot in five, as the test thread's processor took 28 to 40 sleeps to be
+woken ten times by the broadcast.
 
 **Performance states on PCs** (`Power.PerformanceStates`). Where the
 processor has hardware P-states (HWP, `Hal.PerformanceControl`: CPUID 6

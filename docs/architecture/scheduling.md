@@ -758,7 +758,10 @@ on the dispatcher lock and its wait queues:
 QEMU does not hit by chance happen on every boot, with test hooks. The
 idle window hook (`SetIdleWindowHookForTest`) holds an idle processor
 between its check for work and its wait, interrupts off: a thread
-pinned there and woken inside the window must run at once, and so must
+pinned there and woken inside the window must run at once, a second
+one woken in the same window right after it (one queued behind the
+thread the dispatch takes, as a device's thread placed on the idle
+processor at that moment would be), and so must
 a thread left in a busy processor's queue whose lock the test holds
 while the idle processor's dispatch interrupt arrives in the window
 and is refused its steal (the case the one-step check and wait was
