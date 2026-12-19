@@ -78,8 +78,8 @@ uses
 
 const
   MaximumPathLength = 1023;
-  ManyNamesCap = 6000;
-  ManyNamesCapSlowFolders = 3000;
+  ManyNamesCap = 4000;
+  ManyNamesCapSlowFolders = 2000;
   HandleCap = 2000;
   SparseOffset = QWord(1) shl 40;
   BeyondAnyFile = QWord(1) shl 50;

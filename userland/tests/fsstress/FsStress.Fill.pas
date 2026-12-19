@@ -53,6 +53,9 @@ uses
 
 const
   FillFileBytes = 16 * 1024 * 1024;
+  { A file can run out before the volume does (NTFS: a run list that
+    outgrows its record): another file is started then, this many times. }
+  MaximumShortFiles = 32;
 
 procedure VerifyEveryFile(Context: TStressContext);
 var
@@ -76,9 +79,10 @@ var
   FillIds: array of QWord;
   ModelFile: TModelFile;
   Filled, Limit: QWord;
-  Number, Index: LongInt;
+  Number, Index, ShortFiles: LongInt;
   Full: Boolean;
 begin
+  ShortFiles := 0;
   FillIds := nil;
   Filled := 0;
   Full := False;
@@ -100,12 +104,16 @@ begin
     SetLength(FillIds, Length(FillIds) + 1);
     FillIds[High(FillIds)] := ModelFile.Id;
     Inc(Filled, ModelFile.Size);
-    Full := ModelFile.Size < FillFileBytes;
+    if ModelFile.Size < FillFileBytes then
+    begin
+      Inc(ShortFiles);
+      Full := (FreeBytesOf(Context.Target) < FillFileBytes) or (ShortFiles >= MaximumShortFiles);
+    end;
   end;
   if not Full and (FailureCount = 0) then
     ReportFailure(Format('filling: %d bytes written and the volume never ran out of space', [Filled]));
-  Note(Format('filled: %d bytes in %d files, then no space (%d bytes free said)', [Filled, Length(FillIds),
-    FreeBytesOf(Context.Target)]));
+  Note(Format('filled: %d bytes in %d files (%d cut short), then no space (%d bytes free said)', [Filled,
+    Length(FillIds), ShortFiles, FreeBytesOf(Context.Target)]));
   { Nothing written before was hurt. }
   VerifyEveryFile(Context);
   Note('verified with the volume full');

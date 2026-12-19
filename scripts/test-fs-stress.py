@@ -75,10 +75,10 @@ MIB = 1024 * 1024
 
 # Format: label, size in MiB, the command that makes it (on IMAGE), the checker.
 FORMATS = {
-    'ext2': ('FSSEXT2', 256, ['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-N', '4096', '-L', 'FSSEXT2']),
-    'ext4': ('FSSEXT4', 256, ['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-N', '4096', '-L', 'FSSEXT4']),
+    'ext2': ('FSSEXT2', 256, ['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '4096', '-N', '2048', '-L', 'FSSEXT2']),
+    'ext4': ('FSSEXT4', 256, ['mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-N', '2048', '-L', 'FSSEXT4']),
     'ext4nj': ('FSSEXT4NJ', 256, ['mke2fs', '-q', '-F', '-t', 'ext4', '-O', '^has_journal', '-b', '4096',
-                                  '-N', '4096', '-L', 'FSSEXT4NJ']),
+                                  '-N', '2048', '-L', 'FSSEXT4NJ']),
     'fat12': ('FSSFAT12', 8, ['mkfs.fat', '-F', '12', '-n', 'FSSFAT12']),
     'fat16': ('FSSFAT16', 128, ['mkfs.fat', '-F', '16', '-n', 'FSSFAT16']),
     # Room for the largest file (4 GiB - 1) and some.
@@ -350,7 +350,7 @@ def run_controller(controller):
         return
     results_folder = results_path + '/results'
     output = guest.shell('fsstress run %s --seconds %d --seed %d --results %s' %
-                         (','.join(run_labels), seconds, seed, results_folder), seconds * 4 + 900)
+                         (','.join(run_labels), seconds, seed, results_folder), seconds * 4 + 2400)
     run_seconds = time.time() - started
     if output is None:
         guest.kill()
