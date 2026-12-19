@@ -19,17 +19,18 @@
 { The system's version, in one place: the kernel's start message, the
   release the system information call reports (uname -r), and the name
   of the release images (the Makefile reads SystemVersionText from here).
-  Semantic versioning: 1.0 is kept for the first release that installs
-  on, and is checked against, real machines. }
+  The minor number moves once a milestone (docs/architecture/versions.md
+  lists them), the patch number between them; 1.0 is kept for the first
+  release that installs on, and is checked against, real machines. }
 unit SystemVersion;
 
 interface
 
 const
   SystemVersionMajor = 0;
-  SystemVersionMinor = 8;
+  SystemVersionMinor = 26;
   SystemVersionPatch = 0;
-  SystemVersionText = '0.8.0';
+  SystemVersionText = '0.26.0';
 
 implementation
 

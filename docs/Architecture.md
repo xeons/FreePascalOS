@@ -1568,4 +1568,9 @@ The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context dr
 - [The test core](architecture/retroarch.md#the-test-core)
 - [Not there yet](architecture/retroarch.md#not-there-yet)
 
+### [Versions](architecture/versions.md)
+
+- [How the number moves](architecture/versions.md#how-the-number-moves)
+- [Milestones](architecture/versions.md#milestones)
+
 <!-- index:end -->
