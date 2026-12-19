@@ -17,7 +17,7 @@
 }
 
 {
-  Suspend to RAM on the Intel GPU (docs/Graphics.md, "Power";
+  Suspend to RAM on the Intel GPU (docs/architecture/intel-graphics.md, "Power";
   docs/Architecture.md, "Suspend to RAM"): S3 turns the GPU off, only
   memory keeps its contents.
 

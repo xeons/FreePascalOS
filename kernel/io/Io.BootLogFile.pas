@@ -44,7 +44,11 @@
   at most a second before; the screen keeps the panic's message (with
   panicreset=0) and the network log (netlog=) sends it to another
   machine. A system volume on the RAM disk (a network boot) is not
-  written: it is gone at the next reset. The test runs (test-exit) have
+  written: it is gone at the next reset. A live system's volume (the
+  installer image) writes to memory only, so its logs go to the
+  medium's EFI system partition instead, which Io.LiveMedium lets past
+  the memory overlay: \FreePascalOS\logs\boot-N.log there (no link: a
+  FAT volume has none). The test runs (test-exit) have
   no boot log unless bootlog= asks for one.
 }
 unit Io.BootLogFile;
@@ -61,6 +65,14 @@ procedure StartBootLogFile;
   for it at most TimeoutMilliseconds. False if there is no boot log or
   it did not finish in time. }
 function FlushBootLogFile(TimeoutMilliseconds: QWord): Boolean;
+
+{ Waits, at most TimeoutMilliseconds, until the file is open and being
+  written (True), or until there will be none (False: not wanted, no
+  system volume came, or it could not be made). For a driver about to
+  try something that may stop the machine early in the boot, before
+  USB storage has brought the system volume: with the file open, the
+  log of the attempt reaches the disk. }
+function WaitForBootLogFile(TimeoutMilliseconds: QWord): Boolean;
 
 { The shutdown's last flush. }
 procedure FinishBootLogFile;
@@ -79,14 +91,18 @@ uses
   FileSystem.Files,
   Processes.Thread,
   Processes.Paths,
+  FileSystem.Volumes,
+  Io.BlockDevice,
+  Io.LiveMedium,
+  Io.BootLogOptions,
   Debug.Output,
   Debug.LogRing;
 
 const
-  OptionBootLog = 'bootlog';
-  DefaultKeptLogs = 10;
-  MaximumKeptLogs = 1000;
-  LogDirectory = '/var/log';
+  { Where the logs go on the system volume, and on a live medium's EFI
+    system partition. }
+  SystemLogDirectory: array[0..1] of PChar = ('var', 'log');
+  BootPartitionLogDirectory: array[0..1] of PChar = ('FreePascalOS', 'logs');
   LogNamePrefix = 'boot-';
   LogNameSuffix = '.log';
   LatestLinkName = 'boot-latest.log';
@@ -96,6 +112,7 @@ const
   VolumeSearchIntervalMilliseconds = 250;
   VolumeSearchMilliseconds = 120 * 1000;
   FlushPollMilliseconds = 10;
+  WaitPollMilliseconds = 50;
   FinishTimeoutMilliseconds = 2000;
   { A boot that logs this much is not kept any further. }
   MaximumFileBytes = QWord(64) * 1024 * 1024;
@@ -115,6 +132,9 @@ type
 var
   { Set once the file is open and the thread writes it. }
   IsWriting: Boolean;
+  { Set once the thread is running and until it gives up looking for
+    the volume or making the file. }
+  IsStarting: Boolean;
   WakeEvent: TEvent;
   LogFile: POpenFile;
   { The sequence number of the next line to write, and those on the
@@ -124,7 +144,7 @@ var
   BytesWritten: QWord;
   Staging: PChar;
   StagingLength: PtrUInt;
-  KeptLogs: QWord = DefaultKeptLogs;
+  KeptLogs: QWord = DefaultKeptBootLogs;
   FilePath: TPath;
 
 procedure Say(Text: PChar; Detail: PChar);
@@ -134,25 +154,6 @@ begin
   DebugWrite(Text);
   DebugWriteLine(Detail);
   DebugEndMessage;
-end;
-
-{ Whether the options ask for a boot log (and how many to keep). }
-function BootLogIsWanted: Boolean;
-var
-  Value: array[0..15] of Char;
-  Number: QWord;
-begin
-  if not GetKernelOptionValue(OptionBootLog, @Value[0], SizeOf(Value)) then
-    Exit(not KernelOptionIsSet(OptionTestExit));
-  if TextIsEqual(@Value[0], 'off') or TextIsEqual(@Value[0], '0') then
-    Exit(False);
-  if GetKernelOptionNumber(OptionBootLog, Number) and (Number > 0) then
-  begin
-    KeptLogs := Number;
-    if KeptLogs > MaximumKeptLogs then
-      KeptLogs := MaximumKeptLogs;
-  end;
-  Result := True;
 end;
 
 procedure AppendText(var Path: TPath; Text: PChar);
@@ -234,22 +235,28 @@ begin
   CloseFile(OpenedDirectory);
 end;
 
-{ /var/log on the system volume, made if missing. }
-function PrepareDirectory(VolumeName: PChar; out Directory: TPath): Boolean;
+{ The log directory on the volume, made if missing. }
+function PrepareDirectory(VolumeName: PChar; OnBootPartition: Boolean; out Directory: TPath): Boolean;
 var
   Information: TNodeInformation;
+  Index: Integer;
 begin
   Directory[0] := '/';
   CopyText(@Directory[1], VolumeName, PathCapacity - 1);
-  AppendText(Directory, '/var');
-  CreateDirectory(@Directory[0]);
-  AppendText(Directory, '/log');
-  CreateDirectory(@Directory[0]);
+  for Index := 0 to High(SystemLogDirectory) do
+  begin
+    AppendText(Directory, '/');
+    if OnBootPartition then
+      AppendText(Directory, BootPartitionLogDirectory[Index])
+    else
+      AppendText(Directory, SystemLogDirectory[Index]);
+    CreateDirectory(@Directory[0]);
+  end;
   Result := GetPathInformation(@Directory[0], Information) = StatusSuccess;
 end;
 
 { Opens a new log file; False if the volume would not have it. }
-function OpenNewLogFile(VolumeName: PChar): Boolean;
+function OpenNewLogFile(VolumeName: PChar; OnBootPartition: Boolean): Boolean;
 var
   Directory: TPath;
   LinkPath: TPath;
@@ -258,12 +265,15 @@ var
   Number: QWord;
 begin
   Result := False;
-  if not PrepareDirectory(VolumeName, Directory) then
+  if not PrepareDirectory(VolumeName, OnBootPartition, Directory) then
     Exit;
   Number := NewestLogNumber(Directory) + 1;
   RemoveOldLogs(Directory, Number);
   MakeLogPath(Directory, Number, FilePath);
   if OpenFile(@FilePath[0], OpenForWriting or OpenCreate or OpenTruncate, LogFile) <> StatusSuccess then
+    Exit;
+  Result := True;
+  if OnBootPartition then
     Exit;
   { The link names the file beside it, so it works wherever the volume
     is mounted (on another machine too). }
@@ -275,7 +285,6 @@ begin
   AppendText(LinkTarget, FormatDecimal(Number, Digits));
   AppendText(LinkTarget, LogNameSuffix);
   CreateSymbolicLink(@LinkPath[0], @LinkTarget[0]);
-  Result := True;
 end;
 
 { "[    12.345678] TEXT" and a line feed, unless the next slot continues
@@ -412,29 +421,70 @@ begin
   Result := False;
 end;
 
+{ The system volume is a live system's, whose writes go to memory. }
+function VolumeIsLive(Name: PChar): Boolean;
+var
+  Volume: PVolume;
+begin
+  Volume := FindVolumeByName(Name);
+  Result := (Volume <> nil) and BlockDeviceIsLiveMedium(Volume^.Device);
+end;
+
+{ The live medium's EFI system partition, mounted (Io.LiveMedium lets
+  it past the overlay); False if there is none. }
+function FindLiveBootVolume(Name: PChar): Boolean;
+var
+  Index: Integer;
+  Volume: PVolume;
+begin
+  for Index := 0 to VolumeCount - 1 do
+  begin
+    Volume := VolumeAt(Index);
+    if (Volume <> nil) and BlockDeviceKeepsLiveBootLogs(Volume^.Device) then
+    begin
+      CopyText(Name, @Volume^.Name[0], VolumeNameLength);
+      Exit(True);
+    end;
+  end;
+  Result := False;
+end;
+
 procedure RunBootLogFile(Context: Pointer);
 var
   VolumeName: array[0..VolumeNameLength - 1] of Char;
   OnRamDisk: Boolean;
+  OnBootPartition: Boolean;
 begin
   if not WaitForSystemVolume(@VolumeName[0], OnRamDisk) then
   begin
     Say('not kept: no system volume came', '');
+    IsStarting := False;
     Exit;
   end;
   if OnRamDisk then
   begin
     Say('not kept: the system volume is the RAM disk, gone at the next reset', '');
+    IsStarting := False;
+    Exit;
+  end;
+  OnBootPartition := VolumeIsLive(@VolumeName[0]);
+  if OnBootPartition and not FindLiveBootVolume(@VolumeName[0]) then
+  begin
+    Say('not kept: the system volume is the live one (writes go to memory) and the medium''s EFI system ' +
+      'partition cannot be written', '');
+    IsStarting := False;
     Exit;
   end;
   Staging := PChar(AllocateKernelMemory(StagingBytes));
-  if (Staging = nil) or not OpenNewLogFile(@VolumeName[0]) then
+  if (Staging = nil) or not OpenNewLogFile(@VolumeName[0], OnBootPartition) then
   begin
-    Say('not kept: could not make a file in /var/log on /', @VolumeName[0]);
+    Say('not kept: could not make a log file on /', @VolumeName[0]);
+    IsStarting := False;
     Exit;
   end;
   Say('writing the kernel log to ', @FilePath[0]);
   IsWriting := True;
+  IsStarting := False;
   while WriteNewLines do
     WaitForEventWithOptions(WakeEvent, WriteIntervalMilliseconds, False);
   { The file is full or the volume went away: the lines stay in memory
@@ -445,11 +495,28 @@ end;
 
 procedure StartBootLogFile;
 begin
-  if not BootLogIsWanted then
+  if not BootLogIsWanted(KeptLogs) then
     Exit;
   InitializeEvent(WakeEvent, EventKindSynchronization, False);
+  IsStarting := True;
   if CreateSystemThread(@RunBootLogFile, nil, BootLogThreadPriority, 'BootLog', False) = nil then
+  begin
+    IsStarting := False;
     Say('not kept: could not start its thread', '');
+  end;
+end;
+
+function WaitForBootLogFile(TimeoutMilliseconds: QWord): Boolean;
+var
+  Waited: QWord;
+begin
+  Waited := 0;
+  while IsStarting and not IsWriting and (Waited < TimeoutMilliseconds) do
+  begin
+    SleepMilliseconds(WaitPollMilliseconds);
+    Inc(Waited, WaitPollMilliseconds);
+  end;
+  Result := IsWriting;
 end;
 
 function FlushBootLogFile(TimeoutMilliseconds: QWord): Boolean;

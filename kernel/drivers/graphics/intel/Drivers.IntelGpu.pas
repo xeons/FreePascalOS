@@ -17,7 +17,7 @@
 }
 
 {
-  The Intel GPU driver (docs/Graphics.md, "The Intel driver"): the Iris Xe
+  The Intel GPU driver (docs/architecture/intel-graphics.md, "The Intel driver"): the Iris Xe
   of Alder Lake-P and its relatives, and Tiger Lake. Linux's driver name,
   i915, so libdrm and Mesa know the device.
 

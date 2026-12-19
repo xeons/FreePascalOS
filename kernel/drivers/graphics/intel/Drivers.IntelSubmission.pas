@@ -17,7 +17,7 @@
 }
 
 {
-  Intel jobs on the framework's scheduler (docs/Graphics.md, "The
+  Intel jobs on the framework's scheduler (docs/architecture/intel-graphics.md, "The
   scheduler"): one scheduler per started engine, one job on the hardware
   at a time, 10 seconds before a job counts as hung. A job is a hardware
   context and the commands to put in its ring (the caches invalidated,

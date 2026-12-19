@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD driver's first stage (docs/Graphics.md, "Order of bring-up and
+  The AMD driver's first stage (docs/architecture/amd-graphics.md, "Order of bring-up and
   options", step 1): what the GPU is, read without changing anything -
   the video BIOS, IP discovery and the versions of its blocks (which
   pick the generation's routines, or refuse a chip the driver has none
@@ -58,12 +58,13 @@ function ClassifyAmdGpu(Gpu: PAmdGpu; out Parsed: TAmdDiscoveryResult): Boolean;
 { The pipes the firmware left on. }
 function AmdLitPipeCount(Gpu: PAmdGpu): LongInt;
 
-{ Whether the firmware's framebuffer lies in this GPU's VRAM BAR. }
-function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
+{ Where the console is: in this GPU's VRAM or another's. }
+procedure LogAmdConsoleLocation(Gpu: PAmdGpu);
 
 implementation
 
 uses
+  Runtime.Memory,
   Memory.KernelHeap,
   Debug.Output,
   AmdGpu.RegisterTypes,
@@ -213,6 +214,14 @@ begin
   end;
 end;
 
+{ An integrated GPU by its PCI id must be one by its GC version too, and
+  the other way round: the routines differ (memory, PSP, SMU). }
+function GenerationMatchesDeviceId(Gpu: PAmdGpu): Boolean;
+begin
+  Result := AmdGenerationIsIntegrated(Gpu^.Generation) =
+    AmdGenerationIsIntegrated(AmdGenerationOfDeviceId(Gpu^.Pci^.DeviceId));
+end;
+
 procedure LogGeneration(Gpu: PAmdGpu);
 var
   ChipName: PChar;
@@ -248,12 +257,17 @@ begin
   end;
   DebugWriteLine('');
   AmdLogEnd;
-  if AmdIsRdna3Apu(Gpu^.GcVersion) then
-    AmdLog(Gpu, 'an RDNA3 integrated GPU (Phoenix, GC 11.0.1/11.0.4): the driver drives discrete Navi 3x only; stopping')
-  else if Gpu^.Generation = AmdGenerationUnknown then
-    AmdLog(Gpu, 'the driver has routines for GC 10.3 (Navi 2x), GC 11.0.0/11.0.2/11.0.3 (Navi 3x) and GC 12.0 (Navi 4x) only; stopping')
+  if Gpu^.Generation = AmdGenerationUnknown then
+    AmdLog(Gpu, 'the driver has routines for GC 10.3 (Navi 2x), GC 11.0.0/11.0.2/11.0.3 (Navi 3x), GC 11.0.1/11.0.4 ' +
+      '(Phoenix, display only) and GC 12.0 (Navi 4x) only; stopping')
+  else if not GenerationMatchesDeviceId(Gpu) then
+    AmdLog(Gpu, 'IP discovery and the PCI id disagree on whether this is an integrated GPU; stopping')
   else if not AmdIsChipWrittenFor(Gpu^.GcVersion) then
-    AmdLog(Gpu, 'a sibling of the chips the driver was written for (GC 10.3.2, 11.0.0, 11.0.2, 11.0.3, 12.0.1): untested');
+    AmdLog(Gpu, 'a sibling of the chips the driver was written for (GC 10.3.2, 11.0.0, 11.0.1, 11.0.2, 11.0.3, ' +
+      '12.0.1): untested');
+  if Gpu^.Integrated then
+    AmdLog(Gpu, 'an integrated GPU: its memory is a carve-out of system memory and its PSP and SMU are the ' +
+      'processor''s; the driver drives its display only');
 end;
 
 procedure TakeVersions(Gpu: PAmdGpu);
@@ -288,6 +302,21 @@ begin
   Gpu^.VramMcBase := Location.McBase;
   Gpu^.VramMcTop := Location.McTop;
   Gpu^.VramBaseOffset := Location.BaseOffset;
+  Gpu^.VramCpuPhysical := Gpu^.VramBarPhysical;
+  Gpu^.VramCpuBytes := Gpu^.VramBarBytes;
+  if Gpu^.Integrated and (Location.BaseOffset <> 0) and (Gpu^.VramBytes <> 0) then
+  begin
+    { The carve-out, where the memory controller puts VRAM. }
+    Gpu^.VramCpuPhysical := Location.BaseOffset;
+    Gpu^.VramCpuBytes := Gpu^.VramBytes;
+    AmdLogBegin(Gpu);
+    DebugWrite('the carve-out (its VRAM) at physical 0x');
+    DebugWriteHex(Location.BaseOffset, 1);
+    DebugWrite(', ');
+    DebugWriteDecimal(Gpu^.VramBytes shr 20);
+    DebugWriteLine(' MiB: the processor reaches it there, not through BAR 0');
+    AmdLogEnd;
+  end;
 end;
 
 procedure ReadPipe(Gpu: PAmdGpu; Pipe: LongInt; var State: TAmdPipeState);
@@ -297,9 +326,15 @@ var
   Viewport: LongWord;
 begin
   Registers := @Gpu^.Dcn.Pipes[Pipe];
+  ZeroMemory(@State, SizeOf(State));
   Control := ReadIpRegister(Gpu, AmdIpDcn, Registers^.OtgControl);
   { A display block that is powered down reads all ones: off. }
   State.Enabled := (Control <> AmdUnreachableValue) and (GetRegisterField(Control, Gpu^.Dcn.OtgMasterEnable) <> 0);
+  { The HUBP of a pipe whose timing generator is off may be power gated:
+    it is not read (DC itself reads only the OTG of every pipe before
+    it powers the pipes up). }
+  if not State.Enabled then
+    Exit;
   State.HorizontalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Registers^.OtgHorizontalTotal),
     Gpu^.Dcn.HorizontalTotal) + 1;
   State.VerticalTotal := GetRegisterField(ReadIpRegister(Gpu, AmdIpDcn, Registers^.OtgVerticalTotal),
@@ -351,7 +386,10 @@ begin
   if Scratch = AmdUnreachableValue then
     DebugWrite('unknown')
   else if (Scratch and AtomScratch7AsicInitComplete) <> 0 then
-    DebugWrite('done by the firmware')
+  begin
+    Gpu^.AsicInitDone := True;
+    DebugWrite('done by the firmware');
+  end
   else
     DebugWrite('NOT done by the firmware (Linux would post the card; this driver cannot)');
   DebugWrite(' (BIOS_SCRATCH_7 at dword 0x');
@@ -362,17 +400,10 @@ begin
   AmdLogEnd;
 end;
 
-function AmdFirmwareFramebufferIsOurs(Gpu: PAmdGpu): Boolean;
-begin
-  Result := (Gpu^.FirmwareFramebufferPhysical <> 0) and (Gpu^.VramBarPhysical <> 0) and
-    (Gpu^.FirmwareFramebufferPhysical >= Gpu^.VramBarPhysical) and
-    (Gpu^.FirmwareFramebufferPhysical < Gpu^.VramBarPhysical + Gpu^.VramBarBytes);
-end;
-
 { Whether the console is this GPU's: the firmware's framebuffer inside
   BAR 0. On a laptop whose dGPU drives no display it is the integrated
   GPU's. }
-procedure LogConsoleLocation(Gpu: PAmdGpu);
+procedure LogAmdConsoleLocation(Gpu: PAmdGpu);
 begin
   AmdLogBegin(Gpu);
   if Gpu^.FirmwareFramebufferPhysical = 0 then
@@ -386,6 +417,32 @@ begin
     else
       DebugWriteLine(' is not in this GPU''s VRAM: another GPU shows the console (on a laptop, the integrated one)');
   end;
+  AmdLogEnd;
+end;
+
+{ Whether the display microcontroller runs (the firmware's display
+  driver may have started it) and, where the DCN has it, the boot status
+  its firmware writes (dmub_dcn31_get_fw_boot_status: bit 0 the firmware
+  runs, bit 1 its mailbox is ready, bit 2 its initialization is done). }
+procedure LogDmcub(Gpu: PAmdGpu);
+var
+  Control: LongWord;
+begin
+  Control := ReadIpRegister(Gpu, AmdIpDcn, Gpu^.Dcn.DmcubControl);
+  AmdLogBegin(Gpu);
+  DebugWrite('DMCUB ');
+  if Control = AmdUnreachableValue then
+    DebugWrite('control reads all ones (the display block is powered down)')
+  else if GetRegisterField(Control, Gpu^.Dcn.DmcubEnable) <> 0 then
+    DebugWrite('enabled (the firmware''s display driver started it)')
+  else
+    DebugWrite('not running');
+  if Gpu^.Dcn.DmcubBootStatus.Offset <> 0 then
+  begin
+    DebugWrite(', boot status 0x');
+    DebugWriteHex(ReadIpRegister(Gpu, AmdIpDcn, Gpu^.Dcn.DmcubBootStatus), 8);
+  end;
+  DebugWriteLine('');
   AmdLogEnd;
 end;
 
@@ -456,7 +513,8 @@ begin
     Exit;
   TakeVersions(Gpu);
   Gpu^.Generation := AmdGenerationOfGc(Gpu^.GcVersion);
-  if Gpu^.Generation = AmdGenerationUnknown then
+  Gpu^.Integrated := AmdGenerationIsIntegrated(Gpu^.Generation);
+  if (Gpu^.Generation = AmdGenerationUnknown) or not GenerationMatchesDeviceId(Gpu) then
     Exit;
   ReadVramLocation(Gpu);
   ReadDisplayPipes(Gpu);
@@ -467,9 +525,13 @@ function IdentifyAmdGpu(Gpu: PAmdGpu): Boolean;
 var
   Parsed: TAmdDiscoveryResult;
 begin
+  AmdAnnounceStep(Gpu, 'probe: the video BIOS (VFCT, ATRM, the ROM BAR of the console''s GPU)');
   FetchVideoBios(Gpu, False);
+  AmdAnnounceStep(Gpu, 'probe: the first register reads (C2PMSG_33, RCC_CONFIG_MEMSIZE), then IP discovery ' +
+    'through the MM_INDEX window');
   if not ReadDiscoveryBinary(Gpu, False) then
     Exit(False);
+  AmdAnnounceStep(Gpu, 'probe: the memory hub''s VRAM registers and the display pipes'' timing generators');
   Result := ClassifyAmdGpu(Gpu, Parsed);
   if Gpu^.Options.DumpDiscovery and (Gpu^.Discovery <> nil) then
     DumpDiscovery(Gpu);
@@ -506,7 +568,6 @@ begin
   DebugWriteLine('');
   AmdLogEnd;
   LogAsicInit(Gpu);
-  LogConsoleLocation(Gpu);
   if Gpu^.HasDcn then
   begin
     AmdLogBegin(Gpu);
@@ -517,6 +578,7 @@ begin
     DebugWriteDecimal(AmdLitPipeCount(Gpu));
     DebugWriteLine(' lit by the firmware');
     AmdLogEnd;
+    LogDmcub(Gpu);
   end
   else
     AmdLog(Gpu, 'no display block the driver knows (DCN absent or harvested)');

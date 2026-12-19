@@ -41,7 +41,7 @@
 }
 
 {
-  What an i915 node says about the GPU (docs/Graphics.md, "The i915
+  What an i915 node says about the GPU (docs/architecture/intel-graphics.md, "The i915
   interface served"): GETPARAM's parameters, QUERY's items (the topology
   from the fuses, the engines the fuses leave, system memory as the one
   memory region; the GuC's hardware configuration blob is absent:

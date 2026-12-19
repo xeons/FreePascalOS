@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD video BIOS's ATOM tables (docs/Graphics.md, "The video BIOS"):
+  The AMD video BIOS's ATOM tables (docs/architecture/amd-graphics.md, "The video BIOS"):
   the checks that an image is an ATOM BIOS, its ROM header, the master
   data table, the firmware information (the firmware revision, the boot
   clocks, "posted"), the VRAM the firmware keeps for itself, the part

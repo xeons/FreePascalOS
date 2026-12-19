@@ -43,7 +43,7 @@
 }
 
 {
-  The firmware's display read back (docs/Graphics.md, "Display takeover"):
+  The firmware's display read back (docs/architecture/intel-graphics.md, "Display takeover"):
   for each transcoder the firmware enabled, the DDI port and mode feeding
   it, the timings, the pipe's source size and scaler, plane 1 (format,
   tiling, stride, size, the GGTT address it scans, its DDB share) and

@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD driver's firmware files (docs/Graphics.md, "Firmware: the PSP
+  The AMD driver's firmware files (docs/architecture/amd-graphics.md, "Firmware: the PSP
   loads it"): which file each chip needs for each part (linux-firmware's
   names, as Linux's MODULE_FIRMWARE lines request them; the generation
   and the IP versions pick them: AmdGpu.FirmwareNames) and reading one from

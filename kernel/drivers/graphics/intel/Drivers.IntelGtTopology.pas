@@ -42,7 +42,7 @@
 }
 
 {
-  The Gen12 GT's shape from its fuses (docs/Graphics.md, "The i915
+  The Gen12 GT's shape from its fuses (docs/architecture/intel-graphics.md, "The i915
   interface served"): one slice of up to six dual subslices (DSS), each
   with sixteen EUs enabled in pairs (GEN11_EU_DISABLE: a bit per pair,
   the same for every DSS), as Mesa asks for it with

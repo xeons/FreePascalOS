@@ -17,14 +17,21 @@
 }
 
 {
-  Fetching an AMD GPU's video BIOS (docs/Graphics.md, "The video BIOS"):
+  Fetching an AMD GPU's video BIOS (docs/architecture/amd-graphics.md, "The video BIOS"):
   first the image the firmware ran, which UEFI firmware leaves in ACPI's
-  VFCT table, then the PCI expansion ROM; the image must be an ATOM BIOS
-  (AmdGpu.AtomTables checks it and reads its tables). The order is
-  Linux's amdgpu_get_bios for a discrete card on a UEFI machine
-  (drivers/gpu/drm/amd/amdgpu/amdgpu_bios.c: amdgpu_acpi_vfct_bios, then
+  VFCT table, then the image the platform keeps for a GPU without a ROM
+  of its own (a laptop's discrete GPU: the ATRM method,
+  AmdGpu.PlatformPower), then the PCI expansion ROM; the image must be
+  an ATOM BIOS (AmdGpu.AtomTables checks it and reads its tables). The
+  sources are Linux's amdgpu_get_bios (drivers/gpu/drm/amd/amdgpu/
+  amdgpu_bios.c: amdgpu_atrm_get_bios, amdgpu_acpi_vfct_bios,
   amdgpu_read_bios through the ROM BAR); reading it from VRAM and the
   platform ROM are left out (integrated GPUs and old machines).
+
+  The ROM BAR is read only for the GPU that shows the console (or with
+  amdgpu.rombar=on): a laptop's discrete GPU may decode a ROM BAR with no
+  flash behind it, and a read there is not worth the risk when the
+  image is nowhere else.
 }
 unit AmdGpu.VideoBios;
 
@@ -49,11 +56,14 @@ uses
   Io.Pci,
   Io.PciExpansionRom,
   AmdGpu.AtomTables,
+  AmdGpu.PlatformPower,
   AmdGpu.Log;
 
 const
   { Video BIOS images are 64 KiB to 1 MiB. }
   MaximumBiosBytes = 2 * 1024 * 1024;
+  { amdgpu_atrm_get_bios asks ATRM for at most 256 KiB. }
+  AtrmBiosBytes = 256 * 1024;
 
 function FindVfctTable: PAcpiTableHeader;
 var
@@ -108,14 +118,20 @@ begin
     AmdLog(Gpu, 'the VFCT names another bus number for this card (buses renumbered); its image taken anyway');
 end;
 
-function PciIndexOf(Pci: PPciDevice): Integer;
+function FromAtrm(Gpu: PAmdGpu): Boolean;
 var
-  Index: Integer;
+  Image: PByte;
+  Bytes: LongWord;
 begin
-  for Index := 0 to PciDeviceCount - 1 do
-    if PciDeviceAt(Index) = Pci then
-      Exit(Index);
-  Result := -1;
+  Result := False;
+  if not Gpu^.Platform.HasAtrm then
+    Exit;
+  Image := AllocateKernelMemory(AtrmBiosBytes);
+  if Image = nil then
+    Exit;
+  Bytes := ReadAmdAtrmBios(Gpu, Image, AtrmBiosBytes);
+  Result := (Bytes > 0) and TakeImage(Gpu, Image, Bytes);
+  FreeKernelMemory(Image);
 end;
 
 function FromExpansionRom(Gpu: PAmdGpu): Boolean;
@@ -128,8 +144,8 @@ var
   ImageBytes: LongWord;
 begin
   Result := False;
-  Index := PciIndexOf(Gpu^.Pci);
-  if Index < 0 then
+  Index := Gpu^.PciIndex;
+  if (Index < 0) or (Index >= PciDeviceCount) or (PciDeviceAt(Index) <> Gpu^.Pci) then
     Exit;
   RomBytes := ReadPciExpansionRom(Index, 0, @Header[0], SizeOf(Header), Copied);
   if (RomBytes <= 0) or (Copied < SizeOf(Header)) then
@@ -152,10 +168,12 @@ procedure LogBios(Gpu: PAmdGpu);
 begin
   AmdLogBegin(Gpu);
   DebugWrite('video BIOS from ');
-  if Gpu^.BiosFromVfct then
-    DebugWrite('the ACPI VFCT')
+  case Gpu^.BiosSource of
+    AmdBiosFromVfct: DebugWrite('the ACPI VFCT');
+    AmdBiosFromAtrm: DebugWrite('the ACPI ATRM method');
   else
     DebugWrite('the expansion ROM');
+  end;
   DebugWrite(', ');
   DebugWriteDecimal(Gpu^.BiosBytes div 1024);
   DebugWrite(' KiB: part number "');
@@ -200,12 +218,25 @@ end;
 
 function FetchVideoBios(Gpu: PAmdGpu; Quiet: Boolean): Boolean;
 begin
-  Gpu^.BiosFromVfct := FromVfct(Gpu);
-  Result := Gpu^.BiosFromVfct or FromExpansionRom(Gpu);
+  Result := True;
+  if FromVfct(Gpu) then
+    Gpu^.BiosSource := AmdBiosFromVfct
+  else if FromAtrm(Gpu) then
+    Gpu^.BiosSource := AmdBiosFromAtrm
+  else if (AmdFirmwareFramebufferIsOurs(Gpu) or Gpu^.Options.ReadRomBar) and FromExpansionRom(Gpu) then
+    Gpu^.BiosSource := AmdBiosFromRom
+  else
+    Result := False;
   if not Result then
   begin
     if not Quiet then
-      AmdLog(Gpu, 'no ATOM video BIOS in the VFCT or the expansion ROM; going on without it');
+    begin
+      if AmdFirmwareFramebufferIsOurs(Gpu) or Gpu^.Options.ReadRomBar then
+        AmdLog(Gpu, 'no ATOM video BIOS in the VFCT, ATRM or the expansion ROM; going on without it')
+      else
+        AmdLog(Gpu, 'no ATOM video BIOS in the VFCT or ATRM; the expansion ROM of a GPU that does not show the ' +
+          'console is not read (amdgpu.rombar=on reads it); going on without it');
+    end;
     Exit;
   end;
   Gpu^.HasAtom := ParseAtomBios(Gpu^.Bios, Gpu^.BiosBytes, Gpu^.Atom) = AtomBiosParsed;

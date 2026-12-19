@@ -43,7 +43,7 @@
 }
 
 {
-  A Gen12 logical ring context's register state (docs/Graphics.md, "GT:
+  A Gen12 logical ring context's register state (docs/architecture/intel-graphics.md, "GT:
   memory, engines, submission"): the page after the per-process status
   page is a batch of MI_LOAD_REGISTER_IMM commands, each followed by
   (register, value) pairs, that the engine runs when it restores the

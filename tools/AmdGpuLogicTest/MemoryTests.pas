@@ -229,6 +229,22 @@ begin
     (StrComp(Registers.Name, 'MMHUB 4.1.0') = 0), 'Navi 4x keeps MMHUB 4.1.0');
   Check(not ChooseAmdMmhubRegisters(AmdGenerationUnknown, AmdIpVersion(3, 3, 0), Registers),
     'no MMHUB registers for an unknown generation');
+  { Phoenix's MMHUB 3.0.1 (mmhub_v3_0_1.c) and Phoenix 2's 3.3. }
+  Check(ChooseAmdMmhubRegisters(AmdGenerationRdna3Apu, AmdIpVersion(3, 0, 1), Registers) and
+    (StrComp(Registers.Name, 'MMHUB 3.0.1') = 0), 'Phoenix gets MMHUB 3.0.1');
+  CheckNumber(Registers.FbLocationBase.Offset, $08EC, 'MMHUB 3.0.1 MMMC_VM_FB_LOCATION_BASE');
+  CheckNumber(Registers.FbOffset.Offset, $08D7, 'MMHUB 3.0.1 MMMC_VM_FB_OFFSET');
+  CheckNumber(Registers.FbLocationBase.Segment, 1, 'MMHUB 3.0.1 segment');
+  Check(ChooseAmdMmhubRegisters(AmdGenerationRdna3Apu, AmdIpVersion(3, 3, 1), Registers) and
+    (StrComp(Registers.Name, 'MMHUB 3.3') = 0), 'Phoenix 2 gets MMHUB 3.3');
+  Check(not ChooseAmdMmhubRegisters(AmdGenerationRdna3Apu, AmdIpVersion(3, 0, 0), Registers),
+    'an integrated GPU with a discrete MMHUB is refused');
+  { A 512 MiB carve-out the firmware put at MC 0x80_0000_0000, physical
+    base 0x7E000000 (FB_OFFSET in 16 MiB units). }
+  Check(ChooseAmdMmhubRegisters(AmdGenerationRdna3Apu, AmdIpVersion(3, 0, 1), Registers), 'MMHUB 3.0.1 again');
+  ComputeAmdVramLocation(Registers, $00008000, $0000801F, $0000007E, QWord(512) shl 20, Location);
+  CheckNumber(Location.McTop, QWord($801FFFFFFF), 'Phoenix: 512 MiB carve-out');
+  CheckNumber(Location.BaseOffset, QWord($7E000000), 'Phoenix: the carve-out''s physical base');
 
   { GMC 11's entries are GMC 10's (gmc_v11_0.c uses AMDGPU_PTE_MTYPE_NV10
     and AMDGPU_PDE_PTE). }

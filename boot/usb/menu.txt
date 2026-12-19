@@ -15,11 +15,15 @@
 #                             (scripts/netlog.py there)
 #   bootlog=off               no /var/log/boot-N.log on the stick
 #   panicreset=0              keep a panic's message on the screen
-#   amdgpu.stage=N            the AMD driver stops after stage N (1 probe,
-#                             2 common, 3 interrupts, 4 PSP, 5 SMU,
-#                             6 memory, 7 display, 8 everything;
-#                             without it: 1, the probe only)
+#   amdgpu.stage=N            the AMD driver stops after stage N (0
+#                             configuration space and ACPI only, 1 probe:
+#                             the registers read, 2 common, 3 interrupts,
+#                             4 PSP, 5 SMU, 6 memory, 7 display,
+#                             8 everything; without it: 0, no register of
+#                             an AMD GPU is read)
 #   amdgpu.display=off        the AMD driver leaves the display alone
+#   amdgpu.rombar=on          the AMD driver reads the video BIOS from the
+#                             ROM BAR even of a GPU without the console
 #   amdgpu.gfx=off            the AMD driver starts no engines
 #   amdgpu.verbose            the AMD driver logs its register writes
 #   amdgpu.dumpdiscovery      the AMD GPU's discovery table in the log
@@ -33,7 +37,7 @@ Start FreePascalOS | panicreset=0
 Safe graphics: firmware framebuffer only, no native graphics driver | gpu=safe panicreset=0
 Text mode, safe graphics | mode=text gpu=safe panicreset=0
 Write a hardware report onto this stick, then power off | mode=report gpu=safe
-Native graphics: AMD only | gpu.only=amdgpu panicreset=0
+AMD graphics: the firmware's display as KMS (Phoenix eDP too) | gpu.only=amdgpu amdgpu.stage=7 panicreset=0
 AMD graphics: probe only, nothing changed (for the log) | gpu.only=amdgpu amdgpu.stage=1 amdgpu.dumpdiscovery panicreset=0
 AMD graphics: every stage written (PSP, KMS on the GOP's pipes) | gpu.only=amdgpu amdgpu.stage=8 panicreset=0
 Native graphics: Intel only, display registers in the log | gpu.only=intel intel.dump=on panicreset=0

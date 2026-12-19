@@ -45,7 +45,7 @@
 }
 
 {
-  Execlists submission (docs/Graphics.md, "Submission"). A request is a
+  Execlists submission (docs/architecture/intel-graphics.md, "Submission"). A request is a
   job's commands and a breadcrumb appended to its context's ring; the
   breadcrumb writes the request's seqno (on the context's own timeline)
   into the context's breadcrumb page and raises a user interrupt. A

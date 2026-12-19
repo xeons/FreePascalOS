@@ -17,7 +17,7 @@
 }
 
 {
-  What to give the execlist ports next (docs/Graphics.md, "Submission"),
+  What to give the execlist ports next (docs/architecture/intel-graphics.md, "Submission"),
   decided from the contexts with unfinished work on an engine and what
   the ports hold - the policy of i915's execlists_dequeue, written for
   this driver's model, in which a context's ring always holds all its

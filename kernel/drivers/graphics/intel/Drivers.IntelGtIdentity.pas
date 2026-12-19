@@ -41,7 +41,7 @@
 }
 
 {
-  What the Intel GT is (docs/Graphics.md, "Bring-up order", step 8): its
+  What the Intel GT is (docs/architecture/intel-graphics.md, "Bring-up order", step 8): its
   dual subslices and EUs, its timestamp frequency and which engines its
   fuses leave (render, copy, video 0 and 2, video enhancement 0 on these
   chips), read with the GT awake and logged. Only reads.

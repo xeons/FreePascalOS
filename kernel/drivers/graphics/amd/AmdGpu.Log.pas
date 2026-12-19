@@ -21,7 +21,7 @@
   ("[amdgpu 0000:03:00.0]"), so the boot log of a machine with two cards
   says which one spoke. The driver is tried on hardware the developer
   never sees, so it says what it does before each step and every value
-  that decides something (docs/Graphics.md, "Trying the AMD driver on
+  that decides something (docs/architecture/amd-graphics.md, "Trying the AMD driver on
   the real cards").
 }
 unit AmdGpu.Log;

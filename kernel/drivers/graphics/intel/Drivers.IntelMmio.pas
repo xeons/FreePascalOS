@@ -20,7 +20,7 @@
   The Intel GPU's registers (BAR 0's low 4 MiB, mapped uncached):
   reads, writes and waits. Every wait has a timeout and says whether
   the condition came true, so no hardware that stops answering can hang
-  the driver (docs/Graphics.md, "Bring-up order"). Short waits spin
+  the driver (docs/architecture/intel-graphics.md, "Bring-up order"). Short waits spin
   (any level); long ones sleep between polls (passive level only).
 }
 unit Drivers.IntelMmio;

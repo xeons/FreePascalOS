@@ -41,7 +41,7 @@
 }
 
 {
-  The Gen12 translation table entries (docs/Graphics.md, "GT: memory,
+  The Gen12 translation table entries (docs/architecture/intel-graphics.md, "GT: memory,
   engines, submission"):
 
   - a GGTT entry is the page's address (bits 45:12) with the present bit;

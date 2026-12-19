@@ -18,12 +18,13 @@
 
 {
   The display registers of each DCN version the driver knows, one record
-  per chip (docs/Graphics.md, "Display: DC through DMCUB"): per pipe the
+  per chip (docs/architecture/amd-graphics.md, "Display: DC through DMCUB"): per pipe the
   OTG's (on, totals, frame counter) and the HUBP's (pixel format,
   viewport, pitch, the surface address, the flip control), and the
-  fields in them. DCN 3.0.2 (Navi 2x, five pipes), 3.2.0 (Navi 31 and
-  32, Linux's dcn32: four), 3.2.1 (Navi 33, dcn321: four) and 4.0.1
-  (Navi 4x, whose registers are dcn_4_1_0's: four). AmdGpu.Identify
+  fields in them. DCN 3.0.2 (Navi 2x, five pipes), 3.1.4 (Phoenix's
+  integrated GPU, Linux's dcn314: four), 3.2.0 (Navi 31 and 32, dcn32:
+  four), 3.2.1 (Navi 33, dcn321: four) and 4.0.1 (Navi 4x, whose
+  registers are dcn_4_1_0's: four). AmdGpu.Identify
   reads the pipes the GOP lit through it and AmdGpu.Kms flips them, the
   same code for every chip. Pure, for the host tests.
 
@@ -85,6 +86,9 @@ type
     Pipes: array[0..MaximumAmdDcnPipes - 1] of TAmdDcnPipeRegisters;
     DmcubControl: TAmdRegister;
     DmcubEnable: TAmdRegisterField;
+    { DMCUB_SCRATCH0, the DMCUB firmware's boot status (dmub_dcn31's
+      get_fw_boot_status); offset 0 where the record does not have it. }
+    DmcubBootStatus: TAmdRegister;
     OtgMasterEnable: TAmdRegisterField;
     HorizontalTotal: TAmdRegisterField;
     VerticalTotal: TAmdRegisterField;
@@ -107,6 +111,7 @@ uses
   Runtime.Memory,
   AmdGpu.Discovery,
   AmdGpu.Reg.Dcn302,
+  AmdGpu.Reg.Dcn314,
   AmdGpu.Reg.Dcn320,
   AmdGpu.Reg.Dcn321,
   AmdGpu.Reg.Dcn410;
@@ -142,6 +147,40 @@ begin
   Registers.ViewportHeight := AmdGpu.Reg.Dcn302.FieldHubpDcsurfPriViewportDimensionPriViewportHeight;
   Registers.Pitch := AmdGpu.Reg.Dcn302.FieldHubpreqDcsurfSurfacePitchPitch;
   Registers.FlipType := AmdGpu.Reg.Dcn302.FieldHubpreqDcsurfFlipControlSurfaceFlipType;
+end;
+
+procedure Choose314(out Registers: TAmdDcnRegisters);
+var
+  Pipe: LongInt;
+begin
+  Registers.Name := 'DCN 3.1.4';
+  Registers.PipeCount := Length(AmdGpu.Reg.Dcn314.RegOtgOtgControl);
+  for Pipe := 0 to Registers.PipeCount - 1 do
+    with Registers.Pipes[Pipe] do
+    begin
+      OtgControl := AmdGpu.Reg.Dcn314.RegOtgOtgControl[Pipe];
+      OtgHorizontalTotal := AmdGpu.Reg.Dcn314.RegOtgOtgHTotal[Pipe];
+      OtgVerticalTotal := AmdGpu.Reg.Dcn314.RegOtgOtgVTotal[Pipe];
+      OtgFrameCount := AmdGpu.Reg.Dcn314.RegOtgOtgStatusFrameCount[Pipe];
+      SurfaceConfig := AmdGpu.Reg.Dcn314.RegHubpDcsurfSurfaceConfig[Pipe];
+      ViewportDimension := AmdGpu.Reg.Dcn314.RegHubpDcsurfPriViewportDimension[Pipe];
+      SurfacePitch := AmdGpu.Reg.Dcn314.RegHubpreqDcsurfSurfacePitch[Pipe];
+      SurfaceAddress := AmdGpu.Reg.Dcn314.RegHubpreqDcsurfPrimarySurfaceAddress[Pipe];
+      SurfaceAddressHigh := AmdGpu.Reg.Dcn314.RegHubpreqDcsurfPrimarySurfaceAddressHigh[Pipe];
+      FlipControl := AmdGpu.Reg.Dcn314.RegHubpreqDcsurfFlipControl[Pipe];
+    end;
+  Registers.DmcubControl := AmdGpu.Reg.Dcn314.RegDmcubCntl;
+  Registers.DmcubEnable := AmdGpu.Reg.Dcn314.FieldDmcubCntlDmcubEnable;
+  Registers.DmcubBootStatus := AmdGpu.Reg.Dcn314.RegDmcubScratch0;
+  Registers.OtgMasterEnable := AmdGpu.Reg.Dcn314.FieldOtgOtgControlOtgMasterEn;
+  Registers.HorizontalTotal := AmdGpu.Reg.Dcn314.FieldOtgOtgHTotalOtgHTotal;
+  Registers.VerticalTotal := AmdGpu.Reg.Dcn314.FieldOtgOtgVTotalOtgVTotal;
+  Registers.FrameCount := AmdGpu.Reg.Dcn314.FieldOtgOtgStatusFrameCountOtgFrameCount;
+  Registers.PixelFormat := AmdGpu.Reg.Dcn314.FieldHubpDcsurfSurfaceConfigSurfacePixelFormat;
+  Registers.ViewportWidth := AmdGpu.Reg.Dcn314.FieldHubpDcsurfPriViewportDimensionPriViewportWidth;
+  Registers.ViewportHeight := AmdGpu.Reg.Dcn314.FieldHubpDcsurfPriViewportDimensionPriViewportHeight;
+  Registers.Pitch := AmdGpu.Reg.Dcn314.FieldHubpreqDcsurfSurfacePitchPitch;
+  Registers.FlipType := AmdGpu.Reg.Dcn314.FieldHubpreqDcsurfFlipControlSurfaceFlipType;
 end;
 
 procedure Choose320(out Registers: TAmdDcnRegisters);
@@ -257,6 +296,13 @@ begin
       else
         Choose320(Registers);
     AmdGenerationNavi4x: Choose410(Registers);
+    { dcn314_resource: Phoenix and Phoenix 2 both have DCN 3.1.4; another
+      DCN on an integrated GPU (Strix's 3.5) has other registers. }
+    AmdGenerationRdna3Apu:
+      if AmdIpVersionBase(DcnVersion) = AmdIpVersion(3, 1, 4) then
+        Choose314(Registers)
+      else
+        Result := False;
   else
     Result := False;
   end;

@@ -1369,7 +1369,7 @@ $(GRAPHICS_LOGIC_TEST): $(GRAPHICS_LOGIC_SOURCES)
 graphics-logic-test: $(GRAPHICS_LOGIC_TEST)
 	$(GRAPHICS_LOGIC_TEST)
 
-# The Intel GPU driver's pure logic (docs/Graphics.md, "The Intel driver"):
+# The Intel GPU driver's pure logic (docs/architecture/intel-graphics.md):
 # platforms, stolen memory, GTT entries, mode timings, the VBT parser, the
 # engines' context layout and commands, the DMC firmware parser.
 INTEL_GPU_TEST := build/tools/IntelGpuTest
@@ -1385,7 +1385,7 @@ $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
 # The DMC files of linux-firmware's download are parsed too when it is there.
 intel-gpu-test: $(INTEL_GPU_TEST)
 	$(INTEL_GPU_TEST) "$(LINUX_FIRMWARE)"
-# The AMD driver's pure logic (docs/Graphics.md, "The AMD driver"): IP
+# The AMD driver's pure logic (docs/architecture/amd-graphics.md): IP
 # discovery and the chip families (Navi 2x, 3x, 4x), ATOM tables and the
 # VFCT, firmware names and headers (linux-firmware's own files when they
 # are in ~/Downloads/sources/linux-firmware, or the folder given as the
@@ -1398,6 +1398,8 @@ AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas) $(wildcard kerne
 	kernel/drivers/graphics/amd/AmdGpu.RingBuffer.pas kernel/drivers/graphics/amd/AmdGpu.RegisterTypes.pas \
 	kernel/drivers/graphics/amd/AmdGpu.ChipFamilies.pas kernel/drivers/graphics/amd/AmdGpu.FirmwareNames.pas \
 	kernel/drivers/graphics/amd/AmdGpu.VramLocation.pas kernel/drivers/graphics/amd/AmdGpu.DisplayRegisters.pas \
+	kernel/drivers/graphics/amd/AmdGpu.BusPath.pas kernel/drivers/graphics/amd/AmdGpu.DpMessages.pas \
+	kernel/drivers/graphics/amd/AmdGpu.DmcubCommands.pas \
 	kernel/drivers/graphics/amd/AmdGpu.Reg.*.pas) shared/Runtime.Memory.pas
 
 $(AMDGPU_LOGIC_TEST): $(AMDGPU_LOGIC_SOURCES)

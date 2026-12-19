@@ -17,7 +17,7 @@
 }
 
 {
-  The Intel GT's records (docs/Graphics.md, "GT: memory, engines,
+  The Intel GT's records (docs/architecture/intel-graphics.md, "GT: memory, engines,
   submission"): memory the driver keeps in the GGTT for the hardware
   (status pages, context images, rings), an engine with its execlists
   state (the ports, the contexts with unfinished work, the timeslice and

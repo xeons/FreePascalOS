@@ -110,7 +110,9 @@ begin
   Check(AmdGenerationOfDeviceId($749F) = AmdGenerationNavi3x, '749F (the last Navi 33 id) is Navi 3x');
   Check(AmdGenerationOfDeviceId($74A0) = AmdGenerationUnknown, '74A0 is no Navi');
   Check(AmdGenerationOfDeviceId($7550) = AmdGenerationNavi4x, '7550 (RX 9070 XT) is Navi 4x');
-  Check(AmdGenerationOfDeviceId($15BF) = AmdGenerationUnknown, '15BF (Phoenix, integrated) is not taken');
+  Check(AmdGenerationOfDeviceId($15BF) = AmdGenerationRdna3Apu, '15BF (Phoenix, Radeon 780M) is an RDNA3 integrated GPU');
+  Check(AmdGenerationOfDeviceId($15C8) = AmdGenerationRdna3Apu, '15C8 (Phoenix 2) is an RDNA3 integrated GPU');
+  Check(AmdGenerationOfDeviceId($1900) = AmdGenerationRdna3Apu, '1900 (Hawk Point) is an RDNA3 integrated GPU');
   Check(AmdGenerationOfDeviceId($1681) = AmdGenerationUnknown, '1681 (Rembrandt, integrated) is not taken');
 end;
 
@@ -121,8 +123,13 @@ begin
   Check(AmdGenerationOfGc(AmdIpVersion(11, 0, 2) or $21) = AmdGenerationNavi3x,
     'GC 11.0.2 (with variant and sub-revision) is Navi 3x');
   Check(AmdGenerationOfGc(AmdIpVersion(11, 0, 3)) = AmdGenerationNavi3x, 'GC 11.0.3 is Navi 3x');
-  Check(AmdGenerationOfGc(AmdIpVersion(11, 0, 1)) = AmdGenerationUnknown, 'GC 11.0.1 (Phoenix) is refused');
-  Check(AmdGenerationOfGc(AmdIpVersion(11, 0, 4)) = AmdGenerationUnknown, 'GC 11.0.4 (Phoenix 2) is refused');
+  Check(AmdGenerationOfGc(AmdIpVersion(11, 0, 1)) = AmdGenerationRdna3Apu, 'GC 11.0.1 (Phoenix) is integrated');
+  Check(AmdGenerationOfGc(AmdIpVersion(11, 0, 4) or $10) = AmdGenerationRdna3Apu,
+    'GC 11.0.4 (Phoenix 2, with a variant) is integrated');
+  Check(AmdGenerationIsIntegrated(AmdGenerationRdna3Apu) and not AmdGenerationIsIntegrated(AmdGenerationNavi3x),
+    'only the RDNA3 integrated generation is integrated');
+  Check(StrComp(AmdChipName(AmdIpVersion(11, 0, 1)), 'Phoenix') = 0, 'GC 11.0.1 is Phoenix');
+  Check(AmdIsChipWrittenFor(AmdIpVersion(11, 0, 1)), 'GC 11.0.1 is a chip the driver was written for');
   Check(AmdGenerationOfGc(AmdIpVersion(11, 5, 0)) = AmdGenerationUnknown, 'GC 11.5.0 (Strix) is refused');
   Check(AmdIsRdna3Apu(AmdIpVersion(11, 0, 1)) and AmdIsRdna3Apu(AmdIpVersion(11, 0, 4)),
     'GC 11.0.1 and 11.0.4 are named RDNA3 integrated GPUs');
@@ -134,6 +141,30 @@ begin
   Check(AmdIsChipWrittenFor(AmdIpVersion(11, 0, 2)), 'GC 11.0.2 is a chip the driver was written for');
   Check(not AmdIsChipWrittenFor(AmdIpVersion(10, 3, 0)), 'GC 10.3.0 is a sibling');
   Check(StrComp(AmdGenerationName(AmdGenerationNavi3x), 'Navi 3x (RDNA3)') = 0, 'Navi 3x''s name');
+end;
+
+{ Phoenix (the Framework Laptop 16's Radeon 780M): what Linux's
+  MODULE_FIRMWARE lines name for GC 11.0.1, PSP 13.0.4, DCN 3.1.4, SDMA
+  6.0.1 and VCN 4.0.2; no secure OS or SMU file. }
+function PhoenixChip: TAmdFirmwareChip;
+begin
+  Result := MakeChip(AmdGenerationRdna3Apu, AmdIpVersion(11, 0, 1), AmdIpVersion(13, 0, 4), AmdIpVersion(13, 0, 4),
+    AmdIpVersion(3, 1, 4), AmdIpVersion(6, 0, 1), AmdIpVersion(4, 0, 2));
+end;
+
+procedure CheckPhoenixNames;
+var
+  Phoenix: TAmdFirmwareChip;
+begin
+  Phoenix := PhoenixChip;
+  CheckName(Phoenix, AmdFirmwareDmcub, 'amdgpu/dcn_3_1_4_dmcub.bin', 'Phoenix DMCUB');
+  CheckName(Phoenix, AmdFirmwareToc, 'amdgpu/psp_13_0_4_toc.bin', 'Phoenix PSP TOC');
+  CheckName(Phoenix, AmdFirmwareSecureOs, '(none)', 'Phoenix secure OS (the processor''s PSP runs)');
+  CheckName(Phoenix, AmdFirmwareSmu, '(none)', 'Phoenix SMU (the platform''s firmware)');
+  CheckName(Phoenix, AmdFirmwareMes, 'amdgpu/gc_11_0_1_mes_2.bin', 'Phoenix MES');
+  CheckName(Phoenix, AmdFirmwareImu, 'amdgpu/gc_11_0_1_imu.bin', 'Phoenix IMU');
+  CheckName(Phoenix, AmdFirmwareSdma, 'amdgpu/sdma_6_0_1.bin', 'Phoenix SDMA');
+  CheckName(Phoenix, AmdFirmwareVcn, 'amdgpu/vcn_4_0_2.bin', 'Phoenix VCN');
 end;
 
 procedure TestFirmwareNames;
@@ -188,6 +219,7 @@ begin
   CheckName(Chips[1].Chip, AmdFirmwareSecureOs, 'amdgpu/psp_13_0_10_sos.bin', 'Navi 32 SOS');
   CheckName(Chips[1].Chip, AmdFirmwareSmu, 'amdgpu/smu_13_0_10.bin', 'Navi 32 SMU');
   CheckName(Chips[1].Chip, AmdFirmwareSdma, 'amdgpu/sdma_6_0_3.bin', 'Navi 32 SDMA');
+  CheckPhoenixNames;
   { The variant and sub-revision of discovery's versions are not part
     of the name. }
   Navi33.SdmaVersion := Navi33.SdmaVersion or $21;
@@ -218,10 +250,51 @@ begin
     'Navi 4x keeps DCN 4.0.1''s four pipes');
   Check(not ChooseAmdDcnRegisters(AmdGenerationUnknown, AmdIpVersion(3, 1, 4), Registers),
     'no registers for an unknown generation');
+  { Phoenix: dcn_3_1_4_offset.h. }
+  Check(ChooseAmdDcnRegisters(AmdGenerationRdna3Apu, AmdIpVersion(3, 1, 4), Registers) and
+    (StrComp(Registers.Name, 'DCN 3.1.4') = 0), 'Phoenix gets DCN 3.1.4''s registers');
+  CheckNumber(Registers.PipeCount, 4, 'DCN 3.1.4 pipes');
+  CheckNumber(Registers.Pipes[0].OtgControl.Offset, $1B41, 'DCN 3.1.4 OTG0_OTG_CONTROL');
+  CheckNumber(Registers.Pipes[0].OtgControl.Segment, 2, 'DCN 3.1.4 OTG segment');
+  CheckNumber(Registers.DmcubControl.Offset, $01F6, 'DCN 3.1.4 DMCUB_CNTL');
+  CheckNumber(Registers.DmcubBootStatus.Offset, $01E3, 'DCN 3.1.4 DMCUB_SCRATCH0 (the boot status)');
+  CheckNumber(Registers.FlipType.Mask, $00000002, 'DCN 3.1.4 SURFACE_FLIP_TYPE');
+  Check(not ChooseAmdDcnRegisters(AmdGenerationRdna3Apu, AmdIpVersion(3, 5, 0), Registers),
+    'an integrated GPU with another DCN (Strix''s 3.5) is refused');
+  Check(ChooseAmdDcnRegisters(AmdGenerationNavi3x, AmdIpVersion(3, 2, 1), Registers) and
+    (Registers.DmcubBootStatus.Offset = 0), 'DCN 3.2.1 has no boot status register in its record');
+end;
+
+{ linux-firmware's Phoenix files: each one's common header. }
+procedure RunPhoenixFirmwareTests;
+var
+  Part: TAmdFirmwarePart;
+  Name: TAmdFirmwareName;
+  Data: TBytes;
+  Header: TAmdFirmwareHeader;
+  Missing: Integer;
+begin
+  Missing := 0;
+  for Part := Low(TAmdFirmwarePart) to High(TAmdFirmwarePart) do
+  begin
+    if not MakeAmdFirmwareName(PhoenixChip, Part, Name) then
+      Continue;
+    if not ReadWholeFile(LinuxFirmwareDirectory + StrPas(@Name[0]), Data) or (Length(Data) = 0) then
+    begin
+      Inc(Missing);
+      Continue;
+    end;
+    CheckNumber(Ord(ParseAmdFirmwareHeader(@Data[0], Length(Data), Header)), Ord(FirmwareParsed),
+      StrPas(@Name[0]) + ' common header');
+    Check(Header.CodeBytes > 0, StrPas(@Name[0]) + ' has code');
+  end;
+  if Missing > 0 then
+    WriteLn('amdgpu-logic-test: ', Missing, ' Phoenix firmware files are not in ', LinuxFirmwareDirectory, ', skipped');
 end;
 
 procedure RunChipTests;
 begin
+  RunPhoenixFirmwareTests;
   TestDeviceIds;
   TestGcVersions;
   TestFirmwareNames;

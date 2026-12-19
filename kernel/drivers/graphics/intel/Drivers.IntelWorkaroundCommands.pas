@@ -43,7 +43,7 @@
 
 {
   The Gen12 render context's workarounds as one MI_LOAD_REGISTER_IMM
-  (docs/Graphics.md, "GT"), written at the start of every render
+  (docs/architecture/intel-graphics.md, "GT"), written at the start of every render
   context's first job: a context starts from the engine's power-on state
   (restore inhibited), so it inherits none. Masked registers get their
   bits with the mask; the others get only the bits set, as Linux writes

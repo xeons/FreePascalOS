@@ -44,7 +44,7 @@
 
 {
   The execlist ports as the context status buffer reports them
-  (docs/Graphics.md, "Submission"). A submission writes up to two context
+  (docs/architecture/intel-graphics.md, "Submission"). A submission writes up to two context
   descriptors (ELSP[0], ELSP[1]); until the engine takes them they are
   pending. Each CSB event either promotes the pending pair (the engine
   switched to the new queue: whatever ran before was preempted, or it

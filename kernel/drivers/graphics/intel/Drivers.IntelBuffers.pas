@@ -17,7 +17,7 @@
 }
 
 {
-  The Intel driver's side of buffer objects (docs/Graphics.md, "Display"):
+  The Intel driver's side of buffer objects (docs/architecture/intel-graphics.md, "Display"):
   a buffer a plane shows is bound into the GGTT (at the alignment the
   plane needs) the first time it is shown and stays bound until the
   buffer goes, so flipping between a program's buffers binds nothing.

@@ -49,7 +49,7 @@
 }
 
 {
-  The Gen12 GT's workarounds (docs/Graphics.md, "GT"): the GT-wide ones
+  The Gen12 GT's workarounds (docs/architecture/intel-graphics.md, "GT"): the GT-wide ones
   written once with the GT awake, the render engine's after it starts,
   the registers user batches may write or read (RING_FORCE_TO_NONPRIV),
   the context ones (Drivers.IntelWorkaroundCommands), and the memory object

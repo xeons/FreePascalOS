@@ -17,19 +17,22 @@
 }
 
 {
-  The AMD GPU families the driver has routines for (docs/Graphics.md,
+  The AMD GPU families the driver has routines for (docs/architecture/amd-graphics.md,
   "The AMD driver"): Navi 2x (RDNA2: GC 10.3), Navi 3x (RDNA3: GC 11.0.0,
-  11.0.2, 11.0.3) and Navi 4x (RDNA4: GC 12.0). The PCI device id says
-  which family a card may be, before anything is read from it; the GC
-  version IP discovery gives decides. RDNA3's integrated GPUs (Phoenix:
-  GC 11.0.1 and 11.0.4) share GC 11 but not the discrete chips' memory,
-  firmware or display, and are refused by name. Pure, for the host tests.
+  11.0.2, 11.0.3), Navi 4x (RDNA4: GC 12.0) and RDNA3's integrated GPUs
+  (Phoenix: GC 11.0.1, Phoenix 2 and Hawk Point: GC 11.0.4), which share
+  GC 11 but not the discrete chips' memory (a carve-out of system
+  memory), PSP (the processor's own security processor) or display (DCN
+  3.1.4): for them the driver has the display only. The PCI device id
+  says which family a GPU may be, before anything is read from it; the
+  GC version IP discovery gives decides. Pure, for the host tests.
 
   The ranges of device ids are those of Linux's
   drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c for Navi 2x; Navi 3x and 4x
   chips Linux takes by class and IP discovery, and these are the ranges
   AMD gave them (Navi 31 7440-745F, Navi 32 7460-747F, Navi 33 7480-749F;
-  Navi 44 and 48 7550-75BF). The choice by GC version follows
+  Navi 44 and 48 7550-75BF; Phoenix 15BF, Phoenix 2 15C8, Hawk Point
+  1900 and 1901, as Linux's pci.ids name them). The choice by GC version follows
   amdgpu_discovery_set_ip_blocks (amdgpu_discovery.c), which carries this
   notice:
 
@@ -64,18 +67,20 @@ const
 
 type
   { The generations the driver has routines for. }
-  TAmdGeneration = (AmdGenerationUnknown, AmdGenerationNavi2x, AmdGenerationNavi3x, AmdGenerationNavi4x);
+  TAmdGeneration = (AmdGenerationUnknown, AmdGenerationNavi2x, AmdGenerationNavi3x, AmdGenerationNavi4x,
+    AmdGenerationRdna3Apu);
 
 { The family PCI device id DeviceId belongs to (AmdGenerationUnknown for
-  every other AMD device: older chips, integrated GPUs, compute cards). }
+  every other AMD device: older chips, other integrated GPUs, compute
+  cards). }
 function AmdGenerationOfDeviceId(DeviceId: Word): TAmdGeneration;
 
 { The routines' generation from the GC version (as AmdIpVersionOf gives
   it; the variant and sub-revision are ignored). }
 function AmdGenerationOfGc(GcVersion: LongWord): TAmdGeneration;
 
-{ GC 11.0.1 or 11.0.4: an RDNA3 integrated GPU (Phoenix), which the
-  driver does not drive. }
+{ GC 11.0.1 or 11.0.4: an RDNA3 integrated GPU (Phoenix), whose display
+  only the driver drives. }
 function AmdIsRdna3Apu(GcVersion: LongWord): Boolean;
 
 { "Navi 33" for the GC versions the driver was written for and their
@@ -83,8 +88,12 @@ function AmdIsRdna3Apu(GcVersion: LongWord): Boolean;
 function AmdChipName(GcVersion: LongWord): PChar;
 
 { Whether GcVersion is one of the chips the routines were checked
-  against (GC 10.3.2, 11.0.0, 11.0.2, 11.0.3, 12.0.1); others of a known
-  generation are siblings. }
+  against (GC 10.3.2, 11.0.0, 11.0.1, 11.0.2, 11.0.3, 12.0.1); others of
+  a known generation are siblings. }
+
+{ Whether the generation is an integrated GPU: its memory is the
+  system's, its PSP the processor's, and only its display is driven. }
+function AmdGenerationIsIntegrated(Generation: TAmdGeneration): Boolean;
 function AmdIsChipWrittenFor(GcVersion: LongWord): Boolean;
 
 function AmdGenerationName(Generation: TAmdGeneration): PChar;
@@ -100,6 +109,7 @@ begin
     $73A0..$743F: Result := AmdGenerationNavi2x;
     $7440..$749F: Result := AmdGenerationNavi3x;
     $7550..$75BF: Result := AmdGenerationNavi4x;
+    $15BF, $15C8, $1900, $1901: Result := AmdGenerationRdna3Apu;
   else
     Result := AmdGenerationUnknown;
   end;
@@ -116,6 +126,8 @@ begin
     Result := AmdGenerationNavi3x
   else if (AmdIpMajor(Gc) = 12) and (AmdIpMinor(Gc) = 0) then
     Result := AmdGenerationNavi4x
+  else if AmdIsRdna3Apu(Gc) then
+    Result := AmdGenerationRdna3Apu
   else
     Result := AmdGenerationUnknown;
 end;
@@ -147,6 +159,10 @@ begin
     Result := 'Navi 32'
   else if Gc = AmdIpVersion(11, 0, 2) then
     Result := 'Navi 33'
+  else if Gc = AmdIpVersion(11, 0, 1) then
+    Result := 'Phoenix'
+  else if Gc = AmdIpVersion(11, 0, 4) then
+    Result := 'Phoenix 2'
   else if Gc = AmdIpVersion(12, 0, 0) then
     Result := 'Navi 44'
   else if Gc = AmdIpVersion(12, 0, 1) then
@@ -161,7 +177,12 @@ var
 begin
   Gc := AmdIpVersionBase(GcVersion);
   Result := (Gc = AmdIpVersion(10, 3, 2)) or (AmdGenerationOfGc(Gc) = AmdGenerationNavi3x) or
-    (Gc = AmdIpVersion(12, 0, 1));
+    (Gc = AmdIpVersion(11, 0, 1)) or (Gc = AmdIpVersion(12, 0, 1));
+end;
+
+function AmdGenerationIsIntegrated(Generation: TAmdGeneration): Boolean;
+begin
+  Result := Generation = AmdGenerationRdna3Apu;
 end;
 
 function AmdGenerationName(Generation: TAmdGeneration): PChar;
@@ -170,6 +191,7 @@ begin
     AmdGenerationNavi2x: Result := 'Navi 2x (RDNA2)';
     AmdGenerationNavi3x: Result := 'Navi 3x (RDNA3)';
     AmdGenerationNavi4x: Result := 'Navi 4x (RDNA4)';
+    AmdGenerationRdna3Apu: Result := 'RDNA3 integrated (Phoenix)';
   else
     Result := 'unknown';
   end;

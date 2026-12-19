@@ -41,7 +41,7 @@
 }
 
 {
-  Which forcewake domain a Gen12 register needs (docs/Graphics.md,
+  Which forcewake domain a Gen12 register needs (docs/architecture/intel-graphics.md,
   "Power"): with RC6 on, a register of a sleeping domain reads as zero
   and drops writes, so an access outside the GT's busy time wakes the
   domains its offset lies in. Offsets above the table's end (the

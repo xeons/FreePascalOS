@@ -46,7 +46,7 @@
 
 {
   The display engine's registers on display versions 12 and 13 (Tiger
-  Lake, Alder Lake-P), as the Intel driver uses them (docs/Graphics.md,
+  Lake, Alder Lake-P), as the Intel driver uses them (docs/architecture/intel-graphics.md,
   "The Intel driver"). From display version 12 on, pipe N feeds
   transcoder N (there is no eDP transcoder), so one index names both;
   the functions give each register's offset for a pipe, transcoder,

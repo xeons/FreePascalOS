@@ -17,7 +17,7 @@
 }
 
 {
-  The i915 node's own ioctls (docs/Graphics.md, "The i915 interface
+  The i915 node's own ioctls (docs/architecture/intel-graphics.md, "The i915 interface
   served"): the table the framework dispatches DrmCommandBase + n through
   (Graphics.Ioctls), all of them allowed on the render node. Execbuffer
   answers ENODEV until an engine passed its self test.

@@ -17,7 +17,7 @@
 }
 
 {
-  The headers of AMD's firmware files (docs/Graphics.md, "Firmware: the
+  The headers of AMD's firmware files (docs/architecture/amd-graphics.md, "Firmware: the
   PSP loads it"): every file in linux-firmware's amdgpu folder starts
   with the common header (its size, the header's version, the IP version
   it is for, the firmware's version, where its code is); the PSP's

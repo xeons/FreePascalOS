@@ -23,13 +23,17 @@
   MM_INDEX window, and a text of the registers the driver's first stage
   reads (the memory size, the firmware's mailboxes, where VRAM is, the
   display pipes the GOP lit), so the developer can write the next stages
-  for the user's own board (docs/Graphics.md, "Trying the AMD driver on
+  for the user's own board (docs/architecture/amd-graphics.md, "Trying the AMD driver on
   the real cards").
 
   Only reads: the register BAR is mapped for the reading and unmapped
   after, the only writes are to MM_INDEX and MM_INDEX_HI (the window's
-  address). What was read is kept per function, so reading an item in
-  pieces gives one consistent copy.
+  address). The BARs are taken as the firmware assigned them with the
+  sizes measured at start (nothing is written to configuration space,
+  so the console's GPU keeps decoding), and a GPU the path to which is
+  not open, or that is not in D0 (AmdGpu.PciPath), is not read at all:
+  its text says so. What was read is kept per function, so reading an
+  item in pieces gives one consistent copy.
 }
 unit AmdGpu.Report;
 
@@ -58,7 +62,9 @@ uses
   Memory.DeviceMapping,
   Kernel.SpinLock,
   Io.Pci,
+  Io.PciSizes,
   AmdGpu.RegisterTypes,
+  AmdGpu.PciPath,
   AmdGpu.Discovery,
   AmdGpu.Device,
   AmdGpu.Registers,
@@ -229,8 +235,8 @@ begin
     Append(Builder, ', ');
     Append(Builder, AmdChipName(Gpu^.GcVersion));
   end;
-  if AmdIsRdna3Apu(Gpu^.GcVersion) then
-    Append(Builder, ' (an RDNA3 integrated GPU, which the driver does not drive)');
+  if Gpu^.Integrated then
+    Append(Builder, ' (an integrated GPU: the driver drives its display only)');
   Append(Builder, #10);
   case Gpu^.Generation of
     AmdGenerationNavi2x:
@@ -280,38 +286,52 @@ begin
   Pci := PciDeviceAt(DeviceIndex);
   if (Pci^.VendorId <> AmdVendorId) or (Pci^.ClassCode <> PciClassDisplay) then
     Exit;
-  if not PciReadBar(Pci, RegistersBar, Bar) or Bar.IsIoPort or (Bar.PhysicalAddress = 0) or (Bar.SizeInBytes = 0) or
+  if not ReadRecordedPciBar(DeviceIndex, RegistersBar, Bar) or Bar.IsIoPort or
      ((PciRead16(Pci, PciConfigurationCommand) and PciCommandMemorySpace) = 0) then
     Exit;
   Gpu := AllocateZeroedKernelMemory(SizeOf(TAmdGpu));
   if Gpu = nil then
     Exit;
   Gpu^.Pci := Pci;
+  Gpu^.PciIndex := DeviceIndex;
   Gpu^.MemoryIndexHigh := -1;
   InitializeSpinLock(Gpu^.IndexLock);
   CopyText(@Gpu^.Name[0], 'amdgpu report', SizeOf(Gpu^.Name));
   Gpu^.RegistersPhysical := Bar.PhysicalAddress;
   Gpu^.RegistersBytes := Bar.SizeInBytes;
-  if PciReadBar(Pci, VramBar, Bar) and not Bar.IsIoPort then
+  if ReadRecordedPciBar(DeviceIndex, VramBar, Bar) and not Bar.IsIoPort then
     Gpu^.VramBarBytes := Bar.SizeInBytes;
-  Gpu^.Registers := MapDeviceMemory(Gpu^.RegistersPhysical, Gpu^.RegistersBytes);
   Builder.Text := AllocateZeroedKernelMemory(TextCapacity);
-  if (Gpu^.Registers = nil) or (Builder.Text = nil) then
+  if Builder.Text = nil then
   begin
-    if Gpu^.Registers <> nil then
-      UnmapDeviceMemory(Gpu^.Registers, Gpu^.RegistersBytes);
-    if Builder.Text <> nil then
-      FreeKernelMemory(Builder.Text);
     FreeKernelMemory(Gpu);
     Exit;
   end;
   Builder.Length := 0;
-  DiscoveryRead := ReadDiscoveryBinary(Gpu, True);
-  Parsed := DiscoveryTooSmall;
-  if DiscoveryRead then
-    ClassifyAmdGpu(Gpu, Parsed);
-  Describe(Builder, Gpu, DiscoveryRead, Parsed);
-  UnmapDeviceMemory(Gpu^.Registers, Gpu^.RegistersBytes);
+  if CheckAmdPciPath(Gpu, True) <> AmdPathReachable then
+  begin
+    { Its registers would not answer, and on a laptop reading a GPU the
+      platform powered down can stop the machine. }
+    Append(Builder, 'amdgpu registers: not read; the GPU is not in D0 or the path to it is not open (a laptop''s ' +
+      'second GPU the firmware powered down, a link that is down)'#10);
+    Gpu^.Registers := nil;
+  end
+  else
+  begin
+    Gpu^.Registers := MapDeviceMemory(Gpu^.RegistersPhysical, Gpu^.RegistersBytes);
+    if Gpu^.Registers = nil then
+    begin
+      FreeKernelMemory(Builder.Text);
+      FreeKernelMemory(Gpu);
+      Exit;
+    end;
+    DiscoveryRead := ReadDiscoveryBinary(Gpu, True);
+    Parsed := DiscoveryTooSmall;
+    if DiscoveryRead then
+      ClassifyAmdGpu(Gpu, Parsed);
+    Describe(Builder, Gpu, DiscoveryRead, Parsed);
+    UnmapDeviceMemory(Gpu^.Registers, Gpu^.RegistersBytes);
+  end;
   Result := @Snapshots[SnapshotCount];
   Inc(SnapshotCount);
   Result^.DeviceIndex := DeviceIndex;

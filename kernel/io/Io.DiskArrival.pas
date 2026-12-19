@@ -59,6 +59,7 @@ implementation
 
 uses
   Io.Partitions,
+  Io.LiveMedium,
   Io.BlockCache,
   Drivers.DiskDevices,
   FileSystem.Volumes,
@@ -91,6 +92,8 @@ begin
   ReportDisk(Disk, ': plugged in');
   ScanPartitions(Disk);
   CreateDiskDevicesOf(Disk);
+  { A live medium that came late gets its overlay before it is mounted. }
+  PrepareLiveDisk(Disk);
   MountVolumesOfDisk(Disk);
 end;
 

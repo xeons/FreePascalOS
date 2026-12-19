@@ -44,7 +44,7 @@
 }
 
 {
-  The Intel GPU's interrupt (docs/Graphics.md, "Bring-up order"), one MSI
+  The Intel GPU's interrupt (docs/architecture/intel-graphics.md, "Bring-up order"), one MSI
   vector. The handler runs at device level: it turns the master interrupt
   off, takes each display pipe's identity bits (acknowledging them) and
   each GT source's identity (through the selector, acknowledging it),

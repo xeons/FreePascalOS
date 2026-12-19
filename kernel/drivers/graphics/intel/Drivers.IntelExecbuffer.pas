@@ -43,7 +43,7 @@
 }
 
 {
-  DRM_IOCTL_I915_GEM_EXECBUFFER2 (docs/Graphics.md, "The i915 interface
+  DRM_IOCTL_I915_GEM_EXECBUFFER2 (docs/architecture/intel-graphics.md, "The i915 interface
   served"): a job of a context on an engine of it (the ring bits: an
   engines map index or the legacy selectors). Every object must be
   softpinned (EXEC_OBJECT_PINNED: Mesa chooses the addresses on Gen12;

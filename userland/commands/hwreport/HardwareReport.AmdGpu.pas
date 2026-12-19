@@ -17,7 +17,7 @@
 }
 
 {
-  AMD GPUs, for the AMD driver's developer (docs/Graphics.md, "Trying the
+  AMD GPUs, for the AMD driver's developer (docs/architecture/amd-graphics.md, "Trying the
   AMD driver on the real cards"): each AMD graphics function's IP
   discovery binary (amdgpu-discovery-BUS-DEV.FN.bin: the chip's blocks,
   their versions and register bases, which the kernel reads out of VRAM

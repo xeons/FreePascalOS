@@ -38,6 +38,9 @@ unit Io.PciSizes;
 
 interface
 
+uses
+  Io.Pci;
+
 const
   PciBarSlots = 6;
 
@@ -51,11 +54,16 @@ function RecordedPciBarSize(DeviceIndex, BarIndex: Integer): QWord;
 { The size the function's expansion ROM BAR decodes, 0 when it has none. }
 function RecordedPciRomSize(DeviceIndex: Integer): QWord;
 
+{ BAR BarIndex of function DeviceIndex as PciReadBar gives it, but with
+  the size measured at start: nothing is written to the function, so
+  its decoding stays on (a driver of a device in use reads its BARs
+  this way). False when the BAR is unassigned or was not measured. }
+function ReadRecordedPciBar(DeviceIndex, BarIndex: Integer; out Bar: TPciBar): Boolean;
+
 implementation
 
 uses
-  Runtime.Memory,
-  Io.Pci;
+  Runtime.Memory;
 
 const
   HeaderTypeMask = $7F;
@@ -65,6 +73,9 @@ const
   RomBarOffsetBridge = $38;
   RomAddressMask = $FFFFF800;
   RomEnable = $1;
+  BarIoSpace = $1;
+  BarTypeMask = $6;
+  BarType64Bit = $4;
 
 type
   TRecordedSizes = record
@@ -154,6 +165,35 @@ begin
   Result := 0;
   if (DeviceIndex >= 0) and (DeviceIndex < RecordedCount) then
     Result := Sizes[DeviceIndex].Rom;
+end;
+
+function ReadRecordedPciBar(DeviceIndex, BarIndex: Integer; out Bar: TPciBar): Boolean;
+var
+  Device: PPciDevice;
+  Low: LongWord;
+  High: LongWord;
+begin
+  Bar.PhysicalAddress := 0;
+  Bar.SizeInBytes := RecordedPciBarSize(DeviceIndex, BarIndex);
+  Bar.IsIoPort := False;
+  Bar.Is64Bit := False;
+  Result := False;
+  if Bar.SizeInBytes = 0 then
+    Exit;
+  Device := PciDeviceAt(DeviceIndex);
+  Low := PciRead32(Device, PciConfigurationBar0 + Word(BarIndex) * 4);
+  Bar.IsIoPort := (Low and BarIoSpace) <> 0;
+  if Bar.IsIoPort then
+  begin
+    Bar.PhysicalAddress := Low and $FFFFFFFC;
+    Exit(True);
+  end;
+  Bar.Is64Bit := (Low and BarTypeMask) = BarType64Bit;
+  High := 0;
+  if Bar.Is64Bit and (BarIndex < PciBarSlots - 1) then
+    High := PciRead32(Device, PciConfigurationBar0 + Word(BarIndex + 1) * 4);
+  Bar.PhysicalAddress := TranslateBusAddress(Device^.Segment, (QWord(High) shl 32) or (Low and $FFFFFFF0));
+  Result := Bar.PhysicalAddress <> 0;
 end;
 
 end.

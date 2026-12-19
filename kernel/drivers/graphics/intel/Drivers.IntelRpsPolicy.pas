@@ -44,7 +44,7 @@
 }
 
 {
-  The GT frequency policy (docs/Graphics.md, "Power"), host-driven as
+  The GT frequency policy (docs/architecture/intel-graphics.md, "Power"), host-driven as
   i915 does without the GuC: frequencies in the hardware's units of
   50/3 MHz; the hardware averages busyness over an evaluation interval
   and raises an "up" or "down" threshold interrupt; each one steps the

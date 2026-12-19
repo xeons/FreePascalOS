@@ -105,6 +105,23 @@ disk with an overlay is never read-only. When memory runs out the
 writes fail with an I/O error ("memory overlay is full", logged once):
 the live system's file systems then report it as any failing disk.
 
+**The boot logs are the exception.** When the boot log is wanted
+(`Io.BootLogOptions`: not `bootlog=off`), the medium's EFI system
+partition (FAT, label `FPOSBOOT`) is let past the overlay
+(`Io.BlockDevice.LetPartitionBypassOverlay`, before it is mounted):
+its reads and writes go to the stick, and `Io.BootLogFile` keeps the
+kernel's log there, `\FreePascalOS\logs\boot-N.log`, flushed every
+second and before risky driver steps, so a machine that stops or
+powers off leaves its log on the stick:
+
+```
+[live] disk2p1: the EFI system partition; written on the medium (it keeps the boot logs)
+```
+
+A live medium that arrives after the boot's first look (a USB stick
+that came late) gets its overlay and this exception from
+`Io.DiskArrival` before its volumes are mounted.
+
 The disk gets `DiskFlagLiveMedium` (`Abi.Disks.inc`; `Sys.Disks`'
 `IsLiveMedium`) on it and its partitions, so an installer leaves it off
 its list of targets.
@@ -251,8 +268,10 @@ controller, twice beside a virtio disk with an ext4 volume labelled
   user, a computer name), and the result checked (`id`, `hostname`,
   `timezone`, `keyboard`) in the live user's shell.
 
-Then both stick images and the internal disk must be byte for byte
-what they were. Last, the installation end to end: a text-mode copy
+Then both stick images (but for their EFI system partitions) and the
+internal disk must be byte for byte what they were, and each stick's
+EFI system partition must hold that boot's log (`boot-1.log`) and
+pass `fsck.fat` (but for FAT32's free count hint). Last, the installation end to end: a text-mode copy
 of the image boots with an empty 3 GiB virtio disk alone, the live
 user runs `liveinstaller --text --answers FILE` (guided, a user and a
 root password, `de,us`, the package `hello` from the offline

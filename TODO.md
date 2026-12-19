@@ -3697,6 +3697,33 @@ in the order they would be built:
       5, 6 and 8 (IH ring, SMU, GMC, GFX/SDMA with MES) and DC modesetting;
       Intel full modesetting, RC6/RPS, preemption; virgl and venus on
       virtio-gpu; Mesa's radeonsi/RADV and iris/ANV (see docs/Graphics.md)
+- [ ] AMD on the Framework Laptop 16 (docs/architecture/amd-laptop-graphics.md):
+      the stage-1 power-off's cause from a real log (amdgpu.stage=1; the
+      live image now keeps its log on the stick's ESP); posting an
+      unposted discrete GPU (an ATOM interpreter for asic_init); runtime
+      D3cold (ATPX/_PR3) for the idle RX 7700S
+- [ ] Phoenix (Radeon 780M) display, what is left after the carve-out,
+      AUX/DPCD/EDID, the eDP connector, DPCD and DMCUB-ABM backlight:
+      loading DMCUB when the firmware did not (dcn_3_1_4_dmcub.bin through
+      PSP 13.0.4's ring on the processor's PSP, windows 0-7 set up as
+      dmub_srv_hw_init does); the display clocks through SMU 13.0.4's
+      messages (DISPCLK/DPPCLK/DCFCLK, clk_mgr dcn314); DC's mode setting
+      for other modes than the firmware's (OTG/OPTC timing, DPP scaler,
+      MPC, OPP, DIO stream encoder, DCCG pixel clock, HUBP/DCHUBBUB
+      watermarks) and eDP/DP link training (Drivers.IntelDpTraining's
+      algorithm could be shared), panel power sequencing (DMCUB's
+      VBIOS LVTMA commands), PSR; USB-C DisplayPort outputs the firmware
+      did not light (DP alt mode through the USB-C PD controller and the
+      PHY); hotplug interrupts (the IH ring on an APU); a system
+      brightness path (a backlight device and the brightness keys: none
+      exists yet; SetAmdPanelBrightness is ready for it)
+- [ ] Phoenix (GC 11.0.1) acceleration for Mesa's radeonsi/RADV: GMC/GART
+      in system memory (no VRAM beyond the carve-out), the IMU, RLC and
+      MES bring-up through PSP 13.0.4 (TMR in the carve-out), power gating
+      through SMU 13.0.4, then the Navi 3x GC 11 engine paths (gfx,
+      compute, SDMA 6.0.1) and the amdgpu uAPI; VCN 4.0.2
+- [x] Boot log on the live installer image: kept on the stick's EFI
+      system partition (\FreePascalOS\logs), let past the memory overlay
 - [x] **libgl / libvulkan via Mesa**, software rendering: the ports
       graphics/mesa (26.3.1: llvmpipe, softpipe, lavapipe) and devel/llvm
       (23.1.6, LLVM's libraries for the system); EGL's native platform

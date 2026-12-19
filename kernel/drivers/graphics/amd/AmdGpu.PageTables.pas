@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD GPU's page table entries (docs/Graphics.md, "Memory: VRAM, the
+  The AMD GPU's page table entries (docs/architecture/amd-graphics.md, "Memory: VRAM, the
   GART, GPU addresses"): the GART's one-level table (VMID 0) and the
   programs' four-level tables (48-bit addresses: PDB2, PDB1, PDB0, PTB,
   9 bits each over 4 KiB pages), as GMC 10 (Navi 2x) and GMC 12 (Navi

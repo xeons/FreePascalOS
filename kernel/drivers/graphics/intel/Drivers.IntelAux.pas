@@ -42,7 +42,7 @@
 }
 
 {
-  DisplayPort AUX channels (docs/Graphics.md, "Full modesetting"): a
+  DisplayPort AUX channels (docs/architecture/intel-graphics.md, "Full modesetting"): a
   transaction is up to 20 bytes (a 4-byte header, then data) written
   big-endian into the channel's five data registers, sent with the
   control register (timeout 4 ms on these displays, the sync pulse

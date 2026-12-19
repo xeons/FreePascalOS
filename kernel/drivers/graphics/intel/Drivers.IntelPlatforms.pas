@@ -43,7 +43,7 @@
 }
 
 {
-  Which Intel graphics devices the driver takes (docs/Graphics.md, "The
+  Which Intel graphics devices the driver takes (docs/architecture/intel-graphics.md, "The
   Intel driver"): Tiger Lake (graphics 12, display 12) and Alder Lake-P
   with its relatives that Linux describes with the same adl_p_info
   (Alder Lake-N, Raptor Lake-P and -U; graphics 12, display 13). Pure:

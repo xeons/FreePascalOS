@@ -18,7 +18,7 @@
 
 {
   An i915 address space (GEM_VM_CREATE, or a context's own) and what is
-  bound in it (docs/Graphics.md, "PPGTT"). Mesa chooses every buffer's GPU
+  bound in it (docs/architecture/intel-graphics.md, "PPGTT"). Mesa chooses every buffer's GPU
   address itself (softpin); execbuffer binds each buffer of a job at its
   address the first time it appears there, unbinding whatever overlapped
   that range. A binding does not keep its buffer alive: each buffer keeps

@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD driver's second stage, "common" (docs/Graphics.md, "Order of
+  The AMD driver's second stage, "common" (docs/architecture/amd-graphics.md, "Order of
   bring-up and options", step 2): the bus interface set up the way
   Linux's nv_common_hw_init (Navi 2x, NBIO 3.3 through nbio_v2_3),
   soc21_common_hw_init (Navi 3x, NBIO 4.3) and soc24_common_hw_init

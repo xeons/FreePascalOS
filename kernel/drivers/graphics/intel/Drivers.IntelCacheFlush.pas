@@ -18,7 +18,7 @@
 
 {
   Processor cache lines written back to memory for the Intel display
-  (docs/Graphics.md, "Display"): the display engine does not snoop the
+  (docs/architecture/intel-graphics.md, "Display"): the display engine does not snoop the
   processor's caches, so what the processor drew through a cached
   mapping is flushed (CLFLUSH, every 64-byte line) before it is shown.
   Any mapping of the same memory flushes it: the kernel's physical

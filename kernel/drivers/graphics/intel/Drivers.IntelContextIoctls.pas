@@ -41,7 +41,7 @@
 }
 
 {
-  i915 contexts and address spaces of a file (docs/Graphics.md, "The i915
+  i915 contexts and address spaces of a file (docs/architecture/intel-graphics.md, "The i915
   interface served"): GEM_CONTEXT_CREATE_EXT (with SETPARAM extensions),
   DESTROY, GETPARAM and SETPARAM, GEM_VM_CREATE and DESTROY, and
   GET_RESET_STATS. A context keeps what programs set (its address space,

@@ -18,7 +18,7 @@
 
 {
   What the Intel driver logs for diagnosing a machine it never ran on
-  (docs/Graphics.md, "Tests"): the identity, the VBT's outputs and panel,
+  (docs/architecture/intel-graphics.md, "Tests"): the identity, the VBT's outputs and panel,
   and with the kernel option intel.dump=on a dump of the display
   registers the driver reads or writes (each "[intel] reg NAME OFFSET =
   VALUE"), before the takeover and after the first commit, so a boot log

@@ -45,7 +45,7 @@
 }
 
 {
-  The engines' recorded default context images (docs/Graphics.md,
+  The engines' recorded default context images (docs/architecture/intel-graphics.md,
   "Hardware contexts"). The kernel context's first request (the store-
   dword self test) ran with restore inhibited and carried the context
   workarounds; once the engine is idle it has saved that context's whole

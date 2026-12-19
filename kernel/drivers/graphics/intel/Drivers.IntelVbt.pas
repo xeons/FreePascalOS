@@ -42,7 +42,7 @@
 
 {
   The Video BIOS Table (VBT) of an Intel GPU, which the firmware keeps in
-  the OpRegion (docs/Graphics.md, "Bring-up order"): a "$VBT" header, a
+  the OpRegion (docs/architecture/intel-graphics.md, "Bring-up order"): a "$VBT" header, a
   "BIOS_DATA_BLOCK" header and blocks of an id byte and a 16-bit size.
   What the driver reads:
 
