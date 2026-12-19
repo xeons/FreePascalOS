@@ -790,6 +790,7 @@ test: docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c
 	scripts/test-responsiveness.sh $(ARCH) $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-topology.sh $(ESP_DIRECTORY)
 	scripts/test-input.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-usb-hubs.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-keyboard-layouts.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-clock-sources.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -833,6 +834,15 @@ sharing-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: wireless-qemu-test
 wireless-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-wireless.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# Devices behind USB hubs on QEMU's xHCI: hubs in a chain five deep,
+# a keyboard, tablet and mouse behind them, the system stick plugged in
+# behind a hub while the first program waits for it (rootwait=), disks
+# and a hub plugged in and out while the system runs, suspend to RAM;
+# also run by make test.
+.PHONY: usb-hub-qemu-test
+usb-hub-qemu-test: esp $(TEST_DISK) $(SYSTEM_DISK)
+	scripts/test-usb-hubs.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The log service as the system starts it (text mode): the boot's kernel
 # lines, the services' output, Security, a record written kept across a
@@ -1426,7 +1436,10 @@ hdmi-audio-test: $(HDMI_AUDIO_TEST)
 # descriptors and reports routed by id (Drivers.UsbDescriptors,
 # Drivers.HidReports), over a keyboard and mouse receiver's descriptors;
 # hostile and fuzzed descriptors read from guarded buffers; the xHCI
-# ring and transfer bookkeeping (Drivers.XhciTrbs, Drivers.XhciTransfers).
+# ring and transfer bookkeeping (Drivers.XhciTrbs, Drivers.XhciTransfers);
+# hubs: route strings, translators, hub descriptors and port status
+# (Drivers.UsbTopology, Drivers.UsbHubDescriptors), the controller's
+# supported protocols (Drivers.XhciProtocols).
 USB_DESCRIPTOR_TEST := build/tools/UsbDescriptorTest
 # The host's runtime units (Runtime.Atomic: barriers) for host tests of
 # kernel code that uses them.
@@ -1434,8 +1447,9 @@ HOST_RUNTIME_ARCH := $(if $(filter aarch64 arm64,$(shell uname -m)),arm64,amd64)
 
 $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/drivers/usb/Drivers.UsbDescriptors.pas \
 		kernel/drivers/usb/Drivers.HidReports.pas kernel/drivers/usb/Drivers.XhciTrbs.pas \
-		kernel/drivers/usb/Drivers.XhciTransfers.pas shared/Runtime.Memory.pas \
-		$(wildcard tools/UsbDescriptorTest/*.pas)
+		kernel/drivers/usb/Drivers.XhciTransfers.pas kernel/drivers/usb/Drivers.UsbTopology.pas \
+		kernel/drivers/usb/Drivers.UsbHubDescriptors.pas kernel/drivers/usb/Drivers.XhciProtocols.pas \
+		shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
 	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<

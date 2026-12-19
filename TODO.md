@@ -569,11 +569,29 @@ how the existing pieces fit together.
   - [ ] A USB core independent of the host controller (devices, configurations,
         interfaces, endpoints, transfers; class drivers registered there, not
         with the xHCI driver)
-  - [ ] Hubs: USB 2 hubs (transaction translators for low and full speed
+  - [x] Hubs: USB 2 hubs (transaction translators for low and full speed
         devices behind them) and USB 3 hubs, nested to the five tiers allowed
-  - [ ] Hot plugging and removal (port status change events), on root ports and
-        hubs; class drivers told when their device goes (root ports are done,
-        with USB disks mounted and taken away; hubs remain)
+        (Drivers.UsbHubs; QEMU only has full speed hubs: TTs, MTT and
+        SET_HUB_DEPTH are tried on real hardware only)
+  - [x] Hot plugging and removal (port status change events), on root ports and
+        hubs; class drivers told when their device goes; a hub taken away with
+        what is behind it
+  - [ ] Hubs: SuperSpeedPlus devices behind USB 3.1/3.2 hubs (the port's extended
+        status, the hub's SuperSpeedPlus capability), suspending idle ports,
+        USB 3 link power management (U1/U2 timeouts), a hub's own over-current
+        acted on (ports powered again)
+  - [ ] xHCI on real AMD laptops (Framework Laptop 16: 1022:15B9/15BA/15C0/15C1):
+        firmware handoff with SMIs off, port power, USB 3 link training waits,
+        warm reset and per-protocol port ranges are in; still to try on the
+        machine and fix what it shows (the boot screen's storage summary)
+  - [ ] USB4 host routers (AMD 1022:1668/1669, Intel Thunderbolt 4): a
+        connection manager (router discovery over the host interface's rings,
+        lane bonding, USB 3 / PCIe / DisplayPort tunnels through USB4 hubs and
+        docks). Without one a USB 3 device on a USB-C port still works in plain
+        USB 3.2 mode (the port's mux, set by the PD controller and EC, takes the
+        xHCI's USB 3 lanes), but nothing behind a USB4 dock or hub tunnels
+  - [ ] Interrupt moderation (IMOD) and more than one interrupter/event ring segment
+        on xHCI
   - [x] Composite devices: a class driver per interface, several per device
         (Drivers.UsbInterfaces; interrupt IN endpoints on several interfaces;
         a driver may claim more interfaces of its function: audio)

@@ -146,8 +146,7 @@ begin
   UsbInterface := @Device^.Interfaces.Interfaces[Index];
   DebugBeginMessage;
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(Device^.PortNumber);
+  WriteUsbDeviceLocation(Device);
   DebugWrite(': interface ');
   DebugWriteDecimal(UsbInterface^.Number);
   DebugWrite(' class ');
@@ -197,8 +196,7 @@ procedure WriteBadConfiguration(Device: PUsbDevice);
 begin
   DebugBeginMessage;
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(Device^.PortNumber);
+  WriteUsbDeviceLocation(Device);
   DebugWriteLine(': its configuration descriptor is cut short; the interfaces before that are used');
   DebugEndMessage;
 end;

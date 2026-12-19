@@ -145,6 +145,18 @@ names another, or `rootpartition=GUID` names the GPT partition (an
 installed system's options.txt does: docs/architecture/installer.md). The image is the whole 64 MiB system disk; the Pi in ACPI
 mode has 3 GiB, of which the firmware gives the image any free range.
 
+**Waiting for the system volume.** When there is none yet, the first program waits for one
+(`Processes.SystemVolumeWait`): up to `rootwait=SECONDS` (30 by default;
+0 under `test-exit` unless given), saying once that it waits and looking
+again whenever a volume is mounted (`FileSystem.Volumes.
+WaitForVolumeArrival`) or every 250 ms, since a USB stick may come late
+(port power, link training, hubs). If none comes it writes the storage
+it saw - every block device and volume with its label, then each xHCI
+controller with its ports that have something on them (connected,
+enabled, power, speed, link state, the device), from
+`Drivers.Xhci.WriteUsbPortSummary` - so a photograph of the screen says
+why.
+
 **A compressed RAM disk.** The image is served compressed: a Raspberry
 Pi 5's EEPROM bootloader fetches it over TFTP at about 230 KB/s and gives
 up on a file after 60 s (`TFTP_FILE_TIMEOUT`), which cut the plain

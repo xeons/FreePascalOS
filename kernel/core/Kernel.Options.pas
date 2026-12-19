@@ -37,6 +37,10 @@
                 that have no HEAP_CHECKS in their environment.
     fstest, hangdump=SECONDS, live, root=VOLUME: see their units (live:
                 Io.LiveMedium).
+    rootwait=SECONDS
+                How long the first program waits for a system volume that
+                is not there yet (30 by default, 0 under test-exit;
+                Processes.SystemVolumeWait).
     netlog=HOST[:PORT] | broadcast[:PORT]
                 The kernel log as UDP datagrams (Network.LogStreaming).
     netshell=PORT

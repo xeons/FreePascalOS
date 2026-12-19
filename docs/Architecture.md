@@ -127,6 +127,7 @@ UEFI boot, the boot menu, network boot
 - [Boot sequence](architecture/boot.md#boot-sequence-1)
   - [The boot menu](architecture/boot.md#the-boot-menu)
   - [Network boot](architecture/boot.md#network-boot)
+    - Waiting for the system volume ([in Network boot](architecture/boot.md#network-boot))
     - A compressed RAM disk ([in Network boot](architecture/boot.md#network-boot))
 
 ### [Kernel memory and priority levels](architecture/kernel-memory.md)
@@ -194,7 +195,7 @@ Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
 
 ### [I/O, storage and the I/O manager](architecture/io.md)
 
-Block I/O, drivers/devices/requests, SD cards, platform devices, serial ports, DMA
+Block I/O, drivers/devices/requests, USB hubs, SD cards, platform devices, serial ports, DMA
 
 - [I/O and storage](architecture/io.md#io-and-storage)
   - Discarding ([in I/O and storage](architecture/io.md#io-and-storage))
@@ -204,6 +205,9 @@ Block I/O, drivers/devices/requests, SD cards, platform devices, serial ports, D
   - [Serial ports](architecture/io.md#serial-ports)
   - [DMA and cache coherency](architecture/io.md#dma-and-cache-coherency)
     - Contiguous physical runs ([in DMA and cache coherency](architecture/io.md#dma-and-cache-coherency))
+  - [xHCI on real controllers](architecture/io.md#xhci-on-real-controllers)
+    - USB4 (TODO) ([in xHCI on real controllers](architecture/io.md#xhci-on-real-controllers))
+  - [USB hubs](architecture/io.md#usb-hubs)
 
 ### [File systems](architecture/file-systems.md)
 
@@ -1313,6 +1317,7 @@ The USB image, boot options and logs for real machines
 
 - [Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1)
   - The USB stick ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - When the stick is not found ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The boot log ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The network log ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Which graphics drivers start ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))

@@ -259,8 +259,7 @@ end;
 procedure WriteInterfaceStart(Usb: PUsbDevice; Number: Byte);
 begin
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(Usb^.PortNumber);
+  WriteUsbDeviceLocation(Usb);
   DebugWrite(': interface ');
   DebugWriteDecimal(Number);
   DebugWrite(': ');

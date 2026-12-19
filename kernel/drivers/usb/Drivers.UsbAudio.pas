@@ -54,6 +54,7 @@ uses
   Drivers.XhciIsochronous,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Drivers.UsbTopology,
   Debug.Output;
 
 const
@@ -388,8 +389,8 @@ begin
 
   DebugBeginMessage;
   DebugWriteTag('audio');
-  DebugWrite('USB audio on port ');
-  DebugWriteDecimal(Device^.PortNumber);
+  DebugWrite('USB audio on ');
+  WriteUsbDeviceLocation(Device);
   DebugWrite(', endpoint ');
   DebugWriteDecimal(Audio^.Endpoint);
   DebugWrite(', ');

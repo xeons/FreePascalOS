@@ -30,16 +30,29 @@
   (Io.Dma): uncached for a controller that does not snoop the caches,
   and handed over at its bus address.
 
-  Starting a controller: take it over from the firmware, stop and reset
-  it, give it the device context array (and the scratchpad pages it asks
-  for), a command ring and an event ring, connect its interrupt (MSI-X
-  or MSI; else events are polled) and run it. Then every port with a
-  device is reset and its device enumerated: a slot is enabled, the
+  Starting a controller: take it over from the firmware (its SMIs
+  switched off), stop and reset it, give it the device context array
+  (and the scratchpad pages it asks for), a command ring and an event
+  ring, connect its interrupt (MSI-X or MSI; else events are polled)
+  and run it. Its root ports (Drivers.XhciRootPorts: USB 2 and USB 3
+  ranges from its protocol capabilities) get their power switched on
+  and time for devices to connect and USB 3 links to train. Then every
+  port with a device is reset (USB 3: warm reset if its link is stuck)
+  and its device enumerated: a slot is enabled, the
   device addressed (with its default control endpoint), its device and
   configuration descriptors read and its first configuration set. Then
   Drivers.UsbInterfaces offers each of its interfaces to the class
   drivers: a driver takes an interface, not the device, so a composite
   device (a keyboard and mouse receiver) gets a driver per interface.
+
+  Devices behind hubs are found by the hub class driver
+  (Drivers.UsbHubs), which this driver serves: a device record knows
+  where it is (its hub and that hub's port, its depth, route string and
+  transaction translator: Drivers.UsbTopology), its slot context says
+  so, and a hub's says it is one (UsbConfigureHub). The port watcher
+  looks at the hubs' changed ports after the root ports, and taking a
+  hub away takes what is behind it first. Devices are named by where
+  they are: "Port 1-2" (controller 1, root port 2), "Port 1-2.4.1".
 
   Plugging in and unplugging: a port whose connection changes raises a
   port status change event, which wakes the port watcher thread
@@ -98,6 +111,7 @@ uses
   Kernel.Events,
   Io.Dma,
   Drivers.UsbDescriptors,
+  Drivers.UsbTopology,
   Drivers.XhciTrbs,
   Drivers.XhciTransfers,
   Drivers.XhciIsochronous;
@@ -107,11 +121,6 @@ const
   MaximumEndpointContexts = 32;
   UsbDmaPages = UsbMaximumTransfer div 4096;
 
-  UsbSpeedFull = 1;
-  UsbSpeedLow = 2;
-  UsbSpeedHigh = 3;
-  UsbSpeedSuper = 4;
-
   { Interrupt IN endpoints read over and over, per device. }
   MaximumInterruptPipes = 8;
   { Resume and removal handlers per device (one per class driver of an
@@ -120,6 +129,7 @@ const
 
 type
   PUsbDevice = ^TUsbDevice;
+  PPUsbDevice = ^PUsbDevice;
   { Called with each report of an interrupt IN endpoint, at dispatch
     level (it must not wait). }
   TUsbReportHandler = procedure(Device: PUsbDevice; Data: PByte; Length: LongWord; Context: Pointer);
@@ -168,8 +178,26 @@ type
   TUsbDevice = record
     Controller: Pointer;
     SlotId: LongWord;
+    { The root port it is reached through. }
     PortNumber: LongWord;
+    { Drivers.UsbTopology's speeds. }
     Speed: LongWord;
+    { Where it is behind hubs (Drivers.UsbTopology): the hub it is on
+      (nil on a root port) and that hub's port, its depth (0 on a root
+      port), its route string and the transaction translator it is
+      reached through. }
+    Parent: PUsbDevice;
+    ParentPort: LongWord;
+    Depth: LongWord;
+    RouteString: LongWord;
+    Translator: TUsbTranslator;
+    { A hub's: its state (Drivers.UsbHubs, nil for other devices), and
+      what the slot context says of it (UsbConfigureHub; no ports until
+      then). }
+    Hub: Pointer;
+    HubPortCount: LongWord;
+    HubThinkTime: LongWord;
+    HubIsMultipleTranslator: Boolean;
     DeviceDescriptor: array[0..17] of Byte;
     { The whole configuration descriptor, interfaces and endpoints. }
     Configuration: PByte;
@@ -225,6 +253,8 @@ type
     ResumeHandlerCount: Integer;
     { Unplugged: every transfer fails. }
     IsGone: Boolean;
+    { Its class drivers were told it went (only once). }
+    IsTakenAway: Boolean;
     RemovalHandlers: array[0..MaximumDeviceHandlers - 1] of TUsbRemovalEntry;
     RemovalHandlerCount: Integer;
   end;
@@ -261,8 +291,38 @@ procedure UsbAddResumeHandler(Device: PUsbDevice; Handler: TUsbResumeHandler; Co
 procedure UsbAddRemovalHandler(Device: PUsbDevice; Handler: TUsbRemovalHandler; Context: Pointer);
 { How many controllers run (the port watcher is needed if any). }
 function XhciControllerCount: Integer;
+
+{ For the hub driver (Drivers.UsbHubs). Sets up the device of speed
+  Speed on port Port of the hub Hub (the port reset): a slot, its
+  address, descriptors, configuration and class drivers, as for a
+  device on a root port. Place gets the device before the class drivers
+  see it. False if it could not be set up (everything given back). }
+function UsbEnumerateHubDevice(Hub: PUsbDevice; Port, Speed: LongWord; Place: PPUsbDevice): Boolean;
+{ Tells the controller that Device is a hub with PortCount ports (its
+  TT think time and whether it uses multiple TTs, for a high speed hub):
+  the slot context's hub fields. }
+function UsbConfigureHub(Device: PUsbDevice; PortCount, ThinkTime: LongWord; IsMultipleTranslator: Boolean): Boolean;
+{ The device went (unplugged from its hub, or its hub went): the devices
+  behind it first if it is a hub, then its slot, then its class drivers
+  are told. Port watcher thread. }
+procedure UsbTakeDeviceAway(Device: PUsbDevice; What: PChar);
+{ Wakes the port watcher (callable at dispatch level): a hub's port
+  changed. }
+procedure UsbWakePortWatcher;
+{ Writes where the device is, "Port 1-2" (controller 1, root port 2) or
+  "Port 1-2.4.1" behind hubs. }
+procedure WriteUsbDeviceLocation(Device: PUsbDevice);
+{ The same for port Port of the hub Hub. }
+procedure WriteUsbPortLocation(Hub: PUsbDevice; Port: LongWord);
+{ Its vendor and product, speed and the class drivers of its interfaces,
+  for summaries: " device 0781:5581, high speed, usb-storage". }
+procedure WriteUsbDeviceIdentity(Device: PUsbDevice);
 { The port watcher thread: notices devices plugged in and unplugged. }
 procedure RunUsbPortWatcher(Context: Pointer);
+{ Writes every controller, its ports with something on them (or in an
+  odd state) and the device on each, to the log: what a photograph of
+  the screen needs when a USB disk was not found. }
+procedure WriteUsbPortSummary;
 procedure UsbStopIsochronous(Device: PUsbDevice);
 { Moves up to Length (at most UsbMaximumTransfer) bytes on the bulk
   endpoint EndpointAddress (opened with UsbOpenBulkEndpoints);
@@ -304,8 +364,11 @@ uses
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Drivers.XhciRings,
+  Drivers.XhciProtocols,
+  Drivers.XhciRootPorts,
   Drivers.Dwc3,
   Drivers.UsbInterfaces,
+  Drivers.UsbHubs,
   Debug.Output;
 
 const
@@ -313,8 +376,9 @@ const
   PciSubclassUsb = $03;
   PciInterfaceXhci = $30;
 
-  MaximumEnabledSlots = 16;
-  MaximumControllers = 4;
+  MaximumEnabledSlots = 64;
+  { A Framework Laptop 16 has four. }
+  MaximumControllers = 8;
   MaximumRootPorts = 255;
   { A new connection settles for this long before the port is reset
     (the USB specification's debounce interval). }
@@ -341,10 +405,9 @@ const
   UsbCommand = $00;
   UsbStatus = $04;
   CommandRingControl = $18;
+  PageSizeRegister = $08;
   ContextArrayPointer = $30;
   ConfigureRegister = $38;
-  PortRegisterBase = $400;
-  PortRegisterStride = $10;
 
   CommandRingAbort = LongWord(1) shl 2;
   CommandRingRunning = LongWord(1) shl 3;
@@ -356,15 +419,6 @@ const
   StatusEventInterrupt = LongWord(1) shl 3;
   StatusNotReady = LongWord(1) shl 11;
 
-  { Port status and control. }
-  PortConnected = LongWord(1) shl 0;
-  PortEnabled = LongWord(1) shl 1;
-  PortReset = LongWord(1) shl 4;
-  PortPower = LongWord(1) shl 9;
-  PortSpeedShift = 10;
-  PortChangeBits = LongWord($00FE0000);
-  PortResetChange = LongWord(1) shl 21;
-
   { Interrupter 0, in the runtime registers. }
   InterrupterBase = $20;
   InterrupterManagement = $00;
@@ -375,9 +429,17 @@ const
   ManagementEnable = LongWord(1) shl 1;
   DequeueEventHandlerBusy = QWord(1) shl 3;
 
-  ExtendedCapabilityLegacySupport = 1;
+  { The legacy support capability (USBLEGSUP) and the control and status
+    register after it (USBLEGCTLSTS). }
   LegacyBiosOwned = LongWord(1) shl 16;
   LegacyOsOwned = LongWord(1) shl 24;
+  LegacyControlStatus = 4;
+  { USBLEGCTLSTS: what stays when its SMI enables are cleared (the
+    reserved bits), and its SMI events (written 1 to clear). }
+  LegacyKeepWhenDisabling = (LongWord(7) shl 1) or (LongWord($FF) shl 5) or (LongWord(7) shl 17);
+  LegacySmiEvents = LongWord(7) shl 29;
+  { HCCPARAMS1: ports have power switches. }
+  CapabilityPortPowerControl = LongWord(1) shl 3;
 
   EndpointTypeControl = 4;
   EndpointTypeIsochronousOut = 1;
@@ -389,6 +451,10 @@ const
 type
   PXhciController = ^TXhciController;
   TXhciController = record
+    { Its number in device locations ("Port 1-2"), from 1. }
+    Number: LongWord;
+    { The interface version it implements (HCIVERSION: 0100h for 1.0). }
+    InterfaceVersion: Word;
     { How it was found: on PCI, or as an ACPI platform device. }
     Pci: PPciDevice;
     Platform: PPlatformDevice;
@@ -400,6 +466,9 @@ type
     Doorbells: PLongWord;
     MaximumSlots: LongWord;
     MaximumPorts: LongWord;
+    { Its root ports (Drivers.XhciRootPorts): which are USB 2 and USB 3,
+      and their speed IDs. }
+    RootPorts: TXhciRootPorts;
     ContextSize: LongWord;
     ContextArray: PQWord;
     ContextArrayBusAddress: QWord;
@@ -432,6 +501,8 @@ type
 var
   Controllers: array[0..MaximumControllers - 1] of PXhciController;
   ControllerCount: Integer;
+  { The last controller number given. }
+  LastControllerNumber: LongWord;
   { Signaled by port status change events. }
   PortsChanged: TEvent;
 
@@ -476,6 +547,75 @@ begin
 end;
 
 procedure RingDoorbell(Device: PUsbDevice; ContextIndex: LongWord); forward;
+
+{ --- Where devices are ---------------------------------------------------------- }
+
+{ "2", "2.4", "2.4.1": the root port, then each hub's port down to the
+  device. }
+procedure WritePortPath(Device: PUsbDevice);
+begin
+  if Device^.Parent = nil then
+    DebugWriteDecimal(Device^.PortNumber)
+  else
+  begin
+    WritePortPath(Device^.Parent);
+    DebugWrite('.');
+    DebugWriteDecimal(Device^.ParentPort);
+  end;
+end;
+
+procedure WriteUsbDeviceLocation(Device: PUsbDevice);
+begin
+  DebugWrite('Port ');
+  DebugWriteDecimal(PXhciController(Device^.Controller)^.Number);
+  DebugWrite('-');
+  WritePortPath(Device);
+end;
+
+procedure WriteUsbPortLocation(Hub: PUsbDevice; Port: LongWord);
+begin
+  WriteUsbDeviceLocation(Hub);
+  DebugWrite('.');
+  DebugWriteDecimal(Port);
+end;
+
+{ "Port 1-2" for root port PortNumber. }
+procedure WriteRootPortLocation(Controller: PXhciController; PortNumber: LongWord);
+begin
+  DebugWrite('Port ');
+  DebugWriteDecimal(Controller^.Number);
+  DebugWrite('-');
+  DebugWriteDecimal(PortNumber);
+end;
+
+procedure WriteUsbDeviceIdentity(Device: PUsbDevice);
+var
+  Index: Integer;
+  First: Boolean;
+begin
+  DebugWrite(' device ');
+  DebugWriteHex(Device^.DeviceDescriptor[8] or (Word(Device^.DeviceDescriptor[9]) shl 8), 4);
+  DebugWrite(':');
+  DebugWriteHex(Device^.DeviceDescriptor[10] or (Word(Device^.DeviceDescriptor[11]) shl 8), 4);
+  DebugWrite(', ');
+  DebugWrite(UsbSpeedName(Device^.Speed));
+  DebugWrite(' speed');
+  First := True;
+  for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
+    if Device^.InterfaceDrivers[Index] <> nil then
+    begin
+      if First then
+        DebugWrite(', ')
+      else
+        DebugWrite(' + ');
+      DebugWrite(Device^.InterfaceDrivers[Index]);
+      First := False;
+    end;
+  if First then
+    DebugWrite(', no driver');
+  if Device^.IsGone then
+    DebugWrite(' (gone)');
+end;
 
 { --- Events ----------------------------------------------------------------- }
 
@@ -618,10 +758,15 @@ end;
 
 { --- Commands ---------------------------------------------------------------- }
 
+procedure WriteControllerName(Controller: PXhciController); forward;
+
 procedure ReportControllerFailure(Controller: PXhciController; What: PChar);
 begin
   DebugBeginMessage;
   DebugWriteTag('xhci');
+  DebugWrite('Controller ');
+  WriteControllerName(Controller);
+  DebugWrite(': ');
   DebugWriteLine(What);
   DebugEndMessage;
 end;
@@ -772,8 +917,7 @@ procedure ReportDeviceFailure(Device: PUsbDevice; What: PChar);
 begin
   DebugBeginMessage;
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(Device^.PortNumber);
+  WriteUsbDeviceLocation(Device);
   DebugWrite(': ');
   DebugWriteLine(What);
   DebugEndMessage;
@@ -1265,31 +1409,6 @@ begin
   end;
 end;
 
-{ Resets a USB 2 port (USB 3 ports enable themselves); True if the port
-  ends up enabled. }
-function ResetPort(Controller: PXhciController; PortNumber: LongWord): Boolean;
-var
-  Offset: LongWord;
-  Status: LongWord;
-begin
-  Offset := PortRegisterBase + (PortNumber - 1) * PortRegisterStride;
-  Status := Read32(Controller^.Operational, Offset);
-  if (Status and PortEnabled) = 0 then
-  begin
-    { Writing 1 to the enable or change bits would clear them. }
-    Write32(Controller^.Operational, Offset,
-      (Status and not (PortChangeBits or PortEnabled)) or PortReset);
-    if not WaitForBits(Controller^.Operational, Offset, PortResetChange, PortResetChange, 500) then
-      Exit(False);
-    Status := Read32(Controller^.Operational, Offset);
-    Write32(Controller^.Operational, Offset, (Status and not (PortChangeBits or PortEnabled)) or
-      PortResetChange);
-    { Reset recovery. }
-    SleepMilliseconds(20);
-  end;
-  Result := (Read32(Controller^.Operational, Offset) and PortEnabled) <> 0;
-end;
-
 function GetDescriptor(Device: PUsbDevice; DescriptorType: Byte; Buffer: Pointer; Length: Word): Boolean;
 const
   RequestGetDescriptor = 6;
@@ -1341,8 +1460,59 @@ begin
     (TrbTypeEvaluateContext shl TrbTypeShift) or (Device^.SlotId shl 24), Slot);
 end;
 
+{ Records where Device (of its speed) is: on root port Port (Hub nil)
+  or on port Port of Hub, with its depth, route string and translator.
+  False if a route string cannot name it (too deep, or a hub port above
+  15). }
+function PlaceDevice(Device: PUsbDevice; Hub: PUsbDevice; Port: LongWord): Boolean;
+begin
+  Device^.Parent := Hub;
+  if Hub = nil then
+  begin
+    Device^.PortNumber := Port;
+    Device^.ParentPort := 0;
+    Device^.Depth := 0;
+    Device^.RouteString := 0;
+    UsbChildTranslator(Device^.Speed, 0, 0, 0, False, Device^.Translator, Device^.Translator);
+    Exit(True);
+  end;
+  Device^.PortNumber := Hub^.PortNumber;
+  Device^.ParentPort := Port;
+  Device^.Depth := Hub^.Depth + 1;
+  Result := UsbChildRouteString(Hub^.RouteString, Hub^.Depth, Port, Device^.RouteString);
+  UsbChildTranslator(Device^.Speed, Hub^.Speed, Hub^.SlotId, Port, Hub^.HubIsMultipleTranslator,
+    Hub^.Translator, Device^.Translator);
+end;
+
+{ The slot context of Device as it stands, ContextEntries endpoint
+  contexts in use: route string, speed, root port, the transaction
+  translator of a low or full speed device behind a high speed hub,
+  and a hub's fields once it is known to be one. }
+procedure FillSlotContext(Device: PUsbDevice; Context: PLongWord; ContextEntries: LongWord);
+const
+  SlotMultipleTranslator = LongWord(1) shl 25;
+  SlotHub = LongWord(1) shl 26;
+var
+  IsHub: Boolean;
+begin
+  FillMemory(Context, 32, 0);
+  IsHub := Device^.HubPortCount > 0;
+  Context[0] := (Device^.RouteString and $FFFFF) or (Device^.Speed shl 20) or (ContextEntries shl 27);
+  if Device^.Translator.IsMultiple or (IsHub and Device^.HubIsMultipleTranslator) then
+    Context[0] := Context[0] or SlotMultipleTranslator;
+  Context[1] := Device^.PortNumber shl 16;
+  Context[2] := Device^.Translator.HubSlot or (Device^.Translator.PortNumber shl 8);
+  if IsHub then
+  begin
+    Context[0] := Context[0] or SlotHub;
+    Context[1] := Context[1] or (Device^.HubPortCount shl 24);
+    if Device^.Speed = UsbSpeedHigh then
+      Context[2] := Context[2] or (Device^.HubThinkTime shl 16);
+  end;
+end;
+
 { Puts Device (its port reset, slot Slot enabled) in the slot: the slot
-  context (one context entry, its port and speed) and the default
+  context (one context entry, where it is and its speed) and the default
   control endpoint, Address Device, and the control endpoint's packet
   size. }
 function AddressDevice(Controller: PXhciController; Device: PUsbDevice; Slot: LongWord): Boolean;
@@ -1354,8 +1524,7 @@ begin
   Controller^.Devices[Slot] := Device;
   FillMemory(Device^.InputContext, 4096, 0);
   InputControlContext(Device)[1] := 3;
-  InputSlotContext(Device)[0] := (LongWord(1) shl 27) or (Device^.Speed shl 20);
-  InputSlotContext(Device)[1] := Device^.PortNumber shl 16;
+  FillSlotContext(Device, InputSlotContext(Device), 1);
   FillEndpointContext(InputEndpointContext(Device, 1), EndpointTypeControl,
     DefaultControlPacketSize(Device^.Speed), Device^.Rings[1].BusAddress, 8);
   Result := RunCommand(Controller, Device^.InputContextBusAddress,
@@ -1409,13 +1578,13 @@ begin
     FreeDeviceMemory(Controller, Device);
 end;
 
-{ The device record and its memory for the device on PortNumber, slot
-  Slot (not yet the controller's). }
-function CreateUsbDeviceRecord(Controller: PXhciController; PortNumber, Slot: LongWord): PUsbDevice;
+{ The device record and its memory for the device of speed Speed on
+  port Port (of Hub, or a root port if nil), slot Slot (not yet the
+  controller's). }
+function CreateUsbDeviceRecord(Controller: PXhciController; Hub: PUsbDevice; Port, Speed, Slot: LongWord): PUsbDevice;
 var
   Device: PUsbDevice;
   Index: Integer;
-  PortStatus: LongWord;
   Complete: Boolean;
 begin
   Result := nil;
@@ -1424,9 +1593,12 @@ begin
     Exit;
   Device^.Controller := Controller;
   Device^.SlotId := Slot;
-  Device^.PortNumber := PortNumber;
-  PortStatus := Read32(Controller^.Operational, PortRegisterBase + (PortNumber - 1) * PortRegisterStride);
-  Device^.Speed := (PortStatus shr PortSpeedShift) and $F;
+  Device^.Speed := Speed;
+  if not PlaceDevice(Device, Hub, Port) then
+  begin
+    FreeKernelMemory(Device);
+    Exit;
+  end;
   InitializeMutex(Device^.TransferLock);
   InitializeEvent(Device^.TransferDone, EventKindNotification, False);
   Complete := AllocateDevicePage(Controller, Device^.InputContextDma, Device^.InputContext,
@@ -1449,18 +1621,18 @@ begin
   Result := Device;
 end;
 
-{ Gives the device on PortNumber a slot and an address, reads its
-  descriptors and offers it to the class drivers. A device that fails
-  on the way gives everything back (ReleaseFailedDevice). }
-function EnumerateDevice(Controller: PXhciController; PortNumber: LongWord): Boolean;
+{ Gives the device of speed Speed on port Port (of Hub; a root port if
+  nil), its port reset, a slot and an address, reads its descriptors and
+  offers it to the class drivers; Place gets it first. A device that
+  fails on the way gives everything back (ReleaseFailedDevice). }
+function SetUpDevice(Controller: PXhciController; Hub: PUsbDevice; Port, Speed: LongWord;
+  Place: PPUsbDevice): Boolean;
 var
   Device: PUsbDevice;
   Slot: LongWord;
   Ignored: LongWord;
 begin
   Result := False;
-  if not ResetPort(Controller, PortNumber) then
-    Exit;
   if not RunCommand(Controller, 0, TrbTypeEnableSlot shl TrbTypeShift, Slot) or (Slot = 0) then
     Exit;
   if Slot > MaximumEnabledSlots then
@@ -1469,7 +1641,7 @@ begin
     RunCommand(Controller, 0, (TrbTypeDisableSlot shl TrbTypeShift) or (Slot shl 24), Ignored);
     Exit;
   end;
-  Device := CreateUsbDeviceRecord(Controller, PortNumber, Slot);
+  Device := CreateUsbDeviceRecord(Controller, Hub, Port, Speed, Slot);
   if Device = nil then
   begin
     RunCommand(Controller, 0, (TrbTypeDisableSlot shl TrbTypeShift) or (Slot shl 24), Ignored);
@@ -1485,55 +1657,133 @@ begin
 
   DebugBeginMessage;
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(PortNumber);
+  WriteUsbDeviceLocation(Device);
   DebugWrite(': device ');
   DebugWriteHex(Device^.DeviceDescriptor[8] or (Word(Device^.DeviceDescriptor[9]) shl 8), 4);
   DebugWrite(':');
   DebugWriteHex(Device^.DeviceDescriptor[10] or (Word(Device^.DeviceDescriptor[11]) shl 8), 4);
-  DebugWrite(', speed ');
-  DebugWriteDecimal(Device^.Speed);
-  DebugWriteLine('');
+  DebugWrite(', ');
+  DebugWrite(UsbSpeedName(Device^.Speed));
+  DebugWriteLine(' speed');
   DebugEndMessage;
 
   { Before the class drivers: one may wait long enough for the device
     to be unplugged meanwhile. }
-  Controller^.PortDevices[PortNumber] := Device;
+  Place^ := Device;
   BindUsbInterfaces(Device);
   Result := True;
 end;
 
+{ Resets root port PortNumber and sets its device up. }
+function EnumerateDevice(Controller: PXhciController; PortNumber: LongWord): Boolean;
+var
+  Speed: LongWord;
+begin
+  Result := False;
+  if not ResetRootPort(Controller^.RootPorts, PortNumber) then
+    Exit;
+  Speed := RootPortSpeed(Controller^.RootPorts, PortNumber);
+  if Speed = 0 then
+    Exit;
+  Result := SetUpDevice(Controller, nil, PortNumber, Speed, @Controller^.PortDevices[PortNumber]);
+end;
+
+function UsbEnumerateHubDevice(Hub: PUsbDevice; Port, Speed: LongWord; Place: PPUsbDevice): Boolean;
+begin
+  Result := not Hub^.IsGone and SetUpDevice(PXhciController(Hub^.Controller), Hub, Port, Speed, Place);
+end;
+
+function UsbConfigureHub(Device: PUsbDevice; PortCount, ThinkTime: LongWord; IsMultipleTranslator: Boolean): Boolean;
+var
+  Controller: PXhciController;
+  Ignored: LongWord;
+  First: LongWord;
+  Second: LongWord;
+begin
+  Controller := PXhciController(Device^.Controller);
+  Device^.HubPortCount := PortCount;
+  Device^.HubThinkTime := ThinkTime and 3;
+  Device^.HubIsMultipleTranslator := IsMultipleTranslator;
+  { Interface version 0.96 and later evaluate a hub's fields with
+    Evaluate Context; before that only Configure Endpoint takes them.
+    Each is tried after the other fails. }
+  First := TrbTypeEvaluateContext;
+  Second := TrbTypeConfigureEndpoint;
+  if Controller^.InterfaceVersion < $96 then
+  begin
+    First := TrbTypeConfigureEndpoint;
+    Second := TrbTypeEvaluateContext;
+  end;
+  FillMemory(Device^.InputContext, 4096, 0);
+  InputControlContext(Device)[1] := 1;
+  FillSlotContext(Device, InputSlotContext(Device), Device^.HighestContext);
+  Result := RunCommand(Controller, Device^.InputContextBusAddress,
+    (First shl TrbTypeShift) or (Device^.SlotId shl 24), Ignored);
+  if Result then
+    Exit;
+  FillMemory(Device^.InputContext, 4096, 0);
+  InputControlContext(Device)[1] := 1;
+  FillSlotContext(Device, InputSlotContext(Device), Device^.HighestContext);
+  Result := RunCommand(Controller, Device^.InputContextBusAddress,
+    (Second shl TrbTypeShift) or (Device^.SlotId shl 24), Ignored);
+end;
+
 { --- Starting a controller ----------------------------------------------------- }
 
+{ Reads a capability register (Drivers.XhciProtocols' reader). }
+function ReadCapabilityRegister(Context: Pointer; Offset: LongWord): LongWord;
+begin
+  Result := Read32(PByte(Context), Offset);
+end;
+
+{ Where the extended capabilities start (HCCPARAMS1, in bytes). }
+function ExtendedCapabilities(Controller: PXhciController): LongWord;
+begin
+  Result := (Read32(Controller^.Capabilities, CapabilityParameters1) shr 16) * 4;
+end;
+
+{ Takes the controller over from the firmware, which may be using it for
+  a USB keyboard or disk (USB legacy support, xHCI 1.2 section 7.1): the
+  OS owned semaphore is set and the firmware has a second to let go of
+  its own; one that does not is overruled (its semaphore cleared, as
+  Linux and the BSDs do). Then the firmware's system management
+  interrupts on USB events are switched off and any pending cleared. }
 procedure TakeOverFromFirmware(Controller: PXhciController);
 var
   Offset: LongWord;
   Capability: LongWord;
-  Steps: Integer;
+  Control: LongWord;
 begin
-  Offset := (Read32(Controller^.Capabilities, CapabilityParameters1) shr 16) * 4;
-  Steps := 0;
-  while (Offset <> 0) and (Steps < 64) do
+  Offset := FindXhciExtendedCapability(@ReadCapabilityRegister, Controller^.Capabilities,
+    ExtendedCapabilities(Controller), ExtendedCapabilityLegacySupport, 0);
+  if Offset = 0 then
+    Exit;
+  Capability := Read32(Controller^.Capabilities, Offset);
+  if (Capability and LegacyBiosOwned) <> 0 then
   begin
-    Capability := Read32(Controller^.Capabilities, Offset);
-    if (Capability and $FF) = ExtendedCapabilityLegacySupport then
+    Write32(Controller^.Capabilities, Offset, Capability or LegacyOsOwned);
+    if not WaitForBits(Controller^.Capabilities, Offset, LegacyBiosOwned, 0, 1000) then
     begin
-      Write32(Controller^.Capabilities, Offset, Capability or LegacyOsOwned);
-      WaitForBits(Controller^.Capabilities, Offset, LegacyBiosOwned, 0, 1000);
-      Exit;
+      ReportControllerFailure(Controller, 'The firmware did not hand the controller over: taken anyway');
+      Write32(Controller^.Capabilities, Offset,
+        (Read32(Controller^.Capabilities, Offset) and not LegacyBiosOwned) or LegacyOsOwned);
     end;
-    if ((Capability shr 8) and $FF) = 0 then
-      Exit;
-    Offset := Offset + ((Capability shr 8) and $FF) * 4;
-    Inc(Steps);
-  end;
+  end
+  else
+    Write32(Controller^.Capabilities, Offset, Capability or LegacyOsOwned);
+  Control := Read32(Controller^.Capabilities, Offset + LegacyControlStatus);
+  Write32(Controller^.Capabilities, Offset + LegacyControlStatus,
+    (Control and LegacyKeepWhenDisabling) or LegacySmiEvents);
 end;
 
+{ The scratchpad pages the controller asks for (HCSPARAMS2, up to 1023),
+  and their array (more than a page of entries when it asks for over
+  512). Pages are the controller's page size, which must be 4 KiB. }
 function AllocateScratchpads(Controller: PXhciController): Boolean;
 var
   Parameters: LongWord;
   Count: LongWord;
-  ArrayBusAddress: QWord;
+  ArrayBuffer: TDmaBuffer;
   ScratchArray: PQWord;
   Index: LongWord;
 begin
@@ -1541,28 +1791,58 @@ begin
   Count := (((Parameters shr 21) and $1F) shl 5) or ((Parameters shr 27) and $1F);
   if Count = 0 then
     Exit(True);
-  ScratchArray := PQWord(AllocateDmaPage(Controller, ArrayBusAddress));
-  if (ScratchArray = nil) or (Count > 512) then
-    Exit(False);
-  for Index := 0 to Count - 1 do
+  if (Read32(Controller^.Operational, PageSizeRegister) and 1) = 0 then
   begin
-    if AllocateDmaPage(Controller, ScratchArray[Index]) = nil then
-      Exit(False);
+    ReportControllerFailure(Controller, 'Its page size is not 4 KiB: not used');
+    Exit(False);
   end;
-  Controller^.ContextArray[0] := ArrayBusAddress;
+  if not AllocateDmaBuffer(Controller^.Dma, (Count * SizeOf(QWord) + PageSize - 1) and not QWord(PageSize - 1),
+       DmaShared, ArrayBuffer) then
+    Exit(False);
+  ScratchArray := PQWord(ArrayBuffer.Address);
+  for Index := 1 to Count do
+    if AllocateDmaPage(Controller, ScratchArray[Index - 1]) = nil then
+      Exit(False);
+  Controller^.ContextArray[0] := ArrayBuffer.DeviceAddress;
   Result := True;
 end;
 
-{ Stops the controller and resets it. }
+{ Stops the controller and resets it. It may not be ready yet after the
+  firmware let go (Controller Not Ready); the reset is given 2 seconds,
+  and the registers are left alone for a millisecond after it starts
+  (some controllers hang if read then). }
 function ResetHostController(Controller: PXhciController): Boolean;
+const
+  ReadyMilliseconds = 2000;
 begin
+  Result := WaitForBits(Controller^.Operational, UsbStatus, StatusNotReady, 0, ReadyMilliseconds);
+  if not Result then
+  begin
+    ReportControllerFailure(Controller, 'The controller does not become ready');
+    Exit;
+  end;
   Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) and not CommandRun);
   Result := WaitForBits(Controller^.Operational, UsbStatus, StatusHalted, StatusHalted, 1000);
   if not Result then
+  begin
+    ReportControllerFailure(Controller, 'The controller does not halt');
     Exit;
+  end;
   Write32(Controller^.Operational, UsbCommand, CommandReset);
-  Result := WaitForBits(Controller^.Operational, UsbCommand, CommandReset, 0, 1000) and
-    WaitForBits(Controller^.Operational, UsbStatus, StatusNotReady, 0, 1000);
+  SleepMilliseconds(1);
+  Result := WaitForBits(Controller^.Operational, UsbCommand, CommandReset, 0, ReadyMilliseconds) and
+    WaitForBits(Controller^.Operational, UsbStatus, StatusNotReady, 0, ReadyMilliseconds);
+  if not Result then
+    ReportControllerFailure(Controller, 'The controller does not finish its reset');
+end;
+
+{ After the controller runs: the root ports' power (a controller with
+  port power control has it off after a reset), then time for devices
+  to connect and USB 3 links to train. }
+procedure BringUpRootPorts(Controller: PXhciController);
+begin
+  PowerRootPorts(Controller^.RootPorts);
+  WaitForRootPortsToSettle(Controller^.RootPorts);
 end;
 
 { Gives the controller (just reset) its slots, device context array,
@@ -1589,8 +1869,7 @@ procedure ReportResumeFailure(Device: PUsbDevice; Reason: PChar);
 begin
   DebugBeginMessage;
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(Device^.PortNumber);
+  WriteUsbDeviceLocation(Device);
   DebugWrite(': not set up again after waking: ');
   DebugWriteLine(Reason);
   DebugEndMessage;
@@ -1609,15 +1888,30 @@ var
   ContextIndex: LongWord;
   PreviousLevel: TPriorityLevel;
   Index: Integer;
+  Speed: LongWord;
 begin
   { The port comes back after the controller's reset (a USB 3 link takes
-    a while to train). }
-  if not WaitForBits(Controller^.Operational, PortRegisterBase + (Device^.PortNumber - 1) * PortRegisterStride,
-       PortConnected, PortConnected, PortReturnMilliseconds) or
-     not ResetPort(Controller, Device^.PortNumber) then
+    a while to train); one on a hub once the hub (set up again before
+    it) has its ports' power back. }
+  if Device^.Parent = nil then
   begin
-    ReportResumeFailure(Device, 'its port did not come back');
-    Exit(False);
+    if not WaitForBits(Controller^.Operational, PortRegisterBase + (Device^.PortNumber - 1) * PortRegisterStride,
+         PortConnected, PortConnected, PortReturnMilliseconds) or
+       not ResetRootPort(Controller^.RootPorts, Device^.PortNumber) then
+    begin
+      ReportResumeFailure(Device, 'its port did not come back');
+      Exit(False);
+    end;
+  end
+  else
+  begin
+    if not ResetUsbHubPortAfterWaking(Device^.Parent, Device^.ParentPort, Speed) or (Speed <> Device^.Speed) then
+    begin
+      ReportResumeFailure(Device, 'its hub port did not come back');
+      Exit(False);
+    end;
+    { The hub has another slot now: its translator too. }
+    PlaceDevice(Device, Device^.Parent, Device^.ParentPort);
   end;
   if not RunCommand(Controller, 0, TrbTypeEnableSlot shl TrbTypeShift, Slot) or
      (Slot = 0) or (Slot > MaximumEnabledSlots) then
@@ -1680,6 +1974,7 @@ var
   Controller: PXhciController;
   Known: array[0..MaximumEnabledSlots] of PUsbDevice;
   Slot: LongWord;
+  Depth: LongWord;
 begin
   Controller := PXhciController(Context);
   { The port watcher waits meanwhile; a device that does not come back
@@ -1707,17 +2002,21 @@ begin
     ReleaseMutex(Controller^.PortLock);
     Exit;
   end;
-  { Devices need a moment after the ports power up. }
-  SleepMilliseconds(100);
-  { One that does not come back is taken away, as if unplugged; the port
+  BringUpRootPorts(Controller);
+  { Hubs before the devices behind them. One that does not come back is
+    taken away, as if unplugged (with whatever is behind it); the port
     watcher enumerates it afresh if it is still there. }
-  for Slot := 1 to MaximumEnabledSlots do
-    if (Known[Slot] <> nil) and not Known[Slot]^.IsGone and not ResumeDevice(Controller, Known[Slot]) then
-    begin
-      TakeDeviceAway(Controller, Known[Slot], ': device taken away (not set up again after waking)');
-      if Controller^.PortDevices[Known[Slot]^.PortNumber] = Known[Slot] then
-        Controller^.PortDevices[Known[Slot]^.PortNumber] := nil;
-    end;
+  for Depth := 0 to MaximumHubDepth do
+    for Slot := 1 to MaximumEnabledSlots do
+      if (Known[Slot] <> nil) and (Known[Slot]^.Depth = Depth) and not Known[Slot]^.IsGone and
+         not ResumeDevice(Controller, Known[Slot]) then
+      begin
+        TakeDeviceAway(Controller, Known[Slot], ': device taken away (not set up again after waking)');
+        if Known[Slot]^.Parent <> nil then
+          ForgetUsbHubDevice(Known[Slot])
+        else if Controller^.PortDevices[Known[Slot]^.PortNumber] = Known[Slot] then
+          Controller^.PortDevices[Known[Slot]^.PortNumber] := nil;
+      end;
   ReleaseMutex(Controller^.PortLock);
 end;
 
@@ -1743,41 +2042,60 @@ end;
 
 function PortOffset(PortNumber: LongWord): LongWord;
 begin
-  Result := PortRegisterBase + (PortNumber - 1) * PortRegisterStride;
+  Result := RootPortOffset(PortNumber);
 end;
 
-{ Clears the change bits that are set in Status (writing 1 clears them;
-  writing 1 to the enable bit would disable the port). }
+{ Clears the change bits that are set in Status. }
 procedure ClearPortChanges(Controller: PXhciController; PortNumber: LongWord; Status: LongWord);
 begin
-  if (Status and PortChangeBits) = 0 then
-    Exit;
-  Write32(Controller^.Operational, PortOffset(PortNumber),
-    (Status and not (PortChangeBits or PortEnabled)) or (Status and PortChangeBits));
+  ClearRootPortChanges(Controller^.RootPorts, PortNumber, Status);
 end;
 
-procedure ReportPortEvent(PortNumber: LongWord; What: PChar);
+procedure ReportPortEvent(Controller: PXhciController; PortNumber: LongWord; What: PChar);
 begin
   DebugBeginMessage;
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(PortNumber);
+  WriteRootPortLocation(Controller, PortNumber);
   DebugWriteLine(What);
   DebugEndMessage;
 end;
 
-{ The device was unplugged (or failed): its transfers fail (the one
-  waited for at once), the controller forgets its slot, and its class
-  drivers are told. The record is kept: a class driver may still hold
-  it. }
+procedure ReportDeviceEvent(Device: PUsbDevice; What: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  WriteUsbDeviceLocation(Device);
+  DebugWriteLine(What);
+  DebugEndMessage;
+end;
+
+{ The device was unplugged (or failed): a hub's devices go first, then
+  its transfers fail (the one waited for at once), the controller
+  forgets its slot, and its class drivers are told (once). The record
+  is kept: a class driver may still hold it. }
 procedure TakeDeviceAway(Controller: PXhciController; Device: PUsbDevice; What: PChar);
 var
   Index: Integer;
 begin
+  if Device^.IsTakenAway then
+    Exit;
+  Device^.IsTakenAway := True;
+  if Device^.Hub <> nil then
+    TakeUsbHubDevicesAway(Device);
   DisableDeviceSlot(Controller, Device);
-  ReportPortEvent(Device^.PortNumber, What);
+  ReportDeviceEvent(Device, What);
   for Index := 0 to Device^.RemovalHandlerCount - 1 do
     Device^.RemovalHandlers[Index].Handler(Device, Device^.RemovalHandlers[Index].Context);
+end;
+
+procedure UsbTakeDeviceAway(Device: PUsbDevice; What: PChar);
+begin
+  TakeDeviceAway(PXhciController(Device^.Controller), Device, What);
+end;
+
+procedure UsbWakePortWatcher;
+begin
+  SignalEvent(PortsChanged);
 end;
 
 { A port gained a connection: once it has settled, the device is set
@@ -1787,11 +2105,11 @@ begin
   SleepMilliseconds(ConnectionSettleMilliseconds);
   if (Read32(Controller^.Operational, PortOffset(PortNumber)) and PortConnected) = 0 then
     Exit;
-  ReportPortEvent(PortNumber, ': device plugged in');
+  ReportPortEvent(Controller, PortNumber, ': device plugged in');
   if not EnumerateDevice(Controller, PortNumber) then
   begin
     Controller^.PortFailed[PortNumber] := True;
-    ReportPortEvent(PortNumber, ': the device could not be set up');
+    ReportPortEvent(Controller, PortNumber, ': the device could not be set up');
   end;
 end;
 
@@ -1825,6 +2143,17 @@ begin
     SetUpPluggedDevice(Controller, PortNumber);
 end;
 
+{ The hubs on the root ports, and every hub behind them: their ports
+  that changed (Drivers.UsbHubs). Caller holds the port lock. }
+procedure CheckHubs(Controller: PXhciController);
+var
+  PortNumber: LongWord;
+begin
+  for PortNumber := 1 to Controller^.MaximumPorts do
+    if Controller^.PortDevices[PortNumber] <> nil then
+      CheckUsbHubTree(Controller^.PortDevices[PortNumber]);
+end;
+
 procedure CheckPorts(Controller: PXhciController);
 var
   PortNumber: LongWord;
@@ -1840,12 +2169,103 @@ begin
     ProcessEvents(Controller);
   for PortNumber := 1 to Controller^.MaximumPorts do
     CheckPort(Controller, PortNumber);
+  CheckHubs(Controller);
   ReleaseMutex(Controller^.PortLock);
 end;
 
 function XhciControllerCount: Integer;
 begin
   Result := ControllerCount;
+end;
+
+{ One line for a port: its state and the device on it. }
+procedure WritePortSummary(Controller: PXhciController; PortNumber: LongWord; Status: LongWord);
+var
+  Device: PUsbDevice;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  WriteRootPortLocation(Controller, PortNumber);
+  if (Status and PortConnected) <> 0 then
+    DebugWrite(': connected')
+  else
+    DebugWrite(': nothing connected');
+  if (Status and PortEnabled) <> 0 then
+    DebugWrite(', enabled')
+  else
+    DebugWrite(', not enabled');
+  if (Status and PortPower) = 0 then
+    DebugWrite(', no power');
+  if (Status and PortOverCurrentActive) <> 0 then
+    DebugWrite(', over-current');
+  if RootPortIsUsb3(Controller^.RootPorts, PortNumber) then
+    DebugWrite(', USB 3')
+  else
+    DebugWrite(', USB 2');
+  DebugWrite(', speed ID ');
+  DebugWriteDecimal((Status shr PortSpeedShift) and $F);
+  DebugWrite(', link ');
+  DebugWrite(RootPortLinkStateName(RootPortLinkState(Status)));
+  Device := Controller^.PortDevices[PortNumber];
+  if Device <> nil then
+  begin
+    DebugWrite(',');
+    WriteUsbDeviceIdentity(Device);
+  end
+  else if Controller^.PortFailed[PortNumber] then
+    DebugWrite(', its device could not be set up');
+  DebugWriteLine('');
+  DebugEndMessage;
+  { What is behind a hub, a line each. }
+  if Device <> nil then
+    WriteUsbHubSummary(Device);
+end;
+
+procedure WriteUsbPortSummary;
+var
+  Index: Integer;
+  Controller: PXhciController;
+  PortNumber: LongWord;
+  Status: LongWord;
+  LinkState: LongWord;
+  Unpowered: LongWord;
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  DebugWriteDecimal(ControllerCount);
+  DebugWriteLine(' xHCI controllers running');
+  DebugEndMessage;
+  for Index := 0 to ControllerCount - 1 do
+  begin
+    Controller := Controllers[Index];
+    AcquireMutex(Controller^.PortLock);
+    Unpowered := 0;
+    for PortNumber := 1 to Controller^.MaximumPorts do
+      if (Read32(Controller^.Operational, PortOffset(PortNumber)) and PortPower) = 0 then
+        Inc(Unpowered);
+    DebugBeginMessage;
+    DebugWriteTag('usb');
+    DebugWrite('Controller ');
+    WriteControllerName(Controller);
+    DebugWrite(': ');
+    DebugWriteDecimal(Controller^.MaximumPorts);
+    DebugWrite(' ports, ');
+    DebugWriteDecimal(Unpowered);
+    DebugWriteLine(' without power');
+    DebugEndMessage;
+    for PortNumber := 1 to Controller^.MaximumPorts do
+    begin
+      Status := Read32(Controller^.Operational, PortOffset(PortNumber));
+      LinkState := RootPortLinkState(Status);
+      { An empty port sits in Rx.Detect (USB 3) or disabled (USB 2). }
+      if ((Status and (PortConnected or PortEnabled or PortOverCurrentActive)) <> 0) or
+         (Controller^.PortDevices[PortNumber] <> nil) or
+         (((Status and PortPower) <> 0) and (LinkState <> LinkStateRxDetect) and
+          (LinkState <> LinkStateDisabled)) then
+        WritePortSummary(Controller, PortNumber, Status);
+    end;
+    ReleaseMutex(Controller^.PortLock);
+  end;
 end;
 
 procedure RunUsbPortWatcher(Context: Pointer);
@@ -1881,6 +2301,31 @@ begin
   end;
 end;
 
+{ ", USB 2.0 ports 1-4, USB 3.1 ports 5-8": its root hubs. }
+procedure WriteProtocols(Controller: PXhciController);
+var
+  Index: Integer;
+  Protocol: ^TXhciProtocol;
+begin
+  for Index := 0 to Controller^.RootPorts.Protocols.Count - 1 do
+  begin
+    Protocol := @Controller^.RootPorts.Protocols.Protocols[Index];
+    DebugWrite(', USB ');
+    DebugWriteDecimal(Protocol^.MajorRevision);
+    DebugWrite('.');
+    DebugWriteHex(Protocol^.MinorRevision shr 4, 1);
+    if (Protocol^.MinorRevision and $F) <> 0 then
+      DebugWriteHex(Protocol^.MinorRevision and $F, 1);
+    DebugWrite(' ports ');
+    DebugWriteDecimal(Protocol^.FirstPort);
+    if Protocol^.PortCount > 1 then
+    begin
+      DebugWrite('-');
+      DebugWriteDecimal(Protocol^.FirstPort + Protocol^.PortCount - 1);
+    end;
+  end;
+end;
+
 { Connects the controller's interrupt: MSI-X or MSI on PCI, the _CRS
   interrupt of a platform device. False if it is to be polled. }
 function ConnectControllerInterrupt(Controller: PXhciController): Boolean;
@@ -1903,9 +2348,13 @@ const
 var
   Parameters: LongWord;
   PortNumber: LongWord;
+  PoweredPorts: LongWord;
 begin
   Result := 0;
+  Inc(LastControllerNumber);
+  Controller^.Number := LastControllerNumber;
   LimitDmaBoundary(Controller^.Dma, StructureBoundary);
+  Controller^.InterfaceVersion := PWord(Controller^.Capabilities + 2)^;
   Controller^.Operational := Controller^.Capabilities + Controller^.Capabilities[CapabilityLengthRegister];
   Controller^.Runtime := Controller^.Capabilities +
     (Read32(Controller^.Capabilities, RuntimeOffsetRegister) and not LongWord($1F));
@@ -1919,6 +2368,10 @@ begin
   if Controller^.MaximumPorts > MaximumRootPorts then
     Controller^.MaximumPorts := MaximumRootPorts;
   InitializeMutex(Controller^.PortLock);
+  Controller^.RootPorts.Operational := Controller^.Operational;
+  Controller^.RootPorts.PortCount := Controller^.MaximumPorts;
+  ReadXhciProtocols(@ReadCapabilityRegister, Controller^.Capabilities, ExtendedCapabilities(Controller),
+    Controller^.RootPorts.Protocols);
   Controller^.ContextSize := 32;
   if (Read32(Controller^.Capabilities, CapabilityParameters1) and 4) <> 0 then
     Controller^.ContextSize := 64;
@@ -1957,16 +2410,31 @@ begin
     DebugWrite(', ');
     DebugWrite(DmaCoherenceText(Controller^.Dma));
   end;
+  WriteProtocols(Controller);
   DebugWriteLine('');
   DebugEndMessage;
 
   RegisterPowerHandler('xHCI', PowerStageBuses, @SuspendController, @ResumeController, Controller);
-  { Devices need a moment after the ports power up. }
-  SleepMilliseconds(100);
+  PoweredPorts := PowerRootPorts(Controller^.RootPorts);
+  if PoweredPorts > 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('xhci');
+    DebugWrite('Controller ');
+    WriteControllerName(Controller);
+    DebugWrite(': power switched on for ');
+    DebugWriteDecimal(PoweredPorts);
+    DebugWriteLine(' ports');
+    DebugEndMessage;
+  end;
+  WaitForRootPortsToSettle(Controller^.RootPorts);
   for PortNumber := 1 to Controller^.MaximumPorts do
-    if ((Read32(Controller^.Operational, PortRegisterBase + (PortNumber - 1) * PortRegisterStride) and
-        PortConnected) <> 0) and EnumerateDevice(Controller, PortNumber) then
+    if ((RootPortStatus(Controller^.RootPorts, PortNumber) and PortConnected) <> 0) and
+       EnumerateDevice(Controller, PortNumber) then
       Inc(Result);
+  { The devices behind hubs, now too, so a disk behind one is there
+    before the file systems are mounted. }
+  CheckHubs(Controller);
   { From here on a change bit means a device came or went. }
   for PortNumber := 1 to Controller^.MaximumPorts do
     ClearPortChanges(Controller, PortNumber, Read32(Controller^.Operational, PortOffset(PortNumber)));

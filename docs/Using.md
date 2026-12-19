@@ -62,6 +62,7 @@ USB stick's boot menu adds more per choice. The full list is in
 | `autologin=USER` | log USER in without asking |
 | `init=/bin/program` | another first program |
 | `root=VOLUME` | the system volume |
+| `rootwait=SECONDS` | how long to wait for the system volume when it is not there yet (a USB stick that comes late); 30 by default, 0 not at all |
 | `processors=N` | use at most N processors |
 | `keymap=LAYOUT` | the keyboard layout when none is kept (`keyboard list` names them) |
 | `live` | a live system (the installer image's): writes to its medium go to memory, the machine's disks are not mounted by themselves |
