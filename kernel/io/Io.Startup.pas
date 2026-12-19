@@ -96,6 +96,7 @@ uses
   Drivers.Nvme,
   Drivers.Sdhci,
   Drivers.Xhci,
+  Drivers.UsbHubs,
   Drivers.UsbStorage,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
@@ -297,6 +298,7 @@ begin
   InitializeRealtekWirelessAdapters;
   InitializeMediatekWirelessAdapters;
   InitializeSimulatedRadio;
+  RegisterUsbHubDriver;
   RegisterUsbStorageDriver;
   { Before the HID driver: a game pad's X and Y are no pointer. }
   RegisterUsbGamepadDriver;

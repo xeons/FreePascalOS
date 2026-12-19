@@ -37,7 +37,9 @@
   length), random mutations of the descriptors above
   (UsbDescriptorFuzzTests), all read from guarded buffers so a read past
   their end crashes the test, and the xHCI driver's ring and transfer
-  bookkeeping (XhciBookkeepingTests).
+  bookkeeping (XhciBookkeepingTests), and hubs: route strings,
+  translators, hub descriptors, port status and the controller's
+  supported protocols (UsbHubTests).
 
   Prints every failed check and exits with 1 if there was one.
 }
@@ -52,7 +54,8 @@ uses
   UsbTestChecks,
   UsbHostileDescriptorTests,
   UsbDescriptorFuzzTests,
-  XhciBookkeepingTests;
+  XhciBookkeepingTests,
+  UsbHubTests;
 
 const
   { HID specification, appendix E.6: the boot keyboard (63 bytes). }
@@ -469,6 +472,7 @@ begin
   FuzzReportDescriptor(@BitmapKeyboardReportDescriptor[0], Length(BitmapKeyboardReportDescriptor));
   FuzzReportDescriptor(@BootMouseReportDescriptor[0], Length(BootMouseReportDescriptor));
   TestXhciBookkeeping;
+  TestUsbHubs;
   if Failures > 0 then
   begin
     WriteLn('USB DESCRIPTOR TEST FAILED: ', Failures, ' checks');

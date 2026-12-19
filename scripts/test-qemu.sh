@@ -382,7 +382,7 @@ case "$qemu_status" in
         fi
         if [[ -n "$run_usb_disk_image" ]]; then
             if ! grep -q '\[xhci\] Controller .* interrupts' "$serial_log" ||
-               ! grep -q '\[usb\] Port [0-9]*: device' "$serial_log"; then
+               ! grep -q '\[usb\] Port [0-9.-]*: device' "$serial_log"; then
                 echo "TEST FAILED: the USB stick was not found through xHCI with interrupts"
                 exit 1
             fi

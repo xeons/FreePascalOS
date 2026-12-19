@@ -195,7 +195,7 @@ Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
 
 ### [I/O, storage and the I/O manager](architecture/io.md)
 
-Block I/O, drivers/devices/requests, SD cards, platform devices, serial ports, DMA
+Block I/O, drivers/devices/requests, USB hubs, SD cards, platform devices, serial ports, DMA
 
 - [I/O and storage](architecture/io.md#io-and-storage)
   - Discarding ([in I/O and storage](architecture/io.md#io-and-storage))
@@ -205,6 +205,7 @@ Block I/O, drivers/devices/requests, SD cards, platform devices, serial ports, D
   - [Serial ports](architecture/io.md#serial-ports)
   - [DMA and cache coherency](architecture/io.md#dma-and-cache-coherency)
     - Contiguous physical runs ([in DMA and cache coherency](architecture/io.md#dma-and-cache-coherency))
+  - [USB hubs](architecture/io.md#usb-hubs)
 
 ### [File systems](architecture/file-systems.md)
 

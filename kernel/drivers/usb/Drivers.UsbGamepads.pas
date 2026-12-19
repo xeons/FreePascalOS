@@ -174,8 +174,7 @@ procedure WriteTaken(Usb: PUsbDevice; Number: Byte; const Device: TGamepadDevice
 begin
   DebugBeginMessage;
   DebugWriteTag('usb');
-  DebugWrite('Port ');
-  DebugWriteDecimal(Usb^.PortNumber);
+  WriteUsbDeviceLocation(Usb);
   DebugWrite(': interface ');
   DebugWriteDecimal(Number);
   DebugWrite(': game controller, ');

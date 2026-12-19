@@ -1,6 +1,6 @@
 # I/O, storage and the I/O manager
 
-<!-- summary: Block I/O, drivers/devices/requests, SD cards, platform devices, serial ports, DMA -->
+<!-- summary: Block I/O, drivers/devices/requests, USB hubs, SD cards, platform devices, serial ports, DMA -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -113,16 +113,17 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    handler). After the offers, each interface is logged on one line:
 
    ```
-   [usb] Port 2: device 3554:FC03, speed 1
-   [usb] Port 2: interface 0: HID boot protocol keyboard
+   [usb] Port 1-2: device 3554:FC03, full speed
+   [usb] Port 1-2: interface 0: HID boot protocol keyboard
    [input] USB keyboard usbkeyboard0
-   [usb] Port 2: interface 1: HID report protocol, report ids 1 2 3: keyboard none, pointer report 1
+   [usb] Port 1-2: interface 1: HID report protocol, report ids 1 2 3: keyboard none, pointer report 1
    [input] USB mouse, with a wheel
-   [usb] Port 2: interface 0 class 03/01/01 (HID boot keyboard), endpoint 81 interrupt IN 8 bytes, report descriptor 63 bytes, driver hid
-   [usb] Port 2: interface 1 class 03/01/02 (HID boot mouse), endpoint 82 interrupt IN 8 bytes, report descriptor 118 bytes, driver hid
+   [usb] Port 1-2: interface 0 class 03/01/01 (HID boot keyboard), endpoint 81 interrupt IN 8 bytes, report descriptor 63 bytes, driver hid
+   [usb] Port 1-2: interface 1 class 03/01/02 (HID boot mouse), endpoint 82 interrupt IN 8 bytes, report descriptor 118 bytes, driver hid
    ```
 
-   (class/subclass/protocol in hex; "no driver" for an interface nobody
+   (`Port 1-2` is controller 1's root port 2; behind hubs each hub's
+   port follows, `Port 1-2.4.1`. class/subclass/protocol in hex; "no driver" for an interface nobody
    took, with the HID driver's reason on a line before it when it was a
    HID interface: its report descriptor not read or not understood, or
    describing neither a keyboard nor a pointer.) Devices come and go
@@ -686,3 +687,69 @@ shorter than its header); virtio-gpu counts a batch done only when each
 of its own heads came back once; queue sizes are rounded down to a
 power of two. A polled virtio-blk request that times out resets the
 device before the bounce pages are used again.
+
+### USB hubs
+
+Devices behind hubs are set up by the hub class driver
+(`Drivers.UsbHubs`, registered before the other class drivers), with the
+xHCI driver doing the controller's part. USB 2 hubs (full or high speed)
+and USB 3 hubs are taken, five in a chain at most (USB's limit: a hub at
+depth 5 gets "hub too deep" and its ports are not used).
+
+- **Where a device is** (`Drivers.UsbTopology`, pure): its root port, the
+  hub it is on and that hub's port, its depth and its route string (four
+  bits per hub port, the first hub's lowest; a hub port above 15 cannot
+  be named and is not used). A low or full speed device behind a high
+  speed hub is reached through that hub's transaction translator: its
+  slot context names the hub's slot and port and whether the hub has a
+  TT per port; behind a full speed hub the TT is the one that hub is
+  reached through; on root ports there is none. Log lines name devices
+  `Port C-R.p.p` (controller, root port, hub ports).
+- **Taking a hub**: its hub descriptor (`Drivers.UsbHubDescriptors`,
+  pure: type 29h, or 2Ah from a SuperSpeed hub; port count, power
+  switching, TT think time, power-on time, non-removable ports); a high
+  speed hub with a TT per port (device protocol 2) is switched to them
+  (alternate setting 1); the controller is told it is a hub
+  (`UsbConfigureHub`: the slot context's Hub flag, number of ports, TT
+  think time, MTT, by Evaluate Context on xHCI 0.96 and later, Configure
+  Endpoint before, each tried after the other fails); a USB 3 hub gets
+  SET_HUB_DEPTH. Its status change endpoint is read over and over; every
+  port's power is switched on and, after the hub's power-on time (at
+  least 100 ms), every port is looked at.
+- **Ports** are looked at in the `UsbPorts` thread, which a status
+  change report wakes: from each root port down the tree, a hub's
+  changed ports are read (GET_PORT_STATUS) and their change bits
+  cleared. A device whose port lost its connection, saw a new one, or
+  was disabled by the hub is taken away; a port with a connection and no
+  device has it set up once the connection settled (100 ms): the port is
+  reset (a warm reset for a USB 3 link that is inactive or in compliance
+  mode, or that a hot reset did not bring up), the device's speed read
+  from the port status and checked against the hub's, and the device
+  enumerated as on a root port (`UsbEnumerateHubDevice`). At startup the
+  same pass runs right after the root ports, so a disk behind a hub is
+  there before the file systems are mounted.
+- **Taking a hub away** takes the devices behind it away first
+  (`TakeUsbHubDevicesAway`, from `UsbTakeDeviceAway`); each device is
+  taken away once.
+- **Suspend to RAM**: devices are set up again by depth, hubs first; a
+  hub's resume handler tells the controller again it is a hub, sets its
+  depth and switches its ports' power on; a device behind it waits for
+  its port to connect, the port is reset, and the device gets its new
+  hub slot in its translator.
+
+`make usb-descriptor-test` checks the pure units (route strings to depth
+5, translators, speeds behind hubs, hub descriptors from guarded
+buffers at every length, port status words, supported protocol
+capabilities). `make usb-hub-qemu-test` (`scripts/test-usb-hubs.py`,
+also in `make test`) runs QEMU's xHCI with its full speed hubs: a
+keyboard and a tablet behind two hubs, a chain of five hubs with a mouse
+at depth 5, the system stick plugged in behind a hub while the first
+program waits for it (`rootwait=`), a disk and a hub with a disk
+plugged in and the hub unplugged again, and suspend to RAM. QEMU has no
+high speed or USB 3 hubs, so TTs and SET_HUB_DEPTH are tried only on
+real hardware.
+
+Not done: a hub's own over-current and local power changes are only
+cleared and logged; ports are not suspended and USB 3 link power states
+are not used; a SuperSpeedPlus hub's devices are taken as SuperSpeed (the
+port's extended status is not read).
