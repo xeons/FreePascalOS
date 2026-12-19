@@ -151,6 +151,7 @@ uses
   FileSystem.Ext,
   FileSystem.Ntfs,
   FileSystem.HfsPlus,
+  FileSystem.Apfs,
   FileSystem.WritePolicy,
   FileSystem.Discards,
   FileSystem.Memory,
@@ -197,6 +198,7 @@ begin
   RegisterFileSystemDriver(ExtFileSystemDriver);
   RegisterFileSystemDriver(NtfsFileSystemDriver);
   RegisterFileSystemDriver(HfsPlusFileSystemDriver);
+  RegisterFileSystemDriver(ApfsFileSystemDriver);
 end;
 
 procedure ReportMountedVolume(Volume: PVolume);
