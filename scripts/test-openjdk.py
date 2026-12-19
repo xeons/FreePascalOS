@@ -47,6 +47,14 @@ OPENJDK_TEST_ONLY=NAME,... runs only those checks; OPENJDK_TEST_SHELL
 runs commands (separated by ";;", JAVA standing for the java program)
 first and prints what they print.
 
+OPENJDK_PACKAGE (a package file, e.g. the port's
+build/amd64/ports/packages/openjdk-25.0.5.1-x86_64.pkg.tar.zst) tests
+the package instead of an image: the file goes on the second disk, the
+guest installs it with pkg into a root on that disk (the system disk has
+no room for the JDK) and checks pkg's record of it and its links in
+usr/local/bin, and every check runs the installed java. The image still
+gives the JNI headers for libjnicheck.so.
+
 Prints "OPENJDK TEST PASSED" and exits with 0 when every check passed.
 """
 import glob
@@ -67,6 +75,10 @@ jdk_image = (sys.argv[3] if len(sys.argv) > 3 else os.environ.get('OPENJDK_IMAGE
     os.path.join(build_directory, 'ports', 'openjdk', 'stage', 'usr', 'local', 'lib', 'jvm', 'openjdk-25')
 boot_jdk = os.environ.get('BOOT_JDK') or \
     os.path.join(build_directory, 'ports', 'openjdk', 'work', 'bootjdk', 'jdk-25.0.5.1+2')
+package = os.environ.get('OPENJDK_PACKAGE', '')
+if package and not os.path.isfile(package):
+    print('OPENJDK TEST FAILED: no package ' + package + ' (make port-openjdk)')
+    sys.exit(1)
 compiler = os.path.join(source_directory, 'build', 'toolchain', 'x86_64-freepascalos', 'bin', 'x86_64-freepascalos-gcc')
 
 if not os.path.exists(os.path.join(jdk_image, 'bin', 'java')):
@@ -88,7 +100,10 @@ shutil.copy(system_disk, os.path.join(work, 'system.img'))
 content = os.path.join(work, 'content')
 checks_directory = os.path.join(content, 'check')
 os.makedirs(checks_directory)
-shutil.copytree(jdk_image, os.path.join(content, 'jdk'), symlinks=True)
+if package:
+    shutil.copy(package, os.path.join(content, os.path.basename(package)))
+else:
+    shutil.copytree(jdk_image, os.path.join(content, 'jdk'), symlinks=True)
 subprocess.run([os.path.join(boot_jdk, 'bin', 'javac'), '--release', '25', '-d', checks_directory,
                 os.path.join(source_directory, 'tools', 'OpenJdkTest', 'JdkCheck.java')], check=True)
 lwjgl_jar = os.environ.get('LWJGL_JAR', '')
@@ -106,6 +121,10 @@ subprocess.run([compiler, '-shared', '-fPIC', '-O2', '-o', os.path.join(checks_d
                ['-I' + d for d in include_directories] +
                [os.path.join(source_directory, 'tools', 'OpenJdkTest', 'jnicheck.c')], check=True)
 content_mib = int(subprocess.run(['du', '-sm', content], capture_output=True, text=True).stdout.split()[0])
+if package:
+    # Room for the installed JDK beside its package.
+    content_mib += 3 * int(subprocess.run(['du', '-sm', jdk_image], capture_output=True,
+                                          text=True).stdout.split()[0]) // 2
 jdk_disk = os.path.join(work, 'jdk.img')
 subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'JDKTEST', '-d', content, '-E', 'root_owner=0:0',
                 jdk_disk, str(content_mib + content_mib // 4 + 64) + 'M'], check=True)
@@ -269,7 +288,8 @@ volume = ''
 listing = ''
 deadline = time.time() + 60
 while not volume and time.time() < deadline:
-    listing = shell('for d in /volumes/* /disk*; do if test -x $d/jdk/bin/java; then echo JDK-AT=$d; fi; done', 30)
+    marker = '$d/' + os.path.basename(package) if package else '$d/jdk/bin/java'
+    listing = shell('for d in /volumes/* /disk*; do if test -e ' + marker + '; then echo JDK-AT=$d; fi; done', 30)
     for match in re.finditer(r'JDK-AT=(/\S+)', listing):
         if '$' not in match.group(1):
             volume = match.group(1)
@@ -279,6 +299,17 @@ while not volume and time.time() < deadline:
 if not volume:
     give_up('the JDK disk is not mounted: ' + listing)
 java = volume + '/jdk/bin/java'
+if package:
+    root = volume + '/root'
+    installed = shell('mkdir -p ' + root + ' && pkg -r ' + root + ' install ' + volume + '/' +
+                      os.path.basename(package) + ' && echo PKG-INSTALLED', 900)
+    check('pkg install', 'PKG-INSTALLED' in installed, installed)
+    info = shell('pkg -r ' + root + ' info openjdk', 60)
+    check('pkg info', '25.0.5.1' in info, info)
+    links = shell('for t in java javac jar jshell jlink jcmd jps jstack keytool; do test -x ' + root +
+                  '/usr/local/bin/$t && echo LINK-OK-$t; done', 60)
+    check('tools linked in usr/local/bin', len(set(re.findall(r'LINK-OK-(\w+)', links))) == 9, links)
+    java = root + '/usr/local/bin/java'
 shell('cd ' + volume + '/check')
 
 

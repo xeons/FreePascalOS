@@ -3752,10 +3752,13 @@ What a Java VM asks of the system, and the port: docs/architecture/openjdk.md.
       Parallel and G1 under allocation, the interpreter, C1 and C2 alone,
       implicit null checks, StackOverflowError; with LWJGL_JAR, LWJGL
       3.4.3's Java side (FFM downcalls and upcalls, native memory)
-- [ ] `make port-openjdk` end to end from the source archive (the port's
-      patches were exported from the tree that was built and tested, but
-      the package build itself has not been run), then the package in a
-      repository (`pkg install openjdk`; about 270 MB, kept out of
+- [x] `make port-openjdk` end to end from the source archive, and the
+      package installed by pkg in the guest with every check run through
+      usr/local/bin/java (OPENJDK_PACKAGE=... make openjdk-test); the
+      kernel's AT_EXECFN and the dynamic linker's $ORIGIN through links
+      fixed for it
+- [ ] The openjdk package in a published repository (`pkg install
+      openjdk` from the network; about 130 MB, kept out of
       ports/image.list)
 - [ ] A jtreg tier1 subset of the JDK's own tests in the guest
 - [ ] OpenJDK features left out: JFR (needs per-thread CPU sampling
@@ -3768,8 +3771,9 @@ What a Java VM asks of the system, and the port: docs/architecture/openjdk.md.
       UserDefinedFileAttributeView needs them), a block device size
       request (BLKGETSIZE64 for FileChannel.size on devices), per-interface
       byte counters (os_perf's network utilization), and the program's own
-      path (readlink of /proc/self/exe; the launcher falls back to argv[0]
-      and PATH)
+      path for a running program (readlink of /proc/self/exe; the
+      launcher falls back to argv[0] and PATH; the dynamic linker has it
+      from AT_EXECFN)
 - [ ] FIONREAD on the console (System.in.available() on the terminal
       says 0; pipes and sockets answer)
 - [x] Byte-range fcntl record locks with F_GETLK and EDEADLK, nanosecond

@@ -285,6 +285,15 @@ starts games: native memory, a C function by `dlsym`, and a Java
 closure called from C (LWJGL 3.4.3 on Java 25 goes through the JDK's
 foreign function interface for both).
 
-The package stays out of `ports/image.list`: the JDK is about 270 MB,
-far more than the system disk's other ports; it is meant as its own
-package (`pkg install openjdk`).
+`OPENJDK_PACKAGE` (the port's
+`build/amd64/ports/packages/openjdk-25.0.5.1-x86_64.pkg.tar.zst`) tests
+the package as `pkg` installs it: the file goes on the second disk, the
+guest runs `pkg -r <disk>/root install` (the system disk has no room
+for the JDK), checks `pkg info` and the links in `usr/local/bin`, and
+every check runs `java` through its link, as a user would; the first
+run of it found `$ORIGIN` taken from the link's folder (see
+c-library.md, "the dynamic linker follows the symbolic links").
+
+The package (about 130 MB, 270 MB installed) stays out of
+`ports/image.list`, far more than the system disk's other ports; it is
+meant as its own package (`pkg install openjdk`).
