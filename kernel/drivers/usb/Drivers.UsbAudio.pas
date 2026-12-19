@@ -332,8 +332,8 @@ begin
   if not Result then
     Exit;
   { Endpoints with one rate may not have the control: it can fail. }
-  Rate[0] := Byte(SampleRate);
-  Rate[1] := Byte(SampleRate shr 8);
+  Rate[0] := Byte(SampleRate and $FF);
+  Rate[1] := Byte((SampleRate shr 8) and $FF);
   Rate[2] := Byte(SampleRate shr 16);
   UsbControlTransfer(Audio^.Device, ClassToEndpoint, RequestSetCurrent, SamplingFrequencyControl shl 8,
     Audio^.Endpoint, @Rate[0], 3);
