@@ -38,6 +38,13 @@
                                       every multiple of SparseStride, zeros elsewhere
     written/replaced.txt              "replacement\n" (renamed over an older file)
 
+  A test volume of a format read-only by default (NTFS) is first checked
+  to be held read-only (FileSystem.WritePolicy): remounting it writable
+  and mounting it again with "rw" are refused. Writing the format is
+  then allowed (as the setting FileSystems/NTFS/AllowWrite does), which
+  must make it writable, and it is tested like the others; the policy
+  is set back to read-only afterwards.
+
   ext3 and ext4 volumes end with a simulated crash: the last change, the
   rename of written/journal-pending.txt to written/journal-committed.txt
   ("committed\n"), is committed to the journal but never written in
@@ -64,11 +71,13 @@ uses
   Kernel.Panic,
   FileSystem.Types,
   FileSystem.Volumes,
+  FileSystem.WritePolicy,
   FileSystem.Files,
   FileSystem.Ext,
   FileSystem.MountOptions,
   FileSystem.Mounts,
   FileSystem.Memory.Nodes,
+  Io.BlockDevice,
   Kernel.MountWriteTest,
   Debug.Output,
   Debug.FramebufferConsole;
@@ -613,24 +622,102 @@ begin
   DebugEndMessage;
 end;
 
-function VolumeIsWritableTestVolume(Volume: PVolume): Boolean;
+function VolumeIsTestVolume(Volume: PVolume): Boolean;
 var
   Path: array[0..MaximumPathBytes - 1] of Char;
   Information: TNodeInformation;
 begin
-  Result := False;
-  if Volume^.IsReadOnly then
-    Exit;
   CurrentVolume := Volume;
   BuildPath('fstype.txt', @Path[0]);
   Result := GetPathInformation(@Path[0], Information) = StatusSuccess;
 end;
 
+function VolumeIsWritableTestVolume(Volume: PVolume): Boolean;
+begin
+  Result := not Volume^.IsReadOnly and VolumeIsTestVolume(Volume);
+end;
+
+{ A test volume held read-only by the write policy: writing it asked
+  for is refused, then allowed. }
+procedure TestWritePolicy(Volume: PVolume);
+var
+  Options: TMountOptions;
+  ErrorPosition: Integer;
+  Device: PBlockDevice;
+  Status: TFileSystemStatus;
+  Driver: PFileSystemDriver;
+begin
+  CurrentVolume := Volume;
+  Driver := Volume^.Driver;
+  Check(Volume^.IsReadOnly and Volume^.HeldReadOnlyByPolicy, 'not mounted read-only by default');
+  Options := Volume^.Options;
+  Check(ParseMountOptions('rw', Options, ErrorPosition), 'rw');
+  CheckExpectedStatus(RemountVolume(Volume, Options), StatusReadOnly,
+    'remounting writable while writing the format is not allowed');
+  Check(Volume^.IsReadOnly, 'a refused remount left the volume writable');
+
+  Device := Volume^.Device;
+  CheckStatus(UnmountVolume(Volume, False), 'unmounting the volume to mount it again');
+  SetDefaultMountOptions(Options);
+  Check(ParseMountOptions('rw', Options, ErrorPosition), 'rw');
+  Volume := MountVolumeReporting(Device, Options, Status);
+  Check(Volume = nil, 'mounted with rw while writing the format is not allowed');
+  CheckExpectedStatus(Status, StatusReadOnly, 'mounting with rw while writing the format is not allowed');
+  SetDefaultMountOptions(Options);
+  Volume := MountVolumeWithOptions(Device, Options);
+  Check(Volume <> nil, 'mounting the volume again');
+  CurrentVolume := Volume;
+  Check(Volume^.HeldReadOnlyByPolicy, 'not held read-only after mounting it again');
+
+  CheckStatus(SetFileSystemWritePolicy(Driver^.Name, True), 'allowing writing');
+  Check(not Volume^.IsReadOnly and not Volume^.HeldReadOnlyByPolicy,
+    'allowing writing the format left the volume read-only');
+end;
+
+{ The test volumes held read-only by the write policy get writable. }
+procedure AllowWritingHeldVolumes;
+const
+  MaximumHeld = 4;
+var
+  Held: array[0..MaximumHeld - 1] of PVolume;
+  HeldCount: Integer;
+  VolumeIndex: Integer;
+  Volume: PVolume;
+begin
+  HeldCount := 0;
+  for VolumeIndex := 0 to VolumeCount - 1 do
+  begin
+    Volume := VolumeAt(VolumeIndex);
+    if Volume^.HeldReadOnlyByPolicy and (HeldCount < MaximumHeld) and VolumeIsTestVolume(Volume) then
+    begin
+      Held[HeldCount] := Volume;
+      Inc(HeldCount);
+    end;
+  end;
+  for VolumeIndex := 0 to HeldCount - 1 do
+    TestWritePolicy(Held[VolumeIndex]);
+end;
+
+{ Writing formats read-only by default is denied again (volumes mounted
+  stay writable). }
+procedure RestoreWritePolicies;
+var
+  VolumeIndex: Integer;
+  Driver: PFileSystemDriver;
+begin
+  for VolumeIndex := 0 to VolumeCount - 1 do
+  begin
+    Driver := VolumeAt(VolumeIndex)^.Driver;
+    if Driver^.IsReadOnlyByDefault then
+      SetFileSystemWritePolicy(Driver^.Name, False);
+  end;
+end;
+
 { The same writes on a fresh memory volume (tmpfs), which must hold no
   page once its files are gone and give everything back on unmounting. }
 { Times set to the nanosecond come back as precisely as the format keeps
-  them: tmpfs whole, exFAT's modification time to 10 ms, FAT's to 2
-  seconds; ext whole where its inodes have room (else whole seconds). }
+  them: tmpfs whole, NTFS to 100 ns, exFAT's modification time to 10
+  ms, FAT's to 2 seconds; ext whole where its inodes have room (else whole seconds). }
 procedure TestPreciseTimes;
 const
   ModificationSeconds = 1700000001;
@@ -663,6 +750,11 @@ begin
       (Information.ModificationNanoseconds = 120000000), 'exFAT keeps the modification time to 10 ms');
     Check(Information.AccessNanoseconds = 0, 'exFAT keeps the access time to seconds');
   end
+  else if TextIsEqual(TypeName, 'ntfs') then
+    Check((Information.ModificationTime = ModificationSeconds) and
+      (Information.ModificationNanoseconds = ModificationNanoseconds - ModificationNanoseconds mod 100) and
+      (Information.AccessNanoseconds = AccessNanoseconds - AccessNanoseconds mod 100),
+      'NTFS keeps the times to 100 ns')
   else if (TypeName[0] = 'e') and (TypeName[1] = 'x') and (TypeName[2] = 't') then
     Check((Information.ModificationTime = ModificationSeconds) and
       ((Information.ModificationNanoseconds = ModificationNanoseconds) or
@@ -714,6 +806,7 @@ var
 begin
   Result := 0;
   FirstTestVolume := nil;
+  AllowWritingHeldVolumes;
   for VolumeIndex := 0 to VolumeCount - 1 do
   begin
     Volume := VolumeAt(VolumeIndex);
@@ -732,12 +825,13 @@ begin
     TestSparseFile;
     TestRemoveWhileOpen;
     TestRenameOverExisting;
-  TestPreciseTimes;
+    TestPreciseTimes;
     if VolumeHasJournal then
       TestCrashAfterCommit;
     ReportPassed(Volume);
     Inc(Result);
   end;
+  RestoreWritePolicies;
   TestMemoryVolume;
   if FirstTestVolume <> nil then
     RunMountWriteTests(FirstTestVolume);

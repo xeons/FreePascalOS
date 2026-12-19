@@ -48,6 +48,7 @@ uses
   Kernel.Panic,
   FileSystem.Types,
   FileSystem.Volumes,
+  FileSystem.WritePolicy,
   FileSystem.Files,
   Debug.Output,
   Debug.FramebufferConsole;
@@ -351,6 +352,20 @@ begin
   CheckFileContents(Volume, 'journal-escaped.txt', EscapedContents);
 end;
 
+{ The ext and NTFS test volumes also hold sparse.bin and symbolic links. }
+function VolumeHasLinksAndHoles(Volume: PVolume): Boolean;
+begin
+  Result := VolumeTypeIsExt(Volume) or TextIsEqual(@Volume^.TypeName[0], 'ntfs');
+end;
+
+{ NTFS is mounted read-only unless writing it is allowed
+  (FileSystem.WritePolicy). }
+procedure CheckHeldReadOnly(Volume: PVolume);
+begin
+  Check(Volume^.IsReadOnly and Volume^.HeldReadOnlyByPolicy,
+    'NTFS is not mounted read-only by default');
+end;
+
 function VolumeHasJournal(Volume: PVolume): Boolean;
 begin
   Result := TextIsEqual(@Volume^.TypeName[0], 'ext3') or TextIsEqual(@Volume^.TypeName[0], 'ext4');
@@ -407,13 +422,15 @@ begin
     CheckNamesAndDirectories(Volume);
     CheckBigFile(Volume);
     CheckRootListing(Volume);
-    if VolumeTypeIsExt(Volume) then
+    if VolumeHasLinksAndHoles(Volume) then
     begin
       CheckSparseFile(Volume);
       CheckSymbolicLinks(Volume);
     end;
     if VolumeHasJournal(Volume) then
       CheckJournalReplay(Volume);
+    if not WritingAllowed(Volume^.Driver) then
+      CheckHeldReadOnly(Volume);
     ReportPassed(Volume);
     Inc(Result);
   end;

@@ -25,7 +25,7 @@ On an Arch based Linux system (other distributions: see
 
 ```
 sudo pacman -S fpc fpc-src patch qemu-system-x86 edk2-ovmf mtools dosfstools \
-    exfatprogs e2fsprogs python openssl terminus-font python-pillow freetype2 python-cairo
+    exfatprogs e2fsprogs ntfs-3g python openssl terminus-font python-pillow freetype2 python-cairo
 make -j8 && make userland && make system-disk
 make run           # log in as user / user
 ```

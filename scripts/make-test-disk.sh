@@ -22,6 +22,7 @@
 #   make-test-disk.sh <output-image>
 #
 # Partitions:   1 fat12   2 fat16   3 fat32   4 exfat   5 ext2   6 ext3   7 ext4
+#               8 ntfs
 #
 # Every partition contains:
 #   fstype.txt                          the expected file system type name
@@ -30,7 +31,9 @@
 #   docs/nested/deep.txt                tests nested directories
 #   big.bin                             300 KiB, byte N = N mod 251
 #
-# The ext partitions also contain:
+# The ext and NTFS partitions also contain (on NTFS the links are
+# reparse points, made by scripts/ntfs-tool.py, and big.bin is stored
+# LZNT1 compressed):
 #   sparse.bin                          1 MiB with holes, data blocks of 'D'
 #   link-to-hello                       relative symbolic link
 #   docs/up-link                        symbolic link using ".."
@@ -51,7 +54,8 @@
 # went down): an inode without names on the superblock's orphan list,
 # which the kernel frees when it mounts them.
 #
-# Needs: sfdisk, mkfs.fat, mtools, mkfs.exfat, mke2fs, python3.
+# Needs: sfdisk, mkfs.fat, mtools, mkfs.exfat, mke2fs, ntfs-3g (mkntfs,
+# ntfscp), python3.
 
 set -euo pipefail
 
@@ -62,8 +66,8 @@ rm -rf "$work_directory"
 mkdir -p "$work_directory"
 
 # Size of each partition in MiB, in partition order.
-partition_names=(fat12 fat16 fat32 exfat ext2 ext3 ext4)
-partition_sizes=(8 32 64 32 16 16 32)
+partition_names=(fat12 fat16 fat32 exfat ext2 ext3 ext4 ntfs)
+partition_sizes=(8 32 64 32 16 16 32 32)
 
 create_common_content() {
     local directory="$1"
@@ -75,10 +79,9 @@ create_common_content() {
         > "$directory/big.bin"
 }
 
-create_ext_extras() {
-    local directory="$1"
-    # 1 MiB file with 4 KiB of data every 64 KiB and holes in between.
-    python3 - "$directory/sparse.bin" <<'EOF'
+# 1 MiB file with 4 KiB of data every 64 KiB and holes in between.
+create_sparse_file() {
+    python3 - "$1/sparse.bin" <<'EOF'
 import sys
 with open(sys.argv[1], "wb") as sparse:
     for region in range(16):
@@ -86,6 +89,11 @@ with open(sys.argv[1], "wb") as sparse:
         sparse.write(b"D" * 4096)
     sparse.truncate(1024 * 1024)
 EOF
+}
+
+create_ext_extras() {
+    local directory="$1"
+    create_sparse_file "$directory"
     ln -s hello.txt "$directory/link-to-hello"
     ln -s ../hello.txt "$directory/docs/up-link"
     ln -s /docs/nested/deep.txt "$directory/absolute-link"
@@ -157,6 +165,30 @@ make_exfat() {
     python3 -I "$script_directory/exfat-tool.py" add "$image" "$content" --fragment big.bin
 }
 
+# NTFS by mkntfs, the files copied in by ntfscp, then what ntfs-3g
+# cannot make without mounting: holes in sparse.bin (in the 15 clusters
+# after each 4 KiB of data), big.bin compressed, the symbolic links.
+make_ntfs() {
+    local image="$1" size="$2" content="$3" region empty
+    rm -f "$image"
+    truncate -s "${size}M" "$image"
+    mkntfs -q -F -L NTFSTEST "$image" > /dev/null
+    python3 -I "$script_directory/ntfs-tool.py" populate "$image" "$content"
+    for (( region = 0; region < 16; region++ )); do
+        python3 -I "$script_directory/ntfs-tool.py" sparsify "$image" sparse.bin $((region * 16 + 1)) 15
+    done
+    python3 -I "$script_directory/ntfs-tool.py" compress "$image" big.bin
+    empty="$work_directory/empty"
+    : > "$empty"
+    ntfscp -q "$image" "$empty" link-to-hello
+    python3 -I "$script_directory/ntfs-tool.py" link "$image" link-to-hello hello.txt
+    ntfscp -q "$image" "$empty" docs/up-link
+    python3 -I "$script_directory/ntfs-tool.py" link "$image" docs/up-link ../hello.txt
+    ntfscp -q "$image" "$empty" absolute-link
+    python3 -I "$script_directory/ntfs-tool.py" link "$image" absolute-link /docs/nested/deep.txt
+    python3 -I "$script_directory/ntfs-tool.py" check "$image" > /dev/null
+}
+
 make_ext() {
     local image="$1" size="$2" type="$3" label="$4" content="$5"
     shift 5
@@ -171,6 +203,7 @@ for index in "${!partition_names[@]}"; do
     printf '%s\n' "$name" > "$content/fstype.txt"
     case "$name" in
         ext*) create_ext_extras "$content" ;;
+        ntfs) create_sparse_file "$content" ;;
     esac
     case "$name" in
         ext3|ext4) create_journal_files "$content" ;;
@@ -189,6 +222,7 @@ make_orphan "$work_directory/ext3.img"
 make_orphan "$work_directory/ext4.img"
 write_dirty_journal "$work_directory/ext3.img" ""
 write_dirty_journal "$work_directory/ext4.img" "-c"
+make_ntfs  "$work_directory/ntfs.img"  32 "$work_directory/content-ntfs"
 
 fsck.exfat -n "$work_directory/exfat.img" > /dev/null
 
