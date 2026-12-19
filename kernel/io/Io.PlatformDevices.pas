@@ -165,6 +165,9 @@ procedure GetPciDmaAttributes(Pci: PPciDevice; out Attributes: TDmaAttributes);
 
 { Every platform device: its path, ids, resources, DMA and driver (the
   kernel debug shell's "devices"). }
+{ Writes the device's decoded resources (" mem 0x..+0x.. irq 9 level
+  gpioint \_SB.GPIO pin 8 ...") into a message begun by the caller. }
+procedure WriteResources(Device: PPlatformDevice);
 procedure WritePlatformDeviceSummary;
 
 implementation

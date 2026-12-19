@@ -290,7 +290,13 @@ begin
       DebugWriteLine(' has no driver: polled every 10 ms');
     end
     else
-      DebugWriteLine(': no attention line: polled every 10 ms');
+    begin
+      { What its resources are, so a line not taken can be told from one
+        not there: polled every 10 ms either way. }
+      DebugWrite(': no attention line taken (resources:');
+      WriteResources(Hid^.Device);
+      DebugWriteLine('): polled every 10 ms');
+    end;
   end;
   DebugEndMessage;
 end;
