@@ -23,7 +23,7 @@ On an Arch based Linux system:
 
 ```
 sudo pacman -S fpc fpc-src patch qemu-system-x86 edk2-ovmf mtools dosfstools \
-    exfatprogs e2fsprogs ntfs-3g python openssl terminus-font python-pillow freetype2 python-cairo
+    exfatprogs e2fsprogs ntfs-3g ntfsprogs python openssl terminus-font python-pillow freetype2 python-cairo
 make -j8           # the compiler for the system's own target, the loader, the kernel
 make userland      # the libraries and programs
 make system-disk   # the system volume
@@ -50,7 +50,7 @@ Needed for the build:
 | GNU binutils (`ld`, `objcopy`, `objdump`, `nm`) | links the loader and kernel |
 | Python 3 with Pillow, FreeType (`freetype2` or `freetype-py`) and cairo (`python-cairo`) | the disk builders, test fixtures, and the icons and pointers drawn when the system disk is built |
 | Terminus (`terminus-font`) | the console font; the outline fonts come with the source (`userland/data/fonts`) |
-| `sfdisk`, mtools, dosfstools, exfatprogs, e2fsprogs, ntfs-3g | the disk images (system, test, USB) |
+| `sfdisk`, mtools, dosfstools, exfatprogs, e2fsprogs, ntfs-3g and ntfsprogs (`mkntfs`, `ntfsls`; Arch splits them from ntfs-3g) | the disk images (system, test, USB) |
 
 Needed to run and test it:
 
@@ -195,7 +195,11 @@ meson`). The sources are downloaded into `~/Downloads/sources` and
 checked against pinned checksums. The toolchain lands in
 `build/toolchain/x86_64-freepascalos/` and the sysroot in
 `build/sysroot/amd64/`. Without it, the C ports (Mesa, Lua, SQLite,
-Doom, ...) are skipped and `make system-disk` leaves them out. See
+Doom, ...) are skipped and `make system-disk` leaves them out. Some
+ports also run tools on the build machine (their port.toml's `host`
+dependencies): Mesa needs `llvm-config` and `glslangValidator` (`pacman
+-S llvm glslang`) and mupen64plus-next `nasm`; a port whose tools are
+missing is skipped, and so are the ports built on it. See
 [architecture/c-library.md](architecture/c-library.md).
 
 ### Ports and packages

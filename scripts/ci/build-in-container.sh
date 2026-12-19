@@ -44,12 +44,18 @@ esac
 packages=(
     base-devel git curl wget xz zstd unzip gnupg
     fpc fpc-src patch
-    mtools dosfstools exfatprogs e2fsprogs ntfs-3g util-linux
+    mtools dosfstools exfatprogs e2fsprogs ntfs-3g ntfsprogs util-linux
     python python-pillow python-cairo freetype2
     openssl terminus-font
     qemu-system-x86 edk2-ovmf
     cmake meson ninja pkgconf m4
 )
+# What the release's C ports run on the build machine (their port.toml's
+# host dependencies): Mesa's llvm-config and glslangValidator, and
+# mupen64plus-next's nasm.
+if [ "$mode" = release ]; then
+    packages+=(llvm glslang nasm)
+fi
 pacman -Syu --noconfirm --needed "${packages[@]}"
 
 cd /source
@@ -68,6 +74,10 @@ make -j"$jobs"
 end_section
 
 if [ "$mode" = release ]; then
+    # A release carries every port of ports/image.list: one that cannot
+    # be built (a tool missing, a download failing) fails the release
+    # instead of leaving the port out.
+    export PORTS_IMAGE_STRICT=1
     section "C toolchain"
     make c-toolchain JOBS="$jobs"
     end_section
