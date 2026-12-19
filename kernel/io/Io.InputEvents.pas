@@ -60,6 +60,7 @@ uses
   Kernel.DeferredCalls,
   Kernel.Clock,
   Io.Manager,
+  Io.PointerDevices,
   Debug.Output;
 
 const
@@ -184,6 +185,8 @@ begin
   ReleaseSpinLockAtCurrentLevel(Lock);
   RestoreInterrupts(WereEnabled);
   LowerPriorityLevel(PreviousLevel);
+  { The taker hears how many mice there are (Io.PointerDevices). }
+  AnnouncePointerDevices;
   Result := ErrorNone;
 end;
 

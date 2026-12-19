@@ -208,6 +208,8 @@ begin
   Hid := PHidInterface(Context);
   if Hid^.Keyboard <> nil then
     StopUsbKeyboard(Hid^.Keyboard);
+  if Hid^.Pointer <> nil then
+    StopUsbPointer(Hid^.Pointer);
 end;
 
 { The interface's report descriptor, parsed. }

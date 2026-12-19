@@ -56,6 +56,8 @@ function CreateUsbPointer(const Layout: THidPointerLayout): PUsbPointer;
 procedure HandleUsbPointerReport(Pointer: PUsbPointer; Report: PByte; Length: LongWord);
 { Every button counts as released (after waking from suspend to RAM). }
 procedure ResetUsbPointer(Pointer: PUsbPointer);
+{ Unplugged: no longer counted as a connected mouse. }
+procedure StopUsbPointer(Pointer: PUsbPointer);
 
 implementation
 
@@ -64,6 +66,7 @@ uses
   Abi.SystemCalls,
   Memory.KernelHeap,
   Io.InputEvents,
+  Io.PointerDevices,
   Debug.Output;
 
 const
@@ -148,6 +151,11 @@ begin
   Pointer^.ButtonsHeld := 0;
 end;
 
+procedure StopUsbPointer(Pointer: PUsbPointer);
+begin
+  NotePointerDeviceGone;
+end;
+
 function CreateUsbPointer(const Layout: THidPointerLayout): PUsbPointer;
 begin
   Result := nil;
@@ -161,6 +169,7 @@ begin
   Result^.LastX := -1;
   Result^.LastY := -1;
   Inc(PointerCount);
+  NotePointerDeviceArrived;
   DebugBeginMessage;
   DebugWriteTag('input');
   if Layout.X.Relative then
