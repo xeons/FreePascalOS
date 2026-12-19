@@ -246,6 +246,17 @@ Block cache, discard, ext4 journal, NTFS and the write policy, change notificati
   - [Volumes going away](architecture/file-systems.md#volumes-going-away)
   - [The stress test (fsstress)](architecture/file-systems.md#the-stress-test-fsstress)
 
+### [Disks and partitioning](architecture/disks-partitioning.md)
+
+Whole disks from user mode (Sys.Disks, disk control requests, re-reading a table), libpartitions (GPT, MBR), the partition command
+
+- [Disks from user mode](architecture/disks-partitioning.md#disks-from-user-mode)
+  - Mounted volumes ([in Disks from user mode](architecture/disks-partitioning.md#disks-from-user-mode))
+  - Control requests ([in Disks from user mode](architecture/disks-partitioning.md#disks-from-user-mode))
+  - Sys.Disks ([in Disks from user mode](architecture/disks-partitioning.md#disks-from-user-mode))
+- [Partition tables](architecture/disks-partitioning.md#partition-tables)
+- [The partition command](architecture/disks-partitioning.md#the-partition-command)
+
 ### [Objects, processes and memory](architecture/processes.md)
 
 Object namespace, user mode source layout, processes, ASLR, virtual memory, threads, TLS, system calls, memory pressure, exceptions
