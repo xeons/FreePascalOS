@@ -31,6 +31,10 @@
     position 32767 16383   absolute position, 0 to 65535 across the screen
     button 1 press         1 left, 2 right, 3 middle
     wheel 1                steps, positive away from the user
+    touch 0 down 5500 3450 a touchpad's contact (slot, position in 1/100 mm)
+    frame 2 buttons 0x1    a touchpad's frame (fingers down, its buttons)
+    mice 1                 how many mice are connected (when the input is
+                           taken, and when it changes; not counted by -n)
 
   Only root may take the input.
 }
@@ -82,6 +86,15 @@ begin
       Line := Format('button %u %s', [Event.Code, PressText(Event.Value)]);
     InputEventWheel:
       Line := Format('wheel %d', [Event.Value]);
+    InputEventTouchContact:
+      if (Event.Value and TouchContactTouching) <> 0 then
+        Line := Format('touch %u down %d %d', [Event.Code, Event.X, Event.Y])
+      else
+        Line := Format('touch %u up', [Event.Code]);
+    InputEventTouchFrame:
+      Line := Format('frame %d buttons 0x%X', [Event.Value, Event.Code]);
+    InputEventPointerDevices:
+      Line := Format('mice %u', [Event.Code]);
   else
     Line := Format('event %u', [Event.Kind]);
   end;
@@ -118,6 +131,9 @@ begin
     for Index := 0 to Got div SizeOf(TAbiInputEvent) - 1 do
     begin
       PrintEvent(Buffer[Index]);
+      { Not input: what is connected. }
+      if Buffer[Index].Kind = InputEventPointerDevices then
+        Continue;
       Inc(Shown);
       if (Limit <> 0) and (Shown >= Limit) then
         Break;
