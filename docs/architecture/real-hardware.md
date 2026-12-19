@@ -36,6 +36,16 @@ gpu=safe`); AMD or Intel native graphics only (`gpu.only=`); the kernel
 debug shell. Every choice but the report adds `panicreset=0`, so a
 panic's message stays on the screen.
 
+**When the stick is not found** ("[init] No system volume"): the first
+program waits for the system volume up to `rootwait=SECONDS` (30 by
+default) and then writes what storage it saw: block devices, volumes
+with their labels, and every xHCI controller's ports with what is on
+them (power, USB 2 or 3, speed ID, link state, device, drivers, the
+devices behind hubs). A photograph of that screen says whether the
+controller was found, whether its ports had power, whether the stick's
+port saw a connection and how far its device got (docs/architecture/io.md,
+"xHCI on real controllers" and "USB hubs").
+
 **The boot log** (`Io.BootLogFile`). Every boot writes its kernel log to
 `/var/log/boot-N.log` on the system volume, N one more than the newest
 there; logs older than the last 10 are removed (`bootlog=N` keeps N,

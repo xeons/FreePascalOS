@@ -688,6 +688,68 @@ of its own heads came back once; queue sizes are rounded down to a
 power of two. A polled virtio-blk request that times out resets the
 device before the bounce pages are used again.
 
+### xHCI on real controllers
+
+What QEMU's xHCI does not need but real ones (AMD's in the Framework
+Laptop 16: 1022:15B9, 15BA, 15C0, 15C1; Intel's) do, written from the
+xHCI 1.2 specification, with Linux's xhci (read for behaviour only, not
+translated) and the BSDs' as a check:
+
+- **Taking it over from the firmware** (USB legacy support capability):
+  the OS owned semaphore is set and the firmware has a second to clear
+  its own; one that does not is overruled (its semaphore cleared, said
+  in the log). Then USBLEGCTLSTS's SMI enables are cleared and pending
+  SMI events acknowledged, so the firmware's SMM code no longer acts on
+  USB events. Before halting, the controller must be ready (CNR clear,
+  up to 2 s); after HCRST it is left alone for a millisecond, then
+  given 2 s to finish.
+- **Root hubs** (`Drivers.XhciProtocols`, pure): each supported
+  protocol capability names the ports of one root hub (USB 2, USB 3.x,
+  in ranges) and its protocol speed IDs, mapped to speeds by bit rate
+  (default IDs when none are listed: 5 and up are SuperSpeedPlus). The
+  controller's start-up line lists them (`USB 2.0 ports 9-16, USB 3.0
+  ports 1-8`).
+- **Root ports** (`Drivers.XhciRootPorts`): a controller with port power
+  control (HCCPARAMS1 PPC) has every port off after its reset - nothing
+  connects until PORTSC's PP is set, so it is, then 20 ms until power is
+  good (`power switched on for N ports` in the log). Then the ports get
+  at least 100 ms, and while any USB 3 link is still polling or a port
+  resetting up to a second more, before they are looked at. A USB 2
+  port is reset (PR) to enable it; a USB 3 port enables itself after
+  training, is waited for while it polls, and gets a warm reset (WPR)
+  when its link is inactive, in compliance mode or connected without
+  coming up. Every PORTSC write starts from the status with the bits
+  that act when written taken out (change bits, enable, resets, link
+  strobe) and the power bit kept.
+- **Contexts and memory**: 64-byte contexts (HCCPARAMS1 CSZ) are used
+  where the controller has them; scratchpad pages as many as it asks
+  for (up to 1023, the array over more than one page if needed; a
+  controller whose page size is not 4 KiB is refused); 64 slots; up to 8
+  controllers; MSI-X, else MSI, else polling.
+- **What a photograph shows**: when no system volume comes,
+  `WriteUsbPortSummary` lists every controller (ports without power),
+  each port with something on it (connected, enabled, power,
+  over-current, USB 2 or 3, speed ID, link state, the device and its
+  drivers) and the devices behind hubs.
+
+Not needed on AMD: Intel's port routing between EHCI and xHCI
+(XUSB2PR/USB3_PSSEN; the chipsets that had both). Not done: interrupt
+moderation (IMOD stays at its default), more than one event ring
+segment.
+
+**USB4 (TODO).** The Framework Laptop 16's USB-C ports on bus C7 belong
+to the xHCIs 1022:15C0/15C1 and the USB4 host routers 1022:1668/1669. A
+USB 3 device plugged into such a port runs in plain USB 3.2 mode: the
+port's mux (set by the PD controller and the embedded controller) puts
+its SuperSpeed lanes on the xHCI's USB 3 port, and USB 2 is wired to the
+xHCI directly, so no USB4 driver is needed for a stick or a USB-A
+expansion card. What would need one: anything behind a USB4 or
+Thunderbolt dock or hub (USB 3, PCIe and DisplayPort tunnels), which
+needs a connection manager - the host router's configuration space
+reached over its host interface rings, router and adapter discovery,
+lane bonding, path setup for each tunnel. AMD's routers expect the
+operating system's (software) connection manager. Not implemented.
+
 ### USB hubs
 
 Devices behind hubs are set up by the hub class driver

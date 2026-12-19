@@ -205,6 +205,8 @@ Block I/O, drivers/devices/requests, USB hubs, SD cards, platform devices, seria
   - [Serial ports](architecture/io.md#serial-ports)
   - [DMA and cache coherency](architecture/io.md#dma-and-cache-coherency)
     - Contiguous physical runs ([in DMA and cache coherency](architecture/io.md#dma-and-cache-coherency))
+  - [xHCI on real controllers](architecture/io.md#xhci-on-real-controllers)
+    - USB4 (TODO) ([in xHCI on real controllers](architecture/io.md#xhci-on-real-controllers))
   - [USB hubs](architecture/io.md#usb-hubs)
 
 ### [File systems](architecture/file-systems.md)
@@ -1315,6 +1317,7 @@ The USB image, boot options and logs for real machines
 
 - [Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1)
   - The USB stick ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - When the stick is not found ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The boot log ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The network log ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Which graphics drivers start ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
