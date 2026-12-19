@@ -49,6 +49,9 @@ function InflateZlib(Source: PByte; SourceLength: PtrUInt; Destination: PByte; C
 
 implementation
 
+
+uses
+  Runtime.Memory;
 const
   MaximumCodeBits = 15;
   LiteralLengthSymbols = 288;
@@ -107,12 +110,12 @@ end;
 function BuildHuffman(out Code: THuffman; Lengths: PByte; Count: LongWord): Boolean;
 var
   Offsets: array[0..MaximumCodeBits + 1] of Word;
-  Symbol: LongWord;
+  Symbol: LongInt;
   Bits: LongWord;
   Left: LongInt;
 begin
-  FillChar(Code, SizeOf(Code), 0);
-  for Symbol := 0 to Count - 1 do
+  ZeroMemory(@Code, SizeOf(Code));
+  for Symbol := 0 to LongInt(Count) - 1 do
     Inc(Code.Counts[Lengths[Symbol]]);
   Code.Counts[0] := 0;
   Left := 1;
@@ -125,7 +128,7 @@ begin
   Offsets[1] := 0;
   for Bits := 1 to MaximumCodeBits - 1 do
     Offsets[Bits + 1] := Offsets[Bits] + Code.Counts[Bits];
-  for Symbol := 0 to Count - 1 do
+  for Symbol := 0 to LongInt(Count) - 1 do
     if Lengths[Symbol] <> 0 then
     begin
       Code.Symbols[Offsets[Lengths[Symbol]]] := Symbol;
@@ -183,7 +186,7 @@ begin
     Exit(False);
   if (State.SourcePosition + Length > State.SourceLength) or (State.OutputPosition + Length > State.Capacity) then
     Exit(False);
-  Move(State.Source[State.SourcePosition], State.Destination[State.OutputPosition], Length);
+  MoveMemory(@State.Destination[State.OutputPosition], @State.Source[State.SourcePosition], Length);
   Inc(State.SourcePosition, Length);
   Inc(State.OutputPosition, Length);
   Result := True;
@@ -262,7 +265,7 @@ begin
   CodeLengthCount := TakeBits(State, 4) + 4;
   if State.Failed or (LiteralCount > 286) or (DistanceCount > DistanceSymbols) then
     Exit(False);
-  FillChar(Lengths, SizeOf(Lengths), 0);
+  ZeroMemory(@Lengths, SizeOf(Lengths));
   for Index := 0 to CodeLengthCount - 1 do
     Lengths[CodeLengthOrder[Index]] := TakeBits(State, 3);
   if State.Failed or not BuildHuffman(LengthCode, @Lengths[0], CodeLengthSymbols) then
@@ -336,7 +339,7 @@ function InflateRaw(Source: PByte; SourceLength: PtrUInt; Destination: PByte; Ca
 var
   State: TInflater;
 begin
-  FillChar(State, SizeOf(State), 0);
+  ZeroMemory(@State, SizeOf(State));
   State.Source := Source;
   State.SourceLength := SourceLength;
   State.Destination := Destination;
@@ -370,7 +373,7 @@ begin
   if (SourceLength < 2) or ((Source[0] and $0F) <> 8) or
      (((LongWord(Source[0]) shl 8) or Source[1]) mod 31 <> 0) or ((Source[1] and $20) <> 0) then
     Exit(False);
-  FillChar(State, SizeOf(State), 0);
+  ZeroMemory(@State, SizeOf(State));
   State.Source := Source;
   State.SourceLength := SourceLength;
   State.SourcePosition := 2;

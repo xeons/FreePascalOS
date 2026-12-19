@@ -76,6 +76,7 @@ function DecodeLzfse(Source: PByte; SourceLength: PtrUInt; Destination: PByte; C
 implementation
 
 uses
+  Runtime.Memory,
   Memory.KernelHeap,
   Runtime.Lzvn;
 
@@ -227,7 +228,7 @@ var
   Bits: LongInt;
   Low: LongWord;
 begin
-  FillChar(Header, SizeOf(Header), 0);
+  ZeroMemory(@Header, SizeOf(Header));
   V0 := Load64(Source + 8);
   V1 := Load64(Source + 16);
   V2 := Load64(Source + 24);
@@ -278,7 +279,7 @@ procedure DecodeV1Header(Source: PByte; out Header: TBlockHeader);
 var
   Index: Integer;
 begin
-  FillChar(Header, SizeOf(Header), 0);
+  ZeroMemory(@Header, SizeOf(Header));
   Header.RawBytes := Load32(Source + 4);
   Header.Literals := Load32(Source + 12);
   Header.Matches := Load32(Source + 16);
@@ -489,10 +490,10 @@ var
 begin
   Result := False;
   Header := @Tables^.Header;
-  FillChar(Tables^.LiteralDecoder, SizeOf(Tables^.LiteralDecoder), 0);
-  FillChar(Tables^.LDecoder, SizeOf(Tables^.LDecoder), 0);
-  FillChar(Tables^.MDecoder, SizeOf(Tables^.MDecoder), 0);
-  FillChar(Tables^.DDecoder, SizeOf(Tables^.DDecoder), 0);
+  ZeroMemory(@Tables^.LiteralDecoder, SizeOf(Tables^.LiteralDecoder));
+  ZeroMemory(@Tables^.LDecoder, SizeOf(Tables^.LDecoder));
+  ZeroMemory(@Tables^.MDecoder, SizeOf(Tables^.MDecoder));
+  ZeroMemory(@Tables^.DDecoder, SizeOf(Tables^.DDecoder));
   BuildSymbolDecoder(LiteralStates, LiteralSymbols, @Header^.Frequencies[LSymbols + MSymbols + DSymbols], Tables);
   BuildValueDecoder(LStates, LSymbols, @Header^.Frequencies[0], LExtraBits, LBaseValue, @Tables^.LDecoder[0]);
   BuildValueDecoder(MStates, MSymbols, @Header^.Frequencies[LSymbols], MExtraBits, MBaseValue, @Tables^.MDecoder[0]);
@@ -548,7 +549,7 @@ begin
     if (D < 0) or (PtrUInt(D) > Output + PtrUInt(L)) or (Output + PtrUInt(L) + PtrUInt(M) > Capacity) or
        (Literal + PtrUInt(L) > Header^.Literals) then
       Exit;
-    Move(Tables^.Literals[Literal], Destination[Output], L);
+    MoveMemory(@Destination[Output], @Tables^.Literals[Literal], L);
     Inc(Output, L);
     Inc(Literal, L);
     if (M > 0) and (D = 0) then
@@ -597,7 +598,7 @@ begin
       Inc(Position, 8);
       if (Position + RawBytes > SourceLength) or (Output + RawBytes > Capacity) then
         Break;
-      Move(Source[Position], Destination[Output], RawBytes);
+      MoveMemory(@Destination[Output], @Source[Position], RawBytes);
       Inc(Position, RawBytes);
       Inc(Output, RawBytes);
     end

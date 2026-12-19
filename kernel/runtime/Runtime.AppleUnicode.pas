@@ -270,7 +270,7 @@ var
   Buffer: TCodeBuffer;
   Position: LongWord;
   Code: LongWord;
-  Index: LongWord;
+  Index: LongInt;
 begin
   UnitCount := 0;
   Buffer.Items := @Codes[0];
@@ -384,7 +384,7 @@ var
   Decomposed: array[0..31] of LongWord;
   DecomposedCount: LongWord;
   Mapping, Fold: Integer;
-  Index, FoldIndex: LongWord;
+  Index, FoldIndex: LongInt;
 begin
   if (Code >= HangulFirst) and (Code <= HangulLast) then
   begin
@@ -402,10 +402,10 @@ begin
     DecomposedCount := ApfsDecompositions[Mapping].Count;
     if DecomposedCount > System.Length(Decomposed) then
       DecomposedCount := System.Length(Decomposed);
-    for Index := 0 to DecomposedCount - 1 do
+    for Index := 0 to LongInt(DecomposedCount) - 1 do
       Decomposed[Index] := ApfsDecompositionSequence[ApfsDecompositions[Mapping].First + Index];
   end;
-  for Index := 0 to DecomposedCount - 1 do
+  for Index := 0 to LongInt(DecomposedCount) - 1 do
   begin
     Fold := -1;
     if CaseFold then
@@ -413,7 +413,7 @@ begin
     if Fold < 0 then
       Push(Buffer, Decomposed[Index])
     else
-      for FoldIndex := 0 to ApfsCaseFolds[Fold].Count - 1 do
+      for FoldIndex := 0 to LongInt(ApfsCaseFolds[Fold].Count) - 1 do
         Push(Buffer, ApfsCaseFoldSequence[ApfsCaseFolds[Fold].First + FoldIndex]);
   end;
 end;
@@ -467,10 +467,8 @@ var
 begin
   ApfsNormalizeName(Name, Length, CaseFold, @Codes[0], MaximumApfsNormalizedLength, Count);
   Crc := Crc32InitialValue;
-  for Index := 0 to Count - 1 do
+  for Index := 0 to LongInt(Count) - 1 do
   begin
-    if Count = 0 then
-      Break;
     Bytes[0] := Byte(Codes[Index]);
     Bytes[1] := Byte(Codes[Index] shr 8);
     Bytes[2] := Byte(Codes[Index] shr 16);
