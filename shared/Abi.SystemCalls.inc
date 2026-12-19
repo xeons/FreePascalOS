@@ -4087,3 +4087,4 @@ const
 {$include Abi.ConnectionSharing.inc}
 {$include Abi.Encryption.inc}
 {$include Abi.Gamepads.inc}
+{$include Abi.Disks.inc}

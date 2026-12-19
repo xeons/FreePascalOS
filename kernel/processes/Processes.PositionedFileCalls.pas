@@ -236,9 +236,10 @@ begin
   case Kind of
     HandleKindFile:
       Result := Failure(ErrorFromStatus(SyncFile(POpenFile(ObjectBody), (Flags and SyncHandleDataOnly) <> 0)));
-    { Writes to a device go to its driver as they are made. }
+    { Writes to a device go to its driver as they are made; a disk
+      still writes its own cache to the medium. }
     HandleKindDevice:
-      Result := 0;
+      Result := Failure(FlushDevice(PDeviceFile(ObjectBody)));
   else
     Result := Failure(ErrorInvalidArgument);
   end;
