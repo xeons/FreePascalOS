@@ -1086,7 +1086,7 @@ def decompress(attribute, resource):
     chunks = []
     if kind in (3, 7, 9):
         chunks = [attribute[16:]]
-    elif kind == 4:
+    elif kind in (4, 10):
         count = struct.unpack_from("<I", resource, 0x104)[0]
         for index in range(count):
             offset, length = struct.unpack_from("<II", resource, 0x108 + 8 * index)

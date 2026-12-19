@@ -222,7 +222,7 @@ def compress_file(kind, data):
     if kind.endswith("-inline"):
         return header + compress_chunk(kind, data), None
     chunks = [compress_chunk(kind, data[i:i + CHUNK]) for i in range(0, len(data), CHUNK)]
-    if kind == "zlib-rsrc":
+    if kind in ("zlib-rsrc", "raw-rsrc"):
         # A Resource Manager fork holding one 'cmpf' resource.
         table = bytearray(struct.pack("<I", len(chunks)))
         offset = 4 + 8 * len(chunks)

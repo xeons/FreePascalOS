@@ -24,18 +24,20 @@
   either holds the compressed data itself (inline types) or says it is
   in the resource fork, cut in chunks of 64 KiB of output each:
 
-    zlib (4)            a Resource Manager fork: a 256-byte header, at
+    zlib, raw (4, 10)   a Resource Manager fork: a 256-byte header, at
                         $100 the length of the "cmpf" resource and in it
                         the number of chunks and a table of offsets and
                         lengths (little-endian, from $104), then a
                         50-byte resource map
-    LZVN, LZFSE, raw    a table of chunk offsets from the fork's start
-    (8, 12, 10)         (little-endian, one more than chunks)
+    LZVN, LZFSE (8, 12) a table of chunk offsets from the fork's start
+                        (little-endian, one more than chunks)
 
   A chunk (or inline data) that starts with the kind's marker is stored
-  as it is after it ($xF for zlib, $06 for LZVN, $FF for LZFSE, $CC for
-  the raw kinds). As the format was learnt from other implementations
-  (7-Zip's HFS reader was read, not translated), anything else is
+  as it is after it ($xF for zlib, $06 for LZVN, $FF for LZFSE; the raw
+  kinds' first byte, $CC as the Mac writes it, is always such a
+  marker). As the format was learnt from other implementations (7-Zip's
+  HFS reader and Linux's APFS driver were read, not translated), anything
+  else is
   refused as unsupported: dedup (5) and LZBITMAP (13, 14) kinds among
   them.
 
@@ -120,7 +122,6 @@ const
 
   ResourceHeaderSize = $100;
   ResourceMapSize = 50;
-  RawMarker = $CC;
   LzvnRawMarker = $06;
   LzfseRawMarker = $FF;
 
@@ -277,7 +278,7 @@ function LoadChunkTable(var State: TCompressionState; ResourceSize: QWord; Reade
 begin
   if not State.UsesResourceFork or (State.UncompressedSize = 0) then
     Exit(StatusSuccess);
-  if State.Kind = KindZlibResource then
+  if (State.Kind = KindZlibResource) or (State.Kind = KindRawResource) then
     Result := LoadZlibTable(State, ResourceSize, Reader, Context)
   else
     Result := LoadOffsetTable(State, ResourceSize, Reader, Context);
@@ -302,7 +303,8 @@ begin
         Marker := -1;
     KindLzvnInline, KindLzvnResource: Marker := LzvnRawMarker;
     KindLzfseInline, KindLzfseResource: Marker := LzfseRawMarker;
-    KindRawInline, KindRawResource: Marker := RawMarker;
+    { The stored kinds' first byte is a marker whatever it holds. }
+    KindRawInline, KindRawResource: Marker := Data[0];
   else
     Marker := -1;
   end;
