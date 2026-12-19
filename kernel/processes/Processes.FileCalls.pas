@@ -32,10 +32,11 @@ unit Processes.FileCalls;
 interface
 
 uses
+  FileSystem.Types,
   Processes.Process;
 
 type
-  TPathBuffer = array[0..ProcessPathCapacity - 1] of Char;
+  TPathBuffer = array[0..KernelPathCapacity - 1] of Char;
   PPathBuffer = ^TPathBuffer;
 
 { Copies a user path and translates it to a kernel path. The buffer
@@ -81,7 +82,6 @@ uses
   Abi.SystemCalls,
   Memory.KernelHeap,
   Kernel.Mutex,
-  FileSystem.Types,
   FileSystem.Files,
   FileSystem.Volumes,
   Io.LineDiscipline,
@@ -121,7 +121,7 @@ begin
   KernelPath := PPathBuffer(AllocateKernelMemory(SizeOf(TPathBuffer)));
   if KernelPath = nil then
     Exit(ErrorOutOfMemory);
-  Result := TranslateUserPath(CurrentProcess, @UserPath[0], @KernelPath^[0], PathCapacity);
+  Result := TranslateUserPath(CurrentProcess, @UserPath[0], @KernelPath^[0], KernelPathCapacity);
   if Result <> ErrorNone then
   begin
     FreeKernelMemory(KernelPath);
@@ -1014,7 +1014,7 @@ begin
   if Error = ErrorNone then
     Error := NormalizeUserPath(Process, @UserPath[0], @Normalized[0], PathCapacity);
   if Error = ErrorNone then
-    Error := TranslateUserPath(Process, @Normalized[0], @KernelPath[0], PathCapacity);
+    Error := TranslateUserPath(Process, @Normalized[0], @KernelPath[0], KernelPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
 
@@ -1188,7 +1188,7 @@ begin
   if Error = ErrorNone then
     Error := UnrootedUserPath(Process, @UserPath[0], @NewRoot[0], PathCapacity);
   if Error = ErrorNone then
-    Error := TranslateUserPath(Process, @UserPath[0], @KernelPath[0], PathCapacity);
+    Error := TranslateUserPath(Process, @UserPath[0], @KernelPath[0], KernelPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
   Status := GetPathInformation(@KernelPath[0], Information);

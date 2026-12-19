@@ -870,6 +870,32 @@ how the existing pieces fit together.
 - [ ] APFS: checkpoint descriptor areas kept as B-trees (nx_xp_desc_blocks top bit),
       Fusion containers (two devices), extended attributes and resource forks named
       through the VFS
+- [x] Stress test (make fs-stress-test, fsstress): every writable format under threads and
+      processes on AHCI, virtio-blk and NVMe, the limits, remount, reboot and a hard crash
+      on ext4, host fsck afterwards
+- [ ] Names longer than 255 bytes of UTF-8: FAT, exFAT and NTFS allow 255 UTF-16 units (up
+      to 765 bytes), but the VFS takes at most 255 bytes and TAbiDirectoryEntry.Name holds
+      256, so such a name written by another system is listed cut short (maybe in the
+      middle of a character) and cannot be opened by it; needs a longer directory entry in
+      the ABI (a new call, or a length and a second buffer)
+- [ ] ext: every driver call commits its own journal transaction (two device flushes), and
+      ext2 writes metadata straight through: under fsstress a file is created or removed in
+      about 25 ms, so filling a folder with 1700 names takes over a minute; group commit
+      (transactions batched until fsync or a timer, as jbd2) and written-back metadata
+- [ ] FAT and exFAT: making a name still reads the whole folder (a free run of records,
+      the short names for a clash; exFAT one 32-byte entry per cache access), so filling a
+      folder is quadratic; keep a free-record hint and a folder's names in memory. A cluster
+      taken for a file is zeroed and then written (twice the writes)
+- [ ] Block cache: one lock for every device; under fsstress on four FAT-family volumes at
+      once its mutex and the thread switches around it were among the hottest kernel code
+      while half the processors sat idle - measure, then per-device or hashed locks
+- [ ] NTFS writing: $MFT cannot grow past what its one record's run list holds, so a 256 MiB
+      volume refused new files after about 1850 (no space, cleanly), and a fill file in a
+      fragmented volume ends early (see "streams spread over several records")
+- [ ] fsstress: a crash run on the other journaled or ordered formats once they have one
+      (NTFS's $LogFile), and on FAT/exFAT for what fsck repairs; power loss inside QEMU
+      (killing it leaves the host's page cache with everything written: the disk's own
+      cache is not dropped)
 
 ## User mode
 

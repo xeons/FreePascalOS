@@ -89,6 +89,7 @@ var
   Entry: TExFatEntry;
   ExFat: PExFatVolume;
   Node: PExFatNode;
+  Reader: TEntryReader;
 begin
   Found := nil;
   ExFat := ExFatVolumeOf(Directory);
@@ -98,8 +99,9 @@ begin
 
   Cursor.Position := 0;
   Cursor.Extra := 0;
+  StartEntryReading(Reader, PExFatNode(Directory));
   repeat
-    Result := NextEntry(PExFatNode(Directory), Cursor, Entry);
+    Result := NextEntryThrough(Reader, Cursor, Entry);
     if Result = StatusEndOfDirectory then
       Exit(StatusNotFound);
     if Result <> StatusSuccess then

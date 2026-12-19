@@ -72,14 +72,16 @@ var
 function FatLookup(Directory: PNode; Name: PChar; out Found: PNode): TFileSystemStatus;
 var
   Cursor: TDirectoryCursor;
+  Reader: TDirectoryReader;
   Entry: TFatEntry;
   Node: PFatNode;
 begin
   Found := nil;
   Cursor.Position := 0;
   Cursor.Extra := 0;
+  StartDirectoryReading(Reader, PFatNode(Directory));
   repeat
-    Result := NextEntry(PFatNode(Directory), Cursor, Entry);
+    Result := NextEntryThrough(Reader, Cursor, Entry);
     if Result = StatusEndOfDirectory then
       Exit(StatusNotFound);
     if Result <> StatusSuccess then

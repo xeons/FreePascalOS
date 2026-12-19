@@ -95,7 +95,7 @@ type
   { What exec takes from its caller, in kernel memory. }
   TExecRequest = record
     UserPath: array[0..ProcessPathCapacity - 1] of Char;
-    KernelPath: array[0..ProcessPathCapacity - 1] of Char;
+    KernelPath: array[0..KernelPathCapacity - 1] of Char;
     Arguments: TStringList;
     Environment: TStringList;
     CloseOnExec: PLongInt;
@@ -140,7 +140,7 @@ begin
   if Result = ErrorNone then
     Result := NormalizeUserPath(Caller, @Request^.UserPath[0], @Request^.UserPath[0], ProcessPathCapacity);
   if Result = ErrorNone then
-    Result := TranslateUserPath(Caller, @Request^.UserPath[0], @Request^.KernelPath[0], ProcessPathCapacity);
+    Result := TranslateUserPath(Caller, @Request^.UserPath[0], @Request^.KernelPath[0], KernelPathCapacity);
   if Result = ErrorNone then
   begin
     InheritCredentials(Caller, Request^.Credentials);

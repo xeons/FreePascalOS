@@ -52,7 +52,10 @@
       ours;
     * the write policy of formats read-only by default: NTFS's allowed
       and denied (the call and mount --allow-write/--deny-write), a
-      format that is not one of them or none refused.
+      format that is not one of them or none refused;
+    * the longest path, 1023 bytes, on the system volume (whose name
+      the kernel puts in front of it) and through /volumes; a byte more
+      is refused as too long.
 
   Stacked and moved mounts, lazy unmounts, per-mount flags and the
   namespace refused to a program with threads are in MountTest.Changes;
@@ -357,6 +360,40 @@ begin
     RunWith(['/bin/mount', '--allow-write', 'exfat'], False) <> 0);
 end;
 
+{ Folders of 200-byte names under Base, then a file whose path is
+  exactly 1023 bytes (the longest), then one a byte longer. }
+procedure CheckLongestPath(const Base: string);
+const
+  LongestPath = 1023;
+var
+  Path, Name: string;
+  Handle: Int64;
+begin
+  Path := Base + '/deep';
+  CreateDirectory(PChar(Path));
+  while Length(Path) + 1 + 200 + 1 + 10 <= LongestPath do
+  begin
+    Path := Path + '/' + StringOfChar('d', 200);
+    CreateDirectory(PChar(Path));
+  end;
+  Name := Path + '/' + StringOfChar('f', LongestPath - Length(Path) - 1);
+  Handle := OpenFile(PChar(Name), OpenWrite or OpenCreate);
+  Check('a file at a path of 1023 bytes under ' + Base, Handle >= 0);
+  if Handle >= 0 then
+    CloseFile(Handle);
+  Handle := OpenFile(PChar(Name + 'f'), OpenWrite or OpenCreate);
+  Check('a path of 1024 bytes is too long', Handle = -ErrorNameTooLong);
+  if Handle >= 0 then
+    CloseFile(Handle);
+  RemoveTree(Base + '/deep');
+end;
+
+procedure TestLongestPath;
+begin
+  CheckLongestPath(WorkDirectory);
+  CheckLongestPath('/volumes/system' + WorkDirectory);
+end;
+
 begin
   if PathExists(WorkDirectory) then
     RemoveTree(WorkDirectory);
@@ -372,6 +409,7 @@ begin
   TestRemount;
   TestNamespaces;
   TestWritePolicy;
+  TestLongestPath;
   RunMountChangeChecks;
   if IsMounted(MountPoint) then
     UnmountVolume(MountPoint, True);

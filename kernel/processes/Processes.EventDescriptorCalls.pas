@@ -91,7 +91,7 @@ const
   GroupReadBufferSize = 8192;
 
 type
-  TPathBuffer = array[0..ProcessPathCapacity - 1] of Char;
+  TPathBuffer = array[0..KernelPathCapacity - 1] of Char;
 
 function Failure(Error: LongInt): Int64;
 begin
@@ -391,7 +391,7 @@ begin
     Exit(Failure(Error));
   if IsDevicePath(@UserPath[0]) then
     Exit(Failure(ErrorUnsupported));
-  Error := TranslateUserPath(CurrentProcess, @UserPath[0], @KernelPath[0], ProcessPathCapacity);
+  Error := TranslateUserPath(CurrentProcess, @UserPath[0], @KernelPath[0], KernelPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
   Status := WatchPathForGroup(@KernelPath[0], Group, LongWord(Mask), Descriptor);

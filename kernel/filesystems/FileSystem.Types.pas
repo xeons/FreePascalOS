@@ -69,6 +69,12 @@ const
   MaximumNameBytes = 768;
 
   VolumeNameLength = 32;
+
+  { The longest path a program may give, with its terminator, and the
+    longest the kernel takes: a program's path on the system volume gets
+    "/" and the volume's name in front of it. }
+  UserPathCapacity = 1024;
+  KernelPathCapacity = UserPathCapacity + 1 + VolumeNameLength;
   FileSystemTypeNameLength = 16;
   VolumeLabelLength = 64;
 

@@ -183,6 +183,7 @@ var
   Position: PtrUInt;
   Start: PChar;
   Index: Integer;
+  Needed: PtrUInt;
 begin
   if (UserPath = nil) or (UserPath^ = #0) then
     Exit(ErrorNotFound);
@@ -244,16 +245,27 @@ begin
 
   if Result = ErrorNone then
   begin
-    Normalized[0] := #0;
+    { The length is counted first: a path that fills the buffer exactly
+      (Capacity - 1 bytes and the terminator) fits, a longer one is
+      refused rather than cut. }
+    Needed := 1;
     for Index := 0 to ComponentCount - 1 do
+      Inc(Needed, 1 + TextLength(Components[Index]));
+    if ComponentCount > 0 then
+      Dec(Needed);
+    if Needed + 1 > Capacity then
+      Result := ErrorNameTooLong
+    else
     begin
-      AppendText(Normalized, Capacity, '/');
-      AppendText(Normalized, Capacity, Components[Index]);
+      Normalized[0] := #0;
+      for Index := 0 to ComponentCount - 1 do
+      begin
+        AppendText(Normalized, Capacity, '/');
+        AppendText(Normalized, Capacity, Components[Index]);
+      end;
+      if ComponentCount = 0 then
+        CopyText(Normalized, '/', Capacity);
     end;
-    if ComponentCount = 0 then
-      CopyText(Normalized, '/', Capacity);
-    if TextLength(Normalized) + 1 >= Capacity then
-      Result := ErrorNameTooLong;
   end;
   FreeKernelMemory(Combined);
 end;
@@ -271,11 +283,11 @@ begin
     CopyText(Unrooted, @Normalized[0], Capacity);
     Exit;
   end;
+  if TextLength(@Process^.RootDirectory[0]) + TextLength(@Normalized[0]) + 1 > Capacity then
+    Exit(ErrorNameTooLong);
   CopyText(Unrooted, @Process^.RootDirectory[0], Capacity);
   if not TextIsEqual(@Normalized[0], '/') then
     AppendText(Unrooted, Capacity, @Normalized[0]);
-  if TextLength(Unrooted) + 1 >= Capacity then
-    Result := ErrorNameTooLong;
 end;
 
 function TranslateUserPath(Process: PProcess; UserPath: PChar; KernelPath: PChar;
@@ -302,13 +314,13 @@ begin
 
   if SystemVolume[0] = #0 then
     Exit(ErrorNotFound);
+  if 1 + TextLength(@SystemVolume[0]) + TextLength(@Normalized[0]) + 1 > Capacity then
+    Exit(ErrorNameTooLong);
   KernelPath[0] := #0;
   AppendText(KernelPath, Capacity, '/');
   AppendText(KernelPath, Capacity, @SystemVolume[0]);
   if not TextIsEqual(@Normalized[0], '/') then
     AppendText(KernelPath, Capacity, @Normalized[0]);
-  if TextLength(KernelPath) + 1 >= Capacity then
-    Result := ErrorNameTooLong;
 end;
 
 function ProcessViewOfKernelPath(Process: PProcess; KernelPath: PChar; UserPath: PChar;

@@ -238,6 +238,20 @@ def feature_images(output, staging):
     make_ext(output, staging, "ext4-deep-plain.img", "-t", "ext4", "-J", "size=1", "-O", "^metadata_csum",
              size_kib=24576)
     expect("ext4-deep-plain.img", "scenario-deep-extents", "the same without checksums")
+    empty = tempfile.mkdtemp(prefix="fs-image-empty-")
+    try:
+        make_ext(output, empty, "ext4-failed-write.img", "-t", "ext4", "-J", "size=1", size_kib=4096)
+        expect("ext4-failed-write.img", "scenario-failed-write", "a write running out of space past the end")
+        make_ext(output, empty, "ext2-failed-write.img", "-t", "ext2", size_kib=2048)
+        expect("ext2-failed-write.img", "scenario-failed-write", "the same with block maps")
+        make_fat(output, empty, "fat12-failed-write.img", 12, 1024, "FAILED")
+        expect("fat12-failed-write.img", "scenario-failed-write", "the same on FAT12")
+    finally:
+        shutil.rmtree(empty)
+    exfat_failed_write = os.path.join(output, "exfat-failed-write.img")
+    write(exfat_failed_write, bytes(4 * 1024 * 1024))
+    run("mkfs.exfat", "-q", "-L", "FAILED", exfat_failed_write)
+    expect("exfat-failed-write.img", "scenario-failed-write", "the same on exFAT")
     hostile_htree(output)
     hostile_extent_trees(output)
     inline_images(output)

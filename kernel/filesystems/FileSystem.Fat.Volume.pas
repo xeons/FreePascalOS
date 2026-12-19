@@ -45,6 +45,11 @@ uses
 const
   RootNodeNumber = 0;
 
+
+const
+  { Records a directory reader takes at a time (16). }
+  DirectoryReadAheadBytes = 512;
+
 type
   PFatVolume = ^TFatVolume;
   TFatVolume = record
@@ -97,6 +102,16 @@ type
     IsDetached: Boolean;
   end;
 
+  { Records read ahead in one directory (StartDirectoryReading). }
+  TDirectoryReader = record
+    Directory: PFatNode;
+    { Where on the volume Buffer's first byte is, and how many bytes it
+      holds (0: none). }
+    Offset: QWord;
+    Count: LongWord;
+    Buffer: array[0..DirectoryReadAheadBytes - 1] of Byte;
+  end;
+
   { One directory entry set, decoded. }
   TFatEntry = record
     Name: TFileName;
@@ -138,9 +153,20 @@ function ReadDirectoryRecord(Directory: PFatNode; Index: QWord;
 function WriteDirectoryRecord(Directory: PFatNode; Index: QWord;
   const DirectoryRecord: TDirectoryRecord): TFileSystemStatus;
 
+{ A scan of a directory's records reads them a run at a time through
+  a reader rather than one 32-byte record per cache access: a scan of a
+  large directory (made once or twice for every name added) takes the
+  cache lock a sixteenth as often. Only for a scan under the volume lock
+  that does not write the records it has yet to read. }
+procedure StartDirectoryReading(out Reader: TDirectoryReader; Directory: PFatNode);
+function ReadRecordThrough(var Reader: TDirectoryReader; Index: QWord;
+  out DirectoryRecord: TDirectoryRecord): TFileSystemStatus;
+
 { Returns the next real file or directory at or after Cursor.Position
   (skipping deleted records, volume labels, "." and ".."). }
 function NextEntry(Directory: PFatNode; var Cursor: TDirectoryCursor;
+  out Entry: TFatEntry): TFileSystemStatus;
+function NextEntryThrough(var Reader: TDirectoryReader; var Cursor: TDirectoryCursor;
   out Entry: TFatEntry): TFileSystemStatus;
 
 function CreateNodeFromEntry(Volume: PVolume; const Entry: TFatEntry): PFatNode;
@@ -347,6 +373,14 @@ begin
   Cluster := Node^.FirstCluster;
   if Cluster = 0 then
     Exit(StatusSuccess);
+  { From the last cluster visited (a file written at its end: right
+    there), not from the first, which made growing a file in small
+    writes quadratic. }
+  if LongWord(Node^.ChainHint) <> 0 then
+  begin
+    ClusterCount := LongWord(Node^.ChainHint shr 32);
+    Cluster := LongWord(Node^.ChainHint);
+  end;
 
   repeat
     if (not IsValidDataCluster(Fat, Cluster)) or (ClusterCount > Fat^.ClusterCount) then
@@ -357,6 +391,7 @@ begin
       Exit(StatusIoError);
     Cluster := NextCluster;
   until IsEndOfChain(Fat, Cluster);
+  Node^.ChainHint := (QWord(ClusterCount - 1) shl 32) or LastCluster;
   Result := StatusSuccess;
 end;
 
@@ -385,48 +420,106 @@ begin
   Result := StatusSuccess;
 end;
 
+{ The first free cluster in First..Last (0: none, or an I/O error, then
+  Failed). FAT16 and FAT32 tables are read 512 bytes at a time, not an
+  entry per cache access. }
+function FindFreeClusterIn(Volume: PVolume; First, Last: LongWord; out Failed: Boolean): LongWord;
+const
+  ChunkBytes = 512;
+var
+  Fat: PFatVolume;
+  Chunk: array[0..ChunkBytes - 1] of Byte;
+  EntryBytes: LongWord;
+  Cluster, InChunk, Count, Index: LongWord;
+  Value: LongWord;
+begin
+  Result := 0;
+  Failed := False;
+  Fat := PFatVolume(Volume^.DriverData);
+  Cluster := First;
+  if Fat^.Variant = FatVariant12 then
+  begin
+    while Cluster <= Last do
+    begin
+      if not ReadFatEntry(Volume, Cluster, Value) then
+      begin
+        Failed := True;
+        Exit;
+      end;
+      if Value = 0 then
+        Exit(Cluster);
+      Inc(Cluster);
+    end;
+    Exit;
+  end;
+  if Fat^.Variant = FatVariant16 then
+    EntryBytes := 2
+  else
+    EntryBytes := 4;
+  while Cluster <= Last do
+  begin
+    { From Cluster to the end of its 512 bytes of the table, or to Last. }
+    InChunk := (Cluster * EntryBytes) mod ChunkBytes div EntryBytes;
+    Count := ChunkBytes div EntryBytes - InChunk;
+    if Count > Last - Cluster + 1 then
+      Count := Last - Cluster + 1;
+    if not VolumeRead(Volume, FatCopyOffset(Fat, Fat^.ActiveFat) + EntryOffsetInFat(Fat, Cluster),
+      Count * EntryBytes, @Chunk[0]) then
+    begin
+      Failed := True;
+      Exit;
+    end;
+    for Index := 0 to Count - 1 do
+    begin
+      if EntryBytes = 2 then
+        Value := PWord(@Chunk[Index * 2])^
+      else
+        Value := PLongWord(@Chunk[Index * 4])^ and $0FFFFFFF;
+      if Value = 0 then
+        Exit(Cluster + Index);
+    end;
+    Inc(Cluster, Count);
+  end;
+end;
+
 function AllocateCluster(Volume: PVolume; PreviousCluster: LongWord; out Cluster: LongWord): TFileSystemStatus;
 var
   Fat: PFatVolume;
   Candidate: LongWord;
-  Checked: LongWord;
-  Value: LongWord;
+  Failed: Boolean;
 begin
   Fat := PFatVolume(Volume^.DriverData);
   Cluster := 0;
   if Fat^.FreeClusterCount = 0 then
     Exit(StatusNoSpace);
 
+  { From the hint to the end of the table, then from its start. }
   Candidate := Fat^.NextFreeHint;
-  Checked := 0;
-  while Checked < Fat^.ClusterCount do
+  if not IsValidDataCluster(Fat, Candidate) then
+    Candidate := 2;
+  Candidate := FindFreeClusterIn(Volume, Candidate, Fat^.ClusterCount + 1, Failed);
+  if (Candidate = 0) and not Failed and (Fat^.NextFreeHint > 2) then
+    Candidate := FindFreeClusterIn(Volume, 2, Fat^.NextFreeHint - 1, Failed);
+  if Failed then
+    Exit(StatusIoError);
+  if Candidate = 0 then
+    Exit(StatusNoSpace);
+
+  if not WriteFatEntry(Volume, Candidate, Fat^.EndOfChainMarker) then
+    Exit(StatusIoError);
+  { Its discard, if still waiting, must not reach what goes in now. }
+  CancelVolumeDiscard(Volume, ClusterOffset(Fat, Candidate), Fat^.BytesPerCluster);
+  if not VolumeWriteZeros(Volume, ClusterOffset(Fat, Candidate), Fat^.BytesPerCluster) then
+    Exit(StatusIoError);
+  if PreviousCluster <> 0 then
   begin
-    if not IsValidDataCluster(Fat, Candidate) then
-      Candidate := 2;
-    if not ReadFatEntry(Volume, Candidate, Value) then
+    if not WriteFatEntry(Volume, PreviousCluster, Candidate) then
       Exit(StatusIoError);
-    if Value = 0 then
-    begin
-      if not WriteFatEntry(Volume, Candidate, Fat^.EndOfChainMarker) then
-        Exit(StatusIoError);
-      { Its discard, if still waiting, must not reach what goes in now. }
-      CancelVolumeDiscard(Volume, ClusterOffset(Fat, Candidate), Fat^.BytesPerCluster);
-      if not VolumeWriteZeros(Volume, ClusterOffset(Fat, Candidate), Fat^.BytesPerCluster) then
-        Exit(StatusIoError);
-      if PreviousCluster <> 0 then
-      begin
-        if not WriteFatEntry(Volume, PreviousCluster, Candidate) then
-          Exit(StatusIoError);
-      end;
-      Dec(Fat^.FreeClusterCount);
-      Fat^.NextFreeHint := Candidate + 1;
-      Cluster := Candidate;
-      Exit(StatusSuccess);
-    end;
-    Inc(Candidate);
-    Inc(Checked);
   end;
-  Result := StatusNoSpace;
+  Dec(Fat^.FreeClusterCount);
+  Fat^.NextFreeHint := Candidate + 1;
+  Cluster := Candidate;
+  Result := StatusSuccess;
 end;
 
 function FreeClusterChain(Volume: PVolume; FirstCluster: LongWord): TFileSystemStatus;
@@ -546,6 +639,45 @@ begin
     Result := StatusIoError;
 end;
 
+procedure StartDirectoryReading(out Reader: TDirectoryReader; Directory: PFatNode);
+begin
+  Reader.Directory := Directory;
+  Reader.Offset := 0;
+  Reader.Count := 0;
+end;
+
+function ReadRecordThrough(var Reader: TDirectoryReader; Index: QWord;
+  out DirectoryRecord: TDirectoryRecord): TFileSystemStatus;
+var
+  Fat: PFatVolume;
+  Offset: QWord;
+  Contiguous: QWord;
+begin
+  Result := DirectoryRecordOffset(Reader.Directory, Index, Offset);
+  if Result <> StatusSuccess then
+    Exit;
+  if (Reader.Count = 0) or (Offset < Reader.Offset) or
+     (Offset + DirectoryEntrySize > Reader.Offset + Reader.Count) then
+  begin
+    { The records after this one that are next to it on the disk: the
+      rest of its cluster, or of the fixed root folder. }
+    Fat := FatVolumeOf(@Reader.Directory^.Common);
+    if Reader.Directory^.IsFixedRoot then
+      Contiguous := (Fat^.RootEntryCount - Index) * DirectoryEntrySize
+    else
+      Contiguous := Fat^.BytesPerCluster - (Index mod (Fat^.BytesPerCluster div DirectoryEntrySize)) *
+        DirectoryEntrySize;
+    if Contiguous > DirectoryReadAheadBytes then
+      Contiguous := DirectoryReadAheadBytes;
+    Reader.Count := 0;
+    if not VolumeRead(Reader.Directory^.Common.Volume, Offset, Contiguous, @Reader.Buffer[0]) then
+      Exit(StatusIoError);
+    Reader.Offset := Offset;
+    Reader.Count := LongWord(Contiguous);
+  end;
+  CopyMemory(@DirectoryRecord, @Reader.Buffer[Offset - Reader.Offset], DirectoryEntrySize);
+end;
+
 function IsDotEntry(const DirectoryRecord: TDirectoryRecord): Boolean;
 begin
   Result := (DirectoryRecord.Name[0] = Ord('.')) and
@@ -554,6 +686,15 @@ begin
 end;
 
 function NextEntry(Directory: PFatNode; var Cursor: TDirectoryCursor;
+  out Entry: TFatEntry): TFileSystemStatus;
+var
+  Reader: TDirectoryReader;
+begin
+  StartDirectoryReading(Reader, Directory);
+  Result := NextEntryThrough(Reader, Cursor, Entry);
+end;
+
+function NextEntryThrough(var Reader: TDirectoryReader; var Cursor: TDirectoryCursor;
   out Entry: TFatEntry): TFileSystemStatus;
 var
   DirectoryRecord: TDirectoryRecord;
@@ -565,7 +706,7 @@ begin
   LongNameStart := 0;
   repeat
     Index := Cursor.Position;
-    Result := ReadDirectoryRecord(Directory, Index, DirectoryRecord);
+    Result := ReadRecordThrough(Reader, Index, DirectoryRecord);
     if Result <> StatusSuccess then
       Exit;
 
@@ -606,7 +747,7 @@ begin
 
     Entry.DirectoryRecord := DirectoryRecord;
     Entry.ShortEntryIndex := Index;
-    Result := DirectoryRecordOffset(Directory, Index, Entry.EntryOffset);
+    Result := DirectoryRecordOffset(Reader.Directory, Index, Entry.EntryOffset);
     Exit;
   until False;
 end;

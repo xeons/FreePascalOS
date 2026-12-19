@@ -35,6 +35,7 @@ interface
 
 uses
   Runtime.LinkedList,
+  FileSystem.Types,
   Kernel.SpinLock,
   Kernel.Mutex,
   Kernel.Events,
@@ -50,7 +51,7 @@ uses
 
 const
   ProcessNameLength = 32;
-  ProcessPathCapacity = 1024;
+  ProcessPathCapacity = UserPathCapacity;
   { The arguments it was started with, joined by spaces (cut short). }
   ProcessCommandLineCapacity = 256;
 

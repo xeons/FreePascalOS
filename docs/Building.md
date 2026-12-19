@@ -120,6 +120,10 @@ make test                # everything, under QEMU's emulator (TCG): slower, but 
                          # finds timing bugs KVM hides
 make -k test             # go on after a failure, to see every failing part
 make media-test          # one part (each part's target is listed in the Makefile)
+make fs-stress-test      # not part of make test: every file system format under
+                         # load on AHCI, virtio-blk and NVMe, a reboot, a crash,
+                         # then the host's fsck (FS_STRESS_ONLY, FS_STRESS_SECONDS,
+                         # FS_STRESS_SEED; docs/architecture/file-systems.md)
 ```
 
 `make test` runs, in order:

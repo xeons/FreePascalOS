@@ -65,20 +65,27 @@ uses
 
 const
   MaximumNumericTail = 999999;
+  { Tails settled in one pass over the folder (CollectTakenTails). }
+  NumericTailWindow = 4096;
   MaximumEntrySetSize = MaximumLongNameEntries + 1;
 
 { --- Short names ----------------------------------------------------- }
+
+type
+  TTakenTails = array[0..NumericTailWindow div 8 - 1] of Byte;
 
 function ShortNameExists(Directory: PFatNode; const ShortName: TShortName;
   out Exists: Boolean): TFileSystemStatus;
 var
   Index: QWord;
   DirectoryRecord: TDirectoryRecord;
+  Reader: TDirectoryReader;
 begin
   Exists := False;
   Index := 0;
+  StartDirectoryReading(Reader, Directory);
   repeat
-    Result := ReadDirectoryRecord(Directory, Index, DirectoryRecord);
+    Result := ReadRecordThrough(Reader, Index, DirectoryRecord);
     if Result = StatusEndOfDirectory then
       Exit(StatusSuccess);
     if Result <> StatusSuccess then
@@ -95,12 +102,68 @@ begin
   until False;
 end;
 
+{ The number after "~" in a short name's base (0: none). }
+function NumericTailOf(const ShortName: TShortName): LongWord;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  Index := 0;
+  while (Index < 8) and (ShortName[Index] <> Ord('~')) do
+    Inc(Index);
+  Inc(Index);
+  while (Index < 8) and (ShortName[Index] >= Ord('0')) and (ShortName[Index] <= Ord('9')) do
+  begin
+    Result := Result * 10 + LongWord(ShortName[Index] - Ord('0'));
+    Inc(Index);
+  end;
+end;
+
+{ Marks in Taken the tails below NumericTailWindow that names made from
+  BasisName already have in Directory: one pass over the folder, rather
+  than one for each number tried. }
+function CollectTakenTails(Directory: PFatNode; const BasisName: TShortName;
+  var Taken: TTakenTails): TFileSystemStatus;
+var
+  Index: QWord;
+  DirectoryRecord: TDirectoryRecord;
+  Reader: TDirectoryReader;
+  Number: LongWord;
+  Candidate: TShortName;
+begin
+  FillMemory(@Taken, SizeOf(Taken), 0);
+  Index := 0;
+  StartDirectoryReading(Reader, Directory);
+  repeat
+    Result := ReadRecordThrough(Reader, Index, DirectoryRecord);
+    if Result = StatusEndOfDirectory then
+      Exit(StatusSuccess);
+    if Result <> StatusSuccess then
+      Exit;
+    if DirectoryRecord.Name[0] = EntryEndOfDirectory then
+      Exit(StatusSuccess);
+    if (DirectoryRecord.Name[0] <> EntryDeleted) and not RecordIsLongNamePart(DirectoryRecord) then
+    begin
+      Number := NumericTailOf(DirectoryRecord.Name);
+      if (Number > 0) and (Number < NumericTailWindow) then
+      begin
+        Candidate := BasisName;
+        ApplyNumericTailTo(Candidate, Number);
+        if MemoryIsEqual(@DirectoryRecord.Name[0], @Candidate[0], ShortNameLength) then
+          Taken[Number div 8] := Taken[Number div 8] or (1 shl (Number mod 8));
+      end;
+    end;
+    Inc(Index);
+  until False;
+end;
+
 { Settles the short name of Plan so that it is unique in Directory. }
 function ChooseShortName(Directory: PFatNode; var Plan: TNamePlan): TFileSystemStatus;
 var
   BasisName: TShortName;
   Exists: Boolean;
   Number: LongWord;
+  Taken: TTakenTails;
 begin
   if not Plan.NeedsNumericTail then
   begin
@@ -114,7 +177,18 @@ begin
   end;
 
   BasisName := Plan.ShortName;
-  for Number := 1 to MaximumNumericTail do
+  Result := CollectTakenTails(Directory, BasisName, Taken);
+  if Result <> StatusSuccess then
+    Exit;
+  for Number := 1 to NumericTailWindow - 1 do
+    if (Taken[Number div 8] and (1 shl (Number mod 8))) = 0 then
+    begin
+      Plan.ShortName := BasisName;
+      ApplyNumericTail(Plan, Number);
+      Exit(StatusSuccess);
+    end;
+  { Every number of the window is taken: try the rest one by one. }
+  for Number := NumericTailWindow to MaximumNumericTail do
   begin
     Plan.ShortName := BasisName;
     ApplyNumericTail(Plan, Number);
@@ -141,15 +215,17 @@ var
   ClusterCount: LongWord;
   LastCluster: LongWord;
   NewCluster: LongWord;
+  Reader: TDirectoryReader;
 begin
   Volume := Directory^.Common.Volume;
   FirstIndex := 0;
   Index := 0;
   RunStart := 0;
   RunLength := 0;
+  StartDirectoryReading(Reader, Directory);
 
   repeat
-    Result := ReadDirectoryRecord(Directory, Index, DirectoryRecord);
+    Result := ReadRecordThrough(Reader, Index, DirectoryRecord);
     if Result = StatusEndOfDirectory then
     begin
       { Out of records: add a cluster, whose records are all free. }
@@ -317,7 +393,10 @@ begin
 end;
 
 { Makes sure Node owns enough clusters for NewSize bytes. }
-function EnsureCapacity(Node: PFatNode; NewSize: QWord): TFileSystemStatus;
+{ Grows Node's chain to hold NewSize bytes. Clusters it adds are zeroed
+  (AllocateCluster); ZeroedFrom is where they start in the file, so
+  zeroing a gap past the old size can stop there. }
+function EnsureCapacity(Node: PFatNode; NewSize: QWord; out ZeroedFrom: QWord): TFileSystemStatus;
 var
   Fat: PFatVolume;
   Volume: PVolume;
@@ -331,6 +410,7 @@ begin
   NeededClusters := (NewSize + Fat^.BytesPerCluster - 1) div Fat^.BytesPerCluster;
 
   Result := MeasureChain(Node, ClusterCount, LastCluster);
+  ZeroedFrom := QWord(ClusterCount) * Fat^.BytesPerCluster;
   if Result <> StatusSuccess then
     Exit;
 
@@ -461,6 +541,40 @@ begin
   Created := @Node^.Common;
 end;
 
+{ Frees the clusters of Node's chain past those Size bytes need. }
+function CutChain(Node: PFatNode; Size: QWord): TFileSystemStatus;
+var
+  Volume: PVolume;
+  Fat: PFatVolume;
+  KeepClusters: QWord;
+  LastKept: LongWord;
+  FirstFreed: LongWord;
+begin
+  Volume := Node^.Common.Volume;
+  Fat := PFatVolume(Volume^.DriverData);
+  KeepClusters := (Size + Fat^.BytesPerCluster - 1) div Fat^.BytesPerCluster;
+  Node^.ChainHint := 0;
+  if KeepClusters = 0 then
+  begin
+    Result := StatusSuccess;
+    if Node^.FirstCluster <> 0 then
+      Result := FreeClusterChain(Volume, Node^.FirstCluster);
+    Node^.FirstCluster := 0;
+    Exit;
+  end;
+  Result := FindClusterOfChain(Node, LongWord(KeepClusters - 1), LastKept);
+  Node^.ChainHint := 0;
+  if Result <> StatusSuccess then
+    Exit;
+  if not ReadFatEntry(Volume, LastKept, FirstFreed) then
+    Exit(StatusIoError);
+  if IsEndOfChain(Fat, FirstFreed) then
+    Exit;
+  if not WriteFatEntry(Volume, LastKept, Fat^.EndOfChainMarker) then
+    Exit(StatusIoError);
+  Result := FreeClusterChain(Volume, FirstFreed);
+end;
+
 function FatWriteFile(Node: PNode; Offset: QWord; Buffer: Pointer; ByteCount: QWord;
   out BytesWritten: QWord): TFileSystemStatus;
 var
@@ -468,6 +582,7 @@ var
   OldSize: QWord;
   NewEnd: QWord;
   GapWritten: QWord;
+  ZeroedFrom: QWord;
   UpdateStatus: TFileSystemStatus;
 begin
   BytesWritten := 0;
@@ -477,14 +592,21 @@ begin
     Exit(StatusNoSpace);
   NewEnd := Offset + ByteCount;
 
-  Result := EnsureCapacity(FatNode, NewEnd);
-  if (Result = StatusSuccess) and (Offset > OldSize) then
-    Result := WriteIntoClusters(FatNode, OldSize, nil, Offset - OldSize, GapWritten);
+  Result := EnsureCapacity(FatNode, NewEnd, ZeroedFrom);
+  if ZeroedFrom > Offset then
+    ZeroedFrom := Offset;
+  if (Result = StatusSuccess) and (ZeroedFrom > OldSize) then
+    Result := WriteIntoClusters(FatNode, OldSize, nil, ZeroedFrom - OldSize, GapWritten);
   if Result = StatusSuccess then
     Result := WriteIntoClusters(FatNode, Offset, PByte(Buffer), ByteCount, BytesWritten);
 
-  if Offset + BytesWritten > OldSize then
-    Node^.Information.SizeInBytes := Offset + BytesWritten;
+  { The size grows only over what was written: a write past the end
+    that got no clusters (out of space) leaves the size, and gives back
+    the clusters it took. }
+  if (BytesWritten > 0) and (Offset + BytesWritten > OldSize) then
+    Node^.Information.SizeInBytes := Offset + BytesWritten
+  else if NewEnd > OldSize then
+    CutChain(FatNode, OldSize);
   UpdateStatus := UpdateNodeRecord(FatNode, True);
   if Result = StatusSuccess then
     Result := UpdateStatus;
@@ -493,57 +615,32 @@ end;
 function FatSetFileSize(Node: PNode; NewSize: QWord): TFileSystemStatus;
 var
   FatNode: PFatNode;
-  Volume: PVolume;
-  Fat: PFatVolume;
   OldSize: QWord;
-  KeepClusters: QWord;
-  LastKept: LongWord;
-  FirstFreed: LongWord;
   Written: QWord;
+  ZeroedFrom: QWord;
 begin
   FatNode := PFatNode(Node);
-  Volume := Node^.Volume;
-  Fat := PFatVolume(Volume^.DriverData);
   OldSize := Node^.Information.SizeInBytes;
   if NewSize > MaximumFatFileSize then
     Exit(StatusNoSpace);
 
   if NewSize > OldSize then
   begin
-    Result := EnsureCapacity(FatNode, NewSize);
-    if Result = StatusSuccess then
-      Result := WriteIntoClusters(FatNode, OldSize, nil, NewSize - OldSize, Written);
+    Result := EnsureCapacity(FatNode, NewSize, ZeroedFrom);
+    if ZeroedFrom > NewSize then
+      ZeroedFrom := NewSize;
+    if (Result = StatusSuccess) and (ZeroedFrom > OldSize) then
+      Result := WriteIntoClusters(FatNode, OldSize, nil, ZeroedFrom - OldSize, Written);
     if Result <> StatusSuccess then
+    begin
+      { Out of space part of the way: the clusters taken go back. }
+      CutChain(FatNode, OldSize);
       Exit;
+    end;
   end
   else if NewSize < OldSize then
   begin
-    KeepClusters := (NewSize + Fat^.BytesPerCluster - 1) div Fat^.BytesPerCluster;
-    FatNode^.ChainHint := 0;
-    if KeepClusters = 0 then
-    begin
-      if FatNode^.FirstCluster <> 0 then
-        Result := FreeClusterChain(Volume, FatNode^.FirstCluster)
-      else
-        Result := StatusSuccess;
-      FatNode^.FirstCluster := 0;
-    end
-    else
-    begin
-      Result := FindClusterOfChain(FatNode, LongWord(KeepClusters - 1), LastKept);
-      if Result = StatusSuccess then
-      begin
-        if not ReadFatEntry(Volume, LastKept, FirstFreed) then
-          Exit(StatusIoError);
-        if not IsEndOfChain(Fat, FirstFreed) then
-        begin
-          if not WriteFatEntry(Volume, LastKept, Fat^.EndOfChainMarker) then
-            Exit(StatusIoError);
-          Result := FreeClusterChain(Volume, FirstFreed);
-        end;
-      end;
-      FatNode^.ChainHint := 0;
-    end;
+    Result := CutChain(FatNode, NewSize);
     if Result <> StatusSuccess then
       Exit;
   end;
@@ -576,6 +673,7 @@ begin
   if FatNode^.FirstCluster <> 0 then
     Result := FreeClusterChain(Node^.Volume, FatNode^.FirstCluster);
   FatNode^.FirstCluster := 0;
+  FatNode^.ChainHint := 0;
 end;
 
 function FatRemoveOpenNode(Directory: PNode; Name: PChar; Node: PNode): TFileSystemStatus;
@@ -601,6 +699,7 @@ begin
   if FatNode^.FirstCluster <> 0 then
     Result := FreeClusterChain(Node^.Volume, FatNode^.FirstCluster);
   FatNode^.FirstCluster := 0;
+  FatNode^.ChainHint := 0;
   Node^.RemovalPending := False;
 end;
 

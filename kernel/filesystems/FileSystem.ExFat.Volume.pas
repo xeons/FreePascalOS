@@ -50,6 +50,11 @@ uses
 const
   RootNodeNumber = 0;
 
+
+const
+  { Entries a directory reader takes at a time (16). }
+  EntryReadAheadBytes = 512;
+
 type
   PExFatNode = ^TExFatNode;
 
@@ -92,6 +97,16 @@ type
     { Removed while open: its entry set is gone, so it is no longer
       written. }
     IsDetached: Boolean;
+  end;
+
+  { Entries read ahead in one directory (StartEntryReading). }
+  TEntryReader = record
+    Directory: PExFatNode;
+    { Where on the volume Buffer's first byte is, and how many bytes it
+      holds (0: none). }
+    Offset: QWord;
+    Count: LongWord;
+    Buffer: array[0..EntryReadAheadBytes - 1] of Byte;
   end;
 
   TExFatEntry = record
@@ -148,8 +163,17 @@ function ComputeSetChecksum(const EntrySet: TEntrySet; EntryCount: Integer): Wor
 function ComputeNameHash(ExFat: PExFatVolume; Name: PWord; NameLength: Integer): Word;
 function UpcaseUnit(ExFat: PExFatVolume; UnitValue: Word): Word;
 
+{ A scan of a directory reads its entries a run at a time through a
+  reader rather than one 32-byte entry per cache access. Only for a scan
+  under the volume lock that does not write the entries it has yet to
+  read. }
+procedure StartEntryReading(out Reader: TEntryReader; Directory: PExFatNode);
+function ReadRawEntryThrough(var Reader: TEntryReader; Index: QWord; out Entry: TRawEntry): TFileSystemStatus;
+
 { Returns the next valid file entry set at or after Cursor.Position. }
 function NextEntry(Directory: PExFatNode; var Cursor: TDirectoryCursor;
+  out Entry: TExFatEntry): TFileSystemStatus;
+function NextEntryThrough(var Reader: TEntryReader; var Cursor: TDirectoryCursor;
   out Entry: TExFatEntry): TFileSystemStatus;
 
 function CreateNodeFromEntry(Volume: PVolume; const Entry: TExFatEntry): PExFatNode;
@@ -600,6 +624,43 @@ begin
     Result := StatusIoError;
 end;
 
+procedure StartEntryReading(out Reader: TEntryReader; Directory: PExFatNode);
+begin
+  Reader.Directory := Directory;
+  Reader.Offset := 0;
+  Reader.Count := 0;
+end;
+
+function ReadRawEntryThrough(var Reader: TEntryReader; Index: QWord; out Entry: TRawEntry): TFileSystemStatus;
+var
+  ExFat: PExFatVolume;
+  Offset: QWord;
+  Contiguous: QWord;
+begin
+  Result := EntryVolumeOffset(Reader.Directory, Index, Offset);
+  if Result <> StatusSuccess then
+    Exit;
+  if (Reader.Count = 0) or (Offset < Reader.Offset) or
+     (Offset + DirectoryEntrySize > Reader.Offset + Reader.Count) then
+  begin
+    { The entries after this one that are next to it on the disk: the
+      rest of its cluster, within the directory's length. }
+    ExFat := ExFatVolumeOf(@Reader.Directory^.Common);
+    Contiguous := ExFat^.BytesPerCluster - (Index * DirectoryEntrySize) mod ExFat^.BytesPerCluster;
+    if Reader.Directory^.HasKnownLength and
+       (Reader.Directory^.DataLength - Index * DirectoryEntrySize < Contiguous) then
+      Contiguous := Reader.Directory^.DataLength - Index * DirectoryEntrySize;
+    if Contiguous > EntryReadAheadBytes then
+      Contiguous := EntryReadAheadBytes;
+    Reader.Count := 0;
+    if not VolumeRead(Reader.Directory^.Common.Volume, Offset, Contiguous, @Reader.Buffer[0]) then
+      Exit(StatusIoError);
+    Reader.Offset := Offset;
+    Reader.Count := LongWord(Contiguous);
+  end;
+  CopyMemory(@Entry[0], @Reader.Buffer[Offset - Reader.Offset], DirectoryEntrySize);
+end;
+
 function WriteRawEntry(Directory: PExFatNode; Index: QWord; const Entry: TRawEntry): TFileSystemStatus;
 var
   Offset: QWord;
@@ -663,7 +724,7 @@ end;
 
 { Reads the entry set whose primary entry is at Index. Returns False if
   the set is damaged or incomplete. }
-function ReadEntrySet(Directory: PExFatNode; Index: QWord; const Primary: TRawEntry;
+function ReadEntrySet(var Reader: TEntryReader; Index: QWord; const Primary: TRawEntry;
   out Entry: TExFatEntry; out Status: TFileSystemStatus): Boolean;
 var
   EntrySet: TEntrySet;
@@ -684,18 +745,15 @@ begin
   Entry.SetEntryCount := FileEntry^.SecondaryCount + 1;
   for SecondaryIndex := 0 to Entry.SetEntryCount - 1 do
   begin
-    Status := EntryVolumeOffset(Directory, Index + QWord(SecondaryIndex),
+    Status := EntryVolumeOffset(Reader.Directory, Index + QWord(SecondaryIndex),
       Entry.SetEntryOffsets[SecondaryIndex]);
     if Status <> StatusSuccess then
       Exit;
     if SecondaryIndex > 0 then
     begin
-      if not VolumeRead(Directory^.Common.Volume, Entry.SetEntryOffsets[SecondaryIndex],
-        DirectoryEntrySize, @EntrySet[SecondaryIndex][0]) then
-      begin
-        Status := StatusIoError;
+      Status := ReadRawEntryThrough(Reader, Index + QWord(SecondaryIndex), EntrySet[SecondaryIndex]);
+      if Status <> StatusSuccess then
         Exit;
-      end;
     end;
   end;
 
@@ -745,12 +803,21 @@ end;
 function NextEntry(Directory: PExFatNode; var Cursor: TDirectoryCursor;
   out Entry: TExFatEntry): TFileSystemStatus;
 var
+  Reader: TEntryReader;
+begin
+  StartEntryReading(Reader, Directory);
+  Result := NextEntryThrough(Reader, Cursor, Entry);
+end;
+
+function NextEntryThrough(var Reader: TEntryReader; var Cursor: TDirectoryCursor;
+  out Entry: TExFatEntry): TFileSystemStatus;
+var
   Primary: TRawEntry;
   Index: QWord;
 begin
   repeat
     Index := Cursor.Position;
-    Result := ReadRawEntry(Directory, Index, Primary);
+    Result := ReadRawEntryThrough(Reader, Index, Primary);
     if Result <> StatusSuccess then
       Exit;
 
@@ -765,7 +832,7 @@ begin
 
     { Skip the whole set, valid or not. }
     Cursor.Position := Index + 1 + PFileEntry(@Primary[0])^.SecondaryCount;
-    if ReadEntrySet(Directory, Index, Primary, Entry, Result) then
+    if ReadEntrySet(Reader, Index, Primary, Entry, Result) then
       Exit(StatusSuccess);
     if (Result <> StatusSuccess) and (Result <> StatusEndOfDirectory) then
       Exit;
