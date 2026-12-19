@@ -403,6 +403,26 @@ begin
     else
       DebugWrite(' edge');
   end;
+  for Index := 0 to Device^.Resources.SerialBusCount - 1 do
+  begin
+    DebugWrite(' bus ');
+    DebugWrite(@Device^.Resources.SerialBuses[Index].Source[0]);
+    DebugWrite(' address 0x');
+    DebugWriteHex(Device^.Resources.SerialBuses[Index].Address, 1);
+    DebugWrite(' at ');
+    DebugWriteDecimal(Device^.Resources.SerialBuses[Index].Speed);
+    DebugWrite(' Hz');
+  end;
+  for Index := 0 to Device^.Resources.GpioCount - 1 do
+  begin
+    if Device^.Resources.Gpios[Index].IsInterrupt then
+      DebugWrite(' gpioint ')
+    else
+      DebugWrite(' gpio ');
+    DebugWrite(@Device^.Resources.Gpios[Index].Source[0]);
+    DebugWrite(' pin ');
+    DebugWriteDecimal(Device^.Resources.Gpios[Index].Pins[0]);
+  end;
 end;
 
 procedure WriteDma(Device: PPlatformDevice);
