@@ -45,7 +45,7 @@
 }
 
 {
-  DisplayPort link training (docs/Graphics.md, "Full modesetting"): for a
+  DisplayPort link training (docs/architecture/intel-graphics.md, "Full modesetting"): for a
   link rate and lane count, clock recovery (TPS1, the sink's adjust
   requests followed until every lane reports CR done; at most five tries
   at one voltage, never past the maximum swing), then channel

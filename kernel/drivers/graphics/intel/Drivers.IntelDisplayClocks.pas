@@ -46,7 +46,7 @@
 }
 
 {
-  The display's clocks for modesetting (docs/Graphics.md, "Full
+  The display's clocks for modesetting (docs/architecture/intel-graphics.md, "Full
   modesetting"): the combo PHY ports' DPLL settings for a DisplayPort
   link rate (i915's tables) or an HDMI port clock (the DCO divider
   search), as DPLL_CFGCR0/1 values and read back; the CDCLK a mode needs

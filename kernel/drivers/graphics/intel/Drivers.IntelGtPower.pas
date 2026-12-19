@@ -45,7 +45,7 @@
 }
 
 {
-  The GT's power (docs/Graphics.md, "Power"):
+  The GT's power (docs/architecture/intel-graphics.md, "Power"):
 
   - Awake and parked. A submission wakes the GT (MarkIntelGtBusy: every
     forcewake domain held, RC6's hardware timers on, RPS back to its busy

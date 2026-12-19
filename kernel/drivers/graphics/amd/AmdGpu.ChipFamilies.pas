@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD GPU families the driver has routines for (docs/Graphics.md,
+  The AMD GPU families the driver has routines for (docs/architecture/amd-graphics.md,
   "The AMD driver"): Navi 2x (RDNA2: GC 10.3), Navi 3x (RDNA3: GC 11.0.0,
   11.0.2, 11.0.3), Navi 4x (RDNA4: GC 12.0) and RDNA3's integrated GPUs
   (Phoenix: GC 11.0.1, Phoenix 2 and Hawk Point: GC 11.0.4), which share

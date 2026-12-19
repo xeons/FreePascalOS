@@ -43,7 +43,7 @@
 }
 
 {
-  Loading the display microcontroller's main program (docs/Graphics.md,
+  Loading the display microcontroller's main program (docs/architecture/intel-graphics.md,
   "Bring-up order", step 4) with intel.dmc=on: the file (adlp_dmc.bin,
   else adlp_dmc_ver2_16.bin; tgl_dmc_ver2_12.bin) parsed and checked
   (Drivers.IntelDmcFirmware), the DMC's event handlers turned off, its

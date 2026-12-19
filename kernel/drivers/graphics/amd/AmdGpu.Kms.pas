@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD driver's first KMS (docs/Graphics.md, "Display: DC through
+  The AMD driver's first KMS (docs/architecture/amd-graphics.md, "Display: DC through
   DMCUB", "Taking over the GOP's framebuffer"): before DC is translated,
   the pipes the GOP lit are a KMS device as they are - a CRTC per lit
   pipe in the GOP's mode (its totals as the OTG has them, the refresh

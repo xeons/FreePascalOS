@@ -18,7 +18,7 @@
 
 {
   The display registers of each DCN version the driver knows, one record
-  per chip (docs/Graphics.md, "Display: DC through DMCUB"): per pipe the
+  per chip (docs/architecture/amd-graphics.md, "Display: DC through DMCUB"): per pipe the
   OTG's (on, totals, frame counter) and the HUBP's (pixel format,
   viewport, pitch, the surface address, the flip control), and the
   fields in them. DCN 3.0.2 (Navi 2x, five pipes), 3.1.4 (Phoenix's

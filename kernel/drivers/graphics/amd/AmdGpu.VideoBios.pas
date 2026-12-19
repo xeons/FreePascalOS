@@ -17,7 +17,7 @@
 }
 
 {
-  Fetching an AMD GPU's video BIOS (docs/Graphics.md, "The video BIOS"):
+  Fetching an AMD GPU's video BIOS (docs/architecture/amd-graphics.md, "The video BIOS"):
   first the image the firmware ran, which UEFI firmware leaves in ACPI's
   VFCT table, then the image the platform keeps for a GPU without a ROM
   of its own (a laptop's discrete GPU: the ATRM method,

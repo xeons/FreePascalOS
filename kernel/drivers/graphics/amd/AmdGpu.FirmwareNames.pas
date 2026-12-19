@@ -17,7 +17,7 @@
 }
 
 {
-  The names of the firmware files an AMD GPU needs (docs/Graphics.md,
+  The names of the firmware files an AMD GPU needs (docs/architecture/amd-graphics.md,
   "Firmware: the PSP loads it"), as linux-firmware has them and Linux's
   MODULE_FIRMWARE lines request them: Navi 22 by its code name
   (navy_flounder_sos.bin), the chips after it by the version of the IP

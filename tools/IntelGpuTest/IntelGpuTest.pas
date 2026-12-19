@@ -18,7 +18,7 @@
 
 {
   Host test of the Intel GPU driver's pure logic (make intel-gpu-test,
-  docs/Graphics.md "The Intel driver", "Tests"): platforms and south
+  docs/architecture/intel-graphics.md "The Intel driver", "Tests"): platforms and south
   bridges by device ID, the stolen memory and GGTT size, GGTT and PPGTT
   entries, transcoder timings as modes and EDID timings, the GT topology
   and timestamp frequency from the fuses, and the VBT

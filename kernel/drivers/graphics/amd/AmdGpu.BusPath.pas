@@ -18,7 +18,7 @@
 
 {
   What the configuration space of a GPU and the bridges above it says
-  about whether the GPU can be reached at all (docs/Graphics.md, "A
+  about whether the GPU can be reached at all (docs/architecture/amd-graphics.md, "A
   discrete GPU on a laptop"): a bridge forwards a memory range only
   inside its windows and with its memory decoding on, a PCI Express
   port's link must be up (Data Link Layer Link Active, where the port

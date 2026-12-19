@@ -18,7 +18,7 @@
 
 {
   Memory the Intel driver gives the hardware through the GGTT
-  (docs/Graphics.md, "GT: memory, engines, submission"): status pages,
+  (docs/architecture/intel-graphics.md, "GT: memory, engines, submission"): status pages,
   context images, rings. Each is a zeroed, physically contiguous run
   (Io.Dma's shared memory: cached, which these LLC chips keep coherent
   with the GPU) bound at a GGTT address the engines use. Passive level.

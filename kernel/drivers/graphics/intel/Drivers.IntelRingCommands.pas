@@ -46,7 +46,7 @@
 }
 
 {
-  What the driver writes into a context's ring for one job (docs/Graphics.md,
+  What the driver writes into a context's ring for one job (docs/architecture/intel-graphics.md,
   "GT: memory, engines, submission"): the caches invalidated (and the
   AUX table's translations), the batch started in the context's PPGTT,
   the caches flushed and the job's sequence number written to the

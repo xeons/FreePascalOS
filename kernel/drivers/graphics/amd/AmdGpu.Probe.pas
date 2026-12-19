@@ -17,7 +17,7 @@
 }
 
 {
-  Finding AMD GPUs and starting the driver on them (docs/Graphics.md,
+  Finding AMD GPUs and starting the driver on them (docs/architecture/amd-graphics.md,
   "The AMD driver", "Order of bring-up and options"): the PCI ids of the
   Navi 2x, Navi 3x and Navi 4x families and of Phoenix's integrated GPU
   (which chip it really is, IP discovery says; AmdGpu.ChipFamilies), the

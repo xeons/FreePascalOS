@@ -42,7 +42,7 @@
 }
 
 {
-  The i915 buffer ioctls (docs/Graphics.md, "The i915 interface served"):
+  The i915 buffer ioctls (docs/architecture/intel-graphics.md, "The i915 interface served"):
   GEM_CREATE and GEM_CREATE_EXT (system memory: the only memory region,
   and the extension saying so is accepted), GEM_MMAP_OFFSET (the
   buffer's fake offset; write-back, write-combining and uncached asks

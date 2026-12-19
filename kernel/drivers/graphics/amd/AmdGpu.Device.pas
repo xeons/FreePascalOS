@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD driver's record of a GPU (docs/Graphics.md, "The AMD driver"):
+  The AMD driver's record of a GPU (docs/architecture/amd-graphics.md, "The AMD driver"):
   its PCI function and BARs, what IP discovery and the video BIOS said,
   the chip generation the IP versions make it, the options it runs
   with, and the state of each bring-up stage. Linux's struct
@@ -38,7 +38,7 @@ uses
   AmdGpu.DisplayRegisters;
 
 const
-  { The bring-up stages (docs/Graphics.md, "Order of bring-up and
+  { The bring-up stages (docs/architecture/amd-graphics.md, "Order of bring-up and
     options"); amdgpu.stage=N stops after stage N. Stage 0 reads only
     configuration space and ACPI: the GPU's registers are not touched. }
   AmdStageIdentify = 0;

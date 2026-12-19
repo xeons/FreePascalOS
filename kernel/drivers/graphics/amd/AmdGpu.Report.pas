@@ -23,7 +23,7 @@
   MM_INDEX window, and a text of the registers the driver's first stage
   reads (the memory size, the firmware's mailboxes, where VRAM is, the
   display pipes the GOP lit), so the developer can write the next stages
-  for the user's own board (docs/Graphics.md, "Trying the AMD driver on
+  for the user's own board (docs/architecture/amd-graphics.md, "Trying the AMD driver on
   the real cards").
 
   Only reads: the register BAR is mapped for the reading and unmapped

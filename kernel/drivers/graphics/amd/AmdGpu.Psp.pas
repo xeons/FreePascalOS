@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD GPU's security processor, the PSP (docs/Graphics.md, "Firmware:
+  The AMD GPU's security processor, the PSP (docs/architecture/amd-graphics.md, "Firmware:
   the PSP loads it"), stage 4 of the bring-up: unless its secure OS
   already runs (C2PMSG_81 not zero), the bootloader is given the secure
   OS file's parts one by one (PSP 11: KDB, SPL, system driver, SOS; PSP

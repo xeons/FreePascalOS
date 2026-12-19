@@ -4,7 +4,7 @@
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md). The driver itself is in
-[docs/Graphics.md](../Graphics.md), "The AMD driver (amdgpu)".
+[docs/architecture/amd-graphics.md](amd-graphics.md).
 
 ## Two GPUs: what can stop the machine
 

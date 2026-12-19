@@ -42,7 +42,7 @@
 }
 
 {
-  A transcoder's timing registers as a KMS mode, and back (docs/Graphics.md,
+  A transcoder's timing registers as a KMS mode, and back (docs/architecture/intel-graphics.md,
   "Display takeover"). Each register holds two fields minus one: TRANS_HTOTAL
   the total (31:16) and the active pixels (15:0), TRANS_HSYNC the sync's
   end (31:16) and start (15:0), the same for the vertical ones; PIPESRC the

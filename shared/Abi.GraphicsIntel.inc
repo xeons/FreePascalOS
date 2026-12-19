@@ -51,7 +51,7 @@
 {
   The i915 driver's own ioctls (Linux's i915_drm.h): the driver range
   (DrmCommandBase + n) of an i915 node, the subset Mesa's iris and ANV use
-  on Gen12 (docs/Graphics.md, "The i915 interface served"). Included by
+  on Gen12 (docs/architecture/intel-graphics.md, "The i915 interface served"). Included by
   the unit Abi.Graphics.
 }
 const

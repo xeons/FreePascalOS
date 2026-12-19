@@ -43,7 +43,7 @@
 }
 
 {
-  GMBUS, the display's I2C controller (docs/Graphics.md, "Full
+  GMBUS, the display's I2C controller (docs/architecture/intel-graphics.md, "Full
   modesetting"): an HDMI port's EDID read over its DDC pins (the VBT's
   DDC pin is the GMBUS pin on display 12 and 13: 1-3 the combo ports,
   9-14 the Type-C ports), as an indexed read of address 50h at 100 kHz,

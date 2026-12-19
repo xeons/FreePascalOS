@@ -17,7 +17,7 @@
 }
 
 {
-  Modesetting behind intel.modeset=on (docs/Graphics.md, "Full
+  Modesetting behind intel.modeset=on (docs/architecture/intel-graphics.md, "Full
   modesetting"; off by default until it is proven on the hardware).
 
   At boot it probes what the full sequence will need and logs it: the

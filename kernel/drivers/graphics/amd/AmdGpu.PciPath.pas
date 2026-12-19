@@ -18,7 +18,7 @@
 
 {
   Whether an AMD GPU can be reached before anything touches its
-  registers (docs/Graphics.md, "A discrete GPU on a laptop"): the
+  registers (docs/architecture/amd-graphics.md, "A discrete GPU on a laptop"): the
   bridges between it and the host bridge (on a laptop's RX 7700S the
   root port 00:01.1 and the two ports of the Navi switch) found by
   their bus numbers, each with its memory decoding on, its link up and

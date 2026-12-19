@@ -41,7 +41,7 @@
 }
 
 {
-  An engine that stopped making progress (docs/Graphics.md, "Hangs"):
+  An engine that stopped making progress (docs/architecture/intel-graphics.md, "Hangs"):
   its state is logged (head, tail, active head, the execlist status, the
   error status, the instruction being parsed), it is asked to get ready
   (RING_RESET_CTL, 700 us), reset through its GDRST domain (twice, each

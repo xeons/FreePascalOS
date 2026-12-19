@@ -41,7 +41,7 @@
 }
 
 {
-  The global GTT of an Intel GPU (docs/Graphics.md, "GT: memory, engines,
+  The global GTT of an Intel GPU (docs/architecture/intel-graphics.md, "GT: memory, engines,
   submission"): the one address space the display and the engines'
   global state use. Its entries are the upper half of BAR 0, mapped
   uncached; a range allocator hands out GPU addresses (the firmware's

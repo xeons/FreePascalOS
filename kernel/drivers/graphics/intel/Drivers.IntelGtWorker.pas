@@ -17,7 +17,7 @@
 }
 
 {
-  The GT worker (docs/Graphics.md, "Submission"): the GT's own thread,
+  The GT worker (docs/architecture/intel-graphics.md, "Submission"): the GT's own thread,
   for what timers and interrupts find at dispatch level but must be done
   at passive level - an engine reset asked for (a preemption timeout, a
   CSB event that does not fit), the contexts an engine let go

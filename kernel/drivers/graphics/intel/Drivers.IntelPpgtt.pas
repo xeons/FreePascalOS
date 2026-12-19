@@ -41,7 +41,7 @@
 }
 
 {
-  A per-process GPU address space (docs/Graphics.md, "PPGTT"): 48 bits in
+  A per-process GPU address space (docs/architecture/intel-graphics.md, "PPGTT"): 48 bits in
   four levels of 512 entries (PML4, page directory pointers, page
   directories, page tables), each table one page of ordinary memory the
   GPU reads through the LLC. What nothing maps points at scratch tables

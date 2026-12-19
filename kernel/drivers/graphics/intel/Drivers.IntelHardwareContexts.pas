@@ -42,7 +42,7 @@
 }
 
 {
-  Hardware contexts (docs/Graphics.md, "GT: memory, engines, submission"):
+  Hardware contexts (docs/architecture/intel-graphics.md, "GT: memory, engines, submission"):
   for one GEM context on one engine, the logical ring context image (the
   per-process status page, the register state, the rest the engine saves)
   plus one page of the driver's (the context's breadcrumb: the seqno of

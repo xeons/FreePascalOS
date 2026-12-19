@@ -17,7 +17,7 @@
 }
 
 {
-  Starting the Intel GT (docs/Graphics.md, "Bring-up order", step 8), on a
+  Starting the Intel GT (docs/architecture/intel-graphics.md, "Bring-up order", step 8), on a
   thread of its own so nothing here holds the boot up: the GT is held
   awake (forcewake, for as long as it runs: RC6 waits for power
   management), its workarounds and MOCS tables written, the render and

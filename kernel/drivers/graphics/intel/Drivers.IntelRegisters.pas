@@ -46,7 +46,7 @@
 
 {
   The Gen12 registers outside the display engine the Intel driver uses
-  (docs/Graphics.md, "The Intel driver"): PCI configuration words, the
+  (docs/architecture/intel-graphics.md, "The Intel driver"): PCI configuration words, the
   master interrupt, forcewake, the GGTT's flush, the GT's interrupt
   identities. The display's are in Drivers.IntelDisplayRegisters.
 }

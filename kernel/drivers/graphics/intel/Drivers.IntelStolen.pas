@@ -18,7 +18,7 @@
 
 {
   The memory the firmware set aside for the Intel GPU, decoded from the
-  display controller's PCI configuration (docs/Graphics.md, "Bring-up
+  display controller's PCI configuration (docs/architecture/intel-graphics.md, "Bring-up
   order"): written from the descriptions of GGC (graphics control,
   offset 50h) and BDSM (base of data stolen memory, offset C0h on
   Gen11+) in Intel's datasheets; Linux reads them in GPL-only early

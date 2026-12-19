@@ -17,7 +17,7 @@
 }
 
 {
-  Which south bridge (PCH) sits beside the Intel GPU (docs/Graphics.md,
+  Which south bridge (PCH) sits beside the Intel GPU (docs/architecture/intel-graphics.md,
   "Bring-up order"): the hot-plug detection and the GMBUS pins of the
   display depend on it. It is the Intel ISA bridge (class 06h, subclass
   01h); Drivers.IntelPlatforms names its family.

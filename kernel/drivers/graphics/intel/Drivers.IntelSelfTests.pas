@@ -17,7 +17,7 @@
 }
 
 {
-  The GT's boot self tests (docs/Graphics.md, "Bring-up order", step 8),
+  The GT's boot self tests (docs/architecture/intel-graphics.md, "Bring-up order", step 8),
   run before an engine's scheduler starts so that a failure is seen in
   the log before any program submits:
 

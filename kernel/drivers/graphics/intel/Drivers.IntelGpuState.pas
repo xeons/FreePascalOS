@@ -17,7 +17,7 @@
 }
 
 {
-  The Intel driver's records (docs/Graphics.md, "The Intel driver"): the
+  The Intel driver's records (docs/architecture/intel-graphics.md, "The Intel driver"): the
   device with its registers, GGTT, video BIOS table and pipes, and the
   driver's side of a buffer object. The framework's device record is
   inside the driver's, so either reaches the other.

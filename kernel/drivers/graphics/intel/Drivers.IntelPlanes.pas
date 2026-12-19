@@ -44,7 +44,7 @@
 }
 
 {
-  The first universal plane and the cursor of a pipe (docs/Graphics.md,
+  The first universal plane and the cursor of a pipe (docs/architecture/intel-graphics.md,
   "Display"). A plane's registers are double-buffered: they take effect
   at the vblank after PLANE_SURF (CURBASE for the cursor) is written,
   which is written last. Writing them just before a vblank could split

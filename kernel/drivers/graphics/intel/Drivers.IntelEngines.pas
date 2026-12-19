@@ -43,7 +43,7 @@
 }
 
 {
-  The Intel engines (docs/Graphics.md, "Submission"): which the GT has
+  The Intel engines (docs/architecture/intel-graphics.md, "Submission"): which the GT has
   and where they are, and starting one for execlists - its hardware
   status page in the GGTT, legacy ring mode off, the ring unstopped,
   instruction errors and the user and context-switch interrupts

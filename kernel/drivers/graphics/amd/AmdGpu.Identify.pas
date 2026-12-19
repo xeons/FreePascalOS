@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD driver's first stage (docs/Graphics.md, "Order of bring-up and
+  The AMD driver's first stage (docs/architecture/amd-graphics.md, "Order of bring-up and
   options", step 1): what the GPU is, read without changing anything -
   the video BIOS, IP discovery and the versions of its blocks (which
   pick the generation's routines, or refuse a chip the driver has none

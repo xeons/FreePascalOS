@@ -17,7 +17,7 @@
 }
 
 {
-  Reading and writing an AMD GPU's registers (docs/Graphics.md, "The AMD
+  Reading and writing an AMD GPU's registers (docs/architecture/amd-graphics.md, "The AMD
   driver"): by dword offset in the register BAR, by IP block (the
   block's segment base from IP discovery plus the register's offset,
   Linux's SOC15_REG_OFFSET), VRAM through the MM_INDEX/MM_INDEX_HI/

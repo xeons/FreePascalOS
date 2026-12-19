@@ -44,7 +44,7 @@
 {
   The Gen12 engines' registers (each at its engine's base), the command
   streamer's instructions the driver writes into rings, the logical ring
-  context's layout and the hardware status page's slots (docs/Graphics.md,
+  context's layout and the hardware status page's slots (docs/architecture/intel-graphics.md,
   "GT: memory, engines, submission"). Pure constants.
 }
 unit Drivers.IntelEngineRegisters;

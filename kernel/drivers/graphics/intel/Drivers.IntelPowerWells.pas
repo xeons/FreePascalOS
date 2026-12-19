@@ -18,7 +18,7 @@
 
 {
   The display's power wells while the driver keeps the firmware's mode
-  (docs/Graphics.md, "Bring-up order"). Each well is on while anyone
+  (docs/architecture/intel-graphics.md, "Bring-up order"). Each well is on while anyone
   requests it: the firmware (PWR_WELL_CTL1 and the AUX and DDI firmware
   registers), the driver (CTL2 and its AUX and DDI twins) or a debugger.
   The firmware's requests may go away (its runtime services, the DMC),

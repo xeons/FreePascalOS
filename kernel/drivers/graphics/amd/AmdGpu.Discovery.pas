@@ -17,7 +17,7 @@
 }
 
 {
-  The AMD GPU's IP discovery binary (docs/Graphics.md, "Chip facts come
+  The AMD GPU's IP discovery binary (docs/architecture/amd-graphics.md, "Chip facts come
   from IP discovery"): what IP blocks the chip has, their versions and
   the base addresses of their register segments, which instances are
   harvested (fused off), and the GC table's shader engine counts and

@@ -18,7 +18,7 @@
 
 {
   What the platform's ACPI says about an AMD GPU's power, and what the
-  driver asks of it (docs/Graphics.md, "A discrete GPU on a laptop"):
+  driver asks of it (docs/architecture/amd-graphics.md, "A discrete GPU on a laptop"):
 
   - the GPU's and its root port's device nodes, with their power
     resources for D0 (_PR0) and D3hot (_PR3: the platform can cut the

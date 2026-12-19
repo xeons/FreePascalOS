@@ -18,7 +18,7 @@
 
 {
   The processor's window on an AMD GPU's VRAM before the memory manager
-  runs (docs/Graphics.md, "Memory: VRAM, the GART, GPU addresses"): the
+  runs (docs/architecture/amd-graphics.md, "Memory: VRAM, the GART, GPU addresses"): the
   start of BAR 0 mapped uncached, and an allocator that hands out pieces
   of it for what the bring-up needs before the GART exists (the PSP's
   buffers, ring and trusted memory region; the firmware copies). It

@@ -18,7 +18,7 @@
 
 {
   Host test of the AMD driver's pure logic (make amdgpu-logic-test,
-  docs/Graphics.md "The AMD driver", "Tests"): IP discovery and the chip
+  docs/architecture/amd-graphics.md "The AMD driver", "Tests"): IP discovery and the chip
   families (Navi 2x, 3x, 4x, Phoenix), the video BIOS's ATOM tables and
   the VFCT, the PCI path to a GPU (bridge windows, power and link),
   firmware names and headers (linux-firmware's own files from the folder

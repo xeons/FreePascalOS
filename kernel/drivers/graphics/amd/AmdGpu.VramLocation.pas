@@ -18,7 +18,7 @@
 
 {
   Where VRAM is in an AMD GPU's memory controller (MC) address space
-  (docs/Graphics.md, "Memory: VRAM, the GART, GPU addresses"), as the
+  (docs/architecture/amd-graphics.md, "Memory: VRAM, the GART, GPU addresses"), as the
   video BIOS set the MMHUB up: the MMHUB's registers for it per version
   (MMHUB 2.0 on Navi 2x, 3.0.0 on Navi 31 and 32, 3.0.2 on Navi 33 - the
   same registers at other offsets - 3.0.1 on Phoenix and 3.3 on Phoenix

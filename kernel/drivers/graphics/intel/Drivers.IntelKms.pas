@@ -17,7 +17,7 @@
 }
 
 {
-  The Intel driver's KMS (docs/Graphics.md, "Display"): the framework's
+  The Intel driver's KMS (docs/architecture/intel-graphics.md, "Display"): the framework's
   objects made of the pipes the firmware lit, and its atomic check and
   commit, damage, vblank and latch operations.
 

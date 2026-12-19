@@ -44,7 +44,7 @@
 }
 
 {
-  The display microcontroller's firmware file (docs/Graphics.md, "Bring-up
+  The display microcontroller's firmware file (docs/architecture/intel-graphics.md, "Bring-up
   order", step 4): a CSS header (its version), a package header listing
   the programs in it (the main DMC and, from package version 2, the pipe
   DMCs, each for a stepping or any: '*'), and each program's header (where

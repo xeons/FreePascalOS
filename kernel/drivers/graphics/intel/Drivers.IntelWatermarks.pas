@@ -44,7 +44,7 @@
 
 {
   Plane watermarks and the display buffer (DDB) for modesetting
-  (docs/Graphics.md, "Full modesetting"): how many 512-byte blocks of
+  (docs/architecture/intel-graphics.md, "Full modesetting"): how many 512-byte blocks of
   the DDB a linear plane needs at each latency level (the memory
   latencies pcode reports, in microseconds) for a mode, as PLANE_WM
   values, and a pipe's share of the DDB split between its primary plane

@@ -42,7 +42,7 @@
 }
 
 {
-  Forcewake (docs/Graphics.md, "GT: memory, engines, submission"): the
+  Forcewake (docs/architecture/intel-graphics.md, "GT: memory, engines, submission"): the
   GT's power domains (render, the GT's common part, each media box) sleep
   in RC6 and their registers read as zeros then; the driver holds them
   awake while it uses them. A domain is woken by setting the kernel's bit
