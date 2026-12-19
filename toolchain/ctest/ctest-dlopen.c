@@ -91,6 +91,38 @@ static void check_library_static_tls(void *plugin) {
 	CHECK(mine[0] == 8, "the thread's static TLS is not this thread's");
 }
 
+/* Runs a program and gives its exit status (-1: it did not run). */
+static int run_status(const char *path) {
+	pid_t child = fork();
+	if (child == 0) {
+		execl(path, path, (char *)NULL);
+		_exit(127);
+	}
+	int status = 0;
+	if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status))
+		return -1;
+	return WEXITSTATUS(status);
+}
+
+#define ORIGIN_PROGRAM "/usr/lib/ctest-origin/bin/ctest-origin"
+#define ORIGIN_LINK "/tmp/ctest-origin-link"
+
+/* $ORIGIN is the folder of the program's file, its start path's links
+   followed: started through a link elsewhere (as /usr/local/bin/java
+   starts the JDK's), ../lib is still found beside the real file. */
+static void check_origin_through_links(void) {
+	CHECK(run_status(ORIGIN_PROGRAM) == 0, "$ORIGIN: the program started by its own path");
+	unlink(ORIGIN_LINK);
+	CHECK(symlink(ORIGIN_PROGRAM, ORIGIN_LINK) == 0, "symlink: %s", strerror(errno));
+	CHECK(run_status(ORIGIN_LINK) == 0, "$ORIGIN: the program started through an absolute link");
+	char saved[4096];
+	if (getcwd(saved, sizeof(saved)) && chdir("/tmp") == 0) {
+		CHECK(run_status("./ctest-origin-link") == 0, "$ORIGIN: the program started through a relative path");
+		CHECK(chdir(saved) == 0, "chdir back");
+	}
+	unlink(ORIGIN_LINK);
+}
+
 void test_dlopen(void) {
 	void *plugin = dlopen("libctestplugin.so", RTLD_NOW);
 	CHECK(plugin != NULL, "dlopen: %s", dlerror());
@@ -108,4 +140,5 @@ void test_dlopen(void) {
 	check_library_static_tls(plugin);
 	CHECK(dlclose(plugin) == 0, "dlclose");
 	CHECK(dlopen("libnothere.so", RTLD_NOW) == NULL, "missing library");
+	check_origin_through_links();
 }

@@ -146,8 +146,17 @@ interpreter and nothing else: it neither relocates them, nor loads
 `DT_NEEDED` libraries, nor lays out TLS, nor collects initializers (it
 does all of that for Pascal programs, which have no PT_INTERP). The
 first thread starts at the interpreter's entry with the usual initial
-stack plus `AT_BASE`, `AT_RANDOM` (16 random bytes), `AT_EXECFN`,
-`AT_SECURE` and the user and group ids. mlibc's `ld.so` relocates
+stack plus `AT_BASE`, `AT_RANDOM` (16 random bytes), `AT_EXECFN` (the
+path it was started by, made absolute by spawn and exec, as Linux gives
+the path passed to execve; the kernel's own starts give their first
+argument), `AT_SECURE` and the user and group ids. The dynamic linker
+follows the symbolic links of `AT_EXECFN` for the program's `$ORIGIN`
+(patch 0023), as glibc takes it from `/proc/self/exe`: a program
+started through a link elsewhere (`/usr/local/bin/java` to the JDK's
+`bin/java`) finds `$ORIGIN/../lib` beside its real file. ctest's dlopen
+group runs `/usr/lib/ctest-origin/bin/ctest-origin` (its library only on
+`RUNPATH $ORIGIN/../lib`) by its path, through an absolute link and
+through a relative one. mlibc's `ld.so` relocates
 itself, maps `libc.so` and the other libraries from `/usr/lib` (and
 `LD_LIBRARY_PATH`) with `mmap` - reserving each library's span, then
 mapping its segments into it with `MAP_FIXED` - makes the static TLS

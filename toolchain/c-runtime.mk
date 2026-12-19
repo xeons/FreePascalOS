@@ -110,13 +110,19 @@ c-runtime-files:
 	$(C_CC) $(C_FLAGS) -static -o $(C_RUNTIME_OUTPUT)/bin/hello-static toolchain/ctest/hello.c
 	$(C_CC) $(C_FLAGS) -pthread -o $(C_RUNTIME_OUTPUT)/bin/ctest toolchain/ctest/ctest*.c -lm -ldl
 	$(C_CC) $(C_FLAGS) -o $(C_RUNTIME_OUTPUT)/bin/ctest-suid toolchain/ctest/suidhelper.c -ldl
+	@mkdir -p $(C_RUNTIME_OUTPUT)/lib/ctest-origin/bin $(C_RUNTIME_OUTPUT)/lib/ctest-origin/lib
+	$(C_CC) $(C_FLAGS) -fPIC -shared -o $(C_RUNTIME_OUTPUT)/lib/ctest-origin/lib/libctestorigin.so \
+		toolchain/ctest/originlib.c
+	$(C_CC) $(C_FLAGS) -o $(C_RUNTIME_OUTPUT)/lib/ctest-origin/bin/ctest-origin toolchain/ctest/originmain.c \
+		-L$(C_RUNTIME_OUTPUT)/lib/ctest-origin/lib -lctestorigin '-Wl,-rpath,$$ORIGIN/../lib'
 	@if [ -f $(C_SYSROOT)/usr/lib/libstdc++.so.6 ]; then \
 		echo "$(C_CXX) $(C_FLAGS) -pthread -o $(C_RUNTIME_OUTPUT)/bin/cxxtest toolchain/ctest/cxxtest.cpp"; \
 		$(C_CXX) $(C_FLAGS) -pthread -o $(C_RUNTIME_OUTPUT)/bin/cxxtest toolchain/ctest/cxxtest.cpp; \
 	fi
 	@if [ -x $(C_CLANG) ]; then $(MAKE) --no-print-directory c-runtime-clang-files; fi
 	$(C_STRIP) --strip-unneeded $(C_RUNTIME_OUTPUT)/bin/* $(C_RUNTIME_OUTPUT)/lib/libctestplugin.so \
-		$(C_RUNTIME_OUTPUT)/lib/libcinterop.so
+		$(C_RUNTIME_OUTPUT)/lib/libcinterop.so $(C_RUNTIME_OUTPUT)/lib/ctest-origin/bin/ctest-origin \
+		$(C_RUNTIME_OUTPUT)/lib/ctest-origin/lib/libctestorigin.so
 
 # The test programs built with Clang: the C suite linked by GNU ld, the
 # C++ test with libstdc++, and a static program linked by ld.lld.

@@ -136,6 +136,9 @@ begin
   Result := CopyFromUser(@Execution, ExecutionAddress, SizeOf(Execution));
   if Result = ErrorNone then
     Result := CopyStringFromUser(QWord(Execution.Path), @Request^.UserPath[0], ProcessPathCapacity);
+  { Absolute, for the new program's AT_EXECFN. }
+  if Result = ErrorNone then
+    Result := NormalizeUserPath(Caller, @Request^.UserPath[0], @Request^.UserPath[0], ProcessPathCapacity);
   if Result = ErrorNone then
     Result := TranslateUserPath(Caller, @Request^.UserPath[0], @Request^.KernelPath[0], ProcessPathCapacity);
   if Result = ErrorNone then
@@ -203,6 +206,7 @@ begin
     FillMemory(@Startup, SizeOf(Startup), 0);
     Startup.KernelPath := @Request^.KernelPath[0];
     Startup.Name := FileNameOf(@Request^.UserPath[0]);
+    Startup.ProgramPath := @Request^.UserPath[0];
     Startup.Arguments := Request^.Arguments.Items;
     Startup.ArgumentCount := Request^.Arguments.Count;
     Startup.Environment := Request^.Environment.Items;

@@ -243,7 +243,10 @@ begin
     Exit(Failure(ErrorAccessDenied));
 
   Caller := CurrentProcess;
-  Error := TranslateUserPath(Caller, @UserPath[0], @KernelPath[0], ProcessPathCapacity);
+  { Absolute, for the new program's AT_EXECFN. }
+  Error := NormalizeUserPath(Caller, @UserPath[0], @UserPath[0], ProcessPathCapacity);
+  if Error = ErrorNone then
+    Error := TranslateUserPath(Caller, @UserPath[0], @KernelPath[0], ProcessPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));
   InheritCredentials(Caller, Credentials);
@@ -302,6 +305,7 @@ begin
   Startup.KernelPath := KernelPath;
   Startup.ProgramFile := ProgramFile;
   Startup.Name := FileNameOf(UserPath);
+  Startup.ProgramPath := UserPath;
   Startup.Arguments := Arguments.Items;
   Startup.ArgumentCount := Arguments.Count;
   Startup.Environment := Environment.Items;

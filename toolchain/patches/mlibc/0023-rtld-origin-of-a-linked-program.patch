@@ -1,0 +1,93 @@
+diff -ru a/options/rtld/generic/main.cpp b/options/rtld/generic/main.cpp
+--- a/options/rtld/generic/main.cpp	2026-12-18 17:43:18.056786920 -0600
++++ b/options/rtld/generic/main.cpp	2026-12-18 18:11:51.091756811 -0600
+@@ -1,5 +1,6 @@
+ 
+ #include <elf.h>
++#include <string.h>
+ #include <link.h>
+ 
+ #include <frg/manual_box.hpp>
+@@ -359,6 +360,73 @@
+ } // namespace
+ 
+ #ifndef MLIBC_STATIC_BUILD
++// The path of the program's own file, as glibc takes it from
++// /proc/self/exe: the path it was started by (AT_EXECFN) with its
++// symbolic links followed, so that $ORIGIN is the folder the file is in
++// when the program is started through a link (bin/java to
++// lib/jvm/.../bin/java). A path that is not absolute, too long or with
++// too many links stays as it is.
++#ifndef MLIBC_STATIC_BUILD
++static frg::string<MemoryAllocator> programFilePath(const char *path) {
++	constexpr size_t capacity = 4096;
++	constexpr int maximumLinks = 40;
++	frg::string<MemoryAllocator> unresolved{getAllocator(), path};
++	size_t pathLength = strlen(path);
++	if (path[0] != '/' || pathLength >= capacity)
++		return unresolved;
++
++	char remaining[capacity], target[capacity], next[capacity], result[capacity];
++	memcpy(remaining, path, pathLength + 1);
++	size_t resultLength = 0;
++	size_t position = 0;
++	int links = 0;
++	while (remaining[position]) {
++		while (remaining[position] == '/')
++			position++;
++		if (!remaining[position])
++			break;
++		size_t start = position;
++		while (remaining[position] && remaining[position] != '/')
++			position++;
++		size_t nameLength = position - start;
++		if (nameLength == 1 && remaining[start] == '.')
++			continue;
++		if (nameLength == 2 && remaining[start] == '.' && remaining[start + 1] == '.') {
++			while (resultLength && result[resultLength - 1] != '/')
++				resultLength--;
++			if (resultLength)
++				resultLength--;
++			continue;
++		}
++		if (resultLength + 1 + nameLength >= capacity)
++			return unresolved;
++		size_t parentLength = resultLength;
++		result[resultLength++] = '/';
++		memcpy(result + resultLength, remaining + start, nameLength);
++		resultLength += nameLength;
++		result[resultLength] = '\0';
++
++		ssize_t targetLength = 0;
++		if (mlibc::sysdep<Readlink>(result, target, capacity - 1, &targetLength) || targetLength <= 0)
++			continue; // not a link
++		if (++links > maximumLinks)
++			return unresolved;
++		size_t restLength = strlen(remaining + position);
++		if (size_t(targetLength) + restLength >= capacity)
++			return unresolved;
++		memcpy(next, target, targetLength);
++		memcpy(next + targetLength, remaining + position, restLength + 1);
++		memcpy(remaining, next, targetLength + restLength + 1);
++		position = 0;
++		resultLength = target[0] == '/' ? 0 : parentLength;
++	}
++	if (!resultLength)
++		result[resultLength++] = '/';
++	result[resultLength] = '\0';
++	return frg::string<MemoryAllocator>{getAllocator(), result};
++}
++#endif
++
+ static constexpr uint64_t supportedDtFlags = DF_BIND_NOW;
+ static constexpr uint64_t supportedDtFlags1 = DF_1_NOW;
+ #endif
+@@ -648,7 +716,7 @@
+ 	// We inject the executable first such that it is the first entry in dl_iterate_phdr.
+ #ifndef MLIBC_STATIC_BUILD
+ 	executableSO = initialRepository->injectObjectFromPhdrs(execfn,
+-		frg::string<MemoryAllocator> { execfn, getAllocator() },
++		programFilePath(execfn),
+ 		phdr_pointer, phdr_entry_size, phdr_count, entry_pointer, 1);
+ #else
+ 	executableSO = initialRepository->injectStaticObject(execfn,

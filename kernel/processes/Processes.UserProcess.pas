@@ -58,6 +58,10 @@ type
       (the kernel's own starts, the initial program). }
     ProgramFile: POpenFile;
     Name: PChar;
+    { The absolute path it was started by, as its caller sees it: its
+      AT_EXECFN, which the dynamic linker follows the links of for
+      $ORIGIN. nil (the kernel's own starts): its first argument. }
+    ProgramPath: PChar;
     { Strings in kernel memory; copied onto the new process's stack. }
     Arguments: PPChar;
     ArgumentCount: Integer;
@@ -401,8 +405,10 @@ var
   end;
 
 begin
-  { AT_EXECFN: the name the program was started by. }
-  if Startup.ArgumentCount > 0 then
+  { AT_EXECFN: the path the program was started by. }
+  if Startup.ProgramPath <> nil then
+    ProgramName := Startup.ProgramPath
+  else if Startup.ArgumentCount > 0 then
     ProgramName := Startup.Arguments[0]
   else
     ProgramName := Startup.Name;

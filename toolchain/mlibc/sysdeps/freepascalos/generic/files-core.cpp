@@ -278,6 +278,20 @@ int Sysdeps<Seek>::operator()(int fd, off_t offset, int whence, off_t *new_offse
 	return fpos::call_into(new_offset, FPOS_CALL_SEEK, fd, offset, whence);
 }
 
+#if defined(MLIBC_BUILDING_RTLD) && !defined(MLIBC_STATIC_BUILD)
+// The dynamic linker's readlink, for an absolute path only (it follows
+// the links of the path the program was started by; directories.cpp has
+// libc's, relative to the working folder, which a static program's
+// libc.a holds alone).
+int Sysdeps<Readlink>::operator()(const char *path, void *buffer, size_t max_size, ssize_t *length) {
+	long result = fpos::call(FPOS_CALL_READ_SYMBOLIC_LINK, path, buffer, max_size);
+	if (int e = fpos::error_of(result))
+		return e;
+	*length = (ssize_t)result;
+	return 0;
+}
+#endif
+
 int Sysdeps<Close>::operator()(int fd) {
 #ifndef MLIBC_BUILDING_RTLD
 	fpos::forget_descriptor(fd);
