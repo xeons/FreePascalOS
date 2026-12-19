@@ -36,6 +36,12 @@
   - a boot mouse (03/01/02) whose descriptor is of no use: the boot
     protocol's 3-byte reports.
 
+  Consumer and system control reports (volume, media, brightness,
+  sleep, the airplane mode key) go to the interface's control keys
+  (Drivers.UsbControlKeys), found in the descriptor by
+  Drivers.HidControlReports: an interface with only those (a receiver's
+  or a keyboard's second interface) is driven for them alone.
+
   A keyboard's lock lights go out as its output report (SET_REPORT,
   report type output): the boot protocol's one byte, or the report the
   descriptor gives the LED page's usages; a keyboard in the report
@@ -66,6 +72,8 @@ uses
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Drivers.HidReports,
+  Drivers.HidControlReports,
+  Drivers.UsbControlKeys,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
   Drivers.UsbPointer,
@@ -97,6 +105,8 @@ type
     Description: THidDescription;
     Keyboard: PUsbKeyboard;
     Pointer: PUsbPointer;
+    Controls: THidControlLayout;
+    ControlKeys: PUsbControlKeys;
     HasLights: Boolean;
     Lights: THidLightsLayout;
   end;
@@ -114,6 +124,8 @@ begin
     HandleUsbKeyboardReport(Hid^.Keyboard, Boot);
   if (HidTargetPointer in Targets) and (Hid^.Pointer <> nil) then
     HandleUsbPointerReport(Hid^.Pointer, Data, Length);
+  if Hid^.ControlKeys <> nil then
+    HandleUsbControlReport(Hid^.ControlKeys, Data, Length);
 end;
 
 procedure HandleReport(Device: PUsbDevice; Data: PByte; Length: LongWord; Context: Pointer);
@@ -186,7 +198,7 @@ begin
       Protocol := BootProtocol;
     UsbControlTransfer(Hid^.Usb, ClassRequestToInterface, RequestSetProtocol, Protocol, Hid^.InterfaceNumber, nil, 0);
   end;
-  if Hid^.Keyboard <> nil then
+  if (Hid^.Keyboard <> nil) or (Hid^.ControlKeys <> nil) then
     UsbControlTransfer(Hid^.Usb, ClassRequestToInterface, RequestSetIdle, 0, Hid^.InterfaceNumber, nil, 0);
 end;
 
@@ -201,6 +213,7 @@ begin
     ResetUsbKeyboard(Hid^.Keyboard);
   if Hid^.Pointer <> nil then
     ResetUsbPointer(Hid^.Pointer);
+  ReleaseUsbControlKeys(Hid^.ControlKeys);
   ChooseProtocol(Hid);
 end;
 
@@ -215,8 +228,10 @@ begin
     StopUsbKeyboard(Hid^.Keyboard);
   if Hid^.Pointer <> nil then
     StopUsbPointer(Hid^.Pointer);
+  StopUsbControlKeys(Hid^.ControlKeys);
   Hid^.Keyboard := nil;
   Hid^.Pointer := nil;
+  Hid^.ControlKeys := nil;
 end;
 
 { The interface's report descriptor, parsed. Asked for after SET_IDLE
@@ -224,7 +239,7 @@ end;
   ReportDescriptorAttempts times: a device that has just been
   configured may not answer the first request. }
 function ReadReportDescriptor(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo;
-  out Description: THidDescription): Boolean;
+  out Description: THidDescription; out Controls: THidControlLayout): Boolean;
 var
   Length: Word;
   Descriptor: PByte;
@@ -232,6 +247,7 @@ var
   Read: Boolean;
 begin
   ZeroMemory(@Description, SizeOf(Description));
+  ZeroMemory(@Controls, SizeOf(Controls));
   Length := UsbInterface^.HidReportLength;
   if (Length = 0) or (Length > MaximumReportDescriptor) then
     Exit(False);
@@ -248,6 +264,8 @@ begin
     Inc(Attempt);
   end;
   Result := Read and ParseHidDescription(Descriptor, Length, Description);
+  if Read then
+    ParseHidControls(Descriptor, Length, Controls);
   FreeKernelMemory(Descriptor);
 end;
 
@@ -271,9 +289,11 @@ begin
           Hid^.Keyboard := CreateUsbKeyboard;
         if Hid^.Description.HasPointer then
           Hid^.Pointer := CreateUsbPointer(Hid^.Description.PointerLayout);
+        if Hid^.Controls.FieldCount > 0 then
+          Hid^.ControlKeys := CreateUsbControlKeys(Hid^.Controls);
       end;
   end;
-  Result := (Hid^.Keyboard <> nil) or (Hid^.Pointer <> nil);
+  Result := (Hid^.Keyboard <> nil) or (Hid^.Pointer <> nil) or (Hid^.ControlKeys <> nil);
 end;
 
 { --- Log ------------------------------------------------------------------------ }
@@ -299,6 +319,34 @@ begin
   end
   else
     DebugWrite(' yes');
+end;
+
+{ The reports holding control keys (media, system, radio). }
+procedure WriteControlUse(Hid: PHidInterface);
+var
+  Index: Integer;
+  Previous: Integer;
+begin
+  DebugWrite(', control keys');
+  if Hid^.ControlKeys = nil then
+  begin
+    DebugWrite(' none');
+    Exit;
+  end;
+  if not Hid^.Controls.UsesReportIds then
+  begin
+    DebugWrite(' yes');
+    Exit;
+  end;
+  DebugWrite(' report');
+  Previous := -1;
+  for Index := 0 to Hid^.Controls.FieldCount - 1 do
+    if Hid^.Controls.Fields[Index].ReportId <> Previous then
+    begin
+      Previous := Hid^.Controls.Fields[Index].ReportId;
+      DebugWrite(' ');
+      DebugWriteDecimal(Previous);
+    end;
 end;
 
 { How the interface is driven: the protocol, and with report ids which
@@ -330,6 +378,7 @@ begin
       DebugWrite(', ');
       WriteReportUse('pointer', Hid^.Pointer <> nil, Hid^.Description.PointerLayout.ReportId,
         Hid^.Description.UsesReportIds);
+      WriteControlUse(Hid);
       DebugWriteLine('');
     end;
   end;
@@ -351,6 +400,7 @@ var
   Hid: PHidInterface;
   Endpoint: TUsbEndpointInfo;
   Description: THidDescription;
+  Controls: THidControlLayout;
   Parsed: Boolean;
   Mode: THidInterfaceMode;
 begin
@@ -358,8 +408,11 @@ begin
   if (UsbInterface^.InterfaceClass <> UsbClassHid) or
      not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, True, Endpoint) then
     Exit;
-  Parsed := ReadReportDescriptor(Usb, UsbInterface, Description);
+  Parsed := ReadReportDescriptor(Usb, UsbInterface, Description, Controls);
   Mode := ChooseHidMode(UsbInterface^.Subclass, UsbInterface^.Protocol, Parsed, Description);
+  { Only control keys (a media key interface): its reports. }
+  if (Mode = HidModeNone) and (Controls.FieldCount > 0) then
+    Mode := HidModeReports;
   if Mode = HidModeNone then
   begin
     if Parsed then
@@ -376,6 +429,7 @@ begin
   Hid^.IsBootInterface := UsbInterface^.Subclass = UsbSubclassHidBoot;
   Hid^.Mode := Mode;
   Hid^.Description := Description;
+  Hid^.Controls := Controls;
   if not CreateConsumers(Hid) then
   begin
     WriteNotTaken(Usb, UsbInterface^.Number, 'HID left alone: too many keyboards or pointers');

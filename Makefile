@@ -1452,9 +1452,10 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.XhciTransfers.pas kernel/drivers/usb/Drivers.UsbTopology.pas \
 		kernel/drivers/usb/Drivers.UsbHubDescriptors.pas kernel/drivers/usb/Drivers.XhciProtocols.pas \
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
+		kernel/drivers/usb/Drivers.HidControlReports.pas shared/Abi.SystemCalls.inc \
 		shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)

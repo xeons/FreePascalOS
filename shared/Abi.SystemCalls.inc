@@ -4074,6 +4074,36 @@ const
   InputWheelHorizontal = 1;
 
   KeyCodeExtended = $100;
+  { A keyboard's media and system keys (USB HID consumer and system
+    controls, Drivers.HidControlReports), as the set 1 codes a PS/2
+    keyboard's multimedia keys send after E0. }
+  KeyCodeMute = $20 or KeyCodeExtended;
+  KeyCodeVolumeDown = $2E or KeyCodeExtended;
+  KeyCodeVolumeUp = $30 or KeyCodeExtended;
+  KeyCodePlayPause = $22 or KeyCodeExtended;
+  KeyCodeStopMedia = $24 or KeyCodeExtended;
+  KeyCodePreviousTrack = $10 or KeyCodeExtended;
+  KeyCodeNextTrack = $19 or KeyCodeExtended;
+  KeyCodeCalculator = $21 or KeyCodeExtended;
+  KeyCodeBrowserHome = $32 or KeyCodeExtended;
+  KeyCodeBrowserSearch = $65 or KeyCodeExtended;
+  KeyCodeBrowserFavorites = $66 or KeyCodeExtended;
+  KeyCodeBrowserRefresh = $67 or KeyCodeExtended;
+  KeyCodeBrowserStop = $68 or KeyCodeExtended;
+  KeyCodeBrowserForward = $69 or KeyCodeExtended;
+  KeyCodeBrowserBack = $6A or KeyCodeExtended;
+  KeyCodeMyComputer = $6B or KeyCodeExtended;
+  KeyCodeMail = $6C or KeyCodeExtended;
+  KeyCodeMediaSelect = $6D or KeyCodeExtended;
+  KeyCodePower = $5E or KeyCodeExtended;
+  KeyCodeSleep = $5F or KeyCodeExtended;
+  KeyCodeWake = $63 or KeyCodeExtended;
+  { Keys set 1 has no code for: past every scan code. }
+  KeyCodeNoScanCode = $200;
+  KeyCodeBrightnessDown = KeyCodeNoScanCode + 1;
+  KeyCodeBrightnessUp = KeyCodeNoScanCode + 2;
+  { The wireless radio button (airplane mode). }
+  KeyCodeAirplaneMode = KeyCodeNoScanCode + 3;
   ButtonLeft = 1;
   ButtonRight = 2;
   ButtonMiddle = 3;
