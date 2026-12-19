@@ -27,9 +27,9 @@ interface
 
 const
   SystemVersionMajor = 0;
-  SystemVersionMinor = 7;
+  SystemVersionMinor = 8;
   SystemVersionPatch = 0;
-  SystemVersionText = '0.7.0';
+  SystemVersionText = '0.8.0';
 
 implementation
 
