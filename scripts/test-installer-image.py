@@ -201,8 +201,11 @@ class Machine:
 
     def output_of(self, command, marker, seconds=20):
         start = len(self.received)
-        self.type(command + '; echo ' + marker + ' DONE\r')
-        self.wait_for(marker + ' DONE', seconds, start + len(command) + 20)
+        # The marker is put together when it is printed, so the echo of
+        # what was typed (redrawn when kernel lines land in it) does not
+        # match it.
+        self.type(command + '; d=DONE; echo ' + marker + ' $d\r')
+        self.wait_for(marker + ' DONE', seconds, start)
         return bytes(self.received[start:])
 
     def finish(self):
@@ -270,7 +273,7 @@ if booted:
     check('the system volume is the live one (FPOSLIVE), the internal disk not among the volumes',
           re.search(rb'FPOSLIVE +ext4 .* system', volumes) is not None and b'INTERNAL' not in volumes)
     check('a file written on the live system reads back',
-          b'written in memory' in machine.output_of('echo written in memory > /home/live/note.txt; '
+          b'written in memory' in machine.output_of('w=memory; echo written in $w > /home/live/note.txt; '
                                                     'sync; cat /home/live/note.txt', 'NOTE'))
     check('the package cache and its index are there',
           b'INDEX' in machine.output_of('ls /var/cache/installer/packages', 'PACKAGES') or
