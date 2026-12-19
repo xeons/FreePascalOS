@@ -75,6 +75,7 @@ uses
   Sys.Information,
   Sys.FileWatches,
   Sys.Volumes,
+  Sys.Disks,
   Sys.Mounts,
   Sys.MountTable,
   Sys.MountAll,
