@@ -152,6 +152,9 @@ type
     WriteRefusal: LongWord;
     { A writable mount marked the volume as in use on disk. }
     MarkedInUse: Boolean;
+    { A sync marked it unmounted again (all written): the next change
+      marks it in use first. }
+    MarkedCleanBySync: Boolean;
     NextAllocationHint: LongWord;
   end;
 

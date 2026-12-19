@@ -592,6 +592,14 @@ begin
   Inc(Hfs^.ChangeDepth);
   if (Hfs^.ChangeDepth = 1) and (Hfs^.Journal <> nil) then
     Hfs^.InTransaction := True;
+  { The volume a sync left marked unmounted is in use again. }
+  if (Hfs^.ChangeDepth = 1) and Hfs^.MarkedCleanBySync then
+  begin
+    Hfs^.Header.Attributes := BigEndian32(BigEndian32(Hfs^.Header.Attributes) and
+      not LongWord(VolumeUnmountedBit));
+    Hfs^.HeaderChanged := True;
+    Hfs^.MarkedCleanBySync := False;
+  end;
 end;
 
 function FinishChange(Volume: PVolume; Status: TFileSystemStatus): TFileSystemStatus;

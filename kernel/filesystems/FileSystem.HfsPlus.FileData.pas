@@ -227,11 +227,24 @@ begin
   Result := FinishChange(Node^.Volume, SetSize(Node, NewSize));
 end;
 
+procedure SetMountedState(Volume: PVolume; InUse: Boolean); forward;
+
+{ Writes everything out and, on a volume marked in use, marks it
+  unmounted (as NTFS's sync marks its volume clean), so a system that
+  stops without unmounting leaves it clean; the next change marks it in
+  use again (BeginChange). }
 function HfsSync(Volume: PVolume): TFileSystemStatus;
+var
+  Hfs: PHfsVolume;
 begin
+  Hfs := HfsDataOf(Volume);
   BeginChange(Volume);
-  HfsDataOf(Volume)^.HeaderChanged := True;
+  Hfs^.HeaderChanged := True;
+  if Hfs^.MarkedInUse then
+    SetMountedState(Volume, False);
   Result := FinishChange(Volume, StatusSuccess);
+  if Hfs^.MarkedInUse and (Result = StatusSuccess) then
+    Hfs^.MarkedCleanBySync := True;
   if (Result = StatusSuccess) and not WriteAlternateHeaders(Volume) then
     Result := StatusIoError;
   if (Result = StatusSuccess) and not FlushCachedDevice(Volume^.Device) then
@@ -331,6 +344,7 @@ begin
     WriteAlternateHeaders(Volume);
   FlushCachedDevice(Volume^.Device);
   Hfs^.MarkedInUse := False;
+  Hfs^.MarkedCleanBySync := False;
 end;
 
 procedure HfsUnmountNodes(Volume: PVolume);
