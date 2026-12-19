@@ -283,14 +283,19 @@ end;
 procedure SetTouchpadMode(Hid: PI2cHidDevice; constref Layout: TTouchpadLayout);
 var
   NoFeature: TTouchpadFeature;
+  ModeSet: Boolean;
 begin
   FillMemory(@NoFeature, SizeOf(NoFeature), 0);
+  { Set before the message is begun: a message holds the log's lock at
+    the highest level, where the I2C transfer may not wait. }
+  ModeSet := Layout.InputMode.Present and
+    SetFeature(Hid, Layout, Layout.InputMode, InputModeMultiTouch, NoFeature, 0);
   DebugBeginMessage;
   DebugWriteTag('touchpad');
   DebugWrite(@Hid^.Device^.Path[0]);
   if not Layout.InputMode.Present then
     DebugWriteLine(': no Input Mode feature: the device is taken as it reports')
-  else if SetFeature(Hid, Layout, Layout.InputMode, InputModeMultiTouch, NoFeature, 0) then
+  else if ModeSet then
   begin
     DebugWrite(': input mode set to multi-touch (feature report ');
     DebugWriteDecimal(Layout.InputMode.ReportId);
