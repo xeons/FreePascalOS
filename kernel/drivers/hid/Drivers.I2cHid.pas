@@ -1,0 +1,246 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  HID over I2C devices (ACPI PNP0C50): laptop touchpads (the Framework
+  Laptop 16's PixArt one, 093A:0274), touch screens, some keyboards.
+
+  Each device the namespace describes with an I2cSerialBus gets a thread
+  of its own (the bring-up waits a lot, and the interpreter wants a
+  large stack), which:
+
+    1. finds its bus (Io.I2cBuses) and has it set up for the device's
+       speed; powers the device up (_PS0);
+    2. asks _DSM (Firmware.AcpiDeviceFunctions) where the HID descriptor
+       is, and reads it;
+    3. connects its attention line: the GpioInt (Io.GpioControllers) or
+       an edge interrupt of the interrupt controller's; without either
+       the device is read every 10 ms;
+    4. powers it on, resets it (the reset ends with an input of length
+       0, waited for up to a second) and powers it on again;
+    5. reads and parses its report descriptor: a precision touchpad
+       (Drivers.HidDigitizer) is switched to multi-touch reports (Input
+       Mode 3, surface and button reporting on) and its frames go to
+       Drivers.Touchpad; a mouse goes to the pointer driver
+       Drivers.UsbPointer (it is HID, whatever the transport);
+    6. then reads an input whenever the line says there is one (a level
+       line: until the device lets it go, then it is unmasked again),
+       and checks the line every few milliseconds as well, so an
+       interrupt that never comes only slows it down.
+
+  Everything is logged under [i2c-hid] and [touchpad]: the only feedback
+  from a real laptop is its boot log.
+}
+unit Drivers.I2cHid;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+{ Binds every PNP0C50 device and starts its thread; returns how many. }
+function InitializeI2cHidDevices: Integer;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Kernel.Events,
+  Kernel.Threads,
+  Kernel.DeferredCalls,
+  Kernel.Scheduler,
+  Kernel.Arch.TrapFrame,
+  Processes.Thread,
+  Memory.KernelHeap,
+  Firmware.AmlNamespace,
+  Firmware.AcpiConnections,
+  Firmware.AcpiDeviceFunctions,
+  Firmware.AcpiProperties,
+  Io.AcpiNamespace,
+  Io.PlatformDevices,
+  Io.PlatformConnections,
+  Io.I2cBuses,
+  Io.GpioControllers,
+  Drivers.I2cHidProtocol,
+  Drivers.I2cHidDevice,
+  Drivers.I2cHidSetup,
+  Debug.Output;
+
+const
+  ThreadStackSize = 256 * 1024;
+  ThreadPriority = 16;
+  PollMilliseconds = 10;
+  { Checking a GPIO line between interrupts. }
+  LineCheckMilliseconds = 8;
+  MaximumReadsPerAttention = 16;
+  MaximumLoggedFailures = 5;
+
+procedure Say(Hid: PI2cHidDevice; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('i2c-hid');
+  DebugWrite(@Hid^.Device^.Path[0]);
+  DebugWrite(': ');
+  DebugWriteLine(Text);
+  DebugEndMessage;
+end;
+
+procedure SayResult(Hid: PI2cHidDevice; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('i2c-hid');
+  DebugWrite(@Hid^.Device^.Path[0]);
+  DebugWrite(': FAILED: ');
+  DebugWrite(Text);
+  DebugWrite(' (');
+  DebugWrite(I2cResultText(Hid^.LastResult));
+  DebugWriteLine(')');
+  DebugEndMessage;
+end;
+
+{ --- The device's thread ------------------------------------------------------------ }
+
+procedure ServeInputs(Hid: PI2cHidDevice; var Consumers: THidConsumers; var Failures: LongWord);
+var
+  Reads: Integer;
+begin
+  Reads := 0;
+  while (Reads < MaximumReadsPerAttention) and HidAttentionAsserted(Hid) do
+  begin
+    Inc(Reads);
+    if not ReadHidInput(Hid) then
+    begin
+      Inc(Failures);
+      if Failures <= MaximumLoggedFailures then
+        SayResult(Hid, 'reading an input');
+      Break;
+    end;
+    if not DispatchHidInput(Hid, Consumers) then
+      Break;
+    { A polled device is read once a period. }
+    if Hid^.Attention <> AttentionGpio then
+      Break;
+  end;
+  RearmHidAttention(Hid);
+end;
+
+procedure RunI2cHidDevice(Context: Pointer);
+var
+  Hid: PI2cHidDevice;
+  Consumers: THidConsumers;
+  Failures: LongWord;
+  Wait: QWord;
+begin
+  Hid := PI2cHidDevice(Context);
+  FillMemory(@Consumers, SizeOf(Consumers), 0);
+  if not BringUpHidDevice(Hid, Consumers) then
+    Exit;
+  Failures := 0;
+  repeat
+    if Hid^.Attention = AttentionPolled then
+      Wait := PollMilliseconds
+    else
+      Wait := LineCheckMilliseconds;
+    WaitForEventWithOptions(Hid^.Attended, Wait, False);
+    ResetEvent(Hid^.Attended);
+    ServeInputs(Hid, Consumers, Failures);
+  until False;
+end;
+
+{ --- Binding --------------------------------------------------------------------- }
+
+function SerialBusOf(Device: PPlatformDevice): PAcpiSerialBusConnection;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Device^.Resources.SerialBusCount - 1 do
+    if Device^.Resources.SerialBuses[Index].BusType = SerialBusI2c then
+      Exit(@Device^.Resources.SerialBuses[Index]);
+  Result := nil;
+end;
+
+procedure ReportFound(Hid: PI2cHidDevice; Connection: PAcpiSerialBusConnection);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('i2c-hid');
+  DebugWrite(@Hid^.Device^.Path[0]);
+  DebugWrite(' (');
+  DebugWrite(@Hid^.Device^.HardwareId[0]);
+  DebugWrite('): on ');
+  DebugWrite(@Connection^.Source[0]);
+  DebugWrite(' at address 0x');
+  DebugWriteHex(Connection^.Address, 2);
+  DebugWrite(', ');
+  DebugWriteDecimal(Connection^.Speed);
+  DebugWrite(' Hz');
+  if Connection^.TenBitAddressing then
+    DebugWrite(' (ten-bit address: not supported)');
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+function ProbeI2cHid(Device: PPlatformDevice): Boolean;
+var
+  Hid: PI2cHidDevice;
+  Connection: PAcpiSerialBusConnection;
+begin
+  Result := False;
+  Connection := SerialBusOf(Device);
+  if Connection = nil then
+    Exit;
+  Hid := PI2cHidDevice(AllocateZeroedKernelMemory(SizeOf(TI2cHidDevice)));
+  if Hid = nil then
+    Exit;
+  Hid^.Device := Device;
+  Hid^.Address := Connection^.Address;
+  Hid^.Speed := Connection^.Speed;
+  if Hid^.Speed = 0 then
+    Hid^.Speed := I2cFastSpeed;
+  InitializeHidAttention(Hid);
+  ReportFound(Hid, Connection);
+  if Connection^.TenBitAddressing then
+  begin
+    FreeKernelMemory(Hid);
+    Exit;
+  end;
+  Hid^.Bus := FindI2cBus(Device, @Connection^.Source[0]);
+  if Hid^.Bus = nil then
+  begin
+    Say(Hid, 'FAILED: its I2C controller has no driver (not an AMD DesignWare one?)');
+    FreeKernelMemory(Hid);
+    Exit;
+  end;
+  if CreateSystemThread(@RunI2cHidDevice, Hid, ThreadPriority, 'I2cHid', False, ThreadStackSize) = nil then
+  begin
+    Say(Hid, 'FAILED: no thread');
+    FreeKernelMemory(Hid);
+    Exit;
+  end;
+  Result := True;
+end;
+
+const
+  I2cHidIds: array[0..2] of PChar = ('PNP0C50', 'ACPI0C50', nil);
+  I2cHidDriver: TPlatformDriver = (Name: 'i2c-hid'; Ids: @I2cHidIds[0]; Probe: @ProbeI2cHid);
+
+function InitializeI2cHidDevices: Integer;
+begin
+  Result := BindPlatformDriver(I2cHidDriver);
+end;
+
+end.

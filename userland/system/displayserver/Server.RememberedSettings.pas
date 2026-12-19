@@ -26,6 +26,8 @@
     Mouse/...          the system's mouse settings (Windowing.MouseSettings)
     Keyboard/...       the system's keyboard layout and repeat
                        (Windowing.KeyboardSettings)
+    Touchpad/...       the system's touchpad settings
+                       (Windowing.TouchpadSettings)
 
   A display's mode and scale belong to the machine - the screen in front
   of it, whoever logs in - so they are the system's, and the server (which
@@ -67,6 +69,8 @@ uses
   Sys.Streams,
   Configuration.Locations,
   Windowing.MouseSettings,
+  Windowing.TouchpadSettings,
+  Server.Input,
   Configuration.KeyboardSettings,
   Sys.Keyboard,
   Server.Modes,
@@ -132,6 +136,7 @@ begin
   Server.MouseSettings.ChangeMouseSettings(Mouse.Speed, Mouse.Acceleration, Mouse.LeftHanded);
   Keyboard := RememberedKeyboardSettings(Store);
   Server.KeyboardSettings.ChangeKeyboardSettings(Keyboard);
+  ApplyTouchpadSettings(RememberedTouchpadSettings(Store));
   Store.Free;
 end;
 

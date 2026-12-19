@@ -96,7 +96,8 @@ uses
   Server.WindowMoves,
   Server.WindowSettings,
   Server.Responsiveness,
-  Server.TitleButtons;
+  Server.TitleButtons,
+  Server.Touchpad;
 
 const
   Usage: PChar = 'Usage: displayserver [--check-moves]'#10 +
@@ -202,12 +203,13 @@ begin
     end;
     ClientsEnd := Count;
     AddSettingsHandles(Handles, Count);
-    Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SettingsWaitTime,
-      ResponsivenessWaitTime), TitleButtonFadeWaitTime));
+    Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(SettingsWaitTime,
+      ResponsivenessWaitTime), TitleButtonFadeWaitTime), TouchpadWaitTime));
     if (Ready >= 0) and (Ready < Count) then
       ServeReadyHandles(Slice(Handles, Count), LongInt(Ready), ClientsEnd, Count)
     else if Ready = -ErrorInterrupted then
       Break;
+    StepTouchpadTimers;
     DeliverSettingsChanges;
     CheckClientsResponding;
     TellShellAboutWindows;

@@ -1,0 +1,167 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  I2C buses: the controllers (Drivers.DesignWareI2c) and the devices on
+  them, which an I2cSerialBus resource places: the controller's path,
+  the device's address and the bus speed it wants.
+
+  A controller registers its bus with two routines: Prepare, run once
+  before the first transfer (the timing for a speed: a controller with
+  no device on it is never touched), and Transfer: a write, a read or a
+  write then a read with a repeated start between (a register's address
+  then its contents), at one address. Transfers on a bus take turns (a
+  mutex), so several drivers may share it; they wait, so they are made
+  from threads.
+}
+unit Io.I2cBuses;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Kernel.Mutex,
+  Io.PlatformDevices;
+
+const
+  MaximumI2cBuses = 8;
+  I2cStandardSpeed = 100000;
+  I2cFastSpeed = 400000;
+  I2cFastPlusSpeed = 1000000;
+
+type
+  TI2cResult = (
+    I2cDone,
+    { Nobody answered at the address. }
+    I2cNoAnswer,
+    { The device refused a byte written. }
+    I2cDataRefused,
+    { Another controller won the bus. }
+    I2cArbitrationLost,
+    I2cTimedOut,
+    { Anything else the controller reported. }
+    I2cFailed,
+    I2cBadRequest);
+
+  PI2cBus = ^TI2cBus;
+
+  { Speed: hertz. }
+  TI2cPrepareRoutine = function(Bus: PI2cBus; Speed: LongWord): Boolean;
+  TI2cTransferRoutine = function(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord;
+    ReadData: PByte; ReadLength: LongWord): TI2cResult;
+
+  TI2cBus = record
+    Name: PChar;
+    Device: PPlatformDevice;
+    Prepare: TI2cPrepareRoutine;
+    Transfer: TI2cTransferRoutine;
+    Context: Pointer;
+    { Taken around each transfer. }
+    Turn: TMutex;
+    IsPrepared: Boolean;
+    PreparedSpeed: LongWord;
+    Transfers: QWord;
+    Failures: QWord;
+  end;
+
+procedure RegisterI2cBus(Bus: PI2cBus);
+{ The bus registered for Device's I2cSerialBus Source, or nil. }
+function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;
+{ Brings the bus up for Speed (once: later calls keep the first speed);
+  False if the controller could not be. }
+function PrepareI2cBus(Bus: PI2cBus; Speed: LongWord): Boolean;
+{ WriteLength bytes then (repeated start) ReadLength bytes at Address;
+  either may be 0. Threads only. }
+function I2cTransfer(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord; ReadData: PByte;
+  ReadLength: LongWord): TI2cResult;
+function I2cResultText(Outcome: TI2cResult): PChar;
+
+implementation
+
+uses
+  Io.PlatformConnections;
+
+var
+  Buses: array[0..MaximumI2cBuses - 1] of PI2cBus;
+  BusCount: Integer;
+
+procedure RegisterI2cBus(Bus: PI2cBus);
+begin
+  if BusCount >= MaximumI2cBuses then
+    Exit;
+  InitializeMutex(Bus^.Turn);
+  Buses[BusCount] := Bus;
+  Inc(BusCount);
+end;
+
+function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;
+var
+  Target: PPlatformDevice;
+  Index: Integer;
+begin
+  Result := nil;
+  Target := FindConnectedPlatformDevice(Device, Source);
+  if Target = nil then
+    Exit;
+  for Index := 0 to BusCount - 1 do
+    if Buses[Index]^.Device = Target then
+      Exit(Buses[Index]);
+end;
+
+function PrepareI2cBus(Bus: PI2cBus; Speed: LongWord): Boolean;
+begin
+  AcquireMutex(Bus^.Turn);
+  if not Bus^.IsPrepared then
+  begin
+    Bus^.IsPrepared := Bus^.Prepare(Bus, Speed);
+    if Bus^.IsPrepared then
+      Bus^.PreparedSpeed := Speed;
+  end;
+  Result := Bus^.IsPrepared;
+  ReleaseMutex(Bus^.Turn);
+end;
+
+function I2cTransfer(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord; ReadData: PByte;
+  ReadLength: LongWord): TI2cResult;
+begin
+  if (Bus = nil) or not Bus^.IsPrepared or ((WriteLength = 0) and (ReadLength = 0)) then
+    Exit(I2cBadRequest);
+  AcquireMutex(Bus^.Turn);
+  Result := Bus^.Transfer(Bus, Address, WriteData, WriteLength, ReadData, ReadLength);
+  Inc(Bus^.Transfers);
+  if Result <> I2cDone then
+    Inc(Bus^.Failures);
+  ReleaseMutex(Bus^.Turn);
+end;
+
+function I2cResultText(Outcome: TI2cResult): PChar;
+begin
+  case Outcome of
+    I2cDone: Result := 'done';
+    I2cNoAnswer: Result := 'no answer at the address';
+    I2cDataRefused: Result := 'data refused';
+    I2cArbitrationLost: Result := 'arbitration lost';
+    I2cTimedOut: Result := 'timed out';
+    I2cBadRequest: Result := 'bad request';
+  else
+    Result := 'failed';
+  end;
+end;
+
+end.

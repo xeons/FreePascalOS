@@ -27,6 +27,10 @@
       I/O ports, a _CRS that is a method), _CCA and _DMA inherited from
       the container, _SEG;
     - Firmware.AcpiProperties reads the Ethernet controller's _DSD;
+    - an AMD laptop's GPIO controller, I2C controller and HID over I2C
+      touchpad: the touchpad's I2C place and GPIO interrupt
+      (Firmware.AcpiConnections) and its HID descriptor register from
+      _DSM (Firmware.AcpiDeviceFunctions);
     - Firmware.AcpiResourceList decodes descriptors the table does not
       have (IRQ, fixed I/O, 24-bit memory, word and extended address
       space) and stops at a damaged template.
@@ -46,6 +50,8 @@ uses
   Firmware.AmlInterpreter,
   Firmware.AcpiResourceList,
   Firmware.AcpiProperties,
+  Firmware.AcpiConnections,
+  Firmware.AcpiDeviceFunctions,
   Firmware.AcpiDeviceWalk;
 
 const
@@ -282,11 +288,52 @@ begin
   end;
 end;
 
+procedure CheckTouchpad;
+var
+  Index: Integer;
+  Register: Word;
+begin
+  Index := DeviceAt('\_SB_.GPIO');
+  if Index >= 0 then
+    with Devices[Index] do
+    begin
+      CheckNumber(Resources.MemoryCount, 1, 'GPIO controller memory ranges');
+      CheckNumber(Resources.Memory[0].Start, $FED81500, 'GPIO controller registers');
+      CheckNumber(Resources.Interrupts[0].Number, 7, 'GPIO controller interrupt');
+      Check(Resources.Interrupts[0].LevelTriggered and Resources.Interrupts[0].ActiveLow,
+        'GPIO controller interrupt: level, active low');
+    end;
+  Index := DeviceAt('\_SB_.I2CA.TPAD');
+  if Index < 0 then
+    Exit;
+  with Devices[Index] do
+  begin
+    Check(string(PChar(@CompatibleIds[0][0])) = 'PNP0C50', 'touchpad compatible id');
+    CheckNumber(Resources.SerialBusCount, 1, 'touchpad serial bus connections');
+    CheckNumber(Resources.SerialBuses[0].BusType, SerialBusI2c, 'touchpad bus type');
+    CheckNumber(Resources.SerialBuses[0].Address, $2C, 'touchpad address');
+    CheckNumber(Resources.SerialBuses[0].Speed, 400000, 'touchpad bus speed');
+    Check(Resources.SerialBuses[0].ControllerInitiated and not Resources.SerialBuses[0].TenBitAddressing,
+      'touchpad: controller initiated, seven-bit address');
+    Check(string(PChar(@Resources.SerialBuses[0].Source[0])) = '\_SB.I2CA', 'touchpad I2C controller path');
+    CheckNumber(Resources.GpioCount, 1, 'touchpad GPIO connections');
+    Check(Resources.Gpios[0].IsInterrupt and Resources.Gpios[0].LevelTriggered, 'touchpad GPIO: level interrupt');
+    CheckNumber(Resources.Gpios[0].Polarity, GpioActiveLow, 'touchpad GPIO polarity');
+    Check(Resources.Gpios[0].WakeCapable, 'touchpad GPIO wake capable');
+    CheckNumber(Resources.Gpios[0].DebounceTimeout, 50, 'touchpad GPIO debounce');
+    CheckNumber(Resources.Gpios[0].PinCount, 1, 'touchpad GPIO pins');
+    CheckNumber(Resources.Gpios[0].Pins[0], 8, 'touchpad GPIO pin');
+    Check(string(PChar(@Resources.Gpios[0].Source[0])) = '\_SB.GPIO', 'touchpad GPIO controller path');
+    Check(HidDescriptorRegister(Node, Register), 'touchpad _DSM answers');
+    CheckNumber(Register, $20, 'touchpad HID descriptor register');
+  end;
+end;
+
 procedure CheckWalk;
 var
   Index: Integer;
 begin
-  CheckNumber(DeviceCount, 6, 'devices found');
+  CheckNumber(DeviceCount, 9, 'devices found');
   for Index := 0 to DeviceCount - 1 do
     Check(Copy(string(PChar(@Devices[Index].HardwareId[0])), 1, 4) <> 'TEST',
       'an absent device (or its child) was found: ' + string(PChar(@Devices[Index].Path[0])));
@@ -298,6 +345,7 @@ begin
   CheckEthernet;
   CheckXhci;
   CheckRootBridge;
+  CheckTouchpad;
 end;
 
 { --- Descriptors the table does not have ----------------------------------------- }

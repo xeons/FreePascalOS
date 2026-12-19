@@ -78,9 +78,24 @@ The Control Panel's kernel options page edits options.txt in place.
 
 ## Settings
 
-The Control Panel (Start menu, or `controlpanel [display|mouse|keyboard|
-sound|datetime|network|users|power|laptop|...]`) changes the machine's
+The Control Panel (Start menu, or `controlpanel [display|mouse|touchpad|
+keyboard|sound|datetime|network|users|power|laptop|...]`) changes the machine's
 settings.
+
+A laptop's touchpad (one on I2C, as most are) works as on Windows: tap
+with one, two or three fingers for the left, right or middle button, tap
+and then touch again and move to drag, press the pad with two fingers
+to right-click, scroll with two fingers (the content follows them; a
+flick keeps it going), pinch to zoom, swipe three fingers sideways to
+switch windows, up for the overview and down to show the desktop, and
+four fingers sideways to change virtual desktops. Its page in the
+Control Panel changes all of that: speed and acceleration, tapping,
+tap-and-drag and drag lock, right-clicking by finger count or in the
+bottom right corner, two-finger and edge scrolling, natural and
+sideways scrolling, the flick, pinching, what three- and four-finger
+swipes do, ignoring palms and touches while typing (and for how long
+after a key), and turning the touchpad off - always, or while a mouse is
+connected. Settings group `Touchpad`.
 
 Underneath, settings live in `/etc/settings` (the system's) and in
 `.settings` in each user's home (`/home/user/.settings`; root's home is

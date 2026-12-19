@@ -61,6 +61,7 @@ unit Server.Input;
 interface
 
 uses
+  Windowing.TouchpadOptions,
   Server.Windows;
 
 var
@@ -100,6 +101,12 @@ procedure DescribeWindowAtTo(Client: TObject; Left, Top: LongInt);
 { RequestSetPointerPosition from Client (a TClient): the pointer to
   (Left, Top), logical units of the desktop. }
 procedure SetPointerPositionFor(Client: TObject; Left, Top: LongInt);
+{ The touchpad's timers (taps waiting, kinetic scrolling): call every
+  turn of the loop; Server.Touchpad's TouchpadWaitTime says when. }
+procedure StepTouchpadTimers;
+{ The touchpad's settings changed (RequestSetTouchpadSettings, the
+  settings followed). }
+procedure ApplyTouchpadSettings(const Settings: TTouchpadSettings);
 
 implementation
 
@@ -134,7 +141,11 @@ uses
   Server.Desktop,
   Server.Clients,
   Server.ScreenLock,
-  Server.KeyboardSettings;
+  Server.KeyboardSettings,
+  Server.TouchpadTypes,
+  Server.TouchpadShortcuts,
+  Server.Touchpad,
+  Sys.Time;
 
 const
   EventsPath: PChar = '/dev/events';
@@ -730,11 +741,24 @@ begin
     Result := Owner;
 end;
 
+{ Keys that only change the modifiers (Shift, Ctrl, Alt, Super): not
+  typing, for the touchpad (Ctrl and a click is no typing). }
+function IsModifierKey(Code: LongWord): Boolean;
+begin
+  case Code and not KeyCodeExtended of
+    $1D, $2A, $36, $38, $5B, $5C, $3A, $45, $46: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
 procedure KeyChanged(const Event: TAbiInputEvent);
 var
   Message: TWindowMessage;
   Target: TServerWindow;
 begin
+  if (Event.Value <> 0) and not IsModifierKey(Event.Code) then
+    NoteKeyTyped(Event.Time);
   { Kept whichever window has the keyboard, for the pointer's events. }
   KeyboardModifiers := Event.Modifiers;
   if DataDragActive then
@@ -790,6 +814,131 @@ begin
   SendPointerEvent(Target, EventWheel, Axis, Steps);
 end;
 
+{ --- The touchpad's actions ----------------------------------------------------------- }
+
+var
+  { What is left below a pixel, and below a wheel step, for the next
+    action (1/256 pixel, 1/WheelUnit step). }
+  TouchpadRemainderX: LongInt;
+  TouchpadRemainderY: LongInt;
+  TouchpadWheelVertical: LongInt;
+  TouchpadWheelHorizontal: LongInt;
+  SwipeKeys: TSwipeKeysState;
+
+{ Amount (in 1/Whole) plus what was left: the whole units, the rest
+  kept. }
+function TakeWhole(var Remainder: LongInt; Amount, Whole: LongInt): LongInt;
+begin
+  Remainder := Remainder + Amount;
+  Result := Remainder div Whole;
+  Remainder := Remainder - Result * Whole;
+end;
+
+procedure TouchpadMove(DeltaX, DeltaY: LongInt);
+var
+  PixelsX: LongInt;
+  PixelsY: LongInt;
+begin
+  PixelsX := TakeWhole(TouchpadRemainderX, DeltaX, 256);
+  PixelsY := TakeWhole(TouchpadRemainderY, DeltaY, 256);
+  if (PixelsX = 0) and (PixelsY = 0) then
+    Exit;
+  if PointerLockHolds then
+  begin
+    SendLockedMotion(PixelsX, PixelsY);
+    Exit;
+  end;
+  MovePointerBy(PixelsX, PixelsY);
+  PointerMoved;
+end;
+
+procedure TouchpadScroll(Vertical: Boolean; Amount: LongInt);
+var
+  Steps: LongInt;
+begin
+  if Vertical then
+  begin
+    Steps := TakeWhole(TouchpadWheelVertical, Amount, WheelUnit);
+    if Steps <> 0 then
+      WheelTurned(Steps, WheelVertical);
+  end
+  else
+  begin
+    Steps := TakeWhole(TouchpadWheelHorizontal, Amount, WheelUnit);
+    if Steps <> 0 then
+      WheelTurned(Steps, WheelHorizontal);
+  end;
+end;
+
+{ A pinch: Ctrl and the wheel, as programs zoom with. }
+procedure TouchpadZoom(Steps: LongInt);
+var
+  Held: LongWord;
+begin
+  Held := KeyboardModifiers;
+  KeyboardModifiers := KeyboardModifiers or ModifierControl;
+  WheelTurned(Steps, WheelVertical);
+  KeyboardModifiers := Held;
+end;
+
+procedure TouchpadSwipe(constref Action: TTouchpadAction);
+var
+  Keys: TSyntheticKeys;
+  Index: Integer;
+  Event: TAbiInputEvent;
+  Held: LongWord;
+begin
+  KeysForSwipe(Action, SwipeSettingFor(Action.Fingers), SwipeKeys, Keys);
+  Held := KeyboardModifiers;
+  for Index := 0 to Keys.Count - 1 do
+  begin
+    FillChar(Event, SizeOf(Event), 0);
+    Event.Kind := InputEventKey;
+    Event.Code := Keys.Items[Index].Code;
+    Event.Value := Ord(Keys.Items[Index].Pressed);
+    Event.Modifiers := Keys.Items[Index].Modifiers;
+    KeyChanged(Event);
+  end;
+  KeyboardModifiers := Held;
+end;
+
+{ Time: the input's (milliseconds since start), for double clicks. }
+procedure ApplyTouchpadActions(const Actions: TTouchpadActions; Time: QWord);
+var
+  Index: Integer;
+  Action: ^TTouchpadAction;
+begin
+  for Index := 0 to Actions.Count - 1 do
+  begin
+    Action := @Actions.Items[Index];
+    case Action^.Kind of
+      ActionMove: TouchpadMove(Action^.DeltaX, Action^.DeltaY);
+      ActionButton: ButtonChanged(Action^.Button, Action^.Pressed, Time);
+      ActionScroll: TouchpadScroll(Action^.Vertical, Action^.Amount);
+      ActionZoom: TouchpadZoom(Action^.Amount);
+      ActionSwipeBegin, ActionSwipeStep, ActionSwipeEnd: TouchpadSwipe(Action^);
+    end;
+  end;
+end;
+
+procedure StepTouchpadTimers;
+var
+  Actions: TTouchpadActions;
+begin
+  ClearActions(Actions);
+  StepTouchpad(Actions);
+  ApplyTouchpadActions(Actions, UptimeMilliseconds);
+end;
+
+procedure ApplyTouchpadSettings(const Settings: TTouchpadSettings);
+var
+  Actions: TTouchpadActions;
+begin
+  ClearActions(Actions);
+  ChangeTouchpadSettings(Settings, Actions);
+  ApplyTouchpadActions(Actions, UptimeMilliseconds);
+end;
+
 procedure ProcessInput;
 var
   Events: array[0..31] of TAbiInputEvent;
@@ -797,6 +946,7 @@ var
   Index: LongInt;
   DeltaX: LongInt;
   DeltaY: LongInt;
+  Actions: TTouchpadActions;
 begin
   Got := KernelRead(InputHandle, @Events[0], SizeOf(Events));
   if Got <= 0 then
@@ -842,6 +992,20 @@ begin
         KeyChanged(Events[Index]);
       InputEventKeyboardLayout:
         KeyboardLayoutSwitched;
+      InputEventTouchContact:
+        TakeTouchContact(Events[Index]);
+      InputEventTouchFrame:
+        begin
+          ClearActions(Actions);
+          TakeTouchFrame(Events[Index], Actions);
+          ApplyTouchpadActions(Actions, Events[Index].Time);
+        end;
+      InputEventPointerDevices:
+        begin
+          ClearActions(Actions);
+          TakePointerDevices(LongInt(Events[Index].Code), Actions);
+          ApplyTouchpadActions(Actions, Events[Index].Time);
+        end;
     end;
   end;
 end;

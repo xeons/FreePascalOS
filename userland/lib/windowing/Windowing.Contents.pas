@@ -46,6 +46,8 @@ uses
   Windowing.CaretSettings,
   Windowing.Displays,
   Windowing.MouseSettings,
+  Windowing.TouchpadOptions,
+  Windowing.TouchpadSettings,
   Windowing.KeyboardSettings,
   Windowing.LockSettings,
   Windowing.ScreenLock,

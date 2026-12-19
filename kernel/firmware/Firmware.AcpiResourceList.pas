@@ -35,6 +35,10 @@
   interrupts: GIC INTIDs on AArch64), all of them, with their trigger
   mode and polarity.
 
+  Connections (Firmware.AcpiConnections): GPIO interrupts and lines
+  (GpioInt, GpioIo) and serial bus places (I2cSerialBusV2), each with
+  the path of the controller it goes through.
+
   Plain Pascal (only the shared runtime units), so the host test (tools/AcpiDeviceTest)
   builds it too.
 }
@@ -48,9 +52,14 @@ unit Firmware.AcpiResourceList;
 
 interface
 
+uses
+  Firmware.AcpiConnections;
+
 const
   MaximumResourceRanges = 8;
   MaximumResourceInterrupts = 8;
+  MaximumResourceGpios = 4;
+  MaximumResourceSerialBuses = 2;
 
 type
   TAcpiAddressRange = record
@@ -82,6 +91,10 @@ type
     Io: array[0..MaximumResourceRanges - 1] of TAcpiAddressRange;
     InterruptCount: Integer;
     Interrupts: array[0..MaximumResourceInterrupts - 1] of TAcpiInterrupt;
+    GpioCount: Integer;
+    Gpios: array[0..MaximumResourceGpios - 1] of TAcpiGpioConnection;
+    SerialBusCount: Integer;
+    SerialBuses: array[0..MaximumResourceSerialBuses - 1] of TAcpiSerialBusConnection;
   end;
 
 { Decodes the template at Data (Length bytes). False if it is damaged
@@ -108,6 +121,8 @@ const
   LargeExtendedInterrupt = $09;
   LargeQuadWordAddress = $0A;
   LargeExtendedAddress = $0B;
+  LargeGpioConnection = $0C;
+  LargeSerialBusConnection = $0E;
 
   AddressTypeMemory = 0;
   AddressTypeIo = 1;
@@ -212,6 +227,22 @@ begin
   end;
 end;
 
+{ A connection descriptor (Descriptor: its tag byte, Length: all of
+  it, header included). }
+procedure DecodeConnection(var List: TAcpiResourceList; Kind: Byte; Descriptor: PByte; Length: LongWord);
+begin
+  case Kind of
+    LargeGpioConnection:
+      if (List.GpioCount < MaximumResourceGpios) and
+         DecodeGpioConnection(Descriptor, Length, List.Gpios[List.GpioCount]) then
+        Inc(List.GpioCount);
+    LargeSerialBusConnection:
+      if (List.SerialBusCount < MaximumResourceSerialBuses) and
+         DecodeSerialBusConnection(Descriptor, Length, List.SerialBuses[List.SerialBusCount]) then
+        Inc(List.SerialBusCount);
+  end;
+end;
+
 procedure DecodeLarge(var List: TAcpiResourceList; Kind: Byte; Body: PByte; Size: LongWord);
 var
   Flags: Byte;
@@ -289,6 +320,7 @@ begin
       if Position + 3 + Size > Length then
         Exit;
       DecodeLarge(List, Tag and $7F, Data + Position + 3, Size);
+      DecodeConnection(List, Tag and $7F, Data + Position, Size + 3);
       Position := Position + 3 + Size;
     end;
   end;

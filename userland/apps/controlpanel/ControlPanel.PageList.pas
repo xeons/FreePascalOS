@@ -68,6 +68,8 @@ begin
     Result := 'device-display'
   else if PageName = 'mouse' then
     Result := 'device-mouse'
+  else if PageName = 'touchpad' then
+    Result := 'device-touchpad'
   else if PageName = 'keyboard' then
     Result := 'device-keyboard'
   else if PageName = 'sound' then

@@ -18,7 +18,8 @@
 
 {
   The user's settings that belong to the display server rather than to a
-  program: the mouse's (Windowing.MouseSettings) and the keyboards'
+  program: the mouse's (Windowing.MouseSettings), the touchpad's
+  (Windowing.TouchpadSettings) and the keyboards'
   layout and repeat (Windowing.KeyboardSettings). The display server
   serves whoever sits at the screen, so the session manager, which knows
   who that is, hands it the user's settings when they log in (their own
@@ -59,6 +60,8 @@ uses
   Windowing.SettingsChanges,
   Windowing.MouseSettings,
   Windowing.KeyboardSettings,
+  Windowing.TouchpadOptions,
+  Windowing.TouchpadSettings,
   Configuration.KeyboardSettings,
   Sys.Keyboard,
   Session.Report;
@@ -82,13 +85,16 @@ var
 
 procedure ApplyMouseSettings(Store: TSettings; const Whose: string; Changed: Boolean); forward;
 procedure ApplyKeyboardSettings(Store: TSettings; const Whose: string; Changed: Boolean); forward;
+procedure ApplyTouchpadSettings(Store: TSettings; const Whose: string; Changed: Boolean); forward;
 
 procedure TSettingsFollower.GroupChanged(const Group: string; const Changes: TSettingChanges);
 begin
   if Group = MouseGroup then
     ApplyMouseSettings(Watching.Watcher.Settings, Whose, True)
   else if Group = KeyboardGroup then
-    ApplyKeyboardSettings(Watching.Watcher.Settings, Whose, True);
+    ApplyKeyboardSettings(Watching.Watcher.Settings, Whose, True)
+  else if Group = TouchpadSettingsGroup then
+    ApplyTouchpadSettings(Watching.Watcher.Settings, Whose, True);
 end;
 
 { "mouse settings of NAME", or "NAME changed the mouse settings" when
@@ -112,6 +118,7 @@ begin
   Watcher.OnChanged := @Follower.GroupChanged;
   Watcher.Watch(MouseGroup);
   Watcher.Watch(KeyboardGroup);
+  Watcher.Watch(TouchpadSettingsGroup);
   Watching := TLoopSettingsWatcher.Create(Watcher, True);
 end;
 
@@ -145,6 +152,22 @@ begin
     [SettingsOf('keyboard', Whose, Changed), Applied.Layout, Applied.RepeatDelay, Applied.RepeatRate]));
 end;
 
+procedure ApplyTouchpadSettings(Store: TSettings; const Whose: string; Changed: Boolean);
+var
+  Wanted: TTouchpadSettings;
+  Applied: TTouchpadSettings;
+begin
+  Wanted := RememberedTouchpadSettings(Store);
+  if not ChangeTouchpadSettings(Wanted, Applied) then
+  begin
+    Say('the display server did not take the touchpad settings of ' + Whose);
+    Exit;
+  end;
+  Say(Format('%s: %s, speed %d, tap to click %s, natural scrolling %s',
+    [SettingsOf('touchpad', Whose, Changed), OnOff[Applied[TouchpadOn] <> 0], Applied[TouchpadSpeed],
+     OnOff[Applied[TouchpadTapToClick] <> 0], OnOff[Applied[TouchpadNaturalScroll] <> 0]]));
+end;
+
 procedure ApplyUserSettings(const Name, Home: string);
 var
   Store: TSettings;
@@ -152,6 +175,7 @@ begin
   Store := OpenSettingsOfHome(Home);
   ApplyMouseSettings(Store, Name, False);
   ApplyKeyboardSettings(Store, Name, False);
+  ApplyTouchpadSettings(Store, Name, False);
   Store.Free;
   FollowSettings(OpenSettingsWatcherOfHome(Home), Name);
 end;
@@ -163,6 +187,7 @@ begin
   Store := OpenSystemSettings;
   ApplyMouseSettings(Store, 'the system', False);
   ApplyKeyboardSettings(Store, 'the system', False);
+  ApplyTouchpadSettings(Store, 'the system', False);
   Store.Free;
   FollowSettings(OpenSystemSettingsWatcher, 'the system');
 end;

@@ -28,7 +28,8 @@
                                       changes nothing
     Appearance/Theme                  the theme (Windowing.ThemeSettings):
                                       every frame is drawn again in it
-    Mouse/..., Keyboard/...           each value the server still has
+    Mouse/..., Keyboard/...,          each value the server still has
+    Touchpad/...
                                       from the system's settings takes
                                       the new one; a value someone set
                                       since (the session manager giving
@@ -72,6 +73,10 @@ uses
   Windowing.ThemeSettings,
   Windowing.MouseSettings,
   Windowing.KeyboardSettings,
+  Windowing.TouchpadOptions,
+  Windowing.TouchpadSettings,
+  Server.Input,
+  Server.Touchpad,
   Configuration.KeyboardSettings,
   Server.Screen,
   Server.MouseSettings,
@@ -97,6 +102,7 @@ var
   { The system's mouse and keyboard settings as last read. }
   SystemMouse: TMouseSettings;
   SystemKeyboard: TKeyboardSettings;
+  SystemTouchpad: TTouchpadSettings;
 
 procedure Say(const Text: string);
 begin
@@ -168,6 +174,33 @@ begin
     [Present.Layout, Present.RepeatDelay, Present.RepeatRate]));
 end;
 
+{ As the mouse's: each setting the server has as the system had it
+  takes the system's new value (a user's own stay). }
+procedure FollowTouchpad;
+var
+  Latest: TTouchpadSettings;
+  Wanted: TTouchpadSettings;
+  Present: TTouchpadSettings;
+  Setting: TTouchpadSetting;
+  Changed: Boolean;
+begin
+  Latest := RememberedTouchpadSettings(Watcher.Settings);
+  Present := CurrentTouchpadSettings;
+  Wanted := Present;
+  Changed := False;
+  for Setting := Low(TTouchpadSetting) to High(TTouchpadSetting) do
+    if (Present[Setting] = SystemTouchpad[Setting]) and (Latest[Setting] <> Present[Setting]) then
+    begin
+      Wanted[Setting] := Latest[Setting];
+      Changed := True;
+    end;
+  SystemTouchpad := Latest;
+  if not Changed then
+    Exit;
+  ApplyTouchpadSettings(Wanted);
+  Say('the system''s touchpad settings changed');
+end;
+
 procedure FollowTheme;
 begin
   if not ApplySystemTheme then
@@ -184,6 +217,8 @@ begin
     FollowMouse
   else if Group = KeyboardGroup then
     FollowKeyboard
+  else if Group = TouchpadSettingsGroup then
+    FollowTouchpad
   else if Group = AppearanceGroup then
     FollowTheme;
 end;
@@ -198,8 +233,10 @@ begin
   Watcher.Watch(DisplayGroup);
   Watcher.Watch(MouseGroup);
   Watcher.Watch(KeyboardGroup);
+  Watcher.Watch(TouchpadSettingsGroup);
   Watcher.Watch(AppearanceGroup);
   SystemMouse := RememberedMouseSettings(Watcher.Settings);
+  SystemTouchpad := RememberedTouchpadSettings(Watcher.Settings);
   SystemKeyboard := RememberedKeyboardSettings(Watcher.Settings);
 end;
 

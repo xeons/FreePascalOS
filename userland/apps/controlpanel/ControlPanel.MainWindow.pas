@@ -127,6 +127,7 @@ uses
   Controls.LayoutRules,
   ControlPanel.DisplayPage,
   ControlPanel.MousePage,
+  ControlPanel.TouchpadPage,
   ControlPanel.KeyboardPage,
   ControlPanel.SoundPage,
   ControlPanel.DateTimePage,
@@ -259,6 +260,7 @@ begin
   FPageArea.Align := AlignClient;
   AddPage(TDisplayPage.CreatePage(FPageArea, Self, 'Display'));
   AddPage(TMousePage.CreatePage(FPageArea, Self, 'Mouse'));
+  AddPage(TTouchpadPage.CreatePage(FPageArea, Self, 'Touchpad'));
   AddPage(TKeyboardPage.CreatePage(FPageArea, Self, 'Keyboard'));
   AddPage(TSoundPage.CreatePage(FPageArea, Self, 'Sound'));
   AddPage(TDateTimePage.CreatePage(FPageArea, Self, 'Date and Time'));

@@ -301,3 +301,25 @@ unmodified into `/lib/firmware` with `LICENSE.amdgpu`, `LICENSE.i915`
 and a `WHENCE.gpu` naming the commit they came from, skipping all of it
 without a word when the download is not there. Drivers load them with
 `Io.Firmware`'s `ReadFirmwareFile`.
+
+**Touchpads on I2C** (docs/architecture/touchpad.md). A laptop's
+touchpad on an AMD DesignWare I2C bus says how far it got in the boot
+log, step by step:
+
+    [gpio] AMD GPIO controller \_SB.GPIO at 0xfed81500: 184 pins, interrupt 7 connected ...
+    [i2c] DesignWare controller \_SB.I2CA (AMDI0010) at 0xfedc2000: registered ...
+    [i2c-hid] \_SB.I2CA.TPAD (PIXA3854): on \_SB.I2CA at address 0x2c, 400000 Hz
+    [i2c] DesignWare controller \_SB.I2CA at 0xfedc2000: version 0x..., clock 150 MHz, FIFOs 32/32, ..., HCNT ... LCNT ... (firmware), ...
+    [i2c-hid] ...: HID descriptor at 0x0020: device 093a:0274 ..., report descriptor N bytes ...
+    [gpio] pin N: level, active low, debounce ... us, register 0x... -> 0x...
+    [i2c-hid] ...: attention on GPIO pin N (level)
+    [i2c-hid] report descriptor (N bytes): 05 0d 09 05 ...
+    [touchpad] ...: precision touchpad 110 x 69 mm, X 0-..., Y 0-..., report 3 with 2 fingers (5 contacts at most, hybrid reports), clickpad, confidence
+    [touchpad] ...: input mode set to multi-touch (feature report N)
+    [i2c-hid] input (N bytes): ...
+
+The display server adds `touchpad 1: 110 x 69 mm, clickpad, ...` at the
+first frame. A line with FAILED says which step stopped and the I2C
+result (no answer: wrong address or the device unpowered; timed out:
+the bus or its clock); the report descriptor's bytes are enough to
+rebuild the device's layout in `tools/TouchpadTest`.

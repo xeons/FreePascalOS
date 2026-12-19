@@ -475,6 +475,12 @@ const
     program's (a toolkit docking a window over another, or asking what
     is under the pointer). }
   RequestDescribeWindowAt = 69;
+  { Window 0. Answered by EventTouchpadSettings. }
+  RequestGetTouchpadSettings = 70;
+  { Window 0; Text: the touchpad's settings (Windowing.TouchpadOptions
+    packs them). Any program may change them, as the mouse's. Answered
+    by EventTouchpadSettings with what they are now. }
+  RequestSetTouchpadSettings = 71;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -710,6 +716,11 @@ const
     the screen is locked and it is not the lock screen's); Value: 1 if
     it is one of the asking program's own windows, else 0. }
   EventWindowAtDescribed = 160;
+  { Window 0. Text: the touchpad's settings (Windowing.TouchpadOptions
+    packs them); Value: how many touchpads the server has heard from;
+    Code: how many mice (and other external pointing devices) are
+    connected. }
+  EventTouchpadSettings = 161;
 
   { EventWheel's Code. }
   WheelVertical = 0;

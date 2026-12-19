@@ -4250,3 +4250,4 @@ const
 {$include Abi.FirmwareVariables.inc}
 {$include Abi.Disks.inc}
 {$include Abi.KeyboardLayouts.inc}
+{$include Abi.Touchpads.inc}

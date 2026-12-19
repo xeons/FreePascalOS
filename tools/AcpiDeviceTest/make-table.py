@@ -22,7 +22,10 @@
 # bus address C0000000h, the mailbox, EMMC2 and GENET under it, the xHCI
 # controller described by its registers above 4 GiB) plus a PCI root
 # bridge, a device that is not present (with a child) and a _CRS that is
-# a method.
+# a method. Then devices laid out like an AMD laptop's (the Framework
+# Laptop 16): the GPIO controller (AMDI0030), a DesignWare I2C
+# controller (AMDI0010) and below it a HID over I2C touchpad (PNP0C50)
+# with its place on the bus, its GPIO interrupt and a _DSM.
 #
 #   make-table.py <output.aml>
 
@@ -151,6 +154,30 @@ def io_ports(minimum, length):
     return b"\x47\x01" + struct.pack("<HHBB", minimum, minimum, 1, length)
 
 
+def gpio_interrupt(pin, source, level=True, active_low=True, wake=True, debounce=0):
+    flags = (0 if level else 1) | ((1 if active_low else 0) << 1) | ((1 << 4) if wake else 0)
+    source_bytes = source.encode() + b"\x00"
+    pin_table = 24
+    name_offset = pin_table + 2
+    after = name_offset + len(source_bytes)
+    body = bytes([1]) + struct.pack("<HHHBHH", 0, 0, flags, 1, 0, debounce)
+    body += struct.pack("<HBHHH", pin_table, 0, name_offset, after, 0)
+    body += struct.pack("<H", pin) + source_bytes
+    return b"\x8C" + struct.pack("<H", len(body)) + body
+
+
+def i2c_serial_bus(address, speed, source):
+    source_bytes = source.encode() + b"\x00"
+    body = bytes([2, 0, 1, 0x02]) + struct.pack("<HBH", 0, 1, 6) + struct.pack("<IH", speed, address)
+    body += source_bytes
+    return b"\x8E" + struct.pack("<H", len(body)) + body
+
+
+def method_with_arguments(segment, argument_count, value):
+    body = name_segment(segment) + bytes([argument_count]) + b"\xA4" + value
+    return b"\x14" + package_length(len(body)) + body
+
+
 def template(*descriptors):
     return buffer(b"".join(descriptors) + b"\x79\x00")
 
@@ -214,6 +241,27 @@ body = scope(
         name("_CID", eisa_id("PNP0A03")),
         name("_SEG", integer(1)),
         name("_CRS", template(dword_memory(0x10000000, 0x3EFEFFFF, 0x2EFF0000, consumer=False), io_ports(0xCF8, 8))),
+    ),
+    device(
+        "GPIO",
+        name("_HID", string("AMDI0030")),
+        name("_CID", string("AMDI0030")),
+        name("_UID", integer(0)),
+        name("_CRS", template(interrupts([7], level=True, active_low=True), memory32_fixed(0xFED81500, 0x400))),
+    ),
+    device(
+        "I2CA",
+        name("_HID", string("AMDI0010")),
+        name("_UID", integer(0)),
+        name("_CRS", template(interrupts([10], level=False), memory32_fixed(0xFEDC2000, 0x1000))),
+        device(
+            "TPAD",
+            name("_HID", string("PIXA3854")),
+            name("_CID", eisa_id("PNP0C50")),
+            name("_CRS", template(i2c_serial_bus(0x2C, 400000, "\\_SB.I2CA"),
+                                  gpio_interrupt(8, "\\_SB.GPIO", debounce=50))),
+            method_with_arguments("_DSM", 4, integer(0x20)),
+        ),
     ),
 )
 
