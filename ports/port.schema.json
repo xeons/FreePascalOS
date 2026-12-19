@@ -63,6 +63,7 @@
         "build": {"type": "array", "items": {"type": "string"}, "description": "Ports whose packages are unpacked into the build's sysroot."},
         "run": {"type": "array", "items": {"type": "string"}, "description": "Packages that must be installed for this one to work (recorded in the package)."},
         "host": {"type": "array", "items": {"type": "string"}, "description": "Programs the build machine must have (looked up in PATH)."},
+        "host_python": {"type": "array", "items": {"type": "string"}, "description": "Modules the build machine's python3 must import (a build's code generators)."},
         "provides": {"type": "array", "items": {"type": "string"}, "description": "Other names this port answers to in dependencies."}
       }
     },

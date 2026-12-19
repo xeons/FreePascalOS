@@ -176,6 +176,7 @@ signature = { url = "https://.../x.tar.gz.sig", type = "gpg", key = "upstream.gp
 build = ["zlib>=1.3"]            # ports whose packages are unpacked into the build's sysroot
 run = ["hello"]                  # recorded in the package; pkg needs them installed
 host = ["make", "bison"]         # programs the build machine must have
+host_python = ["yaml"]           # modules its python3 must import (a build's generators)
 provides = ["libsqlite3"]        # other names this port answers to in dependencies
 
 [build]

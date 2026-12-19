@@ -20,8 +20,20 @@ around them. Each build system is a class in this package."""
 
 import os
 import shutil
+import subprocess
 
 from ..toolchain import ToolchainMissing
+
+
+def host_python_has(module):
+    """Whether the build machine's python3, the one the port's build runs,
+    can import the module."""
+    python = shutil.which("python3")
+    if python is None:
+        return False
+    result = subprocess.run([python, "-c", f"import {module}"], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, check=False)
+    return result.returncode == 0
 
 
 class Builder:
@@ -35,6 +47,8 @@ class Builder:
     def require(self):
         """Raises ToolchainMissing when this machine cannot build the port."""
         missing = [tool for tool in list(self.host_tools) + self.port.host_tools if shutil.which(tool) is None]
+        missing += [f"Python's {module} module" for module in self.port.host_python_modules
+                    if not host_python_has(module)]
         if missing:
             raise ToolchainMissing(f"needs {', '.join(missing)} on the build machine, which is not installed")
         if self.port.toolchain == "c":

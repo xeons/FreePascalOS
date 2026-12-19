@@ -18,12 +18,15 @@
 order, package names; and every port of the real tree."""
 
 import os
+import types
 import unittest
 
 import support
 from portstool import licenses, lint, schema
 from portstool.portfile import (Port, PortError, package_file_name, parse_option_settings,
                                 parse_package_file_name, split_flavor)
+from portstool.builders.base import Builder
+from portstool.toolchain import ToolchainMissing
 from portstool.tree import PortsTree
 
 
@@ -43,6 +46,20 @@ class PortFileTests(support.ScratchTestCase):
         self.assertEqual(port.patch_strip, 1)
         self.assertEqual(port.full_version, "1.0")
         self.assertEqual(port.sources, [])
+
+    def test_host_python_modules(self):
+        # A module the build machine's python3 cannot import stops the port
+        # before it is built, named, as a missing host tool does.
+        extra = '[dependencies]\nhost_python = ["json", "no_such_module_of_the_ports_test"]\n'
+        port = self.load(support.port_toml("sample", extra=extra))
+        self.assertEqual(port.host_python_modules, ["json", "no_such_module_of_the_ports_test"])
+        builder = Builder(types.SimpleNamespace(port=port))
+        with self.assertRaises(ToolchainMissing) as raised:
+            builder.require()
+        self.assertIn("no_such_module_of_the_ports_test", str(raised.exception))
+        self.assertNotIn("json", str(raised.exception))
+        port = self.load(support.port_toml("sample", extra='[dependencies]\nhost_python = ["json"]\n'))
+        Builder(types.SimpleNamespace(port=port)).require()
 
     def test_revision_in_version(self):
         port = self.load(support.port_toml("sample", revision=3))

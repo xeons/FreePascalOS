@@ -81,7 +81,8 @@ filename = "SPIRV-Headers-5c6004e758e0c80185ef2cee93ae5c10fa342a5b.tar.gz"
 [dependencies]
 build = ["llvm", "libdrm"]
 run = ["llvm-runtime"]
-host = ["meson", "ninja", "python3", "bison", "flex", "pkg-config", "cmake", "cc", "c++", "llvm-config", "glslangValidator"]
+host = ["meson", "ninja", "python3", "bison", "flex", "pkg-config", "cmake", "cc", "c++", "llvm-config", "clang", "spirv-opt", "glslangValidator"]
+host_python = ["yaml", "packaging"]
 provides = ["libegl", "libgles", "libgl"]
 
 [build]

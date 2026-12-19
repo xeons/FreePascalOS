@@ -51,10 +51,11 @@ packages=(
     cmake meson ninja pkgconf m4
 )
 # What the release's C ports run on the build machine (their port.toml's
-# host dependencies): Mesa's llvm-config and glslangValidator, and
-# mupen64plus-next's nasm.
+# host and host_python dependencies): Mesa's llvm-config, Clang,
+# SPIRV-Tools, glslangValidator and its generators' PyYAML and packaging,
+# and mupen64plus-next's nasm.
 if [ "$mode" = release ]; then
-    packages+=(llvm glslang nasm)
+    packages+=(llvm clang spirv-tools glslang python-yaml python-packaging nasm)
 fi
 pacman -Syu --noconfirm --needed "${packages[@]}"
 

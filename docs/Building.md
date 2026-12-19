@@ -201,9 +201,11 @@ checked against pinned checksums. The toolchain lands in
 `build/sysroot/amd64/`. Without it, the C ports (Mesa, Lua, SQLite,
 Doom, ...) are skipped and `make system-disk` leaves them out. Some
 ports also run tools on the build machine (their port.toml's `host`
-dependencies): Mesa needs `llvm-config` and `glslangValidator` (`pacman
--S llvm glslang`) and mupen64plus-next `nasm`; a port whose tools are
-missing is skipped, and so are the ports built on it. See
+and `host_python` dependencies): Mesa needs `llvm-config`, Clang,
+SPIRV-Tools, `glslangValidator` and Python's yaml and packaging modules
+(`pacman -S llvm clang spirv-tools glslang python-yaml python-packaging`)
+and mupen64plus-next `nasm`; a port whose tools are missing is skipped,
+and so are the ports built on it. See
 [architecture/c-library.md](architecture/c-library.md).
 
 ### Ports and packages

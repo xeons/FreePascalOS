@@ -155,6 +155,8 @@ def command_info(session, arguments):
                 print(f"{label + ':':15}{', '.join(str(item) for item in items)}")
         if port.host_tools:
             print(f"Host tools:    {', '.join(port.host_tools)}")
+        if port.host_python_modules:
+            print(f"Host Python:   {', '.join(port.host_python_modules)}")
         if port.provides:
             print(f"Provides:      {', '.join(port.provides)}")
         for name, definition in port.option_definitions.items():

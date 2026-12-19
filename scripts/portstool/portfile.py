@@ -151,6 +151,7 @@ class Port:
         except ValueError as error:
             raise PortError(f"{self.origin}: {error}") from None
         self.host_tools = list(dependencies.get("host", []))
+        self.host_python_modules = list(dependencies.get("host_python", []))
         self.provides = list(dependencies.get("provides", []))
 
         build = data["build"]
