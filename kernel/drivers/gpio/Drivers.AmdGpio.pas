@@ -61,7 +61,9 @@ uses
   Kernel.Arch.TrapFrame,
   Memory.KernelHeap,
   Firmware.AcpiConnections,
+  Firmware.LegacyIrqOverrides,
   Io.PlatformDevices,
+  Io.InterruptRouting,
   Io.GpioControllers,
   Drivers.AmdGpioPins,
   Debug.Output;
@@ -242,20 +244,18 @@ begin
     Exit;
   WereEnabled := LockGpio(Gpio);
   Before := ReadRegister(Gpio, Pin * 4);
-  Value := WithTrigger(Before, Connection.LevelTriggered, PolarityOf(Connection));
-  Value := WithDebounce(Value, LongWord(Connection.DebounceTimeout) * 10);
-  Value := Value or AmdPinInterruptStatus or AmdPinWakeStatus;
   { Enabled but masked until the configuration has settled (the enable
     bit reads back once it has). }
-  WriteRegister(Gpio, Pin * 4, (Value or AmdPinInterruptEnable) and not AmdPinInterruptUnmasked);
+  Value := ConnectedPinValue(Before, Connection.LevelTriggered, PolarityOf(Connection),
+    LongWord(Connection.DebounceTimeout) * 10, False);
+  WriteRegister(Gpio, Pin * 4, Value);
   Spins := 0;
   while ((ReadRegister(Gpio, Pin * 4) and AmdPinInterruptEnable) = 0) and (Spins < SettleSpins) do
     Inc(Spins);
   Gpio^.Pins[Pin].Handler := Handler;
   Gpio^.Pins[Pin].Context := Context;
-  Value := Value or AmdPinInterruptEnable;
-  if Gpio^.InterruptConnected then
-    Value := Value or AmdPinInterruptUnmasked;
+  Value := ConnectedPinValue(Before, Connection.LevelTriggered, PolarityOf(Connection),
+    LongWord(Connection.DebounceTimeout) * 10, Gpio^.InterruptConnected);
   WriteRegister(Gpio, Pin * 4, Value);
   UnlockGpio(Gpio, WereEnabled);
   ReportPin(Gpio, Pin, Before, ReadRegister(Gpio, Pin * 4), Connection);
@@ -295,7 +295,16 @@ end;
 { --- Probing ---------------------------------------------------------------------- }
 
 procedure ReportController(Device: PPlatformDevice; Gpio: PAmdGpio; Start: QWord);
+var
+  Programming: TInterruptProgramming;
+  Line: TGlobalInterruptState;
+  HaveLine: Boolean;
+  Master: LongWord;
 begin
+  { Read before the message is begun. }
+  HaveLine := Gpio^.InterruptConnected and PlatformInterruptProgramming(Device, 0, Programming) and
+    GetGlobalInterruptState(Programming.GlobalInterrupt, Line);
+  Master := ReadRegister(Gpio, AmdGpioWakeInterruptMaster);
   DebugBeginMessage;
   DebugWriteTag('gpio');
   DebugWrite('AMD GPIO controller ');
@@ -315,7 +324,12 @@ begin
     else
       DebugWrite(' NOT connected (lines are polled)');
     DebugWrite(', master 0x');
-    DebugWriteHex(ReadRegister(Gpio, AmdGpioWakeInterruptMaster), 8);
+    DebugWriteHex(Master, 8);
+    if HaveLine then
+    begin
+      DebugWrite(';');
+      WriteGlobalInterruptState(Line);
+    end;
     DebugWriteLine('');
   end;
   DebugEndMessage;

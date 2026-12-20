@@ -140,6 +140,7 @@ uses
   IntelWireless.Notifications,
   IntelWireless.Bytes,
   IntelWireless.Commands,
+  IntelWireless.LinkSequence,
   IntelWireless.AccessPointCommands,
   IntelWireless.FirmwareFile,
   IntelWireless.Transport,
@@ -490,23 +491,18 @@ begin
   Result := True;
 end;
 
-procedure FillAccessPointLink(Device: PIntelDevice; out Link: TLinkParameters; Action: LongWord; Active: Boolean;
-  const Parameters: TWirelessAccessPointParameters);
+procedure AccessPointLinkSettings(Device: PIntelDevice; const Parameters: TWirelessAccessPointParameters;
+  out Settings: TLinkSettings);
 begin
-  FillChar(Link, SizeOf(Link), 0);
-  Link.Action := Action;
-  Link.Active := Active;
-  Link.PhyAttached := True;
-  Move(Device^.Address[0], Link.Address[0], 6);
-  if Parameters.Band = Band24Gigahertz then
-    Link.CckRates := $0F;
-  Link.OfdmRates := $15;
-  Link.ShortSlot := True;
-  Link.ShortPreamble := True;
-  Link.Qos := True;
-  Link.Ht := Parameters.ChannelWidth >= 20;
-  Link.BeaconInterval := Parameters.BeaconInterval;
-  Link.DtimInterval := LongWord(Parameters.BeaconInterval) * Parameters.DtimPeriod;
+  FillChar(Settings, SizeOf(Settings), 0);
+  Move(Device^.Address[0], Settings.Address[0], 6);
+  Settings.TwoGigahertz := Parameters.Band = Band24Gigahertz;
+  Settings.ShortSlot := True;
+  Settings.ShortPreamble := True;
+  Settings.Qos := True;
+  Settings.Ht := Parameters.ChannelWidth >= 20;
+  Settings.BeaconInterval := Parameters.BeaconInterval;
+  Settings.DtimPeriod := Parameters.DtimPeriod;
 end;
 
 function SendBeacon(Device: PIntelDevice; Beacon: PByte; Length: Integer): Boolean;
@@ -522,6 +518,7 @@ function IntelStartAccessPoint(Context: Pointer; const Parameters: TWirelessAcce
 var
   Device: PIntelDevice;
   Link: TLinkParameters;
+  Settings: TLinkSettings;
   Action: LongWord;
 begin
   Device := PIntelDevice(Context);
@@ -551,19 +548,31 @@ begin
     Exit;
   end;
   Device^.MacAdded := True;
-  FillAccessPointLink(Device, Link, ActionAdd, False, Parameters);
+  { iwlwifi: the link added, given its PHY, activated (assign
+    chanctx); after the beacon, everything else (start_ap_ibss). }
+  AccessPointLinkSettings(Device, Parameters, Settings);
+  LinkAdd(Settings, Link);
   if not Send(Device, GroupMacConfiguration, CommandLinkConfig, EncodeLinkConfig(@Buffer[0], Link)) then
     Exit;
   Device^.LinkAdded := True;
-  FillAccessPointLink(Device, Link, ActionModify, True, Parameters);
-  Link.ModifyMask := $3F;
+  LinkAttachPhy(Settings, Link);
   if not Send(Device, GroupMacConfiguration, CommandLinkConfig, EncodeLinkConfig(@Buffer[0], Link)) then
     Exit;
+  LinkActivate(Settings, Link);
+  if not Send(Device, GroupMacConfiguration, CommandLinkConfig, EncodeLinkConfig(@Buffer[0], Link)) then
+    Exit;
+  Device^.LinkActive := True;
   { iwl_mvm_mld_start_ap_ibss: the beacon, the multicast and broadcast
     stations. }
   if not SendBeacon(Device, Parameters.Beacon, Parameters.BeaconLength) then
   begin
     Report(Device, 'access point: the beacon template was refused');
+    Exit;
+  end;
+  LinkStartAccessPoint(Settings, Link);
+  if not Send(Device, GroupMacConfiguration, CommandLinkConfig, EncodeLinkConfig(@Buffer[0], Link)) then
+  begin
+    Report(Device, 'access point: LINK_CONFIG was refused');
     Exit;
   end;
   if not AddInternalStation(Device, MulticastStationId, StationTypeMulticast, MulticastAddress, @Device^.MulticastQueue,
@@ -615,6 +624,7 @@ var
   Device: PIntelDevice;
   Index: Integer;
   Link: TLinkParameters;
+  Settings: TLinkSettings;
 begin
   Device := PIntelDevice(Context);
   if not Device^.MacAdded and not Device^.AccessPointRunning then
@@ -636,14 +646,17 @@ begin
   end;
   if Device^.LinkAdded then
   begin
-    FillChar(Link, SizeOf(Link), 0);
-    Link.Action := ActionModify;
-    Move(Device^.Address[0], Link.Address[0], 6);
-    Link.ModifyMask := $01;
-    Send(Device, GroupMacConfiguration, CommandLinkConfig, EncodeLinkConfig(@Buffer[0], Link));
-    Link.Action := ActionRemove;
+    FillChar(Settings, SizeOf(Settings), 0);
+    Move(Device^.Address[0], Settings.Address[0], 6);
+    if Device^.LinkActive then
+    begin
+      LinkDeactivate(Settings, Link);
+      Send(Device, GroupMacConfiguration, CommandLinkConfig, EncodeLinkConfig(@Buffer[0], Link));
+    end;
+    LinkRemove(Link);
     Send(Device, GroupMacConfiguration, CommandLinkConfig, EncodeLinkConfig(@Buffer[0], Link));
     Device^.LinkAdded := False;
+    Device^.LinkActive := False;
   end;
   if Device^.MacAdded then
     Send(Device, GroupMacConfiguration, CommandMacConfig, EncodeMacConfigTyped(@Buffer[0], OurMacId, ActionRemove,

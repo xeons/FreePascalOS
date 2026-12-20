@@ -155,15 +155,27 @@ def io_ports(minimum, length):
 
 
 def gpio_interrupt(pin, source, level=True, active_low=True, wake=True, debounce=0):
+    """GpioInt as ACPI 6.5 table 6.56 lays it out (and iasl writes it):
+    revision, a one-byte connection type, general flags (bit 0:
+    consumer), interrupt flags, pin configuration, drive strength,
+    debounce, then the offsets (from the descriptor's tag) of the pin
+    table (23, right after this header), the name and the vendor data."""
     flags = (0 if level else 1) | ((1 if active_low else 0) << 1) | ((1 << 4) if wake else 0)
     source_bytes = source.encode() + b"\x00"
-    pin_table = 24
+    pin_table = 23
     name_offset = pin_table + 2
     after = name_offset + len(source_bytes)
-    body = bytes([1]) + struct.pack("<HHHBHH", 0, 0, flags, 1, 0, debounce)
+    body = bytes([1]) + struct.pack("<BHHBHH", 0, 1, flags, 1, 0, debounce)
     body += struct.pack("<HBHHH", pin_table, 0, name_offset, after, 0)
     body += struct.pack("<H", pin) + source_bytes
+    assert len(body) + 3 == after
     return b"\x8C" + struct.pack("<H", len(body)) + body
+
+
+def legacy_irq(number, level=False, active_low=False, shared=False):
+    """The small IRQ descriptor (IRQ (Edge, ActiveHigh, Exclusive) {6})."""
+    flags = (0 if level else 1) | (8 if active_low else 0) | (0x10 if shared else 0)
+    return b"\x23" + struct.pack("<HB", 1 << number, flags)
 
 
 def i2c_serial_bus(address, speed, source):
@@ -176,6 +188,29 @@ def i2c_serial_bus(address, speed, source):
 def method_with_arguments(segment, argument_count, value):
     body = name_segment(segment) + bytes([argument_count]) + b"\xA4" + value
     return b"\x14" + package_length(len(body)) + body
+
+
+def serialized_method(segment, *terms):
+    body = name_segment(segment) + b"\x08" + b"".join(terms)
+    return b"\x14" + package_length(len(body)) + body
+
+
+def if_then(predicate, *terms):
+    body = predicate + b"".join(terms)
+    return b"\xA0" + package_length(len(body)) + body
+
+
+def equal(left, right):
+    return b"\x93" + left + right
+
+
+def returning(value):
+    return b"\xA4" + value
+
+
+def concatenate_templates(first, second):
+    """ConcatenateResTemplate (first, second), no target."""
+    return b"\x84" + first + second + b"\x00"
 
 
 def template(*descriptors):
@@ -261,6 +296,30 @@ body = scope(
             name("_CRS", template(i2c_serial_bus(0x2C, 400000, "\\_SB.I2CA"),
                                   gpio_interrupt(8, "\\_SB.GPIO", debounce=50))),
             method_with_arguments("_DSM", 4, integer(0x20)),
+        ),
+    ),
+    # As AMD's reference firmware writes them: the controller's interrupt
+    # a legacy IRQ descriptor, the touchpad's _CRS a method that builds
+    # its template from parts, the GpioInt added only if a variable of
+    # the namespace says so.
+    name("TPOS", integer(0x60)),
+    device(
+        "I2CD",
+        name("_HID", string("AMDI0010")),
+        name("_UID", integer(3)),
+        name("_CRS", template(legacy_irq(6), memory32_fixed(0xFEDC5000, 0x1000))),
+        device(
+            "TPD2",
+            name("_HID", string("PIXA3854")),
+            name("_CID", eisa_id("PNP0C50")),
+            serialized_method(
+                "_CRS",
+                name("RBUF", template(i2c_serial_bus(0x2C, 400000, "\\_SB.I2CD"))),
+                name("SBFG", template(gpio_interrupt(9, "\\_SB.GPIO"))),
+                if_then(equal(name_segment("TPOS"), integer(0x60)),
+                        returning(concatenate_templates(name_segment("RBUF"), name_segment("SBFG")))),
+                returning(name_segment("RBUF")),
+            ),
         ),
     ),
 )

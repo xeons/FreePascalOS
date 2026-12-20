@@ -31,7 +31,10 @@
   the slider moves it at once, and letting go keeps it for the next boot
   through the system settings service (anyone may, as with the volume
   and the brightness keys). Without a backlight the slider is off and
-  says so.
+  says so. With an ambient light sensor, "Adjust brightness to the
+  light" (off by default) lets the kernel follow the light, and the
+  sensor's reading is shown; the slider then sets the level relative to
+  the light.
 }
 unit ControlPanel.DisplayPage;
 
@@ -47,6 +50,7 @@ uses
   Controls.Labels,
   Controls.ComboBox,
   Controls.Slider,
+  Controls.Toggles,
   ControlPanel.Pages;
 
 type
@@ -64,6 +68,8 @@ type
     FBrightness: TSlider;
     FBrightnessValue: TLabel;
     FBacklight: TLabel;
+    FAutomatic: TCheckBox;
+    FAmbient: TLabel;
     FModeList: array of TDisplayMode;
     FLoadedMode: LongInt;
     FLoadedScale: LongInt;
@@ -74,6 +80,7 @@ type
     procedure LoadBrightness;
     procedure BrightnessMoved(Sender: TControl);
     procedure BrightnessReleased(Sender: TControl);
+    procedure AutomaticChanged(Sender: TControl);
   protected
     procedure LoadSettings; override;
   public
@@ -82,6 +89,7 @@ type
     function SettingsGroups: TStringArray; override;
     function Apply: Boolean; override;
     procedure TellPlaces; override;
+    procedure Tick; override;
   end;
 
 implementation
@@ -154,6 +162,14 @@ begin
   FBacklight.SetBounds(ControlLeft, BrightnessTop + 34, PageWidth - ControlLeft - PageMargin, 18);
   FBacklight.Anchors := StretchAcross;
   FBacklight.WordWrap := True;
+  FAutomatic := TCheckBox.Create(Self);
+  FAutomatic.Text := '&Adjust brightness to the light';
+  FAutomatic.SetBounds(ControlLeft, BrightnessTop + 58, 240, 18);
+  FAutomatic.OnChange := @AutomaticChanged;
+  FAmbient := TLabel.Create(Self);
+  FAmbient.ShowsMnemonic := False;
+  FAmbient.SetBounds(ControlLeft, BrightnessTop + 80, PageWidth - ControlLeft - PageMargin, 18);
+  FAmbient.Anchors := StretchAcross;
 end;
 
 procedure TDisplayPage.LoadBrightness;
@@ -176,6 +192,35 @@ begin
   FBrightnessValue.Text := IntToStr(FBrightness.Position) + '%';
   FBacklight.Text := Format('Set through %s (%d steps). The brightness keys move it too.',
     [StrPas(@State.BacklightName[0]), State.BacklightSteps]);
+  FAutomatic.Enabled := (State.Flags and PlatformHasAmbientLight) <> 0;
+  FAutomatic.OnChange := nil;
+  FAutomatic.Checked := (State.Flags and PlatformAutoBrightness) <> 0;
+  FAutomatic.OnChange := @AutomaticChanged;
+  if not FAutomatic.Enabled then
+    FAmbient.Text := 'No ambient light sensor.'
+  else if State.AmbientAgeMilliseconds = High(LongWord) then
+    FAmbient.Text := Format('Light sensor %s: no reading yet.', [StrPas(@State.AmbientLightName[0])])
+  else
+    FAmbient.Text := Format('Light sensor %s: %s now.', [StrPas(@State.AmbientLightName[0]),
+      AmbientLightText(State.AmbientMilliLux)]);
+end;
+
+procedure TDisplayPage.AutomaticChanged(Sender: TControl);
+var
+  Request: TSystemSettingsRequest;
+begin
+  Request := NewSystemSettingsRequest(SystemRequestSetAutoBrightness);
+  Request.PlatformValue := Ord(FAutomatic.Checked);
+  if SendAsAnyone(Request) = ErrorNone then
+    Say('kept auto-brightness ' + BoolToStr(FAutomatic.Checked, 'on', 'off'));
+end;
+
+procedure TDisplayPage.Tick;
+begin
+  { The light and the level it sets move: shown as they go, unless the
+    slider is being moved. }
+  if not FBrightness.Focused then
+    LoadBrightness;
 end;
 
 procedure TDisplayPage.BrightnessMoved(Sender: TControl);
@@ -339,6 +384,8 @@ begin
   SayControlPlace('display-modes', Window, FModes);
   SayControlPlace('display-scales', Window, FScales);
   SayControlPlace('display-brightness', Window, FBrightness);
+  SayControlPlace('display-auto-brightness', Window, FAutomatic);
+  Say('display-ambient ' + FAmbient.Text);
 end;
 
 end.

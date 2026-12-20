@@ -845,7 +845,7 @@ begin
     CallGetPowerProfile: Result := PerformGetPowerProfile;
     CallSetPowerProfile: Result := PerformSetPowerProfile(Argument0);
     CallShutdown: Result := PerformShutdown(Argument0);
-    CallSuspend: Result := PerformSuspend;
+    CallSuspend: Result := PerformSuspend(Int64(Argument0), Argument1);
     CallMapHandle: Result := PerformMapHandle(Int64(Argument0), Argument1, Argument2, Argument3);
 
     { Objects for programs that work together (Processes.ObjectCalls,

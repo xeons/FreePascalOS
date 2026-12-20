@@ -56,6 +56,7 @@ uses
   Firmware.AmlValues,
   Firmware.AcpiResourceList,
   Firmware.AcpiDeviceWalk,
+  Firmware.LegacyIrqOverrides,
   Io.Pci,
   Io.Dma;
 
@@ -152,6 +153,11 @@ function MapPlatformMemory(Device: PPlatformDevice; Index: Integer; out Length: 
 { Connects interrupt Index of the device's _CRS. }
 function ConnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
+{ How the Index-th interrupt is programmed (Firmware.LegacyIrqOverrides:
+  a legacy IRQ takes the MADT's trigger mode and polarity); False if
+  there is none. }
+function PlatformInterruptProgramming(Device: PPlatformDevice; Index: Integer;
+  out Programming: TInterruptProgramming): Boolean;
 { The interrupt's number (for the start-up lines), or -1 if none. }
 function PlatformInterruptNumber(Device: PPlatformDevice; Index: Integer): Int64;
 
@@ -177,6 +183,7 @@ uses
   Runtime.Text,
   Memory.KernelHeap,
   Memory.DeviceMapping,
+  Firmware.Madt,
   Io.InterruptRouting,
   Debug.Output;
 
@@ -320,22 +327,38 @@ begin
   Result := MapDeviceMemory(Start, Length);
 end;
 
+function PlatformInterruptProgramming(Device: PPlatformDevice; Index: Integer;
+  out Programming: TInterruptProgramming): Boolean;
+var
+  Interrupt: TAcpiInterrupt;
+  Routing: TIsaInterruptRouting;
+begin
+  ZeroMemory(@Programming, SizeOf(Programming));
+  if (Index < 0) or (Index >= Device^.Resources.InterruptCount) then
+    Exit(False);
+  Interrupt := Device^.Resources.Interrupts[Index];
+  Routing.GlobalInterrupt := Interrupt.Number;
+  Routing.LevelTriggered := False;
+  Routing.ActiveLow := False;
+  if Interrupt.IsIsaIrq and (Interrupt.Number <= High(Byte)) then
+    Routing := RoutingOfIsaInterrupt(Byte(Interrupt.Number));
+  Programming := ProgrammingOfInterrupt(Interrupt.Number, Interrupt.LevelTriggered, Interrupt.ActiveLow,
+    Interrupt.IsIsaIrq, Routing.GlobalInterrupt, Routing.LevelTriggered, Routing.ActiveLow);
+  Result := True;
+end;
+
 function ConnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
 var
-  Interrupt: TAcpiInterrupt;
+  Programming: TInterruptProgramming;
 begin
   if (Index < 0) or (Index >= Device^.Resources.InterruptCount) then
     Exit(False);
   if Assigned(Device^.InterruptConnect) then
     Exit(Device^.InterruptConnect(Device^.InterruptController, Device, Index, Handler, Context));
-  Interrupt := Device^.Resources.Interrupts[Index];
-  if Interrupt.IsIsaIrq then
-    Result := ConnectGlobalInterrupt(GlobalInterruptOfIsaIrq(Byte(Interrupt.Number)), Interrupt.LevelTriggered,
-      Interrupt.ActiveLow, Handler, Context)
-  else
-    Result := ConnectGlobalInterrupt(Interrupt.Number, Interrupt.LevelTriggered, Interrupt.ActiveLow,
-      Handler, Context);
+  PlatformInterruptProgramming(Device, Index, Programming);
+  Result := ConnectGlobalInterrupt(Programming.GlobalInterrupt, Programming.LevelTriggered, Programming.ActiveLow,
+    Handler, Context);
 end;
 
 function PlatformInterruptNumber(Device: PPlatformDevice; Index: Integer): Int64;

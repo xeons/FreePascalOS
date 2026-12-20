@@ -1,14 +1,16 @@
 # Laptop platform
 
-<!-- summary: system keys, backlight, lid and AC adapter, the Framework embedded controller, the Laptop page -->
+<!-- summary: system keys, backlight, lid and AC adapter, the Framework embedded controller, keyboard backlight, ambient light, USB-C ports, the Laptop page -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
 
 What a laptop has besides its processor, disks and display: the keys for
 volume and brightness, the panel's backlight, the lid and the power
-adapter, and an embedded controller that keeps the battery, the fans and
-the temperatures. The first machine it was written for is the Framework
+adapter, an embedded controller that keeps the battery, the fans, the
+temperatures and the USB-C ports, the keyboard's backlight and an
+ambient light sensor. Suspend to idle, the Framework Laptop 16's only
+sleep, is in [interrupts-acpi.md](interrupts-acpi.md#suspend-to-idle). The first machine it was written for is the Framework
 Laptop 16 (AMD Ryzen 7040, Phoenix); nothing here needs it, and on a
 machine without these parts every piece finds nothing and stays quiet.
 
@@ -148,16 +150,22 @@ server passes over kinds it does not know.
 
 **The lid's action** (`CallSetPlatformControl`,
 `PlatformControlLidAction`): `LidActionSuspend` (the default) suspends
-to RAM when the firmware has S3 (`SleepStateIsSupported(3)`), else
-turns the backlight off; `LidActionBlank` turns the backlight off;
+the way the machine prefers (`Processes.Suspend.PreferredSuspendWay`: to
+RAM when the firmware has S3 and does not ask for modern standby, to
+idle otherwise, as on the Framework Laptop 16), and turns the backlight
+off if that fails; `LidActionBlank` turns the backlight off;
 `LidActionNothing` does nothing. Opening the lid turns the backlight
 back on. Each closing is logged with what it did (`[lid] closed:
-suspending to RAM (lid action: suspend)`). The setting is kept as
-`Power/LidAction` (nothing, blank, suspend).
+suspending to idle (lid action: suspend)`). The setting is kept as
+`Power/LidAction` (nothing, blank, suspend). Suspended to idle, the
+lid's Notify asks to wake (`Io.IdleWake`), and the wake counts only if
+`_LID` then reads open (`SetIdleWakeCheck`): the controller's other
+chatter sends the machine back to sleep.
 
 **The power button** stays the kernel's (`Kernel.Startup.HandlePowerEvent`:
-the ACPI fixed event or `PNP0C0C`'s Notify shuts the system down); a
-keyboard's Power key (System Control 81h) is the desktop's, which asks.
+the ACPI fixed event or `PNP0C0C`'s Notify shuts the system down; while
+suspended to idle it only wakes the machine); a keyboard's Power key
+(System Control 81h) is the desktop's, which asks.
 
 ## The Framework embedded controller
 
@@ -223,6 +231,93 @@ asks for the others):
   0-100%, or back to automatic (`EC_CMD_THERMAL_AUTO_FAN_CTRL`, 52h).
   Manual duty is never kept: each boot starts automatic.
 
+## The keyboard backlight
+
+`Io.KeyboardBacklight` keeps every keyboard light drivers register and
+sets them together in percent; the level set is kept as the one wanted,
+so a light registered later (a keyboard module put in) gets it at once,
+and a light whose device was reset (after a suspend) gets it again at
+the next refresh. The keyboards' own keys change their level without
+telling (Fn+Space on the 16, handled in the module's firmware: no key
+event reaches the system), so the Platform thread reads them back every
+5 s; the first light's level is the one shown.
+
+**The Framework Laptop 16's modules** (keyboard 32AC:0012, macropad
+32AC:0014, numpad) run QMK. `Drivers.QmkKeyboardBacklight` takes a
+Framework (vendor 32AC) HID interface before the HID driver does when
+its report descriptor is QMK's raw HID collection (usage page FF60h,
+usage 61h) with an interrupt IN and an interrupt OUT endpoint. VIA
+requests (`Drivers.QmkVia`, plain, host tested; QMK's
+`quantum/via.h`, GPL-2.0-or-later) are 32 bytes out, the answer 32
+bytes in (100 ms at most): the protocol version (01h), then the
+brightness (custom get 08h, value 1) of the RGB matrix (channel 3), the
+LED matrix (5) and the backlight (1) in turn; the first that answers is
+the module's light (`[kbd-light] QMK keyboard 32AC:0012: VIA protocol
+12, RGB matrix brightness 39%`). Setting is custom set (07h), never
+saved (no VIA save, no EEPROM writes, never the keymap or bootloader
+commands).
+
+**The embedded controller's** (`Drivers.FrameworkUsbPorts`, the
+Framework Laptop 13's): only if `EC_CMD_GET_CMD_VERSIONS` lists both
+`EC_CMD_PWM_GET_KEYBOARD_BACKLIGHT` (22h) and `PWM_SET` (23h) and the
+get says the backlight is there; otherwise `[kbd-light] the embedded
+controller has no keyboard backlight commands`.
+
+Set by `PlatformControlKeyboardBacklight` (0-100) through the settings
+service (`SystemRequestSetKeyboardBacklight`, 28, anyone's), kept as
+`Keyboard/Backlight` and given again at every start; the Laptop page has
+a slider.
+
+## The ambient light sensor
+
+The Framework Laptop 16's sensor is a HID sensor hub in its embedded
+controller, on I2C: `\_SB_.I2CA.ECSH` (`FRMW0003`, 32AC:001B, polled
+every 10 ms: no attention line). `Drivers.HidSensors` (plain, host
+tested with the real 296-byte report descriptor) finds an ambient light
+sensor (application collection 0x200041 on usage page 20h) in the field
+table: the feature report's connection type, reporting state, power
+state, sensor state, report interval, sensitivity, maximum and minimum,
+and the input report's sensor state, event and illuminance (usage
+04D1h, with its unit exponent). Named array selectors are written as
+their index plus the field's logical minimum (power D0, reporting "all
+events").
+
+`Drivers.HidAmbientLight`, on the I2C-HID device's thread: the feature
+report read (GET_REPORT, the hub's own values kept), power D0,
+reporting on, 250 ms, written (SET_REPORT), read back and logged
+(`[light] \_SB_.I2CA.ECSH: ambient light sensor (report 3): on, every
+250 ms, state ready`); each input is a reading in thousandths of a lux
+for `Io.AmbientLight` (the first few and every change of a tenth logged:
+`[light] 312 lux`). Suspending turns it off; resuming on again.
+
+**Automatic brightness** (`PlatformControlAutoBrightness`, off by
+default; the Display page's "Adjust brightness to the light", kept as
+`Display/AutoBrightness`): every second the Platform thread filters the
+reading (a quarter of the way each time) and maps it on a curve
+(`shared/AmbientBrightness`: 0 lux 5%, 10 lux 15%, 50 lux 30%, 200 lux
+50%, 500 lux 65%, 1000 lux 80%, 3000 lux and up 100%), moving the
+backlight at most 5% a second and not for less than 5%; a level the
+person set since (by the keys or the slider) becomes an offset from the
+curve (at most 50%), so their choice is kept relative to the light.
+
+## USB-C ports
+
+`Drivers.FrameworkUsbPorts` asks the Framework controller with
+questions only (`Drivers.ChromeEcPowerDelivery`, plain, host tested;
+ChromeOS's `ec_commands.h`, BSD-3-Clause): `EC_CMD_GET_CMD_VERSIONS`
+(08h, version 1) first for every command used, so none the controller
+does not list is sent; `USB_PD_PORTS` (102h); per port
+`USB_PD_POWER_INFO` (103h: role, charger type, voltage now, current
+limit, maximum power), `USB_PD_CONTROL` (101h) in its question form
+(the port, then "no change" for role, mux and swap; the highest version
+both know, up to 2: the state machine's name, data role) and
+`USB_PD_MUX_INFO` (11Ah: USB, DisplayPort, USB4, Thunderbolt). At start
+`[usb-c] 4 ports (embedded controller; power info yes, control v2, mux
+yes): port 0 nothing; port 1 sink 20000 mV 3250 mA (65000 mW, PD
+charger) SNK_READY charging; ...`, then every 5 s, a line for each port
+that changed. `CallGetPlatformState` carries each port (`TAbiUsbCPort`)
+and the chargers' power now; the Laptop page and `powerstat` show them.
+
 ## Calls, settings and pages
 
 **Calls.** `CallGetPlatformState` (157) fills `TAbiPlatformState`: flags
@@ -232,23 +327,36 @@ asks for the others):
 action, the backlight's level, steps and backend name, the controller's
 name and version, the charge limit, the controller battery's cycles,
 capacities, voltage, current and state, up to 4 fans (rpm, duty) and 16
-sensors (name, millidegrees). `CallSetBacklight` (158) is anyone's: the
+sensors (name, millidegrees), and (flags `HasKeyboardBacklight`,
+`HasAmbientLight`, `AutoBrightness`, `HasUsbCPorts`, `SuspendsToIdle`)
+the keyboard backlight's level, count and name, the ambient light and
+its sensor, up to 8 USB-C ports and the chargers' power, and the last
+suspend to idle (how long, what woke it as `SleepWokeBy*` bits, whether
+S0i3 was reached and for how long). `CallSetBacklight` (158) is anyone's: the
 desktop's keys and the Display page set it directly, as the volume is.
-`CallSetPlatformControl` (159) is root's. `Sys.Platform` wraps them.
+`CallSetPlatformControl` (159) is root's (charge limit 1, fans 2, lid
+action 3, keyboard backlight 4, automatic brightness 5). `Sys.Platform`
+wraps them and has the words (`UsbCPortText`, `IdleSleepText`,
+`AmbientLightText`).
 
 **System settings service.** `SystemRequestSetBrightness` (24),
-`SetChargeLimit` (25) and `SetLidAction` (26) are anyone's (the person
-at the machine, as with the volume and the power profile) and kept;
-`SetFanDuty` (27) needs an administrator and is not kept.
+`SetChargeLimit` (25), `SetLidAction` (26), `SetKeyboardBacklight` (28)
+and `SetAutoBrightness` (29) are anyone's (the person at the machine, as
+with the volume and the power profile) and kept; `SetFanDuty` (27)
+needs an administrator and is not kept.
 
 **Control Panel.** The Display page has a Brightness slider (live as it
 moves, kept when let go; off without a backlight, naming the backend
-otherwise). The Laptop page shows the battery's health and cycles, the
+otherwise), "Adjust brightness to the light" and the sensor's reading
+(with a sensor). The Laptop page shows the battery's health and cycles, the
 charge limit (slider 50-100%), what closing the lid does, the lid,
 adapter and brightness, the controller and its firmware, the fans and
-temperatures (every second), and fans set by hand (administrator, this
-boot only). `sysinfo` adds Battery health, Charge limit, Brightness and
-EC lines.
+temperatures (every second), fans set by hand (administrator, this
+boot only), the keyboard backlight (slider 0-100%), and the USB-C ports,
+the chargers' power and how the machine sleeps (and the last suspend to
+idle). `sysinfo` adds Battery health, Charge limit, Brightness, EC,
+Keyboard light, Ambient light, Charger and Sleep lines; `powerstat`
+lists the sleep, the ports, the keyboard light and the ambient light.
 
 ## Logs on a real machine
 
@@ -268,7 +376,21 @@ lines to look for on the Framework Laptop 16:
   firmware: read-only ..., read-write ...`, `[battery] embedded
   controller: MODEL (CHEMISTRY): N of M mAh (design D mAh), ... cycles`,
   `[battery] charge limit (embedded controller): N%`, the fans and
-  temperatures line.
+  temperatures line;
+- `[kbd-light] QMK keyboard 32AC:0012: VIA protocol N, ... brightness
+  N%` for each module with lights, then `[kbd-light] QMK keyboard
+  32AC:0012: keyboard backlight, at N%`;
+- `[light] \_SB_.I2CA.ECSH: ambient light sensor (report 3): on, every
+  250 ms, state ready` and `[light] N lux` (instead of the old "neither
+  a touchpad nor a pointer: not used");
+- `[usb-c] N ports (embedded controller; ...)` with each port, then a
+  line per change;
+- `[standby] LPS0 device \_SB_.PEP_ ...: Microsoft functions 0x...`,
+  `[pmc] AMD PMC (Phoenix, ...): mailbox at ..., SMU firmware ...`,
+  `[lid] no suspend to RAM (S3) in the firmware: the lid action suspend
+  suspends to idle`; and around each sleep `[power] suspending to idle`,
+  `[standby] LPS0 calls going in: ...`, `[pmc] S0i3 reached: ...` and
+  `[power] woke from suspend to idle after N ms: ...`.
 
 ## Tests
 
@@ -283,7 +405,16 @@ lines to look for on the Framework Laptop 16:
   the LPC transport against a played controller (the request at 800h,
   DAh at 204h, busy bits, a silent controller timing out after a second,
   a corrupted answer, an error result, an answer too long); the
-  backlight levels and the keys' steps.
+  backlight levels and the keys' steps; the sensor hub (the real ECSH
+  descriptor's fields and offsets, the feature report turned on and
+  off, inputs to lux, a short report refused, a mouse having no
+  sensor) and automatic brightness (the curve, the filter, the step
+  limit, the user's offset); the power delivery requests and answers
+  (command versions, ports, power info, control v0-v2, mux) and the
+  keyboard backlight commands; the VIA requests and answers; the LPS0
+  call order and the PMC mailbox (see interrupts-acpi.md).
+- `make suspend-idle-test`: suspend to idle on QEMU (see
+  interrupts-acpi.md).
 - `make acpi-power-test`: the lid's `_LID`, the adapter's `_PSR`, the LCD
   output's `_BCL`/`_BCM`/`_BQC` and the controller's `FRMWC004` from a
   hand-assembled table.

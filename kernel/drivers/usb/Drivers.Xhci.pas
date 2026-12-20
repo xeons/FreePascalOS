@@ -76,8 +76,10 @@
   takes the events off the event ring and wakes whoever waits for them.
   A device may also have repeating interrupt IN endpoints (up to
   MaximumInterruptPipes, one per interface that wants one: reports
-  handed to a routine) and one isochronous OUT stream
-  (Drivers.XhciIsochronous: packets fed by the class driver).
+  handed to a routine) and one isochronous stream, OUT or IN
+  (Drivers.XhciIsochronous: packets fed by the class driver), which a
+  class driver may close again (a camera switching alternate settings:
+  Stop Endpoint, then a Configure Endpoint dropping it).
   A device does one transfer at a time; its data goes through DMA pages
   of its own (up to UsbMaximumTransfer bytes per transfer), so callers'
   buffers can be anywhere.
@@ -137,6 +139,7 @@ uses
   Drivers.XhciTrbs,
   Drivers.XhciTransfers,
   Drivers.XhciContexts,
+  Drivers.XhciIsochronousTracking,
   Drivers.XhciIsochronous;
 
 const
@@ -269,7 +272,8 @@ type
       the count goes up under the event lock). }
     InterruptPipes: array[0..MaximumInterruptPipes - 1] of TUsbInterruptPipe;
     InterruptPipeCount: Integer;
-    { An isochronous OUT stream: its endpoint context (0 if none). }
+    { An isochronous stream (OUT or IN): its endpoint context (0 if
+      none). }
     IsochronousContext: LongWord;
     Isochronous: TIsochronousStream;
     { The default control endpoint's packet size. }
@@ -314,6 +318,24 @@ function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: W
   device. }
 function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+{ Makes the isochronous IN endpoint Address usable for a stream whose
+  packets Routines supply (each a single piece of shared DMA memory).
+  RawMaximumPacket is the endpoint descriptor's wMaxPacketSize as it is
+  (bits 11-12: a high speed endpoint's extra transactions), which tells
+  apart alternate settings of the same endpoint. Up to Limit packets
+  are kept queued; every InterruptEvery'th interrupts. False if the
+  controller refuses it (not enough bandwidth, say). One stream per
+  device. }
+function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+{ Closes the device's isochronous stream: the endpoint stopped, every
+  packet in flight finished as stopped, the endpoint dropped from the
+  device's context and its ring freed. Waits for commands: not at
+  dispatch level. }
+procedure UsbCloseIsochronous(Device: PUsbDevice);
+{ The DMA attributes of the device's controller: what a class driver
+  allocates the memory of its isochronous IN packets with (DmaShared). }
+function UsbDeviceDma(Device: PUsbDevice): PDmaAttributes;
 { Starts and stops queueing the stream's packets (callable at dispatch
   level). }
 procedure UsbStartIsochronous(Device: PUsbDevice);
@@ -354,6 +376,9 @@ procedure UsbWakePortWatcher;
 { Writes where the device is, "Port 1-2" (controller 1, root port 2) or
   "Port 1-2.4.1" behind hubs. }
 procedure WriteUsbDeviceLocation(Device: PUsbDevice);
+{ The same as text in Text (Capacity bytes, ended by a zero; cut short
+  if it does not fit). }
+procedure FormatUsbDeviceLocation(Device: PUsbDevice; Text: PChar; Capacity: LongWord);
 { The same for port Port of the hub Hub. }
 procedure WriteUsbPortLocation(Hub: PUsbDevice; Port: LongWord);
 { Its vendor and product, speed and the class drivers of its interfaces,
@@ -390,6 +415,7 @@ uses
   Io.PowerManagement,
   Runtime.Memory,
   Runtime.Atomic,
+  Runtime.Text,
   Memory.Layout,
   Memory.PhysicalPages,
   Memory.KernelHeap,
@@ -644,6 +670,47 @@ begin
   DebugWriteDecimal(PXhciController(Device^.Controller)^.Number);
   DebugWrite('-');
   WritePortPath(Device);
+end;
+
+{ Adds Piece to the text of Length characters in Text. }
+procedure AppendLocationText(Text: PChar; Capacity: LongWord; var Length: LongWord; Piece: PChar);
+begin
+  while (Piece^ <> #0) and (Length + 1 < Capacity) do
+  begin
+    Text[Length] := Piece^;
+    Inc(Length);
+    Inc(Piece);
+  end;
+  Text[Length] := #0;
+end;
+
+procedure AppendPortPath(Device: PUsbDevice; Text: PChar; Capacity: LongWord; var Length: LongWord);
+var
+  Number: TNumberText;
+begin
+  if Device^.Parent = nil then
+    AppendLocationText(Text, Capacity, Length, FormatDecimal(Device^.PortNumber, Number))
+  else
+  begin
+    AppendPortPath(Device^.Parent, Text, Capacity, Length);
+    AppendLocationText(Text, Capacity, Length, '.');
+    AppendLocationText(Text, Capacity, Length, FormatDecimal(Device^.ParentPort, Number));
+  end;
+end;
+
+procedure FormatUsbDeviceLocation(Device: PUsbDevice; Text: PChar; Capacity: LongWord);
+var
+  Length: LongWord;
+  Number: TNumberText;
+begin
+  if Capacity = 0 then
+    Exit;
+  Length := 0;
+  Text[0] := #0;
+  AppendLocationText(Text, Capacity, Length, 'Port ');
+  AppendLocationText(Text, Capacity, Length, FormatDecimal(PXhciController(Device^.Controller)^.Number, Number));
+  AppendLocationText(Text, Capacity, Length, '-');
+  AppendPortPath(Device, Text, Capacity, Length);
 end;
 
 procedure WriteUsbPortLocation(Hub: PUsbDevice; Port: LongWord);
@@ -1561,10 +1628,24 @@ begin
   Result := True;
 end;
 
+{ The stream's shape from the endpoint context just programmed. }
+procedure IsochronousShapeOf(Device: PUsbDevice; ContextIndex: LongWord; IsInput: Boolean;
+  Limit, InterruptEvery: Integer; out Shape: TIsochronousShape);
+begin
+  Shape.IsInput := IsInput;
+  Shape.Limit := Limit;
+  Shape.InterruptEvery := InterruptEvery;
+  Shape.MaximumPacket := Device^.Endpoints[ContextIndex].MaximumPacket;
+  Shape.MaximumBurst := Device^.Endpoints[ContextIndex].MaximumBurst;
+  Shape.IsSuperSpeed := UsbSpeedIsSuper(Device^.Speed);
+  Shape.IsVersionOneOrLater := PXhciController(Device^.Controller)^.InterfaceVersion >= $100;
+end;
+
 function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 var
   ContextIndex: LongWord;
+  Shape: TIsochronousShape;
 begin
   if (Device^.IsochronousContext <> 0) or (MaximumPacket = 0) or ((Address and $80) <> 0) or
      not EndpointContextIndex(Address, ContextIndex) then
@@ -1572,9 +1653,95 @@ begin
   Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousOut, MaximumPacket, Interval);
   if not Result then
     Exit;
+  IsochronousShapeOf(Device, ContextIndex, False, PacketsInFlight, 1, Shape);
   InitializeIsochronousStream(Device^.Isochronous, Device^.Rings[ContextIndex],
-    @PXhciController(Device^.Controller)^.Dma, Routines, Context);
+    @PXhciController(Device^.Controller)^.Dma, Shape, Routines, Context);
   Device^.IsochronousContext := ContextIndex;
+end;
+
+function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
+  Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
+var
+  ContextIndex: LongWord;
+  Shape: TIsochronousShape;
+begin
+  if (Device^.IsochronousContext <> 0) or ((RawMaximumPacket and $7FF) = 0) or ((Address and $80) = 0) or
+     not EndpointContextIndex(Address, ContextIndex) then
+    Exit(False);
+  Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousIn, RawMaximumPacket, Interval);
+  if not Result then
+    Exit;
+  IsochronousShapeOf(Device, ContextIndex, True, Limit, InterruptEvery, Shape);
+  InitializeIsochronousStream(Device^.Isochronous, Device^.Rings[ContextIndex],
+    @PXhciController(Device^.Controller)^.Dma, Shape, Routines, Context);
+  Device^.IsochronousContext := ContextIndex;
+end;
+
+{ Drops endpoint context ContextIndex from the device (a Configure
+  Endpoint with only its drop flag and the slot, whose context entries
+  shrink to the highest endpoint still open). }
+function DropEndpoint(Device: PUsbDevice; ContextIndex: LongWord): Boolean;
+var
+  Slot: LongWord;
+  Highest: LongWord;
+  Index: LongWord;
+begin
+  Device^.Endpoints[ContextIndex].EndpointType := 0;
+  Highest := 1;
+  for Index := 2 to MaximumEndpointContexts - 1 do
+    if Device^.Endpoints[Index].EndpointType <> 0 then
+      Highest := Index;
+  Device^.HighestContext := Highest;
+  FillMemory(Device^.InputContext, 4096, 0);
+  InputControlContext(Device)[0] := LongWord(1) shl ContextIndex;
+  InputControlContext(Device)[1] := 1;
+  CopyMemory(InputSlotContext(Device), Device^.OutputContext, 32);
+  InputSlotContext(Device)[0] := (InputSlotContext(Device)[0] and not (LongWord($1F) shl 27)) or (Highest shl 27);
+  Result := RunCommand(PXhciController(Device^.Controller), Device^.InputContextBusAddress,
+    (TrbTypeConfigureEndpoint shl TrbTypeShift) or (Device^.SlotId shl 24), Slot);
+end;
+
+procedure UsbCloseIsochronous(Device: PUsbDevice);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  ContextIndex: LongWord;
+  Ignored: LongWord;
+  Dropped: Boolean;
+begin
+  Controller := PXhciController(Device^.Controller);
+  ContextIndex := Device^.IsochronousContext;
+  if ContextIndex = 0 then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Device^.Isochronous.Streaming := False;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  { Stopped, then dropped: the controller lets go of the ring (a stop
+    refused by an endpoint already stopped is as good). A gone device's
+    rings are freed with it, once its slot is surely disabled. }
+  Dropped := False;
+  if not Device^.IsGone then
+  begin
+    RunCommand(Controller, 0, (TrbTypeStopEndpoint shl TrbTypeShift) or (ContextIndex shl 16) or
+      (Device^.SlotId shl 24), Ignored);
+    Dropped := DropEndpoint(Device, ContextIndex);
+    if not Dropped then
+      ReportDeviceFailure(Device, 'the controller would not drop an isochronous endpoint');
+  end;
+  Device^.Endpoints[ContextIndex].EndpointType := 0;
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Device^.IsochronousContext := 0;
+  FinishStoppedIsochronousStream(Device^.Isochronous);
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  { A ring the controller may still hold is kept (the endpoint can then
+    not be opened again: ConfigureEndpoint refuses one with a ring). }
+  if Dropped then
+    FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);
+end;
+
+function UsbDeviceDma(Device: PUsbDevice): PDmaAttributes;
+begin
+  Result := @PXhciController(Device^.Controller)^.Dma;
 end;
 
 procedure UsbStartIsochronous(Device: PUsbDevice);
@@ -2373,9 +2540,7 @@ begin
     for Index := 0 to Device^.ResumeHandlerCount - 1 do
       Device^.ResumeHandlers[Index].Handler(Device, Device^.ResumeHandlers[Index].Context);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
-  Device^.Isochronous.Oldest := 0;
-  Device^.Isochronous.InFlight := 0;
-  Device^.Isochronous.Streaming := False;
+  ForgetIsochronousStream(Device^.Isochronous);
   for Index := 0 to Device^.InterruptPipeCount - 1 do
   begin
     Device^.InterruptPipes[Index].NeedsRecovery := False;
@@ -2391,13 +2556,63 @@ procedure TakeDeviceAway(Controller: PXhciController; Device: PUsbDevice; What: 
 { Before sleeping: the port watcher leaves the ports alone until the
   controller is set up again, since the firmware resets it on waking
   and the ports look empty until then. }
+{ Suspend to idle: each device that can wake the machine (a keyboard,
+  its configuration's remote wakeup attribute) is told it may. }
+procedure AllowRemoteWakeup(Controller: PXhciController);
+const
+  RequestSetFeature = 3;
+  FeatureDeviceRemoteWakeup = 1;
+  AttributeRemoteWakeup = $20;
+var
+  Slot: LongWord;
+  Device: PUsbDevice;
+  Allowed: LongWord;
+begin
+  Allowed := 0;
+  for Slot := 1 to MaximumEnabledSlots do
+  begin
+    Device := Controller^.Devices[Slot];
+    if (Device = nil) or Device^.IsGone or (Device^.Configuration = nil) or
+       (Device^.ConfigurationLength < 8) or ((Device^.Configuration[7] and AttributeRemoteWakeup) = 0) then
+      Continue;
+    if UsbControlTransfer(Device, 0, RequestSetFeature, FeatureDeviceRemoteWakeup, 0, nil, 0) then
+      Inc(Allowed);
+  end;
+  if Allowed > 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('xhci');
+    DebugWriteDecimal(Allowed);
+    DebugWriteLine(' devices may wake the machine (remote wakeup)');
+    DebugEndMessage;
+  end;
+end;
+
+{ Suspend to idle: the controller halted (it keeps its power, and goes
+  to D3hot after, Io.Pci) with its ports' wake bits set; resuming resets
+  it as after suspend to RAM. }
+procedure HaltForIdle(Controller: PXhciController);
+var
+  PortNumber: LongWord;
+begin
+  Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) and not CommandRun);
+  if not WaitForBits(Controller^.Operational, UsbStatus, StatusHalted, StatusHalted, 20) then
+    ReportControllerFailure(Controller, 'The controller does not halt for suspend to idle');
+  for PortNumber := 1 to Controller^.MaximumPorts do
+    SetRootPortWake(Controller^.RootPorts, PortNumber, True);
+end;
+
 procedure SuspendController(Context: Pointer);
 var
   Controller: PXhciController;
 begin
   Controller := PXhciController(Context);
+  if SuspendingToIdle and not Controller^.IsDead then
+    AllowRemoteWakeup(Controller);
   AcquireMutex(Controller^.PortLock);
   Controller^.IsAsleep := True;
+  if SuspendingToIdle and not Controller^.IsDead then
+    HaltForIdle(Controller);
   ReleaseMutex(Controller^.PortLock);
 end;
 
@@ -2418,6 +2633,10 @@ begin
   AcquireMutex(Controller^.PortLock);
   TakeOverFromFirmware(Controller);
   Controller^.IsAsleep := False;
+  { The wake bits are sticky: a reset keeps them. }
+  if SuspendingToIdle and not Controller^.IsDead then
+    for Slot := 1 to Controller^.MaximumPorts do
+      SetRootPortWake(Controller^.RootPorts, Slot, False);
   if not ResetHostController(Controller) then
   begin
     ReleaseMutex(Controller^.PortLock);
@@ -3063,6 +3282,8 @@ begin
   DebugEndMessage;
 
   RegisterPowerHandler('xHCI', PowerStageBuses, @SuspendController, @ResumeController, Controller);
+  if Controller^.Pci <> nil then
+    AllowPciLowPowerInIdle(Controller^.Pci);
   PoweredPorts := PowerRootPorts(Controller^.RootPorts);
   if PoweredPorts > 0 then
   begin

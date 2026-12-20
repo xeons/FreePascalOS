@@ -349,8 +349,8 @@ A missing piece says why: no `Intel LPSS I2C` line (the id is not in
 `Drivers.IntelLpssPlatforms`), `NO ACPI companion` (no `_ADR` match),
 `NOT usable` (the function reads all ones or is no I2C one), `GPIO ... is
 in no group`, `REFUSED: ... ACPI mode` or `... another agent owns the
-pad` (the touchpad is then polled every 10 ms), or `0 attention
-interrupts/s` in the ten-second line with reports coming (the line's
+pad` (the touchpad is then polled every 10 ms), or `attention 0/s`
+in the ten-second line with reports coming (the line's
 interrupt does not arrive).
 
 The display server adds `touchpad 1: 110 x 69 mm, clickpad, ...` at the

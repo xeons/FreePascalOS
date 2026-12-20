@@ -18,7 +18,7 @@
 
 {
   Power handlers: what each part of the system does around suspend to
-  RAM.
+  RAM and suspend to idle.
 
   Suspend to RAM turns every device off, and waking resets them: only
   memory keeps its contents. Each part that owns hardware (PCI, drivers,
@@ -44,12 +44,24 @@ const
 
 type
   TPowerRoutine = procedure(Context: Pointer);
+  { What the handlers are about to go through: suspend to RAM turns the
+    devices off (waking resets them); suspend to idle keeps their power
+    (a driver may put its device in a low power state itself, and the
+    firmware's _PTS and _WAK are not run). }
+  TSuspendKind = (SuspendKindRam, SuspendKindIdle);
 
 procedure RegisterPowerHandler(Name: PChar; Stage: Integer; Suspend, Resume: TPowerRoutine; Context: Pointer);
+{ Set before SuspendPowerHandlers; the handlers ask SuspendingToIdle. }
+procedure SetSuspendKind(Kind: TSuspendKind);
+function SuspendingToIdle: Boolean;
 { Runs every suspend routine, last stage first. }
 procedure SuspendPowerHandlers;
 { Runs every resume routine, first stage first. }
 procedure ResumePowerHandlers;
+{ True from the start of SuspendPowerHandlers to the end of
+  ResumePowerHandlers: kernel threads that keep running through suspend
+  to idle (the platform thread's polling) leave the devices alone. }
+function DevicesAreSuspended: Boolean;
 
 implementation
 
@@ -71,6 +83,23 @@ type
 var
   Handlers: array[0..MaximumHandlers - 1] of TPowerHandler;
   HandlerCount: Integer;
+  CurrentKind: TSuspendKind = SuspendKindRam;
+  Suspended: Boolean = False;
+
+function DevicesAreSuspended: Boolean;
+begin
+  Result := Suspended;
+end;
+
+procedure SetSuspendKind(Kind: TSuspendKind);
+begin
+  CurrentKind := Kind;
+end;
+
+function SuspendingToIdle: Boolean;
+begin
+  Result := CurrentKind = SuspendKindIdle;
+end;
 
 procedure RegisterPowerHandler(Name: PChar; Stage: Integer; Suspend, Resume: TPowerRoutine; Context: Pointer);
 begin
@@ -96,6 +125,7 @@ var
   Stage: Integer;
   Index: Integer;
 begin
+  Suspended := True;
   for Stage := PowerStageServices downto PowerStagePlatform do
     for Index := HandlerCount - 1 downto 0 do
       if (Handlers[Index].Stage = Stage) and Assigned(Handlers[Index].Suspend) then
@@ -111,6 +141,7 @@ begin
     for Index := 0 to HandlerCount - 1 do
       if (Handlers[Index].Stage = Stage) and Assigned(Handlers[Index].Resume) then
         Handlers[Index].Resume(Handlers[Index].Context);
+  Suspended := False;
 end;
 
 end.

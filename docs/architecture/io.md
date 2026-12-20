@@ -810,6 +810,12 @@ translated) and the BSDs' as a check:
   isochronous). The slot context (route string, speed, root port, the
   TT's hub slot and port, MTT, a hub's ports and think time) is filled
   there too.
+- **Isochronous streams** (`Drivers.XhciIsochronous`,
+  `Drivers.XhciIsochronousTracking`): OUT for USB audio, IN for
+  cameras, with burst fields, interrupts blocked on all but every Nth
+  packet, missed packets accounted, and endpoints dropped on close so
+  another alternate setting can be opened; see "Isochronous IN on
+  xHCI" in [cameras.md](cameras.md).
 - **Transfers**: a TD spans the device's DMA pages, a TRB a page, each
   with its TD Size (packets left after it, at most 31; KiB before
   interface 1.0) - also a control transfer's data stage, so a

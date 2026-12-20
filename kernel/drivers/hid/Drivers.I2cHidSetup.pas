@@ -43,12 +43,15 @@ uses
   Drivers.HidReports,
   Drivers.UsbPointer,
   Drivers.Touchpad,
+  Drivers.HidAmbientLight,
   Drivers.I2cHidDevice;
 
 type
   THidConsumers = record
     Touchpad: PTouchpad;
     Pointer: PUsbPointer;
+    { A sensor hub's ambient light sensor. }
+    Light: PHidLightSensor;
     Description: THidDescription;
     InputsLogged: LongWord;
     Resets: LongWord;
@@ -59,6 +62,11 @@ function BringUpHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers): Boo
 { Hands the input just read (Hid^.Input) on; False if it held nothing
   (no more inputs wait). }
 function DispatchHidInput(Hid: PI2cHidDevice; var Consumers: THidConsumers): Boolean;
+{ Around a suspend: the device's power (SET_POWER sleep, a sensor off),
+  and back (the bus set up again, power on, a touchpad's mode, a sensor
+  on). On the device's thread. }
+procedure PutHidDeviceToSleep(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+procedure WakeHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
 
 implementation
 
@@ -336,6 +344,7 @@ var
   Length: LongWord;
   Table: PHidFieldTable;
   Layout: PTouchpadLayout;
+  TableBuilt: Boolean;
 begin
   Result := False;
   Descriptor := PByte(AllocateKernelMemory(MaximumReportDescriptor));
@@ -350,13 +359,21 @@ begin
     begin
       WriteHexLines(Hid, 'report descriptor', Descriptor, Length);
       ParseHidDescription(Descriptor, Length, Consumers.Description);
-      if BuildHidFieldTable(Descriptor, Length, Table^) and FindTouchpadLayout(Table^, Layout^) then
+      TableBuilt := BuildHidFieldTable(Descriptor, Length, Table^);
+      if TableBuilt and FindTouchpadLayout(Table^, Layout^) then
         TakeTouchpad(Hid, Layout^, Consumers)
       else if Consumers.Description.HasPointer then
         Consumers.Pointer := CreateUsbPointer(Consumers.Description.PointerLayout)
       else
-        Say(Hid, 'neither a touchpad nor a pointer: not used');
-      Result := (Consumers.Touchpad <> nil) or (Consumers.Pointer <> nil);
+      begin
+        if TableBuilt then
+          Consumers.Light := CreateHidLightSensor(Table^, @Hid^.Device^.Path[0]);
+        if Consumers.Light <> nil then
+          SetHidLightSensorPower(Hid, Consumers.Light, True)
+        else
+          Say(Hid, 'neither a touchpad, a pointer nor a light sensor: not used');
+      end;
+      Result := (Consumers.Touchpad <> nil) or (Consumers.Pointer <> nil) or (Consumers.Light <> nil);
     end;
   end;
   if Descriptor <> nil then
@@ -451,8 +468,39 @@ begin
     HandleTouchpadReport(Consumers.Touchpad, Payload, PayloadLength)
   else if (Consumers.Pointer <> nil) and
      (HidTargetPointer in HidReportTargets(Consumers.Description, Payload, PayloadLength)) then
-    HandleUsbPointerReport(Consumers.Pointer, Payload, PayloadLength);
+    HandleUsbPointerReport(Consumers.Pointer, Payload, PayloadLength)
+  else if IsHidLightReport(Consumers.Light, Payload, PayloadLength) then
+    HandleHidLightReport(Consumers.Light, Payload, PayloadLength);
   Result := True;
+end;
+
+{ --- Suspend ------------------------------------------------------------------------ }
+
+procedure PutHidDeviceToSleep(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+begin
+  if Consumers.Light <> nil then
+    SetHidLightSensorPower(Hid, Consumers.Light, False);
+  if Consumers.Touchpad <> nil then
+    ReleaseTouchpadContacts(Consumers.Touchpad);
+  if not SetHidPower(Hid, HidI2cPowerSleep) then
+    SayFailure(Hid, 'power to sleep');
+end;
+
+procedure WakeHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+begin
+  { Suspend to RAM reset the controller; deep idle states may have too. }
+  ForgetI2cBusSetup(Hid^.Bus);
+  if not PrepareI2cBus(Hid^.Bus, Hid^.Speed) then
+  begin
+    Say(Hid, 'FAILED: its I2C controller could not be set up again after the suspend');
+    Exit;
+  end;
+  if not SetHidPower(Hid, HidI2cPowerOn) then
+    SayFailure(Hid, 'power on after the suspend');
+  if Consumers.Touchpad <> nil then
+    SetTouchpadMode(Hid, Consumers.Touchpad^.Assembler.Layout);
+  if Consumers.Light <> nil then
+    SetHidLightSensorPower(Hid, Consumers.Light, True);
 end;
 
 end.

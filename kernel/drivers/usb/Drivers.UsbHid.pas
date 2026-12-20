@@ -77,6 +77,7 @@ uses
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
   Drivers.UsbPointer,
+  Drivers.QmkKeyboardBacklight,
   Debug.Output;
 
 const
@@ -408,6 +409,9 @@ begin
   if (UsbInterface^.InterfaceClass <> UsbClassHid) or
      not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, True, Endpoint) then
     Exit;
+  { A Framework keyboard module's raw HID interface: its backlight. }
+  if ProbeQmkRawHid(Usb, UsbInterface) then
+    Exit(True);
   Parsed := ReadReportDescriptor(Usb, UsbInterface, Description, Controls);
   Mode := ChooseHidMode(UsbInterface^.Subclass, UsbInterface^.Protocol, Parsed, Description);
   { Only control keys (a media key interface): its reports. }

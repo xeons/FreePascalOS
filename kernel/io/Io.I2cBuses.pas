@@ -68,6 +68,27 @@ type
   TI2cTransferRoutine = function(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord;
     ReadData: PByte; ReadLength: LongWord): TI2cResult;
 
+  { How the bus's transfers went since they were last taken
+    (TakeI2cBusStatistics): the controller driver keeps them. }
+  TI2cBusStatistics = record
+    Transfers: QWord;
+    { All their time, and the longest one's (nanoseconds). }
+    TransferNanoseconds: QWord;
+    LongestTransfer: QWord;
+    { Polled transfers' sleeps, and how long the longest of them (asked
+      for a millisecond) really took. }
+    Sleeps: QWord;
+    LongestSleep: QWord;
+    { The controller's interrupts its handler took, the waits that
+      timed out with one due and not taken, and the longest time from
+      the handler to the waiting thread running again. }
+    Interrupts: QWord;
+    MissedInterrupts: QWord;
+    LongestWake: QWord;
+    { Transfers waited on the interrupt (else polled). }
+    InterruptDriven: Boolean;
+  end;
+
   TI2cBus = record
     Name: PChar;
     Device: PPlatformDevice;
@@ -80,6 +101,8 @@ type
     PreparedSpeed: LongWord;
     Transfers: QWord;
     Failures: QWord;
+    { Changed under Turn. }
+    Statistics: TI2cBusStatistics;
   end;
 
 procedure RegisterI2cBus(Bus: PI2cBus);
@@ -88,15 +111,22 @@ function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;
 { Brings the bus up for Speed (once: later calls keep the first speed);
   False if the controller could not be. }
 function PrepareI2cBus(Bus: PI2cBus; Speed: LongWord): Boolean;
+{ After a suspend (the controller may have lost its settings): the next
+  PrepareI2cBus sets it up again. }
+procedure ForgetI2cBusSetup(Bus: PI2cBus);
 { WriteLength bytes then (repeated start) ReadLength bytes at Address;
   either may be 0. Threads only. }
 function I2cTransfer(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord; ReadData: PByte;
   ReadLength: LongWord): TI2cResult;
 function I2cResultText(Outcome: TI2cResult): PChar;
+{ The bus's statistics since the last call, which starts them again
+  (InterruptDriven is kept). Threads only (takes the bus's turn). }
+procedure TakeI2cBusStatistics(Bus: PI2cBus; out Statistics: TI2cBusStatistics);
 
 implementation
 
 uses
+  Runtime.Memory,
   Io.PlatformConnections;
 
 var
@@ -126,6 +156,13 @@ begin
       Exit(Buses[Index]);
 end;
 
+procedure ForgetI2cBusSetup(Bus: PI2cBus);
+begin
+  AcquireMutex(Bus^.Turn);
+  Bus^.IsPrepared := False;
+  ReleaseMutex(Bus^.Turn);
+end;
+
 function PrepareI2cBus(Bus: PI2cBus; Speed: LongWord): Boolean;
 begin
   AcquireMutex(Bus^.Turn);
@@ -149,6 +186,18 @@ begin
   Inc(Bus^.Transfers);
   if Result <> I2cDone then
     Inc(Bus^.Failures);
+  ReleaseMutex(Bus^.Turn);
+end;
+
+procedure TakeI2cBusStatistics(Bus: PI2cBus; out Statistics: TI2cBusStatistics);
+var
+  InterruptDriven: Boolean;
+begin
+  AcquireMutex(Bus^.Turn);
+  Statistics := Bus^.Statistics;
+  InterruptDriven := Bus^.Statistics.InterruptDriven;
+  ZeroMemory(@Bus^.Statistics, SizeOf(Bus^.Statistics));
+  Bus^.Statistics.InterruptDriven := InterruptDriven;
   ReleaseMutex(Bus^.Turn);
 end;
 

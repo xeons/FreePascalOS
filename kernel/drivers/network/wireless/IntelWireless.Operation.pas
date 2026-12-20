@@ -89,6 +89,7 @@ uses
   IntelWireless.Reorder,
   IntelWireless.PowerTables,
   IntelWireless.Commands,
+  IntelWireless.LinkSequence,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -153,6 +154,10 @@ type
     DataQueue: TTransmitQueue;
     ManagementQueue: TTransmitQueue;
     PhyAdded, MacAdded, LinkAdded, StationAdded: Boolean;
+    { The link is active (LINK_CONFIG MODIFY ACTIVE sent with 1). }
+    LinkActive: Boolean;
+    { The join commands logged: per join, and in all (a rate limit). }
+    JoinLogLines, JoinLogTotal: Integer;
     Bssid: TWirelessAddress;
     Band: LongWord;
     PairwiseKey: Boolean;
@@ -635,6 +640,7 @@ begin
   Device^.PhyAdded := False;
   Device^.MacAdded := False;
   Device^.LinkAdded := False;
+  Device^.LinkActive := False;
   Device^.StationAdded := False;
   Device^.DataQueue.Active := False;
   Device^.ManagementQueue.Active := False;
@@ -663,6 +669,7 @@ begin
   Device^.PhyAdded := False;
   Device^.MacAdded := False;
   Device^.LinkAdded := False;
+  Device^.LinkActive := False;
   Device^.StationAdded := False;
   Device^.ScanRunning := False;
   Device^.AuxiliaryAdded := False;
@@ -1068,17 +1075,56 @@ begin
       FrequencyToChannel(Frequency), PhyBandOf(Frequency), Width, Position, Device^.TxChains, Device^.RxChains));
 end;
 
-procedure FillLink(Device: PIntelDevice; out Link: TLinkParameters; Action: LongWord; Active: Boolean);
+const
+  JoinLogPerJoin = 12;
+  JoinLogMost = 240;
+
+{ One line per join command before it is sent (no I/O while the line is
+  open): what and the LINK fields the firmware checks. }
+procedure LogJoinCommand(Device: PIntelDevice; Name: PChar; const Link: TLinkParameters; HasLink: Boolean);
 begin
-  FillChar(Link, SizeOf(Link), 0);
-  Link.Action := Action;
-  Link.Active := Active;
-  Link.PhyAttached := Active;
-  Move(Device^.Address[0], Link.Address[0], 6);
-  if Device^.Band = Band24Gigahertz then
-    Link.CckRates := $0F;
-  Link.OfdmRates := $15;
-  Link.ShortSlot := True;
+  if (Device^.JoinLogLines >= JoinLogPerJoin) or (Device^.JoinLogTotal >= JoinLogMost) then
+    Exit;
+  Inc(Device^.JoinLogLines);
+  Inc(Device^.JoinLogTotal);
+  Say(Device, 'join: ');
+  DebugWrite(Name);
+  if HasLink then
+  begin
+    DebugWrite(' (action ');
+    DebugWriteDecimal(Link.Action);
+    DebugWrite(', modify_mask 0x');
+    DebugWriteHex(Link.ModifyMask, 2);
+    DebugWrite(', active ');
+    DebugWriteDecimal(Ord(Link.Active));
+    DebugWrite(', phy ');
+    if Link.PhyAttached and (Link.Action = ActionModify) then
+      DebugWriteDecimal(OurPhyId)
+    else
+      DebugWrite('none');
+    DebugWrite(', flags 0x');
+    DebugWriteHex(Link.Flags, 2);
+    DebugWrite(')');
+  end;
+  SayEnd;
+end;
+
+function SendLink(Device: PIntelDevice; Name: PChar; const Link: TLinkParameters): Boolean;
+var
+  Buffer: TCommandBuffer;
+begin
+  LogJoinCommand(Device, Name, Link, True);
+  Result := Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link));
+  if Result and ((Link.ModifyMask and LinkModifyActive) <> 0) then
+    Device^.LinkActive := Link.Active;
+end;
+
+procedure StationLinkSettings(Device: PIntelDevice; out Settings: TLinkSettings);
+begin
+  FillChar(Settings, SizeOf(Settings), 0);
+  Move(Device^.Address[0], Settings.Address[0], 6);
+  Settings.TwoGigahertz := Device^.Band = Band24Gigahertz;
+  Settings.ShortSlot := True;
 end;
 
 procedure StartJoin(Device: PIntelDevice; const Join: TWirelessJoin);
@@ -1088,6 +1134,7 @@ begin
   Device^.LostReported := False;
   Device^.PairwiseKey := False;
   Device^.KeyOffsetsUsed := 0;
+  Device^.JoinLogLines := 0;
 end;
 
 procedure FinishJoin(Device: PIntelDevice; const Join: TWirelessJoin);
@@ -1126,6 +1173,10 @@ var
   Device: PIntelDevice;
   Buffer: TCommandBuffer;
   Link: TLinkParameters;
+  Settings: TLinkSettings;
+  Plan: TJoinPlan;
+  Step: TJoinStep;
+  Index: Integer;
   Action: LongWord;
 begin
   Device := PIntelDevice(Context);
@@ -1140,39 +1191,78 @@ begin
       FinishJoin(Device, Join);
     Exit;
   end;
-  if Device^.PhyAdded then
-    Action := ActionModify
-  else
-    Action := ActionAdd;
-  if not SendPhyContext(Device, Action, Join.Frequency, 20, 0) then
-    Exit;
-  Device^.PhyAdded := True;
-  if not Device^.MacAdded then
+  { iwlwifi's order (IntelWireless.LinkSequence). }
+  StationLinkSettings(Device, Settings);
+  Settings.BeaconInterval := Join.BeaconInterval;
+  Settings.DtimPeriod := Join.DtimPeriod;
+  PlanStationJoin(Device^.PhyAdded, Device^.MacAdded, Device^.LinkAdded, Device^.LinkActive, Plan);
+  FillChar(Link, SizeOf(Link), 0);
+  for Index := 0 to Plan.Count - 1 do
   begin
-    if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
-      ActionAdd, False, 0, (Device^.Capabilities.Flags and CapabilityHighEfficiency) <> 0)) then
-      Exit;
-    Device^.MacAdded := True;
+    Step := Plan.Steps[Index];
+    case Step of
+      JoinMacAdd:
+        begin
+          LogJoinCommand(Device, JoinStepName(Step), Link, False);
+          if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
+            ActionAdd, False, 0, (Device^.Capabilities.Flags and CapabilityHighEfficiency) <> 0)) then
+            Exit;
+          Device^.MacAdded := True;
+        end;
+      JoinLinkAdd:
+        begin
+          LinkAdd(Settings, Link);
+          if not SendLink(Device, JoinStepName(Step), Link) then
+            Exit;
+          Device^.LinkAdded := True;
+        end;
+      JoinLinkDeactivate:
+        begin
+          LinkDeactivate(Settings, Link);
+          if not SendLink(Device, JoinStepName(Step), Link) then
+            Exit;
+        end;
+      JoinPhyAdd, JoinPhyModify:
+        begin
+          LogJoinCommand(Device, JoinStepName(Step), Link, False);
+          if Step = JoinPhyAdd then
+            Action := ActionAdd
+          else
+            Action := ActionModify;
+          if not SendPhyContext(Device, Action, Join.Frequency, 20, 0) then
+            Exit;
+          Device^.PhyAdded := True;
+        end;
+      JoinLinkAttachPhy:
+        begin
+          LinkAttachPhy(Settings, Link);
+          if not SendLink(Device, JoinStepName(Step), Link) then
+            Exit;
+        end;
+      JoinLinkActivate:
+        begin
+          LinkActivate(Settings, Link);
+          if not SendLink(Device, JoinStepName(Step), Link) then
+            Exit;
+        end;
+      JoinStationAdd:
+        begin
+          LogJoinCommand(Device, JoinStepName(Step), Link, False);
+          if not Send(Device, GroupMacConfiguration, CommandStaConfig, Buffer, EncodeStaConfig(@Buffer[0], Join.Bssid,
+            0, False, Device^.TxChains = 3)) then
+            Exit;
+          Device^.StationAdded := True;
+        end;
+      JoinQueues:
+        begin
+          LogJoinCommand(Device, JoinStepName(Step), Link, False);
+          if not AddTransmitQueues(Device) then
+            Exit;
+        end;
+      JoinSessionProtection:
+        LogJoinCommand(Device, JoinStepName(Step), Link, False);
+    end;
   end;
-  if not Device^.LinkAdded then
-  begin
-    FillLink(Device, Link, ActionAdd, False);
-    if not Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link)) then
-      Exit;
-    Device^.LinkAdded := True;
-  end;
-  FillLink(Device, Link, ActionModify, True);
-  Link.ModifyMask := $1F;
-  Link.BeaconInterval := Join.BeaconInterval;
-  Link.DtimInterval := Join.BeaconInterval * Join.DtimPeriod;
-  if not Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link)) then
-    Exit;
-  if not Send(Device, GroupMacConfiguration, CommandStaConfig, Buffer, EncodeStaConfig(@Buffer[0], Join.Bssid, 0,
-    False, Device^.TxChains = 3)) then
-    Exit;
-  Device^.StationAdded := True;
-  if not AddTransmitQueues(Device) then
-    Exit;
   FinishJoin(Device, Join);
   Result := True;
 end;
@@ -1182,6 +1272,7 @@ var
   Device: PIntelDevice;
   Buffer: TCommandBuffer;
   Link: TLinkParameters;
+  Settings: TLinkSettings;
 begin
   Device := PIntelDevice(Context);
   Device^.ManagementProtection := False;
@@ -1203,13 +1294,17 @@ begin
   Device^.StationAdded := False;
   if Device^.LinkAdded then
   begin
-    FillLink(Device, Link, ActionModify, False);
-    Link.ModifyMask := $01;
-    Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link));
-    FillLink(Device, Link, ActionRemove, False);
-    Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link));
+    StationLinkSettings(Device, Settings);
+    if Device^.LinkActive then
+    begin
+      LinkDeactivate(Settings, Link);
+      SendLink(Device, 'LINK_CONFIG deactivate (leaving)', Link);
+    end;
+    LinkRemove(Link);
+    SendLink(Device, 'LINK_CONFIG remove (leaving)', Link);
   end;
   Device^.LinkAdded := False;
+  Device^.LinkActive := False;
   if Device^.MacAdded then
     Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, EncodeMacConfig(@Buffer[0], ActionRemove,
       Device^.Address, False, 0, False, False));
@@ -1294,6 +1389,7 @@ var
   Device: PIntelDevice;
   Buffer: TCommandBuffer;
   Link: TLinkParameters;
+  Settings: TLinkSettings;
 begin
   Device := PIntelDevice(Context);
   Result := False;
@@ -1314,15 +1410,19 @@ begin
   if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
     ActionModify, True, Association.AssociationId, Association.UseHe)) then
     Exit;
-  FillLink(Device, Link, ActionModify, True);
-  Link.ModifyMask := $3F;
-  Link.Qos := Association.UseQos;
-  Link.Ht := Association.UseHt;
-  Link.ShortPreamble := (Association.Capability and $20) <> 0;
-  Link.ShortSlot := (Association.Capability and $400) <> 0;
-  Link.BeaconInterval := Association.BeaconInterval;
-  Link.DtimInterval := LongWord(Association.BeaconInterval) * Association.DtimPeriod;
-  if not Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link)) then
+  StationLinkSettings(Device, Settings);
+  Settings.Qos := Association.UseQos;
+  Settings.Ht := Association.UseHt;
+  Settings.He := Association.UseHe;
+  Settings.ShortPreamble := (Association.Capability and $20) <> 0;
+  Settings.ShortSlot := (Association.Capability and $400) <> 0;
+  Settings.BeaconInterval := Association.BeaconInterval;
+  Settings.DtimPeriod := Association.DtimPeriod;
+  if Association.UseHe then
+    FindBssColor(Association.BssElements, Association.BssElementsLength, Settings.BssColor,
+      Settings.BssColorEnabled);
+  LinkAssociated(Settings, Link);
+  if not SendLink(Device, 'LINK_CONFIG associated', Link) then
     Exit;
   FinishAssociation(Device, Association);
   Result := True;

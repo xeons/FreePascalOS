@@ -71,6 +71,10 @@ uses
   IntelWireless.Transport;
 
 procedure DumpFirmwareError(Transport: PIntelTransport; LmacTable, UmacTable: LongWord);
+{ iwl_fw_lookup_assert_desc (fw/img.c): the name iwlwifi prints for an
+  error_id, the CPU bits (0xF0000000) aside; ADVANCED_SYSASSERT for any
+  it does not list. }
+function FirmwareAssertName(ErrorId: LongWord): PChar;
 procedure DumpBootFailure(Transport: PIntelTransport);
 
 implementation
@@ -87,6 +91,34 @@ const
     'lmpm_pmg_sel', 'u_timestamp', 'flow_handler');
   UmacNames: array[0..14] of PChar = ('valid', 'error_id', 'blink1', 'blink2', 'ilink1', 'ilink2', 'data1',
     'data2', 'data3', 'umac_major', 'umac_minor', 'frame_pointer', 'stack_pointer', 'cmd_header', 'nic_isr_pref');
+
+type
+  TAssertName = record
+    Number: LongWord;
+    Name: PChar;
+  end;
+
+const
+  AssertNames: array[0..20] of TAssertName = ((Number: $34; Name: 'NMI_INTERRUPT_WDG'), (Number: $35; Name:
+    'SYSASSERT'), (Number: $37; Name: 'UCODE_VERSION_MISMATCH'), (Number: $38; Name: 'BAD_COMMAND'), (Number: $39;
+    Name: 'BAD_COMMAND'), (Number: $3C; Name: 'NMI_INTERRUPT_DATA_ACTION_PT'), (Number: $3D; Name: 'FATAL_ERROR'),
+    (Number: $46; Name: 'NMI_TRM_HW_ERR'), (Number: $4C; Name: 'NMI_INTERRUPT_TRM'), (Number: $54; Name:
+    'NMI_INTERRUPT_BREAK_POINT'), (Number: $5C; Name: 'NMI_INTERRUPT_WDG_RXF_FULL'), (Number: $64; Name:
+    'NMI_INTERRUPT_WDG_NO_RBD_RXF_FULL'), (Number: $66; Name: 'NMI_INTERRUPT_HOST'), (Number: $70; Name:
+    'NMI_INTERRUPT_LMAC_FATAL'), (Number: $71; Name: 'NMI_INTERRUPT_UMAC_FATAL'), (Number: $73; Name:
+    'NMI_INTERRUPT_OTHER_LMAC_FATAL'), (Number: $7C; Name: 'NMI_INTERRUPT_ACTION_PT'), (Number: $84; Name:
+    'NMI_INTERRUPT_UNKNOWN'), (Number: $86; Name: 'NMI_INTERRUPT_INST_ACTION_PT'), (Number: $88; Name:
+    'NMI_INTERRUPT_PREG'), (Number: $0010070D; Name: 'PNVM_MISSING'));
+
+function FirmwareAssertName(ErrorId: LongWord): PChar;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(AssertNames) do
+    if AssertNames[Index].Number = (ErrorId and $0FFFFFFF) then
+      Exit(AssertNames[Index].Name);
+  Result := 'ADVANCED_SYSASSERT';
+end;
 
 procedure Line(Name: PChar; Value: LongWord);
 begin
@@ -120,6 +152,12 @@ begin
   end;
   for Index := 0 to High(Names) do
     Line(Names[Index], Words[Index]);
+  DebugBeginMessage;
+  DebugWriteTag('iwlwifi');
+  DebugWrite('  (error_id is ');
+  DebugWrite(FirmwareAssertName(Words[1]));
+  DebugWriteLine(' in iwlwifi''s names)');
+  DebugEndMessage;
 end;
 
 procedure DumpFirmwareError(Transport: PIntelTransport; LmacTable, UmacTable: LongWord);

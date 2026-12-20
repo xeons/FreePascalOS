@@ -884,6 +884,8 @@ begin
       Inc(Result);
   ReportController(Controller, Result);
   RegisterPowerHandler('NVMe', PowerStageDevices, @SuspendController, @ResumeController, Controller);
+  { Shut down for suspend to idle too: then D3hot (Io.Pci). }
+  AllowPciLowPowerInIdle(Controller^.Pci);
 end;
 
 function InitializeNvmeControllers: Integer;

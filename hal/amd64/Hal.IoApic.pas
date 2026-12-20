@@ -55,6 +55,10 @@ function RouteGlobalInterrupt(Gsi: LongWord; Vector: Byte; DestinationApicId: By
 { Writes Gsi's redirection entry as given (Low unmasked: the remapped
   form, Hal.InterruptRemapping). False if no I/O APIC serves Gsi. }
 function WriteGlobalInterruptEntry(Gsi: LongWord; Low, High: LongWord): Boolean;
+{ Gsi's redirection entry as it reads now (for the log: delivery status
+  and Remote IRR say whether it is stuck); False if no I/O APIC serves
+  it. }
+function ReadGlobalInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
 { The number (in the order added) of the I/O APIC serving Gsi, or -1. }
 function IoApicIndexOfGsi(Gsi: LongWord): Integer;
 procedure MaskGlobalInterrupt(Gsi: LongWord);
@@ -241,6 +245,23 @@ begin
   Result := FindIoApic(Gsi, Index, Input);
   if Result then
     WriteEntry(IoApics[Index], Input, Low, High);
+end;
+
+function ReadGlobalInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
+var
+  Index: Integer;
+  Input: LongWord;
+  InterruptsWereEnabled: Boolean;
+begin
+  Low := 0;
+  High := 0;
+  Result := FindIoApic(Gsi, Index, Input);
+  if not Result then
+    Exit;
+  InterruptsWereEnabled := LockRegisters;
+  Low := ReadRegisterLocked(IoApics[Index], RedirectionTableBase + 2 * Input);
+  High := ReadRegisterLocked(IoApics[Index], RedirectionTableBase + 2 * Input + 1);
+  UnlockRegisters(InterruptsWereEnabled);
 end;
 
 function IoApicIndexOfGsi(Gsi: LongWord): Integer;
