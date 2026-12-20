@@ -106,6 +106,7 @@ uses
   Io.Manager,
   Io.InputDevice,
   Io.ConsoleInput,
+  Io.IdleWake,
   Debug.Output;
 
 const
@@ -188,6 +189,8 @@ procedure SendKey(Keyboard: PUsbKeyboard; ScanCode: Word; Released: Boolean);
 begin
   if ScanCode = 0 then
     Exit;
+  if not Released then
+    RequestIdleWake(IdleWakeKeyboard, ScanCode);
   if TranslateKey(Keyboard^.Keys, Byte(ScanCode), (ScanCode and Extended) <> 0, Released) then
     SetWantedLights(@Keyboard^.Lights, HidLights(KeyboardLights(Keyboard^.Keys)));
 end;

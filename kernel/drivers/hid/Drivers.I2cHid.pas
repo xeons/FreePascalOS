@@ -45,6 +45,12 @@
        is read every 10 ms until it has nothing more (a report the same
        as the one before also ends the period's reads).
 
+  Around a suspend (to RAM or to idle) the device sleeps: its power
+  handler asks the thread, which sets it to sleep (SET_POWER, a sensor
+  off) and stops reading; resuming, the thread sets the bus up again,
+  powers the device on and gives a touchpad its mode again. A thread
+  that does not answer within a second is not waited for.
+
   How the thread keeps up (polls and reports a second, the longest gap
   between its turns, the slowest read) is logged every ten seconds
   while the device sends reports (Drivers.I2cHidStatistics).
@@ -87,6 +93,7 @@ uses
   Drivers.I2cHidSetup,
   Drivers.I2cHidStatistics,
   Kernel.Clock,
+  Io.PowerManagement,
   Debug.Output;
 
 const
@@ -119,6 +126,38 @@ begin
   DebugWrite(I2cResultText(Hid^.LastResult));
   DebugWriteLine(')');
   DebugEndMessage;
+end;
+
+{ --- Suspend --------------------------------------------------------------------------- }
+
+const
+  PowerAnswerMilliseconds = 1000;
+
+procedure SuspendHidDevice(Context: Pointer);
+var
+  Hid: PI2cHidDevice;
+begin
+  Hid := PI2cHidDevice(Context);
+  ResetEvent(Hid^.PowerDone);
+  { Left signaled if the thread missed the last suspend. }
+  ResetEvent(Hid^.Woken);
+  Hid^.Sleeping := True;
+  SignalEvent(Hid^.Attended);
+  if WaitForEventWithOptions(Hid^.PowerDone, PowerAnswerMilliseconds, False) <> WaitSignaled then
+    Say(Hid, 'its thread did not put it to sleep within a second; going on');
+end;
+
+procedure ResumeHidDevice(Context: Pointer);
+var
+  Hid: PI2cHidDevice;
+begin
+  Hid := PI2cHidDevice(Context);
+  if not Hid^.Sleeping then
+    Exit;
+  Hid^.Sleeping := False;
+  SignalEvent(Hid^.Woken);
+  if WaitForEventWithOptions(Hid^.PowerDone, PowerAnswerMilliseconds, False) <> WaitSignaled then
+    Say(Hid, 'its thread did not wake it within a second; going on');
 end;
 
 { --- The device's thread ------------------------------------------------------------ }
@@ -179,6 +218,17 @@ begin
   EndI2cHidTurn(Statistics, @Hid^.Device^.Path[0], Reads, Hid^.Bus, Hid^.AttentionCount);
 end;
 
+{ Asked to sleep: the device sleeps, the handler hears it, and the
+  thread waits for the resume before it wakes the device. }
+procedure SleepThroughSuspend(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+begin
+  PutHidDeviceToSleep(Hid, Consumers);
+  SignalEvent(Hid^.PowerDone);
+  WaitForEvent(Hid^.Woken);
+  WakeHidDevice(Hid, Consumers);
+  SignalEvent(Hid^.PowerDone);
+end;
+
 procedure RunI2cHidDevice(Context: Pointer);
 var
   Hid: PI2cHidDevice;
@@ -193,6 +243,7 @@ begin
     Exit;
   Failures := 0;
   ResetI2cHidStatistics(Statistics);
+  RegisterPowerHandler(@Hid^.Device^.Path[0], PowerStageDevices, @SuspendHidDevice, @ResumeHidDevice, Hid);
   repeat
     if Hid^.Attention = AttentionPolled then
       Wait := PollMilliseconds
@@ -200,7 +251,10 @@ begin
       Wait := LineCheckMilliseconds;
     WaitForEventWithOptions(Hid^.Attended, Wait, False);
     ResetEvent(Hid^.Attended);
-    ServeInputs(Hid, Consumers, Failures, Statistics);
+    if Hid^.Sleeping then
+      SleepThroughSuspend(Hid, Consumers)
+    else
+      ServeInputs(Hid, Consumers, Failures, Statistics);
   until False;
 end;
 

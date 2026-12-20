@@ -86,6 +86,9 @@ procedure WriteIdleStates;
 { Entries into states whose timer stops, on every processor. }
 function BroadcastIdleEntryCount: QWord;
 { For the self test: as idlebroadcast=force while On. }
+{ Suspend to idle: every idle processor takes the deepest state it may
+  (its timer's rule still holds), whatever its next timer. }
+procedure SetDeepestIdleRequested(On: Boolean);
 procedure SetForcedBroadcast(On: Boolean);
 function ForcedBroadcastIsOn: Boolean;
 
@@ -129,6 +132,13 @@ var
   BroadcastOff: Boolean = False;
   BroadcastEntries: Int64 = 0;
   IdleWindowHook: TIdleWindowHook = nil;
+  DeepestRequested: Boolean = False;
+
+procedure SetDeepestIdleRequested(On: Boolean);
+begin
+  DeepestRequested := On;
+  FullMemoryBarrier;
+end;
 
 function BroadcastIdleEntryCount: QWord;
 begin
@@ -255,6 +265,8 @@ begin
     if Expected > SiblingBusyStayNanoseconds then
       Expected := SiblingBusyStayNanoseconds;
   end;
+  if DeepestRequested and (Expected > 0) then
+    Expected := High(QWord);
   Chosen := TakeState(Expected, TimerMayStop, State);
   Inc(Processor^.IdleStateEntries[Chosen]);
   StopsTimer := TimerMayStop and (ForceBroadcast or ((State.Flags and IdleStateStopsTimer) <> 0));

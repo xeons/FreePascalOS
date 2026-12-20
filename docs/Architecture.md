@@ -183,7 +183,7 @@ Clock and timers, idle states, power and temperature, multiprocessor bring-up
 
 ### [Laptop platform](architecture/laptop-platform.md)
 
-system keys, backlight, lid and AC adapter, the Framework embedded controller, the Laptop page
+system keys, backlight, lid and AC adapter, the Framework embedded controller, keyboard backlight, ambient light, USB-C ports, the Laptop page
 
 - [System keys](architecture/laptop-platform.md#system-keys)
   - Where they come from ([in System keys](architecture/laptop-platform.md#system-keys))
@@ -208,6 +208,12 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, t
   - The protocol ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
   - What it gives ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
   - Controls ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
+- [The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight)
+  - The Framework Laptop 16's modules ([in The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight))
+  - The embedded controller's ([in The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight))
+- [The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor)
+  - Automatic brightness ([in The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor))
+- [USB-C ports](architecture/laptop-platform.md#usb-c-ports)
 - [Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages)
   - Calls ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
   - System settings service ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
@@ -227,6 +233,8 @@ Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
 - [Suspend to RAM](architecture/interrupts-acpi.md#suspend-to-ram)
   - Wake sources ([in Suspend to RAM](architecture/interrupts-acpi.md#suspend-to-ram))
   - Memory type ranges ([in Suspend to RAM](architecture/interrupts-acpi.md#suspend-to-ram))
+- [Suspend to idle](architecture/interrupts-acpi.md#suspend-to-idle)
+  - Tests ([in Suspend to idle](architecture/interrupts-acpi.md#suspend-to-idle))
 
 ### [I/O, storage and the I/O manager](architecture/io.md)
 

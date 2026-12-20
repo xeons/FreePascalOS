@@ -17,15 +17,20 @@
 }
 
 {
-  suspend - suspend the system to RAM
+  suspend - suspend the system
 
-  suspend [-t SECONDS]
+  suspend [--ram | --idle] [-t SECONDS] [--wake-after-ms MILLISECONDS]
 
-  The machine sleeps with its memory kept (ACPI S3) and comes back where
-  it was when woken (the power button, or the platform's other wake
-  sources: see powerstat); suspend then returns. With -t the battery
-  backed clock's alarm wakes it SECONDS later (CallSetWakeAlarm; at
-  most a day on a PC). Only root may.
+  The machine sleeps with its memory kept and comes back where it was
+  when woken (the power button, the lid, a key, or the platform's other
+  wake sources: see powerstat); suspend then returns. By default the
+  way the machine prefers: suspend to RAM (ACPI S3), or suspend to idle
+  (every program frozen, the devices in low power, the processors in
+  their deepest idle state) when the firmware asks for modern standby
+  or offers no S3. --ram and --idle choose. With -t the battery backed
+  clock's alarm wakes it SECONDS later (CallSetWakeAlarm; at most a day
+  on a PC); --wake-after-ms (suspend to idle only, for tests) wakes it
+  by a kernel timer. Only root may.
 }
 program suspend;
 
@@ -33,45 +38,71 @@ program suspend;
 
 uses
   SysUtils,
+  Abi.SystemCalls,
   Sys.Kernel,
   Sys.Errors,
   Util.CommandLine,
   Util.Messages;
 
 const
-  Usage = 'Usage: suspend [-t SECONDS]'#10 +
-    'Suspend the system to RAM until it is woken (with -t, by the clock''s alarm'#10 +
-    'SECONDS later at the latest).'#10;
+  Usage = 'Usage: suspend [--ram | --idle] [-t SECONDS] [--wake-after-ms MILLISECONDS]'#10 +
+    'Suspend the system until it is woken: the machine''s preferred way, to RAM'#10 +
+    '(--ram, ACPI S3) or to idle (--idle). With -t, the clock''s alarm wakes it'#10 +
+    'SECONDS later at the latest; with --wake-after-ms (suspend to idle only), a'#10 +
+    'timer does.'#10;
 
 var
   Status: Int64;
   Seconds: Int64;
+  WakeAfter: Int64;
+  Way: QWord;
+  Index: Integer;
+  Argument: string;
+
+function NextNumber(const Option: string): Int64;
+begin
+  Inc(Index);
+  if Index > ParamCount then
+    FailWithUsageHint(Option + ' takes a number');
+  Result := StrToInt64Def(ParamStr(Index), -1);
+  if Result <= 0 then
+    FailWithUsageHint(Option + ' takes a positive number');
+end;
+
 begin
   Seconds := 0;
-  if (ParamCount = 2) and (ParamStr(1) = '-t') then
+  WakeAfter := 0;
+  Way := SuspendWayAbiAutomatic;
+  Index := 1;
+  while Index <= ParamCount do
   begin
-    Seconds := StrToInt64Def(ParamStr(2), -1);
-    if Seconds <= 0 then
-      FailWithUsageHint('-t takes a number of seconds');
-  end
-  else if ParamCount = 1 then
-  begin
-    if (ParamStr(1) = '--help') or (ParamStr(1) = '-h') then
+    Argument := ParamStr(Index);
+    if (Argument = '--help') or (Argument = '-h') then
     begin
       Write(Usage);
       Halt(0);
-    end;
-    FailWithUsageHint('unknown argument: ' + ParamStr(1));
-  end
-  else if ParamCount <> 0 then
-    FailWithUsageHint('too many arguments');
+    end
+    else if Argument = '--ram' then
+      Way := SuspendWayAbiRam
+    else if Argument = '--idle' then
+      Way := SuspendWayAbiIdle
+    else if Argument = '-t' then
+      Seconds := NextNumber('-t')
+    else if Argument = '--wake-after-ms' then
+      WakeAfter := NextNumber('--wake-after-ms')
+    else
+      FailWithUsageHint('unknown argument: ' + Argument);
+    Inc(Index);
+  end;
+  if (WakeAfter > 0) and (Way <> SuspendWayAbiIdle) then
+    FailWithUsageHint('--wake-after-ms needs --idle');
   if Seconds > 0 then
   begin
     Status := KernelSetWakeAlarm(QWord(Seconds));
     if Status < 0 then
       FailWithError(1, ErrorCodeOf(Status), 'cannot set the wake alarm');
   end;
-  Status := KernelSuspend;
+  Status := KernelSuspendWay(Way, QWord(WakeAfter));
   if Status < 0 then
     FailWithError(1, ErrorCodeOf(Status), 'cannot suspend');
 end.

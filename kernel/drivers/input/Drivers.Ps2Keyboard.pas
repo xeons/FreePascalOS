@@ -68,7 +68,8 @@ uses
   Drivers.KeyboardLayouts,
   Drivers.KeyboardTranslation,
   Drivers.KeyboardRepeat,
-  Drivers.Ps2Controller;
+  Drivers.Ps2Controller,
+  Io.IdleWake;
 
 const
   KeyboardIrq = 1;
@@ -267,6 +268,9 @@ begin
   end;
   Extended := ExtendedPrefix;
   ExtendedPrefix := False;
+  { Suspended to idle, a key press wakes the machine. }
+  if (ScanCode and ScanCodeReleased) = 0 then
+    RequestIdleWake(IdleWakeKeyboard, ScanCode);
   if TranslateKey(Keyboard, ScanCode and not ScanCodeReleased, Extended,
     (ScanCode and ScanCodeReleased) <> 0) then
     UpdateLights;

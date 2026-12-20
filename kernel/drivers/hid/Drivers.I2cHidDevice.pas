@@ -68,6 +68,12 @@ type
     InputLength: LongWord;
     Input: array[0..MaximumInputLength - 1] of Byte;
     LastResult: TI2cResult;
+    { Suspend: the power handler asks (Sleeping set, Attended
+      signaled) and waits for PowerDone; the thread puts the device to
+      sleep, says so, and waits for Woken before it brings it back. }
+    Sleeping: Boolean;
+    PowerDone: TEvent;
+    Woken: TEvent;
   end;
 
 { Reads the HID descriptor at DescriptorRegister (tries a few times: the
@@ -334,6 +340,8 @@ end;
 procedure InitializeHidAttention(Hid: PI2cHidDevice);
 begin
   InitializeEvent(Hid^.Attended, EventKindNotification, False);
+  InitializeEvent(Hid^.PowerDone, EventKindSynchronization, False);
+  InitializeEvent(Hid^.Woken, EventKindSynchronization, False);
   InitializeDeferredCall(Hid^.WakeCall, @WakeHidThread, Hid);
 end;
 

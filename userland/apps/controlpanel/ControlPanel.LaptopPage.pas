@@ -28,6 +28,11 @@
     When the lid is closed   sleep (or the display off where the machine
                        cannot sleep), turn the display off, or nothing;
                        anyone's, kept
+    Keyboard backlight the keyboard modules' (or the embedded
+                       controller's) light, 0-100%; anyone's, kept
+    USB-C ports        what each port has (a charger and its power, a
+                       device it powers, DisplayPort, USB4), the power
+                       the chargers give, and how the last sleep went
     Fans and temperatures    each fan's speed and each sensor's reading,
                        moving every second; the fans can be set by hand
                        (an administrator's, for this boot only: they
@@ -63,6 +68,9 @@ type
     FChargeLimit: TSlider;
     FChargeLimitValue: TLabel;
     FLidAction: TComboBox;
+    FKeyboardLight: TSlider;
+    FKeyboardLightValue: TLabel;
+    FPorts: TLabel;
     FStatus: TLabel;
     FController: TLabel;
     FSensors: TLabel;
@@ -72,8 +80,11 @@ type
     FLoadedAction: LongInt;
     FLoadedManual: Boolean;
     FLoadedDuty: LongInt;
+    FLoadedKeyboardLight: LongInt;
     function AddLabel(ATop, ALeft, AWidth: LongInt; const ACaption: string; Bold: Boolean = False): TLabel;
     procedure LimitMoved(Sender: TControl);
+    procedure KeyboardLightMoved(Sender: TControl);
+    function ApplyKeyboardLight: Boolean;
     procedure ManualChanged(Sender: TControl);
     procedure ShowFigures;
     function ApplyLimit: Boolean;
@@ -104,8 +115,11 @@ const
   HealthTop = 26;
   LimitTop = HealthTop + 30;
   LidTop = LimitTop + 46;
-  StatusTop = LidTop + 40;
-  SensorsTop = StatusTop + 46;
+  KeyboardTop = LidTop + 34;
+  StatusTop = KeyboardTop + 46;
+  PortsTop = StatusTop + 46;
+  PortLines = 6;
+  SensorsTop = PortsTop + 20 + PortLines * 15 + 6;
   SensorLines = 12;
   FansTop = SensorsTop + 20 + SensorLines * 15 + 6;
   ValueLeft = PageMargin + 150;
@@ -162,9 +176,27 @@ begin
   for Index := 0 to High(LidActionChoices) do
     FLidAction.Items.Add(LidActionText(LidActionChoices[Index]));
   FLidAction.OnChange := @ControlChanged;
+  Caption := AddLabel(KeyboardTop + 6, PageMargin, 150, '&Keyboard backlight:');
+  Caption.ShowsMnemonic := True;
+  FKeyboardLight := TSlider.Create(Self);
+  FKeyboardLight.SetBounds(ValueLeft, KeyboardTop, PageWidth - ValueLeft - PageMargin - 50, 30);
+  FKeyboardLight.Anchors := StretchAcross;
+  FKeyboardLight.SetRange(0, 100);
+  FKeyboardLight.OnChange := @KeyboardLightMoved;
+  FKeyboardLightValue := TLabel.Create(Self);
+  FKeyboardLightValue.ShowsMnemonic := False;
+  FKeyboardLightValue.Alignment := AlignTextRight;
+  FKeyboardLightValue.SetBounds(PageWidth - PageMargin - 46, KeyboardTop + 6, 46, 18);
+  FKeyboardLightValue.Anchors := [akTop, akRight];
   AddLabel(StatusTop - 4, PageMargin, 200, 'This computer', True);
   FStatus := AddLabel(StatusTop + 13, PageMargin + 8, PageWidth - 2 * PageMargin - 8, '');
   FController := AddLabel(StatusTop + 28, PageMargin + 8, PageWidth - 2 * PageMargin - 8, '');
+  AddLabel(PortsTop, PageMargin, 200, 'USB-C ports and sleep', True);
+  FPorts := TLabel.Create(Self);
+  FPorts.ShowsMnemonic := False;
+  FPorts.SetBounds(PageMargin + 8, PortsTop + 18, PageWidth - 2 * PageMargin - 8, PortLines * 15);
+  FPorts.Anchors := StretchAcross;
+  FPorts.WordWrap := True;
   AddLabel(SensorsTop, PageMargin, 200, 'Fans and temperatures', True);
   FSensors := TLabel.Create(Self);
   FSensors.ShowsMnemonic := False;
@@ -199,6 +231,12 @@ end;
 procedure TLaptopPage.LimitMoved(Sender: TControl);
 begin
   FChargeLimitValue.Text := IntToStr(FChargeLimit.Position) + '%';
+  MarkModified;
+end;
+
+procedure TLaptopPage.KeyboardLightMoved(Sender: TControl);
+begin
+  FKeyboardLightValue.Text := IntToStr(FKeyboardLight.Position) + '%';
   MarkModified;
 end;
 
@@ -253,6 +291,36 @@ begin
     SetLength(Result, Length(Result) - 1);
 end;
 
+function PortsText(constref State: TAbiPlatformState): string;
+var
+  Index: LongWord;
+  Sleep: string;
+begin
+  Result := '';
+  if (State.Flags and PlatformHasUsbCPorts) <> 0 then
+  begin
+    for Index := 0 to State.UsbCPortCount - 1 do
+      if Index < AbiPlatformUsbCPortCapacity then
+        Result := Result + UsbCPortText(Index, State.UsbCPorts[Index]) + #10;
+    if State.ChargerInputMilliwatts > 0 then
+      Result := Result + 'Chargers give ' + MilliwattsText(State.ChargerInputMilliwatts) + ' now.' + #10;
+  end
+  else
+    Result := 'No USB-C port state (no embedded controller tells it).' + #10;
+  Sleep := IdleSleepText(State);
+  if (State.Flags and PlatformSuspendsToIdle) <> 0 then
+  begin
+    if Sleep = '' then
+      Result := Result + 'Sleep: suspend to idle (modern standby); not used since start.'
+    else
+      Result := Result + 'Sleep: suspend to idle; last time ' + Sleep + '.';
+  end
+  else if (State.Flags and PlatformCanSuspend) <> 0 then
+    Result := Result + 'Sleep: suspend to RAM (S3).'
+  else
+    Result := Result + 'Sleep: not available.';
+end;
+
 procedure TLaptopPage.ShowFigures;
 var
   State: TAbiPlatformState;
@@ -264,7 +332,17 @@ begin
     FStatus.Text := 'The system does not tell this computer''s platform.';
     FController.Text := '';
     FSensors.Text := '';
+    FPorts.Text := '';
     Exit;
+  end;
+  FPorts.Text := PortsText(State);
+  { The keyboard's own keys move its light: shown unless being moved. }
+  if ((State.Flags and PlatformHasKeyboardBacklight) <> 0) and not Modified and
+     (LongInt(State.KeyboardBacklightPercent) <> FLoadedKeyboardLight) then
+  begin
+    FLoadedKeyboardLight := State.KeyboardBacklightPercent;
+    FKeyboardLight.Position := FLoadedKeyboardLight;
+    FKeyboardLightValue.Text := IntToStr(FLoadedKeyboardLight) + '%';
   end;
   FHealth.Text := HealthText(State);
   if (State.Flags and PlatformHasLid) <> 0 then
@@ -311,6 +389,13 @@ begin
     if LidActionChoices[Index] = State.LidAction then
       FLoadedAction := Index;
   FLidAction.ItemIndex := FLoadedAction;
+  FKeyboardLight.Enabled := (State.Flags and PlatformHasKeyboardBacklight) <> 0;
+  FLoadedKeyboardLight := State.KeyboardBacklightPercent;
+  FKeyboardLight.Position := FLoadedKeyboardLight;
+  if FKeyboardLight.Enabled then
+    FKeyboardLightValue.Text := IntToStr(FLoadedKeyboardLight) + '%'
+  else
+    FKeyboardLightValue.Text := '-';
   FManualFans.Enabled := ((State.Flags and PlatformHasController) <> 0) and (State.FanCount > 0);
   FLoadedManual := (State.Flags and PlatformFanManual) <> 0;
   FManualFans.Checked := FLoadedManual;
@@ -360,6 +445,25 @@ begin
       SignError, Window);
 end;
 
+function TLaptopPage.ApplyKeyboardLight: Boolean;
+var
+  Request: TSystemSettingsRequest;
+  Error: LongInt;
+begin
+  Request := NewSystemSettingsRequest(SystemRequestSetKeyboardBacklight);
+  Request.PlatformValue := FKeyboardLight.Position;
+  Error := SendAsAnyone(Request);
+  Result := Error = ErrorNone;
+  if Result then
+  begin
+    FLoadedKeyboardLight := FKeyboardLight.Position;
+    Say(Format('applied keyboard-backlight %d', [FLoadedKeyboardLight]));
+  end
+  else
+    ShowMessageBox('Laptop', 'The keyboard backlight could not be set.'#10 + RefusalText(Error), MessageOk,
+      SignError, Window);
+end;
+
 function TLaptopPage.ApplyFans: Boolean;
 var
   Request: TSystemSettingsRequest;
@@ -389,6 +493,8 @@ begin
     Result := ApplyLimit;
   if Result and FLidAction.Enabled and (FLidAction.ItemIndex >= 0) and (FLidAction.ItemIndex <> FLoadedAction) then
     Result := ApplyLidAction;
+  if Result and FKeyboardLight.Enabled and (FKeyboardLight.Position <> FLoadedKeyboardLight) then
+    Result := ApplyKeyboardLight;
   if Result and FManualFans.Enabled and ((FManualFans.Checked <> FLoadedManual) or
      (FManualFans.Checked and (FFanDuty.IntegerValue <> FLoadedDuty))) then
     Result := ApplyFans;
@@ -408,6 +514,8 @@ procedure TLaptopPage.TellPlaces;
 begin
   SayControlPlace('laptop-charge-limit', Window, FChargeLimit);
   SayControlPlace('laptop-lid-action', Window, FLidAction);
+  SayControlPlace('laptop-keyboard-backlight', Window, FKeyboardLight);
+  Say('laptop-ports ' + StringReplace(FPorts.Text, #10, ' | ', [rfReplaceAll]));
   Say('laptop-status ' + FStatus.Text);
   Say('laptop-controller ' + FController.Text);
 end;
