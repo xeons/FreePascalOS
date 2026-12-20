@@ -38,6 +38,11 @@ interface
 {$S-}
 
 type
+  { FPC 3.2.4's lnfodwrf and exeinfo users name these (ptruint on every
+    target here); 3.2.2's do not, and do not mind them. }
+  TExeProcessAddress = ptruint;
+  TExeOffset = ptruint;
+
   TExeFile = record
     f: file;
     { cached file size }
@@ -45,12 +50,12 @@ type
     isopen: boolean;
     nsects: longint;
     sechdrofs,
-    secstrofs: ptruint;
+    secstrofs: TExeOffset;
     { The lowest address the file's loadable segments are linked at;
       lnfodwrf turns it into the distance from link to load address. }
-    processaddress: ptruint;
+    processaddress: TExeProcessAddress;
     FunctionRelative: boolean;
-    ImgOffset: ptruint;
+    ImgOffset: TExeOffset;
     filename: string;
     buf: array[0..4095] of byte;
     bufsize,
