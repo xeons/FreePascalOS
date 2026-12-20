@@ -41,8 +41,9 @@ it, twice:
 After each, the image and the internal disk must be byte for byte what
 they were - the live system writes to memory only - but for the image's
 EFI system partition, which keeps the boot logs
-(\FreePascalOS\logs\boot-N.log: one a boot, holding the kernel's log)
-and must still be a sound FAT volume.
+(\FreePascalOS\logs\boot-N.log: one a boot, holding the kernel's log,
+and user-N.log beside it, what the log service kept: the services' lines,
+the display server's among them) and must still be a sound FAT volume.
 
   * installing, from a text-mode copy of the image with an empty disk
     (no internal one): setup ended at its first question again, the
@@ -118,14 +119,15 @@ def digest(path, skipped=None):
 
 
 def boot_logs(path):
-    """The boot logs on the image's EFI system partition: name to text."""
+    """The boot and user logs on the image's EFI system partition: name to
+    text."""
     esp = path + '@@1M'
     listing = subprocess.run(['mdir', '-b', '-i', esp, '::/FreePascalOS/logs'],
                              capture_output=True, text=True).stdout
     logs = {}
     for line in listing.split():
         name = line.rsplit('/', 1)[-1]
-        if name.lower().startswith('boot-') and name.lower().endswith('.log'):
+        if name.lower().startswith(('boot-', 'user-')) and name.lower().endswith('.log'):
             logs[name.lower()] = subprocess.run(['mtype', '-i', esp, '::/FreePascalOS/logs/' + name],
                                                 capture_output=True).stdout
     return logs
@@ -467,6 +469,12 @@ for name, image in (('graphical', stick), ('text', text_stick)):
     logs = boot_logs(image)
     check(name + ': the boot log is kept on the EFI system partition (FreePascalOS/logs/boot-1.log)',
           b'[bootlog] writing the kernel log to' in logs.get('boot-1.log', b''))
+    check(name + ': what the services logged is kept beside it (FreePascalOS/logs/user-1.log: the log service\'s '
+          'start, the service manager\'s and the services\' own lines)',
+          b'[bootlog] writing the user log to' in logs.get('boot-1.log', b'') and
+          b'the log service started' in logs.get('user-1.log', b'') and
+          b'servicemanager' in logs.get('user-1.log', b'') and
+          (name != 'graphical' or b'displayserver: ready' in logs.get('user-1.log', b'')))
     check(name + ': the EFI system partition is a sound FAT volume', esp_is_sound(image))
 check('the internal disk is unchanged', digest(internal) == internal_before)
 

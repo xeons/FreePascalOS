@@ -111,6 +111,7 @@ procedure ApplyTouchpadSettings(const Settings: TTouchpadSettings);
 implementation
 
 uses
+  Server.FrameStatistics,
   Windowing.Theme,
   Abi.SystemCalls,
   Sys.Kernel,
@@ -952,6 +953,8 @@ var
   DeltaX: LongInt;
   DeltaY: LongInt;
   Actions: TTouchpadActions;
+  MovedFromX: LongInt;
+  MovedFromY: LongInt;
 begin
   Got := KernelRead(InputHandle, @Events[0], SizeOf(Events));
   if Got <= 0 then
@@ -969,13 +972,23 @@ begin
             SendLockedMotion(DeltaX, DeltaY);
             Continue;
           end;
+          NoteMouseMotion;
           AdjustMotion(DeltaX, DeltaY);
+          MovedFromX := PointerX;
+          MovedFromY := PointerY;
           MovePointerBy(DeltaX, DeltaY);
           PointerMoved;
+          if (PointerX <> MovedFromX) or (PointerY <> MovedFromY) then
+            NotePointerMoved(Events[Index].Time);
         end;
       InputEventPosition:
         begin
+          NoteMouseMotion;
+          MovedFromX := PointerX;
+          MovedFromY := PointerY;
           MovePointerToPosition(Events[Index].X, Events[Index].Y);
+          if (PointerX <> MovedFromX) or (PointerY <> MovedFromY) then
+            NotePointerMoved(Events[Index].Time);
           if PointerLockHolds then
           begin
             { An absolute device (a tablet) moves on: its motion is told
@@ -1001,9 +1014,14 @@ begin
         TakeTouchContact(Events[Index]);
       InputEventTouchFrame:
         begin
+          NoteTouchFrame;
+          MovedFromX := PointerX;
+          MovedFromY := PointerY;
           ClearActions(Actions);
           TakeTouchFrame(Events[Index], Actions);
           ApplyTouchpadActions(Actions, Events[Index].Time);
+          if (PointerX <> MovedFromX) or (PointerY <> MovedFromY) then
+            NotePointerMoved(Events[Index].Time);
         end;
       InputEventPointerDevices:
         begin

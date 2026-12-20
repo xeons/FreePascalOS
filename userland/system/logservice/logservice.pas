@@ -61,7 +61,8 @@ uses
   Util.Messages,
   LogService.Settings,
   LogService.Store,
-  LogService.Server;
+  LogService.Server,
+  LogService.UserLogMirror;
 
 const
   Usage = 'Usage: logservice [OPTION]...'#10 +
@@ -152,6 +153,10 @@ begin
     Say(Problem);
     Server.Say(SeverityWarning, ChannelSystem, LogEventStarted, Problem, []);
   end;
+  { The system's service: what it keeps goes beside the kernel's boot
+    log too (LogService.UserLogMirror). }
+  if PortName = LogServicePortName then
+    StartUserLogMirror;
   Server.TakeSpool(SpoolFolder);
   Server.Say(SeverityInfo, ChannelSystem, LogEventStarted, Format('the log service started (boot %d, journals in %s)',
     [Store.BootNumber, Store.Directory]), ['Boot', IntToStr(Store.BootNumber), 'Directory', Store.Directory]);

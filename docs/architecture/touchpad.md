@@ -152,7 +152,28 @@ when polled), SET_POWER on again, and reads the report descriptor.
 an edge interrupt of the interrupt controller's, else polling every 10
 ms. With a GPIO line the thread reads inputs while the line stays
 asserted (at most 16 a turn), then unmasks it; it also looks every 8 ms,
-so a lost interrupt only slows it down.
+so a lost interrupt only slows it down. A polled device is read every
+10 ms until it answers that it has nothing (at most 16 reads a turn; an
+input the same as the one before it ends the turn too, against a device
+that repeats its last report): one read a period would leave a device
+that reports faster than 100 times a second (a precision touchpad with
+two fingers) with a queue that only grows, the pointer ever further
+behind the finger and jumping when the device drops what it cannot keep.
+
+**How it keeps up** (`Drivers.I2cHidStatistics`). Every ten seconds in
+which the device sent reports, one line in the kernel's log:
+
+    [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 99 polls/s, 130 reports/s, 0 failed,
+      longest gap 14 ms, slowest read 2 ms, most reads in a poll 3, processor 5
+
+(polls: the thread's turns; the longest gap between two turns: a thread
+starved or woken late; the slowest read: a transfer that waited, a polled
+controller sleeping between looks; the most reads in a turn: a device
+with a queue). A gap over 100 ms or a read over 50 ms is logged at once
+(`[i2c-hid] PATH: slow: ...`, at most once a second, with how many more
+were not). With the display server's lines (display.md, "How the server
+keeps up") a slow or jumpy pointer on a laptop can be placed: the device
+and its thread, the server's loop, or presenting.
 
 **Commands.** The command register gets the opcode with the report type
 and id (an id of 15 or more goes in a third byte), then the data

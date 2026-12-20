@@ -483,7 +483,32 @@ hundred surfaces shown, none drawn in while shown, and the game and the
 desktop in a screen dump. Under KVM a whole 2560x1600 screen takes about
 2 ms to present (QEMU's video memory is ordinary memory on the host; a
 real one behind PCI takes longer), and displaybench about 2.3 ms a full
-frame.
+frame. Last, the tablet moves the pointer for twelve seconds over the
+playing game: the server's statistics must say more than 30 moves a
+second (QEMU's tablet gives about 90), none shown more than 100 ms after
+its input (under KVM: 8 ms at worst).
+
+**How the server keeps up** (`Server.FrameStatistics`, always on). Every
+ten seconds in which something was presented or the pointer moved, the
+server says in its output (which the log service keeps; on a live system
+in the medium's `user-N.log`, diagnostics.md "The user log"):
+
+    displayserver: 10 s: 58 frames/s, present 310 us average, 4200 us
+      slowest, 9000 pixels a frame; loop 92% waiting, longest turn 6 ms
+    displayserver: pointer 10 s: 120 touchpad frames/s, 0 mouse
+      motions/s, 118 moves/s; input to screen 4 ms last, 9 ms worst
+
+Frames are turns of the main loop that wrote a framebuffer; a present
+pass's time is the copy to the framebuffer (video memory written slowly
+shows here, as a large pass does); the loop's waiting share and its
+longest turn (the work between two waits: input, programs' requests,
+composing, presenting); touchpad frames and mouse motions (a tablet's
+positions too) are what the kernel delivered, moves those that moved the
+pointer; input to screen runs from the kernel's time stamp of the input
+that moved the pointer to the end of the turn that presented it. A
+present over 50 ms, a turn over 100 ms or a pointer shown more than
+100 ms after its input are said at once ("displayserver: slow: ..."),
+at most once a second.
 
 Owned windows: a window can be created with an owner, another window of
 the same program (the request's `Code`), and given another one later

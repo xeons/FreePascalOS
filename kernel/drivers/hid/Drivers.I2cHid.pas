@@ -41,7 +41,13 @@
     6. then reads an input whenever the line says there is one (a level
        line: until the device lets it go, then it is unmasked again),
        and checks the line every few milliseconds as well, so an
-       interrupt that never comes only slows it down.
+       interrupt that never comes only slows it down; a polled device
+       is read every 10 ms until it has nothing more (a report the same
+       as the one before also ends the period's reads).
+
+  How the thread keeps up (polls and reports a second, the longest gap
+  between its turns, the slowest read) is logged every ten seconds
+  while the device sends reports (Drivers.I2cHidStatistics).
 
   Everything is logged under [i2c-hid] and [touchpad]: the only feedback
   from a real laptop is its boot log.
@@ -79,6 +85,8 @@ uses
   Drivers.I2cHidProtocol,
   Drivers.I2cHidDevice,
   Drivers.I2cHidSetup,
+  Drivers.I2cHidStatistics,
+  Kernel.Clock,
   Debug.Output;
 
 const
@@ -115,28 +123,60 @@ end;
 
 { --- The device's thread ------------------------------------------------------------ }
 
-procedure ServeInputs(Hid: PI2cHidDevice; var Consumers: THidConsumers; var Failures: LongWord);
+{ Whether the input just read is the one read before it in this turn
+  (a device that does not say it has nothing would be read again and
+  again). }
+function SameAsPrevious(Hid: PI2cHidDevice; Previous: PByte; PreviousLength: LongWord): Boolean;
+begin
+  Result := (PreviousLength = Hid^.InputLength) and (PreviousLength > 0) and
+    MemoryIsEqual(Previous, @Hid^.Input[0], PreviousLength);
+end;
+
+{ Reads what the device has: while its line is asserted, or (polled)
+  while it answers with reports, so a queue of reports in the device is
+  emptied each period instead of growing (the pointer would fall ever
+  further behind the finger); at most MaximumReadsPerAttention. }
+procedure ServeInputs(Hid: PI2cHidDevice; var Consumers: THidConsumers; var Failures: LongWord;
+  var Statistics: TI2cHidStatistics);
 var
   Reads: Integer;
+  Started: QWord;
+  Read: Boolean;
+  Previous: array[0..MaximumInputLength - 1] of Byte;
+  PreviousLength: LongWord;
 begin
   Reads := 0;
+  PreviousLength := 0;
+  NoteI2cHidTurn(Statistics, @Hid^.Device^.Path[0]);
   while (Reads < MaximumReadsPerAttention) and HidAttentionAsserted(Hid) do
   begin
     Inc(Reads);
-    if not ReadHidInput(Hid) then
+    Started := ClockNanoseconds;
+    Read := ReadHidInput(Hid);
+    if not Read then
     begin
+      NoteI2cHidRead(Statistics, @Hid^.Device^.Path[0], ClockNanoseconds - Started, False, True);
       Inc(Failures);
       if Failures <= MaximumLoggedFailures then
         SayResult(Hid, 'reading an input');
       Break;
     end;
+    if (Hid^.Attention <> AttentionGpio) and SameAsPrevious(Hid, @Previous[0], PreviousLength) then
+    begin
+      NoteI2cHidRead(Statistics, @Hid^.Device^.Path[0], ClockNanoseconds - Started, False, False);
+      Break;
+    end;
     if not DispatchHidInput(Hid, Consumers) then
+    begin
+      NoteI2cHidRead(Statistics, @Hid^.Device^.Path[0], ClockNanoseconds - Started, False, False);
       Break;
-    { A polled device is read once a period. }
-    if Hid^.Attention <> AttentionGpio then
-      Break;
+    end;
+    NoteI2cHidRead(Statistics, @Hid^.Device^.Path[0], ClockNanoseconds - Started, True, False);
+    PreviousLength := Hid^.InputLength;
+    CopyMemory(@Previous[0], @Hid^.Input[0], PreviousLength);
   end;
   RearmHidAttention(Hid);
+  EndI2cHidTurn(Statistics, @Hid^.Device^.Path[0], Reads);
 end;
 
 procedure RunI2cHidDevice(Context: Pointer);
@@ -145,12 +185,14 @@ var
   Consumers: THidConsumers;
   Failures: LongWord;
   Wait: QWord;
+  Statistics: TI2cHidStatistics;
 begin
   Hid := PI2cHidDevice(Context);
   FillMemory(@Consumers, SizeOf(Consumers), 0);
   if not BringUpHidDevice(Hid, Consumers) then
     Exit;
   Failures := 0;
+  ResetI2cHidStatistics(Statistics);
   repeat
     if Hid^.Attention = AttentionPolled then
       Wait := PollMilliseconds
@@ -158,7 +200,7 @@ begin
       Wait := LineCheckMilliseconds;
     WaitForEventWithOptions(Hid^.Attended, Wait, False);
     ResetEvent(Hid^.Attended);
-    ServeInputs(Hid, Consumers, Failures);
+    ServeInputs(Hid, Consumers, Failures, Statistics);
   until False;
 end;
 

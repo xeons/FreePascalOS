@@ -86,6 +86,16 @@ links), readable on any machine. `Io.LiveMedium` lets that partition
 overlay when a boot log is wanted; the FAT32 free cluster count there
 may be stale after a power-off (a hint, which other systems recount).
 
+**The user log.** Beside each `boot-N.log` the same thread writes
+`user-N.log`, with the same N and at the same moments (every second,
+and at the flushes): what the log service kept - the services' output,
+the display server's and the session's among it, and what programs
+logged - a line a record, `[  UPTIME] SEVERITY SOURCE[PID]: MESSAGE
+{FIELDS}`, the uptime the boot log's (diagnostics.md, "The user log").
+So on a live system, whose journals are in memory, the programs' side
+of a boot survives a reset or power-off too. Old ones go with their
+boot logs.
+
 **The network log** for a machine on the desk: `netlog=ADDRESS` in the
 menu or options.txt and `scripts/netlog.py --output FILE` on the other
 machine (see "Diagnostics over the network"); it needs an Ethernet card

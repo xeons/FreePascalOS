@@ -50,6 +50,10 @@
   the memory overlay: \FreePascalOS\logs\boot-N.log there (no link: a
   FAT volume has none). The test runs (test-exit) have
   no boot log unless bootlog= asks for one.
+
+  Beside each boot-N.log the same thread writes user-N.log, with the
+  same N: what the log service kept (Io.UserLog, Io.UserLogFile), at
+  the same moments. Removing old logs removes both.
 }
 unit Io.BootLogFile;
 
@@ -95,6 +99,7 @@ uses
   Io.BlockDevice,
   Io.LiveMedium,
   Io.BootLogOptions,
+  Io.UserLogFile,
   Debug.Output,
   Debug.LogRing;
 
@@ -145,6 +150,9 @@ var
   StagingLength: PtrUInt;
   KeptLogs: QWord = DefaultKeptBootLogs;
   FilePath: TPath;
+  UserFilePath: TPath;
+  { The user log is written while this is set. }
+  WritingUserLog: Boolean;
 
 procedure Say(Text: PChar; Detail: PChar);
 begin
@@ -163,15 +171,16 @@ begin
   CopyText(@Path[Length], Text, PathCapacity - Length);
 end;
 
-{ The number in "boot-N.log", or 0 for any other name. }
-function LogNumberOf(Name: PChar): QWord;
+{ The number in "PREFIX-N.log" (Prefix "boot-" or "user-"), or 0 for
+  any other name. }
+function LogNumberWithPrefix(Name: PChar; Prefix: PChar): QWord;
 var
   Index: PtrUInt;
 begin
   Result := 0;
-  if not MemoryIsEqual(Name, PChar(LogNamePrefix), Length(LogNamePrefix)) then
+  if not MemoryIsEqual(Name, Prefix, TextLength(Prefix)) then
     Exit;
-  Index := Length(LogNamePrefix);
+  Index := TextLength(Prefix);
   if not (Name[Index] in ['1'..'9']) then
     Exit;
   while Name[Index] in ['0'..'9'] do
@@ -181,6 +190,25 @@ begin
   end;
   if not TextIsEqual(@Name[Index], LogNameSuffix) then
     Result := 0;
+end;
+
+{ The number of a boot log or a user log. }
+function AnyLogNumberOf(Name: PChar): QWord;
+begin
+  Result := LogNumberWithPrefix(Name, LogNamePrefix);
+  if Result = 0 then
+    Result := LogNumberWithPrefix(Name, UserLogNamePrefix);
+end;
+
+procedure MakePrefixedLogPath(const Directory: TPath; Prefix: PChar; Number: QWord; out Path: TPath);
+var
+  Digits: TNumberText;
+begin
+  Path := Directory;
+  AppendText(Path, '/');
+  AppendText(Path, Prefix);
+  AppendText(Path, FormatDecimal(Number, Digits));
+  AppendText(Path, LogNameSuffix);
 end;
 
 procedure MakeLogPath(const Directory: TPath; Number: QWord; out Path: TPath);
@@ -193,7 +221,7 @@ begin
   AppendText(Path, LogNameSuffix);
 end;
 
-{ The newest boot log's number in Directory (0: none). }
+{ The newest boot or user log's number in Directory (0: none). }
 function NewestLogNumber(const Directory: TPath): QWord;
 var
   OpenedDirectory: POpenFile;
@@ -205,14 +233,15 @@ begin
     Exit;
   while ReadDirectoryEntry(OpenedDirectory, Entry) = StatusSuccess do
   begin
-    Number := LogNumberOf(@Entry.Name[0]);
+    Number := AnyLogNumberOf(@Entry.Name[0]);
     if Number > Result then
       Result := Number;
   end;
   CloseFile(OpenedDirectory);
 end;
 
-{ Removes the logs older than the KeptLogs - 1 before Newest. }
+{ Removes the logs (boot and user) older than the KeptLogs - 1 before
+  Newest. }
 procedure RemoveOldLogs(const Directory: TPath; Newest: QWord);
 var
   OpenedDirectory: POpenFile;
@@ -224,10 +253,12 @@ begin
     Exit;
   while ReadDirectoryEntry(OpenedDirectory, Entry) = StatusSuccess do
   begin
-    Number := LogNumberOf(@Entry.Name[0]);
+    Number := AnyLogNumberOf(@Entry.Name[0]);
     if (Number > 0) and (Number + KeptLogs <= Newest) then
     begin
-      MakeLogPath(Directory, Number, Path);
+      CopyText(@Path[0], @Directory[0], PathCapacity);
+      AppendText(Path, '/');
+      AppendText(Path, @Entry.Name[0]);
       RemovePath(@Path[0]);
     end;
   end;
@@ -272,6 +303,8 @@ begin
   if OpenFile(@FilePath[0], OpenForWriting or OpenCreate or OpenTruncate, LogFile) <> StatusSuccess then
     Exit;
   Result := True;
+  MakePrefixedLogPath(Directory, UserLogNamePrefix, Number, UserFilePath);
+  WritingUserLog := OpenUserLogFile(@UserFilePath[0]);
   if OnBootPartition then
     Exit;
   { The link names the file beside it, so it works wherever the volume
@@ -403,6 +436,8 @@ begin
   if Wrote then
     SyncFile(LogFile, True);
   FlushedSequence := NextToWrite;
+  if WritingUserLog then
+    WritingUserLog := WriteNewUserLogLines;
 end;
 
 { Waits for the system volume, with no end: as the first program does
@@ -471,6 +506,10 @@ begin
     Exit;
   end;
   Say('writing the kernel log to ', @FilePath[0]);
+  if WritingUserLog then
+    Say('writing the user log to ', @UserFilePath[0])
+  else
+    Say('no user log: could not make ', @UserFilePath[0]);
   IsWriting := True;
   IsStarting := False;
   while WriteNewLines do

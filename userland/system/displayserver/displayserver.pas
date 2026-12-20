@@ -58,7 +58,8 @@
   protocol), Server.Input and Server.Scale (changing the scale);
   Server.WindowMoves (copying a moved window), Server.SurfaceReleases
   (answering programs that show a surface of a pair), Server.PresentChecks
-  (--check-presents), Server.TitleButtons and
+  (--check-presents), Server.FrameStatistics (how it keeps up: frames,
+  presents, the pointer's delay, every ten seconds in its output), Server.TitleButtons and
   Server.DoubleClicks (title bars), Server.MouseSettings,
   Server.PointerShapes, Server.PointerFiles, Server.PointerPictures and
   Server.PointerAreas (the pointer's shapes); Server.WindowStates (minimizing and the
@@ -100,6 +101,7 @@ uses
   Server.LiveSettings,
   Server.WindowMoves,
   Server.PresentChecks,
+  Server.FrameStatistics,
   Server.SurfaceReleases,
   Server.WindowSettings,
   Server.Responsiveness,
@@ -212,9 +214,11 @@ begin
     ClientsEnd := Count;
     AddSettingsHandles(Handles, Count);
     ResendSurfaceReleases;
+    NoteWaitBegins;
     Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(
       SettingsWaitTime, ResponsivenessWaitTime), TitleButtonFadeWaitTime), TouchpadWaitTime),
       SurfaceReleaseWaitTime));
+    NoteWaitEnds;
     if (Ready >= 0) and (Ready < Count) then
       ServeReadyHandles(Slice(Handles, Count), LongInt(Ready), ClientsEnd, Count)
     else if Ready = -ErrorInterrupted then
@@ -230,6 +234,7 @@ begin
     PresentPointer;
     Compose;
     CheckMovesAgainstFullRedraw;
+    EndFrame;
     ReportPresentChecksNow;
   until False;
 end;
