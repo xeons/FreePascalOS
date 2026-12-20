@@ -138,6 +138,7 @@ uses
   ControlPanel.BackgroundPage,
   ControlPanel.PowerPage,
   ControlPanel.LaptopPage,
+  ControlPanel.Usb4Page,
   ControlPanel.ProcessorsPage,
   ControlPanel.Report;
 
@@ -271,6 +272,7 @@ begin
   AddPage(TBackgroundPage.CreatePage(FPageArea, Self, 'Desktop background'));
   AddPage(TPowerPage.CreatePage(FPageArea, Self, 'Power'));
   AddPage(TLaptopPage.CreatePage(FPageArea, Self, 'Laptop'));
+  AddPage(TUsb4Page.CreatePage(FPageArea, Self, 'Thunderbolt and USB4'));
   AddPage(TProcessorsPage.CreatePage(FPageArea, Self, 'Processors'));
   FPageList.OnChange := @PageChosen;
   DefaultControl := FOkButton;

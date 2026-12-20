@@ -92,6 +92,7 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.PciHotplug,
   Io.Manager,
   Io.BlockDevice,
   Drivers.NvmeQueues,
@@ -714,6 +715,9 @@ var
   Deadline: QWord;
 begin
   Controller := PNvmeController(Context);
+  { Hot plugged behind a PCIe tunnel and gone since. }
+  if Controller^.Pci^.Removed then
+    Exit;
   WriteRegister32(Controller, RegisterConfiguration,
     ReadRegister32(Controller, RegisterConfiguration) or ConfigurationShutdownNormal);
   Deadline := ClockTickCount + MillisecondsToTicks(ShutdownTimeoutMilliseconds);
@@ -737,6 +741,8 @@ end;
 { Waking reset it: set up again as after a timeout. }
 procedure ResumeController(Context: Pointer);
 begin
+  if PNvmeController(Context)^.Pci^.Removed then
+    Exit;
   ResetController(PNvmeController(Context));
 end;
 
@@ -888,11 +894,24 @@ begin
   AllowPciLowPowerInIdle(Controller^.Pci);
 end;
 
+{ A controller that came with a hot plugged PCIe link (a USB4 or
+  Thunderbolt enclosure). }
+function TakeHotPluggedController(Pci: PPciDevice): Boolean;
+begin
+  Result := (Pci^.ClassCode = PciClassMassStorage) and (Pci^.Subclass = PciSubclassNvm) and
+    (Pci^.ProgrammingInterface = PciInterfaceNvme);
+  if not Result then
+    Exit;
+  CreateNvmeDriver;
+  StartController(Pci);
+end;
+
 function InitializeNvmeControllers: Integer;
 var
   Index: Integer;
 begin
   Result := 0;
+  RegisterPciArrivalHandler(@TakeHotPluggedController);
   Index := FindPciDeviceByClass(PciClassMassStorage, PciSubclassNvm, PciInterfaceNvme, 0);
   while Index >= 0 do
   begin

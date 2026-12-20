@@ -57,6 +57,7 @@ uses
   Io.PciExpansionRom,
   Io.GraphicsOpRegion,
   AmdGpu.Report,
+  Usb4.Report,
   Firmware.BootFacts,
   Firmware.ReportTables,
   Drivers.DisplayDevice,
@@ -279,9 +280,38 @@ begin
   Result := CopyItem(@Item, SizeOf(Item), BufferAddress, Capacity, Offset);
 end;
 
+function ReadUsb4Item(Kind, Index, BufferAddress, Capacity, Offset: QWord): Int64;
+var
+  Domain: TAbiUsb4Domain;
+  Router: TAbiUsb4Router;
+  Tunnel: TAbiUsb4Tunnel;
+begin
+  if Index > QWord(High(LongInt)) then
+    Exit(Failure(ErrorNotFound));
+  case Kind of
+    HardwareDataUsb4Domain:
+      if DescribeUsb4Domain(LongInt(Index), Domain) then
+        Result := CopyItem(@Domain, SizeOf(Domain), BufferAddress, Capacity, Offset)
+      else
+        Result := Failure(ErrorNotFound);
+    HardwareDataUsb4Router:
+      if DescribeUsb4Router(LongInt(Index), Router) then
+        Result := CopyItem(@Router, SizeOf(Router), BufferAddress, Capacity, Offset)
+      else
+        Result := Failure(ErrorNotFound);
+  else
+    if DescribeUsb4Tunnel(LongInt(Index), Tunnel) then
+      Result := CopyItem(@Tunnel, SizeOf(Tunnel), BufferAddress, Capacity, Offset)
+    else
+      Result := Failure(ErrorNotFound);
+  end;
+end;
+
 function PerformReadHardwareData(Kind, Index, BufferAddress, Capacity, Offset: QWord): Int64;
 begin
   case Kind of
+    HardwareDataUsb4Domain, HardwareDataUsb4Router, HardwareDataUsb4Tunnel:
+      Result := ReadUsb4Item(Kind, Index, BufferAddress, Capacity, Offset);
     HardwareDataKernelLogLine: Result := ReadKernelLogLine(Index, BufferAddress, Capacity, Offset);
     HardwareDataMemoryRegion: Result := ReadMemoryRegion(Index, BufferAddress, Capacity, Offset);
     HardwareDataFirmwareFramebuffer: Result := ReadFirmwareFramebuffer(Index, BufferAddress, Capacity, Offset);

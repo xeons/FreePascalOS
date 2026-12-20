@@ -178,6 +178,14 @@ const
   { PlatformValue: 1 to let the ambient light set the backlight, 0 not
     to; applied and remembered (Display/AutoBrightness). Anyone may. }
   SystemRequestSetAutoBrightness = 29;
+  { PlatformValue: when USB4 and Thunderbolt tunnels are set up
+    (Usb4TunnelPolicy*), applied and remembered (Devices/Usb4Tunnels).
+    Administrators only: a PCIe tunnel gives a device memory access. }
+  SystemRequestSetUsb4Policy = 30;
+  { Text: a connected USB4 device's UID in hex ("" for every device
+    connected now) whose PCIe tunnel may be set up, until it is
+    unplugged. Administrators only. }
+  SystemRequestApproveUsb4Device = 31;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;
@@ -237,7 +245,7 @@ type
     PeriodNanoseconds: QWord;
     RuntimeNanoseconds: QWord;
     DeadlineNanoseconds: QWord;
-    { The laptop's platform (codes 24-29). }
+    { The laptop's platform (codes 24-31). }
     PlatformValue: LongWord;
     Reserved: LongWord;
   end;

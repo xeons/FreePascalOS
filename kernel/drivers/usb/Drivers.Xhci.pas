@@ -431,6 +431,7 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.PciHotplug,
   Drivers.XhciRings,
   Drivers.XhciProtocols,
   Drivers.XhciPortStatus,
@@ -2602,11 +2603,19 @@ begin
     SetRootPortWake(Controller^.RootPorts, PortNumber, True);
 end;
 
+{ Hot plugged behind a PCIe tunnel (a dock's controller) and gone. }
+function ControllerRemoved(Controller: PXhciController): Boolean;
+begin
+  Result := (Controller^.Pci <> nil) and Controller^.Pci^.Removed;
+end;
+
 procedure SuspendController(Context: Pointer);
 var
   Controller: PXhciController;
 begin
   Controller := PXhciController(Context);
+  if ControllerRemoved(Controller) then
+    Exit;
   if SuspendingToIdle and not Controller^.IsDead then
     AllowRemoteWakeup(Controller);
   AcquireMutex(Controller^.PortLock);
@@ -2628,6 +2637,8 @@ var
   Depth: LongWord;
 begin
   Controller := PXhciController(Context);
+  if ControllerRemoved(Controller) then
+    Exit;
   { The port watcher waits meanwhile; a device that does not come back
     is taken away by it afterwards. }
   AcquireMutex(Controller^.PortLock);
@@ -3379,12 +3390,23 @@ const
     Ids: @PlatformControllerIds[0];
     Probe: @ProbePlatformController);
 
+{ A controller that came with a hot plugged PCIe link (a Thunderbolt
+  dock's own xHCI). }
+function TakeHotPluggedController(Pci: PPciDevice): Boolean;
+begin
+  Result := (Pci^.ClassCode = PciClassSerialBus) and (Pci^.Subclass = PciSubclassUsb) and
+    (Pci^.ProgrammingInterface = PciInterfaceXhci);
+  if Result then
+    StartPciController(Pci);
+end;
+
 function InitializeXhciControllers: Integer;
 var
   Index: Integer;
 begin
   Result := 0;
   InitializeEvent(PortsChanged, EventKindSynchronization, False);
+  RegisterPciArrivalHandler(@TakeHotPluggedController);
 
   Index := FindPciDeviceByClass(PciClassSerialBus, PciSubclassUsb, PciInterfaceXhci, 0);
   while Index >= 0 do

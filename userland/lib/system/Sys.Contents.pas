@@ -69,6 +69,7 @@ uses
   Sys.Debugging,
   Sys.Power,
   Sys.Platform,
+  Sys.Usb4,
   Sys.Time,
   Sys.TimeZones,
   Sys.LocalTime,

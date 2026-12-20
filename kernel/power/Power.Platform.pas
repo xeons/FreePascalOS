@@ -97,6 +97,7 @@ uses
   Drivers.FrameworkUsbPorts,
   Processes.SuspendToIdle,
   AmbientBrightness,
+  Usb4.Domains,
   Processes.Thread,
   Processes.Suspend,
   BacklightLevels,
@@ -759,6 +760,10 @@ begin
         Result := SetKeyboardBacklightPercent(LongWord(Value));
     PlatformControlAutoBrightness:
       Result := SetAutoBrightness(Value);
+    PlatformControlUsb4Policy:
+      Result := SetUsb4TunnelPolicy(Value);
+    PlatformControlUsb4Approve:
+      Result := ApproveUsb4Device(Value);
   else
     Result := ErrorInvalidArgument;
   end;

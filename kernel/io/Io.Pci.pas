@@ -91,6 +91,9 @@ type
     Revision: Byte;
     HeaderType: Byte;
     Configuration: PByte;
+    { Gone with the hot plugged bridge above it (USB4 unplug): no
+      longer found, its configuration space no longer there. }
+    Removed: Boolean;
   end;
   PPciDevice = ^TPciDevice;
 
@@ -142,6 +145,14 @@ procedure PciEnableDevice(Device: PPciDevice; EnableBusMastering: Boolean);
 { The offset of capability CapabilityId (PciCapability*) in Device's
   configuration space, or 0 if it has none. }
 function FindPciCapability(Device: PPciDevice; CapabilityId: Byte): Word;
+
+{ After boot, for buses a hot plugged link brought (Io.PciHotplug): maps
+  the configuration space of Bus and records the functions on it not
+  known yet (or known but removed) into Found; returns how many. 0 when
+  the bus has none or no configuration mechanism covers it. }
+function ScanPciBusAfterBoot(Segment: Word; Bus: Byte; var Found: array of PPciDevice): Integer;
+{ Marks the functions on buses [FirstBus, LastBus] removed. }
+procedure MarkPciBusesRemoved(Segment: Word; FirstBus, LastBus: Byte);
 
 procedure WritePciSummary;
 { Keeps every function's configuration space across suspend to RAM
@@ -423,7 +434,7 @@ begin
   begin
     Result := @Devices[Index];
     if (Result^.Segment = Segment) and (Result^.Bus = Bus) and (Result^.Device = Device) and
-       (Result^.FunctionNumber = FunctionNumber) then
+       (Result^.FunctionNumber = FunctionNumber) and not Result^.Removed then
       Exit;
   end;
   Result := nil;
@@ -437,10 +448,134 @@ begin
   for Index := StartIndex to DeviceCount - 1 do
   begin
     if (Devices[Index].ClassCode = ClassCode) and (Devices[Index].Subclass = Subclass) and
-       (Devices[Index].ProgrammingInterface = ProgrammingInterface) then
+       (Devices[Index].ProgrammingInterface = ProgrammingInterface) and not Devices[Index].Removed then
       Exit(Index);
   end;
   Result := -1;
+end;
+
+{ The physical address of Bus's configuration space (ECAM), from the
+  MCFG table or the device tree's host bridges. }
+function FindBusConfiguration(Segment: Word; Bus: Byte; out Physical: QWord): Boolean;
+const
+  McfgReservedBytes = 8;
+var
+  Table: PAcpiTableHeader;
+  Allocation: PMcfgAllocation;
+  AllocationCount: LongWord;
+  AllocationIndex: LongWord;
+  Index: Integer;
+  Host: TDeviceTreePciHost;
+begin
+  Result := False;
+  Physical := 0;
+  Table := FindAcpiTable('MCFG', 0);
+  if Table <> nil then
+  begin
+    AllocationCount := 0;
+    if Table^.Length >= SizeOf(TAcpiTableHeader) + McfgReservedBytes then
+      AllocationCount := (Table^.Length - SizeOf(TAcpiTableHeader) - McfgReservedBytes) div
+        SizeOf(TMcfgAllocation);
+    Allocation := PMcfgAllocation(PByte(Table) + SizeOf(TAcpiTableHeader) + McfgReservedBytes);
+    for AllocationIndex := 1 to AllocationCount do
+    begin
+      if (Allocation^.Segment = Segment) and (Bus >= Allocation^.StartBus) and (Bus <= Allocation^.EndBus) then
+      begin
+        Physical := Allocation^.BaseAddress + QWord(Bus - Allocation^.StartBus) * BytesPerBus;
+        Exit(True);
+      end;
+      Inc(Allocation);
+    end;
+    Exit;
+  end;
+  for Index := 0 to DeviceTreePciHostCount - 1 do
+    if GetDeviceTreePciHost(Index, Host) and (Host.Segment = Segment) and (Bus >= Host.StartBus) and
+       (Bus <= Host.EndBus) then
+    begin
+      Physical := Host.ConfigurationBase + QWord(Bus - Host.StartBus) * BytesPerBus;
+      Exit(True);
+    end;
+end;
+
+function FindRemovedFunction(Segment: Word; Bus, Device, FunctionNumber: Byte): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to DeviceCount - 1 do
+    if Devices[Index].Removed and (Devices[Index].Segment = Segment) and (Devices[Index].Bus = Bus) and
+       (Devices[Index].Device = Device) and (Devices[Index].FunctionNumber = FunctionNumber) then
+      Exit(Index);
+  Result := -1;
+end;
+
+function ScanPciBusAfterBoot(Segment: Word; Bus: Byte; var Found: array of PPciDevice): Integer;
+var
+  Physical: QWord;
+  BusBase: PByte;
+  Device: Integer;
+  FunctionNumber: Integer;
+  FunctionCount: Integer;
+  Configuration: PByte;
+  Slot: Integer;
+  Saved: Integer;
+begin
+  Result := 0;
+  if not FindBusConfiguration(Segment, Bus, Physical) then
+    Exit;
+  BusBase := PByte(MapDeviceMemory(Physical, BytesPerBus));
+  if BusBase = nil then
+    Exit;
+  for Device := 0 to DevicesPerBus - 1 do
+  begin
+    Configuration := BusBase + QWord(Device) * BytesPerDevice;
+    if PWord(Configuration)^ = InvalidVendorId then
+      Continue;
+    if (Configuration[PciConfigurationHeaderType] and HeaderTypeMultiFunction) <> 0 then
+      FunctionCount := FunctionsPerDevice
+    else
+      FunctionCount := 1;
+    for FunctionNumber := 0 to FunctionCount - 1 do
+    begin
+      Configuration := BusBase + QWord(Device) * BytesPerDevice + QWord(FunctionNumber) * BytesPerFunction;
+      if (PWord(Configuration)^ = InvalidVendorId) or
+         (FindPciFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber)) <> nil) then
+        Continue;
+      if Result > High(Found) then
+        Exit;
+      { A fresh record: a driver that had the function before it was
+        unplugged may still hold the old one (its power handler checks
+        Removed). Only a full table reuses the old record. }
+      if DeviceCount < MaximumPciDevices then
+      begin
+        Slot := DeviceCount;
+        RecordFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber), Configuration);
+      end
+      else
+      begin
+        Slot := FindRemovedFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber));
+        if Slot < 0 then
+          Exit;
+        Saved := DeviceCount;
+        DeviceCount := Slot;
+        RecordFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber), Configuration);
+        DeviceCount := Saved;
+        Devices[Slot].Removed := False;
+      end;
+      Found[Result] := @Devices[Slot];
+      Inc(Result);
+    end;
+  end;
+  { The mapping stays: the functions' configuration spaces are in it. }
+end;
+
+procedure MarkPciBusesRemoved(Segment: Word; FirstBus, LastBus: Byte);
+var
+  Index: Integer;
+begin
+  for Index := 0 to DeviceCount - 1 do
+    if (Devices[Index].Segment = Segment) and (Devices[Index].Bus >= FirstBus) and
+       (Devices[Index].Bus <= LastBus) then
+      Devices[Index].Removed := True;
 end;
 
 function PciReadBar(Device: PPciDevice; BarIndex: Integer; out Bar: TPciBar): Boolean;
@@ -666,7 +801,7 @@ begin
   Count := 0;
   for Index := 0 to DeviceCount - 1 do
   begin
-    if not LowPowerInIdle[Index] then
+    if not LowPowerInIdle[Index] or Devices[Index].Removed then
       Continue;
     Control := PowerControlOf(Index);
     if Control = 0 then
@@ -696,7 +831,7 @@ begin
   Woken := False;
   for Index := 0 to DeviceCount - 1 do
   begin
-    if not LowPowerInIdle[Index] then
+    if not LowPowerInIdle[Index] or Devices[Index].Removed then
       Continue;
     Control := PowerControlOf(Index);
     if (Control = 0) or ((PciRead16(@Devices[Index], Control) and PowerStateMask) = 0) then
@@ -728,6 +863,9 @@ begin
   LeaveLowPower;
   for Index := 0 to DeviceCount - 1 do
   begin
+    { Hot plugged and gone (Io.PciHotplug). }
+    if Devices[Index].Removed then
+      Continue;
     { Everything after the identification and command/status words
       (BARs, bus numbers of bridges, interrupt line, capabilities); then
       the command register, which turns decoding and bus mastering on. }

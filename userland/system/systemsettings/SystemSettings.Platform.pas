@@ -26,6 +26,10 @@
     Keyboard/Backlight       the keyboard backlight, 0-100 (percent)
     Power/ChargeLimit        the battery's charge limit, 50-100 (percent)
     Power/LidAction          nothing, blank or suspend
+    Devices/Usb4Tunnels      never, ask or always: which USB4 and
+                             Thunderbolt tunnels are set up (codes 30,
+                             31; a device's approval is for while it
+                             stays plugged in and is not kept)
 
   ApplyPlatformSettings gives them to the kernel at start (the embedded
   controller keeps its charge limit only while it has power, the kernel
@@ -51,6 +55,8 @@ function SetLidActionRequest(const Request: TSystemSettingsRequest): LongInt;
 function SetFanDutyRequest(const Request: TSystemSettingsRequest): LongInt;
 function SetKeyboardBacklightRequest(const Request: TSystemSettingsRequest): LongInt;
 function SetAutoBrightnessRequest(const Request: TSystemSettingsRequest): LongInt;
+function SetUsb4PolicyRequest(const Request: TSystemSettingsRequest): LongInt;
+function ApproveUsb4DeviceRequest(const Request: TSystemSettingsRequest): LongInt;
 { The kept brightness, charge limit and lid action, given to the kernel. }
 procedure ApplyPlatformSettings(Store: TSettings);
 
@@ -61,6 +67,7 @@ uses
   Abi.SystemCalls,
   Configuration.Locations,
   Sys.Platform,
+  Sys.Usb4,
   SystemSettings.Report;
 
 const
@@ -69,6 +76,7 @@ const
   LidActionSetting = 'Power/LidAction';
   KeyboardBacklightSetting = 'Keyboard/Backlight';
   AutoBrightnessSetting = 'Display/AutoBrightness';
+  Usb4PolicySetting = 'Devices/Usb4Tunnels';
 
 function Keep(const Key: string; Value: Int64): LongInt;
 var
@@ -136,6 +144,49 @@ begin
     Say(Format('fans at %d%% (this boot only)', [Request.PlatformValue]));
 end;
 
+function SetUsb4PolicyRequest(const Request: TSystemSettingsRequest): LongInt;
+begin
+  if Request.PlatformValue > Usb4TunnelPolicyAlways then
+    Exit(ErrorInvalidArgument);
+  Result := SetPlatformControl(PlatformControlUsb4Policy, Request.PlatformValue);
+  if Result = ErrorNone then
+    Result := KeepText(Usb4PolicySetting, Usb4PolicyNames[Request.PlatformValue]);
+  if Result = ErrorNone then
+    Say('USB4 tunnel policy ' + Usb4PolicyNames[Request.PlatformValue] + ' kept');
+end;
+
+function ApproveUsb4DeviceRequest(const Request: TSystemSettingsRequest): LongInt;
+var
+  Text: string;
+  Uid: QWord;
+begin
+  Text := Trim(string(PChar(@Request.Text[0])));
+  if Text = '' then
+    Uid := 0
+  else if not ParseUsb4Uid(Text, Uid) then
+    Exit(ErrorInvalidArgument);
+  Result := SetPlatformControl(PlatformControlUsb4Approve, Uid);
+  if Result = ErrorNone then
+    if Uid = 0 then
+      Say('USB4: PCIe tunnels approved for every device connected now')
+    else
+      Say('USB4: PCIe tunnel approved for ' + Usb4UidText(Uid));
+end;
+
+procedure ApplyUsb4Policy(Store: TSettings);
+var
+  Name: string;
+  Policy: LongWord;
+begin
+  Name := Store.ReadString(Usb4PolicySetting, '');
+  if Name = '' then
+    Exit;
+  if ParseUsb4Policy(Name, Policy) and (SetPlatformControl(PlatformControlUsb4Policy, Policy) = ErrorNone) then
+    Say('USB4 tunnel policy ' + Name)
+  else
+    Say('the kept USB4 tunnel policy ' + Name + ' is not known');
+end;
+
 function SetKeyboardBacklightRequest(const Request: TSystemSettingsRequest): LongInt;
 begin
   if Request.PlatformValue > 100 then
@@ -170,6 +221,7 @@ var
   Action: LongWord;
   Name: string;
 begin
+  ApplyUsb4Policy(Store);
   if GetPlatformState(State) <> ErrorNone then
     Exit;
   Level := Store.ReadIntegerWithin(BrightnessSetting, -1, -1, BacklightLevelScale);

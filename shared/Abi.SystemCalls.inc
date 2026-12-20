@@ -1888,6 +1888,21 @@ const
   { Value: 1 to let the ambient light sensor set the backlight, 0 not to
     (the default). }
   PlatformControlAutoBrightness = 5;
+  { Value: Usb4TunnelPolicy*: which tunnels the USB4 connection manager
+    sets up for devices on its own. The system settings service gives
+    it again at every boot; the kernel option usb4tunnels= overrides
+    it. }
+  PlatformControlUsb4Policy = 6;
+  { Value: a USB4 device router's UID (TAbiUsb4Router.Uid), or 0 for
+    every connected device: its PCIe tunnel is allowed now (policy Ask)
+    and until it is unplugged. ErrorNotFound if no such device. }
+  PlatformControlUsb4Approve = 7;
+  { No tunnels; devices are only listed. }
+  Usb4TunnelPolicyNever = 0;
+  { USB3 and DisplayPort tunnels at once, PCIe once approved. }
+  Usb4TunnelPolicyAsk = 1;
+  { Every tunnel at once. }
+  Usb4TunnelPolicyAlways = 2;
   PlatformChargeLimitMinimum = 50;
   PlatformFanAutomatic = $FF;
   PlatformAllFans = $FF;
