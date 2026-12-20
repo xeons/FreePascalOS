@@ -4363,3 +4363,4 @@ const
 {$include Abi.Disks.inc}
 {$include Abi.KeyboardLayouts.inc}
 {$include Abi.Touchpads.inc}
+{$include Abi.Cameras.inc}

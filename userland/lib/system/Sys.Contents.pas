@@ -95,6 +95,7 @@ uses
   SerialLineSettings,
   Sys.SerialSettingsText,
   Sys.SerialPorts,
+  Sys.Cameras,
   Sys.Gamepads,
   Sys.Display,
   Sys.Graphics,

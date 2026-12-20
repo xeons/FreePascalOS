@@ -93,6 +93,66 @@ a millisecond, and the bytes completed are the output's position.
 Built-in sound starts before the USB controllers, so it keeps the first
 device names.
 
+### ACP 6.3 digital microphones
+
+AMD's Ryzen 7040 laptops (the Framework Laptop 16) wire their
+microphones not to the HD Audio codec but to the audio coprocessor's
+PDM interface: ACP 6.3, PCI 1022:15E2 revision 63h.
+`Drivers.AcpPdm` makes them an input of the framework (`/dev/audioin1`
+beside the codec's `/dev/audioin`; `record -d /dev/audioin1 mic.wav 5`).
+Its registers come from Linux's `acp63_chip_offset_byte.h` and `acp63.h`
+(GPL-2.0-or-later); the sequences follow the behaviour of `pci-ps.c`
+and `ps-pdm-dma.c` (GPL-2.0-only, read only). The decisions that need
+no hardware are in `Drivers.AcpPdmRules`, which `make acp-audio-test`
+checks on the host (QEMU has no ACP).
+
+Taking it, each step logged and nothing more done if it fails:
+1. *the function powered*: brought to D0 through its power management
+   capability if it was not, memory decoding and bus mastering on, and
+   both checked (configuration space answering, D0, memory decoding)
+   before a register is read; BAR 0 must reach the scratch memory;
+2. *powered on and reset*: the power gating state machine asked to
+   power on unless on or already powering on, and waited for (status
+   0); `ACP_CONTROL` 1; soft reset asked, acknowledged (both bits),
+   released; the ACP's interrupts left off (nothing here uses them);
+3. *microphones present*: `ACP_PIN_CONFIG` must have PDM (4, 5, 10, 11
+   PDM only; 6, 7, 8, 12, 13, 14 beside SoundWire), and ACPI must have,
+   below the ACP's device, a device with `_ADR` 2 whose `_DSD` says
+   `"acp-audio-device-type"` 2 (as Linux's `get_acp63_device_config`).
+   The ACP's `_WOV`, where there is one, is reported, not required;
+4. *the ring*: 16 shared DMA pages (64 KiB, 170 ms), which the ACP
+   reads through its address translation: a page table of 16 entries in
+   its scratch memory (each the page's address, low word, then high
+   word with bit 31), group 1 of 4 KiB pages based at 03800000h; the
+   ring is the PDM window (04000000h) in the ACP's address space.
+
+Capturing (the framework's Start): the ring programmed again (size,
+watermark at half), two channels, decimation 2, the PDM clock on, the
+microphone gain field of `ACP_WOV_MISC_CTRL` at Linux's default (3),
+the 64-bit byte counter read as the start, PDM and its DMA enabled and
+the DMA's enabled bit waited for. Stopping disables the DMA (waits for
+it), PDM, and flushes the FIFO.
+
+Nothing interrupts: the capture thread asks for the position every 50
+ms, and the driver reads how far the DMA went (the counter's high word,
+low, high again until it holds still), converts what is new from 32-bit
+to 16-bit stereo with the input's gain (80 percent is unchanged) into
+the framework's ring, and gives the position in it. More than the ring
+holds since the last look loses the oldest (logged once); a counter
+below the last look started again from the ring's start. After suspend
+to RAM the ACP is powered on and reset again before the framework
+starts capturing again.
+
+What the log shows on the laptop:
+
+    [audio] ACP 6.3 at C5:00.5: pin configuration 4, ACPI device type 2
+    [audio] ACP microphones: PDM microphones, 2 channels at 48 kHz (32-bit, captured as 16-bit), polled
+
+or why not (`the pin configuration has no PDM microphones`, `ACPI has
+no microphone device (address 2) below it`, `would not power on, power
+gating status 0x2`, `soft reset not acknowledged: 0x...`, `the DMA did
+not start, its enable register 0x...`).
+
 ### HDMI audio (Raspberry Pi 5)
 
 The Pi 5 has no analogue output: HDMI is its only built-in sound.

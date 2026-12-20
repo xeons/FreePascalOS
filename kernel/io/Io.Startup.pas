@@ -104,10 +104,12 @@ uses
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
   Drivers.HdAudio,
+  Drivers.AcpPdm,
   Drivers.Ac97,
   Drivers.Bcm2712Dma,
   Drivers.HdmiAudio,
   Drivers.UsbAudio,
+  Drivers.UsbVideo,
   Drivers.E1000,
   Drivers.Rtl8139,
   Drivers.Rtl8168,
@@ -277,6 +279,9 @@ begin
   { Built-in sound first, so it keeps the first device names. }
   InitializeHdAudioControllers;
   InitializeAc97Controllers;
+  { The AMD audio coprocessor's digital microphones (after HD Audio, so
+    the codec's input stays /dev/audioin). }
+  InitializeAcpMicrophones;
   { The Raspberry Pi 5's HDMI audio: its DMA controller first (device
     tree platform devices; both find nothing elsewhere). }
   InitializeBcm2712DmaControllers;
@@ -313,6 +318,7 @@ begin
   RegisterUsbGamepadDriver;
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;
+  RegisterUsbVideoDriver;
   InitializeXhciControllers;
   { After the other disks, so their names stay as they were. }
   InitializeSdhciControllers;

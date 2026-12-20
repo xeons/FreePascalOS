@@ -441,6 +441,61 @@ begin
   end;
 end;
 
+{ An MJPEG camera's frame: no DHT segment, the standard tables meant
+  (the encoder writes exactly those, so taking them out must decode to
+  the same picture). }
+procedure TestMissingHuffmanTables;
+var
+  Source: TImage;
+  Encoder: TJpegEncoder;
+  Encoded: TBytes;
+  Stripped: TBytes;
+  WithTables: TImage;
+  WithoutTables: TImage;
+  Position: PtrInt;
+  SegmentLength: PtrInt;
+  Removed: LongInt;
+begin
+  Source := DecodeFixture('jpeg-420-odd.jpg');
+  WithTables := nil;
+  WithoutTables := nil;
+  Encoder := TJpegEncoder.Create;
+  try
+    if Source = nil then
+    begin
+      Check(False, 'jpeg without Huffman tables (no source)');
+      Exit;
+    end;
+    Encoder.Quality := 80;
+    Encoded := Encoder.Encode(Source);
+    Stripped := Copy(Encoded);
+    Removed := 0;
+    repeat
+      Position := FindMarkerPosition(Stripped, $C4);
+      if Position < 0 then
+        Break;
+      SegmentLength := (Stripped[Position + 2] shl 8) or Stripped[Position + 3];
+      Delete(Stripped, Position, SegmentLength + 2);
+      Inc(Removed);
+    until False;
+    Check(Removed > 0, 'jpeg written has Huffman tables to take out');
+    try
+      WithTables := DecodeBytes(Encoded);
+      WithoutTables := DecodeBytes(Stripped);
+    except
+      on Error: Exception do
+        Note('jpeg without Huffman tables: ' + Error.Message);
+    end;
+    Check((WithTables <> nil) and (WithoutTables <> nil) and (LargestPixelDifference(WithTables, WithoutTables) = 0),
+      'jpeg without Huffman tables decodes with the standard ones');
+  finally
+    Encoder.Free;
+    WithTables.Free;
+    WithoutTables.Free;
+    Source.Free;
+  end;
+end;
+
 procedure TestJpeg;
 begin
   TestPillowFixtures;
@@ -450,6 +505,7 @@ begin
   TestMalformed;
   TestDamagedFiles;
   TestEncoding;
+  TestMissingHuffmanTables;
 end;
 
 end.
