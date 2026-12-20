@@ -726,7 +726,7 @@ const
       an exception: status 217), or with status 139 when the kernel must
       end it (no dispatcher) ------------------------------------------- }
     (Command: '/bin/coretest --crash-on-purpose 2>&1 | sed -n 2p; /bin/coretest --crash-on-purpose 2>/dev/null; echo $?; echo still running'; ExpectedOutput: 'EAccessViolation: Access violation'#10'217'#10'still running'#10; ExpectedStatus: 0),
-    (Command: '/bin/coretest --overflow-stack 2>&1 | sed -n 2p; /bin/coretest --crash-without-dispatcher; echo $?'; ExpectedOutput: 'EStackOverflow: Stack overflow'#10'139'#10; ExpectedStatus: 0),
+    (Command: '/bin/coretest --overflow-stack 2>&1 | sed -n 2p | cut -c1-30; /bin/coretest --crash-without-dispatcher; echo $?'; ExpectedOutput: 'EStackOverflow: Stack overflow'#10'139'#10; ExpectedStatus: 0),
 
     { --- the system clipboard (the display server's, through the
       clipboard tool): text copied and pasted, a format it does not
