@@ -53,6 +53,7 @@ uses
   WirelessTest.IntelBoot,
   WirelessTest.IntelScan,
   WirelessTest.IntelCommandAudit,
+  WirelessTest.IntelJoinSequence,
   WirelessTest.Realtek,
   WirelessTest.RealtekDescriptors,
   WirelessTest.RealtekPhy,
@@ -378,6 +379,7 @@ begin
   TestIntelBoot(FirmwareFolder);
   TestIntelScan;
   TestIntelCommandAudit(FirmwareFolder);
+  TestIntelJoinSequence;
   TestRealtek(FirmwareFolder);
   TestRealtekDescriptors(FirmwareFolder);
   TestRealtekPhy(FirmwareFolder);

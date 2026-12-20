@@ -48,6 +48,9 @@ procedure WriteDeviceInterruptRouting;
   inverted before they reach it. }
 function RouteDeviceInterrupt(Gsi: LongWord; Vector: Byte; TargetProcessorId: LongWord;
   ActiveLow, LevelTriggered: Boolean): Boolean;
+{ An I/O APIC's redirection entry, for the log: the GIC has none
+  (False). }
+function ReadDeviceInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
 
 { What the device with PCI requester id RequesterId writes, and where,
   to raise Vector on processor TargetProcessorId: a GICv2m SPI, or a
@@ -141,6 +144,13 @@ begin
   else
     DebugWriteLine('No GIC; device interrupts unavailable');
   DebugEndMessage;
+end;
+
+function ReadDeviceInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
+begin
+  Low := 0;
+  High := 0;
+  Result := False;
 end;
 
 function RouteDeviceInterrupt(Gsi: LongWord; Vector: Byte; TargetProcessorId: LongWord;

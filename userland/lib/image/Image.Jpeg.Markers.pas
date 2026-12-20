@@ -24,8 +24,9 @@
 
 {
   A JPEG's marker segments, read into the decoding's state: DQT
-  (quantization tables, 8 or 16 bit), DHT (Huffman tables), SOF0, SOF1
-  and SOF2 (the frame: 8-bit precision, one, three or four components
+  (quantization tables, 8 or 16 bit), DHT (Huffman tables; a scan that
+  uses table 0 or 1 never defined gets the standard one, as the frames
+  of MJPEG cameras need), SOF0, SOF1 and SOF2 (the frame: 8-bit precision, one, three or four components
   with sampling factors 1 to 4), SOS (a scan's components, spectral
   selection and successive approximation), DRI (the restart interval)
   and the application segments: APP0 JFIF (density), APP1 EXIF
@@ -86,6 +87,9 @@ procedure ReadApplicationSegment(State: TJpegState; Marker: Byte; Start, Count: 
 function IsUnsupportedFrameMarker(Marker: Byte): Boolean;
 
 implementation
+
+uses
+  Image.Jpeg.StandardTables;
 
 procedure Malformed(const Detail: string);
 begin
@@ -281,6 +285,43 @@ begin
   State.Frame := Frame;
 end;
 
+{ A scan whose Huffman table was never defined: tables 0 and 1 are the
+  standard ones (ITU T.81 Annex K.3, luminance and chrominance), as
+  libjpeg does for the frames of MJPEG cameras, which leave them out
+  (AVI1). False for tables 2 and 3. }
+function UseStandardHuffmanTable(State: TJpegState; IsAc: Boolean; TableIndex: LongInt): Boolean;
+var
+  Counts: TJpegHuffmanCounts;
+  Symbols: array[0..255] of Byte;
+  Index: LongInt;
+begin
+  Result := False;
+  if TableIndex > 1 then
+    Exit;
+  FillChar(Symbols, SizeOf(Symbols), 0);
+  for Index := 1 to 16 do
+    if IsAc and (TableIndex = 0) then
+      Counts[Index] := LuminanceAcCounts[Index]
+    else if IsAc then
+      Counts[Index] := ChrominanceAcCounts[Index]
+    else if TableIndex = 0 then
+      Counts[Index] := LuminanceDcCounts[Index]
+    else
+      Counts[Index] := ChrominanceDcCounts[Index];
+  if IsAc and (TableIndex = 0) then
+    Move(LuminanceAcSymbols[0], Symbols[0], SizeOf(LuminanceAcSymbols))
+  else if IsAc then
+    Move(ChrominanceAcSymbols[0], Symbols[0], SizeOf(ChrominanceAcSymbols))
+  else if TableIndex = 0 then
+    Move(LuminanceDcSymbols[0], Symbols[0], SizeOf(LuminanceDcSymbols))
+  else
+    Move(ChrominanceDcSymbols[0], Symbols[0], SizeOf(ChrominanceDcSymbols));
+  if IsAc then
+    Result := BuildHuffmanTable(State.AcTables[TableIndex], Counts, Symbols)
+  else
+    Result := BuildHuffmanTable(State.DcTables[TableIndex], Counts, Symbols);
+end;
+
 procedure ReadScanHeader(State: TJpegState; Start, Count: PtrInt; out Scan: TJpegScan);
 var
   Index: LongInt;
@@ -352,9 +393,11 @@ begin
       end
       else if not State.Frame.Progressive then
         Quantization := State.QuantizationTables[QuantizationIndex];
-      if (Scan.SpectralStart = 0) and (Scan.ApproximationHigh = 0) and not State.DcTables[DcTableIndex].Defined then
+      if (Scan.SpectralStart = 0) and (Scan.ApproximationHigh = 0) and not State.DcTables[DcTableIndex].Defined and
+         not UseStandardHuffmanTable(State, False, DcTableIndex) then
         Malformed('no DC Huffman table');
-      if (Scan.SpectralEnd > 0) and not State.AcTables[AcTableIndex].Defined then
+      if (Scan.SpectralEnd > 0) and not State.AcTables[AcTableIndex].Defined and
+         not UseStandardHuffmanTable(State, True, AcTableIndex) then
         Malformed('no AC Huffman table');
     end;
 end;

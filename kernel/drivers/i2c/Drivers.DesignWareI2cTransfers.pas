@@ -36,9 +36,16 @@
   Waiting: with the controller's interrupt, the receive-full, transmit-
   empty, stop and abort interrupts wake the thread (the handler masks
   them all; the thread unmasks what it waits for again); with none, or
-  if it never comes (counted, given up after a few misses), the thread
-  polls the status, spinning a little and then sleeping a millisecond
-  at a time.
+  if it never comes (a wait that timed out with one due and the handler
+  not run: counted, given up after a few), the thread polls the status,
+  spinning through the transfer's expected bus time and only then
+  sleeping a millisecond at a time (Drivers.DesignWareI2cWaiting says
+  how long). Each transfer's time, the polled sleeps, the interrupts
+  taken and missed and the slowest wake-up after one go into the bus's
+  statistics (Io.I2cBuses), which the I2C HID driver logs every ten
+  seconds. Giving up on the interrupt is logged with what the handler
+  saw and the line's state at the interrupt controller (its I/O APIC
+  entry), so the boot log says why.
 }
 unit Drivers.DesignWareI2cTransfers;
 
@@ -50,18 +57,33 @@ interface
 uses
   Kernel.Events,
   Kernel.DeferredCalls,
+  Firmware.LegacyIrqOverrides,
   Io.PlatformDevices,
   Io.I2cBuses,
   Drivers.DesignWareI2cTiming;
 
 type
   PDesignWareI2c = ^TDesignWareI2c;
+  { Run before the controller is set up (after the companion's _PS0):
+    what the platform around the controller needs first (Intel LPSS:
+    out of reset). False: the controller cannot be used. }
+  TDesignWarePlatformPrepare = function(Controller: PDesignWareI2c): Boolean;
+
   TDesignWareI2c = record
     Bus: TI2cBus;
+    { The ACPI device the controller is (AMD), or its PCI function's ACPI
+      companion (Intel LPSS). }
     Device: PPlatformDevice;
     Registers: PByte;
     PhysicalStart: QWord;
     ClockKilohertz: LongWord;
+    { The platform's line timing (0: the defaults): SDA hold, SDA and SCL
+      fall times, in nanoseconds. }
+    SdaHoldNanoseconds: LongWord;
+    SdaFallNanoseconds: LongWord;
+    SclFallNanoseconds: LongWord;
+    PreparePlatform: TDesignWarePlatformPrepare;
+    PlatformContext: Pointer;
     TransmitDepth: LongWord;
     ReceiveDepth: LongWord;
     Timing: TDesignWareTiming;
@@ -71,6 +93,13 @@ type
     InterruptsWork: Boolean;
     MissedInterrupts: LongWord;
     InterruptsSeen: QWord;
+    { Every call of the handler, its device's or not (a shared line, a
+      line whose polarity is wrong fires when the device lets go). }
+    HandlerCalls: QWord;
+    { When the handler last took one (ClockNanoseconds). }
+    LastInterruptTime: QWord;
+    { The bus speed the controller was set up for (hertz). }
+    BusHertz: LongWord;
     Woken: TEvent;
     WakeCall: TDeferredCall;
     LastAbortSource: LongWord;
@@ -95,7 +124,9 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Clock,
   Kernel.Scheduler,
+  Io.InterruptRouting,
   Drivers.DesignWareI2cRegisters,
+  Drivers.DesignWareI2cWaiting,
   Debug.Output;
 
 const
@@ -103,8 +134,6 @@ const
   { Room for the slowest transfer the touchpad makes (its report
     descriptor, a few hundred bytes at 100 kHz: some 60 ms). }
   TransferMilliseconds = 250;
-  { Spinning on the status before sleeping between looks. }
-  SpinNanoseconds = 3 * NanosecondsPerMillisecond;
   MaximumMissedInterrupts = 3;
   DisableAttempts = 100;
 
@@ -120,27 +149,52 @@ begin
   PLongWord(Controller^.Registers + Offset)^ := Value;
 end;
 
+{ A polled sleep of a millisecond, its real length noted. }
+procedure SleepPolled(Controller: PDesignWareI2c);
+var
+  Started: QWord;
+  Slept: QWord;
+begin
+  Started := ClockNanoseconds;
+  SleepMilliseconds(1);
+  Slept := ClockNanoseconds - Started;
+  Inc(Controller^.Bus.Statistics.Sleeps);
+  if Slept > Controller^.Bus.Statistics.LongestSleep then
+    Controller^.Bus.Statistics.LongestSleep := Slept;
+end;
+
 function DisableDwController(Controller: PDesignWareI2c): Boolean;
 var
   Attempt: LongWord;
+  Started: QWord;
 begin
+  { Ten bus clocks after the stop, usually: spun for, not slept. }
+  WriteDwRegister(Controller, DwEnable, 0);
+  Started := ClockNanoseconds;
+  repeat
+    if (ReadDwRegister(Controller, DwEnableStatus) and 1) = 0 then
+      Exit(True);
+    CpuRelax;
+  until ClockNanoseconds - Started >= DisableSpinNanoseconds;
   for Attempt := 1 to DisableAttempts do
   begin
     WriteDwRegister(Controller, DwEnable, 0);
     if (ReadDwRegister(Controller, DwEnableStatus) and 1) = 0 then
       Exit(True);
     { The databook: wait 10 times the bus's signalling period. }
-    SleepMilliseconds(1);
+    SleepPolled(Controller);
   end;
   Result := False;
 end;
 
 function TakeDwInterrupt(Controller: PDesignWareI2c): Boolean;
 begin
+  Inc(Controller^.HandlerCalls);
   Result := ReadDwRegister(Controller, DwInterruptStatus) <> 0;
   if not Result then
     Exit;
   WriteDwRegister(Controller, DwInterruptMask, 0);
+  Controller^.LastInterruptTime := ClockNanoseconds;
   Inc(Controller^.InterruptsSeen);
   QueueDeferredCall(Controller^.WakeCall);
 end;
@@ -233,41 +287,99 @@ begin
     Result := Result or DwInterruptReceiveFull;
 end;
 
-{ Waits for the controller to move the transfer on (or a while). }
-procedure WaitForProgress(Controller: PDesignWareI2c; constref State: TTransferState; Started: QWord);
+{ Waits for the controller to move the transfer on (or a while).
+  Expected: the transfer's bus time. }
+procedure WaitForProgress(Controller: PDesignWareI2c; constref State: TTransferState; Started, Expected: QWord);
 var
   Wanted: LongWord;
+  HandledBefore: QWord;
+  Wake: QWord;
 begin
   if Controller^.InterruptsWork then
   begin
     Wanted := WantedInterrupts(State);
+    HandledBefore := Controller^.InterruptsSeen;
     ResetEvent(Controller^.Woken);
     WriteDwRegister(Controller, DwInterruptMask, Wanted);
-    if WaitForEventWithOptions(Controller^.Woken, 2, False) = WaitTimedOut then
+    if WaitForEventWithOptions(Controller^.Woken, InterruptWaitMilliseconds(Expected), False) = WaitTimedOut then
     begin
       WriteDwRegister(Controller, DwInterruptMask, 0);
-      { Due but not delivered: the interrupt does not work. }
-      if (ReadDwRegister(Controller, DwRawInterruptStatus) and Wanted) <> 0 then
+      if InterruptWasMissed(HandledBefore, Controller^.InterruptsSeen,
+         (ReadDwRegister(Controller, DwRawInterruptStatus) and Wanted) <> 0) then
       begin
         Inc(Controller^.MissedInterrupts);
+        Inc(Controller^.Bus.Statistics.MissedInterrupts);
         if Controller^.MissedInterrupts >= MaximumMissedInterrupts then
           Controller^.InterruptsWork := False;
       end;
     end;
+    if Controller^.InterruptsSeen <> HandledBefore then
+    begin
+      Wake := ClockNanoseconds - Controller^.LastInterruptTime;
+      if Wake > Controller^.Bus.Statistics.LongestWake then
+        Controller^.Bus.Statistics.LongestWake := Wake;
+    end;
     Exit;
   end;
-  if ClockNanoseconds - Started < SpinNanoseconds then
+  if ClockNanoseconds - Started < PolledSpinNanoseconds(Expected) then
     CpuRelax
   else
-    SleepMilliseconds(1);
+    SleepPolled(Controller);
+end;
+
+{ Why the interrupt was given up on: what the handler saw and the
+  line's state at the interrupt controller. }
+procedure ReportInterruptGivenUp(Controller: PDesignWareI2c);
+var
+  Programming: TInterruptProgramming;
+  Line: TGlobalInterruptState;
+  HaveLine: Boolean;
+  Raw: LongWord;
+  Mask: LongWord;
+begin
+  { A bus-connected interrupt (Intel LPSS: the PCI function's) has no
+    GSI of its descriptor's to look at. }
+  HaveLine := not Assigned(Controller^.Device^.InterruptConnect) and
+    PlatformInterruptProgramming(Controller^.Device, 0, Programming) and
+    GetGlobalInterruptState(Programming.GlobalInterrupt, Line);
+  Raw := ReadDwRegister(Controller, DwRawInterruptStatus);
+  Mask := ReadDwRegister(Controller, DwInterruptMask);
+  DebugBeginMessage;
+  DebugWriteTag('i2c');
+  DebugWrite(@Controller^.Device^.Path[0]);
+  DebugWrite(': the controller''s interrupt does not come; polled from now on (handler called ');
+  DebugWriteDecimal(Controller^.HandlerCalls);
+  DebugWrite(' times, ');
+  DebugWriteDecimal(Controller^.InterruptsSeen);
+  DebugWrite(' taken; raw status 0x');
+  DebugWriteHex(Raw, 4);
+  DebugWrite(', mask 0x');
+  DebugWriteHex(Mask, 4);
+  DebugWrite(';');
+  if HaveLine then
+    WriteGlobalInterruptState(Line)
+  else
+    DebugWrite(' line not connected');
+  DebugWriteLine(')');
+  DebugEndMessage;
 end;
 
 procedure EndWithAbort(Controller: PDesignWareI2c);
 begin
   WriteDwRegister(Controller, DwInterruptMask, 0);
   WriteDwRegister(Controller, DwEnable, DwEnableController or DwEnableAbort);
-  SleepMilliseconds(1);
+  SleepPolled(Controller);
   DisableDwController(Controller);
+end;
+
+procedure NoteTransfer(Controller: PDesignWareI2c; Nanoseconds, InterruptsTaken: QWord);
+begin
+  Inc(Controller^.Bus.Statistics.Transfers);
+  Inc(Controller^.Bus.Statistics.TransferNanoseconds, Nanoseconds);
+  if Nanoseconds > Controller^.Bus.Statistics.LongestTransfer then
+    Controller^.Bus.Statistics.LongestTransfer := Nanoseconds;
+  Inc(Controller^.Bus.Statistics.Interrupts, InterruptsTaken);
+  Controller^.Bus.Statistics.InterruptDriven := Controller^.InterruptsWork;
 end;
 
 function TransferOnDesignWare(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord;
@@ -276,10 +388,16 @@ var
   Controller: PDesignWareI2c;
   State: TTransferState;
   Started: QWord;
+  Began: QWord;
+  Expected: QWord;
   Raw: LongWord;
   InterruptsWorked: Boolean;
+  SeenBefore: QWord;
 begin
   Controller := PDesignWareI2c(Bus^.Context);
+  Began := ClockNanoseconds;
+  SeenBefore := Controller^.InterruptsSeen;
+  Expected := ExpectedTransferNanoseconds(WriteLength, ReadLength, Controller^.BusHertz);
   State.WriteData := WriteData;
   State.WriteLength := WriteLength;
   State.ReadData := ReadData;
@@ -288,7 +406,10 @@ begin
   State.Received := 0;
   InterruptsWorked := Controller^.InterruptsWork;
   if not DisableDwController(Controller) then
+  begin
+    NoteTransfer(Controller, ClockNanoseconds - Began, 0);
     Exit(I2cFailed);
+  end;
   WriteDwRegister(Controller, DwTargetAddress, Address and $3FF);
   WriteDwRegister(Controller, DwInterruptMask, 0);
   ReadDwRegister(Controller, DwClearInterrupts);
@@ -316,7 +437,7 @@ begin
         Result := I2cFailed;
       Break;
     end;
-    WaitForProgress(Controller, State, Started);
+    WaitForProgress(Controller, State, Started, Expected);
   end;
   WriteDwRegister(Controller, DwInterruptMask, 0);
   ReadDwRegister(Controller, DwClearInterrupts);
@@ -324,14 +445,9 @@ begin
     EndWithAbort(Controller)
   else
     DisableDwController(Controller);
+  NoteTransfer(Controller, ClockNanoseconds - Began, Controller^.InterruptsSeen - SeenBefore);
   if InterruptsWorked and not Controller^.InterruptsWork then
-  begin
-    DebugBeginMessage;
-    DebugWriteTag('i2c');
-    DebugWrite(@Controller^.Device^.Path[0]);
-    DebugWriteLine(': the controller''s interrupt does not come; polled from now on');
-    DebugEndMessage;
-  end;
+    ReportInterruptGivenUp(Controller);
 end;
 
 end.

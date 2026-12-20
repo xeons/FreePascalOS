@@ -42,7 +42,9 @@
                       the disks' statistics
     uptime            time since boot
     watchdog          the hardware watchdog: which, armed, timeout, pets
-    suspend           suspends to RAM (ACPI S3) until woken
+    suspend [ram|idle [MS]]
+                      suspends until woken: the machine's preferred way, to
+                      RAM (ACPI S3) or to idle (s2idle; MS: a timer wakes it)
     poweroff          shuts down and powers off (ACPI S5)
     reboot            shuts down and resets the machine
     exit              leaves the shell
@@ -383,6 +385,42 @@ begin
 end;
 
 { "trace" writes every thread's trace, "trace ID" one thread's. }
+{ suspend [ram|idle [MS]] }
+procedure SuspendFromShell(Arguments: PChar);
+var
+  Way: TSuspendWay;
+  WakeAfter: LongWord;
+  Index: Integer;
+begin
+  Way := SuspendWayAutomatic;
+  WakeAfter := 0;
+  Index := 0;
+  if (Arguments[0] = 'r') and (Arguments[1] = 'a') and (Arguments[2] = 'm') then
+  begin
+    Way := SuspendWayRam;
+    Index := 3;
+  end
+  else if (Arguments[0] = 'i') and (Arguments[1] = 'd') and (Arguments[2] = 'l') and (Arguments[3] = 'e') then
+  begin
+    Way := SuspendWayIdle;
+    Index := 4;
+  end
+  else if Arguments[0] <> #0 then
+  begin
+    WriteLine('suspend: say ram, idle or nothing');
+    Exit;
+  end;
+  while Arguments[Index] = ' ' do
+    Inc(Index);
+  while Arguments[Index] in ['0'..'9'] do
+  begin
+    WakeAfter := WakeAfter * 10 + LongWord(Ord(Arguments[Index]) - Ord('0'));
+    Inc(Index);
+  end;
+  if SuspendSystem(Way, WakeAfter) <> 0 then
+    WriteLine('suspend: the machine could not be suspended');
+end;
+
 procedure ShowThreadTraces(Arguments: PChar);
 var
   ThreadId: QWord;
@@ -464,10 +502,7 @@ begin
   else if TextIsEqual(@Command[0], 'watchdog') then
     ShowWatchdog
   else if TextIsEqual(@Command[0], 'suspend') then
-  begin
-    if SuspendToRam <> 0 then
-      WriteLine('suspend: the machine could not be suspended');
-  end
+    SuspendFromShell(Arguments)
   else if TextIsEqual(@Command[0], 'poweroff') then
   begin
     RequestShutdown(PowerActionOff);

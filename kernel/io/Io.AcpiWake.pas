@@ -70,6 +70,15 @@ procedure NoteWakeReason(UsesAcpi: Boolean);
 procedure DisarmWakeSources(TargetState: Byte; UsesAcpi: Boolean);
 procedure WriteWakeSources;
 
+{ Suspend to idle (the machine stays in S0): the wake devices armed for
+  S0 (_DSW(1, 0, 0), PME) and the alarm written, with the interpreter's
+  lock when UsesAcpi; which GPEs that leaves to enable; and undoing it
+  all, the reasons (Io.IdleWake bits) and the GPE that woke it given. }
+procedure ArmIdleWakeSources(UsesAcpi: Boolean);
+function GpeIsArmedForIdleWake(Number: LongWord): Boolean;
+function IdleWakeAlarmIsArmed: Boolean;
+procedure DisarmIdleWakeSources(UsesAcpi: Boolean; Reasons, WokeGpe: LongWord);
+
 implementation
 
 uses
@@ -81,10 +90,12 @@ uses
   Firmware.AcpiWakeDevices,
   Io.AcpiHardware,
   Io.Pci,
+  Io.IdleWake,
+  Io.AcpiNamespace,
   Debug.Output;
 
 const
-  MaximumWakeDevices = 16;
+  MaximumWakeDevices = 32;
   NoGpe = High(LongWord);
   PciCapabilityPowerManagement = $01;
   PowerControlOffset = 4;
@@ -358,6 +369,60 @@ begin
     end;
   WriteWakeReason;
   AlarmArmed := False;
+end;
+
+{ --- Suspend to idle ------------------------------------------------------------- }
+
+const
+  WorkingState = 0;
+
+var
+  IdleArmed: Boolean = False;
+
+procedure ArmIdleWakeSources(UsesAcpi: Boolean);
+begin
+  if UsesAcpi then
+    LockAmlInterpreter;
+  ArmWakeSources(WorkingState, UsesAcpi);
+  if UsesAcpi then
+    UnlockAmlInterpreter;
+  IdleArmed := UsesAcpi;
+end;
+
+function GpeIsArmedForIdleWake(Number: LongWord): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  if not IdleArmed then
+    Exit;
+  for Index := 0 to DeviceTotal - 1 do
+    if DeviceArmed[Index] and (Devices[Index].GpeNumber = Number) then
+      Exit(True);
+end;
+
+function IdleWakeAlarmIsArmed: Boolean;
+begin
+  Result := AlarmArmed;
+end;
+
+procedure DisarmIdleWakeSources(UsesAcpi: Boolean; Reasons, WokeGpe: LongWord);
+var
+  Index: Integer;
+begin
+  PowerButtonWoke := (Reasons and IdleWakePowerButton) <> 0;
+  AlarmWoke := (Reasons and IdleWakeAlarm) <> 0;
+  if AlarmArmed and RealTimeClockAlarmFired then
+    AlarmWoke := True;
+  for Index := 0 to DeviceTotal - 1 do
+    DeviceWoke[Index] := DeviceArmed[Index] and ((Reasons and IdleWakeDevice) <> 0) and
+      (Devices[Index].GpeNumber = WokeGpe);
+  IdleArmed := False;
+  if UsesAcpi then
+    LockAmlInterpreter;
+  DisarmWakeSources(WorkingState, UsesAcpi);
+  if UsesAcpi then
+    UnlockAmlInterpreter;
 end;
 
 function KindName(Kind: LongWord): PChar;

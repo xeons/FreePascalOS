@@ -23,7 +23,11 @@
   precision touchpad's layout and features (Drivers.HidDigitizer),
   frames put together from parallel and hybrid reports
   (Drivers.TouchpadFrames), the AMD GPIO pin register's trigger and
-  debounce bits (Drivers.AmdGpioPins) and the DesignWare I2C timing
+  debounce bits and a connected pin's register (Drivers.AmdGpioPins),
+  how long a DesignWare I2C transfer spins or waits and when its
+  interrupt counts as missed (Drivers.DesignWareI2cWaiting), how a
+  legacy IRQ descriptor's interrupt is programmed
+  (Firmware.LegacyIrqOverrides) and the DesignWare I2C timing
   counts (Drivers.DesignWareI2cTiming).
 }
 program TouchpadTest;
@@ -38,6 +42,8 @@ uses
   Drivers.I2cHidProtocol,
   Drivers.AmdGpioPins,
   Drivers.DesignWareI2cTiming,
+  Drivers.DesignWareI2cWaiting,
+  Firmware.LegacyIrqOverrides,
   TouchpadDescriptors;
 
 var
@@ -398,6 +404,81 @@ begin
   CheckEqual(DebounceMicroseconds(0), 0, 'no debounce read back');
 end;
 
+{ A touchpad's attention line as its GpioInt has it (level, active low,
+  no debounce) on a pin the firmware left as an output-less input. }
+procedure TestAmdGpioConnect;
+var
+  Value: LongWord;
+begin
+  Value := ConnectedPinValue(AmdPinLevel or AmdPinInterruptStatus, True, AmdActiveLow, 0, False);
+  CheckEqual(Value and AmdPinLevelTriggered, AmdPinLevelTriggered, 'connected: level triggered');
+  CheckEqual((Value and AmdPinActiveLevelMask) shr AmdPinActiveLevelShift, AmdActiveLow, 'connected: active low');
+  CheckEqual(Value and AmdPinInterruptEnable, AmdPinInterruptEnable, 'connected: interrupt enabled');
+  CheckEqual(Value and AmdPinInterruptUnmasked, 0, 'connected, settling: masked');
+  CheckEqual(Value and AmdPinPending, AmdPinPending, 'connected: status written back as 1 (cleared)');
+  CheckEqual(Value and AmdPinDebounceControlMask, 0, 'connected: no debounce');
+  Value := ConnectedPinValue(AmdPinDebounceRemoveGlitch or $5 or AmdPinInterruptUnmasked, False, AmdActiveHigh,
+    500, True);
+  CheckEqual(Value and (AmdPinLevelTriggered or AmdPinActiveLevelMask), 0, 'connected: edge, rising');
+  CheckEqual(Value and AmdPinInterruptUnmasked, AmdPinInterruptUnmasked, 'connected: unmasked');
+  CheckEqual(DebounceMicroseconds(Value), 488, 'connected: debounce replaced');
+  CheckEqual(ConnectedPinValue(AmdPinInterruptUnmasked, True, AmdActiveLow, 0, False) and AmdPinInterruptUnmasked, 0,
+    'connected without the controller''s interrupt: stays masked');
+end;
+
+{ 35 bytes read at 400 kHz (a touchpad's input) and the waiting it
+  gets. }
+procedure TestDesignWareWaiting;
+var
+  Expected: QWord;
+begin
+  Expected := ExpectedTransferNanoseconds(0, 35, 400000);
+  { 35 data bytes, the address, a byte of framing: 37 x 9 bits. }
+  CheckEqual(Expected, 832500, 'a 35 byte read at 400 kHz');
+  CheckEqual(ExpectedTransferNanoseconds(2, 30, 400000), 787500, 'a register write then a 30 byte read');
+  CheckEqual(ExpectedTransferNanoseconds(4, 0, 0), 540000, 'a 4 byte write at the default 100 kHz');
+  CheckEqual(PolledSpinNanoseconds(Expected), 2165000, 'polled: spins twice the bus time and half a millisecond');
+  Check(PolledSpinNanoseconds(Expected) < 3000000, 'polled: a touchpad input never sleeps');
+  CheckEqual(PolledSpinNanoseconds(ExpectedTransferNanoseconds(2, 658, 400000)), MaximumSpinNanoseconds,
+    'polled: a report descriptor spins at most 20 ms');
+  CheckEqual(PolledSpinNanoseconds(High(QWord) div 2), MaximumSpinNanoseconds, 'polled: no overflow');
+  CheckEqual(InterruptWaitMilliseconds(Expected), 3, 'interrupt wait: the bus time and 2 ms');
+  CheckEqual(InterruptWaitMilliseconds(0), 2, 'interrupt wait: at least 2 ms');
+  CheckEqual(InterruptWaitMilliseconds(ExpectedTransferNanoseconds(2, 658, 100000)), 20,
+    'interrupt wait: at most 20 ms');
+  Check(InterruptWasMissed(5, 5, True), 'due and its handler did not run: missed');
+  Check(not InterruptWasMissed(5, 6, True), 'due, the handler ran, the wake-up was late: not missed');
+  Check(not InterruptWasMissed(5, 5, False), 'not due: not missed');
+end;
+
+{ Legacy IRQ descriptors take the MADT's flags (Linux's rule). }
+procedure TestLegacyIrqOverrides;
+var
+  Programming: TInterruptProgramming;
+begin
+  { IRQ (Level, ActiveLow, Shared) 6 without an override: ISA edge, high. }
+  Programming := ProgrammingOfInterrupt(6, True, True, True, 6, False, False);
+  Check((Programming.GlobalInterrupt = 6) and not Programming.LevelTriggered and not Programming.ActiveLow,
+    'legacy IRQ 6: the ISA defaults');
+  Check(Programming.DescriptorOverridden, 'legacy IRQ 6: the descriptor overridden');
+  Programming := ProgrammingOfInterrupt(10, False, False, True, 10, False, False);
+  Check(not Programming.DescriptorOverridden and not Programming.LevelTriggered, 'legacy IRQ 10 as written');
+  { IRQ 9 under an override to GSI 9, level, active low (the SCI's). }
+  Programming := ProgrammingOfInterrupt(9, False, False, True, 9, True, True);
+  Check(Programming.LevelTriggered and Programming.ActiveLow, 'legacy IRQ 9: the override''s flags');
+  { IRQ 0 overridden to GSI 2. }
+  CheckEqual(ProgrammingOfInterrupt(0, False, False, True, 2, False, False).GlobalInterrupt, 2,
+    'legacy IRQ 0: the override''s GSI');
+  { The keyboard's IRQ 1 keeps its descriptor's level, active low. }
+  Programming := ProgrammingOfInterrupt(1, True, True, True, 1, False, False);
+  Check(Programming.LevelTriggered and Programming.ActiveLow and not Programming.DescriptorOverridden,
+    'IRQ 1: the descriptor''s flags');
+  { An extended descriptor is taken as written. }
+  Programming := ProgrammingOfInterrupt(7, True, True, False, 99, False, False);
+  Check((Programming.GlobalInterrupt = 7) and Programming.LevelTriggered and Programming.ActiveLow and
+    not Programming.DescriptorOverridden, 'Interrupt descriptor: as written');
+end;
+
 procedure TestDesignWareTiming;
 var
   Timing: TDesignWareTiming;
@@ -426,7 +507,10 @@ begin
   TestParallelFrames;
   TestHybridFrames;
   TestAmdGpioPins;
+  TestAmdGpioConnect;
   TestDesignWareTiming;
+  TestDesignWareWaiting;
+  TestLegacyIrqOverrides;
   if Failures = 0 then
     WriteLn('TOUCHPAD TEST PASSED (', Checks, ' checks)')
   else

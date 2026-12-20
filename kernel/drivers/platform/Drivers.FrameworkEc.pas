@@ -85,6 +85,12 @@ procedure GetFrameworkEcState(out State: TFrameworkEcState);
 function SetFrameworkChargeLimit(Percent: LongWord): LongInt;
 { 0 or an Error* code: every fan's duty (0-100), or EcFanAutomatic. }
 function SetFrameworkFanDuty(Duty: LongWord): LongInt;
+{ A host command for the other Framework drivers (the USB-C ports, the
+  keyboard backlight): the controller's result (EcResultSuccess, ...)
+  or an EcTransfer* code; EcTransferTimedOut if there is no controller.
+  Threads only; one command at a time. }
+function SendFrameworkEcCommand(Code: Word; Version: Byte; Parameters: PByte; ParameterLength: LongWord;
+  Response: PByte; Capacity: LongWord; out ResponseLength: LongWord): LongInt;
 
 implementation
 
@@ -583,6 +589,15 @@ begin
   end;
   DebugEndMessage;
   Result := 0;
+end;
+
+function SendFrameworkEcCommand(Code: Word; Version: Byte; Parameters: PByte; ParameterLength: LongWord;
+  Response: PByte; Capacity: LongWord; out ResponseLength: LongWord): LongInt;
+begin
+  ResponseLength := 0;
+  if not Present then
+    Exit(EcTransferTimedOut);
+  Result := Command(Code, Version, Parameters, ParameterLength, Response, Capacity, ResponseLength);
 end;
 
 end.

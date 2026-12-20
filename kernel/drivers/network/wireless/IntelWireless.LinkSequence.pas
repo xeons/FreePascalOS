@@ -1,0 +1,359 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  Translated in part from Linux's iwlwifi driver
+  (drivers/net/wireless/intel/iwlwifi), dual licensed GPL-2.0 OR
+  BSD-3-Clause, used here under its BSD licence:
+
+  Copyright (C) 2005-2014, 2018-2025 Intel Corporation
+  Copyright (C) 2013-2015 Intel Mobile Communications GmbH
+  Copyright (C) 2016-2017 Intel Deutschland GmbH
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+
+   * Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in
+     the documentation and/or other materials provided with the
+     distribution.
+   * Neither the name Intel Corporation nor the names of its
+     contributors may be used to endorse or promote products derived
+     from this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+}
+
+{
+  The order of a station's join and leave in the MLD API, and the LINK
+  contents of each step, as iwlwifi's mvm op mode does them
+  (mvm/mld-mac80211.c, mvm/link.c):
+    add_interface: MAC_CONFIG ADD, LINK_CONFIG ADD (iwl_mvm_add_link:
+      link and MAC ids, the address, phy_id FW_CTXT_INVALID);
+    assign_vif_chanctx: PHY_CONTEXT ADD (or MODIFY), then LINK_CONFIG
+      MODIFY with no change bits and the link inactive - "send it first
+      with phy context ID", since the PHY id is ignored once a link is
+      (or becomes) active - then MODIFY ACTIVE | RATES_INFO with the
+      link active;
+    sta_state NONE: STA_CONFIG, the queues; mgd_prepare_tx: session
+      protection;
+    associated (link_info_changed): MODIFY RATES_INFO, QOS_PARAMS with
+      QoS, HE_PARAMS with HE, EHT_PARAMS (iwl_mvm_link_changed sends a
+      non-HE link before its HE part, so EHT stays; with HE, EHT goes,
+      as there is no EHT here);
+    unassign_vif_chanctx: MODIFY ACTIVE with the link inactive; the
+      link removed (REMOVE: its id, no PHY).
+  The first joins on the Framework Laptop 16 sent the PHY id and the
+  activation in one MODIFY (0x1F) and the firmware stopped in
+  LINK_CONFIG (UMAC 0x2010330F). Pure.
+}
+unit IntelWireless.LinkSequence;
+
+{$mode objfpc}
+
+interface
+
+uses
+  IntelWireless.Commands;
+
+const
+  { iwl_link_ctx_modify_flags. }
+  LinkModifyActive = $01;
+  LinkModifyRatesInfo = $02;
+  LinkModifyProtectFlags = $04;
+  LinkModifyQosParameters = $08;
+  LinkModifyBeaconTiming = $10;
+  LinkModifyHeParameters = $20;
+  LinkModifyBssColorDisable = $40;
+  LinkModifyEhtParameters = $80;
+  LinkModifyAll = $FF;
+  { iwl_link_ctx_flags. }
+  LinkFlagBssColorDisabled = $01;
+
+type
+  { What the link's MODIFY commands carry. }
+  TLinkSettings = record
+    Address: array[0..5] of Byte;
+    TwoGigahertz: Boolean;
+    Qos: Boolean;
+    Ht: Boolean;
+    He: Boolean;
+    ShortPreamble: Boolean;
+    ShortSlot: Boolean;
+    BeaconInterval: LongWord;
+    DtimPeriod: LongWord;
+    BssColor: Byte;
+    BssColorEnabled: Boolean;
+  end;
+
+  TJoinStep = (JoinMacAdd, JoinLinkAdd, JoinLinkDeactivate, JoinPhyAdd, JoinPhyModify, JoinLinkAttachPhy,
+    JoinLinkActivate, JoinStationAdd, JoinQueues, JoinSessionProtection);
+  TJoinPlan = record
+    Count: Integer;
+    Steps: array[0..9] of TJoinStep;
+  end;
+
+procedure LinkAdd(const Settings: TLinkSettings; out Link: TLinkParameters);
+procedure LinkAttachPhy(const Settings: TLinkSettings; out Link: TLinkParameters);
+procedure LinkActivate(const Settings: TLinkSettings; out Link: TLinkParameters);
+procedure LinkAssociated(const Settings: TLinkSettings; out Link: TLinkParameters);
+procedure LinkDeactivate(const Settings: TLinkSettings; out Link: TLinkParameters);
+procedure LinkRemove(out Link: TLinkParameters);
+{ iwl_mvm_mld_start_ap_ibss: everything but ACTIVE, the link active. }
+procedure LinkStartAccessPoint(const Settings: TLinkSettings; out Link: TLinkParameters);
+{ A station's join from what the firmware already has. }
+procedure PlanStationJoin(PhyAdded, MacAdded, LinkAdded, LinkActive: Boolean; out Plan: TJoinPlan);
+function JoinStepName(Step: TJoinStep): PChar;
+{ The HE Operation element's BSS colour (element 255, extension 36):
+  False without one. }
+function FindBssColor(Elements: PByte; Length: Integer; out Color: Byte; out Enabled: Boolean): Boolean;
+{ TLC_MNG_CONFIG's sgi_ch_width_supp (rs_fw_sgi_cw_support): 0 with HE,
+  whose guard intervals the firmware chooses itself (a non-zero value
+  with HE mode stopped the AX210's firmware on every join); otherwise
+  one bit per width (20, 40, 80, 160 MHz) whose short guard interval
+  the access point's HT and VHT Capabilities elements offer. }
+function TlcShortGuardWidths(UseHe: Boolean; Elements: PByte; Length: Integer): Byte;
+
+implementation
+
+uses
+  IntelWireless.Bytes;
+
+procedure Common(const Settings: TLinkSettings; out Link: TLinkParameters; Action: LongWord);
+var
+  Index: Integer;
+begin
+  Link.Action := Action;
+  Link.Active := False;
+  Link.PhyAttached := False;
+  for Index := 0 to 5 do
+    Link.Address[Index] := Settings.Address[Index];
+  Link.ModifyMask := 0;
+  Link.CckRates := 0;
+  if Settings.TwoGigahertz then
+    Link.CckRates := $0F;
+  Link.OfdmRates := $15;
+  Link.ShortPreamble := Settings.ShortPreamble;
+  Link.ShortSlot := Settings.ShortSlot;
+  Link.Qos := Settings.Qos;
+  Link.Ht := Settings.Ht;
+  Link.BeaconInterval := Settings.BeaconInterval;
+  Link.DtimInterval := Settings.BeaconInterval * Settings.DtimPeriod;
+  Link.BssColor := 0;
+  Link.Flags := 0;
+  Link.FlagsMask := 0;
+end;
+
+procedure LinkAdd(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  Common(Settings, Link, ActionAdd);
+end;
+
+procedure LinkAttachPhy(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  Common(Settings, Link, ActionModify);
+  Link.PhyAttached := True;
+end;
+
+procedure LinkActivate(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  Common(Settings, Link, ActionModify);
+  Link.PhyAttached := True;
+  Link.Active := True;
+  Link.ModifyMask := LinkModifyActive or LinkModifyRatesInfo;
+end;
+
+procedure HeFields(const Settings: TLinkSettings; var Link: TLinkParameters);
+begin
+  Link.BssColor := Settings.BssColor;
+  if not Settings.BssColorEnabled then
+  begin
+    Link.Flags := LinkFlagBssColorDisabled;
+    Link.FlagsMask := LinkFlagBssColorDisabled;
+  end;
+end;
+
+procedure LinkAssociated(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  Common(Settings, Link, ActionModify);
+  Link.PhyAttached := True;
+  Link.Active := True;
+  Link.ModifyMask := LinkModifyRatesInfo or LinkModifyEhtParameters;
+  if Settings.Qos then
+    Link.ModifyMask := Link.ModifyMask or LinkModifyQosParameters;
+  if Settings.He then
+  begin
+    { EHT is dropped again for an access point without EHT. }
+    Link.ModifyMask := (Link.ModifyMask or LinkModifyHeParameters) and not LinkModifyEhtParameters;
+    HeFields(Settings, Link);
+  end;
+end;
+
+procedure LinkDeactivate(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  Common(Settings, Link, ActionModify);
+  Link.PhyAttached := True;
+  Link.ModifyMask := LinkModifyActive;
+end;
+
+procedure LinkRemove(out Link: TLinkParameters);
+var
+  Settings: TLinkSettings;
+begin
+  FillChar(Settings, SizeOf(Settings), 0);
+  Common(Settings, Link, ActionRemove);
+end;
+
+procedure LinkStartAccessPoint(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  Common(Settings, Link, ActionModify);
+  Link.PhyAttached := True;
+  Link.Active := True;
+  Link.ModifyMask := LinkModifyAll and not LinkModifyActive;
+  { Without HE iwl_mvm_link_changed sends before the HE part (EHT
+    stays); with it, EHT is dropped (no EHT here). }
+  if Settings.He then
+  begin
+    Link.ModifyMask := Link.ModifyMask and not LinkModifyEhtParameters;
+    HeFields(Settings, Link);
+  end
+  else
+    Link.ModifyMask := Link.ModifyMask and not LinkModifyHeParameters;
+end;
+
+procedure PlanStationJoin(PhyAdded, MacAdded, LinkAdded, LinkActive: Boolean; out Plan: TJoinPlan);
+
+  procedure Add(Step: TJoinStep);
+  begin
+    Plan.Steps[Plan.Count] := Step;
+    Inc(Plan.Count);
+  end;
+
+begin
+  Plan.Count := 0;
+  if not MacAdded then
+    Add(JoinMacAdd);
+  if not LinkAdded then
+    Add(JoinLinkAdd)
+  else if LinkActive then
+    Add(JoinLinkDeactivate);
+  if PhyAdded then
+    Add(JoinPhyModify)
+  else
+    Add(JoinPhyAdd);
+  Add(JoinLinkAttachPhy);
+  Add(JoinLinkActivate);
+  Add(JoinStationAdd);
+  Add(JoinQueues);
+  Add(JoinSessionProtection);
+end;
+
+function JoinStepName(Step: TJoinStep): PChar;
+begin
+  case Step of
+    JoinMacAdd: Result := 'MAC_CONFIG add';
+    JoinLinkAdd: Result := 'LINK_CONFIG add';
+    JoinLinkDeactivate: Result := 'LINK_CONFIG deactivate';
+    JoinPhyAdd: Result := 'PHY_CONTEXT add';
+    JoinPhyModify: Result := 'PHY_CONTEXT modify';
+    JoinLinkAttachPhy: Result := 'LINK_CONFIG attach PHY';
+    JoinLinkActivate: Result := 'LINK_CONFIG activate';
+    JoinStationAdd: Result := 'STA_CONFIG';
+    JoinQueues: Result := 'SCD_QUEUE_CONFIG';
+    JoinSessionProtection: Result := 'SESSION_PROTECTION';
+  else
+    Result := '?';
+  end;
+end;
+
+function FindBssColor(Elements: PByte; Length: Integer; out Color: Byte; out Enabled: Boolean): Boolean;
+var
+  Offset, Size: Integer;
+begin
+  Color := 0;
+  Enabled := False;
+  Result := False;
+  Offset := 0;
+  while Offset + 2 <= Length do
+  begin
+    Size := Elements[Offset + 1];
+    if Offset + 2 + Size > Length then
+      Exit;
+    { HE Operation: extension id, HE operation parameters (3 bytes),
+      BSS colour information (colour in bits 0-5, disabled in bit 7). }
+    if (Elements[Offset] = 255) and (Size >= 5) and (Elements[Offset + 2] = 36) then
+    begin
+      Color := Elements[Offset + 6] and $3F;
+      Enabled := (Elements[Offset + 6] and $80) = 0;
+      Exit(True);
+    end;
+    Inc(Offset, 2 + Size);
+  end;
+end;
+
+function TlcShortGuardWidths(UseHe: Boolean; Elements: PByte; Length: Integer): Byte;
+var
+  Offset, Size: Integer;
+  Capabilities: LongWord;
+begin
+  Result := 0;
+  if UseHe then
+    Exit;
+  Offset := 0;
+  while Offset + 2 <= Length do
+  begin
+    Size := Elements[Offset + 1];
+    if Offset + 2 + Size > Length then
+      Exit;
+    { HT Capabilities (45): the HT capability information, short GI for
+      20 MHz in bit 5 and for 40 MHz in bit 6. }
+    if (Elements[Offset] = 45) and (Size >= 2) then
+    begin
+      Capabilities := Elements[Offset + 2] or (LongWord(Elements[Offset + 3]) shl 8);
+      if (Capabilities and $20) <> 0 then
+        Result := Result or $01;
+      if (Capabilities and $40) <> 0 then
+        Result := Result or $02;
+    end;
+    { VHT Capabilities (191): the VHT capability information, short GI
+      for 80 MHz in bit 5 and for 160 MHz in bit 6. }
+    if (Elements[Offset] = 191) and (Size >= 4) then
+    begin
+      Capabilities := Elements[Offset + 2] or (LongWord(Elements[Offset + 3]) shl 8);
+      if (Capabilities and $20) <> 0 then
+        Result := Result or $04;
+      if (Capabilities and $40) <> 0 then
+        Result := Result or $08;
+    end;
+    Inc(Offset, 2 + Size);
+  end;
+end;
+
+end.

@@ -140,7 +140,7 @@ begin
   CheckByte(IwlAt_iwl_sec_key_cmd_u_add_key, $AB, 'SEC_KEY add.key');
   CheckLong(IwlAt_iwl_sec_key_cmd_u_add_rx_seq, 5, 'SEC_KEY add.rx_seq');
 
-  CheckLength(EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895),
+  CheckLength(EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895, 0),
     IwlSize_iwl_tlc_config_cmd_v4, 'TLC_MNG_CONFIG v4');
   CheckByte(IwlAt_iwl_tlc_config_cmd_v4_max_ch_width, TlcWidth80, 'TLC max_ch_width');
   CheckByte(IwlAt_iwl_tlc_config_cmd_v4_mode, TlcModeHe, 'TLC mode');
@@ -484,7 +484,7 @@ begin
   CheckLong(IwlAt_iwl_phy_context_cmd_v1_tail + 4, (3 shl 1) or (2 shl 10) or (2 shl 12), 'PHY_CONTEXT v3 rxchain_info');
   Check((ControlPosition(5200, 5210) = 0) and (ControlPosition(5220, 5210) = 4) and
     (ControlPosition(5240, 5210) = 5), 'the control channel positions');
-  Check(EncodeTlcConfigV3(@Buffer[0], 3, 0, TlcModeVht, TlcWidth80, 3, $FF0, $3FF, True, 3895) = 28,
+  Check(EncodeTlcConfigV3(@Buffer[0], 3, 0, TlcModeVht, TlcWidth80, 3, $FF0, $3FF, True, 3895, 0) = 28,
     'TLC_MNG_CONFIG v3 is 28 bytes');
   CheckWord(20, 3895, 'TLC v3 max_mpdu_len');
 end;

@@ -1178,8 +1178,8 @@ AV1_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,av1check)
 $(AV1_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -lav1 -lmedia
 $(AV1_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(MEDIA_LIBRARY_OBJECTS) -Fu$(AV1_LIBRARY_OBJECTS)
 $(AV1_PROGRAMS): $(AV1_LIBRARY)
-# Programs that read image files.
-IMAGE_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,imageinfo)
+# Programs that read and write image files (camera saves its pictures).
+IMAGE_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,imageinfo camera)
 $(IMAGE_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -limage -lcompression -ldrawing
 $(IMAGE_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
 	-Fu$(IMAGE_LIBRARY_OBJECTS)

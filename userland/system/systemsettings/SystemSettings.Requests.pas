@@ -243,6 +243,8 @@ begin
     SystemRequestSetChargeLimit: Result := SetChargeLimitRequest(Request);
     SystemRequestSetLidAction: Result := SetLidActionRequest(Request);
     SystemRequestSetFanDuty: Result := SetFanDutyRequest(Request);
+    SystemRequestSetKeyboardBacklight: Result := SetKeyboardBacklightRequest(Request);
+    SystemRequestSetAutoBrightness: Result := SetAutoBrightnessRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

@@ -19,7 +19,7 @@
 {
   GPIO controllers and the lines devices take from them.
 
-  A GPIO controller driver (Drivers.AmdGpio) registers its controller
+  A GPIO controller driver (Drivers.AmdGpio, Drivers.IntelGpio) registers its controller
   with routines to connect a pin's interrupt (triggered and polarized as
   the device's GpioInt says, debounced, a handler called at interrupt
   time), to mask and unmask it and to read the pin. A device driver asks

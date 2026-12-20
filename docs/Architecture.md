@@ -183,7 +183,7 @@ Clock and timers, idle states, power and temperature, multiprocessor bring-up
 
 ### [Laptop platform](architecture/laptop-platform.md)
 
-system keys, backlight, lid and AC adapter, the Framework embedded controller, the Laptop page
+system keys, backlight, lid and AC adapter, the Framework embedded controller, keyboard backlight, ambient light, USB-C ports, the Laptop page
 
 - [System keys](architecture/laptop-platform.md#system-keys)
   - Where they come from ([in System keys](architecture/laptop-platform.md#system-keys))
@@ -208,6 +208,12 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, t
   - The protocol ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
   - What it gives ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
   - Controls ([in The Framework embedded controller](architecture/laptop-platform.md#the-framework-embedded-controller))
+- [The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight)
+  - The Framework Laptop 16's modules ([in The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight))
+  - The embedded controller's ([in The keyboard backlight](architecture/laptop-platform.md#the-keyboard-backlight))
+- [The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor)
+  - Automatic brightness ([in The ambient light sensor](architecture/laptop-platform.md#the-ambient-light-sensor))
+- [USB-C ports](architecture/laptop-platform.md#usb-c-ports)
 - [Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages)
   - Calls ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
   - System settings service ([in Calls, settings and pages](architecture/laptop-platform.md#calls-settings-and-pages))
@@ -220,12 +226,15 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, t
 Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
 
 - [Device interrupts](architecture/interrupts-acpi.md#device-interrupts)
+  - Platform devices' interrupts ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
   - Interrupt remapping ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
 - [The ACPI namespace and its AML](architecture/interrupts-acpi.md#the-acpi-namespace-and-its-aml)
 - [ACPI events, sleep states and shutting down](architecture/interrupts-acpi.md#acpi-events-sleep-states-and-shutting-down)
 - [Suspend to RAM](architecture/interrupts-acpi.md#suspend-to-ram)
   - Wake sources ([in Suspend to RAM](architecture/interrupts-acpi.md#suspend-to-ram))
   - Memory type ranges ([in Suspend to RAM](architecture/interrupts-acpi.md#suspend-to-ram))
+- [Suspend to idle](architecture/interrupts-acpi.md#suspend-to-idle)
+  - Tests ([in Suspend to idle](architecture/interrupts-acpi.md#suspend-to-idle))
 
 ### [I/O, storage and the I/O manager](architecture/io.md)
 
@@ -648,6 +657,7 @@ Paint, file manager, terminal, task manager, log viewer, small apps, media playe
 Audio drivers, HDMI audio, voice engine, effects, sound programs
 
 - [Sound](architecture/sound.md#sound-1)
+  - [ACP 6.3 digital microphones](architecture/sound.md#acp-63-digital-microphones)
   - [HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5)
     - The link stays the firmware's ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
     - IEC 60958 subframes ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
@@ -1418,6 +1428,19 @@ USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID,
 - [The Bluetooth service and its clients](architecture/bluetooth.md#the-bluetooth-service-and-its-clients)
 - [Bluetooth tests and what is not done](architecture/bluetooth.md#bluetooth-tests-and-what-is-not-done)
 
+### [Cameras](architecture/cameras.md)
+
+Camera framework, its device ABI, the USB video class driver, xHCI isochronous IN, the camera command
+
+- [Cameras](architecture/cameras.md#cameras-1)
+  - One streams, any may ask ([in Cameras](architecture/cameras.md#cameras-1))
+  - Frame buffers ([in Cameras](architecture/cameras.md#cameras-1))
+  - Unplugged ([in Cameras](architecture/cameras.md#cameras-1))
+  - [The device ABI](architecture/cameras.md#the-device-abi)
+  - [USB video class driver](architecture/cameras.md#usb-video-class-driver)
+  - [Isochronous IN on xHCI](architecture/cameras.md#isochronous-in-on-xhci)
+  - [The camera command](architecture/cameras.md#the-camera-command)
+
 ### [Content blocking](architecture/content-blocking.md)
 
 the browser's content blocker (uBlock Origin's filters): libcontentblocking, filter images, fetch and style hooks, bundled lists
@@ -1537,6 +1560,8 @@ every host command, notification and answer of the Intel driver, checked against
   - Notifications and answers read ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
   - What the audit fixed ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
   - Not verified, or not done ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
+- [The MLD join sequence (LINK_CONFIG)](architecture/intel-wireless-commands.md#the-mld-join-sequence-link_config)
+  - [The refused command 0xAC](architecture/intel-wireless-commands.md#the-refused-command-0xac)
 
 ### [Java games: GLFW, OpenAL, LWJGL and the Minecraft launcher](architecture/java-games.md)
 
@@ -1600,7 +1625,7 @@ The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context dr
 
 ### [Touchpads](architecture/touchpad.md)
 
-laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD GPIO controller, DesignWare I2C masters, HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page
+laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel GPIO controllers, DesignWare I2C masters (AMD ACPI ones, Intel LPSS PCI ones and their ACPI companions), HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page
 
 - [Connections in ACPI](architecture/touchpad.md#connections-in-acpi)
   - Connection resources ([in Connections in ACPI](architecture/touchpad.md#connections-in-acpi))
@@ -1609,10 +1634,20 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD GPIO contr
 - [AMD GPIO](architecture/touchpad.md#amd-gpio)
   - Connecting a pin ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
   - The interrupt ([in AMD GPIO](architecture/touchpad.md#amd-gpio))
+- [Intel GPIO](architecture/touchpad.md#intel-gpio)
+  - Communities and groups ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
+  - ACPI numbers ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
+  - Binding ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
+  - Connecting a pad ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
+  - The interrupt ([in Intel GPIO](architecture/touchpad.md#intel-gpio))
 - [DesignWare I2C](architecture/touchpad.md#designware-i2c)
   - Set up when first used ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
   - Timing ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - Intel LPSS ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
   - A transfer ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - Waiting ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - The controller's interrupt ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - Statistics ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
 - [HID over I2C](architecture/touchpad.md#hid-over-i2c)
   - The device's thread ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
   - Attention ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
