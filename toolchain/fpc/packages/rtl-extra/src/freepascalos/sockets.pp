@@ -173,13 +173,22 @@ const
   EsockEAFNOSUPPORT     = 97;   { ErrorAddressFamilyNotSupported }
   EsockENOPROTOOPT      = 95;   { ErrorUnsupported }
 
-{ unix socket specific functions }
-Procedure Str2UnixSockAddr(const addr:string;var t:TUnixSockAddr;var len:longint); deprecated;
-Function Bind(Sock:longint;const addr:string):boolean; deprecated;
-Function Connect(Sock:longint;const addr:string;var SockIn,SockOut:text):Boolean; deprecated;
-Function Connect(Sock:longint;const addr:string;var SockIn,SockOut:file):Boolean; deprecated;
-Function Accept(Sock:longint;var addr:string;var SockIn,SockOut:text):Boolean;    deprecated;
-Function Accept(Sock:longint;var addr:string;var SockIn,SockOut:File):Boolean;    deprecated;
+{ unix socket specific functions; their addresses are AnsiStrings from
+  FPC 3.2.4 on (sockovl.inc), ShortStrings before }
+{$if FPC_FULLVERSION >= 30204}
+type
+  TUnixSocketPath = AnsiString;
+{$else}
+type
+  TUnixSocketPath = String;
+{$endif}
+
+Procedure Str2UnixSockAddr(const addr:TUnixSocketPath;var t:TUnixSockAddr;var len:longint); deprecated;
+Function Bind(Sock:longint;const addr:TUnixSocketPath):boolean; deprecated;
+Function Connect(Sock:longint;const addr:TUnixSocketPath;var SockIn,SockOut:text):Boolean; deprecated;
+Function Connect(Sock:longint;const addr:TUnixSocketPath;var SockIn,SockOut:file):Boolean; deprecated;
+Function Accept(Sock:longint;var addr:TUnixSocketPath;var SockIn,SockOut:text):Boolean;    deprecated;
+Function Accept(Sock:longint;var addr:TUnixSocketPath;var SockIn,SockOut:File):Boolean;    deprecated;
 
 Implementation
 
