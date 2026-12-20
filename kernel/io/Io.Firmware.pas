@@ -50,8 +50,12 @@ const
   the callback. }
 procedure RequestFirmware(Name: PChar; Arrived: TFirmwareArrived; Context: Pointer);
 
-{ Reads the requests made so far and calls back each driver; from now
-  on requests are answered at once. Once the volumes are mounted. }
+{ Once the volumes are mounted, and again whenever the system volume
+  is found: if there is a system volume, reads the requests made so far
+  and calls back each driver, and from then on requests are answered at
+  once; if not (a USB stick that comes late), the requests are held
+  until there is one, as Linux's firmware loader waits for its root
+  file system instead of failing the driver. }
 procedure DeliverRequestedFirmware;
 
 implementation
@@ -63,6 +67,8 @@ uses
   FileSystem.Files,
   Processes.Process,
   Processes.Paths,
+  Kernel.SpinLock,
+  Kernel.PriorityLevel,
   Debug.Output;
 
 const
@@ -80,7 +86,11 @@ type
 var
   Requests: array[0..MaximumRequests - 1] of TFirmwareRequest;
   RequestCount: Integer;
+  { The system volume was there: requests are answered at once. }
   VolumesAreMounted: Boolean;
+  SaidHeld: Boolean;
+  { Guards the three above (requests come from drivers' threads). }
+  Lock: TSpinLock;
 
 procedure Report(Name: PChar; Text: PChar);
 begin
@@ -162,33 +172,70 @@ end;
 procedure RequestFirmware(Name: PChar; Arrived: TFirmwareArrived; Context: Pointer);
 var
   Request: TFirmwareRequest;
+  PreviousLevel: TPriorityLevel;
+  Answer: (AnswerNow, AnswerHeld, AnswerFull);
 begin
   Request.Name := Name;
   Request.Arrived := Arrived;
   Request.Context := Context;
+  PreviousLevel := AcquireSpinLock(Lock);
   if VolumesAreMounted then
+    Answer := AnswerNow
+  else if RequestCount = MaximumRequests then
+    Answer := AnswerFull
+  else
   begin
-    Deliver(Request);
-    Exit;
+    Requests[RequestCount] := Request;
+    Inc(RequestCount);
+    Answer := AnswerHeld;
   end;
-  if RequestCount = MaximumRequests then
-  begin
-    Report(Name, 'too many firmware requests, not loaded');
-    Arrived(Context, nil, 0);
-    Exit;
+  ReleaseSpinLock(Lock, PreviousLevel);
+  case Answer of
+    AnswerNow:
+      Deliver(Request);
+    AnswerFull:
+      begin
+        Report(Name, 'too many firmware requests, not loaded');
+        Arrived(Context, nil, 0);
+      end;
   end;
-  Requests[RequestCount] := Request;
-  Inc(RequestCount);
 end;
 
 procedure DeliverRequestedFirmware;
 var
+  Held: array[0..MaximumRequests - 1] of TFirmwareRequest;
+  HeldCount: Integer;
   Index: Integer;
+  PreviousLevel: TPriorityLevel;
+  SayHeld: Boolean;
 begin
+  if not SelectSystemVolume then
+  begin
+    PreviousLevel := AcquireSpinLock(Lock);
+    HeldCount := RequestCount;
+    SayHeld := (HeldCount > 0) and not SaidHeld;
+    if SayHeld then
+      SaidHeld := True;
+    ReleaseSpinLock(Lock, PreviousLevel);
+    if SayHeld then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('firmware');
+      DebugWriteDecimal(HeldCount);
+      DebugWriteLine(' request(s) held until the system volume is there');
+      DebugEndMessage;
+    end;
+    Exit;
+  end;
+  PreviousLevel := AcquireSpinLock(Lock);
   VolumesAreMounted := True;
-  for Index := 0 to RequestCount - 1 do
-    Deliver(Requests[Index]);
+  HeldCount := RequestCount;
+  for Index := 0 to HeldCount - 1 do
+    Held[Index] := Requests[Index];
   RequestCount := 0;
+  ReleaseSpinLock(Lock, PreviousLevel);
+  for Index := 0 to HeldCount - 1 do
+    Deliver(Held[Index]);
 end;
 
 end.

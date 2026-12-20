@@ -57,6 +57,7 @@ uses
   FileSystem.Volumes,
   Processes.Paths,
   Drivers.Xhci,
+  Io.Firmware,
   Debug.Output;
 
 const
@@ -164,7 +165,7 @@ begin
   Result := True;
 end;
 
-function WaitForSystemVolume: Boolean;
+function FindSystemVolume: Boolean;
 var
   Wait: QWord;
 begin
@@ -183,6 +184,15 @@ begin
   WriteStorageSeen;
   SayStillWaiting;
   Result := WaitUntil(0, False);
+end;
+
+{ The firmware drivers asked for before the volume came (a late USB
+  stick) is delivered now. }
+function WaitForSystemVolume: Boolean;
+begin
+  Result := FindSystemVolume;
+  if Result then
+    DeliverRequestedFirmware;
 end;
 
 end.
