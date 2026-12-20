@@ -58,6 +58,10 @@ function SuspendingToIdle: Boolean;
 procedure SuspendPowerHandlers;
 { Runs every resume routine, first stage first. }
 procedure ResumePowerHandlers;
+{ True from the start of SuspendPowerHandlers to the end of
+  ResumePowerHandlers: kernel threads that keep running through suspend
+  to idle (the platform thread's polling) leave the devices alone. }
+function DevicesAreSuspended: Boolean;
 
 implementation
 
@@ -80,6 +84,12 @@ var
   Handlers: array[0..MaximumHandlers - 1] of TPowerHandler;
   HandlerCount: Integer;
   CurrentKind: TSuspendKind = SuspendKindRam;
+  Suspended: Boolean = False;
+
+function DevicesAreSuspended: Boolean;
+begin
+  Result := Suspended;
+end;
 
 procedure SetSuspendKind(Kind: TSuspendKind);
 begin
@@ -115,6 +125,7 @@ var
   Stage: Integer;
   Index: Integer;
 begin
+  Suspended := True;
   for Stage := PowerStageServices downto PowerStagePlatform do
     for Index := HandlerCount - 1 downto 0 do
       if (Handlers[Index].Stage = Stage) and Assigned(Handlers[Index].Suspend) then
@@ -130,6 +141,7 @@ begin
     for Index := 0 to HandlerCount - 1 do
       if (Handlers[Index].Stage = Stage) and Assigned(Handlers[Index].Resume) then
         Handlers[Index].Resume(Handlers[Index].Context);
+  Suspended := False;
 end;
 
 end.

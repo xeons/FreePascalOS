@@ -97,7 +97,7 @@ begin
   case Request.Code of
     SystemRequestSetVolume, SystemRequestSetDefaultOutput, SystemRequestSetTheme, SystemRequestSetAccent,
     SystemRequestSetPowerProfile, SystemRequestSetBrightness, SystemRequestSetChargeLimit,
-    SystemRequestSetLidAction:
+    SystemRequestSetLidAction, SystemRequestSetKeyboardBacklight, SystemRequestSetAutoBrightness:
       Exit(ErrorNone);
   end;
   Password := @Request.Authorization[0];

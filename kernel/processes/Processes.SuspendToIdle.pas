@@ -24,8 +24,8 @@
 
   On the suspend thread (Processes.Suspend makes it), in this order
   (the order Linux's s2idle uses, from its behaviour):
-  1. user threads frozen (Processes.ThreadControl) and the volumes
-     synced;
+  1. user threads frozen (Processes.ThreadControl), the volumes synced
+     and the backlight turned off (the panel keeps its power in S0);
   2. every power handler suspends, told it is suspend to idle
      (Io.PowerManagement): NVMe shuts down, the xHCI controller halts
      with its ports' wake bits set, Wi-Fi stops its firmware, I2C-HID
@@ -87,6 +87,7 @@ uses
   Io.AcpiWake,
   Io.IdleWake,
   Io.LowPowerStandby,
+  Io.Backlight,
   Drivers.AmdPmc,
   Processes.ThreadControl,
   Debug.Output;
@@ -171,6 +172,7 @@ var
   Reasons: LongWord;
   Detail: LongWord;
   Pmc: TAmdPmcReport;
+  Blanked: Boolean;
 begin
   UsesAcpi := AcpiNamespaceIsLoaded and AcpiHardware.Present;
   Frozen := FreezeUserThreads(FreezeMilliseconds);
@@ -184,6 +186,11 @@ begin
   DebugWriteLine('');
   DebugEndMessage;
   SyncAllVolumes;
+  { The panel keeps its power in S0: its backlight goes off (back on
+    after, unless it was off already). }
+  Blanked := BacklightIsPresent and not BacklightIsBlanked;
+  if Blanked then
+    SetBacklightBlanked(True);
   { Requests from here on count: a key pressed while the devices go
     down wakes the machine as soon as it is asleep. }
   ArmIdleWake;
@@ -222,6 +229,8 @@ begin
   DisarmIdleWakeSources(UsesAcpi, Reasons, Detail);
   ResumePowerHandlers;
   SetSuspendKind(SuspendKindRam);
+  if Blanked then
+    SetBacklightBlanked(False);
   ThawUserThreads;
 
   Inc(Report.Count);

@@ -53,8 +53,10 @@
                            states
 
   The default listing also shows the clock and timers, the cooling
-  devices (fans), the performance states and what may wake the machine
-  (and what did last).
+  devices (fans), the performance states, what may wake the machine
+  (and what did last), how the machine sleeps (suspend to RAM or to
+  idle, and the last suspend to idle), and on a laptop the USB-C ports,
+  the keyboard backlight and the ambient light.
     powerstat --check-busy [SECONDS [LIMIT]]
                            for the tests: the dynamic tick. Pins itself
                            to the last processor, spins there in a
@@ -78,6 +80,7 @@ uses
   Sys.Threads,
   Sys.Power,
   Sys.Processors,
+  Sys.Platform,
   Configuration.Settings,
   Configuration.Locations;
 
@@ -334,6 +337,43 @@ begin
   WriteLn(Line);
 end;
 
+procedure ShowSleepAndPorts;
+var
+  State: TAbiPlatformState;
+  Index: LongWord;
+  Sleep: string;
+begin
+  if GetPlatformState(State) <> 0 then
+    Exit;
+  if (State.Flags and PlatformSuspendsToIdle) <> 0 then
+  begin
+    Sleep := IdleSleepText(State);
+    if Sleep = '' then
+      Sleep := 'not used since start';
+    WriteLn('Sleep: suspend to idle (', State.IdleSleepCount, ' times); last: ', Sleep);
+  end
+  else if (State.Flags and PlatformCanSuspend) <> 0 then
+    WriteLn('Sleep: suspend to RAM (S3)');
+  if (State.Flags and PlatformHasUsbCPorts) <> 0 then
+  begin
+    WriteLn('USB-C ports (chargers give ', MilliwattsText(State.ChargerInputMilliwatts), '):');
+    for Index := 0 to State.UsbCPortCount - 1 do
+      if Index < AbiPlatformUsbCPortCapacity then
+        WriteLn('  ', UsbCPortText(Index, State.UsbCPorts[Index]));
+  end;
+  if (State.Flags and PlatformHasKeyboardBacklight) <> 0 then
+    WriteLn('Keyboard backlight: ', State.KeyboardBacklightPercent, '% (', PChar(@State.KeyboardBacklightName[0]),
+      ', ', State.KeyboardBacklightCount, ' lights)');
+  if (State.Flags and PlatformHasAmbientLight) <> 0 then
+  begin
+    if State.AmbientAgeMilliseconds = High(LongWord) then
+      WriteLn('Ambient light: ', PChar(@State.AmbientLightName[0]), ', no reading yet')
+    else
+      WriteLn('Ambient light: ', AmbientLightText(State.AmbientMilliLux), ' (', PChar(@State.AmbientLightName[0]),
+        BoolToStr((State.Flags and PlatformAutoBrightness) <> 0, ', sets the brightness', ''), ')');
+  end;
+end;
+
 procedure ShowWakeSources;
 var
   Sources: TWakeSourceArray;
@@ -587,4 +627,5 @@ begin
   ShowCoolingDevices;
   ShowBatteries;
   ShowWakeSources;
+  ShowSleepAndPorts;
 end.

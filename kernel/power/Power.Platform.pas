@@ -78,6 +78,7 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Events,
+  Kernel.Clock,
   Firmware.AmlNamespace,
   Firmware.AcpiLaptopDevices,
   Io.AcpiNamespace,
@@ -89,7 +90,13 @@ uses
   Drivers.FrameworkEc,
   Io.IdleWake,
   Io.LowPowerStandby,
+  Io.PowerManagement,
+  Io.KeyboardBacklight,
+  Io.AmbientLight,
   Drivers.AmdPmc,
+  Drivers.FrameworkUsbPorts,
+  Processes.SuspendToIdle,
+  AmbientBrightness,
   Processes.Thread,
   Processes.Suspend,
   BacklightLevels,
@@ -110,6 +117,10 @@ var
   AdapterState: LongWord = PlatformStateUnknown;
   LidAction: LongWord = LidActionSuspend;
   CanSuspend: Boolean;
+  { Automatic brightness (PlatformControlAutoBrightness, off by
+    default): the ambient light read every second sets the backlight. }
+  AutoBrightness: Boolean = False;
+  Ambient: TAmbientBrightness;
   { Noted by the Notify handler. }
   LidChanged: Boolean;
   AdapterChanged: Boolean;
@@ -460,22 +471,81 @@ begin
   DebugEndMessage;
 end;
 
+{ --- Automatic brightness ------------------------------------------------------------------------------ }
+
+{ Every second while it is on: a fresh reading moves the backlight
+  along the curve (shared/AmbientBrightness); a level the user set since
+  (it is not the one applied) becomes the offset from the curve. }
+procedure ApplyAmbientLight;
+var
+  MilliLux: LongWord;
+  Age: QWord;
+  Level: LongWord;
+  Current: LongWord;
+const
+  FreshMilliseconds = 3000;
+begin
+  if not AutoBrightness or not BacklightIsPresent or BacklightIsBlanked then
+    Exit;
+  if not GetAmbientLight(MilliLux, Age) or (Age > FreshMilliseconds) then
+    Exit;
+  Current := BacklightLevel;
+  if (Ambient.Applied >= 0) and (LongInt(Current) <> Ambient.Applied) then
+    NoteUserLevel(Ambient, Current);
+  if TakeAmbientReading(Ambient, MilliLux, Level) then
+  begin
+    SetBacklightLevel(Level);
+    { What the backlight took (its steps may round it). }
+    Ambient.Applied := LongInt(BacklightLevel);
+  end;
+end;
+
+function SetAutoBrightness(Value: QWord): LongInt;
+begin
+  if Value > 1 then
+    Exit(ErrorInvalidArgument);
+  { Without a sensor yet (an I2C sensor hub may come up after the
+    settings are given) it is kept, and works once one reports. }
+  if (Value = 1) <> AutoBrightness then
+  begin
+    ResetAmbientBrightness(Ambient);
+    AutoBrightness := Value = 1;
+    if AutoBrightness then
+      Say('light', 'automatic brightness on: the ambient light sets the backlight')
+    else
+      Say('light', 'automatic brightness off');
+    SignalEvent(WorkArrived);
+  end;
+  Result := 0;
+end;
+
 procedure RunPlatform(Context: Pointer);
+const
+  AmbientMilliseconds = 1000;
 var
   CheckLid: Boolean;
   CheckAdapters: Boolean;
+  Wait: QWord;
+  NextSlowPoll: QWord;
 begin
   FindAcpiDevices;
   RegisterNotifyHandler(@NoteNotify);
   ReadLid;
   ReadAdapters;
   StartFrameworkEc(Devices.HasChromeEc);
+  StartFrameworkUsbPorts;
   StartAmdPmc;
   TakeControllerLid;
   WriteSummary;
+  ResetAmbientBrightness(Ambient);
+  NextSlowPoll := UptimeMilliseconds + PollMilliseconds;
   while True do
   begin
-    WaitForEventWithOptions(WorkArrived, PollMilliseconds, False);
+    if AutoBrightness then
+      Wait := AmbientMilliseconds
+    else
+      Wait := PollMilliseconds;
+    WaitForEventWithOptions(WorkArrived, Wait, False);
     CheckLid := LidChanged;
     LidChanged := False;
     CheckAdapters := AdapterChanged;
@@ -484,7 +554,16 @@ begin
       ReadLid;
     if CheckAdapters then
       ReadAdapters;
+    { Suspended to idle, this thread runs on: the devices are left alone. }
+    if DevicesAreSuspended then
+      Continue;
+    ApplyAmbientLight;
+    if UptimeMilliseconds < NextSlowPoll then
+      Continue;
+    NextSlowPoll := UptimeMilliseconds + PollMilliseconds;
     PollFrameworkEc;
+    PollFrameworkUsbPorts;
+    RefreshKeyboardBacklight;
     TakeControllerLid;
   end;
 end;
@@ -564,6 +643,45 @@ begin
   State.SensorCount := Sensor;
 end;
 
+{ The keyboard backlight, the ambient light, the USB-C ports and the
+  last suspend to idle. }
+procedure AddLaptopExtras(var State: TAbiPlatformState);
+var
+  Age: QWord;
+  Sleep: TIdleSleepReport;
+begin
+  State.KeyboardBacklightCount := GetKeyboardBacklight(State.KeyboardBacklightPercent,
+    @State.KeyboardBacklightName[0], AbiPlatformLongNameCapacity);
+  if State.KeyboardBacklightCount > 0 then
+    State.Flags := State.Flags or PlatformHasKeyboardBacklight;
+  if AmbientLightIsPresent then
+  begin
+    State.Flags := State.Flags or PlatformHasAmbientLight;
+    GetAmbientLightName(@State.AmbientLightName[0], AbiPlatformLongNameCapacity);
+    if GetAmbientLight(State.AmbientMilliLux, Age) then
+      State.AmbientAgeMilliseconds := LongWord(Age)
+    else
+      State.AmbientAgeMilliseconds := High(LongWord);
+  end;
+  if AutoBrightness then
+    State.Flags := State.Flags or PlatformAutoBrightness;
+  if GetUsbCPorts(State.UsbCPortCount, State.UsbCPorts, State.ChargerInputMilliwatts) then
+    State.Flags := State.Flags or PlatformHasUsbCPorts;
+  if CanSuspend and (PreferredSuspendWay = SuspendWayIdle) then
+    State.Flags := State.Flags or PlatformSuspendsToIdle;
+  GetIdleSleepReport(Sleep);
+  State.IdleSleepCount := Sleep.Count;
+  State.IdleSleepMilliseconds := LongWord(Sleep.LastMilliseconds);
+  State.IdleSleepWakeReasons := Sleep.LastReasons;
+  if not Sleep.S0i3Known then
+    State.IdleSleepS0i3 := S0i3NotKnown
+  else if Sleep.S0i3Reached then
+    State.IdleSleepS0i3 := S0i3Reached
+  else
+    State.IdleSleepS0i3 := S0i3NotReached;
+  State.IdleSleepS0i3Milliseconds := LongWord(Sleep.S0i3Milliseconds);
+end;
+
 procedure GetPlatformState(out State: TAbiPlatformState);
 var
   PreviousLevel: TPriorityLevel;
@@ -594,6 +712,7 @@ begin
       State.Flags := State.Flags or PlatformBacklightBlanked;
   end;
   AddControllerState(State);
+  AddLaptopExtras(State);
 end;
 
 function SetLidAction(Action: QWord): LongInt;
@@ -612,7 +731,7 @@ begin
     LidActionNothing: DebugWriteLine('nothing');
     LidActionBlank: DebugWriteLine('backlight off');
   else
-    DebugWriteLine('suspend (backlight off where the firmware cannot)');
+    DebugWriteLine('suspend (backlight off where the machine cannot)');
   end;
   DebugEndMessage;
   Result := 0;
@@ -633,6 +752,13 @@ begin
         Result := SetFrameworkFanDuty(LongWord(Value and $FF));
     PlatformControlLidAction:
       Result := SetLidAction(Value);
+    PlatformControlKeyboardBacklight:
+      if Value > 100 then
+        Result := ErrorInvalidArgument
+      else
+        Result := SetKeyboardBacklightPercent(LongWord(Value));
+    PlatformControlAutoBrightness:
+      Result := SetAutoBrightness(Value);
   else
     Result := ErrorInvalidArgument;
   end;

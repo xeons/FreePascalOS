@@ -152,7 +152,7 @@ begin
     Exit(True);
   end;
   Difference := Target - State.Applied;
-  if Abs(Difference) < AmbientDeadBand then
+  if (Difference < AmbientDeadBand) and (Difference > -AmbientDeadBand) then
     Exit(False);
   Difference := Clamp(Difference, -AmbientStepLimit, AmbientStepLimit);
   State.Applied := State.Applied + Difference;

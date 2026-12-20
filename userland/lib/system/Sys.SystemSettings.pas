@@ -172,6 +172,12 @@ const
     to give the fans back to the embedded controller. For this boot
     only (the fans start automatic). }
   SystemRequestSetFanDuty = 27;
+  { PlatformValue: the keyboard backlight in percent (0-100), applied and
+    remembered (Keyboard/Backlight). Anyone may, as with the brightness. }
+  SystemRequestSetKeyboardBacklight = 28;
+  { PlatformValue: 1 to let the ambient light set the backlight, 0 not
+    to; applied and remembered (Display/AutoBrightness). Anyone may. }
+  SystemRequestSetAutoBrightness = 29;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;
@@ -231,7 +237,7 @@ type
     PeriodNanoseconds: QWord;
     RuntimeNanoseconds: QWord;
     DeadlineNanoseconds: QWord;
-    { The laptop's platform (codes 24-27). }
+    { The laptop's platform (codes 24-29). }
     PlatformValue: LongWord;
     Reserved: LongWord;
   end;
