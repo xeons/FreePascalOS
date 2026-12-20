@@ -40,6 +40,7 @@ uses
   sysconst, sysutils, typinfo, math, types, rtlconsts, classes, fgl,
   unicodedata, character, charset, fpwidestring, unicodecasemapping, exactstringcompare,
   strutils, dateutils, varutils, variants, convutils, system.uitypes,
+  {$if FPC_FULLVERSION >= 30204} system.uiconsts, {$endif} { new in FPC 3.2.4; Lazarus 4.8 uses it there }
   contnrs, syncobjs, dynlibs, dos, masks,
   exeinfo, lnfodwrf;
 
