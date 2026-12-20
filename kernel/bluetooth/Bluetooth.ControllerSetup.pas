@@ -63,6 +63,8 @@ uses
   Bluetooth.Definitions,
   Bluetooth.Packets,
   Bluetooth.InitSequence,
+  Bluetooth.SdpServer,
+  Bluetooth.HandsFree,
   Debug.Output;
 
 const
@@ -184,6 +186,11 @@ procedure WriteReady(Controller: PBluetoothController);
 var
   Index: Integer;
 begin
+  { Our gateway record says whether wideband speech can be had. }
+  if WidebandSpeechAvailable then
+    SetSdpGatewayFeatures(GatewayFeatureWidebandSpeech)
+  else
+    SetSdpGatewayFeatures(0);
   DebugBeginMessage;
   DebugWriteTag('bluetooth');
   DebugWrite('ready: address ');

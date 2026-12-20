@@ -65,6 +65,7 @@ uses
   Bluetooth.HidHost,
   Bluetooth.Gatt,
   Bluetooth.Audio,
+  Bluetooth.HandsFree,
   Bluetooth.UserEvents,
   Debug.Output;
 
@@ -106,7 +107,10 @@ begin
   if (Device^.Flags and BluetoothDeviceIsHid) <> 0 then
     ConnectHid(Connection)
   else if (Device^.Flags and BluetoothDeviceIsAudio) <> 0 then
+  begin
     ConnectAudio(Connection);
+    ConnectHandsFree(Connection);
+  end;
 end;
 
 function ConnectDevice(Device: PKnownDevice; Pair: Boolean): Boolean;

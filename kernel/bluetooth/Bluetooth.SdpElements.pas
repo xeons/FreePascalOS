@@ -58,6 +58,13 @@ const
   ElementUrl = 8;
 
   UuidL2cap = $0100;
+  UuidRfcomm = $0003;
+  UuidHeadset = $1108;
+  UuidHandsFree = $111E;
+  UuidHandsFreeGateway = $111F;
+  UuidGenericAudio = $1203;
+  AttributeProtocolDescriptorList = $0004;
+  AttributeSupportedFeatures = $0311;
   UuidAvdtp = $0019;
   UuidAudioSource = $110A;
   UuidAudioSink = $110B;
@@ -104,8 +111,10 @@ function FindSdpHidDescriptor(Lists: PByte; Length: LongWord; out Descriptor: PB
 { True if the attribute lists hold a record (a record was found). }
 function SdpListsHaveRecord(Lists: PByte; Length: LongWord): Boolean;
 
-{ Answers a request to our SDP server; the response's length. }
-function AnswerSdpRequest(Request: PByte; Length: LongWord; Response: PByte; Capacity: LongWord): LongWord;
+{ The first record's RFCOMM server channel and supported features. }
+function FindSdpRfcommChannel(Lists: PByte; Length: LongWord; out Channel: Byte; out Features: Word): Boolean;
+{ The value of attribute Id in a record (a sequence of id, value). }
+function FindAttribute(const RecordElement: TSdpElement; Id: Word; out Value: TSdpElement): Boolean;
 
 implementation
 
@@ -115,7 +124,6 @@ uses
 const
   { The base UUID's last 96 bits: 00000000-0000-1000-8000-00805F9B34FB. }
   BaseUuidTail: array[0..11] of Byte = ($00, $00, $10, $00, $80, $00, $00, $80, $5F, $9B, $34, $FB);
-  SourceRecordHandle = $00010001;
 
 function TakeSdpElement(var Reader: TPacketReader; out Element: TSdpElement): Boolean;
 var
@@ -342,246 +350,40 @@ begin
   end;
 end;
 
-{ --- Our server ------------------------------------------------------------------ }
-
-procedure PutProtocol(var Writer: TPacketWriter; Uuid, Parameter: Word);
+{ The first record's RFCOMM server channel (in its protocol descriptor
+  list) and supported features (0 if it has none). }
+function FindSdpRfcommChannel(Lists: PByte; Length: LongWord; out Channel: Byte; out Features: Word): Boolean;
 var
-  Sequence: LongWord;
-begin
-  Sequence := BeginSdpSequence(Writer);
-  PutSdpUuid16(Writer, Uuid);
-  PutSdpUnsigned16(Writer, Parameter);
-  EndSdpSequence(Writer, Sequence);
-end;
-
-{ The attributes of our A2DP source record within the ranges of
-  AttributeIds (an SDP sequence of 16-bit ids and 32-bit ranges), as a
-  sequence of id, value. }
-function WantsAttribute(AttributeIds: PByte; Length: LongWord; Id: Word): Boolean;
-var
-  Reader: TPacketReader;
-  Element: TSdpElement;
-  Value: LongWord;
+  Reader, Records, List, Protocol: TPacketReader;
+  Outer, RecordElement, Value, Entry, UuidElement, Parameter: TSdpElement;
 begin
   Result := False;
-  StartReader(Reader, AttributeIds, Length);
-  while TakeSdpElement(Reader, Element) do
-  begin
-    Value := SdpElementValue(Element);
-    if Element.Length = 2 then
-    begin
-      if Value = Id then
-        Exit(True);
-    end
-    else if Element.Length = 4 then
-      if (Id >= Value shr 16) and (Id <= Value and $FFFF) then
-        Exit(True);
-  end;
-end;
-
-procedure PutSourceRecord(var Writer: TPacketWriter; AttributeIds: PByte; IdsLength: LongWord);
-var
-  RecordStart, Sequence, Inner: LongWord;
-begin
-  RecordStart := BeginSdpSequence(Writer);
-  if WantsAttribute(AttributeIds, IdsLength, $0000) then
-  begin
-    PutSdpUnsigned16(Writer, $0000);
-    PutSdpUnsigned32(Writer, SourceRecordHandle);
-  end;
-  if WantsAttribute(AttributeIds, IdsLength, $0001) then
-  begin
-    PutSdpUnsigned16(Writer, $0001);
-    Sequence := BeginSdpSequence(Writer);
-    PutSdpUuid16(Writer, UuidAudioSource);
-    EndSdpSequence(Writer, Sequence);
-  end;
-  if WantsAttribute(AttributeIds, IdsLength, $0004) then
-  begin
-    PutSdpUnsigned16(Writer, $0004);
-    Sequence := BeginSdpSequence(Writer);
-    PutProtocol(Writer, UuidL2cap, $0019);
-    PutProtocol(Writer, UuidAvdtp, $0103);
-    EndSdpSequence(Writer, Sequence);
-  end;
-  if WantsAttribute(AttributeIds, IdsLength, $0005) then
-  begin
-    PutSdpUnsigned16(Writer, $0005);
-    Sequence := BeginSdpSequence(Writer);
-    PutSdpUuid16(Writer, UuidPublicBrowseGroup);
-    EndSdpSequence(Writer, Sequence);
-  end;
-  if WantsAttribute(AttributeIds, IdsLength, $0009) then
-  begin
-    PutSdpUnsigned16(Writer, $0009);
-    Sequence := BeginSdpSequence(Writer);
-    Inner := BeginSdpSequence(Writer);
-    PutSdpUuid16(Writer, UuidAdvancedAudio);
-    PutSdpUnsigned16(Writer, $0103);
-    EndSdpSequence(Writer, Inner);
-    EndSdpSequence(Writer, Sequence);
-  end;
-  if WantsAttribute(AttributeIds, IdsLength, $0100) then
-  begin
-    PutSdpUnsigned16(Writer, $0100);
-    PutSdpText(Writer, 'Audio Source');
-  end;
-  if WantsAttribute(AttributeIds, IdsLength, $0311) then
-  begin
-    PutSdpUnsigned16(Writer, $0311);
-    PutSdpUnsigned16(Writer, $0001);
-  end;
-  EndSdpSequence(Writer, RecordStart);
-end;
-
-{ True if every UUID of the search pattern is in our source record. }
-function PatternMatches(Pattern: PByte; Length: LongWord): Boolean;
-var
-  Reader: TPacketReader;
-  Element: TSdpElement;
-  Value: LongWord;
-begin
-  Result := False;
-  StartReader(Reader, Pattern, Length);
-  while TakeSdpElement(Reader, Element) do
-  begin
-    if Element.Kind <> ElementUuid then
-      Exit(False);
-    Value := SdpElementValue(Element);
-    if not ((Value = UuidAudioSource) or (Value = UuidL2cap) or (Value = UuidAvdtp) or
-       (Value = UuidAdvancedAudio) or (Value = UuidPublicBrowseGroup)) then
-      Exit(False);
-    Result := True;
-  end;
-end;
-
-procedure PutHeader(var Writer: TPacketWriter; PduId: Byte; Transaction: Word);
-begin
-  PutByte(Writer, PduId);
-  PutWordBigEndian(Writer, Transaction);
-  PutWordBigEndian(Writer, 0);
-end;
-
-procedure PatchParameterLength(var Writer: TPacketWriter);
-begin
-  if Writer.Failed then
+  Channel := 0;
+  Features := 0;
+  StartReader(Reader, Lists, Length);
+  if not TakeSdpElement(Reader, Outer) or (Outer.Kind <> ElementSequence) then
     Exit;
-  Writer.Data[3] := (Writer.Length - SdpHeaderLength) shr 8;
-  Writer.Data[4] := (Writer.Length - SdpHeaderLength) and $FF;
-end;
-
-function AnswerError(Response: PByte; Capacity: LongWord; Transaction, Code: Word): LongWord;
-var
-  Writer: TPacketWriter;
-begin
-  StartWriter(Writer, Response, Capacity);
-  PutHeader(Writer, SdpErrorResponse, Transaction);
-  PutWordBigEndian(Writer, Code);
-  PatchParameterLength(Writer);
-  Result := Writer.Length;
-end;
-
-{ The attribute bytes from Offset on, at most Maximum, with a
-  continuation state (the offset) if more follow. }
-procedure PutPart(var Writer: TPacketWriter; Lists: PByte; ListsLength, Offset, Maximum: LongWord);
-var
-  Part: LongWord;
-begin
-  if Offset > ListsLength then
-    Offset := ListsLength;
-  Part := ListsLength - Offset;
-  if Part > Maximum then
-    Part := Maximum;
-  PutWordBigEndian(Writer, Part);
-  PutBytes(Writer, Lists + Offset, Part);
-  if Offset + Part < ListsLength then
+  StartReader(Records, Outer.Data, Outer.Length);
+  if not TakeSdpElement(Records, RecordElement) or (RecordElement.Kind <> ElementSequence) then
+    Exit;
+  if FindAttribute(RecordElement, AttributeSupportedFeatures, Value) and (Value.Kind = ElementUnsigned) then
+    Features := SdpElementValue(Value);
+  if not FindAttribute(RecordElement, AttributeProtocolDescriptorList, Value) or (Value.Kind <> ElementSequence) then
+    Exit;
+  StartReader(List, Value.Data, Value.Length);
+  while TakeSdpElement(List, Entry) do
   begin
-    PutByte(Writer, 2);
-    PutWordBigEndian(Writer, Offset + Part);
-  end
-  else
-    PutByte(Writer, 0);
-end;
-
-function AnswerSdpRequest(Request: PByte; Length: LongWord; Response: PByte; Capacity: LongWord): LongWord;
-var
-  Reader: TPacketReader;
-  PduId: Byte;
-  Transaction, ParameterLength, Maximum, Offset: Word;
-  Pattern, AttributeIds: TSdpElement;
-  Handle: LongWord;
-  Writer, Lists: TPacketWriter;
-  ListsBuffer: array[0..255] of Byte;
-  Matches: Boolean;
-  ContinuationLength: Byte;
-  Sequence: LongWord;
-begin
-  StartReader(Reader, Request, Length);
-  PduId := TakeByte(Reader);
-  Transaction := TakeWordBigEndian(Reader);
-  ParameterLength := TakeWordBigEndian(Reader);
-  if Reader.Failed or (RemainingBytes(Reader) < ParameterLength) then
-    Exit(AnswerError(Response, Capacity, Transaction, $0004));
-  StartWriter(Writer, Response, Capacity);
-  case PduId of
-    SdpServiceSearchRequest:
-      begin
-        if not TakeSdpElement(Reader, Pattern) then
-          Exit(AnswerError(Response, Capacity, Transaction, $0003));
-        Matches := PatternMatches(Pattern.Data, Pattern.Length);
-        PutHeader(Writer, SdpServiceSearchResponse, Transaction);
-        PutWordBigEndian(Writer, Ord(Matches));
-        PutWordBigEndian(Writer, Ord(Matches));
-        if Matches then
-          PutLongWordBigEndian(Writer, SourceRecordHandle);
-        PutByte(Writer, 0);
-      end;
-    SdpServiceAttributeRequest, SdpServiceSearchAttributeRequest:
-      begin
-        Matches := True;
-        if PduId = SdpServiceAttributeRequest then
-        begin
-          Handle := TakeLongWordBigEndian(Reader);
-          Matches := Handle = SourceRecordHandle;
-          if not Matches then
-            Exit(AnswerError(Response, Capacity, Transaction, $0002));
-        end
-        else
-        begin
-          if not TakeSdpElement(Reader, Pattern) then
-            Exit(AnswerError(Response, Capacity, Transaction, $0003));
-          Matches := PatternMatches(Pattern.Data, Pattern.Length);
-        end;
-        Maximum := TakeWordBigEndian(Reader);
-        if not TakeSdpElement(Reader, AttributeIds) or (Maximum < 7) then
-          Exit(AnswerError(Response, Capacity, Transaction, $0003));
-        ContinuationLength := TakeByte(Reader);
-        Offset := 0;
-        if ContinuationLength = 2 then
-          Offset := TakeWordBigEndian(Reader);
-        StartWriter(Lists, @ListsBuffer[0], SizeOf(ListsBuffer));
-        if PduId = SdpServiceAttributeRequest then
-          PutSourceRecord(Lists, AttributeIds.Data, AttributeIds.Length)
-        else
-        begin
-          Sequence := BeginSdpSequence(Lists);
-          if Matches then
-            PutSourceRecord(Lists, AttributeIds.Data, AttributeIds.Length);
-          EndSdpSequence(Lists, Sequence);
-        end;
-        if PduId = SdpServiceAttributeRequest then
-          PutHeader(Writer, SdpServiceAttributeResponse, Transaction)
-        else
-          PutHeader(Writer, SdpServiceSearchAttributeResponse, Transaction);
-        PutPart(Writer, @ListsBuffer[0], Lists.Length, Offset, Maximum);
-      end;
-  else
-    Exit(AnswerError(Response, Capacity, Transaction, $0003));
+    if Entry.Kind <> ElementSequence then
+      Continue;
+    StartReader(Protocol, Entry.Data, Entry.Length);
+    if TakeSdpElement(Protocol, UuidElement) and (UuidElement.Kind = ElementUuid) and
+       (SdpElementValue(UuidElement) = UuidRfcomm) and TakeSdpElement(Protocol, Parameter) and
+       (Parameter.Kind = ElementUnsigned) then
+    begin
+      Channel := SdpElementValue(Parameter);
+      Exit(Channel <> 0);
+    end;
   end;
-  PatchParameterLength(Writer);
-  if Writer.Failed then
-    Exit(AnswerError(Response, Capacity, Transaction, $0004));
-  Result := Writer.Length;
 end;
 
 end.

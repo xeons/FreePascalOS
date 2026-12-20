@@ -46,6 +46,8 @@ uses
   Bluetooth.Pairing,
   Bluetooth.Smp,
   Bluetooth.Profiles,
+  Bluetooth.ScoRules,
+  Bluetooth.Sco,
   Bluetooth.UserEvents,
   Debug.Output;
 
@@ -95,6 +97,8 @@ begin
       HandleLocalPublicKey(Status, nil);
     OpInquiry:
       HandleInquiryComplete;
+    OpSetupSynchronousConnection, OpEnhancedSetupSynchronousConnection, OpAcceptSynchronousConnection:
+      ScoCommandFailed(Opcode, Status);
   end;
 end;
 
@@ -111,7 +115,7 @@ begin
     LinkAttemptFailed(Address, Parameters[0]);
     Exit;
   end;
-  { SCO links are not used. }
+  { SCO links come by Synchronous Connection Complete. }
   if Parameters[9] <> 1 then
     Exit;
   Connection := AddConnection(ReadWordAt(Parameters + 1), Address, BluetoothAddressBrEdr, False, True);
@@ -126,6 +130,9 @@ begin
   end;
   Connection^.Encrypted := Parameters[10] <> 0;
   WriteLink(Connection, 'connected', 0);
+  { hci_conn_complete_evt: the remote's features, for the voice link's
+    packet types among others. }
+  QueueCommand(OpReadRemoteFeatures, Parameters + 1, 2);
   LinkCameUp(Connection);
 end;
 
@@ -138,6 +145,11 @@ var
 begin
   if Length < 10 then
     Exit;
+  if (Parameters[9] = LinkTypeSco) or (Parameters[9] = LinkTypeEsco) then
+  begin
+    HandleScoConnectionRequest(Parameters, Length);
+    Exit;
+  end;
   Move(Parameters^, Address[0], 6);
   Device := FindKnownDevice(Address, BluetoothAddressBrEdr);
   Controller := BluetoothController;
@@ -173,6 +185,8 @@ var
   Connection: PConnection;
 begin
   if (Length < 4) or (Parameters[0] <> HciSuccess) then
+    Exit;
+  if HandleScoDisconnection(ReadWordAt(Parameters + 1), Parameters[3]) then
     Exit;
   Connection := ConnectionByHandle(ReadWordAt(Parameters + 1));
   if Connection = nil then
@@ -282,6 +296,19 @@ begin
   Controller^.NeedsHardwareError := True;
 end;
 
+procedure HandleRemoteFeatures(Parameters: PByte; Length: LongWord);
+var
+  Connection: PConnection;
+begin
+  if (Length < 11) or (Parameters[0] <> HciSuccess) then
+    Exit;
+  Connection := ConnectionByHandle(ReadWordAt(Parameters + 1));
+  if Connection = nil then
+    Exit;
+  Move(Parameters[3], Connection^.RemoteFeatures[0], 8);
+  Connection^.HasRemoteFeatures := True;
+end;
+
 procedure HandleHciEvent(Controller: PBluetoothController; Packet: PByte; Length: LongWord);
 var
   Code: Byte;
@@ -328,6 +355,12 @@ begin
     EventHardwareError:
       if ParameterLength >= 1 then
         HandleHardwareError(Controller, Parameters[0]);
+    EventReadRemoteFeaturesComplete:
+      HandleRemoteFeatures(Parameters, ParameterLength);
+    EventSynchronousConnectionComplete:
+      HandleSynchronousConnectionComplete(Parameters, ParameterLength);
+    EventSynchronousConnectionChanged:
+      HandleSynchronousConnectionChanged(Parameters, ParameterLength);
   end;
 end;
 

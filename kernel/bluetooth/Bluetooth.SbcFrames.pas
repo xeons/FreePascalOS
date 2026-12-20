@@ -34,6 +34,11 @@ interface
 
 const
   SbcSyncWord = $9C;
+  MsbcSyncWord = $AD;
+  MsbcBlocks = 15;
+  MsbcBitpool = 26;
+  MsbcFrameLength = 57;
+  MsbcFrameSamples = 120;
   SbcModeMono = 0;
   SbcModeDualChannel = 1;
   SbcModeStereo = 2;
@@ -49,7 +54,7 @@ type
   TSbcConfiguration = record
     { 0: 16 kHz, 1: 32 kHz, 2: 44.1 kHz, 3: 48 kHz. }
     FrequencyIndex: LongInt;
-    { 4, 8, 12 or 16. }
+    { 4, 8, 12 or 16 (15 for mSBC). }
     Blocks: LongInt;
     ChannelMode: LongInt;
     Allocation: LongInt;

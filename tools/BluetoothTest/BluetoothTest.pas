@@ -43,6 +43,7 @@ uses
   BluetoothTest.Intel,
   BluetoothTest.IntelRules,
   BluetoothTest.InitPlan,
+  BluetoothTest.Sco,
   BluetoothTest.Sbc,
   BluetoothTest.Protocols;
 
@@ -63,6 +64,7 @@ begin
   TestIntelSecureSend(FirmwareDirectory);
   TestIntelRules(FirmwareDirectory);
   TestInitPlan;
+  TestVoiceLinks;
   TestSbc(SbcOutput);
   TestProtocols;
   FinishChecks('Bluetooth');

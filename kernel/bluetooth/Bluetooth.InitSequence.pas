@@ -133,6 +133,8 @@ type
     LeMaximumTxLength, LeMaximumTxTime: Word;
     PageScanInterval, PageScanWindow: Word;
     PageScanType: Byte;
+    { hdev->voice_setting (Read Voice Setting). }
+    VoiceSetting: Word;
     ClassOfDevice: array[0..2] of Byte;
     InquiryTxPower: ShortInt;
     PageScan, InquiryScan: Boolean;
@@ -382,6 +384,7 @@ begin
   State.LeEnabled := True;
   State.ScEnabled := True;
   State.WidebandSpeechEnabled := True;
+  State.VoiceSetting := $0060;
   State.Connectable := True;
   State.BredrEnabled := True;
   State.LeMaximumTxLength := $001B;
@@ -1158,6 +1161,9 @@ begin
     OpReadPageScanType:
       if Length >= 2 then
         State.PageScanType := Reply[1];
+    OpReadVoiceSetting:
+      if Length >= 3 then
+        State.VoiceSetting := ReadWord(Reply + 1);
     OpWritePageScanActivity:
       begin
         State.PageScanInterval := ReadWord(@Command.Parameters[0]);

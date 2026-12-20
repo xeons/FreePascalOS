@@ -57,6 +57,9 @@ type
     { The analysis FIFO per channel, newest first (X[0]). }
     History: array[0..1, 0..79] of LongInt;
     FramesEncoded: QWord;
+    { mSBC (HFP's wideband speech): the AD header with its two reserved
+      bytes in place of the configuration. }
+    IsMsbc: Boolean;
   end;
 
   TSbcSubbandSamples = array[0..SbcMaximumBlocks - 1, 0..1, 0..SbcMaximumSubbands - 1] of LongInt;
@@ -66,6 +69,10 @@ function StartSbcEncoder(out Encoder: TSbcEncoder; const Configuration: TSbcConf
 { Encodes one frame from SbcFrameSamples samples per channel,
   interleaved 16-bit (one sample per channel each time step); returns
   the frame's length, 0 if Capacity is too small. }
+{ mSBC: 16 kHz, mono, 15 blocks, 8 subbands, loudness, bitpool 26:
+  57-byte frames of 120 samples (HFP 1.7, 5.7.4). }
+procedure StartMsbcEncoder(out Encoder: TSbcEncoder);
+procedure MsbcConfiguration(out Configuration: TSbcConfiguration);
 function EncodeSbcFrame(var Encoder: TSbcEncoder; Samples: PSmallInt; Output: PByte; Capacity: LongWord): LongWord;
 { The analysis of one block of one channel (for the tests): M new
   samples in time order into the channel's FIFO, M subband samples out
@@ -94,6 +101,24 @@ begin
   Result := SbcConfigurationValid(Configuration);
   Encoder.Configuration := Configuration;
   Encoder.Channels := SbcChannelCount(Configuration);
+end;
+
+procedure MsbcConfiguration(out Configuration: TSbcConfiguration);
+begin
+  Configuration.FrequencyIndex := 0;
+  Configuration.Blocks := MsbcBlocks;
+  Configuration.ChannelMode := SbcModeMono;
+  Configuration.Allocation := SbcAllocationLoudness;
+  Configuration.Subbands := 8;
+  Configuration.Bitpool := MsbcBitpool;
+end;
+
+procedure StartMsbcEncoder(out Encoder: TSbcEncoder);
+begin
+  ZeroMemory(@Encoder, SizeOf(Encoder));
+  MsbcConfiguration(Encoder.Configuration);
+  Encoder.Channels := 1;
+  Encoder.IsMsbc := True;
 end;
 
 procedure AnalyzeSbcBlock(var Encoder: TSbcEncoder; Channel: LongInt; Samples: PLongInt; Subbands: PLongInt);
@@ -223,10 +248,21 @@ begin
   Result := LongWord(Value);
 end;
 
-procedure WriteHeader(var Writer: TSbcBitWriter; const Configuration: TSbcConfiguration; out Crc: Byte);
+procedure WriteHeader(var Writer: TSbcBitWriter; const Configuration: TSbcConfiguration; IsMsbc: Boolean;
+  out Crc: Byte);
 var
   Second: LongWord;
 begin
+  if IsMsbc then
+  begin
+    { The CRC still covers the two (reserved, zero) bytes. }
+    WriteSbcBits(Writer, MsbcSyncWord, 8);
+    WriteSbcBits(Writer, 0, 16);
+    WriteSbcBits(Writer, 0, 8);
+    Crc := $0F;
+    UpdateSbcCrc(Crc, 0, 16);
+    Exit;
+  end;
   Second := (LongWord(Configuration.FrequencyIndex) shl 6) or (LongWord(Configuration.Blocks div 4 - 1) shl 4) or
     (LongWord(Configuration.ChannelMode) shl 2) or (LongWord(Configuration.Allocation) shl 1);
   if Configuration.Subbands = 8 then
@@ -276,7 +312,7 @@ begin
   AllocateSbcBits(Configuration, ScaleFactors, Bits);
 
   StartSbcWriter(Writer, Output, Capacity);
-  WriteHeader(Writer, Configuration, Crc);
+  WriteHeader(Writer, Configuration, Encoder.IsMsbc, Crc);
   if Configuration.ChannelMode = SbcModeJointStereo then
   begin
     WriteSbcBits(Writer, Joins, Configuration.Subbands);

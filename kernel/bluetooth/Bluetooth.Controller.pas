@@ -94,10 +94,12 @@ type
     Reset: procedure(Context: Pointer);
     { Sends an SCO packet (its 3-byte header first); nil without SCO. }
     SendSco: function(Context: Pointer; Packet: PByte; Length: LongWord): Boolean;
-    { The SCO links changed (their count and the air mode of the newest:
-      2 CVSD, 3 transparent): the transport picks its isochronous
-      alternate setting (btusb_notify and btusb_work). Nil without SCO. }
-    ScoLinksChanged: procedure(Context: Pointer; Count: Integer; AirMode: Byte; VoiceSetting: Word);
+    { The SCO links changed (their count and handles, and the air mode
+      of this change: 2 CVSD, 3 transparent, 0 a link went): the
+      transport picks its isochronous alternate setting (btusb_notify
+      and btusb_work). Nil without SCO. }
+    ScoLinksChanged: procedure(Context: Pointer; Count: Integer; AirMode: Byte; VoiceSetting: Word;
+      Handles: PWord);
     Context: Pointer;
   end;
 

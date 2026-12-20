@@ -35,6 +35,7 @@ uses
   Bluetooth.Packets,
   Bluetooth.L2capSignals,
   Bluetooth.SdpElements,
+  Bluetooth.SdpServer,
   Bluetooth.AdvertisingData,
   Bluetooth.SbcFrames,
   Bluetooth.A2dpCodec;

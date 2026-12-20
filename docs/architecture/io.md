@@ -812,7 +812,8 @@ translated) and the BSDs' as a check:
   there too.
 - **Isochronous streams** (`Drivers.XhciIsochronous`,
   `Drivers.XhciIsochronousTracking`): OUT for USB audio, IN for
-  cameras, with burst fields, interrupts blocked on all but every Nth
+  cameras, IN and OUT together for Bluetooth SCO (two streams a
+  device, `MaximumIsochronousStreams`), with burst fields, interrupts blocked on all but every Nth
   packet, missed packets accounted, and endpoints dropped on close so
   another alternate setting can be opened; see "Isochronous IN on
   xHCI" in [cameras.md](cameras.md).

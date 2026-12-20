@@ -176,6 +176,7 @@ const
   PsmSdp = $0001;
   PsmHidControl = $0011;
   PsmHidInterrupt = $0013;
+  PsmRfcomm = $0003;
   PsmAvdtp = $0019;
 
   { IO capabilities. }

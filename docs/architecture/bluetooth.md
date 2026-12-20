@@ -61,7 +61,8 @@ broken initial command credits, broken shutdown LED), 0A2A (no WBS,
 shutdown LED), 0AA7 (shutdown LED); 07DA is a CSR part; any other
 Intel device with a Bluetooth interface is left alone, and the 0A5A
 RAM bootloader (a raw device in Linux) too. The next interface (SCO,
-isochronous) is claimed with it.
+isochronous) is claimed with it and driven for voice links (see
+"Voice links and the hands-free audio gateway").
 
 - HCI commands go as class requests on the control endpoint (bmRequestType
   20h, request 0, value 0, index 0).
@@ -281,6 +282,87 @@ for where the controller has LL privacy or extended advertising, long
 term key requests, the controller's P-256 key and DH key), and a
 hardware error (the vendor's part, then close and open).
 
+## Voice links and the hands-free audio gateway
+
+A headset's microphone is a sound input (`/dev/audioinN`, registered
+when the Bluetooth stack starts): while something records from it, the
+headset's voice link is open and what it sends arrives at 48 kHz
+stereo. Our side is the Hands-Free Profile 1.7's audio gateway (the
+phone's role), the role whose links carry the headset's microphone;
+the Headset Profile's gateway is the fallback for headsets without HFP.
+There are no calls: the link carries the microphone (and our silence)
+for recording.
+
+- **Profile connection** (`Bluetooth.HandsFree`): connecting an audio
+  device looks up its hands-free record (SDP, class 111Eh, its RFCOMM
+  channel and features; 1108h for the headset profile) and opens an
+  RFCOMM channel to it; a headset may instead open one to our gateway
+  record (`Bluetooth.SdpServer`: classes 111Fh and 1203h, HFP 1.7 on
+  RFCOMM channel 1, network 0, supported features with wideband speech
+  when the controller has it). If both happen, theirs is kept.
+- **RFCOMM** (`Bluetooth.Rfcomm`, frames in `Bluetooth.RfcommFrames`):
+  the session on L2CAP PSM 3 (SABM/UA on DLCI 0), PN with Linux's
+  defaults (frame 127, credit based flow control with 7 credits,
+  priority 7), SABM/UA for the channel, MSC both ways (RTC, RTR, DV),
+  RPN/RLS/Test/flow control answered, NSC for the rest, DISC/DM; the
+  direction bit and C/R as Linux's core.c; more credits given when two
+  or fewer are left.
+- **AT dialogue** (`Bluetooth.HandsFreeAt`, pure): AT+BRSF (our
+  features: codec negotiation when wideband speech is possible),
+  AT+BAC, AT+CIND=?/? (service, call, callsetup, callheld, signal,
+  roam, battchg), AT+CMER (the service level connection is up; no
+  three-way calling), AT+CHLD=?, AT+BIND, then +BCS/AT+BCS for the codec
+  (mSBC when both have it, else CVSD), AT+BCC, AT+VGS/VGM, AT+CKPD (the
+  headset profile's button), the harmless ones answered OK; AT+NREC,
+  calls and voice recognition ERROR.
+- **Voice link** (`Bluetooth.Sco`, rules in `Bluetooth.ScoRules`, both
+  as Linux's hci_conn.c/hci_event.c/sco.c): Enhanced Setup Synchronous
+  Connection (043Dh) when the controller lists it, else Setup
+  Synchronous Connection (0428h); parameter tables esco_param_cvsd (S3,
+  S2, S1, D1, D0) with an eSCO capable headset, sco_param_cvsd (D1, D0)
+  without, esco_param_msbc (T2, T1) for mSBC, entries needing 2-EV3
+  skipped when the headset has no EDR eSCO 2M (read with Read Remote
+  Features when the link came up), the next entry after the statuses
+  Linux retries (0Dh, 10h, 11h, 1Ah, 1Ch, 1Eh, 1Fh, 20h); transparent
+  data for mSBC (coding format 03h, 60-byte frames), CVSD in the air
+  with 16-bit PCM to the host otherwise. A headset's own request is
+  accepted with sco_conn_defer_accept's values once the service level
+  connection is up, rejected (0Fh) otherwise. A failed mSBC link is
+  negotiated again as CVSD.
+- **USB** (`Drivers.BluetoothUsbSco`, rules in
+  `Drivers.BluetoothUsbIsochronous`, as btusb): the isochronous
+  interface's alternate setting from the links (CVSD with 16-bit
+  samples 2, 4, 5 for one, two, three links; transparent alternate 6,
+  else 1); SET_INTERFACE, then its isochronous IN and OUT endpoints as
+  two xHCI streams. IN: twenty frames queued, SCO packets put together
+  from them, a header with no link's handle dropping the rest of the
+  frame. OUT: a packet in frames of the endpoint's size, or on
+  alternate 6 after six or seven empty frames in turn (7.5 ms).
+- **Speech** (`Bluetooth.SpeechStream`, `Bluetooth.MsbcDecoder`, the
+  mSBC mode of `Bluetooth.Sbc`): mSBC frames (AD 00 00 header, 57
+  bytes, 16 kHz) inside the H2 header (01h, 08h/38h/C8h/F8h) found
+  however the SCO packets cut them, decoded in integers; CVSD links
+  carry 16-bit samples at 8 kHz; both brought to 48 kHz by linear
+  interpolation. Each SCO packet received is answered by one of the
+  same length (encoded silence), the pacing a phone gives.
+
+Log lines (a headset recorded from):
+
+```
+[bluetooth] hands-free 'Headset': service level connection up, CVSD and mSBC
+[bluetooth] Port 1-10: SCO on isochronous alternate setting 6
+[bluetooth] eSCO link up, air mode 0003
+[bluetooth] hands-free 'Headset': microphone on, mSBC (16 kHz)
+[bluetooth] hands-free 'Headset': microphone off
+```
+
+Differences from Linux kept on purpose: the gateway is ours (in Linux
+it is PipeWire's or oFono's in user space, over the same kernel
+socket rules); the outgoing packets are silence (nothing plays to the
+headset over the voice link; A2DP plays); no wideband speech over
+alternate 3 (Realtek only in Linux); no synchronous flow control
+(Linux's default too).
+
 ## Linux parity audit (Intel over USB, HCI init)
 
 Compared value by value with Linux 6.18's btusb.c, btintel.c,
@@ -327,6 +409,8 @@ rules for the AX210 (8087:0032, TLV variant 17h) and the AX201
 | Missing reads/writes | many | voice setting, IAC, CA timeout, stored link keys, page scan, err data reporting, codecs, pairing opts, MWS, sync train, RPA timeout, lists, data lengths, PHYs, host feature, MSFT |
 | Powering on | unconditional writes | only where they differ (SSP/SC, LE host, scan, class), address resolution, name, EIR |
 | LE connection events | legacy only | LE Enhanced Connection Complete handled |
+| Remote features | not read | Read Remote Supported Features on each ACL link (hci_conn_complete_evt) |
+| Voice links | refused; SCO interface only claimed | sco.c/hci_conn.c setup, accept and retry rules; btusb's alternate settings and isochronous framing |
 
 Kept different, on purpose: the Intel ROM parts (variants 07h/08h,
 Wilkins/Stone Peak) are not supported; diagnostics (FC43) are never
@@ -564,7 +648,12 @@ lengths and round trips through its own decoder at 48 and 44.1 kHz,
 and AX201 (USB table and flags, routing, names, builds, DSBR, PPAG, SAR,
 DSM payloads, Intel Reset bytes, event mask, vendor event lengths) and
 hci_sync's command sequence against a made-up controller (order,
-values, nothing unlisted).
+values, nothing unlisted), and the voice links: RFCOMM frames (FCS of
+the TS 07.10 examples, credits, PN), the hands-free AT dialogue, our
+gateway record, Linux's eSCO tables and command bytes, btusb's
+alternate settings, SCO reassembly and transmit frames, mSBC (a round
+trip through our decoder at about 38 dB), the H2 stream and the
+resampling.
 
 No emulator has a Bluetooth controller (QEMU dropped its usb-bt-dongle),
 so the stack itself runs only on real machines: the log lines above
@@ -573,8 +662,9 @@ and the GE76 (AX201 as 8087:0026, `ibt-0040-4150`).
 
 Left for later:
 
-- SCO/eSCO and the hands-free and headset profiles (isochronous USB
-  transfers first);
+- calls over the hands-free profile (the gateway only records), our
+  audio to the headset over the voice link, HFP's HF indicators and
+  echo cancelling;
 - file transfer (OBEX), AVRCP (media keys, absolute volume), PAN;
 - resampling for sinks without 48 kHz, AAC and other codecs;
 - the peripheral role and advertising (our GATT server is a stub);

@@ -68,6 +68,9 @@ uses
   Bluetooth.Sdp,
   Bluetooth.HidHost,
   Bluetooth.Audio,
+  Bluetooth.Rfcomm,
+  Bluetooth.Sco,
+  Bluetooth.HandsFree,
   Bluetooth.Discovery,
   Bluetooth.Profiles,
   Bluetooth.UserEvents,
@@ -89,8 +92,10 @@ begin
   StackStarted := True;
   InitializeBluetoothUserEvents;
   StartSdpServer;
+  StartRfcomm;
   StartHidHost;
   StartBluetoothAudio;
+  StartHandsFree;
   CreateBluetoothDevice;
 end;
 
@@ -185,7 +190,9 @@ begin
     if Packet^.Kind = HciEventPacket then
       HandleHciEvent(Controller, @Packet^.Data[0], Packet^.Length)
     else if Packet^.Kind = HciAclPacket then
-      HandleAclPacket(@Packet^.Data[0], Packet^.Length);
+      HandleAclPacket(@Packet^.Data[0], Packet^.Length)
+    else if Packet^.Kind = HciScoPacket then
+      HandleScoPacket(@Packet^.Data[0], Packet^.Length);
     Inc(Count);
   end;
   CheckCommandTimeout(Controller);
@@ -194,6 +201,7 @@ begin
   CheckScan;
   CheckConnectAttempt;
   Playing := ServiceBluetoothAudio;
+  ServiceHandsFree;
   SendQueuedCommands(Controller);
   SendQueuedAcl(Controller);
   ReleaseMutex(Controller^.Lock);

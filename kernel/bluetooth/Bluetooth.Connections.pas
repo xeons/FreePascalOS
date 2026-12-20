@@ -83,6 +83,12 @@ type
     SdpQuery: Pointer;
     ConnectedTime: QWord;
     RemoteIoCapability: Byte;
+    { Read Remote Supported Features (page 0), read when the link came
+      up as Linux does. }
+    RemoteFeatures: array[0..7] of Byte;
+    HasRemoteFeatures: Boolean;
+    { The hands-free audio gateway on this link (Bluetooth.HandsFree). }
+    HandsFree: Pointer;
     RemoteAuthentication: Byte;
   end;
 
@@ -121,6 +127,9 @@ uses
   Bluetooth.Gatt,
   Bluetooth.HidHost,
   Bluetooth.Audio,
+  Bluetooth.Sco,
+  Bluetooth.Rfcomm,
+  Bluetooth.HandsFree,
   Bluetooth.Sdp,
   Bluetooth.UserEvents,
   Debug.Output;
@@ -220,6 +229,9 @@ var
 begin
   Controller := BluetoothController;
   StopAudioOnConnection(Connection);
+  StopHandsFreeOnConnection(Connection);
+  StopScoOnConnection(Connection);
+  StopRfcommOnConnection(Connection);
   StopHidOnConnection(Connection);
   StopGattOnConnection(Connection);
   StopSmpOnConnection(Connection);

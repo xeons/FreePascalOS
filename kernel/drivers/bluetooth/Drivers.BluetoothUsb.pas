@@ -21,8 +21,7 @@
   transport, volume 4 part B): interface 0 of class E0h/01h/01h has an
   interrupt IN endpoint for HCI events, and a bulk IN and a bulk OUT
   endpoint for ACL data; interface 1's isochronous endpoints carry SCO
-  audio (voice calls), which is not driven (the xHCI driver has no
-  isochronous IN), so the interface is only claimed.
+  audio (Drivers.BluetoothUsbSco: btusb's alternate settings).
 
   HCI commands go in class requests to the device (bmRequestType 20h,
   bRequest 0); ACL packets on the bulk OUT endpoint. What comes in is a
@@ -68,6 +67,7 @@ uses
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
   Drivers.BluetoothUsbFrames,
+  Drivers.BluetoothUsbSco,
   Bluetooth.Packets,
   Bluetooth.Definitions,
   Bluetooth.Controller,
@@ -107,6 +107,7 @@ type
     { A copy for the bulk OUT transfer (the sender's buffer is the
       controller's, but the transfer may not use it directly). }
     OutBuffer: array[0..1031] of Byte;
+    Sco: TUsbSco;
   end;
 
 function IntelProductName(Product: Word): PChar;
@@ -204,6 +205,16 @@ var
 begin
   Transport := PUsbBluetooth(Context);
   Result := not Transport^.Usb^.IsGone and SendBulk(Transport, Packet, Length);
+end;
+
+function SendSco(Context: Pointer; Packet: PByte; Length: LongWord): Boolean;
+begin
+  Result := UsbSendSco(PUsbBluetooth(Context)^.Sco, Packet, Length);
+end;
+
+procedure ScoLinksChanged(Context: Pointer; Count: Integer; AirMode: Byte; VoiceSetting: Word; Handles: PWord);
+begin
+  UsbScoLinksChanged(PUsbBluetooth(Context)^.Sco, Count, AirMode, VoiceSetting, Handles);
 end;
 
 procedure SetBootloaderMode(Context: Pointer; Enabled: Boolean);
@@ -312,6 +323,7 @@ var
   Flags: LongWord;
   Match: TUsbBluetoothMatch;
   Index: Integer;
+  HasIsochronous: Boolean;
 begin
   Result := False;
   Vendor := Usb^.DeviceDescriptor[8] or (Word(Usb^.DeviceDescriptor[9]) shl 8);
@@ -360,6 +372,8 @@ begin
   Routines.SendAcl := @SendAcl;
   Routines.SetBootloaderMode := @SetBootloaderMode;
   Routines.Reset := @ResetController;
+  Routines.SendSco := @SendSco;
+  Routines.ScoLinksChanged := @ScoLinksChanged;
   Routines.Context := Transport;
   Controller := CreateBluetoothController(Routines, Vendor, Product, Name);
   if Controller = nil then
@@ -376,10 +390,12 @@ begin
     Exit;
   end;
   Result := True;
+  HasIsochronous := False;
   if (Flags and IntelUsbBrokenIsochronous) = 0 then
     for Index := 0 to Usb^.Interfaces.InterfaceCount - 1 do
       if Usb^.Interfaces.Interfaces[Index].Number = UsbInterface^.Number + 1 then
-        UsbClaimInterface(Usb, UsbInterface^.Number + 1);
+        HasIsochronous := UsbClaimInterface(Usb, UsbInterface^.Number + 1);
+  InitializeUsbSco(Transport^.Sco, Usb, Controller, UsbInterface^.Number + 1, HasIsochronous);
   WriteFound(Usb, Transport, Name, Vendor, Product);
   UsbAddResumeHandler(Usb, @ResumeBluetooth, Transport);
   UsbAddRemovalHandler(Usb, @RemoveBluetooth, Transport);

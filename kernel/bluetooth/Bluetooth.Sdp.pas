@@ -38,10 +38,14 @@ type
   { The query finished; Found if the device's record had what was
     asked for (the descriptor is then the device's). }
   TSdpQueryDone = procedure(Connection: PConnection; Found: Boolean);
+  { A service's RFCOMM server channel and supported features. }
+  TSdpChannelDone = procedure(Connection: PConnection; Found: Boolean; Channel: Byte; Features: Word);
 
 procedure StartSdpServer;
 { Asks the device for its HID report descriptor. }
 function QueryHidDescriptor(Connection: PConnection; Done: TSdpQueryDone): Boolean;
+{ Asks the device for the RFCOMM channel of its record of class Uuid. }
+function QueryRfcommService(Connection: PConnection; Uuid: Word; Done: TSdpChannelDone): Boolean;
 procedure StopSdpOnConnection(Connection: PConnection);
 
 implementation
@@ -55,6 +59,7 @@ uses
   Bluetooth.Devices,
   Bluetooth.L2cap,
   Bluetooth.SdpElements,
+  Bluetooth.SdpServer,
   Debug.Output;
 
 const
@@ -66,6 +71,9 @@ type
     Connection: PConnection;
     Channel: PL2capChannel;
     Done: TSdpQueryDone;
+    ChannelDone: TSdpChannelDone;
+    Uuid: Word;
+    First, Last: Word;
     Transaction: Word;
     Received: LongWord;
     Buffer: array[0..QueryCapacity - 1] of Byte;
@@ -112,8 +120,8 @@ var
 begin
   Inc(Query^.Transaction);
   StartWriter(Writer, @Request[0], SizeOf(Request));
-  BuildSdpSearchAttributeRequest(Writer, Query^.Transaction, UuidHumanInterface, $0200, $0210, 1000, Continuation,
-    ContinuationLength);
+  BuildSdpSearchAttributeRequest(Writer, Query^.Transaction, Query^.Uuid, Query^.First, Query^.Last, 1000,
+    Continuation, ContinuationLength);
   SendOnChannel(Query^.Channel, @Request[0], Writer.Length);
 end;
 
@@ -121,9 +129,17 @@ procedure FinishQuery(Query: PSdpQuery; Found: Boolean);
 var
   Connection: PConnection;
   Done: TSdpQueryDone;
+  ChannelDone: TSdpChannelDone;
+  Channel: Byte;
+  Features: Word;
 begin
   Connection := Query^.Connection;
   Done := Query^.Done;
+  ChannelDone := Query^.ChannelDone;
+  Channel := 0;
+  Features := 0;
+  if Found and Assigned(ChannelDone) then
+    Found := FindSdpRfcommChannel(@Query^.Buffer[0], Query^.Received, Channel, Features);
   Connection^.SdpQuery := nil;
   if Query^.Channel <> nil then
   begin
@@ -133,6 +149,8 @@ begin
   FreeKernelMemory(Query);
   if Assigned(Done) then
     Done(Connection, Found);
+  if Assigned(ChannelDone) then
+    ChannelDone(Connection, Found, Channel, Features);
 end;
 
 procedure ClientOpened(Channel: PL2capChannel);
@@ -166,6 +184,11 @@ begin
     SendQueryRequest(Query, Continuation, ContinuationLength);
     Exit;
   end;
+  if Assigned(Query^.ChannelDone) then
+  begin
+    FinishQuery(Query, True);
+    Exit;
+  end;
   Device := Query^.Connection^.Device;
   if (Device <> nil) and FindSdpHidDescriptor(@Query^.Buffer[0], Query^.Received, Descriptor, DescriptorLength) then
   begin
@@ -195,7 +218,8 @@ begin
   FinishQuery(Query, False);
 end;
 
-function QueryHidDescriptor(Connection: PConnection; Done: TSdpQueryDone): Boolean;
+function StartQuery(Connection: PConnection; Uuid, First, Last: Word; Done: TSdpQueryDone;
+  ChannelDone: TSdpChannelDone): Boolean;
 var
   Query: PSdpQuery;
 begin
@@ -210,6 +234,10 @@ begin
     Exit;
   Query^.Connection := Connection;
   Query^.Done := Done;
+  Query^.ChannelDone := ChannelDone;
+  Query^.Uuid := Uuid;
+  Query^.First := First;
+  Query^.Last := Last;
   Connection^.SdpQuery := Query;
   Query^.Channel := OpenL2capChannel(Connection, PsmSdp, @ClientHandlers, Query);
   if Query^.Channel = nil then
@@ -219,6 +247,16 @@ begin
     Exit;
   end;
   Result := True;
+end;
+
+function QueryHidDescriptor(Connection: PConnection; Done: TSdpQueryDone): Boolean;
+begin
+  Result := StartQuery(Connection, UuidHumanInterface, $0200, $0210, Done, nil);
+end;
+
+function QueryRfcommService(Connection: PConnection; Uuid: Word; Done: TSdpChannelDone): Boolean;
+begin
+  Result := StartQuery(Connection, Uuid, AttributeProtocolDescriptorList, AttributeSupportedFeatures, nil, Done);
 end;
 
 procedure StopSdpOnConnection(Connection: PConnection);
