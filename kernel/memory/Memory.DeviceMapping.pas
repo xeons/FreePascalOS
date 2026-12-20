@@ -36,7 +36,16 @@ uses
   need not be page aligned. Returns nil if address space ran out. }
 function MapDeviceMemory(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
 
-{ Undoes MapDeviceMemory. Pass the same size that was mapped. }
+{ The same, write-combining: for a framebuffer, whose writes are
+  gathered into bursts. Through the physical memory window, or with the
+  memory type the firmware gives the range (an MTRR makes a graphics
+  card's memory uncached), a framebuffer is written a few hundred
+  megabytes a second at best; write-combining lets the processor write
+  it at the bus's speed. }
+function MapDeviceMemoryWriteCombined(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
+
+{ Undoes MapDeviceMemory and MapDeviceMemoryWriteCombined. Pass the
+  same size that was mapped. }
 procedure UnmapDeviceMemory(Address: Pointer; SizeInBytes: QWord);
 
 implementation
@@ -64,7 +73,7 @@ begin
   end;
 end;
 
-function MapDeviceMemory(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
+function MapDeviceRange(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord; Attributes: LongWord): Pointer;
 var
   FirstPage: TPhysicalAddress;
   OffsetInPage: QWord;
@@ -87,7 +96,7 @@ begin
   while PageIndex < PageCount do
   begin
     if not MapKernelPage(VirtualStart + PageIndex * PageSize, FirstPage + PageIndex * PageSize,
-      MappingWritable or MappingUncached) then
+      Attributes) then
     begin
       UnmapPages(VirtualStart, PageIndex);
       FreeVirtualRange(VirtualStart, PageCount);
@@ -97,6 +106,16 @@ begin
   end;
 
   Result := Pointer(VirtualStart + OffsetInPage);
+end;
+
+function MapDeviceMemory(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
+begin
+  Result := MapDeviceRange(PhysicalAddress, SizeInBytes, MappingWritable or MappingUncached);
+end;
+
+function MapDeviceMemoryWriteCombined(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
+begin
+  Result := MapDeviceRange(PhysicalAddress, SizeInBytes, MappingWritable or MappingWriteCombining or MappingDevice);
 end;
 
 procedure UnmapDeviceMemory(Address: Pointer; SizeInBytes: QWord);

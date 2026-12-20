@@ -68,6 +68,7 @@ uses
   Memory.Arch.PageTables,
   Memory.VirtualRanges,
   Memory.KernelHeap,
+  Memory.DeviceMapping,
   Hal.Platform,
   Kernel.Arch.Cpu,
   Kernel.Arch.PriorityLevel,
@@ -245,6 +246,22 @@ begin
   DebugEndMessage;
 end;
 
+{ The console's framebuffer mapped again write-combined: through the
+  physical memory window it has the memory type the firmware set (on
+  the Framework Laptop 16, whose framebuffer is in the discrete GPU's
+  memory, uncached: every log line's scroll rewrote 16 MiB in 52 ms,
+  with the log lock held at the highest level, so a boot spent most of
+  its time drawing and kept interrupts out for as long). }
+procedure MapConsoleWriteCombined(PhysicalBase: QWord);
+var
+  Bytes: QWord;
+begin
+  Bytes := ConsoleFramebufferBytes;
+  if (Bytes = 0) or (PhysicalBase = 0) then
+    Exit;
+  MoveConsoleFramebuffer(MapDeviceMemoryWriteCombined(PhysicalBase, Bytes));
+end;
+
 procedure InitializeMemoryManagement(BootInformation: PBootInformation);
 begin
   InitializePhysicalMemory(BootInformation^);
@@ -255,6 +272,7 @@ begin
   { The console scrolls in ordinary memory from now on. }
   if FramebufferShadowSize > 0 then
     StartFramebufferShadow(PLongWord(AllocateKernelMemory(FramebufferShadowSize)));
+  MapConsoleWriteCombined(BootInformation^.Framebuffer.PhysicalBase);
   WritePhysicalMemorySummary;
 end;
 

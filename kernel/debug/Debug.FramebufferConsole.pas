@@ -101,6 +101,13 @@ function ConsoleDrawingIsSuspended: Boolean;
 procedure SetConsoleModeRestorer(Restorer: TConsoleModeRestorer);
 { The bytes of a shadow for this framebuffer; 0 without a console. }
 function FramebufferShadowSize: QWord;
+{ The framebuffer's size in bytes (0 without a console), for mapping it
+  again. }
+function ConsoleFramebufferBytes: QWord;
+{ The console writes the framebuffer at NewBase from now on: the same
+  memory mapped again (write-combined, Kernel.Startup), as the window
+  the loader gave is uncached on some machines. Phase 0, one processor. }
+procedure MoveConsoleFramebuffer(NewBase: Pointer);
 
 implementation
 
@@ -304,6 +311,19 @@ begin
   ConsoleClearScreen;
 end;
 
+function ConsoleFramebufferBytes: QWord;
+begin
+  if not Console.IsAvailable then
+    Exit(0);
+  Result := QWord(Console.PixelsPerScanLine) * Console.HeightInPixels * Console.BytesPerPixel;
+end;
+
+procedure MoveConsoleFramebuffer(NewBase: Pointer);
+begin
+  if NewBase <> nil then
+    Console.Pixels := PByte(NewBase);
+end;
+
 function FramebufferShadowSize: QWord;
 begin
   if not Console.IsAvailable then
@@ -452,38 +472,55 @@ begin
     (LastColumn - FirstColumn + 1) * ConsoleFontWidth, ConsoleFontHeight, Console.BackgroundPixel);
 end;
 
-procedure ScrollUpOneRow;
+{ Moves the text up Count rows (fewer than the console has) and clears
+  the rows freed at the bottom. }
+procedure ScrollUpRows(Count: LongWord);
 var
   TextAreaTop: LongWord;
   ScanLinesToMove: LongWord;
+  ScanLinesMovedBy: LongWord;
   PixelRow: LongWord;
 begin
   TextAreaTop := ConsoleMargin;
-  ScanLinesToMove := (Console.Rows - 1) * ConsoleFontHeight;
+  ScanLinesMovedBy := Count * ConsoleFontHeight;
+  ScanLinesToMove := (Console.Rows - Count) * ConsoleFontHeight;
   if Console.Shadow <> nil then
   begin
     { Moved in ordinary memory, then written out: video memory is slow to
       read. }
-    MoveMemory(ShadowLineAddress(TextAreaTop), ShadowLineAddress(TextAreaTop + ConsoleFontHeight),
+    MoveMemory(ShadowLineAddress(TextAreaTop), ShadowLineAddress(TextAreaTop + ScanLinesMovedBy),
       QWord(ScanLinesToMove) * Console.WidthInPixels * SizeOf(LongWord));
-    if not Console.DrawingSuspended then
+    if not Console.DrawingSuspended and (ScanLinesToMove > 0) then
       for PixelRow := TextAreaTop to TextAreaTop + ScanLinesToMove - 1 do
         WriteScanLine(PixelRow, 0, ShadowLineAddress(PixelRow), Console.WidthInPixels);
   end
   else if not Console.DrawingSuspended then
-    MoveMemory(ScanLineAddress(TextAreaTop), ScanLineAddress(TextAreaTop + ConsoleFontHeight),
+    MoveMemory(ScanLineAddress(TextAreaTop), ScanLineAddress(TextAreaTop + ScanLinesMovedBy),
       QWord(ScanLinesToMove) * Console.PixelsPerScanLine * Console.BytesPerPixel);
   FillRectangle(0, TextAreaTop + ScanLinesToMove, Console.WidthInPixels,
-    ConsoleFontHeight, Console.BackgroundPixel);
+    ScanLinesMovedBy, Console.BackgroundPixel);
 end;
 
 procedure AdvanceToNextLine;
+const
+  ScrollFraction = 4;
+var
+  Rows: LongWord;
 begin
   Console.CursorColumn := 0;
   if Console.CursorRow + 1 < Console.Rows then
     Inc(Console.CursorRow)
   else
-    ScrollUpOneRow;
+  begin
+    { A quarter of the screen at a time: every scroll writes the whole
+      framebuffer out, and a line at a time made each log line cost a
+      full screen (16 MiB at 2560x1600), with the log lock held. }
+    Rows := Console.Rows div ScrollFraction;
+    if Rows < 1 then
+      Rows := 1;
+    ScrollUpRows(Rows);
+    Console.CursorRow := Console.Rows - Rows;
+  end;
 end;
 
 procedure PutCodePoint(CodePoint: LongWord);

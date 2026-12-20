@@ -408,6 +408,14 @@ carries out the escape sequences programs use (cursor movement and
 positioning, erasing in a line or the screen, colours). Once the kernel
 heap is up it keeps a copy of the screen in memory: every pixel goes to
 both, and scrolling moves the copy and writes the framebuffer, never
-reading video memory. The input test checks UTF-8 text and a colour,
+reading video memory. At the same point the framebuffer is mapped again
+write-combined (Memory.DeviceMapping.MapDeviceMemoryWriteCombined): the
+physical memory window has the firmware's memory type, uncached for a
+graphics card's memory (the Framework Laptop 16's framebuffer is in its
+discrete GPU), where a scroll of a 2560x1600 screen took 52 ms. When
+the text reaches the bottom it scrolls up a quarter of the screen at
+once, so a full rewrite of the framebuffer comes every quarter screen
+of lines rather than with each (the log lock is held at the highest
+level while a line is drawn). The input test checks UTF-8 text and a colour,
 pixel by pixel against the font, in a screen dump taken after
 scrolling.
