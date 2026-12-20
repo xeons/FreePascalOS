@@ -403,9 +403,13 @@ end;
 
 procedure ReleaseSurface(Window: TServerWindow);
 begin
-  if Window.Surface.Pixels <> nil then
-    UnmapSection(Window.Surface.Pixels);
+  if Window.SurfaceMapping <> nil then
+    UnmapSection(Window.SurfaceMapping);
+  Window.SurfaceMapping := nil;
   Window.Surface.Pixels := nil;
+  Window.SurfaceBuffers[0].Pixels := nil;
+  Window.SurfaceBuffers[1].Pixels := nil;
+  Window.SurfaceBufferCount := 0;
   if Window.Section >= 0 then
     CloseHandle(Window.Section);
   Window.Section := -1;

@@ -30,8 +30,9 @@
 
   Composing happens in ordinary memory (reading video memory is slow,
   and a half drawn picture never shows); Server.Presentation copies the
-  parts that changed to the screen's framebuffer, with the pointer over
-  them when the device does not draw it.
+  parts that changed to the screen's framebuffer once a frame is
+  complete, with the pointer over them when the device does not draw
+  it.
 }
 unit Server.Screen;
 
@@ -78,6 +79,10 @@ type
       its image (straight alpha; not this record's). }
     SoftwareCursorPlace: TRectangle;
     SoftwareCursorImage: TSurface;
+    { What the back buffer (and the pointer over it) has that the
+      framebuffer does not show yet, in desktop pixels: put on the
+      screen at once when the frame is complete (Server.Presentation). }
+    Unpresented: TRegion;
     { The device's own cursor (Server.PointerPresenting): whether it shows,
       the picture it was given (its CursorPictureKey, 0: none yet) and the
       hotspot's place in the screen's pixels. }
@@ -117,6 +122,7 @@ var
   Screen: PScreen;
 begin
   Screen := @Screens[ScreenCount];
+  Finalize(Screen^);
   FillChar(Screen^, SizeOf(Screen^), 0);
   Screen^.Number := Number;
   Result := OpenDisplay(Screen^.Device, Number);

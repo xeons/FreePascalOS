@@ -38,6 +38,15 @@
   the rectangle it changed; the server puts it on the screen. The frame
   around it (title bar, borders, buttons) is the server's.
 
+  The server reads a surface whenever it composes, which may be while
+  the program draws. So a section may hold two surfaces, one after the
+  other (Value SurfaceBufferPair with the surface): the server shows the
+  first, and the program draws in the other and names it in
+  RequestDamage, which shows it whole from then on - nothing half drawn
+  is ever shown. The server answers EventSurfaceReleased: from then on it
+  no longer reads the buffer that was shown before, which the program
+  may draw in again (bringing it up to date with what it drew since).
+
   Positions on the screen are in logical units (1/96 inch), turned into
   pixels with the scale (LogicalToPixels); sizes of surfaces and
   positions within a window are in pixels, which is what is drawn.
@@ -149,8 +158,10 @@ const
   { Left, Top: where (logical units, the client area's top left);
     SurfaceWidth, SurfaceHeight: the client area's size in pixels; Flags:
     Window*; Text: the title; Code: the window that owns it (0: none),
-    which it stays above. Handle: the surface's section. Answered by
-    EventWindowCreated (Window: its number). It starts hidden. }
+    which it stays above. Handle: the surface's section; Value:
+    SurfaceBufferPair if it holds two surfaces (the first is shown), else
+    0. Answered by EventWindowCreated (Window: its number). It starts
+    hidden. }
   RequestCreateWindow = 2;
   RequestDestroyWindow = 3;
   { Value: 1 to show (and activate, unless WindowNoActivate), 0 to hide. }
@@ -160,9 +171,13 @@ const
   { Text: the new title. }
   RequestSetTitle = 6;
   { SurfaceWidth, SurfaceHeight: a new surface for the window (after
-    EventResized). Handle: its section. }
+    EventResized). Handle: its section; Value: SurfaceBufferPair if it
+    holds two surfaces (the first is shown), else 0. }
   RequestSetSurface = 7;
-  { Left, Top, Width, Height: what changed, in surface pixels. }
+  { Left, Top, Width, Height: what changed, in surface pixels. With a
+    pair of surfaces: Value, the one to show from now on (0 or 1), whole;
+    Code, a number the program counts up, answered by
+    EventSurfaceReleased. }
   RequestDamage = 8;
   { Brings the window to the front and gives it the keyboard. }
   RequestActivate = 9;
@@ -721,6 +736,15 @@ const
     Code: how many mice (and other external pointing devices) are
     connected. }
   EventTouchpadSettings = 161;
+  { The answer to RequestDamage naming a surface of a pair. Code: the
+    request's number: the server has shown the surface it named, and
+    no longer reads the other one of any window of the program for
+    requests up to that number. }
+  EventSurfaceReleased = 162;
+
+  { RequestCreateWindow's and RequestSetSurface's Value: the section
+    holds two surfaces, one after the other. }
+  SurfaceBufferPair = 2;
 
   { EventWheel's Code. }
   WheelVertical = 0;

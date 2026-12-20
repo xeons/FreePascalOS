@@ -48,6 +48,12 @@
   program is waiting for, so a program pasting what it offered itself,
   or waiting for another reply meanwhile, never keeps the server (and
   the program asking) waiting.
+
+  EventSurfaceReleased is taken here too, whenever it arrives: it only
+  counts how far the server has come through the program's requests
+  that showed a surface of a pair (SurfaceRequestAnswered), which
+  Windowing.SurfacePairs waits for (WaitForSurfaceRelease) before
+  drawing in the surface that was shown until then.
 }
 unit Windowing.Connection;
 
@@ -99,6 +105,13 @@ function NextEvent(out Message: TWindowMessage): Boolean;
 function TakeMessageHandle(var Message: TWindowMessage): Int64;
 { True once the server is gone. }
 function ConnectionBroken: Boolean;
+{ Whether the server has carried out the request numbered Number that
+  showed a surface of a pair (EventSurfaceReleased). }
+function SurfaceRequestAnswered(Number: LongWord): Boolean;
+{ Waits, keeping the other events, until SurfaceRequestAnswered(Number)
+  or Timeout milliseconds have gone by; False on a timeout or a broken
+  connection. }
+function WaitForSurfaceRelease(Number: LongWord; Timeout: Int64): Boolean;
 { Takes the first display's size, DPI and scale from EventScaleChanged
   for window 0. }
 procedure TakeScaleChange(const Message: TWindowMessage);
@@ -109,6 +122,7 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Sys.Kernel,
   Sys.Objects,
   Sys.Processes,
   Windowing.ThemeSettings;
@@ -125,6 +139,9 @@ var
   { Handles that came with messages, until taken: a message's Reserved
     is its place here plus one. }
   ReceivedHandles: array of Int64;
+  { The number of the last request showing a surface of a pair the
+    server answered (EventSurfaceReleased). }
+  SurfaceRequestsAnswered: LongWord;
 
 { Whether a handle coming with a message of Kind is kept for the program. }
 function KeepsHandle(Kind: LongWord): Boolean;
@@ -223,6 +240,13 @@ begin
       DataRenderHandler(Message);
       Continue;
     end;
+    { Counted, never kept: the server answers them in order. }
+    if Result and (Message.Kind = EventSurfaceReleased) then
+    begin
+      if LongInt(Message.Code - SurfaceRequestsAnswered) > 0 then
+        SurfaceRequestsAnswered := Message.Code;
+      Continue;
+    end;
     Exit;
   until False;
 end;
@@ -243,6 +267,30 @@ begin
   if DisplayChannel < 0 then
     Exit(False);
   Result := ReceiveOne(Message);
+end;
+
+function SurfaceRequestAnswered(Number: LongWord): Boolean;
+begin
+  Result := LongInt(SurfaceRequestsAnswered - Number) >= 0;
+end;
+
+function WaitForSurfaceRelease(Number: LongWord; Timeout: Int64): Boolean;
+var
+  Message: TWindowMessage;
+  GiveUpAt: Int64;
+  Left: Int64;
+begin
+  GiveUpAt := KernelGetTime(TimeUptimeMilliseconds) + Timeout;
+  repeat
+    while not SurfaceRequestAnswered(Number) and ReceiveOne(Message) do
+      Keep(Message);
+    if SurfaceRequestAnswered(Number) then
+      Exit(True);
+    Left := GiveUpAt - KernelGetTime(TimeUptimeMilliseconds);
+    if Broken or (DisplayChannel < 0) or (Left <= 0) then
+      Exit(False);
+    WaitForHandle(DisplayChannel, Left);
+  until False;
 end;
 
 function WaitForEvent(Kind: LongWord; Timeout: Int64; out Message: TWindowMessage): Boolean;

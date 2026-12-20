@@ -34,9 +34,11 @@
   what is drawn. Scaled and Unscaled convert.
 
   Invalidate marks what needs painting; the message loop paints it
-  before waiting again, then tells the server what changed. A new size
-  from the server gets a new surface: painted whole before the server
-  sees it, so nothing half drawn shows.
+  before waiting again, then tells the server what changed. A window
+  has a pair of surfaces (Windowing.SurfacePairs): it paints in the one
+  the server does not show and then shows it whole, so nothing half
+  drawn shows, however often it paints. A new size from the server gets
+  a new pair: painted whole before the server sees it.
 
   A window may have an owner, another window of the program (a dialog's
   is the window it asks for): the server keeps it above its owner. The
@@ -119,7 +121,8 @@ uses
   Windowing.Messages,
   Windowing.DragAndDrop,
   Windowing.WindowGeometry,
-  Windowing.WindowIcons;
+  Windowing.WindowIcons,
+  Windowing.SurfacePairs;
 
 type
   TWindow = class;
@@ -135,7 +138,9 @@ type
     FFlags: LongWord;
     FTitle: string;
     FIconName: string;
-    FSection: Int64;
+    { Its pair of surfaces (Windowing.SurfacePairs), and the one drawn
+      in. }
+    FSurfaces: TSurfacePair;
     FSurface: TSurface;
     FInvalid: TRegion;
     FVisible: Boolean;
@@ -161,8 +166,8 @@ type
     procedure SetStayOnTop(Value: Boolean);
     function GetShownOnTaskbar: Boolean;
     procedure SetShownOnTaskbar(Value: Boolean);
-    function CreateSurface(Width, Height: LongInt; out Section: Int64; out Surface: TSurface): Boolean;
     procedure ReleaseSurface;
+    function GetSurface: TSurface;
     procedure TakeNewSize(Width, Height: LongInt; ScaleWasChanged: Boolean);
     procedure TakeNewScale(NewScale, NewDpi: LongWord);
     procedure SetTitle(const Value: string);
@@ -321,7 +326,10 @@ type
     { The icon theme's name for its icon (app-text-editor), '' for none
       (it shows its owner's); setting it replaces pictures given. }
     property IconName: string read FIconName write SetIconName;
-    property Surface: TSurface read FSurface;
+    { The surface painted in: the newest picture of the client area.
+      What is drawn in it outside painting shows with the next paint
+      (Invalidate, PaintNow), never before. }
+    property Surface: TSurface read GetSurface;
     { The client area in pixels, and in logical units. }
     property PixelWidth: LongInt read FSurface.Width;
     property PixelHeight: LongInt read FSurface.Height;
@@ -545,7 +553,7 @@ begin
   inherited Create;
   FTitle := ATitle;
   FFlags := AFlags;
-  FSection := -1;
+  FSurfaces.Section := -1;
   FLeft := Left;
   FTop := Top;
   FOwner := AOwner;
@@ -562,8 +570,9 @@ begin
   FScale := DefaultScale;
   FDpi := DefaultDpi;
   PrepareToReceive;
-  if not CreateSurface(Scaled(Width), Scaled(Height), FSection, FSurface) then
+  if not CreateSurfacePair(Scaled(Width), Scaled(Height), FSurfaces) then
     raise EOutOfMemory.Create('no memory for a window surface');
+  FSurface := DrawingSurface(FSurfaces);
   Invalidate;
   PaintNow;
   Message := NewMessage(RequestCreateWindow, 0);
@@ -571,11 +580,14 @@ begin
   Message.Top := Top;
   Message.SurfaceWidth := FSurface.Width;
   Message.SurfaceHeight := FSurface.Height;
+  Message.Value := SurfaceBufferPair;
   Message.Flags := FFlags;
   if FOwner <> nil then
     Message.Code := FOwner.FId;
   SetMessageText(Message, FTitle);
-  SendRequest(Message, FSection);
+  SendRequest(Message, FSurfaces.Section);
+  SurfacePairGiven(FSurfaces);
+  FSurface := DrawingSurface(FSurfaces);
   if not WaitForEvent(EventWindowCreated, ReplyTimeout, Message) then
     raise EInOutError.Create('the display server did not create the window');
   FId := Message.Window;
@@ -607,50 +619,34 @@ begin
   inherited Destroy;
 end;
 
-function TWindow.CreateSurface(Width, Height: LongInt; out Section: Int64; out Surface: TSurface): Boolean;
-var
-  Pixels: Pointer;
-begin
-  Result := False;
-  if Width < 1 then
-    Width := 1;
-  if Height < 1 then
-    Height := 1;
-  Section := Sys.Objects.CreateSection(QWord(Width) * QWord(Height) * 4);
-  if Section < 0 then
-    Exit;
-  Pixels := MapSection(Section, 0, QWord(Width) * QWord(Height) * 4);
-  if Pixels = nil then
-  begin
-    CloseHandle(Section);
-    Section := -1;
-    Exit;
-  end;
-  Surface := SurfaceOnPixels(Pixels, Width, Height, Width * 4);
-  Result := True;
-end;
-
 procedure TWindow.ReleaseSurface;
 begin
-  if FSurface.Pixels <> nil then
-    UnmapSection(FSurface.Pixels);
+  ReleaseSurfacePair(FSurfaces);
   FSurface.Pixels := nil;
-  if FSection >= 0 then
-    CloseHandle(FSection);
-  FSection := -1;
+end;
+
+function TWindow.GetSurface: TSurface;
+begin
+  { Brought up to date first: it is the newest picture, and what is drawn
+    in it shows with the next paint. }
+  if FSurfaces.Mapping <> nil then
+  begin
+    PrepareForDrawing(FSurfaces);
+    FSurface := DrawingSurface(FSurfaces);
+  end;
+  Result := FSurface;
 end;
 
 procedure TWindow.TakeNewSize(Width, Height: LongInt; ScaleWasChanged: Boolean);
 var
-  NewSection: Int64;
-  NewSurface: TSurface;
+  NewSurfaces: TSurfacePair;
   Message: TWindowMessage;
 begin
-  if not CreateSurface(Width, Height, NewSection, NewSurface) then
+  if not CreateSurfacePair(Width, Height, NewSurfaces) then
     Exit;
   ReleaseSurface;
-  FSection := NewSection;
-  FSurface := NewSurface;
+  FSurfaces := NewSurfaces;
+  FSurface := DrawingSurface(FSurfaces);
   { A size the server gave (the frame dragged) is the logical size from
     now on; a new scale keeps the one there was. }
   if not ScaleWasChanged then
@@ -667,7 +663,10 @@ begin
   Message := NewMessage(RequestSetSurface, FId);
   Message.SurfaceWidth := FSurface.Width;
   Message.SurfaceHeight := FSurface.Height;
-  SendRequest(Message, FSection);
+  Message.Value := SurfaceBufferPair;
+  SendRequest(Message, FSurfaces.Section);
+  SurfacePairGiven(FSurfaces);
+  FSurface := DrawingSurface(FSurfaces);
 end;
 
 procedure TWindow.TakeNewScale(NewScale, NewDpi: LongWord);
@@ -996,7 +995,6 @@ procedure TWindow.PaintNow;
 var
   Canvas: TCanvas;
   Bounds: TRectangle;
-  Message: TWindowMessage;
   Painting: TRegion;
 begin
   if FSurface.Pixels = nil then
@@ -1012,17 +1010,18 @@ begin
   CopyRegion(FInvalid, Painting);
   ClearRegion(FInvalid);
   Bounds := RegionBounds(Painting);
+  { Drawn in the surface the server does not show, then shown whole
+    (Windowing.SurfacePairs); before the server has the surface there is
+    only the one it will show first. }
+  PrepareForDrawing(FSurfaces);
+  FSurface := DrawingSurface(FSurfaces);
   BeginCanvas(Canvas, FSurface);
   SetCanvasClip(Canvas, Painting);
   Paint(Canvas, Bounds);
-  if FId = 0 then
+  if (FId = 0) or not FSurfaces.Given then
     Exit;
-  Message := NewMessage(RequestDamage, FId);
-  Message.Left := Bounds.Left;
-  Message.Top := Bounds.Top;
-  Message.Width := RectangleWidth(Bounds);
-  Message.Height := RectangleHeight(Bounds);
-  SendRequest(Message, -1);
+  ShowDrawnSurface(FSurfaces, FId, Bounds);
+  FSurface := DrawingSurface(FSurfaces);
 end;
 
 procedure TWindow.SetCapture(Capture: Boolean);

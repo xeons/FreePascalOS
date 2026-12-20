@@ -70,6 +70,7 @@ uses
   Windowing.Clipboard,
   Windowing.PrimarySelection,
   Windowing.DragAndDrop,
+  Windowing.SurfacePairs,
   Windowing.Windows;
 
 implementation

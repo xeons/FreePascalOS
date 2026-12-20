@@ -25,17 +25,21 @@
   over what is behind it, its frame, its surface, its outline, and its
   rounded corners mixed with what is behind: Server.WindowShadows,
   Server.WindowCorners), all clipped to the damage, so what lies under a
-  window is covered by it; then the damaged parts go to the screen
-  (Server.Presentation). The pointer is not composed: the device draws
+  window is covered by it. Only when every screen's back buffer is
+  complete do the damaged parts go to the screens, each in one pass
+  (Server.Presentation): the screen never shows a stage of composing.
+  A window's surface is read as it is; programs show a surface of a
+  pair whole (Windowing.SurfacePairs), so what is read is never half
+  drawn. The pointer is not composed: the device draws
   it, or it is blended over the picture as it is presented
   (Server.PointerPresenting), so moving it composes nothing. Each screen is composed in its own back
   buffer, as much of the damage as is on it: the canvas's origin puts
   desktop pixels where they fall in that buffer, so a window across the
   edge between two screens is drawn on both. Pixels put right in a back
   buffer some other way (a moved window's, copied: Server.WindowMoves)
-  go to the screen with them (AddPresentOnly). While the screen is
-  locked (Server.ScreenLock) only the lock screen's windows are drawn,
-  over a plain dark background.
+  go to the screen with them (AddPresentOnly), in the same pass. While
+  the screen is locked (Server.ScreenLock) only the lock screen's
+  windows are drawn, over a plain dark background.
 }
 unit Server.Composer;
 
@@ -65,6 +69,8 @@ procedure CopyDamage(out Region: TRegion);
 { Pixels already right in the back buffer that the screen does not show
   yet: Compose puts them on it. }
 procedure AddPresentOnly(const Region: TRegion);
+{ Draws what is damaged, then puts everything changed (the pointer's
+  places too) on the screens. }
 procedure Compose;
 
 implementation
@@ -86,7 +92,6 @@ uses
 
 var
   Damage: TRegion;
-  PresentOnly: TRegion;
 
 procedure AddDamage(const Rectangle: TRectangle);
 var
@@ -113,7 +118,7 @@ end;
 
 procedure AddPresentOnly(const Region: TRegion);
 begin
-  AddRegionToRegion(PresentOnly, Region);
+  MarkForPresenting(Region);
 end;
 
 { A window's shadow, frame and surface on Canvas. }
@@ -210,24 +215,20 @@ begin
     DrawRectangleOutline(Canvas, InflateRectangle(Outline, -1), Theme.DragOutlineLight);
   end;
   DrawDragFeedback(Canvas);
-  PresentScreenRegion(Screen, ScreenDamage);
 end;
 
 procedure Compose;
 var
   Index: LongInt;
 begin
-  if not RegionIsEmpty(PresentOnly) then
+  if not RegionIsEmpty(Damage) then
   begin
     for Index := 0 to ScreenCount - 1 do
-      PresentScreenRegion(@Screens[Index], PresentOnly);
-    ClearRegion(PresentOnly);
+      ComposeScreen(@Screens[Index]);
+    MarkForPresenting(Damage);
+    ClearRegion(Damage);
   end;
-  if RegionIsEmpty(Damage) then
-    Exit;
-  for Index := 0 to ScreenCount - 1 do
-    ComposeScreen(@Screens[Index]);
-  ClearRegion(Damage);
+  PresentScreens;
 end;
 
 end.
