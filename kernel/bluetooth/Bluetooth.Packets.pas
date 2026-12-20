@@ -126,6 +126,9 @@ function OpcodeCommand(Opcode: Word): Word;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure StartWriter(out Writer: TPacketWriter; Data: PByte; Capacity: LongWord);
 begin
   Writer.Data := Data;
@@ -366,7 +369,7 @@ end;
 function ParseCommandResult(Code: Byte; Parameters: PByte; ParameterLength: LongWord;
   out CommandResult: TCommandResult): Boolean;
 begin
-  FillChar(CommandResult, SizeOf(CommandResult), 0);
+  ZeroMemory(@CommandResult, SizeOf(CommandResult));
   Result := False;
   if Code = EventCommandComplete then
   begin
@@ -407,7 +410,7 @@ function ParseAclHeader(Packet: PByte; Length: LongWord; out Header: TAclHeader)
 var
   First: Word;
 begin
-  FillChar(Header, SizeOf(Header), 0);
+  ZeroMemory(@Header, SizeOf(Header));
   if Length < HciAclHeaderLength then
     Exit(False);
   First := ReadWordAt(Packet);

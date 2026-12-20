@@ -313,11 +313,13 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/power \
 	kernel/network \
 	kernel/wireless \
+	kernel/bluetooth \
 	kernel/cryptography \
 	kernel/drivers/storage \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
 	kernel/drivers/gamepads \
+	kernel/drivers/bluetooth \
 	kernel/drivers/sound \
 	kernel/drivers/network \
 	kernel/drivers/network/wireless \

@@ -44,6 +44,8 @@ const
   SbcMaximumBlocks = 16;
 
 type
+  PSmallInt = ^SmallInt;
+
   TSbcConfiguration = record
     { 0: 16 kHz, 1: 32 kHz, 2: 44.1 kHz, 3: 48 kHz. }
     FrequencyIndex: LongInt;
@@ -94,6 +96,7 @@ function ReadSbcBits(var Reader: TSbcBitReader; Count: LongInt): LongWord;
 implementation
 
 uses
+  Runtime.Memory,
   Bluetooth.SbcTables;
 
 function SbcChannelCount(const Configuration: TSbcConfiguration): LongInt;
@@ -264,8 +267,8 @@ var
   BitNeed: TSbcChannelValues;
   Channel: LongInt;
 begin
-  FillChar(Bits, SizeOf(Bits), 0);
-  FillChar(BitNeed, SizeOf(BitNeed), 0);
+  ZeroMemory(@Bits, SizeOf(Bits));
+  ZeroMemory(@BitNeed, SizeOf(BitNeed));
   for Channel := 0 to SbcChannelCount(Configuration) - 1 do
     ComputeBitNeed(Configuration, ScaleFactors, Channel, BitNeed);
   if Configuration.ChannelMode in [SbcModeStereo, SbcModeJointStereo] then

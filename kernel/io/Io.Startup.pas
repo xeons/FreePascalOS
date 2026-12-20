@@ -108,6 +108,7 @@ uses
   Drivers.Bcm2712Dma,
   Drivers.HdmiAudio,
   Drivers.UsbAudio,
+  Drivers.BluetoothUsb,
   Drivers.E1000,
   Drivers.Rtl8139,
   Drivers.Rtl8168,
@@ -313,6 +314,7 @@ begin
   RegisterUsbGamepadDriver;
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;
+  RegisterUsbBluetoothDriver;
   InitializeXhciControllers;
   { After the other disks, so their names stay as they were. }
   InitializeSdhciControllers;

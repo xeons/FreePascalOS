@@ -74,6 +74,7 @@ function ResolvesPrivateAddress(constref IdentityKey: TSmpBlock; Address: PByte)
 implementation
 
 uses
+  Runtime.Memory,
   Cryptography.Aes,
   Wireless.Aes;
 
@@ -108,7 +109,7 @@ var
   MessageBigEndian: array[0..MaximumCmacMessage - 1] of Byte;
   Schedule: TAesKeySchedule;
 begin
-  FillChar(Mac, SizeOf(Mac), 0);
+  ZeroMemory(@Mac, SizeOf(Mac));
   if Length > MaximumCmacMessage then
     Exit;
   Reverse(@Key[0], @KeyBigEndian[0], 16);
@@ -145,7 +146,7 @@ begin
     First[9 + Index] := Response[Index];
   end;
   { p2 = padding || ia || ra. }
-  FillChar(Second, SizeOf(Second), 0);
+  ZeroMemory(@Second, SizeOf(Second));
   for Index := 0 to 5 do
   begin
     Second[Index] := Responder[Index];
@@ -220,7 +221,7 @@ begin
   SmpCmac(Key, @Message[0], SizeOf(Message), MacKey);
   Message[52] := 1;
   SmpCmac(Key, @Message[0], SizeOf(Message), LongTermKey);
-  FillChar(Key, SizeOf(Key), 0);
+  ZeroMemory(@Key, SizeOf(Key));
 end;
 
 procedure SmpF6(constref MacKey, FirstNonce, SecondNonce, R: TSmpBlock; IoCapability: PByte;
@@ -269,7 +270,7 @@ procedure SmpAh(constref IdentityKey: TSmpBlock; Random: PByte; Hash: PByte);
 var
   Padded, Output: TSmpBlock;
 begin
-  FillChar(Padded, SizeOf(Padded), 0);
+  ZeroMemory(@Padded, SizeOf(Padded));
   Padded[0] := Random[0];
   Padded[1] := Random[1];
   Padded[2] := Random[2];

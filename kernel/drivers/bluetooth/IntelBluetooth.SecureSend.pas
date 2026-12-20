@@ -116,6 +116,9 @@ function IntelFirmwareAlreadyRunning(const Plan: TIntelFirmwarePlan; Number, Wee
 
 implementation
 
+uses
+  Runtime.Memory;
+
 const
   CssVersionOffset = 8;
   CssVersionRsa = $00010000;
@@ -162,7 +165,7 @@ function PlanIntelFirmware(Data: PByte; Size: LongWord; HardwareVariant, SecureB
 var
   HasEcdsaHeader: Boolean;
 begin
-  FillChar(Plan, SizeOf(Plan), 0);
+  ZeroMemory(@Plan, SizeOf(Plan));
   Result := False;
   Reason := nil;
   if Size < IntelRsaHeaderLength then

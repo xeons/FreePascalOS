@@ -141,6 +141,9 @@ function IntelVariantName(Variant: Byte): PChar;
 
 implementation
 
+uses
+  Runtime.Memory;
+
 const
   TlvCnviTop = $10;
   TlvCnvrTop = $11;
@@ -182,7 +185,7 @@ end;
 
 function ParseLegacyIntelVersion(Reply: PByte; Length: LongWord; out Version: TIntelLegacyVersion): Boolean;
 begin
-  FillChar(Version, SizeOf(Version), 0);
+  ZeroMemory(@Version, SizeOf(Version));
   if Length < LegacyVersionLength then
     Exit(False);
   Version.HardwarePlatform := Reply[1];
@@ -203,7 +206,7 @@ var
   ItemType: Byte;
   Value: PByte;
 begin
-  FillChar(Version, SizeOf(Version), 0);
+  ZeroMemory(@Version, SizeOf(Version));
   Result := False;
   if Length < 1 then
     Exit;
@@ -301,7 +304,7 @@ function ParseIntelBootParameters(Reply: PByte; Length: LongWord; out Parameters
 var
   Index: Integer;
 begin
-  FillChar(Parameters, SizeOf(Parameters), 0);
+  ZeroMemory(@Parameters, SizeOf(Parameters));
   if Length < 23 then
     Exit(False);
   Parameters.OtpFormat := Reply[1];
@@ -392,7 +395,7 @@ procedure IntelTlvFirmwareName(const Version: TIntelTlvVersion; Suffix: PChar; o
 var
   Position: Integer;
 begin
-  FillChar(Name, SizeOf(Name), 0);
+  ZeroMemory(@Name, SizeOf(Name));
   Position := 0;
   AppendText(Name, Position, 'intel/ibt-');
   AppendHex4(Name, Position, PackedTop(Version.CnviTop));
@@ -407,7 +410,7 @@ function IntelLegacyFirmwareName(const Version: TIntelLegacyVersion; Suffix: PCh
 var
   Position: Integer;
 begin
-  FillChar(Name, SizeOf(Name), 0);
+  ZeroMemory(@Name, SizeOf(Name));
   Result := Version.HardwareVariant in [$11..$14];
   if not Result then
     Exit;

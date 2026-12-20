@@ -75,6 +75,7 @@ procedure AnalyzeSbcBlock(var Encoder: TSbcEncoder; Channel: LongInt; Samples: P
 implementation
 
 uses
+  Runtime.Memory,
   Bluetooth.SbcTables;
 
 { An arithmetic shift right (rounding toward minus infinity), which shr
@@ -89,7 +90,7 @@ end;
 
 function StartSbcEncoder(out Encoder: TSbcEncoder; const Configuration: TSbcConfiguration): Boolean;
 begin
-  FillChar(Encoder, SizeOf(Encoder), 0);
+  ZeroMemory(@Encoder, SizeOf(Encoder));
   Result := SbcConfigurationValid(Configuration);
   Encoder.Configuration := Configuration;
   Encoder.Channels := SbcChannelCount(Configuration);
@@ -146,7 +147,10 @@ begin
   Peak := 0;
   for Block := 0 to Blocks - 1 do
   begin
-    Magnitude := LongWord(Abs(Samples[Block, Channel, Subband]));
+    if Samples[Block, Channel, Subband] < 0 then
+      Magnitude := LongWord(-Samples[Block, Channel, Subband])
+    else
+      Magnitude := LongWord(Samples[Block, Channel, Subband]);
     if Magnitude > Peak then
       Peak := Magnitude;
   end;
@@ -259,7 +263,7 @@ begin
         BlockInput[Index] := Samples[(Block * Configuration.Subbands + Index) * Encoder.Channels + Channel];
       AnalyzeSbcBlock(Encoder, Channel, @BlockInput[0], @SubbandSamples[Block, Channel, 0]);
     end;
-  FillChar(ScaleFactors, SizeOf(ScaleFactors), 0);
+  ZeroMemory(@ScaleFactors, SizeOf(ScaleFactors));
   for Channel := 0 to Encoder.Channels - 1 do
     for Subband := 0 to Configuration.Subbands - 1 do
     begin

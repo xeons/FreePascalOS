@@ -304,10 +304,21 @@ function UsbControlTransfer(Device: PUsbDevice; RequestType, Request: Byte; Valu
   False if either is not a valid endpoint or already open. }
 function UsbOpenBulkEndpoints(Device: PUsbDevice; InAddress, OutAddress: Byte;
   InMaximumPacket, OutMaximumPacket: Word): Boolean;
+{ Makes the bulk OUT endpoint Address alone usable (its IN partner read
+  by UsbStartBulkIn). }
+function UsbOpenBulkOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word): Boolean;
 { Starts reading the interrupt IN endpoint Address (Interval as in its
   endpoint descriptor) over and over; Handler gets every report. Each
   interface may have its own (up to MaximumInterruptPipes a device). }
 function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
+  Handler: TUsbReportHandler; Context: Pointer): Boolean;
+{ Starts reading the bulk IN endpoint Address over and over, as an
+  interrupt pipe is read: each transfer of up to Length bytes (at most
+  a page; it ends early at a short packet) goes to Handler. For a class
+  driver whose device sends on a bulk endpoint whenever it likes (a
+  Bluetooth controller's ACL data). Counts among the device's
+  MaximumInterruptPipes. }
+function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
 { Makes the isochronous OUT endpoint Address (Interval as in its
   endpoint descriptor) usable for a stream fed by Routines. One per
@@ -1491,6 +1502,11 @@ begin
     ConfigureEndpoint(Device, OutAddress, XhciEndpointBulkOut, OutMaximumPacket, 0);
 end;
 
+function UsbOpenBulkOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word): Boolean;
+begin
+  Result := ((Address and $80) = 0) and ConfigureEndpoint(Device, Address, XhciEndpointBulkOut, MaximumPacket, 0);
+end;
+
 function UsbOpenInterruptOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte): Boolean;
 begin
   Result := ((Address and $80) = 0) and (MaximumPacket <= 1024) and
@@ -1549,6 +1565,44 @@ begin
   end;
   Pipe^.ContextIndex := ContextIndex;
   Pipe^.Length := MaximumPacket;
+  Pipe^.Handler := Handler;
+  Pipe^.HandlerContext := Context;
+  Pipe^.Trb := 0;
+  Pipe^.NeedsRecovery := False;
+  Pipe^.Failures := 0;
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Inc(Device^.InterruptPipeCount);
+  QueueInterruptRead(Device, Pipe^);
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  Result := True;
+end;
+
+function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
+  Handler: TUsbReportHandler; Context: Pointer): Boolean;
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Pipe: ^TUsbInterruptPipe;
+  ContextIndex: LongWord;
+begin
+  Controller := PXhciController(Device^.Controller);
+  if (Device^.InterruptPipeCount = MaximumInterruptPipes) or ((Address and $80) = 0) or
+     not EndpointContextIndex(Address, ContextIndex) or HasInterruptPipe(Device, ContextIndex) or
+     (MaximumPacket = 0) or (Length = 0) or (Length > PageSize) then
+    Exit(False);
+  Pipe := @Device^.InterruptPipes[Device^.InterruptPipeCount];
+  if not AllocateDmaBuffer(Controller^.Dma, PageSize, DmaShared, Pipe^.BufferDma) then
+    Exit(False);
+  Pipe^.Buffer := Pipe^.BufferDma.Address;
+  Pipe^.BufferBusAddress := Pipe^.BufferDma.DeviceAddress;
+  if not ConfigureEndpoint(Device, Address, XhciEndpointBulkIn, MaximumPacket, 0) then
+  begin
+    FreeDmaBuffer(Pipe^.BufferDma);
+    Pipe^.Buffer := nil;
+    Exit(False);
+  end;
+  Pipe^.ContextIndex := ContextIndex;
+  Pipe^.Length := Length;
   Pipe^.Handler := Handler;
   Pipe^.HandlerContext := Context;
   Pipe^.Trb := 0;
