@@ -121,7 +121,9 @@ FPC_PACKAGE_UNITS_fcl-base := $(addprefix src/,ascii85.pp avl_tree.pp base64.pp 
 	blowfish.pp bufstream.pp cachecls.pp singleinstance.pp custapp.pp eventlog.pp fptimer.pp gettext.pp idea.pp \
 	inicol.pp inifiles.pp iostream.pp nullstream.pp maskutils.pp pooledmm.pp rtfpars.pp rttiutils.pp \
 	streamcoll.pp streamex.pp streamio.pp fptemplate.pp uriparser.pp wformat.pp whtml.pp wtex.pp \
-	fpexprpars.pp csvreadwrite.pp csvdocument.pp advancedipc.pp advancedsingleinstance.pas)
+	fpexprpars.pp csvreadwrite.pp csvdocument.pp advancedipc.pp advancedsingleinstance.pas) \
+	$(if $(wildcard $(FPC_PACKAGE_SOURCE)/fcl-base/src/basenenc.pp),src/basenenc.pp)
+# basenenc (base-N encodings, FPC 3.2.4 on; fcl-web's fpjwt uses it).
 
 FPC_PACKAGE_REQUIRES_fcl-xml := fcl-base
 FPC_PACKAGE_PATHS_fcl-xml := src
