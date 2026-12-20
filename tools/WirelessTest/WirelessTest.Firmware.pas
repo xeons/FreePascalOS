@@ -205,7 +205,7 @@ begin
   Check(EncodeQueueAdd(@Buffer[0], 1, 15, 5, $1000, $2000) = 36, 'SCD_QUEUE_CONFIG v3 is 36 bytes');
   Check((Buffer[8] = 15) and (GetLong(@Buffer[0], 20) = $1000) and (GetLong(@Buffer[0], 28) = $2000),
     'SCD_QUEUE_CONFIG: the TID and the two addresses');
-  Check(EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895) = 28,
+  Check(EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895, 0) = 28,
     'TLC_MNG_CONFIG v4 is 28 bytes');
   Check(EncodeSessionProtection(@Buffer[0], ActionAdd, 900) = 24, 'SESSION_PROTECTION is 24 bytes');
   Check(EncodeBeaconFiltering(@Buffer[0], True) = 60, 'BEACON_FILTERING is 60 bytes');

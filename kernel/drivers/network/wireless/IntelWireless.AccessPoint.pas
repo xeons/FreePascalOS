@@ -741,7 +741,8 @@ begin
   end;
   Width := TlcWidth20;
   Length := EncodeTlcConfig(@Buffer[0], Mode, Width, Byte(Device^.TxChains), $0FF0 or
-    (Ord(Device^.AccessPointBand = Band24Gigahertz) * $000F), Bitmap, Device^.TxChains = 3, 3895);
+    (Ord(Device^.AccessPointBand = Band24Gigahertz) * $000F), Bitmap, Device^.TxChains = 3, 3895,
+    Ord(Mode <> TlcModeHe) * $0F);
   Buffer[0] := Entry^.StationId;
   Send(Device, GroupDataPath, CommandTlcConfig, Length);
   Result := True;

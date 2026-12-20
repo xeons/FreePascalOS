@@ -305,6 +305,33 @@ begin
   CheckLink('LINK_CONFIG access point started, HE', Link, Expected);
 end;
 
+{ rs_fw_sgi_cw_support: 0 for an HE peer; otherwise the HT (20, 40) and
+  VHT (80, 160) short GI bits. The firmware stopped on every HE join
+  while the driver sent 0x0F there. }
+procedure TestShortGuardWidths;
+var
+  Elements: array[0..15] of Byte;
+  Buffer: array[0..63] of Byte;
+begin
+  FillChar(Elements, SizeOf(Elements), 0);
+  { HT Capabilities (45, length 2 of its 26 for the test): short GI 20
+    and 40; VHT Capabilities (191, length 4): short GI 80. }
+  Elements[0] := 45;
+  Elements[1] := 2;
+  Elements[2] := $60;
+  Elements[4] := 191;
+  Elements[5] := 4;
+  Elements[6] := $20;
+  Check(TlcShortGuardWidths(True, @Elements[0], 10) = 0, 'TLC short GI: none with HE');
+  Check(TlcShortGuardWidths(False, @Elements[0], 10) = $07, 'TLC short GI: 20, 40 and 80 MHz from HT and VHT');
+  Check(TlcShortGuardWidths(False, @Elements[0], 4) = $03, 'TLC short GI: HT only');
+  Check(TlcShortGuardWidths(False, @Elements[0], 9) = $03, 'TLC short GI: a cut VHT element is ignored');
+  Check(TlcShortGuardWidths(False, nil, 0) = 0, 'TLC short GI: no elements');
+  EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895,
+    TlcShortGuardWidths(True, @Elements[0], 10));
+  Check(Buffer[IwlAt_iwl_tlc_config_cmd_v4_sgi_ch_width_supp] = 0, 'TLC v4 sgi_ch_width_supp is 0 in HE mode');
+end;
+
 procedure TestIntelJoinSequence;
 begin
   Check((LinkModifyActive = IwlValue_LINK_CONTEXT_MODIFY_ACTIVE) and (LinkModifyRatesInfo =
@@ -319,6 +346,7 @@ begin
   TestAssociation;
   TestLeave;
   TestAccessPoint;
+  TestShortGuardWidths;
 end;
 
 end.
