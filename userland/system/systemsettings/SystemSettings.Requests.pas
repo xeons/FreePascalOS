@@ -243,6 +243,8 @@ begin
     SystemRequestSetChargeLimit: Result := SetChargeLimitRequest(Request);
     SystemRequestSetLidAction: Result := SetLidActionRequest(Request);
     SystemRequestSetFanDuty: Result := SetFanDutyRequest(Request);
+    SystemRequestSetUsb4Policy: Result := SetUsb4PolicyRequest(Request);
+    SystemRequestApproveUsb4Device: Result := ApproveUsb4DeviceRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

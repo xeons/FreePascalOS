@@ -92,6 +92,7 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.PciHotplug,
   Io.Manager,
   Io.BlockDevice,
   Drivers.NvmeQueues,
@@ -886,11 +887,24 @@ begin
   RegisterPowerHandler('NVMe', PowerStageDevices, @SuspendController, @ResumeController, Controller);
 end;
 
+{ A controller that came with a hot plugged PCIe link (a USB4 or
+  Thunderbolt enclosure). }
+function TakeHotPluggedController(Pci: PPciDevice): Boolean;
+begin
+  Result := (Pci^.ClassCode = PciClassMassStorage) and (Pci^.Subclass = PciSubclassNvm) and
+    (Pci^.ProgrammingInterface = PciInterfaceNvme);
+  if not Result then
+    Exit;
+  CreateNvmeDriver;
+  StartController(Pci);
+end;
+
 function InitializeNvmeControllers: Integer;
 var
   Index: Integer;
 begin
   Result := 0;
+  RegisterPciArrivalHandler(@TakeHotPluggedController);
   Index := FindPciDeviceByClass(PciClassMassStorage, PciSubclassNvm, PciInterfaceNvme, 0);
   while Index >= 0 do
   begin

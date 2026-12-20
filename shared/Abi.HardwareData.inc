@@ -47,8 +47,9 @@
   address; and an AMD GPU's register window, whose address registers
   (MM_INDEX) are written to read its VRAM.
 
-  Who may read: the kernel log, the memory map and the displays anyone
-  (they are in the kernel log anyway); the PCI configuration spaces,
+  Who may read: the kernel log, the memory map, the displays and the
+  USB4 domains, routers and tunnels anyone (they are in the kernel log
+  anyway); the PCI configuration spaces,
   the ACPI tables, SMBIOS, the expansion ROMs, the OpRegions and the
   AMD GPUs' items root only (ErrorNotPermitted).
 }
@@ -100,8 +101,40 @@ const
     the AMD driver reads first (memory size, the firmware's mailboxes,
     VRAM's place, the display pipes the GOP lit), as text lines. }
   HardwareDataAmdGpuRegisters = 11;
+  { Index: the USB4 domain's number (a host interface, from 0). A
+    TAbiUsb4Domain. Anyone may read the USB4 items. }
+  HardwareDataUsb4Domain = 12;
+  { Index: from 0, every domain's routers (the host router first). A
+    TAbiUsb4Router. }
+  HardwareDataUsb4Router = 13;
+  { Index: from 0, every domain's tunnels. A TAbiUsb4Tunnel. }
+  HardwareDataUsb4Tunnel = 14;
 
   HardwareLogLineCapacity = 112;
+  { TAbiUsb4Domain.State. }
+  Usb4DomainStarting = 0;
+  Usb4DomainRunning = 1;
+  { The firmware's own connection manager keeps the domain. }
+  Usb4DomainLeftToFirmware = 2;
+  Usb4DomainFailed = 3;
+  { The usb4=off kernel option. }
+  Usb4DomainDisabled = 4;
+  { TAbiUsb4Domain.Handover. }
+  Usb4HandoverNoAcpi = 0;
+  Usb4HandoverNoOsc = 1;
+  Usb4HandoverRefused = 2;
+  Usb4HandoverUsb4OscFailed = 3;
+  Usb4HandoverGranted = 4;
+  { TAbiUsb4Tunnel.Kind. }
+  Usb4TunnelPcie = 0;
+  Usb4TunnelUsb3 = 1;
+  Usb4TunnelDisplayPort = 2;
+  { TAbiUsb4Tunnel.State. }
+  Usb4TunnelPlanned = 0;
+  Usb4TunnelWaitingForDisplay = 1;
+  Usb4TunnelActive = 2;
+  Usb4TunnelFailed = 3;
+  Usb4TunnelInactive = 4;
   { TAbiKernelLogLine.Origin. }
   KernelLogOriginKernel = 0;
   KernelLogOriginConsole = 1;
@@ -201,3 +234,90 @@ type
     TablePhysical: QWord;
   end;
   PAbiSmbiosTables = ^TAbiSmbiosTables;
+
+  { A USB4 domain: its host interface and connection manager. }
+  TAbiUsb4Domain = record
+    Domain: LongWord;
+    { Usb4DomainState*. }
+    State: LongWord;
+    PciSegment: LongWord;
+    PciBus: LongWord;
+    PciDevice: LongWord;
+    PciFunction: LongWord;
+    VendorId: LongWord;
+    DeviceId: LongWord;
+    InterfaceVersion: LongWord;
+    HopCount: LongWord;
+    RingSize: LongWord;
+    FrameBytes: LongWord;
+    { Usb4Handover*, and the tunneling controls the firmware gave
+      (bit 0 USB3, 1 DisplayPort, 2 PCIe, 3 inter-domain). }
+    Handover: LongWord;
+    GrantedControls: LongWord;
+    { Usb4TunnelPolicy* in effect. }
+    Policy: LongWord;
+    RouterCount: LongWord;
+    TunnelCount: LongWord;
+    Reserved: LongWord;
+    Interrupts: QWord;
+    FramesSent: QWord;
+    FramesReceived: QWord;
+    FramesDamaged: QWord;
+    Requests: QWord;
+    Retries: QWord;
+    Failures: QWord;
+    { 'MSI-X', 'MSI' or 'polling'. }
+    InterruptKind: array[0..15] of Char;
+    { How the host interface was powered ("force power", "D0"). }
+    PowerText: array[0..31] of Char;
+    { Why it stopped, when State is Usb4DomainFailed or ...LeftToFirmware. }
+    StatusText: array[0..95] of Char;
+  end;
+  PAbiUsb4Domain = ^TAbiUsb4Domain;
+
+  TAbiUsb4Router = record
+    Domain: LongWord;
+    Depth: LongWord;
+    Route: QWord;
+    Uid: QWord;
+    VendorId: LongWord;
+    DeviceId: LongWord;
+    { 1 or 2; 0 for a Thunderbolt 3 router. }
+    Usb4Version: LongWord;
+    { Of the link to the router above (0 for the host router). }
+    LinkGeneration: LongWord;
+    LinkLanes: LongWord;
+    LinkGigabitsPerLane: LongWord;
+    UpstreamAdapter: LongWord;
+    AdapterCount: LongWord;
+    { 1 when the PCIe tunnel is allowed (policy Always, or approved). }
+    PcieApproved: LongWord;
+    { 1 when it has a PCIe adapter waiting for approval. }
+    PciePending: LongWord;
+    DromVendorId: LongWord;
+    DromProductId: LongWord;
+    VendorName: array[0..47] of Char;
+    DeviceName: array[0..47] of Char;
+  end;
+  PAbiUsb4Router = ^TAbiUsb4Router;
+
+  TAbiUsb4Tunnel = record
+    Domain: LongWord;
+    { Usb4Tunnel* kind and state. }
+    Kind: LongWord;
+    State: LongWord;
+    SourceAdapter: LongWord;
+    SourceRoute: QWord;
+    TargetRoute: QWord;
+    TargetAdapter: LongWord;
+    { Mb/s taken (USB3: allocated; DisplayPort: the stream). }
+    BandwidthDown: LongWord;
+    BandwidthUp: LongWord;
+    { DisplayPort: Mb/s per lane and lanes agreed. }
+    DpRate: LongWord;
+    DpLanes: LongWord;
+    Reserved: LongWord;
+    { What went wrong, or is awaited. }
+    Note: array[0..79] of Char;
+  end;
+  PAbiUsb4Tunnel = ^TAbiUsb4Tunnel;

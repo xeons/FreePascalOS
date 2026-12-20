@@ -88,6 +88,8 @@ begin
     Result := 'status-ac-power'
   else if PageName = 'laptop' then
     Result := 'status-battery-full'
+  else if PageName = 'usb4' then
+    Result := 'drive-usb'
   else if PageName = 'processors' then
     Result := 'device-processor'
   else

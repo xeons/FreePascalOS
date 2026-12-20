@@ -126,6 +126,7 @@ function TunnelStateName(State: TUsb4TunnelState): PChar;
 implementation
 
 uses
+  Runtime.Memory,
   Usb4.ControlPackets,
   Usb4.Registers,
   Usb4.RouterOperations;
@@ -163,7 +164,7 @@ function PlanTunnel(var Topology: TUsb4Topology; Kind: TUsb4TunnelKind; SourceRo
 var
   Index: Integer;
 begin
-  FillChar(Tunnel, SizeOf(Tunnel), 0);
+  ZeroMemory(@Tunnel, SizeOf(Tunnel));
   Tunnel.Kind := Kind;
   Tunnel.State := TunnelPlanned;
   Tunnel.SourceRouter := SourceRouter;

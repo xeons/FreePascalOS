@@ -183,6 +183,7 @@ function NotificationEventName(Event: Byte): PChar;
 implementation
 
 uses
+  Runtime.Memory,
   Usb4.Checksums;
 
 const
@@ -213,7 +214,7 @@ end;
 procedure MakeReadRequest(out Packet: TUsb4Packet; Route: TUsb4Route; Adapter, Space: Byte;
   Offset: Word; Length, Sequence: Byte);
 begin
-  FillChar(Packet, SizeOf(Packet), 0);
+  ZeroMemory(@Packet, SizeOf(Packet));
   Packet.Kind := Usb4PacketRead;
   SetHeader(Packet, Route);
   Packet.Dwords[2] := EncodeAddress(Offset, Length, Adapter, Space, Sequence);
@@ -225,7 +226,7 @@ procedure MakeWriteRequest(out Packet: TUsb4Packet; Route: TUsb4Route; Adapter, 
 var
   Index: Integer;
 begin
-  FillChar(Packet, SizeOf(Packet), 0);
+  ZeroMemory(@Packet, SizeOf(Packet));
   Packet.Kind := Usb4PacketWrite;
   SetHeader(Packet, Route);
   if Length > Usb4MaximumTransferDwords then
@@ -238,7 +239,7 @@ end;
 
 procedure MakeNotificationAck(out Packet: TUsb4Packet; Route: TUsb4Route);
 begin
-  FillChar(Packet, SizeOf(Packet), 0);
+  ZeroMemory(@Packet, SizeOf(Packet));
   Packet.Kind := Usb4PacketNotificationAck;
   SetHeader(Packet, Route);
   Packet.DwordCount := 2;
@@ -248,7 +249,7 @@ procedure MakeHotPlugAck(out Packet: TUsb4Packet; Route: TUsb4Route; Adapter: By
 var
   PlugGroup: LongWord;
 begin
-  FillChar(Packet, SizeOf(Packet), 0);
+  ZeroMemory(@Packet, SizeOf(Packet));
   Packet.Kind := Usb4PacketNotification;
   SetHeader(Packet, Route);
   if Unplugged then
@@ -295,7 +296,7 @@ var
   Bytes: Integer;
   Index: Integer;
 begin
-  FillChar(Packet, SizeOf(Packet), 0);
+  ZeroMemory(@Packet, SizeOf(Packet));
   Packet.Kind := Kind;
   { At least a route and the CRC. }
   if FrameBytes < 12 then
@@ -325,7 +326,7 @@ end;
 
 function ReadNotification(constref Packet: TUsb4Packet; out Notification: TUsb4Notification): Boolean;
 begin
-  FillChar(Notification, SizeOf(Notification), 0);
+  ZeroMemory(@Notification, SizeOf(Notification));
   Result := (Packet.Kind = Usb4PacketNotification) and (Packet.DwordCount >= 3);
   if not Result then
     Exit;
@@ -337,7 +338,7 @@ end;
 
 function ReadHotPlugEvent(constref Packet: TUsb4Packet; out Event: TUsb4HotPlugEvent): Boolean;
 begin
-  FillChar(Event, SizeOf(Event), 0);
+  ZeroMemory(@Event, SizeOf(Event));
   Result := (Packet.Kind = Usb4PacketHotPlug) and (Packet.DwordCount >= 3);
   if not Result then
     Exit;

@@ -98,6 +98,9 @@ procedure CompleteDescriptor(Descriptor: PNhiDescriptor; Length: Integer; Sof, E
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure InitializeRingState(out State: TNhiRingState; Size: Integer; Transmit: Boolean);
 begin
   State.Size := Size;
@@ -142,7 +145,7 @@ function TakeCompletedDescriptor(var State: TNhiRingState; Descriptors: PNhiDesc
 var
   Control: LongWord;
 begin
-  FillChar(Completion, SizeOf(Completion), 0);
+  ZeroMemory(@Completion, SizeOf(Completion));
   if RingIsEmpty(State) then
     Exit(False);
   Control := PLongWord(@(Descriptors + State.Tail)^.Control)^;

@@ -39,7 +39,7 @@ type
   end;
 
 const
-  SettingPages: array[0..13] of TSettingPage = (
+  SettingPages: array[0..14] of TSettingPage = (
     (Caption: 'Display'; PageName: 'display'; Keywords: 'screen resolution scale monitor mode';
       IconName: 'device-display'),
     (Caption: 'Mouse'; PageName: 'mouse'; Keywords: 'pointer speed buttons double click';
@@ -67,6 +67,9 @@ const
     (Caption: 'Laptop'; PageName: 'laptop';
       Keywords: 'battery health charge limit lid brightness fan fans temperature sensors embedded controller';
       IconName: 'status-battery-full'),
+    (Caption: 'Thunderbolt and USB4'; PageName: 'usb4';
+      Keywords: 'thunderbolt usb4 usb-c dock tunnel pcie displayport external gpu approve devices';
+      IconName: 'drive-usb'),
     (Caption: 'Processors'; PageName: 'processors'; Keywords: 'cpu cores performance';
       IconName: 'device-processor'));
 

@@ -108,10 +108,15 @@ function ActivatePath(constref Access: TUsb4Access; var Topology: TUsb4Topology;
   being cleared. }
 procedure DeactivatePath(constref Access: TUsb4Access; var Topology: TUsb4Topology; var Path: TUsb4Path);
 function PathKindName(Kind: TUsb4PathKind): PChar;
+{ Disables path entry HopId of an adapter (waiting for the packets in
+  flight), as a host router reset does for what firmware left. }
+function ClearPathEntry(constref Access: TUsb4Access; constref Router: TUsb4Router; constref Adapter: TUsb4Adapter;
+  HopId: Word): TUsb4Result;
 
 implementation
 
 uses
+  Runtime.Memory,
   Usb4.ControlPackets,
   Usb4.Registers;
 
@@ -164,7 +169,7 @@ var
   Target: PUsb4Router;
   Router: PUsb4Router;
 begin
-  FillChar(Path, SizeOf(Path), 0);
+  ZeroMemory(@Path, SizeOf(Path));
   Path.Kind := Kind;
   case Kind of
     PathPcie: begin Path.Priority := 3; Path.Weight := 1; end;
@@ -417,6 +422,12 @@ begin
   Result := WriteDword(Access, Router.Route, Adapter.Number, Usb4SpaceAdapter, AdapterCs4, Value);
   if Result = Usb4Success then
     Adapter.NfcBuffersGiven := Word(Integer(Adapter.NfcBuffersGiven) + Change);
+end;
+
+function ClearPathEntry(constref Access: TUsb4Access; constref Router: TUsb4Router; constref Adapter: TUsb4Adapter;
+  HopId: Word): TUsb4Result;
+begin
+  Result := DisableHop(Access, Router, Adapter, HopId);
 end;
 
 procedure TakeBackNfcBuffers(constref Access: TUsb4Access; var Topology: TUsb4Topology; var Path: TUsb4Path);

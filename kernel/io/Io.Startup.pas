@@ -96,6 +96,7 @@ uses
   Drivers.Nvme,
   Drivers.Sdhci,
   Drivers.Xhci,
+  Usb4.ConnectionManager,
   Drivers.UsbHubs,
   Drivers.AmdGpio,
   Drivers.DesignWareI2c,
@@ -314,6 +315,9 @@ begin
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;
   InitializeXhciControllers;
+  { After NVMe and xHCI, whose drivers take what a PCIe tunnel brings;
+    in a thread of its own, nothing here waits for it. }
+  StartUsb4;
   { After the other disks, so their names stay as they were. }
   InitializeSdhciControllers;
   AttachDiskStatistics;

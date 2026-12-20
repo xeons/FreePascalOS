@@ -318,6 +318,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/storage \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
+	kernel/drivers/usb4 \
 	kernel/drivers/gamepads \
 	kernel/drivers/sound \
 	kernel/drivers/network \

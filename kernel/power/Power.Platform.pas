@@ -78,6 +78,7 @@ uses
   Io.InputEvents,
   Drivers.ChromeEcCommands,
   Drivers.FrameworkEc,
+  Usb4.Domains,
   Processes.Thread,
   Processes.Suspend,
   BacklightLevels,
@@ -589,6 +590,10 @@ begin
         Result := SetFrameworkFanDuty(LongWord(Value and $FF));
     PlatformControlLidAction:
       Result := SetLidAction(Value);
+    PlatformControlUsb4Policy:
+      Result := SetUsb4TunnelPolicy(Value);
+    PlatformControlUsb4Approve:
+      Result := ApproveUsb4Device(Value);
   else
     Result := ErrorInvalidArgument;
   end;

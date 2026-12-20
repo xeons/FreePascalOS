@@ -89,6 +89,7 @@ function LinkBandwidthMegabits(constref Router: TUsb4Router): Integer;
 implementation
 
 uses
+  Runtime.Memory,
   Usb4.ControlPackets,
   Usb4.Registers;
 
@@ -97,7 +98,7 @@ function ReadLaneStatus(constref Access: TUsb4Access; Route: TUsb4Route; constre
 var
   Values: array[0..1] of LongWord;
 begin
-  FillChar(Status, SizeOf(Status), 0);
+  ZeroMemory(@Status, SizeOf(Status));
   if Adapter.LaneCapability = 0 then
     Exit(Usb4NotSupported);
   Result := ReadDwords(Access, Route, Adapter.Number, Usb4SpaceAdapter, Adapter.LaneCapability, 2, @Values[0]);

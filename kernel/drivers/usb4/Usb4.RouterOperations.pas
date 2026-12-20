@@ -75,6 +75,7 @@ function DeallocateDpResource(constref Access: TUsb4Access; Route: TUsb4Route; A
 implementation
 
 uses
+  Runtime.Memory,
   Usb4.ControlPackets,
   Usb4.Registers;
 
@@ -167,7 +168,7 @@ var
   Value: Word;
 begin
   Router.CreditAllocation := False;
-  FillChar(Data, SizeOf(Data), 0);
+  ZeroMemory(@Data, SizeOf(Data));
   Metadata := 0;
   Result := RunRouterOperation(Access, Router.Route, RouterOperationBufferAllocation, Metadata, nil, 0,
     @Data[0], RouterOperationDataDwords, Status);

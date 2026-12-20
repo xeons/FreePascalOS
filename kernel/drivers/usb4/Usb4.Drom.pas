@@ -88,6 +88,7 @@ function DromParseResultName(Value: TDromParseResult): PChar;
 implementation
 
 uses
+  Runtime.Memory,
   Usb4.Checksums;
 
 function ReadWord(Data: PByte): Word;
@@ -144,7 +145,7 @@ var
   EntryIndex: Integer;
   IsAdapterEntry: Boolean;
 begin
-  FillChar(Information, SizeOf(Information), 0);
+  ZeroMemory(@Information, SizeOf(Information));
   if (Image = nil) or (ImageBytes < DromUsb4HeaderSize) then
     Exit(DromTooShort);
   DataLength := ReadWord(Image + 14) and $FFF;

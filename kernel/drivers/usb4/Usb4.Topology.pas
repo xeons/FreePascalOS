@@ -142,8 +142,9 @@ function RouterBelow(constref Topology: TUsb4Topology; Index: Integer; Adapter: 
 { Links downstream lane adapter Down of router Upper with upstream
   adapter Up of router Lower (lane 1 too, when both have one). }
 procedure LinkRouters(var Topology: TUsb4Topology; Upper: Integer; Down: Byte; Lower: Integer; Up: Byte);
-{ Pairs every lane adapter with the lane adapter after it (USB4 ports'
-  lane 0 and 1). }
+{ Pairs every lane adapter with the lane adapter after it, when that is
+  a lane adapter too and neither is paired yet (USB4 ports' lane 0 and
+  1, as Linux pairs them without a DROM saying otherwise). }
 procedure PairLaneAdapters(var Router: TUsb4Router);
 { The first adapter of the router of type AdapterType from adapter First
   on, or 0. }
@@ -169,9 +170,12 @@ procedure SetText(var Target: array of Char; Text: PChar);
 
 implementation
 
+uses
+  Runtime.Memory;
+
 procedure ClearTopology(out Topology: TUsb4Topology);
 begin
-  FillChar(Topology, SizeOf(Topology), 0);
+  ZeroMemory(@Topology, SizeOf(Topology));
 end;
 
 procedure ResetAdapters(var Router: TUsb4Router);
@@ -180,7 +184,7 @@ var
 begin
   for Index := 0 to Usb4MaximumAdapters - 1 do
   begin
-    FillChar(Router.Adapters[Index], SizeOf(TUsb4Adapter), 0);
+    ZeroMemory(@Router.Adapters[Index], SizeOf(TUsb4Adapter));
     Router.Adapters[Index].Number := Index;
     Router.Adapters[Index].RemoteRouter := Usb4NoRouter;
   end;
@@ -193,7 +197,7 @@ begin
   for Index := 0 to Usb4MaximumRouters - 1 do
     if Topology.Routers[Index].State = RouterUnused then
     begin
-      FillChar(Topology.Routers[Index], SizeOf(TUsb4Router), 0);
+      ZeroMemory(@Topology.Routers[Index], SizeOf(TUsb4Router));
       Topology.Routers[Index].State := RouterEnumerated;
       Topology.Routers[Index].Route := Route;
       Topology.Routers[Index].Depth := RouteDepth(Route);
@@ -234,7 +238,7 @@ begin
     for Adapter := 1 to Usb4MaximumAdapters - 1 do
       if Topology.Routers[Parent].Adapters[Adapter].RemoteRouter = Index then
         UnlinkAdapter(Topology, Parent, Adapter);
-  FillChar(Topology.Routers[Index], SizeOf(TUsb4Router), 0);
+  ZeroMemory(@Topology.Routers[Index], SizeOf(TUsb4Router));
   Topology.Routers[Index].State := RouterUnused;
 end;
 
@@ -297,8 +301,7 @@ begin
   while Index < Router.MaxAdapter do
   begin
     if IsLaneAdapter(Router.Adapters[Index]) and IsLaneAdapter(Router.Adapters[Index + 1]) and
-       (Router.Adapters[Index].OtherLane = 0) and (Router.Adapters[Index + 1].OtherLane = 0) and
-       (Router.Adapters[Index + 1].Usb4PortCapability = 0) then
+       (Router.Adapters[Index].OtherLane = 0) and (Router.Adapters[Index + 1].OtherLane = 0) then
     begin
       Router.Adapters[Index].LaneNumber := 0;
       Router.Adapters[Index].OtherLane := Index + 1;

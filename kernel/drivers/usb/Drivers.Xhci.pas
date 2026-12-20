@@ -405,6 +405,7 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.PciHotplug,
   Drivers.XhciRings,
   Drivers.XhciProtocols,
   Drivers.XhciPortStatus,
@@ -3158,12 +3159,23 @@ const
     Ids: @PlatformControllerIds[0];
     Probe: @ProbePlatformController);
 
+{ A controller that came with a hot plugged PCIe link (a Thunderbolt
+  dock's own xHCI). }
+function TakeHotPluggedController(Pci: PPciDevice): Boolean;
+begin
+  Result := (Pci^.ClassCode = PciClassSerialBus) and (Pci^.Subclass = PciSubclassUsb) and
+    (Pci^.ProgrammingInterface = PciInterfaceXhci);
+  if Result then
+    StartPciController(Pci);
+end;
+
 function InitializeXhciControllers: Integer;
 var
   Index: Integer;
 begin
   Result := 0;
   InitializeEvent(PortsChanged, EventKindSynchronization, False);
+  RegisterPciArrivalHandler(@TakeHotPluggedController);
 
   Index := FindPciDeviceByClass(PciClassSerialBus, PciSubclassUsb, PciInterfaceXhci, 0);
   while Index >= 0 do
