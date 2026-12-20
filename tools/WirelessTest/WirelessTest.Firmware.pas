@@ -32,7 +32,14 @@ unit WirelessTest.Firmware;
 
 interface
 
+uses
+  IntelWireless.Commands;
+
 procedure TestFirmwareFiles(const Folder: string);
+{ Command values for the size and offset checks. }
+function SampleTlc: TTlcValues;
+function SampleStation(AssociationId: Word): TStationValues;
+function SamplePower: TMacPowerValues;
 
 implementation
 
@@ -44,7 +51,6 @@ uses
   IntelWireless.Registers,
   IntelWireless.Models,
   IntelWireless.FirmwareFile,
-  IntelWireless.Commands,
   IntelWireless.Nvm;
 
 procedure TestModels;
@@ -163,6 +169,36 @@ begin
     '.pnvm: an unknown SKU finds nothing');
 end;
 
+function SampleTlc: TTlcValues;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Result.Mode := TlcModeHe;
+  Result.MaximumWidth := TlcWidth80;
+  Result.Chains := 3;
+  Result.NonHtRates := $FF0;
+  Result.HtRates[0, 0] := $FFF;
+  Result.HtRates[1, 0] := $FFF;
+  Result.MaximumMpdu := 3895;
+end;
+
+function SampleStation(AssociationId: Word): TStationValues;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Result.AssociationId := AssociationId;
+  Result.ManagementProtection := True;
+  Result.Mimo := True;
+  Result.AmpduMaximumSize := 3;
+end;
+
+function SamplePower: TMacPowerValues;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Result.Flags := 3;
+  Result.KeepAliveSeconds := 30;
+  Result.RxDataTimeout := 100000;
+  Result.TxDataTimeout := 100000;
+end;
+
 procedure TestCommands;
 var
   Buffer: TCommandBuffer;
@@ -188,14 +224,14 @@ begin
   Check((GetWord(@Buffer[0], 8) and $1000) = 0, 'a regular scan does not set TRIGGER_UHB_SCAN (iwlwifi sets it only for scheduled scans)');
   Check(EncodePhyContext(@Buffer[0], ActionAdd, 36, PhyBand5, 0, 0) = 32, 'PHY_CONTEXT v4 is 32 bytes');
   Check((GetLong(@Buffer[0], 8) = 36) and (Buffer[12] = PhyBand5), 'PHY_CONTEXT: channel and band');
-  Check(EncodeMacConfig(@Buffer[0], ActionAdd, Address, True, 3, True, False) = 52, 'MAC_CONFIG v2 is 52 bytes');
+  Check(EncodeMacConfig(@Buffer[0], ActionAdd, Address, True, 3, True, False, 0) = 52, 'MAC_CONFIG v2 is 52 bytes');
   Check((GetLong(@Buffer[0], 8) = 5) and (Buffer[12] = $02) and (Buffer[36] = 1) and (GetWord(@Buffer[0], 40) = 3),
     'MAC_CONFIG: a BSS station, its address, associated with id 3');
   FillChar(Link, SizeOf(Link), 0);
   Link.Action := ActionAdd;
   Check(EncodeLinkConfig(@Buffer[0], Link) = 208, 'LINK_CONFIG is 208 bytes');
   Check(GetLong(@Buffer[0], 12) = InvalidContext, 'a link without its PHY says so');
-  Check(EncodeStaConfig(@Buffer[0], Address, 9, True, True) = 96, 'STA_CONFIG v1 is 96 bytes');
+  Check(EncodeStaConfig(@Buffer[0], Address, SampleStation(9)) = 96, 'STA_CONFIG v1 is 96 bytes');
   Check((Buffer[16] = $02) and (GetLong(@Buffer[0], 28) = 9) and (GetLong(@Buffer[0], 36) = 1),
     'STA_CONFIG: the peer, association id, MFP');
   FillChar(Key, SizeOf(Key), $AB);
@@ -205,11 +241,11 @@ begin
   Check(EncodeQueueAdd(@Buffer[0], 1, 15, 5, $1000, $2000) = 36, 'SCD_QUEUE_CONFIG v3 is 36 bytes');
   Check((Buffer[8] = 15) and (GetLong(@Buffer[0], 20) = $1000) and (GetLong(@Buffer[0], 28) = $2000),
     'SCD_QUEUE_CONFIG: the TID and the two addresses');
-  Check(EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895, 0) = 28,
+  Check(EncodeTlcConfig(@Buffer[0], 0, SampleTlc) = 28,
     'TLC_MNG_CONFIG v4 is 28 bytes');
   Check(EncodeSessionProtection(@Buffer[0], ActionAdd, 900) = 24, 'SESSION_PROTECTION is 24 bytes');
-  Check(EncodeBeaconFiltering(@Buffer[0], True) = 60, 'BEACON_FILTERING is 60 bytes');
-  Check(EncodeMacPower(@Buffer[0], True, 30) = 20, 'MAC_PM_POWER_TABLE is 20 bytes (iwl_mac_power_cmd)');
+  Check(EncodeBeaconFiltering(@Buffer[0], True, True) = 60, 'BEACON_FILTERING is 60 bytes');
+  Check(EncodeMacPower(@Buffer[0], SamplePower) = 40, 'MAC_PM_POWER_TABLE is 40 bytes (iwl_mac_power_cmd_v2)');
   Check(EncodeSocConfiguration(@Buffer[0], False, True, 2, 12000) = 8, 'SOC_CONFIGURATION is 8 bytes');
   Check(GetLong(@Buffer[0], 0) = (2 or (2 shl 2)), 'SOC_CONFIGURATION: low latency and the 2.5 ms LTR delay');
 end;

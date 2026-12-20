@@ -72,6 +72,9 @@ unit IntelWireless.LegacyCommands;
 
 interface
 
+uses
+  IntelWireless.Commands;
+
 const
   CommandMacContext = $28;
   CommandBindingContext = $2B;
@@ -148,16 +151,14 @@ function EncodeRlcConfig(Buffer: PByte; PhyId: LongWord; RxChains: LongWord): In
   from version 3 the firmware chooses the receive chains itself
   (iwl_mvm_has_rlc_offload), before 2 they are in the PHY context. }
 function RlcConfigWanted(Version: Integer): Boolean;
-function EncodeTlcConfigV3(Buffer: PByte; Version: Integer; StationId: Byte; Mode, MaximumWidth, Chains: Byte;
-  NonHtRates, McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
+function EncodeTlcConfigV3(Buffer: PByte; Version: Integer; StationId: Byte; const Tlc: TTlcValues): Integer;
 { The receive chains word of the PHY context (and RLC). }
 function RxChainInfo(RxChains: LongWord): LongWord;
 
 implementation
 
 uses
-  IntelWireless.Bytes,
-  IntelWireless.Commands;
+  IntelWireless.Bytes;
 
 const
   RlcConfigBytes = 32;
@@ -443,34 +444,27 @@ begin
   Result := RlcConfigBytes;
 end;
 
-function EncodeTlcConfigV3(Buffer: PByte; Version: Integer; StationId: Byte; Mode, MaximumWidth, Chains: Byte;
-  NonHtRates, McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
+function EncodeTlcConfigV3(Buffer: PByte; Version: Integer; StationId: Byte; const Tlc: TTlcValues): Integer;
 begin
   { iwl_tlc_config_cmd_v3: sta_id, reserved1[3], max_ch_width, mode,
     chains, amsdu, flags, non_ht_rates, ht_rates[2][2], max_mpdu_len,
-    sgi_ch_width_supp, reserved2, max_tx_op. }
+    sgi_ch_width_supp, reserved2, max_tx_op (rs_fw_rate_init copies the
+    v4 values). }
   FillChar(Buffer^, 32, 0);
   Buffer[0] := StationId;
-  Buffer[4] := MaximumWidth;
-  Buffer[5] := Mode;
-  Buffer[6] := Chains;
-  Buffer[7] := Ord(MaximumMpdu <> 0);
-  PutWord(Buffer, 8, $0002);
-  PutWord(Buffer, 10, NonHtRates);
-  if Mode <> TlcModeNonHt then
-  begin
-    PutWord(Buffer, 12, McsBitmap);
-    if MaximumWidth = TlcWidth160 then
-      PutWord(Buffer, 14, McsBitmap);
-    if TwoStreams then
-    begin
-      PutWord(Buffer, 16, McsBitmap);
-      if MaximumWidth = TlcWidth160 then
-        PutWord(Buffer, 18, McsBitmap);
-    end;
-  end;
-  PutWord(Buffer, 20, MaximumMpdu);
-  Buffer[22] := ShortGuardWidths;
+  Buffer[4] := Tlc.MaximumWidth;
+  Buffer[5] := Tlc.Mode;
+  Buffer[6] := Tlc.Chains;
+  Buffer[7] := Ord(Tlc.MaximumMpdu <> 0);
+  PutWord(Buffer, 8, Tlc.Flags);
+  PutWord(Buffer, 10, Tlc.NonHtRates);
+  PutWord(Buffer, 12, Tlc.HtRates[0, 0]);
+  PutWord(Buffer, 14, Tlc.HtRates[0, 1]);
+  PutWord(Buffer, 16, Tlc.HtRates[1, 0]);
+  PutWord(Buffer, 18, Tlc.HtRates[1, 1]);
+  PutWord(Buffer, 20, Tlc.MaximumMpdu);
+  Buffer[22] := Tlc.ShortGuardWidths;
+  PutWord(Buffer, 24, Tlc.MaximumTxop);
   { Before version 3 the struct ends before max_tx_op (rs_fw_rate_init). }
   if Version < 3 then
     Result := 24
