@@ -148,8 +148,8 @@ function EncodeRlcConfig(Buffer: PByte; PhyId: LongWord; RxChains: LongWord): In
   from version 3 the firmware chooses the receive chains itself
   (iwl_mvm_has_rlc_offload), before 2 they are in the PHY context. }
 function RlcConfigWanted(Version: Integer): Boolean;
-function EncodeTlcConfigV3(Buffer: PByte; StationId: Byte; Mode, MaximumWidth, Chains: Byte; NonHtRates,
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
+function EncodeTlcConfigV3(Buffer: PByte; Version: Integer; StationId: Byte; Mode, MaximumWidth, Chains: Byte;
+  NonHtRates, McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
 { The receive chains word of the PHY context (and RLC). }
 function RxChainInfo(RxChains: LongWord): LongWord;
 
@@ -443,8 +443,8 @@ begin
   Result := RlcConfigBytes;
 end;
 
-function EncodeTlcConfigV3(Buffer: PByte; StationId: Byte; Mode, MaximumWidth, Chains: Byte; NonHtRates,
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
+function EncodeTlcConfigV3(Buffer: PByte; Version: Integer; StationId: Byte; Mode, MaximumWidth, Chains: Byte;
+  NonHtRates, McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
 begin
   { iwl_tlc_config_cmd_v3: sta_id, reserved1[3], max_ch_width, mode,
     chains, amsdu, flags, non_ht_rates, ht_rates[2][2], max_mpdu_len,
@@ -454,6 +454,7 @@ begin
   Buffer[4] := MaximumWidth;
   Buffer[5] := Mode;
   Buffer[6] := Chains;
+  Buffer[7] := Ord(MaximumMpdu <> 0);
   PutWord(Buffer, 8, $0002);
   PutWord(Buffer, 10, NonHtRates);
   if Mode <> TlcModeNonHt then
@@ -470,7 +471,11 @@ begin
   end;
   PutWord(Buffer, 20, MaximumMpdu);
   Buffer[22] := $0F;
-  Result := 28;
+  { Before version 3 the struct ends before max_tx_op (rs_fw_rate_init). }
+  if Version < 3 then
+    Result := 24
+  else
+    Result := 28;
 end;
 
 end.

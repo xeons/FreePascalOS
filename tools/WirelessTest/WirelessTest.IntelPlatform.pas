@@ -198,7 +198,8 @@ begin
   MakePackage(Package, 2, Values);
   Check(ParsePpag(Package, Tables) = TableOk, 'PPAG revision 2 parses');
   Check(Tables.PpagFlags = 3, 'PPAG revision 2 keeps only the ETSI and China flags');
-  Check(EncodePpag(@Buffer[0], FirmwareVersions89, Tables, True) = 28, 'PER_PLATFORM_ANT_GAIN v5 is 28 bytes');
+  Check(EncodePpag(@Buffer[0], FirmwareVersions89, Tables, True) = IwlSize_iwl_ppag_table_cmd_v5,
+    'PER_PLATFORM_ANT_GAIN v5 is the size of iwl_ppag_table_cmd.v5');
   Check((GetLong(@Buffer[0], 0) = 3) and (Buffer[4] = 2) and (Buffer[4 + 11] = 13), 'PPAG v5: flags, gains');
   Check(EncodePpag(@Buffer[0], FirmwareVersions89, Tables, False) = 0, 'PPAG is not sent for other makers');
   Versions := FirmwareVersions89;
@@ -212,7 +213,8 @@ begin
   Tas[3] := $4652;
   MakePackage(Package, 1, Tas);
   Check(ParseWtas(Package, Tables) = TableOk, 'WTAS revision 1 parses');
-  Check(EncodeTas(@Buffer[0], FirmwareVersions89, Tables, True) = IwlAt_iwl_tas_config_cmd_v2_v4_v4_override_tas_iec + 4,
+  Check(EncodeTas(@Buffer[0], FirmwareVersions89, Tables, True) = IwlSize_iwl_tas_config_cmd_v2_v4_common +
+    IwlSize_iwl_tas_config_cmd_v2_v4_v4,
     'TAS_CONFIG v4 is the common part and four bytes');
   Check((GetLong(@Buffer[0], IwlAt_iwl_tas_config_cmd_v2_v4_common_block_list_size) = 1) and
     (GetLong(@Buffer[0], IwlAt_iwl_tas_config_cmd_v2_v4_common_block_list_array) = $4652) and
@@ -224,7 +226,8 @@ begin
   StoreDsmValue(Tables, DsmDisableSrd, 1);
   StoreDsmValue(Tables, DsmEnable6E, $55);
   StoreDsmValue(Tables, Dsm11axEnablement, $FF);
-  Check(EncodeLari(@Buffer[0], FirmwareVersions89, Tables) = 28, 'LARI_CONFIG_CHANGE v8 is 28 bytes');
+  Check(EncodeLari(@Buffer[0], FirmwareVersions89, Tables) = IwlSize_iwl_lari_config_change_cmd_v8,
+    'LARI_CONFIG_CHANGE v8 is the size of iwl_lari_config_change_cmd_v8');
   Check((GetLong(@Buffer[0], IwlAt_iwl_lari_config_change_cmd_config_bitmap) = 2) and
     (GetLong(@Buffer[0], IwlAt_iwl_lari_config_change_cmd_oem_uhb_allow_bitmap) = $55) and
     (GetLong(@Buffer[0], IwlAt_iwl_lari_config_change_cmd_oem_11ax_allow_bitmap) = $0F),

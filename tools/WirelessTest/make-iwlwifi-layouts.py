@@ -44,7 +44,7 @@ DEFAULT = os.path.expanduser(
 
 HEADERS = ['commands.h', 'alive.h', 'mac.h', 'mac-cfg.h', 'phy-ctxt.h', 'binding.h', 'time-event.h',
            'sta.h', 'scan.h', 'tx.h', 'txq.h', 'datapath.h', 'rx.h', 'power.h', 'phy.h', 'nvm-reg.h',
-           'd3.h', 'offload.h', 'config.h', 'coex.h', 'rs.h', 'system.h', 'context.h']
+           'd3.h', 'offload.h', 'config.h', 'coex.h', 'rs.h', 'system.h', 'context.h', 'debug.h']
 
 # struct: the fields whose offsets the test wants (dotted paths and
 # array elements as C writes them).
@@ -60,6 +60,20 @@ iwl_sec_key_cmd: action u.add.sta_mask u.add.key_id u.add.key_flags u.add.key u.
 iwl_tlc_config_cmd_v4: sta_id max_ch_width mode chains sgi_ch_width_supp flags non_ht_rates ht_rates max_mpdu_len max_tx_op
 iwl_phy_context_cmd: id_and_color action lmac_id ci sbb_bandwidth sbb_ctrl_channel_loc dsp_cfg_flags reserved
 iwl_rlc_config_cmd: phy_id rlc.rx_chain_info sad flags
+iwl_tlc_config_cmd_v3: sta_id max_ch_width mode chains flags non_ht_rates ht_rates max_mpdu_len max_tx_op
+iwl_umac_scan_abort: uid flags
+iwl_umac_scan_start: uid
+iwl_dqa_enable_cmd: cmd_queue
+iwl_nvm_access_complete_cmd: reserved
+iwl_nvm_get_info: reserved
+iwl_nvm_get_info_rsp_v4: general.flags general.nvm_version mac_sku.mac_sku_flags phy_sku.tx_chains phy_sku.rx_chains regulatory.lar_enabled regulatory.n_channels regulatory.channel_profile
+iwl_mcc_update_resp_v4: status mcc cap time geo_info source_id n_channels channels
+iwl_tx_resp: frame_count initial_rate tx_queue status
+iwl_missed_beacons_notif_v4: link_id consec_missed_beacons_since_last_rx consec_missed_beacons
+iwl_missed_beacons_notif: link_id consec_missed_beacons_since_last_rx consec_missed_beacons
+iwl_error_resp: error_type cmd_id bad_cmd_seq_num
+iwl_rx_baid_cfg_cmd: remove.sta_id_mask remove.tid remove_v1.baid
+union iwl_ppag_table_cmd: #v5 v5.flags v5.gain
 iwl_phy_context_cmd_v1: id_and_color action apply_time tx_param_color ci tail
 iwl_fw_channel_info: channel band width ctrl_pos
 iwl_mac_power_cmd: id_and_color flags keep_alive_seconds rx_data_timeout tx_data_timeout lprx_rssi_threshold skip_dtim_periods qndp_tid uapsd_ac_flags
@@ -106,7 +120,7 @@ iwl_mvm_rm_sta_cmd: sta_id reserved
 iwl_session_prot_cmd: id_and_color action conf_id duration_tu repetition_count interval
 iwl_tx_queue_cfg_cmd: sta_id tid flags cb_size byte_cnt_addr tfdq_addr
 iwl_tx_queue_cfg_rsp: queue_number flags write_pointer reserved
-iwl_dev_tx_power_cmd_v3_v8: common per_band v3.per_chain v5.timer_period v8.per_chain v8.enable_ack_reduction v8.per_chain_restriction_changed v8.timer_period v8.flags v8.tpc_vlp_backoff_level
+iwl_dev_tx_power_cmd_v3_v8: #common #per_band #v8 common per_band v3.per_chain v5.timer_period v8.per_chain v8.enable_ack_reduction v8.per_chain_restriction_changed v8.timer_period v8.flags v8.tpc_vlp_backoff_level
 iwl_dev_tx_power_common: set_mode link_id pwr_restriction
 iwl_dev_tx_power_cmd_v5: per_chain enable_ack_reduction per_chain_restriction_changed timer_period
 iwl_dev_tx_power_cmd_v8: per_chain enable_ack_reduction per_chain_restriction_changed timer_period flags tpc_vlp_backoff_level
@@ -118,13 +132,13 @@ iwl_geo_tx_power_profiles_cmd_v1: ops table
 iwl_lari_config_change_cmd_v1: config_bitmap
 iwl_lari_config_change_cmd_v6: config_bitmap force_disable_channels_bitmap
 iwl_lari_config_change_cmd_v8: config_bitmap edt_bitmap
-iwl_tas_config_cmd_v2_v4: common.block_list_size common.block_list_array v4.override_tas_iec v4.enable_tas_iec v4.usa_tas_uhb_allowed v4.uhb_allowed_flags v3.override_tas_iec v3.enable_tas_iec
+iwl_tas_config_cmd_v2_v4: #common #v4 common.block_list_size common.block_list_array v4.override_tas_iec v4.enable_tas_iec v4.usa_tas_uhb_allowed v4.uhb_allowed_flags v3.override_tas_iec v3.enable_tas_iec
 iwl_tas_config_cmd_common: block_list_size block_list_array
 iwl_dev_tx_power_cmd_v4: per_chain enable_ack_reduction
 iwl_dev_tx_power_cmd_v3: per_chain
 iwl_per_chain_offset: max_tx_power chain_a chain_b
 iwl_tas_config_cmd: block_list_size block_list_array reserved tas_config_info
-iwl_lari_config_change_cmd: config_bitmap oem_uhb_allow_bitmap oem_11ax_allow_bitmap oem_unii4_allow_bitmap chan_state_active_bitmap force_disable_channels_bitmap edt_bitmap oem_320mhz_allow_bitmap oem_11be_allow_bitmap oem_11bn_allow_bitmap
+iwl_lari_config_change_cmd: oem_11bn_allow_bitmap config_bitmap oem_uhb_allow_bitmap oem_11ax_allow_bitmap oem_unii4_allow_bitmap chan_state_active_bitmap force_disable_channels_bitmap edt_bitmap oem_320mhz_allow_bitmap oem_11be_allow_bitmap oem_11bn_allow_bitmap
 iwl_sar_offset_mapping_cmd: offset_map reserved
 iwl_wowlan_config_cmd_v6: wakeup_filter wowlan_ba_teardown_tids is_11n_connection offloading_tid flags sta_id reserved
 iwl_wowlan_kek_kck_material_cmd_v4: kck kek kck_len kek_len replay_ctr akm gtk_cipher igtk_cipher bigtk_cipher
@@ -160,6 +174,19 @@ REPLY_RX_MPDU_CMD IWL_SCAN_OFFLOAD_COMPLETED IWL_SCAN_OFFLOAD_ABORTED
 IWL_UMAC_SCAN_GEN_FLAGS_V2_PASS_ALL IWL_UMAC_SCAN_GEN_FLAGS_V2_FORCE_PASSIVE IWL_CHAN_CFG_FLAGS_BAND_POS
 IWL_RX_MPDU_MAC_PHY_BAND_BAND_MASK IWL_RX_MPDU_MFLG2_PAD
 IWL_RX_MPDU_STATUS_CRC_OK IWL_RX_MPDU_STATUS_OVERRUN_OK
+LEGACY_GROUP LONG_GROUP SYSTEM_GROUP MAC_CONF_GROUP PHY_OPS_GROUP DATA_PATH_GROUP PROT_OFFLOAD_GROUP
+REGULATORY_AND_NVM_GROUP
+UCODE_ALIVE_NTFY INIT_COMPLETE_NOTIF REPLY_ERROR PHY_CONTEXT_CMD TX_CMD POWER_TABLE_CMD TX_ANT_CONFIGURATION_CMD
+BT_CONFIG REDUCE_TX_POWER_CMD MAC_PM_POWER_TABLE MCC_UPDATE_CMD MCC_CHUB_UPDATE_CMD BEACON_TEMPLATE_CMD
+D3_CONFIG_CMD WOWLAN_CONFIGURATION REPLY_BEACON_FILTERING_CMD MISSED_BEACONS_NOTIFICATION FRAME_RELEASE
+BAR_FRAME_RELEASE MAC_CONTEXT_CMD BINDING_CONTEXT_CMD ADD_STA ADD_STA_KEY REMOVE_STA SCD_QUEUE_CFG
+SOC_CONFIGURATION_CMD INIT_EXTENDED_CFG_CMD
+SESSION_PROTECTION_CMD MAC_CONFIG_CMD LINK_CONFIG_CMD STA_CONFIG_CMD AUX_STA_CMD STA_REMOVE_CMD ROC_CMD ROC_NOTIF
+MISSED_BEACONS_NOTIF
+PER_CHAIN_LIMIT_OFFSET_CMD PER_PLATFORM_ANT_GAIN_CMD
+DQA_ENABLE_CMD RLC_CONFIG_CMD TLC_MNG_CONFIG_CMD RX_BAID_ALLOCATION_CONFIG_CMD SCD_QUEUE_CONFIG_CMD SEC_KEY_CMD
+NVM_ACCESS_COMPLETE LARI_CONFIG_CHANGE NVM_GET_INFO TAS_CONFIG PNVM_INIT_COMPLETE_NTFY
+WOWLAN_INFO_NOTIFICATION
 '''
 
 # The PCIe transport's context-info header (pcie/) is not a firmware API
@@ -189,15 +216,24 @@ def main():
     program.append('int main(void) {')
     seen = set()
     for name, fields in entries:
+        # 'union <name>' for a union; '#member' gives that member's size
+        # (IwlSize_<name>_<member>), for a command sent as one member.
+        kind, _, name = name.rpartition(' ')
+        kind = kind or 'struct'
         key = name
         if key not in seen:
-            program.append('printf("  IwlSize_%s = %%zu;\\n", sizeof(struct %s));' % (pascal_name(name), name))
+            program.append('printf("  IwlSize_%s = %%zu;\\n", sizeof(%s %s));' % (pascal_name(name), kind, name))
         for field in fields:
+            if field.startswith('#'):
+                member = field[1:]
+                program.append('printf("  IwlSize_%s_%s = %%zu;\\n", sizeof(((%s %s *)0)->%s));' % (
+                    pascal_name(name), pascal_name(member), kind, name, member))
+                continue
             constant = 'IwlAt_%s_%s' % (pascal_name(name), pascal_name(field))
             if constant in seen:
                 continue
             seen.add(constant)
-            program.append('printf("  %s = %%zu;\\n", offsetof(struct %s, %s));' % (constant, name, field))
+            program.append('printf("  %s = %%zu;\\n", offsetof(%s %s, %s));' % (constant, kind, name, field))
         seen.add(key)
     for value in VALUES.split():
         program.append('printf("  IwlValue_%s = %%lld;\\n", (long long)(%s));' % (value, value))

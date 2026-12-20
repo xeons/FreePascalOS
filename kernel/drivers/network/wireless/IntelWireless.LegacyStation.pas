@@ -303,7 +303,7 @@ begin
   else
     Offset := 1 + Integer(Key.KeyIndex and 3);
   Result := SendWithStatus(Device, CommandAddStationKey, Buffer, EncodeAddStationKey(@Buffer[0],
-    CommandVersion(Device^.Image^, GroupLong, CommandAddStationKey, 3), AccessPointStationId, Offset, Key.KeyIndex,
+    CommandVersion(Device^.Image^, GroupLong, CommandAddStationKey, 2), AccessPointStationId, Offset, Key.KeyIndex,
     Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, Key.ReceiveSequence), 'ADD_STA_KEY');
   if Result then
     Device^.KeyOffsetsUsed := Device^.KeyOffsetsUsed or (LongWord(1) shl Offset);

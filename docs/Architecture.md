@@ -1509,6 +1509,16 @@ The games in Programs > Games: libcards (vector cards, card backs, the felt tabl
 - [Checkers](architecture/games.md#checkers)
 - [Testing](architecture/games.md#testing)
 
+### [Intel Wi-Fi commands](architecture/intel-wireless-commands.md)
+
+every host command, notification and answer of the Intel driver, checked against iwlwifi for the AX210's firmware 89
+
+- [Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit)
+  - Sent commands ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
+  - Notifications and answers read ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
+  - What the audit fixed ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
+  - Not verified, or not done ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
+
 ### [Java games: GLFW, OpenAL, LWJGL and the Minecraft launcher](architecture/java-games.md)
 
 The native side of Java games (Minecraft: Java Edition): GLFW's FreePascalOS platform, SDL 3's video and audio drivers, the Vulkan loader's window surfaces, OpenAL Soft's system sound backend, libffi's static trampolines, FreeType, shaderc and SPIRV-Cross, LWJGL 3.4.1's and 3.4.3's native libraries, the Minecraft launcher, and their tests
