@@ -50,6 +50,7 @@ uses
   WirelessTest.IntelLayouts,
   WirelessTest.IntelAccessPoint,
   WirelessTest.IntelPlatform,
+  WirelessTest.IntelBoot,
   WirelessTest.Realtek,
   WirelessTest.RealtekDescriptors,
   WirelessTest.RealtekPhy,
@@ -372,6 +373,7 @@ begin
   TestIntelLayouts;
   TestIntelAccessPoint;
   TestIntelPlatform;
+  TestIntelBoot(FirmwareFolder);
   TestRealtek(FirmwareFolder);
   TestRealtekDescriptors(FirmwareFolder);
   TestRealtekPhy(FirmwareFolder);

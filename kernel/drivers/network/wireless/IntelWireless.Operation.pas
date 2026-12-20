@@ -290,6 +290,7 @@ uses
   Kernel.Clock,
   IntelWireless.ScanPlanning,
   IntelWireless.Errors,
+  IntelWireless.Alive,
   IntelWireless.Regulatory,
   IntelWireless.BlockAck,
   IntelWireless.Worker,
@@ -303,7 +304,6 @@ const
   AliveTimeoutMilliseconds = 4000;
   PnvmTimeoutMilliseconds = 2000;
   InitTimeoutMilliseconds = 3000;
-  AliveStatusOk = $CAFE;
   ManagementTid = 15;
   DataTid = 0;
   MissedBeaconsLimit = 16;
@@ -359,32 +359,27 @@ end;
 
 function ParseAlive(Device: PIntelDevice): Boolean;
 var
-  Data: PByte;
-  Length: Integer;
-  Status: Word;
+  Info: TAliveInfo;
 begin
-  Data := @Device^.Transport.Response[0];
-  Length := Device^.Transport.ResponseLength;
   Result := False;
-  if Length < 68 then
+  if not DecodeAlive(@Device^.Transport.Response[0], Device^.Transport.ResponseLength, Info) then
   begin
-    Report(Device, 'the ALIVE notification is too short');
+    Say(Device, 'the ALIVE notification is too short: ');
+    DebugWriteDecimal(Device^.Transport.ResponseLength);
+    DebugWrite(' bytes');
+    SayEnd;
     Exit;
   end;
-  Status := GetWord(Data, 0);
-  Device^.LmacErrorTable := GetLong(Data, 20);
-  if Length >= 128 then
-  begin
-    Device^.UmacErrorTable := GetLong(Data, 108);
-    Device^.SkuId[0] := GetLong(Data, 116);
-    Device^.SkuId[1] := GetLong(Data, 120);
-    Device^.SkuId[2] := GetLong(Data, 124);
-  end
-  else
-    Device^.UmacErrorTable := GetLong(Data, 60);
+  Device^.LmacErrorTable := Info.LmacErrorTable;
+  Device^.UmacErrorTable := Info.UmacErrorTable;
+  Device^.SkuId[0] := Info.SkuId[0];
+  Device^.SkuId[1] := Info.SkuId[1];
+  Device^.SkuId[2] := Info.SkuId[2];
   Say(Device, 'firmware alive, status 0x');
-  DebugWriteHex(Status, 4);
-  DebugWrite(', error tables 0x');
+  DebugWriteHex(Info.Status, 4);
+  DebugWrite(', ');
+  DebugWriteDecimal(Device^.Transport.ResponseLength);
+  DebugWrite(' bytes, error tables 0x');
   DebugWriteHex(Device^.LmacErrorTable, 8);
   DebugWrite(' / 0x');
   DebugWriteHex(Device^.UmacErrorTable, 8);
@@ -394,38 +389,49 @@ begin
   DebugWriteHex(Device^.SkuId[1], 8);
   DebugWrite(' ');
   DebugWriteHex(Device^.SkuId[2], 8);
+  DebugWrite(', receive ring restocked ');
+  DebugWriteDecimal(Device^.Transport.RestockCount);
+  DebugWrite(' time(s)');
   SayEnd;
-  Result := Status = AliveStatusOk;
+  Result := Info.Status = AliveStatusOk;
 end;
 
+{ fw/pnvm.c iwl_pnvm_load: with a SKU id in ALIVE the firmware waits for
+  the ISR6 PNVM doorbell whether or not there is a PNVM for it (it then
+  runs on its defaults), and answers PNVM_INIT_COMPLETE. }
 function LoadPnvmFile(Device: PIntelDevice): Boolean;
 var
   Pnvm: TPnvmImage;
+  Loaded: Boolean;
 begin
   Result := True;
+  Loaded := False;
+  FillChar(Pnvm, SizeOf(Pnvm), 0);
   if (Device^.SkuId[0] = 0) and (Device^.SkuId[1] = 0) and (Device^.SkuId[2] = 0) then
     Exit;
   if Device^.PnvmData = nil then
-  begin
-    Report(Device, 'no .pnvm file; the radio runs without its platform tables (it may not scan)');
-    Exit;
-  end;
-  if not ParsePnvmFile(Device^.PnvmData, Device^.PnvmSize, Device^.SkuId, Device^.Transport.MacType,
+    Report(Device, 'no .pnvm file; the radio runs without its platform tables (it may not scan)')
+  else if not ParsePnvmFile(Device^.PnvmData, Device^.PnvmSize, Device^.SkuId, Device^.Transport.MacType,
     Device^.Transport.RadioType, Pnvm) then
-  begin
-    Report(Device, 'the .pnvm file has no section for this SKU and radio');
-    Exit;
-  end;
-  if not LoadPnvm(@Device^.Transport, Pnvm, HasCapability(Device^.Image^, CapabilityFragmentedPnvm)) then
+    Report(Device, 'the .pnvm file has no section for this SKU and radio')
+  else if not LoadPnvm(@Device^.Transport, Pnvm, HasCapability(Device^.Image^, CapabilityFragmentedPnvm)) then
   begin
     Report(Device, 'the PNVM could not be placed in DMA memory');
     Exit(False);
-  end;
+  end
+  else
+    Loaded := True;
   ArmWait(@Device^.Transport, GroupRegulatory, CommandPnvmInitComplete);
   WritePrph(@Device^.Transport, PrphDoorbellToIsr6 + UmacPrphOffset, Isr6Pnvm);
   if not WaitArmed(@Device^.Transport, PnvmTimeoutMilliseconds) then
   begin
-    Report(Device, 'the firmware did not confirm the PNVM (PNVM_INIT_COMPLETE); going on');
+    Report(Device, 'the firmware did not confirm the PNVM (PNVM_INIT_COMPLETE)');
+    DumpFirmwareError(@Device^.Transport, Device^.LmacErrorTable, Device^.UmacErrorTable);
+    Exit(False);
+  end;
+  if not Loaded then
+  begin
+    Report(Device, 'the firmware runs without a PNVM (PNVM_INIT_COMPLETE received)');
     Exit;
   end;
   Say(Device, 'PNVM loaded, ');

@@ -71,13 +71,14 @@
       own: the command queue (128 entries, the one the boot gives the
       firmware) and the data queues the firmware allocates
       (SCD_QUEUE_CONFIG);
-    - the context-info boot (v2): the PRPH scratch (control flags with
-      4 KiB receive buffers and the 256-byte TFD message ring, the free
-      descriptor list, the firmware's LMAC, UMAC and paging sections in
-      DMA memory), the PRPH info page, the context info (the command
-      ring, the completion ring and its index), the IML; kicked through
-      CSR_CTXT_INFO_ADDR, CSR_IML_* and AUTO_FUNC_BOOT_ENA, then
-      UREG_CPU_INIT_RUN;
+    - the context-info boot (v2): the firmware's sections and the IML in
+      DMA memory, the PRPH scratch and context info built by
+      IntelWireless.ContextInfo; kicked through CSR_CTXT_INFO_ADDR,
+      CSR_IML_* and AUTO_FUNC_BOOT_ENA, the boot LTR (discrete) or the
+      IML spin (integrated), then UREG_CPU_INIT_RUN; at the ALIVE
+      interrupt the free receive buffers are given to the RFH the
+      firmware has just set up (the restock), so the ALIVE notification
+      can arrive;
     - interrupts: MSI-X (every cause mapped to vector 0, auto-masked) or
       MSI (CSR_INT), and a 20 ms poll as well, so a mis-routed interrupt
       only slows things down;
@@ -103,7 +104,8 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PciMessageInterrupts,
-  IntelWireless.FirmwareFile;
+  IntelWireless.FirmwareFile,
+  IntelWireless.ContextInfo;
 
 const
   ReceiveBufferCount = 512;
@@ -143,6 +145,9 @@ type
     RadioId: LongWord;
     MacType: LongWord;
     RadioType: LongWord;
+    { An AX211 (in the chipset): no LTR write at the boot, the IML spin
+      instead (iwl_pcie_set_ltr). }
+    Integrated: Boolean;
     InterruptKind: TPciInterruptKind;
 
     { Receive. }
@@ -167,6 +172,13 @@ type
     PnvmBuffers: array[0..MaximumPnvmChunks - 1] of TDmaBuffer;
     PnvmDescriptors: TDmaBuffer;
     PnvmCount: Integer;
+    { Between the kick and ALIVE: the ALIVE interrupt means the firmware
+      has configured the receive frame handler (RFH), whose free-buffer
+      write index is then given again (iwlwifi restocks there). }
+    Booting: Boolean;
+    AliveInterruptSeen: Boolean;
+    ImlLoaded: Boolean;
+    RestockCount: Integer;
 
     { Commands and waits. }
     CommandMutex: TMutex;
@@ -261,25 +273,12 @@ uses
   Kernel.PriorityLevel,
   Kernel.Scheduler,
   Kernel.Threads,
+  Kernel.Clock,
   IntelWireless.Registers,
   Debug.Output;
 
 const
   PollMilliseconds = 20;
-  { Context info v2 and PRPH scratch layouts (iwl-context-info-v2.h). }
-  ScratchSizeWithoutFseq = 1660;
-  ScratchFullSize = 1724;
-  ScratchControlFlags = 8;
-  ScratchPnvmBase = 16;
-  ScratchPnvmSize = 24;
-  ScratchFreeDescriptors = 48;
-  ScratchUmacImages = 124;
-  ScratchLmacImages = 124 + 512;
-  ScratchVirtualImages = 124 + 1024;
-  ControlRbSize4K = $00010000;
-  ControlMtrMode = $00020000;
-  ControlMtrFormat256 = $000C0000;
-  ControlImrDebug = $00000002;
 
 procedure Say(Transport: PIntelTransport; Text: PChar);
 begin
@@ -433,12 +432,27 @@ begin
     SetRegisterBits(Transport, CsrHardwareInterfaceConfig, HardwareConfigNicReady);
     if PollRegister(Transport, CsrHardwareInterfaceConfig, HardwareConfigNicReady, HardwareConfigNicReady,
       50000) then
+    begin
+      { iwl_pcie_set_hw_ready: tell the management engine we own it. }
+      SetRegisterBits(Transport, CsrMailboxSet, MailboxOsAlive);
       Exit(True);
+    end;
     { iwl_pcie_prepare_card_hw: ask the ME to give the device up. }
     SetRegisterBits(Transport, CsrHardwareInterfaceConfig, HardwareConfigPrepare);
     SleepMilliseconds(10);
   end;
   Result := False;
+end;
+
+{ iwl_pcie_conf_msix_hw: the device signals by MSI-X only once UREG_CHICK
+  says so (else by CSR_INT and MSI); written after each reset, with the
+  MAC clock running. }
+procedure ConfigureInterruptMode(Transport: PIntelTransport);
+begin
+  if Transport^.InterruptKind = PciInterruptExtendedMessage then
+    WritePrph(Transport, PrphUmacChicken + UmacPrphOffset, ChickenMsixEnable)
+  else
+    WritePrph(Transport, PrphUmacChicken + UmacPrphOffset, ChickenMsiEnable);
 end;
 
 function StartHardware(Transport: PIntelTransport; out Address: array of Byte): Boolean;
@@ -460,6 +474,8 @@ begin
   SetRegisterBits(Transport, CsrGioChickenBits, ChickenL1aNoL0sRx);
   SetRegisterBits(Transport, CsrDebugHpetMemory, HpetMemoryValue);
   SetRegisterBits(Transport, CsrHardwareInterfaceConfig, HardwareConfigHapWake);
+  { iwl_pcie_apm_config: L0s is never supported. }
+  SetRegisterBits(Transport, CsrGio, GioL0sDisabled);
   SetRegisterBits(Transport, CsrGeneralControl, GeneralControlInitDone);
   if not PollRegister(Transport, CsrGeneralControl, GeneralControlMacClockReady, GeneralControlMacClockReady,
     25000) then
@@ -468,6 +484,7 @@ begin
     SayEnd;
     Exit;
   end;
+  ConfigureInterruptMode(Transport);
   { The MAC address: the OEM's strap fuses, else the OTP's. }
   Low := ReadRegister(Transport, CsrMacAddressStrap0);
   High := ReadRegister(Transport, CsrMacAddressStrap1);
@@ -519,8 +536,8 @@ begin
     if not AllocateDmaBuffer(Transport^.Dma, ReceiveBufferCount * 16, DmaShared, Transport^.FreeRing) or
       not AllocateDmaBuffer(Transport^.Dma, ReceiveBufferCount * 32, DmaShared, Transport^.UsedRing) or
       not AllocateDmaBuffer(Transport^.Dma, 4096, DmaShared, Transport^.Status) or
-      not AllocateDmaBuffer(Transport^.Dma, 104, DmaShared, Transport^.ContextInfo) or
-      not AllocateDmaBuffer(Transport^.Dma, ScratchFullSize, DmaShared, Transport^.PrphScratch) or
+      not AllocateDmaBuffer(Transport^.Dma, ContextInfoBytes, DmaShared, Transport^.ContextInfo) or
+      not AllocateDmaBuffer(Transport^.Dma, PrphScratchBytes, DmaShared, Transport^.PrphScratch) or
       not AllocateDmaBuffer(Transport^.Dma, 4096, DmaShared, Transport^.PrphInfo) then
       Exit;
     for Index := 0 to ReceiveBufferCount - 1 do
@@ -617,22 +634,23 @@ begin
     Exit;
   Queue := (Sequence shr 8) and $1F;
   Index := Sequence and $FF;
-  { An answer to a host command (on the command queue, not marked as an
-    unsolicited frame). }
-  if ((Sequence and $8000) = 0) and (Queue = 0) and (Command <> $1C) then
+  { An answer to the host command being waited for: on the command queue,
+    not marked as an unsolicited frame (SEQ_RX_FRAME), its index. Some
+    notifications come without that mark too (iwlwifi's "reclaim"
+    check), so anything else goes on to the waits and the handler as
+    every packet does in iwl_pcie_rx_handle_rb. }
+  if ((Sequence and $8000) = 0) and (Queue = 0) and (Command <> $1C) and (Transport^.WaitingIndex >= 0) and
+    (Index = (Transport^.WaitingIndex and $FF)) then
   begin
     Transport^.CommandQueue.ReadPointer := Transport^.CommandQueue.WritePointer;
-    if (Transport^.WaitingIndex >= 0) and (Index = (Transport^.WaitingIndex and $FF)) then
-    begin
-      if PayloadLength > ResponseCapacity then
-        PayloadLength := ResponseCapacity;
-      Move(Payload^, Transport^.Response[0], PayloadLength);
-      Transport^.ResponseLength := PayloadLength;
-      Transport^.ResponseGroup := Group;
-      Transport^.ResponseCommand := Command;
-      Transport^.CommandFinished := True;
-      SignalEvent(Transport^.CommandDone);
-    end;
+    if PayloadLength > ResponseCapacity then
+      PayloadLength := ResponseCapacity;
+    Move(Payload^, Transport^.Response[0], PayloadLength);
+    Transport^.ResponseLength := PayloadLength;
+    Transport^.ResponseGroup := Group;
+    Transport^.ResponseCommand := Command;
+    Transport^.CommandFinished := True;
+    SignalEvent(Transport^.CommandDone);
     Exit;
   end;
   if (Transport^.WaitGroup >= 0) and (Command = Transport^.WaitCommand) and
@@ -705,6 +723,20 @@ begin
   ReleaseSpinLock(Transport^.ReceiveLock, PreviousLevel);
 end;
 
+{ iwl_pcie_rxmq_restock after the ALIVE interrupt: the firmware set up the
+  RFH from the context info, its free-buffer write index starting at
+  zero, so the buffers posted before the boot are given again; until then
+  the firmware has nowhere to put the ALIVE notification. }
+procedure RestockReceive(Transport: PIntelTransport);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Transport^.ReceiveLock);
+  WriteRegister(Transport, RfhFreeWriteIndex, Transport^.WriteIndex and not 7);
+  Inc(Transport^.RestockCount);
+  ReleaseSpinLock(Transport^.ReceiveLock, PreviousLevel);
+end;
+
 { --- Interrupts ---------------------------------------------------------- }
 
 procedure HandleInterrupt(Frame: PTrapFrame; Context: Pointer);
@@ -743,12 +775,40 @@ begin
   if Transport^.Stopped then
     Exit;
   Causes := AtomicExchange(Transport^.PendingCauses, 0);
+  { The ALIVE cause is bit 0 in CSR_INT and in the MSI-X hardware causes
+    alike. }
+  if (Causes and InterruptAlive) <> 0 then
+  begin
+    Transport^.AliveInterruptSeen := True;
+    RestockReceive(Transport);
+  end;
   ServiceReceive(Transport);
   if ((Causes and (InterruptSoftwareError or InterruptHardwareError or InterruptRfKill or InterruptCtKill)) <> 0) and
     Assigned(Transport^.HardwareHandler) then
     Transport^.HardwareHandler(Transport^.HandlerContext, Causes);
   if Transport^.InterruptKind = PciInterruptExtendedMessage then
     WriteRegister(Transport, MsixAutomaskStatus, 1);
+end;
+
+{ During the boot the ALIVE cause is also looked for by the poll, in both
+  CSR_INT and the MSI-X causes, so a mis-routed interrupt cannot leave
+  the receive ring without buffers. }
+procedure PollBootCauses(Transport: PIntelTransport);
+var
+  Legacy, Extended: LongWord;
+begin
+  Legacy := ReadRegister(Transport, CsrInterrupt);
+  Extended := ReadRegister(Transport, MsixHardwareCauses);
+  if (Legacy <> $FFFFFFFF) and ((Legacy and InterruptAlive) <> 0) then
+  begin
+    WriteRegister(Transport, CsrInterrupt, InterruptAlive);
+    AtomicOr(Transport^.PendingCauses, InterruptAlive);
+  end;
+  if (Extended <> $FFFFFFFF) and ((Extended and MsixHardwareAlive) <> 0) then
+  begin
+    WriteRegister(Transport, MsixHardwareCauses, MsixHardwareAlive);
+    AtomicOr(Transport^.PendingCauses, InterruptAlive);
+  end;
 end;
 
 procedure PollDevice(Context: Pointer);
@@ -758,6 +818,8 @@ begin
   Transport := PIntelTransport(Context);
   if Transport^.Stopped then
     Exit;
+  if Transport^.Booting then
+    PollBootCauses(Transport);
   ServiceDevice(Context);
   SetTimer(Transport^.PollTimer, PollMilliseconds, Transport^.PollCall);
 end;
@@ -768,6 +830,7 @@ begin
   InitializeDeferredCall(Transport^.PollCall, @PollDevice, Transport);
   InitializeTimer(Transport^.PollTimer);
   Transport^.InterruptKind := ConnectPciInterrupt(Transport^.Pci, @HandleInterrupt, Transport);
+  ConfigureInterruptMode(Transport);
 end;
 
 { --- The boot -------------------------------------------------------------- }
@@ -781,23 +844,29 @@ begin
     Move(Data^, Buffer.Address^, Length);
 end;
 
-function Log2(Value: LongWord): LongWord;
+{ iwl_pcie_spin_for_iml: an integrated AX211's ROM does not set the LTR
+  and the host cannot, so the device is kept busy by reading it until the
+  IML reports it is done (at most 100 ms; ALIVE is waited for anyway). }
+procedure SpinForIml(Transport: PIntelTransport);
+var
+  Deadline: QWord;
 begin
-  Result := 0;
-  while (LongWord(1) shl (Result + 1)) <= Value do
-    Inc(Result);
-end;
-
-procedure Put64(Base: PByte; Offset: Integer; Value: QWord);
-begin
-  PQWord(Base + Offset)^ := Value;
+  Deadline := UptimeMilliseconds + 100;
+  repeat
+    if (ReadRegister(Transport, MsixHardwareCauses) and MsixHardwareIml) <> 0 then
+    begin
+      Transport^.ImlLoaded := True;
+      Exit;
+    end;
+    ReadRegister(Transport, CsrLtrLastMessage);
+  until UptimeMilliseconds >= Deadline;
 end;
 
 function StartFirmware(Transport: PIntelTransport; const Image: TFirmwareImage): Boolean;
 var
-  Scratch, Context: PByte;
-  Index, Source: Integer;
-  Flags: LongWord;
+  Index: Integer;
+  SectionAddresses: array[0..MaximumSections - 1] of QWord;
+  Addresses: TContextInfoAddresses;
 begin
   Result := False;
   ResetRings(Transport);
@@ -806,7 +875,8 @@ begin
   WriteRegister(Transport, CsrInterrupt, $FFFFFFFF);
   { Interrupt coalescing (2048 us), as iwl_pcie_gen2_rx_init. }
   WriteRegister8(Transport, CsrInterruptCoalescing, $40);
-  WriteRegister(Transport, $1C80, Transport^.WriteIndex and not 7);
+  { No RFH write index yet: the firmware configures the RFH and the ring
+    is restocked at the ALIVE interrupt (iwl_pcie_gen2_rx_init). }
   SetRegisterBits(Transport, CsrMacShadowControl, $800FFFFF);
   { The firmware's sections in DMA memory. }
   Transport^.SectionCount := 0;
@@ -823,59 +893,48 @@ begin
   end;
   if not CopyToDma(Transport, Image.Iml, Image.ImlLength, Transport^.Iml) then
     Exit;
-  { The PRPH scratch. }
-  Scratch := Transport^.PrphScratch.Address;
-  { Keep the PNVM configuration a reload set. }
-  FillMemory(Scratch, 16, 0);
-  FillMemory(Scratch + 32, ScratchFullSize - 32, 0);
-  PWord(Scratch + 0)^ := Word(Transport^.HardwareRevision);
-  PWord(Scratch + 2)^ := 0;
-  PWord(Scratch + 4)^ := ScratchFullSize div 4;
-  Flags := ControlRbSize4K or ControlMtrMode or ControlMtrFormat256;
-  PLongWord(Scratch + ScratchControlFlags)^ := Flags;
-  PLongWord(Scratch + ScratchControlFlags + 4)^ := 0;
-  Put64(Scratch, ScratchFreeDescriptors, Transport^.FreeRing.DeviceAddress);
-  for Index := 0 to Image.LmacCount - 1 do
-    Put64(Scratch, ScratchLmacImages + Index * 8, Transport^.Sections[Index].DeviceAddress);
-  for Index := 0 to Image.UmacCount - 1 do
-  begin
-    Source := Image.LmacCount + 1 + Index;
-    Put64(Scratch, ScratchUmacImages + Index * 8, Transport^.Sections[Source].DeviceAddress);
-  end;
-  for Index := 0 to Image.PagingCount - 1 do
-  begin
-    Source := Image.LmacCount + Image.UmacCount + 2 + Index;
-    Put64(Scratch, ScratchVirtualImages + Index * 8, Transport^.Sections[Source].DeviceAddress);
-  end;
-  FillMemory(Transport^.PrphInfo.Address, 4096, 0);
-  { The context info. }
-  Context := Transport^.ContextInfo.Address;
-  FillMemory(Context, 104, 0);
-  Put64(Context, 8, Transport^.PrphInfo.DeviceAddress);
-  Put64(Context, 16, Transport^.Status.DeviceAddress);
-  Put64(Context, 24, Transport^.PrphInfo.DeviceAddress + 2048);
-  Put64(Context, 32, Transport^.PrphInfo.DeviceAddress + 3072);
-  Put64(Context, 52, Transport^.CommandQueue.Ring.DeviceAddress);
-  Put64(Context, 60, Transport^.UsedRing.DeviceAddress);
-  PWord(Context + 68)^ := Log2(CommandQueueSize) - 3;
-  PWord(Context + 70)^ := Log2(ReceiveBufferCount);
-  Put64(Context, 88, Transport^.PrphScratch.DeviceAddress);
-  PLongWord(Context + 96)^ := ScratchSizeWithoutFseq;
+  { The PRPH scratch and the context info (IntelWireless.ContextInfo). }
+  for Index := 0 to Transport^.SectionCount - 1 do
+    SectionAddresses[Index] := Transport^.Sections[Index].DeviceAddress;
+  BuildPrphScratch(Transport^.PrphScratch.Address, Transport^.HardwareRevision, Transport^.FreeRing.DeviceAddress,
+    Image, SectionAddresses[0..Transport^.SectionCount - 1]);
+  FillMemory(Transport^.PrphInfo.Address, PrphInfoPageBytes, 0);
+  Addresses.PrphInfo := Transport^.PrphInfo.DeviceAddress;
+  Addresses.CompletionIndex := Transport^.Status.DeviceAddress;
+  Addresses.CommandRing := Transport^.CommandQueue.Ring.DeviceAddress;
+  Addresses.CompletionRing := Transport^.UsedRing.DeviceAddress;
+  Addresses.FreeRing := Transport^.FreeRing.DeviceAddress;
+  Addresses.PrphScratch := Transport^.PrphScratch.DeviceAddress;
+  Addresses.CommandRingEntries := CommandQueueSize;
+  Addresses.CompletionRingEntries := ReceiveBufferCount;
+  BuildContextInfo(Transport^.ContextInfo.Address, Addresses);
   { Interrupts for the boot (alive, errors). }
+  Transport^.Booting := True;
+  Transport^.AliveInterruptSeen := False;
+  Transport^.ImlLoaded := False;
+  Transport^.RestockCount := 0;
   EnableInterrupts(Transport);
   Transport^.Stopped := False;
   SetTimer(Transport^.PollTimer, PollMilliseconds, Transport^.PollCall);
-  { Kick it (iwl_pcie_ctxt_info_v2_kick), then run the CPU. }
+  { Kick it (iwl_pcie_ctxt_info_v2_kick), set the LTR, then run the CPU
+    (iwl_trans_pcie_gen2_start_fw). }
   WriteRegister64(Transport, CsrContextInfoAddress, Transport^.ContextInfo.DeviceAddress);
   WriteRegister64(Transport, CsrImlDataAddress, Transport^.Iml.DeviceAddress);
   WriteRegister(Transport, CsrImlSize, Image.ImlLength);
   SetRegisterBits(Transport, CsrContextInfoBootControl, ContextAutoFunctionBootEnable);
+  if not Transport^.Integrated then
+    WriteRegister(Transport, CsrLtrLongValueAd, LtrBootValue)
+  else
+    WriteRegister(Transport, MsixHardwareCauses, MsixHardwareIml);
   WritePrph(Transport, PrphCpuInitRun + UmacPrphOffset, 1);
+  if Transport^.Integrated then
+    SpinForIml(Transport);
   Result := True;
 end;
 
 procedure FirmwareAlive(Transport: PIntelTransport);
 begin
+  Transport^.Booting := False;
   EnableInterrupts(Transport);
 end;
 
@@ -883,11 +942,10 @@ function LoadPnvm(Transport: PIntelTransport; const Pnvm: TPnvmImage; Fragmented
 var
   Index: Integer;
   Total: LongWord;
-  Scratch: PByte;
+  Base: QWord;
   Contiguous: PByte;
 begin
   Result := False;
-  Scratch := Transport^.PrphScratch.Address;
   Total := 0;
   for Index := 0 to Pnvm.ChunkCount - 1 do
     Inc(Total, Pnvm.Chunks[Index].Length);
@@ -904,7 +962,7 @@ begin
       PQWord(Transport^.PnvmDescriptors.Address + Index * 8)^ := Transport^.PnvmBuffers[Index].DeviceAddress;
     end;
     Transport^.PnvmCount := Pnvm.ChunkCount;
-    Put64(Scratch, ScratchPnvmBase, Transport^.PnvmDescriptors.DeviceAddress);
+    Base := Transport^.PnvmDescriptors.DeviceAddress;
   end
   else
   begin
@@ -918,15 +976,16 @@ begin
     Move(Pnvm.Chunks[0].Data^, Contiguous^, Pnvm.Chunks[0].Length);
     Move(Pnvm.Chunks[1].Data^, Contiguous[Pnvm.Chunks[0].Length], Pnvm.Chunks[1].Length);
     Transport^.PnvmCount := 1;
-    Put64(Scratch, ScratchPnvmBase, Transport^.PnvmBuffers[0].DeviceAddress);
+    Base := Transport^.PnvmBuffers[0].DeviceAddress;
   end;
-  PLongWord(Scratch + ScratchPnvmSize)^ := Total;
+  SetScratchPnvm(Transport^.PrphScratch.Address, Base, Total);
   Result := True;
 end;
 
 procedure StopDevice(Transport: PIntelTransport);
 begin
   Transport^.Stopped := True;
+  Transport^.Booting := False;
   CancelTimer(Transport^.PollTimer);
   CancelDeferredCall(Transport^.ServiceCall);
   CancelDeferredCall(Transport^.PollCall);

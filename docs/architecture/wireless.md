@@ -301,13 +301,28 @@ the USB image) puts them in /lib/firmware with their licence.
   flags, antennas, HT/VHT/HE/6 GHz capability elements) - pure, checked
   by the host test, which also parses linux-firmware's own ucode and
   pnvm files.
-- `IntelWireless.Transport`: prepare and reset the card, APM, the MAC
-  address from the fuses, 512 receive buffers of 4 KiB (transfer and
-  completion descriptors), the command queue of 256-byte TFDs with its
-  byte count table, data queues, the context info v2 with PRPH scratch,
-  PRPH info and IML, the kick and UREG_CPU_INIT_RUN, host commands with
-  their answers and notifications, MSI-X (else MSI) plus a 20 ms poll.
-- `IntelWireless.Operation`: ALIVE, PNVM, NVM, antenna and PHY setup,
+- `IntelWireless.Transport`: prepare and reset the card (with the
+  mailbox's OS_ALIVE), APM (L0s off), the MAC address from the fuses,
+  UREG_CHICK's MSI-X (or MSI) mode after each reset, 512 receive buffers
+  of 4 KiB (transfer and completion descriptors), the command queue of
+  256-byte TFDs with its byte count table, data queues, the context-info
+  boot (the kick, the 250 us boot LTR of a discrete AX210 or the IML spin
+  of an AX211, UREG_CPU_INIT_RUN), host commands with their answers and
+  notifications, MSI-X (else MSI) plus a 20 ms poll.
+- `IntelWireless.ContextInfo` (pure): the PRPH scratch and the context
+  info v2 as bytes, the firmware's LMAC, UMAC and paging chunks placed
+  as iwl_pcie_init_fw_sec places them. `IntelWireless.Alive` (pure): the
+  ALIVE notification (status, error tables, SKU id).
+- The receive frame handler (RFH) is set up by the firmware from the
+  context info, its free-buffer write index starting at zero; the ALIVE
+  *interrupt* (bit 0 of CSR_INT and of the MSI-X hardware causes) says it
+  is ready, and the driver then gives the posted buffers again
+  (RFH_Q0_FRBDCB_WIDX_TRG, iwlwifi's restock). Before that the firmware
+  has nowhere to put the ALIVE *notification*. The 20 ms poll looks for
+  the cause in both registers during the boot too.
+- `IntelWireless.Operation`: ALIVE, PNVM (the ISR6 doorbell is rung even
+  without a PNVM file, as the firmware waits for it; no
+  PNVM_INIT_COMPLETE fails the bring-up as in iwlwifi), NVM, antenna and PHY setup,
   BT coexistence, SOC latency, power table, the firmware's regulatory
   domain (MCC), scan config; joining (PHY context, MAC, link, the access
   point's station, management and data queues, session protection),
@@ -393,7 +408,12 @@ the USB image) puts them in /lib/firmware with their licence.
 - `IntelWireless.Errors`: on a firmware error or a firmware that never
   comes alive, the CSR registers and the LMAC/UMAC error tables (named
   fields, program counters) are written to the boot log between "send
-  these lines back" markers.
+  these lines back" markers. The no-ALIVE dump adds the MSI-X causes,
+  the LTR registers, the IML response, UREG_CHICK, whether the ALIVE
+  interrupt was seen and how often the ring was restocked, the receive
+  ring's indexes, the PRPH info mirrors and the secure-boot, power-down
+  and secondary-device state registers. The PNVM timeout dumps the error
+  tables too.
 - Options: `iwl.disable=1`, `iwl.6ghz=off` (or `wifi.6ghz=off`),
   `iwl.ht=off`, `iwl.vht=off`, `iwl.he=off`, `iwl.powersave=off`,
   `iwl.aggregation=off` (block-ack requests refused), `iwl.platform=off`
@@ -411,7 +431,11 @@ against iwlwifi's own structure layouts:
 `tools/WirelessTest/make-iwlwifi-layouts.py` compiles Linux's
 `fw/api/*.h` with stand-ins for the kernel's types and writes the sizes
 and field offsets into `WirelessTest.IntelLayouts.inc` (committed; run
-the script again after a Linux update). It also parses sample ACPI
+the script again after a Linux update); it also compiles
+`pcie/iwl-context-info-v2.h`, against which `WirelessTest.IntelBoot`
+checks the context info, the PRPH scratch (with the chunks of
+linux-firmware's ty-a0-gf-a0-89), the ALIVE decoding and the boot's
+register values. It also parses sample ACPI
 tables, the MCC answer, the reorder buffer, the 6 GHz plan, and the
 command versions of the older ucode files the legacy path serves
 (`scripts/wifi-firmware-test.list`, fetched by `make wifi-firmware`).
@@ -469,6 +493,21 @@ tables (iwlwifi reads the UEFI ones first where a BIOS has them; only
 ACPI here).
 
 ### Wi-Fi on real hardware
+
+The Framework Laptop 16's AX210 (05:00.0, firmware 89.5afa0ea1.0) first
+loaded its firmware but never reported ALIVE: the dump showed both CPUs
+running in the runtime image (UMAC PC 0x804A618E, LMAC PC 0x004D0912,
+CPU2 secure-boot status 0xB03 as on working boots) and CSR_INT 0x3 - the
+ALIVE and IML interrupts raised and never acted on. The driver had
+written the RFH write index before the kick (which the firmware's RFH
+setup resets) and ignored the ALIVE interrupt, so the firmware had no
+receive buffer for the notification. Fixed by restocking at the ALIVE
+interrupt as iwlwifi does; in the same pass the missing UREG_CHICK
+MSI-X mode, the boot LTR, OS_ALIVE, L0s disable and the PNVM doorbell
+without a PNVM were added, and packets on the command queue without the
+unsolicited mark that are not the awaited answer now reach the waits
+and the handler (they were dropped). Expected next: "firmware alive,
+status 0xcafe, 144 bytes, ..., receive ring restocked 1 time(s)".
 
 The first boots of the laptop (Intel AX211, 8086:51F0) and of the AX210
 machine (8086:2725):
