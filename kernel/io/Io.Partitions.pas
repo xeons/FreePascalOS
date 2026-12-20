@@ -25,7 +25,14 @@
 
     GPT  The GUID partition table. Recognized by the protective MBR entry
          (type 0xEE) and the "EFI PART" header in block 1. The header and
-         entry array checksums are verified.
+         entry array checksums are verified. A primary table whose
+         header or entries do not check out gives way to the backup
+         (the block the primary header names, else the disk's last
+         block), as the UEFI specification and Linux do, and the log
+         says which was used. An entry array whose checksum is wrong is
+         read a second time first, and the log says whether that read
+         was right (the first read returned wrong data), the same (the
+         entries on the disk are damaged) or different again.
     MBR  The classic table in block 0 with four primary entries, plus
          logical partitions inside an extended partition (numbered from 5).
 }
@@ -167,59 +174,157 @@ begin
   Result := ComputedChecksum = StoredChecksum;
 end;
 
-function ScanGpt(Disk: PBlockDevice; Buffer: PByte): Integer;
-var
-  Header: TGptHeader;
-  EntryArrayBytes: QWord;
-  EntryArrayBlocks: QWord;
-  EntryArray: PByte;
-  EntryIndex: LongWord;
-  Entry: PGptEntry;
+procedure ReportGpt(Disk: PBlockDevice; What: PChar);
 begin
-  Result := 0;
-  if not ReadBlockIntoBuffer(Disk, 1, Buffer) then
-    Exit;
-  if PGptHeader(Buffer)^.Signature <> GptHeaderSignature then
+  DebugBeginMessage;
+  DebugWriteTag('partitions');
+  DebugWrite(@Disk^.Name[0]);
+  DebugWrite(': ');
+  DebugWriteLine(What);
+  DebugEndMessage;
+end;
+
+{ Reads the GPT header at block Lba into Header: True if it is one
+  (signature, checksum, entry size and count that can be used) and says
+  it is at Lba. }
+function ReadGptHeader(Disk: PBlockDevice; Lba: QWord; Buffer: PByte; out Header: TGptHeader): Boolean;
+begin
+  FillMemory(@Header, SizeOf(Header), 0);
+  Result := False;
+  if (Lba = 0) or (Lba >= Disk^.BlockCount) or not ReadBlockIntoBuffer(Disk, Lba, Buffer) or
+     (PGptHeader(Buffer)^.Signature <> GptHeaderSignature) then
     Exit;
   if not HeaderChecksumIsValid(PGptHeader(Buffer)) then
   begin
-    DebugWriteTag('partitions');
-    DebugWriteLine('GPT header checksum mismatch, ignoring the table');
+    ReportGpt(Disk, 'a GPT header''s checksum does not match');
     Exit;
   end;
   Header := PGptHeader(Buffer)^;
+  Result := (Header.CurrentLba = Lba) and (Header.EntrySize >= SizeOf(TGptEntry)) and
+    (Header.EntrySize <= 4096) and (Header.EntryCount <= MaximumGptEntries) and
+    (Header.EntryArrayLba > 0) and (Header.EntryArrayLba < Disk^.BlockCount);
+end;
 
-  if (Header.EntrySize < SizeOf(TGptEntry)) or (Header.EntryCount > MaximumGptEntries) then
-    Exit;
-
+{ Reads the entry array Header names into a new buffer (EntryArray, nil
+  if it could not be had) and checks its checksum. A wrong checksum
+  gets the array read a second time, and what that read showed said. }
+function ReadGptEntries(Disk: PBlockDevice; const Header: TGptHeader; out EntryArray: PByte): Boolean;
+var
+  EntryArrayBytes: QWord;
+  EntryArrayBlocks: QWord;
+  SecondRead: PByte;
+  FirstChecksum: LongWord;
+begin
+  Result := False;
   EntryArrayBytes := QWord(Header.EntryCount) * Header.EntrySize;
   EntryArrayBlocks := (EntryArrayBytes + Disk^.BlockSize - 1) div Disk^.BlockSize;
   EntryArray := PByte(AllocateKernelMemory(EntryArrayBlocks * Disk^.BlockSize));
   if EntryArray = nil then
     Exit;
-
-  if ReadBlocks(Disk, Header.EntryArrayLba, LongWord(EntryArrayBlocks), EntryArray) and
-     (Crc32(EntryArray, EntryArrayBytes) = Header.EntryArrayChecksum) then
+  if (EntryArrayBlocks = 0) or (Header.EntryArrayLba + EntryArrayBlocks > Disk^.BlockCount) or
+     not ReadBlocks(Disk, Header.EntryArrayLba, LongWord(EntryArrayBlocks), EntryArray) then
   begin
-    EntryIndex := 0;
-    while EntryIndex < Header.EntryCount do
-    begin
-      Entry := PGptEntry(EntryArray + QWord(EntryIndex) * Header.EntrySize);
-      Inc(EntryIndex);
-      if GuidIsZero(Entry^.TypeGuid) or (Entry^.LastLba < Entry^.FirstLba) then
-        Continue;
-      if AddPartition(Disk, EntryIndex, Entry^.FirstLba, Entry^.LastLba - Entry^.FirstLba + 1,
-        @Entry^.UniqueGuid[0]) then
-        Inc(Result);
-    end;
+    ReportGpt(Disk, 'a GPT entry array could not be read');
+    Exit;
+  end;
+  FirstChecksum := Crc32(EntryArray, EntryArrayBytes);
+  if FirstChecksum = Header.EntryArrayChecksum then
+    Exit(True);
+  SecondRead := PByte(AllocateKernelMemory(EntryArrayBlocks * Disk^.BlockSize));
+  if SecondRead = nil then
+    Exit;
+  if not ReadBlocks(Disk, Header.EntryArrayLba, LongWord(EntryArrayBlocks), SecondRead) then
+    ReportGpt(Disk, 'a GPT entry array''s checksum does not match, and a second read failed')
+  else if Crc32(SecondRead, EntryArrayBytes) = Header.EntryArrayChecksum then
+  begin
+    ReportGpt(Disk, 'a GPT entry array''s checksum did not match on the first read but did on the second: ' +
+      'the disk returned wrong data once');
+    CopyMemory(EntryArray, SecondRead, EntryArrayBlocks * Disk^.BlockSize);
+    Result := True;
+  end
+  else if MemoryIsEqual(EntryArray, SecondRead, EntryArrayBytes) then
+    ReportGpt(Disk, 'a GPT entry array''s checksum does not match, the same on a second read: ' +
+      'the entries on the disk are damaged')
+  else
+    ReportGpt(Disk, 'a GPT entry array''s checksum does not match, and a second read returned other data');
+  FreeKernelMemory(SecondRead);
+end;
+
+{ Registers the partitions of a checked entry array. }
+function AddGptPartitions(Disk: PBlockDevice; const Header: TGptHeader; EntryArray: PByte): Integer;
+var
+  EntryIndex: LongWord;
+  Entry: PGptEntry;
+begin
+  Result := 0;
+  EntryIndex := 0;
+  while EntryIndex < Header.EntryCount do
+  begin
+    Entry := PGptEntry(EntryArray + QWord(EntryIndex) * Header.EntrySize);
+    Inc(EntryIndex);
+    if GuidIsZero(Entry^.TypeGuid) or (Entry^.LastLba < Entry^.FirstLba) then
+      Continue;
+    if AddPartition(Disk, EntryIndex, Entry^.FirstLba, Entry^.LastLba - Entry^.FirstLba + 1,
+      @Entry^.UniqueGuid[0]) then
+      Inc(Result);
+  end;
+end;
+
+{ The table whose header is at Lba, if it and its entries check out:
+  its partitions registered, True. }
+function ScanGptAt(Disk: PBlockDevice; Lba: QWord; Buffer: PByte; out Header: TGptHeader;
+  out Count: Integer): Boolean;
+var
+  EntryArray: PByte;
+begin
+  Count := 0;
+  Result := ReadGptHeader(Disk, Lba, Buffer, Header);
+  if not Result then
+    Exit;
+  Result := ReadGptEntries(Disk, Header, EntryArray);
+  if Result then
+    Count := AddGptPartitions(Disk, Header, EntryArray);
+  if EntryArray <> nil then
+    FreeKernelMemory(EntryArray);
+end;
+
+function ScanGpt(Disk: PBlockDevice; Buffer: PByte): Integer;
+var
+  Primary: TGptHeader;
+  Backup: TGptHeader;
+  BackupLba: QWord;
+  PrimaryHeaderIsValid: Boolean;
+  Found: Boolean;
+begin
+  Result := 0;
+  if ScanGptAt(Disk, 1, Buffer, Primary, Result) then
+    Exit;
+  PrimaryHeaderIsValid := Primary.Signature = GptHeaderSignature;
+  { The backup the primary header names (an image written to a larger
+    disk keeps it where the image ended), else the disk's last block. }
+  BackupLba := Disk^.BlockCount - 1;
+  if PrimaryHeaderIsValid and (Primary.BackupLba > 1) and (Primary.BackupLba < Disk^.BlockCount) then
+    BackupLba := Primary.BackupLba;
+  Found := ScanGptAt(Disk, BackupLba, Buffer, Backup, Result);
+  if not Found and (BackupLba <> Disk^.BlockCount - 1) then
+  begin
+    BackupLba := Disk^.BlockCount - 1;
+    Found := ScanGptAt(Disk, BackupLba, Buffer, Backup, Result);
+  end;
+  if not Found then
+    BackupLba := 0;
+  if BackupLba <> 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('partitions');
+    DebugWrite(@Disk^.Name[0]);
+    DebugWrite(': the primary GPT is damaged; the backup at block ');
+    DebugWriteDecimal(BackupLba);
+    DebugWriteLine(' is used');
+    DebugEndMessage;
   end
   else
-  begin
-    DebugWriteTag('partitions');
-    DebugWriteLine('GPT entry array could not be read or has a bad checksum');
-  end;
-
-  FreeKernelMemory(EntryArray);
+    ReportGpt(Disk, 'neither the primary GPT nor its backup could be used');
 end;
 
 { --- MBR ------------------------------------------------------------- }

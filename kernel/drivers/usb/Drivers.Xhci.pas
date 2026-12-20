@@ -98,7 +98,11 @@
     endpoint; bulk and control endpoints are reset at once (Reset
     Endpoint, Set TR Dequeue Pointer) and the transfer reports a stall,
     so the class driver can clear the device's side
-    (UsbClearEndpointHalt) and carry on; a bulk transaction error is
+    (UsbClearEndpointHalt, which also starts the controller's side of
+    a bulk endpoint afresh: Stop Endpoint, then Configure Endpoint
+    dropping and adding it, as Linux's usb_reset_endpoint, so the two
+    sides' sequence numbers or data toggles agree even when the halt
+    cleared was not a stall's) and carry on; a bulk transaction error is
     first tried again (soft retry); an interrupt IN pipe that halted is
     recovered by the port watcher, and given up only after failing
     over and over;
@@ -111,7 +115,11 @@
     and its memory (only once the controller let go of the slot), so a
     device failing over and over cannot use the slots up; one that
     cannot be set up again after waking is taken away like an unplugged
-    one (and enumerated afresh by the port watcher).
+    one (and enumerated afresh by the port watcher);
+  - a class driver whose device stopped answering may have it reset on
+    its port and set up again in place (UsbResetDevice: its old slot
+    disabled, then as after waking, without its resume handlers); one
+    that cannot be is failed and taken away by the port watcher.
 }
 unit Drivers.Xhci;
 
@@ -330,6 +338,15 @@ function UsbConfigureHub(Device: PUsbDevice; PortCount, ThinkTime: LongWord; IsM
 { The device went (unplugged from its hub, or its hub went): the devices
   behind it first if it is a hub, then its slot, then its class drivers
   are told. Port watcher thread. }
+{ Resets the device on its port and sets it up again in place, keeping
+  its record, configuration and open endpoints (rings emptied), as
+  Linux's usb_reset_device: for a class driver whose device stopped
+  answering. Its resume handlers are not run (the caller does its own
+  part). Waits for the port watcher (giving up if the device goes
+  meanwhile); a transfer of the device still waited for fails. False if
+  it could not be set up again: it is then failed, and the port watcher
+  takes it away. PassiveLevel; not from a removal handler. }
+function UsbResetDevice(Device: PUsbDevice): Boolean;
 procedure UsbTakeDeviceAway(Device: PUsbDevice; What: PChar);
 { Wakes the port watcher (callable at dispatch level): a hub's port
   changed. }
@@ -1260,16 +1277,6 @@ begin
   ReleaseMutex(Device^.TransferLock);
 end;
 
-function UsbClearEndpointHalt(Device: PUsbDevice; Address: Byte): Boolean;
-const
-  StandardToEndpoint = $02;
-  RequestClearFeature = 1;
-  FeatureEndpointHalt = 0;
-begin
-  Result := UsbEndpointAddressIsValid(Address) and
-    UsbControlTransfer(Device, StandardToEndpoint, RequestClearFeature, FeatureEndpointHalt, Address, nil, 0);
-end;
-
 { True if Address names an open bulk endpoint, or interrupt OUT
   endpoint, of the device (both are fed by UsbBulkTransfer's normal
   TRBs); ContextIndex is its context. }
@@ -1278,6 +1285,44 @@ begin
   Result := EndpointContextIndex(Address, ContextIndex) and (Device^.Rings[ContextIndex].Trbs <> nil) and
     (Device^.Endpoints[ContextIndex].EndpointType in [XhciEndpointBulkIn, XhciEndpointBulkOut,
       XhciEndpointInterruptOut]);
+end;
+
+function ProgramEndpoint(Device: PUsbDevice; ContextIndex: LongWord; DropFirst: Boolean = False): Boolean; forward;
+
+{ The controller's side of an open bulk endpoint starts afresh, as the
+  device's does when its halt is cleared (Linux's usb_reset_endpoint):
+  Stop Endpoint (refused by one already stopped or halted, which is as
+  good), then a Configure Endpoint that drops and adds it, its ring
+  going on where the next TRB goes. Without it the two sides disagree
+  after a halt is cleared on an endpoint that had not stalled (a
+  Bulk-Only reset recovery): on USB 2 the device takes the next packet
+  for a repeat and drops it, on USB 3 it waits for a sequence number
+  that never comes. Caller holds the transfer lock. }
+function ResetHostEndpoint(Device: PUsbDevice; ContextIndex: LongWord): Boolean;
+var
+  Ignored: LongWord;
+begin
+  RunCommand(PXhciController(Device^.Controller), 0,
+    (TrbTypeStopEndpoint shl TrbTypeShift) or (ContextIndex shl 16) or (Device^.SlotId shl 24), Ignored);
+  Result := ProgramEndpoint(Device, ContextIndex, True);
+end;
+
+function UsbClearEndpointHalt(Device: PUsbDevice; Address: Byte): Boolean;
+const
+  StandardToEndpoint = $02;
+  RequestClearFeature = 1;
+  FeatureEndpointHalt = 0;
+var
+  ContextIndex: LongWord;
+begin
+  if not UsbEndpointAddressIsValid(Address) then
+    Exit(False);
+  AcquireMutex(Device^.TransferLock);
+  Result := UsbControlTransfer(Device, StandardToEndpoint, RequestClearFeature, FeatureEndpointHalt, Address,
+    nil, 0);
+  if Result and not Device^.IsGone and IsOpenBulkEndpoint(Device, Address, ContextIndex) then
+    Result := ResetHostEndpoint(Device, ContextIndex);
+  ReleaseMutex(Device^.TransferLock);
 end;
 
 { The transfer waited for on ContextIndex ended with a transaction
@@ -1383,14 +1428,18 @@ end;
 
 { Gives the controller endpoint context ContextIndex as recorded in
   Device (its ring as it stands): a Configure Endpoint command with the
-  slot (for its context entries) and that endpoint. }
-function ProgramEndpoint(Device: PUsbDevice; ContextIndex: LongWord): Boolean;
+  slot (for its context entries) and that endpoint. DropFirst: the
+  endpoint is dropped and added in the same command (an open one
+  starting afresh: its sequence number or data toggle back to 0). }
+function ProgramEndpoint(Device: PUsbDevice; ContextIndex: LongWord; DropFirst: Boolean = False): Boolean;
 var
   Slot: LongWord;
 begin
   if ContextIndex > Device^.HighestContext then
     Device^.HighestContext := ContextIndex;
   FillMemory(Device^.InputContext, 4096, 0);
+  if DropFirst then
+    InputControlContext(Device)[0] := LongWord(1) shl ContextIndex;
   InputControlContext(Device)[1] := 1 or (LongWord(1) shl ContextIndex);
   CopyMemory(InputSlotContext(Device), Device^.OutputContext, 32);
   InputSlotContext(Device)[0] := (InputSlotContext(Device)[0] and not (LongWord($1F) shl 27)) or
@@ -2227,6 +2276,9 @@ end;
 const
   PortReturnMilliseconds = 2000;
 
+type
+  TDeviceFailureReport = procedure(Device: PUsbDevice; Reason: PChar);
+
 procedure ReportResumeFailure(Device: PUsbDevice; Reason: PChar);
 begin
   DebugBeginMessage;
@@ -2237,12 +2289,24 @@ begin
   DebugEndMessage;
 end;
 
-{ Sets a device up again after waking: the port reset, a slot (maybe
-  another), its address, its configuration, every endpoint it had open
-  (rings emptied), the class driver's own part, then the interrupt
-  reads and isochronous state. False if it could not be (the caller
-  takes it away). }
-function ResumeDevice(Controller: PXhciController; Device: PUsbDevice): Boolean;
+procedure ReportResetFailure(Device: PUsbDevice; Reason: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('usb');
+  WriteUsbDeviceLocation(Device);
+  DebugWrite(': not set up again after a reset: ');
+  DebugWriteLine(Reason);
+  DebugEndMessage;
+end;
+
+{ Sets a device up again in place (after waking, or reset at its class
+  driver's request): the port reset, a slot (maybe another), its
+  address, its configuration, every endpoint it had open (rings
+  emptied), the class drivers' own part (RunResumeHandlers), then the
+  interrupt reads and isochronous state. False if it could not be (the
+  caller takes it away). Reports why as Failure says. }
+function SetDeviceUpAgain(Controller: PXhciController; Device: PUsbDevice; RunResumeHandlers: Boolean;
+  Failure: TDeviceFailureReport): Boolean;
 const
   RequestSetConfiguration = 9;
 var
@@ -2262,7 +2326,7 @@ begin
          PortConnected, PortConnected, PortReturnMilliseconds) or
        not ResetRootPort(Controller^.RootPorts, Device^.PortNumber, False) then
     begin
-      ReportResumeFailure(Device, 'its port did not come back');
+      Failure(Device, 'its port did not come back');
       Exit(False);
     end;
   end
@@ -2270,7 +2334,7 @@ begin
   begin
     if not ResetUsbHubPortAfterWaking(Device^.Parent, Device^.ParentPort, Speed) or (Speed <> Device^.Speed) then
     begin
-      ReportResumeFailure(Device, 'its hub port did not come back');
+      Failure(Device, 'its hub port did not come back');
       Exit(False);
     end;
     { The hub has another slot now: its translator too. }
@@ -2279,7 +2343,7 @@ begin
   if not RunCommand(Controller, 0, TrbTypeEnableSlot shl TrbTypeShift, Slot) or
      (Slot = 0) or (Slot > MaximumEnabledSlots) then
   begin
-    ReportResumeFailure(Device, 'no slot');
+    Failure(Device, 'no slot');
     Exit(False);
   end;
   FillMemory(Device^.OutputContext, 4096, 0);
@@ -2291,7 +2355,7 @@ begin
   if not AddressDevice(Controller, Device, PacketSize, False) or
      not UsbControlTransfer(Device, 0, RequestSetConfiguration, Device^.ConfigurationValue, 0, nil, 0) then
   begin
-    ReportResumeFailure(Device, 'it did not take its address and configuration');
+    Failure(Device, 'it did not take its address and configuration');
     Exit(False);
   end;
   for ContextIndex := 2 to MaximumEndpointContexts - 1 do
@@ -2300,13 +2364,14 @@ begin
       ResetProducerRing(Device^.Rings[ContextIndex]);
       if not ProgramEndpoint(Device, ContextIndex) then
       begin
-        ReportResumeFailure(Device, 'its endpoints could not be opened again');
+        Failure(Device, 'its endpoints could not be opened again');
         Exit(False);
       end;
     end;
   { The class drivers' settings before reports flow again. }
-  for Index := 0 to Device^.ResumeHandlerCount - 1 do
-    Device^.ResumeHandlers[Index].Handler(Device, Device^.ResumeHandlers[Index].Context);
+  if RunResumeHandlers then
+    for Index := 0 to Device^.ResumeHandlerCount - 1 do
+      Device^.ResumeHandlers[Index].Handler(Device, Device^.ResumeHandlers[Index].Context);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
   Device^.Isochronous.Oldest := 0;
   Device^.Isochronous.InFlight := 0;
@@ -2380,7 +2445,7 @@ begin
   for Depth := 0 to MaximumHubDepth do
     for Slot := 1 to MaximumEnabledSlots do
       if (Known[Slot] <> nil) and (Known[Slot]^.Depth = Depth) and not Known[Slot]^.IsGone and
-         not ResumeDevice(Controller, Known[Slot]) then
+         not SetDeviceUpAgain(Controller, Known[Slot], True, @ReportResumeFailure) then
       begin
         TakeDeviceAway(Controller, Known[Slot], ': device taken away (not set up again after waking)');
         if Known[Slot]^.Parent <> nil then
@@ -2467,6 +2532,73 @@ end;
 procedure UsbWakePortWatcher;
 begin
   SignalEvent(PortsChanged);
+end;
+
+function UsbResetDevice(Device: PUsbDevice): Boolean;
+const
+  PortLockWaitMilliseconds = 30000;
+  PortLockPollMilliseconds = 20;
+var
+  Controller: PXhciController;
+  Waited: QWord;
+  PreviousLevel: TPriorityLevel;
+  OldSlot: LongWord;
+  Index: Integer;
+  Ignored: LongWord;
+begin
+  Controller := PXhciController(Device^.Controller);
+  Result := False;
+  { The port watcher may be taking this very device away, and waiting
+    for its class driver, which waits here: then the device is gone and
+    the reset given up. }
+  Waited := 0;
+  while not TryAcquireMutex(Controller^.PortLock) do
+  begin
+    if Device^.IsGone or (Waited >= PortLockWaitMilliseconds) then
+      Exit;
+    SleepMilliseconds(PortLockPollMilliseconds);
+    Inc(Waited, PortLockPollMilliseconds);
+  end;
+  if Device^.IsGone or Device^.IsTakenAway or Controller^.IsDead or Controller^.IsAsleep then
+  begin
+    ReleaseMutex(Controller^.PortLock);
+    Exit;
+  end;
+  AcquireMutex(Device^.TransferLock);
+  { The old slot goes, and everything queued for it: a transfer still
+    waited for fails, the interrupt reads stop until set up again. }
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  OldSlot := Device^.SlotId;
+  if (OldSlot <> 0) and (OldSlot <= MaximumEnabledSlots) and (Controller^.Devices[OldSlot] = Device) then
+    Controller^.Devices[OldSlot] := nil
+  else
+    OldSlot := 0;
+  for Index := 0 to Device^.InterruptPipeCount - 1 do
+    Device^.InterruptPipes[Index].Trb := 0;
+  Device^.Isochronous.Streaming := False;
+  if Device^.Pending.Count > 0 then
+  begin
+    Device^.EventCode := CompletionDeviceGone;
+    ClearPendingTransfer(Device^.Pending);
+    SignalEvent(Device^.TransferDone);
+  end;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  if OldSlot <> 0 then
+  begin
+    RunCommand(Controller, 0, (TrbTypeDisableSlot shl TrbTypeShift) or (OldSlot shl 24), Ignored);
+    Controller^.ContextArray[OldSlot] := 0;
+  end;
+  Result := SetDeviceUpAgain(Controller, Device, False, @ReportResetFailure);
+  if Result then
+    ReportDeviceEvent(Device, ': reset on its port and set up again in place')
+  else
+    { Failed: the port watcher takes it away (its drivers told) and
+      leaves the port alone until it is unplugged. }
+    DisableDeviceSlot(Controller, Device);
+  ReleaseMutex(Device^.TransferLock);
+  ReleaseMutex(Controller^.PortLock);
+  if not Result then
+    SignalEvent(PortsChanged);
 end;
 
 { A port gained a connection: once it has stayed for 100 ms
