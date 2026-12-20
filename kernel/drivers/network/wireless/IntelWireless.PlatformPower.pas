@@ -89,11 +89,6 @@ uses
   Debug.Output;
 
 const
-  CommandReduceTxPower = $9F;
-  CommandPerChainLimitOffset = $05;
-  CommandPerPlatformAntennaGain = $07;
-  CommandLariConfigChange = $01;
-  CommandTasConfig = $03;
   ApiReduceTxPowerBit = 45;
   ApiSarTableVersionBit = 55;
   CapabilitySetPpagBit = 52;

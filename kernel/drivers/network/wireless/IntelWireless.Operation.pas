@@ -296,6 +296,7 @@ procedure IntelGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
 implementation
 
 uses
+  IntelWireless.Notifications,
   Runtime.Memory,
   Kernel.Scheduler,
   IntelWireless.Bytes,
@@ -524,13 +525,13 @@ begin
   if HasCapability(Image^, CapabilitySocLatency) then
     if not Send(Device, GroupSystem, CommandSocConfiguration, Buffer,
       EncodeSocConfiguration(@Buffer[0], not Device^.Model^.Integrated,
-      Device^.Model^.LowLatencyCrystal and (CommandVersion(Image^, GroupLong, CommandScanRequest, 0) >= 2),
+      Device^.Model^.LowLatencyCrystal and (CommandVersion(Image^, GroupLong, CommandScanRequest, 99) >= 2),
       Device^.Model^.LtrDelay, Device^.Model^.CrystalLatency)) then
       Exit;
   ReadPlatformPower(Device);
   SendLariConfiguration(Device);
   if HasCapability(Image^, CapabilityDqaSupport) then
-    Send(Device, GroupDataPath, $00, Buffer, EncodeZeroLong(@Buffer[0]));
+    Send(Device, GroupDataPath, CommandDqaEnable, Buffer, EncodeZeroLong(@Buffer[0]));
   if not Send(Device, GroupLong, CommandPowerTable, Buffer, EncodeDevicePower(@Buffer[0], Device^.PowerSaveAllowed)) then
     Exit;
   InitializeRegulatoryDomain(Device, Device^.BiosCountry[0], Device^.BiosCountry[1]);
@@ -972,6 +973,7 @@ var
   Buffer: TCommandBuffer;
   Code: LongWord;
   Length: Integer;
+  QueueId: Word;
 begin
   Result := False;
   if not AllocateTransmitQueue(@Device^.Transport, Queue, DataQueueSize) then
@@ -993,10 +995,10 @@ begin
       Queue^.Ring.DeviceAddress);
     Result := Send(Device, GroupLong, CommandScdQueueConfigLegacy, Buffer, Length);
   end;
-  if not Result or (Device^.Transport.ResponseLength < 8) then
+  if not Result or not DecodeQueueResponse(@Device^.Transport.Response[0], Device^.Transport.ResponseLength,
+    QueueId, Queue^.WritePointer) then
     Exit(False);
-  Queue^.Id := GetWord(@Device^.Transport.Response[0], 0);
-  Queue^.WritePointer := GetWord(@Device^.Transport.Response[0], 4);
+  Queue^.Id := QueueId;
   Queue^.ReadPointer := Queue^.WritePointer;
   Queue^.Active := True;
   Result := True;
@@ -1051,7 +1053,7 @@ begin
     Width := PhyChannelWidth(ChannelWidth);
     Position := ControlPosition(Frequency, CenterFrequency);
   end;
-  if CommandVersion(Device^.Image^, GroupLong, CommandPhyContext, 4) >= 4 then
+  if CommandVersion(Device^.Image^, GroupLong, CommandPhyContext, 1) >= 4 then
   begin
     Result := Send(Device, GroupLong, CommandPhyContext, Buffer, EncodePhyContext(@Buffer[0], Action,
       FrequencyToChannel(Frequency), PhyBandOf(Frequency), Width, Position));
@@ -1226,6 +1228,7 @@ var
   Buffer: TCommandBuffer;
   Mode, Width: Byte;
   Bitmap, NonHtRates: Word;
+  TlcVersion: Integer;
 begin
   Device^.Associated := True;
   Device^.AssociatedHt := Association.UseHt or Association.UseVht or Association.UseHe;
@@ -1265,12 +1268,15 @@ begin
     Width := TlcWidth20;
   end;
   NonHtRates := $0FF0 or (Ord(Association.Band = Band24Gigahertz) * $000F);
-  if CommandVersion(Device^.Image^, GroupDataPath, CommandTlcConfig, 4) >= 4 then
+  { rs_fw_rate_init: v4 as it is, the v3 struct below (4 bytes shorter
+    before v3), nothing for a version it does not know. }
+  TlcVersion := CommandVersion(Device^.Image^, GroupDataPath, CommandTlcConfig, 0);
+  if TlcVersion = 4 then
     Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfig(@Buffer[0], Mode, Width,
       Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895))
-  else
-    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfigV3(@Buffer[0], AccessPointStationId, Mode,
-      Width, Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895));
+  else if TlcVersion < 4 then
+    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfigV3(@Buffer[0], TlcVersion,
+      AccessPointStationId, Mode, Width, Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895));
   Send(Device, GroupLong, CommandBeaconFiltering, Buffer, EncodeBeaconFiltering(@Buffer[0], True));
   Device^.PowerSave := Device^.PowerSaveAllowed;
   Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Device^.PowerSave, 30));
@@ -1342,7 +1348,6 @@ function Transmit(Device: PIntelDevice; Queue: PTransmitQueue; Frame: PByte; Len
 var
   HeaderLength, CommandLength: Integer;
   Command: PByte;
-  Offload: LongWord;
 begin
   Result := False;
   if not Device^.Running or not Queue^.Active or (Length < 24) then
@@ -1351,21 +1356,7 @@ begin
   if HeaderLength > Length then
     Exit;
   Command := @Device^.TransmitCommand[0];
-  FillChar(Command^, 28, 0);
-  { iwl_tx_cmd (v10): len, flags, offload_assist, dram_info, rate, reserved. }
-  PutWord(Command, 0, Length);
-  PutWord(Command, 2, Flags);
-  Offload := LongWord(HeaderLength div 2) shl 8;
-  if HeaderLength mod 4 <> 0 then
-    Offload := Offload or (1 shl 13);
-  PutLong(Command, 4, Offload);
-  Move(Frame^, Command[28], HeaderLength);
-  CommandLength := 28 + HeaderLength;
-  if HeaderLength mod 4 <> 0 then
-  begin
-    FillChar(Command[CommandLength], 2, 0);
-    Inc(CommandLength, 2);
-  end;
+  CommandLength := EncodeTransmitCommand(Command, Frame, Length, HeaderLength, Flags, 0);
   Result := TransmitFrame(@Device^.Transport, Queue, Command, CommandLength, Length, Frame + HeaderLength,
     Length - HeaderLength);
 end;

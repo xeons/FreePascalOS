@@ -137,6 +137,7 @@ procedure NoteFixedRateStatus(Device: PIntelDevice; QueueId: Word; Status: Word;
 implementation
 
 uses
+  IntelWireless.Notifications,
   IntelWireless.Bytes,
   IntelWireless.Commands,
   IntelWireless.AccessPointCommands,
@@ -212,6 +213,8 @@ end;
 { --- Queues --------------------------------------------------------------------- }
 
 function AddStationQueue(Device: PIntelDevice; Queue: PTransmitQueue; StationId: Byte; Tid: Byte): Boolean;
+var
+  QueueId: Word;
 begin
   Result := False;
   if not AllocateTransmitQueue(@Device^.Transport, Queue, AccessPointQueueSize) then
@@ -220,10 +223,10 @@ begin
   FillChar(Queue^.ByteCounts.Address^, ByteCountEntries * 2, 0);
   if not Send(Device, GroupDataPath, CommandScdQueueConfig, EncodeQueueAdd(@Buffer[0], LongWord(1) shl StationId, Tid,
     AccessPointQueueCode, Queue^.ByteCounts.DeviceAddress, Queue^.Ring.DeviceAddress)) or
-    (Device^.Transport.ResponseLength < 8) then
+    not DecodeQueueResponse(@Device^.Transport.Response[0], Device^.Transport.ResponseLength, QueueId,
+    Queue^.WritePointer) then
     Exit;
-  Queue^.Id := GetWord(@Device^.Transport.Response[0], 0);
-  Queue^.WritePointer := GetWord(@Device^.Transport.Response[0], 4);
+  Queue^.Id := QueueId;
   Queue^.ReadPointer := Queue^.WritePointer;
   Queue^.Active := True;
   Result := True;
@@ -268,7 +271,7 @@ function TransmitOn(Device: PIntelDevice; Queue: PTransmitQueue; Frame: PByte; L
 var
   Command: array[0..127] of Byte;
   HeaderLength, CommandLength: Integer;
-  Offload, RateFlags: LongWord;
+  RateFlags: LongWord;
 begin
   Result := False;
   if not Device^.Running or not Queue^.Active or (Length < 24) then
@@ -276,30 +279,18 @@ begin
   HeaderLength := HeaderLengthOf(Frame);
   if HeaderLength > Length then
     Exit;
-  FillChar(Command, 28, 0);
+  RateFlags := 0;
   if Rate then
   begin
     Flags := Flags or TxFlagCommandRate;
-    { RATE_MCS_ANT_A, and on 5/6 GHz RATE_MCS_MOD_TYPE_LEGACY_OFDM;
+    { RATE_MCS_ANT_A, and on 5/6 GHz RATE_MCS_MOD_TYPE_LEGACY_OFDM
+      (rate_n_flags version 2: TX_CMD 10, TX notification 7, RX_MPDU 5);
       index 0: 1 Mbit/s CCK or 6 Mbit/s OFDM. }
     RateFlags := LongWord(1) shl 14;
     if Device^.AccessPointBand <> Band24Gigahertz then
       RateFlags := RateFlags or (LongWord(1) shl 8);
-    PutLong(@Command[0], 16, RateFlags);
   end;
-  PutWord(@Command[0], 0, Length);
-  PutWord(@Command[0], 2, Flags);
-  Offload := LongWord(HeaderLength div 2) shl 8;
-  if HeaderLength mod 4 <> 0 then
-    Offload := Offload or (1 shl 13);
-  PutLong(@Command[0], 4, Offload);
-  Move(Frame^, Command[28], HeaderLength);
-  CommandLength := 28 + HeaderLength;
-  if HeaderLength mod 4 <> 0 then
-  begin
-    FillChar(Command[CommandLength], 2, 0);
-    Inc(CommandLength, 2);
-  end;
+  CommandLength := EncodeTransmitCommand(@Command[0], Frame, Length, HeaderLength, Flags, RateFlags);
   Result := TransmitFrame(@Device^.Transport, Queue, @Command[0], CommandLength, Length, Frame + HeaderLength,
     Length - HeaderLength);
 end;
@@ -680,6 +671,7 @@ var
   Entry: ^TAccessPointStation;
   Mode, Width: Byte;
   Bitmap: Word;
+  Length: Integer;
 begin
   Device := PIntelDevice(Context);
   Result := False;
@@ -735,10 +727,10 @@ begin
     Bitmap := 0;
   end;
   Width := TlcWidth20;
-  EncodeTlcConfig(@Buffer[0], Mode, Width, Byte(Device^.TxChains), $0FF0 or
+  Length := EncodeTlcConfig(@Buffer[0], Mode, Width, Byte(Device^.TxChains), $0FF0 or
     (Ord(Device^.AccessPointBand = Band24Gigahertz) * $000F), Bitmap, Device^.TxChains = 3, 3895);
   Buffer[0] := Entry^.StationId;
-  Send(Device, GroupDataPath, CommandTlcConfig, 28);
+  Send(Device, GroupDataPath, CommandTlcConfig, Length);
   Result := True;
   Say(Device, 'access point: station added, id ');
   DebugWriteDecimal(Entry^.StationId);

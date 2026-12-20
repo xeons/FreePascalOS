@@ -180,7 +180,6 @@ begin
   CheckByte(IwlAt_iwl_wowlan_config_cmd_v6_is_11n_connection, 1, 'WOWLAN is_11n_connection');
   CheckLength(EncodeD3Configuration(@Buffer[0], 10000000), IwlSize_iwl_d3_manager_config, 'D3_CONFIG_CMD');
   CheckLong(IwlAt_iwl_d3_manager_config_min_sleep_time, 10000000, 'D3_CONFIG min_sleep_time');
-  CheckLength(EncodeWowlanPatternsEmpty(@Buffer[0], 0), 4, 'WOWLAN_PATTERNS v3 with no pattern');
   Check(IwlAt_iwl_wowlan_info_notif_v3_wakeup_reasons = 676, 'WOWLAN_INFO v3: wakeup_reasons at 676');
 end;
 
@@ -485,7 +484,7 @@ begin
   CheckLong(IwlAt_iwl_phy_context_cmd_v1_tail + 4, (3 shl 1) or (2 shl 10) or (2 shl 12), 'PHY_CONTEXT v3 rxchain_info');
   Check((ControlPosition(5200, 5210) = 0) and (ControlPosition(5220, 5210) = 4) and
     (ControlPosition(5240, 5210) = 5), 'the control channel positions');
-  Check(EncodeTlcConfigV3(@Buffer[0], 0, TlcModeVht, TlcWidth80, 3, $FF0, $3FF, True, 3895) = 28,
+  Check(EncodeTlcConfigV3(@Buffer[0], 3, 0, TlcModeVht, TlcWidth80, 3, $FF0, $3FF, True, 3895) = 28,
     'TLC_MNG_CONFIG v3 is 28 bytes');
   CheckWord(20, 3895, 'TLC v3 max_mpdu_len');
 end;

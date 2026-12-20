@@ -91,6 +91,7 @@ uses
   IntelWireless.AccessPoint,
   IntelWireless.AccessPointCommands,
   IntelWireless.ScanStatistics,
+  IntelWireless.Notifications,
   Debug.Output;
 
 const
@@ -272,26 +273,18 @@ end;
 
 procedure TransmitStatus(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
-  Queue: Word;
-  FrameCount: Integer;
-  Ssn: Word;
+  Response: TTransmitResponse;
 begin
-  if Length < 44 then
+  if not DecodeTransmitResponse(Payload, Length, Response) then
     Exit;
-  FrameCount := Payload[0];
-  Queue := GetWord(Payload, 36);
-  if 40 + FrameCount * 4 + 4 > Length then
-    Exit;
-  Ssn := GetLong(Payload, 40 + FrameCount * 4) and $FFFF;
-  if Device^.DataQueue.Active and (Queue = Device^.DataQueue.Id) then
-    ReclaimQueue(@Device^.DataQueue, Ssn)
-  else if Device^.ManagementQueue.Active and (Queue = Device^.ManagementQueue.Id) then
-    ReclaimQueue(@Device^.ManagementQueue, Ssn)
+  if Device^.DataQueue.Active and (Response.Queue = Device^.DataQueue.Id) then
+    ReclaimQueue(@Device^.DataQueue, Response.Ssn)
+  else if Device^.ManagementQueue.Active and (Response.Queue = Device^.ManagementQueue.Id) then
+    ReclaimQueue(@Device^.ManagementQueue, Response.Ssn)
   else
   begin
-    { iwl_tx_resp: the status word at 40, initial_rate at 4. }
-    NoteFixedRateStatus(Device, Queue, GetWord(Payload, 40), GetLong(Payload, 4));
-    ReclaimAccessPointQueue(Device, Queue, Ssn);
+    NoteFixedRateStatus(Device, Response.Queue, Response.Status, Response.InitialRate);
+    ReclaimAccessPointQueue(Device, Response.Queue, Response.Ssn);
   end;
   if Device^.Wireless <> nil then
     WirelessTransmitReady(Device^.Wireless);
@@ -301,9 +294,8 @@ procedure MissedBeacons(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
   SinceLastReceived: LongWord;
 begin
-  if Length < 12 then
+  if not DecodeMissedBeacons(Payload, Length, SinceLastReceived) then
     Exit;
-  SinceLastReceived := GetLong(Payload, 4);
   if (SinceLastReceived >= 16) and not Device^.LostReported and (Device^.Wireless <> nil) then
   begin
     Device^.LostReported := True;
@@ -319,6 +311,7 @@ procedure HandleFirmwarePacket(Context: Pointer; Group, Command: Byte; Sequence:
   Length: Integer);
 var
   Device: PIntelDevice;
+  Error: TCommandError;
 begin
   Device := PIntelDevice(Context);
   if Group <= GroupLong then
@@ -343,11 +336,11 @@ begin
       CommandError:
         begin
           Say(Device, 'the firmware refused a command: error 0x');
-          if Length >= 8 then
+          if DecodeCommandError(Payload, Length, Error) then
           begin
-            DebugWriteHex(GetLong(Payload, 0), 8);
+            DebugWriteHex(Error.ErrorType, 8);
             DebugWrite(', command 0x');
-            DebugWriteHex(Payload[4], 2);
+            DebugWriteHex(Error.Command, 2);
           end;
           DebugWriteLine('');
           DebugEndMessage;

@@ -291,6 +291,10 @@ Panel follow.
 from Linux's iwlwifi (dual GPL-2.0/BSD-3-Clause; translated under
 BSD-3-Clause with Intel's notice in each unit; mac80211 was read only).
 Untested on hardware so far.
+Every host command, notification and answer it uses is listed, with
+the version firmware 89 lists and iwlwifi's struct, in
+[intel-wireless-commands.md](intel-wireless-commands.md) ("Intel Wi-Fi
+command audit"); `make wireless-test` checks them all.
 
 | PCI ID (8086:) | Part | MAC | Firmware (`/lib/firmware/intel/iwlwifi/`) |
 |---|---|---|---|
@@ -431,9 +435,9 @@ the USB image) puts them in /lib/firmware with their licence.
   (the 802.11 layer checks BIP).
 - `IntelWireless.WakeOnWireless`: with `iwl.wowlan=on` (or `magic`,
   `disconnect`) and a connection, suspend leaves the firmware watching
-  for a magic packet or the connection's loss (WOWLAN_PATTERNS,
-  WOWLAN_CONFIGURATION v6, D3_CONFIG_CMD, the ISR6 doorbell's D3
-  handshake); the machine wakes through the card's PME when its ACPI
+  for a magic packet or the connection's loss (WOWLAN_CONFIGURATION v6,
+  D3_CONFIG_CMD, the ISR6 doorbell's D3 handshake; no WOWLAN_PATTERNS,
+  which iwlwifi sends only with patterns); the machine wakes through the card's PME when its ACPI
   wake source is enabled (`CallSetWakeSource`, network wake sources are
   off by default). Waking logs the firmware's reason ("woke the
   machine: 0x00000001 magic packet") and restarts the firmware, so the

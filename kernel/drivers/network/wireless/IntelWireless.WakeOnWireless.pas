@@ -138,9 +138,9 @@ begin
   if (Device^.WakeFilter = 0) or not Device^.Running or not Device^.StationAdded or not Device^.Associated then
     Exit;
   Filter := Device^.WakeFilter;
-  if not SendCommand(@Device^.Transport, GroupLong, CommandWowlanPatterns, @Buffer[0],
-    EncodeWowlanPatternsEmpty(@Buffer[0], AccessPointStationId)) or
-    not SendCommand(@Device^.Transport, GroupLong, CommandWowlanConfiguration, @Buffer[0],
+  { No WOWLAN_PATTERNS: there are no wake patterns, and iwlwifi
+    (iwl_mvm_send_patterns) sends none then. }
+  if not SendCommand(@Device^.Transport, GroupLong, CommandWowlanConfiguration, @Buffer[0],
     EncodeWowlanConfiguration(@Buffer[0], Filter, AccessPointStationId, Device^.AssociatedHt)) or
     not SendCommand(@Device^.Transport, GroupLong, CommandMacPowerTable, @Buffer[0],
     EncodeMacPower(@Buffer[0], True, 30)) or

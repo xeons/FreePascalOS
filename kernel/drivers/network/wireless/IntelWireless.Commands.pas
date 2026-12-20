@@ -118,6 +118,7 @@ const
   CommandDtsMeasurement = $DD;
   CommandDebugLog = $F7;
   CommandCtKill = $A4;
+  CommandReduceTxPower = $9F;
   { System group. }
   CommandSocConfiguration = $01;
   CommandInitExtendedConfig = $03;
@@ -129,14 +130,21 @@ const
   CommandStaRemove = $0C;
   CommandMissedBeaconsMld = $F6;
   CommandSessionProtectionNotification = $FB;
+  { PHY operations group. }
+  CommandPerChainLimitOffset = $05;
+  CommandPerPlatformAntennaGain = $07;
   { Data path group. }
   CommandTlcConfig = $0F;
   CommandRxBaidAllocation = $16;
   CommandScdQueueConfig = $17;
+  { DQA_ENABLE_CMD (iwl_dqa_enable_cmd: the command queue, 0). }
+  CommandDqaEnable = $00;
   CommandSecurityKey = $18;
   { Regulatory and NVM group. }
   CommandNvmAccessComplete = $00;
+  CommandLariConfigChange = $01;
   CommandNvmGetInfo = $02;
+  CommandTasConfig = $03;
   CommandPnvmInitComplete = $FE;
 
   ActionAdd = 1;
@@ -297,12 +305,17 @@ function EncodeMacPower(Buffer: PByte; PowerSave: Boolean; KeepAliveSeconds: Wor
   with no pattern, D3_CONFIG_CMD. }
 function EncodeWowlanConfiguration(Buffer: PByte; WakeupFilter: LongWord; StationId: Byte;
   HighThroughput: Boolean): Integer;
-function EncodeWowlanPatternsEmpty(Buffer: PByte; StationId: Byte): Integer;
 function EncodeD3Configuration(Buffer: PByte; MinimumSleepMicroseconds: LongWord): Integer;
+{ TX_CMD (iwl_tx_cmd, v10): the 28-byte header, the frame's MAC header
+  (HeaderLength bytes of Frame) and the pad to 4 bytes the offload
+  assist announces; Length: the whole frame's. RateFlags: rate_n_flags,
+  0 for the firmware's rate scaling. The command's length. }
+function EncodeTransmitCommand(Command: PByte; Frame: PByte; Length, HeaderLength: Integer; Flags: Word;
+  RateFlags: LongWord): Integer;
 
 const
+  TransmitCommandBytes = 28;
   CommandD3Configuration = $D3;
-  CommandWowlanPatterns = $E0;
   CommandWowlanConfiguration = $E1;
   GroupProtocolOffload = $B;
   CommandWowlanInfo = $FD;
@@ -651,8 +664,11 @@ end;
 
 function EncodeScanAbort(Buffer: PByte; Uid: LongWord): Integer;
 begin
+  { iwl_umac_scan_abort (v1): uid, flags (reserved). Sent 4 bytes long
+    before: the firmware checks a command's size. }
   PutLong(Buffer, 0, Uid);
-  Result := 4;
+  PutLong(Buffer, 4, 0);
+  Result := 8;
 end;
 
 function EncodePhyContext(Buffer: PByte; Action: LongWord; Channel: LongWord; Band: Byte; Width: Byte;
@@ -927,12 +943,29 @@ begin
   Result := 28;
 end;
 
-function EncodeWowlanPatternsEmpty(Buffer: PByte; StationId: Byte): Integer;
+function EncodeTransmitCommand(Command: PByte; Frame: PByte; Length, HeaderLength: Integer; Flags: Word;
+  RateFlags: LongWord): Integer;
+var
+  Offload: LongWord;
 begin
-  { iwl_wowlan_patterns_cmd (v3): n_patterns 0, sta_id, reserved. }
-  Clear(Buffer, 4);
-  Buffer[1] := StationId;
-  Result := 4;
+  Clear(Command, TransmitCommandBytes);
+  { len, flags, offload_assist (the MAC header in words from bit 8,
+    IWL_TX_CMD_OFFLD_PAD at bit 13), dram_info, rate_n_flags, reserved. }
+  PutWord(Command, 0, Length);
+  PutWord(Command, 2, Flags);
+  Offload := LongWord(HeaderLength div 2) shl 8;
+  if HeaderLength mod 4 <> 0 then
+    Offload := Offload or (1 shl 13);
+  PutLong(Command, 4, Offload);
+  PutLong(Command, 16, RateFlags);
+  Move(Frame^, Command[TransmitCommandBytes], HeaderLength);
+  Result := TransmitCommandBytes + HeaderLength;
+  if HeaderLength mod 4 <> 0 then
+  begin
+    Command[Result] := 0;
+    Command[Result + 1] := 0;
+    Inc(Result, 2);
+  end;
 end;
 
 function EncodeD3Configuration(Buffer: PByte; MinimumSleepMicroseconds: LongWord): Integer;
