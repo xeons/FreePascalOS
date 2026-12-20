@@ -182,9 +182,18 @@ const
     to end, the file systems are written out, then the machine powers
     off (ACPI S5), resets or halts. Returns 0 once it has started. }
   CallShutdown = 70;
-  { (): suspends to RAM (ACPI S3) and returns once the machine woke: 0,
-    or ErrorUnsupported (no S3), ErrorBusy. Root only. }
+  { (Way, WakeAfterMilliseconds): suspends and returns once the machine
+    woke: 0, or
+    ErrorUnsupported (no S3 when asked for RAM), ErrorBusy,
+    ErrorInvalidArgument. Way: SuspendWayAbiAutomatic (0: suspend to
+    idle when the firmware asks for modern standby or has no S3, to RAM
+    otherwise), SuspendWayAbiRam (ACPI S3) or SuspendWayAbiIdle
+    (suspend to idle). WakeAfterMilliseconds (suspend to idle only; 0:
+    none) wakes it by a timer, for tests. Root only. }
   CallSuspend = 71;
+  SuspendWayAbiAutomatic = 0;
+  SuspendWayAbiRam = 1;
+  SuspendWayAbiIdle = 2;
   { (Handle, Offset, Length, Flags): maps Length bytes at Offset (page
     aligned) of what Handle stands for into the program: a device
     offering memory (/dev/display: the framebuffer; writable if the

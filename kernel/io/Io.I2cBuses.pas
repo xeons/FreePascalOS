@@ -86,6 +86,9 @@ function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;
 { Brings the bus up for Speed (once: later calls keep the first speed);
   False if the controller could not be. }
 function PrepareI2cBus(Bus: PI2cBus; Speed: LongWord): Boolean;
+{ After a suspend (the controller may have lost its settings): the next
+  PrepareI2cBus sets it up again. }
+procedure ForgetI2cBusSetup(Bus: PI2cBus);
 { WriteLength bytes then (repeated start) ReadLength bytes at Address;
   either may be 0. Threads only. }
 function I2cTransfer(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord; ReadData: PByte;
@@ -122,6 +125,13 @@ begin
   for Index := 0 to BusCount - 1 do
     if Buses[Index]^.Device = Target then
       Exit(Buses[Index]);
+end;
+
+procedure ForgetI2cBusSetup(Bus: PI2cBus);
+begin
+  AcquireMutex(Bus^.Turn);
+  Bus^.IsPrepared := False;
+  ReleaseMutex(Bus^.Turn);
 end;
 
 function PrepareI2cBus(Bus: PI2cBus; Speed: LongWord): Boolean;

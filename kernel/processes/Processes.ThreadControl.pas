@@ -34,6 +34,14 @@
 
   A thread's priority is its process's (from the nice value) plus an
   offset of -15 .. 15; only root may raise a thread above its process.
+
+  Suspend to idle freezes every user thread at once (FreezeUserThreads):
+  a flag every user thread's safe point looks at, so a thread in user
+  mode waits there at its next interrupt (each processor is sent one),
+  and a thread blocked in the kernel waits there once its call returns
+  (a call cut short runs again afterwards, as for a suspension). The
+  threads' own suspend counts are not touched; ThawUserThreads lets
+  them all go.
 }
 unit Processes.ThreadControl;
 
@@ -55,6 +63,13 @@ function CurrentThreadIsAsked: Boolean;
 { True if the current thread is suspended (and not being ended), so an
   interrupted system call should run again afterwards. }
 function CurrentThreadSuspendIsPending: Boolean;
+
+{ Suspend to idle: every user thread waits at its safe point until
+  thawed. Returns once the processors were each sent an interrupt and
+  WaitMilliseconds passed; how many threads are frozen then. }
+function FreezeUserThreads(WaitMilliseconds: LongWord): LongInt;
+procedure ThawUserThreads;
+function UserThreadsAreFrozen: Boolean;
 
 { Return the previous suspend count. }
 function SuspendThread(Thread: PThread): LongInt;
@@ -87,8 +102,11 @@ function PerformSetRealTimeAllowance(ProcessId, Highest: QWord): Int64;
 implementation
 
 uses
+  Runtime.Atomic,
+  Kernel.Processors,
   Kernel.Threads,
   Kernel.ThreadQos,
+  Hal.Platform,
   Kernel.RealTimePolicy,
   Processes.UserAccess,
   Processes.SecurityCalls,
@@ -110,13 +128,25 @@ end;
 
 { --- The thread itself -------------------------------------------------- }
 
+var
+  { Suspend to idle's freeze: set while every user thread is to wait. }
+  FreezeRequested: PtrUInt = 0;
+  FrozenCount: Int64 = 0;
+  ThawEvent: TEvent;
+  ThawEventReady: Boolean = False;
+
+function FreezeIsRequested: Boolean;
+begin
+  Result := AtomicLoad(FreezeRequested) <> 0;
+end;
+
 function CurrentThreadIsAsked: Boolean;
 var
   Thread: PThread;
 begin
   Thread := CurrentThreadObject;
   Result := (Thread <> nil) and Thread^.IsUserThread and
-    ((Thread^.SuspendCount > 0) or Thread^.ExitRequested);
+    ((Thread^.SuspendCount > 0) or Thread^.ExitRequested or FreezeIsRequested);
 end;
 
 function CurrentThreadSuspendIsPending: Boolean;
@@ -124,8 +154,60 @@ var
   Thread: PThread;
 begin
   Thread := CurrentThreadObject;
-  Result := (Thread <> nil) and Thread^.IsUserThread and (Thread^.SuspendCount > 0) and
+  Result := (Thread <> nil) and Thread^.IsUserThread and ((Thread^.SuspendCount > 0) or FreezeIsRequested) and
     not Thread^.ExitRequested and not Thread^.Process^.TerminationRequested;
+end;
+
+{ Waits while the freeze lasts (a thread being ended goes on to end). }
+procedure WaitWhileFrozen(Thread: PThread);
+begin
+  if not ThawEventReady then
+    Exit;
+  AtomicIncrement(FrozenCount);
+  while FreezeIsRequested and not Thread^.ExitRequested and not Thread^.Process^.TerminationRequested do
+  begin
+    ClearCurrentThreadAlert;
+    if FreezeIsRequested then
+      WaitForEventWithOptions(ThawEvent, InfiniteTimeout, True);
+  end;
+  AtomicDecrement(FrozenCount);
+end;
+
+function FreezeUserThreads(WaitMilliseconds: LongWord): LongInt;
+var
+  Index: LongWord;
+  Processor: PProcessor;
+begin
+  if not ThawEventReady then
+  begin
+    InitializeEvent(ThawEvent, EventKindNotification, False);
+    ThawEventReady := True;
+  end;
+  ResetEvent(ThawEvent);
+  AtomicExchange(FreezeRequested, 1);
+  { A thread in user mode looks at its next interrupt: each processor
+    gets one now (a lone thread's tick may be a second away). }
+  for Index := 0 to ProcessorTotal - 1 do
+  begin
+    Processor := ProcessorByIndex(Index);
+    if (Processor <> nil) and Processor^.IsOnline and (Processor <> CurrentProcessor) then
+      HalRequestDispatchOn(Processor^.ApicId);
+  end;
+  if WaitMilliseconds > 0 then
+    SleepMilliseconds(WaitMilliseconds);
+  Result := LongInt(AtomicFetchAndAdd(FrozenCount, 0));
+end;
+
+procedure ThawUserThreads;
+begin
+  AtomicExchange(FreezeRequested, 0);
+  if ThawEventReady then
+    SignalEvent(ThawEvent);
+end;
+
+function UserThreadsAreFrozen: Boolean;
+begin
+  Result := FreezeIsRequested;
 end;
 
 procedure HoldCurrentThreadIfAsked;
@@ -137,6 +219,7 @@ begin
     Exit;
   Thread := CurrentThreadObject;
   Process := Thread^.Process;
+  WaitWhileFrozen(Thread);
   while (Thread^.SuspendCount > 0) and not Thread^.ExitRequested and
         not Process^.TerminationRequested do
   begin

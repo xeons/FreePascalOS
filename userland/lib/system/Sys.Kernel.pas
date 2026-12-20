@@ -108,8 +108,13 @@ function KernelSetAffinity(ProcessId: QWord; Mask: QWord): Int64;
 { Shuts the system down (Action: ShutdownPowerOff, ShutdownReboot or
   ShutdownHalt); root only. }
 function KernelShutdown(Action: QWord): Int64;
-{ Suspends to RAM; returns after waking (root only). }
+{ Suspends the way the machine prefers (to RAM, or to idle when the
+  firmware asks for modern standby or has no S3); returns after waking
+  (root only). }
 function KernelSuspend: Int64;
+{ The same, the way given (SuspendWayAbi*); WakeAfterMilliseconds wakes
+  a suspend to idle by a timer (0: none). }
+function KernelSuspendWay(Way: QWord; WakeAfterMilliseconds: QWord): Int64;
 { The address of Length bytes at Offset of Handle's memory, mapped. }
 function KernelMapHandle(Handle: Int64; Offset, Length: QWord): Int64;
 { The same with Map* flags (files). }
@@ -502,7 +507,12 @@ end;
 
 function KernelSuspend: Int64;
 begin
-  Result := SystemCall(CallSuspend, 0, 0, 0, 0, 0, 0);
+  Result := SystemCall(CallSuspend, SuspendWayAbiAutomatic, 0, 0, 0, 0, 0);
+end;
+
+function KernelSuspendWay(Way: QWord; WakeAfterMilliseconds: QWord): Int64;
+begin
+  Result := SystemCall(CallSuspend, Way, WakeAfterMilliseconds, 0, 0, 0, 0);
 end;
 
 function KernelCreateFifo(Path: PChar): Int64;

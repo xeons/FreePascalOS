@@ -2391,13 +2391,63 @@ procedure TakeDeviceAway(Controller: PXhciController; Device: PUsbDevice; What: 
 { Before sleeping: the port watcher leaves the ports alone until the
   controller is set up again, since the firmware resets it on waking
   and the ports look empty until then. }
+{ Suspend to idle: each device that can wake the machine (a keyboard,
+  its configuration's remote wakeup attribute) is told it may. }
+procedure AllowRemoteWakeup(Controller: PXhciController);
+const
+  RequestSetFeature = 3;
+  FeatureDeviceRemoteWakeup = 1;
+  AttributeRemoteWakeup = $20;
+var
+  Slot: LongWord;
+  Device: PUsbDevice;
+  Allowed: LongWord;
+begin
+  Allowed := 0;
+  for Slot := 1 to MaximumEnabledSlots do
+  begin
+    Device := Controller^.Devices[Slot];
+    if (Device = nil) or Device^.IsGone or (Device^.Configuration = nil) or
+       (Device^.ConfigurationLength < 8) or ((Device^.Configuration[7] and AttributeRemoteWakeup) = 0) then
+      Continue;
+    if UsbControlTransfer(Device, 0, RequestSetFeature, FeatureDeviceRemoteWakeup, 0, nil, 0) then
+      Inc(Allowed);
+  end;
+  if Allowed > 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('xhci');
+    DebugWriteDecimal(Allowed);
+    DebugWriteLine(' devices may wake the machine (remote wakeup)');
+    DebugEndMessage;
+  end;
+end;
+
+{ Suspend to idle: the controller halted (it keeps its power, and goes
+  to D3hot after, Io.Pci) with its ports' wake bits set; resuming resets
+  it as after suspend to RAM. }
+procedure HaltForIdle(Controller: PXhciController);
+var
+  PortNumber: LongWord;
+begin
+  Write32(Controller^.Operational, UsbCommand, Read32(Controller^.Operational, UsbCommand) and not CommandRun);
+  if not WaitForBits(Controller^.Operational, UsbStatus, StatusHalted, StatusHalted, 20) then
+    ReportControllerFailure(Controller, 'The controller does not halt for suspend to idle');
+  for PortNumber := 1 to Controller^.MaximumPorts do
+    SetRootPortWake(Controller^.RootPorts, PortNumber, True);
+end;
+
 procedure SuspendController(Context: Pointer);
 var
   Controller: PXhciController;
 begin
   Controller := PXhciController(Context);
+  if SuspendingToIdle and not Controller^.IsDead then
+    AllowRemoteWakeup(Controller);
   AcquireMutex(Controller^.PortLock);
   Controller^.IsAsleep := True;
+  if SuspendingToIdle and not Controller^.IsDead then
+    HaltForIdle(Controller);
   ReleaseMutex(Controller^.PortLock);
 end;
 
@@ -2418,6 +2468,10 @@ begin
   AcquireMutex(Controller^.PortLock);
   TakeOverFromFirmware(Controller);
   Controller^.IsAsleep := False;
+  { The wake bits are sticky: a reset keeps them. }
+  if SuspendingToIdle and not Controller^.IsDead then
+    for Slot := 1 to Controller^.MaximumPorts do
+      SetRootPortWake(Controller^.RootPorts, Slot, False);
   if not ResetHostController(Controller) then
   begin
     ReleaseMutex(Controller^.PortLock);
@@ -3063,6 +3117,8 @@ begin
   DebugEndMessage;
 
   RegisterPowerHandler('xHCI', PowerStageBuses, @SuspendController, @ResumeController, Controller);
+  if Controller^.Pci <> nil then
+    AllowPciLowPowerInIdle(Controller^.Pci);
   PoweredPorts := PowerRootPorts(Controller^.RootPorts);
   if PoweredPorts > 0 then
   begin

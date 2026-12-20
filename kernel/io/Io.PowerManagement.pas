@@ -18,7 +18,7 @@
 
 {
   Power handlers: what each part of the system does around suspend to
-  RAM.
+  RAM and suspend to idle.
 
   Suspend to RAM turns every device off, and waking resets them: only
   memory keeps its contents. Each part that owns hardware (PCI, drivers,
@@ -44,8 +44,16 @@ const
 
 type
   TPowerRoutine = procedure(Context: Pointer);
+  { What the handlers are about to go through: suspend to RAM turns the
+    devices off (waking resets them); suspend to idle keeps their power
+    (a driver may put its device in a low power state itself, and the
+    firmware's _PTS and _WAK are not run). }
+  TSuspendKind = (SuspendKindRam, SuspendKindIdle);
 
 procedure RegisterPowerHandler(Name: PChar; Stage: Integer; Suspend, Resume: TPowerRoutine; Context: Pointer);
+{ Set before SuspendPowerHandlers; the handlers ask SuspendingToIdle. }
+procedure SetSuspendKind(Kind: TSuspendKind);
+function SuspendingToIdle: Boolean;
 { Runs every suspend routine, last stage first. }
 procedure SuspendPowerHandlers;
 { Runs every resume routine, first stage first. }
@@ -71,6 +79,17 @@ type
 var
   Handlers: array[0..MaximumHandlers - 1] of TPowerHandler;
   HandlerCount: Integer;
+  CurrentKind: TSuspendKind = SuspendKindRam;
+
+procedure SetSuspendKind(Kind: TSuspendKind);
+begin
+  CurrentKind := Kind;
+end;
+
+function SuspendingToIdle: Boolean;
+begin
+  Result := CurrentKind = SuspendKindIdle;
+end;
 
 procedure RegisterPowerHandler(Name: PChar; Stage: Integer; Suspend, Resume: TPowerRoutine; Context: Pointer);
 begin

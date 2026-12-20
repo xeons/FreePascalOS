@@ -487,6 +487,7 @@ begin
   end;
   SetTimer(Adapter^.RfKillTimer, RfKillPollMilliseconds, Adapter^.RfKillCall);
   RegisterPowerHandler('iwlwifi', PowerStageDevices, @SuspendAdapter, @ResumeAdapter, Adapter);
+  AllowPciLowPowerInIdle(Pci);
   Device^.Api := HighestFirmwareApi;
   RequestNextFirmware(Adapter);
   Result := True;

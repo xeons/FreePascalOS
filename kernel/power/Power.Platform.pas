@@ -35,13 +35,22 @@
   The lid closing (an input event, InputEventSwitch, for the display
   server, and a log line "[lid] closed") does what the lid action says
   (PlatformControlLidAction, kept by the system settings service):
-    LidActionSuspend  suspend to RAM if the firmware offers S3; if it
-                      does not (machines with only modern standby, as
-                      the Framework Laptop 16) or suspending fails, the
-                      backlight goes off instead (the default);
+    LidActionSuspend  suspend the way the machine prefers
+                      (Processes.Suspend): to RAM if the firmware offers
+                      S3 and does not ask for modern standby, to idle
+                      otherwise (the Framework Laptop 16); if suspending
+                      fails the backlight goes off instead (the
+                      default);
     LidActionBlank    the backlight goes off until the lid opens;
     LidActionNothing  only the log line.
-  Opening it turns the backlight back on.
+  Opening it turns the backlight back on. Suspended to idle, the lid's
+  Notify asks to wake (Io.IdleWake), and the wake is checked with _LID:
+  a lid still closed (the controller's chatter) sends the machine back
+  to sleep.
+
+  At start the AMD PMC (Drivers.AmdPmc) and the LPS0 device
+  (Io.LowPowerStandby) are looked for too, so the boot log says what
+  suspend to idle will have.
 
   GetPlatformState gathers all of it for CallGetPlatformState.
 }
@@ -78,6 +87,9 @@ uses
   Io.InputEvents,
   Drivers.ChromeEcCommands,
   Drivers.FrameworkEc,
+  Io.IdleWake,
+  Io.LowPowerStandby,
+  Drivers.AmdPmc,
   Processes.Thread,
   Processes.Suspend,
   BacklightLevels,
@@ -88,7 +100,6 @@ const
   PlatformPriority = 18;
   PollMilliseconds = 5000;
   NotifyStatusChanged = $80;
-  SuspendToRamState = 3;
 
 var
   Devices: TAcpiLaptopDevices;
@@ -212,11 +223,14 @@ begin
       BlankForLid('closed: the backlight goes off (lid action: blank)');
     LidActionSuspend:
       if not CanSuspend then
-        BlankForLid('closed: the firmware offers no suspend to RAM (S3): the backlight goes off instead')
+        BlankForLid('closed: the machine cannot suspend: the backlight goes off instead')
       else
       begin
-        Say('lid', 'closed: suspending to RAM (lid action: suspend)');
-        if SuspendToRam <> 0 then
+        if PreferredSuspendWay = SuspendWayIdle then
+          Say('lid', 'closed: suspending to idle (lid action: suspend)')
+        else
+          Say('lid', 'closed: suspending to RAM (lid action: suspend)');
+        if SuspendSystem(SuspendWayAutomatic, 0) <> 0 then
           BlankForLid('suspending failed: the backlight goes off instead')
         else
         begin
@@ -336,6 +350,8 @@ begin
   begin
     LidChanged := True;
     Result := True;
+    { Suspended to idle (this thread may be the one waiting in it). }
+    RequestIdleWake(IdleWakeLid, 0);
   end;
   for Index := 0 to Devices.AdapterCount - 1 do
     if Node = Devices.Adapters[Index] then
@@ -345,6 +361,22 @@ begin
     end;
   if Result then
     SignalEvent(WorkArrived);
+end;
+
+{ Suspended to idle: a wake for the lid alone counts only if the lid is
+  open (the suspend thread asks; AML may run). }
+function CheckIdleWake(Reason: LongWord): Boolean;
+var
+  Open: Boolean;
+  Answered: Boolean;
+begin
+  Result := True;
+  if (Reason <> IdleWakeLid) or (Devices.Lid = nil) then
+    Exit;
+  LockAmlInterpreter;
+  Answered := ReadLidOpen(Devices.Lid, Open);
+  UnlockAmlInterpreter;
+  Result := not Answered or Open;
 end;
 
 { --- The controller ---------------------------------------------------------------------------- }
@@ -375,7 +407,8 @@ begin
   FindAcpiLaptopDevices(Devices);
   HasBacklight := ChooseBacklightOutput(Current, HasCurrent);
   UnlockAmlInterpreter;
-  CanSuspend := SleepStateIsSupported(SuspendToRamState);
+  { Suspend to idle needs nothing of the firmware. }
+  CanSuspend := True;
   if Devices.Lid <> nil then
     SayNode('lid', 'lid switch ', Devices.Lid);
   if Devices.AdapterCount > 0 then
@@ -387,8 +420,18 @@ begin
   end
   else if Devices.BacklightCount > 0 then
     Say('backlight', 'ACPI video outputs found, but none lists levels (_BCL)');
-  if (Devices.Lid <> nil) and not CanSuspend then
-    Say('lid', 'no suspend to RAM (S3) in the firmware: closing the lid turns the backlight off');
+  if Devices.Lid <> nil then
+  begin
+    if PreferredSuspendWay = SuspendWayIdle then
+    begin
+      if SuspendToRamIsOffered then
+        Say('lid', 'the firmware asks for modern standby: the lid action suspend suspends to idle')
+      else
+        Say('lid', 'no suspend to RAM (S3) in the firmware: the lid action suspend suspends to idle');
+    end;
+    SetIdleWakeCheck(@CheckIdleWake);
+  end;
+  FindLowPowerStandbyDevice;
 end;
 
 { What was found, in one line: "[platform] lid yes, AC adapters 1,
@@ -427,6 +470,7 @@ begin
   ReadLid;
   ReadAdapters;
   StartFrameworkEc(Devices.HasChromeEc);
+  StartAmdPmc;
   TakeControllerLid;
   WriteSummary;
   while True do

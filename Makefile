@@ -984,6 +984,12 @@ topology-test: esp
 panic-trace-test: esp
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
 
+# Not part of make test: suspends to idle three times, woken by a timer,
+# a key and the power button (ACCEL=kvm for KVM).
+.PHONY: suspend-idle-test
+suspend-idle-test: esp $(SYSTEM_DISK)
+	scripts/test-suspend-idle.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # Not part of make test (it takes a minute a round under TCG): suspends
 # and wakes the input test's machine ROUNDS times (ACCEL=kvm for KVM,
 # POINTERS=1 to check the mouse and tablet after each wake, LOAD=1 to keep
@@ -1128,11 +1134,16 @@ clock-page-test: $(CLOCK_PAGE_TEST)
 # backlight's levels (tools/LaptopPlatformTest).
 LAPTOP_PLATFORM_TEST := build/tools/LaptopPlatformTest
 
-$(LAPTOP_PLATFORM_TEST): tools/LaptopPlatformTest/LaptopPlatformTest.pas \
+$(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/drivers/platform/Drivers.ChromeEcCommands.pas kernel/drivers/platform/Drivers.ChromeEcLpc.pas \
-		shared/BacklightLevels.pas shared/Runtime.Memory.pas
+		kernel/drivers/platform/Drivers.ChromeEcPowerDelivery.pas kernel/drivers/platform/Drivers.AmdPmcMailbox.pas \
+		kernel/drivers/hid/Drivers.HidFieldTable.pas kernel/drivers/hid/Drivers.HidSensors.pas \
+		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
+		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/laptop-platform-units
-	$(FPC) -O2 -Cr -Co -Fukernel/drivers/platform -Fushared -FEbuild/tools -FUbuild/tools/laptop-platform-units $<
+	$(FPC) -O2 -Cr -Co -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power \
+		-Fushared -Futools/LaptopPlatformTest -FEbuild/tools -FUbuild/tools/laptop-platform-units \
+		tools/LaptopPlatformTest/LaptopPlatformTest.pas
 
 laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
 	$(LAPTOP_PLATFORM_TEST)

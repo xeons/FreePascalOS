@@ -88,6 +88,10 @@ function RootPortStatus(const Ports: TXhciRootPorts; Port: LongWord): LongWord;
 { Clears the change bits set in Status (the port's status, or only the
   changes to clear). }
 procedure ClearRootPortChanges(const Ports: TXhciRootPorts; Port: LongWord; Status: LongWord);
+{ Suspend to idle: the port wakes the machine on a connect, a
+  disconnect or an over-current (WCE, WDE, WOE) while the controller is
+  halted, or no longer. }
+procedure SetRootPortWake(const Ports: TXhciRootPorts; Port: LongWord; Wake: Boolean);
 { True for a port of the USB 3 root hub. }
 function RootPortIsUsb3(const Ports: TXhciRootPorts; Port: LongWord): Boolean;
 { The speed (Drivers.UsbTopology) of the device on the port, 0 if none. }
@@ -152,6 +156,19 @@ procedure WritePort(const Ports: TXhciRootPorts; Port: LongWord; Value: LongWord
 begin
   FullMemoryBarrier;
   PLongWord(Ports.Operational + RootPortOffset(Port))^ := Value;
+end;
+
+const
+  PortWakeBits = (LongWord(1) shl 25) or (LongWord(1) shl 26) or (LongWord(1) shl 27);
+
+procedure SetRootPortWake(const Ports: TXhciRootPorts; Port: LongWord; Wake: Boolean);
+var
+  Value: LongWord;
+begin
+  Value := PortStatusNeutral(RootPortStatus(Ports, Port)) and not PortWakeBits;
+  if Wake then
+    Value := Value or PortWakeBits;
+  WritePort(Ports, Port, Value);
 end;
 
 procedure ClearRootPortChanges(const Ports: TXhciRootPorts; Port: LongWord; Status: LongWord);
