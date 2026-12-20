@@ -179,6 +179,10 @@ procedure SetWirelessRequestText(var Field: array of Char; const Text: string);
   refusal, or an error reaching it (ErrorNotFound: it does not run).
   Passwords are wiped from Request afterwards. }
 function AskWirelessService(var Request: TWirelessServiceRequest; out Reply: TWirelessServiceReply): LongInt;
+{ Starts a scan on the adapter: directly when the caller may (root), else
+  through the wireless service, which may for any user (the kernel lets
+  only root start a scan). An error code, ErrorNone on success. }
+function RequestWirelessScan(AdapterIndex: LongWord): LongInt;
 function ProfileSsid(const Profile: TWirelessProfileSummary): string;
 function ReplySsid(const Reply: TWirelessServiceReply): string;
 function ProfileSecurityName(Security: LongWord): string;
@@ -188,7 +192,8 @@ implementation
 uses
   Abi.SystemCalls,
   Sys.Errors,
-  Sys.Objects;
+  Sys.Objects,
+  Sys.Wireless;
 
 const
   { SAE and PBKDF2 take a moment on a slow machine. }
@@ -245,6 +250,19 @@ begin
   end;
   FillChar(Request.Password, SizeOf(Request.Password), 0);
   FillChar(Request.Authorization, SizeOf(Request.Authorization), 0);
+end;
+
+function RequestWirelessScan(AdapterIndex: LongWord): LongInt;
+var
+  Request: TWirelessServiceRequest;
+  Reply: TWirelessServiceReply;
+begin
+  Result := ErrorCodeOf(StartWirelessScan(AdapterIndex));
+  if Result <> ErrorNotPermitted then
+    Exit;
+  Request := NewWirelessRequest(WirelessRequestScan);
+  Request.AdapterIndex := AdapterIndex;
+  Result := AskWirelessService(Request, Reply);
 end;
 
 function ProfileSsid(const Profile: TWirelessProfileSummary): string;

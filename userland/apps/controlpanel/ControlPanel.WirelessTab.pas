@@ -530,7 +530,7 @@ end;
 
 procedure TWirelessTab.ScanClicked(Sender: TControl);
 begin
-  StartWirelessScan(FAdapter);
+  RequestWirelessScan(FAdapter);
   FStatusLine.Text := 'Scanning...';
 end;
 

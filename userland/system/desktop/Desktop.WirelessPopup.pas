@@ -392,7 +392,7 @@ begin
     if Status.State = WirelessStateConnected then
       FConnectedSsid := StatusSsid(Status);
     if RadioOn and (Status.State in [WirelessStateIdle, WirelessStateConnected]) then
-      StartWirelessScan(FAdapter);
+      RequestWirelessScan(FAdapter);
     CollectNetworks(FAdapter, FConnectedSsid, FNetworks);
   end;
   RowsHeight := Length(FNetworks) * RowHeight;

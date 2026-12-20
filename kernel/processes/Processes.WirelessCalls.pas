@@ -61,7 +61,9 @@ uses
   Wireless.Regulatory,
   Wireless.Scanning,
   Wireless.Connection,
-  Wireless.SimulatorHooks;
+  Wireless.SimulatorHooks,
+  Runtime.Atomic,
+  Debug.Output;
 
 function Failure(Error: LongInt): Int64;
 begin
@@ -71,6 +73,32 @@ end;
 function CallerIsRoot: Boolean;
 begin
   Result := CurrentProcess^.Credentials.EffectiveUserId = RootUserId;
+end;
+
+var
+  RefusedRequests: Int64;
+
+{ A request only root may make (a scan, a connection...) asked by another
+  user: the programs of a user go through the wireless service. Logged
+  for the first ones, then every 50th. }
+procedure NoteRefusedRequest(Device: PWirelessDevice; Operation: QWord);
+var
+  Count: Int64;
+begin
+  Count := AtomicIncrement(RefusedRequests);
+  if (Count > 8) and (Count mod 50 <> 0) then
+    Exit;
+  DebugBeginMessage;
+  DebugWriteTag('wireless');
+  DebugWrite(@Device^.Adapter^.Name[0]);
+  DebugWrite(': request ');
+  DebugWriteDecimal(Operation);
+  DebugWrite(' of user ');
+  DebugWriteDecimal(CurrentProcess^.Credentials.EffectiveUserId);
+  DebugWrite(' refused (only root; the wireless service makes it for users), ');
+  DebugWriteDecimal(Count);
+  DebugWriteLine(' so far');
+  DebugEndMessage;
 end;
 
 function StateOf(Device: PWirelessDevice): LongWord;
@@ -587,7 +615,10 @@ begin
     WirelessListNetworks: Result := ListNetworks(Device, Address, Length);
   else
     if not CallerIsRoot then
+    begin
+      NoteRefusedRequest(Device, Operation);
       Exit(Failure(ErrorNotPermitted));
+    end;
     Result := RootRequest(Device, Operation, Address, Length, Argument);
   end;
 end;

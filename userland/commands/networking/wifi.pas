@@ -352,13 +352,13 @@ end;
 
 procedure Scan;
 var
-  Error: Int64;
+  Code: LongInt;
   Status: TAbiWirelessStatus;
   Deadline: QWord;
 begin
-  Error := StartWirelessScan(AdapterIndex);
-  if (Error < 0) and (ErrorCodeOf(Error) <> ErrorBusy) then
-    Fail('the scan could not start: ' + ErrorMessage(ErrorCodeOf(Error)));
+  Code := RequestWirelessScan(AdapterIndex);
+  if (Code <> ErrorNone) and (Code <> ErrorBusy) then
+    Fail('the scan could not start: ' + ErrorMessage(Code));
   Deadline := UptimeMilliseconds + 15000;
   KernelSleep(300);
   repeat
