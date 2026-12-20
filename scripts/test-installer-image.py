@@ -15,7 +15,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-"""
+r"""
 Installer image test (make installer-image-test): boots the installer
 image (make installer-image) as a USB disk on QEMU's xHCI controller,
 with an internal disk (virtio, an ext4 volume labelled INTERNAL) beside
