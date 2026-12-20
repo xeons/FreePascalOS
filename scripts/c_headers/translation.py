@@ -170,7 +170,9 @@ class Translation:
             elif isinstance(item, PointerAlias):
                 self.types[item.name] = ('pointer', item)
             elif isinstance(item, TypeAlias):
-                self.c_spelling(item.aliased)
+                # An alias may name an array (typedef uint8_t x[6];), which
+                # the header writer declares with c_declaration as well.
+                self.c_declaration(item.aliased, self.type_c_name(item.name))
                 self.types[item.name] = ('alias', item)
                 self.claim_c_name(self.type_c_name(item.name), item)
             elif isinstance(item, OpaqueHandle):
