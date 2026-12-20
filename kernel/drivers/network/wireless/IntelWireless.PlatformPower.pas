@@ -236,11 +236,16 @@ end;
 
 procedure SendTable(Device: PIntelDevice; Group, Command: Byte; Length: Integer; const Buffer: TCommandBuffer;
   Name: PChar; Version: Integer);
+var
+  Sent: Boolean;
 begin
   if Length <= 0 then
     Exit;
+  { Sent before the message is begun: a message holds the log's lock at
+    the highest level, where the command's wait may not happen. }
+  Sent := SendCommand(@Device^.Transport, Group, Command, @Buffer[0], Length);
   Say(Device, Name);
-  if SendCommand(@Device^.Transport, Group, Command, @Buffer[0], Length) then
+  if Sent then
     DebugWrite(' sent')
   else
     DebugWrite(' was not answered');
