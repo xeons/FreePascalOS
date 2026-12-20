@@ -102,6 +102,10 @@ section "Boot test (coretest)"
 if [ -c /dev/kvm ] && [ -w /dev/kvm ]; then
     export ACCEL=kvm
 fi
+# Hosted runners are several times slower than a workstation: the last
+# tests (graphics, software OpenGL) alone ran past test-qemu.sh's KVM
+# limit of 420 seconds there, so CI allows 20 minutes either way.
+export TEST_TIMEOUT=${TEST_TIMEOUT:-1200}
 scripts/test-qemu.sh amd64 build/amd64/esp build/amd64/test-disk.img build/amd64/system-disk.img
 end_section
 
