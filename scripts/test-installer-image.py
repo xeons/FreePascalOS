@@ -169,6 +169,9 @@ internal_before = digest(internal)
 checks = []
 # Under QEMU's emulator (no ACCEL=kvm) everything takes longer.
 slowness = 1 if os.environ.get('ACCEL') == 'kvm' else 4
+# TEST_SLOWNESS scales every wait further (CI's hosted runners are
+# several times slower than a workstation).
+slowness *= float(os.environ.get('TEST_SLOWNESS', '1'))
 
 
 class Machine:

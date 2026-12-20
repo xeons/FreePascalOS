@@ -106,6 +106,7 @@ fi
 # tests (graphics, software OpenGL) alone ran past test-qemu.sh's KVM
 # limit of 420 seconds there, so CI allows 20 minutes either way.
 export TEST_TIMEOUT=${TEST_TIMEOUT:-1200}
+export TEST_SLOWNESS=${TEST_SLOWNESS:-3}
 scripts/test-qemu.sh amd64 build/amd64/esp build/amd64/test-disk.img build/amd64/system-disk.img
 end_section
 
