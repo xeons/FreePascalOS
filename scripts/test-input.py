@@ -504,10 +504,14 @@ try:
     glyphs = font_glyphs()
     last_row = (height - 16) // 16 - 1
     gray, blue, red = (0xC0, 0xC0, 0xC0), (0x10, 0x18, 0x30), (0xC0, 0x30, 0x30)
-    screen_ok = (cell_matches(pixels, width, last_row, 0, glyphs[ord('A')], gray, blue) and
-                 cell_matches(pixels, width, last_row, 1, glyphs[0xE9], gray, blue) and
-                 cell_matches(pixels, width, last_row, 2, glyphs[0x20AC], gray, blue) and
-                 cell_matches(pixels, width, last_row, 3, glyphs[ord('R')], red, blue))
+    # The console scrolls a quarter of the screen at a time
+    # (Debug.FramebufferConsole), so the line is in the bottom quarter.
+    rows = last_row + 1
+    screen_ok = any(cell_matches(pixels, width, row, 0, glyphs[ord('A')], gray, blue) and
+                    cell_matches(pixels, width, row, 1, glyphs[0xE9], gray, blue) and
+                    cell_matches(pixels, width, row, 2, glyphs[0x20AC], gray, blue) and
+                    cell_matches(pixels, width, row, 3, glyphs[ord('R')], red, blue)
+                    for row in range(last_row, last_row - rows // 4 - 1, -1))
 except (OSError, AttributeError, KeyError):
     pass
 checks.append(('framebuffer console: UTF-8 and colour after scrolling', screen_ok))
