@@ -172,3 +172,82 @@ version firmware 89 lists):
 - **WoWLAN rekey offload.** WOWLAN_KEK_KCK_MATERIAL and
   WOWLAN_TSC_RSC_PARAM aren't sent, so a wake-on-WLAN suspend can't follow
   a group rekey.
+
+## The MLD join sequence (LINK_CONFIG)
+
+The Framework Laptop 16's AX210 (firmware 89) stopped about 16 ms after
+every join, on 2.4 and 5 GHz alike. UMAC error_id was 0x2010330F (with
+data1 0, data2/data3 0xDEADBEEF). In iwlwifi's names (fw/img.c
+`advanced_lookup`) that is ADVANCED_SYSASSERT: it is not in the table,
+so the number itself is not explained. The LMAC said 0x71,
+NMI_INTERRUPT_UMAC_FATAL, which only means that the LMAC stopped
+because the UMAC did. cmd_header was 0x000F0309 (and 0x000E0309 on a
+later try): command 0x09 of group 3, that is LINK_CONFIG_CMD, and
+"command 3.09 dropped" followed. The error dump now prints iwlwifi's
+name for each error_id.
+
+What the driver sent and how it differs from iwlwifi (mvm/link.c,
+mvm/mld-mac80211.c):
+
+| Step | Before the fix | iwlwifi |
+|---|---|---|
+| order | PHY ADD, MAC ADD, LINK ADD, one LINK MODIFY | MAC ADD, LINK ADD (add_interface), then PHY ADD and two LINK MODIFYs (assign_vif_chanctx) |
+| LINK ADD | rates, short_slot, QoS (the AC table) | `iwl_mvm_add_link`: link_id, mac_id, local_link_addr, phy_id FW_CTXT_INVALID; everything else 0 |
+| PHY id and activation | one MODIFY, modify_mask 0x1F (ACTIVE, RATES, PROTECT, QOS, BEACON_TIMING), active 1, with the PHY | first MODIFY with changes 0 and active 0, carrying the PHY id ("send it first with phy context ID": the firmware ignores phy_id, address and listen_lmac once the link is active); then MODIFY ACTIVE \| RATES_INFO (0x03), active 1 |
+| after association | MODIFY 0x3F | RATES_INFO, QOS_PARAMS with QoS, EHT_PARAMS. With HE: HE_PARAMS, and EHT is dropped (no EHT here). Without HE, `iwl_mvm_link_changed` sends before its HE part, so EHT stays: 0x8A without HE, 0x2A with HE |
+| BSS colour | colour 0, no flags | bss_color from the HE Operation; LINK_FLG_BSS_COLOR_DIS in flags and flags_mask when the colour is disabled (or there is no HE) |
+| leave | MODIFY ACTIVE 0, then REMOVE with every field filled | MODIFY ACTIVE, active 0 (unassign_vif_chanctx); REMOVE carries only link_id and phy_id FW_CTXT_INVALID |
+| access point | ADD, then MODIFY 0x3F active before the beacon | ADD, attach PHY (changes 0), ACTIVE \| RATES_INFO, the beacon, then LINK_CONTEXT_MODIFY_ALL without ACTIVE (and without HE_PARAMS for a non-HE AP: 0xDE) |
+
+The common fields are the same in both: link_id 0 (iwlwifi's
+fw_link_id is the MAC id, 0), mac_id 0, spec_link_id 0 (link 0, no
+MLO), listen_lmac 0 (version 2 does not use it). Before association
+the rates are iwl_mvm_ack_rates' defaults: cck 0x0F on 2.4 GHz only,
+ofdm 0x15. The whole 208-byte structure is sent every time.
+
+The sequence the driver now sends for a station
+(`IntelWireless.LinkSequence`, `PlanStationJoin`). Every step below is
+also logged as one line, "join: ...", giving the action, modify_mask,
+active, phy and flags of each LINK. There are at most 12 lines per join
+and 240 per boot.
+
+| # | Command | Action | Key fields |
+|---|---|---|---|
+| 1 | MAC_CONFIG | ADD | station, the address (skipped if added) |
+| 2 | LINK_CONFIG | ADD | phy FW_CTXT_INVALID, mask 0, active 0, no rates (skipped if added; a link still active is deactivated instead: MODIFY mask 0x01, active 0) |
+| 3 | PHY_CONTEXT | ADD or MODIFY | the channel, 20 MHz |
+| 4 | LINK_CONFIG | MODIFY | phy 0, mask 0x00, active 0 |
+| 5 | LINK_CONFIG | MODIFY | phy 0, mask 0x03 (ACTIVE \| RATES_INFO), active 1 |
+| 6 | STA_CONFIG | | the AP station |
+| 7 | SCD_QUEUE_CONFIG | ADD | the data and management queues |
+| 8 | SESSION_PROTECTION | ADD | by link, 1000 TU |
+| later | STA_CONFIG, MAC_CONFIG MODIFY, LINK_CONFIG MODIFY | | association: mask 0x8A (no HE) or 0x2A (HE), the BSS colour and its flag |
+
+`WirelessTest.IntelJoinSequence` (run by `make wireless-test`) writes
+iwlwifi's sequence out independently of the planner. It plays the
+planner's steps through the same builders, encodes each LINK_CONFIG and
+checks every field iwlwifi sets at iwlwifi's offsets, with iwlwifi's
+LINK_CONTEXT_MODIFY_* and FW_CTXT_* numbers (from the generated
+layouts). It covers fresh joins on 2.4 and 5 GHz, a join over an active
+link, a join with the PHY kept, association with and without HE (BSS
+colour on and off), leaving, and an access point start. Putting back
+the old activation mask (0x1F) fails four of its checks.
+
+Not verified: no source maps 0x2010330F to a specific check, so this
+table is the evidence that the old sequence broke iwlwifi's rule (PHY
+id with the activation, and a mask that included PROTECT, QOS and
+BEACON_TIMING before association). Only a run on the laptop shows
+whether that rule was the firmware's complaint.
+
+### The refused command 0xAC
+
+About 1 s into scan 2 (3.5 s after the first restart), the firmware sent
+REPLY_ERROR (group 0, 0x02) with words that do not fit
+`iwl_error_resp`. The first word was 0x0F0002AC. As an error_type that
+is no FW_ERR_* value (they are 0 to 0x12 and 0xFE). Read as a command
+header it would be command 0xAC, group 2, sequence 0x0F00. No group of
+iwlwifi's (fw/api) defines a command 0xAC, the driver never sends one,
+and nothing was being sent at that moment (the scan was running). So it
+is not identified. The refusal line now also prints the decoded
+sequence, the notification's own sequence, its length and its first six
+raw words, so the next log can show the whole notification.
