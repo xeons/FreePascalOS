@@ -65,7 +65,7 @@ begin
   Check(ArmWatchdog(TestTimeoutSeconds), 'watchdog: it cannot be armed');
   SleepMilliseconds(TestWaitMilliseconds);
   Check(WatchdogIsArmed, 'watchdog: it is no longer armed');
-  Check(WatchdogPetCount >= MinimumPets, 'watchdog: the kernel timer did not pet it');
+  CheckTiming(WatchdogPetCount >= MinimumPets, 'watchdog: the kernel timer did not pet it');
   if WasArmed then
     ArmWatchdog(PreviousTimeout)
   else

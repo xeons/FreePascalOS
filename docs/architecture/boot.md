@@ -30,6 +30,15 @@ Part of the architecture notes; the index of every section is in
 4. **Kernel phase 1** (a system thread): starts the drivers and the
    system threads, runs the self tests (and the debug shell with
    `kshell`), then starts the first user program and waits for it.
+   A failed self test stops the system with a panic naming the check,
+   except the timing checks (`CheckTiming`: how late a sleep, timer or
+   wake-up was, a timer's measured rate, tick and slice counts): on a
+   real machine a firmware's management interrupt or a driver busy at
+   start can delay those, so they log a `timing warning` and the boot
+   goes on, as Linux warns instead of halting. `selftest.strict`, and
+   `test-exit` (every automated test run), make them failures again.
+   A wake-up that never comes (a sleep over a second late, a thread
+   that never runs) is always a failure.
 5. **The first program** is the service manager (`/bin/servicemanager`),
    unless `init=` names another (the tests' `init=/bin/coretest`; a
    system volume without the manager gets `/bin/sh`). It starts the

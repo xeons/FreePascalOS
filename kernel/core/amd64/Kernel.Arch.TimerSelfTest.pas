@@ -68,6 +68,7 @@ const
   OneShotDelayNanoseconds = 5 * NanosecondsPerMillisecond;
   OneShotWaitMilliseconds = 1000;
   LatenessLimitNanoseconds = 40 * NanosecondsPerMillisecond;
+  MissedWakeNanoseconds = 1000 * NanosecondsPerMillisecond;
   PeriodNanoseconds = 2 * NanosecondsPerMillisecond;
   PeriodicMilliseconds = 100;
   MeasureMicroseconds = 20000;
@@ -108,7 +109,7 @@ begin
   else
     Difference := ByClock - ByHpet;
   Check(EndTicks > StartTicks, 'HPET: the counter advances');
-  Check(Difference <= ByClock div 1000000 * AgreementPartsPerMillion + AgreementSlackNanoseconds,
+  CheckTiming(Difference <= ByClock div 1000000 * AgreementPartsPerMillion + AgreementSlackNanoseconds,
     'HPET: the counter advances at its stated period (it agrees with the clock)');
 end;
 
@@ -134,7 +135,7 @@ begin
   if Calibration.Reference = FrequencyUnknown then
     Exit;
   Measured := MeasureCounterMedian;
-  Check(FrequenciesAgree(Calibration.CounterHertz, Measured, AgreementPartsPerMillion),
+  CheckTiming(FrequenciesAgree(Calibration.CounterHertz, Measured, AgreementPartsPerMillion),
     'timers: the counter''s rate in use agrees with a new measurement against the reference');
   { The comparison would catch a rate that is wrong. }
   Check(not FrequenciesAgree(Calibration.CounterHertz + Calibration.CounterHertz div WrongRateDivisor,
@@ -160,7 +161,7 @@ begin
   CancelHpetOneShotTest;
   Check(HpetOneShotTestResult(Lateness), 'HPET: the comparator''s one-shot interrupt comes');
   Check(HpetEventInterruptCount > Before, 'HPET: its interrupts are counted');
-  Check(Lateness <= LatenessLimitNanoseconds, 'HPET: the one-shot interrupt comes on time');
+  CheckTiming(Lateness <= LatenessLimitNanoseconds, 'HPET: the one-shot interrupt comes on time');
 end;
 
 procedure CheckPeriodic;
@@ -177,8 +178,8 @@ begin
   Count := StopHpetPeriodicTest;
   Elapsed := ClockNanoseconds - Start;
   Expected := Elapsed div PeriodNanoseconds;
-  Check(Count >= Expected div 4, 'HPET: the periodic comparator interrupts once per period (too few)');
-  Check(Count <= Expected + Expected div 2 + 5, 'HPET: the periodic comparator interrupts once per period (too many)');
+  CheckTiming(Count >= Expected div 4, 'HPET: the periodic comparator interrupts once per period (too few)');
+  CheckTiming(Count <= Expected + Expected div 2 + 5, 'HPET: the periodic comparator interrupts once per period (too many)');
 end;
 
 { The boot processor waits as if its timer stopped; the HPET wakes it. }
@@ -217,9 +218,13 @@ begin
   end;
   SetForcedBroadcast(WasForced);
   ExchangeThreadAffinitySet(Thread, OldMask);
-  Check(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,
-    'HPET broadcast: a sleep on the boot processor ended late (the HPET did not wake it)');
-  Check(BroadcastWakeCount > Before, 'HPET broadcast: the boot processor was never woken by it');
+  { More than a second late: not woken at all (a stopped timer takes
+    seconds); less is a timing matter. }
+  Check(Longest <= SleepLength * NanosecondsPerMillisecond + MissedWakeNanoseconds,
+    'HPET broadcast: a sleep on the boot processor ended over a second late (the HPET did not wake it)');
+  CheckTiming(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,
+    'HPET broadcast: a sleep on the boot processor ended more than 40 ms late');
+  CheckTiming(BroadcastWakeCount > Before, 'HPET broadcast: the boot processor was never woken by it');
 end;
 
 procedure RunTimerSelfTest;

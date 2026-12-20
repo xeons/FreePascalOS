@@ -251,7 +251,7 @@ begin
   DereferenceObject(Bystander);
   { One slow round may be the emulator falling behind; a lost wake-up
     is slow every time. }
-  Check(SlowWakes <= 1, 'a wake-up sent between the idle check and the wait waited for a later interrupt');
+  CheckTiming(SlowWakes <= 1, 'a wake-up sent between the idle check and the wait waited for a later interrupt');
   ReportPassed('idle wake-up in the window between check and wait');
 end;
 
@@ -357,7 +357,7 @@ begin
 
   Check(WaitForFlag(QueuedRan), 'a thread left in a busy processor''s queue never ran');
   Check(AtomicLoad(QueuedRanOn) = TestProcessor, 'the idle processor did not take the waiting thread');
-  Check((QueuedRanAt >= ReleasedAt) and (QueuedRanAt - ReleasedAt <= WakeLimitNanoseconds),
+  CheckTiming((QueuedRanAt >= ReleasedAt) and (QueuedRanAt - ReleasedAt <= WakeLimitNanoseconds),
     'an idle processor refused a steal in its window and slept with work to take');
   WaitForEvent(QueuedFinished);
   AtomicStore(StopOccupier, 1);
@@ -429,7 +429,7 @@ begin
   LoweredAt := ClockNanoseconds;
   SetThreadPriority(@HighThread^.ControlBlock, LoweredPriority);
   Check(WaitForFlag(LowStarted), 'a ready thread never ran after the running one was lowered below it');
-  Check(LowStartedAt - LoweredAt <= WakeLimitNanoseconds,
+  CheckTiming(LowStartedAt - LoweredAt <= WakeLimitNanoseconds,
     'lowering a running thread''s priority did not reschedule its processor at once');
   AtomicStore(StopSpinners, 1);
   WaitForEvent(AllSpinnersFinished);
@@ -505,7 +505,7 @@ begin
   SetTimeSliceNanosecondsForTest(0);
   DereferenceObject(First);
   DereferenceObject(Second);
-  Check(Counted >= LeastTurns, 'two spinning threads did not take turns every (measured) slice');
+  CheckTiming(Counted >= LeastTurns, 'two spinning threads did not take turns every (measured) slice');
   ReportPassed('time slices end by measured time');
 end;
 

@@ -251,11 +251,11 @@ begin
   { Most rounds late is the deferred tick's fault; one or two late is
     QEMU's multi-threaded TCG sleeping through an armed timer, which a
     single maximum could not tell apart. }
-  Check(WakerLateSleeps <= WakerSleeps div 2,
+  CheckTiming(WakerLateSleeps <= WakerSleeps div 2,
     'sleeps on a processor whose tick was deferred ended far too late');
-  Check(WakerLateTimers <= WakerTimers div 2,
+  CheckTiming(WakerLateTimers <= WakerTimers div 2,
     'timers set on a processor whose tick was deferred expired far too late');
-  Check(Ticks <= WakerTickLimit,
+  CheckTiming(Ticks <= WakerTickLimit,
     'a lone thread took a tick for every wake-up of a thread beside it (the tick was not deferred when it waited)');
 end;
 
@@ -300,7 +300,7 @@ begin
   SleepMilliseconds(QuietMilliseconds);
   Quiet := Processor^.TickInterruptCount - TicksBefore;
   Check(Processor^.TickDeferralCount > 0, 'the tick of a processor with one thread was never deferred');
-  Check(Quiet <= QuietTickLimit, 'a thread running alone still took the periodic tick (no dynamic tick)');
+  CheckTiming(Quiet <= QuietTickLimit, 'a thread running alone still took the periodic tick (no dynamic tick)');
 
   CheckWakerBesideLoneThread(Processor);
 

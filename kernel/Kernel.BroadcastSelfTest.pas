@@ -54,8 +54,7 @@ uses
   Kernel.Processors,
   Kernel.IdleStates,
   Kernel.BroadcastTimer,
-  Kernel.SelfTest,
-  Debug.Output;
+  Kernel.SelfTest;
 
 const
   ServedSleepsWanted = 10;
@@ -67,7 +66,7 @@ const
   { Late by more than this but less than the limit: woken, then kept
     from running a while (on a real machine a driver's thread busy on
     that processor at start, a firmware's system management interrupt):
-    said, not failed. }
+    a timing check (a warning on a real machine). }
   LatenessNoticeNanoseconds = 40 * NanosecondsPerMillisecond;
   MaximumMoveYields = 1000;
 
@@ -120,20 +119,11 @@ begin
   end;
   SetForcedBroadcast(WasForced);
   ExchangeThreadAffinitySet(Thread, OldMask);
-  if Longest > SleepLength * NanosecondsPerMillisecond + LatenessNoticeNanoseconds then
-  begin
-    DebugBeginMessage;
-    DebugWriteTag('selftest');
-    DebugWrite('broadcast timer: the latest of ');
-    DebugWriteDecimal(Sleeps);
-    DebugWrite(' sleeps ended ');
-    DebugWriteDecimal((Longest - SleepLength * NanosecondsPerMillisecond) div NanosecondsPerMillisecond);
-    DebugWriteLine(' ms late (woken, then kept from running; a missed wake would take seconds)');
-    DebugEndMessage;
-  end;
+  CheckTiming(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessNoticeNanoseconds,
+    'broadcast timer: a sleep ended more than 40 ms late (woken, then kept from running)');
   Check(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,
     'broadcast timer: a sleep ended late (the boot processor did not wake its processor)');
-  Check(ServedSleeps > 0, 'broadcast timer: the boot processor never woke the processor');
+  CheckTiming(ServedSleeps > 0, 'broadcast timer: something else woke the processor before the broadcast every time');
   ReportPassed('broadcast timer (idle processors whose timer stops are woken on time)');
 end;
 

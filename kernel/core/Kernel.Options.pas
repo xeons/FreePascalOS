@@ -129,6 +129,10 @@ uses
 
 const
   OptionTestExit = 'test-exit';
+  { Self tests' timing checks fail (panic) instead of warning; on with
+    test-exit too. Real machines warn: a firmware's management interrupt
+    or a busy driver at start can delay a wake-up there. }
+  OptionStrictSelfTests = 'selftest.strict';
   OptionKernelShell = 'kshell';
   { Run the file system write tests on the test volumes (they change
     them, and leave journaled ones read-only after a simulated crash). }

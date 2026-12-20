@@ -40,6 +40,11 @@ procedure RunKernelSelfTests;
   panic naming the failed check. }
 procedure ReportPassed(TestName: PChar);
 procedure Check(Condition: Boolean; Description: PChar);
+{ A check of a measured time (a sleep's lateness, a wake-up's latency,
+  a timer's rate): a failure stops the system only with selftest.strict
+  or test-exit (the automated test runs); on a real machine it is
+  logged as a warning and the boot goes on, as Linux warns. }
+procedure CheckTiming(Condition: Boolean; Description: PChar);
 
 implementation
 
@@ -63,7 +68,12 @@ uses
   Processes.Thread,
   Kernel.Arch.UserCopy,
   Debug.Output,
-  Debug.FramebufferConsole;
+  Debug.FramebufferConsole,
+  Kernel.Options;
+
+var
+  { Timing warnings since the last test reported. }
+  TimingWarnings: Integer = 0;
 
 procedure ReportPassed(TestName: PChar);
 begin
@@ -74,8 +84,15 @@ begin
   DebugSetColor(ColorGreen);
   DebugWrite('passed');
   DebugResetColor;
+  if TimingWarnings > 0 then
+  begin
+    DebugWrite(', with ');
+    DebugWriteDecimal(TimingWarnings);
+    DebugWrite(' timing warning(s)');
+  end;
   DebugWriteLine('');
   DebugEndMessage;
+  TimingWarnings := 0;
 end;
 
 procedure Check(Condition: Boolean; Description: PChar);
@@ -87,6 +104,28 @@ begin
     DebugWriteLine(Description);
     FinishKernelPanic;
   end;
+end;
+
+function TimingChecksAreStrict: Boolean;
+begin
+  Result := KernelOptionIsSet(OptionStrictSelfTests) or KernelOptionIsSet(OptionTestExit);
+end;
+
+procedure CheckTiming(Condition: Boolean; Description: PChar);
+begin
+  if Condition then
+    Exit;
+  if TimingChecksAreStrict then
+    Check(False, Description);
+  Inc(TimingWarnings);
+  DebugBeginMessage;
+  DebugWriteTag('selftest');
+  DebugSetColor(ColorYellow);
+  DebugWrite('timing warning: ');
+  DebugResetColor;
+  DebugWrite(Description);
+  DebugWriteLine(' (selftest.strict makes it a failure)');
+  DebugEndMessage;
 end;
 
 { --- Heap ------------------------------------------------------------ }
@@ -278,7 +317,7 @@ begin
     DebugWriteLine(' us after the time they were set for');
     DebugEndMessage;
   end;
-  Check(Elapsed <= Limit + Late, 'sleep took far too long');
+  CheckTiming(Elapsed <= Limit + Late, 'sleep took far too long');
 end;
 
 { Sleeps end when due, not at the next 10 ms tick: a sleep of 3 ms
@@ -298,7 +337,7 @@ begin
   Start := ClockNanoseconds;
   for Round := 1 to ShortSleeps do
     SleepMilliseconds(ShortSleepMilliseconds);
-  Check(ClockNanoseconds - Start < ShortSleeps * 8 * NanosecondsPerMillisecond + ClockLatenessSince(Lateness),
+  CheckTiming(ClockNanoseconds - Start < ShortSleeps * 8 * NanosecondsPerMillisecond + ClockLatenessSince(Lateness),
     'short sleeps last a clock tick');
   ReportPassed('timed sleep');
 end;
