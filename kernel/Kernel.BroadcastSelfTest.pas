@@ -54,7 +54,8 @@ uses
   Kernel.Processors,
   Kernel.IdleStates,
   Kernel.BroadcastTimer,
-  Kernel.SelfTest;
+  Kernel.SelfTest,
+  Debug.Output;
 
 const
   ServedSleepsWanted = 10;
@@ -69,6 +70,55 @@ const
     a timing check (a warning on a real machine). }
   LatenessNoticeNanoseconds = 40 * NanosecondsPerMillisecond;
   MaximumMoveYields = 1000;
+  { The short sleeps measured with the processor's usual idle states (a
+    driver's 1 ms waits): how late they end is logged, not checked. }
+  ShortSleeps = 50;
+  ShortSleepLength = 1;
+
+{ How late sleeps of Length ms end on the current processor: Count of
+  them, the average and the worst lateness in microseconds. }
+procedure MeasureLateness(Count: Integer; Length: QWord; out AverageMicroseconds, WorstMicroseconds: QWord);
+var
+  Index: Integer;
+  Start: QWord;
+  Late: QWord;
+  Total: QWord;
+begin
+  Total := 0;
+  WorstMicroseconds := 0;
+  for Index := 1 to Count do
+  begin
+    Start := ClockNanoseconds;
+    SleepMilliseconds(Length);
+    Late := ClockNanoseconds - Start;
+    if Late > Length * NanosecondsPerMillisecond then
+      Late := Late - Length * NanosecondsPerMillisecond
+    else
+      Late := 0;
+    Total := Total + Late;
+    if Late div 1000 > WorstMicroseconds then
+      WorstMicroseconds := Late div 1000;
+  end;
+  AverageMicroseconds := Total div QWord(Count) div 1000;
+end;
+
+procedure SayLateness(What: PChar; Processor: LongWord; Count: Integer; AverageMicroseconds,
+  WorstMicroseconds: QWord);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('selftest');
+  DebugWrite(What);
+  DebugWrite(' on processor ');
+  DebugWriteDecimal(Processor);
+  DebugWrite(': ');
+  DebugWriteDecimal(Count);
+  DebugWrite(' sleeps ended on average ');
+  DebugWriteDecimal(AverageMicroseconds);
+  DebugWrite(' us late, at worst ');
+  DebugWriteDecimal(WorstMicroseconds);
+  DebugWriteLine(' us');
+  DebugEndMessage;
+end;
 
 procedure RunBroadcastSelfTest;
 var
@@ -83,6 +133,9 @@ var
   ServedSleeps: Integer;
   WasForced: Boolean;
   WakesBefore: QWord;
+  TotalLate: QWord;
+  AverageMicroseconds: QWord;
+  WorstMicroseconds: QWord;
 begin
   if OnlineProcessorCount < 2 then
   begin
@@ -99,9 +152,15 @@ begin
     Inc(Yields);
   end;
   Check(CurrentProcessor^.Index = Target, 'broadcast timer: the test thread did not move');
+  { First the processor's usual idle states, short sleeps: on the
+    Framework Laptop 16 a driver's 1 ms sleep seemed to take 10 ms on
+    every processor but the first. }
+  MeasureLateness(ShortSleeps, ShortSleepLength, AverageMicroseconds, WorstMicroseconds);
+  SayLateness('1 ms sleeps, usual idle states', Target, ShortSleeps, AverageMicroseconds, WorstMicroseconds);
   WasForced := ForcedBroadcastIsOn;
   SetForcedBroadcast(True);
   Longest := 0;
+  TotalLate := 0;
   Sleeps := 0;
   ServedSleeps := 0;
   while (ServedSleeps < ServedSleepsWanted) and (Sleeps < MaximumSleeps) do
@@ -114,11 +173,14 @@ begin
     Check(Elapsed >= SleepLength * NanosecondsPerMillisecond, 'broadcast timer: a sleep ended early');
     if Elapsed > Longest then
       Longest := Elapsed;
+    TotalLate := TotalLate + (Elapsed - SleepLength * NanosecondsPerMillisecond);
     if BroadcastWakeCountOf(CurrentProcessor) > WakesBefore then
       Inc(ServedSleeps);
   end;
   SetForcedBroadcast(WasForced);
   ExchangeThreadAffinitySet(Thread, OldMask);
+  SayLateness('20 ms sleeps woken by the broadcast', Target, Sleeps, TotalLate div QWord(Sleeps) div 1000,
+    (Longest - SleepLength * NanosecondsPerMillisecond) div 1000);
   CheckTiming(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessNoticeNanoseconds,
     'broadcast timer: a sleep ended more than 40 ms late (woken, then kept from running)');
   Check(Longest <= SleepLength * NanosecondsPerMillisecond + LatenessLimitNanoseconds,

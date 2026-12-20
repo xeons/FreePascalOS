@@ -280,15 +280,15 @@ end;
 
 procedure CheckTlcConfig;
 begin
-  Size(EncodeTlcConfig(@Buffer[0], TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895), IwlSize_iwl_tlc_config_cmd_v4,
+  Size(EncodeTlcConfig(@Buffer[0], TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895, 0), IwlSize_iwl_tlc_config_cmd_v4,
     'TLC_MNG_CONFIG_CMD v4');
   Check(GetWord(@Buffer[0], IwlAt_iwl_tlc_config_cmd_v4_max_mpdu_len) = 3895, 'TLC max_mpdu_len');
-  Size(EncodeTlcConfigV3(@Buffer[0], 3, 1, TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895),
+  Size(EncodeTlcConfigV3(@Buffer[0], 3, 1, TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895, 0),
     IwlSize_iwl_tlc_config_cmd_v3, 'TLC_MNG_CONFIG_CMD v3');
   Check((Buffer[IwlAt_iwl_tlc_config_cmd_v3_sta_id] = 1) and (Buffer[IwlAt_iwl_tlc_config_cmd_v3_mode] = TlcModeHt) and
     (GetWord(@Buffer[0], IwlAt_iwl_tlc_config_cmd_v3_ht_rates) = $FF) and
     (GetWord(@Buffer[0], IwlAt_iwl_tlc_config_cmd_v3_max_mpdu_len) = 3895), 'TLC v3 sta_id, mode, ht_rates, max_mpdu_len');
-  Size(EncodeTlcConfigV3(@Buffer[0], 2, 1, TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895),
+  Size(EncodeTlcConfigV3(@Buffer[0], 2, 1, TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895, 0),
     IwlAt_iwl_tlc_config_cmd_v3_max_tx_op, 'TLC_MNG_CONFIG_CMD before v3 (without max_tx_op)');
 end;
 

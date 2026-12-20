@@ -48,6 +48,7 @@ implementation
 uses
   Firmware.AcpiDeviceWalk,
   Firmware.AcpiDeviceIds,
+  Firmware.AcpiPciAddress,
   Io.Pci,
   Io.AcpiNamespace;
 
@@ -62,7 +63,8 @@ function SearchBelow(Parent: PAmlNode; Segment: Word; Bus: Byte; Device, Functio
 var
   Child: PAmlNode;
   Address: QWord;
-  ChildDevice, ChildFunction: Byte;
+  ChildDevice: Byte;
+  ChildFunction: Word;
   Bridge: PPciDevice;
 begin
   Result := nil;
@@ -74,14 +76,13 @@ begin
     if (Child^.Kind = NodeDevice) and (FindChild(Child, SegmentOf('_ADR')) <> nil) then
     begin
       Address := ChildInteger(Child, '_ADR', High(QWord));
-      if (Address <> High(QWord)) and ((Address shr 16) <= 31) and ((Address and $FFFF) <= 7) then
+      if (Address <> High(QWord)) and DecodeAcpiPciAddress(Address, ChildDevice, ChildFunction) and
+         (ChildFunction <> AcpiPciAllFunctions) then
       begin
-        ChildDevice := Byte(Address shr 16);
-        ChildFunction := Byte(Address and $FFFF);
-        if (Bus = TargetBus) and (ChildDevice = Device) and (ChildFunction = FunctionNumber) then
+        if (Bus = TargetBus) and AcpiPciAddressNames(Address, Device, FunctionNumber) then
           Exit(Child);
         { A bridge on the way: its secondary bus. }
-        Bridge := FindPciFunction(Segment, Bus, ChildDevice, ChildFunction);
+        Bridge := FindPciFunction(Segment, Bus, ChildDevice, Byte(ChildFunction));
         if (Bridge <> nil) and ((Bridge^.HeaderType and $7F) = PciHeaderTypeBridge) then
         begin
           Result := SearchBelow(Child, Segment, PciRead8(Bridge, PciSecondaryBusOffset), Device, FunctionNumber,

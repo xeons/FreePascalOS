@@ -64,6 +64,15 @@ function InitializeAcpiEvents(Handler: TPowerEventHandler): Boolean;
 { The event thread (it runs AML: give it a large stack). }
 procedure RunAcpiEvents(Context: Pointer);
 
+{ Suspend to idle: every GPE off but the wake sources' (Io.AcpiWake)
+  and those drivers took (the embedded controller's, whose events come
+  through while asleep), the fixed power and sleep buttons on, and the
+  clock's event with an alarm set. Then each wake source that fires
+  asks to wake (Io.IdleWake) instead of going to the power policy. }
+procedure EnterIdleWakeEnables;
+{ Back to the enables of a running machine. }
+procedure LeaveIdleWakeEnables;
+
 implementation
 
 uses
@@ -83,6 +92,8 @@ uses
   Io.InterruptRouting,
   Io.PowerManagement,
   Io.AcpiSleep,
+  Io.AcpiWake,
+  Io.IdleWake,
   Debug.Output;
 
 const
@@ -124,6 +135,35 @@ end;
 
 { --- The SCI -------------------------------------------------------------------- }
 
+var
+  { Suspend to idle's enables are in place (EnterIdleWakeEnables). }
+  IdleWakeMode: Boolean = False;
+
+function GpeIsHandled(Number: LongWord): Boolean;
+begin
+  Result := (HandledGpes[Number div 32] and (LongWord(1) shl (Number mod 32))) <> 0;
+end;
+
+{ Suspended to idle: the buttons and the alarm wake the machine. }
+procedure TakeIdleFixedEvents;
+var
+  Status: Word;
+  Reasons: LongWord;
+begin
+  Status := ReadPm1Status and ReadPm1Enable and (Pm1PowerButton or Pm1SleepButton or Pm1RealTimeClock);
+  if Status = 0 then
+    Exit;
+  ClearPm1Status(Status);
+  Reasons := 0;
+  if (Status and Pm1PowerButton) <> 0 then
+    Reasons := Reasons or IdleWakePowerButton;
+  if (Status and Pm1SleepButton) <> 0 then
+    Reasons := Reasons or IdleWakeSleepButton;
+  if (Status and Pm1RealTimeClock) <> 0 then
+    Reasons := Reasons or IdleWakeAlarm;
+  RequestIdleWake(Reasons, 0);
+end;
+
 procedure HandleSci(Frame: PTrapFrame; Context: Pointer);
 var
   Status: Word;
@@ -131,24 +171,39 @@ var
   Noticed: Boolean;
 begin
   Noticed := False;
-  Status := ReadPm1Status and ReadPm1Enable and (Pm1PowerButton or Pm1SleepButton);
-  if Status <> 0 then
+  if IdleWakeMode then
+    TakeIdleFixedEvents
+  else
   begin
-    ClearPm1Status(Status);
-    AtomicOr(PendingFixed, Status);
-    Noticed := True;
+    Status := ReadPm1Status and ReadPm1Enable and (Pm1PowerButton or Pm1SleepButton);
+    if Status <> 0 then
+    begin
+      ClearPm1Status(Status);
+      AtomicOr(PendingFixed, Status);
+      Noticed := True;
+    end;
   end;
   if GpeCount > 0 then
     for Number := 0 to GpeCount - 1 do
-    if ((HandledGpes[Number div 32] and (LongWord(1) shl (Number mod 32))) <> 0) and GpeIsEnabled(Number) and
-       GpeIsSet(Number) then
-    begin
-      { Off until its method has run: a level triggered one would fire
-        again at once. }
-      EnableGpe(Number, False);
-      AtomicOr(PendingGpes[Number div 64], PtrUInt(1) shl (Number mod 64));
-      Noticed := True;
-    end;
+      if GpeIsEnabled(Number) and GpeIsSet(Number) then
+      begin
+        if IdleWakeMode and GpeIsArmedForIdleWake(Number) then
+          RequestIdleWake(IdleWakeDevice, Number);
+        if GpeIsHandled(Number) then
+        begin
+          { Off until its method has run: a level triggered one would
+            fire again at once. }
+          EnableGpe(Number, False);
+          AtomicOr(PendingGpes[Number div 64], PtrUInt(1) shl (Number mod 64));
+          Noticed := True;
+        end
+        else if IdleWakeMode then
+        begin
+          { A wake source without a method: it did its part. }
+          EnableGpe(Number, False);
+          ClearGpe(Number);
+        end;
+      end;
   if Noticed then
     QueueDeferredCall(WakeCall);
 end;
@@ -170,12 +225,19 @@ begin
   begin
     if DeviceHasId(PAmlNode(Node), 'PNP0C0C') then
     begin
-      AtomicOr(NotifiedButtons, Pm1PowerButton);
+      { Suspended to idle, the press only wakes the machine. }
+      if IdleWakeIsArmed then
+        RequestIdleWake(IdleWakePowerButton, 0)
+      else
+        AtomicOr(NotifiedButtons, Pm1PowerButton);
       Exit;
     end;
     if DeviceHasId(PAmlNode(Node), 'PNP0C0E') then
     begin
-      AtomicOr(NotifiedButtons, Pm1SleepButton);
+      if IdleWakeIsArmed then
+        RequestIdleWake(IdleWakeSleepButton, 0)
+      else
+        AtomicOr(NotifiedButtons, Pm1SleepButton);
       Exit;
     end;
   end;
@@ -348,10 +410,41 @@ begin
 end;
 
 { After suspend to RAM: ACPI mode and \_WAK, then the enables again
-  (the hardware was reset). }
+  (the hardware was reset). Suspend to idle kept them, and puts its own
+  back itself (LeaveIdleWakeEnables). }
 procedure ResumeAcpi(Context: Pointer);
 begin
+  if SuspendingToIdle then
+    Exit;
   FinishResumeFromRam;
+  WriteEnables;
+end;
+
+procedure EnterIdleWakeEnables;
+var
+  Number: LongWord;
+  Enables: Word;
+begin
+  if GpeCount > 0 then
+    for Number := 0 to GpeCount - 1 do
+      if GpeIsArmedForIdleWake(Number) then
+      begin
+        ClearGpe(Number);
+        EnableGpe(Number, True);
+      end
+      else if not Assigned(GpeHandlers[Number]) then
+        EnableGpe(Number, False);
+  Enables := EnabledFixed;
+  if IdleWakeAlarmIsArmed then
+    Enables := Enables or Pm1RealTimeClock;
+  ClearPm1Status(Pm1RealTimeClock);
+  IdleWakeMode := True;
+  WritePm1Enable(Enables);
+end;
+
+procedure LeaveIdleWakeEnables;
+begin
+  IdleWakeMode := False;
   WriteEnables;
 end;
 

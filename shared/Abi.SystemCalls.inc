@@ -182,9 +182,18 @@ const
     to end, the file systems are written out, then the machine powers
     off (ACPI S5), resets or halts. Returns 0 once it has started. }
   CallShutdown = 70;
-  { (): suspends to RAM (ACPI S3) and returns once the machine woke: 0,
-    or ErrorUnsupported (no S3), ErrorBusy. Root only. }
+  { (Way, WakeAfterMilliseconds): suspends and returns once the machine
+    woke: 0, or
+    ErrorUnsupported (no S3 when asked for RAM), ErrorBusy,
+    ErrorInvalidArgument. Way: SuspendWayAbiAutomatic (0: suspend to
+    idle when the firmware asks for modern standby or has no S3, to RAM
+    otherwise), SuspendWayAbiRam (ACPI S3) or SuspendWayAbiIdle
+    (suspend to idle). WakeAfterMilliseconds (suspend to idle only; 0:
+    none) wakes it by a timer, for tests. Root only. }
   CallSuspend = 71;
+  SuspendWayAbiAutomatic = 0;
+  SuspendWayAbiRam = 1;
+  SuspendWayAbiIdle = 2;
   { (Handle, Offset, Length, Flags): maps Length bytes at Offset (page
     aligned) of what Handle stands for into the program: a device
     offering memory (/dev/display: the framebuffer; writable if the
@@ -1857,7 +1866,8 @@ const
   LidActionNothing = 0;
   { The backlight goes off until the lid opens. }
   LidActionBlank = 1;
-  { Suspend to RAM (the backlight off where the machine cannot). }
+  { Suspend (to RAM, or to idle where the firmware asks for modern
+    standby or has no S3; the backlight off where it fails). }
   LidActionSuspend = 2;
   LidActionLast = LidActionSuspend;
   { CallSetPlatformControl's controls. }
@@ -1871,15 +1881,22 @@ const
   PlatformControlFanDuty = 2;
   { Value: LidAction*. }
   PlatformControlLidAction = 3;
+  { Value: the keyboard backlight in percent (0-100), every keyboard
+    light (the keyboard modules', the embedded controller's). Not kept
+    by the lights: the system settings service gives it at every boot. }
+  PlatformControlKeyboardBacklight = 4;
+  { Value: 1 to let the ambient light sensor set the backlight, 0 not to
+    (the default). }
+  PlatformControlAutoBrightness = 5;
   { Value: Usb4TunnelPolicy*: which tunnels the USB4 connection manager
     sets up for devices on its own. The system settings service gives
     it again at every boot; the kernel option usb4tunnels= overrides
     it. }
-  PlatformControlUsb4Policy = 4;
+  PlatformControlUsb4Policy = 6;
   { Value: a USB4 device router's UID (TAbiUsb4Router.Uid), or 0 for
     every connected device: its PCIe tunnel is allowed now (policy Ask)
     and until it is unplugged. ErrorNotFound if no such device. }
-  PlatformControlUsb4Approve = 5;
+  PlatformControlUsb4Approve = 7;
   { No tunnels; devices are only listed. }
   Usb4TunnelPolicyNever = 0;
   { USB3 and DisplayPort tunnels at once, PCIe once approved. }
@@ -1902,9 +1919,62 @@ const
   PlatformFanManual = $0040;
   { The backlight is off because the lid is closed. }
   PlatformBacklightBlanked = $0080;
-  { Suspend to RAM is possible (the lid's suspend action can work). }
+  { Suspending is possible (the lid's suspend action can work). }
   PlatformCanSuspend = $0100;
+  { TAbiPlatformState.KeyboardBacklight* are read. }
+  PlatformHasKeyboardBacklight = $0200;
+  { TAbiPlatformState.Ambient* are read. }
+  PlatformHasAmbientLight = $0400;
+  { The ambient light sets the backlight (PlatformControlAutoBrightness). }
+  PlatformAutoBrightness = $0800;
+  { TAbiPlatformState.UsbCPorts are read (the embedded controller's). }
+  PlatformHasUsbCPorts = $1000;
+  { Suspending suspends to idle (TAbiPlatformState.IdleSleep*). }
+  PlatformSuspendsToIdle = $2000;
   AbiPlatformNameCapacity = 32;
+  AbiPlatformLongNameCapacity = 48;
+  AbiPlatformUsbCPortCapacity = 8;
+  { TAbiUsbCPort.Flags. }
+  UsbCPortConnected = $0001;
+  { The machine gives power on it. }
+  UsbCPortPowerSource = $0002;
+  { The machine takes power from it (a charger). }
+  UsbCPortPowerSink = $0004;
+  { It takes power and charges the battery from it. }
+  UsbCPortCharging = $0008;
+  { The machine is the USB host on it. }
+  UsbCPortDataHost = $0010;
+  UsbCPortPdCapable = $0020;
+  UsbCPortUsb = $0040;
+  UsbCPortDisplayPort = $0080;
+  UsbCPortUsb4 = $0100;
+  UsbCPortThunderbolt = $0200;
+  { TAbiUsbCPort.ChargerType (the ChromeOS EC's numbers). }
+  UsbCChargerNone = 0;
+  UsbCChargerPd = 1;
+  UsbCChargerTypeC = 2;
+  UsbCChargerProprietary = 3;
+  UsbCChargerBc12Dcp = 4;
+  UsbCChargerBc12Cdp = 5;
+  UsbCChargerBc12Sdp = 6;
+  UsbCChargerOther = 7;
+  UsbCChargerVbus = 8;
+  UsbCChargerUnknown = 9;
+  UsbCChargerDedicated = 10;
+  { TAbiPlatformState.IdleSleepWakeReasons. }
+  SleepWokeByPowerButton = $01;
+  SleepWokeBySleepButton = $02;
+  SleepWokeByLid = $04;
+  SleepWokeByAlarm = $08;
+  { A wake device's event (a USB controller's). }
+  SleepWokeByDevice = $10;
+  SleepWokeByKeyboard = $20;
+  { A timer or a request with no better name. }
+  SleepWokeByOther = $40;
+  { TAbiPlatformState.IdleSleepS0i3. }
+  S0i3NotKnown = 0;
+  S0i3Reached = 1;
+  S0i3NotReached = 2;
   AbiPlatformFanCapacity = 4;
   AbiPlatformSensorCapacity = 16;
   { A temperature not known. }
@@ -3460,6 +3530,23 @@ type
     Reserved: LongWord;
   end;
 
+  TAbiUsbCPort = record
+    { UsbCPort* flags. }
+    Flags: LongWord;
+    { The charger's kind on a port that gives power (UsbCCharger*). }
+    ChargerType: LongWord;
+    { Now: millivolts, the current limit (mA), the power (mW); and the
+      most the source offers (mW). }
+    VoltageMillivolts: LongWord;
+    CurrentMilliamps: LongWord;
+    PowerMilliwatts: LongWord;
+    MaximumPowerMilliwatts: LongWord;
+    { The power delivery state machine's state ("SNK_READY"), when the
+      controller names it. }
+    StateName: array[0..AbiPlatformNameCapacity - 1] of Char;
+  end;
+  PAbiUsbCPort = ^TAbiUsbCPort;
+
   TAbiPlatformState = record
     { Platform* flags. }
     Flags: LongWord;
@@ -3498,6 +3585,31 @@ type
     SensorCount: LongWord;
     Reserved: LongWord;
     Sensors: array[0..AbiPlatformSensorCapacity - 1] of TAbiPlatformSensor;
+    { The keyboard backlight (PlatformHasKeyboardBacklight): the first
+      light's level in percent, how many lights there are, its name. }
+    KeyboardBacklightPercent: LongWord;
+    KeyboardBacklightCount: LongWord;
+    KeyboardBacklightName: array[0..AbiPlatformLongNameCapacity - 1] of Char;
+    { The ambient light (PlatformHasAmbientLight): thousandths of a lux,
+      how old the reading is (ms), the sensor. }
+    AmbientMilliLux: LongWord;
+    AmbientAgeMilliseconds: LongWord;
+    AmbientLightName: array[0..AbiPlatformLongNameCapacity - 1] of Char;
+    { The USB-C ports (PlatformHasUsbCPorts), and the power the charger
+      ports give now (mW). }
+    UsbCPortCount: LongWord;
+    ChargerInputMilliwatts: LongWord;
+    UsbCPorts: array[0..AbiPlatformUsbCPortCapacity - 1] of TAbiUsbCPort;
+    { Suspend to idle (PlatformSuspendsToIdle: the way suspending goes):
+      how many times since boot, and the last time: how long (ms), what
+      woke it (SleepWokeBy* bits), whether S0i3 was reached (S0i3*) and how
+      long (ms, AMD only). }
+    IdleSleepCount: LongWord;
+    IdleSleepMilliseconds: LongWord;
+    IdleSleepWakeReasons: LongWord;
+    IdleSleepS0i3: LongWord;
+    IdleSleepS0i3Milliseconds: LongWord;
+    Reserved2: LongWord;
   end;
   PAbiPlatformState = ^TAbiPlatformState;
 
@@ -4266,3 +4378,4 @@ const
 {$include Abi.Disks.inc}
 {$include Abi.KeyboardLayouts.inc}
 {$include Abi.Touchpads.inc}
+{$include Abi.Cameras.inc}

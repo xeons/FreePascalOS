@@ -38,6 +38,11 @@
   platform security processor, which arbitrates through a mailbox) is
   not taken: that arbitration is not done here. Phoenix's touchpad bus
   is an AMDI0010.
+
+  Intel's LPSS controllers are PCI functions (Drivers.IntelLpssI2c): they
+  register through RegisterDesignWareController with their platform's
+  clock and line timing, and a prepare hook of their own that takes the
+  function out of reset first.
 }
 unit Drivers.DesignWareI2c;
 
@@ -46,8 +51,27 @@ unit Drivers.DesignWareI2c;
 
 interface
 
+uses
+  Io.PlatformDevices,
+  Drivers.DesignWareI2cTransfers;
+
+type
+  { What a platform says about its controllers' clock and lines
+    (nanoseconds; 0: the defaults). }
+  TDesignWarePlatformTiming = record
+    ClockKilohertz: LongWord;
+    SdaHoldNanoseconds: LongWord;
+    SdaFallNanoseconds: LongWord;
+    SclFallNanoseconds: LongWord;
+  end;
+
 { Binds every controller (registers its bus); returns how many. }
 function InitializeDesignWareI2cControllers: Integer;
+{ A controller whose registers are mapped at Registers (PhysicalStart),
+  described by Device (its ACPI node: the bus devices' I2cSerialBus
+  names it), registered as a bus; nil if there is no memory for it. }
+function RegisterDesignWareController(Device: PPlatformDevice; Registers: PByte; PhysicalStart: QWord;
+  constref Timing: TDesignWarePlatformTiming): PDesignWareI2c;
 
 implementation
 
@@ -61,13 +85,14 @@ uses
   Firmware.AmlValues,
   Firmware.AmlNamespace,
   Firmware.AcpiDeviceWalk,
+  Firmware.AcpiResourceList,
+  Firmware.LegacyIrqOverrides,
   Io.AcpiNamespace,
-  Io.PlatformDevices,
+  Io.InterruptRouting,
   Io.PlatformConnections,
   Io.I2cBuses,
   Drivers.DesignWareI2cRegisters,
   Drivers.DesignWareI2cTiming,
-  Drivers.DesignWareI2cTransfers,
   Debug.Output;
 
 const
@@ -77,6 +102,7 @@ const
 
 type
   TTimingSource = (TimingComputed, TimingFromFirmware);
+  THoldSource = (HoldFromController, HoldFromPlatform, HoldFromFirmware);
 
 procedure HandleDwInterrupt(Frame: PTrapFrame; Context: Pointer);
 begin
@@ -95,6 +121,8 @@ const
 var
   Value: TAmlValue;
   Elements: PAmlValue;
+  Counts: array[0..2] of QWord;
+  Count: Integer;
 begin
   Result := False;
   if (Controller^.Device^.Node = nil) or not AcpiNamespaceIsLoaded then
@@ -102,26 +130,81 @@ begin
   LockAmlInterpreter;
   if EvaluateChild(PAmlNode(Controller^.Device^.Node), MethodNames[Mode], Value) then
   begin
-    if (Value.Kind = AmlPackage) and (Value.Package^.Count >= 2) then
+    if Value.Kind = AmlPackage then
     begin
       Elements := Value.Package^.Elements;
-      if (Elements[0].Kind = AmlInteger) and (Elements[1].Kind = AmlInteger) and (Elements[0].Integer > 0) and
-         (Elements[1].Integer > 0) and (Elements[0].Integer <= $FFFF) and (Elements[1].Integer <= $FFFF) then
+      Count := 0;
+      while (Count < Length(Counts)) and (Count < Integer(Value.Package^.Count)) and
+            (Elements[Count].Kind = AmlInteger) do
       begin
-        Timing.HighCount := Word(Elements[0].Integer);
-        Timing.LowCount := Word(Elements[1].Integer);
-        if (Value.Package^.Count >= 3) and (Elements[2].Kind = AmlInteger) and (Elements[2].Integer <= $FFFF) then
-          Timing.SdaHold := Word(Elements[2].Integer);
-        Result := True;
+        Counts[Count] := Elements[Count].Integer;
+        Inc(Count);
       end;
+      Result := TimingFromFirmwareValues(Counts, Count, Timing);
     end;
     ReleaseValue(Value);
   end;
   UnlockAmlInterpreter;
 end;
 
-procedure ReportPrepared(Controller: PDesignWareI2c; Version: LongWord; Source: TTimingSource; SdaHold: LongWord);
+{ How the controller's interrupt was described and programmed, into a
+  begun message: " interrupt 6 (IRQ descriptor edge, active high;
+  programmed edge, active high: GSI 6 vector 0x37 ...)". }
+procedure WriteInterruptSetup(Controller: PDesignWareI2c; constref Programming: TInterruptProgramming;
+  constref Line: TGlobalInterruptState; HaveLine: Boolean);
+var
+  Interrupt: TAcpiInterrupt;
 begin
+  Interrupt := Controller^.Device^.Resources.Interrupts[0];
+  DebugWrite(', interrupt ');
+  DebugWriteDecimal(Interrupt.Number);
+  { Connected by another controller (Intel LPSS: the PCI function's MSI
+    or line, its own line says which): no ACPI descriptor or GSI. }
+  if Assigned(Controller^.Device^.InterruptConnect) then
+  begin
+    if HaveLine or Controller^.InterruptConnected then
+      DebugWrite(' (connected by its bus)')
+    else
+      DebugWrite(' (by its bus: not connected)');
+    Exit;
+  end;
+  if Interrupt.IsIsaIrq then
+    DebugWrite(' (IRQ descriptor ')
+  else
+    DebugWrite(' (Interrupt descriptor ');
+  if Interrupt.LevelTriggered then
+    DebugWrite('level')
+  else
+    DebugWrite('edge');
+  if Interrupt.ActiveLow then
+    DebugWrite(', active low')
+  else
+    DebugWrite(', active high');
+  if Interrupt.Shared then
+    DebugWrite(', shared');
+  if Programming.DescriptorOverridden then
+    DebugWrite('; the MADT''s flags used instead');
+  DebugWrite(';');
+  if HaveLine then
+    WriteGlobalInterruptState(Line)
+  else
+    DebugWrite(' not connected');
+  DebugWrite(')');
+end;
+
+procedure ReportPrepared(Controller: PDesignWareI2c; Version: LongWord; Source: TTimingSource; SdaHold: LongWord;
+  HoldSource: THoldSource);
+var
+  Programming: TInterruptProgramming;
+  Line: TGlobalInterruptState;
+  HaveLine: Boolean;
+begin
+  { The interrupt controller is read before the message is begun. }
+  HaveLine := Controller^.InterruptConnected and not Assigned(Controller^.Device^.InterruptConnect) and
+    PlatformInterruptProgramming(Controller^.Device, 0, Programming) and
+    GetGlobalInterruptState(Programming.GlobalInterrupt, Line);
+  if not Controller^.InterruptConnected then
+    PlatformInterruptProgramming(Controller^.Device, 0, Programming);
   DebugBeginMessage;
   DebugWriteTag('i2c');
   DebugWrite('DesignWare controller ');
@@ -148,11 +231,19 @@ begin
     DebugWrite(' (computed)');
   DebugWrite(', SDA hold 0x');
   DebugWriteHex(SdaHold, 1);
-  if Controller^.InterruptConnected then
+  case HoldSource of
+    HoldFromFirmware: DebugWrite(' (firmware)');
+    HoldFromPlatform: DebugWrite(' (platform)');
+  else
+    DebugWrite(' (controller)');
+  end;
+  if Controller^.Device^.Resources.InterruptCount > 0 then
   begin
-    DebugWrite(', interrupt ');
-    DebugWriteDecimal(PlatformInterruptNumber(Controller^.Device, 0));
-    DebugWriteLine('');
+    WriteInterruptSetup(Controller, Programming, Line, HaveLine);
+    if Controller^.InterruptConnected then
+      DebugWriteLine('')
+    else
+      DebugWriteLine(': NOT connected (polled)');
   end
   else
     DebugWriteLine(', no interrupt (polled)');
@@ -191,12 +282,15 @@ var
   Controller: PDesignWareI2c;
   Version: LongWord;
   Source: TTimingSource;
+  HoldSource: THoldSource;
   Control: LongWord;
   SdaHold: LongWord;
 begin
   Result := False;
   Controller := PDesignWareI2c(Bus^.Context);
   PowerUpPlatformDevice(Controller^.Device);
+  if Assigned(Controller^.PreparePlatform) and not Controller^.PreparePlatform(Controller) then
+    Exit;
   if ReadDwRegister(Controller, DwComponentType) <> DwComponentTypeValue then
   begin
     ReportFailure(Controller, 'not a DesignWare controller (or powered off): component type',
@@ -205,10 +299,19 @@ begin
   end;
   Version := ReadDwRegister(Controller, DwComponentVersion);
   ReadFifoDepths(Controller);
-  ComputeTiming(SpeedModeOf(Speed), Controller^.ClockKilohertz, 0, Controller^.Timing);
+  ComputeTimingWithFalls(SpeedModeOf(Speed), Controller^.ClockKilohertz, Controller^.SdaFallNanoseconds,
+    Controller^.SclFallNanoseconds, Controller^.Timing);
   Source := TimingComputed;
   if FirmwareTiming(Controller, Controller^.Timing.Mode, Controller^.Timing) then
     Source := TimingFromFirmware;
+  HoldSource := HoldFromController;
+  if Controller^.Timing.SdaHold <> 0 then
+    HoldSource := HoldFromFirmware
+  else if Controller^.SdaHoldNanoseconds <> 0 then
+  begin
+    Controller^.Timing.SdaHold := SdaHoldCounts(Controller^.ClockKilohertz, Controller^.SdaHoldNanoseconds);
+    HoldSource := HoldFromPlatform;
+  end;
   if not DisableDwController(Controller) then
   begin
     ReportFailure(Controller, 'the controller stays enabled: status', ReadDwRegister(Controller, DwEnableStatus));
@@ -229,11 +332,8 @@ begin
   SdaHold := 0;
   if Version >= DwVersionWithSdaHold then
   begin
-    SdaHold := ReadDwRegister(Controller, DwSdaHold);
-    if Controller^.Timing.SdaHold <> 0 then
-      SdaHold := (SdaHold and $FFFF0000) or Controller^.Timing.SdaHold
-    else if (SdaHold and $FFFF) = 0 then
-      SdaHold := SdaHold or DefaultSdaHold(Controller^.ClockKilohertz);
+    SdaHold := SdaHoldRegister(ReadDwRegister(Controller, DwSdaHold), Controller^.Timing.SdaHold,
+      Controller^.ClockKilohertz);
     WriteDwRegister(Controller, DwSdaHold, SdaHold);
   end;
   WriteDwRegister(Controller, DwControl, Control or DwControlMaster or DwControlRestartEnable or
@@ -246,7 +346,9 @@ begin
     Controller^.InterruptConnected := ConnectPlatformInterrupt(Controller^.Device, 0, @HandleDwInterrupt,
       Controller);
   Controller^.InterruptsWork := Controller^.InterruptConnected;
-  ReportPrepared(Controller, Version, Source, SdaHold);
+  Controller^.Bus.Statistics.InterruptDriven := Controller^.InterruptsWork;
+  Controller^.BusHertz := Speed;
+  ReportPrepared(Controller, Version, Source, SdaHold, HoldSource);
   Result := True;
 end;
 
@@ -258,27 +360,22 @@ begin
     Result := NewerAmdClock;
 end;
 
-function ProbeDesignWare(Device: PPlatformDevice): Boolean;
+function RegisterDesignWareController(Device: PPlatformDevice; Registers: PByte; PhysicalStart: QWord;
+  constref Timing: TDesignWarePlatformTiming): PDesignWareI2c;
 var
   Controller: PDesignWareI2c;
-  Start: QWord;
-  Length: QWord;
 begin
-  Result := False;
-  if not PlatformMemoryRange(Device, 0, Start, Length) or (Length < $100) then
-    Exit;
+  Result := nil;
   Controller := PDesignWareI2c(AllocateZeroedKernelMemory(SizeOf(TDesignWareI2c)));
   if Controller = nil then
     Exit;
-  Controller^.Registers := PByte(MapPlatformMemory(Device, 0, Length));
-  if Controller^.Registers = nil then
-  begin
-    FreeKernelMemory(Controller);
-    Exit;
-  end;
+  Controller^.Registers := Registers;
   Controller^.Device := Device;
-  Controller^.PhysicalStart := Start;
-  Controller^.ClockKilohertz := ClockOf(Device);
+  Controller^.PhysicalStart := PhysicalStart;
+  Controller^.ClockKilohertz := Timing.ClockKilohertz;
+  Controller^.SdaHoldNanoseconds := Timing.SdaHoldNanoseconds;
+  Controller^.SdaFallNanoseconds := Timing.SdaFallNanoseconds;
+  Controller^.SclFallNanoseconds := Timing.SclFallNanoseconds;
   InitializeEvent(Controller^.Woken, EventKindNotification, False);
   InitializeDeferredCall(Controller^.WakeCall, @WakeTransfer, Controller);
   Controller^.Bus.Name := 'designware-i2c';
@@ -287,6 +384,26 @@ begin
   Controller^.Bus.Transfer := @TransferOnDesignWare;
   Controller^.Bus.Context := Controller;
   RegisterI2cBus(@Controller^.Bus);
+  Result := Controller;
+end;
+
+function ProbeDesignWare(Device: PPlatformDevice): Boolean;
+var
+  Registers: PByte;
+  Start: QWord;
+  Length: QWord;
+  Timing: TDesignWarePlatformTiming;
+begin
+  Result := False;
+  if not PlatformMemoryRange(Device, 0, Start, Length) or (Length < $100) then
+    Exit;
+  Registers := PByte(MapPlatformMemory(Device, 0, Length));
+  if Registers = nil then
+    Exit;
+  FillMemory(@Timing, SizeOf(Timing), 0);
+  Timing.ClockKilohertz := ClockOf(Device);
+  if RegisterDesignWareController(Device, Registers, Start, Timing) = nil then
+    Exit;
   DebugBeginMessage;
   DebugWriteTag('i2c');
   DebugWrite('DesignWare controller ');

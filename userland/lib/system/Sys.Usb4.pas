@@ -29,7 +29,7 @@
   (domains), the routers (the host's own and each dock, display or
   drive), the tunnels, and the words for them. Anyone may read them;
   changing the policy or approving a device goes through the system
-  settings service (codes 28 and 29 of Sys.SystemSettings).
+  settings service (codes 30 and 31 of Sys.SystemSettings).
 }
 unit Sys.Usb4;
 

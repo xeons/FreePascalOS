@@ -44,6 +44,8 @@
 #   make amdgpu-logic-test  The AMD driver's IP discovery, ATOM tables, VFCT, firmware
 #                   headers, page tables, rings and register fields (host)
 #   make hdmi-audio-test   The Pi 5 HDMI audio's N/CTS, IEC 60958 frames and DMA blocks (host)
+#   make camera-test       USB video: descriptors, probe/commit, controls, frame assembly, isochronous bookkeeping (host)
+#   make acp-audio-test    The ACP 6.3 microphones' power, reset, ACPI, ring and sample decisions (host)
 #   make acpi-device-test  Walk a DSDT laid out like the Raspberry Pi 4's (made by
 #                   Python) for platform devices on the host: ids, resources,
 #                   _CCA, _DMA, _DSD properties
@@ -360,7 +362,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
+.PHONY: touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test
 
@@ -791,7 +793,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test touchpad-gesture-test docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -986,6 +988,12 @@ topology-test: esp
 panic-trace-test: esp
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
 
+# Not part of make test: suspends to idle three times, woken by a timer,
+# a key and the power button (ACCEL=kvm for KVM).
+.PHONY: suspend-idle-test
+suspend-idle-test: esp $(SYSTEM_DISK)
+	scripts/test-suspend-idle.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # Not part of make test (it takes a minute a round under TCG): suspends
 # and wakes the input test's machine ROUNDS times (ACCEL=kvm for KVM,
 # POINTERS=1 to check the mouse and tablet after each wake, LOAD=1 to keep
@@ -1130,11 +1138,16 @@ clock-page-test: $(CLOCK_PAGE_TEST)
 # backlight's levels (tools/LaptopPlatformTest).
 LAPTOP_PLATFORM_TEST := build/tools/LaptopPlatformTest
 
-$(LAPTOP_PLATFORM_TEST): tools/LaptopPlatformTest/LaptopPlatformTest.pas \
+$(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/drivers/platform/Drivers.ChromeEcCommands.pas kernel/drivers/platform/Drivers.ChromeEcLpc.pas \
-		shared/BacklightLevels.pas shared/Runtime.Memory.pas
+		kernel/drivers/platform/Drivers.ChromeEcPowerDelivery.pas kernel/drivers/platform/Drivers.AmdPmcMailbox.pas \
+		kernel/drivers/hid/Drivers.HidFieldTable.pas kernel/drivers/hid/Drivers.HidSensors.pas \
+		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
+		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/laptop-platform-units
-	$(FPC) -O2 -Cr -Co -Fukernel/drivers/platform -Fushared -FEbuild/tools -FUbuild/tools/laptop-platform-units $<
+	$(FPC) -O2 -Cr -Co -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power \
+		-Fushared -Futools/LaptopPlatformTest -FEbuild/tools -FUbuild/tools/laptop-platform-units \
+		tools/LaptopPlatformTest/LaptopPlatformTest.pas
 
 laptop-platform-test: $(LAPTOP_PLATFORM_TEST)
 	$(LAPTOP_PLATFORM_TEST)
@@ -1503,6 +1516,37 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)
 	$(USB_DESCRIPTOR_TEST)
 
+# The USB video class driver's pure parts (Drivers.UvcDescriptors,
+# Drivers.UvcControls, Drivers.UvcPayload) and the xHCI isochronous
+# bookkeeping (Drivers.XhciIsochronousTracking, Drivers.XhciContexts):
+# a webcam's descriptors, probe and commit, controls, frame assembly from
+# payloads, missed packets and burst fields.
+CAMERA_TEST := build/tools/CameraTest
+
+$(CAMERA_TEST): tools/CameraTest/CameraTest.pas kernel/drivers/usb/Drivers.UvcDescriptors.pas \
+		kernel/drivers/usb/Drivers.UvcControls.pas kernel/drivers/usb/Drivers.UvcPayload.pas \
+		kernel/drivers/usb/Drivers.XhciIsochronousTracking.pas kernel/drivers/usb/Drivers.XhciContexts.pas \
+		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Runtime.Memory.pas \
+		$(wildcard tools/CameraTest/*.pas)
+	@mkdir -p build/tools/camera-units
+	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+		-Futools/CameraTest -FEbuild/tools -FUbuild/tools/camera-units $<
+
+camera-test: $(CAMERA_TEST)
+	$(CAMERA_TEST)
+
+# The ACP 6.3 microphone driver's decisions (Drivers.AcpPdmRules): power
+# gating, soft reset, pin configurations and ACPI findings, page table
+# entries, what of the ring is new or lost, samples made 16-bit.
+ACP_AUDIO_TEST := build/tools/AcpAudioTest
+
+$(ACP_AUDIO_TEST): tools/AcpAudioTest/AcpAudioTest.pas kernel/drivers/sound/Drivers.AcpPdmRules.pas
+	@mkdir -p build/tools/acp-audio-units
+	$(FPC) -O2 -Cr -Fukernel/drivers/sound -FEbuild/tools -FUbuild/tools/acp-audio-units $<
+
+acp-audio-test: $(ACP_AUDIO_TEST)
+	$(ACP_AUDIO_TEST)
+
 # Game controllers' protocols (kernel/drivers/gamepads): generic HID
 # joysticks and game pads, Xbox 360 (wired and wireless), Xbox One and
 # Series (GIP), DualShock 3, DualShock 4 and DualSense, their reports read
@@ -1522,20 +1566,39 @@ gamepad-report-test: $(GAMEPAD_REPORT_TEST)
 # Touchpads' kernel side without the hardware: HID over I2C's descriptor
 # and commands, precision touchpad report descriptors (one sending five
 # fingers a report, one PixArt-like sending two a report in hybrid mode)
-# read into layouts and their reports into frames, the AMD GPIO pin bits
-# and the DesignWare I2C timing counts.
+# read into layouts and their reports into frames, the AMD GPIO pin bits,
+# the DesignWare I2C timing counts and how long its transfers wait, and
+# how a legacy IRQ descriptor's interrupt is programmed.
 TOUCHPAD_TEST := build/tools/TouchpadTest
 
 $(TOUCHPAD_TEST): tools/TouchpadTest/TouchpadTest.pas $(wildcard tools/TouchpadTest/*.pas) \
 		$(wildcard kernel/drivers/hid/Drivers.Hid*.pas) kernel/drivers/hid/Drivers.TouchpadFrames.pas \
 		kernel/drivers/hid/Drivers.I2cHidProtocol.pas kernel/drivers/gpio/Drivers.AmdGpioPins.pas \
-		kernel/drivers/i2c/Drivers.DesignWareI2cTiming.pas shared/Runtime.Memory.pas
+		kernel/drivers/i2c/Drivers.DesignWareI2cTiming.pas kernel/drivers/i2c/Drivers.DesignWareI2cWaiting.pas \
+		kernel/firmware/Firmware.LegacyIrqOverrides.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/touchpad-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fushared \
+	$(FPC) -O2 -Cr -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fukernel/firmware -Fushared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Futools/TouchpadTest -FEbuild/tools -FUbuild/tools/touchpad-units $<
 
 touchpad-test: $(TOUCHPAD_TEST)
 	$(TOUCHPAD_TEST)
+
+# An Intel laptop's touchpad platform (the MSI Raider GE76 12UE's): LPSS I2C
+# clocks and DesignWare counts, the Intel GPIO layout (ACPI GPIO 332 to
+# GPP_E12 and its registers), interrupt pad configuration, the ACPI
+# companion's _ADR and ELAN's HID over I2C quirk.
+INTEL_TOUCHPAD_TEST := build/tools/IntelTouchpadTest
+
+$(INTEL_TOUCHPAD_TEST): tools/IntelTouchpadTest/IntelTouchpadTest.pas kernel/firmware/Firmware.AcpiPciAddress.pas \
+		kernel/drivers/i2c/Drivers.IntelLpssPlatforms.pas kernel/drivers/i2c/Drivers.DesignWareI2cTiming.pas \
+		kernel/drivers/gpio/Drivers.IntelGpioLayout.pas kernel/drivers/gpio/Drivers.IntelGpioPads.pas \
+		kernel/drivers/hid/Drivers.I2cHidProtocol.pas shared/Runtime.Memory.pas
+	@mkdir -p build/tools/intel-touchpad-units
+	$(FPC) -O2 -Cr -Fukernel/firmware -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fushared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -FEbuild/tools -FUbuild/tools/intel-touchpad-units $<
+
+intel-touchpad-test: $(INTEL_TOUCHPAD_TEST)
+	$(INTEL_TOUCHPAD_TEST)
 
 # The display server's touchpad engine (Server.TouchpadEngine and the
 # units under it) played timed finger sequences: taps, tap-and-drag and

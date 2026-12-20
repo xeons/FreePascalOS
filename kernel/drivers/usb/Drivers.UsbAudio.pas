@@ -51,6 +51,7 @@ uses
   Memory.KernelHeap,
   Io.AudioOutput,
   Drivers.Xhci,
+  Drivers.XhciIsochronousTracking,
   Drivers.XhciIsochronous,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
@@ -255,14 +256,15 @@ begin
   Result := True;
 end;
 
-procedure PacketDone(Context: Pointer; Tag: QWord);
+procedure PacketDone(Context: Pointer; Tag: QWord; Status: TIsochronousPacketStatus; Length: LongWord);
 var
   Audio: PUsbAudio;
   PeriodBefore: QWord;
 begin
   Audio := PUsbAudio(Context);
-  { Packets of an earlier start do not count. }
-  if Tag <> Audio^.Generation then
+  { Packets of an earlier start do not count. A missed or failed one
+    went by all the same: the ring moves on. }
+  if (Tag <> Audio^.Generation) or (Status = IsochronousPacketStopped) then
     Exit;
   PeriodBefore := Audio^.Played div AudioPeriodBytes;
   Audio^.Played := Audio^.Played + Audio^.PacketBytes;

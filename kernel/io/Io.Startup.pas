@@ -99,16 +99,20 @@ uses
   Usb4.ConnectionManager,
   Drivers.UsbHubs,
   Drivers.AmdGpio,
+  Drivers.IntelGpio,
   Drivers.DesignWareI2c,
+  Drivers.IntelLpssI2c,
   Drivers.I2cHid,
   Drivers.UsbStorage,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
   Drivers.HdAudio,
+  Drivers.AcpPdm,
   Drivers.Ac97,
   Drivers.Bcm2712Dma,
   Drivers.HdmiAudio,
   Drivers.UsbAudio,
+  Drivers.UsbVideo,
   Drivers.E1000,
   Drivers.Rtl8139,
   Drivers.Rtl8168,
@@ -278,6 +282,9 @@ begin
   { Built-in sound first, so it keeps the first device names. }
   InitializeHdAudioControllers;
   InitializeAc97Controllers;
+  { The AMD audio coprocessor's digital microphones (after HD Audio, so
+    the codec's input stays /dev/audioin). }
+  InitializeAcpMicrophones;
   { The Raspberry Pi 5's HDMI audio: its DMA controller first (device
     tree platform devices; both find nothing elsewhere). }
   InitializeBcm2712DmaControllers;
@@ -305,15 +312,19 @@ begin
   RegisterUsbHubDriver;
   { Laptop touchpads and touch screens on I2C (HID over I2C): the GPIO
     controller their attention lines go through and the I2C controllers
-    first; each device is brought up by a thread of its own. }
+    first (AMD's are ACPI devices, Intel's LPSS ones PCI functions);
+    each device is brought up by a thread of its own. }
   InitializeAmdGpioControllers;
+  InitializeIntelGpioControllers;
   InitializeDesignWareI2cControllers;
+  InitializeIntelLpssI2cControllers;
   InitializeI2cHidDevices;
   RegisterUsbStorageDriver;
   { Before the HID driver: a game pad's X and Y are no pointer. }
   RegisterUsbGamepadDriver;
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;
+  RegisterUsbVideoDriver;
   InitializeXhciControllers;
   { After NVMe and xHCI, whose drivers take what a PCIe tunnel brings;
     in a thread of its own, nothing here waits for it. }

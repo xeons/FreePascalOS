@@ -125,10 +125,11 @@ function XhciEndpointIsPeriodic(EndpointType: LongWord): Boolean;
 { The interval exponent (2^n microframes) of an endpoint of EndpointType
   with bInterval Interval on a device of Speed. }
 function XhciIntervalExponent(Speed, EndpointType: LongWord; Interval: Byte): LongWord;
-{ Finds the endpoint descriptor of Address whose packet size (low 11
-  bits) is MaximumPacket in the configuration descriptor, and the
-  companion descriptor right after it. False (Shape from MaximumPacket
-  alone) if there is none. }
+{ Finds the endpoint descriptor of Address whose wMaxPacketSize is
+  MaximumPacket (all 13 bits; failing that, one with the same low 11
+  bits) in the configuration descriptor, and the companion descriptor
+  right after it. False (Shape from MaximumPacket alone) if there is
+  none. }
 function FindXhciEndpointShape(Configuration: PByte; Length: LongWord; Address: Byte; MaximumPacket: Word;
   out Shape: TXhciEndpointShape): Boolean;
 { The endpoint context's fields for an endpoint of EndpointType on a
@@ -215,19 +216,18 @@ begin
     Result := MicroframeExponent(LongWord(Interval) * 8, 3, 10);
 end;
 
-function FindXhciEndpointShape(Configuration: PByte; Length: LongWord; Address: Byte; MaximumPacket: Word;
-  out Shape: TXhciEndpointShape): Boolean;
+{ Looks for the endpoint descriptor of Address whose wMaxPacketSize is
+  Wanted (13 bits, Exact) or has Wanted's low 11 bits. }
+function SearchEndpointShape(Configuration: PByte; Length: LongWord; Address: Byte; Wanted: Word; Exact: Boolean;
+  var Shape: TXhciEndpointShape): Boolean;
 var
   Offset: LongWord;
   DescriptorLength: LongWord;
   Raw: Word;
   Next: LongWord;
+  Matches: Boolean;
 begin
-  ZeroMemory(@Shape, SizeOf(Shape));
-  Shape.RawMaximumPacket := MaximumPacket and $7FF;
   Result := False;
-  if Configuration = nil then
-    Exit;
   Offset := 0;
   while Offset + 2 <= Length do
   begin
@@ -238,7 +238,11 @@ begin
        (Configuration[Offset + 2] = Address) then
     begin
       Raw := Configuration[Offset + 4] or (Word(Configuration[Offset + 5]) shl 8);
-      if (Raw and $7FF) = (MaximumPacket and $7FF) then
+      if Exact then
+        Matches := (Raw and $1FFF) = (Wanted and $1FFF)
+      else
+        Matches := (Raw and $7FF) = (Wanted and $7FF);
+      if Matches then
       begin
         Shape.RawMaximumPacket := Raw and $1FFF;
         Next := Offset + DescriptorLength;
@@ -257,6 +261,20 @@ begin
     end;
     Offset := Offset + DescriptorLength;
   end;
+end;
+
+function FindXhciEndpointShape(Configuration: PByte; Length: LongWord; Address: Byte; MaximumPacket: Word;
+  out Shape: TXhciEndpointShape): Boolean;
+begin
+  ZeroMemory(@Shape, SizeOf(Shape));
+  Shape.RawMaximumPacket := MaximumPacket and $1FFF;
+  if Configuration = nil then
+    Exit(False);
+  { The alternate settings of a camera's streaming interface share an
+    endpoint whose sizes may differ only in bits 11-12 (1024, 2 x 1024,
+    3 x 1024): a caller giving all 13 bits gets that setting's. }
+  Result := SearchEndpointShape(Configuration, Length, Address, MaximumPacket, True, Shape) or
+    SearchEndpointShape(Configuration, Length, Address, MaximumPacket, False, Shape);
 end;
 
 { The largest power of two not above Value (Value > 0). }

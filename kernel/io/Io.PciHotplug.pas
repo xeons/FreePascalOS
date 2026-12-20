@@ -76,6 +76,12 @@ function RescanPciHotplugPorts: Integer;
 { True if any hot plug capable port has its link up with nothing
   recorded below it (what a PCIe tunnel brings, before the rescan). }
 function PciHotplugLinkWaiting: Boolean;
+{ Marks removed what is recorded below every hot plug port whose link is
+  down, and nothing else: after suspend to RAM, before the drivers
+  resume, so the drivers of devices behind a PCIe tunnel (gone with the
+  power until the USB4 connection manager makes it again) leave them
+  alone. Returns how many ports had functions below. }
+function ForgetPciHotplugFunctionsWithoutLink: Integer;
 
 implementation
 
@@ -722,6 +728,23 @@ begin
       SayDevice(Scratch.Nodes[Index].Pci, 'hot plugged, left without memory: not offered to drivers');
   end;
   Result := Scratch.Count;
+end;
+
+function ForgetPciHotplugFunctionsWithoutLink: Integer;
+var
+  Index: Integer;
+  Port: PPciDevice;
+begin
+  Result := 0;
+  for Index := 0 to PciDeviceCount - 1 do
+  begin
+    Port := PciDeviceAt(Index);
+    if IsHotplugPort(Port) and AnythingBelow(Port) and not LinkIsActive(Port) then
+    begin
+      MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
+      Inc(Result);
+    end;
+  end;
 end;
 
 function RescanPciHotplugPorts: Integer;

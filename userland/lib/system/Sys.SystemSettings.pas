@@ -172,14 +172,20 @@ const
     to give the fans back to the embedded controller. For this boot
     only (the fans start automatic). }
   SystemRequestSetFanDuty = 27;
+  { PlatformValue: the keyboard backlight in percent (0-100), applied and
+    remembered (Keyboard/Backlight). Anyone may, as with the brightness. }
+  SystemRequestSetKeyboardBacklight = 28;
+  { PlatformValue: 1 to let the ambient light set the backlight, 0 not
+    to; applied and remembered (Display/AutoBrightness). Anyone may. }
+  SystemRequestSetAutoBrightness = 29;
   { PlatformValue: when USB4 and Thunderbolt tunnels are set up
     (Usb4TunnelPolicy*), applied and remembered (Devices/Usb4Tunnels).
     Administrators only: a PCIe tunnel gives a device memory access. }
-  SystemRequestSetUsb4Policy = 28;
+  SystemRequestSetUsb4Policy = 30;
   { Text: a connected USB4 device's UID in hex ("" for every device
     connected now) whose PCIe tunnel may be set up, until it is
     unplugged. Administrators only. }
-  SystemRequestApproveUsb4Device = 29;
+  SystemRequestApproveUsb4Device = 31;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;
@@ -239,7 +245,7 @@ type
     PeriodNanoseconds: QWord;
     RuntimeNanoseconds: QWord;
     DeadlineNanoseconds: QWord;
-    { The laptop's platform (codes 24-28). }
+    { The laptop's platform (codes 24-31). }
     PlatformValue: LongWord;
     Reserved: LongWord;
   end;

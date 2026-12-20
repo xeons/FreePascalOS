@@ -31,7 +31,14 @@
   - the backlight's levels (BacklightLevels): _BCL lists sorted and
     deduplicated without their two defaults, the system's scale spread
     over them both ways, the brightness keys' steps (never down to
-    black), 16-bit levels.
+    black), 16-bit levels;
+  - suspend to idle's pieces (LaptopStandbyTests): the LPS0 _DSM calls'
+    order, the AMD PMC mailbox against a played one;
+  - the ambient light sensor (LaptopSensorTests): the Framework Laptop
+    16's sensor hub report descriptor, its feature and input reports,
+    automatic brightness;
+  - USB-C and keyboard lights (LaptopPeripheralTests): the EC's power
+    delivery and keyboard backlight commands, QMK's VIA reports.
   Prints each failure and exits 1 if there was one.
 }
 program LaptopPlatformTest;
@@ -42,26 +49,12 @@ uses
   SysUtils,
   Drivers.ChromeEcCommands,
   Drivers.ChromeEcLpc,
-  BacklightLevels;
+  BacklightLevels,
+  LaptopTestChecks,
+  LaptopStandbyTests,
+  LaptopSensorTests,
+  LaptopPeripheralTests;
 
-var
-  Failures: Integer = 0;
-  Checks: Integer = 0;
-
-procedure Check(Condition: Boolean; const What: string);
-begin
-  Inc(Checks);
-  if not Condition then
-  begin
-    WriteLn('FAIL: ', What);
-    Inc(Failures);
-  end;
-end;
-
-procedure CheckNumber(Actual, Expected: Int64; const What: string);
-begin
-  Check(Actual = Expected, Format('%s: %d, expected %d', [What, Actual, Expected]));
-end;
 
 { --- Host commands ------------------------------------------------------------------ }
 
@@ -442,6 +435,9 @@ begin
   TestVersion;
   TestTransport;
   TestBacklightLevels;
+  TestStandby;
+  TestSensors;
+  TestPeripherals;
   if Failures > 0 then
   begin
     WriteLn(Format('LAPTOP PLATFORM TEST FAILED: %d of %d checks', [Failures, Checks]));

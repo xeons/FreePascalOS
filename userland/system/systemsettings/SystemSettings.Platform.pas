@@ -18,21 +18,25 @@
 
 {
   The system settings service's requests about a laptop's platform
-  (codes 24-27 of Sys.SystemSettings) and what it keeps of them, in the
+  (codes 24-29 of Sys.SystemSettings) and what it keeps of them, in the
   system's settings:
 
-    Display/Brightness   the backlight's level, 0-1000
-    Power/ChargeLimit    the battery's charge limit, 50-100 (percent)
-    Power/LidAction      nothing, blank or suspend
-    Devices/Usb4Tunnels  never, ask or always: which USB4 and
-                         Thunderbolt tunnels are set up (codes 28, 29;
-                         a device's approval is for while it stays
-                         plugged in and is not kept)
+    Display/Brightness       the backlight's level, 0-1000
+    Display/AutoBrightness   1: the ambient light sets the backlight
+    Keyboard/Backlight       the keyboard backlight, 0-100 (percent)
+    Power/ChargeLimit        the battery's charge limit, 50-100 (percent)
+    Power/LidAction          nothing, blank or suspend
+    Devices/Usb4Tunnels      never, ask or always: which USB4 and
+                             Thunderbolt tunnels are set up (codes 30,
+                             31; a device's approval is for while it
+                             stays plugged in and is not kept)
 
   ApplyPlatformSettings gives them to the kernel at start (the embedded
   controller keeps its charge limit only while it has power, the kernel
   starts with the lid suspending and the backlight where the firmware
-  left it). The fans' duty is for this boot only.
+  left it; the keyboard modules start at their own saved level, and a
+  module put in later gets the kernel's kept level). The fans' duty is
+  for this boot only.
 }
 unit SystemSettings.Platform;
 
@@ -49,6 +53,8 @@ function SetBrightnessRequest(const Request: TSystemSettingsRequest): LongInt;
 function SetChargeLimitRequest(const Request: TSystemSettingsRequest): LongInt;
 function SetLidActionRequest(const Request: TSystemSettingsRequest): LongInt;
 function SetFanDutyRequest(const Request: TSystemSettingsRequest): LongInt;
+function SetKeyboardBacklightRequest(const Request: TSystemSettingsRequest): LongInt;
+function SetAutoBrightnessRequest(const Request: TSystemSettingsRequest): LongInt;
 function SetUsb4PolicyRequest(const Request: TSystemSettingsRequest): LongInt;
 function ApproveUsb4DeviceRequest(const Request: TSystemSettingsRequest): LongInt;
 { The kept brightness, charge limit and lid action, given to the kernel. }
@@ -68,6 +74,8 @@ const
   BrightnessSetting = 'Display/Brightness';
   ChargeLimitSetting = 'Power/ChargeLimit';
   LidActionSetting = 'Power/LidAction';
+  KeyboardBacklightSetting = 'Keyboard/Backlight';
+  AutoBrightnessSetting = 'Display/AutoBrightness';
   Usb4PolicySetting = 'Devices/Usb4Tunnels';
 
 function Keep(const Key: string; Value: Int64): LongInt;
@@ -179,11 +187,37 @@ begin
     Say('the kept USB4 tunnel policy ' + Name + ' is not known');
 end;
 
+function SetKeyboardBacklightRequest(const Request: TSystemSettingsRequest): LongInt;
+begin
+  if Request.PlatformValue > 100 then
+    Exit(ErrorInvalidArgument);
+  Result := SetPlatformControl(PlatformControlKeyboardBacklight, Request.PlatformValue);
+  if Result = ErrorNone then
+    Result := Keep(KeyboardBacklightSetting, Request.PlatformValue);
+  if Result = ErrorNone then
+    Say(Format('keyboard backlight %d%% kept', [Request.PlatformValue]));
+end;
+
+function SetAutoBrightnessRequest(const Request: TSystemSettingsRequest): LongInt;
+begin
+  if Request.PlatformValue > 1 then
+    Exit(ErrorInvalidArgument);
+  Result := SetPlatformControl(PlatformControlAutoBrightness, Request.PlatformValue);
+  if Result = ErrorNone then
+    Result := Keep(AutoBrightnessSetting, Request.PlatformValue);
+  if Result = ErrorNone then
+    if Request.PlatformValue = 1 then
+      Say('automatic brightness on, kept')
+    else
+      Say('automatic brightness off, kept');
+end;
+
 procedure ApplyPlatformSettings(Store: TSettings);
 var
   State: TAbiPlatformState;
   Level: Int64;
   Limit: Int64;
+  Keyboard: Int64;
   Action: LongWord;
   Name: string;
 begin
@@ -206,6 +240,18 @@ begin
     else
       Say(Format('the kept charge limit %d%% was refused', [Limit]));
   end;
+  Keyboard := Store.ReadIntegerWithin(KeyboardBacklightSetting, -1, -1, 100);
+  if Keyboard >= 0 then
+  begin
+    { Kept by the kernel for keyboard modules put in later, too. }
+    if SetPlatformControl(PlatformControlKeyboardBacklight, LongWord(Keyboard)) = ErrorNone then
+      Say(Format('keyboard backlight %d%%', [Keyboard]))
+    else if (State.Flags and PlatformHasKeyboardBacklight) <> 0 then
+      Say('the kept keyboard backlight could not be set');
+  end;
+  if Store.ReadIntegerWithin(AutoBrightnessSetting, 0, 0, 1) = 1 then
+    if SetPlatformControl(PlatformControlAutoBrightness, 1) = ErrorNone then
+      Say('automatic brightness on');
   Name := Store.ReadString(LidActionSetting, '');
   if Name = '' then
     Exit;

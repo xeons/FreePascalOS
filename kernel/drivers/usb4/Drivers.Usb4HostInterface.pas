@@ -149,6 +149,7 @@ uses
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.PowerManagement,
+  Io.PciHotplug,
   Debug.Output;
 
 const
@@ -582,8 +583,13 @@ begin
   DebugEndMessage;
 end;
 
+{ Suspend to idle keeps the power: the rings, the routers and the
+  tunnels stay as they are (the devices behind them keep their power
+  too), so nothing is done. Suspend to RAM loses all of it. }
 procedure SuspendHost(Context: Pointer);
 begin
+  if SuspendingToIdle then
+    Exit;
   StopUsb4HostInterface(PUsb4HostInterface(Context));
 end;
 
@@ -591,7 +597,12 @@ procedure ResumeHost(Context: Pointer);
 var
   Host: PUsb4HostInterface;
 begin
+  if SuspendingToIdle then
+    Exit;
   Host := PUsb4HostInterface(Context);
+  { The PCIe tunnels went with the power: what was found behind them is
+    gone for the drivers resuming after this stage. }
+  ForgetPciHotplugFunctionsWithoutLink;
   Host^.PowerOk := PowerUp(Host);
   PciEnableDevice(Host^.Pci, True);
   DisableAllInterrupts(Host);

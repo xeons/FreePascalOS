@@ -159,11 +159,17 @@ procedure WritePciSummary;
   (waking resets the devices: their BARs, command register and
   capabilities are written back). }
 procedure RegisterPciPowerHandler;
+{ Suspend to idle: Device goes to D3hot once its driver suspended it
+  (the platform stage, last), and back to D0 before its configuration
+  is restored. Drivers whose hardware is quiet and set up again on
+  resume ask for it. }
+procedure AllowPciLowPowerInIdle(Device: PPciDevice);
 
 implementation
 
 uses
   Io.PowerManagement,
+  Kernel.Scheduler,
   Memory.Layout,
   Memory.DeviceMapping,
   Firmware.Acpi,
@@ -536,22 +542,24 @@ begin
         Continue;
       if Result > High(Found) then
         Exit;
-      Slot := FindRemovedFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber));
-      if Slot >= 0 then
+      { A fresh record: a driver that had the function before it was
+        unplugged may still hold the old one (its power handler checks
+        Removed). Only a full table reuses the old record. }
+      if DeviceCount < MaximumPciDevices then
       begin
-        { Recorded again in the place it had. }
+        Slot := DeviceCount;
+        RecordFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber), Configuration);
+      end
+      else
+      begin
+        Slot := FindRemovedFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber));
+        if Slot < 0 then
+          Exit;
         Saved := DeviceCount;
         DeviceCount := Slot;
         RecordFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber), Configuration);
         DeviceCount := Saved;
         Devices[Slot].Removed := False;
-      end
-      else
-      begin
-        if DeviceCount >= MaximumPciDevices then
-          Exit;
-        Slot := DeviceCount;
-        RecordFunction(Segment, Bus, Byte(Device), Byte(FunctionNumber), Configuration);
       end;
       Found[Result] := @Devices[Slot];
       Inc(Result);
@@ -756,6 +764,85 @@ const
 var
   SavedConfiguration: array[0..MaximumPciDevices - 1, 0..SavedConfigurationBytes div 4 - 1] of LongWord;
 
+const
+  PciCapabilityPowerManagement = $01;
+  PowerControlStatusOffset = 4;
+  PowerStateMask = $0003;
+  PowerStateD3Hot = $0003;
+  { PCI Power Management 1.2: D3hot to D0 takes 10 ms. }
+  PowerUpMilliseconds = 10;
+
+var
+  LowPowerInIdle: array[0..MaximumPciDevices - 1] of Boolean;
+
+procedure AllowPciLowPowerInIdle(Device: PPciDevice);
+var
+  Index: Integer;
+begin
+  for Index := 0 to DeviceCount - 1 do
+    if @Devices[Index] = Device then
+      LowPowerInIdle[Index] := True;
+end;
+
+function PowerControlOf(Index: Integer): Word;
+begin
+  Result := FindPciCapability(@Devices[Index], PciCapabilityPowerManagement);
+  if Result <> 0 then
+    Result := Result + PowerControlStatusOffset;
+end;
+
+{ The functions allowed to D3hot, after their configuration was saved. }
+procedure EnterLowPower;
+var
+  Index: Integer;
+  Control: Word;
+  Count: Integer;
+begin
+  Count := 0;
+  for Index := 0 to DeviceCount - 1 do
+  begin
+    if not LowPowerInIdle[Index] or Devices[Index].Removed then
+      Continue;
+    Control := PowerControlOf(Index);
+    if Control = 0 then
+      Continue;
+    PciWrite16(@Devices[Index], Control,
+      (PciRead16(@Devices[Index], Control) and not PowerStateMask) or PowerStateD3Hot);
+    Inc(Count);
+  end;
+  if Count > 0 then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('pci');
+    DebugWriteDecimal(Count);
+    DebugWriteLine(' functions put in D3hot for suspend to idle');
+    DebugEndMessage;
+  end;
+end;
+
+{ Every function not in D0 brought back (it kept its power: suspend to
+  idle, or firmware that left it so), with the time D3hot asks. }
+procedure LeaveLowPower;
+var
+  Index: Integer;
+  Control: Word;
+  Woken: Boolean;
+begin
+  Woken := False;
+  for Index := 0 to DeviceCount - 1 do
+  begin
+    if not LowPowerInIdle[Index] or Devices[Index].Removed then
+      Continue;
+    Control := PowerControlOf(Index);
+    if (Control = 0) or ((PciRead16(@Devices[Index], Control) and PowerStateMask) = 0) then
+      Continue;
+    PciWrite16(@Devices[Index], Control, PciRead16(@Devices[Index], Control) and not PowerStateMask);
+    Woken := True;
+  end;
+  if Woken then
+    SleepMilliseconds(PowerUpMilliseconds);
+end;
+
 procedure SaveConfigurations(Context: Pointer);
 var
   Index: Integer;
@@ -764,6 +851,8 @@ begin
   for Index := 0 to DeviceCount - 1 do
     for Slot := 0 to SavedConfigurationBytes div 4 - 1 do
       SavedConfiguration[Index, Slot] := PLongWord(Devices[Index].Configuration + Slot * 4)^;
+  if SuspendingToIdle then
+    EnterLowPower;
 end;
 
 procedure RestoreConfigurations(Context: Pointer);
@@ -771,8 +860,12 @@ var
   Index: Integer;
   Slot: Integer;
 begin
+  LeaveLowPower;
   for Index := 0 to DeviceCount - 1 do
   begin
+    { Hot plugged and gone (Io.PciHotplug). }
+    if Devices[Index].Removed then
+      Continue;
     { Everything after the identification and command/status words
       (BARs, bus numbers of bridges, interrupt line, capabilities); then
       the command register, which turns decoding and bus mastering on. }

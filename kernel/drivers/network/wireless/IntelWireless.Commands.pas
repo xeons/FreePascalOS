@@ -233,6 +233,10 @@ type
     BeaconInterval: LongWord;
     DtimInterval: LongWord;
     BssColor: Byte;
+    { iwl_link_ctx_flags (LINK_FLG_BSS_COLOR_DIS ...) and, before
+      version 6, the mask of those that changed. }
+    Flags: LongWord;
+    FlagsMask: LongWord;
   end;
 
   TMccResponse = record
@@ -293,7 +297,7 @@ function EncodeQueueRemove(Buffer: PByte; StationMask: LongWord; Tid: Byte): Int
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
   Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord): Integer;
 function EncodeTlcConfig(Buffer: PByte; Mode: Byte; MaximumWidth: Byte; Chains: Byte; NonHtRates: Word;
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
+  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
 function EncodeBeaconFiltering(Buffer: PByte; Enable: Boolean): Integer;
 { RX_BAID_ALLOCATION_CONFIG_CMD (iwl_rx_baid_cfg_cmd): allocating a BAID
   for a station's TID, and removing it (version 1 by BAID, 2 by station
@@ -726,16 +730,23 @@ function EncodeLinkConfig(Buffer: PByte; const Link: TLinkParameters): Integer;
 var
   Qos: LongWord;
 begin
-  { iwl_link_config_cmd (sent whole, as Linux does for every version). }
+  { iwl_link_config_cmd (sent whole, as Linux does for every version).
+    As iwlwifi's mvm/link.c: ADD (iwl_mvm_add_link) carries the ids,
+    the address and no PHY; REMOVE (iwl_mvm_remove_link) only the link
+    id and no PHY; MODIFY (iwl_mvm_link_changed) everything. }
   Clear(Buffer, 208);
   PutLong(Buffer, 0, Link.Action);
   PutLong(Buffer, 4, OurLinkId);
-  PutLong(Buffer, 8, OurMacId);
-  if Link.PhyAttached then
+  if Link.PhyAttached and (Link.Action = ActionModify) then
     PutLong(Buffer, 12, OurPhyId)
   else
     PutLong(Buffer, 12, InvalidContext);
+  if Link.Action = ActionRemove then
+    Exit(208);
+  PutLong(Buffer, 8, OurMacId);
   Move(Link.Address[0], Buffer[16], 6);
+  if Link.Action = ActionAdd then
+    Exit(208);
   PutLong(Buffer, 24, Link.ModifyMask);
   PutLong(Buffer, 28, Ord(Link.Active));
   PutLong(Buffer, 36, Link.CckRates);
@@ -757,6 +768,8 @@ begin
   PutAc(Buffer, 84, 3, 7, 2, 3, 47 * 32);
   PutLong(Buffer, 136, Link.BeaconInterval);
   PutLong(Buffer, 140, Link.DtimInterval);
+  PutLong(Buffer, 148, Link.Flags);
+  PutLong(Buffer, 152, Link.FlagsMask);
   Buffer[165] := Link.BssColor;
   Result := 208;
 end;
@@ -854,7 +867,7 @@ begin
 end;
 
 function EncodeTlcConfig(Buffer: PByte; Mode: Byte; MaximumWidth: Byte; Chains: Byte; NonHtRates: Word;
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
+  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
 begin
   { iwl_tlc_config_cmd_v4. The mode values are those of the firmware:
     non-HT 0, HT 1, VHT 2, HE 3. }
@@ -863,7 +876,7 @@ begin
   Buffer[4] := MaximumWidth;
   Buffer[5] := Mode;
   Buffer[6] := Chains;
-  Buffer[7] := $0F;
+  Buffer[7] := ShortGuardWidths;
   PutWord(Buffer, 8, $0002);
   PutWord(Buffer, 10, NonHtRates);
   if Mode <> TlcModeNonHt then

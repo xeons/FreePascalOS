@@ -129,6 +129,16 @@ function EncodeSetReport(Buffer: PByte; constref Descriptor: THidI2cDescriptor; 
 { What a read of the input register (Length bytes in Data) holds. }
 function DecodeInput(Data: PByte; Length: LongWord; out Payload: PByte; out PayloadLength: LongWord): THidI2cInput;
 
+const
+  HidVendorElan = $04F3;
+
+{ Whether the device is sent SET_POWER on again after its reset. Not an
+  ELAN one (vendor 04F3, every product): Linux's i2c-hid has the quirk
+  that power on after the reset breaks ELAN controllers (and that their
+  line may fire with nothing to read, which an all-ones length already
+  says here). }
+function HidI2cPowerOnAfterReset(VendorId: Word): Boolean;
+
 implementation
 
 uses
@@ -253,6 +263,11 @@ begin
   if PayloadLength = 0 then
     Exit(HidI2cInputNothing);
   Result := HidI2cInputReport;
+end;
+
+function HidI2cPowerOnAfterReset(VendorId: Word): Boolean;
+begin
+  Result := VendorId <> HidVendorElan;
 end;
 
 end.

@@ -281,6 +281,14 @@ begin
       StrPas(@State.BacklightName[0]) + ')');
   if (State.Flags and PlatformHasController) <> 0 then
     AddFact(Facts, 'EC', StrPas(@State.ControllerName[0]) + ' ' + StrPas(@State.ControllerVersion[0]));
+  if (State.Flags and PlatformHasKeyboardBacklight) <> 0 then
+    AddFact(Facts, 'Keyboard light', IntToStr(State.KeyboardBacklightPercent) + '%');
+  if ((State.Flags and PlatformHasAmbientLight) <> 0) and (State.AmbientAgeMilliseconds <> High(LongWord)) then
+    AddFact(Facts, 'Ambient light', AmbientLightText(State.AmbientMilliLux));
+  if ((State.Flags and PlatformHasUsbCPorts) <> 0) and (State.ChargerInputMilliwatts > 0) then
+    AddFact(Facts, 'Charger', MilliwattsText(State.ChargerInputMilliwatts));
+  if (State.Flags and PlatformSuspendsToIdle) <> 0 then
+    AddFact(Facts, 'Sleep', 'suspend to idle');
 end;
 
 { The processors' clock, the hottest temperature and the batteries

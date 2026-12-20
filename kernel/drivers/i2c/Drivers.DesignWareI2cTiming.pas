@@ -31,12 +31,16 @@
 
   so HCNT = clock x (tHIGH + tf) - 3 and LCNT = clock x (tLOW + tf) - 1,
   rounded (the counts the DesignWare databook's rules and Linux's driver
-  arrive at). The firmware may give its own counts (ACPI SSCN, FMCN,
-  FPCN: packages of HCNT, LCNT and the SDA hold time), which are used as
-  they are.
+  arrive at). A platform may know its two lines' fall times apart (Intel
+  LPSS: SDA 171 ns, SCL 208 ns): HCNT takes SDA's, LCNT SCL's. The
+  firmware may give its own counts (ACPI SSCN, FMCN, FPCN: packages of
+  HCNT, LCNT and the SDA hold time), which are used as they are.
 
-  The SDA hold time (counts the controller holds SDA after SCL falls)
-  stays as the firmware left it; if it left none, 300 ns.
+  The SDA hold time (counts the controller holds SDA after SCL falls):
+  the firmware's, else the platform's (Intel LPSS: 42 or 230 ns), else
+  as the controller was left; if it was left none, 300 ns. The receive
+  hold (bits 16-23) is made at least 1, as Linux does against a target
+  that pulls SDA low too quickly after SCL falls.
 
   Plain Pascal, host tested (tools/TouchpadTest).
 }
@@ -62,8 +66,22 @@ function SpeedModeOf(Speed: LongWord): TI2cSpeedMode;
 { Counts for Mode at ClockKilohertz, with FallNanoseconds (0: 300 ns). }
 procedure ComputeTiming(Mode: TI2cSpeedMode; ClockKilohertz, FallNanoseconds: LongWord;
   out Timing: TDesignWareTiming);
+{ Counts with the SDA and SCL fall times apart (either 0: 300 ns). }
+procedure ComputeTimingWithFalls(Mode: TI2cSpeedMode; ClockKilohertz, SdaFallNanoseconds,
+  SclFallNanoseconds: LongWord; out Timing: TDesignWareTiming);
+{ The firmware's SSCN/FMCN/FPCN package (Values: its integers, Count of
+  them) into Timing's counts and hold; False (Timing kept) unless it has
+  usable HCNT and LCNT. }
+function TimingFromFirmwareValues(const Values: array of QWord; Count: Integer;
+  var Timing: TDesignWareTiming): Boolean;
 { The SDA hold count for 300 ns at ClockKilohertz (at least 1). }
 function DefaultSdaHold(ClockKilohertz: LongWord): Word;
+{ The SDA hold count for Nanoseconds at ClockKilohertz (at least 1). }
+function SdaHoldCounts(ClockKilohertz, Nanoseconds: LongWord): Word;
+{ The SDA hold register: Current with the transmit hold Hold (0: kept,
+  or ClockKilohertz's default if it has none) and a receive hold of at
+  least 1. }
+function SdaHoldRegister(Current: LongWord; Hold: Word; ClockKilohertz: LongWord): LongWord;
 function SpeedModeName(Mode: TI2cSpeedMode): PChar;
 
 implementation
@@ -102,18 +120,60 @@ end;
 procedure ComputeTiming(Mode: TI2cSpeedMode; ClockKilohertz, FallNanoseconds: LongWord;
   out Timing: TDesignWareTiming);
 begin
-  if FallNanoseconds = 0 then
-    FallNanoseconds := DefaultFall;
+  ComputeTimingWithFalls(Mode, ClockKilohertz, FallNanoseconds, FallNanoseconds, Timing);
+end;
+
+procedure ComputeTimingWithFalls(Mode: TI2cSpeedMode; ClockKilohertz, SdaFallNanoseconds,
+  SclFallNanoseconds: LongWord; out Timing: TDesignWareTiming);
+begin
+  if SdaFallNanoseconds = 0 then
+    SdaFallNanoseconds := DefaultFall;
+  if SclFallNanoseconds = 0 then
+    SclFallNanoseconds := DefaultFall;
   Timing.Mode := Mode;
   { The databook's minimums: HCNT 6, LCNT 8. }
-  Timing.HighCount := Clamped(LongInt(Counts(ClockKilohertz, HighNanoseconds[Mode] + FallNanoseconds)) - 3, 6);
-  Timing.LowCount := Clamped(LongInt(Counts(ClockKilohertz, LowNanoseconds[Mode] + FallNanoseconds)) - 1, 8);
+  Timing.HighCount := Clamped(LongInt(Counts(ClockKilohertz, HighNanoseconds[Mode] + SdaFallNanoseconds)) - 3, 6);
+  Timing.LowCount := Clamped(LongInt(Counts(ClockKilohertz, LowNanoseconds[Mode] + SclFallNanoseconds)) - 1, 8);
   Timing.SdaHold := 0;
+end;
+
+function TimingFromFirmwareValues(const Values: array of QWord; Count: Integer;
+  var Timing: TDesignWareTiming): Boolean;
+begin
+  Result := False;
+  if (Count < 2) or (Length(Values) < 2) then
+    Exit;
+  if (Values[0] = 0) or (Values[1] = 0) or (Values[0] > $FFFF) or (Values[1] > $FFFF) then
+    Exit;
+  Timing.HighCount := Word(Values[0]);
+  Timing.LowCount := Word(Values[1]);
+  if (Count >= 3) and (Length(Values) >= 3) and (Values[2] <= $FFFF) then
+    Timing.SdaHold := Word(Values[2]);
+  Result := True;
 end;
 
 function DefaultSdaHold(ClockKilohertz: LongWord): Word;
 begin
-  Result := Clamped(LongInt(Counts(ClockKilohertz, SdaHoldNanoseconds)), 1);
+  Result := SdaHoldCounts(ClockKilohertz, SdaHoldNanoseconds);
+end;
+
+function SdaHoldCounts(ClockKilohertz, Nanoseconds: LongWord): Word;
+begin
+  Result := Clamped(LongInt(Counts(ClockKilohertz, Nanoseconds)), 1);
+end;
+
+function SdaHoldRegister(Current: LongWord; Hold: Word; ClockKilohertz: LongWord): LongWord;
+const
+  ReceiveHoldMask = $00FF0000;
+  ReceiveHoldOne = $00010000;
+begin
+  Result := Current;
+  if Hold <> 0 then
+    Result := (Result and $FFFF0000) or Hold
+  else if (Result and $FFFF) = 0 then
+    Result := Result or DefaultSdaHold(ClockKilohertz);
+  if (Result and ReceiveHoldMask) = 0 then
+    Result := Result or ReceiveHoldOne;
 end;
 
 function SpeedModeName(Mode: TI2cSpeedMode): PChar;

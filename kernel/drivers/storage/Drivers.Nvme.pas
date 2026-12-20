@@ -715,6 +715,9 @@ var
   Deadline: QWord;
 begin
   Controller := PNvmeController(Context);
+  { Hot plugged behind a PCIe tunnel and gone since. }
+  if Controller^.Pci^.Removed then
+    Exit;
   WriteRegister32(Controller, RegisterConfiguration,
     ReadRegister32(Controller, RegisterConfiguration) or ConfigurationShutdownNormal);
   Deadline := ClockTickCount + MillisecondsToTicks(ShutdownTimeoutMilliseconds);
@@ -738,6 +741,8 @@ end;
 { Waking reset it: set up again as after a timeout. }
 procedure ResumeController(Context: Pointer);
 begin
+  if PNvmeController(Context)^.Pci^.Removed then
+    Exit;
   ResetController(PNvmeController(Context));
 end;
 
@@ -885,6 +890,8 @@ begin
       Inc(Result);
   ReportController(Controller, Result);
   RegisterPowerHandler('NVMe', PowerStageDevices, @SuspendController, @ResumeController, Controller);
+  { Shut down for suspend to idle too: then D3hot (Io.Pci). }
+  AllowPciLowPowerInIdle(Controller^.Pci);
 end;
 
 { A controller that came with a hot plugged PCIe link (a USB4 or

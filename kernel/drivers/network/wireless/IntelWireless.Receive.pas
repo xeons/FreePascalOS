@@ -312,6 +312,7 @@ procedure HandleFirmwarePacket(Context: Pointer; Group, Command: Byte; Sequence:
 var
   Device: PIntelDevice;
   Error: TCommandError;
+  ErrorWord: Integer;
 begin
   Device := PIntelDevice(Context);
   if Group <= GroupLong then
@@ -335,13 +336,30 @@ begin
       CommandBarFrameRelease: HandleBarFrameRelease(Device, Payload, Length);
       CommandError:
         begin
+          { iwl_error_resp; the raw words too, as a layout that does
+            not fit (an error type that is no FW_ERR_*) was seen. }
           Say(Device, 'the firmware refused a command: error 0x');
           if DecodeCommandError(Payload, Length, Error) then
           begin
             DebugWriteHex(Error.ErrorType, 8);
             DebugWrite(', command 0x');
             DebugWriteHex(Error.Command, 2);
+            DebugWrite(', its sequence 0x');
+            DebugWriteHex(Error.Sequence, 4);
           end;
+          DebugWrite(' (notification sequence 0x');
+          DebugWriteHex(Sequence, 4);
+          DebugWrite(', ');
+          DebugWriteDecimal(Length);
+          DebugWrite(' bytes:');
+          ErrorWord := 0;
+          while (ErrorWord < 6) and ((ErrorWord + 1) * 4 <= Length) do
+          begin
+            DebugWrite(' ');
+            DebugWriteHex(GetLong(Payload, ErrorWord * 4), 8);
+            Inc(ErrorWord);
+          end;
+          DebugWrite(')');
           DebugWriteLine('');
           DebugEndMessage;
         end;

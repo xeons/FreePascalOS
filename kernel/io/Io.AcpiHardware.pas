@@ -60,6 +60,9 @@ type
     FixedSleepButton: Boolean;
     CanReset: Boolean;
     GpeCount: LongWord;
+    { The FADT's LOW_POWER_S0_IDLE_CAPABLE: the firmware expects
+      suspend to idle (modern standby) rather than S3. }
+    LowPowerIdle: Boolean;
   end;
 
 { Reads the FADT. False if there is none, or it is hardware reduced
@@ -140,6 +143,7 @@ const
   FlagControlMethodSleepButton = 1 shl 5;
   FlagResetSupported = 1 shl 10;
   FlagHardwareReduced = 1 shl 20;
+  FlagLowPowerS0Idle = 1 shl 21;
 
   ControlSciEnable = $0001;
   ControlSleepTypeShift = 10;
@@ -387,6 +391,7 @@ begin
   Hardware.SciInterrupt := PWord(Fadt + OffsetSciInterrupt)^;
   Hardware.FixedPowerButton := (Flags and FlagControlMethodPowerButton) = 0;
   Hardware.FixedSleepButton := (Flags and FlagControlMethodSleepButton) = 0;
+  Hardware.LowPowerIdle := (Flags and FlagLowPowerS0Idle) <> 0;
   Pm1aEvent := FindRegister(OffsetExtendedPm1aEvent, OffsetPm1aEvent);
   Pm1bEvent := FindRegister(OffsetExtendedPm1bEvent, OffsetPm1bEvent);
   Pm1aControl := FindRegister(OffsetExtendedPm1aControl, OffsetPm1aControl);

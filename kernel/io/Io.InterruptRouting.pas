@@ -56,6 +56,21 @@ type
     Data: LongWord;
   end;
 
+  { A connected global system interrupt, for the log. }
+  TGlobalInterruptState = record
+    Gsi: LongWord;
+    Vector: Byte;
+    TargetProcessor: LongWord;
+    LevelTriggered: Boolean;
+    ActiveLow: Boolean;
+    { How often its vector ran (whichever handler claimed it). }
+    Fires: QWord;
+    { Its I/O APIC redirection entry as it read (x86-64). }
+    HasEntry: Boolean;
+    EntryLow: LongWord;
+    EntryHigh: LongWord;
+  end;
+
 procedure InitializeInterruptRouting;
 function InterruptRoutingIsAvailable: Boolean;
 
@@ -77,6 +92,13 @@ function GlobalInterruptOfIsaIrq(Irq: Byte): LongWord;
 { Writes every shared line: its vector, handlers and how often it fired
   (the kernel debug shell's "interrupts"). }
 procedure WriteSharedLineSummary;
+{ Gsi's connection and its entry as the interrupt controller has it now;
+  False if nothing connected it. Not inside a log message (it reads the
+  controller). }
+function GetGlobalInterruptState(Gsi: LongWord; out State: TGlobalInterruptState): Boolean;
+{ " GSI 6 vector 0x37 processor 8 edge active high, fired 0 times,
+  entry 0x08000037 (unmasked, idle)" into a message begun by the caller. }
+procedure WriteGlobalInterruptState(constref State: TGlobalInterruptState);
 
 { Connects a message signalled interrupt of the device with PCI
   requester id RequesterId (bus, device, function: what a GICv3 ITS
@@ -88,6 +110,7 @@ function ConnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandl
 implementation
 
 uses
+  Runtime.Memory,
   Kernel.ProcessorIsolation,
   Runtime.Atomic,
   Kernel.Arch.TrapFrame,
@@ -220,6 +243,7 @@ type
     Vector: Byte;
     LevelTriggered: Boolean;
     ActiveLow: Boolean;
+    TargetProcessor: LongWord;
     Count: Integer;
     Handlers: array[0..MaximumSharers - 1] of TInterruptHandler;
     Contexts: array[0..MaximumSharers - 1] of Pointer;
@@ -286,6 +310,7 @@ begin
     Exit;
   Line^.Vector := Vector;
   Target := ChooseTargetProcessor;
+  Line^.TargetProcessor := Target^.Index;
   if not RouteDeviceInterrupt(Gsi, Vector, Target^.ApicId, ActiveLow, LevelTriggered) then
   begin
     ReleaseLastVector(Vector);
@@ -326,6 +351,81 @@ begin
     DebugWriteLine(' times');
   end;
   DebugEndMessage;
+end;
+
+function GetGlobalInterruptState(Gsi: LongWord; out State: TGlobalInterruptState): Boolean;
+var
+  Index: Integer;
+begin
+  ZeroMemory(@State, SizeOf(State));
+  State.Gsi := Gsi;
+  Result := False;
+  for Index := 0 to SharedLineCount - 1 do
+    if SharedLines[Index].Gsi = Gsi then
+    begin
+      State.Vector := SharedLines[Index].Vector;
+      State.TargetProcessor := SharedLines[Index].TargetProcessor;
+      State.LevelTriggered := SharedLines[Index].LevelTriggered;
+      State.ActiveLow := SharedLines[Index].ActiveLow;
+      State.Fires := SharedLines[Index].StormWatch.Fires;
+      Result := True;
+      Break;
+    end;
+  if Result then
+    State.HasEntry := ReadDeviceInterruptEntry(Gsi, State.EntryLow, State.EntryHigh);
+end;
+
+procedure WriteGlobalInterruptState(constref State: TGlobalInterruptState);
+const
+  EntryPending = $00001000;
+  EntryActiveLow = $00002000;
+  EntryRemoteIrr = $00004000;
+  EntryLevel = $00008000;
+  EntryMasked = $00010000;
+begin
+  DebugWrite(' GSI ');
+  DebugWriteDecimal(State.Gsi);
+  DebugWrite(' vector 0x');
+  DebugWriteHex(State.Vector, 2);
+  DebugWrite(' processor ');
+  DebugWriteDecimal(State.TargetProcessor);
+  if State.LevelTriggered then
+    DebugWrite(' level')
+  else
+    DebugWrite(' edge');
+  if State.ActiveLow then
+    DebugWrite(' active low')
+  else
+    DebugWrite(' active high');
+  DebugWrite(', fired ');
+  DebugWriteDecimal(State.Fires);
+  DebugWrite(' times');
+  if not State.HasEntry then
+    Exit;
+  DebugWrite(', I/O APIC entry 0x');
+  DebugWriteHex(State.EntryHigh, 8);
+  DebugWriteHex(State.EntryLow, 8);
+  DebugWrite(' (vector 0x');
+  DebugWriteHex(State.EntryLow and $FF, 2);
+  if (State.EntryLow and EntryLevel) <> 0 then
+    DebugWrite(' level')
+  else
+    DebugWrite(' edge');
+  if (State.EntryLow and EntryActiveLow) <> 0 then
+    DebugWrite(' low')
+  else
+    DebugWrite(' high');
+  if (State.EntryLow and EntryMasked) <> 0 then
+    DebugWrite(' MASKED')
+  else
+    DebugWrite(' unmasked');
+  if (State.EntryLow and EntryRemoteIrr) <> 0 then
+    DebugWrite(' remote-IRR');
+  if (State.EntryLow and EntryPending) <> 0 then
+    DebugWrite(' send-pending');
+  DebugWrite(' destination ');
+  DebugWriteDecimal(State.EntryHigh shr 24);
+  DebugWrite(')');
 end;
 
 function ConnectMessageInterruptLocked(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;

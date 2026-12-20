@@ -114,11 +114,19 @@ else MSI, else polling every 5 ms. Interrupt throttling (38C00h) is set
 to 128 us. The handler signals the domain's event; everything else
 happens in the thread.
 
-**Suspend.** A power handler at the bus stage stops the rings before
-suspend; on resume it powers the function up again (force power on
-Intel), restarts the rings and marks the domain Resumed. The
-connection manager then starts over from the host router (the routers
-below lost their configuration with the power).
+**Suspend.** Suspend to idle keeps the power: the host interface, the
+routers and the tunnels are left as they are, and the devices behind a
+PCIe tunnel take part in suspend to idle like any other (their records
+are in the PCI table, their drivers registered power handlers and the
+D3hot permission when they started). Suspend to RAM loses everything
+below the host interface: the power handler (bus stage) stops the rings
+before; on resume it powers the function up again (force power on
+Intel), marks every PCI function behind a hot plug port whose link is
+down as removed (Io.PciHotplug's ForgetPciHotplugFunctionsWithoutLink,
+before the drivers' stage, so NVMe and xHCI leave the vanished devices
+alone), restarts the rings and marks the domain Resumed. The
+connection manager then starts over from the host router; the devices
+come back as new PCI functions with fresh driver instances.
 
 ## Control packets
 
@@ -318,10 +326,10 @@ given to the kernel at every boot by the settings service; the kernel
 option `usb4tunnels=never|ask|always` overrides it (and the setting
 cannot change it then).
 
-Kernel interface: SetPlatformControl code 4 (PlatformControlUsb4Policy,
-value Usb4TunnelPolicy*) and 5 (PlatformControlUsb4Approve, value a
+Kernel interface: SetPlatformControl code 6 (PlatformControlUsb4Policy,
+value Usb4TunnelPolicy*) and 7 (PlatformControlUsb4Approve, value a
 UID, 0 for every device), root only. Userland asks the settings service
-(requests 28 SystemRequestSetUsb4Policy and 29
+(requests 30 SystemRequestSetUsb4Policy and 31
 SystemRequestApproveUsb4Device, administrators only).
 
 ## PCI hot plug below a tunnel
@@ -347,7 +355,11 @@ no functions below it:
    (NVMe and xHCI so far).
 
 When a port's link goes down with functions below it, they are marked
-removed (Io.Pci skips them; their slots are reused). Their drivers are
+removed: Io.Pci's lookups, its configuration save and restore and the
+D3hot list skip them, and the NVMe and xHCI power routines do nothing
+for a removed function. A function found again gets a new record (the
+old one stays removed for whatever driver still holds it; only a full
+table reuses one). Their drivers are
 not stopped yet: a drive unplugged while mounted fails its requests.
 
 ## Diagnostics
