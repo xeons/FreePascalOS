@@ -145,6 +145,8 @@ type
     ScanPurpose: TScanPurpose;
     ScanStarted: QWord;
     LastScanEnded: QWord;
+    { Scans started (for the log's rate limit, Wireless.Scanning). }
+    ScanCount: LongWord;
     LastBeacon: QWord;
     ConnectedAt: QWord;
     NextRoamCheck: QWord;

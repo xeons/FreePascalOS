@@ -144,8 +144,10 @@ const
   ActionRemove = 3;
   InvalidContext = $FFFFFFFF;
 
-  PhyBand24 = 0;
-  PhyBand5 = 1;
+  { The firmware's band numbers (PHY_BAND_*, fw/api/phy-ctxt.h): 5 GHz
+    is 0, 2.4 GHz is 1. }
+  PhyBand5 = 0;
+  PhyBand24 = 1;
   PhyBand6 = 2;
 
   MacTypeBssStation = 5;

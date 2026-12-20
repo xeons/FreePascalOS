@@ -150,6 +150,17 @@ iwl_prph_scratch: ctrl_cfg.version.mac_id ctrl_cfg.version.version ctrl_cfg.vers
 iwl_prph_info: boot_stage_mirror ipc_status_mirror sleep_notif
 '''
 
+# Firmware numbers the driver writes or reads (band numbers, command
+# ids, flags), emitted as IwlValue_<name>.
+VALUES = '''
+PHY_BAND_5 PHY_BAND_24 PHY_BAND_6
+SCAN_CFG_CMD SCAN_REQ_UMAC SCAN_ABORT_UMAC SCAN_COMPLETE_UMAC SCAN_START_NOTIFICATION_UMAC SCAN_ITERATION_COMPLETE_UMAC
+REPLY_RX_MPDU_CMD IWL_SCAN_OFFLOAD_COMPLETED IWL_SCAN_OFFLOAD_ABORTED
+IWL_UMAC_SCAN_GEN_FLAGS_V2_PASS_ALL IWL_UMAC_SCAN_GEN_FLAGS_V2_FORCE_PASSIVE IWL_CHAN_CFG_FLAGS_BAND_POS
+IWL_RX_MPDU_MAC_PHY_BAND_BAND_MASK IWL_RX_MPDU_MFLG2_PAD
+IWL_RX_MPDU_STATUS_CRC_OK IWL_RX_MPDU_STATUS_OVERRUN_OK
+'''
+
 # The PCIe transport's context-info header (pcie/) is not a firmware API
 # header: it wants these few kernel names, which its structures do not
 # use, declared first.
@@ -187,6 +198,8 @@ def main():
             seen.add(constant)
             program.append('printf("  %s = %%zu;\\n", offsetof(struct %s, %s));' % (constant, name, field))
         seen.add(key)
+    for value in VALUES.split():
+        program.append('printf("  IwlValue_%s = %%lld;\\n", (long long)(%s));' % (value, value))
     program.append('return 0; }')
     with tempfile.TemporaryDirectory() as scratch:
         source = os.path.join(scratch, 'layouts.c')

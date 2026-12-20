@@ -243,7 +243,12 @@ that the country does not forbid - active where the rules let the
 station probe, passive on DFS and NO-IR channels; on 6 GHz the preferred
 scanning channels (every fourth from 5) and the neighbours reduced
 neighbour reports named. `wifi.6ghz=off` (or `iwl.6ghz=off`) leaves
-6 GHz out. A scan that does not end in 15 s is stopped.
+6 GHz out. A scan that does not end in 15 s is stopped. The boot log
+tells each of the first 16 scans (then every 25th): "scan N (asked
+for / to connect / to roam), channels 2.4 + 5 + 6 (P passive), SSIDs S:
+started" or why it was not (radio off, one running, a connection being
+made, no channel allowed, the driver's error), and at its end "scan N
+done after T ms: A access points known (B with a name)".
 
 **Regulatory** (`Wireless.Regulatory`). wireless-regdb's db.txt (ISC)
 is compiled by `scripts/make-regulatory-table.py` (`make
@@ -261,7 +266,13 @@ address, length, argument) lists adapters, status and networks
 (anyone), and for root starts scans, connects, carries SAE frames, sends
 EAPOL, sets keys, authorizes the port, disconnects, turns the radio on
 or off, sets the country and options, gives an event handle
-(`WirelessWatchEvents`), and drives the simulator.
+(`WirelessWatchEvents`), and drives the simulator. A root-only request
+from another user is refused with ErrorNotPermitted and logged ("request
+N of user U refused", the first 8, then every 50th). The desktop's
+Wi-Fi menu, Control Panel and `wifi scan` call `RequestWirelessScan`
+(`Sys.WirelessService`): the system call, and when that is not
+permitted the wireless service's scan request. (Before, a user's scan
+from the taskbar or Control Panel was refused without a word.)
 `CallReadWirelessEvent` (320) takes an adapter's next event
 (`TAbiWirelessEvent`: scan done, authentication needed and frames,
 associated, connect failed, disconnected, EAPOL, roaming, radio, link)
@@ -370,6 +381,17 @@ the USB image) puts them in /lib/firmware with their licence.
   FRAME_RELEASE and BAR_FRAME_RELEASE move the window); DELBA ends it.
   The transmit side of block-ack is the firmware's own with TLC offload
   (as in iwlwifi: its ADDBA requests and aggregation per TID).
+- `IntelWireless.ScanStatistics` (pure): SCAN_COMPLETE_UMAC and
+  SCAN_ITERATION_COMPLETE_UMAC decoded, the frames heard while a scan
+  runs counted by kind for the log, and a received frame's frequency
+  from the RX MPDU descriptor (the band in mac_phy_band bits 6-7 when
+  the firmware has BAND_IN_RX_DATA, else from the channel number). The
+  band numbers are the firmware's PHY_BAND_* (5 GHz 0, 2.4 GHz 1, 6 GHz
+  2): until December 2026 the driver had 2.4 and 5 swapped, so every
+  scan asked for 2.4 GHz channel numbers on 5 GHz and the reverse, and
+  received frames got no frequency. A scan the layer stops (its 15 s
+  limit, a connect, radio off) is over for the driver too: a
+  completion for an older uid is let go.
 - `IntelWireless.ScanPlanning`: iwlwifi's 6 GHz scan. A scan covering
   6 GHz is split as cfg80211 splits it: 2.4/5 GHz first, then the 6 GHz
   part probing the asked-for networks' short SSIDs (CRC-32) and the
@@ -547,7 +569,13 @@ machine (8086:2725):
    commands, and above all any `---- firmware error dump ----` block,
    "firmware did not come alive" with what follows it, "no answer to
    command G.CC", "the firmware refused ..." or "the scan request was
-   refused, status N". "no firmware found" means `make wifi-firmware`
+   refused, status N". A scan leaves, per scan, "[wireless] scan N
+   (asked for) ... started", "[iwlwifi] scan U accepted (SCAN_REQ_UMAC
+   v17): C channels", "the firmware started scan U", "scan U complete
+   (EBS e), heard B beacons, P probe responses, ... bad frames" and
+   "[wireless] scan N done after T ms: A access points known"; where
+   that chain stops is the stage to look at ("no scan: the firmware is
+   not running / has not ended the last one", "got no answer"). "no firmware found" means `make wifi-firmware`
    was not run before `make system-disk`.
 6. If the machine hangs at the driver, boot with `iwl.disable=1` (the
    boot menu's options) and send the log up to the last `[iwlwifi]`

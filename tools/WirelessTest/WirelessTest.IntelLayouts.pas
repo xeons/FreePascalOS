@@ -205,7 +205,8 @@ begin
   CheckLong(IwlAt_iwl_scan_req_umac_v17_uid, 7, 'scan uid');
   Base := IwlAt_iwl_scan_req_umac_v17_scan_params;
   CheckLong(Base + IwlAt_iwl_scan_req_params_v17_channel_params + IwlAt_iwl_scan_channel_params_v7_channel_config +
-    IwlAt_iwl_scan_channel_cfg_umac_flags, 3, 'channel 0 flags: SSIDs 0 and 1, 2.4 GHz');
+    IwlAt_iwl_scan_channel_cfg_umac_flags, 3 or (LongWord(IwlValue_PHY_BAND_24) shl IwlValue_IWL_CHAN_CFG_FLAGS_BAND_POS),
+    'channel 0 flags: SSIDs 0 and 1, 2.4 GHz (PHY_BAND_24 in bits 30-31)');
   CheckByte(Base + IwlAt_iwl_scan_req_params_v17_channel_params + IwlAt_iwl_scan_channel_params_v7_count, 1,
     'channel count');
   CheckByte(Base + IwlAt_iwl_scan_req_params_v17_channel_params + IwlAt_iwl_scan_channel_params_v7_channel_config +

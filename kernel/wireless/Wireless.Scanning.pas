@@ -129,6 +129,101 @@ begin
   end;
 end;
 
+{ The boot log tells each scan's start and end for the first ones, then
+  every 25th, so a real machine's log shows where a scan stops. }
+function ScanLogged(Device: PWirelessDevice): Boolean;
+begin
+  Result := (Device^.ScanCount <= 16) or (Device^.ScanCount mod 25 = 0);
+end;
+
+function PurposeName(Purpose: TScanPurpose): PChar;
+begin
+  case Purpose of
+    ScanForUser: Result := 'asked for';
+    ScanForConnect: Result := 'to connect';
+  else
+    Result := 'to roam';
+  end;
+end;
+
+procedure SayScanStart(Device: PWirelessDevice; Purpose: TScanPurpose; const Scan: TWirelessScanRequest;
+  Error: LongInt);
+var
+  Counts: array[0..2] of Integer;
+  Passive, Index: Integer;
+begin
+  Counts[0] := 0;
+  Counts[1] := 0;
+  Counts[2] := 0;
+  Passive := 0;
+  for Index := 0 to Scan.ChannelCount - 1 do
+  begin
+    case FrequencyBand(Scan.Frequencies[Index]) of
+      Band5Gigahertz: Inc(Counts[1]);
+      Band6Gigahertz: Inc(Counts[2]);
+    else
+      Inc(Counts[0]);
+    end;
+    if Scan.Passive[Index] then
+      Inc(Passive);
+  end;
+  DebugBeginMessage;
+  DebugWriteTag('wireless');
+  DebugWrite(@Device^.Adapter^.Name[0]);
+  DebugWrite(': scan ');
+  DebugWriteDecimal(Device^.ScanCount);
+  DebugWrite(' (');
+  DebugWrite(PurposeName(Purpose));
+  DebugWrite('), channels ');
+  DebugWriteDecimal(Counts[0]);
+  DebugWrite(' + ');
+  DebugWriteDecimal(Counts[1]);
+  DebugWrite(' + ');
+  DebugWriteDecimal(Counts[2]);
+  DebugWrite(' (');
+  DebugWriteDecimal(Passive);
+  DebugWrite(' passive), SSIDs ');
+  DebugWriteDecimal(Scan.SsidCount);
+  if Error = ErrorNone then
+    DebugWrite(': started')
+  else
+  begin
+    DebugWrite(': not started, error ');
+    DebugWriteDecimal(Error);
+  end;
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+procedure SayScanRefused(Device: PWirelessDevice; Purpose: TScanPurpose; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('wireless');
+  DebugWrite(@Device^.Adapter^.Name[0]);
+  DebugWrite(': scan ');
+  DebugWriteDecimal(Device^.ScanCount);
+  DebugWrite(' (');
+  DebugWrite(PurposeName(Purpose));
+  DebugWrite(') not started: ');
+  DebugWriteLine(Text);
+  DebugEndMessage;
+end;
+
+function CountNetworks(Device: PWirelessDevice; out Named: Integer): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  Named := 0;
+  for Index := 0 to MaximumBssEntries - 1 do
+    if Device^.Table^.Entries[Index].InUse then
+    begin
+      Inc(Result);
+      if Device^.Table^.Entries[Index].SsidLength > 0 then
+        Inc(Named);
+    end;
+end;
+
 procedure AddSsid(var Scan: TWirelessScanRequest; Ssid: PChar; Length: Integer);
 begin
   if (Length <= 0) or (Length > 32) or (Scan.SsidCount = MaximumScanSsids) then
@@ -173,13 +268,26 @@ var
   Scan: ^TWirelessScanRequest;
   Index: Integer;
 begin
+  Inc(Device^.ScanCount);
   if not Device^.RadioEnabled or Device^.HardwareBlocked or Device^.Failed then
+  begin
+    if ScanLogged(Device) then
+      SayScanRefused(Device, Purpose, 'the radio is off or the adapter failed');
     Exit(ErrorNoDevice);
+  end;
   if Device^.ScanRunning then
+  begin
+    if ScanLogged(Device) then
+      SayScanRefused(Device, Purpose, 'one is running');
     Exit(ErrorBusy);
+  end;
   if (Purpose = ScanForUser) and (Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication,
     PhaseAssociating]) then
+  begin
+    if ScanLogged(Device) then
+      SayScanRefused(Device, Purpose, 'a connection is being made');
     Exit(ErrorBusy);
+  end;
   if (Device^.Phase in [PhaseAssociated, PhaseConnected]) and
     ((Device^.Capabilities.Flags and CapabilityScanWhileAssociated) = 0) then
     Exit(ErrorBusy);
@@ -187,7 +295,11 @@ begin
   FillMemory(Scan, SizeOf(Scan^), 0);
   AddChannels(Device, Scan^, Request);
   if Scan^.ChannelCount = 0 then
+  begin
+    if ScanLogged(Device) then
+      SayScanRefused(Device, Purpose, 'no channel is allowed');
     Exit(ErrorInvalidArgument);
+  end;
   if HiddenSsid <> nil then
     AddSsid(Scan^, HiddenSsid, HiddenSsidLength);
   if Request <> nil then
@@ -200,7 +312,13 @@ begin
   AddNeighbors(Device, Scan^);
   Scan^.Associated := Device^.Phase in [PhaseAssociated, PhaseConnected];
   if not Device^.Routines.StartScan(Device^.Context, Scan^) then
+  begin
+    if ScanLogged(Device) then
+      SayScanStart(Device, Purpose, Scan^, ErrorIo);
     Exit(ErrorIo);
+  end;
+  if ScanLogged(Device) then
+    SayScanStart(Device, Purpose, Scan^, ErrorNone);
   Device^.ScanRunning := True;
   Device^.ScanPurpose := Purpose;
   Device^.ScanStarted := UptimeMilliseconds;
@@ -212,12 +330,33 @@ end;
 procedure EndDeviceScan(Device: PWirelessDevice; Aborted: Boolean);
 var
   Event: TWirelessEventHeader;
+  Networks, Named: Integer;
 begin
   Device^.ScanRunning := False;
   Device^.LastScanEnded := UptimeMilliseconds;
   if Device^.Phase = PhaseScanning then
     Device^.Phase := PhaseIdle;
   ExpireBss(Device^.Table^, UptimeMilliseconds);
+  if ScanLogged(Device) then
+  begin
+    Networks := CountNetworks(Device, Named);
+    DebugBeginMessage;
+    DebugWriteTag('wireless');
+    DebugWrite(@Device^.Adapter^.Name[0]);
+    DebugWrite(': scan ');
+    DebugWriteDecimal(Device^.ScanCount);
+    if Aborted then
+      DebugWrite(' aborted after ')
+    else
+      DebugWrite(' done after ');
+    DebugWriteDecimal(UptimeMilliseconds - Device^.ScanStarted);
+    DebugWrite(' ms: ');
+    DebugWriteDecimal(Networks);
+    DebugWrite(' access points known (');
+    DebugWriteDecimal(Named);
+    DebugWriteLine(' with a name)');
+    DebugEndMessage;
+  end;
   FillMemory(@Event, WirelessEventHeaderBytes, 0);
   Event.Kind := WirelessEventScanDone;
   Event.AdapterIndex := Device^.Index;

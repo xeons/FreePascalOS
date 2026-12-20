@@ -95,6 +95,7 @@ uses
   IntelWireless.FirmwareFile,
   IntelWireless.Models,
   IntelWireless.Nvm,
+  IntelWireless.ScanStatistics,
   IntelWireless.Transport;
 
 const
@@ -156,6 +157,12 @@ type
     PairwiseKey: Boolean;
     ScanRunning: Boolean;
     ScanUid: LongWord;
+    { What the current scan heard (IntelWireless.ScanStatistics), and
+      the scans sent, for the log's rate limit. }
+    ScanStatistics: TScanStatistics;
+    ScansSent: LongWord;
+    { The firmware puts the band in the RX MPDU descriptor. }
+    BandInReceive: Boolean;
     LostReported: Boolean;
     LastSignal: LongInt;
     HardwareBlocked: Boolean;
@@ -257,6 +264,9 @@ function TransmitManagementFrame(Device: PIntelDevice; Frame: PByte; Length: Int
 { The worker: the 6 GHz part of a scan once the first part ended; False
   if there was none or it could not be sent. }
 function SendPendingSixGhzScan(Device: PIntelDevice): Boolean;
+{ Whether the log tells of the scan just sent (the first ones, then
+  every 25th). }
+function ScanSendLogged(Device: PIntelDevice): Boolean;
 { Shared with IntelWireless.LegacyStation (firmware before the MLD
   interface). }
 function SendCommandBuffer(Device: PIntelDevice; Group, Command: Byte; const Buffer: TCommandBuffer;
@@ -588,6 +598,7 @@ begin
   end;
   FirmwareAlive(Transport);
   Device^.MldApi := HasCapability(Device^.Image^, CapabilityMldApi);
+  Device^.BandInReceive := HasApi(Device^.Image^, ApiBandInReceive);
   Device^.BindingAdded := False;
   if not LoadPnvmFile(Device) then
   begin
@@ -727,6 +738,11 @@ begin
   Result := Device^.Running;
 end;
 
+function ScanSendLogged(Device: PIntelDevice): Boolean;
+begin
+  Result := (Device^.ScansSent <= 16) or (Device^.ScansSent mod 25 = 0);
+end;
+
 function SendScan(Device: PIntelDevice; var Scan: TScanParameters): Boolean;
 var
   Buffer: TCommandBuffer;
@@ -736,14 +752,38 @@ begin
   if Device^.ScanUid = 0 then
     Device^.ScanUid := 1;
   Scan.Uid := Device^.ScanUid;
+  Inc(Device^.ScansSent);
+  ResetScanStatistics(Device^.ScanStatistics);
   if not Send(Device, GroupLong, CommandScanRequest, Buffer, EncodeScanRequest(@Buffer[0], Scan)) then
+  begin
+    Say(Device, 'the scan request (SCAN_REQ_UMAC) got no answer');
+    SayEnd;
     Exit;
+  end;
   if StatusOf(Device) <> 0 then
   begin
     Say(Device, 'the scan request was refused, status ');
     DebugWriteDecimal(StatusOf(Device));
     SayEnd;
     Exit;
+  end;
+  if ScanSendLogged(Device) then
+  begin
+    Say(Device, 'scan ');
+    DebugWriteDecimal(Scan.Uid);
+    DebugWrite(' accepted (SCAN_REQ_UMAC v');
+    DebugWriteDecimal(Scan.Version);
+    DebugWrite('): ');
+    DebugWriteDecimal(Scan.ChannelCount);
+    DebugWrite(' channels');
+    if Scan.SixGhz then
+      DebugWrite(' of 6 GHz');
+    if Scan.PassiveSixGhzScan then
+      DebugWrite(', listening on 6 GHz');
+    DebugWrite(', ');
+    DebugWriteDecimal(Scan.SsidCount);
+    DebugWrite(' SSIDs');
+    SayEnd;
   end;
   Result := True;
 end;
@@ -839,8 +879,18 @@ var
 begin
   Device := PIntelDevice(Context);
   Result := False;
-  if not WaitForBringUp(Device) or Device^.ScanRunning then
+  if not WaitForBringUp(Device) then
+  begin
+    if Device^.ScansSent <= 16 then
+      Report(Device, 'no scan: the firmware is not running');
     Exit;
+  end;
+  if Device^.ScanRunning then
+  begin
+    if Device^.ScansSent <= 16 then
+      Report(Device, 'no scan: the firmware has not ended the last one');
+    Exit;
+  end;
   Device^.SixGhzPending := False;
   Regular := @Device^.RegularScan;
   PrepareScan(Device, Request, Regular^);
@@ -906,6 +956,10 @@ begin
   if not Device^.Running or not Device^.ScanRunning then
     Exit;
   Send(Device, GroupLong, CommandScanAbort, Buffer, EncodeScanAbort(@Buffer[0], Device^.ScanUid));
+  { The layer counts the scan as ended (it gave up on it, or it was
+    told to stop): a firmware that never says so must not keep every
+    later scan out. Its late notification is for an old uid. }
+  Device^.ScanRunning := False;
 end;
 
 { --- Joining ------------------------------------------------------------------ }

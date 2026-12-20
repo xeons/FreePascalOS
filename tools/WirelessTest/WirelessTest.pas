@@ -51,6 +51,7 @@ uses
   WirelessTest.IntelAccessPoint,
   WirelessTest.IntelPlatform,
   WirelessTest.IntelBoot,
+  WirelessTest.IntelScan,
   WirelessTest.Realtek,
   WirelessTest.RealtekDescriptors,
   WirelessTest.RealtekPhy,
@@ -374,6 +375,7 @@ begin
   TestIntelAccessPoint;
   TestIntelPlatform;
   TestIntelBoot(FirmwareFolder);
+  TestIntelScan;
   TestRealtek(FirmwareFolder);
   TestRealtekDescriptors(FirmwareFolder);
   TestRealtekPhy(FirmwareFolder);

@@ -90,6 +90,7 @@ uses
   IntelWireless.Worker,
   IntelWireless.AccessPoint,
   IntelWireless.AccessPointCommands,
+  IntelWireless.ScanStatistics,
   Debug.Output;
 
 const
@@ -109,16 +110,6 @@ begin
   DebugWrite(Text);
 end;
 
-function FrequencyOf(Band, Channel: Byte): LongWord;
-begin
-  case Band of
-    0: Result := ChannelToFrequency(Channel, Band24Gigahertz);
-    1: Result := ChannelToFrequency(Channel, Band5Gigahertz);
-  else
-    Result := ChannelToFrequency(Channel, Band6Gigahertz);
-  end;
-end;
-
 procedure ReceiveMpdu(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
   FrameLength, HeaderLength: Integer;
@@ -132,6 +123,9 @@ begin
     Exit;
   FrameLength := GetWord(Payload, 0);
   Status := GetLong(Payload, 12);
+  if Device^.ScanRunning then
+    CountScanFrame(Device^.ScanStatistics, Payload[DescriptorBytes],
+      ((Status and StatusCrcOk) <> 0) and ((Status and StatusOverrunOk) <> 0));
   if ((Status and StatusCrcOk) = 0) or ((Status and StatusOverrunOk) = 0) then
     Exit;
   if (FrameLength < 24) or (DescriptorBytes + FrameLength > Length) or (FrameLength > MaximumWirelessFrameBytes) then
@@ -150,7 +144,7 @@ begin
     Frame := @Device^.Scratch[0];
   end;
   FillChar(Info, SizeOf(Info), 0);
-  Info.Frequency := FrequencyOf(Payload[7] shr 6, Payload[42]);
+  Info.Frequency := ReceivedFrequency(Payload[7], Payload[42], Device^.BandInReceive);
   EnergyA := Payload[40];
   EnergyB := Payload[41];
   if (EnergyA = 0) or ((EnergyB <> 0) and (EnergyB < EnergyA)) then
@@ -185,6 +179,87 @@ begin
   if ((Frame[0] and $0C) = $08) and ReorderReceivedMpdu(Device, Payload, Frame, FrameLength, Info) then
     Exit;
   WirelessFrameReceived(Device^.Wireless, Frame, FrameLength, Info);
+end;
+
+procedure SayScanStatistics(const Statistics: TScanStatistics);
+begin
+  DebugWrite(', heard ');
+  DebugWriteDecimal(Statistics.Beacons);
+  DebugWrite(' beacons, ');
+  DebugWriteDecimal(Statistics.ProbeResponses);
+  DebugWrite(' probe responses, ');
+  DebugWriteDecimal(Statistics.OtherManagement);
+  DebugWrite(' other management, ');
+  DebugWriteDecimal(Statistics.Data);
+  DebugWrite(' data, ');
+  DebugWriteDecimal(Statistics.Bad);
+  DebugWrite(' bad frames; ');
+  DebugWriteDecimal(Statistics.ChannelsScanned);
+  DebugWrite(' channels in ');
+  DebugWriteDecimal(Statistics.Iterations);
+  DebugWriteLine(' iterations');
+end;
+
+{ SCAN_ITERATION_COMPLETE_UMAC: counted, and told for the first scans. }
+procedure ScanIterationComplete(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  Iteration: TScanIteration;
+begin
+  if not DecodeScanIteration(Payload, Length, Iteration) then
+    Exit;
+  CountScanIteration(Device^.ScanStatistics, Iteration);
+end;
+
+{ SCAN_COMPLETE_UMAC (iwl_mvm_rx_umac_scan_complete_notif): the scan of
+  this uid ended (status 1) or was aborted. The first part of a scan
+  with a 6 GHz part to follow: the worker sends that; the layer hears of
+  the end after it. A notification for an earlier scan (one stopped
+  before the firmware answered) is let go. }
+procedure ScanComplete(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  Complete: TScanComplete;
+  Aborted: Boolean;
+begin
+  if not DecodeScanComplete(Payload, Length, Complete) then
+    Exit;
+  if not Device^.ScanRunning or (Complete.Uid <> Device^.ScanUid) then
+  begin
+    if ScanSendLogged(Device) then
+    begin
+      Say(Device, 'scan ');
+      DebugWriteDecimal(Complete.Uid);
+      DebugWriteLine(' ended after it was stopped');
+      DebugEndMessage;
+    end;
+    Exit;
+  end;
+  Device^.ScanRunning := False;
+  Aborted := Complete.Status <> ScanStatusCompleted;
+  if ScanSendLogged(Device) then
+  begin
+    Say(Device, 'scan ');
+    DebugWriteDecimal(Complete.Uid);
+    if Aborted then
+    begin
+      DebugWrite(' ended with status ');
+      DebugWriteDecimal(Complete.Status);
+    end
+    else
+      DebugWrite(' complete');
+    DebugWrite(' (EBS ');
+    DebugWriteDecimal(Complete.EbsStatus);
+    DebugWrite(')');
+    SayScanStatistics(Device^.ScanStatistics);
+    DebugEndMessage;
+  end;
+  if Device^.SixGhzPending and not Aborted then
+    QueueIntelWork(Device, WorkScan)
+  else
+  begin
+    Device^.SixGhzPending := False;
+    if Device^.Wireless <> nil then
+      WirelessScanFinished(Device^.Wireless, Aborted);
+  end;
 end;
 
 procedure TransmitStatus(Device: PIntelDevice; Payload: PByte; Length: Integer);
@@ -242,20 +317,16 @@ begin
     case Command of
       CommandRxMpdu: ReceiveMpdu(Device, Payload, Length);
       CommandTransmit: TransmitStatus(Device, Payload, Length);
-      CommandScanComplete:
-        if Device^.ScanRunning then
+      CommandScanComplete: ScanComplete(Device, Payload, Length);
+      CommandScanIterationComplete: ScanIterationComplete(Device, Payload, Length);
+      CommandScanStart:
+        if Device^.ScanRunning and ScanSendLogged(Device) then
         begin
-          Device^.ScanRunning := False;
-          { The first part of a scan with a 6 GHz part to follow: the
-            worker sends that; the layer hears of the end after it. }
-          if Device^.SixGhzPending and (Length >= 7) and (Payload[6] = 1) then
-            QueueIntelWork(Device, WorkScan)
-          else
-          begin
-            Device^.SixGhzPending := False;
-            if Device^.Wireless <> nil then
-              WirelessScanFinished(Device^.Wireless, (Length >= 7) and (Payload[6] <> 1));
-          end;
+          Say(Device, 'the firmware started scan ');
+          if Length >= 4 then
+            DebugWriteDecimal(GetLong(Payload, 0));
+          DebugWriteLine('');
+          DebugEndMessage;
         end;
       CommandMissedBeacons: MissedBeacons(Device, Payload, Length);
       CommandMccChubUpdate: NoteRegulatoryNotification(Device, Payload, Length);

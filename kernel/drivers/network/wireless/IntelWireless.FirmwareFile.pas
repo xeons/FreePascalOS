@@ -96,6 +96,7 @@ const
   CapabilitySessionProtection = 54;
   CapabilityMldApi = 110;
   ApiAdaptiveDwell = 32;
+  ApiBandInReceive = 59;
   ApiAdaptiveDwellV2 = 42;
 
 type
