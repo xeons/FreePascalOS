@@ -89,12 +89,20 @@ type
     FConnect: TButton;
     FSettings: TButton;
     FMessage: TLabel;
+    { The scan the popup asked for ends a few seconds after it opened:
+      until the user starts choosing, the popup opens again with what
+      was found (ListTimer, ListTicks). }
+    FListTicks: Integer;
+    FTouched: Boolean;
     procedure Choose(Index: Integer);
+    procedure Reopen;
     procedure AdapterClicked(Sender: TControl);
     procedure ConnectClicked(Sender: TControl);
     procedure RadioClicked(Sender: TControl);
     procedure SettingsClicked(Sender: TControl);
     function NeedsPassword(const Network: TAbiWirelessNetwork): Boolean;
+  protected
+    procedure TimerFired(TimerId: LongWord); override;
   public
     constructor CreateWirelessPopup(AOwner: TControlWindow; Left, Bottom: LongInt);
     procedure Open;
@@ -122,6 +130,8 @@ uses
 var
   { The adapter last chosen in the popup (-1: the active one). }
   ChosenWirelessAdapter: LongInt = -1;
+  { The popup opens again with a scan's results: no new scan then. }
+  ReopeningWithResults: Boolean = False;
 
 const
   PopupWidth = 300;
@@ -130,6 +140,11 @@ const
   RadioHeight = 22;
   RowHeight = 38;
   MaximumRows = 8;
+  ListTimer = 1;
+  ListTimerMilliseconds = 1000;
+  { How long the popup waits for its scan's results (a scan of every
+    band takes about 4 s). }
+  ListTicksLimit = 12;
   PictureSize = 20;
   TextLeft = PictureSize + 10;
   LineHeight = 16;
@@ -184,6 +199,7 @@ end;
 
 procedure TWirelessRow.PointerDown(X, Y: LongInt; Button: LongWord);
 begin
+  FPopup.FTouched := True;
   FPopup.Choose(FIndex);
 end;
 
@@ -391,8 +407,9 @@ begin
     GetWirelessStatus(FAdapter, Status);
     if Status.State = WirelessStateConnected then
       FConnectedSsid := StatusSsid(Status);
-    if RadioOn and (Status.State in [WirelessStateIdle, WirelessStateConnected]) then
+    if RadioOn and not ReopeningWithResults and (Status.State in [WirelessStateIdle, WirelessStateConnected]) then
       RequestWirelessScan(FAdapter);
+    ReopeningWithResults := False;
     CollectNetworks(FAdapter, FConnectedSsid, FNetworks);
   end;
   RowsHeight := Length(FNetworks) * RowHeight;
@@ -504,11 +521,56 @@ begin
     end;
 end;
 
+procedure TWirelessPopup.Reopen;
+var
+  ReopenOwner: TControlWindow;
+  AtLeft, AtBottom: LongInt;
+begin
+  StopTimer(ListTimer);
+  ReopenOwner := FOwnerWindow;
+  AtLeft := FLeft;
+  AtBottom := FBottom;
+  Dismiss;
+  ReopeningWithResults := True;
+  TWirelessPopup.CreateWirelessPopup(ReopenOwner, AtLeft, AtBottom).Open;
+end;
+
+procedure TWirelessPopup.TimerFired(TimerId: LongWord);
+var
+  Status: TAbiWirelessStatus;
+  Found: TWirelessNetworkArray;
+begin
+  if TimerId <> ListTimer then
+  begin
+    inherited TimerFired(TimerId);
+    Exit;
+  end;
+  Inc(FListTicks);
+  if FTouched or (FPassword.Text <> '') or (FListTicks > ListTicksLimit) then
+  begin
+    StopTimer(ListTimer);
+    Exit;
+  end;
+  GetWirelessStatus(FAdapter, Status);
+  if Status.State = WirelessStateScanning then
+    Exit;
+  CollectNetworks(FAdapter, FConnectedSsid, Found);
+  { More networks than shown (the list only grows, so the popup opens
+    again a few times at most). }
+  if Length(Found) > Length(FNetworks) then
+  begin
+    Say('wireless-popup-refresh');
+    Reopen;
+  end;
+end;
+
 procedure TWirelessPopup.Open;
 var
   Index: Integer;
 begin
   Popup;
+  if FRadio.Checked then
+    StartTimer(ListTimer, ListTimerMilliseconds);
   Say('wireless-popup');
   for Index := 0 to High(FRows) do
     Say(Format('wireless-popup-row %s %s %d', [NetworkSsid(FRows[Index].FNetwork),

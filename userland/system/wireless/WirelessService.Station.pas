@@ -1297,6 +1297,7 @@ begin
     Exit;
   case Event.Flags of
     WirelessFailedNoNetwork: Fail('the network was not found', False);
+    WirelessFailedAdapter: Fail('the adapter failed (it is being restarted)', False);
     WirelessFailedAuthentication:
       if Event.Status = WirelessStatusTimedOut then
         Fail('the access point did not answer', False)

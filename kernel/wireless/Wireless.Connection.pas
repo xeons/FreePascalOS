@@ -403,7 +403,7 @@ begin
   SetDataPath(Device, False, False, Entry^.Bssid);
   if not Device^.Routines.Join(Device^.Context, Join) then
   begin
-    FailConnect(Device, 0, WirelessFailedAuthentication, 'the driver could not join');
+    FailConnect(Device, 0, WirelessFailedAdapter, 'the driver could not join');
     Exit;
   end;
   Device^.Attempts := 1;
@@ -591,6 +591,9 @@ begin
   if not Device^.Routines.SetRadio(Device^.Context, Enabled) then
     Exit(ErrorIo);
   Device^.RadioEnabled := Enabled;
+  { A driver that brought its firmware up again is no longer failed. }
+  if Enabled then
+    Device^.Failed := False;
   if Enabled then
     Say(Device, 'radio on')
   else
@@ -1109,9 +1112,19 @@ begin
     if Device^.Phase in [PhaseAssociated, PhaseConnected] then
       LoseConnection(Device, ReasonUnspecified, 0)
     else if Device^.Phase <> PhaseIdle then
-      FailConnect(Device, 0, WirelessFailedAuthentication, 'the adapter failed');
+      FailConnect(Device, 0, WirelessFailedAdapter, 'the adapter failed');
     Device^.ScanRunning := False;
     Device^.Phase := PhaseIdle;
+    NoteNetworkChange;
+  end;
+  if (Pending and PendingFirmwareRecovered) <> 0 then
+  begin
+    Device^.Failed := False;
+    Say(Device, 'the adapter is back (its firmware was restarted)');
+    SayEnd;
+    Event := NewEvent(Device, WirelessEventRadioChanged);
+    Event.Flags := WirelessAdapterFlags(Device);
+    Post(Device, Event, nil, 0);
     NoteNetworkChange;
   end;
   if ((Pending and (PendingScanDone or PendingScanAborted)) <> 0) and Device^.ScanRunning then

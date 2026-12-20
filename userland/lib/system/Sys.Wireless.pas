@@ -132,7 +132,8 @@ function ListWirelessNetworks(AdapterIndex: LongWord): TWirelessNetworkArray;
 var
   Count: Int64;
 begin
-  SetLength(Result, 64);
+  { As many as the kernel keeps (Wireless.BssTable). }
+  SetLength(Result, 128);
   Count := WirelessRequest(WirelessListNetworks, AdapterIndex, @Result[0], Length(Result), 0);
   if Count < 0 then
     Count := 0;

@@ -40,7 +40,8 @@ uses
   Wireless.Definitions,
   IntelWireless.Commands,
   IntelWireless.FirmwareFile,
-  IntelWireless.ScanStatistics;
+  IntelWireless.ScanStatistics,
+  IntelWireless.RestartPolicy;
 
 {$i WirelessTest.IntelLayouts.inc}
 
@@ -149,8 +150,40 @@ begin
   Check((Statistics.Iterations = 1) and (Statistics.ChannelsScanned = 38), 'scan iterations counted');
 end;
 
+procedure TestBandCounts;
+var
+  Statistics: TScanStatistics;
+begin
+  ResetScanStatistics(Statistics);
+  CountScanBand(Statistics, $80, 2437);
+  CountScanBand(Statistics, $50, 2412);
+  CountScanBand(Statistics, $80, 5180);
+  CountScanBand(Statistics, $80, 6135);
+  CountScanBand(Statistics, $40, 2437);
+  Check((Statistics.ByBand[0] = 2) and (Statistics.ByBand[1] = 1) and (Statistics.ByBand[2] = 1),
+    'beacons and probe responses counted by band (2.4, 5, 6 GHz), probe requests not');
+end;
+
+{ Restarts after firmware errors: three in a row, then none until the
+  firmware has run five quiet minutes (or the radio is turned off and on). }
+procedure TestRestartBudget;
+var
+  Budget: TRestartBudget;
+begin
+  ResetRestartBudget(Budget);
+  Check(TakeRestart(Budget, 1000) and TakeRestart(Budget, 2000) and TakeRestart(Budget, 3000),
+    'three firmware restarts in a row are allowed');
+  Check(not TakeRestart(Budget, 4000), 'a fourth error in a row leaves the adapter off');
+  Check(TakeRestart(Budget, 3000 + RestartQuietMilliseconds) and (Budget.Count = 1),
+    'five quiet minutes after the last restart earn the count back');
+  ResetRestartBudget(Budget);
+  Check(TakeRestart(Budget, 5000), 'turning the radio off and on resets the count');
+end;
+
 procedure TestIntelScan;
 begin
+  TestBandCounts;
+  TestRestartBudget;
   TestFirmwareNumbers;
   TestScanChannelBands;
   TestReceivedFrequency;

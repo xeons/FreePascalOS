@@ -66,6 +66,8 @@ const
   PendingConnectionLost = $04;
   PendingRadioChanged = $08;
   PendingFirmwareFailed = $10;
+  { The driver restarted the firmware after its failure. }
+  PendingFirmwareRecovered = $40;
   PendingRegulatoryHint = $20;
 
 type
@@ -230,6 +232,9 @@ procedure WirelessScanFinished(Device: PWirelessDevice; Aborted: Boolean);
 procedure WirelessRadioChanged(Device: PWirelessDevice; HardwareBlocked: Boolean);
 procedure WirelessConnectionLost(Device: PWirelessDevice);
 procedure WirelessFirmwareFailed(Device: PWirelessDevice);
+{ The driver brought its firmware back after WirelessFirmwareFailed: the
+  adapter can scan and connect again. Any level. }
+procedure WirelessFirmwareRecovered(Device: PWirelessDevice);
 procedure WirelessTransmitReady(Device: PWirelessDevice);
 { The driver's capabilities changed (the firmware came up later than the
   registration: its NVM gives the channels). The wireless lock held or
@@ -908,6 +913,12 @@ begin
   Device^.Failed := True;
   Device^.PortAuthorized := False;
   AtomicOr(Device^.Pending, PendingFirmwareFailed);
+  Wake;
+end;
+
+procedure WirelessFirmwareRecovered(Device: PWirelessDevice);
+begin
+  AtomicOr(Device^.Pending, PendingFirmwareRecovered);
   Wake;
 end;
 
