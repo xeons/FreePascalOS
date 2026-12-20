@@ -22,6 +22,21 @@ above 255, which an I/O APIC entry or an MSI address cannot name
 without interrupt remapping, gets its interrupts routed to the boot
 processor instead - unless interrupt remapping is on.
 
+**Platform devices' interrupts** (`ConnectPlatformInterrupt` in
+Io.PlatformDevices). An extended `Interrupt` descriptor's global system
+interrupt is programmed as the descriptor says. A legacy `IRQ`
+descriptor goes through the MADT: the override's input, and its
+trigger and polarity (else the ISA bus's edge, active high) whatever the
+descriptor says, as Linux has always done; IRQ 1 (PS/2 keyboard) keeps
+its descriptor's, also as on Linux, for AMD Zen laptops' level, active
+low keyboards (`Firmware.LegacyIrqOverrides`, host-tested in `make
+touchpad-test`; `PlatformInterruptProgramming` says what was chosen).
+For the log, `GetGlobalInterruptState` and `WriteGlobalInterruptState`
+give a connected line's vector, processor, trigger, polarity, how often
+it fired and its I/O APIC entry as it reads now (mask, Remote IRR,
+send pending, destination: `Hal.IoApic.ReadGlobalInterruptEntry`); read
+it before a log message is begun.
+
 **Interrupt remapping** (`Hal.InterruptRemapping`; `Hal.IntelRemapping`
 for VT-d's DMAR, `Hal.AmdRemapping` for AMD-Vi's IVRS). Each route takes
 an entry of the IOMMU's table holding the vector and the full

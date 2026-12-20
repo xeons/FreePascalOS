@@ -61,7 +61,10 @@ uses
   Firmware.AmlValues,
   Firmware.AmlNamespace,
   Firmware.AcpiDeviceWalk,
+  Firmware.AcpiResourceList,
+  Firmware.LegacyIrqOverrides,
   Io.AcpiNamespace,
+  Io.InterruptRouting,
   Io.PlatformDevices,
   Io.PlatformConnections,
   Io.I2cBuses,
@@ -120,8 +123,52 @@ begin
   UnlockAmlInterpreter;
 end;
 
-procedure ReportPrepared(Controller: PDesignWareI2c; Version: LongWord; Source: TTimingSource; SdaHold: LongWord);
+{ How the controller's interrupt was described and programmed, into a
+  begun message: " interrupt 6 (IRQ descriptor edge, active high;
+  programmed edge, active high: GSI 6 vector 0x37 ...)". }
+procedure WriteInterruptSetup(Controller: PDesignWareI2c; constref Programming: TInterruptProgramming;
+  constref Line: TGlobalInterruptState; HaveLine: Boolean);
+var
+  Interrupt: TAcpiInterrupt;
 begin
+  Interrupt := Controller^.Device^.Resources.Interrupts[0];
+  DebugWrite(', interrupt ');
+  DebugWriteDecimal(Interrupt.Number);
+  if Interrupt.IsIsaIrq then
+    DebugWrite(' (IRQ descriptor ')
+  else
+    DebugWrite(' (Interrupt descriptor ');
+  if Interrupt.LevelTriggered then
+    DebugWrite('level')
+  else
+    DebugWrite('edge');
+  if Interrupt.ActiveLow then
+    DebugWrite(', active low')
+  else
+    DebugWrite(', active high');
+  if Interrupt.Shared then
+    DebugWrite(', shared');
+  if Programming.DescriptorOverridden then
+    DebugWrite('; the MADT''s flags used instead');
+  DebugWrite(';');
+  if HaveLine then
+    WriteGlobalInterruptState(Line)
+  else
+    DebugWrite(' not connected');
+  DebugWrite(')');
+end;
+
+procedure ReportPrepared(Controller: PDesignWareI2c; Version: LongWord; Source: TTimingSource; SdaHold: LongWord);
+var
+  Programming: TInterruptProgramming;
+  Line: TGlobalInterruptState;
+  HaveLine: Boolean;
+begin
+  { The interrupt controller is read before the message is begun. }
+  HaveLine := Controller^.InterruptConnected and PlatformInterruptProgramming(Controller^.Device, 0, Programming) and
+    GetGlobalInterruptState(Programming.GlobalInterrupt, Line);
+  if not Controller^.InterruptConnected then
+    PlatformInterruptProgramming(Controller^.Device, 0, Programming);
   DebugBeginMessage;
   DebugWriteTag('i2c');
   DebugWrite('DesignWare controller ');
@@ -148,11 +195,13 @@ begin
     DebugWrite(' (computed)');
   DebugWrite(', SDA hold 0x');
   DebugWriteHex(SdaHold, 1);
-  if Controller^.InterruptConnected then
+  if Controller^.Device^.Resources.InterruptCount > 0 then
   begin
-    DebugWrite(', interrupt ');
-    DebugWriteDecimal(PlatformInterruptNumber(Controller^.Device, 0));
-    DebugWriteLine('');
+    WriteInterruptSetup(Controller, Programming, Line, HaveLine);
+    if Controller^.InterruptConnected then
+      DebugWriteLine('')
+    else
+      DebugWriteLine(': NOT connected (polled)');
   end
   else
     DebugWriteLine(', no interrupt (polled)');
@@ -246,6 +295,8 @@ begin
     Controller^.InterruptConnected := ConnectPlatformInterrupt(Controller^.Device, 0, @HandleDwInterrupt,
       Controller);
   Controller^.InterruptsWork := Controller^.InterruptConnected;
+  Controller^.Bus.Statistics.InterruptDriven := Controller^.InterruptsWork;
+  Controller^.BusHertz := Speed;
   ReportPrepared(Controller, Version, Source, SdaHold);
   Result := True;
 end;

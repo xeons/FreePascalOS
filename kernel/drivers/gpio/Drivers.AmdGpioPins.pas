@@ -89,6 +89,12 @@ function WithTrigger(Register: LongWord; LevelTriggered: Boolean; Polarity: Long
 function WithDebounce(Register: LongWord; Microseconds: LongWord): LongWord;
 { The debounce Register holds, in microseconds (0: none). }
 function DebounceMicroseconds(Register: LongWord): LongWord;
+{ A pin's register (as it read: Before) connected as an interrupt:
+  trigger, polarity and debounce set, its status bits written back as
+  1 (cleared), the interrupt enabled, and delivered (unmasked) if
+  Unmasked. The output and wake bits are kept. }
+function ConnectedPinValue(Before: LongWord; LevelTriggered: Boolean; Polarity, Microseconds: LongWord;
+  Unmasked: Boolean): LongWord;
 
 implementation
 
@@ -152,6 +158,18 @@ begin
   else
     Result := Count * 62500;
   end;
+end;
+
+function ConnectedPinValue(Before: LongWord; LevelTriggered: Boolean; Polarity, Microseconds: LongWord;
+  Unmasked: Boolean): LongWord;
+begin
+  Result := WithTrigger(Before, LevelTriggered, Polarity);
+  Result := WithDebounce(Result, Microseconds);
+  Result := Result or AmdPinPending or AmdPinInterruptEnable;
+  if Unmasked then
+    Result := Result or AmdPinInterruptUnmasked
+  else
+    Result := Result and not AmdPinInterruptUnmasked;
 end;
 
 end.

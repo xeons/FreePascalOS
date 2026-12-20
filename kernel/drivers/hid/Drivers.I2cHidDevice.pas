@@ -103,6 +103,7 @@ procedure RearmHidAttention(Hid: PI2cHidDevice);
 implementation
 
 uses
+  Firmware.LegacyIrqOverrides,
   Kernel.Scheduler,
   Kernel.Clock,
   Kernel.Arch.TrapFrame,
@@ -253,6 +254,9 @@ begin
 end;
 
 procedure ConnectHidAttention(Hid: PI2cHidDevice);
+var
+  Programming: TInterruptProgramming;
+  Asserted: Boolean;
 begin
   Hid^.Attention := AttentionPolled;
   if (GpioInterruptResource(Hid^.Device, 0) <> nil) and
@@ -260,9 +264,11 @@ begin
     Hid^.Attention := AttentionGpio
   { A level interrupt of the interrupt controller's would fire until the
     thread read the input: only an edge one is used. }
-  else if (Hid^.Device^.Resources.InterruptCount > 0) and not Hid^.Device^.Resources.Interrupts[0].LevelTriggered and
+  else if PlatformInterruptProgramming(Hid^.Device, 0, Programming) and not Programming.LevelTriggered and
      ConnectPlatformInterrupt(Hid^.Device, 0, @HandleInterruptAttention, Hid) then
     Hid^.Attention := AttentionInterrupt;
+  { Read before the message is begun. }
+  Asserted := (Hid^.Attention = AttentionGpio) and GpioLineIsAsserted(Hid^.Line);
   DebugBeginMessage;
   DebugWriteTag('i2c-hid');
   DebugWrite(@Hid^.Device^.Path[0]);
@@ -272,9 +278,17 @@ begin
         DebugWrite(': attention on GPIO pin ');
         DebugWriteDecimal(Hid^.Line.Pin);
         if Hid^.Line.LevelTriggered then
-          DebugWriteLine(' (level)')
+          DebugWrite(' (level, ')
         else
-          DebugWriteLine(' (edge)');
+          DebugWrite(' (edge, ');
+        if Hid^.Line.ActiveLow then
+          DebugWrite('active low, ')
+        else
+          DebugWrite('active high, ');
+        if Asserted then
+          DebugWriteLine('asserted now)')
+        else
+          DebugWriteLine('not asserted now)');
       end;
     AttentionInterrupt:
       begin

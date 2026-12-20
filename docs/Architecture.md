@@ -220,6 +220,7 @@ system keys, backlight, lid and AC adapter, the Framework embedded controller, t
 Interrupt dispatch, the ACPI namespace and AML, sleep states, suspend to RAM
 
 - [Device interrupts](architecture/interrupts-acpi.md#device-interrupts)
+  - Platform devices' interrupts ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
   - Interrupt remapping ([in Device interrupts](architecture/interrupts-acpi.md#device-interrupts))
 - [The ACPI namespace and its AML](architecture/interrupts-acpi.md#the-acpi-namespace-and-its-aml)
 - [ACPI events, sleep states and shutting down](architecture/interrupts-acpi.md#acpi-events-sleep-states-and-shutting-down)
@@ -1599,6 +1600,9 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD GPIO contr
   - Set up when first used ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
   - Timing ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
   - A transfer ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - Waiting ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - The controller's interrupt ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
+  - Statistics ([in DesignWare I2C](architecture/touchpad.md#designware-i2c))
 - [HID over I2C](architecture/touchpad.md#hid-over-i2c)
   - The device's thread ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
   - Attention ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))

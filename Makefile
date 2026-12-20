@@ -1520,16 +1520,18 @@ gamepad-report-test: $(GAMEPAD_REPORT_TEST)
 # Touchpads' kernel side without the hardware: HID over I2C's descriptor
 # and commands, precision touchpad report descriptors (one sending five
 # fingers a report, one PixArt-like sending two a report in hybrid mode)
-# read into layouts and their reports into frames, the AMD GPIO pin bits
-# and the DesignWare I2C timing counts.
+# read into layouts and their reports into frames, the AMD GPIO pin bits,
+# the DesignWare I2C timing counts and how long its transfers wait, and
+# how a legacy IRQ descriptor's interrupt is programmed.
 TOUCHPAD_TEST := build/tools/TouchpadTest
 
 $(TOUCHPAD_TEST): tools/TouchpadTest/TouchpadTest.pas $(wildcard tools/TouchpadTest/*.pas) \
 		$(wildcard kernel/drivers/hid/Drivers.Hid*.pas) kernel/drivers/hid/Drivers.TouchpadFrames.pas \
 		kernel/drivers/hid/Drivers.I2cHidProtocol.pas kernel/drivers/gpio/Drivers.AmdGpioPins.pas \
-		kernel/drivers/i2c/Drivers.DesignWareI2cTiming.pas shared/Runtime.Memory.pas
+		kernel/drivers/i2c/Drivers.DesignWareI2cTiming.pas kernel/drivers/i2c/Drivers.DesignWareI2cWaiting.pas \
+		kernel/firmware/Firmware.LegacyIrqOverrides.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/touchpad-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fushared \
+	$(FPC) -O2 -Cr -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fukernel/firmware -Fushared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Futools/TouchpadTest -FEbuild/tools -FUbuild/tools/touchpad-units $<
 
 touchpad-test: $(TOUCHPAD_TEST)

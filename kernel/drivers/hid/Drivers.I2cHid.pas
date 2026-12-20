@@ -176,7 +176,7 @@ begin
     CopyMemory(@Previous[0], @Hid^.Input[0], PreviousLength);
   end;
   RearmHidAttention(Hid);
-  EndI2cHidTurn(Statistics, @Hid^.Device^.Path[0], Reads);
+  EndI2cHidTurn(Statistics, @Hid^.Device^.Path[0], Reads, Hid^.Bus, Hid^.AttentionCount);
 end;
 
 procedure RunI2cHidDevice(Context: Pointer);

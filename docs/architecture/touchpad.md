@@ -42,9 +42,19 @@ speed. `Firmware.AcpiResourceList` decodes up to four GPIO and two
 serial-bus connections per device next to its memory, I/O and
 interrupts; `Io.PlatformDevices` writes them in the device summary at
 boot (`bus \_SB.I2CA address 0x2c at 400000 Hz`, `gpioint \_SB.GPIO pin
-8`). The pin table and the source name are found by the offsets the
-descriptor carries (the pin table follows the vendor-data length, at
-byte 24 of a descriptor without vendor data).
+8`). The GPIO descriptor's layout is ACPI 6.5 table 6.56 (ACPICA's
+`AML_RESOURCE_GPIO`): revision at 3, a one-byte connection type at 4,
+general flags 5-6, interrupt flags 7-8, pin configuration 9, drive
+strength 10-11, debounce 12-13, then the offsets (from the tag) of the
+pin table (14-15), the source name (17-18) and the vendor data (19-22);
+iasl puts the pin table at byte 23. Until December 2026 the decoder
+read the connection type as a word, every later field a byte late: a
+real GpioInt (whose general flags say "consumer") was taken for an I/O
+line with its offsets out of range and dropped, so the Framework Laptop
+16's touchpad had no attention line (`no attention line taken
+(resources: bus \_SB.I2CD address 0x2C at 400000 Hz)`) and was polled.
+The host test's table generator had the same mistake, so it passed; the
+test now also decodes GpioInt and GpioIo bytes as iasl writes them.
 
 **Controllers by path.** `Io.PlatformConnections.FindConnectedPlatformDevice`
 resolves a resource's source path (`\_SB.GPIO`, relative ones from the
@@ -62,7 +72,12 @@ firmware has `hid-descr-addr` in `_DSD` instead, which is tried next).
 The ACPI device test (`tools/AcpiDeviceTest`, `make acpi-device-test`)
 builds a table with an AMD laptop's GPIO controller, an I2C controller
 and a touchpad under it (`_CRS` with both connections, `_DSM`) and checks
-the decoding and the descriptor register.
+the decoding and the descriptor register; a second controller with a
+legacy `IRQ` descriptor and a touchpad whose `_CRS` is a serialized
+method building its template with `ConcatenateResTemplate` under an `If`
+on a namespace variable (AMD reference firmware's form) checks the
+interpreter's side. `AcpiDeviceTest table.aml --list` lists another
+machine's devices from its DSDT.
 
 ## AMD GPIO
 
@@ -80,7 +95,12 @@ of the wake/interrupt master register (0xFC) lets the next one come.
 sets its trigger and polarity from the GpioInt, the debounce
 (`DebounceTimeout` × 10 µs), enables and unmasks it (waiting for the
 enable bit to read back, as the hardware needs), and logs the register
-before and after.
+before and after (`[gpio] pin 8: level, active low, debounce 0 us,
+register 0x... -> 0x...`). The value written is
+`ConnectedPinValue` (host-tested). The controller's own line is logged
+at bind with its interrupt controller state (`[gpio] AMD GPIO controller
+... interrupt 7 connected, master 0x...; GSI 7 vector 0x36 ... I/O APIC
+entry ...`).
 
 **The interrupt.** The handler walks the pending pins, clears each one's
 status by writing it back, and calls the pin's handler after letting go
@@ -123,12 +143,44 @@ bytes are drained as they come. An abort (`TX_ABRT_SOURCE`: no
 acknowledge of the address or of data, arbitration lost, ...) ends it
 with an `I2cNoAnswer`/`I2cDataRefused`/`I2cArbitrationLost` result; 250
 ms without the stop is `I2cTimedOut` (the controller is disabled, which
-ends the transfer on the bus). Waiting is by interrupt (the handler
-masks the controller's interrupts and queues a deferred call that wakes
-the thread); a controller whose interrupt does not come is noticed
-(three waits that timed out with the awaited status raised) and polled
-from then on. Transfers on a bus are taken in turn (`Io.I2cBuses`'
-mutex).
+ends the transfer on the bus). Transfers on a bus are taken in turn
+(`Io.I2cBuses`' mutex).
+
+**Waiting** (`Drivers.DesignWareI2cWaiting`, host-tested). A transfer's
+bus time is known beforehand (nine clocks a byte, the address of each
+part and a byte of framing: a touchpad's 35-byte input at 400 kHz is
+0.83 ms). With the controller's interrupt (the handler masks the
+controller's interrupts, notes the time and queues a deferred call that
+wakes the thread) each wait lasts that time plus 2 ms (2 to 20 ms). An
+interrupt counts as missed only if it was due (an awaited raw status bit
+set) and the handler did not run during the wait; a handler that ran
+but whose wake-up came late is a slow wake-up (the old check, raw status
+alone, could not tell them apart). Three misses and the controller is
+polled from then on, which is logged with the handler's calls and
+takes, the raw status and mask, and the line's I/O APIC entry
+(`Io.InterruptRouting.GetGlobalInterruptState`: vector, trigger,
+polarity, mask, Remote IRR, destination, how often the vector fired).
+Polled, the thread spins (`CpuRelax`) through twice the bus time plus
+half a millisecond (20 ms at most) before it sleeps a millisecond at a
+time; disabling the controller after the stop is spun for (up to a
+millisecond) too. On the Framework Laptop 16 a millisecond's sleep took
+ten, and a polled touchpad read took 10-11 ms for 0.9 ms of bus time.
+
+**The controller's interrupt.** Its `_CRS` carries a legacy `IRQ`
+descriptor (6 for `I2CD`, 10 for `I2CA` on Phoenix). Such an interrupt is
+programmed with the MADT's trigger and polarity (its override, else the
+ISA bus's edge, active high) whatever the descriptor says, as Linux does
+(`Firmware.LegacyIrqOverrides`; the PS/2 keyboard's IRQ 1 keeps its
+descriptor's, as on Linux). The start-up line says both: `interrupt 6
+(IRQ descriptor edge, active high; GSI 6 vector 0x37 processor 8 edge
+active high, fired 0 times, I/O APIC entry ...)`, with "the MADT's flags
+used instead" when they differed.
+
+**Statistics.** Each transfer's time, the polled sleeps (and how long
+the longest really took), the interrupts taken and missed and the
+slowest wake-up after one go into the bus's `TI2cBusStatistics`
+(`TakeI2cBusStatistics` reads and restarts them); the HID driver's
+ten-second line ends with them.
 
 ## HID over I2C
 
@@ -150,7 +202,8 @@ when polled), SET_POWER on again, and reads the report descriptor.
 
 **Attention.** The device's `GpioInt` (through the GPIO controller), else
 an edge interrupt of the interrupt controller's, else polling every 10
-ms. With a GPIO line the thread reads inputs while the line stays
+ms. The choice is logged (`attention on GPIO pin 8 (level, active low,
+not asserted now)`, or `no attention line taken (resources: ...)`). With a GPIO line the thread reads inputs while the line stays
 asserted (at most 16 a turn), then unmasks it; it also looks every 8 ms,
 so a lost interrupt only slows it down. A polled device is read every
 10 ms until it answers that it has nothing (at most 16 reads a turn; an
@@ -164,12 +217,17 @@ behind the finger and jumping when the device drops what it cannot keep.
 which the device sent reports, one line in the kernel's log:
 
     [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 99 polls/s, 130 reports/s, 0 failed,
-      longest gap 14 ms, slowest read 2 ms, most reads in a poll 3, processor 5
+      longest gap 14 ms, slowest read 2 ms, most reads in a poll 3, processor 5;
+      attention 118/s; bus: 1210 transfers, 912 us average, longest 1904 us,
+      interrupts 2420 (0 missed, slowest wake 85 us)
 
 (polls: the thread's turns; the longest gap between two turns: a thread
 starved or woken late; the slowest read: a transfer that waited, a polled
 controller sleeping between looks; the most reads in a turn: a device
-with a queue). A gap over 100 ms or a read over 50 ms is logged at once
+with a queue; attention: the GpioInt's interrupts a second; then the
+bus: its transfers' average and longest time and either the controller's
+interrupts, misses and slowest wake-up, or, polled, `polled: N sleeps (1
+ms asked, longest took X us)`). A gap over 100 ms or a read over 50 ms is logged at once
 (`[i2c-hid] PATH: slow: ...`, at most once a second, with how many more
 were not). With the display server's lines (display.md, "How the server
 keeps up") a slow or jumpy pointer on a laptop can be placed: the device
@@ -326,9 +384,12 @@ table.
   byte, a five-finger parallel precision touchpad descriptor and a
   PixArt-like hybrid one read into layouts and features, their reports
   into frames (lifts, vanished contacts, hybrid frames, a frame cut
-  short), the AMD pin bits and the DesignWare counts;
+  short), the AMD pin bits and a connected pin's register, the
+  DesignWare counts, its transfers' spin and wait times and the missed
+  interrupt rule, and the legacy IRQ programming;
 - `make touchpad-gesture-test`: the engine (above);
-- `make acpi-device-test`: the connection resources and `_DSM`.
+- `make acpi-device-test`: the connection resources (also as iasl writes
+  them, and from a method `_CRS` that concatenates templates) and `_DSM`.
 
 QEMU has no DesignWare I2C or AMD GPIO; the drivers only find nothing
 there. On a real laptop the boot log is the feedback: see
