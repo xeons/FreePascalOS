@@ -648,6 +648,7 @@ Paint, file manager, terminal, task manager, log viewer, small apps, media playe
 Audio drivers, HDMI audio, voice engine, effects, sound programs
 
 - [Sound](architecture/sound.md#sound-1)
+  - [ACP 6.3 digital microphones](architecture/sound.md#acp-63-digital-microphones)
   - [HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5)
     - The link stays the firmware's ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
     - IEC 60958 subframes ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
@@ -1401,6 +1402,19 @@ The USB image, boot options and logs for real machines
 - [What the installer does with it](architecture/installer-image.md#what-the-installer-does-with-it)
 - [First boot of a preinstalled system](architecture/installer-image.md#first-boot-of-a-preinstalled-system)
 - [The tests](architecture/installer-image.md#the-tests)
+
+### [Cameras](architecture/cameras.md)
+
+Camera framework, its device ABI, the USB video class driver, xHCI isochronous IN, the camera command
+
+- [Cameras](architecture/cameras.md#cameras-1)
+  - One streams, any may ask ([in Cameras](architecture/cameras.md#cameras-1))
+  - Frame buffers ([in Cameras](architecture/cameras.md#cameras-1))
+  - Unplugged ([in Cameras](architecture/cameras.md#cameras-1))
+  - [The device ABI](architecture/cameras.md#the-device-abi)
+  - [USB video class driver](architecture/cameras.md#usb-video-class-driver)
+  - [Isochronous IN on xHCI](architecture/cameras.md#isochronous-in-on-xhci)
+  - [The camera command](architecture/cameras.md#the-camera-command)
 
 ### [Content blocking](architecture/content-blocking.md)
 

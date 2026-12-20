@@ -56,7 +56,8 @@ uses
   ImageTest.Resampling,
   ImageTest.WebP,
   ImageTest.Jxl,
-  ImageTest.Robustness;
+  ImageTest.Robustness,
+  ImageTest.Yuv;
 
 begin
   if ParamCount < 1 then
@@ -81,5 +82,6 @@ begin
   TestWebP;
   TestJxl;
   TestRobustness;
+  TestYuv;
   FinishChecks('ImageTest');
 end.

@@ -88,6 +88,7 @@ uses
   Image.Jpeg.Color,
   Image.Jpeg.Decoder,
   Image.Jpeg.StandardTables,
+  Image.Yuv,
   Image.Jpeg.ForwardDct,
   Image.Jpeg.Encoding,
   Image.Jpeg.Codec,
