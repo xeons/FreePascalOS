@@ -217,7 +217,19 @@ copy_listed_firmware() {
     while read -r pattern licence; do
         [[ -z "$pattern" || "$pattern" == \#* ]] && continue
         for file in "$firmware_directory"/$pattern; do
-            [[ -f "$file" ]] || continue
+            if [[ ! -f "$file" ]]; then
+                # A name linux-firmware's install makes as a link
+                # (WHENCE "Link: intel/ibt-0040-4150.sfi -> ibt-0040-0041.sfi"):
+                # the file it points at, under the linked name.
+                local link
+                link=$(sed -n "s|^Link: $pattern -> ||p" "$firmware_directory/WHENCE" 2> /dev/null | head -n 1)
+                [[ -n "$link" && -f "$firmware_directory/$(dirname "$pattern")/$link" ]] || continue
+                mkdir -p "$target/$(dirname "$pattern")"
+                cp "$firmware_directory/$(dirname "$pattern")/$link" "$target/$pattern"
+                copied=$((copied + 1))
+                [[ " ${licences[*]} " == *" $licence "* ]] || licences+=("$licence")
+                continue
+            fi
             mkdir -p "$target/$(dirname "$pattern")"
             cp "$file" "$target/$(dirname "$pattern")/"
             copied=$((copied + 1))
@@ -246,6 +258,7 @@ copy_listed_firmware() {
 if [[ -n "${LINUX_FIRMWARE_DIRECTORY:-}" && -d "${LINUX_FIRMWARE_DIRECTORY:-}" ]]; then
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/gpu-firmware.list" Graphics WHENCE.gpu
     copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/wifi-firmware.list" Wi-Fi WHENCE.wifi
+    copy_listed_firmware "$LINUX_FIRMWARE_DIRECTORY" "$source_directory/scripts/bluetooth-firmware.list" Bluetooth WHENCE.bluetooth
 fi
 # The native Free Pascal compiler (/bin/fpc, /bin/ppcx64 or ppca64,
 # /etc/fpc.cfg, the units in /usr/lib/fpc), when it was built

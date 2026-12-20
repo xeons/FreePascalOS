@@ -46,6 +46,7 @@ uses
   Desktop.VolumeIndicator,
   Desktop.NetworkIndicator,
   Desktop.WirelessIndicator,
+  Desktop.BluetoothIndicator,
   Desktop.KeyboardIndicator,
   Desktop.Balloons;
 
@@ -59,6 +60,7 @@ type
     FVolumeIndicator: TVolumeIndicator;
     FNetworkIndicator: TNetworkIndicator;
     FWirelessIndicator: TWirelessIndicator;
+    FBluetoothIndicator: TBluetoothIndicator;
     FKeyboardIndicator: TKeyboardIndicator;
     FBalloons: TBalloons;
     FExtraClocks: TStringArray;
@@ -109,6 +111,7 @@ uses
   Desktop.VolumePopup,
   Desktop.NetworkPopup,
   Desktop.WirelessPopup,
+  Desktop.BluetoothPopup,
   Desktop.Report;
 
 constructor TTaskbarTray.Create(Owner: TControlWindow; Parent: TControl);
@@ -126,6 +129,8 @@ begin
   FNetworkIndicator.Refresh;
   FWirelessIndicator := TWirelessIndicator.Create;
   FWirelessIndicator.Refresh;
+  FBluetoothIndicator := TBluetoothIndicator.Create;
+  FBluetoothIndicator.Refresh;
   FKeyboardIndicator := TKeyboardIndicator.Create;
   FKeyboardIndicator.Refresh;
 end;
@@ -136,6 +141,7 @@ begin
   FVolumeIndicator.Free;
   FNetworkIndicator.Free;
   FWirelessIndicator.Free;
+  FBluetoothIndicator.Free;
   FKeyboardIndicator.Free;
   inherited Destroy;
 end;
@@ -162,6 +168,7 @@ begin
   FVolumeIndicator.Refresh;
   FNetworkIndicator.Refresh;
   FWirelessIndicator.Refresh;
+  FBluetoothIndicator.Refresh;
   FKeyboardIndicator.Refresh;
 end;
 
@@ -224,6 +231,8 @@ begin
     TNetworkPopup.CreateNetworkPopup(FOwner, X, Y).Open
   else if (Button = ButtonLeft) and IsWirelessPicture(Picture) then
     TWirelessPopup.CreateWirelessPopup(FOwner, X, Y).Open
+  else if (Button = ButtonLeft) and IsBluetoothPicture(Picture) then
+    TBluetoothPopup.CreateBluetoothPopup(FOwner, X, Y).Open
   else if IsKeyboardIcon(FArea.Icons[Index]) then
   begin
     if Button = ButtonLeft then

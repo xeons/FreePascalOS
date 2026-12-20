@@ -78,6 +78,8 @@ begin
     Result := 'app-calendar'
   else if PageName = 'network' then
     Result := 'network'
+  else if PageName = 'bluetooth' then
+    Result := 'device-bluetooth'
   else if PageName = 'users' then
     Result := 'app-contacts'
   else if PageName = 'lock' then

@@ -1,0 +1,675 @@
+# Bluetooth
+
+<!-- summary: USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID, HOGP, A2DP, the Bluetooth service, tests, limits -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+## Bluetooth
+
+Bluetooth from the USB adapter to the desktop: a USB transport and
+Intel's firmware setup (`kernel/drivers/bluetooth`), the host stack
+in the kernel (`kernel/bluetooth`, units `Bluetooth.*`: HCI, L2CAP,
+pairing, SDP, HID, HID over GATT, A2DP), `/dev/bluetooth` for the
+Bluetooth service in user mode (`/bin/bluetoothservice`), which keeps
+the bonds and serves the programs people use (`bluetooth`, the Control
+Panel's Bluetooth page, the taskbar's Bluetooth icon).
+
+```
+  bluetooth   Control Panel (Bluetooth)   taskbar (Desktop.BluetoothIndicator/Popup)
+        \___________ port "bluetooth" (Sys.BluetoothService) ___________/
+  Bluetooth service: bonds in /etc/bluetooth/devices, power, questions, sound routing
+=========== /dev/bluetooth: controls 700-710, read = TAbiBluetoothEvent (Abi.Bluetooth.inc) ===========
+  Bluetooth.Thread       one thread per controller: setup, events, timers, audio, sending
+  Bluetooth.Events       HCI events          Bluetooth.Discovery  inquiry + LE scan
+  Bluetooth.Profiles     connecting devices, bringing up their profiles when secured
+  Bluetooth.Pairing      BR/EDR: SSP, PIN, link keys      Bluetooth.Smp  LE security manager
+  Bluetooth.Connections  ACL links, reassembly            Bluetooth.L2cap  channels, signalling
+  Bluetooth.Sdp          SDP server and client      Bluetooth.HidHost  HID (BR/EDR)
+  Bluetooth.Gatt         ATT client (HOGP), small server       Bluetooth.Audio  A2DP source (AVDTP, SBC)
+  Bluetooth.HidInput     reports into the HID stack (keyboards, pointers, keys, gamepads)
+  Bluetooth.Controller   command queue and credits, ACL queue, receive ring
+=========== transport routines (Bluetooth.Controller.TBluetoothTransport) ===========
+  Drivers.BluetoothUsb (class E0/01/01, Intel ids)      IntelBluetooth.Setup (firmware download)
+```
+
+The pure parts are separate units with no kernel dependencies, tested on
+the host (`make bluetooth-test`): `Bluetooth.Packets` (HCI and ACL
+headers, little-endian readers and writers), `Bluetooth.AclReassembly`,
+`Bluetooth.L2capSignals`, `Bluetooth.SdpElements`,
+`Bluetooth.AdvertisingData`, `Bluetooth.A2dpCodec`,
+`Bluetooth.SmpCrypto` (c1, s1, f4, f5, f6, g2, ah over AES-CMAC),
+`Bluetooth.Sbc*` (the SBC encoder), `IntelBluetooth.Version` (Read
+Version answers, firmware names) and `IntelBluetooth.SecureSend` (the
+firmware file cut into Secure Send fragments).
+
+Licensing: Linux's `net/bluetooth` and `drivers/bluetooth` are
+GPL-2.0-only, so nothing is translated from them. What Intel's
+controllers expect (the vendor commands, their order, the firmware's
+naming) was taken as behaviour, the rest from the Bluetooth Core
+Specification 5.4, the HID, HOGP, A2DP, AVDTP and GAVDP profiles and
+the SBC part of the A2DP specification.
+
+## Bluetooth transport over USB
+
+`Drivers.BluetoothUsb` drives what btusb's tables would
+(`MatchUsbBluetooth` in `IntelBluetooth.Rules`): a device or interface
+of class E0/01/01 (wireless controller, RF, Bluetooth). Intel's ids
+take the Intel setup with btusb's flags: 8087:0025, 0026, 0029, 0032,
+0033, 0035-0040, 0A2B, 0AAA (combined setup), 07DC (no wideband speech,
+broken initial command credits, broken shutdown LED), 0A2A (no WBS,
+shutdown LED), 0AA7 (shutdown LED); 07DA is a CSR part; any other
+Intel device with a Bluetooth interface is left alone, and the 0A5A
+RAM bootloader (a raw device in Linux) too. The next interface (SCO,
+isochronous) is claimed with it and driven for voice links (see
+"Voice links and the hands-free audio gateway").
+
+- HCI commands go as class requests on the control endpoint (bmRequestType
+  20h, request 0, value 0, index 0).
+- Events come on the interrupt IN endpoint (usually 81h), a repeating
+  transfer; an event longer than the endpoint's packet arrives in
+  pieces and is put together by `Drivers.BluetoothUsbFrames` (pure)
+  from its length byte.
+- ACL data goes out on the bulk OUT endpoint (02h) and comes in on the
+  bulk IN endpoint (82h), a repeating transfer of 1028 bytes
+  (HCI_MAX_FRAME_SIZE, as btusb).
+- In Intel's bootloader the controller answers Secure Send (FC09) and
+  sends its vendor events on the bulk IN endpoint: the transport sends
+  FC09 on bulk OUT and reads bulk IN as events until the operational
+  firmware runs. Intel Reset (FC01) sent in the bootloader is answered
+  by the transport itself (a Command Complete with status 0 queued as
+  it goes), as btusb does: the bootloader resets without answering.
+- `Reset` (Linux's hdev->reset, `btusb_intel_reset`): after a command
+  timed out, the platform's ACPI reset method (`_PRR`'s power resource
+  `_RST`, once until the next setup) if the Intel setup registered it
+  through `_DSM`, otherwise a reset of the USB device on its port
+  (`UsbResetDevice`), after which the endpoints restart and the whole
+  setup runs again (Linux re-probes).
+
+What arrives goes to the controller's receive ring (48 packets of up to
+2056 bytes, under a spin lock, filled at interrupt time); the
+controller's thread takes them. A suspend and resume marks the
+controller for setup again (the firmware is gone; Linux's btusb has no
+reset_resume, so a lost power means a new probe: the same full setup);
+unplugging marks it gone, and the thread ends and frees it. The log
+line:
+
+```
+[bluetooth] Port 1-5: Intel AX210 (8087:0032), events 81, ACL 82/02
+```
+
+## Intel firmware setup
+
+`IntelBluetooth.Setup` follows btintel's `btintel_setup_combined` step
+for step (the pure decisions in `IntelBluetooth.Rules`,
+`IntelBluetooth.Version`, `IntelBluetooth.SecureSend`; the download
+and boot with their recovery in `IntelBluetooth.Download`; ACPI in
+`IntelBluetooth.Platform`):
+
+1. HCI Reset first only for the broken-initial-credits or shutdown-LED
+   devices. Intel Read Version (FC05, parameter FFh, 2 s). Exactly ten
+   bytes with platform 37h is the legacy record: variants 0Bh, 0Ch,
+   11h-14h take the legacy bootloader setup (with the WBS and broken LE
+   coded PHY quirks and the MSFT opcode from 11h), 07h/08h (ROM parts)
+   are refused as unsupported here. Otherwise TLV: the parser refuses
+   an item shorter than its type (no item is required); the platform
+   must be 37h; 11h-14h read the legacy record again (FC05 without
+   parameter) and take the legacy bootloader setup; 17h-19h, 1Bh-1Fh,
+   22h the TLV one. Every Intel controller gets the strict duplicate
+   filter, simultaneous discovery and non-persistent diagnostics
+   quirks; MSFT opcode FC1Eh from variant 11h on.
+2. TLV (`btintel_set_dsm_reset_method` first): with `_PRR` on the
+   controller's ACPI node (the USB port's node under the xHCI
+   controller), `_DSM` (GUID AA10F4E0-81AC-4233-ABF6-3B2AC50E28D9)
+   function 1 with 160 (the WDISABLE2 delay; not for GaP's VSEC) and
+   function 3 with {01 00 type 00}. Then, all of btintel's flags
+   cleared:
+   - an operational image: the bootloader mode ends, BD_ADDR is checked
+     for Intel's default (then the controller is unconfigured); the file
+     is named and its build compared: the same build as the running one
+     ("Firmware already loaded") goes on to the event mask; another
+     build sends Intel Reset back to the bootloader (01 01 01 00) and
+     the setup fails (the next one downloads);
+   - the bootloader: no OTP address means no address of its own; the
+     file (`intel/ibt-<cnvi>-<cnvr>.sfi`, from variant 1Eh the loader
+     `-iml` in the bootloader and `-<firmware id>` after) must be at
+     least 644 bytes; its Write Boot Params (found walking the whole
+     file as commands from byte 0) gives the boot address, and a build
+     equal to the bootloader's minimum build means the firmware is
+     there already. Otherwise the CSS header version 00010000h, for
+     variant 17h on the ECDSA marker 06h and version 00020000h, the
+     RSA (engine 0) or ECDSA (engine 1) header, the payload from 644 or
+     964 in four-aligned runs of whole commands, each in Secure Send
+     (FC09) of at most 252 bytes, 10 s each; then 5 s for the bootloader's
+     result (vendor event 06h, four bytes; a non-zero result fails).
+     A failed send or a time-out sends the controller back to its
+     bootloader (FC01 01 01 01 00, then 150 ms).
+   - Intel Reset (FC01 00 01 00 01, the boot address; answered by the
+     transport), 5 s for the bootup event (02h, six bytes), else back
+     to the bootloader. Read Version again; DSBR (FC0A 00 00: BlazarI
+     loader step 1, GaP and BlazarU firmware on USB, ScP loader; Linux
+     never fills the value in); an intermediate loader gets the real
+     firmware the same way. Then the DDC (`.ddc`, each record
+     `len, id, value` in Intel Write DDC FC8B until one fails), the
+     offload use cases (FC86), SAR from `BRDS` (legacy DDC records
+     0131h-013Ch below BlazarI/FMP2, mutual 019Eh-01A3h and FE25 for
+     GaP/FMP2), PPAG from `PPAG` (domain 12h, mode & 3 in FE0B, not on
+     HrP2/JfP CNVr), Read Version once more; finally the Intel event
+     mask (FC52 87 0C 00 00 00 00 00 00) and the firmware sequencer's
+     status (FCB3), logged.
+3. Legacy bootloader: Read Boot Params (FC0D, exactly 23 bytes; limited
+   CCE refused), the file `intel/ibt-<variant>-<device revision>.sfi`
+   (0Bh/0Ch, no build check) or `ibt-<variant>-<hw revision>-<fw
+   revision>.sfi` (11h-14h), the RSA header and payload from 644, boot,
+   DDC, Read Version, event mask. An operational 0Bh/0Ch gets only the
+   event mask.
+
+Closing (Bluetooth off, before reopening after a hardware error): HCI
+Reset (10 s) and, for the shutdown-LED devices, Intel SW RF Kill
+(FC3F). A Hardware Error event: HCI Reset and the exception info
+(FC22 00, 13 bytes logged), then close and open without the vendor
+setup. Intel Set Diagnostics (FC43) is only for a user who turns
+diagnostics on in Linux and is not sent.
+
+Log lines (the Framework 16's AX210):
+
+```
+[bluetooth] Intel TyP (AX210): bootloader, CNVi 00000410 CNVr 00000410, variant 17, firmware intel/ibt-0041-0041.sfi
+[bluetooth] Found device firmware: intel/ibt-0041-0041.sfi
+[bluetooth] firmware file: boot address 100800h, firmware version 75-39.26
+[bluetooth] Waiting for firmware download to complete
+[bluetooth] Firmware loaded in N ms
+[bluetooth] Waiting for device to boot
+[bluetooth] Device booted in N ms
+[bluetooth] Found Intel DDC parameters: intel/ibt-0041-0041.ddc (N records)
+[bluetooth] Intel TyP (AX210): firmware running, CNVi ..., build ...
+[bluetooth] Fseq status: 00, executed ...
+```
+
+A failure is logged ("Intel setup failed: ...") and kept as the
+controller's message, which `bluetooth status` and the Control Panel
+show; the controller stays unusable until it is replugged or resumed.
+
+The firmware files: `scripts/bluetooth-firmware.list` (the AX210's
+`ibt-0041-0041`, the AX201's `ibt-0040-4150`/`ibt-0040-0041`, and a few
+of the same generations), fetched by `make bluetooth-firmware` into
+`~/Downloads/sources/linux-firmware` and copied to the system disk's
+`/lib/firmware/intel` with `LICENCE.ibt-firmware`; never committed.
+
+## HCI core
+
+`Bluetooth.Controller` holds a controller: the transport's routines,
+the vendor setup and shutdown, the receive ring, and two queues that
+keep to the controller's flow control.
+
+- Commands (up to 32 waiting): sent while the controller grants
+  command credits (Num_HCI_Command_Packets of Command Complete/Status);
+  one waits for its answer at a time where needed
+  (`RunControllerCommand`, used by the setup and the Intel steps), the
+  others are queued (`QueueCommand`). The command timer is Linux's: a
+  command not answered in 2 s is given up ("command XXXX tx timeout"),
+  one credit is given back and the transport resets the controller
+  (not for the initialization's own HCI Reset, which Linux sends with
+  the timer off).
+- ACL (48 fragments of up to 1024 bytes): fragments of each L2CAP frame
+  sized to the controller's buffers, sent while the controller has
+  buffers (ACL and LE credits, or shared ones when LE has none of its
+  own), counted per link and given back by Number Of Completed
+  Packets. A link that goes away gives its credits back.
+
+`Bluetooth.InitSequence` (pure) lists hci_sync's steps; for each it
+gives the command to send now, or none, from what the controller said
+so far (features pages 0-2, supported commands, LE features) and the
+host's settings (bluetoothd's defaults: SSP, LE and Secure Connections
+on, link security off, connectable; wideband speech on where the vendor
+setup says the controller has it); `AbsorbInitReply` takes the answers
+in as hci_event.c does (the host features bits written, max page, page
+scan values, erroneous data reporting, data lengths, MSFT features).
+`Bluetooth.ControllerSetup` runs them; a failed command ends the
+initialization, except the codec reads, MSFT and the writes of powering
+on that Linux ignores:
+
+- stage 1: Reset, Read Local Features, Read Local Version, Read BD_ADDR;
+- stage 2: Read Local Commands, Write SSP Mode 1 (or an empty EIR),
+  Write Inquiry Mode (2 with extended inquiry, 1 with RSSI), Read
+  Inquiry Response TX Power, Read Local Extended Features page 1;
+  BR/EDR: Read Buffer Size (SCO buffers too), Read Class of Device,
+  Read Local Name, Read Voice Setting, Read Number of Supported IAC,
+  Read Current IAC LAP, Write Connection Accept Timeout 7D00h; LE: LE
+  Read Local Features, LE Read Buffer Size (v2 with ISO), LE Read
+  Supported States;
+- stage 3: Set Event Mask (built from the features), Read Stored Link
+  Key, Write Default Link Policy (role switch, hold, sniff, park as the
+  features allow), Read Page Scan Activity, Read Default Erroneous Data
+  Reporting, Read Page Scan Type, extended features pages 2 up to the
+  max page; LE: LE Set Event Mask (from the LE features and commands),
+  the TX power reads, accept and resolving list size and clear, RPA
+  timeout 900 s, max and default data length, advertising sets, Write
+  LE Host Supported, LE Set Host Feature (CIS);
+- stage 4: Delete Stored Link Key, Set Event Mask Page 2, Read Local
+  Codecs (v2 or v1) and their capabilities, Read Local Pairing Options,
+  Get MWS Transport Configuration, Read Sync Train Parameters, Write
+  Secure Connections Host Support, Write Default Erroneous Data
+  Reporting (on for wideband speech); LE: LE Write Suggested Default
+  Data Length (the controller's maxima), LE Set Default PHY (1M, 2M,
+  coded unless the quirk);
+- MSFT: Read Supported Features (FC1E 00), and the advertisement filter
+  on (FC1E 05 01) if it monitors;
+- powering on: SSP and SC, LE host support, LE address resolution, page
+  scan activity 0800h/0012h and type standard, scan enable, class of
+  device (computer, laptop, with the capturing and audio service
+  classes), the local name "FreePascalOS" and the EIR (name, TX power,
+  service UUIDs), each only if it differs.
+
+A controller left with Intel's default address is unconfigured, as in
+Linux: Reset, Read Local Version, Read BD_ADDR and no more. Turning
+Bluetooth off disconnects every link (reason 15h, remote power off),
+waits up to 2 s for them, then closes the controller; turning it on
+opens it again (the stages and powering on, no vendor setup). The line
+that says it is ready:
+
+```
+[bluetooth] ready: address 8C:F8:C5:xx:xx:xx, HCI version 0Ch, manufacturer 2, subversion ..., ACL 1021x4, LE 251x..., SCO 120x6, MSFT extension   (the numbers vary)
+```
+
+`Bluetooth.Events` takes each event: command answers, inquiry results
+(with RSSI, extended inquiry response), remote names, connection
+requests (accepted from paired devices, or from any while
+discoverable), connection complete/disconnection, the pairing events,
+encryption changes, LE meta events (advertising reports, connection
+complete and enhanced connection complete, which the event mask asks
+for where the controller has LL privacy or extended advertising, long
+term key requests, the controller's P-256 key and DH key), and a
+hardware error (the vendor's part, then close and open).
+
+## Voice links and the hands-free audio gateway
+
+A headset's microphone is a sound input (`/dev/audioinN`, registered
+when the Bluetooth stack starts): while something records from it, the
+headset's voice link is open and what it sends arrives at 48 kHz
+stereo. Our side is the Hands-Free Profile 1.7's audio gateway (the
+phone's role), the role whose links carry the headset's microphone;
+the Headset Profile's gateway is the fallback for headsets without HFP.
+There are no calls: the link carries the microphone (and our silence)
+for recording.
+
+- **Profile connection** (`Bluetooth.HandsFree`): connecting an audio
+  device looks up its hands-free record (SDP, class 111Eh, its RFCOMM
+  channel and features; 1108h for the headset profile) and opens an
+  RFCOMM channel to it; a headset may instead open one to our gateway
+  record (`Bluetooth.SdpServer`: classes 111Fh and 1203h, HFP 1.7 on
+  RFCOMM channel 1, network 0, supported features with wideband speech
+  when the controller has it). If both happen, theirs is kept.
+- **RFCOMM** (`Bluetooth.Rfcomm`, frames in `Bluetooth.RfcommFrames`):
+  the session on L2CAP PSM 3 (SABM/UA on DLCI 0), PN with Linux's
+  defaults (frame 127, credit based flow control with 7 credits,
+  priority 7), SABM/UA for the channel, MSC both ways (RTC, RTR, DV),
+  RPN/RLS/Test/flow control answered, NSC for the rest, DISC/DM; the
+  direction bit and C/R as Linux's core.c; more credits given when two
+  or fewer are left.
+- **AT dialogue** (`Bluetooth.HandsFreeAt`, pure): AT+BRSF (our
+  features: codec negotiation when wideband speech is possible),
+  AT+BAC, AT+CIND=?/? (service, call, callsetup, callheld, signal,
+  roam, battchg), AT+CMER (the service level connection is up; no
+  three-way calling), AT+CHLD=?, AT+BIND, then +BCS/AT+BCS for the codec
+  (mSBC when both have it, else CVSD), AT+BCC, AT+VGS/VGM, AT+CKPD (the
+  headset profile's button), the harmless ones answered OK; AT+NREC,
+  calls and voice recognition ERROR.
+- **Voice link** (`Bluetooth.Sco`, rules in `Bluetooth.ScoRules`, both
+  as Linux's hci_conn.c/hci_event.c/sco.c): Enhanced Setup Synchronous
+  Connection (043Dh) when the controller lists it, else Setup
+  Synchronous Connection (0428h); parameter tables esco_param_cvsd (S3,
+  S2, S1, D1, D0) with an eSCO capable headset, sco_param_cvsd (D1, D0)
+  without, esco_param_msbc (T2, T1) for mSBC, entries needing 2-EV3
+  skipped when the headset has no EDR eSCO 2M (read with Read Remote
+  Features when the link came up), the next entry after the statuses
+  Linux retries (0Dh, 10h, 11h, 1Ah, 1Ch, 1Eh, 1Fh, 20h); transparent
+  data for mSBC (coding format 03h, 60-byte frames), CVSD in the air
+  with 16-bit PCM to the host otherwise. A headset's own request is
+  accepted with sco_conn_defer_accept's values once the service level
+  connection is up, rejected (0Fh) otherwise. A failed mSBC link is
+  negotiated again as CVSD.
+- **USB** (`Drivers.BluetoothUsbSco`, rules in
+  `Drivers.BluetoothUsbIsochronous`, as btusb): the isochronous
+  interface's alternate setting from the links (CVSD with 16-bit
+  samples 2, 4, 5 for one, two, three links; transparent alternate 6,
+  else 1); SET_INTERFACE, then its isochronous IN and OUT endpoints as
+  two xHCI streams. IN: twenty frames queued, SCO packets put together
+  from them, a header with no link's handle dropping the rest of the
+  frame. OUT: a packet in frames of the endpoint's size, or on
+  alternate 6 after six or seven empty frames in turn (7.5 ms).
+- **Speech** (`Bluetooth.SpeechStream`, `Bluetooth.MsbcDecoder`, the
+  mSBC mode of `Bluetooth.Sbc`): mSBC frames (AD 00 00 header, 57
+  bytes, 16 kHz) inside the H2 header (01h, 08h/38h/C8h/F8h) found
+  however the SCO packets cut them, decoded in integers; CVSD links
+  carry 16-bit samples at 8 kHz; both brought to 48 kHz by linear
+  interpolation. Each SCO packet received is answered by one of the
+  same length (encoded silence), the pacing a phone gives.
+
+Log lines (a headset recorded from):
+
+```
+[bluetooth] hands-free 'Headset': service level connection up, CVSD and mSBC
+[bluetooth] Port 1-10: SCO on isochronous alternate setting 6
+[bluetooth] eSCO link up, air mode 0003
+[bluetooth] hands-free 'Headset': microphone on, mSBC (16 kHz)
+[bluetooth] hands-free 'Headset': microphone off
+```
+
+Differences from Linux kept on purpose: the gateway is ours (in Linux
+it is PipeWire's or oFono's in user space, over the same kernel
+socket rules); the outgoing packets are silence (nothing plays to the
+headset over the voice link; A2DP plays); no wideband speech over
+alternate 3 (Realtek only in Linux); no synchronous flow control
+(Linux's default too).
+
+## Linux parity audit (Intel over USB, HCI init)
+
+Compared value by value with Linux 6.18's btusb.c, btintel.c,
+hci_sync.c, hci_event.c, hci_codec.c and msft.c; the host tests
+(`BluetoothTest.IntelRules`, `BluetoothTest.InitPlan`) encode Linux's
+rules for the AX210 (8087:0032, TLV variant 17h) and the AX201
+(8087:0026, TLV variant 19h, CNVr HrP2).
+
+| Area | Before | Linux, and now |
+|---|---|---|
+| USB match | Intel ids bypassed the class check; 0037/0039/0040/07DC/0A2A/0A2B/0AA7 missing | btusb's table: class match first, Intel ids with flags, other Intel Bluetooth interfaces ignored |
+| Intel quirk flags | none | broken initial credits / shutdown LED (initial HCI Reset, FC3F at shutdown), no WBS; cleared by the TLV setup as btintel does |
+| Bulk IN size | 1024 | 1028 (HCI_MAX_FRAME_SIZE) |
+| FC01 in bootloader | sent, no answer awaited | transport injects Command Complete (status 0) |
+| Read Version routing | any TLV, variants unchecked | platform 37h; 11h-14h via the legacy record; supported variant list; legacy 0Bh/0Ch, 11h-14h; ROM parts refused |
+| TLV parsing | CNV items required; no minimum lengths | an item shorter than its type fails; no item required; FW_ID (50h), git SHA (32h) |
+| File names | no IML, no firmware id, no 0Bh/0Ch | `-iml` loader, `-<fw id>`, `ibt-<variant>-<devrev>` |
+| Boot Params (legacy) | 23 bytes or more | exactly 23 |
+| Write Boot Params search | from the payload | from byte 0 of the file |
+| Already loaded | not checked | build equal to the minimum (bootloader) or running build: no download |
+| Operational with another build | DDC applied | Intel Reset to bootloader, setup fails |
+| Operational start | DDC + event mask | event mask only |
+| Variants 15h/16h | planned | nothing to send (refused) |
+| Recovery | none | reset to bootloader (01 01 01 00, 150 ms) on send/boot failures and time-outs |
+| Vendor events | taken at any time, any length | only in bootloader mode; bootup 6 bytes, result 4 bytes |
+| Secure Send / Reset waits | 2 s | 10 s (HCI_INIT_TIMEOUT) bounded by the 2 s command timer |
+| DSBR | absent | FC0A 00 00 for BlazarI/GaP/BlazarU/ScP as Linux |
+| IML | refused | second download and boot |
+| Offload use cases | absent | FC86 |
+| SAR (BRDS) | absent | legacy DDC records or mutual SAR + FE25 |
+| PPAG | absent | FE0B with mode & 3, domain 12h |
+| DSM reset method | absent | `_DSM` 1 (160 ms) and 3, `_PRR`/`_RST` used by the reset |
+| Version after setup | only on download | Read Version again, then event mask; Fseq status (FCB3) |
+| DDC records | stopped on a record shorter than 2 | each `fw[0]+1` bytes, stop only on a failed command |
+| Default BD_ADDR | not checked | 00:03:19:9E:8B:00 or empty OTP: unconfigured |
+| Command time-out | 10 s, "going on" | 2 s timer, transport reset (ACPI or USB reset) |
+| Hardware error | full setup again | Reset + FC22 exception info, close, open without vendor setup |
+| Power off/on | scan enable only | disconnect (15h), close (HCI Reset, FC3F), open (stages + power on) |
+| Init order | Reset, Version, Features, ... | Reset, Features, Version, BD_ADDR, then stages 2-4 |
+| Commands sent | fixed list, some unlisted | each only if listed in Supported Commands / features |
+| Event masks | fixed | built from features and commands (BR/EDR, LE-only, LE, page 2) |
+| Link policy | 0005h fixed | from role switch/hold/sniff/park features |
+| Page Timeout | written (2000h) | not written |
+| Missing reads/writes | many | voice setting, IAC, CA timeout, stored link keys, page scan, err data reporting, codecs, pairing opts, MWS, sync train, RPA timeout, lists, data lengths, PHYs, host feature, MSFT |
+| Powering on | unconditional writes | only where they differ (SSP/SC, LE host, scan, class), address resolution, name, EIR |
+| LE connection events | legacy only | LE Enhanced Connection Complete handled |
+| Remote features | not read | Read Remote Supported Features on each ACL link (hci_conn_complete_evt) |
+| Voice links | refused; SCO interface only claimed | sco.c/hci_conn.c setup, accept and retry rules; btusb's alternate settings and isochronous framing |
+
+Kept different, on purpose: the Intel ROM parts (variants 07h/08h,
+Wilkins/Stone Peak) are not supported; diagnostics (FC43) are never
+turned on (Linux only on a user's request); one bulk IN and one
+interrupt transfer stay queued where btusb keeps two; extended scanning
+and advertising (Linux's choice where the controller has them) are not
+used, the legacy LE scan commands are; the UEFI DSBR variable is not
+read (Linux reads it and sends 0 regardless); a DDC record running past
+the end of the file stops the load (Linux reads past the end).
+
+## L2CAP
+
+`Bluetooth.Connections` keeps the links (8 at most: an ACL handle, the
+peer, BR/EDR or LE, its role, encryption) and puts each L2CAP frame
+together from its ACL fragments (`Bluetooth.AclReassembly`, up to 2048
+bytes). Frames for the signalling channel (1 on BR/EDR, 5 on LE), SMP
+(6 on LE), ATT (4) and the dynamic channels go
+to their owners.
+
+`Bluetooth.L2cap` holds the dynamic channels (24): connection request
+and response (with "pending, authentication" while a link is being
+secured: a channel to a PSM that needs security waits for
+encryption), configuration both ways (our MTU 1024, basic mode only;
+an option of retransmission or streaming mode is refused with "unacceptable
+parameters", an unknown non-hint option with "unknown options"),
+disconnection, information requests (extended features: fixed
+channels; fixed channels: the signalling channel alone), echo, and the LE connection parameter update (accepted
+when within range). A channel that does not come up in 15 s is closed.
+The servers: SDP (PSM 1), HID control and interrupt (11h, 13h; from
+paired devices only), AVDTP (19h).
+
+## Pairing and bonds
+
+BR/EDR (`Bluetooth.Pairing`): the link is authenticated when a profile
+needs it (HID, A2DP) and then encrypted. Secure Simple Pairing with
+our IO capability DisplayYesNo:
+
+- numeric comparison: the six digits go to the Bluetooth service as a
+  Confirm event; the user's yes or no answers User Confirmation Request
+  Reply/Negative Reply. A device with no input or output (headphones,
+  a mouse) pairs "just works": the service still asks "Pair with X?"
+  (Flags JustWorks) for a pairing the device began, and says yes by
+  itself for one the user began.
+- passkey entry: a keyboard shows nothing and types; we show the
+  passkey (PasskeyDisplay); or the device shows one and the user types
+  it here (PasskeyRequest).
+- legacy PIN (devices before 2.1): PinRequest, answered with the PIN.
+
+A Link Key Notification is a bond: it goes to the service as
+KeyCreated (with the device's name and class) and the service writes
+it to `/etc/bluetooth/devices`. A Link Key Request is answered from the
+bonds the service gave back (`ControlBluetoothLoadKey`) or refused
+(Link Key Request Negative Reply: the device pairs again).
+
+LE (`Bluetooth.Smp`): pairing request with Secure Connections, bonding
+and MITM asked for, our IO capability KeyboardDisplay, keys distributed
+both ways (encryption and identity keys). Secure Connections: the
+controller makes the P-256 key pair and the DH key (LE Read Local
+P-256 Public Key, LE Generate DHKey); just works, numeric comparison
+(g2) and passkey entry (20 rounds of f4); f5 for the keys, f6 for the
+checks; the link encrypted with the LTK. Legacy pairing (c1, s1) with
+just works and passkey, the key distribution (LTK with EDIV and Rand,
+IRK, identity address) stored. A device that uses a resolvable private
+address is found again by its IRK (ah). 30 s without an answer ends a
+pairing.
+
+Paired devices that connect again: BR/EDR with the stored link key,
+LE with LE Start Encryption from the stored LTK. A link key the
+device no longer has (encryption fails with "key missing") is
+forgotten, so the next connection pairs again. How pairing
+ends goes to the service as PairingDone (status 0 or the HCI/SMP
+reason), and in the log:
+
+```
+[bluetooth] 8C:F8:C5:xx:xx:xx: bonded, link key type 7
+[bluetooth] F1:23:xx:xx:xx:xx: bonded (LE)
+[bluetooth] LE pairing failed, reason 4
+```
+
+## SDP
+
+`Bluetooth.SdpElements` (pure) reads and writes data elements, builds
+Service Search Attribute requests, parses the answers with their
+continuation states, finds the HID report descriptor (attribute 0206h)
+and answers requests to our own records. Our one record: the audio
+source (A2DP 1.3, AVDTP 1.3, L2CAP PSM 19h), handle 00010001h, so
+that headphones can connect back. Long answers are cut into parts
+named by a continuation state (the byte offset).
+
+`Bluetooth.Sdp` serves PSM 1 and asks a HID device for its record (its
+report descriptor) the first time it connects; the descriptor is kept
+with the device (and in its bond, so a reconnection does not ask).
+
+## HID over BR/EDR and HOGP
+
+`Bluetooth.HidHost` opens the control (11h) and interrupt (13h)
+channels to a paired HID device (or accepts them from it), with the
+report descriptor from SDP, and hands its input reports (DATA|INPUT,
+A1h) to `Bluetooth.HidInput`. Output reports (keyboard lights) go back
+as SET_REPORT on the control channel.
+
+`Bluetooth.Gatt` is the ATT client for LE devices (HID over GATT):
+Exchange MTU, then the primary services (Read By Group Type), the HID
+service's characteristics (Read By Type) and descriptors (Find
+Information), the Report Map (Read and Read Blob), each Report's
+Report Reference descriptor (its id and type), and finally notifications on
+(Client Characteristic Configuration written 0001h) for the input
+reports. Notifications go to `Bluetooth.HidInput` with their report id
+put in front when the map uses ids; output reports go as Write
+Command. Its small server answers the peer's MTU exchange and
+discovery with "attribute not found" (we offer no services) so that
+devices that look are not kept waiting. The discovery runs on every
+connection (no attribute cache yet).
+
+`Bluetooth.HidInput` uses the same parts as USB HID: the report
+descriptor is parsed (`Drivers.HidReports`), and a device with a
+keyboard becomes a keyboard (`Drivers.UsbKeyboard`, with its lights
+written back), with a pointer a mouse (`Drivers.UsbPointer`), with
+consumer or system controls the control keys (`Drivers.UsbControlKeys`),
+and a gamepad goes to the game controllers' stack
+(`Drivers.GamepadProtocols`, bus GamepadBusBluetooth) through its host
+(`Drivers.GamepadHosts`), which can send it output and feature reports.
+Log:
+
+```
+[bluetooth] HID 'Keyboard K380' connected: keyboard, control keys
+[bluetooth] HOGP 'MX Master 3': 4 reports, map 1043 bytes: pointer, control keys
+```
+
+## A2DP source
+
+`Bluetooth.Audio` registers a sound output of kind Bluetooth
+(`Io.AudioOutput`, `AudioOutputKindBluetooth`) when the first
+controller probes (the mixer thread starts only when there are outputs
+at boot). The output is silent (its periods dropped, the position kept
+moving) until a sink streams.
+
+- AVDTP (signalling channel on PSM 19h, as initiator or acceptor):
+  Discover, Get Capabilities (or Get All Capabilities), Set
+  Configuration, Open, then a second channel for the media, Start;
+  Suspend, Close and Abort the other way. `Bluetooth.A2dpCodec`
+  (pure) parses the stream end points and capabilities and chooses
+  SBC: 48 kHz (the mixer's rate; a sink without 48 kHz is refused, as
+  there is no resampling), joint stereo, then stereo, then dual
+  channel, 16 blocks, 8 subbands, loudness allocation, the bitpool
+  the sink allows up to 53 (high quality, 328 kbit/s).
+- The media: the output's ring is read at the clock's pace (1024
+  frames a period), encoded (`Bluetooth.Sbc`, 128-sample frames) and
+  sent as RTP packets (version 2, payload type 96, sequence, timestamp
+  in samples) with the SBC header (frame count), as many frames as the
+  channel's MTU takes (at most 15). When the ACL queue is short of room
+  (8 slots or fewer), a packet is dropped rather than letting the sound
+  fall behind.
+- While a device streams, the Bluetooth service makes the Bluetooth
+  output the default one (`ControlAudioSetDefaultOutput`) and gives the
+  default back when it stops.
+
+```
+[bluetooth] A2DP 'WH-1000XM4': SBC 48000 Hz joint stereo, 16 blocks, 8 subbands, bitpool 53, 119-byte frames, 7 a packet
+```
+
+The SBC encoder: polyphase analysis filter (the specification's
+prototype filter, fixed point), scale factors, bit allocation
+(loudness and SNR), joint stereo decided per subband, quantization and
+the frame's CRC-8. Checked by `make bluetooth-sbc-check` against
+ffmpeg's decoder and sbcinfo (from the host when they are there):
+37.7 dB SNR for a 48 kHz joint stereo sweep at bitpool 53.
+
+## The Bluetooth service and its clients
+
+`/dev/bluetooth` (`Bluetooth.Device`) is root's (rw-------) and one open
+at a time: the Bluetooth service (`userland/system/bluetoothservice`,
+started by `/etc/services/bluetooth.service`) holds it. Reads return
+`TAbiBluetoothEvent` records (state, device found, scan finished,
+pairing questions and their end, keys, connections, profiles); the
+handle is ready while events wait. The controls (Abi.Bluetooth.inc):
+state, power, scan (seconds), discoverable, the devices, pair,
+connect, disconnect, remove, answer, load key.
+
+The service:
+
+- reads `/etc/bluetooth/devices` (root only: the folder rwx------, the
+  file rw-------; a line "power on|off" and a line "bond <hex>" per
+  device, the `TAbiBluetoothKey` record) and gives every bond to the
+  kernel each time a controller comes up; turns Bluetooth off again if
+  it was left off;
+- keeps each new key (KeyCreated), merged with what the device had
+  (a link key and an LE key of the same device are one bond);
+- follows the pairing questions: the one waiting goes in every reply,
+  with the process that asked to pair with that device (AskedBy),
+  which answers it; a question from a device that began (AskedBy 0) is
+  the taskbar's;
+- routes sound to the Bluetooth output while a device plays;
+- serves the port "bluetooth" (`Sys.BluetoothService`): status, power,
+  scan, discoverable, pair, connect, disconnect, answer, remove. As with
+  the wireless service, anyone at the machine may do all but remove a
+  device, which needs root or an administrator's password (root's, or
+  the user's own if in "wheel"; a wrong one waits 1.5 s and is logged
+  to the security channel).
+
+With no adapter it serves requests anyway and looks for
+`/dev/bluetooth` again every 5 s (a USB adapter plugged later).
+
+The clients:
+
+- `bluetooth` (`userland/commands/networking/bluetooth.pas`): status,
+  on/off, scan, devices, pair (answers the questions on the terminal),
+  connect, disconnect, remove (asks for the administrator's password),
+  visible on/off; a device by address or the start of its name.
+- The Control Panel's Bluetooth page (`ControlPanel.BluetoothPage`):
+  the switches, the devices with kind, state and signal, Pair, Connect,
+  Disconnect and Remove; the questions of a pairing started there in
+  dialogs (`SystemPanels.BluetoothPairing`: Yes/No for the digits, a
+  box for a passkey or PIN).
+- The taskbar's Bluetooth icon (`Desktop.BluetoothIndicator`: off, on,
+  connected; the tooltip names the connected devices), the list it
+  opens (`Desktop.BluetoothPopup`: on/off, the devices, Pair, Connect or
+  Disconnect, Look for devices, the settings), and the questions of
+  pairings started there or by a device, with a balloon when one
+  started there ends.
+
+## Bluetooth tests and what is not done
+
+Host tests (`make bluetooth-test`, tools/BluetoothTest, range checks
+on): HCI command and event packets, ACL reassembly, L2CAP signalling
+(commands, configuration options), SDP (requests, a HID record, our
+record whole and in 16-byte parts with continuation states),
+advertising and EIR data, the A2DP codec choice and media header, the
+SMP functions against the specification's sample data (c1, s1, f4, f5,
+f6, g2, ah), the Intel version parsing and firmware names for both
+laptops, the Secure Send fragmenting of the real firmware files when
+`~/Downloads/sources/linux-firmware` has them, and the SBC encoder (frame
+lengths and round trips through its own decoder at 48 and 44.1 kHz,
+4 and 8 subbands, mono and stereo), Linux's Intel rules for the AX210
+and AX201 (USB table and flags, routing, names, builds, DSBR, PPAG, SAR,
+DSM payloads, Intel Reset bytes, event mask, vendor event lengths) and
+hci_sync's command sequence against a made-up controller (order,
+values, nothing unlisted), and the voice links: RFCOMM frames (FCS of
+the TS 07.10 examples, credits, PN), the hands-free AT dialogue, our
+gateway record, Linux's eSCO tables and command bytes, btusb's
+alternate settings, SCO reassembly and transmit frames, mSBC (a round
+trip through our decoder at about 38 dB), the H2 stream and the
+resampling.
+
+No emulator has a Bluetooth controller (QEMU dropped its usb-bt-dongle),
+so the stack itself runs only on real machines: the log lines above
+are what to look for on the Framework 16 (AX210, 8087:0032 on port 1-5)
+and the GE76 (AX201 as 8087:0026, `ibt-0040-4150`).
+
+Left for later:
+
+- calls over the hands-free profile (the gateway only records), our
+  audio to the headset over the voice link, HFP's HF indicators and
+  echo cancelling;
+- file transfer (OBEX), AVRCP (media keys, absolute volume), PAN;
+- resampling for sinks without 48 kHz, AAC and other codecs;
+- the peripheral role and advertising (our GATT server is a stub);
+- a GATT attribute cache (HOGP discovers on every connection);
+- the PlayStation controllers' Bluetooth report modes (their USB
+  modes work);
+- Intel's ROM parts (variants 07h/08h), other vendors' firmware setup
+  (Realtek, MediaTek), more than one controller.

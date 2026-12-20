@@ -132,6 +132,7 @@ uses
   ControlPanel.SoundPage,
   ControlPanel.DateTimePage,
   ControlPanel.NetworkPage,
+  ControlPanel.BluetoothPage,
   ControlPanel.UsersPage,
   ControlPanel.LockPage,
   ControlPanel.AppearancePage,
@@ -266,6 +267,7 @@ begin
   AddPage(TSoundPage.CreatePage(FPageArea, Self, 'Sound'));
   AddPage(TDateTimePage.CreatePage(FPageArea, Self, 'Date and Time'));
   AddPage(TNetworkPage.CreatePage(FPageArea, Self, 'Network'));
+  AddPage(TBluetoothPage.CreatePage(FPageArea, Self, 'Bluetooth'));
   AddPage(TUsersPage.CreatePage(FPageArea, Self, 'Users'));
   AddPage(TLockPage.CreatePage(FPageArea, Self, 'Screen Lock'));
   AddPage(TAppearancePage.CreatePage(FPageArea, Self, 'Appearance'));

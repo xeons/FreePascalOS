@@ -134,7 +134,8 @@ uses
   Sys.InterfaceText,
   Sys.HostLookup,
   Sys.Wireless,
-  Sys.WirelessService;
+  Sys.WirelessService,
+  Sys.BluetoothService;
 
 implementation
 

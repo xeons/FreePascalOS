@@ -112,6 +112,7 @@ uses
   Drivers.Bcm2712Dma,
   Drivers.HdmiAudio,
   Drivers.UsbAudio,
+  Drivers.BluetoothUsb,
   Drivers.UsbVideo,
   Drivers.E1000,
   Drivers.Rtl8139,
@@ -324,6 +325,7 @@ begin
   RegisterUsbGamepadDriver;
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;
+  RegisterUsbBluetoothDriver;
   RegisterUsbVideoDriver;
   InitializeXhciControllers;
   { After NVMe and xHCI, whose drivers take what a PCIe tunnel brings;

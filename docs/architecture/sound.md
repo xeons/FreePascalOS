@@ -95,6 +95,12 @@ device names.
 
 ### ACP 6.3 digital microphones
 
+A Bluetooth headset's microphone is an input too (registered when a
+Bluetooth controller is found, after the built-in ones): recording from
+it opens the headset's voice link (hands-free profile, mSBC or CVSD) and
+fills it at 48 kHz; see "Voice links and the hands-free audio gateway"
+in [bluetooth.md](bluetooth.md).
+
 AMD's Ryzen 7040 laptops (the Framework Laptop 16) wire their
 microphones not to the HD Audio codec but to the audio coprocessor's
 PDM interface: ACP 6.3, PCI 1022:15E2 revision 63h.

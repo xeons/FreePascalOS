@@ -2358,6 +2358,8 @@ const
   AudioOutputKindAc97 = 2;
   AudioOutputKindUsb = 3;
   AudioOutputKindHdmi = 4;
+  { Bluetooth headphones and speakers (A2DP). }
+  AudioOutputKindBluetooth = 5;
 
   { The displays (/dev/display, then /dev/display1, /dev/display2...: the
     first is the one the firmware showed the boot on). Opening one takes
@@ -4378,4 +4380,5 @@ const
 {$include Abi.Disks.inc}
 {$include Abi.KeyboardLayouts.inc}
 {$include Abi.Touchpads.inc}
+{$include Abi.Bluetooth.inc}
 {$include Abi.Cameras.inc}

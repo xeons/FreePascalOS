@@ -134,6 +134,7 @@ uses
   Kernel.Mutex,
   Kernel.Events,
   Io.Dma,
+  Io.Pci,
   Drivers.UsbDescriptors,
   Drivers.UsbTopology,
   Drivers.XhciTrbs,
@@ -149,6 +150,9 @@ const
 
   { Interrupt IN endpoints read over and over, per device. }
   MaximumInterruptPipes = 8;
+  { One isochronous OUT and one IN stream a device (a Bluetooth
+    controller's SCO audio goes both ways at once). }
+  MaximumIsochronousStreams = 2;
   { Resume and removal handlers per device (one per class driver of an
     interface, at most). }
   MaximumDeviceHandlers = 8;
@@ -272,10 +276,10 @@ type
       the count goes up under the event lock). }
     InterruptPipes: array[0..MaximumInterruptPipes - 1] of TUsbInterruptPipe;
     InterruptPipeCount: Integer;
-    { An isochronous stream (OUT or IN): its endpoint context (0 if
-      none). }
-    IsochronousContext: LongWord;
-    Isochronous: TIsochronousStream;
+    { The isochronous streams (at most one OUT and one IN): each one's
+      endpoint context (0 if none). }
+    IsochronousContexts: array[0..MaximumIsochronousStreams - 1] of LongWord;
+    Isochronous: array[0..MaximumIsochronousStreams - 1] of TIsochronousStream;
     { The default control endpoint's packet size. }
     ControlPacketSize: Word;
     { What suspend to RAM needs to set the device up again: the
@@ -308,14 +312,25 @@ function UsbControlTransfer(Device: PUsbDevice; RequestType, Request: Byte; Valu
   False if either is not a valid endpoint or already open. }
 function UsbOpenBulkEndpoints(Device: PUsbDevice; InAddress, OutAddress: Byte;
   InMaximumPacket, OutMaximumPacket: Word): Boolean;
+{ Makes the bulk OUT endpoint Address alone usable (its IN partner read
+  by UsbStartBulkIn). }
+function UsbOpenBulkOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word): Boolean;
 { Starts reading the interrupt IN endpoint Address (Interval as in its
   endpoint descriptor) over and over; Handler gets every report. Each
   interface may have its own (up to MaximumInterruptPipes a device). }
 function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
+{ Starts reading the bulk IN endpoint Address over and over, as an
+  interrupt pipe is read: each transfer of up to Length bytes (at most
+  a page; it ends early at a short packet) goes to Handler. For a class
+  driver whose device sends on a bulk endpoint whenever it likes (a
+  Bluetooth controller's ACL data). Counts among the device's
+  MaximumInterruptPipes. }
+function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
+  Handler: TUsbReportHandler; Context: Pointer): Boolean;
 { Makes the isochronous OUT endpoint Address (Interval as in its
-  endpoint descriptor) usable for a stream fed by Routines. One per
-  device. }
+  endpoint descriptor) usable for a stream fed by Routines. One OUT
+  stream per device. }
 function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 { Makes the isochronous IN endpoint Address usable for a stream whose
@@ -324,11 +339,11 @@ function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket:
   (bits 11-12: a high speed endpoint's extra transactions), which tells
   apart alternate settings of the same endpoint. Up to Limit packets
   are kept queued; every InterruptEvery'th interrupts. False if the
-  controller refuses it (not enough bandwidth, say). One stream per
-  device. }
+  controller refuses it (not enough bandwidth, say). One IN and one OUT
+  stream per device. }
 function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
   Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
-{ Closes the device's isochronous stream: the endpoint stopped, every
+{ Closes the device's isochronous streams: each endpoint stopped, every
   packet in flight finished as stopped, the endpoint dropped from the
   device's context and its ring freed. Waits for commands: not at
   dispatch level. }
@@ -346,6 +361,9 @@ procedure UsbAddResumeHandler(Device: PUsbDevice; Handler: TUsbResumeHandler; Co
 procedure UsbAddRemovalHandler(Device: PUsbDevice; Handler: TUsbRemovalHandler; Context: Pointer);
 { How many controllers run (the port watcher is needed if any). }
 function XhciControllerCount: Integer;
+{ The PCI function of the device's controller (nil for one that is not
+  on PCI): where its ACPI companion is found. }
+function UsbControllerPci(Device: PUsbDevice): PPciDevice;
 
 { For the hub driver (Drivers.UsbHubs). Sets up the device of speed
   Speed on port Port of the hub Hub (the port reset): a slot, its
@@ -428,7 +446,6 @@ uses
   Kernel.Threads,
   Kernel.Scheduler,
   Kernel.Clock,
-  Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.PciHotplug,
@@ -823,6 +840,7 @@ var
   Slot: LongWord;
   Device: PUsbDevice;
   Pipe: ^TUsbInterruptPipe;
+  Stream: Integer;
 begin
   case TrbType(Event) of
     TrbTypeCommandCompletionEvent:
@@ -847,13 +865,14 @@ begin
           HandleInterruptReport(Controller, Device, Pipe^, Event);
           Exit;
         end;
-        if (Device^.IsochronousContext <> 0) and
-           (((Event.Control shr 16) and $1F) = Device^.IsochronousContext) then
-        begin
-          if IsochronousEventArrived(Device^.Isochronous, Event) then
-            RingDoorbell(Device, Device^.IsochronousContext);
-          Exit;
-        end;
+        for Stream := 0 to MaximumIsochronousStreams - 1 do
+          if (Device^.IsochronousContexts[Stream] <> 0) and
+             (((Event.Control shr 16) and $1F) = Device^.IsochronousContexts[Stream]) then
+          begin
+            if IsochronousEventArrived(Device^.Isochronous[Stream], Event) then
+              RingDoorbell(Device, Device^.IsochronousContexts[Stream]);
+            Exit;
+          end;
         { Only an event for a TRB of the transfer waited for counts (a
           second event of a transfer, after a short packet, or one of a
           transfer given up, names TRBs no longer pending). }
@@ -1096,7 +1115,8 @@ begin
     Controller^.Devices[Device^.SlotId] := nil;
   for Index := 0 to Device^.InterruptPipeCount - 1 do
     Device^.InterruptPipes[Index].Trb := 0;
-  Device^.Isochronous.Streaming := False;
+  for Index := 0 to MaximumIsochronousStreams - 1 do
+    Device^.Isochronous[Index].Streaming := False;
   if Device^.Pending.Count > 0 then
   begin
     Device^.EventCode := CompletionDeviceGone;
@@ -1559,6 +1579,11 @@ begin
     ConfigureEndpoint(Device, OutAddress, XhciEndpointBulkOut, OutMaximumPacket, 0);
 end;
 
+function UsbOpenBulkOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word): Boolean;
+begin
+  Result := ((Address and $80) = 0) and ConfigureEndpoint(Device, Address, XhciEndpointBulkOut, MaximumPacket, 0);
+end;
+
 function UsbOpenInterruptOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte): Boolean;
 begin
   Result := ((Address and $80) = 0) and (MaximumPacket <= 1024) and
@@ -1629,6 +1654,44 @@ begin
   Result := True;
 end;
 
+function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
+  Handler: TUsbReportHandler; Context: Pointer): Boolean;
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Pipe: ^TUsbInterruptPipe;
+  ContextIndex: LongWord;
+begin
+  Controller := PXhciController(Device^.Controller);
+  if (Device^.InterruptPipeCount = MaximumInterruptPipes) or ((Address and $80) = 0) or
+     not EndpointContextIndex(Address, ContextIndex) or HasInterruptPipe(Device, ContextIndex) or
+     (MaximumPacket = 0) or (Length = 0) or (Length > PageSize) then
+    Exit(False);
+  Pipe := @Device^.InterruptPipes[Device^.InterruptPipeCount];
+  if not AllocateDmaBuffer(Controller^.Dma, PageSize, DmaShared, Pipe^.BufferDma) then
+    Exit(False);
+  Pipe^.Buffer := Pipe^.BufferDma.Address;
+  Pipe^.BufferBusAddress := Pipe^.BufferDma.DeviceAddress;
+  if not ConfigureEndpoint(Device, Address, XhciEndpointBulkIn, MaximumPacket, 0) then
+  begin
+    FreeDmaBuffer(Pipe^.BufferDma);
+    Pipe^.Buffer := nil;
+    Exit(False);
+  end;
+  Pipe^.ContextIndex := ContextIndex;
+  Pipe^.Length := Length;
+  Pipe^.Handler := Handler;
+  Pipe^.HandlerContext := Context;
+  Pipe^.Trb := 0;
+  Pipe^.NeedsRecovery := False;
+  Pipe^.Failures := 0;
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Inc(Device^.InterruptPipeCount);
+  QueueInterruptRead(Device, Pipe^);
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  Result := True;
+end;
+
 { The stream's shape from the endpoint context just programmed. }
 procedure IsochronousShapeOf(Device: PUsbDevice; ContextIndex: LongWord; IsInput: Boolean;
   Limit, InterruptEvery: Integer; out Shape: TIsochronousShape);
@@ -1642,22 +1705,38 @@ begin
   Shape.IsVersionOneOrLater := PXhciController(Device^.Controller)^.InterfaceVersion >= $100;
 end;
 
+{ A free stream slot of the device, -1 if none or if a stream of that
+  direction is open already. }
+function FreeIsochronousStream(Device: PUsbDevice; IsInput: Boolean): Integer;
+var
+  Index: Integer;
+begin
+  Result := -1;
+  for Index := MaximumIsochronousStreams - 1 downto 0 do
+    if Device^.IsochronousContexts[Index] = 0 then
+      Result := Index
+    else if Device^.Isochronous[Index].Shape.IsInput = IsInput then
+      Exit(-1);
+end;
+
 function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 var
   ContextIndex: LongWord;
   Shape: TIsochronousShape;
+  Stream: Integer;
 begin
-  if (Device^.IsochronousContext <> 0) or (MaximumPacket = 0) or ((Address and $80) <> 0) or
+  Stream := FreeIsochronousStream(Device, False);
+  if (Stream < 0) or (MaximumPacket = 0) or ((Address and $80) <> 0) or
      not EndpointContextIndex(Address, ContextIndex) then
     Exit(False);
   Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousOut, MaximumPacket, Interval);
   if not Result then
     Exit;
   IsochronousShapeOf(Device, ContextIndex, False, PacketsInFlight, 1, Shape);
-  InitializeIsochronousStream(Device^.Isochronous, Device^.Rings[ContextIndex],
+  InitializeIsochronousStream(Device^.Isochronous[Stream], Device^.Rings[ContextIndex],
     @PXhciController(Device^.Controller)^.Dma, Shape, Routines, Context);
-  Device^.IsochronousContext := ContextIndex;
+  Device^.IsochronousContexts[Stream] := ContextIndex;
 end;
 
 function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
@@ -1665,17 +1744,19 @@ function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacke
 var
   ContextIndex: LongWord;
   Shape: TIsochronousShape;
+  Stream: Integer;
 begin
-  if (Device^.IsochronousContext <> 0) or ((RawMaximumPacket and $7FF) = 0) or ((Address and $80) = 0) or
+  Stream := FreeIsochronousStream(Device, True);
+  if (Stream < 0) or ((RawMaximumPacket and $7FF) = 0) or ((Address and $80) = 0) or
      not EndpointContextIndex(Address, ContextIndex) then
     Exit(False);
   Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousIn, RawMaximumPacket, Interval);
   if not Result then
     Exit;
   IsochronousShapeOf(Device, ContextIndex, True, Limit, InterruptEvery, Shape);
-  InitializeIsochronousStream(Device^.Isochronous, Device^.Rings[ContextIndex],
+  InitializeIsochronousStream(Device^.Isochronous[Stream], Device^.Rings[ContextIndex],
     @PXhciController(Device^.Controller)^.Dma, Shape, Routines, Context);
-  Device^.IsochronousContext := ContextIndex;
+  Device^.IsochronousContexts[Stream] := ContextIndex;
 end;
 
 { Drops endpoint context ContextIndex from the device (a Configure
@@ -1702,7 +1783,7 @@ begin
     (TrbTypeConfigureEndpoint shl TrbTypeShift) or (Device^.SlotId shl 24), Slot);
 end;
 
-procedure UsbCloseIsochronous(Device: PUsbDevice);
+procedure CloseIsochronousStream(Device: PUsbDevice; Stream: Integer);
 var
   Controller: PXhciController;
   PreviousLevel: TPriorityLevel;
@@ -1711,11 +1792,11 @@ var
   Dropped: Boolean;
 begin
   Controller := PXhciController(Device^.Controller);
-  ContextIndex := Device^.IsochronousContext;
+  ContextIndex := Device^.IsochronousContexts[Stream];
   if ContextIndex = 0 then
     Exit;
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
-  Device^.Isochronous.Streaming := False;
+  Device^.Isochronous[Stream].Streaming := False;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   { Stopped, then dropped: the controller lets go of the ring (a stop
     refused by an endpoint already stopped is as good). A gone device's
@@ -1731,13 +1812,26 @@ begin
   end;
   Device^.Endpoints[ContextIndex].EndpointType := 0;
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
-  Device^.IsochronousContext := 0;
-  FinishStoppedIsochronousStream(Device^.Isochronous);
+  Device^.IsochronousContexts[Stream] := 0;
+  FinishStoppedIsochronousStream(Device^.Isochronous[Stream]);
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   { A ring the controller may still hold is kept (the endpoint can then
     not be opened again: ConfigureEndpoint refuses one with a ring). }
   if Dropped then
     FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);
+end;
+
+procedure UsbCloseIsochronous(Device: PUsbDevice);
+var
+  Stream: Integer;
+begin
+  for Stream := 0 to MaximumIsochronousStreams - 1 do
+    CloseIsochronousStream(Device, Stream);
+end;
+
+function UsbControllerPci(Device: PUsbDevice): PPciDevice;
+begin
+  Result := PXhciController(Device^.Controller)^.Pci;
 end;
 
 function UsbDeviceDma(Device: PUsbDevice): PDmaAttributes;
@@ -1749,12 +1843,17 @@ procedure UsbStartIsochronous(Device: PUsbDevice);
 var
   Controller: PXhciController;
   PreviousLevel: TPriorityLevel;
+  Stream: Integer;
 begin
   Controller := PXhciController(Device^.Controller);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
-  Device^.Isochronous.Streaming := True;
-  if FillIsochronousStream(Device^.Isochronous) then
-    RingDoorbell(Device, Device^.IsochronousContext);
+  for Stream := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.IsochronousContexts[Stream] <> 0 then
+    begin
+      Device^.Isochronous[Stream].Streaming := True;
+      if FillIsochronousStream(Device^.Isochronous[Stream]) then
+        RingDoorbell(Device, Device^.IsochronousContexts[Stream]);
+    end;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
 end;
 
@@ -1762,10 +1861,12 @@ procedure UsbStopIsochronous(Device: PUsbDevice);
 var
   Controller: PXhciController;
   PreviousLevel: TPriorityLevel;
+  Stream: Integer;
 begin
   Controller := PXhciController(Device^.Controller);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
-  Device^.Isochronous.Streaming := False;
+  for Stream := 0 to MaximumIsochronousStreams - 1 do
+    Device^.Isochronous[Stream].Streaming := False;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
 end;
 
@@ -2541,7 +2642,8 @@ begin
     for Index := 0 to Device^.ResumeHandlerCount - 1 do
       Device^.ResumeHandlers[Index].Handler(Device, Device^.ResumeHandlers[Index].Context);
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
-  ForgetIsochronousStream(Device^.Isochronous);
+  for Index := 0 to MaximumIsochronousStreams - 1 do
+    ForgetIsochronousStream(Device^.Isochronous[Index]);
   for Index := 0 to Device^.InterruptPipeCount - 1 do
   begin
     Device^.InterruptPipes[Index].NeedsRecovery := False;
@@ -2805,7 +2907,8 @@ begin
     OldSlot := 0;
   for Index := 0 to Device^.InterruptPipeCount - 1 do
     Device^.InterruptPipes[Index].Trb := 0;
-  Device^.Isochronous.Streaming := False;
+  for Index := 0 to MaximumIsochronousStreams - 1 do
+    Device^.Isochronous[Index].Streaming := False;
   if Device^.Pending.Count > 0 then
   begin
     Device^.EventCode := CompletionDeviceGone;

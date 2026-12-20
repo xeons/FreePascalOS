@@ -177,6 +177,7 @@ const
   { TAbiGamepadDescription.Bus (the numbers SDL and Linux use). }
   GamepadBusVirtual = 0;
   GamepadBusUsb = 3;
+  GamepadBusBluetooth = 5;
 
   { TAbiGamepadDescription.Features. }
   GamepadFeatureRumble = $01;

@@ -981,6 +981,12 @@ const
   NotificationPictureWirelessConnecting = 12;
   NotificationPictureWirelessSignal0 = 13;
   NotificationPictureWirelessSignal4 = 17;
+  { Bluetooth (drawn by the shell; a click opens its list of devices):
+    off (the rune grey, crossed out), on, and with a device connected
+    (the rune with a dot on each side). }
+  NotificationPictureBluetoothOff = 18;
+  NotificationPictureBluetoothOn = 19;
+  NotificationPictureBluetoothConnected = 20;
   MaximumNotificationPictureSide = 64;
 
   { --- Pointer shapes ---------------------------------------------------- }
