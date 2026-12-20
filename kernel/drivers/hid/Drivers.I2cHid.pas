@@ -139,6 +139,8 @@ var
 begin
   Hid := PI2cHidDevice(Context);
   ResetEvent(Hid^.PowerDone);
+  { Left signaled if the thread missed the last suspend. }
+  ResetEvent(Hid^.Woken);
   Hid^.Sleeping := True;
   SignalEvent(Hid^.Attended);
   if WaitForEventWithOptions(Hid^.PowerDone, PowerAnswerMilliseconds, False) <> WaitSignaled then

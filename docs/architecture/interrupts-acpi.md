@@ -367,3 +367,106 @@ processor's device, which the kernel logs. It then presses the power
 button (`system_powerdown`) and expects the programs to end, S5, and
 QEMU exiting by itself with status 0. coretest checks that `poweroff`,
 `reboot` and `halt` refuse anyone but root.
+
+## Suspend to idle
+
+Machines without S3, or whose FADT sets `LOW_POWER_S0_IDLE_CAPABLE`
+(bit 21: the firmware expects modern standby; the Framework Laptop 16
+has no S3 at all), sleep in S0 instead: every program frozen, the
+devices in their low power states, every processor in its deepest idle
+state, until a wake source fires. `Processes.Suspend.SuspendSystem`
+chooses as Linux does (`PreferredSuspendWay`: idle when the flag is set
+or there is no S3, RAM otherwise); `CallSuspend`'s argument asks for one
+(`SuspendWayAbiAutomatic`, `Ram`, `Idle`; the second argument, for
+tests, wakes a suspend to idle by a timer). `suspend --idle`
+(`--wake-after-ms MS`), the debug shell's `suspend idle [MS]`, the lid
+and the desktop's Suspend (automatic) start it. Linux's
+`kernel/power/suspend.c`, `s2idle.c` and `drivers/platform/x86/amd/pmc`
+(GPL-2.0-only) were read for behaviour only.
+
+`Processes.SuspendToIdle.RunSuspendToIdle`, on the suspend thread:
+
+1. **Programs frozen** (`Processes.ThreadControl.FreezeUserThreads`): a
+   flag every user thread's return-to-user safe point looks at (the same
+   one a suspension waits at); each other processor gets a dispatch
+   interrupt so a thread running in user mode stops at once; a thread
+   blocked in the kernel stops when its call returns (a call cut short
+   runs again afterwards). Thread suspend counts are not touched;
+   `ThawUserThreads` lets them all go. The volumes are synced and the
+   backlight turned off (the panel keeps its power in S0).
+2. **Wake requests armed** (`Io.IdleWake`): from here on a request
+   counts, so a key pressed while the devices go down wakes the machine
+   as soon as it sleeps.
+3. **Devices** (`Io.PowerManagement`, `SetSuspendKind(SuspendKindIdle)`;
+   handlers ask `SuspendingToIdle`): block I/O and audio stop; NVMe shuts
+   down; iwlwifi stops its firmware (or WoWLAN); I2C-HID devices sleep
+   (their thread sends SET_POWER sleep and turns a sensor off; resuming it
+   sets the I2C controller up again, powers on, gives a touchpad its
+   mode); the xHCI controller tells each device with the remote wakeup
+   attribute it may wake (`SET_FEATURE(DEVICE_REMOTE_WAKEUP)`), halts,
+   and sets every port's wake bits (`WCE`, `WDE`, `WOE`; sticky, cleared
+   again on resume); last the PCI configuration is saved and the
+   functions whose drivers allow it (`AllowPciLowPowerInIdle`: NVMe,
+   xHCI, iwlwifi) go to D3hot (`[pci] N functions put in D3hot`).
+   Resuming, they come back to D0 (10 ms) before their configuration is
+   restored, and every driver resumes as after S3 (xHCI resets and sets
+   its devices up again). ACPI's resume (`\_WAK`) is skipped.
+4. **Wake sources** (`Io.AcpiWake.ArmIdleWakeSources`): the enabled
+   devices that wake from S0 get `_DSW(1, 0, 0)` and PME, and the alarm
+   is written. `Io.AcpiEvents.EnterIdleWakeEnables` leaves on only their
+   GPEs, the GPEs drivers took (the embedded controller's: its queries
+   carry the lid and the power button on laptops) and the fixed power
+   and sleep buttons (and `RTC_EN` with an alarm). In this mode the SCI
+   handler turns the fixed events and an armed GPE into wake requests,
+   and a power or sleep button's Notify (`PNP0C0C`, `PNP0C0E`) wakes
+   instead of shutting down.
+5. **The firmware told** (`Io.LowPowerStandby`): the LPS0 device
+   (`PNP0D80`, found at start: `[standby] LPS0 device ...: Microsoft
+   functions 0x.., AMD functions 0x..`, or `no LPS0 device`) gets its
+   `_DSM` calls in Linux's order (`Power.StandbyCalls`, host tested):
+   AMD (UUID `e3f32452-febc-43ce-9039-932122d37721`, revision 0)
+   display off 4, Microsoft (`11e00d56-ce64-47ce-837b-1f898f9aa461`)
+   display off 3, AMD entry 2, Microsoft modern standby entry 7, sleep
+   entry 5; coming out Microsoft 8, AMD exit 3, Microsoft 6, display on
+   4, AMD display on 5. Intel machines use `c4eb40a0-6cd2-11e2-bcfd-
+   0800200c9a66` (revision 1) instead. Only functions the device lists
+   (function 0's mask, bit 0 required) are called; each call is logged.
+6. **The AMD PMC** (`Drivers.AmdPmc`, mailbox protocol in
+   `Drivers.AmdPmcMailbox`, host tested): found at start only with an
+   `AMDI0005`-`AMDI000A` device and a known root complex (00:00.0
+   1022:1630, 14B5, 14D8, 14E8); its base is read through the SMN index
+   pair at 60h/64h (`13B102E8`, `13B102EC`) and mapped; the response
+   register must not read all ones and `GET_VERSION` must answer before
+   anything else is sent (`[pmc] AMD PMC (Phoenix, \_SB_.PEP_
+   AMDI0007): mailbox at ..., SMU firmware 76.x.y`). Going in: the
+   statistics table's address (asked once), its logging reset and
+   started, the FCH's S0i3 counters (FED81100h + 30h-3Ch, 48 MHz) read,
+   and `OS_HINT` 1. Coming out: `OS_HINT` 0, the statistics dumped and
+   read, and logged: `[pmc] S0i3 reached: 1834 of 1902 ms in S0i3 (SMU),
+   hints 3, S0i2 0 ms, 1833 ms (FCH), idle mask 0x...` or `S0i3 NOT
+   reached`, where the idle mask's clear bits name the blocks that kept
+   the package awake.
+7. **Asleep**: `Kernel.IdleStates.SetDeepestIdleRequested` makes every
+   idle processor take its deepest state (its timer's rule still holds);
+   the thread waits for a wake request (`[power] asleep (suspend to
+   idle)`). The requests: the SCI (power and sleep buttons, the alarm, an
+   armed GPE), a key press (PS/2 or USB keyboard driver), the lid's
+   Notify (`Power.Platform`), the test timer. A request its check says
+   no to (the lid's Notify with `_LID` still closed: the controller's
+   chatter) sends the machine back to sleep.
+8. Coming out, the same in reverse, and `[power] woke from suspend to
+   idle after N ms: the power button` (with the GPE for a device). The
+   platform thread, which keeps running, leaves the devices alone
+   meanwhile (`DevicesAreSuspended`). `CallGetPlatformState` gives the
+   last sleep (length, reasons, S0i3 reached and for how long).
+
+**Tests.** `make suspend-idle-test` (`scripts/test-suspend-idle.py`,
+not part of `make test`; `ACCEL=kvm`): a q35 machine with four
+processors, NVMe, xHCI with a tablet and HD Audio suspends to idle three
+times, woken by the test timer, by a PS/2 key (`sendkey`) and by the
+power button (`system_powerdown`, which must not turn it off); after
+each the shell must answer, a file be written, synced and read back, and
+the log say what woke it; nothing may panic and the boot's self tests
+must have passed. `make laptop-platform-test` checks the LPS0 call order
+for AMD and Intel and with partial masks, and the PMC mailbox's register
+writes against a played mailbox (busy, timeout, a refused message).
