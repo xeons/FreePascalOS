@@ -202,6 +202,27 @@ the request that creates the window (or, after a resize, gives it a new
 surface); after drawing, the program names the rectangle it changed.
 Positions on the screen travel in logical units, surfaces in pixels.
 
+The server reads a window's surface whenever it composes, which may be
+while the program is drawing in it; with one surface the screen could
+show a picture half drawn (the background filled and nothing on it yet:
+a game drawing every frame, a window painting while another moves over
+it), seen as flicker. So a `TWindow`'s section holds a pair of surfaces
+one after the other (`SurfaceBufferPair` in the request's `Value`,
+`Windowing.SurfacePairs`): the server shows the first; the program
+paints in the other (`PaintNow`) and names it in `RequestDamage`
+(`Value` the surface, `Code` a number counted up), and from then on the
+server shows that one, whole. It answers `EventSurfaceReleased` with the
+number: it no longer reads the surface shown before, which the program
+paints in next once it has copied over what it lacks (the rectangle
+painted in the other). The connection counts these answers as they
+arrive, for every window of the program at once (the server carries out
+a program's requests in order); before painting, a window waits for the
+answer to its last request (at most a quarter of a second, then it
+paints anyway). Unlike other events, an answer that does not fit in the
+program's full queue is not dropped: the newest is kept and sent again
+every 4 ms until it fits (`Server.SurfaceReleases`). Programs on a single surface (the C header's calls,
+`wintest`) are served as before: their `Value` is 0.
+
 The server keeps the windows in stacking order, in three layers:
 desktop windows (`WindowDesktop`, the shell's) at the bottom, then
 ordinary windows, then topmost ones (the taskbar, pop-ups); raising a
@@ -217,10 +238,23 @@ windows; all sizes from the theme's metrics in logical units,
 `Server.Theme`), and composes in a
 back buffer: what needs drawing again is collected as a region (a window
 moved, a program drew), and only that is drawn, the desktop and the
-windows from the bottom up, clipped to it, then copied to the
-framebuffer (`Server.Composer`, `Server.Presentation`) and, on a display
-that needs it, flushed by those rectangles (their bounding rectangle
-past eight).
+windows from the bottom up, clipped to it (`Server.Composer`). Only
+when every back buffer is complete does anything go to the screens
+(`Server.Presentation`): what changed since the last frame - the damage,
+the pixels a window move copied, the pointer's old and new places - is
+collected per screen and copied from the back buffer to the framebuffer
+in one pass, a line at a time from the top down (every rectangle's span
+on a line before the next line, as the display scans it out), with the
+pointer blended in on the way, never reading the framebuffer; then, on
+a display that needs it, flushed by those rectangles (their bounding
+rectangle past eight). So the screen never shows a stage of composing
+(the desktop filled and the windows not yet over it, a moved window at
+both places, the pointer taken off and put back) and no pixel is written
+twice a frame, which matters on a firmware framebuffer with no page
+flipping, where everything written shows at once. The framebuffer is
+mapped write-combined (PAT entry 4, the kernel's `MappingWriteCombining`:
+`MapDisplay` asks for it on every display whose framebuffer is not
+ordinary memory, the firmware's included).
 
 In a theme with rounded corners and shadows (Contour) a window has a
 shape (`Server.WindowShapes`): a framed window's corners are cut round at
@@ -274,8 +308,8 @@ request and nothing is drawn; a picture larger than the device's cursor
 (above 200 %) is drawn by the server instead. Elsewhere the server
 draws it: its image is blended over the back buffer's pixels as they
 are copied to the framebuffer (the back buffer never holds it), so a
-move presents its old and new places again from the back buffer and
-composes nothing. Where the picture hangs over onto the next screen the
+move presents its old and new places again from the back buffer, with
+the next frame's pass, and composes nothing. Where the picture hangs over onto the next screen the
 server draws that part. A device's cursor is hidden while the pointer is
 on another screen. At start the server prints how each display is
 presented ("displayserver: display 1 presents damaged rectangles copied
@@ -422,11 +456,34 @@ for pixels that stay on the same display: what crosses from one display
 to the other is drawn again. A resize outline is drawn over everything,
 so its place is damaged first and never copied; the pointer is never in
 the back buffer.
-The copied pixels go to the screen with the next compose
-(`AddPresentOnly`). `displayserver --check-moves` draws every display
+The copied pixels go to the screen with the next compose, in the same
+pass as what it draws (`AddPresentOnly`). `displayserver --check-moves`
+draws every display
 again after every compose that followed a move and compares it with
 what the copy left, printing any difference and, after each title bar
 drag, how many moves it compared.
+
+`displayserver --check-presents` (`Server.PresentChecks`) counts every
+pass that writes a framebuffer with its pixels and its time (a pass over
+a whole screen timed on its own), and keeps a copy of each surface of a
+pair as it is shown, compared when the program shows the other one: a
+program that drew in the surface on the screen is reported
+("displayserver: window N drew in the surface shown"). At most once a
+second it prints "displayserver: presents: PASSES passes, PIXELS pixels;
+full screen: COUNT at FASTEST-SLOWEST us; surfaces shown: SHOWN, drawn
+in while shown: CHANGED". The presentation test
+(`scripts/test-presentation.py`, part of `make test`;
+`make presentation-test`) boots with the standard VGA at 2560x1600 (its
+EDID's preferred mode, which the firmware takes: a firmware framebuffer
+as on a laptop whose graphics have no driver yet), prints displaybench's
+time for a full frame, then runs the server with `--check-presents` and
+Shardfield playing (its whole field painted every sixtieth of a second)
+while its window is dragged and the pointer moves over it: more than a
+hundred surfaces shown, none drawn in while shown, and the game and the
+desktop in a screen dump. Under KVM a whole 2560x1600 screen takes about
+2 ms to present (QEMU's video memory is ordinary memory on the host; a
+real one behind PCI takes longer), and displaybench about 2.3 ms a full
+frame.
 
 Owned windows: a window can be created with an owner, another window of
 the same program (the request's `Code`), and given another one later
