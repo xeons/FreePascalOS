@@ -144,6 +144,10 @@ function EncodeTxQueueConfig(Buffer: PByte; StationId, Tid: Byte; SizeCode: Long
 function EncodePhyContextV1(Buffer: PByte; Action: LongWord; Channel: LongWord; Band, Width, Position: Byte;
   TxChains, RxChains: LongWord): Integer;
 function EncodeRlcConfig(Buffer: PByte; PhyId: LongWord; RxChains: LongWord): Integer;
+{ Whether RLC_CONFIG is sent after the PHY context: only version 2;
+  from version 3 the firmware chooses the receive chains itself
+  (iwl_mvm_has_rlc_offload), before 2 they are in the PHY context. }
+function RlcConfigWanted(Version: Integer): Boolean;
 function EncodeTlcConfigV3(Buffer: PByte; StationId: Byte; Mode, MaximumWidth, Chains: Byte; NonHtRates,
   McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
 { The receive chains word of the PHY context (and RLC). }
@@ -156,6 +160,7 @@ uses
   IntelWireless.Commands;
 
 const
+  RlcConfigBytes = 32;
   MacFilterAcceptGroup = $04;
   MacFilterInBeacon = $40;
   MacFilter11ax = $4000;
@@ -420,14 +425,22 @@ begin
   Result := 40;
 end;
 
+function RlcConfigWanted(Version: Integer): Boolean;
+begin
+  Result := Version = 2;
+end;
+
 function EncodeRlcConfig(Buffer: PByte; PhyId: LongWord; RxChains: LongWord): Integer;
 begin
-  { iwl_rlc_config_cmd: phy_id, rlc (rx_chain_info, reserved), sad
-    (zeros: no antenna diversity), flags, reserved[3]. }
-  FillChar(Buffer^, 24, 0);
+  { iwl_rlc_config_cmd (v2, 32 bytes): phy_id, rlc (rx_chain_info,
+    reserved), sad (chain A and B modes, MAC id, reserved: zeros, no
+    antenna diversity), flags, reserved[3]. Sent 24 bytes long, the
+    AX210's firmware 89 stopped with error 0x201002FD (data 0x20, 0x18:
+    the size it wants, the size it got) at the first join. }
+  FillChar(Buffer^, RlcConfigBytes, 0);
   PutLong(Buffer, 0, PhyId);
   PutLong(Buffer, 4, RxChainInfo(RxChains));
-  Result := 24;
+  Result := RlcConfigBytes;
 end;
 
 function EncodeTlcConfigV3(Buffer: PByte; StationId: Byte; Mode, MaximumWidth, Chains: Byte; NonHtRates,
