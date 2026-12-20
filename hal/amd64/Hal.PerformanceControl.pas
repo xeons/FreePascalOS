@@ -65,12 +65,18 @@ function HardwarePStateLevelMegahertz: LongWord;
 function AmdCppcIsAvailable: Boolean;
 procedure EnableAmdCppcOnThisProcessor;
 function ReadAmdCppcCapabilities(out Capabilities: THardwarePStateCapabilities): Boolean;
+{ A CPPC level in hertz: its levels are abstract (not 100 MHz steps as
+  Intel's), the nominal one standing for the base clock, which the
+  invariant time stamp counter runs at on AMD processors (Linux's
+  amd-pstate takes it from _CPC's nominal frequency). 0 if not known. }
+function AmdCppcLevelHertz(Level, Nominal: LongWord): QWord;
 procedure RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference: Byte);
 
 implementation
 
 uses
-  Kernel.Arch.Cpu;
+  Kernel.Arch.Cpu,
+  Hal.TimeStampClock;
 
 const
   CpuidFeatures = 1;
@@ -211,6 +217,19 @@ begin
   Capabilities.MostEfficient := Byte(Value shr 8);
   Capabilities.Guaranteed := Byte(Value shr 16);
   Capabilities.Highest := Byte(Value shr 24);
+end;
+
+function AmdCppcLevelHertz(Level, Nominal: LongWord): QWord;
+var
+  Origin: QWord;
+  OriginNanoseconds: QWord;
+  CountsPerSecond: QWord;
+begin
+  Result := 0;
+  if (Nominal = 0) or not TimeStampCounterIsInvariant or
+     not DescribeTimeStampClock(Origin, OriginNanoseconds, CountsPerSecond) then
+    Exit;
+  Result := QWord(Level) * CountsPerSecond div Nominal;
 end;
 
 procedure RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference: Byte);

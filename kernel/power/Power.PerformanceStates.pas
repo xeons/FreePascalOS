@@ -169,16 +169,27 @@ begin
   ApplyHardwareLevel(0, BalancedEnergyPreference);
 end;
 
+{ A level of the hardware's scale in hertz: Intel's are 100 MHz steps,
+  AMD CPPC's abstract ones scaled by the nominal level (Guaranteed, the
+  nominal_perf of its capabilities) standing for the base clock. }
+function LevelHertz(Level: LongWord): QWord;
+begin
+  if HardwareKind = HardwareAmd then
+    Result := AmdCppcLevelHertz(Level, Hardware.Guaranteed)
+  else
+    Result := QWord(Level) * HardwarePStateLevelMegahertz * MegahertzToHertz;
+end;
+
 procedure ReportHardware;
 var
   Report: TProcessorClockReport;
 begin
   GetProcessorClockReport(Report);
   Report.Scaling := True;
-  Report.MinimumClockHertz := QWord(Hardware.Lowest) * HardwarePStateLevelMegahertz * MegahertzToHertz;
-  Report.MaximumClockHertz := QWord(Hardware.Highest) * HardwarePStateLevelMegahertz * MegahertzToHertz;
+  Report.MinimumClockHertz := LevelHertz(Hardware.Lowest);
+  Report.MaximumClockHertz := LevelHertz(Hardware.Highest);
   { The processor chooses: the top of the range stands for it. }
-  Report.ClockHertz := QWord(HardwareHighest) * HardwarePStateLevelMegahertz * MegahertzToHertz;
+  Report.ClockHertz := LevelHertz(HardwareHighest);
   ReportProcessorClock(Report);
 end;
 

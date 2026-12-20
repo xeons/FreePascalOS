@@ -46,6 +46,7 @@ function HardwarePStateLevelMegahertz: LongWord;
 function AmdCppcIsAvailable: Boolean;
 procedure EnableAmdCppcOnThisProcessor;
 function ReadAmdCppcCapabilities(out Capabilities: THardwarePStateCapabilities): Boolean;
+function AmdCppcLevelHertz(Level, Nominal: LongWord): QWord;
 procedure RequestThisProcessorAmdCppc(Lowest, Highest, EnergyPreference: Byte);
 
 implementation
@@ -82,6 +83,11 @@ begin
 end;
 
 function HardwarePStateLevelMegahertz: LongWord;
+begin
+  Result := 0;
+end;
+
+function AmdCppcLevelHertz(Level, Nominal: LongWord): QWord;
 begin
   Result := 0;
 end;
