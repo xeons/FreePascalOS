@@ -410,7 +410,10 @@ state of the other processors as stopping the timer and really leaves
 it at its longest (4 s), so only the broadcast wakes them on time: the
 test on machines without such states. The kernel self test
 (`Kernel.BroadcastSelfTest`) does that for 20 ms sleeps on the last
-processor: each must end on time, and it sleeps until the broadcast
+processor: none may end more than a second late (a missed wake takes
+the stopped timer's 4 s; one 40 ms to a second late was woken, then
+kept from running, as a driver's thread at start on a real machine
+does, and is only logged), and it sleeps until the broadcast
 woke that processor during ten of them (`BroadcastWakeCountOf`, the
 wakes of that processor alone; at most 60 sleeps, at least one served).
 A sleep during which something else woke the processor first - a
