@@ -1585,6 +1585,14 @@ every host command, notification and answer of the Intel driver, checked against
   - Not verified, or not done ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
 - [The MLD join sequence (LINK_CONFIG)](architecture/intel-wireless-commands.md#the-mld-join-sequence-link_config)
   - [The refused command 0xAC](architecture/intel-wireless-commands.md#the-refused-command-0xac)
+- [Station command values](architecture/intel-wireless-commands.md#station-command-values)
+  - [When each command is sent](architecture/intel-wireless-commands.md#when-each-command-is-sent)
+  - [TLC_MNG_CONFIG (v4; v3 the same values)](architecture/intel-wireless-commands.md#tlc_mng_config-v4-v3-the-same-values)
+  - [STA_CONFIG](architecture/intel-wireless-commands.md#sta_config)
+  - [MAC_CONFIG (v2)](architecture/intel-wireless-commands.md#mac_config-v2)
+  - [LINK_CONFIG](architecture/intel-wireless-commands.md#link_config)
+  - [MAC_PM_POWER_TABLE (v1, the 40-byte iwl_mac_power_cmd_v2)](architecture/intel-wireless-commands.md#mac_pm_power_table-v1-the-40-byte-iwl_mac_power_cmd_v2)
+  - [Other commands](architecture/intel-wireless-commands.md#other-commands)
 
 ### [Java games: GLFW, OpenAL, LWJGL and the Minecraft launcher](architecture/java-games.md)
 

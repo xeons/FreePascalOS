@@ -95,6 +95,11 @@ const
   CapabilityBindingCdb = 39;
   CapabilitySessionProtection = 54;
   CapabilityMldApi = 110;
+  CapabilityChecksumSupport = 21;
+  CapabilityProtectedTwt = 56;
+  CapabilityCoexHighPriority = 61;
+  CapabilityBtMplut = 67;
+  CapabilityExpectManagementProtection = 114;
   ApiAdaptiveDwell = 32;
   ApiBandInReceive = 59;
   ApiAdaptiveDwellV2 = 42;

@@ -78,6 +78,9 @@ unit IntelWireless.Commands;
 
 interface
 
+uses
+  IntelWireless.PeerCapabilities;
+
 const
   GroupLegacy = $0;
   GroupLong = $1;
@@ -218,6 +221,14 @@ type
     ShortSsids: array[0..7] of LongWord;
   end;
 
+  { iwl_he_backoff_conf: an AC's trigger-based (MU EDCA) access. }
+  TTriggerBackoff = record
+    CwMin: Word;
+    CwMax: Word;
+    Aifsn: Word;
+    MuTime: Word;
+  end;
+
   TLinkParameters = record
     Action: LongWord;
     Active: Boolean;
@@ -237,6 +248,62 @@ type
       version 6, the mask of those that changed. }
     Flags: LongWord;
     FlagsMask: LongWord;
+    { The ACs (firmware order BK, BE, VI, VO); without EdcaValid the
+      QoS defaults. }
+    EdcaValid: Boolean;
+    Edca: array[0..3] of TEdcaParameters;
+    { LINK_PROT_FLG_*. }
+    ProtectionFlags: LongWord;
+    { The HE part (iwl_mvm_link_changed with HE, associated). }
+    HtcTriggerPacketExtension: Byte;
+    RandomAllocationEcwMin: Byte;
+    RandomAllocationEcwMax: Byte;
+    UlMuDataDisable: Byte;
+    TriggerBased: array[0..3] of TTriggerBackoff;
+    FrameTimeRtsThreshold: Word;
+  end;
+
+  { TLC_MNG_CONFIG's values (iwl_tlc_config_cmd_v4, without the
+    station id): ht_rates[stream][0] for up to 80 MHz, [stream][1] for
+    160 MHz. }
+  TTlcValues = record
+    MaximumWidth: Byte;
+    Mode: Byte;
+    Chains: Byte;
+    ShortGuardWidths: Byte;
+    Flags: Word;
+    NonHtRates: Word;
+    HtRates: array[0..1, 0..1] of Word;
+    MaximumMpdu: Word;
+    MaximumTxop: Word;
+  end;
+
+  { STA_CONFIG's values for the access point's station
+    (iwl_sta_cfg_cmd_v1). }
+  TStationValues = record
+    AssociationId: Word;
+    ManagementProtection: Boolean;
+    Mimo: Boolean;
+    MimoProtection: Boolean;
+    AckEnabled: Boolean;
+    TriggerRandomAllocation: Boolean;
+    AmpduSpacing: Byte;
+    AmpduMaximumSize: Byte;
+    ServicePeriodLength: Word;
+    UapsdAcs: Byte;
+    { pkt_ext_qam_th[2][5][2]. }
+    PacketExtension: array[0..19] of Byte;
+    HtcFlags: LongWord;
+  end;
+
+  { MAC_PM_POWER_TABLE's values (iwl_mac_power_cmd_v2). }
+  TMacPowerValues = record
+    Flags: Word;
+    KeepAliveSeconds: Word;
+    RxDataTimeout: LongWord;
+    TxDataTimeout: LongWord;
+    LprxRssiThreshold: Byte;
+    SkipDtimPeriods: Byte;
   end;
 
   TMccResponse = record
@@ -269,7 +336,7 @@ function EncodeInitExtendedConfig(Buffer: PByte): Integer;
 function EncodeZeroLong(Buffer: PByte): Integer;
 function EncodeTxAntennaConfiguration(Buffer: PByte; Antennas: LongWord): Integer;
 function EncodeSocConfiguration(Buffer: PByte; Discrete, LowLatency: Boolean; LtrDelay, Latency: LongWord): Integer;
-function EncodeBtConfig(Buffer: PByte): Integer;
+function EncodeBtConfig(Buffer: PByte; Mplut: Boolean): Integer;
 function EncodeDevicePower(Buffer: PByte; PowerSave: Boolean): Integer;
 function EncodeMccUpdate(Buffer: PByte; Country0, Country1: Char; Source: Byte): Integer;
 { The answer to MCC_UPDATE, by the version the firmware lists for it
@@ -283,10 +350,9 @@ function EncodeScanAbort(Buffer: PByte; Uid: LongWord): Integer;
 function EncodePhyContext(Buffer: PByte; Action: LongWord; Channel: LongWord; Band: Byte; Width: Byte;
   ControlPosition: Byte): Integer;
 function EncodeMacConfig(Buffer: PByte; Action: LongWord; const Address: array of Byte; Associated: Boolean;
-  AssociationId: Word; HighEfficiency: Boolean; AcceptBeacons: Boolean): Integer;
+  AssociationId: Word; HighEfficiency: Boolean; AcceptBeacons: Boolean; DataPolicy: Word = 0): Integer;
 function EncodeLinkConfig(Buffer: PByte; const Link: TLinkParameters): Integer;
-function EncodeStaConfig(Buffer: PByte; const PeerAddress: array of Byte; AssociationId: Word;
-  ManagementProtection: Boolean; Mimo: Boolean): Integer;
+function EncodeStaConfig(Buffer: PByte; const PeerAddress: array of Byte; const Station: TStationValues): Integer;
 function EncodeStaRemove(Buffer: PByte; StationId: LongWord): Integer;
 function EncodeSessionProtection(Buffer: PByte; Action: LongWord; DurationTu: LongWord): Integer;
 function EncodeQueueAdd(Buffer: PByte; StationMask: LongWord; Tid: Byte; SizeCode: LongWord;
@@ -295,16 +361,21 @@ function EncodeQueueRemove(Buffer: PByte; StationMask: LongWord; Tid: Byte): Int
 { Cipher: the RSN suite (4 CCMP, 8 GCMP, 9 GCMP-256, 10 CCMP-256, 6
   BIP-CMAC). }
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
-  Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord): Integer;
-function EncodeTlcConfig(Buffer: PByte; Mode: Byte; MaximumWidth: Byte; Chains: Byte; NonHtRates: Word;
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
-function EncodeBeaconFiltering(Buffer: PByte; Enable: Boolean): Integer;
+  Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord;
+  ProtectedPairwise: Boolean = False): Integer;
+function EncodeTlcConfig(Buffer: PByte; StationId: Byte; const Tlc: TTlcValues): Integer;
+{ BEACON_FILTER_CONFIG v4: iwlwifi's defaults with filtering on and beacon
+  abort as power management is (iwl_mvm_enable_beacon_filter,
+  iwl_mvm_power_set_ba); turned off, all zero
+  (iwl_mvm_disable_beacon_filter). }
+function EncodeBeaconFiltering(Buffer: PByte; Enable, BeaconAbort: Boolean): Integer;
 { RX_BAID_ALLOCATION_CONFIG_CMD (iwl_rx_baid_cfg_cmd): allocating a BAID
   for a station's TID, and removing it (version 1 by BAID, 2 by station
   and TID). }
 function EncodeBaidAllocate(Buffer: PByte; StationMask: LongWord; Tid: Byte; Ssn, WindowSize: Word): Integer;
 function EncodeBaidRemove(Buffer: PByte; Version: Integer; StationMask: LongWord; Tid: Byte; Baid: Integer): Integer;
-function EncodeMacPower(Buffer: PByte; PowerSave: Boolean; KeepAliveSeconds: Word): Integer;
+{ MAC_PM_POWER_TABLE v1 (iwl_mac_power_cmd_v2, as iwlmvm sends it). }
+function EncodeMacPower(Buffer: PByte; const Power: TMacPowerValues): Integer;
 { Wake-on-WLAN (unified image): WOWLAN_CONFIGURATION v6, WOWLAN_PATTERNS
   with no pattern, D3_CONFIG_CMD. }
 function EncodeWowlanConfiguration(Buffer: PByte; WakeupFilter: LongWord; StationId: Byte;
@@ -412,11 +483,18 @@ begin
   Result := 8;
 end;
 
-function EncodeBtConfig(Buffer: PByte): Integer;
+function EncodeBtConfig(Buffer: PByte; Mplut: Boolean): Integer;
+var
+  Modules: LongWord;
 begin
-  { mode BT_COEX_NW, no extra modules (iwl_bt_coex_cmd, v6). }
+  { iwl_bt_coex_cmd: mode BT_COEX_NW; the modules of
+    iwl_mvm_send_bt_init_conf: SYNC2SCO, MPLUT with the firmware's
+    BT_MPLUT_SUPPORT, the high band retention. }
+  Modules := $04 or $10;
+  if Mplut then
+    Modules := Modules or $01;
   PutLong(Buffer, 0, 1);
-  PutLong(Buffer, 4, 0);
+  PutLong(Buffer, 4, Modules);
   Result := 8;
 end;
 
@@ -691,7 +769,7 @@ begin
 end;
 
 function EncodeMacConfig(Buffer: PByte; Action: LongWord; const Address: array of Byte; Associated: Boolean;
-  AssociationId: Word; HighEfficiency: Boolean; AcceptBeacons: Boolean): Integer;
+  AssociationId: Word; HighEfficiency: Boolean; AcceptBeacons: Boolean; DataPolicy: Word): Integer;
 var
   Filter: LongWord;
 begin
@@ -709,26 +787,31 @@ begin
   PutLong(Buffer, 20, Filter);
   if HighEfficiency then
     PutWord(Buffer, 24, 1);
+  { nic_not_ack_enabled: our HE capabilities have no ACK_EN. }
+  PutLong(Buffer, 32, 1);
   if Associated then
-  begin
     Buffer[36] := 1;
-    PutWord(Buffer, 40, AssociationId);
-  end;
+  { client: assoc_id (the vif's, kept after leaving), data_policy. }
+  PutWord(Buffer, 40, AssociationId);
+  PutWord(Buffer, 44, DataPolicy);
   Result := 52;
 end;
 
-procedure PutAc(Buffer: PByte; Offset: Integer; CwMin, CwMax: Word; Aifsn, Fifo: Byte; Txop: Word);
+procedure PutAc(Buffer: PByte; Offset: Integer; const Edca: TEdcaParameters; Fifo: Byte);
 begin
-  PutWord(Buffer, Offset, CwMin);
-  PutWord(Buffer, Offset + 2, CwMax);
-  Buffer[Offset + 4] := Aifsn;
+  PutWord(Buffer, Offset, Edca.CwMin);
+  PutWord(Buffer, Offset + 2, Edca.CwMax);
+  Buffer[Offset + 4] := Edca.Aifsn;
   Buffer[Offset + 5] := 1 shl Fifo;
-  PutWord(Buffer, Offset + 6, Txop);
+  { The TXOP in microseconds (mac80211's 32 us units times 32). }
+  PutWord(Buffer, Offset + 6, Edca.Txop * 32);
 end;
 
 function EncodeLinkConfig(Buffer: PByte; const Link: TLinkParameters): Integer;
 var
   Qos: LongWord;
+  Edca: array[0..3] of TEdcaParameters;
+  Ac: Integer;
 begin
   { iwl_link_config_cmd (sent whole, as Linux does for every version).
     As iwlwifi's mvm/link.c: ADD (iwl_mvm_add_link) carries the ids,
@@ -753,43 +836,65 @@ begin
   PutLong(Buffer, 40, Link.OfdmRates);
   PutLong(Buffer, 44, Ord(Link.ShortPreamble));
   PutLong(Buffer, 48, Ord(Link.ShortSlot));
-  PutLong(Buffer, 52, 0);
+  PutLong(Buffer, 52, Link.ProtectionFlags);
   Qos := 0;
   if Link.Qos then
     Qos := Qos or 1;
   if Link.Ht then
     Qos := Qos or 2;
   PutLong(Buffer, 56, Qos);
-  { EDCA defaults (BK, BE, VI, VO), FIFOs 0-3 of gen2; the TXOP in
-    microseconds (iwlwifi: mac80211's 32 us units times 32). }
-  PutAc(Buffer, 60, 15, 1023, 7, 0, 0);
-  PutAc(Buffer, 68, 15, 1023, 3, 1, 0);
-  PutAc(Buffer, 76, 7, 15, 2, 2, 94 * 32);
-  PutAc(Buffer, 84, 3, 7, 2, 3, 47 * 32);
+  { The ACs (BK, BE, VI, VO) on the gen2 EDCA FIFOs 0-3. }
+  if Link.EdcaValid then
+    for Ac := 0 to 3 do
+      Edca[Ac] := Link.Edca[Ac]
+  else
+    DefaultEdca(True, False, Edca);
+  for Ac := 0 to 3 do
+    PutAc(Buffer, 60 + Ac * 8, Edca[Ac], Ac);
+  Buffer[100] := Link.HtcTriggerPacketExtension;
+  Buffer[101] := Link.RandomAllocationEcwMin;
+  Buffer[102] := Link.RandomAllocationEcwMax;
+  for Ac := 0 to 3 do
+  begin
+    PutWord(Buffer, 104 + Ac * 8, Link.TriggerBased[Ac].CwMin);
+    PutWord(Buffer, 106 + Ac * 8, Link.TriggerBased[Ac].CwMax);
+    PutWord(Buffer, 108 + Ac * 8, Link.TriggerBased[Ac].Aifsn);
+    PutWord(Buffer, 110 + Ac * 8, Link.TriggerBased[Ac].MuTime);
+  end;
   PutLong(Buffer, 136, Link.BeaconInterval);
   PutLong(Buffer, 140, Link.DtimInterval);
+  PutWord(Buffer, 146, Link.FrameTimeRtsThreshold);
   PutLong(Buffer, 148, Link.Flags);
   PutLong(Buffer, 152, Link.FlagsMask);
   Buffer[165] := Link.BssColor;
+  Buffer[167] := Link.UlMuDataDisable;
   Result := 208;
 end;
 
-function EncodeStaConfig(Buffer: PByte; const PeerAddress: array of Byte; AssociationId: Word;
-  ManagementProtection: Boolean; Mimo: Boolean): Integer;
+function EncodeStaConfig(Buffer: PByte; const PeerAddress: array of Byte; const Station: TStationValues): Integer;
 begin
-  { iwl_sta_cfg_cmd_v1. }
+  { iwl_sta_cfg_cmd_v1: sta_id, link_id, the MLD and link addresses,
+    station_type (IWL_STA_LINK), assoc_id, beamform_flags, mfp, mimo,
+    mimo_protection, ack_enabled, trig_rnd_alloc, tx_ampdu_spacing,
+    tx_ampdu_max_size, sp_length, uapsd_acs, pkt_ext, htc_flags. }
   Clear(Buffer, 96);
   PutLong(Buffer, 0, AccessPointStationId);
   PutLong(Buffer, 4, OurLinkId);
   Move(PeerAddress[0], Buffer[8], 6);
   Move(PeerAddress[0], Buffer[16], 6);
-  { station_type IWL_STA_LINK }
   PutLong(Buffer, 24, 0);
-  PutLong(Buffer, 28, AssociationId);
-  PutLong(Buffer, 36, Ord(ManagementProtection));
-  PutLong(Buffer, 40, Ord(Mimo));
-  { tx_ampdu_max_size: 64K (exponent 3), spacing 0. }
-  PutLong(Buffer, 60, 3);
+  PutLong(Buffer, 28, Station.AssociationId);
+  PutLong(Buffer, 36, Ord(Station.ManagementProtection));
+  PutLong(Buffer, 40, Ord(Station.Mimo));
+  PutLong(Buffer, 44, Ord(Station.MimoProtection));
+  PutLong(Buffer, 48, Ord(Station.AckEnabled));
+  PutLong(Buffer, 52, Ord(Station.TriggerRandomAllocation));
+  PutLong(Buffer, 56, Station.AmpduSpacing);
+  PutLong(Buffer, 60, Station.AmpduMaximumSize);
+  PutLong(Buffer, 64, Station.ServicePeriodLength);
+  PutLong(Buffer, 68, Station.UapsdAcs);
+  Move(Station.PacketExtension[0], Buffer[72], 20);
+  PutLong(Buffer, 92, Station.HtcFlags);
   Result := 96;
 end;
 
@@ -807,7 +912,9 @@ begin
   PutLong(Buffer, 4, Action);
   PutLong(Buffer, 8, 0);
   PutLong(Buffer, 12, DurationTu);
-  PutLong(Buffer, 16, 1);
+  { repetition_count and interval stay 0
+    (iwl_mvm_schedule_session_protection). }
+  PutLong(Buffer, 16, 0);
   PutLong(Buffer, 20, 0);
   Result := 24;
 end;
@@ -838,7 +945,7 @@ begin
 end;
 
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
-  Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord): Integer;
+  Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord; ProtectedPairwise: Boolean): Integer;
 var
   Flags: LongWord;
 begin
@@ -847,16 +954,28 @@ begin
   PutLong(Buffer, 0, ActionAdd);
   PutLong(Buffer, 4, StationMask);
   PutLong(Buffer, 8, KeyId);
+  { iwl_mvm_get_sec_flags: the cipher (WEP 1, CCMP 2, TKIP 3, GCMP 5),
+    KEY_SIZE for WEP-104 and the 256-bit GCMP suites, MCAST for group
+    keys, MFP for an IGTK or a pairwise key under PMF. The suites
+    iwlwifi does not offer (CCMP-256, BIP-CMAC-256) keep CCMP with the
+    key size. }
   case Cipher of
-    8, 9, 11, 12: Flags := $05;
+    1: Flags := $01;
+    5: Flags := $11;
+    2: Flags := $03;
+    4, 6: Flags := $02;
+    8, 11: Flags := $05;
+    9, 12: Flags := $15;
   else
-    Flags := $02;
+    begin
+      Flags := $02;
+      if KeyLength = 32 then
+        Flags := Flags or $10;
+    end;
   end;
-  if KeyLength = 32 then
-    Flags := Flags or $10;
   if Multicast then
     Flags := Flags or $40;
-  if (Cipher = 6) or (Cipher = 11) or (Cipher = 12) or (Cipher = 13) then
+  if (Cipher = 6) or (Cipher = 11) or (Cipher = 12) or (Cipher = 13) or ProtectedPairwise then
     Flags := Flags or $20;
   PutLong(Buffer, 12, Flags);
   if KeyLength > 32 then
@@ -866,50 +985,48 @@ begin
   Result := 80;
 end;
 
-function EncodeTlcConfig(Buffer: PByte; Mode: Byte; MaximumWidth: Byte; Chains: Byte; NonHtRates: Word;
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
+function EncodeTlcConfig(Buffer: PByte; StationId: Byte; const Tlc: TTlcValues): Integer;
 begin
-  { iwl_tlc_config_cmd_v4. The mode values are those of the firmware:
+  { iwl_tlc_config_cmd_v4: sta_id, reserved1[3], max_ch_width, mode,
+    chains, sgi_ch_width_supp, flags, non_ht_rates, ht_rates[2][3],
+    max_mpdu_len, max_tx_op. The mode values are those of the firmware:
     non-HT 0, HT 1, VHT 2, HE 3. }
   Clear(Buffer, 28);
-  Buffer[0] := AccessPointStationId;
-  Buffer[4] := MaximumWidth;
-  Buffer[5] := Mode;
-  Buffer[6] := Chains;
-  Buffer[7] := ShortGuardWidths;
-  PutWord(Buffer, 8, $0002);
-  PutWord(Buffer, 10, NonHtRates);
-  if Mode <> TlcModeNonHt then
-  begin
-    PutWord(Buffer, 12, McsBitmap);
-    if MaximumWidth = TlcWidth160 then
-      PutWord(Buffer, 14, McsBitmap);
-    if TwoStreams then
-    begin
-      PutWord(Buffer, 18, McsBitmap);
-      if MaximumWidth = TlcWidth160 then
-        PutWord(Buffer, 20, McsBitmap);
-    end;
-  end;
-  PutWord(Buffer, 24, MaximumMpdu);
+  Buffer[0] := StationId;
+  Buffer[4] := Tlc.MaximumWidth;
+  Buffer[5] := Tlc.Mode;
+  Buffer[6] := Tlc.Chains;
+  Buffer[7] := Tlc.ShortGuardWidths;
+  PutWord(Buffer, 8, Tlc.Flags);
+  PutWord(Buffer, 10, Tlc.NonHtRates);
+  PutWord(Buffer, 12, Tlc.HtRates[0, 0]);
+  PutWord(Buffer, 14, Tlc.HtRates[0, 1]);
+  PutWord(Buffer, 18, Tlc.HtRates[1, 0]);
+  PutWord(Buffer, 20, Tlc.HtRates[1, 1]);
+  PutWord(Buffer, 24, Tlc.MaximumMpdu);
+  PutWord(Buffer, 26, Tlc.MaximumTxop);
   Result := 28;
 end;
 
-function EncodeBeaconFiltering(Buffer: PByte; Enable: Boolean): Integer;
+function EncodeBeaconFiltering(Buffer: PByte; Enable, BeaconAbort: Boolean): Integer;
 begin
-  { iwl_beacon_filter_cmd with IWL_BF_CMD_CONFIG_DEFAULTS. }
+  { iwl_beacon_filter_cmd: IWL_BF_CMD_CONFIG_DEFAULTS, filtering on, the
+    beacon abort escape timer 6 and beacon abort as power management. }
   Clear(Buffer, 60);
+  Result := 60;
+  if not Enable then
+    Exit;
   PutLong(Buffer, 0, 5);
   PutLong(Buffer, 4, 1);
   PutLong(Buffer, 8, 72);
   PutLong(Buffer, 12, 112);
   PutLong(Buffer, 16, 1);
   PutLong(Buffer, 20, 5);
-  PutLong(Buffer, 24, Ord(Enable));
+  PutLong(Buffer, 24, 1);
+  PutLong(Buffer, 28, 0);
   PutLong(Buffer, 32, 0);
   PutLong(Buffer, 36, 6);
-  PutLong(Buffer, 40, Ord(Enable));
-  Result := 60;
+  PutLong(Buffer, 40, Ord(BeaconAbort));
 end;
 
 function EncodeBaidAllocate(Buffer: PByte; StationMask: LongWord; Tid: Byte; Ssn, WindowSize: Word): Integer;
@@ -990,25 +1107,22 @@ begin
   Result := 12;
 end;
 
-function EncodeMacPower(Buffer: PByte; PowerSave: Boolean; KeepAliveSeconds: Word): Integer;
-var
-  Flags: Word;
+function EncodeMacPower(Buffer: PByte; const Power: TMacPowerValues): Integer;
 begin
-  { iwl_mac_power_cmd (CLIENT_PM_POWER_TABLE_S_VER_1/2): id_and_color,
-    flags (POWER_SAVE_ENA BIT(0), POWER_MANAGEMENT_ENA BIT(1)),
-    keep_alive_seconds, rx_data_timeout, tx_data_timeout (in usec),
-    lprx_rssi_threshold, skip_dtim_periods, qndp_tid, uapsd_ac_flags;
-    skip-over-DTIM off. }
-  Clear(Buffer, 20);
+  { iwl_mac_power_cmd_v2 (CLIENT_PM_POWER_TABLE_S_VER_1/2): id_and_color,
+    flags, keep_alive_seconds, rx/tx_data_timeout, the U-APSD timeouts,
+    lprx_rssi_threshold, skip_dtim_periods, snooze, qndp_tid,
+    uapsd_ac_flags, uapsd_max_sp, the heavy traffic thresholds,
+    limited_ps_threshold. U-APSD stays off (not for a BSS by default). }
+  Clear(Buffer, 40);
   PutLong(Buffer, 0, OurMacId);
-  Flags := 0;
-  if PowerSave then
-    Flags := $0001 or $0002;
-  PutWord(Buffer, 4, Flags);
-  PutWord(Buffer, 6, KeepAliveSeconds);
-  PutLong(Buffer, 8, 100000);
-  PutLong(Buffer, 12, 100000);
-  Result := 20;
+  PutWord(Buffer, 4, Power.Flags);
+  PutWord(Buffer, 6, Power.KeepAliveSeconds);
+  PutLong(Buffer, 8, Power.RxDataTimeout);
+  PutLong(Buffer, 12, Power.TxDataTimeout);
+  Buffer[24] := Power.LprxRssiThreshold;
+  Buffer[25] := Power.SkipDtimPeriods;
+  Result := 40;
 end;
 
 end.

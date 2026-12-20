@@ -93,7 +93,8 @@ uses
   IntelWireless.Notifications,
   IntelWireless.ScanStatistics,
   IntelWireless.Alive,
-  IntelWireless.Nvm;
+  IntelWireless.Nvm,
+  WirelessTest.Firmware;
 
 {$i WirelessTest.IntelLayouts.inc}
 
@@ -143,8 +144,12 @@ end;
 
 procedure CheckBtConfig;
 begin
-  Size(EncodeBtConfig(@Buffer[0]), IwlSize_iwl_bt_coex_cmd, 'BT_CONFIG (v6)');
+  Size(EncodeBtConfig(@Buffer[0], True), IwlSize_iwl_bt_coex_cmd, 'BT_CONFIG (v6)');
   Long(IwlAt_iwl_bt_coex_cmd_mode, 1, 'BT_CONFIG mode BT_COEX_NW');
+  { iwl_mvm_send_bt_init_conf: SYNC2SCO | HIGH_BAND_RET, MPLUT with its capability. }
+  Long(IwlAt_iwl_bt_coex_cmd_enabled_modules, $15, 'BT_CONFIG enabled_modules with MPLUT');
+  EncodeBtConfig(@Buffer[0], False);
+  Long(IwlAt_iwl_bt_coex_cmd_enabled_modules, $14, 'BT_CONFIG enabled_modules without MPLUT');
 end;
 
 procedure CheckSocConfiguration;
@@ -216,7 +221,7 @@ end;
 
 procedure CheckMacConfig;
 begin
-  Size(EncodeMacConfig(@Buffer[0], ActionAdd, Address, False, 0, True, True), IwlSize_iwl_mac_config_cmd_v3,
+  Size(EncodeMacConfig(@Buffer[0], ActionAdd, Address, False, 0, True, True, 0), IwlSize_iwl_mac_config_cmd_v3,
     'MAC_CONFIG_CMD v2 (iwl_mac_config_cmd_v3)');
   Size(EncodeMacConfigTyped(@Buffer[0], 0, ActionAdd, MacTypeGroupOwner, Address, AccessPointFilterFlags, False,
     True, False, 0, False), IwlSize_iwl_mac_config_cmd_v3, 'MAC_CONFIG_CMD for an access point');
@@ -235,7 +240,7 @@ end;
 
 procedure CheckStaConfig;
 begin
-  Size(EncodeStaConfig(@Buffer[0], Address, 1, True, True), IwlSize_iwl_sta_cfg_cmd_v1, 'STA_CONFIG_CMD v1');
+  Size(EncodeStaConfig(@Buffer[0], Address, SampleStation(1)), IwlSize_iwl_sta_cfg_cmd_v1, 'STA_CONFIG_CMD v1');
   Size(EncodeStaConfigTyped(@Buffer[0], 2, 0, Address, StationTypePeer, 3, False, False), IwlSize_iwl_sta_cfg_cmd_v1,
     'STA_CONFIG_CMD for a client of the access point');
   Long(IwlAt_iwl_sta_cfg_cmd_v1_sta_id, 2, 'STA_CONFIG sta_id');
@@ -279,16 +284,23 @@ begin
 end;
 
 procedure CheckTlcConfig;
+var
+  Tlc: TTlcValues;
 begin
-  Size(EncodeTlcConfig(@Buffer[0], TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895, 0), IwlSize_iwl_tlc_config_cmd_v4,
+  Tlc := SampleTlc;
+  Tlc.Mode := TlcModeHt;
+  Tlc.MaximumWidth := TlcWidth20;
+  Tlc.HtRates[0, 0] := $FF;
+  Tlc.HtRates[1, 0] := $FF;
+  Size(EncodeTlcConfig(@Buffer[0], 0, Tlc), IwlSize_iwl_tlc_config_cmd_v4,
     'TLC_MNG_CONFIG_CMD v4');
   Check(GetWord(@Buffer[0], IwlAt_iwl_tlc_config_cmd_v4_max_mpdu_len) = 3895, 'TLC max_mpdu_len');
-  Size(EncodeTlcConfigV3(@Buffer[0], 3, 1, TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895, 0),
+  Size(EncodeTlcConfigV3(@Buffer[0], 3, 1, Tlc),
     IwlSize_iwl_tlc_config_cmd_v3, 'TLC_MNG_CONFIG_CMD v3');
   Check((Buffer[IwlAt_iwl_tlc_config_cmd_v3_sta_id] = 1) and (Buffer[IwlAt_iwl_tlc_config_cmd_v3_mode] = TlcModeHt) and
     (GetWord(@Buffer[0], IwlAt_iwl_tlc_config_cmd_v3_ht_rates) = $FF) and
     (GetWord(@Buffer[0], IwlAt_iwl_tlc_config_cmd_v3_max_mpdu_len) = 3895), 'TLC v3 sta_id, mode, ht_rates, max_mpdu_len');
-  Size(EncodeTlcConfigV3(@Buffer[0], 2, 1, TlcModeHt, TlcWidth20, 3, $FF0, $FF, True, 3895, 0),
+  Size(EncodeTlcConfigV3(@Buffer[0], 2, 1, Tlc),
     IwlAt_iwl_tlc_config_cmd_v3_max_tx_op, 'TLC_MNG_CONFIG_CMD before v3 (without max_tx_op)');
 end;
 
@@ -313,13 +325,18 @@ end;
 
 procedure CheckMacPower;
 begin
-  Size(EncodeMacPower(@Buffer[0], True, 30), IwlSize_iwl_mac_power_cmd, 'MAC_PM_POWER_TABLE');
-  Check(GetWord(@Buffer[0], IwlAt_iwl_mac_power_cmd_keep_alive_seconds) = 30, 'MAC_PM keep_alive_seconds');
+  { MAC_PM_POWER_TABLE v1 is iwl_mac_power_cmd_v2 (mvm/power.c). }
+  Size(EncodeMacPower(@Buffer[0], SamplePower), IwlSize_iwl_mac_power_cmd_v2, 'MAC_PM_POWER_TABLE');
+  Check(GetWord(@Buffer[0], IwlAt_iwl_mac_power_cmd_v2_keep_alive_seconds) = 30, 'MAC_PM keep_alive_seconds');
+  Check(GetLong(@Buffer[0], IwlAt_iwl_mac_power_cmd_v2_tx_data_timeout) = 100000, 'MAC_PM tx_data_timeout');
 end;
 
 procedure CheckBeaconFiltering;
 begin
-  Size(EncodeBeaconFiltering(@Buffer[0], True), IwlSize_iwl_beacon_filter_cmd, 'REPLY_BEACON_FILTERING_CMD');
+  Size(EncodeBeaconFiltering(@Buffer[0], True, False), IwlSize_iwl_beacon_filter_cmd, 'REPLY_BEACON_FILTERING_CMD');
+  Long(IwlAt_iwl_beacon_filter_cmd_ba_enable_beacon_abort, 0, 'BEACON_FILTERING abort off without power management');
+  Size(EncodeBeaconFiltering(@Buffer[0], False, False), IwlSize_iwl_beacon_filter_cmd, 'BEACON_FILTERING disabled');
+  Long(IwlAt_iwl_beacon_filter_cmd_bf_energy_delta, 0, 'BEACON_FILTERING disabled is all zero (iwl_mvm_disable_beacon_filter)');
 end;
 
 procedure CheckBeaconTemplate;

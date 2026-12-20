@@ -45,6 +45,7 @@ uses
   IntelWireless.ScanPlanning,
   IntelWireless.LegacyCommands,
   IntelWireless.FirmwareFile,
+  WirelessTest.Firmware,
   Classes;
 
 {$i WirelessTest.IntelLayouts.inc}
@@ -79,7 +80,7 @@ var
   Link: TLinkParameters;
   Key: array[0..31] of Byte;
 begin
-  CheckLength(EncodeMacConfig(@Buffer[0], ActionAdd, Address, True, 3, True, False), IwlSize_iwl_mac_config_cmd_v3,
+  CheckLength(EncodeMacConfig(@Buffer[0], ActionAdd, Address, True, 3, True, False, 0), IwlSize_iwl_mac_config_cmd_v3,
     'MAC_CONFIG v2 (iwl_mac_config_cmd_v3)');
   CheckLong(IwlAt_iwl_mac_config_cmd_v3_action, ActionAdd, 'MAC_CONFIG action');
   CheckLong(IwlAt_iwl_mac_config_cmd_v3_mac_type, MacTypeBssStation, 'MAC_CONFIG mac_type');
@@ -111,7 +112,7 @@ begin
   CheckLong(IwlAt_iwl_link_config_cmd_dtim_interval, 300, 'LINK_CONFIG dtim_interval');
   CheckByte(IwlAt_iwl_link_config_cmd_bss_color, 9, 'LINK_CONFIG bss_color');
 
-  CheckLength(EncodeStaConfig(@Buffer[0], Address, 9, True, True), IwlSize_iwl_sta_cfg_cmd_v1, 'STA_CONFIG v1');
+  CheckLength(EncodeStaConfig(@Buffer[0], Address, SampleStation(9)), IwlSize_iwl_sta_cfg_cmd_v1, 'STA_CONFIG v1');
   CheckByte(IwlAt_iwl_sta_cfg_cmd_v1_peer_mld_address, $02, 'STA_CONFIG peer_mld_address');
   CheckByte(IwlAt_iwl_sta_cfg_cmd_v1_peer_link_address + 5, $55, 'STA_CONFIG peer_link_address');
   CheckLong(IwlAt_iwl_sta_cfg_cmd_v1_assoc_id, 9, 'STA_CONFIG assoc_id');
@@ -140,7 +141,7 @@ begin
   CheckByte(IwlAt_iwl_sec_key_cmd_u_add_key, $AB, 'SEC_KEY add.key');
   CheckLong(IwlAt_iwl_sec_key_cmd_u_add_rx_seq, 5, 'SEC_KEY add.rx_seq');
 
-  CheckLength(EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895, 0),
+  CheckLength(EncodeTlcConfig(@Buffer[0], 0, SampleTlc),
     IwlSize_iwl_tlc_config_cmd_v4, 'TLC_MNG_CONFIG v4');
   CheckByte(IwlAt_iwl_tlc_config_cmd_v4_max_ch_width, TlcWidth80, 'TLC max_ch_width');
   CheckByte(IwlAt_iwl_tlc_config_cmd_v4_mode, TlcModeHe, 'TLC mode');
@@ -154,12 +155,12 @@ begin
   CheckLong(IwlAt_iwl_phy_context_cmd_ci + IwlAt_iwl_fw_channel_info_channel, 36, 'PHY_CONTEXT ci.channel');
   CheckByte(IwlAt_iwl_phy_context_cmd_ci + IwlAt_iwl_fw_channel_info_band, PhyBand5, 'PHY_CONTEXT ci.band');
 
-  CheckLength(EncodeMacPower(@Buffer[0], True, 30), IwlSize_iwl_mac_power_cmd, 'MAC_PM_POWER_TABLE');
-  CheckWord(IwlAt_iwl_mac_power_cmd_flags, 3, 'MAC_PM flags');
-  CheckWord(IwlAt_iwl_mac_power_cmd_keep_alive_seconds, 30, 'MAC_PM keep_alive_seconds');
-  CheckLong(IwlAt_iwl_mac_power_cmd_rx_data_timeout, 100000, 'MAC_PM rx_data_timeout');
+  CheckLength(EncodeMacPower(@Buffer[0], SamplePower), IwlSize_iwl_mac_power_cmd_v2, 'MAC_PM_POWER_TABLE');
+  CheckWord(IwlAt_iwl_mac_power_cmd_v2_flags, 3, 'MAC_PM flags');
+  CheckWord(IwlAt_iwl_mac_power_cmd_v2_keep_alive_seconds, 30, 'MAC_PM keep_alive_seconds');
+  CheckLong(IwlAt_iwl_mac_power_cmd_v2_rx_data_timeout, 100000, 'MAC_PM rx_data_timeout');
   CheckLength(EncodeDevicePower(@Buffer[0], True), IwlSize_iwl_device_power_cmd, 'POWER_TABLE (device)');
-  CheckLength(EncodeBeaconFiltering(@Buffer[0], True), IwlSize_iwl_beacon_filter_cmd, 'BEACON_FILTERING');
+  CheckLength(EncodeBeaconFiltering(@Buffer[0], True, True), IwlSize_iwl_beacon_filter_cmd, 'BEACON_FILTERING');
   CheckLong(IwlAt_iwl_beacon_filter_cmd_bf_enable_beacon_filter, 1, 'BEACON_FILTERING bf_enable_beacon_filter');
   CheckLong(IwlAt_iwl_beacon_filter_cmd_ba_enable_beacon_abort, 1, 'BEACON_FILTERING ba_enable_beacon_abort');
   CheckLength(EncodeScanConfig(@Buffer[0], 3, 3), IwlSize_iwl_scan_config, 'SCAN_CFG');
@@ -167,7 +168,7 @@ begin
   CheckLength(EncodeSocConfiguration(@Buffer[0], True, False, 0, 1000), IwlSize_iwl_soc_configuration_cmd,
     'SOC_CONFIGURATION');
   CheckLong(IwlAt_iwl_soc_configuration_cmd_latency, 1000, 'SOC_CONFIGURATION latency');
-  CheckLength(EncodeBtConfig(@Buffer[0]), IwlSize_iwl_bt_coex_cmd, 'BT_CONFIG');
+  CheckLength(EncodeBtConfig(@Buffer[0], True), IwlSize_iwl_bt_coex_cmd, 'BT_CONFIG');
   CheckLength(EncodeTxAntennaConfiguration(@Buffer[0], 3), IwlSize_iwl_tx_ant_cfg_cmd, 'TX_ANT_CONFIGURATION');
   CheckLength(EncodeInitExtendedConfig(@Buffer[0]), IwlSize_iwl_init_extended_cfg_cmd, 'INIT_EXTENDED_CFG');
 end;
@@ -484,7 +485,7 @@ begin
   CheckLong(IwlAt_iwl_phy_context_cmd_v1_tail + 4, (3 shl 1) or (2 shl 10) or (2 shl 12), 'PHY_CONTEXT v3 rxchain_info');
   Check((ControlPosition(5200, 5210) = 0) and (ControlPosition(5220, 5210) = 4) and
     (ControlPosition(5240, 5210) = 5), 'the control channel positions');
-  Check(EncodeTlcConfigV3(@Buffer[0], 3, 0, TlcModeVht, TlcWidth80, 3, $FF0, $3FF, True, 3895, 0) = 28,
+  Check(EncodeTlcConfigV3(@Buffer[0], 3, 0, SampleTlc) = 28,
     'TLC_MNG_CONFIG v3 is 28 bytes');
   CheckWord(20, 3895, 'TLC v3 max_mpdu_len');
 end;

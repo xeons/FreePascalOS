@@ -64,6 +64,9 @@
       link active;
     sta_state NONE: STA_CONFIG, the queues; mgd_prepare_tx: session
       protection;
+    authenticated to associated (sta_state AUTH -> ASSOC, the mac80211
+      side already holds the association's values): MODIFY with every
+      change bit but ACTIVE and - not associated yet - HE (0xDE);
     associated (link_info_changed): MODIFY RATES_INFO, QOS_PARAMS with
       QoS, HE_PARAMS with HE, EHT_PARAMS (iwl_mvm_link_changed sends a
       non-HE link before its HE part, so EHT stays; with HE, EHT goes,
@@ -81,7 +84,8 @@ unit IntelWireless.LinkSequence;
 interface
 
 uses
-  IntelWireless.Commands;
+  IntelWireless.Commands,
+  IntelWireless.PeerCapabilities;
 
 const
   { iwl_link_ctx_modify_flags. }
@@ -111,6 +115,16 @@ type
     DtimPeriod: LongWord;
     BssColor: Byte;
     BssColorEnabled: Boolean;
+    { The ACK rates (iwl_mvm_ack_rates); 0: 1-11 Mbps on 2.4 GHz and
+      6, 12, 24 Mbps. }
+    CckRates: LongWord;
+    OfdmRates: LongWord;
+    { The ACs; without EdcaValid the QoS defaults. }
+    EdcaValid: Boolean;
+    Edca: array[0..3] of TEdcaParameters;
+    ProtectionFlags: LongWord;
+    { The access point, for the HE part; nil for our own. }
+    Peer: PPeerCapabilities;
   end;
 
   TJoinStep = (JoinMacAdd, JoinLinkAdd, JoinLinkDeactivate, JoinPhyAdd, JoinPhyModify, JoinLinkAttachPhy,
@@ -123,6 +137,7 @@ type
 procedure LinkAdd(const Settings: TLinkSettings; out Link: TLinkParameters);
 procedure LinkAttachPhy(const Settings: TLinkSettings; out Link: TLinkParameters);
 procedure LinkActivate(const Settings: TLinkSettings; out Link: TLinkParameters);
+procedure LinkStationAssociating(const Settings: TLinkSettings; out Link: TLinkParameters);
 procedure LinkAssociated(const Settings: TLinkSettings; out Link: TLinkParameters);
 procedure LinkDeactivate(const Settings: TLinkSettings; out Link: TLinkParameters);
 procedure LinkRemove(out Link: TLinkParameters);
@@ -134,32 +149,35 @@ function JoinStepName(Step: TJoinStep): PChar;
 { The HE Operation element's BSS colour (element 255, extension 36):
   False without one. }
 function FindBssColor(Elements: PByte; Length: Integer; out Color: Byte; out Enabled: Boolean): Boolean;
-{ TLC_MNG_CONFIG's sgi_ch_width_supp (rs_fw_sgi_cw_support): 0 with HE,
-  whose guard intervals the firmware chooses itself (a non-zero value
-  with HE mode stopped the AX210's firmware on every join); otherwise
-  one bit per width (20, 40, 80, 160 MHz) whose short guard interval
-  the access point's HT and VHT Capabilities elements offer. }
-function TlcShortGuardWidths(UseHe: Boolean; Elements: PByte; Length: Integer): Byte;
 
 implementation
 
 uses
-  IntelWireless.Bytes;
+  IntelWireless.Bytes,
+  IntelWireless.StationValues;
 
 procedure Common(const Settings: TLinkSettings; out Link: TLinkParameters; Action: LongWord);
 var
   Index: Integer;
 begin
+  { Every field not set here is 0 (the HE part without HE). }
+  FillChar(Link, SizeOf(Link), 0);
   Link.Action := Action;
   Link.Active := False;
   Link.PhyAttached := False;
   for Index := 0 to 5 do
     Link.Address[Index] := Settings.Address[Index];
   Link.ModifyMask := 0;
-  Link.CckRates := 0;
-  if Settings.TwoGigahertz then
-    Link.CckRates := $0F;
-  Link.OfdmRates := $15;
+  Link.CckRates := Settings.CckRates;
+  Link.OfdmRates := Settings.OfdmRates;
+  { iwl_mvm_ack_rates with no basic rates: 1-11 and 6, 12, 24 Mbps, the
+    CCK ones on every band. }
+  if Link.OfdmRates = 0 then
+    AckRates(0, Link.CckRates, Link.OfdmRates);
+  Link.EdcaValid := Settings.EdcaValid;
+  for Index := 0 to 3 do
+    Link.Edca[Index] := Settings.Edca[Index];
+  Link.ProtectionFlags := Settings.ProtectionFlags;
   Link.ShortPreamble := Settings.ShortPreamble;
   Link.ShortSlot := Settings.ShortSlot;
   Link.Qos := Settings.Qos;
@@ -192,12 +210,24 @@ end;
 
 procedure HeFields(const Settings: TLinkSettings; var Link: TLinkParameters);
 begin
+  if Settings.Peer <> nil then
+    BuildLinkHe(Settings.Peer^, Link);
   Link.BssColor := Settings.BssColor;
   if not Settings.BssColorEnabled then
   begin
-    Link.Flags := LinkFlagBssColorDisabled;
-    Link.FlagsMask := LinkFlagBssColorDisabled;
+    Link.Flags := Link.Flags or LinkFlagBssColorDisabled;
+    Link.FlagsMask := Link.FlagsMask or LinkFlagBssColorDisabled;
   end;
+end;
+
+procedure LinkStationAssociating(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  { iwl_mvm_link_changed(LINK_CONTEXT_MODIFY_ALL & ~ACTIVE) before
+    vif->cfg.assoc: the HE part is skipped, its bit dropped. }
+  Common(Settings, Link, ActionModify);
+  Link.PhyAttached := True;
+  Link.Active := True;
+  Link.ModifyMask := LinkModifyAll and not (LinkModifyActive or LinkModifyHeParameters);
 end;
 
 procedure LinkAssociated(const Settings: TLinkSettings; out Link: TLinkParameters);
@@ -313,44 +343,6 @@ begin
       Color := Elements[Offset + 6] and $3F;
       Enabled := (Elements[Offset + 6] and $80) = 0;
       Exit(True);
-    end;
-    Inc(Offset, 2 + Size);
-  end;
-end;
-
-function TlcShortGuardWidths(UseHe: Boolean; Elements: PByte; Length: Integer): Byte;
-var
-  Offset, Size: Integer;
-  Capabilities: LongWord;
-begin
-  Result := 0;
-  if UseHe then
-    Exit;
-  Offset := 0;
-  while Offset + 2 <= Length do
-  begin
-    Size := Elements[Offset + 1];
-    if Offset + 2 + Size > Length then
-      Exit;
-    { HT Capabilities (45): the HT capability information, short GI for
-      20 MHz in bit 5 and for 40 MHz in bit 6. }
-    if (Elements[Offset] = 45) and (Size >= 2) then
-    begin
-      Capabilities := Elements[Offset + 2] or (LongWord(Elements[Offset + 3]) shl 8);
-      if (Capabilities and $20) <> 0 then
-        Result := Result or $01;
-      if (Capabilities and $40) <> 0 then
-        Result := Result or $02;
-    end;
-    { VHT Capabilities (191): the VHT capability information, short GI
-      for 80 MHz in bit 5 and for 160 MHz in bit 6. }
-    if (Elements[Offset] = 191) and (Size >= 4) then
-    begin
-      Capabilities := Elements[Offset + 2] or (LongWord(Elements[Offset + 3]) shl 8);
-      if (Capabilities and $20) <> 0 then
-        Result := Result or $04;
-      if (Capabilities and $40) <> 0 then
-        Result := Result or $08;
     end;
     Inc(Offset, 2 + Size);
   end;

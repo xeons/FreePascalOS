@@ -166,6 +166,9 @@ begin
     PutWord(Buffer, 24, 1);
   if HeApSupport then
     PutWord(Buffer, 26, 1);
+  { nic_not_ack_enabled for every MAC type
+    (iwl_mvm_mld_mac_ctxt_cmd_common): our HE has no ACK_EN. }
+  PutLong(Buffer, 32, 1);
   if MacType = MacTypeP2pDevice then
     PutLong(Buffer, 36, Ord(DiscoverabilityExtended))
   else if Associated then

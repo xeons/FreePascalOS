@@ -185,7 +185,8 @@ begin
     assign_vif_chanctx (PHY; "send it first with phy context ID":
     changes 0, inactive; then ACTIVE | RATES_INFO), then the station,
     its queues, the session protection. Rates: iwl_mvm_ack_rates
-    before association (1, 2, 5.5, 11 and 6, 12, 24 Mbit/s). }
+    without basic rates (1, 2, 5.5, 11 and 6, 12, 24 Mbit/s; the CCK
+    bits on 5 GHz too, the firmware does not use them there). }
   CheckJoin('fresh join, 2.4 GHz', False, False, False, False, True, [Step('MAC_CONFIG add'),
     LinkStep('LINK_CONFIG add', Add, Invalid, 0, 0, 0, 0), Step('PHY_CONTEXT add'),
     LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, $0F, $15),
@@ -193,15 +194,15 @@ begin
     Step('SCD_QUEUE_CONFIG'), Step('SESSION_PROTECTION')]);
   CheckJoin('fresh join, 5 GHz', False, False, False, False, False, [Step('MAC_CONFIG add'),
     LinkStep('LINK_CONFIG add', Add, Invalid, 0, 0, 0, 0), Step('PHY_CONTEXT add'),
-    LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, 0, $15),
-    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, 0, $15), Step('STA_CONFIG'),
+    LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, $0F, $15),
+    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15), Step('STA_CONFIG'),
     Step('SCD_QUEUE_CONFIG'), Step('SESSION_PROTECTION')]);
   { A join over one that was never left: unassign_vif_chanctx first
     deactivates the link (ACTIVE, inactive). }
   CheckJoin('join over an active link', True, True, True, True, False, [
-    LinkStep('LINK_CONFIG deactivate', Modify, OurPhyId, IwlValue_LINK_CONTEXT_MODIFY_ACTIVE, 0, 0, $15),
-    Step('PHY_CONTEXT modify'), LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, 0, $15),
-    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, 0, $15), Step('STA_CONFIG'),
+    LinkStep('LINK_CONFIG deactivate', Modify, OurPhyId, IwlValue_LINK_CONTEXT_MODIFY_ACTIVE, 0, $0F, $15),
+    Step('PHY_CONTEXT modify'), LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, $0F, $15),
+    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15), Step('STA_CONFIG'),
     Step('SCD_QUEUE_CONFIG'), Step('SESSION_PROTECTION')]);
   CheckJoin('join with the PHY kept, link left', True, True, False, False, True, [
     LinkStep('LINK_CONFIG add', Add, Invalid, 0, 0, 0, 0), Step('PHY_CONTEXT modify'),
@@ -240,7 +241,7 @@ begin
   LinkAssociated(Settings, Link);
   Expected := LinkStep('associated, HE', IwlValue_FW_CTXT_ACTION_MODIFY, OurPhyId,
     IwlValue_LINK_CONTEXT_MODIFY_RATES_INFO or IwlValue_LINK_CONTEXT_MODIFY_QOS_PARAMS or
-    IwlValue_LINK_CONTEXT_MODIFY_HE_PARAMS, 1, 0, $15);
+    IwlValue_LINK_CONTEXT_MODIFY_HE_PARAMS, 1, $0F, $15);
   Expected.BssColor := 5;
   CheckLink('LINK_CONFIG associated, HE, colour 5', Link, Expected);
 
@@ -305,31 +306,23 @@ begin
   CheckLink('LINK_CONFIG access point started, HE', Link, Expected);
 end;
 
-{ rs_fw_sgi_cw_support: 0 for an HE peer; otherwise the HT (20, 40) and
-  VHT (80, 160) short GI bits. The firmware stopped on every HE join
-  while the driver sent 0x0F there. }
-procedure TestShortGuardWidths;
+{ iwl_mvm_sta_state_auth_to_assoc: iwl_mvm_link_changed with
+  LINK_CONTEXT_MODIFY_ALL & ~ACTIVE while vif->cfg.assoc is still false,
+  so the HE part is left out and its bit dropped (0xDE). }
+procedure TestAssociating;
 var
-  Elements: array[0..15] of Byte;
-  Buffer: array[0..63] of Byte;
+  Settings: TLinkSettings;
+  Link: TLinkParameters;
 begin
-  FillChar(Elements, SizeOf(Elements), 0);
-  { HT Capabilities (45, length 2 of its 26 for the test): short GI 20
-    and 40; VHT Capabilities (191, length 4): short GI 80. }
-  Elements[0] := 45;
-  Elements[1] := 2;
-  Elements[2] := $60;
-  Elements[4] := 191;
-  Elements[5] := 4;
-  Elements[6] := $20;
-  Check(TlcShortGuardWidths(True, @Elements[0], 10) = 0, 'TLC short GI: none with HE');
-  Check(TlcShortGuardWidths(False, @Elements[0], 10) = $07, 'TLC short GI: 20, 40 and 80 MHz from HT and VHT');
-  Check(TlcShortGuardWidths(False, @Elements[0], 4) = $03, 'TLC short GI: HT only');
-  Check(TlcShortGuardWidths(False, @Elements[0], 9) = $03, 'TLC short GI: a cut VHT element is ignored');
-  Check(TlcShortGuardWidths(False, nil, 0) = 0, 'TLC short GI: no elements');
-  EncodeTlcConfig(@Buffer[0], TlcModeHe, TlcWidth80, 3, $FF0, $FFF, True, 3895,
-    TlcShortGuardWidths(True, @Elements[0], 10));
-  Check(Buffer[IwlAt_iwl_tlc_config_cmd_v4_sgi_ch_width_supp] = 0, 'TLC v4 sgi_ch_width_supp is 0 in HE mode');
+  Settle(Settings, False);
+  Settings.Qos := True;
+  Settings.He := True;
+  LinkStationAssociating(Settings, Link);
+  CheckLink('LINK_CONFIG associating', Link, LinkStep('', IwlValue_FW_CTXT_ACTION_MODIFY, OurPhyId,
+    IwlValue_LINK_CONTEXT_MODIFY_ALL and not (IwlValue_LINK_CONTEXT_MODIFY_ACTIVE or
+    IwlValue_LINK_CONTEXT_MODIFY_HE_PARAMS), 1, $0F, $15));
+  Check((IwlValue_LINK_CONTEXT_MODIFY_ALL and not (IwlValue_LINK_CONTEXT_MODIFY_ACTIVE or
+    IwlValue_LINK_CONTEXT_MODIFY_HE_PARAMS)) = $DE, 'LINK_CONFIG associating mask is 0xDE');
 end;
 
 procedure TestIntelJoinSequence;
@@ -346,7 +339,7 @@ begin
   TestAssociation;
   TestLeave;
   TestAccessPoint;
-  TestShortGuardWidths;
+  TestAssociating;
 end;
 
 end.

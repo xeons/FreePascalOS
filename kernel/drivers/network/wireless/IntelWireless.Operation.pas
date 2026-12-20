@@ -90,6 +90,8 @@ uses
   IntelWireless.PowerTables,
   IntelWireless.Commands,
   IntelWireless.LinkSequence,
+  IntelWireless.PeerCapabilities,
+  IntelWireless.StationValues,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -221,6 +223,22 @@ type
       ones are protected (MFP negotiated). }
     ManagementSequence: Word;
     ManagementProtection: Boolean;
+    { The access point as mac80211 would keep it (empty until the
+      association), what the station commands are built from
+      (IntelWireless.StationValues), and the state they depend on. }
+    Peer: TPeerCapabilities;
+    AssociationId: Word;
+    DtimPeriod: LongWord;
+    BeaconInterval: LongWord;
+    Authorized: Boolean;
+    { The join's rates (firmware indices): all the AP's, the basic ones. }
+    SupportedHardwareRates: Word;
+    BasicHardwareRates: Word;
+    { The PHY's width now (MHz), the join's channel is HT. }
+    PhyWidth: LongWord;
+    HtChannel: Boolean;
+    BeaconFilterOn: Boolean;
+    SessionProtected: Boolean;
     { Block-ack sessions (IntelWireless.BlockAck): the requests queued for
       the worker, the reorder buffer of each TID, the BAIDs. }
     BlockAckLock: TSpinLock;
@@ -525,7 +543,8 @@ begin
   if not Send(Device, GroupLong, CommandTxAntennaConfiguration, Buffer,
     EncodeTxAntennaConfiguration(@Buffer[0], Device^.TxChains)) then
     Exit;
-  if not Send(Device, GroupLong, CommandBtConfig, Buffer, EncodeBtConfig(@Buffer[0])) then
+  if not Send(Device, GroupLong, CommandBtConfig, Buffer, EncodeBtConfig(@Buffer[0],
+    HasCapability(Image^, CapabilityBtMplut))) then
     Exit;
   if HasCapability(Image^, CapabilitySocLatency) then
     if not Send(Device, GroupSystem, CommandSocConfiguration, Buffer,
@@ -1119,18 +1138,158 @@ begin
     Device^.LinkActive := Link.Active;
 end;
 
+function OwnRadioOf(Device: PIntelDevice): TOwnRadio;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Result.TwoGigahertz := Device^.Band = Band24Gigahertz;
+  Result.SixGigahertz := Device^.Band = Band6Gigahertz;
+  Result.TxChains := Byte(Device^.TxChains);
+  Result.RxChains := Byte(Device^.RxChains);
+end;
+
+procedure StationFeaturesOf(Device: PIntelDevice; out Features: TStationFeatures);
+begin
+  Features.ChecksumOffload := HasCapability(Device^.Image^, CapabilityChecksumSupport);
+  Features.ExpectManagementProtection := HasCapability(Device^.Image^, CapabilityExpectManagementProtection);
+  Features.CoexHighPriority := HasCapability(Device^.Image^, CapabilityCoexHighPriority);
+  Features.ProtectedTwt := HasCapability(Device^.Image^, CapabilityProtectedTwt);
+end;
+
+{ The link as mac80211's bss_conf has it: before the association the
+  non-QoS ACs (ieee80211_set_wmm_default for a station interface), no
+  short preamble or slot, the ACK rates of the basic rates; after it
+  the access point's values. }
 procedure StationLinkSettings(Device: PIntelDevice; out Settings: TLinkSettings);
+var
+  Ac: Integer;
 begin
   FillChar(Settings, SizeOf(Settings), 0);
   Move(Device^.Address[0], Settings.Address[0], 6);
   Settings.TwoGigahertz := Device^.Band = Band24Gigahertz;
-  Settings.ShortSlot := True;
+  Settings.Ht := Device^.HtChannel;
+  Settings.BeaconInterval := Device^.BeaconInterval;
+  Settings.DtimPeriod := Device^.DtimPeriod;
+  Settings.EdcaValid := True;
+  { mac80211 sets the basic rates before the channel
+    (ieee80211_prep_connection), so already for the join's links. }
+  AckRates(Device^.BasicHardwareRates, Settings.CckRates, Settings.OfdmRates);
+  if not Device^.Associated then
+  begin
+    { The DTIM period comes with the association
+      (ieee80211_assoc_success): dtim_interval 0 until then. }
+    Settings.DtimPeriod := 0;
+    DefaultEdca(False, False, Settings.Edca);
+    Exit;
+  end;
+  for Ac := 0 to 3 do
+    Settings.Edca[Ac] := Device^.Peer.Edca[Ac];
+  Settings.Qos := Device^.Peer.Qos;
+  Settings.He := Device^.Peer.HeSupported;
+  Settings.ShortPreamble := Device^.Peer.ShortPreamble;
+  Settings.ShortSlot := Device^.Peer.ShortSlot;
+  Settings.ProtectionFlags := ProtectionFlags(Device^.Peer, Device^.PhyWidth);
+  Settings.Peer := @Device^.Peer;
+  if Settings.He then
+  begin
+    Settings.BssColor := (Device^.Peer.HeOperationParameters shr 24) and $3F;
+    Settings.BssColorEnabled := (Device^.Peer.HeOperationParameters and $80000000) = 0;
+  end;
+end;
+
+{ TLC_MNG_CONFIG as iwl_mvm_rs_fw_rate_init sends it for the stage (v4,
+  or the v3 struct, 4 bytes shorter before v3). Before the MLD
+  interface HE would also need STA_HE_CTXT, not sent: VHT at most. }
+procedure SendRateScaling(Device: PIntelDevice; Stage: TStationStage);
+var
+  Buffer: TCommandBuffer;
+  Features: TStationFeatures;
+  Tlc: TTlcValues;
+  Peer: TPeerCapabilities;
+  Version: Integer;
+begin
+  StationFeaturesOf(Device, Features);
+  Peer := Device^.Peer;
+  if not Device^.MldApi then
+    Peer.HeSupported := False;
+  BuildTlc(Peer, OwnRadioOf(Device), Stage, Device^.SupportedHardwareRates, Features, Tlc);
+  if (Device^.JoinLogLines < JoinLogPerJoin) and (Device^.JoinLogTotal < JoinLogMost) then
+  begin
+    Inc(Device^.JoinLogLines);
+    Inc(Device^.JoinLogTotal);
+    Say(Device, 'join: TLC_MNG_CONFIG (width ');
+    DebugWriteDecimal(Tlc.MaximumWidth);
+    DebugWrite(', mode ');
+    DebugWriteDecimal(Tlc.Mode);
+    DebugWrite(', flags 0x');
+    DebugWriteHex(Tlc.Flags, 2);
+    DebugWrite(', legacy 0x');
+    DebugWriteHex(Tlc.NonHtRates, 4);
+    DebugWrite(', MCS 0x');
+    DebugWriteHex(Tlc.HtRates[0, 0], 4);
+    DebugWrite('/0x');
+    DebugWriteHex(Tlc.HtRates[1, 0], 4);
+    DebugWrite(', MPDU ');
+    DebugWriteDecimal(Tlc.MaximumMpdu);
+    DebugWrite(')');
+    SayEnd;
+  end;
+  Version := CommandVersion(Device^.Image^, GroupDataPath, CommandTlcConfig, 0);
+  if Version = 4 then
+    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfig(@Buffer[0], AccessPointStationId, Tlc))
+  else if Version < 4 then
+    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfigV3(@Buffer[0], Version,
+      AccessPointStationId, Tlc));
+end;
+
+{ STA_CONFIG for the access point's station (iwl_mvm_mld_cfg_sta). }
+function SendStationConfig(Device: PIntelDevice; Stage: TStationStage): Boolean;
+var
+  Buffer: TCommandBuffer;
+  Features: TStationFeatures;
+  Station: TStationValues;
+begin
+  StationFeaturesOf(Device, Features);
+  BuildStation(Device^.Peer, Stage, Device^.AssociationId, Device^.ManagementProtection, Features, Station);
+  Result := Send(Device, GroupMacConfiguration, CommandStaConfig, Buffer, EncodeStaConfig(@Buffer[0],
+    Device^.Bssid, Station));
+end;
+
+{ MAC_PM_POWER_TABLE (iwl_mvm_power_build_cmd): power save unless
+  disabled; power management once authorized with power save wanted. }
+procedure SendMacPower(Device: PIntelDevice);
+var
+  Buffer: TCommandBuffer;
+  Power: TMacPowerValues;
+begin
+  BuildMacPower(Device^.PowerSaveAllowed, Device^.Authorized and Device^.PowerSave, False, Device^.DtimPeriod,
+    Device^.BeaconInterval, Power);
+  Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Power));
+end;
+
+{ Beacon filtering, with beacon abort as power management is. }
+procedure SendBeaconFilter(Device: PIntelDevice; Enable: Boolean);
+var
+  Buffer: TCommandBuffer;
+begin
+  if Send(Device, GroupLong, CommandBeaconFiltering, Buffer, EncodeBeaconFiltering(@Buffer[0], Enable,
+    Device^.Authorized and Device^.PowerSave)) then
+    Device^.BeaconFilterOn := Enable;
 end;
 
 procedure StartJoin(Device: PIntelDevice; const Join: TWirelessJoin);
 begin
   Device^.Bssid := Join.Bssid;
   Device^.Band := Join.Band;
+  FillChar(Device^.Peer, SizeOf(Device^.Peer), 0);
+  Device^.Associated := False;
+  Device^.Authorized := False;
+  Device^.AssociationId := 0;
+  Device^.BeaconInterval := Join.BeaconInterval;
+  Device^.DtimPeriod := Join.DtimPeriod;
+  Device^.SupportedHardwareRates := HardwareRates(Join.SupportedRates, Join.Band = Band24Gigahertz);
+  Device^.BasicHardwareRates := HardwareRates(Join.BasicRates, Join.Band = Band24Gigahertz);
+  Device^.HtChannel := Join.HighThroughput;
+  Device^.PhyWidth := 20;
   Device^.LostReported := False;
   Device^.PairwiseKey := False;
   Device^.KeyOffsetsUsed := 0;
@@ -1141,9 +1300,11 @@ procedure FinishJoin(Device: PIntelDevice; const Join: TWirelessJoin);
 var
   Buffer: TCommandBuffer;
 begin
-  { Stay on the channel while authenticating and associating. }
-  Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
-    EncodeSessionProtection(@Buffer[0], ActionAdd, 1000));
+  { Stay on the channel while authenticating and associating
+    (iwl_mvm_protect_assoc: 900 ms). }
+  if Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
+    EncodeSessionProtection(@Buffer[0], ActionAdd, SessionProtectionAssociationTu)) then
+    Device^.SessionProtected := True;
   Say(Device, 'joined the channel of ');
   DebugWriteDecimal(Join.Frequency);
   DebugWrite(' MHz, queues ');
@@ -1159,10 +1320,13 @@ end;
   client's (IntelWireless.AccessPoint's SetMode). }
 function StationMacConfig(Device: PIntelDevice; Buffer: PByte; Action: LongWord; Associated: Boolean;
   AssociationId: Word; HighEfficiency: Boolean): Integer;
+var
+  Features: TStationFeatures;
 begin
+  StationFeaturesOf(Device, Features);
   if Device^.StationMacType = 0 then
     Result := EncodeMacConfig(Buffer, Action, Device^.Address, Associated, AssociationId, HighEfficiency,
-      not Associated)
+      not Associated, MacDataPolicy(Device^.Peer, Associated, Device^.Authorized, Features))
   else
     Result := EncodeMacConfigTyped(Buffer, OurMacId, Action, Device^.StationMacType, Device^.Address,
       StationFilterFlags(Associated), HighEfficiency, False, Associated, AssociationId, False);
@@ -1193,8 +1357,6 @@ begin
   end;
   { iwlwifi's order (IntelWireless.LinkSequence). }
   StationLinkSettings(Device, Settings);
-  Settings.BeaconInterval := Join.BeaconInterval;
-  Settings.DtimPeriod := Join.DtimPeriod;
   PlanStationJoin(Device^.PhyAdded, Device^.MacAdded, Device^.LinkAdded, Device^.LinkActive, Plan);
   FillChar(Link, SizeOf(Link), 0);
   for Index := 0 to Plan.Count - 1 do
@@ -1204,8 +1366,9 @@ begin
       JoinMacAdd:
         begin
           LogJoinCommand(Device, JoinStepName(Step), Link, False);
+          { he_support follows the access point from the association on. }
           if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
-            ActionAdd, False, 0, (Device^.Capabilities.Flags and CapabilityHighEfficiency) <> 0)) then
+            ActionAdd, False, 0, False)) then
             Exit;
           Device^.MacAdded := True;
         end;
@@ -1229,7 +1392,14 @@ begin
             Action := ActionAdd
           else
             Action := ActionModify;
-          if not SendPhyContext(Device, Action, Join.Frequency, 20, 0) then
+          { The access point's channel as mac80211 tunes to it. }
+          if (Join.OperatingWidth > 20) and (Join.OperatingCenter <> 0) then
+          begin
+            if not SendPhyContext(Device, Action, Join.Frequency, Join.OperatingWidth, Join.OperatingCenter) then
+              Exit;
+            Device^.PhyWidth := Join.OperatingWidth;
+          end
+          else if not SendPhyContext(Device, Action, Join.Frequency, 20, 0) then
             Exit;
           Device^.PhyAdded := True;
         end;
@@ -1248,10 +1418,13 @@ begin
       JoinStationAdd:
         begin
           LogJoinCommand(Device, JoinStepName(Step), Link, False);
-          if not Send(Device, GroupMacConfiguration, CommandStaConfig, Buffer, EncodeStaConfig(@Buffer[0], Join.Bssid,
-            0, False, Device^.TxChains = 3)) then
+          if not SendStationConfig(Device, StationStageAdded) then
             Exit;
           Device^.StationAdded := True;
+          { The legacy rates of the beacon, so that authentication and
+            association go out at one of them
+            (iwl_mvm_sta_state_notexist_to_none). }
+          SendRateScaling(Device, StationStageAdded);
         end;
       JoinQueues:
         begin
@@ -1277,11 +1450,16 @@ begin
   Device := PIntelDevice(Context);
   Device^.ManagementProtection := False;
   Device^.Associated := False;
+  Device^.Authorized := False;
   if not Device^.Running then
     Exit;
   EndBlockAckSessions(Device, Device^.StationAdded);
-  Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
-    EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
+  if Device^.BeaconFilterOn then
+    SendBeaconFilter(Device, False);
+  if Device^.SessionProtected then
+    Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
+      EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
+  Device^.SessionProtected := False;
   RemoveTransmitQueues(Device);
   if not Device^.MldApi then
   begin
@@ -1313,81 +1491,88 @@ begin
     SendPhyContext(Device, ActionRemove, 2412, 20, 0);
   Device^.PhyAdded := False;
   Device^.PairwiseKey := False;
+  FillChar(Device^.Peer, SizeOf(Device^.Peer), 0);
+  Device^.AssociationId := 0;
 end;
 
-{ The association's last steps, shared: the channel widened to what the
-  access point and we settled, firmware rate scaling (TLC v3 or v4),
-  beacon filtering, power save. }
+{ The access point's capabilities and BSS parameters as mac80211 keeps
+  them after the association. }
+procedure TakePeer(Device: PIntelDevice; const Association: TWirelessAssociation);
+var
+  Source: TPeerSource;
+begin
+  FillChar(Source, SizeOf(Source), 0);
+  Source.Response := Association.ResponseElements;
+  Source.ResponseLength := Association.ResponseElementsLength;
+  Source.Bss := Association.BssElements;
+  Source.BssLength := Association.BssElementsLength;
+  Source.UseHt := Association.UseHt;
+  Source.UseVht := Association.UseVht;
+  Source.UseHe := Association.UseHe;
+  Source.ChannelWidth := Association.ChannelWidth;
+  Source.Capability := Association.Capability;
+  Source.HasOfdmRates := (HardwareRates(Association.SupportedRates, Association.Band = Band24Gigahertz) and
+    $0FF0) <> 0;
+  ParsePeerCapabilities(Source, OwnRadioOf(Device), Device^.Peer);
+  Device^.AssociationId := Association.AssociationId;
+  Device^.BeaconInterval := Association.BeaconInterval;
+  Device^.DtimPeriod := Association.DtimPeriod;
+  Device^.ManagementProtection := Association.UseManagementProtection;
+  Device^.HtChannel := Association.UseHt or Association.UseHe;
+end;
+
+{ The association's last steps, shared: the channel to what the
+  association settled (mac80211 already tuned to the access point's),
+  then what iwlwifi does on the first beacon (BSS_CHANGED_BEACON_INFO):
+  the session protection ends, beacon filtering starts, the power
+  command again. }
 procedure FinishAssociation(Device: PIntelDevice; const Association: TWirelessAssociation);
 var
   Buffer: TCommandBuffer;
-  Mode, Width: Byte;
-  Bitmap, NonHtRates: Word;
-  TlcVersion: Integer;
-  ShortGuardWidths: Byte;
 begin
   Device^.Associated := True;
   Device^.AssociatedHt := Association.UseHt or Association.UseVht or Association.UseHe;
-  if Association.ChannelWidth > 20 then
-    if not SendPhyContext(Device, ActionModify, Association.Frequency, Association.ChannelWidth,
+  if Association.ChannelWidth <> Device^.PhyWidth then
+  begin
+    if SendPhyContext(Device, ActionModify, Association.Frequency, Association.ChannelWidth,
       Association.CenterFrequency) then
-      Report(Device, 'the wide channel was refused; staying at 20 MHz');
-  Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
-    EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
-  { Firmware rate scaling. Before the MLD interface HE also needs the HE
-    station context (STA_HE_CTXT), which is not sent: VHT at most. }
-  if Association.UseHe and Device^.MldApi then
-  begin
-    Mode := TlcModeHe;
-    Bitmap := $0FFF;
-  end
-  else if Association.UseVht then
-  begin
-    Mode := TlcModeVht;
-    Bitmap := $03FF;
-  end
-  else if Association.UseHt or Association.UseHe then
-  begin
-    Mode := TlcModeHt;
-    Bitmap := $00FF;
-  end
-  else
-  begin
-    Mode := TlcModeNonHt;
-    Bitmap := 0;
+      Device^.PhyWidth := Association.ChannelWidth
+    else
+      Report(Device, 'the channel width change was refused');
   end;
-  case Association.ChannelWidth of
-    40: Width := TlcWidth40;
-    80: Width := TlcWidth80;
-    160: Width := TlcWidth160;
-  else
-    Width := TlcWidth20;
-  end;
-  NonHtRates := $0FF0 or (Ord(Association.Band = Band24Gigahertz) * $000F);
-  { rs_fw_rate_init: v4 as it is, the v3 struct below (4 bytes shorter
-    before v3), nothing for a version it does not know. }
-  TlcVersion := CommandVersion(Device^.Image^, GroupDataPath, CommandTlcConfig, 0);
-  ShortGuardWidths := TlcShortGuardWidths(Association.UseHe, Association.BssElements,
-    Association.BssElementsLength);
-  if TlcVersion = 4 then
-    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfig(@Buffer[0], Mode, Width,
-      Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895, ShortGuardWidths))
-  else if TlcVersion < 4 then
-    Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfigV3(@Buffer[0], TlcVersion,
-      AccessPointStationId, Mode, Width, Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895,
-      ShortGuardWidths));
-  Send(Device, GroupLong, CommandBeaconFiltering, Buffer, EncodeBeaconFiltering(@Buffer[0], True));
+  if not Device^.MldApi then
+    SendRateScaling(Device, StationStageAssociated);
+  if Device^.SessionProtected then
+    Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
+      EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
+  Device^.SessionProtected := False;
   Device^.PowerSave := Device^.PowerSaveAllowed;
-  Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Device^.PowerSave, 30));
+  SendBeaconFilter(Device, True);
+  SendMacPower(Device);
   Say(Device, 'associated, id ');
   DebugWriteDecimal(Association.AssociationId);
   DebugWrite(', ');
   DebugWriteDecimal(Association.ChannelWidth);
-  DebugWrite(' MHz, rate scaling mode ');
-  DebugWriteDecimal(Mode);
+  DebugWrite(' MHz, ');
+  DebugWriteDecimal(Device^.Peer.RxNss);
+  DebugWrite(' streams');
+  if Device^.Peer.HeSupported then
+    DebugWrite(', HE')
+  else if Device^.Peer.VhtSupported then
+    DebugWrite(', VHT')
+  else if Device^.Peer.HtSupported then
+    DebugWrite(', HT');
+  if Device^.Peer.Qos then
+    DebugWrite(', QoS');
   SayEnd;
 end;
 
+{ iwlwifi's order (mvm/mac80211.c iwl_mvm_sta_state_auth_to_assoc, then
+  BSS_CHANGED_ASSOC): MAC_CONFIG with HE as the access point has it,
+  LINK_CONFIG with every change but ACTIVE and HE (not associated yet),
+  rate scaling at 20 MHz, STA_CONFIG with the association id and the
+  capabilities; then MAC_CONFIG associated, the power command, and the
+  link's association changes (LINK_CONFIG with the HE part). }
 function IntelAssociated(Context: Pointer; const Association: TWirelessAssociation): Boolean;
 var
   Device: PIntelDevice;
@@ -1399,32 +1584,30 @@ begin
   Result := False;
   if not Device^.Running or not Device^.StationAdded then
     Exit;
+  TakePeer(Device, Association);
   if not Device^.MldApi then
   begin
     if not LegacyAssociated(Device, Association) then
       Exit;
-    Device^.ManagementProtection := Association.UseManagementProtection;
     FinishAssociation(Device, Association);
     Exit(True);
   end;
-  if not Send(Device, GroupMacConfiguration, CommandStaConfig, Buffer, EncodeStaConfig(@Buffer[0], Association.Bssid,
-    Association.AssociationId, Association.UseManagementProtection, Device^.TxChains = 3)) then
-    Exit;
-  Device^.ManagementProtection := Association.UseManagementProtection;
   if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
-    ActionModify, True, Association.AssociationId, Association.UseHe)) then
+    ActionModify, False, 0, Device^.Peer.HeSupported)) then
     Exit;
+  { From here the link carries the association's values. }
+  Device^.Associated := True;
   StationLinkSettings(Device, Settings);
-  Settings.Qos := Association.UseQos;
-  Settings.Ht := Association.UseHt;
-  Settings.He := Association.UseHe;
-  Settings.ShortPreamble := (Association.Capability and $20) <> 0;
-  Settings.ShortSlot := (Association.Capability and $400) <> 0;
-  Settings.BeaconInterval := Association.BeaconInterval;
-  Settings.DtimPeriod := Association.DtimPeriod;
-  if Association.UseHe then
-    FindBssColor(Association.BssElements, Association.BssElementsLength, Settings.BssColor,
-      Settings.BssColorEnabled);
+  LinkStationAssociating(Settings, Link);
+  if not SendLink(Device, 'LINK_CONFIG associating', Link) then
+    Exit;
+  SendRateScaling(Device, StationStageAssociated);
+  if not SendStationConfig(Device, StationStageAssociated) then
+    Exit;
+  if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
+    ActionModify, True, Association.AssociationId, Device^.Peer.HeSupported)) then
+    Exit;
+  SendMacPower(Device);
   LinkAssociated(Settings, Link);
   if not SendLink(Device, 'LINK_CONFIG associated', Link) then
     Exit;
@@ -1432,8 +1615,44 @@ begin
   Result := True;
 end;
 
+{ ASSOC -> AUTHORIZED (iwl_mvm_sta_state_assoc_to_authorized): beacon
+  filtering, MAC_CONFIG without the coexistence priority, STA_CONFIG
+  without MFP unless it is used, rate scaling at the full width; then
+  power save as mac80211 allows it once authorized. Back to ASSOC: rate
+  scaling at 20 MHz and no beacon filtering. }
 procedure IntelPortAuthorized(Context: Pointer; Authorized: Boolean);
+var
+  Device: PIntelDevice;
+  Buffer: TCommandBuffer;
 begin
+  Device := PIntelDevice(Context);
+  if not Device^.Running or not Device^.StationAdded or not Device^.Associated then
+    Exit;
+  if Authorized = Device^.Authorized then
+    Exit;
+  if Authorized then
+  begin
+    SendBeaconFilter(Device, True);
+    Device^.Authorized := True;
+    if Device^.MldApi then
+    begin
+      Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, StationMacConfig(Device, @Buffer[0],
+        ActionModify, True, Device^.AssociationId, Device^.Peer.HeSupported));
+      if not Device^.ManagementProtection then
+        SendStationConfig(Device, StationStageAuthorized);
+    end;
+    SendRateScaling(Device, StationStageAuthorized);
+    SendMacPower(Device);
+    if Device^.PowerSave then
+      SendBeaconFilter(Device, True);
+  end
+  else
+  begin
+    Device^.Authorized := False;
+    SendRateScaling(Device, StationStageAssociated);
+    SendBeaconFilter(Device, False);
+    SendMacPower(Device);
+  end;
 end;
 
 { --- Transmit -------------------------------------------------------------------- }
@@ -1558,7 +1777,8 @@ begin
       Exit;
   end
   else if not Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKey(@Buffer[0],
-    1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, Sequence)) then
+    1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, Sequence,
+    (Key.Kind = 1) and Device^.ManagementProtection)) then
     Exit;
   if Key.Kind = 1 then
     Device^.PairwiseKey := True;
@@ -1608,12 +1828,15 @@ end;
 procedure IntelSetPowerSave(Context: Pointer; Enabled: Boolean);
 var
   Device: PIntelDevice;
-  Buffer: TCommandBuffer;
 begin
   Device := PIntelDevice(Context);
   Device^.PowerSave := Enabled and Device^.PowerSaveAllowed;
   if Device^.Running and Device^.StationAdded then
-    Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Device^.PowerSave, 30));
+  begin
+    SendMacPower(Device);
+    if Device^.BeaconFilterOn then
+      SendBeaconFilter(Device, True);
+  end;
 end;
 
 procedure IntelGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);

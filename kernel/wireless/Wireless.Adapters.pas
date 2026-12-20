@@ -211,6 +211,12 @@ type
       of the band's rates. }
     BasicRates: LongWord;
     SupportedRates: LongWord;
+    { The channel mac80211 would tune to for the join: the access point's
+      operating width as far as the modes both sides have allow (what
+      the association settles again), and whether it is HT. }
+    OperatingWidth: LongWord;
+    OperatingCenter: LongWord;
+    HighThroughput: Boolean;
   end;
   PWirelessJoin = ^TWirelessJoin;
 

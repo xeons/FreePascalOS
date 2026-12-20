@@ -201,9 +201,11 @@ mvm/mld-mac80211.c):
 
 The common fields are the same in both: link_id 0 (iwlwifi's
 fw_link_id is the MAC id, 0), mac_id 0, spec_link_id 0 (link 0, no
-MLO), listen_lmac 0 (version 2 does not use it). Before association
-the rates are iwl_mvm_ack_rates' defaults: cck 0x0F on 2.4 GHz only,
-ofdm 0x15. The whole 208-byte structure is sent every time.
+MLO), listen_lmac 0 (version 2 does not use it). The rates are
+iwl_mvm_ack_rates of the access point's basic rates, which mac80211 sets
+before the channel (`ieee80211_prep_connection`); the CCK bits are set
+on 5 GHz too. The whole 208-byte structure is sent every time. The
+values of every field are in "Station command values" below.
 
 The sequence the driver now sends for a station
 (`IntelWireless.LinkSequence`, `PlanStationJoin`). Every step below is
@@ -215,13 +217,15 @@ and 240 per boot.
 |---|---|---|---|
 | 1 | MAC_CONFIG | ADD | station, the address (skipped if added) |
 | 2 | LINK_CONFIG | ADD | phy FW_CTXT_INVALID, mask 0, active 0, no rates (skipped if added; a link still active is deactivated instead: MODIFY mask 0x01, active 0) |
-| 3 | PHY_CONTEXT | ADD or MODIFY | the channel, 20 MHz |
+| 3 | PHY_CONTEXT | ADD or MODIFY | the access point's channel and width, as far as both sides' modes allow |
 | 4 | LINK_CONFIG | MODIFY | phy 0, mask 0x00, active 0 |
 | 5 | LINK_CONFIG | MODIFY | phy 0, mask 0x03 (ACTIVE \| RATES_INFO), active 1 |
-| 6 | STA_CONFIG | | the AP station |
+| 6 | STA_CONFIG, TLC_MNG_CONFIG | | the AP station; rate scaling with the beacon's legacy rates at 20 MHz |
 | 7 | SCD_QUEUE_CONFIG | ADD | the data and management queues |
-| 8 | SESSION_PROTECTION | ADD | by link, 1000 TU |
-| later | STA_CONFIG, MAC_CONFIG MODIFY, LINK_CONFIG MODIFY | | association: mask 0x8A (no HE) or 0x2A (HE), the BSS colour and its flag |
+| 8 | SESSION_PROTECTION | ADD | by link, 878 TU (900 ms), no repetition |
+| association | MAC_CONFIG, LINK_CONFIG 0xDE, TLC_MNG_CONFIG, STA_CONFIG, MAC_CONFIG, MAC_PM_POWER_TABLE, LINK_CONFIG 0x8A/0x2A | MODIFY | see "Station command values" |
+| first beacon | SESSION_PROTECTION remove, BEACON_FILTER, MAC_PM_POWER_TABLE | | |
+| authorized | BEACON_FILTER, MAC_CONFIG, STA_CONFIG (without PMF), TLC_MNG_CONFIG at the full width, MAC_PM_POWER_TABLE, BEACON_FILTER | | |
 
 `WirelessTest.IntelJoinSequence` (run by `make wireless-test`) writes
 iwlwifi's sequence out independently of the planner. It plays the
@@ -251,3 +255,144 @@ and nothing was being sent at that moment (the scan was running). So it
 is not identified. The refusal line now also prints the decoded
 sequence, the notification's own sequence, its length and its first six
 raw words, so the next log can show the whole notification.
+
+## Station command values
+
+The AX210 (firmware 89) stopped right after every association. The UMAC
+assert was 0x20101A0D on TLC_MNG_CONFIG v4 (cmd_header 0x0019050F). The
+driver had sent rate scaling once, at association, with fixed values. A
+value-level audit then compared every field of every station command
+with what iwlwifi's mvm op mode (Linux 6.18 source) and mac80211 put
+there for the same access point.
+
+The values are now computed in two pure units:
+
+- `IntelWireless.PeerCapabilities` holds the access point as mac80211
+  keeps it after the association: the HT, VHT and HE capabilities
+  intersected with ours, rx_nss, the bandwidth, WMM and MU EDCA, ERP, the
+  HT operation mode, HE operation, UORA and protected TWT.
+- `IntelWireless.StationValues` builds each command's values from that,
+  for the station's stage: added, associated or authorized.
+
+`WirelessTest.IntelStationValues` checks those values in the encoded
+commands at iwlwifi's offsets, using iwlwifi's flag numbers. The
+expected values are worked out by hand for four element sets:
+
+- an HE access point on 5 GHz (2 streams, 80 MHz, WMM, MU EDCA, PPE
+  thresholds, UORA, HE operation, RSNX);
+- the same HE access point on 2.4 GHz (40 MHz, ERP);
+- a VHT-only access point;
+- an HT-only access point.
+
+### When each command is sent
+
+`IntelWireless.Operation`, following mac80211's station states and
+iwlwifi's handlers:
+
+| Moment | Commands (iwlwifi) |
+|---|---|
+| station added (NOTEXIST to NONE) | STA_CONFIG (no aid, MFP 1), TLC: non-HT, the beacon's rates, 20 MHz, flags 0, no A-MSDU |
+| AUTH to ASSOC | MAC_CONFIG MODIFY (not associated; he_support as the AP has HE; data policy), LINK_CONFIG 0xDE (every change but ACTIVE, HE left out), TLC at 20 MHz, STA_CONFIG (aid, capabilities) |
+| BSS_CHANGED_ASSOC | MAC_CONFIG associated (with COEX_HIGH_PRIORITY), MAC_PM_POWER_TABLE, LINK_CONFIG 0x8A or 0x2A (the HE part) |
+| first beacon | SESSION_PROTECTION remove (only while active), BEACON_FILTER on, MAC_PM_POWER_TABLE |
+| ASSOC to AUTHORIZED | BEACON_FILTER, MAC_CONFIG (no coexistence priority), STA_CONFIG with MFP 0 when the connection has no PMF, TLC at the full width, then MAC_PM_POWER_TABLE with power management and BEACON_FILTER with beacon abort |
+| AUTHORIZED to ASSOC | TLC at 20 MHz, BEACON_FILTER off (all zero), MAC_PM_POWER_TABLE |
+| leave | BEACON_FILTER off if on, SESSION_PROTECTION remove if active |
+
+### TLC_MNG_CONFIG (v4; v3 the same values)
+
+| Field | iwlwifi (rs-fw.c) |
+|---|---|
+| max_ch_width | 20 MHz until authorized; then the station's bandwidth (min of its capability and the channel) |
+| mode | HE, VHT, HT or non-HT, after what the peer has (HE only with the MLD API: without it STA_HE_CTXT would be needed) |
+| chains | our TX antennas |
+| flags | STBC (0x1) with two TX antennas when the peer has HE STBC RX < 80 MHz, VHT RX STBC or HT RX STBC; LDPC (0x2) for HT LDPC, VHT RX LDPC or HE LDPC in payload; HE_DCM_NSS_1 (0x8) for HE DCM RX |
+| sgi_ch_width_supp | 0 with HE; else HT SGI 20/40 (bits 0, 1), VHT SGI 80/160 (bits 2, 3) |
+| non_ht_rates | the access point's supported rates as rate indices |
+| ht_rates[nss][bw] | per stream up to rx_nss (at most 2). HE: min(peer RX, our TX) per stream, coded 0xFF / 0x3FF / 0xFFF; the 160 column from rx_mcs_160 (0, so MCS 0-7, without 160). VHT: BIT(highest+1)-1, MCS 9 removed at 20 MHz, the 160 column only at 160 MHz. HT: rx_mask[0], rx_mask[1] |
+| max_mpdu_len | with CAPA_CSUM: VHT 3895 / 7991 / 11454; HT 3839 or 4095; 0 without HT |
+| max_tx_op | 0 |
+
+Before, the driver sent the full width at association, flags 0x0002,
+non-HT rates 0x0FF0 (0x0FFF on 2.4 GHz), MCS 0-11 (HE), 0-9 (VHT) or
+0-7 (HT) for both streams whenever we had two chains, max_mpdu 3895, and
+no TLC before association or at authorization.
+
+### STA_CONFIG
+
+| Field | iwlwifi (mld-sta.c) |
+|---|---|
+| assoc_id | 0 when added, then the association id |
+| mfp | with CAPA_STA_EXP_MFP: 1 until authorized, then the connection's PMF |
+| mimo | rx_nss >= 2 (SMPS off) |
+| tx_ampdu_spacing | the HT density |
+| tx_ampdu_max_size | HT factor, VHT exponent if VHT, plus the HE MAC exponent extension, at most 9 |
+| sp_length | 128 with WMM in the response |
+| uapsd_acs | 0 (U-APSD disabled for BSS by default) |
+| trig_rnd_alloc | HE: UORA present |
+| pkt_ext | HE: the PPE thresholds [nss][RU][PPET8, PPET16], else from the nominal padding, else 7 ("none"); 0 without HE |
+| htc_flags | HE: +HTC (0x01), link adaptation 2 (0x04) / 3 (0x06), BSR 0x10, OMI 0x20, BQR 0x40 |
+| ack_enabled | HE MAC ACK-enabled aggregation |
+
+Before: MFP from PMF only, mimo from our chains, A-MPDU 3/0 fixed, and
+the other fields 0 (pkt_ext 0 means BPSK, not "none").
+
+### MAC_CONFIG (v2)
+
+| Field | iwlwifi (mld-mac.c) |
+|---|---|
+| nic_not_ack_enabled | 1 (before: 0) |
+| he_support | the access point's HE, from the association on (before: our capability, from the ADD) |
+| is_assoc, assoc_id | the association; assoc_id always |
+| data_policy | COEX_HIGH_PRIORITY_ENABLE (0x20) between association and authorization (CAPA_COEX_HIGH_PRIO); PROTECTED_TWT_SUPPORTED (0x08) with HE and the response's RSNX bit (CAPA_PROTECTED_TWT); no TWT request or broadcast TWT (we advertise neither). Before: 0 |
+
+### LINK_CONFIG
+
+| Field | iwlwifi (link.c, mac-ctxt.c) |
+|---|---|
+| cck_rates, ofdm_rates | iwl_mvm_ack_rates: the basic rates plus the mandatory ones below the lowest (24, 12, 6 Mbps; 11, 5.5, 2, 1 Mbps), CCK on every band. Before: fixed 0x0F (2.4 GHz only) and 0x15 |
+| cck_short_preamble | ERP Barker bit, else the capability bit; 0 before association |
+| short_slot | the capability bit, always on 5 GHz; 0 before association (before: always 1) |
+| protection_flags | TGG (0x1) for ERP protection; HT and FAT (0x6) for HT operation mode 1 or 3, or 2 above 20 MHz. Before: 0 |
+| qos_flags | UPDATE_EDCA with QoS; TGN unless the channel is 20 MHz non-HT (also at the join) |
+| ac[4] | the response's WMM parameters (AIFSN at least 2, CW 2^ECW-1, TXOP x 32); QoS defaults with WMM only in the beacon; non-QoS defaults (AIFSN 2, CW 15/1023, or 31 for 802.11b) before association and without WMM. Before: always the QoS defaults |
+| dtim_interval | bi x DTIM period, 0 before association |
+| htc_trig_based_pkt_ext, frame_time_rts_th | HE operation: default PE duration, TXOP RTS threshold |
+| rand_alloc_ecwmin/max | UORA OCW range |
+| ul_mu_data_disable | HE MAC OM control UL MU data disable RX |
+| trig_based_txf, LINK_FLG_MU_EDCA_CW | the MU EDCA records (BE, BK, VI, VO in the element), when all four are there |
+
+Before, none of the HE fields were sent.
+
+### MAC_PM_POWER_TABLE (v1, the 40-byte iwl_mac_power_cmd_v2)
+
+| Field | iwlwifi (power.c) |
+|---|---|
+| keep_alive_seconds | max(ceil(3 x DTIM x bi TU), 25) (before: 30) |
+| flags | POWER_SAVE_ENA unless power save is off; POWER_MANAGEMENT_ENA once authorized with power save; SKIP_OVER_DTIM in D3 |
+| rx/tx_data_timeout | with power management: 100 ms, 10 ms in D3 |
+| skip_dtim_periods | in D3: max(1, 900 / (DTIM x bi)) for DTIM below 10 |
+
+Before: the 20-byte v1 structure, flags 0 or 3 at association.
+
+### Other commands
+
+| Command | iwlwifi | Before |
+|---|---|---|
+| BEACON_FILTER | defaults with filtering on; ba_enable_beacon_abort = power management on; off = an all-zero command | beacon abort always 1 |
+| BT_CONFIG | mode NW, modules SYNC2SCO \| HIGH_BAND_RET \| MPLUT (with CAPA_BT_MPLUT) = 0x15 | modules 0 |
+| SESSION_PROTECTION | 878 TU (MSEC_TO_TU(900)), repetition 0; removed on the first beacon only while active | 1000 TU, repetition 1, always removed |
+| SEC_KEY | flags by cipher (WEP 1, CCMP 2, TKIP 3, GCMP 5; KEY_SIZE for WEP-104 and GCMP-256); MFP for an IGTK or a pairwise key under PMF | CCMP for TKIP and WEP, KEY_SIZE for every 32-byte key (TKIP too), no MFP on a PMF pairwise key |
+| PHY_CONTEXT at join | the access point's chandef (width as far as both modes allow) | 20 MHz until association |
+
+Not done or not verified:
+
+- iwlwifi also sends commands the driver does not: LTR_CONFIG,
+  TEMP_REPORTING_THRESHOLDS, MCAST_FILTER (pass all) and the statistics
+  requests at association.
+- iwlwifi's TX queues are 256 entries, 1024 with HE, and 128 for
+  management. The driver's are 256 throughout.
+- The init and scan command values were checked for layout only, not
+  value by value.
+- Without the MLD API, rate scaling stays at VHT at most, because
+  STA_HE_CTXT is not sent.

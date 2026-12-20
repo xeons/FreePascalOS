@@ -682,7 +682,7 @@ var
   Device: PIntelDevice;
   Index, Free: Integer;
   Entry: ^TAccessPointStation;
-  Mode, Width: Byte;
+  Tlc: TTlcValues;
   Bitmap: Word;
   Length: Integer;
 begin
@@ -724,26 +724,32 @@ begin
   end;
   Entry^.Used := True;
   { Firmware rate scaling for the client (TLC v4 with its station id). }
+  FillChar(Tlc, SizeOf(Tlc), 0);
   if Station.UseVht then
   begin
-    Mode := TlcModeVht;
+    Tlc.Mode := TlcModeVht;
     Bitmap := $03FF;
   end
   else if Station.UseHt then
   begin
-    Mode := TlcModeHt;
+    Tlc.Mode := TlcModeHt;
     Bitmap := $00FF;
   end
   else
   begin
-    Mode := TlcModeNonHt;
+    Tlc.Mode := TlcModeNonHt;
     Bitmap := 0;
   end;
-  Width := TlcWidth20;
-  Length := EncodeTlcConfig(@Buffer[0], Mode, Width, Byte(Device^.TxChains), $0FF0 or
-    (Ord(Device^.AccessPointBand = Band24Gigahertz) * $000F), Bitmap, Device^.TxChains = 3, 3895,
-    Ord(Mode <> TlcModeHe) * $0F);
-  Buffer[0] := Entry^.StationId;
+  Tlc.MaximumWidth := TlcWidth20;
+  Tlc.Chains := Byte(Device^.TxChains);
+  Tlc.Flags := $0002;
+  Tlc.NonHtRates := $0FF0 or (Ord(Device^.AccessPointBand = Band24Gigahertz) * $000F);
+  Tlc.HtRates[0, 0] := Bitmap;
+  if Device^.TxChains = 3 then
+    Tlc.HtRates[1, 0] := Bitmap;
+  Tlc.MaximumMpdu := 3895;
+  Tlc.ShortGuardWidths := Ord(Tlc.Mode <> TlcModeHe) * $0F;
+  Length := EncodeTlcConfig(@Buffer[0], Entry^.StationId, Tlc);
   Send(Device, GroupDataPath, CommandTlcConfig, Length);
   Result := True;
   Say(Device, 'access point: station added, id ');

@@ -266,6 +266,26 @@ end;
 
 { --- Joining -------------------------------------------------------------- }
 
+{ The modes both sides have and the channel they operate on: the access
+  point's width when the modes allow it, else 20 MHz. }
+procedure OperatingChannel(Device: PWirelessDevice; const Entry: TBssEntry; out UseHt, UseVht, UseHe: Boolean;
+  out Width, Center: LongWord);
+var
+  Capabilities: ^TWirelessCapabilities;
+begin
+  Capabilities := @Device^.Capabilities;
+  UseHt := Entry.HasHt and (Capabilities^.HtCapabilitiesLength > 0) and (Entry.Band <> Band6Gigahertz);
+  UseVht := Entry.HasVht and (Capabilities^.VhtCapabilitiesLength > 0) and (Entry.Band = Band5Gigahertz);
+  UseHe := Entry.HasHe and (Capabilities^.HeCapabilitiesLength > 0);
+  Width := Entry.ChannelWidth;
+  Center := Entry.CenterFrequency;
+  if (not UseHt and not UseHe) or (not UseVht and not UseHe and (Width > 40)) then
+  begin
+    Width := 20;
+    Center := Entry.Frequency;
+  end;
+end;
+
 function RateBits(Device: PWirelessDevice; const Entry: TBssEntry; BasicOnly: Boolean): LongWord;
 var
   Summary: TElementSummary;
@@ -373,6 +393,7 @@ end;
 procedure JoinBss(Device: PWirelessDevice; Entry: PBssEntry; Reassociating: Boolean);
 var
   Join: TWirelessJoin;
+  UseVht, UseHe: Boolean;
   Event: TWirelessEventHeader;
 begin
   Device^.Current := Entry^;
@@ -388,6 +409,8 @@ begin
   Join.DtimPeriod := Entry^.DtimPeriod;
   Join.BasicRates := RateBits(Device, Entry^, True);
   Join.SupportedRates := RateBits(Device, Entry^, False);
+  OperatingChannel(Device, Entry^, Join.HighThroughput, UseVht, UseHe, Join.OperatingWidth, Join.OperatingCenter);
+  Join.HighThroughput := Join.HighThroughput or UseHe;
   Say(Device, 'joining ');
   SaySsid(Entry^);
   DebugWrite(' at ');
@@ -801,7 +824,6 @@ var
   Event: TWirelessEventHeader;
   Data: array[0..WirelessEventDataCapacity - 1] of Byte;
   RequestLength, ResponseLength, BssLength: Integer;
-  Capabilities: ^TWirelessCapabilities;
 begin
   Bytes := @Frame^.Bytes[0];
   if (Device^.Phase <> PhaseAssociating) or (Frame^.Length < 30) or
@@ -813,7 +835,6 @@ begin
     FailConnect(Device, Status, WirelessFailedAssociation, 'association refused');
     Exit;
   end;
-  Capabilities := @Device^.Capabilities;
   ParseElements(Bytes + 30, Frame^.Length - 30, Summary);
   FillMemory(@Association, SizeOf(Association), 0);
   Association.Bssid := Device^.Current.Bssid;
@@ -824,23 +845,8 @@ begin
   Association.BeaconInterval := Device^.Current.BeaconInterval;
   Association.DtimPeriod := Device^.Current.DtimPeriod;
   Association.UseQos := Device^.Current.HasWmm or Summary.HasWmm or Device^.Current.HasHt;
-  Association.UseHt := Device^.Current.HasHt and (Capabilities^.HtCapabilitiesLength > 0) and
-    (Device^.Current.Band <> Band6Gigahertz);
-  Association.UseVht := Device^.Current.HasVht and (Capabilities^.VhtCapabilitiesLength > 0) and
-    (Device^.Current.Band = Band5Gigahertz);
-  Association.UseHe := Device^.Current.HasHe and (Capabilities^.HeCapabilitiesLength > 0);
-  Association.ChannelWidth := Device^.Current.ChannelWidth;
-  Association.CenterFrequency := Device^.Current.CenterFrequency;
-  if not Association.UseHt and not Association.UseHe then
-  begin
-    Association.ChannelWidth := 20;
-    Association.CenterFrequency := Association.Frequency;
-  end
-  else if not Association.UseVht and not Association.UseHe and (Association.ChannelWidth > 40) then
-  begin
-    Association.ChannelWidth := 20;
-    Association.CenterFrequency := Association.Frequency;
-  end;
+  OperatingChannel(Device, Device^.Current, Association.UseHt, Association.UseVht, Association.UseHe,
+    Association.ChannelWidth, Association.CenterFrequency);
   Association.UseManagementProtection := Device^.ManagementProtection;
   Association.BssElements := @Device^.Current.Elements[0];
   Association.BssElementsLength := Device^.Current.ElementsLength;

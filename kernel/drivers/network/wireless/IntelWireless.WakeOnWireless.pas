@@ -92,6 +92,7 @@ implementation
 uses
   IntelWireless.Bytes,
   IntelWireless.Commands,
+  IntelWireless.StationValues,
   IntelWireless.Transport,
   Debug.Output;
 
@@ -132,18 +133,23 @@ function ArmWakeOnWireless(Device: PIntelDevice): Boolean;
 var
   Buffer: TCommandBuffer;
   Filter: LongWord;
+  Power: TMacPowerValues;
 begin
   Result := False;
   Device^.WakeArmed := False;
   if (Device^.WakeFilter = 0) or not Device^.Running or not Device^.StationAdded or not Device^.Associated then
     Exit;
   Filter := Device^.WakeFilter;
+  { The power command as iwlwifi sends it in D3: the WoWLAN timeouts and
+    skip-over-DTIM with power management. }
+  BuildMacPower(Device^.PowerSaveAllowed, Device^.Authorized and Device^.PowerSave, True, Device^.DtimPeriod,
+    Device^.BeaconInterval, Power);
   { No WOWLAN_PATTERNS: there are no wake patterns, and iwlwifi
     (iwl_mvm_send_patterns) sends none then. }
   if not SendCommand(@Device^.Transport, GroupLong, CommandWowlanConfiguration, @Buffer[0],
     EncodeWowlanConfiguration(@Buffer[0], Filter, AccessPointStationId, Device^.AssociatedHt)) or
     not SendCommand(@Device^.Transport, GroupLong, CommandMacPowerTable, @Buffer[0],
-    EncodeMacPower(@Buffer[0], True, 30)) or
+    EncodeMacPower(@Buffer[0], Power)) or
     not SendCommand(@Device^.Transport, GroupLong, CommandD3Configuration, @Buffer[0],
     EncodeD3Configuration(@Buffer[0], MinimumSleepMicroseconds)) then
   begin

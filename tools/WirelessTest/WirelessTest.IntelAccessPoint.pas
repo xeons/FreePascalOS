@@ -80,12 +80,12 @@ begin
   FillChar(Other, SizeOf(Other), 0);
   EncodeMacConfigTyped(@Buffer[0], 0, ActionModify, MacTypeBssStation, Address, StationFilterFlags(True), True, False,
     True, 7, False);
-  EncodeMacConfig(@Other[0], ActionModify, Address, True, 7, True, False);
+  EncodeMacConfig(@Other[0], ActionModify, Address, True, 7, True, False, 0);
   Check(CompareMem(@Buffer[0], @Other[0], IwlSize_iwl_mac_config_cmd_v3), 'the typed MAC_CONFIG matches the station''s');
   FillChar(Buffer, SizeOf(Buffer), 0);
   EncodeMacConfigTyped(@Buffer[0], 0, ActionAdd, MacTypeBssStation, Address, StationFilterFlags(False), False, False,
     False, 0, False);
-  EncodeMacConfig(@Other[0], ActionAdd, Address, False, 0, False, True);
+  EncodeMacConfig(@Other[0], ActionAdd, Address, False, 0, False, True, 0);
   Check(CompareMem(@Buffer[0], @Other[0], IwlSize_iwl_mac_config_cmd_v3), 'and before association');
   FillChar(Buffer, SizeOf(Buffer), 0);
   Check(EncodeStaConfigTyped(@Buffer[0], 1, 0, Address, StationTypeBroadcastManagement, 0, False, False) =
