@@ -421,6 +421,7 @@ begin
   Device^.Transport.HandlerContext := Device;
   Device^.Transport.WaitGroup := -1;
   Device^.Transport.WaitingIndex := -1;
+  Device^.Transport.Integrated := Model^.Integrated;
   if not StartHardware(@Device^.Transport, Device^.Address) then
   begin
     Say(Pci, 'the card could not be started (see above)');

@@ -147,9 +147,32 @@ begin
   Line('csr_hw_rf_id', ReadRegister(Transport, CsrHardwareRfId));
   Line('csr_gp_cntrl', ReadRegister(Transport, CsrGeneralControl));
   Line('csr_int', ReadRegister(Transport, CsrInterrupt));
-  Line('csr_ctxt_info_boot_ctrl', ReadRegister(Transport, CsrContextInfoBootControl));
+  Line('csr_hw_if_config', ReadRegister(Transport, CsrHardwareInterfaceConfig));
+  Line('msix_hw_causes', ReadRegister(Transport, MsixHardwareCauses));
+  Line('msix_fh_causes', ReadRegister(Transport, MsixFhCauses));
+  Line('csr_ltr_long_val', ReadRegister(Transport, CsrLtrLongValueAd));
+  Line('csr_ltr_last_msg', ReadRegister(Transport, CsrLtrLastMessage));
+  Line('csr_iml_resp', ReadRegister(Transport, CsrImlResponse));
+  Line('ureg_chick', ReadPrph(Transport, PrphUmacChicken + UmacPrphOffset));
+  { What the driver saw: the ALIVE cause (the RFH set up) and the
+    restocks, the IML spin, the receive ring's indexes. }
+  Line('alive_interrupt_seen', Ord(Transport^.AliveInterruptSeen));
+  Line('restocks', Transport^.RestockCount);
+  Line('iml_loaded_seen', Ord(Transport^.ImlLoaded));
+  Line('rx_free_write_index', Transport^.WriteIndex);
+  Line('rx_read_index', Transport^.ReadIndex);
+  if Transport^.Status.Address <> nil then
+    Line('rx_closed_index', PWord(Transport^.Status.Address)^);
+  if Transport^.PrphInfo.Address <> nil then
+  begin
+    Line('prph_info_boot_stage', PLongWord(Transport^.PrphInfo.Address)^);
+    Line('prph_info_ipc_status', PLongWord(Transport^.PrphInfo.Address + 4)^);
+  end;
   Line('secure_boot_cpu1', ReadPrph(Transport, PrphSecureBootCpu1Status + UmacPrphOffset));
   Line('secure_boot_cpu2', ReadPrph(Transport, PrphSecureBootCpu2Status + UmacPrphOffset));
+  Line('sb_modify_cfg', ReadPrph(Transport, PrphSecureBootModifyConfig + UmacPrphOffset));
+  Line('lmac1_pd_notification', ReadPrph(Transport, PrphLmac1PowerDownNotification + UmacPrphOffset));
+  Line('hpm_secondary_device_state', ReadPrph(Transport, PrphSecondaryDeviceState + UmacPrphOffset));
   Line('umac_pc', ReadPrph(Transport, PrphUmacCurrentPc + UmacPrphOffset));
   Line('lmac1_pc', ReadPrph(Transport, PrphLmac1CurrentPc + UmacPrphOffset));
   Title('---- end ----');

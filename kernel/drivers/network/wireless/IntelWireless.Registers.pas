@@ -74,17 +74,21 @@ const
   CsrGeneralControl = $024;
   CsrHardwareRevision = $028;
   CsrFunctionScratch = $02C;
+  CsrGio = $03C;
   CsrUcodeDriverGp1 = $054;
   CsrUcodeDriverGp1Set = $058;
   CsrUcodeDriverGp1Clear = $05C;
+  CsrMailboxSet = $088;
   CsrHardwareRfId = $09C;
   CsrMacShadowControl = $0A8;
   CsrLtrLongValueAd = $0D4;
+  CsrLtrLastMessage = $0DC;
   CsrGioChickenBits = $100;
   CsrContextInfoBootControl = $000;
   CsrContextInfoAddress = $118;
   CsrImlDataAddress = $120;
   CsrImlSize = $128;
+  CsrImlResponse = $12C;
   CsrDebugHpetMemory = $240;
   { AX210: the MAC address fuses (CSR_ADDR_BASE 0x380). }
   CsrMacAddressOtp0 = $380;
@@ -95,6 +99,17 @@ const
   HardwareConfigHapWake = $00080000;
   HardwareConfigNicReady = $00400000;
   HardwareConfigPrepare = $08000000;
+
+  { CSR_GIO_REG: L0s off (iwl_pcie_apm_config). }
+  GioL0sDisabled = $00000002;
+  { CSR_MBOX_SET_REG: the driver tells the device's management engine
+    that an operating system owns it. }
+  MailboxOsAlive = $00000020;
+  { CSR_LTR_LONG_VAL_AD for the boot of a discrete AX210 (iwl_pcie_set_ltr):
+    snoop and no-snoop latency both requested at 250 in units of 1 us
+    (scale 2), as the ROM does not set it and the boot stalls on some
+    hosts otherwise. }
+  LtrBootValue = $88FA88FA;
 
   ResetSoftware = $00000080;
   ResetMasterDisabled = $00000100;
@@ -139,6 +154,9 @@ const
   HbusTargetPrphWriteData = $44C;
   HbusTargetPrphReadData = $450;
   HbusTargetWritePointer = $460;
+  { RFH_Q0_FRBDCB_WIDX_TRG: the free receive-buffer ring's write index
+    (multi-queue receive, queue 0). }
+  RfhFreeWriteIndex = $1C80;
 
   MsixBase = $2000;
   MsixFhCauses = MsixBase + $800;
@@ -158,6 +176,9 @@ const
 
   { PRPH (peripheral) addresses; the UMAC's are offset by 0x300000. }
   UmacPrphOffset = $300000;
+  PrphUmacChicken = $A05C00;
+  ChickenMsiEnable = $01000000;
+  ChickenMsixEnable = $02000000;
   PrphCpuInitRun = $A05C44;
   PrphDoorbellToIsr6 = $A05C04;
   Isr6Pnvm = $00100000;
@@ -166,6 +187,9 @@ const
   PrphSecureBootCpu2Status = $A038C4;
   PrphUmacCurrentPc = $A05C18;
   PrphLmac1CurrentPc = $A05C1C;
+  PrphSecureBootModifyConfig = $A03088;
+  PrphLmac1PowerDownNotification = $A0338C;
+  PrphSecondaryDeviceState = $A03404;
 
   { The AX210's MAC types (CSR_HW_REV bits 4-15) and radios (CSR_HW_RF_ID
     bits 12-23). }
