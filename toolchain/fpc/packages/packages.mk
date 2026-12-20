@@ -203,12 +203,15 @@ FPC_PACKAGE_UNITS_fcl-db := $(addprefix src/base/,db.pas dbconst.pas sqltypes.pp
 # fcl-web's base: HTTP definitions, the HTTP client and server, routes,
 # sessions and the web module framework (no server module glue).
 FPC_PACKAGE_REQUIRES_fcl-web := fcl-base fcl-xml fcl-json fcl-net fcl-db fcl-process hash
-FPC_PACKAGE_PATHS_fcl-web := src/base src/jsonrpc src/webdata
+# FPC 3.2.4 moved the JWT and OAuth2 units from src/base to src/jwt.
+FPC_WEB_JWT_DIRECTORY := $(if $(wildcard $(FPC_PACKAGE_SOURCE)/fcl-web/src/jwt/fpjwt.pp),src/jwt,src/base)
+FPC_PACKAGE_PATHS_fcl-web := src/base src/jsonrpc src/webdata $(filter-out src/base,$(FPC_WEB_JWT_DIRECTORY))
 FPC_PACKAGE_UNITS_fcl-web := $(addprefix src/base/,httpdefs.pp httpprotocol.pp httproute.pp fphttpstatus.pas \
 	fphttp.pp websession.pp iniwebsession.pp webutil.pp custweb.pp fpweb.pp webpage.pp fphtml.pp \
 	cgiprotocol.pp custcgi.pp fpcgi.pp fphttpclient.pp fphttpserver.pp custhttpapp.pp fphttpapp.pp \
-	fpwebfile.pp fpwebproxy.pp fpwebclient.pp fphttpwebclient.pp fpjwt.pp fpoauth2.pp fpoauth2ini.pp \
-	fpmimetypes.pp restbase.pp) src/jsonrpc/fpjsonrpc.pp src/jsonrpc/webjsonrpc.pp
+	fpwebfile.pp fpwebproxy.pp fpwebclient.pp fphttpwebclient.pp \
+	fpmimetypes.pp restbase.pp) $(addprefix $(FPC_WEB_JWT_DIRECTORY)/,fpjwt.pp fpoauth2.pp fpoauth2ini.pp) \
+	src/jsonrpc/fpjsonrpc.pp src/jsonrpc/webjsonrpc.pp
 
 FPC_PACKAGE_REQUIRES_fcl-fpcunit := fcl-base fcl-xml paszlib libtar
 FPC_PACKAGE_PATHS_fcl-fpcunit := src
