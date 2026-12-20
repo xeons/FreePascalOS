@@ -266,7 +266,7 @@ if bench:
 checks.append(('displaybench presents whole frames at 2560x1600', benched and bench is not None))
 
 start = len(received)
-type_on_serial(b'displayserver --check-presents &\r')
+type_on_serial(b'displayserver --check-presents --statistics &\r')
 ready = wait_for('displayserver: ready (%dx%d' % (width, height), 30, start)
 checks.append(('the display server started at 2560x1600', ready))
 

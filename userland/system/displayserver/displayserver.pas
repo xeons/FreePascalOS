@@ -20,7 +20,7 @@
   displayserver - owns the screen and the input, and draws the windows
   of the programs that connect to it
 
-  displayserver [--check-moves] [--check-presents]
+  displayserver [--check-moves] [--check-presents] [--statistics]
 
   Takes every display and the input devices (the text console gives
   them up meanwhile), creates the port "display" (Windowing.Protocol) and
@@ -46,7 +46,9 @@
   of a title bar. --check-presents (for testing) counts and times what
   is put on the screens, and checks that no program draws in a surface
   the server shows (Server.PresentChecks); it prints the counts at most
-  once a second.
+  once a second. --statistics (for tests) also prints the ten-second
+  statistics (Server.FrameStatistics), which otherwise go only to the
+  system's log.
 
   The units are in userland/system/displayserver: Server.Theme (colours and
   metrics), Server.Screen (the displays and their back buffers),
@@ -59,7 +61,7 @@
   Server.WindowMoves (copying a moved window), Server.SurfaceReleases
   (answering programs that show a surface of a pair), Server.PresentChecks
   (--check-presents), Server.FrameStatistics (how it keeps up: frames,
-  presents, the pointer's delay, every ten seconds in its output), Server.TitleButtons and
+  presents, the pointer's delay, every ten seconds in the system's log), Server.TitleButtons and
   Server.DoubleClicks (title bars), Server.MouseSettings,
   Server.PointerShapes, Server.PointerFiles, Server.PointerPictures and
   Server.PointerAreas (the pointer's shapes); Server.WindowStates (minimizing and the
@@ -109,10 +111,11 @@ uses
   Server.Touchpad;
 
 const
-  Usage: PChar = 'Usage: displayserver [--check-moves] [--check-presents]'#10 +
+  Usage: PChar = 'Usage: displayserver [--check-moves] [--check-presents] [--statistics]'#10 +
     'Own the screen and the input, and draw the windows of the programs that connect.'#10;
   OptionCheckMoves = 1;
   OptionCheckPresents = 2;
+  OptionStatistics = 3;
 
 var
   Port: Int64;
@@ -265,12 +268,15 @@ var
   Value: string;
 begin
   CommandLine := TCommandLine.Create([CommandOption(#0, 'check-moves', False, OptionCheckMoves),
-    CommandOption(#0, 'check-presents', False, OptionCheckPresents)], Usage);
+    CommandOption(#0, 'check-presents', False, OptionCheckPresents),
+    CommandOption(#0, 'statistics', False, OptionStatistics)], Usage);
   while CommandLine.NextOption(Code, Value) do
     if Code = OptionCheckMoves then
       CheckingMoves := True
     else if Code = OptionCheckPresents then
-      CheckingPresents := True;
+      CheckingPresents := True
+    else if Code = OptionStatistics then
+      StatisticsOnOutput := True;
   if CommandLine.OperandCount > 0 then
     FailWithUsageHint('no operands are taken');
   CommandLine.Free;

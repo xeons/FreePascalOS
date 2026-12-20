@@ -490,8 +490,11 @@ its input (under KVM: 8 ms at worst).
 
 **How the server keeps up** (`Server.FrameStatistics`, always on). Every
 ten seconds in which something was presented or the pointer moved, the
-server says in its output (which the log service keeps; on a live system
-in the medium's `user-N.log`, diagnostics.md "The user log"):
+server writes to the system's log (source `displayserver`; on a live
+system also the medium's `user-N.log`, diagnostics.md "The user log").
+Not to its output: a line every ten seconds would land in the middle of
+whatever a terminal shows. `displayserver --statistics` prints them as
+well, for tests that read them there (`make presentation-test`):
 
     displayserver: 10 s: 58 frames/s, present 310 us average, 4200 us
       slowest, 9000 pixels a frame; loop 92% waiting, longest turn 6 ms

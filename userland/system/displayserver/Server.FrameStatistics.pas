@@ -17,9 +17,12 @@
 }
 
 {
-  How the display server keeps up, always measured and said in its
-  output (which the log service keeps, and on a live system the boot
-  medium's user-N.log: LogService.UserLogMirror). Every ten seconds in
+  How the display server keeps up, always measured and written to the
+  system's log (Sys.Logging, source displayserver; on a live system also
+  the boot medium's user-N.log: LogService.UserLogMirror), not to its
+  output, where every ten seconds a line would land in the middle of
+  whatever the terminal shows; --statistics (StatisticsOnOutput) writes
+  them to the output as well, for tests that read them there. Every ten seconds in
   which something was presented or the pointer was moved, two lines:
 
     displayserver: 10 s: 58 frames/s, present 310 us average, 4200 us
@@ -61,13 +64,19 @@ procedure NotePointerMoved(Time: QWord);
   and the summary is written when due. }
 procedure EndFrame;
 
+var
+  { Also write the lines to the output (displayserver --statistics). }
+  StatisticsOnOutput: Boolean = False;
+
 implementation
 
 uses
   SysUtils,
   Abi.SystemCalls,
   Sys.Kernel,
-  Sys.Streams;
+  Sys.Streams,
+  Sys.LogRecords,
+  Sys.Logging;
 
 const
   SummaryMilliseconds = 10000;
@@ -113,10 +122,14 @@ begin
   Result := KernelGetTime(TimeUptimeMilliseconds);
 end;
 
-procedure Say(const Text: string);
+procedure Say(const Text: string; Severity: TLogSeverity = SeverityInfo);
 begin
-  WriteString(StandardOutput, 'displayserver: ' + Text + #10);
-  FlushStream(StandardOutput);
+  LogEvent('displayserver', Severity, 0, Text, []);
+  if StatisticsOnOutput then
+  begin
+    WriteString(StandardOutput, 'displayserver: ' + Text + #10);
+    FlushStream(StandardOutput);
+  end;
 end;
 
 procedure Alarm(const Text: string);
@@ -131,9 +144,9 @@ begin
   end;
   LastAlarm := Now;
   if AlarmsHeld > 0 then
-    Say(Format('slow: %s (%u more not said)', [Text, AlarmsHeld]))
+    Say(Format('slow: %s (%u more not said)', [Text, AlarmsHeld]), SeverityWarning)
   else
-    Say('slow: ' + Text);
+    Say('slow: ' + Text, SeverityWarning);
   AlarmsHeld := 0;
 end;
 
