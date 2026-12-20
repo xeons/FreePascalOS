@@ -55,6 +55,8 @@ const
   { How long to spin for the interrupt to come in (far more than any
     controller takes to send one to its own processor). }
   ArrivalSpins = 10000000;
+  { Tries before an interrupt that came first every time fails the test. }
+  HeldAttempts = 5;
 
 var
   HandlerRuns: Int64;
@@ -76,22 +78,20 @@ begin
   Result := 0;
 end;
 
-procedure RunHeldInterruptSelfTest;
+{ One try: True if the interrupt was held (the path under test). If
+  another interrupt came first, its exit put the real level back in the
+  register, and the test's interrupt waited in the controller instead:
+  correct too, so long as it runs once the level drops; False then, to
+  try again. }
+function TryHeldInterrupt(Vector: Byte): Boolean;
 var
-  Vector: Byte;
   Previous: TPriorityLevel;
   WereEnabled: Boolean;
   HeldBefore: Int64;
   Spins: LongWord;
 begin
-  if not ArchPriorityRegisterMayBeStale then
-    Exit;
-  Vector := ClaimTestVector;
-  Check(Vector <> 0, 'no free vector for the held interrupt test');
-  Check(ArchPriorityLevelOfVector(Vector) < RaisedLevel, 'the held interrupt test''s vector is not below its level');
   HandlerRuns := 0;
   HeldBefore := HeldInterruptCount;
-
   Previous := RaisePriorityLevel(RaisedLevel);
   WereEnabled := SaveAndDisableInterrupts;
   ArchMakePriorityRegisterStale(PassiveLevel);
@@ -105,11 +105,34 @@ begin
     Inc(Spins);
   end;
   Check(HandlerRuns = 0, 'an interrupt below the priority level ran');
-  Check(HeldInterruptCount > HeldBefore, 'the held interrupt test''s interrupt did not come in');
+  Result := HeldInterruptCount > HeldBefore;
   DiscountHeldInterrupts(HeldInterruptCount - HeldBefore);
   LowerPriorityLevel(Previous);
-  Check(HandlerRuns = 1, 'a held interrupt did not run once the level dropped');
+  if Result then
+    Check(HandlerRuns = 1, 'a held interrupt did not run once the level dropped')
+  else
+    Check(HandlerRuns = 1, 'the held interrupt test''s interrupt never came in (neither held nor run after)');
+end;
 
+procedure RunHeldInterruptSelfTest;
+var
+  Vector: Byte;
+  Attempt: Integer;
+  Held: Boolean;
+begin
+  if not ArchPriorityRegisterMayBeStale then
+    Exit;
+  Vector := ClaimTestVector;
+  Check(Vector <> 0, 'no free vector for the held interrupt test');
+  Check(ArchPriorityLevelOfVector(Vector) < RaisedLevel, 'the held interrupt test''s vector is not below its level');
+  Held := False;
+  Attempt := 0;
+  while not Held and (Attempt < HeldAttempts) do
+  begin
+    Held := TryHeldInterrupt(Vector);
+    Inc(Attempt);
+  end;
+  Check(Held, 'the held interrupt test''s interrupt was never held (another interrupt came first every time)');
   UnregisterInterruptHandler(Vector);
   ReportPassed('held interrupts (an interrupt the masking register let in below the level runs once the level drops)');
 end;
