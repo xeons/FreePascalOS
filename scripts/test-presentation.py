@@ -29,7 +29,10 @@ whole field painted again each time) while its window is dragged across
 the screen and back and the pointer moves over it: the window must show
 many surfaces, none drawn in while shown, the server must have presented
 the screen in passes (and say how long a whole screen took), and the
-game must be in a screen dump. Also prints displaybench's frames a
+game must be in a screen dump. Then a burst of pointer motion for twelve
+seconds: the server's statistics (Server.FrameStatistics) must say it
+moved the pointer more than 30 times a second, none shown more than
+100 ms after its input. Also prints displaybench's frames a
 second at 2560x1600 (the cost of presenting a whole frame there).
 
     test-presentation.py <esp-directory> <system-disk-image>
@@ -306,6 +309,35 @@ if screen:
                 dark += 1
 checks.append(('the game is on the screen', screen is not None and screen.size == (width, height) and dark > 50 and
                desktop_shown))
+
+# A burst of pointer motion over the playing game, for longer than the
+# server's statistics window (Server.FrameStatistics, ten seconds): the
+# pointer must follow promptly, many moves a second, each on the screen
+# soon after its input.
+burst_start = len(received)
+burst_end = time.time() + 12
+step = 0
+while time.time() < burst_end:
+    send_input([{'type': 'abs', 'data': {'axis': 'x', 'value': (300 + (step * 7) % 1600) * 32767 // (width - 1)}},
+                {'type': 'abs', 'data': {'axis': 'y', 'value': (300 + (step * 3) % 900) * 32767 // (height - 1)}}])
+    step += 1
+    time.sleep(0.005)
+collect(3)
+pointer_lines = re.findall(rb'displayserver: pointer (\d+) s: (\d+) touchpad frames/s, (\d+) mouse motions/s, '
+                           rb'(\d+) moves/s; input to screen (\d+) ms last, (\d+) ms worst', bytes(received[burst_start:]))
+frame_lines = re.findall(rb'displayserver: (\d+) s: (\d+) frames/s, present (\d+) us average, (\d+) us slowest, '
+                         rb'(\d+) pixels a frame; loop (\d+)% waiting, longest turn (\d+) ms', bytes(received))
+busiest = max(pointer_lines, key=lambda line: int(line[3])) if pointer_lines else None
+if busiest:
+    print('[presentation] pointer burst: %d inputs sent; %s mouse motions/s, %s moves/s, input to screen %s ms worst' %
+          (step, busiest[2].decode(), busiest[3].decode(), busiest[5].decode()))
+for line in frame_lines[-2:]:
+    print('[presentation] server: %s frames/s, present %s us average, %s us slowest, %s pixels a frame, '
+          '%s%% waiting, longest turn %s ms' % tuple(value.decode() for value in line[1:]))
+checks.append(('the server says how it keeps up every ten seconds (frames, presents, the loop)', len(frame_lines) > 0))
+checks.append(('a burst of pointer motion is presented promptly (over 30 moves a second, none shown more than '
+               '100 ms after its input)', busiest is not None and int(busiest[3]) > 30 and int(busiest[5]) <= 100 and
+               b'the pointer was shown' not in received[burst_start:]))
 
 type_on_serial(b'kill %2; kill %1; wait; m=DONE; echo ENDED $m\r')
 checks.append(('the display server ended', wait_for('ENDED DONE', 15)))

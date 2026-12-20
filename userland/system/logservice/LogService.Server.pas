@@ -134,6 +134,7 @@ const
 implementation
 
 uses
+  LogService.UserLogMirror,
   Abi.SystemCalls,
   Sys.Errors,
   Sys.LogEncoding,
@@ -209,6 +210,7 @@ var
 begin
   if not FStore.Append(LogRecord) then
     Exit;
+  MirrorRecord(LogRecord);
   if FSeenSources.Count < SeenSourceLimit then
     FSeenSources.Add(LogRecord.Source);
   Bytes := nil;

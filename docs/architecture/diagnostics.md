@@ -237,7 +237,7 @@ takes all of it in as well.
 | Before | What it is | In the log |
 |---|---|---|
 | The kernel's log (`Debug.LogRing`) | every line the kernel writes and everything programs write to the console, in memory from the boot's first line (the first 1024 lines for good, the rest in a ring of 3072); read with `CallReadHardwareData` (`HardwareDataKernelLogLine`) by hwreport, sent to `netlog.py` (`netlog=`), echoed on the serial port and the screen | the kernel's own lines as records of source `kernel` (System) from line 1 of the boot; a line now says where it came from (`Origin`: the kernel, or a program writing to the console, which `Io.Console` marks), and the console's lines are left out |
-| The boot log (`Io.BootLogFile`) | the kernel log of each boot in `/var/log/boot-N.log`, written by the kernel before any program runs; hwreport copies the earlier ones | unchanged (it also holds a panic's last second, which no program can) |
+| The boot log (`Io.BootLogFile`) | the kernel log of each boot in `/var/log/boot-N.log`, written by the kernel before any program runs; hwreport copies the earlier ones | unchanged (it also holds a panic's last second, which no program can); the log's records go back beside it as `user-N.log` (below) |
 | Crash reports | the kernel's report of a program it ended, with its symbolized back trace (`Processes.UserBackTrace`), under `[process]` in the kernel log | one record each: error, event 1, the back trace's lines in its message, fields `Program` and `ProcessId` |
 | The services' logs | each service's standard output and error in `/var/log/NAME.log`, written by the service into a file the manager opened; `test-session.py` and `test-ssh.py` read the session manager's (with the desktop's) and sshd's | the manager gives a service two pipes and carries what comes into `NAME.log` byte for byte, and each line into the log as a record of the service's name, System (`Services.OutputRelays`) |
 | The service manager's messages | the console and `/var/log/servicemanager.log` | also records of source `servicemanager` |
@@ -431,6 +431,30 @@ order; `log export` as JSON and CSV, `log write` and `log show -x`;
 limits and clearing by root; the service ended and started again
 keeping its records and sequence and taking a spooled record, and ended
 at once with a torn record at a journal's end, starting past it.
+
+## The user log
+
+The journals of a live system are in memory, so what the services and
+programs logged would be gone with the boot that needed it. The log
+service (the system's, on the default port) therefore also hands every
+record it keeps, but the kernel's own lines, to the kernel as a line of
+text (`LogService.UserLogMirror`):
+
+    SEVERITY SOURCE[PID] USER: MESSAGE {NAME=VALUE ...}
+
+through `/dev/userlog` (`Drivers.UserLogDevice`, root's alone). The
+kernel keeps the lines in a ring of 256 KiB (`Io.UserLog`), each
+stamped with its uptime as the boot log's lines are, and the boot log's
+thread writes them to `user-N.log` beside `boot-N.log`, the same N, every
+second and at every flush (`Io.UserLogFile`; at most 32 MiB a boot,
+bytes the ring lost before they were written are said; old ones are
+removed with their boot logs). On a live system that is the medium's
+EFI system partition (`\FreePascalOS\logs\user-N.log`), on an installed
+one `/var/log`. The display server's statistics (display.md, "How the
+server keeps up") reach the medium this way; the touchpad's are in the
+kernel's own log (touchpad.md). The installer image test checks that
+`user-1.log` holds the log service's start and the services' lines, the
+display server's on the graphical boot.
 
 ## Back traces and crash reports
 

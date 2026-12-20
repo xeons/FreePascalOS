@@ -505,6 +505,7 @@ Display devices, DRM/KMS entry points (see Graphics.md), the display server
 - [The display device](architecture/display.md#the-display-device)
 - [Graphics devices (DRM and KMS)](architecture/display.md#graphics-devices-drm-and-kms)
 - [The display server](architecture/display.md#the-display-server)
+  - How the server keeps up ([in The display server](architecture/display.md#the-display-server))
 
 ### [The graphics framework](Graphics.md)
 
@@ -1351,6 +1352,7 @@ Heap checking, library fuzzing, logging, back traces and crash reports, hangs, n
   - The log command ([in Logging](architecture/diagnostics.md#logging))
   - Not done yet ([in Logging](architecture/diagnostics.md#logging))
   - Tests ([in Logging](architecture/diagnostics.md#logging))
+- [The user log](architecture/diagnostics.md#the-user-log)
 - [Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports)
   - Kernel back traces ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
   - The symbol table ([in Back traces and crash reports](architecture/diagnostics.md#back-traces-and-crash-reports))
@@ -1377,6 +1379,7 @@ The USB image, boot options and logs for real machines
   - The USB stick ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - When the stick is not found ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The boot log ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
+  - The user log ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - The network log ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Which graphics drivers start ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
   - Intel graphics on real hardware ([in Trying drivers on a real PC](architecture/real-hardware.md#trying-drivers-on-a-real-pc-1))
@@ -1587,6 +1590,7 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD GPIO contr
 - [HID over I2C](architecture/touchpad.md#hid-over-i2c)
   - The device's thread ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
   - Attention ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
+  - How it keeps up ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
   - Commands ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
   - What the device is ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))
   - Switching it on ([in HID over I2C](architecture/touchpad.md#hid-over-i2c))

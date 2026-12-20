@@ -157,6 +157,7 @@ uses
   Processes.VirtualMemory,
   Processes.HangWatch,
   Drivers.MemoryDevices,
+  Drivers.UserLogDevice,
   Drivers.ConsoleDevice,
   Drivers.PseudoTerminalDevices,
   Drivers.DiskStatistics,
@@ -277,6 +278,7 @@ begin
   InitializeBoundedRequests;
   InitializeDeviceFiles;
   InitializeMemoryDevices;
+  InitializeUserLogDevice;
   InitializeConsoleDevice;
   InitializePseudoTerminalDevices;
   InitializePipes;

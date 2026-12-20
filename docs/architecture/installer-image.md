@@ -111,8 +111,9 @@ partition (FAT, label `FPOSBOOT`) is let past the overlay
 (`Io.BlockDevice.LetPartitionBypassOverlay`, before it is mounted):
 its reads and writes go to the stick, and `Io.BootLogFile` keeps the
 kernel's log there, `\FreePascalOS\logs\boot-N.log`, flushed every
-second and before risky driver steps, so a machine that stops or
-powers off leaves its log on the stick:
+second and before risky driver steps, and what the log service kept
+(the services' and programs' lines) beside it in `user-N.log`, so a
+machine that stops or powers off leaves its logs on the stick:
 
 ```
 [live] disk2p1: the EFI system partition; written on the medium (it keeps the boot logs)

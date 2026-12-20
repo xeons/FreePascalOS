@@ -42,8 +42,9 @@
   (their bounding rectangle when there are many), so the device copies
   only those to the host.
 
-  When checking (displayserver --check-presents, Server.PresentChecks)
-  every pass is counted and timed.
+  Every pass is timed for the display server's statistics
+  (Server.FrameStatistics); when checking (displayserver
+  --check-presents, Server.PresentChecks) also counted on their own.
 }
 unit Server.Presentation;
 
@@ -77,7 +78,8 @@ uses
   Sys.Kernel,
   Sys.Display,
   Drawing.Colors,
-  Server.PresentChecks;
+  Server.PresentChecks,
+  Server.FrameStatistics;
 
 const
   { More rectangles than this are flushed as the one around them. }
@@ -231,6 +233,7 @@ procedure PresentScreen(Screen: PScreen);
 var
   Region: TRegion;
   Started: Int64;
+  Elapsed: Int64;
 begin
   if RegionIsEmpty(Screen^.Unpresented) then
     Exit;
@@ -241,12 +244,12 @@ begin
     Exit;
   OffsetRegion(Region, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
   SortByTop(Region);
-  Started := 0;
-  if CheckingPresents then
-    Started := KernelGetTime(TimeUptimeNanoseconds);
+  Started := KernelGetTime(TimeUptimeNanoseconds);
   CopyLines(Screen, Region);
+  Elapsed := KernelGetTime(TimeUptimeNanoseconds) - Started;
+  NotePresent(RegionArea(Region), Elapsed);
   if CheckingPresents then
-    NotePresentPass(Screen^.Number, RegionArea(Region), KernelGetTime(TimeUptimeNanoseconds) - Started);
+    NotePresentPass(Screen^.Number, RegionArea(Region), Elapsed);
   FlushRegion(Screen, Region);
 end;
 
