@@ -52,6 +52,7 @@ uses
   WirelessTest.IntelPlatform,
   WirelessTest.IntelBoot,
   WirelessTest.IntelScan,
+  WirelessTest.IntelDeviceEvents,
   WirelessTest.IntelCommandAudit,
   WirelessTest.IntelJoinSequence,
   WirelessTest.IntelStationValues,
@@ -379,6 +380,7 @@ begin
   TestIntelPlatform;
   TestIntelBoot(FirmwareFolder);
   TestIntelScan;
+  TestIntelDeviceEvents;
   TestIntelCommandAudit(FirmwareFolder);
   TestIntelJoinSequence;
   TestIntelStationValues;

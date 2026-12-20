@@ -75,6 +75,8 @@ const
   WorkScan = $04;
   { The firmware stopped with an error: restart it. }
   WorkRestart = $08;
+  { The stack's multicast list changed: MCAST_FILTER_CMD again. }
+  WorkMulticast = $10;
 
 { Starts the worker (once; passive level). }
 procedure StartIntelWorker(Device: PIntelDevice);
@@ -164,6 +166,8 @@ begin
       if (Work and WorkScan) <> 0 then
         if not SendPendingSixGhzScan(Device) and (Device^.Wireless <> nil) then
           WirelessScanFinished(Device^.Wireless, False);
+      if (Work and WorkMulticast) <> 0 then
+        SendMulticastFilter(Device);
     end
     else if ((Work and WorkScan) <> 0) and (Device^.Wireless <> nil) then
       WirelessScanFinished(Device^.Wireless, True);

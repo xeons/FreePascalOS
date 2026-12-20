@@ -92,7 +92,8 @@ begin
   Flags := GetLong(@Buffer[0], Base + IwlSize_iwl_scan_channel_cfg_umac +
     IwlAt_iwl_scan_channel_cfg_umac_flags);
   Check(Flags shr IwlValue_IWL_CHAN_CFG_FLAGS_BAND_POS = IwlValue_PHY_BAND_5, 'channel 36 is asked for on 5 GHz');
-  Check((Flags and $FFFFF) = 0, 'passive channel 36 probes for no SSID');
+  Check((Flags and $FFFFF) = 1,
+    'a no-IR channel 36 has the SSID bitmap too (iwl_mvm_umac_scan_cfg_channels_v7; the firmware keeps to no-IR)');
   Check((GetWord(@Buffer[0], IwlAt_iwl_scan_req_umac_v17_scan_params + IwlAt_iwl_scan_req_params_v17_general_params +
     IwlAt_iwl_scan_general_params_v11_flags) and IwlValue_IWL_UMAC_SCAN_GEN_FLAGS_V2_PASS_ALL) <> 0,
     'the scan passes every beacon and probe response up');

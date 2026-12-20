@@ -92,9 +92,15 @@ uses
   IntelWireless.AccessPointCommands,
   IntelWireless.ScanStatistics,
   IntelWireless.Notifications,
+  IntelWireless.DeviceCommands,
+  IntelWireless.FirmwareEvents,
+  Kernel.Clock,
   Debug.Output;
 
 const
+  { enum iwl_scan_ebs_status. }
+  EbsStatusSuccess = 0;
+  EbsStatusInactive = 3;
   DescriptorBytes = 64;
   StatusCrcOk = $00000001;
   StatusOverrunOk = $00000002;
@@ -243,6 +249,8 @@ begin
     Exit;
   end;
   Device^.ScanRunning := False;
+  { last_ebs_successful: EBS succeeded or was not used (inactive). }
+  Device^.EbsFailed := (Complete.EbsStatus <> EbsStatusSuccess) and (Complete.EbsStatus <> EbsStatusInactive);
   Aborted := Complete.Status <> ScanStatusCompleted;
   if ScanSendLogged(Device) then
   begin
@@ -290,21 +298,123 @@ begin
     WirelessTransmitReady(Device^.Wireless);
 end;
 
+{ iwl_mvm_handle_missed_beacons_notif (IntelWireless.FirmwareEvents). }
 procedure MissedBeacons(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
-  SinceLastReceived: LongWord;
+  Missed: TMissedBeacons;
 begin
-  if not DecodeMissedBeacons(Payload, Length, SinceLastReceived) then
+  if not DecodeMissedBeacons(Payload, Length, Missed) or (Device^.Wireless = nil) then
     Exit;
-  if (SinceLastReceived >= 16) and not Device^.LostReported and (Device^.Wireless <> nil) then
+  case MissedBeaconsAction(Missed) of
+    MissedBeaconConnectionLoss:
+      if not Device^.LostReported then
+      begin
+        Device^.LostReported := True;
+        Say(Device, 'missed ');
+        DebugWriteDecimal(Missed.Consecutive);
+        DebugWrite(' beacons in a row, ');
+        DebugWriteDecimal(Missed.SinceLastReceived);
+        DebugWriteLine(' since the last frame: the connection is lost');
+        DebugEndMessage;
+        WirelessConnectionLost(Device^.Wireless);
+      end;
+    MissedBeaconLoss:
+      if Missed.SinceLastReceived = MissedBeaconsThreshold + 1 then
+      begin
+        Say(Device, 'beacon loss: ');
+        DebugWriteDecimal(Missed.SinceLastReceived);
+        DebugWriteLine(' beacons missed since the last frame');
+        DebugEndMessage;
+      end;
+  end;
+end;
+
+{ A transmit queue of the station or of the access point reclaimed up to
+  Index. }
+procedure ReclaimQueueById(Device: PIntelDevice; QueueId, Index: Word);
+begin
+  if Device^.DataQueue.Active and (QueueId = Device^.DataQueue.Id) then
+    ReclaimQueue(@Device^.DataQueue, Index)
+  else if Device^.ManagementQueue.Active and (QueueId = Device^.ManagementQueue.Id) then
+    ReclaimQueue(@Device^.ManagementQueue, Index)
+  else
+    ReclaimAccessPointQueue(Device, QueueId, Index);
+end;
+
+{ BA_NOTIF (compressed): the queues of an aggregate's frames reclaimed
+  up to each TFD index (iwl_mvm_rx_ba_notif with the new TX API). }
+procedure BlockAckNotification(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  Ba: TCompressedBa;
+  Index: Integer;
+  QueueId, TfdIndex: Word;
+  Tid: Byte;
+begin
+  if not DecodeCompressedBa(Payload, Length, Ba) or (Ba.TfdCount = 0) then
+    Exit;
+  for Index := 0 to Ba.TfdCount - 1 do
+  begin
+    CompressedBaTfd(Payload, Index, QueueId, TfdIndex, Tid);
+    ReclaimQueueById(Device, QueueId, TfdIndex);
+  end;
+  if Ba.TxRate <> 0 then
+    Device^.TransmitRate := RateHundredKbps(Ba.TxRate, Device^.RateVersion);
+  if Device^.Wireless <> nil then
+    WirelessTransmitReady(Device^.Wireless);
+end;
+
+{ SESSION_PROTECTION_NOTIF for the station's MAC. }
+procedure SessionProtectionNotification(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  Notification: TSessionProtectionNotification;
+begin
+  if not DecodeSessionProtection(Payload, Length, Notification) then
+    Exit;
+  if (Notification.Status <> 0) and (Notification.Start <> 0) then
+    Exit;
+  Device^.SessionProtected := False;
+  if SessionProtectionLosesConnection(Device^.Associated, Device^.DtimPeriod) and not Device^.LostReported and
+    (Device^.Wireless <> nil) then
   begin
     Device^.LostReported := True;
-    Say(Device, 'missed ');
-    DebugWriteDecimal(SinceLastReceived);
-    DebugWriteLine(' beacons in a row: the connection is lost');
+    Say(Device, 'the session protection ended with no beacon heard: the connection is lost');
+    DebugWriteLine('');
     DebugEndMessage;
     WirelessConnectionLost(Device^.Wireless);
   end;
+end;
+
+procedure TlcUpdate(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  Update: TTlcUpdate;
+begin
+  if not DecodeTlcUpdate(Payload, Length, Update) then
+    Exit;
+  if (Update.Flags and TlcNotifyRate) <> 0 then
+    Device^.TransmitRate := RateHundredKbps(Update.Rate, Device^.RateVersion);
+  if (Update.Flags and TlcNotifyAmsdu) <> 0 then
+    Device^.AmsduSize := TlcAmsduSize(Update);
+end;
+
+{ CT_KILL_NOTIFICATION: the radio blocked as by its switch for
+  ct_kill_duration (iwl_mvm_enter_ctkill; the radio switch's timer
+  lifts it, IntelThermalCheck). }
+procedure CtKill(Device: PIntelDevice; Payload: PByte; Length: Integer);
+var
+  Temperature: LongInt;
+begin
+  if DecodeCtKillTemperature(Payload, Length, Temperature) then
+    Device^.Temperature := Temperature;
+  Device^.ThermalUntil := UptimeMilliseconds + CtKillDurationMilliseconds;
+  if Device^.ThermalBlocked then
+    Exit;
+  Device^.ThermalBlocked := True;
+  Say(Device, 'critical temperature (CT kill, ');
+  DebugWriteSignedDecimal(Temperature);
+  DebugWriteLine(' C): the radio is blocked');
+  DebugEndMessage;
+  if (Device^.Wireless <> nil) and not Device^.HardwareBlocked then
+    WirelessRadioChanged(Device^.Wireless, True);
 end;
 
 procedure HandleFirmwarePacket(Context: Pointer; Group, Command: Byte; Sequence: Word; Payload: PByte;
@@ -331,6 +441,8 @@ begin
           DebugEndMessage;
         end;
       CommandMissedBeacons: MissedBeacons(Device, Payload, Length);
+      CommandBaNotification: BlockAckNotification(Device, Payload, Length);
+      CommandDtsMeasurement: DecodeMeasuredTemperature(Payload, Length, Device^.Temperature);
       CommandMccChubUpdate: NoteRegulatoryNotification(Device, Payload, Length);
       CommandFrameRelease: HandleFrameRelease(Device, Payload, Length);
       CommandBarFrameRelease: HandleBarFrameRelease(Device, Payload, Length);
@@ -366,6 +478,14 @@ begin
     end
   else if (Group = GroupMacConfiguration) and (Command = CommandMissedBeaconsMld) then
     MissedBeacons(Device, Payload, Length)
+  else if (Group = GroupMacConfiguration) and (Command = CommandSessionProtectionNotification) then
+    SessionProtectionNotification(Device, Payload, Length)
+  else if (Group = GroupDataPath) and (Command = CommandTlcUpdateNotification) then
+    TlcUpdate(Device, Payload, Length)
+  else if (Group = GroupPhyOperations) and (Command = CommandCtKillNotification) then
+    CtKill(Device, Payload, Length)
+  else if (Group = GroupPhyOperations) and (Command = CommandTemperatureNotification) then
+    DecodeMeasuredTemperature(Payload, Length, Device^.Temperature)
   else if (Group = GroupMacConfiguration) and (Command = CommandRemainOnChannelNotification) then
     NoteRemainOnChannel(Device, Payload, Length);
 end;
@@ -396,14 +516,13 @@ begin
       QueueIntelWork(Device, WorkRestart);
     end;
   end;
+  { The CT_KILL interrupt is only counted by iwlwifi's PCIe layer; the
+    CT_KILL_NOTIFICATION does the blocking. }
   if (Causes and InterruptCtKill) <> 0 then
   begin
-    Say(Device, 'critical temperature (CT kill): the radio is turned off');
+    Say(Device, 'CT kill interrupt (the firmware handles it)');
     DebugWriteLine('');
     DebugEndMessage;
-    if Device^.Running and (Device^.Wireless <> nil) then
-      WirelessFirmwareFailed(Device^.Wireless);
-    Device^.Running := False;
   end;
   if (Causes and InterruptRfKill) <> 0 then
   begin
@@ -412,7 +531,7 @@ begin
     begin
       Device^.HardwareBlocked := Blocked;
       if Device^.Wireless <> nil then
-        WirelessRadioChanged(Device^.Wireless, Blocked);
+        WirelessRadioChanged(Device^.Wireless, Blocked or Device^.ThermalBlocked);
     end;
   end;
 end;

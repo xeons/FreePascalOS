@@ -96,6 +96,7 @@ unit IntelWireless.Transport;
 interface
 
 uses
+  IntelWireless.QueueSizes,
   Kernel.SpinLock,
   Kernel.Mutex,
   Kernel.Events,
@@ -111,7 +112,6 @@ const
   ReceiveBufferCount = 512;
   ReceiveBufferBytes = 4096;
   CommandQueueSize = 128;
-  DataQueueSize = 256;
   TfdBytes = 256;
   SlotBytes = 4096;
   ByteCountEntries = 1024;
@@ -127,10 +127,13 @@ type
   TTransmitQueue = record
     Active: Boolean;
     Id: Integer;
+    { The entries the firmware is told of; the ring and the slots are
+      allocated for Capacity (the most this queue was ever given). }
     Size: Integer;
+    Capacity: Integer;
     Ring: TDmaBuffer;
     ByteCounts: TDmaBuffer;
-    Slots: array[0..DataQueueSize - 1] of TDmaBuffer;
+    Slots: PDmaBuffer;
     WritePointer: Word;
     ReadPointer: Word;
     Lock: TSpinLock;
@@ -255,7 +258,8 @@ procedure ArmWait(Transport: PIntelTransport; Group, Command: Integer);
 procedure NoteFirmwareError(Transport: PIntelTransport);
 function WaitArmed(Transport: PIntelTransport; Milliseconds: LongWord): Boolean;
 
-{ A transmit queue of Size entries (its DMA memory). }
+{ A transmit queue of Size entries (its DMA memory), at most
+  MaximumQueueSize; memory once allocated is kept for a smaller size. }
 function AllocateTransmitQueue(Transport: PIntelTransport; Queue: PTransmitQueue; Size: Integer): Boolean;
 { A frame through a data queue: the TX command (Command, CommandLength
   bytes with the 802.11 header at its end, padded as told), then Payload.
@@ -272,6 +276,7 @@ implementation
 uses
   IntelWireless.Bytes,
   Runtime.Memory,
+  Memory.KernelHeap,
   Runtime.Atomic,
   Memory.DeviceMapping,
   Io.PlatformDevices,
@@ -515,20 +520,42 @@ end;
 function AllocateTransmitQueue(Transport: PIntelTransport; Queue: PTransmitQueue; Size: Integer): Boolean;
 var
   Index: Integer;
+  Slots: PDmaBuffer;
 begin
   Result := False;
-  if Queue^.Size = Size then
+  if (Size <= 0) or (Size > MaximumQueueSize) then
+    Exit;
+  if Size <= Queue^.Capacity then
+  begin
+    Queue^.Size := Size;
     Exit(True);
-  Queue^.Size := Size;
-  if Size > DataQueueSize then
+  end;
+  Slots := PDmaBuffer(AllocateZeroedKernelMemory(QWord(Size) * SizeOf(TDmaBuffer)));
+  if Slots = nil then
     Exit;
+  if Queue^.Slots <> nil then
+  begin
+    Move(Queue^.Slots^, Slots^, Queue^.Capacity * SizeOf(TDmaBuffer));
+    FreeKernelMemory(Queue^.Slots);
+  end;
+  Queue^.Slots := Slots;
+  if Queue^.Ring.Address <> nil then
+    FreeDmaBuffer(Queue^.Ring);
   if not AllocateAlignedDmaBuffer(Transport^.Dma, Size * TfdBytes, 256, DmaShared, Queue^.Ring) then
+  begin
+    Queue^.Size := 0;
     Exit;
-  if not AllocateDmaBuffer(Transport^.Dma, ByteCountEntries * 2, DmaShared, Queue^.ByteCounts) then
-    Exit;
-  for Index := 0 to Size - 1 do
+  end;
+  if Queue^.ByteCounts.Address = nil then
+    if not AllocateDmaBuffer(Transport^.Dma, ByteCountEntries * 2, DmaShared, Queue^.ByteCounts) then
+      Exit;
+  for Index := Queue^.Capacity to Size - 1 do
+  begin
     if not AllocateDmaBuffer(Transport^.Dma, SlotBytes, DmaShared, Queue^.Slots[Index]) then
       Exit;
+    Queue^.Capacity := Index + 1;
+  end;
+  Queue^.Size := Size;
   Result := True;
 end;
 

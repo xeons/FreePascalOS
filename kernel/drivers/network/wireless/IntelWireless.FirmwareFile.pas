@@ -100,6 +100,14 @@ const
   CapabilityCoexHighPriority = 61;
   CapabilityBtMplut = 67;
   CapabilityExpectManagementProtection = 114;
+  CapabilitySetLtrGen2 = 50;
+  CapabilityCdbSupport = 40;
+  CapabilityCtKillByFirmware = 74;
+  CapabilityTemperatureThresholds = 75;
+  CapabilityExtendSharedMemory = 80;
+  CapabilityLedCommand = 88;
+  { IWL_UCODE_TLV_FLAGS (the ucode's flags word). }
+  UcodeFlagEbsSupport = $02000000;
   ApiAdaptiveDwell = 32;
   ApiBandInReceive = 59;
   ApiAdaptiveDwellV2 = 42;
@@ -137,6 +145,7 @@ type
     CommandVersions: array[0..MaximumCommandVersions - 1] of TCommandVersion;
     NumberOfCpus: LongWord;
     PhySku: LongWord;
+    UcodeFlags: LongWord;
   end;
   PFirmwareImage = ^TFirmwareImage;
 
@@ -172,6 +181,7 @@ const
   TlvMagic = $0A4C5749;
   HeaderBytes = 88;
   TlvSectionRuntime = 19;
+  TlvUcodeFlags = 18;
   TlvPhySku = 23;
   TlvNumberOfCpus = 27;
   TlvApiChangesSet = 29;
@@ -341,6 +351,9 @@ begin
       TlvPhySku:
         if TlvLength = 4 then
           Image.PhySku := ReadLong(Body);
+      TlvUcodeFlags:
+        if TlvLength >= 4 then
+          Image.UcodeFlags := ReadLong(Body);
     end;
     Inc(Position, 8 + ((QWord(TlvLength) + 3) and not QWord(3)));
   end;

@@ -67,6 +67,7 @@ uses
   Wireless.Adapters,
   Wireless.Regulatory,
   Wireless.BssTable,
+  Wireless.Elements,
   Wireless.EventQueues,
   Debug.Output;
 
@@ -258,6 +259,16 @@ begin
     Scan.Neighbors[Scan.NeighborCount].Frequency := Entry^.Frequency;
     Scan.Neighbors[Scan.NeighborCount].HasBssid := True;
     Scan.Neighbors[Scan.NeighborCount].Bssid := Entry^.Bssid;
+    { cfg80211's colocated AP: the short SSID of its name when known,
+      the report's unsolicited probe responses and PSD. }
+    Scan.Neighbors[Scan.NeighborCount].HasShortSsid := Entry^.SsidLength > 0;
+    if Entry^.SsidLength > 0 then
+      Scan.Neighbors[Scan.NeighborCount].ShortSsid := ShortSsidOf(@Entry^.Ssid[0], Entry^.SsidLength);
+    Scan.Neighbors[Scan.NeighborCount].UnsolicitedProbe := Entry^.HasNeighborParameters and
+      ((Entry^.NeighborParameters and NeighborParameterUnsolicitedProbe) <> 0);
+    Scan.Neighbors[Scan.NeighborCount].Psd := NeighborPsdNone;
+    if Entry^.HasNeighborPsd then
+      Scan.Neighbors[Scan.NeighborCount].Psd := Entry^.NeighborPsd;
     Inc(Scan.NeighborCount);
   end;
 end;

@@ -411,6 +411,8 @@ begin
   Join.SupportedRates := RateBits(Device, Entry^, False);
   OperatingChannel(Device, Entry^, Join.HighThroughput, UseVht, UseHe, Join.OperatingWidth, Join.OperatingCenter);
   Join.HighThroughput := Join.HighThroughput or UseHe;
+  Join.BssElements := @Device^.Current.Elements[0];
+  Join.BssElementsLength := Device^.Current.ElementsLength;
   Say(Device, 'joining ');
   SaySsid(Entry^);
   DebugWrite(' at ');

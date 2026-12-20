@@ -77,6 +77,10 @@ uses
   IntelWireless.Commands;
 
 const
+  { IWL_SCAN_CHANNEL_FLAG_*. }
+  ScanChannelFlagEbs = $01;
+  ScanChannelFlagEbsAccurate = $02;
+  ScanChannelFlagCacheAdd = $04;
   ScanChannelFlagEnableChannelOrder = $20;
   ScanChannelFlagPscNoFilter = $40;
   UhbFlagUnsolicitedProbeResponse = $01000000;
@@ -91,8 +95,9 @@ function ShortSsidOf(Ssid: PChar; Length: Integer): LongWord;
   (Scan's SsidCount/SsidLengths/Ssids, the broadcast one empty) and the
   neighbours. HiddenSupported: the firmware takes the SSIDs themselves
   as well (IWL_UCODE_TLV_CAPA_HIDDEN_6GHZ_SCAN). Fragmented: the scan
-  runs in fragments (while associated). Fills Scan's channels, short
-  SSIDs, BSSIDs and flags; False when no channel is left. }
+  type is FRAGMENTED. Fills Scan's channels, short SSIDs, BSSIDs and
+  flags (keeping the request's SSID count for the general flags);
+  False when no channel is left. }
 function PlanSixGhzScan(var Scan: TScanParameters; const Channels: array of Byte; ChannelCount: Integer;
   const Request: TWirelessScanRequest; HiddenSupported, Fragmented: Boolean): Boolean;
 
@@ -138,15 +143,19 @@ var
   Channel: Byte;
   ShortBitmap, BssidBitmap, Flags: LongWord;
   ShortUsed, BssidUsed, MaximumShort, MaximumBssids: Integer;
-  ForcePassive, AllowPassive, Found, Psc, HasNeighbors: Boolean;
+  ForcePassive, AllowPassive, Found, Psc, HasNeighbors, Unsolicited: Boolean;
+  Psd: ShortInt;
 begin
   ShortCount := 0;
   BssidCount := 0;
   NamedCount := 0;
   FillChar(DirectLengths, SizeOf(DirectLengths), 0);
-  { iwl_mvm_umac_scan_fill_6g_chan_list: the SSIDs asked for, then the
-    neighbours' short SSIDs and BSSIDs. }
-  for Index := 0 to Scan.SsidCount - 1 do
+  Scan.RequestSsidCount := Scan.SsidCount;
+  Scan.RequestNamed := False;
+  { iwl_mvm_umac_scan_fill_6g_chan_list: the SSIDs asked for in
+    cfg80211's order (Scan's are backwards, as iwl_scan_build_ssids puts
+    them), then the neighbours' short SSIDs and BSSIDs. }
+  for Index := Scan.SsidCount - 1 downto 0 do
   begin
     if (Scan.SsidLengths[Index] = 0) or (ShortCount >= Length(ShortSsids)) then
       Continue;
@@ -192,6 +201,7 @@ begin
   for Index := 0 to ShortCount - 1 do
     Scan.ShortSsids[Index] := ShortSsids[Index];
   Scan.BssidCount := BssidCount;
+  Scan.RequestNamed := NamedCount > 0;
   Scan.SsidCount := ShortCount;
   for Index := 0 to ShortCount - 1 do
   begin
@@ -207,14 +217,31 @@ begin
       Break;
     Channel := Channels[Index];
     Psc := IsPsc(Channel);
-    if not Psc and not HasNeighbors and (NamedCount > 0) then
+    { No listening on a non-preferred channel without neighbours unless
+      the scan has no SSID at all (never here: the broadcast one is
+      always asked for). }
+    if not Psc and not HasNeighbors and (Scan.RequestSsidCount > 0) then
       Continue;
-    { The limits of iwl_mvm_umac_scan_cfg_channels_v7_6g (no neighbour
-      gives unsolicited probe responses or "PSC no listen" here: the
-      reduced neighbour reports' TBTT parameters are not kept). }
+    { The neighbours' unsolicited probe responses and the highest 20 MHz
+      PSD they give for the channel ("PSC no listen" needs a request
+      with one named SSID and no broadcast one, which is never made). }
+    Unsolicited := False;
+    Psd := PsdReserved;
+    for Neighbor := 0 to Request.NeighborCount - 1 do
+    begin
+      if (FrequencyToChannel(Request.Neighbors[Neighbor].Frequency) <> Channel) or
+        (FrequencyBand(Request.Neighbors[Neighbor].Frequency) <> Band6Gigahertz) then
+        Continue;
+      if Request.Neighbors[Neighbor].UnsolicitedProbe then
+        Unsolicited := True;
+      if (Request.Neighbors[Neighbor].Psd <> PsdReserved) and
+        ((Psd = PsdReserved) or (Psd < Request.Neighbors[Neighbor].Psd)) then
+        Psd := Request.Neighbors[Neighbor].Psd;
+    end;
+    { The limits of iwl_mvm_umac_scan_cfg_channels_v7_6g. }
     if not Fragmented then
     begin
-      if not Psc then
+      if not Psc and not Unsolicited then
       begin
         MaximumShort := 3;
         MaximumBssids := 9;
@@ -225,7 +252,7 @@ begin
         MaximumBssids := 6;
       end;
     end
-    else if Psc then
+    else if Psc or Unsolicited then
     begin
       MaximumShort := 1;
       MaximumBssids := 3;
@@ -248,7 +275,7 @@ begin
       if FrequencyBand(Request.Neighbors[Neighbor].Frequency) <> Band6Gigahertz then
         Continue;
       Found := False;
-      if Request.Neighbors[Neighbor].HasShortSsid then
+      if Request.Neighbors[Neighbor].HasShortSsid and not Request.Neighbors[Neighbor].UnsolicitedProbe then
         for Known := 0 to ShortCount - 1 do
         begin
           if ShortUsed >= MaximumShort then
@@ -291,11 +318,13 @@ begin
       Flags := UhbFlagForcePassive
     else
       Flags := BssidBitmap or (ShortBitmap shl 16);
+    if Unsolicited then
+      Flags := Flags or UhbFlagUnsolicitedProbeResponse;
     Scan.Channels[Total].Channel := Channel;
     Scan.Channels[Total].Band := PhyBand6;
     Scan.Channels[Total].Passive := (Flags and UhbFlagForcePassive) <> 0;
     Scan.Channels[Total].SixGhzFlags := Flags;
-    Scan.Channels[Total].Psd := PsdReserved;
+    Scan.Channels[Total].Psd := Psd;
     Inc(Total);
   end;
   Scan.ChannelCount := Total;

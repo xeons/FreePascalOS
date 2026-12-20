@@ -511,6 +511,17 @@ begin
   ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
 end;
 
+{ The network layer's multicast filter, handed to the driver. }
+procedure ForwardMulticastFilter(Context: Pointer; Addresses: PEthernetAddress; Count: LongWord;
+  AllMulticast: Boolean);
+var
+  Device: PWirelessDevice;
+begin
+  Device := PWirelessDevice(Context);
+  if Device^.Routines.SetMulticastFilter <> nil then
+    Device^.Routines.SetMulticastFilter(Device^.Context, PByte(Addresses), Count, AllMulticast);
+end;
+
 function LinkIsUp(Context: Pointer): Boolean;
 begin
   Result := PWirelessDevice(Context)^.PortAuthorized or PWirelessDevice(Context)^.ApActive;
@@ -1024,6 +1035,8 @@ begin
   NetworkRoutines.LinkUp := @LinkIsUp;
   NetworkRoutines.Kind := NetworkAdapterKindWireless;
   NetworkRoutines.SetMulticastFilter := nil;
+  if Routines.SetMulticastFilter <> nil then
+    NetworkRoutines.SetMulticastFilter := @ForwardMulticastFilter;
   CopyMemory(@EthernetAddress[0], @Address[0], 6);
   AcquireMutex(WirelessLock);
   Device^.Index := WirelessDeviceCount;

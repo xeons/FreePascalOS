@@ -93,6 +93,12 @@ type
     LastSeen: QWord;
     { When it last refused or ignored us (0: never). }
     RefusedAt: QWord;
+    { What a reduced neighbour report said of it (6 GHz): its TBTT
+      BSS parameters and 20 MHz PSD (NeighborPsdNone: none). }
+    HasNeighborParameters: Boolean;
+    NeighborParameters: Byte;
+    HasNeighborPsd: Boolean;
+    NeighborPsd: ShortInt;
     ElementsLength: Integer;
     Elements: array[0..BssElementsCapacity - 1] of Byte;
   end;
@@ -296,6 +302,20 @@ begin
   ApplyWidth(Entry, Summary);
 end;
 
+procedure TakeNeighborParameters(Entry: PBssEntry; const Neighbor: TNeighborAccessPoint);
+begin
+  if Neighbor.HasParameters then
+  begin
+    Entry^.HasNeighborParameters := True;
+    Entry^.NeighborParameters := Neighbor.Parameters;
+  end;
+  if Neighbor.Psd <> NeighborPsdNone then
+  begin
+    Entry^.HasNeighborPsd := True;
+    Entry^.NeighborPsd := Neighbor.Psd;
+  end;
+end;
+
 procedure AddNeighbors(var Table: TBssTable; const Summary: TElementSummary; const Source: TBssEntry; Now: QWord);
 var
   Index: Integer;
@@ -314,11 +334,15 @@ begin
       Continue;
     Entry := FindBss(Table, Neighbor^.Bssid);
     if Entry <> nil then
+    begin
+      TakeNeighborParameters(Entry, Neighbor^);
       Continue;
+    end;
     Entry := TakeEntry(Table, False);
     if Entry = nil then
       Exit;
     FillMemory(Entry, SizeOf(TBssEntry) - BssElementsCapacity, 0);
+    TakeNeighborParameters(Entry, Neighbor^);
     Entry^.InUse := True;
     Entry^.Bssid := Neighbor^.Bssid;
     Entry^.Frequency := Frequency;

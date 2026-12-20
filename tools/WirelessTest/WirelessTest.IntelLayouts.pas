@@ -387,6 +387,7 @@ begin
   Request.Neighbors[0].Bssid[5] := $33;
   Request.Neighbors[0].HasShortSsid := True;
   Request.Neighbors[0].ShortSsid := $11223344;
+  Request.Neighbors[0].Psd := PsdReserved;
   Check(PlanSixGhzScan(Scan, Channels, 3, Request, True, False), 'a 6 GHz scan is planned');
   Check((Scan.ShortSsidCount = 2) and (Scan.ShortSsids[0] = $D1E4A3EE) and (Scan.ShortSsids[1] = $11223344) and
     (Scan.BssidCount = 1), '6 GHz: the asked-for SSID''s short SSID, then the neighbour''s; its BSSID');
@@ -403,12 +404,52 @@ begin
   Check((Length = IwlSize_iwl_scan_req_umac_v17) and (GetLong(@Buffer[0], Base) = (LongWord(1) shl 17) or
     (LongWord(PhyBand6) shl 30)) and (Buffer[Base + IwlAt_iwl_scan_channel_cfg_umac_v5_psd_20] = $80),
     '6 GHz encoded: the bitmap, band 2 in bits 30-31, PSD reserved (-128)');
-  { Without SSIDs and without neighbours: only the preferred channel. }
+  Check((Scan.RequestSsidCount = 2) and Scan.RequestNamed and
+    ((GetWord(@Buffer[0], IwlAt_iwl_scan_req_umac_v17_scan_params + IwlAt_iwl_scan_req_params_v17_general_params +
+    IwlAt_iwl_scan_general_params_v11_flags) and IwlValue_IWL_UMAC_SCAN_GEN_FLAGS_V2_FORCE_PASSIVE) = 0),
+    '6 GHz general flags from the request''s SSIDs (two), not the short SSIDs');
+  { The broadcast SSID only, no neighbours: the non-preferred channels
+    are left out (the request has an SSID), the preferred one probed by
+    broadcast, not FORCE_PASSIVE in the general flags. }
   FillChar(Scan, SizeOf(Scan), 0);
   FillChar(Request, SizeOf(Request), 0);
   Scan.SsidCount := 1;
-  Check(PlanSixGhzScan(Scan, Channels, 3, Request, True, False) and (Scan.ChannelCount = 3) and
-    (Scan.ChannelParameterFlags = ScanChannelFlagPscNoFilter), 'a broadcast 6 GHz scan: PSC_NO_FILTER');
+  Check(PlanSixGhzScan(Scan, Channels, 3, Request, True, False) and (Scan.ChannelCount = 1) and
+    (Scan.Channels[0].Channel = 37) and (Scan.ChannelParameterFlags = ScanChannelFlagPscNoFilter),
+    'a broadcast 6 GHz scan: only the preferred channel, PSC_NO_FILTER');
+  EncodeScanRequest(@Buffer[0], Scan);
+  Check((GetWord(@Buffer[0], IwlAt_iwl_scan_req_umac_v17_scan_params + IwlAt_iwl_scan_req_params_v17_general_params +
+    IwlAt_iwl_scan_general_params_v11_flags) and IwlValue_IWL_UMAC_SCAN_GEN_FLAGS_V2_FORCE_PASSIVE) = 0,
+    'a broadcast 6 GHz scan is not FORCE_PASSIVE (the broadcast SSID was asked for)');
+  { A neighbour with unsolicited probe responses and a PSD: its channel
+    carries UNSOLICITED_PROBE_RES and the PSD, its short SSID is not
+    probed (only its BSSID). }
+  FillChar(Scan, SizeOf(Scan), 0);
+  FillChar(Request, SizeOf(Request), 0);
+  Scan.SsidCount := 1;
+  Request.NeighborCount := 2;
+  Request.Neighbors[0].Frequency := 5950 + 33 * 5;
+  Request.Neighbors[0].HasBssid := True;
+  Request.Neighbors[0].Bssid[0] := $02;
+  Request.Neighbors[0].Bssid[5] := $33;
+  Request.Neighbors[0].HasShortSsid := True;
+  Request.Neighbors[0].ShortSsid := $11223344;
+  Request.Neighbors[0].UnsolicitedProbe := True;
+  Request.Neighbors[0].Psd := 10;
+  Request.Neighbors[1] := Request.Neighbors[0];
+  Request.Neighbors[1].Bssid[5] := $34;
+  Request.Neighbors[1].UnsolicitedProbe := False;
+  Request.Neighbors[1].Psd := 14;
+  Check(PlanSixGhzScan(Scan, Channels, 3, Request, True, False) and (Scan.Channels[0].Channel = 33) and
+    (Scan.Channels[0].SixGhzFlags = (LongWord(1) or (LongWord(1) shl 16) or UhbFlagUnsolicitedProbeResponse)) and
+    (Scan.Channels[0].Psd = 14), '6 GHz: unsolicited probe responses flagged, BSSID for that AP, the highest PSD');
+  Check(UhbFlagUnsolicitedProbeResponse = IwlValue_IWL_UHB_CHAN_CFG_FLAG_UNSOLICITED_PROBE_RES,
+    'IWL_UHB_CHAN_CFG_FLAG_UNSOLICITED_PROBE_RES');
+  Check((ScanChannelFlagEbs = IwlValue_IWL_SCAN_CHANNEL_FLAG_EBS) and
+    (ScanChannelFlagEbsAccurate = IwlValue_IWL_SCAN_CHANNEL_FLAG_EBS_ACCURATE) and
+    (ScanChannelFlagCacheAdd = IwlValue_IWL_SCAN_CHANNEL_FLAG_CACHE_ADD) and
+    (ScanChannelFlagEnableChannelOrder = IwlValue_IWL_SCAN_CHANNEL_FLAG_ENABLE_CHAN_ORDER) and
+    (ScanChannelFlagPscNoFilter = IwlValue_IWL_SCAN_CHANNEL_FLAG_6G_PSC_NO_FILTER), 'IWL_SCAN_CHANNEL_FLAG_*');
 end;
 
 procedure TestLegacyCommands;

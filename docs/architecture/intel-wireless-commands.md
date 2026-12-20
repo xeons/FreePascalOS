@@ -99,6 +99,15 @@ its size):
 | ADD_STA_KEY | 1.17 | - | iwl_mvm_add_sta_key_cmd (v2, v3) | not used; default fixed (2, not 3) |
 | REMOVE_STA | 1.19 | - | iwl_mvm_rm_sta_cmd (4) | not used (pre-MLD firmware) |
 | SCD_QUEUE_CFG | 1.1D | - | iwl_tx_queue_cfg_cmd | not used (pre-MLD firmware) |
+| SHARED_MEM_CFG_CMD | 2.00 | - | none; answer iwl_shared_mem_cfg (260) | added |
+| SHARED_MEM_CFG | 1.25 | - | none; same answer | not used (fw 89 has EXTEND_SHARED_MEM_CFG) |
+| TEMP_REPORTING_THRESHOLDS_CMD | 4.04 | 1 | temp_report_ths_cmd (20) | added |
+| REPLY_THERMAL_MNG_BACKOFF | 1.7E | - | u32 backoff (4) | not used (fw 89 does CT-kill and thresholds itself) |
+| LEDS_CMD | 1.48 | 2 | iwl_led_cmd (4) | added |
+| AP_TX_POWER_CONSTRAINTS_CMD | 4.0C | 1 | iwl_txpower_constraints_cmd (28) | added (6 GHz station) |
+| SYSTEM_STATISTICS_CMD | 2.0F | 1 | iwl_system_statistics_cmd (12) | added |
+| MCAST_FILTER_CMD | 1.D0 | 1 | iwl_mcast_filter_cmd (12 + 6 per address, to 4) | added |
+| ECHO_CMD | 1.03 | - | none | added (after MCAST_FILTER) |
 
 **Notifications and answers read** (the version is the notification
 version firmware 89 lists):
@@ -125,6 +134,13 @@ version firmware 89 lists):
 | MCC_UPDATE_CMD answer | 1.C8 | 6 | iwl_mcc_update_resp_v4 (11AX capability) | verified |
 | SCD_QUEUE_CONFIG_CMD answer | 5.17 | 2 | iwl_tx_queue_cfg_rsp: queue_number, write_pointer | verified (now decoded by a tested unit) |
 | RX_BAID_ALLOCATION answer | 5.16 | 1 | iwl_rx_baid_cfg_resp: baid | verified |
+| SHARED_MEM_CFG_CMD answer | 2.00 | 4 | iwl_shared_mem_cfg: lmac_num, FIFO sizes | added |
+| SYSTEM_STATISTICS_END_NOTIF | 2.FD | 1 | none (waited for, 500 ms) | added |
+| BA_NOTIF | 0.C5 | 5 | iwl_compressed_ba_notif: sta_id, txed, done, tx_rate, tfd_cnt; tfd[]: q_num, tfd_index | added |
+| SESSION_PROTECTION_NOTIF | 3.FB | 3 | iwl_session_prot_notif: status, start | added |
+| TLC_MNG_UPDATE_NOTIF | 5.F7 | 3 | iwl_tlc_update_notif: flags, rate, amsdu_size | added |
+| CT_KILL_NOTIFICATION | 4.FE | 2 | ct_kill_notif: temperature | added |
+| DTS_MEASUREMENT_NOTIF_WIDE, DTS_MEASUREMENT_NOTIFICATION | 4.FF, 0.DD | - | iwl_dts_measurement_notif: temp | added (kept) |
 
 **What the audit fixed:**
 
@@ -162,13 +178,11 @@ version firmware 89 lists):
 - **The 6 GHz scan path**, **block-ack** and **the access point** are
   checked on the host only. No real AP or P2P peer has exercised them on
   the AX210.
-- **Notifications the driver ignores.** iwlwifi handles these on
-  firmware 89 and the driver doesn't:
-  - SESSION_PROTECTION_NOTIF (3.FB, version 3);
-  - BA_NOTIF (0.C5, version 5; no TX aggregation);
-  - TLC_MNG_UPDATE_NOTIF;
-  - STATISTICS;
-  - the debug, temperature and CT-kill notifications.
+- **Notifications the driver ignores.** The STATISTICS group's
+  notifications (0x10.00-05) and the debug ones are not read: nothing
+  here uses their contents (iwlwifi uses them for link selection, RX
+  OMI and debugfs). The others are handled now (see "Device commands
+  and notifications").
 - **WoWLAN rekey offload.** WOWLAN_KEK_KCK_MATERIAL and
   WOWLAN_TSC_RSC_PARAM aren't sent, so a wake-on-WLAN suspend can't follow
   a group rekey.
@@ -387,12 +401,129 @@ Before: the 20-byte v1 structure, flags 0 or 3 at association.
 
 Not done or not verified:
 
-- iwlwifi also sends commands the driver does not: LTR_CONFIG,
-  TEMP_REPORTING_THRESHOLDS, MCAST_FILTER (pass all) and the statistics
-  requests at association.
-- iwlwifi's TX queues are 256 entries, 1024 with HE, and 128 for
-  management. The driver's are 256 throughout.
-- The init and scan command values were checked for layout only, not
-  value by value.
+- The commands iwlwifi sends that the driver did not, the TX queue
+  sizes, the init and scan values: see the next two sections.
 - Without the MLD API, rate scaling stays at VHT at most, because
   STA_HE_CTXT is not sent.
+
+## Device commands and notifications
+
+A second audit compared the bring-up, the scan and the connection with
+iwlwifi (Linux 7.3: `iwl_mvm_up`, `iwl_run_unified_mvm_ucode`,
+`mld-mac80211.c`, `scan.c`, `tx.c`, `time-event.c`, `tt.c`) for firmware
+89, value by value. The new values live in pure units the host test
+checks: `IntelWireless.DeviceCommands` (encoders),
+`IntelWireless.FirmwareEvents` (decoders and iwlwifi's decisions),
+`IntelWireless.PowerEnvelope` (the 6 GHz TPE) and
+`IntelWireless.QueueSizes`. `WirelessTest.IntelDeviceEvents` and the
+layout checks hold the values below.
+
+### Bring-up order (iwl_mvm_up, unified image)
+
+INIT_EXTENDED_CFG (init_flags BIT(IWL_INIT_NVM) = 2), NVM_ACCESS_COMPLETE,
+INIT_COMPLETE wait, NVM_GET_INFO, then:
+
+| Step | iwlwifi | Driver |
+|---|---|---|
+| SHARED_MEM_CFG_CMD (2.00, no payload) | `iwl_get_shared_mem_conf` first, answer kept | added; answer kept in `Device^.SharedMemory` |
+| SF_CONFIG | none: API SMART_FIFO_OFFLOAD | none |
+| PHY_CONFIGURATION_CMD | none: unified image without SISO diversity | none |
+| TX_ANT, BT_CONFIG, SOC_CONFIGURATION, LARI | as before | verified |
+| RFH_QUEUE_CONFIG, RSS_CONFIG | none with one RX queue | none (one queue) |
+| DQA_ENABLE | only with CAPA_DQA_SUPPORT | not on fw 89 |
+| TEMP_REPORTING_THRESHOLDS (4.04) | CT_KILL_BY_FW and TEMP_THS: num_temps 0, all thresholds 0 | added |
+| REPLY_THERMAL_MNG_BACKOFF | otherwise: backoff 0 | added (not on fw 89) |
+| CTDP | only with CAPA_CTDP_SUPPORT | not on fw 89 |
+| LTR_CONFIG | only without CAPA_SET_LTR_GEN2 | not on fw 89 (logged if missing) |
+| POWER_TABLE, MCC, SCAN_CFG, PPAG, SAR, GEO, TAS | as before | verified |
+| SGOM, UATS | from UEFI variables | not done: no UEFI Wi-Fi tables are read |
+| LEDS_CMD (1.48, v2) | `iwl_mvm_leds_sync`: status 1 while the radio is up | added |
+| RFI | off unless the BIOS enables it | none |
+
+### Connection
+
+| Moment | iwlwifi | Before |
+|---|---|---|
+| MAC added (add_interface) | REPLY_BEACON_FILTERING all zero, then after LINK add MAC_PM_POWER_TABLE | nothing |
+| link activated (assign_vif_chanctx) | AP_TX_POWER_CONSTRAINTS on 6 GHz (when the AP has a power type), MAC_PM_POWER_TABLE | nothing |
+| link deactivated | MAC_PM_POWER_TABLE | nothing |
+| BSS_CHANGED_ASSOC (associated) | SYSTEM_STATISTICS on demand (cfg_mask ON_DEMAND = 2, type OPER \| OPER_PART1 = 3), SYSTEM_STATISTICS_END wait up to 500 ms; periodic statistics (cfg 0, 5 s, type 3); then MCAST_FILTER and ECHO, SCAN_CFG again | nothing |
+| disassociated | periodic statistics off (cfg DISABLE_NTFY = 1, 0 s, type 0) | nothing |
+| the stack's multicast list changes | MCAST_FILTER (port 0, the BSSID, the addresses; pass_all past 256) and ECHO | not passed to the driver |
+| TX queues | management TID max(16, 128) = 128; station TID 256, 1024 with HE (allocated at association, as on the first data frame); AP clients the same, the multicast station 16, the AP's management 128; cb_size log2 - 3 | 256 for every queue |
+
+MCAST_FILTER is sent with pass_all until the network layer gives its
+list (`TWirelessDriverRoutines.SetMulticastFilter`, forwarded from the
+network adapter's routine). The list is copied under a spin lock and the
+command goes out from the driver's worker, as the network layer calls
+at passive level and must not wait.
+
+**AP_TX_POWER_CONSTRAINTS_CMD** (iwl_txpower_constraints_cmd, 28 bytes):
+
+| Field | Value |
+|---|---|
+| link_id | the station's link (0) |
+| ap_type | the HE operation's 6 GHz REG_INFO: LPI 0 and INDOOR_LPI 3 give LPI (0); SP 1, INDOOR_SP_OLD 4 and INDOOR_SP 8 give SP (1); VLP 2 gives VLP (2); anything else: no command |
+| eirp_pwr[5] | per width 20/40/80/160/320: min(local EIRP, regulatory client EIRP) of the default category, 127 when not given |
+| psd_pwr[16] | per 20 MHz of the channel: min(local PSD, regulatory client PSD), each first put in the channel's order (`ieee80211_rearrange_tpe_psd`: the N entries of the primary's part, then the K others); a count 0 envelope fills all 16 |
+
+### Notifications acted on
+
+| Notification | iwlwifi | Before |
+|---|---|---|
+| BA_NOTIF (compressed, new TX API) | each tfd[]: the queue q_num reclaimed up to tfd_index. With the new TX API, frames sent in an A-MPDU get no TX_CMD response, so this is the only reclaim for them | ignored: an aggregating data queue filled up and transmission stopped |
+| SESSION_PROTECTION_NOTIF | status 0, or start 0 (ended): connection loss if associated without a DTIM period (no beacon heard); the protection is cleared, so no remove command follows | ignored; the remove command was sent for an ended protection |
+| MISSED_BEACONS (v4/v5) | consecutive >= 19 and since the last frame >= 4: connection loss; since the last frame > 8: beacon loss only (no disconnection) | disconnected at 16 since the last frame |
+| TLC_MNG_UPDATE_NOTIF | flags bit 0: the rate (rate_n_flags format 2 on fw 89); bit 1: the A-MSDU size (below 2000: none) | ignored; the link's transmit rate is now reported (100 kbit/s units) |
+| CT_KILL_NOTIFICATION | the radio reported blocked as by its switch; with the thermal handling in the firmware it unblocks after ct_kill_duration (5 s) | ignored |
+| CT_KILL interrupt | only counted by the PCIe layer | the firmware was declared failed |
+| DTS_MEASUREMENT (both) | the temperature | ignored; now kept |
+| STATISTICS group, SYSTEM_STATISTICS_END | statistics for link selection, debugfs | END waited for; contents not used |
+
+## Scan values (SCAN_REQ_UMAC v17)
+
+Compared with `iwl_mvm_scan_umac_v14_and_above` for a regular scan and
+for the 6 GHz part:
+
+| Value | iwlwifi | Before |
+|---|---|---|
+| channel_params.flags (regular) | ENABLE_CHAN_ORDER 0x20, plus EBS 0x01 \| EBS_ACCURATE 0x02 \| CACHE_ADD 0x04 when the ucode flags have EBS_SUPPORT (bit 25, set on fw 89), the last scan's ebs_status was SUCCESS or INACTIVE (reset at authentication and firmware start) and the interface is not an AP | 0x20 only |
+| channel_params.flags (6 GHz part) | cleared, then PSC_NO_FILTER 0x40 when the only SSID is the broadcast one | verified |
+| n_aps_override | 10, 2 on the regular part; 0 on the 6 GHz part | verified |
+| max_out_of_time[0], suspend_time[0] | scan type WILD (120, 30) when an interface has a channel (joined, associated or AP; an AP always), otherwise UNASSOC (0, 0) | 120/30 only when associated |
+| max_out_of_time[1], suspend_time[1] | 0 (the HB type is set only with CDB; fw 89 has none) | 120/30 when associated |
+| a regular channel's flags | the SSID bitmap on every channel, no-IR ones included (the firmware keeps to no-IR) | 0 on passive channels |
+| the passive 6 GHz scan's channels | only the band (bits 30-31), psd_20 -128 | FORCE_PASSIVE, psd 0 |
+| direct_scan order | cfg80211's SSIDs from the last: the broadcast one first, then the named ones backwards | the named ones forwards |
+| 6 GHz part general flags, adwell budget | from the request's SSIDs (the broadcast one included: never FORCE_PASSIVE) | from the short SSIDs: FORCE_PASSIVE for a broadcast-only 6 GHz scan |
+| 6 GHz non-preferred channels without neighbours | left out whenever the request has an SSID | kept for a broadcast scan (then FORCE_PASSIVE) |
+| 6 GHz fragmented limits | only with the FRAGMENTED scan type | used whenever associated |
+| 6 GHz unsolicited probe responses | a neighbour's RNR BSS parameter 0x20: UNSOLICITED_PROBE_RES on its channel, smaller limits, its short SSID not probed | not kept |
+| 6 GHz psd_20 | the highest PSD the neighbours' RNR gives for the channel, else -128 | always -128 |
+| passive 6 GHz scan | a station with a broadcast SSID, at least 4 channels, no 6 GHz channel allowed, and either not associated with 3000 s since the last, or within 60 s of the firmware's start | not associated and 3000 s only |
+
+Values already matching: ooc_priority and scan_priority 6, dwell 10 and
+110, adaptive dwell defaults 2/8/10, the budget 100 or 300, periodic
+{interval 0, iterations 1}, DONT_TOGGLE_ANT on the 6 GHz part.
+
+Neighbours now carry the RNR's BSS parameters and PSD
+(`TNeighborAccessPoint`, the BSS table, `TWirelessScanNeighbor`) and the
+short SSID of a known name.
+
+**Not done:**
+
+- iwlwifi's scan type MILD or FRAGMENTED needs the traffic load and low
+  latency, which are not measured here: every scan with a channel in use
+  is WILD.
+- PSC_CHAN_NO_LISTEN needs a request with one named SSID and no
+  broadcast one; the stack always adds the broadcast SSID.
+- cfg80211 builds the 6 GHz neighbours from co-located APs of the
+  reduced neighbour reports only; the driver takes every 6 GHz entry of
+  the BSS table.
+- The per-channel n_aps flag is for a P2P device's scan, which isn't
+  made here.
+- The shared-memory answer and the statistics are kept but not used; the
+  A-MSDU size from TLC_MNG_UPDATE is kept but frames are not aggregated
+  into A-MSDUs.
+- A 1024-entry HE queue costs 4 MB of DMA slots (4 KB per entry).
+- SGOM and UATS (UEFI tables) are not sent.

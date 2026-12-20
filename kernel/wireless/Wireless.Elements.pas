@@ -41,6 +41,10 @@ uses
 const
   MaximumRates = 16;
   MaximumNeighbors = 8;
+  { IEEE80211_RNR_TBTT_PARAMS_PSD_RESERVED: no PSD given. }
+  NeighborPsdNone = -128;
+  { IEEE80211_RNR_TBTT_PARAMS_PROBE_ACTIVE: unsolicited probe responses. }
+  NeighborParameterUnsolicitedProbe = $20;
 
 type
   { One 6 GHz (or other) access point a reduced neighbour report names. }
@@ -53,6 +57,11 @@ type
     ShortSsid: LongWord;
     { The neighbour is in the same ESS (co-located, same SSID). }
     SameSsid: Boolean;
+    { The TBTT information's BSS parameters (with HasParameters) and 20
+      MHz PSD (-128 when not given). }
+    HasParameters: Boolean;
+    Parameters: Byte;
+    Psd: ShortInt;
   end;
 
   TElementSummary = record
@@ -318,6 +327,7 @@ begin
       FillMemory(Neighbor, SizeOf(Neighbor^), 0);
       Neighbor^.OperatingClass := OperatingClass;
       Neighbor^.Channel := Channel;
+      Neighbor^.Psd := NeighborPsdNone;
       { Lengths: 1 (offset), 5 (offset, short SSID), 7 (offset, BSSID),
         8 (+ BSS parameters), 11 (offset, BSSID, short SSID), 12, 13
         (+ BSS parameters, + 20 MHz PSD). }
@@ -332,7 +342,13 @@ begin
             Neighbor^.HasBssid := True;
             CopyMemory(@Neighbor^.Bssid[0], Field + 1, 6);
             if InfoLength >= 8 then
+            begin
+              Neighbor^.HasParameters := True;
+              Neighbor^.Parameters := Field[7];
               Neighbor^.SameSsid := (Field[7] and $02) <> 0;
+            end;
+            if InfoLength = 9 then
+              Neighbor^.Psd := ShortInt(Field[8]);
           end;
         11, 12, 13:
           begin
@@ -341,7 +357,13 @@ begin
             Neighbor^.HasShortSsid := True;
             Neighbor^.ShortSsid := PLongWord(Field + 7)^;
             if InfoLength >= 12 then
+            begin
+              Neighbor^.HasParameters := True;
+              Neighbor^.Parameters := Field[11];
               Neighbor^.SameSsid := (Field[11] and $02) <> 0;
+            end;
+            if InfoLength >= 13 then
+              Neighbor^.Psd := ShortInt(Field[12]);
           end;
       else
         Continue;

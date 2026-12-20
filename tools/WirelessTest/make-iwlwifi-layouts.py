@@ -44,7 +44,8 @@ DEFAULT = os.path.expanduser(
 
 HEADERS = ['commands.h', 'alive.h', 'mac.h', 'mac-cfg.h', 'phy-ctxt.h', 'binding.h', 'time-event.h',
            'sta.h', 'scan.h', 'tx.h', 'txq.h', 'datapath.h', 'rx.h', 'power.h', 'phy.h', 'nvm-reg.h',
-           'd3.h', 'offload.h', 'config.h', 'coex.h', 'rs.h', 'system.h', 'context.h', 'debug.h']
+           'd3.h', 'offload.h', 'config.h', 'coex.h', 'rs.h', 'system.h', 'context.h', 'debug.h', 'filter.h',
+           'stats.h', 'led.h']
 
 # struct: the fields whose offsets the test wants (dotted paths and
 # array elements as C writes them).
@@ -164,6 +165,20 @@ iwl_alive_ntf: status flags lmac_data[0].dbg_ptrs.error_event_table_ptr lmac_dat
 iwl_context_info_v2: version size config prph_info_base_addr cr_head_idx_arr_base_addr tr_tail_idx_arr_base_addr cr_tail_idx_arr_base_addr tr_head_idx_arr_base_addr cr_idx_arr_size tr_idx_arr_size mtr_base_addr mcr_base_addr mtr_size mcr_size prph_scratch_base_addr prph_scratch_size
 iwl_prph_scratch: ctrl_cfg.version.mac_id ctrl_cfg.version.version ctrl_cfg.version.size ctrl_cfg.control.control_flags ctrl_cfg.control.control_flags_ext ctrl_cfg.pnvm_cfg.pnvm_base_addr ctrl_cfg.pnvm_cfg.pnvm_size ctrl_cfg.rbd_cfg.free_rbd_addr ctrl_cfg.step_cfg dram.common.umac_img dram.common.lmac_img dram.common.virtual_img dram.fseq_img
 iwl_prph_info: boot_stage_mirror ipc_status_mirror sleep_notif
+iwl_shared_mem_cfg: rxfifo2_size lmac_num lmac_smem rxfifo2_control_size
+iwl_shared_mem_lmac_cfg: txfifo_addr txfifo_size rxfifo1_addr rxfifo1_size
+temp_report_ths_cmd: num_temps thresholds
+iwl_led_cmd: status
+iwl_txpower_constraints_cmd: link_id ap_type eirp_pwr psd_pwr reserved
+iwl_system_statistics_cmd: cfg_mask config_time_sec type_id_mask
+iwl_system_statistics_end_notif: time_stamp
+iwl_mcast_filter_cmd: filter_own port_id count pass_all bssid reserved addr_list
+iwl_compressed_ba_notif: tfd
+iwl_compressed_ba_tfd: q_num tfd_index scd_queue tid reserved
+iwl_session_prot_notif: mac_link_id status start conf_id
+iwl_tlc_update_notif: sta_id flags rate amsdu_size amsdu_enabled
+ct_kill_notif: temperature dts scheme
+iwl_dts_measurement_notif: temp voltage threshold_idx
 '''
 
 # Firmware numbers the driver writes or reads (band numbers, command
@@ -203,6 +218,15 @@ POWER_FLAGS_POWER_SAVE_ENA_MSK POWER_FLAGS_POWER_MANAGEMENT_ENA_MSK POWER_FLAGS_
 BT_COEX_MPLUT_ENABLED BT_COEX_SYNC2SCO_ENABLED BT_COEX_HIGH_BAND_RET
 IWL_SEC_KEY_FLAG_CIPHER_WEP IWL_SEC_KEY_FLAG_CIPHER_CCMP IWL_SEC_KEY_FLAG_CIPHER_TKIP IWL_SEC_KEY_FLAG_CIPHER_GCMP
 IWL_SEC_KEY_FLAG_KEY_SIZE IWL_SEC_KEY_FLAG_MFP IWL_SEC_KEY_FLAG_MCAST_KEY
+ECHO_CMD SHARED_MEM_CFG SHARED_MEM_CFG_CMD REPLY_THERMAL_MNG_BACKOFF TEMP_REPORTING_THRESHOLDS_CMD
+AP_TX_POWER_CONSTRAINTS_CMD CT_KILL_NOTIFICATION DTS_MEASUREMENT_NOTIF_WIDE DTS_MEASUREMENT_NOTIFICATION LEDS_CMD
+MCAST_FILTER_CMD SYSTEM_STATISTICS_CMD SYSTEM_STATISTICS_END_NOTIF BA_NOTIF SESSION_PROTECTION_NOTIF TLC_MNG_UPDATE_NOTIF
+IWL_STATS_CFG_FLG_DISABLE_NTFY_MSK IWL_STATS_CFG_FLG_ON_DEMAND_NTFY_MSK IWL_STATS_CFG_FLG_RESET_MSK
+IWL_STATS_NTFY_TYPE_ID_OPER IWL_STATS_NTFY_TYPE_ID_OPER_PART1 IWL_TLC_NOTIF_FLAG_RATE IWL_TLC_NOTIF_FLAG_AMSDU
+MAX_MCAST_FILTERING_ADDRESSES DEFAULT_TPE_TX_POWER IWL_6GHZ_AP_TYPE_LPI IWL_6GHZ_AP_TYPE_SP IWL_6GHZ_AP_TYPE_VLP
+IWL_SCAN_CHANNEL_FLAG_EBS IWL_SCAN_CHANNEL_FLAG_EBS_ACCURATE IWL_SCAN_CHANNEL_FLAG_CACHE_ADD
+IWL_SCAN_CHANNEL_FLAG_ENABLE_CHAN_ORDER IWL_SCAN_CHANNEL_FLAG_6G_PSC_NO_FILTER IWL_SCAN_EBS_SUCCESS IWL_SCAN_EBS_INACTIVE
+IWL_UHB_CHAN_CFG_FLAG_UNSOLICITED_PROBE_RES IWL_UHB_CHAN_CFG_FLAG_FORCE_PASSIVE
 '''
 
 # The PCIe transport's context-info header (pcie/) is not a firmware API

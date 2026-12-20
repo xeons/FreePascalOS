@@ -1593,6 +1593,13 @@ every host command, notification and answer of the Intel driver, checked against
   - [LINK_CONFIG](architecture/intel-wireless-commands.md#link_config)
   - [MAC_PM_POWER_TABLE (v1, the 40-byte iwl_mac_power_cmd_v2)](architecture/intel-wireless-commands.md#mac_pm_power_table-v1-the-40-byte-iwl_mac_power_cmd_v2)
   - [Other commands](architecture/intel-wireless-commands.md#other-commands)
+- [Device commands and notifications](architecture/intel-wireless-commands.md#device-commands-and-notifications)
+  - [Bring-up order (iwl_mvm_up, unified image)](architecture/intel-wireless-commands.md#bring-up-order-iwl_mvm_up-unified-image)
+  - [Connection](architecture/intel-wireless-commands.md#connection)
+    - AP_TX_POWER_CONSTRAINTS_CMD ([in Connection](architecture/intel-wireless-commands.md#connection))
+  - [Notifications acted on](architecture/intel-wireless-commands.md#notifications-acted-on)
+- [Scan values (SCAN_REQ_UMAC v17)](architecture/intel-wireless-commands.md#scan-values-scan_req_umac-v17)
+  - Not done ([in Scan values (SCAN_REQ_UMAC v17)](architecture/intel-wireless-commands.md#scan-values-scan_req_umac-v17))
 
 ### [Java games: GLFW, OpenAL, LWJGL and the Minecraft launcher](architecture/java-games.md)
 

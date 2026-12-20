@@ -169,6 +169,11 @@ type
     Bssid: TWirelessAddress;
     HasShortSsid: Boolean;
     ShortSsid: LongWord;
+    { From the reduced neighbour report: the access point sends
+      unsolicited probe responses (BSS parameters bit 5), its 20 MHz
+      PSD (-128: none given). }
+    UnsolicitedProbe: Boolean;
+    Psd: ShortInt;
   end;
 
   TWirelessScanRequest = record
@@ -217,6 +222,10 @@ type
     OperatingWidth: LongWord;
     OperatingCenter: LongWord;
     HighThroughput: Boolean;
+    { The access point's elements (beacon or probe response) as the
+      scan kept them; valid during the call. }
+    BssElements: PByte;
+    BssElementsLength: Integer;
   end;
   PWirelessJoin = ^TWirelessJoin;
 
@@ -294,6 +303,12 @@ type
     SetPowerSave: procedure(Context: Pointer; Enabled: Boolean);
     { nil, or the link's signal and rates now. }
     GetLinkInfo: procedure(Context: Pointer; out Info: TWirelessLinkInfo);
+    { nil, or the multicast receive filter (mac80211's
+      prepare_multicast and configure_filter): the frames for these
+      Count addresses (6 bytes each) are taken, or every multicast frame
+      if AllMulticast. Passive level with the network lock held; must
+      not wait. Without it every multicast frame is taken. }
+    SetMulticastFilter: procedure(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);
   end;
 
   { An access point (or a P2P group owner, or a mesh point) the driver
