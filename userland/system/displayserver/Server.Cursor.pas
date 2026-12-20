@@ -58,6 +58,8 @@ procedure InitializeCursor;
   scale changed, or the screens moved: it is kept on them too). }
 procedure FollowPointerScreen;
 { Moves by (DeltaX, DeltaY), or to an absolute position. }
+{ The scale (percent) of the screen the pointer is on. }
+function PointerScreenScalePercent: LongInt;
 procedure MovePointerBy(DeltaX, DeltaY: LongInt);
 procedure MovePointerToPosition(X, Y: LongInt);
 { The shape drawn (Pointer*); the caller damages the old and new
@@ -115,6 +117,11 @@ begin
   PointerX := (Screens[0].Bounds.Left + Screens[0].Bounds.Right) div 2;
   PointerY := (Screens[0].Bounds.Top + Screens[0].Bounds.Bottom) div 2;
   FollowPointerScreen;
+end;
+
+function PointerScreenScalePercent: LongInt;
+begin
+  Result := PointerScalePercent;
 end;
 
 procedure MovePointerBy(DeltaX, DeltaY: LongInt);

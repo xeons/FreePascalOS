@@ -839,6 +839,11 @@ var
   PixelsX: LongInt;
   PixelsY: LongInt;
 begin
+  { The engine's movement is in pixels at 100%: a finger crosses as
+    much of a scaled screen as of an unscaled one (5 pixels a millimetre
+    at 100% are 10 at 200%). }
+  DeltaX := LongInt((Int64(DeltaX) * PointerScreenScalePercent) div 100);
+  DeltaY := LongInt((Int64(DeltaY) * PointerScreenScalePercent) div 100);
   PixelsX := TakeWhole(TouchpadRemainderX, DeltaX, 256);
   PixelsY := TakeWhole(TouchpadRemainderY, DeltaY, 256);
   if (PixelsX = 0) and (PixelsY = 0) then

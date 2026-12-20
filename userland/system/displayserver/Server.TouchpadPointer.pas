@@ -29,7 +29,8 @@
   Acceleration works on the finger's speed in millimetres a second, as
   libinput's touchpad profile does, with a curve of its own: slow
   movements (under 7 mm/s) are slowed down, to 60%, for precision;
-  ordinary ones (to 25 mm/s) go 5 pixels a millimetre; faster ones
+  ordinary ones (to 25 mm/s) go 5 pixels a millimetre at 100% scale
+  (the display server multiplies by the screen's scale); faster ones
   gain more the higher the acceleration setting, up to 1 + 0.35 times
   the setting. The speed setting scales all of it, doubling every six
   steps above normal.

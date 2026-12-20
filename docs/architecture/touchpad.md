@@ -237,7 +237,8 @@ timed finger sequences):
 - `Server.TouchpadPointer`: the jitter filter (a finger's centre only
   moves when pushed beyond 0.25 mm) and the acceleration curve (on the
   finger's speed: 60% below 7 mm/s for precision, 5 pixels a millimetre
-  to 25 mm/s, faster ones gaining up to 1 + 0.35 × the acceleration
+  to 25 mm/s (at 100% scale: `TouchpadMove` multiplies by the scale of
+  the screen the pointer is on), faster ones gaining up to 1 + 0.35 × the acceleration
   setting; the speed setting doubles everything every 6 steps);
 - `Server.TouchpadPalms`: unconfident contacts, contacts larger than 25
   mm, touches starting at the left or right side (an eighth of the pad,
