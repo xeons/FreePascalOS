@@ -305,6 +305,9 @@ const
   WirelessFailedAuthentication = 1;
   WirelessFailedAssociation = 2;
   WirelessFailedNoNetwork = 3;
+  { The adapter or its driver failed (a firmware error): nothing the
+    network refused; it may be tried again once the adapter is back. }
+  WirelessFailedAdapter = 4;
   WirelessDisconnectLocal = $0001;
   WirelessDisconnectBeaconLoss = $0002;
   WirelessRoamOnSignal = $0001;

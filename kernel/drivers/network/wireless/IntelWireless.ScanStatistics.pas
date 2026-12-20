@@ -85,6 +85,8 @@ type
     Bad: LongWord;
     Iterations: LongWord;
     ChannelsScanned: LongWord;
+    { Beacons and probe responses by band: 2.4, 5, 6 GHz. }
+    ByBand: array[0..2] of LongWord;
   end;
 
   TScanComplete = record
@@ -109,6 +111,8 @@ procedure CountScanFrame(var Statistics: TScanStatistics; FrameControl: Byte; Go
 function DecodeScanComplete(Payload: PByte; Length: Integer; out Complete: TScanComplete): Boolean;
 function DecodeScanIteration(Payload: PByte; Length: Integer; out Iteration: TScanIteration): Boolean;
 procedure CountScanIteration(var Statistics: TScanStatistics; const Iteration: TScanIteration);
+{ A good beacon or probe response heard at Frequency (MHz), by band. }
+procedure CountScanBand(var Statistics: TScanStatistics; FrameControl: Byte; Frequency: LongWord);
 
 { The frequency of a received frame: the band from the descriptor's
   mac_phy_band (bits 6-7, a PHY_BAND_* number) when the firmware puts it
@@ -154,6 +158,20 @@ begin
   Statistics.Bad := 0;
   Statistics.Iterations := 0;
   Statistics.ChannelsScanned := 0;
+  Statistics.ByBand[0] := 0;
+  Statistics.ByBand[1] := 0;
+  Statistics.ByBand[2] := 0;
+end;
+
+procedure CountScanBand(var Statistics: TScanStatistics; FrameControl: Byte; Frequency: LongWord);
+begin
+  if (FrameControl <> $80) and (FrameControl <> $50) then
+    Exit;
+  case FrequencyBand(Frequency) of
+    Band24Gigahertz: Inc(Statistics.ByBand[0]);
+    Band5Gigahertz: Inc(Statistics.ByBand[1]);
+    Band6Gigahertz: Inc(Statistics.ByBand[2]);
+  end;
 end;
 
 procedure CountScanFrame(var Statistics: TScanStatistics; FrameControl: Byte; Good: Boolean);

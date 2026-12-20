@@ -96,6 +96,7 @@ uses
   IntelWireless.Models,
   IntelWireless.Nvm,
   IntelWireless.ScanStatistics,
+  IntelWireless.RestartPolicy,
   IntelWireless.Transport;
 
 const
@@ -163,6 +164,8 @@ type
     ScansSent: LongWord;
     { The firmware puts the band in the RX MPDU descriptor. }
     BandInReceive: Boolean;
+    { Restarts after firmware errors (IntelWireless.Worker). }
+    Restarts: TRestartBudget;
     LostReported: Boolean;
     LastSignal: LongInt;
     HardwareBlocked: Boolean;
@@ -1052,10 +1055,10 @@ begin
   begin
     Result := Send(Device, GroupLong, CommandPhyContext, Buffer, EncodePhyContext(@Buffer[0], Action,
       FrequencyToChannel(Frequency), PhyBandOf(Frequency), Width, Position));
-    { From RLC_CONFIG v2 the receive chains are set apart
-      (iwl_mvm_phy_send_rlc). }
+    { RLC_CONFIG v2 sets the receive chains apart (iwl_mvm_phy_send_rlc);
+      from v3 the firmware does it. }
     if Result and (Action <> ActionRemove) and
-      (CommandVersion(Device^.Image^, GroupDataPath, CommandRlcConfig, 0) >= 2) then
+      RlcConfigWanted(CommandVersion(Device^.Image^, GroupDataPath, CommandRlcConfig, 0)) then
       Send(Device, GroupDataPath, CommandRlcConfig, Buffer, EncodeRlcConfig(@Buffer[0], OurPhyId, Device^.RxChains));
   end
   else
@@ -1490,15 +1493,20 @@ var
   Device: PIntelDevice;
 begin
   Device := PIntelDevice(Context);
+  { Turning the radio off and on is also how the user brings back an
+    adapter whose firmware failed more often than it is restarted. }
+  ResetRestartBudget(Device^.Restarts);
   if not Enabled then
   begin
-    if Device^.Running then
+    if Device^.Running or Device^.Failed then
       ShutDownFirmware(Device);
     Report(Device, 'radio off (the firmware is stopped)');
     Exit(True);
   end;
   if Device^.Running then
     Exit(True);
+  if Device^.Failed then
+    ShutDownFirmware(Device);
   Result := BringUpFirmware(Device);
 end;
 

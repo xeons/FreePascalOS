@@ -145,6 +145,8 @@ begin
   end;
   FillChar(Info, SizeOf(Info), 0);
   Info.Frequency := ReceivedFrequency(Payload[7], Payload[42], Device^.BandInReceive);
+  if Device^.ScanRunning then
+    CountScanBand(Device^.ScanStatistics, Frame[0], Info.Frequency);
   EnergyA := Payload[40];
   EnergyB := Payload[41];
   if (EnergyA = 0) or ((EnergyB <> 0) and (EnergyB < EnergyA)) then
@@ -193,7 +195,13 @@ begin
   DebugWriteDecimal(Statistics.Data);
   DebugWrite(' data, ');
   DebugWriteDecimal(Statistics.Bad);
-  DebugWrite(' bad frames; ');
+  DebugWrite(' bad frames; beacons and probe responses on 2.4/5/6 GHz: ');
+  DebugWriteDecimal(Statistics.ByBand[0]);
+  DebugWrite('/');
+  DebugWriteDecimal(Statistics.ByBand[1]);
+  DebugWrite('/');
+  DebugWriteDecimal(Statistics.ByBand[2]);
+  DebugWrite('; ');
   DebugWriteDecimal(Statistics.ChannelsScanned);
   DebugWrite(' channels in ');
   DebugWriteDecimal(Statistics.Iterations);
@@ -370,9 +378,11 @@ begin
         DebugWrite('hardware error');
       DebugWriteLine('): the adapter stops');
       DebugEndMessage;
+      NoteFirmwareError(@Device^.Transport);
       DumpFirmwareError(@Device^.Transport, Device^.LmacErrorTable, Device^.UmacErrorTable);
       if Device^.Wireless <> nil then
         WirelessFirmwareFailed(Device^.Wireless);
+      QueueIntelWork(Device, WorkRestart);
     end;
   end;
   if (Causes and InterruptCtKill) <> 0 then

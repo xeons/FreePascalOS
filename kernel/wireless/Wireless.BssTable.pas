@@ -45,7 +45,9 @@ uses
   Wireless.Elements;
 
 const
-  MaximumBssEntries = 64;
+  { A crowded place has more than 64 access points in reach on 2.4 and
+    5 GHz (the Framework Laptop 16 filled 64 in one scan). }
+  MaximumBssEntries = 128;
   BssElementsCapacity = 1024;
   EntryLifetimeMilliseconds = 90000;
 
@@ -155,21 +157,43 @@ begin
   Result := nil;
 end;
 
-{ A free entry, or the oldest one. }
-function TakeEntry(var Table: TBssTable): PBssEntry;
+{ Whether First goes before Second when the table is full: an access
+  point only a neighbour report named before one heard, then the weaker
+  signal, then the one heard longer ago. (Taking the oldest alone threw
+  out the 2.4 GHz networks: a scan hears them first, and the 5 GHz
+  beacons and the 6 GHz neighbours they name came after.) }
+function EvictedBefore(const First, Second: TBssEntry): Boolean;
+var
+  FirstNamed, SecondNamed: Boolean;
+begin
+  FirstNamed := (First.Flags and BssFlagFromNeighborReport) <> 0;
+  SecondNamed := (Second.Flags and BssFlagFromNeighborReport) <> 0;
+  if FirstNamed <> SecondNamed then
+    Exit(FirstNamed);
+  if First.SignalDbm <> Second.SignalDbm then
+    Exit(First.SignalDbm < Second.SignalDbm);
+  Result := First.LastSeen < Second.LastSeen;
+end;
+
+{ A free entry, or the one EvictedBefore puts first. For a neighbour
+  report's access point (Heard False) only a free entry or another one
+  a report named: nil when there is none. }
+function TakeEntry(var Table: TBssTable; Heard: Boolean): PBssEntry;
 var
   Index: Integer;
-  Oldest: Integer;
+  Victim: Integer;
 begin
-  Oldest := 0;
+  Victim := 0;
   for Index := 0 to MaximumBssEntries - 1 do
   begin
     if not Table.Entries[Index].InUse then
       Exit(@Table.Entries[Index]);
-    if Table.Entries[Index].LastSeen < Table.Entries[Oldest].LastSeen then
-      Oldest := Index;
+    if EvictedBefore(Table.Entries[Index], Table.Entries[Victim]) then
+      Victim := Index;
   end;
-  Result := @Table.Entries[Oldest];
+  if not Heard and ((Table.Entries[Victim].Flags and BssFlagFromNeighborReport) = 0) then
+    Exit(nil);
+  Result := @Table.Entries[Victim];
 end;
 
 function SsidIsHidden(const Summary: TElementSummary): Boolean;
@@ -291,7 +315,9 @@ begin
     Entry := FindBss(Table, Neighbor^.Bssid);
     if Entry <> nil then
       Continue;
-    Entry := TakeEntry(Table);
+    Entry := TakeEntry(Table, False);
+    if Entry = nil then
+      Exit;
     FillMemory(Entry, SizeOf(TBssEntry) - BssElementsCapacity, 0);
     Entry^.InUse := True;
     Entry^.Bssid := Neighbor^.Bssid;
@@ -325,7 +351,7 @@ begin
   Fresh := Entry = nil;
   if Fresh then
   begin
-    Entry := TakeEntry(Table);
+    Entry := TakeEntry(Table, True);
     FillMemory(Entry, SizeOf(TBssEntry) - BssElementsCapacity, 0);
     Entry^.InUse := True;
     Entry^.Bssid := Bssid;

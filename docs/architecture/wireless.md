@@ -193,14 +193,17 @@ handled by the `Wireless` thread (priority 13), which also runs each
 adapter's timers at least once a second. Lock order: wireless lock,
 then the network lock, then spin locks.
 
-**The BSS table** (`Wireless.BssTable`, 64 entries per adapter, 90 s
+**The BSS table** (`Wireless.BssTable`, 128 entries per adapter, 90 s
 lifetime) is filled from beacons and probe responses
 (`Wireless.Elements` reads SSID, rates, DS/HT/VHT/HE operation and the
 channel width, RSN (ciphers, AKMs, MFP bits, PMKID count, group
 management cipher), the RSN extension (SAE hash to element), WPA (only
 to refuse it), WMM, country, BSS load, OWE transition, and reduced
 neighbour reports, whose 6 GHz access points are kept to be probed). A
-hidden network's beacon keeps the name its probe response gave.
+hidden network's beacon keeps the name its probe response gave. A
+full table makes room by dropping an access point only a neighbour
+report named, else the weakest one heard (not the one heard first: a
+scan hears 2.4 GHz first, so a crowded place lost all of it).
 EAPOL frames from the access point being joined are queued even before
 the data path opens (message 1 may come right behind the association
 response). Choosing (`SelectBss`): same SSID, the AKM asked for offered, the
@@ -391,7 +394,25 @@ the USB image) puts them in /lib/firmware with their licence.
   scan asked for 2.4 GHz channel numbers on 5 GHz and the reverse, and
   received frames got no frequency. A scan the layer stops (its 15 s
   limit, a connect, radio off) is over for the driver too: a
-  completion for an older uid is let go.
+  completion for an older uid is let go. The scan's last log line also
+  gives the beacons and probe responses heard per band (2.4/5/6 GHz).
+- **Firmware errors** (`IntelWireless.Worker`, `IntelWireless.RestartPolicy`):
+  the error interrupt dumps the error tables, fails any command waiting
+  at once (instead of each waiting out 2 s), tells the layer
+  (`WirelessFirmwareFailed`: the connection attempt ends with
+  WirelessFailedAdapter, which the service does not count as a refusal)
+  and has the worker restart the firmware as iwlwifi's restart does:
+  stop, start, firmware and configuration sent anew, then
+  `WirelessFirmwareRecovered` and the adapter scans and connects again.
+  Three restarts in a row at most (five quiet minutes earn the count
+  back); after that, turning the radio off and on starts it again.
+- **Command versions**: every command is written at the version the
+  firmware lists (iwl_fw_lookup_cmd_ver); `make wireless-test` checks
+  the join commands against firmware 89's table and their sizes against
+  iwlwifi's structures. RLC_CONFIG (v2, sent after the PHY context) was
+  24 bytes where iwl_rlc_config_cmd is 32: firmware 89 stopped at the
+  first join with UMAC error 0x201002FD, data 0x20 / 0x18 (the size
+  wanted, the size sent), cmd_header 0x000C0508 (group 5, command 8).
 - `IntelWireless.ScanPlanning`: iwlwifi's 6 GHz scan. A scan covering
   6 GHz is split as cfg80211 splits it: 2.4/5 GHz first, then the 6 GHz
   part probing the asked-for networks' short SSIDs (CRC-32) and the
@@ -1292,7 +1313,9 @@ N`, `deauth N`.
   networks (bars, name, "Secured, WPA3-Personal - 5 GHz", the joined one
   first and marked Connected), a password box and "Connect
   automatically" for the chosen network, Connect or Disconnect, and the
-  Control Panel's network settings. The pictures are drawn by the shell
+  Control Panel's network settings. It asks for a scan as it opens and,
+  until the user picks a network or types, opens again each time the
+  scan has found more networks than it shows (12 s at most). The pictures are drawn by the shell
   (`Desktop.SmallPictures`; theme icons `status-wireless-*` replace them
   when a theme has them).
 

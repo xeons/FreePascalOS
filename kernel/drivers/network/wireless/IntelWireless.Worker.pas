@@ -73,6 +73,8 @@ const
   WorkRegulatory = $01;
   WorkBlockAck = $02;
   WorkScan = $04;
+  { The firmware stopped with an error: restart it. }
+  WorkRestart = $08;
 
 { Starts the worker (once; passive level). }
 procedure StartIntelWorker(Device: PIntelDevice);
@@ -86,13 +88,58 @@ uses
   Kernel.Events,
   Kernel.Mutex,
   Processes.Thread,
+  Kernel.Clock,
+  Debug.Output,
   Wireless.Devices,
+  IntelWireless.RestartPolicy,
   IntelWireless.Regulatory,
   IntelWireless.BlockAck;
 
 const
   WorkerPriority = 12;
   WorkerStackBytes = 64 * 1024;
+
+procedure Report(Device: PIntelDevice; Text: PChar; Number: Integer);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('iwlwifi');
+  DebugWrite(Text);
+  if Number >= 0 then
+    DebugWriteDecimal(Number);
+  DebugWriteLine('');
+  DebugEndMessage;
+end;
+
+{ iwlwifi's restart after a firmware error (iwl_mvm_nic_restart, then
+  iwl_mvm_restart_complete): the device stopped, started again with the
+  firmware sent anew and configured as at boot; the 802.11 layer hears
+  of it (WirelessFirmwareRecovered) so a connection can be tried again.
+  Not while the radio is off, and only RestartLimit times in a row
+  (IntelWireless.RestartPolicy). The wireless lock held. }
+procedure RestartFirmware(Device: PIntelDevice);
+begin
+  if Device^.Running or not Device^.Failed then
+    Exit;
+  if (Device^.Wireless <> nil) and (not Device^.Wireless^.RadioEnabled or Device^.Wireless^.HardwareBlocked) then
+    Exit;
+  if not TakeRestart(Device^.Restarts, UptimeMilliseconds) then
+  begin
+    Report(Device, 'the firmware failed again; not restarted (turn the radio off and on to try again), restarts: ',
+      Device^.Restarts.Count);
+    Exit;
+  end;
+  Report(Device, 'restarting the firmware after its error, restart ', Device^.Restarts.Count);
+  ShutDownFirmware(Device);
+  if not BringUpFirmware(Device) then
+  begin
+    Report(Device, 'the firmware did not come back', -1);
+    Device^.Failed := True;
+    Exit;
+  end;
+  Report(Device, 'the firmware is running again', -1);
+  if Device^.Wireless <> nil then
+    WirelessFirmwareRecovered(Device^.Wireless);
+end;
 
 procedure RunWorker(Context: Pointer);
 var
@@ -106,6 +153,8 @@ begin
     if Work = 0 then
       Continue;
     AcquireMutex(WirelessLock);
+    if (Work and WorkRestart) <> 0 then
+      RestartFirmware(Device);
     if Device^.Running then
     begin
       if (Work and WorkRegulatory) <> 0 then

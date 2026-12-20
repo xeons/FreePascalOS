@@ -59,6 +59,7 @@ iwl_scd_queue_cfg_cmd: operation u.add.sta_mask u.add.tid u.add.flags u.add.cb_s
 iwl_sec_key_cmd: action u.add.sta_mask u.add.key_id u.add.key_flags u.add.key u.add.tkip_mic_rx_key u.add.tkip_mic_tx_key u.add.rx_seq u.add.tx_seq u.remove.sta_mask u.remove.key_id u.remove.key_flags
 iwl_tlc_config_cmd_v4: sta_id max_ch_width mode chains sgi_ch_width_supp flags non_ht_rates ht_rates max_mpdu_len max_tx_op
 iwl_phy_context_cmd: id_and_color action lmac_id ci sbb_bandwidth sbb_ctrl_channel_loc dsp_cfg_flags reserved
+iwl_rlc_config_cmd: phy_id rlc.rx_chain_info sad flags
 iwl_phy_context_cmd_v1: id_and_color action apply_time tx_param_color ci tail
 iwl_fw_channel_info: channel band width ctrl_pos
 iwl_mac_power_cmd: id_and_color flags keep_alive_seconds rx_data_timeout tx_data_timeout lprx_rssi_threshold skip_dtim_periods qndp_tid uapsd_ac_flags

@@ -125,6 +125,11 @@ const
   IwlAt_iwl_phy_context_cmd_sbb_ctrl_channel_loc = 21;
   IwlAt_iwl_phy_context_cmd_dsp_cfg_flags = 24;
   IwlAt_iwl_phy_context_cmd_reserved = 29;
+  IwlSize_iwl_rlc_config_cmd = 32;
+  IwlAt_iwl_rlc_config_cmd_phy_id = 0;
+  IwlAt_iwl_rlc_config_cmd_rlc_rx_chain_info = 4;
+  IwlAt_iwl_rlc_config_cmd_sad = 12;
+  IwlAt_iwl_rlc_config_cmd_flags = 28;
   IwlSize_iwl_phy_context_cmd_v1 = 40;
   IwlAt_iwl_phy_context_cmd_v1_id_and_color = 0;
   IwlAt_iwl_phy_context_cmd_v1_action = 4;

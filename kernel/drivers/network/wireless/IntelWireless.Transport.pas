@@ -197,6 +197,9 @@ type
     PollTimer: TTimer;
     PollCall: TDeferredCall;
     Stopped: Boolean;
+    { The firmware reported an error: commands fail at once instead of
+      waiting out their time (cleared when the device starts again). }
+    FirmwareError: Boolean;
     Handler: TPacketHandler;
     HardwareHandler: THardwareEvent;
     HandlerContext: Pointer;
@@ -247,6 +250,9 @@ function SendCommand(Transport: PIntelTransport; Group, Command: Byte; Data: PBy
   payload is left in Response. Call ArmWait first, before what causes
   it. }
 procedure ArmWait(Transport: PIntelTransport; Group, Command: Integer);
+{ The firmware stopped with an error: the command waiting is let go. Any
+  level. }
+procedure NoteFirmwareError(Transport: PIntelTransport);
 function WaitArmed(Transport: PIntelTransport; Milliseconds: LongWord): Boolean;
 
 { A transmit queue of Size entries (its DMA memory). }
@@ -914,6 +920,7 @@ begin
   Transport^.ImlLoaded := False;
   Transport^.RestockCount := 0;
   EnableInterrupts(Transport);
+  Transport^.FirmwareError := False;
   Transport^.Stopped := False;
   SetTimer(Transport^.PollTimer, PollMilliseconds, Transport^.PollCall);
   { Kick it (iwl_pcie_ctxt_info_v2_kick), set the LTR, then run the CPU
@@ -1093,7 +1100,7 @@ var
   Waited: QWord;
 begin
   Result := False;
-  if (Length + 8 > SlotBytes) or Transport^.Stopped then
+  if (Length + 8 > SlotBytes) or Transport^.Stopped or Transport^.FirmwareError then
     Exit;
   AcquireMutex(Transport^.CommandMutex);
   Queue := @Transport^.CommandQueue;
@@ -1129,7 +1136,7 @@ begin
   WriteRegister(Transport, HbusTargetWritePointer, Queue^.WritePointer or (LongWord(Queue^.Id) shl 16));
   Deadline := CommandTimeoutMilliseconds;
   Waited := 0;
-  while not Transport^.CommandFinished and (Waited < Deadline) do
+  while not Transport^.CommandFinished and (Waited < Deadline) and not Transport^.FirmwareError do
   begin
     ServiceReceive(Transport);
     if Transport^.CommandFinished then
@@ -1140,7 +1147,16 @@ begin
   Transport^.WaitingIndex := -1;
   Result := Transport^.CommandFinished;
   ReleaseMutex(Transport^.CommandMutex);
-  if not Result then
+  if not Result and Transport^.FirmwareError then
+  begin
+    Say(Transport, 'command ');
+    DebugWriteHex(Group, 1);
+    DebugWrite('.');
+    DebugWriteHex(Command, 2);
+    DebugWrite(' dropped: the firmware stopped with an error');
+    SayEnd;
+  end
+  else if not Result then
   begin
     Say(Transport, 'no answer to command ');
     DebugWriteHex(Group, 1);
@@ -1148,6 +1164,12 @@ begin
     DebugWriteHex(Command, 2);
     SayEnd;
   end;
+end;
+
+procedure NoteFirmwareError(Transport: PIntelTransport);
+begin
+  Transport^.FirmwareError := True;
+  SignalEvent(Transport^.CommandDone);
 end;
 
 procedure ArmWait(Transport: PIntelTransport; Group, Command: Integer);
@@ -1162,7 +1184,7 @@ var
   Waited: LongWord;
 begin
   Waited := 0;
-  while not Transport^.WaitFinished and (Waited < Milliseconds) do
+  while not Transport^.WaitFinished and (Waited < Milliseconds) and not Transport^.FirmwareError do
   begin
     ServiceReceive(Transport);
     if Transport^.WaitFinished then

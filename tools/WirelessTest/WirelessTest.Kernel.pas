@@ -234,6 +234,56 @@ begin
   Dispose(Table);
 end;
 
+{ A crowded place: a scan hears its 2.4 GHz access points first, then
+  more 5 GHz ones than the table holds, each naming 6 GHz neighbours. The
+  table keeps the stronger ones it heard, whatever the band, and a
+  neighbour report never pushes out an access point that was heard. }
+procedure TestCrowdedBssTable;
+var
+  Table: ^TBssTable;
+  Body: array[0..17] of Byte;
+  Address: TWirelessAddress;
+  Index, Heard, NamedOnly: Integer;
+  Beacon: TBytes;
+  Length: Integer;
+  Home: TWirelessAddress;
+begin
+  New(Table);
+  ClearBssTable(Table^);
+  FillChar(Body, SizeOf(Body), 0);
+  Body[8] := 100;
+  Body[12] := 0;
+  Body[13] := 4;
+  Move(PChar('cafe')^, Body[14], 4);
+  Home := BroadcastAddress;
+  Home[0] := $0A;
+  UpdateBss(Table^, Home, 2437, -45, False, @Body[0], SizeOf(Body), 1000);
+  Address := BroadcastAddress;
+  Address[0] := $0E;
+  for Index := 0 to MaximumBssEntries + 20 do
+  begin
+    Address[4] := Index shr 8;
+    Address[5] := Index and $FF;
+    UpdateBss(Table^, Address, 5180, -60 - (Index mod 30), False, @Body[0], SizeOf(Body), 2000 + Index);
+  end;
+  Check(FindBss(Table^, Home) <> nil, 'a full table keeps the strong 2.4 GHz access point heard first');
+  { Beacons that name 6 GHz neighbours, into a table full of heard ones. }
+  Beacon := SampleBeacon(Length);
+  Address[0] := $1E;
+  UpdateBss(Table^, Address, 2437, -40, False, @Beacon[0], Length, 5000);
+  Heard := 0;
+  NamedOnly := 0;
+  for Index := 0 to MaximumBssEntries - 1 do
+    if Table^.Entries[Index].InUse then
+      if (Table^.Entries[Index].Flags and BssFlagFromNeighborReport) <> 0 then
+        Inc(NamedOnly)
+      else
+        Inc(Heard);
+  Check((Heard = MaximumBssEntries) and (NamedOnly = 0),
+    'a neighbour report does not push out an access point that was heard');
+  Dispose(Table);
+end;
+
 procedure TestRegulatory;
 var
   Us, De, World: Integer;
@@ -266,6 +316,7 @@ begin
   TestElements;
   TestFrames;
   TestBssTable;
+  TestCrowdedBssTable;
   TestRegulatory;
 end;
 
