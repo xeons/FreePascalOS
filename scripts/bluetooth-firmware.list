@@ -1,0 +1,33 @@
+# The Bluetooth firmware the Intel driver (Drivers.IntelBluetooth) loads,
+# from linux-firmware
+# (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git).
+# Like scripts/wifi-firmware.list it is not in this repository:
+# scripts/fetch-gpu-firmware.sh downloads it into
+# ~/Downloads/sources/linux-firmware (make bluetooth-firmware), and
+# scripts/make-system-disk.sh copies what is there into /lib/firmware on
+# the system disk (and so onto the USB image).
+#
+# One pattern a line, then the licence file. The controller's Read
+# Version answer names the file (the log line "[bluetooth] ... firmware
+# intel/ibt-...sfi"); each .sfi has a .ddc of device configuration.
+
+# AX210 (8087:0032, the Framework Laptop 16): TyP, CNVi and CNVr 0041.
+intel/ibt-0041-0041.sfi                     LICENCE.ibt-firmware
+intel/ibt-0041-0041.ddc                     LICENCE.ibt-firmware
+
+# AX211 and AX201 CNVi in Alder Lake and Raptor Lake laptops (8087:0026
+# and 8087:0033; the MSI Raider GE76 12UE loads ibt-0040-4150), with the
+# GF, HR and FM radios.
+intel/ibt-0040-4150.sfi                     LICENCE.ibt-firmware
+intel/ibt-0040-4150.ddc                     LICENCE.ibt-firmware
+intel/ibt-0040-0041.sfi                     LICENCE.ibt-firmware
+intel/ibt-0040-0041.ddc                     LICENCE.ibt-firmware
+intel/ibt-0040-1050.sfi                     LICENCE.ibt-firmware
+intel/ibt-0040-1050.ddc                     LICENCE.ibt-firmware
+
+# Older discrete cards with the legacy bootloader: AX201 (HrP) and AX200
+# (CcP).
+intel/ibt-19-0-4.sfi                        LICENCE.ibt-firmware
+intel/ibt-19-0-4.ddc                        LICENCE.ibt-firmware
+intel/ibt-20-1-3.sfi                        LICENCE.ibt-firmware
+intel/ibt-20-1-3.ddc                        LICENCE.ibt-firmware

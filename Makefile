@@ -578,7 +578,7 @@ pdf-cmaps:
 filter-lists:
 	python3 -I -B scripts/fetch-filter-lists.py
 
-.PHONY: usb-image gpu-firmware wifi-firmware
+.PHONY: usb-image gpu-firmware wifi-firmware bluetooth-firmware
 usb-image: esp $(SYSTEM_DISK)
 	scripts/make-usb-image.sh $(ESP_DIRECTORY) $(SYSTEM_DISK) boot/usb $(USB_IMAGE)
 
@@ -625,6 +625,11 @@ gpu-firmware:
 # (older Intel ucode only the host tests read) along with the graphics
 # list.
 wifi-firmware:
+	scripts/fetch-gpu-firmware.sh
+
+# The same download, for scripts/bluetooth-firmware.list (Intel's ibt
+# files).
+bluetooth-firmware:
 	scripts/fetch-gpu-firmware.sh
 
 # The system image as a network boot or the Raspberry Pi 5 is served it,
@@ -789,7 +794,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test touchpad-gesture-test docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test \
+test: touchpad-test touchpad-gesture-test docs-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test usb-descriptor-test gamepad-report-test nvme-queue-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -2656,6 +2661,34 @@ wireless-test: $(WIRELESS_TEST)
 	@$(WIRELESS_TEST) "$(LINUX_FIRMWARE)" > build/tools/wireless-test.out || \
 		{ grep FAIL build/tools/wireless-test.out; echo "WIRELESS TEST FAILED (build/tools/wireless-test.out)"; exit 1; }
 	@tail -n 1 build/tools/wireless-test.out
+
+# The Bluetooth stack's host-testable parts (tools/BluetoothTest): HCI
+# packets, L2CAP reassembly and fragmenting, the USB transport's packet
+# streams, the security manager's functions against the Core
+# specification's sample data, the Intel controllers' version answers,
+# firmware names and Secure Send fragmenting (linux-firmware's ibt files
+# too, when they are in LINUX_FIRMWARE), L2CAP signalling, SDP, AVDTP and
+# the SBC encoder (round trip). scripts/check-sbc.sh decodes the encoder's
+# stream with ffmpeg as well, where ffmpeg is installed.
+BLUETOOTH_TEST := build/tools/BluetoothTest
+BLUETOOTH_TEST_SOURCES := $(wildcard tools/BluetoothTest/*.pas) tools/CryptoTest/TestChecks.pas \
+	$(wildcard kernel/bluetooth/*.pas) $(wildcard kernel/drivers/bluetooth/*.pas) \
+	kernel/wireless/Wireless.Aes.pas $(wildcard kernel/cryptography/*.pas) shared/Runtime.Memory.pas
+
+$(BLUETOOTH_TEST): $(BLUETOOTH_TEST_SOURCES)
+	@mkdir -p build/tools/bluetooth-test-units
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/BluetoothTest -Futools/CryptoTest -Fukernel/bluetooth \
+		-Fukernel/drivers/bluetooth -Fukernel/wireless -Fukernel/cryptography -Fushared -Fishared \
+		-FUbuild/tools/bluetooth-test-units -o$@ tools/BluetoothTest/BluetoothTest.pas
+
+.PHONY: bluetooth-test bluetooth-sbc-check
+bluetooth-test: $(BLUETOOTH_TEST)
+	@$(BLUETOOTH_TEST) "$(LINUX_FIRMWARE)" > build/tools/bluetooth-test.out || \
+		{ grep FAIL build/tools/bluetooth-test.out; echo "BLUETOOTH TEST FAILED (build/tools/bluetooth-test.out)"; exit 1; }
+	@tail -n 1 build/tools/bluetooth-test.out
+
+bluetooth-sbc-check: $(BLUETOOTH_TEST)
+	scripts/check-sbc.sh $(BLUETOOTH_TEST)
 
 # Regenerates kernel/wireless/Wireless.RegulatoryRules.inc from
 # wireless-regdb's db.txt (~/Downloads/sources/wireless-regdb).

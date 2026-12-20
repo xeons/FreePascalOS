@@ -138,6 +138,7 @@ begin
     AudioOutputKindAc97: Result := 'AC''97';
     AudioOutputKindUsb: Result := 'USB audio';
     AudioOutputKindHdmi: Result := 'HDMI';
+    AudioOutputKindBluetooth: Result := 'Bluetooth';
   else
     Result := 'Sound output';
   end;

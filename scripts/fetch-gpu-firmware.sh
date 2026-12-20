@@ -17,7 +17,8 @@
 
 #
 # Downloads the graphics firmware scripts/gpu-firmware.list names and the
-# Wi-Fi firmware scripts/wifi-firmware.list names, from
+# Wi-Fi firmware scripts/wifi-firmware.list names and the Bluetooth
+# firmware scripts/bluetooth-firmware.list names, from
 # linux-firmware's official repository, into DIRECTORY (default
 # ~/Downloads/sources/linux-firmware): a shallow clone that checks out
 # only those files, their licences and WHENCE. Run again, it updates the
@@ -33,7 +34,7 @@ set -euo pipefail
 repository=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
 directory="${1:-$HOME/Downloads/sources/linux-firmware}"
 lists=("$(dirname "$0")/gpu-firmware.list" "$(dirname "$0")/wifi-firmware.list"
-       "$(dirname "$0")/wifi-firmware-test.list")
+       "$(dirname "$0")/wifi-firmware-test.list" "$(dirname "$0")/bluetooth-firmware.list")
 
 patterns=(/WHENCE)
 for list in "${lists[@]}"; do
