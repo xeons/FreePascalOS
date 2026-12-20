@@ -134,6 +134,12 @@ function JoinStepName(Step: TJoinStep): PChar;
 { The HE Operation element's BSS colour (element 255, extension 36):
   False without one. }
 function FindBssColor(Elements: PByte; Length: Integer; out Color: Byte; out Enabled: Boolean): Boolean;
+{ TLC_MNG_CONFIG's sgi_ch_width_supp (rs_fw_sgi_cw_support): 0 with HE,
+  whose guard intervals the firmware chooses itself (a non-zero value
+  with HE mode stopped the AX210's firmware on every join); otherwise
+  one bit per width (20, 40, 80, 160 MHz) whose short guard interval
+  the access point's HT and VHT Capabilities elements offer. }
+function TlcShortGuardWidths(UseHe: Boolean; Elements: PByte; Length: Integer): Byte;
 
 implementation
 
@@ -307,6 +313,44 @@ begin
       Color := Elements[Offset + 6] and $3F;
       Enabled := (Elements[Offset + 6] and $80) = 0;
       Exit(True);
+    end;
+    Inc(Offset, 2 + Size);
+  end;
+end;
+
+function TlcShortGuardWidths(UseHe: Boolean; Elements: PByte; Length: Integer): Byte;
+var
+  Offset, Size: Integer;
+  Capabilities: LongWord;
+begin
+  Result := 0;
+  if UseHe then
+    Exit;
+  Offset := 0;
+  while Offset + 2 <= Length do
+  begin
+    Size := Elements[Offset + 1];
+    if Offset + 2 + Size > Length then
+      Exit;
+    { HT Capabilities (45): the HT capability information, short GI for
+      20 MHz in bit 5 and for 40 MHz in bit 6. }
+    if (Elements[Offset] = 45) and (Size >= 2) then
+    begin
+      Capabilities := Elements[Offset + 2] or (LongWord(Elements[Offset + 3]) shl 8);
+      if (Capabilities and $20) <> 0 then
+        Result := Result or $01;
+      if (Capabilities and $40) <> 0 then
+        Result := Result or $02;
+    end;
+    { VHT Capabilities (191): the VHT capability information, short GI
+      for 80 MHz in bit 5 and for 160 MHz in bit 6. }
+    if (Elements[Offset] = 191) and (Size >= 4) then
+    begin
+      Capabilities := Elements[Offset + 2] or (LongWord(Elements[Offset + 3]) shl 8);
+      if (Capabilities and $20) <> 0 then
+        Result := Result or $04;
+      if (Capabilities and $40) <> 0 then
+        Result := Result or $08;
     end;
     Inc(Offset, 2 + Size);
   end;

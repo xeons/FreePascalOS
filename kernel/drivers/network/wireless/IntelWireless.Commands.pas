@@ -297,7 +297,7 @@ function EncodeQueueRemove(Buffer: PByte; StationMask: LongWord; Tid: Byte): Int
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
   Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord): Integer;
 function EncodeTlcConfig(Buffer: PByte; Mode: Byte; MaximumWidth: Byte; Chains: Byte; NonHtRates: Word;
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
+  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
 function EncodeBeaconFiltering(Buffer: PByte; Enable: Boolean): Integer;
 { RX_BAID_ALLOCATION_CONFIG_CMD (iwl_rx_baid_cfg_cmd): allocating a BAID
   for a station's TID, and removing it (version 1 by BAID, 2 by station
@@ -867,7 +867,7 @@ begin
 end;
 
 function EncodeTlcConfig(Buffer: PByte; Mode: Byte; MaximumWidth: Byte; Chains: Byte; NonHtRates: Word;
-  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word): Integer;
+  McsBitmap: Word; TwoStreams: Boolean; MaximumMpdu: Word; ShortGuardWidths: Byte): Integer;
 begin
   { iwl_tlc_config_cmd_v4. The mode values are those of the firmware:
     non-HT 0, HT 1, VHT 2, HE 3. }
@@ -876,7 +876,7 @@ begin
   Buffer[4] := MaximumWidth;
   Buffer[5] := Mode;
   Buffer[6] := Chains;
-  Buffer[7] := $0F;
+  Buffer[7] := ShortGuardWidths;
   PutWord(Buffer, 8, $0002);
   PutWord(Buffer, 10, NonHtRates);
   if Mode <> TlcModeNonHt then

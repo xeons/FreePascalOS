@@ -1324,6 +1324,7 @@ var
   Mode, Width: Byte;
   Bitmap, NonHtRates: Word;
   TlcVersion: Integer;
+  ShortGuardWidths: Byte;
 begin
   Device^.Associated := True;
   Device^.AssociatedHt := Association.UseHt or Association.UseVht or Association.UseHe;
@@ -1366,12 +1367,15 @@ begin
   { rs_fw_rate_init: v4 as it is, the v3 struct below (4 bytes shorter
     before v3), nothing for a version it does not know. }
   TlcVersion := CommandVersion(Device^.Image^, GroupDataPath, CommandTlcConfig, 0);
+  ShortGuardWidths := TlcShortGuardWidths(Association.UseHe, Association.BssElements,
+    Association.BssElementsLength);
   if TlcVersion = 4 then
     Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfig(@Buffer[0], Mode, Width,
-      Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895))
+      Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895, ShortGuardWidths))
   else if TlcVersion < 4 then
     Send(Device, GroupDataPath, CommandTlcConfig, Buffer, EncodeTlcConfigV3(@Buffer[0], TlcVersion,
-      AccessPointStationId, Mode, Width, Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895));
+      AccessPointStationId, Mode, Width, Byte(Device^.TxChains), NonHtRates, Bitmap, Device^.TxChains = 3, 3895,
+      ShortGuardWidths));
   Send(Device, GroupLong, CommandBeaconFiltering, Buffer, EncodeBeaconFiltering(@Buffer[0], True));
   Device^.PowerSave := Device^.PowerSaveAllowed;
   Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Device^.PowerSave, 30));
