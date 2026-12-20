@@ -31,6 +31,9 @@
       touchpad: the touchpad's I2C place and GPIO interrupt
       (Firmware.AcpiConnections) and its HID descriptor register from
       _DSM (Firmware.AcpiDeviceFunctions);
+    - AMD reference firmware's forms: a legacy IRQ controller interrupt and
+      a serialized _CRS method concatenating templates under an If;
+      GpioInt and GpioIo descriptors as iasl writes them;
     - Firmware.AcpiResourceList decodes descriptors the table does not
       have (IRQ, fixed I/O, 24-bit memory, word and extended address
       space) and stops at a damaged template.
@@ -329,11 +332,47 @@ begin
   end;
 end;
 
+{ AMD's reference firmware: the controller's interrupt a legacy IRQ
+  descriptor; the touchpad's _CRS a serialized method concatenating a
+  bus template and, when a namespace variable says so, a GpioInt one. }
+procedure CheckConditionalTouchpad;
+var
+  Index: Integer;
+begin
+  Index := DeviceAt('\_SB_.I2CD');
+  if Index >= 0 then
+    with Devices[Index] do
+    begin
+      CheckNumber(Resources.InterruptCount, 1, 'I2CD interrupts');
+      CheckNumber(Resources.Interrupts[0].Number, 6, 'I2CD interrupt');
+      Check(Resources.Interrupts[0].IsIsaIrq and not Resources.Interrupts[0].LevelTriggered and
+        not Resources.Interrupts[0].ActiveLow, 'I2CD interrupt: legacy IRQ, edge, active high');
+    end
+  else
+    Check(False, 'I2CD found');
+  Index := DeviceAt('\_SB_.I2CD.TPD2');
+  if Index < 0 then
+  begin
+    Check(False, 'the touchpad with a method _CRS found');
+    Exit;
+  end;
+  with Devices[Index] do
+  begin
+    CheckNumber(Resources.SerialBusCount, 1, 'method _CRS: serial bus connections');
+    CheckNumber(Resources.SerialBuses[0].Address, $2C, 'method _CRS: address');
+    CheckNumber(Resources.GpioCount, 1, 'method _CRS: the concatenated GpioInt');
+    Check(Resources.Gpios[0].IsInterrupt and Resources.Gpios[0].LevelTriggered, 'method _CRS: level GpioInt');
+    CheckNumber(Resources.Gpios[0].Polarity, GpioActiveLow, 'method _CRS: GpioInt polarity');
+    CheckNumber(Resources.Gpios[0].Pins[0], 9, 'method _CRS: GpioInt pin');
+    Check(string(PChar(@Resources.Gpios[0].Source[0])) = '\_SB.GPIO', 'method _CRS: GpioInt controller');
+  end;
+end;
+
 procedure CheckWalk;
 var
   Index: Integer;
 begin
-  CheckNumber(DeviceCount, 9, 'devices found');
+  CheckNumber(DeviceCount, 11, 'devices found');
   for Index := 0 to DeviceCount - 1 do
     Check(Copy(string(PChar(@Devices[Index].HardwareId[0])), 1, 4) <> 'TEST',
       'an absent device (or its child) was found: ' + string(PChar(@Devices[Index].Path[0])));
@@ -346,6 +385,53 @@ begin
   CheckXhci;
   CheckRootBridge;
   CheckTouchpad;
+  CheckConditionalTouchpad;
+end;
+
+{ GpioInt (Level, ActiveLow, ExclusiveAndWake, PullUp, 0x0000,
+  "\\_SB.GPIO", 0x00, ResourceConsumer, ,), pin 8, and GpioIo
+  (Exclusive, PullNone, 0, 0, IoRestrictionNone, "\\_SB.GPIO"), pins 54h
+  and 55h, as iasl writes them (ACPICA's AML_RESOURCE_GPIO: a one-byte
+  connection type at 4), byte for byte rather than from make-table.py
+  (which once shared the decoder's mistake). }
+procedure CheckIaslGpioDescriptors;
+const
+  Interrupt: array[0..34] of Byte = (
+    $8C, $20, $00, $01, $00, $01, $00, $12, $00, $01, $00, $00, $00, $00, $17, $00,
+    $00, $19, $00, $23, $00, $00, $00, $08, $00, $5C, $5F, $53, $42, $2E, $47, $50,
+    $49, $4F, $00);
+  Line: array[0..36] of Byte = (
+    $8C, $22, $00, $01, $01, $01, $00, $00, $00, $03, $00, $00, $00, $00, $17, $00,
+    $00, $1B, $00, $25, $00, $00, $00, $54, $00, $55, $00, $5C, $5F, $53, $42, $2E,
+    $47, $50, $49, $4F, $00);
+var
+  Connection: TAcpiGpioConnection;
+  List: TAcpiResourceList;
+  Template: array[0..80] of Byte;
+begin
+  Check(DecodeGpioConnection(@Interrupt[0], SizeOf(Interrupt), Connection), 'iasl GpioInt decodes');
+  Check(Connection.IsInterrupt, 'iasl GpioInt is an interrupt');
+  Check(Connection.LevelTriggered, 'iasl GpioInt is level triggered');
+  CheckNumber(Connection.Polarity, GpioActiveLow, 'iasl GpioInt polarity');
+  Check(Connection.WakeCapable and not Connection.Shared, 'iasl GpioInt exclusive and wake');
+  CheckNumber(Connection.PinConfiguration, GpioPullUp, 'iasl GpioInt pull up');
+  CheckNumber(Connection.PinCount, 1, 'iasl GpioInt pins');
+  CheckNumber(Connection.Pins[0], 8, 'iasl GpioInt pin');
+  Check(string(PChar(@Connection.Source[0])) = '\_SB.GPIO', 'iasl GpioInt controller');
+  Check(DecodeGpioConnection(@Line[0], SizeOf(Line), Connection), 'iasl GpioIo decodes');
+  Check(not Connection.IsInterrupt, 'iasl GpioIo is no interrupt');
+  CheckNumber(Connection.PinConfiguration, GpioPullNone, 'iasl GpioIo no pull');
+  CheckNumber(Connection.PinCount, 2, 'iasl GpioIo pins');
+  CheckNumber(Connection.Pins[1], $55, 'iasl GpioIo second pin');
+  { In a template, after an I2cSerialBusV2 as in a touchpad's _CRS. }
+  FillChar(Template, SizeOf(Template), 0);
+  Move(Interrupt[0], Template[0], SizeOf(Interrupt));
+  Template[SizeOf(Interrupt)] := $79;
+  Check(ParseResourceTemplate(@Template[0], SizeOf(Interrupt) + 2, List), 'iasl GpioInt template');
+  CheckNumber(List.GpioCount, 1, 'iasl GpioInt in the list');
+  CheckNumber(List.Gpios[0].Pins[0], 8, 'iasl GpioInt pin in the list');
+  { Cut short: refused, not read past its end. }
+  Check(not DecodeGpioConnection(@Interrupt[0], 22, Connection), 'a GpioInt shorter than its header is refused');
 end;
 
 { --- Descriptors the table does not have ----------------------------------------- }
@@ -414,6 +500,7 @@ begin
       WriteLn(PChar(@Devices[Index].Path[0]), ' ', PChar(@Devices[Index].HardwareId[0]));
   CheckWalk;
   CheckDescriptors;
+  CheckIaslGpioDescriptors;
   if Failures > 0 then
   begin
     WriteLn('ACPI DEVICE TEST FAILED: ', Failures, ' checks');

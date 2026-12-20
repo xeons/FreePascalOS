@@ -23,22 +23,27 @@
   through by its namespace path (the resource source: "\_SB.GPIO",
   "\_SB.I2CA").
 
-  GPIO connection descriptor (large item 8Ch), offsets from the
-  descriptor's first byte:
+  GPIO connection descriptor (large item 8Ch, ACPI 6.5 table 6.56),
+  offsets from the descriptor's first byte (ACPICA's AML_RESOURCE_GPIO):
 
-     3  revision            4-5  connection type (0 interrupt, 1 I/O)
-     6-7  general flags     8-9  interrupt and I/O flags: bit 0 edge
+     3  revision            4  connection type (0 interrupt, 1 I/O)
+     5-6  general flags     7-8  interrupt and I/O flags: bit 0 edge
                                  (else level), bits 1-2 polarity (0
                                  active high, 1 active low, 2 both),
                                  bit 3 shared, bit 4 wake capable
-    10  pin configuration  11-12 output drive strength
-    13-14 debounce timeout (hundredths of a millisecond)
-    15-16 pin table offset 17 resource source index
-    18-19 resource source name offset
-    20-21 vendor data offset, 22-23 its length, 24 the pin table
+     9  pin configuration  10-11 output drive strength
+    12-13 debounce timeout (hundredths of a millisecond)
+    14-15 pin table offset 16 resource source index
+    17-18 resource source name offset
+    19-20 vendor data offset, 21-22 its length; 23 onwards the pin
+          table (iasl puts it there), the name and the vendor data
 
   The pins are words from the pin table offset up to the resource
-  source's name.
+  source's name. (Until December 2026 the decoder read the connection
+  type as a word, every later field one byte late: a real GpioInt, whose
+  general flags say "consumer", was taken for an I/O line with its
+  offsets out of range and dropped; the host test's tables had the same
+  mistake. The Framework Laptop 16's touchpad was polled for it.)
 
   Serial bus connection descriptor (large item 8Eh):
 
@@ -126,7 +131,7 @@ uses
   Runtime.Memory;
 
 const
-  GpioMinimumLength = 24;
+  GpioMinimumLength = 23;
   SerialBusMinimumLength = 18;
 
 function ReadWord(Data: PByte): Word;
@@ -158,8 +163,8 @@ begin
   ZeroMemory(@Connection, SizeOf(Connection));
   if Length < GpioMinimumLength then
     Exit(False);
-  Connection.IsInterrupt := ReadWord(Descriptor + 4) = 0;
-  Flags := ReadWord(Descriptor + 8);
+  Connection.IsInterrupt := Descriptor[4] = 0;
+  Flags := ReadWord(Descriptor + 7);
   if Connection.IsInterrupt then
   begin
     Connection.LevelTriggered := (Flags and 1) = 0;
@@ -167,10 +172,10 @@ begin
     Connection.WakeCapable := (Flags and $10) <> 0;
   end;
   Connection.Shared := (Flags and 8) <> 0;
-  Connection.PinConfiguration := Descriptor[10];
-  Connection.DebounceTimeout := ReadWord(Descriptor + 13);
-  PinTable := ReadWord(Descriptor + 15);
-  SourceName := ReadWord(Descriptor + 18);
+  Connection.PinConfiguration := Descriptor[9];
+  Connection.DebounceTimeout := ReadWord(Descriptor + 12);
+  PinTable := ReadWord(Descriptor + 14);
+  SourceName := ReadWord(Descriptor + 17);
   if (PinTable > Length) or (SourceName > Length) or (SourceName < PinTable) then
     Exit(False);
   Pin := PinTable;
