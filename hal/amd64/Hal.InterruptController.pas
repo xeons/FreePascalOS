@@ -51,6 +51,9 @@ function RoutePlatformTimerInterrupt(Gsi: LongWord; Vector: Byte; TargetProcesso
 procedure ReleasePlatformTimerInterrupt(Gsi: LongWord);
 { Whether Gsi exists on an I/O APIC and nothing keeps it. }
 function DeviceInterruptIsFree(Gsi: LongWord): Boolean;
+{ Gsi's I/O APIC redirection entry as it reads now (for the log); False
+  if there is none. }
+function ReadDeviceInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
 
 { After a device interrupt's end at the local APIC: level triggered
   lines remapped by an AMD IOMMU (whose messages reach the local APIC as
@@ -182,6 +185,11 @@ end;
 function DeviceInterruptIsFree(Gsi: LongWord): Boolean;
 begin
   Result := Available and (IoApicIndexOfGsi(Gsi) >= 0) and not InputIsKept(Gsi);
+end;
+
+function ReadDeviceInterruptEntry(Gsi: LongWord; out Low, High: LongWord): Boolean;
+begin
+  Result := Available and ReadGlobalInterruptEntry(Gsi, Low, High);
 end;
 
 function RouteUnkeptInterrupt(Gsi: LongWord; Vector: Byte; TargetProcessorId: LongWord;
