@@ -54,7 +54,8 @@ uses
   Kernel.SpinLock,
   Kernel.Events,
   Kernel.Mutex,
-  Bluetooth.Definitions;
+  Bluetooth.Definitions,
+  Bluetooth.InitSequence;
 
 const
   ReceiveSlots = 48;
@@ -63,8 +64,18 @@ const
   AclSlots = 48;
   AclSlotBytes = 1024;
   InFlightHandles = 8;
-  { How long a command may go unanswered before its credit is given back. }
-  CommandTimeoutMilliseconds = 10000;
+  { The command timer (Linux's HCI_CMD_TIMEOUT): a command not answered
+    in 2 s is given up, the transport is asked to reset the controller
+    (hdev->reset) and one command may go again. }
+  CommandTimeoutMilliseconds = 2000;
+
+  { Quirks (Linux's HCI_QUIRK_*) a vendor setup sets. }
+  BluetoothQuirkWidebandSpeech = $0001;
+  BluetoothQuirkBrokenLeCoded = $0002;
+  BluetoothQuirkInvalidAddress = $0004;
+  BluetoothQuirkStrictDuplicateFilter = $0008;
+  BluetoothQuirkSimultaneousDiscovery = $0010;
+  BluetoothQuirkNonPersistentDiagnostics = $0020;
 
 type
   PBluetoothController = ^TBluetoothController;
@@ -78,6 +89,15 @@ type
     { Intel's bootloader takes Secure Send on the bulk endpoint and
       answers there too; nil for transports without it. }
     SetBootloaderMode: procedure(Context: Pointer; Enabled: Boolean);
+    { Resets the controller after a command timed out (hdev->reset); nil
+      if the transport cannot. Passive level, the controller's thread. }
+    Reset: procedure(Context: Pointer);
+    { Sends an SCO packet (its 3-byte header first); nil without SCO. }
+    SendSco: function(Context: Pointer; Packet: PByte; Length: LongWord): Boolean;
+    { The SCO links changed (their count and the air mode of the newest:
+      2 CVSD, 3 transparent): the transport picks its isochronous
+      alternate setting (btusb_notify and btusb_work). Nil without SCO. }
+    ScoLinksChanged: procedure(Context: Pointer; Count: Integer; AirMode: Byte; VoiceSetting: Word);
     Context: Pointer;
   end;
 
@@ -87,6 +107,9 @@ type
   TVendorSetupRoutine = function(Controller: PBluetoothController): Boolean;
   { A vendor event (FFh) during the setup. }
   TVendorEventRoutine = procedure(Controller: PBluetoothController; Parameters: PByte; Length: LongWord);
+  { The vendor's part of a hardware error (hdev->hw_error), before the
+    controller is closed and opened again. }
+  TVendorHardwareErrorRoutine = procedure(Controller: PBluetoothController; Code: Byte);
 
   PReceivedPacket = ^TReceivedPacket;
   TReceivedPacket = record
@@ -119,7 +142,20 @@ type
     Transport: TBluetoothTransport;
     VendorSetup: TVendorSetupRoutine;
     VendorEvent: TVendorEventRoutine;
+    { Closing the controller (hdev->shutdown); nil: nothing but what the
+      stack does. }
+    VendorShutdown: TVendorSetupRoutine;
+    VendorHardwareError: TVendorHardwareErrorRoutine;
     VendorState: Pointer;
+    { BluetoothQuirk*. }
+    Quirks: LongWord;
+    { The MSFT extension's opcode (0: none). }
+    MicrosoftOpcode: Word;
+    { A command the transport has to be told about timed out. }
+    CommandTimedOut: Boolean;
+    { The standard initialization's Reset is waited for (Linux's
+      HCI_RESET flag: no command timer, so no transport reset). }
+    CoreReset: Boolean;
     VendorId: Word;
     ProductId: Word;
     Adapter: array[0..63] of Char;
@@ -129,8 +165,19 @@ type
     Setup: LongWord;
     { Unplugged: the thread ends. }
     Gone: Boolean;
-    { Set up again (at start, and after waking from suspend). }
+    { Set up again (at start, after waking from suspend, after a reset of
+      the USB device): the vendor's setup, then the standard one. }
     NeedsSetup: Boolean;
+    { Closed and opened again without the vendor's setup (a hardware
+      error; turning the radio off and on). }
+    NeedsClose: Boolean;
+    NeedsOpen: Boolean;
+    { A Hardware Error event came (its code): the vendor's part, then
+      closed and opened again. }
+    NeedsHardwareError: Boolean;
+    HardwareErrorCode: Byte;
+    { When a close waiting for links to go gives up waiting. }
+    CloseDeadline: QWord;
     { The thread ended (after Gone): the record may be used again. }
     ThreadDone: Boolean;
 
@@ -172,6 +219,13 @@ type
     LmpSubversion: Word;
     Features: array[0..7] of Byte;
     Commands64: array[0..63] of Byte;
+    { SCO buffers (Read Buffer Size; none without Read Voice Setting). }
+    ScoMaximumLength: LongWord;
+    ScoTotal: LongWord;
+    ScoCredits: LongWord;
+    { What the initialization learnt and the host's settings
+      (Bluetooth.InitSequence). }
+    Init: TInitState;
 
     Powered: Boolean;
     Discoverable: Boolean;
@@ -410,6 +464,22 @@ begin
   Result := True;
 end;
 
+procedure CommandTimerExpired(Controller: PBluetoothController; Opcode: Word; ResetTransport: Boolean);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite('command ');
+  DebugWriteHex(Opcode, 4);
+  if ResetTransport and Assigned(Controller^.Transport.Reset) then
+    DebugWriteLine(' tx timeout; resetting the controller')
+  else
+    DebugWriteLine(' tx timeout');
+  DebugEndMessage;
+  Controller^.CommandCredits := 1;
+  if ResetTransport and Assigned(Controller^.Transport.Reset) then
+    Controller^.Transport.Reset(Controller^.Transport.Context);
+end;
+
 function RunControllerCommand(Controller: PBluetoothController; Opcode: Word; Parameters: PByte;
   ParameterLength: LongWord; Reply: PByte; ReplyCapacity: LongWord; out ReplyLength: LongWord;
   TimeoutMilliseconds: QWord): Byte;
@@ -425,6 +495,10 @@ begin
   Packet := AllocateKernelMemory(SizeOf(TReceivedPacket));
   if Packet = nil then
     Exit;
+  { The command timer bounds every wait (Linux arms it for each command
+    whatever its caller waits). }
+  if TimeoutMilliseconds > CommandTimeoutMilliseconds then
+    TimeoutMilliseconds := CommandTimeoutMilliseconds;
   Deadline := UptimeMilliseconds + TimeoutMilliseconds;
   repeat
     while TakeReceivedPacket(Controller, Packet^) do
@@ -439,6 +513,8 @@ begin
     WaitForEventWithOptions(Controller^.Work, Deadline - Now, False);
   until False;
   FreeKernelMemory(Packet);
+  if not Controller^.Gone then
+    CommandTimerExpired(Controller, Opcode, not Controller^.CoreReset);
 end;
 
 function WaitForSetupFlag(Controller: PBluetoothController; var Flag: Boolean; TimeoutMilliseconds: QWord): Boolean;
@@ -571,13 +647,16 @@ begin
     Exit;
   Opcode := Controller^.WaitingOpcode;
   Controller^.WaitingOpcode := 0;
-  Controller^.CommandCredits := 1;
+  { The transport's reset waits for USB: the thread does it once the
+    stack's lock is let go. }
+  Controller^.CommandTimedOut := True;
   DebugBeginMessage;
   DebugWriteTag('bluetooth');
   DebugWrite('command ');
   DebugWriteHex(Opcode, 4);
-  DebugWriteLine(' was not answered in 10 s; going on');
+  DebugWriteLine(' tx timeout');
   DebugEndMessage;
+  Controller^.CommandCredits := 1;
 end;
 
 function InFlightOf(Controller: PBluetoothController; Handle: Word; Create: Boolean; IsLe: Boolean): Integer;

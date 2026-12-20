@@ -18,11 +18,20 @@
 
 {
   The controller's thread ("Bluetooth"): it sets the controller up (the
-  vendor's firmware, then Bluetooth.ControllerSetup) when it is found
-  and after every wake from suspend, then handles what comes, sends what
-  is queued within the controller's credits, keeps the timers (command,
-  channel, pairing, scan and connection timeouts) and, while the audio
-  output plays, encodes and sends audio every few milliseconds.
+  vendor's firmware, then Bluetooth.ControllerSetup) when it is found,
+  after every wake from suspend and after a reset of its USB device,
+  then handles what comes, sends what is queued within the controller's
+  credits, keeps the timers (command, channel, pairing, scan and
+  connection timeouts) and, while the audio output plays, encodes and
+  sends audio every few milliseconds.
+
+  As in Linux: turning Bluetooth off closes the controller (the links
+  go, then the vendor's shutdown, HCI Reset for Intel) and turning it
+  on opens it again (the standard initialization without the vendor's
+  setup); a Hardware Error event runs the vendor's part (Intel: HCI
+  Reset and the exception info), then closes and opens the controller;
+  a command that was not answered in 2 s has the transport reset the
+  controller.
 
   The stack's parts that need no controller (the device file, the SDP
   server, the HID host, the audio output) start with the first
@@ -48,6 +57,7 @@ uses
   Kernel.Events,
   Kernel.Mutex,
   Kernel.Threads,
+  Kernel.Clock,
   Processes.Thread,
   Bluetooth.Definitions,
   Bluetooth.ControllerSetup,
@@ -84,9 +94,7 @@ begin
   CreateBluetoothDevice;
 end;
 
-procedure SetUp(Controller: PBluetoothController);
-var
-  Ok: Boolean;
+procedure BeginSetup(Controller: PBluetoothController; Text: PChar);
 begin
   AcquireMutex(Controller^.Lock);
   { Links do not survive a reset. }
@@ -97,14 +105,13 @@ begin
   Controller^.CommandCredits := 1;
   Controller^.WaitingOpcode := 0;
   Controller^.Setup := BluetoothSetupFirmware;
-  SetControllerText(Controller^.Message, 'starting');
+  SetControllerText(Controller^.Message, Text);
   ReleaseMutex(Controller^.Lock);
   PostBluetoothStateEvent;
-  Ok := True;
-  if Assigned(Controller^.VendorSetup) then
-    Ok := Controller^.VendorSetup(Controller);
-  if Ok then
-    Ok := InitializeController(Controller);
+end;
+
+procedure EndSetup(Controller: PBluetoothController; Ok: Boolean);
+begin
   AcquireMutex(Controller^.Lock);
   if Ok then
   begin
@@ -120,6 +127,51 @@ begin
   end;
   ReleaseMutex(Controller^.Lock);
   PostBluetoothStateEvent;
+end;
+
+{ Turning off, or a hardware error: closed, and opened again if Reopen. }
+procedure CloseAndOpen(Controller: PBluetoothController; Reopen: Boolean);
+var
+  Ok: Boolean;
+begin
+  BeginSetup(Controller, 'closing');
+  if Controller^.NeedsHardwareError then
+  begin
+    Controller^.NeedsHardwareError := False;
+    if Assigned(Controller^.VendorHardwareError) then
+      Controller^.VendorHardwareError(Controller, Controller^.HardwareErrorCode)
+    else
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('bluetooth');
+      DebugWrite('hardware error ');
+      DebugWriteHex(Controller^.HardwareErrorCode, 2);
+      DebugWriteLine('');
+      DebugEndMessage;
+    end;
+  end;
+  CloseController(Controller);
+  if not Reopen then
+  begin
+    { Off: ready for requests, nothing on the air. }
+    EndSetup(Controller, True);
+    Exit;
+  end;
+  Ok := OpenController(Controller);
+  EndSetup(Controller, Ok);
+end;
+
+procedure SetUp(Controller: PBluetoothController);
+var
+  Ok: Boolean;
+begin
+  BeginSetup(Controller, 'starting');
+  Ok := True;
+  if Assigned(Controller^.VendorSetup) then
+    Ok := Controller^.VendorSetup(Controller);
+  if Ok then
+    Ok := OpenController(Controller);
+  EndSetup(Controller, Ok);
 end;
 
 procedure RunRound(Controller: PBluetoothController; Packet: PReceivedPacket; out Playing: Boolean);
@@ -162,7 +214,39 @@ begin
     if Controller^.NeedsSetup then
     begin
       Controller^.NeedsSetup := False;
+      Controller^.NeedsClose := False;
+      Controller^.NeedsOpen := False;
+      Controller^.NeedsHardwareError := False;
       SetUp(Controller);
+      Continue;
+    end;
+    if Controller^.CommandTimedOut then
+    begin
+      { hdev->reset: the transport resets the controller (a USB reset
+        sets it up again). }
+      Controller^.CommandTimedOut := False;
+      if Assigned(Controller^.Transport.Reset) then
+        Controller^.Transport.Reset(Controller^.Transport.Context);
+      Continue;
+    end;
+    if Controller^.NeedsHardwareError and (Controller^.Setup = BluetoothSetupReady) then
+    begin
+      Controller^.NeedsClose := False;
+      CloseAndOpen(Controller, True);
+      Continue;
+    end;
+    if Controller^.NeedsClose and (Controller^.Setup = BluetoothSetupReady) and
+       ((ConnectionCount = 0) or (UptimeMilliseconds >= Controller^.CloseDeadline)) then
+    begin
+      Controller^.NeedsClose := False;
+      CloseAndOpen(Controller, False);
+      Continue;
+    end;
+    if Controller^.NeedsOpen and (Controller^.Setup = BluetoothSetupReady) and not Controller^.NeedsClose then
+    begin
+      Controller^.NeedsOpen := False;
+      BeginSetup(Controller, 'opening');
+      EndSetup(Controller, OpenController(Controller));
       Continue;
     end;
     if Controller^.Setup <> BluetoothSetupReady then
@@ -198,7 +282,8 @@ end;
 procedure StartBluetoothThread(Controller: PBluetoothController);
 begin
   StartStack;
-  if CreateSystemThread(@RunBluetooth, Controller, DefaultThreadPriority, 'Bluetooth', False, 64 * 1024) = nil then
+  { The ACPI calls of the Intel setup run AML: a large stack. }
+  if CreateSystemThread(@RunBluetooth, Controller, DefaultThreadPriority, 'Bluetooth', False, 256 * 1024) = nil then
   begin
     DebugBeginMessage;
     DebugWriteTag('bluetooth');

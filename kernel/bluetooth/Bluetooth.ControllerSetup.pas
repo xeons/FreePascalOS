@@ -17,21 +17,22 @@
 }
 
 {
-  The standard part of bringing a controller up, after the vendor's
-  (firmware): reset, read what it is and what it has, and set it the way
-  the stack works.
+  The standard part of opening a controller, after the vendor's
+  (firmware): Bluetooth.InitSequence's steps run one by one (each sent
+  only when the controller has what it needs), their answers taken in,
+  then the Microsoft extension and what powering on writes. A command
+  of the initialization that fails ends it, as in Linux.
 
-    Reset; Read Local Version, Features, Supported Commands, BD_ADDR;
-    Read Buffer Size and LE Read Buffer Size (ACL flow control);
-    Set Event Mask (and the LE one); Secure Simple Pairing on, inquiry
-    results with RSSI and extended data, LE host support, Secure
-    Connections on BR/EDR; class of device "computer, laptop", the
-    local name, role switch and sniff allowed by default; page scan on
-    (bonded devices may connect), inquiry scan off (not discoverable).
+  Closing (turning Bluetooth off, a hardware error): the vendor's
+  shutdown (Intel: HCI Reset).
+
+  A controller without a public address of its own (Intel's default
+  one) is left unconfigured, as Linux does: only Reset, Read Local
+  Version and Read BD_ADDR.
 
   The log line when it is done:
 
-    [bluetooth] ready: address 8C:F8:C5:xx:xx:xx, Bluetooth 5.3 (HCI 0Ch), Intel (2), ACL 1021x4, LE 251x6
+    [bluetooth] ready: address 8C:F8:C5:xx:xx:xx, HCI version 0Ch, manufacturer 2, subversion 2512, ACL 1021x4, LE 251x6, SCO 120x6
 }
 unit Bluetooth.ControllerSetup;
 
@@ -46,8 +47,11 @@ uses
 const
   LocalName = 'FreePascalOS';
 
-{ False (Message says why) if a command the stack needs failed. }
-function InitializeController(Controller: PBluetoothController): Boolean;
+{ The initialization stages, the Microsoft extension and powering on;
+  False (Message says why) if a command that must work failed. }
+function OpenController(Controller: PBluetoothController): Boolean;
+{ The vendor's shutdown. }
+procedure CloseController(Controller: PBluetoothController);
 { Page scan, and inquiry scan too when discoverable. }
 procedure WriteScanEnableParameters(Discoverable, Connectable: Boolean; out Value: Byte);
 
@@ -55,47 +59,20 @@ implementation
 
 uses
   Runtime.Memory,
+  Memory.KernelHeap,
   Bluetooth.Definitions,
   Bluetooth.Packets,
+  Bluetooth.InitSequence,
   Debug.Output;
 
 const
-  SetupTimeout = 3000;
-  ClassComputerLaptop = $00010C;
-
-function Run(Controller: PBluetoothController; Opcode: Word; Parameters: PByte; Length: LongWord;
-  Reply: PByte; Capacity: LongWord; out ReplyLength: LongWord): Boolean;
-var
-  Status: Byte;
-begin
-  Status := RunControllerCommand(Controller, Opcode, Parameters, Length, Reply, Capacity, ReplyLength, SetupTimeout);
-  Result := (Status = HciSuccess) and (ReplyLength > 0);
-  if not Result then
-  begin
-    DebugBeginMessage;
-    DebugWriteTag('bluetooth');
-    DebugWrite('command ');
-    DebugWriteHex(Opcode, 4);
-    if ReplyLength = 0 then
-      DebugWriteLine(' was not answered')
-    else
-    begin
-      DebugWrite(' failed, status ');
-      DebugWriteHex(Status, 2);
-      DebugWriteLine('');
-    end;
-    DebugEndMessage;
-  end;
-end;
-
-{ A command whose failure the stack can live with. }
-procedure TryCommand(Controller: PBluetoothController; Opcode: Word; Parameters: PByte; Length: LongWord);
-var
-  Reply: array[0..15] of Byte;
-  ReplyLength: LongWord;
-begin
-  Run(Controller, Opcode, Parameters, Length, @Reply[0], SizeOf(Reply), ReplyLength);
-end;
+  ReplyCapacity = 260;
+  OpReadLocalCodecsV2 = $100D;
+  OpReadLocalCodecCapabilities = $100E;
+  OpLeReadBufferSizeV2 = $2060;
+  { Service classes: capturing (A2DP source), audio (hands-free audio
+    gateway). }
+  ServiceClasses = $08 or $20;
 
 procedure WriteScanEnableParameters(Discoverable, Connectable: Boolean; out Value: Byte);
 begin
@@ -104,6 +81,103 @@ begin
     Value := Value or 2;
   if Discoverable then
     Value := Value or 1;
+end;
+
+procedure WriteFailure(Opcode: Word; Status: Byte; ReplyLength: LongWord);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite('Opcode ');
+  DebugWriteHex(Opcode, 4);
+  if ReplyLength = 0 then
+    DebugWriteLine(' was not answered')
+  else
+  begin
+    DebugWrite(' failed: status ');
+    DebugWriteHex(Status, 2);
+    DebugWriteLine('');
+  end;
+  DebugEndMessage;
+end;
+
+{ Runs Command; True if it went (status 0 and Linux takes the answer). }
+function RunInitCommand(Controller: PBluetoothController; const Command: TInitCommand; Reply: PByte;
+  out ReplyLength: LongWord): Boolean;
+var
+  Status: Byte;
+begin
+  Controller^.CoreReset := Command.Opcode = OpReset;
+  Status := RunControllerCommand(Controller, Command.Opcode, @Command.Parameters[0], Command.Length, Reply,
+    ReplyCapacity, ReplyLength, CommandTimeoutMilliseconds);
+  Controller^.CoreReset := False;
+  Result := (Status = HciSuccess) and (ReplyLength > 0);
+  if Result then
+    Result := AbsorbInitReply(Controller^.Init, Command, Reply, ReplyLength)
+  else if Command.MustSucceed then
+    WriteFailure(Command.Opcode, Status, ReplyLength);
+end;
+
+{ What the controller record keeps of an answer. }
+procedure KeepReply(Controller: PBluetoothController; Opcode: Word; Reply: PByte; Length: LongWord);
+begin
+  case Opcode of
+    OpReadLocalVersion:
+      if Length >= 9 then
+      begin
+        Controller^.HciVersion := Reply[1];
+        Controller^.HciRevision := ReadWordAt(@Reply[2]);
+        Controller^.LmpVersion := Reply[4];
+        Controller^.Manufacturer := ReadWordAt(@Reply[5]);
+        Controller^.LmpSubversion := ReadWordAt(@Reply[7]);
+      end;
+    OpReadLocalFeatures:
+      if Length >= 9 then
+        Move(Reply[1], Controller^.Features[0], 8);
+    OpReadLocalCommands:
+      if Length >= 65 then
+        Move(Reply[1], Controller^.Commands64[0], 64);
+    OpReadBdAddr:
+      if Length >= 7 then
+        Move(Reply[1], Controller^.Address[0], 6);
+    OpReadBufferSize:
+      if Length >= 8 then
+      begin
+        Controller^.AclMaximumLength := ReadWordAt(@Reply[1]);
+        Controller^.ScoMaximumLength := Reply[3];
+        Controller^.AclTotal := ReadWordAt(@Reply[4]);
+        Controller^.ScoTotal := ReadWordAt(@Reply[6]);
+        { Linux counts no SCO buffers without Read Voice Setting. }
+        if (Controller^.Init.Commands[9] and $04) = 0 then
+          Controller^.ScoTotal := 0;
+        Controller^.AclCredits := Controller^.AclTotal;
+        Controller^.ScoCredits := Controller^.ScoTotal;
+      end;
+    OpLeReadBufferSize, OpLeReadBufferSizeV2:
+      if Length >= 4 then
+      begin
+        Controller^.LeMaximumLength := ReadWordAt(@Reply[1]);
+        Controller^.LeTotal := Reply[3];
+        Controller^.SharedLeBuffers := (Controller^.LeMaximumLength = 0) or (Controller^.LeTotal = 0);
+        Controller^.LeCredits := Controller^.LeTotal;
+      end;
+  end;
+end;
+
+{ After Read Local Supported Codecs: each codec's capabilities per
+  transport; failures only logged. }
+procedure ReadCodecCapabilities(Controller: PBluetoothController; Version2: Boolean; Reply: PByte;
+  ReplyLength: LongWord);
+var
+  Reads: TCodecCapabilitiesRead;
+  Index: Integer;
+  Answer: array[0..63] of Byte;
+  AnswerLength: LongWord;
+begin
+  if not PlanCodecCapabilities(Controller^.Init, Version2, Reply, ReplyLength, Reads) then
+    Exit;
+  for Index := 0 to Reads.Count - 1 do
+    RunControllerCommand(Controller, OpReadLocalCodecCapabilities, @Reads.Items[Index][0], 7, @Answer[0],
+      SizeOf(Answer), AnswerLength, CommandTimeoutMilliseconds);
 end;
 
 procedure WriteReady(Controller: PBluetoothController);
@@ -130,113 +204,134 @@ begin
   DebugWrite('x');
   DebugWriteDecimal(Controller^.AclTotal);
   if Controller^.SharedLeBuffers then
-    DebugWriteLine(', LE shares them')
+    DebugWrite(', LE shares them')
   else
   begin
     DebugWrite(', LE ');
     DebugWriteDecimal(Controller^.LeMaximumLength);
     DebugWrite('x');
     DebugWriteDecimal(Controller^.LeTotal);
-    DebugWriteLine('');
   end;
+  DebugWrite(', SCO ');
+  DebugWriteDecimal(Controller^.ScoMaximumLength);
+  DebugWrite('x');
+  DebugWriteDecimal(Controller^.ScoTotal);
+  if Controller^.Init.MicrosoftAvailable then
+    DebugWrite(', MSFT extension');
+  DebugWriteLine('');
   DebugEndMessage;
 end;
 
-function InitializeController(Controller: PBluetoothController): Boolean;
+{ Runs the steps First to Last; False if one that must work failed. }
+function RunSteps(Controller: PBluetoothController; First, Last: TInitStep; Reply: PByte): Boolean;
 var
-  Reply: array[0..255] of Byte;
+  Step: TInitStep;
+  Command: TInitCommand;
   ReplyLength: LongWord;
-  Parameters: array[0..247] of Byte;
-  Name: PChar;
-  Index: Integer;
+  Ok, SspWritten: Boolean;
 begin
   Result := False;
-  if not Run(Controller, OpReset, nil, 0, @Reply[0], SizeOf(Reply), ReplyLength) then
+  SspWritten := False;
+  for Step := First to Last do
   begin
-    SetControllerText(Controller^.Message, 'the controller did not answer Reset');
-    Exit;
+    if Controller^.Gone then
+      Exit;
+    { Secure Connections support goes with Simple Pairing Mode only. }
+    if (Step = StepPowerWriteScSupport) and not SspWritten then
+      Continue;
+    repeat
+      if not PlanInitStep(Step, Controller^.Init, Command) then
+        Break;
+      Ok := RunInitCommand(Controller, Command, Reply, ReplyLength);
+      if Ok then
+      begin
+        KeepReply(Controller, Command.Opcode, Reply, ReplyLength);
+        if Step = StepPowerWriteSspMode then
+          SspWritten := True;
+        if Step = StepReadLocalCodecs then
+          ReadCodecCapabilities(Controller, Command.Opcode = OpReadLocalCodecsV2, Reply, ReplyLength);
+      end
+      else if Command.MustSucceed then
+        Exit;
+    until not InitStepRepeats(Step, Controller^.Init);
   end;
-  if Run(Controller, OpReadLocalVersion, nil, 0, @Reply[0], SizeOf(Reply), ReplyLength) and (ReplyLength >= 9) then
-  begin
-    Controller^.HciVersion := Reply[1];
-    Controller^.HciRevision := ReadWordAt(@Reply[2]);
-    Controller^.LmpVersion := Reply[4];
-    Controller^.Manufacturer := ReadWordAt(@Reply[5]);
-    Controller^.LmpSubversion := ReadWordAt(@Reply[7]);
-  end;
-  if Run(Controller, OpReadLocalFeatures, nil, 0, @Reply[0], SizeOf(Reply), ReplyLength) and (ReplyLength >= 9) then
-    Move(Reply[1], Controller^.Features[0], 8);
-  if Run(Controller, OpReadLocalCommands, nil, 0, @Reply[0], SizeOf(Reply), ReplyLength) and (ReplyLength >= 65) then
-    Move(Reply[1], Controller^.Commands64[0], 64);
-  if not Run(Controller, OpReadBdAddr, nil, 0, @Reply[0], SizeOf(Reply), ReplyLength) or (ReplyLength < 7) then
-  begin
-    SetControllerText(Controller^.Message, 'the controller has no address');
-    Exit;
-  end;
-  Move(Reply[1], Controller^.Address[0], 6);
-  if not Run(Controller, OpReadBufferSize, nil, 0, @Reply[0], SizeOf(Reply), ReplyLength) or (ReplyLength < 8) then
-  begin
-    SetControllerText(Controller^.Message, 'the controller did not give its buffer sizes');
-    Exit;
-  end;
-  Controller^.AclMaximumLength := ReadWordAt(@Reply[1]);
-  Controller^.AclTotal := ReadWordAt(@Reply[4]);
-  Controller^.AclCredits := Controller^.AclTotal;
-  Controller^.SharedLeBuffers := True;
-  if Run(Controller, OpLeReadBufferSize, nil, 0, @Reply[0], SizeOf(Reply), ReplyLength) and (ReplyLength >= 4) and
-     (ReadWordAt(@Reply[1]) > 0) and (Reply[3] > 0) then
-  begin
-    Controller^.SharedLeBuffers := False;
-    Controller^.LeMaximumLength := ReadWordAt(@Reply[1]);
-    Controller^.LeTotal := Reply[3];
-    Controller^.LeCredits := Controller^.LeTotal;
-  end;
-  ZeroMemory(@Controller^.InFlight, SizeOf(Controller^.InFlight));
-  { Every BR/EDR event the stack handles, and LE meta events. }
-  WriteLongWordAt(@Parameters[0], $FFFBFFFF);
-  WriteLongWordAt(@Parameters[4], $3DBFF807);
-  TryCommand(Controller, OpSetEventMask, @Parameters[0], 8);
-  { LE: connection complete, advertising report, connection update,
-    remote features, long term key request, parameter request, the
-    P-256 key and DHKey, enhanced connection complete. }
-  ZeroMemory(@Parameters[0], 8);
-  Parameters[0] := $FF;
-  Parameters[1] := $01;
-  TryCommand(Controller, OpLeSetEventMask, @Parameters[0], 8);
-  Parameters[0] := 1;
-  TryCommand(Controller, OpWriteSimplePairingMode, @Parameters[0], 1);
-  Parameters[0] := 2;
-  TryCommand(Controller, OpWriteInquiryMode, @Parameters[0], 1);
-  Parameters[0] := 1;
-  Parameters[1] := 0;
-  TryCommand(Controller, OpWriteLeHostSupported, @Parameters[0], 2);
-  Parameters[0] := 1;
-  TryCommand(Controller, OpWriteSecureConnectionsHostSupport, @Parameters[0], 1);
-  Parameters[0] := ClassComputerLaptop and $FF;
-  Parameters[1] := (ClassComputerLaptop shr 8) and $FF;
-  Parameters[2] := (ClassComputerLaptop shr 16) and $FF;
-  TryCommand(Controller, OpWriteClassOfDevice, @Parameters[0], 3);
-  ZeroMemory(@Parameters, SizeOf(Parameters));
+  Result := True;
+end;
+
+procedure SetHostSettings(Controller: PBluetoothController);
+var
+  Index: Integer;
+  Name: PChar;
+begin
+  StartInitState(Controller^.Init);
+  Controller^.Init.MicrosoftOpcode := Controller^.MicrosoftOpcode;
+  if (Controller^.Quirks and BluetoothQuirkBrokenLeCoded) <> 0 then
+    Controller^.Init.Quirks := Controller^.Init.Quirks or InitQuirkBrokenLeCoded;
+  { Wideband speech only where the vendor says the controller has it. }
+  Controller^.Init.WidebandSpeechEnabled := (Controller^.Quirks and BluetoothQuirkWidebandSpeech) <> 0;
+  Controller^.Init.Discoverable := Controller^.Discoverable;
+  Controller^.Init.WantedClass[2] := ServiceClasses;
+  ZeroMemory(@Controller^.Init.Name, SizeOf(Controller^.Init.Name));
   Name := LocalName;
   Index := 0;
   while Name[Index] <> #0 do
   begin
-    Parameters[Index] := Byte(Name[Index]);
+    Controller^.Init.Name[Index] := Name[Index];
     Inc(Index);
   end;
-  TryCommand(Controller, OpWriteLocalName, @Parameters[0], 248);
-  { Role switch and sniff mode. }
-  WriteWordAt(@Parameters[0], $0005);
-  TryCommand(Controller, OpWriteDefaultLinkPolicy, @Parameters[0], 2);
-  { Page timeout 5.12 s. }
-  WriteWordAt(@Parameters[0], $2000);
-  TryCommand(Controller, OpWritePageTimeout, @Parameters[0], 2);
-  WriteScanEnableParameters(False, True, Parameters[0]);
-  TryCommand(Controller, OpWriteScanEnable, @Parameters[0], 1);
+  Controller^.Init.UuidCount := 2;
+  Controller^.Init.Uuids[0] := $110A;
+  Controller^.Init.Uuids[1] := $111F;
+end;
+
+function OpenController(Controller: PBluetoothController): Boolean;
+var
+  Reply: PByte;
+begin
+  Result := False;
+  Reply := AllocateKernelMemory(ReplyCapacity);
+  if Reply = nil then
+    Exit;
+  SetHostSettings(Controller);
+  ZeroMemory(@Controller^.InFlight, SizeOf(Controller^.InFlight));
+  Controller^.SharedLeBuffers := True;
+  if (Controller^.Quirks and BluetoothQuirkInvalidAddress) <> 0 then
+  begin
+    { Unconfigured: Reset, Read Local Version, Read BD_ADDR. }
+    if RunSteps(Controller, StepReset, StepReset, Reply) then
+      RunSteps(Controller, StepReadLocalVersion, StepReadBdAddr, Reply);
+    SetControllerText(Controller^.Message, 'the controller has no address of its own (unconfigured)');
+    FreeKernelMemory(Reply);
+    Exit;
+  end;
+  if not RunSteps(Controller, StepReset, StepLeSetDefaultPhy, Reply) then
+  begin
+    SetControllerText(Controller^.Message, 'the controller''s initialization failed');
+    FreeKernelMemory(Reply);
+    Exit;
+  end;
+  RunSteps(Controller, StepMicrosoftReadFeatures, StepMicrosoftFilterEnable, Reply);
+  if not RunSteps(Controller, StepPowerWriteSspMode, StepPowerEir, Reply) then
+  begin
+    SetControllerText(Controller^.Message, 'the controller could not be powered on');
+    FreeKernelMemory(Reply);
+    Exit;
+  end;
+  FreeKernelMemory(Reply);
   Controller^.Powered := True;
-  Controller^.Discoverable := False;
   WriteReady(Controller);
   Result := True;
+end;
+
+procedure CloseController(Controller: PBluetoothController);
+begin
+  if Assigned(Controller^.VendorShutdown) then
+    Controller^.VendorShutdown(Controller);
+  Controller^.Powered := False;
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWriteLine('closed');
+  DebugEndMessage;
 end;
 
 end.

@@ -104,14 +104,22 @@ type
   Reason if the file does not fit. Also finds Write Boot Params. }
 function PlanIntelFirmware(Data: PByte; Size: LongWord; HardwareVariant, SecureBootEngine: Byte;
   out Plan: TIntelFirmwarePlan; out Reason: PChar): Boolean;
+{ A legacy bootloader's file (btintel_download_firmware): the RSA
+  header and the payload after it, no header checks. }
+procedure PlanLegacyIntelFirmware(Data: PByte; Size: LongWord; out Plan: TIntelFirmwarePlan);
 procedure StartIntelSend(out Cursor: TIntelSendCursor);
 { The next fragment to send (each goes in Secure Send commands of at
   most IntelSecureSendChunk bytes); False when everything went, or with
   Failed set if a payload command runs past the end of the file. }
 function NextIntelFragment(const Plan: TIntelFirmwarePlan; Data: PByte; Size: LongWord;
   var Cursor: TIntelSendCursor; out Fragment: TIntelFragment; out Failed: Boolean): Boolean;
-{ True if the controller's running build is the file's (nothing to
-  send). }
+{ Only finds the file's Intel Write Boot Params (the boot address and
+  build), walking it as commands from its first byte; Plan's other
+  fields are zero. False if there is none. }
+function FindIntelBootParameters(Data: PByte; Size: LongWord; out Plan: TIntelFirmwarePlan): Boolean;
+{ True if the build the controller gave (its minimum build in the
+  bootloader, its running build otherwise) is the file's: the firmware
+  is taken as loaded already (nothing to send). }
 function IntelFirmwareAlreadyRunning(const Plan: TIntelFirmwarePlan; Number, Week, Year: Byte): Boolean;
 
 implementation
@@ -135,12 +143,15 @@ begin
   Result := Data[0] or (LongWord(Data[1]) shl 8) or (LongWord(Data[2]) shl 16) or (LongWord(Data[3]) shl 24);
 end;
 
+{ As btintel_firmware_version: the file is walked as HCI commands from
+  its very first byte (the headers too), and the first Intel Write Boot
+  Params gives the boot address and build. }
 procedure FindBootParameters(Data: PByte; Size: LongWord; var Plan: TIntelFirmwarePlan);
 var
   Position, Length: LongWord;
   Opcode: Word;
 begin
-  Position := Plan.PayloadOffset;
+  Position := 0;
   while Position + HciCommandHeader <= Size do
   begin
     Opcode := Data[Position] or (Word(Data[Position + 1]) shl 8);
@@ -179,6 +190,12 @@ begin
     Exit;
   end;
   HasEcdsaHeader := False;
+  if HardwareVariant in [$15, $16] then
+  begin
+    { btintel_download_fw_tlv sends nothing for these. }
+    Reason := 'no download rule for this hardware variant';
+    Exit;
+  end;
   if HardwareVariant >= $17 then
   begin
     if (Size < IntelRsaHeaderLength + IntelEcdsaHeaderLength) or
@@ -223,6 +240,19 @@ begin
     Plan.PayloadOffset := IntelRsaHeaderLength + IntelEcdsaHeaderLength;
   FindBootParameters(Data, Size, Plan);
   Result := True;
+end;
+
+procedure PlanLegacyIntelFirmware(Data: PByte; Size: LongWord; out Plan: TIntelFirmwarePlan);
+begin
+  ZeroMemory(@Plan, SizeOf(Plan));
+  Plan.Engine := IntelSecureBootRsa;
+  Plan.HeaderOffset := 0;
+  Plan.PublicKeyOffset := IntelCssHeaderLength;
+  Plan.PublicKeyLength := RsaPublicKeyLength;
+  Plan.SignatureOffset := RsaSignatureOffset;
+  Plan.SignatureLength := RsaPublicKeyLength;
+  Plan.PayloadOffset := IntelRsaHeaderLength;
+  FindBootParameters(Data, Size, Plan);
 end;
 
 procedure StartIntelSend(out Cursor: TIntelSendCursor);
@@ -286,6 +316,13 @@ begin
       Cursor.Position := Cursor.Position + Length;
     end;
   end;
+end;
+
+function FindIntelBootParameters(Data: PByte; Size: LongWord; out Plan: TIntelFirmwarePlan): Boolean;
+begin
+  ZeroMemory(@Plan, SizeOf(Plan));
+  FindBootParameters(Data, Size, Plan);
+  Result := Plan.HasBootParameters;
 end;
 
 function IntelFirmwareAlreadyRunning(const Plan: TIntelFirmwarePlan; Number, Week, Year: Byte): Boolean;

@@ -72,7 +72,7 @@ begin
   SetLength(Result, Length(Result) - 6);
   AddItem(Result, $30, $33221100, 6);
   { An item this parser does not know is skipped. }
-  AddItem(Result, $50, $41424344, 4);
+  AddItem(Result, $60, $41424344, 4);
 end;
 
 procedure TestIntelVersions;
@@ -107,18 +107,41 @@ begin
 
   Reply := HexToBytes('00101004');
   Check(not ParseIntelTlvVersion(@Reply[0], Length(Reply), Version), 'an item running past the end is refused');
+  { Linux's parser wants no item in particular, but each known item at
+    least as long as its type. }
   Reply := HexToBytes('00' + '1c0101');
-  Check(not ParseIntelTlvVersion(@Reply[0], Length(Reply), Version), 'an answer without the CNV registers is refused');
+  Check(ParseIntelTlvVersion(@Reply[0], Length(Reply), Version), 'an answer without the CNV registers parses');
+  Reply := HexToBytes('00' + '100110');
+  Check(not ParseIntelTlvVersion(@Reply[0], Length(Reply), Version), 'a CNVi item of one byte is refused');
 
   { An AX201 (HrP) with the legacy record: ibt-19-0-4. }
   Reply := HexToBytes('00' + '37' + '13' + '00' + '06' + '04' + '01' + '0a' + '14' + '00');
   Check(IsLegacyIntelVersion(@Reply[0], Length(Reply)), 'the legacy record is recognised (platform 37h)');
   Check(ParseLegacyIntelVersion(@Reply[0], Length(Reply), Legacy) and (Legacy.HardwareVariant = $13) and
     (Legacy.FirmwareVariant = IntelLegacyFirmwareBootloader), 'legacy record parses');
-  Check(IntelLegacyFirmwareName(Legacy, 'sfi', Name) and (StrPas(@Name[0]) = 'intel/ibt-19-0-4.sfi'),
+  Check(IntelLegacyFirmwareName(Legacy, 0, 'sfi', Name) and (StrPas(@Name[0]) = 'intel/ibt-19-0-4.sfi'),
     'legacy firmware name: ' + StrPas(@Name[0]));
   Legacy.HardwareVariant := $0B;
-  Check(not IntelLegacyFirmwareName(Legacy, 'sfi', Name), 'no legacy name rule for SfP');
+  Check(IntelLegacyFirmwareName(Legacy, 5, 'sfi', Name) and (StrPas(@Name[0]) = 'intel/ibt-11-5.sfi'),
+    'SfP: variant and the boot parameters'' device revision: ' + StrPas(@Name[0]));
+  Legacy.HardwareVariant := $10;
+  Check(not IntelLegacyFirmwareName(Legacy, 5, 'sfi', Name), 'no legacy name rule for variant 10h');
+end;
+
+{ Header bytes that walk as commands from Start to exactly Stop (Linux
+  finds Write Boot Params walking the file as commands from its first
+  byte, the headers too; real files are built so). }
+procedure Chain(var Data: TByteArray; Start, Stop: Integer);
+var
+  Position: Integer;
+begin
+  Position := Start;
+  while Stop - Position > 258 do
+  begin
+    Data[Position + 2] := 200;
+    Inc(Position, 203);
+  end;
+  Data[Position + 2] := Stop - Position - 3;
 end;
 
 { A made-up .sfi: the RSA header (CSS version 00010000h), with
@@ -136,17 +159,21 @@ begin
   Payload := HexToBytes('0efc07' + '00081000' + '181d1a' + '02fc03' + 'aabbcc' + '8bfc05' + '0102030405');
   SetLength(Result, Header + Length(Payload));
   FillChar(Result[0], Header, $5A);
+  Result[2] := 5;
   Result[8] := $00;
   Result[9] := $00;
   Result[10] := $01;
   Result[11] := $00;
+  Chain(Result, 12, 644);
   if WithEcdsa then
   begin
     Result[644] := $06;
+    Result[646] := 5;
     Result[652] := $00;
     Result[653] := $00;
     Result[654] := $02;
     Result[655] := $00;
+    Chain(Result, 657, 964);
   end;
   Move(Payload[0], Result[Header], Length(Payload));
 end;

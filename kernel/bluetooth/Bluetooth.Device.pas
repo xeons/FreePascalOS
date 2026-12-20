@@ -39,6 +39,7 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Kernel.Mutex,
+  Kernel.Clock,
   Io.Manager,
   Bluetooth.Definitions,
   Bluetooth.Controller,
@@ -53,6 +54,8 @@ uses
 
 const
   OwnerOnly = $180;
+  { How long turning off waits for the links to go. }
+  PowerOffWaitMilliseconds = 2000;
 
 var
   Created: Boolean;
@@ -164,14 +167,26 @@ begin
   Result := ErrorNone;
 end;
 
+{ hci_update_scan_sync: only when powered, and only if it changes. }
 procedure SetScanEnable(Controller: PBluetoothController);
 var
   Value: Byte;
 begin
-  WriteScanEnableParameters(Controller^.Discoverable and Controller^.Powered, Controller^.Powered, Value);
+  if not Controller^.Powered then
+    Exit;
+  Controller^.Init.Discoverable := Controller^.Discoverable;
+  WriteScanEnableParameters(Controller^.Discoverable, Controller^.Init.Connectable, Value);
+  if (Controller^.Init.PageScan = ((Value and 2) <> 0)) and (Controller^.Init.InquiryScan = ((Value and 1) <> 0)) then
+    Exit;
+  Controller^.Init.PageScan := (Value and 2) <> 0;
+  Controller^.Init.InquiryScan := (Value and 1) <> 0;
   QueueCommand(OpWriteScanEnable, @Value, 1);
 end;
 
+{ As Linux's Set Powered: off disconnects every link (remote power off),
+  stops scanning and closes the controller (the vendor's shutdown);
+  on opens it again (the standard initialization, then what powering
+  on writes). The controller's thread does the closing and opening. }
 function SetPower(Controller: PBluetoothController; On: Boolean): LongInt;
 var
   Index: Integer;
@@ -179,22 +194,30 @@ begin
   Result := ErrorNone;
   if Controller^.Powered = On then
     Exit;
-  Controller^.Powered := On;
   if not On then
   begin
     StopScan;
     Controller^.Discoverable := False;
     for Index := 0 to MaximumConnections - 1 do
       if Connections[Index].InUse then
-        DisconnectLink(@Connections[Index], HciLocalHostTerminated);
+        DisconnectLink(@Connections[Index], HciRemotePowerOff);
+    Controller^.Powered := False;
+    Controller^.CloseDeadline := UptimeMilliseconds + PowerOffWaitMilliseconds;
+    Controller^.NeedsOpen := False;
+    Controller^.NeedsClose := True;
+  end
+  else
+  begin
+    Controller^.NeedsClose := False;
+    Controller^.NeedsOpen := True;
   end;
-  SetScanEnable(Controller);
+  WakeController(Controller);
   DebugBeginMessage;
   DebugWriteTag('bluetooth');
   if On then
-    DebugWriteLine('turned on')
+    DebugWriteLine('turning on')
   else
-    DebugWriteLine('turned off');
+    DebugWriteLine('turning off');
   DebugEndMessage;
   PostBluetoothStateEvent;
 end;

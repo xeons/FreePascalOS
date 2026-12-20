@@ -31,11 +31,20 @@
 
   Intel's bootloader (Intel controllers before their firmware is
   loaded) differs: Secure Send commands (FC09h) go on the bulk OUT
-  endpoint, and the answers come on the bulk IN endpoint as events.
+  endpoint, the answers come on the bulk IN endpoint as events, and
+  Intel Reset (FC01h) is answered by the transport itself (a Command
+  Complete queued as it is sent), as btusb does.
 
-  Intel's controllers are recognised by their ids (Intel's own and the
-  class triple; IntelBluetooth.Setup loads their firmware); any other
-  controller of the class is driven as it comes.
+  Which devices are driven, as btusb's tables say
+  (IntelBluetooth.Rules): those of the Bluetooth class (the device's or
+  the interface's), with the Intel ids and their quirk flags taken to
+  IntelBluetooth.Setup; any other Intel device with a Bluetooth
+  interface is left alone.
+
+  A command not answered in time has the controller reset (hdev->reset
+  of btusb's Intel devices): the platform's ACPI reset method if the
+  setup set one, otherwise a reset of the USB device, after which the
+  whole setup runs again.
 
   The log says what was found:
 
@@ -63,6 +72,7 @@ uses
   Bluetooth.Definitions,
   Bluetooth.Controller,
   Bluetooth.Thread,
+  IntelBluetooth.Rules,
   IntelBluetooth.Setup,
   Debug.Output;
 
@@ -71,9 +81,10 @@ const
   SubclassRadioFrequency = $01;
   ProtocolBluetooth = $01;
   RequestToDevice = $20;
-  IntelVendor = $8087;
   SecureSendOpcode = $FC09;
-  BulkReadLength = 1024;
+  IntelResetOpcode = $FC01;
+  { HCI_MAX_FRAME_SIZE. }
+  BulkReadLength = 1028;
 
 type
   PUsbBluetooth = ^TUsbBluetooth;
@@ -81,11 +92,15 @@ type
     Usb: PUsbDevice;
     Controller: PBluetoothController;
     EventsAddress: Byte;
+    EventsPacket: Word;
+    EventsInterval: Byte;
     AclInAddress: Byte;
+    AclInPacket: Word;
     AclOutAddress: Byte;
     InterfaceNumber: Byte;
     { Intel's bootloader: bulk IN carries events. }
     Bootloader: Boolean;
+    IsIntel: Boolean;
     EventStream: THciStream;
     BulkEventStream: THciStream;
     AclStream: THciStream;
@@ -93,16 +108,6 @@ type
       controller's, but the transfer may not use it directly). }
     OutBuffer: array[0..1031] of Byte;
   end;
-
-function IsIntelBluetooth(Vendor, Product: Word): Boolean;
-begin
-  { The Intel controllers with the bootloader IntelBluetooth.Setup
-    handles: 0025 (9260/9560), 0026 (AX201), 0029 (AX200), 0032 (AX210),
-    0033 (AX211), 0035, 0036, 0038 (BE200 and later). }
-  Result := (Vendor = IntelVendor) and ((Product = $0025) or (Product = $0026) or (Product = $0029) or
-    (Product = $0032) or (Product = $0033) or (Product = $0035) or (Product = $0036) or (Product = $0038) or
-    (Product = $0AAA));
-end;
 
 function IntelProductName(Product: Word): PChar;
 begin
@@ -112,7 +117,7 @@ begin
     $0029: Result := 'Intel AX200';
     $0032: Result := 'Intel AX210';
     $0033: Result := 'Intel AX211';
-    $0035, $0036, $0038: Result := 'Intel BE200';
+    $0035, $0036, $0037, $0038, $0039, $0040: Result := 'Intel BE200';
   else
     Result := 'Intel Bluetooth';
   end;
@@ -162,6 +167,19 @@ begin
     Transferred) = UsbTransferDone) and (Transferred = Length);
 end;
 
+procedure InjectCommandComplete(Transport: PUsbBluetooth; Opcode: Word);
+var
+  Event: array[0..5] of Byte;
+begin
+  Event[0] := EventCommandComplete;
+  Event[1] := 4;
+  Event[2] := 1;
+  Event[3] := Byte(Opcode);
+  Event[4] := Byte(Opcode shr 8);
+  Event[5] := 0;
+  QueueReceivedPacket(Transport^.Controller, HciEventPacket, @Event[0], SizeOf(Event));
+end;
+
 function SendCommand(Context: Pointer; Packet: PByte; Length: LongWord): Boolean;
 var
   Transport: PUsbBluetooth;
@@ -169,8 +187,14 @@ begin
   Transport := PUsbBluetooth(Context);
   if Transport^.Usb^.IsGone then
     Exit(False);
-  if Transport^.Bootloader and (Length >= 2) and (ReadWordAt(Packet) = SecureSendOpcode) then
-    Exit(SendBulk(Transport, Packet, Length));
+  if Transport^.Bootloader and (Length >= 2) then
+  begin
+    if ReadWordAt(Packet) = SecureSendOpcode then
+      Exit(SendBulk(Transport, Packet, Length));
+    { The bootloader resets without answering Intel Reset. }
+    if ReadWordAt(Packet) = IntelResetOpcode then
+      InjectCommandComplete(Transport, IntelResetOpcode);
+  end;
   Result := UsbControlTransfer(Transport^.Usb, RequestToDevice, 0, 0, 0, Packet, Length);
 end;
 
@@ -192,6 +216,19 @@ begin
   ResetHciStream(Transport^.AclStream);
 end;
 
+procedure WriteProblem(Usb: PUsbDevice; What: PChar); forward;
+
+{ The event and ACL IN reads. }
+procedure StartEndpoints(Transport: PUsbBluetooth);
+begin
+  if not UsbStartInterruptIn(Transport^.Usb, Transport^.EventsAddress, Transport^.EventsPacket,
+    Transport^.EventsInterval, @HandleEvents, Transport) then
+    WriteProblem(Transport^.Usb, 'the event endpoint could not be started');
+  if not UsbStartBulkIn(Transport^.Usb, Transport^.AclInAddress, Transport^.AclInPacket, BulkReadLength,
+    @HandleBulkIn, Transport) then
+    WriteProblem(Transport^.Usb, 'the ACL IN endpoint could not be started');
+end;
+
 procedure ResumeBluetooth(Device: PUsbDevice; Context: Pointer);
 var
   Transport: PUsbBluetooth;
@@ -203,6 +240,25 @@ begin
   { Power was off: the firmware has to be loaded again. }
   Transport^.Controller^.NeedsSetup := True;
   WakeController(Transport^.Controller);
+end;
+
+{ hdev->reset (btusb_intel_reset): the ACPI method, else a reset of
+  the USB device; then everything is set up again, as after the new
+  probe that follows a reset in Linux. }
+procedure ResetController(Context: Pointer);
+var
+  Transport: PUsbBluetooth;
+begin
+  Transport := PUsbBluetooth(Context);
+  if Transport^.Usb^.IsGone then
+    Exit;
+  if Transport^.IsIntel and ResetIntelThroughAcpi(Transport^.Controller) then
+    Exit;
+  WriteProblem(Transport^.Usb, 'Resetting usb device.');
+  if not UsbResetDevice(Transport^.Usb) then
+    Exit;
+  StartEndpoints(Transport);
+  ResumeBluetooth(Transport^.Usb, Transport);
 end;
 
 procedure RemoveBluetooth(Device: PUsbDevice; Context: Pointer);
@@ -253,17 +309,24 @@ var
   Routines: TBluetoothTransport;
   Controller: PBluetoothController;
   Name: PChar;
-  IsIntel: Boolean;
+  Flags: LongWord;
+  Match: TUsbBluetoothMatch;
   Index: Integer;
 begin
   Result := False;
   Vendor := Usb^.DeviceDescriptor[8] or (Word(Usb^.DeviceDescriptor[9]) shl 8);
   Product := Usb^.DeviceDescriptor[10] or (Word(Usb^.DeviceDescriptor[11]) shl 8);
-  IsIntel := IsIntelBluetooth(Vendor, Product);
-  if not IsIntel and ((UsbInterface^.InterfaceClass <> ClassWireless) or
-     (UsbInterface^.Subclass <> SubclassRadioFrequency) or (UsbInterface^.Protocol <> ProtocolBluetooth)) then
+  Match := MatchUsbBluetooth(Vendor, Product, Usb^.DeviceDescriptor[4], Usb^.DeviceDescriptor[5],
+    Usb^.DeviceDescriptor[6], UsbInterface^.InterfaceClass, UsbInterface^.Subclass, UsbInterface^.Protocol, Flags);
+  if Match = UsbBluetoothNotMatched then
     Exit;
-  { Interface 0 has the endpoints; 1 (SCO) is claimed with it. }
+  if Match = UsbBluetoothIgnored then
+  begin
+    WriteProblem(Usb, 'an Intel Bluetooth device btusb leaves alone');
+    Exit;
+  end;
+  { The endpoints are the interface's first interrupt IN, bulk IN and
+    bulk OUT; the next interface (SCO) is claimed with it. }
   if not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, True, Events) or
      not FindUsbEndpoint(UsbInterface^, UsbTransferBulk, True, BulkIn) or
      not FindUsbEndpoint(UsbInterface^, UsbTransferBulk, False, BulkOut) then
@@ -277,20 +340,26 @@ begin
   if Transport = nil then
     Exit;
   Transport^.Usb := Usb;
+  Transport^.IsIntel := Match = UsbBluetoothIntel;
   Transport^.EventsAddress := Events.Address;
+  Transport^.EventsPacket := Events.MaximumPacket;
+  Transport^.EventsInterval := Events.Interval;
   Transport^.AclInAddress := BulkIn.Address;
+  Transport^.AclInPacket := BulkIn.MaximumPacket;
   Transport^.AclOutAddress := BulkOut.Address;
   Transport^.InterfaceNumber := UsbInterface^.Number;
   StartHciStream(Transport^.EventStream, HciStreamEvents);
   StartHciStream(Transport^.BulkEventStream, HciStreamEvents);
   StartHciStream(Transport^.AclStream, HciStreamAcl);
-  if IsIntel then
+  if Transport^.IsIntel then
     Name := IntelProductName(Product)
   else
     Name := 'Bluetooth controller';
+  ZeroMemory(@Routines, SizeOf(Routines));
   Routines.SendCommand := @SendCommand;
   Routines.SendAcl := @SendAcl;
   Routines.SetBootloaderMode := @SetBootloaderMode;
+  Routines.Reset := @ResetController;
   Routines.Context := Transport;
   Controller := CreateBluetoothController(Routines, Vendor, Product, Name);
   if Controller = nil then
@@ -299,24 +368,22 @@ begin
     Exit;
   end;
   Transport^.Controller := Controller;
-  if IsIntel then
-    UseIntelSetup(Controller);
+  if Transport^.IsIntel then
+    UseIntelSetup(Controller, Flags, Usb);
   if not UsbOpenBulkOut(Usb, BulkOut.Address, BulkOut.MaximumPacket) then
   begin
     WriteProblem(Usb, 'the ACL OUT endpoint could not be opened');
     Exit;
   end;
   Result := True;
-  for Index := 0 to Usb^.Interfaces.InterfaceCount - 1 do
-    if Usb^.Interfaces.Interfaces[Index].Number = UsbInterface^.Number + 1 then
-      UsbClaimInterface(Usb, UsbInterface^.Number + 1);
+  if (Flags and IntelUsbBrokenIsochronous) = 0 then
+    for Index := 0 to Usb^.Interfaces.InterfaceCount - 1 do
+      if Usb^.Interfaces.Interfaces[Index].Number = UsbInterface^.Number + 1 then
+        UsbClaimInterface(Usb, UsbInterface^.Number + 1);
   WriteFound(Usb, Transport, Name, Vendor, Product);
   UsbAddResumeHandler(Usb, @ResumeBluetooth, Transport);
   UsbAddRemovalHandler(Usb, @RemoveBluetooth, Transport);
-  if not UsbStartInterruptIn(Usb, Events.Address, Events.MaximumPacket, Events.Interval, @HandleEvents, Transport) then
-    WriteProblem(Usb, 'the event endpoint could not be started');
-  if not UsbStartBulkIn(Usb, BulkIn.Address, BulkIn.MaximumPacket, BulkReadLength, @HandleBulkIn, Transport) then
-    WriteProblem(Usb, 'the ACL IN endpoint could not be started');
+  StartEndpoints(Transport);
   StartBluetoothThread(Controller);
 end;
 

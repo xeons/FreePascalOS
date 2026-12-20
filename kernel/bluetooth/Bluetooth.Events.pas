@@ -218,14 +218,28 @@ begin
 end;
 
 procedure HandleLeMeta(Parameters: PByte; Length: LongWord);
+const
+  LeEnhancedConnectionComplete = $0A;
 var
   Reply: array[0..13] of Byte;
+  Legacy: array[0..17] of Byte;
 begin
   if Length < 1 then
     Exit;
   case Parameters[0] of
     LeConnectionComplete:
       HandleLeConnectionComplete(Parameters + 1, Length - 1);
+    LeEnhancedConnectionComplete:
+      { The event mask Linux builds asks for it where the controller
+        has LL privacy or extended advertising: the same fields with
+        the local and peer resolvable addresses (12 bytes) after the
+        peer's address. }
+      if Length >= 31 then
+      begin
+        Move(Parameters[1], Legacy[0], 11);
+        Move(Parameters[24], Legacy[11], 7);
+        HandleLeConnectionComplete(@Legacy[0], 18);
+      end;
     LeAdvertisingReport:
       HandleAdvertisingReports(Parameters + 1, Length - 1);
     LeReadLocalP256PublicKeyComplete:
@@ -260,9 +274,12 @@ begin
   DebugWriteTag('bluetooth');
   DebugWrite('hardware error ');
   DebugWriteHex(Code, 2);
-  DebugWriteLine(': setting the controller up again');
+  DebugWriteLine(': closing and opening the controller');
   DebugEndMessage;
-  Controller^.NeedsSetup := True;
+  { hci_error_reset: the vendor's part, then close and open (the
+    thread). }
+  Controller^.HardwareErrorCode := Code;
+  Controller^.NeedsHardwareError := True;
 end;
 
 procedure HandleHciEvent(Controller: PBluetoothController; Packet: PByte; Length: LongWord);

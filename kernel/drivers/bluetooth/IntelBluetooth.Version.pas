@@ -57,7 +57,8 @@ const
   IntelLegacyFirmwareBootloader = $06;
   IntelLegacyFirmwareOperational = $23;
 
-  IntelFirmwareNameLength = 48;
+  IntelFirmwareNameLength = 128;
+  IntelFirmwareIdLength = 64;
 
 type
   TIntelTlvVersion = record
@@ -81,7 +82,12 @@ type
     SecureBootEngine: Byte;
     OtpAddress: array[0..5] of Byte;
     HasOtpAddress: Boolean;
-    { Which items came: the four CNV registers and the image type must. }
+    { Item 32h. }
+    GitSha1: LongWord;
+    { Item 50h (Blazar and later): the firmware's id, a string that goes
+      into the file name; empty if none. }
+    FirmwareId: array[0..IntelFirmwareIdLength - 1] of Char;
+    { Which items came. }
     HasCnviTop, HasCnvrTop, HasCnviBt, HasImageType: Boolean;
   end;
 
@@ -123,18 +129,30 @@ type
   record. }
 function IsLegacyIntelVersion(Reply: PByte; Length: LongWord): Boolean;
 function ParseLegacyIntelVersion(Reply: PByte; Length: LongWord; out Version: TIntelLegacyVersion): Boolean;
-{ The TLV answer (status byte first); False if an item runs past the
-  end or the CNV registers or image type are missing. }
+{ The TLV answer (status byte first), as Linux's
+  btintel_parse_version_tlv: False if an item runs past the end or is
+  shorter than its type's size (an item of a type not known is skipped).
+  The minimum build (number, week, year) is what the last of items 1Dh
+  (week, year), 1Fh (number) and 2Dh (all three) said. }
 function ParseIntelTlvVersion(Reply: PByte; Length: LongWord; out Version: TIntelTlvVersion): Boolean;
 function ParseIntelBootParameters(Reply: PByte; Length: LongWord; out Parameters: TIntelBootParameters): Boolean;
 
 { The hardware variant (bits 16-21 of CNVi BT) and platform. }
 function IntelHardwareVariant(CnviBt: LongWord): Byte;
 function IntelHardwarePlatform(CnviBt: LongWord): Byte;
-{ "intel/ibt-0041-0041." + Suffix. }
+{ The firmware file of a TLV controller (btintel_get_fw_name_tlv):
+  "intel/ibt-0041-0041." + Suffix; from variant 1Eh on, the bootloader's
+  "intel/ibt-<cnvi>-<cnvr>-iml." + Suffix and, with a firmware id,
+  "intel/ibt-<cnvi>-<cnvr>-<id>." + Suffix. }
 procedure IntelTlvFirmwareName(const Version: TIntelTlvVersion; Suffix: PChar; out Name: TIntelFirmwareName);
-{ "intel/ibt-19-0-4." + Suffix (False for a variant without that rule). }
-function IntelLegacyFirmwareName(const Version: TIntelLegacyVersion; Suffix: PChar;
+{ The intermediate loader's file, "intel/ibt-<cnvi>-<cnvr>-iml." + Suffix
+  (btintel_get_iml_tlv). }
+procedure IntelTlvLoaderName(const Version: TIntelTlvVersion; Suffix: PChar; out Name: TIntelFirmwareName);
+{ A legacy bootloader's file (btintel_get_fw_name): variants 0Bh and
+  0Ch "intel/ibt-11-5." + Suffix (variant, the boot parameters' device
+  revision), 11h-14h "intel/ibt-19-0-4." + Suffix (variant, hardware
+  revision, firmware revision); False for other variants. }
+function IntelLegacyFirmwareName(const Version: TIntelLegacyVersion; DeviceRevision: Word; Suffix: PChar;
   out Name: TIntelFirmwareName): Boolean;
 { The family's code name and a product it is in, for the log. }
 function IntelVariantName(Variant: Byte): PChar;
@@ -162,6 +180,8 @@ const
   TlvLimitedCce = $2E;
   TlvSecureBootEngine = $2F;
   TlvOtpAddress = $30;
+  TlvGitSha1 = $32;
+  TlvFirmwareId = $50;
 
   LegacyVersionLength = 10;
   LegacyHardwarePlatform = $37;
@@ -200,6 +220,21 @@ begin
   Result := True;
 end;
 
+{ The least length of an item of type ItemType (0: any). }
+function TlvMinimumLength(ItemType: Byte): LongWord;
+begin
+  case ItemType of
+    TlvCnviTop, TlvCnvrTop, TlvCnviBt, TlvCnvrBt, TlvBuildNumber, TlvGitSha1: Result := 4;
+    TlvDeviceRevision, TlvTimestamp: Result := 2;
+    TlvImageType, TlvBuildType, TlvSecureBoot, TlvOtpLock, TlvApiLock, TlvDebugLock, TlvLimitedCce,
+    TlvSecureBootEngine: Result := 1;
+    TlvMinimumFirmware: Result := 3;
+    TlvOtpAddress: Result := 6;
+  else
+    Result := 0;
+  end;
+end;
+
 function ParseIntelTlvVersion(Reply: PByte; Length: LongWord; out Version: TIntelTlvVersion): Boolean;
 var
   Position, ItemLength, Index: LongWord;
@@ -220,84 +255,79 @@ begin
     ItemLength := Reply[Position + 1];
     if Position + 2 + ItemLength > Length then
       Exit;
+    if ItemLength < TlvMinimumLength(ItemType) then
+      Exit;
     Value := Reply + Position + 2;
     case ItemType of
       TlvCnviTop:
         begin
-          Version.CnviTop := ReadLittle(Value, ItemLength);
-          Version.HasCnviTop := ItemLength >= 4;
+          Version.CnviTop := ReadLittle(Value, 4);
+          Version.HasCnviTop := True;
         end;
       TlvCnvrTop:
         begin
-          Version.CnvrTop := ReadLittle(Value, ItemLength);
-          Version.HasCnvrTop := ItemLength >= 4;
+          Version.CnvrTop := ReadLittle(Value, 4);
+          Version.HasCnvrTop := True;
         end;
       TlvCnviBt:
         begin
-          Version.CnviBt := ReadLittle(Value, ItemLength);
-          Version.HasCnviBt := ItemLength >= 4;
+          Version.CnviBt := ReadLittle(Value, 4);
+          Version.HasCnviBt := True;
         end;
-      TlvCnvrBt: Version.CnvrBt := ReadLittle(Value, ItemLength);
-      TlvDeviceRevision: Version.DeviceRevision := Word(ReadLittle(Value, ItemLength));
+      TlvCnvrBt: Version.CnvrBt := ReadLittle(Value, 4);
+      TlvDeviceRevision: Version.DeviceRevision := Word(ReadLittle(Value, 2));
       TlvImageType:
-        if ItemLength >= 1 then
         begin
           Version.ImageType := Value[0];
           Version.HasImageType := True;
         end;
       TlvTimestamp:
-        if ItemLength >= 2 then
         begin
           Version.Timestamp := Word(ReadLittle(Value, 2));
           { Of an operational image: its build's week and year. }
           Version.MinimumBuildWeek := Value[0];
           Version.MinimumBuildYear := Value[1];
         end;
-      TlvBuildType:
-        if ItemLength >= 1 then
-          Version.BuildType := Value[0];
+      TlvBuildType: Version.BuildType := Value[0];
       TlvBuildNumber:
-        if ItemLength >= 1 then
         begin
-          Version.BuildNumber := ReadLittle(Value, ItemLength);
+          Version.BuildNumber := ReadLittle(Value, 4);
           Version.MinimumBuildNumber := Value[0];
         end;
-      TlvSecureBoot:
-        if ItemLength >= 1 then
-          Version.SecureBoot := Value[0];
-      TlvOtpLock:
-        if ItemLength >= 1 then
-          Version.OtpLock := Value[0];
-      TlvApiLock:
-        if ItemLength >= 1 then
-          Version.ApiLock := Value[0];
-      TlvDebugLock:
-        if ItemLength >= 1 then
-          Version.DebugLock := Value[0];
+      TlvSecureBoot: Version.SecureBoot := Value[0];
+      TlvOtpLock: Version.OtpLock := Value[0];
+      TlvApiLock: Version.ApiLock := Value[0];
+      TlvDebugLock: Version.DebugLock := Value[0];
       TlvMinimumFirmware:
-        if ItemLength >= 3 then
         begin
           Version.MinimumBuildNumber := Value[0];
           Version.MinimumBuildWeek := Value[1];
           Version.MinimumBuildYear := Value[2];
         end;
-      TlvLimitedCce:
-        if ItemLength >= 1 then
-          Version.LimitedCce := Value[0];
-      TlvSecureBootEngine:
-        if ItemLength >= 1 then
-          Version.SecureBootEngine := Value[0];
+      TlvLimitedCce: Version.LimitedCce := Value[0];
+      TlvSecureBootEngine: Version.SecureBootEngine := Value[0];
       TlvOtpAddress:
-        if ItemLength >= 6 then
         begin
           for Index := 0 to 5 do
             Version.OtpAddress[Index] := Value[Index];
           Version.HasOtpAddress := True;
         end;
+      TlvGitSha1: Version.GitSha1 := ReadLittle(Value, 4);
+      TlvFirmwareId:
+        begin
+          ZeroMemory(@Version.FirmwareId, SizeOf(Version.FirmwareId));
+          Index := 0;
+          { As "%.*s": up to the item's length or a zero byte. }
+          while (Index < ItemLength) and (Index < IntelFirmwareIdLength - 1) and (Value[Index] <> 0) do
+          begin
+            Version.FirmwareId[Index] := Char(Value[Index]);
+            Inc(Index);
+          end;
+        end;
     end;
     Position := Position + 2 + ItemLength;
   end;
-  Result := Version.HasCnviTop and Version.HasCnvrTop and Version.HasCnviBt and Version.HasImageType;
+  Result := True;
 end;
 
 function ParseIntelBootParameters(Reply: PByte; Length: LongWord; out Parameters: TIntelBootParameters): Boolean;
@@ -305,7 +335,8 @@ var
   Index: Integer;
 begin
   ZeroMemory(@Parameters, SizeOf(Parameters));
-  if Length < 23 then
+  { btintel_read_boot_params: exactly the record's size. }
+  if Length <> 23 then
     Exit(False);
   Parameters.OtpFormat := Reply[1];
   Parameters.OtpContent := Reply[2];
@@ -391,9 +422,7 @@ begin
   Name[Position] := #0;
 end;
 
-procedure IntelTlvFirmwareName(const Version: TIntelTlvVersion; Suffix: PChar; out Name: TIntelFirmwareName);
-var
-  Position: Integer;
+procedure StartTlvName(const Version: TIntelTlvVersion; out Name: TIntelFirmwareName; out Position: Integer);
 begin
   ZeroMemory(@Name, SizeOf(Name));
   Position := 0;
@@ -401,28 +430,73 @@ begin
   AppendHex4(Name, Position, PackedTop(Version.CnviTop));
   AppendText(Name, Position, '-');
   AppendHex4(Name, Position, PackedTop(Version.CnvrTop));
+end;
+
+procedure IntelTlvLoaderName(const Version: TIntelTlvVersion; Suffix: PChar; out Name: TIntelFirmwareName);
+var
+  Position: Integer;
+begin
+  StartTlvName(Version, Name, Position);
+  AppendText(Name, Position, '-iml.');
+  AppendText(Name, Position, Suffix);
+end;
+
+procedure IntelTlvFirmwareName(const Version: TIntelTlvVersion; Suffix: PChar; out Name: TIntelFirmwareName);
+var
+  Position: Integer;
+begin
+  if IntelHardwareVariant(Version.CnviBt) >= $1E then
+  begin
+    if Version.ImageType = IntelImageBootloader then
+    begin
+      IntelTlvLoaderName(Version, Suffix, Name);
+      Exit;
+    end;
+    if Version.FirmwareId[0] <> #0 then
+    begin
+      StartTlvName(Version, Name, Position);
+      AppendText(Name, Position, '-');
+      AppendText(Name, Position, @Version.FirmwareId[0]);
+      AppendText(Name, Position, '.');
+      AppendText(Name, Position, Suffix);
+      Exit;
+    end;
+  end;
+  StartTlvName(Version, Name, Position);
   AppendText(Name, Position, '.');
   AppendText(Name, Position, Suffix);
 end;
 
-function IntelLegacyFirmwareName(const Version: TIntelLegacyVersion; Suffix: PChar;
+function IntelLegacyFirmwareName(const Version: TIntelLegacyVersion; DeviceRevision: Word; Suffix: PChar;
   out Name: TIntelFirmwareName): Boolean;
 var
   Position: Integer;
 begin
   ZeroMemory(@Name, SizeOf(Name));
-  Result := Version.HardwareVariant in [$11..$14];
-  if not Result then
-    Exit;
   Position := 0;
-  AppendText(Name, Position, 'intel/ibt-');
-  AppendDecimal(Name, Position, Version.HardwareVariant);
-  AppendText(Name, Position, '-');
-  AppendDecimal(Name, Position, Version.HardwareRevision);
-  AppendText(Name, Position, '-');
-  AppendDecimal(Name, Position, Version.FirmwareRevision);
+  case Version.HardwareVariant of
+    $0B, $0C:
+      begin
+        AppendText(Name, Position, 'intel/ibt-');
+        AppendDecimal(Name, Position, Version.HardwareVariant);
+        AppendText(Name, Position, '-');
+        AppendDecimal(Name, Position, DeviceRevision);
+      end;
+    $11..$14:
+      begin
+        AppendText(Name, Position, 'intel/ibt-');
+        AppendDecimal(Name, Position, Version.HardwareVariant);
+        AppendText(Name, Position, '-');
+        AppendDecimal(Name, Position, Version.HardwareRevision);
+        AppendText(Name, Position, '-');
+        AppendDecimal(Name, Position, Version.FirmwareRevision);
+      end;
+  else
+    Exit(False);
+  end;
   AppendText(Name, Position, '.');
   AppendText(Name, Position, Suffix);
+  Result := True;
 end;
 
 function IntelVariantName(Variant: Byte): PChar;

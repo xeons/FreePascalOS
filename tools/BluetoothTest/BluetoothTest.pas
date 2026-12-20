@@ -41,6 +41,8 @@ uses
   TestChecks,
   BluetoothTest.Core,
   BluetoothTest.Intel,
+  BluetoothTest.IntelRules,
+  BluetoothTest.InitPlan,
   BluetoothTest.Sbc,
   BluetoothTest.Protocols;
 
@@ -59,6 +61,8 @@ begin
   TestSmpCrypto;
   TestIntelVersions;
   TestIntelSecureSend(FirmwareDirectory);
+  TestIntelRules(FirmwareDirectory);
+  TestInitPlan;
   TestSbc(SbcOutput);
   TestProtocols;
   FinishChecks('Bluetooth');

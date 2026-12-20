@@ -151,6 +151,7 @@ const
   HciConnectionRejectedSecurity = $0E;
   HciConnectionRejectedAddress = $0F;
   HciRemoteUserTerminated = $13;
+  HciRemotePowerOff = $15;
   HciLocalHostTerminated = $16;
   HciPairingNotAllowed = $18;
   HciUnspecifiedError = $1F;
