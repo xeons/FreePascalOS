@@ -98,7 +98,9 @@ uses
   Drivers.Xhci,
   Drivers.UsbHubs,
   Drivers.AmdGpio,
+  Drivers.IntelGpio,
   Drivers.DesignWareI2c,
+  Drivers.IntelLpssI2c,
   Drivers.I2cHid,
   Drivers.UsbStorage,
   Drivers.UsbKeyboard,
@@ -304,9 +306,12 @@ begin
   RegisterUsbHubDriver;
   { Laptop touchpads and touch screens on I2C (HID over I2C): the GPIO
     controller their attention lines go through and the I2C controllers
-    first; each device is brought up by a thread of its own. }
+    first (AMD's are ACPI devices, Intel's LPSS ones PCI functions);
+    each device is brought up by a thread of its own. }
   InitializeAmdGpioControllers;
+  InitializeIntelGpioControllers;
   InitializeDesignWareI2cControllers;
+  InitializeIntelLpssI2cControllers;
   InitializeI2cHidDevices;
   RegisterUsbStorageDriver;
   { Before the HID driver: a game pad's X and Y are no pointer. }

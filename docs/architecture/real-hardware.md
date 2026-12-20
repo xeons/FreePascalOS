@@ -313,7 +313,7 @@ without a word when the download is not there. Drivers load them with
 `Io.Firmware`'s `ReadFirmwareFile`.
 
 **Touchpads on I2C** (docs/architecture/touchpad.md). A laptop's
-touchpad on an AMD DesignWare I2C bus says how far it got in the boot
+touchpad on an AMD DesignWare or Intel LPSS I2C bus says how far it got in the boot
 log, step by step:
 
     [gpio] AMD GPIO controller \_SB.GPIO at 0xfed81500: 184 pins, interrupt 7 connected ...
@@ -327,6 +327,31 @@ log, step by step:
     [touchpad] ...: precision touchpad 110 x 69 mm, X 0-..., Y 0-..., report 3 with 2 fingers (5 contacts at most, hybrid reports), clickpad, confidence
     [touchpad] ...: input mode set to multi-touch (feature report N)
     [i2c-hid] input (N bytes): ...
+
+On an Intel laptop (the MSI Raider GE76 12UE: Alder Lake-P, an ELAN
+04F3:30AA on LPSS I2C #0, its line GPIO 332) the same steps read:
+
+    [gpio] Intel GPIO controller \_SB_.GPI0 (INTC1055, Tiger Lake-LP / Alder Lake-P): 4 communities, GPIO numbers 0-359, interrupt 14 connected
+    [gpio]   community 2 at 0x...: pads 171-259 in 5 groups, revision 0x..., pad registers at 0x... every 16 bytes
+    [i2c] Intel LPSS I2C 00:15.0 (8086:51e8, Alder Lake-P) at 0x4017200000: clock 133 MHz, ..., ACPI companion \_SB_.PC00.I2C0: registered ...
+    [i2c-hid] \_SB_.PC00.I2C0.TPD0 (MSNB0001): on \_SB.PC00.I2C0 at address 0x.., ... Hz
+    [i2c] Intel LPSS \_SB_.PC00.I2C0: D0 -> D0, resets 0x... -> 0x7, remap 0x4017200000, ...
+    [i2c] Intel LPSS 00:15.0: interrupt by its PCI line (_PRT)
+    [i2c] DesignWare controller \_SB_.PC00.I2C0 at 0x4017200000: version 0x..., clock 133 MHz, ..., interrupt N
+    [i2c-hid] ...: HID descriptor at 0x....: device 04f3:30aa ...
+    [gpio] GPIO 332 = GPP_E12 (pad 238, community 2 pad 67): level, active low; owner host, GPIO driver mode, unlocked
+    [gpio]   PADCFG0 0x... (mode 0, ...) -> PADCFG0 0x... (mode 0, level, inverted, ...), PADCFG1 0x...: connected
+    [i2c-hid] ...: attention on GPIO pin 332 (level)
+    [i2c-hid] ...: ELAN: not powered on again after the reset (Linux's i2c-hid quirk)
+    [i2c-hid] ...: the first attention interrupt came: the line works
+
+A missing piece says why: no `Intel LPSS I2C` line (the id is not in
+`Drivers.IntelLpssPlatforms`), `NO ACPI companion` (no `_ADR` match),
+`NOT usable` (the function reads all ones or is no I2C one), `GPIO ... is
+in no group`, `REFUSED: ... ACPI mode` or `... another agent owns the
+pad` (the touchpad is then polled every 10 ms), or `0 attention
+interrupts/s` in the ten-second line with reports coming (the line's
+interrupt does not arrive).
 
 The display server adds `touchpad 1: 110 x 69 mm, clickpad, ...` at the
 first frame. A line with FAILED says which step stopped and the I2C

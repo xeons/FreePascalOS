@@ -17,7 +17,8 @@
 }
 
 {
-  I2C buses: the controllers (Drivers.DesignWareI2c) and the devices on
+  I2C buses: the controllers (Drivers.DesignWareI2c: AMD's, and Intel's
+  LPSS ones through Drivers.IntelLpssI2c) and the devices on
   them, which an I2cSerialBus resource places: the controller's path,
   the device's address and the bus speed it wants.
 
@@ -40,7 +41,8 @@ uses
   Io.PlatformDevices;
 
 const
-  MaximumI2cBuses = 8;
+  { An Intel PCH has up to eight LPSS I2C functions. }
+  MaximumI2cBuses = 12;
   I2cStandardSpeed = 100000;
   I2cFastSpeed = 400000;
   I2cFastPlusSpeed = 1000000;

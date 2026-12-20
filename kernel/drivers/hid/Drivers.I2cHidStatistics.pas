@@ -23,13 +23,16 @@
 
     [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 99 polls/s, 120 reports/s, 0 failed,
       longest gap 14 ms, slowest read 2 ms, most reads in a poll 2,
-      processor 5
+      120 attention interrupts/s, processor 5
 
   polls: turns of the thread's loop (a polled device's period is 10 ms,
   so about 100); reports: inputs that carried one; the longest gap
   between two turns (a starved thread, or a timer that woke it late,
   shows here); the slowest read (an I2C transfer that waited); the most
-  reads one turn made (a device with a queue of reports). A gap over
+  reads one turn made (a device with a queue of reports); the attention
+  line's interrupts (0 with reports coming: the line's interrupt does
+  not arrive and the thread's 8 ms look finds them). The first
+  attention interrupt is said once too. A gap over
   100 ms or a read over 50 ms is logged at once as well, at most once a
   second (with how many such were not logged).
 
@@ -53,6 +56,9 @@ type
     MostReadsInTurn: LongWord;
     LastAlarm: QWord;
     AlarmsHeld: QWord;
+    { The attention count when the window began. }
+    AttentionsAtStart: QWord;
+    FirstAttentionSaid: Boolean;
   end;
 
 procedure ResetI2cHidStatistics(var Statistics: TI2cHidStatistics);
@@ -60,8 +66,9 @@ procedure ResetI2cHidStatistics(var Statistics: TI2cHidStatistics);
 procedure NoteI2cHidTurn(var Statistics: TI2cHidStatistics; Path: PChar);
 { A read took Nanoseconds; Report: it carried a report; Failed: it failed. }
 procedure NoteI2cHidRead(var Statistics: TI2cHidStatistics; Path: PChar; Nanoseconds: QWord; Report, Failed: Boolean);
-{ The turn made Reads reads; the summary is written when due. }
-procedure EndI2cHidTurn(var Statistics: TI2cHidStatistics; Path: PChar; Reads: LongWord);
+{ The turn made Reads reads; Attentions: the attention interrupts so far.
+  The summary is written when due. }
+procedure EndI2cHidTurn(var Statistics: TI2cHidStatistics; Path: PChar; Reads: LongWord; Attentions: QWord);
 
 implementation
 
@@ -154,11 +161,20 @@ begin
   Result := (Count * 1000 + Milliseconds div 2) div Milliseconds;
 end;
 
-procedure EndI2cHidTurn(var Statistics: TI2cHidStatistics; Path: PChar; Reads: LongWord);
+procedure EndI2cHidTurn(var Statistics: TI2cHidStatistics; Path: PChar; Reads: LongWord; Attentions: QWord);
 var
   Now: QWord;
   Window: QWord;
 begin
+  if (Attentions > 0) and not Statistics.FirstAttentionSaid then
+  begin
+    Statistics.FirstAttentionSaid := True;
+    DebugBeginMessage;
+    DebugWriteTag('i2c-hid');
+    DebugWrite(Path);
+    DebugWriteLine(': the first attention interrupt came: the line works');
+    DebugEndMessage;
+  end;
   if Reads > Statistics.MostReadsInTurn then
     Statistics.MostReadsInTurn := Reads;
   Now := UptimeMilliseconds;
@@ -185,12 +201,15 @@ begin
     DebugWriteDecimal(Statistics.SlowestRead);
     DebugWrite(' ms, most reads in a poll ');
     DebugWriteDecimal(Statistics.MostReadsInTurn);
-    DebugWrite(', processor ');
+    DebugWrite(', ');
+    DebugWriteDecimal(PerSecond(Attentions - Statistics.AttentionsAtStart, Window));
+    DebugWrite(' attention interrupts/s, processor ');
     DebugWriteDecimal(CurrentProcessorIndex);
     DebugWriteLine('');
     DebugEndMessage;
   end;
   Statistics.WindowStart := Now;
+  Statistics.AttentionsAtStart := Attentions;
   Statistics.Polls := 0;
   Statistics.Reports := 0;
   Statistics.Failures := 0;

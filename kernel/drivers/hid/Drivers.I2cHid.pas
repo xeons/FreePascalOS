@@ -176,7 +176,7 @@ begin
     CopyMemory(@Previous[0], @Hid^.Input[0], PreviousLength);
   end;
   RearmHidAttention(Hid);
-  EndI2cHidTurn(Statistics, @Hid^.Device^.Path[0], Reads);
+  EndI2cHidTurn(Statistics, @Hid^.Device^.Path[0], Reads, Hid^.AttentionCount);
 end;
 
 procedure RunI2cHidDevice(Context: Pointer);
@@ -263,7 +263,7 @@ begin
   Hid^.Bus := FindI2cBus(Device, @Connection^.Source[0]);
   if Hid^.Bus = nil then
   begin
-    Say(Hid, 'FAILED: its I2C controller has no driver (not an AMD DesignWare one?)');
+    Say(Hid, 'FAILED: its I2C controller has no driver (not an AMD DesignWare or Intel LPSS one?)');
     FreeKernelMemory(Hid);
     Exit;
   end;

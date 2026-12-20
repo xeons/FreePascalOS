@@ -1,6 +1,6 @@
 # Touchpads
 
-<!-- summary: laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD GPIO controller, DesignWare I2C masters, HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page -->
+<!-- summary: laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel GPIO controllers, DesignWare I2C masters (AMD ACPI ones, Intel LPSS PCI ones and their ACPI companions), HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -9,9 +9,13 @@ A laptop's touchpad is rarely on USB. On the Framework Laptop 16 (AMD
 Ryzen 7040, "Phoenix") it is a PixArt precision touchpad (HID 093A:0274,
 ACPI `PIXA3854`, compatible `PNP0C50`) on one of the chipset's
 DesignWare I2C controllers (`AMDI0010`), and it says it has input by
-pulling a GPIO pin of the AMD GPIO controller (`AMDI0030`) low. Each of
-those pieces is a driver of its own, and the kernel stops at *touch
-frames*: where every finger is, in hundredths of a millimetre. What the
+pulling a GPIO pin of the AMD GPIO controller (`AMDI0030`) low. On an
+Intel laptop (the MSI Raider GE76 12UE, Alder Lake-P) it is an ELAN
+touchpad (HID 04F3:30AA, ACPI `MSNB0001`, compatible `PNP0C50`, at
+`\_SB.PC00.I2C0.TPD0`) on the PCH's LPSS I2C controller #0 (PCI 00:15.0,
+8086:51E8), its line GPIO 332 of the Intel GPIO controller (`INTC1055`,
+`\_SB.GPI0`, interrupt 14). Each of those pieces is a driver of its
+own, and the kernel stops at *touch frames*: where every finger is, in hundredths of a millimetre. What the
 fingers mean - pointer motion, clicks, scrolling, gestures - is the
 display server's, by the user's settings.
 
@@ -19,7 +23,9 @@ display server's, by the user's settings.
 ACPI namespace           _CRS: I2cSerialBus (bus path, address, speed), GpioInt (controller path, pin)
   Io.PlatformDevices     binds drivers by _HID/_CID
   Drivers.AmdGpio        AMDI0030: pins, trigger, debounce, the shared interrupt
+  Drivers.IntelGpio      INT34C5, INTC1055, INTC105E, INTC1083: communities, pads, the shared interrupt
   Drivers.DesignWareI2c  AMDI0010: the bus (timing, FIFOs, transfers)
+  Drivers.IntelLpssI2c   Intel LPSS PCI functions: reset, clock, ACPI companion, then DesignWare
   Drivers.I2cHid         PNP0C50: a thread per device
     Drivers.HidDigitizer, Drivers.TouchpadFrames   reports into frames
     Drivers.Touchpad     frames as input events (InputEventTouchContact/Frame)
@@ -92,6 +98,57 @@ connected is masked (and counted) so it cannot storm. `GpioLineIsAsserted`
 reads a pin's level, so a driver can tell whether its device still
 wants attention.
 
+## Intel GPIO
+
+`kernel/drivers/gpio/Drivers.IntelGpio.pas` (ids `INT34C5`, `INTC1055`:
+Tiger Lake-LP, Alder Lake-P, Raptor Lake-P; `INTC105E`, `INTC1083`:
+Meteor Lake-P), the layout in `Drivers.IntelGpioLayout.pas`, the pad
+configuration bits in `Drivers.IntelGpioPads.pas` (both host-tested),
+the boot log's lines in `Drivers.IntelGpioReports.pas`. Behaviour after
+Linux's pinctrl-intel; the layout tables are the hardware facts
+pinctrl-tigerlake and pinctrl-meteorlake list (Linux binds `INTC1055`
+to Tiger Lake-LP's data: Alder Lake-P's pads are laid out the same).
+
+**Communities and groups.** The controller is a few communities, one
+`_CRS` memory range each, in order (four on Alder Lake-P, five on Meteor
+Lake-P). A community has pad groups of up to 32 pads (`GPP_B`, `GPP_E`,
+...); per group a host software ownership register (`HOSTSW_OWN`: set,
+the GPIO driver owns the pad; clear, ACPI does and the pad's interrupt
+status never sets), interrupt status (`GPI_IS`, write 1 to clear) and
+enable (`GPI_IE`), two lock registers (`PADCFGLOCK`, `PADCFGLOCKTX`), and
+pad ownership registers of four bits a pad (`PAD_OWN`, 0 the host). A
+pad's `PADCFG0` and `PADCFG1` are at the community's `PADBAR` (register
+0x0C) plus its number in the community times 16 (revision 0x92 and on:
+four registers a pad) or 8.
+
+**ACPI numbers.** A GpioInt's pin is a GPIO number: every numbered group
+starts at its own multiple of 32, whatever its size (JTAG, SPI and
+HVCMOS have none). The GE76's touchpad line, 332, is `GPP_E` (base 320)
+pad 12: pad 238 of the controller, pad 67 of its third community;
+`PAD_OWN` 0x44 (nibble 4), `HOSTSW_OWN` 0xBC, `PADCFGLOCK` 0x98,
+`GPI_IS` 0x10C, `GPI_IE` 0x12C, bit 12.
+
+**Binding** maps the communities (all ones: not there), reads each one's
+revision and `PADBAR`, disables every group's interrupts and clears
+their status (as Linux does), and connects the controller's interrupt.
+**Connecting a pad** refuses one another agent owns or in ACPI mode (as
+Linux refuses it), makes `PADCFG0` an interrupt line - GPIO mode, input
+on, output off, no direct I/O APIC/SCI/SMI/NMI routes, level or edge
+(both edges if asked), `RXINV` for an active-low line - unless the
+firmware locked the pad (then it is used as it is and the log says
+whether it matches), clears its status and sets its enable bit. The
+log line says the pad (`GPIO 332 = GPP_E12 (pad 238, community 2 pad
+67)`), the trigger, the owner, driver or ACPI mode, the locks, and
+`PADCFG0` before and after decoded (mode, event, inverted, routed,
+level), with `PADCFG1`. Debounce (`PADCFG2`) is not set.
+
+**The interrupt** reads every group's status and enable; a pending
+enabled pad of a connected line has its status cleared and, if level
+triggered, its enable cleared until the driver has served the device
+(`UnmaskGpioLine`: status cleared, then enabled, as Linux unmasks); a
+pending pad nobody connected is disabled and counted. Handlers run
+after the lock. A pad's level is `PADCFG0`'s RX state (before `RXINV`).
+
 ## DesignWare I2C
 
 `kernel/drivers/i2c/Drivers.DesignWareI2c.pas` (ids `AMDI0010`,
@@ -112,7 +169,46 @@ high and low counts come from the firmware's `SSCN`, `FMCN` and `FPCN`
 methods when it has them, else are computed for the bus speed (standard
 100 kHz: 4.0/4.7 µs; fast 400 kHz: 0.6/1.3 µs; fast-plus 1 MHz:
 0.26/0.5 µs; 300 ns fall time): at 150 MHz 642/749, 132/239 and 81/119.
-The SDA hold is the firmware's, else 300 ns.
+The SDA hold is the firmware's, else 300 ns (the receive hold made at
+least 1, as Linux does).
+
+**Intel LPSS** (`kernel/drivers/i2c/Drivers.IntelLpssI2c.pas`, the ids
+and platform facts in `Drivers.IntelLpssPlatforms.pas`, host-tested).
+Intel's I2C controllers are PCI functions ("Serial IO": Tiger Lake,
+Ice Lake, Comet/Cannon Lake, Jasper and Elkhart Lake, Alder Lake P/M/S,
+Raptor Lake-S, Meteor Lake-P, Arrow Lake-H, Lunar and Panther Lake);
+BAR0 holds the DesignWare registers at 0 and the LPSS private registers
+at 0x200 (`RESETS` 0x204, LTR 0x210/0x214, `REMAP_ADDR` 0x240, `CAPS`
+0x2FC). The input clock and line timings are Linux's intel-lpss-pci
+platform data: Alder Lake-P and the other Broxton-class PCHs 133 MHz,
+SDA hold 42 ns, SDA fall 171 ns, SCL fall 208 ns (HCNT takes the SDA
+fall, LCNT the SCL fall: fast mode 100/200); Tiger Lake-LP 120 MHz,
+hold 230 ns; Cannon/Comet Lake 216 MHz; Elkhart, Lunar and Panther Lake
+100 MHz. The firmware's `SSCN`/`FMCN`/`FPCN` on the companion come first,
+as on AMD; the SDA hold is the firmware's, else the platform's, else the
+controller's (receive hold at least 1, as Linux).
+
+*The ACPI companion.* A device's I2cSerialBus names the controller's
+ACPI node (`\_SB.PC00.I2C0`), which has no `_HID`: it is the device
+under the root bridge whose `_ADR` is the function's device and
+function (0x00150000 for 00:15.0; `Firmware.AcpiPciAddress`,
+`Io.AcpiPciDevices`). The driver adds a platform device for it whose
+interrupt is the PCI function's (MSI-X or MSI if it has them, else its
+line through `_PRT`: pin B, GSI 27 on the GE76) through the platform
+device's interrupt connect routine, and registers the controller on it
+(`RegisterDesignWareController`).
+
+*Set up when first used*: after the companion's `_PS0`, the prepare hook
+puts the function in D0, turns memory decoding and bus mastering on,
+holds it and its DMA engine in reset and lets them out (`RESETS` 0 then
+7), and writes the BAR's address to `REMAP_ADDR` (as intel-lpss does);
+the I2C function's clock divider is left alone. Then the DesignWare
+setup proper. Logged:
+
+    [i2c] Intel LPSS I2C 00:15.0 (8086:51e8, Alder Lake-P) at 0x4017200000: clock 133 MHz, SDA hold 42 ns,
+      falls SDA 171 SCL 208 ns, D0, capabilities 0x..., interrupt pin 2, ACPI companion \_SB_.PC00.I2C0: registered ...
+    [i2c] Intel LPSS \_SB_.PC00.I2C0: D0 -> D0, resets 0x7 -> 0x7, remap 0x4017200000, clock register 0x..., LTR ...
+    [i2c] DesignWare controller \_SB_.PC00.I2C0 at 0x4017200000: version 0x..., clock 133 MHz, FIFOs 64/64, ...
 
 **A transfer** (`TransferOnDesignWare`) is a write, a read, or a write
 then a read with a repeated start: the controller is disabled, given
@@ -164,12 +260,16 @@ behind the finger and jumping when the device drops what it cannot keep.
 which the device sent reports, one line in the kernel's log:
 
     [i2c-hid] \_SB_.I2CD.TPAD: 10 s: 99 polls/s, 130 reports/s, 0 failed,
-      longest gap 14 ms, slowest read 2 ms, most reads in a poll 3, processor 5
+      longest gap 14 ms, slowest read 2 ms, most reads in a poll 3,
+      130 attention interrupts/s, processor 5
 
 (polls: the thread's turns; the longest gap between two turns: a thread
 starved or woken late; the slowest read: a transfer that waited, a polled
 controller sleeping between looks; the most reads in a turn: a device
-with a queue). A gap over 100 ms or a read over 50 ms is logged at once
+with a queue; the attention interrupts: 0 while reports come means the
+line's interrupt does not arrive and the 8 ms look finds the reports).
+The first attention interrupt is logged once (`the first attention
+interrupt came: the line works`). A gap over 100 ms or a read over 50 ms is logged at once
 (`[i2c-hid] PATH: slow: ...`, at most once a second, with how many more
 were not). With the display server's lines (display.md, "How the server
 keeps up") a slow or jumpy pointer on a laptop can be placed: the device
@@ -193,7 +293,9 @@ report has fingers (logical collections with Tip Switch, Contact
 Identifier, X and Y; optionally Confidence, Width, Height, Pressure),
 Contact Count, Scan Time and buttons; its features Contact Count
 Maximum, Pad Type, and, in the Device Configuration collection, Input
-Mode, Surface Switch and Button Switch, and Latency Mode. The pad's size
+Mode, Surface Switch and Button Switch, and Latency Mode (the first
+Input Mode only: some ELAN pads declare two and ignore the second, which
+Linux's hid-multitouch skips too). The pad's size
 is the X and Y physical ranges (centimetres or inches with the unit
 exponent), else 10 units a millimetre is assumed (and logged). Anything
 else with a pointer collection goes to the USB pointer driver
@@ -204,7 +306,11 @@ Count Maximum and Pad Type are read (GET_REPORT feature), then Input
 Mode is set to 3 (multi-touch) and Surface and Button switches to 1, as
 Windows does. Linux's hid-multitouch knows the Framework's touchpad as
 an ordinary precision touchpad ("Win8" class); i2c-hid has no quirk for
-it.
+it. ELAN devices (vendor 04F3, every product: the GE76's 30AA) have
+i2c-hid's quirks: no SET_POWER on after the reset (it breaks them;
+`HidI2cPowerOnAfterReset`), and a line that fires with nothing to read
+(an all-ones length, already nothing here); hid-multitouch has no class
+of its own for 30AA (an ordinary "Win8" pad).
 
 **Frames** (`Drivers.TouchpadFrames`, host-tested). A report carries
 some fingers; Contact Count says how many the whole frame has. *Parallel*
@@ -327,9 +433,14 @@ table.
   PixArt-like hybrid one read into layouts and features, their reports
   into frames (lifts, vanished contacts, hybrid frames, a frame cut
   short), the AMD pin bits and the DesignWare counts;
+- `make intel-touchpad-test`: the LPSS platforms (51E8: 133 MHz, 42 /
+  171 / 208 ns) and their DesignWare counts, FMCN-style packages and the
+  SDA hold register; the Alder Lake-P and Meteor Lake-P layouts (GPIO
+  332 to `GPP_E12`, pad 238, every register offset and bit); interrupt
+  `PADCFG0` values; the companion's `_ADR`; ELAN's quirk;
 - `make touchpad-gesture-test`: the engine (above);
 - `make acpi-device-test`: the connection resources and `_DSM`.
 
-QEMU has no DesignWare I2C or AMD GPIO; the drivers only find nothing
-there. On a real laptop the boot log is the feedback: see
+QEMU has no DesignWare I2C, LPSS, AMD or Intel GPIO; the drivers only
+find nothing there. On a real laptop the boot log is the feedback: see
 [Trying drivers on a real PC](real-hardware.md).

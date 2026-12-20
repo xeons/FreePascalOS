@@ -230,7 +230,9 @@ begin
     if Waited >= Deadline then
       Say(Hid, 'the device did not say its reset finished within a second; going on');
   end;
-  if not SetHidPower(Hid, HidI2cPowerOn) then
+  if not HidI2cPowerOnAfterReset(Hid^.Descriptor.VendorId) then
+    Say(Hid, 'ELAN: not powered on again after the reset (Linux''s i2c-hid quirk)')
+  else if not SetHidPower(Hid, HidI2cPowerOn) then
     SayFailure(Hid, 'power on after the reset');
 end;
 

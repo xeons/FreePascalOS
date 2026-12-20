@@ -56,12 +56,26 @@ uses
 
 type
   PDesignWareI2c = ^TDesignWareI2c;
+  { Run before the controller is set up (after the companion's _PS0):
+    what the platform around the controller needs first (Intel LPSS:
+    out of reset). False: the controller cannot be used. }
+  TDesignWarePlatformPrepare = function(Controller: PDesignWareI2c): Boolean;
+
   TDesignWareI2c = record
     Bus: TI2cBus;
+    { The ACPI device the controller is (AMD), or its PCI function's ACPI
+      companion (Intel LPSS). }
     Device: PPlatformDevice;
     Registers: PByte;
     PhysicalStart: QWord;
     ClockKilohertz: LongWord;
+    { The platform's line timing (0: the defaults): SDA hold, SDA and SCL
+      fall times, in nanoseconds. }
+    SdaHoldNanoseconds: LongWord;
+    SdaFallNanoseconds: LongWord;
+    SclFallNanoseconds: LongWord;
+    PreparePlatform: TDesignWarePlatformPrepare;
+    PlatformContext: Pointer;
     TransmitDepth: LongWord;
     ReceiveDepth: LongWord;
     Timing: TDesignWareTiming;
