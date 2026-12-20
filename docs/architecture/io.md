@@ -160,7 +160,14 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    gone, its slot disabled, and taken away by the port watcher (its
    drivers told) until it is unplugged. A halted bulk endpoint is reset
    at once and the transfer reports a stall (`UsbTransferStalled`); the
-   class driver clears the device's side (`UsbClearEndpointHalt`). A
+   class driver clears the device's side (`UsbClearEndpointHalt`, which
+   also starts the controller's side of a bulk endpoint afresh: Stop
+   Endpoint, then Configure Endpoint dropping and adding it, as Linux's
+   `usb_reset_endpoint`, so both sides' sequence numbers or data toggles
+   agree after a halt is cleared that was not a stall's). A class driver
+   whose device stopped answering can have it reset on its port and set
+   up again in place (`UsbResetDevice`: old slot disabled, then as after
+   waking, without its resume handlers); one that cannot be is failed. A
    command that times out is aborted (Command Abort; a controller whose
    ring does not stop is given up). A device that fails to enumerate
    gives its slot back (Disable Slot) and its memory, once the controller
@@ -176,29 +183,55 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    SYNCHRONIZE CACHE(10). Each device becomes a disk of the `usb-storage`
    driver, whose requests run in the caller's thread, marked removable
    (read-only if MODE SENSE's header has write protect set). Unplugged,
-   its requests fail and its removal is announced (below). Errors are
-   recovered from as Bulk-Only Transport says: a stalled data stage is
-   cleared and the status still read, a stalled status read cleared and
-   tried once more, anything else (a failed or timed out command or
-   status, a status that is not valid: not one, not this command's, a
-   residue larger than asked, a phase error) gets reset recovery
-   (Bulk-Only Mass Storage Reset, both halts cleared). Reads and writes
-   must move all their data; INQUIRY, REQUEST SENSE, MODE SENSE and READ
-   CAPACITY may answer short. Getting ready follows Linux's sd: a unit
-   attention is asked again at once, "becoming ready" waited for (10 s
-   at most), "initializing command required" answered with START STOP
-   UNIT, no medium ends the wait; a probe stops at the first timeout. The
-   capacity must give a power of two block size from 512 to 4096 bytes;
-   a last block of FFFFFFFFh has READ CAPACITY(16) asked, and blocks past
-   2^32 are read and written with the 16-byte commands. Only logical
+   its requests fail and its removal is announced (below). The transport
+   (`Drivers.UsbStorageTransport`, its decisions in
+   `Drivers.UsbStorageStatus`, host tested) has every stage under the
+   xHCI driver's 5 s deadline: a stalled data stage is cleared and the
+   status still read, a stalled status read cleared and tried once more;
+   a status is used only if all of it came, with its signature, this
+   command's tag, a residue no larger than asked and status 0 or 1. A
+   try whose transport failed (a stage that timed out or failed, a
+   status that may not be used) is logged (command, length, tag, stage,
+   what happened) and recovered from as Linux climbs, the command sent
+   again whole each time: Bulk-Only reset recovery (class reset, both
+   halts cleared), then (or if that fails) the device reset on its port
+   in place, then the command fails (three tries); a device that fails
+   two commands that way in a row is given up until replugged. So a
+   write counts as done only when the status of that very try says so,
+   and one cut short by a reset is sent again whole to the same blocks.
+   A failed command has its sense read at once (REQUEST SENSE, as Linux's
+   usb-storage); a unit attention or aborted command is sent again (three
+   times at most). Commands over a second, and each bring-up step that
+   fails or takes over a second (endpoints, TEST UNIT READY wait,
+   capacity, INQUIRY, MODE SENSE, partitions and volumes), are logged
+   with their time. Reads and writes must move all their data; INQUIRY,
+   REQUEST SENSE, MODE SENSE and READ CAPACITY may answer short. Getting
+   ready follows Linux's sd: a unit attention is asked again at once,
+   "becoming ready" waited for (10 s at most, by the clock),
+   "initializing command required" answered with START STOP UNIT, no
+   medium ends the wait, and so does a device that does not answer even
+   after resets. The capacity must give a power of two block size from
+   512 to 4096 bytes; a last block of FFFFFFFFh has READ CAPACITY(16)
+   asked, and blocks past 2^32 are read and written with the 16-byte commands. Only logical
    unit 0 is used, and UAS sticks through their Bulk-Only setting 0. The tests attach a USB stick holding a copy of the
    exFAT test partition, and the input test plugs a second one in and
-   out while the system runs.
+   out while the system runs. `make usb-storage-recovery-test`
+   (`scripts/test-usb-storage-recovery.py`) starts from a system stick
+   behind a hub whose first two READ statuses are dropped (kernel option
+   `usbstoragefaults=2`) and whose primary GPT entries are overwritten:
+   the log must show the reset recovery, the device reset in place and
+   the backup GPT, and the system must start from the stick and write
+   to it.
 
    SD cards (`Drivers.Sdhci`, see "SD cards" below) come last, so the
    other disks keep their names.
 4. **Partitions** (`Io.Partitions`) are read from GPT (with CRC checks) or
    MBR (including logical partitions) and registered as `disk1p2` etc. A
+   GPT whose primary header or entries do not check out gives way to its
+   backup (at the block the primary header names, else the last block),
+   as UEFI and Linux do; an entry array with a bad checksum is read a
+   second time first, and the log says whether the disk returned wrong
+   data once, the same damaged entries, or other data again. A
    partition device forwards requests to its disk with an offset.
 5. **Device objects** for every disk and partition (`Drivers.DiskDevices`,
    see below).

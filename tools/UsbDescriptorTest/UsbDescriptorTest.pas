@@ -58,7 +58,8 @@ uses
   UsbDescriptorFuzzTests,
   XhciBookkeepingTests,
   UsbHubTests,
-  UsbQmkKeyboardTests;
+  UsbQmkKeyboardTests,
+  UsbStorageStatusTests;
 
 const
   { HID specification, appendix E.6: the boot keyboard (63 bytes). }
@@ -477,6 +478,7 @@ begin
   FuzzReportDescriptor(@BootMouseReportDescriptor[0], Length(BootMouseReportDescriptor));
   TestXhciBookkeeping;
   TestUsbHubs;
+  TestUsbStorageStatus;
   if Failures > 0 then
   begin
     WriteLn('USB DESCRIPTOR TEST FAILED: ', Failures, ' checks');

@@ -799,6 +799,7 @@ test: touchpad-test touchpad-gesture-test docs-check unicode-test kernel-crypto-
 	scripts/test-topology.sh $(ESP_DIRECTORY)
 	scripts/test-input.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-usb-hubs.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-usb-storage-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-keyboard-layouts.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-clock-sources.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -851,6 +852,13 @@ wireless-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: usb-hub-qemu-test
 usb-hub-qemu-test: esp $(TEST_DISK) $(SYSTEM_DISK)
 	scripts/test-usb-hubs.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# A system stick behind a hub that loses its first two statuses (Bulk-Only
+# reset recovery, then a reset of the device in place) and whose primary
+# GPT entries are damaged (the backup used); also run by make test.
+.PHONY: usb-storage-recovery-test
+usb-storage-recovery-test: esp $(SYSTEM_DISK)
+	scripts/test-usb-storage-recovery.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The log service as the system starts it (text mode): the boot's kernel
 # lines, the services' output, Security, a record written kept across a
@@ -1464,7 +1472,8 @@ hdmi-audio-test: $(HDMI_AUDIO_TEST)
 # ring and transfer bookkeeping (Drivers.XhciTrbs, Drivers.XhciTransfers);
 # hubs: route strings, translators, hub descriptors and port status
 # (Drivers.UsbTopology, Drivers.UsbHubDescriptors), the controller's
-# supported protocols (Drivers.XhciProtocols).
+# supported protocols (Drivers.XhciProtocols), USB mass storage's status
+# checks and recovery ladder (Drivers.UsbStorageStatus).
 USB_DESCRIPTOR_TEST := build/tools/UsbDescriptorTest
 # The host's runtime units (Runtime.Atomic: barriers) for host tests of
 # kernel code that uses them.
@@ -1475,8 +1484,8 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.XhciTransfers.pas kernel/drivers/usb/Drivers.UsbTopology.pas \
 		kernel/drivers/usb/Drivers.UsbHubDescriptors.pas kernel/drivers/usb/Drivers.XhciProtocols.pas \
 		kernel/drivers/usb/Drivers.XhciContexts.pas kernel/drivers/usb/Drivers.XhciPortStatus.pas \
-		kernel/drivers/usb/Drivers.HidControlReports.pas shared/Abi.SystemCalls.inc \
-		shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
+		kernel/drivers/usb/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
+		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
 	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
