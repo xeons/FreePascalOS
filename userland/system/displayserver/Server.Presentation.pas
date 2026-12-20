@@ -19,15 +19,31 @@
 {
   Presenting: putting what changed in a back buffer on the screen.
 
-  Only the damaged rectangles are copied from the back buffer to the
-  framebuffer (swapping red and blue for a display that keeps red in the
-  low byte). The back buffer never holds the pointer: where the server
-  draws it (a display without a cursor of its own, Server.PointerPresenting)
-  its image is blended over the back buffer's pixels on the way, so
-  moving it is presenting its old and new places again, with nothing
-  composed. A display that needs flushing (virtio-gpu) is then told the
-  rectangles copied (their bounding rectangle when there are many), so
-  the device copies only those to the host.
+  The framebuffer is written in one place only, PresentScreens, once a
+  frame is complete: everything composed since the last frame (the
+  damage, the pixels a window move copied, the pointer's old and new
+  places) is collected per screen (MarkForPresenting, Unpresented) and
+  copied from the back buffer in one pass. So the screen never shows a
+  stage of composing (the desktop filled and the windows not yet drawn
+  over it, a moved window at both places), and no pixel is written
+  twice in a frame. The pass goes down the screen a line at a time,
+  every rectangle's span on that line, as the display scans it out,
+  which keeps a tear (the device showing a frame while it is written:
+  the firmware's framebuffer has no page flipping) to one line at most;
+  it never reads the framebuffer (video memory, mapped write-combined,
+  is slow to read). Red and blue are swapped on the way for a display
+  that keeps red in the low byte.
+
+  The back buffer never holds the pointer: where the server draws it (a
+  display without a cursor of its own, Server.PointerPresenting) its
+  image is blended over the back buffer's pixels as they are copied,
+  in the same pass, so it is never taken off and put back. A display
+  that needs flushing (virtio-gpu) is then told the rectangles copied
+  (their bounding rectangle when there are many), so the device copies
+  only those to the host.
+
+  When checking (displayserver --check-presents, Server.PresentChecks)
+  every pass is counted and timed.
 }
 unit Server.Presentation;
 
@@ -42,12 +58,15 @@ uses
   Drawing.Surfaces,
   Server.Screen;
 
-{ Copies the part of Region (desktop pixels) on Screen to its display,
-  with the server's pointer over it, and flushes it. }
-procedure PresentScreenRegion(Screen: PScreen; const Region: TRegion);
+{ Region (desktop pixels) is right in the back buffers and goes to the
+  screens it is on with the next PresentScreens. }
+procedure MarkForPresenting(const Region: TRegion);
+procedure MarkRectangleForPresenting(const Rectangle: TRectangle);
+{ Puts what is marked on every screen, one pass each, and flushes it. }
+procedure PresentScreens;
 { Draws the pointer on Screen with Image at Place (desktop pixels), or
-  takes it off when Place is empty; the old and new places are presented
-  again. }
+  takes it off when Place is empty; the old and new places are marked
+  for presenting. }
 procedure SetSoftwareCursor(Screen: PScreen; const Image: TSurface; const Place: TRectangle);
 procedure RemoveSoftwareCursor(Screen: PScreen);
 
@@ -55,8 +74,10 @@ implementation
 
 uses
   Abi.SystemCalls,
+  Sys.Kernel,
   Sys.Display,
-  Drawing.Colors;
+  Drawing.Colors,
+  Server.PresentChecks;
 
 const
   { More rectangles than this are flushed as the one around them. }
@@ -72,71 +93,118 @@ begin
   Result := PLongWord(PByte(Screen^.Device.Pixels) + PtrUInt(Y) * Screen^.Device.Pitch);
 end;
 
-procedure CopyRows(Screen: PScreen; const Visible: TRectangle);
+{ Back buffer pixels Left to Right - 1 of a line to the framebuffer's. }
+procedure CopySpan(Screen: PScreen; Source, Target: PLongWord; Left, Right: LongInt);
 var
-  Y: LongInt;
   X: LongInt;
-  Source: PLongWord;
-  Target: PLongWord;
 begin
-  for Y := Visible.Top to Visible.Bottom - 1 do
-  begin
-    Source := SurfaceLine(Screen^.BackBuffer, Y);
-    Target := FramebufferLine(Screen, Y);
-    if Screen^.Device.Format = DisplayFormatBlueGreenRed then
-      Move(Source[Visible.Left], Target[Visible.Left], RectangleWidth(Visible) * SizeOf(LongWord))
-    else
-      for X := Visible.Left to Visible.Right - 1 do
-        Target[X] := SwapRedAndBlue(Source[X]);
-  end;
+  if Right <= Left then
+    Exit;
+  if Screen^.Device.Format = DisplayFormatBlueGreenRed then
+    Move(Source[Left], Target[Left], (Right - Left) * SizeOf(LongWord))
+  else
+    for X := Left to Right - 1 do
+      Target[X] := SwapRedAndBlue(Source[X]);
 end;
 
-{ The pointer over the back buffer's pixels, where Visible (the screen's
-  pixels) meets it. }
-procedure BlendCursor(Screen: PScreen; const Visible: TRectangle);
+{ The same with the pointer's image line Image (whose first pixel is at
+  ImageLeft) blended over them. }
+procedure BlendSpan(Screen: PScreen; Source, Target, Image: PLongWord; ImageLeft, Left, Right: LongInt);
 var
-  Place: TRectangle;
-  Common: TRectangle;
-  Y: LongInt;
   X: LongInt;
-  Back: PLongWord;
-  Image: PLongWord;
-  Target: PLongWord;
   Pixel: LongWord;
 begin
-  if RectangleIsEmpty(Screen^.SoftwareCursorPlace) or (Screen^.SoftwareCursorImage.Pixels = nil) then
-    Exit;
-  Place := OffsetRectangle(Screen^.SoftwareCursorPlace, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
-  if not IntersectRectangles(Place, Visible, Common) then
-    Exit;
-  for Y := Common.Top to Common.Bottom - 1 do
+  for X := Left to Right - 1 do
   begin
-    Back := SurfaceLine(Screen^.BackBuffer, Y);
-    Image := SurfaceLine(Screen^.SoftwareCursorImage, Y - Place.Top);
-    Target := FramebufferLine(Screen, Y);
-    for X := Common.Left to Common.Right - 1 do
-    begin
-      if (Image[X - Place.Left] shr 24) = 0 then
-        Continue;
-      Pixel := BlendColors(Back[X], Image[X - Place.Left]);
-      if Screen^.Device.Format = DisplayFormatBlueGreenRed then
-        Target[X] := Pixel
-      else
-        Target[X] := SwapRedAndBlue(Pixel);
-    end;
+    Pixel := BlendColors(Source[X], Image[X - ImageLeft]);
+    if Screen^.Device.Format = DisplayFormatBlueGreenRed then
+      Target[X] := Pixel
+    else
+      Target[X] := SwapRedAndBlue(Pixel);
   end;
 end;
 
-{ Presents Rectangle (desktop pixels); Visible is what of it is on the
-  screen, in its pixels. False if nothing is. }
-function PresentRectangle(Screen: PScreen; const Rectangle: TRectangle; out Visible: TRectangle): Boolean;
+{ Line Y's pixels Left to Right - 1 (the screen's pixels), with the
+  pointer (Cursor: its place on the screen, empty if it is not drawn
+  there) over them. }
+procedure PresentSpan(Screen: PScreen; const Cursor: TRectangle; Y, Left, Right: LongInt);
+var
+  Source: PLongWord;
+  Target: PLongWord;
+  CursorLeft: LongInt;
+  CursorRight: LongInt;
 begin
-  Result := IntersectRectangles(Rectangle, Screen^.Bounds, Visible);
-  if not Result then
+  Source := SurfaceLine(Screen^.BackBuffer, Y);
+  Target := FramebufferLine(Screen, Y);
+  if (Y < Cursor.Top) or (Y >= Cursor.Bottom) or (Cursor.Right <= Left) or (Cursor.Left >= Right) then
+  begin
+    CopySpan(Screen, Source, Target, Left, Right);
     Exit;
-  Visible := OffsetRectangle(Visible, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
-  CopyRows(Screen, Visible);
-  BlendCursor(Screen, Visible);
+  end;
+  if Cursor.Left > Left then
+    CursorLeft := Cursor.Left
+  else
+    CursorLeft := Left;
+  if Cursor.Right < Right then
+    CursorRight := Cursor.Right
+  else
+    CursorRight := Right;
+  CopySpan(Screen, Source, Target, Left, CursorLeft);
+  BlendSpan(Screen, Source, Target, SurfaceLine(Screen^.SoftwareCursorImage, Y - Cursor.Top), Cursor.Left,
+    CursorLeft, CursorRight);
+  CopySpan(Screen, Source, Target, CursorRight, Right);
+end;
+
+{ The pointer's place on Screen in its pixels; empty if it is not drawn
+  there. }
+function CursorOnScreen(Screen: PScreen): TRectangle;
+begin
+  if RectangleIsEmpty(Screen^.SoftwareCursorPlace) or (Screen^.SoftwareCursorImage.Pixels = nil) then
+    Exit(MakeRectangle(0, 0, 0, 0));
+  Result := OffsetRectangle(Screen^.SoftwareCursorPlace, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
+end;
+
+{ Region's rectangles ordered by their tops. }
+procedure SortByTop(var Region: TRegion);
+var
+  Index: LongInt;
+  Place: LongInt;
+  Rectangle: TRectangle;
+begin
+  for Index := 1 to Region.Count - 1 do
+  begin
+    Rectangle := Region.Rectangles[Index];
+    Place := Index;
+    while (Place > 0) and (Region.Rectangles[Place - 1].Top > Rectangle.Top) do
+    begin
+      Region.Rectangles[Place] := Region.Rectangles[Place - 1];
+      Dec(Place);
+    end;
+    Region.Rectangles[Place] := Rectangle;
+  end;
+end;
+
+{ Every line of Region (the screen's pixels, ordered by tops) from the
+  top down, each rectangle's span on it from the left. }
+procedure CopyLines(Screen: PScreen; const Region: TRegion);
+var
+  Cursor: TRectangle;
+  Bounds: TRectangle;
+  Y: LongInt;
+  Index: LongInt;
+  Rectangle: TRectangle;
+begin
+  Cursor := CursorOnScreen(Screen);
+  Bounds := RegionBounds(Region);
+  for Y := Bounds.Top to Bounds.Bottom - 1 do
+    for Index := 0 to Region.Count - 1 do
+    begin
+      Rectangle := Region.Rectangles[Index];
+      if Rectangle.Top > Y then
+        Break;
+      if Rectangle.Bottom > Y then
+        PresentSpan(Screen, Cursor, Y, Rectangle.Left, Rectangle.Right);
+    end;
 end;
 
 procedure Flush(Screen: PScreen; const Rectangle: TRectangle);
@@ -144,31 +212,71 @@ begin
   FlushDisplay(Screen^.Device, Rectangle.Left, Rectangle.Top, RectangleWidth(Rectangle), RectangleHeight(Rectangle));
 end;
 
-procedure PresentScreenRegion(Screen: PScreen; const Region: TRegion);
+procedure FlushRegion(Screen: PScreen; const Region: TRegion);
 var
   Index: LongInt;
-  Visible: TRectangle;
-  Around: TRectangle;
-  AnyVisible: Boolean;
-  FlushEach: Boolean;
 begin
-  FlushEach := DisplayNeedsFlush(Screen^.Device) and (Region.Count <= MaximumFlushedRectangles);
-  AnyVisible := False;
-  Around := MakeRectangle(0, 0, 0, 0);
-  for Index := 0 to Region.Count - 1 do
+  if not DisplayNeedsFlush(Screen^.Device) then
+    Exit;
+  if Region.Count > MaximumFlushedRectangles then
   begin
-    if not PresentRectangle(Screen, Region.Rectangles[Index], Visible) then
-      Continue;
-    if FlushEach then
-      Flush(Screen, Visible)
-    else if AnyVisible then
-      Around := BoundingRectangle(Around, Visible)
-    else
-      Around := Visible;
-    AnyVisible := True;
+    Flush(Screen, RegionBounds(Region));
+    Exit;
   end;
-  if AnyVisible and not FlushEach and DisplayNeedsFlush(Screen^.Device) then
-    Flush(Screen, Around);
+  for Index := 0 to Region.Count - 1 do
+    Flush(Screen, Region.Rectangles[Index]);
+end;
+
+procedure PresentScreen(Screen: PScreen);
+var
+  Region: TRegion;
+  Started: Int64;
+begin
+  if RegionIsEmpty(Screen^.Unpresented) then
+    Exit;
+  CopyRegion(Screen^.Unpresented, Region);
+  ClearRegion(Screen^.Unpresented);
+  IntersectRegionWithRectangle(Region, Screen^.Bounds);
+  if RegionIsEmpty(Region) then
+    Exit;
+  OffsetRegion(Region, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
+  SortByTop(Region);
+  Started := 0;
+  if CheckingPresents then
+    Started := KernelGetTime(TimeUptimeNanoseconds);
+  CopyLines(Screen, Region);
+  if CheckingPresents then
+    NotePresentPass(Screen^.Number, RegionArea(Region), KernelGetTime(TimeUptimeNanoseconds) - Started);
+  FlushRegion(Screen, Region);
+end;
+
+procedure MarkForPresenting(const Region: TRegion);
+var
+  Index: LongInt;
+  OnScreen: TRegion;
+begin
+  for Index := 0 to ScreenCount - 1 do
+  begin
+    CopyRegion(Region, OnScreen);
+    IntersectRegionWithRectangle(OnScreen, Screens[Index].Bounds);
+    AddRegionToRegion(Screens[Index].Unpresented, OnScreen);
+  end;
+end;
+
+procedure MarkRectangleForPresenting(const Rectangle: TRectangle);
+var
+  Region: TRegion;
+begin
+  SetRegionToRectangle(Region, Rectangle);
+  MarkForPresenting(Region);
+end;
+
+procedure PresentScreens;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to ScreenCount - 1 do
+    PresentScreen(@Screens[Index]);
 end;
 
 function SameSurface(const First, Second: TSurface): Boolean;
@@ -184,19 +292,17 @@ end;
 
 procedure SetSoftwareCursor(Screen: PScreen; const Image: TSurface; const Place: TRectangle);
 var
-  Changed: TRegion;
+  Visible: TRectangle;
 begin
   if SameRectangle(Place, Screen^.SoftwareCursorPlace) and
      (RectangleIsEmpty(Place) or SameSurface(Image, Screen^.SoftwareCursorImage)) then
     Exit;
-  ClearRegion(Changed);
-  if not RectangleIsEmpty(Screen^.SoftwareCursorPlace) then
-    AddRectangleToRegion(Changed, Screen^.SoftwareCursorPlace);
-  if not RectangleIsEmpty(Place) then
-    AddRectangleToRegion(Changed, Place);
+  if IntersectRectangles(Screen^.SoftwareCursorPlace, Screen^.Bounds, Visible) then
+    AddRectangleToRegion(Screen^.Unpresented, Visible);
+  if IntersectRectangles(Place, Screen^.Bounds, Visible) then
+    AddRectangleToRegion(Screen^.Unpresented, Visible);
   Screen^.SoftwareCursorImage := Image;
   Screen^.SoftwareCursorPlace := Place;
-  PresentScreenRegion(Screen, Changed);
 end;
 
 procedure RemoveSoftwareCursor(Screen: PScreen);

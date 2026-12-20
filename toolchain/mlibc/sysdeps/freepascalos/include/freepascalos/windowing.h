@@ -123,6 +123,17 @@ extern "C" {
 #define FPOS_EVENT_WINDOW_STATE 155
 #define FPOS_EVENT_POINTER_DESCRIBED 157
 #define FPOS_EVENT_POINTER_PICTURE_CREATED 158
+/* The answer to a damage request naming a surface of a pair (see
+   FPOS_SURFACE_BUFFER_PAIR): code is the request's number. */
+#define FPOS_EVENT_SURFACE_RELEASED 162
+
+/* The value of a create-window or set-surface request whose section holds
+   two surfaces one after the other: the first is shown, and a damage
+   request's value names the one to show from then on, whole (its code a
+   number the program counts up, answered by FPOS_EVENT_SURFACE_RELEASED,
+   after which the server no longer reads the other). The calls below use
+   one surface, which the program should draw into only whole frames. */
+#define FPOS_SURFACE_BUFFER_PAIR 2
 
 /* RequestHello's flags. */
 #define FPOS_HELLO_ANSWERS_PINGS 0x01

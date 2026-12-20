@@ -804,6 +804,7 @@ test: touchpad-test touchpad-gesture-test docs-check unicode-test kernel-crypto-
 	scripts/test-clock-sources.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-presentation.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-ssh.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-wireless.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-sharing.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -827,6 +828,13 @@ test: touchpad-test touchpad-gesture-test docs-check unicode-test kernel-crypto-
 .PHONY: docs-check
 docs-check:
 	@python3 -I scripts/docs-index.py --check
+
+# What the display server puts on a 2560x1600 firmware framebuffer: its
+# passes counted and timed, and no surface a program shows drawn in while
+# shown (Shardfield playing, dragged); also run by make test.
+.PHONY: presentation-test
+presentation-test: esp $(SYSTEM_DISK)
+	scripts/test-presentation.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # Connection sharing end to end: a router system shares QEMU's user
 # network with a client system on a second network (DHCP, DNS forwarding,

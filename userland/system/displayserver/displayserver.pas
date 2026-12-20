@@ -20,7 +20,7 @@
   displayserver - owns the screen and the input, and draws the windows
   of the programs that connect to it
 
-  displayserver [--check-moves]
+  displayserver [--check-moves] [--check-presents]
 
   Takes every display and the input devices (the text console gives
   them up meanwhile), creates the port "display" (Windowing.Protocol) and
@@ -43,7 +43,10 @@
   --check-moves (for testing) draws every screen again after every
   window move and compares it with what copying the moved window's
   pixels left; it prints any difference, and a count after each drag
-  of a title bar.
+  of a title bar. --check-presents (for testing) counts and times what
+  is put on the screens, and checks that no program draws in a surface
+  the server shows (Server.PresentChecks); it prints the counts at most
+  once a second.
 
   The units are in userland/system/displayserver: Server.Theme (colours and
   metrics), Server.Screen (the displays and their back buffers),
@@ -53,7 +56,9 @@
   Server.Windows (the window list), Server.Frames, Server.Composer,
   Server.Actions (what is done to windows), Server.Clients (the
   protocol), Server.Input and Server.Scale (changing the scale);
-  Server.WindowMoves (copying a moved window), Server.TitleButtons and
+  Server.WindowMoves (copying a moved window), Server.SurfaceReleases
+  (answering programs that show a surface of a pair), Server.PresentChecks
+  (--check-presents), Server.TitleButtons and
   Server.DoubleClicks (title bars), Server.MouseSettings,
   Server.PointerShapes, Server.PointerFiles, Server.PointerPictures and
   Server.PointerAreas (the pointer's shapes); Server.WindowStates (minimizing and the
@@ -94,15 +99,18 @@ uses
   Server.RememberedSettings,
   Server.LiveSettings,
   Server.WindowMoves,
+  Server.PresentChecks,
+  Server.SurfaceReleases,
   Server.WindowSettings,
   Server.Responsiveness,
   Server.TitleButtons,
   Server.Touchpad;
 
 const
-  Usage: PChar = 'Usage: displayserver [--check-moves]'#10 +
+  Usage: PChar = 'Usage: displayserver [--check-moves] [--check-presents]'#10 +
     'Own the screen and the input, and draw the windows of the programs that connect.'#10;
   OptionCheckMoves = 1;
+  OptionCheckPresents = 2;
 
 var
   Port: Int64;
@@ -203,8 +211,10 @@ begin
     end;
     ClientsEnd := Count;
     AddSettingsHandles(Handles, Count);
-    Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(SettingsWaitTime,
-      ResponsivenessWaitTime), TitleButtonFadeWaitTime), TouchpadWaitTime));
+    ResendSurfaceReleases;
+    Ready := WaitForHandles(Slice(Handles, Count), SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(SoonerWaitTime(
+      SettingsWaitTime, ResponsivenessWaitTime), TitleButtonFadeWaitTime), TouchpadWaitTime),
+      SurfaceReleaseWaitTime));
     if (Ready >= 0) and (Ready < Count) then
       ServeReadyHandles(Slice(Handles, Count), LongInt(Ready), ClientsEnd, Count)
     else if Ready = -ErrorInterrupted then
@@ -216,9 +226,11 @@ begin
     TellProgramsWindowStates;
     RefreshPointerShape;
     StepTitleButtonFades;
+    { The pointer's new place goes to the screen with the frame. }
+    PresentPointer;
     Compose;
     CheckMovesAgainstFullRedraw;
-    PresentPointer;
+    ReportPresentChecksNow;
   until False;
 end;
 
@@ -247,10 +259,13 @@ var
   Code: Integer;
   Value: string;
 begin
-  CommandLine := TCommandLine.Create([CommandOption(#0, 'check-moves', False, OptionCheckMoves)], Usage);
+  CommandLine := TCommandLine.Create([CommandOption(#0, 'check-moves', False, OptionCheckMoves),
+    CommandOption(#0, 'check-presents', False, OptionCheckPresents)], Usage);
   while CommandLine.NextOption(Code, Value) do
     if Code = OptionCheckMoves then
-      CheckingMoves := True;
+      CheckingMoves := True
+    else if Code = OptionCheckPresents then
+      CheckingPresents := True;
   if CommandLine.OperandCount > 0 then
     FailWithUsageHint('no operands are taken');
   CommandLine.Free;
@@ -293,8 +308,8 @@ begin
   ApplySystemTheme;
   StartFollowingSettings;
   AddDamage(DesktopBounds);
-  Compose;
   PresentPointer;
+  Compose;
   SayOtherScreens;
   WriteString(StandardOutput, Format('displayserver: ready (%ux%u, %u DPI, scale %u%%)'#10,
     [Screens[0].Device.Width, Screens[0].Device.Height, Screens[0].Dpi, Screens[0].ScalePercent]));

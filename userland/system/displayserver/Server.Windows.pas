@@ -83,8 +83,17 @@ type
     { The client area's top left on the desktop, in pixels. }
     ClientLeft: LongInt;
     ClientTop: LongInt;
+    { The surface shown: of a pair (SurfaceBufferCount 2), the one the
+      program last named (Windowing.SurfacePairs). }
     Surface: TSurface;
     Section: Int64;
+    { Where the section is mapped, and the surfaces in it (1 or 2). }
+    SurfaceMapping: Pointer;
+    SurfaceBuffers: array[0..1] of TSurface;
+    SurfaceBufferCount: LongInt;
+    { When checking presents (Server.PresentChecks): the shown surface
+      of a pair as it was shown, which the program must not change. }
+    ShownPictureCopy: array of LongWord;
     Visible: Boolean;
     { Hidden because its owner was; shown again with it. }
     HiddenWithOwner: Boolean;

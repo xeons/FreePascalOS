@@ -71,6 +71,10 @@ type
     PingSentAt: QWord;
     PingOutstanding: Boolean;
     NotResponding: Boolean;
+    { The last EventSurfaceReleased its full queue refused, sent again
+      soon (Server.SurfaceReleases); 0: none. }
+    UnsentSurfaceRelease: LongWord;
+    UnsentSurfaceWindow: LongWord;
     constructor Create(ClientChannel: Int64; ClientProcessId: QWord; ClientUserId: LongWord);
   end;
 
@@ -101,6 +105,8 @@ uses
   Server.Desktop,
   Server.Windows,
   Server.Composer,
+  Server.PresentChecks,
+  Server.SurfaceReleases,
   Server.Actions,
   Server.Input,
   Server.Scale,
@@ -211,21 +217,50 @@ begin
   Client.Free;
 end;
 
-{ Maps Section as the window's surface (Width x Height pixels). }
-function TakeSurface(Window: TServerWindow; Section: Int64; Width, Height: LongInt): Boolean;
+{ Maps Section as the window's surface (Width x Height pixels), or its
+  pair of surfaces one after the other (Pairing: SurfaceBufferPair), the
+  first shown. }
+function TakeSurface(Window: TServerWindow; Section: Int64; Width, Height, Pairing: LongInt): Boolean;
 var
   Pixels: Pointer;
+  BufferBytes: QWord;
+  Count: LongInt;
 begin
   Result := False;
   if (Width <= 0) or (Height <= 0) or (Width > 16384) or (Height > 16384) then
     Exit;
-  Pixels := MapSection(Section, 0, QWord(Width) * QWord(Height) * 4);
+  if Pairing = SurfaceBufferPair then
+    Count := 2
+  else
+    Count := 1;
+  BufferBytes := QWord(Width) * QWord(Height) * 4;
+  Pixels := MapSection(Section, 0, BufferBytes * QWord(Count));
   if Pixels = nil then
     Exit;
   ReleaseSurface(Window);
   Window.Section := Section;
-  Window.Surface := SurfaceOnPixels(Pixels, Width, Height, Width * 4);
+  Window.SurfaceMapping := Pixels;
+  Window.SurfaceBufferCount := Count;
+  Window.SurfaceBuffers[0] := SurfaceOnPixels(Pixels, Width, Height, Width * 4);
+  if Count = 2 then
+    Window.SurfaceBuffers[1] := SurfaceOnPixels(PByte(Pixels) + BufferBytes, Width, Height, Width * 4);
+  Window.Surface := Window.SurfaceBuffers[0];
+  SetLength(Window.ShownPictureCopy, 0);
+  if Count = 2 then
+    NoteSurfaceShown(Window);
   Result := True;
+end;
+
+{ RequestDamage naming a surface of the window's pair: that one is shown
+  from now on, and the program hears that the other is no longer read. }
+procedure ShowSurfaceOfPair(Client: TClient; Window: TServerWindow; const Message: TWindowMessage);
+begin
+  if (Window.SurfaceBufferCount <> 2) or (Message.Value < 0) or (Message.Value > 1) then
+    Exit;
+  CheckShownSurfaceKept(Window);
+  Window.Surface := Window.SurfaceBuffers[Message.Value];
+  NoteSurfaceShown(Window);
+  SendSurfaceRelease(Client, Window.Id, Message.Code);
 end;
 
 { Window number Id, if it is this client's. }
@@ -256,7 +291,7 @@ begin
     CloseHandle(Section);
     Exit;
   end;
-  if not TakeSurface(Window, Section, Message.SurfaceWidth, Message.SurfaceHeight) then
+  if not TakeSurface(Window, Section, Message.SurfaceWidth, Message.SurfaceHeight, Message.Value) then
   begin
     CloseHandle(Section);
     RemoveWindow(Window);
@@ -640,15 +675,18 @@ begin
       begin
         if Window.Visible then
           DamageWindow(Window);
-        if not TakeSurface(Window, Handle, Message.SurfaceWidth, Message.SurfaceHeight) then
+        if not TakeSurface(Window, Handle, Message.SurfaceWidth, Message.SurfaceHeight, Message.Value) then
           CloseHandle(Handle);
         if Window.Visible then
           DamageWindow(Window);
       end;
     RequestDamage:
-      if Window.Visible and IntersectRectangles(MakeRectangle(Window.ClientLeft + Message.Left,
-         Window.ClientTop + Message.Top, Message.Width, Message.Height), ClientRectangle(Window), Changed) then
-        AddDamage(Changed);
+      begin
+        ShowSurfaceOfPair(Client, Window, Message);
+        if Window.Visible and IntersectRectangles(MakeRectangle(Window.ClientLeft + Message.Left,
+           Window.ClientTop + Message.Top, Message.Width, Message.Height), ClientRectangle(Window), Changed) then
+          AddDamage(Changed);
+      end;
     RequestActivate:
       { A program does not switch the virtual desktop: its window
         asks for attention there instead. }
