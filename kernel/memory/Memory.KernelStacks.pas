@@ -46,6 +46,9 @@ procedure FreeKernelStack(var Stack: TKernelStack);
 
 { How many kernel stacks are allocated now. }
 function KernelStackCount: Int64;
+{ How many have been freed since the start (for a test to see its own
+  threads' stacks come back while other threads start). }
+function KernelStacksFreed: Int64;
 
 implementation
 
@@ -62,10 +65,16 @@ const
 
 var
   LiveStackCount: Int64 = 0;
+  FreedStackCount: Int64 = 0;
 
 function KernelStackCount: Int64;
 begin
   Result := AtomicFetchAndAdd(LiveStackCount, 0);
+end;
+
+function KernelStacksFreed: Int64;
+begin
+  Result := AtomicFetchAndAdd(FreedStackCount, 0);
 end;
 
 function AllocateKernelStack(SizeInBytes: QWord; out Stack: TKernelStack): Boolean;
@@ -107,6 +116,7 @@ begin
   Stack.Base := 0;
   Stack.Top := 0;
   AtomicDecrement(LiveStackCount);
+  AtomicIncrement(FreedStackCount);
 end;
 
 end.

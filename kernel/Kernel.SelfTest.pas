@@ -468,15 +468,15 @@ const
   CleanupWaitMilliseconds = 2000;
   CleanupPollMilliseconds = 20;
 var
-  StacksBefore: Int64;
+  FreedBefore: Int64;
   Index, Waited: Integer;
   Thread: PThread;
 begin
-  { Let threads from earlier tests finish and be cleaned up first. The
-    kernel stacks are counted, not the free pages: the system threads
-    started before the self tests allocate meanwhile. }
-  SleepMilliseconds(50);
-  StacksBefore := KernelStackCount;
+  { The stacks freed are counted, not the stacks in use nor the free
+    pages: on a real machine drivers' and services' threads start (and
+    take stacks) while this runs. Other threads ending meanwhile can
+    only make it pass sooner, never hide all 20 leaking. }
+  FreedBefore := KernelStacksFreed;
 
   for Index := 1 to ThreadCount do
   begin
@@ -486,12 +486,12 @@ begin
   end;
 
   Waited := 0;
-  while (KernelStackCount > StacksBefore) and (Waited < CleanupWaitMilliseconds) do
+  while (KernelStacksFreed - FreedBefore < ThreadCount) and (Waited < CleanupWaitMilliseconds) do
   begin
     SleepMilliseconds(CleanupPollMilliseconds);
     Inc(Waited, CleanupPollMilliseconds);
   end;
-  Check(KernelStackCount <= StacksBefore, 'exited threads did not release their stacks');
+  Check(KernelStacksFreed - FreedBefore >= ThreadCount, 'exited threads did not release their stacks');
   ReportPassed('thread exit and cleanup');
 end;
 
