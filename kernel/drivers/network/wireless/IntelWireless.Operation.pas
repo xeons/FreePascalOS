@@ -298,11 +298,15 @@ uses
   IntelWireless.LegacyCommands,
   IntelWireless.LegacyStation,
   IntelWireless.AccessPointCommands,
+  Io.BootLogFile,
   Debug.Output;
 
 const
   AliveTimeoutMilliseconds = 4000;
   PnvmTimeoutMilliseconds = 2000;
+  { How long a step that may hang the machine waits for the boot log to
+    reach the disk first (as the graphics drivers do). }
+  BootLogFlushMilliseconds = 2000;
   InitTimeoutMilliseconds = 3000;
   ManagementTid = 15;
   DataTid = 0;
@@ -338,6 +342,15 @@ procedure Report(Device: PIntelDevice; Text: PChar);
 begin
   Say(Device, Text);
   SayEnd;
+end;
+
+{ Before a step that, on a bad day, takes the whole machine down (a
+  device's fatal bus error powers an AMD laptop off at once): says it
+  and puts the log on the disk, so the boot log ends at it. }
+procedure AnnounceRiskyStep(Device: PIntelDevice; Text: PChar);
+begin
+  Report(Device, Text);
+  FlushBootLogFile(BootLogFlushMilliseconds);
 end;
 
 function Send(Device: PIntelDevice; Group, Command: Byte; const Buffer: TCommandBuffer; Length: Integer): Boolean;
@@ -547,6 +560,7 @@ begin
   Result := False;
   Transport := @Device^.Transport;
   Device^.Running := False;
+  AnnounceRiskyStep(Device, 'starting the device (power, clocks, reset)');
   if not StartHardware(Transport, Device^.Address) then
     Exit;
   if not AllocateTransport(Transport) then
@@ -555,6 +569,7 @@ begin
     Exit;
   end;
   ArmWait(Transport, GroupLegacy, CommandAlive);
+  AnnounceRiskyStep(Device, 'sending the firmware (the device starts reading memory)');
   if not StartFirmware(Transport, Device^.Image^) then
     Exit;
   Report(Device, 'firmware sent to the device (context info), waiting for ALIVE');
