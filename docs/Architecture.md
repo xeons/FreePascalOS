@@ -1402,6 +1402,22 @@ The USB image, boot options and logs for real machines
 - [First boot of a preinstalled system](architecture/installer-image.md#first-boot-of-a-preinstalled-system)
 - [The tests](architecture/installer-image.md#the-tests)
 
+### [Bluetooth](architecture/bluetooth.md)
+
+USB transport, Intel firmware setup, HCI, L2CAP, pairing (SSP, LE SC), SDP, HID, HOGP, A2DP, the Bluetooth service, tests, limits
+
+- [Bluetooth](architecture/bluetooth.md#bluetooth-1)
+- [Bluetooth transport over USB](architecture/bluetooth.md#bluetooth-transport-over-usb)
+- [Intel firmware setup](architecture/bluetooth.md#intel-firmware-setup)
+- [HCI core](architecture/bluetooth.md#hci-core)
+- [L2CAP](architecture/bluetooth.md#l2cap)
+- [Pairing and bonds](architecture/bluetooth.md#pairing-and-bonds)
+- [SDP](architecture/bluetooth.md#sdp)
+- [HID over BR/EDR and HOGP](architecture/bluetooth.md#hid-over-bredr-and-hogp)
+- [A2DP source](architecture/bluetooth.md#a2dp-source)
+- [The Bluetooth service and its clients](architecture/bluetooth.md#the-bluetooth-service-and-its-clients)
+- [Bluetooth tests and what is not done](architecture/bluetooth.md#bluetooth-tests-and-what-is-not-done)
+
 ### [Content blocking](architecture/content-blocking.md)
 
 the browser's content blocker (uBlock Origin's filters): libcontentblocking, filter images, fetch and style hooks, bundled lists

@@ -273,6 +273,37 @@ begin
   DrawWirelessFan(Canvas, GridFor(Box), Bars, Lit, Unlit);
 end;
 
+{ The Bluetooth rune: a stem with two arrowheads folded to its right. }
+procedure DrawBluetoothRune(const Canvas: TCanvas; const Grid: TPictureGrid; Color: TColor);
+begin
+  DrawRoundedBox(Canvas, Grid, 8, 3, 24, 29, 7, Color, OutlineColor, 0.8);
+  DrawGridLine(Canvas, Grid, 16, 7.5, 16, 24.5, 2.0, ColorWhite);
+  DrawGridLine(Canvas, Grid, 16, 7.5, 20.5, 11.5, 2.0, ColorWhite);
+  DrawGridLine(Canvas, Grid, 20.5, 11.5, 11.5, 20, 2.0, ColorWhite);
+  DrawGridLine(Canvas, Grid, 16, 24.5, 20.5, 20.5, 2.0, ColorWhite);
+  DrawGridLine(Canvas, Grid, 20.5, 20.5, 11.5, 12, 2.0, ColorWhite);
+end;
+
+procedure DrawBluetooth(const Canvas: TCanvas; const Grid: TPictureGrid; Picture: LongWord);
+begin
+  case Picture of
+    NotificationPictureBluetoothOff:
+      begin
+        DrawBluetoothRune(Canvas, Grid, AbsentScreenColor);
+        DrawGridLine(Canvas, Grid, 20, 20, 29, 29, 2.6, MutedColor);
+        DrawGridLine(Canvas, Grid, 29, 20, 20, 29, 2.6, MutedColor);
+      end;
+    NotificationPictureBluetoothConnected:
+      begin
+        DrawBluetoothRune(Canvas, Grid, WaveColor);
+        DrawGridDisc(Canvas, Grid, 4, 16, 2.2, WaveColor);
+        DrawGridDisc(Canvas, Grid, 28, 16, 2.2, WaveColor);
+      end;
+  else
+    DrawBluetoothRune(Canvas, Grid, WaveColor);
+  end;
+end;
+
 { The theme's icon of a notification picture. }
 function NotificationIconName(Picture: LongWord): string;
 begin
@@ -289,6 +320,9 @@ begin
     NotificationPictureWirelessConnecting: Result := 'status-wireless-connecting';
     NotificationPictureWirelessSignal0 .. NotificationPictureWirelessSignal4:
       Result := 'status-wireless-signal-' + IntToStr(Picture - NotificationPictureWirelessSignal0);
+    NotificationPictureBluetoothOff: Result := 'status-bluetooth-off';
+    NotificationPictureBluetoothOn: Result := 'status-bluetooth-on';
+    NotificationPictureBluetoothConnected: Result := 'status-bluetooth-connected';
   else
     Result := 'action-info';
   end;
@@ -320,6 +354,8 @@ begin
       DrawNetworkNone(Canvas, Grid);
     NotificationPictureWirelessOff .. NotificationPictureWirelessSignal4:
       DrawWireless(Canvas, Grid, Picture);
+    NotificationPictureBluetoothOff .. NotificationPictureBluetoothConnected:
+      DrawBluetooth(Canvas, Grid, Picture);
   else
     DrawInformation(Canvas, Grid);
   end;

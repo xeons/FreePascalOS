@@ -1,0 +1,14 @@
+# Bluetooth: the service that holds /dev/bluetooth (/bin/bluetoothservice):
+# it keeps the paired devices' keys (/etc/bluetooth/devices), gives them
+# to the kernel when an adapter comes up, sends sound to Bluetooth
+# headphones while they play, and serves the port "bluetooth" for the
+# bluetooth command, the Control Panel and the taskbar.
+description   = Bluetooth (pairing, devices, keys)
+program       = /bin/bluetoothservice
+modes         = text graphical
+ready         = notify
+ready-timeout = 15
+restart       = on-failure
+restart-limit = 3
+restart-delay = 2
+stop-timeout  = 3

@@ -214,3 +214,20 @@ def draw_processor(pen):
     if not pen.small:
         pen.shape(circle_path(left + 4.0, top + 4.0, 1.2), '#8a93a2', None)
 
+
+
+@icon('device-bluetooth', 'Bluetooth')
+def draw_bluetooth(pen):
+    ctx = pen.ctx
+    # A blue rounded tablet with the Bluetooth rune in white: the stem,
+    # and the two arrowheads folded to its right.
+    pen.shape(rect_path(11.0, 4.0, 26.0, 40.0, 11.0),
+              pen.linear(11, 4, 37, 44, [(0, '#4f8fe6'), (1, '#1f56a8')]), '#163f7c')
+    ctx.new_path()
+    ctx.move_to(17.5, 15.5)
+    ctx.line_to(30.5, 29.5)
+    ctx.line_to(24.0, 36.0)
+    ctx.line_to(24.0, 12.0)
+    ctx.line_to(30.5, 18.5)
+    ctx.line_to(17.5, 32.5)
+    pen.stroke('#ffffff', 3.2 if not pen.small else 3.6)

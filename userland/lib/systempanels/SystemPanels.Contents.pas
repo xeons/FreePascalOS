@@ -41,6 +41,7 @@ uses
   SystemPanels.Report,
   SystemPanels.PasswordDialog,
   SystemPanels.Administrator,
+  SystemPanels.BluetoothPairing,
   SystemPanels.ProcessorLayout,
   SystemPanels.DiagramGeometry,
   SystemPanels.SchedulingText,
