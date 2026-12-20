@@ -63,6 +63,8 @@ procedure CheckTransmit;
 procedure CheckPlatformPower;
 procedure CheckWakeOnWireless;
 procedure CheckLegacyStation;
+procedure CheckDeviceCommands;
+procedure CheckEcho;
 { Notifications and answers. }
 procedure CheckAlive;
 procedure CheckNoPayload;
@@ -78,6 +80,9 @@ procedure CheckWakeInformation;
 procedure CheckNvmAnswer;
 procedure CheckMccAnswer;
 procedure CheckQueueAnswer;
+procedure CheckSharedMemoryAnswer;
+procedure CheckFirmwareEvents;
+procedure CheckStatisticsEnd;
 
 implementation
 
@@ -91,6 +96,8 @@ uses
   IntelWireless.AccessPointCommands,
   IntelWireless.PowerTables,
   IntelWireless.Notifications,
+  IntelWireless.FirmwareEvents,
+  IntelWireless.DeviceCommands,
   IntelWireless.ScanStatistics,
   IntelWireless.Alive,
   IntelWireless.Nvm,
@@ -519,12 +526,14 @@ end;
 
 procedure CheckMissedBeacons;
 var
-  Count: LongWord;
+  Missed: TMissedBeacons;
 begin
   Fill(0);
   PutLong(@Buffer[0], IwlAt_iwl_missed_beacons_notif_v4_consec_missed_beacons_since_last_rx, 17);
-  Check(DecodeMissedBeacons(@Buffer[0], IwlSize_iwl_missed_beacons_notif_v4, Count) and (Count = 17),
-    'MISSED_BEACONS_NOTIFICATION v4: consec_missed_beacons_since_last_rx');
+  PutLong(@Buffer[0], IwlAt_iwl_missed_beacons_notif_v4_consec_missed_beacons, 23);
+  Check(DecodeMissedBeacons(@Buffer[0], IwlSize_iwl_missed_beacons_notif_v4, Missed) and
+    (Missed.SinceLastReceived = 17) and (Missed.Consecutive = 23),
+    'MISSED_BEACONS_NOTIFICATION v4: consec_missed_beacons_since_last_rx, consec_missed_beacons');
   Check(IwlAt_iwl_missed_beacons_notif_consec_missed_beacons_since_last_rx =
     IwlAt_iwl_missed_beacons_notif_v4_consec_missed_beacons_since_last_rx,
     'MISSED_BEACONS_NOTIF (MAC configuration group, v5): the same offset');
@@ -613,6 +622,152 @@ begin
     (WritePointer = 40), 'SCD_QUEUE_CONFIG answer: queue_number, write_pointer');
   Check((IwlSize_iwl_rx_baid_cfg_resp = 4) and (IwlAt_iwl_rx_baid_cfg_resp_baid = 0),
     'RX_BAID_ALLOCATION answer: the BAID at 0');
+end;
+
+{ --- Device commands (IntelWireless.DeviceCommands) ----------------------- }
+
+procedure CheckDeviceCommands;
+var
+  Constraints: TTxPowerConstraints;
+  Index: Integer;
+begin
+  Fill($EE);
+  Size(EncodeTemperatureThresholds(@Buffer[0]), IwlSize_temp_report_ths_cmd, 'TEMP_REPORTING_THRESHOLDS_CMD');
+  Long(IwlAt_temp_report_ths_cmd_num_temps, 0, 'TEMP_REPORTING_THRESHOLDS num_temps (the thresholds left to the firmware)');
+  Size(EncodeLeds(@Buffer[0], True), IwlSize_iwl_led_cmd, 'LEDS_CMD (v2)');
+  Long(IwlAt_iwl_led_cmd_status, 1, 'LEDS_CMD status on');
+  Size(EncodeStatisticsRequest(@Buffer[0], True), IwlSize_iwl_system_statistics_cmd, 'SYSTEM_STATISTICS_CMD');
+  Long(IwlAt_iwl_system_statistics_cmd_cfg_mask, IwlValue_IWL_STATS_CFG_FLG_ON_DEMAND_NTFY_MSK,
+    'statistics cleared: cfg_mask ON_DEMAND only (iwl_mvm_request_system_statistics)');
+  Long(IwlAt_iwl_system_statistics_cmd_type_id_mask, IwlValue_IWL_STATS_NTFY_TYPE_ID_OPER or
+    IwlValue_IWL_STATS_NTFY_TYPE_ID_OPER_PART1, 'statistics type_id_mask OPER | OPER_PART1');
+  EncodeStatisticsRequest(@Buffer[0], False);
+  Long(IwlAt_iwl_system_statistics_cmd_cfg_mask, IwlValue_IWL_STATS_CFG_FLG_RESET_MSK or
+    IwlValue_IWL_STATS_CFG_FLG_ON_DEMAND_NTFY_MSK, 'statistics not cleared: RESET | ON_DEMAND');
+  EncodePeriodicStatistics(@Buffer[0], True);
+  Long(IwlAt_iwl_system_statistics_cmd_cfg_mask, 0, 'periodic statistics on: cfg_mask 0');
+  Long(IwlAt_iwl_system_statistics_cmd_config_time_sec, 5, 'periodic statistics every PERIODIC_STAT_RATE (5 s)');
+  Long(IwlAt_iwl_system_statistics_cmd_type_id_mask, 3, 'periodic statistics OPER | OPER_PART1');
+  EncodePeriodicStatistics(@Buffer[0], False);
+  Long(IwlAt_iwl_system_statistics_cmd_cfg_mask, IwlValue_IWL_STATS_CFG_FLG_DISABLE_NTFY_MSK,
+    'periodic statistics off: DISABLE_NTFY');
+  Long(IwlAt_iwl_system_statistics_cmd_config_time_sec, 0, 'periodic statistics off: no period');
+  Long(IwlAt_iwl_system_statistics_cmd_type_id_mask, 0, 'periodic statistics off: no type');
+  Check(MaximumMulticastFilterAddresses = IwlValue_MAX_MCAST_FILTERING_ADDRESSES, 'MAX_MCAST_FILTERING_ADDRESSES');
+  Fill($EE);
+  Size(EncodeMulticastFilter(@Buffer[0], Address, False, @Address[0], 1), IwlSize_iwl_mcast_filter_cmd + 8,
+    'MCAST_FILTER_CMD with one address (rounded up to 4)');
+  Check((Buffer[IwlAt_iwl_mcast_filter_cmd_filter_own] = 0) and (Buffer[IwlAt_iwl_mcast_filter_cmd_port_id] = 0) and
+    (Buffer[IwlAt_iwl_mcast_filter_cmd_count] = 1) and (Buffer[IwlAt_iwl_mcast_filter_cmd_pass_all] = 0),
+    'MCAST_FILTER filter_own 0, port_id 0, count 1, pass_all 0');
+  Check(CompareMem(@Buffer[IwlAt_iwl_mcast_filter_cmd_bssid], @Address[0], 6) and
+    CompareMem(@Buffer[IwlAt_iwl_mcast_filter_cmd_addr_list], @Address[0], 6), 'MCAST_FILTER bssid and addr_list');
+  Check((Buffer[IwlAt_iwl_mcast_filter_cmd_addr_list + 6] = 0) and (Buffer[IwlAt_iwl_mcast_filter_cmd_addr_list + 7] = 0),
+    'MCAST_FILTER padding zeroed');
+  Size(EncodeMulticastFilter(@Buffer[0], Address, False, @Address[0], 257), IwlSize_iwl_mcast_filter_cmd,
+    'MCAST_FILTER over MAX_MCAST_FILTERING_ADDRESSES: no list');
+  Check((Buffer[IwlAt_iwl_mcast_filter_cmd_count] = 0) and (Buffer[IwlAt_iwl_mcast_filter_cmd_pass_all] = 1),
+    'MCAST_FILTER over the limit: pass_all');
+  FillChar(Constraints, SizeOf(Constraints), 0);
+  Constraints.ApType := IwlValue_IWL_6GHZ_AP_TYPE_SP;
+  for Index := 0 to 4 do
+    Constraints.Eirp[Index] := 10 + Index;
+  for Index := 0 to 15 do
+    Constraints.Psd[Index] := -Index;
+  Fill($EE);
+  Size(EncodeApTxPowerConstraints(@Buffer[0], 0, Constraints), IwlSize_iwl_txpower_constraints_cmd,
+    'AP_TX_POWER_CONSTRAINTS_CMD (v1)');
+  Check((GetWord(@Buffer[0], IwlAt_iwl_txpower_constraints_cmd_link_id) = 0) and
+    (GetWord(@Buffer[0], IwlAt_iwl_txpower_constraints_cmd_ap_type) = 1), 'AP_TX_POWER link_id, ap_type SP');
+  Check((Buffer[IwlAt_iwl_txpower_constraints_cmd_eirp_pwr + 4] = 14) and
+    (ShortInt(Buffer[IwlAt_iwl_txpower_constraints_cmd_psd_pwr + 15]) = -15) and
+    (Buffer[IwlAt_iwl_txpower_constraints_cmd_reserved] = 0), 'AP_TX_POWER eirp_pwr[4], psd_pwr[15], reserved');
+  Check(NoTransmitPowerLimit = IwlValue_DEFAULT_TPE_TX_POWER, 'DEFAULT_TPE_TX_POWER');
+end;
+
+procedure CheckEcho;
+begin
+  Check(CommandEcho = IwlValue_ECHO_CMD, 'ECHO_CMD (no payload)');
+end;
+
+procedure CheckSharedMemoryAnswer;
+var
+  Memory: TSharedMemory;
+begin
+  Check(SharedMemoryMinimumBytes = IwlSize_iwl_shared_mem_cfg, 'SHARED_MEM_CFG answer: iwl_shared_mem_cfg (v4)');
+  Check((SharedMemoryLmacOffset = IwlAt_iwl_shared_mem_cfg_lmac_smem) and
+    (SharedMemoryLmacBytes = IwlSize_iwl_shared_mem_lmac_cfg), 'SHARED_MEM_CFG lmac_smem');
+  Fill(0);
+  PutLong(@Buffer[0], IwlAt_iwl_shared_mem_cfg_lmac_num, 1);
+  PutLong(@Buffer[0], IwlAt_iwl_shared_mem_cfg_rxfifo2_size, $3000);
+  PutLong(@Buffer[0], IwlAt_iwl_shared_mem_cfg_lmac_smem + IwlAt_iwl_shared_mem_lmac_cfg_txfifo_size + 4, $5000);
+  PutLong(@Buffer[0], IwlAt_iwl_shared_mem_cfg_lmac_smem + IwlAt_iwl_shared_mem_lmac_cfg_rxfifo1_size, $8000);
+  Check(DecodeSharedMemory(@Buffer[0], IwlSize_iwl_shared_mem_cfg, Memory) and (Memory.LmacCount = 1) and
+    (Memory.RxFifo2Size = $3000) and (Memory.TxFifoSizes[0, 1] = $5000) and (Memory.RxFifo1Sizes[0] = $8000),
+    'SHARED_MEM_CFG: lmac_num, rxfifo2_size, txfifo_size[1], rxfifo1_size');
+  Check(not DecodeSharedMemory(@Buffer[0], IwlSize_iwl_shared_mem_cfg - 1, Memory), 'SHARED_MEM_CFG: short refused');
+end;
+
+procedure CheckStatisticsEnd;
+begin
+  Check(NotificationSystemStatisticsEnd = IwlValue_SYSTEM_STATISTICS_END_NOTIF,
+    'SYSTEM_STATISTICS_END_NOTIF only waited for');
+end;
+
+procedure CheckFirmwareEvents;
+var
+  Ba: TCompressedBa;
+  Queue, TfdIndex: Word;
+  Tid: Byte;
+  Session: TSessionProtectionNotification;
+  Update: TTlcUpdate;
+  Temperature: LongInt;
+begin
+  Check(CompressedBaHeaderBytes = IwlAt_iwl_compressed_ba_notif_tfd, 'BA_NOTIF: the TFDs follow the header');
+  Check(CompressedBaTfdBytes = IwlSize_iwl_compressed_ba_tfd, 'BA_NOTIF: iwl_compressed_ba_tfd');
+  Fill(0);
+  Buffer[IwlAt_iwl_compressed_ba_notif_sta_id] := 2;
+  PutWord(@Buffer[0], IwlAt_iwl_compressed_ba_notif_txed, 12);
+  PutWord(@Buffer[0], IwlAt_iwl_compressed_ba_notif_done, 11);
+  PutLong(@Buffer[0], IwlAt_iwl_compressed_ba_notif_tx_rate, $4213);
+  PutWord(@Buffer[0], IwlAt_iwl_compressed_ba_notif_tfd_cnt, 2);
+  PutWord(@Buffer[0], IwlAt_iwl_compressed_ba_notif_tfd + IwlSize_iwl_compressed_ba_tfd +
+    IwlAt_iwl_compressed_ba_tfd_q_num, 5);
+  PutWord(@Buffer[0], IwlAt_iwl_compressed_ba_notif_tfd + IwlSize_iwl_compressed_ba_tfd +
+    IwlAt_iwl_compressed_ba_tfd_tfd_index, 300);
+  Buffer[IwlAt_iwl_compressed_ba_notif_tfd + IwlSize_iwl_compressed_ba_tfd + IwlAt_iwl_compressed_ba_tfd_tid] := 6;
+  Check(DecodeCompressedBa(@Buffer[0], IwlAt_iwl_compressed_ba_notif_tfd + 2 * IwlSize_iwl_compressed_ba_tfd, Ba) and
+    (Ba.StationId = 2) and (Ba.Transmitted = 12) and (Ba.Acknowledged = 11) and (Ba.TxRate = $4213) and
+    (Ba.TfdCount = 2), 'BA_NOTIF: sta_id, txed, done, tx_rate, tfd_cnt');
+  CompressedBaTfd(@Buffer[0], 1, Queue, TfdIndex, Tid);
+  Check((Queue = 5) and (TfdIndex = 300) and (Tid = 6), 'BA_NOTIF tfd[1]: q_num, tfd_index, tid');
+  Check(not DecodeCompressedBa(@Buffer[0], IwlAt_iwl_compressed_ba_notif_tfd + IwlSize_iwl_compressed_ba_tfd, Ba),
+    'BA_NOTIF: TFDs past the end refused');
+  Fill(0);
+  PutLong(@Buffer[0], IwlAt_iwl_session_prot_notif_mac_link_id, 0);
+  PutLong(@Buffer[0], IwlAt_iwl_session_prot_notif_status, 1);
+  PutLong(@Buffer[0], IwlAt_iwl_session_prot_notif_start, 0);
+  PutLong(@Buffer[0], IwlAt_iwl_session_prot_notif_conf_id, 7);
+  Check(DecodeSessionProtection(@Buffer[0], IwlSize_iwl_session_prot_notif, Session) and (Session.Status = 1) and
+    (Session.Start = 0) and (Session.ConfigurationId = 7), 'SESSION_PROTECTION_NOTIF: status, start, conf_id');
+  Fill(0);
+  Buffer[IwlAt_iwl_tlc_update_notif_sta_id] := 1;
+  PutLong(@Buffer[0], IwlAt_iwl_tlc_update_notif_flags, IwlValue_IWL_TLC_NOTIF_FLAG_RATE or
+    IwlValue_IWL_TLC_NOTIF_FLAG_AMSDU);
+  PutLong(@Buffer[0], IwlAt_iwl_tlc_update_notif_rate, $1234);
+  PutLong(@Buffer[0], IwlAt_iwl_tlc_update_notif_amsdu_size, 7935);
+  Check(DecodeTlcUpdate(@Buffer[0], IwlSize_iwl_tlc_update_notif, Update) and (Update.StationId = 1) and
+    (Update.Flags = 3) and (Update.Rate = $1234) and (TlcAmsduSize(Update) = 7935),
+    'TLC_MNG_UPDATE_NOTIF: sta_id, flags, rate, amsdu_size');
+  Check((TlcNotifyRate = IwlValue_IWL_TLC_NOTIF_FLAG_RATE) and (TlcNotifyAmsdu = IwlValue_IWL_TLC_NOTIF_FLAG_AMSDU),
+    'IWL_TLC_NOTIF_FLAG_RATE, _AMSDU');
+  Fill(0);
+  PutWord(@Buffer[0], IwlAt_ct_kill_notif_temperature, Word(118));
+  Check(DecodeCtKillTemperature(@Buffer[0], IwlSize_ct_kill_notif, Temperature) and (Temperature = 118),
+    'CT_KILL_NOTIFICATION temperature');
+  PutLong(@Buffer[0], IwlAt_iwl_dts_measurement_notif_temp, LongWord(-5));
+  Check(DecodeMeasuredTemperature(@Buffer[0], IwlSize_iwl_dts_measurement_notif, Temperature) and (Temperature = -5),
+    'DTS_MEASUREMENT_NOTIF temp (signed)');
 end;
 
 end.

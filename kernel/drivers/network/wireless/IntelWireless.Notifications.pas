@@ -96,13 +96,10 @@ const
   TransmitResponseBytes = 44;
   TransmitResponseQueueOffset = 36;
   TransmitResponseStatusOffset = 40;
-  MissedBeaconsBytes = 12;
   CommandErrorBytes = 8;
   QueueResponseBytes = 8;
 
 function DecodeTransmitResponse(Payload: PByte; Length: Integer; out Response: TTransmitResponse): Boolean;
-{ consec_missed_beacons_since_last_rx; False if the notification is short. }
-function DecodeMissedBeacons(Payload: PByte; Length: Integer; out SinceLastReceived: LongWord): Boolean;
 function DecodeCommandError(Payload: PByte; Length: Integer; out Error: TCommandError): Boolean;
 function DecodeQueueResponse(Payload: PByte; Length: Integer; out QueueId, WritePointer: Word): Boolean;
 
@@ -132,14 +129,6 @@ begin
     Exit;
   Response.Ssn := GetLong(Payload, SsnOffset) and $FFFF;
   Result := True;
-end;
-
-function DecodeMissedBeacons(Payload: PByte; Length: Integer; out SinceLastReceived: LongWord): Boolean;
-begin
-  SinceLastReceived := 0;
-  Result := Length >= MissedBeaconsBytes;
-  if Result then
-    SinceLastReceived := GetLong(Payload, 4);
 end;
 
 function DecodeCommandError(Payload: PByte; Length: Integer; out Error: TCommandError): Boolean;

@@ -348,8 +348,12 @@ the USB image) puts them in /lib/firmware with their licence.
   filtering, power save unless `iwl.powersave=off`), keys by SEC_KEY,
   radio off and on (the firmware stopped and started).
 - `IntelWireless.Receive`: received MPDUs (signal, channel, decryption
-  status), transmit status, scan complete, missed beacons (the driver
-  reports beacon loss itself), CT kill, the radio switch.
+  status), transmit status and block-ack reclaim (BA_NOTIF), scan
+  complete, missed beacons and the end of the session protection (as
+  iwlwifi decides a connection loss), the rate scaling's rate, CT-kill
+  (the radio blocked for 5 s), the radio switch. The values are in
+  [intel-wireless-commands.md](intel-wireless-commands.md), "Device
+  commands and notifications".
 - `IntelWireless.Regulatory`: location-aware regulatory (LAR). At
   bring-up MCC_UPDATE "ZZ" (MCC_SOURCE_GET_CURRENT, which also tells the
   firmware we take its updates), then the platform's WRDD country; the

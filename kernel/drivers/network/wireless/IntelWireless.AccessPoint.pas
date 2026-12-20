@@ -137,6 +137,7 @@ procedure NoteFixedRateStatus(Device: PIntelDevice; QueueId: Word; Status: Word;
 implementation
 
 uses
+  IntelWireless.QueueSizes,
   IntelWireless.Notifications,
   IntelWireless.Bytes,
   IntelWireless.Commands,
@@ -154,9 +155,6 @@ const
   P2pDeviceMacId = 1;
   FirstClientStationId = 4;
   ManagementTid = 8;
-  AccessPointQueueSize = 64;
-  { log2(64) - 3. }
-  AccessPointQueueCode = 3;
   TxFlagCommandRate = $0001;
   TxFlagEncryptionOff = $0002;
   TxFlagHighPriority = $0004;
@@ -213,17 +211,21 @@ end;
 
 { --- Queues --------------------------------------------------------------------- }
 
-function AddStationQueue(Device: PIntelDevice; Queue: PTransmitQueue; StationId: Byte; Tid: Byte): Boolean;
+{ Sizes as iwl_mvm_tvqm_enable_txq picks them: a client's TID 1024
+  entries with HE (else 256), the management TID's 128, an internal
+  station's data TID (the multicast one) IWL_MGMT_QUEUE_SIZE. }
+function AddStationQueue(Device: PIntelDevice; Queue: PTransmitQueue; StationId: Byte; Tid: Byte;
+  Size: Integer): Boolean;
 var
   QueueId: Word;
 begin
   Result := False;
-  if not AllocateTransmitQueue(@Device^.Transport, Queue, AccessPointQueueSize) then
+  if not AllocateTransmitQueue(@Device^.Transport, Queue, Size) then
     Exit;
-  FillChar(Queue^.Ring.Address^, AccessPointQueueSize * TfdBytes, 0);
+  FillChar(Queue^.Ring.Address^, Size * TfdBytes, 0);
   FillChar(Queue^.ByteCounts.Address^, ByteCountEntries * 2, 0);
   if not Send(Device, GroupDataPath, CommandScdQueueConfig, EncodeQueueAdd(@Buffer[0], LongWord(1) shl StationId, Tid,
-    AccessPointQueueCode, Queue^.ByteCounts.DeviceAddress, Queue^.Ring.DeviceAddress)) or
+    QueueSizeCode(Size), Queue^.ByteCounts.DeviceAddress, Queue^.Ring.DeviceAddress)) or
     not DecodeQueueResponse(@Device^.Transport.Response[0], Device^.Transport.ResponseLength, QueueId,
     Queue^.WritePointer) then
     Exit;
@@ -241,11 +243,20 @@ begin
   Send(Device, GroupDataPath, CommandScdQueueConfig, EncodeQueueRemove(@Buffer[0], LongWord(1) shl StationId, Tid));
 end;
 
+function InternalQueueSize(Tid: Byte): Integer;
+begin
+  if Tid = ManagementTid then
+    Result := ManagementTidQueueSize
+  else
+    Result := ManagementQueueSize;
+end;
+
 function AddInternalStation(Device: PIntelDevice; StationId, StationType: LongWord; const Address: array of Byte;
   Queue: PTransmitQueue; Tid: Byte): Boolean;
 begin
   Result := Send(Device, GroupMacConfiguration, CommandStaConfig, EncodeStaConfigTyped(@Buffer[0], StationId,
-    OurLinkId, Address, StationType, 0, False, False)) and AddStationQueue(Device, Queue, StationId, Tid);
+    OurLinkId, Address, StationType, 0, False, False)) and AddStationQueue(Device, Queue, StationId, Tid,
+    InternalQueueSize(Tid));
 end;
 
 procedure RemoveStationId(Device: PIntelDevice; StationId: Byte);
@@ -716,7 +727,8 @@ begin
     Report(Device, 'access point: the station was refused');
     Exit;
   end;
-  if not AddStationQueue(Device, @Entry^.Queue, Entry^.StationId, 0) then
+  if not AddStationQueue(Device, @Entry^.Queue, Entry^.StationId, 0,
+    StationQueueSize(Station.UseHe)) then
   begin
     RemoveStationId(Device, Entry^.StationId);
     Report(Device, 'access point: no queue for the station');
@@ -813,7 +825,8 @@ begin
   if not Device^.AuxiliaryAdded then
   begin
     if not Send(Device, GroupMacConfiguration, CommandAuxStation, EncodeAuxStation(@Buffer[0], AuxiliaryStationId, 0))
-      or not AddStationQueue(Device, @Device^.AuxiliaryQueue, AuxiliaryStationId, ManagementTid) then
+      or not AddStationQueue(Device, @Device^.AuxiliaryQueue, AuxiliaryStationId, ManagementTid,
+      ManagementTidQueueSize) then
     begin
       Report(Device, 'remain-on-channel: the auxiliary station was refused');
       Exit;

@@ -158,6 +158,7 @@ begin
   OfferModes := not OptionOff('mt7921.ap');
   if OfferModes then
     Adapter^.Capabilities.Flags := Adapter^.Capabilities.Flags or CapabilityAccessPoint or CapabilityPeerToPeer;
+  FillMemory(@Routines, SizeOf(Routines), 0);
   Routines.StartScan := @MediatekStartScan;
   Routines.StopScan := @MediatekStopScan;
   Routines.Join := @MediatekJoin;

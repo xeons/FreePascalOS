@@ -109,6 +109,7 @@ uses
   IntelWireless.Commands,
   IntelWireless.WakeOnWireless,
   IntelWireless.AccessPoint,
+  Kernel.Clock,
   Debug.Output;
 
 const
@@ -186,7 +187,18 @@ begin
       DebugWrite('on');
     SayEnd;
     if Adapter^.Device.Wireless <> nil then
-      WirelessRadioChanged(Adapter^.Device.Wireless, Blocked);
+      WirelessRadioChanged(Adapter^.Device.Wireless, Blocked or Adapter^.Device.ThermalBlocked);
+  end;
+  { CT-kill done by the firmware: the block lifts after
+    ct_kill_duration (check_exit_ctkill with the thermal handling in the
+    firmware). }
+  if Adapter^.Device.ThermalBlocked and (UptimeMilliseconds >= Adapter^.Device.ThermalUntil) then
+  begin
+    Adapter^.Device.ThermalBlocked := False;
+    Say(Adapter^.Device.Transport.Pci, 'the critical temperature block ends');
+    SayEnd;
+    if (Adapter^.Device.Wireless <> nil) and not Blocked then
+      WirelessRadioChanged(Adapter^.Device.Wireless, False);
   end;
   SetTimer(Adapter^.RfKillTimer, RfKillPollMilliseconds, Adapter^.RfKillCall);
 end;
@@ -456,6 +468,7 @@ begin
     asked for early is built at all (the driver waits for the firmware
     and keeps the NVM's channels of it). }
   FillProvisionalChannels(Device^.Options, Device^.Capabilities);
+  FillChar(Routines, SizeOf(Routines), 0);
   Routines.StartScan := @IntelStartScan;
   Routines.StopScan := @IntelStopScan;
   Routines.Join := @IntelJoin;
@@ -469,6 +482,7 @@ begin
   Routines.SetRadio := @IntelSetRadio;
   Routines.SetPowerSave := @IntelSetPowerSave;
   Routines.GetLinkInfo := @IntelGetLinkInfo;
+  Routines.SetMulticastFilter := @IntelSetMulticastFilter;
   Device^.Wireless := RegisterWirelessAdapter(Routines, Device, Device^.Address, Device^.Name, Device^.Capabilities);
   if Device^.Wireless = nil then
   begin

@@ -92,6 +92,7 @@ uses
   IntelWireless.LinkSequence,
   IntelWireless.PeerCapabilities,
   IntelWireless.StationValues,
+  IntelWireless.DeviceCommands,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -106,6 +107,8 @@ const
   MaximumBlockAckRequests = 8;
   { Clients of our access point (station ids 4 and up). }
   MaximumAccessPointStations = 8;
+  { As many as the network layer hands (Network.MulticastGroups). }
+  MaximumMulticastFilterEntries = 64;
   BlockAckRequestBytes = 32;
 
 type
@@ -239,6 +242,30 @@ type
     HtChannel: Boolean;
     BeaconFilterOn: Boolean;
     SessionProtected: Boolean;
+    { SHARED_MEM_CFG's answer (IntelWireless.DeviceCommands). }
+    SharedMemory: TSharedMemory;
+    { CT-kill from the firmware: the radio blocked until ThermalUntil
+      (uptime); the last temperature heard. }
+    ThermalBlocked: Boolean;
+    ThermalUntil: QWord;
+    Temperature: LongInt;
+    { TLC_MNG_UPDATE_NOTIF: the rate sent at (100 kbit/s), the A-MSDU
+      size allowed; the firmware's rate_n_flags format. }
+    TransmitRate: LongWord;
+    AmsduSize: LongWord;
+    RateVersion: Integer;
+    { The stack's multicast addresses (MCAST_FILTER_CMD), under
+      MulticastLock; MulticastKnown once it told them. }
+    MulticastLock: TSpinLock;
+    MulticastKnown: Boolean;
+    MulticastAll: Boolean;
+    MulticastCount: Integer;
+    MulticastAddresses: array[0..MaximumMulticastFilterEntries - 1, 0..5] of Byte;
+    PeriodicStatistics: Boolean;
+    { iwlwifi's last_ebs_successful, inverted; the last firmware start
+      (6 GHz passive scans are let through for a while after it). }
+    EbsFailed: Boolean;
+    LastFirmwareStart: QWord;
     { Block-ack sessions (IntelWireless.BlockAck): the requests queued for
       the worker, the reorder buffer of each TID, the BAIDs. }
     BlockAckLock: TSpinLock;
@@ -300,12 +327,18 @@ function SendCommandBuffer(Device: PIntelDevice; Group, Command: Byte; const Buf
 function SendPhyContext(Device: PIntelDevice; Action: LongWord; Frequency, ChannelWidth,
   CenterFrequency: LongWord): Boolean;
 function AddTransmitQueues(Device: PIntelDevice): Boolean;
+function AddDataQueue(Device: PIntelDevice): Boolean;
 
 { The 802.11 layer's routines (Wireless.Adapters). }
 function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): Boolean;
 procedure IntelStopScan(Context: Pointer);
 function IntelJoin(Context: Pointer; const Join: TWirelessJoin): Boolean;
 procedure IntelLeave(Context: Pointer);
+{ The stack's multicast addresses kept and MCAST_FILTER_CMD queued for
+  the worker (iwl_mvm_prepare_multicast, iwl_mvm_configure_filter). }
+procedure IntelSetMulticastFilter(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);
+{ MCAST_FILTER_CMD for the associated station, then ECHO. }
+procedure SendMulticastFilter(Device: PIntelDevice);
 function IntelAssociated(Context: Pointer; const Association: TWirelessAssociation): Boolean;
 procedure IntelPortAuthorized(Context: Pointer; Authorized: Boolean);
 function IntelTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
@@ -319,6 +352,7 @@ procedure IntelGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
 implementation
 
 uses
+  IntelWireless.QueueSizes,
   IntelWireless.Notifications,
   Runtime.Memory,
   Kernel.Scheduler,
@@ -335,6 +369,8 @@ uses
   IntelWireless.LegacyCommands,
   IntelWireless.LegacyStation,
   IntelWireless.AccessPointCommands,
+  IntelWireless.PowerEnvelope,
+  Kernel.PriorityLevel,
   Io.BootLogFile,
   Debug.Output;
 
@@ -347,10 +383,12 @@ const
   InitTimeoutMilliseconds = 3000;
   ManagementTid = 15;
   DataTid = 0;
-  MissedBeaconsLimit = 16;
   ScanBringUpWaitMilliseconds = 12000;
   { IWL_MVM_6GHZ_PASSIVE_SCAN_TIMEOUT: 3000 s. }
   PassiveSixGhzScanInterval = 3000 * 1000;
+  { IWL_MVM_6GHZ_PASSIVE_SCAN_ASSOC_TIMEOUT: 60 s after a reset or a
+    resume. }
+  PassiveSixGhzScanAfterStart = 60 * 1000;
   TxFlagEncryptionOff = $0002;
   TxFlagHighPriority = $0004;
 
@@ -533,6 +571,42 @@ begin
   Result := True;
 end;
 
+{ iwl_get_shared_mem_conf: the query right after the firmware is up
+  (the system group's with EXTEND_SHARED_MEM_CFG, else the legacy
+  SHARED_MEM_CFG). }
+procedure ReadSharedMemory(Device: PIntelDevice);
+var
+  Buffer: TCommandBuffer;
+  Sent: Boolean;
+begin
+  if HasCapability(Device^.Image^, CapabilityExtendSharedMemory) then
+    Sent := Send(Device, GroupSystem, CommandSharedMemoryConfig, Buffer, 0)
+  else
+    Sent := Send(Device, GroupLong, CommandSharedMemoryConfigLegacy, Buffer, 0);
+  if not Sent or not DecodeSharedMemory(@Device^.Transport.Response[0], Device^.Transport.ResponseLength,
+    Device^.SharedMemory) then
+    Report(Device, 'the shared memory configuration (SHARED_MEM_CFG) was not read');
+end;
+
+{ The rate_n_flags format (mvm/ops.c): 2 when TX_CMD v8, TLC update v3,
+  RX MPDU v4 and TX response v6 say so, 3 from TX_CMD v11, TLC v4, RX
+  MPDU v6 and TX response v9; else 1. }
+function RateFormatOf(const Image: TFirmwareImage): Integer;
+begin
+  Result := 1;
+  if (CommandVersion(Image, GroupLong, CommandTransmit, 0) >= 8) and
+    (NotificationVersion(Image, GroupDataPath, CommandTlcUpdateNotification, 0) >= 3) then
+    Result := 2;
+  if (CommandVersion(Image, GroupLong, CommandTransmit, 0) >= 11) and
+    (NotificationVersion(Image, GroupDataPath, CommandTlcUpdateNotification, 0) >= 4) then
+    Result := 3;
+end;
+
+{ iwl_mvm_up's order after the firmware is alive (the unified image:
+  no PHY database, no PHY_CONFIGURATION; one receive queue: no
+  RFH_QUEUE_CONFIG nor RSS_CONFIG; SMART_FIFO_OFFLOAD: no SF_CFG; the
+  new station API: no auxiliary station; SET_LTR_GEN2: no LTR_CONFIG;
+  no CTDP). }
 function Configure(Device: PIntelDevice): Boolean;
 var
   Buffer: TCommandBuffer;
@@ -540,6 +614,9 @@ var
 begin
   Result := False;
   Image := Device^.Image;
+  Device^.RateVersion := RateFormatOf(Image^);
+  Device^.LastFirmwareStart := UptimeMilliseconds;
+  ReadSharedMemory(Device);
   if not Send(Device, GroupLong, CommandTxAntennaConfiguration, Buffer,
     EncodeTxAntennaConfiguration(@Buffer[0], Device^.TxChains)) then
     Exit;
@@ -556,6 +633,14 @@ begin
   SendLariConfiguration(Device);
   if HasCapability(Image^, CapabilityDqaSupport) then
     Send(Device, GroupDataPath, CommandDqaEnable, Buffer, EncodeZeroLong(@Buffer[0]));
+  { iwl_mvm_is_tt_in_fw: the empty thresholds hand the CT-kill to the
+    firmware; otherwise no transmit backoff. }
+  if HasCapability(Image^, CapabilityCtKillByFirmware) and HasCapability(Image^, CapabilityTemperatureThresholds) then
+    Send(Device, GroupPhyOperations, CommandTemperatureThresholds, Buffer, EncodeTemperatureThresholds(@Buffer[0]))
+  else
+    Send(Device, GroupLong, CommandThermalBackoff, Buffer, EncodeZeroLong(@Buffer[0]));
+  if not HasCapability(Image^, CapabilitySetLtrGen2) then
+    Report(Device, 'the firmware lacks SET_LTR_GEN2 (LTR_CONFIG is not sent)');
   if not Send(Device, GroupLong, CommandPowerTable, Buffer, EncodeDevicePower(@Buffer[0], Device^.PowerSaveAllowed)) then
     Exit;
   InitializeRegulatoryDomain(Device, Device^.BiosCountry[0], Device^.BiosCountry[1]);
@@ -564,6 +649,9 @@ begin
       EncodeScanConfig(@Buffer[0], Device^.TxChains, Device^.RxChains)) then
       Exit;
   SendPowerLimits(Device);
+  { iwl_mvm_leds_sync: the radio LED (on while the radio is up). }
+  if HasCapability(Image^, CapabilityLedCommand) then
+    Send(Device, GroupLong, CommandLeds, Buffer, EncodeLeds(@Buffer[0], True));
   Result := True;
 end;
 
@@ -573,6 +661,7 @@ var
 begin
   InitializeEvent(Device^.BringUpDone, EventKindNotification, False);
   InitializeSpinLock(Device^.BlockAckLock);
+  InitializeSpinLock(Device^.MulticastLock);
   for Index := 0 to High(Device^.TidBaid) do
     Device^.TidBaid[Index] := -1;
   for Index := 0 to High(Device^.BaidTid) do
@@ -839,12 +928,24 @@ var
 begin
   FillChar(Scan, SizeOf(Scan), 0);
   Scan.Associated := Request.Associated;
+  { _iwl_mvm_get_scan_type: an access point always WILD, otherwise WILD
+    with a channel in use and UNASSOC without (no traffic load is
+    measured here: never MILD nor FRAGMENTED). }
+  Scan.ChannelInUse := Device^.PhyAdded or (Device^.Mode = WirelessModeAccessPoint);
   Scan.AdaptiveDwell := HasApi(Device^.Image^, ApiAdaptiveDwell);
+  { iwl_mvm_scan_umac_chan_flags_v2: EBS when the firmware has it, the
+    last one did not fail and the interface is not an access point. }
   Scan.ChannelParameterFlags := ScanChannelFlagEnableChannelOrder;
+  if ((Device^.Image^.UcodeFlags and UcodeFlagEbsSupport) <> 0) and not Device^.EbsFailed and
+    (Device^.Mode <> WirelessModeAccessPoint) then
+    Scan.ChannelParameterFlags := Scan.ChannelParameterFlags or ScanChannelFlagEbs or ScanChannelFlagEbsAccurate or
+      ScanChannelFlagCacheAdd;
   Scan.Version := CommandVersion(Device^.Image^, GroupLong, CommandScanRequest, 17);
-  { The broadcast (empty) SSID always, then the ones asked for. }
+  { iwl_scan_build_ssids takes cfg80211's SSIDs (the named ones, the
+    broadcast one last) from the last: the broadcast SSID first, then
+    the named ones backwards. }
   Scan.SsidCount := 1;
-  for Index := 0 to Request.SsidCount - 1 do
+  for Index := Request.SsidCount - 1 downto 0 do
     if Scan.SsidCount < 20 then
     begin
       Scan.SsidLengths[Scan.SsidCount] := Request.SsidLengths[Index];
@@ -867,17 +968,23 @@ end;
 { iwl_mvm_scan_6ghz_passive_scan: with no 6 GHz channel allowed (the
   firmware's rules have not opened any yet), now and then a scan also
   listens on the preferred 6 GHz channels so the firmware can learn
-  from what it hears that it may use them. }
+  from what it hears that it may use them: a station's scan of at least
+  4 channels with the broadcast SSID, either not associated and 3000 s
+  after the last one, or within 60 s of the firmware's start. }
 function WantPassiveSixGhzScan(Device: PIntelDevice; const Scan: TScanParameters): Boolean;
+var
+  Now: QWord;
+  Expired, AfterStart: Boolean;
 begin
   Result := False;
   if Device^.Options.No6Ghz or not HasCapability(Device^.Image^, CapabilityPassive6GhzScan) or
-    (Device^.Capabilities.Bands[2].ChannelCount > 0) or Scan.Associated or (Scan.ChannelCount < 4) then
+    (Device^.Mode <> WirelessModeStation) or (Device^.Capabilities.Bands[2].ChannelCount > 0) or
+    (Scan.ChannelCount < 4) then
     Exit;
-  if (Device^.LastPassiveSixGhzScan <> 0) and
-    (UptimeMilliseconds - Device^.LastPassiveSixGhzScan < PassiveSixGhzScanInterval) then
-    Exit;
-  Result := True;
+  Now := UptimeMilliseconds;
+  Expired := (Device^.LastPassiveSixGhzScan = 0) or (Now - Device^.LastPassiveSixGhzScan >= PassiveSixGhzScanInterval);
+  AfterStart := Now - Device^.LastFirmwareStart < PassiveSixGhzScanAfterStart;
+  Result := (not Scan.Associated and Expired) or AfterStart;
 end;
 
 procedure AddPassiveSixGhzChannels(var Scan: TScanParameters);
@@ -889,7 +996,7 @@ begin
   begin
     Scan.Channels[Scan.ChannelCount].Channel := Channel;
     Scan.Channels[Scan.ChannelCount].Band := PhyBand6;
-    { Not forced passive: the firmware decides from what it learns. }
+    { Only the band: the firmware decides from what it learns. }
     Scan.Channels[Scan.ChannelCount].SixGhzFlags := 0;
     Scan.Channels[Scan.ChannelCount].Psd := PsdReserved;
     Inc(Scan.ChannelCount);
@@ -958,8 +1065,10 @@ begin
   begin
     PrepareScan(Device, Request, Device^.SixGhzScan);
     Device^.SixGhzScan.DontToggleAntenna := HasCapability(Device^.Image^, CapabilityScanDontToggleAntenna);
+    { Never fragmented: iwlwifi's scan type is FRAGMENTED only under a
+      high traffic load or low latency, neither measured here. }
     HasSixGhz := PlanSixGhzScan(Device^.SixGhzScan, SixGhzChannels, SixGhzCount, Request,
-      HasCapability(Device^.Image^, CapabilityHidden6GhzScan), Request.Associated);
+      HasCapability(Device^.Image^, CapabilityHidden6GhzScan), False);
   end;
   if (Regular^.ChannelCount = 0) and not HasSixGhz then
   begin
@@ -994,7 +1103,7 @@ end;
 
 { --- Joining ------------------------------------------------------------------ }
 
-function AddQueue(Device: PIntelDevice; Queue: PTransmitQueue; Tid: Byte): Boolean;
+function AddQueue(Device: PIntelDevice; Queue: PTransmitQueue; Tid: Byte; Size: Integer): Boolean;
 var
   Buffer: TCommandBuffer;
   Code: LongWord;
@@ -1002,12 +1111,11 @@ var
   QueueId: Word;
 begin
   Result := False;
-  if not AllocateTransmitQueue(@Device^.Transport, Queue, DataQueueSize) then
+  if not AllocateTransmitQueue(@Device^.Transport, Queue, Size) then
     Exit;
-  FillMemory(Queue^.Ring.Address, DataQueueSize * TfdBytes, 0);
+  FillMemory(Queue^.Ring.Address, Size * TfdBytes, 0);
   FillMemory(Queue^.ByteCounts.Address, ByteCountEntries * 2, 0);
-  { log2(256) - 3 }
-  Code := 5;
+  Code := QueueSizeCode(Size);
   { SCD_QUEUE_CONFIG v3 with the MLD interface; before it, the gen2
     transport's SCD_QUEUE_CFG (iwl_tx_queue_cfg_cmd). Both answer with
     the queue's number and write pointer at the same places. }
@@ -1030,12 +1138,25 @@ begin
   Result := True;
 end;
 
+{ The station's management TID queue, at the station's addition
+  (iwl_mvm_tvqm_enable_txq for IWL_MAX_TID_COUNT). }
 function AddTransmitQueues(Device: PIntelDevice): Boolean;
 begin
-  Result := AddQueue(Device, @Device^.ManagementQueue, ManagementTid) and
-    AddQueue(Device, @Device^.DataQueue, DataTid);
+  Result := AddQueue(Device, @Device^.ManagementQueue, ManagementTid, ManagementTidQueueSize);
   if not Result then
-    Report(Device, 'the firmware gave no transmit queue');
+    Report(Device, 'the firmware gave no management queue');
+end;
+
+{ The data TID's queue, which iwlwifi allocates with the first data
+  frame - after the association, when the access point's HE is known
+  (iwl_mvm_get_queue_size: 1024 entries with HE, else 256). }
+function AddDataQueue(Device: PIntelDevice): Boolean;
+begin
+  if Device^.DataQueue.Active then
+    Exit(True);
+  Result := AddQueue(Device, @Device^.DataQueue, DataTid, StationQueueSize(Device^.Peer.HeSupported));
+  if not Result then
+    Report(Device, 'the firmware gave no data queue');
 end;
 
 procedure RemoveQueue(Device: PIntelDevice; Queue: PTransmitQueue; Tid: Byte);
@@ -1292,6 +1413,8 @@ begin
   Device^.PhyWidth := 20;
   Device^.LostReported := False;
   Device^.PairwiseKey := False;
+  Device^.TransmitRate := 0;
+  Device^.AmsduSize := 0;
   Device^.KeyOffsetsUsed := 0;
   Device^.JoinLogLines := 0;
 end;
@@ -1332,6 +1455,32 @@ begin
       StationFilterFlags(Associated), HighEfficiency, False, Associated, AssociationId, False);
 end;
 
+{ iwl_mvm_send_ap_tx_power_constraint_cmd for the station's link: on
+  6 GHz only, when the firmware knows the command and the access point
+  has a power type. }
+procedure SendTxPowerConstraints(Device: PIntelDevice; const Join: TWirelessJoin);
+var
+  Buffer: TCommandBuffer;
+  Constraints: TTxPowerConstraints;
+  Width, Center: LongWord;
+begin
+  if (Join.Band <> Band6Gigahertz) or
+    (CommandVersion(Device^.Image^, GroupPhyOperations, CommandApTxPowerConstraints, 0) = 0) then
+    Exit;
+  Width := Join.OperatingWidth;
+  Center := Join.OperatingCenter;
+  if (Width < 20) or (Center = 0) then
+  begin
+    Width := 20;
+    Center := Join.Frequency;
+  end;
+  if not StationTxPowerConstraints(Join.BssElements, Join.BssElementsLength, Join.Frequency, Width, Center,
+    Constraints) then
+    Exit;
+  Send(Device, GroupPhyOperations, CommandApTxPowerConstraints, Buffer,
+    EncodeApTxPowerConstraints(@Buffer[0], OurLinkId, Constraints));
+end;
+
 function IntelJoin(Context: Pointer; const Join: TWirelessJoin): Boolean;
 var
   Device: PIntelDevice;
@@ -1348,6 +1497,8 @@ begin
   if not Device^.Running then
     Exit;
   StartJoin(Device, Join);
+  { iwl_mvm_mac_sta_state to AUTH: last_ebs_successful = true. }
+  Device^.EbsFailed := False;
   if not Device^.MldApi then
   begin
     Result := LegacyJoin(Device, Join);
@@ -1371,6 +1522,8 @@ begin
             ActionAdd, False, 0, False)) then
             Exit;
           Device^.MacAdded := True;
+          { iwl_mvm_mld_mac_add_interface: beacon filtering off. }
+          SendBeaconFilter(Device, False);
         end;
       JoinLinkAdd:
         begin
@@ -1378,12 +1531,16 @@ begin
           if not SendLink(Device, JoinStepName(Step), Link) then
             Exit;
           Device^.LinkAdded := True;
+          { ... then iwl_mvm_power_update_mac. }
+          SendMacPower(Device);
         end;
       JoinLinkDeactivate:
         begin
           LinkDeactivate(Settings, Link);
           if not SendLink(Device, JoinStepName(Step), Link) then
             Exit;
+          { __iwl_mvm_mld_unassign_vif_chanctx. }
+          SendMacPower(Device);
         end;
       JoinPhyAdd, JoinPhyModify:
         begin
@@ -1414,6 +1571,10 @@ begin
           LinkActivate(Settings, Link);
           if not SendLink(Device, JoinStepName(Step), Link) then
             Exit;
+          { __iwl_mvm_mld_assign_vif_chanctx: the 6 GHz power
+            constraints, then the power command. }
+          SendTxPowerConstraints(Device, Join);
+          SendMacPower(Device);
         end;
       JoinStationAdd:
         begin
@@ -1453,6 +1614,13 @@ begin
   Device^.Authorized := False;
   if not Device^.Running then
     Exit;
+  { Disassociated with the access point's station still there:
+    periodic statistics off (iwl_mvm_mld_vif_cfg_changed_station). }
+  if Device^.PeriodicStatistics then
+  begin
+    Send(Device, GroupSystem, CommandSystemStatistics, Buffer, EncodePeriodicStatistics(@Buffer[0], False));
+    Device^.PeriodicStatistics := False;
+  end;
   EndBlockAckSessions(Device, Device^.StationAdded);
   if Device^.BeaconFilterOn then
     SendBeaconFilter(Device, False);
@@ -1477,6 +1645,7 @@ begin
     begin
       LinkDeactivate(Settings, Link);
       SendLink(Device, 'LINK_CONFIG deactivate (leaving)', Link);
+      SendMacPower(Device);
     end;
     LinkRemove(Link);
     SendLink(Device, 'LINK_CONFIG remove (leaving)', Link);
@@ -1493,6 +1662,70 @@ begin
   Device^.PairwiseKey := False;
   FillChar(Device^.Peer, SizeOf(Device^.Peer), 0);
   Device^.AssociationId := 0;
+end;
+
+{ iwl_mvm_request_statistics with the system statistics command: on
+  demand, then SYSTEM_STATISTICS_END_NOTIF waited for (HZ / 2). }
+procedure RequestStatistics(Device: PIntelDevice; Clear: Boolean);
+var
+  Buffer: TCommandBuffer;
+begin
+  { Version 1 only (older firmware has the legacy STATISTICS_CMD, not
+    sent here). }
+  if CommandVersion(Device^.Image^, GroupSystem, CommandSystemStatistics, 0) <> 1 then
+    Exit;
+  ArmWait(@Device^.Transport, GroupSystem, NotificationSystemStatisticsEnd);
+  if not Send(Device, GroupSystem, CommandSystemStatistics, Buffer, EncodeStatisticsRequest(@Buffer[0], Clear)) then
+    Exit;
+  if not WaitArmed(@Device^.Transport, StatisticsWaitMilliseconds) then
+    Report(Device, 'no SYSTEM_STATISTICS_END_NOTIF');
+end;
+
+{ MCAST_FILTER_CMD (iwl_mvm_recalc_multicast) for the associated
+  station: the stack's addresses, or all multicast passed when it gave
+  none yet or more than the firmware filters; then an ECHO so that the
+  firmware has taken it. }
+procedure SendMulticastFilter(Device: PIntelDevice);
+var
+  Buffer: TCommandBuffer;
+  Addresses: array[0..MaximumMulticastFilterEntries - 1, 0..5] of Byte;
+  Count: Integer;
+  PassAll: Boolean;
+  PreviousLevel: TPriorityLevel;
+begin
+  if not Device^.Associated then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Device^.MulticastLock);
+  Count := Device^.MulticastCount;
+  PassAll := not Device^.MulticastKnown or Device^.MulticastAll;
+  if Count > 0 then
+    Move(Device^.MulticastAddresses, Addresses, Count * 6);
+  ReleaseSpinLock(Device^.MulticastLock, PreviousLevel);
+  if PassAll then
+    Count := 0;
+  Send(Device, GroupLong, CommandMulticastFilter, Buffer,
+    EncodeMulticastFilter(@Buffer[0], Device^.Bssid, PassAll, @Addresses[0, 0], Count));
+  Send(Device, GroupLong, CommandEcho, Buffer, 0);
+end;
+
+procedure IntelSetMulticastFilter(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);
+var
+  Device: PIntelDevice;
+  PreviousLevel: TPriorityLevel;
+begin
+  Device := PIntelDevice(Context);
+  PreviousLevel := AcquireSpinLock(Device^.MulticastLock);
+  Device^.MulticastKnown := True;
+  { More than the firmware filters (or than kept here): all of them. }
+  Device^.MulticastAll := AllMulticast or (Count > MaximumMulticastFilterAddresses) or
+    (Count > MaximumMulticastFilterEntries);
+  if Device^.MulticastAll or (Count < 0) then
+    Count := 0;
+  Device^.MulticastCount := Count;
+  if Count > 0 then
+    Move(Addresses^, Device^.MulticastAddresses, Count * 6);
+  ReleaseSpinLock(Device^.MulticastLock, PreviousLevel);
+  QueueIntelWork(Device, WorkMulticast);
 end;
 
 { The access point's capabilities and BSS parameters as mac80211 keeps
@@ -1549,6 +1782,12 @@ begin
   Device^.PowerSave := Device^.PowerSaveAllowed;
   SendBeaconFilter(Device, True);
   SendMacPower(Device);
+  { iwl_mvm_bss_info_changed_station_assoc: the multicast filter, then
+    the scan configuration again. }
+  SendMulticastFilter(Device);
+  if HasCapability(Device^.Image^, CapabilityUmacScan) then
+    Send(Device, GroupLong, CommandScanConfig, Buffer,
+      EncodeScanConfig(@Buffer[0], Device^.TxChains, Device^.RxChains));
   Say(Device, 'associated, id ');
   DebugWriteDecimal(Association.AssociationId);
   DebugWrite(', ');
@@ -1585,9 +1824,14 @@ begin
   if not Device^.Running or not Device^.StationAdded then
     Exit;
   TakePeer(Device, Association);
+  { BSS_CHANGED_ASSOC: the statistics cleared (a clean beacon count)
+    and asked for periodically. }
+  RequestStatistics(Device, True);
+  if Send(Device, GroupSystem, CommandSystemStatistics, Buffer, EncodePeriodicStatistics(@Buffer[0], True)) then
+    Device^.PeriodicStatistics := True;
   if not Device^.MldApi then
   begin
-    if not LegacyAssociated(Device, Association) then
+    if not LegacyAssociated(Device, Association) or not AddDataQueue(Device) then
       Exit;
     FinishAssociation(Device, Association);
     Exit(True);
@@ -1610,6 +1854,8 @@ begin
   SendMacPower(Device);
   LinkAssociated(Settings, Link);
   if not SendLink(Device, 'LINK_CONFIG associated', Link) then
+    Exit;
+  if not AddDataQueue(Device) then
     Exit;
   FinishAssociation(Device, Association);
   Result := True;
@@ -1843,6 +2089,10 @@ procedure IntelGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
 begin
   FillChar(Info, SizeOf(Info), 0);
   Info.SignalDbm := PIntelDevice(Context)^.LastSignal;
+  { The rate the firmware's rate scaling last told (TLC_MNG_UPDATE_NOTIF,
+    BA_NOTIF). }
+  if PIntelDevice(Context)^.Associated then
+    Info.TransmitRate := PIntelDevice(Context)^.TransmitRate;
 end;
 
 end.

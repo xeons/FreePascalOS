@@ -191,6 +191,10 @@ type
     Version: Integer;
     Uid: LongWord;
     Associated: Boolean;
+    { A channel is in use (a station joined or an access point up):
+      iwlwifi's scan type WILD (max_out_time 120, suspend_time 30 on the
+      first LMAC), else UNASSOC (0, 0). }
+    ChannelInUse: Boolean;
     AdaptiveDwell: Boolean;
     { The 6 GHz part of a scan, made as cfg80211 and iwlwifi make it: the
       preferred scanning channels and the channels where reduced
@@ -219,6 +223,11 @@ type
     Bssids: array[0..15, 0..5] of Byte;
     ShortSsidCount: Integer;
     ShortSsids: array[0..7] of LongWord;
+    { The 6 GHz part: the SSIDs of the request (with the broadcast one)
+      and whether one has a name, for the general flags and the
+      adaptive dwell budget (its own SSID list is the short SSIDs'). }
+    RequestSsidCount: Integer;
+    RequestNamed: Boolean;
   end;
 
   { iwl_he_backoff_conf: an AC's trigger-based (MU EDCA) access. }
@@ -607,8 +616,6 @@ const
   GeneralFlagForcePassive = $0800;
   GeneralFlagSixGhzPassiveScan = $2000;
   GeneralFlags2DontToggleAntenna = $04;
-  { IWL_UHB_CHAN_CFG_FLAG_FORCE_PASSIVE. }
-  ChannelForcePassive6Ghz = $04000000;
   AdaptiveDwellGoFriendlyAps = 10;
   AdaptiveDwellSocialChannelAps = 2;
 
@@ -619,7 +626,7 @@ var
   ChannelFlags: LongWord;
   SsidBitmap: LongWord;
   Named: Boolean;
-  ScanVersion: Integer;
+  ScanVersion, SsidCount: Integer;
 begin
   ScanVersion := Scan.Version;
   if ScanVersion = 0 then
@@ -639,9 +646,15 @@ begin
   for Index := 0 to Scan.SsidCount - 1 do
     if Scan.SsidLengths[Index] > 0 then
       Named := True;
-  if Scan.SsidCount = 0 then
+  SsidCount := Scan.SsidCount;
+  if Scan.SixGhz then
+  begin
+    SsidCount := Scan.RequestSsidCount;
+    Named := Scan.RequestNamed;
+  end;
+  if SsidCount = 0 then
     Flags := Flags or GeneralFlagForcePassive
-  else if (Scan.SsidCount = 1) and Named then
+  else if (SsidCount = 1) and Named then
     Flags := Flags or GeneralFlagUseAllRxChains;
   if Scan.PassiveSixGhzScan then
     Flags := Flags or GeneralFlagSixGhzPassiveScan;
@@ -659,12 +672,12 @@ begin
     PutWord(Buffer, ScanGeneral + 10, 100)
   else
     PutWord(Buffer, ScanGeneral + 10, 300);
-  if Scan.Associated then
+  { max_out_of_time and suspend_time per LMAC: the scan type's on the
+    first; the second's type is only set with CDB (not on these). }
+  if Scan.ChannelInUse then
   begin
     PutLong(Buffer, ScanGeneral + 12, 120);
-    PutLong(Buffer, ScanGeneral + 16, 120);
     PutLong(Buffer, ScanGeneral + 20, 30);
-    PutLong(Buffer, ScanGeneral + 24, 30);
   end;
   PutLong(Buffer, ScanGeneral + 28, 6);
   Buffer[ScanGeneral + 32] := 110;
@@ -686,13 +699,11 @@ begin
     if Index >= ScanMaximumChannels then
       Break;
     Position := ScanChannelConfigs + Index * ScanChannelConfigBytes;
-    if Scan.SixGhz then
+    { iwl_mvm_umac_scan_cfg_channels_v7: every channel probes for the
+      SSIDs (the firmware keeps to the no-IR channels itself); the
+      preferred 6 GHz channels of a passive 6 GHz scan only the band. }
+    if Scan.SixGhz or (Scan.Channels[Index].Band = PhyBand6) then
       ChannelFlags := Scan.Channels[Index].SixGhzFlags
-    else if Scan.Channels[Index].Band = PhyBand6 then
-      { 6 GHz in a regular scan: listen only. }
-      ChannelFlags := ChannelForcePassive6Ghz
-    else if Scan.Channels[Index].Passive then
-      ChannelFlags := 0
     else
       ChannelFlags := SsidBitmap;
     { From v17 the band is in flags bits 30-31, before it in v2.band. }
@@ -702,7 +713,7 @@ begin
     Buffer[Position + 4] := Scan.Channels[Index].Channel;
     if ScanVersion < 17 then
       Buffer[Position + 5] := Scan.Channels[Index].Band
-    else if Scan.SixGhz then
+    else if Scan.SixGhz or (Scan.Channels[Index].Band = PhyBand6) then
       Buffer[Position + 5] := Byte(Scan.Channels[Index].Psd);
     Buffer[Position + 6] := 1;
     Buffer[Position + 7] := 0;

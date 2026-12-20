@@ -220,7 +220,8 @@ begin
   Check((Buffer[44 + 1] = 2) and (Buffer[48 + 4] = 6) and (GetLong(@Buffer[0], 48) shr 30 = PhyBand24),
     'the channel list (count, channel 6, its band in flags bits 30-31)');
   Check((Buffer[56 + 4] = 37) and (GetLong(@Buffer[0], 56) shr 30 = PhyBand6) and
-    ((GetLong(@Buffer[0], 56) and $04000000) <> 0), '6 GHz channel 37 in a regular scan: listen only (IWL_UHB_CHAN_CFG_FLAG_FORCE_PASSIVE)');
+    ((GetLong(@Buffer[0], 56) and $3FFFFFFF) = 0),
+    '6 GHz channel 37 in a regular scan (the passive 6 GHz scan): only the band, as iwl_mvm_scan_umac_fill_ch_p_v7');
   Check((GetWord(@Buffer[0], 8) and $1000) = 0, 'a regular scan does not set TRIGGER_UHB_SCAN (iwlwifi sets it only for scheduled scans)');
   Check(EncodePhyContext(@Buffer[0], ActionAdd, 36, PhyBand5, 0, 0) = 32, 'PHY_CONTEXT v4 is 32 bytes');
   Check((GetLong(@Buffer[0], 8) = 36) and (Buffer[12] = PhyBand5), 'PHY_CONTEXT: channel and band');

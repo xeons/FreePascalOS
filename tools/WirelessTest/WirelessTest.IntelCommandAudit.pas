@@ -51,6 +51,7 @@ uses
   IntelWireless.Commands,
   IntelWireless.LegacyCommands,
   IntelWireless.AccessPointCommands,
+  IntelWireless.DeviceCommands,
   IntelWireless.FirmwareFile,
   WirelessTest.IntelCommandLayouts;
 
@@ -76,7 +77,7 @@ type
 
 const
   Any = 99;
-  AuditTable: array[0..60] of TAuditEntry = (
+  AuditTable: array[0..76] of TAuditEntry = (
     { Bring-up. }
     (Use: AuditSent; GroupName: 'GroupSystem'; CommandName: 'CommandInitExtendedConfig'; Group: GroupSystem;
       Command: CommandInitExtendedConfig; IwlGroup: IwlValue_SYSTEM_GROUP; IwlCommand: IwlValue_INIT_EXTENDED_CFG_CMD;
@@ -275,6 +276,56 @@ const
     (Use: AuditRead; GroupName: 'GroupProtocolOffload'; CommandName: 'CommandWowlanInfo'; Group: GroupProtocolOffload;
       Command: CommandWowlanInfo; IwlGroup: IwlValue_PROT_OFFLOAD_GROUP; IwlCommand: IwlValue_WOWLAN_INFO_NOTIFICATION;
       Name: 'WOWLAN_INFO_NOTIFICATION'; Default: 0; Lowest: 3; Highest: 3; Layout: @CheckWakeInformation),
+    { The device's own commands and the notifications iwlmvm acts on (IntelWireless.DeviceCommands,
+      IntelWireless.FirmwareEvents). }
+    (Use: AuditSent; GroupName: 'GroupSystem'; CommandName: 'CommandSharedMemoryConfig'; Group: GroupSystem;
+      Command: CommandSharedMemoryConfig; IwlGroup: IwlValue_SYSTEM_GROUP; IwlCommand: IwlValue_SHARED_MEM_CFG_CMD;
+      Name: 'SHARED_MEM_CFG_CMD'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckSharedMemoryAnswer),
+    (Use: AuditSent; GroupName: 'GroupLong'; CommandName: 'CommandSharedMemoryConfigLegacy'; Group: GroupLong;
+      Command: CommandSharedMemoryConfigLegacy; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_SHARED_MEM_CFG;
+      Name: 'SHARED_MEM_CFG (without EXTEND_SHARED_MEM_CFG)'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckSharedMemoryAnswer),
+    (Use: AuditSent; GroupName: 'GroupPhyOperations'; CommandName: 'CommandTemperatureThresholds'; Group: GroupPhyOperations;
+      Command: CommandTemperatureThresholds; IwlGroup: IwlValue_PHY_OPS_GROUP; IwlCommand: IwlValue_TEMP_REPORTING_THRESHOLDS_CMD;
+      Name: 'TEMP_REPORTING_THRESHOLDS_CMD'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckDeviceCommands),
+    (Use: AuditSent; GroupName: 'GroupLong'; CommandName: 'CommandThermalBackoff'; Group: GroupLong;
+      Command: CommandThermalBackoff; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_REPLY_THERMAL_MNG_BACKOFF;
+      Name: 'REPLY_THERMAL_MNG_BACKOFF (thermal handling in the driver)'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckZeroLongCommands),
+    (Use: AuditSent; GroupName: 'GroupLong'; CommandName: 'CommandLeds'; Group: GroupLong;
+      Command: CommandLeds; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_LEDS_CMD;
+      Name: 'LEDS_CMD'; Default: 2; Lowest: 2; Highest: 2; Layout: @CheckDeviceCommands),
+    (Use: AuditSent; GroupName: 'GroupPhyOperations'; CommandName: 'CommandApTxPowerConstraints'; Group: GroupPhyOperations;
+      Command: CommandApTxPowerConstraints; IwlGroup: IwlValue_PHY_OPS_GROUP; IwlCommand: IwlValue_AP_TX_POWER_CONSTRAINTS_CMD;
+      Name: 'AP_TX_POWER_CONSTRAINTS_CMD'; Default: 1; Lowest: 1; Highest: 1; Layout: @CheckDeviceCommands),
+    (Use: AuditSent; GroupName: 'GroupSystem'; CommandName: 'CommandSystemStatistics'; Group: GroupSystem;
+      Command: CommandSystemStatistics; IwlGroup: IwlValue_SYSTEM_GROUP; IwlCommand: IwlValue_SYSTEM_STATISTICS_CMD;
+      Name: 'SYSTEM_STATISTICS_CMD'; Default: 1; Lowest: 1; Highest: 1; Layout: @CheckDeviceCommands),
+    (Use: AuditSent; GroupName: 'GroupLong'; CommandName: 'CommandMulticastFilter'; Group: GroupLong;
+      Command: CommandMulticastFilter; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_MCAST_FILTER_CMD;
+      Name: 'MCAST_FILTER_CMD'; Default: 1; Lowest: 1; Highest: 1; Layout: @CheckDeviceCommands),
+    (Use: AuditSent; GroupName: 'GroupLong'; CommandName: 'CommandEcho'; Group: GroupLong;
+      Command: CommandEcho; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_ECHO_CMD;
+      Name: 'ECHO_CMD'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckEcho),
+    (Use: AuditRead; GroupName: 'GroupSystem'; CommandName: 'NotificationSystemStatisticsEnd'; Group: GroupSystem;
+      Command: NotificationSystemStatisticsEnd; IwlGroup: IwlValue_SYSTEM_GROUP; IwlCommand: IwlValue_SYSTEM_STATISTICS_END_NOTIF;
+      Name: 'SYSTEM_STATISTICS_END_NOTIF'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckStatisticsEnd),
+    (Use: AuditRead; GroupName: 'GroupLegacy'; CommandName: 'CommandBaNotification'; Group: GroupLegacy;
+      Command: CommandBaNotification; IwlGroup: IwlValue_LEGACY_GROUP; IwlCommand: IwlValue_BA_NOTIF;
+      Name: 'BA_NOTIF (compressed)'; Default: 0; Lowest: 5; Highest: 7; Layout: @CheckFirmwareEvents),
+    (Use: AuditRead; GroupName: 'GroupLegacy'; CommandName: 'CommandDtsMeasurement'; Group: GroupLegacy;
+      Command: CommandDtsMeasurement; IwlGroup: IwlValue_LEGACY_GROUP; IwlCommand: IwlValue_DTS_MEASUREMENT_NOTIFICATION;
+      Name: 'DTS_MEASUREMENT_NOTIFICATION'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckFirmwareEvents),
+    (Use: AuditRead; GroupName: 'GroupPhyOperations'; CommandName: 'CommandTemperatureNotification'; Group: GroupPhyOperations;
+      Command: CommandTemperatureNotification; IwlGroup: IwlValue_PHY_OPS_GROUP; IwlCommand: IwlValue_DTS_MEASUREMENT_NOTIF_WIDE;
+      Name: 'DTS_MEASUREMENT_NOTIF_WIDE'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckFirmwareEvents),
+    (Use: AuditRead; GroupName: 'GroupPhyOperations'; CommandName: 'CommandCtKillNotification'; Group: GroupPhyOperations;
+      Command: CommandCtKillNotification; IwlGroup: IwlValue_PHY_OPS_GROUP; IwlCommand: IwlValue_CT_KILL_NOTIFICATION;
+      Name: 'CT_KILL_NOTIFICATION'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckFirmwareEvents),
+    (Use: AuditRead; GroupName: 'GroupMacConfiguration'; CommandName: 'CommandSessionProtectionNotification'; Group: GroupMacConfiguration;
+      Command: CommandSessionProtectionNotification; IwlGroup: IwlValue_MAC_CONF_GROUP; IwlCommand: IwlValue_SESSION_PROTECTION_NOTIF;
+      Name: 'SESSION_PROTECTION_NOTIF'; Default: 0; Lowest: 2; Highest: 3; Layout: @CheckFirmwareEvents),
+    (Use: AuditRead; GroupName: 'GroupDataPath'; CommandName: 'CommandTlcUpdateNotification'; Group: GroupDataPath;
+      Command: CommandTlcUpdateNotification; IwlGroup: IwlValue_DATA_PATH_GROUP; IwlCommand: IwlValue_TLC_MNG_UPDATE_NOTIF;
+      Name: 'TLC_MNG_UPDATE_NOTIF'; Default: 0; Lowest: 2; Highest: 4; Layout: @CheckFirmwareEvents),
     { Answers read (their version is the command's notification version). }
     (Use: AuditAnswer; GroupName: 'GroupRegulatory'; CommandName: 'CommandNvmGetInfo'; Group: GroupRegulatory;
       Command: CommandNvmGetInfo; IwlGroup: IwlValue_REGULATORY_AND_NVM_GROUP; IwlCommand: IwlValue_NVM_GET_INFO;
