@@ -65,8 +65,9 @@ begin
     FreeDmaBuffer(GgttObject.Memory);
     Exit;
   end;
-  for Index := 0 to GgttObject.PageCount - 1 do
-    GgttObject.Pages[Index] := GgttObject.Memory.Physical + Index * GttPageSize;
+  if GgttObject.PageCount > 0 then
+    for Index := 0 to GgttObject.PageCount - 1 do
+      GgttObject.Pages[Index] := GgttObject.Memory.Physical + Index * GttPageSize;
   if not BindIntelGgttPages(Gpu, GgttObject.Pages, GgttObject.PageCount, GttPageSize, GgttObject.Node) then
   begin
     FreeKernelMemory(GgttObject.Pages);

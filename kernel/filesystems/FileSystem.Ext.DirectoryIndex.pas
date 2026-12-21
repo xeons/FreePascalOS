@@ -573,7 +573,7 @@ end;
 procedure SortByHash(Records: PSplitRecord; Count: LongWord);
 var
   Gap: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Back: LongWord;
   Moving: TSplitRecord;
 begin
@@ -785,7 +785,7 @@ var
   NewNode: TIndexFrame;
   Count: LongWord;
   Keep: LongWord;
-  Index: LongWord;
+  Index: Integer;
   SplitHash: LongWord;
 begin
   Frame := @Path.Frames[Level];
@@ -817,7 +817,7 @@ var
   Root: ^TIndexFrame;
   NewNode: TIndexFrame;
   Count: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Root := @Path.Frames[0];
   Result := AppendIndexNode(Directory, NewNode);

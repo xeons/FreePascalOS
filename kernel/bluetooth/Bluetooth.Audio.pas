@@ -595,7 +595,7 @@ end;
 procedure ReadRing(Start: QWord; Count: LongWord; Destination: PSmallInt);
 var
   Frame, Period, Offset: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to Count - 1 do
   begin

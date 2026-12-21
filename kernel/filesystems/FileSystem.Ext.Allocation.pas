@@ -441,7 +441,7 @@ var
   Ext: PExtVolume;
   StartGroup: LongWord;
   StartIndex: LongWord;
-  Attempt: LongWord;
+  Attempt: Integer;
   Group: LongWord;
   SawDamagedGroup: Boolean;
 begin
@@ -712,7 +712,7 @@ function AllocateInode(Volume: PVolume; PreferredGroup: LongWord; IsDirectory: B
   out InodeNumber: LongWord): TFileSystemStatus;
 var
   Ext: PExtVolume;
-  Attempt: LongWord;
+  Attempt: Integer;
   Group: LongWord;
   SawDamagedGroup: Boolean;
 begin

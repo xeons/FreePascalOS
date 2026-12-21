@@ -109,8 +109,8 @@ end;
 
 procedure FillRectangle(const Display: TDisplay; Left, Top, Width, Height: LongWord; Pixel: LongWord);
 var
-  Row: LongWord;
-  Column: LongWord;
+  Row: Integer;
+  Column: Integer;
   Line: PLongWord;
 begin
   if (Width = 0) or (Height = 0) then

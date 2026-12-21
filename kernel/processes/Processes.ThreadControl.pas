@@ -175,7 +175,7 @@ end;
 
 function FreezeUserThreads(WaitMilliseconds: LongWord): LongInt;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
 begin
   if not ThawEventReady then

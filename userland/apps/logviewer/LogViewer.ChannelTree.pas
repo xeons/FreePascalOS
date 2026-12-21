@@ -198,7 +198,7 @@ begin
   if FTree.Selected = nil then
     Exit;
   Index := PtrUInt(FTree.Selected.Data);
-  if Index <= PtrUInt(High(FChoices)) then
+  if Index < PtrUInt(Length(FChoices)) then
     Result := FChoices[Index];
 end;
 

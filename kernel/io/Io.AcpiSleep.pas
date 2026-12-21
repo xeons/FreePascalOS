@@ -121,7 +121,7 @@ function EnterSleepState(State: Integer): Boolean;
 var
   TypeA: Byte;
   TypeB: Byte;
-  Number: LongWord;
+  Number: Integer;
   Deadline: QWord;
 begin
   Result := False;

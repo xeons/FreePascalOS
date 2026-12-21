@@ -182,7 +182,7 @@ end;
 procedure SubmitRequest(Gpu: PAmdGpu; Engine: LongInt; const Message: TDpMessage);
 var
   Value: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Value := ReadAux(Gpu, RegDpAuxAuxInterruptControl[Engine]);
   WriteAux(Gpu, RegDpAuxAuxInterruptControl[Engine],
@@ -219,7 +219,7 @@ const
 var
   Status: LongWord;
   Value: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Received := 0;
   if not WaitAux(Gpu, RegDpAuxAuxSwStatus[Engine], FieldDpAuxAuxSwStatusAuxSwDone.Mask,
@@ -258,7 +258,7 @@ var
   Outcome: TTransferResult;
   Defers, Timeouts, Invalid: LongInt;
   Code: Byte;
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := False;
   if (Engine < 0) or (Engine >= AmdAuxEngineCount(Gpu)) then

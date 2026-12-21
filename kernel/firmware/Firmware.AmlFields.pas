@@ -267,20 +267,21 @@ begin
   UnitBits := QWord(Width) * 8;
   CurrentUnit := High(QWord);
   UnitValue := 0;
-  for Bit := 0 to Node^.BitLength - 1 do
-  begin
-    UnitIndex := (Node^.BitOffset + Bit) div UnitBits;
-    if UnitIndex <> CurrentUnit then
+  if Node^.BitLength > 0 then
+    for Bit := 0 to Node^.BitLength - 1 do
     begin
-      if not ReadUnit(Node, UnitIndex * Width, Width, UnitValue) then
+      UnitIndex := (Node^.BitOffset + Bit) div UnitBits;
+      if UnitIndex <> CurrentUnit then
       begin
-        ReleaseValue(Bits);
-        Exit(False);
+        if not ReadUnit(Node, UnitIndex * Width, Width, UnitValue) then
+        begin
+          ReleaseValue(Bits);
+          Exit(False);
+        end;
+        CurrentUnit := UnitIndex;
       end;
-      CurrentUnit := UnitIndex;
+      SetBit(Bits.Bytes^.Data, Bit, ((UnitValue shr ((Node^.BitOffset + Bit) mod UnitBits)) and 1) <> 0);
     end;
-    SetBit(Bits.Bytes^.Data, Bit, ((UnitValue shr ((Node^.BitOffset + Bit) mod UnitBits)) and 1) <> 0);
-  end;
   if Node^.BitLength <= QWord(AmlIntegerBytes) * 8 then
   begin
     ValueToInteger(Bits, True, Number);
@@ -336,7 +337,7 @@ begin
   begin
     { Which bits of this unit are the field's. }
     Covered := 0;
-    for Position := 0 to UnitBits - 1 do
+    for Position := 0 to UnitBits - 1 do { unsigned-loop: UnitBits = Width * 8 >= 8 }
     begin
       Bit := UnitIndex * UnitBits + Position;
       if (Bit >= Node^.BitOffset) and (Bit < Node^.BitOffset + Node^.BitLength) then
@@ -351,7 +352,7 @@ begin
         if not ReadUnit(Node, UnitIndex * Width, Width, UnitValue) then
           UnitValue := 0;
       end;
-    for Position := 0 to UnitBits - 1 do
+    for Position := 0 to UnitBits - 1 do { unsigned-loop: UnitBits = Width * 8 >= 8 }
       if (Covered and (QWord(1) shl Position)) <> 0 then
       begin
         FieldBit := UnitIndex * UnitBits + Position - Node^.BitOffset;

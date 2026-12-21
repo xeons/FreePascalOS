@@ -218,7 +218,8 @@ end;
 
 function BuildReverseTable(Kind: TReverseIndexKind): TReverseTable;
 var
-  IndexLength, Pointer, Count, CodePoint: LongWord;
+  Pointer: Integer;
+  IndexLength, Count, CodePoint: LongWord;
 begin
   case Kind of
     ReverseJis0208, ReverseJis0208ShiftJis: IndexLength := IndexJis0208Length;

@@ -112,7 +112,7 @@ end;
 
 function EveryProcessorRuns: Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := True;
   for Index := 0 to ProcessorTotal - 1 do
@@ -130,7 +130,7 @@ end;
 
 function NoProcessorIsFrozen: Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := True;
   for Index := 0 to ProcessorTotal - 1 do
@@ -140,7 +140,7 @@ end;
 
 function LastOnlineProcessorIndex: LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   for Index := 0 to ProcessorTotal - 1 do

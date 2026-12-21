@@ -284,7 +284,8 @@ end;
 
 procedure TTypeCanonicalizer.Run;
 var
-  First, Count, Member: Cardinal;
+  Member: Integer;
+  First, Count: Cardinal;
   Key: AnsiString;
   Found: Integer;
   Representative: Cardinal;

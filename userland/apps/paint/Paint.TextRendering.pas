@@ -55,7 +55,7 @@ var
   Face: PFontFace;
   Width: LongInt;
   Canvas: TCanvas;
-  Index: PtrUInt;
+  Index: PtrInt;
   Coverage: Byte;
 begin
   Result := nil;

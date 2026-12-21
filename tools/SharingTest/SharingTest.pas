@@ -545,7 +545,7 @@ var
   Whole: array[0..3999] of Byte;
   Fragment: array[0..1599] of Byte;
   Plan: TIpv4FragmentPlan;
-  Index: LongWord;
+  Index: Integer;
   Length: LongWord;
   FragmentLength: LongWord;
   Offset: LongWord;

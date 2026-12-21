@@ -245,7 +245,7 @@ begin
     Exit;
 
   WriteIndex := 0;
-  for ReadIndex := 1 to BootInformation.MemoryRegionCount - 1 do
+  for ReadIndex := 1 to BootInformation.MemoryRegionCount - 1 do { unsigned-loop: MemoryRegionCount >= 2 (checked above) }
   begin
     Previous := @BootInformation.MemoryRegions[WriteIndex];
     Current := @BootInformation.MemoryRegions[ReadIndex];

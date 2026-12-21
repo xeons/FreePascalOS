@@ -155,7 +155,7 @@ var
   Gpio: PAmdGpio;
   Status: QWord;
   Group: LongWord;
-  Pin: LongWord;
+  Pin: Integer;
   WereEnabled: Boolean;
   Ready: array[0..7] of LongWord;
   ReadyCount: LongWord;

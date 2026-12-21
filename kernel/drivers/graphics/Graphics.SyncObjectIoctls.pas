@@ -200,7 +200,7 @@ function FetchSyncObjects(File_: PGraphicsFile; HandlesAddress, PointsAddress: Q
   out List: TSyncObjectArray): LongInt;
 var
   Handles: PLongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   List.Count := 0;
   List.Objects := nil;
@@ -270,7 +270,7 @@ var
   Fences: PPointer;
   Waiters: ^TSyncObjectWaiter;
   Changed: TEvent;
-  Index: LongWord;
+  Index: Integer;
   Missing: Boolean;
   WaitAll: Boolean;
   AnySignaled: Boolean;
@@ -402,7 +402,7 @@ function HandleReset(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointe
 var
   Request: ^TDrmSyncobjArray;
   List: TSyncObjectArray;
-  Index: LongWord;
+  Index: Integer;
 begin
   Request := Data;
   Result := FetchSyncObjects(File_, Request^.Handles, 0, Request^.CountHandles, List);
@@ -417,7 +417,7 @@ function HandleSignal(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Point
 var
   Request: ^TDrmSyncobjArray;
   List: TSyncObjectArray;
-  Index: LongWord;
+  Index: Integer;
   Signaled: PGraphicsFence;
 begin
   Request := Data;
@@ -438,7 +438,7 @@ function HandleTimelineSignal(Device: PGraphicsDevice; File_: PGraphicsFile; Dat
 var
   Request: ^TDrmSyncobjTimelineArray;
   List: TSyncObjectArray;
-  Index: LongWord;
+  Index: Integer;
 begin
   Request := Data;
   if (Device^.Features and GraphicsFeatureTimelineSyncObjects) = 0 then
@@ -458,7 +458,7 @@ function HandleQuery(Device: PGraphicsDevice; File_: PGraphicsFile; Data: Pointe
 var
   Request: ^TDrmSyncobjTimelineArray;
   List: TSyncObjectArray;
-  Index: LongWord;
+  Index: Integer;
 begin
   Request := Data;
   if (Device^.Features and GraphicsFeatureTimelineSyncObjects) = 0 then

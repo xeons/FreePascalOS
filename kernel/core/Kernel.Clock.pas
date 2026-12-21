@@ -176,7 +176,7 @@ var
   Words: QWord;
   StackTop: QWord;
   StackPointer: QWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Processor := CurrentProcessor;
   Processor^.InterruptedAddress := TrapFrameInstructionPointer(Frame);

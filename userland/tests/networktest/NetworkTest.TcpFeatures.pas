@@ -247,7 +247,7 @@ begin
     Count := Job^.Bytes - Done;
     if Count > ChunkBytes then
       Count := ChunkBytes;
-    for Index := 0 to Count - 1 do
+    for Index := 0 to Count - 1 do { unsigned-loop: Count >= 1 (Done < Job^.Bytes) }
       Buffer[Index] := PatternByte(Done + Index);
     if SendAll(Job^.Socket, @Buffer[0], Count) <> ErrorNone then
       Exit(1);

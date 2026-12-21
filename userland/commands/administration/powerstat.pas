@@ -340,7 +340,7 @@ end;
 procedure ShowSleepAndPorts;
 var
   State: TAbiPlatformState;
-  Index: LongWord;
+  Index: Integer;
   Sleep: string;
 begin
   if GetPlatformState(State) <> 0 then

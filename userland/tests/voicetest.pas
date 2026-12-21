@@ -152,8 +152,8 @@ end;
   the same. }
 function MakeSine(Frames: LongWord; Hertz: Single; SourceRate, Channels: LongWord): PSingle;
 var
-  Frame: LongWord;
-  Channel: LongWord;
+  Frame: Integer;
+  Channel: Integer;
 begin
   Result := PSingle(AllocateMemory(Frames * Channels * SizeOf(Single)));
   for Frame := 0 to Frames - 1 do
@@ -564,7 +564,7 @@ type
 
 procedure GainProcess(Effect: PAudioEffect; Samples: PSingle; Frames, Channels, Rate: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
   State: PGainState;
 begin
   State := PGainState(Effect^.State);

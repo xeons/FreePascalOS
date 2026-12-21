@@ -115,7 +115,7 @@ end;
 
 function BootRegionChecksum(Region: PByte; BytesPerSector: LongWord): LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   for Index := 0 to ChecksummedSectors * BytesPerSector - 1 do
@@ -135,7 +135,7 @@ var
   BytesPerSector: LongWord;
   Region: PByte;
   Checksum: LongWord;
-  Index: LongWord;
+  Index: Integer;
   ChecksumSector: PLongWord;
 begin
   Result := False;

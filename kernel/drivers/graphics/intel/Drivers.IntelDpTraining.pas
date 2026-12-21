@@ -153,7 +153,7 @@ end;
 
 function ClockRecoveryDone(const Status: array of Byte; Lanes: LongWord): Boolean;
 var
-  Lane: LongWord;
+  Lane: Integer;
 begin
   for Lane := 0 to Lanes - 1 do
     if (LaneStatusOf(Status, Lane) and LaneCrDone) = 0 then
@@ -163,7 +163,7 @@ end;
 
 function ChannelEqualized(const Status: array of Byte; Lanes: LongWord): Boolean;
 var
-  Lane: LongWord;
+  Lane: Integer;
 begin
   if (Status[DpcdAlignStatus - DpcdLaneStatus] and InterlaneAlignDone) = 0 then
     Exit(False);
@@ -178,7 +178,7 @@ end;
   as intel_dp_get_adjust_train does on these PHYs), with the max flags. }
 procedure TakeAdjustRequest(const Status: array of Byte; Lanes: LongWord; var Levels: TDpLaneLevels);
 var
-  Lane: LongWord;
+  Lane: Integer;
   Request: Byte;
   Swing: Byte;
   Emphasis: Byte;
@@ -214,7 +214,7 @@ function WriteLevels(const Callbacks: TDpTrainingCallbacks; Pattern: Byte; const
   Lanes: LongWord): Boolean;
 var
   Data: array[0..MaximumDpLanes] of Byte;
-  Lane: LongWord;
+  Lane: Integer;
 begin
   Data[0] := Pattern;
   for Lane := 0 to Lanes - 1 do

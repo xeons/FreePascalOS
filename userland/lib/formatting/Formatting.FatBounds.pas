@@ -296,7 +296,7 @@ begin
   end;
   Use := Default(TClusterUse);
   Use.HighestUsed := 1;
-  for Index := 0 to ClusterCount - 1 do
+  for Index := 0 to ClusterCount - 1 do { unsigned-loop: ClusterCount >= 1 (RootCluster < ClusterCount + 2, checked above) }
     if (Bitmap[Index shr 3] and (1 shl (Index and 7))) <> 0 then
     begin
       Inc(Use.UsedClusters);

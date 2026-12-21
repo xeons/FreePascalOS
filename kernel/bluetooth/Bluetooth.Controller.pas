@@ -754,7 +754,8 @@ end;
 procedure ForgetAclHandle(Controller: PBluetoothController; Handle: Word);
 var
   Index: Integer;
-  Kept, Slot, Source: LongWord;
+  Slot: Integer;
+  Kept, Source: LongWord;
 begin
   Index := InFlightOf(Controller, Handle, False, False);
   if Index >= 0 then

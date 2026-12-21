@@ -292,7 +292,7 @@ begin
     ChunkBytes := WrittenBigFileSize - Position;
     if ChunkBytes > ChunkSize then
       ChunkBytes := ChunkSize;
-    for Index := 0 to ChunkBytes - 1 do
+    for Index := 0 to ChunkBytes - 1 do { unsigned-loop: ChunkBytes >= 1 (Position < WrittenBigFileSize) }
       Buffer[Index] := BigFileByte(Position + Index);
     CheckStatus(WriteToFile(OpenedFile, Buffer, ChunkBytes, Written), 'writing big-written.bin');
     Check(Written = ChunkBytes, 'short write to big-written.bin');

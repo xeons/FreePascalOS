@@ -133,8 +133,8 @@ procedure EqualizerProcess(Effect: PAudioEffect; Samples: PSingle; Frames, Chann
 var
   State: PEqualizerState;
   Band: Integer;
-  Channel: LongWord;
-  Frame: LongWord;
+  Channel: Integer;
+  Frame: Integer;
   Input: Single;
   Output: Single;
 begin

@@ -101,7 +101,7 @@ end;
 procedure ApplyFilter(const Parameters: TFilterParameters; var State: TFilterState; Samples: PSingle;
   Frames, Stride: LongWord);
 var
-  Frame: LongWord;
+  Frame: Integer;
   Input: Single;
   HighPass: Single;
   F: Single;

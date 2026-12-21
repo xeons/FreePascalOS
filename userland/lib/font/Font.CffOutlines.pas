@@ -164,7 +164,7 @@ end;
 function ReadFontArray(var Outlines: TCffOutlines; Offset: QWord): Boolean;
 var
   FontArray: TCffIndex;
-  Item: LongWord;
+  Item: Integer;
 begin
   Result := False;
   if not ReadCffIndex(Outlines.Table, Offset, Outlines.IsCff2, FontArray) or (FontArray.Count = 0) or

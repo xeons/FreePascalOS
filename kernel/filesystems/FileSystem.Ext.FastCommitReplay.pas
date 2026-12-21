@@ -419,7 +419,8 @@ end;
   no folder may hold. }
 function ReadName(const Tag: TFastCommitTag; out Name: array of Char): Boolean;
 var
-  Length, Index: LongWord;
+  Index: Integer;
+  Length: LongWord;
 begin
   Length := Tag.BodyLength - 8;
   if (Length = 0) or (Length > MaximumNameLength) then

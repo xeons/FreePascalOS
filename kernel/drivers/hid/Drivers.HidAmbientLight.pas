@@ -105,7 +105,7 @@ var
   Raw: array[0..FeatureCapacity] of Byte;
   Length: LongWord;
   Start: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   Length := GetHidReport(Hid, HidI2cReportFeature, Light^.Sensor.ReportId, @Raw[0], SizeOf(Raw));
@@ -126,7 +126,7 @@ function WriteFeature(Hid: PI2cHidDevice; Light: PHidLightSensor; Report: PByte;
 var
   Raw: array[0..FeatureCapacity] of Byte;
   Start: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Start := 0;
   if Light^.Sensor.UsesReportIds then
@@ -143,7 +143,7 @@ function SetHidLightSensorPower(Hid: PI2cHidDevice; Light: PHidLightSensor; Turn
 var
   Report: array[0..FeatureCapacity - 1] of Byte;
   Length: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Written: Boolean;
   Interval: LongInt;
   State: Word;

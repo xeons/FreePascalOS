@@ -192,7 +192,7 @@ end;
 
 procedure TAffinityDialog.Showing;
 var
-  Processor: LongWord;
+  Processor: Integer;
   Cell: TRectangle;
 begin
   FocusControl(FDiagram);

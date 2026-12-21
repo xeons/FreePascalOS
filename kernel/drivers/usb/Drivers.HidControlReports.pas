@@ -363,7 +363,7 @@ end;
 procedure NoteVariables(var Layout: THidControlLayout; const Globals: TGlobals; const Locals: TLocals;
   BitOffset: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
   Usage: LongWord;
   Field: ^THidControlField;
 begin
@@ -533,7 +533,7 @@ end;
   is too short. }
 function ReadBits(Report: PByte; ReportLength: LongWord; Start: QWord; Size: Byte; out Value: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   Bit: QWord;
 begin
   Value := 0;
@@ -596,7 +596,7 @@ function ReadHeldControls(const Layout: THidControlLayout; Report: PByte; Report
 var
   Id: Byte;
   FieldIndex: Integer;
-  Entry: LongWord;
+  Entry: Integer;
   Start: QWord;
   Value: LongWord;
   Field: ^THidControlField;

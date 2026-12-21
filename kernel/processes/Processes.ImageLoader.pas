@@ -818,7 +818,7 @@ begin
       Continue;
     FirstPage := (RoundDownToPage(ProgramHeader^.VirtualAddress) - LowestPage) div PageSize;
     LastPage := (RoundUpToPage(ProgramHeader^.VirtualAddress + ProgramHeader^.MemorySize) - LowestPage) div PageSize;
-    for PageIndex := FirstPage to LastPage - 1 do
+    for PageIndex := FirstPage to LastPage - 1 do { unsigned-loop: LastPage > FirstPage (MemorySize > 0) }
       PageAttributes[PageIndex] := PageAttributes[PageIndex] or SegmentAttributes(ProgramHeader^.Flags);
   end;
 

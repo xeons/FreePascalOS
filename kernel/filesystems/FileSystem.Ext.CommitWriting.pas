@@ -197,7 +197,7 @@ function WriteLoggedBlocks(Journal: PExtJournal; Descriptor, Escaped: PByte;
 var
   First: LongWord;
   Count: LongWord;
-  Index: LongWord;
+  Index: Integer;
   TagPosition: LongWord;
   Logged: PLoggedBlock;
   NeedsEscape: Boolean;
@@ -253,7 +253,7 @@ function WriteRevokeBlocks(Journal: PExtJournal; Buffer: PByte; var Position: QW
 var
   First: LongWord;
   Count: LongWord;
-  Index: LongWord;
+  Index: Integer;
   RecordSize: LongWord;
   Offset: LongWord;
 begin

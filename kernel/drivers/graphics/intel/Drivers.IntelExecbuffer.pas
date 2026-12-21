@@ -232,7 +232,7 @@ var
   Count: LongWord;
   Fence: LongWord;
   Intel: PIntelBuffer;
-  Index: LongWord;
+  Index: Integer;
   Entry: TDrmI915GemExecObject2;
   Buffer: PGraphicsBufferObject;
   Address: QWord;

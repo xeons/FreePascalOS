@@ -555,7 +555,7 @@ function ReadFieldValue(constref Field: THidFieldInfo; Report: PByte; ReportLeng
 var
   Bit: LongWord;
   Value: QWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   if (Field.BitSize = 0) or (Field.BitSize > 32) or
@@ -576,7 +576,7 @@ end;
 procedure WriteFieldValue(constref Field: THidFieldInfo; Report: PByte; ReportLength: LongWord; Value: LongInt);
 var
   Bit: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   if (Field.BitSize = 0) or (Field.BitSize > 32) or
      (QWord(Field.BitOffset) + Field.BitSize > QWord(ReportLength) * 8) then

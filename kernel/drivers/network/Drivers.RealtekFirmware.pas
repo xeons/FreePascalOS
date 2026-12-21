@@ -131,7 +131,7 @@ begin
     if Size < HeaderBytes then
       Exit;
     Checksum := 0;
-    for Index := 0 to Size - 1 do
+    for Index := 0 to Size - 1 do { unsigned-loop: Size >= HeaderBytes (checked above) }
       Checksum := Byte(Checksum + Data[Index]);
     if Checksum <> 0 then
       Exit;
@@ -159,7 +159,7 @@ end;
 { Every operation known and every jump inside the program. }
 function OperationsAreValid(const Firmware: TRealtekFirmware): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   Operation: LongWord;
   Data: LongWord;
   RegisterNumber: LongWord;

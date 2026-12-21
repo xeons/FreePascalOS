@@ -401,7 +401,7 @@ var
   Datagram: array of Byte;
   Output: array[0..1499] of Byte;
   Plan: TFragmentPlan;
-  Index: LongWord;
+  Index: Integer;
   FragmentLength: LongWord;
   Offsets: array[0..2] of LongWord;
   Lengths: array[0..2] of LongWord;

@@ -262,7 +262,7 @@ function DecryptName(const Keys: TFileKeys; Cipher: PByte; CipherSize: LongWord;
   out NameSize: LongWord; IsLinkTarget: Boolean): Boolean;
 var
   Iv: TAesBlock;
-  Index: LongWord;
+  Index: Integer;
 begin
   NameSize := 0;
   if (CipherSize < MinimumEncryptedNameSize) or (CipherSize > MaximumEncryptedNameSize) then
@@ -319,7 +319,7 @@ var
   Digest: TSha256Digest;
   Bits: LongWord;
   BitCount: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Length: LongWord;
 begin
   FillMemory(@Gathered[0], SizeOf(Gathered), 0);

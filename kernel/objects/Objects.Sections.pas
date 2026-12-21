@@ -80,7 +80,7 @@ var
 begin
   if Section^.Pages = nil then
     Exit;
-  for Index := 0 to Section^.PageCount - 1 do
+  for Index := 0 to Section^.PageCount - 1 do { unsigned-loop: PageCount >= 1 whenever Pages is set (CreateSectionObject refuses Length 0) }
     if Section^.Pages[Index] <> 0 then
       FreePhysicalPage(Section^.Pages[Index]);
   FreeKernelMemory(Section^.Pages);
@@ -130,7 +130,7 @@ begin
     DereferenceObject(Result);
     Exit(nil);
   end;
-  for Index := 0 to Result^.PageCount - 1 do
+  for Index := 0 to Result^.PageCount - 1 do { unsigned-loop: PageCount >= 1 (Length 0 refused above) }
   begin
     Result^.Pages[Index] := AllocateSectionPage;
     if Result^.Pages[Index] = 0 then

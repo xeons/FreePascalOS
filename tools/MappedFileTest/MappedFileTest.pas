@@ -74,7 +74,7 @@ begin
     ChangeEnd := High(QWord)
   else
     ChangeEnd := Offset + Length;
-  for ByteIndex := PageIndex * MappedPageBytes to PageIndex * MappedPageBytes + MappedPageBytes - 1 do
+  for ByteIndex := PageIndex * MappedPageBytes to PageIndex * MappedPageBytes + MappedPageBytes - 1 do { unsigned-loop: MappedPageBytes >= 1 }
     if (ByteIndex >= Offset) and (ByteIndex < ChangeEnd) then
       Exit(True);
   Result := False;

@@ -166,8 +166,8 @@ const
 
 procedure DefaultMatrix(SourceChannels, DestinationChannels: LongWord; Matrix: PSingle);
 var
-  Source: LongWord;
-  Destination: LongWord;
+  Source: Integer;
+  Destination: Integer;
 begin
   FillChar(Matrix^, SourceChannels * DestinationChannels * SizeOf(Single), 0);
   if SourceChannels = DestinationChannels then
@@ -237,7 +237,7 @@ var
   PlayEnd: LongWord;
   LoopEnd: LongWord;
   Limit: LongWord;
-  Channel: LongWord;
+  Channel: Integer;
   SampleBytes: LongWord;
   Source: PByte;
   Callbacks: ^TVoiceCallbacks;
@@ -314,8 +314,8 @@ end;
 function RenderSource(Voice: PAudioVoice; Frames, Rate: LongWord): Boolean;
 var
   Step: Double;
-  Frame: LongWord;
-  Channel: LongWord;
+  Frame: Integer;
+  Channel: Integer;
   T: Single;
   P0, P1, P2, P3: Single;
   A, B, C: Single;

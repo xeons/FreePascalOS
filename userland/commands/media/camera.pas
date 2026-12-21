@@ -117,7 +117,7 @@ end;
 
 function RatesText(const Mode: TAbiCameraMode): string;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if Mode.IntervalCount = 0 then
     Exit(IntervalText(Mode.DefaultInterval) + ' fps');
@@ -154,7 +154,7 @@ var
   Camera: TCameraDevice;
   Description: TAbiCameraDescription;
   Mode: TAbiCameraMode;
-  Index: LongWord;
+  Index: Integer;
   Code: LongInt;
 begin
   Camera := OpenCamera(Path);
@@ -267,7 +267,7 @@ function ChooseMode(Camera: TCameraDevice): LongWord;
 var
   Description: TAbiCameraDescription;
   Mode: TAbiCameraMode;
-  Index: LongWord;
+  Index: Integer;
   Best: LongInt;
   BestScore, Score: Int64;
   Code: LongInt;

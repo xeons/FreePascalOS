@@ -1009,7 +1009,7 @@ begin
   end;
   if (PageCount > 0) and (Length = PageCount) then
   begin
-    for Frame := First to First + PageCount - 1 do
+    for Frame := First to First + PageCount - 1 do { unsigned-loop: PageCount > 0 (checked above) }
     begin
       LowFrameIsFree[Frame] := False;
       ChangeFrameUsage(Frame, PageUsageGeneral);

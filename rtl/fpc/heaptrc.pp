@@ -146,7 +146,7 @@ begin
   Occupied := 0;
   if Old = nil then
     Exit;
-  for Index := 0 to OldCapacity - 1 do
+  for Index := 0 to OldCapacity - 1 do { unsigned-loop: OldCapacity > 0 when Old <> nil }
     if (Old[Index].Address <> nil) and (Old[Index].Address <> Removed) then
     begin
       Slot := SlotOf(Old[Index].Address);
@@ -337,10 +337,11 @@ var
 begin
   Unfreed := 0;
   UnfreedBytes := 0;
-  for Index := 0 to Capacity - 1 do
-    if (Blocks[Index].Address <> nil) and (Blocks[Index].Address <> Removed) then
-    begin
-      Inc(Unfreed);
+  if Capacity > 0 then
+    for Index := 0 to Capacity - 1 do
+      if (Blocks[Index].Address <> nil) and (Blocks[Index].Address <> Removed) then
+      begin
+        Inc(Unfreed);
       Inc(UnfreedBytes, Blocks[Index].Size);
     end;
   if SkipIfNoLeaks and (Unfreed = 0) then
@@ -350,10 +351,11 @@ begin
   WriteLn(Output, FreedCount, ' memory blocks freed     : ', FreedBytes);
   WriteLn(Output, Unfreed, ' unfreed memory blocks : ', UnfreedBytes);
   WriteLn(Output, '(blocks allocated before heaptrc started, in libraries'' initialization, are not counted)');
-  for Index := 0 to Capacity - 1 do
-    if (Blocks[Index].Address <> nil) and (Blocks[Index].Address <> Removed) then
-    begin
-      WriteLn(Output, 'Call trace for block $', HexStr(Blocks[Index].Address), ' size ', Blocks[Index].Size);
+  if Capacity > 0 then
+    for Index := 0 to Capacity - 1 do
+      if (Blocks[Index].Address <> nil) and (Blocks[Index].Address <> Removed) then
+      begin
+        WriteLn(Output, 'Call trace for block $', HexStr(Blocks[Index].Address), ' size ', Blocks[Index].Size);
       for Call := 1 to tracesize do
         if Blocks[Index].Calls[Call] <> nil then
           WriteLn(Output, BackTraceStrFunc(Blocks[Index].Calls[Call]));
@@ -419,9 +421,10 @@ begin
   if not Installed then
     Exit;
   Unfreed := False;
-  for Index := 0 to Capacity - 1 do
-    if (Blocks[Index].Address <> nil) and (Blocks[Index].Address <> Removed) then
-      Unfreed := True;
+  if Capacity > 0 then
+    for Index := 0 to Capacity - 1 do
+      if (Blocks[Index].Address <> nil) and (Blocks[Index].Address <> Removed) then
+        Unfreed := True;
   DumpHeap(GlobalSkipIfNoLeaks);
   Installed := False;
   SetMemoryManager(PreviousManager);

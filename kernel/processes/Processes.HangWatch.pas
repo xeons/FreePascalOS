@@ -179,7 +179,7 @@ procedure WriteLikelyCallers(Processor: PProcessor);
 const
   KernelTextStart = QWord($FFFFFFFF80000000);
 var
-  Index: LongWord;
+  Index: Integer;
   Value: QWord;
 begin
   if Processor^.InterruptedStackWords = 0 then
@@ -198,7 +198,7 @@ end;
 
 procedure DescribeProcessors;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
 begin
   for Index := 0 to ProcessorTotal - 1 do

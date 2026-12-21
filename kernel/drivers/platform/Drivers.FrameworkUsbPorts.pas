@@ -308,7 +308,7 @@ var
   Answer: array[0..7] of Byte;
   Length: LongWord;
   Count: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   if not FrameworkEcIsPresent then
     Exit;
@@ -371,7 +371,7 @@ end;
 
 procedure PollFrameworkUsbPorts;
 var
-  Index: LongWord;
+  Index: Integer;
   Fresh: TAbiUsbCPort;
   Changed: Boolean;
   PreviousLevel: TPriorityLevel;
@@ -403,7 +403,7 @@ end;
 
 function GetUsbCPorts(out Count: LongWord; out Ports: array of TAbiUsbCPort; out InputMilliwatts: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   PreviousLevel: TPriorityLevel;
 begin
   Count := 0;

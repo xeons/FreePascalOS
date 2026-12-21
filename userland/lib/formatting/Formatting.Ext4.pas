@@ -130,7 +130,8 @@ end;
 
 procedure TExt4Builder.LayOutGroups;
 var
-  Group, FlexFirst, InFlex, Index: LongWord;
+  Group, Index: Integer;
+  FlexFirst, InFlex: LongWord;
   BlockBitmaps, InodeBitmaps, InodeTables: QWord;
 begin
   for Group := 0 to FGeometry.GroupCount - 1 do
@@ -187,7 +188,7 @@ end;
 
 procedure TExt4Builder.CountGroups;
 var
-  Group: LongWord;
+  Group: Integer;
   GroupBlocks: LongWord;
 begin
   FFacts.FreeBlocks := 0;
@@ -211,9 +212,10 @@ end;
 procedure TExt4Builder.WriteBitmaps;
 var
   Bitmap: array of Byte;
-  Group: LongWord;
+  Group: Integer;
   GroupFirst: QWord;
-  GroupBlocks, Bit: LongWord;
+  Bit: Integer;
+  GroupBlocks: LongWord;
 
   procedure MarkUsed(First, Count: QWord);
   var
@@ -257,7 +259,7 @@ var
   Table: array of Byte;
   Leaf: array of Byte;
   TableBlocks: LongWord;
-  Group: LongWord;
+  Group: Integer;
   Inode: LongWord;
   Fields: TExt4InodeFields;
   Slot: PByte;
@@ -335,7 +337,7 @@ procedure TExt4Builder.WriteFolders;
 var
   Block: array of Byte;
   Entries: array[0..2] of TExt4DirectoryEntry;
-  Index: LongWord;
+  Index: Integer;
   Seed: LongWord;
 begin
   SetLength(Block, FGeometry.BlockSize);
@@ -381,7 +383,7 @@ procedure TExt4Builder.WriteDescriptorsAndSuperblocks;
 var
   Descriptors: array of Byte;
   Superblock: array of Byte;
-  Group: LongWord;
+  Group: Integer;
   First: QWord;
 begin
   SetLength(Descriptors, QWord(FGeometry.DescriptorBlocks) * FGeometry.BlockSize);

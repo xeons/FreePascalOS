@@ -200,7 +200,7 @@ begin
     if (Status <> StatusSuccess) or (BytesRead = 0) then
       Break;
     DebugBeginMessage;
-    for Index := 0 to BytesRead - 1 do
+    for Index := 0 to BytesRead - 1 do { unsigned-loop: BytesRead > 0 (checked above) }
       DebugWriteCharacter(Buffer[Index]);
     DebugEndMessage;
     EndedWithNewLine := Buffer[BytesRead - 1] = #10;

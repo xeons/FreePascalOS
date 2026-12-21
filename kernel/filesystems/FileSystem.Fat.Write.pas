@@ -729,7 +729,7 @@ begin
   { Keep the old records so they can be put back if the new name does
     not fit. }
   SavedCount := FatNode^.ShortEntryIndex - FatNode^.SetFirstIndex + 1;
-  if SavedCount > MaximumEntrySetSize then
+  if (SavedCount = 0) or (SavedCount > MaximumEntrySetSize) then
     Exit(StatusCorrupted);
   for Index := 0 to SavedCount - 1 do
   begin
@@ -748,7 +748,7 @@ begin
     Result := DirectoryRecordOffset(Target, NewShortIndex, NewOffset);
   if Result <> StatusSuccess then
   begin
-    for Index := 0 to SavedCount - 1 do
+    for Index := 0 to SavedCount - 1 do { unsigned-loop: SavedCount >= 1 (checked above) }
       WriteDirectoryRecord(Source, FatNode^.SetFirstIndex + Index, SavedRecords[Index]);
     Exit;
   end;

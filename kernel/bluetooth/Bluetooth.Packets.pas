@@ -173,7 +173,7 @@ end;
 
 procedure PutBytes(var Writer: TPacketWriter; Source: PByte; Count: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if (Count = 0) or not Room(Writer, Count) then
     Exit;
@@ -184,7 +184,7 @@ end;
 
 procedure PutZeros(var Writer: TPacketWriter; Count: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if (Count = 0) or not Room(Writer, Count) then
     Exit;
@@ -273,7 +273,7 @@ end;
 
 procedure TakeBytes(var Reader: TPacketReader; Destination: PByte; Count: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if Count = 0 then
     Exit;

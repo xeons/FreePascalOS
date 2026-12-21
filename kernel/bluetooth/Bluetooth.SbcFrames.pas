@@ -300,7 +300,7 @@ end;
 
 procedure StartSbcWriter(out Writer: TSbcBitWriter; Data: PByte; Capacity: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Writer.Data := Data;
   Writer.Capacity := Capacity;

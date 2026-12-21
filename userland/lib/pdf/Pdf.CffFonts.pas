@@ -463,7 +463,7 @@ var
   TopMatrix: TFontMatrix;
   HasTopMatrix: Boolean;
   FontArray: TCffIndex;
-  Item: LongWord;
+  Item: Integer;
   DictMatrix: TFontMatrix;
   Matrices: array of TFontMatrix;
   ToFirst: TFontMatrix;

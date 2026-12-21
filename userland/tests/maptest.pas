@@ -124,9 +124,10 @@ function AllBytesAre(Address: PByte; Count: QWord; Value: Byte): Boolean;
 var
   Index: QWord;
 begin
-  for Index := 0 to Count - 1 do
-    if Address[Index] <> Value then
-      Exit(False);
+  if Count > 0 then
+    for Index := 0 to Count - 1 do
+      if Address[Index] <> Value then
+        Exit(False);
   Result := True;
 end;
 
@@ -289,9 +290,10 @@ function MatchesPattern(Address: PByte; Count: QWord): Boolean;
 var
   Index: QWord;
 begin
-  for Index := 0 to Count - 1 do
-    if Address[Index] <> PatternByte(Index) then
-      Exit(False);
+  if Count > 0 then
+    for Index := 0 to Count - 1 do
+      if Address[Index] <> PatternByte(Index) then
+        Exit(False);
   Result := True;
 end;
 

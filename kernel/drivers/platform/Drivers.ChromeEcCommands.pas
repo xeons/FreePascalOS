@@ -264,7 +264,7 @@ uses
 
 function ByteSum(Data: PByte; Count: LongWord): Byte;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   if Count = 0 then
@@ -276,7 +276,7 @@ end;
 function BuildHostRequest(Command: Word; Version: Byte; Parameters: PByte; ParameterLength: LongWord;
   Packet: PByte): LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if ParameterLength > EcMaximumParameters then
     Exit(0);

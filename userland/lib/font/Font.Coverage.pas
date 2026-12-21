@@ -156,7 +156,7 @@ end;
   data and the code points checked to increase. }
 function ReadGlyphs(Data: PByte; const Header: TCoverageHeader; var Face: TFontFace): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   Entry: PByte;
   CodePoint: LongWord;
   PreviousCodePoint: LongWord;
@@ -191,7 +191,7 @@ end;
 
 function ReadKerning(Data: PByte; const Header: TCoverageHeader; var Face: TFontFace): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   Entry: PByte;
   Pair: TKerningPair;
   Previous: TKerningPair;

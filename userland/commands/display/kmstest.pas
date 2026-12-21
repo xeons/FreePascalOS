@@ -167,8 +167,8 @@ const
 
 procedure DrawPattern(const Buffer: TDumbBuffer; Color: Int64; Shift: LongWord);
 var
-  X: LongWord;
-  Y: LongWord;
+  X: Integer;
+  Y: Integer;
   Line: PLongWord;
 begin
   for Y := 0 to Buffer.Height - 1 do

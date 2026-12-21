@@ -304,7 +304,7 @@ end;
 
 function FindIdleProcessorFor(Thread: PThreadControlBlock; Exclude: PProcessor): PProcessor;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to ProcessorTotal - 1 do
   begin
@@ -340,7 +340,7 @@ end;
 { The idle processor Thread may run on that placement likes best, or nil. }
 function BestIdleProcessorFor(Thread: PThreadControlBlock; Last: PProcessor; LastIsHot: Boolean): PProcessor;
 var
-  Index: LongWord;
+  Index: Integer;
   Candidate: PProcessor;
   Score, BestScore: LongInt;
   Preference: LongWord;
@@ -367,7 +367,7 @@ end;
   while the thread is cache hot there, else the one nearest it. }
 function FindLessImportantProcessor(Thread: PThreadControlBlock; Last: PProcessor; LastIsHot: Boolean): PProcessor;
 var
-  Index: LongWord;
+  Index: Integer;
   Candidate: PProcessor;
   Priority, BestPriority: LongWord;
   Score, BestScore: LongInt;
@@ -407,7 +407,7 @@ end;
 
 function FindIdleProcessorOfType(Thread: PThreadControlBlock; CoreType: LongWord): PProcessor;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to ProcessorTotal - 1 do
   begin
@@ -422,7 +422,7 @@ function ChooseProcessorFor(Thread: PThreadControlBlock): PProcessor;
 var
   Last: PProcessor;
   LastIsHot: Boolean;
-  Index: LongWord;
+  Index: Integer;
 begin
   Last := ProcessorByIndex(Thread^.LastProcessorIndex);
   LastIsHot := ThreadIsCacheHot(Thread^.LastRanUntil, ClockNanoseconds);
@@ -550,7 +550,7 @@ end;
   Tried; nil if none. }
 function MostPromisingVictim(Processor: PProcessor; Floor: Integer; const Tried: TProcessorSet): PProcessor;
 var
-  Index: LongWord;
+  Index: Integer;
   Highest: Integer;
   BestPriority: Integer;
   Mask: LongWord;
@@ -716,7 +716,7 @@ end;
 
 function ReadyThreadTotal: LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   for Index := 0 to ProcessorTotal - 1 do
@@ -747,7 +747,7 @@ end;
 
 function TakeStarvedReadyThread(Now: QWord): PThreadControlBlock;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
 begin
   for Index := 0 to ProcessorTotal - 1 do

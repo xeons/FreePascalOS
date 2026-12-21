@@ -144,7 +144,7 @@ var
   Information: TSystemInformation;
   Online, Usable, NodeMask, Kind: TProcessorMask;
   Index: Integer;
-  Node: LongWord;
+  Node: Integer;
   Cores, Packages, Nodes: Integer;
   Level2, Level3: LongWord;
   Performance, Efficient: Integer;

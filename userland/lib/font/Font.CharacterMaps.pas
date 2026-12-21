@@ -107,7 +107,7 @@ function ReadFormat4(const Subtable: TFontTable; var List: TMappingList): Boolea
 var
   Length: LongWord;
   SegmentCount: LongWord;
-  Segment: LongWord;
+  Segment: Integer;
   EndCodes: QWord;
   StartCodes: QWord;
   Deltas: QWord;

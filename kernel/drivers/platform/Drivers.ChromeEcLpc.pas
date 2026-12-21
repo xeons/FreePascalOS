@@ -87,7 +87,7 @@ implementation
 
 procedure ReadEcMemoryMap(const Ports: TEcPorts; Offset, Count: LongWord; Buffer: PByte);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if Count = 0 then
     Exit;
@@ -124,7 +124,7 @@ function SendEcCommand(const Ports: TEcPorts; Command: Word; Version: Byte; Para
 var
   Packet: array[0..EcHostPacketSize - 1] of Byte;
   Length: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Header: TEcResponseHeader;
   Code: Byte;
 begin

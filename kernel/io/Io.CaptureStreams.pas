@@ -241,11 +241,11 @@ end;
 procedure QueueFrame(Stream: PCaptureStream; Left, Right: LongInt);
 var
   Frame: array[0..MaximumAudioChannels * 4 - 1] of Byte;
-  Channel: LongWord;
+  Channel: Integer;
   Value: LongInt;
   SampleBytes: LongWord;
   Tail: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   if Stream^.Count + Stream^.BytesPerFrame > CaptureQueueBytes then
   begin
@@ -285,7 +285,7 @@ end;
 procedure FeedCaptureStream(Stream: PCaptureStream; Samples: PSmallInt; Frames: LongWord);
 var
   PreviousLevel: TPriorityLevel;
-  Frame: LongWord;
+  Frame: Integer;
   Channel: Integer;
   Value: Int64;
 begin

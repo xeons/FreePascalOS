@@ -794,8 +794,8 @@ end;
 function AssignTreeBlocks(Node: PExtNode; var List: TExtentList; var Build: TTreeBuild;
   out Taken: LongWord): TFileSystemStatus;
 var
-  Level: LongWord;
-  Index: LongWord;
+  Level: Integer;
+  Index: Integer;
   IsNew: Boolean;
   NewCount: LongWord;
   NewBlocks: PQWord;
@@ -848,7 +848,7 @@ end;
 procedure EncodeNodeEntries(const List: TExtentList; const Build: TTreeBuild; Level: LongWord;
   First, Count: LongWord; Entries: PExtentEntry);
 var
-  Index: LongWord;
+  Index: Integer;
   Below: LongWord;
 begin
   for Index := 0 to Count - 1 do

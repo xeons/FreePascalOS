@@ -168,7 +168,7 @@ begin
   FirmwareRoot := CreateAddressSpaceRoot;
   if FirmwareRoot = 0 then
     Exit;
-  for Index := 0 to BootInformation.FirmwareRuntimeRangeCount - 1 do
+  for Index := 0 to BootInformation.FirmwareRuntimeRangeCount - 1 do { unsigned-loop: FirmwareRuntimeRangeCount >= 1 (InitializeUefiRuntime checks) }
   begin
     Range := BootInformation.FirmwareRuntimeRanges[Index];
     if (Range.PhysicalStart + Range.PageCount * PageBytes > UserSpaceLimit) or (Range.PageCount = 0) then

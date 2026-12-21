@@ -142,7 +142,8 @@ procedure TakePendingGroup(Gpio: PIntelGpio; Community, Group: Integer; var Read
   var ReadyCount: Integer);
 var
   Location: TIntelPadLocation;
-  Status, Enabled, Pending, Bit: LongWord;
+  Bit: Integer;
+  Status, Enabled, Pending: LongWord;
   Entry: PIntelPadGroup;
   Number: LongInt;
 begin
