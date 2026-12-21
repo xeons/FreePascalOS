@@ -62,7 +62,11 @@ so drivers that fill `TWirelessDriverRoutines` field by field never
 leave a new routine undefined): the interface's mode (station, access
 point, P2P group owner or client, mesh), starting and stopping an access
 point with a beacon template, updating the beacon, adding, removing and
-authorizing stations, remaining on a channel, tuning to one. A driver
+authorizing stations, remaining on a channel, tuning to one, and being
+told that an association starts to end (`Disassociating`, before the
+layer's deauthentication, as mac80211's `ieee80211_set_disassoc` tells
+the driver: Intel turns power save off and flushes the station's queues
+there; see intel-wireless-commands.md, "The MLD leave sequence"). A driver
 whose firmware decides the country (Intel's location-aware regulatory,
 MCC) calls `WirelessRegulatoryHint`: that country then rules over the
 user's and the access point's (`CountrySourceFirmware`), the layer

@@ -77,7 +77,7 @@ type
 
 const
   Any = 99;
-  AuditTable: array[0..76] of TAuditEntry = (
+  AuditTable: array[0..78] of TAuditEntry = (
     { Bring-up. }
     (Use: AuditSent; GroupName: 'GroupSystem'; CommandName: 'CommandInitExtendedConfig'; Group: GroupSystem;
       Command: CommandInitExtendedConfig; IwlGroup: IwlValue_SYSTEM_GROUP; IwlCommand: IwlValue_INIT_EXTENDED_CFG_CMD;
@@ -160,6 +160,9 @@ const
       Group: GroupMacConfiguration; Command: CommandStaRemove; IwlGroup: IwlValue_MAC_CONF_GROUP;
       IwlCommand: IwlValue_STA_REMOVE_CMD; Name: 'STA_REMOVE_CMD'; Default: 1; Lowest: 1; Highest: 1;
       Layout: @CheckStaRemove),
+    (Use: AuditSent; GroupName: 'GroupLong'; CommandName: 'CommandTransmitPathFlush'; Group: GroupLong;
+      Command: CommandTransmitPathFlush; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_TXPATH_FLUSH;
+      Name: 'TXPATH_FLUSH'; Default: 1; Lowest: 1; Highest: 2; Layout: @CheckTransmitPathFlush),
     (Use: AuditSent; GroupName: 'GroupMacConfiguration'; CommandName: 'CommandSessionProtection';
       Group: GroupMacConfiguration; Command: CommandSessionProtection; IwlGroup: IwlValue_MAC_CONF_GROUP;
       IwlCommand: IwlValue_SESSION_PROTECTION_CMD; Name: 'SESSION_PROTECTION_CMD'; Default: 1; Lowest: 1; Highest: 2;
@@ -333,6 +336,9 @@ const
     (Use: AuditAnswer; GroupName: 'GroupLong'; CommandName: 'CommandMccUpdate'; Group: GroupLong;
       Command: CommandMccUpdate; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_MCC_UPDATE_CMD;
       Name: 'MCC_UPDATE_CMD (answer)'; Default: 0; Lowest: 3; Highest: 8; Layout: @CheckMccAnswer),
+    (Use: AuditAnswer; GroupName: 'GroupLong'; CommandName: 'CommandTransmitPathFlush'; Group: GroupLong;
+      Command: CommandTransmitPathFlush; IwlGroup: IwlValue_LONG_GROUP; IwlCommand: IwlValue_TXPATH_FLUSH;
+      Name: 'TXPATH_FLUSH (answer)'; Default: 0; Lowest: 0; Highest: 2; Layout: @CheckTransmitPathFlushAnswer),
     (Use: AuditAnswer; GroupName: 'GroupDataPath'; CommandName: 'CommandScdQueueConfig'; Group: GroupDataPath;
       Command: CommandScdQueueConfig; IwlGroup: IwlValue_DATA_PATH_GROUP; IwlCommand: IwlValue_SCD_QUEUE_CONFIG_CMD;
       Name: 'SCD_QUEUE_CONFIG_CMD (answer)'; Default: 0; Lowest: 0; Highest: Any; Layout: @CheckQueueAnswer));

@@ -179,6 +179,9 @@ iwl_session_prot_notif: mac_link_id status start conf_id
 iwl_tlc_update_notif: sta_id flags rate amsdu_size amsdu_enabled
 ct_kill_notif: temperature dts scheme
 iwl_dts_measurement_notif: temp voltage threshold_idx
+iwl_tx_path_flush_cmd: sta_id tid_mask reserved
+iwl_tx_path_flush_cmd_rsp: sta_id num_flushed_queues queues
+iwl_flush_queue_info: tid queue_num read_before_flush read_after_flush
 '''
 
 # Firmware numbers the driver writes or reads (band numbers, command
@@ -227,6 +230,7 @@ MAX_MCAST_FILTERING_ADDRESSES DEFAULT_TPE_TX_POWER IWL_6GHZ_AP_TYPE_LPI IWL_6GHZ
 IWL_SCAN_CHANNEL_FLAG_EBS IWL_SCAN_CHANNEL_FLAG_EBS_ACCURATE IWL_SCAN_CHANNEL_FLAG_CACHE_ADD
 IWL_SCAN_CHANNEL_FLAG_ENABLE_CHAN_ORDER IWL_SCAN_CHANNEL_FLAG_6G_PSC_NO_FILTER IWL_SCAN_EBS_SUCCESS IWL_SCAN_EBS_INACTIVE
 IWL_UHB_CHAN_CFG_FLAG_UNSOLICITED_PROBE_RES IWL_UHB_CHAN_CFG_FLAG_FORCE_PASSIVE
+TXPATH_FLUSH IWL_TX_FLUSH_QUEUE_RSP IWL_SCD_QUEUE_REMOVE SESSION_PROTECT_CONF_ASSOC
 '''
 
 # The PCIe transport's context-info header (pcie/) is not a firmware API

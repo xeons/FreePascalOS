@@ -55,6 +55,7 @@ uses
   WirelessTest.IntelDeviceEvents,
   WirelessTest.IntelCommandAudit,
   WirelessTest.IntelJoinSequence,
+  WirelessTest.IntelLeaveSequence,
   WirelessTest.IntelStationValues,
   WirelessTest.Realtek,
   WirelessTest.RealtekDescriptors,
@@ -383,6 +384,7 @@ begin
   TestIntelDeviceEvents;
   TestIntelCommandAudit(FirmwareFolder);
   TestIntelJoinSequence;
+  TestIntelLeaveSequence;
   TestIntelStationValues;
   TestRealtek(FirmwareFolder);
   TestRealtekDescriptors(FirmwareFolder);

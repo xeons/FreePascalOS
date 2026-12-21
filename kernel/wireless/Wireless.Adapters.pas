@@ -372,6 +372,11 @@ type
     { Tune to a channel and stay (mesh, P2P group owner before the
       beacons start). }
     SetChannel: function(Context: Pointer; Frequency: LongWord; ChannelWidth: LongWord): Boolean;
+    { An association starts to end, as mac80211's ieee80211_set_disassoc
+      tells the driver before its frame (power save off, the queues
+      flushed). Deauthenticating: the layer sends a deauthentication
+      right after; then come RemoveKeys and Leave. Passive level. }
+    Disassociating: procedure(Context: Pointer; Deauthenticating: Boolean);
   end;
   PWirelessDriverExtensions = ^TWirelessDriverExtensions;
 

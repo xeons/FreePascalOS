@@ -184,11 +184,23 @@ end;
 
 { --- Ending ------------------------------------------------------------- }
 
-procedure ResetConnection(Device: PWirelessDevice);
+{ mac80211's ieee80211_set_disassoc, its start: the driver told before
+  the frame (Deauthenticating: one follows) that the association ends. }
+procedure StartDisassociation(Device: PWirelessDevice; Deauthenticating: Boolean);
+begin
+  if (Device^.Phase in [PhaseAssociated, PhaseConnected]) and Assigned(Device^.Extensions.Disassociating) then
+    Device^.Extensions.Disassociating(Device^.Context, Deauthenticating);
+end;
+
+procedure ResetConnection(Device: PWirelessDevice; Disassociating: Boolean = False);
 var
   NoAddress: TWirelessAddress;
 begin
   FillMemory(@NoAddress[0], 6, 0);
+  { The association ending without a frame of ours (the access point's
+    deauthentication, a failure): the driver told first all the same. }
+  if not Disassociating then
+    StartDisassociation(Device, False);
   if Device^.Phase in [PhaseAuthenticating, PhaseExternalAuthentication, PhaseAssociating, PhaseAssociated,
     PhaseConnected] then
   begin
@@ -247,6 +259,7 @@ begin
   WasJoined := Device^.Phase in [PhaseAssociated, PhaseConnected];
   if WasJoined then
   begin
+    StartDisassociation(Device, True);
     Length := BuildLeaveFrame(@Frame[0], FrameDeauthentication, Device^.Current.Bssid, Device^.Address, Reason,
       NextSequence(Device));
     TransmitRobust(Device, @Frame[0], Length);
@@ -257,7 +270,7 @@ begin
   Event := NewEvent(Device, WirelessEventDisconnected);
   Event.Status := Reason;
   Event.Flags := WirelessDisconnectLocal;
-  ResetConnection(Device);
+  ResetConnection(Device, WasJoined);
   Device^.HasTarget := False;
   if WasJoined then
     Post(Device, Event, nil, 0);

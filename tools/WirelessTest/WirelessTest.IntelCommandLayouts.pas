@@ -55,6 +55,7 @@ procedure CheckRemainOnChannel;
 procedure CheckQueueConfig;
 procedure CheckTlcConfig;
 procedure CheckSecurityKey;
+procedure CheckTransmitPathFlush;
 procedure CheckBaid;
 procedure CheckMacPower;
 procedure CheckBeaconFiltering;
@@ -80,6 +81,7 @@ procedure CheckWakeInformation;
 procedure CheckNvmAnswer;
 procedure CheckMccAnswer;
 procedure CheckQueueAnswer;
+procedure CheckTransmitPathFlushAnswer;
 procedure CheckSharedMemoryAnswer;
 procedure CheckFirmwareEvents;
 procedure CheckStatisticsEnd;
@@ -263,6 +265,17 @@ procedure CheckSessionProtection;
 begin
   Size(EncodeSessionProtection(@Buffer[0], ActionAdd, 900), IwlSize_iwl_session_prot_cmd, 'SESSION_PROTECTION_CMD');
   Long(IwlAt_iwl_session_prot_cmd_duration_tu, 900, 'SESSION_PROTECTION duration_tu');
+  { iwl_mvm_cancel_session_protection: the link, REMOVE, the ASSOC
+    configuration, no duration. }
+  Fill($EE);
+  Size(EncodeSessionProtection(@Buffer[0], ActionRemove, 0), IwlSize_iwl_session_prot_cmd,
+    'SESSION_PROTECTION_CMD remove');
+  Long(IwlAt_iwl_session_prot_cmd_id_and_color, OurLinkId, 'SESSION_PROTECTION remove id_and_color (the link)');
+  Long(IwlAt_iwl_session_prot_cmd_action, IwlValue_FW_CTXT_ACTION_REMOVE, 'SESSION_PROTECTION remove action');
+  Long(IwlAt_iwl_session_prot_cmd_conf_id, IwlValue_SESSION_PROTECT_CONF_ASSOC, 'SESSION_PROTECTION remove conf_id');
+  Long(IwlAt_iwl_session_prot_cmd_duration_tu, 0, 'SESSION_PROTECTION remove duration_tu');
+  Long(IwlAt_iwl_session_prot_cmd_repetition_count, 0, 'SESSION_PROTECTION remove repetition_count');
+  Long(IwlAt_iwl_session_prot_cmd_interval, 0, 'SESSION_PROTECTION remove interval');
 end;
 
 procedure CheckAuxStation;
@@ -288,6 +301,7 @@ begin
   Size(EncodeQueueRemove(@Buffer[0], 1, 7), IwlSize_iwl_scd_queue_cfg_cmd, 'SCD_QUEUE_CONFIG_CMD remove');
   Long(IwlAt_iwl_scd_queue_cfg_cmd_u_remove_sta_mask, 1, 'SCD_QUEUE_CONFIG remove.sta_mask');
   Long(IwlAt_iwl_scd_queue_cfg_cmd_u_remove_tid, 7, 'SCD_QUEUE_CONFIG remove.tid');
+  Long(IwlAt_iwl_scd_queue_cfg_cmd_operation, IwlValue_IWL_SCD_QUEUE_REMOVE, 'SCD_QUEUE_CONFIG remove operation');
 end;
 
 procedure CheckTlcConfig;
@@ -318,6 +332,31 @@ begin
   FillChar(Key, SizeOf(Key), 1);
   Size(EncodeSecurityKey(@Buffer[0], 1, 0, 4, False, @Key[0], 16, 0), IwlSize_iwl_sec_key_cmd, 'SEC_KEY_CMD');
   Long(IwlAt_iwl_sec_key_cmd_u_add_sta_mask, 1, 'SEC_KEY add.sta_mask');
+  { __iwl_mvm_sec_key_del: REMOVE, sta_mask, key_id, key_flags; the
+    whole command. The flags are the add's (iwl_mvm_get_sec_flags). }
+  Fill($EE);
+  Size(EncodeSecurityKeyRemove(@Buffer[0], 1, 2, SecurityKeyFlags(4, True, 16, False)), IwlSize_iwl_sec_key_cmd,
+    'SEC_KEY_CMD remove');
+  Long(0, IwlValue_FW_CTXT_ACTION_REMOVE, 'SEC_KEY remove action');
+  Long(IwlAt_iwl_sec_key_cmd_u_remove_sta_mask, 1, 'SEC_KEY remove.sta_mask');
+  Long(IwlAt_iwl_sec_key_cmd_u_remove_key_id, 2, 'SEC_KEY remove.key_id');
+  Long(IwlAt_iwl_sec_key_cmd_u_remove_key_flags, IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
+    IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY, 'SEC_KEY remove.key_flags (a CCMP group key)');
+  Long(16, 0, 'SEC_KEY remove: nothing past key_flags');
+  Check(SecurityKeyFlags(4, False, 16, True) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or IwlValue_IWL_SEC_KEY_FLAG_MFP,
+    'SEC_KEY flags: a pairwise CCMP key under PMF');
+  Check(SecurityKeyFlags(6, True, 16, False) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY
+    or IwlValue_IWL_SEC_KEY_FLAG_MFP, 'SEC_KEY flags: the IGTK (BIP-CMAC)');
+end;
+
+{ iwl_mvm_flush_sta_tids: the station, every TID (0xffff). }
+procedure CheckTransmitPathFlush;
+begin
+  Fill($EE);
+  Size(EncodeTransmitPathFlush(@Buffer[0], 0, $FFFF), IwlSize_iwl_tx_path_flush_cmd, 'TXPATH_FLUSH');
+  Long(IwlAt_iwl_tx_path_flush_cmd_sta_id, 0, 'TXPATH_FLUSH sta_id');
+  Check(GetWord(@Buffer[0], IwlAt_iwl_tx_path_flush_cmd_tid_mask) = $FFFF, 'TXPATH_FLUSH tid_mask');
+  Check(GetWord(@Buffer[0], IwlAt_iwl_tx_path_flush_cmd_reserved) = 0, 'TXPATH_FLUSH reserved');
 end;
 
 procedure CheckBaid;
@@ -609,6 +648,30 @@ begin
   Check(ParseMccResponse(@Answer[0], SizeOf(Answer), 6, True, Response) and (Response.Capabilities = $0102) and
     (Response.GeoInformation = 7) and (Response.Source = 2) and (Response.ChannelCount = 1) and
     (GetLong(Response.Channels, 0) = $0F), 'MCC_UPDATE answer v4: cap, geo_info, source_id, n_channels, channels');
+end;
+
+procedure CheckTransmitPathFlushAnswer;
+var
+  StationId, Tid, Queue, ReadAfter: Word;
+  Count: Integer;
+  Entry: Integer;
+begin
+  Fill(0);
+  PutWord(@Buffer[0], IwlAt_iwl_tx_path_flush_cmd_rsp_sta_id, 0);
+  PutWord(@Buffer[0], IwlAt_iwl_tx_path_flush_cmd_rsp_num_flushed_queues, 2);
+  Entry := IwlAt_iwl_tx_path_flush_cmd_rsp_queues + IwlSize_iwl_flush_queue_info;
+  PutWord(@Buffer[0], Entry + IwlAt_iwl_flush_queue_info_tid, 15);
+  PutWord(@Buffer[0], Entry + IwlAt_iwl_flush_queue_info_queue_num, 3);
+  PutWord(@Buffer[0], Entry + IwlAt_iwl_flush_queue_info_read_before_flush, 7);
+  PutWord(@Buffer[0], Entry + IwlAt_iwl_flush_queue_info_read_after_flush, 9);
+  Check(DecodeTransmitPathFlush(@Buffer[0], IwlSize_iwl_tx_path_flush_cmd_rsp, StationId, Count) and (StationId = 0)
+    and (Count = 2), 'TXPATH_FLUSH answer: sta_id, num_flushed_queues');
+  Check(TransmitPathFlushQueue(@Buffer[0], 1, Tid, Queue, ReadAfter) and (Tid = 15) and (Queue = 3) and
+    (ReadAfter = 9), 'TXPATH_FLUSH answer: a queue''s tid, queue_num, read_after_flush');
+  Check(not DecodeTransmitPathFlush(@Buffer[0], IwlSize_iwl_tx_path_flush_cmd_rsp - 4, StationId, Count),
+    'TXPATH_FLUSH answer: another size is refused');
+  Check(not TransmitPathFlushQueue(@Buffer[0], IwlValue_IWL_TX_FLUSH_QUEUE_RSP, Tid, Queue, ReadAfter),
+    'TXPATH_FLUSH answer: IWL_TX_FLUSH_QUEUE_RSP queues at most');
 end;
 
 procedure CheckQueueAnswer;

@@ -487,8 +487,12 @@ begin
     Exit(True);
   if Device^.AccessPointRunning then
     IntelStopAccessPoint(Context);
-  if Device^.StationAdded or Device^.MacAdded then
+  { A connection ended first (IntelLeave), then the station interface
+    removed (iwl_mvm_mld_mac_remove_interface). }
+  if Device^.StationAdded or Device^.LinkActive or Device^.PhyAdded or
+    (Device^.MacAdded and not Device^.MldApi) then
     IntelLeave(Context);
+  RemoveStationInterface(Device);
   if Mode = WirelessModeStation then
     RemoveP2pDevice(Device);
   Device^.Mode := Mode;
@@ -538,8 +542,12 @@ begin
     Exit;
   if Device^.AccessPointRunning then
     IntelStopAccessPoint(Context);
-  if Device^.StationAdded or Device^.MacAdded then
+  { A connection ended first (IntelLeave), then the station interface
+    removed (iwl_mvm_mld_mac_remove_interface). }
+  if Device^.StationAdded or Device^.LinkActive or Device^.PhyAdded or
+    (Device^.MacAdded and not Device^.MldApi) then
     IntelLeave(Context);
+  RemoveStationInterface(Device);
   Device^.AccessPointFrequency := Parameters.Frequency;
   Device^.AccessPointBand := Parameters.Band;
   if Device^.PhyAdded then
@@ -674,7 +682,7 @@ begin
       MacTypeGroupOwner, Device^.Address, 0, False, False, False, 0, False));
   Device^.MacAdded := False;
   if Device^.PhyAdded then
-    SendPhyContext(Device, ActionRemove, 2412, 20, 0);
+    SendPhyContext(Device, ActionRemove, Device^.PhyFrequency, 20, 0);
   Device^.PhyAdded := False;
   Device^.GroupKey := False;
   Report(Device, 'access point stopped');
@@ -967,6 +975,7 @@ begin
   Extensions.RemoveStation := @IntelRemoveStation;
   Extensions.SetStationAuthorized := @IntelSetStationAuthorized;
   Extensions.SetChannel := @IntelSetChannel;
+  Extensions.Disassociating := @IntelDisassociating;
   if CommandVersion(Device^.Image^, GroupMacConfiguration, CommandRemainOnChannel, 0) >= 3 then
     Extensions.RemainOnChannel := @IntelRemainOnChannel;
 end;

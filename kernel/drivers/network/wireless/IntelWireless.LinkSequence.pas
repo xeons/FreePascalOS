@@ -62,6 +62,9 @@
       with phy context ID", since the PHY id is ignored once a link is
       (or becomes) active - then MODIFY ACTIVE | RATES_INFO with the
       link active;
+    the BSSID, basic rates and beacon interval told
+      (ieee80211_prep_connection's link_info_changed after the channel):
+      MAC_CONFIG MODIFY, not associated;
     sta_state NONE: STA_CONFIG, the queues; mgd_prepare_tx: session
       protection;
     authenticated to associated (sta_state AUTH -> ASSOC, the mac80211
@@ -72,7 +75,11 @@
       non-HE link before its HE part, so EHT stays; with HE, EHT goes,
       as there is no EHT here);
     unassign_vif_chanctx: MODIFY ACTIVE with the link inactive; the
-      link removed (REMOVE: its id, no PHY).
+      link removed (REMOVE: its id, no PHY) and added again, to clean up
+      the firmware's state (iwl_mvm_mld_unassign_vif_chanctx); the MAC
+      stays until the interface goes.
+  PlanStationLeave writes out every ending of a connection the same way
+  (see its comment).
   The first joins on the Framework Laptop 16 sent the PHY id and the
   activation in one MODIFY (0x1F) and the firmware stopped in
   LINK_CONFIG (UMAC 0x2010330F). Pure.
@@ -128,10 +135,37 @@ type
   end;
 
   TJoinStep = (JoinMacAdd, JoinLinkAdd, JoinLinkDeactivate, JoinPhyAdd, JoinPhyModify, JoinLinkAttachPhy,
-    JoinLinkActivate, JoinStationAdd, JoinQueues, JoinSessionProtection);
+    JoinLinkActivate, JoinMacModify, JoinStationAdd, JoinQueues, JoinSessionProtection);
   TJoinPlan = record
     Count: Integer;
-    Steps: array[0..9] of TJoinStep;
+    Steps: array[0..10] of TJoinStep;
+  end;
+
+  { What a station's connection has in the firmware when it ends, and how
+    it ends: Associated (mac80211's vif->cfg.assoc), Authorized (the
+    port), PowerManagement (vif->cfg.ps: authorized with power save),
+    BeaconFilter (mvmvif->bf_enabled), Deauthenticating (mac80211 sends
+    a deauthentication or disassociation frame itself: a local
+    disconnect or a connection loss, not the access point's), and the
+    objects there: block-ack sessions, keys, the station, its queues,
+    link, PHY and MAC. ScanConfig: the firmware has the UMAC scan. }
+  TLeaveState = record
+    Associated, Authorized, PowerManagement, BeaconFilter, SessionProtected, Deauthenticating: Boolean;
+    StationAdded, DataQueue, ManagementQueue, MacAdded, LinkAdded, LinkActive, PhyAdded, ScanConfig: Boolean;
+    BlockAckSessions, PairwiseKeys, GroupKeys: Integer;
+  end;
+
+  { LeaveFrame is the layer's frame, between what the driver does when the
+    association starts to end (Disassociating) and the rest (Leave). }
+  TLeaveStep = (LeaveMacPower, LeaveBeaconAbort, LeaveFlush, LeaveFrame, LeaveWaitQueues, LeaveSessionProtection,
+    LeaveRateScaling, LeaveBeaconFilterOff, LeaveMacDisassociated, LeaveStatisticsOff, LeaveEcho, LeaveScanConfig,
+    LeaveLinkDisassociated, LeaveBlockAck, LeavePairwiseKey, LeaveQueueData, LeaveQueueManagement, LeaveGroupKey,
+    LeaveStationRemove, LeaveLinkDeactivate, LeaveLinkRemove, LeaveLinkAdd, LeavePhyRemove);
+  TLeavePlan = record
+    Count: Integer;
+    Steps: array[0..63] of TLeaveStep;
+    { What the firmware keeps (the next join's PlanStationJoin). }
+    MacAdded, LinkAdded, LinkActive, PhyAdded: Boolean;
   end;
 
 procedure LinkAdd(const Settings: TLinkSettings; out Link: TLinkParameters);
@@ -146,6 +180,16 @@ procedure LinkStartAccessPoint(const Settings: TLinkSettings; out Link: TLinkPar
 { A station's join from what the firmware already has. }
 procedure PlanStationJoin(PhyAdded, MacAdded, LinkAdded, LinkActive: Boolean; out Plan: TJoinPlan);
 function JoinStepName(Step: TJoinStep): PChar;
+{ The link as iwl_mvm_link_changed sends it while mac80211 tells the
+  disassociation (ieee80211_set_disassoc: BSS_CHANGED_ERP_SLOT among the
+  changes): RATES_INFO, the link still active, no HE part (not
+  associated any more). Settings: the link with QoS, short preamble and
+  slot and CTS protection already reset. }
+procedure LinkDisassociated(const Settings: TLinkSettings; out Link: TLinkParameters);
+{ Every command that ends a station's connection, in iwlwifi's order
+  (see the implementation). }
+procedure PlanStationLeave(const State: TLeaveState; out Plan: TLeavePlan);
+function LeaveStepName(Step: TLeaveStep): PChar;
 { The HE Operation element's BSS colour (element 255, extension 36):
   False without one. }
 function FindBssColor(Elements: PByte; Length: Integer; out Color: Byte; out Enabled: Boolean): Boolean;
@@ -253,6 +297,14 @@ begin
   Link.ModifyMask := LinkModifyActive;
 end;
 
+procedure LinkDisassociated(const Settings: TLinkSettings; out Link: TLinkParameters);
+begin
+  Common(Settings, Link, ActionModify);
+  Link.PhyAttached := True;
+  Link.Active := True;
+  Link.ModifyMask := LinkModifyRatesInfo;
+end;
+
 procedure LinkRemove(out Link: TLinkParameters);
 var
   Settings: TLinkSettings;
@@ -300,6 +352,7 @@ begin
     Add(JoinPhyAdd);
   Add(JoinLinkAttachPhy);
   Add(JoinLinkActivate);
+  Add(JoinMacModify);
   Add(JoinStationAdd);
   Add(JoinQueues);
   Add(JoinSessionProtection);
@@ -315,9 +368,188 @@ begin
     JoinPhyModify: Result := 'PHY_CONTEXT modify';
     JoinLinkAttachPhy: Result := 'LINK_CONFIG attach PHY';
     JoinLinkActivate: Result := 'LINK_CONFIG activate';
+    JoinMacModify: Result := 'MAC_CONFIG modify (the BSSID)';
     JoinStationAdd: Result := 'STA_CONFIG';
     JoinQueues: Result := 'SCD_QUEUE_CONFIG';
     JoinSessionProtection: Result := 'SESSION_PROTECTION';
+  else
+    Result := '?';
+  end;
+end;
+
+{ The endings, after mac80211 (net/mac80211/mlme.c, sta_info.c) and
+  iwlwifi's mvm op mode with the MLD API (mvm/mld-mac80211.c, mld-sta.c,
+  mld-key.c, link.c, time-event.c, power.c):
+
+  Associated (ieee80211_set_disassoc; IEEE80211_VIF_REMOVE_AP_AFTER_
+  DISASSOC, so the station goes after the disassociation is told):
+    power save off when it was on (BSS_CHANGED_PS: iwl_mvm_power_update_
+      mac, MAC_PM_POWER_TABLE, and BEACON_FILTER for beacon abort while
+      beacon filtering is on);
+    ieee80211_flush_queues with drop: TXPATH_FLUSH of the station;
+    the deauthentication or disassociation frame (when mac80211 sends
+      one), then the flush without drop (the queues waited empty) and
+      mgd_complete_tx: the session protection removed if still on;
+    the station to NONE: AUTHORIZED to ASSOC (TLC at 20 MHz, beacon
+      filtering off), ASSOC to AUTH (the session protection);
+    BSS_CHANGED_ASSOC and the rest (vif_cfg_changed first): MAC_CONFIG
+      not associated, the periodic statistics off, the multicast filter
+      recalculated (no command for a station not associated, then ECHO),
+      SCAN_CFG; then link_info_changed: LINK_CONFIG RATES_INFO (ERP
+      slot), MAC_CONFIG again, the power command (QoS changed);
+    sta_info_flush: the block-ack sessions (RX_BAID_ALLOCATION remove),
+      the pairwise keys (SEC_KEY remove), NONE to NOTEXIST: the session
+      protection, then iwl_mvm_mld_rm_sta: TXPATH_FLUSH, the queues
+      waited empty, SCD_QUEUE_CONFIG remove per TID (data, then the
+      management TID), the group keys left (iwl_mvm_sec_key_remove_ap),
+      STA_REMOVE;
+    the channel released (unassign_vif_chanctx): LINK_CONFIG ACTIVE 0
+      (the session protection stopped first), the power command, the
+      link removed and added again; then remove_chanctx: PHY_CONTEXT
+      remove on its channel at 20 MHz.
+  Not associated (authentication or association failed, timed out or
+  was abandoned: ieee80211_destroy_auth_data / _assoc_data):
+    mgd_complete_tx (the session protection), the station destroyed (as
+    above, from its block-ack sessions on), BSS_CHANGED_BSSID
+    (MAC_CONFIG), the channel released.
+  The MAC stays (until the interface goes), the link is there again,
+  inactive, without a PHY. }
+procedure PlanStationLeave(const State: TLeaveState; out Plan: TLeavePlan);
+var
+  BeaconFilter, SessionProtected: Boolean;
+
+  procedure Add(Step: TLeaveStep);
+  begin
+    if Plan.Count <= High(Plan.Steps) then
+    begin
+      Plan.Steps[Plan.Count] := Step;
+      Inc(Plan.Count);
+    end;
+  end;
+
+  { iwl_mvm_power_update_mac: MAC_PM_POWER_TABLE, then BEACON_FILTER
+    (iwl_mvm_power_set_ba) while beacon filtering is on. }
+  procedure PowerUpdate;
+  begin
+    Add(LeaveMacPower);
+    if BeaconFilter then
+      Add(LeaveBeaconAbort);
+  end;
+
+  { iwl_mvm_stop_session_protection: only while one is on. }
+  procedure StopSessionProtection;
+  begin
+    if SessionProtected then
+      Add(LeaveSessionProtection);
+    SessionProtected := False;
+  end;
+
+  procedure DestroyStation;
+  var
+    Index: Integer;
+  begin
+    for Index := 1 to State.BlockAckSessions do
+      Add(LeaveBlockAck);
+    for Index := 1 to State.PairwiseKeys do
+      Add(LeavePairwiseKey);
+    StopSessionProtection;
+    Add(LeaveFlush);
+    Add(LeaveWaitQueues);
+    if State.DataQueue then
+      Add(LeaveQueueData);
+    if State.ManagementQueue then
+      Add(LeaveQueueManagement);
+    for Index := 1 to State.GroupKeys do
+      Add(LeaveGroupKey);
+    Add(LeaveStationRemove);
+  end;
+
+begin
+  FillChar(Plan, SizeOf(Plan), 0);
+  BeaconFilter := State.BeaconFilter;
+  SessionProtected := State.SessionProtected;
+  if State.Associated and State.StationAdded then
+  begin
+    if State.PowerManagement then
+      PowerUpdate;
+    Add(LeaveFlush);
+    Add(LeaveFrame);
+    if State.Deauthenticating then
+    begin
+      Add(LeaveWaitQueues);
+      StopSessionProtection;
+    end;
+    if State.Authorized then
+    begin
+      Add(LeaveRateScaling);
+      Add(LeaveBeaconFilterOff);
+      BeaconFilter := False;
+    end;
+    StopSessionProtection;
+    Add(LeaveMacDisassociated);
+    Add(LeaveStatisticsOff);
+    Add(LeaveEcho);
+    if State.ScanConfig then
+      Add(LeaveScanConfig);
+    if State.LinkActive then
+      Add(LeaveLinkDisassociated);
+    Add(LeaveMacDisassociated);
+    PowerUpdate;
+    DestroyStation;
+  end
+  else
+  begin
+    StopSessionProtection;
+    if State.StationAdded then
+      DestroyStation;
+    if State.MacAdded then
+      Add(LeaveMacDisassociated);
+  end;
+  if State.LinkAdded then
+  begin
+    if State.LinkActive then
+    begin
+      StopSessionProtection;
+      Add(LeaveLinkDeactivate);
+      PowerUpdate;
+    end;
+    Add(LeaveLinkRemove);
+    Add(LeaveLinkAdd);
+  end;
+  if State.PhyAdded then
+    Add(LeavePhyRemove);
+  Plan.MacAdded := State.MacAdded;
+  Plan.LinkAdded := State.LinkAdded;
+  Plan.LinkActive := False;
+  Plan.PhyAdded := False;
+end;
+
+function LeaveStepName(Step: TLeaveStep): PChar;
+begin
+  case Step of
+    LeaveMacPower: Result := 'MAC_PM_POWER_TABLE';
+    LeaveBeaconAbort: Result := 'BEACON_FILTER (beacon abort)';
+    LeaveFlush: Result := 'TXPATH_FLUSH';
+    LeaveFrame: Result := '(the deauthentication frame)';
+    LeaveWaitQueues: Result := '(the queues waited empty)';
+    LeaveSessionProtection: Result := 'SESSION_PROTECTION remove';
+    LeaveRateScaling: Result := 'TLC_MNG_CONFIG (20 MHz)';
+    LeaveBeaconFilterOff: Result := 'BEACON_FILTER off';
+    LeaveMacDisassociated: Result := 'MAC_CONFIG modify (not associated)';
+    LeaveStatisticsOff: Result := 'SYSTEM_STATISTICS (periodic off)';
+    LeaveEcho: Result := 'ECHO';
+    LeaveScanConfig: Result := 'SCAN_CFG';
+    LeaveLinkDisassociated: Result := 'LINK_CONFIG disassociated';
+    LeaveBlockAck: Result := 'RX_BAID_ALLOCATION remove';
+    LeavePairwiseKey: Result := 'SEC_KEY remove (pairwise)';
+    LeaveQueueData: Result := 'SCD_QUEUE_CONFIG remove (data)';
+    LeaveQueueManagement: Result := 'SCD_QUEUE_CONFIG remove (management)';
+    LeaveGroupKey: Result := 'SEC_KEY remove (group)';
+    LeaveStationRemove: Result := 'STA_REMOVE';
+    LeaveLinkDeactivate: Result := 'LINK_CONFIG deactivate';
+    LeaveLinkRemove: Result := 'LINK_CONFIG remove';
+    LeaveLinkAdd: Result := 'LINK_CONFIG add';
+    LeavePhyRemove: Result := 'PHY_CONTEXT remove';
   else
     Result := '?';
   end;

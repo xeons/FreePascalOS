@@ -372,6 +372,23 @@ function EncodeQueueRemove(Buffer: PByte; StationMask: LongWord; Tid: Byte): Int
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
   Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord;
   ProtectedPairwise: Boolean = False): Integer;
+{ iwl_mvm_get_sec_flags: the SEC_KEY key_flags of a key (the cipher,
+  KEY_SIZE, MCAST for a group key, MFP for an IGTK or a pairwise key under
+  PMF). }
+function SecurityKeyFlags(Cipher: LongWord; Multicast: Boolean; KeyLength: Integer;
+  ProtectedPairwise: Boolean): LongWord;
+{ SEC_KEY_CMD remove (__iwl_mvm_sec_key_del): the station mask, the key
+  index and the flags it was added with; the whole 80-byte command. }
+function EncodeSecurityKeyRemove(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Flags: LongWord): Integer;
+{ TXPATH_FLUSH (iwl_tx_path_flush_cmd, v2: the new TX API): a station's
+  TIDs dropped from its queues (iwl_mvm_flush_sta_tids). }
+function EncodeTransmitPathFlush(Buffer: PByte; StationId: LongWord; TidMask: Word): Integer;
+{ Its answer (iwl_tx_path_flush_cmd_rsp, when the firmware lists a
+  TXPATH_FLUSH notification version): Index-th flushed queue's number
+  and read pointer after the flush. False past the queues given. }
+function DecodeTransmitPathFlush(Data: PByte; Length: Integer; out StationId: Word; out QueueCount: Integer):
+  Boolean;
+function TransmitPathFlushQueue(Data: PByte; Index: Integer; out Tid, Queue, ReadAfter: Word): Boolean;
 function EncodeTlcConfig(Buffer: PByte; StationId: Byte; const Tlc: TTlcValues): Integer;
 { BEACON_FILTER_CONFIG v4: iwlwifi's defaults with filtering on and beacon
   abort as power management is (iwl_mvm_enable_beacon_filter,
@@ -957,43 +974,102 @@ end;
 
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
   Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord; ProtectedPairwise: Boolean): Integer;
-var
-  Flags: LongWord;
 begin
   { iwl_sec_key_cmd (v1), add. }
   Clear(Buffer, 80);
   PutLong(Buffer, 0, ActionAdd);
   PutLong(Buffer, 4, StationMask);
   PutLong(Buffer, 8, KeyId);
+  PutLong(Buffer, 12, SecurityKeyFlags(Cipher, Multicast, KeyLength, ProtectedPairwise));
+  if KeyLength > 32 then
+    KeyLength := 32;
+  Move(Key^, Buffer[16], KeyLength);
+  PutQuad(Buffer, 64, ReceiveSequence);
+  Result := 80;
+end;
+
+function SecurityKeyFlags(Cipher: LongWord; Multicast: Boolean; KeyLength: Integer;
+  ProtectedPairwise: Boolean): LongWord;
+begin
   { iwl_mvm_get_sec_flags: the cipher (WEP 1, CCMP 2, TKIP 3, GCMP 5),
     KEY_SIZE for WEP-104 and the 256-bit GCMP suites, MCAST for group
     keys, MFP for an IGTK or a pairwise key under PMF. The suites
     iwlwifi does not offer (CCMP-256, BIP-CMAC-256) keep CCMP with the
     key size. }
   case Cipher of
-    1: Flags := $01;
-    5: Flags := $11;
-    2: Flags := $03;
-    4, 6: Flags := $02;
-    8, 11: Flags := $05;
-    9, 12: Flags := $15;
+    1: Result := $01;
+    5: Result := $11;
+    2: Result := $03;
+    4, 6: Result := $02;
+    8, 11: Result := $05;
+    9, 12: Result := $15;
   else
     begin
-      Flags := $02;
+      Result := $02;
       if KeyLength = 32 then
-        Flags := Flags or $10;
+        Result := Result or $10;
     end;
   end;
   if Multicast then
-    Flags := Flags or $40;
+    Result := Result or $40;
   if (Cipher = 6) or (Cipher = 11) or (Cipher = 12) or (Cipher = 13) or ProtectedPairwise then
-    Flags := Flags or $20;
+    Result := Result or $20;
+end;
+
+function EncodeSecurityKeyRemove(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Flags: LongWord): Integer;
+begin
+  { iwl_sec_key_cmd (v1), FW_CTXT_ACTION_REMOVE: u.remove's sta_mask,
+    key_id and key_flags; the rest zero, sent whole (sizeof(cmd)). }
+  Clear(Buffer, 80);
+  PutLong(Buffer, 0, ActionRemove);
+  PutLong(Buffer, 4, StationMask);
+  PutLong(Buffer, 8, KeyId);
   PutLong(Buffer, 12, Flags);
-  if KeyLength > 32 then
-    KeyLength := 32;
-  Move(Key^, Buffer[16], KeyLength);
-  PutQuad(Buffer, 64, ReceiveSequence);
   Result := 80;
+end;
+
+function EncodeTransmitPathFlush(Buffer: PByte; StationId: LongWord; TidMask: Word): Integer;
+begin
+  { sta_id, tid_mask, reserved. }
+  Clear(Buffer, 8);
+  PutLong(Buffer, 0, StationId);
+  PutWord(Buffer, 4, TidMask);
+  Result := 8;
+end;
+
+const
+  { IWL_TX_FLUSH_QUEUE_RSP; iwl_flush_queue_info is 8 bytes from 4. }
+  FlushQueueAnswers = 16;
+  FlushAnswerBytes = 4 + FlushQueueAnswers * 8;
+
+function DecodeTransmitPathFlush(Data: PByte; Length: Integer; out StationId: Word; out QueueCount: Integer):
+  Boolean;
+begin
+  StationId := 0;
+  QueueCount := 0;
+  { iwl_mvm_flush_sta_tids wants the whole structure. }
+  Result := Length = FlushAnswerBytes;
+  if not Result then
+    Exit;
+  StationId := GetWord(Data, 0);
+  QueueCount := GetWord(Data, 2);
+  Result := QueueCount <= FlushQueueAnswers;
+end;
+
+function TransmitPathFlushQueue(Data: PByte; Index: Integer; out Tid, Queue, ReadAfter: Word): Boolean;
+var
+  Entry: PByte;
+begin
+  Result := (Index >= 0) and (Index < FlushQueueAnswers);
+  Tid := 0;
+  Queue := 0;
+  ReadAfter := 0;
+  if not Result then
+    Exit;
+  Entry := Data + 4 + Index * 8;
+  Tid := GetWord(Entry, 0);
+  Queue := GetWord(Entry, 2);
+  ReadAfter := GetWord(Entry, 6);
 end;
 
 function EncodeTlcConfig(Buffer: PByte; StationId: Byte; const Tlc: TTlcValues): Integer;

@@ -224,8 +224,8 @@ values of every field are in "Station command values" below.
 The sequence the driver now sends for a station
 (`IntelWireless.LinkSequence`, `PlanStationJoin`). Every step below is
 also logged as one line, "join: ...", giving the action, modify_mask,
-active, phy and flags of each LINK. There are at most 12 lines per join
-and 240 per boot.
+active, phy and flags of each LINK. There are at most 13 lines per join
+and 260 per boot.
 
 | # | Command | Action | Key fields |
 |---|---|---|---|
@@ -234,6 +234,7 @@ and 240 per boot.
 | 3 | PHY_CONTEXT | ADD or MODIFY | the access point's channel and width, as far as both sides' modes allow |
 | 4 | LINK_CONFIG | MODIFY | phy 0, mask 0x00, active 0 |
 | 5 | LINK_CONFIG | MODIFY | phy 0, mask 0x03 (ACTIVE \| RATES_INFO), active 1 |
+| 5a | MAC_CONFIG | MODIFY | not associated: `ieee80211_prep_connection` reports BSSID, BASIC_RATES and BEACON_INT after the channel, and `iwl_mvm_mld_link_info_changed_station` sends the MAC. aid, he_support and protected TWT are the vif's (kept from the last association) |
 | 6 | STA_CONFIG, TLC_MNG_CONFIG | | the AP station; rate scaling with the beacon's legacy rates at 20 MHz |
 | 7 | SCD_QUEUE_CONFIG | ADD | the data and management queues |
 | 8 | SESSION_PROTECTION | ADD | by link, 878 TU (900 ms), no repetition |
@@ -256,6 +257,78 @@ table is the evidence that the old sequence broke iwlwifi's rule (PHY
 id with the activation, and a mask that included PROTECT, QOS and
 BEACON_TIMING before association). Only a run on the laptop shows
 whether that rule was the firmware's complaint.
+
+## The MLD leave sequence (teardown)
+
+The Framework Laptop 16's AX210 (firmware 89) failed in the join that
+followed a failed WPA2 join. It stopped right after SESSION_PROTECTION
+with UMAC ADVANCED_SYSASSERT 0x20000110 (data1 2, cmd_header 0x00410305).
+The LMAC's last command was 0x0200001C, TX_CMD. A third join, after the
+restart, worked. So the leave had left firmware state behind. The old
+leave sent: periodic statistics off, the BAID removals, BEACON_FILTER
+off, SESSION_PROTECTION remove, SCD_QUEUE_CONFIG remove (no flush first,
+so the deauthentication was still in the management queue), STA_REMOVE,
+LINK deactivate, power, LINK remove, MAC remove, and PHY remove with
+channel 1. iwlwifi (mvm op mode, MLD API) and mac80211 do it like this
+instead.
+
+| What | Before | iwlwifi / mac80211 |
+|---|---|---|
+| queues | removed straight away | `ieee80211_flush_queues` drop: TXPATH_FLUSH (sta 0, tid_mask 0xFFFF; the answer's read_after_flush is reclaimed as `iwl_mvm_flush_sta_tids` does); after our frame, a flush without drop (`iwl_mvm_wait_sta_queues_empty`, 2 s at most); `iwl_mvm_mld_rm_sta`: TXPATH_FLUSH again, the queues waited empty, SCD_QUEUE_CONFIG remove for TID 0, then TID 15 |
+| MAC | removed | kept until the interface goes (`remove_interface`). MAC_CONFIG MODIFY not associated, with the old aid and he_support (mac80211 keeps them), from vif_cfg_changed and again from link_info_changed |
+| link | deactivated and removed | `iwl_mvm_mld_unassign_vif_chanctx`: ACTIVE 0, the power command, then removed and added again ("to clean up FW state"), inactive and without a PHY |
+| PHY | removed on channel 1 | removed on its own channel at 20 MHz (`iwl_mvm_phy_ctxt_unref`) |
+| keys | never removed | pairwise keys freed with the station (SEC_KEY REMOVE, its add's key_flags), group keys in `iwl_mvm_sec_key_remove_ap`, right before STA_REMOVE |
+| beacon filter | always off | off only from AUTHORIZED to ASSOC (with TLC at 20 MHz); while it is still on, each power update re-sends it with beacon abort off |
+| power save | unchanged until the end | off first (BSS_CHANGED_PS: MAC_PM_POWER_TABLE, beacon abort) |
+| others | none | the multicast filter (no command for a station that is not associated), then ECHO; SCAN_CFG with the UMAC scan; LINK_CONFIG RATES_INFO (ERP slot reset; QoS, HE and EHT not, since vif->cfg.assoc is false) |
+| session protection | removed once | `iwl_mvm_stop_session_protection` only while it is running: after our frame (mgd_complete_tx), at ASSOC to AUTH, at NONE to NOTEXIST, and before the link is deactivated |
+
+The order, in `PlanStationLeave` (`IntelWireless.LinkSequence`):
+
+- **Associated** (`ieee80211_set_disassoc`; `IEEE80211_VIF_REMOVE_AP_AFTER_DISASSOC`):
+  1. Power save off.
+  2. TXPATH_FLUSH.
+  3. The deauthentication (the layer sends it), then the wait and the
+     session protection.
+  4. AUTHORIZED to ASSOC: TLC, BEACON_FILTER off.
+  5. ASSOC to AUTH: the session protection.
+  6. MAC_CONFIG not associated, periodic statistics off, ECHO, SCAN_CFG.
+  7. LINK RATES_INFO, MAC_CONFIG, power.
+  8. The station: the BAID removals, the pairwise keys, the session
+     protection, TXPATH_FLUSH, the wait, the queues, the group keys,
+     STA_REMOVE.
+  9. The channel: LINK deactivate, power, LINK remove, LINK add, PHY
+     remove.
+- **Before the association** (`ieee80211_destroy_auth_data` /
+  `_assoc_data`): the session protection, the station (as in step 8),
+  MAC_CONFIG (BSSID cleared), then the channel as in step 9.
+
+The layer tells the driver when an association starts to end
+(`TWirelessDriverExtensions.Disassociating`, before its deauthentication
+in `DisconnectDevice`, and from `ResetConnection` when there is no frame
+of ours). The driver then runs the steps before the frame. `Leave` runs
+the rest. Each command is logged as "leave: <command>" before it is sent
+(with the key index, TID, queue, aid or channel where there is one), and
+"left: N steps" at the end. There are at most 48 lines per leave and 480
+per boot. The next join then starts with PHY_CONTEXT ADD and the link's
+attach (no MAC or LINK add). For another interface mode,
+`RemoveStationInterface` also deactivates and removes the link and
+removes the MAC, as `iwl_mvm_mld_mac_remove_interface` does.
+
+`WirelessTest.IntelLeaveSequence` writes the sequence out for each
+ending: authentication timed out, association refused, a join without
+its station, a handshake failure (our deauthentication), a user
+disconnect (authorized, power save, two block-ack sessions, three
+keys), and the access point's deauthentication with and without
+session protection. It also checks the LINK_CONFIG disassociated fields
+and the join that follows each ending (join, fail, join, fail, join).
+TXPATH_FLUSH, its answer and SEC_KEY REMOVE are checked against
+iwlwifi's layouts in `WirelessTest.IntelCommandLayouts`.
+
+Not done: mac80211 sends a deauthentication when the connection is lost
+(beacon loss, `ieee80211_sta_connection_lost`), but the layer does not.
+The legacy (non-MLD) leave is unchanged.
 
 ### The refused command 0xAC
 
@@ -311,7 +384,7 @@ iwlwifi's handlers:
 | first beacon | SESSION_PROTECTION remove (only while active), BEACON_FILTER on, MAC_PM_POWER_TABLE |
 | ASSOC to AUTHORIZED | BEACON_FILTER, MAC_CONFIG (no coexistence priority), STA_CONFIG with MFP 0 when the connection has no PMF, TLC at the full width, then MAC_PM_POWER_TABLE with power management and BEACON_FILTER with beacon abort |
 | AUTHORIZED to ASSOC | TLC at 20 MHz, BEACON_FILTER off (all zero), MAC_PM_POWER_TABLE |
-| leave | BEACON_FILTER off if on, SESSION_PROTECTION remove if active |
+| leave | see "The MLD leave sequence" |
 
 ### TLC_MNG_CONFIG (v4; v3 the same values)
 

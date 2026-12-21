@@ -846,6 +846,19 @@ const
   IwlAt_iwl_dts_measurement_notif_temp = 0;
   IwlAt_iwl_dts_measurement_notif_voltage = 4;
   IwlAt_iwl_dts_measurement_notif_threshold_idx = 8;
+  IwlSize_iwl_tx_path_flush_cmd = 8;
+  IwlAt_iwl_tx_path_flush_cmd_sta_id = 0;
+  IwlAt_iwl_tx_path_flush_cmd_tid_mask = 4;
+  IwlAt_iwl_tx_path_flush_cmd_reserved = 6;
+  IwlSize_iwl_tx_path_flush_cmd_rsp = 132;
+  IwlAt_iwl_tx_path_flush_cmd_rsp_sta_id = 0;
+  IwlAt_iwl_tx_path_flush_cmd_rsp_num_flushed_queues = 2;
+  IwlAt_iwl_tx_path_flush_cmd_rsp_queues = 4;
+  IwlSize_iwl_flush_queue_info = 8;
+  IwlAt_iwl_flush_queue_info_tid = 0;
+  IwlAt_iwl_flush_queue_info_queue_num = 2;
+  IwlAt_iwl_flush_queue_info_read_before_flush = 4;
+  IwlAt_iwl_flush_queue_info_read_after_flush = 6;
   IwlValue_PHY_BAND_5 = 0;
   IwlValue_PHY_BAND_24 = 1;
   IwlValue_PHY_BAND_6 = 2;
@@ -1014,3 +1027,7 @@ const
   IwlValue_IWL_SCAN_EBS_INACTIVE = 3;
   IwlValue_IWL_UHB_CHAN_CFG_FLAG_UNSOLICITED_PROBE_RES = 16777216;
   IwlValue_IWL_UHB_CHAN_CFG_FLAG_FORCE_PASSIVE = 67108864;
+  IwlValue_TXPATH_FLUSH = 30;
+  IwlValue_IWL_TX_FLUSH_QUEUE_RSP = 16;
+  IwlValue_IWL_SCD_QUEUE_REMOVE = 1;
+  IwlValue_SESSION_PROTECT_CONF_ASSOC = 0;

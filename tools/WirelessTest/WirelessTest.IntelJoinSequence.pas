@@ -183,31 +183,36 @@ const
 begin
   { add_interface (MAC, link without PHY, nothing else), then
     assign_vif_chanctx (PHY; "send it first with phy context ID":
-    changes 0, inactive; then ACTIVE | RATES_INFO), then the station,
+    changes 0, inactive; then ACTIVE | RATES_INFO), the BSSID
+    (ieee80211_prep_connection: MAC_CONFIG modify), then the station,
     its queues, the session protection. Rates: iwl_mvm_ack_rates
     without basic rates (1, 2, 5.5, 11 and 6, 12, 24 Mbit/s; the CCK
     bits on 5 GHz too, the firmware does not use them there). }
   CheckJoin('fresh join, 2.4 GHz', False, False, False, False, True, [Step('MAC_CONFIG add'),
     LinkStep('LINK_CONFIG add', Add, Invalid, 0, 0, 0, 0), Step('PHY_CONTEXT add'),
     LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, $0F, $15),
-    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15), Step('STA_CONFIG'),
+    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15),
+    Step('MAC_CONFIG modify (the BSSID)'), Step('STA_CONFIG'),
     Step('SCD_QUEUE_CONFIG'), Step('SESSION_PROTECTION')]);
   CheckJoin('fresh join, 5 GHz', False, False, False, False, False, [Step('MAC_CONFIG add'),
     LinkStep('LINK_CONFIG add', Add, Invalid, 0, 0, 0, 0), Step('PHY_CONTEXT add'),
     LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, $0F, $15),
-    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15), Step('STA_CONFIG'),
+    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15),
+    Step('MAC_CONFIG modify (the BSSID)'), Step('STA_CONFIG'),
     Step('SCD_QUEUE_CONFIG'), Step('SESSION_PROTECTION')]);
   { A join over one that was never left: unassign_vif_chanctx first
     deactivates the link (ACTIVE, inactive). }
   CheckJoin('join over an active link', True, True, True, True, False, [
     LinkStep('LINK_CONFIG deactivate', Modify, OurPhyId, IwlValue_LINK_CONTEXT_MODIFY_ACTIVE, 0, $0F, $15),
     Step('PHY_CONTEXT modify'), LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, $0F, $15),
-    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15), Step('STA_CONFIG'),
+    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15),
+    Step('MAC_CONFIG modify (the BSSID)'), Step('STA_CONFIG'),
     Step('SCD_QUEUE_CONFIG'), Step('SESSION_PROTECTION')]);
   CheckJoin('join with the PHY kept, link left', True, True, False, False, True, [
     LinkStep('LINK_CONFIG add', Add, Invalid, 0, 0, 0, 0), Step('PHY_CONTEXT modify'),
     LinkStep('LINK_CONFIG attach PHY', Modify, OurPhyId, 0, 0, $0F, $15),
-    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15), Step('STA_CONFIG'),
+    LinkStep('LINK_CONFIG activate', Modify, OurPhyId, Activation, 1, $0F, $15),
+    Step('MAC_CONFIG modify (the BSSID)'), Step('STA_CONFIG'),
     Step('SCD_QUEUE_CONFIG'), Step('SESSION_PROTECTION')]);
 end;
 
