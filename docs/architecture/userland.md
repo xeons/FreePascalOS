@@ -463,7 +463,12 @@ independent) against the Free Pascal runtime library:
   larger than a pipe holds) and redirections on compound commands. The
   builtins about running commands (`eval`, `exec`, `command`, `type`,
   `return`, `local`) are in `Shell.CommandBuiltins`; job control (see
-  "Job control") in `Shell.Jobs` and `Shell.JobBuiltins`.
+  "Job control") in `Shell.Jobs` and `Shell.JobBuiltins`. A `${...}`
+  expansion is one word to the lexer whatever blanks and quotes it holds
+  (`${prefix:+-C "$prefix"}`), and `. NAME` without a slash looks for
+  NAME in PATH's folders, then the current one (git's scripts source
+  `git-sh-setup` from its exec path so). Scripts with a `#!` line run
+  through their interpreter (the kernel's, see "Scripts as programs").
 - **coreutils** – one program per file in `userland/commands/coreutils`.
 
 Units may have initialization and finalization sections and threadvars

@@ -88,6 +88,7 @@ type
     procedure AddRedirect(Kind: TRedirectKind; Handle, Start, Finish: Integer);
     function SkipQuoted: Boolean;
     function SkipCommandSubstitution: Boolean;
+    function SkipParameterExpansion: Boolean;
     function ReadWord(out Word: string): Boolean;
     procedure ReadRedirect(Handle, Start: Integer);
     procedure ReadOperator;
@@ -237,10 +238,57 @@ begin
       if not SkipCommandSubstitution then
         Exit(False);
     end
+    else if (Quote = '"') and (Peek = '$') and (Peek(1) = '{') then
+    begin
+      if not SkipParameterExpansion then
+        Exit(False);
+    end
     else
       Inc(FPosition);
   end;
   Inc(FPosition);
+  Result := True;
+end;
+
+(* Skips a ${ ... } starting at its '$': blanks and quotes inside belong
+   to it (${prefix:+-C "$prefix"} is one word). Returns False if it is
+   not closed; otherwise the position ends just after the closing
+   brace. *)
+function TLexer.SkipParameterExpansion: Boolean;
+var
+  Depth: Integer;
+begin
+  Inc(FPosition, 2);
+  Depth := 1;
+  while Depth > 0 do
+  begin
+    case Peek of
+      #0: Exit(False);
+      '''', '"':
+        begin
+          if not SkipQuoted then
+            Exit(False);
+          Continue;
+        end;
+      '\':
+        if Peek(1) <> #0 then
+          Inc(FPosition);
+      '$':
+        if Peek(1) = '(' then
+        begin
+          if not SkipCommandSubstitution then
+            Exit(False);
+          Continue;
+        end
+        else if Peek(1) = '{' then
+        begin
+          Inc(Depth);
+          Inc(FPosition);
+        end;
+      '}': Dec(Depth);
+    end;
+    Inc(FPosition);
+  end;
   Result := True;
 end;
 
@@ -297,6 +345,11 @@ begin
         if Peek(1) = '(' then
         begin
           if not SkipCommandSubstitution then
+            Exit(False);
+        end
+        else if Peek(1) = '{' then
+        begin
+          if not SkipParameterExpansion then
             Exit(False);
         end
         else
