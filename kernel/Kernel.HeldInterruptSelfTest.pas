@@ -26,6 +26,12 @@
   processor) may come a moment after interrupts are enabled, so the test
   waits for it to be held (a bounded spin), and leaves out of the log's
   report only what it held itself.
+
+  The path it tests is a hypervisor's (a stale CR8 cannot happen on a
+  real machine), and real controllers still deliver the forged case in
+  ways QEMU does not, so its checks are CheckStrictOnly: failures stop
+  the automated runs (test-exit, selftest.strict) and are warnings on a
+  real machine, which the test then leaves as it found it.
 }
 unit Kernel.HeldInterruptSelfTest;
 
@@ -104,14 +110,14 @@ begin
     CpuRelax;
     Inc(Spins);
   end;
-  Check(HandlerRuns = 0, 'an interrupt below the priority level ran');
+  CheckStrictOnly(HandlerRuns = 0, 'an interrupt below the priority level ran');
   Result := HeldInterruptCount > HeldBefore;
   DiscountHeldInterrupts(HeldInterruptCount - HeldBefore);
   LowerPriorityLevel(Previous);
   if Result then
-    Check(HandlerRuns = 1, 'a held interrupt did not run once the level dropped')
+    CheckStrictOnly(HandlerRuns = 1, 'a held interrupt did not run once the level dropped')
   else
-    Check(HandlerRuns = 1, 'the held interrupt test''s interrupt never came in (neither held nor run after)');
+    CheckStrictOnly(HandlerRuns = 1, 'the held interrupt test''s interrupt never came in (neither held nor run after)');
 end;
 
 procedure RunHeldInterruptSelfTest;
@@ -123,8 +129,10 @@ begin
   if not ArchPriorityRegisterMayBeStale then
     Exit;
   Vector := ClaimTestVector;
-  Check(Vector <> 0, 'no free vector for the held interrupt test');
-  Check(ArchPriorityLevelOfVector(Vector) < RaisedLevel, 'the held interrupt test''s vector is not below its level');
+  CheckStrictOnly(Vector <> 0, 'no free vector for the held interrupt test');
+  if Vector = 0 then
+    Exit;
+  CheckStrictOnly(ArchPriorityLevelOfVector(Vector) < RaisedLevel, 'the held interrupt test''s vector is not below its level');
   Held := False;
   Attempt := 0;
   while not Held and (Attempt < HeldAttempts) do
@@ -132,9 +140,14 @@ begin
     Held := TryHeldInterrupt(Vector);
     Inc(Attempt);
   end;
-  Check(Held, 'the held interrupt test''s interrupt was never held (another interrupt came first every time)');
+  CheckStrictOnly(Held, 'the held interrupt test''s interrupt was never held (another interrupt came first every time)');
+  { Its handler stays when the interrupt may still be on its way (only
+    counting, harmless); otherwise the vector is given back. }
+  if HandlerRuns <> 1 then
+    Exit;
   UnregisterInterruptHandler(Vector);
-  ReportPassed('held interrupts (an interrupt the masking register let in below the level runs once the level drops)');
+  if Held then
+    ReportPassed('held interrupts (an interrupt the masking register let in below the level runs once the level drops)');
 end;
 
 end.

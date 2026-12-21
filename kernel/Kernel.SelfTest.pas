@@ -45,6 +45,11 @@ procedure Check(Condition: Boolean; Description: PChar);
   or test-exit (the automated test runs); on a real machine it is
   logged as a warning and the boot goes on, as Linux warns. }
 procedure CheckTiming(Condition: Boolean; Description: PChar);
+{ A check whose outcome a real machine's hardware can change in ways
+  QEMU's does not (when a processor's own interrupt arrives, say), of a
+  path only a hypervisor needs: a failure stops the system only with
+  selftest.strict or test-exit; on a real machine it is a warning. }
+procedure CheckStrictOnly(Condition: Boolean; Description: PChar);
 
 implementation
 
@@ -111,21 +116,31 @@ begin
   Result := KernelOptionIsSet(OptionStrictSelfTests) or KernelOptionIsSet(OptionTestExit);
 end;
 
-procedure CheckTiming(Condition: Boolean; Description: PChar);
+procedure WarnOrFail(Description, Kind: PChar);
 begin
-  if Condition then
-    Exit;
   if TimingChecksAreStrict then
     Check(False, Description);
   Inc(TimingWarnings);
   DebugBeginMessage;
   DebugWriteTag('selftest');
   DebugSetColor(ColorYellow);
-  DebugWrite('timing warning: ');
+  DebugWrite(Kind);
   DebugResetColor;
   DebugWrite(Description);
   DebugWriteLine(' (selftest.strict makes it a failure)');
   DebugEndMessage;
+end;
+
+procedure CheckTiming(Condition: Boolean; Description: PChar);
+begin
+  if not Condition then
+    WarnOrFail(Description, 'timing warning: ');
+end;
+
+procedure CheckStrictOnly(Condition: Boolean; Description: PChar);
+begin
+  if not Condition then
+    WarnOrFail(Description, 'warning: ');
 end;
 
 { --- Heap ------------------------------------------------------------ }
