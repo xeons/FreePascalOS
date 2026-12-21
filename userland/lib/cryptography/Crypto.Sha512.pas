@@ -78,6 +78,7 @@ const
     QWord($28db77f523047d84), QWord($32caab7b40c72493), QWord($3c9ebe0a15c9bebc), QWord($431d67c49c100d4c),
     QWord($4cc5d4becb3e42b6), QWord($597f299cfc657e2a), QWord($5fcb6fab3ad6faec), QWord($6c44198c4a475817));
 
+{$push}{$Q-}{$R-} { SHA-512 adds modulo 2^64 }
 procedure Sha512Compress(var State: TSha512State; Block: PByte);
 var
   Words: array[0..79] of QWord;
@@ -120,5 +121,6 @@ begin
   for Index := 0 to 7 do
     State[Index] := State[Index] + Working[Index];
 end;
+{$pop}
 
 end.

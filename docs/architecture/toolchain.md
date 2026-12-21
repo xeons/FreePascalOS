@@ -88,6 +88,96 @@ Break, Continue, or-ed with others). A loop whose count cannot be 0 for a
 reason further away carries a reviewed exemption on its header line that
 says why: `{ unsigned-loop: Count >= 1 (checked above) }`.
 
+## Checked builds
+
+The compiler warns about neither a wrapped loop bound nor any other
+value out of its range; range (`-Cr`) and overflow (`-Co`) checks stop
+each at its line when it runs. Two places turn them on:
+
+- Every host test tool (`build/tools`, the `*-test` targets) is built
+  with `HOST_TEST_FLAGS` (`-Cr -Co -gl`, in the Makefile): a failed
+  check is runtime error 201 or 215 (ERangeError, EIntOverflow) with the
+  file and line of each frame, and the test fails.
+- `make CHECKED=1 ...` builds the kernel and the userland with the same
+  checks into `build/amd64-checked` (`build/arm64-checked`): units,
+  images and disks of their own, never mixed with the normal build's;
+  `make CHECKED=1 esp test-disk system-disk` then
+  `scripts/test-qemu.sh amd64 build/amd64-checked/esp
+  build/amd64-checked/test-disk.img build/amd64-checked/system-disk.img`
+  boots it with the core tests, and the other QEMU tests take its
+  directories the same way. The CI's `checked` job
+  (`scripts/ci/build-in-container.sh checked`) does that and the panic
+  trace test on every push. Release images stay unchecked.
+
+In the checked kernel a failed check calls the freestanding System
+unit's `fpc_rangeerror` or `fpc_overflow`, which hand the address the
+check would have returned to and its frame to `RuntimeCheckHandler`;
+`Kernel.RuntimeChecks` installs a panic there as the first thing the
+kernel does (code 0x0C, `PanicRuntimeCheckFailed`). The build writes
+the file and line of every such call (`make-kernel-symbols.py
+--check-sites`, from the image's debug information) beside the symbol
+table, and the panic names them (`Debug.CheckSites`):
+
+```
+Reason: range check error (runtime error 201) in the kernel
+
+  At kernel/Kernel.PanicTest.pas:85, in Kernel.PanicTest.PanicTestInnermost+0x3E
+
+Back trace:
+  #0 0x... Kernel.PanicTest.PanicTestInnermost+0x3F
+  ...
+```
+
+The panic takes no lock, uses no heap and waits for nothing, so a check
+that fails in an interrupt handler stops the system the same way
+(`testpanic=range`, `scripts/test-panic-trace.sh`, checks the panic in
+either build; the line only in the checked one). The checked programs
+add `-gl`, so a program's runtime error names the lines of its own
+frames (see Line information); the libraries do not, because their
+debug information would refer to type entries of units in other
+libraries (`DBG_$...` symbols, which no library exports), and no
+program built with debug information against them would link then.
+
+Arithmetic that wraps on purpose - hashes, checksums, CRCs, random
+generators, ciphers and big number limbs, sequence numbers and
+identifiers that count modulo 2^n - says so where it happens, around
+the routine and with the reason:
+
+```pascal
+{$push}{$Q-}{$R-} { FNV multiplies modulo 2^64 }
+function KeyHash(const Key: string): QWord;
+...
+{$pop}
+```
+
+or through a typed helper that does (`SequenceAdd`, `SequenceSubtract`
+and `SequenceDistance` in `Network.TcpSequences` for TCP's sequence
+numbers), or with an explicit typecast where a counter of a small type
+wraps (`FIdentifier := Byte(FIdentifier + 1)`). `{$Q-}` alone where
+only an overflow is meant keeps the index checks. Never for a whole
+unit or tool to make a test pass. A dynamic array that may be empty is
+passed as `PByte(Bytes)` (nil when empty), not `@Bytes[0]`, which the
+range check refuses. (Units of the JavaScript engine and the content
+blocker still turn both checks off for the whole unit, from before.)
+
+Two traps the checked kernel found: `SizeOf` (and `Length`) are signed,
+so `Address + SizeOf(T)` with a QWord above 2^63 - every kernel
+address - is computed as an Int64 and fails the range check; write
+`Address + QWord(SizeOf(T))`. And a folded constant like
+`QWord(Kind) shl 40` is an Int64 too, which turns a whole `or` of QWord
+parts signed; cast the folded value (`QWord(QWord(Kind) shl 40)`).
+On AArch64 the cross compiler itself needed a fix
+(`toolchain/fpc/patches/0009-aarch64-unsigned-overflow-check-of-large-constants.patch`):
+it turned `X + $FFFF800000000000` into `X - $800000000000` and then
+tested the wrong carry, so the checked kernel's first `PhysicalToVirtual`
+reported an overflow; an unsigned 64-bit sum with its carry checked now
+keeps the constant.
+Sources from elsewhere stay unchecked in the checked build: Free
+Pascal's RTL, its packages and the native compiler
+(`FPC_PACKAGE_FLAGS` and `NATIVE_COMPILER_FLAGS` filter the checks out)
+and the ports (`ports-fpc.settings` likewise); the
+system's libraries they link with are checked.
+
 ## Native Free Pascal
 
 The system compiles Pascal programs for itself: `/bin/fpc` (the driver)

@@ -66,6 +66,7 @@ const
     $f4292244, $432aff97, $ab9423a7, $fc93a039, $655b59c3, $8f0ccc92, $ffeff47d, $85845dd1,
     $6fa87e4f, $fe2ce6e0, $a3014314, $4e0811a1, $f7537e82, $bd3af235, $2ad7d2bb, $eb86d391);
 
+{$push}{$Q-}{$R-} { MD5 adds modulo 2^32 }
 procedure Md5Compress(var State: TMd5State; Block: PByte);
 var
   Words: array[0..15] of LongWord;
@@ -116,5 +117,6 @@ begin
   State[2] := State[2] + C;
   State[3] := State[3] + D;
 end;
+{$pop}
 
 end.

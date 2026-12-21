@@ -115,10 +115,10 @@ var
 begin
   Expected := HexToBytes(ExpectedHex);
   ActualHex := BytesToHex(Actual, Count);
-  Check((Length(Expected) = Count) and (ActualHex = BytesToHex(@Expected[0], Length(Expected))), Name);
-  if ActualHex <> BytesToHex(@Expected[0], Length(Expected)) then
+  Check((Length(Expected) = Count) and (ActualHex = BytesToHex(PByte(Expected), Length(Expected))), Name);
+  if ActualHex <> BytesToHex(PByte(Expected), Length(Expected)) then
   begin
-    WriteLn('     expected ', BytesToHex(@Expected[0], Length(Expected)));
+    WriteLn('     expected ', BytesToHex(PByte(Expected), Length(Expected)));
     WriteLn('     got      ', ActualHex);
   end;
 end;

@@ -63,6 +63,7 @@ var
   StopAt: QWord;
 
 { Spins until StopAt; the sum keeps the loop from being optimized away. }
+{$push}{$Q-} { busy work: the sum only keeps the loop from being optimized away }
 function Spin(Argument: Pointer): LongInt;
 var
   Sum: QWord;
@@ -75,6 +76,7 @@ begin
   until (StopAt <> 0) and (UptimeMilliseconds >= StopAt);
   Result := LongInt(Sum and 1);
 end;
+{$pop}
 
 { Takes Mebibytes of memory and writes to every page, so it is all
   resident. The memory is kept until the program ends. }

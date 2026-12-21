@@ -525,15 +525,11 @@ begin
     Result := Failure(ErrorBadAddress);
 end;
 
-function PerformReadHandle(Handle: Int64; BufferAddress: QWord; ByteCount: QWord): Int64;
+function ReadHandleObject(Kind: THandleKind; ObjectBody: Pointer; BufferAddress: QWord; ByteCount: QWord): Int64;
 var
-  Kind: THandleKind;
-  ObjectBody: Pointer;
   Buffer: PByte;
   BufferSize: QWord;
 begin
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
-    Exit(Failure(ErrorBadHandle));
   if not UserRangeIsValid(BufferAddress, ByteCount, True) then
     Exit(Failure(ErrorBadAddress));
   if ByteCount = 0 then
@@ -570,6 +566,18 @@ begin
     Result := Failure(ErrorBadHandle);
   end;
   FreeTransferBuffer(Buffer);
+end;
+
+function PerformReadHandle(Handle: Int64; BufferAddress: QWord; ByteCount: QWord): Int64;
+var
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+begin
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := ReadHandleObject(Kind, ObjectBody, BufferAddress, ByteCount);
+  DereferenceObject(ObjectBody);
 end;
 
 type
@@ -639,13 +647,8 @@ begin
   FreeTransferBuffer(Buffer);
 end;
 
-function PerformWriteHandle(Handle: Int64; BufferAddress: QWord; ByteCount: QWord): Int64;
-var
-  Kind: THandleKind;
-  ObjectBody: Pointer;
+function WriteHandleObject(Kind: THandleKind; ObjectBody: Pointer; BufferAddress: QWord; ByteCount: QWord): Int64;
 begin
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
-    Exit(Failure(ErrorBadHandle));
   if not UserRangeIsValid(BufferAddress, ByteCount, False) then
     Exit(Failure(ErrorBadAddress));
   if ByteCount = 0 then
@@ -670,15 +673,23 @@ begin
   end;
 end;
 
-function PerformSeekHandle(Handle: Int64; Offset: Int64; Origin: QWord): Int64;
+function PerformWriteHandle(Handle: Int64; BufferAddress: QWord; ByteCount: QWord): Int64;
 var
   Kind: THandleKind;
   ObjectBody: Pointer;
+begin
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := WriteHandleObject(Kind, ObjectBody, BufferAddress, ByteCount);
+  DereferenceObject(ObjectBody);
+end;
+
+function SeekHandleObject(Kind: THandleKind; ObjectBody: Pointer; Offset: Int64; Origin: QWord): Int64;
+var
   Information: TNodeInformation;
   Base: Int64;
 begin
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
-    Exit(Failure(ErrorBadHandle));
   if (Kind = HandleKindDevice) and not PDeviceFile(ObjectBody)^.IsDirectory and
      (DeviceOfHandle(ObjectBody)^.Kind = DeviceKindBlock) then
     Exit(SeekDevice(PDeviceFile(ObjectBody), Offset, Origin));
@@ -702,6 +713,25 @@ begin
   Result := Base + Offset;
 end;
 
+function PerformSeekHandle(Handle: Int64; Offset: Int64; Origin: QWord): Int64;
+var
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+begin
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := SeekHandleObject(Kind, ObjectBody, Offset, Origin);
+  DereferenceObject(ObjectBody);
+end;
+
+function SetFileSizeOfObject(Kind: THandleKind; ObjectBody: Pointer; Size: QWord): Int64;
+begin
+  if Kind <> HandleKindFile then
+    Exit(Failure(ErrorBadHandle));
+  Result := -Int64(ErrorFromStatus(ChangeFileSize(POpenFile(ObjectBody), Size)));
+end;
+
 function PerformSetFileSize(Handle: Int64; Size: QWord): Int64;
 var
   Kind: THandleKind;
@@ -709,20 +739,18 @@ var
 begin
   if CallerRestricted(RestrictFileWrites) then
     Exit(Failure(ErrorAccessDenied));
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) or (Kind <> HandleKindFile) then
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
     Exit(Failure(ErrorBadHandle));
-  Result := -Int64(ErrorFromStatus(ChangeFileSize(POpenFile(ObjectBody), Size)));
+  Result := SetFileSizeOfObject(Kind, ObjectBody, Size);
+  DereferenceObject(ObjectBody);
 end;
 
-function PerformGetHandleInformation(Handle: Int64; InformationAddress: QWord): Int64;
+function DescribeHandleObject(Kind: THandleKind; ObjectBody: Pointer; InformationAddress: QWord): Int64;
 var
-  Kind: THandleKind;
-  ObjectBody: Pointer;
   Information: TNodeInformation;
   UserInformation: TAbiFileInformation;
 begin
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
-    Exit(Failure(ErrorBadHandle));
   if Kind = HandleKindFile then
   begin
     GetFileInformation(POpenFile(ObjectBody), Information);
@@ -740,13 +768,20 @@ begin
   Result := -Int64(CopyToUser(InformationAddress, @UserInformation, SizeOf(UserInformation)));
 end;
 
-function PerformGetHandleKind(Handle: Int64): Int64;
+function PerformGetHandleInformation(Handle: Int64; InformationAddress: QWord): Int64;
 var
   Kind: THandleKind;
   ObjectBody: Pointer;
 begin
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
     Exit(Failure(ErrorBadHandle));
+  Result := DescribeHandleObject(Kind, ObjectBody, InformationAddress);
+  DereferenceObject(ObjectBody);
+end;
+
+function KindOfHandleObject(Kind: THandleKind; ObjectBody: Pointer): Int64;
+begin
   case Kind of
     HandleKindFile: Result := Abi.SystemCalls.HandleKindFile;
     HandleKindDevice:
@@ -776,6 +811,18 @@ begin
   else
     Result := Failure(ErrorBadHandle);
   end;
+end;
+
+function PerformGetHandleKind(Handle: Int64): Int64;
+var
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+begin
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := KindOfHandleObject(Kind, ObjectBody);
+  DereferenceObject(ObjectBody);
 end;
 
 { --- Paths ----------------------------------------------------------- }
@@ -851,16 +898,12 @@ begin
   Result := 1;
 end;
 
-function PerformReadDirectory(Handle: Int64; EntryAddress: QWord): Int64;
+function ReadDirectoryOfObject(Kind: THandleKind; ObjectBody: Pointer; EntryAddress: QWord): Int64;
 var
-  Kind: THandleKind;
-  ObjectBody: Pointer;
   Entry: TDirectoryEntry;
   UserEntry: TAbiDirectoryEntry;
   Status: TFileSystemStatus;
 begin
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
-    Exit(Failure(ErrorBadHandle));
   if (Kind = HandleKindDevice) and PDeviceFile(ObjectBody)^.IsDirectory then
     Exit(ReadDeviceDirectory(PDeviceFile(ObjectBody), EntryAddress));
   if Kind <> HandleKindFile then
@@ -884,6 +927,18 @@ begin
   Result := -Int64(CopyToUser(EntryAddress, @UserEntry, SizeOf(UserEntry)));
   if Result = 0 then
     Result := 1;
+end;
+
+function PerformReadDirectory(Handle: Int64; EntryAddress: QWord): Int64;
+var
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+begin
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := ReadDirectoryOfObject(Kind, ObjectBody, EntryAddress);
+  DereferenceObject(ObjectBody);
 end;
 
 function PerformCreateDirectory(PathAddress: QWord): Int64;
@@ -1218,13 +1273,8 @@ begin
   DereferenceObject(Pipe);
 end;
 
-function PerformControlHandle(Handle: Int64; Request: QWord; Argument: QWord): Int64;
-var
-  Kind: THandleKind;
-  ObjectBody: Pointer;
+function ControlHandleObject(Kind: THandleKind; ObjectBody: Pointer; Handle: Int64; Request: QWord; Argument: QWord): Int64;
 begin
-  if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
-    Exit(Failure(ErrorBadHandle));
   if (Kind = HandleKindPipeReadEnd) and (Request = ControlGetReadableBytes) then
     Exit(PipeReadableBytes(Handle));
   if (Kind = HandleKindFile) and ((Request = ControlLockFile) or (Request = ControlUnlockFile) or
@@ -1237,6 +1287,18 @@ begin
   { The console's requests are handled by its driver
     (Drivers.ConsoleDevice). }
   Result := ControlDevice(PDeviceFile(ObjectBody), Request, Argument);
+end;
+
+function PerformControlHandle(Handle: Int64; Request: QWord; Argument: QWord): Int64;
+var
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+begin
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
+    Exit(Failure(ErrorBadHandle));
+  Result := ControlHandleObject(Kind, ObjectBody, Handle, Request, Argument);
+  DereferenceObject(ObjectBody);
 end;
 
 { A control request with a record: copied in (ControlDataIn), handed to

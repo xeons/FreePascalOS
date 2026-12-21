@@ -60,6 +60,8 @@ const
   PanicObjectReferenceFailure = $09;
   PanicHardwareMissing = $0A;
   PanicInitializationFailed = $0B;
+  { A range or overflow check of the checked build failed (Kernel.RuntimeChecks). }
+  PanicRuntimeCheckFailed = $0C;
 
 procedure KernelPanic(Reason: PChar); noreturn;
 

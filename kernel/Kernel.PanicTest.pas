@@ -24,6 +24,10 @@
                         deep: the processor exception's trace
     testpanic=assert    a failed assertion, three calls deep: the trace
                         of the code that called the panic
+    testpanic=range     a failed range check, three calls deep (checked
+                        here in either build): the panic of
+                        Kernel.RuntimeChecks, which in the checked build
+                        (make CHECKED=1) names the check's file and line
 
   the system panics once start-up has its threads going - with the
   netlog option, once the network log has found its listener (at most
@@ -57,7 +61,7 @@ const
   WaitStepMilliseconds = 100;
 
 type
-  TPanicKind = (PanicKindFault, PanicKindAssertion);
+  TPanicKind = (PanicKindFault, PanicKindAssertion, PanicKindRangeCheck);
 
 var
   { Not constants, so the compiler cannot see through them: a low
@@ -66,14 +70,23 @@ var
   FaultAddress: QWord = 8;
   LevelsPassed: QWord = 0;
 
+{$push}{$R+} { testpanic=range: the check is made in the normal build too }
 procedure PanicTestInnermost(Kind: TPanicKind);
+var
+  Small: Byte;
 begin
   if Kind = PanicKindAssertion then
     KernelAssert(LevelsPassed = High(QWord), 'testpanic: the assertion fails on purpose')
+  else if Kind = PanicKindRangeCheck then
+  begin
+    Small := LevelsPassed + 256;
+    LevelsPassed := Small;
+  end
   else
     PQWord(FaultAddress)^ := LevelsPassed;
   Inc(LevelsPassed);
 end;
+{$pop}
 
 procedure PanicTestMiddle(Kind: TPanicKind);
 begin
@@ -112,6 +125,8 @@ begin
   begin
     if TextIsEqual(@Value[0], 'assert') then
       Kind := PanicKindAssertion
+    else if TextIsEqual(@Value[0], 'range') then
+      Kind := PanicKindRangeCheck
     else
       Kind := PanicKindFault;
   end
@@ -122,6 +137,8 @@ begin
   DebugWriteTag('testpanic');
   if Kind = PanicKindAssertion then
     DebugWriteLine('Failing an assertion on purpose')
+  else if Kind = PanicKindRangeCheck then
+    DebugWriteLine('Failing a range check on purpose')
   else
     DebugWriteLine('Faulting on purpose');
   DebugEndMessage;

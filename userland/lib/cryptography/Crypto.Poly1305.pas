@@ -90,6 +90,7 @@ end;
 { h := (h + block) * r mod 2^130 - 5. HighBit is 2^24 in the top limb
   (the 2^128 every full block gets), or 0 for the padded last block,
   which carries its own 1 byte. }
+{$push}{$Q-}{$R-} { the limbs carry and mask modulo 2^26 by design }
 procedure ProcessBlock(var Context: TPoly1305Context; Block: PByte; HighBit: LongWord);
 var
   R0, R1, R2, R3, R4: QWord;
@@ -146,6 +147,7 @@ begin
   Context.Accumulator[3] := LongWord(H3);
   Context.Accumulator[4] := LongWord(H4);
 end;
+{$pop}
 
 procedure UpdatePoly1305(var Context: TPoly1305Context; Data: PByte; Count: QWord);
 var
@@ -178,6 +180,7 @@ begin
   end;
 end;
 
+{$push}{$Q-} { g = h + 5 - 2^130 borrows through the top limb on purpose }
 procedure FinishPoly1305(var Context: TPoly1305Context; Tag: PByte);
 var
   H0, H1, H2, H3, H4: LongWord;
@@ -258,6 +261,7 @@ begin
 
   WipeMemory(@Context, SizeOf(Context));
 end;
+{$pop}
 
 procedure ComputePoly1305(Key: PByte; Data: PByte; Count: QWord; Tag: PByte);
 var

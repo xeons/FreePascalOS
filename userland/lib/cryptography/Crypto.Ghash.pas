@@ -67,6 +67,7 @@ const
   ReductionHigh = QWord($E100000000000000);
 
 { Accumulator := Accumulator * H. }
+{$push}{$Q-}{$R-} { masks are made by 0 - bit, modulo 2^64 }
 procedure MultiplyByKey(var Context: TGhashContext);
 var
   ProductHigh, ProductLow: QWord;
@@ -96,6 +97,7 @@ begin
   Context.AccumulatorHigh := ProductHigh;
   Context.AccumulatorLow := ProductLow;
 end;
+{$pop}
 
 procedure HashBlock(var Context: TGhashContext; Block: PByte);
 begin

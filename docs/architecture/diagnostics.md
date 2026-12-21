@@ -521,10 +521,12 @@ the walk.
 
 **Testing it:** the kernel option `testpanic` (or `testpanic=fault`)
 makes phase 1 fault on purpose three calls deep, `testpanic=assert`
-fail an assertion there (`Kernel.PanicTest`); with `netlog` it first
-waits for the network log to reach its listener.
+fail an assertion there and `testpanic=range` a range check
+(`Kernel.PanicTest`; the panic names the check's file and line in the
+checked build, see toolchain.md); with `netlog` it first waits for the
+network log to reach its listener.
 `scripts/test-panic-trace.sh ARCH ESP` (`make panic-trace-test`, part
-of `make test`; `make ARCH=arm64 panic-trace-test`) boots both and
+of `make test`; `make ARCH=arm64 panic-trace-test`) boots each and
 checks that the trace names the chain in order, in the serial log and
 in what `scripts/netlog.py` received.
 

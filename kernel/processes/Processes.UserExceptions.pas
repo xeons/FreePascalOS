@@ -197,8 +197,8 @@ begin
   { The floating point registers above the record (Processes.FloatingPointRecords). }
   StateAddress := FloatingPointStateAddressBelow(RecordTop);
   ExceptionRecord.FloatingPointState := StateAddress;
-  RecordAddress := (StateAddress - SizeOf(ExceptionRecord)) and not QWord(15);
-  ReturnSlot := RecordAddress - SizeOf(QWord);
+  RecordAddress := (StateAddress - QWord(SizeOf(ExceptionRecord))) and not QWord(15);
+  ReturnSlot := RecordAddress - QWord(SizeOf(QWord));
   NoReturnAddress := 0;
   { Writing may fault (a stack page not yet touched), which needs
     interrupts. }

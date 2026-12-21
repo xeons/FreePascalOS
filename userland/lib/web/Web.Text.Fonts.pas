@@ -352,6 +352,7 @@ begin
 end;
 
 { FNV-1a, 64 bits. }
+{$push}{$Q-}{$R-} { FNV multiplies modulo 2^64 }
 function ContentHash(const Data: array of Byte): QWord;
 var
   Index: SizeInt;
@@ -365,6 +366,7 @@ begin
     {$pop}
   end;
 end;
+{$pop}
 
 function WebFaceKey(const Family: string; Weight: Integer; Italic: Boolean; const Ranges: string;
   const Data: array of Byte): string;

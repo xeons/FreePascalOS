@@ -212,6 +212,7 @@ begin
   end;
 end;
 
+{$push}{$Q-}{$R-} { FNV multiplies modulo 2^64 }
 function ViewKeyOfPath(const Path: string): string;
 var
   Hash: QWord;
@@ -227,6 +228,7 @@ begin
   end;
   Result := 'f' + IntToHex(Hash, 16);
 end;
+{$pop}
 
 function RememberedView(const Key: string; const Defaults: TFolderViewSettings): TFolderViewSettings;
 var

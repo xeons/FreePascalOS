@@ -197,7 +197,7 @@ end;
 procedure TStackwellBoard.NewGame;
 begin
   FGame.Free;
-  FSeed := FSeed * 1664525 + 1013904223;
+  FSeed := LongWord((QWord(FSeed) * 1664525 + 1013904223) and $FFFFFFFF);
   FGame := TStackwellGame.Create(FStartLevel, FSeed or 1);
   FPaused := False;
   FKeys.ForgetPresses;

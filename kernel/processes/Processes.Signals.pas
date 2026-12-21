@@ -592,7 +592,7 @@ begin
   if not AlternateStackTopForSignal(Process, Thread, Signal, TrapFrameStackPointer(Frame), Top) then
     Top := TrapFrameStackPointer(Frame) - UserStackRedZoneSize;
   StateAddress := FloatingPointStateAddressBelow(Top);
-  Result := (StateAddress - SizeOf(TAbiSignalRecord)) and not QWord(15);
+  Result := (StateAddress - QWord(SizeOf(TAbiSignalRecord))) and not QWord(15);
 end;
 
 { Writes the record for Signal on the user stack and points Frame at
@@ -638,7 +638,7 @@ begin
     Process^.Posix.Dispositions[Signal] := SignalDispositionDefault;
   ReleaseSpinLock(Process^.Posix.SignalLock, PreviousLevel);
 
-  ReturnSlot := RecordAddress - SizeOf(QWord);
+  ReturnSlot := RecordAddress - QWord(SizeOf(QWord));
   NoReturnAddress := 0;
   Result := (WriteFloatingPointState(StateAddress) = ErrorNone) and
     (CopyToUser(RecordAddress, @SignalRecord, SizeOf(SignalRecord)) = ErrorNone) and

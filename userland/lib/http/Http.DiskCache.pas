@@ -65,6 +65,7 @@ uses
 const
   Signature = 'FPOS-HTTP-CACHE 1';
 
+{$push}{$Q-} { FNV-1a multiplies modulo 2^64 }
 function KeyHash(const Key: string): string;
 var
   Hash: QWord;
@@ -78,6 +79,7 @@ begin
   end;
   Result := LowerCase(IntToHex(Hash, 16));
 end;
+{$pop}
 
 function EntryFileName(const Directory, Key: string): string;
 begin

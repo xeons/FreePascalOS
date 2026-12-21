@@ -119,7 +119,7 @@ begin
     Exit;
   end;
   { The byte before the next: the peer answers with an ACK. }
-  SendConnectionSegment(Connection, Connection^.SendNext - 1, 0, 0, 0);
+  SendConnectionSegment(Connection, SequenceSubtract(Connection^.SendNext, 1), 0, 0, 0);
   Inc(Connection^.KeepAliveProbes);
   SetDeadline(Connection, SecondsFrom(Now, Connection^.KeepAliveIntervalSeconds));
 end;

@@ -62,9 +62,11 @@ end;
 
 function AddOverrun(Overrun, Count: QWord): QWord;
 begin
-  Result := Overrun + Count;
-  if (Result < Overrun) or (Result > HighestTimerOverrun) then
-    Result := HighestTimerOverrun;
+  { Compared before adding, so a sum past 2^64 never wraps around. }
+  if (Overrun >= HighestTimerOverrun) or (Count >= HighestTimerOverrun - Overrun) then
+    Result := HighestTimerOverrun
+  else
+    Result := Overrun + Count;
 end;
 
 end.

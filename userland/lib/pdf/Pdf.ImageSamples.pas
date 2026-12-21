@@ -295,6 +295,7 @@ begin
   Result := RgbToPixel(FFormat.Space.ToRgb(Components));
 end;
 
+{$push}{$Q-}{$R-} { the hash multiplies modulo 2^64 }
 function TSampleColorizer.CachedColorOf(Values: PLongWord): LongWord;
 var
   Key: QWord;
@@ -314,6 +315,7 @@ begin
   FCache[Slot].Color := Result;
   FCache[Slot].Used := True;
 end;
+{$pop}
 
 function TSampleColorizer.IsKeyedOut(Values: PLongWord): Boolean;
 var

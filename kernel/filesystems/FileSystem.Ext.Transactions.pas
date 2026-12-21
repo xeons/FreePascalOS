@@ -162,14 +162,18 @@ begin
 end;
 
 function JournalCommitIsDue(Journal: PExtJournal): Boolean;
+var
+  Now: QWord;
 begin
   if not HasRunningTransaction(Journal) then
     Exit(False);
+  Now := ClockTickCount;
+  { A clock that went back (a test's stand-in clock) makes it due too. }
   Result := Journal^.StopBeforeCheckpoint or
     (Journal^.BlockCount >= Journal^.MaximumBlocks div 4 * CommitWhenFullQuarters) or
     (Journal^.RevokedCount >= Journal^.MaximumRevoked div 4 * CommitWhenFullQuarters) or
     (Journal^.Freed.Count >= CommitWhenFreedRanges) or
-    (ClockTickCount - Journal^.StartedTicks >= CommitIntervalTicks(Journal));
+    (Now < Journal^.StartedTicks) or (Now - Journal^.StartedTicks >= CommitIntervalTicks(Journal));
 end;
 
 function EndTransaction(Journal: PExtJournal): TFileSystemStatus;

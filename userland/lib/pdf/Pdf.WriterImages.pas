@@ -80,6 +80,7 @@ begin
   inherited Destroy;
 end;
 
+{$push}{$Q-}{$R-} { the hash multiplies modulo 2^64 }
 procedure HashPixels(constref Surface: TSurface; out First, Second: QWord);
 var
   X, Y: LongInt;
@@ -102,6 +103,7 @@ begin
   end;
   {$pop}
 end;
+{$pop}
 
 function TPdfImageStore.Add(Builder: TPdfFileBuilder; constref Surface: TSurface; Interpolate: Boolean): TPdfImage;
 var

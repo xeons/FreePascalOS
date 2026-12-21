@@ -217,7 +217,7 @@ begin
   Inc(Listener^.ChildCount);
   MarkHalfOpen(Child);
   Child^.InitialReceiveSequence := Segment.Sequence;
-  Child^.ReceiveNext := Segment.Sequence + 1;
+  Child^.ReceiveNext := SequenceAdd(Segment.Sequence, 1);
   Child^.SendWindow := Segment.Window;
   Child^.LargestSendWindow := Segment.Window;
   Child^.SendWindowSequence := Segment.Sequence;
@@ -256,7 +256,7 @@ begin
   if (Segment.Flags and TcpFlagSyn) = 0 then
     Exit;
   Connection^.InitialReceiveSequence := Segment.Sequence;
-  Connection^.ReceiveNext := Segment.Sequence + 1;
+  Connection^.ReceiveNext := SequenceAdd(Segment.Sequence, 1);
   Connection^.MaximumSegment := NegotiatedSegmentSize(Segment, Connection);
   AgreeOnOptions(Connection, Segment);
   Connection^.SendWindow := Segment.Window;
@@ -296,23 +296,23 @@ var
 begin
   if SequenceBefore(Segment.Sequence, Connection^.ReceiveNext) then
   begin
-    Excess := Connection^.ReceiveNext - Segment.Sequence;
+    Excess := SequenceDistance(Segment.Sequence, Connection^.ReceiveNext);
     if (Segment.Flags and TcpFlagSyn) <> 0 then
     begin
       Segment.Flags := Segment.Flags and not TcpFlagSyn;
-      Segment.Sequence := Segment.Sequence + 1;
+      Segment.Sequence := SequenceAdd(Segment.Sequence, 1);
       Dec(Excess);
     end;
     Skip := Minimum(Excess, Segment.DataLength);
     Segment.Data := Segment.Data + Skip;
     Segment.DataLength := Segment.DataLength - Skip;
-    Segment.Sequence := Segment.Sequence + Skip;
+    Segment.Sequence := SequenceAdd(Segment.Sequence, Skip);
     { The FIN came before as well. }
     if Excess > Skip then
       Segment.Flags := Segment.Flags and not TcpFlagFin;
   end;
-  WindowEnd := Connection^.ReceiveNext + ReceiveWindow(Connection);
-  if SequenceAfter(Segment.Sequence + Segment.DataLength, WindowEnd) then
+  WindowEnd := SequenceAdd(Connection^.ReceiveNext, ReceiveWindow(Connection));
+  if SequenceAfter(SequenceAdd(Segment.Sequence, Segment.DataLength), WindowEnd) then
   begin
     Segment.DataLength := WindowEnd - Segment.Sequence;
     Segment.Flags := Segment.Flags and not TcpFlagFin;
@@ -406,7 +406,7 @@ begin
   Result := True;
   if SequenceAfter(Acknowledgment, Connection^.SendUnacknowledged) then
   begin
-    Acked := Acknowledgment - Connection^.SendUnacknowledged;
+    Acked := SequenceDistance(Connection^.SendUnacknowledged, Acknowledgment);
     DataAcked := Acked;
     if Connection^.FinQueued and SequenceAfter(Acknowledgment, Connection^.FinSequence) then
       Dec(DataAcked);
@@ -490,11 +490,11 @@ begin
       if Result then
         Exit;
       Start := Stored^.Sequence;
-      Finish := Stored^.Sequence + Stored^.Length;
+      Finish := SequenceAdd(Stored^.Sequence, Stored^.Length);
       IsFirst := False;
     end
-    else if SequenceAfter(Stored^.Sequence + Stored^.Length, Finish) then
-      Finish := Stored^.Sequence + Stored^.Length;
+    else if SequenceAfter(SequenceAdd(Stored^.Sequence, Stored^.Length), Finish) then
+      Finish := SequenceAdd(Stored^.Sequence, Stored^.Length);
     if SequenceAfterOrEqual(Sequence, Start) and SequenceBefore(Sequence, Finish) then
       Result := True;
     Entry := Entry^.Next;
@@ -558,12 +558,12 @@ begin
     Stored := POutOfOrderSegment(ContainingRecord(Entry, FieldOffset(POutOfOrderSegment(nil)^.Link)));
     if SequenceAfter(Stored^.Sequence, Connection^.ReceiveNext) then
       Exit;
-    Skip := Connection^.ReceiveNext - Stored^.Sequence;
+    Skip := SequenceDistance(Stored^.Sequence, Connection^.ReceiveNext);
     if Skip < Stored^.Length then
     begin
       Accepted := AppendToByteRing(Connection^.ReceiveBuffer,
         PByte(Stored) + SizeOf(TOutOfOrderSegment) + Skip, Stored^.Length - Skip);
-      Connection^.ReceiveNext := Connection^.ReceiveNext + Accepted;
+      Connection^.ReceiveNext := SequenceAdd(Connection^.ReceiveNext, Accepted);
     end;
     RemoveListEntry(Entry);
     Dec(Connection^.OutOfOrderCount);
@@ -611,7 +611,7 @@ begin
   end;
   HadGap := Connection^.OutOfOrderCount > 0;
   Accepted := AppendToByteRing(Connection^.ReceiveBuffer, Segment.Data, Segment.DataLength);
-  Connection^.ReceiveNext := Connection^.ReceiveNext + Accepted;
+  Connection^.ReceiveNext := SequenceAdd(Connection^.ReceiveNext, Accepted);
   if HadGap then
     TakeOutOfOrder(Connection);
   ForgetReceivedBlocks(Connection^.ReceivedBlocks, Connection^.ReceiveNext);
@@ -623,7 +623,7 @@ end;
 { The peer's FIN, in order. True if the connection is gone. }
 procedure HandleFin(Connection: PTcpConnection);
 begin
-  Connection^.ReceiveNext := Connection^.ReceiveNext + 1;
+  Connection^.ReceiveNext := SequenceAdd(Connection^.ReceiveNext, 1);
   Connection^.FinReceived := True;
   SendAckNow(Connection);
   case Connection^.State of
@@ -799,7 +799,7 @@ begin
     { Data after the peer's FIN: nothing to do with it but say so. }
     SendAckNow(Connection);
   if InOrder and ((Segment.Flags and TcpFlagFin) <> 0) and
-     (Segment.Sequence + Segment.DataLength = Connection^.ReceiveNext) and
+     (SequenceAdd(Segment.Sequence, Segment.DataLength) = Connection^.ReceiveNext) and
      not Connection^.FinReceived then
     HandleFin(Connection)
   else if InOrder and ((Segment.Flags and TcpFlagFin) <> 0) and (Connection^.State = TcpTimeWait) then

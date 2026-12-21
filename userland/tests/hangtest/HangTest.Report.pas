@@ -67,6 +67,7 @@ end;
 var
   SpinSink: QWord;
 
+{$push}{$Q-} { busy work: the sum only keeps the loop from being optimized away }
 procedure SpinForever;
 var
   Sum: QWord;
@@ -80,6 +81,7 @@ begin
     SpinSink := Sum;
   end;
 end;
+{$pop}
 
 procedure SleepForever;
 begin

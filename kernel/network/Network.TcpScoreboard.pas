@@ -230,10 +230,10 @@ begin
   Index := 0;
   while Index < Board.Count do
   begin
-    if SequenceAfter(Board.Ranges[Index].Finish, Sequence + 1) then
+    if SequenceAfter(Board.Ranges[Index].Finish, SequenceAdd(Sequence, 1)) then
     begin
       Inc(RangesAbove);
-      BytesAbove := BytesAbove + SequenceDistance(LaterSequence(Board.Ranges[Index].Start, Sequence + 1),
+      BytesAbove := BytesAbove + SequenceDistance(LaterSequence(Board.Ranges[Index].Start, SequenceAdd(Sequence, 1)),
         Board.Ranges[Index].Finish);
     end;
     Inc(Index);

@@ -89,6 +89,7 @@ function HashBytes(Data: PByte; Count: PtrUInt): QWord;
 
 implementation
 
+{$push}{$Q-}{$R-} { the hash multiplies modulo 2^64 }
 function HashBytes(Data: PByte; Count: PtrUInt): QWord;
 const
   Multiplier = QWord($9E3779B97F4A7C15);
@@ -126,6 +127,7 @@ begin
     Result := (RolQWord(Result, 23) xor Data[Index]) * Multiplier;
   Result := Result xor (Result shr 29);
 end;
+{$pop}
 
 constructor TPaintCache.Create(ByteLimit: PtrUInt);
 begin

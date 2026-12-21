@@ -123,7 +123,7 @@ end;
 function PromisedReceiveWindow(Connection: PTcpConnection): LongWord;
 begin
   if SequenceAfter(Connection^.AdvertisedEdge, Connection^.ReceiveNext) then
-    Result := Connection^.AdvertisedEdge - Connection^.ReceiveNext
+    Result := SequenceDistance(Connection^.ReceiveNext, Connection^.AdvertisedEdge)
   else
     Result := 0;
 end;

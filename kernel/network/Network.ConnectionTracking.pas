@@ -143,6 +143,7 @@ begin
   end;
 end;
 
+{$push}{$Q-} { the mix multiplies modulo 2^64 }
 function HashEndpoint(Seed: LongWord; Protocol: Byte; Address: LongWord; Port: Word): LongWord;
 var
   Value: QWord;
@@ -154,6 +155,7 @@ begin
   Value := Value xor (Value shr 31);
   Result := LongWord(Value) xor LongWord(Value shr 32);
 end;
+{$pop}
 
 function Bucket(Seed: LongWord; Protocol: Byte; Address: LongWord; Port: Word): Integer;
 begin

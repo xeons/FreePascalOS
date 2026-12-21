@@ -191,7 +191,7 @@ begin
   if Words > Length(Processor^.InterruptedStack) then
     Words := Length(Processor^.InterruptedStack);
   for Index := 0 to Words - 1 do
-    Processor^.InterruptedStack[Index] := PQWord(StackPointer + Index * 8)^;
+    Processor^.InterruptedStack[Index] := PQWord(StackPointer + QWord(Index) * 8)^;
   Processor^.InterruptedStackWords := Words;
 end;
 

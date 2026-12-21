@@ -46,6 +46,7 @@ procedure KernelEntryPoint(BootInformation: PBootInformation);
 implementation
 
 uses
+  Kernel.RuntimeChecks,
   Kernel.IdleStates,
   Io.AcpiPower,
   Power.PerformanceStates,
@@ -563,6 +564,8 @@ begin
     phase 0. The priority level starts at PassiveLevel so that ordinary
     spin locks (which raise to DispatchLevel) work as usual. }
   ArchSetPriorityLevel(PassiveLevel);
+  { The checked build's failed range and overflow checks panic. }
+  InstallRuntimeCheckPanic;
 
   InitializeDebugOutput;
   ValidateBootInformation(BootInformation);

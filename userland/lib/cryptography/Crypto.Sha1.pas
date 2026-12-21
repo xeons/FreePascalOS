@@ -52,6 +52,7 @@ implementation
 uses
   Crypto.Bits;
 
+{$push}{$Q-}{$R-} { SHA-1 adds modulo 2^32 }
 procedure Sha1Compress(var State: TSha1State; Block: PByte);
 var
   Words: array[0..79] of LongWord;
@@ -108,5 +109,6 @@ begin
   State[3] := State[3] + D;
   State[4] := State[4] + E;
 end;
+{$pop}
 
 end.

@@ -103,7 +103,7 @@ var
   AsidCount: LongWord = 1 shl 8;
   AsidMask: LongWord = (1 shl 8) - 1;
   GenerationStep: PtrUInt = PtrUInt(1 shl 8) shl AsidShift;
-  GenerationMask: PtrUInt = not ((PtrUInt(1 shl 8) shl AsidShift) - 1);
+  GenerationMask: PtrUInt = not PtrUInt((PtrUInt(1 shl 8) shl AsidShift) - 1);
   { The current generation; the first is GenerationStep, so a context of
     zero (a new address space) is never current. }
   Generation: PtrUInt = PtrUInt(1 shl 8) shl AsidShift;

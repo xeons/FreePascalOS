@@ -1262,10 +1262,12 @@ end;
 
 { The live groups are an open addressing set of tree roots, its
   capacity a power of two at least twice the wrapper count. }
+{$push}{$Q-}{$R-} { the hash multiplies modulo 2^64 }
 function GroupSlot(Root: TNode; Mask: PtrUInt): PtrUInt; inline;
 begin
   Result := ((PtrUInt(Root) shr 4) * PtrUInt(2654435761)) and Mask;
 end;
+{$pop}
 
 function TBindingContext.GroupIsLive(Root: TNode): Boolean;
 var

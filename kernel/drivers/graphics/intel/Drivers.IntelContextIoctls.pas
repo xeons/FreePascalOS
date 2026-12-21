@@ -252,7 +252,7 @@ begin
     Exit(ErrorNoDevice);
   if Count > 0 then
   begin
-    Result := CopyFromRequester(@Engines[0], Address + SizeOf(QWord), Count * SizeOf(TI915EngineClassInstance));
+    Result := CopyFromRequester(@Engines[0], Address + QWord(SizeOf(QWord)), Count * SizeOf(TI915EngineClassInstance));
     if Result <> ErrorNone then
       Exit;
   end;

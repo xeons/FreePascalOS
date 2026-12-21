@@ -104,7 +104,14 @@ USER_FLOAT_CHECK_FLAGS :=
 ifeq ($(ARCH),arm64)
   USER_FLOAT_CHECK_FLAGS := -CE
 endif
-USER_FLAGS := $(COMMON_FLAGS) $(USER_FRAME_FLAGS) $(USER_FLOAT_CHECK_FLAGS) -Tfreepascalos -Cg -Cn -Fishared
+# The checked build (make CHECKED=1) adds range and overflow checks, and
+# line information to the programs (not the libraries: their debug
+# information would refer to the types of units in other libraries,
+# DBG_$... symbols no library exports, which every program built with
+# debug information against them could then not link), so a failed
+# check's runtime error names the lines of the program's frames.
+USER_FLAGS := $(COMMON_FLAGS) $(USER_FRAME_FLAGS) $(USER_FLOAT_CHECK_FLAGS) $(RUNTIME_CHECK_FLAGS) -Tfreepascalos -Cg -Cn -Fishared
+USER_PROGRAM_CHECK_FLAGS := $(if $(RUNTIME_CHECK_FLAGS),-gl)
 
 # The user runtime library is the Free Pascal RTL: the FreePascalOS parts
 # in rtl/fpc, everything generic from the compiler's source tree.
@@ -1264,8 +1271,8 @@ $(SOUND_PROGRAMS): $(AUDIO_LIBRARY)
 define BUILD_USER_PROGRAM
 	@rm -rf $(USER_BUILD_DIRECTORY)/programs/$*
 	@mkdir -p $(USER_BUILD_DIRECTORY)/programs/$* $(dir $@)
-	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
-		-Fu$(CORE_LIBRARY_OBJECTS) $(EXTRA_PROGRAM_UNITS) $(addprefix -Fu,$(PROGRAM_FOLDER_$*)) \
+	$(TARGET_FPC) $(USER_FLAGS) $(USER_PROGRAM_CHECK_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
+		-Fu$(CRYPTO_LIBRARY_OBJECTS) -Fu$(CORE_LIBRARY_OBJECTS) $(EXTRA_PROGRAM_UNITS) $(addprefix -Fu,$(PROGRAM_FOLDER_$*)) \
 		-FU$(USER_BUILD_DIRECTORY)/programs/$* -FE$(USER_BUILD_DIRECTORY)/programs/$* $<
 	$(LD) -pie --no-dynamic-linker $(USER_LINK_FLAGS) -e _start -o $@ \
 		$(USER_BUILD_DIRECTORY)/programs/$*/*.o $(RTL_USER_DIRECTORY)/si_prc.o \

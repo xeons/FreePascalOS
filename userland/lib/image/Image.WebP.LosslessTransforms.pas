@@ -114,7 +114,10 @@ var
   AlphaGreen: QWord;
   RedBlue: QWord;
 begin
-  AlphaGreen := QWord($00FF00FF) + QWord(First and $FF00FF00) - QWord(Second and $FF00FF00);
+  { Each channel subtracts modulo 256: the spare bits between and above
+    the channels take the borrows (bit 32 keeps alpha's from going below
+    zero), and the masks drop them. }
+  AlphaGreen := QWord($100FF00FF) + QWord(First and $FF00FF00) - QWord(Second and $FF00FF00);
   RedBlue := QWord($FF00FF00) + QWord(First and $00FF00FF) - QWord(Second and $00FF00FF);
   Result := LongWord(AlphaGreen and $FF00FF00) or LongWord(RedBlue and $00FF00FF);
 end;

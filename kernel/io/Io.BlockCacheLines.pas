@@ -239,6 +239,7 @@ end;
 
 { --- The hash table ------------------------------------------------------ }
 
+{$push}{$Q-} { the hash multiplies modulo 2^64 }
 function BucketIndex(Device: PBlockDevice; LineNumber: QWord): QWord;
 var
   Mixed: QWord;
@@ -246,6 +247,7 @@ begin
   Mixed := (QWord(Device) shr 4) xor (LineNumber * QWord($9E3779B97F4A7C15));
   Result := (Mixed shr 24) and BucketMask;
 end;
+{$pop}
 
 function FindLineLocked(Device: PBlockDevice; LineNumber: QWord): PCacheLine;
 begin

@@ -112,11 +112,11 @@ begin
   if Offset < Connection^.SendBuffer.Count then
     DataLength := Minimum(Length, Connection^.SendBuffer.Count - Offset);
   Flags := 0;
-  if FinIsSent(Connection) and SequenceAfter(Sequence + Length, Connection^.FinSequence) then
+  if FinIsSent(Connection) and SequenceAfter(SequenceAdd(Sequence, Length), Connection^.FinSequence) then
     Flags := TcpFlagFin;
   if (DataLength > 0) or (Flags <> 0) then
     SendConnectionSegment(Connection, Sequence, Flags, Offset, DataLength);
-  Connection^.RetransmittedUpTo := LaterSequence(Connection^.RetransmittedUpTo, Sequence + Length);
+  Connection^.RetransmittedUpTo := LaterSequence(Connection^.RetransmittedUpTo, SequenceAdd(Sequence, Length));
 end;
 
 { The first stretch to send when recovery begins: the first hole. }

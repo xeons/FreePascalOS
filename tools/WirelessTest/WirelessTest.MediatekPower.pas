@@ -154,7 +154,7 @@ begin
   Check((ChannelPowerLimit(False, True, 20) = 127) and (ChannelPowerLimit(True, False, 20) = 127),
     'a channel not listed or disabled keeps 127');
   for Index := 0 to High(Limits) do
-    Limits[Index] := 40 + Index;
+    Limits[Index] := ShortInt(40 + Index); { past 87 they wrap, as before }
   FillChar(Buffer, SizeOf(Buffer), 0);
   Length := BuildRatePowerBatch(@Buffer[0], SizeOf(Buffer), 2, 5, 'D', 'E', 177, Limits);
   Check(Length = RatePowerHeaderBytes + 8 * SkuEntryBytes, 'the last 5 GHz batch: 8 channels');

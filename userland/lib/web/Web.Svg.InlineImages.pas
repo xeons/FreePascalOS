@@ -184,11 +184,14 @@ begin
   end;
 end;
 
+{$push}{$Q-} { FNV multiplies modulo 2^64 }
 function MixSignature(Signature, Value: QWord): QWord; inline;
 begin
   Result := (Signature xor Value) * QWord(1099511628211);
 end;
+{$pop}
 
+{$push}{$Q-}{$R-} { FNV multiplies modulo 2^64 }
 function TextSignature(const Text: string): QWord;
 var
   Index: Integer;
@@ -197,6 +200,7 @@ begin
   for Index := 1 to Length(Text) do
     Result := MixSignature(Result, Ord(Text[Index]));
 end;
+{$pop}
 
 { Changes when anything drawn could change: the nodes, attributes, text
   and computed styles of the subtree. }

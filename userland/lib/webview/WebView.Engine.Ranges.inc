@@ -106,7 +106,13 @@ var
   Allowed: TInputStep;
   Target: string;
 begin
-  Result := Code in [KeyArrowRight, KeyArrowUp, KeyArrowLeft, KeyArrowDown, KeyPageUp, KeyPageDown, KeyHome, KeyEnd];
+  { Not a set: the extended key codes are past 255. }
+  case Code of
+    KeyArrowRight, KeyArrowUp, KeyArrowLeft, KeyArrowDown, KeyPageUp, KeyPageDown, KeyHome, KeyEnd:
+      Result := True;
+  else
+    Result := False;
+  end;
   if not Result or IsDisabledControl(Control) then
     Exit;
   InputMinimum(Control, 'range', Minimum);

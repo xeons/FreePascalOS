@@ -350,6 +350,7 @@ end;
 
 { An incremented destination: Predicted holds, for each length 1 to 4,
   the number the previous range of that length would have given next. }
+{$push}{$Q-}{$R-} { a negative increment adds modulo 2^64, then the text length masks it }
 function ReadIncrementText(var Reader: TCompactReader; var Predicted: array of QWord; Span: QWord): RawByteString;
 var
   TextLength: LongInt;
@@ -380,6 +381,7 @@ begin
   end;
   Predicted[TextLength] := TextNumber(Result) + Span + 1;
 end;
+{$pop}
 
 procedure ReadUnicodeList(var Reader: TCompactReader; var Contents: TCompactCMap);
 var

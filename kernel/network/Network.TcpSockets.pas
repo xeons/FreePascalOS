@@ -163,7 +163,7 @@ end;
 function DataStart(Connection: PTcpConnection): LongWord;
 begin
   if Connection^.State in [TcpSynSent, TcpSynReceived] then
-    Result := Connection^.InitialSendSequence + 1
+    Result := SequenceAdd(Connection^.InitialSendSequence, 1)
   else
     Result := Connection^.SendUnacknowledged;
 end;
@@ -173,7 +173,7 @@ begin
   if Connection^.FinQueued then
     Exit;
   Connection^.FinQueued := True;
-  Connection^.FinSequence := DataStart(Connection) + Connection^.SendBuffer.Count;
+  Connection^.FinSequence := SequenceAdd(DataStart(Connection), Connection^.SendBuffer.Count);
 end;
 
 { Resets every child of a listener that is going away. }
@@ -543,8 +543,8 @@ var
 begin
   if not StateCanReceive(Connection^.State) then
     Exit;
-  NewEdge := Connection^.ReceiveNext + ReceiveBufferRoom(Connection);
-  if SequenceAfterOrEqual(NewEdge, Connection^.AdvertisedEdge + 2 * Connection^.MaximumSegment) or
+  NewEdge := SequenceAdd(Connection^.ReceiveNext, ReceiveBufferRoom(Connection));
+  if SequenceAfterOrEqual(NewEdge, SequenceAdd(Connection^.AdvertisedEdge, 2 * Connection^.MaximumSegment)) or
      ((Connection^.AdvertisedEdge = Connection^.ReceiveNext) and SequenceAfter(NewEdge, Connection^.AdvertisedEdge)) then
     SendAckNow(Connection);
 end;

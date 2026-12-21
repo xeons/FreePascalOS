@@ -45,7 +45,8 @@ type
     Valid: Boolean;
     Channels: Integer;
     PreSkip: Integer;
-    InputRate: Integer;
+    { The original rate, informational (RFC 7845 5.1): 32 bits, unsigned. }
+    InputRate: LongWord;
   end;
 
   TStreamInfo = record

@@ -65,6 +65,7 @@ const
     $19a4c116, $1e376c08, $2748774c, $34b0bcb5, $391c0cb3, $4ed8aa4a, $5b9cca4f, $682e6ff3,
     $748f82ee, $78a5636f, $84c87814, $8cc70208, $90befffa, $a4506ceb, $bef9a3f7, $c67178f2);
 
+{$push}{$Q-}{$R-} { SHA-256 adds modulo 2^32 }
 procedure Sha256Compress(var State: TSha256State; Block: PByte);
 var
   Words: array[0..63] of LongWord;
@@ -107,5 +108,6 @@ begin
   for Index := 0 to 7 do
     State[Index] := State[Index] + Working[Index];
 end;
+{$pop}
 
 end.

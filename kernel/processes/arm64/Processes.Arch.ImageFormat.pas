@@ -86,6 +86,9 @@ function PlaceStaticTlsBlock(var StaticTlsSize: QWord; BlockSize, Alignment: QWo
 
 { The address of a module's block minus the thread pointer. }
 function TlsBlockDisplacement(TlsOffset: QWord): Int64;
+{ The address of a module's block for a thread whose thread pointer is
+  ThreadPointer. }
+function TlsBlockAddress(ThreadPointer, TlsOffset: QWord): QWord;
 
 { The size of a thread's data region (control block and TLS blocks) and
   where the thread pointer is in it, for StaticTlsSize bytes of TLS
@@ -129,6 +132,11 @@ end;
 function TlsBlockDisplacement(TlsOffset: QWord): Int64;
 begin
   Result := Int64(TlsOffset);
+end;
+
+function TlsBlockAddress(ThreadPointer, TlsOffset: QWord): QWord;
+begin
+  Result := ThreadPointer + TlsOffset;
 end;
 
 procedure LayOutThreadRegion(StaticTlsSize, Alignment: QWord; out RegionSize, ThreadPointerOffset: QWord);

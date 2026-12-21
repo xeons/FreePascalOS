@@ -75,6 +75,7 @@ var
 {$push}
 {$rangechecks off}
 {$overflowchecks off}
+{$push}{$Q-}{$R-} { FNV and murmur3 multiply modulo 2^32 }
 function JsonKeyHash(const Key: string): LongWord;
 var
   Index: Integer;
@@ -89,6 +90,7 @@ begin
   Result := Result * $C2B2AE35;
   Result := Result xor (Result shr 16);
 end;
+{$pop}
 {$pop}
 
 procedure TJsonKeyIndex.Clear;

@@ -31,7 +31,7 @@
 # /var/cache/pkg: both come from build/ARCH/ports/image-root, which
 # scripts/make-system-disk.sh copies onto the disk.
 
-PORTS_TOOL := python3 -I scripts/ports.py --arch $(ARCH)
+PORTS_TOOL := python3 -I scripts/ports.py --arch $(ARCH) --arch-directory $(BUILD_DIRECTORY)
 PORTS_PROCESSOR := $(if $(filter arm64,$(ARCH)),aarch64,x86_64)
 PORTS_BUILD_DIRECTORY := $(BUILD_DIRECTORY)/ports
 PORTS_PACKAGE_DIRECTORY := $(PORTS_BUILD_DIRECTORY)/packages
@@ -56,7 +56,7 @@ ports-fpc-settings: $(PORTS_FPC_SETTINGS)
 
 $(PORTS_FPC_SETTINGS): Makefile userland/userland.mk ports/ports.mk
 	@mkdir -p $(dir $@)
-	@printf '%s\n' "compiler=$(TARGET_FPC)" "flags=$(USER_FLAGS)" "rtl=$(RTL_USER_DIRECTORY)" \
+	@printf '%s\n' "compiler=$(TARGET_FPC)" "flags=$(filter-out $(RUNTIME_CHECK_FLAGS),$(USER_FLAGS))" "rtl=$(RTL_USER_DIRECTORY)" \
 		"units=$(USER_BUILD_DIRECTORY)" "libraries=$(USER_LIBRARY_OUTPUT)" "linker=$(LD)" \
 		"link_flags=$(USER_LINK_FLAGS)" "startup=$(RTL_USER_DIRECTORY)/si_prc.o" \
 		"fpc_source=$(FPC_SOURCE)" "strip=$(PORTS_STRIP)" "cross_compiler=$(NATIVE_FPC_CROSS_COMPILER)" \
@@ -119,7 +119,7 @@ $(PKG_TEST_FIXTURES)/manifest.txt: tools/PkgTest/make-fixtures.py tools/PortsTes
 
 $(PKG_TEST): $(PKG_TEST_SOURCES)
 	@mkdir -p $(PKG_TEST_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/PkgTest -Futools/CryptoTest -Fuuserland/commands/pkg -Fuuserland/lib/archive \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/PkgTest -Futools/CryptoTest -Fuuserland/commands/pkg -Fuuserland/lib/archive \
 		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(PKG_TEST_UNITS) \
 		-o$@ tools/PkgTest/PkgTest.pas
 
