@@ -17,14 +17,16 @@
  */
 
 /* fork, exec, waitpid, posix_spawn, exit statuses, pipes between
-   processes. */
+   processes, scripts run through their "#!" interpreter lines. */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -134,6 +136,96 @@ void test_processes(void) {
 		_exit(setpgid(0, 0) == 0 && getpgrp() == getpid() ? 0 : 1);
 	CHECK(waitpid(group_child, &status, 0) == group_child && WEXITSTATUS(status) == 0, "setpgid");
 	test_exec_with_threads();
+}
+
+/* Writes an executable script at path. */
+static void write_script(const char *path, const char *text) {
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+	CHECK(fd >= 0, "open %s: %s", path, strerror(errno));
+	if (fd < 0)
+		return;
+	CHECK(write(fd, text, strlen(text)) == (ssize_t)strlen(text), "write %s", path);
+	close(fd);
+	chmod(path, 0755);
+}
+
+/* Runs path with arguments (execv or posix_spawn); its output in buffer,
+   the exec's errno (0 when it ran) as the result. */
+static int run_script(const char *path, char *const arguments[], int spawn, char *buffer, size_t size) {
+	int ends[2];
+	int status = 0;
+	pid_t child;
+	buffer[0] = 0;
+	if (pipe(ends) != 0)
+		return -1;
+	fflush(stdout);
+	if (spawn) {
+		posix_spawn_file_actions_t actions;
+		posix_spawn_file_actions_init(&actions);
+		posix_spawn_file_actions_adddup2(&actions, ends[1], 1);
+		posix_spawn_file_actions_addclose(&actions, ends[0]);
+		int error = posix_spawn(&child, path, &actions, NULL, arguments, environ);
+		posix_spawn_file_actions_destroy(&actions);
+		close(ends[1]);
+		if (error != 0) {
+			close(ends[0]);
+			return error;
+		}
+	} else {
+		child = fork();
+		if (child == 0) {
+			dup2(ends[1], 1);
+			close(ends[0]);
+			close(ends[1]);
+			execv(path, arguments);
+			_exit(100 + errno);
+		}
+		close(ends[1]);
+	}
+	read_all(ends[0], buffer, size);
+	close(ends[0]);
+	waitpid(child, &status, 0);
+	if (WIFEXITED(status) && WEXITSTATUS(status) >= 100)
+		return WEXITSTATUS(status) - 100;
+	return 0;
+}
+
+void test_interpreter_scripts(void) {
+	char output[512];
+	char *arguments[] = {"name-left-out", "x", "y", NULL};
+	write_script("/tmp/ctest-script-echo", "#!/bin/echo  first-arg  second  \n");
+	CHECK(run_script("/tmp/ctest-script-echo", arguments, 0, output, sizeof(output)) == 0 &&
+		strcmp(output, "first-arg  second /tmp/ctest-script-echo x y\n") == 0,
+		"exec of a script: '%s'", output);
+	CHECK(run_script("/tmp/ctest-script-echo", arguments, 1, output, sizeof(output)) == 0 &&
+		strcmp(output, "first-arg  second /tmp/ctest-script-echo x y\n") == 0,
+		"posix_spawn of a script: '%s'", output);
+	/* A script whose interpreter is a script. */
+	write_script("/tmp/ctest-script-nested", "#!/tmp/ctest-script-echo inner\n");
+	CHECK(run_script("/tmp/ctest-script-nested", arguments, 0, output, sizeof(output)) == 0 &&
+		strcmp(output, "first-arg  second /tmp/ctest-script-echo inner /tmp/ctest-script-nested x y\n") == 0,
+		"a script run by a script: '%s'", output);
+	write_script("/tmp/ctest-script-sh", "#!/bin/sh\necho from-sh \"$0\" \"$1\"\n");
+	char *one[] = {"ignored", "argument-one", NULL};
+	CHECK(run_script("/tmp/ctest-script-sh", one, 0, output, sizeof(output)) == 0 &&
+		strcmp(output, "from-sh /tmp/ctest-script-sh argument-one\n") == 0,
+		"a shell script: '%s'", output);
+	/* Refusals: no interpreter, a missing one, a loop. */
+	write_script("/tmp/ctest-script-empty", "#!   \n");
+	CHECK(run_script("/tmp/ctest-script-empty", arguments, 0, output, sizeof(output)) == ENOEXEC,
+		"a script without an interpreter is ENOEXEC");
+	write_script("/tmp/ctest-script-missing", "#!/no/such/interpreter\n");
+	CHECK(run_script("/tmp/ctest-script-missing", arguments, 0, output, sizeof(output)) == ENOENT,
+		"a missing interpreter is ENOENT");
+	write_script("/tmp/ctest-script-loop", "#!/tmp/ctest-script-loop\n");
+	CHECK(run_script("/tmp/ctest-script-loop", arguments, 0, output, sizeof(output)) == ELOOP,
+		"a script that is its own interpreter is ELOOP");
+	unlink("/tmp/ctest-script-echo");
+	unlink("/tmp/ctest-script-nested");
+	unlink("/tmp/ctest-script-sh");
+	unlink("/tmp/ctest-script-empty");
+	unlink("/tmp/ctest-script-missing");
+	unlink("/tmp/ctest-script-loop");
 }
 
 void test_pipes(void) {

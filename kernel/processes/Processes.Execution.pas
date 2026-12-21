@@ -89,6 +89,7 @@ uses
   Processes.PosixTimers,
   Processes.ThreadControl,
   Processes.ProgramArguments,
+  Processes.InterpreterScripts,
   Processes.Arch.UserContext;
 
 type
@@ -129,7 +130,10 @@ end;
 function ReadRequest(Caller: PProcess; ExecutionAddress: QWord; out Request: PExecRequest): LongInt;
 var
   Execution: TAbiExecution;
+  BaseCredentials: TProcessCredentials;
+  Chain: PInterpreterChain;
 begin
+  Chain := nil;
   Request := PExecRequest(AllocateZeroedKernelMemory(SizeOf(TExecRequest)));
   if Request = nil then
     Exit(ErrorOutOfMemory);
@@ -144,11 +148,19 @@ begin
   if Result = ErrorNone then
   begin
     InheritCredentials(Caller, Request^.Credentials);
+    BaseCredentials := Request^.Credentials;
     Result := OpenProgramFile(Caller, @Request^.KernelPath[0], Request^.Credentials, Request^.ProgramFile,
       Request^.ImageUnreadable);
   end;
+  { A script runs as its interpreter (Processes.InterpreterScripts). }
+  if Result = ErrorNone then
+    Result := FollowInterpreterScripts(Caller, @Request^.UserPath[0], @Request^.KernelPath[0], BaseCredentials,
+      Request^.Credentials, Request^.ProgramFile, Request^.ImageUnreadable, Chain);
   if Result = ErrorNone then
     Result := CopyStringListFromUser(QWord(Execution.Arguments), Request^.Arguments);
+  if Result = ErrorNone then
+    Result := ApplyInterpreterChain(Chain, Request^.Arguments);
+  FreeInterpreterChain(Chain);
   if Result = ErrorNone then
     Result := CopyStringListFromUser(QWord(Execution.Environment), Request^.Environment);
   if (Result = ErrorNone) and (Execution.CloseOnExecCount > 0) then

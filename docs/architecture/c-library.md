@@ -480,7 +480,9 @@ pool's rounding to pages can wrap. C++ `operator new` throws
 - **Processes**: `fork`, `execve` and `waitpid` are the kernel's
   (`CallForkProcess`, `CallExecuteProgram` with the close-on-exec list,
   `CallWaitForChild`), and so `posix_spawn`, `system` and `popen`
-  work; process groups and sessions too.
+  work; process groups and sessions too. `execve` of a script with a
+  `#!` line runs its interpreter (the kernel's, docs/architecture/processes.md,
+  "Scripts as programs"), as git's hooks and `curl-config` need.
 - **Signals**: `sigaction` keeps the handlers here and tells the kernel
   the disposition and the handler's mask (`CallSetSignalDisposition`);
   the kernel continues a thread in `signal_dispatcher` with a
