@@ -1,0 +1,63 @@
+# curl and libcurl over OpenSSL (ports/security/openssl): HTTP/1.1 and
+# the other protocols curl speaks, for the curl command and for git's
+# remote helpers (git-remote-http and git-remote-https). The trusted
+# roots are the system's bundle, /etc/ssl/certs/ca-certificates.crt
+# (the Mozilla list libtls, wget and the browser use), compiled in as
+# curl's default. zlib (static) for compressed responses. No HTTP/2
+# (nghttp2), IDN, public suffix list, brotli, zstd, LDAP or SSH
+# libraries; the threaded resolver over the C library's getaddrinfo.
+
+[port]
+name = "curl"
+version = "8.24.0"
+revision = 0
+summary = "Command line tool and library for transferring data with URLs"
+description = """
+curl transfers data to and from servers with URLs: HTTP and HTTPS, FTP
+and FTPS, SMTP, IMAP and POP3 (with TLS), WebSockets, TFTP, DICT, FILE
+and more. This port installs the curl command, the shared libcurl with
+its headers, curl-config and the pkg-config file, built on OpenSSL and
+trusting the system's root certificates
+(/etc/ssl/certs/ca-certificates.crt).
+"""
+homepage = "https://curl.se/"
+license = "curl"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["net", "ftp", "www"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "Default CA bundle /etc/ssl/certs/ca-certificates.crt (the system's). HTTP/1.1 only (no nghttp2)."
+
+[[sources]]
+url = "https://curl.se/download/curl-8.24.0.tar.xz"
+sha256 = "fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174"
+size = 3043492
+extract_dir = "curl-8.24.0"
+
+[dependencies]
+build = ["openssl", "zlib"]
+run = ["openssl"]
+host = ["make", "pkg-config"]
+provides = ["libcurl"]
+
+[build]
+system = "autotools"
+configure_args = [
+  "--with-openssl", "--with-zlib",
+  "--with-ca-bundle=/etc/ssl/certs/ca-certificates.crt", "--without-ca-path", "--without-ca-embed",
+  "--without-libpsl", "--without-nghttp2", "--without-nghttp3", "--without-ngtcp2", "--without-libidn2",
+  "--without-brotli", "--without-zstd", "--without-libssh2", "--without-libssh", "--without-librtmp",
+  "--without-libgsasl", "--disable-ldap", "--disable-ldaps", "--disable-docs", "--disable-manual",
+  "--enable-ipv6", "--enable-threaded-resolver", "--disable-static", "--enable-shared",
+]
+
+[install]
+remove = ["lib/*.la", "share/man/*", "share/aclocal/*"]
+
+[test]
+system = [
+  "curl --version | head -n 1 | grep -q '^curl 8.24.0'",
+  "curl --version | grep -q OpenSSL/3.5",
+  "curl -sS file:///etc/passwd > /dev/null",
+]

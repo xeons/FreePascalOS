@@ -1,0 +1,77 @@
+# OpenSSL, the TLS library curl (and through it git's https transport)
+# is built on. The 3.5 series is OpenSSL's long-term support release
+# (security fixes until April 2030) and the backend every consumer
+# supports; mbedTLS and wolfSSL are smaller, but curl's OpenSSL backend
+# is the one with every feature and the most use, and the openssl
+# command comes with it. Built with OpenSSL's own Configure for its
+# linux-x86_64 or linux-aarch64 target (the system's ELF, threads and
+# shared library conventions are Linux's; the code that asks for
+# __linux__ - getauxval, getrandom by syscall, AF_ALG, kernel TLS - is
+# left out, getentropy and /dev/urandom seed it). Without the
+# asynchronous jobs' ucontext code (mlibc has no makecontext; Configure
+# leaves it out without glibc), tests and documentation.
+#
+# Trusted roots: OPENSSLDIR is /usr/local/etc/ssl, whose cert.pem is a
+# link to the system's bundle (/etc/ssl/certs/ca-certificates.crt, the
+# Mozilla list libtls and wget use) and certs a link to /etc/ssl/certs,
+# so there is one list of roots on the system.
+
+[port]
+name = "openssl"
+version = "3.5.10"
+revision = 0
+summary = "TLS and cryptography library and the openssl command (LTS)"
+description = """
+OpenSSL is a toolkit for the TLS and DTLS protocols and a general
+purpose cryptography library. This port installs libssl and libcrypto
+(shared, with their headers and pkg-config files), the legacy provider
+and the openssl command line tool. Its default trusted roots are the
+system's own (/etc/ssl/certs/ca-certificates.crt).
+"""
+homepage = "https://openssl-library.org/"
+license = "Apache-2.0"
+license_files = ["LICENSE.txt"]
+maintainer = "FreePascalOS ports"
+categories = ["security"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "The 3.5 long-term support series. Default roots: /usr/local/etc/ssl/cert.pem -> /etc/ssl/certs/ca-certificates.crt."
+
+[[sources]]
+url = "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz"
+sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+size = 53337293
+extract_dir = "openssl-3.5.10"
+
+[dependencies]
+host = ["make", "perl"]
+provides = ["libssl", "libcrypto"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+configure = [
+  """case "${ARCH}" in x86_64) target=linux-x86_64 ;; aarch64) target=linux-aarch64 ;; esac; \
+./Configure "$target" --prefix=${PREFIX} --openssldir=${PREFIX}/etc/ssl --libdir=lib \
+  shared no-tests no-docs no-afalgeng no-ktls no-async no-zlib \
+  CC="$CC" AR="$AR" RANLIB="$RANLIB" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS\"""",
+]
+build = ["make -j${JOBS}"]
+install = [
+  "make DESTDIR=${STAGE} install_sw install_ssldirs",
+  "rm -rf ${STAGE}${PREFIX}/etc/ssl/certs ${STAGE}${PREFIX}/etc/ssl/misc",
+  "ln -s /etc/ssl/certs ${STAGE}${PREFIX}/etc/ssl/certs",
+  "ln -s /etc/ssl/certs/ca-certificates.crt ${STAGE}${PREFIX}/etc/ssl/cert.pem",
+]
+
+[install]
+remove = ["lib/libssl.a", "lib/libcrypto.a", "bin/c_rehash", "etc/ssl/*.dist", "lib/cmake", "lib/engines-3/capi.so"]
+
+[test]
+system = [
+  "openssl version | grep -q '^OpenSSL 3.5.10'",
+  "echo -n abc | openssl dgst -sha256 | grep -q ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  "openssl version -d | grep -q /usr/local/etc/ssl",
+]

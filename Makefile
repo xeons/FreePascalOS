@@ -68,6 +68,9 @@
 #                   guest (scripts/test-libretro-cores.py, KVM)
 #   make retroarch-test  Check RetroArch's menus, a test core's video, audio,
 #                   keyboard and controller input in the graphical session (KVM)
+#   make git-test   The git, curl and openssl ports in the guest: a repository's
+#                   commands, clones over paths, file://, http(s)://, dumb http,
+#                   git:// (servers on the host) and the system's ssh (KVM)
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
 #                   docking, flow and table panels, split containers), the Tab
 #                   order, scroll ranges, edit filters, window frames and clicks
@@ -827,6 +830,7 @@ test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check unicode
 	scripts/test-lcl.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-git.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-libretro-cores.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	$(MAKE) installer-image
@@ -922,6 +926,17 @@ fs-stress-test: esp $(SYSTEM_DISK)
 .PHONY: game-libraries-test
 game-libraries-test: esp $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The git, curl and openssl ports in the guest (text mode, KVM): git's
+# commands on a repository (a conflict resolved, rebase, stash, hooks,
+# submodules), clones by path and file://, clone, fetch and push over
+# http, https (a test CA), dumb http and git:// from servers the script
+# runs on the build machine, and over the system's ssh to the guest's
+# own sshd; curl and openssl themselves. Skipped when the system disk
+# has no git (no C toolchain); also run by make test.
+.PHONY: git-test
+git-test: esp $(SYSTEM_DISK)
+	scripts/test-git.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The libretro cores (ports/emulators) in the guest: the headless
 # frontend tools/LibretroRunner runs each core of

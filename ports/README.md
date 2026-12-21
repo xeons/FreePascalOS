@@ -34,6 +34,9 @@ The ports so far:
 | lang/lua | 5.4.9 | custom (Lua's Makefile) | untested |
 | databases/sqlite3 | 3.54.1 | autotools (autosetup), options and a flavour | untested |
 | shells/bash | 5.3 | autotools, signed source | untested |
+| security/openssl | 3.5.10 | custom (OpenSSL's Configure, linux-x86_64 or linux-aarch64 target), shared; default roots linked to /etc/ssl/certs/ca-certificates.crt | tested (x86-64, make git-test); on the system disk (with git) |
+| net/curl | 8.24.0 | autotools, OpenSSL, the system's CA bundle | tested (x86-64, make git-test); on the system disk (with git) |
+| devel/git | 2.56.1 | custom (git's Makefile with `files/config.mak`; no Rust, Perl, Python, Tcl/Tk, gettext or expat) | tested (x86-64, make git-test: local, file://, http(s), dumb http, git:// and ssh); on the system disk |
 | devel/binutils | 2.47 | autotools (host = target), the cross toolchain's patch | tested; on the system disk (with the C toolchain) |
 | devel/llvm | 23.1.6 | cmake (LLVM's libraries only, the host target; TableGen built natively), two patches | built (x86-64, AArch64); a build dependency of mesa |
 | devel/llvm-runtime | 23.1.6 | custom: libLLVM.so from llvm's package | tested (x86-64, AArch64); on the system disk (with mesa) |
