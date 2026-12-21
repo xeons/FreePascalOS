@@ -142,6 +142,7 @@ begin
 
   { The same in parts of at most 16 bytes, with continuation states. }
   Parts := 0;
+  FillChar(Saved, SizeOf(Saved), 0);
   ContinuationLength := 0;
   ListsLength := 0;
   Writer.Length := 0;

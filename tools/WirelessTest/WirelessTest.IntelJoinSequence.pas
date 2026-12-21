@@ -64,7 +64,7 @@ var
 
 function Step(const Name: string): TExpectedStep;
 begin
-  FillChar(Result, SizeOf(Result), 0);
+  Result := Default(TExpectedStep);
   Result.Name := Name;
 end;
 

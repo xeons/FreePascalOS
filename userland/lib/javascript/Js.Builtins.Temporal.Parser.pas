@@ -233,7 +233,12 @@ end;
 
 function IsValidMonthDay(Month, Day: Int64): Boolean;
 begin
-  Result := not (((Day = 31) and (Month in [2, 4, 6, 9, 11])) or ((Month = 2) and (Day = 30)));
+  case Month of
+    2: Result := Day <= 29;
+    4, 6, 9, 11: Result := Day <= 30;
+  else
+    Result := True;
+  end;
 end;
 
 { Date: DateSpec[+Extended] | DateSpec[~Extended]. }

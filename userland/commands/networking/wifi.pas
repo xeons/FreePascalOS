@@ -596,6 +596,7 @@ var
   Request: TWirelessServiceRequest;
   Reply: TWirelessServiceReply;
 begin
+  Arguments := nil;
   Index := 1;
   while Index <= ParamCount do
   begin

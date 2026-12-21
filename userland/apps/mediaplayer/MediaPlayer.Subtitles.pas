@@ -16,7 +16,7 @@
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
 
-{
+(*
   Text subtitles: the cues of the chosen subtitle track (each a start, a
   length and its text), collected as the demuxer hands their packets
   out, and the text to show at a time.
@@ -30,7 +30,7 @@
   video shows.
 
   Plain logic (make apps-test).
-}
+*)
 unit MediaPlayer.Subtitles;
 
 {$mode objfpc}
@@ -136,7 +136,7 @@ begin
     (Name = 'WVTT') or (Name = 'S_TEXT');
 end;
 
-{ Text without the parts between Open and Close ("<...>", "{...}"). }
+(* Text without the parts between Open and Close ("<...>", "{...}"). *)
 function WithoutMarkup(const Text: string; Open, Close: Char): string;
 var
   Index: LongInt;

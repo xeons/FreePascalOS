@@ -311,7 +311,7 @@ type
     function TargetRoot: TEventTarget; override;
     function IsShadowIncludingInclusiveAncestorOf(Other: TEventTarget): Boolean; override;
     function AssignedSlotTarget: TEventTarget; override;
-    { The shadow-including root (getRootNode({composed: true})). }
+    (* The shadow-including root (getRootNode({composed: true})). *)
     function GetShadowIncludingRoot: TNode;
     { The shadow root this node is in (its root), nil outside one. }
     function ContainingShadowRoot: TShadowRoot;

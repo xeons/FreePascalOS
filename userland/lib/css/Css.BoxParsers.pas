@@ -74,7 +74,7 @@ function ParseScrollbarColor(var Cursor: TCssTokenCursor): TCssValue;
 { none | [x | y | block | inline | both] [mandatory | proximity]? (proximity,
   the default strictness, left out) }
 function ParseScrollSnapType(var Cursor: TCssTokenCursor): TCssValue;
-{ [none | start | end | center]{1,2} (a repeated second value left out) }
+(* [none | start | end | center]{1,2} (a repeated second value left out) *)
 function ParseScrollSnapAlign(var Cursor: TCssTokenCursor): TCssValue;
 
 implementation

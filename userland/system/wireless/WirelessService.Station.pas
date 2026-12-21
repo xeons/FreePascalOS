@@ -887,6 +887,7 @@ begin
   Request.HasPmkid := True;
   Move(Name[0], Request.Pmkid[0], 16);
   Count := BuildRsnElement(Request, @Output[0]);
+  Result := nil;
   SetLength(Result, Count);
   Move(Output[0], Result[0], Count);
 end;

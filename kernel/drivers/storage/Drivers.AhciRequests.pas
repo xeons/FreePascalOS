@@ -296,6 +296,7 @@ var
   BusAddress: QWord;
   Chunk: QWord;
 begin
+  FillMemory(@Segments, SizeOf(Segments), 0);
   SegmentCount := 0;
   Address := QWord(Buffer);
   if (Address and 1) <> 0 then

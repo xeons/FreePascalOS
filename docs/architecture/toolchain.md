@@ -186,6 +186,68 @@ folder (`make ports-image` without `CHECKED`); `make system-disk`
 without `CHECKED` keeps them up to date, the checked build never
 touches them.
 
+## Warnings
+
+The loader, the kernel, the userland (normal and checked, amd64 and
+arm64) and the host tools build without a single Free Pascal warning in
+our own sources. A new warning is fixed where it starts, never silenced:
+no `{$warn ... off}` for a unit, no `-vm`, and `{$push}{$warn N off}`
+only around a known compiler false positive, with a comment saying so.
+What the warnings found and how each kind is fixed:
+
+- "function result variable of a managed type does not seem to be
+  initialized" at `SetLength(Result, ...)`: a managed result (dynamic
+  array, string) is not necessarily empty when the function starts - the
+  caller may pass its own variable or a reused temporary - and
+  `SetLength` keeps what is there. `Result := nil;` (or `''`) first.
+  A record result with a managed field is cleared with
+  `Result := Default(T)`, never `FillChar`, which overwrites a live
+  reference.
+- "Comment level 2 found": a `{ ... }` comment that holds braces (CSS
+  and JavaScript examples, ASN.1) becomes `(* ... *)`, in which braces
+  do not nest.
+- "Converting pointers to signed integers": a number kept in a pointer
+  (a list item's `Data`) comes back through `PtrUInt`.
+- "unreachable code" behind a per-architecture constant
+  (`ArchPriorityRegisterMayBeStale`): `{$if Constant}` compiles the code
+  in or out instead of testing it.
+- "An inherited method is hidden": an event handler named like a
+  virtual method of the class (`KeyUp`, `TextChanged`, `Apply`,
+  `Dispatch`) is renamed.
+- "does not seem to be initialized" for a buffer only passed with a
+  length of 0, or an `out` array read behind a count: the command is
+  sent without data (`SendWithoutData`), the array cleared first.
+
+The all-messages pass (`-vewnhi`, hints and notes on, once, not in the
+normal build) found what no warning showed: a set test (`X in [...]`)
+of a 64-bit value looks at its low 32 bits only (Free Pascal 3.2), so
+`Flags in [A, B]` accepted flags with high bits set - use `case` or
+compare; and a local named like a field of a `with` record is that
+field inside the `with` (a chip-version mask compared with itself).
+Its hints "Parameter not used", "Conversion between ordinals and
+pointers is not portable", "marked as inline is not inlined" and most
+"does not seem to be initialized" (a variable filled by `FillChar`,
+`Move` or a `var` parameter) are noise; "The left operand of the IN
+operator should be byte sized", "is assigned but never used" and
+"Value parameter ... is assigned but never used" are worth a look.
+
+`COMMON_FLAGS` (and `HOST_TOOL_FLAGS`, part of `HOST_TEST_FLAGS`) pass
+`-vb`, so each message names its file with the full path, and
+`scripts/check-build-warnings.py LOG...` (or `-` for standard input)
+reads build logs and fails on any warning in a file of the source tree
+outside `build/`; warnings in sources from elsewhere - Free Pascal's
+RTL and packages (`variant.inc`, `classes.inc`, `sqlite3.inc` from
+`/usr/lib/fpc/src`), the native compiler's sources (`target.pas`), the
+ports - are counted (`--all` lists them) but do not fail it. The CI's
+`check` and `checked` jobs run it on their build's output (the
+"Compiler warnings" section of `scripts/ci/build-in-container.sh`).
+To check a local build: `make esp test-disk system-disk 2>&1 | tee
+build.log`, then `scripts/check-build-warnings.py build.log` (a unit
+already compiled prints nothing again, so check a clean build). The
+build does not use `-Sew` (warnings as errors): the same flags compile
+the native compiler and upstream units, whose warnings are not ours to
+fix, and another Free Pascal release (the CI's) may warn about more.
+
 ## Native Free Pascal
 
 The system compiles Pascal programs for itself: `/bin/fpc` (the driver)

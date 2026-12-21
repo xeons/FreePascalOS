@@ -88,7 +88,7 @@ type
     function ChosenPolicy: LongWord;
     procedure PolicyChanged(Sender: TControl);
     function AddNumber(const Caption: string; Top: LongInt; Lowest, Highest, Value: Double): TNumericUpDown;
-    function Apply(Policy: LongWord): LongInt;
+    function ApplyPolicy(Policy: LongWord): LongInt;
   protected
     procedure Showing; override;
     function Accept: Boolean; override;
@@ -218,7 +218,7 @@ end;
 
 { The kernel first (root, or within the process's allowance); refused,
   an administrator through the service. }
-function TRealTimeDialog.Apply(Policy: LongWord): LongInt;
+function TRealTimeDialog.ApplyPolicy(Policy: LongWord): LongInt;
 var
   Status: Int64;
   Request: TSystemSettingsRequest;
@@ -260,7 +260,7 @@ begin
       SignError, Self);
     Exit;
   end;
-  Error := Apply(Policy);
+  Error := ApplyPolicy(Policy);
   if Error = ErrorNone then
   begin
     Say(Format('realtime %d %d %s', [FProcessId, FThreadId, PolicyName(Policy)]));

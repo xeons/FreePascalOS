@@ -345,10 +345,10 @@ const
 
   SourceFolder = 'kernel/drivers/network/wireless';
   { The wrappers that pass a group and command through: their callers are
-    read instead (Operation's Send and SendCommandBuffer, the access
-    point's Send, LegacyStation's SendWithStatus, PlatformPower's
-    SendTable). }
-  GenericSites = 5;
+    read instead (Operation's Send, SendWithoutData and
+    SendCommandBuffer, the access point's Send, LegacyStation's
+    SendWithStatus, PlatformPower's SendTable). }
+  GenericSites = 6;
 
 function FindEntry(const GroupName, CommandName: string; Read: Boolean): Integer;
 var
@@ -448,7 +448,7 @@ begin
   finally
     Lines.Free;
   end;
-  { Comments out ({ } and //), whitespace runs to one space. }
+  (* Comments out ({ } and //), whitespace runs to one space. *)
   Result := '';
   Depth := 0;
   Index := 1;
@@ -526,8 +526,8 @@ end;
 
 procedure TestSources;
 const
-  Calls: array[0..5] of string = ('Send', 'SendCommand', 'SendCommandBuffer', 'SendWithStatus', 'SendTable',
-    'ArmWait');
+  Calls: array[0..6] of string = ('Send', 'SendCommand', 'SendCommandBuffer', 'SendWithStatus', 'SendTable',
+    'SendWithoutData', 'ArmWait');
 var
   Search: TSearchRec;
   Text, FileName, Before, GroupName, CommandName: string;

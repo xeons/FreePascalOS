@@ -339,6 +339,7 @@ end;
 
 function TTlsTunnel.ExportKeys(const Label_: string; Length: Integer): TBytes;
 begin
+  Result := nil;
   SetLength(Result, Length);
   if not TlsExportKeyingMaterial(FConnection, Label_, nil, 0, False, @Result[0], Length) then
     Result := nil;

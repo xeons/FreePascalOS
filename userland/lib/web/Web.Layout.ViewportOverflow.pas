@@ -22,13 +22,13 @@
   LICENSE.exception file for the exact terms.
 }
 
-{
+(*
   CSS Overflow 3, 3.3: the overflow of the root element - or, when the
   root's is visible, the HTML body element's - applies to the viewport,
   and that element's own used overflow is visible. So body
   { overflow-y: scroll } is the page's scroll bar, not a body box of
   height 0 clipping the whole page.
-}
+*)
 unit Web.Layout.ViewportOverflow;
 
 {$mode objfpc}

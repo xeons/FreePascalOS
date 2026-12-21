@@ -87,6 +87,7 @@ var
   Index: Integer;
 begin
   Wide := UTF8Decode(Text);
+  Result := nil;
   SetLength(Result, 2 * Length(Wide));
   for Index := 1 to Length(Wide) do
   begin
@@ -184,6 +185,7 @@ var
   Total: Integer;
 begin
   Total := 4 + Length(Body);
+  Result := nil;
   SetLength(Result, Total);
   Result[0] := OpCode;
   Result[1] := Identifier;
@@ -226,6 +228,7 @@ var
 begin
   if Message = '' then
   begin
+    Result := nil;
     SetLength(Result, 1);
     Result[0] := MsChapSuccess;
     Exit;

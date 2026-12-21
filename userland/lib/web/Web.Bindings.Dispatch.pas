@@ -447,7 +447,7 @@ begin
   Mark := Context.Engine.Runtime.PushRoot(Pair);
   try
     State.Put(R, JsInteger(1), JsInteger(Index + 1));
-    case PtrInt(Callee.HostData) of
+    case PtrUInt(Callee.HostData) of
       PairKeys: Value := JsAsObject(Pair).GetValue(R, JsInteger(0));
       PairValues: Value := JsAsObject(Pair).GetValue(R, JsInteger(1));
     else

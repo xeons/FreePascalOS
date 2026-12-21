@@ -51,6 +51,7 @@ end;
 
 function TlvReply(CnviTop, CnvrTop, CnviBt: LongWord; ImageType, Engine: Byte): TByteArray;
 begin
+  Result := nil;
   SetLength(Result, 1);
   Result[0] := 0;
   AddItem(Result, $10, CnviTop, 4);
@@ -157,6 +158,7 @@ begin
   if WithEcdsa then
     Header := 644 + 320;
   Payload := HexToBytes('0efc07' + '00081000' + '181d1a' + '02fc03' + 'aabbcc' + '8bfc05' + '0102030405');
+  Result := nil;
   SetLength(Result, Header + Length(Payload));
   FillChar(Result[0], Header, $5A);
   Result[2] := 5;

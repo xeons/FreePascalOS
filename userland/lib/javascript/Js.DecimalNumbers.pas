@@ -152,6 +152,7 @@ var
 begin
   Words := Count shr 5;
   Bits := Count and 31;
+  Result := nil;
   SetLength(Result, Length(A) + Words + 1);
   for Index := 0 to High(Result) do
     Result[Index] := 0;

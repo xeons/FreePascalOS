@@ -373,6 +373,7 @@ end;
 
 function ResultTlv(Success: Boolean): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 6);
   Result[0] := $80;
   Result[1] := 3;

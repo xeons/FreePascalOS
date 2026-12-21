@@ -323,9 +323,9 @@ begin
 end;
 
 const
-  { An SSDT: Method (TST1) { Return (Concatenate ("ab", ToHexString
+  (* An SSDT: Method (TST1) { Return (Concatenate ("ab", ToHexString
     (Buffer (2) {1, 2}))) } and Method (TST2) { Store ("hi", Debug)
-    Return (One) }. Integers are 64-bit (revision 2). }
+    Return (One) }. Integers are 64-bit (revision 2). *)
   OperatorTable: array[0..36 + 22 + 16 - 1] of Byte = (
     Ord('S'), Ord('S'), Ord('D'), Ord('T'), 74, 0, 0, 0, 2, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

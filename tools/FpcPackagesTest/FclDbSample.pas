@@ -28,11 +28,24 @@ program FclDbSample;
 uses
   SysUtils, Classes, DB, BufDataset, MemDS, CsvDataset, SampleChecks;
 
+type
+  { TBufDataset leaves LoadBlobIntoBuffer abstract (a database's
+    datasets fetch their blobs there); a dataset of its own records has
+    none to fetch. }
+  TSampleDataset = class(TBufDataset)
+  protected
+    procedure LoadBlobIntoBuffer(FieldDef: TFieldDef; ABlobBuf: PBufBlobField); override;
+  end;
+
+procedure TSampleDataset.LoadBlobIntoBuffer(FieldDef: TFieldDef; ABlobBuf: PBufBlobField);
+begin
+end;
+
 var
-  Data: TBufDataset;
+  Data: TSampleDataset;
   Memory: TMemDataset;
 begin
-  Data := TBufDataset.Create(nil);
+  Data := TSampleDataset.Create(nil);
   try
     Data.FieldDefs.Add('Name', ftString, 20);
     Data.FieldDefs.Add('Answer', ftInteger);

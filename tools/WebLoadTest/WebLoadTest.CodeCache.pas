@@ -51,6 +51,7 @@ uses
 
 function BytesOf(const Text: string): TBytes;
 begin
+  Result := nil;
   SetLength(Result, Length(Text));
   if Text <> '' then
     Move(Text[1], Result[0], Length(Text));

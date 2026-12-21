@@ -274,6 +274,7 @@ var
   end;
 
 begin
+  Result := nil;
   SetLength(Result, 20);
   FillChar(Result[0], 20, 0);
   Result[1] := $14;
@@ -297,6 +298,7 @@ function GenericReport(const Pad: TInjectedPad): TBytes;
     Result := Byte((Value + 32768) * 255 div 65535);
   end;
 begin
+  Result := nil;
   SetLength(Result, 7);
   { Z, Rz, X, Y: axes 2, 3, 0, 1 by Linux's order. }
   Result[0] := Unsigned(Pad.Axes[2]);

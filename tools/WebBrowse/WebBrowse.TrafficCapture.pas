@@ -16,7 +16,7 @@
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
 
-{
+(*
   webbrowse's traffic capture (--capture PATTERN FILE): the requests
   whose URL contains PATTERN, with their request headers and bodies and
   the start of their response bodies, written to FILE as one JSON array
@@ -27,7 +27,7 @@
     [{"t": ms, "tr": ms, "method": ..., "url": ..., "status": ...,
       "headers": {...}, "body": base64, "response": base64,
       "responseLength": bytes}, ...]
-}
+*)
 unit WebBrowse.TrafficCapture;
 
 {$mode objfpc}

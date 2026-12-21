@@ -49,7 +49,7 @@ type
     Values: array of Integer;
   end;
 
-  { One @styleset { name: index ...; } block. }
+  (* One @styleset { name: index ...; } block. *)
   TCssFeatureValueBlock = record
     { Lowercase, without the '@'. }
     Kind: string;

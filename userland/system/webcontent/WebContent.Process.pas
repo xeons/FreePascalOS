@@ -199,7 +199,7 @@ type
     FReportedCodeUses: LongInt;
     FReportedCodeWrites: LongInt;
     function FindView(ViewId: LongWord): TContentView;
-    procedure Dispatch(Message: TIpcMessage);
+    procedure DispatchMessage(Message: TIpcMessage);
     procedure ServeChannel;
     procedure FinishTurn;
     procedure WaitForWork;
@@ -266,7 +266,7 @@ begin
   Result := nil;
 end;
 
-procedure TContentProcessRunner.Dispatch(Message: TIpcMessage);
+procedure TContentProcessRunner.DispatchMessage(Message: TIpcMessage);
 var
   View: TContentView;
 begin
@@ -309,7 +309,7 @@ begin
   begin
     try
       try
-        Dispatch(Message);
+        DispatchMessage(Message);
       except
         { The memory limit reached: the process ends (WebContent.Crashes),
           it does not go on with half-made state. }

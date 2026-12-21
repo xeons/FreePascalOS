@@ -79,6 +79,7 @@ const
     221, 9, $00, $50, $F2, $02, $01, $01, $00, $00, $00);
 begin
   Length := SizeOf(Body);
+  Result := nil;
   SetLength(Result, Length);
   Move(Body[0], Result[0], Length);
 end;

@@ -239,6 +239,7 @@ var
   Sizes, Start: PByte;
   PartitionSize: PtrInt;
 begin
+  Partitions := Default(TVp8Partitions);
   Sizes := Data;
   Start := Data + 3 * (Count - 1);
   if Start > DataEnd then

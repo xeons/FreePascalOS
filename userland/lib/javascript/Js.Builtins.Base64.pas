@@ -155,6 +155,7 @@ begin
   Result.Failed := False;
   if MaxLength = 0 then
     Exit;
+  FillChar(Chunk, SizeOf(Chunk), 0);
   ChunkLength := 0;
   Index := 0;
   while True do

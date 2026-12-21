@@ -211,6 +211,7 @@ function GetProcessorTopology: TProcessorTopologyArray;
 var
   Count: Int64;
 begin
+  Result := nil;
   SetLength(Result, AbiMaximumProcessors);
   Count := SystemCall(CallGetProcessorTopology, QWord(@Result[0]), AbiMaximumProcessors, 0, 0, 0, 0);
   if Count < 0 then
@@ -224,6 +225,7 @@ function GetNumaNodes: TNumaNodeArray;
 var
   Count: Int64;
 begin
+  Result := nil;
   SetLength(Result, AbiMaximumNumaNodes);
   Count := SystemCall(CallGetNumaNodes, QWord(@Result[0]), AbiMaximumNumaNodes, 0, 0, 0, 0);
   if Count < 0 then
@@ -284,6 +286,7 @@ function GetProcessorPerformances: TProcessorPerformanceArray;
 var
   Count: Int64;
 begin
+  Result := nil;
   SetLength(Result, AbiMaximumProcessors);
   Count := SystemCall(CallListProcessorPerformance, QWord(@Result[0]), AbiMaximumProcessors, 0, 0, 0, 0);
   if Count < 0 then
@@ -302,6 +305,7 @@ function GetProcessorUsages: TProcessorUsageArray;
 var
   Count: Int64;
 begin
+  Result := nil;
   SetLength(Result, AbiMaximumProcessors);
   Count := SystemCall(CallListProcessorUsage, QWord(@Result[0]), AbiMaximumProcessors, 0, 0, 0, 0);
   if Count < 0 then

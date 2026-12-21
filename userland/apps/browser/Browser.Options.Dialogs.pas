@@ -354,7 +354,7 @@ var
 begin
   if List.ItemIndex < 0 then
     Exit;
-  Index := PtrInt(List.Items[List.ItemIndex].Data) - 1;
+  Index := PtrInt(PtrUInt(List.Items[List.ItemIndex].Data)) - 1;
   if (Index < 0) or (Index > High(Cookies)) then
     Exit;
   if Cookies[Index].Expires = 0 then
@@ -372,7 +372,7 @@ var
 begin
   if List.ItemIndex < 0 then
     Exit;
-  Index := PtrInt(List.Items[List.ItemIndex].Data) - 1;
+  Index := PtrInt(PtrUInt(List.Items[List.ItemIndex].Data)) - 1;
   if (Index >= 0) and (Index <= High(Cookies)) then
     RemoveCookie(Cookies[Index].Host, Cookies[Index].Name, Cookies[Index].Path, Cookies[Index].Partition);
   Fill;

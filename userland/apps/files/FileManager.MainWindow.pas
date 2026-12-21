@@ -91,7 +91,7 @@ type
     procedure KeyProperties(Sender: TControlWindow);
     procedure KeyBack(Sender: TControlWindow);
     procedure KeyForward(Sender: TControlWindow);
-    procedure KeyUp(Sender: TControlWindow);
+    procedure KeyParentFolder(Sender: TControlWindow);
     procedure KeyAddress(Sender: TControlWindow);
     procedure KeySearch(Sender: TControlWindow);
     procedure KeyNewTab(Sender: TControlWindow);
@@ -193,7 +193,7 @@ begin
   AddAccelerator(KeyEnter, ModifierAlt, @KeyProperties);
   AddAccelerator(KeyArrowLeft, ModifierAlt, @KeyBack);
   AddAccelerator(KeyArrowRight, ModifierAlt, @KeyForward);
-  AddAccelerator(KeyArrowUp, ModifierAlt, @KeyUp);
+  AddAccelerator(KeyArrowUp, ModifierAlt, @KeyParentFolder);
   AddAccelerator(KeyL, ModifierControl, @KeyAddress);
   AddAccelerator(KeyD, ModifierAlt, @KeyAddress);
   AddAccelerator(KeyF4, 0, @KeyAddress);
@@ -413,7 +413,7 @@ begin
   GoForward;
 end;
 
-procedure TFileManagerWindow.KeyUp(Sender: TControlWindow);
+procedure TFileManagerWindow.KeyParentFolder(Sender: TControlWindow);
 begin
   GoUp;
 end;

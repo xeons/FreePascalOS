@@ -47,7 +47,7 @@ type
     Symbol: string;
   end;
 
-  { @counter-style name { descriptors } }
+  (* @counter-style name { descriptors } *)
   TCssCounterStyleRule = class(TCssDescriptorRule)
   private
     FResolved: Boolean;

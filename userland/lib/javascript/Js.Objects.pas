@@ -322,12 +322,12 @@ type
 
   TJsCompileKind = (ckEval, ckFunction);
 
-  { The host's HostEnsureCanCompileStrings (ECMAScript 19.2.1.2 with the
+  (* The host's HostEnsureCanCompileStrings (ECMAScript 19.2.1.2 with the
     dynamic code brand checks: CSP's 'unsafe-eval', Trusted Types):
     False refuses to compile Source (eval's code, or Function's whole
     "function anonymous(...) {...}"), and an EvalError is thrown (the
     host's CompileRefusal its message, if it set one). Trusted: every
-    argument it came from was an object HostGetCodeForEval took. }
+    argument it came from was an object HostGetCodeForEval took. *)
   TJsCompileStringsCheck = function(Realm: TJsRealm; const Source: UnicodeString; Kind: TJsCompileKind;
     Trusted: Boolean): Boolean of object;
   { The host's HostGetCodeForEval: the code of an object that stands for

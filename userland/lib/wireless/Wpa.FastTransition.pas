@@ -221,6 +221,7 @@ end;
 
 function BuildMobilityDomainElement(MobilityDomain: Word; Capability: Byte): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 5);
   Result[0] := ElementMobilityDomain;
   Result[1] := 3;
@@ -281,6 +282,7 @@ begin
     AppendSubelement(Body, FtSubelementR0khId, @Element.R0khId[1], Length(Element.R0khId));
   if Length(Element.Igtk) > 0 then
     AppendSubelement(Body, FtSubelementIgtk, @Element.Igtk[0], Length(Element.Igtk));
+  Result := nil;
   SetLength(Result, 2 + Length(Body));
   Result[0] := ElementFastTransition;
   Result[1] := Length(Body);
@@ -373,6 +375,7 @@ begin
     if PlainLength < 16 then
       PlainLength := 16;
   end;
+  Result := nil;
   SetLength(Result, 11 + PlainLength + 8);
   FillChar(Result[0], Length(Result), 0);
   Result[0] := KeyIndex and 3;
@@ -414,6 +417,7 @@ end;
 { IGTK subelement: Key ID (2), IPN (6), Key Length (1), Wrapped Key. }
 function WrapFtIgtk(constref Ptk: TPtk; KeyIndex: Integer; Ipn: PByte; Igtk: PByte; IgtkLength: Integer): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 9 + IgtkLength + 8);
   Result[0] := KeyIndex and $FF;
   Result[1] := KeyIndex shr 8;

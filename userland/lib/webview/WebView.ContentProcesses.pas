@@ -81,7 +81,7 @@ type
     FProgramPath: string;
     procedure Deliver(Item: TContentDelivery);
     procedure DrainQueue;
-    procedure Dispatch(Item: TContentDelivery);
+    procedure DispatchDelivery(Item: TContentDelivery);
     procedure PingTimerFired(Sender: TTimer);
     procedure CheckResponsive(Process: TContentProcess);
     function Spawn(const Site: string): TContentProcess;
@@ -261,7 +261,7 @@ begin
     for Index := 0 to Items.Count - 1 do
     begin
       try
-        Dispatch(TContentDelivery(Items[Index]));
+        DispatchDelivery(TContentDelivery(Items[Index]));
       except
         on Error: Exception do
           WriteLn(StdErr, '[webview] a content message failed: ', Error.Message);
@@ -273,7 +273,7 @@ begin
   end;
 end;
 
-procedure TContentProcessManager.Dispatch(Item: TContentDelivery);
+procedure TContentProcessManager.DispatchDelivery(Item: TContentDelivery);
 var
   Process: TContentProcess;
   Client: TContentClient;

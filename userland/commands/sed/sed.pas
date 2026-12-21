@@ -16,7 +16,7 @@
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
 
-{
+(*
   sed - stream editor for filtering and transforming text
 
   sed [-nEsuz] [-i[SUFFIX]] [-e SCRIPT]... [-f FILE]... [SCRIPT] [FILE]...
@@ -44,7 +44,7 @@
   Regular expressions are basic (extended with -E or -r); an empty RE
   repeats the last one used. In replacements, & is the match, \1-\9 the
   groups and \n a line end.
-}
+*)
 program sed;
 
 {$mode objfpc}

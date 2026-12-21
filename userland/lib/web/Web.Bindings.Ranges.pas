@@ -303,11 +303,12 @@ var
   ThisOffset, OtherOffset: Integer;
 begin
   Range := ThisRange(Call);
-  How := Call.Int(0);
+  { WebIDL unsigned short: the number modulo 2^16. }
+  How := Call.Int(0) and $FFFF;
   if not (Call.Native(1) is TLiveRange) then
     raise EBindingTypeError.Create('the source is not a Range');
   Source := TLiveRange(Call.Native(1));
-  if not (How in [0..3]) then
+  if How > 3 then
     RaiseDomError(NotSupportedError, 'how must be one of the four Range constants');
   if Range.Root <> Source.Root then
     RaiseDomError(WrongDocumentError, 'the ranges are in different trees');

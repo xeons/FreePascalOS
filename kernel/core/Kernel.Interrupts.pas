@@ -238,10 +238,12 @@ begin
   PreviousLevel := ArchGetPriorityLevel;
   if InterruptLevel <= PreviousLevel then
   begin
-    if not ArchPriorityRegisterMayBeStale then
-      KernelPanicWithCode(PanicInvalidPriorityLevel,
-        'interrupt delivered at or below the current priority level',
-        Vector, PreviousLevel, 0, 0);
+    { A per-architecture constant: compiled in or out, not tested. }
+    {$if not ArchPriorityRegisterMayBeStale}
+    KernelPanicWithCode(PanicInvalidPriorityLevel,
+      'interrupt delivered at or below the current priority level',
+      Vector, PreviousLevel, 0, 0);
+    {$endif}
     { The masking register was behind the level: held for later, and the
       register set to the level again. }
     HoldInterrupt(Vector);

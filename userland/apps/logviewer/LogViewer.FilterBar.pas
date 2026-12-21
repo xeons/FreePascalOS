@@ -70,7 +70,7 @@ type
     FUpdating: Boolean;
     function AddLabel(const Caption: string; Left, Top, Width: LongInt): TLabel;
     procedure ChoiceChanged(Sender: TControl);
-    procedure TextChanged(Sender: TControl);
+    procedure BoxTextChanged(Sender: TControl);
     procedure ShowCustomRange;
   public
     constructor Create(AParent: TControl); override;
@@ -145,7 +145,7 @@ begin
   FSearchBox.SetBounds(Left + 64, FirstRow, 140, RowHeight);
   FSearchBox.Placeholder := 'Text in the records';
   FSearchBox.Hint := 'Records with this text in the message, the source, the program or a field';
-  FSearchBox.OnChange := @TextChanged;
+  FSearchBox.OnChange := @BoxTextChanged;
 
   FSourceLabel := AddLabel('Source:', 8, SecondRow, 50);
   FSourceBox := TComboBox.Create(Self);
@@ -167,19 +167,19 @@ begin
   FWhoBox.SetBounds(480, SecondRow, 90, RowHeight);
   FWhoBox.Placeholder := 'ID or name';
   FWhoBox.Hint := 'Records of a process (its number) or a user (a name)';
-  FWhoBox.OnChange := @TextChanged;
+  FWhoBox.OnChange := @BoxTextChanged;
   FSinceLabel := AddLabel('From:', 578, SecondRow, 36);
   FSinceBox := TEditBox.Create(Self);
   FSinceBox.SetBounds(614, SecondRow, 120, RowHeight);
   FSinceBox.Placeholder := '2026-12-03 10:00';
   FSinceBox.Hint := 'From: a date and time, today, yesterday or -2h';
-  FSinceBox.OnChange := @TextChanged;
+  FSinceBox.OnChange := @BoxTextChanged;
   FUntilLabel := AddLabel('To:', 740, SecondRow, 22);
   FUntilBox := TEditBox.Create(Self);
   FUntilBox.SetBounds(764, SecondRow, 100, RowHeight);
   FUntilBox.Placeholder := 'now';
   FUntilBox.Hint := 'To: a date and time, or empty for now';
-  FUntilBox.OnChange := @TextChanged;
+  FUntilBox.OnChange := @BoxTextChanged;
   ShowCustomRange;
   FUpdating := False;
 end;
@@ -203,7 +203,7 @@ begin
     FOnFilterChange(Self);
 end;
 
-procedure TFilterBar.TextChanged(Sender: TControl);
+procedure TFilterBar.BoxTextChanged(Sender: TControl);
 begin
   if not FUpdating and Assigned(FOnTextChange) then
     FOnTextChange(Self);

@@ -188,7 +188,7 @@ $(NATIVE_FPC_DRIVER): $(SYSTEM_LIBRARY) $(CROSS_COMPILER)
 $(NATIVE_FPCRES): $(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPC_CROSS_CONFIGURATION)
 	@rm -rf $(NATIVE_FPC_BUILD_DIRECTORY)/fpcres
 	@mkdir -p $(NATIVE_FPC_BUILD_DIRECTORY)/fpcres $(dir $@)
-	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vew -Fu$(FPC_SOURCE)/utils/fpcres \
+	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vewb -Fu$(FPC_SOURCE)/utils/fpcres \
 		-FU$(NATIVE_FPC_BUILD_DIRECTORY)/fpcres -o$@ $(FPC_SOURCE)/utils/fpcres/fpcres.pas
 
 $(NATIVE_FPC_SOURCE_STAMP): toolchain/fpc/stage-sources.sh $(FPC_PACKAGE_SOURCE_STAMP) $(wildcard rtl/fpc/*) $(wildcard shared/*.pas shared/*.inc) \
@@ -282,7 +282,7 @@ $(FPC_PACKAGES_TEST_DIRECTORY)/%: tools/FpcPackagesTest/%.pas tools/FpcPackagesT
 		$(NATIVE_FPC_PACKAGES_STAMP) $(NATIVE_FPC_CROSS_CONFIGURATION)
 	@rm -rf $(FPC_PACKAGES_TEST_DIRECTORY)/units-$*
 	@mkdir -p $(FPC_PACKAGES_TEST_DIRECTORY)/units-$*
-	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vew -Futools/FpcPackagesTest \
+	$(TARGET_FPC) -n @$(NATIVE_FPC_CROSS_CONFIGURATION) -vewb -Futools/FpcPackagesTest \
 		-FU$(FPC_PACKAGES_TEST_DIRECTORY)/units-$* -o$@ $<
 
 .PHONY: fpc-packages-test
