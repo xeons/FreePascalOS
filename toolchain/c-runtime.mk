@@ -104,7 +104,9 @@ $(C_RUNTIME_STAMP): $(C_TEST_SOURCES) toolchain/c-runtime.mk $(wildcard $(C_SYSR
 # The C ports the system disk carries (ports/image.list) are skipped
 # while there is no C toolchain: installing the ports again once it
 # appears (or changes) puts them on the disk.
+ifneq ($(CHECKED),1)
 $(PORTS_IMAGE_STAMP): $(wildcard $(C_SYSROOT)/usr/lib/libc.so)
+endif
 
 .PHONY: c-runtime-files
 c-runtime-files:

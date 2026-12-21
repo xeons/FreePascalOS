@@ -37,6 +37,13 @@ PORTS_BUILD_DIRECTORY := $(BUILD_DIRECTORY)/ports
 PORTS_PACKAGE_DIRECTORY := $(PORTS_BUILD_DIRECTORY)/packages
 PORTS_IMAGE_ROOT := $(PORTS_BUILD_DIRECTORY)/image-root
 PORTS_IMAGE_STAMP := $(PORTS_BUILD_DIRECTORY)/image-root.done
+# The checked build's system disk carries the normal build's ports
+# (build/ARCH/ports/image-root, see below): no port is built for it.
+PORTS_NORMAL_BUILD_DIRECTORY := build/$(ARCH)/ports
+ifeq ($(CHECKED),1)
+  PORTS_IMAGE_ROOT := $(PORTS_NORMAL_BUILD_DIRECTORY)/image-root
+  PORTS_IMAGE_STAMP := $(PORTS_NORMAL_BUILD_DIRECTORY)/image-root.done
+endif
 PORTS_SOURCES := $(wildcard ports/*/*/port.toml ports/*/*/files/* ports/*/*/patches/*) ports/image.list \
 	ports/licenses.txt ports/port.schema.json $(wildcard scripts/portstool/*.py scripts/portstool/builders/*.py)
 PORTS_SELFTEST_PACKAGE := pkg-selftest-1.0-$(PORTS_PROCESSOR).pkg.tar.zst
@@ -84,6 +91,19 @@ ports-image: $(PORTS_IMAGE_STAMP)
 # again when they change, scripts/portstool/phases.py's fingerprint).
 PORTS_PASCAL_LIBRARIES := $(SYSTEM_LIBRARY) $(CORE_LIBRARY) $(CRYPTO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) \
 	$(CONFIGURATION_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY)
+ifeq ($(CHECKED),1)
+# The checked build takes the normal build's ports as they are: the
+# ports are built without the checks anyway, the C ports (LLVM, Mesa)
+# take hours, and the Pascal ones (Lazarus and its LCL samples) run
+# against the checked libraries unchanged, since the checks change no
+# class layout and no exported symbol. Only when the normal build has
+# none yet are they made, once, in its own folder (a make of the normal
+# build: its userland and native compiler with them); make ports-image
+# or system-disk without CHECKED brings them up to date.
+$(PORTS_IMAGE_STAMP):
+	@echo "ports: the checked build uses the normal build's ports ($(PORTS_NORMAL_BUILD_DIRECTORY)), which are made first"
+	$(MAKE) --no-print-directory CHECKED= ports-image
+else
 $(PORTS_IMAGE_STAMP): $(PORTS_FPC_SETTINGS) $(PORTS_SOURCES) $(PORTS_PASCAL_LIBRARIES) | userland $(PORTS_NATIVE_FPC)
 	@rm -rf $(PORTS_IMAGE_ROOT)
 	$(PORTS_TOOL) install-to-image --root $(PORTS_IMAGE_ROOT) --list ports/image.list \
@@ -92,6 +112,7 @@ $(PORTS_IMAGE_STAMP): $(PORTS_FPC_SETTINGS) $(PORTS_SOURCES) $(PORTS_PASCAL_LIBR
 	@mkdir -p $(PORTS_IMAGE_ROOT)/var/cache/pkg
 	cp $(PORTS_PACKAGE_DIRECTORY)/$(PORTS_SELFTEST_PACKAGE) $(PORTS_IMAGE_ROOT)/var/cache/pkg/
 	@touch $@
+endif
 
 $(SYSTEM_DISK): $(PORTS_IMAGE_STAMP)
 

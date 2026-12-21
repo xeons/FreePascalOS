@@ -1343,5 +1343,5 @@ $(SYSTEM_DISK): $(FIRST_BOOT_STAMP) userland $(NATIVE_FPC_SYSTEM_DISK_FILES) scr
 		$(wildcard userland/data/etc/*/*/*) scripts/gpu-firmware.list \
 		$(wildcard userland/data/pointers/*) $(wildcard userland/data/keyboard/layouts/*) $(AUTHORIZED_KEYS)
 	AUTHORIZED_KEYS="$(AUTHORIZED_KEYS)" NATIVE_FPC=$(NATIVE_FPC) NATIVE_FPC_PACKAGES="$(NATIVE_FPC_PACKAGES)" \
-		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" FIRST_BOOT="$(FIRST_BOOT)" \
+		LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" FIRST_BOOT="$(FIRST_BOOT)" PORTS_IMAGE_ROOT="$(PORTS_IMAGE_ROOT)" \
 		scripts/make-system-disk.sh $(USER_BUILD_DIRECTORY) $@

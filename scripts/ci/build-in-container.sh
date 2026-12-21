@@ -32,7 +32,11 @@
 #                                   in the kernel and the userland, in
 #                                   build/amd64-checked), booted with coretest,
 #                                   then the panic trace test (a failed check
-#                                   must name its line); no release files
+#                                   must name its line); no release files.
+#                                   Its system disk takes the normal build's
+#                                   ports (made once in build/amd64/ports;
+#                                   without the C toolchain, as in check, no
+#                                   C port is built)
 #
 # The source is at /source; downloads go to ~/Downloads/sources as on a
 # developer's machine (the workflows keep that folder and the toolchain

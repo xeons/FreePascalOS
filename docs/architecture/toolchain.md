@@ -176,7 +176,15 @@ Sources from elsewhere stay unchecked in the checked build: Free
 Pascal's RTL, its packages and the native compiler
 (`FPC_PACKAGE_FLAGS` and `NATIVE_COMPILER_FLAGS` filter the checks out)
 and the ports (`ports-fpc.settings` likewise); the
-system's libraries they link with are checked.
+system's libraries they link with are checked. The checked build builds
+no port at all: its system disk carries the normal build's
+`build/<arch>/ports/image-root` as it is (the checks change no class
+layout and no exported symbol, so Lazarus and its LCL samples run
+against the checked libraries unchanged). If the normal build has no
+ports yet, the checked build makes them once, in the normal build's
+folder (`make ports-image` without `CHECKED`); `make system-disk`
+without `CHECKED` keeps them up to date, the checked build never
+touches them.
 
 ## Native Free Pascal
 

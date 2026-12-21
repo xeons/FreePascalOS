@@ -283,8 +283,10 @@ if compgen -G "$source_directory/userland/data/etc/*" > /dev/null; then
     cp -r "$source_directory"/userland/data/etc/* "$staging_directory/etc/"
 fi
 # Ported software installed as packages (ports/ports.mk makes this
-# folder: ports/image.list's packages and pkg's database of them).
-ports_image_root="$user_build_directory/../ports/image-root"
+# folder: ports/image.list's packages and pkg's database of them;
+# PORTS_IMAGE_ROOT names it, the checked build's being the normal
+# build's).
+ports_image_root="${PORTS_IMAGE_ROOT:-$user_build_directory/../ports/image-root}"
 if [[ -d "$ports_image_root" ]]; then
     cp -a "$ports_image_root"/. "$staging_directory/"
 fi
