@@ -233,6 +233,17 @@ without its escapes, so an editor takes it as text rather than typed
 keys). Every terminal speaks UTF-8, and C programs are told so with
 `LANG=C.UTF-8` beside `TERM` (docs/architecture/c-library.md,
 "Locales"), so curses programs write characters beyond ASCII as UTF-8.
+Both the framebuffer console and the terminal window give a character
+the columns the C library's `wcwidth` does (`shared/CharacterColumns`,
+mlibc's ranges): a wide one (CJK, full-width forms, most emoji) takes
+two cells - the terminal window marks the second one
+(`WideCharacterRightHalf`; a selection copies the character once, and a
+character written over that half blanks the first) - and goes to the
+next line whole rather than split at the margin; one that takes no room
+(a combining accent, a zero-width space) is left out, so the cursor
+stays where curses put it. The console's font has no CJK glyphs, so
+there such a character draws as its stand-in, in the first of its two
+cells; the terminal window draws what its monospaced font has.
 `make git-test` types into nano on the serial console and over ssh with
 a pseudo-terminal resized while it runs; `make editors-test` does the
 same with vim, and checks UTF-8 text in vim and nano.

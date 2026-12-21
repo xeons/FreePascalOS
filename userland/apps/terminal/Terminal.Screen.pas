@@ -46,6 +46,7 @@ unit Terminal.Screen;
 interface
 
 uses
+  CharacterColumns,
   Terminal.Cells;
 
 const
@@ -295,18 +296,46 @@ begin
   FSavedPen := FPen;
 end;
 
+{ A wide character (CJK: two columns to the C library's wcwidth, which
+  curses programs go by) takes its cell and the next, marked
+  WideCharacterRightHalf, and goes to the next line whole when only the
+  last column is left; a character that takes no room (a combining
+  accent) is left out, so the cursor stays where the program expects. }
 procedure TTerminalScreen.PutCharacter(CodePoint: LongWord);
 var
   Cell: TCell;
+  Width: LongInt;
 begin
+  Width := ColumnsOfCharacter(CodePoint);
+  if Width = 0 then
+    Exit;
+  if (Width = 2) and (FColumns < 2) then
+    Width := 1;
+  if (Width = 2) and not FWrapPending and (FCursorColumn = FColumns - 1) then
+  begin
+    FLines[FCursorRow][FCursorColumn] := BlankCell(FPen);
+    FWrapPending := FAutoWrap;
+    if not FAutoWrap then
+      Dec(FCursorColumn);
+  end;
   if FWrapPending then
   begin
     CarriageReturn;
     LineFeed;
   end;
+  { Written over the right half of a wide character: its left half
+    would draw over this one. }
+  if (FCursorColumn > 0) and (FLines[FCursorRow][FCursorColumn].CodePoint = WideCharacterRightHalf) then
+    FLines[FCursorRow][FCursorColumn - 1] := BlankCell(FLines[FCursorRow][FCursorColumn - 1]);
   Cell := FPen;
   Cell.CodePoint := CodePoint;
   FLines[FCursorRow][FCursorColumn] := Cell;
+  if Width = 2 then
+  begin
+    Inc(FCursorColumn);
+    Cell.CodePoint := WideCharacterRightHalf;
+    FLines[FCursorRow][FCursorColumn] := Cell;
+  end;
   if FCursorColumn < FColumns - 1 then
     Inc(FCursorColumn)
   else

@@ -112,6 +112,7 @@ procedure MoveConsoleFramebuffer(NewBase: Pointer);
 implementation
 
 uses
+  CharacterColumns,
   Runtime.Memory;
 
 {$include Debug.ConsoleFont.inc}
@@ -538,12 +539,27 @@ begin
   end;
 end;
 
+{ Draws a character at the cursor and moves past it. A wide character
+  (CJK, two columns to the C library's wcwidth, CharacterColumns) takes
+  two cells - its glyph, which the font may lack, then a blank - and
+  goes to the next line whole; one that takes no room (a combining
+  accent) is left out, so the text stays where curses programs put it. }
 procedure PutCodePoint(CodePoint: LongWord);
+var
+  Columns: LongInt;
 begin
-  if Console.CursorColumn >= Console.Columns then
+  Columns := ColumnsOfCharacter(CodePoint);
+  if Columns = 0 then
+    Exit;
+  if Console.CursorColumn + LongWord(Columns) > Console.Columns then
     AdvanceToNextLine;
   DrawGlyph(CodePoint, Console.CursorColumn, Console.CursorRow);
   Inc(Console.CursorColumn);
+  if (Columns = 2) and (Console.CursorColumn < Console.Columns) then
+  begin
+    DrawGlyph(Ord(' '), Console.CursorColumn, Console.CursorRow);
+    Inc(Console.CursorColumn);
+  end;
 end;
 
 { --- Escape sequences ----------------------------------------------------------- }

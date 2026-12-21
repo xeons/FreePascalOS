@@ -55,9 +55,15 @@ var
   DefaultTextColor: TColor = StandardTextColor;
   DefaultBackgroundColor: TColor = StandardBackgroundColor;
 
+const
+  { The cell after a wide character (two columns, CharacterColumns):
+    nothing of its own is drawn or copied there. }
+  WideCharacterRightHalf = 0;
+
 type
   TCell = record
-    { A Unicode code point; a space for an empty cell. }
+    { A Unicode code point; a space for an empty cell;
+      WideCharacterRightHalf for the second cell of a wide character. }
     CodePoint: LongWord;
     Foreground: Byte;
     Background: Byte;

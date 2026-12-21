@@ -145,7 +145,8 @@ begin
   for Column := FromColumn to LastUsed do
   begin
     Cell := Screen.CellAt(LongInt(Index), Column);
-    Result := Result + Utf8Of(Cell.CodePoint);
+    if Cell.CodePoint <> WideCharacterRightHalf then
+      Result := Result + Utf8Of(Cell.CodePoint);
   end;
 end;
 

@@ -95,6 +95,7 @@ uses
   Sys.Console,
   Sys.PseudoTerminals,
   SerialLineSettings,
+  CharacterColumns,
   Sys.SerialSettingsText,
   Sys.SerialPorts,
   Sys.Cameras,
