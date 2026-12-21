@@ -145,16 +145,17 @@ const
 function RunPowerSequence(Device: PRealtekDevice; const Steps: array of TPowerStep): Boolean;
 var
   Index, Waited: Integer;
-  CvMask: Byte;
+  ChipVersionMask: Byte;
 begin
   Result := False;
-  CvMask := 1 shl Device^.Cv;
+  { Not named CvMask: inside "with Steps[Index]" that is the step's. }
+  ChipVersionMask := Byte(1 shl Device^.Cv);
   for Index := 0 to High(Steps) do
     with Steps[Index] do
     begin
       if Command = PowerEnd then
         Break;
-      if (CvMask and Steps[Index].CvMask) = 0 then
+      if (ChipVersionMask and Steps[Index].CvMask) = 0 then
         Continue;
       case Command of
         PowerWrite:
