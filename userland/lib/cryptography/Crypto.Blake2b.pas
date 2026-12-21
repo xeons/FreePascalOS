@@ -76,6 +76,7 @@ begin
   State[0] := State[0] xor $01010000 xor QWord(OutputBytes);
 end;
 
+{$push}{$Q-}{$R-} { BLAKE2b adds modulo 2^64 }
 procedure Mix(var Vector: array of QWord; A, B, C, D: Integer; X, Y: QWord);
 begin
   Vector[A] := Vector[A] + Vector[B] + X;
@@ -87,7 +88,9 @@ begin
   Vector[C] := Vector[C] + Vector[D];
   Vector[B] := RotateRight64(Vector[B] xor Vector[C], 63);
 end;
+{$pop}
 
+{$push}{$Q-}{$R-} { BLAKE2b adds modulo 2^64 }
 procedure Blake2bCompress(var State: TBlake2bState; Block: PByte; ByteCounter: QWord; IsLast: Boolean);
 var
   Message: array[0..15] of QWord;
@@ -122,5 +125,6 @@ begin
   for Index := 0 to 7 do
     State[Index] := State[Index] xor Vector[Index] xor Vector[Index + 8];
 end;
+{$pop}
 
 end.

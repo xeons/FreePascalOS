@@ -198,17 +198,17 @@ begin
   if not UseInstructions then
     Key.Cipher.UsesInstructions := False;
   SetLength(Ciphertext, Length(Plaintext));
-  SealAesGcm(Key, @Nonce[0], @Additional[0], Length(Additional), @Plaintext[0], Length(Plaintext),
-    @Ciphertext[0], @Tag[0]);
-  CheckBytes(@Ciphertext[0], Length(Ciphertext), CipherHex, Name + ': ciphertext' + Suffix);
+  SealAesGcm(Key, @Nonce[0], PByte(Additional), Length(Additional), PByte(Plaintext), Length(Plaintext),
+    PByte(Ciphertext), @Tag[0]);
+  CheckBytes(PByte(Ciphertext), Length(Ciphertext), CipherHex, Name + ': ciphertext' + Suffix);
   CheckBytes(@Tag[0], 16, TagHex, Name + ': tag' + Suffix);
   SetLength(Opened, Length(Plaintext));
-  Check(OpenAesGcm(Key, @Nonce[0], @Additional[0], Length(Additional), @Ciphertext[0], Length(Ciphertext),
-    @Tag[0], @Opened[0]) and (BytesToHex(@Opened[0], Length(Opened)) = BytesToHex(@Plaintext[0],
+  Check(OpenAesGcm(Key, @Nonce[0], PByte(Additional), Length(Additional), PByte(Ciphertext), Length(Ciphertext),
+    @Tag[0], PByte(Opened)) and (BytesToHex(PByte(Opened), Length(Opened)) = BytesToHex(PByte(Plaintext),
     Length(Plaintext))), Name + ': opens' + Suffix);
   Tag[0] := Tag[0] xor 1;
-  Check(not OpenAesGcm(Key, @Nonce[0], @Additional[0], Length(Additional), @Ciphertext[0], Length(Ciphertext),
-    @Tag[0], @Opened[0]), Name + ': changed tag refused' + Suffix);
+  Check(not OpenAesGcm(Key, @Nonce[0], PByte(Additional), Length(Additional), PByte(Ciphertext), Length(Ciphertext),
+    @Tag[0], PByte(Opened)), Name + ': changed tag refused' + Suffix);
   WipeAesGcmKey(Key);
 end;
 

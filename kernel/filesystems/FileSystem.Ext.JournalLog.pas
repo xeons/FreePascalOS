@@ -229,10 +229,12 @@ end;
 
 { --- Logged block set -------------------------------------------------- }
 
+{$push}{$Q-} { the hash multiplies modulo 2^64 }
 function LoggedSetSlot(Journal: PExtJournal; Block: QWord): LongWord;
 begin
   Result := LongWord((Block * QWord($9E3779B97F4A7C15)) shr 40) and (Journal^.LoggedSetCapacity - 1);
 end;
+{$pop}
 
 function IsInLog(Journal: PExtJournal; Block: QWord): Boolean;
 var

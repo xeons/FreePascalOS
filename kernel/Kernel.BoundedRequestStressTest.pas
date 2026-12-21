@@ -135,6 +135,7 @@ var
   PreviousMustEndQuery: TThreadMustEndQuery;
 
 { A pseudo-random number below Limit, different on each call. }
+{$push}{$Q-} { the mix multiplies modulo 2^64 }
 function NextChoice(Limit: QWord): QWord;
 var
   Mixed: QWord;
@@ -143,6 +144,7 @@ begin
   Mixed := Mixed xor (Mixed shr 29) xor ClockNanoseconds;
   Result := Mixed mod Limit;
 end;
+{$pop}
 
 function BufferHolds(Buffer: PByte; Count: QWord; Pattern: Byte): Boolean;
 var

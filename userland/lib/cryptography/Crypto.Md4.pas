@@ -46,6 +46,7 @@ begin
   Result := (Value shl Count) or (Value shr (32 - Count));
 end;
 
+{$push}{$Q-}{$R-} { MD4 adds modulo 2^32 }
 procedure Compress(var State: array of LongWord; Block: PByte);
 const
   Order2: array[0..15] of Byte = (0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
@@ -85,6 +86,7 @@ begin
   State[2] := State[2] + C;
   State[3] := State[3] + D;
 end;
+{$pop}
 
 procedure ComputeMd4(Data: PByte; Length: PtrUInt; out Digest: TMd4Digest);
 var

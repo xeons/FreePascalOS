@@ -513,7 +513,7 @@ begin
   if (Segment^.FileSize = 0) or (FileDataEnd <= PageStart) then
     Exit(PageSourceZero);
   { The file's pages must line up with the memory image's. }
-  if ((Segment^.FileOffset - Segment^.VirtualAddress) and PageOffsetMask) <> 0 then
+  if (Segment^.FileOffset and PageOffsetMask) <> (Segment^.VirtualAddress and PageOffsetMask) then
     Exit(PageSourceBuilt);
   if Segment^.FileOffset + PageStart < Segment^.VirtualAddress then
     Exit(PageSourceBuilt);
@@ -1624,6 +1624,7 @@ end;
 { The TLS relocations: Offset is the variable's offset in the TLS block
   of DefiningModule. A descriptor's value is its argument, the
   variable's offset from the thread pointer. }
+{$push}{$Q-}{$R-} { relocation values are modulo 2^64: a negative displacement is added as its two's complement }
 function ThreadLocalRelocationValue(Kind: TRelocationKind; DefiningModule: PLoadedModule; Offset: QWord;
   out Value: QWord): LongInt;
 var
@@ -1645,6 +1646,7 @@ begin
   end;
   Result := ErrorNone;
 end;
+{$pop}
 
 type
   { Where the relocations' values go: into the process (keeping a
@@ -2394,7 +2396,7 @@ begin
     Address := Start + Length;
     if Length <> RoundUpToPage(RegionSize) then
       Continue;
-    Block := QWord(Int64(Start + ThreadPointerOffset) + TlsBlockDisplacement(Module^.TlsOffset));
+    Block := TlsBlockAddress(Start + ThreadPointerOffset, Module^.TlsOffset);
     if Module^.TlsImageSize > 0 then
       Result := WriteIntoAddressSpace(Space, Block, Image, Module^.TlsImageSize);
     if (Result = ErrorNone) and (Module^.TlsSize > Module^.TlsImageSize) then

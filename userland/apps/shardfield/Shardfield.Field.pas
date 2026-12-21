@@ -180,7 +180,7 @@ end;
 procedure TShardField.NewGame;
 begin
   FWorld.Free;
-  FSeed := FSeed * 1664525 + 1013904223;
+  FSeed := LongWord((QWord(FSeed) * 1664525 + 1013904223) and $FFFFFFFF);
   FWorld := TShardWorld.Create(FSeed or 1);
   FPaused := False;
   FOverTold := False;

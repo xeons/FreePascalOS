@@ -87,6 +87,7 @@ begin
   FCount := 0;
 end;
 
+{$push}{$Q-}{$R-} { the hash multiplies modulo 2^64 }
 function TWasmPointerTable.SlotOf(Key: Pointer): PtrUInt;
 var
   Hash: QWord;
@@ -94,6 +95,7 @@ begin
   Hash := QWord(PtrUInt(Key)) * QWord($9E3779B97F4A7C15);
   Result := PtrUInt(Hash shr 20) and FMask;
 end;
+{$pop}
 
 function TWasmPointerTable.KeyAt(Slot: Integer): Pointer;
 begin

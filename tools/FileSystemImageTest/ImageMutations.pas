@@ -99,13 +99,19 @@ end;
 function PickOffset(var Generator: TMutationGenerator; Size: QWord): QWord;
 var
   Choice: QWord;
+  Target, Back: QWord;
 begin
   Choice := RandomBelow(Generator, 10);
   if (Choice < 7) and (Length(Generator.Targets) > 0) then
+  begin
     { Near a byte that holds something: 0-3 bytes before it, so a field
       around it may change as a whole. }
-    Result := Generator.Targets[RandomBelow(Generator, Length(Generator.Targets))] -
-      RandomBelow(Generator, 4)
+    Target := Generator.Targets[RandomBelow(Generator, Length(Generator.Targets))];
+    Back := RandomBelow(Generator, 4);
+    if Back > Target then
+      Back := Target;
+    Result := Target - Back;
+  end
   else if (Choice < 9) and (Size > HotAreaBytes) then
     Result := RandomBelow(Generator, HotAreaBytes)
   else

@@ -38,13 +38,18 @@ function LaterSequence(First, Second: LongWord): LongWord;
 function EarlierSequence(First, Second: LongWord): LongWord;
 { Bytes from First up to Second (Second not before First). }
 function SequenceDistance(First, Second: LongWord): LongWord;
+{ The sequence number Count after (or before) Sequence, modulo 2^32. }
+function SequenceAdd(Sequence, Count: LongWord): LongWord;
+function SequenceSubtract(Sequence, Count: LongWord): LongWord;
 
 implementation
 
+{$push}{$Q-}{$R-} { sequence numbers wrap modulo 2^32 }
 function SignedDifference(First, Second: LongWord): LongInt;
 begin
   Result := LongInt(LongWord(QWord(First) - QWord(Second)));
 end;
+{$pop}
 
 function SequenceBefore(First, Second: LongWord): Boolean;
 begin
@@ -82,9 +87,21 @@ begin
     Result := Second;
 end;
 
+{$push}{$Q-}{$R-} { sequence numbers wrap modulo 2^32 }
+function SequenceAdd(Sequence, Count: LongWord): LongWord;
+begin
+  Result := Sequence + Count;
+end;
+
+function SequenceSubtract(Sequence, Count: LongWord): LongWord;
+begin
+  Result := Sequence - Count;
+end;
+
 function SequenceDistance(First, Second: LongWord): LongWord;
 begin
   Result := LongWord(QWord(Second) - QWord(First));
 end;
+{$pop}
 
 end.

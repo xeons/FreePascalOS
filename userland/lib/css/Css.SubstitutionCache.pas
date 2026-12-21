@@ -115,6 +115,7 @@ begin
   inherited Destroy;
 end;
 
+{$push}{$Q-} { the slot hash multiplies modulo 2^64 }
 function TCssSubstitutionCache.SlotOf(const Key: TCssSubstitutionKey): Integer;
 var
   Hash: PtrUInt;
@@ -123,6 +124,7 @@ begin
     PtrUInt(Ord(Key.Id)) * 97 xor PtrUInt(Ord(Key.WritingMode)) * 7 xor PtrUInt(Ord(Key.RightToLeft));
   Result := Integer((Hash xor (Hash shr 16)) and (SlotCount - 1));
 end;
+{$pop}
 
 procedure TCssSubstitutionCache.ReleaseEntry(var Entry: TEntry);
 begin

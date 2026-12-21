@@ -65,7 +65,7 @@ uses
 function InWindow(Sequence, ReceiveNext, Window: LongWord): Boolean;
 begin
   Result := SequenceAfterOrEqual(Sequence, ReceiveNext) and
-    SequenceBefore(Sequence, LongWord(QWord(ReceiveNext) + Window));
+    SequenceBefore(Sequence, SequenceAdd(ReceiveNext, Window));
 end;
 
 function SegmentIsAcceptable(Sequence, SequenceLength, ReceiveNext, Window: LongWord): Boolean;
@@ -77,7 +77,7 @@ begin
     Exit(Sequence = ReceiveNext);
   if SequenceLength = 0 then
     Exit(InWindow(Sequence, ReceiveNext, Window));
-  LastSequence := LongWord(QWord(Sequence) + SequenceLength - 1);
+  LastSequence := SequenceSubtract(SequenceAdd(Sequence, SequenceLength), 1);
   Result := InWindow(Sequence, ReceiveNext, Window) or InWindow(LastSequence, ReceiveNext, Window);
 end;
 
@@ -99,7 +99,7 @@ begin
     Exit(AcknowledgmentTooNew);
   if LargestSendWindow > LargestUsableSendWindow then
     LargestSendWindow := LargestUsableSendWindow;
-  OldestAcceptable := LongWord(QWord(SendUnacknowledged) - LargestSendWindow);
+  OldestAcceptable := SequenceSubtract(SendUnacknowledged, LargestSendWindow);
   if SequenceBefore(Acknowledgment, OldestAcceptable) then
     Exit(AcknowledgmentTooOld);
   Result := AcknowledgmentAcceptable;

@@ -228,6 +228,15 @@ begin
     Current(Now);
 end;
 
+{ How late the test match's interrupt came (0 when it has not). }
+function TestLateness: QWord;
+begin
+  if TestFired and (TestArrival > TestRequested) then
+    Result := TestArrival - TestRequested
+  else
+    Result := 0;
+end;
+
 { One match CheckDelayNanoseconds ahead on the route set up: True if
   its interrupt came within CheckWaitNanoseconds, and how late. }
 function CheckOnce(out LatenessNanoseconds: QWord): Boolean;
@@ -246,7 +255,7 @@ begin
     CpuRelax;
   WereEnabled := Lock;
   Result := TestFired;
-  LatenessNanoseconds := TestArrival - TestRequested;
+  LatenessNanoseconds := TestLateness;
   TestFired := False;
   TestDeadline := NeverDue;
   ProgramLocked;
@@ -378,8 +387,7 @@ begin
   LatenessNanoseconds := 0;
   WereEnabled := Lock;
   Result := TestFired;
-  if Result then
-    LatenessNanoseconds := TestArrival - TestRequested;
+  LatenessNanoseconds := TestLateness;
   Unlock(WereEnabled);
 end;
 

@@ -119,6 +119,7 @@ begin
 end;
 
 { X := X * H in GCM's GF(2^128) (SP 800-38D algorithm 1), bit by bit. }
+{$push}{$Q-}{$R-} { masks are made by 0 - bit, modulo 2^64 }
 procedure MultiplyGhash(var XHigh, XLow: QWord; HHigh, HLow: QWord);
 var
   ZHigh, ZLow, VHigh, VLow, Mask, Bit: QWord;
@@ -144,6 +145,7 @@ begin
   XHigh := ZHigh;
   XLow := ZLow;
 end;
+{$pop}
 
 procedure ComputeGmac(constref Schedule: TAesKeySchedule; Nonce: PByte; Data: PByte; Length: Integer; Tag: PByte);
 var

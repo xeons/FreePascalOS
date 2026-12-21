@@ -396,7 +396,7 @@ begin
 
   { The return address in this procedure's frame: who freed the block,
     for the heap check reports. }
-  Caller := PQWord(ReadFramePointer + SizeOf(QWord))^;
+  Caller := PQWord(ReadFramePointer + QWord(SizeOf(QWord)))^;
   Header := PBlockHeader(Block) - 1;
   case Header^.Magic of
     HeaderMagicSmallAllocated:

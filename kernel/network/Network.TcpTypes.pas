@@ -270,6 +270,10 @@ function SequenceBefore(First, Second: LongWord): Boolean;
 function SequenceBeforeOrEqual(First, Second: LongWord): Boolean;
 function SequenceAfter(First, Second: LongWord): Boolean;
 function SequenceAfterOrEqual(First, Second: LongWord): Boolean;
+{ Sequence number arithmetic, modulo 2^32 (Network.TcpSequences). }
+function SequenceAdd(Sequence, Count: LongWord): LongWord;
+function SequenceSubtract(Sequence, Count: LongWord): LongWord;
+function SequenceDistance(First, Second: LongWord): LongWord;
 { Abi.SystemCalls TcpState* for a state. }
 function AbiTcpState(State: TTcpState): LongWord;
 { Whether data may still be sent and received in the state. }
@@ -300,6 +304,21 @@ end;
 function SequenceAfterOrEqual(First, Second: LongWord): Boolean;
 begin
   Result := Network.TcpSequences.SequenceAfterOrEqual(First, Second);
+end;
+
+function SequenceAdd(Sequence, Count: LongWord): LongWord;
+begin
+  Result := Network.TcpSequences.SequenceAdd(Sequence, Count);
+end;
+
+function SequenceSubtract(Sequence, Count: LongWord): LongWord;
+begin
+  Result := Network.TcpSequences.SequenceSubtract(Sequence, Count);
+end;
+
+function SequenceDistance(First, Second: LongWord): LongWord;
+begin
+  Result := Network.TcpSequences.SequenceDistance(First, Second);
 end;
 
 function AbiTcpState(State: TTcpState): LongWord;

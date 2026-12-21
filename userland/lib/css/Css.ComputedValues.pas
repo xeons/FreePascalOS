@@ -283,6 +283,7 @@ begin
   end;
 end;
 
+{$push}{$Q-}{$R-} { the hash multiplies modulo 2^32 }
 function HashComputed(const Value: TCssComputedValue): LongWord;
 var
   Bits: LongWord;
@@ -303,6 +304,7 @@ begin
   end;
   Result := LongWord((QWord(Result) * 16777619 + Bits) and $FFFFFFFF);
 end;
+{$pop}
 
 procedure AddRefComputed(const Value: TCssComputedValue);
 begin

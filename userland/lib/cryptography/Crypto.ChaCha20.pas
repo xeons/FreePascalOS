@@ -62,6 +62,7 @@ implementation
 uses
   Crypto.Bits;
 
+{$push}{$Q-}{$R-} { ChaCha adds modulo 2^32 }
 procedure QuarterRound(var Working: array of LongWord; A, B, C, D: Integer);
 begin
   Working[A] := Working[A] + Working[B];
@@ -73,7 +74,9 @@ begin
   Working[C] := Working[C] + Working[D];
   Working[B] := RotateLeft32(Working[B] xor Working[C], 7);
 end;
+{$pop}
 
+{$push}{$Q-}{$R-} { ChaCha adds modulo 2^32 }
 procedure ChaCha20Block(const State: array of LongWord; Output: PByte);
 var
   Working: array[0..15] of LongWord;
@@ -97,6 +100,7 @@ begin
     StoreLittleEndian32(Output + Index * 4, Working[Index] + State[Index]);
   WipeMemory(@Working[0], SizeOf(Working));
 end;
+{$pop}
 
 procedure BeginChaCha20(out Context: TChaCha20Context; Key: PByte; Nonce: PByte; InitialCounter: LongWord);
 var

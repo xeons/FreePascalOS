@@ -180,7 +180,7 @@ end;
 function PromisedWindow(Connection: PTcpConnection): LongWord;
 begin
   if SequenceAfter(Connection^.AdvertisedEdge, Connection^.ReceiveNext) then
-    Result := Connection^.AdvertisedEdge - Connection^.ReceiveNext
+    Result := SequenceDistance(Connection^.ReceiveNext, Connection^.AdvertisedEdge)
   else
     Result := 0;
 end;
@@ -363,7 +363,7 @@ begin
   WriteChecksum(Header, HeaderLength + DataLength, Connection^.Local, Connection^.Remote);
   if (Flags and TcpFlagAck) <> 0 then
   begin
-    Connection^.AdvertisedEdge := Connection^.ReceiveNext + Window;
+    Connection^.AdvertisedEdge := SequenceAdd(Connection^.ReceiveNext, Window);
     Connection^.LastAckSent := Connection^.ReceiveNext;
     Connection^.AckPending := False;
     Connection^.AckDeadline := 0;
@@ -403,7 +403,7 @@ begin
   if (Segment.Flags and TcpFlagAck) <> 0 then
     SendBareSegment(Local, Remote, Segment.Acknowledgment, 0, TcpFlagReset)
   else
-    SendBareSegment(Local, Remote, 0, Segment.Sequence + SegmentSequenceLength(Segment), TcpFlagReset or TcpFlagAck);
+    SendBareSegment(Local, Remote, 0, SequenceAdd(Segment.Sequence, SegmentSequenceLength(Segment)), TcpFlagReset or TcpFlagAck);
 end;
 
 end.

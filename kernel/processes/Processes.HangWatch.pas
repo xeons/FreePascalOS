@@ -91,7 +91,7 @@ var
   UserFrame: PTrapFrame;
   CallFrame: PTrapFrame;
 begin
-  UserFrame := PTrapFrame(Thread^.ControlBlock.StackTop - SizeOf(TTrapFrame));
+  UserFrame := PTrapFrame(Thread^.ControlBlock.StackTop - QWord(SizeOf(TTrapFrame)));
   CallFrame := PTrapFrame(Thread^.SystemCallFrame);
   DebugBeginMessage;
   DebugWriteTag('hang');

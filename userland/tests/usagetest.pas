@@ -94,6 +94,7 @@ begin
 end;
 
 { Spins until Milliseconds have passed by the clock. }
+{$push}{$Q-} { busy work: the sum only keeps the loop from being optimized away }
 procedure SpinFor(Milliseconds: QWord);
 var
   Deadline: QWord;
@@ -110,6 +111,7 @@ begin
   if Sum = 1 then
     WriteStringLine(StandardOutput, '');
 end;
+{$pop}
 
 function SpinningThread(Argument: Pointer): LongInt;
 begin

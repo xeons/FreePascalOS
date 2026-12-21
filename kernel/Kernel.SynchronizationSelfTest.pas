@@ -497,6 +497,13 @@ begin
       Result := Result or (QWord(1) shl Index);
 end;
 
+{$push}{$Q-}{$R-} { a linear congruential generator, modulo 2^64 }
+function NextMeddlerSeed(Seed: QWord): QWord;
+begin
+  Result := Seed * 6364136223846793005 + 1442695040888963407;
+end;
+{$pop}
+
 { Keeps moving the ring's threads between processors and changing their
   priorities, whatever state they are in. }
 procedure MeddlerMain(Context: Pointer);
@@ -510,7 +517,7 @@ begin
   Online := OnlineProcessorMask;
   while AtomicLoad(StopMeddling) = 0 do
   begin
-    Seed := Seed * 6364136223846793005 + 1442695040888963407;
+    Seed := NextMeddlerSeed(Seed);
     Member := Integer((Seed shr 33) mod RingSize);
     Mask := (Seed shr 13) and Online;
     if Mask = 0 then

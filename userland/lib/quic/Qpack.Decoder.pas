@@ -223,7 +223,7 @@ begin
   if Length > 0 then
     Move(Data^, FPending[FPendingLength], Length);
   FPendingLength := FPendingLength + Integer(Length);
-  InitializeInput(Input, @FPending[0], FPendingLength);
+  InitializeInput(Input, PByte(FPending), FPendingLength);
   while InputRemaining(Input) > 0 do
   begin
     Start := Input.Position;
@@ -236,7 +236,7 @@ begin
       Break;
     end;
   end;
-  Consumed := PtrUInt(Input.Position - PByte(@FPending[0]));
+  Consumed := PtrUInt(Input.Position - PByte(FPending));
   if Consumed > 0 then
   begin
     if Consumed < PtrUInt(FPendingLength) then

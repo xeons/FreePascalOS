@@ -136,7 +136,7 @@ end;
 
 function InFlight(Connection: PTcpConnection): LongWord;
 begin
-  Result := Connection^.SendNext - Connection^.SendUnacknowledged;
+  Result := SequenceDistance(Connection^.SendUnacknowledged, Connection^.SendNext);
 end;
 
 { SYN_SENT and SYN_RECEIVED: the SYN (with an ACK of theirs in
@@ -146,7 +146,7 @@ begin
   if Connection^.SendNext <> Connection^.InitialSendSequence then
     Exit;
   SendConnectionSegment(Connection, Connection^.InitialSendSequence, TcpFlagSyn, 0, 0);
-  Connection^.SendNext := Connection^.InitialSendSequence + 1;
+  Connection^.SendNext := SequenceAdd(Connection^.InitialSendSequence, 1);
   if SequenceAfter(Connection^.SendNext, Connection^.SendMaximum) then
     Connection^.SendMaximum := Connection^.SendNext;
   if Connection^.RetransmitCount = 0 then
@@ -247,14 +247,14 @@ begin
        (Connection^.SendNext = Connection^.SendMaximum) then
     begin
       Connection^.IsTiming := True;
-      Connection^.TimingSequence := Connection^.SendNext + Length;
+      Connection^.TimingSequence := SequenceAdd(Connection^.SendNext, Length);
       Connection^.TimingStart := NetworkNow;
     end;
     SendConnectionSegment(Connection, Connection^.SendNext, Flags, Offset, Length);
     SentAnything := True;
-    Connection^.SendNext := Connection^.SendNext + Length;
+    Connection^.SendNext := SequenceAdd(Connection^.SendNext, Length);
     if WithFin then
-      Connection^.SendNext := Connection^.SendNext + 1;
+      Connection^.SendNext := SequenceAdd(Connection^.SendNext, 1);
     if SequenceAfter(Connection^.SendNext, Connection^.SendMaximum) then
       Connection^.SendMaximum := Connection^.SendNext;
     if Connection^.RetransmitDeadline = 0 then
@@ -400,7 +400,7 @@ begin
   end;
   { One byte beyond the window: the peer answers with its window. }
   SendConnectionSegment(Connection, Connection^.SendNext, 0, 0, 1);
-  Connection^.SendNext := Connection^.SendNext + 1;
+  Connection^.SendNext := SequenceAdd(Connection^.SendNext, 1);
   if SequenceAfter(Connection^.SendNext, Connection^.SendMaximum) then
     Connection^.SendMaximum := Connection^.SendNext;
   if Connection^.RetransmissionTimeout < MaximumRetransmissionTimeout div 2 then

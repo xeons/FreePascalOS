@@ -195,6 +195,7 @@ begin
   { Trailing white space is dropped (PendingSpace is not written). }
 end;
 
+{$push}{$Q-}{$R-} { FNV multiplies modulo 2^32 }
 function HashOf(const Text: string; Terminated: Boolean): LongWord;
 var
   Character: Char;
@@ -205,6 +206,7 @@ begin
   if not Terminated then
     Result := Result xor $5A5A5A5A;
 end;
+{$pop}
 
 constructor TSide.Create(const Path: string);
 begin

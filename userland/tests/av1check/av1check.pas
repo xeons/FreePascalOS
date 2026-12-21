@@ -47,6 +47,7 @@ var
   FramesChecked: Integer = 0;
 
 { The 64-bit FNV-1a hash of the frame's planes, as aomdec writes them. }
+{$push}{$Q-}{$R-} { FNV-1a computes modulo 2^64 }
 function HashFrame(const Frame: TVideoFrame): QWord;
 var
   Plane, PlaneCount, Row, Column, RowBytes: Integer;
@@ -74,6 +75,7 @@ begin
     end;
   end;
 end;
+{$pop}
 
 function ReadLittleEndian32(Data: PByte): LongWord;
 begin

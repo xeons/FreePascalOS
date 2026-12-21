@@ -186,10 +186,12 @@ const
   P521Order = '01ff' + 'fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa' +
     '51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409';
 
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 function MaskOfBit(Bit: LongWord): LongWord; inline;
 begin
   Result := LongWord(QWord(0) - QWord(Bit and 1));
 end;
+{$pop}
 
 procedure WipeSecret(var Number: TSecretNumber);
 begin
@@ -248,6 +250,7 @@ begin
 end;
 
 { Output := First - Second over Width limbs; the borrow (0 or 1). }
+{$push}{$Q-}{$R-} { the borrow propagates through modulo 2^64 differences }
 function SubtractLimbs(out Output: TSecretNumber; constref First, Second: TSecretNumber; Width: Integer): LongWord;
 var
   Index: Integer;
@@ -262,7 +265,9 @@ begin
     Result := LongWord(Difference shr 63);
   end;
 end;
+{$pop}
 
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 function AddLimbs(out Output: TSecretNumber; constref First, Second: TSecretNumber; Width: Integer): LongWord;
 var
   Index: Integer;
@@ -277,6 +282,7 @@ begin
   end;
   Result := LongWord(Sum shr 32);
 end;
+{$pop}
 
 procedure SecretSelect(var Target: TSecretNumber; constref Source: TSecretNumber; Mask: LongWord);
 var
@@ -286,13 +292,16 @@ begin
     Target[Index] := (Source[Index] and Mask) or (Target[Index] and not Mask);
 end;
 
+{$push}{$Q-}{$R-} { constant time masks are made modulo 2^64 }
 function SecretLessMask(constref First, Second: TSecretNumber; Width: Integer): LongWord;
 var
   Scratch: TSecretNumber;
 begin
   Result := MaskOfBit(SubtractLimbs(Scratch, First, Second, Width));
 end;
+{$pop}
 
+{$push}{$Q-}{$R-} { constant time masks are made modulo 2^64 }
 function SecretZeroMask(constref Number: TSecretNumber; Width: Integer): LongWord;
 var
   Index: Integer;
@@ -304,7 +313,9 @@ begin
   { Bits = 0 exactly when (Bits - 1) borrows. }
   Result := MaskOfBit(LongWord((QWord(Bits) - 1) shr 63));
 end;
+{$pop}
 
+{$push}{$Q-}{$R-} { constant time masks are made modulo 2^64 }
 function SecretEqualMask(constref First, Second: TSecretNumber; Width: Integer): LongWord;
 var
   Index: Integer;
@@ -315,6 +326,7 @@ begin
     Bits := Bits or (First[Index] xor Second[Index]);
   Result := MaskOfBit(LongWord((QWord(Bits) - 1) shr 63));
 end;
+{$pop}
 
 procedure ShiftRightOne(var Number: TSecretNumber);
 var
@@ -360,6 +372,7 @@ begin
   SecretSelect(Difference, Corrected, MaskOfBit(Borrow));
 end;
 
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 procedure ModularMultiply(constref Modulus: TSecretModulus; constref First, Second: TSecretNumber;
   out Product: TSecretNumber);
 var
@@ -401,6 +414,7 @@ begin
   ReduceOnce(Modulus, Product, Accumulator[Width]);
   WipeMemory(@Accumulator, SizeOf(Accumulator));
 end;
+{$pop}
 
 procedure ToMontgomery(constref Modulus: TSecretModulus; constref Value: TSecretNumber; out Result: TSecretNumber);
 begin
@@ -466,6 +480,7 @@ begin
     end;
 end;
 
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 function NegatedInverseLimb(Value: LongWord): LongWord;
 var
   Inverse: LongWord;
@@ -476,6 +491,7 @@ begin
     Inverse := LongWord(QWord(Inverse) * LongWord(2 - LongWord(QWord(Value) * Inverse)));
   Result := LongWord(QWord(0) - Inverse);
 end;
+{$pop}
 
 procedure PrepareModulus(out Modulus: TSecretModulus; const Digits: string);
 var

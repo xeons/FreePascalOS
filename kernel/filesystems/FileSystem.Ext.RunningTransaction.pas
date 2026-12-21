@@ -157,10 +157,12 @@ end;
 
 { --- Looking blocks up --------------------------------------------------- }
 
+{$push}{$Q-} { the hash multiplies modulo 2^64 }
 function BlockIndexSlot(Journal: PExtJournal; Block: QWord): LongWord;
 begin
   Result := LongWord((Block * QWord($9E3779B97F4A7C15)) shr 40) and (Journal^.BlockIndexCapacity - 1);
 end;
+{$pop}
 
 function FindLoggedBlock(Journal: PExtJournal; Block: QWord): PLoggedBlock;
 var

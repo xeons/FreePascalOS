@@ -109,6 +109,7 @@ var
   Hits: Int64 = 0;
   Misses: Int64 = 0;
 
+{$push}{$Q-} { the bucket hash multiplies modulo 2^64 }
 function BucketOf(Font: TOutlineFont; PixelSize: LongInt; Glyph: LongWord; Subpixel: LongInt;
   Hinted: Boolean): LongInt;
 var
@@ -122,6 +123,7 @@ begin
   Hash := (Hash xor (Hash shr 17)) * QWord($9E3779B1);
   Result := LongInt((Hash shr 16) and (BucketCount - 1));
 end;
+{$pop}
 
 procedure EnsureBuckets;
 var

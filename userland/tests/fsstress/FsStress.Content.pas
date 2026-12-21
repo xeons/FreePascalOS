@@ -62,6 +62,7 @@ function FirstContentMismatch(Actual: PByte; FileId, Generation, Offset, Count: 
 
 implementation
 
+{$push}{$Q-} { splitmix64 and xorshift64* compute modulo 2^64 }
 function Finalize(Value: QWord): QWord;
 begin
   { splitmix64's finalizer. }
@@ -69,19 +70,25 @@ begin
   Value := (Value xor (Value shr 27)) * QWord($94D049BB133111EB);
   Result := Value xor (Value shr 31);
 end;
+{$pop}
 
+{$push}{$Q-} { splitmix64 and xorshift64* compute modulo 2^64 }
 function MixNumbers(First, Second: QWord): QWord;
 begin
   Result := Finalize(First * QWord($9E3779B97F4A7C15) xor Finalize(Second + QWord($632BE59BD9B4E019)));
 end;
+{$pop}
 
+{$push}{$Q-} { splitmix64 and xorshift64* compute modulo 2^64 }
 procedure SeedRandom(out Random: TStressRandom; Seed: QWord);
 begin
   Random.State := Finalize(Seed + QWord($9E3779B97F4A7C15));
   if Random.State = 0 then
     Random.State := 1;
 end;
+{$pop}
 
+{$push}{$Q-} { splitmix64 and xorshift64* compute modulo 2^64 }
 function NextRandom(var Random: TStressRandom): QWord;
 var
   Value: QWord;
@@ -93,6 +100,7 @@ begin
   Random.State := Value;
   Result := Value * QWord($2545F4914F6CDD1D);
 end;
+{$pop}
 
 function RandomBelow(var Random: TStressRandom; Limit: QWord): QWord;
 begin

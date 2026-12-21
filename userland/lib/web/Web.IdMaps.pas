@@ -71,6 +71,7 @@ type
 
 implementation
 
+{$push}{$Q-}{$R-} { the mix multiplies modulo 2^64 }
 function HashOf(Key: QWord): QWord; inline;
 begin
   { A 64 bit mix (splitmix64's finalizer). }
@@ -78,6 +79,7 @@ begin
   Key := (Key xor (Key shr 27)) * QWord($94D049BB133111EB);
   Result := Key xor (Key shr 31);
 end;
+{$pop}
 
 constructor TIdMap.Create;
 begin

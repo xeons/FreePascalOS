@@ -124,11 +124,13 @@ var
   { Units that must never match get a hash of their own. }
   UniqueCounter: QWord = 0;
 
+{$push}{$Q-} { FNV multiplies modulo 2^64 }
 procedure Mix(var Hash: QWord; Value: QWord); inline;
 begin
   Hash := (Hash xor Value) * QWord($100000001B3);
   Hash := Hash xor (Hash shr 29);
 end;
+{$pop}
 
 procedure MixSingle(var Hash: QWord; Value: Single); inline;
 var
@@ -484,6 +486,7 @@ end;
 
 function SignDisplayList(List: TDisplayList): TListSignature;
 var
+  Hash: QWord;
   Index: Integer;
   Item: PDisplayItem;
   Extent: TGroupExtent;
@@ -498,7 +501,9 @@ begin
   Extent.Bottom := 1.0e9;
   Extent.Bounded := True;
   Extent.PopIndex := -1;
-  AddUnit(Result, QWord(List.CanvasColor) * QWord($9E3779B97F4A7C15), 1, False, Extent, saDocument, -1);
+  Hash := 0;
+  Mix(Hash, List.CanvasColor);
+  AddUnit(Result, Hash, 1, False, Extent, saDocument, -1);
   Index := 0;
   while Index < List.Count do
   begin

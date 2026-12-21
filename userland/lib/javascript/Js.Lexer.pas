@@ -955,7 +955,9 @@ begin
   Value := 0;
   while (Index <= FLength) and (FText[Index] >= '0') and (FText[Index] <= '9') do
   begin
-    Value := Value * 10 + (Ord(FText[Index]) - Ord('0'));
+    { Past 15 digits the scan only counts them (the value would overflow). }
+    if Index - Start < 16 then
+      Value := Value * 10 + (Ord(FText[Index]) - Ord('0'));
     Inc(Index);
   end;
   if (Index - Start > 15) or ((FText[Start] = '0') and (Index - Start > 1)) then

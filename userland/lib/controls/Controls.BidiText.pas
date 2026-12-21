@@ -180,6 +180,7 @@ var
   Base: Byte;
   Before: TBidiClass;
   After: TBidiClass;
+  BeforeFound, AfterFound: Boolean;
   Probe: LongInt;
   Level: Byte;
   First: LongInt;
@@ -230,7 +231,8 @@ begin
   begin
     if Levels[Index] <> 255 then
       Continue;
-    Before := TBidiClass(255);
+    Before := BidiNeutral;
+    BeforeFound := False;
     for Probe := Index - 1 downto 0 do
       if Levels[Probe] <> 255 then
       begin
@@ -238,14 +240,16 @@ begin
           Before := BidiLeftToRight
         else
           Before := BidiRightToLeft;
+        BeforeFound := True;
         Break;
       end;
-    if Ord(Before) = 255 then
+    if not BeforeFound then
       if Base = 1 then
         Before := BidiRightToLeft
       else
         Before := BidiLeftToRight;
-    After := TBidiClass(255);
+    After := BidiNeutral;
+    AfterFound := False;
     for Probe := Index + 1 to Count - 1 do
       if (Levels[Probe] <> 255) or (Classes[Probe] <> BidiNeutral) then
       begin
@@ -253,9 +257,10 @@ begin
           After := BidiLeftToRight
         else if Levels[Probe] <> 255 then
           After := BidiRightToLeft;
+        AfterFound := Levels[Probe] <> 255;
         Break;
       end;
-    if Ord(After) = 255 then
+    if not AfterFound then
       if Base = 1 then
         After := BidiRightToLeft
       else

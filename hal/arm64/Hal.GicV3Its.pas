@@ -118,6 +118,10 @@ const
   CacheWriteBackShift = 59;
   RedistributorCacheShift = 7;
   CacheWriteBack = 7;
+  { TableValid or CacheWriteBack shl CacheWriteBackShift, written out:
+    folded by the compiler, that expression is an Int64, which bit 63
+    does not fit (a range error in the checked build). }
+  ValidWriteBackTable = QWord($B800000000000000);
   ShareabilityShift = 10;
   ShareabilityMask = QWord(3) shl ShareabilityShift;
   ShareabilityInner = QWord(1) shl ShareabilityShift;
@@ -355,7 +359,7 @@ begin
   Physical := AllocateAlignedPages(Units * (PageBytes div PageSize), PageBytes div PageSize);
   if Physical = 0 then
     Exit(False);
-  Written := TableValid or (QWord(CacheWriteBack) shl CacheWriteBackShift) or (Value and (QWord($FF) shl 48)) or
+  Written := ValidWriteBackTable or (Value and (QWord($FF) shl 48)) or
     (Physical and AddressMask) or ShareabilityInner or (ReadIts64(Offset) and (QWord(3) shl TablePageSizeShift)) or
     (Units - 1);
   WriteIts64(Offset, Written);
@@ -376,7 +380,7 @@ begin
     Exit(False);
   CommandQueue := PByte(PhysicalToVirtual(Physical));
   CommandWriter := 0;
-  WriteIts64(ItsCommandBase, TableValid or (QWord(CacheWriteBack) shl CacheWriteBackShift) or
+  WriteIts64(ItsCommandBase, ValidWriteBackTable or
     (Physical and AddressMask) or ShareabilityInner);
   CommandBaseValue := ReadIts64(ItsCommandBase);
   if (ReadIts64(ItsCommandBase) and ShareabilityMask) = 0 then

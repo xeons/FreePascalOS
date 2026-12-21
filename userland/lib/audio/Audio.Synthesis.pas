@@ -108,6 +108,13 @@ begin
   end;
 end;
 
+{$push}{$Q-}{$R-} { the phase accumulator wraps around once a period }
+procedure AdvancePhase(var Generator: TToneGenerator);
+begin
+  Generator.Phase := Generator.Phase + Generator.Step;
+end;
+{$pop}
+
 procedure StartTone(out Generator: TToneGenerator; Frequency, Rate: LongWord; Amplitude: LongInt);
 begin
   PrepareTable;
@@ -119,7 +126,7 @@ end;
 function NextToneSample(var Generator: TToneGenerator): Single;
 begin
   Result := (Int64(SineOfPhase(Generator.Phase)) * Generator.Amplitude) / (65536.0 * 32768.0);
-  Generator.Phase := Generator.Phase + Generator.Step;
+  AdvancePhase(Generator);
 end;
 
 procedure FillTone(var Generator: TToneGenerator; Samples: PSmallInt; Frames, Channels: LongWord);
@@ -133,7 +140,7 @@ begin
     Value := SmallInt((Int64(SineOfPhase(Generator.Phase)) * Generator.Amplitude) div 65536);
     for Channel := 0 to Channels - 1 do
       Samples[Frame * Channels + Channel] := Value;
-    Generator.Phase := Generator.Phase + Generator.Step;
+    AdvancePhase(Generator);
   end;
 end;
 

@@ -85,10 +85,12 @@ begin
 end;
 
 { All ones when the low bit of Condition is 1, zero when it is 0. }
+{$push}{$Q-}{$R-} { the mask is 0 - bit, modulo 2^32 }
 function MaskOf(Condition: LongWord): LongWord;
 begin
   Result := LongWord(0) - (Condition and 1);
 end;
+{$pop}
 
 procedure SwapNumbersIf(var First, Second: TBigNumber; Mask: LongWord; Width: Integer);
 var

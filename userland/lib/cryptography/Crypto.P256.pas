@@ -110,6 +110,7 @@ begin
 end;
 
 { Result := First - Second; the borrow out (0 or 1). }
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 function SubtractLimbs(out Output: TP256Number; constref First, Second: TP256Number): LongWord;
 var
   Index: Integer;
@@ -125,8 +126,10 @@ begin
   end;
   Result := Borrow;
 end;
+{$pop}
 
 { Result := First + Second; the carry out. }
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 function AddLimbs(out Output: TP256Number; constref First, Second: TP256Number): LongWord;
 var
   Index: Integer;
@@ -140,12 +143,15 @@ begin
   end;
   Result := LongWord(Sum shr 32);
 end;
+{$pop}
 
 { All ones for 1, zero for 0. }
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 function MaskOf(Bit: LongWord): LongWord; inline;
 begin
   Result := LongWord(QWord(0) - QWord(Bit));
 end;
+{$pop}
 
 { Target := Source where Mask is all ones; kept where it is zero. }
 procedure SelectInto(var Target: TP256Number; constref Source: TP256Number; Mask: LongWord);
@@ -187,6 +193,7 @@ begin
 end;
 
 { Montgomery multiplication (CIOS): First * Second / R mod m. }
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 procedure MontgomeryMultiply(out Result: TP256Number; constref First, Second: TP256Number;
   constref Modulus: TP256Modulus);
 var
@@ -226,6 +233,7 @@ begin
   ReduceOnce(Result, Accumulator[8], Modulus);
   WipeMemory(@Accumulator, SizeOf(Accumulator));
 end;
+{$pop}
 
 procedure ToMontgomery(out Result: TP256Number; constref Value: TP256Number; constref Modulus: TP256Modulus);
 begin
@@ -266,6 +274,7 @@ begin
 end;
 
 { -1 / Value mod 2^32 by Newton's iteration (Value odd). }
+{$push}{$Q-}{$R-} { limb arithmetic: borrows, carries and masks are modulo 2^64 by design }
 function NegatedInverseLimb(Value: LongWord): LongWord;
 var
   Inverse: LongWord;
@@ -276,6 +285,7 @@ begin
     Inverse := LongWord(QWord(Inverse) * LongWord(2 - LongWord(QWord(Value) * Inverse)));
   Result := LongWord(QWord(0) - Inverse);
 end;
+{$pop}
 
 { R^2 mod m by doubling 1 five hundred and twelve times. }
 procedure PrepareModulus(out Modulus: TP256Modulus; constref Value: TP256Number);

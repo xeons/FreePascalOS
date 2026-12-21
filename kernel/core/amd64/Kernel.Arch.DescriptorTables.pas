@@ -121,9 +121,12 @@ var
 procedure EncodeTaskStateDescriptor(Base: QWord; Limit: LongWord;
   out LowHalf: QWord; out HighHalf: QWord);
 begin
+  { The constant part is cast after it is folded: folded, it would be an
+    Int64, and Free Pascal would combine all the parts as Int64s, which
+    the top byte of Base does not fit. }
   LowHalf := QWord(Limit and $FFFF) or
     ((Base and $FFFFFF) shl 16) or
-    (QWord(TaskStateTypeAvailable) shl 40) or
+    QWord(QWord(TaskStateTypeAvailable) shl 40) or
     (QWord((Limit shr 16) and $F) shl 48) or
     (((Base shr 24) and $FF) shl 56);
   HighHalf := Base shr 32;

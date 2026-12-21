@@ -85,7 +85,7 @@ begin
     Exit(ErrorOutOfMemory);
   Result := ReadFromAddressSpace(Space, Module^.TlsImageAddress, Buffer, Module^.TlsImageSize);
   if Result = ErrorNone then
-    Result := WriteIntoAddressSpace(Space, ThreadPointer + QWord(TlsBlockDisplacement(Module^.TlsOffset)),
+    Result := WriteIntoAddressSpace(Space, TlsBlockAddress(ThreadPointer, Module^.TlsOffset),
       Buffer, Module^.TlsImageSize);
   FreeKernelMemory(Buffer);
 end;

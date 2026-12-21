@@ -143,7 +143,7 @@ end;
 
 function TEapServer.NextRequest(EapType: Byte; const Data: TBytes): TBytes;
 begin
-  Inc(FIdentifier);
+  FIdentifier := Byte(FIdentifier + 1); { the identifier wraps modulo 256 }
   Result := BuildEapPacket(EapRequest, FIdentifier, EapType, Data);
 end;
 
@@ -323,7 +323,7 @@ function TEapServer.PeapRequest(EapType: Byte; const Data: TBytes): TBytes;
 var
   Whole: TBytes;
 begin
-  Inc(FIdentifier);
+  FIdentifier := Byte(FIdentifier + 1); { the identifier wraps modulo 256 }
   Whole := BuildEapPacket(EapRequest, FIdentifier, EapType, Data);
   if EapType = EapTypeExtensions then
     Result := Whole
