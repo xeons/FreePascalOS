@@ -75,14 +75,28 @@ clang-driver-test:
 
 c-runtime: $(C_RUNTIME_STAMP)
 
-# Rebuilt when the toolchain's libc or a test changes; without the
-# toolchain the system disk simply has no C runtime.
-$(C_RUNTIME_STAMP): $(C_TEST_SOURCES) toolchain/c-runtime.mk $(wildcard $(C_SYSROOT)/usr/lib/libc.so) $(wildcard $(C_CLANG))
+# What mlibc is built from: its sysdeps, its patches and the system call
+# declarations its header is made from. When one is newer than the built
+# libc, the toolchain script runs again first (its stamps rebuild mlibc
+# alone), so a change there reaches the system disk without a hand-run
+# make c-toolchain.
+C_LIBRARY_INPUTS := $(shell find toolchain/mlibc -type f 2> /dev/null) \
+	$(wildcard toolchain/patches/mlibc/*.patch toolchain/patches/frigg/*.patch) \
+	shared/Abi.SystemCalls.inc scripts/make-c-headers.py
+
+# Rebuilt when the toolchain's libc, what it is built from, or a test
+# changes; without the toolchain the system disk simply has no C runtime.
+$(C_RUNTIME_STAMP): $(C_TEST_SOURCES) toolchain/c-runtime.mk $(wildcard $(C_SYSROOT)/usr/lib/libc.so) $(wildcard $(C_CLANG)) \
+		$(if $(wildcard $(C_SYSROOT)/usr/lib/libc.so),$(C_LIBRARY_INPUTS))
 	@mkdir -p $(USER_BUILD_DIRECTORY)
 	@if [ ! -x "$(C_CC)" ] || [ ! -f "$(C_SYSROOT)/usr/lib/libc.so" ]; then \
 		echo "c-runtime: no C toolchain for $(ARCH) (make c-toolchain); the system disk has no C runtime"; \
 		rm -rf $(C_RUNTIME_OUTPUT); \
 	else \
+		if [ -n "$$(find $(C_LIBRARY_INPUTS) -newer $(C_SYSROOT)/usr/lib/libc.so 2> /dev/null | head -1)" ]; then \
+			echo "c-runtime: mlibc's sources changed; building it again"; \
+			toolchain/build-toolchain.sh $(ARCH) || exit 1; \
+		fi; \
 		$(MAKE) --no-print-directory c-runtime-files; \
 	fi
 	@touch $@
