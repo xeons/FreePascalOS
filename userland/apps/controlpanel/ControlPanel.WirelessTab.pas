@@ -233,7 +233,7 @@ begin
   FStatusLine.WordWrap := True;
   FDetailLine := TLabel.Create(Tab);
   FDetailLine.ShowsMnemonic := False;
-  FDetailLine.SetBounds(TabMargin, RowTop + 46, Width - 2 * TabMargin, 18);
+  FDetailLine.SetBounds(TabMargin, RowTop + 47, Width - 2 * TabMargin, 18);
   FDetailLine.Anchors := StretchAcrossBottom;
   FDetailLine.WordWrap := True;
   { A long name or rate wraps upwards: the password's row moves up, the
