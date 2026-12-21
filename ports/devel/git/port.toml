@@ -1,0 +1,80 @@
+# Git, the distributed version control system, built with its own
+# Makefile and the settings in files/config.mak (mlibc's features named;
+# no Rust, Perl, Python, Tcl/Tk, gettext or expat). Local repositories,
+# file:// and plain paths, git:// , https:// and http:// through libcurl
+# (ports/net/curl over OpenSSL, the system's root certificates) and
+# ssh:// and scp-like remotes through the system's own ssh
+# (/bin/ssh). The commands in libexec/git-core are symbolic links to
+# git; templates in share/git-core/templates.
+#
+# Left out with Perl and Python: git send-email, git svn, git p4,
+# git cvsimport/cvsserver/archimport and git instaweb's Perl parts;
+# with Tcl/Tk: gitk and git gui; with expat: pushing over dumb HTTP
+# (WebDAV; smart HTTP push works). No translations: messages are in
+# English. The default editor is vi and the pager less: the system has
+# less but no vi, so set core.editor or GIT_EDITOR, or commit with -m.
+
+[port]
+name = "git"
+version = "2.56.1"
+revision = 0
+summary = "Distributed version control system"
+description = """
+Git is a fast, scalable, distributed revision control system with an
+unusually rich command set that provides both high-level operations and
+full access to internals. This port installs git with its helper
+programs, templates and remote helpers: local repositories, and
+remotes over file://, git://, http(s):// (libcurl with OpenSSL and the
+system's root certificates) and ssh (the system's ssh client).
+"""
+homepage = "https://git-scm.com/"
+license = "GPL-2.0-only"
+license_files = ["COPYING", "LGPL-2.1"]
+maintainer = "FreePascalOS ports"
+categories = ["devel"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "NO_PERL, NO_PYTHON, NO_TCLTK, NO_GETTEXT, NO_EXPAT, NO_RUST (see the comment at the top). ssh is the system's /bin/ssh."
+
+[[sources]]
+url = "https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz"
+mirrors = ["https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz"]
+sha256 = "f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f"
+size = 8494608
+extract_dir = "git-2.56.1"
+
+[dependencies]
+build = ["curl", "openssl", "zlib"]
+run = ["curl"]
+host = ["make", "sh"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+configure = ["cp ${FILES}/config.mak config.mak"]
+build = [
+  """make -j${JOBS} CC="$CC" AR="$AR" STRIP="$STRIP" \
+  CFLAGS="$CFLAGS -I${SYSROOT}/usr/local/include" \
+  LDFLAGS="$LDFLAGS -L${SYSROOT}/usr/local/lib -Wl,-rpath-link,${SYSROOT}/usr/local/lib" \
+  CURL_CONFIG=${SYSROOT}/usr/local/bin/curl-config CURL_CFLAGS=-I${SYSROOT}/usr/local/include CURL_LDFLAGS=-lcurl \
+  HOST_CPU=${ARCH} uname_S=FreePascalOS uname_O=FreePascalOS uname_R=1 uname_V=1 uname_M=${ARCH} all""",
+]
+install = [
+  """make CC="$CC" AR="$AR" STRIP="$STRIP" \
+  CFLAGS="$CFLAGS -I${SYSROOT}/usr/local/include" \
+  LDFLAGS="$LDFLAGS -L${SYSROOT}/usr/local/lib -Wl,-rpath-link,${SYSROOT}/usr/local/lib" \
+  CURL_CONFIG=${SYSROOT}/usr/local/bin/curl-config CURL_CFLAGS=-I${SYSROOT}/usr/local/include CURL_LDFLAGS=-lcurl \
+  HOST_CPU=${ARCH} uname_S=FreePascalOS uname_O=FreePascalOS uname_R=1 uname_V=1 uname_M=${ARCH} DESTDIR=${STAGE} install""",
+]
+
+[install]
+remove = ["share/perl5", "share/man/*", "share/gitweb", "share/gitk", "share/git-gui", "libexec/git-core/git-cvsserver"]
+
+[test]
+system = [
+  "git --version | grep -qx 'git version 2.56.1'",
+  "test -x /usr/local/libexec/git-core/git-remote-https",
+  "d=$(mktemp -d) && cd $d && git init -q r && cd r && echo a > f && git add f && git -c user.name=t -c user.email=t@e commit -qm one && git log --oneline | grep -q one && cd / && rm -rf $d",
+]

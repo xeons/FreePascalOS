@@ -137,6 +137,7 @@ uses
   { The POSIX block: the C library's calls. }
   Processes.PosixMemoryCalls,
   Processes.ProgramArguments,
+  Processes.InterpreterScripts,
   Processes.Fork,
   Processes.Execution,
   Processes.ChildWaits,
@@ -214,11 +215,13 @@ const
 { The rest of starting a program, whose file ProgramFile is open and
   checked. }
 function CreateProcessFromFile(Caller: PProcess; const Creation: TAbiProcessCreation; ProgramFile: POpenFile;
-  UserPath, KernelPath: PChar; const Credentials: TProcessCredentials; ImageUnreadable: Boolean): Int64; forward;
+  UserPath, KernelPath: PChar; const Credentials: TProcessCredentials; ImageUnreadable: Boolean;
+  Chain: PInterpreterChain): Int64; forward;
 
 function PerformCreateProcess(CreationAddress: QWord): Int64;
 var
-  Credentials: TProcessCredentials;
+  Credentials, BaseCredentials: TProcessCredentials;
+  Chain: PInterpreterChain;
   Creation: TAbiProcessCreation;
   Caller: PProcess;
   UserPath: array[0..ProcessPathCapacity - 1] of Char;
@@ -227,6 +230,7 @@ var
   ImageUnreadable: Boolean;
   Error: LongInt;
 begin
+  Chain := nil;
   { Programs from before ProcessPassHandles pass a record ending at
     Flags: the rest is read only when the flag says it is there. }
   FillMemory(@Creation, SizeOf(Creation), 0);
@@ -255,17 +259,24 @@ begin
   Error := ApplyStartIdentity(Caller, QWord(Creation.Identity), Credentials);
   if Error <> ErrorNone then
     Exit(Failure(Error));
+  BaseCredentials := Credentials;
   { Checked and loaded from this one open file (Processes.ProgramArguments). }
   Error := OpenProgramFile(Caller, @KernelPath[0], Credentials, ProgramFile, ImageUnreadable);
+  { A script runs as its interpreter (Processes.InterpreterScripts). }
+  if Error = ErrorNone then
+    Error := FollowInterpreterScripts(Caller, @UserPath[0], @KernelPath[0], BaseCredentials, Credentials,
+      ProgramFile, ImageUnreadable, Chain);
   if Error <> ErrorNone then
     Exit(Failure(Error));
   Result := CreateProcessFromFile(Caller, Creation, ProgramFile, @UserPath[0], @KernelPath[0], Credentials,
-    ImageUnreadable);
+    ImageUnreadable, Chain);
+  FreeInterpreterChain(Chain);
   CloseFile(ProgramFile);
 end;
 
 function CreateProcessFromFile(Caller: PProcess; const Creation: TAbiProcessCreation; ProgramFile: POpenFile;
-  UserPath, KernelPath: PChar; const Credentials: TProcessCredentials; ImageUnreadable: Boolean): Int64;
+  UserPath, KernelPath: PChar; const Credentials: TProcessCredentials; ImageUnreadable: Boolean;
+  Chain: PInterpreterChain): Int64;
 var
   Startup: TProcessStartup;
   WorkingDirectory: array[0..ProcessPathCapacity - 1] of Char;
@@ -294,8 +305,13 @@ begin
   end;
 
   Error := CopyStringListFromUser(QWord(Creation.Arguments), Arguments);
+  if Error = ErrorNone then
+    Error := ApplyInterpreterChain(Chain, Arguments);
   if Error <> ErrorNone then
+  begin
+    FreeStringList(Arguments);
     Exit(Failure(Error));
+  end;
   Error := CopyStringListFromUser(QWord(Creation.Environment), Environment);
   if Error <> ErrorNone then
   begin

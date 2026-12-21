@@ -927,6 +927,30 @@ one, one to join, or a new one in the foreground of its terminal:
 `GroupNewInForeground`). For C programs there are fork, exec and
 waitpid too (the POSIX block, 180-199: see "C library and toolchain").
 
+**Scripts as programs** (`Processes.InterpreterScripts`): both
+`CreateProcess` and exec run a file whose first line is `#!INTERPRETER
+[ARGUMENT]` as INTERPRETER, as Linux and the BSDs do (shell scripts,
+`curl-config`, git's hooks and its shell helpers). The line ends at the
+first line feed and must fit in 256 bytes (Linux's buffer); blanks
+before the path and around the argument are left out, and the rest of
+the line after the path is one argument. The interpreter gets its path
+as written, the argument if any, the script's absolute path and the
+caller's arguments after the first. An interpreter may be a script
+itself, four deep (a fifth is `ErrorTooManyLinks`, ELOOP): the arguments
+are then the innermost line's path and argument, the next one's, ...,
+the script's path. After `OpenProgramFile` has checked the script
+(execute permission, `noexec`), `FollowInterpreterScripts` reads its
+first line, closes it and opens the interpreter the same way from the
+credentials the caller would have before any set-user-ID change (a
+script's set-user-ID bits do nothing; the interpreter's own do), so the
+loader only ever sees an ELF file; `ApplyInterpreterChain` builds the
+new argument list. The process (its name, `AT_EXECFN`, `$ORIGIN`) is
+the interpreter's. A line without an interpreter is `ErrorBadExecutable`
+(ENOEXEC), a missing interpreter `ErrorNotFound`. ctest's "interpreter
+scripts" group checks exec and `posix_spawn` of a script, a script run
+by a script, a shell script and the three refusals; coretest runs a
+script from the shell.
+
 ### Controlling threads
 
 A thread can suspend, resume and end other threads of its process and

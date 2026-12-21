@@ -285,6 +285,30 @@ begin
     Result := 1;
 end;
 
+{ Reads the file . runs: a name without a slash is looked for in the
+  folders of PATH (POSIX; git's scripts run ". git-sh-setup" with the
+  exec path on PATH), then, as bash does, in the current folder. }
+function ReadSourcedFile(const Name: string; out Text: string): LongInt;
+var
+  Folders: TStringArray;
+  Folder: string;
+begin
+  if Pos('/', Name) = 0 then
+  begin
+    Folders := VariableValue('PATH').Split([':']);
+    for Folder in Folders do
+    begin
+      if Folder = '' then
+        Result := ReadTextFile(Name, Text)
+      else
+        Result := ReadTextFile(IncludeTrailingPathDelimiter(Folder) + Name, Text);
+      if Result = ErrorNone then
+        Exit;
+    end;
+  end;
+  Result := ReadTextFile(Name, Text);
+end;
+
 { . FILE runs the commands in FILE in this shell. }
 function BuiltinSource(Arguments: TStrings): LongInt;
 var
@@ -296,7 +320,7 @@ begin
     CommandError('.', 'file name argument required');
     Exit(2);
   end;
-  Error := ReadTextFile(Arguments[1], Text);
+  Error := ReadSourcedFile(Arguments[1], Text);
   if Error <> ErrorNone then
   begin
     CommandError('.', Arguments[1] + ': ' + ErrorMessage(Error));

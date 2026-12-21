@@ -103,6 +103,58 @@ one patch, made with makepatch, that lets it read standard input and
 write standard output; it is checked on the system (x86-64), installed
 from a signed repository over HTTP.
 
+**git, curl and OpenSSL** (`ports/devel/git`, `ports/net/curl`,
+`ports/security/openssl`) are on the system disk. OpenSSL is the 3.5
+long-term support series (security fixes until April 2030), built with
+its own Configure for `linux-x86_64` or `linux-aarch64` (the system's
+ELF and threads are Linux's; the `__linux__` code - getauxval,
+getrandom by syscall, AF_ALG, kernel TLS - stays out, getentropy seeds
+it), shared, without async jobs (no makecontext in mlibc). curl's
+OpenSSL backend is its most complete and most used one (mbedTLS and
+wolfSSL would be smaller), and the openssl command comes with it.
+**One list of trusted roots**: curl is configured with
+`--with-ca-bundle=/etc/ssl/certs/ca-certificates.crt`, the Mozilla
+bundle libtls, wget and the browser read, and OpenSSL's own defaults
+(`OPENSSLDIR` = `/usr/local/etc/ssl`) are links to it (`cert.pem`) and
+to `/etc/ssl/certs` (`certs`); git's https goes through libcurl and so
+the same file. curl has HTTP/1.1 only (no nghttp2), no IDN, public
+suffix list, brotli, zstd or LDAP. git (2.56) is built with its own
+Makefile, `uname_S=FreePascalOS` on the command line so that none of
+`config.mak.uname`'s build machine sections apply and
+`files/config.mak` naming what mlibc has (getdelim, sysinfo,
+getentropy as the CSPRNG, git's own regex for want of `REG_STARTEND`,
+`/bin/sh` as the shell); without Rust, Perl, Python, Tcl/Tk, gettext
+and expat, so send-email, svn, p4, cvs, gitk, git gui, translations and
+WebDAV push over dumb HTTP are not there (the interactive add is C now).
+The commands in `libexec/git-core` are symbolic links (a package has no
+hard links), the remote helpers `git-remote-http`, `-https`, `-ftp`,
+`-ftps` among them. ssh remotes use the system's `ssh`, which takes
+git's `-p PORT`, `-o SendEnv=GIT_PROTOCOL` (an unknown option is
+accepted) and passes standard input and output through as pipes. The
+default editor is `vi`, which the system lacks: commit with `-m` or set
+`core.editor`. Installed: OpenSSL 10.5 MiB, curl 1.5 MiB, git 24.3 MiB
+(packages 2.9, 0.5 and 3.6 MiB). What git needed of the system itself:
+scripts run through their `#!` interpreter (the kernel's
+`Processes.InterpreterScripts`, for hooks, `curl-config` and git's
+shell helpers), and the shell's `.` searching PATH and taking a
+`${...}` with blanks and quotes as one word (`git-sh-setup`,
+`git-submodule`). `make git-test` (`scripts/test-git.py`, KVM, part of
+`make test`) boots the system in text mode with a second disk holding
+a test CA, while the build machine serves a repository made with its
+own git over smart HTTP (`git http-backend` behind the script's CGI
+server), HTTPS (a certificate for 10.0.2.2 from the test CA), dumb
+HTTP and `git daemon`; in the guest it runs `pkg test` and `pkg
+verify` of the three, curl over http and https (an unknown CA
+refused), then git: init, add, commit, status, diff, log, show,
+branches, a fast-forward and a real merge, a conflict resolved,
+rebase, stash, tags, revert, reset, grep, blame, fsck and gc; clones by
+path and file://, push to a bare repository, fetch and pull; a
+pre-commit hook, submodules and a `!` alias; clone, push, fetch and
+pull over http, https (refused without the CA), dumb http and git://
+(the pushes checked on the build machine); and over ssh to the guest's
+own sshd with a key from the system's ssh-keygen, by an scp-like
+address and by `ssh://host:port/path`.
+
 **Packages** are `NAME-VERSION[_REVISION]-ARCH.pkg.tar.zst`: a pax tar
 compressed with Zstandard whose first member is `+MANIFEST` (name,
 version, origin, architecture, prefix, summary, SPDX licence,

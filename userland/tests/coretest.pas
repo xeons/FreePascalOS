@@ -156,7 +156,7 @@ const
 
   { Commands run in order in WorkDirectory; later ones may rely on files
     made by earlier ones. }
-  CommandTests: array[0..487] of TCommandTest = (
+  CommandTests: array[0..490] of TCommandTest = (
     { --- the shell -------------------------------------------------- }
     (Command: 'echo hello world'; ExpectedOutput: 'hello world'#10; ExpectedStatus: 0),
     (Command: 'echo -n no line end'; ExpectedOutput: 'no line end'; ExpectedStatus: 0),
@@ -421,6 +421,9 @@ const
     (Command: 'P=/usr/lib/file.tar.gz; echo ${#P} ${P#*/} ${P##*/} ${P%.*} ${P%%.*}'; ExpectedOutput: '20 usr/lib/file.tar.gz file.tar.gz /usr/lib/file.tar /usr/lib/file'#10; ExpectedStatus: 0),
     (Command: 'echo ${N:=set} $N ${N:+alt} ${E:+alt}.; sh -c ''echo ${E:?gone}; echo never'' 2>/dev/null; echo $?'; ExpectedOutput: 'set set alt .'#10'1'#10; ExpectedStatus: 0),
     (Command: 'i=1; : $((i += 4)); echo $i $((i == 5)) $((i < 3)) $((j = 2 * 3)) $j'; ExpectedOutput: '5 1 0 6 6'#10; ExpectedStatus: 0),
+    (Command: 'X=dir; set -- ${X:+-C "$X"} last; echo $# $1 $2 $3'; ExpectedOutput: '3 -C dir last'#10; ExpectedStatus: 0),
+    (Command: 'mkdir -p dotpath; echo S=found > dotpath/sourced-by-name; O=$PATH; PATH=$(pwd)/dotpath:$PATH; . sourced-by-name; PATH=$O; echo $S'; ExpectedOutput: 'found'#10; ExpectedStatus: 0),
+    (Command: 'printf ''#!/bin/sh\necho script-ran "$1"\n'' > run-me; chmod +x run-me; ./run-me arg; sh -c ./run-me'; ExpectedOutput: 'script-ran arg'#10'script-ran '#10; ExpectedStatus: 0),
     (Command: 'cmd="echo evaluated"; eval $cmd; eval "X=7; echo \$X"'; ExpectedOutput: 'evaluated'#10'7'#10; ExpectedStatus: 0),
     (Command: 'sh -c ''exec >exec.out; echo into file''; cat exec.out; exec echo replaced; echo not reached'; ExpectedOutput: 'into file'#10'replaced'#10; ExpectedStatus: 0),
     (Command: 'f() { :; }; type f cd if cat; command -v cat; command echo plain; wait'; ExpectedOutput: 'f is a shell function'#10'cd is a shell builtin'#10'if is a shell keyword'#10'cat is /bin/cat'#10'/bin/cat'#10'plain'#10; ExpectedStatus: 0),

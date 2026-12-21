@@ -57,6 +57,7 @@ static const struct test_group groups[] = {
 	{"environment", test_environment},
 	{"threads", test_threads},
 	{"processes", test_processes},
+	{"interpreter scripts", test_interpreter_scripts},
 	{"pipes", test_pipes},
 	{"signals", test_signals},
 	{"realtime-signals", test_realtime_signals},

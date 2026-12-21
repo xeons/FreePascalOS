@@ -48,6 +48,7 @@ void test_files(void);
 void test_environment(void);
 void test_threads(void);
 void test_processes(void);
+void test_interpreter_scripts(void);
 void test_pipes(void);
 void test_signals(void);
 void test_realtime_signals(void);
