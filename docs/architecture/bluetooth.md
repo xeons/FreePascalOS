@@ -227,7 +227,16 @@ in as hci_event.c does (the host features bits written, max page, page
 scan values, erroneous data reporting, data lengths, MSFT features).
 `Bluetooth.ControllerSetup` runs them; a failed command ends the
 initialization, except the codec reads, MSFT and the writes of powering
-on that Linux ignores:
+on that Linux ignores. Every command waits at most 2 s (the command
+timer, also while other packets keep coming), so the open ends in
+bounded time: a command that must work and is not answered, fails, or
+gives an answer Linux refuses (a buffer size of zero) ends it with the
+state Failed and Message naming the stage and the command ("init stage
+2: Read Buffer Size (1005h) was not answered"); a timeout that had the
+transport reset the controller ends it too (the setup then starts
+over). The log has each stage's end ("init stage 1: 4 commands", ...,
+"Microsoft extension: 1 commands", "powering on: 6 commands") and the
+command that ended it:
 
 - stage 1: Reset, Read Local Features, Read Local Version, Read BD_ADDR;
 - stage 2: Read Local Commands, Write SSP Mode 1 (or an empty EIR),
@@ -260,6 +269,13 @@ on that Linux ignores:
   device (computer, laptop, with the capturing and audio service
   classes), the local name "FreePascalOS" and the EIR (name, TX power,
   service UUIDs), each only if it differs.
+
+Read Local Supported Codecs: an AX210 lists no vendor codecs, and an
+empty list (as an empty standard one) reads nothing. (The capabilities
+planning once counted the list with an unsigned counter to Count - 1,
+so an empty vendor list ran it 4 billion times off the end of the
+answer: the Framework 16 stayed in "loading the firmware" after its
+firmware was running, with nothing more in the log.)
 
 A controller left with Intel's default address is unconfigured, as in
 Linux: Reset, Read Local Version, Read BD_ADDR and no more. Turning
@@ -625,6 +641,14 @@ The clients:
   Disconnect and Remove; the questions of a pairing started there in
   dialogs (`SystemPanels.BluetoothPairing`: Yes/No for the digits, a
   box for a passkey or PIN).
+- The state's words (`BluetoothStateText`): while the controller is
+  being set up (Setup `BluetoothSetupFirmware`, which covers the whole
+  setup: the vendor's firmware, then the standard initialization) they
+  are the kernel's Message, set as each part starts ("starting",
+  "loading the firmware", "configuring the firmware", "initializing the
+  controller", "powering on"; "opening" and "closing" when Bluetooth is
+  turned on and off) and sent to the service as a state event; after a
+  failure, "not working: " and why.
 - The taskbar's Bluetooth icon (`Desktop.BluetoothIndicator`: off, on,
   connected; the tooltip names the connected devices), the list it
   opens (`Desktop.BluetoothPopup`: on/off, the devices, Pair, Connect or
@@ -646,9 +670,19 @@ laptops, the Secure Send fragmenting of the real firmware files when
 lengths and round trips through its own decoder at 48 and 44.1 kHz,
 4 and 8 subbands, mono and stereo), Linux's Intel rules for the AX210
 and AX201 (USB table and flags, routing, names, builds, DSBR, PPAG, SAR,
-DSM payloads, Intel Reset bytes, event mask, vendor event lengths) and
+DSM payloads, Intel Reset bytes, event mask, vendor event lengths),
 hci_sync's command sequence against a made-up controller (order,
-values, nothing unlisted), and the voice links: RFCOMM frames (FCS of
+values, nothing unlisted), the setup and open themselves
+(`BluetoothTest.Open`: the real `Bluetooth.Controller` and
+`Bluetooth.ControllerSetup` over host stand-ins for the kernel units in
+`tools/BluetoothTest/stubs`, a made-up clock that only waits move on)
+against a made-up AX210 that answers Intel's steps and then everything
+(Ready, the stages logged, the progress messages in order), never
+answers one command (Failed after one command timer, naming it; an
+optional one's timeout with a transport reset ends it too, without one
+it is passed over) or answers one with an error (a must-succeed one:
+Failed naming it and the status; an optional one: Ready), and the
+voice links: RFCOMM frames (FCS of
 the TS 07.10 examples, credits, PN), the hands-free AT dialogue, our
 gateway record, Linux's eSCO tables and command bytes, btusb's
 alternate settings, SCO reassembly and transmit frames, mSBC (a round

@@ -53,9 +53,6 @@ procedure StopHandsFreeOnConnection(Connection: PConnection);
 { The thread, lock held: opens or closes the voice link as recording
   starts and stops. }
 procedure ServiceHandsFree;
-{ Wideband speech on this controller (the WBS quirk, the setting and
-  transparent SCO in its features). }
-function WidebandSpeechAvailable: Boolean;
 
 implementation
 
@@ -137,15 +134,6 @@ begin
   DebugWrite(': ');
   DebugWriteLine(Text);
   DebugEndMessage;
-end;
-
-function WidebandSpeechAvailable: Boolean;
-var
-  Controller: PBluetoothController;
-begin
-  Controller := BluetoothController;
-  Result := (Controller <> nil) and ((Controller^.Quirks and BluetoothQuirkWidebandSpeech) <> 0) and
-    Controller^.Init.WidebandSpeechEnabled and ((Controller^.Init.Features[0, 2] and $08) <> 0);
 end;
 
 { --- The input --------------------------------------------------------------- }

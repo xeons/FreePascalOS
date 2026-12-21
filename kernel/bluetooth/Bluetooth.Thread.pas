@@ -91,6 +91,8 @@ begin
     Exit;
   StackStarted := True;
   InitializeBluetoothUserEvents;
+  { What the setup is doing shows in the state. }
+  SetupProgressChanged := @PostBluetoothStateEvent;
   StartSdpServer;
   StartRfcomm;
   StartHidHost;
@@ -109,6 +111,7 @@ begin
   Controller^.AclCount := 0;
   Controller^.CommandCredits := 1;
   Controller^.WaitingOpcode := 0;
+  Controller^.ResetDuringSetup := False;
   Controller^.Setup := BluetoothSetupFirmware;
   SetControllerText(Controller^.Message, Text);
   ReleaseMutex(Controller^.Lock);

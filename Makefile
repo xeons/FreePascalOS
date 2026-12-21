@@ -2753,13 +2753,14 @@ wireless-test: $(WIRELESS_TEST)
 # the SBC encoder (round trip). scripts/check-sbc.sh decodes the encoder's
 # stream with ffmpeg as well, where ffmpeg is installed.
 BLUETOOTH_TEST := build/tools/BluetoothTest
-BLUETOOTH_TEST_SOURCES := $(wildcard tools/BluetoothTest/*.pas) tools/CryptoTest/TestChecks.pas \
+BLUETOOTH_TEST_SOURCES := $(wildcard tools/BluetoothTest/*.pas) $(wildcard tools/BluetoothTest/stubs/*.pas) \
+	tools/CryptoTest/TestChecks.pas \
 	$(wildcard kernel/bluetooth/*.pas) $(wildcard kernel/drivers/bluetooth/*.pas) \
 	kernel/wireless/Wireless.Aes.pas $(wildcard kernel/cryptography/*.pas) shared/Runtime.Memory.pas
 
 $(BLUETOOTH_TEST): $(BLUETOOTH_TEST_SOURCES)
 	@mkdir -p build/tools/bluetooth-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/BluetoothTest -Futools/CryptoTest -Fukernel/bluetooth \
+	fpc -Mobjfpc -O2 -Cr -vew -Futools/BluetoothTest -Futools/BluetoothTest/stubs -Futools/CryptoTest -Fukernel/bluetooth \
 		-Fukernel/drivers/bluetooth -Fukernel/wireless -Fukernel/cryptography -Fushared -Fishared \
 		-FUbuild/tools/bluetooth-test-units -o$@ tools/BluetoothTest/BluetoothTest.pas
 

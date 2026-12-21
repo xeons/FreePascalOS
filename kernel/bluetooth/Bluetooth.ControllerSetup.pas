@@ -23,6 +23,23 @@
   then the Microsoft extension and what powering on writes. A command
   of the initialization that fails ends it, as in Linux.
 
+  Every command waits at most 2 s (the command timer), so the open ends
+  in bounded time: a command that must work and is not answered, fails
+  or gives an answer Linux refuses ends it with Message naming the
+  stage and the command; a timeout that had the transport reset the
+  controller ends it too (the setup starts over). Message says what is
+  being done meanwhile ('initializing the controller', 'powering on').
+
+  The log has each stage's end, and the command that ended the open:
+
+    [bluetooth] init stage 1: 4 commands
+    [bluetooth] init stage 2: 18 commands
+    [bluetooth] init stage 3: 15 commands
+    [bluetooth] init stage 4: 9 commands
+    [bluetooth] Microsoft extension: 1 commands
+    [bluetooth] powering on: 6 commands
+    [bluetooth] init stage 2: Read Buffer Size (1005h) was not answered
+
   Closing (turning Bluetooth off, a hardware error): the vendor's
   shutdown (Intel: HCI Reset).
 
@@ -64,7 +81,6 @@ uses
   Bluetooth.Packets,
   Bluetooth.InitSequence,
   Bluetooth.SdpServer,
-  Bluetooth.HandsFree,
   Debug.Output;
 
 const
@@ -85,38 +101,130 @@ begin
     Value := Value or 1;
 end;
 
-procedure WriteFailure(Opcode: Word; Status: Byte; ReplyLength: LongWord);
+type
+  { Why a command of the open did not go. }
+  TCommandOutcome = (CommandDone, CommandNotAnswered, CommandFailed, CommandRefused);
+
+  { A text built for the log and the controller's Message. }
+  TSetupText = record
+    Text: array[0..95] of Char;
+    Length: Integer;
+  end;
+
+procedure StartText(out Text: TSetupText; Start: PChar);
+begin
+  Text.Length := 0;
+  Text.Text[0] := #0;
+  while (Start <> nil) and (Start^ <> #0) and (Text.Length < High(Text.Text)) do
+  begin
+    Text.Text[Text.Length] := Start^;
+    Inc(Text.Length);
+    Inc(Start);
+  end;
+  Text.Text[Text.Length] := #0;
+end;
+
+procedure AddText(var Text: TSetupText; More: PChar);
+begin
+  while (More <> nil) and (More^ <> #0) and (Text.Length < High(Text.Text)) do
+  begin
+    Text.Text[Text.Length] := More^;
+    Inc(Text.Length);
+    Inc(More);
+  end;
+  Text.Text[Text.Length] := #0;
+end;
+
+procedure AddHex(var Text: TSetupText; Value: LongWord; Digits: Integer);
+const
+  HexDigits: PChar = '0123456789ABCDEF';
+var
+  Digit: array[0..8] of Char;
+  Index: Integer;
+begin
+  if Digits > 8 then
+    Digits := 8;
+  for Index := Digits - 1 downto 0 do
+  begin
+    Digit[Index] := HexDigits[Value and $F];
+    Value := Value shr 4;
+  end;
+  Digit[Digits] := 'h';
+  Digit[Digits + 1] := #0;
+  AddText(Text, @Digit[0]);
+end;
+
+procedure WriteText(const Text: TSetupText);
 begin
   DebugBeginMessage;
   DebugWriteTag('bluetooth');
-  DebugWrite('Opcode ');
-  DebugWriteHex(Opcode, 4);
-  if ReplyLength = 0 then
-    DebugWriteLine(' was not answered')
-  else
-  begin
-    DebugWrite(' failed: status ');
-    DebugWriteHex(Status, 2);
-    DebugWriteLine('');
-  end;
+  DebugWriteLine(@Text.Text[0]);
   DebugEndMessage;
 end;
 
-{ Runs Command; True if it went (status 0 and Linux takes the answer). }
-function RunInitCommand(Controller: PBluetoothController; const Command: TInitCommand; Reply: PByte;
-  out ReplyLength: LongWord): Boolean;
+{ What a stage of the open is called (log and Message). }
+function StageName(Stage: Integer): PChar;
+begin
+  case Stage of
+    1: Result := 'init stage 1';
+    2: Result := 'init stage 2';
+    3: Result := 'init stage 3';
+    4: Result := 'init stage 4';
+    5: Result := 'Microsoft extension';
+  else
+    Result := 'powering on';
+  end;
+end;
+
+{ A command of Stage that did not go: the log line, and Message when it
+  ends the open. }
+procedure ReportFailedCommand(Controller: PBluetoothController; Stage: Integer; Opcode: Word;
+  Outcome: TCommandOutcome; Status: Byte; EndsOpen: Boolean);
 var
-  Status: Byte;
+  Text: TSetupText;
+begin
+  StartText(Text, StageName(Stage));
+  AddText(Text, ': ');
+  AddText(Text, InitCommandName(Opcode));
+  AddText(Text, ' (');
+  AddHex(Text, Opcode, 4);
+  AddText(Text, ')');
+  case Outcome of
+    CommandNotAnswered:
+      AddText(Text, ' was not answered');
+    CommandFailed:
+      begin
+        AddText(Text, ' failed: status ');
+        AddHex(Text, Status, 2);
+      end;
+  else
+    AddText(Text, ': the answer is not usable');
+  end;
+  if Controller^.ResetDuringSetup then
+    AddText(Text, '; the controller was reset');
+  WriteText(Text);
+  if EndsOpen then
+    SetControllerText(Controller^.Message, @Text.Text[0]);
+end;
+
+{ Runs Command (and takes in its answer). }
+function RunInitCommand(Controller: PBluetoothController; const Command: TInitCommand; Reply: PByte;
+  out ReplyLength: LongWord; out Status: Byte): TCommandOutcome;
 begin
   Controller^.CoreReset := Command.Opcode = OpReset;
   Status := RunControllerCommand(Controller, Command.Opcode, @Command.Parameters[0], Command.Length, Reply,
     ReplyCapacity, ReplyLength, CommandTimeoutMilliseconds);
   Controller^.CoreReset := False;
-  Result := (Status = HciSuccess) and (ReplyLength > 0);
-  if Result then
-    Result := AbsorbInitReply(Controller^.Init, Command, Reply, ReplyLength)
-  else if Command.MustSucceed then
-    WriteFailure(Command.Opcode, Status, ReplyLength);
+  if (ReplyLength = 0) and (Status = $FF) then
+    Result := CommandNotAnswered
+  else if Status <> HciSuccess then
+    Result := CommandFailed
+  else if ReplyLength = 0 then
+    Result := CommandRefused
+  else if not AbsorbInitReply(Controller^.Init, Command, Reply, ReplyLength) then
+    Result := CommandRefused
+  else
+    Result := CommandDone;
 end;
 
 { What the controller record keeps of an answer. }
@@ -178,8 +286,12 @@ begin
   if not PlanCodecCapabilities(Controller^.Init, Version2, Reply, ReplyLength, Reads) then
     Exit;
   for Index := 0 to Reads.Count - 1 do
+  begin
+    if Controller^.Gone or Controller^.ResetDuringSetup then
+      Exit;
     RunControllerCommand(Controller, OpReadLocalCodecCapabilities, @Reads.Items[Index][0], 7, @Answer[0],
       SizeOf(Answer), AnswerLength, CommandTimeoutMilliseconds);
+  end;
 end;
 
 procedure WriteReady(Controller: PBluetoothController);
@@ -229,28 +341,58 @@ begin
   DebugEndMessage;
 end;
 
-{ Runs the steps First to Last; False if one that must work failed. }
+procedure WriteStageDone(Stage, Sent: Integer);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('bluetooth');
+  DebugWrite(StageName(Stage));
+  DebugWrite(': ');
+  DebugWriteDecimal(Sent);
+  DebugWriteLine(' commands');
+  DebugEndMessage;
+end;
+
+{ Runs the steps First to Last; False if one that must work failed (or
+  did not answer), the controller was reset after a command timed out,
+  or it went away. Each stage's end is logged, and the failing command
+  (Message too when it ends the open). Every command waits at most
+  CommandTimeoutMilliseconds, so the steps end in bounded time. }
 function RunSteps(Controller: PBluetoothController; First, Last: TInitStep; Reply: PByte): Boolean;
 var
   Step: TInitStep;
   Command: TInitCommand;
   ReplyLength: LongWord;
-  Ok, SspWritten: Boolean;
+  Outcome: TCommandOutcome;
+  Status: Byte;
+  SspWritten: Boolean;
+  Stage, Sent: Integer;
 begin
   Result := False;
   SspWritten := False;
+  Stage := InitStepStage(First);
+  Sent := 0;
   for Step := First to Last do
   begin
     if Controller^.Gone then
+    begin
+      SetControllerText(Controller^.Message, 'the controller went away');
       Exit;
+    end;
+    if InitStepStage(Step) <> Stage then
+    begin
+      WriteStageDone(Stage, Sent);
+      Stage := InitStepStage(Step);
+      Sent := 0;
+    end;
     { Secure Connections support goes with Simple Pairing Mode only. }
     if (Step = StepPowerWriteScSupport) and not SspWritten then
       Continue;
     repeat
       if not PlanInitStep(Step, Controller^.Init, Command) then
         Break;
-      Ok := RunInitCommand(Controller, Command, Reply, ReplyLength);
-      if Ok then
+      Inc(Sent);
+      Outcome := RunInitCommand(Controller, Command, Reply, ReplyLength, Status);
+      if Outcome = CommandDone then
       begin
         KeepReply(Controller, Command.Opcode, Reply, ReplyLength);
         if Step = StepPowerWriteSspMode then
@@ -258,10 +400,21 @@ begin
         if Step = StepReadLocalCodecs then
           ReadCodecCapabilities(Controller, Command.Opcode = OpReadLocalCodecsV2, Reply, ReplyLength);
       end
-      else if Command.MustSucceed then
+      else if Command.MustSucceed or Controller^.ResetDuringSetup then
+      begin
+        ReportFailedCommand(Controller, Stage, Command.Opcode, Outcome, Status, True);
         Exit;
+      end;
+      { A codec capabilities read that timed out had the controller
+        reset. }
+      if Controller^.ResetDuringSetup then
+      begin
+        ReportFailedCommand(Controller, Stage, OpReadLocalCodecCapabilities, CommandNotAnswered, $FF, True);
+        Exit;
+      end;
     until not InitStepRepeats(Step, Controller^.Init);
   end;
+  WriteStageDone(Stage, Sent);
   Result := True;
 end;
 
@@ -298,29 +451,38 @@ begin
   Result := False;
   Reply := AllocateKernelMemory(ReplyCapacity);
   if Reply = nil then
+  begin
+    SetControllerText(Controller^.Message, 'out of memory');
     Exit;
+  end;
   SetHostSettings(Controller);
   ZeroMemory(@Controller^.InFlight, SizeOf(Controller^.InFlight));
   Controller^.SharedLeBuffers := True;
+  SetSetupMessage(Controller, 'initializing the controller');
   if (Controller^.Quirks and BluetoothQuirkInvalidAddress) <> 0 then
   begin
     { Unconfigured: Reset, Read Local Version, Read BD_ADDR. }
     if RunSteps(Controller, StepReset, StepReset, Reply) then
-      RunSteps(Controller, StepReadLocalVersion, StepReadBdAddr, Reply);
-    SetControllerText(Controller^.Message, 'the controller has no address of its own (unconfigured)');
+      if RunSteps(Controller, StepReadLocalVersion, StepReadBdAddr, Reply) then
+        SetControllerText(Controller^.Message, 'the controller has no address of its own (unconfigured)');
     FreeKernelMemory(Reply);
     Exit;
   end;
   if not RunSteps(Controller, StepReset, StepLeSetDefaultPhy, Reply) then
   begin
-    SetControllerText(Controller^.Message, 'the controller''s initialization failed');
     FreeKernelMemory(Reply);
     Exit;
   end;
-  RunSteps(Controller, StepMicrosoftReadFeatures, StepMicrosoftFilterEnable, Reply);
+  { The Microsoft extension's commands may fail: only a reset or the
+    controller going away ends the open here. }
+  if not RunSteps(Controller, StepMicrosoftReadFeatures, StepMicrosoftFilterEnable, Reply) then
+  begin
+    FreeKernelMemory(Reply);
+    Exit;
+  end;
+  SetSetupMessage(Controller, 'powering on');
   if not RunSteps(Controller, StepPowerWriteSspMode, StepPowerEir, Reply) then
   begin
-    SetControllerText(Controller^.Message, 'the controller could not be powered on');
     FreeKernelMemory(Reply);
     Exit;
   end;

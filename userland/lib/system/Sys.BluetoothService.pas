@@ -319,7 +319,13 @@ begin
   if State.Present = 0 then
     Exit('no Bluetooth adapter');
   case State.Setup of
-    BluetoothSetupFirmware: Exit('starting (loading the firmware)');
+    { Being set up (the firmware, then the controller's
+      initialization): the kernel's text says which part. }
+    BluetoothSetupFirmware:
+      if State.Message[0] = #0 then
+        Exit('starting')
+      else
+        Exit(StrPas(@State.Message[0]));
     BluetoothSetupFailed: Exit('not working: ' + StrPas(@State.Message[0]));
     BluetoothSetupNone: Exit('not ready');
   end;
