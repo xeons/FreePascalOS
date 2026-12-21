@@ -462,6 +462,12 @@ begin
   Result := SendCommand(@Device^.Transport, Group, Command, @Buffer[0], Length);
 end;
 
+{ A command without a payload. }
+function SendWithoutData(Device: PIntelDevice; Group, Command: Byte): Boolean;
+begin
+  Result := SendCommand(@Device^.Transport, Group, Command, nil, 0);
+end;
+
 { The command's answer is a status word: 0 (or ADD_STA_SUCCESS 1) is
   success for the ones that have one. }
 function StatusOf(Device: PIntelDevice): LongWord;
@@ -605,13 +611,12 @@ end;
   SHARED_MEM_CFG). }
 procedure ReadSharedMemory(Device: PIntelDevice);
 var
-  Buffer: TCommandBuffer;
   Sent: Boolean;
 begin
   if HasCapability(Device^.Image^, CapabilityExtendSharedMemory) then
-    Sent := Send(Device, GroupSystem, CommandSharedMemoryConfig, Buffer, 0)
+    Sent := SendWithoutData(Device, GroupSystem, CommandSharedMemoryConfig)
   else
-    Sent := Send(Device, GroupLong, CommandSharedMemoryConfigLegacy, Buffer, 0);
+    Sent := SendWithoutData(Device, GroupLong, CommandSharedMemoryConfigLegacy);
   if not Sent or not DecodeSharedMemory(@Device^.Transport.Response[0], Device^.Transport.ResponseLength,
     Device^.SharedMemory) then
     Report(Device, 'the shared memory configuration (SHARED_MEM_CFG) was not read');
@@ -1958,7 +1963,7 @@ begin
         { iwl_mvm_recalc_multicast: no filter for a station not
           associated, then ECHO_CMD. }
         LogLeave(Device, LeaveStepName(Step), nil, 0);
-        Send(Device, GroupLong, CommandEcho, Buffer, 0);
+        SendWithoutData(Device, GroupLong, CommandEcho);
       end;
     LeaveScanConfig:
       begin
@@ -2232,7 +2237,7 @@ begin
     Count := 0;
   Send(Device, GroupLong, CommandMulticastFilter, Buffer,
     EncodeMulticastFilter(@Buffer[0], Device^.Bssid, PassAll, @Addresses[0, 0], Count));
-  Send(Device, GroupLong, CommandEcho, Buffer, 0);
+  SendWithoutData(Device, GroupLong, CommandEcho);
 end;
 
 procedure IntelSetMulticastFilter(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);

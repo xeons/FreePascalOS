@@ -393,7 +393,7 @@ function EncodeCdclkControl(const Choice: TCdclkChoice; Pipe: LongInt): LongWord
 var
   Divider: LongWord;
 begin
-  { cdclk = vco / 2 / {1, 1.5, 2, 4}: 2 x the divider, rounded. }
+  (* cdclk = vco / 2 / {1, 1.5, 2, 4}: 2 x the divider, rounded. *)
   Divider := (Choice.Vco + Choice.Cdclk div 2) div Choice.Cdclk;
   case Divider of
     3: Result := 1 shl 22;

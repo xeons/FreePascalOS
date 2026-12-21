@@ -126,8 +126,8 @@ var
   Attempt: Integer;
   Held: Boolean;
 begin
-  if not ArchPriorityRegisterMayBeStale then
-    Exit;
+  { A per-architecture constant: the test is compiled in or out. }
+  {$if ArchPriorityRegisterMayBeStale}
   Vector := ClaimTestVector;
   CheckStrictOnly(Vector <> 0, 'no free vector for the held interrupt test');
   if Vector = 0 then
@@ -148,6 +148,7 @@ begin
   UnregisterInterruptHandler(Vector);
   if Held then
     ReportPassed('held interrupts (an interrupt the masking register let in below the level runs once the level drops)');
+  {$endif}
 end;
 
 end.
