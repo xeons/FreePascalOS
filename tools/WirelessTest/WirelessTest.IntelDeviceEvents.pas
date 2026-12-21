@@ -164,9 +164,39 @@ begin
   Dispose(Scan);
 end;
 
+{ A padded QoS data MPDU (26-byte header, 2 pad bytes, 10 bytes of body):
+  the descriptor's length counts the padding. }
+procedure TestHeaderPadding;
+var
+  Frame: array[0..63] of Byte;
+  Output: array[0..63] of Byte;
+  Index, Length: Integer;
+begin
+  FillChar(Frame, SizeOf(Frame), 0);
+  FillChar(Output, SizeOf(Output), $EE);
+  Frame[0] := $88; { QoS data }
+  Frame[1] := $02; { from DS }
+  for Index := 2 to 25 do
+    Frame[Index] := Index;
+  Frame[26] := $FF;
+  Frame[27] := $FF;
+  for Index := 0 to 9 do
+    Frame[28 + Index] := $40 + Index;
+  Length := RemoveHeaderPadding(@Frame[0], 38, @Output[0]);
+  Check(Length = 36, 'a padded MPDU is 2 bytes shorter than the descriptor says (iwl_mvm_create_skb len -= 2), got ' +
+    IntToStr(Length));
+  Check((CompareByte(Output[0], Frame[0], 26) = 0) and (Output[26] = $40) and (Output[35] = $49),
+    'the padding goes; the header and the body are kept, nothing after the body');
+  Check(Output[36] = $EE, 'nothing is written past the frame');
+  Frame[0] := $08; { data, no QoS: 24-byte header }
+  Check(RemoveHeaderPadding(@Frame[0], 36, @Output[0]) = 34, 'a non-QoS padded MPDU loses 2 bytes too');
+  Check(RemoveHeaderPadding(@Frame[0], 25, @Output[0]) = -1, 'too short for the header and the padding');
+end;
+
 procedure TestIntelDeviceEvents;
 begin
   TestQueueSizes;
+  TestHeaderPadding;
   TestDecisions;
   TestRates;
   TestPowerEnvelope;

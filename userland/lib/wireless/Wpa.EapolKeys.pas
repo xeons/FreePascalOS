@@ -239,6 +239,14 @@ var
   Difference: Byte;
 begin
   Result := False;
+  { Over the EAPOL frame its header's length gives: bytes after it (a
+    driver's padding) are not the authenticator's (wpa_supplicant cuts
+    them off too). }
+  if Length < 4 then
+    Exit;
+  if ReadBigWord(Frame + 2) + 4 > Length then
+    Exit;
+  Length := ReadBigWord(Frame + 2) + 4;
   if (Length > MaximumEapolBytes) or (Length < OffsetKeyData + MicLengthOf(Ptk) - 16) then
     Exit;
   Move(Frame^, Copy[0], Length);
