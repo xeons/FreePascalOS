@@ -245,12 +245,23 @@ begin
   NoteNetworkChange;
 end;
 
-procedure LoseConnection(Device: PWirelessDevice; Reason: Word; Flags: LongWord); forward;
+procedure LoseConnection(Device: PWirelessDevice; Reason: Word; Flags: LongWord; SendDeauthentication: Boolean); forward;
 
-procedure DisconnectDevice(Device: PWirelessDevice; Reason: Word);
+{ ieee80211_set_disassoc with tx: the driver told, then our
+  deauthentication to the access point (Reason). Joined phases only. }
+procedure Deauthenticate(Device: PWirelessDevice; Reason: Word);
 var
   Frame: array[0..63] of Byte;
   Length: Integer;
+begin
+  StartDisassociation(Device, True);
+  Length := BuildLeaveFrame(@Frame[0], FrameDeauthentication, Device^.Current.Bssid, Device^.Address, Reason,
+    NextSequence(Device));
+  TransmitRobust(Device, @Frame[0], Length);
+end;
+
+procedure DisconnectDevice(Device: PWirelessDevice; Reason: Word);
+var
   Event: TWirelessEventHeader;
   WasJoined: Boolean;
 begin
@@ -259,10 +270,7 @@ begin
   WasJoined := Device^.Phase in [PhaseAssociated, PhaseConnected];
   if WasJoined then
   begin
-    StartDisassociation(Device, True);
-    Length := BuildLeaveFrame(@Frame[0], FrameDeauthentication, Device^.Current.Bssid, Device^.Address, Reason,
-      NextSequence(Device));
-    TransmitRobust(Device, @Frame[0], Length);
+    Deauthenticate(Device, Reason);
     Say(Device, 'left ');
     SaySsid(Device^.Current);
     SayEnd;
@@ -657,7 +665,9 @@ begin
   Result := SelectBss(Device^.Table^, Criteria, UptimeMilliseconds);
 end;
 
-procedure RoamTo(Device: PWirelessDevice; Entry: PBssEntry; Why: LongWord);
+{ Disassociated: the association already ended with our frame
+  (Deauthenticate). }
+procedure RoamTo(Device: PWirelessDevice; Entry: PBssEntry; Why: LongWord; Disassociated: Boolean = False);
 var
   Event: TWirelessEventHeader;
   Candidate: TBssEntry;
@@ -687,7 +697,7 @@ begin
   Event.Frequency := Candidate.Frequency;
   Event.SignalDbm := Candidate.SignalDbm;
   Event.Flags := Why;
-  ResetConnection(Device);
+  ResetConnection(Device, Disassociated);
   Inc(Device^.Roams);
   Post(Device, Event, nil, 0);
   Device^.PreviousBssid := Previous;
@@ -697,10 +707,17 @@ begin
   JoinBss(Device, Entry, WasJoined and (Why = WirelessRoamOnSignal));
 end;
 
-procedure LoseConnection(Device: PWirelessDevice; Reason: Word; Flags: LongWord);
+{ SendDeauthentication: as mac80211 ends a connection the driver reports lost
+  (ieee80211_connection_loss: __ieee80211_disconnect, a deauthentication
+  with reason 4, DISASSOC_DUE_TO_INACTIVITY, sent before the station
+  goes). Not for the access point's own deauthentication or
+  disassociation, nor for a loss the layer finds itself (mac80211's
+  probing ends with ieee80211_sta_connection_lost without a frame). }
+procedure LoseConnection(Device: PWirelessDevice; Reason: Word; Flags: LongWord; SendDeauthentication: Boolean);
 var
   Event: TWirelessEventHeader;
   Candidate: PBssEntry;
+  Disassociated: Boolean;
 begin
   Say(Device, 'connection to ');
   SayBssid(Device^.Current.Bssid);
@@ -712,20 +729,28 @@ begin
     DebugWriteDecimal(Reason);
   end;
   SayEnd;
+  Disassociated := SendDeauthentication and (Device^.Phase in [PhaseAssociated, PhaseConnected]);
+  if Disassociated then
+  begin
+    Deauthenticate(Device, Reason);
+    Say(Device, 'deauthenticated, reason ');
+    DebugWriteDecimal(Reason);
+    SayEnd;
+  end;
   if ((Flags and WirelessDisconnectBeaconLoss) <> 0) and Device^.HasTarget and
     ((Device^.Options and WirelessOptionRoaming) <> 0) and ((Device^.Target.Flags and WirelessConnectNoRoaming) = 0) then
   begin
     Candidate := FindRoamCandidate(Device);
     if (Candidate <> nil) and (UptimeMilliseconds < Candidate^.LastSeen + 30000) then
     begin
-      RoamTo(Device, Candidate, WirelessRoamOnBeaconLoss);
+      RoamTo(Device, Candidate, WirelessRoamOnBeaconLoss, Disassociated);
       Exit;
     end;
   end;
   Event := NewEvent(Device, WirelessEventDisconnected);
   Event.Status := Reason;
   Event.Flags := Flags;
-  ResetConnection(Device);
+  ResetConnection(Device, Disassociated);
   Device^.HasTarget := False;
   Post(Device, Event, nil, 0);
   NoteNetworkChange;
@@ -953,7 +978,7 @@ begin
     Exit;
   Reason := Bytes[Offset] or (Word(Bytes[Offset + 1]) shl 8);
   if Device^.Phase in [PhaseAssociated, PhaseConnected] then
-    LoseConnection(Device, Reason, 0)
+    LoseConnection(Device, Reason, 0, False)
   else
     FailConnect(Device, Reason, WirelessFailedAuthentication, 'the access point sent us away');
 end;
@@ -1131,7 +1156,7 @@ begin
     Say(Device, 'the adapter failed; the connection ends');
     SayEnd;
     if Device^.Phase in [PhaseAssociated, PhaseConnected] then
-      LoseConnection(Device, ReasonUnspecified, 0)
+      LoseConnection(Device, ReasonUnspecified, 0, False)
     else if Device^.Phase <> PhaseIdle then
       FailConnect(Device, 0, WirelessFailedAdapter, 'the adapter failed');
     Device^.ScanRunning := False;
@@ -1164,7 +1189,9 @@ begin
     if Device^.Phase in [PhaseAssociated, PhaseConnected] then
     begin
       Inc(Device^.BeaconsLost);
-      LoseConnection(Device, ReasonInactivity, WirelessDisconnectBeaconLoss);
+      { The driver's report (ieee80211_connection_loss): with our
+        deauthentication. }
+      LoseConnection(Device, ReasonInactivity, WirelessDisconnectBeaconLoss, True);
     end;
   if (Pending and PendingRegulatoryHint) <> 0 then
   begin
@@ -1251,7 +1278,10 @@ begin
           if Now > Device^.LastBeacon + Silence then
           begin
             Inc(Device^.BeaconsLost);
-            LoseConnection(Device, ReasonInactivity, WirelessDisconnectBeaconLoss);
+            { Found by the layer (mac80211's own beacon and probe
+              monitoring: no frame, ieee80211_sta_connection_lost with
+              tx false). }
+            LoseConnection(Device, ReasonInactivity, WirelessDisconnectBeaconLoss, False);
             Exit;
           end;
         end;

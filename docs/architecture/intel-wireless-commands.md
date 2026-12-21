@@ -326,8 +326,19 @@ and the join that follows each ending (join, fail, join, fail, join).
 TXPATH_FLUSH, its answer and SEC_KEY REMOVE are checked against
 iwlwifi's layouts in `WirelessTest.IntelCommandLayouts`.
 
-Not done: mac80211 sends a deauthentication when the connection is lost
-(beacon loss, `ieee80211_sta_connection_lost`), but the layer does not.
+Connection loss: when the driver reports it (`WirelessConnectionLost`:
+Intel's missed beacons, or a session protection that ended with no
+beacon heard; MediaTek's beacon loss), the layer ends the connection as
+mac80211's `ieee80211_connection_loss` / `__ieee80211_disconnect` does.
+It sends a deauthentication with reason 4 (DISASSOC_DUE_TO_INACTIVITY),
+so the leave runs with the frame (power save off, TXPATH_FLUSH, the
+frame, the wait, ...), also before a roam on beacon loss. A loss the
+layer finds itself (no beacons, for a driver that does not report them)
+ends without a frame, as mac80211's own probing does
+(`ieee80211_sta_connection_lost` with tx false). So does the access
+point's deauthentication or disassociation. `WirelessTest.IntelLeaveSequence`
+has the lost connection as its own case.
+
 The legacy (non-MLD) leave is unchanged.
 
 ### The refused command 0xAC

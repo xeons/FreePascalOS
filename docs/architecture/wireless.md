@@ -242,7 +242,10 @@ runs the handshake again, SAE included). When the beacons stop (3 s,
 or ten beacon intervals; the Intel firmware reports it itself) the best
 other access point heard in the last 30 s is joined, else the
 connection is lost (`WirelessDisconnectBeaconLoss`) and the service
-joins again later. The address is kept: the network service sees the
+joins again later. When the driver reported the loss, a deauthentication
+with reason 4 goes to the old access point first, as mac80211's
+`ieee80211_connection_loss` sends it; a loss the layer found itself ends
+without one, as mac80211's own probing does. The address is kept: the network service sees the
 link go down and up on the same network.
 
 **Scans** (`Wireless.Scanning`): the channels the adapter's NVM allows

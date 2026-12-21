@@ -249,9 +249,29 @@ begin
     StationRemove, LinkDeactivated, PowerTable, LinkRemoved, LinkAdded, PhyRemove], Plan);
   CheckRejoin('the user disconnects', Plan);
 
-  { The access point deauthenticates us, or the connection is lost: no
-    frame of ours, so no wait; the session protection, still on, goes
-    as the station leaves ASSOC (ASSOC to AUTH). }
+  { The firmware reports the connection lost (missed beacons, or the
+    session protection ended with no beacon: iwl_mvm_connection_loss,
+    ieee80211_connection_loss). mac80211's __ieee80211_disconnect ends
+    it as a disconnect of ours: ieee80211_set_disassoc with tx, a
+    deauthentication with reason 4 (DISASSOC_DUE_TO_INACTIVITY). So the
+    same order as the user's disconnect: power save off, TXPATH_FLUSH,
+    the frame, the wait, AUTHORIZED to ASSOC, the rest. }
+  State := Associated(True);
+  State.PowerManagement := True;
+  State.Deauthenticating := True;
+  State.BlockAckSessions := 1;
+  State.PairwiseKeys := 1;
+  State.GroupKeys := 1;
+  CheckLeave('the connection is lost (missed beacons)', State, [PowerTable, BeaconAbort, Flush, Frame, WaitQueues,
+    RateScaling, BeaconFilterOff, MacUnassociated, StatisticsOff, Echo, ScanConfig, LinkUnassociated,
+    MacUnassociated, PowerTable, BaidRemove, PairwiseKey, Flush, WaitQueues, QueueData, QueueManagement, GroupKey,
+    StationRemove, LinkDeactivated, PowerTable, LinkRemoved, LinkAdded, PhyRemove], Plan);
+  CheckRejoin('the connection is lost (missed beacons)', Plan);
+
+  { The access point deauthenticates or disassociates us: no frame of
+    ours (ieee80211_rx_mgmt_deauth: ieee80211_set_disassoc without tx),
+    so no wait; the session protection, still on, goes as the station
+    leaves ASSOC (ASSOC to AUTH). }
   State := Associated(True);
   State.SessionProtected := True;
   State.PairwiseKeys := 1;
