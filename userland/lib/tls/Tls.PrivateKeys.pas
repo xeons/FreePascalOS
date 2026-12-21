@@ -95,9 +95,9 @@ begin
   end;
 end;
 
-{ ECPrivateKey ::= SEQUENCE { version 1, privateKey OCTET STRING,
+(* ECPrivateKey ::= SEQUENCE { version 1, privateKey OCTET STRING,
   [0] parameters OPTIONAL, [1] publicKey OPTIONAL }. HaveCurve: the
-  curve is known already (PKCS #8). }
+  curve is known already (PKCS #8). *)
 function ReadEcPrivateKey(Data: PByte; Length: PtrUInt; HaveCurve: Boolean; var Key: TTlsPrivateKey): Boolean;
 var
   Reader, Inner, Parameters: TAsn1Reader;
@@ -153,7 +153,7 @@ begin
   if Value = 1 then
     { SEC 1 directly. }
     Exit(ReadEcPrivateKey(Der, Length, False, Key));
-  { PKCS #8: version 0, AlgorithmIdentifier { ecPublicKey, curve }, OCTET STRING. }
+  (* PKCS #8: version 0, AlgorithmIdentifier { ecPublicKey, curve }, OCTET STRING. *)
   if (Value <> 0) or not ReadAsn1Expected(Inner, Asn1Sequence, AlgorithmElement) then
     Exit;
   OpenAsn1Element(Algorithm, AlgorithmElement);

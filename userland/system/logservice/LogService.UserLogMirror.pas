@@ -16,7 +16,7 @@
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
 
-{
+(*
   Every record the system's log service keeps, but the kernel's own
   lines, also goes to the kernel's user log (/dev/userlog, Io.UserLog) as
   a line of text:
@@ -30,7 +30,7 @@
   and can be read on another machine next to the kernel's log. The
   kernel's lines are in boot-N.log already. Only the system's service
   (the default port) does this, not a second one run for tests.
-}
+*)
 unit LogService.UserLogMirror;
 
 {$mode objfpc}

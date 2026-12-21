@@ -249,7 +249,7 @@ procedure TBrowserSidebar.NodeActivated(Sender: TTreeView; Node: TTreeNode);
 var
   Index: PtrInt;
 begin
-  Index := PtrInt(Node.Data) - 1;
+  Index := PtrInt(PtrUInt(Node.Data)) - 1;
   if (Index >= 0) and (Index <= High(FUrls)) and Assigned(FOnOpen) then
     FOnOpen(FUrls[Index], LinkInView);
 end;

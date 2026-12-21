@@ -232,6 +232,7 @@ begin
   Size := Length(Bytes);
   for Index := 0 to High(Fields) do
     Inc(Size, 4 + Length(Fields[Index]));
+  Result := nil;
   SetLength(Result, Size);
   Position := 0;
   for Index := 0 to High(Fields) do

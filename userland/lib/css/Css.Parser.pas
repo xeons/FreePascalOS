@@ -728,8 +728,8 @@ begin
   Result := False;
 end;
 
-{ @page's size: <length>{1,2} | auto | [<page-size> || portrait | landscape];
-  its lowercase text, or '' when invalid. }
+(* @page's size: <length>{1,2} | auto | [<page-size> || portrait | landscape];
+  its lowercase text, or '' when invalid. *)
 function ParsePageSize(Value: TCssTokenCursor): string;
 const
   PageSizes: array[0..9] of string = ('a5', 'a4', 'a3', 'b5', 'b4', 'jis-b5', 'jis-b4', 'letter', 'legal',
@@ -810,7 +810,7 @@ begin
   end;
 end;
 
-{ @position-try <dashed-ident> { declarations } }
+(* @position-try <dashed-ident> { declarations } *)
 function ParsePositionTry(Prelude, Block: TCssTokenCursor): TCssPositionTryRule;
 var
   Token: PCssToken;

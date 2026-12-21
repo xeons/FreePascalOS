@@ -330,7 +330,7 @@ function ComputeSum(Argument: Pointer): LongInt;
 var
   Number: LongInt;
 begin
-  Number := LongInt(PtrInt(Argument));
+  Number := LongInt(PtrUInt(Argument));
   if HarmonicSum(Number * 7) = ExpectedSums[Number] then
     Result := 1
   else

@@ -117,8 +117,8 @@ begin
   Result := ArgbColor(Rgba.Alpha, Rgba.Red, Rgba.Green, Rgba.Blue);
 end;
 
-{ drop-shadow(<color>? <length>{2,3}), the parts in either order (the
-  blur radius is twice the standard deviation). }
+(* drop-shadow(<color>? <length>{2,3}), the parts in either order (the
+  blur radius is twice the standard deviation). *)
 function DropShadowOperation(Style: TCssComputedStyle; Item: TCssValue): TFilterOperation;
 var
   Lengths: Integer;

@@ -281,6 +281,7 @@ begin
   Count := (BigNumberBitLength(Number) + 7) div 8;
   if Count = 0 then
     Count := 1;
+  Result := nil;
   SetLength(Result, Count);
   BigNumberToBytes(Number, @Result[0], Count);
 end;

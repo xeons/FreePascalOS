@@ -194,7 +194,7 @@ var
 begin
   if FList.ItemIndex < 0 then
     Exit;
-  Index := PtrInt(FList.Items[FList.ItemIndex].Data) - 1;
+  Index := PtrInt(PtrUInt(FList.Items[FList.ItemIndex].Data)) - 1;
   if (Index >= 0) and (Index <= High(FActions)) then
     if FActions[Index] = 'ask' then
       FAction.ItemIndex := 1
@@ -210,7 +210,7 @@ begin
   Row := FList.ItemIndex;
   if Row < 0 then
     Exit;
-  Index := PtrInt(FList.Items[Row].Data) - 1;
+  Index := PtrInt(PtrUInt(FList.Items[Row].Data)) - 1;
   if (Index < 0) or (Index > High(FActions)) then
     Exit;
   FActions[Index] := ActionValues[FAction.ItemIndex];

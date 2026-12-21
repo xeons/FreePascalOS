@@ -178,6 +178,7 @@ var
   Each: LongInt;
   Remainder: LongInt;
 begin
+  Result := nil;
   SetLength(Result, AlphabetSize);
   Each := JxlAnsTableSize div AlphabetSize;
   Remainder := JxlAnsTableSize mod AlphabetSize;
@@ -358,6 +359,7 @@ begin
   if Length(Distribution) > TableSize then
     RaiseBadHistogram;
   EntrySize := JxlAnsTableSize shr LogAlphabetSize;
+  Result := nil;
   SetLength(Result, TableSize);
   SingleSymbol := -1;
   Sum := 0;

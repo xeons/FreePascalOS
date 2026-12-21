@@ -79,6 +79,7 @@ const
 var
   Count: Int64;
 begin
+  Result := nil;
   SetLength(Result, Most);
   Count := SystemCall(CallListSchedulingGroups, QWord(@Result[0]), Most, 0, 0, 0, 0);
   if Count < 0 then

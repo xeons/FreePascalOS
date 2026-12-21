@@ -178,6 +178,7 @@ function ClonePlanes(const Planes: TJxlPlaneSet): TJxlPlaneSet;
 var
   Index: LongInt;
 begin
+  Result := nil;
   SetLength(Result, Length(Planes));
   for Index := 0 to High(Planes) do
     Result[Index] := Planes[Index].Clone;

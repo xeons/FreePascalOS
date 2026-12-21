@@ -316,7 +316,7 @@ begin
     end;
 end;
 
-{ The { async, value } object waitAsync gives. }
+(* The { async, value } object waitAsync gives. *)
 function WaitResult(R: TJsRealm; Async: Boolean; Value: TJsValue): TJsValue;
 var
   Made: TJsObject;

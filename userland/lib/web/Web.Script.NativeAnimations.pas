@@ -151,8 +151,8 @@ begin
     NumberArg(Context, Args, ArgCount, 1)));
 end;
 
-{ cssAnimations(element): [{transition, name, localTime, delay, duration,
-  iterations, direction, fill, paused, ended}] }
+(* cssAnimations(element): [{transition, name, localTime, delay, duration,
+  iterations, direction, fill, paused, ended}] *)
 function NativeCssAnimations(Context: TBindingContext; Args: PJsValueArray; ArgCount: Integer): TJsValue;
 var
   Element: TElement;

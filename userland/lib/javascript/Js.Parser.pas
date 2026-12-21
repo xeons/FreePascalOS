@@ -859,9 +859,9 @@ begin
   Result := ParseStatementListItem;
 end;
 
-{ The attributes after a module specifier (with { type: "json" }): an
+(* The attributes after a module specifier (with { type: "json" }): an
   attribute or type the host does not support is an error of loading,
-  not of the syntax. }
+  not of the syntax. *)
 procedure TJsParser.ParseImportAttributes(var Request: TJsModuleRequestEntry);
 var
   Key, Value: UnicodeString;
@@ -1240,7 +1240,7 @@ begin
           Exit;
         end;
         if FToken.Kind = tkClass then
-          { export default class {}: a declaration, ended by its brace. }
+          (* export default class {}: a declaration, ended by its brace. *)
           Expression := ParseClass(True, FToken)
         else
         begin
@@ -3051,8 +3051,8 @@ begin
     FCoverError := 0
   else if (FCoverError <> 0) and (not Defer or not (Left.Kind in [nkArray, nkObject]) or
     ((Left.Flags and NodeFlagParenthesized) <> 0)) then
-    { Deferred only while the literal may still become a pattern: not
-      inside a member access ({a = 0}.x) or parentheses. }
+    (* Deferred only while the literal may still become a pattern: not
+      inside a member access ({a = 0}.x) or parentheses. *)
     FailAt(FToken, 'Invalid shorthand property initializer');
   if FCoverError = 0 then
     FCoverError := SavedCover;

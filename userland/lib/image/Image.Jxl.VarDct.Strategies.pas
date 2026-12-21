@@ -146,6 +146,7 @@ begin
   while (1 shl StretchShift) < Stretch do
     Inc(StretchShift);
   Size := BlocksX * BlocksY * 64;
+  Result := nil;
   SetLength(Result, Size);
   Current := BlocksX * BlocksY;
   Size := BlocksX * 8;

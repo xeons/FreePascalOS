@@ -164,6 +164,7 @@ var
   Total: Integer;
 begin
   Total := 5 + Length(Data);
+  Result := nil;
   SetLength(Result, Total);
   Result[0] := Code;
   Result[1] := Identifier;
@@ -176,6 +177,7 @@ end;
 
 function BuildEapSuccessOrFailure(Code, Identifier: Byte): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 4);
   Result[0] := Code;
   Result[1] := Identifier;
@@ -185,6 +187,7 @@ end;
 
 function BuildEapolFrame(PacketType: Byte; const Body: TBytes): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 4 + Length(Body));
   Result[0] := EapolVersion;
   Result[1] := PacketType;
@@ -280,6 +283,7 @@ begin
     Flags := Flags or EapTlsFlagStart;
   if Remaining <= 0 then
   begin
+    Result := nil;
     SetLength(Result, 1);
     Result[0] := Flags;
     Exit;
@@ -397,6 +401,7 @@ end;
 
 function TextBytes(const Text: string): TBytes;
 begin
+  Result := nil;
   SetLength(Result, Length(Text));
   if Text <> '' then
     Move(Text[1], Result[0], Length(Text));
