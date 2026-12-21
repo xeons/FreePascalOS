@@ -1648,6 +1648,7 @@ every host command, notification and answer of the Intel driver, checked against
   - What the audit fixed ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
   - Not verified, or not done ([in Intel Wi-Fi command audit](architecture/intel-wireless-commands.md#intel-wi-fi-command-audit))
 - [The MLD join sequence (LINK_CONFIG)](architecture/intel-wireless-commands.md#the-mld-join-sequence-link_config)
+- [The MLD leave sequence (teardown)](architecture/intel-wireless-commands.md#the-mld-leave-sequence-teardown)
   - [The refused command 0xAC](architecture/intel-wireless-commands.md#the-refused-command-0xac)
 - [Station command values](architecture/intel-wireless-commands.md#station-command-values)
   - [When each command is sent](architecture/intel-wireless-commands.md#when-each-command-is-sent)

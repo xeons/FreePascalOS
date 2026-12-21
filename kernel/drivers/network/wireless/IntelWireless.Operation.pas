@@ -242,6 +242,28 @@ type
     HtChannel: Boolean;
     BeaconFilterOn: Boolean;
     SessionProtected: Boolean;
+    { The PHY context's channel (its removal names it, at 20 MHz, as
+      iwl_mvm_phy_ctxt_unref does). }
+    PhyFrequency: LongWord;
+    { mac80211's vif->cfg.aid and bss_conf.he_support / twt_protected:
+      set at the association and kept after it ends, until the next one
+      (the MAC_CONFIG commands in between carry them). }
+    VifAssociationId: Word;
+    VifHeSupport: Boolean;
+    VifProtectedTwt: Boolean;
+    { The keys given to the firmware (SEC_KEY), by key index: their
+      key_flags, 0 for none. Removed when the connection ends, as
+      iwlwifi removes them (IntelLeave). }
+    PairwiseKeyFlags: array[0..7] of LongWord;
+    GroupKeyFlags: array[0..7] of LongWord;
+    { A connection ending: power save off from the start
+      (ieee80211_set_disassoc), the part before the layer's frame done
+      (IntelDisassociating) and whether it sends one; the "leave:" lines
+      logged, per leave and in all. }
+    Leaving: Boolean;
+    LeaveStarted: Boolean;
+    LeaveDeauthenticating: Boolean;
+    LeaveLogLines, LeaveLogTotal: Integer;
     { SHARED_MEM_CFG's answer (IntelWireless.DeviceCommands). }
     SharedMemory: TSharedMemory;
     { CT-kill from the firmware: the radio blocked until ThermalUntil
@@ -334,6 +356,13 @@ function IntelStartScan(Context: Pointer; const Request: TWirelessScanRequest): 
 procedure IntelStopScan(Context: Pointer);
 function IntelJoin(Context: Pointer; const Join: TWirelessJoin): Boolean;
 procedure IntelLeave(Context: Pointer);
+{ The association starts to end (mac80211's ieee80211_set_disassoc, before
+  the deauthentication or disassociation frame, which the layer sends
+  when Deauthenticating): power save off, the station's queues flushed. }
+procedure IntelDisassociating(Context: Pointer; Deauthenticating: Boolean);
+{ After IntelLeave: the station MAC and its link go too
+  (iwl_mvm_mld_mac_remove_interface), for another interface mode. }
+procedure RemoveStationInterface(Device: PIntelDevice);
 { The stack's multicast addresses kept and MCAST_FILTER_CMD queued for
   the worker (iwl_mvm_prepare_multicast, iwl_mvm_configure_filter). }
 procedure IntelSetMulticastFilter(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);
@@ -655,6 +684,21 @@ begin
   Result := True;
 end;
 
+{ A fresh (or stopped) firmware has none of a connection's objects. }
+procedure ForgetConnectionState(Device: PIntelDevice);
+begin
+  FillChar(Device^.PairwiseKeyFlags, SizeOf(Device^.PairwiseKeyFlags), 0);
+  FillChar(Device^.GroupKeyFlags, SizeOf(Device^.GroupKeyFlags), 0);
+  Device^.SessionProtected := False;
+  Device^.BeaconFilterOn := False;
+  Device^.PeriodicStatistics := False;
+  Device^.Leaving := False;
+  Device^.LeaveStarted := False;
+  Device^.VifAssociationId := 0;
+  Device^.VifHeSupport := False;
+  Device^.VifProtectedTwt := False;
+end;
+
 procedure InitializeIntelDevice(Device: PIntelDevice);
 var
   Index: Integer;
@@ -754,6 +798,7 @@ begin
   Device^.ManagementQueue.Active := False;
   Device^.ScanRunning := False;
   Device^.ManagementProtection := False;
+  ForgetConnectionState(Device);
   { A fresh firmware has none of the AP/P2P stations or MACs. }
   Device^.AuxiliaryAdded := False;
   Device^.AuxiliaryQueue.Active := False;
@@ -780,6 +825,7 @@ begin
   Device^.LinkActive := False;
   Device^.StationAdded := False;
   Device^.ScanRunning := False;
+  ForgetConnectionState(Device);
   Device^.AuxiliaryAdded := False;
   Device^.AuxiliaryQueue.Active := False;
   Device^.P2pDeviceAdded := False;
@@ -1213,21 +1259,50 @@ begin
   else
     Result := Send(Device, GroupLong, CommandPhyContext, Buffer, EncodePhyContextV1(@Buffer[0], Action,
       FrequencyToChannel(Frequency), PhyBandOf(Frequency), Width, Position, Device^.TxChains, Device^.RxChains));
+  if Result and (Action <> ActionRemove) then
+    Device^.PhyFrequency := Frequency;
 end;
 
 const
-  JoinLogPerJoin = 12;
-  JoinLogMost = 240;
+  JoinLogPerJoin = 13;
+  JoinLogMost = 260;
+  LeaveLogPerLeave = 48;
+  LeaveLogMost = 480;
 
-{ One line per join command before it is sent (no I/O while the line is
-  open): what and the LINK fields the firmware checks. }
-procedure LogJoinCommand(Device: PIntelDevice; Name: PChar; const Link: TLinkParameters; HasLink: Boolean);
+{ A "join:" or "leave:" line may be written (their rate limits). }
+function TakeLogLine(Device: PIntelDevice; Leave: Boolean): Boolean;
 begin
-  if (Device^.JoinLogLines >= JoinLogPerJoin) or (Device^.JoinLogTotal >= JoinLogMost) then
+  if Leave then
+  begin
+    Result := (Device^.LeaveLogLines < LeaveLogPerLeave) and (Device^.LeaveLogTotal < LeaveLogMost);
+    if Result then
+    begin
+      Inc(Device^.LeaveLogLines);
+      Inc(Device^.LeaveLogTotal);
+    end;
+  end
+  else
+  begin
+    Result := (Device^.JoinLogLines < JoinLogPerJoin) and (Device^.JoinLogTotal < JoinLogMost);
+    if Result then
+    begin
+      Inc(Device^.JoinLogLines);
+      Inc(Device^.JoinLogTotal);
+    end;
+  end;
+end;
+
+{ One line per join or leave command before it is sent (no I/O while the
+  line is open): what and the LINK fields the firmware checks. }
+procedure LogLinkCommand(Device: PIntelDevice; Leave: Boolean; Name: PChar; const Link: TLinkParameters;
+  HasLink: Boolean);
+begin
+  if not TakeLogLine(Device, Leave) then
     Exit;
-  Inc(Device^.JoinLogLines);
-  Inc(Device^.JoinLogTotal);
-  Say(Device, 'join: ');
+  if Leave then
+    Say(Device, 'leave: ')
+  else
+    Say(Device, 'join: ');
   DebugWrite(Name);
   if HasLink then
   begin
@@ -1249,11 +1324,34 @@ begin
   SayEnd;
 end;
 
-function SendLink(Device: PIntelDevice; Name: PChar; const Link: TLinkParameters): Boolean;
+procedure LogJoinCommand(Device: PIntelDevice; Name: PChar; const Link: TLinkParameters; HasLink: Boolean);
+begin
+  LogLinkCommand(Device, False, Name, Link, HasLink);
+end;
+
+{ A "leave:" line: the step and, with a label, one value. }
+procedure LogLeave(Device: PIntelDevice; Name: PChar; Labelled: PChar; Value: LongWord);
+begin
+  if not TakeLogLine(Device, True) then
+    Exit;
+  Say(Device, 'leave: ');
+  DebugWrite(Name);
+  if Labelled <> nil then
+  begin
+    DebugWrite(' (');
+    DebugWrite(Labelled);
+    DebugWrite(' 0x');
+    DebugWriteHex(Value, 2);
+    DebugWrite(')');
+  end;
+  SayEnd;
+end;
+
+function SendLink(Device: PIntelDevice; Name: PChar; const Link: TLinkParameters; Leave: Boolean = False): Boolean;
 var
   Buffer: TCommandBuffer;
 begin
-  LogJoinCommand(Device, Name, Link, True);
+  LogLinkCommand(Device, Leave, Name, Link, True);
   Result := Send(Device, GroupMacConfiguration, CommandLinkConfig, Buffer, EncodeLinkConfig(@Buffer[0], Link));
   if Result and ((Link.ModifyMask and LinkModifyActive) <> 0) then
     Device^.LinkActive := Link.Active;
@@ -1280,7 +1378,7 @@ end;
   non-QoS ACs (ieee80211_set_wmm_default for a station interface), no
   short preamble or slot, the ACK rates of the basic rates; after it
   the access point's values. }
-procedure StationLinkSettings(Device: PIntelDevice; out Settings: TLinkSettings);
+procedure StationLinkSettingsAt(Device: PIntelDevice; Associated: Boolean; out Settings: TLinkSettings);
 var
   Ac: Integer;
 begin
@@ -1294,10 +1392,11 @@ begin
   { mac80211 sets the basic rates before the channel
     (ieee80211_prep_connection), so already for the join's links. }
   AckRates(Device^.BasicHardwareRates, Settings.CckRates, Settings.OfdmRates);
-  if not Device^.Associated then
+  if not Associated then
   begin
     { The DTIM period comes with the association
-      (ieee80211_assoc_success): dtim_interval 0 until then. }
+      (ieee80211_assoc_success): dtim_interval 0 until then (and again
+      after it, ieee80211_set_disassoc). }
     Settings.DtimPeriod := 0;
     DefaultEdca(False, False, Settings.Edca);
     Exit;
@@ -1317,6 +1416,28 @@ begin
   end;
 end;
 
+procedure StationLinkSettings(Device: PIntelDevice; out Settings: TLinkSettings);
+begin
+  StationLinkSettingsAt(Device, Device^.Associated, Settings);
+end;
+
+{ The link while mac80211 tells the disassociation: the access point's
+  ACs, beacon interval and DTIM period still, QoS off, short preamble,
+  short slot and CTS protection reset (ieee80211_reset_erp_info), and no
+  HE part (not associated). }
+procedure DisassociatingLinkSettings(Device: PIntelDevice; out Settings: TLinkSettings);
+begin
+  StationLinkSettingsAt(Device, True, Settings);
+  Settings.Qos := False;
+  Settings.ShortPreamble := False;
+  Settings.ShortSlot := False;
+  Settings.ProtectionFlags := Settings.ProtectionFlags and not LinkProtectionTgg;
+  Settings.He := False;
+  Settings.Peer := nil;
+  Settings.BssColor := 0;
+  Settings.BssColorEnabled := False;
+end;
+
 { TLC_MNG_CONFIG as iwl_mvm_rs_fw_rate_init sends it for the stage (v4,
   or the v3 struct, 4 bytes shorter before v3). Before the MLD
   interface HE would also need STA_HE_CTXT, not sent: VHT at most. }
@@ -1333,11 +1454,12 @@ begin
   if not Device^.MldApi then
     Peer.HeSupported := False;
   BuildTlc(Peer, OwnRadioOf(Device), Stage, Device^.SupportedHardwareRates, Features, Tlc);
-  if (Device^.JoinLogLines < JoinLogPerJoin) and (Device^.JoinLogTotal < JoinLogMost) then
+  if TakeLogLine(Device, Device^.Leaving) then
   begin
-    Inc(Device^.JoinLogLines);
-    Inc(Device^.JoinLogTotal);
-    Say(Device, 'join: TLC_MNG_CONFIG (width ');
+    if Device^.Leaving then
+      Say(Device, 'leave: TLC_MNG_CONFIG (width ')
+    else
+      Say(Device, 'join: TLC_MNG_CONFIG (width ');
     DebugWriteDecimal(Tlc.MaximumWidth);
     DebugWrite(', mode ');
     DebugWriteDecimal(Tlc.Mode);
@@ -1382,8 +1504,9 @@ var
   Buffer: TCommandBuffer;
   Power: TMacPowerValues;
 begin
-  BuildMacPower(Device^.PowerSaveAllowed, Device^.Authorized and Device^.PowerSave, False, Device^.DtimPeriod,
-    Device^.BeaconInterval, Power);
+  { vif->cfg.ps: off from the start of a disassociation. }
+  BuildMacPower(Device^.PowerSaveAllowed, Device^.Authorized and Device^.PowerSave and not Device^.Leaving, False,
+    Device^.DtimPeriod, Device^.BeaconInterval, Power);
   Send(Device, GroupLong, CommandMacPowerTable, Buffer, EncodeMacPower(@Buffer[0], Power));
 end;
 
@@ -1393,7 +1516,7 @@ var
   Buffer: TCommandBuffer;
 begin
   if Send(Device, GroupLong, CommandBeaconFiltering, Buffer, EncodeBeaconFiltering(@Buffer[0], Enable,
-    Device^.Authorized and Device^.PowerSave)) then
+    Device^.Authorized and Device^.PowerSave and not Device^.Leaving)) then
     Device^.BeaconFilterOn := Enable;
 end;
 
@@ -1417,6 +1540,8 @@ begin
   Device^.AmsduSize := 0;
   Device^.KeyOffsetsUsed := 0;
   Device^.JoinLogLines := 0;
+  Device^.Leaving := False;
+  Device^.LeaveStarted := False;
 end;
 
 procedure FinishJoin(Device: PIntelDevice; const Join: TWirelessJoin);
@@ -1441,18 +1566,38 @@ end;
 
 { MAC_CONFIG for the station: the BSS station's type, or the P2P
   client's (IntelWireless.AccessPoint's SetMode). }
-function StationMacConfig(Device: PIntelDevice; Buffer: PByte; Action: LongWord; Associated: Boolean;
-  AssociationId: Word; HighEfficiency: Boolean): Integer;
+function StationMacConfigFor(Device: PIntelDevice; Buffer: PByte; Action: LongWord; Associated: Boolean;
+  AssociationId: Word; HighEfficiency: Boolean; const Peer: TPeerCapabilities): Integer;
 var
   Features: TStationFeatures;
 begin
   StationFeaturesOf(Device, Features);
   if Device^.StationMacType = 0 then
     Result := EncodeMacConfig(Buffer, Action, Device^.Address, Associated, AssociationId, HighEfficiency,
-      not Associated, MacDataPolicy(Device^.Peer, Associated, Device^.Authorized, Features))
+      not Associated, MacDataPolicy(Peer, Associated, Device^.Authorized, Features))
   else
     Result := EncodeMacConfigTyped(Buffer, OurMacId, Action, Device^.StationMacType, Device^.Address,
       StationFilterFlags(Associated), HighEfficiency, False, Associated, AssociationId, False);
+end;
+
+function StationMacConfig(Device: PIntelDevice; Buffer: PByte; Action: LongWord; Associated: Boolean;
+  AssociationId: Word; HighEfficiency: Boolean): Integer;
+begin
+  Result := StationMacConfigFor(Device, Buffer, Action, Associated, AssociationId, HighEfficiency, Device^.Peer);
+end;
+
+{ MAC_CONFIG MODIFY not associated as iwl_mvm_mld_mac_ctxt_cmd_sta builds
+  it from the vif: the aid, he_support and protected TWT mac80211 keeps
+  from the last association (none before the first). }
+function UnassociatedMacConfig(Device: PIntelDevice; Buffer: PByte): Integer;
+var
+  Peer: TPeerCapabilities;
+begin
+  FillChar(Peer, SizeOf(Peer), 0);
+  Peer.HeSupported := Device^.VifHeSupport;
+  Peer.ProtectedTwt := Device^.VifProtectedTwt;
+  Result := StationMacConfigFor(Device, Buffer, ActionModify, False, Device^.VifAssociationId, Device^.VifHeSupport,
+    Peer);
 end;
 
 { iwl_mvm_send_ap_tx_power_constraint_cmd for the station's link: on
@@ -1576,6 +1721,17 @@ begin
           SendTxPowerConstraints(Device, Join);
           SendMacPower(Device);
         end;
+      JoinMacModify:
+        begin
+          { ieee80211_prep_connection: BSS_CHANGED_BSSID | BASIC_RATES |
+            BEACON_INT after the channel; iwl_mvm_mld_link_info_changed_
+            station has no link change before the association and sends
+            the MAC (iwl_mvm_mld_mac_ctxt_changed). }
+          LogJoinCommand(Device, JoinStepName(Step), Link, False);
+          if not Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, UnassociatedMacConfig(Device,
+            @Buffer[0])) then
+            Exit;
+        end;
       JoinStationAdd:
         begin
           LogJoinCommand(Device, JoinStepName(Step), Link, False);
@@ -1601,67 +1757,438 @@ begin
   Result := True;
 end;
 
+{ --- Leaving ----------------------------------------------------------------- }
+
+const
+  { IWL_FLUSH_WAIT_MS (iwl_trans_pcie_wait_txq_empty). }
+  QueueDrainMilliseconds = 2000;
+
+{ TXPATH_FLUSH for the access point's station, every TID
+  (iwl_mvm_flush_sta_tids, 0xffff); with a TXPATH_FLUSH notification
+  version the answer gives each flushed queue's read pointer, taken as
+  iwl_mvm_tx_reclaim takes it. }
+procedure FlushStationQueues(Device: PIntelDevice);
+var
+  Buffer: TCommandBuffer;
+  StationId, Tid, QueueNumber, ReadAfter: Word;
+  Count, Index: Integer;
+begin
+  if not Send(Device, GroupLong, CommandTransmitPathFlush, Buffer, EncodeTransmitPathFlush(@Buffer[0],
+    AccessPointStationId, $FFFF)) then
+  begin
+    Report(Device, 'TXPATH_FLUSH failed');
+    Exit;
+  end;
+  if NotificationVersion(Device^.Image^, GroupLong, CommandTransmitPathFlush, 0) = 0 then
+    Exit;
+  if not DecodeTransmitPathFlush(@Device^.Transport.Response[0], Device^.Transport.ResponseLength, StationId,
+    Count) or (StationId <> AccessPointStationId) then
+  begin
+    Report(Device, 'TXPATH_FLUSH: an answer of another size or station');
+    Exit;
+  end;
+  for Index := 0 to Count - 1 do
+    if TransmitPathFlushQueue(@Device^.Transport.Response[0], Index, Tid, QueueNumber, ReadAfter) then
+    begin
+      if Device^.DataQueue.Active and (QueueNumber = Device^.DataQueue.Id) then
+        ReclaimQueue(@Device^.DataQueue, ReadAfter)
+      else if Device^.ManagementQueue.Active and (QueueNumber = Device^.ManagementQueue.Id) then
+        ReclaimQueue(@Device^.ManagementQueue, ReadAfter);
+    end;
+end;
+
+function QueueDrained(Queue: PTransmitQueue): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Queue^.Lock);
+  Result := not Queue^.Active or (Queue^.ReadPointer = Queue^.WritePointer);
+  ReleaseSpinLock(Queue^.Lock, PreviousLevel);
+end;
+
+{ iwl_mvm_wait_sta_queues_empty / iwl_trans_wait_txq_empty: the
+  station's queues until the firmware has sent (or dropped) what they
+  hold, 2 s at most. Passive level. }
+procedure WaitStationQueuesEmpty(Device: PIntelDevice);
+var
+  Deadline: QWord;
+begin
+  Deadline := UptimeMilliseconds + QueueDrainMilliseconds;
+  while not (QueueDrained(@Device^.DataQueue) and QueueDrained(@Device^.ManagementQueue)) do
+  begin
+    if (UptimeMilliseconds >= Deadline) or not Device^.Running or Device^.Transport.FirmwareError then
+    begin
+      Report(Device, 'leave: the station''s queues did not drain');
+      Exit;
+    end;
+    SleepMilliseconds(1);
+  end;
+end;
+
+{ The connection's state as PlanStationLeave takes it. }
+procedure LeaveStateOf(Device: PIntelDevice; Deauthenticating: Boolean; out State: TLeaveState);
+var
+  Index: Integer;
+begin
+  FillChar(State, SizeOf(State), 0);
+  State.Associated := Device^.Associated;
+  State.Authorized := Device^.Authorized;
+  State.PowerManagement := Device^.Authorized and Device^.PowerSave;
+  State.BeaconFilter := Device^.BeaconFilterOn;
+  State.SessionProtected := Device^.SessionProtected;
+  State.Deauthenticating := Deauthenticating;
+  State.StationAdded := Device^.StationAdded;
+  State.DataQueue := Device^.DataQueue.Active;
+  State.ManagementQueue := Device^.ManagementQueue.Active;
+  State.MacAdded := Device^.MacAdded;
+  State.LinkAdded := Device^.LinkAdded;
+  State.LinkActive := Device^.LinkActive;
+  State.PhyAdded := Device^.PhyAdded;
+  State.ScanConfig := HasCapability(Device^.Image^, CapabilityUmacScan);
+  for Index := 0 to 7 do
+  begin
+    if Device^.TidBaid[Index] >= 0 then
+      Inc(State.BlockAckSessions);
+    if Device^.PairwiseKeyFlags[Index] <> 0 then
+      Inc(State.PairwiseKeys);
+    if Device^.GroupKeyFlags[Index] <> 0 then
+      Inc(State.GroupKeys);
+  end;
+end;
+
+{ The next key of Flags (a key index, its flags cleared), False when none
+  is left. }
+function TakeKey(var Flags: array of LongWord; out KeyIndex: Integer; out KeyFlags: LongWord): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Flags) do
+    if Flags[Index] <> 0 then
+    begin
+      KeyIndex := Index;
+      KeyFlags := Flags[Index];
+      Flags[Index] := 0;
+      Exit(True);
+    end;
+  KeyIndex := 0;
+  KeyFlags := 0;
+  Result := False;
+end;
+
+procedure RemoveKey(Device: PIntelDevice; Step: TLeaveStep; KeyIndex: Integer; KeyFlags: LongWord);
+var
+  Buffer: TCommandBuffer;
+begin
+  LogLeave(Device, LeaveStepName(Step), 'key index', KeyIndex);
+  Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKeyRemove(@Buffer[0],
+    1 shl AccessPointStationId, KeyIndex, KeyFlags));
+end;
+
+{ One step of the plan (IntelWireless.LinkSequence). Each command's line
+  is written before it is sent. }
+procedure RunLeaveStep(Device: PIntelDevice; Step: TLeaveStep);
+var
+  Buffer: TCommandBuffer;
+  Link: TLinkParameters;
+  Settings: TLinkSettings;
+  Tid, KeyIndex: Integer;
+  KeyFlags: LongWord;
+begin
+  case Step of
+    LeaveMacPower:
+      begin
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        SendMacPower(Device);
+      end;
+    LeaveBeaconAbort:
+      begin
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        if Device^.BeaconFilterOn then
+          SendBeaconFilter(Device, True);
+      end;
+    LeaveFlush:
+      begin
+        LogLeave(Device, LeaveStepName(Step), 'TIDs', $FFFF);
+        FlushStationQueues(Device);
+      end;
+    LeaveFrame:
+      ;
+    LeaveWaitQueues:
+      begin
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        WaitStationQueuesEmpty(Device);
+      end;
+    LeaveSessionProtection:
+      { iwl_mvm_stop_session_protection: only while it is still on (its
+        end notification may have come since). }
+      if Device^.SessionProtected then
+      begin
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
+          EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
+        Device^.SessionProtected := False;
+      end;
+    LeaveRateScaling:
+      begin
+        { iwl_mvm_sta_state_authorized_to_assoc. }
+        Device^.Authorized := False;
+        SendRateScaling(Device, StationStageAssociated);
+      end;
+    LeaveBeaconFilterOff:
+      begin
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        SendBeaconFilter(Device, False);
+      end;
+    LeaveMacDisassociated:
+      begin
+        { vif->cfg.assoc is false from here. }
+        Device^.Associated := False;
+        Device^.Authorized := False;
+        LogLeave(Device, LeaveStepName(Step), 'aid', Device^.VifAssociationId);
+        Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, UnassociatedMacConfig(Device, @Buffer[0]));
+      end;
+    LeaveStatisticsOff:
+      begin
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        Send(Device, GroupSystem, CommandSystemStatistics, Buffer, EncodePeriodicStatistics(@Buffer[0], False));
+        Device^.PeriodicStatistics := False;
+      end;
+    LeaveEcho:
+      begin
+        { iwl_mvm_recalc_multicast: no filter for a station not
+          associated, then ECHO_CMD. }
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        Send(Device, GroupLong, CommandEcho, Buffer, 0);
+      end;
+    LeaveScanConfig:
+      begin
+        LogLeave(Device, LeaveStepName(Step), nil, 0);
+        Send(Device, GroupLong, CommandScanConfig, Buffer, EncodeScanConfig(@Buffer[0], Device^.TxChains,
+          Device^.RxChains));
+      end;
+    LeaveLinkDisassociated:
+      begin
+        DisassociatingLinkSettings(Device, Settings);
+        LinkDisassociated(Settings, Link);
+        SendLink(Device, LeaveStepName(Step), Link, True);
+      end;
+    LeaveBlockAck:
+      for Tid := 0 to 7 do
+        if Device^.TidBaid[Tid] >= 0 then
+        begin
+          LogLeave(Device, LeaveStepName(Step), 'TID', Tid);
+          EndBlockAckSession(Device, Tid);
+          Break;
+        end;
+    LeavePairwiseKey:
+      if TakeKey(Device^.PairwiseKeyFlags, KeyIndex, KeyFlags) then
+        RemoveKey(Device, Step, KeyIndex, KeyFlags);
+    LeaveGroupKey:
+      if TakeKey(Device^.GroupKeyFlags, KeyIndex, KeyFlags) then
+        RemoveKey(Device, Step, KeyIndex, KeyFlags);
+    LeaveQueueData:
+      begin
+        LogLeave(Device, LeaveStepName(Step), 'queue', Device^.DataQueue.Id);
+        RemoveQueue(Device, @Device^.DataQueue, DataTid);
+      end;
+    LeaveQueueManagement:
+      begin
+        LogLeave(Device, LeaveStepName(Step), 'queue', Device^.ManagementQueue.Id);
+        RemoveQueue(Device, @Device^.ManagementQueue, ManagementTid);
+      end;
+    LeaveStationRemove:
+      begin
+        LogLeave(Device, LeaveStepName(Step), 'station', AccessPointStationId);
+        Send(Device, GroupMacConfiguration, CommandStaRemove, Buffer, EncodeStaRemove(@Buffer[0],
+          AccessPointStationId));
+        Device^.StationAdded := False;
+        { ieee80211_set_disassoc after the station: the DTIM period
+          unknown again, the default ACs. }
+        Device^.DtimPeriod := 0;
+      end;
+    LeaveLinkDeactivate:
+      begin
+        StationLinkSettings(Device, Settings);
+        LinkDeactivate(Settings, Link);
+        SendLink(Device, LeaveStepName(Step), Link, True);
+        Device^.LinkActive := False;
+      end;
+    LeaveLinkRemove:
+      begin
+        LinkRemove(Link);
+        SendLink(Device, LeaveStepName(Step), Link, True);
+        Device^.LinkAdded := False;
+      end;
+    LeaveLinkAdd:
+      begin
+        StationLinkSettings(Device, Settings);
+        LinkAdd(Settings, Link);
+        if SendLink(Device, LeaveStepName(Step), Link, True) then
+          Device^.LinkAdded := True;
+      end;
+    LeavePhyRemove:
+      begin
+        LogLeave(Device, LeaveStepName(Step), 'channel', FrequencyToChannel(Device^.PhyFrequency));
+        SendPhyContext(Device, ActionRemove, Device^.PhyFrequency, 20, 0);
+        Device^.PhyAdded := False;
+      end;
+  end;
+end;
+
+procedure IntelDisassociating(Context: Pointer; Deauthenticating: Boolean);
+var
+  Device: PIntelDevice;
+  State: TLeaveState;
+  Plan: TLeavePlan;
+  Index: Integer;
+begin
+  Device := PIntelDevice(Context);
+  if not Device^.Running or not Device^.MldApi or not Device^.Associated or Device^.LeaveStarted then
+    Exit;
+  Device^.LeaveLogLines := 0;
+  LeaveStateOf(Device, Deauthenticating, State);
+  PlanStationLeave(State, Plan);
+  Device^.LeaveStarted := True;
+  Device^.LeaveDeauthenticating := Deauthenticating;
+  { vif->cfg.ps false (ieee80211_recalc_ps_vif) from here. }
+  Device^.Leaving := True;
+  for Index := 0 to Plan.Count - 1 do
+  begin
+    if Plan.Steps[Index] = LeaveFrame then
+      Break;
+    RunLeaveStep(Device, Plan.Steps[Index]);
+  end;
+end;
+
+{ The firmware as iwlwifi leaves it once mac80211 has ended the
+  connection (PlanStationLeave): the station, its queues, keys and
+  block-ack sessions gone, the link inactive and added again, the PHY
+  removed; the MAC kept. }
 procedure IntelLeave(Context: Pointer);
 var
   Device: PIntelDevice;
   Buffer: TCommandBuffer;
-  Link: TLinkParameters;
-  Settings: TLinkSettings;
+  State: TLeaveState;
+  Plan: TLeavePlan;
+  Index, First: Integer;
 begin
   Device := PIntelDevice(Context);
-  Device^.ManagementProtection := False;
-  Device^.Associated := False;
-  Device^.Authorized := False;
   if not Device^.Running then
-    Exit;
-  { Disassociated with the access point's station still there:
-    periodic statistics off (iwl_mvm_mld_vif_cfg_changed_station). }
-  if Device^.PeriodicStatistics then
   begin
-    Send(Device, GroupSystem, CommandSystemStatistics, Buffer, EncodePeriodicStatistics(@Buffer[0], False));
-    Device^.PeriodicStatistics := False;
+    Device^.ManagementProtection := False;
+    Device^.Associated := False;
+    Device^.Authorized := False;
+    Device^.Leaving := False;
+    Device^.LeaveStarted := False;
+    Exit;
   end;
-  EndBlockAckSessions(Device, Device^.StationAdded);
-  if Device^.BeaconFilterOn then
-    SendBeaconFilter(Device, False);
-  if Device^.SessionProtected then
-    Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
-      EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
-  Device^.SessionProtected := False;
-  RemoveTransmitQueues(Device);
   if not Device^.MldApi then
   begin
+    Device^.ManagementProtection := False;
+    Device^.Associated := False;
+    Device^.Authorized := False;
+    { Disassociated with the access point's station still there:
+      periodic statistics off (iwl_mvm_mld_vif_cfg_changed_station). }
+    if Device^.PeriodicStatistics then
+    begin
+      Send(Device, GroupSystem, CommandSystemStatistics, Buffer, EncodePeriodicStatistics(@Buffer[0], False));
+      Device^.PeriodicStatistics := False;
+    end;
+    EndBlockAckSessions(Device, Device^.StationAdded);
+    if Device^.BeaconFilterOn then
+      SendBeaconFilter(Device, False);
+    if Device^.SessionProtected then
+      Send(Device, GroupMacConfiguration, CommandSessionProtection, Buffer,
+        EncodeSessionProtection(@Buffer[0], ActionRemove, 0));
+    Device^.SessionProtected := False;
+    RemoveTransmitQueues(Device);
     LegacyLeave(Device);
     Device^.PairwiseKey := False;
     Exit;
   end;
-  if Device^.StationAdded then
-    Send(Device, GroupMacConfiguration, CommandStaRemove, Buffer, EncodeStaRemove(@Buffer[0], AccessPointStationId));
+  if not Device^.LeaveStarted then
+    Device^.LeaveLogLines := 0;
+  LeaveStateOf(Device, Device^.LeaveStarted and Device^.LeaveDeauthenticating, State);
+  PlanStationLeave(State, Plan);
+  { The steps before the layer's frame are IntelDisassociating's; without
+    it (an association ended with no word before) they come now. }
+  First := 0;
+  if Device^.LeaveStarted then
+    for Index := 0 to Plan.Count - 1 do
+      if Plan.Steps[Index] = LeaveFrame then
+      begin
+        First := Index + 1;
+        Break;
+      end;
+  Device^.Leaving := True;
+  Device^.LeaveStarted := True;
+  for Index := First to Plan.Count - 1 do
+    RunLeaveStep(Device, Plan.Steps[Index]);
+  Device^.ManagementProtection := False;
+  Device^.Associated := False;
+  Device^.Authorized := False;
   Device^.StationAdded := False;
+  Device^.LinkActive := False;
+  Device^.PhyAdded := False;
+  Device^.SessionProtected := False;
+  Device^.PairwiseKey := False;
+  FillChar(Device^.PairwiseKeyFlags, SizeOf(Device^.PairwiseKeyFlags), 0);
+  FillChar(Device^.GroupKeyFlags, SizeOf(Device^.GroupKeyFlags), 0);
+  FillChar(Device^.Peer, SizeOf(Device^.Peer), 0);
+  Device^.AssociationId := 0;
+  Device^.Leaving := False;
+  Device^.LeaveStarted := False;
+  Say(Device, 'left: ');
+  DebugWriteDecimal(Plan.Count - First);
+  DebugWrite(' steps, the MAC ');
+  if Device^.MacAdded then
+    DebugWrite('kept')
+  else
+    DebugWrite('absent');
+  DebugWrite(', the link ');
+  if Device^.LinkAdded then
+    DebugWrite('added again, inactive')
+  else
+    DebugWrite('absent');
+  SayEnd;
+end;
+
+{ iwl_mvm_mld_mac_remove_interface for the station: the power command,
+  the link deactivated and removed (iwl_mvm_disable_link), the MAC
+  removed. }
+procedure RemoveStationInterface(Device: PIntelDevice);
+var
+  Buffer: TCommandBuffer;
+  Link: TLinkParameters;
+  Settings: TLinkSettings;
+begin
+  if not Device^.Running or not Device^.MldApi then
+    Exit;
+  if Device^.MacAdded then
+    SendMacPower(Device);
   if Device^.LinkAdded then
   begin
     StationLinkSettings(Device, Settings);
     if Device^.LinkActive then
     begin
       LinkDeactivate(Settings, Link);
-      SendLink(Device, 'LINK_CONFIG deactivate (leaving)', Link);
-      SendMacPower(Device);
+      SendLink(Device, 'LINK_CONFIG deactivate (interface removed)', Link, True);
     end;
     LinkRemove(Link);
-    SendLink(Device, 'LINK_CONFIG remove (leaving)', Link);
+    SendLink(Device, 'LINK_CONFIG remove (interface removed)', Link, True);
   end;
   Device^.LinkAdded := False;
   Device^.LinkActive := False;
   if Device^.MacAdded then
+  begin
+    LogLeave(Device, 'MAC_CONFIG remove (interface removed)', nil, 0);
     Send(Device, GroupMacConfiguration, CommandMacConfig, Buffer, EncodeMacConfig(@Buffer[0], ActionRemove,
       Device^.Address, False, 0, False, False));
+  end;
   Device^.MacAdded := False;
   if Device^.PhyAdded then
-    SendPhyContext(Device, ActionRemove, 2412, 20, 0);
+    SendPhyContext(Device, ActionRemove, Device^.PhyFrequency, 20, 0);
   Device^.PhyAdded := False;
-  Device^.PairwiseKey := False;
-  FillChar(Device^.Peer, SizeOf(Device^.Peer), 0);
-  Device^.AssociationId := 0;
 end;
 
 { iwl_mvm_request_statistics with the system statistics command: on
@@ -1752,6 +2279,11 @@ begin
   Device^.DtimPeriod := Association.DtimPeriod;
   Device^.ManagementProtection := Association.UseManagementProtection;
   Device^.HtChannel := Association.UseHt or Association.UseHe;
+  { ieee80211_assoc_config_link and ieee80211_assoc_success: kept by the
+    vif after the connection. }
+  Device^.VifAssociationId := Association.AssociationId;
+  Device^.VifHeSupport := Device^.Peer.HeSupported;
+  Device^.VifProtectedTwt := Device^.Peer.HeSupported and Device^.Peer.ProtectedTwt;
 end;
 
 { The association's last steps, shared: the channel to what the
@@ -2022,10 +2554,22 @@ begin
     if not LegacySetKey(Device, Key) then
       Exit;
   end
-  else if not Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKey(@Buffer[0],
-    1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, Sequence,
-    (Key.Kind = 1) and Device^.ManagementProtection)) then
-    Exit;
+  else
+  begin
+    if not Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKey(@Buffer[0],
+      1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, Sequence,
+      (Key.Kind = 1) and Device^.ManagementProtection)) then
+      Exit;
+    { Kept for the removal (the same key_flags, iwl_mvm_sec_key_del). }
+    if Key.KeyIndex <= 7 then
+    begin
+      if Key.Kind = 1 then
+        Device^.PairwiseKeyFlags[Key.KeyIndex] := SecurityKeyFlags(Key.Cipher, False, Key.KeyLength,
+          Device^.ManagementProtection)
+      else
+        Device^.GroupKeyFlags[Key.KeyIndex] := SecurityKeyFlags(Key.Cipher, True, Key.KeyLength, False);
+    end;
+  end;
   if Key.Kind = 1 then
     Device^.PairwiseKey := True;
   Say(Device, 'key installed: ');
@@ -2045,7 +2589,10 @@ end;
 
 procedure IntelRemoveKeys(Context: Pointer);
 begin
-  { Removing the station (IntelLeave) removes its keys in the firmware. }
+  { The layer calls this right before IntelLeave, which removes the keys
+    where iwlwifi does: the pairwise ones as mac80211 frees the
+    station's keys, the group ones in iwl_mvm_sta_del, before
+    STA_REMOVE. }
   PIntelDevice(Context)^.PairwiseKey := False;
 end;
 

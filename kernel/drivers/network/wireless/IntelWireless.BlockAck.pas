@@ -101,6 +101,10 @@ procedure HandleBlockAckRequests(Device: PIntelDevice);
 { Ends every session (leaving, the firmware stopping); RemoveInFirmware
   sends the BAID removals too. Passive level. }
 procedure EndBlockAckSessions(Device: PIntelDevice; RemoveInFirmware: Boolean);
+{ Ends the session of one TID, its BAID removed in the firmware (mac80211
+  tearing the station's sessions down, iwl_mvm_sta_rx_agg stop). Passive
+  level. }
+procedure EndBlockAckSession(Device: PIntelDevice; Tid: Integer);
 
 implementation
 
@@ -435,6 +439,12 @@ begin
     if Taken then
       HandleRequest(Device, @Request.Bytes[0], Request.Length);
   until not Taken;
+end;
+
+procedure EndBlockAckSession(Device: PIntelDevice; Tid: Integer);
+begin
+  if (Tid >= 0) and (Tid <= 7) then
+    EndSession(Device, Tid, True);
 end;
 
 procedure EndBlockAckSessions(Device: PIntelDevice; RemoveInFirmware: Boolean);

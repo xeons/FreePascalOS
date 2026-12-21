@@ -283,7 +283,7 @@ begin
   end;
   Device^.MacAdded := False;
   if Device^.PhyAdded then
-    SendPhyContext(Device, ActionRemove, 2412, 20, 0);
+    SendPhyContext(Device, ActionRemove, Device^.PhyFrequency, 20, 0);
   Device^.PhyAdded := False;
 end;
 
