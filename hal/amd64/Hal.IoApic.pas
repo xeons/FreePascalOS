@@ -293,7 +293,7 @@ end;
 procedure SaveIoApicEntries;
 var
   Index: Integer;
-  Input: LongWord;
+  Input: Integer;
 begin
   for Index := 0 to IoApicTotal - 1 do
     for Input := 0 to IoApics[Index].InputCount - 1 do
@@ -305,7 +305,7 @@ end;
 procedure RestoreIoApicEntries;
 var
   Index: Integer;
-  Input: LongWord;
+  Input: Integer;
 begin
   for Index := 0 to IoApicTotal - 1 do
     for Input := 0 to IoApics[Index].InputCount - 1 do

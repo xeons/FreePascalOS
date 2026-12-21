@@ -86,7 +86,7 @@ const
 
 function ExFatBootChecksum(Region: PByte; BytesPerSector: LongWord): LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   for Index := 0 to 11 * BytesPerSector - 1 do
@@ -199,7 +199,8 @@ var
   Buffer: array of Byte;
   Region: array of Byte;
   Fat: array of Byte;
-  Serial, Checksum, Index: LongWord;
+  Index: Integer;
+  Serial, Checksum: LongWord;
   EntryOffset: Integer;
 
   function ClusterOffset(Number: LongWord): QWord;
@@ -209,7 +210,7 @@ var
 
   procedure Chain(First, Count: LongWord);
   var
-    Number: LongWord;
+    Number: Integer;
   begin
     for Number := First to First + Count - 1 do
       if Number = First + Count - 1 then

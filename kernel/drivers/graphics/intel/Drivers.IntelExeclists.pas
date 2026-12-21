@@ -647,7 +647,7 @@ function WriteRing(Context: PIntelHardwareContext; Commands: PLongWord; Count: L
 var
   Ring: PLongWord;
   Tail: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Ring := GgttObjectAddress(Context^.Ring);
   Tail := Context^.Tail div 4;

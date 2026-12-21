@@ -430,7 +430,8 @@ var
   Fat: PFatVolume;
   Chunk: array[0..ChunkBytes - 1] of Byte;
   EntryBytes: LongWord;
-  Cluster, InChunk, Count, Index: LongWord;
+  Index: Integer;
+  Cluster, InChunk, Count: LongWord;
   Value: LongWord;
 begin
   Result := 0;

@@ -97,9 +97,9 @@ begin
     Inc(Log2Size);
   PaddedSize := PtrUInt(1) shl Log2Size;
   SetLength(Counts, PaddedSize);
-  for Index := 0 to PaddedSize - 1 do
+  for Index := 0 to PaddedSize - 1 do { unsigned-loop: PaddedSize is a power of two }
     Counts[Index] := LongWord(LowestBit(Index + 1));
-  for Index := 0 to Size - 1 do
+  for Index := 0 to Size - 1 do { unsigned-loop: Size > 0 (checked above) }
   begin
     if QWord(Code[Index]) + Index >= Size then
       RaiseImageError(ImageErrorMalformed, 'JPEG XL: bad permutation');

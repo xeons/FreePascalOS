@@ -216,7 +216,8 @@ end;
   stable insertion sort by class; runs are short). }
 procedure ReorderMarks(var Buffer: TCodeBuffer; const Classes: array of TClassRange);
 var
-  Index, Back: LongWord;
+  Index: Integer;
+  Back: LongWord;
   Code: LongWord;
   CodeClass: Byte;
 begin

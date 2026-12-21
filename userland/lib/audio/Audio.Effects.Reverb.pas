@@ -150,7 +150,7 @@ end;
   the spread. False if out of memory. }
 function PrepareBanks(State: PReverbState; Rate, Channels: LongWord): Boolean;
 var
-  Bank: LongWord;
+  Bank: Integer;
   Spread: LongWord;
   Index: Integer;
 begin
@@ -214,7 +214,7 @@ var
   WetSame: Single;
   WetOther: Single;
   Dry: Single;
-  Frame: LongWord;
+  Frame: Integer;
   Channel: LongWord;
   Input: Single;
   Left: Single;
@@ -281,7 +281,7 @@ end;
 procedure ReverbReset(Effect: PAudioEffect);
 var
   State: PReverbState;
-  Bank: LongWord;
+  Bank: Integer;
   Index: Integer;
 begin
   State := PReverbState(Effect^.State);

@@ -274,7 +274,7 @@ end;
 
 procedure ApplyWakeEnables;
 var
-  Number: LongWord;
+  Number: Integer;
   Index: Integer;
   Enables: Word;
 begin

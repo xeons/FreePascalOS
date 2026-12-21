@@ -199,7 +199,8 @@ end;
 { Every pointer an encoder picks decodes back to its code point. }
 procedure CheckRoundTrips(Encoding: TTextEncoding; Kind: TReverseIndexKind; IndexLength: LongWord);
 var
-  Pointer, CodePoint, Failures: LongWord;
+  Pointer: Integer;
+  CodePoint, Failures: LongWord;
   Text: string;
 begin
   Failures := 0;

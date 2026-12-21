@@ -332,7 +332,7 @@ end;
 { Whether the wait is over: all signalled, or any (First its index). }
 function WaitSatisfied(Fences: PPointer; Count: LongWord; WaitAll: Boolean; out First: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := WaitAll;
   First := 0;
@@ -354,7 +354,7 @@ function WaitForFences(Fences: PPointer; Count: LongWord; WaitAll: Boolean; Dead
 var
   Waiter: TFenceWaiter;
   Callbacks: PFenceCallback;
-  Index: LongWord;
+  Index: Integer;
   Timeout: QWord;
 begin
   First := 0;

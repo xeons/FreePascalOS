@@ -129,7 +129,7 @@ end;
 procedure TestSystemUsage;
 var
   Usage: TSystemUsage;
-  Index: LongWord;
+  Index: Integer;
   Online: Boolean;
   Covered: Boolean;
   Accounted: QWord;

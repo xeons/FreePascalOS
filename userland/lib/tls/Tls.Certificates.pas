@@ -626,7 +626,7 @@ begin
   if Name.Length = 0 then
     Exit('(no common name)');
   SetLength(Result, Name.Length);
-  for Index := 0 to Name.Length - 1 do
+  for Index := 0 to Name.Length - 1 do { unsigned-loop: Name.Length > 0 (checked above) }
   begin
     Character := Name.Data[Index];
     if (Character >= 32) and (Character < 127) then

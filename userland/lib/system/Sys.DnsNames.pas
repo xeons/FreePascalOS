@@ -92,7 +92,7 @@ var
   Start: LongWord;
   LabelStart: Integer;
   LabelLength: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Cursor: Integer;
 begin
   Result := False;

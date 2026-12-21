@@ -453,7 +453,7 @@ var
   HasOverlaps: Boolean;
   Position: SizeInt;
   Index: LongInt;
-  Glyph: LongWord;
+  Glyph: Integer;
   ContourCount: LongInt;
   PointCount: LongInt;
   Contour: LongInt;
@@ -617,7 +617,7 @@ var
   Flags: LongWord;
   Advances: array of LongWord;
   Bearings: array of LongInt;
-  Glyph: LongWord;
+  Glyph: Integer;
   Builder: TByteBuilder;
 begin
   if (MetricCount = 0) or (MetricCount > GlyphCount) then

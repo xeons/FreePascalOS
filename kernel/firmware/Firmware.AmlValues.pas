@@ -169,7 +169,7 @@ end;
 
 procedure ReleasePackage(Package: PAmlPackage);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if Package = nil then
     Exit;
@@ -287,7 +287,7 @@ end;
   not copied (the copy is empty). }
 function CopyValueWithin(const Value: TAmlValue; DepthLeft: Integer): TAmlValue;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if (Value.Kind = AmlPackage) and (DepthLeft <= 0) then
     Exit(EmptyValue);
@@ -410,7 +410,7 @@ end;
 
 function ValueToBuffer(const Value: TAmlValue): TAmlValue;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   case Value.Kind of
     AmlBuffer:
@@ -452,7 +452,7 @@ function ValueToHexString(const Value: TAmlValue): TAmlValue;
 var
   Text: array[0..15] of Byte;
   Position: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Data: PByte;
 begin
   case Value.Kind of
@@ -497,7 +497,7 @@ var
   Text: array[0..23] of Byte;
   Reversed: array[0..23] of Byte;
   Count: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Number: QWord;
 begin
   if Value.Kind = AmlString then

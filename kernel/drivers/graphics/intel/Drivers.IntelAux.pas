@@ -113,7 +113,7 @@ function Transfer(Gpu: PIntelGpu; AuxChannel: LongInt; Send: PByte; SendCount: L
   ReceiveCapacity: LongWord): LongInt;
 var
   Control: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Word_: LongWord;
   Status: LongWord;
   Received: LongWord;
@@ -167,7 +167,7 @@ var
   Received: LongInt;
   Defers: LongInt;
   Errors: LongInt;
-  Index: LongWord;
+  Index: Integer;
   ReplyKind: Byte;
 begin
   Result := False;

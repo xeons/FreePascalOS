@@ -166,10 +166,10 @@ begin
     Frames := FramesLeft;
     if Frames > ChunkFrames then
       Frames := ChunkFrames;
-    for Frame := 0 to Frames - 1 do
+    for Frame := 0 to Frames - 1 do { unsigned-loop: Frames >= 1 (FramesLeft > 0) }
     begin
       Value := NextToneSample(Generator);
-      for Channel := 0 to Channels - 1 do
+      for Channel := 0 to Channels - 1 do { unsigned-loop: Channels is 1 to 8 (checked when parsed) }
         EncodeSample(Value, Kind, @Samples[(Frame * Channels + Channel) * SampleBytes]);
     end;
     Error := WriteAll(Handle, @Samples[0], Frames * Channels * SampleBytes);

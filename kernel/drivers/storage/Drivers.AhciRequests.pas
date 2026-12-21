@@ -361,7 +361,7 @@ end;
 
 function FreeSlot(Port: PAhciPort): LongInt;
 var
-  Slot: LongWord;
+  Slot: Integer;
 begin
   for Slot := 0 to Port^.SlotCount - 1 do
     if (Port^.ActiveSlots and (LongWord(1) shl Slot)) = 0 then

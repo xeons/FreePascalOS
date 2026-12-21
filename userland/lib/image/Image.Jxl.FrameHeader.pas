@@ -298,7 +298,7 @@ end;
 
 procedure ReadPasses(Reader: TJxlBitReader; var Passes: TJxlPasses);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Passes := Default(TJxlPasses);
   Passes.Count := Reader.ReadU32(JxlVal(1), JxlVal(2), JxlVal(3), JxlBitsOffset(3, 4));

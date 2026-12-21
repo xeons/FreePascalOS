@@ -166,7 +166,7 @@ end;
 { 48 kHz stereo frames into the ring; a period filled is told. }
 procedure WriteFrames(Context: Pointer; Frames: PSmallInt; Count: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
   Position: LongWord;
   Target: PSmallInt;
   Value: LongInt;

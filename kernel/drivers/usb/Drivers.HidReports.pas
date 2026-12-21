@@ -481,7 +481,7 @@ end;
 procedure AddInputItem(var Table: TReportTable; const Globals: TGlobals; const Locals: TLocals; Flags: LongWord);
 var
   Report: PReportFields;
-  Index: LongWord;
+  Index: Integer;
   Usage: LongWord;
   Field: THidField;
   ItemEnd: QWord;
@@ -521,7 +521,7 @@ end;
 procedure AddOutputItem(var Table: TOutputTable; const Globals: TGlobals; const Locals: TLocals; Flags: LongWord);
 var
   Report: POutputFields;
-  Index: LongWord;
+  Index: Integer;
   Usage: LongWord;
   Field: THidField;
   ItemEnd: QWord;
@@ -741,7 +741,7 @@ var
   Bit: QWord;
   Start: QWord;
   Value: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Mask: LongWord;
 begin
   Result := 0;

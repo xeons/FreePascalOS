@@ -184,7 +184,7 @@ end;
   their records out of their buffers' lists. }
 procedure RemoveBindings(Vm: PIntelVm; First, Count: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
   Binding: PIntelBinding;
 begin
   if Count = 0 then

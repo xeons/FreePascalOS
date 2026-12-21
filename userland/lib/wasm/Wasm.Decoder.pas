@@ -233,7 +233,8 @@ end;
 
 procedure TModuleDecoder.ReadCompositeType(Form: Byte; Index: Cardinal);
 var
-  Count, Item: Cardinal;
+  Item: Integer;
+  Count: Cardinal;
 begin
   with FModule.TypeDefinitions[Index] do
     case Form of
@@ -369,7 +370,8 @@ end;
 
 procedure TModuleDecoder.DecodeImports;
 var
-  Count, Index: Cardinal;
+  Index: Integer;
+  Count: Cardinal;
   KindCode: Byte;
 begin
   Count := ReadCount(MaximumImports, 'imports');
@@ -435,7 +437,8 @@ end;
 
 procedure TModuleDecoder.DecodeFunctions;
 var
-  Count, Index, Base: Cardinal;
+  Index: Integer;
+  Count, Base: Cardinal;
 begin
   Count := ReadCount(MaximumFunctions, 'functions');
   FFunctionCount := Count;
@@ -450,7 +453,8 @@ end;
 
 procedure TModuleDecoder.DecodeTables;
 var
-  Count, Index, Base: Cardinal;
+  Index: Integer;
+  Count, Base: Cardinal;
 begin
   Count := ReadCount(MaximumTables, 'tables');
   Base := Length(FModule.Tables);
@@ -477,7 +481,8 @@ end;
 
 procedure TModuleDecoder.DecodeMemories;
 var
-  Count, Index, Base: Cardinal;
+  Index: Integer;
+  Count, Base: Cardinal;
 begin
   Count := ReadCount(MaximumTables, 'memories');
   Base := Length(FModule.Memories);
@@ -490,7 +495,8 @@ end;
 
 procedure TModuleDecoder.DecodeGlobals;
 var
-  Count, Index, Base: Cardinal;
+  Index: Integer;
+  Count, Base: Cardinal;
 begin
   Count := ReadCount(MaximumGlobals, 'globals');
   SetLength(FModule.GlobalDefinitions, Count);
@@ -508,7 +514,8 @@ end;
 
 procedure TModuleDecoder.DecodeTags;
 var
-  Count, Index, Base: Cardinal;
+  Index: Integer;
+  Count, Base: Cardinal;
 begin
   Count := ReadCount(MaximumTags, 'tags');
   Base := Length(FModule.TagTypes);
@@ -525,7 +532,8 @@ end;
 
 procedure TModuleDecoder.DecodeExports;
 var
-  Count, Index: Cardinal;
+  Index: Integer;
+  Count: Cardinal;
   Kind: Byte;
 begin
   Count := ReadCount(MaximumExports, 'exports');
@@ -551,7 +559,8 @@ end;
 
 procedure TModuleDecoder.DecodeElements;
 var
-  Count, Index, Flags, ItemCount, Item: Cardinal;
+  Index, Item: Integer;
+  Count, Flags, ItemCount: Cardinal;
 begin
   Count := ReadCount(MaximumElementSegments, 'element segments');
   SetLength(FModule.Elements, Count);
@@ -609,7 +618,8 @@ end;
 
 procedure TModuleDecoder.DecodeCode;
 var
-  Count, Index, Size: Cardinal;
+  Index: Integer;
+  Count, Size: Cardinal;
   Limit: SizeInt;
 begin
   Count := ReadCount(MaximumFunctions, 'functions');
@@ -636,7 +646,8 @@ end;
 procedure TModuleDecoder.DecodeFunctionBody(var Body: TWasmFunctionBody; Limit: SizeInt);
 var
   Body_: TWasmReader;
-  GroupCount, Group, RunLength, Item: Cardinal;
+  Item: Integer;
+  GroupCount, Group, RunLength: Cardinal;
   Total: QWord;
   ValueType: TWasmValueType;
   Instructions: TWasmInstructionReader;
@@ -723,7 +734,8 @@ end;
 
 procedure TModuleDecoder.DecodeData;
 var
-  Count, Index, Flags, Size: Cardinal;
+  Index: Integer;
+  Count, Flags, Size: Cardinal;
 begin
   Count := ReadCount(MaximumDataSegments, 'data segments');
   if FModule.HasDataCount and (Count <> FModule.DataCount) then

@@ -98,8 +98,8 @@ procedure EchoProcess(Effect: PAudioEffect; Samples: PSingle; Frames, Channels, 
 var
   State: PEchoState;
   Delay: LongWord;
-  Frame: LongWord;
-  Channel: LongWord;
+  Frame: Integer;
+  Channel: Integer;
   ReadAt: LongWord;
   Input: Single;
   Echoed: Single;

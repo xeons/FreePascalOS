@@ -125,7 +125,7 @@ end;
   False if the package lists none. }
 function FindMainProgram(Package: PByte; Version: Byte; Entries: LongWord; out Offset: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   Entry: PByte;
   DmcId: Byte;
 begin
@@ -155,7 +155,7 @@ var
   Count: LongWord;
   Addresses: PByte;
   Values: PByte;
-  Index: LongWord;
+  Index: Integer;
   ProgramBytes: QWord;
   MmioFirst: LongWord;
   MmioLast: LongWord;

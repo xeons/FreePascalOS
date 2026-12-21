@@ -114,7 +114,7 @@ end;
 
 function FetchAtomicArrays(const Request: TDrmModeAtomic; out Arrays: TAtomicArrays): LongInt;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   ZeroMemory(@Arrays, SizeOf(Arrays));
   if Request.CountObjs = 0 then
@@ -147,7 +147,7 @@ end;
 function ApplyAtomicArrays(Device: PGraphicsDevice; File_: PGraphicsFile; Commit: PKmsCommit;
   const Arrays: TAtomicArrays; ObjectCount: LongWord): LongInt;
 var
-  ObjectIndex: LongWord;
+  ObjectIndex: Integer;
   PropertyIndex: LongWord;
   Position: QWord;
   Item: PKmsObject;

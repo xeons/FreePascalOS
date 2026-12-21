@@ -142,7 +142,7 @@ implementation
 function MakeDpRequest(Command: Byte; Address: LongWord; Data: PByte; Count: LongWord; IsRead: Boolean;
   out Message: TDpMessage): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to High(Message.Bytes) do
     Message.Bytes[Index] := 0;

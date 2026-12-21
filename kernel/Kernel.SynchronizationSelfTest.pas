@@ -414,7 +414,7 @@ end;
 
 function LastOnlineProcessorIndex: LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   for Index := 0 to ProcessorTotal - 1 do
@@ -489,7 +489,7 @@ end;
 
 function OnlineProcessorMask: QWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   for Index := 0 to ProcessorTotal - 1 do

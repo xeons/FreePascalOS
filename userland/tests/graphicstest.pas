@@ -84,7 +84,7 @@ end;
 
 procedure Fill(Pixels: PLongWord; Count: LongWord; Value: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to Count - 1 do
     Pixels[Index] := Value;
@@ -92,7 +92,7 @@ end;
 
 function AllEqual(Pixels: PLongWord; Count: LongWord; Value: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to Count - 1 do
     if Pixels[Index] <> Value then

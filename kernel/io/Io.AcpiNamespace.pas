@@ -386,7 +386,7 @@ end;
 function TableChecksumIsValid(Table: PByte): Boolean;
 var
   Sum: Byte;
-  Index: LongWord;
+  Index: Integer;
 begin
   Sum := 0;
   for Index := 0 to PAcpiTableHeader(Table)^.Length - 1 do

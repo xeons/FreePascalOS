@@ -205,7 +205,8 @@ end;
   insertion sort by combining class). }
 procedure OrderCombiningMarks(var Points: TCodePoints);
 var
-  Index, Back: LongWord;
+  Index: Integer;
+  Back: LongWord;
   Code: LongWord;
   CodeClass: Byte;
 begin

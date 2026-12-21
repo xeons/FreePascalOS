@@ -141,19 +141,20 @@ var
 begin
   Total := PtrUInt(Image.Width) * PtrUInt(Image.Height);
   Previous := 0;
-  for Index := 0 to Total - 1 do
-  begin
-    Color := Image.Pixels[Index];
-    if (Index > 0) and (Color = Previous) then
-      Continue;
-    Previous := Color;
-    if (Color shr 24) <> AlphaOpaque then
-      FOpaque := False;
-    if FGrey and ((RedOf(Color) <> GreenOf(Color)) or (GreenOf(Color) <> BlueOf(Color))) then
-      FGrey := False;
-    if FFits then
-      Add(Color);
-  end;
+  if Total > 0 then
+    for Index := 0 to Total - 1 do
+    begin
+      Color := Image.Pixels[Index];
+      if (Index > 0) and (Color = Previous) then
+        Continue;
+      Previous := Color;
+      if (Color shr 24) <> AlphaOpaque then
+        FOpaque := False;
+      if FGrey and ((RedOf(Color) <> GreenOf(Color)) or (GreenOf(Color) <> BlueOf(Color))) then
+        FGrey := False;
+      if FFits then
+        Add(Color);
+    end;
 end;
 
 { Translucent colours first, keeping the order they came in. }

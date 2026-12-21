@@ -86,8 +86,9 @@ var
   Index: QWord;
 begin
   SetLength(Data, Bytes);
-  for Index := 0 to Bytes - 1 do
-    Data[Index] := PatternByte(Index);
+  if Bytes > 0 then
+    for Index := 0 to Bytes - 1 do
+      Data[Index] := PatternByte(Index);
   Handle := KernelOpen(PChar(Name), OpenRead or OpenWrite or OpenCreate or OpenTruncate);
   if Handle < 0 then
     Exit(False);

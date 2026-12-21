@@ -283,7 +283,8 @@ const
   HasTwoByTwo = $0080;
 var
   Added: Boolean;
-  Glyph, Component, Flags: LongWord;
+  Glyph: Integer;
+  Component, Flags: LongWord;
   Start, Finish, Position: QWord;
   Rounds: LongInt;
 begin
@@ -315,7 +316,7 @@ begin
           Inc(Position, 4)
         else if (Flags and HasTwoByTwo) <> 0 then
           Inc(Position, 8);
-        if (Component <= LongWord(High(Keep))) and not Keep[Component] then
+        if (Component < LongWord(Length(Keep))) and not Keep[Component] then
         begin
           Keep[Component] := True;
           Added := True;
@@ -337,7 +338,8 @@ type
   end;
 var
   Head, Maxp, Loca, Glyf, Table: TFontTable;
-  GlyphCount, Glyph: LongWord;
+  Glyph: Integer;
+  GlyphCount: LongWord;
   LongFormat: Boolean;
   Keep: array of Boolean;
   NewGlyf, NewLoca, Output: TByteWriter;
@@ -372,7 +374,7 @@ begin
   Keep := nil;
   SetLength(Keep, GlyphCount);
   for Glyph := 0 to GlyphCount - 1 do
-    Keep[Glyph] := (Glyph = 0) or ((Glyph <= LongWord(High(Used))) and Used[Glyph]);
+    Keep[Glyph] := (Glyph = 0) or ((Glyph <= High(Used)) and Used[Glyph]);
   AddComponents(Keep, Glyf, Loca, LongFormat);
 
   NewGlyf := Default(TByteWriter);

@@ -319,7 +319,9 @@ begin
       TlvCommandVersions:
         begin
           Count := TlvLength div 4;
-          for Index := 0 to Count - 1 do
+          { A TLV shorter than one entry has none (Count - 1 would wrap). }
+          if Count > 0 then
+            for Index := 0 to Count - 1 do
             if Image.CommandVersionCount < MaximumCommandVersions then
             begin
               Image.CommandVersions[Image.CommandVersionCount].Command := Body[Index * 4];

@@ -241,7 +241,7 @@ end;
   told not to (if it has not committed yet) or waited for. }
 procedure CallOffFreeze;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
 begin
   for Index := 0 to ProcessorTotal - 1 do
@@ -258,7 +258,7 @@ end;
 
 function FreezeOtherProcessors: Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
   Deadline: QWord;
 begin
@@ -348,7 +348,7 @@ end;
 { Starts every frozen processor again, one at a time. }
 procedure WakeOtherProcessors;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
 begin
   for Index := 0 to ProcessorTotal - 1 do

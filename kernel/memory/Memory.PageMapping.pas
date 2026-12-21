@@ -76,7 +76,7 @@ procedure UnmapAndFreePages(StartAddress: QWord; PageCount: QWord);
 var
   PageIndex: QWord;
   RunLength: LongWord;
-  RunIndex: LongWord;
+  RunIndex: Integer;
   PhysicalPages: TPhysicalPageRun;
 begin
   PageIndex := 0;

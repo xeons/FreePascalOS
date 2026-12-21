@@ -328,7 +328,7 @@ begin
           X := Left;
           RowTop := RowTop + CellHeight;
         end;
-        if Processor <= LongWord(High(FProcessors)) then
+        if Processor < LongWord(Length(FProcessors)) then
         begin
           FProcessors[Processor].AssignBounds(X, RowTop, CellWidth - CoreGap div 2, CellHeight - Gap div 2);
           FProcessors[Processor].Visible := True;
@@ -412,7 +412,7 @@ begin
   if FSampler.ProcessorHistory[Processor] <> nil then
     Busy := NewestSample(FSampler.ProcessorHistory[Processor]^);
   Result := Result + ' ' + FormatPercent(Busy);
-  if Processor <= LongWord(High(FSampler.Performances)) then
+  if Processor < LongWord(Length(FSampler.Performances)) then
   begin
     Performance := FSampler.Performances[Processor];
     { The clock: its rate where the top is known, else the share of the

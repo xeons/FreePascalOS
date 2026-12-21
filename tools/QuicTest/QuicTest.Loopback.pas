@@ -130,8 +130,9 @@ begin
   Back := nil;
   SetLength(Sent, Size + 1);
   SetLength(Back, Size + 65536);
-  for Index := 0 to Size - 1 do
-    Sent[Index] := PatternByte(Index);
+  if Size > 0 then
+    for Index := 0 to Size - 1 do
+      Sent[Index] := PatternByte(Index);
   if Client.OpenStream(True, StreamId) <> QuicErrorNone then
   begin
     Check(False, Name + ': stream opens');

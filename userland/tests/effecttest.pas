@@ -301,7 +301,7 @@ end;
 { The energy of the left side from frame First to Last. }
 function Energy(First, Last: LongWord): Single;
 var
-  Frame: LongWord;
+  Frame: Integer;
 begin
   Result := 0;
   for Frame := First to Last - 1 do

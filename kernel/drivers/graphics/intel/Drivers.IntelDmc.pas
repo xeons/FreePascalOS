@@ -167,7 +167,7 @@ end;
 
 procedure Load(Gpu: PIntelGpu; Data: PByte; const Firmware: TIntelDmcProgram);
 var
-  Index: LongWord;
+  Index: Integer;
   Program_: PLongWord;
 begin
   FlushBootLogFile(BootLogFlushMilliseconds);

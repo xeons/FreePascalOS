@@ -83,7 +83,7 @@ var
   Table: TFontTable;
   Base: Int64;
   TableCount: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Tag: string;
   Offset: Int64;
   Length_: LongWord;

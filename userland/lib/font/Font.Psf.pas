@@ -87,7 +87,7 @@ end;
 
 procedure MapGlyphsToThemselves(var Face: TFontFace);
 var
-  Glyph: LongWord;
+  Glyph: Integer;
 begin
   for Glyph := 0 to Face.GlyphCount - 1 do
     AddMapping(Face, Glyph, Glyph);
@@ -271,7 +271,7 @@ function ParsePsfFont(Data: PByte; Length: PtrUInt; out Face: TFontFace): Boolea
 var
   Header: TPsfHeader;
   GlyphBytes: PtrUInt;
-  Glyph: LongWord;
+  Glyph: Integer;
 begin
   Result := False;
   ClearFace(Face);

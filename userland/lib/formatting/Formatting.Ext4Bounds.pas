@@ -123,7 +123,7 @@ begin
   SetLength(Descriptors, Volume.DescriptorBlocks * Volume.BlockSize);
   Target.ReadAt((Volume.FirstDataBlock + 1) * Volume.BlockSize, @Descriptors[0], Length(Descriptors));
   SetLength(Volume.Groups, Volume.GroupCount);
-  for Group := 0 to Volume.GroupCount - 1 do
+  for Group := 0 to Volume.GroupCount - 1 do { unsigned-loop: GroupCount >= 1 (BlockCount > FirstDataBlock, checked above) }
   begin
     Descriptor := @Descriptors[Group * Volume.DescriptorSize];
     with Volume.Groups[Group] do
@@ -177,7 +177,7 @@ begin
   if PackedGroups < TotalGroups then
     PackedGroups := TotalGroups;
   Result := PackedGroups * (2 + Volume.InodeTableBlocks);
-  for Group := 0 to TotalGroups - 1 do
+  for Group := 0 to TotalGroups - 1 do { unsigned-loop: TotalGroups >= 1 (both callers) }
     Inc(Result, BackupBlocks(Volume, Group, TotalGroups));
 end;
 
@@ -245,12 +245,12 @@ var
 begin
   SetLength(MetadataInside, Volume.GroupCount);
   SetLength(LowestOwner, Volume.GroupCount);
-  for Group := 0 to Volume.GroupCount - 1 do
+  for Group := 0 to Volume.GroupCount - 1 do { unsigned-loop: GroupCount >= 1 (ReadVolume refuses BlockCount <= FirstDataBlock) }
   begin
     MetadataInside[Group] := 0;
     LowestOwner[Group] := High(QWord);
   end;
-  for Owner := 0 to Volume.GroupCount - 1 do
+  for Owner := 0 to Volume.GroupCount - 1 do { unsigned-loop: GroupCount >= 1 (ReadVolume refuses BlockCount <= FirstDataBlock) }
   begin
     Attribute(Volume.Groups[Owner].BlockBitmap, 1);
     Attribute(Volume.Groups[Owner].InodeBitmap, 1);
@@ -279,7 +279,7 @@ begin
   ReadVolume(Target, Superblock, Volume);
   FreeBlocks := 0;
   FreeInodes := 0;
-  for Group := 0 to Volume.GroupCount - 1 do
+  for Group := 0 to Volume.GroupCount - 1 do { unsigned-loop: GroupCount >= 1 (ReadVolume refuses BlockCount <= FirstDataBlock) }
   begin
     Inc(FreeBlocks, Volume.Groups[Group].FreeBlocks);
     Inc(FreeInodes, Volume.Groups[Group].FreeInodes);

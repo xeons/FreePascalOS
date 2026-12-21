@@ -203,7 +203,7 @@ end;
 
 function BlockIsZero(Data: PByte; Size: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to Size - 1 do
     if Data[Index] <> 0 then

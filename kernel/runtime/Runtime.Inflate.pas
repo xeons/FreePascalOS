@@ -255,7 +255,7 @@ var
   Lengths: array[0..LiteralLengthSymbols + DistanceSymbols - 1] of Byte;
   LengthCode, Literals, Distances: THuffman;
   LiteralCount, DistanceCount, CodeLengthCount: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Symbol: LongInt;
   Repeated: Byte;
   RepeatCount: LongWord;

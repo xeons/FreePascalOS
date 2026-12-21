@@ -79,8 +79,8 @@ type
 procedure MeterProcess(Effect: PAudioEffect; Samples: PSingle; Frames, Channels, Rate: LongWord);
 var
   Levels: ^TMeterLevels;
-  Channel: LongWord;
-  Frame: LongWord;
+  Channel: Integer;
+  Frame: Integer;
   Value: Single;
   Peak: Single;
   Sum: Double;
@@ -138,8 +138,8 @@ procedure LimiterProcess(Effect: PAudioEffect; Samples: PSingle; Frames, Channel
 var
   State: PLimiterState;
   Release: Single;
-  Frame: LongWord;
-  Channel: LongWord;
+  Frame: Integer;
+  Channel: Integer;
   Peak: Single;
   Gain: Single;
 begin

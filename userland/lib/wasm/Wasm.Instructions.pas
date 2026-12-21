@@ -222,7 +222,7 @@ procedure ReadCatchClauses(var Reader: TWasmReader; var Catches: array of TWasmC
 procedure TWasmInstructionReader.Next(out Instruction: TWasmInstruction);
 var
   Code: Cardinal;
-  Index: Cardinal;
+  Index: Integer;
   First, Flags: Byte;
 begin
   Instruction.Offset := Reader.Position;
@@ -368,7 +368,7 @@ end;
 procedure ReadCatchClauses(var Reader: TWasmReader; var Catches: array of TWasmCatchClause;
   var Instruction: TWasmInstruction);
 var
-  Index: Cardinal;
+  Index: Integer;
   Kind: Byte;
 begin
   if Instruction.CatchCount = 0 then

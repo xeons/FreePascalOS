@@ -160,7 +160,7 @@ begin
   if Result = ErrorNone then
   begin
     Result := ErrorInvalidArgument;
-    for Index := 0 to Capacity div 2 - 1 do
+    for Index := 0 to Capacity div 2 - 1 do { unsigned-loop: Capacity >= 2 (checked above) }
       if Name[Index] = WideChar(0) then
       begin
         Result := ErrorNone;

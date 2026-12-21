@@ -96,7 +96,7 @@ end;
 { Appends Data and checks the length; Reassembly is active. }
 function Append(var Reassembly: TL2capReassembly; Data: PByte; Length: LongWord): TReassemblyOutcome;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if Reassembly.Received + Length > Reassembly.Capacity then
   begin

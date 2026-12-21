@@ -160,7 +160,7 @@ procedure TransmitForwarded(NetworkInterface: PNetworkInterface; NextHop: TIpv4A
   Length: LongWord);
 var
   Plan: TIpv4FragmentPlan;
-  Index: LongWord;
+  Index: Integer;
   Packet: PPacket;
   Space: PByte;
   Mtu: LongWord;

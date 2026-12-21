@@ -291,7 +291,7 @@ function TakeFrame(Stream: PAudioStream; out Left, Right: LongInt): Boolean;
 var
   Frame: array[0..MaximumAudioChannels * 4 - 1] of Byte;
   First: LongWord;
-  Channel: LongWord;
+  Channel: Integer;
   SampleSize: LongWord;
   Sample: Int64;
   LeftSum: Int64;
@@ -357,7 +357,7 @@ end;
 function MixStream(Stream: PAudioStream; Mix: PInt64; Frames: LongWord): Boolean;
 var
   PreviousLevel: TPriorityLevel;
-  Frame: LongWord;
+  Frame: Integer;
   Left: LongInt;
   Right: LongInt;
   Weight: Int64;

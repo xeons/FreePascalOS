@@ -124,8 +124,8 @@ end;
 
 procedure FillTone(var Generator: TToneGenerator; Samples: PSmallInt; Frames, Channels: LongWord);
 var
-  Frame: LongWord;
-  Channel: LongWord;
+  Frame: Integer;
+  Channel: Integer;
   Value: SmallInt;
 begin
   for Frame := 0 to Frames - 1 do

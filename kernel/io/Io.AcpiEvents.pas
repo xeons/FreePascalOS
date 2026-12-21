@@ -167,7 +167,7 @@ end;
 procedure HandleSci(Frame: PTrapFrame; Context: Pointer);
 var
   Status: Word;
-  Number: LongWord;
+  Number: Integer;
   Noticed: Boolean;
 begin
   Noticed := False;
@@ -350,7 +350,7 @@ end;
 { Every GPE off and cleared; those with a method on. }
 function EnableHandledGpes: Integer;
 var
-  Number: LongWord;
+  Number: Integer;
   LevelTriggered: Boolean;
 begin
   Result := 0;
@@ -394,7 +394,7 @@ var
 
 procedure WriteEnables;
 var
-  Number: LongWord;
+  Number: Integer;
 begin
   WritePm1Enable(0);
   ClearPm1Status(Pm1StatusBits);
@@ -422,7 +422,7 @@ end;
 
 procedure EnterIdleWakeEnables;
 var
-  Number: LongWord;
+  Number: Integer;
   Enables: Word;
 begin
   if GpeCount > 0 then

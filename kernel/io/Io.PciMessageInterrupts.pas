@@ -205,7 +205,7 @@ var
 procedure ProgramExtendedTable(const Programmed: TProgrammedTable);
 var
   Control: Word;
-  Entry: LongWord;
+  Entry: Integer;
 begin
   Control := PciRead16(Programmed.Device, Programmed.Capability + MessageControlOffset);
   { Masked as a whole while the table is filled in. }

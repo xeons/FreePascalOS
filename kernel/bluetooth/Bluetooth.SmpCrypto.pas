@@ -83,7 +83,7 @@ const
 
 procedure Reverse(Source, Destination: PByte; Count: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   for Index := 0 to Count - 1 do
     Destination[Index] := Source[Count - 1 - Index];

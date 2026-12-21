@@ -66,8 +66,9 @@ procedure XorBlock(Target, Source: PByte; Count: PtrUInt = 16);
 var
   Index: PtrUInt;
 begin
-  for Index := 0 to Count - 1 do
-    Target[Index] := Target[Index] xor Source[Index];
+  if Count > 0 then
+    for Index := 0 to Count - 1 do
+      Target[Index] := Target[Index] xor Source[Index];
 end;
 
 { --- XTS ------------------------------------------------------------------- }

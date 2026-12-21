@@ -194,7 +194,8 @@ function RegulatoryForCountry(const Firmware: TRealtekFirmware; First, Second: C
   Boolean;
 var
   Index, Band: Integer;
-  Number, Count: LongWord;
+  Number: Integer;
+  Count: LongWord;
   Body, Entry: PByte;
   EntryBytes: Byte;
 begin

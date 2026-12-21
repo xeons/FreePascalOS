@@ -316,7 +316,7 @@ begin
   if (Loca.Length < 2 * EntrySize) or (Loca.Length mod EntrySize <> 0) then
     Exit;
   Previous := 0;
-  for Index := 0 to Loca.Length div EntrySize - 1 do
+  for Index := 0 to Loca.Length div EntrySize - 1 do { unsigned-loop: Loca.Length >= 2 * EntrySize (checked above) }
   begin
     if LongOffsets then
       Offset := ReadUnsigned32(Loca, 4 * Index)

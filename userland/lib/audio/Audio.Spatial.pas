@@ -467,8 +467,8 @@ procedure CalculateSpatial(const Listener: TListener; const Emitter: TEmitter; D
   SpeedOfSound: Single; out Result: TSpatialResult);
 var
   Volume: Single;
-  Channel: LongWord;
-  Speaker: LongWord;
+  Channel: Integer;
+  Speaker: Integer;
   Azimuth: Single;
   Distance: Single;
   Gains: array[0..MaximumVoiceChannels - 1] of Single;

@@ -55,7 +55,7 @@ end;
 { A table of Length bytes whose checksum byte (9) makes it add up. }
 procedure MakeTable(var Table: array of Byte; Length: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
   Sum: Byte;
 begin
   FillChar(Table[0], System.Length(Table), 0);

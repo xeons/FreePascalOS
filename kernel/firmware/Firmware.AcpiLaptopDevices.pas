@@ -182,7 +182,7 @@ var
   Value: TAmlValue;
   Elements: array[0..MaximumListedLevels - 1] of LongWord;
   Count: Integer;
-  Index: LongWord;
+  Index: Integer;
   Element: PAmlValue;
 begin
   Levels.Count := 0;

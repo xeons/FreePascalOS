@@ -114,7 +114,7 @@ var
 
 function LastOnlineProcessor: LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := 0;
   for Index := 0 to ProcessorTotal - 1 do

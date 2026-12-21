@@ -405,7 +405,7 @@ const
   Modulus = QWord($FFFFFFFF);
 var
   Words: PLongWord;
-  Index: LongWord;
+  Index: Integer;
   Sum1, Sum2, Check1, Check2: QWord;
 begin
   Words := PLongWord(Block + 8);

@@ -927,7 +927,7 @@ function ReleaseRegionPages(Space: PAddressSpace; Start, Length: QWord): QWord;
 var
   Offset: QWord;
   RunLength: LongWord;
-  RunIndex: LongWord;
+  RunIndex: Integer;
   PhysicalPages: TPhysicalPageRun;
   Usage: TPageUsage;
 begin
@@ -1319,7 +1319,7 @@ begin
     Result := AddRegionLocked(Space, Start, Length, Attributes, RegionKindSection, False);
   if Result = ErrorNone then
   begin
-    for Index := 0 to PageCount - 1 do
+    for Index := 0 to PageCount - 1 do { unsigned-loop: PageCount >= 1 (checked above) }
     begin
       if not MapPageInAddressSpace(Space^.Root, Start + (Index shl PageShift), Pages[Index], Mapping) then
       begin

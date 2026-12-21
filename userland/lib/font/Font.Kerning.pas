@@ -203,7 +203,7 @@ function ChosenLanguageSystem(const Gpos: TFontTable): TFontTable;
 var
   Scripts: TFontTable;
   ScriptCount: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Chosen: LongInt;
   Tag: string;
   Script: TFontTable;

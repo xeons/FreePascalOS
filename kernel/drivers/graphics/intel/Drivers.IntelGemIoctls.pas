@@ -152,7 +152,7 @@ function CheckMemoryRegions(Address: QWord): LongInt;
 var
   Extension: TDrmI915GemCreateExtMemoryRegions;
   Region: TDrmI915GemMemoryClassInstance;
-  Index: LongWord;
+  Index: Integer;
 begin
   Result := CopyFromRequester(@Extension, Address, SizeOf(Extension));
   if Result <> ErrorNone then

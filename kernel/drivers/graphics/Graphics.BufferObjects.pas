@@ -170,7 +170,7 @@ begin
     Exit;
   if (Buffer^.Flags and BufferContiguous) <> 0 then
     FreeDmaBuffer(Buffer^.ContiguousMemory)
-  else
+  else if Buffer^.PageCount > 0 then
     for Index := 0 to Buffer^.PageCount - 1 do
       if Buffer^.Pages[Index] <> 0 then
         FreePhysicalPage(Buffer^.Pages[Index]);
@@ -204,19 +204,21 @@ begin
       Exit;
     end;
     ZeroMemory(Buffer^.ContiguousMemory.Address, Buffer^.Size);
-    for Index := 0 to Buffer^.PageCount - 1 do
-      Buffer^.Pages[Index] := Buffer^.ContiguousMemory.Physical + Index * PageSize;
+    if Buffer^.PageCount > 0 then
+      for Index := 0 to Buffer^.PageCount - 1 do
+        Buffer^.Pages[Index] := Buffer^.ContiguousMemory.Physical + Index * PageSize;
     Exit(True);
   end;
-  for Index := 0 to Buffer^.PageCount - 1 do
-  begin
-    Buffer^.Pages[Index] := AllocateZeroedPhysicalPage(PageUsageGeneral);
-    if Buffer^.Pages[Index] = 0 then
+  if Buffer^.PageCount > 0 then
+    for Index := 0 to Buffer^.PageCount - 1 do
     begin
-      FreeBufferMemory(Buffer);
-      Exit;
+      Buffer^.Pages[Index] := AllocateZeroedPhysicalPage(PageUsageGeneral);
+      if Buffer^.Pages[Index] = 0 then
+      begin
+        FreeBufferMemory(Buffer);
+        Exit;
+      end;
     end;
-  end;
   Result := True;
 end;
 

@@ -213,7 +213,7 @@ end;
 
 function ProcessorIsKnown(ApicId: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
 begin
   for Index := 0 to ProcessorTotal - 1 do

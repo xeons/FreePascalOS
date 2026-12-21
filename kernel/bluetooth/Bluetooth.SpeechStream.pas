@@ -132,7 +132,8 @@ procedure ReceiveNarrowband(var Receiver: TSpeechReceiver; Data: PByte; Length: 
   Context: Pointer);
 var
   Samples: array[0..127] of SmallInt;
-  Count, Index, Made: LongWord;
+  Index: Integer;
+  Count, Made: LongWord;
 begin
   while Length >= 2 do
   begin
@@ -228,7 +229,7 @@ end;
 
 procedure NextSpeechPacket(var Sender: TSpeechSender; Output: PByte; Length: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if Length = 0 then
     Exit;

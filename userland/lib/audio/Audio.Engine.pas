@@ -822,9 +822,9 @@ end;
   input. }
 procedure MixInto(Samples: PSingle; Frames, Channels: LongWord; Matrix: PSingle; Destination: PAudioVoice);
 var
-  Frame: LongWord;
-  Channel: LongWord;
-  Out: LongWord;
+  Frame: Integer;
+  Channel: Integer;
+  Out: Integer;
   Sum: Single;
   Width: LongWord;
 begin
@@ -845,8 +845,8 @@ procedure FinishVoice(Engine: PAudioEngine; Voice: PAudioVoice);
 var
   Frames: LongWord;
   Channels: LongWord;
-  Channel: LongWord;
-  Frame: LongWord;
+  Channel: Integer;
+  Frame: Integer;
   Gain: Single;
   Index: Integer;
   Sent: PSingle;

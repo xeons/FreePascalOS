@@ -176,7 +176,7 @@ end;
   did not. }
 procedure WaitForShootdownAnswers(Root: QWord; StartAddress: QWord; PageCount: LongWord);
 var
-  Index: LongWord;
+  Index: Integer;
   Spins: QWord;
   Target: PProcessor;
 begin
@@ -209,7 +209,7 @@ var
   PreviousLevel: TPriorityLevel;
   Self: PProcessor;
   Other: PProcessor;
-  Index: LongWord;
+  Index: Integer;
 begin
   if OnlineProcessorCount <= 1 then
     Exit;

@@ -1036,7 +1036,7 @@ end;
 
 function RunnableThreadCount: LongWord;
 var
-  Index: LongWord;
+  Index: Integer;
   Processor: PProcessor;
 begin
   Result := ReadyThreadTotal;

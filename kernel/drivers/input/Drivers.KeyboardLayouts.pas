@@ -399,7 +399,7 @@ end;
 function ComposeAccent(Accent, Base: LongWord): LongWord;
 var
   Table: PAbiKeyboardLayoutTable;
-  Index: LongWord;
+  Index: Integer;
 begin
   EnsureInitialized;
   Table := ActiveTable;

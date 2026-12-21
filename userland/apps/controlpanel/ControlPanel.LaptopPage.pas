@@ -265,7 +265,7 @@ end;
 
 function SensorsText(constref State: TAbiPlatformState): string;
 var
-  Index: LongWord;
+  Index: Integer;
   Line: string;
 begin
   Result := '';
@@ -293,7 +293,7 @@ end;
 
 function PortsText(constref State: TAbiPlatformState): string;
 var
-  Index: LongWord;
+  Index: Integer;
   Sleep: string;
 begin
   Result := '';

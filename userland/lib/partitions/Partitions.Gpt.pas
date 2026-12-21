@@ -245,7 +245,7 @@ function BuildTable(Device: TSectorDevice; constref Chosen: TGptCopy; var Notes:
 var
   Slots: LongWord;
   FirstUsable: QWord;
-  Index: LongWord;
+  Index: Integer;
   Raw: PGptEntry;
   Entry: TPartitionEntry;
   ArraySectors: QWord;

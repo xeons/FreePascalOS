@@ -177,7 +177,7 @@ var
   Ext: PExtVolume;
   Data: PByte;
   Index: LongWord;
-  Slot: LongWord;
+  Slot: Integer;
 begin
   Ext := PExtVolume(Volume^.DriverData);
   Reason := 'the orphan file is damaged';
@@ -339,7 +339,7 @@ var
   OrphanFile: POrphanFile;
   Data: PByte;
   BlockIndex: LongWord;
-  Index: LongWord;
+  Index: Integer;
 begin
   Ext := PExtVolume(Volume^.DriverData);
   OrphanFile := OrphanFileOf(Volume);

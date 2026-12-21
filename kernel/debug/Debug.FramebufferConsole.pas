@@ -246,7 +246,7 @@ end;
 procedure FillRectangle(Left, Top, Width, Height: LongWord; Pixel: LongWord);
 var
   RowOffset: LongWord;
-  ColumnOffset: LongWord;
+  ColumnOffset: Integer;
   Line: PLongWord;
   NarrowLine: PWord;
   Narrow: Word;
@@ -333,7 +333,7 @@ end;
 
 procedure StartFramebufferShadow(Shadow: PLongWord);
 var
-  PixelRow: LongWord;
+  PixelRow: Integer;
 begin
   if not Console.IsAvailable or (Shadow = nil) or (Console.Shadow <> nil) then
     Exit;
@@ -345,7 +345,7 @@ end;
 
 procedure ConsoleRedraw;
 var
-  PixelRow: LongWord;
+  PixelRow: Integer;
 begin
   if not Console.IsAvailable or (Console.Shadow = nil) or Console.DrawingSuspended then
     Exit;
@@ -479,7 +479,7 @@ var
   TextAreaTop: LongWord;
   ScanLinesToMove: LongWord;
   ScanLinesMovedBy: LongWord;
-  PixelRow: LongWord;
+  PixelRow: Integer;
 begin
   TextAreaTop := ConsoleMargin;
   ScanLinesMovedBy := Count * ConsoleFontHeight;

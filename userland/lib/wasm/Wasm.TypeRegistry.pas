@@ -218,7 +218,7 @@ end;
 function TWasmTypeRegistry.AddGroup(const Definitions: TWasmTypeDefinitionArray; First, Count: Cardinal;
   const Key: AnsiString; ReferenceFirst: Int64; const OutsideIds: TWasmIdArray): Integer;
 var
-  Member: Cardinal;
+  Member: Integer;
   RuntimeType: TWasmRuntimeType;
   BaseId: Integer;
 
@@ -278,7 +278,8 @@ end;
 
 function TWasmTypeRegistry.RegisterModule(Module: TWasmModule): TWasmIdArray;
 var
-  First, Count, Member, Canonical: Cardinal;
+  Member: Integer;
+  First, Count, Canonical: Cardinal;
   Key: AnsiString;
   Found, FirstId: Integer;
 begin

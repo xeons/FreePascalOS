@@ -351,7 +351,7 @@ var
   Data: PByte;
   Position, ListStart: QWord;
   BlockCount, BytesUsed: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Info: PJournalBlockInfo;
   Target: QWord;
   ByteCount: LongWord;
@@ -476,7 +476,8 @@ var
   Journal: PHfsJournal;
   List: PByte;
   PerList: LongWord;
-  First, Index, Count: LongWord;
+  Index: Integer;
+  First, Count: LongWord;
   Bytes: QWord;
   Position: QWord;
   Total: QWord;

@@ -197,7 +197,7 @@ end;
 procedure ReadSlit(Table: PByte; Length: LongWord);
 var
   Localities: QWord;
-  From, Target: LongWord;
+  From, Target: Integer;
   FromNode, TargetNode: LongWord;
 begin
   if Length < SlitMatrixOffset then

@@ -202,7 +202,7 @@ end;
 
 function HasComposition(const Table: TAbiKeyboardLayoutTable; Accent, Base: LongWord): Boolean;
 var
-  Index: LongWord;
+  Index: Integer;
 begin
   if Table.CompositionCount > 0 then
     for Index := 0 to Table.CompositionCount - 1 do

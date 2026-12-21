@@ -388,7 +388,7 @@ function SendFragments(Datagram: PByte; Length, Mtu: LongWord; constref Destinat
 var
   Plan: TFragmentPlan;
   Identification: LongWord;
-  Index: LongWord;
+  Index: Integer;
   Fragment: PPacket;
   Space: PByte;
   FragmentLength: LongWord;

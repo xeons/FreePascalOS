@@ -186,7 +186,7 @@ function ReadIntelBrds(Node: Pointer; out Brds: TIntelBrds): Boolean;
 var
   Value: TAmlValue;
   Outer, Inner: PAmlPackage;
-  Index, Element: LongWord;
+  Index, Element: Integer;
   Number: QWord;
 begin
   Result := False;
