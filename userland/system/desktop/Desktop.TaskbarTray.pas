@@ -18,10 +18,13 @@
 
 {
   The taskbar's notification area and what opens from it: the icons
-  (Desktop.NotificationArea) with the shell's own volume and network
-  ones (Desktop.VolumeIndicator, Desktop.NetworkIndicator,
+  (Desktop.NotificationArea) with the shell's own volume, network,
+  Wi-Fi, Bluetooth, battery and keyboard ones (Desktop.VolumeIndicator,
+  Desktop.NetworkIndicator, Desktop.WirelessIndicator,
+  Desktop.BluetoothIndicator, Desktop.BatteryIndicator,
   Desktop.KeyboardIndicator, looked at every second with the clock), the
-  volume control and the list of network interfaces from those, the next
+  volume control, the list of network interfaces, the Wi-Fi networks,
+  the Bluetooth devices and the battery's pop-up from those, the next
   keyboard layout from the keyboard's, a click on a program's icon passed to
   the program, the hidden icons (Desktop.NotificationOverflow) and the
   user's choices about them (Desktop.NotificationIconsDialog), the
@@ -47,6 +50,7 @@ uses
   Desktop.NetworkIndicator,
   Desktop.WirelessIndicator,
   Desktop.BluetoothIndicator,
+  Desktop.BatteryIndicator,
   Desktop.KeyboardIndicator,
   Desktop.Balloons;
 
@@ -61,6 +65,7 @@ type
     FNetworkIndicator: TNetworkIndicator;
     FWirelessIndicator: TWirelessIndicator;
     FBluetoothIndicator: TBluetoothIndicator;
+    FBatteryIndicator: TBatteryIndicator;
     FKeyboardIndicator: TKeyboardIndicator;
     FBalloons: TBalloons;
     FExtraClocks: TStringArray;
@@ -74,7 +79,7 @@ type
   public
     constructor Create(Owner: TControlWindow; Parent: TControl);
     destructor Destroy; override;
-    { Every second: the clock, the volume and the network. }
+    { Every second: the shell's own icons. }
     procedure Tick;
     procedure SetClock(const TimeText: string);
     { The keyboard's layouts changed (EventKeyboardSettings). }
@@ -112,6 +117,8 @@ uses
   Desktop.NetworkPopup,
   Desktop.WirelessPopup,
   Desktop.BluetoothPopup,
+  Desktop.BatteryPopup,
+  Desktop.SmallPictures,
   Desktop.Report;
 
 constructor TTaskbarTray.Create(Owner: TControlWindow; Parent: TControl);
@@ -131,6 +138,8 @@ begin
   FWirelessIndicator.Refresh;
   FBluetoothIndicator := TBluetoothIndicator.Create;
   FBluetoothIndicator.Refresh;
+  FBatteryIndicator := TBatteryIndicator.Create;
+  FBatteryIndicator.Refresh;
   FKeyboardIndicator := TKeyboardIndicator.Create;
   FKeyboardIndicator.Refresh;
 end;
@@ -142,6 +151,7 @@ begin
   FNetworkIndicator.Free;
   FWirelessIndicator.Free;
   FBluetoothIndicator.Free;
+  FBatteryIndicator.Free;
   FKeyboardIndicator.Free;
   inherited Destroy;
 end;
@@ -169,6 +179,7 @@ begin
   FNetworkIndicator.Refresh;
   FWirelessIndicator.Refresh;
   FBluetoothIndicator.Refresh;
+  FBatteryIndicator.Refresh;
   FKeyboardIndicator.Refresh;
 end;
 
@@ -233,6 +244,8 @@ begin
     TWirelessPopup.CreateWirelessPopup(FOwner, X, Y).Open
   else if (Button = ButtonLeft) and IsBluetoothPicture(Picture) then
     TBluetoothPopup.CreateBluetoothPopup(FOwner, X, Y).Open
+  else if (Button = ButtonLeft) and IsBatteryPicture(Picture) then
+    TBatteryPopup.CreateBatteryPopup(FOwner, X, Y).Open
   else if IsKeyboardIcon(FArea.Icons[Index]) then
   begin
     if Button = ButtonLeft then
