@@ -91,7 +91,7 @@ c-abi-layout-test: $(C_ABI_HEADER)
 	python3 -B scripts/make-c-headers.py layout-test system-calls $(C_ABI_LAYOUT_DIRECTORY)/abi-layout.c \
 		$(C_ABI_LAYOUT_DIRECTORY)/AbiLayout.pas
 	$(HOST_CC) -std=c11 -w -I$(C_ABI_INCLUDE) -o $(C_ABI_LAYOUT_DIRECTORY)/abi-layout-c $(C_ABI_LAYOUT_DIRECTORY)/abi-layout.c
-	$(FPC) -O- -FE$(C_ABI_LAYOUT_DIRECTORY) -FU$(C_ABI_LAYOUT_DIRECTORY) $(C_ABI_LAYOUT_DIRECTORY)/AbiLayout.pas > \
+	$(FPC) -O- $(HOST_TEST_FLAGS) -FE$(C_ABI_LAYOUT_DIRECTORY) -FU$(C_ABI_LAYOUT_DIRECTORY) $(C_ABI_LAYOUT_DIRECTORY)/AbiLayout.pas > \
 		$(C_ABI_LAYOUT_DIRECTORY)/fpc.log || { cat $(C_ABI_LAYOUT_DIRECTORY)/fpc.log; exit 1; }
 	$(C_ABI_LAYOUT_DIRECTORY)/abi-layout-c > $(C_ABI_LAYOUT_DIRECTORY)/c.txt
 	$(C_ABI_LAYOUT_DIRECTORY)/AbiLayout > $(C_ABI_LAYOUT_DIRECTORY)/pascal.txt
@@ -144,7 +144,7 @@ graphics-abi-layout-test: $(GRAPHICS_ABI_STAMP)
 		python3 -B scripts/make-c-headers.py layout-test $$interface $$directory/layout.c $$directory/Layout.pas \
 			|| exit 1; \
 		$(HOST_CC) -std=c11 -w -I$(GRAPHICS_ABI_INCLUDE) -o $$directory/layout-c $$directory/layout.c || exit 1; \
-		$(FPC) -O- -FE$$directory -FU$$directory $$directory/Layout.pas > $$directory/fpc.log \
+		$(FPC) -O- $(HOST_TEST_FLAGS) -FE$$directory -FU$$directory $$directory/Layout.pas > $$directory/fpc.log \
 			|| { cat $$directory/fpc.log; exit 1; }; \
 		$$directory/layout-c > $$directory/c.txt; \
 		$$directory/Layout > $$directory/pascal.txt; \
@@ -175,14 +175,14 @@ c-header-example-test: $(C_HEADER_GENERATOR) $(C_HEADER_EXAMPLE_SOURCES)
 	python3 -B scripts/make-c-headers.py header example $(C_HEADER_EXAMPLE_DIRECTORY)
 	python3 -B scripts/make-c-headers.py layout-test example $(C_HEADER_EXAMPLE_DIRECTORY)/example-layout.c \
 		$(C_HEADER_EXAMPLE_DIRECTORY)/ExampleLayout.pas
-	$(FPC) -O2 -Cr -Co -Futools/CHeaderTest -FU$(C_HEADER_EXAMPLE_DIRECTORY)/units \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/CHeaderTest -FU$(C_HEADER_EXAMPLE_DIRECTORY)/units \
 		-o$(C_HEADER_EXAMPLE_DIRECTORY)/libexample.so tools/CHeaderTest/ExampleLibrary.pas
 	$(HOST_CC) -std=c11 $(C_ABI_WARNINGS) -I$(C_HEADER_EXAMPLE_DIRECTORY) -o $(C_HEADER_EXAMPLE_DIRECTORY)/example-client \
 		tools/CHeaderTest/ExampleClient.c -L$(C_HEADER_EXAMPLE_DIRECTORY) -lexample \
 		-Wl,-rpath,$(abspath $(C_HEADER_EXAMPLE_DIRECTORY))
 	$(HOST_CC) -std=c11 -w -I$(C_HEADER_EXAMPLE_DIRECTORY) -o $(C_HEADER_EXAMPLE_DIRECTORY)/example-layout-c \
 		$(C_HEADER_EXAMPLE_DIRECTORY)/example-layout.c
-	$(FPC) -O- -Futools/CHeaderTest -FU$(C_HEADER_EXAMPLE_DIRECTORY)/units -FE$(C_HEADER_EXAMPLE_DIRECTORY) \
+	$(FPC) -O- $(HOST_TEST_FLAGS) -Futools/CHeaderTest -FU$(C_HEADER_EXAMPLE_DIRECTORY)/units -FE$(C_HEADER_EXAMPLE_DIRECTORY) \
 		$(C_HEADER_EXAMPLE_DIRECTORY)/ExampleLayout.pas
 	$(C_HEADER_EXAMPLE_DIRECTORY)/example-layout-c > $(C_HEADER_EXAMPLE_DIRECTORY)/c.txt
 	$(C_HEADER_EXAMPLE_DIRECTORY)/ExampleLayout > $(C_HEADER_EXAMPLE_DIRECTORY)/pascal.txt

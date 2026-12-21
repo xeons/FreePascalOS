@@ -138,7 +138,35 @@ chain=(Kernel.PanicTest.PanicTestInnermost Kernel.PanicTest.PanicTestMiddle
 overall=0
 netlog_process=""
 trap '[[ -n "$netlog_process" ]] && kill "$netlog_process" 2> /dev/null' EXIT
-for kind in fault assert; do
+# The checked build (make CHECKED=1) names the failed check's line.
+checked_build=no
+[[ "$build_directory" == *-checked ]] && checked_build=yes
+
+# Whether the log has the failed range check's panic (and, from the
+# checked build, its source line).
+range_check_is_named() {
+    python3 - "$1" "$checked_build" <<'CHECK'
+import re
+import sys
+
+with open(sys.argv[1], 'rb') as log:
+    text = log.read().decode('ascii', 'replace')
+text = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', text).replace('\r', '')
+if 'range check error (runtime error 201) in the kernel' not in text:
+    print('  no "range check error (runtime error 201)" in the log')
+    sys.exit(1)
+place = re.search(r'At (\S+:\d+|an unknown line), in (\S+)', text)
+if not place or not place.group(2).startswith('Kernel.PanicTest.PanicTestInnermost'):
+    print('  the panic does not name the check\'s routine')
+    sys.exit(1)
+print('  check: %s in %s' % (place.group(1), place.group(2)))
+if sys.argv[2] == 'yes' and not re.match(r'kernel/Kernel\.PanicTest\.pas:\d+$', place.group(1)):
+    print('  the checked build does not name the check\'s line')
+    sys.exit(1)
+CHECK
+}
+
+for kind in fault assert range; do
     serial_log="$build_directory/test-panic-$kind.log"
     netlog_received="$build_directory/test-panic-$kind-netlog.log"
     rm -f "$netlog_received"
@@ -162,6 +190,8 @@ for kind in fault assert; do
         result="failed (the back trace does not name the call chain)"
     elif ! trace_names_in_order "$netlog_received" "${expected[@]}"; then
         result="failed (the back trace did not arrive over the network log)"
+    elif [[ "$kind" == range ]] && ! range_check_is_named "$serial_log"; then
+        result="failed (the panic does not name the failed check)"
     fi
     echo "PANIC TRACE TEST ($architecture, $kind): $result ($serial_log)"
     [[ "$result" == passed ]] || overall=1

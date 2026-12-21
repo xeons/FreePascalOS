@@ -800,9 +800,10 @@ const
       (starvation boost), and threads waking each other across
       processors lose nothing. }
     (Command: 'schedtest > sched.log; echo $?; grep FAIL sched.log; tail -n 1 sched.log | cut -d " " -f 5-'; ExpectedOutput: '0'#10'checks passed'#10; ExpectedStatus: 0),
-    { A crash report names each address's module and offset, and ends
+    { A crash report names each address's module and offset (or, in the
+      checked build, its routine and line), and ends
       with the modules' load addresses (rtl/fpc/syscrash.inc). }
-    (Command: '/bin/coretest --crash-on-purpose 2> crash.log; sed -n 3p crash.log | grep -c "^  [$][0-9A-F]*  coretest+[$][0-9A-F]*$"; grep -c "^  [$][0-9A-F]*-[$][0-9A-F]* libsystem.so$" crash.log'; ExpectedOutput: '1'#10'1'#10; ExpectedStatus: 0),
+    (Command: '/bin/coretest --crash-on-purpose 2> crash.log; sed -n 3p crash.log | grep -cE "^  [$][0-9A-F]*  (coretest[+][$][0-9A-F]*|[A-Z_]*,  line [0-9]* of userland/tests/coretest.pas)$"; grep -c "^  [$][0-9A-F]*-[$][0-9A-F]* libsystem.so$" crash.log'; ExpectedOutput: '1'#10'1'#10; ExpectedStatus: 0),
     { Address space layout randomization: two runs of a program have its
       code, a library's, the stack, the heap and a thread's stack in
       other places, libraries keeping theirs (booted with aslr=off, the same command prints
@@ -886,7 +887,7 @@ const
     { An LCL program (the lazarus port's lclcontrols sample, built for
       the freepascalos widget set) under a display server: it shows its
       form of native controls and says so; skipped without the port. }
-    (Command: 'if test -x /usr/local/share/lazarus/examples/lclcontrols/lclcontrols; then displayserver > /tmp/ds.log 2>&1 & for i in $(seq 200); do grep -q ready /tmp/ds.log 2>/dev/null && break; sleep 0.1; done; /usr/local/share/lazarus/examples/lclcontrols/lclcontrols > /tmp/lcl.log 2>&1 & for i in $(seq 300); do grep -q shown /tmp/lcl.log && break; sleep 0.1; done; kill $!; wait $!; grep -o "lclcontrols: shown" /tmp/lcl.log; rm /tmp/lcl.log; pkill -x displayserver; echo $?; else echo "coretest: no LCL samples on the system disk (the lazarus port), lclcontrols skipped" >&2; echo "lclcontrols: shown"; echo 0; fi'; ExpectedOutput: 'lclcontrols: shown'#10'0'#10; ExpectedStatus: 0),
+    (Command: 'if test -x /usr/local/share/lazarus/examples/lclcontrols/lclcontrols; then displayserver > /tmp/ds.log 2>&1 & for i in $(seq 200); do grep -q ready /tmp/ds.log 2>/dev/null && break; sleep 0.1; done; /usr/local/share/lazarus/examples/lclcontrols/lclcontrols > /tmp/lcl.log 2>&1 & for i in $(seq 300); do grep -q shown /tmp/lcl.log && break; sleep 0.1; done; kill $!; wait $!; grep -o "lclcontrols: shown" /tmp/lcl.log || cat /tmp/lcl.log; rm /tmp/lcl.log; pkill -x displayserver; echo $?; else echo "coretest: no LCL samples on the system disk (the lazarus port), lclcontrols skipped" >&2; echo "lclcontrols: shown"; echo 0; fi'; ExpectedOutput: 'lclcontrols: shown'#10'0'#10; ExpectedStatus: 0),
     { pkg: the system disk carries hello installed (ports/image.list) and
       the package pkg-selftest as a file; it is installed (with its
       post-install script), checked, refused twice, found changed by

@@ -139,8 +139,10 @@ endif
 
 # The compiler's own flags for compiling itself and its tools as
 # FreePascalOS programs (as its Makefile does for a release, with the
-# code page maps of rtl/charmaps compiled in).
-NATIVE_COMPILER_FLAGS := $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
+# code page maps of rtl/charmaps compiled in). The checked build's range
+# and overflow checks stay out: the compiler's sources are Free Pascal's,
+# written for a build without them.
+NATIVE_COMPILER_FLAGS := $(filter-out $(RUNTIME_CHECK_FLAGS),$(USER_FLAGS)) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) \
 	-Fu$(FPC_RTL_SOURCE)/charmaps \
 	-Fu$(PATCHED_COMPILER_SOURCE) $(addprefix -Fu$(PATCHED_COMPILER_SOURCE)/,$(NATIVE_COMPILER_CPU_DIRECTORIES)) \
 	-Fu$(PATCHED_COMPILER_SOURCE)/systems \
@@ -250,7 +252,7 @@ endif
 
 $(NATIVE_FPC_TEST): tools/NativeFpcTest/NativeFpcTest.pas
 	@mkdir -p build/tools/native-fpc-test-units
-	$(FPC) -O2 -Cr -Co -FEbuild/tools -FUbuild/tools/native-fpc-test-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -FEbuild/tools -FUbuild/tools/native-fpc-test-units $<
 
 $(NATIVE_FPC_BUILD_DIRECTORY)/sample/InternalLinkSample: tools/NativeFpcTest/InternalLinkSample.pas $(NATIVE_FPC_UNITS_STAMP)
 	@rm -rf $(dir $@)

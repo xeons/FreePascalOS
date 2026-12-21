@@ -214,11 +214,40 @@ def readable_name(symbol):
     return '%s.%s' % (unit, routine)
 
 
+_function_symbols = {}
+
+
+def enclosing_symbol(path, offset):
+    """The function symbol of the module's symbol table that offset lies
+    in (None without one): the mangled name, which tells the unit, where
+    the debug information (a module built with -gl) names the routine
+    alone."""
+    if path not in _function_symbols:
+        listing = subprocess.run(['nm', '-n', '--defined-only', path],
+                                 capture_output=True, text=True).stdout
+        symbols = []
+        for line in listing.splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[1] in 'tT':
+                symbols.append((int(fields[0], 16), fields[2]))
+        _function_symbols[path] = symbols
+    found = None
+    for address, name in _function_symbols[path]:
+        if address > offset:
+            break
+        found = name
+    return found
+
+
 def describe(path, offset):
     """'Routine file:line' for an offset into a module's file."""
     lines = subprocess.run(['addr2line', '-f', '-C', '-e', path, hex(offset)],
                            capture_output=True, text=True).stdout.split('\n')
-    routine = readable_name(lines[0]) if lines and lines[0] else '??'
+    symbol = enclosing_symbol(path, offset)
+    if symbol and '_$$_' in symbol:
+        routine = readable_name(symbol)
+    else:
+        routine = readable_name(lines[0]) if lines and lines[0] else '??'
     where = lines[1].split('/')[-1] if len(lines) > 1 else ''
     return '%s %s' % (routine, where)
 

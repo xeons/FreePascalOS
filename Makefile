@@ -254,12 +254,36 @@
 ARCH ?= amd64
 
 FPC ?= fpc
+# Host test tools (build/tools) are built with range (-Cr) and overflow
+# (-Co) checks and line information (-gl): a bad index or an overflow
+# stops the test at its line instead of passing silently. Arithmetic
+# that wraps on purpose (hashes, checksums, random generators, sequence
+# numbers) says so locally with {$push}{$Q-}{$R-} ... {$pop}
+# (docs/architecture/toolchain.md, "Checked builds").
+HOST_TEST_FLAGS := -Cr -Co -gl
 LD ?= ld
 OBJCOPY ?= objcopy
 OBJDUMP ?= objdump
 NM ?= nm
+ADDR2LINE ?= addr2line
 
-BUILD_DIRECTORY := build/$(ARCH)
+# make CHECKED=1 ...: the checked build. The kernel and the userland are
+# compiled with range (-Cr) and overflow (-Co) checks into a build
+# directory of their own (build/amd64-checked), so their units never mix
+# with the normal build's; release images stay unchecked. A failed check
+# panics in the kernel (Kernel.RuntimeChecks: the error, the source file
+# and line, the back trace) and is a runtime error with a back trace in
+# a program (docs/architecture/toolchain.md, "Checked builds").
+CHECKED ?=
+ifeq ($(CHECKED),1)
+  BUILD_DIRECTORY := build/$(ARCH)-checked
+  RUNTIME_CHECK_FLAGS := -Cr -Co
+  KERNEL_SYMBOL_CHECK_SITES = --check-sites --objdump $(OBJDUMP) --addr2line $(ADDR2LINE)
+else
+  BUILD_DIRECTORY := build/$(ARCH)
+  RUNTIME_CHECK_FLAGS :=
+  KERNEL_SYMBOL_CHECK_SITES :=
+endif
 ESP_DIRECTORY := $(BUILD_DIRECTORY)/esp
 
 ifeq ($(ARCH),amd64)
@@ -287,6 +311,7 @@ else ifeq ($(ARCH),arm64)
   OBJCOPY := $(CROSS_PREFIX)objcopy
   OBJDUMP := $(CROSS_PREFIX)objdump
   NM := $(CROSS_PREFIX)nm
+  ADDR2LINE := $(CROSS_PREFIX)addr2line
   # Both are compiled for linux (AAPCS64, which is also the UEFI calling
   # convention on AArch64); the loader is linked as a position
   # independent ELF and converted to a PE image (see boot/uefi/arm64).
@@ -363,7 +388,7 @@ LOADER_FLAGS := $(COMMON_FLAGS) $(LOADER_TARGET) -WR -Xs \
 # -Cn     compile only, the kernel is linked with ld below
 # -OoNOSTACKFRAME  every routine keeps its frame pointer (RBP, X29), so
 #         a panic can walk the frames for its back trace
-KERNEL_FLAGS := $(COMMON_FLAGS) $(KERNEL_TARGET) -g -Cg- -Cn -OoNOSTACKFRAME \
+KERNEL_FLAGS := $(COMMON_FLAGS) $(KERNEL_TARGET) -g -Cg- -Cn -OoNOSTACKFRAME $(RUNTIME_CHECK_FLAGS) \
 	-Fu$(RTL_KERNEL_DIRECTORY) $(addprefix -Fu,$(KERNEL_UNIT_DIRECTORIES)) \
 	-FU$(KERNEL_OBJECT_DIRECTORY)
 
@@ -491,7 +516,7 @@ $(KERNEL_ELF): $(RTL_KERNEL_DIRECTORY)/system.ppu $(KERNEL_ASSEMBLY_OBJECTS) FOR
 	$(TARGET_AS) -o $(KERNEL_SYMBOLS_DIRECTORY)/empty.o $(KERNEL_SYMBOLS_DIRECTORY)/empty.s
 	$(call link-kernel,$(KERNEL_UNSYMBOLIZED_ELF),$(KERNEL_SYMBOLS_DIRECTORY)/empty.o)
 	python3 scripts/make-kernel-symbols.py --nm $(NM) $(addprefix --source ,$(KERNEL_SYMBOL_SOURCES)) \
-		$(KERNEL_UNSYMBOLIZED_ELF) $(KERNEL_SYMBOLS_DIRECTORY)/symbols.s
+		$(KERNEL_SYMBOL_CHECK_SITES) $(KERNEL_UNSYMBOLIZED_ELF) $(KERNEL_SYMBOLS_DIRECTORY)/symbols.s
 	$(TARGET_AS) -o $(KERNEL_SYMBOLS_DIRECTORY)/symbols.o $(KERNEL_SYMBOLS_DIRECTORY)/symbols.s
 	$(call link-kernel,$@,$(KERNEL_SYMBOLS_DIRECTORY)/symbols.o)
 	python3 scripts/make-kernel-symbols.py --nm $(NM) --verify $(KERNEL_UNSYMBOLIZED_ELF) $@
@@ -1069,7 +1094,7 @@ AML_TEST_MACHINES := q35 pc
 
 $(AML_TEST): $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/aml-units
-	$(FPC) -O2 -Fukernel/firmware -Fushared -FEbuild/tools -FUbuild/tools/aml-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -FEbuild/tools -FUbuild/tools/aml-units $<
 
 # Malformed tables (make-malformed.py): each must fail cleanly, none may
 # crash, hang or write outside its blocks.
@@ -1093,7 +1118,7 @@ REGION_TREE_TEST := build/tools/RegionTreeTest
 $(REGION_TREE_TEST): tools/RegionTreeTest/RegionTreeTest.pas kernel/processes/Processes.RegionTree.pas \
 		kernel/processes/Processes.UserRegions.pas kernel/processes/Processes.RegionEditing.pas
 	@mkdir -p build/tools/region-tree-units
-	$(FPC) -O2 -Cr -Co -Fukernel/processes -FEbuild/tools -FUbuild/tools/region-tree-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/processes -FEbuild/tools -FUbuild/tools/region-tree-units $<
 
 region-tree-test: $(REGION_TREE_TEST)
 	$(REGION_TREE_TEST)
@@ -1105,7 +1130,7 @@ MAPPED_FILE_TEST := build/tools/MappedFileTest
 
 $(MAPPED_FILE_TEST): tools/MappedFileTest/MappedFileTest.pas kernel/processes/Processes.MappedPageEntries.pas 		kernel/processes/Processes.MappedFileRanges.pas
 	@mkdir -p build/tools/mapped-file-units
-	$(FPC) -O2 -Cr -Co -Fukernel/processes -FEbuild/tools -FUbuild/tools/mapped-file-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/processes -FEbuild/tools -FUbuild/tools/mapped-file-units $<
 
 mapped-file-test: $(MAPPED_FILE_TEST)
 	$(MAPPED_FILE_TEST)
@@ -1117,7 +1142,7 @@ CACHE_POLICY_TEST := build/tools/CachePolicyTest
 $(CACHE_POLICY_TEST): tools/CachePolicyTest/CachePolicyTest.pas kernel/io/Io.BlockCacheSizing.pas \
 		kernel/filesystems/FileSystem.DiscardRanges.pas kernel/processes/Processes.OutOfMemoryScores.pas
 	@mkdir -p build/tools/cache-policy-units
-	$(FPC) -O2 -Cr -Co -Fukernel/io -Fukernel/filesystems -Fukernel/processes -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fukernel/filesystems -Fukernel/processes -FEbuild/tools \
 		-FUbuild/tools/cache-policy-units $<
 
 .PHONY: cache-policy-test
@@ -1134,7 +1159,7 @@ $(SCHEDULER_POLICY_TEST): tools/SchedulerPolicyTest/SchedulerPolicyTest.pas tool
 		kernel/core/Kernel.PriorityBoosts.pas kernel/core/Kernel.ProcessorSets.pas kernel/core/Kernel.CpuidTopology.pas \
 		kernel/core/Kernel.TopologyDefinitions.pas kernel/core/Kernel.PlacementPolicy.pas kernel/core/Kernel.FairShare.pas
 	@mkdir -p build/tools/scheduler-policy-units
-	$(FPC) -O2 -Cr -Co -Fukernel/core -Futools/SchedulerPolicyTest -FEbuild/tools -FUbuild/tools/scheduler-policy-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/core -Futools/SchedulerPolicyTest -FEbuild/tools -FUbuild/tools/scheduler-policy-units $<
 
 scheduler-policy-test: $(SCHEDULER_POLICY_TEST)
 	$(SCHEDULER_POLICY_TEST)
@@ -1150,7 +1175,7 @@ $(RESPONSIVENESS_POLICY_TEST): tools/ResponsivenessPolicyTest/ResponsivenessPoli
 		kernel/core/Kernel.PriorityBoosts.pas kernel/core/Kernel.PriorityClasses.pas kernel/core/Kernel.FairShare.pas \
 		kernel/memory/Memory.Reserves.pas kernel/memory/Memory.ThrashGuard.pas shared/Abi.SystemCalls.inc
 	@mkdir -p build/tools/responsiveness-policy-units
-	$(FPC) -O2 -Cr -Co -Futools/ResponsivenessPolicyTest -Fukernel/core -Fukernel/memory -Fushared -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/ResponsivenessPolicyTest -Fukernel/core -Fukernel/memory -Fushared -FEbuild/tools \
 		-FUbuild/tools/responsiveness-policy-units $<
 
 .PHONY: responsiveness-policy-test
@@ -1164,7 +1189,7 @@ CLOCK_PAGE_TEST := build/tools/ClockPageTest
 $(CLOCK_PAGE_TEST): tools/ClockPageTest/ClockPageTest.pas shared/Runtime.ClockPage.pas shared/ClockPageMath.inc \
 		shared/Abi.SystemCalls.inc
 	@mkdir -p build/tools/clock-page-units
-	$(FPC) -O2 -Cr -Co -Fushared -FEbuild/tools -FUbuild/tools/clock-page-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fushared -FEbuild/tools -FUbuild/tools/clock-page-units $<
 
 clock-page-test: $(CLOCK_PAGE_TEST)
 	$(CLOCK_PAGE_TEST)
@@ -1185,7 +1210,7 @@ $(LAPTOP_PLATFORM_TEST): $(wildcard tools/LaptopPlatformTest/*.pas) \
 		kernel/drivers/usb/Drivers.QmkVia.pas kernel/power/Power.StandbyCalls.pas \
 		shared/BacklightLevels.pas shared/AmbientBrightness.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/laptop-platform-units
-	$(FPC) -O2 -Cr -Co -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/platform -Fukernel/drivers/hid -Fukernel/drivers/usb -Fukernel/power \
 		-Fushared -Futools/LaptopPlatformTest -FEbuild/tools -FUbuild/tools/laptop-platform-units \
 		tools/LaptopPlatformTest/LaptopPlatformTest.pas
 
@@ -1197,7 +1222,7 @@ HPET_TEST := build/tools/HpetTest
 $(HPET_TEST): tools/HpetTest/HpetTest.pas hal/amd64/Hal.HpetTable.pas hal/amd64/Hal.HpetMath.pas \
 		hal/amd64/Hal.TimerFrequencies.pas hal/amd64/Hal.CalibrationSamples.pas
 	@mkdir -p build/tools/hpet-test-units
-	$(FPC) -O2 -Cr -Co -Fuhal/amd64 -FEbuild/tools -FUbuild/tools/hpet-test-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fuhal/amd64 -FEbuild/tools -FUbuild/tools/hpet-test-units $<
 
 hpet-test: $(HPET_TEST)
 	$(HPET_TEST)
@@ -1209,7 +1234,7 @@ KERNEL_CRYPTO_TEST := build/tools/KernelCryptoTest
 $(KERNEL_CRYPTO_TEST): tools/KernelCryptoTest/KernelCryptoTest.pas $(wildcard kernel/cryptography/*.pas) \
 		shared/Runtime.Memory.pas
 	@mkdir -p build/tools/kernel-crypto-units
-	$(FPC) -O2 -Cr -Co -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/kernel-crypto-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/kernel-crypto-units $<
 
 kernel-crypto-test: $(KERNEL_CRYPTO_TEST)
 	$(KERNEL_CRYPTO_TEST)
@@ -1220,7 +1245,7 @@ UNICODE_TEST := build/tools/UnicodeTest
 
 $(UNICODE_TEST): tools/UnicodeTest/UnicodeTest.pas kernel/runtime/Runtime.Unicode.pas shared/Runtime.Text.pas
 	@mkdir -p build/tools/unicode-test-units
-	$(FPC) -O2 -Cr -Co -Fukernel/runtime -Fushared -FEbuild/tools -FUbuild/tools/unicode-test-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/runtime -Fushared -FEbuild/tools -FUbuild/tools/unicode-test-units $<
 
 unicode-test: $(UNICODE_TEST)
 	$(UNICODE_TEST)
@@ -1237,7 +1262,7 @@ $(RUNTIME_TEXT_TEST): tools/RuntimeTextTest/RuntimeTextTest.pas rtl/fpc/unicodec
 	@rm -rf $(RUNTIME_TEXT_TEST_UNITS)
 	@mkdir -p $(RUNTIME_TEXT_TEST_UNITS)
 	cp rtl/fpc/unicodecasemapping.pp rtl/fpc/exactstringcompare.pp rtl/fpc/masks.pp $(RUNTIME_TEXT_TEST_UNITS)/
-	$(FPC) -O2 -Cr -Co -Fu$(RUNTIME_TEXT_TEST_UNITS) -FEbuild/tools -FU$(RUNTIME_TEXT_TEST_UNITS) $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fu$(RUNTIME_TEXT_TEST_UNITS) -FEbuild/tools -FU$(RUNTIME_TEXT_TEST_UNITS) $<
 
 runtime-text-test: $(RUNTIME_TEXT_TEST)
 	$(RUNTIME_TEXT_TEST)
@@ -1253,7 +1278,7 @@ $(CALL_FRAME_INFO_TEST): tools/CallFrameInfoTest/CallFrameInfoTest.pas \
 		kernel/processes/Processes.CallFrameEntries.pas kernel/processes/Processes.CallFrameRules.pas \
 		kernel/processes/Processes.SymbolNames.pas
 	@mkdir -p build/tools/call-frame-info-units
-	$(FPC) -O2 -Cr -Co -Fukernel/processes -Fushared -FEbuild/tools -FUbuild/tools/call-frame-info-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/processes -Fushared -FEbuild/tools -FUbuild/tools/call-frame-info-units $<
 
 $(CALL_FRAME_INFO_FIXTURES): tools/CallFrameInfoTest/make-cfi-fixtures.py
 	python3 -I $< $(dir $@)
@@ -1270,7 +1295,7 @@ $(MOUNT_TEST): tools/MountTest/MountTest.pas kernel/filesystems/FileSystem.Mount
 		kernel/filesystems/FileSystem.OwnerMapping.pas kernel/filesystems/FileSystem.MountTable.pas \
 		userland/lib/system/Sys.MountTable.pas
 	@mkdir -p build/tools/mount-test-units
-	$(FPC) -O2 -Cr -Co -Fukernel/filesystems -Fuuserland/lib/system -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/filesystems -Fuuserland/lib/system -FEbuild/tools \
 		-FUbuild/tools/mount-test-units $<
 
 mount-test: $(MOUNT_TEST)
@@ -1297,7 +1322,7 @@ $(FILE_SYSTEM_IMAGE_TEST): tools/FileSystemImageTest/FileSystemImageTest.pas $(w
 		kernel/runtime/Runtime.Lzvn.pas kernel/runtime/Runtime.Lzfse.pas \
 		kernel/filesystems/FileSystem.Types.pas
 	@mkdir -p build/tools/fs-image-units
-	$(FPC) -O1 -gl -Cr -Futools/FileSystemImageTest/stubs -Futools/FileSystemImageTest -Fukernel/filesystems \
+	$(FPC) -O1 $(HOST_TEST_FLAGS) -Futools/FileSystemImageTest/stubs -Futools/FileSystemImageTest -Fukernel/filesystems \
 		-Fukernel/runtime -Fukernel/cryptography -Fushared -FEbuild/tools -FUbuild/tools/fs-image-units $<
 
 $(FILE_SYSTEM_IMAGES)/MANIFEST: tools/FileSystemImageTest/make-images.py tools/FileSystemImageTest/fscrypt_reference.py \
@@ -1318,7 +1343,7 @@ FRAME_RUN_TEST := build/tools/FrameRunTest
 
 $(FRAME_RUN_TEST): tools/FrameRunTest/FrameRunTest.pas kernel/memory/Memory.FrameRuns.pas
 	@mkdir -p build/tools/frame-run-units
-	$(FPC) -O2 -Cr -Co -Fukernel/memory -FEbuild/tools -FUbuild/tools/frame-run-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/memory -FEbuild/tools -FUbuild/tools/frame-run-units $<
 
 frame-run-test: $(FRAME_RUN_TEST)
 	$(FRAME_RUN_TEST)
@@ -1329,7 +1354,7 @@ ASLR_TEST := build/tools/AslrTest
 
 $(ASLR_TEST): tools/AslrTest/AslrTest.pas kernel/core/Kernel.ChaCha20.pas kernel/processes/Processes.AddressLayout.pas
 	@mkdir -p build/tools/aslr-units
-	$(FPC) -O2 -Cr -Co -Fukernel/core -Fukernel/processes -FEbuild/tools -FUbuild/tools/aslr-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/core -Fukernel/processes -FEbuild/tools -FUbuild/tools/aslr-units $<
 
 aslr-test: $(ASLR_TEST)
 	$(ASLR_TEST)
@@ -1341,7 +1366,7 @@ ACPI_DEVICE_TABLE := build/tools/acpi-device-test.aml
 
 $(ACPI_DEVICE_TEST): tools/AcpiDeviceTest/AcpiDeviceTest.pas $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/acpi-device-units
-	$(FPC) -O2 -Fukernel/firmware -Fushared -FEbuild/tools -FUbuild/tools/acpi-device-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -FEbuild/tools -FUbuild/tools/acpi-device-units $<
 
 $(ACPI_DEVICE_TABLE): tools/AcpiDeviceTest/make-table.py
 	@mkdir -p build/tools
@@ -1359,7 +1384,7 @@ ACPI_POWER_TABLE := build/tools/acpi-power-test.aml
 $(ACPI_POWER_TEST): tools/AcpiPowerTest/AcpiPowerTest.pas tools/AcpiPowerTest/AcpiPowerDeviceTests.pas \
 		tools/AcpiPowerTest/AcpiLaptopDeviceTests.pas shared/BacklightLevels.pas $(AML_TEST_SOURCES)
 	@mkdir -p build/tools/acpi-power-units
-	$(FPC) -O2 -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -Futools/AcpiPowerTest -FEbuild/tools -FUbuild/tools/acpi-power-units $<
 
 $(ACPI_POWER_TABLE): tools/AcpiPowerTest/make-table.py
 	@mkdir -p build/tools
@@ -1376,7 +1401,7 @@ SNTP_PORT_FILE := build/tools/sntp-test-ports
 
 $(SNTP_TEST): tools/SntpTest/SntpTest.pas userland/system/timesync/TimeSync.Packets.pas userland/system/timesync/TimeSync.Corrections.pas
 	@mkdir -p build/tools/sntp-units
-	$(FPC) -O2 -Cr -Fuuserland/system/timesync -FEbuild/tools -FUbuild/tools/sntp-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fuuserland/system/timesync -FEbuild/tools -FUbuild/tools/sntp-units $<
 
 sntp-test: $(SNTP_TEST)
 	@: > $(SNTP_PORT_FILE); \
@@ -1394,7 +1419,7 @@ DEVICE_TREE_TEST_SOURCES := tools/DeviceTreeTest/DeviceTreeTest.pas $(wildcard s
 
 $(DEVICE_TREE_TEST): $(DEVICE_TREE_TEST_SOURCES)
 	@mkdir -p build/tools/device-tree-units
-	$(FPC) -O2 -Fukernel/firmware -Fushared -FEbuild/tools -FUbuild/tools/device-tree-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fushared -FEbuild/tools -FUbuild/tools/device-tree-units $<
 
 $(DEVICE_TREE_BLOB): tools/DeviceTreeTest/make-tree.py
 	@mkdir -p build/tools
@@ -1408,7 +1433,7 @@ GEM_DESCRIPTOR_TEST := build/tools/GemDescriptorTest
 
 $(GEM_DESCRIPTOR_TEST): tools/GemDescriptorTest/GemDescriptorTest.pas kernel/drivers/network/Drivers.CadenceGem.Descriptors.pas
 	@mkdir -p build/tools/gem-descriptor-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/network -FEbuild/tools -FUbuild/tools/gem-descriptor-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/network -FEbuild/tools -FUbuild/tools/gem-descriptor-units $<
 
 gem-descriptor-test: $(GEM_DESCRIPTOR_TEST)
 	$(GEM_DESCRIPTOR_TEST)
@@ -1423,7 +1448,7 @@ $(SERIAL_PORT_TEST): tools/SerialPortTest/SerialPortTest.pas kernel/drivers/seri
 		kernel/drivers/serial/Drivers.UartFormats.pas shared/SerialLineSettings.pas shared/Abi.SystemCalls.pas \
 		shared/Abi.SerialPorts.inc userland/lib/system/Sys.SerialSettingsText.pas
 	@mkdir -p build/tools/serial-port-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/serial -Fushared -Fishared -Fuuserland/lib/system -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/serial -Fushared -Fishared -Fuuserland/lib/system -FEbuild/tools \
 		-FUbuild/tools/serial-port-units $<
 
 serial-port-test: $(SERIAL_PORT_TEST)
@@ -1440,7 +1465,7 @@ PARTITION_TEST_SOURCES := tools/PartitionTest/PartitionTest.pas \
 
 $(PARTITION_TEST): $(PARTITION_TEST_SOURCES)
 	@mkdir -p build/tools/partition-test-units
-	$(FPC) -Mobjfpc -O2 -Cr -vew -Futools/PartitionTest -Fuuserland/lib/partitions -Fuuserland/lib/compression \
+	$(FPC) -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/PartitionTest -Fuuserland/lib/partitions -Fuuserland/lib/compression \
 		-FUbuild/tools/partition-test-units -o$@ tools/PartitionTest/PartitionTest.pas
 
 partition-test: $(PARTITION_TEST)
@@ -1457,7 +1482,7 @@ GRAPHICS_LOGIC_SOURCES := $(wildcard tools/GraphicsLogicTest/*.pas) kernel/drive
 
 $(GRAPHICS_LOGIC_TEST): $(GRAPHICS_LOGIC_SOURCES)
 	@mkdir -p build/tools/graphics-logic-units
-	$(FPC) -O2 -Cr -Co -Futools/GraphicsLogicTest -Fukernel/drivers/graphics -Fushared -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/GraphicsLogicTest -Fukernel/drivers/graphics -Fushared -FEbuild/tools \
 		-FUbuild/tools/graphics-logic-units tools/GraphicsLogicTest/GraphicsLogicTest.pas
 
 graphics-logic-test: $(GRAPHICS_LOGIC_TEST)
@@ -1473,7 +1498,7 @@ INTEL_GPU_SOURCES := $(wildcard tools/IntelGpuTest/*.pas) $(wildcard kernel/driv
 
 $(INTEL_GPU_TEST): $(INTEL_GPU_SOURCES)
 	@mkdir -p build/tools/intel-gpu-units
-	$(FPC) -O2 -Cr -Co -Futools/IntelGpuTest -Fukernel/drivers/graphics/intel -Fukernel/drivers/devices -Fushared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/IntelGpuTest -Fukernel/drivers/graphics/intel -Fukernel/drivers/devices -Fushared \
 		-FEbuild/tools -FUbuild/tools/intel-gpu-units tools/IntelGpuTest/IntelGpuTest.pas
 
 # The DMC files of linux-firmware's download are parsed too when it is there.
@@ -1498,7 +1523,7 @@ AMDGPU_LOGIC_SOURCES := $(wildcard tools/AmdGpuLogicTest/*.pas) $(wildcard kerne
 
 $(AMDGPU_LOGIC_TEST): $(AMDGPU_LOGIC_SOURCES)
 	@mkdir -p build/tools/amdgpu-logic-units
-	$(FPC) -O2 -Cr -Co -Futools/AmdGpuLogicTest -Fukernel/drivers/graphics/amd -Fushared -FEbuild/tools \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Futools/AmdGpuLogicTest -Fukernel/drivers/graphics/amd -Fushared -FEbuild/tools \
 		-FUbuild/tools/amdgpu-logic-units tools/AmdGpuLogicTest/AmdGpuLogicTest.pas
 
 amdgpu-logic-test: $(AMDGPU_LOGIC_TEST)
@@ -1509,7 +1534,7 @@ VIRTIO_USED_RING_TEST := build/tools/VirtioUsedRingTest
 
 $(VIRTIO_USED_RING_TEST): tools/VirtioUsedRingTest/VirtioUsedRingTest.pas kernel/drivers/virtio/Drivers.VirtioUsedRing.pas
 	@mkdir -p build/tools/virtio-used-ring-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/virtio -FEbuild/tools -FUbuild/tools/virtio-used-ring-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/virtio -FEbuild/tools -FUbuild/tools/virtio-used-ring-units $<
 
 virtio-used-ring-test: $(VIRTIO_USED_RING_TEST)
 	$(VIRTIO_USED_RING_TEST)
@@ -1523,7 +1548,7 @@ HDMI_AUDIO_TEST := build/tools/HdmiAudioTest
 $(HDMI_AUDIO_TEST): tools/HdmiAudioTest/HdmiAudioTest.pas kernel/drivers/sound/Drivers.HdmiAudio.Format.pas \
 		kernel/drivers/bus/Drivers.Bcm2712Dma.Blocks.pas
 	@mkdir -p build/tools/hdmi-audio-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/sound -Fukernel/drivers/bus -FEbuild/tools -FUbuild/tools/hdmi-audio-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/sound -Fukernel/drivers/bus -FEbuild/tools -FUbuild/tools/hdmi-audio-units $<
 
 hdmi-audio-test: $(HDMI_AUDIO_TEST)
 	$(HDMI_AUDIO_TEST)
@@ -1550,7 +1575,7 @@ $(USB_DESCRIPTOR_TEST): tools/UsbDescriptorTest/UsbDescriptorTest.pas kernel/dri
 		kernel/drivers/usb/Drivers.HidControlReports.pas kernel/drivers/usb/Drivers.UsbStorageStatus.pas \
 		shared/Abi.SystemCalls.inc shared/Runtime.Memory.pas $(wildcard tools/UsbDescriptorTest/*.pas)
 	@mkdir -p build/tools/usb-descriptor-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/UsbDescriptorTest -FEbuild/tools -FUbuild/tools/usb-descriptor-units $<
 
 usb-descriptor-test: $(USB_DESCRIPTOR_TEST)
@@ -1569,7 +1594,7 @@ $(CAMERA_TEST): tools/CameraTest/CameraTest.pas kernel/drivers/usb/Drivers.UvcDe
 		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Runtime.Memory.pas \
 		$(wildcard tools/CameraTest/*.pas)
 	@mkdir -p build/tools/camera-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/CameraTest -FEbuild/tools -FUbuild/tools/camera-units $<
 
 camera-test: $(CAMERA_TEST)
@@ -1582,7 +1607,7 @@ ACP_AUDIO_TEST := build/tools/AcpAudioTest
 
 $(ACP_AUDIO_TEST): tools/AcpAudioTest/AcpAudioTest.pas kernel/drivers/sound/Drivers.AcpPdmRules.pas
 	@mkdir -p build/tools/acp-audio-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/sound -FEbuild/tools -FUbuild/tools/acp-audio-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/sound -FEbuild/tools -FUbuild/tools/acp-audio-units $<
 
 acp-audio-test: $(ACP_AUDIO_TEST)
 	$(ACP_AUDIO_TEST)
@@ -1597,7 +1622,7 @@ $(GAMEPAD_REPORT_TEST): tools/GamepadReportTest/GamepadReportTest.pas $(wildcard
 		$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.HidReports.pas \
 		shared/Abi.SystemCalls.pas shared/Abi.Gamepads.inc shared/Runtime.Memory.pas
 	@mkdir -p build/tools/gamepad-report-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fushared -Fishared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fushared -Fishared \
 		-Futools/UsbDescriptorTest -Futools/GamepadReportTest -FEbuild/tools -FUbuild/tools/gamepad-report-units $<
 
 gamepad-report-test: $(GAMEPAD_REPORT_TEST)
@@ -1617,7 +1642,7 @@ $(TOUCHPAD_TEST): tools/TouchpadTest/TouchpadTest.pas $(wildcard tools/TouchpadT
 		kernel/drivers/i2c/Drivers.DesignWareI2cTiming.pas kernel/drivers/i2c/Drivers.DesignWareI2cWaiting.pas \
 		kernel/firmware/Firmware.LegacyIrqOverrides.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/touchpad-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fukernel/firmware -Fushared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fukernel/firmware -Fushared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Futools/TouchpadTest -FEbuild/tools -FUbuild/tools/touchpad-units $<
 
 touchpad-test: $(TOUCHPAD_TEST)
@@ -1634,7 +1659,7 @@ $(INTEL_TOUCHPAD_TEST): tools/IntelTouchpadTest/IntelTouchpadTest.pas kernel/fir
 		kernel/drivers/gpio/Drivers.IntelGpioLayout.pas kernel/drivers/gpio/Drivers.IntelGpioPads.pas \
 		kernel/drivers/hid/Drivers.I2cHidProtocol.pas shared/Runtime.Memory.pas
 	@mkdir -p build/tools/intel-touchpad-units
-	$(FPC) -O2 -Cr -Fukernel/firmware -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fushared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -Fukernel/drivers/hid -Fukernel/drivers/gpio -Fukernel/drivers/i2c -Fushared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -FEbuild/tools -FUbuild/tools/intel-touchpad-units $<
 
 intel-touchpad-test: $(INTEL_TOUCHPAD_TEST)
@@ -1650,7 +1675,7 @@ $(TOUCHPAD_GESTURE_TEST): tools/TouchpadGestureTest/TouchpadGestureTest.pas \
 		$(wildcard userland/system/displayserver/Server.Touchpad*.pas) \
 		userland/lib/windowing/Windowing.TouchpadOptions.pas shared/Abi.SystemCalls.pas shared/Abi.Touchpads.inc
 	@mkdir -p build/tools/touchpad-gesture-units
-	$(FPC) -O2 -Cr -Fuuserland/system/displayserver -Fuuserland/lib/windowing -Fushared -Fishared \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fuuserland/system/displayserver -Fuuserland/lib/windowing -Fushared -Fishared \
 		-FEbuild/tools -FUbuild/tools/touchpad-gesture-units $<
 
 touchpad-gesture-test: $(TOUCHPAD_GESTURE_TEST)
@@ -1664,7 +1689,7 @@ NVME_QUEUE_TEST := build/tools/NvmeQueueTest
 $(NVME_QUEUE_TEST): tools/NvmeQueueTest/NvmeQueueTest.pas kernel/drivers/storage/Drivers.NvmeQueues.pas \
 		shared/Runtime.Memory.pas
 	@mkdir -p build/tools/nvme-queue-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/storage -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/storage -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-FEbuild/tools -FUbuild/tools/nvme-queue-units $<
 
 nvme-queue-test: $(NVME_QUEUE_TEST)
@@ -1679,7 +1704,7 @@ USB4_TEST := build/tools/Usb4Test
 
 $(USB4_TEST): tools/Usb4Test/Usb4Test.pas $(wildcard kernel/drivers/usb4/Usb4.*.pas)
 	@mkdir -p build/tools/usb4-units
-	$(FPC) -O2 -Cr -Fukernel/drivers/usb4 -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb4 -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-FEbuild/tools -FUbuild/tools/usb4-units $<
 
 usb4-test: $(USB4_TEST)
@@ -1692,7 +1717,7 @@ ACPI_TABLE_TEST := build/tools/AcpiTableTest
 
 $(ACPI_TABLE_TEST): tools/AcpiTableTest/AcpiTableTest.pas kernel/firmware/Firmware.AcpiTableChecks.pas
 	@mkdir -p build/tools/acpi-table-units
-	$(FPC) -O2 -Cr -Fukernel/firmware -FEbuild/tools -FUbuild/tools/acpi-table-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/firmware -FEbuild/tools -FUbuild/tools/acpi-table-units $<
 
 acpi-table-test: $(ACPI_TABLE_TEST)
 	$(ACPI_TABLE_TEST)
@@ -1712,7 +1737,7 @@ TCP_TEST_SOURCES := tools/TcpTest/TcpTest.pas kernel/network/Network.TcpSequence
 
 $(TCP_TEST): $(TCP_TEST_SOURCES)
 	@mkdir -p build/tools/tcp-test-units
-	$(FPC) -O2 -Cr -Fukernel/network -Fushared -FEbuild/tools -FUbuild/tools/tcp-test-units $<
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/network -Fushared -FEbuild/tools -FUbuild/tools/tcp-test-units $<
 
 tcp-test: $(TCP_TEST)
 	$(TCP_TEST)
@@ -1745,7 +1770,7 @@ DRAWING_TEST_SOURCES := $(wildcard tools/DrawingTest/*.pas) $(wildcard userland/
 
 $(DRAWING_TEST): $(DRAWING_TEST_SOURCES)
 	@mkdir -p build/tools/drawing-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/DrawingTest -Fuuserland/lib/drawing -Fuuserland/lib/font \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/DrawingTest -Fuuserland/lib/drawing -Fuuserland/lib/font \
 		-FUbuild/tools/drawing-test-units \
 		-o$@ tools/DrawingTest/DrawingTest.pas
 
@@ -1770,7 +1795,7 @@ FONT_TEST_SOURCES := $(wildcard tools/FontTest/*.pas) $(wildcard userland/lib/dr
 
 $(FONT_TEST): $(FONT_TEST_SOURCES)
 	@mkdir -p build/tools/font-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/FontTest -Fuuserland/lib/drawing -Fuuserland/lib/font -Fuuserland/lib/image \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/FontTest -Fuuserland/lib/drawing -Fuuserland/lib/font -Fuuserland/lib/image \
 		-Fuuserland/lib/compression -Fuuserland/lib/web -FUbuild/tools/font-test-units -o$@ tools/FontTest/FontTest.pas
 
 $(FONT_FIXTURES_STAMP): $(FONT_FIXTURE_SCRIPTS) $(OUTLINE_FONT_FILES)
@@ -1794,7 +1819,7 @@ TEXT_TEST_SOURCES := tools/TextTest/TextTest.pas userland/lib/controls/Controls.
 
 $(TEXT_TEST): $(TEXT_TEST_SOURCES)
 	@mkdir -p build/tools/text-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/TextTest -Fuuserland/lib/controls -Fuuserland/lib/font \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/TextTest -Fuuserland/lib/controls -Fuuserland/lib/font \
 		-FUbuild/tools/text-test-units -o$@ tools/TextTest/TextTest.pas
 
 text-test: $(TEXT_TEST)
@@ -1813,7 +1838,7 @@ CHART_TEST_SOURCES := $(wildcard tools/ChartTest/*.pas) $(wildcard userland/lib/
 
 $(CHART_TEST): $(CHART_TEST_SOURCES)
 	@mkdir -p build/tools/chart-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/ChartTest -Fuuserland/lib/controls -Fuuserland/lib/drawing \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ChartTest -Fuuserland/lib/controls -Fuuserland/lib/drawing \
 		-Fuuserland/lib/font -FUbuild/tools/chart-test-units -o$@ tools/ChartTest/ChartTest.pas
 
 chart-test: $(CHART_TEST)
@@ -1833,7 +1858,7 @@ PAINT_TEST_SOURCES := $(wildcard tools/PaintTest/*.pas) $(wildcard userland/apps
 
 $(PAINT_TEST): $(PAINT_TEST_SOURCES)
 	@mkdir -p build/tools/paint-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/PaintTest -Fuuserland/apps/paint -Fuuserland/lib/image -Fuuserland/lib/drawing \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/PaintTest -Fuuserland/apps/paint -Fuuserland/lib/image -Fuuserland/lib/drawing \
 		-Fuuserland/lib/compression -FUbuild/tools/paint-test-units -o$@ tools/PaintTest/PaintTest.pas
 
 paint-test: $(PAINT_TEST)
@@ -1867,7 +1892,7 @@ FILES_TEST_SOURCES := tools/FilesTest/FilesTest.pas userland/lib/controls/Contro
 
 $(FILES_TEST): $(FILES_TEST_SOURCES)
 	@mkdir -p build/tools/files-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/FilesTest -Fuuserland/lib/controls -Fuuserland/lib/font -Fuuserland/apps/files \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/FilesTest -Fuuserland/lib/controls -Fuuserland/lib/font -Fuuserland/apps/files \
 		-Fuuserland/lib/configuration -Fiuserland/lib/configuration -Fuuserland/lib/coreutils \
 		-Fuuserland/lib/archive -Fuuserland/lib/compression \
 		-FUbuild/tools/files-test-units -o$@ tools/FilesTest/FilesTest.pas
@@ -1890,7 +1915,7 @@ BROWSER_TEST_SOURCES := tools/BrowserTest/BrowserTest.pas userland/apps/browser/
 
 $(BROWSER_TEST): $(BROWSER_TEST_SOURCES)
 	@mkdir -p build/tools/browser-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/BrowserTest -Fuuserland/apps/browser -FUbuild/tools/browser-test-units -o$@ \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/BrowserTest -Fuuserland/apps/browser -FUbuild/tools/browser-test-units -o$@ \
 		tools/BrowserTest/BrowserTest.pas
 
 browser-test: $(BROWSER_TEST)
@@ -1914,7 +1939,7 @@ SYSTEM_PANELS_TEST_SOURCES := tools/SystemPanelsTest/SystemPanelsTest.pas \
 
 $(SYSTEM_PANELS_TEST): $(SYSTEM_PANELS_TEST_SOURCES)
 	@mkdir -p build/tools/system-panels-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/SystemPanelsTest -Fuuserland/lib/systempanels -Fuuserland/lib/coreutils \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/SystemPanelsTest -Fuuserland/lib/systempanels -Fuuserland/lib/coreutils \
 		-Fuuserland/lib/drawing -Fuuserland/apps/taskmanager -Fushared -Fuuserland/lib/system \
 		-FUbuild/tools/system-panels-test-units \
 		-o$@ tools/SystemPanelsTest/SystemPanelsTest.pas
@@ -1955,7 +1980,7 @@ CONTROLS_TEST_SOURCES := tools/ControlsTest/ControlsTest.pas userland/lib/contro
 
 $(CONTROLS_TEST): $(CONTROLS_TEST_SOURCES)
 	@mkdir -p build/tools/controls-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/ControlsTest -Fuuserland/lib/controls -Fuuserland/lib/drawing \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ControlsTest -Fuuserland/lib/controls -Fuuserland/lib/drawing \
 		-Fuuserland/lib/windowing -FUbuild/tools/controls-test-units -o$@ tools/ControlsTest/ControlsTest.pas
 
 controls-test: $(CONTROLS_TEST)
@@ -1975,7 +2000,7 @@ APPS_TEST_SOURCES := $(wildcard tools/AppsTest/*.pas) $(wildcard userland/apps/c
 
 $(APPS_TEST): $(APPS_TEST_SOURCES)
 	@mkdir -p build/tools/apps-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/AppsTest -Fuuserland/apps/calculator -Fuuserland/apps/imageviewer \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/AppsTest -Fuuserland/apps/calculator -Fuuserland/apps/imageviewer \
 		-Fuuserland/apps/volumecontrol -Fuuserland/lib/image -Fuuserland/apps/mediaplayer -Fuuserland/lib/media \
 		-Fiuserland/lib/media -Fuuserland/lib/controls -Fushared -Fishared -FUbuild/tools/apps-test-units -o$@ \
 		tools/AppsTest/AppsTest.pas
@@ -1998,7 +2023,7 @@ ARCADE_TEST_SOURCES := $(wildcard tools/ArcadeTest/*.pas) $(wildcard userland/ap
 
 $(ARCADE_TEST): $(ARCADE_TEST_SOURCES)
 	@mkdir -p build/tools/arcade-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/ArcadeTest -Fuuserland/apps/stackwell -Fuuserland/apps/shardfield \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ArcadeTest -Fuuserland/apps/stackwell -Fuuserland/apps/shardfield \
 		-Fiuserland/apps/shardfield -Fuuserland/lib/controls -Fuuserland/lib/configuration -Fuuserland/lib/audio \
 		-FUbuild/tools/arcade-test-units -o$@ tools/ArcadeTest/ArcadeTest.pas
 
@@ -2020,7 +2045,7 @@ GAMES_TEST_SOURCES := $(wildcard tools/GamesTest/*.pas) userland/lib/cards/Cards
 
 $(GAMES_TEST): $(GAMES_TEST_SOURCES)
 	@mkdir -p build/tools/games-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/GamesTest -Fuuserland/lib/cards -Fuuserland/apps/solitaire \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/GamesTest -Fuuserland/lib/cards -Fuuserland/apps/solitaire \
 		-Fuuserland/apps/checkers -Fuuserland/apps/blackjack -FUbuild/tools/games-test-units -o$@ \
 		tools/GamesTest/GamesTest.pas
 
@@ -2042,7 +2067,7 @@ MCLAUNCHER_TEST_SOURCES := tools/McLauncherTest/McLauncherTest.pas $(wildcard to
 
 $(MCLAUNCHER_TEST): $(MCLAUNCHER_TEST_SOURCES)
 	@mkdir -p build/tools/mclauncher-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/McLauncherTest -Fuuserland/apps/mclauncher -Fuuserland/lib/json \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/McLauncherTest -Fuuserland/apps/mclauncher -Fuuserland/lib/json \
 		-Fuuserland/lib/http -FUbuild/tools/mclauncher-test-units -o$@ tools/McLauncherTest/McLauncherTest.pas
 
 mclauncher-test: $(MCLAUNCHER_TEST)
@@ -2061,7 +2086,7 @@ DATE_CONTROLS_TEST_SOURCES := tools/DateControlsTest/DateControlsTest.pas \
 
 $(DATE_CONTROLS_TEST): $(DATE_CONTROLS_TEST_SOURCES)
 	@mkdir -p build/tools/date-controls-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/DateControlsTest -Fuuserland/lib/controls -Fuuserland/lib/drawing \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/DateControlsTest -Fuuserland/lib/controls -Fuuserland/lib/drawing \
 		-FUbuild/tools/date-controls-test-units -o$@ tools/DateControlsTest/DateControlsTest.pas
 
 date-controls-test: $(DATE_CONTROLS_TEST)
@@ -2082,7 +2107,7 @@ TIME_ZONE_TEST_SOURCES := tools/TimeZoneTest/TimeZoneTest.pas shared/Runtime.Tim
 
 $(TIME_ZONE_TEST): $(TIME_ZONE_TEST_SOURCES)
 	@mkdir -p build/tools/time-zone-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/TimeZoneTest -Fuuserland/lib/system -Fushared \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/TimeZoneTest -Fuuserland/lib/system -Fushared \
 		-FUbuild/tools/time-zone-test-units -o$@ tools/TimeZoneTest/TimeZoneTest.pas
 
 time-zone-test: $(TIME_ZONE_TEST)
@@ -2100,7 +2125,7 @@ NAVIGATION_CONTROLS_TEST_SOURCES := tools/NavigationControlsTest/NavigationContr
 
 $(NAVIGATION_CONTROLS_TEST): $(NAVIGATION_CONTROLS_TEST_SOURCES)
 	@mkdir -p build/tools/navigation-controls-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/NavigationControlsTest -Fuuserland/lib/controls \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/NavigationControlsTest -Fuuserland/lib/controls \
 		-FUbuild/tools/navigation-controls-test-units -o$@ tools/NavigationControlsTest/NavigationControlsTest.pas
 
 navigation-controls-test: $(NAVIGATION_CONTROLS_TEST)
@@ -2119,7 +2144,7 @@ SETTINGS_TEST_SOURCES := $(wildcard tools/SettingsTest/*.pas) shared/Abi.SystemC
 
 $(SETTINGS_TEST): $(SETTINGS_TEST_SOURCES)
 	@mkdir -p build/tools/settings-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/SettingsTest -Fuuserland/lib/configuration -Fuuserland/lib/system \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/SettingsTest -Fuuserland/lib/configuration -Fuuserland/lib/system \
 		-Fushared -Fishared -FUbuild/tools/settings-test-units -o$@ tools/SettingsTest/SettingsTest.pas
 
 settings-test: $(SETTINGS_TEST)
@@ -2138,7 +2163,7 @@ LOGGING_TEST_SOURCES := tools/LoggingTest/LoggingTest.pas userland/lib/system/Sy
 
 $(LOGGING_TEST): $(LOGGING_TEST_SOURCES)
 	@mkdir -p build/tools/logging-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/LoggingTest -Fuuserland/lib/logging -Fuuserland/lib/json \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/LoggingTest -Fuuserland/lib/logging -Fuuserland/lib/json \
 		-Fuuserland/lib/cryptography -FUbuild/tools/logging-test-units -o$@ tools/LoggingTest/LoggingTest.pas \
 		-Fuuserland/lib/system
 
@@ -2173,7 +2198,7 @@ SHELL_TEST_SOURCES := $(wildcard tools/ShellTest/*.pas) tools/SettingsTest/Setti
 
 $(SHELL_TEST): $(SHELL_TEST_SOURCES)
 	@mkdir -p build/tools/shell-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/ShellTest -Futools/SettingsTest -Fuuserland/system/displayserver \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ShellTest -Futools/SettingsTest -Fuuserland/system/displayserver \
 		-Fuuserland/system/desktop -Fuuserland/lib/drawing -Fuuserland/lib/configuration -Fuuserland/lib/system \
 		-Fuuserland/lib/image -Fuuserland/lib/controls -Fushared -Fishared -FUbuild/tools/shell-test-units -o$@ tools/ShellTest/ShellTest.pas
 
@@ -2208,7 +2233,7 @@ $(CRYPTO_POST_QUANTUM_VECTORS): tools/CryptoTest/make-post-quantum-vectors.py
 
 $(CRYPTO_TEST): $(CRYPTO_TEST_SOURCES) $(CRYPTO_POST_QUANTUM_VECTORS) $(CRYPTO_CURVE_VECTORS)
 	@mkdir -p build/tools/crypto-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/cryptography -Fushared -Fishared \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/cryptography -Fushared -Fishared \
 		-Fibuild/tools/crypto-test-units -FUbuild/tools/crypto-test-units -o$@ tools/CryptoTest/CryptoTest.pas
 
 crypto-test: $(CRYPTO_TEST)
@@ -2233,7 +2258,7 @@ $(CSS_COLOR_VECTORS): tools/CssTest/make-color-vectors.py
 
 $(CSS_TEST): $(CSS_TEST_SOURCES) $(CSS_COLOR_VECTORS)
 	@mkdir -p $(CSS_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/CssTest -Futools/CryptoTest -Fuuserland/lib/css \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CssTest -Futools/CryptoTest -Fuuserland/lib/css \
 		-Fi$(CSS_TEST_UNITS) -FU$(CSS_TEST_UNITS) -o$@ tools/CssTest/CssTest.pas
 
 css-test: $(CSS_TEST)
@@ -2258,7 +2283,7 @@ JSON_TEST_SOURCES := $(wildcard tools/JsonTest/*.pas) tools/CryptoTest/TestCheck
 
 $(JSON_TEST): $(JSON_TEST_SOURCES)
 	@mkdir -p $(JSON_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/JsonTest -Futools/CryptoTest -Fuuserland/lib/json \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/JsonTest -Futools/CryptoTest -Fuuserland/lib/json \
 		-FU$(JSON_TEST_UNITS) -o$@ tools/JsonTest/JsonTest.pas
 
 json-test: $(JSON_TEST)
@@ -2279,7 +2304,7 @@ WASM_SOURCES := $(wildcard userland/lib/wasm/*.pas) $(wildcard userland/lib/wasm
 $(WASM_TEST): $(wildcard tools/WasmTest/*.pas) $(wildcard tools/WasmSpecTest/*.pas) tools/CryptoTest/TestChecks.pas \
 		$(WASM_SOURCES)
 	@mkdir -p $(WASM_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/WasmTest -Futools/WasmSpecTest -Futools/CryptoTest -Fuuserland/lib/wasm \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WasmTest -Futools/WasmSpecTest -Futools/CryptoTest -Fuuserland/lib/wasm \
 		-Fiuserland/lib/wasm -FU$(WASM_TEST_UNITS) -o$@ tools/WasmTest/WasmTest.pas
 
 wasm-test: $(WASM_TEST)
@@ -2299,7 +2324,7 @@ WASM_SPEC_DIRECTORY ?= $(HOME)/Downloads/sources/wasm-spec/test/core
 
 $(WASM_SPEC_TEST): $(wildcard tools/WasmSpecTest/*.pas) $(WASM_SOURCES)
 	@mkdir -p $(WASM_SPEC_TEST_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/WasmSpecTest -Fuuserland/lib/wasm -Fiuserland/lib/wasm \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WasmSpecTest -Fuuserland/lib/wasm -Fiuserland/lib/wasm \
 		-FU$(WASM_SPEC_TEST_UNITS) -o$@ tools/WasmSpecTest/WasmSpecTest.pas
 
 wasm-spec-test: $(WASM_SPEC_TEST)
@@ -2333,7 +2358,7 @@ SVG_TEST_SOURCES := tools/SvgTest/SvgTest.pas tools/CryptoTest/TestChecks.pas \
 
 $(SVG_TEST): $(SVG_TEST_SOURCES)
 	@mkdir -p $(SVG_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/SvgTest -Futools/CryptoTest -Fuuserland/lib/svg -Fuuserland/lib/css \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/SvgTest -Futools/CryptoTest -Fuuserland/lib/svg -Fuuserland/lib/css \
 		-Fuuserland/lib/font -Fuuserland/lib/drawing -Fuuserland/lib/image -Fuuserland/lib/compression \
 		-FU$(SVG_TEST_UNITS) -o$@ tools/SvgTest/SvgTest.pas
 
@@ -2358,9 +2383,9 @@ PDF_TEST_SOURCES := $(wildcard tools/PdfTest/*.pas) tools/CryptoTest/TestChecks.
 $(PDF_TEST): $(PDF_TEST_SOURCES)
 	@mkdir -p $(PDF_TEST_UNITS)
 	@for unit in Crypto.Digests Crypto.Aes Crypto.Rc4; do \
-		fpc -Mobjfpc -O2 -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(PDF_TEST_UNITS) \
+		fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(PDF_TEST_UNITS) \
 			userland/lib/cryptography/$$unit.pas > /dev/null || exit 1; done
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/PdfTest -Futools/CryptoTest -Fuuserland/lib/pdf -Fuuserland/lib/compression \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/PdfTest -Futools/CryptoTest -Fuuserland/lib/pdf -Fuuserland/lib/compression \
 		-Fuuserland/lib/cryptography -Fuuserland/lib/image -Fuuserland/lib/font -Fuuserland/lib/drawing \
 		-Fushared -Fishared -FU$(PDF_TEST_UNITS) -o$@ tools/PdfTest/PdfTest.pas
 
@@ -2391,7 +2416,7 @@ XML_TEST_SOURCES := $(wildcard tools/XmlTest/*.pas) tools/CryptoTest/TestChecks.
 
 $(XML_TEST): $(XML_TEST_SOURCES)
 	@mkdir -p $(XML_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/XmlTest -Futools/CryptoTest -Fuuserland/lib/xml \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/XmlTest -Futools/CryptoTest -Fuuserland/lib/xml \
 		-FU$(XML_TEST_UNITS) -o$@ tools/XmlTest/XmlTest.pas
 
 xml-test: $(XML_TEST)
@@ -2427,7 +2452,7 @@ $(COMPRESSION_VECTORS): tools/CompressionTest/make-vectors.py
 
 $(COMPRESSION_TEST): $(COMPRESSION_TEST_SOURCES) $(COMPRESSION_VECTORS)
 	@mkdir -p $(COMPRESSION_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/CompressionTest -Futools/CryptoTest -Fuuserland/lib/compression \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CompressionTest -Futools/CryptoTest -Fuuserland/lib/compression \
 		-Fi$(COMPRESSION_TEST_UNITS) -FU$(COMPRESSION_TEST_UNITS) -o$@ tools/CompressionTest/CompressionTest.pas
 
 compression-test: $(COMPRESSION_TEST) $(COMPRESSION_FIXTURES)/manifest.txt
@@ -2461,7 +2486,7 @@ $(AV1_FIXTURES)/manifest.txt: tools/Av1Test/make-fixtures.py
 $(AV1_TEST): $(AV1_TEST_SOURCES)
 	@rm -rf $(AV1_TEST_UNITS)
 	@mkdir -p $(AV1_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -dAV1_TOOL_STATISTICS -Futools/Av1Test -Fuuserland/lib/av1 -Fiuserland/lib/av1 \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -dAV1_TOOL_STATISTICS -Futools/Av1Test -Fuuserland/lib/av1 -Fiuserland/lib/av1 \
 		-Fuuserland/lib/media -Fiuserland/lib/media		-FU$(AV1_TEST_UNITS) -o$@ tools/Av1Test/Av1Test.pas
 
 av1-test: $(AV1_TEST) $(AV1_FIXTURES)/manifest.txt
@@ -2491,7 +2516,7 @@ $(ARCHIVE_FIXTURES)/manifest.txt: tools/ArchiveTest/make-fixtures.py
 
 $(ARCHIVE_TEST): $(ARCHIVE_TEST_SOURCES)
 	@mkdir -p $(ARCHIVE_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/ArchiveTest -Futools/CryptoTest -Fuuserland/lib/archive \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ArchiveTest -Futools/CryptoTest -Fuuserland/lib/archive \
 		-Fuuserland/lib/compression -FU$(ARCHIVE_TEST_UNITS) -o$@ tools/ArchiveTest/ArchiveTest.pas
 
 archive-test: $(ARCHIVE_TEST) $(ARCHIVE_FIXTURES)/manifest.txt
@@ -2513,7 +2538,7 @@ FORMATTING_TEST_SOURCES := tools/FormattingTest/FormattingTest.pas \
 
 $(FORMATTING_TEST): $(FORMATTING_TEST_SOURCES)
 	@mkdir -p $(FORMATTING_TEST_UNITS)
-	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fuuserland/lib/formatting -Fuuserland/lib/partitions \
+	fpc -Mobjfpc -O1 $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/formatting -Fuuserland/lib/partitions \
 		-FU$(FORMATTING_TEST_UNITS) -o$@ \
 		tools/FormattingTest/FormattingTest.pas
 
@@ -2536,7 +2561,7 @@ $(KEYBOARD_LAYOUT_TEST): tools/KeyboardLayoutTest/KeyboardLayoutTest.pas userlan
 		userland/lib/system/Sys.KeyboardLayoutTables.pas userland/lib/system/Sys.KeyboardCompositionData.pas \
 		shared/Abi.SystemCalls.pas shared/Abi.SystemCalls.inc shared/Abi.KeyboardLayouts.inc
 	@mkdir -p $(KEYBOARD_LAYOUT_TEST_UNITS)
-	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fishared -Fushared -Fuuserland/lib/system -FU$(KEYBOARD_LAYOUT_TEST_UNITS) -o$@ $<
+	fpc -Mobjfpc -O1 $(HOST_TEST_FLAGS) -vew -Fishared -Fushared -Fuuserland/lib/system -FU$(KEYBOARD_LAYOUT_TEST_UNITS) -o$@ $<
 
 
 keyboard-layout-test: $(KEYBOARD_LAYOUT_TEST)
@@ -2552,7 +2577,7 @@ BOOT_ENTRIES_TEST_UNITS := build/tools/boot-entries-units
 $(BOOT_ENTRIES_TEST): tools/BootEntriesTest/BootEntriesTest.pas userland/lib/system/Sys.LoadOptions.pas \
 		userland/lib/system/Sys.FirmwareGuids.pas
 	@mkdir -p $(BOOT_ENTRIES_TEST_UNITS)
-	fpc -Mobjfpc -O1 -gl -Cr -Co -vew -Fuuserland/lib/system -FU$(BOOT_ENTRIES_TEST_UNITS) -o$@ $<
+	fpc -Mobjfpc -O1 $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/system -FU$(BOOT_ENTRIES_TEST_UNITS) -o$@ $<
 
 boot-entries-test: $(BOOT_ENTRIES_TEST)
 	@$(BOOT_ENTRIES_TEST) > build/tools/boot-entries-test.out || \
@@ -2610,7 +2635,7 @@ $(DECOMPRESSION_FIXTURES)/manifest.txt: tools/DecompressionTest/make-fixtures.py
 
 $(DECOMPRESSION_TEST): $(DECOMPRESSION_TEST_SOURCES)
 	@mkdir -p $(DECOMPRESSION_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/DecompressionTest -Futools/CryptoTest -Fuuserland/lib/compression \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/DecompressionTest -Futools/CryptoTest -Fuuserland/lib/compression \
 		-FU$(DECOMPRESSION_TEST_UNITS) -o$@ tools/DecompressionTest/DecompressionTest.pas
 
 decompression-test: $(DECOMPRESSION_TEST) $(DECOMPRESSION_FIXTURES)/manifest.txt
@@ -2654,7 +2679,7 @@ $(OPUS_VECTOR_DIRECTORY)/.unpacked:
 
 $(MEDIA_TEST): $(MEDIA_TEST_SOURCES)
 	@mkdir -p $(MEDIA_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/MediaTest -Futools/CryptoTest -Fuuserland/lib/media -Fiuserland/lib/media \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/MediaTest -Futools/CryptoTest -Fuuserland/lib/media -Fiuserland/lib/media \
 		-FU$(MEDIA_TEST_UNITS) -o$@ tools/MediaTest/MediaTest.pas
 
 media-test: $(MEDIA_TEST) $(MEDIA_FIXTURES)/.made $(OPUS_VECTOR_DIRECTORY)/.unpacked
@@ -2682,7 +2707,7 @@ VIDEO_TEST_SOURCES := $(wildcard tools/VideoTest/*.pas) tools/CryptoTest/TestChe
 
 $(VIDEO_TEST): $(VIDEO_TEST_SOURCES)
 	@mkdir -p $(VIDEO_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/VideoTest -Futools/CryptoTest -Fuuserland/lib/video -Fuuserland/lib/media \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/VideoTest -Futools/CryptoTest -Fuuserland/lib/video -Fuuserland/lib/media \
 		-Fiuserland/lib/media -FU$(VIDEO_TEST_UNITS) -o$@ tools/VideoTest/VideoTest.pas
 
 $(VIDEO_VECTORS)/.made: tools/VideoTest/make-vectors.py tools/VideoTest/scaling-encoder.c
@@ -2722,12 +2747,12 @@ FUZZ_SEED ?= 1
 $(LIBRARY_FUZZ): $(LIBRARY_FUZZ_SOURCES)
 	@mkdir -p $(LIBRARY_FUZZ_UNITS)
 	@for Unit in Crypto.Digests Crypto.Aes Crypto.Rc4; do \
-		fpc -Mobjfpc -O1 -g -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(LIBRARY_FUZZ_UNITS) \
+		fpc -Mobjfpc -O1 $(HOST_TEST_FLAGS) -g -vew -Fuuserland/lib/cryptography -Fushared -Fishared -FU$(LIBRARY_FUZZ_UNITS) \
 			userland/lib/cryptography/$$Unit.pas > /dev/null || exit 1; done
 	@for Source in userland/lib/css/*.pas; do \
-		fpc -Mobjfpc -O1 -g -gl -Cr -vew -Fuuserland/lib/css -Fuuserland/lib/drawing -Fuuserland/lib/font \
+		fpc -Mobjfpc -O1 -g $(HOST_TEST_FLAGS) -vew -Fuuserland/lib/css -Fuuserland/lib/drawing -Fuuserland/lib/font \
 			-Fuuserland/lib/image -Fuuserland/lib/compression -FU$(LIBRARY_FUZZ_UNITS) $$Source > /dev/null || exit 1; done
-	fpc -Mobjfpc -O1 -g -gl -Cr -Co -Ct -vew -Futools/LibraryFuzz -Futools/TlsTest \
+	fpc -Mobjfpc -O1 -g $(HOST_TEST_FLAGS) -Ct -vew -Futools/LibraryFuzz -Futools/TlsTest \
 		$(foreach Library,$(LIBRARY_FUZZ_LIBRARIES),-Fuuserland/lib/$(Library)) -Fushared -Fishared \
 		-FU$(LIBRARY_FUZZ_UNITS) -o$@ tools/LibraryFuzz/LibraryFuzz.pas
 
@@ -2747,7 +2772,7 @@ TLS_FIXTURES := build/tools/tls-fixtures
 
 $(TLS_TEST): $(TLS_TEST_SOURCES)
 	@mkdir -p build/tools/tls-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/tls -Fuuserland/lib/cryptography \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/tls -Fuuserland/lib/cryptography \
 		-Fushared -Fishared -FUbuild/tools/tls-test-units -o$@ tools/TlsTest/TlsTest.pas
 
 tls-test: $(TLS_TEST)
@@ -2778,7 +2803,7 @@ WIRELESS_TEST_SOURCES := $(wildcard tools/WirelessTest/*.pas tools/WirelessTest/
 
 $(WIRELESS_TEST): $(WIRELESS_TEST_SOURCES)
 	@mkdir -p build/tools/wireless-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/WirelessTest -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/cryptography \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WirelessTest -Futools/TlsTest -Futools/CryptoTest -Fuuserland/lib/cryptography \
 		-Fuuserland/lib/wireless -Fuuserland/lib/tls -Fukernel/wireless -Fukernel/cryptography -Fikernel/wireless -Fukernel/drivers/network/wireless -Fukernel/firmware -Fushared \
 		-Fishared -FUbuild/tools/wireless-test-units -o$@ tools/WirelessTest/WirelessTest.pas
 
@@ -2804,7 +2829,7 @@ BLUETOOTH_TEST_SOURCES := $(wildcard tools/BluetoothTest/*.pas) $(wildcard tools
 
 $(BLUETOOTH_TEST): $(BLUETOOTH_TEST_SOURCES)
 	@mkdir -p build/tools/bluetooth-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/BluetoothTest -Futools/BluetoothTest/stubs -Futools/CryptoTest -Fukernel/bluetooth \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/BluetoothTest -Futools/BluetoothTest/stubs -Futools/CryptoTest -Fukernel/bluetooth \
 		-Fukernel/drivers/bluetooth -Fukernel/wireless -Fukernel/cryptography -Fushared -Fishared \
 		-FUbuild/tools/bluetooth-test-units -o$@ tools/BluetoothTest/BluetoothTest.pas
 
@@ -2850,7 +2875,7 @@ $(SSH_CLIENT_VECTORS): tools/SshTest/make-client-vectors.py
 
 $(SSH_TEST): $(SSH_TEST_SOURCES) $(SSH_VECTORS) $(SSH_CLIENT_VECTORS)
 	@mkdir -p $(SSH_TEST_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/SshTest -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/ssh -Fuuserland/system/sshd \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/SshTest -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/ssh -Fuuserland/system/sshd \
 		-Fuuserland/lib/cryptography -Fushared -Fishared -Fi$(SSH_TEST_UNITS) -FU$(SSH_TEST_UNITS) -o$@ tools/SshTest/SshTest.pas
 
 ssh-test: $(SSH_TEST)
@@ -2890,7 +2915,7 @@ $(QUIC_VECTORS): tools/QuicTest/make-vectors.py
 
 $(QUIC_TEST): $(QUIC_TEST_SOURCES) $(QUIC_VECTORS)
 	@mkdir -p $(QUIC_TEST_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/QuicTest -Futools/CryptoTest -Futools/TlsTest -Futools/HttpTest -Fuuserland/lib/quic \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/QuicTest -Futools/CryptoTest -Futools/TlsTest -Futools/HttpTest -Fuuserland/lib/quic \
 		-Fuuserland/lib/http -Fuuserland/lib/compression -Fuuserland/lib/tls -Fuuserland/lib/cryptography -Fushared \
 		-Fishared -Fi$(QUIC_TEST_UNITS) -FU$(QUIC_TEST_UNITS) -o$@ tools/QuicTest/QuicTest.pas
 
@@ -2919,7 +2944,7 @@ $(WEB_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userlan
 
 $(WEB_TEST): $(WEB_TEST_SOURCES) $(WEB_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebTest -Futools/CryptoTest -Fuuserland/lib/web -Fuuserland/lib/http -Fi$(WEB_TEST_UNITS) \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WebTest -Futools/CryptoTest -Fuuserland/lib/web -Fuuserland/lib/http -Fi$(WEB_TEST_UNITS) \
 		-FU$(WEB_TEST_UNITS) -o$@ tools/WebTest/WebTest.pas
 
 web-test: $(WEB_TEST)
@@ -2942,7 +2967,7 @@ WEB_IPC_TEST_SOURCES := $(wildcard tools/WebIpcTest/*.pas) tools/CryptoTest/Test
 
 $(WEB_IPC_TEST): $(WEB_IPC_TEST_SOURCES)
 	@mkdir -p $(WEB_IPC_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebIpcTest -Futools/CryptoTest -Fuuserland/lib/webipc -Fuuserland/lib/web \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WebIpcTest -Futools/CryptoTest -Fuuserland/lib/webipc -Fuuserland/lib/web \
 		-Fuuserland/lib/drawing -Fuuserland/lib/webview -Fuuserland/lib/configuration -FU$(WEB_IPC_TEST_UNITS) -o$@ \
 		tools/WebIpcTest/WebIpcTest.pas
 
@@ -2975,7 +3000,7 @@ $(WEB_SCRIPT_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard 
 
 $(WEB_SCRIPT_TEST): $(WEB_SCRIPT_TEST_SOURCES) $(WEB_SCRIPT_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_SCRIPT_TEST_UNITS)
-	fpc -Mobjfpc -O2 -gl -vew -Futools/WebScriptTest -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/cryptography -Fushared -Fishared \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WebScriptTest -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/cryptography -Fushared -Fishared \
 		-Fuuserland/lib/web -Fuuserland/lib/javascript -Fuuserland/lib/wasm -Fiuserland/lib/wasm \
 		-Fuuserland/lib/css -Fuuserland/lib/http -Fuuserland/lib/drawing -Fuuserland/lib/image -Fuuserland/lib/font \
 		-Fuuserland/lib/compression -Fuuserland/lib/svg -Fuuserland/lib/tls \
@@ -3007,7 +3032,7 @@ $(CONTENT_BLOCKING_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wil
 
 $(CONTENT_BLOCKING_TEST): $(CONTENT_BLOCKING_TEST_SOURCES) $(CONTENT_BLOCKING_TEST_UNITS)/.generated
 	@mkdir -p $(CONTENT_BLOCKING_TEST_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/ContentBlockingTest -Futools/CryptoTest -Fuuserland/lib/contentblocking \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ContentBlockingTest -Futools/CryptoTest -Fuuserland/lib/contentblocking \
 		-Fuuserland/lib/javascript -Fuuserland/lib/http -Fuuserland/lib/web -Fuuserland/lib/css \
 		-Fuuserland/lib/webview -Fi$(CONTENT_BLOCKING_TEST_UNITS) -FU$(CONTENT_BLOCKING_TEST_UNITS) -o$@ \
 		tools/ContentBlockingTest/ContentBlockingTest.pas
@@ -3031,7 +3056,7 @@ JAVASCRIPT_TEST_SOURCES := tools/JavaScriptTest/JavaScriptTest.pas \
 
 $(JAVASCRIPT_TEST): $(JAVASCRIPT_TEST_SOURCES)
 	@mkdir -p $(JAVASCRIPT_TEST_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/JavaScriptTest -Fuuserland/lib/javascript \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/JavaScriptTest -Fuuserland/lib/javascript \
 		-FU$(JAVASCRIPT_TEST_UNITS) -o$@ tools/JavaScriptTest/JavaScriptTest.pas
 
 javascript-test: $(JAVASCRIPT_TEST)
@@ -3055,7 +3080,7 @@ TEST262_SOURCES := $(wildcard tools/Test262/*.pas) \
 
 $(TEST262_TOOL): $(TEST262_SOURCES)
 	@mkdir -p $(TEST262_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/Test262 -Fuuserland/lib/javascript \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/Test262 -Fuuserland/lib/javascript \
 		-FU$(TEST262_UNITS) -o$@ tools/Test262/Test262.pas
 
 test262: $(TEST262_TOOL)
@@ -3094,7 +3119,7 @@ $(WEB_LAYOUT_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard 
 
 $(WEB_LAYOUT_TEST): $(WEB_LAYOUT_TEST_SOURCES) $(WEB_LAYOUT_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_LAYOUT_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/WebLayoutTest -Futools/CryptoTest $(WEB_RENDER_UNIT_PATHS) \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WebLayoutTest -Futools/CryptoTest $(WEB_RENDER_UNIT_PATHS) \
 		-Fuuserland/lib/webview -Fuuserland/lib/pdf -Fuuserland/lib/configuration -Fi$(WEB_LAYOUT_TEST_UNITS) \
 		-FU$(WEB_LAYOUT_TEST_UNITS) -o$@ tools/WebLayoutTest/WebLayoutTest.pas
 
@@ -3116,7 +3141,7 @@ WEB_RENDER_UNITS := build/tools/webrender-units
 $(WEB_RENDER): $(wildcard userland/commands/webrender/*.pas) $(WEB_RENDER_LIBRARY_SOURCES) \
 		$(WEB_LAYOUT_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_RENDER_UNITS)
-	fpc -Mobjfpc -O2 -vew -Fuuserland/commands/webrender $(WEB_RENDER_UNIT_PATHS) -Fi$(WEB_LAYOUT_TEST_UNITS) \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Fuuserland/commands/webrender $(WEB_RENDER_UNIT_PATHS) -Fi$(WEB_LAYOUT_TEST_UNITS) \
 		-FU$(WEB_RENDER_UNITS) -o$@ userland/commands/webrender/webrender.pas
 
 webrender: $(WEB_RENDER)
@@ -3133,7 +3158,7 @@ IPV6_TEST_SOURCES := tools/Ipv6Test/Ipv6Test.pas tools/CryptoTest/TestChecks.pas
 
 $(IPV6_TEST): $(IPV6_TEST_SOURCES)
 	@mkdir -p build/tools/ipv6-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/Ipv6Test -Futools/CryptoTest -Fukernel/network -Fukernel/cryptography -Fushared \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/Ipv6Test -Futools/CryptoTest -Fukernel/network -Fukernel/cryptography -Fushared \
 		-FUbuild/tools/ipv6-test-units -o$@ tools/Ipv6Test/Ipv6Test.pas
 
 ipv6-test: $(IPV6_TEST)
@@ -3154,7 +3179,7 @@ SHARING_TEST_SOURCES := tools/SharingTest/SharingTest.pas tools/CryptoTest/TestC
 
 $(SHARING_TEST): $(SHARING_TEST_SOURCES)
 	@mkdir -p build/tools/sharing-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/SharingTest -Futools/CryptoTest -Fukernel/network \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/SharingTest -Futools/CryptoTest -Fukernel/network \
 		-FUbuild/tools/sharing-test-units -o$@ tools/SharingTest/SharingTest.pas
 
 sharing-test: $(SHARING_TEST)
@@ -3172,7 +3197,7 @@ WGET_TEST_SOURCES := $(wildcard tools/WgetTest/*.pas) tools/CryptoTest/TestCheck
 
 $(WGET_TEST): $(WGET_TEST_SOURCES)
 	@mkdir -p build/tools/wget-test-units
-	fpc -Mobjfpc -O2 -vew -Futools/WgetTest -Futools/CryptoTest -Fuuserland/commands/wget -Fuuserland/lib/http \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WgetTest -Futools/CryptoTest -Fuuserland/commands/wget -Fuuserland/lib/http \
 		-Fuuserland/lib/cryptography -Fushared -Fishared -FUbuild/tools/wget-test-units -o$@ tools/WgetTest/WgetTest.pas
 
 wget-test: $(WGET_TEST)
@@ -3198,7 +3223,7 @@ HTTP_TEST_SOURCES := $(wildcard tools/HttpTest/*.pas) tools/CryptoTest/TestCheck
 
 $(HTTP_TEST): $(HTTP_TEST_SOURCES)
 	@mkdir -p $(HTTP_TEST_UNITS)
-	fpc -Mobjfpc -O2 -vew -Futools/HttpTest -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/http \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/HttpTest -Futools/CryptoTest -Futools/TlsTest -Fuuserland/lib/http \
 		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fuuserland/lib/tls -Fushared -Fishared \
 		-FU$(HTTP_TEST_UNITS) -o$@ tools/HttpTest/HttpTest.pas
 
@@ -3233,7 +3258,7 @@ $(WEB_LOAD_TEST_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard us
 	@touch $@
 
 $(WEB_LOAD_TEST): $(WEB_LOAD_TEST_SOURCES) $(WEB_LOAD_TEST_UNITS)/.generated
-	fpc -Mobjfpc -O2 -Cr -gl -vew -Futools/WebLoadTest -Futools/CryptoTest -Futools/TlsTest -Futools/HttpTest \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WebLoadTest -Futools/CryptoTest -Futools/TlsTest -Futools/HttpTest \
 		-Futools/WebBrowse -Fuuserland/lib/webview -Fuuserland/lib/windowing \
 		-Fuuserland/lib/web -Fuuserland/lib/http -Fuuserland/lib/css -Fuuserland/lib/image -Fuuserland/lib/drawing \
 		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fuuserland/lib/tls -Fuuserland/lib/font \
@@ -3260,7 +3285,7 @@ $(WEB_MEDIA_FIXTURES)/.made: tools/WebMediaTest/make-fixtures.sh
 
 $(WEB_MEDIA_TEST): $(WEB_MEDIA_TEST_SOURCES) $(WEB_LOAD_TEST_UNITS)/.generated
 	@mkdir -p $(WEB_MEDIA_TEST_UNITS)
-	fpc -Mobjfpc -O2 -Cr -gl -vew -Futools/WebMediaTest -Futools/WebLoadTest -Futools/CryptoTest -Futools/TlsTest \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/WebMediaTest -Futools/WebLoadTest -Futools/CryptoTest -Futools/TlsTest \
 		-Futools/HttpTest -Fuuserland/lib/webmedia -Fuuserland/lib/media -Fiuserland/lib/media -Fuuserland/lib/video \
 		-Fuuserland/lib/av1 -Fiuserland/lib/av1 -Fuuserland/lib/windowing \
 		-Fuuserland/lib/web -Fuuserland/lib/http -Fuuserland/lib/css -Fuuserland/lib/image -Fuuserland/lib/drawing \
@@ -3340,7 +3365,7 @@ NETWORK_PROTOCOL_TEST_SOURCES := $(wildcard tools/NetworkProtocolTest/*.pas) too
 
 $(NETWORK_PROTOCOL_TEST): $(NETWORK_PROTOCOL_TEST_SOURCES)
 	@mkdir -p build/tools/network-protocol-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/NetworkProtocolTest -Futools/CryptoTest -Fuuserland/lib/system \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/NetworkProtocolTest -Futools/CryptoTest -Fuuserland/lib/system \
 		-Fuuserland/system/network -Fushared -Fishared -FUbuild/tools/network-protocol-test-units -o$@ \
 		tools/NetworkProtocolTest/NetworkProtocolTest.pas
 
@@ -3355,7 +3380,7 @@ NETSTAT_TEST_SOURCES := tools/NetstatTest/NetstatTest.pas tools/CryptoTest/TestC
 
 $(NETSTAT_TEST): $(NETSTAT_TEST_SOURCES)
 	@mkdir -p build/tools/netstat-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/NetstatTest -Futools/CryptoTest -Fuuserland/commands/netstat -Fuuserland/commands/ss \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/NetstatTest -Futools/CryptoTest -Fuuserland/commands/netstat -Fuuserland/commands/ss \
 		-Fuuserland/lib/system -Fushared -Fishared -FUbuild/tools/netstat-test-units -o$@ tools/NetstatTest/NetstatTest.pas
 
 netstat-test: $(NETSTAT_TEST)
@@ -3382,7 +3407,7 @@ IMAGE_TEST_SOURCES := $(wildcard tools/ImageTest/*.pas) $(filter-out %/Image.Con
 
 $(IMAGE_TEST): $(IMAGE_TEST_SOURCES)
 	@mkdir -p build/tools/image-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/ImageTest -Fuuserland/lib/image -Fuuserland/lib/drawing \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ImageTest -Fuuserland/lib/image -Fuuserland/lib/drawing \
 		-Fuuserland/lib/compression -FUbuild/tools/image-test-units -o$@ tools/ImageTest/ImageTest.pas
 
 $(IMAGE_FIXTURES_STAMP): $(IMAGE_FIXTURE_SCRIPTS)
@@ -3419,7 +3444,7 @@ IMAGING_CONTROLS_TEST_SOURCES := $(wildcard tools/ImagingControlsTest/*.pas) \
 
 $(IMAGING_CONTROLS_TEST): $(IMAGING_CONTROLS_TEST_SOURCES)
 	@mkdir -p build/tools/imaging-controls-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/ImagingControlsTest -Fuuserland/lib/controls -Fuuserland/lib/image \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/ImagingControlsTest -Fuuserland/lib/controls -Fuuserland/lib/image \
 		-Fuuserland/lib/drawing -Fuuserland/lib/compression -FUbuild/tools/imaging-controls-test-units -o$@ \
 		tools/ImagingControlsTest/ImagingControlsTest.pas
 
@@ -3438,7 +3463,7 @@ ICON_TEST_SOURCES := $(wildcard tools/IconTest/*.pas) userland/lib/controls/Cont
 
 $(ICON_TEST): $(ICON_TEST_SOURCES)
 	@mkdir -p build/tools/icon-test-units
-	fpc -Mobjfpc -O2 -Cr -vew -Futools/IconTest -Fuuserland/lib/controls -Fuuserland/lib/image \
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/IconTest -Fuuserland/lib/controls -Fuuserland/lib/image \
 		-Fuuserland/lib/drawing -Fuuserland/lib/compression -FUbuild/tools/icon-test-units -o$@ \
 		tools/IconTest/IconTest.pas
 

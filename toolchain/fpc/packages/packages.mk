@@ -244,7 +244,9 @@ FPC_PACKAGE_UNITS_fppkg := $(addprefix src/,fprepos.pp fpxmlrep.pp pkgrepos.pp p
 
 FPC_PACKAGE_STAMPS := $(foreach package,$(FPC_PACKAGE_NAMES),$(NATIVE_FPC_UNIT_ROOT)/$(package)/.built)
 
-FPC_PACKAGE_FLAGS := $(USER_FLAGS) -vw-n- -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS)
+# Free Pascal's sources: without the checked build's checks (see
+# NATIVE_COMPILER_FLAGS).
+FPC_PACKAGE_FLAGS := $(filter-out $(RUNTIME_CHECK_FLAGS),$(USER_FLAGS)) -vw-n- -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS)
 
 .PHONY: fpc-packages fpc-package-source
 fpc-packages: $(FPC_PACKAGE_STAMPS)

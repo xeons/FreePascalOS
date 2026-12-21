@@ -60,17 +60,21 @@ class BuildLayout:
         build/ARCH/ports/packages/  the packages made
         build/ARCH/ports/logs/      a build log per port
         build/ARCH/ports/image-root the ports the system disk carries
+
+    arch_directory replaces build/ARCH (the checked build's
+    build/ARCH-checked, make CHECKED=1).
     """
 
-    def __init__(self, arch, build_root=None):
+    def __init__(self, arch, build_root=None, arch_directory=None):
         self.arch = build_arch_of(arch)
         self.processor = processor_of(arch)
         self.build_root = build_root or os.path.join(SOURCE_ROOT, "build")
-        self.root = os.path.join(self.build_root, self.arch, "ports")
+        arch_directory = os.path.abspath(arch_directory or os.path.join(self.build_root, self.arch))
+        self.root = os.path.join(arch_directory, "ports")
         self.packages = os.path.join(self.root, "packages")
         self.logs = os.path.join(self.root, "logs")
         self.image_root = os.path.join(self.root, "image-root")
-        self.user_build = os.path.join(self.build_root, self.arch, "user")
+        self.user_build = os.path.join(arch_directory, "user")
         self.toolchain_root = os.path.join(self.build_root, "toolchain")
 
     def work(self, port_name):

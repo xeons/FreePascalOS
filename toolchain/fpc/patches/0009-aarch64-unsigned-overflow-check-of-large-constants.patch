@@ -1,0 +1,18 @@
+--- a/compiler/aarch64/cgcpu.pas
++++ b/compiler/aarch64/cgcpu.pas
+@@ -1307,9 +1307,13 @@
+         shiftcountmask: longint;
+         constreg: tregister;
+       begin
+-        { add/sub instructions have only positive immediate operands }
++        { add/sub instructions have only positive immediate operands; but
++          an unsigned 64 bit operation whose carry is checked keeps its
++          constant (in a register), since adding a "negative" constant
++          is not subtracting its negation as far as the carry goes }
+         if (op in [OP_ADD,OP_SUB]) and
+-           (a<0) then
++           (a<0) and
++           not(setflags and (size=OS_64)) then
+           begin
+             if op=OP_ADD then
+               op:=op_SUB

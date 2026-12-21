@@ -27,6 +27,12 @@
 #                                   firmware, the content blocker's lists and
 #                                   the PDF CMaps; a live boot of the installer
 #                                   image; then the release files in dist/
+#   build-in-container.sh checked   check's build as the checked build
+#                                   (make CHECKED=1: range and overflow checks
+#                                   in the kernel and the userland, in
+#                                   build/amd64-checked), booted with coretest,
+#                                   then the panic trace test (a failed check
+#                                   must name its line); no release files
 #
 # The source is at /source; downloads go to ~/Downloads/sources as on a
 # developer's machine (the workflows keep that folder and the toolchain
@@ -36,8 +42,8 @@ set -euo pipefail
 
 mode=${1:-check}
 case "$mode" in
-    check|release) ;;
-    *) echo "usage: build-in-container.sh check|release" >&2; exit 2 ;;
+    check|release|checked) ;;
+    *) echo "usage: build-in-container.sh check|release|checked" >&2; exit 2 ;;
 esac
 
 # The packages docs/Building.md lists, with what the C toolchain, the
@@ -70,6 +76,13 @@ section() {
 end_section() {
     echo "::endgroup::"
 }
+
+if [ "$mode" = checked ]; then
+    export CHECKED=1
+    build_directory=build/amd64-checked
+else
+    build_directory=build/amd64
+fi
 
 section "Compiler, loader and kernel"
 make -j"$jobs"
@@ -107,8 +120,16 @@ fi
 # limit of 420 seconds there, so CI allows 20 minutes either way.
 export TEST_TIMEOUT=${TEST_TIMEOUT:-1200}
 export TEST_SLOWNESS=${TEST_SLOWNESS:-3}
-scripts/test-qemu.sh amd64 build/amd64/esp build/amd64/test-disk.img build/amd64/system-disk.img
+scripts/test-qemu.sh amd64 "$build_directory/esp" "$build_directory/test-disk.img" \
+    "$build_directory/system-disk.img"
 end_section
+
+if [ "$mode" = checked ]; then
+    section "Panic trace test (a failed check names its line)"
+    scripts/test-panic-trace.sh amd64 "$build_directory/esp"
+    end_section
+    exit 0
+fi
 
 if [ "$mode" = release ]; then
     section "Installer image (live boot)"

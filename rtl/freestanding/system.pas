@@ -45,6 +45,11 @@ procedure fpc_do_exit; compilerproc;
   the processor does not trap (AArch64). }
 procedure fpc_divbyzero; compilerproc;
 
+{ Called by the code of a checked build (-Cr, -Co) when a value is out of
+  its range or an operation overflowed. }
+procedure fpc_rangeerror; compilerproc;
+procedure fpc_overflow; compilerproc;
+
 { Copies Count bytes (the areas may overlap). The AArch64 code generator
   calls it to copy large records and arrays, which x86-64 does inline. }
 procedure Move(const Source; var Dest; Count: SizeInt);
@@ -53,6 +58,22 @@ var
   { What fpc_divbyzero does: the kernel installs its panic; without one
     the processor stops here. }
   DivisionByZeroHandler: procedure = nil;
+
+const
+  { The runtime error numbers Free Pascal gives the failed checks. }
+  RuntimeErrorRangeCheck = 201;
+  RuntimeErrorOverflow = 215;
+
+type
+  { ErrorNumber is one of the above; ReturnAddress is where the failed
+    check would have returned to (just after the call in the code that
+    checked), CallerFrame that code's frame. }
+  TRuntimeCheckHandler = procedure(ErrorNumber: LongInt; ReturnAddress, CallerFrame: Pointer);
+
+var
+  { What fpc_rangeerror and fpc_overflow do: the kernel installs its
+    panic; without one the processor stops here. }
+  RuntimeCheckHandler: TRuntimeCheckHandler = nil;
 
 implementation
 
@@ -94,6 +115,31 @@ begin
       DestinationBytes[Index] := SourceBytes[Index];
     end;
   end;
+end;
+
+{ Frame is the frame of fpc_rangeerror or fpc_overflow: it holds the
+  frame of the code that checked and the address to return to there. }
+procedure ReportFailedCheck(ErrorNumber: LongInt; Frame: Pointer);
+var
+  CallerFrame: Pointer;
+  ReturnAddress: Pointer;
+begin
+  CallerFrame := PPointer(Frame)^;
+  ReturnAddress := PPointer(PByte(Frame) + SizeOf(Pointer))^;
+  if Assigned(RuntimeCheckHandler) then
+    RuntimeCheckHandler(ErrorNumber, ReturnAddress, CallerFrame);
+  while True do
+    ;
+end;
+
+procedure fpc_rangeerror; [public, alias: 'FPC_RANGEERROR']; compilerproc;
+begin
+  ReportFailedCheck(RuntimeErrorRangeCheck, get_frame);
+end;
+
+procedure fpc_overflow; [public, alias: 'FPC_OVERFLOW']; compilerproc;
+begin
+  ReportFailedCheck(RuntimeErrorOverflow, get_frame);
 end;
 
 procedure fpc_divbyzero; [public, alias: 'FPC_DIVBYZERO']; compilerproc;

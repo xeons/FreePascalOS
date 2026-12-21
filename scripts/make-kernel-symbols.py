@@ -27,7 +27,8 @@ at the end of the read-only data. The code comes before the read-only
 data, so it does not move between the links; --verify checks that.
 
     make-kernel-symbols.py --empty OUTPUT.s
-    make-kernel-symbols.py --nm NM [--source DIRECTORY]... KERNEL.elf OUTPUT.s
+    make-kernel-symbols.py --nm NM [--source DIRECTORY]... [--check-sites
+        --objdump OBJDUMP --addr2line ADDR2LINE] KERNEL.elf OUTPUT.s
     make-kernel-symbols.py --nm NM --verify FIRST.elf SECOND.elf
 
 The table (Debug.KernelSymbols reads it; little endian):
@@ -40,6 +41,21 @@ The table (Debug.KernelSymbols reads it; little endian):
              addresses are offsets from TextBase, names offsets into the
              names (UnitNameOffset NoUnit for routines outside any unit)
     names    zero-ended strings, each unit name once
+
+The same file holds the check site table (Debug.CheckSites reads it),
+empty unless --check-sites is given (the checked build, make CHECKED=1):
+the source file and line of every call to the runtime's check failures
+(FPC_RANGEERROR, FPC_OVERFLOW, FPC_DIVBYZERO), found in the image's code
+with objdump and placed with addr2line from its debug information, so a
+failed check's panic names its line:
+
+    header   Magic 'KCHK', Version 1, Count, EntriesOffset, NamesOffset,
+             NamesSize (LongWords), Reserved (2 LongWords), TextBase
+             (QWord): 40 bytes
+    entries  Count times (ReturnOffset, FileNameOffset, Line),
+             LongWords, sorted by ReturnOffset: the address after the
+             call (where the check would return to) less TextBase
+    names    zero-ended file names, each once
 
 Free Pascal's names are decorated and upper case
 ("KERNEL.PANIC_$$_KERNELASSERT$BOOLEAN$PCHAR"); the table holds them as
@@ -65,6 +81,13 @@ TABLE_SYMBOL = 'KernelSymbolTable'
 SECTION = '.rodata.kernelsymbols'
 IMAGE_START_SYMBOL = 'KernelImageStart'
 TEXT_END_SYMBOL = 'KernelTextEnd'
+CHECK_MAGIC = 0x4B48434B  # 'KCHK'
+CHECK_VERSION = 1
+CHECK_ENTRY_FORMAT = '<3I'
+CHECK_TABLE_SYMBOL = 'KernelCheckSiteTable'
+CHECK_ROUTINES = ('FPC_RANGEERROR', 'FPC_OVERFLOW', 'FPC_DIVBYZERO')
+CALL = re.compile(r'^\s*([0-9a-f]+):\s+(?:call|callq|bl)\s+[0-9a-f]+\s+<([^>+]+)>', re.IGNORECASE)
+ADDRESS = re.compile(r'^\s*([0-9a-f]+):', re.IGNORECASE)
 
 DECLARATION = re.compile(
     r'^\s*(?:class\s+)?(?:unit|program|procedure|function|constructor|destructor|operator)\s+'
@@ -191,17 +214,77 @@ def build_table(symbols, spellings, text_base, text_end):
     return header + bytes(entries) + bytes(names)
 
 
-def write_assembly(path, table):
+def find_check_sites(objdump, image):
+    """The return addresses of the calls to the check failure routines."""
+    disassembly = subprocess.run([objdump, '-d', '--no-show-raw-insn', image], capture_output=True,
+                                 text=True, check=True).stdout.splitlines()
+    sites = []
+    for index, line in enumerate(disassembly):
+        match = CALL.match(line)
+        if not match or match.group(2).upper() not in CHECK_ROUTINES:
+            continue
+        for following in disassembly[index + 1:index + 4]:
+            next_address = ADDRESS.match(following)
+            if next_address:
+                sites.append((int(match.group(1), 16), int(next_address.group(1), 16)))
+                break
+    return sites
+
+
+def place_lines(addr2line, image, addresses):
+    """(file, line) of each address, from the image's debug information."""
+    places = []
+    for start in range(0, len(addresses), 4096):
+        chunk = addresses[start:start + 4096]
+        output = subprocess.run([addr2line, '-e', image] + ['%x' % address for address in chunk],
+                                capture_output=True, text=True, check=True).stdout.splitlines()
+        for text in output:
+            text = text.split(' (discriminator')[0].strip()
+            name, _, number = text.rpartition(':')
+            try:
+                line = int(number)
+            except ValueError:
+                name, line = '?', 0
+            if name in ('', '??'):
+                name = '?'
+            elif os.path.isabs(name) and name.startswith(os.getcwd() + os.sep):
+                name = os.path.relpath(name)
+            places.append((os.path.normpath(name), line))
+    return places
+
+
+def build_check_table(objdump, addr2line, image, text_base):
+    sites = find_check_sites(objdump, image)
+    places = place_lines(addr2line, image, [call for call, _ in sites])
+    names = bytearray()
+    offsets = {}
+    rows = []
+    for (call, after), (name, line) in zip(sites, places):
+        if name not in offsets:
+            offsets[name] = len(names)
+            names.extend(name.encode('ascii', 'replace') + b'\0')
+        rows.append((after - text_base, offsets[name], line))
+    rows.sort()
+    entries = b''.join(struct.pack(CHECK_ENTRY_FORMAT, *row) for row in rows)
+    header = struct.pack(HEADER_FORMAT, CHECK_MAGIC, CHECK_VERSION, len(rows), HEADER_SIZE,
+                         HEADER_SIZE + len(entries), len(names), 0, 0, text_base)
+    return header + entries + bytes(names)
+
+
+def empty_check_table():
+    return struct.pack(HEADER_FORMAT, CHECK_MAGIC, CHECK_VERSION, 0, HEADER_SIZE, HEADER_SIZE, 0, 0, 0, 0)
+
+
+def write_assembly(path, table, check_table):
     lines = [
         '// The kernel symbol table, written by scripts/make-kernel-symbols.py.',
         '    .section %s,"a"' % SECTION,
-        '    .balign 8',
-        '    .global %s' % TABLE_SYMBOL,
-        '%s:' % TABLE_SYMBOL,
     ]
-    for start in range(0, len(table), 32):
-        chunk = table[start:start + 32]
-        lines.append('    .byte ' + ','.join(str(byte) for byte in chunk))
+    for symbol, data in ((TABLE_SYMBOL, table), (CHECK_TABLE_SYMBOL, check_table)):
+        lines += ['    .balign 8', '    .global %s' % symbol, '%s:' % symbol]
+        for start in range(0, len(data), 32):
+            chunk = data[start:start + 32]
+            lines.append('    .byte ' + ','.join(str(byte) for byte in chunk))
     with open(path, 'w') as output:
         output.write('\n'.join(lines) + '\n')
 
@@ -225,11 +308,14 @@ def main():
     parser.add_argument('--empty', action='store_true', help='write an empty table')
     parser.add_argument('--verify', action='store_true', help='compare two links')
     parser.add_argument('--source', action='append', default=[], help='a directory of the kernel sources')
+    parser.add_argument('--check-sites', action='store_true', help='also the check site table')
+    parser.add_argument('--objdump', default='objdump')
+    parser.add_argument('--addr2line', default='addr2line')
     parser.add_argument('files', nargs='+')
     arguments = parser.parse_args()
 
     if arguments.empty:
-        write_assembly(arguments.files[0], empty_table())
+        write_assembly(arguments.files[0], empty_table(), empty_check_table())
         return
     if arguments.verify:
         verify(arguments.nm, arguments.files[0], arguments.files[1])
@@ -239,7 +325,10 @@ def main():
     text_end = find_symbol(arguments.nm, image, TEXT_END_SYMBOL)
     symbols = choose_names(read_text_symbols(arguments.nm, image))
     table = build_table(symbols, collect_spellings(arguments.source), text_base, text_end)
-    write_assembly(output, table)
+    check_table = empty_check_table()
+    if arguments.check_sites:
+        check_table = build_check_table(arguments.objdump, arguments.addr2line, image, text_base)
+    write_assembly(output, table, check_table)
 
 
 if __name__ == '__main__':

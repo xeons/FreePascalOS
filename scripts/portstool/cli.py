@@ -38,7 +38,7 @@ class Session:
     def __init__(self, arguments):
         self.arguments = arguments
         self.tree = PortsTree(arguments.ports_root)
-        self.layout = BuildLayout(arguments.arch, arguments.build_root)
+        self.layout = BuildLayout(arguments.arch, arguments.build_root, arguments.arch_directory)
         self.options = parse_option_settings(getattr(arguments, "option", None))
 
     def find(self, text):
@@ -365,6 +365,8 @@ def make_parser():
     parser.add_argument("--ports-root", default=os.environ.get("PORTS_ROOT"), help="another ports tree (tests)")
     parser.add_argument("--build-root", default=os.environ.get("PORTS_BUILD_ROOT"),
                         help="another build tree than build/ (tests)")
+    parser.add_argument("--arch-directory", default=os.environ.get("PORTS_ARCH_DIRECTORY"),
+                        help="the architecture's build directory instead of BUILD_ROOT/ARCH (the checked build's)")
     commands = parser.add_subparsers(dest="command", required=True)
 
     for phase in PHASES:
