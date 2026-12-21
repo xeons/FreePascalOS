@@ -57,6 +57,37 @@ and calls `fpc_divbyzero`, which the freestanding System unit provides
 (the kernel panics); it also calls `Move` for large copies, which the
 System unit provides too.
 
+## Unsigned loop counters
+
+Free Pascal converts a for-loop's bounds to the counter's type. With an
+unsigned counter (Byte, Word, LongWord, QWord, SizeUInt, PtrUInt, an
+alias of one or a subrange from 0) a bound of `Count - 1` becomes the
+type's largest value when `Count` is 0, and `for Index := 0 to Count - 1`
+runs four billion (or 2^64) times instead of not at all; so does
+`for Index := Count - 1 downto 0`, and `High()` of an empty dynamic or
+open array is -1 too. An empty codec list hung the Bluetooth thread this
+way on real hardware.
+
+So 32-bit and smaller loop counters are signed (Integer, LongInt): a
+LongInt compares and computes exactly with LongWord and QWord values. A
+64-bit counter is different: Free Pascal compares an Int64 with a QWord
+as two Int64s, so `Index < High(QWord)` is false; a counter that meets
+QWord values (addresses, sizes, `High(QWord)` markers) stays unsigned and
+its loop gets a guard (`if Count > 0 then`) unless the count cannot be 0.
+
+`make unsigned-loop-check` (`scripts/check-unsigned-loops.py`, also run
+by `make test`) flags every for-loop in the kernel, the libraries, the
+programs and the tools whose counter is unsigned (a local, parameter or
+unit variable, resolved through nested routines and type aliases) and
+whose `to` bound subtracts from a variable (or is `Pred()` of one, or
+`High()` of a dynamic or open array), or whose `downto` start or lower
+bound does; constant expressions are fine. It accepts a loop guarded
+right where it starts: the then-branch of `if Count > 0` (or `<> 0`,
+`>= N`, and-ed with others), or just after `if Count = 0 then Exit;` (or
+Break, Continue, or-ed with others). A loop whose count cannot be 0 for a
+reason further away carries a reviewed exemption on its header line that
+says why: `{ unsigned-loop: Count >= 1 (checked above) }`.
+
 ## Native Free Pascal
 
 The system compiles Pascal programs for itself: `/bin/fpc` (the driver)

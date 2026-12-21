@@ -109,6 +109,7 @@ assembles every one of them.
 Cross toolchain, the FreePascalOS FPC target, linking, line info, packages, Lazarus groundwork
 
 - [Toolchain approach](architecture/toolchain.md#toolchain-approach)
+- [Unsigned loop counters](architecture/toolchain.md#unsigned-loop-counters)
 - [Native Free Pascal](architecture/toolchain.md#native-free-pascal)
   - [A target of its own](architecture/toolchain.md#a-target-of-its-own)
   - [Linking](architecture/toolchain.md#linking)
