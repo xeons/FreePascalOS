@@ -56,7 +56,8 @@
 #                   zone.tab, zone1970.tab, iso3166.tab, its licence),
 #                   from the build machine (<user-build-directory>/zoneinfo)
 #   /usr/lib, /usr/bin  the C runtime (mlibc's ld.so and libc.so,
-#                   libgcc_s, libstdc++) and the C test programs (from
+#                   libgcc_s, libstdc++, the C.UTF-8 locale in
+#                   /usr/lib/locale) and the C test programs (from
 #                   <user-build-directory>/usr, see toolchain/c-runtime.mk)
 #   /lib/firmware   firmware devices load (from firmware/, with its
 #                   vendors' licences and WHENCE; and the graphics

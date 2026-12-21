@@ -1,0 +1,20 @@
+diff -ruN a/options/internal/generic/locale.cpp b/options/internal/generic/locale.cpp
+--- a/options/internal/generic/locale.cpp
++++ b/options/internal/generic/locale.cpp
+@@ -540,6 +540,16 @@
+ 		}
+ 	}
+ 
++	// FreePascalOS ships one locale, C.UTF-8: any other UTF-8 locale (a
++	// client's LANG over ssh, en_US.UTF-8) gets its data, under the name
++	// asked for, as musl gives every name UTF-8.
++	auto &codeset = std::get<2>(parsedName);
++	if (codeset && frg::string_view{normalizeCodeset(*codeset)} == "utf8" && name != "C.utf8"
++			&& findLocaleFileRecord(category, "C.utf8", out)) {
++		out->getCategoryLocaleName(category) = frg::string<MemoryAllocator>{name, getAllocator()};
++		return true;
++	}
++
+ 	return false;
+ }
+ 

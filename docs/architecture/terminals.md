@@ -205,7 +205,7 @@ window size set on the master and seen on the terminal, both
 directions, poll, the end of file once the terminal side is closed, and
 `openpty` with a line edited and echoed.
 
-**Full-screen programs** (nano and the rest of ncurses' programs,
+**Full-screen programs** (nano, vim and the rest of ncurses' programs,
 ports/devel/ncurses) learn what the terminal can do from `TERM` and
 the terminfo database. Every program the system starts is told
 `TERM=console` (the kernel's first process, logins, services; the
@@ -230,8 +230,12 @@ application mode (`CSI ? 1 h`: the arrows, Home and End send `ESC O`
 instead of `ESC [`) and bracketed paste (`CSI ? 2004 h`, which nano
 asks for: pasted text comes between `ESC [ 200 ~` and `ESC [ 201 ~`,
 without its escapes, so an editor takes it as text rather than typed
-keys). `make git-test` types into nano on the serial console and over
-ssh with a pseudo-terminal resized while it runs.
+keys). Every terminal speaks UTF-8, and C programs are told so with
+`LANG=C.UTF-8` beside `TERM` (docs/architecture/c-library.md,
+"Locales"), so curses programs write characters beyond ASCII as UTF-8.
+`make git-test` types into nano on the serial console and over ssh with
+a pseudo-terminal resized while it runs; `make editors-test` does the
+same with vim, and checks UTF-8 text in vim and nano.
 
 The keyboard (Drivers.Ps2Keyboard, IRQ 1) and the serial port
 (Drivers.SerialDevice, IRQ 4) are input devices (Io.InputDevice): their

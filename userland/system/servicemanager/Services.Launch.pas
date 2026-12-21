@@ -22,7 +22,8 @@
   Each service runs in a session of its own (ProcessNewSession), so
   stopping it ends whatever it started too. It runs as its user (the
   user's ids and groups, through the kernel), in "/", with a small
-  environment: PATH, HOME, USER, LOGNAME, SHELL, TERM, and SERVICE_NAME
+  environment: PATH, HOME, USER, LOGNAME, SHELL, TERM, LANG (C.UTF-8,
+  the locale C programs read), and SERVICE_NAME
   and SERVICE_PORT for telling the manager it is ready
   (Sys.ServiceControl). A service on the console gets the console as
   its three standard handles and its foreground (it may read it: login);
@@ -86,6 +87,7 @@ begin
   AddVariable(Environment, 'LOGNAME', Account.Name);
   AddVariable(Environment, 'SHELL', Account.Shell);
   AddVariable(Environment, 'TERM', 'console');
+  AddVariable(Environment, 'LANG', 'C.UTF-8');
   AddVariable(Environment, ServiceNameVariable, Service.Definition.Name);
   AddVariable(Environment, ServicePortVariable, ControlPortName);
   Environment.Values := TextVector(Environment.Texts);

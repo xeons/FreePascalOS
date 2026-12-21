@@ -1,0 +1,23 @@
+" Vim's settings for every user of FreePascalOS
+" (/usr/local/share/vim/vimrc). Vim reads this file first, then the
+" user's own ~/.vimrc; a user without one gets Vim's defaults.vim
+" (syntax highlighting, filetype plugins and indenting, the ruler,
+" incremental search, ...) after it, as with any Vim. ":help vimrc"
+" tells the order; "vim --version" lists the files.
+
+" Every terminal of the system speaks UTF-8 (the console, the terminal
+" window, ssh sessions); C programs get the C.UTF-8 locale (LANG), and
+" this keeps Vim in UTF-8 even when the locale is one the system lacks
+" (a client's LANG over ssh).
+set encoding=utf-8
+
+" Files from other systems: Unix line ends first, DOS ones kept.
+set fileformats=unix,dos
+
+" Backspace deletes over indenting, line breaks and the start of the
+" insertion, as in other editors.
+set backspace=indent,eol,start
+
+" The cursor's line and column, and the command being typed.
+set ruler
+set showcmd

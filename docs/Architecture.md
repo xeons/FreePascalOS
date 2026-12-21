@@ -939,6 +939,7 @@ The ports system and pkg
   - git, curl and OpenSSL ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - One list of trusted roots ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - nano and ncurses ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
+  - Vim ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - Packages ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - On the system disk ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - Non-commercial licences ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))

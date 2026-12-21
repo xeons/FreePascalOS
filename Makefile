@@ -71,6 +71,9 @@
 #   make git-test   The git, curl and openssl ports in the guest: a repository's
 #                   commands, clones over paths, file://, http(s)://, dumb http,
 #                   git:// (servers on the host) and the system's ssh (KVM)
+#   make editors-test  Vim on the serial console and over ssh -t (resized), git's
+#                   editor set to vim, UTF-8 text in vim and nano, the C.UTF-8
+#                   locale, the shell's background lists (KVM)
 #   make controls-test  Check libcontrols' layout arithmetic on the host (anchors,
 #                   docking, flow and table panels, split containers), the Tab
 #                   order, scroll ranges, edit filters, window frames and clicks
@@ -836,6 +839,7 @@ test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interru
 	scripts/test-media-player.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-game-libraries.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-git.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-editors.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-libretro-cores.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-retroarch.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	$(MAKE) installer-image
@@ -955,6 +959,16 @@ game-libraries-test: esp $(SYSTEM_DISK)
 .PHONY: git-test
 git-test: esp $(SYSTEM_DISK)
 	scripts/test-git.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# Vim (ports/editors/vim) in the guest (text mode, KVM): vi typed into on
+# the serial console (insert, search, dd, p, undo, :wq), git commit with
+# core.editor=vim, a UTF-8 file shown by vim and nano, ctest's locale
+# group (LANG=C.UTF-8), the shell's background lists, and vim over the
+# system's ssh with its pseudo-terminal resized while it runs. Skipped
+# when the system disk has no vim (no C toolchain); also run by make test.
+.PHONY: editors-test
+editors-test: esp $(SYSTEM_DISK)
+	scripts/test-editors.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The libretro cores (ports/emulators) in the guest: the headless
 # frontend tools/LibretroRunner runs each core of

@@ -39,6 +39,7 @@ The ports so far:
 | devel/git | 2.56.1 | custom (git's Makefile with `files/config.mak`; no Rust, Perl, Python, Tcl/Tk, gettext or expat; nano the default editor) | tested (x86-64, make git-test: local, file://, http(s), dumb http, git:// and ssh); on the system disk |
 | devel/ncurses | 6.6 | autotools (shared, wide characters), signed source, one patch (shared libraries); terminfo compiled by a build-machine tic: `console` (`files/console.terminfo`) and the common terminals | tested (x86-64, make git-test through nano); on the system disk |
 | editors/nano | 9.4 | autotools (no NLS, no libmagic), signed source; `files/nanorc` including the syntax files, `files/pascal.nanorc` | tested (x86-64, make git-test: git's editor on the console and over ssh); on the system disk |
+| editors/vim | 9.2.1563 | autotools (terminal only: no GUI, X11, Wayland, language interfaces, NLS; configure's run tests answered by `vim_cv_*`), the release tag's archive; `vi` and the other names linked, `files/vimrc` the system vimrc | tested (x86-64, make editors-test: the console, git's editor, UTF-8, ssh with a resize); on the system disk |
 | devel/binutils | 2.47 | autotools (host = target), the cross toolchain's patch | tested; on the system disk (with the C toolchain) |
 | devel/llvm | 23.1.6 | cmake (LLVM's libraries only, the host target; TableGen built natively), two patches | built (x86-64, AArch64); a build dependency of mesa |
 | devel/llvm-runtime | 23.1.6 | custom: libLLVM.so from llvm's package | tested (x86-64, AArch64); on the system disk (with mesa) |

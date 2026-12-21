@@ -66,6 +66,7 @@ void test_epoll(void);
 void test_inotify(void);
 void test_allocation_failure(void);
 void test_aligned_allocation(void);
+void test_locale(void);
 
 /* ctest's helper modes (ctest-security.c), chosen by its first argument. */
 int ctest_report_effective_user(void);

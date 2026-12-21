@@ -455,6 +455,38 @@ pool's rounding to pages can wrap. C++ `operator new` throws
 - **cfsetspeed**: BSD's and glibc's call setting both terminal speeds
   (asio's serial ports, in Flycast; patch 0022); ctest's terminals
   group checks it.
+- **Locales**: C programs get UTF-8. mlibc's `setlocale` reads glibc's
+  compiled locale files - `/usr/lib/locale/NAME/LC_CTYPE` and the other
+  categories, `LC_MESSAGES/SYS_LC_MESSAGES` (or a glibc
+  `locale-archive`; `LOCPATH` names other folders) - trying the name's
+  spellings as glibc does (`C.UTF-8`, then `C.utf8`, then `C`); with
+  them it decodes UTF-8 (any codeset but `ANSI_X3.4-1968` is UTF-8 to
+  it) and takes the wide character classes and case mappings from
+  LC_CTYPE's tables, while `wcwidth` is a table of its own. The system
+  disk has one locale, **C.UTF-8** (`/usr/lib/locale/C.utf8`, 0.4 MiB,
+  most of it LC_CTYPE), made by `make c-runtime` with the build
+  machine's `localedef --no-archive -i C -f UTF-8` from glibc's own C
+  locale source (or copied from the build machine's own C.utf8;
+  x86-64 and AArch64 read the same little-endian files). Every
+  environment the system makes has **`LANG=C.UTF-8`** (the kernel's
+  first process, `Processes.Init`; logins, `Util.Logins`, which keeps
+  the caller's LANG as it keeps TERM; services, `Services.Launch`; sshd
+  sessions start from the login environment, and a client's LANG
+  replaces it), so `setlocale(LC_ALL, "")` gives `C.utf8`: `mbrtowc`
+  decodes, `nl_langinfo(CODESET)` is `UTF-8`, `wcwidth` of a CJK
+  ideograph is 2, and curses programs (nano, vim) show UTF-8 text as
+  characters. A program that never calls `setlocale` stays in the "C"
+  locale, single bytes. Any other UTF-8 name (`en_US.UTF-8`, a client's
+  LANG over ssh) gets C.UTF-8's data under the name asked for, as musl
+  gives every name UTF-8 (patch 0024); other codesets are refused.
+  Pascal programs are not affected: the system's runtime library does
+  not read LANG (its text is UTF-8 whatever the environment). ctest's
+  "locale" group checks it all.
+- **sysconf**: the sysdeps answer `_SC_PAGESIZE`, the processors, the
+  open-file and child limits, the memory, the name and line limits, the
+  processor caches and the alternate signal stack's sizes
+  (`_SC_MINSIGSTKSZ`, `_SC_SIGSTKSZ`: `<signal.h>`'s `MINSIGSTKSZ` and
+  `SIGSTKSZ`; Vim asks at every start); mlibc's own table the rest.
 - **Aligned allocations**: `posix_memalign`, `aligned_alloc` and
   `memalign` honour any power-of-two alignment. mlibc's slab allocator
   (frigg's) aligns a slab object to its bucket's size but a large object
@@ -1252,7 +1284,9 @@ clock page against the system call, signal handlers, masks and pending signals, 
 SIGSEGV caught with `siglongjmp`, signals between processes, TCP over
 loopback between threads with `poll`, UDP with `select`, `dlopen`, exec from a process with a thread running, exec of a Free Pascal program (`/bin/echo`), `alarm` and a periodic `setitimer`; real-time signal order with `sigqueue`, `kill` and handlers, `sigtimedwait` timeouts and sendings from a thread and a child, `sigaltstack` with `SS_ONSTACK` and stack overflows handled on it in the main thread and a pthread, `SA_RESTART` and the never-restarted `nanosleep`; POSIX timers with values and overruns, the default notification, `SIGEV_NONE`, `SIGEV_THREAD`, absolute real-time expiries, processor-time timers of the process and a thread, `ITIMER_VIRTUAL` and `ITIMER_PROF`, the processor-time clocks and `clock_getcpuclockid`/`pthread_getcpuclockid`;
 eventfd, timerfd, signalfd, epoll (a hundred pipes, a TCP server,
-nesting, fork) and inotify; allocation failure: `malloc` of `SIZE_MAX`,
+nesting, fork) and inotify; the C.UTF-8 locale (LANG, `setlocale`,
+multibyte conversions, wide character classes and case, `wcwidth`, a
+stand-in for other UTF-8 names); allocation failure: `malloc` of `SIZE_MAX`,
 of half the address space and of 1 TiB, `calloc`, `realloc` (the old
 block intact) and `posix_memalign` of 1 TiB fail with `ENOMEM` and the
 heap works on; 798 checks), then `hello-static` and `cxxtest` (iostreams, containers,

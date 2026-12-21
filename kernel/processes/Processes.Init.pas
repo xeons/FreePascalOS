@@ -70,11 +70,14 @@ const
   FallbackInitialProgram = '/bin/sh';
   ProgramPathCapacity = 256;
 
-  DefaultEnvironment: array[0..3] of PChar = (
+  { LANG: the locale C programs take (mlibc reads
+    /usr/lib/locale/C.utf8); every terminal of the system speaks UTF-8. }
+  DefaultEnvironment: array[0..4] of PChar = (
     'PATH=/bin:/usr/local/bin',
     'HOME=/',
     'TERM=console',
-    'SHELL=/bin/sh');
+    'SHELL=/bin/sh',
+    'LANG=C.UTF-8');
 
 { "/bin/coretest" -> "coretest" }
 function ProgramFileName(Path: PChar): PChar;

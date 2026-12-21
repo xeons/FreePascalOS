@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/resource.h>
 #include <sys/sysinfo.h>
 #include <sys/times.h>
@@ -137,6 +138,16 @@ int Sysdeps<Sysconf>::operator()(int num, long *ret) {
 		case _SC_GETPW_R_SIZE_MAX:
 		case _SC_GETGR_R_SIZE_MAX:
 			*ret = 1024;
+			return 0;
+		// An alternate signal stack's size (Vim asks): the least the
+		// kernel takes for a signal's record (MinimumSignalStackSize,
+		// ENOMEM below it) and enough for a handler too, as <signal.h>
+		// gives them.
+		case _SC_MINSIGSTKSZ:
+			*ret = MINSIGSTKSZ;
+			return 0;
+		case _SC_SIGSTKSZ:
+			*ret = SIGSTKSZ;
 			return 0;
 		default:
 			if (fpos::is_cache_name(num)) {

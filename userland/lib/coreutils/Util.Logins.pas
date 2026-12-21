@@ -27,7 +27,11 @@
   ids, the supplementary groups from /etc/group, the home directory and
   the shell), whether the password is right (Util.Passwords), and the
   first program started as that user, with a fresh environment (HOME,
-  SHELL, USER, LOGNAME, PATH and TERM) in the home directory. The
+  SHELL, USER, LOGNAME, PATH, TERM and LANG) in the home directory.
+  TERM and LANG are kept from the caller's environment when it has them
+  (the terminal and the language are the session's, not the user's),
+  otherwise TERM=console and LANG=C.UTF-8 (the locale C programs read:
+  every terminal of the system speaks UTF-8). The
   program is started with the user's identity by the kernel
   (TAbiProcessIdentity), so the caller - login on the console, the
   session manager on the screen, both root - stays root and sees the
@@ -89,6 +93,7 @@ uses
 
 const
   DefaultTerminal = 'console';
+  DefaultLanguage = 'C.UTF-8';
   SearchPath = '/bin:/usr/local/bin';
 
 function FindLoginAccount(const Name: string; out Account: TLoginAccount): Boolean;
@@ -136,19 +141,23 @@ end;
 { The environment a logged in user starts with: NAME=value texts. }
 function LoginEnvironment(const Account: TLoginAccount): TStringArray;
 var
-  Terminal: string;
+  Terminal, Language: string;
 begin
   Terminal := GetVariable('TERM');
   if Terminal = '' then
     Terminal := DefaultTerminal;
+  Language := GetVariable('LANG');
+  if Language = '' then
+    Language := DefaultLanguage;
   Result := nil;
-  SetLength(Result, 6);
+  SetLength(Result, 7);
   Result[0] := 'HOME=' + Account.Home;
   Result[1] := 'SHELL=' + Account.Shell;
   Result[2] := 'USER=' + Account.Name;
   Result[3] := 'LOGNAME=' + Account.Name;
   Result[4] := 'PATH=' + SearchPath;
   Result[5] := 'TERM=' + Terminal;
+  Result[6] := 'LANG=' + Language;
 end;
 
 { Sets NAME=value in Environment, in place of a variable of that name. }

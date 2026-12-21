@@ -21,7 +21,7 @@
 #                      (toolchain/build-toolchain.sh: build/toolchain/<triplet>,
 #                      sysroot build/sysroot/<arch>)
 #   make c-runtime     Put the C runtime (/usr/lib: ld.so, libc.so, libm.so,
-#                      libgcc_s, libstdc++ ...) and the C test programs
+#                      libgcc_s, libstdc++ ..., the C.UTF-8 locale) and the C test programs
 #                      (/usr/bin: hello, hello-static, ctest, cxxtest; /usr/lib:
 #                      libctestplugin.so, and libcinterop.so, which the Pascal
 #                      clibtest loads) into
@@ -120,9 +120,35 @@ c-runtime-files:
 		$(C_CXX) $(C_FLAGS) -pthread -o $(C_RUNTIME_OUTPUT)/bin/cxxtest toolchain/ctest/cxxtest.cpp; \
 	fi
 	@if [ -x $(C_CLANG) ]; then $(MAKE) --no-print-directory c-runtime-clang-files; fi
+	$(MAKE) --no-print-directory c-runtime-locale
 	$(C_STRIP) --strip-unneeded $(C_RUNTIME_OUTPUT)/bin/* $(C_RUNTIME_OUTPUT)/lib/libctestplugin.so \
 		$(C_RUNTIME_OUTPUT)/lib/libcinterop.so $(C_RUNTIME_OUTPUT)/lib/ctest-origin/bin/ctest-origin \
 		$(C_RUNTIME_OUTPUT)/lib/ctest-origin/lib/libctestorigin.so
+
+# The C.UTF-8 locale (/usr/lib/locale/C.utf8), which C programs get by
+# default (LANG=C.UTF-8 in every environment the system makes): mlibc's
+# setlocale reads glibc's compiled locale files (one file a category,
+# LC_MESSAGES/SYS_LC_MESSAGES) from /usr/lib/locale, so they are made
+# here by the build machine's localedef from glibc's own C locale source
+# (the same bytes on every build machine of one glibc release; x86-64
+# and AArch64 read the same little-endian files). A build machine
+# without localedef copies its own compiled C.utf8 if it has one; with
+# neither, C programs stay in the ASCII "C" locale.
+C_LOCALE_OUTPUT := $(C_RUNTIME_OUTPUT)/lib/locale/C.utf8
+
+.PHONY: c-runtime-locale
+c-runtime-locale:
+	@rm -rf $(C_LOCALE_OUTPUT)
+	@mkdir -p $(dir $(C_LOCALE_OUTPUT))
+	@if command -v localedef > /dev/null 2>&1 && \
+		localedef --no-archive -i C -f UTF-8 $(abspath $(C_LOCALE_OUTPUT)) > /dev/null 2>&1; then \
+		echo "c-runtime: C.UTF-8 locale made by localedef"; \
+	elif [ -f /usr/lib/locale/C.utf8/LC_CTYPE ]; then \
+		cp -r /usr/lib/locale/C.utf8 $(C_LOCALE_OUTPUT) && echo "c-runtime: C.UTF-8 locale copied from the build machine"; \
+	else \
+		rm -rf $(C_LOCALE_OUTPUT); \
+		echo "c-runtime: no localedef and no C.utf8 on the build machine; C programs get the ASCII C locale only"; \
+	fi
 
 # The test programs built with Clang: the C suite linked by GNU ld, the
 # C++ test with libstdc++, and a static program linked by ld.lld.

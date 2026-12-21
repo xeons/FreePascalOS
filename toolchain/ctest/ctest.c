@@ -75,6 +75,7 @@ static const struct test_group groups[] = {
 	{"aligned allocation", test_aligned_allocation},
 	{"vm support", test_vm_support},
 	{"system extras", test_system_extras},
+	{"locale", test_locale},
 };
 
 /* Runs a program of the suite; its exit code 0 is a pass. */

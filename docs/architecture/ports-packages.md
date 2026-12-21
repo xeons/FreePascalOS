@@ -195,10 +195,10 @@ typed input away, SIGWINCH sent to the foreground group when a
 terminal's size changes, the ssh client's raw mode passing Enter on as
 a carriage return (it sent a line feed, which nano over ssh read as
 Ctrl+J), reverse video on the framebuffer console, and the terminal
-window's application cursor keys and bracketed paste. C
-programs run in mlibc's C locale (ASCII): nano shows bytes beyond ASCII
-as escapes rather than UTF-8 characters, as the system has no UTF-8
-locale data for the C library yet. Installed: ncurses 1.4 MiB, nano 0.8
+window's application cursor keys and bracketed paste. C programs get
+the C.UTF-8 locale (`LANG=C.UTF-8` in every environment the system
+makes; docs/architecture/c-library.md, "Locales"), so nano shows UTF-8
+text as characters, not escapes. Installed: ncurses 1.4 MiB, nano 0.8
 MiB (packages 0.36 and 0.25 MiB). `make git-test` drives nano over the
 serial line: `git commit` without `-m` opens it on the console, a
 message is typed, written out (Ctrl+O, Enter) and nano left (Ctrl+X),
@@ -207,6 +207,40 @@ paste, an arrow key and undo; and `git commit` runs in nano over the
 system's ssh with a pseudo-terminal (`ssh -t`) whose size changes to 20
 by 60 while nano runs, which nano takes (SIGWINCH) and draws itself
 again at.
+
+**Vim** (`ports/editors/vim`) is on the system disk: Vim 9.2.1563 (Vim
+tags every patch; the newest tag of the 9.2 release, GitHub's archive of
+the tag, its commit checked against the signed tag), for the terminal
+only - no GUI, X11 or Wayland, no Perl, Python, Ruby, Lua, Tcl or
+MzScheme, no translations, libsodium or sound - with the huge feature
+set otherwise (`:terminal` on pseudo-terminals, channels, timers,
+Vim9 script). Its configure cannot run test programs in a cross build,
+so their answers for this system are given as cache variables
+(`vim_cv_*`); `vim.h` asks for X/Open 7 and the default interfaces on
+Linux alone, so `-D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE` give mlibc's
+`strptime` and `mkdtemp` here too; the screen is ncurses' terminfo
+library. No patches. `vi`, `ex`, `view`, `rview`, `rvim` and `vimdiff`
+are links to `vim` (`vi` made by the port, the rest by Vim's install),
+with `vimtutor` and `xxd`; the runtime files are in
+`/usr/local/share/vim/vim92` (syntax, filetype plugins, indent, colours,
+the help with its tags, spell files, the tutor; Pascal's syntax,
+filetype plugin and indent are Vim's own), and the system vimrc,
+`/usr/local/share/vim/vimrc` (`files/vimrc`), keeps Vim in UTF-8 (even
+under a locale the system lacks), takes DOS line ends, and turns on
+`backspace=indent,eol,start`, the ruler and `showcmd`; a user without a
+vimrc of their own gets Vim's `defaults.vim` after it. What it needed of
+the system: `sysconf(_SC_SIGSTKSZ)` and `_SC_MINSIGSTKSZ` in the C
+library (its alternate signal stack; mlibc wrote "not implemented" on
+the terminal at every start) and the C.UTF-8 locale; the rest (raw
+keys with Enter as a carriage return, the read limits, poll on the
+terminal, SIGWINCH, pseudo-terminals) came with nano's. nano stays git's
+default editor. Installed: 38 MiB (package 8 MiB). `make editors-test`
+types `vi` on the serial console (insert, a search, `dd` and `p`, an
+undo, `:wq`, the file checked byte for byte), runs `git -c
+core.editor=vim commit`, shows a UTF-8 file in vim (without a vimrc:
+the encoding from the locale) and nano, and runs vim over the system's
+ssh (`ssh -t`) with the session's terminal made 20 by 60 while it runs
+(vim draws itself again within it) before saving.
 
 **Packages** are `NAME-VERSION[_REVISION]-ARCH.pkg.tar.zst`: a pax tar
 compressed with Zstandard whose first member is `+MANIFEST` (name,

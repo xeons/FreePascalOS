@@ -613,16 +613,14 @@ step('clone and fetch over ssh:// with a port',
      'HOME=/ git fetch -q && git log -1 --format=%s', ['pushed over ssh'], 300)
 
 # nano over ssh with a pseudo-terminal: the session's terminal is made
-# 20 by 60 once nano runs (a script in the background: stty on the
+# 20 by 60 once nano runs (a compound command in the background of the
+# session's shell, which runs it in a shell of its own: stty on the
 # session's terminal, /dev/tty), so nano, the foreground, gets SIGWINCH
-# and draws its screen again (clear) within 20 rows and 60 columns. (The
-# shell runs a compound command ending in '&' itself, to its end, so the
-# background job is a program: sh with a script.)
-shell("printf 'while true; do pgrep nano > /dev/null && break; sleep 1; done\\nsleep 3\\n"
-      "stty rows 20 cols 60 < /dev/tty\\n' > /tmp/gt/resize.sh")
+# and draws its screen again (clear) within 20 rows and 60 columns.
 output = editor_step('git commit in nano over ssh, resized',
                      'cd /tmp/gt/repo && HOME=/ ssh -t -o BatchMode=yes root@127.0.0.1 '
-                     '"cd /tmp/gt/repo; echo ssh-edit >> b.txt; sh /tmp/gt/resize.sh & '
+                     '"cd /tmp/gt/repo; echo ssh-edit >> b.txt; '
+                     '{ until pgrep nano > /dev/null; do sleep 1; done; sleep 3; stty rows 20 cols 60 < /dev/tty; } & '
                      'env -u GIT_EDITOR -u VISUAL -u EDITOR git commit -q -a" && git log -1 --format=%s:%b',
                      [(None, 'GNU nano 9.4'), (b'', '\x1b[2J'),
                       (b'Commit typed over ssh', None), (CTRL_O, 'Write to File'), (b'\r', 'Wrote'),

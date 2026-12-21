@@ -58,6 +58,7 @@ CC-BY-4.0         # Creative Commons Attribution: copies and changes for any use
 Bitstream-Vera    # Bitstream Vera's font licence (DejaVu Sans): copies and changes, not sold alone, renamed when changed
 mplus             # the M+ fonts' licence: use, copy, change and distribute freely
 IJG               # the Independent JPEG Group's licence (libjpeg): copies and changes, credit in the documentation
+Vim               # Vim's charityware licence: copies and changes, sources and binaries, with the licence text; changes described with a way to reach whoever made them (GPL-2.0-or-later compatible)
 LicenseRef-Catharon  # the Catharon Open Source licence (FreeType's old autohinter, in ScummVM's AGS engine): any use, credit kept
 
 exception Autoconf-exception-3.0
