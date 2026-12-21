@@ -78,6 +78,13 @@ runs at device level, where the dispatcher lock cannot be taken, so a
 handler that needs to wake a thread queues a deferred call
 (Kernel.DeferredCalls); queued calls run at dispatch level from the
 dispatch interrupt, before the scheduler picks the next thread.
+Signaling an event, taking a spin lock the usual way (the
+`*AtCurrentLevel` variants are fine), waiting, logging and heap calls
+are all forbidden in a handler: the level change panics in
+RaisePriorityLevel. `make interrupt-handler-check` (also in `make test`;
+scripts/check-interrupt-handlers.py) follows every handler into the
+routines of its unit and fails on any of them, since a handler for a
+device QEMU lacks (USB4's) never runs in the QEMU tests.
 
 A **timer** (Kernel.Timers) queues a deferred call once a delay has
 passed; the clock interrupt of the processor that set it expires it, as
