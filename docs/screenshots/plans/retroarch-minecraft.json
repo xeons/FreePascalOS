@@ -1,0 +1,2 @@
+[["sh", "retroarch > /dev/null 2>&1 &"], ["sleep", 10], ["move", 1250, 700], ["sleep", 1], ["shot", "retroarch"], ["sh", "pkill -x retroarch"], ["sleep", 1],
+ ["sh", "/app/mclauncher/mclauncher > /dev/null 2>&1 &"], ["sleep", 8], ["move", 1250, 700], ["sleep", 1], ["shot", "minecraft-launcher"]]

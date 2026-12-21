@@ -1,0 +1,4 @@
+[["sh", "/app/solitaire/solitaire -s 7 > /dev/null 2>&1 &"], ["sleep", 5], ["move", 1250, 700], ["sleep", 1], ["shot", "solitaire"], ["sh", "pkill -x solitaire"], ["sleep", 1],
+ ["sh", "/app/checkers/checkers -s 1 > /dev/null 2>&1 &"], ["sleep", 5], ["move", 1250, 700], ["sleep", 1], ["shot", "checkers"], ["sh", "pkill -x checkers"], ["sleep", 1],
+ ["sh", "/app/shardfield/shardfield > /dev/null 2>&1 &"], ["sleep", 6], ["key", "ret"], ["sleep", 4], ["shot", "shardfield"], ["sh", "pkill -x shardfield"], ["sleep", 1],
+ ["sh", "/app/stackwell/stackwell > /dev/null 2>&1 &"], ["sleep", 6], ["key", "ret"], ["sleep", 6], ["shot", "stackwell"], ["sh", "pkill -x stackwell"], ["sleep", 1]]

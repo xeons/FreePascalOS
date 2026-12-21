@@ -1,0 +1,2 @@
+[["machine", {"batteries": true}],
+ ["sleep", 3], ["click", 1161, 780], ["sleep", 3], ["shot", "battery-popup"]]

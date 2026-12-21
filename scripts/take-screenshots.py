@@ -40,7 +40,9 @@ output directory is docs/screenshots. A plan is a JSON list of steps:
     ["shot", NAME]         save the screen as NAME.png
     ["machine", {...}]     first in a plan only: how to start the machine,
                            "smp" (QEMU's -smp), "numa" (a number of
-                           nodes), "options" (the kernel options)
+                           nodes), "options" (the kernel options),
+                           "batteries" (true: the test batteries of
+                           tools/AcpiPowerTest as an ACPI table)
 
 The plans for the README's screenshots are in docs/screenshots/plans.
 A sample picture (a drawn landscape, sample.png) is put on the EFI
@@ -303,8 +305,13 @@ def main():
     if plan and plan[0][0] == 'machine':
         setup = plan[0][1]
         plan = plan[1:]
+    qemu_arguments = ()
+    if setup.get('batteries'):
+        subprocess.run(['python3', '-I', os.path.join(root, 'tools/AcpiPowerTest/make-table.py'),
+                        os.path.join(work, 'power.aml'), '--ssdt'], check=True)
+        qemu_arguments = ('-acpitable', 'file=power.aml')
     machine = Machine(root, work, smp=setup.get('smp'), numa_nodes=setup.get('numa'),
-                      kernel_options=setup.get('options', 'autologin=user'))
+                      kernel_options=setup.get('options', 'autologin=user'), qemu_arguments=qemu_arguments)
     try:
         machine.log_in()
         for step in plan:

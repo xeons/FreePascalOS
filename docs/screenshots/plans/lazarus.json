@@ -10,4 +10,4 @@
  ["sleep", 2],
  ["move", 1250, 760],
  ["sleep", 1],
- ["shot", "e"]]
+ ["shot", "lazarus"]]

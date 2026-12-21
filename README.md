@@ -63,6 +63,16 @@ taken by `scripts/take-screenshots.py` from the plans in
 | The taskbar's Wi-Fi pop-up on the simulated radio (simradio, wifisim's access points): the networks with signal, security and band, the joined one first | The Control Panel's Network page, Wi-Fi tab: the networks found and the connection (WPA3 over SAE, an address by DHCP) |
 | ![The Media Player](docs/screenshots/media-player.png) | ![The Media Player in the dark theme, full screen](docs/screenshots/media-player-full-screen-dark.png) |
 | The Media Player: VP9 video and Opus sound from a WebM file, the playlist docked beside the video, the information panel under it (frames decoded, shown, dropped, the decoder's speed), the seek bar and the controls | The Media Player full screen in Contour's dark theme, the controls shown while the pointer moves |
+| ![The battery pop-up](docs/screenshots/battery-popup.png) | ![The installer](docs/screenshots/installer.png) |
+| The taskbar's battery pop-up on a laptop with two batteries: the charge, the power mode switcher, and each battery's capacity, health and charge cycles | The installer's first page: language, region, keyboard, disk, user and packages, then a summary before anything is written |
+| ![The Open dialog](docs/screenshots/open-dialog.png) | ![RetroArch](docs/screenshots/retroarch.png) |
+| Notepad's Open dialog, in the style of Windows XP's: the places bar, the folder chooser and the file types | RetroArch, ported, in its main menu |
+| ![Solitaire](docs/screenshots/solitaire.png) | ![Checkers](docs/screenshots/checkers.png) |
+| Solitaire | Checkers |
+| ![Shardfield](docs/screenshots/shardfield.png) | ![Stackwell](docs/screenshots/stackwell.png) |
+| Shardfield, an asteroid shooter | Stackwell, a falling-block puzzle |
+| ![The Minecraft launcher](docs/screenshots/minecraft-launcher.png) | |
+| The Minecraft launcher, which runs Minecraft Java Edition on the OpenJDK port | |
 
 The gears, the cube, Doom and the C programs need the C toolchain (`make
 c-toolchain`); without it `make system-disk` leaves those ports out.
@@ -89,7 +99,21 @@ Each line links to the notes that describe it.
 - An NT-style I/O manager with AHCI, NVMe, virtio, USB (xHCI, mass
   storage, keyboards, mice) and SD card drivers
   ([I/O](docs/architecture/io.md)); FAT, exFAT and ext2/3/4 read-write,
-  with ext3/ext4 journaling ([file systems](docs/architecture/file-systems.md)).
+  with ext3/ext4 journaling, and NTFS, APFS and HFS+ (read-only unless a
+  setting or kernel option allows writing)
+  ([file systems](docs/architecture/file-systems.md),
+  [disks and partitions](docs/architecture/disks-partitioning.md)).
+- USB4 and Thunderbolt ([USB4](docs/architecture/usb4-thunderbolt.md)),
+  Bluetooth with Intel controllers, audio and input devices
+  ([Bluetooth](docs/architecture/bluetooth.md)), webcams (UVC) and laptop
+  microphones ([cameras](docs/architecture/cameras.md)), Xbox and
+  PlayStation controllers ([game controllers](docs/architecture/game-controllers.md)).
+- Laptop support: batteries and charge limits, suspend to idle and to RAM,
+  precision touchpads with gestures, keyboard backlights, ambient light
+  sensors and the embedded controller
+  ([laptop platform](docs/architecture/laptop-platform.md),
+  [touchpad](docs/architecture/touchpad.md),
+  [real hardware](docs/architecture/real-hardware.md)).
 - A TCP/IP stack (IPv4 and IPv6, TCP, UDP, DHCP, DNS, multicast,
   connection sharing) ([networking](docs/architecture/networking.md)), with
   Intel and Realtek Ethernet drivers
@@ -126,25 +150,39 @@ Each line links to the notes that describe it.
 **Desktop**
 - A display server with a composited desktop, the Contour theme (light
   and dark, accent colours), a taskbar with grouping, thumbnails and
-  virtual desktops, and a Start menu with search, recent item lists and
-  a classic style ([display](docs/architecture/display.md),
+  virtual desktops, tray icons for the network, Wi-Fi, Bluetooth, sound
+  and the battery (with a power mode switcher and battery health), and a
+  Start menu with search, recent item lists and a classic style
+  ([display](docs/architecture/display.md),
+  [desktop shell](docs/architecture/desktop-shell.md),
   [controls](docs/architecture/controls.md),
   [applications](docs/architecture/applications.md)).
 - Files, Notepad, Paint, a terminal, the Task Manager, the Log Viewer,
-  the Control Panel, an image viewer, a PDF viewer, a calculator and the
-  Media Player
-  ([applications](docs/architecture/applications.md)); the Lazarus IDE
-  on the system's own LCL widget set ([Lazarus.md](docs/Lazarus.md)).
+  the Control Panel, an image viewer, a PDF viewer, a calculator, the
+  Media Player and an installer, with Windows XP style common dialogs
+  ([applications](docs/architecture/applications.md),
+  [installer](docs/architecture/installer.md)); games: solitaire,
+  checkers, blackjack, Shardfield and Stackwell
+  ([games](docs/architecture/games.md)); the Lazarus IDE on the system's
+  own LCL widget set ([Lazarus.md](docs/Lazarus.md)).
 - Ports built into packages with `pkg` to manage them: Mesa (OpenGL and
-  Vulkan), Lua, SQLite, Doom and more
-  ([ports](docs/architecture/ports-packages.md), [ports/README.md](ports/README.md)).
+  Vulkan), Lua, SQLite, Doom, RetroArch with dozens of emulator cores,
+  OpenJDK with LWJGL (and a Minecraft launcher) and more
+  ([ports](docs/architecture/ports-packages.md), [ports/README.md](ports/README.md),
+  [RetroArch](docs/architecture/retroarch.md),
+  [OpenJDK](docs/architecture/openjdk.md),
+  [Java games](docs/architecture/java-games.md)).
 
 **Testing**
-- Kernel self tests on every boot, about 485 user mode checks
+- Kernel self tests on every boot, about 500 user mode checks
   (`coretest`), whole-system tests driven through the emulated keyboard
   and mouse, and host tests of the libraries against reference
   implementations, all run by `make test`
   ([Building.md](docs/Building.md#testing)).
+- GitHub Actions builds every push in an Arch Linux container and boots
+  it under QEMU; a release run (started by hand) also builds the ports
+  and publishes USB and installer images for the version in
+  `shared/SystemVersion.pas` ([versions](docs/architecture/versions.md)).
 
 ## Source layout
 

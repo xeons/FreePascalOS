@@ -1,0 +1,1 @@
+[["sh", "/app/notepad/notepad > /dev/null 2>&1 &"], ["sleep", 5], ["key", "ctrl-o"], ["sleep", 3], ["move", 1250, 700], ["sleep", 1], ["shot", "open-dialog"]]
