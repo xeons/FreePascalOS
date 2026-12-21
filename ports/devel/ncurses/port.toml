@@ -1,0 +1,101 @@
+# ncurses, the terminal library for full-screen programs (nano), built
+# with its own configure: shared libraries only, wide characters
+# (libncursesw, libpanelw, libmenuw, libformw, their pkg-config files
+# and headers in include/ncursesw), no C++ or Ada bindings, no manual
+# pages. The programs (tic, infocmp, tput, tset, reset, clear, toe,
+# tabs) come too.
+#
+# The terminal descriptions are compiled on the build machine by a tic
+# built from the same sources (ncurses' own advice for cross builds),
+# into share/terminfo as a tree of files with symbolic links for the
+# aliases (a package has no hard links): only the terminals this system
+# or a client of its ssh server is likely to be - files/console.terminfo,
+# FreePascalOS's own (TERM=console, the console and the terminal
+# window), and from ncurses' terminfo.src dumb, ansi, the VT100 family,
+# linux, xterm and its kin, screen, tmux, and the common terminal
+# emulators' own. XTerm's Backspace is DEL (as on Linux distributions),
+# which is what the terminal window sends. The configure patch builds
+# shared libraries for FreePascalOS as for Linux.
+
+[port]
+name = "ncurses"
+version = "6.6"
+revision = 0
+summary = "Terminal handling library for full-screen programs"
+description = """
+ncurses (new curses) is a library of functions that manage an
+application's display on character-cell terminals, emulating the System
+V Release 4 curses API: windows, colours, keys and terminal-independent
+screen updates through the terminfo database. This port installs the
+wide-character libraries (ncursesw, panelw, menuw, formw), their
+headers and pkg-config files, the terminfo programs (tic, infocmp,
+tput, tset, reset, clear, toe, tabs) and the descriptions of
+FreePascalOS's own terminal (TERM=console) and the usual others
+(xterm, xterm-256color, vt100, linux, screen, tmux ...).
+"""
+homepage = "https://invisible-island.net/ncurses/"
+license = "X11"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["devel"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "Wide characters only (libncursesw). terminfo in /usr/local/share/terminfo, a chosen set (see the comment at the top)."
+
+[[sources]]
+url = "https://ftp.gnu.org/gnu/ncurses/ncurses-6.6.tar.gz"
+mirrors = ["https://invisible-island.net/archives/ncurses/ncurses-6.6.tar.gz"]
+sha256 = "355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11"
+size = 3791150
+extract_dir = "ncurses-6.6"
+signature = { url = "https://ftp.gnu.org/gnu/ncurses/ncurses-6.6.tar.gz.sig", type = "gpg", key = "ncurses-signing-key.gpg" }
+
+[dependencies]
+host = ["make", "cc"]
+provides = ["libncursesw", "terminfo"]
+
+[build]
+system = "autotools"
+configure_args = [
+  "--with-shared", "--without-normal", "--without-debug", "--without-profile",
+  "--enable-widec", "--without-ada", "--without-cxx", "--without-cxx-binding",
+  "--without-manpages", "--without-tests", "--without-gpm", "--disable-stripping",
+  "--enable-pc-files", "--with-pkg-config-libdir=/usr/local/lib/pkgconfig",
+  "--disable-db-install", "--with-default-terminfo-dir=/usr/local/share/terminfo",
+  "--with-terminfo-dirs=/usr/local/share/terminfo", "--enable-symlinks",
+  "--with-build-cc=cc",
+  # mlibc declares wcwidth and the rest of X/Open only when asked.
+  "CPPFLAGS=-D_GNU_SOURCE",
+]
+
+[build.steps]
+# tic for the build machine, from the same sources, to compile the
+# terminal descriptions.
+pre_configure = [
+  """rm -rf ${WORK}/host-tic && mkdir -p ${WORK}/host-tic && cd ${WORK}/host-tic && \
+  env -u CC -u CXX -u CPP -u AR -u AS -u LD -u NM -u RANLIB -u STRIP -u OBJCOPY -u OBJDUMP -u READELF \
+  -u CFLAGS -u CXXFLAGS -u LDFLAGS -u PKG_CONFIG_SYSROOT_DIR -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_PATH \
+  sh -c '${SOURCE}/configure --without-shared --without-debug --without-ada --without-cxx --without-cxx-binding \
+  --without-manpages --without-tests --enable-widec --enable-symlinks --disable-db-install > configure.log 2>&1 && \
+  make -C include > make.log 2>&1 && make -C ncurses >> make.log 2>&1 && make -C progs tic >> make.log 2>&1' \
+  || { tail -n 30 ${WORK}/host-tic/configure.log ${WORK}/host-tic/make.log; exit 1; }""",
+]
+post_install = [
+  "sed '/^xterm+kbs|fragment for backspace key/,/^#/s/kbs=^H,/kbs=^?,/' ${SOURCE}/misc/terminfo.src > ${WORK}/terminfo.src",
+  "mkdir -p ${STAGE}${PREFIX}/share/terminfo",
+  """${WORK}/host-tic/progs/tic -x -o ${STAGE}${PREFIX}/share/terminfo \
+  -e dumb,ansi,vt100,vt102,vt220,vt220-8bit,linux,xterm,xterm-new,xterm-color,xterm-256color,xterm-direct,screen,screen-256color,tmux,tmux-256color,rxvt,rxvt-256color,alacritty,foot,kitty,ghostty,st,st-256color,putty,putty-256color,konsole,konsole-256color,gnome,gnome-256color,vte,vte-256color,wezterm,iterm2,ms-terminal,mintty,contour \
+  ${WORK}/terminfo.src""",
+  "${WORK}/host-tic/progs/tic -x -o ${STAGE}${PREFIX}/share/terminfo ${FILES}/console.terminfo",
+]
+
+[install]
+remove = ["share/man/*"]
+
+[test]
+system = [
+  "tput -V | grep -q 'ncurses 6.6'",
+  "test \"$(tput -T console cup 4 9)\" = \"$(printf '\\033[5;10H')\"",
+  "infocmp -1 xterm-256color | grep -q 'kbs=^?'",
+  "for t in console dumb vt100 linux xterm xterm-256color screen tmux-256color; do tput -T $t longname > /dev/null || exit 1; done",
+]

@@ -147,6 +147,9 @@ type
     BackgroundPixel: LongWord;
     DefaultForegroundPixel: LongWord;
     DefaultBackgroundPixel: LongWord;
+    { Reverse video (SGR 7): characters are drawn in the background
+      colour on the foreground one; erasing still uses the background. }
+    Reverse: Boolean;
     { UTF-8: the character being put together and how many bytes it
       still needs. }
     PendingCodePoint: LongWord;
@@ -448,8 +451,20 @@ var
   GlyphColumn: Integer;
   RowBits: Byte;
   Line: array[0..ConsoleFontWidth - 1] of LongWord;
+  InkPixel: LongWord;
+  PaperPixel: LongWord;
 begin
   GlyphIndex := GlyphIndexOf(CodePoint);
+  if Console.Reverse then
+  begin
+    InkPixel := Console.BackgroundPixel;
+    PaperPixel := Console.ForegroundPixel;
+  end
+  else
+  begin
+    InkPixel := Console.ForegroundPixel;
+    PaperPixel := Console.BackgroundPixel;
+  end;
   PixelLeft := ConsoleMargin + Column * ConsoleFontWidth;
   PixelTop := ConsoleMargin + Row * ConsoleFontHeight;
   for GlyphRow := 0 to ConsoleFontHeight - 1 do
@@ -457,9 +472,9 @@ begin
     RowBits := ConsoleFontGlyphs[GlyphIndex, GlyphRow];
     for GlyphColumn := 0 to ConsoleFontWidth - 1 do
       if (RowBits and ($80 shr GlyphColumn)) <> 0 then
-        Line[GlyphColumn] := Console.ForegroundPixel
+        Line[GlyphColumn] := InkPixel
       else
-        Line[GlyphColumn] := Console.BackgroundPixel;
+        Line[GlyphColumn] := PaperPixel;
     PutPixels(PixelTop + LongWord(GlyphRow), PixelLeft, @Line[0], ConsoleFontWidth);
   end;
 end;
@@ -575,7 +590,10 @@ begin
         begin
           Console.ForegroundPixel := Console.DefaultForegroundPixel;
           Console.BackgroundPixel := Console.DefaultBackgroundPixel;
+          Console.Reverse := False;
         end;
+      7: Console.Reverse := True;
+      27: Console.Reverse := False;
       30..37: Console.ForegroundPixel := PaletteColor(Value - 30, False);
       39: Console.ForegroundPixel := Console.DefaultForegroundPixel;
       40..47: Console.BackgroundPixel := PaletteColor(Value - 40, False);
@@ -587,7 +605,8 @@ begin
 end;
 
 { Carries out ESC [ parameters Final: cursor movement and positioning,
-  erasing, colours. Anything else is ignored. }
+  erasing, colours and reverse video (what the terminfo entry "console"
+  says, ports/devel/ncurses). Anything else is ignored. }
 procedure RunControlSequence(Final: Char);
 var
   Count: LongWord;

@@ -27,8 +27,10 @@
                             keyboard does)
     Backspace               DEL (127)      Tab  9, Shift+Tab ESC [ Z
     Escape                  ESC
-    arrows                  ESC [ A, B, C, D
-    Home, End               ESC [ H, ESC [ F
+    arrows                  ESC [ A, B, C, D (in application mode,
+                            CSI ? 1 h: ESC O A, B, C, D)
+    Home, End               ESC [ H, ESC [ F (application mode: ESC O
+                            H, ESC O F)
     Insert, Delete          ESC [ 2 ~, ESC [ 3 ~
     Page Up, Page Down      ESC [ 5 ~, ESC [ 6 ~
     F1 - F4                 ESC O P, Q, R, S
@@ -46,8 +48,11 @@ unit Terminal.Keys;
 interface
 
 { The bytes for a key pressed (a key event's code, character and
-  modifiers); False if the key sends nothing (a modifier alone). }
-function KeySequence(Code, Character, Modifiers: LongWord; out Sequence: string): Boolean;
+  modifiers; ApplicationCursorKeys: the program asked for the cursor
+  keys' application mode); False if the key sends nothing (a modifier
+  alone). }
+function KeySequence(Code, Character, Modifiers: LongWord; ApplicationCursorKeys: Boolean;
+  out Sequence: string): Boolean;
 { A code point as UTF-8. }
 function Utf8Of(CodePoint: LongWord): string;
 
@@ -85,16 +90,23 @@ begin
 end;
 
 { The keys that send the same whatever the modifiers. }
-function FixedKeySequence(Code, Modifiers: LongWord; out Sequence: string): Boolean;
+function FixedKeySequence(Code, Modifiers: LongWord; ApplicationCursorKeys: Boolean;
+  out Sequence: string): Boolean;
+var
+  CursorIntroducer: string;
 begin
   Result := True;
+  if ApplicationCursorKeys then
+    CursorIntroducer := Escape + 'O'
+  else
+    CursorIntroducer := Escape + '[';
   case Code of
-    KeyArrowUp: Sequence := Escape + '[A';
-    KeyArrowDown: Sequence := Escape + '[B';
-    KeyArrowRight: Sequence := Escape + '[C';
-    KeyArrowLeft: Sequence := Escape + '[D';
-    KeyHome: Sequence := Escape + '[H';
-    KeyEnd: Sequence := Escape + '[F';
+    KeyArrowUp: Sequence := CursorIntroducer + 'A';
+    KeyArrowDown: Sequence := CursorIntroducer + 'B';
+    KeyArrowRight: Sequence := CursorIntroducer + 'C';
+    KeyArrowLeft: Sequence := CursorIntroducer + 'D';
+    KeyHome: Sequence := CursorIntroducer + 'H';
+    KeyEnd: Sequence := CursorIntroducer + 'F';
     KeyInsert: Sequence := Escape + '[2~';
     KeyDelete: Sequence := Escape + '[3~';
     KeyPageUp: Sequence := Escape + '[5~';
@@ -126,10 +138,11 @@ begin
   end;
 end;
 
-function KeySequence(Code, Character, Modifiers: LongWord; out Sequence: string): Boolean;
+function KeySequence(Code, Character, Modifiers: LongWord; ApplicationCursorKeys: Boolean;
+  out Sequence: string): Boolean;
 begin
   Sequence := '';
-  if FixedKeySequence(Code, Modifiers, Sequence) then
+  if FixedKeySequence(Code, Modifiers, ApplicationCursorKeys, Sequence) then
     Exit(True);
   if (Code = KeySpace) and ((Modifiers and ModifierControl) <> 0) then
   begin

@@ -544,8 +544,12 @@ pool's rounding to pages can wrap. C++ `operator new` throws
   `<freepascalos/drm/*.h>` (generated, docs/Graphics.md) and
   `<sys/sysmacros.h>` (`major`, `minor`, `makedev` in glibc's encoding)
   are installed beside the C library's.
-- **Terminals**: `termios` maps `ECHO`, `ICANON` and `ISIG` onto the
-  console's modes and keeps the rest of the structure;
+- **Terminals**: `termios` maps `ECHO`, `ICANON`, `ISIG` and `ICRNL`
+  (cleared: `ConsoleModeKeepReturn`, Enter read as a carriage return)
+  onto the console's modes, `VMIN` and `VTIME` without `ICANON` onto its
+  read limits, and keeps the rest of the structure, as the Pascal
+  runtime's `termio` does; `TCSAFLUSH`, `TCSETSF` and `tcflush`
+  (`TCFLSH`) throw typed input away;
   `TIOCGWINSZ`/`TIOCSWINSZ`, `TIOCGPGRP`/`TIOCSPGRP`, `FIONREAD` and
   `FIONBIO` are there, and `TIOCGPTN`/`TIOCSPTLCK`. `posix_openpt` opens
   `/dev/ptmx` (one descriptor for the master), `ptsname` asks it for N

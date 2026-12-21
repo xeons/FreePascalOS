@@ -43,11 +43,15 @@
     CSI s, CSI u        save and restore the cursor
     CSI 5 n, CSI 6 n    status and cursor position reports (OnReply)
     CSI c               "a VT100 with advanced video" (OnReply)
+    CSI ? 1 h / l       cursor keys in application mode (ESC O A for
+                        up, Terminal.Keys) or not
     CSI ? 25 h / l      show and hide the cursor
     CSI ? 7 h / l       wrap at the right edge or not
     CSI ? 47, 1047, 1049 h / l
                         the alternate screen (no scrollback), for
                         full-screen programs; 1049 saves the cursor too
+    CSI ? 2004 h / l    bracketed paste: pasted text comes between
+                        ESC [ 200 ~ and ESC [ 201 ~ (Terminal.View)
     OSC 0 ; text BEL    the title (also OSC 2; ended by BEL or ESC \)
 
   Anything else is read and ignored, so unknown sequences do not show
@@ -91,6 +95,8 @@ type
     FOnTitle: TTitleEvent;
     FOnReply: TReplyEvent;
     FOnBell: TBellEvent;
+    FApplicationCursorKeys: Boolean;
+    FBracketedPaste: Boolean;
     procedure ProcessByte(Value: Byte);
     procedure ProcessGround(Value: Byte);
     procedure ProcessControl(Value: Byte);
@@ -113,6 +119,10 @@ type
     { The screen shown: the primary one or, for a full-screen program,
       the alternate one. }
     property Screen: TTerminalScreen read FScreen;
+    { Cursor keys send ESC O A rather than ESC [ A (CSI ? 1 h). }
+    property ApplicationCursorKeys: Boolean read FApplicationCursorKeys;
+    { Pasted text is to be bracketed (CSI ? 2004 h). }
+    property BracketedPaste: Boolean read FBracketedPaste;
     property OnTitle: TTitleEvent read FOnTitle write FOnTitle;
     property OnReply: TReplyEvent read FOnReply write FOnReply;
     property OnBell: TBellEvent read FOnBell write FOnBell;
@@ -168,6 +178,8 @@ begin
   FPrimary.Reset;
   FAlternate.Reset;
   FState := StateGround;
+  FApplicationCursorKeys := False;
+  FBracketedPaste := False;
   ResetUtf8Stream(FUtf8);
 end;
 
@@ -369,10 +381,12 @@ begin
     Exit;
   for Index := 0 to FParameterCount - 1 do
     case FParameters[Index] of
+      1: FApplicationCursorKeys := Enabled;
       7: FScreen.AutoWrap := Enabled;
       25: FScreen.CursorVisible := Enabled;
       47, 1047: UseAlternateScreen(Enabled, False);
       1049: UseAlternateScreen(Enabled, True);
+      2004: FBracketedPaste := Enabled;
     end;
 end;
 

@@ -430,10 +430,15 @@ begin
       Inc(Index);
     if Pasted[Index] = #10 then
       Sent := Sent + #13
-    else
+    else if (Pasted[Index] <> #27) or not FEmulator.BracketedPaste then
       Sent := Sent + Pasted[Index];
     Inc(Index);
   end;
+  { A program that asked for bracketed paste (an editor) gets the text
+    between the markers, so it takes it as text rather than typed keys;
+    escapes are left out, so the text cannot end the bracket itself. }
+  if FEmulator.BracketedPaste then
+    Sent := #27'[200~' + Sent + #27'[201~';
   SendInput(Sent);
 end;
 
@@ -474,7 +479,7 @@ begin
     SetScrollOffset(FScrollOffset + FEmulator.Screen.Rows - 1)
   else if (Held = ModifierShift) and (Code = KeyPageDown) then
     SetScrollOffset(FScrollOffset - FEmulator.Screen.Rows + 1)
-  else if KeySequence(Code, Character, Modifiers, Sequence) then
+  else if KeySequence(Code, Character, Modifiers, FEmulator.ApplicationCursorKeys, Sequence) then
     SendInput(Sequence)
   else
     Result := False;

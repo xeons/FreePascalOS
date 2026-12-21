@@ -131,8 +131,8 @@ hard links), the remote helpers `git-remote-http`, `-https`, `-ftp`,
 `-ftps` among them. ssh remotes use the system's `ssh`, which takes
 git's `-p PORT`, `-o SendEnv=GIT_PROTOCOL` (an unknown option is
 accepted) and passes standard input and output through as pipes. The
-default editor is `vi`, which the system lacks: commit with `-m` or set
-`core.editor`. Installed: OpenSSL 10.5 MiB, curl 1.5 MiB, git 24.3 MiB
+default editor is nano (`DEFAULT_EDITOR` in `files/config.mak`, nano a
+run dependency of git; below). Installed: OpenSSL 10.5 MiB, curl 1.5 MiB, git 24.3 MiB
 (packages 2.9, 0.5 and 3.6 MiB). What git needed of the system itself:
 scripts run through their `#!` interpreter (the kernel's
 `Processes.InterpreterScripts`, for hooks, `curl-config` and git's
@@ -154,6 +154,59 @@ pull over http, https (refused without the CA), dumb http and git://
 (the pushes checked on the build machine); and over ssh to the guest's
 own sshd with a key from the system's ssh-keygen, by an scp-like
 address and by `ssh://host:port/path`.
+
+**nano and ncurses** (`ports/editors/nano`, `ports/devel/ncurses`) are
+on the system disk: GNU nano 9.4, the terminal text editor and git's
+editor, on ncurses 6.6. ncurses is built with its own configure (one
+patch: shared libraries for `freepascalos*` as for Linux), wide
+characters only (`libncursesw`, `panelw`, `menuw`, `formw`, pkg-config
+files, headers in `include/ncursesw`), with its programs (`tic`,
+`infocmp`, `tput`, `tset`/`reset`, `clear`, `toe`, `tabs`). The terminal
+descriptions are compiled on the build machine by a `tic` built from
+the same sources, into `/usr/local/share/terminfo` (symbolic links for
+aliases): `console`, the system's own (below), and from ncurses'
+`terminfo.src` the terminals a user or an ssh client is likely to be -
+dumb, ansi, vt100/102/220, linux, xterm (Backspace DEL, as Linux
+distributions build it), xterm-256color and kin, screen, tmux, rxvt,
+alacritty, foot, kitty, ghostty, st, putty, konsole, gnome, vte,
+wezterm, iterm2, ms-terminal, mintty, contour. **`TERM=console`** is
+what every program the system starts is told (the kernel's first
+process, logins, services, the terminal window inherits it), so
+`files/console.terminfo` describes what both the kernel's framebuffer
+console and the terminal window (Terminal.Emulator) carry out: cursor
+addressing and movement, erasing, eight colours, reverse video, the
+alternate screen and cursor visibility (the framebuffer console ignores
+those two), wrapping held at the margin (xenl) and the keys both send;
+no `ind`, scrolling region or insert/delete line (the framebuffer
+console scrolls a quarter screen at a time), so curses redraws instead,
+and no `ht` (the framebuffer console's tab writes spaces). A line feed
+also returns to the first column on every terminal of the system, which
+ncurses copes with (it never moves down with a line feed). Over ssh
+the client's own TERM (xterm-256color ...) comes with the session.
+nano is built without translations (no gettext) or libmagic, with its
+bundled gnulib regular expressions; its syntax files are in
+`/usr/local/share/nano` (with `pascal.nanorc` of the port's own) and
+`/usr/local/etc/nanorc` includes them. What it needed of the system
+(docs/architecture/terminals.md, "Full-screen programs"): termios's
+`ICRNL` mapped onto `ConsoleModeKeepReturn` in the C library (nano reads
+Enter as the carriage return; a line feed is Ctrl+J, Justify), `VMIN`
+and `VTIME` onto the read limits, `TCSAFLUSH` and `tcflush` throwing
+typed input away, SIGWINCH sent to the foreground group when a
+terminal's size changes, the ssh client's raw mode passing Enter on as
+a carriage return (it sent a line feed, which nano over ssh read as
+Ctrl+J), reverse video on the framebuffer console, and the terminal
+window's application cursor keys and bracketed paste. C
+programs run in mlibc's C locale (ASCII): nano shows bytes beyond ASCII
+as escapes rather than UTF-8 characters, as the system has no UTF-8
+locale data for the C library yet. Installed: ncurses 1.4 MiB, nano 0.8
+MiB (packages 0.36 and 0.25 MiB). `make git-test` drives nano over the
+serial line: `git commit` without `-m` opens it on the console, a
+message is typed, written out (Ctrl+O, Enter) and nano left (Ctrl+X),
+and the commit has that message; a file is edited with search, cut and
+paste, an arrow key and undo; and `git commit` runs in nano over the
+system's ssh with a pseudo-terminal (`ssh -t`) whose size changes to 20
+by 60 while nano runs, which nano takes (SIGWINCH) and draws itself
+again at.
 
 **Packages** are `NAME-VERSION[_REVISION]-ARCH.pkg.tar.zst`: a pax tar
 compressed with Zstandard whose first member is `+MANIFEST` (name,

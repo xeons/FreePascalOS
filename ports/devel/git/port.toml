@@ -11,13 +11,13 @@
 # git cvsimport/cvsserver/archimport and git instaweb's Perl parts;
 # with Tcl/Tk: gitk and git gui; with expat: pushing over dumb HTTP
 # (WebDAV; smart HTTP push works). No translations: messages are in
-# English. The default editor is vi and the pager less: the system has
-# less but no vi, so set core.editor or GIT_EDITOR, or commit with -m.
+# English. The default editor is nano (DEFAULT_EDITOR in
+# files/config.mak; nano is a run dependency), the pager less.
 
 [port]
 name = "git"
 version = "2.56.1"
-revision = 0
+revision = 1
 summary = "Distributed version control system"
 description = """
 Git is a fast, scalable, distributed revision control system with an
@@ -34,7 +34,7 @@ maintainer = "FreePascalOS ports"
 categories = ["devel"]
 status = "tested"
 architectures = ["x86_64", "aarch64"]
-notes = "NO_PERL, NO_PYTHON, NO_TCLTK, NO_GETTEXT, NO_EXPAT, NO_RUST (see the comment at the top). ssh is the system's /bin/ssh."
+notes = "NO_PERL, NO_PYTHON, NO_TCLTK, NO_GETTEXT, NO_EXPAT, NO_RUST (see the comment at the top). ssh is the system's /bin/ssh. The default editor is nano."
 
 [[sources]]
 url = "https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz"
@@ -45,7 +45,7 @@ extract_dir = "git-2.56.1"
 
 [dependencies]
 build = ["curl", "openssl", "zlib"]
-run = ["curl"]
+run = ["curl", "nano"]
 host = ["make", "sh"]
 
 [build]
@@ -75,6 +75,7 @@ remove = ["share/perl5", "share/man/*", "share/gitweb", "share/gitk", "share/git
 [test]
 system = [
   "git --version | grep -qx 'git version 2.56.1'",
+  "env -u GIT_EDITOR -u VISUAL -u EDITOR TERM=console GIT_CONFIG_NOSYSTEM=1 HOME=/nonexistent git var GIT_EDITOR | grep -qx nano",
   "test -x /usr/local/libexec/git-core/git-remote-https",
   "d=$(mktemp -d) && cd $d && git init -q r && cd r && echo a > f && git add f && git -c user.name=t -c user.email=t@e commit -qm one && git log --oneline | grep -q one && cd / && rm -rf $d",
 ]

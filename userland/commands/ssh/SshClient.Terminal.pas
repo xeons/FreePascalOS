@@ -18,8 +18,10 @@
 
 {
   The local terminal during an interactive session: raw mode (no echo,
-  no line editing, Ctrl-C read as a byte, so every key goes to the
-  remote program) for as long as the session has a remote terminal, and
+  no line editing, Ctrl-C read as a byte, Enter read as the carriage
+  return it is, as OpenSSH's cfmakeraw leaves it: every key goes to the
+  remote program as typed, and a full-screen program there tells Enter
+  from Ctrl+J) for as long as the session has a remote terminal, and
   the escape character, recognized at the start of a line as OpenSSH's:
 
     ~.   disconnect
@@ -64,7 +66,7 @@ begin
   if SavedMode < 0 then
     Exit;
   RawHandle := Handle;
-  SetConsoleMode(Handle, 0);
+  SetConsoleMode(Handle, ConsoleModeKeepReturn);
 end;
 
 procedure LeaveRawMode;

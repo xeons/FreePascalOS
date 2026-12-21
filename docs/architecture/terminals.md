@@ -149,8 +149,11 @@ program showing the terminal sets the size with `ControlSetConsoleSize`
 on either side when its window changes; programs ask with
 `ControlGetConsoleSize` (`stty size`), and a change is told to the
 processes of the terminal's foreground group that selected
-`NotifyTerminalResized` (through the signal thread). The shell's line
-editor simply asks before every line.
+`NotifyTerminalResized` (through the signal thread), and sent to each
+of them as SIGWINCH (`TellGroupTerminalResized`; dropped by a process
+that neither handles nor blocks it, its default), which C programs
+(curses: nano) take. The shell's line editor simply asks before every
+line.
 
 Closing the last master handle hangs the terminal up: readers of the
 terminal get end of file, writers `ErrorIo`, it cannot be opened again,
@@ -201,6 +204,34 @@ group `terminals` checks the master as one descriptor, the name, the
 window size set on the master and seen on the terminal, both
 directions, poll, the end of file once the terminal side is closed, and
 `openpty` with a line edited and echoed.
+
+**Full-screen programs** (nano and the rest of ncurses' programs,
+ports/devel/ncurses) learn what the terminal can do from `TERM` and
+the terminfo database. Every program the system starts is told
+`TERM=console` (the kernel's first process, logins, services; the
+terminal window's shell inherits it), whose description
+(`ports/devel/ncurses/files/console.terminfo`) is what both the
+framebuffer console and the terminal window carry out: cursor
+addressing and movement, erasing, eight colours, reverse video (SGR 7
+and 27, which the framebuffer console draws by swapping the pen's
+colours), the alternate screen and the cursor's visibility (the window's;
+the framebuffer console ignores them), and the keys both send; no
+scrolling, scrolling region or insert and delete line (the framebuffer
+console scrolls a quarter of the screen at once), so curses redraws. A
+line feed also goes to the first column on every terminal here (the
+consoles, the window, sshd's output), and curses never moves down with
+one. Over ssh the client's own type (xterm-256color ...) comes with
+the session. A full-screen program clears `ICRNL` so that Enter reads
+as the carriage return (`ConsoleModeKeepReturn`; a line feed is
+Ctrl+J), sets its read limits, and takes SIGWINCH when the window
+changes size; the system's ssh client passes Enter on as a carriage
+return too (its raw mode keeps `ConsoleModeKeepReturn`). The terminal window also has the cursor keys'
+application mode (`CSI ? 1 h`: the arrows, Home and End send `ESC O`
+instead of `ESC [`) and bracketed paste (`CSI ? 2004 h`, which nano
+asks for: pasted text comes between `ESC [ 200 ~` and `ESC [ 201 ~`,
+without its escapes, so an editor takes it as text rather than typed
+keys). `make git-test` types into nano on the serial console and over
+ssh with a pseudo-terminal resized while it runs.
 
 The keyboard (Drivers.Ps2Keyboard, IRQ 1) and the serial port
 (Drivers.SerialDevice, IRQ 4) are input devices (Io.InputDevice): their

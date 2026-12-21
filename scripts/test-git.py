@@ -46,7 +46,16 @@ In the guest:
     checked on the build machine;
   - ssh: a key made with the system's ssh-keygen, root's
     authorized_keys, then git over the system's ssh to the guest's own
-    sshd: an scp-like address and ssh://host:port/path, clone and push.
+    sshd: an scp-like address and ssh://host:port/path, clone and push;
+  - nano (ports/editors/nano), git's default editor, typed into over
+    the serial line: git commit without -m opens nano on the console
+    (TERM=console), a message is typed, written out (Ctrl+O, Enter)
+    and nano left (Ctrl+X), and the commit has that message; a file
+    edited with search (Ctrl+W), cut and paste (Ctrl+K, Ctrl+U), an
+    arrow key and undo (Alt+U); and git commit in nano over the
+    system's ssh with a pseudo-terminal (ssh -t), whose size changes
+    while nano runs (stty rows 20 cols 60 from the session): nano
+    takes SIGWINCH and draws itself again at the new size.
 
     test-git.py <esp-directory> <system-disk-image>
 
@@ -359,6 +368,47 @@ def check(name, condition, detail=''):
     sys.stdout.flush()
 
 
+def editor_step(name, command, actions, expected=None, seconds=180):
+    """command run in the guest while keys are typed into it (a
+    full-screen program on the serial line): actions are (keys, text)
+    pairs carried out in turn - the keys typed, then the text waited
+    for in what came after them (None: a pause). Passes when every text
+    came, the command ended with status 0 and every expected text
+    appears in what it printed after the program. Returns the output
+    from the start."""
+    global marker_number
+    marker_number += 1
+    marker = 'STEP%d' % marker_number
+    tag = 'OK-' + name.replace(' ', '-')
+    start = len(received)
+    type_on_serial(('( ' + command + ' ) && echo ' + tag + '; m=DONE; echo ' + marker + ' $m\r').encode())
+    missing = []
+    for keys, text in actions:
+        position = len(received)
+        if keys:
+            type_on_serial(keys)
+        if text is None:
+            collect(1.0)
+        elif wait_for(text, 60, position):
+            collect(0.5)
+        else:
+            missing.append(text)
+            break
+    finished = wait_for(marker + ' DONE', seconds, start)
+    output = bytes(received[start:]).decode(errors='replace').replace('\r', '')
+    if not finished:
+        output += '\n(no end after %d seconds)' % seconds
+    after = output.split('echo ' + tag, 1)[-1]
+    passed = not missing and tag in after
+    for text in expected or []:
+        passed = passed and text in after
+    detail = output[-3000:]
+    if missing:
+        detail = 'never came: %r\n' % missing[0] + detail
+    check(name, passed, detail)
+    return output
+
+
 def step(name, command, expected=None, seconds=180):
     """command run in the guest; passes when it ends with status 0 (and
     every expected text appears)."""
@@ -395,6 +445,10 @@ for command in [c for c in os.environ.get('GIT_TEST_SHELL', '').split(';;') if c
 http_base = 'http://10.0.2.2:%d' % http_port
 https_base = 'https://10.0.2.2:%d' % https_port
 git_base = 'git://10.0.2.2:%d' % daemon_port
+
+# The network comes up while the shell starts (DHCP): the first steps
+# that need it wait for the build machine's server first.
+shell('for i in $(seq 60); do curl -s -o /dev/null ' + http_base + '/hello.txt && break; sleep 1; done', 90)
 
 # The tools.
 step('git --version', 'git --version', ['git version 2.56.1'])
@@ -463,6 +517,26 @@ step('grep, blame and log -p',
      'cd /tmp/gt/repo && git grep -n "two from" && git blame -s a.txt | head -n 2 && git log -p -1 a.txt | head',
      ['a.txt:2:two from both'])
 step('fsck and gc', 'cd /tmp/gt/repo && git fsck --no-dangling && git gc -q && git count-objects -v', ['count: 0'])
+
+# nano, git's default editor, on the console (the serial line,
+# TERM=console). Enter comes as the carriage return a terminal sends
+# (nano reads Ctrl+J as Justify).
+CTRL_O, CTRL_X, CTRL_W, CTRL_K, CTRL_U = b'\x0f', b'\x18', b'\x17', b'\x0b', b'\x15'
+step('nano is git\'s editor', 'env -u GIT_EDITOR -u VISUAL -u EDITOR git var GIT_EDITOR && nano --version | head -n 1 '
+     '&& pkg test ncurses nano', ['GNU nano, version 9.4'])
+editor_step('git commit in nano on the console',
+            'cd /tmp/gt/repo && echo nano-edit >> b.txt && env -u GIT_EDITOR -u VISUAL -u EDITOR git commit -q -a && '
+            'git log -1 --format=%s:%b',
+            [(None, 'GNU nano 9.4'), (b'Commit typed in nano', None),
+             (CTRL_O, 'Write to File'), (b'\r', 'Wrote'), (CTRL_X, None)],
+            ['Commit typed in nano:'])
+editor_step('nano: search, cut, paste, undo',
+            'rm -f /tmp/gt/n.txt && nano /tmp/gt/n.txt && tr "\\n" , < /tmp/gt/n.txt && echo',
+            [(None, 'GNU nano 9.4'), (b'one\rtwo\rthree', None),
+             (CTRL_W, 'Search'), (b'two\r', None), (CTRL_K, None), (b'\x1b[B', None), (CTRL_U, None),
+             (b'X', None), (b'\x1bu', None),
+             (CTRL_O, 'Write to File'), (b'\r', 'Wrote 3 lines'), (CTRL_X, None)],
+            ['one,three,two,'])
 
 # Clones and remotes on this machine.
 step('clone by path', 'cd /tmp/gt && git clone -q repo by-path && cd by-path && git log --oneline | wc -l '
@@ -537,6 +611,30 @@ step('push over ssh',
 step('clone and fetch over ssh:// with a port',
      'cd /tmp/gt && HOME=/ git clone -q ssh://root@127.0.0.1:22/tmp/gt/bare.git ssh-url && cd ssh-url && '
      'HOME=/ git fetch -q && git log -1 --format=%s', ['pushed over ssh'], 300)
+
+# nano over ssh with a pseudo-terminal: the session's terminal is made
+# 20 by 60 once nano runs (a script in the background: stty on the
+# session's terminal, /dev/tty), so nano, the foreground, gets SIGWINCH
+# and draws its screen again (clear) within 20 rows and 60 columns. (The
+# shell runs a compound command ending in '&' itself, to its end, so the
+# background job is a program: sh with a script.)
+shell("printf 'while true; do pgrep nano > /dev/null && break; sleep 1; done\\nsleep 3\\n"
+      "stty rows 20 cols 60 < /dev/tty\\n' > /tmp/gt/resize.sh")
+output = editor_step('git commit in nano over ssh, resized',
+                     'cd /tmp/gt/repo && HOME=/ ssh -t -o BatchMode=yes root@127.0.0.1 '
+                     '"cd /tmp/gt/repo; echo ssh-edit >> b.txt; sh /tmp/gt/resize.sh & '
+                     'env -u GIT_EDITOR -u VISUAL -u EDITOR git commit -q -a" && git log -1 --format=%s:%b',
+                     [(None, 'GNU nano 9.4'), (b'', '\x1b[2J'),
+                      (b'Commit typed over ssh', None), (CTRL_O, 'Write to File'), (b'\r', 'Wrote'),
+                      (CTRL_X, None)],
+                     ['Commit typed over ssh:'], 300)
+redrawn = output.split('\x1b[2J')
+after_resize = redrawn[-1] if len(redrawn) > 2 else ''
+places = [(int(row), int(column)) for row, column in re.findall(r'\x1b\[(\d+);(\d+)H', after_resize)]
+check('nano took the new size (SIGWINCH)',
+      places and max(row for row, _ in places) <= 20 and max(column for _, column in places) <= 60 and
+      max(row for row, _ in places) >= 18,
+      'cursor placed at %r after the redraw' % places[:40])
 
 type_on_serial(b'poweroff\r')
 qemu_ended = True
