@@ -448,7 +448,7 @@ begin
   finally
     Lines.Free;
   end;
-  { Comments out ({ } and //), whitespace runs to one space. }
+  (* Comments out ({ } and //), whitespace runs to one space. *)
   Result := '';
   Depth := 0;
   Index := 1;

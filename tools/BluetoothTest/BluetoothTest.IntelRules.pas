@@ -59,6 +59,7 @@ end;
 function Answer(const CnviTop, CnvrTop, CnviBt: string; Image: Byte; const MinimumWeekYear, MinimumNumber: string;
   const FirmwareId: string): TByteArray;
 begin
+  Result := nil;
   SetLength(Result, 1);
   Result[0] := 0;
   AddItem(Result, $10, CnviTop);

@@ -50,8 +50,8 @@ var
   Hit: THitTestResult;
   Scrollers: TScrollContainerArray;
 begin
-  { body { overflow-y: scroll } over only positioned content: the body
-    box is 0 px tall, and must not clip the page to nothing. }
+  (* body { overflow-y: scroll } over only positioned content: the body
+    box is 0 px tall, and must not clip the page to nothing. *)
   Layout := LayoutText('<!doctype html><body style="margin:0;overflow-y:scroll">' +
     '<div id=app style="position:absolute;top:0;left:0;width:100px;height:300px"></div>', 400, Document);
   Painter := TDocumentPainter.Create(Layout);

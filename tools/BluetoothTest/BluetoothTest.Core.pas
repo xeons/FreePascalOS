@@ -224,6 +224,7 @@ var
   Index: Integer;
 begin
   Bytes := HexToBytes(StringReplace(Hex, ' ', '', [rfReplaceAll]));
+  Result := nil;
   SetLength(Result, Length(Bytes));
   for Index := 0 to High(Bytes) do
     Result[Index] := Bytes[High(Bytes) - Index];

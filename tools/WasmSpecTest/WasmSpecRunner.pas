@@ -459,6 +459,7 @@ begin
   begin
     if Extern.Kind <> ekGlobal then
       raise EWasmError.Create('not a global: ' + Action.FieldName);
+    Result := nil;
     SetLength(Result, 1);
     Result[0] := WasmGlobalGet(Extern.Global);
     Exit;

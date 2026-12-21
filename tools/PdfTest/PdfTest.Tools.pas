@@ -210,6 +210,7 @@ begin
     Text := Text + Format('%.10d 00000 n '#10, [Offsets[Index]]);
   Text := Text + 'trailer'#10'<< /Size ' + IntToStr(Length(Objects) + 1) + ' /Root 1 0 R >>'#10 +
     'startxref'#10 + IntToStr(TableStart) + #10'%%EOF'#10;
+  Result := nil;
   SetLength(Result, Length(Text));
   Move(Text[1], Result[0], Length(Text));
 end;
