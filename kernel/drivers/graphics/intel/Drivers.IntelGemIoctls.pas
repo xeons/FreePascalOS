@@ -216,8 +216,13 @@ begin
     Exit(ErrorInvalidArgument);
   { Through the aperture (GTT) is not offered: Mesa maps Gen12 buffers
     directly. }
-  if not (Request^.Flags in [I915MmapOffsetWc, I915MmapOffsetWb, I915MmapOffsetUc, I915MmapOffsetFixed]) then
+  { A case, not "in [...]": a set test of a 64-bit value looks at its
+    low 32 bits only, so flags with high bits set were taken. }
+  case Request^.Flags of
+    I915MmapOffsetWc, I915MmapOffsetWb, I915MmapOffsetUc, I915MmapOffsetFixed: ;
+  else
     Exit(ErrorNoDevice);
+  end;
   Buffer := LookupBufferHandle(File_, Request^.Handle);
   if Buffer = nil then
     Exit(ErrorNotFound);
