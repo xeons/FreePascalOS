@@ -508,7 +508,7 @@ begin
     IntelTlvFirmwareName(Version, 'sfi', Setup^.FileName);
   WriteTlvVersion(Version, @Setup^.FileName[0]);
   SetControllerText(Controller^.Firmware, @Setup^.FileName[0]);
-  SetControllerText(Controller^.Message, 'loading the firmware');
+  SetSetupMessage(Controller, 'loading the firmware');
   Data := LoadIntelFile(Controller, Setup, Size);
   if Data = nil then
   begin
@@ -636,6 +636,7 @@ begin
         Exit(Fail(Controller, 'the firmware did not boot'));
     end;
     SetIntelBootloader(Controller, Setup, False);
+    SetSetupMessage(Controller, 'configuring the firmware');
     IntelTlvFirmwareName(Version, 'ddc', Setup^.FileName);
     LoadDeviceConfiguration(Controller, Context);
     ConfigureOffload(Controller);
@@ -701,7 +702,7 @@ begin
   if Named then
   begin
     SetControllerText(Controller^.Firmware, @Setup^.FileName[0]);
-    SetControllerText(Controller^.Message, 'loading the firmware');
+    SetSetupMessage(Controller, 'loading the firmware');
     Data := LoadIntelFile(Controller, Setup, Size);
   end;
   if Data = nil then
@@ -740,6 +741,7 @@ begin
     if not BootIntelFirmware(Controller, Setup, BootAddress) then
       Exit(Fail(Controller, 'the firmware did not boot'));
     SetIntelBootloader(Controller, Setup, False);
+    SetSetupMessage(Controller, 'configuring the firmware');
     if IntelLegacyFirmwareName(Version, Boot.DeviceRevision, 'ddc', Setup^.FileName) then
       LoadDeviceConfiguration(Controller, Context)
     else

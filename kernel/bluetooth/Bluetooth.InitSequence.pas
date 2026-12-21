@@ -165,8 +165,12 @@ function AbsorbInitReply(var State: TInitState; const Command: TInitCommand; Rep
 { The EIR data (240 bytes) the host writes. }
 procedure BuildInitEir(const State: TInitState; out Data: array of Byte);
 
-{ Stage boundaries, for the log. }
+{ Stage boundaries, for the log: 1 to 4 the initialization's stages,
+  5 the Microsoft extension, 6 powering on. }
 function InitStepStage(Step: TInitStep): Integer;
+{ The command's name in the Core specification, for the log and the
+  failure's message ('Vendor command' for one it does not name). }
+function InitCommandName(Opcode: Word): PChar;
 
 { The capabilities reads of Read Local Supported Codecs (v1) or v2's
   answer: Count commands (id, company, vendor, transport, direction). }
@@ -227,6 +231,7 @@ const
   OpReadLocalCodecs = $100B;
   OpReadLocalPairingOptions = $100C;
   OpReadLocalCodecsV2 = $100D;
+  OpReadLocalCodecCapabilities = $100E;
   OpGetMwsTransportConfiguration = $140C;
   OpLeSetEventMask = $2001;
   OpLeReadBufferSize = $2002;
@@ -1285,6 +1290,75 @@ begin
     Result := 6;
 end;
 
+function InitCommandName(Opcode: Word): PChar;
+begin
+  case Opcode of
+    OpSetEventMask: Result := 'Set Event Mask';
+    OpReset: Result := 'Reset';
+    OpSetEventFilter: Result := 'Set Event Filter';
+    OpReadStoredLinkKey: Result := 'Read Stored Link Key';
+    OpDeleteStoredLinkKey: Result := 'Delete Stored Link Key';
+    OpWriteLocalName: Result := 'Write Local Name';
+    OpReadLocalName: Result := 'Read Local Name';
+    OpWriteConnectionAcceptTimeout: Result := 'Write Connection Accept Timeout';
+    OpWriteScanEnable: Result := 'Write Scan Enable';
+    OpReadPageScanActivity: Result := 'Read Page Scan Activity';
+    OpWritePageScanActivity: Result := 'Write Page Scan Activity';
+    OpWriteAuthEnable: Result := 'Write Authentication Enable';
+    OpReadClassOfDevice: Result := 'Read Class of Device';
+    OpWriteClassOfDevice: Result := 'Write Class of Device';
+    OpReadVoiceSetting: Result := 'Read Voice Setting';
+    OpWriteSyncFlowControl: Result := 'Write Synchronous Flow Control Enable';
+    OpReadSupportedIac: Result := 'Read Number of Supported IAC';
+    OpReadCurrentIacLap: Result := 'Read Current IAC LAP';
+    OpWriteInquiryMode: Result := 'Write Inquiry Mode';
+    OpReadPageScanType: Result := 'Read Page Scan Type';
+    OpWritePageScanType: Result := 'Write Page Scan Type';
+    OpWriteEir: Result := 'Write Extended Inquiry Response';
+    OpWriteSspMode: Result := 'Write Simple Pairing Mode';
+    OpReadInquiryTxPower: Result := 'Read Inquiry Response Transmit Power Level';
+    OpReadDefaultErroneousDataReporting: Result := 'Read Default Erroneous Data Reporting';
+    OpWriteDefaultErroneousDataReporting: Result := 'Write Default Erroneous Data Reporting';
+    OpSetEventMaskPage2: Result := 'Set Event Mask Page 2';
+    OpWriteLeHostSupported: Result := 'Write LE Host Support';
+    OpReadSyncTrainParameters: Result := 'Read Synchronization Train Parameters';
+    OpWriteScSupport: Result := 'Write Secure Connections Host Support';
+    OpWriteDefaultLinkPolicy: Result := 'Write Default Link Policy Settings';
+    OpReadLocalVersion: Result := 'Read Local Version Information';
+    OpReadLocalCommands: Result := 'Read Local Supported Commands';
+    OpReadLocalFeatures: Result := 'Read Local Supported Features';
+    OpReadLocalExtendedFeatures: Result := 'Read Local Extended Features';
+    OpReadBufferSize: Result := 'Read Buffer Size';
+    OpReadBdAddr: Result := 'Read BD_ADDR';
+    OpReadLocalCodecs: Result := 'Read Local Supported Codecs';
+    OpReadLocalPairingOptions: Result := 'Read Local Simple Pairing Options';
+    OpReadLocalCodecsV2: Result := 'Read Local Supported Codecs V2';
+    OpReadLocalCodecCapabilities: Result := 'Read Local Supported Codec Capabilities';
+    OpGetMwsTransportConfiguration: Result := 'Get MWS Transport Layer Configuration';
+    OpLeSetEventMask: Result := 'LE Set Event Mask';
+    OpLeReadBufferSize: Result := 'LE Read Buffer Size';
+    OpLeReadLocalFeatures: Result := 'LE Read Local Supported Features';
+    OpLeReadAdvertisingTxPower: Result := 'LE Read Advertising Physical Channel Tx Power';
+    OpLeReadAcceptListSize: Result := 'LE Read Filter Accept List Size';
+    OpLeClearAcceptList: Result := 'LE Clear Filter Accept List';
+    OpLeReadSupportedStates: Result := 'LE Read Supported States';
+    OpLeReadDefaultDataLength: Result := 'LE Read Suggested Default Data Length';
+    OpLeWriteDefaultDataLength: Result := 'LE Write Suggested Default Data Length';
+    OpLeClearResolvingList: Result := 'LE Clear Resolving List';
+    OpLeReadResolvingListSize: Result := 'LE Read Resolving List Size';
+    OpLeSetAddressResolution: Result := 'LE Set Address Resolution Enable';
+    OpLeSetRpaTimeout: Result := 'LE Set Resolvable Private Address Timeout';
+    OpLeReadMaximumDataLength: Result := 'LE Read Maximum Data Length';
+    OpLeSetDefaultPhy: Result := 'LE Set Default PHY';
+    OpLeReadAdvertisingSets: Result := 'LE Read Number of Supported Advertising Sets';
+    OpLeReadTransmitPower: Result := 'LE Read Transmit Power';
+    OpLeReadBufferSizeV2: Result := 'LE Read Buffer Size V2';
+    OpLeSetHostFeature: Result := 'LE Set Host Feature';
+  else
+    Result := 'Vendor command';
+  end;
+end;
+
 procedure AddRead(var Reads: TCodecCapabilitiesRead; Id: Byte; Company, Vendor: Word; Transport: Byte);
 begin
   if Reads.Count > High(Reads.Items) then
@@ -1312,7 +1386,10 @@ end;
 function PlanCodecCapabilities(const State: TInitState; Version2: Boolean; Reply: PByte; Length: LongWord;
   out Reads: TCodecCapabilitiesRead): Boolean;
 var
-  Position, Count, Index, Entry: LongWord;
+  Position, Count, Entry: LongWord;
+  { Signed: an empty list (Count 0) runs no round (an unsigned counter
+    to Count - 1 would run 4 billion of them). }
+  Index: LongInt;
   Standard: array[0..63] of array[0..1] of Byte;
   StandardCount: LongWord;
 begin

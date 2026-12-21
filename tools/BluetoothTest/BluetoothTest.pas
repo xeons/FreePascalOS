@@ -26,7 +26,9 @@
   sample data (Vol 3 Part H Appendix D: c1, s1, f4, f5, f6, g2, ah), the
   Intel version answers and firmware names, Secure Send fragmenting (of
   a made-up file, and of linux-firmware's ibt files when they are in
-  LINUX_FIRMWARE), L2CAP signalling, SDP data elements, AVDTP and the
+  LINUX_FIRMWARE), the standard initialization's plan and the setup and
+  open against a made-up controller (stubs/ stands in for the kernel
+  units the controller needs), L2CAP signalling, SDP data elements, AVDTP and the
   SBC encoder (round trip through a small decoder). With SBC_OUTPUT the
   encoded stream is written there for scripts/check-sbc.sh.
 }
@@ -43,6 +45,7 @@ uses
   BluetoothTest.Intel,
   BluetoothTest.IntelRules,
   BluetoothTest.InitPlan,
+  BluetoothTest.Open,
   BluetoothTest.Sco,
   BluetoothTest.Sbc,
   BluetoothTest.Protocols;
@@ -64,6 +67,7 @@ begin
   TestIntelSecureSend(FirmwareDirectory);
   TestIntelRules(FirmwareDirectory);
   TestInitPlan;
+  TestControllerOpen;
   TestVoiceLinks;
   TestSbc(SbcOutput);
   TestProtocols;

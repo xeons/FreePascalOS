@@ -76,7 +76,9 @@ const
   BluetoothAddressLePublic = 1;
   BluetoothAddressLeRandom = 2;
 
-  { TAbiBluetoothState.Setup: where bringing the controller up is. }
+  { TAbiBluetoothState.Setup: where bringing the controller up is.
+    Firmware covers the whole setup (the vendor's firmware and the
+    standard initialization; Message says which part is being done). }
   BluetoothSetupNone = 0;
   BluetoothSetupFirmware = 1;
   BluetoothSetupReady = 2;

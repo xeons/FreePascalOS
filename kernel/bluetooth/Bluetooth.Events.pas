@@ -202,7 +202,8 @@ begin
   if Length < 1 then
     Exit;
   Count := Parameters[0];
-  if 1 + Count * 4 > Length then
+  { No handles: nothing (the counter is unsigned). }
+  if (Count = 0) or (1 + Count * 4 > Length) then
     Exit;
   for Index := 0 to Count - 1 do
     CompleteAclPackets(Controller, ReadWordAt(Parameters + 1 + Index * 4) and $0FFF,

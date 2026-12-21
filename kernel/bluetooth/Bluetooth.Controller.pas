@@ -155,6 +155,10 @@ type
     MicrosoftOpcode: Word;
     { A command the transport has to be told about timed out. }
     CommandTimedOut: Boolean;
+    { During the setup: a command timed out and the transport reset the
+      controller (it is set up again from the start), so what is being
+      set up now is given up. }
+    ResetDuringSetup: Boolean;
     { The standard initialization's Reset is waited for (Linux's
       HCI_RESET flag: no command timer, so no transport reset). }
     CoreReset: Boolean;
@@ -162,8 +166,12 @@ type
     ProductId: Word;
     Adapter: array[0..63] of Char;
     Firmware: array[0..63] of Char;
+    { While being set up (Setup BluetoothSetupFirmware): what is being
+      done ('loading the firmware', 'initializing the controller',
+      SetSetupMessage); after a failure: why. }
     Message: array[0..95] of Char;
-    { BluetoothSetup*. }
+    { BluetoothSetup*: Firmware for the whole setup (the vendor's
+      firmware and the standard initialization), then Ready or Failed. }
     Setup: LongWord;
     { Unplugged: the thread ends. }
     Gone: Boolean;
@@ -288,6 +296,17 @@ procedure ForgetAclHandle(Controller: PBluetoothController; Handle: Word);
 procedure CheckCommandTimeout(Controller: PBluetoothController);
 { Copies Text into one of the controller's text fields. }
 procedure SetControllerText(var Field: array of Char; Text: PChar);
+{ During the setup: Message becomes Text, and the user's side is told
+  (SetupProgressChanged). }
+procedure SetSetupMessage(Controller: PBluetoothController; Text: PChar);
+{ The controller can carry wideband speech (mSBC): its vendor says so,
+  the host wants it and the controller has transparent SCO. }
+function WidebandSpeechAvailable: Boolean;
+
+var
+  { Called by SetSetupMessage (Bluetooth.Thread: the state event to
+    the device file's readers); nil: nobody is told. }
+  SetupProgressChanged: procedure = nil;
 { Takes the stack's lock unless this thread holds it already (a
   routine the input stack calls back from under it); True if taken, to
   be given to UnlockStack. False also when there is no controller. }
@@ -337,6 +356,22 @@ begin
       Inc(Index);
     end;
   Field[Index] := #0;
+end;
+
+procedure SetSetupMessage(Controller: PBluetoothController; Text: PChar);
+begin
+  SetControllerText(Controller^.Message, Text);
+  if Assigned(SetupProgressChanged) then
+    SetupProgressChanged();
+end;
+
+function WidebandSpeechAvailable: Boolean;
+var
+  Controller: PBluetoothController;
+begin
+  Controller := TheController;
+  Result := (Controller <> nil) and ((Controller^.Quirks and BluetoothQuirkWidebandSpeech) <> 0) and
+    Controller^.Init.WidebandSpeechEnabled and ((Controller^.Init.Features[0, 2] and $08) <> 0);
 end;
 
 function CreateBluetoothController(const Transport: TBluetoothTransport; VendorId, ProductId: Word;
@@ -479,7 +514,10 @@ begin
   DebugEndMessage;
   Controller^.CommandCredits := 1;
   if ResetTransport and Assigned(Controller^.Transport.Reset) then
+  begin
+    Controller^.ResetDuringSetup := True;
     Controller^.Transport.Reset(Controller^.Transport.Context);
+  end;
 end;
 
 function RunControllerCommand(Controller: PBluetoothController; Opcode: Word; Parameters: PByte;
@@ -503,7 +541,9 @@ begin
     TimeoutMilliseconds := CommandTimeoutMilliseconds;
   Deadline := UptimeMilliseconds + TimeoutMilliseconds;
   repeat
-    while TakeReceivedPacket(Controller, Packet^) do
+    { The deadline holds while packets keep coming too (a controller
+      sending other events without end). }
+    while (UptimeMilliseconds < Deadline) and TakeReceivedPacket(Controller, Packet^) do
       if HandleSetupPacket(Controller, Packet^, Opcode, Reply, ReplyCapacity, ReplyLength, Status) then
       begin
         FreeKernelMemory(Packet);
@@ -531,7 +571,7 @@ begin
     Exit(False);
   Deadline := UptimeMilliseconds + TimeoutMilliseconds;
   repeat
-    while not Flag and TakeReceivedPacket(Controller, Packet^) do
+    while not Flag and (UptimeMilliseconds < Deadline) and TakeReceivedPacket(Controller, Packet^) do
       HandleSetupPacket(Controller, Packet^, 0, nil, 0, ReplyLength, Status);
     Now := UptimeMilliseconds;
     if Flag or (Now >= Deadline) or Controller^.Gone then
