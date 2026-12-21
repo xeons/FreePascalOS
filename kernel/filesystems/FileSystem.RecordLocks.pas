@@ -331,7 +331,7 @@ begin
     Next := Entry^.Next;
     Other := LockFromLink(Entry);
     if (Other <> Lock) and (Other^.Owner = Lock^.Owner) and (Other^.Kind = Lock^.Kind) and
-       ((Other^.Last = Lock^.Start - 1) and (Lock^.Start > 0) or
+       ((Lock^.Start > 0) and (Other^.Last = Lock^.Start - 1) or
         (Lock^.Last <> High(QWord)) and (Other^.Start = Lock^.Last + 1)) then
     begin
       if Other^.Start < Lock^.Start then
