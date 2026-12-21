@@ -131,7 +131,7 @@ class Machine:
     The sockets are named relative to the work folder: Unix socket paths
     are limited to about 108 bytes."""
 
-    def __init__(self, root, work, smp=None, numa_nodes=None, kernel_options='autologin=user'):
+    def __init__(self, root, work, smp=None, numa_nodes=None, kernel_options='autologin=user', qemu_arguments=()):
         self.work = work
         smp = smp or os.environ.get('SCREENSHOT_SMP', '4')
         numa_nodes = int(numa_nodes or os.environ.get('SCREENSHOT_NUMA', '0'))
@@ -163,7 +163,8 @@ class Machine:
              '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0',
              '-audiodev', 'none,id=sound0', '-device', 'intel-hda', '-device', 'hda-output,audiodev=sound0',
              '-serial', 'pipe:serial', '-display', 'none', '-no-reboot',
-             '-monitor', 'unix:monitor.sock,server,nowait', '-qmp', 'unix:control.sock,server,nowait'],
+             '-monitor', 'unix:monitor.sock,server,nowait', '-qmp', 'unix:control.sock,server,nowait',
+             *qemu_arguments],
             cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=open(os.path.join(work, 'qemu.log'), 'wb'))
         self.serial_out = os.open(os.path.join(work, 'serial.out'), os.O_RDONLY | os.O_NONBLOCK)

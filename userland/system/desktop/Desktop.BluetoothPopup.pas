@@ -21,9 +21,17 @@
   switch, the devices (paired first, then those a scan found; one row
   each: the name, what it is and its state, connected ones marked),
   and below them what to do with the chosen device - Pair, Connect or
-  Disconnect - then "Look for devices" and a button to the Control
-  Panel's Bluetooth page. Pairing's questions are asked by the icon
-  (Desktop.BluetoothIndicator), which also tells how the pairing ended.
+  Disconnect (a double click on a row does it too) - then "Look for
+  devices" ("Stop looking" while a scan runs) and a button to the
+  Control Panel's Bluetooth page. Pairing's questions are asked by the
+  icon (Desktop.BluetoothIndicator), which also tells how the pairing
+  ended.
+
+  While it is open it asks the service every second: a device that
+  connects or disconnects shows at once in its row; a device found or
+  forgotten opens it again with the new list until the user starts
+  choosing (then the rows that are there change in place). Turning
+  Bluetooth on or off opens it again with the devices (or none).
 
   It says "bluetooth-popup", "bluetooth-popup-row NAME STATE" for each
   device, and where its controls are ("place bluetooth-action X Y",
@@ -58,6 +66,7 @@ type
     FChosen: Boolean;
   protected
     procedure Paint(var Canvas: TCanvas); override;
+    procedure DoubleClick(X, Y: LongInt; Button: LongWord); override;
   public
     procedure PointerDown(X, Y: LongInt; Button: LongWord); override;
   end;
@@ -76,8 +85,10 @@ type
     FOwnerWindow: TControlWindow;
     FLeft, FBottom: LongInt;
     FTouched: Boolean;
-    FTicks: Integer;
+    FScanning: Boolean;
     procedure Choose(Index: Integer);
+    procedure ShowScanning(Scanning: Boolean);
+    procedure TakeDevices(const Reply: TBluetoothServiceReply);
     procedure Reopen;
     procedure PowerClicked(Sender: TControl);
     procedure ActionClicked(Sender: TControl);
@@ -118,8 +129,6 @@ const
   MaximumRows = 8;
   ListTimer = 1;
   ListTimerMilliseconds = 1000;
-  { A scan lasts about 12 s. }
-  ListTicksLimit = 14;
   PictureSize = 20;
   TextLeft = PictureSize + 10;
   LineHeight = 16;
@@ -162,6 +171,14 @@ procedure TBluetoothRow.PointerDown(X, Y: LongInt; Button: LongWord);
 begin
   FPopup.FTouched := True;
   FPopup.Choose(FIndex);
+end;
+
+procedure TBluetoothRow.DoubleClick(X, Y: LongInt; Button: LongWord);
+begin
+  if Button <> ButtonLeft then
+    Exit;
+  FPopup.Choose(FIndex);
+  FPopup.ActionClicked(Self);
 end;
 
 { --- The pop-up ----------------------------------------------------------- }
@@ -269,10 +286,10 @@ begin
   end;
   ActionTop := Margin + CaptionHeight + SwitchHeight + RowsHeight + 6;
   FScan := TButton.Create(Root);
-  FScan.Text := '&Look for devices';
   FScan.SetBounds(Margin, ActionTop, 120, ButtonHeight);
-  FScan.Enabled := PoweredOn and (FReply.State.Scanning = 0);
+  FScan.Enabled := PoweredOn;
   FScan.OnClick := @ScanClicked;
+  ShowScanning(PoweredOn and (FReply.State.Scanning <> 0));
   FAction := TButton.Create(Root);
   FAction.Text := '&Connect';
   FAction.SetBounds(PopupWidth - Margin - ButtonWidth, ActionTop, ButtonWidth, ButtonHeight);
@@ -357,6 +374,8 @@ begin
   Dismiss;
 end;
 
+{ Turned on or off: open again with the devices there are now (the
+  same pop-up while the switch takes). }
 procedure TBluetoothPopup.PowerClicked(Sender: TControl);
 var
   Request: TBluetoothServiceRequest;
@@ -364,9 +383,24 @@ var
 begin
   Request := NewBluetoothRequest(BluetoothRequestPower);
   Request.Value := Ord(FPower.Checked);
-  AskBluetoothService(Request, Reply);
+  if AskBluetoothService(Request, Reply) <> ErrorNone then
+  begin
+    FMessage.Text := 'Bluetooth could not be turned ' + BoolToStr(FPower.Checked, 'on.', 'off.');
+    FPower.Checked := not FPower.Checked;
+    Exit;
+  end;
   Say('bluetooth-power ' + BoolToStr(FPower.Checked, 'on', 'off'));
-  Dismiss;
+  FTouched := False;
+  Reopen;
+end;
+
+procedure TBluetoothPopup.ShowScanning(Scanning: Boolean);
+begin
+  FScanning := Scanning;
+  if Scanning then
+    FScan.Text := 'Stop &looking'
+  else
+    FScan.Text := '&Look for devices';
 end;
 
 procedure TBluetoothPopup.ScanClicked(Sender: TControl);
@@ -375,15 +409,20 @@ var
   Reply: TBluetoothServiceReply;
 begin
   Request := NewBluetoothRequest(BluetoothRequestScan);
-  Request.Value := 1;
+  Request.Value := Ord(not FScanning);
   if AskBluetoothService(Request, Reply) = ErrorNone then
   begin
-    FScan.Enabled := False;
-    FMessage.Text := 'Looking for devices: put them in pairing mode.';
-    FTicks := 0;
-    StartTimer(ListTimer, ListTimerMilliseconds);
+    ShowScanning(not FScanning);
+    if FScanning then
+    begin
+      FMessage.Text := 'Looking for devices: put them in pairing mode.';
+      { What is found shows as it comes. }
+      FTouched := False;
+    end
+    else
+      FMessage.Text := '';
   end;
-  Say('bluetooth-scan');
+  Say('bluetooth-scan ' + BoolToStr(FScanning, 'on', 'off'));
 end;
 
 procedure TBluetoothPopup.SettingsClicked(Sender: TControl);
@@ -405,35 +444,83 @@ begin
   TBluetoothPopup.CreateBluetoothPopup(ReopenOwner, AtLeft, AtBottom).Open;
 end;
 
+{ The index of the row of the device at Address, -1 if none. }
+function RowOfAddress(const Devices: array of TAbiBluetoothDevice; const Address: TAbiBluetoothAddress): Integer;
+var
+  Index: Integer;
+begin
+  Result := -1;
+  for Index := 0 to High(Devices) do
+    if SameAddress(Devices[Index].Address, Address) then
+      Exit(Index);
+end;
+
+{ The devices as the service has them now: the rows change in place
+  while they are the same devices (or the user is choosing); else the
+  pop-up opens again with the new list. }
+procedure TBluetoothPopup.TakeDevices(const Reply: TBluetoothServiceReply);
+var
+  Found: array[0..MaximumRows - 1] of TAbiBluetoothDevice;
+  Count, Index, Row: Integer;
+  Same, PoweredOn: Boolean;
+begin
+  PoweredOn := (Reply.State.Present <> 0) and (Reply.State.Setup = BluetoothSetupReady) and
+    (Reply.State.Powered <> 0);
+  if PoweredOn <> FPower.Checked then
+  begin
+    if not FTouched then
+      Reopen;
+    Exit;
+  end;
+  if not PoweredOn then
+    Exit;
+  CollectDevices(Reply, Found, Count);
+  Same := Count = Length(FDevices);
+  for Index := 0 to Count - 1 do
+    if Same and (RowOfAddress(FDevices, Found[Index].Address) < 0) then
+      Same := False;
+  if not Same and not FTouched then
+  begin
+    Say('bluetooth-popup-refresh');
+    Reopen;
+    Exit;
+  end;
+  for Index := 0 to Count - 1 do
+  begin
+    Row := RowOfAddress(FDevices, Found[Index].Address);
+    if (Row < 0) or ((Found[Index].Flags = FDevices[Row].Flags) and
+      (BluetoothDeviceName(Found[Index]) = BluetoothDeviceName(FDevices[Row]))) then
+      Continue;
+    FDevices[Row] := Found[Index];
+    FRows[Row].FDevice := Found[Index];
+    FRows[Row].Invalidate;
+    if Row = FChosen then
+      Choose(Row);
+    Say(Format('bluetooth-popup-row-changed %s %s', [StringReplace(BluetoothDeviceName(Found[Index]), ' ', '_',
+      [rfReplaceAll]), StringReplace(BluetoothDeviceStateText(Found[Index]), ' ', '_', [rfReplaceAll])]));
+  end;
+end;
+
 procedure TBluetoothPopup.TimerFired(TimerId: LongWord);
 var
   Request: TBluetoothServiceRequest;
   Reply: TBluetoothServiceReply;
-  Found: array[0..MaximumRows - 1] of TAbiBluetoothDevice;
-  Count: Integer;
 begin
   if TimerId <> ListTimer then
   begin
     inherited TimerFired(TimerId);
     Exit;
   end;
-  Inc(FTicks);
-  if FTouched or (FTicks > ListTicksLimit) then
-  begin
-    StopTimer(ListTimer);
-    Exit;
-  end;
   Request := NewBluetoothRequest(BluetoothRequestStatus);
   if AskBluetoothService(Request, Reply) <> ErrorNone then
     Exit;
-  CollectDevices(Reply, Found, Count);
-  { More devices than shown: open again with them (a few times at most,
-    the list only grows). }
-  if Count > Length(FDevices) then
+  if FScanning <> (Reply.State.Scanning <> 0) then
   begin
-    Say('bluetooth-popup-refresh');
-    Reopen;
+    ShowScanning(Reply.State.Scanning <> 0);
+    if not FScanning then
+      FMessage.Text := '';
   end;
+  TakeDevices(Reply);
 end;
 
 procedure TBluetoothPopup.Open;
@@ -441,8 +528,7 @@ var
   Index: Integer;
 begin
   Popup;
-  if FReply.State.Scanning <> 0 then
-    StartTimer(ListTimer, ListTimerMilliseconds);
+  StartTimer(ListTimer, ListTimerMilliseconds);
   Say('bluetooth-popup');
   for Index := 0 to High(FRows) do
     Say(Format('bluetooth-popup-row %s %s', [StringReplace(BluetoothDeviceName(FDevices[Index]), ' ', '_',

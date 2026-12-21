@@ -408,6 +408,44 @@ with its global IPv6 addresses when it has any (the row grows by a line,
 in logical units like the rest), and Network settings..., which opens
 the Control Panel's Network page.
 
+The Wi-Fi and Bluetooth icons are docs/architecture/wireless.md's and
+docs/architecture/bluetooth.md's. The battery icon
+(`Desktop.BatteryIndicator`) shows while the computer has a battery in
+its slot (none without one): the batteries taken together
+(`Sys.BatteryFigures`: added up when they give their figures in one
+unit, else their levels averaged; charging if any charges) as a case
+filled to the tenth (`NotificationPictureBattery0..10`), with a bolt
+across it while plugged in (`NotificationPictureBatteryCharging0..10`),
+red with a warning mark when low on battery (10 % or less, or the
+battery says critical: `NotificationPictureBatteryLow`), grey when its
+level is not known; always drawn by `Desktop.SmallPictures` (the icon
+theme's battery icons have five steps). Its tooltip is the level and
+state, "Battery: 72%, charging, 1 h 05 min until full", "Battery: 45%,
+2 h 30 min left" (the time from the rate and the capacities, to the
+charge limit when one is set; none when the rate is not known or zero,
+or longer than 99 hours), "plugged in, not charging", "fully charged".
+The kernel reads the batteries every 10 seconds and sends no
+notification: the icon looks every second with the clock. A click opens
+its pop-up (`Desktop.BatteryPopup`): the level in large type beside the
+picture and the state; the power mode (`Desktop.SegmentedChoice`:
+Performance, Balanced, Power saver side by side, the one in use in the
+accent - pressed in and bold where the theme bevels -, a click changing
+it at once through the system settings service as the Control Panel's
+Power page does, anyone may); each battery in its slot
+(`Desktop.BatteryDetails`: its model and chemistry, the charge, the
+design capacity in Wh or mAh, health - full charge of design, Good from
+80 %, Fair from 60 %, else Poor -, charge cycles, voltage and rate,
+"not known" for what it does not tell); the charge limit on a slider
+where the platform has one (anyone's, as on the Laptop page: set and
+kept by the service when the pop-up closes); and Power settings...,
+which opens the Control Panel's Power page. Its figures move every two
+seconds while it is open. `make battery-tray-test`
+(`scripts/test-battery-tray.py`, KVM) boots with tools/AcpiPowerTest's
+batteries as an SSDT and checks the icon, the pop-up's figures, the
+power mode it sets (with `powerstat --profile`), Power settings..., and
+takes screen dumps of it in each theme; `make system-panels-test`
+checks `Sys.BatteryFigures`' arithmetic and words on the host.
+
 `desktop` prints what happens (`asking log off`, `logging off`, `menu Lock`, `menu Suspend`, `hotkey lock`, `hotkey start menu`, `hotkey run`, `recent items COMMAND`, `start pins LIST`, `run LINE`, `start-customize`,
 `locking`, `suspending`, `task N STATE TITLE`, `task-overlay N NAME`,
 `task-thumbnail-button N PLACE NUMBER TOOLTIP` and `task-gone N`
@@ -415,7 +453,9 @@ for the list, `started COMMAND`, `menu TEXT`, `context ITEM`, `clock
 HH:MM`, `notification N TEXT`, `tooltip TEXT`, `hotkey task manager`,
 `hotkey button N`, `context task manager`, `volume-popup`, `volume N`,
 `mute on|off`, `volume-kept N`, `network-popup`, `network-popup-row NAME
-SUMMARY`, `pinned PROGRAM`, `unpinned PROGRAM`, `pinned-start PROGRAM`,
+SUMMARY`, `battery-icon PICTURE TOOLTIP`, `battery-popup`,
+`battery-popup-state TEXT`, `battery-popup-battery N FIGURES`,
+`battery-power-mode NAME`, `battery-charge-limit N`, `pinned PROGRAM`, `unpinned PROGRAM`, `pinned-start PROGRAM`,
 `task-new PROGRAM`, `task-order PROGRAMS`, `program-menu PROGRAM`,
 `program-menu-chose TEXT`, `window-menu N`, `thumbnails N`, `peek N`,
 `peek-end`, `thumbnail-chose TITLE`, `show-desktop`, `desktops CURRENT

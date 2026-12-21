@@ -138,16 +138,13 @@ begin
   if (FrameLength < 24) or (DescriptorBytes + FrameLength > Length) or (FrameLength > MaximumWirelessFrameBytes) then
     Exit;
   Frame := Payload + DescriptorBytes;
-  { The header may be followed by two bytes of padding (MFLG2_PAD). }
+  { The header may be followed by two bytes of padding (MFLG2_PAD),
+    which the descriptor's length counts. }
   if (Payload[3] and $20) <> 0 then
   begin
-    HeaderLength := 24;
-    if ((Frame[0] and $0C) = $08) and ((Frame[0] and $80) <> 0) then
-      HeaderLength := 26;
-    if (Frame[1] and $03) = $03 then
-      Inc(HeaderLength, 6);
-    Move(Frame^, Device^.Scratch[0], HeaderLength);
-    Move(Frame[HeaderLength + 2], Device^.Scratch[HeaderLength], FrameLength - HeaderLength);
+    FrameLength := RemoveHeaderPadding(Frame, FrameLength, @Device^.Scratch[0]);
+    if FrameLength < 0 then
+      Exit;
     Frame := @Device^.Scratch[0];
   end;
   FillChar(Info, SizeOf(Info), 0);

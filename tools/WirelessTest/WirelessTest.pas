@@ -136,9 +136,10 @@ const
   AccessPointAddress: TMacAddress = ($02, $00, $00, $00, $00, $01);
 
 { Station and access point talk over the 4-way handshake; True if both
-  completed with the same keys. }
+  completed with the same keys. Trailing: junk bytes after message 3,
+  as a driver that leaves padding on a frame hands it up. }
 function RunHandshake(Akm: LongWord; StationPmk, AccessPointPmk: PByte; out Failure: string;
-  PmkLength: Integer = 32): Boolean;
+  PmkLength: Integer = 32; Trailing: Integer = 0): Boolean;
 var
   Configuration: THandshakeConfiguration;
   Station: TStationHandshake;
@@ -196,7 +197,9 @@ begin
     Failure := 'access point, message 2: ' + Actions.Failure;
     Exit;
   end;
-  HandleStationFrame(Station, @Actions.Reply[0], Actions.ReplyLength, StationActions);
+  for Index := 0 to Trailing - 1 do
+    Actions.Reply[Actions.ReplyLength + Index] := $A5 + Index;
+  HandleStationFrame(Station, @Actions.Reply[0], Actions.ReplyLength + Trailing, StationActions);
   if StationActions.Failure <> '' then
   begin
     Failure := 'station, message 3: ' + StationActions.Failure;
@@ -246,6 +249,10 @@ begin
   Check(RunHandshake(Akm8021XSha256, @Pmk[0], @Pmk[0], Failure), '802.1X-SHA256 (AKM 5) 4-way handshake ' + Failure);
   Check(RunHandshake(Akm8021XSuiteB192, @LongPmk[0], @LongPmk[0], Failure, 48),
     'WPA3-Enterprise 192-bit (AKM 12, HMAC-SHA384 MIC) 4-way handshake ' + Failure);
+  Check(RunHandshake(AkmPsk, @Pmk[0], @Pmk[0], Failure, 32, 2),
+    'message 3 with 2 bytes after the EAPOL frame (a padded receive) still checks ' + Failure);
+  Check(RunHandshake(AkmPsk, @Pmk[0], @Pmk[0], Failure, 32, 4),
+    'message 3 with 4 bytes after the EAPOL frame (an FCS) still checks ' + Failure);
   PmkFromPassphrase('wrong horse', PByte(PChar('home')), 4, OtherPmk);
   Check(not RunHandshake(AkmPsk, @OtherPmk[0], @Pmk[0], Failure) and (Pos('bad MIC', Failure) > 0),
     'a wrong password fails at message 2''s MIC (' + Failure + ')');

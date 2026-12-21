@@ -75,6 +75,7 @@ interface
 
 uses
   Kernel.Events,
+  Kernel.DeferredCalls,
   Kernel.SpinLock,
   Io.Pci,
   Io.Dma,
@@ -108,8 +109,11 @@ type
     TransmitDescriptors: PNhiDescriptor;
     ReceiveDescriptors: PNhiDescriptor;
     RingsRunning: Boolean;
-    { Signaled by the interrupt handler. }
+    { Signaled by WakeActivity, a deferred call the interrupt handler
+      queues: signaling takes the dispatcher lock, which is below an
+      interrupt's level (RaisePriorityLevel would panic there). }
     Activity: TEvent;
+    WakeCall: TDeferredCall;
     Interrupts: QWord;
     FramesSent: QWord;
     FramesReceived: QWord;
@@ -333,6 +337,14 @@ begin
       ReadRegister(Host, RegisterRingNotify + LongWord(Index) * 4);
 end;
 
+{ At dispatch level, queued by HandleInterrupt. }
+procedure WakeActivity(Context: Pointer);
+begin
+  SignalEvent(PUsb4HostInterface(Context)^.Activity);
+end;
+
+{ At the interrupt's level: only register access and queuing the
+  deferred call; no events, locks or log messages here. }
 procedure HandleInterrupt(Frame: PTrapFrame; Context: Pointer);
 var
   Host: PUsb4HostInterface;
@@ -340,7 +352,7 @@ begin
   Host := PUsb4HostInterface(Context);
   Inc(Host^.Interrupts);
   ClearInterruptStatus(Host);
-  SignalEvent(Host^.Activity);
+  QueueDeferredCall(Host^.WakeCall);
 end;
 
 { Ring interrupt Index on vector 0 with throttling, enabled. }
@@ -680,6 +692,7 @@ begin
     Exit;
   end;
   InitializeEvent(Host^.Activity, EventKindSynchronization, False);
+  InitializeDeferredCall(Host^.WakeCall, @WakeActivity, Host);
   if ConnectPciExtendedMessageInterrupt(Pci, @HandleInterrupt, Host) then
     Host^.InterruptKind := 'MSI-X'
   else if ConnectPciMessageInterrupt(Pci, @HandleInterrupt, Host) then

@@ -23,12 +23,15 @@
   crossed out when it is muted, an Ethernet socket for the wired
   network - dots of waiting while connecting, a warning sign without an
   address, grey with a red cross without a cable, grey without any
-  adapter - and the Wi-Fi fan, its bars the signal). The
+  adapter - the Wi-Fi fan, its bars the signal, the Bluetooth rune and
+  the battery: a case filled to the tenth, a bolt across it while
+  plugged in, red with a warning mark when low). The
   notification pictures are the icon theme's (status-sound-on,
   status-network-online...: Controls.IconTheme) when it has them, else
   drawn here with shapes on the design grid (Controls.PictureGrid),
   usually 16 logical units square; the picture numbers stay the
-  protocol's.
+  protocol's. The battery is always drawn here (the theme's battery
+  icons have five steps, not ten).
 }
 unit Desktop.SmallPictures;
 
@@ -49,6 +52,8 @@ procedure DrawTaskWindowMark(const Canvas: TCanvas; const Box: TRectangle);
 { Picture: NotificationPicture* (Windowing.Protocol); an unknown one is
   drawn as information. }
 procedure DrawNotificationPicture(const Canvas: TCanvas; Picture: LongWord; const Box: TRectangle);
+{ NotificationPictureBattery0 to NotificationPictureBatteryUnknown. }
+function IsBatteryPicture(Picture: LongWord): Boolean;
 { The Wi-Fi fan with Bars (0-4) lit, in Lit and Unlit (on a selected
   row: white and a pale tint). }
 procedure DrawWirelessSignal(const Canvas: TCanvas; Bars: Integer; const Box: TRectangle; Lit, Unlit: TColor);
@@ -78,6 +83,8 @@ const
   AbsentOutlineColor = $FF7A7E84;
   SocketColor = $FF1E232B;
   ContactColor = $FFF2C230;
+  CaseColor = $FFF4F2EE;
+  ChargeColor = $FF3DA35D;
 
 procedure DrawStartMark(const Canvas: TCanvas; const Box: TRectangle);
 var
@@ -304,6 +311,64 @@ begin
   end;
 end;
 
+{ The battery lying down, its terminal to the right: a light case
+  filled from the left to Tenths (0-10; -1: not known, a grey case) in
+  Level. }
+procedure DrawBatteryCase(const Canvas: TCanvas; const Grid: TPictureGrid; Tenths: LongInt; Level: TColor);
+const
+  InsideLeft = 4.2;
+  InsideRight = 25.3;
+begin
+  if Tenths < 0 then
+    DrawRoundedBox(Canvas, Grid, 2, 9, 27, 24, 2.5, AbsentScreenColor, AbsentOutlineColor, 1.6)
+  else
+    DrawRoundedBox(Canvas, Grid, 2, 9, 27, 24, 2.5, CaseColor, OutlineColor, 1.6);
+  DrawRoundedBox(Canvas, Grid, 27, 13, 30.5, 20, 1, OutlineColor, ColorTransparent, 0);
+  if Tenths > 0 then
+    DrawRoundedBox(Canvas, Grid, InsideLeft, 11.2, InsideLeft + (InsideRight - InsideLeft) * Tenths / 10, 21.8, 1,
+      Level, ColorTransparent, 0);
+end;
+
+procedure DrawBattery(const Canvas: TCanvas; const Grid: TPictureGrid; Picture: LongWord);
+var
+  Tenths: LongInt;
+  Level: TColor;
+begin
+  case Picture of
+    NotificationPictureBatteryLow:
+      begin
+        { Nearly empty, red, with a warning mark in the empty part. }
+        DrawBatteryCase(Canvas, Grid, 1, MutedColor);
+        DrawGridLine(Canvas, Grid, 16, 11.5, 16, 18, 2.6, MutedColor);
+        DrawGridDisc(Canvas, Grid, 16, 20.6, 1.4, MutedColor);
+      end;
+    NotificationPictureBatteryUnknown:
+      DrawBatteryCase(Canvas, Grid, -1, ColorTransparent);
+    NotificationPictureBatteryCharging0 .. NotificationPictureBatteryCharging10:
+      begin
+        DrawBatteryCase(Canvas, Grid, Picture - NotificationPictureBatteryCharging0, ChargeColor);
+        { The bolt across the case. }
+        DrawGridPolygon(Canvas, Grid, [PrecisePoint(18, 4), PrecisePoint(9.5, 17.5), PrecisePoint(14.5, 17.5),
+          PrecisePoint(12.5, 29), PrecisePoint(21.5, 14.5), PrecisePoint(16.5, 14.5), PrecisePoint(19.5, 4)],
+          ColorWhite, OutlineColor, 1.3);
+      end;
+  else
+    begin
+      Tenths := Picture - NotificationPictureBattery0;
+      if Tenths <= 2 then
+        Level := ActivityColor
+      else
+        Level := ChargeColor;
+      DrawBatteryCase(Canvas, Grid, Tenths, Level);
+    end;
+  end;
+end;
+
+function IsBatteryPicture(Picture: LongWord): Boolean;
+begin
+  Result := (Picture >= NotificationPictureBattery0) and (Picture <= NotificationPictureBatteryUnknown);
+end;
+
 { The theme's icon of a notification picture. }
 function NotificationIconName(Picture: LongWord): string;
 begin
@@ -332,7 +397,9 @@ procedure DrawNotificationPicture(const Canvas: TCanvas; Picture: LongWord; cons
 var
   Grid: TPictureGrid;
 begin
-  if DrawThemeIcon(Canvas, NotificationIconName(Picture), Box) then
+  { The battery's level is drawn to the tenth (the theme has five
+    steps). }
+  if not IsBatteryPicture(Picture) and DrawThemeIcon(Canvas, NotificationIconName(Picture), Box) then
     Exit;
   Grid := GridFor(Box);
   case Picture of
@@ -356,6 +423,8 @@ begin
       DrawWireless(Canvas, Grid, Picture);
     NotificationPictureBluetoothOff .. NotificationPictureBluetoothConnected:
       DrawBluetooth(Canvas, Grid, Picture);
+    NotificationPictureBattery0 .. NotificationPictureBatteryUnknown:
+      DrawBattery(Canvas, Grid, Picture);
   else
     DrawInformation(Canvas, Grid);
   end;
