@@ -22,7 +22,9 @@
   The terminal waits on the standard input and the port together
   (CallWaitForHandles) and copies each to the other side: what is typed
   goes to the port as it is typed (the console's echo and line editing
-  are off meanwhile), what arrives is written to the standard output.
+  are off meanwhile, and Enter goes out as the carriage return a
+  terminal sends, ConsoleModeKeepReturn, not as a line feed), what
+  arrives is written to the standard output.
   Ctrl-] ends it, as does the end of a standard input that is not a
   terminal (once what it sent has gone out).
 
@@ -116,7 +118,7 @@ begin
   if IsTerminal then
   begin
     OldMode := GetConsoleMode(StandardInputHandle);
-    SetConsoleMode(StandardInputHandle, 0);
+    SetConsoleMode(StandardInputHandle, ConsoleModeKeepReturn);
     PrintErrorStringLine(Format('Connected to %s; Ctrl-] ends.', [Port.Name]));
   end;
   { Reads take what came and never wait: the handles were ready. }

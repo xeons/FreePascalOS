@@ -32,6 +32,13 @@
   pipeline ending in '&' becomes a running job. When a foreground
   program ends by Ctrl-C (status 130), the rest of the command line is
   abandoned.
+
+  A list item ending in '&' that is more than programs (a compound
+  command, an and-or list, a builtin or a function) runs in a new shell
+  of its own, as POSIX shells run it in a subshell: the shell starts
+  /bin/sh with this shell's variables, positional parameters and
+  functions (as for command substitution) and the item's text, and that
+  shell is the job.
 }
 unit Shell.Pipelines;
 
@@ -46,6 +53,8 @@ uses
 { Runs Commands connected by pipes. Wait False: the pipeline becomes a
   background job. }
 function ExecutePipeline(const Commands: array of TShellNode; Negate, Wait: Boolean): LongInt;
+{ Runs Text (a list item's source) in a new shell, as a background job. }
+procedure StartShellInBackground(const Text: string);
 
 implementation
 
@@ -53,11 +62,13 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Sys.Console,
+  Sys.Errors,
   Sys.Files,
   Sys.Processes,
   Sys.Streams,
   Shell.Output,
   Shell.Variables,
+  Shell.Functions,
   Shell.Commands,
   Shell.Redirections,
   Shell.Jobs,
@@ -65,6 +76,7 @@ uses
 
 const
   StatusInterrupted = 130;
+  ShellProgram = '/bin/sh';
 
 type
   TPreparedArray = array of TPreparedCommand;
@@ -215,6 +227,47 @@ begin
     Result := GroupNewInForeground
   else if ShellIsInteractive then
     Result := GroupNew;
+end;
+
+procedure StartShellInBackground(const Text: string);
+var
+  Script: string;
+  Arguments: array[0..3] of PChar;
+  Options: TProcessOptions;
+  Process: Int64;
+  GroupId: Int64;
+  Handles: THandleArray;
+  Job: TJob;
+begin
+  Script := VariableStateScript + FunctionDefinitionsScript + Text;
+  Arguments[0] := 'sh';
+  Arguments[1] := '-c';
+  Arguments[2] := PChar(Script);
+  Arguments[3] := nil;
+  DefaultProcessOptions(Options);
+  GroupId := PipelineGroupFor(False);
+  Options.GroupId := GroupId;
+  FlushStandardStreams;
+  Process := StartProgram(ShellProgram, @Arguments[0], Options);
+  if Process < 0 then
+  begin
+    ShellError('cannot start a shell for a background command: ' + ErrorMessage(ErrorCodeOf(Process)));
+    Exit;
+  end;
+  LastBackgroundProcessId := ProcessIdOf(Process);
+  { A new group is led by the new shell; an inherited one is the shell's. }
+  if GroupId = GroupNew then
+    GroupId := LastBackgroundProcessId
+  else
+    GroupId := 0;
+  Handles := nil;
+  AddHandle(Handles, Process);
+  Job := AddJob(Handles, GroupId, Text, JobRunning);
+  if ShellIsInteractive and (Job <> nil) then
+  begin
+    WriteStringLine(StandardError, Format('[%d] %d', [Job.Number, LastBackgroundProcessId]));
+    FlushStream(StandardError);
+  end;
 end;
 
 function ExecutePipeline(const Commands: array of TShellNode; Negate, Wait: Boolean): LongInt;

@@ -91,15 +91,18 @@ type
     function Clone: TShellNode; override;
   end;
 
-  { A list; RunInBackground[I] tells whether item I ends with '&'. }
+  { A list; RunInBackground[I] tells whether item I ends with '&', and
+    BackgroundTexts[I] is then its source text (a background item that
+    needs the shell runs in a new shell, from its text). }
   TSequenceNode = class(TShellNode)
   public
     Items: TNodeArray;
     RunInBackground: array of Boolean;
+    BackgroundTexts: TStringArray;
     constructor Create;
     destructor Destroy; override;
     function Clone: TShellNode; override;
-    procedure Add(Item: TShellNode; Background: Boolean);
+    procedure Add(Item: TShellNode; Background: Boolean; const SourceText: string = '');
   end;
 
   { elif nests in ElseBody. }
@@ -323,18 +326,24 @@ begin
   Duplicate := TSequenceNode.Create;
   Duplicate.Items := CloneNodes(Items);
   Duplicate.RunInBackground := Copy(RunInBackground);
+  Duplicate.BackgroundTexts := Copy(BackgroundTexts);
   Result := Duplicate;
 end;
 
-procedure TSequenceNode.Add(Item: TShellNode; Background: Boolean);
+procedure TSequenceNode.Add(Item: TShellNode; Background: Boolean; const SourceText: string);
 var
   Count: Integer;
 begin
   Count := Length(Items);
   SetLength(Items, Count + 1);
   SetLength(RunInBackground, Count + 1);
+  SetLength(BackgroundTexts, Count + 1);
   Items[Count] := Item;
   RunInBackground[Count] := Background;
+  if Background then
+    BackgroundTexts[Count] := SourceText
+  else
+    BackgroundTexts[Count] := '';
 end;
 
 { --- TIfNode ----------------------------------------------------------- }

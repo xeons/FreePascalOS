@@ -595,15 +595,21 @@ end;
 function TParser.ParseList: TSequenceNode;
 var
   Item: TShellNode;
+  StartPosition: Integer;
+  ItemText: string;
 begin
   Result := TSequenceNode.Create;
   SkipNewlines;
   while not AtListTerminator do
   begin
+    StartPosition := FTokens[FPosition].StartPosition;
     Item := ParseAndOr;
     if Item = nil then
       Break;
-    Result.Add(Item, CurrentKind = TokenAmpersand);
+    ItemText := '';
+    if CurrentKind = TokenAmpersand then
+      ItemText := Copy(FSource, StartPosition, FTokens[FPosition - 1].EndPosition - StartPosition);
+    Result.Add(Item, CurrentKind = TokenAmpersand, ItemText);
     if CurrentKind in [TokenSemicolon, TokenAmpersand, TokenNewline] then
       Advance
     else if not AtListTerminator then

@@ -21,7 +21,8 @@
 
   Simple commands and pipelines are run by Shell.Pipelines (with
   Shell.Commands); this unit runs the lists and compound commands around
-  them, inside the shell, and keeps the state that unwinds them: exit,
+  them, inside the shell (a list item ending in '&' that needs the shell
+  runs in a new one, see ExecuteInBackground), and keeps the state that unwinds them: exit,
   break and continue, return, and Ctrl-C. Ctrl-C pressed while the shell
   itself is busy (a loop of builtins) is noticed between commands.
 }
@@ -74,6 +75,7 @@ uses
   Shell.Syntax,
   Shell.Variables,
   Shell.Expansion,
+  Shell.Builtins,
   Shell.Functions,
   Shell.Patterns,
   Shell.Redirections,
@@ -247,13 +249,56 @@ begin
   CloseOpenedHandles(Opened);
 end;
 
-{ A list item ending in '&' runs as a background job. }
-function ExecuteInBackground(Item: TShellNode): LongInt;
+{ True when the simple command Node surely names a program: its first
+  word is plain text (nothing to expand) and no builtin or function. }
+function NamesProgram(Node: TSimpleCommandNode): Boolean;
+var
+  Name: string;
+  Index: Integer;
 begin
-  if Item.Kind = NodePipeline then
-    Result := ExecutePipeline(TPipelineNode(Item).Commands, False, False)
+  Result := False;
+  if Length(Node.Words) = 0 then
+    Exit;
+  Name := Node.Words[0];
+  for Index := 1 to Length(Name) do
+    if Name[Index] in ['$', '`', '''', '"', '\', '*', '?', '[', '~', '{', '='] then
+      Exit;
+  Result := (Name <> 'exec') and (Name <> 'command') and (FindFunction(Name) = nil) and
+    (FindBuiltin(Name) = nil);
+end;
+
+{ True when Item is programs alone: a simple command or a pipeline of
+  them, each naming a program. }
+function IsProgramsAlone(Item: TShellNode): Boolean;
+var
+  Index: Integer;
+begin
+  if Item.Kind = NodeSimple then
+    Exit(NamesProgram(TSimpleCommandNode(Item)));
+  Result := Item.Kind = NodePipeline;
+  if not Result then
+    Exit;
+  for Index := 0 to High(TPipelineNode(Item).Commands) do
+    if (TPipelineNode(Item).Commands[Index].Kind <> NodeSimple) or
+      not NamesProgram(TSimpleCommandNode(TPipelineNode(Item).Commands[Index])) then
+      Exit(False);
+end;
+
+{ A list item ending in '&' runs as a background job: programs alone are
+  started as they are; anything that would run inside the shell (a
+  compound command, an and-or list, a builtin, a function) runs in a new
+  shell from its text, as in a POSIX subshell, so the shell goes on at
+  once and the item cannot change it. Text is the item's source; an item
+  with a here-document (whose body is not in it) still runs in the shell. }
+function ExecuteInBackground(Item: TShellNode; const Text: string): LongInt;
+begin
+  if not IsProgramsAlone(Item) and (Text <> '') and (Pos('<<', Text) = 0) then
+    StartShellInBackground(Text)
+  else if Item.Kind = NodePipeline then
+    ExecutePipeline(TPipelineNode(Item).Commands, False, False)
   else
-    Result := ExecutePipeline([Item], False, False);
+    ExecutePipeline([Item], False, False);
+  Result := 0;
   LastStatus := 0;
 end;
 
@@ -265,7 +310,7 @@ begin
   for Index := 0 to High(Node.Items) do
   begin
     if Node.RunInBackground[Index] then
-      Result := ExecuteInBackground(Node.Items[Index])
+      Result := ExecuteInBackground(Node.Items[Index], Node.BackgroundTexts[Index])
     else
       Result := ExecuteNode(Node.Items[Index]);
     CheckPendingInterrupt;

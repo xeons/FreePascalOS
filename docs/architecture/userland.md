@@ -467,7 +467,18 @@ independent) against the Free Pascal runtime library:
   expansion is one word to the lexer whatever blanks and quotes it holds
   (`${prefix:+-C "$prefix"}`), and `. NAME` without a slash looks for
   NAME in PATH's folders, then the current one (git's scripts source
-  `git-sh-setup` from its exec path so). Scripts with a `#!` line run
+  `git-sh-setup` from its exec path so). A list item ending in `&` that
+  is programs alone starts them as a background job; anything that would
+  run inside the shell - a compound command (`( ... ) &`, `{ ...; } &`,
+  a loop), an and-or list, a builtin or a function - runs, as in a POSIX
+  subshell, in a new `sh` given the variables, positional parameters and
+  functions first and the item's source text (kept by the parser,
+  `TSequenceNode.BackgroundTexts`), and that shell is the job (`$!`,
+  `jobs`, `wait`, `kill %N`), so the next command starts at once and the
+  item cannot change the shell (its `cd` or assignments stay its own).
+  An item holding a here-document (whose body is not in its text) still
+  runs inside the shell. A foreground `( ... )` runs inside the shell, as
+  `{ ...; }` does. Scripts with a `#!` line run
   through their interpreter (the kernel's, see "Scripts as programs").
 - **coreutils** – one program per file in `userland/commands/coreutils`.
 
