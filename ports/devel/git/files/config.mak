@@ -39,6 +39,12 @@ FREAD_READS_DIRECTORIES = UnfortunatelyYes
 # The system shell runs git's few shell scripts, hooks and ! aliases.
 SHELL_PATH = /bin/sh
 
+# The editor for commit messages, tags, rebase -i and the rest when
+# neither GIT_EDITOR, core.editor, VISUAL nor EDITOR names one: nano
+# (ports/editors/nano, a run dependency of the port); the system has no
+# vi.
+DEFAULT_EDITOR = nano
+
 # The commands in libexec/git-core as symbolic links to git (a package
 # has no hard links), and no dashed built-ins beyond the ones remote
 # sides run (git-upload-pack, git-receive-pack, git-upload-archive).

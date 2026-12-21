@@ -71,7 +71,9 @@ function HangUpProcessesOfTerminal(Terminal: Pointer): Integer;
 { The shutdown: asks every user process; returns how many. }
 function AskAllUserProcessesToEnd(Reason: LongWord): Integer;
 { A terminal's size changed: tells every process of group GroupId that
-  selected NotifyTerminalResized (Size: rows shl 16 or columns). }
+  selected NotifyTerminalResized (Size: rows shl 16 or columns), and
+  sends each SIGWINCH (dropped by those that neither handle nor block
+  it, its default). }
 procedure TellGroupTerminalResized(GroupId: QWord; Size: QWord);
 
 implementation
@@ -281,6 +283,7 @@ begin
     Exit;
   if NotificationIsSelected(Process^.Notifications, NotifyTerminalResized) then
     PostNotification(Process^.Notifications, NotificationTerminalResized, 0, 0, Notice^.Size);
+  PostSignalFromKernelLocked(Process, SignalWindowChanged, 0);
 end;
 
 procedure TellGroupTerminalResized(GroupId: QWord; Size: QWord);

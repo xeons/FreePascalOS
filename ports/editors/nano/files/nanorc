@@ -1,0 +1,11 @@
+## nano's settings for every user of FreePascalOS (/usr/local/etc/nanorc);
+## a user's own ~/.nanorc (or ~/.config/nano/nanorc) comes after it.
+## nanorc(5) lists every setting; the release's sample is in
+## /usr/local/share/doc/nano/sample.nanorc.
+
+## Syntax highlighting for the languages nano knows, and for Pascal.
+include "/usr/local/share/nano/*.nanorc"
+include "/usr/local/share/nano/extra/*.nanorc"
+
+## The cursor's line and column always show in the status bar.
+set constantshow

@@ -1,0 +1,29 @@
+## Syntax highlighting for (Free and Object) Pascal sources, written for
+## FreePascalOS's nano port; keywords are not case sensitive.
+
+syntax pascal "\.(pas|pp|p|inc|lpr|dpr)$"
+comment "//"
+
+## Keywords.
+icolor brightcyan "\<(and|array|as|asm|begin|case|class|const|constructor|destructor|dispinterface|div|do|downto|else|end|except|exports|file|finalization|finally|for|function|generic|goto|if|implementation|in|inherited|initialization|inline|interface|is|label|library|mod|nil|not|object|of|on|operator|or|out|packed|procedure|program|property|raise|record|repeat|resourcestring|set|shl|shr|specialize|string|then|threadvar|to|try|type|unit|until|uses|var|while|with|xor)\>"
+## Directives.
+icolor green "\<(absolute|abstract|assembler|cdecl|default|deprecated|dynamic|export|external|forward|index|message|name|override|overload|platform|private|protected|public|published|read|reintroduce|register|safecall|stdcall|static|strict|virtual|write)\>"
+## Common types and constants.
+icolor brightgreen "\<(Boolean|Byte|Cardinal|Char|Double|Extended|Int64|Integer|LongInt|LongWord|Pointer|PChar|PtrInt|PtrUInt|QWord|Real|ShortInt|ShortString|Single|SmallInt|AnsiString|UnicodeString|WideChar|Word|True|False|Self|Result)\>"
+
+## Numbers: decimal, hexadecimal ($), binary (%), octal (&).
+color yellow "\<[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?\>" "\$[[:xdigit:]]+\>" "%[01]+\>" "&[0-7]+\>"
+## Characters by number.
+color yellow "#[0-9]+\>" "#\$[[:xdigit:]]+\>"
+
+## Strings.
+color brightyellow "'([^']|'')*'"
+
+## Compiler directives, then comments.
+color brightmagenta start="\{\$" end="\}"
+color brightblue "//.*"
+color brightblue start="\{[^$]" end="\}"
+color brightblue start="\(\*" end="\*\)"
+
+## Trailing blanks.
+color ,green "[[:space:]]+$"

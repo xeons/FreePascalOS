@@ -15,10 +15,12 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // Terminals: termios and the common ioctls over the console's modes
-// (echo, line editing, Ctrl-C), its size and its foreground group. The
-// kernel's terminal has three switches; ECHO, ICANON and ISIG map onto
-// them and the rest of a struct termios is kept here, so a program gets
-// back what it set.
+// (echo, line editing, Ctrl-C, Enter as a carriage return), its read
+// limits, its size and its foreground group. The kernel's terminal has
+// four switches; ECHO, ICANON, ISIG and ICRNL map onto them, VMIN and
+// VTIME onto the read limits (without ICANON), and the rest of a struct
+// termios is kept here, so a program gets back what it set (as the
+// Pascal runtime's termio unit does).
 
 #include "kernel.hpp"
 #include "descriptors.hpp"
@@ -26,6 +28,7 @@
 #include "device-control.hpp"
 
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <abi-bits/ioctls.h>
@@ -64,6 +67,23 @@ int ensure_terminal(int fd) {
 	return kind == FPOS_HANDLE_KIND_CONSOLE ? 0 : ENOTTY;
 }
 
+constexpr unsigned long milliseconds_per_tenth = 100;
+
+long mode_of(const struct termios *attr) {
+	long mode = 0;
+	if (attr->c_lflag & ECHO)
+		mode |= FPOS_CONSOLE_MODE_ECHO;
+	if (attr->c_lflag & ICANON)
+		mode |= FPOS_CONSOLE_MODE_LINE_EDITING;
+	if (attr->c_lflag & ISIG)
+		mode |= FPOS_CONSOLE_MODE_INTERRUPT_KEY;
+	// Without ICRNL (raw mode, curses' nonl) Enter reads as the carriage
+	// return it is, so a program tells it from Ctrl-J.
+	if (!(attr->c_iflag & ICRNL))
+		mode |= FPOS_CONSOLE_MODE_KEEP_RETURN;
+	return mode;
+}
+
 int window_size(int fd, struct winsize *size) {
 	long result = call(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_GET_CONSOLE_SIZE, 0);
 	if (int e = error_of(result))
@@ -97,30 +117,54 @@ int Sysdeps<Tcgetattr>::operator()(int fd, struct termios *attr) {
 		attr->c_lflag |= ICANON;
 	if (mode & FPOS_CONSOLE_MODE_INTERRUPT_KEY)
 		attr->c_lflag |= ISIG;
+	if (mode & FPOS_CONSOLE_MODE_KEEP_RETURN)
+		attr->c_iflag &= ~(tcflag_t)ICRNL;
+	else
+		attr->c_iflag |= ICRNL;
+	if (!(mode & FPOS_CONSOLE_MODE_LINE_EDITING)) {
+		long limits = fpos::call(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_GET_CONSOLE_READ_LIMITS, 0);
+		if (!fpos::error_of(limits)) {
+			unsigned long minimum = (unsigned long)limits & FPOS_CONSOLE_READ_MINIMUM_MASK;
+			unsigned long timeout = (unsigned long)limits >> FPOS_CONSOLE_READ_TIMEOUT_SHIFT;
+			timeout = (timeout + fpos::milliseconds_per_tenth - 1) / fpos::milliseconds_per_tenth;
+			attr->c_cc[VMIN] = (cc_t)(minimum > 255 ? 255 : minimum);
+			attr->c_cc[VTIME] = (cc_t)(timeout > 255 ? 255 : timeout);
+		}
+	}
 	return 0;
 }
 
 int Sysdeps<Tcsetattr>::operator()(int fd, int optional_action, const struct termios *attr) {
-	(void)optional_action;
 	if (int e = fpos::ensure_terminal(fd))
 		return e;
-	long mode = 0;
-	if (attr->c_lflag & ECHO)
-		mode |= FPOS_CONSOLE_MODE_ECHO;
-	if (attr->c_lflag & ICANON)
-		mode |= FPOS_CONSOLE_MODE_LINE_EDITING;
-	if (attr->c_lflag & ISIG)
-		mode |= FPOS_CONSOLE_MODE_INTERRUPT_KEY;
+	if (optional_action != TCSANOW && optional_action != TCSADRAIN && optional_action != TCSAFLUSH)
+		return EINVAL;
+	if (optional_action == TCSAFLUSH)
+		fpos::call(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_FLUSH_CONSOLE_INPUT, 0);
+	long mode = fpos::mode_of(attr);
 	if (int e = fpos::call_checked(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_SET_CONSOLE_MODE, mode))
 		return e;
+	// Setting the mode put the default read limits back; a program
+	// reading characters gets its own after it.
+	if (!(mode & FPOS_CONSOLE_MODE_LINE_EDITING)) {
+		unsigned long timeout = (unsigned long)attr->c_cc[VTIME] * fpos::milliseconds_per_tenth;
+		long limits = (long)(attr->c_cc[VMIN] & FPOS_CONSOLE_READ_MINIMUM_MASK) |
+			(long)(timeout << FPOS_CONSOLE_READ_TIMEOUT_SHIFT);
+		if (int e = fpos::call_checked(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_SET_CONSOLE_READ_LIMITS, limits))
+			return e;
+	}
 	fpos::saved_settings = *attr;
 	fpos::have_saved_settings = true;
 	return 0;
 }
 
 int Sysdeps<Tcflush>::operator()(int fd, int queue) {
-	(void)queue;
-	return fpos::ensure_terminal(fd);
+	if (int e = fpos::ensure_terminal(fd))
+		return e;
+	// Output is never held back; typed input is thrown away.
+	if (queue == TCIFLUSH || queue == TCIOFLUSH)
+		fpos::call(FPOS_CALL_CONTROL_HANDLE, fd, FPOS_CONTROL_FLUSH_CONSOLE_INPUT, 0);
+	return 0;
 }
 
 int Sysdeps<Tcdrain>::operator()(int fd) {
@@ -153,8 +197,11 @@ int Sysdeps<Ioctl>::operator()(int fd, unsigned long request, void *arg, int *re
 			return Sysdeps<Tcgetattr>::operator()(fd, static_cast<struct termios *>(arg));
 		case TCSETS:
 		case TCSETSW:
-		case TCSETSF:
 			return Sysdeps<Tcsetattr>::operator()(fd, TCSANOW, static_cast<const struct termios *>(arg));
+		case TCSETSF:
+			return Sysdeps<Tcsetattr>::operator()(fd, TCSAFLUSH, static_cast<const struct termios *>(arg));
+		case TCFLSH:
+			return Sysdeps<Tcflush>::operator()(fd, (int)reinterpret_cast<uintptr_t>(arg));
 		case TIOCGWINSZ:
 			return fpos::window_size(fd, static_cast<struct winsize *>(arg));
 		case TIOCSWINSZ:

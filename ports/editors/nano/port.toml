@@ -1,0 +1,69 @@
+# GNU nano, the terminal text editor: the system's editor for git's
+# commit messages (ports/devel/git's default editor) and anything else.
+# Built with its own configure on ncurses' wide-character library
+# (ports/devel/ncurses), without translations (no gettext) or libmagic,
+# with the regular expressions of its bundled gnulib. The syntax files
+# go to /usr/local/share/nano (and extra/), with files/pascal.nanorc of
+# the port's own; /usr/local/etc/nanorc (files/nanorc) includes them all.
+# What the terminal needs is in ports/devel/ncurses (TERM=console) and
+# docs/architecture/terminals.md: Enter read as a carriage return
+# without ICRNL, the keys' escape sequences, the window size and
+# SIGWINCH when it changes, bracketed paste in the terminal window.
+
+[port]
+name = "nano"
+version = "9.4"
+revision = 0
+summary = "Small and friendly terminal text editor"
+description = """
+GNU nano is a small and friendly text editor for the terminal, besides
+basic text editing offering undo and redo, syntax colouring,
+interactive search and replace, auto-indentation, line numbers, word
+completion, file locking, backup files and internationalization
+support. This port installs nano and rnano (the restricted nano), the
+syntax highlighting files (Pascal's too) and a system-wide nanorc that
+uses them.
+"""
+homepage = "https://www.nano-editor.org/"
+license = "GPL-3.0-or-later"
+license_files = ["COPYING"]
+maintainer = "FreePascalOS ports"
+categories = ["editors"]
+status = "tested"
+architectures = ["x86_64", "aarch64"]
+notes = "No NLS (no gettext), no libmagic. System nanorc: /usr/local/etc/nanorc."
+
+[[sources]]
+url = "https://www.nano-editor.org/dist/v9/nano-9.4.tar.xz"
+mirrors = ["https://ftp.gnu.org/gnu/nano/nano-9.4.tar.xz"]
+sha256 = "f3b688f50d7458cd6cfcea1200a8dad7405fe92da7036200eb7ecf42480c99be"
+size = 1800468
+extract_dir = "nano-9.4"
+signature = { url = "https://www.nano-editor.org/dist/v9/nano-9.4.tar.xz.asc", type = "gpg", key = "nano-signing-key.gpg" }
+
+[dependencies]
+build = ["ncurses"]
+run = ["ncurses"]
+host = ["make", "pkg-config"]
+
+[build]
+system = "autotools"
+configure_args = [
+  "--disable-nls", "--disable-libmagic", "--enable-utf8", "--sysconfdir=/usr/local/etc",
+  "CPPFLAGS=-I${SYSROOT}/usr/local/include/ncursesw",
+]
+
+[install]
+files = [
+  { from = "port:files/nanorc", to = "etc/nanorc", mode = "0644" },
+  { from = "port:files/pascal.nanorc", to = "share/nano/pascal.nanorc", mode = "0644" },
+  { from = "doc/sample.nanorc", to = "share/doc/nano/sample.nanorc", mode = "0644" },
+]
+remove = ["share/man/*", "share/info", "share/doc/nano/*.html"]
+
+[test]
+system = [
+  "nano --version | head -n 1 | grep -q 'GNU nano, version 9.4'",
+  "test -f /usr/local/share/nano/c.nanorc && test -f /usr/local/share/nano/pascal.nanorc",
+  "grep -q 'share/nano/\\*.nanorc' /usr/local/etc/nanorc",
+]

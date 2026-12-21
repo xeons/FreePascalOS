@@ -528,6 +528,7 @@ Ctrl-C, job control, pseudo-terminals
   - Reading keys ([in Pseudo-terminals](architecture/terminals.md#pseudo-terminals))
   - Controlling terminals ([in Pseudo-terminals](architecture/terminals.md#pseudo-terminals))
   - `/dev/ptmx` ([in Pseudo-terminals](architecture/terminals.md#pseudo-terminals))
+  - Full-screen programs ([in Pseudo-terminals](architecture/terminals.md#pseudo-terminals))
   - Keyboard layouts and the key repeat ([in Pseudo-terminals](architecture/terminals.md#pseudo-terminals))
 
 ### [Keyboard layouts](architecture/keyboard-layouts.md)
@@ -937,6 +938,7 @@ The ports system and pkg
   - Pascal ports ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - git, curl and OpenSSL ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - One list of trusted roots ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
+  - nano and ncurses ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - Packages ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - On the system disk ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))
   - Non-commercial licences ([in Ports and packages](architecture/ports-packages.md#ports-and-packages-1))

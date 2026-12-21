@@ -236,7 +236,9 @@ listeners and the forwarded sockets:
   BatchMode);
 - a session channel unless -N: pty-req when -t is given or the session
   is interactive on a terminal (the local terminal then in raw mode,
-  its size sent again when it changes), `auth-agent-req` with -A, LANG,
+  Enter read as the carriage return it is, as OpenSSH's cfmakeraw
+  leaves it, so a full-screen program on the server tells it from
+  Ctrl+J; its size sent again when it changes), `auth-agent-req` with -A, LANG,
   then exec or shell; standard input to the channel, data to standard
   output, extended data to standard error, the exit status as ssh's own
   (255 for an error). On a terminal `~.` at the start of a line

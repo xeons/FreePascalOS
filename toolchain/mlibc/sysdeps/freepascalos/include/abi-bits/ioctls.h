@@ -40,6 +40,10 @@
 #ifndef TCSETSF
 #define TCSETSF 0x5404
 #endif
+/* tcflush's queue as the argument (Linux's number). */
+#ifndef TCFLSH
+#define TCFLSH 0x540B
+#endif
 #ifndef TIOCSCTTY
 #define TIOCSCTTY 0x540E
 #endif
