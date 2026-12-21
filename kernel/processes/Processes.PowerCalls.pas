@@ -23,7 +23,8 @@
   may read them; nothing here runs AML (the batteries are the last
   reading Io.AcpiPower took). A machine whose ACPI describes no battery
   but whose Framework embedded controller reads one has that one listed
-  ("embedded controller", in mA and mAh).
+  ("embedded controller", in mA and mAh). The cycle count is _BIX's, or
+  the controller's for the one ACPI battery whose firmware has none.
 }
 unit Processes.PowerCalls;
 
@@ -202,8 +203,10 @@ begin
   Record_.PresentVoltage := BatteryValueUnknown;
   Record_.DesignVoltage := BatteryValueUnknown;
   Record_.Percent := BatteryValueUnknown;
+  Record_.CycleCount := BatteryValueUnknown;
   if Battery.HasInformation then
   begin
+    Record_.CycleCount := Known(Battery.CycleCount);
     Record_.DesignCapacity := Known(Battery.DesignCapacity);
     Record_.FullChargeCapacity := Known(Battery.LastFullCapacity);
     Record_.DesignVoltage := Known(Battery.DesignVoltage);
@@ -246,6 +249,7 @@ begin
   Record_.PresentRate := Ec.Battery.Rate;
   Record_.PresentVoltage := Ec.Battery.Voltage;
   Record_.DesignVoltage := Ec.Battery.DesignVoltage;
+  Record_.CycleCount := Ec.Battery.CycleCount;
   if Ec.Battery.Discharging then
     Record_.State := Record_.State or BatteryDischarging;
   if Ec.Battery.Charging then
@@ -262,6 +266,21 @@ begin
   Result := True;
 end;
 
+{ An ACPI battery whose firmware does not count its cycles (_BIF, or
+  _BIX without the figure): the embedded controller's count, where it
+  has one and there is only the one battery it can be about. }
+procedure AddControllerCycleCount(var Record_: TAbiBattery);
+var
+  Ec: TFrameworkEcState;
+begin
+  if (Record_.CycleCount <> BatteryValueUnknown) or (AcpiBatteryCount <> 1) then
+    Exit;
+  GetFrameworkEcState(Ec);
+  if Ec.Present and Ec.Battery.Present and not Ec.Battery.Invalid and
+     (Ec.Battery.CycleCount <> AcpiBatteryUnknown) then
+    Record_.CycleCount := Ec.Battery.CycleCount;
+end;
+
 function PerformListBatteries(BufferAddress, Capacity: QWord): Int64;
 var
   Index: Integer;
@@ -275,6 +294,7 @@ begin
     if QWord(Index) < Capacity then
     begin
       DescribeBattery(Battery, Record_);
+      AddControllerCycleCount(Record_);
       Error := CopyToUser(BufferAddress + QWord(Index) * SizeOf(Record_), @Record_, SizeOf(Record_));
       if Error <> 0 then
         Exit(-Int64(Error));

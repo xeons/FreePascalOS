@@ -22,7 +22,8 @@
     _BIX  (ACPI 4.0) or _BIF: what the battery is - the unit of its
           figures (0: mW and mWh, 1: mA and mAh), its design capacity,
           its last full charge, technology, design voltage, model,
-          serial number, type (chemistry) and maker;
+          serial number, type (chemistry) and maker; _BIX also its
+          charge cycles (_BIF has none: unknown);
     _BST  what it does now - state (bit 0 discharging, 1 charging, 2
           critical), present rate, remaining capacity, present voltage.
   A figure the battery does not know is FFFFFFFFh.
@@ -60,6 +61,9 @@ type
     LastFullCapacity: LongWord;
     Technology: LongWord;
     DesignVoltage: LongWord;
+    { _BIX's cycle count (AcpiBatteryUnknown from _BIF, or where the
+      battery does not count them). }
+    CycleCount: LongWord;
     Model: TAcpiBatteryText;
     Serial: TAcpiBatteryText;
     BatteryType: TAcpiBatteryText;
@@ -176,6 +180,9 @@ procedure ReadInformation(Node: PAmlNode; var Battery: TAcpiBattery);
 const
   ExtendedTextStart = 16;
   PlainTextStart = 9;
+  { After the revision, the unit, the capacities, technology, voltage
+    and the two warning levels. }
+  ExtendedCycleCount = 8;
 var
   Value: TAmlValue;
   First: LongWord;
@@ -198,6 +205,9 @@ begin
     TextStart := PlainTextStart;
   end;
   Battery.HasInformation := True;
+  Battery.CycleCount := AcpiBatteryUnknown;
+  if First = 1 then
+    Battery.CycleCount := ElementNumber(Value, ExtendedCycleCount);
   Battery.PowerUnit := ElementNumber(Value, First);
   Battery.DesignCapacity := ElementNumber(Value, First + 1);
   Battery.LastFullCapacity := ElementNumber(Value, First + 2);
@@ -233,6 +243,7 @@ begin
   Battery.Node := Node;
   BuildPath(Node, Battery.Path);
   Status := ChildInteger(Node, '_STA', $1F);
+  Battery.CycleCount := AcpiBatteryUnknown;
   Battery.Present := (Status and AcpiBatteryPresent) <> 0;
   if not Battery.Present then
     Exit;

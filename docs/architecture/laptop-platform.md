@@ -348,7 +348,8 @@ needs an administrator and is not kept.
 **Control Panel.** The Display page has a Brightness slider (live as it
 moves, kept when let go; off without a backlight, naming the backend
 otherwise), "Adjust brightness to the light" and the sensor's reading
-(with a sensor). The Laptop page shows the battery's health and cycles, the
+(with a sensor). The taskbar's battery pop-up (docs/architecture/desktop-shell.md)
+also has the charge limit, on a slider anyone may move. The Laptop page shows the battery's health and cycles, the
 charge limit (slider 50-100%), what closing the lid does, the lid,
 adapter and brightness, the controller and its firmware, the fans and
 temperatures (every second), fans set by hand (administrator, this

@@ -987,6 +987,16 @@ const
   NotificationPictureBluetoothOff = 18;
   NotificationPictureBluetoothOn = 19;
   NotificationPictureBluetoothConnected = 20;
+  { The battery (drawn by the shell; a click opens its pop-up): on
+    battery filled to 0 to 10 tenths (Battery0 + tenths), plugged in
+    with the charging bolt (BatteryCharging0 + tenths), low on battery
+    (red, with a warning mark), and its level not known. }
+  NotificationPictureBattery0 = 21;
+  NotificationPictureBattery10 = 31;
+  NotificationPictureBatteryCharging0 = 32;
+  NotificationPictureBatteryCharging10 = 42;
+  NotificationPictureBatteryLow = 43;
+  NotificationPictureBatteryUnknown = 44;
   MaximumNotificationPictureSide = 64;
 
   { --- Pointer shapes ---------------------------------------------------- }

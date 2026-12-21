@@ -628,9 +628,15 @@ The clients:
 - The taskbar's Bluetooth icon (`Desktop.BluetoothIndicator`: off, on,
   connected; the tooltip names the connected devices), the list it
   opens (`Desktop.BluetoothPopup`: on/off, the devices, Pair, Connect or
-  Disconnect, Look for devices, the settings), and the questions of
-  pairings started there or by a device, with a balloon when one
-  started there ends.
+  Disconnect - a double click on a row too -, Look for devices or Stop
+  looking while a scan runs, the settings; it asks the service every
+  second while open, a device connecting or going changing its row in
+  place, a new device or Bluetooth turned on or off opening it again
+  with the new list until the user starts choosing), and the questions
+  of pairings started there or by a device, with a balloon when one
+  started there ends. No icon without an adapter. Devices' battery
+  levels are not shown: the stack reads none (no GATT Battery Service
+  client, no HFP battery report).
 
 ## Bluetooth tests and what is not done
 

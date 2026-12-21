@@ -31,8 +31,12 @@
   without overlaps (SystemPanels.DiagramGeometry); the words and
   numbers of policies, caps, levels, clock rates and groups in tree
   order (SystemPanels.SchedulingText); the kernel options file edited
-  in place (Util.KernelOptionText); and the task manager's columns kept
-  by name (TaskManager.ProcessColumns).
+  in place (Util.KernelOptionText); the task manager's columns kept
+  by name (TaskManager.ProcessColumns); and the batteries' figures in
+  words for the Power page and the taskbar's battery icon and pop-up -
+  levels taken together, the time left and until full (to the charge
+  limit), health, capacities, rates, the icon's look - with figures not
+  known (Sys.BatteryFigures).
   Every check prints a line; the exit code is 1 if any failed.
 
   This is a host tool, built with the normal Free Pascal runtime library.
@@ -50,6 +54,7 @@ uses
   SystemPanels.ProcessorLayout,
   SystemPanels.DiagramGeometry,
   SystemPanels.SchedulingText,
+  Sys.BatteryFigures,
   TaskManager.ProcessColumns;
 
 var
@@ -416,12 +421,134 @@ begin
     ProcessColumnsToNames(DefaultProcessColumns)))), 'name,pid,user,cpu,memory,threads,state,session');
 end;
 
+function MadeBattery(PowerUnit, State, Design, Full, Remaining, Rate: LongWord): TAbiBattery;
+begin
+  Result := Default(TAbiBattery);
+  Result.Present := 1;
+  Result.PowerUnit := PowerUnit;
+  Result.State := State;
+  Result.DesignCapacity := Design;
+  Result.FullChargeCapacity := Full;
+  Result.RemainingCapacity := Remaining;
+  Result.PresentRate := Rate;
+  Result.PresentVoltage := 11400;
+  Result.DesignVoltage := 11100;
+  Result.CycleCount := BatteryValueUnknown;
+  Result.Percent := BatteryValueUnknown;
+  if (Remaining <> BatteryValueUnknown) and (Full <> BatteryValueUnknown) and (Full > 0) then
+    Result.Percent := Remaining * 100 div Full;
+end;
+
+procedure TestBatteryFigures;
+var
+  Battery, Second: TAbiBattery;
+  Summary: TBatterySummary;
+  Look: TBatteryLook;
+begin
+  { Discharging 2500 of 4000 mWh at 1500 mW: 62%, 1 h 40 min left. }
+  Battery := MadeBattery(BatteryUnitPower, BatteryDischarging, 5000, 4000, 2500, 1500);
+  Summary := SummarizeBatteries([Battery], 0);
+  CheckNumber('battery: one counted', Summary.Count, 1);
+  CheckNumber('battery: level', Summary.Percent, 62);
+  CheckNumber('battery: minutes left', Summary.MinutesLeft, 100);
+  CheckNumber('battery: no time to full on battery', Summary.MinutesToFull, -1);
+  CheckText('battery: tooltip on battery', BatteryTooltipText(Summary), '62%, 1 h 40 min left');
+  CheckNumber('battery: health', BatteryHealthOf(Battery), 80);
+  CheckText('battery: health in words', BatteryHealthText(Battery), '80% (Good)');
+  CheckText('battery: capacities in Wh', BatteryCapacitiesText(Battery), '2.5 of 4.0 Wh (design 5.0 Wh)');
+  CheckText('battery: voltage', BatteryVoltageText(Battery.PresentVoltage), '11.4 V');
+  CheckText('battery: rate in W', BatteryRateText(Battery), 'discharging at 1.5 W');
+  CheckText('battery: cycles not known', BatteryCycleText(Battery.CycleCount), 'not known');
+  CheckText('battery: title without a model', BatteryTitle(Battery, 1), 'Battery 2');
+  Look := BatteryLookOf(Summary);
+  Check('battery: icon at six tenths, on battery', (Look.Tenths = 6) and not Look.OnMains and not Look.Low);
+
+  { Rate unknown or zero: no time. }
+  Battery.PresentRate := BatteryValueUnknown;
+  CheckText('battery: unknown rate, no time', BatteryTooltipText(SummarizeBatteries([Battery], 0)), '62%, on battery');
+  CheckText('battery: unknown rate in words', BatteryRateText(Battery), 'not known');
+  Battery.PresentRate := 0;
+  CheckNumber('battery: zero rate, no time', SummarizeBatteries([Battery], 0).MinutesLeft, -1);
+
+  { Low and critical. }
+  Battery := MadeBattery(BatteryUnitPower, BatteryDischarging, 5000, 4000, 300, 6000);
+  Look := BatteryLookOf(SummarizeBatteries([Battery], 0));
+  Check('battery: 7% on battery looks low', Look.Low and (Look.Tenths = 1));
+  Battery.State := BatteryDischarging or BatteryCritical;
+  CheckText('battery: critical said', BatteryTooltipText(SummarizeBatteries([Battery], 0)),
+    '7%, 3 min left, critically low');
+
+  { Charging, mAh, with and without a charge limit. }
+  Battery := MadeBattery(BatteryUnitCurrent, BatteryCharging, 3000, 2900, 1450, 1250);
+  Battery.CycleCount := 17;
+  Summary := SummarizeBatteries([Battery], 0);
+  CheckNumber('battery: minutes to full', Summary.MinutesToFull, 70);
+  CheckText('battery: tooltip charging', BatteryTooltipText(Summary), '50%, charging, 1 h 10 min until full');
+  CheckNumber('battery: minutes to an 80% limit', SummarizeBatteries([Battery], 80).MinutesToFull, 42);
+  CheckText('battery: capacities in mAh', BatteryCapacitiesText(Battery), '1450 of 2900 mAh (design 3000 mAh)');
+  CheckText('battery: charge in mAh', BatteryChargeText(Battery), '1450 of 2900 mAh');
+  CheckText('battery: rate in A', BatteryRateText(Battery), 'charging at 1.25 A');
+  CheckText('battery: cycles', BatteryCycleText(Battery.CycleCount), '17');
+  Look := BatteryLookOf(Summary);
+  Check('battery: icon with the bolt at five tenths', Look.OnMains and (Look.Tenths = 5) and not Look.Low);
+  Battery.PresentRate := 1999;
+  CheckText('battery: amperes rounded', BatteryRateText(Battery), 'charging at 2.00 A');
+
+  { Plugged in, not charging; full. }
+  Battery := MadeBattery(BatteryUnitPower, 0, 5000, 4000, 3200, 0);
+  CheckText('battery: plugged in, held', BatteryTooltipText(SummarizeBatteries([Battery], 80)),
+    '80%, plugged in, not charging');
+  Battery.RemainingCapacity := 4000;
+  Battery.Percent := 100;
+  CheckText('battery: full', BatteryTooltipText(SummarizeBatteries([Battery], 0)), '100%, fully charged');
+
+  { Health in words; figures not known. }
+  CheckText('battery: fair', BatteryHealthWord(65), 'Fair');
+  CheckText('battery: poor', BatteryHealthWord(59), 'Poor');
+  Battery := MadeBattery(BatteryUnitPower, BatteryDischarging, BatteryValueUnknown, BatteryValueUnknown,
+    BatteryValueUnknown, BatteryValueUnknown);
+  Battery.PresentVoltage := BatteryValueUnknown;
+  CheckNumber('battery: health not known', BatteryHealthOf(Battery), -1);
+  CheckText('battery: health not known in words', BatteryHealthText(Battery), 'not known');
+  CheckText('battery: capacities not known', BatteryCapacitiesText(Battery), 'not known');
+  CheckText('battery: charge not known', BatteryChargeText(Battery), 'not known');
+  Battery.FullChargeCapacity := 4000;
+  CheckText('battery: remaining not known', BatteryChargeText(Battery), '4.0 Wh when full');
+  Battery.FullChargeCapacity := BatteryValueUnknown;
+  CheckText('battery: voltage not known', BatteryVoltageText(Battery.PresentVoltage), 'not known');
+  Summary := SummarizeBatteries([Battery], 0);
+  CheckText('battery: level not known', BatteryTooltipText(Summary), 'level not known, on battery');
+  CheckNumber('battery: icon of a level not known', BatteryLookOf(Summary).Tenths, -1);
+  Battery.FullChargeCapacity := 5200;
+  Battery.DesignCapacity := 5000;
+  CheckNumber('battery: health above design is 100', BatteryHealthOf(Battery), 100);
+
+  { Two batteries added up; an empty slot left out; none at all. }
+  Battery := MadeBattery(BatteryUnitPower, BatteryDischarging, 50000, 40000, 30000, 10000);
+  Second := MadeBattery(BatteryUnitPower, BatteryDischarging, 30000, 20000, 0, 5000);
+  Summary := SummarizeBatteries([Battery, Second], 0);
+  CheckNumber('batteries: two', Summary.Count, 2);
+  CheckNumber('batteries: level of both', Summary.Percent, 50);
+  CheckNumber('batteries: time on both', Summary.MinutesLeft, 120);
+  Second.Present := 0;
+  CheckNumber('batteries: an empty slot left out', SummarizeBatteries([Battery, Second], 0).Count, 1);
+  Second := MadeBattery(BatteryUnitCurrent, BatteryDischarging, 3000, 2000, 1000, 500);
+  Summary := SummarizeBatteries([Battery, Second], 0);
+  CheckNumber('batteries: units differ, levels averaged', Summary.Percent, 62);
+  CheckNumber('batteries: units differ, no time', Summary.MinutesLeft, -1);
+  CheckNumber('batteries: none', SummarizeBatteries([], 0).Count, 0);
+  CheckText('batteries: none in words', BatteryTooltipText(SummarizeBatteries([], 0)), 'No battery');
+  CheckText('battery: duration under an hour', BatteryDurationText(12), '12 min');
+  CheckText('battery: duration over an hour', BatteryDurationText(65), '1 h 05 min');
+end;
+
 begin
   TestLayouts;
   TestDiagram;
   TestSchedulingText;
   TestOptionText;
   TestColumns;
+  TestBatteryFigures;
   WriteLn('[system-panels] ', Checks - Failures, ' passed, ', Failures, ' failed');
   if Failures > 0 then
     Halt(1);

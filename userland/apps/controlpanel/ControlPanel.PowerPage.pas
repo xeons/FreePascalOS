@@ -19,10 +19,11 @@
 {
   The Power page: the power profile (Performance, Balanced, Power
   saver, each with what it does), the batteries (level, charging or
-  not, the time left), how the processors' clocks are driven (the
-  driver the kernel uses, the level asked for and the clock rate it
-  means, what the processor is rated for, a thermal ceiling) and, for
-  an administrator, the range the processors' speed is held within.
+  not, the time left, health and charge cycles: Sys.BatteryFigures),
+  how the processors' clocks are driven (the driver the kernel uses,
+  the level asked for and the clock rate it means, what the processor
+  is rated for, a thermal ceiling) and, for an administrator, the range
+  the processors' speed is held within.
   Below, what the power button and sleep do (the lid's action and the
   battery's charge limit are the Laptop page's).
 
@@ -87,6 +88,7 @@ implementation
 
 uses
   Sys.Power,
+  Sys.BatteryFigures,
   Sys.Processors,
   Sys.SystemSettings,
   Controls.MessageBoxes,
@@ -216,54 +218,25 @@ begin
   LimitsEdited(Sender);
 end;
 
-{ "1 h 05 min", "12 min". }
-function DurationText(Hours: Double): string;
-var
-  Minutes: LongInt;
-begin
-  Minutes := Round(Hours * 60);
-  if Minutes >= 60 then
-    Result := Format('%d h %.2d min', [Minutes div 60, Minutes mod 60])
-  else
-    Result := IntToStr(Minutes) + ' min';
-end;
-
+{ Each battery: its level and state, the time left or until full, its
+  health and charge cycles (where known). }
 function BatteryText(const Batteries: TBatteryArray): string;
 var
   Index: Integer;
-  Battery: TAbiBattery;
+  Summary: TBatterySummary;
   Part: string;
 begin
   Result := '';
   for Index := 0 to High(Batteries) do
   begin
-    Battery := Batteries[Index];
-    if Battery.Present = 0 then
+    if Batteries[Index].Present = 0 then
       Continue;
-    if Battery.Percent <> BatteryValueUnknown then
-      Part := IntToStr(Battery.Percent) + '%'
-    else
-      Part := 'level not known';
-    if (Battery.State and BatteryCharging) <> 0 then
-    begin
-      Part := Part + ', charging';
-      if (Battery.PresentRate <> BatteryValueUnknown) and (Battery.PresentRate > 0) and
-         (Battery.FullChargeCapacity <> BatteryValueUnknown) and (Battery.RemainingCapacity <> BatteryValueUnknown) and
-         (Battery.FullChargeCapacity > Battery.RemainingCapacity) then
-        Part := Part + ', full in ' + DurationText((Battery.FullChargeCapacity - Battery.RemainingCapacity) /
-          Battery.PresentRate);
-    end
-    else if (Battery.State and BatteryDischarging) <> 0 then
-    begin
-      Part := Part + ', on battery';
-      if (Battery.PresentRate <> BatteryValueUnknown) and (Battery.PresentRate > 0) and
-         (Battery.RemainingCapacity <> BatteryValueUnknown) then
-        Part := Part + ', ' + DurationText(Battery.RemainingCapacity / Battery.PresentRate) + ' left';
-    end
-    else
-      Part := Part + ', plugged in';
-    if (Battery.State and BatteryCritical) <> 0 then
-      Part := Part + ' (critical)';
+    Summary := SummarizeBatteries([Batteries[Index]], 0);
+    Part := BatteryTooltipText(Summary);
+    if BatteryHealthOf(Batteries[Index]) >= 0 then
+      Part := Part + ', health ' + BatteryHealthText(Batteries[Index]);
+    if Batteries[Index].CycleCount <> BatteryValueUnknown then
+      Part := Part + ', ' + IntToStr(Batteries[Index].CycleCount) + ' charge cycles';
     if Result <> '' then
       Result := Result + '; ';
     Result := Result + Part;
