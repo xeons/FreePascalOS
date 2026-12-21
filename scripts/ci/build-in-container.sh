@@ -84,8 +84,13 @@ else
     build_directory=build/amd64
 fi
 
+# The Pascal builds' output is kept for the warning check below: no
+# compiler warning in our own sources (docs/architecture/toolchain.md,
+# "Warnings").
+build_log=$(mktemp)
+
 section "Compiler, loader and kernel"
-make -j"$jobs"
+make -j"$jobs" 2>&1 | tee -a "$build_log"
 end_section
 
 if [ "$mode" = release ]; then
@@ -104,11 +109,15 @@ if [ "$mode" = release ]; then
 fi
 
 section "Userland"
-make userland
+make userland 2>&1 | tee -a "$build_log"
 end_section
 
 section "System and test disks"
-make system-disk test-disk
+make system-disk test-disk 2>&1 | tee -a "$build_log"
+end_section
+
+section "Compiler warnings"
+python3 -I scripts/check-build-warnings.py "$build_log"
 end_section
 
 section "Boot test (coretest)"

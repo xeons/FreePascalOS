@@ -263,7 +263,14 @@ FPC ?= fpc
 # that wraps on purpose (hashes, checksums, random generators, sequence
 # numbers) says so locally with {$push}{$Q-}{$R-} ... {$pop}
 # (docs/architecture/toolchain.md, "Checked builds").
-HOST_TEST_FLAGS := -Cr -Co -gl
+# Host tools name each message's file with its full path (-vb), as the
+# warning check needs (scripts/check-build-warnings.py), and look for
+# the C compiler's start files (crtbeginS.o) where the installed C
+# compiler keeps them: the tools that link the C library (cthreads)
+# warn or fail to link when an fpc.cfg names an older GCC's directory.
+HOST_C_START_FILES := $(dir $(shell $(CC) -print-file-name=crtbeginS.o 2> /dev/null))
+HOST_TOOL_FLAGS := -vb $(if $(HOST_C_START_FILES),-Fl$(HOST_C_START_FILES))
+HOST_TEST_FLAGS := -Cr -Co -gl $(HOST_TOOL_FLAGS)
 LD ?= ld
 OBJCOPY ?= objcopy
 OBJDUMP ?= objdump
@@ -329,7 +336,9 @@ endif
 # -O2     optimize
 # -Si     support inline
 # -vewn   show errors, warnings and notes
-COMMON_FLAGS := -n -O2 -Si -vewn
+# -vb     with the full path of each message's file (the warning check,
+#         scripts/check-build-warnings.py, tells our sources from others)
+COMMON_FLAGS := -n -O2 -Si -vewnb
 
 RTL_LOADER_DIRECTORY := $(BUILD_DIRECTORY)/rtl-loader
 RTL_KERNEL_DIRECTORY := $(BUILD_DIRECTORY)/rtl-kernel
@@ -1095,7 +1104,7 @@ FONT_TOOL := build/tools/PsfToPascal
 
 $(FONT_TOOL): tools/PsfToPascal/PsfToPascal.pas
 	@mkdir -p build/tools
-	$(FPC) -O2 -FEbuild/tools -FUbuild/tools $<
+	$(FPC) -O2 $(HOST_TOOL_FLAGS) -FEbuild/tools -FUbuild/tools $<
 
 FONT_UNPACKED := build/tools/$(basename $(notdir $(FONT_SOURCE)))
 
@@ -3337,7 +3346,7 @@ $(WEB_BROWSE_UNITS)/.generated: userland/lib/web/make-tables.py $(wildcard userl
 	@touch $@
 
 $(WEB_BROWSE): $(WEB_BROWSE_SOURCES) $(WEB_BROWSE_UNITS)/.generated
-	fpc -Mobjfpc -O2 -OoNOSTACKFRAME -gl $(WEB_BROWSE_FLAGS) -vew -Futools/WebBrowse -Futools/TlsTest $(WEB_BROWSE_MEDIA_PATHS) \
+	fpc -Mobjfpc -O2 -OoNOSTACKFRAME -gl $(WEB_BROWSE_FLAGS) $(HOST_TOOL_FLAGS) -vew -Futools/WebBrowse -Futools/TlsTest $(WEB_BROWSE_MEDIA_PATHS) \
 		-Fuuserland/lib/web -Fuuserland/lib/http -Fuuserland/lib/css -Fuuserland/lib/image -Fuuserland/lib/drawing \
 		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fuuserland/lib/tls -Fuuserland/lib/font \
 		-Fuuserland/lib/javascript -Fuuserland/lib/wasm -Fiuserland/lib/wasm -Fuuserland/lib/svg -Fuuserland/lib/webview \
@@ -3357,7 +3366,7 @@ WPT_TESTS ?= @tools/WptRun/curated.txt
 WPT_FLAGS ?=
 
 $(WPT_RUN): $(wildcard tools/WptRun/*.pas) $(WEB_BROWSE_SOURCES) $(WEB_BROWSE_UNITS)/.generated
-	fpc -Mobjfpc -O2 -OoNOSTACKFRAME -gl $(WEB_BROWSE_FLAGS) -vew -Futools/WptRun -Futools/WebBrowse -Futools/TlsTest $(WEB_BROWSE_MEDIA_PATHS) \
+	fpc -Mobjfpc -O2 -OoNOSTACKFRAME -gl $(WEB_BROWSE_FLAGS) $(HOST_TOOL_FLAGS) -vew -Futools/WptRun -Futools/WebBrowse -Futools/TlsTest $(WEB_BROWSE_MEDIA_PATHS) \
 		-Fuuserland/lib/web -Fuuserland/lib/http -Fuuserland/lib/css -Fuuserland/lib/image -Fuuserland/lib/drawing \
 		-Fuuserland/lib/compression -Fuuserland/lib/cryptography -Fuuserland/lib/tls -Fuuserland/lib/font \
 		-Fuuserland/lib/javascript -Fuuserland/lib/wasm -Fiuserland/lib/wasm -Fuuserland/lib/svg -Fuuserland/lib/webview \
