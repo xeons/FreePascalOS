@@ -480,7 +480,11 @@ is loaded): every `ThermalZone` object (`Firmware.AcpiThermal`: `_TMP`,
 -73 to 177 C are refused) becomes a thermal zone; batteries (`PNP0C0A`,
 `Firmware.AcpiBatteries`: `_STA` bit 4, `_BIX` or `_BIF`, `_BST`) are read
 then and every 10 seconds, kept for `CallListBatteries` so that no AML
-runs on a caller's small stack; `_OSC`/`_PDC`, `_CST`, `_PSS` as above;
+runs on a caller's small stack (`TAbiBattery`: the unit, state,
+capacities, rate, voltages, level, and the charge cycles - `_BIX`'s
+cycle count, element 8; `_BIF` has none, and a firmware that leaves it
+unknown on the one ACPI battery gets the Framework embedded controller's
+count; `BatteryValueUnknown` otherwise); `_OSC`/`_PDC`, `_CST`, `_PSS` as above;
 the wake devices (see Suspend to RAM). It then waits for what the
 firmware's notifications bring:
 - **Processor hotplug.** A Notify 0 or 1 on a processor object (QEMU's
@@ -506,7 +510,9 @@ assembles (two zones, one with a nonsense `_TMP`; batteries with
 `_BIF`, `_BIX` and an empty slot; a processor's `_CST`), and with
 `--ssdt` the same zones and batteries go into QEMU through
 `-acpitable file=...` (checked by hand: the zones and batteries are
-listed, and a zone above its critical point powers the machine off).
+listed, and a zone above its critical point powers the machine off;
+`make battery-tray-test` boots with them to check powerstat's health
+and cycles and the taskbar's battery icon and pop-up).
 
 **The Raspberry Pi** (`Power.BoardClocks`, untested on the board). The
 firmware (VideoCore mailbox) tells the ARM clock now, its least and its
@@ -548,7 +554,9 @@ rate and its range, the performance limit and the fan;
 `CallListThermalZones` (155) and `CallListBatteries` (156) list the rest
 (`Sys.Power`), and calls 228-232 the wake sources and their alarm
 (`CallSetWakeAlarm`, `CallListWakeSources`, `CallSetWakeSource`), the
-cooling devices and the performance states. `powerstat` prints them (and
+cooling devices and the performance states (`Sys.BatteryFigures` puts
+the batteries in words: level and state, the time left or until full,
+capacities, health, cycles, voltage, rate). `powerstat` prints them (and
 the performance states, fans and wake sources; `--wake INDEX on|off`
 changes one), with each processor's clock
 interrupts per second over a second; sysinfo shows the clock rate, the

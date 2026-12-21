@@ -224,6 +224,7 @@ begin
   CheckText(@Battery.Serial[0], 'SN0042', '_BIF serial number');
   CheckText(@Battery.BatteryType[0], 'LION', '_BIF type');
   CheckText(@Battery.Maker[0], 'FPOS Power', '_BIF maker');
+  CheckNumber(Battery.CycleCount, AcpiBatteryUnknown, '_BIF has no cycle count');
   CheckNumber(Battery.State, 1, '_BST state (discharging)');
   CheckNumber(Battery.PresentRate, 1500, '_BST rate');
   CheckNumber(Battery.RemainingCapacity, 2500, '_BST remaining');
@@ -235,6 +236,7 @@ begin
   CheckNumber(Battery.DesignCapacity, 3000, '_BIX design capacity');
   CheckNumber(Battery.LastFullCapacity, 2900, '_BIX last full charge');
   CheckNumber(Battery.DesignVoltage, 7400, '_BIX design voltage');
+  CheckNumber(Battery.CycleCount, 17, '_BIX cycle count');
   CheckText(@Battery.Model[0], 'Second 3000', '_BIX model');
   CheckText(@Battery.Serial[0], 'SN0007', '_BIX serial number');
   CheckText(@Battery.BatteryType[0], 'LiP', '_BIX type');

@@ -3521,6 +3521,9 @@ type
     Percent: LongWord;
     { 1 if a battery is in the slot. }
     Present: LongWord;
+    { Charge cycles so far (ACPI _BIX, or the embedded controller's;
+      BatteryValueUnknown where neither counts them). }
+    CycleCount: LongWord;
   end;
   PAbiBattery = ^TAbiBattery;
 

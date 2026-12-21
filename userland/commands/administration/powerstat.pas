@@ -22,7 +22,9 @@
     powerstat              the clock, the idle states, each processor's
                            clock interrupts per second and busy share
                            over one second, the clock rate, the thermal
-                           zones and the batteries
+                           zones and the batteries (each one's level,
+                           capacities, health, charge cycles, voltage
+                           and rate)
     powerstat --check-idle [SECONDS [LIMIT]]
                            for the tests: over SECONDS (3), the clock
                            interrupts per second of the processors that
@@ -79,6 +81,7 @@ uses
   Sys.Kernel,
   Sys.Threads,
   Sys.Power,
+  Sys.BatteryFigures,
   Sys.Processors,
   Sys.Platform,
   Configuration.Settings,
@@ -267,16 +270,6 @@ begin
        Zones[Index].LimitPercent]));
 end;
 
-function CapacityText(Value, PowerUnit: LongWord): string;
-begin
-  if Value = BatteryValueUnknown then
-    Exit('?');
-  if PowerUnit = BatteryUnitPower then
-    Result := Format('%d mWh', [Value])
-  else
-    Result := Format('%d mAh', [Value]);
-end;
-
 procedure ShowBatteries;
 var
   Batteries: TBatteryArray;
@@ -291,9 +284,13 @@ begin
   WriteLn('Batteries:');
   for Index := 0 to High(Batteries) do
     with Batteries[Index] do
-      WriteLn(Format('  %-20s %-20s %s, %s of %s', [PChar(@Name[0]), PChar(@Model[0]),
-        BatteryStateText(Batteries[Index]), CapacityText(RemainingCapacity, PowerUnit),
-        CapacityText(FullChargeCapacity, PowerUnit)]));
+    begin
+      WriteLn(Format('  %-20s %-20s %s, %s', [PChar(@Name[0]), PChar(@Model[0]),
+        BatteryStateText(Batteries[Index]), BatteryCapacitiesText(Batteries[Index])]));
+      if Present <> 0 then
+        WriteLn(Format('  %-20s health %s, charge cycles %s, %s, %s', ['', BatteryHealthText(Batteries[Index]),
+          BatteryCycleText(CycleCount), BatteryVoltageText(PresentVoltage), BatteryRateText(Batteries[Index])]));
+    end;
 end;
 
 procedure ShowCoolingDevices;
