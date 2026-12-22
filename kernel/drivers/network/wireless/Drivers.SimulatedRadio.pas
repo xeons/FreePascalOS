@@ -51,6 +51,15 @@
   keys each side derived are compared on every frame, without ciphering.
   WirelessSimulatorRegulatoryHint plays a firmware's location-aware
   regulatory report.
+
+  The multicast filter, as a Wi-Fi firmware's (iwlwifi's MCAST_FILTER_CMD):
+  once the stack handed a radio its group addresses, a station drops
+  group-addressed data whose destination is neither broadcast nor one
+  of them (or passes all when the stack asked for all); before that it
+  passes all, as the Intel driver does. So a group the stack forgot to
+  give the driver (the solicited-node group of an IPv6 address: the
+  router's neighbour solicitations) is lost here as on the hardware.
+  wifi stats shows the filter (the driver's counters).
 }
 unit Drivers.SimulatedRadio;
 
@@ -90,6 +99,8 @@ const
   ScanMilliseconds = 250;
   { What one radio hears of another. }
   RadioSignalDbm = -45;
+  { Group addresses the filter holds (more: all pass). }
+  MaximumFilterAddresses = 64;
 
 type
   TSimulatedKey = record
@@ -150,6 +161,14 @@ type
     ScanTimer: TTimer;
     ScanCall: TDeferredCall;
     Buffer: array[0..MaximumWirelessFrameBytes - 1] of Byte;
+    { The multicast filter (under the medium's lock): set once the stack
+      gave its groups; all passed when it asked for all. }
+    FilterKnown: Boolean;
+    FilterAll: Boolean;
+    FilterCount: Integer;
+    FilterAddresses: array[0..MaximumFilterAddresses - 1] of TWirelessAddress;
+    { The driver's counters (wifi stats). }
+    Counters: TAbiWirelessDriverCounters;
   end;
 
   TMedium = record
@@ -284,6 +303,23 @@ begin
   Decrypted := Result;
 end;
 
+{ The multicast filter passes a group-addressed data frame to Radio
+  (a station's; an access point's own radio takes every group). Under
+  the medium's lock. }
+function FilterPasses(Radio: PSimulatedRadio; const Destination: TWirelessAddress): Boolean;
+const
+  Broadcast: TWirelessAddress = ($FF, $FF, $FF, $FF, $FF, $FF);
+var
+  Index: Integer;
+begin
+  if Radio^.Beaconing or not Radio^.FilterKnown or Radio^.FilterAll or AddressesEqual(Destination, Broadcast) then
+    Exit(True);
+  for Index := 0 to Radio^.FilterCount - 1 do
+    if AddressesEqual(Radio^.FilterAddresses[Index], Destination) then
+      Exit(True);
+  Result := False;
+end;
+
 { What Radio receives of a frame sent on Frequency by a node with its
   key table (nil: unprotected) and the signal it is heard at. }
 procedure DeliverToRadio(Radio: PSimulatedRadio; Frame: PByte; Length: Integer; Frequency: LongWord;
@@ -322,6 +358,15 @@ begin
   if Radio^.Beaconing and (Kind = FrameProbeRequest) and not Scanned(Radio, Frequency) and
     (Radio^.ApFrequency <> Frequency) then
     Exit;
+  { Group data the multicast filter does not pass. }
+  if Group and ((Frame[0] and FrameTypeMask) = FrameTypeData) then
+  begin
+    PreviousLevel := AcquireSpinLock(Medium^.Lock);
+    Allowed := FilterPasses(Radio, FrameAddress(Frame, 1)^);
+    ReleaseSpinLock(Medium^.Lock, PreviousLevel);
+    if not Allowed then
+      Exit;
+  end;
   { Protected data and management frames: the receiver must hold the
     sender's key. }
   Allowed := True;
@@ -583,6 +628,38 @@ begin
   Info.ReceiveRate := 12010;
 end;
 
+procedure SetMulticastFilter(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);
+var
+  Radio: PSimulatedRadio;
+  PreviousLevel: TPriorityLevel;
+begin
+  Radio := PSimulatedRadio(Context);
+  PreviousLevel := AcquireSpinLock(Medium^.Lock);
+  Radio^.FilterKnown := True;
+  Radio^.FilterAll := AllMulticast or (Count > MaximumFilterAddresses) or (Count < 0);
+  if Radio^.FilterAll then
+    Count := 0;
+  Radio^.FilterCount := Count;
+  if Count > 0 then
+    CopyMemory(@Radio^.FilterAddresses[0], Addresses, Count * SizeOf(TWirelessAddress));
+  Inc(Radio^.Counters.MulticastFilterSent);
+  Radio^.Counters.MulticastFilterEntries := Count;
+  Radio^.Counters.MulticastFilterPassAll := Ord(Radio^.FilterAll);
+  ReleaseSpinLock(Medium^.Lock, PreviousLevel);
+end;
+
+{ The filter's state, as a driver reports it. }
+procedure GetStatistics(Context: Pointer; out Counters: TAbiWirelessDriverCounters);
+var
+  Radio: PSimulatedRadio;
+  PreviousLevel: TPriorityLevel;
+begin
+  Radio := PSimulatedRadio(Context);
+  PreviousLevel := AcquireSpinLock(Medium^.Lock);
+  Counters := Radio^.Counters;
+  ReleaseSpinLock(Medium^.Lock, PreviousLevel);
+end;
+
 { --- Access point mode ------------------------------------------------ }
 
 function SetMode(Context: Pointer; Mode: LongWord): Boolean;
@@ -841,6 +918,8 @@ begin
   Routines.SetRadio := @SetRadio;
   Routines.SetPowerSave := @SetPowerSave;
   Routines.GetLinkInfo := @GetLinkInfo;
+  Routines.SetMulticastFilter := @SetMulticastFilter;
+  Routines.GetStatistics := @GetStatistics;
   DescribeCapabilities(Capabilities);
   CopyMemory(@Capabilities.FirmwareVersion[0], PChar('simulated 2'), 12);
   Radio^.Device := RegisterWirelessAdapter(Routines, Radio, Radio^.Address, 'Simulated radio', Capabilities);

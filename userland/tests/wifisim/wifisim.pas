@@ -29,7 +29,9 @@
   SSID shares one). It sends beacons, answers probes, authentication
   (open system and SAE), association (OWE's Diffie-Hellman too), runs
   the access point's side of the 4-way handshake with libwireless, and
-  routes for the station: ARP, ping and DHCP for 192.168.N.1.
+  routes for the station: ARP, ping and DHCP for 192.168.N.1, and IPv6
+  (WifiSim.Ipv6Router: router advertisements of 2001:db8:0:N::/64,
+  neighbour discovery, ping and a TCP echo service on port 7).
 
   While it runs, lines written to /tmp/wifisim.control are carried out
   (the file is then removed): "signal N DBM", "remove N", "deauth N".
@@ -67,6 +69,7 @@ uses
   Tls.PrivateKeys,
   DateUtils,
   Wpa.FastTransition,
+  WifiSim.Ipv6Router,
   WifiSim.Network;
 
 const
@@ -314,6 +317,7 @@ begin
     Point.Frequency := 5000 + Point.Channel * 5;
   Point.Router.Address := RouterMacBase;
   Point.Router.Address[5] := Point.Router.Subnet;
+  StartIpv6Router(Point.Router.Ipv6, TMac6(Point.Router.Address), Point.Router.Subnet);
   RandomBytes(@Point.Gtk[0], 32);
   Point.PairwiseCipher := CipherCcmp128;
   Point.GroupCipher := CipherCcmp128;
@@ -1057,6 +1061,9 @@ end;
 
 procedure HandleData(var Point: TAccessPoint; Frame: PByte; Length: Integer);
 var
+  Answers: TFrameList;
+  Answer: TFrame;
+  Event: string;
   HeaderLength: Integer;
   Payload: PByte;
   Actions: THandshakeActions;
@@ -1107,6 +1114,17 @@ begin
   Move(Frame[16], Ethernet[0], 6);
   Move(Frame[10], Ethernet[6], 6);
   Move(Payload[6], Ethernet[12], Length - HeaderLength - 6);
+  if (Payload[6] = $86) and (Payload[7] = $DD) then
+  begin
+    Answers := nil;
+    AnswerIpv6(Point.Router.Ipv6, @Ethernet[0], 12 + Length - HeaderLength - 6, Answers);
+    for Answer in Answers do
+      SendData(Point, @Answer[0], System.Length(Answer));
+    for Event in Point.Router.Ipv6.Events do
+      Say(Format('ap %d: %s', [Point.Number, Event]));
+    Point.Router.Ipv6.Events := nil;
+    Exit;
+  end;
   AnswerEthernet(Point.Router, @Ethernet[0], 12 + Length - HeaderLength - 6, @Reply[0], ReplyLength);
   if ReplyLength > 0 then
   begin
