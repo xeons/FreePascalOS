@@ -86,6 +86,10 @@ type
     Counters: TAbiInterfaceCounters;
     { ARP requests and replies sent and received (Network.Arp). }
     Arp: TAbiArpCounters;
+    { IPv6 Neighbor Discovery, MLD and the multicast filter handed to
+      the driver (Network.NeighborDiscovery, Network.NeighborMessages,
+      Network.NeighborCache, Network.Mld, Network.MulticastGroups). }
+    Neighbors: TAbiNeighborDiscoveryCounters;
     TransmitQueue: TPacketQueue;
     { InterfaceEvent*, set by drivers at dispatch level. }
     PendingEvents: PtrUInt;

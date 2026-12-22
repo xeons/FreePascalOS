@@ -26,7 +26,8 @@
   asker's Ethernet address; one for an address we are still testing,
   from ::, is another host testing the same address: ours is a
   duplicate. An advertisement for an address we are testing means the
-  same; others go to the neighbour cache.
+  same; others go to the neighbour cache. Both are counted on the
+  arrival interface as they come, before the checks.
 }
 unit Network.NeighborDiscovery;
 
@@ -71,6 +72,7 @@ var
   SourceLinkAddress: PByte;
   FromUnspecified: Boolean;
 begin
+  Inc(Datagram.ArrivalInterface^.Neighbors.SolicitationsReceived);
   if not IsBelievable(Datagram, Message, Length) then
     Exit;
   NetworkInterface := Datagram.ArrivalInterface;
@@ -110,6 +112,7 @@ var
   Flags: Byte;
   TargetLinkAddress: PByte;
 begin
+  Inc(Datagram.ArrivalInterface^.Neighbors.AdvertisementsReceived);
   if not IsBelievable(Datagram, Message, Length) then
     Exit;
   NetworkInterface := Datagram.ArrivalInterface;

@@ -245,7 +245,10 @@ begin
   begin
     NetworkInterface := FindInterfaceByName(@Device^.Adapter^.Name[0]);
     if NetworkInterface <> nil then
+    begin
       Statistics.Arp := NetworkInterface^.Arp;
+      Statistics.Neighbors := NetworkInterface^.Neighbors;
+    end;
   end;
   Result := Failure(CopyToUser(Address, @Statistics, SizeOf(Statistics)));
 end;

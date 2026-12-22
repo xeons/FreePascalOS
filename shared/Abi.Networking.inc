@@ -487,6 +487,28 @@ type
     Unanswered: QWord;
   end;
 
+  { IPv6 Neighbor Discovery and MLD through an interface, and the
+    multicast filter the stack handed its driver (counted by the
+    network thread). }
+  TAbiNeighborDiscoveryCounters = record
+    SolicitationsSent: QWord;
+    SolicitationsReceived: QWord;
+    AdvertisementsSent: QWord;
+    AdvertisementsReceived: QWord;
+    { Address resolutions (multicast solicitations) and reachability
+      probes (unicast ones) that got no advertisement before the entry
+      was given up on. }
+    Unanswered: QWord;
+    { MLDv2 reports sent (joins, leaves and answers to queries). }
+    MldReportsSent: QWord;
+    { Times the driver's multicast filter was set, the Ethernet
+      addresses in the last one, and 1 when the last one asked for all
+      multicast. }
+    FilterUpdates: QWord;
+    FilterAddresses: QWord;
+    FilterAllMulticast: QWord;
+  end;
+
   { Packets and bytes through an interface, and what went wrong. }
   TAbiInterfaceCounters = record
     ReceivedPackets: QWord;
@@ -528,6 +550,8 @@ type
     Ipv6Options: LongWord;
     Reserved: LongWord;
     Ipv6DnsServers: array[0..MaximumDnsServers - 1] of array[0..15] of Byte;
+    { Neighbor Discovery, MLD and the multicast filter (ndp -s). }
+    Neighbors: TAbiNeighborDiscoveryCounters;
   end;
   PAbiNetworkInterface = ^TAbiNetworkInterface;
 

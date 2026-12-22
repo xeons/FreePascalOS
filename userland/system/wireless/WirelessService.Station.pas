@@ -245,8 +245,11 @@ procedure TStation.LogStatistics(const Why: string);
 var
   Statistics: TAbiWirelessStatistics;
 begin
+  { Logged as information: through the standard output its words
+    ("failed", "errors") would make the service manager take it for an
+    error. }
   if GetWirelessStatistics(FAdapter, Statistics) >= 0 then
-    Say('statistics (' + Why + '): ' + WirelessStatisticsSummary(Statistics));
+    LogInfo('wireless', 'statistics (' + Why + '): ' + WirelessStatisticsSummary(Statistics));
 end;
 
 procedure TStation.Succeeded;

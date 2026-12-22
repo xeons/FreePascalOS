@@ -36,6 +36,17 @@
   says the router's answers came all the way through. On the way out,
   "unicast sent" (layer) and "data handed over" (driver) against
   "acknowledged" and "failed" say whether the access point acked them.
+
+  IPv6: the router reaches an address of ours only after we answered
+  its neighbour solicitation, which goes to the address's
+  solicited-node group (33:33:ff and its last 24 bits). "solicitations
+  received" staying at 0 while IPv6 traffic goes out says they never
+  get through: compare the driver's multicast filter (how many group
+  addresses the firmware holds) with the stack's (how many it handed
+  the driver: all-nodes, all-hosts, a solicited-node group per address
+  and the groups programs joined). "unanswered" counts our own
+  resolutions and probes that got no advertisement; "MLD reports"
+  says the groups were announced to snooping switches.
 }
 unit Sys.WirelessStatistics;
 
@@ -62,6 +73,17 @@ function GetWirelessStatistics(AdapterIndex: LongWord; out Statistics: TAbiWirel
 begin
   FillChar(Statistics, SizeOf(Statistics), 0);
   Result := WirelessRequest(WirelessGetStatistics, AdapterIndex, @Statistics, SizeOf(Statistics), 0);
+end;
+
+{ A multicast filter: never set, all groups, or how many addresses. }
+function FilterText(Times, Addresses, PassAll: QWord): string;
+begin
+  if Times = 0 then
+    Result := 'not set'
+  else if PassAll <> 0 then
+    Result := 'every group passes'
+  else
+    Result := Format('%d group addresses', [Addresses]);
 end;
 
 procedure Add(var Lines: TStringArray; const Text: string);
@@ -105,10 +127,28 @@ begin
         AggregateAcknowledged]));
       Add(Result, Format('  management: %d sent, %d failed; commands refused: %d', [ManagementSent, ManagementFailed,
         CommandErrors]));
+      Add(Result, Format('  multicast filter: %s (given to the hardware %d times)', [FilterText(
+        MulticastFilterSent, MulticastFilterEntries, MulticastFilterPassAll), MulticastFilterSent]));
     end;
   with Statistics.Arp do
     Add(Result, Format('ARP: %d requests sent, %d replies received, %d unanswered; %d requests received, ' +
       '%d replies sent', [RequestsSent, RepliesReceived, Unanswered, RequestsReceived, RepliesSent]));
+  with Statistics.Neighbors do
+  begin
+    Add(Result, Format('IPv6 neighbor discovery: %d solicitations sent, %d advertisements received, ' +
+      '%d unanswered; %d solicitations received, %d advertisements sent', [SolicitationsSent,
+      AdvertisementsReceived, Unanswered, SolicitationsReceived, AdvertisementsSent]));
+    Add(Result, Format('MLD: %d reports sent; the stack''s multicast filter: %s (set %d times)', [MldReportsSent,
+      FilterText(FilterUpdates, FilterAddresses, FilterAllMulticast), FilterUpdates]));
+  end;
+end;
+
+function BoolText(Condition: Boolean; const Text: string): string;
+begin
+  if Condition then
+    Result := Text
+  else
+    Result := '';
 end;
 
 function WirelessStatisticsSummary(const Statistics: TAbiWirelessStatistics): string;
@@ -124,9 +164,20 @@ begin
         '%d cmd errors', [ReceivedUnicastData, ReceivedGroupData, ReceivedManagement, DroppedBadCrc, DroppedBadMic,
         DroppedDuplicate, ReorderDropped, ReorderHeld, ReorderReleases, TransmitData, TransmitAcknowledged,
         TransmitFailed, TransmitLastFailure, AggregateAcknowledged, AggregateFrames, CommandErrors]);
+  if (Statistics.Flags and WirelessStatisticsDriver) <> 0 then
+    with Statistics.Driver do
+      if MulticastFilterPassAll <> 0 then
+        Result := Result + Format(', mcast filter all (%d sent)', [MulticastFilterSent])
+      else
+        Result := Result + Format(', mcast filter %d (%d sent)', [MulticastFilterEntries, MulticastFilterSent]);
   with Statistics.Arp do
     Result := Result + Format('; arp %d requests %d replies %d unanswered', [RequestsSent, RepliesReceived,
       Unanswered]);
+  with Statistics.Neighbors do
+    Result := Result + Format('; nd %d ns sent %d na received %d unanswered, %d ns received %d na sent; ' +
+      'mld %d reports; stack filter %d addresses%s', [SolicitationsSent, AdvertisementsReceived, Unanswered,
+      SolicitationsReceived, AdvertisementsSent, MldReportsSent, FilterAddresses,
+      BoolText(FilterAllMulticast <> 0, ' (all)')]);
 end;
 
 end.

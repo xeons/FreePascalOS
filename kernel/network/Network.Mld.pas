@@ -165,6 +165,7 @@ begin
   HopByHop[5] := 0;
   HopByHop[6] := 1;
   HopByHop[7] := 0;
+  Inc(NetworkInterface^.Neighbors.MldReportsSent);
   TransmitIpv6(Packet, Source, AllMldRoutersIpv6Address, NextHeaderHopByHop, 1, NetworkInterface,
     AllMldRoutersIpv6Address);
 end;
