@@ -1368,6 +1368,12 @@ connected, and when the connection ends. Read them from the radio up:
   frames the driver passed up that the packet numbers or the keys
   stopped (the December 2026 padding bug showed as replays growing
   with every unicast frame).
+- layer `dropped: unprotected with a key in place` (mac80211's
+  ieee80211_drop_unencrypted) and `EAPOL to another address`
+  (ieee80211_frame_allowed); `fragments: frames put together,
+  fragments refused` (Wireless.Defragment: a lost or out-of-order
+  fragment, a packet number not one above the last, a group-addressed
+  fragment, or one older than 2 seconds).
 - ARP `requests sent` with `replies received` 0 and `unanswered`
   growing: nothing comes back from the router (look at the lines
   above); replies received but no traffic: above IP.
@@ -1375,6 +1381,34 @@ connected, and when the connection ends. Read them from the radio up:
   `acknowledged` and `failed (last status 0x..)` (iwl_tx_status: 0x01
   success, 0x8x failures such as 0x83 too many retries) and aggregates
   acknowledged from the compressed BA.
+
+### Capturing the data path
+
+For a fault that only shows on real hardware, the Intel driver can keep
+a capture of its data path (`IntelWireless.Capture`), off by default:
+`wifi capture on` (or `iwl.capture=on` on the kernel command line, to
+catch the join from boot) starts it, `wifi capture save [FILE]` writes
+it, by default to `FreePascalOS/logs/wifi-capture-DATE.bin` on the boot
+volume (else `/var/log`), and `wifi capture off` stops it. It needs
+root. It keeps, in a 96 KiB buffer, every RX MPDU's descriptor with the
+first 64 bytes of its frame, and the first 128 bytes of TX responses,
+compressed BA notifications, frame and BAR releases and command errors;
+when the buffer is full further packets are counted, not kept. Keys
+are not in it, but frame headers and the first bytes of data are, so
+treat a capture like a packet trace.
+
+The file: "IWLCAP01", a 32-bit version (1) and record count, then
+records of a 16-byte header (u16 record bytes, group, command, u16
+sequence, u16 packet length, u32 milliseconds since boot, u32 reserved)
+and the kept bytes. `tools/WirelessTest/WirelessTest.IntelCapture.pas`
+replays a capture through the driver's own receive checks
+(`IntelWireless.MpduChecks`, the part of iwl_mvm_rx_mpdu_mq up to the
+frame mac80211 gets) and the TX response and BA decoders; `make
+wireless-test` replays `tools/WirelessTest/captures/intel-sample.bin`,
+built from the iwlwifi layouts by `make-intel-capture-sample.py`. To
+look at a capture from a machine, call `ReplayCaptureFile` on it from
+the test. The audit of the data path against Linux is in
+[wireless-intel-audit.md](wireless-intel-audit.md).
 
 ### The programs
 
@@ -1384,7 +1418,8 @@ connected, and when the connection ends. Read them from the radio up:
   [--no-auto] [--security ...]` (asks for the password when the network
   needs one and none is stored, then follows the join), `disconnect`,
   `forget`, `networks`, `country [XX]`, `radio on|off` (rfkill),
-  `regulatory`, `stats` (the counters, see Statistics); `-i wlanN`
+  `regulatory`, `stats` (the counters, see Statistics), `capture
+  on|off|save [FILE]` (see Capturing the data path); `-i wlanN`
   chooses the adapter.
 - The Control Panel's Network page has a Wi-Fi tab
   (`ControlPanel.WirelessTab`): the radio, the networks (signal,

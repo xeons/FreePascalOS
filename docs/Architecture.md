@@ -848,6 +848,7 @@ e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
   - [The wireless service and libwireless](architecture/wireless.md#the-wireless-service-and-libwireless)
   - [The simulated radio and wifisim](architecture/wireless.md#the-simulated-radio-and-wifisim)
   - [Statistics](architecture/wireless.md#statistics)
+  - [Capturing the data path](architecture/wireless.md#capturing-the-data-path)
   - [The programs](architecture/wireless.md#the-programs)
   - [Tests](architecture/wireless.md#tests)
   - [Limits](architecture/wireless.md#limits)
@@ -1779,5 +1780,24 @@ laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel 
 
 - [How the number moves](architecture/versions.md#how-the-number-moves)
 - [Milestones](architecture/versions.md#milestones)
+
+### [Intel Wi-Fi data path audit](architecture/wireless-intel-audit.md)
+
+the Intel driver's data path and the 802.11 layer's receive checks compared line by line with Linux 7.3's iwlwifi and mac80211, with what was fixed and what is left
+
+- [Scope and method](architecture/wireless-intel-audit.md#scope-and-method)
+  - fixed ([in Scope and method](architecture/wireless-intel-audit.md#scope-and-method))
+  - different ([in Scope and method](architecture/wireless-intel-audit.md#scope-and-method))
+- [Transport: receive (pcie/gen1_2/rx.c)](architecture/wireless-intel-audit.md#transport-receive-pciegen1_2rxc)
+- [Transport: transmit (pcie/gen1_2/tx-gen2.c, tx.c)](architecture/wireless-intel-audit.md#transport-transmit-pciegen1_2tx-gen2c-txc)
+- [Receive: one MPDU (mvm/rxmq.c iwl_mvm_rx_mpdu_mq, 2095)](architecture/wireless-intel-audit.md#receive-one-mpdu-mvmrxmqc-iwl_mvm_rx_mpdu_mq-2095)
+- [Reorder buffer and block ack (rxmq.c, sta.c)](architecture/wireless-intel-audit.md#reorder-buffer-and-block-ack-rxmqc-stac)
+- [Transmit: parameters (mvm/tx.c)](architecture/wireless-intel-audit.md#transmit-parameters-mvmtxc)
+- [Transmit: status (mvm/tx.c)](architecture/wireless-intel-audit.md#transmit-status-mvmtxc)
+- [Keys (mvm/mld-key.c, mac80211.c)](architecture/wireless-intel-audit.md#keys-mvmmld-keyc-mac80211c)
+- [Notifications (mvm/ops.c handler table, 318-470; iwl_mvm_rx_mq, 1796)](architecture/wireless-intel-audit.md#notifications-mvmopsc-handler-table-318-470-iwl_mvm_rx_mq-1796)
+- [The 802.11 layer (mac80211/rx.c, wpa.c)](architecture/wireless-intel-audit.md#the-80211-layer-mac80211rxc-wpac)
+- [Totals](architecture/wireless-intel-audit.md#totals)
+- [Bugs fixed](architecture/wireless-intel-audit.md#bugs-fixed)
 
 <!-- index:end -->
