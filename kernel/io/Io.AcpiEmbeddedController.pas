@@ -56,7 +56,12 @@ uses
   Hal.PortIo,
   Io.AcpiEvents,
   Io.AcpiNamespace,
-  Debug.Output;
+  Debug.Output,
+  Debug.RepeatGate;
+
+var
+  { Written under the AML interpreter's lock. }
+  QueryLogGate: TRepeatGate;
 
 const
   MaximumQueriesPerEvent = 32;
@@ -109,6 +114,7 @@ var
   Query: Byte;
   Count: Integer;
   Ran: Boolean;
+  LeftOut: LongWord;
 begin
   LockAmlInterpreter;
   Count := 0;
@@ -119,14 +125,20 @@ begin
     { The method runs before its line is written: a message holds the
       log at HighLevel, and AML allocates and waits. }
     Ran := RunEmbeddedControllerQuery(Controller, Query);
-    DebugBeginMessage;
-    DebugWriteTag('acpi');
-    DebugWrite('embedded controller query 0x');
-    DebugWriteHex(Query, 2);
-    if not Ran then
-      DebugWrite(' (no method)');
-    DebugWriteLine('');
-    DebugEndMessage;
+    { A query the controller raises over and over (a battery's, several
+      times a second while charging) is written once a minute. }
+    if PassRepeatGate(QueryLogGate, Query, LeftOut) then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('acpi');
+      DebugWrite('embedded controller query 0x');
+      DebugWriteHex(Query, 2);
+      if not Ran then
+        DebugWrite(' (no method)');
+      DebugWriteLeftOut(LeftOut);
+      DebugWriteLine('');
+      DebugEndMessage;
+    end;
     Inc(Count);
   until Count >= MaximumQueriesPerEvent;
   UnlockAmlInterpreter;

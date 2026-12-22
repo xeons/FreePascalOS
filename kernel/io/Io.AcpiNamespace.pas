@@ -69,7 +69,8 @@ uses
   Io.Pci,
   Io.AcpiDevices,
   Io.AcpiEmbeddedController,
-  Debug.Output;
+  Debug.Output,
+  Debug.RepeatGate;
 
 const
   MappedPageCount = 16;
@@ -353,11 +354,23 @@ begin
   Result := UptimeMilliseconds * 10000;
 end;
 
+var
+  { Written under the AML interpreter's lock (Debug stores run in AML). }
+  FirmwareLogGate: TRepeatGate;
+
+{ The firmware's own Debug lines; one it repeats over and over (a
+  battery event's banner) is written once a minute. }
 procedure HostLog(Text: PChar);
+var
+  LeftOut: LongWord;
 begin
+  if not PassRepeatGate(FirmwareLogGate, RepeatGateTextKey(Text), LeftOut) then
+    Exit;
   DebugBeginMessage;
   DebugWriteTag('acpi');
-  DebugWriteLine(Text);
+  DebugWrite(Text);
+  DebugWriteLeftOut(LeftOut);
+  DebugWriteLine('');
   DebugEndMessage;
 end;
 

@@ -83,6 +83,7 @@ uses
   Kernel.IdleStates,
   Kernel.Arch.IdleStates,
   Kernel.Events,
+  Kernel.Clock,
   Kernel.SecondaryProcessors,
   Firmware.AmlNamespace,
   Firmware.AcpiThermal,
@@ -102,6 +103,11 @@ const
   AcpiPowerStackSize = 256 * 1024;
   AcpiPowerPriority = 18;
   BatteryPollMilliseconds = 10000;
+  { A battery's Notify reads it again, but not more often than this
+    (Linux's battery driver keeps a reading for a second too): a
+    controller that notifies several times a second while charging
+    costs one reading a second. }
+  BatteryNotifiedReadMilliseconds = 1000;
   MaximumZones = 8;
   DecisecondsToMilliseconds = 100;
   MaximumPendingProcessors = 8;
@@ -109,6 +115,8 @@ const
   NotifyDeviceCheck = 1;
   NotifyPerformanceChanged = $80;
   NotifyIdleStatesChanged = $81;
+  NotifyBatteryStatusChanged = $80;
+  NotifyBatteryInformationChanged = $81;
 
 var
   BatteryLock: TSpinLock;
@@ -126,6 +134,7 @@ var
   PendingProcessorCount: Integer = 0;
   PerformanceChanged: Boolean = False;
   IdleStatesChanged: Boolean = False;
+  BatteryNotified: Boolean = False;
   FirstProcessor: PAmlNode = nil;
 
 function ReadAcpiZone(Zone: PThermalZone; out MilliCelsius: LongInt): Boolean;
@@ -394,6 +403,16 @@ begin
     UseFirmwarePerformanceStates(Performance);
 end;
 
+function IsListedBattery(Node: PAmlNode): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 0 to BatteryTotal - 1 do
+    if BatteryNodes[Index] = Node then
+      Exit(True);
+end;
+
 { The Notify handler (AML running: only notes the work). }
 function NoteNotify(Node: Pointer; Value: QWord): Boolean;
 var
@@ -403,6 +422,16 @@ begin
   if FindThermalZone(Node) >= 0 then
   begin
     NotifyThermalZone(Node, Value);
+    Exit(True);
+  end;
+  if IsListedBattery(PAmlNode(Node)) then
+  begin
+    if (Value <> NotifyBatteryStatusChanged) and (Value <> NotifyBatteryInformationChanged) then
+      Exit;
+    PreviousLevel := AcquireSpinLock(PendingLock);
+    BatteryNotified := True;
+    ReleaseSpinLock(PendingLock, PreviousLevel);
+    SignalEvent(WorkArrived);
     Exit(True);
   end;
   if not IsAcpiProcessor(PAmlNode(Node)) then
@@ -497,7 +526,35 @@ begin
   until Node = nil;
 end;
 
+{ How long the thread waits: until the next poll, or, with a battery
+  notified, until a second after the last reading. }
+function BatteryWaitMilliseconds(LastReadAt, Now: QWord): QWord;
+var
+  Notified: Boolean;
+  PreviousLevel: TPriorityLevel;
+  Since: QWord;
+begin
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  Notified := BatteryNotified;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+  Since := Now - LastReadAt;
+  if Notified then
+  begin
+    if Since >= BatteryNotifiedReadMilliseconds then
+      Exit(0);
+    Exit(BatteryNotifiedReadMilliseconds - Since);
+  end;
+  if Since >= BatteryPollMilliseconds then
+    Exit(0);
+  Result := BatteryPollMilliseconds - Since;
+end;
+
 procedure RunAcpiPower(Context: Pointer);
+var
+  LastReadAt: QWord;
+  Now: QWord;
+  Wait: QWord;
+  PreviousLevel: TPriorityLevel;
 begin
   TellProcessors;
   RegisterZones;
@@ -509,13 +566,23 @@ begin
   UnlockAmlInterpreter;
   WriteWakeSources;
   ReadBatteries;
+  LastReadAt := UptimeMilliseconds;
   WriteAcpiPowerSummary;
   while True do
   begin
-    WaitForEventWithOptions(WorkArrived, BatteryPollMilliseconds, False);
+    Wait := BatteryWaitMilliseconds(LastReadAt, UptimeMilliseconds);
+    if Wait > 0 then
+      WaitForEventWithOptions(WorkArrived, Wait, False);
     DoPendingWork;
-    if BatteryTotal > 0 then
+    Now := UptimeMilliseconds;
+    if (BatteryTotal > 0) and (BatteryWaitMilliseconds(LastReadAt, Now) = 0) then
+    begin
+      PreviousLevel := AcquireSpinLock(PendingLock);
+      BatteryNotified := False;
+      ReleaseSpinLock(PendingLock, PreviousLevel);
       ReadBatteries;
+      LastReadAt := UptimeMilliseconds;
+    end;
   end;
 end;
 

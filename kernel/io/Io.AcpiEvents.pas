@@ -94,7 +94,8 @@ uses
   Io.AcpiSleep,
   Io.AcpiWake,
   Io.IdleWake,
-  Debug.Output;
+  Debug.Output,
+  Debug.RepeatGate;
 
 const
   MaximumGpes = 256;
@@ -215,11 +216,16 @@ end;
 
 { --- Notify ------------------------------------------------------------------------ }
 
+var
+  { Written under the AML interpreter's lock (Notify runs in AML). }
+  NotifyLogGate: TRepeatGate;
+
 procedure HandleNotify(Node: Pointer; Value: QWord);
 var
   Path: array[0..79] of Char;
   Index: Integer;
   Handled: Boolean;
+  LeftOut: LongWord;
 begin
   if Value = NotifyButtonPressed then
   begin
@@ -246,6 +252,10 @@ begin
     if NotifyHandlers[Index](Node, Value) then
       Handled := True;
   NodePathText(PAmlNode(Node), @Path[0], SizeOf(Path));
+  { A notification the firmware sends over and over (a battery's while
+    it charges) is written once a minute. }
+  if not PassRepeatGate(NotifyLogGate, RepeatGateTextKey(@Path[0]) xor Value, LeftOut) then
+    Exit;
   DebugBeginMessage;
   DebugWriteTag('acpi');
   if Handled then
@@ -255,6 +265,7 @@ begin
   DebugWrite(@Path[0]);
   DebugWrite(' 0x');
   DebugWriteHex(Value, 2);
+  DebugWriteLeftOut(LeftOut);
   DebugWriteLine('');
   DebugEndMessage;
 end;
