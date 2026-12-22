@@ -68,6 +68,9 @@
 #                   guest (scripts/test-libretro-cores.py, KVM)
 #   make retroarch-test  Check RetroArch's menus, a test core's video, audio,
 #                   keyboard and controller input in the graphical session (KVM)
+#   make time-sync-test  timesync (on by default) against an SNTP server on the
+#                   host, and a hardware clock in local time (QEMU's -rtc
+#                   base=localtime) read and written right (KVM)
 #   make git-test   The git, curl and openssl ports in the guest: a repository's
 #                   commands, clones over paths, file://, http(s)://, dumb http,
 #                   git:// (servers on the host) and the system's ssh (KVM)
@@ -859,6 +862,7 @@ test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interru
 	scripts/test-keyboard-layouts.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-clock-sources.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+	scripts/test-time-sync.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-session.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-virtio-gpu.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 	scripts/test-presentation.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -990,6 +994,10 @@ game-libraries-test: esp $(SYSTEM_DISK)
 # runs on the build machine, and over the system's ssh to the guest's
 # own sshd; curl and openssl themselves. Skipped when the system disk
 # has no git (no C toolchain); also run by make test.
+.PHONY: time-sync-test
+time-sync-test: esp $(SYSTEM_DISK)
+	scripts/test-time-sync.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 .PHONY: git-test
 git-test: esp $(SYSTEM_DISK)
 	scripts/test-git.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -2122,11 +2130,12 @@ date-controls-test: $(DATE_CONTROLS_TEST)
 # built-in table of Sys.ZoneFallback) builds for the host too, and is
 # checked there against every zone and link zic compiled on the build
 # machine (TIME_ZONE_SOURCE, its TZif files) from 1800 to 2037, and
-# past that against known dates.
+# past that against known dates; then a battery backed clock in local
+# time (Sys.HardwareClockZone) across daylight saving's changes.
 TIME_ZONE_TEST := build/tools/TimeZoneTest
 TIME_ZONE_TEST_SOURCES := tools/TimeZoneTest/TimeZoneTest.pas shared/Runtime.Time.pas \
 	userland/lib/system/Sys.ZoneRules.pas userland/lib/system/Sys.ZoneTransitions.pas \
-	userland/lib/system/Sys.ZoneFallback.pas
+	userland/lib/system/Sys.ZoneFallback.pas userland/lib/system/Sys.HardwareClockZone.pas
 
 $(TIME_ZONE_TEST): $(TIME_ZONE_TEST_SOURCES)
 	@mkdir -p build/tools/time-zone-test-units

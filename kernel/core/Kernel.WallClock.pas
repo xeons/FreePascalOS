@@ -35,6 +35,23 @@
   after the time is read from the battery backed clock again on resume:
   the other processors are still frozen then.)
 
+  The battery backed clock holds UTC plus HardwareClockOffset seconds:
+  0 (UTC, as Linux and macOS keep it) unless told otherwise
+  (SetHardwareClockOffset: the system settings service gives the
+  system's zone's offset when the clock keeps local time, as Windows
+  keeps it). The kernel knows no zones, so it reads the clock at start
+  as UTC. An offset can be given two ways:
+  - as the offset the reading was in (at start, and when the setting is
+    changed): while the wall clock is still the reading (ClockIsReading:
+    not set since), it moves by the old offset less the new one and the
+    battery backed clock stays as it is; once the clock was set (a time
+    server's answer, by hand), it is right and the battery backed clock
+    is written in the new offset instead;
+  - as the offset from now on (daylight saving began or ended, another
+    zone): the wall clock is right, the battery backed clock is written
+    in the new offset, so that it keeps showing local time.
+  Every write and every reading after resume uses the offset.
+
   The state is read without a lock under a sequence count (odd while it
   changes; a reader that sees it change reads again), so any level may
   read the time; changes take a spin lock, with interrupts off.
@@ -91,6 +108,29 @@ procedure AddWallClockStepRoutine(Routine: TWallClockStepRoutine);
 
 const
   MaximumWallClockStepRoutines = 4;
+
+type
+  THardwareClockOffsetChange = (
+    { Nothing changed. }
+    OffsetChangeKept,
+    { The clock was still the reading: it was moved (by the old offset
+      less the new one). }
+    OffsetChangeCorrectedReading,
+    { The clock was right: the battery backed clock was written with
+      the new offset. }
+    OffsetChangeRewroteClock);
+
+{ Sets the battery backed clock's offset from UTC (seconds; Passive
+  level). ReadingWasInIt: the battery backed clock's reading was in
+  this offset (see above), else the offset holds from now on. Moved
+  gets how far the wall clock moved, in seconds (only when the reading
+  was corrected). }
+function SetHardwareClockOffset(OffsetSeconds: Int64; ReadingWasInIt: Boolean;
+  out Moved: Int64): THardwareClockOffsetChange;
+{ The offset, whether one was given since start, and whether the wall
+  clock is still the battery backed clock's last reading (not set
+  since). }
+procedure ReadHardwareClockOffset(out OffsetSeconds: Int64; out Given, IsReading: Boolean);
 { The offset from the uptime and the gradual adjustment (its total and
   since when), consistent with each other: for the clock page. Any
   level. }
@@ -121,6 +161,12 @@ var
     (uptime nanoseconds). }
   SlewTotal: Int64 = 0;
   SlewStart: QWord = 0;
+  { The battery backed clock's reading less UTC, in seconds. }
+  HardwareClockOffset: Int64 = 0;
+  HardwareClockOffsetGiven: Boolean = False;
+  { The wall clock is the battery backed clock's last reading (at start
+    or resume) in HardwareClockOffset, and was not set since. }
+  ClockIsReading: Boolean = False;
 
 { How far a slew begun at Start has moved the clock by Now (always
   towards Total, never past it): the clock page's arithmetic, so that
@@ -179,16 +225,28 @@ begin
     StepRoutines[Index]();
 end;
 
+{ The battery backed clock set to Time (UTC), in its own offset. }
+procedure WriteHardwareClock(Time: TUnixTime);
+begin
+  WriteRealTimeClock(Time + HardwareClockOffset);
+end;
+
 procedure SetFromHardware;
 var
   PreviousLevel: TPriorityLevel;
+  Reading: TUnixTime;
   Time: TUnixTime;
 begin
-  Time := ReadRealTimeClock;
+  Reading := ReadRealTimeClock;
   BeginChange(PreviousLevel);
+  { 0: the clock could not be read; 1970 it stays. }
+  Time := Reading;
+  if Reading <> 0 then
+    Time := Reading - HardwareClockOffset;
   BaseOffset := Time * NanosecondsPerSecond - Int64(ClockNanoseconds);
   SlewTotal := 0;
   SlewStart := ClockNanoseconds;
+  ClockIsReading := Reading <> 0;
   EndChange(PreviousLevel);
 end;
 
@@ -264,8 +322,9 @@ begin
   BaseOffset := Time * NanosecondsPerSecond - Int64(ClockNanoseconds);
   SlewTotal := 0;
   SlewStart := ClockNanoseconds;
+  ClockIsReading := False;
   EndChange(PreviousLevel);
-  WriteRealTimeClock(Time);
+  WriteHardwareClock(Time);
   CallStepRoutines;
 end;
 
@@ -296,6 +355,9 @@ begin
     EndChange(PreviousLevel);
     Exit;
   end;
+  { Moving the clock by nothing (the self tests) leaves it the reading. }
+  if OffsetNanoseconds <> 0 then
+    ClockIsReading := False;
   if Gradually then
     SlewTotal := OffsetNanoseconds
   else
@@ -308,9 +370,54 @@ begin
   EndChange(PreviousLevel);
   if not Gradually then
   begin
-    WriteRealTimeClock(WallClockSeconds);
+    WriteHardwareClock(WallClockSeconds);
     CallStepRoutines;
   end;
+end;
+
+function SetHardwareClockOffset(OffsetSeconds: Int64; ReadingWasInIt: Boolean;
+  out Moved: Int64): THardwareClockOffsetChange;
+var
+  PreviousLevel: TPriorityLevel;
+  Previous: Int64;
+begin
+  Moved := 0;
+  BeginChange(PreviousLevel);
+  Previous := HardwareClockOffset;
+  HardwareClockOffset := OffsetSeconds;
+  HardwareClockOffsetGiven := True;
+  if OffsetSeconds = Previous then
+    Result := OffsetChangeKept
+  else if ReadingWasInIt and ClockIsReading then
+  begin
+    { The reading was in another offset than it was taken in: what the
+      battery backed clock holds stays right, the wall clock moves. No
+      slew is under way (nothing set the clock since the reading). }
+    Moved := Previous - OffsetSeconds;
+    BaseOffset := BaseOffset + Moved * NanosecondsPerSecond;
+    SlewStart := ClockNanoseconds;
+    Result := OffsetChangeCorrectedReading;
+  end
+  else
+    Result := OffsetChangeRewroteClock;
+  EndChange(PreviousLevel);
+  case Result of
+    OffsetChangeCorrectedReading:
+      CallStepRoutines;
+    OffsetChangeRewroteClock:
+      WriteHardwareClock(WallClockSeconds);
+  end;
+end;
+
+procedure ReadHardwareClockOffset(out OffsetSeconds: Int64; out Given, IsReading: Boolean);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Lock);
+  OffsetSeconds := HardwareClockOffset;
+  Given := HardwareClockOffsetGiven;
+  IsReading := ClockIsReading;
+  ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
 function WallClockAdjustmentRemaining: Int64;

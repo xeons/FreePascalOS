@@ -277,6 +277,24 @@ Part of the architecture notes; the index of every section is in
   read again on resume, with the other processors still frozen): the
   timer descriptors' absolute real time timers work out their
   deadlines again or are canceled (`TimerCancelOnSet`).
+- **The battery backed clock's offset** (`CallHardwareClockOffset`):
+  the battery backed clock holds UTC plus an offset, 0 unless the
+  system settings service says it keeps local time (see "The hardware
+  clock in local time" in [services-settings.md](services-settings.md)).
+  The kernel knows no zones: it reads the clock at start as UTC, and
+  every write (a step, setting the time) and every reading on resume
+  adds the offset. `HardwareClockReinterpret` gives the offset the
+  reading was in: while the wall clock is still the last reading (not
+  set since: `HardwareClockIsReading`) it moves by the old offset less
+  the new one, a step with the step routines called and a line in the
+  kernel log (`[clock] the battery backed clock's reading is in
+  UTC-21600 s: stepped the wall clock by 21600 s`); once the clock was
+  set, the battery backed clock is written in the new offset instead.
+  `HardwareClockSet` gives the offset from now on (daylight saving
+  began or ended, another zone): the battery backed clock is written
+  in it. `HardwareClockQuery` reads it (anyone); the others are
+  root's, within a day either way. On AArch64 the PL031, or the
+  firmware's time at start, is read and written the same way.
 
 ## Power, idle states and temperature
 

@@ -1607,8 +1607,24 @@ const
     TAbiFirmwareVariableRequest, Abi.FirmwareVariables.inc). Root only. }
   CallFirmwareVariable = 331;
   { 332: CallLoadKeyboardLayout (Abi.KeyboardLayouts.inc). }
+  { (Operation, OffsetSeconds, StateAddress): the battery backed clock's
+    offset from UTC, in seconds (0: it keeps UTC; a zone's offset when
+    it keeps local time, as Windows keeps it), within
+    -HardwareClockMaximumOffset..HardwareClockMaximumOffset
+    (ErrorInvalidArgument). HardwareClockQuery (anyone) changes
+    nothing. The others are root's (ErrorNotPermitted):
+    HardwareClockReinterpret gives the offset the battery backed
+    clock's reading was in: while the wall clock is still that reading
+    (taken at start as UTC, or with the offset given before; not set
+    since) it moves by the old offset less the new one, else the
+    battery backed clock is written in the new one. HardwareClockSet
+    gives the offset from now on (daylight saving began or ended):
+    the battery backed clock is written in it. If StateAddress is not
+    0, the TAbiHardwareClockState there gets the state after the
+    call. }
+  CallHardwareClockOffset = 333;
 
-  CallCount = 333;
+  CallCount = 334;
 
   { CallSetProcessThreadQos, CallSetProcessThreadScheduling: every
     thread of the process. }
@@ -1794,6 +1810,23 @@ const
   { CallAdjustWallClock flags. }
   AdjustGradually = $01;
   AdjustQueryOnly = $02;
+
+  { CallHardwareClockOffset operations. }
+  HardwareClockQuery = 0;
+  HardwareClockSet = 1;
+  HardwareClockReinterpret = 2;
+  HardwareClockMaximumOffset = 86400;
+  { TAbiHardwareClockState.Flags. }
+  { An offset was given since start (else 0 is assumed). }
+  HardwareClockOffsetGiven = $01;
+  { The wall clock is still the battery backed clock's last reading
+    (at start or resume), not set since: HardwareClockReinterpret moves
+    it. }
+  HardwareClockIsReading = $02;
+  { This call moved the wall clock (MovedSeconds). }
+  HardwareClockReadingCorrected = $04;
+  { This call wrote the battery backed clock with the new offset. }
+  HardwareClockRewritten = $08;
 
   { Power information. }
   AbiIdleStateCapacity = 8;
@@ -3250,6 +3283,18 @@ type
     Reserved: LongWord;
   end;
   PAbiPreciseTime = ^TAbiPreciseTime;
+
+  { CallHardwareClockOffset's state. }
+  TAbiHardwareClockState = record
+    { The battery backed clock's reading less UTC. }
+    OffsetSeconds: Int64;
+    { How far this call moved the wall clock (HardwareClockReadingCorrected). }
+    MovedSeconds: Int64;
+    { HardwareClock* flags. }
+    Flags: LongWord;
+    Reserved: LongWord;
+  end;
+  PAbiHardwareClockState = ^TAbiHardwareClockState;
 
   { The clock page (AuxiliaryClockPage): the parameters of the kernel's
     clock, read without a lock. Sequence is odd while the kernel changes

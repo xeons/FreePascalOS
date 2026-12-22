@@ -29,7 +29,13 @@
   of the same data (ZONEINFO-DIRECTORY/NAME, a TZif file). Then checks
   moments past the table (the rules that run on for ever), finding
   changes forwards and backwards, local times that come twice or never,
-  and the built-in fallback table. Every failure prints a line; the
+  and the built-in fallback table. Both the database and the fallback
+  table then check a battery backed clock that keeps local time
+  (Sys.HardwareClockZone): its offset from a reading and at a moment,
+  a reading taken at start corrected once the offset is known, readings
+  turned back into moments across daylight saving's changes (the hour
+  that comes twice read as the first) in Chicago, Sydney (the southern
+  hemisphere's summer) and Tokyo (no daylight saving). Every failure prints a line; the
   exit code is 1 if any check failed.
 
   This is a host tool, built with the normal Free Pascal runtime library.
@@ -45,7 +51,8 @@ uses
   Runtime.Time,
   Sys.ZoneRules,
   Sys.ZoneTransitions,
-  Sys.ZoneFallback;
+  Sys.ZoneFallback,
+  Sys.HardwareClockZone;
 
 const
   { 1800-01-01 and 2038-01-01. }
@@ -303,6 +310,96 @@ begin
   end;
 end;
 
+{ A clock in Name's local time, as the system settings service and the
+  kernel use it. Standard and Daylight are the zone's offsets in
+  winter and summer of 2026 (northern hemisphere's months); the changes
+  are the moments (UTC) daylight saving begins and ends in 2026, or 0
+  for a zone without. }
+procedure CheckHardwareClockZone(Database: TZoneDatabase; const Name: string; January, July: LongInt;
+  FirstChange, SecondChange: Int64);
+var
+  Index: Integer;
+  Zone: TCompiledZone;
+  Truth, Reading, Wall, Moved, At, Time: Int64;
+  Wanted: LongInt;
+  Mismatches: Integer;
+  Expected: Int64;
+begin
+  Index := FindZone(Database, Name);
+  Check(Index >= 0, Name + ' is known (hardware clock)');
+  if Index < 0 then
+    Exit;
+  Zone := TCompiledZone.Create(Database, Index);
+  try
+    Check(HardwareClockOffsetOfReading(Zone, Moment(2026, 1, 15, 12, 0)) = January,
+      Name + ': a January reading''s offset');
+    Check(HardwareClockOffsetOfReading(Zone, Moment(2026, 7, 15, 12, 0)) = July, Name + ': a July reading''s offset');
+    Check(HardwareClockOffsetAt(Zone, Moment(2026, 1, 15, 12, 0)) = January, Name + ': the offset in January');
+    Check(HardwareClockOffsetAt(Zone, Moment(2026, 7, 15, 12, 0)) = July, Name + ': the offset in July');
+    { Start: the kernel took the reading for UTC (offset 0); the offset
+      given moves the clock by 0 less it, onto the truth. }
+    Truth := Moment(2026, 12, 21, 18, 0);
+    Reading := HardwareClockReadingAt(Zone, Truth);
+    Wall := Reading;
+    Wanted := WantedHardwareClockOffset(Zone, True, True, Wall, 0);
+    Moved := 0 - Wanted;
+    Check(Wall + Moved = Truth, Format('%s: the start''s reading corrected (%d, wanted %d)', [Name, Wall + Moved, Truth]));
+    Truth := Moment(2026, 7, 4, 9, 30);
+    Wall := HardwareClockReadingAt(Zone, Truth);
+    Check(Wall - WantedHardwareClockOffset(Zone, True, True, Wall, 0) = Truth, Name + ': a summer start corrected');
+    { A clock already right (or the zone's offset changing): the zone's
+      offset now; keeping UTC: 0. }
+    Check(WantedHardwareClockOffset(Zone, True, False, Truth, 0) = July, Name + ': the offset once the clock is right');
+    Check(WantedHardwareClockOffset(Zone, False, True, Truth, 0) = 0, Name + ': a clock that keeps UTC');
+    { A reading taken with an offset already given (resume, the setting
+      changed back and forth). }
+    Check(WantedHardwareClockOffset(Zone, True, True, Truth, July) = July, Name + ': a reading with its offset');
+    { Every half hour of 2026: a reading turns back into its moment,
+      but in the hour that comes twice the second time reads as the
+      first (an hour early) - a clock in local time cannot tell. }
+    Mismatches := 0;
+    Time := Moment(2026, 1, 1, 0, 15);
+    while Time < Moment(2027, 1, 1, 0, 0) do
+    begin
+      Expected := Time;
+      if (SecondChange <> 0) and (Time >= SecondChange) and (Time < SecondChange + 3600) and (January < July) then
+        Expected := Time - 3600;
+      if (FirstChange <> 0) and (Time >= FirstChange) and (Time < FirstChange + 3600) and (January > July) then
+        Expected := Time - 3600;
+      if MomentOfHardwareClockReading(Zone, HardwareClockReadingAt(Zone, Time)) <> Expected then
+        Inc(Mismatches);
+      Time := Time + 1800;
+    end;
+    Check(Mismatches = 0, Format('%s: %d readings of 2026 turned back wrong', [Name, Mismatches]));
+    if FirstChange = 0 then
+      Check(not NextHardwareClockOffsetChange(Zone, Moment(2026, 1, 1, 0, 0), At) or (At > Moment(2027, 1, 1, 0, 0)),
+        Name + ': no change in 2026')
+    else
+    begin
+      Check(NextHardwareClockOffsetChange(Zone, Moment(2026, 1, 1, 0, 0), At) and (At = FirstChange),
+        Format('%s: the first change of 2026 (%d, wanted %d)', [Name, At, FirstChange]));
+      Check(NextHardwareClockOffsetChange(Zone, FirstChange, At) and (At = SecondChange),
+        Format('%s: the second change of 2026 (%d, wanted %d)', [Name, At, SecondChange]));
+    end;
+  finally
+    Zone.Free;
+  end;
+  Check(HardwareClockOffsetOfReading(nil, Moment(2026, 7, 1, 0, 0)) = 0, 'UTC: a reading''s offset');
+end;
+
+procedure CheckHardwareClock(Database: TZoneDatabase);
+begin
+  { Chicago: CDT from 2026-03-08 02:00 CST (08:00 UTC) to 2026-11-01
+    02:00 CDT (07:00 UTC). The skipped hour reads as standard time. }
+  CheckHardwareClockZone(Database, 'America/Chicago', -21600, -18000, Moment(2026, 3, 8, 8, 0),
+    Moment(2026, 11, 1, 7, 0));
+  { Sydney: AEDT until 2026-04-05 03:00 (04-04 16:00 UTC), again from
+    2026-10-04 02:00 AEST (10-03 16:00 UTC). }
+  CheckHardwareClockZone(Database, 'Australia/Sydney', 39600, 36000, Moment(2026, 4, 4, 16, 0),
+    Moment(2026, 10, 3, 16, 0));
+  CheckHardwareClockZone(Database, 'Asia/Tokyo', 32400, 32400, 0, 0);
+end;
+
 procedure CheckFallback;
 var
   Database: TZoneDatabase;
@@ -319,6 +416,7 @@ begin
     CheckState(Database, 'Pacific/Auckland', Moment(2026, 7, 1, 12, 0), 43200, 'NZST');
     CheckState(Database, 'UTC', Moment(2026, 7, 1, 12, 0), 0, 'UTC');
     CheckState(Database, 'Asia/Kolkata', Moment(2026, 7, 1, 12, 0), 19800, 'IST');
+    CheckHardwareClock(Database);
   finally
     Database.Free;
   end;
@@ -375,6 +473,7 @@ begin
     CheckState(Database, 'Europe/Dublin', Moment(2100, 1, 15, 0, 0), 0, 'GMT');
     CheckState(Database, 'Europe/Dublin', Moment(2100, 7, 15, 0, 0), 3600, 'IST');
     CheckChanges(Database);
+    CheckHardwareClock(Database);
     WriteLn('compared ', Compared, ' zones and links (tzdata ', Database.Version, ')');
   finally
     Database.Free;

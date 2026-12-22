@@ -49,7 +49,8 @@ unit Sys.TimeZones;
 interface
 
 uses
-  Runtime.Time;
+  Runtime.Time,
+  Sys.ZoneTransitions;
 
 type
   PTimeZone = ^TTimeZone;
@@ -102,6 +103,9 @@ function ZoneLocalTimeToUnixTime(Zone: PTimeZone; Year, Month, Day, Hour, Minute
 function NextZoneOffsetChange(Zone: PTimeZone; Time: TUnixTime; out At: TUnixTime): Boolean;
 { The last change of the zone's UTC offset before Time (strictly). }
 function PreviousZoneOffsetChange(Zone: PTimeZone; Time: TUnixTime; out At: TUnixTime): Boolean;
+{ The zone's rules (Sys.ZoneTransitions), kept for the life of the
+  process; nil for UTC and a zone that cannot be read. }
+function ZoneRulesOf(Zone: PTimeZone): TCompiledZone;
 
 implementation
 
@@ -111,7 +115,6 @@ uses
   Sys.Locks,
   Sys.Environment,
   Sys.ZoneRules,
-  Sys.ZoneTransitions,
   Sys.ZoneFallback;
 
 const
@@ -530,6 +533,11 @@ begin
   At := 0;
   Compiled := CompiledZoneOf(Zone);
   Result := (Compiled <> nil) and Compiled.PreviousOffsetChange(Time, At);
+end;
+
+function ZoneRulesOf(Zone: PTimeZone): TCompiledZone;
+begin
+  Result := CompiledZoneOf(Zone);
 end;
 
 end.

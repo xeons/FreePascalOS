@@ -1,10 +1,12 @@
 # Keeps the wall clock to time servers over SNTP once the network is up
 # (/bin/timesync): the first answer steps the clock, later ones slew it.
-# Off by default: with TimeSync/Enabled = false in
+# On by default; with TimeSync/Enabled = false in
 # /etc/settings/TimeSync.settings it ends at once and stays stopped.
+# It needs the system settings service, which gives the kernel the
+# battery backed clock's offset (local time or UTC) first.
 description   = Clock synchronization (SNTP)
 program       = /bin/timesync
-needs         = network
+needs         = network systemsettings
 modes         = text graphical
 restart       = on-failure
 restart-limit = 3

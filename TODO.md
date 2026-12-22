@@ -185,7 +185,7 @@ how the existing pieces fit together.
       hardware), PSCI CPU_SUSPEND standby states from the device tree
 - [x] Nanosecond wall clock (CallGetPreciseTime), stepped or slewed
       (CallAdjustWallClock); invariant TSC check, kvmclock under KVM
-- [x] SNTP client service (timesync, off by default)
+- [x] SNTP client service (timesync, on by default; a hardware clock in local time for dual boot)
 - [x] Dynamic tick for busy processors (no tick while one thread runs
       alone on a processor: a residual tick a second; a thread queued
       there, a switch or an alert brings it back; dynamictick=off;

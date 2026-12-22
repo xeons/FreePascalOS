@@ -25,7 +25,9 @@
   settings into the file the network service applies
   (SystemSettings.Network), the processors and the scheduler through the
   kernel (SystemSettings.Processors), a laptop's backlight, charge
-  limit, lid and fans through the kernel (SystemSettings.Platform). What is to last is kept in the system's
+  limit, lid and fans through the kernel (SystemSettings.Platform), time
+  synchronization and the battery backed clock's offset
+  (SystemSettings.Clock). What is to last is kept in the system's
   settings (SystemSettings.Remembered).
 }
 unit SystemSettings.Requests;
@@ -54,6 +56,7 @@ uses
   SystemSettings.Network,
   SystemSettings.Processors,
   SystemSettings.Platform,
+  SystemSettings.Clock,
   SystemSettings.Report;
 
 function TextOf(const Field: array of Char): string;
@@ -70,7 +73,11 @@ begin
   if Result = ErrorNone then
     Result := RememberTimeZone(Name);
   if Result = ErrorNone then
+  begin
     Say('time zone set to ' + Name);
+    { A battery backed clock in local time follows the new zone. }
+    FollowHardwareClock;
+  end;
 end;
 
 function SetClock(const Request: TSystemSettingsRequest): LongInt;
@@ -247,6 +254,8 @@ begin
     SystemRequestSetAutoBrightness: Result := SetAutoBrightnessRequest(Request);
     SystemRequestSetUsb4Policy: Result := SetUsb4PolicyRequest(Request);
     SystemRequestApproveUsb4Device: Result := ApproveUsb4DeviceRequest(Request);
+    SystemRequestSetTimeSync: Result := SetTimeSyncRequest(Request);
+    SystemRequestSetHardwareClockLocalTime: Result := SetHardwareClockLocalTimeRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

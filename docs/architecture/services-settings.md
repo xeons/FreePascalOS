@@ -24,7 +24,7 @@ reads the boot mode from the kernel's command line (`CallGetKernelOptions`,
 | `systemsettings` | text, graphical | the system settings service: the machine's remembered settings at start, root's changes for the users who may |
 | `network` | text, graphical | the network service: the interfaces' addresses (static or DHCP), routes, DNS servers and host name, kept as Network.settings says (see "Networking") |
 | `sshd` | text, graphical | the SSH server on port 22 (see "The SSH server") |
-| `timesync` | text, graphical | the SNTP client, off by default (see "Time synchronization"; needs `network`) |
+| `timesync` | text, graphical | the SNTP client, on by default (see "Time synchronization"; needs `network` and `systemsettings`) |
 | `hwreport` | report | `hwreport --power-off` on the console: the hardware report onto the boot volume, then power off |
 
 **Service definitions** are `/etc/services/NAME.service` (installed from
@@ -253,10 +253,17 @@ it and the desktop and its clock are back. The input test checks that
 ## Time synchronization
 
 `timesync` (units in `userland/system/timesync`, the `timesync` service, which
-needs `network`) keeps the wall clock to time servers over SNTP (RFC
-4330). It is off by default: with `TimeSync/Enabled` false in
-`/etc/settings/TimeSync.settings` it logs so and ends (it stays
-stopped). Otherwise it asks the servers of `TimeSync/Servers`
+needs `network` and `systemsettings`, so the battery backed clock's
+offset is known before it steps the clock) keeps the wall clock to
+time servers over SNTP (RFC 4330). It is on by default, as on other
+systems: a clock left to the battery backed clock drifts, or reads
+hours wrong when that clock keeps local time, and TLS then takes
+certificates and stapled OCSP answers for not yet valid or expired.
+With `TimeSync/Enabled` false in `/etc/settings/TimeSync.settings` it
+logs so and ends (it stays stopped); the Control Panel's Date and Time
+page ("Set the time automatically") and `timezone --sync on|off` set
+it through the system settings service, which starts or stops the
+service at once (`SystemRequestSetTimeSync`). Otherwise it asks the servers of `TimeSync/Servers`
 (`["pool.ntp.org"]`: names, addresses or `host:port`) in turn, four
 requests each (`TimeSync.Exchange`: UDP to port 123, each timed with
 the nanosecond wall clock), and believes the answer with the shortest
@@ -269,10 +276,24 @@ later ones slew it unless they are beyond
 (`TimeSync.Corrections`). It polls every `MinimumPollSeconds` (64) at
 first, doubling up to `MaximumPollSeconds` (1024) while no step is
 needed; until the first answer a failed poll is tried again after 2 s,
-then twice as long each time, since the network may still be getting
-its address. The settings are read again before every poll. Its log
-is `/var/log/timesync.log`; `timesync --once [SERVER] [--dry-run]` polls
-once by hand. `make sntp-test` (`tools/SntpTest`) checks the packets and
+then twice as long each time up to `MinimumPollSeconds`, since the
+network may still be getting its address. Nothing waits for it: the
+service manager starts it once the network service is ready, and the
+boot, the session and every other service go on without it; without
+a network, DNS or an answering server it only keeps asking, quietly.
+The settings are read again before every poll. Its log
+is `/var/log/timesync.log`: the first answer (offset, delay, stratum),
+each step with its size (seconds from a second on: `stepped the clock
+by 21600.012 s`; the kernel's log has its own line) and each slew; a
+server that cannot be asked is said once (`no answer from ...`, `...:
+not found`), not again at every poll until it answers (`answering
+again`) or fails another way. `timesync --once [SERVER] [--dry-run]` polls
+once by hand. A step moves only the wall clock: sleeps, timeouts and
+the uptime run on the uptime clock and do not jump; timers due at a
+date (timer descriptors, POSIX timers on the real time clock) are
+worked out again by the kernel's step routines; file times, log
+records and TLS checks read the wall clock and simply see the right
+time from then on. `make sntp-test` (`tools/SntpTest`) checks the packets and
 corrections on the host and asks a small SNTP server
 (`sntp-server.py` on 127.0.0.1, its clock 1234.5 s ahead, and a second
 port that answers with a kiss of death) over UDP.
@@ -341,13 +362,62 @@ time is local unless it ends in UTC or Z).
 writes the battery backed clock (`WriteRealTimeClock`: the clock held
 still with status register B's SET bit while its registers are
 written, in its own BCD or binary, 12 or 24 hour format), which holds
-UTC. `date -s DATE` and the Control Panel ask the system settings
+UTC unless it keeps local time (below). `date -s DATE` and the Control Panel ask the system settings
 service for it. `timezone` prints the system's zone, `-l` lists the
 database with each zone's offset now. coretest checks offsets and
 abbreviations on both sides of each rule's changes (Berlin, New York,
 Sydney both ways, Auckland), half and quarter hour zones, a local time
 read back, the system's zone used by `date`, `touch` and `ls -l`,
 refusals for a wrong password, and the clock set by root.
+
+**The hardware clock in local time.** Linux and macOS keep the battery
+backed clock in UTC, as FreePascalOS does by default; Windows keeps it
+in local time, so on a machine that starts Windows too the clock read
+as UTC is off by the zone's offset (6 hours in Chicago's winter). The
+system's setting `Time/HardwareClockLocalTime` (false by default) says
+the clock keeps the system zone's local time: the Control Panel's
+Date and Time page ("The hardware clock keeps local time (for dual
+boot with Windows)") and `timezone --hardware-clock local|utc` set it
+through the system settings service (`SystemRequestSetHardwareClockLocalTime`,
+administrators); `timezone --clock` shows it and time synchronization.
+The installer leaves it off and does not look for Windows on the disk:
+a machine that starts Windows too gets it in the Control Panel.
+
+The design: the kernel keeps only the clock's offset from UTC in
+seconds (`CallHardwareClockOffset`, see the wall clock in
+[clock-power-processors.md](clock-power-processors.md)) and adds it to
+every write and every reading on resume; the zones' rules stay in
+userland, where the database is. The kernel reads the clock at start as
+UTC; when the setting is on, the first service manager, right after
+the mounts and before it starts any service (`Services.Clock`), gives
+it the offset the reading was in (`Sys.HardwareClock`,
+`Sys.HardwareClockZone`): the reading turned from local time into the
+moment it shows in the kept zone (in the hour that comes twice when
+clocks go back, the first; a clock in local time cannot tell them
+apart), and the kernel moves the wall clock by the difference, once,
+before the log service, the network or the console read it. With the
+setting off nothing is read, not even the zone database. The system
+settings service does it again at its start in any case
+(`SystemSettings.Clock`: it finds the offset given, or gives 0), before
+timesync, which needs it. Changing the setting gives the offset the same way:
+while the clock is still the reading it moves; once it was set (by
+timesync or by hand) it is right, and the battery backed clock is
+written in the new offset instead. The service then keeps the offset
+current: it wakes at the zone's next change of offset (and at least
+hourly, as its waits do not count time asleep) and when the zone
+changes, and gives the new offset from then on (`HardwareClockSet`),
+which the kernel writes into the battery backed clock, as Windows
+rewrites it when daylight saving begins or ends. A step by timesync,
+`date -s` and the Control Panel write local time too, never UTC. `make
+time-zone-test` checks the offsets from readings and moments, a start's
+reading corrected and every half hour of a year read back in Chicago,
+Sydney and Tokyo; `make time-sync-test` (`scripts/test-time-sync.py`)
+boots with QEMU's clock in UTC and in local time (`-rtc base=utc`,
+`base=localtime`) and checks the clock with the setting off and on,
+across restarts, a step by timesync (an SNTP server of the script's on
+the build machine, 3000 s ahead) written in local time, a server that
+never answers said once in timesync's log, and that the boot waits for
+none of it.
 
 ## Settings
 

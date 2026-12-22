@@ -32,6 +32,9 @@
   time since the kernel started. Setting it then changes nothing kept:
   the network time (or the user) sets the system's time again after the
   next start.
+
+  Either way the time here is the clock's own: Kernel.WallClock adds its
+  offset from UTC (0 unless set to keep local time).
 }
 unit Hal.RealTimeClock;
 

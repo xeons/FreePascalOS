@@ -19,7 +19,7 @@
 {
   System calls for the clock and the time zone (CallSetWallClock,
   CallGetTimeZone, CallSetTimeZone, CallGetPreciseTime,
-  CallAdjustWallClock).
+  CallAdjustWallClock, CallHardwareClockOffset).
 
   The wall clock is the kernel's (Kernel.Clock); setting it writes the
   battery backed clock too, so the time survives a restart. The time
@@ -30,6 +30,11 @@
   lets every program find it with one call and no file to parse, and a
   change reaches every program at once. Both changes are root's: the
   system settings service makes them for users who may.
+
+  For the same reason the kernel does not work out the battery backed
+  clock's offset from UTC when it keeps local time: the system settings
+  service gives it (CallHardwareClockOffset) from the zone's rules at
+  start and at each change of the zone's offset (Kernel.WallClock).
 }
 unit Processes.ClockCalls;
 
@@ -42,12 +47,14 @@ function PerformGetTimeZone(BufferAddress, Capacity: QWord): Int64;
 function PerformSetTimeZone(NameAddress: QWord): Int64;
 function PerformGetPreciseTime(Which, TimeAddress: QWord): Int64;
 function PerformAdjustWallClock(OffsetNanoseconds: Int64; Flags, RemainingAddress: QWord): Int64;
+function PerformHardwareClockOffset(Operation: QWord; OffsetSeconds: Int64; StateAddress: QWord): Int64;
 
 implementation
 
 uses
   Abi.SystemCalls,
   Runtime.Text,
+  Runtime.Memory,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Clock,
@@ -199,6 +206,76 @@ begin
     Remaining := WallClockAdjustmentRemaining;
     Result := -Int64(CopyToUser(RemainingAddress, @Remaining, SizeOf(Remaining)));
   end;
+end;
+
+function Magnitude(Value: Int64): QWord;
+begin
+  if Value < 0 then
+    Result := QWord(-Value)
+  else
+    Result := QWord(Value);
+end;
+
+{ A line in the kernel log when the battery backed clock's reading was
+  taken again in another offset: the clock stepped by hours. }
+procedure ReportCorrectedReading(MovedSeconds, OffsetSeconds: Int64);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('clock');
+  DebugWrite('the battery backed clock''s reading is in UTC');
+  if OffsetSeconds < 0 then
+    DebugWrite('-')
+  else
+    DebugWrite('+');
+  DebugWriteDecimal(Magnitude(OffsetSeconds));
+  DebugWrite(' s: stepped the wall clock by ');
+  if MovedSeconds < 0 then
+    DebugWrite('-');
+  DebugWriteDecimal(Magnitude(MovedSeconds));
+  DebugWrite(' s (process ');
+  DebugWriteDecimal(CurrentProcess^.ProcessId);
+  DebugWriteLine(')');
+  DebugEndMessage;
+end;
+
+function PerformHardwareClockOffset(Operation: QWord; OffsetSeconds: Int64; StateAddress: QWord): Int64;
+var
+  State: TAbiHardwareClockState;
+  Given: Boolean;
+  IsReading: Boolean;
+  Change: THardwareClockOffsetChange;
+begin
+  ZeroMemory(@State, SizeOf(State));
+  case Operation of
+    HardwareClockQuery: ;
+    HardwareClockSet, HardwareClockReinterpret:
+      begin
+        if not CallerIsRoot then
+          Exit(Failure(ErrorNotPermitted));
+        if (OffsetSeconds < -HardwareClockMaximumOffset) or (OffsetSeconds > HardwareClockMaximumOffset) then
+          Exit(Failure(ErrorInvalidArgument));
+        Change := SetHardwareClockOffset(OffsetSeconds, Operation = HardwareClockReinterpret, State.MovedSeconds);
+        case Change of
+          OffsetChangeCorrectedReading:
+            begin
+              State.Flags := State.Flags or HardwareClockReadingCorrected;
+              ReportCorrectedReading(State.MovedSeconds, OffsetSeconds);
+            end;
+          OffsetChangeRewroteClock:
+            State.Flags := State.Flags or HardwareClockRewritten;
+        end;
+      end;
+  else
+    Exit(Failure(ErrorInvalidArgument));
+  end;
+  ReadHardwareClockOffset(State.OffsetSeconds, Given, IsReading);
+  if Given then
+    State.Flags := State.Flags or HardwareClockOffsetGiven;
+  if IsReading then
+    State.Flags := State.Flags or HardwareClockIsReading;
+  Result := 0;
+  if StateAddress <> 0 then
+    Result := -Int64(CopyToUser(StateAddress, @State, SizeOf(State)));
 end;
 
 end.

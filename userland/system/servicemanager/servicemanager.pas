@@ -58,7 +58,8 @@
   files), Services.Catalog (the table, needs and order), Services.Launch
   (starting a program), Services.Supervisor (states, restarts,
   readiness), Services.Shutdown (stopping in order), Services.Control
-  (the port), Services.Logs and Services.Manager (the loop).
+  (the port), Services.Logs, Services.Clock (a battery backed clock in
+  local time, put right first) and Services.Manager (the loop).
 }
 program servicemanager;
 
@@ -81,6 +82,7 @@ uses
   Services.Launch,
   Services.Logs,
   Services.Mounts,
+  Services.Clock,
   Services.Manager;
 
 const
@@ -255,7 +257,12 @@ begin
   ShutdownEvent := WatchForShutdown;
   { The first manager mounts what /etc/fstab says before any service. }
   if ShutdownEvent <> NoHandle then
+  begin
     MountFileSystems;
+    { A battery backed clock in local time put right before any
+      service reads the clock. }
+    ApplyLocalHardwareClock;
+  end;
   Say('boot mode ' + BootMode + ', ' + IntToStr(Length(ServiceTable)) + ' services in ' + ServiceDirectory);
   RunServices(BootMode, ShutdownEvent);
   Halt(0);

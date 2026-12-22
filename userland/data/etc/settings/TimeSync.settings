@@ -4,8 +4,10 @@
 # (0.05 % fast or slow) after that, unless an offset is beyond
 # StepThresholdMilliseconds. Polls every MinimumPollSeconds at first,
 # up to MaximumPollSeconds once the clock holds. The file is read again
-# before every poll; "service restart timesync" applies Enabled at once.
-Enabled = false
+# before every poll; "service restart timesync" applies Enabled at once
+# (the Control Panel's Date and Time page and "timezone --sync on|off"
+# do it for you). On by default, as other systems keep their clocks.
+Enabled = true
 Servers = ["pool.ntp.org"]
 StepThresholdMilliseconds = 128
 MinimumPollSeconds = 64
