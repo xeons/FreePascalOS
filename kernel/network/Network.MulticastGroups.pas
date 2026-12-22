@@ -29,12 +29,26 @@
   reported. IPv6 and IPv4 take datagrams for the groups joined on the
   arrival interface (lo takes every group).
 
+  Each IPv6 address of an interface (link-local, SLAAC, temporary,
+  DHCPv6, manual; tentative ones too, RFC 4862 5.4.2) listens to its
+  solicited-node group, ff02::1:ffXX:XXXX of its last 24 bits (RFC
+  4861 7.2.1), as Linux's addrconf does (addrconf_join_solict first in
+  addrconf_dad_begin, addrconf_leave_solict at RTM_DELADDR and in
+  addrconf_ifdown): adding the
+  address reports the interface's groups by MLD and sets the driver's
+  filter again, removing the last address of a group reports that it is
+  gone (unless a program joined it too). Without that the router's
+  solicitations for the address never get past a Wi-Fi adapter's
+  multicast filter and it cannot answer anything sent from it.
+
   The Ethernet addresses of the interface's groups (IPv6's 33:33 ones,
   its own solicited-node and all-nodes groups included, and IPv4's
   01:00:5e ones) are handed to the driver's multicast filter when it
   has one (TNetworkDriverRoutines.SetMulticastFilter); a driver without
   one takes all multicast, and Ethernet input lets every IP multicast
-  frame through to IP, which filters by group. Under the network lock.
+  frame through to IP, which filters by group. Each time is counted on
+  the interface (Neighbors.FilterUpdates, with the addresses of the last
+  one). Under the network lock.
 }
 unit Network.MulticastGroups;
 
@@ -79,6 +93,12 @@ function Ipv4MulticastEthernetAddress(Group: TIpv4Address): TEthernetAddress;
 { The groups of the interface changed (also its addresses): the
   driver's filter is set again. }
 procedure UpdateMulticastFilter(NetworkInterface: PNetworkInterface);
+{ An IPv6 address was added to the interface: it listens to the
+  address's solicited-node group (MLD reports, the driver's filter). }
+procedure JoinSolicitedNodeGroup(NetworkInterface: PNetworkInterface; constref Address: TIpv6Address);
+{ An IPv6 address was removed: its solicited-node group is left if no
+  other address or program still listens to it. }
+procedure LeaveSolicitedNodeGroup(NetworkInterface: PNetworkInterface; constref Address: TIpv6Address);
 { On the network thread: reports still to repeat. }
 procedure RunMulticastTimers(Now: QWord);
 
@@ -90,6 +110,7 @@ uses
   Network.Core,
   Network.Ipv6Types,
   Network.Mld,
+  Network.Ipv6AddressList,
   Network.Igmp;
 
 type
@@ -177,6 +198,18 @@ begin
     SendIgmpGroupReport(Report.NetworkInterface, Report.Group4, Report.IsLeave);
 end;
 
+procedure CancelPendingReports(NetworkInterface: PNetworkInterface; Family: Word; constref Group6: TIpv6Address;
+  Group4: TIpv4Address);
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumPendingReports - 1 do
+    if Pending[Index].InUse and (Pending[Index].NetworkInterface = NetworkInterface) and
+       (Pending[Index].Family = Family) and Ipv6AddressesEqual(Pending[Index].Group6, Group6) and
+       (Pending[Index].Group4 = Group4) then
+      Pending[Index].InUse := False;
+end;
+
 { Sends the report now and keeps it to send again. }
 procedure StartReports(NetworkInterface: PNetworkInterface; Family: Word; constref Group6: TIpv6Address;
   Group4: TIpv4Address; IsLeave: Boolean);
@@ -193,12 +226,8 @@ begin
   Report.RepeatsLeft := MulticastReportRepeats - 1;
   Report.DueAt := NetworkNow + NanosecondsPerSecond;
   SendGroupReport(Report);
-  for Index := 0 to MaximumPendingReports - 1 do
-    { A newer report for the same group replaces the older one. }
-    if Pending[Index].InUse and (Pending[Index].NetworkInterface = NetworkInterface) and
-       (Pending[Index].Family = Family) and Ipv6AddressesEqual(Pending[Index].Group6, Group6) and
-       (Pending[Index].Group4 = Group4) then
-      Pending[Index].InUse := False;
+  { A newer report for the same group replaces the older one. }
+  CancelPendingReports(NetworkInterface, Family, Group6, Group4);
   for Index := 0 to MaximumPendingReports - 1 do
     if not Pending[Index].InUse then
     begin
@@ -380,7 +409,32 @@ begin
         AddFilterAddress(Addresses, Count, Ipv4MulticastEthernetAddress(Groups[Index].Group4));
   { More than the list holds: everything. }
   AllMulticast := Count >= MaximumFilterAddresses;
+  Inc(NetworkInterface^.Neighbors.FilterUpdates);
+  NetworkInterface^.Neighbors.FilterAddresses := Count;
+  NetworkInterface^.Neighbors.FilterAllMulticast := Ord(AllMulticast);
   Adapter^.Routines.SetMulticastFilter(Adapter^.Context, @Addresses[0], Count, AllMulticast);
+end;
+
+procedure JoinSolicitedNodeGroup(NetworkInterface: PNetworkInterface; constref Address: TIpv6Address);
+begin
+  if NetworkInterface^.IsLoopback then
+    Exit;
+  { A leave still being repeated for the group would undo the join. }
+  CancelPendingReports(NetworkInterface, AddressFamilyIPv6, SolicitedNodeAddress(Address), 0);
+  ScheduleMldReports(NetworkInterface);
+end;
+
+procedure LeaveSolicitedNodeGroup(NetworkInterface: PNetworkInterface; constref Address: TIpv6Address);
+var
+  Group: TIpv6Address;
+begin
+  if NetworkInterface^.IsLoopback then
+    Exit;
+  Group := SolicitedNodeAddress(Address);
+  if not InterfaceListensToIpv6Group(NetworkInterface, Group) and
+     (FindGroup(NetworkInterface, AddressFamilyIPv6, Group, 0) < 0) and NetworkInterface^.Ipv6.IsStarted then
+    StartReports(NetworkInterface, AddressFamilyIPv6, Group, 0, True);
+  UpdateMulticastFilter(NetworkInterface);
 end;
 
 procedure RunMulticastTimers(Now: QWord);

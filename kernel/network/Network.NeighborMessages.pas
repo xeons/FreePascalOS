@@ -24,8 +24,13 @@
   Every message goes with hop limit 255 and carries our Ethernet address
   in a link-layer address option, except a solicitation for duplicate
   address detection, which is sent from :: without one. A solicitation's
-  source is the interface's link-local address (another of its
-  addresses before that one is ready).
+  source is, as RFC 4861 7.2.2 says, the source of the datagram that
+  prompted it when that is one of the interface's ready addresses (so
+  the neighbour learns where that address is from the solicitation and
+  answers it without a solicitation of its own, as Linux's ndisc_solicit
+  does with the queued datagram's source); otherwise the interface's link-local address (another of its
+  addresses before that one is ready). Each message sent is counted on
+  the interface (TAbiNeighborDiscoveryCounters).
 }
 unit Network.NeighborMessages;
 
@@ -56,9 +61,10 @@ const
 
 { A solicitation for Target sent to Destination (its solicited-node
   group, or Target itself to check on it). ForDuplicateDetection: from
-  ::, without our link-layer address. }
+  ::, without our link-layer address. PromptedBy: the source of the
+  datagram waiting for the answer, or nil. }
 procedure SendNeighborSolicitation(NetworkInterface: PNetworkInterface; constref Target, Destination: TIpv6Address;
-  ForDuplicateDetection: Boolean);
+  ForDuplicateDetection: Boolean; PromptedBy: PIpv6Address = nil);
 { An advertisement of our Target to Destination. }
 procedure SendNeighborAdvertisement(NetworkInterface: PNetworkInterface; constref Target, Destination: TIpv6Address;
   Solicited: Boolean);
@@ -75,6 +81,7 @@ implementation
 uses
   Runtime.Memory,
   Io.NetworkAdapters,
+  Network.Ipv6Types,
   Network.Packets,
   Network.Ipv6,
   Network.Ipv6AddressList,
@@ -83,10 +90,21 @@ uses
 const
   LinkAddressOptionBytes = 8;
 
-{ The address a solicitation goes from: the link-local one, or failing
-  that another that is ready; :: if there is none. }
-function SolicitationSource(NetworkInterface: PNetworkInterface; constref Target: TIpv6Address): TIpv6Address;
+{ The address a solicitation goes from: the prompting datagram's source
+  if it is a ready address of the interface (RFC 4861 7.2.2), else the
+  link-local one, or failing that another that is ready; :: if there is
+  none. }
+function SolicitationSource(NetworkInterface: PNetworkInterface; constref Target: TIpv6Address;
+  PromptedBy: PIpv6Address): TIpv6Address;
+var
+  Entry: PIpv6InterfaceAddress;
 begin
+  if PromptedBy <> nil then
+  begin
+    Entry := FindIpv6Address(NetworkInterface, PromptedBy^);
+    if (Entry <> nil) and (Entry^.State in [Ipv6AddressPreferred, Ipv6AddressDeprecated]) then
+      Exit(PromptedBy^);
+  end;
   if FindLinkLocalAddress(NetworkInterface, Result) then
     Exit;
   if not SelectIpv6Source(NetworkInterface, Target, Result) then
@@ -119,7 +137,7 @@ begin
 end;
 
 procedure SendNeighborSolicitation(NetworkInterface: PNetworkInterface; constref Target, Destination: TIpv6Address;
-  ForDuplicateDetection: Boolean);
+  ForDuplicateDetection: Boolean; PromptedBy: PIpv6Address);
 var
   Packet: PPacket;
   Message: PByte;
@@ -133,9 +151,10 @@ begin
   CopyMemory(Message + 8, @Target[0], Ipv6AddressLength);
   Source := UnspecifiedIpv6Address;
   if not ForDuplicateDetection then
-    Source := SolicitationSource(NetworkInterface, Target);
+    Source := SolicitationSource(NetworkInterface, Target, PromptedBy);
   if not IsUnspecifiedIpv6Address(Source) then
     AppendLinkAddressOption(Packet, NetworkInterface, NeighborOptionSourceLinkAddress);
+  Inc(NetworkInterface^.Neighbors.SolicitationsSent);
   TransmitIcmpv6(Packet, Source, Destination, NeighborDiscoveryHopLimit, NetworkInterface);
 end;
 
@@ -155,6 +174,7 @@ begin
     Message[4] := Message[4] or AdvertisementFlagSolicited;
   CopyMemory(Message + 8, @Target[0], Ipv6AddressLength);
   AppendLinkAddressOption(Packet, NetworkInterface, NeighborOptionTargetLinkAddress);
+  Inc(NetworkInterface^.Neighbors.AdvertisementsSent);
   TransmitIcmpv6(Packet, Target, Destination, NeighborDiscoveryHopLimit, NetworkInterface);
 end;
 

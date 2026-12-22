@@ -24,7 +24,9 @@
   A new address is tentative until duplicate address detection
   (Network.Ipv6Interfaces) found nobody else using it; a tentative
   address is not used and does not make datagrams for it ours, but its
-  solicited-node group is listened to. A link-local or manual address
+  solicited-node group is listened to: each address added joins it and
+  each removed leaves it (Network.MulticastGroups: MLD reports and the
+  driver's multicast filter). A link-local or manual address
   brings the route to its prefix (on the link) with it.
 
   The source of a datagram follows RFC 6724 (AddressSelection): of the
@@ -91,6 +93,7 @@ uses
   Network.Core,
   Network.Ipv6Routing,
   Network.ChangeWatchers,
+  Network.MulticastGroups,
   Debug.Output;
 
 const
@@ -233,6 +236,9 @@ begin
     WriteIpv6AddressChange(NetworkInterface, Address, PrefixLength, 'added (tentative)')
   else
     WriteIpv6AddressChange(NetworkInterface, Address, PrefixLength, 'added');
+  { Its solicited-node group, before duplicate address detection asks
+    (RFC 4862 5.4.2). }
+  JoinSolicitedNodeGroup(NetworkInterface, Address);
   NoteNetworkChange;
   Result := ErrorNone;
 end;
@@ -243,6 +249,7 @@ begin
     RemoveIpv6Route(Entry^.Address, Entry^.PrefixLength, UnspecifiedIpv6Address, NetworkInterface);
   WriteIpv6AddressChange(NetworkInterface, Entry^.Address, Entry^.PrefixLength, Why);
   Entry^.State := Ipv6AddressFree;
+  LeaveSolicitedNodeGroup(NetworkInterface, Entry^.Address);
   NoteNetworkChange;
 end;
 
