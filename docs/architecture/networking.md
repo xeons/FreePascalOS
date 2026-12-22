@@ -93,11 +93,16 @@ interface listens to). A driver may give `TNetworkDriverRoutines` a
 `SetMulticastFilter` routine: `Network.MulticastGroups` then hands it
 the Ethernet addresses of every group the interface listens to
 (all-nodes, all-hosts, the solicited-node groups, what programs joined;
-all multicast past 64) whenever they change. None does yet: every
-driver takes all multicast (virtio-net is promiscuous in QEMU without
-`VIRTIO_NET_F_CTRL_RX`, the e1000 family sets "multicast promiscuous",
-the Realtek chips fill their multicast filter with ones) and sets the
-routine to nil. The ARP cache (64 entries) keeps an answer for ten minutes;
+all multicast past 64) whenever they change: each IPv6 address added
+or removed sets it again (its solicited-node group joined or left), as
+does each group a program joins or leaves. The Wi-Fi adapters have one
+(the Intel driver's MCAST_FILTER_CMD and the simulated radio, through
+the 802.11 layer); the wired drivers take all multicast (virtio-net is
+promiscuous in QEMU without `VIRTIO_NET_F_CTRL_RX`, the e1000 family
+sets "multicast promiscuous", the Realtek chips fill their multicast
+filter with ones) and set the routine to nil. Each time is counted
+(`Neighbors.FilterUpdates`, with the addresses of the last one: `ndp
+-s`, `wifi stats`). The ARP cache (64 entries) keeps an answer for ten minutes;
 a datagram to an unknown neighbour waits on its incomplete entry (up to
 8 per entry) while a request is sent once a second, three times; then
 the datagrams are dropped and each local sender gets an ICMP host
@@ -298,7 +303,17 @@ and its mode is not off: the link-local address (fe80:: with the
 interface's identifier) is made, and every
 new address is tentative while duplicate address detection runs (one
 solicitation from ::, a second's wait; an advertisement for it, or
-another host's probe for it, removes it as a duplicate). The groups are
+another host's probe for it, removes it as a duplicate). Every address
+(link-local, SLAAC, temporary, DHCPv6 and manual alike, tentative ones
+too: RFC 4862 5.4.2) listens to its solicited-node group from the
+moment it is added, as Linux's addrconf_join_solict: the interface's
+groups are reported again and the driver's multicast filter is set
+again; removing the last address of a group reports it left
+("change to include no sources", twice) unless a program joined it.
+Before, only the link-local address's group was ever given to the
+driver, so a Wi-Fi firmware's filter dropped the router's solicitations
+for the global addresses and nothing sent from them got an answer (the
+Framework 16's AX210: IPv4 worked, IPv6 pinged nothing). The groups are
 reported by MLDv2 (two unsolicited reports, a report for each query;
 from :: while the link-local address is tentative, with the hop-by-hop
 router alert) so that snooping switches pass solicitations on. Once the
@@ -328,7 +343,17 @@ for the reachable time after a solicited advertisement, STALE (still
 used; the first use waits 5 s, then three unicast probes a second
 apart, unanswered: forgotten; unused for ten minutes: forgotten).
 Solicitations for our addresses are answered and teach us the asker's
-address.
+address. An address resolution's solicitation goes from the source of
+the first datagram waiting for it when that is one of the interface's
+ready addresses (RFC 4861 7.2.2; Linux's ndisc_solicit), else from the
+link-local address, so the router learns where our global address is
+from it. Each interface counts its solicitations and advertisements
+sent and received, the resolutions and probes given up on, and its MLD
+reports (`TAbiNeighborDiscoveryCounters`, in `TAbiNetworkInterface` and
+`TAbiWirelessStatistics`): `ndp -s` shows them, `wifi stats` too. When
+IPv6 goes out but "solicitations received" stays at 0 on a Wi-Fi
+interface, the router's solicitations to the solicited-node groups do
+not reach us: compare the stack's filter with the driver's.
 
 **Interface identifiers and temporary addresses**
 (`Network.Ipv6Identifiers`, `Network.InterfaceIdentifiers`,
