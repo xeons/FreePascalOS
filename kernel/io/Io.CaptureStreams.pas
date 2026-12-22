@@ -23,8 +23,8 @@
   own, as playing streams have (Io.AudioStreams): 8, 16, 24 or 32-bit
   integer or 32-bit float samples, 1 to 8 channels, 8 to 192 kHz. The
   input hands over what it captured (16-bit stereo at its rate) with
-  FeedCaptureStream; the stream converts the rate by linear
-  interpolation, spreads stereo over its channels (mono is the average;
+  FeedCaptureStream; the stream converts the rate (Io.AudioResampler,
+  band-limited interpolation, as playing does), spreads stereo over its channels (mono is the average;
   with more channels, left and right go to the front pair, their
   average to the centre, and the rest is silent), applies its volume
   and keeps the samples in its queue until the program reads them. If
@@ -43,7 +43,8 @@ interface
 
 uses
   Kernel.SpinLock,
-  Kernel.Events;
+  Kernel.Events,
+  Io.AudioResampler;
 
 const
   { A quarter of a second of 96 kHz, 6 channels of float samples (28 ms
@@ -68,12 +69,8 @@ type
     Count: LongWord;
     { Signalled when samples arrive. }
     DataArrived: TEvent;
-    { Rate conversion: the last two input frames, and how far past the
-      older one the next output frame lies, in 1/2^32 of a frame. }
-    Previous: array[0..1] of LongInt;
-    Current: array[0..1] of LongInt;
-    Position: QWord;
-    Step: QWord;
+    { Rate conversion from the input's rate. }
+    Resampler: TAudioResampler;
     InputRate: LongWord;
     FramesDropped: QWord;
     Next: PCaptureStream;
@@ -138,9 +135,7 @@ begin
   Stream^.Channels := Channels;
   Stream^.Kind := Kind;
   Stream^.BytesPerFrame := Channels * BytesPerSample(Kind);
-  { Input frames for each output frame. }
-  Stream^.Step := (QWord(Stream^.InputRate) shl 32) div Rate;
-  Stream^.Position := 0;
+  ResetResampler(Stream^.Resampler, Stream^.InputRate, Rate);
   Stream^.Head := 0;
   Stream^.Count := 0;
   ReleaseSpinLock(Stream^.Lock, PreviousLevel);
@@ -276,23 +271,19 @@ begin
   Stream^.Count := Stream^.Count + Stream^.BytesPerFrame;
 end;
 
-function Interpolate(Older, Newer: LongInt; Position: QWord): LongInt;
-begin
-  { Position is under 2^32: the weight is its top 16 bits. }
-  Result := LongInt(Older + ((Int64(Newer) - Older) * Int64(Position shr 16)) div 65536);
-end;
-
 procedure FeedCaptureStream(Stream: PCaptureStream; Samples: PSmallInt; Frames: LongWord);
 var
   PreviousLevel: TPriorityLevel;
   Frame: Integer;
   Channel: Integer;
   Value: Int64;
+  Sample: array[0..1] of LongInt;
+  Left: LongInt;
+  Right: LongInt;
 begin
   PreviousLevel := AcquireSpinLock(Stream^.Lock);
-  for Frame := 0 to Frames - 1 do
+  for Frame := 0 to Integer(Frames) - 1 do
   begin
-    Stream^.Previous := Stream^.Current;
     for Channel := 0 to 1 do
     begin
       { Full scale 2^31, with the volume, clipped. }
@@ -301,16 +292,15 @@ begin
         Value := High(LongInt);
       if Value < Low(LongInt) then
         Value := Low(LongInt);
-      Stream^.Current[Channel] := LongInt(Value);
+      Sample[Channel] := LongInt(Value);
     end;
-    { The output frames between the previous input frame and this one. }
-    while Stream^.Position < (QWord(1) shl 32) do
+    ResamplerPutFrame(Stream^.Resampler, Sample[0], Sample[1], True);
+    { The output frames this input frame completes. }
+    while not ResamplerWantsFrame(Stream^.Resampler) do
     begin
-      QueueFrame(Stream, Interpolate(Stream^.Previous[0], Stream^.Current[0], Stream^.Position),
-        Interpolate(Stream^.Previous[1], Stream^.Current[1], Stream^.Position));
-      Stream^.Position := Stream^.Position + Stream^.Step;
+      ResamplerTakeFrame(Stream^.Resampler, Left, Right);
+      QueueFrame(Stream, Left, Right);
     end;
-    Stream^.Position := Stream^.Position - (QWord(1) shl 32);
   end;
   ReleaseSpinLock(Stream^.Lock, PreviousLevel);
   SignalEvent(Stream^.DataArrived);

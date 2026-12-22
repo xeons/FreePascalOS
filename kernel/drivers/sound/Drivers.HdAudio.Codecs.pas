@@ -57,9 +57,13 @@ type
     Converter: LongWord;
     Pin: LongWord;
     Between: LongWord;
-    { The converter's amplifier steps (its volume or gain), and for an
+    { The converter's amplifier (its volume or gain): its last step, the
+      step that is 0 dB and the millibels a step (from its capabilities,
+      or the function group's when it has none of its own), and for an
       input converter the connection it takes (its amplifier's index). }
     AmplifierSteps: LongWord;
+    AmplifierZeroStep: LongWord;
+    AmplifierStepMillibels: LongWord;
     ConnectionIndex: LongWord;
     SupportedRates: LongWord;
   end;
@@ -321,10 +325,21 @@ end;
 
 { Sets up a path found in Group: unmuted all the way, the converter on
   stream Tag. }
+{ Amplifier capabilities: offset (the 0 dB step) in bits 0-6, the
+  number of steps less one in 8-14, the step size in quarter decibels
+  less one in 16-22. }
+procedure ReadAmplifier(var Path: TCodecPath; Capabilities: LongWord);
+begin
+  Path.AmplifierZeroStep := Capabilities and $7F;
+  Path.AmplifierSteps := (Capabilities shr 8) and $7F;
+  Path.AmplifierStepMillibels := (((Capabilities shr 16) and $7F) + 1) * 25;
+end;
+
 procedure EnablePath(Registers: PByte; Group: LongWord; Kind: TPathKind; Tag: LongWord; Index, Inner: LongWord;
   var Path: TCodecPath);
 var
   Codec: LongWord;
+  Capabilities: LongWord;
 begin
   Codec := Path.Codec;
   PowerUp(Registers, Codec, Path.Pin);
@@ -335,7 +350,10 @@ begin
     Verb(Registers, Codec, Path.Pin, VerbSetPinControl, PinControlOutput);
     Verb(Registers, Codec, Path.Pin, VerbSetExternalAmplifier, 2);
     ShortVerb(Registers, Codec, Path.Pin, VerbSetAmplifier, AmplifierOutput or AmplifierBothSides or MaximumGain);
-    Path.AmplifierSteps := (Parameter(Registers, Codec, Path.Converter, ParameterOutputAmplifier) shr 8) and $7F;
+    Capabilities := Parameter(Registers, Codec, Path.Converter, ParameterOutputAmplifier);
+    if Capabilities = 0 then
+      Capabilities := Parameter(Registers, Codec, Group, ParameterOutputAmplifier);
+    ReadAmplifier(Path, Capabilities);
   end
   else
   begin
@@ -343,7 +361,10 @@ begin
     Path.ConnectionIndex := Index;
     Verb(Registers, Codec, Path.Pin, VerbSetPinControl, PinControlInput);
     ShortVerb(Registers, Codec, Path.Pin, VerbSetAmplifier, AmplifierInput or AmplifierBothSides or MaximumGain);
-    Path.AmplifierSteps := (Parameter(Registers, Codec, Path.Converter, ParameterInputAmplifier) shr 8) and $7F;
+    Capabilities := Parameter(Registers, Codec, Path.Converter, ParameterInputAmplifier);
+    if Capabilities = 0 then
+      Capabilities := Parameter(Registers, Codec, Group, ParameterInputAmplifier);
+    ReadAmplifier(Path, Capabilities);
   end;
   if Path.Between <> 0 then
   begin

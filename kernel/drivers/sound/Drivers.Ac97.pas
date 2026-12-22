@@ -65,6 +65,7 @@ uses
   Io.PlatformDevices,
   Io.PciLineInterrupts,
   Io.AudioOutput,
+  Io.AudioVolume,
   Debug.Output;
 
 const
@@ -219,7 +220,10 @@ begin
     WritePortWord(Controller^.MixerPorts + MixerMasterVolume, VolumeMute);
     Exit;
   end;
-  Attenuation := VolumeSteps * (100 - Percent) div 100;
+  { 1.5 dB steps of attenuation from 0 dB. }
+  Attenuation := LongWord((-VolumeMillibels(Percent) + 75) div 150);
+  if Attenuation > VolumeSteps then
+    Attenuation := VolumeSteps;
   WritePortWord(Controller^.MixerPorts + MixerMasterVolume, Word((Attenuation shl 8) or Attenuation));
 end;
 

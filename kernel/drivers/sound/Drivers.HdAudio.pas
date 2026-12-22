@@ -59,6 +59,7 @@ uses
   Io.PciMessageInterrupts,
   Io.AudioOutput,
   Io.AudioInput,
+  Io.AudioVolume,
   Drivers.HdAudio.Codecs,
   Drivers.HdAudio.Streams,
   Debug.Output;
@@ -141,7 +142,17 @@ begin
   Result := StreamPosition(PDirection(Context)^.Stream);
 end;
 
-{ The converter's amplifier at Percent of its steps (muted at 0). }
+{ The output converter's amplifier at Percent's level on the volume
+  curve (Io.AudioVolume: 100% its 0 dB step), muted at 0. }
+function PlaybackGain(const Path: TCodecPath; Percent: LongWord): LongWord;
+begin
+  if Percent = 0 then
+    Result := AmplifierMute
+  else
+    Result := AmplifierStepFor(Percent, Path.AmplifierSteps, Path.AmplifierZeroStep, Path.AmplifierStepMillibels);
+end;
+
+{ The input converter's amplifier at Percent of its steps (muted at 0). }
 function AmplifierGain(const Path: TCodecPath; Percent: LongWord): LongWord;
 begin
   if Percent = 0 then
@@ -157,7 +168,7 @@ begin
   Direction := PDirection(Context);
   with Direction^.Path do
     ShortVerb(Direction^.Controller^.Registers, Codec, Converter, VerbSetAmplifier,
-      AmplifierOutput or AmplifierBothSides or AmplifierGain(Direction^.Path, Percent));
+      AmplifierOutput or AmplifierBothSides or PlaybackGain(Direction^.Path, Percent));
 end;
 
 procedure SetCaptureGain(Context: Pointer; Percent: LongWord);
@@ -313,6 +324,13 @@ begin
     DebugWriteDecimal(Converter);
     DebugWrite(' to pin ');
     DebugWriteDecimal(Pin);
+    { The volume's range: 0 dB at the zero step. }
+    DebugWrite(', volume ');
+    DebugWriteDecimal(AmplifierSteps + 1);
+    DebugWrite(' steps of ');
+    DebugWriteDecimal(AmplifierStepMillibels);
+    DebugWrite(' mB, 0 dB at ');
+    DebugWriteDecimal(AmplifierZeroStep);
   end;
   if Controller^.HasCapture then
     with Controller^.Capture.Path do

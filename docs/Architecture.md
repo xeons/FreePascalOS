@@ -702,6 +702,8 @@ Paint, file manager, terminal, task manager, log viewer, small apps, media playe
 Audio drivers, HDMI audio, voice engine, effects, sound programs
 
 - [Sound](architecture/sound.md#sound-1)
+  - Rate conversion ([in Sound](architecture/sound.md#sound-1))
+  - The volume curve ([in Sound](architecture/sound.md#sound-1))
   - [ACP 6.3 digital microphones](architecture/sound.md#acp-63-digital-microphones)
   - [HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5)
     - The link stays the firmware's ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))

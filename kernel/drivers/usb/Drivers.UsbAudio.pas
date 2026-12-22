@@ -50,6 +50,7 @@ uses
   Abi.SystemCalls,
   Memory.KernelHeap,
   Io.AudioOutput,
+  Io.AudioVolume,
   Drivers.Xhci,
   Drivers.XhciIsochronousTracking,
   Drivers.XhciIsochronous,
@@ -300,6 +301,7 @@ var
   Audio: PUsbAudio;
   Channel: Integer;
   Muted: Byte;
+  Millibels: LongInt;
   Level: SmallInt;
   Target: Word;
 begin
@@ -309,7 +311,11 @@ begin
   Muted := 0;
   if Percent = 0 then
     Muted := 1;
-  Level := SmallInt((LongInt(Percent) - 100) * QuietestDecibels * 256 div 100);
+  { The feature unit's volume is in 1/256 dB. }
+  Millibels := VolumeMillibels(Percent);
+  if Millibels < -QuietestDecibels * 100 then
+    Millibels := -QuietestDecibels * 100;
+  Level := SmallInt(Millibels * 256 div 100);
   Target := (Word(Audio^.FeatureUnit) shl 8) or Audio^.ControlInterface;
   for Channel := 0 to MaximumFeatureChannels - 1 do
   begin

@@ -14,21 +14,25 @@ sound that does not depend on the hardware:
   set the volume. The output gets a ring of 16 page-sized periods, played
   as 16-bit stereo at 48 kHz, and a device file of its own: `/dev/audio0`
   for the first, then `/dev/audio1`... (`/dev/audio` is the default
-  output's alias, below). Hardware without a volume control (HDMI) gives no volume
-  routine and the mixer scales the samples by the master volume (by the
-  square of the fraction). A driver that plays its own copy of the ring
+  output's alias, below). Hardware without a volume control (HDMI,
+  Bluetooth) gives no volume routine and the mixer scales the samples by
+  the master volume, on the same curve as the drivers' amplifiers (below,
+  "The volume curve"). A driver that plays its own copy of the ring
   or must clean it out of the caches gives `PeriodWritten`, called after
   each period is mixed with its number since the start.
 - **Streams.** Every open of the device is a stream of its own, so any
   number of programs play at once. A stream's format is 8, 16, 24 or
   32-bit integer or 32-bit float samples, 1 to 8 channels (WAVE order)
   and 8 to 192 kHz (`ControlAudioSetFormat`). Its samples wait in a 64 KiB
-  queue; a write waits while the queue is full.
+  queue; a write waits while the queue is full. Mono goes to both
+  sides at full level.
 - **Mixing.** The mixer thread (`RunAudioMixer`) keeps four periods ahead
   of the hardware. For each it takes every stream's next frames: it
   folds other channel counts into stereo (centre and surround at 1/√2,
-  LFE left out), converts the rate by linear interpolation, applies the
-  stream's volume, sums the streams and clips to 16 bits. All of it is
+  LFE left out), converts the rate (below, "Rate conversion"), applies
+  the stream's volume, sums the streams (no division by their number)
+  and clips to 16 bits. A 16-bit stream at 48 kHz and 100% comes out
+  bit for bit. All of it is
   integer arithmetic; float samples are decoded from their bits. The
   hardware starts when a stream has data and stops after half a second of
   silence; each period it finishes (the driver calls
@@ -37,6 +41,47 @@ sound that does not depend on the hardware:
   until the stream's last sound has been played. A stream has its own
   volume; the master volume (the hardware's) applies to all. The queue's
   fill and the frames mixed so far can be asked for.
+
+**Rate conversion** (`Io.AudioResampler`). Band-limited interpolation
+(J. O. Smith's method, the family speex's and PipeWire's resamplers
+belong to): each output frame is the sum of the input frames within 24
+of it on either side, weighted by a Kaiser-windowed sinc (beta 7) cut at
+92% of the input's Nyquist frequency, read from a table of 256 points an
+input sample (`Io.AudioResamplerTable.inc`, written by
+`scripts/make-audio-resampler-table.py`: the kernel uses no floating
+point) with linear interpolation between them. Lowering the rate, the
+filter is stretched to the output's Nyquist frequency (more frames, each
+weighted less), so nothing above it folds back. Equal rates skip the
+filter: the frames pass unchanged. A stream that runs dry is given
+silence until its filter's tail is out (24 input frames), so its last
+sound is not held back; data after that starts afresh. Capture streams
+use the same converter. Measured by `make audio-resampler-test` (0 dBFS
+tones into 48 kHz):
+
+| from | 1 kHz | 8 kHz | 15 kHz | 18 kHz | before (linear interpolation) |
+|---|---|---|---|---|---|
+| 44.1 kHz | 0.0 dB | 0.0 dB | 0.0 dB | 0.0 dB | 0.0, -0.95, -3.4, -5.1 dB |
+| 22.05 kHz | 0.0 dB | 0.0 dB | - | - | 8 kHz -3.9 dB |
+| 96 kHz | 0.0 dB | 0.0 dB | 0.0 dB | 0.0 dB | 30 kHz folded to 18 kHz unattenuated |
+
+The image of 21 kHz at 44.1 kHz (at 23.1 kHz) is -63 dB, 30 kHz at
+96 kHz folded to 18 kHz -100 dB. The cost is 48 multiply-adds a channel
+an output frame (more when lowering the rate: 192 kHz takes 192).
+
+**The volume curve** (`Io.AudioVolume`). A volume in percent means the
+same on every output: as PulseAudio and PipeWire map their sliders, the
+amplitude is the cube of the fraction, so 100% is 0 dB (unity), 80%
+-5.8 dB, 50% -18 dB, 10% -60 dB. The HD Audio driver turns that into its
+output converter's amplifier steps from the amplifier's capabilities
+(the 0 dB step, the step size; the function group's when the converter
+has none): 100% is the 0 dB step, never the gain above it; AC'97 into
+its 1.5 dB attenuation steps, USB audio into its 1/256 dB volume, and
+the mixer scales by the amplitude where there is no hardware volume.
+Before, each driver spread the percent linearly over its steps (80% was
+-13.5 dB on a codec with 64 dB of range, -9 dB on AC'97) and the mixer
+used the square. Every output starts at 100% (the system settings
+service gives the volume people chose). The HD Audio line in the log
+gives the amplifier's steps (`volume 88 steps of 75 mB, 0 dB at 87`).
 
 Recording (`Io.AudioInput`, `Io.CaptureStreams`) mirrors playing:
 - **Inputs.** A driver registers each input with routines to start and

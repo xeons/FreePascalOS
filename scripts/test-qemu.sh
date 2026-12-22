@@ -406,7 +406,9 @@ case "$qemu_status" in
         # Audio output; on the AC'97 one 700 Hz for half a second played on
         # /dev/audio while it was the default, then 1700 Hz for half a second
         # (the second half of a stream of /dev/audio, moved there when it
-        # became the default); 500 Hz on the USB one.
+        # became the default), then 15 kHz played at 44.1 kHz (the rate
+        # converter's treble, measured from the monitor); 500 Hz on the
+        # USB one.
         if [[ -n "$system_disk_image" ]]; then
             if ! grep -q '\[audio\] HD Audio .*interrupts by MSI' "$serial_log" ||
                ! python3 -I "$(dirname "$0")/check-audio.py" "$audio_recording"; then
@@ -414,7 +416,7 @@ case "$qemu_status" in
                 exit 1
             fi
             if ! grep -q "\[audio\] AC'97 .*interrupts by line" "$serial_log" ||
-               ! python3 -I "$(dirname "$0")/check-audio.py" "$ac97_recording" 700:0.5,1700:0.5; then
+               ! python3 -I "$(dirname "$0")/check-audio.py" "$ac97_recording" 700:0.5,1700:0.5,15000:0.5; then
                 echo "TEST FAILED: the sound played on the AC'97 output was not right"
                 exit 1
             fi

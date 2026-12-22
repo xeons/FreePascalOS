@@ -96,8 +96,10 @@ type
     Stop: procedure(Context: Pointer);
     { Bytes into the ring the hardware has played. }
     Position: function(Context: Pointer): LongWord;
-    { 0-100 percent; nil for hardware without a volume control (HDMI):
-      the mixer then scales the samples itself. }
+    { 0-100 percent, on the curve of Io.AudioVolume (100% is 0 dB: the
+      driver turns VolumeMillibels into its amplifier's steps); nil for
+      hardware without a volume control (HDMI): the mixer then scales
+      the samples itself. }
     SetVolume: procedure(Context: Pointer; Percent: LongWord);
     { What the output is (AudioOutputKind*), for programs to name it. }
     Kind: LongWord;
@@ -167,6 +169,7 @@ uses
   Kernel.Mutex,
   Io.AudioStreams,
   Io.AudioInput,
+  Io.AudioVolume,
   Debug.Output;
 
 type
@@ -177,7 +180,9 @@ const
   MixAheadPeriods = 4;
   { Silent periods after which the hardware stops. }
   StopAfterSilentPeriods = 24;
-  DefaultMasterVolume = 80;
+  { Unity: 0 dB on every output, as loud as the samples are (the system
+    settings service gives the volume people chose, at start). }
+  DefaultMasterVolume = 100;
   MixerIntervalMilliseconds = 50;
 
 type
@@ -300,14 +305,14 @@ begin
   end;
   Samples := PSmallInt(Output^.Periods[Index mod AudioPeriodCount]);
   { Hardware without a volume control: the master volume scales the
-    sum, by the square of the fraction (closer to how loud it sounds). }
+    sum, by the curve every output's volume follows (Io.AudioVolume). }
   UsesSoftwareVolume := Output^.Routines.SetVolume = nil;
-  SoftwareGain := Int64(State^.MasterVolume) * State^.MasterVolume;
+  SoftwareGain := VolumeAmplitude(State^.MasterVolume);
   for Position := 0 to AudioPeriodFrames * 2 - 1 do
   begin
     Value := State^.Mix[Position] div 65536;
     if UsesSoftwareVolume then
-      Value := Value * SoftwareGain div (100 * 100);
+      Value := Value * SoftwareGain div 65536;
     if State^.Muted then
       Value := 0;
     if Value > High(SmallInt) then

@@ -26,8 +26,9 @@
   What the program writes waits in the stream's queue; the mixer takes
   it out frame by frame (MixStream), turning each frame into stereo
   32-bit samples (other channel counts are folded into left and right,
-  the LFE left out), converting the rate by linear interpolation between
-  neighbouring frames, and applying the stream's volume.
+  the LFE left out), converting the rate (Io.AudioResampler: band-limited
+  interpolation; at the output's own rate the frames pass unchanged) and
+  applying the stream's volume.
 
   Everything is integer arithmetic: the kernel does not use the floating
   point unit, so float samples are converted from their bits.
@@ -41,7 +42,8 @@ interface
 
 uses
   Kernel.SpinLock,
-  Kernel.Events;
+  Kernel.Events,
+  Io.AudioResampler;
 
 const
   AudioStreamQueueBytes = 65536;
@@ -65,14 +67,9 @@ type
     Head: LongWord;
     Count: LongWord;
     SpaceFreed: TEvent;
-    { Rate conversion: the two source frames being interpolated between
-      (stereo), and how far between them the next output frame lies, in
-      1/2^32 of a source frame. }
-    Previous: array[0..1] of LongInt;
-    Current: array[0..1] of LongInt;
-    Fraction: QWord;
-    Step: QWord;
-    HasCurrent: Boolean;
+    { Rate conversion, of the frames folded into stereo, to OutputRate. }
+    OutputRate: LongWord;
+    Resampler: TAudioResampler;
     { Frames taken from the queue, and the hardware period (of the
       output's count) holding the last real sample mixed. }
     FramesTaken: QWord;
@@ -190,9 +187,8 @@ begin
   Stream^.Channels := Channels;
   Stream^.Kind := Kind;
   Stream^.BytesPerFrame := Channels * BytesPerSample(Kind);
-  Stream^.Step := (QWord(Rate) shl 32) div OutputRate;
-  Stream^.Fraction := 0;
-  Stream^.HasCurrent := False;
+  Stream^.OutputRate := OutputRate;
+  ResetResampler(Stream^.Resampler, Rate, OutputRate);
 end;
 
 procedure SetStreamVolume(Stream: PAudioStream; Percent: LongWord);
@@ -214,8 +210,7 @@ begin
   Result := Stream^.Count;
   Stream^.Head := 0;
   Stream^.Count := 0;
-  Stream^.HasCurrent := False;
-  Stream^.Fraction := 0;
+  ResetResampler(Stream^.Resampler, Stream^.Rate, Stream^.OutputRate);
   ReleaseSpinLock(Stream^.Lock, PreviousLevel);
   SignalEvent(Stream^.SpaceFreed);
 end;
@@ -367,49 +362,32 @@ var
   Frame: Integer;
   Left: LongInt;
   Right: LongInt;
-  Weight: Int64;
+  Value: array[0..1] of LongInt;
   Channel: Integer;
-  Value: Int64;
+  RanDry: Boolean;
 begin
   Result := False;
+  RanDry := False;
   PreviousLevel := AcquireSpinLock(Stream^.Lock);
-  for Frame := 0 to Frames - 1 do
+  for Frame := 0 to Integer(Frames) - 1 do
   begin
-    if not Stream^.HasCurrent then
-    begin
-      { Interpolating needs two frames. }
-      if Stream^.Count < 2 * Stream^.BytesPerFrame then
+    while ResamplerWantsFrame(Stream^.Resampler) do
+      if TakeFrame(Stream, Left, Right) then
+        ResamplerPutFrame(Stream^.Resampler, Left, Right, True)
+      else if ResamplerHasSoundLeft(Stream^.Resampler) then
+        { Ran dry: silence lets the last frames' filter tail out. }
+        ResamplerPutFrame(Stream^.Resampler, 0, 0, False)
+      else
+      begin
+        RanDry := True;
         Break;
-      TakeFrame(Stream, Stream^.Previous[0], Stream^.Previous[1]);
-      TakeFrame(Stream, Stream^.Current[0], Stream^.Current[1]);
-      Stream^.Fraction := 0;
-      Stream^.HasCurrent := True;
-    end;
-    { Move on through the source frames the output frame has passed. }
-    while Stream^.Fraction >= (QWord(1) shl 32) do
-    begin
-      if not TakeFrame(Stream, Left, Right) then
-        Break;
-      Stream^.Previous := Stream^.Current;
-      Stream^.Current[0] := Left;
-      Stream^.Current[1] := Right;
-      Stream^.Fraction := Stream^.Fraction - (QWord(1) shl 32);
-    end;
-    if Stream^.Fraction >= (QWord(1) shl 32) then
-    begin
-      { Ran dry: the next data starts afresh. }
-      Stream^.HasCurrent := False;
+      end;
+    if RanDry then
       Break;
-    end;
-    Weight := Int64(Stream^.Fraction shr 16);
+    ResamplerTakeFrame(Stream^.Resampler, Value[0], Value[1]);
     for Channel := 0 to 1 do
-    begin
-      Value := Stream^.Previous[Channel] +
-        ((Int64(Stream^.Current[Channel]) - Stream^.Previous[Channel]) * Weight) div 65536;
-      Mix[Frame * 2 + LongWord(Channel)] := Mix[Frame * 2 + LongWord(Channel)] +
-        (Value * Stream^.VolumeFactor) div 65536;
-    end;
-    Stream^.Fraction := Stream^.Fraction + Stream^.Step;
+      Mix[Frame * 2 + Channel] := Mix[Frame * 2 + Channel] +
+        (Int64(Value[Channel]) * Stream^.VolumeFactor) div 65536;
     Result := True;
   end;
   ReleaseSpinLock(Stream^.Lock, PreviousLevel);
