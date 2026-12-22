@@ -330,7 +330,7 @@ begin
   else
     Result := Copy(Whole, 4, Length(Whole) - 4);
   { The outer request carrying it takes the next identifier. }
-  Dec(FIdentifier);
+  FIdentifier := Byte(FIdentifier - 1); { modulo 256 }
 end;
 
 function TEapServer.PeapPhase2(const Plain: TBytes; out Reply: TBytes): TEapOutcome;
@@ -355,7 +355,7 @@ begin
   begin
     SetLength(Full, 4 + Length(Plain));
     Full[0] := EapResponse;
-    Full[1] := FIdentifier + 1;
+    Full[1] := Byte(FIdentifier + 1); { modulo 256 }
     Full[2] := Length(Full) shr 8;
     Full[3] := Length(Full) and $FF;
     Move(Plain[0], Full[4], Length(Plain));
@@ -368,7 +368,7 @@ begin
         FInnerIdentity := BytesText(Inner.Data);
         RandomBytes(@FChallenge[0], 16);
         FPeapStep := PeapChallenge;
-        Reply := PeapRequest(EapTypeMsChapV2, BuildMsChapChallenge(FIdentifier + 1, TMsChapChallenge(FChallenge),
+        Reply := PeapRequest(EapTypeMsChapV2, BuildMsChapChallenge(Byte(FIdentifier + 1), TMsChapChallenge(FChallenge),
           'wifisim'));
       end;
     EapTypeMsChapV2:
