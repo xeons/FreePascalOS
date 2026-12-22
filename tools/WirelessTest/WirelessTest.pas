@@ -55,6 +55,7 @@ uses
   WirelessTest.IntelDeviceEvents,
   WirelessTest.IntelReceive,
   WirelessTest.IntelTransport,
+  WirelessTest.Defragment,
   WirelessTest.IntelCommandAudit,
   WirelessTest.IntelJoinSequence,
   WirelessTest.IntelLeaveSequence,
@@ -393,6 +394,7 @@ begin
   TestIntelDeviceEvents;
   TestIntelReceive;
   TestIntelTransport;
+  TestDefragment;
   TestIntelCommandAudit(FirmwareFolder);
   TestIntelJoinSequence;
   TestIntelLeaveSequence;

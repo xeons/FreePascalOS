@@ -612,6 +612,14 @@ type
     GroupSent: QWord;
     SendRefused: QWord;
     SendDropped: QWord;
+    { Dropped as mac80211 drops them: unprotected data once there is a
+      key for it, EAPOL to another address; fragments put together into
+      whole frames, and fragments refused (group-addressed, out of step,
+      mixed keys, too long). }
+    DataUnprotected: QWord;
+    EapolNotForUs: QWord;
+    FragmentsReassembled: QWord;
+    FragmentsDropped: QWord;
   end;
 
   { What the driver saw (WirelessStatisticsDriver). }

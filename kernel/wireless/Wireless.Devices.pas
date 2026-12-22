@@ -53,6 +53,7 @@ uses
   Wireless.EventQueues,
   Wireless.BssTable,
   Wireless.Replay,
+  Wireless.Defragment,
   Wireless.ManagementProtection;
 
 const
@@ -166,6 +167,16 @@ type
     TransmitSequence: Word;
     ReceiveLock: TSpinLock;
     ReceiveScratch: PByte;
+    { Fragmented data frames put together (Wireless.Defragment), under
+      FragmentLock; KeyGeneration changes with every key installed, so
+      fragments decrypted under different keys are not joined. The keys
+      the data path has: unprotected data is dropped once there is one
+      for it (but EAPOL). }
+    FragmentLock: TSpinLock;
+    Fragments: PFragmentCache;
+    KeyGeneration: Int64;
+    PairwiseKeyInstalled: Boolean;
+    GroupKeyInstalled: Boolean;
 
     { Frames for the thread. }
     QueueLock: TSpinLock;
@@ -185,6 +196,10 @@ type
     DataNotFromAccessPoint: Int64;
     DataBeforePort: Int64;
     DataUnparsed: Int64;
+    DataUnprotected: Int64;
+    EapolNotForUs: Int64;
+    FragmentsReassembled: Int64;
+    FragmentsDropped: Int64;
     UnicastSent: Int64;
     GroupSent: Int64;
     SendRefused: Int64;
@@ -314,6 +329,7 @@ uses
   Runtime.Atomic,
   Memory.KernelHeap,
   Kernel.PriorityLevel,
+  Kernel.Clock,
   Wireless.Frames,
   Wireless.MeshFrames,
   Debug.Output;
@@ -605,6 +621,8 @@ begin
         ResetReplayCounters(Device^.PairwiseReplay);
         ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
         Result := Device^.Routines.SetKey(Device^.Context, Key);
+        if Result then
+          Device^.PairwiseKeyInstalled := True;
       end;
     WirelessKeyGroup:
       begin
@@ -612,6 +630,8 @@ begin
         SetGroupReplayCounter(Device^.GroupReplay, Key.KeyIndex, @Key.ReceiveSequence[0]);
         ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
         Result := Device^.Routines.SetKey(Device^.Context, Key);
+        if Result then
+          Device^.GroupKeyInstalled := True;
       end;
     WirelessKeyManagementGroup:
       begin
@@ -638,6 +658,8 @@ begin
   else
     Result := False;
   end;
+  if Result then
+    AtomicIncrement(Device^.KeyGeneration);
 end;
 
 procedure ClearDeviceKeys(Device: PWirelessDevice);
@@ -648,6 +670,12 @@ begin
   ResetReplayCounters(Device^.PairwiseReplay);
   ResetGroupReplayCounters(Device^.GroupReplay);
   ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
+  Device^.PairwiseKeyInstalled := False;
+  Device^.GroupKeyInstalled := False;
+  AtomicIncrement(Device^.KeyGeneration);
+  PreviousLevel := AcquireSpinLock(Device^.FragmentLock);
+  ResetFragmentCache(Device^.Fragments^);
+  ReleaseSpinLock(Device^.FragmentLock, PreviousLevel);
   ClearManagementKeys(Device^.ManagementKeys);
   Device^.BeaconProtection := False;
 end;
@@ -701,6 +729,10 @@ begin
   Counters.DecryptFailures := Device^.DecryptFailures;
   Counters.ReplaysDropped := Device^.ReplaysDropped;
   Counters.DataUnparsed := Device^.DataUnparsed;
+  Counters.DataUnprotected := Device^.DataUnprotected;
+  Counters.EapolNotForUs := Device^.EapolNotForUs;
+  Counters.FragmentsReassembled := Device^.FragmentsReassembled;
+  Counters.FragmentsDropped := Device^.FragmentsDropped;
   Counters.UnicastSent := Device^.UnicastSent;
   Counters.GroupSent := Device^.GroupSent;
   Counters.SendRefused := Device^.SendRefused;
@@ -863,13 +895,108 @@ begin
   ReleaseSpinLock(Device^.ReceiveLock, PreviousLevel);
 end;
 
+{ The 802.1X port and the frames allowed through it, as mac80211's
+  ieee80211_frame_allowed (net/mac80211/rx.c) has it: EAPOL only to our
+  address or the PAE group address (01:80:C2:00:00:03), protected or not;
+  then nothing else before the port is authorized, and no unprotected
+  data once there is a key for it - the pairwise key for unicast, a group
+  key for group-addressed frames (ieee80211_drop_unencrypted). }
+procedure DeliverData(Device: PWirelessDevice; Frame: PByte; Length, SecurityHeader, Trailer: Integer;
+  WasProtected: Boolean; const Info: TWirelessReceiveInfo);
+const
+  PaeGroupAddress: TWirelessAddress = ($01, $80, $C2, $00, $00, $03);
+var
+  Handed: Integer;
+  EthernetType: Word;
+  Destination: PWirelessAddress;
+  KeyForIt: Boolean;
+  PreviousLevel: TPriorityLevel;
+begin
+  EthernetType := DataEthernetType(Frame, Length, SecurityHeader);
+  { A station's frames come from the DS: the destination is address 1. }
+  Destination := FrameAddress(Frame, 1);
+  if EthernetType = EthernetTypeEapol then
+  begin
+    if not AddressesEqual(Destination^, Device^.Address) and not AddressesEqual(Destination^, PaeGroupAddress) then
+    begin
+      AtomicIncrement(Device^.EapolNotForUs);
+      Exit;
+    end;
+    AtomicIncrement(Device^.EapolReceived);
+    QueueFrame(Device, Frame, Length, Info);
+    Exit;
+  end;
+  { 802.1X: nothing but EAPOL passes the port until it is authorized. }
+  if not Device^.PortAuthorized then
+  begin
+    AtomicIncrement(Device^.DataBeforePort);
+    Exit;
+  end;
+  if not WasProtected then
+  begin
+    if AddressIsGroup(Destination^) then
+      KeyForIt := Device^.GroupKeyInstalled
+    else
+      KeyForIt := Device^.PairwiseKeyInstalled;
+    if KeyForIt then
+    begin
+      AtomicIncrement(Device^.DataUnprotected);
+      Exit;
+    end;
+  end;
+  PreviousLevel := AcquireSpinLock(Device^.ReceiveLock);
+  Handed := DataToEthernet(Frame, Length, SecurityHeader, Trailer, Device^.ReceiveScratch, @HandOnEthernet, Device);
+  ReleaseSpinLock(Device^.ReceiveLock, PreviousLevel);
+  if Handed > 0 then
+    AtomicIncrement(Device^.FramesReceived)
+  else
+    AtomicIncrement(Device^.DataUnparsed);
+end;
+
+{ A fragment: put together with the others of its frame
+  (Wireless.Defragment, which refuses group-addressed ones as mac80211
+  does); the whole frame, once complete, goes on without its security
+  headers and MICs. }
+procedure ReceiveFragment(Device: PWirelessDevice; Frame: PByte; Length, SecurityHeader, Trailer: Integer;
+  const Info: TWirelessReceiveInfo);
+var
+  Fragment: TFragmentInfo;
+  Whole: PByte;
+  WholeLength, HeaderLength, KeyIndex: Integer;
+  WholeProtected: Boolean;
+  Verdict: TFragmentVerdict;
+  PreviousLevel: TPriorityLevel;
+begin
+  Fragment.Protected := (FrameFlags(Frame) and FrameFlagProtected) <> 0;
+  Fragment.HasPacketNumber := False;
+  Fragment.PacketNumber := 0;
+  if Fragment.Protected and (SecurityHeader > 0) then
+  begin
+    HeaderLength := FrameHeaderLength(Frame, Length);
+    if (HeaderLength > 0) and (Length >= HeaderLength + SecurityHeader) then
+      Fragment.HasPacketNumber := SecurityHeaderPacketNumber(Frame + HeaderLength, Fragment.PacketNumber, KeyIndex);
+  end;
+  Fragment.KeyGeneration := Device^.KeyGeneration;
+  Fragment.SecurityHeaderBytes := SecurityHeader;
+  Fragment.TrailerBytes := Trailer;
+  PreviousLevel := AcquireSpinLock(Device^.FragmentLock);
+  Verdict := Defragment(Device^.Fragments^, Frame, Length, Fragment, UptimeMilliseconds, Whole, WholeLength,
+    WholeProtected);
+  case Verdict of
+    FragmentComplete:
+      begin
+        AtomicIncrement(Device^.FragmentsReassembled);
+        DeliverData(Device, Whole, WholeLength, 0, 0, WholeProtected, Info);
+      end;
+    FragmentDropped: AtomicIncrement(Device^.FragmentsDropped);
+  end;
+  ReleaseSpinLock(Device^.FragmentLock, PreviousLevel);
+end;
+
 procedure ReceiveData(Device: PWirelessDevice; Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo);
 var
   SecurityHeader: Integer;
   Trailer: Integer;
-  Handed: Integer;
-  EthernetType: Word;
-  PreviousLevel: TPriorityLevel;
 begin
   if Device^.ApActive then
   begin
@@ -924,26 +1051,12 @@ begin
   { Null functions (power save, keep-alive) carry nothing. }
   if (Frame[0] and $40) <> 0 then
     Exit;
-  EthernetType := DataEthernetType(Frame, Length, SecurityHeader);
-  if EthernetType = EthernetTypeEapol then
+  if IsFragment(Frame) then
   begin
-    AtomicIncrement(Device^.EapolReceived);
-    QueueFrame(Device, Frame, Length, Info);
+    ReceiveFragment(Device, Frame, Length, SecurityHeader, Trailer, Info);
     Exit;
   end;
-  { 802.1X: nothing but EAPOL passes the port until it is authorized. }
-  if not Device^.PortAuthorized then
-  begin
-    AtomicIncrement(Device^.DataBeforePort);
-    Exit;
-  end;
-  PreviousLevel := AcquireSpinLock(Device^.ReceiveLock);
-  Handed := DataToEthernet(Frame, Length, SecurityHeader, Trailer, Device^.ReceiveScratch, @HandOnEthernet, Device);
-  ReleaseSpinLock(Device^.ReceiveLock, PreviousLevel);
-  if Handed > 0 then
-    AtomicIncrement(Device^.FramesReceived)
-  else
-    AtomicIncrement(Device^.DataUnparsed);
+  DeliverData(Device, Frame, Length, SecurityHeader, Trailer, (FrameFlags(Frame) and FrameFlagProtected) <> 0, Info);
 end;
 
 procedure WirelessFrameReceived(Device: PWirelessDevice; Frame: PByte; Length: Integer;
@@ -1088,8 +1201,9 @@ begin
   Device^.Queue := PQueuedFrame(AllocateZeroedKernelMemory(ReceiveQueueCapacity * SizeOf(TQueuedFrame)));
   Device^.TransmitBuffer := PByte(AllocateZeroedKernelMemory(MaximumWirelessFrameBytes));
   Device^.ReceiveScratch := PByte(AllocateZeroedKernelMemory(MaximumWirelessFrameBytes));
+  Device^.Fragments := PFragmentCache(AllocateZeroedKernelMemory(SizeOf(TFragmentCache)));
   if (Device^.Table = nil) or (Device^.Queue = nil) or (Device^.TransmitBuffer = nil) or
-    (Device^.ReceiveScratch = nil) or not InitializeEventQueue(Device^.Events) then
+    (Device^.ReceiveScratch = nil) or (Device^.Fragments = nil) or not InitializeEventQueue(Device^.Events) then
     Exit;
   NetworkRoutines.Transmit := @TransmitEthernet;
   NetworkRoutines.LinkUp := @LinkIsUp;

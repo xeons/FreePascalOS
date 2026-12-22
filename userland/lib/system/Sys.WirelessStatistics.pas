@@ -79,6 +79,10 @@ begin
     Add(Result, Format('  received: %d handed to the stack, %d EAPOL', [DataReceived, EapolReceived]));
     Add(Result, Format('  dropped: %d from another BSS, %d before the port opened, %d not decrypted, %d replays, ' +
       '%d unparsable', [DataNotFromAccessPoint, DataBeforePort, DecryptFailures, ReplaysDropped, DataUnparsed]));
+    Add(Result, Format('  dropped: %d unprotected with a key in place, %d EAPOL to another address', [DataUnprotected,
+      EapolNotForUs]));
+    Add(Result, Format('  fragments: %d frames put together, %d fragments refused', [FragmentsReassembled,
+      FragmentsDropped]));
     Add(Result, Format('  sent: %d unicast, %d group; %d refused by the driver (retried), %d dropped',
       [UnicastSent, GroupSent, SendRefused, SendDropped]));
   end;
