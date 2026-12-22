@@ -199,7 +199,17 @@ var
   Response: string;
   Status: TOcspStatus;
   Error, Expected: LongInt;
+  Time: Int64;
   StatusText: string;
+
+  { A certificate the fixtures made or copied, else one of the test's. }
+  function CertificateFile(const FileName: string): string;
+  begin
+    Result := FixtureDirectory + '/' + FileName;
+    if not FileExists(Result) then
+      Result := CertificateDirectory + '/' + FileName;
+  end;
+
 begin
   Lines := TStringList.Create;
   try
@@ -208,19 +218,22 @@ begin
     for Index := 0 to Lines.Count - 1 do
     begin
       Parts := SplitLine(Lines[Index]);
-      if Length(Parts) <> 6 then
+      if Length(Parts) <> 7 then
         Continue;
       Response := ReadWholeFile(FixtureDirectory + '/' + Parts[1]);
-      Subject := LoadPemFile(CertificateDirectory + '/' + Parts[2]);
-      Issuer := LoadPemFile(CertificateDirectory + '/' + Parts[3]);
+      Subject := LoadPemFile(CertificateFile(Parts[2]));
+      Issuer := LoadPemFile(CertificateFile(Parts[3]));
       Expected := StrToInt(Parts[4]);
+      if Parts[6] = '' then
+        Time := NowSeconds
+      else
+        Time := StrToInt64(Parts[6]);
       if (Response = '') or (Length(Subject) = 0) or (Length(Issuer) = 0) then
       begin
         Check(False, 'OCSP ' + Parts[0] + ': fixture readable');
         Continue;
       end;
-      Error := CheckOcspResponse(PByte(PChar(Response)), Length(Response), Subject[0]^, Issuer[0]^, NowSeconds,
-        Status);
+      Error := CheckOcspResponse(PByte(PChar(Response)), Length(Response), Subject[0]^, Issuer[0]^, Time, Status);
       Check(Error = Expected, 'OCSP ' + Parts[0] + ': ' + TlsErrorMessage(Expected));
       if Error <> Expected then
         WriteLn('     got ', Error, ' (', TlsErrorMessage(Error), ')');

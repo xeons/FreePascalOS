@@ -35,12 +35,18 @@
     issuer's name and key hashed with the response's hash (SHA-1 or
     SHA-2) and the serial number;
   - that response must be current: thisUpdate not in the future,
-    nextUpdate not past (five minutes of clock skew either way), or
-    when there is no nextUpdate, thisUpdate within the last four days.
+    nextUpdate not past, or when there is no nextUpdate, thisUpdate
+    within the last four days, with a day of clock skew either way (as
+    mozilla::pkix allows). Responders date a response when they make it
+    and servers staple it minutes later, so a clock only a little slow
+    (one never set by a time server) saw a fresh response as one from
+    the future.
 
-  Then "good" is good, "revoked" fails the connection and "unknown" is
-  reported (the caller decides: must-staple certificates need "good").
-  Anything else wrong with the response makes it invalid.
+  When several single responses are about the certificate, "revoked"
+  wins over "good" and "good" over "unknown". Then "good" is good,
+  "revoked" fails the connection and "unknown" is reported (the caller
+  decides: must-staple certificates need "good"). Anything else wrong
+  with the response makes it invalid.
 }
 unit Tls.Ocsp;
 
@@ -57,7 +63,7 @@ type
   TOcspStatus = (OcspGood, OcspRevoked, OcspUnknown);
 
 const
-  OcspClockSkewSeconds = 5 * 60;
+  OcspClockSkewSeconds = 24 * 60 * 60;
   OcspMaximumAgeWithoutNextUpdate = 4 * 24 * 60 * 60;
 
 { For a valid response: TlsErrorNone (Status good or unknown) or
@@ -387,7 +393,7 @@ var
   Basic: TBasicResponse;
   Reader: TAsn1Reader;
   Single: TAsn1Element;
-  Found, Current: Boolean;
+  Found, Matched: Boolean;
   SingleStatus: TOcspStatus;
 begin
   Status := OcspUnknown;
@@ -402,22 +408,25 @@ begin
   else if not SignedByDelegate(Basic, Issuer, Time) then
     Exit;
   InitializeAsn1Reader(Reader, Basic.Responses.Data, Basic.Responses.Length);
+  Matched := False;
   while ReadAsn1Element(Reader, Single) do
   begin
-    Current := ReadSingleResponse(Single, Subject, Issuer, Time, Found, SingleStatus);
-    if not Found then
-    begin
-      if not Current then
-        Exit;
-      Continue;
-    end;
-    if not Current then
+    if not ReadSingleResponse(Single, Subject, Issuer, Time, Found, SingleStatus) then
       Exit;
-    Status := SingleStatus;
-    if Status = OcspRevoked then
-      Exit(TlsErrorCertificateRevoked);
-    Exit(TlsErrorNone);
+    if not Found then
+      Continue;
+    if not Matched or (SingleStatus = OcspRevoked) or ((SingleStatus = OcspGood) and (Status = OcspUnknown)) then
+      Status := SingleStatus;
+    Matched := True;
   end;
+  if not Asn1ReaderAtEnd(Reader) or not Matched then
+  begin
+    Status := OcspUnknown;
+    Exit;
+  end;
+  if Status = OcspRevoked then
+    Exit(TlsErrorCertificateRevoked);
+  Result := TlsErrorNone;
 end;
 
 end.

@@ -260,12 +260,23 @@ issuer the path went through, or by a responder certificate it carries
 that the issuer signed, that has id-kp-OCSPSigning and is valid; the
 responder id (name or SHA-1 key hash) must name the signer; a single
 response must match the certificate (issuer name and key hashed with
-SHA-1 or SHA-2, the serial) and be current (five minutes of skew;
-without nextUpdate, at most four days old). Revoked fails the
-connection (certificate_revoked); an invalid response fails it too
-(bad_certificate_status_response); unknown is accepted. No staple is a
-soft failure, unless the certificate carries must-staple: then only a
-good staple will do. There is no CRL or OCSP fetching. With certificates not verified these errors are
+SHA-1 or SHA-2, the serial) and be current: thisUpdate not after now
+and nextUpdate not before it, each with a day of clock skew as
+mozilla::pkix allows (without nextUpdate, at most four days old).
+Responders date a response when they make it and servers staple it
+soon after, so the five minutes allowed before refused fresh staples
+(DuckDuckGo's, DigiCert's) on a machine whose clock was hours slow: a
+battery backed clock kept in local time, the time service off. Several
+single responses may name the certificate (OpenSSL's responder answers
+every certificate asked about in one response): revoked wins over good,
+good over unknown. Revoked fails the connection (certificate_revoked);
+an invalid response fails it too (bad_certificate_status_response);
+unknown is accepted. No staple is a soft failure, unless the
+certificate carries must-staple: then only a good staple will do; a
+certificate naming an OCSP responder in its authority information
+access is not fetched for. Only status_request is offered (not RFC
+6961's status_request_v2); TLS 1.3 staples on certificates after the
+first are passed over. There is no CRL or OCSP fetching. With certificates not verified these errors are
 only the ignored one.
 
 **Roots.** `/etc/ssl/certs/ca-certificates.crt` is the Mozilla CA list
@@ -454,8 +465,14 @@ in good and failing chains, all 118 Mozilla roots parsed and their
 self-signatures checked, and fixtures tools/TlsTest/make-fixtures.py
 makes with Python's cryptography each run: chains under name
 constraints of every kind, Ed25519 and P-521 chains, OCSP responses
-(good, revoked, unknown, delegated, stale, for another certificate,
-badly signed) and TLS 1.2 PRF outputs; then `run-interop.sh`: whole
+(good, revoked, unknown; SHA-1, SHA-256 and SHA-384 certificate ids;
+signed by the issuer or by ECDSA, RSA PKCS#1 and RSA-PSS delegates
+named by name or key; delegates without OCSP signing or missing;
+stale, expired, an hour either side of the clock, for another
+certificate or serial, badly signed; several single responses from
+`openssl ocsp`), a real staple of DuckDuckGo's (tools/TlsTest/
+real-world, captured 2026-12-21, checked at fixed times around its
+validity) and TLS 1.2 PRF outputs; then `run-interop.sh`: whole
 connections to OpenSSL's s_server with every TLS 1.3 and TLS 1.2
 suite, ECDSA, RSA-PSS, Ed25519 and P-521 servers, servers that want
 secp256r1, secp384r1 or X25519MLKEM768 (a HelloRetryRequest),
