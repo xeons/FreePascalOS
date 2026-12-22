@@ -230,7 +230,8 @@ var
 begin
   Found := PSysUtilsSearch(F.SearchState);
   F.Attr := Byte(Found^.Attr);
-  F.Time := Found^.Time;
+  { TimeStamp rather than the packed Time, which FPC 3.2.4 deprecates. }
+  F.Time := DateTimeToFileDate(Found^.TimeStamp);
   F.Size := Found^.Size;
   F.Name := Found^.Name;
 end;

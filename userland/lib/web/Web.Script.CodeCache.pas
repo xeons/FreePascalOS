@@ -499,7 +499,7 @@ type
   TFolderFile = class
   public
     Name: string;
-    Time: LongInt;
+    Time: TDateTime;
     Size: Int64;
   end;
 
@@ -522,7 +522,7 @@ begin
       repeat
         Entry := TFolderFile.Create;
         Entry.Name := Search.Name;
-        Entry.Time := Search.Time;
+        Entry.Time := Search.TimeStamp;
         Entry.Size := Search.Size;
         Files.Add(Entry);
         Inc(Total, Search.Size);
