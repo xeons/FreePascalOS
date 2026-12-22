@@ -74,6 +74,8 @@ uses
   Sys.Time,
   Sys.TimeZones,
   Sys.LocalTime,
+  Sys.HardwareClockZone,
+  Sys.HardwareClock,
   Sys.Keyboard,
   Sys.KeyboardCompositionData,
   Sys.KeyboardLayoutFormat,

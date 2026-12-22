@@ -21,6 +21,9 @@
   system's settings (libconfiguration, /etc/settings):
 
     Time/Zone             the time zone's name (Europe/Berlin)
+    Time/HardwareClockLocalTime
+                          true: the battery backed clock keeps local
+                          time (SystemSettings.Clock)
     Sound/N/Volume        output N's volume, 0-100
     Sound/N/Muted         whether output N is muted
     Sound/DefaultOutput   the default output's number
@@ -55,7 +58,7 @@ unit SystemSettings.Remembered;
 
 interface
 
-{ Gives the kernel the kept zone, volumes, mutes, default output, power
+{ Gives the kernel the kept zone, the battery backed clock's offset, volumes, mutes, default output, power
   settings, file system write policy and keyboard layouts. }
 procedure ApplyRememberedSettings;
 
@@ -84,6 +87,7 @@ uses
   Sys.TimeZones,
   Audio.Outputs,
   SystemSettings.Platform,
+  SystemSettings.Clock,
   SystemSettings.Report;
 
 const
@@ -218,6 +222,9 @@ var
 begin
   Store := OpenSystemSettings;
   ApplyTimeZone(Store);
+  { Right after the zone, which it may need: the clock is right from
+    here on. }
+  ApplyHardwareClock(Store);
   ApplyOutputs(Store);
   ApplyPowerProfile(Store);
   ApplyPerformanceLimits(Store);

@@ -162,6 +162,11 @@ function KernelGetPreciseTime(Which: LongWord; out Time: TAbiPreciseTime): Int64
 { Moves the wall clock by OffsetNanoseconds (Adjust* flags); Remaining
   gets what a gradual adjustment still has to move. }
 function KernelAdjustWallClock(OffsetNanoseconds: Int64; Flags: LongWord; out Remaining: Int64): Int64;
+{ The battery backed clock's offset from UTC: HardwareClockQuery, or
+  HardwareClockSet with OffsetSeconds (root); State gets the state
+  after. }
+function KernelHardwareClockOffset(Operation: LongWord; OffsetSeconds: Int64;
+  out State: TAbiHardwareClockState): Int64;
 { Power: the processors, the thermal zones, the batteries. }
 function KernelGetProcessorPower(out Information: TAbiProcessorPower): Int64;
 function KernelListThermalZones(Zones: PAbiThermalZone; Capacity: QWord): Int64;
@@ -669,6 +674,13 @@ function KernelAdjustWallClock(OffsetNanoseconds: Int64; Flags: LongWord; out Re
 begin
   Remaining := 0;
   Result := SystemCall(CallAdjustWallClock, QWord(OffsetNanoseconds), Flags, QWord(@Remaining), 0, 0, 0);
+end;
+
+function KernelHardwareClockOffset(Operation: LongWord; OffsetSeconds: Int64;
+  out State: TAbiHardwareClockState): Int64;
+begin
+  FillChar(State, SizeOf(State), 0);
+  Result := SystemCall(CallHardwareClockOffset, Operation, QWord(OffsetSeconds), QWord(@State), 0, 0, 0);
 end;
 
 function KernelGetProcessorPower(out Information: TAbiProcessorPower): Int64;

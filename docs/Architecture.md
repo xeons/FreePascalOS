@@ -450,6 +450,7 @@ Startup, services and sessions, time sync, time zones, settings, handles, paths,
 - [Time zones](architecture/services-settings.md#time-zones)
   - The system's zone ([in Time zones](architecture/services-settings.md#time-zones))
   - Setting the clock ([in Time zones](architecture/services-settings.md#time-zones))
+  - The hardware clock in local time ([in Time zones](architecture/services-settings.md#time-zones))
 - [Settings](architecture/services-settings.md#settings)
   - settings ([in Settings](architecture/services-settings.md#settings))
   - Names ([in Settings](architecture/services-settings.md#settings))

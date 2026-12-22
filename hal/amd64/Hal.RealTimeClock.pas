@@ -20,7 +20,9 @@
   CMOS real-time clock (the battery backed clock of PC compatibles).
 
   Read once at startup to find the current date and time; the kernel then
-  keeps time by counting clock ticks. The clock is assumed to hold UTC.
+  keeps time by counting clock ticks. This unit reads and writes the
+  clock's own time; Kernel.WallClock adds the clock's offset from UTC
+  (0 unless the clock keeps local time, CallHardwareClockOffset).
   Setting the date and time (CallSetWallClock) writes it back, so the
   next boot starts from it.
 
@@ -42,7 +44,7 @@ uses
 
 { Returns the current time, or zero if the clock could not be read. }
 function ReadRealTimeClock: TUnixTime;
-{ Sets the clock to Time (whole seconds, UTC), in the clock's own
+{ Sets the clock to Time (whole seconds, in the clock's offset), in the clock's own
   format (BCD or binary, 12 or 24 hours, as status register B says). }
 procedure WriteRealTimeClock(Time: TUnixTime);
 { Sets the alarm for Time (UTC, within a day from now by the clock's own

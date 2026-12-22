@@ -22,19 +22,22 @@
 
   Its settings are the system's TimeSync group
   (/etc/settings/TimeSync.settings):
-    Enabled = false                 off by default: the service ends at
-                                    once, and stays stopped
+    Enabled = true                  on by default; false: the service
+                                    ends at once, and stays stopped
     Servers = ["pool.ntp.org"]      tried in turn until one answers
                                     (names, addresses, "host:port")
     StepThresholdMilliseconds = 128 offsets beyond it are stepped
     MinimumPollSeconds = 64, MaximumPollSeconds = 1024
   They are read again before every poll. Until the first answer a
   failed poll is tried again soon (2 s, then twice as long each time,
-  as the network may still be coming up). The first correction steps the
-  clock (CallAdjustWallClock at once, which writes the battery backed
-  clock too); later ones slew it unless they are beyond the threshold
-  (TimeSync.Corrections). Each poll and correction is a line of its log
-  (/var/log/timesync.log).
+  as the network may still be coming up, up to MinimumPollSeconds). The
+  first correction steps the clock (CallAdjustWallClock at once, which
+  writes the battery backed clock too); later ones slew it unless they
+  are beyond the threshold (TimeSync.Corrections). Each correction is a
+  line of its log (/var/log/timesync.log), a step with its size; a
+  server that cannot be asked is said once, not at every poll, until it
+  answers again or fails another way (no network, no DNS, no answer),
+  so a machine without the network gets no stream of lines.
 
     timesync --once [SERVER] [--dry-run]
       one poll (of SERVER, or the configured ones), the offset printed
@@ -73,6 +76,9 @@ type
 var
   FirstCorrectionDone: Boolean = False;
   NextServer: Integer = 0;
+  { What was last said about each server that could not be asked
+    (name=problem): said again only when it changes. }
+  ProblemsSaid: TStringList = nil;
 
 procedure Log(const Text: string);
 begin
@@ -87,7 +93,7 @@ begin
   Defaults := nil;
   SetLength(Defaults, 1);
   Defaults[0] := DefaultServer;
-  Result.Enabled := Settings.ReadBoolean('TimeSync/Enabled', False);
+  Result.Enabled := Settings.ReadBoolean('TimeSync/Enabled', True);
   Result.Servers := Settings.ReadList('TimeSync/Servers', Defaults);
   if Length(Result.Servers) = 0 then
     Result.Servers := Defaults;
@@ -102,6 +108,46 @@ end;
 function MillisecondsText(Nanoseconds: Int64): string;
 begin
   Result := FormatFloat('0.000', Nanoseconds / 1e6) + ' ms';
+end;
+
+{ A correction's size: milliseconds, or seconds from a second on (a
+  battery backed clock off by hours). }
+function CorrectionText(Nanoseconds: Int64): string;
+begin
+  if Abs(Nanoseconds) < 1000000000 then
+    Result := MillisecondsText(Nanoseconds)
+  else
+    Result := FormatFloat('0.000', Nanoseconds / 1e9) + ' s';
+end;
+
+{ Says what went wrong with Server unless that was the last thing said
+  about it. }
+procedure SayProblem(const Server, Problem: string);
+begin
+  if ProblemsSaid = nil then
+    ProblemsSaid := TStringList.Create;
+  if ProblemsSaid.Values[Server] = Problem then
+    Exit;
+  ProblemsSaid.Values[Server] := Problem;
+  { A lookup's problem names the host already. }
+  if Pos(':', Problem) > 0 then
+    Log(Problem + ' (said again only if it changes)')
+  else
+    Log(Server + ': ' + Problem + ' (said again only if it changes)');
+end;
+
+{ Server answered: a problem said before is over. }
+procedure ForgetProblem(const Server: string);
+var
+  Index: Integer;
+begin
+  if ProblemsSaid = nil then
+    Exit;
+  Index := ProblemsSaid.IndexOfName(Server);
+  if Index < 0 then
+    Exit;
+  ProblemsSaid.Delete(Index);
+  Log(Server + ': answering again');
 end;
 
 { Asks the servers in turn (starting after the last one that answered);
@@ -122,9 +168,10 @@ begin
       Index := BestSample(Samples);
       Best := Samples[Index];
       NextServer := (NextServer + Tried) mod Length(Servers);
+      ForgetProblem(ServerName);
       Exit(True);
     end;
-    Log(ServerName + ': ' + Problem);
+    SayProblem(ServerName, Problem);
   end;
 end;
 
@@ -159,7 +206,7 @@ begin
   FirstCorrectionDone := True;
   Result := Kind = CorrectionStep;
   if Result then
-    Log('stepped the clock by ' + MillisecondsText(Sample.OffsetNanoseconds))
+    Log('stepped the clock by ' + CorrectionText(Sample.OffsetNanoseconds))
   else
     Log('slewing the clock by ' + MillisecondsText(Sample.OffsetNanoseconds));
 end;
@@ -204,7 +251,9 @@ var
   Answered: Boolean;
   Stepped: Boolean;
   RetrySeconds: LongInt;
+  FirstAnswerSaid: Boolean;
 begin
+  FirstAnswerSaid := False;
   Settings := OpenSystemSettings;
   Configured := ReadTimeSyncSettings(Settings);
   if not Configured.Enabled then
@@ -228,8 +277,12 @@ begin
     Answered := Poll(Configured.Servers, Best, ServerName);
     if Answered then
     begin
-      Log(Format('%s: offset %s, delay %s, stratum %d', [ServerName, MillisecondsText(Best.OffsetNanoseconds),
-        MillisecondsText(Best.DelayNanoseconds), Best.Stratum]));
+      { The first answer is said; later ones only when they correct
+        the clock (Correct says so). }
+      if not FirstAnswerSaid then
+        Log(Format('%s: offset %s, delay %s, stratum %d', [ServerName, CorrectionText(Best.OffsetNanoseconds),
+          MillisecondsText(Best.DelayNanoseconds), Best.Stratum]));
+      FirstAnswerSaid := True;
       Stepped := Correct(Best, Configured.StepThresholdMilliseconds, False);
     end;
     PollSeconds := NextPollSeconds(PollSeconds, Answered, Stepped, Configured.ShortestPollSeconds,

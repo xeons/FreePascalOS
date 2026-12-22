@@ -25,7 +25,8 @@
 {
   Talking to the system settings service (userland/systemsettings), which
   makes the changes to the machine that only root may make, for the
-  users who may ask for them: the time zone, the date and time, the
+  users who may ask for them: the time zone, the date and time, time
+  synchronization, whether the battery backed clock keeps local time, the
   sound outputs' remembered volumes and the default output, the user
   accounts, the network's settings (each interface's address or DHCP,
   the DNS servers), the power profile and the processors' limits,
@@ -186,6 +187,16 @@ const
     connected now) whose PCIe tunnel may be set up, until it is
     unplugged. Administrators only. }
   SystemRequestApproveUsb4Device = 31;
+  { PlatformValue: 1 to keep the clock to time servers (the timesync
+    service, SNTP), 0 not to; remembered as TimeSync/Enabled, and the
+    service started or stopped at once. Administrators only. }
+  SystemRequestSetTimeSync = 32;
+  { PlatformValue: 1 when the battery backed clock keeps local time (a
+    machine that starts Windows too), 0 when it keeps UTC (the
+    default); remembered as Time/HardwareClockLocalTime and given to
+    the kernel as the clock's offset from UTC (CallHardwareClockOffset).
+    Administrators only. }
+  SystemRequestSetHardwareClockLocalTime = 33;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;

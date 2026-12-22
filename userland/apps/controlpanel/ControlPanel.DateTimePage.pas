@@ -19,11 +19,14 @@
 {
   The Date and Time page: the time now, in the system's zone; the time
   zone, from the database (Sys.TimeZones, each with its offset now);
-  and the date and time, to set the clock.
+  the date and time, to set the clock; whether the time is set
+  automatically (TimeSync/Enabled: the timesync service, on by default)
+  and whether the hardware clock keeps local time, for a machine that
+  starts Windows too (Time/HardwareClockLocalTime).
 
   The date and time pickers (the date's with a calendar that drops
   down) follow the clock until one is edited; what they show is a local
-  time of the zone chosen above. Both changes are
+  time of the zone chosen above. Every change is
   root's: applying sends them to the system settings service as an
   administrator (SystemPanels.Administrator asks for the password once).
 }
@@ -41,6 +44,7 @@ uses
   Controls.Labels,
   Controls.ListBox,
   Controls.DateTimePicker,
+  Controls.Toggles,
   Sys.TimeZones,
   ControlPanel.Pages;
 
@@ -51,6 +55,10 @@ type
     FZones: TListBox;
     FDateBox: TDateTimePicker;
     FTimeBox: TDateTimePicker;
+    FAutomatic: TCheckBox;
+    FLocalHardwareClock: TCheckBox;
+    FLoadedAutomatic: Boolean;
+    FLoadedLocalHardwareClock: Boolean;
     FLoadedZone: PTimeZone;
     FClockEdited: Boolean;
     FFillingClock: Boolean;
@@ -61,6 +69,7 @@ type
     function ChosenZone: PTimeZone;
     function ApplyZone(Zone: PTimeZone): Boolean;
     function ApplyClock(Zone: PTimeZone): Boolean;
+    function ApplyChoice(Code: LongWord; Value: Boolean; const ReportName, What: string): Boolean;
   protected
     procedure LoadSettings; override;
   public
@@ -81,6 +90,8 @@ uses
   Sys.Time,
   Sys.LocalTime,
   Sys.SystemSettings,
+  Configuration.Settings,
+  Configuration.Locations,
   Windowing.Connection,
   Controls.MessageBoxes,
   SystemPanels.Administrator,
@@ -107,7 +118,7 @@ begin
   inherited CreatePage(AParent, AWindow, ATitle);
   { Made as tall as what is on it: the list of zones takes what more
     there is. }
-  SetDesignSize(PageWidth, 304);
+  SetDesignSize(PageWidth, 356);
   FNow := TLabel.Create(Self);
   FNow.ShowsMnemonic := False;
   FNow.SetBounds(PageMargin, 28, PageWidth - 2 * PageMargin, 18);
@@ -148,13 +159,24 @@ begin
   Caption.Text := 'Local time in the zone chosen above.';
   Caption.SetBounds(ControlLeft, 272, PageWidth - ControlLeft - PageMargin, 18);
   Caption.Anchors := StretchAcrossBottom;
+  FAutomatic := TCheckBox.Create(Self);
+  FAutomatic.Text := 'Set the time a&utomatically (from time servers on the Internet)';
+  FAutomatic.SetBounds(PageMargin, 300, PageWidth - 2 * PageMargin, 20);
+  FAutomatic.Anchors := StretchAcrossBottom;
+  FAutomatic.OnChange := @ControlChanged;
+  FLocalHardwareClock := TCheckBox.Create(Self);
+  FLocalHardwareClock.Text := 'The &hardware clock keeps local time (for dual boot with Windows)';
+  FLocalHardwareClock.SetBounds(PageMargin, 326, PageWidth - 2 * PageMargin, 20);
+  FLocalHardwareClock.Anchors := StretchAcrossBottom;
+  FLocalHardwareClock.OnChange := @ControlChanged;
 end;
 
 function TDateTimePage.SettingsGroups: TStringArray;
 begin
   Result := nil;
-  SetLength(Result, 1);
+  SetLength(Result, 2);
   Result[0] := 'Time';
+  Result[1] := 'TimeSync';
 end;
 
 function TDateTimePage.PageName: string;
@@ -214,7 +236,17 @@ end;
 procedure TDateTimePage.LoadSettings;
 var
   Index: LongInt;
+  Store: TSettings;
 begin
+  Store := OpenSystemSettings;
+  try
+    FLoadedAutomatic := Store.ReadBoolean('TimeSync/Enabled', True);
+    FLoadedLocalHardwareClock := Store.ReadBoolean('Time/HardwareClockLocalTime', False);
+  finally
+    Store.Free;
+  end;
+  FAutomatic.Checked := FLoadedAutomatic;
+  FLocalHardwareClock.Checked := FLoadedLocalHardwareClock;
   FLoadedZone := SystemTimeZone;
   for Index := 0 to TimeZoneCount - 1 do
     if TimeZoneAt(Index) = FLoadedZone then
@@ -269,6 +301,23 @@ begin
       SignError, Window);
 end;
 
+{ ReportName names the change in the report; What in a refusal's message. }
+function TDateTimePage.ApplyChoice(Code: LongWord; Value: Boolean; const ReportName, What: string): Boolean;
+var
+  Request: TSystemSettingsRequest;
+  Error: LongInt;
+begin
+  Request := NewSystemSettingsRequest(Code);
+  Request.PlatformValue := Ord(Value);
+  Error := SendAsAdministrator(Window, Request);
+  Result := Error = ErrorNone;
+  if Result then
+    Say(Format('applied %s %s', [ReportName, BoolToStr(Value, 'on', 'off')]))
+  else if Error <> ErrorInterrupted then
+    ShowMessageBox('Date and Time', What + ' could not be changed. ' + RefusalText(Error), MessageOk, SignError,
+      Window);
+end;
+
 function TDateTimePage.Apply: Boolean;
 var
   Zone: PTimeZone;
@@ -277,6 +326,22 @@ begin
   Zone := ChosenZone;
   if Zone <> FLoadedZone then
     Result := ApplyZone(Zone);
+  { The hardware clock's setting before the clock: a clock set by hand
+    is written in the right offset. }
+  if Result and (FLocalHardwareClock.Checked <> FLoadedLocalHardwareClock) then
+  begin
+    Result := ApplyChoice(SystemRequestSetHardwareClockLocalTime, FLocalHardwareClock.Checked,
+      'hardware-clock-local-time', 'What the hardware clock keeps');
+    if Result then
+      FLoadedLocalHardwareClock := FLocalHardwareClock.Checked;
+  end;
+  if Result and (FAutomatic.Checked <> FLoadedAutomatic) then
+  begin
+    Result := ApplyChoice(SystemRequestSetTimeSync, FAutomatic.Checked, 'time-sync',
+      'Setting the time automatically');
+    if Result then
+      FLoadedAutomatic := FAutomatic.Checked;
+  end;
   if Result and FClockEdited then
     Result := ApplyClock(Zone);
   if Result then
@@ -292,6 +357,8 @@ begin
   SayControlPlace('datetime-zones', Window, FZones);
   SayControlPlace('datetime-date', Window, FDateBox);
   SayControlPlace('datetime-time', Window, FTimeBox);
+  SayControlPlace('datetime-automatic', Window, FAutomatic);
+  SayControlPlace('datetime-hardware-clock', Window, FLocalHardwareClock);
 end;
 
 end.

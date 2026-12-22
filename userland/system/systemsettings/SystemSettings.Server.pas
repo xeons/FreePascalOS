@@ -21,8 +21,9 @@
   they come, and each request on a connection is checked
   (SystemSettings.Authorization), carried out (SystemSettings.Requests)
   and answered, one at a time, in one loop that waits on the port and
-  every connection at once. A connection whose other end went away is
-  closed.
+  every connection at once (and, while the battery backed clock keeps
+  local time, until the zone's offset may have changed). A connection
+  whose other end went away is closed.
 }
 unit SystemSettings.Server;
 
@@ -49,6 +50,7 @@ uses
   SystemSettings.Authorization,
   SystemSettings.Requests,
   SystemSettings.Report,
+  SystemSettings.Clock,
   Sys.LogRecords,
   Sys.Logging;
 
@@ -158,8 +160,12 @@ begin
     Handles[0] := Port;
     for Index := 0 to High(Connections) do
       Handles[Index + 1] := Connections[Index];
-    Ready := WaitForHandles(Handles, InfiniteWait);
-    if Ready = 0 then
+    { Woken at the latest when the battery backed clock's offset may
+      have to follow the zone's (SystemSettings.Clock). }
+    Ready := WaitForHandles(Handles, HardwareClockWaitMilliseconds);
+    if Ready = -ErrorTimedOut then
+      FollowHardwareClock
+    else if Ready = 0 then
       AcceptWaitingConnections
     else if (Ready > 0) and (Ready <= Length(Connections)) then
     begin
