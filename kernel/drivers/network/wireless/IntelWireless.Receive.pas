@@ -72,6 +72,8 @@ interface
 procedure HandleFirmwarePacket(Context: Pointer; Group, Command: Byte; Sequence: Word; Payload: PByte;
   Length: Integer);
 procedure HandleHardwareCauses(Context: Pointer; Causes: LongWord);
+{ The capture's routine (TWirelessCaptureRoutine). Passive level. }
+function IntelCapture(Context: Pointer; Action: LongWord; Buffer: PByte; Capacity: Integer): Integer;
 
 implementation
 
@@ -96,6 +98,12 @@ uses
   IntelWireless.FirmwareEvents,
   IntelWireless.ReceiveChecks,
   IntelWireless.TransmitRates,
+  IntelWireless.MpduChecks,
+  IntelWireless.Capture,
+  Abi.SystemCalls,
+  Memory.KernelHeap,
+  Kernel.SpinLock,
+  Kernel.PriorityLevel,
   Kernel.Clock,
   Debug.Output;
 
@@ -131,90 +139,41 @@ end;
   after the header and the IV, the reorder buffer; then the layer. }
 procedure ReceiveMpdu(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
-  FrameLength, HeaderLength, CryptLength: Integer;
+  FrameLength, HeaderLength: Integer;
   Status: LongWord;
-  PhyInfo: Word;
   Frame: PByte;
   Info: TWirelessReceiveInfo;
   EnergyA, EnergyB: Byte;
-  Security: TReceiveSecurity;
-  AllowSamePacketNumber: Boolean;
+  Checked: TMpduResult;
 begin
   if (Length < ReceiveDescriptorBytes + 24) or (Device^.Wireless = nil) then
     Exit;
-  FrameLength := GetWord(Payload, DescriptorLengthOffset);
   Status := GetLong(Payload, DescriptorStatusOffset);
-  PhyInfo := GetWord(Payload, DescriptorPhyInfoOffset);
   if Device^.ScanRunning then
     CountScanFrame(Device^.ScanStatistics, Payload[ReceiveDescriptorBytes],
       ((Status and MpduStatusCrcOk) <> 0) and ((Status and MpduStatusOverrunOk) <> 0));
-  if ((Status and MpduStatusCrcOk) = 0) or ((Status and MpduStatusOverrunOk) = 0) then
-  begin
-    Inc(Device^.Counters.DroppedBadCrc);
-    Exit;
-  end;
-  if (FrameLength < 24) or (ReceiveDescriptorBytes + FrameLength > Length) or
-    (FrameLength > MaximumWirelessFrameBytes) then
-  begin
-    Inc(Device^.Counters.DroppedMalformed);
-    Exit;
-  end;
-  Frame := Payload + ReceiveDescriptorBytes;
-  CountReceivedKind(Device, Frame);
   FillChar(Info, SizeOf(Info), 0);
-  Security := ReceiveSecurityOf(Frame, Status, PhyInfo, CryptLength);
-  case Security of
-    ReceiveSecurityBadMic:
-      begin
-        Inc(Device^.Counters.DroppedBadMic);
-        Exit;
-      end;
-    ReceiveSecurityUnknownInAggregate:
-      begin
-        Inc(Device^.Counters.DroppedUnknownSecurity);
-        Exit;
-      end;
-    ReceiveSecurityDecrypted:
-      Info.Flags := ReceiveDecrypted or ReceiveSecurityHeaderPresent;
-    ReceiveSecurityUnsupported:
-      Inc(Device^.Counters.NotDecrypted);
-  else
-    if (Frame[1] and $40) <> 0 then
-      Inc(Device^.Counters.NotDecrypted);
+  case CheckReceivedMpdu(Payload, Length, Device^.Duplicates, @Device^.Bssid[0], Device^.StationAdded,
+    @Device^.Scratch[0], Checked) of
+    MpduBadCrc: Inc(Device^.Counters.DroppedBadCrc);
+    MpduMalformed: Inc(Device^.Counters.DroppedMalformed);
+    MpduBadMic: Inc(Device^.Counters.DroppedBadMic);
+    MpduUnknownSecurity: Inc(Device^.Counters.DroppedUnknownSecurity);
+    MpduDuplicate: Inc(Device^.Counters.DroppedDuplicate);
   end;
-  if (Status and MpduStatusReplayError) <> 0 then
+  if Checked.Received <> nil then
+    CountReceivedKind(Device, Checked.Received);
+  if Checked.NotDecrypted then
+    Inc(Device^.Counters.NotDecrypted);
+  if Checked.ReplayFlagged then
     Inc(Device^.Counters.ReplayFlagged);
-  { Retries of what came already from the access point (the station
-    the firmware found, or the BSSID as addr2): its data and management
-    frames alike (iwl_mvm_is_dup, rxmq.c:550, skips only control frames,
-    null functions and group-addressed ones). }
-  if Device^.StationAdded and AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
-  begin
-    if IsDuplicateMpdu(Device^.Duplicates, Frame, FrameLength, Payload[DescriptorAmsduInfoOffset],
-      Payload[DescriptorMacFlags2Offset], AllowSamePacketNumber) then
-    begin
-      Inc(Device^.Counters.DroppedDuplicate);
-      Exit;
-    end;
-    if AllowSamePacketNumber then
-      Info.Flags := Info.Flags or ReceiveAllowSamePacketNumber;
-  end;
-  { The hardware split an A-MSDU: each subframe reads as an MPDU. }
-  if (Payload[DescriptorMacFlags2Offset] and MacFlags2Amsdu) <> 0 then
-  begin
+  if Checked.AmsduSubframe then
     Inc(Device^.Counters.AmsduSubframes);
-    ClearAmsduPresent(Frame, FrameLength);
-  end;
-  { The padding follows the header and the security header (the IV);
-    the MIC or FCS the RADA left comes off. }
-  FrameLength := StripReceivedFrame(Frame, FrameLength, (Payload[DescriptorMacFlags2Offset] and MacFlags2Pad) <> 0,
-    CryptLength, MicCrcLength(Payload[DescriptorMacFlags1Offset]), @Device^.Scratch[0]);
-  if FrameLength < 24 then
-  begin
-    Inc(Device^.Counters.DroppedMalformed);
+  if Checked.Frame = nil then
     Exit;
-  end;
-  Frame := @Device^.Scratch[0];
+  Info.Flags := Checked.Flags;
+  Frame := Checked.Frame;
+  FrameLength := Checked.FrameLength;
   Info.Frequency := ReceivedFrequency(Payload[7], Payload[42], Device^.BandInReceive);
   if Device^.ScanRunning then
     CountScanBand(Device^.ScanStatistics, Frame[0], Info.Frequency);
@@ -515,6 +474,66 @@ begin
     WirelessRadioChanged(Device^.Wireless, True);
 end;
 
+{ The capture (IntelWireless.Capture): the packet's first bytes kept
+  when it is one of the data path's. }
+procedure CaptureFirmwarePacket(Device: PIntelDevice; Group, Command: Byte; Sequence: Word; Payload: PByte;
+  Length: Integer);
+var
+  Keep: Integer;
+  PreviousLevel: TPriorityLevel;
+begin
+  Keep := CaptureKeepBytes(Group, Command, Length, ReceiveDescriptorBytes);
+  if Keep <= 0 then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Device^.CaptureLock);
+  CapturePacket(Device^.Capture^, UptimeMilliseconds, Group, Command, Sequence, Payload, Length, Keep);
+  ReleaseSpinLock(Device^.CaptureLock, PreviousLevel);
+end;
+
+function IntelCapture(Context: Pointer; Action: LongWord; Buffer: PByte; Capacity: Integer): Integer;
+var
+  Device: PIntelDevice;
+  Capture: PCaptureBuffer;
+  PreviousLevel: TPriorityLevel;
+begin
+  Device := PIntelDevice(Context);
+  Result := 0;
+  case Action of
+    WirelessCaptureStart:
+      begin
+        if Device^.Capture = nil then
+        begin
+          Capture := PCaptureBuffer(AllocateZeroedKernelMemory(SizeOf(TCaptureBuffer)));
+          if Capture = nil then
+            Exit(-1);
+          PreviousLevel := AcquireSpinLock(Device^.CaptureLock);
+          Device^.Capture := Capture;
+          ReleaseSpinLock(Device^.CaptureLock, PreviousLevel);
+        end;
+        PreviousLevel := AcquireSpinLock(Device^.CaptureLock);
+        StartCapture(Device^.Capture^);
+        ReleaseSpinLock(Device^.CaptureLock, PreviousLevel);
+      end;
+    WirelessCaptureStop:
+      if Device^.Capture <> nil then
+      begin
+        PreviousLevel := AcquireSpinLock(Device^.CaptureLock);
+        StopCapture(Device^.Capture^);
+        ReleaseSpinLock(Device^.CaptureLock, PreviousLevel);
+      end;
+    WirelessCaptureRead:
+      begin
+        if (Device^.Capture = nil) or (Buffer = nil) then
+          Exit(-1);
+        PreviousLevel := AcquireSpinLock(Device^.CaptureLock);
+        Result := WriteCaptureFile(Device^.Capture^, Buffer, Capacity);
+        ReleaseSpinLock(Device^.CaptureLock, PreviousLevel);
+      end;
+  else
+    Result := -1;
+  end;
+end;
+
 procedure HandleFirmwarePacket(Context: Pointer; Group, Command: Byte; Sequence: Word; Payload: PByte;
   Length: Integer);
 var
@@ -524,6 +543,8 @@ var
   SentCommand: Word;
 begin
   Device := PIntelDevice(Context);
+  if (Device^.Capture <> nil) and Device^.Capture^.Active then
+    CaptureFirmwarePacket(Device, Group, Command, Sequence, Payload, Length);
   if Group <= GroupLong then
     case Command of
       CommandRxMpdu: ReceiveMpdu(Device, Payload, Length);

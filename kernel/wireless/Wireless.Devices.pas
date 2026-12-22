@@ -114,6 +114,8 @@ type
     Index: Integer;
     Routines: TWirelessDriverRoutines;
     Extensions: TWirelessDriverExtensions;
+    { nil, or the driver's capture (SetWirelessCaptureRoutine). }
+    CaptureRoutine: TWirelessCaptureRoutine;
     Context: Pointer;
     Capabilities: TWirelessCapabilities;
     Address: TWirelessAddress;
@@ -268,6 +270,8 @@ procedure UpdateWirelessCapabilities(Device: PWirelessDevice; const Capabilities
 { The driver's optional routines (access point, P2P, mesh...); at
   passive level, after RegisterWirelessAdapter. }
 procedure SetWirelessDriverExtensions(Device: PWirelessDevice; const Extensions: TWirelessDriverExtensions);
+{ The driver's capture of its data path (WirelessCapture). }
+procedure SetWirelessCaptureRoutine(Device: PWirelessDevice; Routine: TWirelessCaptureRoutine);
 { The country the firmware's location-aware regulatory (MCC) settled on
   (two upper-case letters; "00" or "ZZ" for none known): it then rules
   over the user's and the access point's. Dispatch level or below. }
@@ -1120,6 +1124,12 @@ end;
 procedure SetWirelessDriverExtensions(Device: PWirelessDevice; const Extensions: TWirelessDriverExtensions);
 begin
   Device^.Extensions := Extensions;
+end;
+
+procedure SetWirelessCaptureRoutine(Device: PWirelessDevice; Routine: TWirelessCaptureRoutine);
+begin
+  if Device <> nil then
+    Device^.CaptureRoutine := Routine;
 end;
 
 procedure WirelessRegulatoryHint(Device: PWirelessDevice; Code0, Code1: Char);

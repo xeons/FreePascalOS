@@ -55,6 +55,7 @@ uses
   Sys.Wireless,
   Sys.WirelessService,
   Sys.WirelessStatistics,
+  Util.BootOptions,
   Util.Accounts,
   Util.Passwords;
 
@@ -328,6 +329,72 @@ begin
     Fail('no statistics from this adapter');
   for Line in WirelessStatisticsLines(Statistics) do
     WriteLn(Line);
+end;
+
+{ wifi capture on|off|save [FILE]: the driver's capture of its data path
+  (the Intel driver's IntelWireless.Capture: the first RX descriptors with
+  the start of their frames, TX statuses, block-ack notifications), saved
+  by default to FreePascalOS/logs/wifi-capture-DATE.bin on the boot volume
+  (/var/log without one). }
+procedure Capture;
+const
+  CaptureCapacity = 1024 * 1024;
+var
+  Data: array of Byte;
+  Result: Int64;
+  Folder, Path: string;
+  Output: File;
+begin
+  if Length(Arguments) < 2 then
+    Fail('capture needs on, off or save [FILE]');
+  case Arguments[1] of
+    'on', 'start':
+      begin
+        Result := WirelessRequest(WirelessCapture, AdapterIndex, nil, 0, WirelessCaptureStart);
+        if Result < 0 then
+          Fail('this adapter has no capture (' + string(ErrorMessage(ErrorCodeOf(Result))) + ')');
+        WriteLn('capturing the first packets of the data path; wifi capture save writes them out');
+      end;
+    'off', 'stop':
+      begin
+        Result := WirelessRequest(WirelessCapture, AdapterIndex, nil, 0, WirelessCaptureStop);
+        if Result < 0 then
+          Fail('this adapter has no capture (' + string(ErrorMessage(ErrorCodeOf(Result))) + ')');
+      end;
+    'save':
+      begin
+        SetLength(Data, CaptureCapacity);
+        Result := WirelessRequest(WirelessCapture, AdapterIndex, @Data[0], CaptureCapacity, WirelessCaptureRead);
+        if Result < 0 then
+          Fail('nothing captured (wifi capture on first): ' + string(ErrorMessage(ErrorCodeOf(Result))));
+        if Length(Arguments) >= 3 then
+          Path := Arguments[2]
+        else
+        begin
+          Folder := FindBootVolume;
+          if Folder <> '' then
+            Folder := Folder + '/FreePascalOS/logs'
+          else
+            Folder := '/var/log';
+          if not ForceDirectories(Folder) then
+            Fail('cannot make ' + Folder);
+          Path := Folder + '/wifi-capture-' + FormatDateTime('yyyymmdd-hhnnss', Now) + '.bin';
+        end;
+        AssignFile(Output, Path);
+        {$I-}
+        Rewrite(Output, 1);
+        if IOResult <> 0 then
+          Fail('cannot write ' + Path);
+        BlockWrite(Output, Data[0], Result);
+        CloseFile(Output);
+        {$I+}
+        if IOResult <> 0 then
+          Fail('cannot write ' + Path);
+        WriteLn(Format('%d bytes written to %s', [Result, Path]));
+      end;
+  else
+    Fail('capture needs on, off or save [FILE]');
+  end;
 end;
 
 procedure ListNetworks;
@@ -670,12 +737,13 @@ begin
       end;
     'regulatory': ShowRegulatory;
     'stats', 'statistics': ShowStatistics;
+    'capture': Capture;
     'hotspot': Hotspot;
     'mesh': Mesh;
   else
     begin
       WriteLn('usage: wifi [-i wlanN] status|adapters|scan|list|connect SSID [PASSWORD]|disconnect|forget SSID|');
-      WriteLn('            networks|country [XX]|radio on|off|regulatory|stats|');
+      WriteLn('            networks|country [XX]|radio on|off|regulatory|stats|capture on|off|save [FILE]|');
       WriteLn('            hotspot [start SSID PASSWORD [--wpa3] [--channel N]|stop]|');
       WriteLn('            mesh [join MESHID [--channel N] [--address A/P]|leave]');
       Halt(2);

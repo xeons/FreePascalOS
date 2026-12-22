@@ -722,7 +722,7 @@ begin
 end;
 
 { iwl_pcie_rx_handle_rb: the AX210 family puts one packet in a buffer
-  (the loop ends after the first, rx.c:1416); what follows it in the
+  (the loop ends after the first, rx.c:1413); what follows it in the
   buffer is left over from an earlier packet. }
 procedure HandleBuffer(Transport: PIntelTransport; Buffer: PByte);
 var

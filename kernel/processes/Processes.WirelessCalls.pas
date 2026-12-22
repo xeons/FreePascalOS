@@ -401,6 +401,47 @@ begin
   Result := Count;
 end;
 
+{ WirelessCapture: the driver's capture started, stopped or read into
+  the caller's buffer (at most 1 MiB). }
+function CaptureRequest(Device: PWirelessDevice; Address, Length, Argument: QWord): Int64;
+const
+  MaximumCaptureBytes = 1024 * 1024;
+var
+  Buffer: PByte;
+  Written: Integer;
+begin
+  if not Assigned(Device^.CaptureRoutine) then
+    Exit(Failure(ErrorNotImplemented));
+  case Argument of
+    WirelessCaptureStop, WirelessCaptureStart:
+      begin
+        if Device^.CaptureRoutine(Device^.Context, Argument, nil, 0) < 0 then
+          Exit(Failure(ErrorOutOfMemory));
+        Exit(0);
+      end;
+    WirelessCaptureRead:
+      begin
+        if Length > MaximumCaptureBytes then
+          Length := MaximumCaptureBytes;
+        if Length = 0 then
+          Exit(Failure(ErrorInvalidArgument));
+        Buffer := PByte(AllocateKernelMemory(Length));
+        if Buffer = nil then
+          Exit(Failure(ErrorOutOfMemory));
+        Written := Device^.CaptureRoutine(Device^.Context, WirelessCaptureRead, Buffer, Integer(Length));
+        if Written < 0 then
+          Result := Failure(ErrorInvalidArgument)
+        else if CopyToUser(Address, Buffer, Written) <> ErrorNone then
+          Result := Failure(ErrorBadAddress)
+        else
+          Result := Written;
+        FreeKernelMemory(Buffer);
+      end;
+  else
+    Result := Failure(ErrorInvalidArgument);
+  end;
+end;
+
 function RootRequest(Device: PWirelessDevice; Operation, Address, Length, Argument: QWord): Int64;
 var
   Connect: TAbiWirelessConnect;
@@ -417,6 +458,7 @@ var
 begin
   Error := ErrorNone;
   case Operation of
+    WirelessCapture: Exit(CaptureRequest(Device, Address, Length, Argument));
     WirelessStartScan:
       begin
         if Address <> 0 then

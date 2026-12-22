@@ -21,10 +21,10 @@
   iwlwifi (the numbers from WirelessTest.IntelLayouts.inc, built from
   Linux's headers):
     - a receive buffer holds one packet on the AX210 family
-      (iwl_pcie_rx_handle_rb, pcie/gen1_2/rx.c:1416): what follows the
+      (iwl_pcie_rx_handle_rb, pcie/gen1_2/rx.c:1413): what follows the
       first packet, left from an earlier use of the buffer, is not taken;
     - a packet spread over several buffers (IWL_RX_CD_FLAGS_FRAGMENTED)
-      is passed over to its last buffer (iwl_pcie_rx_handle, rx.c:1544);
+      is passed over to its last buffer (iwl_pcie_rx_handle, rx.c:1553);
     - the reclaim of a transmit queue takes the SSN modulo the window and
       refuses an index whose entry before it is not in use
       (iwl_pcie_reclaim, tx.c:2343);

@@ -127,6 +127,14 @@ const
   { Address: a TAbiWirelessStatistics: where the adapter's frames went
     (for anyone). }
   WirelessGetStatistics = 29;
+  { Argument: WirelessCapture*: the driver's capture of its data path for
+    debugging (the Intel driver: IntelWireless.Capture) started (emptied
+    first), stopped, or read: Address/Length a buffer for the capture
+    file; the bytes written. Not every driver has one. Root only. }
+  WirelessCapture = 30;
+  WirelessCaptureStop = 0;
+  WirelessCaptureStart = 1;
+  WirelessCaptureRead = 2;
 
   { TAbiWirelessStatistics.Flags: the driver keeps its counters
     (TAbiWirelessStatistics.Driver filled). }

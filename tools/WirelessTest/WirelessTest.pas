@@ -56,6 +56,7 @@ uses
   WirelessTest.IntelReceive,
   WirelessTest.IntelTransport,
   WirelessTest.Defragment,
+  WirelessTest.IntelCapture,
   WirelessTest.IntelCommandAudit,
   WirelessTest.IntelJoinSequence,
   WirelessTest.IntelLeaveSequence,
@@ -395,6 +396,7 @@ begin
   TestIntelReceive;
   TestIntelTransport;
   TestDefragment;
+  TestIntelCapture('tools/WirelessTest/captures/intel-sample.bin');
   TestIntelCommandAudit(FirmwareFolder);
   TestIntelJoinSequence;
   TestIntelLeaveSequence;

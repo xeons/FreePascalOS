@@ -87,6 +87,7 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
+  Abi.SystemCalls,
   Kernel.Options,
   Kernel.DeferredCalls,
   Kernel.Timers,
@@ -150,6 +151,14 @@ var
 begin
   Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and ((Value[0] = 'o') and (Value[1] = 'f') or
     (Value[0] = '0'));
+end;
+
+function OptionOn(Name: PChar): Boolean;
+var
+  Value: array[0..7] of Char;
+begin
+  Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and ((Value[0] = 'o') and (Value[1] = 'n') or
+    (Value[0] = '1'));
 end;
 
 { iwl.wowlan: on (a magic packet or the connection lost), magic,
@@ -491,6 +500,11 @@ begin
     SayEnd;
     Exit;
   end;
+  { The data path's capture for debugging (IntelWireless.Capture): wifi
+    capture on|off|save, or iwl.capture=on from the start. }
+  SetWirelessCaptureRoutine(Device^.Wireless, @IntelCapture);
+  if OptionOn('iwl.capture') then
+    IntelCapture(Device, WirelessCaptureStart, nil, 0);
   InitializeTimer(Adapter^.RfKillTimer);
   InitializeDeferredCall(Adapter^.RfKillCall, @CheckRadioSwitch, Adapter);
   Device^.HardwareBlocked := (ReadRegister(@Device^.Transport, CsrGeneralControl) and GeneralControlRfKillSwitch) = 0;

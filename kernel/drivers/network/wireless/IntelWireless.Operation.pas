@@ -89,6 +89,7 @@ uses
   Kernel.SpinLock,
   IntelWireless.Reorder,
   IntelWireless.ReceiveChecks,
+  IntelWireless.Capture,
   IntelWireless.PowerTables,
   IntelWireless.Commands,
   IntelWireless.LinkSequence,
@@ -314,6 +315,10 @@ type
       routine counts what it receives and the transmit statuses, the
       transmit path what it hands over. }
     Counters: TAbiWirelessDriverCounters;
+    { The data path's capture for debugging (IntelWireless.Capture), nil
+      until asked for; under CaptureLock. }
+    CaptureLock: TSpinLock;
+    Capture: PCaptureBuffer;
     Scratch: array[0..MaximumWirelessFrameBytes + 64] of Byte;
     TransmitCommand: array[0..127] of Byte;
     { Access point, P2P group owner and client (IntelWireless.AccessPoint):

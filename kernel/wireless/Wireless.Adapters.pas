@@ -388,6 +388,12 @@ type
   end;
   PWirelessDriverExtensions = ^TWirelessDriverExtensions;
 
+  { A driver's capture of its data path (WirelessCapture): Action
+    WirelessCapture*; for a read the capture file into Buffer (Capacity
+    bytes), the bytes written; otherwise 0, or below 0 on failure.
+    Passive level. }
+  TWirelessCaptureRoutine = function(Context: Pointer; Action: LongWord; Buffer: PByte; Capacity: Integer): Integer;
+
 { The index of a band (0, 1, 2) for Band24Gigahertz etc.; -1 for none. }
 function BandIndex(Band: LongWord): Integer;
 

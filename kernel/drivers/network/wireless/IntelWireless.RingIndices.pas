@@ -57,15 +57,15 @@
   the host test:
     a receive buffer (iwl_pcie_rx_handle_rb, rx.c:1299): the packet at
       its start - from the AX210 family on the firmware puts one packet
-      in a buffer and the loop ends after it (rx.c:1416); the end
+      in a buffer and the loop ends after it (rx.c:1413); the end
       marker FH_RSCSR_FRAME_INVALID (rx.c:1330); the length word's 14
       bits plus the status word, at least a packet header and, 64-byte
-      aligned, within the buffer (rx.c:1352-1357);
+      aligned, within the buffer (rx.c:1355-1358);
     a completion descriptor (iwl_rx_completion_desc, internal.h:96): the
-      buffer's id at 4, the flags at 6 (iwl_pcie_get_rxb, rx.c:1471):
+      buffer's id at 4, the flags at 6 (iwl_pcie_get_rxb, rx.c:1470):
       a packet the firmware spread over several buffers is not taken,
       neither that buffer nor the ones after it up to the last
-      fragment (rx.c:1544-1563);
+      fragment (rx.c:1553);
     the transmit reclaim (iwl_pcie_reclaim, tx.c:2343): the firmware's
       SSN taken modulo the queue's window (iwl_txq_get_cmd_index,
       internal.h:764), the entries from the read pointer up to it
