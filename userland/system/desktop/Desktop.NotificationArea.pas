@@ -397,7 +397,7 @@ begin
     FIcons[Index].ImageVersion := LongWord(Message.Left);
     DescribeNotificationIconPicture(Message.Code, FIcons[Index].Image);
   end;
-  Say(Format('notification %u %s', [Message.Code, FIcons[Index].Tooltip]));
+  SayInfo(Format('notification %u %s', [Message.Code, FIcons[Index].Tooltip]));
   Invalidate;
 end;
 

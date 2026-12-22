@@ -115,6 +115,7 @@ uses
   Sys.LogRecords,
   Sys.LogProtocol,
   Sys.Logging,
+  Sys.OutputLevels,
   Sys.SystemSettings,
   Sys.Notifications,
   Sys.NotificationThread,

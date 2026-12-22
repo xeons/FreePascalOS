@@ -58,6 +58,7 @@ uses
   Sys.Files,
   Sys.Objects,
   Sys.Processes,
+  Sys.OutputLevels,
   Sys.ServiceControl,
   Util.Commands,
   Util.Logins,
@@ -165,10 +166,13 @@ begin
     if CreateRelays(Service.Definition.Name, Service.Definition.ProgramPath, Account.Name, Account.Identity.UserId,
       Service.LogHandle, OutputPipe, ErrorPipe) then
     begin
-      { The relays add to the log file now. }
+      { The relays add to the log file now; they read level markers. }
       Service.LogHandle := NoHandle;
       Options.OutputHandle := OutputPipe;
       Options.ErrorHandle := ErrorPipe;
+      AddVariable(Environment, OutputLevelsVariable, '1');
+      Environment.Values := TextVector(Environment.Texts);
+      Options.Environment := @Environment.Values[0];
     end
     else if Service.LogHandle <> NoHandle then
     begin

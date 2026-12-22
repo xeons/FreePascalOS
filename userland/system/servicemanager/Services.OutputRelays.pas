@@ -24,10 +24,14 @@
   else (Services.Manager) and, as text comes, adds it to the service's
   log file (LOGDIRECTORY/NAME.log, unchanged: the tests read it) and
   hands each line to the log service (Sys.Logging) as a record of the
-  System channel with the service's name as its source: an error or a
-  warning when the line says so (error, failed, cannot; warning,
-  refused, denied), else information from the standard output and a
-  notice from the error output. The record
+  System channel with the service's name as its source, at the level a
+  marker at the line's start gives ("<6>": Sys.OutputLevels, taken off
+  the record and the file), else an error or a warning when the line's
+  words say so (error, failed, cannot; warning, refused, denied), else
+  information from the standard output and a notice from the error
+  output. A service is told markers are read (OutputLevelsVariable),
+  so a program can file a line quoting a title or an address - which
+  may say "failed" - as information. The record
   is about the service's process, its user and session, not the
   manager's (LogRecordFlagForwarded, which only root may send).
 
@@ -55,6 +59,8 @@ type
     IsErrorOutput: Boolean;
     { The part of a line not ended yet. }
     Partial: string;
+    { The next text starts a line (for the file, which gets no markers). }
+    AtLineStart: Boolean;
     destructor Destroy; override;
   end;
 
@@ -83,6 +89,7 @@ uses
   Sys.Files,
   Sys.LogRecords,
   Sys.Logging,
+  Sys.OutputLevels,
   Sys.Objects,
   Sys.Processes,
   Services.Logs;
@@ -112,6 +119,7 @@ begin
   Result.UserName := UserName;
   Result.UserId := UserId;
   Result.IsErrorOutput := IsErrorOutput;
+  Result.AtLineStart := True;
   SetLength(Relays, Length(Relays) + 1);
   Relays[High(Relays)] := Result;
 end;
@@ -174,11 +182,13 @@ procedure ForwardLine(Relay: TOutputRelay; const Line: string);
 var
   LogRecord: TLogRecord;
   Severity: TLogSeverity;
+  Text: string;
 begin
-  if Trim(Line) = '' then
+  if not SplitLevelMarker(Line, Severity, Text) then
+    Severity := SeverityOfLine(Line, Relay.IsErrorOutput);
+  if Trim(Text) = '' then
     Exit;
-  Severity := SeverityOfLine(Line, Relay.IsErrorOutput);
-  LogRecord := NewLogRecord(Relay.ServiceName, Line, Severity);
+  LogRecord := NewLogRecord(Relay.ServiceName, Text, Severity);
   LogRecord.Channel := ChannelSystem;
   LogRecord.Flags := LogRecordFlagForwarded;
   LogRecord.ProcessId := Relay.ProcessId;
@@ -209,11 +219,40 @@ begin
   Relay.Free;
 end;
 
+{ Text for the log file: the markers at the starts of lines taken out
+  (one cut by the end of a read stays). }
+function WithoutMarkers(Relay: TOutputRelay; const Text: string): string;
+var
+  Index, Count: Integer;
+begin
+  SetLength(Result, Length(Text));
+  Count := 0;
+  Index := 1;
+  while Index <= Length(Text) do
+  begin
+    if Relay.AtLineStart then
+    begin
+      Relay.AtLineStart := False;
+      if IsLevelMarkerAt(Text, Index) then
+      begin
+        Inc(Index, 3);
+        Continue;
+      end;
+    end;
+    Inc(Count);
+    Result[Count] := Text[Index];
+    if Text[Index] = #10 then
+      Relay.AtLineStart := True;
+    Inc(Index);
+  end;
+  SetLength(Result, Count);
+end;
+
 function CarryOutput(Relay: TOutputRelay): Boolean;
 var
   Chunk: array[0..ChunkBytes - 1] of Char;
   Count: Int64;
-  Text: string;
+  Text, FileText: string;
   LineEnd: LongInt;
 begin
   Count := ReadFile(Relay.ReadHandle, @Chunk[0], ChunkBytes);
@@ -225,9 +264,10 @@ begin
     RemoveRelay(Relay);
     Exit(False);
   end;
-  if Relay.LogHandle >= 0 then
-    WriteAll(Relay.LogHandle, @Chunk[0], Count);
   SetString(Text, PChar(@Chunk[0]), Count);
+  FileText := WithoutMarkers(Relay, Text);
+  if (Relay.LogHandle >= 0) and (FileText <> '') then
+    WriteAll(Relay.LogHandle, PChar(FileText), Length(FileText));
   Relay.Partial := Relay.Partial + Text;
   repeat
     LineEnd := Pos(#10, Relay.Partial);

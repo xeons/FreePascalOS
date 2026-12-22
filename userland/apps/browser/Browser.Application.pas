@@ -156,6 +156,7 @@ implementation
 
 uses
   DateUtils,
+  Sys.LogRecords,
   WebView.ContentProcesses,
   WebView.ContentBlocking,
   Browser.BlockerService,
@@ -721,7 +722,10 @@ begin
     if (Item.State <> DownloadRunning) and not Item.EndReported then
     begin
       Item.EndReported := True;
-      Say('download ' + Item.FileName + ' ' + StateNames[Item.State]);
+      if Item.State = DownloadFailed then
+        SayProblem(SeverityWarning, 'download ' + Item.FileName + ' ' + StateNames[Item.State])
+      else
+        Say('download ' + Item.FileName + ' ' + StateNames[Item.State]);
       { A notification by the taskbar's notification area. }
       if (Item.State = DownloadDone) and (Item.OpenWith <> '') then
         LaunchProgram(Item.OpenWith, [Item.Path])

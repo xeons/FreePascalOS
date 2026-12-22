@@ -18,7 +18,12 @@
 
 {
   What the browser tells its standard output as things happen, a line
-  each (browser.pas lists them), so a test can follow it.
+  each (browser.pas lists them), so a test can follow it. The lines are
+  events, which quote pages' titles and addresses, file names and what
+  the user typed: under the service manager (a session's desktop
+  started the browser) each is marked information (Sys.OutputLevels),
+  so a page titled "Cannot display" is no error in the system's log.
+  SayProblem marks the few that are one.
 }
 unit Browser.Output;
 
@@ -27,17 +32,27 @@ unit Browser.Output;
 
 interface
 
+uses
+  Sys.LogRecords;
+
 procedure Say(const Text: string);
+procedure SayProblem(Severity: TLogSeverity; const Text: string);
 
 implementation
 
 uses
-  Sys.Streams;
+  Sys.Streams,
+  Sys.OutputLevels;
+
+procedure SayProblem(Severity: TLogSeverity; const Text: string);
+begin
+  PrintStringLine(WithLevel(Severity, Text));
+  FlushStream(StandardOutput);
+end;
 
 procedure Say(const Text: string);
 begin
-  PrintStringLine(Text);
-  FlushStream(StandardOutput);
+  SayProblem(SeverityInfo, Text);
 end;
 
 end.

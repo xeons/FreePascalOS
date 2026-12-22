@@ -33,6 +33,9 @@ uses
   Windowing.Windows;
 
 procedure Say(const Text: string);
+{ A line quoting what the desktop does not control (a window's title),
+  filed as information whatever its words say (Sys.OutputLevels). }
+procedure SayInfo(const Text: string);
 { "place NAME X Y": the point (X, Y) of Window's surface on the screen.
   Spaces in Name become dashes, so it stays one word. }
 procedure SayPlace(const Name: string; Window: TWindow; X, Y: LongInt);
@@ -42,12 +45,19 @@ implementation
 uses
   SysUtils,
   Sys.Streams,
+  Sys.LogRecords,
+  Sys.OutputLevels,
   Windowing.Connection;
 
 procedure Say(const Text: string);
 begin
   PrintStringLine(Text);
   FlushStream(StandardOutput);
+end;
+
+procedure SayInfo(const Text: string);
+begin
+  Say(WithLevel(SeverityInfo, Text));
 end;
 
 procedure SayPlace(const Name: string; Window: TWindow; X, Y: LongInt);
