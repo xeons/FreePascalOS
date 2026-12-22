@@ -1337,7 +1337,12 @@ frames when joined; its probe requests go to every access point on the
 channels scanned. The radio stands in for hardware crypto: once keys
 are installed a data frame passes only if the receiver holds the same
 key (pairwise, or the group key), so each side's handshake is checked
-against the other's on every frame.
+against the other's on every frame. It has a multicast filter as the
+firmware has (`SetMulticastFilter`): once the stack gave its group
+addresses, group-addressed data to any other group than those and
+broadcast is dropped (all pass before that, or when the stack asks for
+all), so a group the stack forgets to hand the driver is lost in QEMU
+as on the AX210.
 
 `wifisim` (`userland/tests/wifisim`) plays the access points:
 `wifisim "ssid=Home,security=wpa3,password=...,channel=36,signal=-55"
@@ -1347,7 +1352,16 @@ by name), open system and SAE authentication, association (checking the
 RSN element, answering OWE), runs the access point's side of the 4-way
 handshake with libwireless, gives the keys to the radio, and is a
 router for 192.168.N.0/24 (ARP, ping, DHCP handing out .100) - one
-router per SSID, so roaming keeps the address. Lines in
+router per SSID, so roaming keeps the address. Its IPv6 side
+(`WifiSim.Ipv6Router`) advertises 2001:db8:0:N::/64 (on the link and
+for SLAAC, no DHCPv6) from fe80::ff:fe00:99NN when solicited, answers
+neighbour solicitations for its addresses, ping to 2001:db8:0:N::1 and
+to 2001:db8:ffff::1 (a host beyond it, through the default route) and
+TCP to port 7 (an echo service). It learns a station's address only
+from the advertisement that answers its own multicast solicitation to
+the address's solicited-node group, never from the station's own
+solicitations, so every answer it sends depends on the station's
+multicast filter holding that group. Lines in
 `/tmp/wifisim.control` change it while it runs: `signal N DBM`, `remove
 N`, `deauth N`.
 
@@ -1355,7 +1369,9 @@ N`, `deauth N`.
 
 `wifi stats` prints the adapter's counters (`WirelessGetStatistics`,
 `Sys.WirelessStatistics`), and the wireless service logs them as one
-line ("wireless: statistics (connected): ...") every 30 seconds while
+line ("statistics (connected): ...", at information level through the
+system log: on its standard output the words "failed" and "errors"
+made the service manager file it as an error) every 30 seconds while
 connected, and when the connection ends. Read them from the radio up:
 
 - driver `received unicast data` grows: unicast frames reach the host;
@@ -1377,6 +1393,18 @@ connected, and when the connection ends. Read them from the radio up:
 - ARP `requests sent` with `replies received` 0 and `unanswered`
   growing: nothing comes back from the router (look at the lines
   above); replies received but no traffic: above IP.
+- driver `multicast filter: N group addresses (given to the hardware M
+  times)`: what MCAST_FILTER_CMD last gave the firmware ("every group
+  passes" when the stack asked for all, gave more than 64, or none
+  yet). It must match the stack's filter on the MLD line: all-nodes,
+  all-hosts, the solicited-node group of every IPv6 address and the
+  groups programs joined.
+- IPv6 neighbor discovery: `solicitations received` 0 while IPv6
+  traffic goes out means the router's solicitations for our addresses
+  (to their solicited-node groups) never arrive (the filter); our own
+  `solicitations sent` with `advertisements received` and `unanswered`
+  say whether the router answers us; `MLD: reports sent` that the
+  groups were announced. `ndp -s` shows the same per interface.
 - transmit: layer `unicast sent` and driver `data handed over` against
   `acknowledged` and `failed (last status 0x..)` (iwl_tx_status: 0x01
   success, 0x8x failures such as 0x83 too many retries) and aggregates
@@ -1466,7 +1494,12 @@ the test. The audit of the data path against Linux is in
   and on. `WIRELESS_TEST_ONLY=SSID,...` limits the joins. After the
   WPA2 join `wifi stats` must show unicast frames handed to the stack
   and sent, no replays and nothing undecrypted, and ARP replies from
-  the router received.
+  the router received; then IPv6 on it: a SLAAC address in
+  2001:db8:0:48::/64, `ping -6` to the router and to the host beyond
+  it, `nc` over TCP to the router's echo port, the router's
+  solicitations for the global addresses answered, `ndp -s` showing
+  solicitations received, and the stack's and the driver's multicast
+  filters equal with the solicited-node groups in them.
 - `WirelessTest.IntelReceive` (in `make wireless-test`): the RX MPDU
   descriptor's offsets and status bits, the TX flags and statuses
   against iwlwifi's headers, the padding after the IV (the CCMP header

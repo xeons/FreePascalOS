@@ -20,13 +20,18 @@
   ndp - show IPv6's neighbour cache
 
   ndp [-a] [-n] [-i INTERFACE] [ADDRESS]
+  ndp -s [-i INTERFACE]
 
   IPv6's arp: shows the neighbours whose Ethernet addresses Neighbor
   Discovery found (or is asking for: "(incomplete)"), with their
   interface, how long the entry has before it changes, its state
   (INCOMPLETE, REACHABLE, STALE, PROBE) and R for a router, in the
   manner of BSD's ndp -a (always numeric). -i shows one interface's,
-  ADDRESS one neighbour.
+  ADDRESS one neighbour. -s shows each interface's Neighbor Discovery
+  counters instead: solicitations and advertisements sent and received,
+  resolutions that got no answer, MLD reports sent, and the multicast
+  filter the stack gave the driver (the solicited-node groups of its
+  addresses among them).
 }
 program ndp;
 
@@ -46,15 +51,18 @@ uses
 
 const
   Usage ='Usage: ndp [-a] [-n] [-i INTERFACE] [ADDRESS]'#10 +
+    '  or:  ndp -s [-i INTERFACE]'#10 +
     'Show the IPv6 neighbour cache: the Ethernet addresses of the neighbours.'#10 +
     #10 +
     '  -a, --all              every neighbour (the default)'#10 +
     '  -n, --numeric          numeric addresses (always)'#10 +
-    '  -i, --device=INTERFACE only the neighbours on INTERFACE'#10;
+    '  -i, --device=INTERFACE only the neighbours on INTERFACE'#10 +
+    '  -s, --statistics       Neighbor Discovery and MLD counters per interface'#10;
 
   OptionAll = 1;
   OptionNumeric = 2;
   OptionInterface = 3;
+  OptionStatistics = 4;
   EthernetAddressBytes = 6;
 
 function NeighborAddress(constref Entry: TAbiNeighborEntry): TInternetAddress;
@@ -98,6 +106,40 @@ begin
   PrintStringLine(TrimRight(Line));
 end;
 
+procedure ShowStatistics(const InterfaceName: string);
+var
+  Interfaces: TNetworkInterfaceList;
+  Description: TAbiNetworkInterface;
+  Error: LongInt;
+  Filter: string;
+begin
+  Error := ListNetworkInterfaces(Interfaces);
+  if Error <> ErrorNone then
+    FailWithError(1, Error, 'cannot list the interfaces');
+  for Description in Interfaces do
+  begin
+    if (InterfaceName <> '') and (InterfaceNameToText(Description.Name) <> InterfaceName) then
+      Continue;
+    with Description.Neighbors do
+    begin
+      if FilterUpdates = 0 then
+        Filter := 'not used'
+      else if FilterAllMulticast <> 0 then
+        Filter := 'every group'
+      else
+        Filter := Format('%d group addresses', [FilterAddresses]);
+      PrintStringLine(InterfaceNameToText(Description.Name) + ':');
+      PrintStringLine(Format('    %d neighbour solicitations sent, %d received', [SolicitationsSent,
+        SolicitationsReceived]));
+      PrintStringLine(Format('    %d neighbour advertisements sent, %d received', [AdvertisementsSent,
+        AdvertisementsReceived]));
+      PrintStringLine(Format('    %d resolutions or probes unanswered', [Unanswered]));
+      PrintStringLine(Format('    %d MLD reports sent', [MldReportsSent]));
+      PrintStringLine(Format('    multicast filter: %s (set %d times)', [Filter, FilterUpdates]));
+    end;
+  end;
+end;
+
 var
   CommandLine: TCommandLine;
   Code: Integer;
@@ -109,15 +151,24 @@ var
   Entry: TAbiNeighborEntry;
   Error: LongInt;
   Shown: Integer = 0;
+  Statistics: Boolean = False;
 
 begin
   CommandLine := TCommandLine.Create([
     CommandOption('a', 'all', False, OptionAll),
     CommandOption('n', 'numeric', False, OptionNumeric),
-    CommandOption('i', 'device', True, OptionInterface)], Usage);
+    CommandOption('i', 'device', True, OptionInterface),
+    CommandOption('s', 'statistics', False, OptionStatistics)], Usage);
   while CommandLine.NextOption(Code, Value) do
     if Code = OptionInterface then
-      InterfaceName := Value;
+      InterfaceName := Value
+    else if Code = OptionStatistics then
+      Statistics := True;
+  if Statistics then
+  begin
+    ShowStatistics(InterfaceName);
+    Exit;
+  end;
   if CommandLine.OperandCount > 1 then
     FailWithUsageHint(Format('extra operand ''%s''', [CommandLine.Operands[1]]));
   if CommandLine.OperandCount = 1 then

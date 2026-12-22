@@ -359,6 +359,7 @@ begin
   end;
   DescribeIpv6(NetworkInterface, Description);
   Description.Counters := NetworkInterface^.Counters;
+  Description.Neighbors := NetworkInterface^.Neighbors;
   Description.Counters.ReceiveDrops := Description.Counters.ReceiveDrops + QWord(NetworkInterface^.QueueDrops);
 end;
 

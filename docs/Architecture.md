@@ -1795,6 +1795,7 @@ the Intel driver's data path and the 802.11 layer's receive checks compared line
 - [Transmit: parameters (mvm/tx.c)](architecture/wireless-intel-audit.md#transmit-parameters-mvmtxc)
 - [Transmit: status (mvm/tx.c)](architecture/wireless-intel-audit.md#transmit-status-mvmtxc)
 - [Keys (mvm/mld-key.c, mac80211.c)](architecture/wireless-intel-audit.md#keys-mvmmld-keyc-mac80211c)
+- [Multicast filter (mvm/mac80211.c)](architecture/wireless-intel-audit.md#multicast-filter-mvmmac80211c)
 - [Notifications (mvm/ops.c handler table, 318-470; iwl_mvm_rx_mq, 1796)](architecture/wireless-intel-audit.md#notifications-mvmopsc-handler-table-318-470-iwl_mvm_rx_mq-1796)
 - [The 802.11 layer (mac80211/rx.c, wpa.c)](architecture/wireless-intel-audit.md#the-80211-layer-mac80211rxc-wpac)
 - [Totals](architecture/wireless-intel-audit.md#totals)

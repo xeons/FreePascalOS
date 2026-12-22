@@ -30,7 +30,9 @@
   unanswered probe removes the entry). A stale entry nobody uses is
   forgotten after ten minutes. Unsolicited advertisements, and
   solicitations and router messages with a source link-layer address
-  option, make or update STALE entries. Under the network lock.
+  option, make or update STALE entries. Resolutions and probes given up
+  on are counted on the interface (Neighbors.Unanswered). Under the
+  network lock.
 }
 unit Network.NeighborCache;
 
@@ -196,9 +198,29 @@ begin
   SetDeadline(Entry, NetworkNow + ReachableNanoseconds(Entry^.NetworkInterface));
 end;
 
+{ The address resolution's solicitation goes from the source of a
+  datagram waiting (RFC 4861 7.2.2; Linux's ndisc_solicit takes the
+  queued skb's source when ipv6_chk_addr_and_flags finds it on the
+  device, not tentative), so the neighbour learns where that address is
+  from it. }
 procedure SolicitMulticast(Entry: PNeighborEntry);
+const
+  SourceOffset = 8;
+  HeaderBytes = 40;
+var
+  Waiting: PPacket;
+  Source: TIpv6Address;
+  PromptedBy: PIpv6Address;
 begin
-  SendNeighborSolicitation(Entry^.NetworkInterface, Entry^.Address, SolicitedNodeAddress(Entry^.Address), False);
+  PromptedBy := nil;
+  Waiting := FirstQueuedPacket(Entry^.Pending);
+  if (Waiting <> nil) and (Waiting^.Length >= HeaderBytes) then
+  begin
+    CopyMemory(@Source[0], PacketData(Waiting) + SourceOffset, Ipv6AddressLength);
+    PromptedBy := @Source;
+  end;
+  SendNeighborSolicitation(Entry^.NetworkInterface, Entry^.Address, SolicitedNodeAddress(Entry^.Address), False,
+    PromptedBy);
 end;
 
 procedure SolicitUnicast(Entry: PNeighborEntry);
@@ -336,6 +358,7 @@ procedure GiveUpOnEntry(Entry: PNeighborEntry);
 var
   Packet: PPacket;
 begin
+  Inc(Entry^.NetworkInterface^.Neighbors.Unanswered);
   Packet := DequeuePacket(Entry^.Pending);
   while Packet <> nil do
   begin
@@ -375,7 +398,10 @@ begin
       end;
     NeighborProbe:
       if Entry^.Attempts >= UnicastSolicitations then
-        ReleaseEntry(Entry)
+      begin
+        Inc(Entry^.NetworkInterface^.Neighbors.Unanswered);
+        ReleaseEntry(Entry);
+      end
       else
       begin
         Inc(Entry^.Attempts);

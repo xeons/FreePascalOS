@@ -163,6 +163,16 @@ through it (see wireless.md, "Capturing the data path").
 | mac80211.c:3859 iwl_mvm_sta_state_assoc_to_authorized | beacon filter on, MAC context authorized, MFP cleared by a station update when not used, rate scaling for all links | Operation.pas:2437 IntelPortAuthorized | same | |
 | mac80211.c:3904 iwl_mvm_sta_state_authorized_to_assoc | rate scaling again (narrow), beacon filter off | Operation.pas:2437 | same | we also refresh the MAC power command, which Linux leaves for the next power update |
 
+## Multicast filter (mvm/mac80211.c)
+
+| Linux | What it does | Ours | Status | Consequence / reason |
+|---|---|---|---|---|
+| mac80211.c:1972 iwl_mvm_prepare_multicast | MCAST_FILTER_CMD from the netdev's list; pass_all past MAX_MCAST_FILTERING_ADDRESSES (256) | Operation.pas IntelSetMulticastFilter, DeviceCommands.pas EncodeMulticastFilter | same | we keep 64 (the stack's list holds 64); past that, pass all |
+| mac80211.c:2010 iwl_mvm_configure_filter | FIF_ALLMULTI sets pass_all, count 0 then | IntelSetMulticastFilter | same | |
+| mac80211.c:1905 iwl_mvm_mc_iface_iterator, 1939 iwl_mvm_recalc_multicast | sent for an associated station vif with its BSSID, port 0, then ECHO | Operation.pas SendMulticastFilter | same | counted in wifi stats (multicast filter: entries, times given) |
+| mac80211.c:2629 iwl_mvm_bss_info_changed_station_assoc | the filter again at association | Operation.pas FinishAssociation | same | |
+| net/ipv6 addrconf_join_solict / addrconf_leave_solict (the list's solicited-node groups) | each address's group in the netdev's list from addrconf_dad_begin, out at RTM_DELADDR | Network.Ipv6AddressList AddIpv6Address / RemoveIpv6AddressEntry, Network.MulticastGroups | **fixed** | before, only the link-local address's group was given (at IPv6 start); the router's solicitations for SLAAC, temporary and DHCPv6 addresses were dropped by the firmware and IPv6 got no answers. Test: test-wireless.py IPv6 checks (the simulated radio filters as the firmware) |
+
 ## Notifications (mvm/ops.c handler table, 318-470; iwl_mvm_rx_mq, 1796)
 
 | Linux | What it does | Ours | Status | Consequence / reason |
@@ -204,10 +214,10 @@ through it (see wireless.md, "Capturing the data path").
 
 ## Totals
 
-112 rows (Linux functions and notable branches of them) were examined.
+117 rows (Linux functions and notable branches of them) were examined.
 
-- same: 57
-- fixed in this audit: 25 rows (16 bugs, listed below)
+- same: 61
+- fixed in this audit: 26 rows (17 bugs, listed below)
 - different, left on purpose: 13 (each row says why: one receive
   vector, reused buffers, command answers read through the wait, the
   fixed reorder pool, one TID-0 data queue and the layer's sequence
@@ -245,6 +255,9 @@ through it (see wireless.md, "Capturing the data path").
     rx.c:2374, 2293, 2319, 2363).
 16. Replay counters as mac80211 keeps them: PN 0 never taken, non-QoS
     data on TID 0, group keys per TID (mac80211 rx.c:984, wpa.c:518).
+17. The solicited-node group of every IPv6 address in the multicast
+    filter (addrconf_join_solict; the stack, not the driver): IPv6 had
+    no answers on the AX210.
 
 Each has a host test in `tools/WirelessTest` (`make wireless-test`),
 and the constants and layouts the tests compare with are extracted from

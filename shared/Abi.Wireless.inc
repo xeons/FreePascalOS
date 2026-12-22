@@ -682,6 +682,13 @@ type
     ManagementFailed: QWord;
     { Commands the firmware refused (its error notification). }
     CommandErrors: QWord;
+    { The hardware's multicast filter: times it was given to the
+      firmware, the group addresses in the last one, 1 when the last
+      one passed every group (the stack asked for all, gave more than
+      the firmware holds, or had given none yet). }
+    MulticastFilterSent: QWord;
+    MulticastFilterEntries: QWord;
+    MulticastFilterPassAll: QWord;
   end;
 
   TAbiWirelessStatistics = record
@@ -692,5 +699,7 @@ type
     Driver: TAbiWirelessDriverCounters;
     { ARP on the adapter's network interface. }
     Arp: TAbiArpCounters;
+    { IPv6 Neighbor Discovery, MLD and the multicast filter on it. }
+    Neighbors: TAbiNeighborDiscoveryCounters;
   end;
   PAbiWirelessStatistics = ^TAbiWirelessStatistics;

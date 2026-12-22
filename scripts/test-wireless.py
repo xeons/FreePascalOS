@@ -28,6 +28,11 @@ wifi command on the serial console:
     to element), a WPA2/WPA3 transition network (SAE by hunting and
     pecking), Enhanced Open (OWE) and a hidden WPA2 network: each gets
     192.168.N.100 by DHCP through the access point and pings its router;
+  - IPv6 on the WPA2 network: a SLAAC address from the router's
+    advertisement, ping -6 to the router and to a host beyond it, TCP to
+    the router's echo port; the router finds the station's addresses
+    only through their solicited-node groups, which the simulated
+    radio's multicast filter drops unless the stack gave them to it;
   - a wrong password fails (WPA2 and WPA3) and is logged on the Security
     channel;
   - roaming: the access point joined grows weak and the station moves to
@@ -276,6 +281,44 @@ def one_radio_tests():
         return True
 
 
+    def ipv6_tests():
+        # IPv6 through Wpa2Net's router (WifiSim.Ipv6Router, 2001:db8:0:48::/64,
+        # subnet 72): SLAAC from its advertisement, ping to its address on the
+        # link and to a host beyond it, TCP to its echo port. The router finds
+        # the station's addresses only by multicast solicitations to their
+        # solicited-node groups, and the simulated radio drops group frames
+        # its multicast filter does not hold, as the AX210's firmware does
+        # (the Framework 16 got no IPv6 answer at all: only the link-local
+        # address's group was in its filter).
+        got, ifconfig = until('ifconfig wlan0', '2001:db8:0:48:', 40)
+        check('IPv6: wlan0 gets a SLAAC address in 2001:db8:0:48::/64', got, ifconfig)
+        ping = shell('ping -6 -c 2 2001:db8:0:48::1', 30)
+        check('IPv6: the router answers ping -6 on the link', '2 received' in ping or ' 0% packet loss' in ping, ping)
+        # QEMU's user network on eth0 advertises a default route too, and
+        # eth0's wins among equals: its IPv6 is off while this runs.
+        shell('ifconfig eth0 inet6 off')
+        ping = shell('ping -6 -c 2 2001:db8:ffff::1', 30)
+        check('IPv6: a host beyond the router answers (the default route from the advertisement)',
+              '2 received' in ping or ' 0% packet loss' in ping, ping + shell('route -A inet6 2>&1; netstat -r -6'))
+        shell('ifconfig eth0 inet6 auto')
+        echo = shell('echo tcp6-echo-"works" | nc -N -w 5 2001:db8:0:48::1 7', 30)
+        check('IPv6: a TCP connection to the router\'s echo port carries data both ways', 'tcp6-echo-works' in echo,
+              echo)
+        log = shell('cat /tmp/wifisim.log')
+        check('IPv6: the router\'s solicitations to the station\'s global addresses were answered',
+              re.search(r'neighbour advertisement from 2001:db8:0:48:', log), log)
+        neighbors = shell('ndp -s -i wlan0')
+        solicitations = re.search(r'(\d+) neighbour solicitations sent, (\d+) received', neighbors)
+        check('ndp -s: neighbour solicitations were received on wlan0',
+              solicitations and int(solicitations.group(2)) > 0, neighbors)
+        stats = shell('wifi stats')
+        stack = re.search(r'the stack\'s multicast filter: (\d+) group addresses', stats)
+        driver = re.search(r'  multicast filter: (\d+) group addresses', stats)
+        # all-nodes, all-hosts, and a solicited-node group per address: the
+        # link-local one and at least one global.
+        check('wifi stats: the multicast filter holds the solicited-node groups of the addresses',
+              stack and driver and int(stack.group(1)) >= 4 and stack.group(1) == driver.group(1), stats)
+
     join('OpenNet', '', 71)
     join('Wpa2Net', 'correct horse', 72)
     status = shell('wifi status')
@@ -296,6 +339,7 @@ def one_radio_tests():
               received and int(received.group(1)) > 0 and unicast and int(unicast.group(1)) > 0 and
               replays and int(replays.group(1)) == 0 and undecrypted and int(undecrypted.group(1)) == 0, stats)
         check('wifi stats: the router\'s ARP replies came through', replies and int(replies.group(1)) > 0, stats)
+        ipv6_tests()
     join('Wpa3Net', 'battery staple', 73)
     log = shell('cat /tmp/wifisim.log')
     check('WPA3 ran SAE with hash to element', 'SAE commit (hash to element)' in log and 'SAE done' in log, log)

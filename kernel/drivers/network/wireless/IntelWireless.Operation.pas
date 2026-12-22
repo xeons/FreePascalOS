@@ -2269,6 +2269,10 @@ begin
   Send(Device, GroupLong, CommandMulticastFilter, Buffer,
     EncodeMulticastFilter(@Buffer[0], Device^.Bssid, PassAll, @Addresses[0, 0], Count));
   SendWithoutData(Device, GroupLong, CommandEcho);
+  { What the firmware holds now (wifi stats). }
+  Inc(Device^.Counters.MulticastFilterSent);
+  Device^.Counters.MulticastFilterEntries := Count;
+  Device^.Counters.MulticastFilterPassAll := Ord(PassAll);
 end;
 
 procedure IntelSetMulticastFilter(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);

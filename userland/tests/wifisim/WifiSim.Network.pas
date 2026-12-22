@@ -21,7 +21,8 @@
   192.168.N.1 (N from the SSID's number), answering ARP for it, ICMP
   echo to it, and DHCP (discover/offer, request/ack) handing out
   192.168.N.100. Every access point of one SSID is the same router
-  (one MAC address), so a station that roams keeps its address.
+  (one MAC address), so a station that roams keeps its address. Its
+  IPv6 side is WifiSim.Ipv6Router (2001:db8:0:N::/64).
 }
 unit WifiSim.Network;
 
@@ -29,6 +30,9 @@ unit WifiSim.Network;
 {$H+}
 
 interface
+
+uses
+  WifiSim.Ipv6Router;
 
 type
   TBytes6 = array[0..5] of Byte;
@@ -38,6 +42,7 @@ type
     Address: TBytes6;
     Leases: Integer;
     Pings: Integer;
+    Ipv6: TIpv6Router;
   end;
 
 { Answers an Ethernet frame from a station; Reply gets the Ethernet frame

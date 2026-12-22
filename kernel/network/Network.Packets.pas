@@ -87,6 +87,8 @@ procedure EnqueuePacket(var Queue: TPacketQueue; Packet: PPacket);
 procedure RequeuePacketAtFront(var Queue: TPacketQueue; Packet: PPacket);
 { The first packet, taken off the queue; nil if it is empty. }
 function DequeuePacket(var Queue: TPacketQueue): PPacket;
+{ The packet at the head, left on the queue; nil if it is empty. }
+function FirstQueuedPacket(constref Queue: TPacketQueue): PPacket;
 { Frees every packet on the queue. }
 procedure DiscardPacketQueue(var Queue: TPacketQueue);
 
@@ -177,6 +179,13 @@ begin
     Exit(nil);
   Dec(Queue.Count);
   Result := PPacket(ContainingRecord(Entry, FieldOffset(PPacket(nil)^.Link)));
+end;
+
+function FirstQueuedPacket(constref Queue: TPacketQueue): PPacket;
+begin
+  if ListIsEmpty(Queue.Head) then
+    Exit(nil);
+  Result := PPacket(ContainingRecord(Queue.Head.Next, FieldOffset(PPacket(nil)^.Link)));
 end;
 
 procedure DiscardPacketQueue(var Queue: TPacketQueue);
