@@ -399,6 +399,52 @@ the USB image) puts them in /lib/firmware with their licence.
   FRAME_RELEASE and BAR_FRAME_RELEASE move the window); DELBA ends it.
   The transmit side of block-ack is the firmware's own with TLC offload
   (as in iwlwifi: its ADDBA requests and aggregation per TID).
+- `IntelWireless.ReceiveChecks` (pure): what iwlwifi's rxmq.c does to
+  a received MPDU before mac80211 sees it. The security status
+  (iwl_mvm_rx_crypto: CCMP/GCMP count as decrypted when MIC_OK is set,
+  a bad MIC is dropped, SEC_UNKNOWN inside an A-MPDU is dropped), the
+  padding (`StripReceivedFrame`, iwl_mvm_create_skb: with MFLG2_PAD the
+  firmware puts 2 bytes **after the IV** of a decrypted frame, so the
+  header and the 8-byte CCMP header are kept and the 2 bytes after them
+  go; the MIC/CRC bytes of mac_flags1 come off the end), the duplicate
+  check per TID (iwl_mvm_is_dup: sequence and A-MSDU subframe, Retry
+  set; reset when the AP station is added) and the A-MSDU Present bit
+  cleared on the subframes the hardware split, whose later subframes
+  carry the first one's packet number (`ReceiveAllowSamePacketNumber`
+  lets the layer's replay check accept it once more). Until December
+  2026 the driver took the padding from right after the 802.11 header:
+  on the Framework 16 every protected unicast QoS data frame (26-byte
+  header, so padded) lost PN0/PN1 and arrived with the key byte where
+  the Extended IV bit belongs, and the layer dropped it as a replay;
+  broadcast frames (24-byte header, no padding) and the unprotected
+  EAPOL frames were untouched, so the join and DHCP (broadcast flag)
+  worked while DNS and ping to the router did not.
+- Data transmit as iwl_mvm_set_tx_params: data before the port opens
+  (and EAPOL) goes with IWL_TX_FLAGS_HIGH_PRI, unencrypted EAPOL with
+  ENCRYPT_DIS; the pairwise key's SEC_KEY_CMD carries the transmit
+  packet number (tx_seq, 0 for a new key) and rx_seq 0, as
+  iwl_mvm_mld_send_key (it had the received counter in rx_seq). A
+  command's sequence is its slot in the 128-entry command queue
+  (INDEX_TO_SEQ), not the running write pointer; the driver remembers
+  the command of each slot, so a REPLY_ERROR names it ("sent there:
+  group 0x.. command 0x.."). The firmware error of the Framework 16's
+  run (error 0x00A40300, bad_cmd_seq_num 0x00A4) was about the
+  command with sequence 0xA4, the write pointer 164 sent unmasked.
+- **Counters** (`TIntelDevice.Counters`, `TAbiWirelessDriverCounters`,
+  read by `WirelessGetStatistics` through the driver's
+  `GetStatistics` routine; the 802.11 layer and ARP on the interface
+  add theirs): received data by kind (unicast, group), management,
+  other; drops by reason (bad CRC, malformed, bad MIC, unknown security
+  in an A-MPDU, duplicate); not decrypted; replays the firmware
+  flagged; A-MSDU subframes; the reorder buffer (frames through it,
+  held now, dropped as old or duplicate, FRAME_RELEASE and
+  BAR_FRAME_RELEASE, overflows of the pool); data handed to the
+  transport, refused as the queue was full or there was no queue; the
+  transmit statuses (acknowledged, failed and the last failure's
+  status, aggregates sent and acknowledged from the compressed BA);
+  management sent and failed; commands refused. Each is an increment
+  in the path it counts (the receive and transmit-status paths run in
+  the worker, not at interrupt level), no logging per frame.
 - `IntelWireless.ScanStatistics` (pure): SCAN_COMPLETE_UMAC and
   SCAN_ITERATION_COMPLETE_UMAC decoded, the frames heard while a scan
   runs counted by kind for the log, and a received frame's frequency
@@ -1305,6 +1351,31 @@ router per SSID, so roaming keeps the address. Lines in
 `/tmp/wifisim.control` change it while it runs: `signal N DBM`, `remove
 N`, `deauth N`.
 
+### Statistics
+
+`wifi stats` prints the adapter's counters (`WirelessGetStatistics`,
+`Sys.WirelessStatistics`), and the wireless service logs them as one
+line ("wireless: statistics (connected): ...") every 30 seconds while
+connected, and when the connection ends. Read them from the radio up:
+
+- driver `received unicast data` grows: unicast frames reach the host;
+  if not, the firmware is not passing them (station, key, filters).
+- driver drops: `bad MIC` (the pairwise key is wrong in the firmware),
+  `unknown security`, `duplicates`, the reorder buffer's `dropped`,
+  `held now` stuck above 0 with no `frame releases` (a hole the
+  firmware never releases).
+- layer `handed to the stack` against `replays` and `not decrypted`:
+  frames the driver passed up that the packet numbers or the keys
+  stopped (the December 2026 padding bug showed as replays growing
+  with every unicast frame).
+- ARP `requests sent` with `replies received` 0 and `unanswered`
+  growing: nothing comes back from the router (look at the lines
+  above); replies received but no traffic: above IP.
+- transmit: layer `unicast sent` and driver `data handed over` against
+  `acknowledged` and `failed (last status 0x..)` (iwl_tx_status: 0x01
+  success, 0x8x failures such as 0x83 too many retries) and aggregates
+  acknowledged from the compressed BA.
+
 ### The programs
 
 - `wifi` (`userland/commands/networking/wifi.pas`): `status`,
@@ -1313,7 +1384,8 @@ N`, `deauth N`.
   [--no-auto] [--security ...]` (asks for the password when the network
   needs one and none is stored, then follows the join), `disconnect`,
   `forget`, `networks`, `country [XX]`, `radio on|off` (rfkill),
-  `regulatory`; `-i wlanN` chooses the adapter.
+  `regulatory`, `stats` (the counters, see Statistics); `-i wlanN`
+  chooses the adapter.
 - The Control Panel's Network page has a Wi-Fi tab
   (`ControlPanel.WirelessTab`): the radio, the networks (signal,
   security, band and channel), joining with a password and "Connect
@@ -1356,7 +1428,21 @@ N`, `deauth N`.
   wrong WPA2 and WPA3 passwords (and the Security channel), roaming on
   signal (reassociation and a new handshake, the address kept) and on
   beacon loss, the stored networks root only, forgetting, the radio off
-  and on. `WIRELESS_TEST_ONLY=SSID,...` limits the joins.
+  and on. `WIRELESS_TEST_ONLY=SSID,...` limits the joins. After the
+  WPA2 join `wifi stats` must show unicast frames handed to the stack
+  and sent, no replays and nothing undecrypted, and ARP replies from
+  the router received.
+- `WirelessTest.IntelReceive` (in `make wireless-test`): the RX MPDU
+  descriptor's offsets and status bits, the TX flags and statuses
+  against iwlwifi's headers, the padding after the IV (the CCMP header
+  read back intact; the old cut shown to break it), the MIC/CRC trim,
+  the security status cases, the duplicate check and A-MSDU subframes,
+  the same packet number allowed once for a later subframe, the reorder
+  buffer (in order, held behind a hole, the frame release of the
+  firmware's timer, an old frame, a lagging NSSN, A-MSDU subframes, a
+  BAR's release, the pool overflowing), and the bytes of the pairwise
+  SEC_KEY_CMD, SCD_QUEUE_CONFIG_CMD of the data TID and the TX_CMD of a
+  unicast QoS data frame.
 - Screenshots: `docs/screenshots/plans/wifi.json` (`wifi-popup.png`,
   `wifi-control-panel.png`: the pop-up and the Control Panel's Wi-Fi
   tab on wifisim's networks, boot options `autologin=user simradio`).

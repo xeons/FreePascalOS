@@ -483,6 +483,7 @@ begin
   Routines.SetPowerSave := @IntelSetPowerSave;
   Routines.GetLinkInfo := @IntelGetLinkInfo;
   Routines.SetMulticastFilter := @IntelSetMulticastFilter;
+  Routines.GetStatistics := @IntelGetStatistics;
   Device^.Wireless := RegisterWirelessAdapter(Routines, Device, Device^.Address, Device^.Name, Device^.Capabilities);
   if Device^.Wireless = nil then
   begin

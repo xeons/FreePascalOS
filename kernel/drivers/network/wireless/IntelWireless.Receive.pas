@@ -94,6 +94,7 @@ uses
   IntelWireless.Notifications,
   IntelWireless.DeviceCommands,
   IntelWireless.FirmwareEvents,
+  IntelWireless.ReceiveChecks,
   Kernel.Clock,
   Debug.Output;
 
@@ -101,14 +102,6 @@ const
   { enum iwl_scan_ebs_status. }
   EbsStatusSuccess = 0;
   EbsStatusInactive = 3;
-  DescriptorBytes = 64;
-  StatusCrcOk = $00000001;
-  StatusOverrunOk = $00000002;
-  StatusMicOk = $00000040;
-  StatusSecurityMask = $00000700;
-  StatusSecurityCcm = $00000200;
-  StatusSecurityGcm = $00000500;
-  StatusDecrypted = $00000800;
 
 procedure Say(Device: PIntelDevice; Text: PChar);
 begin
@@ -117,37 +110,109 @@ begin
   DebugWrite(Text);
 end;
 
+{ The frame's kind, counted (TAbiWirelessDriverCounters). }
+procedure CountReceivedKind(Device: PIntelDevice; Frame: PByte);
+begin
+  case Frame[0] and $0C of
+    $08:
+      if (Frame[4] and 1) <> 0 then
+        Inc(Device^.Counters.ReceivedGroupData)
+      else
+        Inc(Device^.Counters.ReceivedUnicastData);
+    $00: Inc(Device^.Counters.ReceivedManagement);
+  else
+    Inc(Device^.Counters.ReceivedOther);
+  end;
+end;
+
+{ iwl_mvm_rx_mpdu_mq (IntelWireless.ReceiveChecks): the CRC, the
+  security status, the duplicate check and the A-MSDU bit, the padding
+  after the header and the IV, the reorder buffer; then the layer. }
 procedure ReceiveMpdu(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
-  FrameLength, HeaderLength: Integer;
+  FrameLength, HeaderLength, CryptLength: Integer;
   Status: LongWord;
+  PhyInfo: Word;
   Frame: PByte;
   Info: TWirelessReceiveInfo;
   EnergyA, EnergyB: Byte;
-  Security: LongWord;
+  Security: TReceiveSecurity;
+  AllowSamePacketNumber: Boolean;
 begin
-  if (Length < DescriptorBytes + 24) or (Device^.Wireless = nil) then
+  if (Length < ReceiveDescriptorBytes + 24) or (Device^.Wireless = nil) then
     Exit;
-  FrameLength := GetWord(Payload, 0);
-  Status := GetLong(Payload, 12);
+  FrameLength := GetWord(Payload, DescriptorLengthOffset);
+  Status := GetLong(Payload, DescriptorStatusOffset);
+  PhyInfo := GetWord(Payload, DescriptorPhyInfoOffset);
   if Device^.ScanRunning then
-    CountScanFrame(Device^.ScanStatistics, Payload[DescriptorBytes],
-      ((Status and StatusCrcOk) <> 0) and ((Status and StatusOverrunOk) <> 0));
-  if ((Status and StatusCrcOk) = 0) or ((Status and StatusOverrunOk) = 0) then
-    Exit;
-  if (FrameLength < 24) or (DescriptorBytes + FrameLength > Length) or (FrameLength > MaximumWirelessFrameBytes) then
-    Exit;
-  Frame := Payload + DescriptorBytes;
-  { The header may be followed by two bytes of padding (MFLG2_PAD),
-    which the descriptor's length counts. }
-  if (Payload[3] and $20) <> 0 then
+    CountScanFrame(Device^.ScanStatistics, Payload[ReceiveDescriptorBytes],
+      ((Status and MpduStatusCrcOk) <> 0) and ((Status and MpduStatusOverrunOk) <> 0));
+  if ((Status and MpduStatusCrcOk) = 0) or ((Status and MpduStatusOverrunOk) = 0) then
   begin
-    FrameLength := RemoveHeaderPadding(Frame, FrameLength, @Device^.Scratch[0]);
-    if FrameLength < 0 then
-      Exit;
-    Frame := @Device^.Scratch[0];
+    Inc(Device^.Counters.DroppedBadCrc);
+    Exit;
   end;
+  if (FrameLength < 24) or (ReceiveDescriptorBytes + FrameLength > Length) or
+    (FrameLength > MaximumWirelessFrameBytes) then
+  begin
+    Inc(Device^.Counters.DroppedMalformed);
+    Exit;
+  end;
+  Frame := Payload + ReceiveDescriptorBytes;
+  CountReceivedKind(Device, Frame);
   FillChar(Info, SizeOf(Info), 0);
+  Security := ReceiveSecurityOf(Frame, Status, PhyInfo, CryptLength);
+  case Security of
+    ReceiveSecurityBadMic:
+      begin
+        Inc(Device^.Counters.DroppedBadMic);
+        Exit;
+      end;
+    ReceiveSecurityUnknownInAggregate:
+      begin
+        Inc(Device^.Counters.DroppedUnknownSecurity);
+        Exit;
+      end;
+    ReceiveSecurityDecrypted:
+      Info.Flags := ReceiveDecrypted or ReceiveSecurityHeaderPresent;
+    ReceiveSecurityUnsupported:
+      Inc(Device^.Counters.NotDecrypted);
+  else
+    if (Frame[1] and $40) <> 0 then
+      Inc(Device^.Counters.NotDecrypted);
+  end;
+  if (Status and MpduStatusReplayError) <> 0 then
+    Inc(Device^.Counters.ReplayFlagged);
+  { Retries of what came already, from the access point (the station
+    the firmware found, or the BSSID as addr2). }
+  if Device^.StationAdded and ((Frame[0] and $0C) = $08) and
+    AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
+  begin
+    if IsDuplicateMpdu(Device^.Duplicates, Frame, FrameLength, Payload[DescriptorAmsduInfoOffset],
+      Payload[DescriptorMacFlags2Offset], AllowSamePacketNumber) then
+    begin
+      Inc(Device^.Counters.DroppedDuplicate);
+      Exit;
+    end;
+    if AllowSamePacketNumber then
+      Info.Flags := Info.Flags or ReceiveAllowSamePacketNumber;
+  end;
+  { The hardware split an A-MSDU: each subframe reads as an MPDU. }
+  if (Payload[DescriptorMacFlags2Offset] and MacFlags2Amsdu) <> 0 then
+  begin
+    Inc(Device^.Counters.AmsduSubframes);
+    ClearAmsduPresent(Frame, FrameLength);
+  end;
+  { The padding follows the header and the security header (the IV);
+    the MIC or FCS the RADA left comes off. }
+  FrameLength := StripReceivedFrame(Frame, FrameLength, (Payload[DescriptorMacFlags2Offset] and MacFlags2Pad) <> 0,
+    CryptLength, MicCrcLength(Payload[DescriptorMacFlags1Offset]), @Device^.Scratch[0]);
+  if FrameLength < 24 then
+  begin
+    Inc(Device^.Counters.DroppedMalformed);
+    Exit;
+  end;
+  Frame := @Device^.Scratch[0];
   Info.Frequency := ReceivedFrequency(Payload[7], Payload[42], Device^.BandInReceive);
   if Device^.ScanRunning then
     CountScanBand(Device^.ScanStatistics, Frame[0], Info.Frequency);
@@ -159,14 +224,6 @@ begin
     Info.SignalDbm := -100
   else
     Info.SignalDbm := -LongInt(EnergyA);
-  Security := Status and StatusSecurityMask;
-  if (Security = StatusSecurityCcm) or (Security = StatusSecurityGcm) then
-  begin
-    if ((Status and StatusDecrypted) <> 0) and ((Status and StatusMicOk) <> 0) then
-      Info.Flags := ReceiveDecrypted or ReceiveSecurityHeaderPresent
-    else
-      Info.Flags := ReceiveDecryptFailed;
-  end;
   if AddressesEqual(PWirelessAddress(Frame + 16)^, Device^.Bssid) or
     AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
     Device^.LastSignal := Info.SignalDbm;
@@ -178,8 +235,8 @@ begin
     HeaderLength := 24;
     if (Info.Flags and ReceiveSecurityHeaderPresent) <> 0 then
       Inc(HeaderLength, 8);
-    if (FrameLength > HeaderLength) and ((Info.Flags and ReceiveDecryptFailed) = 0) and
-      InterceptBlockAckAction(Device, Frame + HeaderLength, FrameLength - HeaderLength) then
+    if (FrameLength > HeaderLength) and InterceptBlockAckAction(Device, Frame + HeaderLength,
+      FrameLength - HeaderLength) then
       Exit;
   end;
   if ((Frame[0] and $0C) = $08) and ReorderReceivedMpdu(Device, Payload, Frame, FrameLength, Info) then
@@ -276,6 +333,14 @@ begin
   end;
 end;
 
+{ A frame sent alone (iwl_mvm_rx_tx_cmd_single): TX_STATUS_SUCCESS or
+  DIRECT_DONE is an acknowledgement (or no need of one), the rest a
+  failure; an aggregate's frames are told by BA_NOTIF. }
+function TransmitSucceeded(Status: Word): Boolean;
+begin
+  Result := (Status and TransmitStatusMask) in [TransmitStatusSuccess, TransmitStatusDirectDone];
+end;
+
 procedure TransmitStatus(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
   Response: TTransmitResponse;
@@ -283,9 +348,25 @@ begin
   if not DecodeTransmitResponse(Payload, Length, Response) then
     Exit;
   if Device^.DataQueue.Active and (Response.Queue = Device^.DataQueue.Id) then
-    ReclaimQueue(@Device^.DataQueue, Response.Ssn)
+  begin
+    if Response.FrameCount = 1 then
+    begin
+      if TransmitSucceeded(Response.Status) then
+        Inc(Device^.Counters.TransmitAcknowledged)
+      else
+      begin
+        Inc(Device^.Counters.TransmitFailed);
+        Device^.Counters.TransmitLastFailure := Response.Status and TransmitStatusMask;
+      end;
+    end;
+    ReclaimQueue(@Device^.DataQueue, Response.Ssn);
+  end
   else if Device^.ManagementQueue.Active and (Response.Queue = Device^.ManagementQueue.Id) then
-    ReclaimQueue(@Device^.ManagementQueue, Response.Ssn)
+  begin
+    if (Response.FrameCount = 1) and not TransmitSucceeded(Response.Status) then
+      Inc(Device^.Counters.ManagementFailed);
+    ReclaimQueue(@Device^.ManagementQueue, Response.Ssn);
+  end
   else
   begin
     NoteFixedRateStatus(Device, Response.Queue, Response.Status, Response.InitialRate);
@@ -347,7 +428,11 @@ var
   QueueId, TfdIndex: Word;
   Tid: Byte;
 begin
-  if not DecodeCompressedBa(Payload, Length, Ba) or (Ba.TfdCount = 0) then
+  if not DecodeCompressedBa(Payload, Length, Ba) then
+    Exit;
+  Inc(Device^.Counters.AggregateFrames, Ba.Transmitted);
+  Inc(Device^.Counters.AggregateAcknowledged, Ba.Acknowledged);
+  if Ba.TfdCount = 0 then
     Exit;
   for Index := 0 to Ba.TfdCount - 1 do
   begin
@@ -420,6 +505,7 @@ var
   Device: PIntelDevice;
   Error: TCommandError;
   ErrorWord: Integer;
+  SentCommand: Word;
 begin
   Device := PIntelDevice(Context);
   if Group <= GroupLong then
@@ -445,6 +531,7 @@ begin
       CommandBarFrameRelease: HandleBarFrameRelease(Device, Payload, Length);
       CommandError:
         begin
+          Inc(Device^.Counters.CommandErrors);
           { iwl_error_resp; the raw words too, as a layout that does
             not fit (an error type that is no FW_ERR_*) was seen. }
           Say(Device, 'the firmware refused a command: error 0x');
@@ -455,6 +542,16 @@ begin
             DebugWriteHex(Error.Command, 2);
             DebugWrite(', its sequence 0x');
             DebugWriteHex(Error.Sequence, 4);
+            { What the host sent in that slot last. }
+            SentCommand := CommandOfSequence(@Device^.Transport, Error.Sequence);
+            if SentCommand <> $FFFF then
+            begin
+              DebugWrite(' (sent there: group 0x');
+              DebugWriteHex(SentCommand shr 8, 2);
+              DebugWrite(' command 0x');
+              DebugWriteHex(SentCommand and $FF, 2);
+              DebugWrite(')');
+            end;
           end;
           DebugWrite(' (notification sequence 0x');
           DebugWriteHex(Sequence, 4);

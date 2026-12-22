@@ -179,6 +179,16 @@ type
     FramesSent: Int64;
     DecryptFailures: Int64;
     QueueDrops: Int64;
+    { The station's data path, by what became of the frames
+      (TAbiWirelessLayerCounters). }
+    EapolReceived: Int64;
+    DataNotFromAccessPoint: Int64;
+    DataBeforePort: Int64;
+    DataUnparsed: Int64;
+    UnicastSent: Int64;
+    GroupSent: Int64;
+    SendRefused: Int64;
+    SendDropped: Int64;
     LastSignal: LongInt;
     LastReceiveRate: LongWord;
 
@@ -281,6 +291,9 @@ function ForwardMeshGroupFrame(Device: PWirelessDevice; Frame: PByte; Length: In
 
 { The protection the device runs (WirelessProtection*). }
 function DeviceProtectionFlags(Device: PWirelessDevice): LongWord;
+
+{ The layer's data path counters (WirelessGetStatistics). }
+procedure GetLayerCounters(Device: PWirelessDevice; out Counters: TAbiWirelessLayerCounters);
 
 { The flags of TAbiWirelessAdapter for the device. }
 function WirelessAdapterFlags(Device: PWirelessDevice): LongWord;
@@ -494,7 +507,10 @@ begin
   { Before the port is authorized frames are dropped, not refused: the
     stack must not wait for a link that has not come. }
   if not Device^.PortAuthorized or not Device^.DataOpen then
+  begin
+    AtomicIncrement(Device^.SendDropped);
     Exit;
+  end;
   Tid := 0;
   PreviousLevel := AcquireSpinLock(Device^.TransmitLock);
   DataLength := EthernetToData(Frame, Length, Device^.DataBssid, Tid, Device^.TransmitBuffer,
@@ -506,8 +522,16 @@ begin
     begin
       Device^.TransmitSequence := (Device^.TransmitSequence + 1) and $0FFF;
       AtomicIncrement(Device^.FramesSent);
-    end;
-  end;
+      if (Length >= 6) and ((Frame[0] and 1) <> 0) then
+        AtomicIncrement(Device^.GroupSent)
+      else
+        AtomicIncrement(Device^.UnicastSent);
+    end
+    else
+      AtomicIncrement(Device^.SendRefused);
+  end
+  else
+    AtomicIncrement(Device^.SendDropped);
   ReleaseSpinLock(Device^.TransmitLock, PreviousLevel);
 end;
 
@@ -659,11 +683,28 @@ begin
       Counter := Frame[HeaderLength - QosControlBytes] and $0F
     else
       Counter := ReplayCounterNonQos;
-    Result := AcceptPacketNumber(Device^.PairwiseReplay, Counter, Number);
+    Result := AcceptPacketNumber(Device^.PairwiseReplay, Counter, Number,
+      (Info.Flags and ReceiveAllowSamePacketNumber) <> 0);
   end;
   ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
   if not Result then
     AtomicIncrement(Device^.ReplaysDropped);
+end;
+
+procedure GetLayerCounters(Device: PWirelessDevice; out Counters: TAbiWirelessLayerCounters);
+begin
+  FillMemory(@Counters, SizeOf(Counters), 0);
+  Counters.DataReceived := Device^.FramesReceived;
+  Counters.EapolReceived := Device^.EapolReceived;
+  Counters.DataNotFromAccessPoint := Device^.DataNotFromAccessPoint;
+  Counters.DataBeforePort := Device^.DataBeforePort;
+  Counters.DecryptFailures := Device^.DecryptFailures;
+  Counters.ReplaysDropped := Device^.ReplaysDropped;
+  Counters.DataUnparsed := Device^.DataUnparsed;
+  Counters.UnicastSent := Device^.UnicastSent;
+  Counters.GroupSent := Device^.GroupSent;
+  Counters.SendRefused := Device^.SendRefused;
+  Counters.SendDropped := Device^.SendDropped;
 end;
 
 function DeviceProtectionFlags(Device: PWirelessDevice): LongWord;
@@ -826,6 +867,7 @@ procedure ReceiveData(Device: PWirelessDevice; Frame: PByte; Length: Integer; co
 var
   SecurityHeader: Integer;
   Trailer: Integer;
+  Handed: Integer;
   EthernetType: Word;
   PreviousLevel: TPriorityLevel;
 begin
@@ -835,7 +877,10 @@ begin
     Exit;
   end;
   if not AddressesEqual(FrameAddress(Frame, 2)^, Device^.DataBssid) then
+  begin
+    AtomicIncrement(Device^.DataNotFromAccessPoint);
     Exit;
+  end;
   { The access point may send message 1 of the 4-way handshake right
     behind its association response, before the thread has opened the
     data path: EAPOL from it is queued behind the response all the same
@@ -844,7 +889,12 @@ begin
   begin
     if ((FrameFlags(Frame) and FrameFlagProtected) = 0) and
       (DataEthernetType(Frame, Length, 0) = EthernetTypeEapol) then
+    begin
+      AtomicIncrement(Device^.EapolReceived);
       QueueFrame(Device, Frame, Length, Info);
+    end
+    else
+      AtomicIncrement(Device^.DataBeforePort);
     Exit;
   end;
   if (Info.Flags and ReceiveDecryptFailed) <> 0 then
@@ -868,22 +918,32 @@ begin
     if not PassesReplayCheck(Device, Frame, Length, Info) then
       Exit;
   end;
-  AtomicIncrement(Device^.FramesReceived);
   Device^.LastSignal := Info.SignalDbm;
   if Info.Rate <> 0 then
     Device^.LastReceiveRate := Info.Rate;
+  { Null functions (power save, keep-alive) carry nothing. }
+  if (Frame[0] and $40) <> 0 then
+    Exit;
   EthernetType := DataEthernetType(Frame, Length, SecurityHeader);
   if EthernetType = EthernetTypeEapol then
   begin
+    AtomicIncrement(Device^.EapolReceived);
     QueueFrame(Device, Frame, Length, Info);
     Exit;
   end;
   { 802.1X: nothing but EAPOL passes the port until it is authorized. }
   if not Device^.PortAuthorized then
+  begin
+    AtomicIncrement(Device^.DataBeforePort);
     Exit;
+  end;
   PreviousLevel := AcquireSpinLock(Device^.ReceiveLock);
-  DataToEthernet(Frame, Length, SecurityHeader, Trailer, Device^.ReceiveScratch, @HandOnEthernet, Device);
+  Handed := DataToEthernet(Frame, Length, SecurityHeader, Trailer, Device^.ReceiveScratch, @HandOnEthernet, Device);
   ReleaseSpinLock(Device^.ReceiveLock, PreviousLevel);
+  if Handed > 0 then
+    AtomicIncrement(Device^.FramesReceived)
+  else
+    AtomicIncrement(Device^.DataUnparsed);
 end;
 
 procedure WirelessFrameReceived(Device: PWirelessDevice; Frame: PByte; Length: Integer;

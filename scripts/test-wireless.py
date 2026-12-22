@@ -281,6 +281,21 @@ def one_radio_tests():
     status = shell('wifi status')
     check('the status shows WPA2 (PSK, CCMP) on channel 6', 'PSK' in status and 'CCMP' in status and
           'channel 6' in status, status)
+    # Unicast both ways over CCMP, in the counters: frames handed to the
+    # stack, none dropped as replays or undecrypted, the router's ARP
+    # replies received (the Framework 16's AX210 associated and got DHCP
+    # over broadcast, yet dropped every unicast frame as a replay).
+    if not only or 'Wpa2Net' in only:
+        stats = shell('wifi stats')
+        received = re.search(r'received: (\d+) handed to the stack', stats)
+        replays = re.search(r'(\d+) replays', stats)
+        undecrypted = re.search(r'(\d+) not decrypted', stats)
+        replies = re.search(r'(\d+) replies received', stats)
+        unicast = re.search(r'sent: (\d+) unicast', stats)
+        check('wifi stats: unicast frames received and sent, none dropped as replays or undecrypted',
+              received and int(received.group(1)) > 0 and unicast and int(unicast.group(1)) > 0 and
+              replays and int(replays.group(1)) == 0 and undecrypted and int(undecrypted.group(1)) == 0, stats)
+        check('wifi stats: the router\'s ARP replies came through', replies and int(replies.group(1)) > 0, stats)
     join('Wpa3Net', 'battery staple', 73)
     log = shell('cat /tmp/wifisim.log')
     check('WPA3 ran SAE with hash to element', 'SAE commit (hash to element)' in log and 'SAE done' in log, log)

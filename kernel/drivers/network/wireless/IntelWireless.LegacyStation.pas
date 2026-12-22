@@ -75,6 +75,7 @@ interface
 
 uses
   Wireless.Adapters,
+  IntelWireless.ReceiveChecks,
   IntelWireless.Operation;
 
 function LegacyJoin(Device: PIntelDevice; const Join: TWirelessJoin): Boolean;
@@ -191,6 +192,7 @@ begin
   FillStation(Device, Station, False);
   if not SendWithStatus(Device, CommandAddStation, Buffer, EncodeAddStation(@Buffer[0], Station), 'ADD_STA') then
     Exit;
+  ResetDuplicateState(Device^.Duplicates);
   Device^.StationAdded := True;
   Result := AddTransmitQueues(Device);
 end;

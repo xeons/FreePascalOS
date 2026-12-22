@@ -34,6 +34,8 @@
     wifi country [XX]             the regulatory country (00: world)
     wifi radio on|off             turn the radio on or off (rfkill)
     wifi regulatory               the rules in force
+    wifi stats                    where frames went: received, dropped
+                                  (and why), sent, acknowledged, ARP
   Options: -i wlanN (the adapter; the first otherwise).
 
   Joining and storing go through the wireless service (/bin/wireless);
@@ -52,6 +54,7 @@ uses
   Sys.Time,
   Sys.Wireless,
   Sys.WirelessService,
+  Sys.WirelessStatistics,
   Util.Accounts,
   Util.Passwords;
 
@@ -314,6 +317,17 @@ begin
   Request := NewWirelessRequest(WirelessRequestStatus);
   if (AskWirelessService(Request, Reply) = ErrorNone) and (Reply.Message[0] <> #0) then
     WriteLn('  last problem: ', StrPas(@Reply.Message[0]));
+end;
+
+procedure ShowStatistics;
+var
+  Statistics: TAbiWirelessStatistics;
+  Line: string;
+begin
+  if GetWirelessStatistics(AdapterIndex, Statistics) < 0 then
+    Fail('no statistics from this adapter');
+  for Line in WirelessStatisticsLines(Statistics) do
+    WriteLn(Line);
 end;
 
 procedure ListNetworks;
@@ -655,12 +669,13 @@ begin
           Fail('could not change the radio');
       end;
     'regulatory': ShowRegulatory;
+    'stats', 'statistics': ShowStatistics;
     'hotspot': Hotspot;
     'mesh': Mesh;
   else
     begin
       WriteLn('usage: wifi [-i wlanN] status|adapters|scan|list|connect SSID [PASSWORD]|disconnect|forget SSID|');
-      WriteLn('            networks|country [XX]|radio on|off|regulatory|');
+      WriteLn('            networks|country [XX]|radio on|off|regulatory|stats|');
       WriteLn('            hotspot [start SSID PASSWORD [--wpa3] [--channel N]|stop]|');
       WriteLn('            mesh [join MESHID [--channel N] [--address A/P]|leave]');
       Halt(2);

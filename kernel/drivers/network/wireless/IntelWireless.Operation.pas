@@ -84,9 +84,11 @@ unit IntelWireless.Operation;
 interface
 
 uses
+  Abi.SystemCalls,
   Kernel.Events,
   Kernel.SpinLock,
   IntelWireless.Reorder,
+  IntelWireless.ReceiveChecks,
   IntelWireless.PowerTables,
   IntelWireless.Commands,
   IntelWireless.LinkSequence,
@@ -298,6 +300,13 @@ type
     ReorderPools: array[0..7] of PReorderPool;
     TidBaid: array[0..7] of Integer;
     BaidTid: array[0..31] of Integer;
+    { The access point's last sequence per TID (iwl_mvm_is_dup), reset
+      when its station is added; the deferred routine's. }
+    Duplicates: TDuplicateState;
+    { What became of the frames (WirelessGetStatistics): the deferred
+      routine counts what it receives and the transmit statuses, the
+      transmit path what it hands over. }
+    Counters: TAbiWirelessDriverCounters;
     Scratch: array[0..MaximumWirelessFrameBytes + 64] of Byte;
     TransmitCommand: array[0..127] of Byte;
     { Access point, P2P group owner and client (IntelWireless.AccessPoint):
@@ -377,6 +386,7 @@ procedure IntelRemoveKeys(Context: Pointer);
 function IntelSetRadio(Context: Pointer; Enabled: Boolean): Boolean;
 procedure IntelSetPowerSave(Context: Pointer; Enabled: Boolean);
 procedure IntelGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);
+procedure IntelGetStatistics(Context: Pointer; out Counters: TAbiWirelessDriverCounters);
 
 implementation
 
@@ -1743,6 +1753,7 @@ begin
           if not SendStationConfig(Device, StationStageAdded) then
             Exit;
           Device^.StationAdded := True;
+          ResetDuplicateState(Device^.Duplicates);
           { The legacy rates of the beacon, so that authentication and
             association go out at one of them
             (iwl_mvm_sta_state_notexist_to_none). }
@@ -2510,6 +2521,8 @@ end;
 function IntelTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
 begin
   Result := TransmitManagementFrame(PIntelDevice(Context), Frame, Length);
+  if Result then
+    Inc(PIntelDevice(Context)^.Counters.ManagementSent);
 end;
 
 function IntelTransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flags: LongWord): Boolean;
@@ -2527,15 +2540,24 @@ begin
     { As mac80211 hands frames to iwlwifi: the Protected bit set, no room
       for the CCMP header (the firmware inserts it and the MIC). }
     Frame[1] := Frame[1] or $40;
-  if (Flags and TransmitEapol) <> 0 then
+  { iwl_mvm_set_tx_params: data before the station is authorized (the
+    EAPOL frames among it) goes at high priority. }
+  if ((Flags and TransmitEapol) <> 0) or not Device^.Authorized then
     TxFlags := TxFlags or TxFlagHighPriority;
   { Everything goes through the TID 0 queue: its QoS control says so. }
   HeaderLength := HeaderLengthOf(Frame);
   if ((Frame[0] and $80) <> 0) and (HeaderLength <= SizeOf(Copy)) and (Length >= HeaderLength) then
     Frame[HeaderLength - 2] := Frame[HeaderLength - 2] and $F0;
-  Result := Transmit(Device, @Device^.DataQueue, Frame, Length, TxFlags);
   if not Device^.DataQueue.Active then
-    Result := True;
+  begin
+    Inc(Device^.Counters.TransmitNoQueue);
+    Exit(True);
+  end;
+  Result := Transmit(Device, @Device^.DataQueue, Frame, Length, TxFlags);
+  if Result then
+    Inc(Device^.Counters.TransmitData)
+  else
+    Inc(Device^.Counters.TransmitQueueFull);
 end;
 
 { --- Keys, radio, power ------------------------------------------------------------- }
@@ -2544,16 +2566,11 @@ function IntelSetKey(Context: Pointer; const Key: TWirelessKey): Boolean;
 var
   Device: PIntelDevice;
   Buffer: TCommandBuffer;
-  Sequence: QWord;
-  Index: Integer;
 begin
   Device := PIntelDevice(Context);
   Result := False;
   if not Device^.Running or not Device^.StationAdded then
     Exit;
-  Sequence := 0;
-  for Index := 5 downto 0 do
-    Sequence := (Sequence shl 8) or Key.ReceiveSequence[Index];
   if not Device^.MldApi then
   begin
     if not LegacySetKey(Device, Key) then
@@ -2562,7 +2579,7 @@ begin
   else
   begin
     if not Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKey(@Buffer[0],
-      1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, Sequence,
+      1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, 0,
       (Key.Kind = 1) and Device^.ManagementProtection)) then
       Exit;
     { Kept for the removal (the same key_flags, iwl_mvm_sec_key_del). }
@@ -2635,6 +2652,24 @@ begin
     if Device^.BeaconFilterOn then
       SendBeaconFilter(Device, True);
   end;
+end;
+
+procedure IntelGetStatistics(Context: Pointer; out Counters: TAbiWirelessDriverCounters);
+var
+  Device: PIntelDevice;
+  PreviousLevel: TPriorityLevel;
+  Tid: Integer;
+  Held: QWord;
+begin
+  Device := PIntelDevice(Context);
+  Counters := Device^.Counters;
+  Held := 0;
+  PreviousLevel := AcquireSpinLock(Device^.BlockAckLock);
+  for Tid := 0 to 7 do
+    if Device^.ReorderSessions[Tid].Active and (Device^.ReorderSessions[Tid].StoredCount > 0) then
+      Inc(Held, QWord(Device^.ReorderSessions[Tid].StoredCount));
+  ReleaseSpinLock(Device^.BlockAckLock, PreviousLevel);
+  Counters.ReorderHeld := Held;
 end;
 
 procedure IntelGetLinkInfo(Context: Pointer; out Info: TWirelessLinkInfo);

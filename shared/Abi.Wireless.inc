@@ -124,6 +124,13 @@ const
   { Address, Length: the station's address (6 bytes) then an EAPOL frame
     for it. }
   WirelessSendStationEapol = 28;
+  { Address: a TAbiWirelessStatistics: where the adapter's frames went
+    (for anyone). }
+  WirelessGetStatistics = 29;
+
+  { TAbiWirelessStatistics.Flags: the driver keeps its counters
+    (TAbiWirelessStatistics.Driver filled). }
+  WirelessStatisticsDriver = $01;
 
   { AdapterIndex of CallReadWirelessEvent and WirelessWatchEvents: the
     frames the simulated access points receive. }
@@ -581,3 +588,93 @@ type
     Data: array[0..WirelessEventDataCapacity - 1] of Byte;
   end;
   PAbiWirelessEvent = ^TAbiWirelessEvent;
+
+  { The 802.11 layer's data path (station). }
+  TAbiWirelessLayerCounters = record
+    { Data frames handed to the network stack as Ethernet frames (an
+      A-MSDU counts once), EAPOL frames queued for the service. }
+    DataReceived: QWord;
+    EapolReceived: QWord;
+    { Data frames dropped: from another BSS (address 2 not the access
+      point), before the data path opened or the port was authorized,
+      protected but not decrypted (or the hardware's failure), replays
+      (the packet number not above the last of its counter), nothing in
+      them to hand on (a header or LLC/SNAP that did not parse). }
+    DataNotFromAccessPoint: QWord;
+    DataBeforePort: QWord;
+    DecryptFailures: QWord;
+    ReplaysDropped: QWord;
+    DataUnparsed: QWord;
+    { The stack's Ethernet frames: to unicast and to group addresses
+      handed to the driver, refused by it (no room, retried later),
+      dropped (no connection, a frame that does not fit). }
+    UnicastSent: QWord;
+    GroupSent: QWord;
+    SendRefused: QWord;
+    SendDropped: QWord;
+  end;
+
+  { What the driver saw (WirelessStatisticsDriver). }
+  TAbiWirelessDriverCounters = record
+    { Frames the hardware received with a good CRC, by kind. }
+    ReceivedUnicastData: QWord;
+    ReceivedGroupData: QWord;
+    ReceivedManagement: QWord;
+    ReceivedOther: QWord;
+    { Dropped by the driver: a bad CRC or a receive overrun, a
+      descriptor or header that does not add up, a bad MIC, an unknown
+      security status inside an aggregate, a retry of a frame taken
+      already (duplicate). }
+    DroppedBadCrc: QWord;
+    DroppedMalformed: QWord;
+    DroppedBadMic: QWord;
+    DroppedUnknownSecurity: QWord;
+    DroppedDuplicate: QWord;
+    { Protected frames the hardware did not decrypt (no key yet, a
+      cipher the driver does not offer): passed on, the layer drops
+      them. Frames the firmware flagged as replays (counted only, as
+      iwlwifi). A-MSDU subframes (the hardware splits them). }
+    NotDecrypted: QWord;
+    ReplayFlagged: QWord;
+    AmsduSubframes: QWord;
+    { Receive reordering (block-ack sessions): frames that went through
+      a session, held now, dropped as old or duplicate by it, handed on
+      by the firmware's frame release (its reorder timer: a hole given
+      up on), by a block-ack request's release, all at once when the
+      pool was full. }
+    ReorderFrames: QWord;
+    ReorderHeld: QWord;
+    ReorderDropped: QWord;
+    ReorderReleases: QWord;
+    ReorderBarReleases: QWord;
+    ReorderOverflows: QWord;
+    { Transmit: data frames handed to the hardware, refused (the queue
+      full, retried later), dropped (no data queue); frames sent alone:
+      acknowledged, failed (after the retries), the status of the last
+      failure (TX_STATUS_*); aggregates: the frames sent and acknowledged
+      by the block-ack notifications. Management frames sent and
+      failed. }
+    TransmitData: QWord;
+    TransmitQueueFull: QWord;
+    TransmitNoQueue: QWord;
+    TransmitAcknowledged: QWord;
+    TransmitFailed: QWord;
+    TransmitLastFailure: QWord;
+    AggregateFrames: QWord;
+    AggregateAcknowledged: QWord;
+    ManagementSent: QWord;
+    ManagementFailed: QWord;
+    { Commands the firmware refused (its error notification). }
+    CommandErrors: QWord;
+  end;
+
+  TAbiWirelessStatistics = record
+    Size: LongWord;
+    { WirelessStatistics*. }
+    Flags: LongWord;
+    Layer: TAbiWirelessLayerCounters;
+    Driver: TAbiWirelessDriverCounters;
+    { ARP on the adapter's network interface. }
+    Arp: TAbiArpCounters;
+  end;
+  PAbiWirelessStatistics = ^TAbiWirelessStatistics;

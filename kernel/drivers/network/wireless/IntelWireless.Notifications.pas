@@ -93,6 +93,10 @@ type
   end;
 
 const
+  { enum iwl_tx_status: the status byte of a frame sent alone. }
+  TransmitStatusMask = $00FF;
+  TransmitStatusSuccess = $01;
+  TransmitStatusDirectDone = $02;
   TransmitResponseBytes = 44;
   TransmitResponseQueueOffset = 36;
   TransmitResponseStatusOffset = 40;

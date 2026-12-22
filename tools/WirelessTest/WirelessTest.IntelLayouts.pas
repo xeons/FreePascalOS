@@ -139,7 +139,8 @@ begin
   CheckLong(IwlAt_iwl_sec_key_cmd_u_add_key_id, 1, 'SEC_KEY add.key_id');
   CheckLong(IwlAt_iwl_sec_key_cmd_u_add_key_flags, $42, 'SEC_KEY add.key_flags (CCM, multicast)');
   CheckByte(IwlAt_iwl_sec_key_cmd_u_add_key, $AB, 'SEC_KEY add.key');
-  CheckLong(IwlAt_iwl_sec_key_cmd_u_add_rx_seq, 5, 'SEC_KEY add.rx_seq');
+  CheckLong(IwlAt_iwl_sec_key_cmd_u_add_rx_seq, 0, 'SEC_KEY add.rx_seq (0, as iwl_mvm_mld_send_key)');
+  CheckLong(IwlAt_iwl_sec_key_cmd_u_add_tx_seq, 5, 'SEC_KEY add.tx_seq');
 
   CheckLength(EncodeTlcConfig(@Buffer[0], 0, SampleTlc),
     IwlSize_iwl_tlc_config_cmd_v4, 'TLC_MNG_CONFIG v4');

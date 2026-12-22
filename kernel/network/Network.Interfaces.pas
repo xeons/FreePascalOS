@@ -84,6 +84,8 @@ type
       (Network.ConnectionSharing). }
     Forwarding: LongWord;
     Counters: TAbiInterfaceCounters;
+    { ARP requests and replies sent and received (Network.Arp). }
+    Arp: TAbiArpCounters;
     TransmitQueue: TPacketQueue;
     { InterfaceEvent*, set by drivers at dispatch level. }
     PendingEvents: PtrUInt;

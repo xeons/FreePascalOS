@@ -51,6 +51,7 @@ unit Wireless.Adapters;
 interface
 
 uses
+  Abi.SystemCalls,
   Wireless.Definitions;
 
 const
@@ -115,6 +116,10 @@ const
   ReceiveFromScan = $10;
   { The hardware checked this frame's packet number already. }
   ReceiveReplayChecked = $20;
+  { A later subframe of an A-MSDU the hardware split: it carries the
+    packet number of the first, which the replay check takes again
+    (mac80211's RX_FLAG_ALLOW_SAME_PN). }
+  ReceiveAllowSamePacketNumber = $40;
 
   { TransmitData flags. }
   TransmitEapol = $01;
@@ -309,6 +314,9 @@ type
       if AllMulticast. Passive level with the network lock held; must
       not wait. Without it every multicast frame is taken. }
     SetMulticastFilter: procedure(Context: Pointer; Addresses: PByte; Count: Integer; AllMulticast: Boolean);
+    { nil, or the driver's counts of what it received, dropped and sent
+      (WirelessGetStatistics). Any level up to dispatch; must not wait. }
+    GetStatistics: procedure(Context: Pointer; out Counters: TAbiWirelessDriverCounters);
   end;
 
   { An access point (or a P2P group owner, or a mesh point) the driver

@@ -369,8 +369,11 @@ function EncodeQueueAdd(Buffer: PByte; StationMask: LongWord; Tid: Byte; SizeCod
 function EncodeQueueRemove(Buffer: PByte; StationMask: LongWord; Tid: Byte): Integer;
 { Cipher: the RSN suite (4 CCMP, 8 GCMP, 9 GCMP-256, 10 CCMP-256, 6
   BIP-CMAC). }
+{ iwl_mvm_mld_send_key: the key's transmit packet number in tx_seq (0
+  for a new key, mac80211's tx_pn); rx_seq stays 0 (the host checks the
+  packet numbers of what it receives). }
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
-  Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord;
+  Multicast: Boolean; Key: PByte; KeyLength: Integer; TransmitSequence: QWord;
   ProtectedPairwise: Boolean = False): Integer;
 { iwl_mvm_get_sec_flags: the SEC_KEY key_flags of a key (the cipher,
   KEY_SIZE, MCAST for a group key, MFP for an IGTK or a pairwise key under
@@ -973,7 +976,7 @@ begin
 end;
 
 function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord; Cipher: LongWord;
-  Multicast: Boolean; Key: PByte; KeyLength: Integer; ReceiveSequence: QWord; ProtectedPairwise: Boolean): Integer;
+  Multicast: Boolean; Key: PByte; KeyLength: Integer; TransmitSequence: QWord; ProtectedPairwise: Boolean): Integer;
 begin
   { iwl_sec_key_cmd (v1), add. }
   Clear(Buffer, 80);
@@ -984,7 +987,7 @@ begin
   if KeyLength > 32 then
     KeyLength := 32;
   Move(Key^, Buffer[16], KeyLength);
-  PutQuad(Buffer, 64, ReceiveSequence);
+  PutQuad(Buffer, 72, TransmitSequence);
   Result := 80;
 end;
 

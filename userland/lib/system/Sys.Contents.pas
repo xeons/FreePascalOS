@@ -137,6 +137,7 @@ uses
   Sys.HostLookup,
   Sys.Wireless,
   Sys.WirelessService,
+  Sys.WirelessStatistics,
   Sys.BluetoothService;
 
 implementation

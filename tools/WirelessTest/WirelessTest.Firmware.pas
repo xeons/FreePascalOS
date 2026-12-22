@@ -237,8 +237,8 @@ begin
     'STA_CONFIG: the peer, association id, MFP');
   FillChar(Key, SizeOf(Key), $AB);
   Check(EncodeSecurityKey(@Buffer[0], 1, 1, 4, True, @Key[0], 16, 5) = 80, 'SEC_KEY v1 is 80 bytes');
-  Check((GetLong(@Buffer[0], 12) = $42) and (Buffer[16] = $AB) and (GetLong(@Buffer[0], 64) = 5),
-    'SEC_KEY: CCMP multicast flags, the key, the receive counter');
+  Check((GetLong(@Buffer[0], 12) = $42) and (Buffer[16] = $AB) and (GetLong(@Buffer[0], 64) = 0) and
+    (GetLong(@Buffer[0], 72) = 5), 'SEC_KEY: CCMP multicast flags, the key, rx_seq 0 and the transmit counter');
   Check(EncodeQueueAdd(@Buffer[0], 1, 15, 5, $1000, $2000) = 36, 'SCD_QUEUE_CONFIG v3 is 36 bytes');
   Check((Buffer[8] = 15) and (GetLong(@Buffer[0], 20) = $1000) and (GetLong(@Buffer[0], 28) = $2000),
     'SCD_QUEUE_CONFIG: the TID and the two addresses');

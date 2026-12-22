@@ -847,6 +847,7 @@ e1000/e1000e, RTL8139, RTL8168/8125, GENET, Cadence GEM
   - [Realtek and MediaTek on real hardware](architecture/wireless.md#realtek-and-mediatek-on-real-hardware)
   - [The wireless service and libwireless](architecture/wireless.md#the-wireless-service-and-libwireless)
   - [The simulated radio and wifisim](architecture/wireless.md#the-simulated-radio-and-wifisim)
+  - [Statistics](architecture/wireless.md#statistics)
   - [The programs](architecture/wireless.md#the-programs)
   - [Tests](architecture/wireless.md#tests)
   - [Limits](architecture/wireless.md#limits)

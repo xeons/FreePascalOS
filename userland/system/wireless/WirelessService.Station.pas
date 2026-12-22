@@ -133,6 +133,9 @@ type
     FRetries: Integer;
     FUserDisconnected: Boolean;
     FNextScan: QWord;
+    { When the next summary of the adapter's counters goes to the log
+      (every StatisticsIntervalMilliseconds while connected). }
+    FNextStatistics: QWord;
     { Store the profile once the join succeeds (a new or changed
       password is kept only when it worked). }
     FStoreOnSuccess: Boolean;
@@ -142,6 +145,8 @@ type
     FCache: array of TPmksaEntry;
     procedure Succeeded;
     procedure Say(const Text: string);
+    { The adapter's counters (Sys.WirelessStatistics) as one log line. }
+    procedure LogStatistics(const Why: string);
     procedure Fail(const Why: string; Security: Boolean);
     function ChooseNetwork(const Ssid: string; out Network: TAbiWirelessNetwork): Boolean;
     function DecideSecurity(const Network: TAbiWirelessNetwork; Known: Boolean): Boolean;
@@ -191,6 +196,7 @@ implementation
 uses
   Crypto.Random,
   Sys.Time,
+  Sys.WirelessStatistics,
   Sys.LogRecords,
   Sys.Logging,
   Crypto.EllipticCurves,
@@ -211,6 +217,9 @@ const
   ReasonPreviousAuthenticationInvalid = 2;
   Reason8021XFailed = 23;
 
+const
+  StatisticsIntervalMilliseconds = 30000;
+
 function Now: QWord;
 begin
   Result := UptimeMilliseconds;
@@ -230,6 +239,14 @@ procedure TStation.Say(const Text: string);
 begin
   WriteLn('wireless: ', Text);
   Flush(Output);
+end;
+
+procedure TStation.LogStatistics(const Why: string);
+var
+  Statistics: TAbiWirelessStatistics;
+begin
+  if GetWirelessStatistics(FAdapter, Statistics) >= 0 then
+    Say('statistics (' + Why + '): ' + WirelessStatisticsSummary(Statistics));
 end;
 
 procedure TStation.Succeeded;
@@ -1258,6 +1275,8 @@ begin
   WasHandshake := FPhase = StationHandshake;
   if FPhase = StationIdle then
     Exit;
+  if FPhase = StationConnected then
+    LogStatistics('disconnected');
   { Joining another network ends the one before: that is ours, not a
     loss of the new one. }
   if (FPhase in [StationWaitingForScan, StationJoining, StationSae]) and
@@ -1344,6 +1363,8 @@ procedure TStation.Disconnect;
 begin
   FUserDisconnected := True;
   FRetryAt := 0;
+  if FPhase = StationConnected then
+    LogStatistics('disconnecting');
   WirelessRequest(WirelessDisconnect, FAdapter, nil, 0, 0);
   FPhase := StationIdle;
 end;
@@ -1400,6 +1421,13 @@ end;
 
 procedure TStation.Tick;
 begin
+  if FPhase <> StationConnected then
+    FNextStatistics := Now + StatisticsIntervalMilliseconds
+  else if Now >= FNextStatistics then
+  begin
+    FNextStatistics := Now + StatisticsIntervalMilliseconds;
+    LogStatistics('connected');
+  end;
   if (FRetryAt <> 0) and (Now >= FRetryAt) and (FPhase = StationFailed) then
   begin
     FRetryAt := 0;

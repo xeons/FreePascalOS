@@ -53,6 +53,7 @@ uses
   WirelessTest.IntelBoot,
   WirelessTest.IntelScan,
   WirelessTest.IntelDeviceEvents,
+  WirelessTest.IntelReceive,
   WirelessTest.IntelCommandAudit,
   WirelessTest.IntelJoinSequence,
   WirelessTest.IntelLeaveSequence,
@@ -389,6 +390,7 @@ begin
   TestIntelBoot(FirmwareFolder);
   TestIntelScan;
   TestIntelDeviceEvents;
+  TestIntelReceive;
   TestIntelCommandAudit(FirmwareFolder);
   TestIntelJoinSequence;
   TestIntelLeaveSequence;

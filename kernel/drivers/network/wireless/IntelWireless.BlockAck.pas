@@ -118,6 +118,7 @@ uses
   IntelWireless.FirmwareFile,
   IntelWireless.Commands,
   IntelWireless.Reorder,
+  IntelWireless.ReceiveChecks,
   IntelWireless.Transport,
   IntelWireless.Worker,
   Debug.Output;
@@ -199,6 +200,7 @@ var
   Baid, Tid: Integer;
   PreviousLevel: TPriorityLevel;
   Verdict: TReorderVerdict;
+  HeaderLength: Integer;
 begin
   Result := False;
   Reorder := GetLong(Descriptor, 16);
@@ -208,8 +210,16 @@ begin
   { QoS data to us only (iwl_mvm_reorder). }
   if ((Frame[0] and $8C) <> $88) or ((Frame[4] and 1) <> 0) then
     Exit;
+  { No data in it (a QoS null): not reordered. }
+  if (Frame[0] and $40) <> 0 then
+    Exit;
   Tid := Device^.BaidTid[Baid];
-  if (Tid < 0) or ((Frame[24] and $0F) <> Tid) then
+  HeaderLength := ReceivedHeaderLength(Frame, Length);
+  if (Tid < 0) or (HeaderLength = 0) then
+    Exit;
+  if (Frame[1] and $80) <> 0 then
+    Dec(HeaderLength, 4);
+  if (Frame[HeaderLength - 2] and $0F) <> Tid then
     Exit;
   Status := GetLong(Descriptor, 12);
   PreviousLevel := AcquireSpinLock(Device^.BlockAckLock);
@@ -218,7 +228,12 @@ begin
     (Descriptor[3] and MacFlags2Amsdu) <> 0, (Descriptor[4] and AmsduLastSubframe) <> 0, Frame, Length, Info,
     @DeliverFrame, Device);
   ReleaseSpinLock(Device^.BlockAckLock, PreviousLevel);
-  Result := Verdict <> ReorderPassOn;
+  Inc(Device^.Counters.ReorderFrames);
+  case Verdict of
+    ReorderDropped: Inc(Device^.Counters.ReorderDropped);
+    ReorderOverflowed: Inc(Device^.Counters.ReorderOverflows);
+  end;
+  Result := Verdict in [ReorderStored, ReorderDropped];
 end;
 
 procedure ReleaseByBaid(Device: PIntelDevice; Baid: Integer; Nssn: Word);
@@ -240,6 +255,7 @@ begin
   { iwl_frame_release: baid, reserved, nssn. }
   if Length < 4 then
     Exit;
+  Inc(Device^.Counters.ReorderReleases);
   ReleaseByBaid(Device, Payload[0], GetWord(Payload, 2) and $FFF);
 end;
 
@@ -255,6 +271,7 @@ begin
   BlockAckInfo := GetLong(Payload, 4);
   if ((StationTid shr 4) and $1F) <> AccessPointStationId then
     Exit;
+  Inc(Device^.Counters.ReorderBarReleases);
   ReleaseByBaid(Device, (BlockAckInfo shr 24) and $3F, BlockAckInfo and $FFF);
 end;
 

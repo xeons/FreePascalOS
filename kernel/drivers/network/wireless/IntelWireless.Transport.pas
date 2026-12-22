@@ -187,6 +187,9 @@ type
     CommandMutex: TMutex;
     CommandDone: TEvent;
     WaitingIndex: Integer;
+    { The group and command (group shl 8 or command) sent in each command
+      queue slot, by the sequence's index: what a REPLY_ERROR names. }
+    CommandHistory: array[0..CommandQueueSize - 1] of Word;
     CommandFinished: Boolean;
     WaitGroup, WaitCommand: Integer;
     WaitFinished: Boolean;
@@ -268,6 +271,9 @@ function TransmitFrame(Transport: PIntelTransport; Queue: PTransmitQueue; Comman
   FrameLength: Integer; Payload: PByte; PayloadLength: Integer): Boolean;
 { The firmware reports Ssn as the next to reclaim. }
 procedure ReclaimQueue(Queue: PTransmitQueue; Ssn: Word);
+{ The group (high byte) and command (low byte) last sent with the command
+  sequence Sequence; $FFFF if none was. }
+function CommandOfSequence(Transport: PIntelTransport; Sequence: Word): Word;
 { Takes received packets now (also from the deferred routine). }
 procedure ServiceReceive(Transport: PIntelTransport);
 
@@ -606,6 +612,7 @@ begin
   FillMemory(Transport^.CommandQueue.Ring.Address, CommandQueueSize * TfdBytes, 0);
   Transport^.CommandQueue.WritePointer := 0;
   Transport^.CommandQueue.ReadPointer := 0;
+  FillMemory(@Transport^.CommandHistory[0], SizeOf(Transport^.CommandHistory), $FF);
   Transport^.CommandQueue.Id := 0;
   Transport^.CommandQueue.Active := True;
 end;
@@ -1133,7 +1140,10 @@ begin
   Queue := @Transport^.CommandQueue;
   Index := Queue^.WritePointer mod Queue^.Size;
   Slot := Queue^.Slots[Index].Address;
-  Sequence := (Queue^.WritePointer and $FF);
+  { INDEX_TO_SEQ of the slot's index (iwl_txq_get_cmd_index: the write
+    pointer within the queue's window), queue 0. }
+  Sequence := Index and $FF;
+  Transport^.CommandHistory[Index] := (Word(Group) shl 8) or Command;
   { The wide header: command, group, sequence, length, reserved, version. }
   Slot[0] := Command;
   Slot[1] := Group;
@@ -1270,6 +1280,14 @@ begin
   WriteRegister(Transport, HbusTargetWritePointer, Queue^.WritePointer or (LongWord(Queue^.Id) shl 16));
   ReleaseSpinLock(Queue^.Lock, PreviousLevel);
   Result := True;
+end;
+
+function CommandOfSequence(Transport: PIntelTransport; Sequence: Word): Word;
+begin
+  if (Sequence and $FF) < CommandQueueSize then
+    Result := Transport^.CommandHistory[Sequence and $FF]
+  else
+    Result := $FFFF;
 end;
 
 procedure ReclaimQueue(Queue: PTransmitQueue; Ssn: Word);

@@ -156,38 +156,12 @@ function DecodeCtKillTemperature(Payload: PByte; Length: Integer; out Temperatur
 function DecodeMeasuredTemperature(Payload: PByte; Length: Integer; out Temperature: LongInt): Boolean;
 { rate_n_flags (Version 2 or 3) in units of 100 kbit/s; 0 if unknown. }
 function RateHundredKbps(Rate: LongWord; Version: Integer): LongWord;
-{ A received MPDU whose header the firmware padded (MFLG2_PAD): copies it
-  to Output without the 2 bytes after the header and returns its length,
-  2 shorter than the descriptor's, which counts them (iwl_mvm_create_skb:
-  len -= 2); -1 if too short. }
-function RemoveHeaderPadding(Frame: PByte; FrameLength: Integer; Output: PByte): Integer;
 
 implementation
 
 uses
   IntelWireless.Bytes,
   IntelWireless.Commands;
-
-function RemoveHeaderPadding(Frame: PByte; FrameLength: Integer; Output: PByte): Integer;
-var
-  HeaderLength: Integer;
-begin
-  Result := -1;
-  if FrameLength < 24 then
-    Exit;
-  HeaderLength := 24;
-  { A QoS data frame's header has the QoS control field; four addresses
-    add the fourth. }
-  if ((Frame[0] and $0C) = $08) and ((Frame[0] and $80) <> 0) then
-    HeaderLength := 26;
-  if (Frame[1] and $03) = $03 then
-    Inc(HeaderLength, 6);
-  if FrameLength < HeaderLength + 2 then
-    Exit;
-  Result := FrameLength - 2;
-  Move(Frame^, Output^, HeaderLength);
-  Move(Frame[HeaderLength + 2], Output[HeaderLength], Result - HeaderLength);
-end;
 
 function DecodeCompressedBa(Payload: PByte; Length: Integer; out Ba: TCompressedBa): Boolean;
 begin

@@ -53,6 +53,7 @@ uses
   Processes.UserAccess,
   Processes.Handles,
   Network.ChangeWatchers,
+  Network.Interfaces,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -222,6 +223,31 @@ begin
     Status.Protection := DeviceProtectionFlags(Device);
   ReleaseMutex(WirelessLock);
   Result := Failure(CopyToUser(Address, @Status, SizeOf(Status)));
+end;
+
+{ WirelessGetStatistics: the layer's counters, the driver's (when it
+  keeps them) and ARP on the adapter's interface. Counters other
+  threads move are read as they are (64-bit reads). }
+function GetStatistics(Device: PWirelessDevice; Address: QWord): Int64;
+var
+  Statistics: TAbiWirelessStatistics;
+  NetworkInterface: PNetworkInterface;
+begin
+  FillMemory(@Statistics, SizeOf(Statistics), 0);
+  Statistics.Size := SizeOf(Statistics);
+  GetLayerCounters(Device, Statistics.Layer);
+  if Assigned(Device^.Routines.GetStatistics) then
+  begin
+    Device^.Routines.GetStatistics(Device^.Context, Statistics.Driver);
+    Statistics.Flags := Statistics.Flags or WirelessStatisticsDriver;
+  end;
+  if Device^.Adapter <> nil then
+  begin
+    NetworkInterface := FindInterfaceByName(@Device^.Adapter^.Name[0]);
+    if NetworkInterface <> nil then
+      Statistics.Arp := NetworkInterface^.Arp;
+  end;
+  Result := Failure(CopyToUser(Address, @Statistics, SizeOf(Statistics)));
 end;
 
 procedure DescribeNetwork(Device: PWirelessDevice; const Entry: TBssEntry; out Network: TAbiWirelessNetwork);
@@ -612,6 +638,7 @@ begin
     Exit(Failure(ErrorNotFound));
   case Operation of
     WirelessGetStatus: Result := GetStatus(Device, Address);
+    WirelessGetStatistics: Result := GetStatistics(Device, Address);
     WirelessListNetworks: Result := ListNetworks(Device, Address, Length);
   else
     if not CallerIsRoot then

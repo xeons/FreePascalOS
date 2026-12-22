@@ -113,7 +113,9 @@ type
   end;
   PReorderSession = ^TReorderSession;
 
-  TReorderVerdict = (ReorderPassOn, ReorderStored, ReorderDropped);
+  { ReorderOverflowed: the pool was full; what it held was handed on
+    and the caller hands this one on after it (as ReorderPassOn). }
+  TReorderVerdict = (ReorderPassOn, ReorderStored, ReorderDropped, ReorderOverflowed);
 
 { 12-bit sequence number arithmetic (IEEE 802.11 SN space). }
 function SequenceLess(First, Second: Word): Boolean;
@@ -125,7 +127,8 @@ procedure StartReorderSession(var Session: TReorderSession; Pool: PReorderPool; 
   OldSn its "BA old SN" bit, Duplicate the firmware's duplicate status,
   Amsdu and LastSubframe from the descriptor. ReorderPassOn: the caller
   hands it on itself (now, in order); ReorderStored: kept (and maybe
-  frames before it handed on through Deliver); ReorderDropped. }
+  frames before it handed on through Deliver); ReorderDropped;
+  ReorderOverflowed. }
 function ReorderFrame(var Session: TReorderSession; Sn, Nssn: Word; OldSn, Duplicate, Amsdu, LastSubframe: Boolean;
   Frame: PByte; Length: Integer; const Info: TWirelessReceiveInfo; Deliver: TReorderDeliver;
   Context: Pointer): TReorderVerdict;
@@ -296,7 +299,7 @@ begin
     FlushReorderSession(Session, Deliver, Context);
     Session.Active := True;
     Session.HeadSn := SequenceAdd(Sn, 1);
-    Exit;
+    Exit(ReorderOverflowed);
   end;
   Result := ReorderStored;
   if EndsMpdu then

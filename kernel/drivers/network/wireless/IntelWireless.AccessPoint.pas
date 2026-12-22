@@ -411,16 +411,11 @@ function IntelRoutedSetKey(Context: Pointer; const Key: TWirelessKey): Boolean;
 var
   Device: PIntelDevice;
   Index: Integer;
-  Sequence: QWord;
-  Byte_: Integer;
 begin
   Device := PIntelDevice(Context);
   if not Device^.AccessPointRunning then
     Exit(IntelSetKey(Context, Key));
   Result := False;
-  Sequence := 0;
-  for Byte_ := 5 downto 0 do
-    Sequence := (Sequence shl 8) or Key.ReceiveSequence[Byte_];
   case Key.Kind of
     1:
       begin
@@ -429,7 +424,7 @@ begin
           Exit;
         Result := Send(Device, GroupDataPath, CommandSecurityKey, EncodeSecurityKey(@Buffer[0],
           LongWord(1) shl Device^.AccessPointStations[Index].StationId, Key.KeyIndex, Key.Cipher, False, @Key.Key[0],
-          Key.KeyLength, Sequence));
+          Key.KeyLength, 0));
         Device^.AccessPointStations[Index].PairwiseKey := Result;
       end;
     2:

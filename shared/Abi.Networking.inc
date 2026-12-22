@@ -477,6 +477,16 @@ type
     Address: array[0..15] of Byte;
   end;
 
+  { ARP packets through an interface (counted by the network thread). }
+  TAbiArpCounters = record
+    RequestsSent: QWord;
+    RepliesSent: QWord;
+    RequestsReceived: QWord;
+    RepliesReceived: QWord;
+    { Requests that got no answer before the entry was given up on. }
+    Unanswered: QWord;
+  end;
+
   { Packets and bytes through an interface, and what went wrong. }
   TAbiInterfaceCounters = record
     ReceivedPackets: QWord;

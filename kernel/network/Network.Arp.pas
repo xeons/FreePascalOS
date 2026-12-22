@@ -185,6 +185,10 @@ begin
   WriteIpv4Address(Data + 14, SenderAddress);
   CopyMemory(Data + 18, @TargetHardware[0], EthernetAddressLength);
   WriteIpv4Address(Data + 24, TargetAddress);
+  if Operation = OperationRequest then
+    Inc(NetworkInterface^.Arp.RequestsSent)
+  else
+    Inc(NetworkInterface^.Arp.RepliesSent);
   SendEthernetFrame(NetworkInterface, FrameDestination, EtherTypeArp, Packet);
 end;
 
@@ -232,6 +236,10 @@ begin
     Exit;
   end;
   Operation := ReadBigEndian16(Data + 6);
+  if Operation = OperationRequest then
+    Inc(NetworkInterface^.Arp.RequestsReceived)
+  else if Operation = OperationReply then
+    Inc(NetworkInterface^.Arp.RepliesReceived);
   SenderAddress := ReadIpv4Address(Data + 14);
   TargetAddress := ReadIpv4Address(Data + 24);
   CopyMemory(@SenderHardware[0], Data + 8, EthernetAddressLength);
@@ -309,6 +317,7 @@ procedure GiveUpOnEntry(Entry: PArpEntry);
 var
   Packet: PPacket;
 begin
+  Inc(Entry^.NetworkInterface^.Arp.Unanswered);
   Packet := DequeuePacket(Entry^.Pending);
   while Packet <> nil do
   begin

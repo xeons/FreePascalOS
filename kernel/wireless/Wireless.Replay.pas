@@ -63,8 +63,11 @@ procedure StorePacketNumber(Bytes: PByte; Value: QWord);
 
 procedure ResetReplayCounters(out Counters: TReplayCounters);
 { True (and the counter moves on) when PacketNumber is above the last
-  one taken on that counter; False for a replay. }
-function AcceptPacketNumber(var Counters: TReplayCounters; Counter: Integer; PacketNumber: QWord): Boolean;
+  one taken on that counter; False for a replay. AllowSame: the last
+  one is taken again too (the later subframes of an A-MSDU the hardware
+  split carry the first one's, mac80211's RX_FLAG_ALLOW_SAME_PN). }
+function AcceptPacketNumber(var Counters: TReplayCounters; Counter: Integer; PacketNumber: QWord;
+  AllowSame: Boolean = False): Boolean;
 
 procedure ResetGroupReplayCounters(out Counters: TGroupReplayCounters);
 { The group key KeyIndex was installed with the receive sequence counter
@@ -114,11 +117,13 @@ begin
   FillMemory(@Counters, SizeOf(Counters), 0);
 end;
 
-function AcceptPacketNumber(var Counters: TReplayCounters; Counter: Integer; PacketNumber: QWord): Boolean;
+function AcceptPacketNumber(var Counters: TReplayCounters; Counter: Integer; PacketNumber: QWord;
+  AllowSame: Boolean): Boolean;
 begin
   if (Counter < 0) or (Counter >= ReplayCounterCount) then
     Exit(False);
-  if Counters.Seen[Counter] and (PacketNumber <= Counters.Last[Counter]) then
+  if Counters.Seen[Counter] and ((PacketNumber < Counters.Last[Counter]) or
+    ((PacketNumber = Counters.Last[Counter]) and not AllowSame)) then
     Exit(False);
   Counters.Seen[Counter] := True;
   Counters.Last[Counter] := PacketNumber;
