@@ -182,6 +182,9 @@ iwl_dts_measurement_notif: temp voltage threshold_idx
 iwl_tx_path_flush_cmd: sta_id tid_mask reserved
 iwl_tx_path_flush_cmd_rsp: sta_id num_flushed_queues queues
 iwl_flush_queue_info: tid queue_num read_before_flush read_after_flush
+iwl_tx_resp: frame_count initial_rate tx_queue status ra_tid
+iwl_rx_completion_desc: rbid flags
+iwl_rx_transfer_desc: rbid addr
 '''
 
 # Firmware numbers the driver writes or reads (band numbers, command
@@ -242,7 +245,40 @@ IWL_BAR_FRAME_RELEASE_TID_MASK IWL_BAR_FRAME_RELEASE_STA_MASK IWL_BAR_FRAME_RELE
 IWL_BAR_FRAME_RELEASE_BAID_MASK TX_STATUS_MSK TX_STATUS_SUCCESS TX_STATUS_DIRECT_DONE
 IWL_TX_FLAGS_CMD_RATE IWL_TX_FLAGS_ENCRYPT_DIS IWL_TX_FLAGS_HIGH_PRI TX_CMD_OFFLD_MH_SIZE TX_CMD_OFFLD_PAD
 TX_CMD_OFFLD_AMSDU
+RATE_MCS_ANT_POS RATE_MCS_ANT_A_MSK RATE_MCS_ANT_B_MSK RATE_MCS_MOD_TYPE_LEGACY_OFDM RATE_MCS_MOD_TYPE_CCK RATE_MCS_CCK_MSK_V1
+IWL_RATE_1M_INDEX IWL_RATE_6M_INDEX IWL_RATE_54M_INDEX IWL_FIRST_OFDM_RATE
+IWL_RATE_1M_PLCP IWL_RATE_2M_PLCP IWL_RATE_5M_PLCP IWL_RATE_11M_PLCP IWL_RATE_6M_PLCP IWL_RATE_9M_PLCP
+IWL_RATE_12M_PLCP IWL_RATE_18M_PLCP IWL_RATE_24M_PLCP IWL_RATE_36M_PLCP IWL_RATE_48M_PLCP IWL_RATE_54M_PLCP
+TX_STATUS_FAIL_SHORT_LIMIT
+FH_RSCSR_FRAME_SIZE_MSK FH_RSCSR_FRAME_INVALID FH_RSCSR_FRAME_ALIGN IWL_RX_CD_FLAGS_FRAGMENTED
 '''
+
+# Transport definitions that live in headers too entangled with the
+# kernel to include whole: the lines are copied out (file, #define names,
+# struct names).
+EXTRACTS = [
+    ('iwl-trans.h', ['FH_RSCSR_FRAME_SIZE_MSK', 'FH_RSCSR_FRAME_INVALID', 'FH_RSCSR_FRAME_ALIGN'], []),
+    ('pcie/gen1_2/internal.h', ['IWL_RX_CD_FLAGS_FRAGMENTED'], ['iwl_rx_transfer_desc', 'iwl_rx_completion_desc']),
+]
+
+
+def extracted(iwlwifi):
+    lines = []
+    for name, defines, structs in EXTRACTS:
+        with open(os.path.join(iwlwifi, name)) as source:
+            text = source.read()
+        for define in defines:
+            match = re.search(r'^#define\s+%s\b.*$' % define, text, re.M)
+            if not match:
+                sys.exit('no %s in %s' % (define, name))
+            lines.append(match.group(0))
+        for struct in structs:
+            match = re.search(r'^struct %s \{.*?^\} __packed;' % struct, text, re.M | re.S)
+            if not match:
+                sys.exit('no struct %s in %s' % (struct, name))
+            lines.append(match.group(0))
+    return '\n'.join(lines)
+
 
 # The PCIe transport's context-info header (pcie/) is not a firmware API
 # header: it wants these few kernel names, which its structures do not
@@ -268,6 +304,7 @@ def main():
     program = ['#include <linux/types.h>', '#include <stdio.h>']
     program += ['#include "fw/api/%s"' % header for header in HEADERS]
     program.append(PCIE_PRELUDE)
+    program.append(extracted(iwlwifi))
     program.append('int main(void) {')
     seen = set()
     for name, fields in entries:

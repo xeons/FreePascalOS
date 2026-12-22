@@ -125,6 +125,10 @@ begin
   if Length < TransmitResponseBytes then
     Exit;
   Response.FrameCount := Payload[0];
+  { iwl_mvm_rx_tx_cmd (mvm/tx.c:1894): no frames, or (the new TX API of
+    the AX210 family) more than one, is the firmware's error. }
+  if Response.FrameCount <> 1 then
+    Exit;
   Response.InitialRate := GetLong(Payload, 4);
   Response.Queue := GetWord(Payload, TransmitResponseQueueOffset);
   Response.Status := GetWord(Payload, TransmitResponseStatusOffset);

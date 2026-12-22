@@ -677,12 +677,12 @@ end;
   pairwise key of a PMF connection. }
 procedure TestKeyFlags;
 
-  function Flags(Cipher: LongWord; Multicast: Boolean; KeyLength: Integer; Pmf: Boolean): LongWord;
+  function Flags(Cipher: LongWord; Multicast: Boolean; KeyLength: Integer; Pmf: Boolean; KeyId: LongWord = 0): LongWord;
   var
     Key: array[0..31] of Byte;
   begin
     FillChar(Key, SizeOf(Key), $11);
-    EncodeSecurityKey(@Buffer[0], 1, 0, Cipher, Multicast, @Key[0], KeyLength, 0, Pmf);
+    EncodeSecurityKey(@Buffer[0], 1, KeyId, Cipher, Multicast, @Key[0], KeyLength, 0, Pmf);
     Result := GetLong(@Buffer[0], IwlAt_iwl_sec_key_cmd_u_add_key_flags);
   end;
 
@@ -692,7 +692,7 @@ begin
     IwlValue_IWL_SEC_KEY_FLAG_MFP);
   Expect('SEC_KEY', 'CCMP group', Flags(4, True, 16, False), IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
     IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY);
-  Expect('SEC_KEY', 'BIP-CMAC (IGTK)', Flags(6, True, 16, False), IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
+  Expect('SEC_KEY', 'BIP-CMAC (IGTK)', Flags(6, True, 16, False, 4), IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
     IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY or IwlValue_IWL_SEC_KEY_FLAG_MFP);
   Expect('SEC_KEY', 'GCMP-256 pairwise', Flags(9, False, 32, False), IwlValue_IWL_SEC_KEY_FLAG_CIPHER_GCMP or
     IwlValue_IWL_SEC_KEY_FLAG_KEY_SIZE);

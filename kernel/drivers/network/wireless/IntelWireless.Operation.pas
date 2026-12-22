@@ -278,6 +278,13 @@ type
     TransmitRate: LongWord;
     AmsduSize: LongWord;
     RateVersion: Integer;
+    { The antennas the host-rate frames go out on (IntelWireless.
+      TransmitRates): mgmt_last_antenna_idx for management frames,
+      the station's tx_ant for its data before the port opens; each
+      moves on when such a frame fails. }
+    ManagementAntenna: Byte;
+    StationAntenna: Byte;
+    AntennasChosen: Boolean;
     { The stack's multicast addresses (MCAST_FILTER_CMD), under
       MulticastLock; MulticastKnown once it told them. }
     MulticastLock: TSpinLock;
@@ -392,6 +399,7 @@ implementation
 
 uses
   IntelWireless.QueueSizes,
+  IntelWireless.TransmitRates,
   IntelWireless.Notifications,
   Runtime.Memory,
   Kernel.Scheduler,
@@ -428,8 +436,6 @@ const
   { IWL_MVM_6GHZ_PASSIVE_SCAN_ASSOC_TIMEOUT: 60 s after a reset or a
     resume. }
   PassiveSixGhzScanAfterStart = 60 * 1000;
-  TxFlagEncryptionOff = $0002;
-  TxFlagHighPriority = $0004;
 
 procedure Say(Device: PIntelDevice; Text: PChar);
 begin
@@ -596,6 +602,13 @@ begin
     Device^.TxChains := 3;
   if Device^.RxChains = 0 then
     Device^.RxChains := 3;
+  { iwl_mvm_start_post_nvm toggles the management antenna once (from
+    index 0), for the life of the driver. }
+  if not Device^.AntennasChosen then
+  begin
+    Device^.ManagementAntenna := NextAntenna(Byte(Device^.TxChains), 0);
+    Device^.AntennasChosen := True;
+  end;
   Say(Device, 'NVM version 0x');
   DebugWriteHex(Summary.NvmVersion, 4);
   DebugWrite(', SKU 0x');
@@ -1754,6 +1767,8 @@ begin
             Exit;
           Device^.StationAdded := True;
           ResetDuplicateState(Device^.Duplicates);
+          { iwl_mvm_sta_init: the station's antenna toggled from 0. }
+          Device^.StationAntenna := NextAntenna(Byte(Device^.TxChains), 0);
           { The legacy rates of the beacon, so that authentication and
             association go out at one of them
             (iwl_mvm_sta_state_notexist_to_none). }
@@ -2451,29 +2466,30 @@ end;
 
 { --- Transmit -------------------------------------------------------------------- }
 
-function HeaderLengthOf(Frame: PByte): Integer;
+{ The TX command's rate for a frame the host picks the rate of
+  (IntelWireless.TransmitRates): the BSS's lowest basic rate on
+  Antenna. }
+function HostRate(Device: PIntelDevice; Antenna: Byte): LongWord;
 begin
-  Result := 24;
-  if ((Frame[0] and $0C) = $08) and ((Frame[0] and $80) <> 0) then
-    Inc(Result, 2);
-  if ((Frame[1] and $03) = $03) then
-    Inc(Result, 6);
+  Result := LegacyRateFlags(LowestBasicRate(Device^.BasicHardwareRates, Device^.Band = Band24Gigahertz), Antenna,
+    Device^.RateVersion);
 end;
 
 function Transmit(Device: PIntelDevice; Queue: PTransmitQueue; Frame: PByte; Length: Integer;
-  Flags: Word): Boolean;
+  Flags: Word; RateFlags: LongWord): Boolean;
 var
   HeaderLength, CommandLength: Integer;
   Command: PByte;
 begin
   Result := False;
-  if not Device^.Running or not Queue^.Active or (Length < 24) then
+  if not Device^.Running or not Queue^.Active then
     Exit;
-  HeaderLength := HeaderLengthOf(Frame);
-  if HeaderLength > Length then
+  { ieee80211_hdrlen. }
+  HeaderLength := ReceivedHeaderLength(Frame, Length);
+  if HeaderLength = 0 then
     Exit;
   Command := @Device^.TransmitCommand[0];
-  CommandLength := EncodeTransmitCommand(Command, Frame, Length, HeaderLength, Flags, 0);
+  CommandLength := EncodeTransmitCommand(Command, Frame, Length, HeaderLength, Flags, RateFlags);
   Result := TransmitFrame(@Device^.Transport, Queue, Command, CommandLength, Length, Frame + HeaderLength,
     Length - HeaderLength);
 end;
@@ -2499,11 +2515,14 @@ begin
   end;
 end;
 
+{ iwl_mvm_set_tx_params for a management frame of the station
+  (tx.c:552): ENCRYPT_DIS without a key for it; the host's rate
+  (iwl_mvm_use_host_rate: a device before Bz), so no HIGH_PRI. }
 function TransmitManagementFrame(Device: PIntelDevice; Frame: PByte; Length: Integer): Boolean;
 var
   Flags: Word;
 begin
-  Flags := TxFlagHighPriority or TxFlagEncryptionOff;
+  Flags := TxFlagCommandRate or TxFlagEncryptionOff;
   { A unicast robust frame to the access point once MFP is in force and
     the pairwise key is in: the firmware protects it with that key (CCMP
     or GCMP header and MIC), as for data, when the Protected bit is set.
@@ -2513,9 +2532,10 @@ begin
     IsRobustManagement(Frame, Length) then
   begin
     Frame[1] := Frame[1] or $40;
-    Flags := TxFlagHighPriority;
+    Flags := TxFlagCommandRate;
   end;
-  Result := Transmit(Device, @Device^.ManagementQueue, Frame, Length, Flags);
+  Result := Transmit(Device, @Device^.ManagementQueue, Frame, Length, Flags,
+    HostRate(Device, Device^.ManagementAntenna));
 end;
 
 function IntelTransmitManagement(Context: Pointer; Frame: PByte; Length: Integer): Boolean;
@@ -2529,7 +2549,7 @@ function IntelTransmitData(Context: Pointer; Frame: PByte; Length: Integer; Flag
 var
   Device: PIntelDevice;
   TxFlags: Word;
-  Copy: array[0..63] of Byte;
+  RateFlags: LongWord;
   HeaderLength: Integer;
 begin
   Device := PIntelDevice(Context);
@@ -2540,20 +2560,28 @@ begin
     { As mac80211 hands frames to iwlwifi: the Protected bit set, no room
       for the CCMP header (the firmware inserts it and the MIC). }
     Frame[1] := Frame[1] or $40;
-  { iwl_mvm_set_tx_params: data before the station is authorized (the
-    EAPOL frames among it) goes at high priority. }
-  if ((Flags and TransmitEapol) <> 0) or not Device^.Authorized then
-    TxFlags := TxFlags or TxFlagHighPriority;
+  { iwl_mvm_set_tx_params (tx.c:597): data before the station is
+    authorized (the EAPOL frames among it) goes at the host's rate on the
+    station's antenna (iwl_mvm_use_host_rate, a device before Bz: no
+    HIGH_PRI then); after it the firmware's rate scaling picks. }
+  RateFlags := 0;
+  if UseHostRate(True, Device^.Authorized) then
+  begin
+    TxFlags := TxFlags or TxFlagCommandRate;
+    RateFlags := HostRate(Device, Device^.StationAntenna);
+  end;
   { Everything goes through the TID 0 queue: its QoS control says so. }
-  HeaderLength := HeaderLengthOf(Frame);
-  if ((Frame[0] and $80) <> 0) and (HeaderLength <= SizeOf(Copy)) and (Length >= HeaderLength) then
+  HeaderLength := ReceivedHeaderLength(Frame, Length);
+  if HeaderLength = 0 then
+    Exit(False);
+  if (Frame[0] and $80) <> 0 then
     Frame[HeaderLength - 2] := Frame[HeaderLength - 2] and $F0;
   if not Device^.DataQueue.Active then
   begin
     Inc(Device^.Counters.TransmitNoQueue);
     Exit(True);
   end;
-  Result := Transmit(Device, @Device^.DataQueue, Frame, Length, TxFlags);
+  Result := Transmit(Device, @Device^.DataQueue, Frame, Length, TxFlags, RateFlags);
   if Result then
     Inc(Device^.Counters.TransmitData)
   else
@@ -2578,6 +2606,14 @@ begin
   end
   else
   begin
+    { iwl_mvm_sec_key_add (mld-key.c:198): the firmware holds one IGTK;
+      the old one is removed before another index's is added. }
+    if ((Key.KeyIndex = 4) or (Key.KeyIndex = 5)) and (Device^.GroupKeyFlags[9 - Key.KeyIndex] <> 0) then
+    begin
+      Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKeyRemove(@Buffer[0],
+        1 shl AccessPointStationId, 9 - Key.KeyIndex, Device^.GroupKeyFlags[9 - Key.KeyIndex]));
+      Device^.GroupKeyFlags[9 - Key.KeyIndex] := 0;
+    end;
     if not Send(Device, GroupDataPath, CommandSecurityKey, Buffer, EncodeSecurityKey(@Buffer[0],
       1 shl AccessPointStationId, Key.KeyIndex, Key.Cipher, Key.Kind <> 1, @Key.Key[0], Key.KeyLength, 0,
       (Key.Kind = 1) and Device^.ManagementProtection)) then
@@ -2586,10 +2622,10 @@ begin
     if Key.KeyIndex <= 7 then
     begin
       if Key.Kind = 1 then
-        Device^.PairwiseKeyFlags[Key.KeyIndex] := SecurityKeyFlags(Key.Cipher, False, Key.KeyLength,
+        Device^.PairwiseKeyFlags[Key.KeyIndex] := SecurityKeyFlags(Key.Cipher, Key.KeyIndex, False, Key.KeyLength,
           Device^.ManagementProtection)
       else
-        Device^.GroupKeyFlags[Key.KeyIndex] := SecurityKeyFlags(Key.Cipher, True, Key.KeyLength, False);
+        Device^.GroupKeyFlags[Key.KeyIndex] := SecurityKeyFlags(Key.Cipher, Key.KeyIndex, True, Key.KeyLength, False);
     end;
   end;
   if Key.Kind = 1 then

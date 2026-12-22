@@ -378,7 +378,7 @@ function EncodeSecurityKey(Buffer: PByte; StationMask: LongWord; KeyId: LongWord
 { iwl_mvm_get_sec_flags: the SEC_KEY key_flags of a key (the cipher,
   KEY_SIZE, MCAST for a group key, MFP for an IGTK or a pairwise key under
   PMF). }
-function SecurityKeyFlags(Cipher: LongWord; Multicast: Boolean; KeyLength: Integer;
+function SecurityKeyFlags(Cipher: LongWord; KeyId: LongWord; Multicast: Boolean; KeyLength: Integer;
   ProtectedPairwise: Boolean): LongWord;
 { SEC_KEY_CMD remove (__iwl_mvm_sec_key_del): the station mask, the key
   index and the flags it was added with; the whole 80-byte command. }
@@ -983,7 +983,7 @@ begin
   PutLong(Buffer, 0, ActionAdd);
   PutLong(Buffer, 4, StationMask);
   PutLong(Buffer, 8, KeyId);
-  PutLong(Buffer, 12, SecurityKeyFlags(Cipher, Multicast, KeyLength, ProtectedPairwise));
+  PutLong(Buffer, 12, SecurityKeyFlags(Cipher, KeyId, Multicast, KeyLength, ProtectedPairwise));
   if KeyLength > 32 then
     KeyLength := 32;
   Move(Key^, Buffer[16], KeyLength);
@@ -991,12 +991,14 @@ begin
   Result := 80;
 end;
 
-function SecurityKeyFlags(Cipher: LongWord; Multicast: Boolean; KeyLength: Integer;
+function SecurityKeyFlags(Cipher: LongWord; KeyId: LongWord; Multicast: Boolean; KeyLength: Integer;
   ProtectedPairwise: Boolean): LongWord;
 begin
-  { iwl_mvm_get_sec_flags: the cipher (WEP 1, CCMP 2, TKIP 3, GCMP 5),
-    KEY_SIZE for WEP-104 and the 256-bit GCMP suites, MCAST for group
-    keys, MFP for an IGTK or a pairwise key under PMF. The suites
+  { iwl_mvm_get_sec_flags (mvm/mld-key.c:58): the cipher (WEP 1, CCMP 2,
+    TKIP 3, GCMP 5), KEY_SIZE for WEP-104 and the 256-bit GCMP suites,
+    MCAST for group keys, MFP for an IGTK - by its key index, 4 or 5,
+    not its cipher: a BIGTK (6, 7) has none - or a pairwise key under
+    PMF. The suites
     iwlwifi does not offer (CCMP-256, BIP-CMAC-256) keep CCMP with the
     key size. }
   case Cipher of
@@ -1015,7 +1017,7 @@ begin
   end;
   if Multicast then
     Result := Result or $40;
-  if (Cipher = 6) or (Cipher = 11) or (Cipher = 12) or (Cipher = 13) or ProtectedPairwise then
+  if (ProtectedPairwise and not Multicast) or (KeyId = 4) or (KeyId = 5) then
     Result := Result or $20;
 end;
 

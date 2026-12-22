@@ -95,6 +95,7 @@ uses
   IntelWireless.DeviceCommands,
   IntelWireless.FirmwareEvents,
   IntelWireless.ReceiveChecks,
+  IntelWireless.TransmitRates,
   Kernel.Clock,
   Debug.Output;
 
@@ -183,10 +184,11 @@ begin
   end;
   if (Status and MpduStatusReplayError) <> 0 then
     Inc(Device^.Counters.ReplayFlagged);
-  { Retries of what came already, from the access point (the station
-    the firmware found, or the BSSID as addr2). }
-  if Device^.StationAdded and ((Frame[0] and $0C) = $08) and
-    AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
+  { Retries of what came already from the access point (the station
+    the firmware found, or the BSSID as addr2): its data and management
+    frames alike (iwl_mvm_is_dup, rxmq.c:550, skips only control frames,
+    null functions and group-addressed ones). }
+  if Device^.StationAdded and AddressesEqual(PWirelessAddress(Frame + 10)^, Device^.Bssid) then
   begin
     if IsDuplicateMpdu(Device^.Duplicates, Frame, FrameLength, Payload[DescriptorAmsduInfoOffset],
       Payload[DescriptorMacFlags2Offset], AllowSamePacketNumber) then
@@ -341,30 +343,44 @@ begin
   Result := (Status and TransmitStatusMask) in [TransmitStatusSuccess, TransmitStatusDirectDone];
 end;
 
+{ iwl_mvm_rx_tx_cmd_single (mvm/tx.c:1558): the queue reclaimed up to
+  the SSN; a management frame not sent with success moves the management
+  antenna on (tx.c:1626), a frame to the access point not sent with
+  success before the port opens the station's (tx.c:1730). }
 procedure TransmitStatus(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
   Response: TTransmitResponse;
+  Failed: Boolean;
 begin
   if not DecodeTransmitResponse(Payload, Length, Response) then
+  begin
+    Inc(Device^.Counters.DroppedMalformed);
     Exit;
+  end;
+  Failed := (Response.Status and TransmitStatusMask) <> TransmitStatusSuccess;
   if Device^.DataQueue.Active and (Response.Queue = Device^.DataQueue.Id) then
   begin
-    if Response.FrameCount = 1 then
+    if TransmitSucceeded(Response.Status) then
+      Inc(Device^.Counters.TransmitAcknowledged)
+    else
     begin
-      if TransmitSucceeded(Response.Status) then
-        Inc(Device^.Counters.TransmitAcknowledged)
-      else
-      begin
-        Inc(Device^.Counters.TransmitFailed);
-        Device^.Counters.TransmitLastFailure := Response.Status and TransmitStatusMask;
-      end;
+      Inc(Device^.Counters.TransmitFailed);
+      Device^.Counters.TransmitLastFailure := Response.Status and TransmitStatusMask;
     end;
+    if Failed and not Device^.Authorized then
+      Device^.StationAntenna := NextAntenna(Byte(Device^.TxChains), Device^.StationAntenna);
     ReclaimQueue(@Device^.DataQueue, Response.Ssn);
   end
   else if Device^.ManagementQueue.Active and (Response.Queue = Device^.ManagementQueue.Id) then
   begin
-    if (Response.FrameCount = 1) and not TransmitSucceeded(Response.Status) then
+    if not TransmitSucceeded(Response.Status) then
       Inc(Device^.Counters.ManagementFailed);
+    if Failed then
+    begin
+      Device^.ManagementAntenna := NextAntenna(Byte(Device^.TxChains), Device^.ManagementAntenna);
+      if not Device^.Authorized then
+        Device^.StationAntenna := NextAntenna(Byte(Device^.TxChains), Device^.StationAntenna);
+    end;
     ReclaimQueue(@Device^.ManagementQueue, Response.Ssn);
   end
   else

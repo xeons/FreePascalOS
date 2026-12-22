@@ -261,7 +261,7 @@ end;
 
 procedure HandleBarFrameRelease(Device: PIntelDevice; Payload: PByte; Length: Integer);
 var
-  StationTid, BlockAckInfo: LongWord;
+  StationTid, BlockAckInfo, Baid: LongWord;
 begin
   { iwl_bar_frame_release: sta_tid (TID bits 0-3, station 4-8),
     ba_info (NSSN bits 0-11, SN 12-23, BAID 24-29). }
@@ -269,10 +269,14 @@ begin
     Exit;
   StationTid := GetLong(Payload, 0);
   BlockAckInfo := GetLong(Payload, 4);
-  if ((StationTid shr 4) and $1F) <> AccessPointStationId then
+  Baid := (BlockAckInfo shr 24) and $3F;
+  { iwl_mvm_rx_bar_frame_release (rxmq.c:2549): the BAID's station and
+    TID must be the ones named. }
+  if (((StationTid shr 4) and $1F) <> AccessPointStationId) or (Baid >= MaximumBaid) or
+    (Device^.BaidTid[Baid] <> Integer(StationTid and $F)) then
     Exit;
   Inc(Device^.Counters.ReorderBarReleases);
-  ReleaseByBaid(Device, (BlockAckInfo shr 24) and $3F, BlockAckInfo and $FFF);
+  ReleaseByBaid(Device, Baid, BlockAckInfo and $FFF);
 end;
 
 { --- The worker's side ------------------------------------------------------ }

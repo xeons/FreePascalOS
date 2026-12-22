@@ -335,7 +335,7 @@ begin
   { __iwl_mvm_sec_key_del: REMOVE, sta_mask, key_id, key_flags; the
     whole command. The flags are the add's (iwl_mvm_get_sec_flags). }
   Fill($EE);
-  Size(EncodeSecurityKeyRemove(@Buffer[0], 1, 2, SecurityKeyFlags(4, True, 16, False)), IwlSize_iwl_sec_key_cmd,
+  Size(EncodeSecurityKeyRemove(@Buffer[0], 1, 2, SecurityKeyFlags(4, 2, True, 16, False)), IwlSize_iwl_sec_key_cmd,
     'SEC_KEY_CMD remove');
   Long(0, IwlValue_FW_CTXT_ACTION_REMOVE, 'SEC_KEY remove action');
   Long(IwlAt_iwl_sec_key_cmd_u_remove_sta_mask, 1, 'SEC_KEY remove.sta_mask');
@@ -343,10 +343,18 @@ begin
   Long(IwlAt_iwl_sec_key_cmd_u_remove_key_flags, IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
     IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY, 'SEC_KEY remove.key_flags (a CCMP group key)');
   Long(16, 0, 'SEC_KEY remove: nothing past key_flags');
-  Check(SecurityKeyFlags(4, False, 16, True) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or IwlValue_IWL_SEC_KEY_FLAG_MFP,
+  Check(SecurityKeyFlags(4, 0, False, 16, True) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or IwlValue_IWL_SEC_KEY_FLAG_MFP,
     'SEC_KEY flags: a pairwise CCMP key under PMF');
-  Check(SecurityKeyFlags(6, True, 16, False) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY
-    or IwlValue_IWL_SEC_KEY_FLAG_MFP, 'SEC_KEY flags: the IGTK (BIP-CMAC)');
+  Check(SecurityKeyFlags(6, 4, True, 16, False) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
+    IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY or IwlValue_IWL_SEC_KEY_FLAG_MFP, 'SEC_KEY flags: the IGTK (BIP-CMAC, index 4)');
+  Check(SecurityKeyFlags(11, 5, True, 16, False) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_GCMP or
+    IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY or IwlValue_IWL_SEC_KEY_FLAG_MFP, 'SEC_KEY flags: the IGTK (BIP-GMAC, index 5)');
+  { mld-key.c:66: MFP goes by the key index; a BIGTK (6, 7) has none. }
+  Check(SecurityKeyFlags(6, 6, True, 16, False) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
+    IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY, 'SEC_KEY flags: the BIGTK (BIP-CMAC, index 6) without MFP');
+  { A group key of a PMF connection: no MFP (only "sta->mfp && pairwise"). }
+  Check(SecurityKeyFlags(4, 1, True, 16, True) = IwlValue_IWL_SEC_KEY_FLAG_CIPHER_CCMP or
+    IwlValue_IWL_SEC_KEY_FLAG_MCAST_KEY, 'SEC_KEY flags: a GTK under PMF without MFP');
 end;
 
 { iwl_mvm_flush_sta_tids: the station, every TID (0xffff). }
