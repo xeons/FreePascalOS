@@ -26,8 +26,15 @@ cryptography package, valid from a day ago for ten years:
   - forty authorities sharing one name and key, which the path search
     must give up on within its budget of signature checks;
   - OCSP responses about tools/TlsTest/certificates/server.pem (good,
-    revoked, unknown, from a delegated responder, stale, for another
-    certificate, badly signed) and a must-staple server certificate;
+    revoked, unknown; SHA-1, SHA-256 and SHA-384 certificate ids; signed
+    by the issuer (ECDSA P-384) or by delegated responders (ECDSA, RSA
+    PKCS#1, RSA-PSS), named by key or by name; stale, expired, dated a
+    little ahead or behind the clock, for another certificate or serial
+    number, badly signed; several single responses, made by OpenSSL's
+    "openssl ocsp" responder when openssl is installed) and a
+    must-staple server certificate;
+  - a real stapled response (tools/TlsTest/real-world, DuckDuckGo's,
+    captured 2026-12-21) checked at fixed times around its validity;
   - TLS 1.2 PRF outputs (RFC 5246 section 5) made with Python's hmac:
     the extended master secret, the key block and Finished data.
 
@@ -35,7 +42,9 @@ cryptography package, valid from a day ago for ten years:
 
 chains.txt lists "name|chain file|anchor file|host|expected error";
 ocsp.txt "name|response file|subject file|issuer file|expected error|
-expected status (good, unknown or -)"; prf.txt "hash|secret|label|
+expected status (good, unknown or -)|time (Unix seconds; empty for
+now)" (subject and issuer files are looked for in the output directory
+first, then in the certificate directory)"; prf.txt "hash|secret|label|
 seed|output" (hexadecimal but the label). Errors are libtls's codes.
 """
 
@@ -44,11 +53,13 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import shutil
+import subprocess
 import sys
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509 import ocsp
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
@@ -253,18 +264,33 @@ def load_key(path):
 
 
 def ocsp_response(subject, issuer, signer_key, status, this_update=None, next_update=True, responder=None,
-                  by_hash=True, delegate=None):
+                  by_hash=True, delegate=None, certificate_id_hash=None, serial=None):
     this_update = this_update or (NOW - datetime.timedelta(hours=1))
-    builder = ocsp.OCSPResponseBuilder().add_response(
-        cert=subject, issuer=issuer, algorithm=hashes.SHA1(), cert_status=status, this_update=this_update,
+    certificate_id_hash = certificate_id_hash or hashes.SHA1()
+    revocation = dict(
+        cert_status=status, this_update=this_update,
         next_update=(this_update + datetime.timedelta(days=7)) if next_update else None,
         revocation_time=(NOW - datetime.timedelta(days=2)) if status == ocsp.OCSPCertStatus.REVOKED else None,
         revocation_reason=x509.ReasonFlags.key_compromise if status == ocsp.OCSPCertStatus.REVOKED else None)
+    if serial is None:
+        builder = ocsp.OCSPResponseBuilder().add_response(cert=subject, issuer=issuer,
+                                                          algorithm=certificate_id_hash, **revocation)
+    else:
+        # A certificate id hashed right but for another serial number.
+        name_hash = hashes.Hash(certificate_id_hash)
+        name_hash.update(issuer.subject.public_bytes())
+        key_hash = hashes.Hash(certificate_id_hash)
+        key_hash.update(issuer.public_key().public_bytes(serialization.Encoding.X962,
+                                                         serialization.PublicFormat.UncompressedPoint))
+        builder = ocsp.OCSPResponseBuilder().add_response_by_hash(
+            issuer_name_hash=name_hash.finalize(), issuer_key_hash=key_hash.finalize(), serial_number=serial,
+            algorithm=certificate_id_hash, **revocation)
     encoding = ocsp.OCSPResponderEncoding.HASH if by_hash else ocsp.OCSPResponderEncoding.NAME
     builder = builder.responder_id(encoding, responder or issuer)
     if delegate is not None:
         builder = builder.certificates([delegate])
-    return builder.sign(signer_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+    signing = None if isinstance(signer_key, ed25519.Ed25519PrivateKey) else hashes.SHA256()
+    return builder.sign(signer_key, signing).public_bytes(serialization.Encoding.DER)
 
 
 def make_ocsp_fixtures(certificates, directory, responses):
@@ -276,7 +302,7 @@ def make_ocsp_fixtures(certificates, directory, responses):
 
     def add(file_name, data, expected, status, subject="server.pem"):
         write(directory, file_name, data)
-        responses.append((file_name[:-4], file_name, subject, expected, status))
+        responses.append((file_name[:-4], file_name, subject, "intermediate.pem", expected, status, ""))
 
     add("ocsp-good.der", ocsp_response(server, intermediate, intermediate_key, good), NONE, "good")
     add("ocsp-good-by-name.der", ocsp_response(server, intermediate, intermediate_key, good, by_hash=False), NONE,
@@ -290,14 +316,42 @@ def make_ocsp_fixtures(certificates, directory, responses):
     add("ocsp-stale.der", ocsp_response(server, intermediate, intermediate_key, good,
                                         this_update=NOW - datetime.timedelta(days=30)), STATUS_INVALID, "-")
     add("ocsp-future.der", ocsp_response(server, intermediate, intermediate_key, good,
-                                         this_update=NOW + datetime.timedelta(days=1)), STATUS_INVALID, "-")
+                                         this_update=NOW + datetime.timedelta(days=2)), STATUS_INVALID, "-")
+    # Dated an hour ahead of the clock (a clock a little slow, as one
+    # never set by a time server is) and expired an hour ago: within the
+    # day of skew allowed either way, as mozilla::pkix allows.
+    add("ocsp-slow-clock.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                             this_update=NOW + datetime.timedelta(hours=1)), NONE, "good")
+    add("ocsp-just-expired.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                               this_update=NOW - datetime.timedelta(days=7, hours=1)), NONE,
+        "good")
+    # nextUpdate two days past: expired.
+    add("ocsp-expired.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                          this_update=NOW - datetime.timedelta(days=9)), STATUS_INVALID, "-")
+    add("ocsp-revoked-expired.der", ocsp_response(server, intermediate, intermediate_key,
+                                                  ocsp.OCSPCertStatus.REVOKED,
+                                                  this_update=NOW - datetime.timedelta(days=9)), STATUS_INVALID, "-")
+    add("ocsp-good-sha256-id.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                                 certificate_id_hash=hashes.SHA256()), NONE, "good")
+    add("ocsp-good-sha384-id.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                                 certificate_id_hash=hashes.SHA384()), NONE, "good")
+    add("ocsp-revoked-sha256-id.der", ocsp_response(server, intermediate, intermediate_key,
+                                                    ocsp.OCSPCertStatus.REVOKED,
+                                                    certificate_id_hash=hashes.SHA256()), REVOKED, "-")
+    add("ocsp-wrong-serial.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                               serial=server.serial_number + 1), STATUS_INVALID, "-")
+    add("ocsp-wrong-serial-sha256-id.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                                         certificate_id_hash=hashes.SHA256(),
+                                                         serial=server.serial_number ^ 0xFF), STATUS_INVALID, "-")
+    add("ocsp-right-serial-by-hash.der", ocsp_response(server, intermediate, intermediate_key, good,
+                                                       serial=server.serial_number), NONE, "good")
     add("ocsp-other-certificate.der", ocsp_response(wildcard, intermediate, intermediate_key, good),
         STATUS_INVALID, "-")
 
     # Delegated responders: one the intermediate made for OCSP, one
     # without the OCSP signing purpose, one from nobody it knows.
-    def responder(purposes, issuer_name, issuer_key):
-        key = p256()
+    def responder(purposes, issuer_name, issuer_key, key=None):
+        key = key or p256()
         extra = [(x509.ExtendedKeyUsage(purposes), False)] if purposes else []
         made = (x509.CertificateBuilder().subject_name(name("OCSP Responder")).issuer_name(issuer_name)
                 .public_key(key.public_key()).serial_number(x509.random_serial_number())
@@ -309,6 +363,21 @@ def make_ocsp_fixtures(certificates, directory, responses):
     delegate, delegate_key = responder([ExtendedKeyUsageOID.OCSP_SIGNING], intermediate.subject, intermediate_key)
     add("ocsp-delegated.der", ocsp_response(server, intermediate, delegate_key, good, responder=delegate,
                                             delegate=delegate), NONE, "good")
+    add("ocsp-delegated-by-name.der", ocsp_response(server, intermediate, delegate_key, good, responder=delegate,
+                                                    delegate=delegate, by_hash=False), NONE, "good")
+    add("ocsp-delegated-revoked.der", ocsp_response(server, intermediate, delegate_key, ocsp.OCSPCertStatus.REVOKED,
+                                                    responder=delegate, delegate=delegate), REVOKED, "-")
+    rsa_delegate, rsa_delegate_key = responder([ExtendedKeyUsageOID.OCSP_SIGNING], intermediate.subject,
+                                               intermediate_key, rsa.generate_private_key(65537, 2048))
+    add("ocsp-delegated-rsa.der", ocsp_response(server, intermediate, rsa_delegate_key, good,
+                                                responder=rsa_delegate, delegate=rsa_delegate), NONE, "good")
+    # A delegate named by the response but not carried in it.
+    add("ocsp-delegate-missing.der", ocsp_response(server, intermediate, delegate_key, good, responder=delegate),
+        STATUS_INVALID, "-")
+    # A delegate without extended key usage at all.
+    bare, bare_key = responder([], intermediate.subject, intermediate_key)
+    add("ocsp-delegate-no-key-usage.der", ocsp_response(server, intermediate, bare_key, good, responder=bare,
+                                                        delegate=bare), STATUS_INVALID, "-")
     plain, plain_key = responder([ExtendedKeyUsageOID.SERVER_AUTH], intermediate.subject, intermediate_key)
     add("ocsp-delegate-not-for-ocsp.der", ocsp_response(server, intermediate, plain_key, good, responder=plain,
                                                         delegate=plain), STATUS_INVALID, "-")
@@ -330,6 +399,106 @@ def make_ocsp_fixtures(certificates, directory, responses):
     write(directory, "must-staple.pem", pem(must_staple))
     write_key(directory, "must-staple.key", must_staple_key)
     write(directory, "ocsp-must-staple-good.der", ocsp_response(must_staple, intermediate, intermediate_key, good))
+
+    make_openssl_ocsp_fixtures(certificates, directory, responses, rsa_delegate, rsa_delegate_key, plain, plain_key)
+    make_real_world_ocsp_fixtures(directory, responses)
+
+
+def make_openssl_ocsp_fixtures(certificates, directory, responses, rsa_delegate, rsa_delegate_key, plain,
+                               plain_key):
+    """Responses from OpenSSL's responder ("openssl ocsp -index"), which
+    answers every certificate of a request in one response: the
+    certificate of interest after another one, revoked after a good
+    one; SHA-1 and SHA-256 ids; signed by the issuer or a delegate (RSA
+    PKCS#1, RSA-PSS), named by name or by key."""
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        print("make-fixtures: openssl is not installed; its OCSP responses are left out")
+        return
+    work = os.path.join(directory, "openssl-ocsp")
+    os.makedirs(work, exist_ok=True)
+    write(work, "rsa-delegate.pem", pem(rsa_delegate))
+    write_key(work, "rsa-delegate.key", rsa_delegate_key)
+    write(work, "plain-delegate.pem", pem(plain))
+    write_key(work, "plain-delegate.key", plain_key)
+    server = load_pem_certificate(os.path.join(certificates, "server.pem"))
+    wildcard = load_pem_certificate(os.path.join(certificates, "wildcard.pem"))
+
+    def index_line(certificate, revoked):
+        expiry = certificate.not_valid_after_utc.strftime("%y%m%d%H%M%SZ")
+        revocation = (NOW - datetime.timedelta(days=2)).strftime("%y%m%d%H%M%SZ") if revoked else ""
+        subject = "/" + "/".join(attribute.rfc4514_string() for attribute in certificate.subject)
+        return "\t".join(["R" if revoked else "V", expiry, revocation, "%X" % certificate.serial_number,
+                          "unknown", subject])
+
+    def run(file_name, certificates_asked, revoked=(), digest="sha1", signer=None, key=None, options=()):
+        with open(os.path.join(work, "index.txt"), "w") as index:
+            for certificate_name in ("wildcard.pem", "server.pem"):
+                certificate = wildcard if certificate_name == "wildcard.pem" else server
+                index.write(index_line(certificate, certificate_name in revoked) + "\n")
+        request = os.path.join(work, file_name + ".request")
+        command = [openssl, "ocsp", "-no_nonce", "-issuer", os.path.join(certificates, "intermediate.pem"),
+                   "-" + digest, "-reqout", request]
+        for certificate_name in certificates_asked:
+            command += ["-cert", os.path.join(certificates, certificate_name)]
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+        command = [openssl, "ocsp", "-index", os.path.join(work, "index.txt"),
+                   "-CA", os.path.join(certificates, "intermediate.pem"),
+                   "-rsigner", signer or os.path.join(certificates, "intermediate.pem"),
+                   "-rkey", key or os.path.join(certificates, "intermediate.key"),
+                   "-reqin", request, "-respout", os.path.join(directory, file_name), "-ndays", "7"] + list(options)
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def add(file_name, expected, status, *arguments, **options):
+        run(file_name, *arguments, **options)
+        responses.append((file_name[:-4], file_name, "server.pem", "intermediate.pem", expected, status, ""))
+
+    both = ("wildcard.pem", "server.pem")
+    rsa_signer = dict(signer=os.path.join(work, "rsa-delegate.pem"), key=os.path.join(work, "rsa-delegate.key"))
+    add("ocsp-openssl-second-of-two.der", NONE, "good", both)
+    add("ocsp-openssl-second-of-two-sha256-id.der", NONE, "good", both, digest="sha256")
+    add("ocsp-openssl-by-key.der", NONE, "good", both, options=["-resp_key_id"])
+    add("ocsp-openssl-revoked-of-two.der", REVOKED, "-", both, revoked=("server.pem",))
+    add("ocsp-openssl-other-revoked.der", NONE, "good", both, revoked=("wildcard.pem",))
+    add("ocsp-openssl-only-another.der", STATUS_INVALID, "-", ("wildcard.pem",))
+    add("ocsp-openssl-delegated-rsa.der", NONE, "good", both, digest="sha256", **rsa_signer)
+    add("ocsp-openssl-delegated-rsa-by-key.der", NONE, "good", both, options=["-resp_key_id"], **rsa_signer)
+    add("ocsp-openssl-delegated-rsa-pss.der", NONE, "good", both, digest="sha256", options=[
+        "-rsigopt", "rsa_padding_mode:pss", "-rsigopt", "rsa_pss_saltlen:32", "-rmd", "sha256"], **rsa_signer)
+    add("ocsp-openssl-delegated-rsa-sha384.der", NONE, "good", ("server.pem",), options=["-rmd", "sha384"],
+        **rsa_signer)
+    add("ocsp-openssl-delegate-not-for-ocsp.der", STATUS_INVALID, "-", both,
+        signer=os.path.join(work, "plain-delegate.pem"), key=os.path.join(work, "plain-delegate.key"))
+
+
+# A stapled response DuckDuckGo's server sent on 2026-12-21 (Basic,
+# signed by the issuer with RSA PKCS#1 SHA-256, responder by key, SHA-1
+# certificate id; thisUpdate 2026-12-21 20:21:00, nextUpdate 2026-12-28
+# 19:21:00, producedAt 20:36:53 UTC), with the certificate and issuer it
+# came with. Checked at fixed times.
+REAL_WORLD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real-world")
+
+
+def make_real_world_ocsp_fixtures(directory, responses):
+    for file_name in ("duckduckgo-ocsp.der", "duckduckgo-leaf.pem", "duckduckgo-issuer.pem", "duckduckgo-root.pem"):
+        shutil.copyfile(os.path.join(REAL_WORLD, file_name), os.path.join(directory, file_name))
+    this_update = 1797884460
+    next_update = 1798485660
+    day = 24 * 60 * 60
+
+    def add(entry_name, time, expected, status, issuer="duckduckgo-issuer.pem"):
+        responses.append((entry_name, "duckduckgo-ocsp.der", "duckduckgo-leaf.pem", issuer, expected, status,
+                          str(time)))
+
+    add("ocsp-duckduckgo", this_update + 19 * 60, NONE, "good")
+    # A clock six hours slow (the battery backed clock kept in local
+    # time, US Central): an hour before thisUpdate.
+    add("ocsp-duckduckgo-slow-clock", this_update + 19 * 60 - 6 * 60 * 60, NONE, "good")
+    add("ocsp-duckduckgo-day-slow", this_update - day + 60, NONE, "good")
+    add("ocsp-duckduckgo-too-slow", this_update - day - 60, STATUS_INVALID, "-")
+    add("ocsp-duckduckgo-near-end", next_update + day - 60, NONE, "good")
+    add("ocsp-duckduckgo-expired", next_update + day + 60, STATUS_INVALID, "-")
+    add("ocsp-duckduckgo-wrong-issuer", this_update + 19 * 60, STATUS_INVALID, "-", issuer="duckduckgo-root.pem")
 
 
 def tls12_prf(digest, secret, label, seed, length):
@@ -378,8 +547,8 @@ def main():
         for entry in chains:
             manifest.write("|".join(str(part) for part in entry) + "\n")
     with open(os.path.join(directory, "ocsp.txt"), "w") as manifest:
-        for entry_name, file_name, subject, expected, status in responses:
-            manifest.write("|".join([entry_name, file_name, subject, "intermediate.pem", str(expected), status]) + "\n")
+        for entry in responses:
+            manifest.write("|".join(str(part) for part in entry) + "\n")
 
 
 main()
