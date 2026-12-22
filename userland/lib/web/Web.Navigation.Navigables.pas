@@ -34,10 +34,14 @@
     navigation request is fetched (mode navigate, credentials included,
     redirects followed, the content sniffed), and its response becomes
     the new document: HTML parsed as it streams, text in a <pre>, an
-    image in an image document, a network error as an error page, 204
-    and 205 doing nothing, attachments and types that cannot be shown
-    handed to the observer as downloads. The old document gets pagehide
-    and unload and its timers and fetches stop.
+    image in an image document, a network error as an error page. A
+    response that is no document - 204 and 205, an attachment or a type
+    that cannot be shown (handed to the observer as a download) - ends
+    the navigation and the document shown stays, with its history entry
+    (the HTML Standard's "process a navigate response": a download
+    aborts the navigation); the observer hears NavigationAborted. Else
+    the old document gets pagehide and unload and its timers and
+    fetches stop.
   - History: push (new entries drop the forward ones) or replace;
     Back, Forward and Traverse go between entries (same-document ones
     without loading: popstate and hashchange; others load again
@@ -132,6 +136,9 @@ type
     function ConfirmUnload(Navigable: TNavigable): Boolean; virtual;
     procedure DownloadRequested(Navigable: TNavigable; constref Download: TDownloadInfo); virtual;
     procedure NavigationFailed(Navigable: TNavigable; const Url, Reason: string); virtual;
+    { The navigation ended without a new document (a download, 204 or
+      205): the document shown stays, its entry the current one. }
+    procedure NavigationAborted(Navigable: TNavigable); virtual;
     { A top-level navigation to Url is about to be fetched (AtResponse
       False), or its response came from Url after redirects (True):
       False when the host takes it elsewhere (a browser moving the tab
@@ -208,6 +215,7 @@ type
     procedure CommitDocument(constref Url: TUrlRecord; Kind: TDocumentContentKind; const Charset: string);
     procedure CommitHistory(constref Url: TUrlRecord);
     procedure ShowErrorPage(constref Url: TUrlRecord; const Html: string);
+    procedure EndWithoutDocument;
     procedure StartNavigation(constref Url: TUrlRecord; constref Options: TNavigateOptions;
       Handling: THistoryHandling; CacheMode: TFetchCacheMode);
     procedure CancelNavigation;
@@ -416,6 +424,10 @@ begin
 end;
 
 procedure TNavigableObserver.NavigationFailed(Navigable: TNavigable; const Url, Reason: string);
+begin
+end;
+
+procedure TNavigableObserver.NavigationAborted(Navigable: TNavigable);
 begin
 end;
 
@@ -958,6 +970,15 @@ begin
     Result := 'download';
 end;
 
+{ The navigation's response is no document: the one shown stays. }
+procedure TNavigable.EndWithoutDocument;
+begin
+  SetState(LoadingComplete);
+  UndelayParentLoad;
+  if (FParent = nil) and (FObserver <> nil) then
+    FObserver.NavigationAborted(Self);
+end;
+
 procedure TNavigable.HandleResponse(Job: TFetchJob; Response: TFetchResponse);
 var
   Options: TNavigateOptions;
@@ -989,8 +1010,7 @@ begin
   begin
     FNavigationJob := nil;
     FFetcher.Cancel(Job);
-    SetState(LoadingComplete);
-    UndelayParentLoad;
+    EndWithoutDocument;
     Exit;
   end;
   if (FParent = nil) and (FObserver <> nil) and (Length(Job.Request.UrlList) > 1) then
@@ -1038,13 +1058,9 @@ begin
     Download.FileName := DispositionFileName(Response.Headers.Value('content-disposition'), Url.Path);
     if HostObserver <> nil then
       HostObserver.DownloadRequested(Self, Download);
-    if FInitialAboutBlank and (FParent = nil) then
-      ShowErrorPage(Url, CannotDisplayPage(SerializeUrl(Url), Essence))
-    else
-    begin
-      SetState(LoadingComplete);
-      UndelayParentLoad;
-    end;
+    { Handled as a download: no document is made, not even an error page
+      (a tab or a view new for this navigation stays at about:blank). }
+    EndWithoutDocument;
     Exit;
   end;
   FNavigationTimes.ResponseStart := GetTickCount64;

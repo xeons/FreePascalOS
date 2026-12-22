@@ -536,6 +536,13 @@ session" starts that way.
   Location, Most Recent Visit, Visit Count; sorted by a header click),
   the details (name, location, tags, keyword, description) kept as
   typed; bookmarks dragged onto a folder move there.
+- Downloads start from a navigation whose response is an attachment or
+  a type the engine cannot show (the tab stays on its page, above), and
+  from a link with the `download` attribute (`Web.Navigation.DownloadLinks`:
+  of the page's own origin over http(s) or file, not in a frame
+  sandboxed without allow-downloads, as Firefox: the attribute's value
+  is the file name, cleaned of folders; another origin's link is
+  followed and its response decides).
 - Downloads (`Browser.DownloadsWindow`, `Browser.Downloads`): newest
   first with progress, speed and time left; Pause and Resume (a Range
   request; a server sending everything starts again), Cancel, Retry,
@@ -558,7 +565,8 @@ session" starts that way.
   picture, Printer...) with the same options under it. Print asks the
   view for the PDF (the range, copies, collation and order travel in the
   print request: `TIpcPrintRequest`'s `PageRanges`, `Copies`, `Collate`,
-  `BackToFront`, protocol version 10; `WebView.PrintJob` lays the pages
+  `BackToFront`, protocol version 10 (11: 237 `IpcNavigationAborted`, a
+  navigation ended without a document); `WebView.PrintJob` lays the pages
   out in `PrintedPages`' order) and a save dialog (in Downloads, named
   after the title) writes it. Paper sizes and page ranges are
   libconfiguration's (`Configuration.PaperSizes`,
@@ -621,7 +629,27 @@ link, found / not-found, find-wrapped, highlight, zoom, bookmarked,
 download, suggest TEXT N, back-menu N, options open / saved, library
 ..., customize / customize done ITEMS, page-info, page-source,
 error-console N, search-engine, private on/off, session restored,
-layout menu Y toolbars Y tabs Y content Y status Y, exit.
+layout menu Y toolbars Y tabs Y content Y status Y, exit. The lines
+quote page titles, addresses and file names, so under the service
+manager (a session's desktop started the browser) each starts with the
+information level marker `<6>` (`Sys.OutputLevels`; the manager takes it
+off and files the line as information, not as an error for a title
+saying "Cannot"); `SayProblem` marks the few problems (a failed
+navigation, a failed download, a crashed or hung process) as warnings.
+In a terminal or a file the lines are plain.
+
+**Downloads in the real browser**: `make browser-downloads-qemu-test`
+(`scripts/qemu-browser-downloads.py`, not part of make test) serves
+pages from the host and clicks coloured link bands found on the screen:
+from a local page (file:, so the links are cross-site) an attachment, a
+302 to one and an application/zip; then on the served page an
+attachment, a redirect, an octet-stream and a `download` link. Each
+download finishes under its name with the bytes served, the tab keeps
+its page (title, location, the screen), no content process is started
+for a cross-site download, Back skips no entry, and "Cannot display the
+page" never appears. `make web-load-test`'s loading part checks the
+same in libweb (a download from the initial about:blank, an attachment
+after a redirect to another site, 204).
 
 **Tests**: `make browser-test` (`tools/BrowserTest`: addresses and
 keywords, the history's queries, bookmark folders, tags and both file
@@ -695,9 +723,29 @@ top-level navigation and again when a redirect ended on another URL
 (`TNavigableObserver.NavigationAllowed`, libweb). In a content process a
 navigation to another site than the process's is not started: it goes
 to the browser (`IpcOpenUrl`, with a form's method and body), and the
-view moves to a process of that site (`TWebView.NavigateRemote`): the
-old view in the old process is destroyed, the last frame stays on the
-screen until the new process paints. Back and forward within a site are
+view moves to a process of that site (`TWebView.NavigateRemote`) once
+the navigation has a document. Until then the page shown stays in its
+process - on the screen, in the history and the location bar, its
+loading state told as requesting - while a *provisional* view of the
+new site's process fetches the response
+(`WebView.Control.Provisional.inc`; Firefox's order, and the HTML
+Standard's, where a document is replaced only by a document). What the
+provisional view says (surface, frames, loading states) waits; at its
+first location change or a network error (whose error page is a
+document) it commits: the old site's entries become back entries, the
+old view is destroyed, what waited is handled in order, and the process
+is told as started. A response that is no document - an attachment, a
+type the engine cannot show, 204, 205 - is handed over as a download
+(the provisional view sends `IpcDownloadRequested` first) and ends the
+navigation (`IpcNavigationAborted`, libweb's
+`TNavigableObserver.NavigationAborted`): the provisional view is closed
+and the page shown never left, with its scroll position and process.
+Another navigation, Stop, a step in the history, Reload and the new
+process's end drop it the same way. (Before, the view moved at once,
+and a cross-site link that downloaded - vimm.net's links to a download
+site's dl.php - left the tab on "Cannot display the page" in a new
+process.) libweb itself never makes a page for a download: a navigable
+still at its initial about:blank stays there. Back and forward within a site are
 the process's session history; across sites the view keeps the URLs it
 left (`FBackUrls`, `FForwardUrls`) and loads them again (no page state
 kept, unlike a back-forward cache).

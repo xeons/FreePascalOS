@@ -39,6 +39,7 @@ type
     function ConfirmUnload(Navigable: TNavigable): Boolean; override;
     procedure DownloadRequested(Navigable: TNavigable; constref Download: TDownloadInfo); override;
     procedure NavigationFailed(Navigable: TNavigable; const Url, Reason: string); override;
+    procedure NavigationAborted(Navigable: TNavigable); override;
     function NavigationAllowed(Navigable: TNavigable; constref Url: TUrlRecord; constref Options: TNavigateOptions;
       AtResponse: Boolean): Boolean; override;
   end;
@@ -96,6 +97,11 @@ end;
 procedure TViewObserver.NavigationFailed(Navigable: TNavigable; const Url, Reason: string);
 begin
   View.NavigableFailed(Url, Reason);
+end;
+
+procedure TViewObserver.NavigationAborted(Navigable: TNavigable);
+begin
+  View.NavigableAborted;
 end;
 
 function TViewObserver.NavigationAllowed(Navigable: TNavigable; constref Url: TUrlRecord;

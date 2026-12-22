@@ -188,6 +188,7 @@ uses
   Web.Loading.Documents,
   Web.Navigation.SessionHistory,
   Web.Navigation.ErrorPages,
+  Web.Navigation.DownloadLinks,
   Web.Navigation.FramePolicy,
   Web.Navigation.Navigables,
   Web.Navigation.Pages,

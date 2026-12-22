@@ -785,6 +785,12 @@ begin
     FOnNavigationFailed(Self, Url, Reason);
 end;
 
+procedure TWebEngineView.NavigableAborted;
+begin
+  if Assigned(FOnNavigationAborted) then
+    FOnNavigationAborted(Self);
+end;
+
 { ---- scripting ---- }
 
 procedure TWebEngineView.SetScriptingEnabled(Value: Boolean);

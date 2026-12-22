@@ -57,7 +57,7 @@ uses
 const
   { Changed whenever a message's payload changes: the content process
     refuses a browser of another version (they come from one build). }
-  WebIpcProtocolVersion = 10;
+  WebIpcProtocolVersion = 11;
 
   { ---- either side ---- }
   { Content process to browser, first: protocol version, process id. }
@@ -180,6 +180,10 @@ const
   IpcDownloadRequested = 211;
   { URL, reason. }
   IpcNavigationFailed = 212;
+  { The view's navigation ended without a new document (a download, 204
+    or 205): the page shown stays (no payload). A view made for that
+    navigation in another site's process is dropped. }
+  IpcNavigationAborted = 237;
   { TIpcContextInfo (a request: the reply says whether the browser
     showed its own menu). }
   IpcContextMenu = 213;
@@ -366,6 +370,7 @@ begin
     IpcStartDrag: Result := 'start-drag';
     IpcMediaSessionAction: Result := 'media-session-action';
     IpcMediaSessionState: Result := 'media-session-state';
+    IpcNavigationAborted: Result := 'navigation-aborted';
     IpcOriginDataLoad: Result := 'origin-data-load';
     IpcOriginDataSave: Result := 'origin-data-save';
     IpcHopStart: Result := 'hop-start';
