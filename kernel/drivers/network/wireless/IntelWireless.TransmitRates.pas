@@ -53,7 +53,7 @@
 
 {
   The rate the host gives a frame of its own in the TX command, as
-  iwlwifi's iwl_mvm_set_tx_params (mvm/tx.c:552) does for the AX210
+  iwlwifi's iwl_mvm_set_tx_params (mvm/tx.c:553) does for the AX210
   family (the new TX API): iwl_mvm_use_host_rate (tx.c:514) - a data
   frame of an authorized station is left to the firmware's rate scaling,
   every other frame (management frames, data before the port opens)

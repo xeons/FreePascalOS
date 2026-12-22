@@ -994,7 +994,7 @@ end;
 function SecurityKeyFlags(Cipher: LongWord; KeyId: LongWord; Multicast: Boolean; KeyLength: Integer;
   ProtectedPairwise: Boolean): LongWord;
 begin
-  { iwl_mvm_get_sec_flags (mvm/mld-key.c:58): the cipher (WEP 1, CCMP 2,
+  { iwl_mvm_get_sec_flags (mvm/mld-key.c:59): the cipher (WEP 1, CCMP 2,
     TKIP 3, GCMP 5), KEY_SIZE for WEP-104 and the 256-bit GCMP suites,
     MCAST for group keys, MFP for an IGTK - by its key index, 4 or 5,
     not its cipher: a BIGTK (6, 7) has none - or a pairwise key under

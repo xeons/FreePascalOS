@@ -2521,7 +2521,7 @@ begin
 end;
 
 { iwl_mvm_set_tx_params for a management frame of the station
-  (tx.c:552): ENCRYPT_DIS without a key for it; the host's rate
+  (tx.c:553): ENCRYPT_DIS without a key for it; the host's rate
   (iwl_mvm_use_host_rate: a device before Bz), so no HIGH_PRI. }
 function TransmitManagementFrame(Device: PIntelDevice; Frame: PByte; Length: Integer): Boolean;
 var
