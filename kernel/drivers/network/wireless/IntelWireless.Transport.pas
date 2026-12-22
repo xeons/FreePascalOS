@@ -97,6 +97,7 @@ interface
 
 uses
   IntelWireless.QueueSizes,
+  IntelWireless.RingIndices,
   Kernel.SpinLock,
   Kernel.Mutex,
   Kernel.Events,
@@ -137,6 +138,9 @@ type
     WritePointer: Word;
     ReadPointer: Word;
     Lock: TSpinLock;
+    { Statuses whose index was not in use (iwl_pcie_reclaim's "out of
+      range"): nothing was reclaimed. }
+    ReclaimOutOfRange: QWord;
   end;
 
   PIntelTransport = ^TIntelTransport;
@@ -161,6 +165,11 @@ type
     ReadIndex: Integer;
     WriteIndex: Integer;
     ReceiveLock: TSpinLock;
+    { rxq->next_rb_is_fragment: the buffers of a packet spread over
+      several are passed over up to its last (IntelWireless.RingIndices). }
+    NextBufferIsFragment: Boolean;
+    { Buffers passed over so (iwlwifi discards them too). }
+    FragmentedBuffers: QWord;
 
     { Transmit. }
     CommandQueue: TTransmitQueue;
@@ -269,8 +278,10 @@ function AllocateTransmitQueue(Transport: PIntelTransport; Queue: PTransmitQueue
   Dispatch level or below; False when the queue is full. }
 function TransmitFrame(Transport: PIntelTransport; Queue: PTransmitQueue; Command: PByte; CommandLength: Integer;
   FrameLength: Integer; Payload: PByte; PayloadLength: Integer): Boolean;
-{ The firmware reports Ssn as the next to reclaim. }
-procedure ReclaimQueue(Queue: PTransmitQueue; Ssn: Word);
+{ iwl_pcie_reclaim: the firmware reports Ssn as the next entry to
+  reclaim (modulo the queue's size); False, and counted, when the entry
+  before it is not in use. }
+function ReclaimQueue(Queue: PTransmitQueue; Ssn: Word): Boolean;
 { The group (high byte) and command (low byte) last sent with the command
   sequence Sequence; $FFFF if none was. }
 function CommandOfSequence(Transport: PIntelTransport; Sequence: Word): Word;
@@ -710,32 +721,27 @@ begin
     Transport^.Handler(Transport^.HandlerContext, Group, Command, Sequence, Payload, PayloadLength);
 end;
 
+{ iwl_pcie_rx_handle_rb: the AX210 family puts one packet in a buffer
+  (the loop ends after the first, rx.c:1416); what follows it in the
+  buffer is left over from an earlier packet. }
 procedure HandleBuffer(Transport: PIntelTransport; Buffer: PByte);
 var
-  Offset: Integer;
-  Word0: LongWord;
   Length: Integer;
 begin
-  Offset := 0;
-  while Offset + 8 <= ReceiveBufferBytes do
-  begin
-    Word0 := PLongWord(Buffer + Offset)^;
-    if (Word0 = 0) or (Word0 = $55550000) then
-      Exit;
-    Length := Word0 and $3FFF;
-    if (Length < 4) or (Offset + Length + 4 > ReceiveBufferBytes) then
-      Exit;
-    DispatchPacket(Transport, Buffer + Offset, Length);
-    Inc(Offset, (Length + 4 + 63) and not 63);
-  end;
+  if ReceiveBufferPacket(Buffer, ReceiveBufferBytes, Length) then
+    DispatchPacket(Transport, Buffer, Length);
 end;
 
+{ iwl_pcie_rx_handle: the buffers the firmware closed since the last
+  time, each handled (or passed over as part of a packet spread over
+  several) and given back to the free ring; the write index to the RFH
+  in multiples of 8 (iwl_pcie_rxq_inc_wr_ptr). }
 procedure ServiceReceive(Transport: PIntelTransport);
 var
   PreviousLevel: TPriorityLevel;
   Closed: Integer;
   Rbid: Integer;
-  Descriptor: PByte;
+  Completion, Descriptor: PByte;
   Count: Integer;
 begin
   if Transport^.FreeRing.Address = nil then
@@ -745,10 +751,14 @@ begin
   Count := 0;
   while (Transport^.ReadIndex <> (Closed mod ReceiveBufferCount)) and (Count < ReceiveBufferCount) do
   begin
-    Rbid := PWord(Transport^.UsedRing.Address + Transport^.ReadIndex * 32 + 4)^;
+    Completion := Transport^.UsedRing.Address + Transport^.ReadIndex * CompletionDescriptorBytes;
+    Rbid := PWord(Completion + CompletionBufferIdOffset)^;
     if (Rbid >= 1) and (Rbid <= ReceiveBufferCount) then
     begin
-      HandleBuffer(Transport, Transport^.Buffers[Rbid - 1].Address);
+      if TakeCompletedBuffer(Completion, Transport^.NextBufferIsFragment) then
+        HandleBuffer(Transport, Transport^.Buffers[Rbid - 1].Address)
+      else
+        Inc(Transport^.FragmentedBuffers);
       FillMemory(Transport^.Buffers[Rbid - 1].Address, 8, 0);
       Descriptor := Transport^.FreeRing.Address + Transport^.WriteIndex * 16;
       PWord(Descriptor)^ := Rbid;
@@ -759,7 +769,7 @@ begin
     Inc(Count);
   end;
   if Count > 0 then
-    WriteRegister(Transport, $1C80, Transport^.WriteIndex and not 7);
+    WriteRegister(Transport, RfhFreeWriteIndex, Transport^.WriteIndex and not 7);
   ReleaseSpinLock(Transport^.ReceiveLock, PreviousLevel);
 end;
 
@@ -1117,9 +1127,11 @@ begin
   PQWord(Tfd + 4 + Number * 10)^ := Address;
 end;
 
-function QueueFree(Queue: PTransmitQueue): Integer;
+{ iwl_txq_gen2_tx puts nothing on a ring with fewer than 3 entries free
+  (tx-gen2.c:744). }
+function QueueHasRoom(Queue: PTransmitQueue): Boolean;
 begin
-  Result := Queue^.Size - Word(Queue^.WritePointer - Queue^.ReadPointer) - 2;
+  Result := QueueSpace(Queue^.ReadPointer, Queue^.WritePointer, Queue^.Size) >= 3;
 end;
 
 function SendCommand(Transport: PIntelTransport; Group, Command: Byte; Data: PByte; Length: Integer): Boolean;
@@ -1140,9 +1152,11 @@ begin
   Queue := @Transport^.CommandQueue;
   Index := Queue^.WritePointer mod Queue^.Size;
   Slot := Queue^.Slots[Index].Address;
-  { INDEX_TO_SEQ of the slot's index (iwl_txq_get_cmd_index: the write
-    pointer within the queue's window), queue 0. }
-  Sequence := Index and $FF;
+  { QUEUE_TO_SEQ(cmd_queue) | INDEX_TO_SEQ(txq->write_ptr)
+    (iwl_pcie_gen2_enqueue_hcmd, tx-gen2.c:1319): the write pointer's
+    low 8 bits, queue 0; the answer's index is taken modulo the window
+    again (iwl_pcie_hcmd_complete). }
+  Sequence := Queue^.WritePointer and $FF;
   Transport^.CommandHistory[Index] := (Word(Group) shl 8) or Command;
   { The wide header: command, group, sequence, length, reserved, version. }
   Slot[0] := Command;
@@ -1247,7 +1261,7 @@ begin
   if not Queue^.Active or Transport^.Stopped or (CommandLength + PayloadLength + 4 > SlotBytes) then
     Exit;
   PreviousLevel := AcquireSpinLock(Queue^.Lock);
-  if QueueFree(Queue) <= 0 then
+  if not QueueHasRoom(Queue) then
   begin
     ReleaseSpinLock(Queue^.Lock, PreviousLevel);
     Exit;
@@ -1284,20 +1298,23 @@ end;
 
 function CommandOfSequence(Transport: PIntelTransport; Sequence: Word): Word;
 begin
-  if (Sequence and $FF) < CommandQueueSize then
-    Result := Transport^.CommandHistory[Sequence and $FF]
-  else
-    Result := $FFFF;
+  { SEQ_TO_INDEX, then iwl_txq_get_cmd_index. }
+  Result := Transport^.CommandHistory[(Sequence and $FF) and (CommandQueueSize - 1)];
 end;
 
-procedure ReclaimQueue(Queue: PTransmitQueue; Ssn: Word);
+function ReclaimQueue(Queue: PTransmitQueue; Ssn: Word): Boolean;
 var
   PreviousLevel: TPriorityLevel;
+  Count: Integer;
 begin
   PreviousLevel := AcquireSpinLock(Queue^.Lock);
-  if Word(Ssn - Queue^.ReadPointer) <= Word(Queue^.WritePointer - Queue^.ReadPointer) then
-    Queue^.ReadPointer := Ssn;
+  Count := ReclaimCount(Queue^.ReadPointer, Queue^.WritePointer, Ssn, Queue^.Size);
+  if Count > 0 then
+    Queue^.ReadPointer := Word((LongWord(Queue^.ReadPointer) + LongWord(Count)) and $FFFF)
+  else if Count < 0 then
+    Inc(Queue^.ReclaimOutOfRange);
   ReleaseSpinLock(Queue^.Lock, PreviousLevel);
+  Result := Count >= 0;
 end;
 
 end.
