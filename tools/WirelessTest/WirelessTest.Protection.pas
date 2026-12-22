@@ -194,12 +194,20 @@ begin
   Check(AcceptPacketNumber(Counters, ReplayCounterManagement, 1), 'management frames count on their own');
   ResetGroupReplayCounters(Groups);
   SetGroupReplayCounter(Groups, 1, @Sequence[0]);
-  Check(not AcceptGroupPacketNumber(Groups, 1, $10), 'group key 1: the RSC itself was sent before');
-  Check(AcceptGroupPacketNumber(Groups, 1, $11), 'group key 1: the next PN is taken');
-  Check(not AcceptGroupPacketNumber(Groups, 1, $11), 'group key 1: replayed');
+  Check(not AcceptGroupPacketNumber(Groups, 1, 0, $10), 'group key 1: the RSC itself was sent before');
+  Check(AcceptGroupPacketNumber(Groups, 1, 0, $11), 'group key 1: the next PN is taken');
+  Check(not AcceptGroupPacketNumber(Groups, 1, 0, $11), 'group key 1: replayed');
+  { mac80211 keeps a group key's rx_pn per security_idx too: a frame of
+    another TID with a lower PN (sent earlier, held in another access
+    category) is not a replay. }
+  Check(AcceptGroupPacketNumber(Groups, 1, 6, $11), 'group key 1, TID 6: its own counter');
+  Check(not AcceptGroupPacketNumber(Groups, 1, 6, $10), 'group key 1, TID 6: not below the RSC');
   FillChar(Sequence, SizeOf(Sequence), 0);
   SetGroupReplayCounter(Groups, 2, @Sequence[0]);
-  Check(AcceptGroupPacketNumber(Groups, 2, 0), 'group key 2 with RSC 0 takes PN 0');
+  Check(not AcceptGroupPacketNumber(Groups, 2, 0, 0), 'group key 2 with RSC 0: PN 0 is not above it');
+  Check(AcceptGroupPacketNumber(Groups, 2, 0, 1), 'group key 2 with RSC 0: PN 1 is');
+  ResetReplayCounters(Counters);
+  Check(not AcceptPacketNumber(Counters, 3, 0), 'a new pairwise key: PN 0 is never taken (mac80211''s rx_pn 0)');
 end;
 
 procedure TestFrameProtection;

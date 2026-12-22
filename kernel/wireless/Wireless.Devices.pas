@@ -704,20 +704,28 @@ begin
     AtomicIncrement(Device^.ReplaysDropped);
     Exit(False);
   end;
+  { mac80211's security_idx (ieee80211_parse_qos, net/mac80211/rx.c):
+    a QoS data frame's TID, 0 for other data (it shares TID 0's
+    counter), a counter of their own for management frames; for the
+    group keys too. The QoS control follows the addresses (an HT control
+    comes after it). }
+  if (Frame[0] and FrameTypeMask) = FrameTypeManagement then
+    Counter := ReplayCounterManagement
+  else if (Frame[0] and $80) <> 0 then
+  begin
+    if (Frame[1] and $03) = $03 then
+      Counter := Frame[30] and $0F
+    else
+      Counter := Frame[24] and $0F;
+  end
+  else
+    Counter := 0;
   PreviousLevel := AcquireSpinLock(Device^.ReplayLock);
   if AddressIsGroup(FrameAddress(Frame, 1)^) then
-    Result := AcceptGroupPacketNumber(Device^.GroupReplay, KeyIndex, Number)
+    Result := AcceptGroupPacketNumber(Device^.GroupReplay, KeyIndex, Counter, Number)
   else
-  begin
-    if (Frame[0] and FrameTypeMask) = FrameTypeManagement then
-      Counter := ReplayCounterManagement
-    else if (Frame[0] and $80) <> 0 then
-      Counter := Frame[HeaderLength - QosControlBytes] and $0F
-    else
-      Counter := ReplayCounterNonQos;
     Result := AcceptPacketNumber(Device^.PairwiseReplay, Counter, Number,
       (Info.Flags and ReceiveAllowSamePacketNumber) <> 0);
-  end;
   ReleaseSpinLock(Device^.ReplayLock, PreviousLevel);
   if not Result then
     AtomicIncrement(Device^.ReplaysDropped);

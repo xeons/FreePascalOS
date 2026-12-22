@@ -22,9 +22,10 @@
   but does not check the packet numbers (no CapabilityReplayCheckInHardware)
   and leaves the CCMP/GCMP header in the frame: the 48-bit packet number
   of each frame must be above the last one taken on the same counter -
-  one per TID for individually addressed QoS data, one for other data,
-  one for protected management frames (the pairwise key), and one per
-  group key index. Pure; checked by the host test.
+  one per TID for QoS data (other data shares TID 0's, as mac80211's
+  security_idx has it), one for protected management frames, for the
+  pairwise key and for each group key index alike. Pure; checked by the
+  host test.
 }
 unit Wireless.Replay;
 
@@ -34,8 +35,8 @@ unit Wireless.Replay;
 interface
 
 const
-  { TReplayCounters indexes besides the TIDs 0-15. }
-  ReplayCounterNonQos = 16;
+  { TReplayCounters indexes besides the TIDs 0-15 (16 is not used: data
+    without QoS counts on TID 0). }
   ReplayCounterManagement = 17;
   ReplayCounterCount = 18;
   { The group keys' counters, by key index 0-3. }
@@ -44,14 +45,20 @@ const
   SecurityHeaderExtendedIv = $20;
 
 type
+  { The last packet number taken on each counter, as mac80211 keeps a
+    key's rx_pn: 0 for a new pairwise key, the RSC for a group key, and a
+    frame's must be above it (the same only for a later subframe of an
+    A-MSDU), so packet number 0 is never taken (ieee80211_crypto_ccmp_
+    decrypt, net/mac80211/wpa.c). }
   TReplayCounters = record
-    Seen: array[0..ReplayCounterCount - 1] of Boolean;
     Last: array[0..ReplayCounterCount - 1] of QWord;
   end;
 
+  { A group key's counters, by key index, one per TID and one for
+    management frames as for the pairwise key (mac80211 keeps rx_pn per
+    security_idx for every key). }
   TGroupReplayCounters = record
-    Seen: array[0..GroupReplayCounterCount - 1] of Boolean;
-    Last: array[0..GroupReplayCounterCount - 1] of QWord;
+    Last: array[0..GroupReplayCounterCount - 1, 0..ReplayCounterCount - 1] of QWord;
   end;
 
 { The packet number and key index of a CCMP or GCMP header (8 bytes);
@@ -74,7 +81,8 @@ procedure ResetGroupReplayCounters(out Counters: TGroupReplayCounters);
   Sequence (6 bytes, least significant first; frames up to and including
   it were sent before). }
 procedure SetGroupReplayCounter(var Counters: TGroupReplayCounters; KeyIndex: Integer; Sequence: PByte);
-function AcceptGroupPacketNumber(var Counters: TGroupReplayCounters; KeyIndex: Integer; PacketNumber: QWord): Boolean;
+function AcceptGroupPacketNumber(var Counters: TGroupReplayCounters; KeyIndex, Counter: Integer;
+  PacketNumber: QWord): Boolean;
 
 implementation
 
@@ -122,10 +130,8 @@ function AcceptPacketNumber(var Counters: TReplayCounters; Counter: Integer; Pac
 begin
   if (Counter < 0) or (Counter >= ReplayCounterCount) then
     Exit(False);
-  if Counters.Seen[Counter] and ((PacketNumber < Counters.Last[Counter]) or
-    ((PacketNumber = Counters.Last[Counter]) and not AllowSame)) then
+  if (PacketNumber < Counters.Last[Counter]) or ((PacketNumber = Counters.Last[Counter]) and not AllowSame) then
     Exit(False);
-  Counters.Seen[Counter] := True;
   Counters.Last[Counter] := PacketNumber;
   Result := True;
 end;
@@ -136,23 +142,26 @@ begin
 end;
 
 procedure SetGroupReplayCounter(var Counters: TGroupReplayCounters; KeyIndex: Integer; Sequence: PByte);
+var
+  Counter: Integer;
+  Number: QWord;
 begin
   if (KeyIndex < 0) or (KeyIndex >= GroupReplayCounterCount) then
     Exit;
-  Counters.Last[KeyIndex] := LoadPacketNumber(Sequence);
-  { An RSC of zero: nothing was sent yet, so packet number 0 is taken
-    too (only later ones must grow). }
-  Counters.Seen[KeyIndex] := Counters.Last[KeyIndex] <> 0;
+  { ieee80211_key_alloc: the RSC for every counter. }
+  Number := LoadPacketNumber(Sequence);
+  for Counter := 0 to ReplayCounterCount - 1 do
+    Counters.Last[KeyIndex, Counter] := Number;
 end;
 
-function AcceptGroupPacketNumber(var Counters: TGroupReplayCounters; KeyIndex: Integer; PacketNumber: QWord): Boolean;
+function AcceptGroupPacketNumber(var Counters: TGroupReplayCounters; KeyIndex, Counter: Integer;
+  PacketNumber: QWord): Boolean;
 begin
-  if (KeyIndex < 0) or (KeyIndex >= GroupReplayCounterCount) then
+  if (KeyIndex < 0) or (KeyIndex >= GroupReplayCounterCount) or (Counter < 0) or (Counter >= ReplayCounterCount) then
     Exit(False);
-  if Counters.Seen[KeyIndex] and (PacketNumber <= Counters.Last[KeyIndex]) then
+  if PacketNumber <= Counters.Last[KeyIndex, Counter] then
     Exit(False);
-  Counters.Seen[KeyIndex] := True;
-  Counters.Last[KeyIndex] := PacketNumber;
+  Counters.Last[KeyIndex, Counter] := PacketNumber;
   Result := True;
 end;
 
