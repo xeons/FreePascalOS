@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/alc/backends/freepascalos.cpp
-@@ -0,0 +1,588 @@
+@@ -0,0 +1,571 @@
 +/**
 + * OpenAL cross platform audio library
 + * Copyright (C) 2026 Brandon Scott
@@ -24,7 +24,8 @@
 +/*
 + * The FreePascalOS backend: the system's sound devices.
 + *
-+ * Every open of an output (/dev/audio, /dev/audio1...) is a stream of its
++ * Every open of an output (/dev/audio0, /dev/audio1...; /dev/audio is the
++ * default output, followed when the user chooses another) is a stream of its
 + * own, mixed by the system with every other program's: its format (any
 + * rate from 8 to 192 kHz, 1 to 8 channels in the WAVE order, 8-bit
 + * unsigned, 16 or 32-bit signed or 32-bit float samples) is set with
@@ -35,7 +36,7 @@
 + * latency is the queue plus what the system mixed ahead of the hardware
 + * (FPOS_CONTROL_AUDIO_GET_LATENCY).
 + *
-+ * An input (/dev/audioin, or an output's monitor /dev/audiomonitor) is
++ * An input (/dev/audioin, or an output's monitor /dev/audiomonitorN) is
 + * a capture stream of its own format, read as its queue fills
 + * (FPOS_CONTROL_AUDIO_GET_QUEUED).
 + */
@@ -86,14 +87,16 @@
 +[[nodiscard]] constexpr auto GetDefaultName() noexcept { return "System Audio"sv; }
 +[[nodiscard]] constexpr auto GetDefaultCaptureName() noexcept { return "System Audio Input"sv; }
 +
-+/* The outputs and inputs the system numbers: /dev/audio, /dev/audio1... */
++/* The outputs and inputs the system numbers: /dev/audio0, /dev/audio1...,
++ * /dev/audiomonitor0..., and /dev/audioin, /dev/audioin1...
++ */
 +constexpr auto MaximumDevices = 8u;
 +
 +auto DevicePath(std::string_view const base, unsigned const number) -> std::string
 +{
 +    auto path = std::string{"/dev/"};
 +    path += base;
-+    if(number > 0)
++    if(number > 0 || base != "audioin"sv)
 +        path += std::to_string(number);
 +    return path;
 +}
@@ -135,31 +138,11 @@
 +auto Errno() -> std::string
 +{ return std::generic_category().message(errno); }
 +
-+/* Opens the output named (empty: the system's default output). */
++/* Opens the output named (empty: /dev/audio, the system's default output,
++ * which the stream follows when the user chooses another).
++ */
 +auto OpenOutput(std::string const &path) -> int
-+{
-+    if(!path.empty())
-+        return ::open(path.c_str(), O_WRONLY);
-+
-+    /* The default output is asked of the first; another one is opened
-+     * instead when it is not the first.
-+     */
-+    auto fd = ::open("/dev/audio", O_WRONLY);
-+    if(fd < 0)
-+        return fd;
-+    auto const number = ControlStream(fd, FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT, 0);
-+    if(number > 0 && number < long{MaximumDevices})
-+    {
-+        auto const other = ::open(DevicePath("audio"sv, gsl::narrow_cast<unsigned>(number)).c_str(),
-+            O_WRONLY);
-+        if(other >= 0)
-+        {
-+            ::close(fd);
-+            fd = other;
-+        }
-+    }
-+    return fd;
-+}
++{ return ::open(path.empty() ? "/dev/audio" : path.c_str(), O_WRONLY); }
 +
 +
 +struct FreePascalOSPlayback final : BackendBase {

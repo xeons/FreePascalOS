@@ -2344,8 +2344,12 @@ const
   ConsoleReadTimeoutShift = 16;
   { The longest read timeout: about 18 minutes. }
   ConsoleReadTimeoutLimit = $FFFFF;
-  { Requests of CallControlHandle on an audio output (/dev/audio). Each
-    open of the device is a stream of its own, mixed with the others. A
+  { Requests of CallControlHandle on an audio output (/dev/audio0,
+    /dev/audio1...: each output's own file; /dev/audio: the default
+    output's alias, whose streams follow the default when it changes).
+    Each open of the device is a stream of its own, mixed with the
+    others; requests about the output act on the one the stream plays
+    on now. A
     format is the sample rate shl 16 or the channels shl 8 or the sample
     kind (AudioSample*): rates 8000 to 192000, 1 to 8 channels (in the
     WAVE order: front left, front right, centre, LFE, back left, back
@@ -2370,9 +2374,9 @@ const
     kept for when it is unmuted. }
   ControlAudioGetMute = 110;
   ControlAudioSetMute = 111;
-  { The default output's number (0 for /dev/audio, 1 for /dev/audio1...):
-    where programs play when they name no output (libaudio's
-    OpenAudioOutput). Asked of, or set on, any output. }
+  { The default output's number (0 for /dev/audio0, 1 for
+    /dev/audio1...): where streams opened on /dev/audio play (moved there
+    when it changes). Asked of, or set on, any output's file. }
   ControlAudioGetDefaultOutput = 112;
   ControlAudioSetDefaultOutput = 113;
   { What the output is: AudioOutputKind*. }
@@ -2386,6 +2390,9 @@ const
   { Microseconds from a frame being mixed (ControlAudioGetPosition) to
     its being heard: the periods mixed ahead of the hardware. }
   ControlAudioGetLatency = 117;
+  { The number of the output the stream plays on now (N of /dev/audioN;
+    for a stream of /dev/audio, the default it followed last). }
+  ControlAudioGetOutputNumber = 118;
 
   AudioOutputKindHdAudio = 1;
   AudioOutputKindAc97 = 2;

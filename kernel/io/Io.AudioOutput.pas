@@ -23,8 +23,8 @@
   the routines that start and stop playing, report where the hardware is
   in the ring, and set the volume. The output gets a ring of
   AudioPeriodCount pages ("periods") that the hardware plays round and
-  round, 16-bit stereo at AudioOutputRate, and a device file: the first
-  output is /dev/audio.
+  round, 16-bit stereo at AudioOutputRate, and a device file of its own:
+  /dev/audio0 for the first, then audio1, audio2...
 
   Mixing. Every open of the device is a stream of its own
   (Io.AudioStreams), with its own format and volume, so any number of
@@ -44,13 +44,33 @@
   (the mixer writes zeros, so it is silent whatever the hardware's
   amplifier can do) and keeps its volume for when it is unmuted.
 
-  One output is the default (the first, until someone chooses another):
-  where programs play that name no output. The kernel only keeps the
-  number (ControlAudioGetDefaultOutput and ...Set on any output);
-  libaudio opens that output for them. Everyone may change the volumes,
-  the mute and the default, as anyone at the machine could turn its
-  knobs; the system settings service gives the remembered ones at
-  start.
+  One output is the default (the first, until someone chooses another:
+  ControlAudioGetDefaultOutput and ...Set on any file), and /dev/audio
+  is the default's alias, like a sound server's default sink: a stream
+  opened there plays on whichever output is the default, and follows
+  it. When the default changes the mixer moves every such stream to the
+  new output's list at the top of its next pass (FollowDefaultOutput),
+  queue, format, volume and rate conversion kept: the old output plays
+  out the periods it had mixed ahead, the new one mixes on from the
+  next frame (starting at once, MixAheadPeriods mixed, if it was
+  stopped), so the sound moves without a gap. Streams opened on
+  /dev/audioN stay on output N. A stream's controls act on the output
+  it plays on now (ControlAudioGetOutputNumber says which). The
+  monitor /dev/audiomonitor likewise records the output /dev/audio
+  plays on; audiomonitorN records output N.
+
+  Locks: the placement lock (a mutex) guards which list a stream is in
+  and its Output; it is taken before an output's streams lock, by the
+  mixer thread when it moves streams and by opening, closing and
+  changing a stream's format. Nothing here runs at interrupt level: the
+  driver's interrupt queues a deferred call that calls
+  AudioPeriodsElapsed (a spin lock and events), the rest is threads.
+
+  Everyone may change the volumes, the mute and the default, as anyone
+  at the machine could turn its knobs; the system settings service
+  gives the remembered ones at start, and the Bluetooth service makes
+  headphones the default while they stream (so what plays on
+  /dev/audio moves to them and back).
 }
 unit Io.AudioOutput;
 
@@ -105,8 +125,9 @@ type
     State: Pointer;
   end;
 
-{ Creates an output with its ring and device file (/dev/audio for the
-  first, audio1, ... after that). With Dma (the attributes of the device
+{ Creates an output with its ring and device file (/dev/audio0 for the
+  first, audio1, ... after that; the first also makes /dev/audio, the
+  default's alias). With Dma (the attributes of the device
   that reads the ring itself) the pages are shared DMA memory that
   device can reach (mapped uncached when it does not snoop, so the
   mixer's writes need no cache maintenance) and PeriodsDeviceAddress
@@ -175,8 +196,10 @@ type
     MasterVolume: LongWord;
     Muted: Boolean;
     Mix: PInt64;
-    { Recording what is played (/dev/audiomonitor). }
+    { Recording what is played (/dev/audiomonitorN). }
     Monitor: PAudioInput;
+    { N of /dev/audioN. }
+    Number: Integer;
   end;
 
 var
@@ -186,7 +209,14 @@ var
   MixerWake: TEvent;
   { Suspend to RAM: the mixer leaves the hardware alone meanwhile. }
   MixingSuspended: Boolean;
+  { The default output's number (what was chosen), and the output the
+    streams opened on /dev/audio were last moved to: the mixer catches
+    the second up with the first. }
   DefaultOutput: Integer;
+  FollowedOutput: PAudioOutput;
+  PlacementLock: TMutex;
+  { The monitor of what plays on /dev/audio (/dev/audiomonitor). }
+  DefaultMonitor: PAudioInput;
 
 function StateOf(Output: PAudioOutput): POutputState;
 begin
@@ -288,6 +318,8 @@ begin
   end;
   if State^.Monitor <> nil then
     FeedAudioMonitor(State^.Monitor, Samples, AudioPeriodFrames);
+  if (DefaultMonitor <> nil) and (Output = FollowedOutput) then
+    FeedAudioMonitor(DefaultMonitor, Samples, AudioPeriodFrames);
   if Assigned(Output^.Routines.PeriodWritten) then
     Output^.Routines.PeriodWritten(Output^.Context, Index);
   if HadSound then
@@ -371,6 +403,71 @@ begin
   ReleaseMutex(State^.StreamsLock);
 end;
 
+{ Takes the streams that follow the default off every other output's
+  list (in any order: the order of a list does not matter) and puts them
+  on Target's. Caller holds the placement lock. }
+procedure MoveFollowingStreams(Target: PAudioOutput);
+var
+  Index: Integer;
+  State: POutputState;
+  Link: ^PAudioStream;
+  Stream: PAudioStream;
+  Moving: PAudioStream;
+begin
+  Moving := nil;
+  for Index := 0 to OutputCount - 1 do
+  begin
+    if Outputs[Index] = Target then
+      Continue;
+    State := StateOf(Outputs[Index]);
+    AcquireMutex(State^.StreamsLock);
+    Link := @State^.Streams;
+    while Link^ <> nil do
+      if Link^^.FollowsDefault then
+      begin
+        Stream := Link^;
+        Link^ := Stream^.Next;
+        Stream^.Next := Moving;
+        Moving := Stream;
+      end
+      else
+        Link := @Link^^.Next;
+    ReleaseMutex(State^.StreamsLock);
+  end;
+  State := StateOf(Target);
+  AcquireMutex(State^.StreamsLock);
+  while Moving <> nil do
+  begin
+    Stream := Moving;
+    Moving := Stream^.Next;
+    Stream^.Output := Target;
+    { Its last sound was counted in the old output's periods. }
+    Stream^.LastSoundPeriod := 0;
+    Stream^.Next := State^.Streams;
+    State^.Streams := Stream;
+  end;
+  ReleaseMutex(State^.StreamsLock);
+  { A drain waiting on the old output looks again, at the new one (after
+    Output changed: DrainStream checks it after resetting the event). }
+  for Index := 0 to OutputCount - 1 do
+    SignalEvent(StateOf(Outputs[Index])^.PeriodDone);
+end;
+
+{ The default changed since the streams on /dev/audio were placed: they
+  move to it (before any output mixes, so no period is missed). }
+procedure FollowDefaultOutput;
+var
+  Target: PAudioOutput;
+begin
+  Target := Outputs[DefaultOutput];
+  if Target = FollowedOutput then
+    Exit;
+  AcquireMutex(PlacementLock);
+  MoveFollowingStreams(Target);
+  FollowedOutput := Target;
+  ReleaseMutex(PlacementLock);
+end;
+
 procedure RunAudioMixer(Context: Pointer);
 var
   Index: Integer;
@@ -379,8 +476,11 @@ begin
   begin
     WaitForEventWithOptions(MixerWake, MixerIntervalMilliseconds, False);
     if not MixingSuspended then
+    begin
+      FollowDefaultOutput;
       for Index := 0 to OutputCount - 1 do
         ServiceOutput(Outputs[Index]);
+    end;
   end;
 end;
 
@@ -429,22 +529,28 @@ end;
 
 { --- Streams ---------------------------------------------------------------- }
 
-{ Waits until everything Stream wrote has been played. }
-procedure DrainStream(Output: PAudioOutput; Stream: PAudioStream);
+{ Waits until everything Stream wrote has been played (on the output it
+  plays on, which may change meanwhile). }
+procedure DrainStream(Stream: PAudioStream);
 const
   { A device that plays nothing for this many waits of a second has
     stopped: closing does not wait for it any longer. }
   StalledWaitLimit = 3;
 var
+  Output: PAudioOutput;
   State: POutputState;
   PlayedBefore: QWord;
   StalledWaits: Integer;
 begin
-  State := StateOf(Output);
   SignalEvent(MixerWake);
   StalledWaits := 0;
   repeat
+    Output := PAudioOutput(Stream^.Output);
+    State := StateOf(Output);
     ResetEvent(State^.PeriodDone);
+    { Moved meanwhile: wait on the new output. }
+    if PAudioOutput(Stream^.Output) <> Output then
+      Continue;
     { A paused stream would never empty. }
     if Stream^.Paused then
       Exit;
@@ -466,42 +572,56 @@ begin
   Result := PAudioStream(Request.OpenFile^.Context);
 end;
 
+{ The output Device is the file of; nil for /dev/audio, the default's
+  alias. }
 function OutputOfDevice(Device: PDeviceObject): PAudioOutput;
 begin
   Result := PAudioOutput(Device^.Extension);
 end;
 
+function OutputOfStream(Stream: PAudioStream): PAudioOutput;
+begin
+  Result := PAudioOutput(Stream^.Output);
+end;
+
 function OpenAudioDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
+  Output: PAudioOutput;
   State: POutputState;
   Stream: PAudioStream;
 begin
-  State := StateOf(OutputOfDevice(Device));
   Stream := CreateAudioStream(AudioOutputRate);
   if Stream = nil then
     Exit(ErrorOutOfMemory);
+  AcquireMutex(PlacementLock);
+  Output := OutputOfDevice(Device);
+  Stream^.FollowsDefault := Output = nil;
+  if Output = nil then
+    Output := Outputs[DefaultOutput];
+  Stream^.Output := Output;
+  State := StateOf(Output);
   AcquireMutex(State^.StreamsLock);
   Stream^.Next := State^.Streams;
   State^.Streams := Stream;
   ReleaseMutex(State^.StreamsLock);
+  ReleaseMutex(PlacementLock);
   Request.OpenFile^.Context := Stream;
   Result := ErrorNone;
 end;
 
 function CloseAudioDevice(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 var
-  Output: PAudioOutput;
   State: POutputState;
   Stream: PAudioStream;
   Link: ^PAudioStream;
 begin
-  Output := OutputOfDevice(Device);
-  State := StateOf(Output);
   Stream := StreamOf(Request);
   Result := ErrorNone;
   if Stream = nil then
     Exit;
-  DrainStream(Output, Stream);
+  DrainStream(Stream);
+  AcquireMutex(PlacementLock);
+  State := StateOf(OutputOfStream(Stream));
   AcquireMutex(State^.StreamsLock);
   Link := @State^.Streams;
   while (Link^ <> nil) and (Link^ <> Stream) do
@@ -509,6 +629,7 @@ begin
   if Link^ = Stream then
     Link^ := Stream^.Next;
   ReleaseMutex(State^.StreamsLock);
+  ReleaseMutex(PlacementLock);
   DestroyAudioStream(Stream);
   Request.OpenFile^.Context := nil;
 end;
@@ -545,9 +666,11 @@ var
   Stream: PAudioStream;
   Argument: QWord;
 begin
-  Output := OutputOfDevice(Device);
-  State := StateOf(Output);
   Stream := StreamOf(Request);
+  { The output the stream plays on now: on /dev/audio, the default (or
+    the one it is about to leave, if the mixer has not moved it yet). }
+  Output := OutputOfStream(Stream);
+  State := StateOf(Output);
   Argument := Request.ControlArgument;
   Result := ErrorNone;
   case Request.ControlCode of
@@ -555,12 +678,16 @@ begin
       Request.Information := (Int64(Stream^.Rate) shl 16) or (Int64(Stream^.Channels) shl 8) or Stream^.Kind;
     ControlAudioSetFormat:
       begin
-        DrainStream(Output, Stream);
+        DrainStream(Stream);
+        { Held so no mixer takes the stream while its format changes. }
+        AcquireMutex(PlacementLock);
+        State := StateOf(OutputOfStream(Stream));
         AcquireMutex(State^.StreamsLock);
         if not SetStreamFormat(Stream, LongWord(Argument shr 16), LongWord((Argument shr 8) and $FF),
           LongWord(Argument and $FF), AudioOutputRate) then
           Result := ErrorInvalidArgument;
         ReleaseMutex(State^.StreamsLock);
+        ReleaseMutex(PlacementLock);
       end;
     ControlAudioGetVolume:
       Request.Information := Stream^.Volume;
@@ -570,7 +697,7 @@ begin
       else
         SetStreamVolume(Stream, LongWord(Argument));
     ControlAudioDrain:
-      DrainStream(Output, Stream);
+      DrainStream(Stream);
     ControlAudioGetMasterVolume:
       Request.Information := State^.MasterVolume;
     ControlAudioSetMasterVolume:
@@ -595,7 +722,13 @@ begin
       if Argument >= QWord(OutputCount) then
         Result := ErrorNotFound
       else
+      begin
         DefaultOutput := Integer(Argument);
+        { The mixer moves the streams of /dev/audio at once. }
+        SignalEvent(MixerWake);
+      end;
+    ControlAudioGetOutputNumber:
+      Request.Information := State^.Number;
     ControlAudioGetKind:
       Request.Information := Output^.Routines.Kind;
     ControlAudioGetQueued:
@@ -644,13 +777,12 @@ begin
     Dispatch[IoFunctionControl] := @ControlAudioDevice;
     AudioDriver := CreateDriver('audio', Dispatch);
     InitializeEvent(MixerWake, EventKindSynchronization, False);
+    InitializeMutex(PlacementLock);
   end;
+  { audio0, audio1, ... (MaximumOutputs is under ten). }
   CopyText(@Name[0], 'audio', SizeOf(Name));
-  if OutputCount > 0 then
-  begin
-    Name[5] := Char(Ord('0') + OutputCount);
-    Name[6] := #0;
-  end;
+  Name[5] := Char(Ord('0') + OutputCount);
+  Name[6] := #0;
   State := POutputState(AllocateZeroedKernelMemory(SizeOf(TOutputState)));
   Result := PAudioOutput(AllocateZeroedKernelMemory(SizeOf(TAudioOutput)));
   if (State = nil) or (Result = nil) then
@@ -669,16 +801,24 @@ begin
   InitializeSpinLock(State^.Lock);
   InitializeEvent(State^.PeriodDone, EventKindNotification, False);
   State^.MasterVolume := DefaultMasterVolume;
+  State^.Number := OutputCount;
   Result^.Device := CreateDevice(AudioDriver, @Name[0], DeviceKindCharacter, EveryoneReadWrite, 0);
   if Result^.Device = nil then
     Exit(nil);
   Result^.Device^.Extension := Result;
   if Assigned(Routines.SetVolume) then
     Routines.SetVolume(Context, DefaultMasterVolume);
-  State^.Monitor := RegisterAudioMonitor;
-  if OutputCount = 0 then
-    RegisterPowerHandler('audio outputs', PowerStageServices, @SuspendOutputs, @ResumeOutputs, nil);
+  State^.Monitor := RegisterAudioMonitor(OutputCount);
   Outputs[OutputCount] := Result;
+  if OutputCount = 0 then
+  begin
+    RegisterPowerHandler('audio outputs', PowerStageServices, @SuspendOutputs, @ResumeOutputs, nil);
+    { /dev/audio: no output of its own (nil extension); its streams play
+      on the default, which starts as this one. }
+    FollowedOutput := Result;
+    CreateDevice(AudioDriver, 'audio', DeviceKindCharacter, EveryoneReadWrite, 0);
+    DefaultMonitor := RegisterDefaultAudioMonitor;
+  end;
   Inc(OutputCount);
 end;
 

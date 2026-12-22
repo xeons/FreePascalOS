@@ -31,7 +31,9 @@ Tab shows the map, Escape opens the menu, Enter and Y/N answer it, F2
 saves, F3 loads, F11 changes the gamma. Closing the window quits.
 
 Sound effects and music play through /dev/audio when the system has an
-audio output. The music is played the way an AdLib or a Sound Blaster
+audio output: the default output, chosen in Control Panel (Sound), the
+volume mixer or with "mixer -D N"; choosing another while Doom plays
+moves its sound there. The music is played the way an AdLib or a Sound Blaster
 played it: FM synthesis on an emulated OPL chip (Chocolate Doom's OPL
 music player and the Nuked OPL3 emulator), with the instruments of the
 WAD's GENMIDI lump, so Freedoom's and your own WADs each sound as their

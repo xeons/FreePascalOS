@@ -1218,8 +1218,9 @@ window quits as the menu does (`I_Quit`: the configuration saved).
 Ticks come from `CLOCK_MONOTONIC`; `DG_SleepMs` waits on the display's
 channel with a timeout (a key ends the wait).
 
-Sound and music share one stream of `/dev/audio`
-(`files/doomgeneric_freepascalos_audio.c`: 16-bit stereo at
+Sound and music share one stream of `/dev/audio`, the default output
+(which the stream follows when another is chosen;
+`files/doomgeneric_freepascalos_audio.c`: 16-bit stereo at
 `snd_samplerate`, set with `ControlAudioSetFormat`) with two sources,
 each a function that adds its next frames to a 32-bit mix: the sound
 effects (`files/doomgeneric_freepascalos_sound.c`, a `sound_module_t`:

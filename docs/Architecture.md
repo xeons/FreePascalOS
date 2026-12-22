@@ -709,6 +709,7 @@ Audio drivers, HDMI audio, voice engine, effects, sound programs
     - The ring ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
     - The BCM2712 DMA ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
     - Volumes, mute and the default output ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
+    - `/dev/audio`, the default output ([in HDMI audio (Raspberry Pi 5)](architecture/sound.md#hdmi-audio-raspberry-pi-5))
   - [The voice engine](architecture/sound.md#the-voice-engine)
   - [Effects and 3D audio](architecture/sound.md#effects-and-3d-audio)
   - [Programs and tests](architecture/sound.md#programs-and-tests)

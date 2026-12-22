@@ -90,7 +90,8 @@ clipboard, full screen and pictures).
 **The port** (`ports/audio/openal-soft`, 1.25.2, LGPL-2.0-or-later). A
 backend of its own, `alc/backends/freepascalos.cpp`, and every other one
 turned off. Playback: "System Audio" opens `/dev/audio` (the default
-output, followed by `GET_DEFAULT_OUTPUT`) or a named `/dev/audioN`; the
+output's alias: the kernel moves the stream when the default changes)
+or a named `/dev/audioN`; the
 mixer's format is set with `SET_FORMAT` (8, 16, 32-bit or float, up to
 7.1, 8 to 192 kHz), and a thread keeps the stream's queue a few periods
 ahead (`GET_QUEUED`), rendering a period whenever there is room; start

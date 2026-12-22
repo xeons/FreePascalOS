@@ -29,8 +29,9 @@ The backend is alc/backends/freepascalos.cpp, found by the build when
 CMAKE_SYSTEM_NAME is FreePascalOS; the other backends that would look
 for libraries (ALSA, OSS, PipeWire, PulseAudio, JACK, PortAudio, SDL,
 sndio) are off. Devices: "System Audio" plays on the default output
-(/dev/audio, or the one the mixer program chose); outputs and inputs are
-also listed by their device names (/dev/audio1, /dev/audiomonitor...).
+(/dev/audio, which follows the one the mixer program chooses); outputs
+and inputs are also listed by their device names (/dev/audio0,
+/dev/audio1, /dev/audiomonitor0...).
 """
 
 [[sources]]

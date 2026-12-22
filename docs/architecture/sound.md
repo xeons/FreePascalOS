@@ -12,8 +12,9 @@ sound that does not depend on the hardware:
 - **Outputs.** A sound driver registers each output with routines to
   start and stop playing, report where the hardware is in the ring, and
   set the volume. The output gets a ring of 16 page-sized periods, played
-  as 16-bit stereo at 48 kHz, and a device file: the first output is
-  `/dev/audio`. Hardware without a volume control (HDMI) gives no volume
+  as 16-bit stereo at 48 kHz, and a device file of its own: `/dev/audio0`
+  for the first, then `/dev/audio1`... (`/dev/audio` is the default
+  output's alias, below). Hardware without a volume control (HDMI) gives no volume
   routine and the mixer scales the samples by the master volume (by the
   square of the fraction). A driver that plays its own copy of the ring
   or must clean it out of the caches gives `PeriodWritten`, called after
@@ -51,9 +52,15 @@ Recording (`Io.AudioInput`, `Io.CaptureStreams`) mirrors playing:
   doesn't fit is dropped and counted (`ControlAudioGetDropped`). A read
   waits for at least one frame.
 - **Monitors.** Each output also has a monitor input
-  (`/dev/audiomonitor` for `/dev/audio`). It has no hardware: the mixer
+  (`/dev/audiomonitorN` for `/dev/audioN`). It has no hardware: the mixer
   feeds it every period it mixes, so what plays can be recorded. Like
   loopback capture elsewhere, it only delivers while the output plays.
+  `/dev/audiomonitor` records what `/dev/audio` plays: the mixer feeds it
+  the periods of whichever output that is now.
+- **No default input.** Inputs are numbered as they register
+  (`/dev/audioin`, then `/dev/audioin1`...) and nothing chooses one, so
+  `/dev/audioin` is simply the first input's file; an input alias like
+  `/dev/audio`'s would need a default input setting first.
 
 The Intel HD Audio driver resets the controller and talks to its codecs
 through the immediate command interface (`Drivers.HdAudio.Codecs`). In
@@ -288,14 +295,47 @@ hardware's, `ControlAudioSetMasterVolume`) can be muted
 amplifier can do, and the volume is kept for when it is unmuted (the
 monitor input records the silence too: it is what plays). One output is
 the default (`ControlAudioGetDefaultOutput`, `...Set`, asked of or set
-on any output; the first until another is chosen): where programs play
-that name no output, since libaudio's `OpenAudioOutput(nil)` opens it.
-The kernel keeps only the number, and says what each output is
-(`ControlAudioGetKind`: HD Audio, AC'97, USB audio). Anyone may change
+on any output's file; the first until another is chosen), and the
+kernel says what each output is (`ControlAudioGetKind`: HD Audio,
+AC'97, USB audio, HDMI, Bluetooth). Anyone may change
 these, as anyone at the machine could turn its knobs (the devices are
 open to everyone); the system settings service keeps them in the
 system's settings (`Sound/N/Volume`, `Sound/N/Muted`,
 `Sound/DefaultOutput`) and gives them to the kernel at every boot.
+
+**`/dev/audio`, the default output.** Like a sound server's default
+sink, `/dev/audio` is not an output of its own but an alias: a stream
+opened there plays on the default output, and follows it. Programs that
+name no output open it: libaudio's `OpenAudioOutput('')`, Doom
+(doomgeneric), SDL's and OpenAL Soft's "System Audio" (so LWJGL and
+Minecraft), RetroArch. A program that names `/dev/audioN` stays on
+output N.
+- **Moving.** Setting the default wakes the mixer, which at the top of
+  its next pass (`FollowDefaultOutput`, before any output mixes) takes
+  every stream that follows the default off the other outputs' lists
+  and puts it on the new one's. The stream keeps its queue, format,
+  volume, pause and rate conversion state; nothing is dropped. The old
+  output plays out the periods it had mixed ahead (up to four, 85 ms)
+  and stops after its silence; the new one mixes on from the stream's
+  next frame, starting at once if it was stopped, so there is no gap.
+- **Controls** on a stream of `/dev/audio` act on the output it plays
+  on now (volume, mute, kind, latency); `ControlAudioGetOutputNumber`
+  says which output that is (N for a stream of `/dev/audioN`).
+- **Locks.** A placement lock (a mutex) guards which output's list a
+  stream is on and its `Output`; it comes before an output's streams
+  lock. The mixer thread takes it to move streams; opening, closing and
+  a change of format take it too (so no mixer is in the stream
+  meanwhile). Draining follows the stream: it waits on its current
+  output's period event and looks again when the stream moves (the mover
+  signals every output's event after moving). All of it runs on threads;
+  the drivers' interrupts only queue deferred calls, as before.
+- **Outputs that come and go.** Outputs are never unregistered (a USB
+  headset's output stays, with nothing behind it, until the next boot),
+  so there is no output to fall back from in the kernel. Bluetooth
+  headphones, whose output is always there, are routed by the Bluetooth
+  service, which makes them the default while they stream and gives the
+  default back when they stop; streams of `/dev/audio` move with it
+  both ways.
 
 In user space, `libaudio` holds `Audio.Device` (format, volume, writing,
 draining), `Audio.Outputs` (the outputs there are, their volumes, mutes
@@ -396,9 +436,14 @@ output, `-r` keeping the change through the system settings service),
 then `voicetest play`: one cycle of 600 Hz at 24 kHz looped 600 times at
 twice its pitch, 1200 Hz for half a second. Then two programs record the monitor
 (16 kHz mono s16 and 96 kHz six-channel float) while 900 Hz plays, and
-`soundinfo` checks both recordings in the guest. Last, 700 Hz on the
-AC'97 output (`/dev/audio1`) and 500 Hz on a USB audio device
-(`/dev/audio2`), each recorded into a file of its own. Another test
+`soundinfo` checks both recordings in the guest. Last, 500 Hz on a USB audio device
+(`/dev/audio2`), and the default output: with the AC'97 output
+(`/dev/audio1`) the default, 700 Hz on `/dev/audio` goes to it (and
+`/dev/audiomonitor` records it there); then 1700 Hz on `/dev/audio` and
+2500 Hz on `/dev/audio0` play for a second, the default changing to the
+AC'97 output half way through, so the HD Audio recording has both for
+half a second and 2500 Hz alone for the other half, and the AC'97 one
+700 Hz then 1700 Hz. Each output is recorded into a file of its own. Another test
 records half a second from `/dev/audioin`: QEMU's microphone codec
 (`hda-micro` on the `none` backend) gives silence, at the right rate and
 length. `scripts/check-audio.py`

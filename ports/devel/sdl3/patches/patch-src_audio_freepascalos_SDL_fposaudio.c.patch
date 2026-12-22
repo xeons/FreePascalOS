@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/audio/freepascalos/SDL_fposaudio.c
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,347 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 2026 Brandon Scott
@@ -26,8 +26,8 @@
 +#ifdef SDL_AUDIO_DRIVER_FREEPASCALOS
 +
 +/* FreePascalOS: SDL's audio over the system's sound. Playback is a
-+   stream of /dev/audio (the default output, followed to the one the
-+   mixer program chose) or /dev/audioN in the device's format, kept a
++   stream of /dev/audio (the default output, followed when the mixer
++   program chooses another) or /dev/audioN in the device's format, kept a
 +   buffer or two ahead of the system's mixer; recording reads
 +   /dev/audioin, /dev/audioinN or an output's monitor, /dev/audiomonitorN. */
 +
@@ -57,9 +57,10 @@
 +    return stat(path, &info) == 0;
 +}
 +
++// /dev/audio0, /dev/audio1..., /dev/audiomonitor0...; /dev/audioin, /dev/audioin1...
 +static void DevicePath(char *path, size_t size, const char *base, unsigned number)
 +{
-+    if (number == 0) {
++    if (number == 0 && SDL_strcmp(base, "audioin") == 0) {
 +        SDL_snprintf(path, size, "/dev/%s", base);
 +    } else {
 +        SDL_snprintf(path, size, "/dev/%s%u", base, number);
@@ -81,8 +82,8 @@
 +
 +static void FPOSAUDIO_DetectDevices(SDL_AudioDevice **default_playback, SDL_AudioDevice **default_recording)
 +{
-+    // The defaults have an empty path: the output the mixer program chose,
-+    // and the first input
++    // The defaults have an empty path: /dev/audio (the output the mixer
++    // program chose, followed when another is chosen) and the first input
 +    if (DeviceExists("/dev/audio")) {
 +        *default_playback = SDL_AddAudioDevice(false, "System Audio", NULL, SDL_strdup(""));
 +    }
@@ -99,33 +100,11 @@
 +    SDL_free(device->handle);
 +}
 +
++// The output named, or /dev/audio: the default output, which the stream
++// follows when another is chosen
 +static int OpenOutput(const char *path)
 +{
-+    int fd;
-+    long number;
-+
-+    if (path && *path) {
-+        return open(path, O_WRONLY | O_CLOEXEC);
-+    }
-+
-+    // The default output is asked of the first; another one is opened
-+    // instead when it is not the first
-+    fd = open("/dev/audio", O_WRONLY | O_CLOEXEC);
-+    if (fd < 0) {
-+        return fd;
-+    }
-+    number = ControlStream(fd, FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT, 0);
-+    if (number > 0 && number < FPOS_MAXIMUM_AUDIO_DEVICES) {
-+        char other_path[64];
-+        int other;
-+        DevicePath(other_path, sizeof(other_path), "audio", (unsigned)number);
-+        other = open(other_path, O_WRONLY | O_CLOEXEC);
-+        if (other >= 0) {
-+            close(fd);
-+            fd = other;
-+        }
-+    }
-+    return fd;
++    return open((path && *path) ? path : "/dev/audio", O_WRONLY | O_CLOEXEC);
 +}
 +
 +static unsigned SampleKindOf(SDL_AudioFormat format)

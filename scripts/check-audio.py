@@ -26,7 +26,9 @@ commas. Without EXPECTED, what coretest plays on the HD Audio output:
 300 Hz for half a second each (played at other rates, sample formats and
 channel counts), then 1200 Hz for half a second from the voice engine
 (voicetest play), then 900 Hz for a second (recorded meanwhile from the
-monitor input).
+monitor input), then 1700 and 2500 Hz together for half a second and 2500
+Hz alone for another (1700 Hz was played on /dev/audio, which moved to
+another output when the default changed; 2500 Hz on /dev/audio0).
 
 Each 50 ms window is measured at the expected frequencies (Goertzel's
 algorithm); the tones clearly there make the window's set, and
@@ -49,7 +51,8 @@ samples = struct.unpack('<%dh' % (len(frames) // 2), frames)[::channels]
 
 import math
 
-DEFAULT_EXPECTED = '1000:1.0,440:0.5,600+1500:1.0,800:0.5,2000:0.5,300:0.5,1200:0.5,900:1.0'
+DEFAULT_EXPECTED = ('1000:1.0,440:0.5,600+1500:1.0,800:0.5,2000:0.5,300:0.5,1200:0.5,900:1.0,'
+                    '1700+2500:0.5,2500:0.5')
 
 
 def parse_expected(text):

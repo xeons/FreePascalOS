@@ -35,10 +35,17 @@
   something.
 
   Each output also has a monitor input (RegisterAudioMonitor:
-  /dev/audiomonitor for /dev/audio, then audiomonitor1, ...): no
+  /dev/audiomonitor0 for /dev/audio0, then audiomonitor1, ...): no
   hardware, but fed by the mixer with every period it mixes, so what is
   played can be recorded. Like loopback capture elsewhere, it only
-  delivers while the output plays.
+  delivers while the output plays. /dev/audiomonitor
+  (RegisterDefaultAudioMonitor) records what /dev/audio plays: the
+  mixer feeds it the periods of whichever output that is, so it follows
+  the default output with no streams to move.
+
+  There is no default input to follow: inputs are numbered as they
+  register (/dev/audioin, the first, then audioin1...) and nothing
+  chooses one, so /dev/audioin stays the first input's file.
 }
 unit Io.AudioInput;
 
@@ -88,8 +95,11 @@ type
   memory is short. }
 function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer;
   Dma: PDmaAttributes = nil): PAudioInput;
-{ Creates the monitor input of the next output. }
-function RegisterAudioMonitor: PAudioInput;
+{ Creates the monitor input of output Number (/dev/audiomonitorN). }
+function RegisterAudioMonitor(Number: Integer): PAudioInput;
+{ Creates /dev/audiomonitor, which the mixer feeds what the default
+  output plays. }
+function RegisterDefaultAudioMonitor: PAudioInput;
 { For the driver, at dispatch level or below: the hardware went on. }
 procedure AudioInputPeriodsElapsed(Input: PAudioInput);
 { For the mixer: Frames frames of 16-bit stereo went to the output this
@@ -119,7 +129,8 @@ uses
   Io.AudioOutput;
 
 const
-  MaximumInputs = 8;
+  { Hardware inputs and the monitors (one per output and the default's). }
+  MaximumInputs = 12;
   DefaultGain = 80;
   CaptureIntervalMilliseconds = 50;
 
@@ -141,7 +152,6 @@ var
   Inputs: array[0..MaximumInputs - 1] of PAudioInput;
   InputCount: Integer;
   HardwareInputCount: Integer;
-  MonitorCount: Integer;
   CaptureWake: TEvent;
   CaptureSuspended: Boolean;
 
@@ -487,14 +497,20 @@ begin
   Inc(HardwareInputCount);
 end;
 
-function RegisterAudioMonitor: PAudioInput;
+function RegisterAudioMonitor(Number: Integer): PAudioInput;
 var
   Name: array[0..23] of Char;
 begin
-  NumberedName(@Name[0], SizeOf(Name), 'audiomonitor', MonitorCount);
+  { audiomonitor0, 1, ... (an output's number is under ten). }
+  CopyText(@Name[0], 'audiomonitor', SizeOf(Name));
+  Name[12] := Char(Ord('0') + Number);
+  Name[13] := #0;
   Result := CreateInput(@Name[0], True);
-  if Result <> nil then
-    Inc(MonitorCount);
+end;
+
+function RegisterDefaultAudioMonitor: PAudioInput;
+begin
+  Result := CreateInput('audiomonitor', True);
 end;
 
 end.

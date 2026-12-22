@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/audio/drivers/fpos_audio.c
-@@ -0,0 +1,292 @@
+@@ -0,0 +1,269 @@
 +/*  RetroArch - A frontend for libretro.
 + *  Copyright (C) 2026 - Brandon Scott
 + *
@@ -17,8 +17,8 @@
 + */
 +
 +/* FreePascalOS: sound through /dev/audio. Each open of the device is a
-+ * stream of its own the system mixes with the others; the system output
-+ * the user chose (FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT) plays it, at the
++ * stream of its own the system mixes with the others; the default output
++ * plays it (and the stream follows when the user chooses another), at the
 + * rate RetroArch asks (the mixer converts). The stream is kept to the
 + * latency asked for, which is what dynamic rate control measures:
 + * write_avail is the room left in it. */
@@ -67,31 +67,11 @@
 +   return fpos_syscall3(FPOS_CALL_CONTROL_HANDLE, fd, (long)request, (long)argument);
 +}
 +
++/* The output named, or /dev/audio: the default output, followed when the
++ * user chooses another */
 +static int fpos_audio_open_output(const char *device)
 +{
-+   int fd;
-+   long number;
-+
-+   if (device && *device)
-+      return open(device, O_WRONLY | O_CLOEXEC);
-+
-+   /* The first output says which the user chose */
-+   fd = open("/dev/audio", O_WRONLY | O_CLOEXEC);
-+   if (fd < 0)
-+      return fd;
-+   number = fpos_audio_control(fd, FPOS_CONTROL_AUDIO_GET_DEFAULT_OUTPUT, 0);
-+   if (number > 0 && number < FPOS_AUDIO_DEVICES)
-+   {
-+      char path[32];
-+      int other;
-+      snprintf(path, sizeof(path), "/dev/audio%ld", number);
-+      if ((other = open(path, O_WRONLY | O_CLOEXEC)) >= 0)
-+      {
-+         close(fd);
-+         fd = other;
-+      }
-+   }
-+   return fd;
++   return open((device && *device) ? device : "/dev/audio", O_WRONLY | O_CLOEXEC);
 +}
 +
 +static bool fpos_audio_set_format(int fd, unsigned rate)
@@ -262,10 +242,7 @@
 +   for (number = 0; number < FPOS_AUDIO_DEVICES; number++)
 +   {
 +      char path[32];
-+      if (number == 0)
-+         strlcpy(path, "/dev/audio", sizeof(path));
-+      else
-+         snprintf(path, sizeof(path), "/dev/audio%u", number);
++      snprintf(path, sizeof(path), "/dev/audio%u", number);
 +      if (access(path, F_OK) == 0)
 +         string_list_append(list, path, attr);
 +   }

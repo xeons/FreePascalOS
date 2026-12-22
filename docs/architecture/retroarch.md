@@ -88,7 +88,8 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   (strong = low frequency motor), and the sensor interface (the
   DualShock 4's and DualSense's accelerometer and gyroscope).
 - **`freepascalos`** audio driver (`audio/drivers/fpos_audio.c`):
-  `/dev/audio`'s default output, float stereo at the rate RetroArch asks
+  `/dev/audio` (the default output, followed when it changes), float
+  stereo at the rate RetroArch asks
   (dynamic rate control works on what `GET_QUEUED` says), the device
   queue sized to the latency setting; pause and resume.
 - **`freepascalos`** frontend driver (`frontend/drivers/platform_fpos.c`):

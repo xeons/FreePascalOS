@@ -26,10 +26,13 @@
   The sound outputs as a whole: which there are, what each is, their
   volumes and mutes, and the default one.
 
-  Output N is /dev/audio (N = 0) or /dev/audioN. Each has a volume (the
-  hardware's, for everything played on it) and can be muted (it plays
-  silence, keeping its volume). One is the default: where programs play
-  that name no output (OpenAudioOutput('') in Audio.Device). The kernel
+  Output N is /dev/audioN (/dev/audio0 the first). Each has a volume
+  (the hardware's, for everything played on it) and can be muted (it
+  plays silence, keeping its volume). One is the default, and
+  /dev/audio is its alias: what programs that name no output play
+  (OpenAudioOutput('') in Audio.Device, and the C ports, open
+  /dev/audio) goes to the default and moves when the default changes;
+  a program that names /dev/audioN stays on output N. The kernel
   keeps all of it; anyone may change it, as anyone at the machine could
   turn its knobs. The system settings service remembers what is chosen
   in the system's settings and gives it to the kernel at start.
@@ -51,8 +54,8 @@ type
     Kind: LongWord;
   end;
 
-{ The device file of output Number: /dev/audio, /dev/audio1, ... ('' for
-  a number past the last there can be). }
+{ The device file of output Number: /dev/audio0, /dev/audio1, ... (''
+  for a number past the last there can be). }
 function AudioOutputPath(Number: Integer): string;
 { How many outputs there are (they are numbered without gaps). }
 function AudioOutputCount: Integer;
@@ -78,7 +81,7 @@ uses
 
 const
   OutputPaths: array[0..MaximumAudioOutputs - 1] of string = (
-    '/dev/audio', '/dev/audio1', '/dev/audio2', '/dev/audio3');
+    '/dev/audio0', '/dev/audio1', '/dev/audio2', '/dev/audio3');
 
 function AudioOutputPath(Number: Integer): string;
 begin

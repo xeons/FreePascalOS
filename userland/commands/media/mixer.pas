@@ -26,13 +26,14 @@
 
   Without a change shows the output's volume (in percent): "volume 80%",
   with ", muted" after it when it is muted. The output is the default
-  one unless -o names another (0 for /dev/audio, 1 for /dev/audio1...).
+  one unless -o names another (0 for /dev/audio0, 1 for /dev/audio1...).
     VOLUME            sets the volume, 0 to 100
     -m, --mute on|off mutes the output or unmutes it
     -l, --list        every output: its number, what it is, volume, mute
                       and whether it is the default
     -D, --default N   makes output N the default: where programs play
-                      that name no output
+                      that name no output (/dev/audio); what they play
+                      moves there at once
     -r, --remember    keeps the change for the next boot (in the
                       system's settings, Sound/N/Volume, Sound/N/Muted,
                       Sound/DefaultOutput), through the system settings

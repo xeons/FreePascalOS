@@ -971,7 +971,7 @@ are written from Linux's and **untested on the board**.
    [hdmi-audio] hdmi0: MAI sample clock 2250/1 of 108000000 Hz, C1 thresholds, audio InfoFrame sent; MAI_CTL 0x... MAI_THR 0x101C1C?? ...
    [dma] dma@10600 channel 6: cyclic, 48 periods of 8192 bytes from 0x... to 0x107C72001C, DREQ 10, CS 0x00FA0301
    [hdmi-audio] hdmi0: DMA moving: 4800 frames in 100 ms = 48000 Hz (48000 expected), MAI_CTL 0x........
-   [audio] /dev/audio: HDMI (hdmi0), 2 channels, 48000 Hz, volume by the mixer
+   [audio] /dev/audio0: HDMI (hdmi0), 2 channels, 48000 Hz, volume by the mixer
    [hdmi-audio] hdmi1: clocks: ...
    [hdmi-audio] hdmi1: no display connected (HOTPLUG 0x...): no audio on this port
    ```
@@ -1005,14 +1005,14 @@ are written from Linux's and **untested on the board**.
    **Testing it.** Boot with a TV or monitor with speakers on HDMI0
    (the port next to the USB-C socket), then over SSH:
    ```
-   mixer -l                  # /dev/audio is listed as HDMI
+   mixer -l                  # /dev/audio0 is listed as HDMI
    tone 440 2                # two seconds of 440 Hz
    tone -r 44100 1000 1      # a 44.1 kHz stream (the mixer converts it)
    tone -o /tmp/a.wav 660 2 && play /tmp/a.wav && soundinfo /tmp/a.wav
    mixer 30; tone 440 1      # quieter (the mixer scales the samples)
    ```
    and send the `[dma]`, `[mailbox]` and `[hdmi-audio]` lines and the
-   `[audio] /dev/audio` line from netlog (`grep -E
+   `[audio] /dev/audio0` line from netlog (`grep -E
    'dma|mailbox|hdmi-audio|audio\]' pi5.log`), with what was heard
    (nothing, clicks, the tone, the tone at the wrong pitch).
 

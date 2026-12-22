@@ -26,7 +26,10 @@
   The audio devices: outputs and inputs.
 
   The kernel's audio framework (Io.AudioOutput) gives every sound
-  output a device file; the first is /dev/audio. Each open is a stream
+  output a device file, /dev/audio0, /dev/audio1..., and /dev/audio is
+  the default output's alias: a stream opened there plays on the
+  default and moves with it when another output becomes the default
+  (Audio.Outputs). Each open is a stream
   of its own, mixed with what other programs play: its format is any
   sample kind of Audio.Formats, 1 to 8 channels and 8000 to 192000 Hz
   (the kernel converts). Writing waits while the stream's queue is full,
@@ -36,7 +39,8 @@
 
   Inputs (Io.AudioInput) work the same way the other way round: the
   first is /dev/audioin, and each output has a monitor input
-  (/dev/audiomonitor for /dev/audio) that records what it plays. Each
+  (/dev/audiomonitorN for /dev/audioN; /dev/audiomonitor records what
+  /dev/audio plays) that records what it plays. Each
   open is a capture stream of its own format; reading waits until there
   is something to read. A stream has its own volume; the master volume
   is the input's gain.
@@ -59,9 +63,8 @@ type
     Kind: LongWord;
   end;
 
-{ Opens Path ('': the default output, which is DefaultAudioDevice
-  unless another was chosen, Audio.Outputs); returns the handle, or a
-  negative error. }
+{ Opens Path ('': DefaultAudioDevice, the default output, followed when
+  it changes); returns the handle, or a negative error. }
 function OpenAudioOutput(const Path: string = ''): Int64;
 procedure CloseAudioOutput(Handle: Int64);
 { 0 or an error code (ErrorInvalidArgument for a format the device does
@@ -107,16 +110,13 @@ uses
   Abi.SystemCalls,
   Sys.Kernel,
   Sys.Errors,
-  Sys.Files,
-  Audio.Outputs;
+  Sys.Files;
 
 function OpenAudioOutput(const Path: string): Int64;
 var
   DevicePath: string;
 begin
   DevicePath := Path;
-  if DevicePath = '' then
-    DevicePath := AudioOutputPath(DefaultAudioOutput);
   if DevicePath = '' then
     DevicePath := DefaultAudioDevice;
   Result := OpenFile(PChar(DevicePath), OpenWrite);

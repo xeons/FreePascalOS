@@ -18,7 +18,7 @@
 
 {
   What an output is playing, for its peak meter: the output's monitor
-  input (/dev/audiomonitor for /dev/audio, then audiomonitor1, ...),
+  input (/dev/audiomonitor0 for /dev/audio0, then audiomonitor1, ...),
   read as 16-bit stereo at 48 kHz. Reading never waits: only what the
   monitor has queued is taken (an output that plays nothing gives
   nothing, and the meter falls). The monitor costs the output nothing.
@@ -67,10 +67,7 @@ const
 
 function MonitorPath(Number: LongInt): string;
 begin
-  if Number = 0 then
-    Result := '/dev/audiomonitor'
-  else
-    Result := '/dev/audiomonitor' + IntToStr(Number);
+  Result := '/dev/audiomonitor' + IntToStr(Number);
 end;
 
 constructor TPeakMonitor.Create(Number: LongInt);

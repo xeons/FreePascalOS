@@ -202,11 +202,12 @@ if [[ -n "$system_disk_image" ]]; then
         -device ide-hd,drive=spare0,bus=ide.5,model=FPOS-SPARE)
 fi
 
-# Sound: an HD Audio controller with an output codec (/dev/audio) and a
-# microphone codec (/dev/audioin, fed silence by the "none" backend), an
-# AC'97 controller (/dev/audio1) and a USB audio device on the xHCI
-# controller (/dev/audio2); each output is recorded into a WAV file that
-# the host checks afterwards.
+# Sound: an HD Audio controller with an output codec (/dev/audio0, the
+# default output /dev/audio starts as) and a microphone codec
+# (/dev/audioin, fed silence by the "none" backend), an AC'97 controller
+# (/dev/audio1) and a USB audio device on the xHCI controller
+# (/dev/audio2); each output is recorded into a WAV file that the host
+# checks afterwards.
 audio_recording="$build_directory/test-audio.wav"
 ac97_recording="$build_directory/test-audio-ac97.wav"
 usb_audio_recording="$build_directory/test-audio-usb.wav"
@@ -402,8 +403,10 @@ case "$qemu_status" in
             fi
         fi
         # The tones coretest played (check-audio.py lists them) on the HD
-        # Audio output, 700 Hz for half a second on the AC'97 one and 500 Hz
-        # on the USB one.
+        # Audio output; on the AC'97 one 700 Hz for half a second played on
+        # /dev/audio while it was the default, then 1700 Hz for half a second
+        # (the second half of a stream of /dev/audio, moved there when it
+        # became the default); 500 Hz on the USB one.
         if [[ -n "$system_disk_image" ]]; then
             if ! grep -q '\[audio\] HD Audio .*interrupts by MSI' "$serial_log" ||
                ! python3 -I "$(dirname "$0")/check-audio.py" "$audio_recording"; then
@@ -411,7 +414,7 @@ case "$qemu_status" in
                 exit 1
             fi
             if ! grep -q "\[audio\] AC'97 .*interrupts by line" "$serial_log" ||
-               ! python3 -I "$(dirname "$0")/check-audio.py" "$ac97_recording" 700:0.5; then
+               ! python3 -I "$(dirname "$0")/check-audio.py" "$ac97_recording" 700:0.5,1700:0.5; then
                 echo "TEST FAILED: the sound played on the AC'97 output was not right"
                 exit 1
             fi

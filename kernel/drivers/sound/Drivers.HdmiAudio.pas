@@ -44,7 +44,7 @@
        map; the audio packets, clock regeneration and the audio
        InfoFrame;
    10. the DMA started, and checked to be moving at the sample rate.
-  Then the port registers an output (/dev/audio, ...).
+  Then the port registers an output (/dev/audio0, ...).
 
   The EDID is not read (the DDC needs an I2C driver this kernel lacks):
   the firmware's choice of HDMI over DVI stands for it, and the sink is
@@ -800,8 +800,7 @@ begin
   if Result then
   begin
     DebugWrite('/dev/audio');
-    if Number > 0 then
-      DebugWriteDecimal(Number);
+    DebugWriteDecimal(Number);
     DebugWrite(': HDMI (');
     DebugWrite(Port^.Hdmi.Name);
     DebugWrite('), ');

@@ -79,6 +79,13 @@ type
     LastSoundPeriod: QWord;
     { Passed by the mixer (ControlAudioSetPaused), its queue kept. }
     Paused: Boolean;
+    { The output (Io.AudioOutput's PAudioOutput) whose mixer takes the
+      stream, and whether it follows the default output (opened on
+      /dev/audio: the mixer moves it when the default changes) or stays
+      (opened on /dev/audioN). Changed only with Io.AudioOutput's
+      placement lock held. }
+    Output: Pointer;
+    FollowsDefault: Boolean;
     { Link in the output's list of streams. }
     Next: PAudioStream;
   end;
