@@ -159,6 +159,16 @@ function CutText(const Text: string; Limit: LongInt): string;
   LogMaximumNameBytes long, starting with a letter or digit. }
 function IsValidLogName(const Name: string): Boolean;
 
+{ A line's level marker (Sys.OutputLevels): "<N>" with N a syslog
+  priority, 0 to 2 critical, 3 error, 4 warning, 5 notice, 6 info,
+  7 debug. }
+function LevelMarker(Severity: TLogSeverity): string;
+{ Whether Text has a marker at Position (3 characters). }
+function IsLevelMarkerAt(const Text: string; Position: Integer): Boolean;
+{ A marker at Line's start: its level, and Rest the line after it
+  (False: none; Rest is Line). }
+function SplitLevelMarker(const Line: string; out Severity: TLogSeverity; out Rest: string): Boolean;
+
 implementation
 
 uses
@@ -357,6 +367,42 @@ begin
     LogRecord.Fields[Index].Value := TakeText(Reader, LogMaximumValueBytes);
   end;
   Result := not Reader.Failed;
+end;
+
+{ --- Level markers ------------------------------------------------------------- }
+
+function LevelMarker(Severity: TLogSeverity): string;
+const
+  Priorities: array[TLogSeverity] of Char = ('7', '6', '5', '4', '3', '2');
+begin
+  Result := '<' + Priorities[Severity] + '>';
+end;
+
+function IsLevelMarkerAt(const Text: string; Position: Integer): Boolean;
+begin
+  Result := (Position >= 1) and (Position + 2 <= Length(Text)) and (Text[Position] = '<') and
+    (Text[Position + 1] in ['0'..'7']) and (Text[Position + 2] = '>');
+end;
+
+function SplitLevelMarker(const Line: string; out Severity: TLogSeverity; out Rest: string): Boolean;
+begin
+  Result := IsLevelMarkerAt(Line, 1);
+  if not Result then
+  begin
+    Severity := SeverityInfo;
+    Rest := Line;
+    Exit;
+  end;
+  case Line[2] of
+    '0', '1', '2': Severity := SeverityCritical;
+    '3': Severity := SeverityError;
+    '4': Severity := SeverityWarning;
+    '5': Severity := SeverityNotice;
+    '6': Severity := SeverityInfo;
+  else
+    Severity := SeverityDebug;
+  end;
+  Rest := Copy(Line, 4, MaxInt);
 end;
 
 end.

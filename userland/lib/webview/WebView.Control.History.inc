@@ -137,6 +137,7 @@ begin
     FEngine.RestoreHistory(Entries, Target);
     Exit;
   end;
+  DropProvisional(False);
   { The run of the target's site around it. }
   Site := SiteOfText(Entries[Target].Url);
   First := Target;
@@ -186,6 +187,7 @@ begin
   end;
   if Offset = 0 then
     Exit;
+  DropProvisional(True);
   CombinedHistory(Entries, Current);
   if Current < 0 then
     Exit;

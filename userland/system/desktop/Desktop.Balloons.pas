@@ -244,7 +244,7 @@ begin
   FShown := TBalloonWindow.CreateBalloon(Self, FOwner, Balloon);
   FShown.Show;
   FShown.PrepareToReceive;
-  Say('balloon ' + Balloon.Title);
+  SayInfo('balloon ' + Balloon.Title);
   SayPlace('balloon', FShown, FShown.PixelWidth div 2, FShown.PixelHeight div 2);
   SayPlace('balloon-close', FShown, (FShown.CloseBox.Left + FShown.CloseBox.Right) div 2,
     (FShown.CloseBox.Top + FShown.CloseBox.Bottom) div 2);
@@ -256,12 +256,12 @@ begin
     Exit;
   if Clicked then
   begin
-    Say('balloon-clicked ' + Window.FBalloon.Title);
+    SayInfo('balloon-clicked ' + Window.FBalloon.Title);
     AnswerNotification(Window.FBalloon.Number, NotificationAnswerClicked);
   end
   else
   begin
-    Say('balloon-gone ' + Window.FBalloon.Title);
+    SayInfo('balloon-gone ' + Window.FBalloon.Title);
     AnswerNotification(Window.FBalloon.Number, NotificationAnswerDismissed);
   end;
   FShown := nil;

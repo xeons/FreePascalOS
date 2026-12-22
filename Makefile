@@ -913,6 +913,14 @@ unsigned-loop-check:
 presentation-test: esp $(SYSTEM_DISK)
 	scripts/test-presentation.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# Links that download in the real browser: cross-site (another content
+# process) and same-site attachments, redirects to them, undisplayable
+# types and the download attribute; the tab stays on its page and Back
+# skips no entry (not part of make test).
+.PHONY: browser-downloads-qemu-test
+browser-downloads-qemu-test: esp $(SYSTEM_DISK)
+	scripts/qemu-browser-downloads.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # Connection sharing end to end: a router system shares QEMU's user
 # network with a client system on a second network (DHCP, DNS forwarding,
 # translation, ping, HTTP); also run by make test.

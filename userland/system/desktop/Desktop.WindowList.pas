@@ -219,7 +219,7 @@ begin
   { A process the kernel cannot name: the window is a program of its own. }
   if FWindows[Index].ProgramName = '' then
     FWindows[Index].ProgramName := Format('window-%u', [Message.Window]);
-  Say(Format('task %u %s %s', [Message.Window, StateName(Message.Flags), FWindows[Index].Title]));
+  SayInfo(Format('task %u %s %s', [Message.Window, StateName(Message.Flags), FWindows[Index].Title]));
   if UpdateTaskIcon(Message.Window, FWindows[Index].IconVersion) then
     Say(Format('task-icon %u %s', [Message.Window, TaskIconDescription(Message.Window)]));
   Changed;

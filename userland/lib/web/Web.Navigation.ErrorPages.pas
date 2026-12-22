@@ -23,11 +23,11 @@
 }
 
 {
-  The documents a navigation shows when there is nothing of the site's
+  The document a navigation shows when there is nothing of the site's
   to show: the network error page (the address, what went wrong, the
-  cause libhttp or the fetch layer gave) and the page for a response
-  the engine cannot display. Plain HTML with a little inline style, so
-  it looks the same in the browser and in a web view.
+  cause libhttp or the fetch layer gave). A response the engine cannot
+  display is a download, never a page. Plain HTML with a little inline
+  style, so it looks the same in the browser and in a web view.
 }
 unit Web.Navigation.ErrorPages;
 
@@ -37,7 +37,6 @@ unit Web.Navigation.ErrorPages;
 interface
 
 function NetworkErrorPage(const Url, Reason: string): string;
-function CannotDisplayPage(const Url, MimeType: string): string;
 function EscapeHtmlText(const Text: string): string;
 
 implementation
@@ -73,13 +72,6 @@ function NetworkErrorPage(const Url, Reason: string): string;
 begin
   Result := PageShell('Cannot open the page', '<h1>This page cannot be opened</h1><p><code>' +
     EscapeHtmlText(Url) + '</code></p><p class="reason">' + EscapeHtmlText(Reason) + '</p>');
-end;
-
-function CannotDisplayPage(const Url, MimeType: string): string;
-begin
-  Result := PageShell('Cannot display the page', '<h1>This content cannot be shown</h1><p><code>' +
-    EscapeHtmlText(Url) + '</code></p><p class="reason">The type ' + EscapeHtmlText(MimeType) +
-    ' is not one the browser can display.</p>');
 end;
 
 end.

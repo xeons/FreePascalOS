@@ -116,19 +116,40 @@ begin
     FLink := TViewContentLink.Create;
     TViewContentLink(FLink).View := Self;
   end;
+  Setup := NewViewSetup;
+  OpenRemoteView(Process, FLink, Setup);
+  AdoptRemoteView(Process, Setup);
+  Result := True;
+end;
+
+function TWebView.NewViewSetup: TIpcViewSetup;
+begin
+  Result := Default(TIpcViewSetup);
+  Result.Geometry := CurrentGeometry;
+  Result.Zoom := FZoom;
+  Result.Visible := IsShown;
+  Result.Focused := Focused;
+  Result.ScriptingEnabled := FScriptingEnabled;
+end;
+
+{ Link becomes a view of Process, made with Setup and the display
+  options. }
+procedure TWebView.OpenRemoteView(Process: TContentProcess; Link: TContentClient; constref Setup: TIpcViewSetup);
+begin
+  ContentProcesses.Attach(Process, Link);
+  ContentProcesses.Send(Process, IpcCreateView, Link.ViewId, 0, EncodeViewSetup(Setup));
+  ContentProcesses.Send(Process, IpcSetDisplayOptions, Link.ViewId, 0, DisplayOptionsPayload);
+end;
+
+{ The page is Process's from now on (FLink its view there, made with
+  Setup): what the view knew of the last process is forgotten. }
+procedure TWebView.AdoptRemoteView(Process: TContentProcess; constref Setup: TIpcViewSetup);
+begin
   FProcess := Process;
-  ContentProcesses.Attach(FProcess, FLink);
-  Setup := Default(TIpcViewSetup);
-  Setup.Geometry := CurrentGeometry;
-  Setup.Zoom := FZoom;
-  Setup.Visible := IsShown;
-  Setup.Focused := Focused;
-  Setup.ScriptingEnabled := FScriptingEnabled;
   FSentGeometry := Setup.Geometry;
   FSentVisible := Setup.Visible;
   FSentFocused := Setup.Focused;
-  SendToProcess(IpcCreateView, EncodeViewSetup(Setup));
-  SendDisplayOptions;
+  FShownPageState := LoadingIdle;
   FRemoteCanGoBack := False;
   FRemoteCanGoForward := False;
   FRemoteEntries := nil;
@@ -140,7 +161,6 @@ begin
   HideHangBar;
   FStateTimer.Enabled := True;
   TellProcessEvent('started', FProcess.ProcessId);
-  Result := True;
 end;
 
 procedure TWebView.LeaveProcess;
@@ -159,9 +179,15 @@ procedure TWebView.NavigateRemote(constref Open: TIpcOpenUrl);
 var
   Site: string;
 begin
+  { A navigation replaces one on its way. }
+  DropProvisional(False);
   Site := SiteOfText(Open.Url);
   if (FProcess = nil) or ((Site <> '') and (Site <> FProcess.Site)) then
   begin
+    { The page shown stays until the response is a document (it may be
+      a download). }
+    if (FProcess <> nil) and (Site <> SiteBrowserPages) and StartProvisional(Site, Open) then
+      Exit;
     { The entries of the site left stay as back (and, for a page that
       replaces the current one, forward) entries: Back comes here again. }
     LeaveSiteHistory(not Open.Replace);
@@ -203,7 +229,13 @@ begin
       begin
         Number := DecodeNumber(Message.Payload);
         if (Number >= Ord(Low(TLoadingState))) and (Number <= Ord(High(TLoadingState))) then
-          TellLoadingState(TLoadingState(Number));
+        begin
+          FShownPageState := TLoadingState(Number);
+          { While a navigation to another site is on its way, that is
+            what the host is told of. }
+          if FProvisionalProcess = nil then
+            TellLoadingState(TLoadingState(Number));
+        end;
       end;
     IpcFaviconChanged: TakeFavicon(Message);
     IpcStatusText: TellStatus(DecodeText(Message.Payload));

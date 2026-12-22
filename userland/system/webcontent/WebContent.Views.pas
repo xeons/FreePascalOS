@@ -143,6 +143,7 @@ type
       var Handled: Boolean);
     procedure EngineDownloadRequested(Sender: TWebEngineView; constref Download: TDownloadInfo);
     procedure EngineNavigationFailed(Sender: TWebEngineView; const Url, Reason: string);
+    procedure EngineNavigationAborted(Sender: TWebEngineView);
     procedure EngineContextMenu(Sender: TWebEngineView; constref Info: TWebContextInfo; var Handled: Boolean);
     function EngineConfirmUnload(Sender: TWebEngineView): Boolean;
     procedure EngineScriptAlert(Sender: TWebEngineView; const Value: string);
@@ -236,6 +237,7 @@ begin
   FEngine.OnLinkClicked := @EngineLinkClicked;
   FEngine.OnDownloadRequested := @EngineDownloadRequested;
   FEngine.OnNavigationFailed := @EngineNavigationFailed;
+  FEngine.OnNavigationAborted := @EngineNavigationAborted;
   FEngine.OnContextMenuRequested := @EngineContextMenu;
   FEngine.OnConfirmUnload := @EngineConfirmUnload;
   FEngine.OnScriptAlert := @EngineScriptAlert;
@@ -970,6 +972,14 @@ end;
 procedure TContentView.EngineNavigationFailed(Sender: TWebEngineView; const Url, Reason: string);
 begin
   Send(IpcNavigationFailed, EncodeTexts(Url, Reason));
+end;
+
+{ The history goes with it: the entry the browser put up for the
+  navigation is not one. }
+procedure TContentView.EngineNavigationAborted(Sender: TWebEngineView);
+begin
+  Send(IpcNavigationAborted, nil);
+  SendHistory;
 end;
 
 procedure TContentView.EngineContextMenu(Sender: TWebEngineView; constref Info: TWebContextInfo;

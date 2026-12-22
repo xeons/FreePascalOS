@@ -102,6 +102,7 @@ type
     FragmentCalls: Integer;
     Failures: Integer;
     Downloads: string;
+    Aborts: Integer;
     procedure LocationChanged(Navigable: TNavigable; const Url: string); override;
     procedure TitleChanged(Navigable: TNavigable; const Title: string); override;
     procedure LoadingStateChanged(Navigable: TNavigable; State: TLoadingState); override;
@@ -109,6 +110,7 @@ type
     procedure ScrollToFragment(Navigable: TNavigable; Element: TElement); override;
     procedure DownloadRequested(Navigable: TNavigable; constref Download: TDownloadInfo); override;
     procedure NavigationFailed(Navigable: TNavigable; const Url, Reason: string); override;
+    procedure NavigationAborted(Navigable: TNavigable); override;
   end;
 
   TRecordingExecutor = class(TScriptExecutor)
@@ -260,6 +262,11 @@ end;
 procedure TRecordingObserver.NavigationFailed(Navigable: TNavigable; const Url, Reason: string);
 begin
   Inc(Failures);
+end;
+
+procedure TRecordingObserver.NavigationAborted(Navigable: TNavigable);
+begin
+  Inc(Aborts);
 end;
 
 procedure TRecordingExecutor.ExecuteScript(Script: TPendingScript);
@@ -516,6 +523,49 @@ begin
     'downloads: handed over, the page stays');
 end;
 
+{ A response that is no document ends the navigation and the page
+  stays, with its entry (the HTML Standard's download path): a download
+  at a redirect's end on another site (vimm.net's links to a download
+  site's dl.php), a type that cannot be shown, 204; a navigable still
+  at its initial about:blank stays there (no "Cannot display" page). }
+procedure CheckDownloadsKeepThePage;
+var
+  Entries: Integer;
+  Document: TDocument;
+begin
+  Environment.Site.AddRoute('a.test/vault.html', 200, 'Content-Type: text/html', '<title>The Vault</title><p>game');
+  Environment.Site.AddRoute('a.test/get', 302, 'Location: https://b.test/files/dl.php?n=7', '');
+  Environment.Site.AddRoute('b.test/files/dl.php?n=7', 200, 'Content-Type: application/x-zip-compressed|' +
+    'Content-Disposition: attachment; filename="Game (World).md.zip"', 'PK');
+  Environment.Site.AddRoute('a.test/raw.bin', 200, 'Content-Type: application/octet-stream', 'raw');
+  Environment.Site.AddRoute('a.test/nothing', 204, '', '');
+  NewNavigable;
+  Observer.Downloads := '';
+  Observer.Aborts := 0;
+  Navigable.NavigateTo('https://a.test/raw.bin');
+  Environment.RunFor(150);
+  Check((Observer.Downloads = 'raw.bin ') and (Observer.Aborts = 1) and (Navigable.CurrentUrlText = 'about:blank') and
+    (Navigable.Title = '') and (Navigable.State = LoadingComplete),
+    'downloads: from the initial about:blank, it stays (no error page: ' + Navigable.CurrentUrlText + ' ' +
+    Navigable.Title + ')');
+  LoadAndWait('https://a.test/vault.html');
+  Document := Navigable.ActiveDocument;
+  Entries := Navigable.History.Count;
+  Observer.Downloads := '';
+  Navigable.NavigateTo('https://a.test/get');
+  Environment.RunFor(150);
+  Check((Observer.Downloads = 'Game (World).md.zip ') and (Observer.Aborts = 2) and
+    (Navigable.ActiveDocument = Document) and (Navigable.Title = 'The Vault') and
+    (Navigable.CurrentUrlText = 'https://a.test/vault.html') and (Navigable.History.Count = Entries) and
+    (Navigable.State = LoadingComplete),
+    'downloads: an attachment after a redirect to another site; the page, its entry and title stay (' +
+    Observer.Downloads + ')');
+  Navigable.NavigateTo('https://a.test/nothing');
+  Environment.RunFor(100);
+  Check((Observer.Aborts = 3) and (Navigable.ActiveDocument = Document) and (Navigable.History.Count = Entries),
+    'downloads: a 204 leaves the page as it is');
+end;
+
 { Paused again after a resume, the scanner starts from the parser's
   unparsed input: nothing fetched twice, what follows fetched ahead. }
 procedure CheckScanAfterResume;
@@ -697,6 +747,7 @@ begin
     CheckDownscale;
     CheckEncodingRestart;
     CheckTextAndErrors;
+    CheckDownloadsKeepThePage;
     CheckScripts;
     CheckHistory;
   finally

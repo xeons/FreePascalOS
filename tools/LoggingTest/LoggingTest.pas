@@ -195,6 +195,28 @@ end;
 
 { --- Filters ------------------------------------------------------------------- }
 
+{ A line's level marker ("<6>title ..."): read at the start only, taken
+  off; the service manager files the line at its level. }
+procedure TestLevelMarkers;
+var
+  Severity: TLogSeverity;
+  Rest: string;
+begin
+  Check('level marker: info is <6>, error <3>, debug <7>',
+    (LevelMarker(SeverityInfo) = '<6>') and (LevelMarker(SeverityError) = '<3>') and
+    (LevelMarker(SeverityDebug) = '<7>'));
+  Check('level marker: a title that says "Cannot" filed as information',
+    SplitLevelMarker('<6>title Cannot display the page - Tuxcat', Severity, Rest) and (Severity = SeverityInfo) and
+    (Rest = 'title Cannot display the page - Tuxcat'));
+  Check('level marker: 0 to 2 are critical, 4 a warning',
+    SplitLevelMarker('<1>x', Severity, Rest) and (Severity = SeverityCritical) and
+    SplitLevelMarker('<4>y', Severity, Rest) and (Severity = SeverityWarning) and (Rest = 'y'));
+  Check('level marker: none without one at the start (the line kept)',
+    not SplitLevelMarker('title <6> x', Severity, Rest) and (Rest = 'title <6> x') and
+    not SplitLevelMarker('<8>x', Severity, Rest) and not SplitLevelMarker('<6', Severity, Rest));
+  Check('level marker: found at a position', IsLevelMarkerAt('ab<5>c', 3) and not IsLevelMarkerAt('ab<5>c', 1));
+end;
+
 procedure TestFilters;
 var
   Filter: TLogFilter;
@@ -591,6 +613,7 @@ begin
   RemoveTree(WorkDirectory);
   ForceDirectories(WorkDirectory);
   TestRecords;
+  TestLevelMarkers;
   TestFilters;
   TestSegment;
   TestChannel;

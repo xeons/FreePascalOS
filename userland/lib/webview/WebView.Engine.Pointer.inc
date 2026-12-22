@@ -358,6 +358,7 @@ var
   Handled: Boolean;
   ScrollX, ScrollY: Single;
   Source, Destination: TNavigable;
+  Download: TDownloadInfo;
 begin
   { The page sees the click first, whatever opens the link (a new tab
     for target=_blank, a modifier, the middle button), at the element
@@ -380,6 +381,16 @@ begin
   { The link's target chooses the navigable: its own (a frame's), the
     parent, the top, a frame by name. }
   Source := NavigableForNode(Link);
+  { A link with the download attribute (of the page's own origin) is
+    downloaded, not followed: the page stays. }
+  if (Disposition in [LinkInView, LinkInNewTab]) and LinkDownloads(Source, Link, Target) then
+  begin
+    Download.Url := UrlText;
+    Download.MimeType := '';
+    Download.FileName := DownloadLinkFileName(Link, Target);
+    NavigableDownloadRequested(Download);
+    Exit;
+  end;
   Destination := Source.ChooseNavigable(Trim(Link.GetAttribute('target')));
   if (Destination <> nil) and (Destination.Parent <> nil) and (Disposition = LinkInView) then
   begin

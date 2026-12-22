@@ -40,7 +40,7 @@ end;
 
 { Every option at once: after a new view in a process, and when one
   changes. }
-procedure TWebView.SendDisplayOptions;
+function TWebView.DisplayOptionsPayload: TBytes;
 var
   Options: TIpcDisplayOptions;
 begin
@@ -50,7 +50,12 @@ begin
   Options.ReducedMotion := FReducedMotion;
   Options.PopupsBlocked := FPopupsBlocked;
   Options.EncodingOverride := FEncodingOverride;
-  SendToProcess(IpcSetDisplayOptions, EncodeDisplayOptions(Options));
+  Result := EncodeDisplayOptions(Options);
+end;
+
+procedure TWebView.SendDisplayOptions;
+begin
+  SendToProcess(IpcSetDisplayOptions, DisplayOptionsPayload);
 end;
 
 procedure TWebView.ApplyEngineOptions;

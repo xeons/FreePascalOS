@@ -85,6 +85,8 @@ uses
   Sys.Objects,
   Sys.Processes,
   Sys.PseudoTerminals,
+  Sys.Environment,
+  Sys.OutputLevels,
   Util.Commands,
   Windowing.HandleWatches;
 
@@ -123,6 +125,9 @@ begin
   for Index := 0 to High(Arguments) do
     Words[Index + 1] := Arguments[Index];
   Vector := TextVector(Words);
+  { What runs here writes to the user, not into the system's log: no
+    level markers (Sys.OutputLevels), even into a pipe. }
+  RemoveVariable(OutputLevelsVariable);
   FShell := StartOnTerminal(PChar(ShellPath), @Vector[0], FTerminal.TerminalHandle);
   { Only the shell (and what it starts) holds the terminal now. }
   KernelClose(FTerminal.TerminalHandle);

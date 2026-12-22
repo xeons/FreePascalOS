@@ -291,6 +291,7 @@ implementation
 uses
   Math,
   DateUtils,
+  Sys.LogRecords,
   Abi.SystemCalls,
   Image.Model,
   Windowing.Connection,

@@ -207,7 +207,7 @@ end;
 
 procedure TBrowserWindow.ViewNavigationFailed(Sender: TWebView; const Url, Reason: string);
 begin
-  Say('failed ' + Url + ' ' + Reason);
+  SayProblem(SeverityWarning, 'failed ' + Url + ' ' + Reason);
   if TabOfView(Sender) = FActive then
     ShowStatus('Could not open ' + Url + ': ' + Reason);
 end;
@@ -498,7 +498,10 @@ end;
 
 procedure TBrowserWindow.ViewProcessEvent(Sender: TWebView; const What: string; Value: Int64);
 begin
-  Say('process ' + What + ' ' + IntToStr(Value) + ' tab ' + IntToStr(TabOfView(Sender)));
+  if (What = 'crashed') or (What = 'hung') then
+    SayProblem(SeverityWarning, 'process ' + What + ' ' + IntToStr(Value) + ' tab ' + IntToStr(TabOfView(Sender)))
+  else
+    Say('process ' + What + ' ' + IntToStr(Value) + ' tab ' + IntToStr(TabOfView(Sender)));
   if What = 'crashed' then
     RefreshTab(TabOfView(Sender));
 end;

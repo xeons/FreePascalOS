@@ -110,6 +110,7 @@ uses
   Session.Report,
   Sys.LogRecords,
   Sys.Logging,
+  Sys.OutputLevels,
   Session.Events;
 
 const
@@ -155,7 +156,12 @@ begin
   DefaultProcessOptions(Options);
   Options.GroupId := GroupNew;
   Options.NewSession := True;
-  Process := StartAsUser(FAccount, [DesktopProgram], Options);
+  { The desktop writes into the session's log too: it may mark its
+    lines' levels there as the session may (Sys.OutputLevels). }
+  if OutputTakesLevels then
+    Process := StartAsUserWithVariables(FAccount, [DesktopProgram], [OutputLevelsVariable + '=1'], Options)
+  else
+    Process := StartAsUser(FAccount, [DesktopProgram], Options);
   if Process < 0 then
   begin
     Say('cannot start the desktop for ' + UserName);

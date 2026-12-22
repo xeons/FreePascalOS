@@ -1331,6 +1331,7 @@ libwebview, the browser, the browser process model
   - Context menus ([in Browser](architecture/browser.md#browser))
   - libcontrols gained ([in Browser](architecture/browser.md#browser))
   - What it prints ([in Browser](architecture/browser.md#browser))
+  - Downloads in the real browser ([in Browser](architecture/browser.md#browser))
   - Tests ([in Browser](architecture/browser.md#browser))
 - [Browser process model](architecture/browser.md#browser-process-model)
   - Processes ([in Browser process model](architecture/browser.md#browser-process-model))

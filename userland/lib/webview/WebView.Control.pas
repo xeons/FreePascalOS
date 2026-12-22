@@ -173,6 +173,16 @@ type
     { In a content process. }
     FProcess: TContentProcess;
     FLink: TContentClient;
+    { A navigation to another site before it has a document: a view of
+      that site's process that waits (WebView.Control.Provisional.inc),
+      the setup it was made with, what it said meanwhile, and the
+      loading state of the page still shown. }
+    FProvisionalProcess: TContentProcess;
+    FProvisionalLink: TContentClient;
+    FProvisionalOpen: TIpcOpenUrl;
+    FProvisionalSetup: TIpcViewSetup;
+    FProvisionalMessages: TList;
+    FShownPageState: TLoadingState;
     { The renderer's surface, the last frame and the async scrolling. }
     FFrames: TRemoteFrames;
     FSentGeometry: TIpcViewGeometry;
@@ -293,6 +303,7 @@ type
     procedure TakeHistoryState(Message: TIpcMessage);
     procedure LeaveSiteHistory(NewEntry: Boolean);
     { Options and Page Info (WebView.Control.Options.inc). }
+    function DisplayOptionsPayload: TBytes;
     procedure SendDisplayOptions;
     procedure ApplyEngineOptions;
     procedure SetImagesEnabled(Value: Boolean);
@@ -339,6 +350,17 @@ type
     procedure EngineConsole(Sender: TWebEngineView; const Level, Value: string);
     { In a content process (WebView.Control.Remote.inc). }
     function EnsureProcessFor(const Site: string): Boolean;
+    function NewViewSetup: TIpcViewSetup;
+    procedure OpenRemoteView(Process: TContentProcess; Link: TContentClient; constref Setup: TIpcViewSetup);
+    procedure AdoptRemoteView(Process: TContentProcess; constref Setup: TIpcViewSetup);
+    { A navigation to another site until it has a document
+      (WebView.Control.Provisional.inc). }
+    function StartProvisional(const Site: string; constref Open: TIpcOpenUrl): Boolean;
+    procedure ProvisionalReceived(Message: TIpcMessage);
+    procedure ProvisionalEnded;
+    procedure KeepProvisionalMessage(Message: TIpcMessage);
+    procedure CommitProvisional;
+    procedure DropProvisional(RestoreState: Boolean);
     procedure LeaveProcess;
     procedure SendToProcess(Kind: Word; const Payload: TBytes; RequestId: LongWord = 0);
     function NextRequestId: LongWord;
@@ -591,6 +613,7 @@ implementation
 uses
   Math,
   Abi.SystemCalls,
+  Sys.Objects,
   Url.Records,
   Url.Parser,
   Drawing.Colors,
@@ -615,24 +638,34 @@ type
   TViewContentLink = class(TContentClient)
   public
     View: TWebView;
+    { The view of a navigation to another site, until it commits. }
+    Provisional: Boolean;
     procedure Received(Message: TIpcMessage); override;
     procedure ProcessEnded(Crashed: Boolean; ExitCode: LongInt); override;
     procedure ProcessResponsive(Responsive: Boolean); override;
   end;
 
+{ The view may let go of the link in these (it is not used after). }
 procedure TViewContentLink.Received(Message: TIpcMessage);
 begin
-  View.RemoteReceived(Message);
+  if Provisional then
+    View.ProvisionalReceived(Message)
+  else
+    View.RemoteReceived(Message);
 end;
 
 procedure TViewContentLink.ProcessEnded(Crashed: Boolean; ExitCode: LongInt);
 begin
-  View.RemoteEnded(Crashed, ExitCode);
+  if Provisional then
+    View.ProvisionalEnded
+  else
+    View.RemoteEnded(Crashed, ExitCode);
 end;
 
 procedure TViewContentLink.ProcessResponsive(Responsive: Boolean);
 begin
-  View.RemoteResponsive(Responsive);
+  if not Provisional then
+    View.RemoteResponsive(Responsive);
 end;
 
 const
@@ -660,6 +693,7 @@ destructor TWebView.Destroy;
 begin
   ForgetFormPickerAnswer(Self);
   FStateTimer.Free;
+  DropProvisional(False);
   LeaveProcess;
   FLink.Free;
   FFrames.Free;
@@ -997,6 +1031,7 @@ begin
     FEngine.LoadHtml(Html, BaseUrl);
     Exit;
   end;
+  DropProvisional(False);
   Site := SiteOfText(BaseUrl);
   if (FProcess = nil) or ((Site <> '') and (Site <> FProcess.Site)) then
     if not EnsureProcessFor(Site) then
@@ -1035,6 +1070,7 @@ begin
     FEngine.Reload(BypassCache);
     Exit;
   end;
+  DropProvisional(True);
   if (FProcess = nil) and (FUrl <> '') then
   begin
     { After a crash: the page again, in a new process, with the history
@@ -1061,7 +1097,10 @@ begin
   if FEngine <> nil then
     FEngine.Stop
   else
+  begin
+    DropProvisional(True);
     SendToProcess(IpcStop, nil);
+  end;
 end;
 
 procedure TWebView.ScrollBy(DeltaX, DeltaY: Double);
@@ -1200,6 +1239,7 @@ end;
 
 {$I WebView.Control.Local.inc}
 {$I WebView.Control.Remote.inc}
+{$I WebView.Control.Provisional.inc}
 {$I WebView.Control.RemoteInput.inc}
 {$I WebView.Control.Recovery.inc}
 {$I WebView.Control.History.inc}

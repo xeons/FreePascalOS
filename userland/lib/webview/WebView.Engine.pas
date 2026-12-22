@@ -356,6 +356,7 @@ type
     FOnLinkClicked: TWebEngineViewLinkEvent;
     FOnDownloadRequested: TWebEngineViewDownloadEvent;
     FOnNavigationFailed: TWebEngineViewFailureEvent;
+    FOnNavigationAborted: TWebEngineViewEvent;
     FOnContextMenuRequested: TWebEngineViewContextEvent;
     FOnConfirmUnload: TWebEngineViewConfirmEvent;
     FOnPopupMenu: TWebEngineViewMenuEvent;
@@ -582,6 +583,7 @@ type
       AtResponse: Boolean): Boolean;
     procedure NavigableDownloadRequested(constref Download: TDownloadInfo);
     procedure NavigableFailed(const Url, Reason: string);
+    procedure NavigableAborted;
     { The element picker (WebView.Engine.Picker.inc). }
     function PickerPointer(X, Y: LongInt; Pressed: Boolean): Boolean;
     function ElementResourceUrl(Element: TElement): string;
@@ -735,6 +737,9 @@ type
     property OnLinkClicked: TWebEngineViewLinkEvent read FOnLinkClicked write FOnLinkClicked;
     property OnDownloadRequested: TWebEngineViewDownloadEvent read FOnDownloadRequested write FOnDownloadRequested;
     property OnNavigationFailed: TWebEngineViewFailureEvent read FOnNavigationFailed write FOnNavigationFailed;
+    { The page's navigation ended without a new document (a download,
+      204 or 205): the page shown stays. }
+    property OnNavigationAborted: TWebEngineViewEvent read FOnNavigationAborted write FOnNavigationAborted;
     { A context menu is wanted: Handled stops the view's own menu. }
     property OnContextMenuRequested: TWebEngineViewContextEvent read FOnContextMenuRequested write FOnContextMenuRequested;
     { The page asked to stay (beforeunload): True leaves it. }
@@ -843,6 +848,7 @@ uses
   Controls.Painting,
   Web.Atoms,
   Web.Navigation.Events,
+  Web.Navigation.DownloadLinks,
   Web.Navigation.Windows,
   Web.Layout.Resources,
   Web.Paint.DisplayList,
