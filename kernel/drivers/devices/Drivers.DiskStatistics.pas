@@ -138,7 +138,10 @@ begin
   for Index := 0 to FilterCount - 1 do
   begin
     Statistics := Filters[Index];
-    if (Statistics^.Disk <> Disk) or (Disk^.StorageDevice = nil) or (Statistics^.Lower = Disk^.StorageDevice) then
+    { Always moved, even when the new device has the old one's address:
+      the old object was freed with its driver and the new one, made at
+      the same place, has no filter above it. }
+    if (Statistics^.Disk <> Disk) or (Disk^.StorageDevice = nil) then
       Continue;
     DetachDevice(Statistics^.Filter);
     Statistics^.Lower := AttachDevice(Statistics^.Filter, Disk^.StorageDevice);
