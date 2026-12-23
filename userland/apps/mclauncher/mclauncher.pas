@@ -36,8 +36,8 @@
   openjdk package, for the rest) with LWJGL's native libraries from the
   system in place of the Linux ones the game lists (McLauncher.Arguments),
   those of the version's LWJGL: 2.9.4 with its own jars (the lwjgl2
-  package: Minecraft 1.12.2 and older), 3.4.1 with GLFW (the lwjgl
-  package: Minecraft 26.1 to 26.2) or 3.4.3 with SDL 3 (the lwjgl343
+  package: Minecraft 1.12.2 and older), 3.2.2 (lwjgl322: 1.14 to 1.18),
+  3.4.1 with GLFW (the lwjgl package: Minecraft 26.1 to 26.2) or 3.4.3 with SDL 3 (the lwjgl343
   package: 26.3 and later).
 
   Prints what happens, a line each:

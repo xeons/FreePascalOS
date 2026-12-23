@@ -55,6 +55,13 @@ build on, as LWJGL uses them, from the serial console:
   keys and buttons through Keyboard and Mouse, and an OpenAL tone heard
   on the monitor. LEGACY_JDK, LWJGL2_STAGE and LEGACY_JAVAC name others;
   without them the check is skipped.
+- LWJGL 3.2 on Java 8 (lwjgl322), as Minecraft 1.14 to 1.18 use them:
+  the lwjgl322 port's natives and LWJGL 3.2.2's jars (LWJGL322_JARS, a
+  folder with lwjgl, lwjgl-glfw, lwjgl-opengl and lwjgl-openal 3.2.2
+  from Maven Central; default ~/Downloads/sources) on the same disk with
+  Lwjgl3Check.java: a GLFW window's OpenGL 3.2 core context through
+  LWJGL's function provider, a frame read back, a key through a dyncall
+  closure, OpenAL's device.
 
 Screen dumps of the GLFW window and the launcher are kept in
 build/<arch>/game-libraries-test.
@@ -101,6 +108,12 @@ lwjgl2_stage = os.environ.get('LWJGL2_STAGE', os.path.join(ports_directory, 'lwj
                                                            'lwjgl', '2.9.4'))
 legacy_javac = os.environ.get('LEGACY_JAVAC', os.path.join(ports_directory, 'lwjgl2', 'work', 'bootjdk',
                                                            'jdk8u514-b01', 'bin', 'javac'))
+lwjgl322_stage = os.environ.get('LWJGL322_STAGE', os.path.join(ports_directory, 'lwjgl322', 'stage', 'usr', 'local',
+                                                               'lib', 'lwjgl', '3.2.2'))
+lwjgl322_jar_folder = os.environ.get('LWJGL322_JARS', os.path.expanduser('~/Downloads/sources'))
+lwjgl322_jars = [os.path.join(lwjgl322_jar_folder, 'lwjgl%s-3.2.2.jar' % part)
+                 for part in ('', '-glfw', '-opengl', '-openal')]
+has_lwjgl322 = os.path.isdir(lwjgl322_stage) and all(os.path.exists(jar) for jar in lwjgl322_jars)
 legacy_drive = []
 if all(os.path.exists(path) for path in (os.path.join(legacy_jdk, 'bin', 'java'), lwjgl2_stage, legacy_javac)):
     content = os.path.join(work, 'legacy')
@@ -111,6 +124,14 @@ if all(os.path.exists(path) for path in (os.path.join(legacy_jdk, 'bin', 'java')
     subprocess.run([legacy_javac, '-nowarn', '-cp', os.path.join(lwjgl2_stage, 'lwjgl.jar'), '-d',
                     os.path.join(content, 'check'),
                     os.path.join(source_directory, 'tools', 'OpenJdkTest', 'java8', 'Lwjgl2Check.java')], check=True)
+    if has_lwjgl322:
+        shutil.copytree(lwjgl322_stage, os.path.join(content, 'lwjgl322'), symlinks=True)
+        os.makedirs(os.path.join(content, 'check3'))
+        for jar in lwjgl322_jars:
+            shutil.copy(jar, os.path.join(content, 'lwjgl322'))
+        subprocess.run([legacy_javac, '-nowarn', '-cp', ':'.join(lwjgl322_jars), '-d', os.path.join(content, 'check3'),
+                        os.path.join(source_directory, 'tools', 'OpenJdkTest', 'java8', 'Lwjgl3Check.java')],
+                       check=True)
     content_mib = int(subprocess.run(['du', '-sm', content], capture_output=True, text=True).stdout.split()[0])
     subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'LEGACYJAVA', '-d', content, '-E', 'root_owner=0:0',
                     os.path.join(work, 'legacy.img'), str(content_mib + content_mib // 4 + 64) + 'M'], check=True)
@@ -537,19 +558,65 @@ def test_launcher():
     run('kill $!; wait')
 
 
-def test_lwjgl2():
-    if not legacy_drive:
-        print('test-game-libraries: no openjdk8 or lwjgl2 stage (or no Java 8 javac), LWJGL 2 skipped')
-        return
-    volume = ''
+legacy_volume = []
+
+
+def find_legacy_volume():
+    """Where the Java 8 disk is mounted ('' when it is not)."""
+    if legacy_volume:
+        return legacy_volume[0]
     for _ in range(30):
         match = re.search(r'LEGACY-AT=(/[^\s$]+)', run('for d in /volumes/*; do if test -e $d/jdk/bin/java; '
                                                         'then echo LEGACY-AT=$d; fi; done'))
         if match:
-            volume = match.group(1)
+            legacy_volume.append(match.group(1))
             break
         time.sleep(1)
-    check(volume != '', 'the Java 8 disk is mounted')
+    check(legacy_volume != [], 'the Java 8 disk is mounted')
+    return legacy_volume[0] if legacy_volume else ''
+
+
+def test_lwjgl322():
+    if not legacy_drive or not has_lwjgl322:
+        print('test-game-libraries: no lwjgl322 stage or LWJGL 3.2.2 jars, LWJGL 3.2 skipped')
+        return
+    volume = find_legacy_volume()
+    if not volume:
+        return
+    # The natives' links to the system's GLFW and OpenAL are relative to
+    # /usr/local/lib/lwjgl/3.2.2: a folder of their own in /tmp.
+    run('rm -rf /tmp/lwjgl322; mkdir /tmp/lwjgl322; cp %s/lwjgl322/liblwjgl*.so /tmp/lwjgl322/; '
+        'ln -s /usr/local/lib/libglfw.so.3 /tmp/lwjgl322/libglfw.so; '
+        'ln -s /usr/local/lib/libopenal.so.1 /tmp/lwjgl322/libopenal.so' % volume)
+    jars = ':'.join('%s/lwjgl322/%s' % (volume, os.path.basename(jar)) for jar in lwjgl322_jars)
+    log = '/tmp/lwjgl3.log'
+    run('%s/jdk/bin/java -Dos.name=Linux -Dorg.lwjgl.librarypath=/tmp/lwjgl322 -Dorg.lwjgl.system.allocator=system '
+        '-cp %s:%s/check3 Lwjgl3Check 8 > %s 2>&1 &' % (volume, jars, volume, log))
+    text = expect_in_log(log, r'^lwjgl3: (ready|done)', 'Lwjgl3Check: its window made', 60)
+    if text is None or 'lwjgl3: ready' not in text:
+        print(log_of(log))
+        return
+    check(re.search(r'^CHECK lwjgl3-window ok LWJGL 3\.2\.2', text, re.MULTILINE) is not None,
+          'glfwCreateWindow through LWJGL 3.2.2 on dyncall')
+    check(re.search(r'^CHECK lwjgl3-capabilities ok', text, re.MULTILINE) is not None,
+          'GL.createCapabilities: OpenGL 3.2 through LWJGL 3.2\'s function provider')
+    check(re.search(r'^CHECK lwjgl3-frame ok', text, re.MULTILINE) is not None, 'the cleared frame read back')
+    time.sleep(1)
+    key('a')
+    expect_in_log(log, r'^lwjgl3: key 65 scancode', 'A through the key callback (a dyncall closure)')
+    text = expect_in_log(log, r'^lwjgl3: done', 'Lwjgl3Check finished', 30)
+    if text is not None:
+        check(re.search(r'^CHECK lwjgl3-frames ok', text, re.MULTILINE) is not None, 'frames swapped and polled')
+        check(re.search(r'^CHECK lwjgl3-openal ok', text, re.MULTILINE) is not None, 'OpenAL\'s device opened')
+        if 'FAILED' in text:
+            print(text)
+
+
+def test_lwjgl2():
+    if not legacy_drive:
+        print('test-game-libraries: no openjdk8 or lwjgl2 stage (or no Java 8 javac), LWJGL 2 skipped')
+        return
+    volume = find_legacy_volume()
     if not volume:
         return
     log = '/tmp/lwjgl2.log'
@@ -557,7 +624,7 @@ def test_lwjgl2():
         '> %s 2>&1 &' % (volume, volume, volume, volume, log))
     text = expect_in_log(log, r'^(lwjgl2: ready at|lwjgl2: done)', 'Lwjgl2Check: its Display made', 60)
     if text is None or 'lwjgl2: ready at' not in text:
-        print(text)
+        print(log_of(log))
         return
     check(re.search(r'^CHECK lwjgl2-display ok platform freepascalos', text, re.MULTILINE) is not None,
           'Display.create: an OpenGL context on the freepascalos platform')
@@ -617,7 +684,7 @@ try:
         raise SystemExit(0)
     run('cd /tmp')
     for test in (test_glfw_contexts, test_glfw_input, test_openal, test_sdl_contexts, test_sdl_input, test_sdl_audio,
-                 test_lwjgl, test_launcher, test_lwjgl2):
+                 test_lwjgl, test_launcher, test_lwjgl2, test_lwjgl322):
         chosen = os.environ.get('GAME_TESTS', 'all').split(',')
         if 'all' in chosen or test.__name__[5:] in chosen:
             test()

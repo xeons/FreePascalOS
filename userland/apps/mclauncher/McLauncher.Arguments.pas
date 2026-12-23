@@ -30,7 +30,8 @@
                                    treats as Linux
     -Dorg.lwjgl.librarypath=...    /usr/local/lib/lwjgl/RELEASE: the
                                    natives of the version's LWJGL
-                                   (the lwjgl and lwjgl343 ports)
+                                   (the lwjgl322, lwjgl and lwjgl343
+                                   ports; 3.2's for any 3.2 release)
     -Dorg.lwjgl.opengl.contextAPI=EGL
                                    OpenGL's functions through Mesa's EGL
     -Dorg.lwjgl.system.allocator=system
@@ -63,11 +64,12 @@ const
   { Where the LWJGL releases' native libraries are, a folder each. }
   SystemLwjglRoot = '/usr/local/lib/lwjgl';
   { The LWJGL releases the system has natives of: 2.9.4 with its own
-    jars for every 2.9 release (the lwjgl2 port), 3.4.1 with GLFW (the
-    lwjgl port), 3.4.3 with SDL 3, shaderc, SPIRV-Cross and VMA too
-    (lwjgl343). }
-  SystemLwjglReleases: array[0..2] of TSystemLwjgl = (
+    jars for every 2.9 release (the lwjgl2 port), 3.2.2 for every 3.2
+    release (lwjgl322, on dyncall), 3.4.1 with GLFW (the lwjgl port),
+    3.4.3 with SDL 3, shaderc, SPIRV-Cross and VMA too (lwjgl343). }
+  SystemLwjglReleases: array[0..3] of TSystemLwjgl = (
     (Release: '2.9.4'; Accepts: '2.9.'; Generation: 2; HasSdl: False; Games: 'Minecraft 1.12.2 and older'),
+    (Release: '3.2.2'; Accepts: '3.2.'; Generation: 3; HasSdl: False; Games: 'Minecraft 1.14 to 1.18'),
     (Release: '3.4.1'; Accepts: '3.4.1'; Generation: 3; HasSdl: False; Games: 'Minecraft 26.1 to 26.2'),
     (Release: '3.4.3'; Accepts: '3.4.3'; Generation: 3; HasSdl: True; Games: 'Minecraft 26.3 and later'));
   { LWJGL 2's jars in Mojang's library folders, and the lwjgl2 port's in

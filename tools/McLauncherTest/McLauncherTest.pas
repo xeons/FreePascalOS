@@ -232,8 +232,8 @@ begin
   CheckText('the system''s LWJGL runs it', UnsupportedBecause(Details, SystemLwjglReleases), '');
   CheckText('its natives'' folder', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/3.4.1');
   Details.LwjglVersion := '3.3.3';
-  Check('another LWJGL does not', Pos('2.9.4 (Minecraft 1.12.2 and older), 3.4.1 (Minecraft 26.1 to 26.2) and ' +
-    '3.4.3 (Minecraft 26.3 and later)',
+  Check('another LWJGL does not', Pos('2.9.4 (Minecraft 1.12.2 and older), 3.2.2 (Minecraft 1.14 to 1.18), ' +
+    '3.4.1 (Minecraft 26.1 to 26.2) and 3.4.3 (Minecraft 26.3 and later)',
     UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
   Details.LwjglVersion := '3.4.1';
   Details.UsesSdl := True;
@@ -480,7 +480,19 @@ begin
   CheckText('on LWJGL 3.2.2', Details.LwjglVersion, '3.2.2');
   CheckNumber('libraries: the natives left out', Length(Details.Libraries), 2);
   Check('-XstartOnFirstThread left out', not Contains(Details.JvmArguments, '-XstartOnFirstThread'));
-  Check('1.16.5 is refused: no 3.2 natives', Pos('LWJGL 3.2.2', UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
+  CheckText('1.16.5 runs on the system''s LWJGL 3.2', UnsupportedBecause(Details, SystemLwjglReleases), '');
+  CheckText('with 3.2.2''s natives', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/3.2.2');
+  Choices.NativesFolder := '/home/user/.minecraft/versions/1.16.5/natives';
+  Choices.ClientJar := '/home/user/.minecraft/versions/1.16.5/1.16.5.jar';
+  Line := GameCommandLine(Details, Choices);
+  Check('LWJGL 3''s os.name for 1.16.5', Contains(Line, '-Dos.name=Linux'));
+  Check('3.2.2''s natives for 1.16.5', Contains(Line, '-Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/3.2.2'));
+  Check('Mojang''s LWJGL 3.2.2 jar kept', (IndexIn(Line, '-cp') >= 0) and
+    (Pos('/home/user/.minecraft/libraries/org/lwjgl/lwjgl/3.2.2/lwjgl-3.2.2.jar', Line[IndexIn(Line, '-cp') + 1]) > 0));
+  Details.LwjglVersion := '3.2.1';
+  CheckText('3.2.1 (1.14) on 3.2.2''s natives', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/3.2.2');
+  Details.LwjglVersion := '3.1.6';
+  Check('3.1.6 (1.13) is refused', Pos('LWJGL 3.1.6', UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
 end;
 
 procedure TestAccounts;
