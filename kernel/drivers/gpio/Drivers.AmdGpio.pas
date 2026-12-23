@@ -37,6 +37,16 @@
   (UnmaskGpioLine), the controller is told the interrupt ended and the
   connected pins' handlers run.
 
+  Stopping (docs/architecture/stop-and-start.md): the devices whose
+  lines come through it stop first (their interrupt links are in use
+  while a line is connected); a line a device gives back is disabled
+  and masked (DisconnectedPinValue) once no interrupt runs its handler.
+  The stop takes the controller off the list (only with no line
+  connected), disconnects its interrupt; the removal unmaps the
+  registers and frees the record. Pins are left as they are, as Linux's
+  pinctrl-amd leaves them on remove. Started again, it is probed as at
+  boot.
+
   Behaviour follows Linux's pinctrl-amd (read for how the hardware
   behaves, not translated).
 }
@@ -64,6 +74,7 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Arch.TrapFrame,
   Memory.KernelHeap,
+  Memory.DeviceMapping,
   Firmware.AcpiConnections,
   Firmware.LegacyIrqOverrides,
   Io.PlatformDevices,
@@ -97,6 +108,10 @@ type
     { Pins that interrupted with nobody connected: masked. }
     StrayPins: LongWord;
     Interrupts: QWord;
+    { The interrupt handler is running pins' handlers (outside the
+      lock): a disconnect waits for it. }
+    Calling: Int64;
+    RegistersLength: QWord;
   end;
 
 function ReadRegister(Gpio: PAmdGpio; Offset: LongWord): LongWord;
@@ -182,6 +197,8 @@ begin
         end;
   WriteRegister(Gpio, AmdGpioWakeInterruptMaster,
     ReadRegister(Gpio, AmdGpioWakeInterruptMaster) or AmdGpioEndOfInterrupt);
+  if ReadyCount > 0 then
+    AtomicIncrement(Gpio^.Calling);
   UnlockGpio(Gpio, WereEnabled);
   { Outside the lock: a handler may mask or unmask pins. }
   Index := 0;
@@ -190,6 +207,8 @@ begin
     Gpio^.Pins[Ready[Index]].Handler(Gpio^.Pins[Ready[Index]].Context);
     Inc(Index);
   end;
+  if ReadyCount > 0 then
+    AtomicDecrement(Gpio^.Calling);
 end;
 
 { --- The controller's routines ------------------------------------------------------ }
@@ -264,6 +283,29 @@ begin
   UnlockGpio(Gpio, WereEnabled);
   ReportPin(Gpio, Pin, Before, ReadRegister(Gpio, Pin * 4), Connection);
   Result := True;
+end;
+
+procedure DisconnectAmdPin(Controller: PGpioController; Pin: LongWord);
+var
+  Gpio: PAmdGpio;
+  WereEnabled: Boolean;
+  Spins: LongWord;
+begin
+  Gpio := PAmdGpio(Controller^.Context);
+  if Pin >= Gpio^.PinCount then
+    Exit;
+  WereEnabled := LockGpio(Gpio);
+  WriteRegister(Gpio, Pin * 4, DisconnectedPinValue(ReadRegister(Gpio, Pin * 4)));
+  Gpio^.Pins[Pin].Handler := nil;
+  UnlockGpio(Gpio, WereEnabled);
+  { A handler taken before the lock may still be running elsewhere. }
+  Spins := 0;
+  while (AtomicFetchAndAdd(Gpio^.Calling, 0) <> 0) and (Spins < SettleSpins) do
+  begin
+    CpuRelax;
+    Inc(Spins);
+  end;
+  Gpio^.Pins[Pin].Context := nil;
 end;
 
 procedure SetAmdPinMasked(Controller: PGpioController; Pin: LongWord; Masked: Boolean);
@@ -352,6 +394,7 @@ begin
   if Gpio = nil then
     Exit;
   Gpio^.Registers := PByte(MapPlatformMemory(Device, 0, Length));
+  Gpio^.RegistersLength := Length;
   if Gpio^.Registers = nil then
   begin
     FreeKernelMemory(Gpio);
@@ -368,14 +411,65 @@ begin
   Gpio^.Controller.Device := Device;
   Gpio^.Controller.PinCount := Gpio^.PinCount;
   Gpio^.Controller.Connect := @ConnectAmdPin;
+  Gpio^.Controller.Disconnect := @DisconnectAmdPin;
   Gpio^.Controller.SetMasked := @SetAmdPinMasked;
   Gpio^.Controller.ReadPin := @ReadAmdPin;
   Gpio^.Controller.Context := Gpio;
   if Device^.Resources.InterruptCount > 0 then
     Gpio^.InterruptConnected := ConnectPlatformInterrupt(Device, 0, @HandleGpioInterrupt, Gpio);
   RegisterGpioController(@Gpio^.Controller);
+  if Device^.DeviceNode <> nil then
+    PDeviceNode(Device^.DeviceNode)^.DriverContext := Gpio;
   ReportController(Device, Gpio, Start);
   Result := True;
+end;
+
+{ --- Stopping ----------------------------------------------------------------- }
+
+function GpioOfNode(Node: PDeviceNode): PAmdGpio;
+begin
+  Result := nil;
+  if Node <> nil then
+    Result := PAmdGpio(Node^.DriverContext);
+end;
+
+function RefuseAmdGpio(Device: PPlatformDevice): PChar;
+var
+  Gpio: PAmdGpio;
+begin
+  Result := nil;
+  Gpio := GpioOfNode(PDeviceNode(Device^.DeviceNode));
+  if Gpio <> nil then
+    Result := GpioControllerStopRefusal(@Gpio^.Controller);
+end;
+
+function StopAmdGpio(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Gpio: PAmdGpio;
+begin
+  Gpio := GpioOfNode(Node);
+  if Gpio = nil then
+    Exit(True);
+  { The consumers stopped first and gave their lines back. }
+  if not UnregisterGpioController(@Gpio^.Controller) then
+    Exit(False);
+  if Gpio^.InterruptConnected then
+    DisconnectPlatformInterrupt(Device, 0, @HandleGpioInterrupt, Gpio);
+  Gpio^.InterruptConnected := False;
+  Result := True;
+end;
+
+procedure RemoveAmdGpio(Device: PPlatformDevice; Node: PDeviceNode);
+var
+  Gpio: PAmdGpio;
+begin
+  Gpio := GpioOfNode(Node);
+  if Gpio = nil then
+    Exit;
+  Node^.DriverContext := nil;
+  if Gpio^.Registers <> nil then
+    UnmapDeviceMemory(Gpio^.Registers, Gpio^.RegistersLength);
+  FreeKernelMemory(Gpio);
 end;
 
 const
@@ -386,8 +480,7 @@ procedure RegisterAmdGpioDriver;
 begin
   RegisterAcpiPlatformDriver(AmdGpioDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
   { docs/architecture/stop-and-start.md }
-  SetAcpiPlatformDriverStop(AmdGpioDriver, nil, nil, nil, 'its driver cannot stop: other devices'' interrupts ' +
-    '(the touchpad''s, the I2C HID devices'') come through its pins and cannot be given back');
+  SetAcpiPlatformDriverStop(AmdGpioDriver, @StopAmdGpio, @RemoveAmdGpio, @RefuseAmdGpio, nil);
 end;
 
 end.

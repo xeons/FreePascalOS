@@ -22,8 +22,8 @@
   A GPIO controller driver (Drivers.AmdGpio, Drivers.IntelGpio) registers its controller
   with routines to connect a pin's interrupt (triggered and polarized as
   the device's GpioInt says, debounced, a handler called at interrupt
-  time), to mask and unmask it and to read the pin. A device driver asks
-  for the interrupt of one of its GpioInt resources
+  time), to disconnect it, to mask and unmask it and to read the pin. A
+  device driver asks for the interrupt of one of its GpioInt resources
   (ConnectGpioInterrupt): the resource's controller path is looked up
   (Io.PlatformConnections) and the controller registered for that
   platform device connects the pin.
@@ -32,6 +32,18 @@
   it: the controller masks it before the handler runs, the handler hands
   the work to a thread, and the thread unmasks it (UnmaskGpioLine) once
   the device let go (GpioLineIsAsserted false).
+
+  Each connected line is its consumer's (docs/architecture/stop-and-start.md):
+  recorded here with the device and the ledger owner that connected it,
+  a handler entry in the resource ledger (so a removal that forgot to
+  disconnect shows it), and the consumer's interrupt link to the
+  controller's node marked in use (Io.DeviceManager.MarkDeviceLinkInUse),
+  so a stop of the controller stops the consumer first, as Linux's
+  gpiochip_remove comes after its consumers let their lines go. The
+  consumer disconnects its line (DisconnectGpioInterrupt: the pin
+  masked and its interrupt disabled, its handler forgotten once no
+  interrupt is running it). A controller unregisters only with no line
+  connected (UnregisterGpioController).
 }
 unit Io.GpioControllers;
 
@@ -45,6 +57,7 @@ uses
 
 const
   MaximumGpioControllers = 4;
+  MaximumGpioLines = 32;
 
 type
   { Called at interrupt time: no waiting, no allocation. }
@@ -54,6 +67,9 @@ type
 
   TGpioConnectRoutine = function(Controller: PGpioController; Pin: LongWord;
     constref Connection: TAcpiGpioConnection; Handler: TGpioInterruptHandler; Context: Pointer): Boolean;
+  { The pin masked, its interrupt disabled and its handler forgotten;
+    returns once no interrupt of the controller's runs the handler. }
+  TGpioDisconnectRoutine = procedure(Controller: PGpioController; Pin: LongWord);
   TGpioMaskRoutine = procedure(Controller: PGpioController; Pin: LongWord; Masked: Boolean);
   TGpioReadRoutine = function(Controller: PGpioController; Pin: LongWord): Boolean;
 
@@ -62,6 +78,7 @@ type
     Device: PPlatformDevice;
     PinCount: LongWord;
     Connect: TGpioConnectRoutine;
+    Disconnect: TGpioDisconnectRoutine;
     SetMasked: TGpioMaskRoutine;
     ReadPin: TGpioReadRoutine;
     { The driver's own. }
@@ -77,13 +94,25 @@ type
   end;
 
 procedure RegisterGpioController(Controller: PGpioController);
+{ Takes the controller off the list (its driver stops); False, and it
+  stays, while a line of it is connected. }
+function UnregisterGpioController(Controller: PGpioController): Boolean;
+{ How many lines of Controller are connected. }
+function GpioControllerLineCount(Controller: PGpioController): Integer;
+{ Why Controller cannot stop now, nil if it can: a line connected by a
+  device with no device node, which no stop plan can stop first. }
+function GpioControllerStopRefusal(Controller: PGpioController): PChar;
 { The controller registered for Device's GpioInt Source, or nil. }
 function FindGpioController(Device: PPlatformDevice; Source: PChar): PGpioController;
 { Connects the interrupt of Device's GpioIndex-th GPIO resource (counting
   interrupts only) to Handler; False (Line.Controller nil) if it has no
-  such resource, its controller has no driver or the pin is refused. }
+  such resource, its controller has no driver or the pin is refused.
+  The line is the current ledger owner's. Passive level. }
 function ConnectGpioInterrupt(Device: PPlatformDevice; GpioIndex: Integer; Handler: TGpioInterruptHandler;
   Context: Pointer; out Line: TGpioLine): Boolean;
+{ Gives a connected line back (Line.Controller nil after; nothing for
+  a line not connected). Passive level. }
+procedure DisconnectGpioInterrupt(var Line: TGpioLine);
 procedure MaskGpioLine(constref Line: TGpioLine);
 procedure UnmaskGpioLine(constref Line: TGpioLine);
 { The device holds the line at its active level. }
@@ -94,20 +123,109 @@ function GpioInterruptResource(Device: PPlatformDevice; GpioIndex: Integer): PAc
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Memory,
+  Runtime.Text,
+  Io.TextBuffers,
+  Kernel.Mutex,
+  Kernel.LedgerOwners,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.ResourceLedger,
   Io.PlatformConnections;
+
+type
+  TConnectedLine = record
+    Controller: PGpioController;
+    Pin: LongWord;
+    Consumer: PPlatformDevice;
+    Owner: LongWord;
+  end;
 
 var
   Controllers: array[0..MaximumGpioControllers - 1] of PGpioController;
   ControllerCount: Integer;
+  Lines: array[0..MaximumGpioLines - 1] of TConnectedLine;
+  LinesLock: TMutex;
+  LinesLockReady: Boolean;
+  RefusalText: array[0..95] of Char;
+
+procedure EnsureLock;
+begin
+  if not LinesLockReady then
+  begin
+    InitializeMutex(LinesLock);
+    LinesLockReady := True;
+  end;
+end;
 
 procedure RegisterGpioController(Controller: PGpioController);
+var
+  Index: Integer;
 begin
+  EnsureLock;
+  for Index := 0 to ControllerCount - 1 do
+    if Controllers[Index] = Controller then
+      Exit;
   if ControllerCount < MaximumGpioControllers then
   begin
     Controllers[ControllerCount] := Controller;
     Inc(ControllerCount);
   end;
+end;
+
+function GpioControllerLineCount(Controller: PGpioController): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to High(Lines) do
+    if Lines[Index].Controller = Controller then
+      Inc(Result);
+end;
+
+function UnregisterGpioController(Controller: PGpioController): Boolean;
+var
+  Index: Integer;
+  Found: Integer;
+begin
+  EnsureLock;
+  AcquireMutex(LinesLock);
+  Result := GpioControllerLineCount(Controller) = 0;
+  if Result then
+  begin
+    Found := -1;
+    for Index := 0 to ControllerCount - 1 do
+      if Controllers[Index] = Controller then
+        Found := Index;
+    if Found >= 0 then
+    begin
+      for Index := Found to ControllerCount - 2 do
+        Controllers[Index] := Controllers[Index + 1];
+      Dec(ControllerCount);
+      Controllers[ControllerCount] := nil;
+    end;
+  end;
+  ReleaseMutex(LinesLock);
+end;
+
+function GpioControllerStopRefusal(Controller: PGpioController): PChar;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  EnsureLock;
+  AcquireMutex(LinesLock);
+  for Index := 0 to High(Lines) do
+    if (Lines[Index].Controller = Controller) and (Lines[Index].Consumer^.DeviceNode = nil) then
+    begin
+      CopyText(@RefusalText[0], 'a line of it is connected by ', SizeOf(RefusalText));
+      AppendText(@RefusalText[0], SizeOf(RefusalText), @Lines[Index].Consumer^.Path[0]);
+      AppendText(@RefusalText[0], SizeOf(RefusalText), ', which has no device node to stop first');
+      Result := @RefusalText[0];
+      Break;
+    end;
+  ReleaseMutex(LinesLock);
 end;
 
 function FindGpioController(Device: PPlatformDevice; Source: PChar): PGpioController;
@@ -140,27 +258,109 @@ begin
   Result := nil;
 end;
 
+{ The ledger's key of a line: a controller's place and the pin. }
+function LineKey(Controller: PGpioController; Pin: LongWord): QWord;
+begin
+  Result := (QWord($6770) shl 48) or (QWord(PtrUInt(Controller) and $FFFFFFFFFF) shl 8) xor Pin;
+end;
+
+function FindLine(Controller: PGpioController; Pin: LongWord): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Lines) do
+    if (Lines[Index].Controller = Controller) and (Lines[Index].Pin = Pin) then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ The consumer's interrupt link to the controller's node. }
+procedure NoteLinkUse(Consumer: PPlatformDevice; Controller: PGpioController; InUse: Boolean);
+begin
+  if (Consumer^.DeviceNode <> nil) and (Controller^.Device <> nil) and (Controller^.Device^.DeviceNode <> nil) then
+    MarkDeviceLinkInUse(PDeviceNode(Consumer^.DeviceNode), PDeviceNode(Controller^.Device^.DeviceNode),
+      DeviceLinkInterrupt, InUse);
+end;
+
 function ConnectGpioInterrupt(Device: PPlatformDevice; GpioIndex: Integer; Handler: TGpioInterruptHandler;
   Context: Pointer; out Line: TGpioLine): Boolean;
 var
   Connection: PAcpiGpioConnection;
   Controller: PGpioController;
+  Slot: Integer;
+  Name: array[0..DeviceLedgerTextLength - 1] of Char;
 begin
   ZeroMemory(@Line, SizeOf(Line));
   Result := False;
+  EnsureLock;
   Connection := GpioInterruptResource(Device, GpioIndex);
   if Connection = nil then
     Exit;
+  AcquireMutex(LinesLock);
   Controller := FindGpioController(Device, @Connection^.Source[0]);
-  if (Controller = nil) or (Connection^.Pins[0] >= Controller^.PinCount) then
+  Slot := FindLine(nil, 0);
+  if (Controller = nil) or (Connection^.Pins[0] >= Controller^.PinCount) or (Slot < 0) or
+     (FindLine(Controller, Connection^.Pins[0]) >= 0) or
+     not Controller^.Connect(Controller, Connection^.Pins[0], Connection^, Handler, Context) then
+  begin
+    ReleaseMutex(LinesLock);
     Exit;
-  if not Controller^.Connect(Controller, Connection^.Pins[0], Connection^, Handler, Context) then
-    Exit;
+  end;
+  Lines[Slot].Controller := Controller;
+  Lines[Slot].Pin := Connection^.Pins[0];
+  Lines[Slot].Consumer := Device;
+  Lines[Slot].Owner := CurrentLedgerOwner;
+  ReleaseMutex(LinesLock);
+  CopyText(@Name[0], Controller^.Name, SizeOf(Name));
+  AppendText(@Name[0], SizeOf(Name), ' pin');
+  LedgerTake(DeviceLedgerHandler, LineKey(Controller, Connection^.Pins[0]), 0, @Name[0]);
+  NoteLinkUse(Device, Controller, True);
   Line.Controller := Controller;
   Line.Pin := Connection^.Pins[0];
   Line.ActiveLow := Connection^.Polarity = GpioActiveLow;
   Line.LevelTriggered := Connection^.LevelTriggered;
   Result := True;
+end;
+
+function GpioLinesOfConsumer(Consumer: PPlatformDevice; Controller: PGpioController): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to High(Lines) do
+    if (Lines[Index].Consumer = Consumer) and (Lines[Index].Controller = Controller) then
+      Inc(Result);
+end;
+
+procedure DisconnectGpioInterrupt(var Line: TGpioLine);
+var
+  Slot: Integer;
+  Consumer: PPlatformDevice;
+  Controller: PGpioController;
+begin
+  Controller := Line.Controller;
+  if Controller = nil then
+    Exit;
+  EnsureLock;
+  AcquireMutex(LinesLock);
+  Slot := FindLine(Controller, Line.Pin);
+  Consumer := nil;
+  if Slot >= 0 then
+  begin
+    Consumer := Lines[Slot].Consumer;
+    if Assigned(Controller^.Disconnect) then
+      Controller^.Disconnect(Controller, Line.Pin);
+    ZeroMemory(@Lines[Slot], SizeOf(Lines[Slot]));
+  end;
+  ReleaseMutex(LinesLock);
+  if Slot >= 0 then
+  begin
+    LedgerGive(DeviceLedgerHandler, LineKey(Controller, Line.Pin));
+    { Another line of the same consumer may still come through it. }
+    if GpioLinesOfConsumer(Consumer, Controller) = 0 then
+      NoteLinkUse(Consumer, Controller, False);
+  end;
+  Line.Controller := nil;
 end;
 
 procedure MaskGpioLine(constref Line: TGpioLine);

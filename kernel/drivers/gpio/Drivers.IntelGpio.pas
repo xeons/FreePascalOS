@@ -47,6 +47,15 @@
   as Linux unmasks); a pending pad nobody connected is disabled and
   counted. The connected lines' handlers run after the lock is let go.
 
+  Stopping (docs/architecture/stop-and-start.md): the devices whose
+  lines come through it stop first; a line given back has its enable
+  bit cleared and its status with it (Linux's intel_gpio_irq_mask) once
+  no interrupt runs its handler. The stop takes the controller off the
+  list (only with no line connected) and disconnects its interrupt; the
+  removal unmaps the communities and frees the record. The pads stay
+  as they are; started again, it is probed as at boot (every group's
+  interrupts quieted).
+
   Behaviour after Linux's pinctrl-intel (read for how the hardware
   behaves, not translated).
 }
@@ -74,6 +83,7 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Arch.TrapFrame,
   Memory.KernelHeap,
+  Memory.DeviceMapping,
   Firmware.AcpiConnections,
   Io.PlatformDevices,
   Io.GpioControllers,
@@ -106,6 +116,9 @@ type
     Interrupts: QWord;
     { Pads that interrupted with nobody connected: disabled. }
     StrayPads: QWord;
+    { The interrupt handler is running lines' handlers (outside the
+      lock): a disconnect waits for it. }
+    Calling: Int64;
   end;
 
 function ReadCommunity(Gpio: PIntelGpio; Community: Integer; Offset: LongWord): LongWord;
@@ -208,10 +221,14 @@ begin
     for Group := Entry^.FirstGroup to Entry^.FirstGroup + Entry^.GroupCount - 1 do
       TakePendingGroup(Gpio, Community, Group, Ready, ReadyCount);
   end;
+  if ReadyCount > 0 then
+    AtomicIncrement(Gpio^.Calling);
   UnlockGpio(Gpio, WereEnabled);
   { Outside the lock: a handler may mask or unmask lines. }
   for Index := 0 to ReadyCount - 1 do
     Gpio^.Lines[Ready[Index]].Handler(Gpio^.Lines[Ready[Index]].Context);
+  if ReadyCount > 0 then
+    AtomicDecrement(Gpio^.Calling);
 end;
 
 { --- The controller's routines ------------------------------------------------------ }
@@ -283,6 +300,39 @@ begin
   UnlockGpio(Gpio, WereEnabled);
   ReportPadConnection(Gpio^.Soc, Location, Before, After, Connection, Outcome, Gpio^.InterruptConnected);
   Result := Outcome in [PadConnected, PadLockedOtherwise];
+end;
+
+procedure DisconnectIntelPad(Controller: PGpioController; Pin: LongWord);
+const
+  DrainSpins = 100000;
+var
+  Gpio: PIntelGpio;
+  Location: TIntelPadLocation;
+  Enabled: LongWord;
+  WereEnabled: Boolean;
+  Spins: LongWord;
+begin
+  Gpio := PIntelGpio(Controller^.Context);
+  if Pin >= MaximumGpioNumbers then
+    Exit;
+  WereEnabled := LockGpio(Gpio);
+  if LocateIntelGpio(Gpio^.Soc, Pin, Location) then
+  begin
+    Enabled := ReadCommunity(Gpio, Location.Community, Location.InterruptEnableOffset);
+    WriteCommunity(Gpio, Location.Community, Location.InterruptEnableOffset,
+      Enabled and not GroupBit(Location.BitInGroup));
+    WriteCommunity(Gpio, Location.Community, Location.InterruptStatusOffset, GroupBit(Location.BitInGroup));
+  end;
+  Gpio^.Lines[Pin].Handler := nil;
+  UnlockGpio(Gpio, WereEnabled);
+  { A handler taken before the lock may still be running elsewhere. }
+  Spins := 0;
+  while (AtomicFetchAndAdd(Gpio^.Calling, 0) <> 0) and (Spins < DrainSpins) do
+  begin
+    CpuRelax;
+    Inc(Spins);
+  end;
+  Gpio^.Lines[Pin].Context := nil;
 end;
 
 procedure SetIntelPadMasked(Controller: PGpioController; Pin: LongWord; Masked: Boolean);
@@ -380,6 +430,18 @@ begin
   end;
 end;
 
+procedure UnmapCommunities(Gpio: PIntelGpio);
+var
+  Community: Integer;
+begin
+  for Community := 0 to High(Gpio^.Communities) do
+    if Gpio^.Communities[Community].Registers <> nil then
+    begin
+      UnmapDeviceMemory(Gpio^.Communities[Community].Registers, Gpio^.Communities[Community].Length);
+      Gpio^.Communities[Community].Registers := nil;
+    end;
+end;
+
 function ProbeIntelGpio(Device: PPlatformDevice): Boolean;
 var
   Gpio: PIntelGpio;
@@ -402,6 +464,7 @@ begin
   if not MapCommunities(Device, Gpio, Community) then
   begin
     ReportControllerUnusable(Device, Gpio^.Soc, 'not mapped, or its registers read all ones: community', Community);
+    UnmapCommunities(Gpio);
     FreeKernelMemory(Gpio);
     Exit;
   end;
@@ -414,14 +477,64 @@ begin
   if Gpio^.Controller.PinCount > MaximumGpioNumbers then
     Gpio^.Controller.PinCount := MaximumGpioNumbers;
   Gpio^.Controller.Connect := @ConnectIntelPad;
+  Gpio^.Controller.Disconnect := @DisconnectIntelPad;
   Gpio^.Controller.SetMasked := @SetIntelPadMasked;
   Gpio^.Controller.ReadPin := @ReadIntelPad;
   Gpio^.Controller.Context := Gpio;
   if Device^.Resources.InterruptCount > 0 then
     Gpio^.InterruptConnected := ConnectPlatformInterrupt(Device, 0, @HandleIntelGpioInterrupt, Gpio);
   RegisterGpioController(@Gpio^.Controller);
+  if Device^.DeviceNode <> nil then
+    PDeviceNode(Device^.DeviceNode)^.DriverContext := Gpio;
   ReportIntelController(Device, Gpio^.Soc, Gpio^.Communities, Gpio^.InterruptConnected);
   Result := True;
+end;
+
+{ --- Stopping ----------------------------------------------------------------- }
+
+function GpioOfNode(Node: PDeviceNode): PIntelGpio;
+begin
+  Result := nil;
+  if Node <> nil then
+    Result := PIntelGpio(Node^.DriverContext);
+end;
+
+function RefuseIntelGpio(Device: PPlatformDevice): PChar;
+var
+  Gpio: PIntelGpio;
+begin
+  Result := nil;
+  Gpio := GpioOfNode(PDeviceNode(Device^.DeviceNode));
+  if Gpio <> nil then
+    Result := GpioControllerStopRefusal(@Gpio^.Controller);
+end;
+
+function StopIntelGpio(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Gpio: PIntelGpio;
+begin
+  Gpio := GpioOfNode(Node);
+  if Gpio = nil then
+    Exit(True);
+  { The consumers stopped first and gave their lines back. }
+  if not UnregisterGpioController(@Gpio^.Controller) then
+    Exit(False);
+  if Gpio^.InterruptConnected then
+    DisconnectPlatformInterrupt(Device, 0, @HandleIntelGpioInterrupt, Gpio);
+  Gpio^.InterruptConnected := False;
+  Result := True;
+end;
+
+procedure RemoveIntelGpio(Device: PPlatformDevice; Node: PDeviceNode);
+var
+  Gpio: PIntelGpio;
+begin
+  Gpio := GpioOfNode(Node);
+  if Gpio = nil then
+    Exit;
+  Node^.DriverContext := nil;
+  UnmapCommunities(Gpio);
+  FreeKernelMemory(Gpio);
 end;
 
 const
@@ -432,8 +545,7 @@ procedure RegisterIntelGpioDriver;
 begin
   RegisterAcpiPlatformDriver(IntelGpioDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
   { docs/architecture/stop-and-start.md }
-  SetAcpiPlatformDriverStop(IntelGpioDriver, nil, nil, nil, 'its driver cannot stop: other devices'' interrupts ' +
-    '(the touchpad''s, the I2C HID devices'') come through its pins and cannot be given back');
+  SetAcpiPlatformDriverStop(IntelGpioDriver, @StopIntelGpio, @RemoveIntelGpio, @RefuseIntelGpio, nil);
 end;
 
 end.
