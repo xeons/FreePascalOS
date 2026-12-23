@@ -45,6 +45,15 @@
     Power.BoardClocks and the drivers ask it for).
 
   All need nothing beyond the device manager (DeviceServicePlatform).
+
+  Stopping (docs/architecture/stop-and-start.md): the buses, fixed
+  clocks and the PCIe host's resets and MSI controllers stop (nothing of
+  their own: their children and consumers, brcm-pcie by its "resets"
+  and "msi-parent", stop first). The others are boot-set suppliers and
+  refuse: the GIC, the generic timer, PSCI and the PL031 are the HAL's
+  from boot to shutdown; pci-host-generic's functions were enumerated by
+  Io.Pci at boot and nothing scans an ECAM host again; the firmware's
+  interface and clocks are asked by the kernel at any time.
 }
 unit Drivers.DeviceTreePlatform;
 
@@ -188,7 +197,6 @@ end;
 const
   { docs/architecture/stop-and-start.md }
   KernelPartRefusal = 'the kernel''s own (the HAL runs it from boot to shutdown)';
-  HostPartRefusal = 'run for the PCIe host by its driver, which cannot stop';
   FirmwarePartRefusal = 'the firmware''s interface: the kernel asks it at any time, from no node that could be ' +
     'stopped first';
 
@@ -197,7 +205,7 @@ begin
   FillCompatibleMatches(Matches[Part], Ids);
   RegisterDeviceTreeDriver(Descriptions[Part], PartNames[Part], @Matches[Part][0], DeviceServicePlatform, Start);
   case Part of
-    PartBus, PartFixedClock:
+    PartBus, PartFixedClock, PartResets, PartRescal, PartMip:
       begin
         Descriptions[Part].StopDevice := @StopNothing;
         Descriptions[Part].RemoveDevice := @RemoveNothing;
@@ -205,10 +213,8 @@ begin
     PartGic, PartTimer, PartPsci, PartRtc:
       Descriptions[Part].StopRefusal := KernelPartRefusal;
     PartEcamHost:
-      Descriptions[Part].StopRefusal := 'the ECAM host bridge Io.Pci enumerated at boot: its functions are not ' +
-        'removed with it';
-    PartResets, PartRescal, PartMip:
-      Descriptions[Part].StopRefusal := HostPartRefusal;
+      Descriptions[Part].StopRefusal := 'the ECAM host bridge Io.Pci enumerated at boot: nothing scans it again ' +
+        'for a start';
   else
     Descriptions[Part].StopRefusal := FirmwarePartRefusal;
   end;
