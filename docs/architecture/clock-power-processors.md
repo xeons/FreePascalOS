@@ -504,7 +504,9 @@ cycle count, element 8; `_BIF` has none, and a firmware that leaves it
 unknown on the one ACPI battery gets the Framework embedded controller's
 count; `BatteryValueUnknown` otherwise); `_OSC`/`_PDC`, `_CST`, `_PSS` as above;
 the wake devices (see Suspend to RAM). It then waits for what the
-firmware's notifications bring:
+firmware's notifications bring (with no battery only for them: a wait
+worked out from the last battery reading, never made, kept a processor
+busy on every machine without one):
 - **Processor hotplug.** A Notify 0 or 1 on a processor object (QEMU's
   `device_add` of a processor: its GPE, `\_SB.CPUS.CSCN`, the Notify):
   `_STA` says present and enabled, `_MAT` gives its local APIC or

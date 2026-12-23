@@ -570,7 +570,14 @@ begin
   WriteAcpiPowerSummary;
   while True do
   begin
-    Wait := BatteryWaitMilliseconds(LastReadAt, UptimeMilliseconds);
+    { Without a battery there is nothing to poll: only work wakes the
+      thread. (The time since the last reading, never read again, would
+      otherwise be past the poll for ever, and the thread would spin a
+      processor on every machine without one.) }
+    if BatteryTotal = 0 then
+      Wait := InfiniteTimeout
+    else
+      Wait := BatteryWaitMilliseconds(LastReadAt, UptimeMilliseconds);
     if Wait > 0 then
       WaitForEventWithOptions(WorkArrived, Wait, False);
     DoPendingWork;

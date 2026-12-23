@@ -25,7 +25,8 @@
   over what is behind it, its frame, its surface, its outline, and its
   rounded corners mixed with what is behind: Server.WindowShadows,
   Server.WindowCorners), all clipped to the damage, so what lies under a
-  window is covered by it. Only when every screen's back buffer is
+  window is covered by it, and each only where no opaque window above
+  hides it (DivideDamage): nothing is drawn only to be covered. Only when every screen's back buffer is
   complete do the damaged parts go to the screens, each in one pass
   (Server.Presentation): the screen never shows a stage of composing.
   A window's surface is read as it is; programs show a surface of a
@@ -76,6 +77,8 @@ procedure Compose;
 implementation
 
 uses
+  Abi.SystemCalls,
+  Sys.Kernel,
   Windowing.Theme,
   Drawing.Canvas,
   Drawing.Surfaces,
@@ -83,12 +86,14 @@ uses
   Server.Screen,
   Server.Frames,
   Server.Presentation,
+  Server.FrameStatistics,
   Server.DragFeedback,
   Server.Peek,
   Server.ScreenLock,
   Server.WindowShapes,
   Server.WindowShadows,
-  Server.WindowCorners;
+  Server.WindowCorners,
+  Server.SurfaceScaling;
 
 var
   Damage: TRegion;
@@ -121,6 +126,35 @@ begin
   MarkForPresenting(Region);
 end;
 
+{ Whether Canvas's clip reaches what lies around the window's client
+  area, and with Corners also the squares of the frame's corners (where
+  the outline's arcs pass over the client area's corners). A program
+  drawing every frame (a game in a window) damages its client area
+  alone, and its frame need not be drawn again for that: drawing it
+  costs however little of it is clipped in (its title, its buttons). }
+function ClipReachesFrame(const Canvas: TCanvas; Window: TServerWindow; Corners: Boolean): Boolean;
+var
+  Frame: TRectangle;
+  Corner: LongInt;
+  Reached: TRegion;
+begin
+  Frame := FrameRectangle(Window);
+  SetRegionToRectangle(Reached, Frame);
+  SubtractRectangleFromRegion(Reached, ClientRectangle(Window));
+  if Corners then
+  begin
+    { Past the radius by the outline's width, at least a border's. }
+    Corner := WindowCornerRadius(Window) + WindowMetric(Window, Theme.BorderWidth) + 2;
+    AddRectangleToRegion(Reached, MakeRectangle(Frame.Left, Frame.Top, Corner, Corner));
+    AddRectangleToRegion(Reached, MakeRectangle(Frame.Right - Corner, Frame.Top, Corner, Corner));
+    AddRectangleToRegion(Reached, MakeRectangle(Frame.Left, Frame.Bottom - Corner, Corner, Corner));
+    AddRectangleToRegion(Reached, MakeRectangle(Frame.Right - Corner, Frame.Bottom - Corner, Corner, Corner));
+  end;
+  OffsetRegion(Reached, Canvas.OriginX, Canvas.OriginY);
+  IntersectRegions(Reached, Canvas.Clip);
+  Result := not RegionIsEmpty(Reached);
+end;
+
 { A window's shadow, frame and surface on Canvas. }
 procedure DrawWindowParts(const Canvas: TCanvas; Window: TServerWindow);
 var
@@ -128,12 +162,10 @@ var
 begin
   DrawWindowShadow(Canvas, Window);
   KeepWindowCorners(Canvas, Window, Corners);
-  if IsFramed(Window) then
+  if IsFramed(Window) and ClipReachesFrame(Canvas, Window, False) then
     DrawFrame(Canvas, Window, Window = ActiveWindow);
-  if Window.Surface.Pixels <> nil then
-    DrawSurface(Canvas, Window.Surface, MakeRectangle(0, 0, Window.Surface.Width, Window.Surface.Height),
-      Window.ClientLeft, Window.ClientTop, HasSurfaceAlpha(Window), 255);
-  if IsFramed(Window) then
+  DrawClientArea(Canvas, Window);
+  if IsFramed(Window) and ClipReachesFrame(Canvas, Window, True) then
     DrawFrameOutline(Canvas, Window, Window = ActiveWindow);
   BlendWindowCorners(Canvas, Corners);
 end;
@@ -181,26 +213,80 @@ begin
   FreeSurface(Apart);
 end;
 
+{ Adds to Covered what Window hides of everything below it as it is
+  drawn now (desktop pixels): its frame less the corners cut round, if it
+  is shown, opaque (no opacity of its own, no shape, a surface without
+  alpha) and drawn here (on this virtual desktop, not hidden by the
+  screen lock). }
+procedure AddOpaqueCover(Window: TServerWindow; var Covered: TRegion);
+var
+  Opaque: TRegion;
+begin
+  if not Window.Visible or not WindowUsable(Window) or (Window.Surface.Pixels = nil) or HasSurfaceAlpha(Window) then
+    Exit;
+  OpaqueRegionOf(Window, FrameRectangle(Window), Opaque);
+  AddRegionToRegion(Covered, Opaque);
+end;
+
+{ What of ScreenDamage each window has to draw (Clips, by its place in
+  the stacking order) and what the desktop's background has to fill
+  (Background): what no opaque window above covers. Nothing is drawn
+  that a window above hides anyway, so a full screen game's frame costs
+  the copy of its own surface rather than the background, the desktop
+  and every window under it too. While a peek draws the windows its own
+  way (outlines, one window whole) every window and the background get
+  the whole damage, as before. }
+procedure DivideDamage(const ScreenDamage: TRegion; var Clips: array of TRegion; out Background: TRegion);
+var
+  Index: LongInt;
+  Covered: TRegion;
+begin
+  ClearRegion(Covered);
+  for Index := WindowCount - 1 downto 0 do
+  begin
+    CopyRegion(ScreenDamage, Clips[Index]);
+    if PeekActive then
+      Continue;
+    if not RegionIsEmpty(Covered) then
+      SubtractRegionFromRegion(Clips[Index], Covered);
+    AddOpaqueCover(Windows[Index], Covered);
+  end;
+  CopyRegion(ScreenDamage, Background);
+  if not RegionIsEmpty(Covered) then
+    SubtractRegionFromRegion(Background, Covered);
+end;
+
 procedure ComposeScreen(Screen: PScreen);
 var
   Canvas: TCanvas;
   Index: LongInt;
   Window: TServerWindow;
   ScreenDamage: TRegion;
+  Clips: array of TRegion;
+  Background: TRegion;
 begin
   CopyRegion(Damage, ScreenDamage);
   IntersectRegionWithRectangle(ScreenDamage, Screen^.Bounds);
   if RegionIsEmpty(ScreenDamage) then
     Exit;
+  Clips := nil;
+  SetLength(Clips, WindowCount);
+  DivideDamage(ScreenDamage, Clips, Background);
   BeginCanvas(Canvas, Screen^.BackBuffer);
   SetCanvasOrigin(Canvas, -Screen^.Bounds.Left, -Screen^.Bounds.Top);
-  SetCanvasClip(Canvas, ScreenDamage);
-  if ScreenLocked then
-    FillRectangle(Canvas, Screen^.Bounds, Theme.LockedBackground)
-  else
-    FillRectangle(Canvas, Screen^.Bounds, Theme.Desktop);
+  if not RegionIsEmpty(Background) then
+  begin
+    SetCanvasClip(Canvas, Background);
+    if ScreenLocked then
+      FillRectangle(Canvas, Screen^.Bounds, Theme.LockedBackground)
+    else
+      FillRectangle(Canvas, Screen^.Bounds, Theme.Desktop);
+  end;
   for Index := 0 to WindowCount - 1 do
   begin
+    if RegionIsEmpty(Clips[Index]) then
+      Continue;
+    SetCanvasClip(Canvas, Clips[Index]);
     Window := Windows[Index];
     { A peek draws the windows its way (Server.Peek). }
     if DrawPeekedWindow(Canvas, Window) then
@@ -209,6 +295,7 @@ begin
       Continue;
     ComposeWindow(Canvas, Window);
   end;
+  SetCanvasClip(Canvas, ScreenDamage);
   if OutlineVisible then
   begin
     DrawRectangleOutline(Canvas, Outline, Theme.DragOutlineDark);
@@ -220,11 +307,14 @@ end;
 procedure Compose;
 var
   Index: LongInt;
+  Started: Int64;
 begin
   if not RegionIsEmpty(Damage) then
   begin
+    Started := KernelGetTime(TimeUptimeNanoseconds);
     for Index := 0 to ScreenCount - 1 do
       ComposeScreen(@Screens[Index]);
+    NoteCompose(KernelGetTime(TimeUptimeNanoseconds) - Started);
     MarkForPresenting(Damage);
     ClearRegion(Damage);
   end;

@@ -223,6 +223,25 @@ program's full queue is not dropped: the newest is kept and sent again
 every 4 ms until it fits (`Server.SurfaceReleases`). Programs on a single surface (the C header's calls,
 `wintest`) are served as before: their `Value` is 0.
 
+**Scaled surfaces** (`RequestSetSurfaceScaling`, `Server.SurfaceScaling`;
+`fpos_window_set_surface_scaling` in the C header). A program whose
+picture is small - an emulator's frame of 320x224, a game drawn at a low
+resolution - puts it at the top left of its surface as it is and says
+its size, the rectangle of the client area it is to fill (surface
+pixels), nearest or smooth, and the colour of the rest; the server
+stretches it as it composes, only what the damage and the windows above
+let through. Nearest takes the picture's pixel under each pixel's centre
+and copies a line that takes the same picture line as the one above;
+smooth (bilinear, 8 bits of weight, two channels to a 32-bit word)
+scales each picture line across once and mixes the window's lines from
+two of them. The picture's alpha is not used; a damage request's
+rectangle (picture pixels) damages what it is stretched over, a pixel's
+neighbours included. It holds for the surfaces given later; a size of 0
+shows the surface as it is again. Thumbnails are made from the picture.
+RetroArch's `freepascalos` video driver (retroarch.md) uses it: without
+it a software core's frame went through OpenGL on llvmpipe, which filled
+the whole window before the server copied it again.
+
 The server keeps the windows in stacking order, in three layers:
 desktop windows (`WindowDesktop`, the shell's) at the bottom, then
 ordinary windows, then topmost ones (the taskbar, pop-ups); raising a
@@ -238,7 +257,15 @@ windows; all sizes from the theme's metrics in logical units,
 `Server.Theme`), and composes in a
 back buffer: what needs drawing again is collected as a region (a window
 moved, a program drew), and only that is drawn, the desktop and the
-windows from the bottom up, clipped to it (`Server.Composer`). Only
+windows from the bottom up, clipped to it (`Server.Composer`), each
+only where no opaque window above hides it (the damage is divided from
+the top down: a window's opaque part, its shape and corners counted, is
+taken from what the ones below get), and a window's frame and rounded
+outline are drawn only when the clip reaches them, the outline
+rasterized in its corners and edges rather than over the whole window:
+a full screen game no longer has the desktop and the windows under it
+drawn every frame (2560x1600 under KVM: 3.7 ms to 1.5 ms a frame), nor a
+windowed one its frame. Only
 when every back buffer is complete does anything go to the screens
 (`Server.Presentation`): what changed since the last frame - the damage,
 the pixels a window move copied, the pointer's old and new places - is
@@ -496,12 +523,14 @@ Not to its output: a line every ten seconds would land in the middle of
 whatever a terminal shows. `displayserver --statistics` prints them as
 well, for tests that read them there (`make presentation-test`):
 
-    displayserver: 10 s: 58 frames/s, present 310 us average, 4200 us
-      slowest, 9000 pixels a frame; loop 92% waiting, longest turn 6 ms
+    displayserver: 10 s: 58 frames/s, compose 150 us average, present
+      310 us average, 4200 us slowest, 9000 pixels a frame; loop 92%
+      waiting, longest turn 6 ms
     displayserver: pointer 10 s: 120 touchpad frames/s, 0 mouse
       motions/s, 118 moves/s; input to screen 4 ms last, 9 ms worst
 
-Frames are turns of the main loop that wrote a framebuffer; a present
+Frames are turns of the main loop that wrote a framebuffer; composing
+is drawing the damage into the back buffer; a present
 pass's time is the copy to the framebuffer (video memory written slowly
 shows here, as a large pass does); the loop's waiting share and its
 longest turn (the work between two waits: input, programs' requests,

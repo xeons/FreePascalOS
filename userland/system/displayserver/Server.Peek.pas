@@ -63,7 +63,8 @@ uses
   Server.Composer,
   Server.Frames,
   Server.Shell,
-  Server.ScreenLock;
+  Server.ScreenLock,
+  Server.SurfaceScaling;
 
 var
   Peeking: Boolean;
@@ -116,9 +117,7 @@ procedure DrawWhole(const Canvas: TCanvas; Window: TServerWindow);
 begin
   if IsFramed(Window) then
     DrawFrame(Canvas, Window, Window = ActiveWindow);
-  if Window.Surface.Pixels <> nil then
-    DrawSurface(Canvas, Window.Surface, MakeRectangle(0, 0, Window.Surface.Width, Window.Surface.Height),
-      Window.ClientLeft, Window.ClientTop, HasSurfaceAlpha(Window), 255);
+  DrawClientArea(Canvas, Window);
 end;
 
 function DrawPeekedWindow(const Canvas: TCanvas; Window: TServerWindow): Boolean;

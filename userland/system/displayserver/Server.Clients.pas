@@ -135,7 +135,8 @@ uses
   Server.WindowSettings,
   Server.DataFormats,
   Server.CustomPointers,
-  Server.Peek;
+  Server.Peek,
+  Server.SurfaceScaling;
 
 constructor TClient.Create(ClientChannel: Int64; ClientProcessId: QWord; ClientUserId: LongWord);
 begin
@@ -683,8 +684,8 @@ begin
     RequestDamage:
       begin
         ShowSurfaceOfPair(Client, Window, Message);
-        if Window.Visible and IntersectRectangles(MakeRectangle(Window.ClientLeft + Message.Left,
-           Window.ClientTop + Message.Top, Message.Width, Message.Height), ClientRectangle(Window), Changed) then
+        if Window.Visible and ShownPartOfSurface(Window, MakeRectangle(Message.Left, Message.Top, Message.Width,
+          Message.Height), Changed) then
           AddDamage(Changed);
       end;
     RequestActivate:
@@ -713,6 +714,10 @@ begin
       SetWindowSizeLimits(Window, Message.Left, Message.Top, Message.Width, Message.Height);
     RequestSetWindowOpacity:
       SetWindowOpacity(Window, Message.Value);
+    RequestSetSurfaceScaling:
+      SetSurfaceScaling(Window, Message.SurfaceWidth, Message.SurfaceHeight,
+        MakeRectangle(Message.Left, Message.Top, Message.Width, Message.Height), Message.Code,
+        LongWord(Message.Value));
   end;
 end;
 

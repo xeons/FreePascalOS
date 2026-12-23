@@ -52,7 +52,8 @@ uses
   Abi.SystemCalls,
   Sys.Objects,
   Drawing.Surfaces,
-  Server.WindowList;
+  Server.WindowList,
+  Server.SurfaceScaling;
 
 const
   { The largest side asked for: a screen's worth. }
@@ -136,6 +137,7 @@ var
   ByteCount: QWord;
   Section: Int64;
   Pixels: Pointer;
+  Picture: TSurface;
 begin
   if (Window = nil) or not MayListWindow(Client, Window) then
   begin
@@ -144,7 +146,9 @@ begin
     Exit;
   end;
   Reply := NewMessage(EventWindowThumbnail, Window.Id);
-  if (Window.Surface.Pixels = nil) or (MaximumWidth < 1) or (MaximumHeight < 1) then
+  { A scaled surface's picture is what the window shows. }
+  Picture := ShownPicture(Window);
+  if (Picture.Pixels = nil) or (MaximumWidth < 1) or (MaximumHeight < 1) then
   begin
     SendToClient(Client, Reply);
     Exit;
@@ -153,7 +157,7 @@ begin
     MaximumWidth := LargestSide;
   if MaximumHeight > LargestSide then
     MaximumHeight := LargestSide;
-  FitSize(Window.Surface.Width, Window.Surface.Height, MaximumWidth, MaximumHeight, Width, Height);
+  FitSize(Picture.Width, Picture.Height, MaximumWidth, MaximumHeight, Width, Height);
   ByteCount := QWord(Width) * QWord(Height) * 4;
   Section := CreateSection(ByteCount);
   if Section < 0 then
@@ -168,7 +172,7 @@ begin
     SendToClient(Client, Reply);
     Exit;
   end;
-  ShrinkInto(Window.Surface, PLongWord(Pixels), Width, Height);
+  ShrinkInto(Picture, PLongWord(Pixels), Width, Height);
   UnmapSection(Pixels);
   Reply.Width := Width;
   Reply.Height := Height;

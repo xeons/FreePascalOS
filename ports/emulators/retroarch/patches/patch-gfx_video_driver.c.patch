@@ -10,3 +10,13 @@
  #if defined(HAVE_WAYLAND)
     &gfx_ctx_wayland,
  #endif
+@@ -464,6 +467,9 @@
+ #ifdef HAVE_NETWORK_VIDEO
+    &video_network,
+ #endif
++#ifdef HAVE_FPOS
++   &video_fpos,
++#endif
+    &video_null,
+    NULL,
+ };

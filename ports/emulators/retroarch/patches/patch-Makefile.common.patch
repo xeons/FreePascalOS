@@ -1,6 +1,6 @@
 --- a/Makefile.common
 +++ b/Makefile.common
-@@ -186,6 +186,24 @@
+@@ -186,6 +186,25 @@
     HAVE_UNIX = 1
  endif
  
@@ -13,7 +13,8 @@
 +          gfx/common/fpos_common.o \
 +          input/drivers/fpos_input.o \
 +          input/drivers_joypad/fpos_joypad.o \
-+          audio/drivers/fpos_audio.o
++          audio/drivers/fpos_audio.o \
++          gfx/drivers/fpos_gfx.o
 +   ifeq ($(HAVE_EGL), 1)
 +      OBJ += gfx/drivers_context/fpos_ctx.o
 +   endif
