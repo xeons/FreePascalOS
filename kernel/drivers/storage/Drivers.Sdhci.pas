@@ -103,6 +103,7 @@ uses
   Drivers.Sdhci.Host,
   Drivers.Sdhci.Card,
   Drivers.Sdhci.Bcm2712,
+  Io.MemoryCards,
   Drivers.VideoCoreMailbox,
   Debug.Output,
   Io.DeviceMatching,
@@ -158,6 +159,10 @@ type
     WatcherEnded: TEvent;
     { The BCM2712's cfg block, set up for SD (put back on removal). }
     Bcm2712: TBcm2712SlotConfig;
+    { Its device node (PCI slots; nil for the platform's) and its card
+      host in the mmc classes (Io.MemoryCards). }
+    Node: PDeviceNode;
+    CardHost: PCardHost;
   end;
 
 var
@@ -311,6 +316,34 @@ begin
     Result := 1;
 end;
 
+{ The card in the mmc classes: the bus as it was set, then the card. }
+procedure PublishCard(Slot: PSdSlot; Disk: PSdDisk);
+var
+  Info: TMemoryCardInfo;
+  Clock: LongWord;
+  Width: LongWord;
+begin
+  ZeroMemory(@Info, SizeOf(Info));
+  Info.Rca := Disk^.Card.Rca;
+  CopyMemory(@Info.Cid[0], @Disk^.Card.Cid[0], SizeOf(Info.Cid));
+  CopyMemory(@Info.Csd[0], @Disk^.Card.Csd[0], SizeOf(Info.Csd));
+  CopyMemory(@Info.Scr[0], @Disk^.Card.Scr[0], SizeOf(Info.Scr));
+  Info.BlockCount := Disk^.Card.BlockCount;
+  Info.HighCapacity := Disk^.Card.HighCapacity;
+  Info.FourBitBus := Disk^.Card.FourBitBus;
+  Info.HighSpeed := Disk^.Card.HighSpeed;
+  if Disk^.Card.HighSpeed then
+    Clock := 50000000
+  else
+    Clock := 25000000;
+  if Disk^.Card.FourBitBus then
+    Width := 4
+  else
+    Width := 1;
+  SetCardHostBus(Slot^.CardHost, Clock, Width, Disk^.Card.HighSpeed);
+  RegisterMemoryCard(Slot^.CardHost, Info);
+end;
+
 { Brings up the card in the slot and makes it a disk (registered, not
   announced). Caller holds the slot's lock. }
 function BringUpCard(Slot: PSdSlot): PSdDisk;
@@ -357,6 +390,7 @@ begin
   RegisterBlockDevice(Disk^.BlockDevice);
   WriteBlockDeviceDescription(Disk^.BlockDevice);
   ReportCard(Slot, Disk);
+  PublishCard(Slot, Disk);
   Result := Disk;
 end;
 
@@ -375,6 +409,7 @@ begin
   ReleaseMutex(Slot^.Lock);
   if Disk = nil then
     Exit;
+  UnregisterMemoryCard(Slot^.CardHost);
   ReportNoCard(Slot, 'card removed');
   { The disk record stays: the block cache and file systems may hold it. }
   AnnounceDiskRemoval(Disk^.BlockDevice);
@@ -436,6 +471,15 @@ end;
 function StartSlot(Slot: PSdSlot): Boolean;
 begin
   Result := False;
+  if Slot^.CardHost = nil then
+  begin
+    if Slot^.Pci <> nil then
+      Slot^.CardHost := RegisterCardHost(Slot^.Node, 'sdhci-pci')
+    else if PlatformDeviceHasId(Slot^.Platform, 'brcm,bcm2712-sdhci') then
+      Slot^.CardHost := RegisterCardHost(Slot^.Node, 'sdhci-brcmstb')
+    else
+      Slot^.CardHost := RegisterCardHost(Slot^.Node, 'sdhci-iproc');
+  end;
   InitializeMutex(Slot^.Lock);
   InitializeEvent(Slot^.WatcherEnded, EventKindNotification, False);
   if not InitializeHost(@Slot^.Host) then
@@ -536,6 +580,8 @@ end;
 procedure FreeSlot(Slot: PSdSlot);
 begin
   UnlistSlot(Slot);
+  UnregisterCardHost(Slot^.CardHost);
+  Slot^.CardHost := nil;
   if Slot^.Disk <> nil then
   begin
     if Slot^.Disk^.Device <> nil then
@@ -600,6 +646,7 @@ begin
   if Slot = nil then
     Exit;
   Slot^.Pci := Pci;
+  Slot^.Node := Node;
   PciEnableDevice(Pci, True);
   Slot^.RegistersBytes := SdhciRegisterSpan;
   Slot^.Host.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, SdhciRegisterSpan));

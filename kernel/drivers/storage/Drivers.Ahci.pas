@@ -21,8 +21,8 @@
 
   An AHCI controller is a PCI device whose registers (the "HBA memory")
   live behind BAR 5. It has up to 32 ports, each of which may have a SATA
-  disk attached (and ATAPI optical drives, read only, Drivers.AhciAtapi). For each disk
-  the driver sets up the port (Drivers.AhciPort), identifies the disk,
+  disk or an ATAPI optical drive (read only, Drivers.AhciAtapi) attached.
+  For each disk the driver sets up the port (Drivers.AhciPort), identifies the disk,
   creates its device object (Drivers.AhciRequests) and a block device
   "diskN" on top of it.
 
