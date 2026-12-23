@@ -29,6 +29,13 @@
   then its contents), at one address. Transfers on a bus take turns (a
   mutex), so several drivers may share it; they wait, so they are made
   from threads.
+
+  A controller that is an SMBus host rather than an I2C master (Intel's
+  i801: Drivers.I801Smbus) registers an Smbus routine and its
+  functionality (Linux's I2C_FUNC_* as DriverI2cFunction*) instead of
+  plain transfers; I2cTransfer on it fails I2cUnsupported. On an I2C
+  controller I2cSmbusTransfer is carried out as I2C transfers
+  (Io.I2cSmbus, Linux's i2c_smbus_xfer_emulated).
 }
 unit Io.I2cBuses;
 
@@ -59,7 +66,12 @@ type
     I2cTimedOut,
     { Anything else the controller reported. }
     I2cFailed,
-    I2cBadRequest);
+    I2cBadRequest,
+    { The controller cannot carry it out (plain I2C on an SMBus host). }
+    I2cUnsupported,
+    { The device answered against the protocol (a block count out of
+      range). }
+    I2cProtocolError);
 
   PI2cBus = ^TI2cBus;
 
@@ -67,6 +79,11 @@ type
   TI2cPrepareRoutine = function(Bus: PI2cBus; Speed: LongWord): Boolean;
   TI2cTransferRoutine = function(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord;
     ReadData: PByte; ReadLength: LongWord): TI2cResult;
+  { An SMBus transaction (Protocol DriverSmbus*), its data as
+    Abi.Drivers.inc lays it out (Io.I2cSmbus): DataLength in, the bytes
+    of data read out. }
+  TI2cSmbusRoutine = function(Bus: PI2cBus; Address: Word; Protocol: LongWord; IsRead: Boolean; Command: Byte;
+    Data: PByte; var DataLength: LongWord): TI2cResult;
 
   { How the bus's transfers went since they were last taken
     (TakeI2cBusStatistics): the controller driver keeps them. }
@@ -97,6 +114,12 @@ type
     Node: Pointer;
     Prepare: TI2cPrepareRoutine;
     Transfer: TI2cTransferRoutine;
+    { An SMBus host's (nil: SMBus carried out as I2C transfers), and what
+      it can do (DriverI2cFunction*; 0: I2C with SMBus emulated). }
+    Smbus: TI2cSmbusRoutine;
+    Functionality: LongWord;
+    { The controller's kind ("designware", "i801"). }
+    Kind: PChar;
     Context: Pointer;
     { Taken around each transfer. }
     Turn: TMutex;
@@ -130,6 +153,17 @@ procedure ForgetI2cBusSetup(Bus: PI2cBus);
 function I2cTransfer(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength: LongWord; ReadData: PByte;
   ReadLength: LongWord): TI2cResult;
 function I2cResultText(Outcome: TI2cResult): PChar;
+{ An SMBus transaction at Address (Io.I2cSmbus lays the data out; Data
+  has room for SmbusDataCapacity bytes). Threads only. }
+function I2cSmbusTransfer(Bus: PI2cBus; Address: Word; Protocol: LongWord; IsRead: Boolean; Command: Byte;
+  Data: PByte; var DataLength: LongWord): TI2cResult;
+{ What the bus can carry out (DriverI2cFunction*). }
+function I2cBusFunctionality(Bus: PI2cBus): LongWord;
+{ The Abi error of an outcome (Linux's errno for it). }
+function I2cResultError(Outcome: TI2cResult): LongInt;
+{ The registered buses (for the drivers listing). }
+function I2cBusCount: Integer;
+function I2cBusAt(Index: Integer): PI2cBus;
 { The bus's statistics since the last call, which starts them again
   (InterruptDriven is kept). Threads only (takes the bus's turn). }
 procedure TakeI2cBusStatistics(Bus: PI2cBus; out Statistics: TI2cBusStatistics);
@@ -137,7 +171,9 @@ procedure TakeI2cBusStatistics(Bus: PI2cBus; out Statistics: TI2cBusStatistics);
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Memory,
+  Io.I2cSmbus,
   Io.DeviceNodes,
   Io.PlatformConnections,
   Io.I2cBusNodes;
@@ -221,12 +257,88 @@ function I2cTransfer(Bus: PI2cBus; Address: Word; WriteData: PByte; WriteLength:
 begin
   if (Bus = nil) or not Bus^.IsPrepared or ((WriteLength = 0) and (ReadLength = 0)) then
     Exit(I2cBadRequest);
+  if not Assigned(Bus^.Transfer) then
+    Exit(I2cUnsupported);
   AcquireMutex(Bus^.Turn);
   Result := Bus^.Transfer(Bus, Address, WriteData, WriteLength, ReadData, ReadLength);
   Inc(Bus^.Transfers);
   if Result <> I2cDone then
     Inc(Bus^.Failures);
   ReleaseMutex(Bus^.Turn);
+end;
+
+function I2cBusFunctionality(Bus: PI2cBus): LongWord;
+begin
+  if Bus = nil then
+    Exit(0);
+  if Bus^.Functionality <> 0 then
+    Result := Bus^.Functionality
+  else
+    Result := EmulatedSmbusFunctionality;
+end;
+
+function I2cSmbusTransfer(Bus: PI2cBus; Address: Word; Protocol: LongWord; IsRead: Boolean; Command: Byte;
+  Data: PByte; var DataLength: LongWord): TI2cResult;
+var
+  Plan: TSmbusEmulation;
+  Read: array[0..SmbusDataCapacity] of Byte;
+begin
+  if (Bus = nil) or not Bus^.IsPrepared or (SmbusInputLength(Protocol, IsRead, Data, DataLength) < 0) then
+    Exit(I2cBadRequest);
+  if (I2cBusFunctionality(Bus) and SmbusFunctionOf(Protocol, IsRead)) = 0 then
+    Exit(I2cUnsupported);
+  if Assigned(Bus^.Smbus) then
+  begin
+    AcquireMutex(Bus^.Turn);
+    Result := Bus^.Smbus(Bus, Address, Protocol, IsRead, Command, Data, DataLength);
+    Inc(Bus^.Transfers);
+    if Result <> I2cDone then
+      Inc(Bus^.Failures);
+    ReleaseMutex(Bus^.Turn);
+    Exit;
+  end;
+  case PlanEmulatedSmbus(Protocol, IsRead, Command, Data, DataLength, Plan) of
+    ErrorNone: ;
+    ErrorUnsupported: Exit(I2cUnsupported);
+  else
+    Exit(I2cBadRequest);
+  end;
+  if Plan.WriteLength = 0 then
+    Result := I2cTransfer(Bus, Address, nil, 0, @Read[0], Plan.ReadLength)
+  else
+    Result := I2cTransfer(Bus, Address, @Plan.Write[0], Plan.WriteLength, @Read[0], Plan.ReadLength);
+  if Result = I2cDone then
+    FinishEmulatedSmbus(Protocol, IsRead, Plan, @Read[0], Data, DataLength)
+  else
+    DataLength := 0;
+end;
+
+function I2cResultError(Outcome: TI2cResult): LongInt;
+begin
+  case Outcome of
+    I2cDone: Result := ErrorNone;
+    I2cNoAnswer: Result := ErrorNoSuchAddress;
+    I2cDataRefused: Result := ErrorIo;
+    I2cArbitrationLost: Result := ErrorWouldBlock;
+    I2cTimedOut: Result := ErrorTimedOut;
+    I2cBadRequest: Result := ErrorInvalidArgument;
+    I2cUnsupported: Result := ErrorUnsupported;
+    I2cProtocolError: Result := ErrorProtocol;
+  else
+    Result := ErrorIo;
+  end;
+end;
+
+function I2cBusCount: Integer;
+begin
+  Result := BusCount;
+end;
+
+function I2cBusAt(Index: Integer): PI2cBus;
+begin
+  if (Index < 0) or (Index >= BusCount) then
+    Exit(nil);
+  Result := Buses[Index];
 end;
 
 procedure TakeI2cBusStatistics(Bus: PI2cBus; out Statistics: TI2cBusStatistics);
@@ -250,6 +362,8 @@ begin
     I2cArbitrationLost: Result := 'arbitration lost';
     I2cTimedOut: Result := 'timed out';
     I2cBadRequest: Result := 'bad request';
+    I2cUnsupported: Result := 'not supported by the controller';
+    I2cProtocolError: Result := 'protocol error';
   else
     Result := 'failed';
   end;

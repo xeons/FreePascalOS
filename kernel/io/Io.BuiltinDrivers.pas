@@ -94,6 +94,7 @@ uses
   Drivers.RealtekWireless,
   Drivers.MediatekWireless,
   Drivers.IntelLpssI2c,
+  Drivers.I801Smbus,
   Drivers.Xhci,
   Drivers.Usb4HostInterface,
   Drivers.Sdhci,
@@ -156,6 +157,7 @@ begin
   RegisterRealtekWirelessDriver;
   RegisterMediatekWirelessDriver;
   RegisterIntelLpssI2cDriver;
+  RegisterI801SmbusDriver;
   RegisterXhciDriver;
   RegisterUsb4HostInterfaceDriver;
   { After the other disks, so their names stay as they were (the ACPI
