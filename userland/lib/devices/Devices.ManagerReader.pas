@@ -153,6 +153,7 @@ begin
     DevicePartResources: Result := SizeOf(TAbiDeviceResources);
     DevicePartDependencies: Result := SizeOf(TAbiDeviceDependencies);
     DevicePartHistory: Result := SizeOf(TAbiDeviceHistory);
+    DevicePartLedger: Result := SizeOf(TAbiDeviceLedger);
   else
     Result := 0;
   end;

@@ -63,6 +63,7 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.PciMessageInterrupts,
   Io.PciLineInterrupts,
   Io.PowerManagement,
@@ -285,7 +286,7 @@ begin
     Exit;
   Card^.Pci := Pci;
   Card^.Model := Model;
-  GetPciDmaAttributes(Pci, Card^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Card^.Dma);
   { The conventional PCI parts are given 32-bit addresses (as Linux
     does: 64-bit DMA is unreliable on some of them); the PCI Express
     ones take 64-bit addresses. }

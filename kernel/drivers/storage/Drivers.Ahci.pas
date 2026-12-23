@@ -54,6 +54,7 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.BlockDevice,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -516,7 +517,7 @@ begin
   PortsImplemented := ReadRegister(Registers, RegisterPortsImplemented);
   { Where its DMA reaches (behind the Pi 5's PCIe bridge bus addresses
     are not physical ones); without 64-bit addressing, the low 4 GiB. }
-  GetPciDmaAttributes(PciDevice, Dma);
+  GetPciFunctionDmaAttributes(PciDevice, Dma);
   if (ReadRegister(Registers, RegisterCapabilities) and CapabilityAddresses64) = 0 then
     LimitDmaBusAddresses(Dma, QWord(1) shl 32);
   WriteControllerDescription(PciDevice, ReadRegister(Registers, RegisterVersion), PortsImplemented);

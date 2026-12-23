@@ -56,6 +56,9 @@ type
     { Processors running it now: 0 or 1 (it may be queued again while it
       runs, and then waits for that run to end). }
     RunningCount: LongInt;
+    { The resource ledger's owner (Kernel.LedgerOwners): whoever
+      initialized it; the routine runs as that owner. }
+    Owner: LongWord;
   end;
 
 procedure InitializeDeferredCalls;
@@ -72,10 +75,15 @@ procedure CancelDeferredCall(var Call: TDeferredCall);
   DispatchLevel. }
 procedure RunDeferredCalls;
 
+{ Queued calls of Owner (the resource ledger's check after a removal):
+  how many, and the first one's routine. }
+function CountQueuedDeferredCallsOf(Owner: LongWord; out FirstRoutine: Pointer): LongInt;
+
 implementation
 
 uses
   Kernel.Arch.Cpu,
+  Kernel.LedgerOwners,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
   Hal.Platform;
@@ -97,6 +105,7 @@ begin
   Call.Context := Context;
   Call.IsQueued := False;
   Call.RunningCount := 0;
+  Call.Owner := CurrentLedgerOwner;
 end;
 
 { The queue is touched at any level, so its lock is taken with
@@ -105,6 +114,10 @@ procedure QueueDeferredCall(var Call: TDeferredCall);
 var
   WereEnabled: Boolean;
 begin
+  { A removed device's call queued again, its driver in checking mode:
+    counted for the ledger's report (nothing may be logged here). }
+  if LedgerOwnerIsRemoved(Call.Owner) and LedgerOwnerIsChecked(Call.Owner) then
+    NoteLateLedgerUse(Call.Owner, PtrUInt(Pointer(Call.Routine)));
   WereEnabled := SaveAndDisableInterrupts;
   AcquireSpinLockAtCurrentLevel(QueueLock);
   if not Call.IsQueued then
@@ -165,14 +178,41 @@ end;
 procedure RunDeferredCalls;
 var
   Call: PDeferredCall;
+  PreviousOwner: LongWord;
 begin
   repeat
     Call := TakeNextCall;
     if Call = nil then
       Break;
+    PreviousOwner := EnterLedgerOwner(Call^.Owner);
     Call^.Routine(Call^.Context);
+    LeaveLedgerOwner(PreviousOwner);
     FinishCall(Call^);
   until False;
+end;
+
+function CountQueuedDeferredCallsOf(Owner: LongWord; out FirstRoutine: Pointer): LongInt;
+var
+  WereEnabled: Boolean;
+  Entry: PListEntry;
+begin
+  Result := 0;
+  FirstRoutine := nil;
+  WereEnabled := SaveAndDisableInterrupts;
+  AcquireSpinLockAtCurrentLevel(QueueLock);
+  Entry := Queue.Next;
+  while Entry <> @Queue do
+  begin
+    if CallOfLink(Entry)^.Owner = Owner then
+    begin
+      if Result = 0 then
+        FirstRoutine := Pointer(CallOfLink(Entry)^.Routine);
+      Inc(Result);
+    end;
+    Entry := Entry^.Next;
+  end;
+  ReleaseSpinLockAtCurrentLevel(QueueLock);
+  RestoreInterrupts(WereEnabled);
 end;
 
 procedure CancelDeferredCall(var Call: TDeferredCall);

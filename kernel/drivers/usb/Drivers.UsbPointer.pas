@@ -70,6 +70,8 @@ uses
   Runtime.Memory,
   Abi.SystemCalls,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
   Io.InputEvents,
   Io.PointerDevices,
   Debug.Output;
@@ -168,7 +170,10 @@ begin
   Pointer^.ButtonsHeld := 0;
   { Counted out once, however often its device is taken away. }
   if not Pointer^.IsGone then
+  begin
     NotePointerDeviceGone;
+    LedgerGive(DeviceLedgerInput, PtrUInt(Pointer));
+  end;
   Pointer^.IsGone := True;
 end;
 
@@ -176,6 +181,7 @@ end;
 function TakePointerRecord: PUsbPointer;
 var
   Index: Integer;
+  PreviousOwner: TLedgerOwner;
 begin
   for Index := 0 to PointerCount - 1 do
     if Pointers[Index]^.IsGone then
@@ -187,7 +193,10 @@ begin
   Result := nil;
   if PointerCount = MaximumPointers then
     Exit;
+  { The pool's, kept for the next pointer. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Result := PUsbPointer(AllocateZeroedKernelMemory(SizeOf(TUsbPointer)));
+  LeaveLedgerOwner(PreviousOwner);
   if Result = nil then
     Exit;
   Pointers[PointerCount] := Result;
@@ -204,6 +213,7 @@ begin
   Result^.LastX := -1;
   Result^.LastY := -1;
   NotePointerDeviceArrived;
+  LedgerTake(DeviceLedgerInput, PtrUInt(Result), 0, 'USB pointer');
   DebugBeginMessage;
   DebugWriteTag('input');
   if Layout.X.Relative then

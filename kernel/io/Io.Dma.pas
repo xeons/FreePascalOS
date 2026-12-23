@@ -180,7 +180,9 @@ uses
   Memory.VirtualRanges,
   Memory.Arch.PageTables,
   Kernel.Options,
+  Abi.SystemCalls,
   Io.DmaRemapping,
+  Io.ResourceLedger,
   Hal.DmaCoherency;
 
 const
@@ -447,8 +449,14 @@ function MapDmaPhysical(constref Attributes: TDmaAttributes; Physical, SizeInByt
   Direction: TDmaMapDirection; out DeviceAddress: QWord): Boolean;
 begin
   if DmaIsTranslated(Attributes) then
+  begin
     Result := MapDmaPages(PDmaRemapDevice(Attributes.Remapping), Physical, SizeInBytes, RemapDirection(Direction), 0,
-      Attributes.BoundaryBytes, Attributes.BusAddressLimit, DeviceAddress)
+      Attributes.BoundaryBytes, Attributes.BusAddressLimit, DeviceAddress);
+    { Only a translated mapping holds anything (the domain's addresses):
+      the ledger's. }
+    if Result then
+      LedgerTake(DeviceLedgerDmaMapping, DeviceAddress, SizeInBytes, nil);
+  end
   else
     Result := TranslateDmaAddress(Attributes, Physical, SizeInBytes, DeviceAddress);
 end;
@@ -456,7 +464,10 @@ end;
 procedure UnmapDmaPhysical(constref Attributes: TDmaAttributes; DeviceAddress, SizeInBytes: QWord);
 begin
   if DmaIsTranslated(Attributes) then
+  begin
+    LedgerGive(DeviceLedgerDmaMapping, DeviceAddress);
     UnmapDmaPages(PDmaRemapDevice(Attributes.Remapping), DeviceAddress, SizeInBytes);
+  end;
 end;
 
 function MapDmaVirtual(constref Attributes: TDmaAttributes; Address: Pointer; SizeInBytes: QWord;
@@ -487,7 +498,10 @@ begin
   Result := MapDmaPageList(PDmaRemapDevice(Attributes.Remapping), @Pages[0], QWord(Count), RemapDirection(Direction),
     Attributes.BoundaryBytes, Attributes.BusAddressLimit, DeviceAddress);
   if Result then
+  begin
     DeviceAddress := DeviceAddress + Offset;
+    LedgerTake(DeviceLedgerDmaMapping, DeviceAddress, SizeInBytes, nil);
+  end;
 end;
 
 function MapDmaPageRun(constref Attributes: TDmaAttributes; Pages: PQWord; PageCount: QWord;
@@ -496,6 +510,8 @@ begin
   DeviceAddress := 0;
   Result := DmaIsTranslated(Attributes) and MapDmaPageList(PDmaRemapDevice(Attributes.Remapping), Pages, PageCount,
     RemapDirection(Direction), Attributes.BoundaryBytes, Attributes.BusAddressLimit, DeviceAddress);
+  if Result then
+    LedgerTake(DeviceLedgerDmaMapping, DeviceAddress, PageCount * PageSize, nil);
 end;
 
 procedure UnmapDmaVirtual(constref Attributes: TDmaAttributes; DeviceAddress, SizeInBytes: QWord);
@@ -563,6 +579,7 @@ begin
     end;
     Buffer.IsUncachedMapping := True;
   end;
+  LedgerTake(DeviceLedgerDmaBuffer, Buffer.Physical, Buffer.SizeInBytes, nil);
   Result := True;
 end;
 
@@ -578,6 +595,7 @@ var
 begin
   if Buffer.Physical = 0 then
     Exit;
+  LedgerGive(DeviceLedgerDmaBuffer, Buffer.Physical);
   PageCount := Buffer.SizeInBytes div PageSize;
   if Buffer.IsUncachedMapping then
     UnmapUncached(Buffer.Address, PageCount);

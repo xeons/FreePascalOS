@@ -57,7 +57,9 @@ type
 { Registers Lights (kept by the caller for good) with the thread, which
   is started the first time. Passive level. }
 procedure RegisterKeyboardLights(Lights: PKeyboardLights);
-{ Sets the routine that sends the lights (nil: the keyboard has none). }
+{ Sets the routine that sends the lights (nil: the keyboard has none).
+  Passive level: waits while the old routine is sending, so its context
+  may be freed once this returns. }
 procedure SetSendLightsRoutine(Lights: PKeyboardLights; Routine: TSendLightsRoutine; Context: Pointer);
 { The keyboard should show Wanted (HidLight* bits); any level. }
 procedure SetWantedLights(Lights: PKeyboardLights; Wanted: Byte);
@@ -73,6 +75,8 @@ uses
   Runtime.Atomic,
   Drivers.HidReports,
   Kernel.Events,
+  Kernel.Mutex,
+  Kernel.LedgerOwners,
   Kernel.Threads,
   Processes.Thread,
   Debug.Output;
@@ -85,6 +89,9 @@ var
   Keyboards: array[0..MaximumKeyboards - 1] of PKeyboardLights;
   KeyboardCount: PtrUInt;
   LightsChanged: TEvent;
+  { Held while a routine sends: a routine changed (its keyboard gone,
+    its context about to be freed) is not running any more. }
+  SendLock: TMutex;
   ThreadStarted: Boolean;
   ReportsSent: Int64;
 
@@ -131,7 +138,9 @@ begin
       Continue;
     { Noted first: a change while sending is sent next time round. }
     Lights^.Sent := Wanted;
-    Sent := Lights^.Routine(Lights^.Context, Byte(Wanted));
+    AcquireMutex(SendLock);
+    Sent := (Lights^.Routine <> nil) and Lights^.Routine(Lights^.Context, Byte(Wanted));
+    ReleaseMutex(SendLock);
     if Sent then
       AtomicIncrement(ReportsSent);
     WriteLightsSent(Lights, Byte(Wanted), Sent);
@@ -148,11 +157,19 @@ begin
 end;
 
 procedure RegisterKeyboardLights(Lights: PKeyboardLights);
+var
+  PreviousOwner: TLedgerOwner;
+  Thread: Pointer;
 begin
   if not ThreadStarted then
   begin
     InitializeEvent(LightsChanged, EventKindSynchronization, False);
-    if CreateSystemThread(@RunLightsThread, nil, DefaultThreadPriority, 'UsbLights', False) = nil then
+    InitializeMutex(SendLock);
+    { Every keyboard's: the kernel's. }
+    PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+    Thread := CreateSystemThread(@RunLightsThread, nil, DefaultThreadPriority, 'UsbLights', False);
+    LeaveLedgerOwner(PreviousOwner);
+    if Thread = nil then
     begin
       DebugWriteLine('[usb] no thread for the keyboard lights');
       Exit;
@@ -169,8 +186,13 @@ end;
 
 procedure SetSendLightsRoutine(Lights: PKeyboardLights; Routine: TSendLightsRoutine; Context: Pointer);
 begin
+  if ThreadStarted then
+    AcquireMutex(SendLock);
+  Lights^.Routine := nil;
   Lights^.Context := Context;
   Lights^.Routine := Routine;
+  if ThreadStarted then
+    ReleaseMutex(SendLock);
   if Lights^.IsRegistered then
     SignalEvent(LightsChanged);
 end;

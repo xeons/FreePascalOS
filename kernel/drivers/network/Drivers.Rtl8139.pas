@@ -67,6 +67,7 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.PciLineInterrupts,
   Io.PowerManagement,
   Io.NetworkAdapters,
@@ -460,7 +461,7 @@ end;
 function AllocateMemory(Card: PRtl8139Card): Boolean;
 begin
   { The card's DMA engine is 32-bit only. }
-  GetPciDmaAttributes(Card^.Pci, Card^.Dma);
+  GetPciFunctionDmaAttributes(Card^.Pci, Card^.Dma);
   LimitNetworkCardDma(Card^.Dma);
   { The card writes the ring while the driver reads it: shared memory. }
   if not AllocateDmaBuffer(Card^.Dma, ReceiveBufferBytes, DmaShared, Card^.ReceiveMemory) then

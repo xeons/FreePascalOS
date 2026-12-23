@@ -102,6 +102,9 @@ uses
   Runtime.Text,
   Kernel.PriorityLevel,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
+  Abi.SystemCalls,
   Drivers.KeyboardRepeat,
   Io.Manager,
   Io.InputDevice,
@@ -321,12 +324,16 @@ end;
 procedure StopUsbKeyboard(Keyboard: PUsbKeyboard);
 var
   PreviousLevel: TPriorityLevel;
+  WasGone: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(Keyboard^.Lock);
+  WasGone := Keyboard^.IsGone;
   Keyboard^.IsGone := True;
   StopRepeat(Keyboard);
   ReleaseSpinLock(Keyboard^.Lock, PreviousLevel);
   SetSendLightsRoutine(@Keyboard^.Lights, nil, nil);
+  if not WasGone then
+    LedgerGive(DeviceLedgerInput, PtrUInt(Keyboard));
 end;
 
 procedure SetUsbKeyboardLightsRoutine(Keyboard: PUsbKeyboard; Routine: TSendLightsRoutine; Context: Pointer);
@@ -410,14 +417,16 @@ begin
   Name[Length + 1] := #0;
 end;
 
-function CreateUsbKeyboard: PUsbKeyboard;
+{ A new keyboard of the pool, with its input device, its console input
+  and its lights (all the pool's: kept for the next keyboard). }
+function CreatePoolKeyboard: PUsbKeyboard;
 var
   Keyboard: PUsbKeyboard;
   Input: PInputDevice;
   Name: array[0..15] of Char;
 begin
-  Result := ReuseGoneKeyboard;
-  if (Result <> nil) or (KeyboardCount = MaximumKeyboards) then
+  Result := nil;
+  if KeyboardCount = MaximumKeyboards then
     Exit;
   Keyboard := PUsbKeyboard(AllocateZeroedKernelMemory(SizeOf(TUsbKeyboard)));
   if Keyboard = nil then
@@ -445,6 +454,24 @@ begin
   DebugWriteLine(@Name[0]);
   DebugEndMessage;
   Result := Keyboard;
+end;
+
+function CreateUsbKeyboard: PUsbKeyboard;
+var
+  PreviousOwner: TLedgerOwner;
+  Owner: TLedgerOwner;
+begin
+  Owner := CurrentLedgerOwner;
+  Result := ReuseGoneKeyboard;
+  if Result = nil then
+  begin
+    PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+    Result := CreatePoolKeyboard;
+    LeaveLedgerOwner(PreviousOwner);
+  end;
+  { The interface holds the pool's keyboard until it is unplugged. }
+  if Result <> nil then
+    LedgerTakeFor(Owner, DeviceLedgerInput, PtrUInt(Result), 0, @Result^.Lights.Name[0]);
 end;
 
 end.

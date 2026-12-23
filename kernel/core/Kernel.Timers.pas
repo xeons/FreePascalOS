@@ -87,11 +87,17 @@ procedure MoveTimersHere(Source: PProcessor);
   of its timers due by Now. }
 procedure ExpireTimers(Now: QWord);
 
+{ Set timers whose call belongs to Owner (the resource ledger's check
+  after a removal; a timer is its call's owner's): how many, and the
+  first one's routine. }
+function CountSetTimersOf(Owner: LongWord; out FirstRoutine: Pointer): LongInt;
+
 implementation
 
 uses
   Kernel.Arch.Cpu,
   Kernel.SpinLock,
+  Kernel.LedgerOwners,
   Kernel.Clock;
 
 var
@@ -169,6 +175,10 @@ var
   Processor: PProcessor;
   Entry: PListEntry;
 begin
+  { Set for a removed device whose driver is in checking mode: counted
+    for the ledger's report. }
+  if LedgerOwnerIsRemoved(Call.Owner) and LedgerOwnerIsChecked(Call.Owner) then
+    NoteLateLedgerUse(Call.Owner, PtrUInt(Pointer(Call.Routine)));
   WereEnabled := SaveAndDisableInterrupts;
   AcquireSpinLockAtCurrentLevel(TimerChangeLock);
   RemoveSetTimer(Timer);
@@ -260,6 +270,42 @@ begin
   end;
   UpdateNextDueTimeLocked(Processor);
   ReleaseSpinLockAtCurrentLevel(Processor^.TimerQueueLock);
+  RestoreInterrupts(WereEnabled);
+end;
+
+function CountSetTimersOf(Owner: LongWord; out FirstRoutine: Pointer): LongInt;
+var
+  WereEnabled: Boolean;
+  Index: LongWord;
+  Processor: PProcessor;
+  Entry: PListEntry;
+  Timer: PTimer;
+begin
+  Result := 0;
+  FirstRoutine := nil;
+  WereEnabled := SaveAndDisableInterrupts;
+  AcquireSpinLockAtCurrentLevel(TimerChangeLock);
+  for Index := 1 to ProcessorTotal do
+  begin
+    Processor := ProcessorByIndex(Index - 1);
+    if Processor = nil then
+      Continue;
+    AcquireSpinLockAtCurrentLevel(Processor^.TimerQueueLock);
+    Entry := Processor^.TimerQueue.Next;
+    while Entry <> @Processor^.TimerQueue do
+    begin
+      Timer := TimerOfLink(Entry);
+      if (Timer^.Call <> nil) and (Timer^.Call^.Owner = Owner) then
+      begin
+        if Result = 0 then
+          FirstRoutine := Pointer(Timer^.Call^.Routine);
+        Inc(Result);
+      end;
+      Entry := Entry^.Next;
+    end;
+    ReleaseSpinLockAtCurrentLevel(Processor^.TimerQueueLock);
+  end;
+  ReleaseSpinLockAtCurrentLevel(TimerChangeLock);
   RestoreInterrupts(WereEnabled);
 end;
 

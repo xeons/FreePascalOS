@@ -359,6 +359,18 @@ begin
   ChooseStreamingSetting(PUsbAudio(Context));
 end;
 
+{ Unplugged: the output goes (its routines are not called after), then
+  the record. }
+procedure RemoveUsbAudio(Device: PUsbDevice; Context: Pointer);
+var
+  Audio: PUsbAudio;
+begin
+  Audio := PUsbAudio(Context);
+  UnregisterAudioOutput(Audio^.Output);
+  Audio^.Output := nil;
+  FreeKernelMemory(Audio);
+end;
+
 function ProbeUsbAudio(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Audio: PUsbAudio;
@@ -401,6 +413,7 @@ begin
   Audio^.Output := RegisterAudioOutput(Routines, Audio, UsbDeviceDma(Device));
   if Audio^.Output = nil then
     Exit;
+  UsbAddRemovalHandler(Device, @RemoveUsbAudio, Audio);
 
   DebugBeginMessage;
   DebugWriteTag('audio');

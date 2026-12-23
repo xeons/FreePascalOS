@@ -86,6 +86,7 @@ uses
   Io.PciMessageInterrupts,
   Io.PciLineInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.Dma,
   Drivers.Sdhci.Registers,
   Drivers.Sdhci.Host,
@@ -436,7 +437,7 @@ begin
   Slot^.Host.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, SdhciRegisterSpan));
   if Slot^.Host.Registers = nil then
     Exit;
-  GetPciDmaAttributes(Pci, Slot^.Host.Dma);
+  GetPciFunctionDmaAttributes(Pci, Slot^.Host.Dma);
   Taken := True;
   Result := StartSlot(Slot);
 end;

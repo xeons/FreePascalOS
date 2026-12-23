@@ -80,6 +80,7 @@ uses
   Runtime.Text,
   Abi.SystemCalls,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
   Kernel.Mutex,
   Kernel.Scheduler,
   Kernel.Clock,
@@ -419,6 +420,10 @@ begin
   ReleaseMutex(Disk^.Lock);
   if Disk^.BlockDevice <> nil then
     AnnounceDiskRemoval(Disk^.BlockDevice);
+  { The record stays with the disk's device object (its extension: a
+    volume or cache may still send it a request, which fails), the
+    kernel's from now on. }
+  SetKernelMemoryOwner(Disk, LedgerOwnerKernel);
 end;
 
 { A step of bringing a device up is about to begin: the clock now. }
@@ -502,6 +507,8 @@ begin
     WriteUsbDeviceLocation(Usb);
     DebugWriteLine(': mass storage device not ready, left alone');
     DebugEndMessage;
+    { Nothing else knows the record (no device, no handlers yet). }
+    FreeKernelMemory(Disk);
     Exit;
   end;
   CreateUsbStorageDriver;

@@ -93,6 +93,7 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.Manager,
   Io.BlockDevice,
   Io.DiskArrival,
@@ -870,7 +871,7 @@ begin
   if Controller = nil then
     Exit;
   Controller^.Pci := Pci;
-  GetPciDmaAttributes(Pci, Controller^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Controller^.Dma);
   PciEnableDevice(Pci, True);
   Controller^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   InitializeSpinLock(Controller^.StateLock);

@@ -2051,6 +2051,21 @@ what a Java VM asks of the system, the audit against the kernel and C library, t
     - Verification ([in Java 8 (openjdk8)](architecture/openjdk.md#java-8-openjdk8))
   - [Several JDKs: the layout](architecture/openjdk.md#several-jdks-the-layout)
 
+### [The resource ledger (kernel)](architecture/resource-ledger.md)
+
+migration phase 2 of the driver framework: owners (a device node's identifier) on threads, deferred calls, timers, interrupts, heap blocks; ledger entries for DMA, device memory, firmware files and class registrations with back traces; the check after a node's removal; checking mode (driver.check=); the firmware service's additions; node-owned DMA attributes (Io.NodeDma); the ledger in /dev/devices, devices and Device Manager; the leaks USB unplug found and their fixes; the tests
+
+  - [Owners](architecture/resource-ledger.md#owners)
+  - [What it records](architecture/resource-ledger.md#what-it-records)
+  - [The check after removal](architecture/resource-ledger.md#the-check-after-removal)
+  - [Checking mode](architecture/resource-ledger.md#checking-mode)
+  - [The firmware service's additions](architecture/resource-ledger.md#the-firmware-services-additions)
+  - [Node-owned DMA attributes](architecture/resource-ledger.md#node-owned-dma-attributes)
+  - [What user space sees](architecture/resource-ledger.md#what-user-space-sees)
+  - [What USB unplug found](architecture/resource-ledger.md#what-usb-unplug-found)
+  - [Design corrections](architecture/resource-ledger.md#design-corrections)
+  - [Tests](architecture/resource-ledger.md#tests)
+
 ### [RetroArch](architecture/retroarch.md)
 
 The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context drivers on display server windows, keyboard and mouse input, the /dev/gamepads joypad driver, /dev/audio, the frontend's folders), the assets shipped, libOpenGL from Mesa, the test core and make retroarch-test

@@ -411,6 +411,44 @@ begin
   end;
 end;
 
+procedure SetLedger(Node: TDeviceNode; constref Ledger: TAbiDeviceLedger);
+var
+  Kind: LongWord;
+  Index: Integer;
+  Count: Integer;
+  Entry: TDeviceLedgerEntry;
+begin
+  Node.Ledger.Known := True;
+  Node.Ledger.Checked := (Ledger.Flags and DeviceLedgerChecked) <> 0;
+  Node.Ledger.RemovalChecked := (Ledger.Flags and DeviceLedgerRemovalChecked) <> 0;
+  Node.Ledger.LeakCount := Ledger.LeakCount;
+  Node.Ledger.ViolationCount := Ledger.ViolationCount;
+  SetLength(Node.Ledger.Kinds, 0);
+  for Kind := 1 to DeviceLedgerKindCount - 1 do
+    if Ledger.Kinds[Kind].Count > 0 then
+    begin
+      SetLength(Node.Ledger.Kinds, Length(Node.Ledger.Kinds) + 1);
+      Node.Ledger.Kinds[High(Node.Ledger.Kinds)].Name := DeviceLedgerKindText(Kind);
+      Node.Ledger.Kinds[High(Node.Ledger.Kinds)].Count := Ledger.Kinds[Kind].Count;
+      Node.Ledger.Kinds[High(Node.Ledger.Kinds)].Bytes := Ledger.Kinds[Kind].Bytes;
+    end;
+  Count := Ledger.Count;
+  if Count > Length(Ledger.Entries) then
+    Count := Length(Ledger.Entries);
+  SetLength(Node.Ledger.Entries, Count);
+  for Index := 0 to Count - 1 do
+  begin
+    Entry.Kind := DeviceLedgerKindText(Ledger.Entries[Index].Kind);
+    Entry.Text := FieldText(Ledger.Entries[Index].Text);
+    Entry.Key := Ledger.Entries[Index].Key;
+    Entry.Size := Ledger.Entries[Index].Size;
+    Entry.Time := Ledger.Entries[Index].Time;
+    Entry.Where := FieldText(Ledger.Entries[Index].WhereText);
+    Node.Ledger.Entries[Index] := Entry;
+  end;
+  Node.Ledger.MoreEntries := Ledger.More <> 0;
+end;
+
 procedure SetLinks(Tree: TDeviceTree; Node: TDeviceNode; constref Dependencies: TAbiDeviceDependencies);
 var
   Index: Integer;
@@ -508,6 +546,7 @@ var
   Binding: TAbiDeviceBinding;
   Resources: TAbiDeviceResources;
   History: TAbiDeviceHistory;
+  Ledger: TAbiDeviceLedger;
   Status: TDeviceStatus;
   Driver: string;
   KernelName: string;
@@ -545,6 +584,9 @@ begin
     SetBinding(Node, Binding);
   if Describe(Reader, Summary.Id, DevicePartHistory, History, SizeOf(History)) then
     SetHistory(Node, History);
+  Ledger := Default(TAbiDeviceLedger);
+  if Describe(Reader, Summary.Id, DevicePartLedger, Ledger, SizeOf(Ledger)) then
+    SetLedger(Node, Ledger);
   if Describe(Reader, Summary.Id, DevicePartResources, Resources, SizeOf(Resources)) then
     AddRecordResources(Node, Resources, OwnNode);
   { A bridge or root bus no driver matched is the PCI core's (the
@@ -614,6 +656,7 @@ begin
       Info.Bus := DeviceBusText(List.Drivers[Index].Bus);
       Info.Disabled := (List.Drivers[Index].Flags and DeviceDriverDisabled) <> 0;
       Info.BuiltIn := (List.Drivers[Index].Flags and DeviceDriverBuiltIn) <> 0;
+      Info.Checked := (List.Drivers[Index].Flags and DeviceDriverChecked) <> 0;
       Info.BoundCount := List.Drivers[Index].BoundCount;
       Info.RuleCount := List.Drivers[Index].MatchCount;
       SetLength(Tree.Drivers, Length(Tree.Drivers) + 1);

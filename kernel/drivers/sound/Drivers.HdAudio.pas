@@ -56,6 +56,7 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.PciMessageInterrupts,
   Io.AudioOutput,
   Io.AudioInput,
@@ -401,7 +402,7 @@ begin
   if Controller = nil then
     Exit;
   Controller^.Pci := Pci;
-  GetPciDmaAttributes(Pci, Controller^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Controller^.Dma);
   PciEnableDevice(Pci, True);
   Controller^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if (Controller^.Registers = nil) or (Bar.SizeInBytes < MinimumRegisterBytes) then

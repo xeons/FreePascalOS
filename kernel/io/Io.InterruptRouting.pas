@@ -115,6 +115,9 @@ function GlobalInterruptOfIsaIrq(Irq: Byte): LongWord;
 { Writes every shared line: its vector, handlers and how often it fired
   (the kernel debug shell's "interrupts"). }
 procedure WriteSharedLineSummary;
+{ Handlers on shared lines connected for Owner (the resource ledger,
+  Kernel.LedgerOwners), and the first one's line. }
+function CountSharedLineHandlersOf(Owner: LongWord; out FirstGsi: LongInt): LongInt;
 { Gsi's connection and its entry as the interrupt controller has it now;
   False if nothing connected it. Not inside a log message (it reads the
   controller). }
@@ -146,6 +149,7 @@ uses
   Kernel.Processors,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
+  Kernel.LedgerOwners,
   Io.LineInterruptStorms,
   Debug.Output;
 
@@ -351,6 +355,8 @@ type
     Count: Integer;
     Handlers: array[0..MaximumSharers - 1] of TInterruptHandler;
     Contexts: array[0..MaximumSharers - 1] of Pointer;
+    { The resource ledger's owner of each handler (Kernel.LedgerOwners). }
+    LedgerOwners: array[0..MaximumSharers - 1] of LongWord;
     StormWatch: TLineStormWatch;
   end;
 
@@ -397,6 +403,7 @@ begin
         empty slot. }
       Line^.Handlers[Line^.Count] := Handler;
       Line^.Contexts[Line^.Count] := Context;
+      Line^.LedgerOwners[Line^.Count] := CurrentLedgerOwner;
       FullMemoryBarrier;
       Inc(Line^.Count);
       NoteVectorOwner(Line^.Vector, Owner);
@@ -410,9 +417,12 @@ begin
   Line^.ActiveLow := ActiveLow;
   Line^.Handlers[0] := Handler;
   Line^.Contexts[0] := Context;
+  Line^.LedgerOwners[0] := CurrentLedgerOwner;
   Line^.Count := 1;
   if not AllocateVector(@DispatchSharedLine, Line, Vector) then
     Exit;
+  { The line's vector is the kernel's; each handler on it its owner's. }
+  SetInterruptVectorOwner(Vector, 0);
   Line^.Vector := Vector;
   Target := ChooseTargetProcessor;
   Line^.TargetProcessor := Target^.Index;
@@ -442,6 +452,26 @@ function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolea
   Context: Pointer): Boolean;
 begin
   Result := ConnectOwnedGlobalInterrupt(Gsi, LevelTriggered, ActiveLow, Handler, Context, NoOwner);
+end;
+
+function CountSharedLineHandlersOf(Owner: LongWord; out FirstGsi: LongInt): LongInt;
+var
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+  Sharer: Integer;
+begin
+  Result := 0;
+  FirstGsi := -1;
+  PreviousLevel := AcquireSpinLock(RoutingLock);
+  for Index := 0 to SharedLineCount - 1 do
+    for Sharer := 0 to SharedLines[Index].Count - 1 do
+      if SharedLines[Index].LedgerOwners[Sharer] = Owner then
+      begin
+        if Result = 0 then
+          FirstGsi := SharedLines[Index].Gsi;
+        Inc(Result);
+      end;
+  ReleaseSpinLock(RoutingLock, PreviousLevel);
 end;
 
 procedure WriteSharedLineSummary;

@@ -328,7 +328,9 @@ uses
   Kernel.PriorityBoosts,
   Kernel.PriorityLevel,
   Kernel.SpinLock,
-  Kernel.Panic;
+  Kernel.LedgerOwners,
+  Kernel.Panic,
+  Io.ResourceLedger;
 
 var
   DriverObjectType: TObjectType;
@@ -351,8 +353,14 @@ end;
 { --- Drivers and devices ------------------------------------------------ }
 
 function CreateDriver(Name: PChar; const Dispatch: TDispatchTable): PDriverObject;
+var
+  PreviousOwner: TLedgerOwner;
 begin
+  { A driver object is for good: the kernel's, whichever node made it
+    first. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Result := PDriverObject(CreateObject(DriverObjectType, nil));
+  LeaveLedgerOwner(PreviousOwner);
   if Result = nil then
     KernelPanic('could not create a driver object');
   CopyText(@Result^.Name[0], Name, DeviceNameLength);
@@ -397,7 +405,10 @@ begin
   InsertObjectName(Device, @Path[0], Device^.OwnerId, Device^.GroupId, Device^.Mode, KernelNamespaceCaller);
 end;
 
-function CreateDevice(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mode: LongWord;
+{ The object and its extension: the object manager's (a device lives
+  while it is referenced, past its driver's node). The node holds the
+  /dev entry instead (a device-file ledger entry, until UnlistDevice). }
+function CreateDeviceObject(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mode: LongWord;
   ExtensionSize: QWord): PDeviceObject;
 begin
   Result := PDeviceObject(CreateObject(DeviceObjectType, nil));
@@ -429,11 +440,24 @@ begin
     NameDeviceInNamespace(Result);
 end;
 
+function CreateDevice(Driver: PDriverObject; Name: PChar; Kind: TDeviceKind; Mode: LongWord;
+  ExtensionSize: QWord): PDeviceObject;
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := CreateDeviceObject(Driver, Name, Kind, Mode, ExtensionSize);
+  LeaveLedgerOwner(PreviousOwner);
+  if (Result <> nil) and (Name <> nil) then
+    LedgerTake(DeviceLedgerDeviceFile, PtrUInt(Result), 0, @Result^.Name[0]);
+end;
+
 procedure UnlistDevice(Device: PDeviceObject);
 var
   PreviousLevel: TPriorityLevel;
   Index: Integer;
   Kept: Integer;
+  Listed: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(RegistryLock);
   Kept := 0;
@@ -443,12 +467,15 @@ begin
       Devices[Kept] := Devices[Index];
       Inc(Kept);
     end;
+  Listed := Kept < DeviceTotal;
   for Index := Kept to DeviceTotal - 1 do
     Devices[Index] := nil;
   DeviceTotal := Kept;
   ReleaseSpinLock(RegistryLock, PreviousLevel);
   { It leaves \Device with /dev. }
   DetachObjectName(Device);
+  if Listed then
+    LedgerGive(DeviceLedgerDeviceFile, PtrUInt(Device));
 end;
 
 function FindDevice(Name: PChar): PDeviceObject;

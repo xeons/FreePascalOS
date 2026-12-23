@@ -51,6 +51,7 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
   Kernel.Mutex,
   Io.Cameras,
   Drivers.UsbDescriptors,
@@ -150,6 +151,9 @@ begin
   AcquireMutex(Camera^.Lock);
   StopUsbVideoStream(Camera);
   ReleaseMutex(Camera^.Lock);
+  { The record stays (the camera's device file, which a program may
+    still have open, points into it): the kernel's from now on. }
+  SetKernelMemoryOwner(Camera, LedgerOwnerKernel);
 end;
 
 procedure CameraResumed(Device: PUsbDevice; Context: Pointer);

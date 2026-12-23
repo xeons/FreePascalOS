@@ -139,6 +139,36 @@ type
   end;
   TDeviceHistory = array of TDeviceHistoryEntry;
 
+  { What the node's driver holds (the kernel's resource ledger): by kind
+    ("memory", "dma-buffer", "thread"), and for root each thing with
+    where it was taken. }
+  TDeviceLedgerKind = record
+    Name: string;
+    Count: Integer;
+    Bytes: QWord;
+  end;
+  TDeviceLedgerEntry = record
+    Kind: string;
+    Text: string;
+    Key: QWord;
+    Size: QWord;
+    Time: QWord;
+    Where: string;
+  end;
+  TDeviceLedger = record
+    Known: Boolean;
+    { Its driver is in checking mode (driver.check=), its removal was
+      checked. }
+    Checked: Boolean;
+    RemovalChecked: Boolean;
+    LeakCount: Integer;
+    ViolationCount: Integer;
+    Kinds: array of TDeviceLedgerKind;
+    { Root only. }
+    Entries: array of TDeviceLedgerEntry;
+    MoreEntries: Boolean;
+  end;
+
   { An event of the device manager's timeline. }
   TDeviceEvent = class
   public
@@ -166,6 +196,8 @@ type
     Bus: string;
     Disabled: Boolean;
     BuiltIn: Boolean;
+    { In the resource ledger's checking mode (driver.check=). }
+    Checked: Boolean;
     BoundCount: Integer;
     RuleCount: Integer;
   end;
@@ -249,6 +281,7 @@ type
     Candidates: TDeviceCandidates;
     Links: TDeviceLinks;
     History: TDeviceHistory;
+    Ledger: TDeviceLedger;
     { Milliseconds since start: when the node was made and when it
       entered its state (for a gone device: when it was last seen); 0
       not known. }

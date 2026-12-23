@@ -49,6 +49,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.DeviceEvents,
+  Io.LedgerQueries,
   Io.PciBus;
 
 procedure FillSnapshotInfo(out Info: TAbiDevicesSnapshotInfo);
@@ -284,6 +285,7 @@ begin
     DevicePartResources: Result := SizeOf(TAbiDeviceResources);
     DevicePartDependencies: Result := SizeOf(TAbiDeviceDependencies);
     DevicePartHistory: Result := SizeOf(TAbiDeviceHistory);
+    DevicePartLedger: Result := SizeOf(TAbiDeviceLedger);
   else
     Result := 0;
   end;
@@ -292,6 +294,7 @@ end;
 function DescribeDeviceNode(Buffer: Pointer; Length: QWord; ShowAddresses: Boolean): LongInt;
 var
   Header: TAbiDevicePartHeader;
+  AfterEntry: LongWord;
   Node: PDeviceNode;
 begin
   if (Buffer = nil) or (Length < SizeOf(TAbiDevicePartHeader)) then
@@ -299,6 +302,9 @@ begin
   Header := PAbiDevicePartHeader(Buffer)^;
   if (PartSize(Header.Part) = 0) or (PartSize(Header.Part) <> Length) then
     Exit(ErrorInvalidArgument);
+  AfterEntry := 0;
+  if Header.Part = DevicePartLedger then
+    AfterEntry := PAbiDeviceLedger(Buffer)^.AfterEntry;
   ZeroMemory(Buffer, Length);
   PAbiDevicePartHeader(Buffer)^.NodeId := Header.NodeId;
   PAbiDevicePartHeader(Buffer)^.Part := Header.Part;
@@ -307,6 +313,15 @@ begin
     Exit(ErrorNotFound);
   if Header.Part = DevicePartResources then
     RefreshPciNode(Node);
+  { The ledger's scans take their own locks (the processes', the
+    timers'), not the tree's. }
+  if Header.Part = DevicePartLedger then
+  begin
+    PAbiDeviceLedger(Buffer)^.AfterEntry := AfterEntry;
+    PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
+    DescribeNodeLedger(Node, PAbiDeviceLedger(Buffer)^, ShowAddresses);
+    Exit(ErrorNone);
+  end;
   LockDeviceTree;
   PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
   case Header.Part of
@@ -349,6 +364,8 @@ begin
     Summary^.Flags := DeviceDriverBuiltIn;
     if Driver^.Disabled then
       Summary^.Flags := Summary^.Flags or DeviceDriverDisabled;
+    if Driver^.Checked then
+      Summary^.Flags := Summary^.Flags or DeviceDriverChecked;
     Summary^.BoundCount := LongWord(Driver^.BoundCount);
     Summary^.MatchCount := LongWord(CountMatches(Driver^.Matches));
     Inc(List.Count);

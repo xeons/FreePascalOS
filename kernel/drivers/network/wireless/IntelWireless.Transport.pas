@@ -297,6 +297,7 @@ uses
   Runtime.Atomic,
   Memory.DeviceMapping,
   Io.PlatformDevices,
+  Io.NodeDma,
   Kernel.Arch.TrapFrame,
   Kernel.PriorityLevel,
   Kernel.Scheduler,
@@ -437,7 +438,7 @@ begin
   Transport^.Pci := Pci;
   if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort then
     Exit;
-  GetPciDmaAttributes(Pci, Transport^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Transport^.Dma);
   PciEnableDevice(Pci, True);
   Transport^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Transport^.Registers = nil then

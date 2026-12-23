@@ -22,7 +22,8 @@
   it is connected to and what is connected to it), Identifiers (as the
   driver matcher sees them, most specific first, and the properties),
   Resources (memory, ports, interrupts with their counts and rates,
-  buses, GPIO, the DMA domain), Driver (which took it and why: the rule
+  buses, GPIO, the DMA domain, and what its driver holds: the resource
+  ledger), Driver (which took it and why: the rule
   and its rank, every driver that matched and what came of it; or what
   it waits for, why it failed, who disabled it), Log (the kernel log's
   lines about it) and Details (the decoded raw data: a configuration
@@ -188,10 +189,7 @@ var
   Rate: string;
 begin
   if Node.ResourceCount = 0 then
-  begin
     Lines.Add('No resources known for this device.');
-    Exit;
-  end;
   for Index := 0 to Node.ResourceCount - 1 do
   begin
     Rate := '';
@@ -202,7 +200,13 @@ begin
     Lines.Add(Format('%-12s %s%s', [ResourceKindName(Node.Resources[Index].Kind) + ':', Node.Resources[Index].Text,
       Rate]));
   end;
-  if Rates = nil then
+  if Node.Ledger.Known then
+  begin
+    Lines.Add('');
+    Lines.Add('Held by its driver (the resource ledger):');
+    WriteLedger(Node, Lines, '  ');
+  end;
+  if (Rates = nil) and (Node.ResourceCount > 0) then
     Lines.Add('')
   else
     Exit;

@@ -59,6 +59,12 @@ function RegisterInterruptHandler(Vector: Byte; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
 
 procedure UnregisterInterruptHandler(Vector: Byte);
+{ Vectors whose handler was registered for Owner (the resource ledger:
+  Kernel.LedgerOwners), and the first. }
+function CountInterruptVectorsOf(Owner: LongWord; out FirstVector: LongInt): LongInt;
+{ A vector serving several owners (a shared line's dispatcher) is the
+  kernel's: the line's sharers are counted by their routing code. }
+procedure SetInterruptVectorOwner(Vector: Byte; Owner: LongWord);
 
 { Called by the architecture specific entry code. }
 procedure DispatchInterrupt(Frame: PTrapFrame);
@@ -91,6 +97,7 @@ uses
   Kernel.Panic,
   Kernel.ProcessorTime,
   Kernel.Processors,
+  Kernel.LedgerOwners,
   Debug.Output;
 
 type
@@ -98,6 +105,8 @@ type
     Handler: TInterruptHandler;
     Context: Pointer;
     Count: Int64;
+    { The resource ledger's owner of the connection (Kernel.LedgerOwners). }
+    Owner: LongWord;
   end;
 
 var
@@ -113,11 +122,14 @@ function RegisterInterruptHandler(Vector: Byte; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
 var
   WereEnabled: Boolean;
+  Owner: LongWord;
 begin
+  Owner := CurrentLedgerOwner;
   WereEnabled := SaveAndDisableInterrupts;
   Result := Registrations[Vector].Handler = nil;
   if Result then
   begin
+    Registrations[Vector].Owner := Owner;
     Registrations[Vector].Context := Context;
     Registrations[Vector].Handler := Handler;
   end;
@@ -131,7 +143,28 @@ begin
   WereEnabled := SaveAndDisableInterrupts;
   Registrations[Vector].Handler := nil;
   Registrations[Vector].Context := nil;
+  Registrations[Vector].Owner := 0;
   RestoreInterrupts(WereEnabled);
+end;
+
+function CountInterruptVectorsOf(Owner: LongWord; out FirstVector: LongInt): LongInt;
+var
+  Vector: Integer;
+begin
+  Result := 0;
+  FirstVector := -1;
+  for Vector := 0 to 255 do
+    if Assigned(Registrations[Vector].Handler) and (Registrations[Vector].Owner = Owner) then
+    begin
+      if Result = 0 then
+        FirstVector := Vector;
+      Inc(Result);
+    end;
+end;
+
+procedure SetInterruptVectorOwner(Vector: Byte; Owner: LongWord);
+begin
+  Registrations[Vector].Owner := Owner;
 end;
 
 function InterruptCountForVector(Vector: Byte): QWord;

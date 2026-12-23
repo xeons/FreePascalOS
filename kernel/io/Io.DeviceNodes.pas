@@ -141,6 +141,8 @@ type
     { The device manager's. }
     Order: LongInt;
     Disabled: Boolean;
+    { In checking mode (driver.check=, Io.ResourceLedger). }
+    Checked: Boolean;
     BoundCount: LongInt;
   end;
 
@@ -274,6 +276,7 @@ uses
   Kernel.Mutex,
   Kernel.Clock,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
   Io.DeviceEvents;
 
 var
@@ -319,11 +322,16 @@ begin
 end;
 
 function CreateDeviceNode(Parent: PDeviceNode; Bus: LongWord): PDeviceNode;
+var
+  PreviousOwner: LongWord;
 begin
   Result := nil;
   if NodeCount >= MaximumDeviceNodes then
     Exit;
+  { Nodes are the device manager's, never freed, whoever makes them. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Result := PDeviceNode(AllocateZeroedKernelMemory(SizeOf(TDeviceNode)));
+  LeaveLedgerOwner(PreviousOwner);
   if Result = nil then
     Exit;
   if Parent = nil then

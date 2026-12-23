@@ -121,6 +121,7 @@ uses
   Io.Dma,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   RealtekWireless.Models,
   RealtekWireless.Registers,
   RealtekWireless.PciRegisters,
@@ -241,7 +242,7 @@ begin
   if Device^.RingsAllocated then
     Exit(True);
   InitializeSpinLock(Device^.RingLock);
-  GetPciDmaAttributes(Device^.Pci, Device^.Dma);
+  GetPciFunctionDmaAttributes(Device^.Pci, Device^.Dma);
   { The descriptors carry 40-bit addresses. }
   LimitDmaBusAddresses(Device^.Dma, QWord(1) shl 40);
   for Channel := 0 to TransmitChannelCount - 1 do

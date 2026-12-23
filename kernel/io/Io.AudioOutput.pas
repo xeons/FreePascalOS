@@ -66,6 +66,16 @@
   driver's interrupt queues a deferred call that calls
   AudioPeriodsElapsed (a spin lock and events), the rest is threads.
 
+  An output whose device goes (a USB headset unplugged) is unregistered
+  (UnregisterAudioOutput): the hardware is left alone from then on, its
+  ring is freed and /dev/audioN leaves /dev; the streams that follow
+  the default move to another output, if there is one, and writes on
+  the others fail (ErrorNoDevice). Its place, records and monitor stay
+  for the next output registered, which takes them again (audioN once
+  more): what an output's driver holds (its ring, its /dev entry and
+  the audio ledger entry) is given back, the rest is the system's (the
+  resource ledger, docs/architecture/resource-ledger.md).
+
   Everyone may change the volumes, the mute and the default, as anyone
   at the machine could turn its knobs; the system settings service
   gives the remembered ones at start, and the Bluetooth service makes
@@ -138,6 +148,10 @@ type
   nil if memory is short. }
 function RegisterAudioOutput(const Routines: TAudioDriverRoutines; Context: Pointer;
   Dma: PDmaAttributes = nil): PAudioOutput;
+{ The output's device went (its driver's removal; passive level): see
+  the unit's comment. The driver's routines are not called once this
+  returns, so its context may be freed. }
+procedure UnregisterAudioOutput(Output: PAudioOutput);
 { One zeroed page of a ring, with or without Dma as RegisterAudioOutput
   says (Io.AudioInput's rings too). False if memory is short. }
 function AllocateAudioPeriod(Dma: PDmaAttributes; out Address: PByte; out Physical: QWord;
@@ -161,6 +175,8 @@ uses
   Memory.Layout,
   Memory.PhysicalPages,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Threads,
@@ -205,6 +221,11 @@ type
     Monitor: PAudioInput;
     { N of /dev/audioN. }
     Number: Integer;
+    { Its device went (UnregisterAudioOutput): nothing plays, its place
+      is taken by the next output registered. }
+    IsGone: Boolean;
+    { The ring's pages are DMA buffers (registered with attributes). }
+    RingIsDma: Boolean;
   end;
 
 var
@@ -484,7 +505,8 @@ begin
     begin
       FollowDefaultOutput;
       for Index := 0 to OutputCount - 1 do
-        ServiceOutput(Outputs[Index]);
+        if not StateOf(Outputs[Index])^.IsGone then
+          ServiceOutput(Outputs[Index]);
     end;
   end;
 end;
@@ -556,8 +578,8 @@ begin
     { Moved meanwhile: wait on the new output. }
     if PAudioOutput(Stream^.Output) <> Output then
       Continue;
-    { A paused stream would never empty. }
-    if Stream^.Paused then
+    { A paused stream would never empty, nor one whose output went. }
+    if Stream^.Paused or State^.IsGone then
       Exit;
     if (StreamQueuedBytes(Stream) = 0) and
        (not State^.IsPlaying or (State^.Played > Stream^.LastSoundPeriod)) then
@@ -650,6 +672,14 @@ begin
   Result := ErrorNone;
   while Done + Stream^.BytesPerFrame <= Request.Length do
   begin
+    { Its output went (a stream of /dev/audio is moved off it by the
+      mixer, if there is another output). }
+    if StateOf(OutputOfStream(Stream))^.IsGone then
+    begin
+      if Done = 0 then
+        Result := ErrorNoDevice;
+      Break;
+    end;
     ResetEvent(Stream^.SpaceFreed);
     Taken := QueueStreamData(Stream, PByte(Request.Buffer) + Done, Request.Length - Done);
     Done := Done + Taken;
@@ -711,8 +741,12 @@ begin
       else
       begin
         State^.MasterVolume := LongWord(Argument);
+        { Under the streams lock: an output being unregistered no longer
+          calls its driver. }
+        AcquireMutex(State^.StreamsLock);
         if Assigned(Output^.Routines.SetVolume) then
           Output^.Routines.SetVolume(Output^.Context, State^.MasterVolume);
+        ReleaseMutex(State^.StreamsLock);
       end;
     ControlAudioGetMute:
       Request.Information := Ord(State^.Muted);
@@ -724,7 +758,7 @@ begin
     ControlAudioGetDefaultOutput:
       Request.Information := DefaultOutput;
     ControlAudioSetDefaultOutput:
-      if Argument >= QWord(OutputCount) then
+      if (Argument >= QWord(OutputCount)) or StateOf(Outputs[Argument])^.IsGone then
         Result := ErrorNotFound
       else
       begin
@@ -760,6 +794,187 @@ begin
   end;
 end;
 
+{ An output's records and the mixer's buffer (nil if memory is short). }
+function CreateOutputRecords: PAudioOutput;
+var
+  State: POutputState;
+begin
+  State := POutputState(AllocateZeroedKernelMemory(SizeOf(TOutputState)));
+  Result := PAudioOutput(AllocateZeroedKernelMemory(SizeOf(TAudioOutput)));
+  if State <> nil then
+    State^.Mix := PInt64(AllocateKernelMemory(AudioPeriodFrames * 2 * SizeOf(Int64)));
+  if (State = nil) or (Result = nil) or (State^.Mix = nil) then
+  begin
+    if State <> nil then
+      FreeKernelMemory(State^.Mix);
+    FreeKernelMemory(State);
+    FreeKernelMemory(Result);
+    Exit(nil);
+  end;
+  Result^.State := State;
+end;
+
+{ Routines for an output whose device went: nothing to call. }
+procedure DoNothing(Context: Pointer);
+begin
+end;
+
+function NoPosition(Context: Pointer): LongWord;
+begin
+  Result := 0;
+end;
+
+{ The ring's pages given back (as AllocateAudioPeriod took them). }
+procedure FreeAudioRing(Output: PAudioOutput; IsDma: Boolean);
+var
+  Index: Integer;
+  Buffer: TDmaBuffer;
+begin
+  for Index := 0 to AudioPeriodCount - 1 do
+  begin
+    if Output^.Periods[Index] = nil then
+      Continue;
+    if IsDma then
+    begin
+      ZeroMemory(@Buffer, SizeOf(Buffer));
+      Buffer.Address := Output^.Periods[Index];
+      Buffer.Physical := Output^.PeriodsPhysical[Index];
+      Buffer.DeviceAddress := Output^.PeriodsDeviceAddress[Index];
+      Buffer.SizeInBytes := AudioPeriodBytes;
+      FreeDmaBuffer(Buffer);
+    end
+    else
+      FreePhysicalPage(Output^.PeriodsPhysical[Index]);
+    Output^.Periods[Index] := nil;
+    Output^.PeriodsPhysical[Index] := 0;
+    Output^.PeriodsDeviceAddress[Index] := 0;
+  end;
+end;
+
+procedure UnregisterAudioOutput(Output: PAudioOutput);
+var
+  State: POutputState;
+  Index: Integer;
+begin
+  if Output = nil then
+    Exit;
+  State := StateOf(Output);
+  AcquireMutex(PlacementLock);
+  AcquireMutex(State^.StreamsLock);
+  if State^.IsGone then
+  begin
+    ReleaseMutex(State^.StreamsLock);
+    ReleaseMutex(PlacementLock);
+    Exit;
+  end;
+  if State^.IsPlaying then
+  begin
+    Output^.Routines.Stop(Output^.Context);
+    SetPlaying(State, False);
+  end;
+  State^.IsGone := True;
+  Output^.Routines.Start := @DoNothing;
+  Output^.Routines.Stop := @DoNothing;
+  Output^.Routines.Position := @NoPosition;
+  Output^.Routines.SetVolume := nil;
+  Output^.Routines.PeriodWritten := nil;
+  Output^.Context := nil;
+  FreeAudioRing(Output, State^.RingIsDma);
+  ReleaseMutex(State^.StreamsLock);
+  { The default moves to another output (the mixer moves the streams of
+    /dev/audio to it at its next pass). }
+  if Outputs[DefaultOutput] = Output then
+    for Index := 0 to OutputCount - 1 do
+      if not StateOf(Outputs[Index])^.IsGone then
+      begin
+        DefaultOutput := Index;
+        Break;
+      end;
+  ReleaseMutex(PlacementLock);
+  if Output^.Device <> nil then
+    UnlistDevice(Output^.Device);
+  Output^.Device := nil;
+  LedgerGive(DeviceLedgerAudio, PtrUInt(Output));
+  SignalEvent(State^.PeriodDone);
+  SignalEvent(MixerWake);
+  DebugBeginMessage;
+  DebugWriteTag('audio');
+  DebugWrite('audio');
+  DebugWriteDecimal(State^.Number);
+  DebugWriteLine(' went');
+  DebugEndMessage;
+end;
+
+{ The place of an output that went, -1 if none. }
+function GoneOutputPlace: Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to OutputCount - 1 do
+    if StateOf(Outputs[Index])^.IsGone then
+      Exit(Index);
+  Result := -1;
+end;
+
+{ An output that went takes the new one's routines and ring (its
+  streams lock held, so the mixer is not in it). False if memory is
+  short (it stays gone). }
+function TakeGoneOutput(Output: PAudioOutput; const Routines: TAudioDriverRoutines; Context: Pointer;
+  Dma: PDmaAttributes): Boolean;
+var
+  State: POutputState;
+  Index: Integer;
+begin
+  State := StateOf(Output);
+  Result := True;
+  for Index := 0 to AudioPeriodCount - 1 do
+    if Result and not AllocateAudioPeriod(Dma, Output^.Periods[Index], Output^.PeriodsPhysical[Index],
+         Output^.PeriodsDeviceAddress[Index]) then
+      Result := False;
+  State^.RingIsDma := Dma <> nil;
+  if not Result then
+  begin
+    FreeAudioRing(Output, State^.RingIsDma);
+    Exit;
+  end;
+  Output^.Routines := Routines;
+  Output^.Context := Context;
+  State^.Played := 0;
+  State^.Mixed := 0;
+  State^.SilentPeriods := 0;
+  State^.IsGone := False;
+end;
+
+{ A new output in a place an output that went left (audioN again). }
+function ReuseGoneOutput(Place: Integer; const Routines: TAudioDriverRoutines; Context: Pointer;
+  Dma: PDmaAttributes): PAudioOutput;
+const
+  EveryoneReadWrite = $1B6; { rw-rw-rw- }
+var
+  Output: PAudioOutput;
+  State: POutputState;
+  Taken: Boolean;
+  Name: array[0..15] of Char;
+begin
+  Result := nil;
+  Output := Outputs[Place];
+  State := StateOf(Output);
+  AcquireMutex(State^.StreamsLock);
+  Taken := TakeGoneOutput(Output, Routines, Context, Dma);
+  ReleaseMutex(State^.StreamsLock);
+  if not Taken then
+    Exit;
+  CopyText(@Name[0], 'audio', SizeOf(Name));
+  Name[5] := Char(Ord('0') + Place);
+  Name[6] := #0;
+  Output^.Device := CreateDevice(AudioDriver, @Name[0], DeviceKindCharacter, EveryoneReadWrite, 0);
+  if Output^.Device <> nil then
+    Output^.Device^.Extension := Output;
+  if Assigned(Routines.SetVolume) then
+    Routines.SetVolume(Context, State^.MasterVolume);
+  Result := Output;
+end;
+
 function RegisterAudioOutput(const Routines: TAudioDriverRoutines; Context: Pointer;
   Dma: PDmaAttributes): PAudioOutput;
 const
@@ -769,9 +984,12 @@ var
   State: POutputState;
   Index: Integer;
   Name: array[0..15] of Char;
+  Owner: TLedgerOwner;
+  PreviousOwner: TLedgerOwner;
 begin
   Result := nil;
-  if OutputCount = MaximumOutputs then
+  Owner := CurrentLedgerOwner;
+  if (OutputCount = MaximumOutputs) and (GoneOutputPlace < 0) then
     Exit;
   if AudioDriver = nil then
   begin
@@ -784,24 +1002,33 @@ begin
     InitializeEvent(MixerWake, EventKindSynchronization, False);
     InitializeMutex(PlacementLock);
   end;
+  if GoneOutputPlace >= 0 then
+  begin
+    Result := ReuseGoneOutput(GoneOutputPlace, Routines, Context, Dma);
+    if Result <> nil then
+      LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
+    Exit;
+  end;
+  { The records, the mixer's buffer and the monitor are the system's
+    (kept for the next output in this place); the ring and /dev/audioN
+    are the driver's node's. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := CreateOutputRecords;
+  LeaveLedgerOwner(PreviousOwner);
+  if Result = nil then
+    Exit;
+  State := StateOf(Result);
   { audio0, audio1, ... (MaximumOutputs is under ten). }
   CopyText(@Name[0], 'audio', SizeOf(Name));
   Name[5] := Char(Ord('0') + OutputCount);
   Name[6] := #0;
-  State := POutputState(AllocateZeroedKernelMemory(SizeOf(TOutputState)));
-  Result := PAudioOutput(AllocateZeroedKernelMemory(SizeOf(TAudioOutput)));
-  if (State = nil) or (Result = nil) then
-    Exit(nil);
-  State^.Mix := PInt64(AllocateKernelMemory(AudioPeriodFrames * 2 * SizeOf(Int64)));
-  if State^.Mix = nil then
-    Exit(nil);
+  State^.RingIsDma := Dma <> nil;
   for Index := 0 to AudioPeriodCount - 1 do
     if not AllocateAudioPeriod(Dma, Result^.Periods[Index], Result^.PeriodsPhysical[Index],
          Result^.PeriodsDeviceAddress[Index]) then
       Exit(nil);
   Result^.Routines := Routines;
   Result^.Context := Context;
-  Result^.State := State;
   InitializeMutex(State^.StreamsLock);
   InitializeSpinLock(State^.Lock);
   InitializeEvent(State^.PeriodDone, EventKindNotification, False);
@@ -813,6 +1040,7 @@ begin
   Result^.Device^.Extension := Result;
   if Assigned(Routines.SetVolume) then
     Routines.SetVolume(Context, DefaultMasterVolume);
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   State^.Monitor := RegisterAudioMonitor(OutputCount);
   Outputs[OutputCount] := Result;
   if OutputCount = 0 then
@@ -824,7 +1052,9 @@ begin
     CreateDevice(AudioDriver, 'audio', DeviceKindCharacter, EveryoneReadWrite, 0);
     DefaultMonitor := RegisterDefaultAudioMonitor;
   end;
+  LeaveLedgerOwner(PreviousOwner);
   Inc(OutputCount);
+  LedgerTakeFor(Owner, DeviceLedgerAudio, PtrUInt(Result), 0, 'audio output');
 end;
 
 end.

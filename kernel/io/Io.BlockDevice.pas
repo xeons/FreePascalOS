@@ -215,6 +215,8 @@ uses
   Io.PowerManagement,
   Io.BoundedRequests,
   Kernel.Panic,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
   Objects.Manager,
   Io.BlockOverlay,
   Debug.Output;
@@ -240,24 +242,34 @@ end;
 function CreateBlockDevice(Name: PChar): PBlockDevice;
 var
   Path: array[0..BlockDeviceNameLength + 15] of Char;
+  PreviousOwner: TLedgerOwner;
 begin
-  { Named \Storage\<name> in the object namespace. }
+  { Named \Storage\<name> in the object namespace. The object is the
+    object manager's (volumes and caches may hold it past its driver's
+    node); the node holds its place in the list (RegisterBlockDevice). }
   CopyText(@Path[0], '\Storage\', SizeOf(Path));
   CopyText(@Path[9], Name, SizeOf(Path) - 9);
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Result := PBlockDevice(CreateObject(BlockDeviceObjectType, @Path[0]));
+  LeaveLedgerOwner(PreviousOwner);
   if Result <> nil then
     CopyText(@Result^.Name[0], Name, BlockDeviceNameLength);
 end;
 
 procedure RegisterBlockDevice(Device: PBlockDevice);
+var
+  Listed: Boolean;
 begin
   AcquireMutex(DeviceListLock);
-  if DeviceCount < MaximumBlockDevices then
+  Listed := DeviceCount < MaximumBlockDevices;
+  if Listed then
   begin
     Devices[DeviceCount] := Device;
     Inc(DeviceCount);
   end;
   ReleaseMutex(DeviceListLock);
+  if Listed then
+    LedgerTake(DeviceLedgerBlockDevice, PtrUInt(Device), 0, @Device^.Name[0]);
 end;
 
 procedure AppendText(Destination: PChar; Capacity: PtrUInt; Text: PChar);
@@ -830,7 +842,9 @@ begin
     begin
       Devices[Kept] := Devices[Index];
       Inc(Kept);
-    end;
+    end
+    else
+      LedgerGive(DeviceLedgerBlockDevice, PtrUInt(Devices[Index]));
   for Index := Kept to DeviceCount - 1 do
     Devices[Index] := nil;
   DeviceCount := Kept;
@@ -849,7 +863,9 @@ begin
     begin
       Devices[Kept] := Devices[Index];
       Inc(Kept);
-    end;
+    end
+    else
+      LedgerGive(DeviceLedgerBlockDevice, PtrUInt(Device));
   for Index := Kept to DeviceCount - 1 do
     Devices[Index] := nil;
   DeviceCount := Kept;
