@@ -115,11 +115,30 @@ interface, streams opened per output and input, stream tags counted per
 direction). The codec drivers (`Drivers.HdAudio.CodecDriver`:
 `hda-codec-realtek` with Linux's fix-ups for the Framework and MSI
 boards, `Drivers.HdAudio.Fixups`, and `hda-codec-generic`) look in the
-codec's audio function group for an output path (an output converter
-feeding an analog output pin) and an input path (a connected input pin
-feeding an input converter), directly or through one mixer or selector
-(`Drivers.HdAudio.Codecs`), power it up, enable the pin and unmute it,
-and register an output and an input for the codec. Each stream is a
+codec's audio function group for its analog output pins and an input
+path (a connected input pin feeding an input converter), directly or
+through one mixer or selector (`Drivers.HdAudio.Codecs`), power them
+up, enable the pins and unmute them, and register an output and an
+input for the codec. The output plays on every analog output pin, as
+Linux's generic parser sets them up (`Drivers.HdAudio.Automute`: line
+outs, speakers, then headphones, each later pin on a converter of its
+own where it can, all on the one stream), and the speakers (and line
+outs) are muted by pin control while headphones are plugged in
+(Linux's automute: speakers when a headphone jack detects presence,
+line outs too when there are speakers; the EAPD amplifier off with
+them). The input follows the jacks (`Drivers.HdAudio.InputChoice`,
+Linux's auto-mic): the external microphone when it is plugged in, else
+the internal one; a headset microphone without detection of its own
+(sequence Ch) follows the headphone jack. Codecs of Realtek's ALC225
+family (0215, 0225, 0285, 0289, 0295, 0299) with a headset fix-up (the
+Framework 16's ALC295 through Linux's `ALC269_FIXUP_HEADSET_MODE_NO_HP_MIC`)
+switch the combo jack's mode as Linux's `alc_update_headset_mode` does
+(`Drivers.HdAudio.HeadsetMode`): unplugged, headphones, or a headset
+whose plug type (CTIA or OMTP) is found by the coefficients'
+measurement, the coefficient tables of `alc_headset_mode_*` written to
+nodes 20h and 57h, the headphone pin muted around each switch. The jack
+thread drives all three in Linux's order (input, headset mode,
+automute). Each stream is a
 buffer descriptor list with an entry per period, each interrupting when
 done (by MSI; otherwise a timer polls the positions;
 `Drivers.HdAudio.Streams`). The output's volume and the input's gain
@@ -127,12 +146,62 @@ are their converters' amplifiers. The codec's jacks are its node's
 properties (`Drivers.HdAudio.Jacks`, `.JackWatch`), polled once a
 second. HDMI and DisplayPort codecs (Intel, AMD, NVIDIA) are
 `hda-codec-hdmi`'s (`Drivers.HdAudio.HdmiCodec`, `.HdmiPorts`): their
-digital pins and converters, Intel's pin to port maps, and the
-`display-audio` composite with the GPU's display node, whose driver
-needs the display side's ELD and port audio (`Graphics.DisplayAudio`,
-`Graphics.Eld`; not written yet in the Intel and AMD display
-drivers). `make hda-codec-test` checks the codec logic on modelled
-codecs; `make hdaudio-codecs-qemu-test` the sub-nodes in QEMU.
+digital pins and converters, Intel's pin to port maps (AMD's port n is
+pin 3 + 2n), and the `display-audio` composite with the GPU's display
+node.
+
+**HDMI and DisplayPort audio** needs both sides, as Linux's audio
+component splits it. The display driver registers a provider
+(`Graphics.DisplayAudio`): its audio ports (the codec's port number,
+the KMS connector, DisplayPort or HDMI, whether a monitor is there and
+its ELD, made from its EDID by `Graphics.Eld`), power up, a port's
+audio on (with the rate) and off, and a poll. `display-audio` starts
+with the provider and its power up; the pins' jacks then follow the
+provider's ports, not the pins' sense (the jack thread polls the
+provider each second, so plugging a monitor in or out is a jack event
+and brings its output or takes it away). A pin whose port has a monitor
+with audio gets an output: the port's audio turned on at the display
+first, then the stream prepared as Linux's HDMI codec prepares a PCM
+(`Drivers.HdAudio.HdmiStream`): what the ELD lets the monitor take
+(32-48 kHz 16-bit stereo always), the pin's amplifier, the stereo
+channel slots (AMD's multichannel verbs, paired before revision 3), the
+audio infoframe rewritten only when what the pin sends differs (AMD:
+the channel allocation verb), AMD's ramp rate, Intel's coding type,
+the stream.
+
+- **Intel** (`Drivers.IntelAudio`, `Drivers.IntelAudioPorts`; i915's
+  `intel_audio.c` for display versions 12 and 13): a port per pipe the
+  driver runs with HDMI or DisplayPort SST (not eDP), numbered by its
+  DDI port; the EDID's base block and CTA extension over AUX or GMBUS.
+  Power up requests the audio playback power well (PW_3 on Tiger Lake,
+  PW_2 on Alder Lake), checks that CDCLK is at least 192 MHz (changing
+  it is not written) and restores AUD_FREQ_CNTRL and the pin buffer.
+  Enable: DisplayPort's early hblank (AUD_CONFIG_BE), the transcoder's
+  audio output, a vblank, the hardware ELD invalidated (the ELD goes
+  over the provider, as over Linux's component, not the ELD buffer),
+  then AUD_CFG (DisplayPort: Maud/Naud by the hardware; HDMI: the
+  pixel clock's setting and Linux's N table). Disable is i915's too.
+  Hotplug is the port's live state (SDEISR for the combo ports, the
+  display engine's HPD ISR and SDEISR for Type-C; Tiger Lake's Linux
+  reads the FIA's live state instead), when the firmware armed it.
+- **AMD** (`AmdGpu.Audio`, `AmdGpu.AudioPorts`; DC's `dce_audio.c`,
+  the DCN 3.x stream encoder and AFMT): DCN 3.1.4 only (the other DCNs'
+  register lists lack the audio registers). A port per taken-over pipe
+  whose DIG runs DisplayPort SST (not the eDP panel; HDMI's ACR and
+  DDC are not written); its azalia endpoint and codec port are the
+  DIG's number. Power up is the endpoints' hardware init; enable writes
+  the endpoint's sink information from the ELD (speakers, formats and
+  rates, HBR, ids, name), DTO1 from the DP reference clock, the
+  endpoint's enable, then the DIG's audio clock, Naud, timestamps,
+  60958 status, secondary packets and samples; disable undoes them in
+  DC's order. Hotplug is the DIG's HPD pin, or the sink answering on
+  AUX when it has none.
+
+`make hda-codec-test` checks the codec logic on modelled codecs (the
+automute, input choice, headset coefficients and HDMI stream verbs
+against Linux's); `make display-audio-test` the Intel and AMD register
+writes against i915's and DC's sequences; `make hdaudio-codecs-qemu-test`
+the sub-nodes in QEMU.
 
 The AC'97 driver (`Drivers.Ac97`) drives Intel ICH-style controllers:
 the codec's mixer and the bus master are I/O ports, and the PCM out box

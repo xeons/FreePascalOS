@@ -5,7 +5,7 @@
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
 
-The design is [driver-framework.md](driver-framework.md) ("Hot swap",
+The design is [driver-framework-recovery.md](driver-framework-recovery.md) ("Hot swap",
 "1. A resource ledger", and "Checking mode"); the device nodes it
 records against are [device-nodes.md](device-nodes.md). This note
 describes what phase 2 built: everything a driver takes from the

@@ -1,0 +1,332 @@
+# Driver framework: status and migration plan (DRAFT design)
+
+<!-- summary: DRAFT: which parts of the driver framework are built (phase by phase, with their findings), and the migration plan that moves today's drivers onto it -->
+
+This is a part of the [driver framework](driver-framework.md) design:
+what of it is built, and the plan for the rest. The design itself is in
+the main note and its other parts (hot swap and recovery are in
+[driver-framework-recovery.md](driver-framework-recovery.md)).
+
+## Status
+
+| Phase | State | Where |
+|---|---|---|
+| 1, the core | done: nodes, driver descriptions, matching and ranking, `driver.disable=`, kernel services and supplier links as the start order, the waiting state with its reason, the `[devices]` list, `/dev/devices` with events (M2's kernel side) | branch `driver-framework`; [device-nodes.md](device-nodes.md) |
+| 1, PCI | done: every PCI driver registers a description (storage, network, wireless, sound, xHCI, USB4, LPSS I2C, SDHCI, graphics, RP1, the 6300ESB watchdog, the IOMMU self test, bridges); PCI hot plug binds through the device manager | branch `driver-framework` |
+| 1, USB | done: device and interface nodes (the hub tree below the xHCI function), every USB driver a description with Linux's `usb_device_id` rules (the generic `usb`, hub, usb-storage, gamepad, qmk-backlight, hid, audio, bluetooth, video), removal on unplug, `driver.disable=`, hardware data kind 16 from the nodes. Platform xHCI controllers are nodes of their own bus (ACPI's `xhci-platform`, the device tree's `dwc3`) | branch `driver-framework`; [device-nodes.md](device-nodes.md), "USB" |
+| 1, ACPI and I2C | done: ACPI devices as nodes (identity in Linux's order, `_DSD` properties, resources, `_DEP` and GPIO links, the fixed buttons, root bridges as the PCI root buses' companions), every ACPI driver a description with Linux's ids (`ec`, `battery`, `ac`, `button`, `thermal`, `processor`, `acpi-lps0`, `amd-pmc`, `cros-ec-lpc`, `i8042`, `rtc-cmos`, `hpet`, `serial8250`, `pl011`, `videocore-mailbox`, `amd-gpio`, `intel-gpio`, `designware-i2c`, `genet`, `xhci-platform`, `sdhci-platform`, and `pci-link`, `container`, `processor-container`, `system` for Linux's scan handlers), I2C devices as nodes below their controllers with `i2c-hid` bound through its table, hardware data kinds 18 and 19 from the nodes; the ACPI halves of the platform drivers (mailbox, UARTs, xHCI, SD hosts, GENET) registered next to their device tree halves. No WMI bus, TPM or SMBus driver exists to convert | branch `driver-framework`; [device-nodes.md](device-nodes.md), "ACPI" and "I2C" |
+| 1, device tree | done: the nodes `of_platform_populate` would make (and those RP1's and the firmware's drivers populate), matched as `of_match_device` does, with fw_devlink's links; every device tree driver a description with compatible rules (the watchdog, brcm-pcie, the mailbox and firmware, the UARTs, DMA, RP1's fan, PWM and clocks, HDMI audio, the GEM, dwc3, sdhci-brcmstb, and the parts the kernel runs itself: GIC, timer, PSCI, PL031, simple buses, fixed clocks, the ECAM host, reset and MSI controllers); PCI root buses below their host bridge's node; hardware data kind 18 names a node's driver. | [device-nodes.md](device-nodes.md), "The device tree" |
+| 2, the resource ledger | done but reclaiming: owners on threads, deferred calls, timers, interrupts and heap blocks; entries for DMA, device memory, firmware and class registrations with back traces; the check after removal and its leak reports; checking mode (`driver.check=`, foreign and unknown releases, use after removal); the firmware service's additions; node-owned DMA attributes; the ledger in `/dev/devices`, `devices` and Device Manager; every leak USB unplug showed fixed | [resource-ledger.md](resource-ledger.md) |
+| 3, stop and start | partial: the contract (`StopDevice`, `RemoveDevice`, `StopRefusal`, deadlines and the watchdog hook), device queues (sequential, parallel, manual; hold, drain, fail), class holds for disks, network adapters, audio, input devices and serial ports (filters moved to a disk's new device, a parked disk given back only to its medium), device actions (unbind, bind, rebind, restart, cycle) with their impact and the system volume only when forced, fencing (bus mastering, the IOMMU's blocking domain), the ledger check and reclaim after each removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, `devices unbind/bind/rebind/restart/cycle/check`. Converted: virtio-net, virtio-blk, e1000/e1000e, rtl8139, NVMe, AHCI, HD Audio, AC'97, the i8042 keyboard and mouse ports, battery, ac, button, thermal, processor, acpi-lps0, amd-pmc, serial8250/pl011 (ACPI and device tree), SDHCI (PCI, ACPI, sdhci-brcmstb), AMD and Intel GPIO (lines disconnected, per pin in the ledger, the consumer's link marked in use), DesignWare and LPSS I2C (their devices' nodes removed and made again), i2c-hid with the touchpad (parked, gestures reset), usb4-nhi (tunnels and routers taken down in order; the PCIe ports `_DSD usb4-host-interface` names stop first), RP1 GEM, GENET, simple-pm-bus, fixed-clock, pci-bridge and isa-bridge, PCI hot plug removal (drivers stopped first, the attention button), the Pi 5's watchdog (handed over), DMA (channels released), HDMI audio, RP1 (vectors given back, peripherals' nodes made again), PCIe host (functions removed), fan, PWM, clocks, resets and MIP nodes, and the USB group: xHCI (PCI, ACPI, dwc3) with detached nodes taken back on start, per-interface unbind, hub, usb-storage, hid, USB audio, video, bluetooth, gamepad, gamepad-vendor, qmk-backlight and relay-bound user-mode drivers (no USB network or CDC driver exists). Refused with their reasons: ec, rtc-cmos, hpet, pci-link, the console's UART, usb4-nhi with a tunnel up and no port named, and the boot-set suppliers (the mailbox, the HAL's platform nodes, pci-host-generic, the firmware's interface and clocks). cros-ec-lpc stops since 3a. Device Manager: disable, enable, restart and rebind with their impact (M3). Not yet: graphics, wireless and the remaining platform drivers (they refuse with a reason) | [stop-and-start.md](stop-and-start.md) |
+| 3a, composites and sub-nodes | done: function sub-nodes (`Io.SubFunctions`: made by a parent's driver, `sub:` and `hdaudio:` rules, detached across its restart and given back, removed with it) and composite nodes (`Io.DeviceComposites`: parts by role found by tests, part links in the start and stop order, waiting for parts with the reason, stopped when a required part goes), `/dev/devices` ABI 5 with `DevicePartAssembly` and the part and property events, `devices` and Device Manager showing parts, sub-nodes and what a composite waits for. Converted: HD Audio (codecs as `codecN` sub-nodes with `hda-codec-generic`, `hda-codec-realtek` with Linux's Framework and MSI fix-ups, `hda-codec-hdmi`; jacks as node properties and events), HDMI/DP audio as the `display-audio` composite of the HDMI codec and the GPU's display node, AMD ACP 6.3 (`snd-pci-ps` and `acp-pdm-dma`), the Framework EC (`cros-ec-lpc` stops now; its cells `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger` by its feature flags). The display side of HDMI audio followed (Intel's AUD sequence, AMD DCN 3.1.4's azalia endpoints and DIG audio, monitors' ELDs and hotplug through `Graphics.DisplayAudio`), and the Realtek codecs' automute, auto-mic and ALC225-family headset mode. Not yet: HDMI audio on AMD's other DCNs and AMD HDMI outputs, NVIDIA (no display driver), descriptions from firmware (`_DSD` graphs, device tree ports, sound machine tables), the MSI EC (no driver) | [device-nodes.md](device-nodes.md), "Composites and sub-nodes" |
+| 7a, DMA remapping | done | [iommu.md](iommu.md) |
+| 9a, hardware error records | done: machine checks on x86-64 with Linux's defaults and quirks (Intel CMCI and LMCE; AMD SMCA, threshold and deferred error interrupts), the adaptive poll and storms, the #MC handler (a panic with the record kept, ending a program, failing a user copy, retiring the page); APEI's GHES sources (polled, SCI/GPIO, NMI), BERT, ERST keeping a fatal record across the reset, EINJ behind `einj=on`; CPER decoding; PCIe AER and DPC where `_OSC` grants them, with recovery through optional driver error routines; the record ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager's errors section. Not done: other sources as records (IOMMU faults, storage, USB), arm64's RAS registers and SDEI, restarting drivers in recovery (phases 3 and 9) | [hardware-errors.md](hardware-errors.md) |
+| U0 and U1, user-mode drivers | done: the relay, rings, grants, driver service and `libdriver` (U0); USB interface grants, the driver index, `qmk-backlight` and `gamepad-vendor` dual mode, in user mode by default (U1) | [U0 as built](driver-framework-user-mode-u0.md), [U1 as built](driver-framework-user-mode-u1.md) |
+| the others | not started | |
+
+What phase 3a found:
+
+- **A composite's part tests see only what is fixed.** The worker
+  matches parts again only when nodes come or go, so a test may look at
+  a node's identity and place, not at its driver's state; the state is
+  the part link's business (the start order waits, the stop plan
+  follows it).
+- **A sub-node must survive its parent's restart.** Removing and making
+  the codec nodes again would give them new numbers, so a restart
+  would lose Device Manager's selection and the jack events' node; the
+  nodes are detached and the next start claims them by identity, as
+  the USB code keeps a controller's device nodes.
+- **The display side of HDMI audio is a part, not a supplier.** The
+  survey had display audio as a GPU's sub-node; on the laptops it is a
+  separate PCI function (Intel's in the PCH's HD Audio controller,
+  AMD's and NVIDIA's at function 1 of the GPU), whose codec is the HD
+  Audio controller's child. Both trees are real, so the audio is a
+  composite of the codec and the display node, with the display
+  driver's side (ELD, port audio) behind a provider registry rather
+  than a sub-node interface.
+- **Cells gate functions, they do not own them.** The Framework EC's
+  readings come from one memory map and one command channel; the
+  cells' drivers let their function answer (a stopped `cros-ec-hwmon`
+  stops fan control and the sensors), while the controller's own
+  driver keeps the transport, as Linux's `cros_ec_dev` keeps the
+  `cros_ec_device`.
+
+What phase 2 found (the details are in
+[resource-ledger.md](resource-ledger.md), "Design corrections"):
+
+- **Leaks are reported, not reclaimed, until drivers can stop.**
+  Freeing what a removed driver left while its threads and interrupts
+  may still run is worse than the leak.
+- **Objects outlive nodes.** Device objects, block devices and records
+  a device file points into stay after removal by design; the ledger
+  records the node's registration (its /dev entry, its place in a
+  list) apart from the object, which is the kernel's.
+- **Counting beats recording for the heap.** Per-owner counters in the
+  heap are exact and cheap; a table entry per block (with its back
+  trace) is checking mode's.
+- **Shared service threads and pools are the kernel's,** not the first
+  device's that started them.
+
+What phase 3 found so far (the details are in
+[stop-and-start.md](stop-and-start.md), "What phase 3 found"):
+
+- **Class records must be the kernel's.** Interfaces, adapters, audio
+  input records, received packets and class-wide power handlers were
+  allocated as the starting node and showed up as its leaks after a
+  restart.
+- **A class device must come back as itself.** A restarted disk driver
+  takes its parked disk (name, volumes, open files) back; filters
+  attached below the old device object (disk statistics) are lost and
+  need re-attaching through the class hold.
+- **DMA buffers and threads are reported, never reclaimed,** and
+  drivers must keep the record of every page they allocate (xHCI
+  allocated bare pages until its conversion).
+- **Interrupt vectors are parked per device** across a driver's stop,
+  or a few restarts run out of the 16 device vectors.
+- **Fencing is per IOMMU group:** a function sharing its group with a
+  running device is fenced by bus mastering only.
+- **Driver-private threads need an end** (NVMe's and AHCI's recovery
+  threads had none, nor i2c-hid's device thread, the USB4 domain's or
+  xHCI's port watcher, now one per controller),
+  and must leave their node before they say they ended.
+- **A described link is not a used one:** ACPI's GpioInt links are
+  weak; the GPIO controllers mark them in use while a line is
+  connected, and only then does a stop follow them (DMA channels
+  likewise).
+- **Thread objects outlive their threads:** made as a driver's node,
+  one that ended just before the removal check was counted as a leak
+  (the intermittent NVMe and AHCI rebind "4 KiB"); they are the
+  kernel's.
+- **Nodes made again keep their consumers:** RP1's peripherals' nodes
+  are made anew with RP1, and take over the links other nodes had to
+  the old ones.
+- **A bus controller's stop keeps its children's nodes** (detached,
+  taken back by place and identity), or their class holds are lost;
+  and the USB host needed a way to close one interface's endpoints.
+
+What phase 1's PCI step found about this design:
+
+- **Dependency links do not replace the start order on their own.**
+  Most devices have no supplier but their bridge, so the links leave
+  them all free to start at once, and the order they start in is what
+  names them (disk0, eth0, wlan0). The device manager keeps the
+  drivers' registration order for nodes that may start together,
+  after services and suppliers. Names that do not depend on start
+  order (by location or by a rule a person sets) would let it go.
+- **Kernel services are implicit suppliers.** A driver needs part of
+  the kernel running before it may start a device (the block layer,
+  the 802.11 thread, the display framework); those are not devices
+  and have no node, so the device manager has a short list of them
+  (`TDeviceService`) that startup marks running.
+- **The console's display is chosen first.** The display that shows
+  the boot has to be taken over (or left to the firmware) before the
+  display framework starts the rest, so display drivers have a console
+  step of their own.
+
+What phase 1's USB step found:
+
+- **A bus driver's children start inside its start.** Linux probes a
+  device as it is added, so a hub's devices and a device's interfaces
+  are bound while the controller's or hub's own probe runs, and USB's
+  enumeration, hub port handling and unplug all run under the
+  controller's port lock in one thread. The parent-is-a-supplier rule
+  had to admit a parent that is starting, for children its own bus
+  driver makes (`StartBusChildNow`), and the bus holds binding while it
+  makes and starts them (`AcquireDeviceBinding`), so no other thread's
+  `BindDevices` starts them without the bus's locks.
+- **Device drivers and interface drivers are kinds of driver, not of
+  rule.** A device class rule applies to a device and to each of its
+  interfaces (a hub's `usb:dc09`), so which nodes a USB driver binds is
+  a property of the driver (`DriverFlagUsbDevice`), as in Linux.
+- **Within a table, the order is the driver's.** USB tables put their
+  special cases first and Linux takes the first entry that applies;
+  ranking entries by specificity (as PCI tables are) would change which
+  entry's data a driver gets. Ranks order drivers, not entries.
+- **The design's identifier form `usb:c E0 s01 p01` is Linux's
+  modalias instead** (`usb:dcE0dsc01dp01`, `usb:icE0isc01ip01`), and a
+  device's release (bcdDevice) is an identifier and a rule field.
+- **Removed nodes accumulate.** Nodes are never freed, so every USB
+  arrival adds nodes for good (the list now has room for 4096).
+  Reclaiming removed nodes needs every walker of the node list under
+  the tree lock first; phase 3, with stop and remove.
+
+What phase 1's ACPI and I2C step found:
+
+- **A parent that is a supplier needs a driver.** Linux binds no
+  driver to most ACPI parents (containers, PCI interrupt links, system
+  boards, the LPC bridge) and its children probe anyway; here a parent
+  is a supplier, so those got drivers that only bind (`container`,
+  `pci-link`, `system`, `isa-bridge`...), and an ACPI device below a
+  PCI function no driver takes waits for good. Either every parent
+  kind gets a driver, or a bus may say its parent is no supplier.
+- **Most `_DEP` entries are not dependencies.** Linux waits only for
+  the suppliers it lists (`acpi_honor_dep_ids`: camera PMICs, the IVSC,
+  interrupt links); for the rest a `_DEP` only puts the device in the
+  second enumeration pass, and the PEP device it leaves out. Waiting
+  for all of them would hold batteries for an EC with no driver of its
+  own and touchpads for the PEP device. So links gained a weak kind
+  (`DeviceLinkWeak`): the consumer waits only while the supplier may
+  start now. GPIO lines are weak links too. A weak link differs from
+  the device tree's relaxed one (`DeviceLinkRelaxed`, never waited
+  for, set once when no driver matches the supplier): a weak supplier
+  that has a driver but cannot start now, or waits itself, still does
+  not hold the consumer.
+- **The core ACPI devices are driven by threads, not by starts.** The
+  batteries, thermal zones, buttons and processors are read by the
+  power and event threads with the AML interpreter's large stack; their
+  drivers bind the nodes and the threads ask a driver for the devices
+  it has (`Io.AcpiCoreDrivers`), so `driver.disable=battery` works.
+  Starting and stopping them in the driver (phase 3) needs those
+  threads to take devices as they come and go.
+- **The boot embedded controller comes before the nodes.** `_INI`
+  methods read the EC while the namespace loads, so it is connected
+  then (from the ECDT or the namespace, as Linux's boot EC); the `ec`
+  driver binds only that controller's node.
+- **The ACPI nodes are made on a thread with a large stack.** `_BBN`
+  and `_DEP` may be methods, and the buses' service's drivers bind as
+  the nodes are offered, so the node pass runs as the namespace load
+  does.
+- **Registration order still names and orders.** Among ACPI drivers
+  too: the GPIO and I2C controllers' drivers register first among the
+  I/O system's (the touch devices' lines and buses before anything),
+  GENET after the PCI network cards (eth0 stays the first card's), the
+  Pi 4's mailbox with the buses' service (the I/O system's start asks
+  it for clocks before the I/O system's drivers run), the platform xHCI
+  and SD hosts with the PCI ones of their kind.
+- **An I2C controller's start makes its children.** As with USB, the
+  devices on a bus are made by the controller's driver when the bus is
+  there; they are offered (not started at once): their GPIO
+  controller's weak link may still hold them.
+
+What phase 1's device tree step found:
+
+- **Not every node with a compatible is a device.** Linux makes
+  platform devices only of the root's children and of simple buses'
+  children; the nodes below any other device are its driver's to make
+  (a UART's Bluetooth chip, an I2C controller's devices, the
+  firmware's clocks, RP1's peripherals). The kernel's platform device
+  list keeps them all (drivers read the tree through it), but only
+  those Linux would make are device nodes; a driver populating its node
+  is the same call for a device tree parent (the firmware) and a PCI
+  function the tree describes (RP1).
+- **Links need every supplier's node first.** A link is to the device
+  at or above the node a phandle names, so a step's links are made
+  once all its nodes exist and were offered (a supplier that no driver
+  matches then relaxes them: fw_devlink's "drivers done" moment is the
+  end of registration, which precedes every bus here).
+- **The device manager needed a service for the platform itself**
+  (`DeviceServicePlatform`): the watchdog, the interrupt and PCIe
+  controllers and the mailbox start before the PCI buses are brought
+  up, which the others wait for.
+- **The GIC's ITS and v2m frames are no devices**, nor are the clock
+  outputs or pin configurations below their controllers: links to them
+  are links to the controller.
+
+## Migration plan
+
+Each phase leaves a working system. The order puts the parts that pay
+off on their own first. Phases with a letter were added by the
+survey; the user-mode phases U0 to U6 and Device Manager's stages M0
+to M6 are in their own parts and are placed here by their
+prerequisites.
+
+1. **Device nodes and the device manager, still in one image.** Buses
+   create nodes (PCI functions, ACPI devices with companions, USB
+   devices and interfaces, I2C children from firmware, device-tree
+   nodes, virtio devices) with identifiers, properties and resources;
+   drivers register descriptions instead of being called from
+   `Io.Startup`; matching replaces each driver's own scanning;
+   **dependency links** are created from firmware and replace the
+   start order. Adds `driver.disable=`, the waiting state with its
+   reason, and the unbound-devices log. No loader yet. The `devices`
+   device and its event stream arrive here (Device Manager M2).
+   Convert bus by bus, each as its own step with the others still on
+   the old path: PCI first (most drivers), then USB, then ACPI and
+   I2C, then the device tree.
+2. **The resource ledger.** Owners on the existing allocation and
+   registration routines (interrupt sources, DMA, firmware, timers,
+   threads, class registrations), checks after `RemoveDevice`, and
+   leak reports. Finds driver bugs today. The firmware service's
+   additions and node-owned DMA attributes come with it.
+3. **Stop and start for every driver.** Each driver implements
+   `StopDevice` and `RemoveDevice` properly; request queues gain
+   their modes and fencing; system sleep moves to tree and link order
+   with phases. Test them by unbinding and rebinding built-in drivers
+   (`drivers rebind`) in QEMU, still with no modules. This is most of
+   hot swap's difficulty, and it also makes unplugging and USB4
+   removal correct. Device Manager's actions on built-in drivers (M3)
+   and the user-mode groundwork (U0) need nothing beyond this phase.
+
+   3a. **Composite nodes and function sub-nodes.** Needed first by
+   sound (HDMI and DisplayPort audio on the GPUs, jack detection) and
+   by the embedded controller's sub-functions. They can't come before
+   phase 1 and are useful as soon as it is done.
+
+   3b. **The new classes**, each when its first driver needs it:
+   power supplies and thermal sensors (driver-shaped ACPI battery and
+   the EC), lights, sensors, radio switches, Type-C connectors, the
+   SCSI command layer, card hosts, entropy sources.
+4. **The KPI line.** Group the units, add the build check, move driver
+   uses of internals across the line, and split shared helpers into
+   library units.
+
+   4a. **Runtime power.** Use counts and idle delays, PCI D-states
+   and PME, USB selective suspend, ACPI power resources, wake arming,
+   latency constraints, the standby constraint check. Class
+   frameworks hold power for their drivers. Start with the devices
+   that matter most for battery life on the two laptops (the discrete
+   GPU, USB controllers, I2C controllers, NVMe, Wi-Fi), each checked
+   against Linux's behaviour for that device.
+5. **The module loader.** ELF relocatable modules, the export table, the
+   module area, signatures, `.fmod` builds, `/lib/modules` and the
+   index. First a leaf driver (HDMI audio or the camera) as a demand
+   module, then all demand drivers.
+6. **The boot set.** Loader support, the boot-set file, and storage and
+   USB as boot modules; `BUILTIN=` for development images.
+7. **Swap and unload,** with rundown, the grace period, held requests,
+   reload and roll back.
+
+   7a. **DMA remapping.** IOMMU page tables and domains for VT-d and
+   AMD-Vi, groups, reserved regions, the DMA service's translated and
+   blocked modes. Tested in QEMU with `intel-iommu` and `amd-iommu`.
+   Needed by recovery's fencing step, by user-mode DMA drivers (U5)
+   and by USB4's external devices. It has no dependency on modules
+   and can run in parallel with phases 4 to 7.
+8. **Control:** the boot menu entries, safe mode, last known good, and
+   Device Manager's remaining stages (M4 to M6) as their kernel sides
+   land.
+9. **Recovery:**
+   - request watchdogs, health reporters, device failure reports,
+     fencing with the fence page, resets (the PCI reset helpers and
+     USB port reset), restarts, class hold and replay;
+   - after that, recovery points for faults in module code;
+   - then separated allocations, and protection keys where the hardware
+     has them.
+
+   Request watchdogs, health reporters and device resets need only
+   phases 1–3, so they can come early for the drivers that fail most
+   (Wi-Fi, GPU).
+
+   9a. **Hardware error records:** machine check decoding, PCIe AER
+   and port containment with the drivers' error routines, the ACPI
+   error tables.
+10. **User-mode drivers**, phases U0 to U6
+    ([user-mode part](driver-framework-user-mode.md), "Migration").
+    U0 to U4 need only phases 1 to 3 here and can start before the
+    module loader exists; they are the cheaper way to get the first
+    drivers out of the kernel image. U5 needs 7a.
+
+**Checking mode and fault injection** grow with the phases rather
+than being one: ledger checks with phase 2, stop and start cycling
+with phase 3, request and level checks with the queues, the DMA
+checker with the DMA service, power cycling with 4a.
+
+Phases 1–3 are worth doing even if modules were never built. They fix
+the startup order by hand, silent missing devices, leaks, and incomplete
+removal on unplug.
+
+**Missing drivers** found by the survey (the class survey's "Driver
+gaps by target machine") are not phases of this plan: each is written
+against whatever the framework is when its turn comes, and written
+after phase 1 it is written once.
+

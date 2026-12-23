@@ -5,9 +5,10 @@
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
 
-The design is [driver-framework.md](driver-framework.md) ("Hot swap",
-"Request queues", "System sleep phases", "Checking mode", and phase 3
-of "Migration plan"); the nodes are [device-nodes.md](device-nodes.md)
+The design is [driver-framework-recovery.md](driver-framework-recovery.md) ("Hot swap",
+"Checking mode"), [driver-framework.md](driver-framework.md) ("Request
+queues", "System sleep phases") and phase 3 of
+[driver-framework-status.md](driver-framework-status.md)'s "Migration plan"; the nodes are [device-nodes.md](device-nodes.md)
 and the ledger that checks a removal is
 [resource-ledger.md](resource-ledger.md). This note describes what
 phase 3 built so far: the contract a driver implements to be stopped

@@ -9,7 +9,7 @@ Hardware reports its own faults through several channels: the
 processor's machine check banks, PCI Express Advanced Error Reporting,
 and the firmware, which on many machines sees errors first and hands
 the kernel CPER records. Migration phase 9a of the driver framework
-([driver-framework.md](driver-framework.md), "Hardware error records")
+([driver-framework-recovery.md](driver-framework-recovery.md), "Hardware error records")
 gathers them all into one stream of decoded **hardware error records**,
 modeled on Linux's RAS code (`arch/x86/kernel/cpu/mce/`,
 `drivers/acpi/apei/`, `drivers/pci/pcie/aer.c`, `dpc.c`, `err.c`,

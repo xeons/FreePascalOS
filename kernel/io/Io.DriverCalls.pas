@@ -24,7 +24,7 @@
   that does not return in time is abandoned: its worker stays where it
   is (it never runs another call), the node is failed by the caller,
   and the next call gets a new worker. Correctness beats freeing memory
-  (driver-framework.md, "What cannot be swapped").
+  (driver-framework-recovery.md, "What cannot be swapped").
 
   The watchdog hook (SetDriverCallWatchdog) is told of every call that
   missed its deadline: recovery (phase 9) builds on it.

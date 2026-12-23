@@ -6,7 +6,8 @@ Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
 
 The design is [driver-framework.md](driver-framework.md) ("The device
-model"; its "Status" says how far the migration is). This note
+model"; [driver-framework-status.md](driver-framework-status.md) says how
+far the migration is). This note
 describes what exists: the core every bus uses, and the PCI, USB,
 ACPI, I2C and device tree buses on it.
 Stopping, removing and starting a node's driver again (unbind, bind,
@@ -604,7 +605,7 @@ Users:
 | Parent driver | Sub-nodes or composite | Their drivers |
 |---|---|---|
 | `hd-audio` | `codecN` (`hd-audio.codec`, the codec's vendor, device, revision, subsystem; codec address N) | `hda-codec-realtek` (vendor 10EC, Linux's fix-ups for the Framework and MSI boards), `hda-codec-hdmi` (Intel 2800-28FF, 0054, 29FB; AMD AA01, 791A; NVIDIA), `hda-codec-generic` (fallback) |
-| `hda-codec-hdmi` | the composite `display-audio` (parts: `codec`, this codec; `display`, the GPU's display node: an Intel GPU on bus 0, or the function at the codec's slot) | `display-audio`: needs the display driver's side (`Graphics.DisplayAudio`: ELD, port audio) |
+| `hda-codec-hdmi` | the composite `display-audio` (parts: `codec`, this codec; `display`, the GPU's display node: an Intel GPU on bus 0, or the function at the codec's slot) | `display-audio`: needs the display driver's side (`Graphics.DisplayAudio`: ports, ELDs, power up, port audio on and off, a poll; Intel's and AMD's DCN 3.1.4 drivers provide it); the pins' jacks follow its ports |
 | `snd-pci-ps` (AMD ACP 6.3) | `pdm-dma` (`acp.pdm-dma`) when there are PDM microphones | `acp-pdm-dma` (the ring and the audio input) |
 | `cros-ec-lpc` (Framework EC) | `hwmon`, `charge-control`, `keyboard-leds`, `usbpd-charger` by the EC's feature flags, as `cros_ec_dev`'s cells | `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger`: each lets its function answer (fans and sensors, the charge limit, the keyboard light, the USB-C ports) |
 
@@ -780,10 +781,10 @@ resource ledger's ([resource-ledger.md](resource-ledger.md)).
 - Composites and sub-nodes: a composite's description comes from a
   driver; none is read from firmware yet (ACPI's `_DSD` graph, the
   device tree's ports, the sound machine tables). The display side of
-  HDMI audio (`Graphics.DisplayAudio`'s `EnableAudio` in the Intel and
-  AMD display drivers: Intel's AUD registers, AMD's azalia endpoints)
-  is not written, so `display-audio` fails with its reason on the
-  laptops; NVIDIA has no display driver at all, so its composite waits.
+  HDMI audio is Intel's (Tiger Lake, Alder Lake) and AMD's DCN 3.1.4
+  only, DisplayPort SST and (Intel) HDMI; the other AMD DCNs register
+  no provider and their `display-audio` fails with its reason; NVIDIA
+  has no display driver at all, so its composite waits.
   Intel LPSS is not split (its PCI functions are one I2C controller
   each here, with no IDMA driver to give a sub-node).
 - ACPI: a parent is a supplier, so an ACPI device below a PCI function

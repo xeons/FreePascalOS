@@ -812,7 +812,7 @@ load, unload and hosts (M5).
   actions say why they can't; `--direct` works for root.
 - **Real machines:** the report from both laptops and the Pi reviewed
   by eye once per stage; "Problems" on each compared with what is
-  known to be missing ([class survey](driver-framework-classes.md),
+  known to be missing ([class survey](driver-framework-classes-devices.md),
   "Driver gaps by target machine").
 
 ## Open questions
