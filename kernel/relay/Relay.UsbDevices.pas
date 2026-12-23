@@ -35,7 +35,11 @@
   The binding is the interface's backend (TRelayUsbBackend over
   Drivers.Xhci: control transfers on endpoint 0 as Relay.UsbPolicy
   allows them, the interface's interrupt and bulk endpoints, its
-  interrupt IN reports) and the node's: the relay's worker and rings
+  interrupt IN reports; U2: the other interfaces of its function that
+  it claimed (a camera's streaming interface, an audio device's
+  streaming interfaces: Drivers.UsbFunctionInterfaces), their alternate
+  settings and isochronous streams, for Relay.UsbStreams) and the
+  node's: the relay's worker and rings
   are made in the node's name in the ledger. Its removal handler (the
   port watcher's thread) marks the bus gone, asks the worker to end the
   instance and itself, and waits up to RemovalWaitMilliseconds for it,
@@ -103,6 +107,10 @@ uses
   Io.DeviceQueries,
   Io.TextBuffers,
   Drivers.UsbInterfaces,
+  Drivers.UsbFunctionInterfaces,
+  Drivers.XhciIsochronous,
+  Drivers.XhciIsochronousTracking,
+  Io.Dma,
   Relay.Devices,
   Relay.Registry,
   Relay.BusRing,
@@ -122,6 +130,14 @@ type
     HandlerContext: Pointer;
   end;
 
+  TIsochronousHook = record
+    Open: Boolean;
+    Endpoint: Byte;
+    Routines: TRelayIsochronousRoutines;
+    Context: Pointer;
+  end;
+  PIsochronousHook = ^TIsochronousHook;
+
   TUsbBinding = record
     InUse: Boolean;
     Gone: Boolean;
@@ -131,8 +147,13 @@ type
     Location: array[0..31] of Char;
     Relay: PRelay;
     OutOpened: LongWord;
-    BulkOpened: Boolean;
+    { Bulk endpoints made usable (bit N: OUT N, 16 + N: IN N). }
+    BulkOpened: LongWord;
     Hooks: array[0..15] of TEndpointHook;
+    { The function's other interfaces, claimed with this one. }
+    ClaimedCount: Integer;
+    Claimed: array[0..6] of Byte;
+    Isochronous: array[0..1] of TIsochronousHook;
   end;
 
 var
@@ -160,6 +181,59 @@ end;
 function BindingIsGone(Binding: PUsbBinding): Boolean;
 begin
   Result := Binding^.Gone or Binding^.Device^.IsGone or Binding^.Device^.IsTakenAway;
+end;
+
+{ The setting 0 endpoints of claimed interface Number join the grant's
+  (a bulk camera's streaming endpoint). }
+procedure AddClaimedEndpoints(Binding: PUsbBinding; Number: Byte; var Description: TAbiGrantUsbDescription);
+var
+  Index: LongInt;
+  Interfaces: ^TUsbConfigurationInfo;
+  Endpoint: LongInt;
+begin
+  Interfaces := @Binding^.Device^.Interfaces;
+  for Index := 0 to Interfaces^.InterfaceCount - 1 do
+    if Interfaces^.Interfaces[Index].Number = Number then
+      for Endpoint := 0 to Interfaces^.Interfaces[Index].EndpointCount - 1 do
+        if Description.EndpointCount < GrantUsbMaximumEndpoints then
+        begin
+          Description.Endpoints[Description.EndpointCount].Address :=
+            Interfaces^.Interfaces[Index].Endpoints[Endpoint].Address;
+          Description.Endpoints[Description.EndpointCount].Attributes :=
+            Interfaces^.Interfaces[Index].Endpoints[Endpoint].Attributes;
+          Description.Endpoints[Description.EndpointCount].MaximumPacket :=
+            Interfaces^.Interfaces[Index].Endpoints[Endpoint].MaximumPacket;
+          Description.Endpoints[Description.EndpointCount].Interval :=
+            Interfaces^.Interfaces[Index].Endpoints[Endpoint].Interval;
+          Inc(Description.EndpointCount);
+        end;
+end;
+
+{ The interface's or a claimed one's endpoint of that address. }
+function FindAnyEndpoint(Binding: PUsbBinding; Address: Byte; out Info: TUsbEndpointInfo): Boolean;
+var
+  Index: LongInt;
+  Endpoint: LongInt;
+  Claimed: LongInt;
+  Interfaces: ^TUsbConfigurationInfo;
+begin
+  Result := False;
+  for Index := 0 to Binding^.Info.EndpointCount - 1 do
+    if Binding^.Info.Endpoints[Index].Address = Address then
+    begin
+      Info := Binding^.Info.Endpoints[Index];
+      Exit(True);
+    end;
+  Interfaces := @Binding^.Device^.Interfaces;
+  for Claimed := 0 to Binding^.ClaimedCount - 1 do
+    for Index := 0 to Interfaces^.InterfaceCount - 1 do
+      if Interfaces^.Interfaces[Index].Number = Binding^.Claimed[Claimed] then
+        for Endpoint := 0 to Interfaces^.Interfaces[Index].EndpointCount - 1 do
+          if Interfaces^.Interfaces[Index].Endpoints[Endpoint].Address = Address then
+          begin
+            Info := Interfaces^.Interfaces[Index].Endpoints[Endpoint];
+            Exit(True);
+          end;
 end;
 
 procedure DescribeInterface(Context: Pointer; var Description: TAbiGrantUsbDescription);
@@ -195,6 +269,13 @@ begin
     Description.Endpoints[Index].Interval := Binding^.Info.Endpoints[Index].Interval;
   end;
   CopyText(@Description.Location[0], @Binding^.Location[0], SizeOf(Description.Location));
+  Description.ClaimedCount := Binding^.ClaimedCount;
+  for Index := 0 to Binding^.ClaimedCount - 1 do
+  begin
+    Description.Claimed[Index] := Binding^.Claimed[Index];
+    AddClaimedEndpoints(Binding, Binding^.Claimed[Index], Description);
+  end;
+  Description.ConfigurationLength := Binding^.Device^.ConfigurationLength;
 end;
 
 function TransferError(Binding: PUsbBinding; Status: TUsbTransferStatus): LongInt;
@@ -264,37 +345,29 @@ begin
   Result := TransferError(Binding, UsbInterruptOutTransfer(Binding^.Device, Endpoint, Buffer, Length));
 end;
 
-{ The interface's first bulk endpoint of a direction, -1 if none. }
-function FirstBulk(Binding: PUsbBinding; WantIn: Boolean): LongInt;
-var
-  Index: LongInt;
+function EndpointBit(Address: Byte): LongWord;
 begin
-  for Index := 0 to Binding^.Info.EndpointCount - 1 do
-    if ((Binding^.Info.Endpoints[Index].Attributes and 3) = 2) and
-       (((Binding^.Info.Endpoints[Index].Address and $80) <> 0) = WantIn) then
-      Exit(Index);
-  Result := -1;
+  Result := LongWord(1) shl (Address and $F);
+  if (Address and $80) <> 0 then
+    Result := Result shl 16;
 end;
 
-function OpenBulk(Binding: PUsbBinding): Boolean;
+{ Makes bulk endpoint Address (the interface's or a claimed one's)
+  usable, once. }
+function OpenBulk(Binding: PUsbBinding; Address: Byte): Boolean;
 var
-  InIndex: LongInt;
-  OutIndex: LongInt;
+  Info: TUsbEndpointInfo;
 begin
-  if Binding^.BulkOpened then
+  if (Binding^.BulkOpened and EndpointBit(Address)) <> 0 then
     Exit(True);
-  InIndex := FirstBulk(Binding, True);
-  OutIndex := FirstBulk(Binding, False);
-  if (InIndex >= 0) and (OutIndex >= 0) then
-    Result := UsbOpenBulkEndpoints(Binding^.Device, Binding^.Info.Endpoints[InIndex].Address,
-      Binding^.Info.Endpoints[OutIndex].Address, Binding^.Info.Endpoints[InIndex].MaximumPacket,
-      Binding^.Info.Endpoints[OutIndex].MaximumPacket)
-  else if OutIndex >= 0 then
-    Result := UsbOpenBulkOut(Binding^.Device, Binding^.Info.Endpoints[OutIndex].Address,
-      Binding^.Info.Endpoints[OutIndex].MaximumPacket)
+  if not FindAnyEndpoint(Binding, Address, Info) or ((Info.Attributes and 3) <> 2) then
+    Exit(False);
+  if (Address and $80) <> 0 then
+    Result := UsbOpenBulkIn(Binding^.Device, Address, Info.MaximumPacket)
   else
-    Result := False;
-  Binding^.BulkOpened := Result;
+    Result := UsbOpenBulkOut(Binding^.Device, Address, Info.MaximumPacket);
+  if Result then
+    Binding^.BulkOpened := Binding^.BulkOpened or EndpointBit(Address);
 end;
 
 function BulkTransfer(Context: Pointer; Endpoint: Byte; Buffer: Pointer; Length: LongWord; out Moved: LongWord): LongInt;
@@ -305,7 +378,7 @@ begin
   Moved := 0;
   if BindingIsGone(Binding) then
     Exit(ErrorNoDevice);
-  if not OpenBulk(Binding) then
+  if not OpenBulk(Binding, Endpoint) then
     Exit(ErrorUnsupported);
   Result := TransferError(Binding, UsbBulkTransfer(Binding^.Device, Endpoint, Buffer, Length, Moved));
 end;
@@ -363,6 +436,167 @@ end;
 function InterfaceIsGone(Context: Pointer): Boolean;
 begin
   Result := BindingIsGone(PUsbBinding(Context));
+end;
+
+{ --- Streams (Relay.UsbStreams) ---------------------------------------------- }
+
+function ConfigurationOf(Context: Pointer; out Data: PByte; out Length: LongWord): Boolean;
+var
+  Binding: PUsbBinding;
+begin
+  Binding := PUsbBinding(Context);
+  Data := Binding^.Device^.Configuration;
+  Length := Binding^.Device^.ConfigurationLength;
+  Result := (Data <> nil) and (Length >= 9);
+end;
+
+function SetInterfaceOf(Context: Pointer; InterfaceNumber, Setting: Byte): LongInt;
+const
+  StandardToInterface = $01;
+  RequestSetInterface = 11;
+var
+  Binding: PUsbBinding;
+begin
+  Binding := PUsbBinding(Context);
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  if UsbControlTransfer(Binding^.Device, StandardToInterface, RequestSetInterface, Setting, InterfaceNumber, nil, 0) then
+    Result := ErrorNone
+  else if BindingIsGone(Binding) then
+    Result := ErrorNoDevice
+  else
+    Result := ErrorIo;
+end;
+
+function HookNextPacket(Context: Pointer; out Packet: TIsochronousPacket): Boolean;
+var
+  Hook: PIsochronousHook;
+  Given: TRelayIsochronousPacket;
+  Piece: Integer;
+begin
+  Hook := PIsochronousHook(Context);
+  FillMemory(@Packet, SizeOf(Packet), 0);
+  Result := Hook^.Open and Hook^.Routines.NextPacket(Hook^.Context, Given);
+  if not Result then
+    Exit;
+  Packet.PieceCount := Given.PieceCount;
+  for Piece := 0 to Given.PieceCount - 1 do
+  begin
+    Packet.Physical[Piece] := Given.Physical[Piece];
+    Packet.DeviceAddress[Piece] := Given.DeviceAddress[Piece];
+    Packet.Length[Piece] := Given.Length[Piece];
+  end;
+  Packet.Tag := Given.Tag;
+end;
+
+procedure HookPacketDone(Context: Pointer; Tag: QWord; Status: TIsochronousPacketStatus; Length: LongWord);
+var
+  Hook: PIsochronousHook;
+begin
+  Hook := PIsochronousHook(Context);
+  case Status of
+    IsochronousPacketDone: Hook^.Routines.PacketDone(Hook^.Context, Tag, RelayPacketDone, Length);
+    IsochronousPacketMissed: Hook^.Routines.PacketDone(Hook^.Context, Tag, RelayPacketMissed, Length);
+    IsochronousPacketFailed: Hook^.Routines.PacketDone(Hook^.Context, Tag, RelayPacketFailed, Length);
+  else
+    Hook^.Routines.PacketDone(Hook^.Context, Tag, RelayPacketStopped, Length);
+  end;
+end;
+
+const
+  HookRoutines: TIsochronousRoutines = (
+    NextPacket: @HookNextPacket;
+    PacketDone: @HookPacketDone);
+  InInterruptEvery = 8;
+
+function OpenIsochronousOf(Context: Pointer; Endpoint: Byte; RawMaximumPacket: Word; Interval: Byte;
+  Limit: Integer; const Routines: TRelayIsochronousRoutines; RoutinesContext: Pointer): LongInt;
+var
+  Binding: PUsbBinding;
+  Hook: PIsochronousHook;
+  Opened: Boolean;
+begin
+  Binding := PUsbBinding(Context);
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  { One IN and one OUT stream a device (Drivers.Xhci). }
+  if (Endpoint and $80) <> 0 then
+    Hook := @Binding^.Isochronous[0]
+  else
+    Hook := @Binding^.Isochronous[1];
+  if Hook^.Open then
+    Exit(ErrorBusy);
+  Hook^.Endpoint := Endpoint;
+  Hook^.Routines := Routines;
+  Hook^.Context := RoutinesContext;
+  Hook^.Open := True;
+  if (Endpoint and $80) <> 0 then
+  begin
+    if Limit > MaximumIsochronousPackets then
+      Limit := MaximumIsochronousPackets;
+    Opened := UsbOpenIsochronousIn(Binding^.Device, Endpoint, RawMaximumPacket, Interval, Limit, InInterruptEvery,
+      HookRoutines, Hook);
+  end
+  else
+    Opened := UsbOpenIsochronousOut(Binding^.Device, Endpoint, RawMaximumPacket, Interval, HookRoutines, Hook);
+  if Opened then
+    Exit(ErrorNone);
+  Hook^.Open := False;
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  { The controller could not fit it (its bandwidth, as Configure
+    Endpoint answers), as Linux's -ENOSPC. }
+  Result := ErrorNoSpace;
+end;
+
+procedure StartIsochronousOf(Context: Pointer);
+var
+  Binding: PUsbBinding;
+begin
+  Binding := PUsbBinding(Context);
+  if not BindingIsGone(Binding) then
+    UsbStartIsochronous(Binding^.Device);
+end;
+
+procedure CloseIsochronousOf(Context: Pointer; Endpoint: Byte);
+var
+  Binding: PUsbBinding;
+  Index: Integer;
+begin
+  Binding := PUsbBinding(Context);
+  UsbCloseIsochronousEndpoint(Binding^.Device, Endpoint);
+  for Index := 0 to High(Binding^.Isochronous) do
+    if Binding^.Isochronous[Index].Open and (Binding^.Isochronous[Index].Endpoint = Endpoint) then
+      Binding^.Isochronous[Index].Open := False;
+end;
+
+function CurrentFrameOf(Context: Pointer): LongWord;
+begin
+  Result := UsbCurrentFrame(PUsbBinding(Context)^.Device);
+end;
+
+function DmaOf(Context: Pointer): PDmaAttributes;
+begin
+  Result := UsbDeviceDma(PUsbBinding(Context)^.Device);
+end;
+
+{ Claims the other interfaces of the function whose control interface
+  is the one being bound (a video or audio control interface). }
+procedure ClaimFunction(Binding: PUsbBinding; Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo);
+var
+  Interfaces: TUsbFunctionInterfaces;
+  Index: Integer;
+begin
+  Binding^.ClaimedCount := 0;
+  if not (UsbInterface^.InterfaceClass in [$01, $0E]) or (UsbInterface^.Subclass <> $01) then
+    Exit;
+  FindUsbFunctionInterfaces(Device^.Configuration, Device^.ConfigurationLength, UsbInterface^.Number, Interfaces);
+  for Index := 1 to Interfaces.Count - 1 do
+    if (Binding^.ClaimedCount <= High(Binding^.Claimed)) and UsbClaimInterface(Device, Interfaces.Numbers[Index]) then
+    begin
+      Binding^.Claimed[Binding^.ClaimedCount] := Interfaces.Numbers[Index];
+      Inc(Binding^.ClaimedCount);
+    end;
 end;
 
 { --- Removal ---------------------------------------------------------------- }
@@ -461,8 +695,10 @@ begin
   Binding^.Info := UsbInterface^;
   Binding^.NodeId := Node^.Id;
   Binding^.OutOpened := 0;
-  Binding^.BulkOpened := False;
+  Binding^.BulkOpened := 0;
   FillMemory(@Binding^.Hooks[0], SizeOf(Binding^.Hooks), 0);
+  FillMemory(@Binding^.Isochronous[0], SizeOf(Binding^.Isochronous), 0);
+  ClaimFunction(Binding, Device, UsbInterface);
   CopyText(@Binding^.Location[0], @Node^.Location[0], SizeOf(Binding^.Location));
   BlankRelaySetup(Setup);
   Setup.DriverName := DriverName;
@@ -483,6 +719,13 @@ begin
   Setup.Usb.ClearHalt := @ClearHalt;
   Setup.Usb.StartReports := @StartReports;
   Setup.Usb.IsGone := @InterfaceIsGone;
+  Setup.Usb.Configuration := @ConfigurationOf;
+  Setup.Usb.SetInterface := @SetInterfaceOf;
+  Setup.Usb.OpenIsochronous := @OpenIsochronousOf;
+  Setup.Usb.StartIsochronous := @StartIsochronousOf;
+  Setup.Usb.CloseIsochronous := @CloseIsochronousOf;
+  Setup.Usb.CurrentFrame := @CurrentFrameOf;
+  Setup.Usb.Dma := @DmaOf;
   if ClassKind = DriverClassTest then
   begin
     { Programs read the test class: a device of its own. }

@@ -67,8 +67,17 @@ const
   DriverProtocolMajor = 1;
   { 1.1: bus grants for USB interfaces (TAbiDriverAddDevice.BusKind,
     ControlGrantUsb*, the bus ring), the keyboard light and gamepad
-    classes and their class events, the driver service's driver index. }
-  DriverProtocolMinor = 1;
+    classes and their class events, the driver service's driver index.
+    1.2: streams (U2): a USB grant's stream pool
+    (ControlGrantUsbOpenStream), isochronous transfers with per-packet
+    status (DriverUsbIsochronousIn, DriverUsbIsochronousOut,
+    TAbiUsbIsochronousPacket), alternate settings
+    (DriverUsbSetInterface), bulk transfers in the stream pool
+    (DriverEntryStreamPool), the interfaces a grant claims with its own
+    (TAbiGrantUsbDescription.Claimed), the camera class
+    (DriverClassCamera, DriverControlCamera*, class pools through
+    ControlGrantMapClassPool). }
+  DriverProtocolMinor = 2;
   DriverProtocolOldestMajor = 1;
 
   DriverNameLength = 32;
@@ -138,6 +147,13 @@ const
     state with class events; rumble and lights come down as writes
     (DriverControlGamepadRumble, DriverControlGamepadLights). }
   DriverClassGamepad = 3;
+  { A camera (Io.Cameras): the driver publishes what it is and its modes
+    with camera events (DriverControlCameraEvent), the relay asks it to
+    configure, start, stop and read or set controls, and keeps fill
+    reads posted (DriverControlCameraFill), each naming a frame buffer of
+    the camera's frame pool (ControlGrantMapClassPool) that the driver
+    fills with one frame. }
+  DriverClassCamera = 4;
   DriverMaximumClassDevices = 4;
 
   { TAbiDriverAddDevice.BusKind: what the grant reaches. }
@@ -179,7 +195,11 @@ const
   { TAbiDriverRingEntry.Flags. }
   { A request sent again to a new instance after a restart. }
   DriverEntryReplayed = $0001;
-  DriverEntryKnownFlags = $0001;
+  { Bus ring, bulk transfers (1.2): BufferOffset and BufferLength are in
+    the grant's stream pool (ControlGrantUsbOpenStream), up to
+    DriverUsbStreamTransferMaximum bytes, not in the ring's pool. }
+  DriverEntryStreamPool = $0002;
+  DriverEntryKnownFlags = $0003;
 
   { Class requests the relay sends (TAbiDriverRingEntry.Code of a
     DriverRequestControl, DriverRequestRead or DriverRequestWrite). }
@@ -195,6 +215,35 @@ const
   DriverControlGamepadRumble = 1203;
   { Gamepad: a write of a TAbiGamepadLights. }
   DriverControlGamepadLights = 1204;
+  { Camera (1.2): a read of a TAbiDriverCameraEvent (what the camera is,
+    its modes), kept posted like DriverControlClassEvent, no deadline. }
+  DriverControlCameraEvent = 1210;
+  { Camera: negotiate mode Value (low 32 bits) at the interval in the
+    high 32 bits (100 ns units, 0: the mode's default); the completion's
+    Value: the interval agreed (low 32 bits) and the largest frame in
+    bytes (high 32 bits). }
+  DriverControlCameraConfigure = 1211;
+  { Camera: stream what was configured into the frame pool whose serial
+    is Value (ControlGrantMapClassPool). }
+  DriverControlCameraStart = 1212;
+  DriverControlCameraStop = 1213;
+  { Camera: a read of a TAbiCameraControl, the control's number in
+    Value. }
+  DriverControlCameraGetControl = 1214;
+  { Camera: a write of a TAbiCameraControl (its Control and Value). }
+  DriverControlCameraSetControl = 1215;
+  { Camera: a read of a TAbiDriverCameraFrame, kept posted while
+    streaming, no deadline: fill frame buffer Value (low 32 bits) of the
+    frame pool whose serial is in the high 32 bits with the next frame,
+    and complete it when the frame ends. }
+  DriverControlCameraFill = 1216;
+
+  { TAbiDriverCameraEvent.Kind. }
+  { The camera, and its first modes. }
+  DriverCameraEventPublished = 1;
+  { More of its modes (FirstMode on). }
+  DriverCameraEventModes = 2;
+  DriverCameraEventModesEach = 32;
 
   { TAbiDriverClassEvent.Kind. }
   DriverClassEventLightPublished = 1;
@@ -227,6 +276,33 @@ const
   DriverUsbBulkOut = 20;
   { Code: the endpoint address; CLEAR_FEATURE(ENDPOINT_HALT). }
   DriverUsbClearHalt = 21;
+  { 1.2. Code: the endpoint address. Value: how many packets (1 to
+    DriverUsbIsochronousMaximumPackets); BufferOffset and BufferLength:
+    their TAbiUsbIsochronousPacket records in the ring's pool, each
+    naming its bytes in the stream pool (an IN packet within one page).
+    The packets go to the endpoint of the setting selected last, one a
+    service interval, in order, after those submitted before; the
+    completion comes when every packet has finished, with each record's
+    Actual, Status and Frame filled in, Value the bytes moved, Offset
+    when the last finished (microseconds since boot). Status:
+    ErrorNone, or ErrorInterrupted (cancelled), ErrorTimedOut (its
+    deadline), ErrorNoDevice. }
+  DriverUsbIsochronousIn = 22;
+  DriverUsbIsochronousOut = 23;
+  { Code: the interface number (bits 0-7) and the alternate setting
+    (bits 8-15): SET_INTERFACE for one of the grant's interfaces, with
+    the endpoints of its old setting closed and those of its new one
+    opened (bandwidth: ErrorNoSpace when the host controller has not
+    enough). }
+  DriverUsbSetInterface = 24;
+  DriverUsbIsochronousMaximumPackets = 64;
+  { A bulk transfer in the stream pool moves at most this. }
+  DriverUsbStreamTransferMaximum = 65536;
+  { The largest stream pool. }
+  DriverUsbStreamPoolMaximum = 8 * 1024 * 1024;
+  { TAbiUsbIsochronousPacket.Status beyond the Abi errors: the packet
+    was missed (the controller passed its service interval by). }
+  DriverUsbPacketMissed = -1;
   { (DriverRequestCancel names a transfer to give up: an interrupt IN
     read still waiting completes ErrorInterrupted; one being carried
     out completes as it ends.) }
@@ -258,6 +334,16 @@ const
     when it submitted, the event the kernel signals when it completed).
     Once per grant. }
   ControlGrantUsbOpenRing = 1105;
+  { A USB interface grant (1.2): TAbiGrantUsbStream; the stream pool, a
+    section of Bytes (a multiple of 4096, at most
+    DriverUsbStreamPoolMaximum) whose pages the host controller moves
+    isochronous packets and stream-pool bulk transfers to and from.
+    Once per grant. }
+  ControlGrantUsbOpenStream = 1106;
+  { 1.2: TAbiGrantClassPool; a class device's buffer pool (a camera's
+    frame buffers) as a section handle, the one whose serial the
+    relay's request named. }
+  ControlGrantMapClassPool = 1107;
 
   { TAbiGrantResource.Kind. }
   GrantResourceMemory = 1;
@@ -660,6 +746,9 @@ type
     Transfers: QWord;
     TransfersFailed: QWord;
     ReportsDropped: QWord;
+    { 1.2: isochronous packets finished, and of them missed or failed. }
+    IsochronousPackets: QWord;
+    IsochronousPacketsLost: QWord;
   end;
 
   TAbiRelayList = record
@@ -758,7 +847,82 @@ type
     HidReportLength: Word;
     Endpoints: array[0..GrantUsbMaximumEndpoints - 1] of TAbiGrantUsbEndpoint;
     Location: array[0..31] of Char;
+    { 1.2: the interfaces the grant covers besides its own (a camera's
+      streaming interface), and the configuration descriptor's length
+      (GET_DESCRIPTOR reads it). }
+    ClaimedCount: Byte;
+    Claimed: array[0..6] of Byte;
+    ConfigurationLength: LongWord;
+    Reserved2: LongWord;
   end;
+  PAbiGrantUsbDescription = ^TAbiGrantUsbDescription;
+
+  { An isochronous packet of a DriverUsbIsochronous* transfer, in the
+    ring's pool. }
+  TAbiUsbIsochronousPacket = record
+    { In: where its bytes are in the stream pool, how many. }
+    Offset: LongWord;
+    Length: LongWord;
+    { Out: the bytes moved, ErrorNone or an Abi error or
+      DriverUsbPacketMissed, and the bus's frame number (1 ms, 11 bits)
+      when it finished. }
+    Actual: LongWord;
+    Status: LongInt;
+    Frame: LongWord;
+    Reserved: LongWord;
+  end;
+  PAbiUsbIsochronousPacket = ^TAbiUsbIsochronousPacket;
+
+  TAbiGrantUsbStream = record
+    Size: LongWord;
+    { In. }
+    Bytes: LongWord;
+    { Out: the section's handle. }
+    Section: Int64;
+  end;
+
+  TAbiGrantClassPool = record
+    Size: LongWord;
+    { In: the pool's serial (from the relay's request). }
+    Serial: LongWord;
+    { Out. }
+    Section: Int64;
+    Bytes: QWord;
+    BufferCount: LongWord;
+    BufferBytes: LongWord;
+  end;
+
+  { DriverControlCameraEvent's record. }
+  TAbiDriverCameraEvent = record
+    Size: LongWord;
+    { DriverCameraEvent*. }
+    Kind: LongWord;
+    { The modes in all, the first in this event, how many here. }
+    ModeTotal: LongWord;
+    FirstMode: LongWord;
+    ModeCount: LongWord;
+    Reserved: LongWord;
+    Description: TAbiCameraDescription;
+    Modes: array[0..DriverCameraEventModesEach - 1] of TAbiCameraMode;
+  end;
+  PAbiDriverCameraEvent = ^TAbiDriverCameraEvent;
+
+  { DriverControlCameraFill's record: the frame put in the buffer. }
+  TAbiDriverCameraFrame = record
+    Size: LongWord;
+    BytesUsed: LongWord;
+    { CameraFrame*. }
+    Flags: LongWord;
+    PresentationTime: LongWord;
+    { The kernel's time of the bus completion that ended the frame
+      (microseconds since boot, TAbiDriverRingEntry.Offset of it); 0 if
+      none. }
+    ReportTime: QWord;
+    { The driver's counts so far (frames, bad, dropped, payloads,
+      packets, bytes). }
+    Statistics: TAbiCameraStatistics;
+  end;
+  PAbiDriverCameraFrame = ^TAbiDriverCameraFrame;
 
   TAbiGrantUsbRing = record
     Size: LongWord;

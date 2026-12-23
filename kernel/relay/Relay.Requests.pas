@@ -146,7 +146,10 @@ function RequestDeadline(Relay: PRelay; Request: PIoRequest): QWord;
 var
   Milliseconds: QWord;
 begin
-  if Request^.ControlCode = DriverControlClassEvent then
+  { Reads kept posted for what the driver has to say (a class event, a
+    camera's next frame): no deadline. }
+  if (Request^.ControlCode = DriverControlClassEvent) or (Request^.ControlCode = DriverControlCameraEvent) or
+     (Request^.ControlCode = DriverControlCameraFill) then
     Exit(0);
   if Relay^.ClassKind = DriverClassTest then
     Milliseconds := TestClassRequestDeadline

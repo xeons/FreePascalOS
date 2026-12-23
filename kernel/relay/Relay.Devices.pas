@@ -189,6 +189,7 @@ var
   Incarnation: LongWord;
   ReceiveBuffer: PByte;
   Bus: Pointer;
+  Streams: Pointer;
   ClassState: Pointer;
   ClassPart: Pointer;
   Latency: LongInt;
@@ -198,6 +199,7 @@ begin
   Incarnation := Relay^.Incarnation;
   ReceiveBuffer := Relay^.ReceiveBuffer;
   Bus := Relay^.Bus;
+  Streams := Relay^.Streams;
   ClassState := Relay^.ClassState;
   ClassPart := Relay^.ClassPart;
   Latency := Relay^.LatencyPath;
@@ -209,6 +211,7 @@ begin
   Relay^.Incarnation := Incarnation + 1;
   Relay^.ReceiveBuffer := ReceiveBuffer;
   Relay^.Bus := Bus;
+  Relay^.Streams := Streams;
   Relay^.ClassState := ClassState;
   Relay^.ClassPart := ClassPart;
   Relay^.LatencyPath := Latency;
