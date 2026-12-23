@@ -52,7 +52,8 @@ uses
   DeviceTreeNodeChecks,
   LedgerTableChecks,
   StopAndSleepChecks,
-  StopPlanChecks;
+  StopPlanChecks,
+  AssemblyChecks;
 
 var
   Failures: Integer = 0;
@@ -895,6 +896,7 @@ begin
   TestDeviceQueues(@Check);
   TestSleepOrder(@Check);
   TestStopPlans(@Check);
+  TestAssembly(@Check);
   TestCompatibleMatching(@Check);
   TestVirtLinks(@Check, TreeArgument(1), IsVerbose);
   TestPi5Links(@Check, TreeArgument(2), IsVerbose);

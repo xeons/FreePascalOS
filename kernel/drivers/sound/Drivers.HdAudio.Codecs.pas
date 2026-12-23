@@ -109,11 +109,17 @@ begin
   Result := PinConfiguration(Access, Pin);
 end;
 
+function PinIsConnected(constref Access: THdAudioCodecAccess; Pin: LongWord; Overrides: PPinOverrides): Boolean;
+begin
+  Result := (EffectivePinConfiguration(Access, Pin, Overrides) shr 30) <> PortNotConnected;
+end;
+
 { The connection of From that is a widget of type Wanted (and, for a
-  pin, one that can take the path's direction), its index in From's
-  list returned too; 0 if none. }
+  pin, one that can take the path's direction and has something
+  attached: an input converter's list often starts with pins its board
+  left unconnected), its index in From's list returned too; 0 if none. }
 function ConnectedWidget(constref Access: THdAudioCodecAccess; From, Wanted: LongWord; Kind: TPathKind;
-  out Index: LongWord): LongWord;
+  Overrides: PPinOverrides; out Index: LongWord): LongWord;
 var
   Position: LongWord;
   Candidate: LongWord;
@@ -129,7 +135,8 @@ begin
   begin
     Candidate := Connection(Access, From, Position);
     if (Candidate <> 0) and (WidgetType(Access, Candidate) = Wanted) and
-       ((Wanted <> WidgetTypePin) or ((PinCapabilities(Access, Candidate) and PinWanted) <> 0)) then
+       ((Wanted <> WidgetTypePin) or (((PinCapabilities(Access, Candidate) and PinWanted) <> 0) and
+       PinIsConnected(Access, Candidate, Overrides))) then
     begin
       Index := Position;
       Exit(Candidate);
@@ -144,7 +151,7 @@ end;
   converter and the end a pin. Directly, or through one mixer or
   selector (Middle, with the index of the end in its list). Index is
   the position in Node's list of what comes next. }
-function FollowPath(constref Access: THdAudioCodecAccess; Node: LongWord; Kind: TPathKind;
+function FollowPath(constref Access: THdAudioCodecAccess; Node: LongWord; Kind: TPathKind; Overrides: PPinOverrides;
   out Index, Middle, Inner: LongWord): LongWord;
 var
   EndType: LongWord;
@@ -156,7 +163,7 @@ begin
     EndType := WidgetTypePin;
   Middle := 0;
   Inner := 0;
-  Result := ConnectedWidget(Access, Node, EndType, Kind, Index);
+  Result := ConnectedWidget(Access, Node, EndType, Kind, Overrides, Index);
   if Result <> 0 then
     Exit;
   Position := 0;
@@ -165,7 +172,7 @@ begin
     Middle := Connection(Access, Node, Position);
     if (Middle <> 0) and (WidgetType(Access, Middle) in [WidgetTypeMixer, WidgetTypeSelector]) then
     begin
-      Result := ConnectedWidget(Access, Middle, EndType, Kind, Inner);
+      Result := ConnectedWidget(Access, Middle, EndType, Kind, Overrides, Inner);
       if Result <> 0 then
       begin
         Index := Position;
@@ -176,11 +183,6 @@ begin
   end;
   Middle := 0;
   Result := 0;
-end;
-
-function PinIsConnected(constref Access: THdAudioCodecAccess; Pin: LongWord; Overrides: PPinOverrides): Boolean;
-begin
-  Result := (EffectivePinConfiguration(Access, Pin, Overrides) shr 30) <> PortNotConnected;
 end;
 
 procedure PowerUp(constref Access: THdAudioCodecAccess; Node: LongWord);
@@ -284,7 +286,7 @@ begin
          ((WidgetCapabilities(Access, Node) and WidgetIsDigital) <> 0) or
          ((PinCapabilities(Access, Node) and PinCanOutput) = 0) or not PinIsConnected(Access, Node, Overrides) then
         Continue;
-      Found := FollowPath(Access, Node, Kind, Index, Middle, Inner);
+      Found := FollowPath(Access, Node, Kind, Overrides, Index, Middle, Inner);
       if Found = 0 then
         Continue;
       Path.Pin := Node;
@@ -295,7 +297,7 @@ begin
       { From an input converter back to a pin. }
       if WidgetType(Access, Node) <> WidgetTypeInput then
         Continue;
-      Found := FollowPath(Access, Node, Kind, Index, Middle, Inner);
+      Found := FollowPath(Access, Node, Kind, Overrides, Index, Middle, Inner);
       if (Found = 0) or not PinIsConnected(Access, Found, Overrides) then
         Continue;
       Path.Converter := Node;
