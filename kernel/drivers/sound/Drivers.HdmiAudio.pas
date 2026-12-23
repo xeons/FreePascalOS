@@ -150,11 +150,15 @@ type
     Buffer: TDmaBuffer;
     FifoBus: QWord;
     Output: PAudioOutput;
+    { Its device node (a PDeviceNode). }
+    DeviceNode: Pointer;
     { The slots, the timer and the mixer's place in them. }
     Lock: TSpinLock;
     Timer: TTimer;
     TimerCall: TDeferredCall;
     TimerArmed: Boolean;
+    { Set by the stop: the timer is not armed again. }
+    Stopping: Boolean;
     Running: Boolean;
     NeedBase: Boolean;
     Entered: Boolean;
@@ -207,8 +211,9 @@ var
   Arm: Boolean;
 begin
   PreviousLevel := AcquireSpinLock(Port^.Lock);
-  Arm := not Port^.TimerArmed;
-  Port^.TimerArmed := True;
+  Arm := not Port^.TimerArmed and not Port^.Stopping;
+  if Arm then
+    Port^.TimerArmed := True;
   { A timer that stopped left no slot holding sound behind the DMA: it
     starts following from where the DMA is now, not from where it was
     (which could lie past the slots just written). }
@@ -324,7 +329,7 @@ begin
   for Slot := 0 to SlotCount - 1 do
     if Port^.Dirty[Slot] then
       AnyDirty := True;
-  KeepGoing := Port^.Running or AnyDirty;
+  KeepGoing := (Port^.Running or AnyDirty) and not Port^.Stopping;
   Port^.TimerArmed := KeepGoing;
   ReleaseSpinLock(Port^.Lock, PreviousLevel);
   if Port^.Running then
@@ -594,7 +599,7 @@ var
 begin
   Result := False;
   Hdmi := @Port^.Hdmi;
-  if not RequestDmaChannel(ControllerPhandle, RequestCell, Hdmi^.Name, Port^.Channel) then
+  if not RequestDmaChannel(ControllerPhandle, RequestCell, Hdmi^.Name, Port^.DeviceNode, Port^.Channel) then
     Exit;
   if not AllocateDmaBuffer(DmaChannelAttributes(Port^.Channel)^, RingBytes, DmaStreaming, Port^.Buffer) then
   begin
@@ -901,6 +906,95 @@ begin
   ForcedOn := TextIsEqual(@Value[0], 'force');
 end;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ The port's audio stops as Linux's vc4_hdmi_audio_reset: the audio
+  InfoFrame no longer sent, the MAI reset and flushed. The display's
+  part of the port (its clocks, the link) is the display's. }
+procedure QuietPort(Port: PAudioPort);
+var
+  Hdmi: PHdmiPort;
+  Bit: LongWord;
+  PreviousLevel: TPriorityLevel;
+begin
+  Hdmi := @Port^.Hdmi;
+  if Port^.Output <> nil then
+  begin
+    PreviousLevel := AcquireSpinLock(Port^.Lock);
+    Port^.Stopping := True;
+    Port^.Running := False;
+    ReleaseSpinLock(Port^.Lock, PreviousLevel);
+    CancelTimer(Port^.Timer);
+    CancelDeferredCall(Port^.TimerCall);
+    { A call that ran meanwhile armed it no more, but may have before. }
+    CancelTimer(Port^.Timer);
+    Port^.TimerArmed := False;
+  end;
+  if Port^.Channel <> nil then
+    StopDma(Port^.Channel);
+  if (Hdmi^.Core <> nil) and (Hdmi^.Hd <> nil) then
+  begin
+    Bit := LongWord(1) shl AudioInfoFramePacket;
+    WriteCore(Hdmi, HdmiRamPacketConfig, ReadCore(Hdmi, HdmiRamPacketConfig) and not Bit);
+    WriteHd(Hdmi, Hdmi^.Mai.Control, MaiControlReset);
+    WriteHd(Hdmi, Hdmi^.Mai.Control, MaiControlErrorFull);
+    WriteHd(Hdmi, Hdmi^.Mai.Control, MaiControlFlush);
+  end;
+end;
+
+{ What the port took goes back: the slots, the DMA channel (to
+  bcm2712-dma), the register mappings, its place in the table. }
+procedure FreePort(Port: PAudioPort);
+var
+  Index: Integer;
+  Last: Integer;
+begin
+  FreeDmaBuffer(Port^.Buffer);
+  ReleaseDmaChannel(Port^.Channel);
+  UnmapPortRegisters(@Port^.Hdmi);
+  Last := PortCount - 1;
+  Index := 0;
+  while (Index <= Last) and (Ports[Index] <> Port) do
+    Inc(Index);
+  if Index <= Last then
+  begin
+    while Index < Last do
+    begin
+      Ports[Index] := Ports[Index + 1];
+      Inc(Index);
+    end;
+    Ports[Last] := nil;
+    Dec(PortCount);
+  end;
+  FreeKernelMemory(Port);
+end;
+
+{ The output goes first (its streams move to the default output). }
+function StopHdmiPort(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Port: PAudioPort;
+begin
+  Port := PAudioPort(Node^.DriverContext);
+  if Port <> nil then
+  begin
+    UnregisterAudioOutput(Port^.Output);
+    QuietPort(Port);
+    Port^.Output := nil;
+  end;
+  Result := True;
+end;
+
+procedure RemoveHdmiPort(Node: PDeviceNode);
+var
+  Port: PAudioPort;
+begin
+  Port := PAudioPort(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  NoteDeviceLetGo(Node);
+  if Port <> nil then
+    FreePort(Port);
+end;
+
 function StartHdmiPort(Node: PDeviceNode): TDeviceStartStatus;
 var
   Port: PAudioPort;
@@ -923,12 +1017,18 @@ begin
     Exit(DeviceStartFailed);
   end;
   Port := Ports[PortCount - 1];
+  Port^.DeviceNode := Node;
   BringUpPort(Port);
   if Port^.Output = nil then
   begin
+    { What a step took before the one that failed goes back (its
+      registers left alone: the failed step reset what it started, and
+      the clocks may be off). }
+    FreePort(Port);
     SetNodeReason(Node, 'no audio on this port (no display, or see the hdmi-audio log)');
     Exit(DeviceStartDeclined);
   end;
+  Node^.DriverContext := Port;
   NoteDeviceTaken(Node);
   Result := DeviceStartOk;
 end;
@@ -938,9 +1038,8 @@ begin
   FillCompatibleMatches(HdmiMatches, HdmiIds);
   RegisterDeviceTreeDriver(HdmiDescription, 'hdmi-audio', @HdmiMatches[0], DeviceServiceIoSystem,
     @StartHdmiPort);
-  { docs/architecture/stop-and-start.md }
-  HdmiDescription.StopRefusal := 'its DMA channel cannot be given back to bcm2712-dma (no release), and its ' +
-    'port stays in the driver''s table of ports';
+  HdmiDescription.StopDevice := @StopHdmiPort;
+  HdmiDescription.RemoveDevice := @RemoveHdmiPort;
 end;
 
 function HdmiAudioOutputCount: Integer;

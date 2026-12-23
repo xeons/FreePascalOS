@@ -136,6 +136,10 @@ type
     Hd: PByte;
     HdPhysical: QWord;
     Dvp: PByte;
+    { What each mapping spans (for UnmapPortRegisters). }
+    CoreBytes: QWord;
+    PacketBytes: QWord;
+    HdBytes: QWord;
     Mai: TMaiOffsets;
     { The tree's reset line of the port (a bit of the DVP's
       SW_INIT) and its audio clock (a gate of the DVP), -1 if unknown. }
@@ -163,6 +167,8 @@ function FindNamedRegister(Node: LongInt; Name: PChar; out Physical, Size: QWord
 { Maps the port's blocks and finds its DVP; False (and logged) if one is
   missing. }
 function MapPortRegisters(Port: PHdmiPort): Boolean;
+{ What MapPortRegisters mapped is unmapped (any part of it). }
+procedure UnmapPortRegisters(Port: PHdmiPort);
 
 { The clock named Name in the node's "clocks"/"clock-names": the
   provider's node and the specifier's first cell. }
@@ -265,9 +271,7 @@ begin
   Result := (Index >= 0) and NodeRegisterPhysical(SystemDeviceTree^, Node, LongWord(Index), Physical, Size);
 end;
 
-function MapNamed(Port: PHdmiPort; Name: PChar; out Physical: QWord): PByte;
-var
-  Size: QWord;
+function MapNamed(Port: PHdmiPort; Name: PChar; out Physical: QWord; out Size: QWord): PByte;
 begin
   Result := nil;
   if FindNamedRegister(Port^.Node, Name, Physical, Size) then
@@ -369,13 +373,13 @@ var
   ClockCell: LongWord;
 begin
   Result := False;
-  Port^.Core := MapNamed(Port, 'hdmi', Physical);
+  Port^.Core := MapNamed(Port, 'hdmi', Physical, Port^.CoreBytes);
   if Port^.Core = nil then
     Exit;
-  Port^.Packet := MapNamed(Port, 'packet', Physical);
+  Port^.Packet := MapNamed(Port, 'packet', Physical, Port^.PacketBytes);
   if Port^.Packet = nil then
     Exit;
-  Port^.Hd := MapNamed(Port, 'hd', Port^.HdPhysical);
+  Port^.Hd := MapNamed(Port, 'hd', Port^.HdPhysical, Port^.HdBytes);
   if Port^.Hd = nil then
     Exit;
   { The DVP is the provider of the port's reset line, and its audio
@@ -393,6 +397,22 @@ begin
       Port^.AudioClockGate := LongInt(ClockCell);
   end;
   Result := True;
+end;
+
+procedure UnmapPortRegisters(Port: PHdmiPort);
+begin
+  if Port^.Core <> nil then
+    UnmapDeviceMemory(Port^.Core, Port^.CoreBytes);
+  if Port^.Packet <> nil then
+    UnmapDeviceMemory(Port^.Packet, Port^.PacketBytes);
+  if Port^.Hd <> nil then
+    UnmapDeviceMemory(Port^.Hd, Port^.HdBytes);
+  if Port^.Dvp <> nil then
+    UnmapDeviceMemory(Port^.Dvp, DvpBlockBytes);
+  Port^.Core := nil;
+  Port^.Packet := nil;
+  Port^.Hd := nil;
+  Port^.Dvp := nil;
 end;
 
 procedure BeginPortLine(Port: PHdmiPort);
