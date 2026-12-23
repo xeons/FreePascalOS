@@ -67,16 +67,28 @@ type
   TDeviceClassGroups = set of TDeviceClassGroup;
 
   { The status vocabulary (driver-framework-device-manager.md, "Status
-    at a glance"); M0 and M1 know these. }
+    at a glance"). The hardware data knows the first four; the device
+    manager's nodes (/dev/devices, M2) the rest too. }
   TDeviceStatus = (
     { The kernel does not say (no claim table for this kind of node). }
     StatusNotKnown,
     { A driver is bound (its name in Driver). }
     StatusStarted,
-    { Nothing took it. }
+    { Nothing took it: no driver matched, or every one declined. }
     StatusNoDriver,
     { A remembered or removed device (a PCI function unplugged). }
-    StatusGone);
+    StatusGone,
+    { It can't start yet: StatusText says what it waits for. }
+    StatusWaiting,
+    { Found, or its driver is starting it. }
+    StatusStarting,
+    { Its driver's start failed (the reason in StatusText). }
+    StatusFailed,
+    { Its driver is disabled (driver.disable=). }
+    StatusDisabled,
+    { Being stopped for removal. }
+    StatusRemoving);
+  TDeviceStatuses = set of TDeviceStatus;
 
   TDeviceResourceKind = (ResourceMemory, ResourceIoPorts, ResourceInterrupt, ResourceBusNumbers, ResourceGpio,
     ResourceDma);
@@ -92,6 +104,72 @@ type
   TDeviceProperties = array of TDeviceProperty;
 
   TDeviceNode = class;
+
+  { A driver whose rules matched a device (the device manager's binding):
+    the rule, its rank ("vendor+device") and what came of it ("won",
+    "declined", "disabled") with why. }
+  TDeviceCandidate = record
+    Driver: string;
+    Rule: string;
+    Rank: string;
+    Outcome: string;
+    Text: string;
+  end;
+  TDeviceCandidates = array of TDeviceCandidate;
+
+  { A dependency link: Kind ("parent", "gpio", "power"...), Supplier
+    (True: the other node supplies this one), the other node (its
+    identifier in the tree, '' if it is no node) with its name and
+    status, and notes ("optional", "no node", "dropped: cycle"). }
+  TDeviceLink = record
+    Kind: string;
+    Supplier: Boolean;
+    OtherId: string;
+    OtherName: string;
+    OtherStatus: TDeviceStatus;
+    Notes: string;
+  end;
+  TDeviceLinks = array of TDeviceLink;
+
+  { A state the device was in, from when (milliseconds since start). }
+  TDeviceHistoryEntry = record
+    Time: QWord;
+    Status: TDeviceStatus;
+    StatusCode: string;
+  end;
+  TDeviceHistory = array of TDeviceHistoryEntry;
+
+  { An event of the device manager's timeline. }
+  TDeviceEvent = class
+  public
+    Sequence: QWord;
+    { Milliseconds since the system started. }
+    Time: QWord;
+    { The node's identifier in the tree ('' if it is not in it). }
+    NodeId: string;
+    KernelNodeId: QWord;
+    { "added", "removed", "bound", "waiting", "events-lost"... }
+    Kind: string;
+    { The node's status after the event. }
+    Status: TDeviceStatus;
+    StatusCode: string;
+    Driver: string;
+    Text: string;
+    { "added: nvme", a line for the timeline. }
+    function Sentence: string;
+  end;
+
+  { A driver the kernel has: its bus, how many rules, how many devices
+    it drives now. }
+  TDeviceDriverInfo = record
+    Name: string;
+    Bus: string;
+    Disabled: Boolean;
+    BuiltIn: Boolean;
+    BoundCount: Integer;
+    RuleCount: Integer;
+  end;
+  TDeviceDriverInfos = array of TDeviceDriverInfo;
 
   TDeviceResource = class
   public
@@ -154,6 +232,29 @@ type
     { A part of its parent (a USB interface): under it in By
       connection, not a device of its own in By type. }
     IsPart: Boolean;
+    { The device manager's node (/dev/devices; 0: the hardware data's
+      only), the number devices prints and the kernel's records use. }
+    KernelId: QWord;
+    { The status code as words ("DEVICE-DISABLED/DRIVER-DISABLED"), ''
+      when working. }
+    StatusCode: string;
+    { The rule its driver was bound by, and the rule's rank. }
+    BindingRule: string;
+    BindingRank: string;
+    { Every driver whose rules matched, best first. }
+    Candidates: TDeviceCandidates;
+    Links: TDeviceLinks;
+    History: TDeviceHistory;
+    { Milliseconds since start: when the node was made and when it
+      entered its state (for a gone device: when it was last seen); 0
+      not known. }
+    CreatedTime: QWord;
+    StateTime: QWord;
+    { Arrived after boot. }
+    HotPlugged: Boolean;
+    { Not connected now: kept as a record of what was (greyed, under
+      Hidden devices). }
+    Remembered: Boolean;
     constructor Create(const NodeId: string; NodeBus: TDeviceBus);
     destructor Destroy; override;
     procedure AddProperty(const PropertyName, Value: string; Sensitive: Boolean = False);
@@ -211,6 +312,16 @@ type
     { What could not be read, for a note in the views and the report. }
     Problems: TStringList;
     Root: TDeviceNode;
+    { The device manager's (/dev/devices) part: whether it was read,
+      the generation it was read at and the newest event's sequence. }
+    HasDeviceManager: Boolean;
+    Generation: QWord;
+    LastEventSequence: QWord;
+    { The timeline of this boot, oldest first (TDeviceEvent), and how
+      many older events the kernel no longer had. }
+    Events: TObjectList;
+    EventsLost: QWord;
+    Drivers: TDeviceDriverInfos;
     constructor Create;
     destructor Destroy; override;
     procedure Clear;
@@ -218,6 +329,11 @@ type
     function Add(Node: TDeviceNode): TDeviceNode;
     function Find(const NodeId: string): TDeviceNode;
     function AddInterrupt: TInterruptSource;
+    function AddEvent: TDeviceEvent;
+    function Event(Index: Integer): TDeviceEvent;
+    function EventCount: Integer;
+    { The node the device manager calls KernelId, or nil. }
+    function FindKernelNode(KernelId: QWord): TDeviceNode;
     { Links every node to its ParentId's node (the root if there is none
       or it is unknown) and sorts children by identifier. }
     procedure Link;
@@ -238,6 +354,10 @@ function StatusName(Status: TDeviceStatus): string;
 { "[ok]", "[none]", "[gone]", "[-]" }
 function StatusMark(Status: TDeviceStatus): string;
 function StatusKey(Status: TDeviceStatus): string;
+{ The statuses of a device that needs attention (the Problems view). }
+function ProblemStatuses: TDeviceStatuses;
+{ "12.345 s" }
+function MillisecondsText(Milliseconds: QWord): string;
 function ResourceKindName(Kind: TDeviceResourceKind): string;
 function ResourceKindKey(Kind: TDeviceResourceKind): string;
 function SizeWords(Bytes: QWord): string;
@@ -271,23 +391,51 @@ end;
 
 function StatusName(Status: TDeviceStatus): string;
 const
-  Names: array[TDeviceStatus] of string = ('Not known', 'Started', 'No driver', 'Not connected');
+  Names: array[TDeviceStatus] of string = ('Not known', 'Started', 'No driver', 'Not connected', 'Waiting',
+    'Starting', 'Failed', 'Disabled', 'Removing');
 begin
   Result := Names[Status];
 end;
 
 function StatusMark(Status: TDeviceStatus): string;
 const
-  Marks: array[TDeviceStatus] of string = ('[-]', '[ok]', '[none]', '[gone]');
+  Marks: array[TDeviceStatus] of string = ('[-]', '[ok]', '[none]', '[gone]', '[wait]', '[start]', '[FAIL]', '[off]',
+    '[removing]');
 begin
   Result := Marks[Status];
 end;
 
 function StatusKey(Status: TDeviceStatus): string;
 const
-  Keys: array[TDeviceStatus] of string = ('unknown', 'started', 'no-driver', 'gone');
+  Keys: array[TDeviceStatus] of string = ('unknown', 'started', 'no-driver', 'gone', 'waiting', 'starting',
+    'failed', 'disabled', 'removing');
 begin
   Result := Keys[Status];
+end;
+
+function ProblemStatuses: TDeviceStatuses;
+begin
+  Result := [StatusNoDriver, StatusGone, StatusWaiting, StatusFailed, StatusDisabled];
+end;
+
+function MillisecondsText(Milliseconds: QWord): string;
+begin
+  Result := Format('%d.%.3d s', [Milliseconds div 1000, Milliseconds mod 1000]);
+end;
+
+{ TDeviceEvent }
+
+function TDeviceEvent.Sentence: string;
+begin
+  Result := Kind;
+  if Driver <> '' then
+    Result := Result + ' ' + Driver;
+  if (Status <> StatusNotKnown) and (Kind <> 'events-lost') then
+    Result := Result + ', ' + LowerCase(StatusName(Status));
+  if StatusCode <> '' then
+    Result := Result + ' (' + StatusCode + ')';
+  if Text <> '' then
+    Result := Result + ': ' + Text;
 end;
 
 function ResourceKindName(Kind: TDeviceResourceKind): string;
@@ -481,6 +629,7 @@ begin
   FIndex.Duplicates := dupError;
   FIndex.CaseSensitive := True;
   FInterrupts := TObjectList.Create(True);
+  Events := TObjectList.Create(True);
   Problems := TStringList.Create;
   Clear;
 end;
@@ -488,6 +637,7 @@ end;
 destructor TDeviceTree.Destroy;
 begin
   Problems.Free;
+  Events.Free;
   FInterrupts.Free;
   FIndex.Free;
   FNodes.Free;
@@ -500,6 +650,12 @@ begin
   FNodes.Clear;
   FInterrupts.Clear;
   Problems.Clear;
+  Events.Clear;
+  EventsLost := 0;
+  Drivers := nil;
+  HasDeviceManager := False;
+  Generation := 0;
+  LastEventSequence := 0;
   MachineName := '';
   Root := TDeviceNode.Create(RootNodeId, BusSystem);
   Root.Name := 'This computer';
@@ -540,6 +696,33 @@ function TDeviceTree.AddInterrupt: TInterruptSource;
 begin
   Result := TInterruptSource.Create;
   FInterrupts.Add(Result);
+end;
+
+function TDeviceTree.AddEvent: TDeviceEvent;
+begin
+  Result := TDeviceEvent.Create;
+  Events.Add(Result);
+end;
+
+function TDeviceTree.Event(Index: Integer): TDeviceEvent;
+begin
+  Result := TDeviceEvent(Events[Index]);
+end;
+
+function TDeviceTree.EventCount: Integer;
+begin
+  Result := Events.Count;
+end;
+
+function TDeviceTree.FindKernelNode(KernelId: QWord): TDeviceNode;
+var
+  Index: Integer;
+begin
+  if KernelId <> 0 then
+    for Index := 0 to Count - 1 do
+      if Nodes[Index].KernelId = KernelId then
+        Exit(Nodes[Index]);
+  Result := nil;
 end;
 
 { True if following parent identifiers up from Start reaches Node (a

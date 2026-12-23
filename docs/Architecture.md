@@ -1551,7 +1551,7 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 
 ### [Device nodes and the device manager (kernel)](architecture/device-nodes.md)
 
-what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and devquery, the tests
+what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and the devices command, the tests
 
   - [The units](architecture/device-nodes.md#the-units)
   - [Nodes](architecture/device-nodes.md#nodes)
@@ -1707,6 +1707,8 @@ DRAFT: the graphical Device Manager and its command-line twin (devices, drivers)
 - [What can be built before the overhaul](architecture/driver-framework-device-manager.md#what-can-be-built-before-the-overhaul)
   - [Built so far (M0 and M1)](architecture/driver-framework-device-manager.md#built-so-far-m0-and-m1)
   - [M2, kernel side (with the PCI step)](architecture/driver-framework-device-manager.md#m2-kernel-side-with-the-pci-step)
+  - [M2, library and programs](architecture/driver-framework-device-manager.md#m2-library-and-programs)
+    - Left of M2 ([in M2, library and programs](architecture/driver-framework-device-manager.md#m2-library-and-programs))
 - [Tests](architecture/driver-framework-device-manager.md#tests)
 - [Open questions](architecture/driver-framework-device-manager.md#open-questions)
 - [Sources](architecture/driver-framework-device-manager.md#sources)

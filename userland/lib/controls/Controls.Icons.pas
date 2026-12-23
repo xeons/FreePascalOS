@@ -64,8 +64,9 @@ type
     StockIconSettingsFile, StockIconFont, StockIconUnknown, StockIconOpticalDisk, StockIconUsbDisk,
     StockIconMemoryCard, StockIconSolidStateDisk, StockIconNetwork, StockIconInternet, StockIconTrash,
     StockIconTrashFull, StockIconFavourites, StockIconApplications);
-  { Marks drawn over an icon. }
-  TIconOverlay = (OverlayNone, OverlayLink, OverlayLocked, OverlaySynced, OverlayUpdating, OverlayAttention);
+  { Marks drawn over an icon (the last four: a device's state). }
+  TIconOverlay = (OverlayNone, OverlayLink, OverlayLocked, OverlaySynced, OverlayUpdating, OverlayAttention,
+    OverlayWaiting, OverlayFailed, OverlayDisabled, OverlayNoDriver);
 
 const
   { The theme's name of each stock icon (its file is NAME.ico). }
@@ -76,7 +77,8 @@ const
     'file-archive', 'file-settings', 'file-font', 'file-unknown', 'drive-optical', 'drive-usb', 'memory-card',
     'drive-ssd', 'network', 'internet', 'trash-empty', 'trash-full', 'favourites', 'applications');
   OverlayNames: array[TIconOverlay] of string = ('', 'overlay-shortcut', 'overlay-locked', 'overlay-synced',
-    'overlay-updating', 'overlay-attention');
+    'overlay-updating', 'overlay-attention', 'overlay-waiting', 'overlay-failed', 'overlay-disabled',
+    'overlay-no-driver');
 
 const
   { Sizes in logical units: small icons (beside text), large icons
