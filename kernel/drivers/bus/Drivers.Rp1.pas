@@ -277,6 +277,7 @@ begin
     Inc(Index);
   end;
   Device^.InterruptConnect := @ConnectRp1Interrupt;
+  Device^.InterruptDisconnect := @DisconnectRp1Interrupt;
   Device^.InterruptController := @Rp1^.Interrupts;
 end;
 

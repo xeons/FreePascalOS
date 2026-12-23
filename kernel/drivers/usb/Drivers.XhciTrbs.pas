@@ -130,6 +130,11 @@ type
     SegmentTableBusAddress: QWord;
     Dequeue: LongWord;
     Cycle: LongWord;
+    { What giving the two pages back needs (Drivers.XhciRings). }
+    TrbsPhysical: QWord;
+    SegmentTablePhysical: QWord;
+    TrbsUncached: Boolean;
+    SegmentTableUncached: Boolean;
   end;
 
 { Empties a ring in its page (as a controller that was reset expects it). }

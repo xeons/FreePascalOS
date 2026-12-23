@@ -1096,7 +1096,10 @@ begin
   Node^.DriverContext := nil;
   Node^.PendingReason[0] := #0;
   UnlockDeviceTree;
-  SetDeviceNodeState(Node, State, StatusCode, Reason, DeviceEventDriverUnbound);
+  { A node its bus removed meanwhile (a USB device unplugged while its
+    driver stopped) stays removed. }
+  if Node^.State <> DeviceStateRemoved then
+    SetDeviceNodeState(Node, State, StatusCode, Reason, DeviceEventDriverUnbound);
   ReleaseMutex(BindLock);
 end;
 
@@ -1107,6 +1110,12 @@ var
   Reason: array[0..DeviceStatusTextLength - 1] of Char;
 begin
   AcquireMutex(BindLock);
+  if Node^.State = DeviceStateRemoved then
+  begin
+    { Its bus removed it meanwhile: nothing to bind. }
+    ReleaseMutex(BindLock);
+    Exit(False);
+  end;
   FindCandidates(Node);
   Found := Node^.ChosenDriver = nil;
   for Index := 0 to Node^.CandidateCount - 1 do

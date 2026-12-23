@@ -709,6 +709,7 @@ begin
     DeviceStatusWaitingSupplierFailed: Result := 'DEVICE-WAITING/SUPPLIER-FAILED';
     DeviceStatusWaitingSupplierDisabled: Result := 'DEVICE-WAITING/SUPPLIER-DISABLED';
     DeviceStatusWaitingSupplierRemoved: Result := 'DEVICE-WAITING/SUPPLIER-REMOVED';
+    DeviceStatusWaitingBusDevice: Result := 'DEVICE-WAITING/BUS-DEVICE';
     DeviceStatusStartFailedDriver: Result := 'DEVICE-START-FAILED/DRIVER-ERROR';
     DeviceStatusStartFailedResources: Result := 'DEVICE-START-FAILED/NO-RESOURCES';
     DeviceStatusDisabledDriver: Result := 'DEVICE-DISABLED/DRIVER-DISABLED';

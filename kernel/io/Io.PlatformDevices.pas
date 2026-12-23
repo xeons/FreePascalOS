@@ -89,6 +89,9 @@ type
     interrupt routing (RP1's peripherals). }
   TPlatformInterruptConnect = function(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
     Handler: TInterruptHandler; Context: Pointer): Boolean;
+  { Takes the interrupt connected so away (a driver stops): masked at
+    the controller, its handler forgotten. }
+  TPlatformInterruptDisconnect = procedure(Controller: Pointer; Device: PPlatformDevice; Index: Integer);
 
   TPlatformDevice = record
     { The namespace node (PAmlNode), nil for a device tree's device. }
@@ -137,6 +140,7 @@ type
     { nil: the interrupts are global system interrupts. Otherwise they
       are numbered by another controller, which connects them. }
     InterruptConnect: TPlatformInterruptConnect;
+    InterruptDisconnect: TPlatformInterruptDisconnect;
     InterruptController: Pointer;
   end;
 
@@ -173,6 +177,10 @@ function MapPlatformMemory(Device: PPlatformDevice; Index: Integer; out Length: 
 { Connects interrupt Index of the device's _CRS. }
 function ConnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
+{ Takes interrupt Index (connected with Handler and Context) away again:
+  for a driver's stop. Passive level. }
+procedure DisconnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
+  Context: Pointer);
 { How the Index-th interrupt is programmed (Firmware.LegacyIrqOverrides:
   a legacy IRQ takes the MADT's trigger mode and polarity); False if
   there is none. }
@@ -397,6 +405,23 @@ begin
   PlatformInterruptProgramming(Device, Index, Programming);
   Result := ConnectOwnedGlobalInterrupt(Programming.GlobalInterrupt, Programming.LevelTriggered,
     Programming.ActiveLow, Handler, Context, PlatformInterruptOwner(PlatformDeviceIndex(Device)));
+end;
+
+procedure DisconnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
+  Context: Pointer);
+var
+  Programming: TInterruptProgramming;
+begin
+  if (Index < 0) or (Index >= Device^.Resources.InterruptCount) then
+    Exit;
+  if Assigned(Device^.InterruptConnect) then
+  begin
+    if Assigned(Device^.InterruptDisconnect) then
+      Device^.InterruptDisconnect(Device^.InterruptController, Device, Index);
+    Exit;
+  end;
+  if PlatformInterruptProgramming(Device, Index, Programming) then
+    DisconnectGlobalInterrupt(Programming.GlobalInterrupt, Handler, Context);
 end;
 
 function PlatformInterruptNumber(Device: PPlatformDevice; Index: Integer): Int64;

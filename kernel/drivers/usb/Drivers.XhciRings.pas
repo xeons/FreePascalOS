@@ -38,6 +38,9 @@ function AllocateProducerRing(constref Dma: TDmaAttributes; out Ring: TProducerR
 function AllocateEventRing(constref Dma: TDmaAttributes; out Ring: TEventRing): Boolean;
 { Gives a ring's page back (once the controller can no longer use it). }
 procedure FreeProducerRing(constref Dma: TDmaAttributes; var Ring: TProducerRing);
+{ Gives the event ring's pages (its TRBs and segment table) back, once
+  the controller was reset. }
+procedure FreeEventRing(var Ring: TEventRing);
 
 implementation
 
@@ -82,6 +85,28 @@ begin
   ZeroMemory(@Ring, SizeOf(Ring));
 end;
 
+procedure FreeRingPage(Address: Pointer; Physical, BusAddress: QWord; IsUncached: Boolean);
+var
+  Buffer: TDmaBuffer;
+begin
+  if Address = nil then
+    Exit;
+  ZeroMemory(@Buffer, SizeOf(Buffer));
+  Buffer.Address := PByte(Address);
+  Buffer.Physical := Physical;
+  Buffer.DeviceAddress := BusAddress;
+  Buffer.SizeInBytes := SizeOf(TTrb) * TrbsPerRing;
+  Buffer.IsUncachedMapping := IsUncached;
+  FreeDmaBuffer(Buffer);
+end;
+
+procedure FreeEventRing(var Ring: TEventRing);
+begin
+  FreeRingPage(Ring.Trbs, Ring.TrbsPhysical, Ring.BusAddress, Ring.TrbsUncached);
+  FreeRingPage(Ring.SegmentTable, Ring.SegmentTablePhysical, Ring.SegmentTableBusAddress, Ring.SegmentTableUncached);
+  ZeroMemory(@Ring, SizeOf(Ring));
+end;
+
 function AllocateEventRing(constref Dma: TDmaAttributes; out Ring: TEventRing): Boolean;
 var
   Buffer: TDmaBuffer;
@@ -89,11 +114,18 @@ begin
   ZeroMemory(@Ring, SizeOf(Ring));
   Ring.Trbs := AllocateRingPage(Dma, Buffer);
   Ring.BusAddress := Buffer.DeviceAddress;
+  Ring.TrbsPhysical := Buffer.Physical;
+  Ring.TrbsUncached := Buffer.IsUncachedMapping;
   Ring.SegmentTable := PQWord(AllocateRingPage(Dma, Buffer));
   Ring.SegmentTableBusAddress := Buffer.DeviceAddress;
+  Ring.SegmentTablePhysical := Buffer.Physical;
+  Ring.SegmentTableUncached := Buffer.IsUncachedMapping;
   Result := (Ring.Trbs <> nil) and (Ring.SegmentTable <> nil);
   if not Result then
+  begin
+    FreeEventRing(Ring);
     Exit;
+  end;
   Ring.SegmentTable[0] := Ring.BusAddress;
   Ring.SegmentTable[1] := TrbsPerRing;
   Ring.Dequeue := 0;

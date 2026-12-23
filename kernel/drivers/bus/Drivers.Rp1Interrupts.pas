@@ -49,6 +49,7 @@ interface
 uses
   Kernel.Interrupts,
   Io.Pci,
+  Io.InterruptRouting,
   Io.PlatformDevices,
   Firmware.DeviceTreeRp1;
 
@@ -64,6 +65,10 @@ type
     Handler: TInterruptHandler;
     Context: Pointer;
     Fired: QWord;
+    { Its vector, kept once connected: a source disconnected (its driver
+      stopped) and connected again reuses it. }
+    HasMessage: Boolean;
+    Message: TInterruptMessage;
   end;
 
   TRp1Interrupts = record
@@ -84,6 +89,9 @@ function StartRp1Interrupts(Interrupts: PRp1Interrupts): Boolean;
   PRp1Interrupts). }
 function ConnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
   Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ Its TPlatformInterruptDisconnect: the source's table entry masked, the
+  source disabled, its handler forgotten (the vector kept for it). }
+procedure DisconnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer);
 
 implementation
 
@@ -91,7 +99,6 @@ uses
   Runtime.Atomic,
   Kernel.Arch.TrapFrame,
   Memory.DeviceMapping,
-  Io.InterruptRouting,
   Io.PciMessageInterrupts,
   Debug.Output;
 
@@ -272,7 +279,14 @@ begin
   Source^.LevelTriggered := Device^.Resources.Interrupts[Index].LevelTriggered;
   Source^.Handler := Handler;
   Source^.Context := Context;
-  if not ConnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Message) then
+  if Source^.HasMessage then
+    Message := Source^.Message
+  else if ConnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Message) then
+  begin
+    Source^.Message := Message;
+    Source^.HasMessage := True;
+  end
+  else
   begin
     ReportInterrupts('FAILED: no message vector left for interrupt', Number);
     Exit;
@@ -289,6 +303,28 @@ begin
   WriteMsixConfig(Interrupts, RegisterSetAlias, Number, MsixConfigEnable);
   ReportConnection(Device, Source, Message);
   Result := True;
+end;
+
+procedure DisconnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer);
+var
+  Interrupts: PRp1Interrupts;
+  Number: LongWord;
+  Source: PRp1Source;
+begin
+  Interrupts := PRp1Interrupts(Controller);
+  if (Interrupts = nil) or (Interrupts^.Table = nil) or (Index < 0) or
+     (Index >= Device^.Resources.InterruptCount) then
+    Exit;
+  Number := Device^.Resources.Interrupts[Index].Number;
+  if (Number >= Rp1InterruptCount) or (Number >= Interrupts^.TableEntries) then
+    Exit;
+  Source := @Interrupts^.Sources[Number];
+  if not Source^.Connected then
+    Exit;
+  WriteMsixConfig(Interrupts, RegisterClearAlias, Number, MsixConfigEnable);
+  WriteTable(Interrupts, Number, ExtendedEntryVectorControl, ExtendedEntryMasked);
+  Source^.Handler := nil;
+  Source^.Connected := False;
 end;
 
 end.

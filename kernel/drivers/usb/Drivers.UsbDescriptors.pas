@@ -126,6 +126,13 @@ function FindUsbEndpoint(const UsbInterface: TUsbInterfaceInfo; TransferType: By
 { True if Address (80h set for IN) names an endpoint other than the
   default control endpoint, without reserved bits. }
 function UsbEndpointAddressIsValid(Address: Byte): Boolean;
+{ True if endpoint Address belongs to the interface in any of its
+  settings: setting 0's list, or an endpoint descriptor between its
+  first interface descriptor and the next interface's (Data, Length:
+  the whole configuration descriptor). What closing one interface's
+  endpoints goes by (Linux's usb_disable_interface). }
+function UsbInterfaceHasEndpoint(Data: PByte; Length: LongWord; const UsbInterface: TUsbInterfaceInfo;
+  Address: Byte): Boolean;
 { A few words on what an interface of this class, subclass and protocol
   is, for the log ("HID boot mouse"). }
 function UsbInterfaceKindName(InterfaceClass, Subclass, Protocol: Byte): PChar;
@@ -254,6 +261,34 @@ begin
     if Configuration.Interfaces[Index].Number = Number then
       Exit(@Configuration.Interfaces[Index]);
   Result := nil;
+end;
+
+function UsbInterfaceHasEndpoint(Data: PByte; Length: LongWord; const UsbInterface: TUsbInterfaceInfo;
+  Address: Byte): Boolean;
+var
+  Position: LongWord;
+  Last: LongWord;
+  DescriptorLength: Byte;
+begin
+  if HasEndpointAddress(UsbInterface, Address) then
+    Exit(True);
+  Result := False;
+  if (Data = nil) or (UsbInterface.DescriptorOffset >= Length) then
+    Exit;
+  Last := UsbInterface.DescriptorOffset + UsbInterface.DescriptorLength;
+  if Last > Length then
+    Last := Length;
+  Position := UsbInterface.DescriptorOffset;
+  while Position + 2 <= Last do
+  begin
+    DescriptorLength := Data[Position];
+    if DescriptorLength < 2 then
+      Exit;
+    if (Data[Position + 1] = UsbDescriptorEndpoint) and (DescriptorLength >= 7) and (Position + 7 <= Last) and
+       (Data[Position + 2] = Address) then
+      Exit(True);
+    Position := Position + DescriptorLength;
+  end;
 end;
 
 function FindUsbEndpoint(const UsbInterface: TUsbInterfaceInfo; TransferType: Byte; WantIn: Boolean;
