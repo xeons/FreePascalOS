@@ -798,10 +798,12 @@ var
   Slot: Integer;
 begin
   AcquireMutex(DomainsLock);
+  { First: a node recorded from now on starts its domain itself (one
+    recorded meanwhile is started twice, which the second ignores). }
+  Usb4DomainStarter := @StartDomainOfSlot;
   for Slot := 0 to Usb4HostSlotCount - 1 do
     if (Slot < Usb4MaximumDomains) and (Usb4HostSlotNode(Slot) <> nil) then
       StartDomainLocked(Slot);
-  Usb4DomainStarter := @StartDomainOfSlot;
   ReleaseMutex(DomainsLock);
 end;
 
