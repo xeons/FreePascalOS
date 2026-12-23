@@ -2,12 +2,13 @@
 
 <!-- summary: DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, the KPI, hot swap, recovery, health reporters, power management, the DMA and firmware services, checking mode, migration; index of the parts (classes, user mode, comparison, Device Manager) -->
 
-Status: **DRAFT. A design under discussion, not implemented; nothing
-here is decided yet.** This note describes how
-drivers move out of the kernel image into modules the kernel loads,
-unloads and replaces while it runs, and the framework they are written
-against. It is written to be argued with before any code exists; the
-open questions are listed at the end.
+Status: **DRAFT. A design under discussion; the first parts of its
+migration are built** ("Status", before the migration plan, says
+which; what exists is described in [device-nodes.md](device-nodes.md)).
+This note describes how drivers move out of the kernel image into
+modules the kernel loads, unloads and replaces while it runs, and the
+framework they are written against. The open questions are listed at
+the end.
 
 ## Parts of this design
 
@@ -1580,8 +1581,8 @@ for a description of the present.
 
 | Part | Today | In the design | Moves in phase |
 |---|---|---|---|
-| Finding devices | each driver scans the PCI list, the ACPI namespace or the USB ports and claims what it knows (`InitializeNvmeControllers`, ...), called in order from `Io.Startup` | buses create nodes; the device manager matches and binds | 1 |
-| Order | the hand-written sequence in `Io.Startup` | dependency links from firmware; waits name their supplier | 1 |
+| Finding devices | PCI: the bus makes nodes and the device manager matches and binds every PCI driver ([device-nodes.md](device-nodes.md)). USB, ACPI, I2C and the device tree: each driver scans and claims what it knows, called in order from `Io.Startup` | buses create nodes; the device manager matches and binds | 1 (PCI done) |
+| Order | PCI: kernel services, the parent and `_DEP` links as suppliers, then registration order (`Io.BuiltinDrivers`, so device names stay); waits name what they wait for. The other buses: the hand-written sequence in `Io.Startup`, around the PCI pass | dependency links from firmware; waits name their supplier | 1 (PCI done) |
 | The I/O manager's objects (`TDriverObject`, `TDeviceObject`, `TDeviceFile`, `TIoRequest`, filters by `AttachDevice`) | exist and work; a device object is created by its driver with no link to the hardware it stands for | stay as the request path. A device object gains its node; the node's driver stack *is* the device stack; class devices are registered against the node | 1 |
 | USB class binding | `RegisterUsbClassDriver`: a probe per class driver, offered every interface in registration order | interface nodes and the ordinary matcher, with ranks | 1 |
 | HID | separate USB, I2C and Bluetooth paths sharing parser units | a HID bus with transports below and HID drivers above | 1, with the input classes |
@@ -1597,7 +1598,7 @@ for a description of the present.
 | Recovery | per driver: the Intel Wi-Fi firmware restart; USB re-enumeration; bounded requests; interrupt storm masking; hardware watchdogs | health reporters and one ladder | 9 |
 | Hardware errors | a machine check stub; nothing for AER or firmware-reported errors | hardware error records | 9a |
 | Classes | block, network, wireless, sound, input, gamepads, cameras, graphics, backlight, keyboard backlight, ambient light, thermal zones, batteries exist, each with its own registration style | one registration shape taking the node; new classes from the survey | 1 onward, class by class |
-| What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; no events (programs poll) | the same, plus the `devices` device with its event stream, and Device Manager | M0 now; M2 with phase 1 |
+| What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; `/dev/devices` with the PCI nodes, their drivers, states, resources and links, the timeline and per-open events (`devquery` prints it) | the same for every bus, and Device Manager | M0 now; M2's kernel side with phase 1's PCI step |
 | Where drivers run | all in the kernel image; the Bluetooth and wireless *services* in user mode hold policy only | kernel modules and user-mode driver hosts | 5 and U0 onward |
 | Checking | heap checks (kernel option `heapchecks`), the static interrupt-handler check, self tests at boot | checking mode per driver and fault injection | alongside 2, 3 and 9 |
 
@@ -1606,6 +1607,37 @@ only need the framework put under them: the Intel Wi-Fi driver's
 bounded firmware restart (a health reporter in all but name), and the
 USB4 code's hot plug of PCI functions below a tunnel (the general PCI
 hot-plug path).
+
+## Status
+
+| Phase | State | Where |
+|---|---|---|
+| 1, the core | done: nodes, driver descriptions, matching and ranking, `driver.disable=`, kernel services and supplier links as the start order, the waiting state with its reason, the `[devices]` list, `/dev/devices` with events (M2's kernel side) | branch `driver-framework`; [device-nodes.md](device-nodes.md) |
+| 1, PCI | done: every PCI driver registers a description (storage, network, wireless, sound, xHCI, USB4, LPSS I2C, SDHCI, graphics, RP1, the 6300ESB watchdog, the IOMMU self test, bridges); PCI hot plug binds through the device manager | branch `driver-framework` |
+| 1, USB | not started: class drivers still probe interfaces in registration order | |
+| 1, ACPI and I2C | not started (ACPI companions of PCI nodes and their `_DEP` exist) | |
+| 1, device tree | not started | |
+| 7a, DMA remapping | done | [iommu.md](iommu.md) |
+| the others | not started | |
+
+What phase 1's PCI step found about this design:
+
+- **Dependency links do not replace the start order on their own.**
+  Most devices have no supplier but their bridge, so the links leave
+  them all free to start at once, and the order they start in is what
+  names them (disk0, eth0, wlan0). The device manager keeps the
+  drivers' registration order for nodes that may start together,
+  after services and suppliers. Names that do not depend on start
+  order (by location or by a rule a person sets) would let it go.
+- **Kernel services are implicit suppliers.** A driver needs part of
+  the kernel running before it may start a device (the block layer,
+  the 802.11 thread, the display framework); those are not devices
+  and have no node, so the device manager has a short list of them
+  (`TDeviceService`) that startup marks running.
+- **The console's display is chosen first.** The display that shows
+  the boot has to be taken over (or left to the firmware) before the
+  display framework starts the rest, so display drivers have a console
+  step of their own.
 
 ## Migration plan
 

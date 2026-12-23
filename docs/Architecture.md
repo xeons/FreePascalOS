@@ -1549,6 +1549,22 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 - [The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1)
   - The Start menu ([in The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1))
 
+### [Device nodes and the device manager (kernel)](architecture/device-nodes.md)
+
+what migration phase 1's PCI step built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, driver.disable=, the [devices] list, /dev/devices and devquery, the host test
+
+  - [The units](architecture/device-nodes.md#the-units)
+  - [Nodes](architecture/device-nodes.md#nodes)
+    - States ([in Nodes](architecture/device-nodes.md#nodes))
+  - [Drivers and matching](architecture/device-nodes.md#drivers-and-matching)
+    - `driver.disable=NAME[,NAME...]` ([in Drivers and matching](architecture/device-nodes.md#drivers-and-matching))
+  - [The start order](architecture/device-nodes.md#the-start-order)
+    - The console step ([in The start order](architecture/device-nodes.md#the-start-order))
+  - [PCI hot plug](architecture/device-nodes.md#pci-hot-plug)
+  - [/dev/devices](architecture/device-nodes.md#devdevices)
+  - [Tests](architecture/device-nodes.md#tests)
+  - [Not done yet](architecture/device-nodes.md#not-done-yet)
+
 ### [Driver framework: device classes and buses (DRAFT design)](architecture/driver-framework-classes.md)
 
 DRAFT: a survey of every driver class Linux has for consumer hardware (buses, input, storage, network, graphics, sound, cameras, platform, power, security, virtio) against the framework: what each needs, what exists today, the gaps and their design, what is out of scope
@@ -1839,6 +1855,7 @@ DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, t
   - [Shutdown and restart](architecture/driver-framework.md#shutdown-and-restart)
 - [Tests](architecture/driver-framework.md#tests-1)
 - [Where today's code differs (added by the survey)](architecture/driver-framework.md#where-todays-code-differs-added-by-the-survey)
+- [Status](architecture/driver-framework.md#status)
 - [Migration plan](architecture/driver-framework.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework.md#migration-plan))

@@ -26,10 +26,12 @@ The kernel debug shell's `netcards` writes every card's link and
 statistics (frames and bytes each way, damaged and missed frames,
 failed sends, collisions, link changes).
 
-**Probing.** `Io.Startup` starts the drivers after sound
-(`InitializeE1000Adapters`, `InitializeRtl8139Adapters`,
-`InitializeRtl8168Adapters`, `InitializeRtl8125Adapters`); each walks
-the PCI functions for its IDs, maps the registers, resets the card,
+**Probing.** Each driver registers a description with the device
+manager (`RegisterE1000Driver`, `RegisterRtl8139Driver`,
+`RegisterRtl8168Driver`, `RegisterRtl8125Driver`; their match tables
+are the IDs each knows, [device-nodes.md](device-nodes.md)), after the
+sound drivers in `Io.BuiltinDrivers`, so the cards keep their names.
+Started on a PCI function, the driver maps the registers, resets the card,
 reads its station address, takes its DMA memory, connects its
 interrupt, registers the adapter and its power handler, and only then
 enables receiving and the interrupt mask, so nothing arrives for an

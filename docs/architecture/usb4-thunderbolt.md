@@ -350,9 +350,10 @@ no functions below it:
    64-bit prefetchable 6210000000-622BFFFFFF; the Framework's tunnel
    ports have windows of their own); prefetchable BARs go to the
    prefetchable window when there is one;
-5. bridges get bus mastering and memory decoding, then every endpoint
-   is offered to the drivers that registered for hot plugged functions
-   (NVMe and xHCI so far).
+5. bridges get bus mastering and memory decoding, then every function
+   gets a device node and the device manager binds drivers to them as
+   at boot (NVMe, xHCI, any driver with a matching rule:
+   [device-nodes.md](device-nodes.md), "PCI hot plug").
 
 When a port's link goes down with functions below it, they are marked
 removed: Io.Pci's lookups, its configuration save and restore and the
