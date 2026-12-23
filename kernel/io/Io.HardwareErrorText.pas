@@ -57,6 +57,9 @@ procedure AddDetailBits(var Entry: TAbiHardwareErrorRecord; Name: PChar; Value: 
 procedure BeginDetail(var Entry: TAbiHardwareErrorRecord; Name: PChar);
 procedure AppendDetail(var Entry: TAbiHardwareErrorRecord; Text: PChar);
 procedure AppendDetailHex(var Entry: TAbiHardwareErrorRecord; Value: QWord; Digits: LongWord);
+{ The hexadecimal digits alone, without "0x" (bus numbers, register
+  dumps). }
+procedure AppendDetailDigits(var Entry: TAbiHardwareErrorRecord; Value: QWord; Digits: LongWord);
 procedure AppendDetailDecimal(var Entry: TAbiHardwareErrorRecord; Value: QWord);
 procedure EndDetail(var Entry: TAbiHardwareErrorRecord);
 
@@ -128,6 +131,11 @@ end;
 procedure AppendDetailHex(var Entry: TAbiHardwareErrorRecord; Value: QWord; Digits: LongWord);
 begin
   AppendText(@Entry.Details[0], SizeOf(Entry.Details), '0x');
+  AppendHexText(@Entry.Details[0], SizeOf(Entry.Details), Value, Digits);
+end;
+
+procedure AppendDetailDigits(var Entry: TAbiHardwareErrorRecord; Value: QWord; Digits: LongWord);
+begin
   AppendHexText(@Entry.Details[0], SizeOf(Entry.Details), Value, Digits);
 end;
 

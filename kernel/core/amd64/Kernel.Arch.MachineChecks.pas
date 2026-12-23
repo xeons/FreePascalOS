@@ -61,6 +61,7 @@ uses
   Kernel.Arch.Exceptions,
   Kernel.Arch.MachineCheckDecode,
   Kernel.Arch.MachineCheckBanks,
+  Kernel.Options,
   Kernel.Arch.MachineCheckException,
   Kernel.Interrupts,
   Kernel.DeferredCalls,
@@ -75,14 +76,16 @@ uses
 
 const
   NanosecondsPerMillisecond = QWord(1000000);
-  { Linux's check_interval (5 minutes) and HZ/100. }
-  LongestPollMilliseconds = 5 * 60 * 1000;
+  { Linux's check_interval (5 minutes; mce.interval=SECONDS) and
+    HZ/100. }
+  DefaultLongestPollMilliseconds = 5 * 60 * 1000;
   ShortestPollMilliseconds = 10;
   StormPollMilliseconds = 1000;
 
 var
   WakeCall: TDeferredCall;
-  PollMilliseconds: QWord = LongestPollMilliseconds;
+  LongestPollMilliseconds: QWord = DefaultLongestPollMilliseconds;
+  PollMilliseconds: QWord = DefaultLongestPollMilliseconds;
   { How many processors found errors in the poll. }
   PollFound: Int64;
   PollDue: QWord;
@@ -130,6 +133,31 @@ end;
 
 { --- The hardware errors thread's part --- }
 
+{ Linux's memory_failure for uncorrected and deferred memory errors with
+  an address: the page goes out of use. }
+procedure RetirePageOf(var Entry: TAbiHardwareErrorRecord);
+var
+  Outcome: TPageRetirement;
+begin
+  if (Entry.Component <> HardwareErrorComponentMemory) or ((Entry.Flags and HardwareErrorFlagAddressValid) = 0) then
+    Exit;
+  if (Entry.Severity < HardwareErrorSeverityRecoverable) and ((Entry.Flags and HardwareErrorFlagDeferred) = 0) then
+    Exit;
+  Outcome := RetirePhysicalPage(Entry.PhysicalAddress);
+  case Outcome of
+    PageRetiredNow, PageAlreadyRetired:
+      begin
+        Entry.Flags := Entry.Flags or HardwareErrorFlagPageRetired;
+        AddDetail(Entry, 'Action', 'the page was taken out of use');
+      end;
+    PageRetiredWhenFreed:
+      begin
+        Entry.Flags := Entry.Flags or HardwareErrorFlagPageRetired;
+        AddDetail(Entry, 'Action', 'the page will be taken out of use when freed');
+      end;
+  end;
+end;
+
 function DecodePending(constref Pending: TPendingHardwareError; out Entry: TAbiHardwareErrorRecord): Boolean;
 var
   Event: TMachineCheckEvent;
@@ -168,32 +196,8 @@ begin
     Entry.Flags := Entry.Flags or HardwareErrorFlagProcessEnded;
     AddDetail(Entry, 'Action', 'the program that met the error was ended');
   end;
+  RetirePageOf(Entry);
   Result := True;
-end;
-
-{ Linux's memory_failure for uncorrected and deferred memory errors with
-  an address: the page goes out of use. }
-procedure FinishRecord(constref Pending: TPendingHardwareError; var Entry: TAbiHardwareErrorRecord);
-var
-  Outcome: TPageRetirement;
-begin
-  if (Entry.Component <> HardwareErrorComponentMemory) or ((Entry.Flags and HardwareErrorFlagAddressValid) = 0) then
-    Exit;
-  if (Entry.Severity < HardwareErrorSeverityRecoverable) and ((Entry.Flags and HardwareErrorFlagDeferred) = 0) then
-    Exit;
-  Outcome := RetirePhysicalPage(Entry.PhysicalAddress);
-  if Outcome in [PageRetiredNow, PageRetiredWhenFreed] then
-  begin
-    DebugBeginMessage;
-    DebugWriteTag('hardware');
-    DebugWrite('page 0x');
-    DebugWriteHex(Entry.PhysicalAddress and not QWord($FFF), 1);
-    if Outcome = PageRetiredNow then
-      DebugWriteLine(' taken out of use (memory error)')
-    else
-      DebugWriteLine(' will be taken out of use when freed (memory error)');
-    DebugEndMessage;
-  end;
 end;
 
 procedure PollThisProcessor(Context: Pointer);
@@ -303,11 +307,23 @@ begin
   DebugEndMessage;
 end;
 
+procedure ReadPollInterval;
+var
+  Seconds: QWord;
+begin
+  if GetKernelOptionNumber('mce.interval', Seconds) and (Seconds > 0) and (Seconds <= 24 * 3600) then
+  begin
+    LongestPollMilliseconds := Seconds * 1000;
+    PollMilliseconds := LongestPollMilliseconds;
+  end;
+end;
+
 procedure StartMachineCheckService;
 begin
   if not MachineCheckConfiguration.Available then
     Exit;
-  RegisterPendingDecoder(PendingKindMachineCheck, @DecodePending, @FinishRecord);
+  ReadPollInterval;
+  RegisterPendingDecoder(PendingKindMachineCheck, @DecodePending, nil);
   RegisterHardwareErrorPoller(@PollBanks);
   RegisterSummaryContributor(@ContributeSummary);
   WriteMachineCheckLine;

@@ -51,6 +51,12 @@
     watchdog=SECONDS, panicreset=SECONDS
                 The hardware watchdog and the reset after a panic
                 (Io.Watchdog).
+    mce=off|no_cmci|no_lmce|bootlog|nobootlog, mce.interval=SECONDS,
+    einj=on, pcie_ports=native|compat
+                Hardware errors as Linux's options (machine checks: the
+                longest corrected error poll, 300 by default; error
+                injection through the firmware; who drives PCIe AER and
+                DPC): docs/architecture/hardware-errors.md.
     netboot=URL The loader's: boot from this server (Loader.NetworkBoot);
                 a network boot puts it first, with the base URL the files
                 came from, and its system image is the RAM disk

@@ -192,9 +192,9 @@ end;
 
 procedure AppendRequesterId(var Entry: TAbiHardwareErrorRecord; Id: Word);
 begin
-  AppendDetailHex(Entry, Id shr 8, 2);
+  AppendDetailDigits(Entry, Id shr 8, 2);
   AppendDetail(Entry, ':');
-  AppendDetailHex(Entry, (Id shr 3) and $1F, 2);
+  AppendDetailDigits(Entry, (Id shr 3) and $1F, 2);
   AppendDetail(Entry, '.');
   AppendDetailDecimal(Entry, Id and 7);
 end;
@@ -236,7 +236,7 @@ begin
     begin
       if Index > 0 then
         AppendDetail(Entry, ' ');
-      AppendDetailHex(Entry, HeaderLog[Index], 8);
+      AppendDetailDigits(Entry, HeaderLog[Index], 8);
     end;
     EndDetail(Entry);
   end;

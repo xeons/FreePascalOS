@@ -205,18 +205,14 @@ end;
 
 { Linux's ghes_do_proc for memory: memory_failure on uncorrected
   errors with an address. }
-procedure RetireIfMemory(constref Entry: TAbiHardwareErrorRecord);
+procedure RetireIfMemory(var Entry: TAbiHardwareErrorRecord);
 begin
   if (Entry.Component = HardwareErrorComponentMemory) and ((Entry.Flags and HardwareErrorFlagAddressValid) <> 0) and
      (Entry.Severity >= HardwareErrorSeverityRecoverable) then
-    if RetirePhysicalPage(Entry.PhysicalAddress) in [PageRetiredNow, PageRetiredWhenFreed] then
+    if RetirePhysicalPage(Entry.PhysicalAddress) in [PageRetiredNow, PageRetiredWhenFreed, PageAlreadyRetired] then
     begin
-      DebugBeginMessage;
-      DebugWriteTag('hardware');
-      DebugWrite('page 0x');
-      DebugWriteHex(Entry.PhysicalAddress and not QWord($FFF), 1);
-      DebugWriteLine(' taken out of use (memory error reported by the firmware)');
-      DebugEndMessage;
+      Entry.Flags := Entry.Flags or HardwareErrorFlagPageRetired;
+      AddDetail(Entry, 'Action', 'the page was taken out of use');
     end;
 end;
 
@@ -283,8 +279,8 @@ begin
       AddLocation(Entry, 'firmware source ');
       AddLocationDecimal(Entry, Source.Info.SourceId);
     end;
-    SubmitHardwareErrorRecord(Entry);
     RetireIfMemory(Entry);
+    SubmitHardwareErrorRecord(Entry);
   end;
 end;
 
