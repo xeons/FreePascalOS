@@ -226,8 +226,9 @@ is tried first; a probe that declines passes the interface on.
 | `usb` (device driver) | every device (generic fallback) |
 | `hub` | `usb:dc09`, `usb:ic09` (hub_id_table without its quirk entries) |
 | `usb-storage` | `usb:ic08isc06ip50` (SCSI over bulk-only; other transports and unusual_devs.h not driven) |
-| `gamepad` | xpad's vendors' `usb:vVVVVicFFisc5Dip01` and `ip81` (Xbox 360), `usb:vVVVVicFFisc47ipD0` (Xbox One), then `usb:ic03` (PlayStation and HID pads; the probe reads the report descriptor and declines what is no game controller) |
-| `qmk-backlight` | `usb:v32ACic03` (the Framework modules' raw HID interface) |
+| `gamepad-vendor` | xpad's vendors' `usb:vVVVVicFFisc5Dip01` and `ip81` (Xbox 360), `usb:vVVVVicFFisc47ipD0` (Xbox One), Sony's pads by product (`usb:v054CpPPPPic03`); dual mode: in user mode (the default) the probe binds the interface to a relay running the package ([U1 as built](driver-framework-user-mode-u1.md)) |
+| `gamepad` | `usb:ic03` (HID game controllers; the probe reads the report descriptor and declines what is no game controller) |
+| `qmk-backlight` | `usb:v32ACic03` (the Framework modules' raw HID interface); dual mode, in user mode by default |
 | `hid` | `usb:ic03` (hid_usb_ids) |
 | `audio` | `usb:ic01isc01` (audio control; streaming claimed with it) |
 | `bluetooth` | `usb:v8087p0A5A` (left alone), `usb:dcE0dsc01dp01`, `usb:icE0isc01ip01` (btusb's; the Intel quirks stay the probe's) |
