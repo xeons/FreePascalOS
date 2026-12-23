@@ -27,7 +27,9 @@
   The rules (McLauncher.Rules), Maven paths and the game folder
   (McLauncher.Paths), the version list and files (McLauncher.Versions),
   asset indexes (McLauncher.Assets), the Java command line
-  (McLauncher.Arguments) and the sign-in's requests and answers
+  (McLauncher.Arguments), the Java chosen for a version
+  (McLauncher.Runtimes), old versions on LWJGL 2 and 3.2 (1.7.10,
+  1.12.2, 1.16.5) and the sign-in's requests and answers
   (McLauncher.Accounts). Every check prints a line; the exit code is 1
   if any failed.
 
@@ -48,6 +50,7 @@ uses
   McLauncher.Versions,
   McLauncher.Assets,
   McLauncher.Arguments,
+  McLauncher.Runtimes,
   McLauncher.Accounts;
 
 var
@@ -229,7 +232,8 @@ begin
   CheckText('the system''s LWJGL runs it', UnsupportedBecause(Details, SystemLwjglReleases), '');
   CheckText('its natives'' folder', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/3.4.1');
   Details.LwjglVersion := '3.3.3';
-  Check('another LWJGL does not', Pos('3.4.1 (Minecraft 26.1 to 26.2) and 3.4.3 (Minecraft 26.3 and later)',
+  Check('another LWJGL does not', Pos('2.9.4 (Minecraft 1.12.2 and older), 3.4.1 (Minecraft 26.1 to 26.2) and ' +
+    '3.4.3 (Minecraft 26.3 and later)',
     UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
   Details.LwjglVersion := '3.4.1';
   Details.UsesSdl := True;
@@ -268,8 +272,10 @@ begin
     '{"name":"org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209","downloads":{"artifact":{"path":' +
     '"org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar","url":"https://x.invalid/l.jar",' +
     '"sha1":"","size":1}}}]}', SystemRuleContext, Details, Problem));
-  Check('and is refused, with what the system has', Pos('LWJGL 2.9.4-nightly-20150209',
-    UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
+  CheckText('and the system''s LWJGL 2 runs it', UnsupportedBecause(Details, SystemLwjglReleases), '');
+  CheckText('with 2.9.4''s natives', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/2.9.4');
+  Details.LwjglVersion := '2.4.2';
+  Check('an LWJGL 2 before 2.9 is refused', Pos('LWJGL 2.4.2', UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
   Check('a modded version is refused',
     not ParseVersionDetails('{"id":"x","inheritsFrom":"26.2","mainClass":"a.B"}', SystemRuleContext, Details, Problem));
 end;
@@ -277,8 +283,20 @@ end;
 procedure TestAssets;
 var
   Objects: TAssetObjects;
+  Layout: TAssetLayout;
   Problem: string;
 begin
+  Check('a layout read', ParseAssetLayout(Sample('asset_index.json'), Layout));
+  Check('a new index wants no names', not Layout.Virtual and not Layout.MapToResources and (Length(Layout.Names) = 0));
+  Check('the legacy index (1.6) is virtual', ParseAssetLayout('{"virtual":true,"objects":{' +
+    '"sounds/step/grass1.ogg":{"hash":"0123456789abcdef0123456789abcdef01234567","size":5},' +
+    '"../escape":{"hash":"0123456789abcdef0123456789abcdef01234567","size":5}}}', Layout) and Layout.Virtual);
+  CheckNumber('its names, an unsafe one left out', Length(Layout.Names), 1);
+  if Length(Layout.Names) = 1 then
+    CheckText('a name', Layout.Names[0].Name, 'sounds/step/grass1.ogg');
+  Check('pre-1.6 maps to the resources', ParseAssetLayout('{"map_to_resources":true,"objects":{}}', Layout) and
+    Layout.MapToResources);
+
   Check('the asset index parses', ParseAssetIndex(Sample('asset_index.json'), Objects, Problem));
   CheckNumber('an object under two names counted once', Length(Objects), 3);
   if Length(Objects) = 3 then
@@ -346,6 +364,125 @@ begin
   Check('the shown line hides the token', Pos('minecraft-access-token', ShownCommandLine(Line, Choices.AccessToken)) = 0);
 end;
 
+procedure TestRuntimes;
+var
+  Runtimes: TJavaRuntimes;
+  Overrides: TJavaOverrides;
+  Choice: TJavaChoice;
+  Problem: string;
+begin
+  CheckNumber('1.8.0_514 is Java 8', JavaMajorOfVersion('1.8.0_514'), 8);
+  CheckNumber('25.0.5 is Java 25', JavaMajorOfVersion('25.0.5'), 25);
+  CheckNumber('17 is Java 17', JavaMajorOfVersion('17'), 17);
+  CheckNumber('nothing is no release', JavaMajorOfVersion('abc'), 0);
+  SetLength(Runtimes, 2);
+  Runtimes[0] := ParseReleaseFile('IMPLEMENTOR="N/A"' + LineEnding + 'JAVA_VERSION="25.0.5"' + LineEnding,
+    '/usr/local/lib/jvm/openjdk-25');
+  Runtimes[1] := ParseReleaseFile('JAVA_VERSION="1.8.0_514"' + LineEnding + 'OS_NAME="Linux"' + LineEnding,
+    '/usr/local/lib/jvm/openjdk-8');
+  CheckNumber('a release file: Java 25', Runtimes[0].Major, 25);
+  CheckText('its java', Runtimes[0].JavaPath, '/usr/local/lib/jvm/openjdk-25/bin/java');
+  CheckNumber('a release file: Java 8', Runtimes[1].Major, 8);
+  CheckNumber('a version that names none wants Java 8', WantedJavaMajor(0), 8);
+  Overrides := nil;
+  Check('Java 8 for Java 8', ChooseRuntime(8, Runtimes, Overrides, '', Choice, Problem) and
+    (Choice.JavaPath = '/usr/local/lib/jvm/openjdk-8/bin/java'));
+  Check('Java 25 for Java 17', ChooseRuntime(17, Runtimes, Overrides, '', Choice, Problem) and
+    (Choice.JavaPath = '/usr/local/lib/jvm/openjdk-25/bin/java') and (Pos('made for Java 17', Choice.Reason) > 0));
+  Check('Java 25 for Java 25', ChooseRuntime(25, Runtimes, Overrides, '', Choice, Problem) and (Choice.Major = 25));
+  Check('the Java setting for Java 21', ChooseRuntime(21, Runtimes, Overrides, '/opt/jdk/bin/java', Choice, Problem) and
+    (Choice.JavaPath = '/opt/jdk/bin/java'));
+  Check('but not for Java 8', ChooseRuntime(8, Runtimes, Overrides, '/opt/jdk/bin/java', Choice, Problem) and
+    (Choice.JavaPath = '/usr/local/lib/jvm/openjdk-8/bin/java'));
+  SetLength(Overrides, 1);
+  Overrides[0].Major := 8;
+  Overrides[0].JavaPath := '/opt/jdk8/bin/java';
+  Check('a Java8 setting wins', ChooseRuntime(8, Runtimes, Overrides, '', Choice, Problem) and
+    (Choice.JavaPath = '/opt/jdk8/bin/java'));
+  SetLength(Runtimes, 1);
+  Overrides := nil;
+  Check('no Java 8: refused, naming openjdk8', not ChooseRuntime(8, Runtimes, Overrides, '', Choice, Problem) and
+    (Pos('openjdk8', Problem) > 0));
+  Check('Java 25 does not stand in for 8', not ChooseRuntime(8, Runtimes, Overrides, '', Choice, Problem));
+  Runtimes := nil;
+  Check('no Java at all: refused, naming openjdk', not ChooseRuntime(25, Runtimes, Overrides, '', Choice, Problem) and
+    (Pos('openjdk package', Problem) > 0));
+end;
+
+procedure TestLegacyVersions;
+var
+  Details: TVersionDetails;
+  Choices: TLaunchChoices;
+  Problem: string;
+  Line: TStringArray;
+  ClassPath: string;
+begin
+  Choices := Default(TLaunchChoices);
+  Choices.GameFolder := '/home/user/.minecraft';
+  Choices.LibrariesFolder := '/home/user/.minecraft/libraries';
+  Choices.AssetsFolder := '/home/user/.minecraft/assets';
+  Choices.NativesFolder := '/home/user/.minecraft/versions/1.12.2/natives';
+  Choices.ClientJar := '/home/user/.minecraft/versions/1.12.2/1.12.2.jar';
+  Choices.LoggingConfigPath := '/home/user/.minecraft/assets/log_configs/client-1.12.xml';
+  Choices.PlayerName := 'SamplePlayer';
+  Choices.PlayerId := '0123456789abcdef0123456789abcdef';
+  Choices.AccessToken := 'minecraft-access-token';
+  Choices.MemoryMegabytes := 2048;
+
+  Check('1.12.2 parses', ParseVersionDetails(Sample('version_1.12.2.json'), SystemRuleContext, Details, Problem));
+  CheckNumber('1.12.2 wants Java 8', WantedJavaMajor(Details.JavaMajor), 8);
+  CheckText('on LWJGL 2.9.4''s nightly', Details.LwjglVersion, '2.9.4-nightly-20150209');
+  CheckText('1.12.2 runs on the system''s LWJGL 2', UnsupportedBecause(Details, SystemLwjglReleases), '');
+  CheckNumber('the generation', SystemLwjglGeneration(Details), 2);
+  CheckNumber('libraries: the natives left out', Length(Details.Libraries), 4);
+  Line := GameCommandLine(Details, Choices);
+  Check('no os.name for LWJGL 2', not Contains(Line, '-Dos.name=Linux'));
+  Check('nor LWJGL 3''s options', not Contains(Line, '-Dorg.lwjgl.opengl.contextAPI=EGL'));
+  Check('LWJGL 2''s natives', Contains(Line, '-Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/2.9.4'));
+  Check('the old VM arguments', Contains(Line, '-Djava.library.path=/home/user/.minecraft/versions/1.12.2/natives'));
+  Check('the logging configuration',
+    Contains(Line, '-Dlog4j.configurationFile=/home/user/.minecraft/assets/log_configs/client-1.12.xml'));
+  ClassPath := '';
+  if IndexIn(Line, '-cp') >= 0 then
+    ClassPath := Line[IndexIn(Line, '-cp') + 1];
+  CheckText('the system''s LWJGL 2 jars in place of Mojang''s', ClassPath,
+    '/home/user/.minecraft/libraries/com/mojang/patchy/1.3.9/patchy-1.3.9.jar:' +
+    '/usr/local/lib/lwjgl/2.9.4/lwjgl.jar:/usr/local/lib/lwjgl/2.9.4/lwjgl_util.jar:' +
+    '/home/user/.minecraft/libraries/net/java/jinput/jinput/2.0.5/jinput-2.0.5.jar:' +
+    '/home/user/.minecraft/versions/1.12.2/1.12.2.jar');
+  Check('--versionType filled', (IndexIn(Line, '--versionType') > 0) and
+    (Line[IndexIn(Line, '--versionType') + 1] = 'release'));
+  Check('no placeholder left in 1.12.2''s', Pos('${', ShownCommandLine(Line, '')) = 0);
+
+  Check('1.7.10 parses', ParseVersionDetails(Sample('version_1.7.10.json'), SystemRuleContext, Details, Problem));
+  CheckNumber('1.7.10 names no Java: Java 8', WantedJavaMajor(Details.JavaMajor), 8);
+  CheckText('on LWJGL 2.9.1 (the macOS nightly left out)', Details.LwjglVersion, '2.9.1');
+  CheckText('2.9.1 runs on 2.9.4''s', UnsupportedBecause(Details, SystemLwjglReleases), '');
+  CheckText('its natives'' folder', SystemLwjglFolder(Details), '/usr/local/lib/lwjgl/2.9.4');
+  CheckNumber('libraries: the natives and the macOS nightly left out', Length(Details.Libraries), 4);
+  Choices.NativesFolder := '/home/user/.minecraft/versions/1.7.10/natives';
+  Choices.ClientJar := '/home/user/.minecraft/versions/1.7.10/1.7.10.jar';
+  Line := GameCommandLine(Details, Choices);
+  Check('1.7.10''s class path has the system''s jars', (IndexIn(Line, '-cp') >= 0) and
+    (Pos('/usr/local/lib/lwjgl/2.9.4/lwjgl.jar:/usr/local/lib/lwjgl/2.9.4/lwjgl_util.jar:',
+    Line[IndexIn(Line, '-cp') + 1]) > 0) and (Pos('lwjgl-2.9.1', Line[IndexIn(Line, '-cp') + 1]) = 0));
+  Check('--userProperties filled', (IndexIn(Line, '--userProperties') > 0) and
+    (Line[IndexIn(Line, '--userProperties') + 1] = '{}'));
+  Check('no placeholder left in 1.7.10''s', Pos('${', ShownCommandLine(Line, '')) = 0);
+  Details.VirtualAssets := True;
+  Details.AssetsId := 'legacy';
+  CheckText('virtual assets: game_assets', GameAssetsFolder(Details, Choices), '/home/user/.minecraft/assets/virtual/legacy');
+  Details.AssetsInResources := True;
+  CheckText('pre-1.6: the resources', GameAssetsFolder(Details, Choices), '/home/user/.minecraft/resources');
+
+  Check('1.16.5 parses', ParseVersionDetails(Sample('version_1.16.5.json'), SystemRuleContext, Details, Problem));
+  CheckNumber('1.16.5 wants Java 8', WantedJavaMajor(Details.JavaMajor), 8);
+  CheckText('on LWJGL 3.2.2', Details.LwjglVersion, '3.2.2');
+  CheckNumber('libraries: the natives left out', Length(Details.Libraries), 2);
+  Check('-XstartOnFirstThread left out', not Contains(Details.JvmArguments, '-XstartOnFirstThread'));
+  Check('1.16.5 is refused: no 3.2 natives', Pos('LWJGL 3.2.2', UnsupportedBecause(Details, SystemLwjglReleases)) > 0);
+end;
+
 procedure TestAccounts;
 var
   Code: TDeviceCode;
@@ -409,6 +546,8 @@ begin
   TestVersionDetails;
   TestAssets;
   TestArguments;
+  TestRuntimes;
+  TestLegacyVersions;
   TestAccounts;
   WriteLn('[mclauncher] ', Passed, ' passed, ', Failed, ' failed');
   if Failed > 0 then

@@ -388,6 +388,8 @@ begin
         RememberVersion(ChosenVersion);
         ShowStatus('Minecraft ' + State.StartedVersion + ' started. What it prints is in ' +
           FSettings.GameFolder + '/launcher.log.');
+        Say('java ' + State.StartedJava);
+        Say('lwjgl ' + State.StartedNatives);
         Say('started ' + State.StartedVersion);
       end;
   end;

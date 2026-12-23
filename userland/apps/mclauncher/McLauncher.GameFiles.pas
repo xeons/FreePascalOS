@@ -24,6 +24,8 @@
     versions/ID/ID.jar                   the client
     libraries/...                        the Java libraries the rules allow
     assets/indexes/N.json, objects/...   the asset index and every asset
+    assets/virtual/N/..., resources/...  old versions' assets by name, copied
+                                         from objects (McLauncher.Assets)
     assets/log_configs/...               the logging configuration
 
   A file there already with the right size and SHA-1 is kept; one that
@@ -40,6 +42,7 @@ unit McLauncher.GameFiles;
 interface
 
 uses
+  McLauncher.Assets,
   McLauncher.Paths,
   McLauncher.Versions,
   McLauncher.Web;
@@ -58,7 +61,8 @@ type
     FProblem: string;
     function Fetch(const Url, Path, Sha1: string; Size: Int64; SizeIsEnough: Boolean = False): Boolean;
     function CheckStop: Boolean;
-    function FetchAssets(constref Details: TVersionDetails): Boolean;
+    function FetchAssets(var Details: TVersionDetails): Boolean;
+    function PlaceNamedAssets(const Folder: string; constref Layout: TAssetLayout): Boolean;
   public
     constructor Create(Web: TWebClient; constref Folders: TGameFolders; Progress: TProgressReport;
       Stopped: TStopRequest);
@@ -79,7 +83,6 @@ uses
   Classes,
   SysUtils,
   McLauncher.Rules,
-  McLauncher.Assets,
   McLauncher.Arguments;
 
 function FileSizeOf(const Path: string): Int64;
@@ -166,9 +169,61 @@ begin
   Result := ParseVersionList(Answer.Text, List, FProblem);
 end;
 
-function TGameFileFetcher.FetchAssets(constref Details: TVersionDetails): Boolean;
+{ Copies Source to Target (its folders made). }
+function CopyFile(const Source, Target: string; out Problem: string): Boolean;
+var
+  Input: TFileStream;
+  Output: TFileStream;
+begin
+  Problem := '';
+  try
+    ForceDirectories(ExtractFileDir(Target));
+    Input := TFileStream.Create(Source, fmOpenRead or fmShareDenyNone);
+    try
+      Output := TFileStream.Create(Target, fmCreate);
+      try
+        if Input.Size > 0 then
+          Output.CopyFrom(Input, Input.Size);
+      finally
+        Output.Free;
+      end;
+    finally
+      Input.Free;
+    end;
+    Result := True;
+  except
+    on Error: Exception do
+    begin
+      Problem := Target + ': ' + Error.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+function TGameFileFetcher.PlaceNamedAssets(const Folder: string; constref Layout: TAssetLayout): Boolean;
+var
+  Index: Integer;
+  Target: string;
+begin
+  for Index := 0 to High(Layout.Names) do
+  begin
+    if Index mod 64 = 0 then
+      FProgress(Index, Length(Layout.Names), Format('assets by name (%d of %d)', [Index, Length(Layout.Names)]));
+    Target := Folder + '/' + Layout.Names[Index].Name;
+    if FileSizeOf(Target) = Layout.Names[Index].Size then
+      Continue;
+    if CheckStop then
+      Exit(False);
+    if not CopyFile(AssetObjectPath(FFolders, Layout.Names[Index].Hash), Target, FProblem) then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+function TGameFileFetcher.FetchAssets(var Details: TVersionDetails): Boolean;
 var
   Objects: TAssetObjects;
+  Layout: TAssetLayout;
   Index: Integer;
   IndexPath: string;
 begin
@@ -185,6 +240,15 @@ begin
       FProgress(Index, Length(Objects), Format('assets (%d of %d)', [Index, Length(Objects)]));
     if not Fetch(AssetObjectsUrl + AssetObjectName(Objects[Index].Hash), AssetObjectPath(FFolders,
        Objects[Index].Hash), Objects[Index].Hash, Objects[Index].Size, True) then
+      Exit;
+  end;
+  if ParseAssetLayout(ReadTextFile(IndexPath), Layout) then
+  begin
+    Details.VirtualAssets := Layout.Virtual;
+    Details.AssetsInResources := Layout.MapToResources;
+    if Layout.MapToResources and not PlaceNamedAssets(FFolders.Root + '/resources', Layout) then
+      Exit;
+    if Layout.Virtual and not PlaceNamedAssets(AssetsFolder(FFolders) + '/virtual/' + Details.AssetsId, Layout) then
       Exit;
   end;
   Result := True;

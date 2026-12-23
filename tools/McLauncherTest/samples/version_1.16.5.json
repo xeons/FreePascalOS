@@ -1,0 +1,19 @@
+{
+  "arguments": {
+    "game": ["--username", "${auth_player_name}", "--version", "${version_name}", "--gameDir", "${game_directory}", "--assetsDir", "${assets_root}", "--assetIndex", "${assets_index_name}", "--uuid", "${auth_uuid}", "--accessToken", "${auth_access_token}", "--userType", "${user_type}", "--versionType", "${version_type}", {"rules": [{"action": "allow", "features": {"is_demo_user": true}}], "value": "--demo"}],
+    "jvm": [{"rules": [{"action": "allow", "os": {"name": "osx"}}], "value": ["-XstartOnFirstThread"]}, "-Djava.library.path=${natives_directory}", "-Dminecraft.launcher.brand=${launcher_name}", "-Dminecraft.launcher.version=${launcher_version}", "-cp", "${classpath}"]
+  },
+  "assetIndex": {"id": "1.16", "sha1": "1616161616161616161616161616161616161616", "size": 100, "totalSize": 100000, "url": "https://piston-meta.mojang.com/v1/packages/1616161616161616161616161616161616161616/1.16.json"},
+  "assets": "1.16",
+  "downloads": {"client": {"sha1": "37fd3c903861eeff3bc24b71eed48f828b5269c8", "size": 17547153, "url": "https://launcher.mojang.com/v1/objects/37fd3c903861eeff3bc24b71eed48f828b5269c8/client.jar"}},
+  "id": "1.16.5",
+  "javaVersion": {"component": "jre-legacy", "majorVersion": 8},
+  "libraries": [
+    {"downloads": {"artifact": {"path": "org/lwjgl/lwjgl/3.2.2/lwjgl-3.2.2.jar", "sha1": "1111111111111111111111111111111111111111", "size": 318833, "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.2.2/lwjgl-3.2.2.jar"}}, "name": "org.lwjgl:lwjgl:3.2.2"},
+    {"downloads": {"artifact": {"path": "org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar", "sha1": "2222222222222222222222222222222222222222", "size": 82530, "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2.jar"}}, "name": "org.lwjgl:lwjgl-glfw:3.2.2"},
+    {"downloads": {"artifact": {"path": "org/lwjgl/lwjgl/3.2.2/lwjgl-3.2.2-natives-linux.jar", "sha1": "3333333333333333333333333333333333333333", "size": 87484, "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/3.2.2/lwjgl-3.2.2-natives-linux.jar"}}, "name": "org.lwjgl:lwjgl:3.2.2:natives-linux", "rules": [{"action": "allow", "os": {"name": "linux"}}]}
+  ],
+  "logging": {"client": {"argument": "-Dlog4j.configurationFile=${path}", "file": {"id": "client-1.12.xml", "sha1": "bd65e7d2e3c237be76cfbef4c2405033d7f91521", "size": 888, "url": "https://launcher.mojang.com/v1/objects/bd65e7d2e3c237be76cfbef4c2405033d7f91521/client-1.12.xml"}, "type": "log4j2-xml"}},
+  "mainClass": "net.minecraft.client.main.Main",
+  "type": "release"
+}

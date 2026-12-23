@@ -23,7 +23,7 @@
 
   with the version's placeholders (a dollar sign and a name in braces:
   auth_player_name, classpath, ...) filled in. The system's options make LWJGL use the system's
-  native libraries:
+  native libraries. For LWJGL 3:
 
     -Dos.name=Linux                LWJGL knows Windows, macOS, Linux and
                                    FreeBSD only; the system is a Unix it
@@ -37,6 +37,11 @@
                                    the C library's malloc (no jemalloc)
     -Dio.netty.transport.noNative=true
                                    Netty without its Linux-only natives
+
+  For LWJGL 2 (Minecraft 1.12.2 and older) the lwjgl2 port's jars take
+  the place of Mojang's lwjgl and lwjgl_util on the class path (its
+  LWJGL knows FreePascalOS: no os.name), with
+  -Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/2.9.4 and Netty's option.
 
   A placeholder the launcher does not know is left as it is, as other
   launchers do. Builds on the host too (tools/McLauncherTest).
@@ -57,12 +62,20 @@ const
   LauncherVersion = '1.0';
   { Where the LWJGL releases' native libraries are, a folder each. }
   SystemLwjglRoot = '/usr/local/lib/lwjgl';
-  { The LWJGL releases the system has natives of: 3.4.1 with GLFW (the
+  { The LWJGL releases the system has natives of: 2.9.4 with its own
+    jars for every 2.9 release (the lwjgl2 port), 3.4.1 with GLFW (the
     lwjgl port), 3.4.3 with SDL 3, shaderc, SPIRV-Cross and VMA too
     (lwjgl343). }
-  SystemLwjglReleases: array[0..1] of TSystemLwjgl = (
-    (Release: '3.4.1'; HasSdl: False; Games: 'Minecraft 26.1 to 26.2'),
-    (Release: '3.4.3'; HasSdl: True; Games: 'Minecraft 26.3 and later'));
+  SystemLwjglReleases: array[0..2] of TSystemLwjgl = (
+    (Release: '2.9.4'; Accepts: '2.9.'; Generation: 2; HasSdl: False; Games: 'Minecraft 1.12.2 and older'),
+    (Release: '3.4.1'; Accepts: '3.4.1'; Generation: 3; HasSdl: False; Games: 'Minecraft 26.1 to 26.2'),
+    (Release: '3.4.3'; Accepts: '3.4.3'; Generation: 3; HasSdl: True; Games: 'Minecraft 26.3 and later'));
+  { LWJGL 2's jars in Mojang's library folders, and the lwjgl2 port's in
+    their place. }
+  Lwjgl2LibraryPath = 'org/lwjgl/lwjgl/lwjgl/';
+  Lwjgl2UtilLibraryPath = 'org/lwjgl/lwjgl/lwjgl_util/';
+  Lwjgl2Jar = 'lwjgl.jar';
+  Lwjgl2UtilJar = 'lwjgl_util.jar';
 
 type
   TPlaceholder = record
@@ -91,14 +104,21 @@ procedure AddPlaceholder(var Placeholders: TPlaceholders; const Name, Value: str
 // Text with every placeholder of Placeholders (dollar, name in braces) replaced.
 function FillPlaceholders(const Text: string; const Placeholders: TPlaceholders): string;
 
-{ The class path: the libraries (in the version's order), then the client. }
+{ The class path: the libraries (in the version's order, LWJGL 2's the
+  system's), then the client. }
 function ClassPathOf(constref Details: TVersionDetails; const LibrariesFolder, ClientJar: string): string;
 
 { The placeholders a version's arguments use. }
 function LaunchPlaceholders(constref Details: TVersionDetails; constref Choices: TLaunchChoices): TPlaceholders;
 
-{ The folder of the natives of Details' LWJGL. }
+{ The folder of the natives of Details' LWJGL ('' when the system has
+  none for it). }
 function SystemLwjglFolder(constref Details: TVersionDetails): string;
+{ 2 or 3: the generation of the system's LWJGL for Details (0 none). }
+function SystemLwjglGeneration(constref Details: TVersionDetails): Integer;
+{ Where game_assets points: the assets, their virtual folder or the
+  game folder's resources (TVersionDetails.VirtualAssets). }
+function GameAssetsFolder(constref Details: TVersionDetails; constref Choices: TLaunchChoices): string;
 
 { The system's own VM options (above) for Details. }
 function SystemJvmOptions(constref Details: TVersionDetails): TStringArray;
@@ -170,14 +190,41 @@ begin
   end;
 end;
 
+function StartsWith(const Text, Start: string): Boolean;
+begin
+  Result := Copy(Text, 1, Length(Start)) = Start;
+end;
+
 function ClassPathOf(constref Details: TVersionDetails; const LibrariesFolder, ClientJar: string): string;
 var
   Index: Integer;
+  Path: string;
+  OwnLwjgl2: Boolean;
 begin
   Result := '';
+  OwnLwjgl2 := SystemLwjglGeneration(Details) = 2;
   for Index := 0 to High(Details.Libraries) do
-    Result := Result + LibrariesFolder + '/' + Details.Libraries[Index].Path + ':';
+  begin
+    Path := Details.Libraries[Index].Path;
+    if OwnLwjgl2 and StartsWith(Path, Lwjgl2LibraryPath) then
+      Path := SystemLwjglFolder(Details) + '/' + Lwjgl2Jar
+    else if OwnLwjgl2 and StartsWith(Path, Lwjgl2UtilLibraryPath) then
+      Path := SystemLwjglFolder(Details) + '/' + Lwjgl2UtilJar
+    else
+      Path := LibrariesFolder + '/' + Path;
+    Result := Result + Path + ':';
+  end;
   Result := Result + ClientJar;
+end;
+
+function GameAssetsFolder(constref Details: TVersionDetails; constref Choices: TLaunchChoices): string;
+begin
+  if Details.AssetsInResources then
+    Result := Choices.GameFolder + '/resources'
+  else if Details.VirtualAssets then
+    Result := Choices.AssetsFolder + '/virtual/' + Details.AssetsId
+  else
+    Result := Choices.AssetsFolder;
 end;
 
 function LaunchPlaceholders(constref Details: TVersionDetails; constref Choices: TLaunchChoices): TPlaceholders;
@@ -187,7 +234,7 @@ begin
   AddPlaceholder(Result, 'version_name', Details.Id);
   AddPlaceholder(Result, 'game_directory', Choices.GameFolder);
   AddPlaceholder(Result, 'assets_root', Choices.AssetsFolder);
-  AddPlaceholder(Result, 'game_assets', Choices.AssetsFolder);
+  AddPlaceholder(Result, 'game_assets', GameAssetsFolder(Details, Choices));
   AddPlaceholder(Result, 'assets_index_name', Details.AssetsId);
   AddPlaceholder(Result, 'auth_uuid', Choices.PlayerId);
   AddPlaceholder(Result, 'auth_access_token', Choices.AccessToken);
@@ -207,13 +254,36 @@ begin
 end;
 
 function SystemLwjglFolder(constref Details: TVersionDetails): string;
+var
+  Index: Integer;
 begin
-  Result := SystemLwjglRoot + '/' + LwjglRelease(Details.LwjglVersion);
+  Index := FindSystemLwjgl(Details, SystemLwjglReleases);
+  if Index < 0 then
+    Result := ''
+  else
+    Result := SystemLwjglRoot + '/' + SystemLwjglReleases[Index].Release;
+end;
+
+function SystemLwjglGeneration(constref Details: TVersionDetails): Integer;
+var
+  Index: Integer;
+begin
+  Index := FindSystemLwjgl(Details, SystemLwjglReleases);
+  if Index < 0 then
+    Result := 0
+  else
+    Result := SystemLwjglReleases[Index].Generation;
 end;
 
 function SystemJvmOptions(constref Details: TVersionDetails): TStringArray;
 begin
   Result := nil;
+  if SystemLwjglGeneration(Details) = 2 then
+  begin
+    Append(Result, '-Dorg.lwjgl.librarypath=' + SystemLwjglFolder(Details));
+    Append(Result, '-Dio.netty.transport.noNative=true');
+    Exit;
+  end;
   Append(Result, '-Dos.name=Linux');
   Append(Result, '-Dorg.lwjgl.librarypath=' + SystemLwjglFolder(Details));
   Append(Result, '-Dorg.lwjgl.opengl.contextAPI=EGL');
