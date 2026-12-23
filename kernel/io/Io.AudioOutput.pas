@@ -387,6 +387,13 @@ var
 begin
   State := StateOf(Output);
   AcquireMutex(State^.StreamsLock);
+  { Its driver went while the mixer came here (UnregisterAudioOutput
+    freed the ring under this lock): nothing to mix into. }
+  if State^.IsGone then
+  begin
+    ReleaseMutex(State^.StreamsLock);
+    Exit;
+  end;
   if not State^.IsPlaying then
   begin
     if AnyStreamHasData(State) then
