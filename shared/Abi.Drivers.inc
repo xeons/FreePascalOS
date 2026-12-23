@@ -265,6 +265,9 @@ const
   { Sent to the driver: completes after Argument milliseconds, past its
     deadline (a driver that does not watch deadlines). }
   ControlRelayTestStall = 1175;
+  { Sent to the driver: how many interrupts it handled, a count kept
+    across its restarts in its restart record. }
+  ControlRelayTestRecord = 1176;
 
   RelayProbeInterruptIndex = $0001;
   RelayProbeMemoryRange = $0002;
