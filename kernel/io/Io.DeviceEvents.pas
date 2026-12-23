@@ -78,6 +78,8 @@ procedure InitializeDeviceEvents;
 { Posts an event of Node (a PDeviceNode; nil for none); Driver and Text
   may be nil. }
 procedure PostDeviceEvent(Node: Pointer; Kind: LongWord; Driver: PChar; Text: PChar);
+{ A class device's event (Io.ClassDevices): ClassDeviceId set. }
+procedure PostClassDeviceEvent(Node: Pointer; Kind: LongWord; ClassDeviceId: LongWord; Text: PChar);
 function LastDeviceEventSequence: QWord;
 
 { A reader for an open (freed by CloseDeviceEventReader); nil if memory
@@ -165,7 +167,7 @@ begin
   SignalEvent(Reader^.Ready);
 end;
 
-procedure PostDeviceEvent(Node: Pointer; Kind: LongWord; Driver: PChar; Text: PChar);
+procedure PostEvent(Node: Pointer; Kind: LongWord; ClassDeviceId: LongWord; Driver: PChar; Text: PChar);
 var
   Queued: TQueuedDeviceEvent;
   Walk: PDeviceNode;
@@ -175,6 +177,7 @@ begin
   ZeroMemory(@Queued, SizeOf(Queued));
   Queued.Event.Time := UptimeMilliseconds;
   Queued.Event.Kind := Kind;
+  Queued.Event.ClassDeviceId := ClassDeviceId;
   if Driver <> nil then
     CopyText(@Queued.Event.Driver[0], Driver, SizeOf(Queued.Event.Driver));
   if Text <> nil then
@@ -209,6 +212,16 @@ begin
     Reader := Reader^.Next;
   end;
   ReleaseMutex(Lock);
+end;
+
+procedure PostDeviceEvent(Node: Pointer; Kind: LongWord; Driver: PChar; Text: PChar);
+begin
+  PostEvent(Node, Kind, 0, Driver, Text);
+end;
+
+procedure PostClassDeviceEvent(Node: Pointer; Kind: LongWord; ClassDeviceId: LongWord; Text: PChar);
+begin
+  PostEvent(Node, Kind, ClassDeviceId, nil, Text);
 end;
 
 function OpenDeviceEventReader: PDeviceEventReader;

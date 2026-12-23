@@ -129,6 +129,7 @@ uses
   Io.DeviceStopping,
   Io.SubFunctions,
   Io.DeviceComposites,
+  Io.ClassDevices,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
   Io.HardwareErrorsDevice,
@@ -223,6 +224,8 @@ begin
   { Function sub-nodes and composite nodes (migration phase 3a). }
   InitializeSubFunctions;
   InitializeDeviceComposites;
+  { The newer classes' devices (migration phase 3b). }
+  InitializeClassDevices;
   RegisterBuiltinDrivers;
   InitializeDevicesDevice;
   InitializeHardwareErrorsDevice;

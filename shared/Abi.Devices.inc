@@ -63,6 +63,17 @@
     AfterSequence (0 for the oldest kept); Lost counts events that
     fell out of the ring before the first one given.
 
+  - ControlDevicesListClassDevices: TAbiClassDeviceList, a page of the
+    class devices drivers registered (power supplies, thermal zones,
+    lights, sensors, radio switches, Type-C connectors, SCSI devices,
+    card hosts, entropy sources), by class and node.
+  - ControlDevicesDescribeClassDevice: TAbiClassDeviceAttributes, one
+    class device's attributes, in its class's (Linux's) names and units.
+  - ControlDevicesSetClassAttribute: TAbiClassAttributeWrite, sets one
+    writable attribute (a light's brightness or trigger, a radio's soft
+    block, a battery's charge threshold); the class keeps what was set
+    and gives it again to a restarted driver.
+
   Events of this open: every open of /dev/devices has a queue of its
   own, filled from the moment it was opened. read() gives whole
   TAbiDeviceEvent records and never waits (ErrorWouldBlock when none
@@ -106,8 +117,12 @@ const
     5: composite nodes and function sub-nodes (migration phase 3a): the
     composite bus, the sub-node and composite flags, the parts' wait
     (DEVICE-WAITING/COMPOSITE-PARTS), DevicePartAssembly, and the part
-    and property events. }
-  DevicesAbiVersion = 5;
+    and property events.
+    6: class devices (migration phase 3b): ControlDevicesListClassDevices,
+    ControlDevicesDescribeClassDevice and ControlDevicesSetClassAttribute,
+    the DeviceClass* kinds, the class device events, and the event's
+    ClassDeviceId. }
+  DevicesAbiVersion = 6;
 
   DeviceNameTextLength = 64;
   DeviceLocationLength = 64;
@@ -143,6 +158,54 @@ const
   ControlDevicesRescan = 807;
   { With a record, in and out (TAbiDeviceAction). }
   ControlDevicesAction = 808;
+  { Class devices (TAbiClassDeviceList, TAbiClassDeviceAttributes,
+    TAbiClassAttributeWrite). Anyone may list and describe; writing is
+    root's, except the attributes a class lets anyone set
+    (ClassAttributeAnyoneWrites). }
+  ControlDevicesListClassDevices = 809;
+  ControlDevicesDescribeClassDevice = 810;
+  ControlDevicesSetClassAttribute = 811;
+
+  { The classes (TAbiClassDeviceSummary.ClassKind;
+    docs/architecture/device-classes.md). }
+  DeviceClassPowerSupply = 1;
+  DeviceClassThermalZone = 2;
+  DeviceClassCoolingDevice = 3;
+  DeviceClassHardwareMonitor = 4;
+  DeviceClassLight = 5;
+  DeviceClassSensor = 6;
+  DeviceClassRadioSwitch = 7;
+  DeviceClassTypecPort = 8;
+  DeviceClassTypecPartner = 9;
+  DeviceClassTypecCable = 10;
+  DeviceClassTypecAltMode = 11;
+  DeviceClassScsiDevice = 12;
+  DeviceClassCardHost = 13;
+  DeviceClassMemoryCard = 14;
+  DeviceClassEntropySource = 15;
+  DeviceClassCount = 16;
+
+  { TAbiClassDeviceSummary.Flags. }
+  { Its driver is stopped for a restart or rebind: the class keeps it
+    (and serves its last attributes) until a driver claims it back. }
+  ClassDeviceHeld = $1;
+  { Its driver was unbound: it goes when the node settles. }
+  ClassDeviceFailing = $2;
+
+  { TAbiClassAttribute.Kind. }
+  ClassAttributeInteger = 1;
+  ClassAttributeText = 2;
+  { TAbiClassAttribute.Flags. }
+  ClassAttributeWritable = $1;
+  { ... by anyone, not only root (a light's brightness, a radio's soft
+    block). }
+  ClassAttributeAnyoneWrites = $2;
+
+  ClassDeviceNameLength = 32;
+  ClassAttributeNameLength = 32;
+  ClassAttributeTextLength = 64;
+  ClassDevicePageSize = 32;
+  ClassAttributePageSize = 48;
 
   { The bus that found a node. }
   DeviceBusRoot = 0;
@@ -498,6 +561,9 @@ const
   DeviceUserNetworkInterface = 4;
   DeviceUserAudioStream = 5;
   DeviceUserInputDevice = 6;
+  { One of the newer classes' devices (a power supply, a light, a radio
+    switch: Io.ClassDevices), kept across a restart. }
+  DeviceUserClassDevice = 7;
 
   { TAbiDeviceUser.Effect: what happens to that user. }
   { Its requests wait and go on with the driver started again. }
@@ -548,6 +614,13 @@ const
   { A property its driver keeps up to date changed (Text: "name=value":
     a jack plugged in, a monitor's audio). }
   DeviceEventPropertyChanged = 25;
+  { A class device (TAbiDeviceEvent.ClassDeviceId) was registered, taken
+    away, or changed as its class tells (Linux's uevents: a supply's
+    status, a radio's block, a Type-C partner; Text: what, as
+    "name=value"). }
+  DeviceEventClassDeviceAdded = 26;
+  DeviceEventClassDeviceRemoved = 27;
+  DeviceEventClassDeviceChanged = 28;
 
 type
   TAbiDevicesSnapshotInfo = record
@@ -878,7 +951,8 @@ type
     { The node's DeviceState* and DeviceStatus* after the event. }
     State: LongWord;
     StatusCode: LongWord;
-    Reserved: LongWord;
+    { The class device events': which (0 for the others). }
+    ClassDeviceId: LongWord;
     Driver: array[0..DeviceDriverNameLength - 1] of Char;
     Text: array[0..DeviceEventTextLength - 1] of Char;
   end;
@@ -963,3 +1037,76 @@ type
     Events: array[0..DevicesEventPageSize - 1] of TAbiDeviceEvent;
   end;
   PAbiDevicesEventPage = ^TAbiDevicesEventPage;
+
+  TAbiClassDeviceSummary = record
+    { Never used again in the boot; a class device held across its
+      driver's restart keeps it. }
+    Id: LongWord;
+    { DeviceClass*. }
+    ClassKind: LongWord;
+    { The node it belongs to (0: the system, no node). }
+    NodeId: QWord;
+    { ClassDevice*. }
+    Flags: LongWord;
+    { Raised each time a restarted driver claims it back. }
+    Generation: LongWord;
+    { Raised at each change its class posts. }
+    Changes: LongWord;
+    Reserved: LongWord;
+    { Its class's name for it, Linux's where Linux has one: "BAT0",
+      "thermal_zone0", "input3::capslock", "phy0", "port0". }
+    Name: array[0..ClassDeviceNameLength - 1] of Char;
+    { The kind within the class, in Linux's words: "Battery", "Mains",
+      "acpitz", "kbd_backlight", "wlan", "illuminance". }
+    KindText: array[0..ClassDeviceNameLength - 1] of Char;
+  end;
+  PAbiClassDeviceSummary = ^TAbiClassDeviceSummary;
+
+  TAbiClassDeviceList = record
+    { In: a class (0: all), a node (0: all), and the last Id of the page
+      before (0 for the first). }
+    ClassKind: LongWord;
+    AfterId: LongWord;
+    NodeId: QWord;
+    { Out. }
+    Generation: QWord;
+    Count: LongWord;
+    More: LongWord;
+    Devices: array[0..ClassDevicePageSize - 1] of TAbiClassDeviceSummary;
+  end;
+  PAbiClassDeviceList = ^TAbiClassDeviceList;
+
+  TAbiClassAttribute = record
+    { Linux's attribute name where it has one: "status", "capacity",
+      "temp", "trip_point_0_temp", "brightness", "trigger", "soft". }
+    Name: array[0..ClassAttributeNameLength - 1] of Char;
+    { ClassAttribute* kind and flags. }
+    Kind: LongWord;
+    Flags: LongWord;
+    { In Linux's units (micro-units for power supplies, milli-degrees
+      for temperatures). }
+    Value: Int64;
+    Text: array[0..ClassAttributeTextLength - 1] of Char;
+  end;
+  PAbiClassAttribute = ^TAbiClassAttribute;
+
+  TAbiClassDeviceAttributes = record
+    { In: the class device, and how many attributes to skip. }
+    Id: LongWord;
+    Skip: LongWord;
+    { Out: its summary, and a page of its attributes. }
+    Device: TAbiClassDeviceSummary;
+    Count: LongWord;
+    More: LongWord;
+    Attributes: array[0..ClassAttributePageSize - 1] of TAbiClassAttribute;
+  end;
+  PAbiClassDeviceAttributes = ^TAbiClassDeviceAttributes;
+
+  TAbiClassAttributeWrite = record
+    Id: LongWord;
+    Reserved: LongWord;
+    { Name, and the value: Value for an integer attribute, Text for a
+      text one (a trigger's name, a charge behaviour). }
+    Attribute: TAbiClassAttribute;
+  end;
+  PAbiClassAttributeWrite = ^TAbiClassAttributeWrite;
