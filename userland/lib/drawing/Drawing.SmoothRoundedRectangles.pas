@@ -272,10 +272,31 @@ begin
   FillShape(Canvas, Shape, Color);
 end;
 
+{ Shape filled within Piece (canvas coordinates) only. }
+procedure FillShapePiece(const Canvas: TCanvas; const Shape: TCoverageShape; const Piece: TRectangle;
+  Color: TColor);
+var
+  Narrowed: TCanvas;
+begin
+  if RectangleIsEmpty(Piece) then
+    Exit;
+  Narrowed := Canvas;
+  CopyRegion(Canvas.Clip, Narrowed.Clip);
+  NarrowCanvasClip(Narrowed, Piece);
+  if not RegionIsEmpty(Narrowed.Clip) then
+    FillShape(Narrowed, Shape, Color);
+end;
+
 procedure DrawSmoothRoundedRectangleOutline(const Canvas: TCanvas; const Bounds: TRectangle; Radius,
   Thickness: Double; Color: TColor);
 var
   Shape: TCoverageShape;
+  Corner: LongInt;
+  Band: LongInt;
+  Left: LongInt;
+  Top: LongInt;
+  Right: LongInt;
+  Bottom: LongInt;
 begin
   if RectangleIsEmpty(Bounds) or (Thickness <= 0) then
     Exit;
@@ -284,7 +305,31 @@ begin
   if (RectangleWidth(Bounds) > 2 * Thickness) and (RectangleHeight(Bounds) > 2 * Thickness) then
     AddShapeRoundedRectangle(Shape, Bounds.Left + Thickness, Bounds.Top + Thickness, Bounds.Right - Thickness,
       Bounds.Bottom - Thickness, Max(0, Radius - Thickness), False);
-  FillShape(Canvas, Shape, Color);
+  { The band covers nothing further in than Thickness from the edges
+    but in the corners' squares: the rasterizer is given those squares
+    and the four strips between them, not the whole rectangle (a
+    window's outline would otherwise sum every pixel of the window for
+    its edges). Coverage is worked out from the shape alone, so the
+    pixels are the same either way. }
+  Corner := Ceil(Max(Radius, Thickness)) + 1;
+  Band := Ceil(Thickness) + 1;
+  if (2 * Corner >= RectangleWidth(Bounds)) or (2 * Corner >= RectangleHeight(Bounds)) or (Band > Corner) then
+  begin
+    FillShape(Canvas, Shape, Color);
+    Exit;
+  end;
+  Left := Bounds.Left;
+  Top := Bounds.Top;
+  Right := Bounds.Right;
+  Bottom := Bounds.Bottom;
+  FillShapePiece(Canvas, Shape, MakeRectangle(Left, Top, Corner, Corner), Color);
+  FillShapePiece(Canvas, Shape, MakeRectangle(Right - Corner, Top, Corner, Corner), Color);
+  FillShapePiece(Canvas, Shape, MakeRectangle(Left, Bottom - Corner, Corner, Corner), Color);
+  FillShapePiece(Canvas, Shape, MakeRectangle(Right - Corner, Bottom - Corner, Corner, Corner), Color);
+  FillShapePiece(Canvas, Shape, MakeRectangle(Left + Corner, Top, Right - Left - 2 * Corner, Band), Color);
+  FillShapePiece(Canvas, Shape, MakeRectangle(Left + Corner, Bottom - Band, Right - Left - 2 * Corner, Band), Color);
+  FillShapePiece(Canvas, Shape, MakeRectangle(Left, Top + Corner, Band, Bottom - Top - 2 * Corner), Color);
+  FillShapePiece(Canvas, Shape, MakeRectangle(Right - Band, Top + Corner, Band, Bottom - Top - 2 * Corner), Color);
 end;
 
 procedure FillSmoothRoundedRectangleGradient(const Canvas: TCanvas; const Bounds: TRectangle; Radius: Double;

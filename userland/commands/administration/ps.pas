@@ -30,14 +30,16 @@
   tid) and name (comm), and its own state, priority and time.
 
   Columns: pid ppid pgid uid user ruid ruser ni (nice) pri stat (s)
-  nlwp (thcount) vsz rss (both KiB) %cpu %mem time etime stime (start)
-  tty comm (ucomm), cmd (args, command), handles and regions (the
+  nlwp (thcount) vsz rss (both KiB) %cpu %mem time cputimems etime
+  stime (start) tty comm (ucomm), cmd (args, command), handles and regions (the
   ranges of its address space: program and library segments, stacks,
   allocations, mappings), lwp (spid, tid: the thread id with -L/-T).
 
   %cpu is the processor time over the time since the process started
   (100 is one processor kept busy all along), time the processor time
-  so far, rss the memory it has, vsz the size of what it may touch.
+  so far (cputimems the same in milliseconds, for measuring what a
+  program costs between two looks), rss the memory it has, vsz the
+  size of what it may touch.
   comm is the program's name, args its command line; another user's
   command line is root's to see only, so others get the name in
   brackets for it.
@@ -85,7 +87,7 @@ const
 type
   TColumnKind = (ColumnPid, ColumnParent, ColumnGroup, ColumnUid, ColumnUser, ColumnRealUid,
     ColumnRealUser, ColumnNice, ColumnPriority, ColumnState, ColumnThreads, ColumnVirtual,
-    ColumnResident, ColumnCpuPercent, ColumnMemoryPercent, ColumnTime, ColumnElapsed,
+    ColumnResident, ColumnCpuPercent, ColumnMemoryPercent, ColumnTime, ColumnTimeMilliseconds, ColumnElapsed,
     ColumnStart, ColumnTerminal, ColumnCommand, ColumnArguments, ColumnCpu, ColumnHandles, ColumnRegions,
     ColumnThreadId);
 
@@ -105,7 +107,7 @@ type
   end;
 
 const
-  ColumnNames: array[0..40] of TColumnName = (
+  ColumnNames: array[0..41] of TColumnName = (
     (Name: 'pid'; Kind: ColumnPid; Header: 'PID'; Width: 7; LeftAligned: False),
     (Name: 'ppid'; Kind: ColumnParent; Header: 'PPID'; Width: 7; LeftAligned: False),
     (Name: 'pgid'; Kind: ColumnGroup; Header: 'PGID'; Width: 7; LeftAligned: False),
@@ -132,6 +134,7 @@ const
     (Name: '%mem'; Kind: ColumnMemoryPercent; Header: '%MEM'; Width: 4; LeftAligned: False),
     (Name: 'pmem'; Kind: ColumnMemoryPercent; Header: '%MEM'; Width: 4; LeftAligned: False),
     (Name: 'time'; Kind: ColumnTime; Header: 'TIME'; Width: 8; LeftAligned: False),
+    (Name: 'cputimems'; Kind: ColumnTimeMilliseconds; Header: 'TIME(ms)'; Width: 9; LeftAligned: False),
     (Name: 'etime'; Kind: ColumnElapsed; Header: 'ELAPSED'; Width: 11; LeftAligned: False),
     (Name: 'stime'; Kind: ColumnStart; Header: 'STIME'; Width: 5; LeftAligned: True),
     (Name: 'start'; Kind: ColumnStart; Header: 'START'; Width: 5; LeftAligned: True),
@@ -395,6 +398,11 @@ begin
         Result := DurationText(Thread.ProcessorNanoseconds div 1000000000, True)
       else
         Result := DurationText(Information.ProcessorNanoseconds div 1000000000, True);
+    ColumnTimeMilliseconds:
+      if HasThread then
+        Result := IntToStr(Thread.ProcessorNanoseconds div 1000000)
+      else
+        Result := IntToStr(Information.ProcessorNanoseconds div 1000000);
     ColumnElapsed:
       begin
         Elapsed := ElapsedMilliseconds(Information) div 1000;

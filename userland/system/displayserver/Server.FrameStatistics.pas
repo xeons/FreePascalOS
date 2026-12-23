@@ -25,12 +25,15 @@
   them to the output as well, for tests that read them there. Every ten seconds in
   which something was presented or the pointer was moved, two lines:
 
-    displayserver: 10 s: 58 frames/s, present 310 us average, 4200 us
-      slowest, 9000 pixels a frame; loop 92% waiting, longest turn 6 ms
+    displayserver: 10 s: 58 frames/s, compose 450 us average, present
+      310 us average, 4200 us slowest, 9000 pixels a frame; loop 92%
+      waiting, longest turn 6 ms
     displayserver: pointer 10 s: 120 touchpad frames/s, 0 mouse
       motions/s, 118 moves/s; input to screen 4 ms last, 9 ms worst
 
-  frames: turns of the loop that put something on a screen; present: the
+  frames: turns of the loop that put something on a screen; compose:
+  the time of drawing the damage into the back buffers, a frame that
+  had any; present: the
   time of those copies to the framebuffer (a slow one is video memory
   written slowly, or a large one); the loop's waiting share and its
   longest turn (the work between two waits: input, programs' requests,
@@ -53,6 +56,8 @@ interface
 { The loop's wait began and ended. }
 procedure NoteWaitBegins;
 procedure NoteWaitEnds;
+{ Composing a frame's damage took Nanoseconds. }
+procedure NoteCompose(Nanoseconds: Int64);
 { A present pass of Pixels pixels took Nanoseconds. }
 procedure NotePresent(Pixels: Int64; Nanoseconds: Int64);
 { Input the kernel stamped at Time (its milliseconds since the start). }
@@ -89,6 +94,8 @@ type
   TWindowCounts = record
     Started: Int64;
     Frames: QWord;
+    Composes: QWord;
+    ComposeNanoseconds: Int64;
     PresentPasses: QWord;
     PresentNanoseconds: Int64;
     SlowestPresent: Int64;
@@ -190,6 +197,12 @@ begin
     Alarm(Format('a present of %d pixels took %d ms', [Pixels, Nanoseconds div 1000000]));
 end;
 
+procedure NoteCompose(Nanoseconds: Int64);
+begin
+  Inc(Counts.Composes);
+  Inc(Counts.ComposeNanoseconds, Nanoseconds);
+end;
+
 procedure NoteTouchFrame;
 begin
   Inc(Counts.TouchFrames);
@@ -217,18 +230,23 @@ end;
 procedure SaySummary(Window: Int64);
 var
   Average: Int64;
+  ComposeAverage: Int64;
   PerFrame: QWord;
   Waiting: Int64;
 begin
   Average := 0;
   if Counts.PresentPasses > 0 then
     Average := Counts.PresentNanoseconds div Int64(Counts.PresentPasses);
+  ComposeAverage := 0;
+  if Counts.Composes > 0 then
+    ComposeAverage := Counts.ComposeNanoseconds div Int64(Counts.Composes);
   PerFrame := 0;
   if Counts.Frames > 0 then
     PerFrame := Counts.Pixels div Counts.Frames;
   Waiting := (Counts.WaitingNanoseconds div 1000000) * 100 div Window;
-  Say(Format('%d s: %u frames/s, present %d us average, %d us slowest, %u pixels a frame; loop %d%% waiting, ' +
-    'longest turn %d ms', [Window div 1000, PerSecond(Counts.Frames, Window), Average div 1000,
+  Say(Format('%d s: %u frames/s, compose %d us average, present %d us average, %d us slowest, %u pixels a frame; ' +
+    'loop %d%% waiting, longest turn %d ms', [Window div 1000, PerSecond(Counts.Frames, Window),
+    ComposeAverage div 1000, Average div 1000,
     Counts.SlowestPresent div 1000, PerFrame, Waiting, Counts.LongestTurnNanoseconds div 1000000]));
   if (Counts.TouchFrames > 0) or (Counts.MouseMotions > 0) or (Counts.PointerMoves > 0) then
     Say(Format('pointer %d s: %u touchpad frames/s, %u mouse motions/s, %u moves/s; input to screen %d ms last, ' +

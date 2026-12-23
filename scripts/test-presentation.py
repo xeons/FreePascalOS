@@ -325,14 +325,16 @@ while time.time() < burst_end:
 collect(3)
 pointer_lines = re.findall(rb'displayserver: pointer (\d+) s: (\d+) touchpad frames/s, (\d+) mouse motions/s, '
                            rb'(\d+) moves/s; input to screen (\d+) ms last, (\d+) ms worst', bytes(received[burst_start:]))
-frame_lines = re.findall(rb'displayserver: (\d+) s: (\d+) frames/s, present (\d+) us average, (\d+) us slowest, '
+frame_lines = re.findall(rb'displayserver: (\d+) s: (\d+) frames/s, compose (\d+) us average, present (\d+) us average, '
+                         rb'(\d+) us slowest, '
                          rb'(\d+) pixels a frame; loop (\d+)% waiting, longest turn (\d+) ms', bytes(received))
 busiest = max(pointer_lines, key=lambda line: int(line[3])) if pointer_lines else None
 if busiest:
     print('[presentation] pointer burst: %d inputs sent; %s mouse motions/s, %s moves/s, input to screen %s ms worst' %
           (step, busiest[2].decode(), busiest[3].decode(), busiest[5].decode()))
 for line in frame_lines[-2:]:
-    print('[presentation] server: %s frames/s, present %s us average, %s us slowest, %s pixels a frame, '
+    print('[presentation] server: %s frames/s, compose %s us average, present %s us average, %s us slowest, '
+          '%s pixels a frame, '
           '%s%% waiting, longest turn %s ms' % tuple(value.decode() for value in line[1:]))
 checks.append(('the server says how it keeps up every ten seconds (frames, presents, the loop)', len(frame_lines) > 0))
 checks.append(('a burst of pointer motion is presented promptly (over 30 moves a second, none shown more than '
