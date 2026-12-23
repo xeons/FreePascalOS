@@ -48,7 +48,8 @@
     - usb-printer on a modelled IPP over USB printer and a legacy one
       (UsbPrinterTests); goodix-fingerprint on a modelled Goodix reader
       (GoodixTests); usb-ccid on modelled CCID readers and cards
-      (CcidTests);
+      (CcidTests); the driver service's raw USB access rules
+      (UsbAccessRulesTests);
     - replay: each driver run again on the bus capture
       (tools/UsbDriverReplayTest/captures/*.txt) recorded from its
       model, every transfer it submits checked against the recording.
@@ -84,7 +85,8 @@ uses
   UsbSerialTests,
   UsbPrinterTests,
   GoodixTests,
-  CcidTests;
+  CcidTests,
+  UsbAccessRulesTests;
 
 const
   CaptureFolder = 'tools/UsbDriverReplayTest/captures/';
@@ -941,5 +943,6 @@ begin
   TestUsbPrinter;
   TestGoodixFingerprint;
   TestCcid;
+  TestUsbAccessRules;
   FinishChecks('USB driver replay test');
 end.

@@ -4,3 +4,4 @@ logreaders:x:20:
 user:x:1000:
 nobody:x:65534:
 driver:x:90:
+usb:x:30:

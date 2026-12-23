@@ -72,6 +72,7 @@ uses
   Sys.ClassDevices,
   Sys.PowerSupplies,
   Sys.RadioSwitches,
+  Sys.UsbAccess,
   Sys.Platform,
   Sys.Usb4,
   Sys.Time,

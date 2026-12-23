@@ -52,7 +52,8 @@ uses
   Driver.GrantUsbBus,
   Driver.UsbReplay,
   Driver.UsbClass,
-  Driver.Manifest;
+  Driver.Manifest,
+  Driver.UsbAccessRules;
 
 implementation
 
