@@ -86,6 +86,7 @@ uses
   Kernel.Options,
   Io.Pci,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.GraphicsOpRegion,
   Io.BootLogFile,
   Debug.Output,
@@ -331,7 +332,7 @@ var
   Pipe: LongInt;
 begin
   Result := False;
-  GetPciDmaAttributes(Gpu^.Pci, Gpu^.Dma);
+  GetPciFunctionDmaAttributes(Gpu^.Pci, Gpu^.Dma);
   InitializeMutex(Gpu^.ForcewakeLock);
   InitializeIntelVmBindings;
   ReadStolenMemory(Gpu);

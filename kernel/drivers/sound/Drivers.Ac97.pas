@@ -63,6 +63,7 @@ uses
   Io.Pci,
   Io.Dma,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.PciLineInterrupts,
   Io.AudioOutput,
   Io.AudioVolume,
@@ -324,7 +325,7 @@ begin
   Controller^.MixerPorts := Word(MixerBar.PhysicalAddress);
   Controller^.BusMasterPorts := Word(BusMasterBar.PhysicalAddress);
   { The bus master puts out 32-bit addresses only. }
-  GetPciDmaAttributes(Pci, Controller^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Controller^.Dma);
   LimitDmaBusAddresses(Controller^.Dma, FourGibibytes);
   PciEnableDevice(Pci, True);
   { Nothing was handed to the controller yet: what was taken is given

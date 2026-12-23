@@ -483,6 +483,7 @@ uses
   Kernel.LedgerOwners,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.DeviceMatching,
   Io.DeviceManager,
   Io.PciBus,
@@ -3685,7 +3686,7 @@ begin
     Exit;
   Controller^.Pci := Pci;
   Controller^.Node := Node;
-  GetPciDmaAttributes(Pci, Controller^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Controller^.Dma);
   PciEnableDevice(Pci, True);
   Controller^.Capabilities := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Controller^.Capabilities = nil then

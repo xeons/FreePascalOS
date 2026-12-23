@@ -159,6 +159,7 @@ uses
   Kernel.Arch.TrapFrame,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.PowerManagement,
   Kernel.Options,
   Io.PciHotplug,
@@ -700,7 +701,7 @@ begin
       SleepMilliseconds(1);
   end;
   DisableAllInterrupts(Host);
-  GetPciDmaAttributes(Pci, Host^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Host^.Dma);
   if not AllocateRings(Host) then
   begin
     Say(Host, 'not enough memory for the rings; left alone');

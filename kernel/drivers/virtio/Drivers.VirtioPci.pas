@@ -181,6 +181,7 @@ uses
   Memory.DeviceMapping,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.DmaRemapping,
   Drivers.VirtioUsedRing;
 
@@ -360,7 +361,7 @@ begin
   if (Device.Common = nil) or (Device.NotifyBase = nil) or (Device.DeviceConfiguration = nil) then
     Exit;
 
-  GetPciDmaAttributes(Pci, Device.Dma);
+  GetPciFunctionDmaAttributes(Pci, Device.Dma);
   PciEnableDevice(Pci, True);
   Result := ResetAndAcknowledge(Device);
   { A device that does not offer VIRTIO_F_ACCESS_PLATFORM reaches

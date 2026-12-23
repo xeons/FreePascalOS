@@ -72,6 +72,7 @@ uses
   Io.Dma,
   Io.PowerManagement,
   Io.PlatformDevices,
+  Io.NodeDma,
   Io.AudioOutput,
   Io.AudioInput,
   Drivers.AcpPdmRules,
@@ -450,7 +451,7 @@ begin
     Exit;
   Acp^.Pci := Pci;
   Acp^.Gain := UnityGain;
-  GetPciDmaAttributes(Pci, Acp^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Acp^.Dma);
   Acp^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Acp^.Registers = nil then
   begin

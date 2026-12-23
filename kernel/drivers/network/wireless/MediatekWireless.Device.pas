@@ -350,6 +350,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Threads,
   Io.PlatformDevices,
+  Io.NodeDma,
   Kernel.Scheduler,
   Kernel.Clock,
   Debug.Output;
@@ -516,7 +517,7 @@ begin
   Device^.WaitSequence := -1;
   if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort then
     Exit;
-  GetPciDmaAttributes(Pci, Device^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Device^.Dma);
   { dma_set_mask(32): the descriptors take 36 bits, mt76 asks for 32. }
   LimitDmaBusAddresses(Device^.Dma, QWord($100000000));
   PciEnableDevice(Pci, True);

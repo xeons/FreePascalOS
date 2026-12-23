@@ -153,6 +153,7 @@ uses
   Io.PciLineInterrupts,
   Io.PowerManagement,
   Io.PlatformDevices,
+  Io.NodeDma,
   Drivers.NetworkBuffers,
   Debug.Output;
 
@@ -483,7 +484,7 @@ begin
   Card^.RegistersBytes := Bar.SizeInBytes;
   if Card^.Registers = nil then
     Exit;
-  GetPciDmaAttributes(Pci, Card^.Dma);
+  GetPciFunctionDmaAttributes(Pci, Card^.Dma);
   if Assigned(Chip.Uses32BitDma) and Chip.Uses32BitDma(Card) then
     LimitNetworkCardDma(Card^.Dma);
   if not AllocateRealtekRings(Card^.Rings, Card^.Registers, @Card^.Card, Chip.TransmitPoll, Card^.Dma) then
