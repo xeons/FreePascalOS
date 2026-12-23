@@ -1,0 +1,11 @@
+--- a/modules/lwjgl/core/src/generated/c/linux/org_lwjgl_system_linux_DynamicLinkLoader.c
++++ b/modules/lwjgl/core/src/generated/c/linux/org_lwjgl_system_linux_DynamicLinkLoader.c
+@@ -4,7 +4,7 @@
+  * MACHINE GENERATED FILE, DO NOT EDIT
+  */
+ #include "common_tools.h"
+-#include "LinuxLWJGL.h"
++/* FreePascalOS: dlfcn.h alone (LinuxLWJGL.h is X11's). */
+ #include <dlfcn.h>
+ 
+ EXTERN_C_ENTER

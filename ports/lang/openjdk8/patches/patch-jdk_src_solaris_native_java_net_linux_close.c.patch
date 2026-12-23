@@ -1,0 +1,15 @@
+--- a/jdk/src/solaris/native/java/net/linux_close.c
++++ b/jdk/src/solaris/native/java/net/linux_close.c
+@@ -59,7 +59,12 @@ typedef struct {
+ /*
+  * Signal to unblock thread
+  */
++#ifdef __freepascalos__
++/* glibc's __SIGRTMAX is the C library's SIGRTMAX here. */
++static int sigWakeup = (SIGRTMAX - 2);
++#else
+ static int sigWakeup = (__SIGRTMAX - 2);
++#endif
+ 
+ /*
+  * fdTable holds one entry per file descriptor, up to a certain

@@ -93,13 +93,25 @@ type
       binding (26.3 and later: SDL3 in place of GLFW). }
     LwjglVersion: string;
     UsesSdl: Boolean;
+    { What the asset index asks for (McLauncher.GameFiles sets them):
+      the assets under their names too, in assets/virtual/INDEX
+      (the "legacy" index of 1.6), or in the game folder's resources
+      (pre-1.6). }
+    VirtualAssets: Boolean;
+    AssetsInResources: Boolean;
   end;
 
   { An LWJGL release whose native libraries the system has: its folder's
-    name (/usr/local/lib/lwjgl/RELEASE), whether SDL 3 is among them,
-    and the games built on it, for messages. }
+    name (/usr/local/lib/lwjgl/RELEASE), the library versions it stands
+    in for (Accepts: one release, or every release of a family when it
+    ends in a dot: "2.9." for 2.9.0 to 2.9.4), its generation (2: the
+    lwjgl2 port's own jars replace Mojang's; 3: Mojang's jars on the
+    port's natives), whether SDL 3 is among them, and the games built on
+    it, for messages. }
   TSystemLwjgl = record
     Release: string;
+    Accepts: string;
+    Generation: Integer;
     HasSdl: Boolean;
     Games: string;
   end;
@@ -116,6 +128,9 @@ function ParseVersionDetails(const Text: string; constref Context: TRuleContext;
 { The LWJGL release a library version is a build of: 3.4.3 for
   Mojang's 3.4.3-mojang, the version itself without a suffix. }
 function LwjglRelease(const Version: string): string;
+
+{ The entry of Releases that stands in for Details' LWJGL, or -1. }
+function FindSystemLwjgl(constref Details: TVersionDetails; const Releases: array of TSystemLwjgl): Integer;
 
 { Whether the system's LWJGL releases can run Details ('' or why not). }
 function UnsupportedBecause(constref Details: TVersionDetails; const Releases: array of TSystemLwjgl): string;
@@ -431,8 +446,8 @@ begin
     Result := Version;
 end;
 
-{ What the system has, for messages: "3.4.1 (Minecraft 26.1 to 26.2) and
-  3.4.3 (...)". }
+{ What the system has, for messages: "2.9.4 (Minecraft 1.12.2 and
+  older), 3.4.1 (Minecraft 26.1 to 26.2) and 3.4.3 (...)". }
 function DescribeReleases(const Releases: array of TSystemLwjgl): string;
 var
   Index: Integer;
@@ -449,22 +464,43 @@ begin
   end;
 end;
 
-function UnsupportedBecause(constref Details: TVersionDetails; const Releases: array of TSystemLwjgl): string;
+function AcceptsRelease(constref Entry: TSystemLwjgl; const Release: string): Boolean;
+begin
+  if (Entry.Accepts <> '') and (Entry.Accepts[Length(Entry.Accepts)] = '.') then
+    Result := Copy(Release, 1, Length(Entry.Accepts)) = Entry.Accepts
+  else
+    Result := Release = Entry.Accepts;
+end;
+
+function FindSystemLwjgl(constref Details: TVersionDetails; const Releases: array of TSystemLwjgl): Integer;
 var
   Release: string;
+  Index: Integer;
+begin
+  Result := -1;
+  if Details.LwjglVersion = '' then
+    Exit;
+  Release := LwjglRelease(Details.LwjglVersion);
+  for Index := 0 to High(Releases) do
+    if AcceptsRelease(Releases[Index], Release) then
+      Exit(Index);
+end;
+
+function UnsupportedBecause(constref Details: TVersionDetails; const Releases: array of TSystemLwjgl): string;
+var
   Index: Integer;
 begin
   Result := '';
   if Details.LwjglVersion = '' then
     Exit;
-  Release := LwjglRelease(Details.LwjglVersion);
-  for Index := 0 to High(Releases) do
-    if Releases[Index].Release = Release then
-    begin
-      if Details.UsesSdl and not Releases[Index].HasSdl then
-        Result := Format('Minecraft %s uses SDL3, which the system''s LWJGL %s does not have', [Details.Id, Release]);
-      Exit;
-    end;
+  Index := FindSystemLwjgl(Details, Releases);
+  if Index >= 0 then
+  begin
+    if Details.UsesSdl and not Releases[Index].HasSdl then
+      Result := Format('Minecraft %s uses SDL3, which the system''s LWJGL %s does not have',
+        [Details.Id, Releases[Index].Release]);
+    Exit;
+  end;
   Result := Format('Minecraft %s is built on LWJGL %s; the system has the native libraries of LWJGL %s',
     [Details.Id, Details.LwjglVersion, DescribeReleases(Releases)]);
 end;

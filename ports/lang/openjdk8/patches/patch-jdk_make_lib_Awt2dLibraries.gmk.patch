@@ -1,0 +1,14 @@
+--- a/jdk/make/lib/Awt2dLibraries.gmk
++++ b/jdk/make/lib/Awt2dLibraries.gmk
+@@ -1150,7 +1150,11 @@ else # OPENJDK_TARGET_OS not windows
+ 
+ endif # OPENJDK_TARGET_OS
+ 
++# The headless AWT of FreePascalOS has no drawing surfaces for native code
++# (awt_GetDrawingSurface and the rest are libawt_xawt's): no libjawt.
++ifneq ($(FREEPASCALOS_TARGET)$(BUILD_HEADLESS_ONLY), truetrue)
+ BUILD_LIBRARIES += $(BUILD_LIBJAWT)
++endif
+ 
+ ##########################################################################################
+ 

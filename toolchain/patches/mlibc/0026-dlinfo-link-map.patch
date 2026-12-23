@@ -1,0 +1,53 @@
+diff -ru a/options/glibc/generic/dlfcn.cpp b/options/glibc/generic/dlfcn.cpp
+--- a/options/glibc/generic/dlfcn.cpp
++++ b/options/glibc/generic/dlfcn.cpp
+@@ -30,9 +30,16 @@
+ 	return 1;
+ }
+ 
+-int dlinfo(void *__restrict, int, void *__restrict) {
+-	__ensure(!"dlinfo() not implemented");
+-	__builtin_unreachable();
++// RTLD_DI_LINKMAP: the object's link_map (dyncall's dlGetLibraryPath
++// reads its l_name). Other requests are not answered.
++int dlinfo(void *__restrict handle, int request, void *__restrict info) {
++	if(request != RTLD_DI_LINKMAP)
++		return -1;
++	void *map = __dlapi_link_map(handle);
++	if(!map)
++		return -1;
++	*static_cast<void **>(info) = map;
++	return 0;
+ }
+ 
+ int _dl_find_object(void *address, struct dl_find_object *result) {
+diff -ru a/options/internal/include/mlibc/dlapi.hpp b/options/internal/include/mlibc/dlapi.hpp
+--- a/options/internal/include/mlibc/dlapi.hpp
++++ b/options/internal/include/mlibc/dlapi.hpp
+@@ -20,6 +20,8 @@
+ void *__dlapi_vdsosym(const char *, const char *);
+ int __dlapi_reverse(const void *, __dlapi_symbol *);
+ int __dlapi_close(void *);
++// The link_map of a handle dlopen gave (nullptr when there is none).
++void *__dlapi_link_map(void *);
+ 
+ #if __MLIBC_GLIBC_OPTION
+ #include <dlfcn.h>
+diff -ru a/options/rtld/generic/main.cpp b/options/rtld/generic/main.cpp
+--- a/options/rtld/generic/main.cpp
++++ b/options/rtld/generic/main.cpp
+@@ -1174,6 +1174,14 @@
+ #endif
+ 
+ extern "C" [[ gnu::visibility("default") ]]
++void *__dlapi_link_map(void *handle) {
++	HOSTED_RTLD_DELEGATE(link_map(handle));
++	if (!handle || handle == RTLD_NEXT)
++		return nullptr;
++	return &static_cast<SharedObject *>(handle)->linkMap;
++}
++
++extern "C" [[ gnu::visibility("default") ]]
+ int __dlapi_iterate_phdr(int (*callback)(struct dl_phdr_info *, size_t, void*), void *data) {
+ 	HOSTED_RTLD_DELEGATE(iterate_phdr(callback, data));
+ 	int last_return = 0;

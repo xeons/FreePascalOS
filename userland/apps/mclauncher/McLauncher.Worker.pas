@@ -57,6 +57,9 @@ type
     LatestRelease: string;
     { TaskPlay: the version started. }
     StartedVersion: string;
+    { The Java and LWJGL natives it was started with. }
+    StartedJava: string;
+    StartedNatives: string;
   end;
 
   TLauncherWorker = class(TThread)
@@ -95,6 +98,7 @@ uses
   McLauncher.SignIn,
   McLauncher.Versions,
   McLauncher.Launching,
+  McLauncher.Runtimes,
   Sys.Objects;
 
 constructor TLauncherWorker.Create(Task: TLauncherTask; constref Settings: TLauncherSettings;
@@ -248,6 +252,8 @@ var
   VersionId: string;
   Problem: string;
   Process: Int64;
+  Java: TJavaChoice;
+  Natives: string;
 begin
   if FSettings.RefreshToken = '' then
   begin
@@ -306,9 +312,17 @@ begin
   Choices.Xuid := Account.Xuid;
   Choices.ClientId := FSettings.ClientId;
   Choices.MemoryMegabytes := FSettings.MemoryMegabytes;
+  if not ChooseRuntime(WantedJavaMajor(Details.JavaMajor), FindRuntimes(SystemJvmRoot), FSettings.JavaOverrides,
+     FSettings.JavaPath, Java, Problem) then
+  begin
+    Fail('Minecraft ' + Details.Id + ': ' + Problem);
+    Exit;
+  end;
+  Natives := Format('LWJGL %s on the natives in %s', [Details.LwjglVersion, SystemLwjglFolder(Details)]);
   Arguments := GameCommandLine(Details, Choices);
   SetStatus('Starting Minecraft ' + Details.Id + '...');
-  Process := StartGame(FSettings.JavaPath, Arguments, Folders.Root, GameLogPath(Folders),
+  Process := StartGame(Java.JavaPath, Arguments, Folders.Root, GameLogPath(Folders),
+    'java: ' + Java.Reason + LineEnding + 'lwjgl: ' + Natives + LineEnding + Java.JavaPath + ' ' +
     ShownCommandLine(Arguments, Account.AccessToken), Problem);
   if Process < 0 then
   begin
@@ -318,6 +332,8 @@ begin
   CloseHandle(Process);
   EnterCriticalSection(FLock);
   FState.StartedVersion := Details.Id;
+  FState.StartedJava := Java.Reason;
+  FState.StartedNatives := Natives;
   FState.Succeeded := True;
   LeaveCriticalSection(FLock);
 end;

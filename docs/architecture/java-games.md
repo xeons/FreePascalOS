@@ -260,6 +260,50 @@ then back to GLSL by SPIRV-Cross) and `vma` (an instance and device of
 the loader's first physical device, `vmaCreateAllocator` and a mapped
 64 KiB buffer through `liblwjgl_vma.so`'s JNI functions).
 
+## LWJGL 2's FreePascalOS platform
+
+LWJGL 2 (`ports/devel/lwjgl2`, the 2.9.4 nightly of 2015-02-09, commit
+e4b098c5) chooses its platform by `os.name`; it knows `FreePascalOS`
+(`LWJGLUtil.PLATFORM_FREEPASCALOS`, `getPlatformName()` is
+`freepascalos`, tested before Linux) and has its own implementation of
+it (`files/src`, copied over the tree; the few changes to LWJGL's
+classes are patches):
+
+- `FreePascalOSDisplay` is Display and the input of Keyboard and Mouse:
+  one window of the display server (`FreePascalOSWindowing`, JNI over
+  `windowing.h`) whose client area is a surface of the mode's size. A
+  resizable window gets a new surface when the user resizes it
+  (Display.wasResized); full screen sets one of the server's display
+  modes and asks for a full screen window; close, activation,
+  minimizing and exposure become isCloseRequested, isActive, isVisible
+  and isDirty; icons are given as ARGB pictures, cursors as pointer
+  pictures (not animated). Gamma ramps, Pbuffers and Displays in AWT
+  canvases are not available.
+- Keys are the server's scan codes (set 1, 0x100 for E0 keys), which
+  are LWJGL's (DirectInput's) key codes with 0x80 for E0 keys; typed
+  characters come with the key. Buttons 1, 2, 3 (left, right, middle)
+  are LWJGL's 0, 1, 2; a wheel notch is 120; y goes up from the bottom.
+  A grabbed mouse is the server's pointer lock (hidden and held, motion
+  as deltas), taken again when the window is activated; keys held are
+  released when it loses the keyboard.
+- OpenGL is Mesa's EGL (`FreePascalOSPeerInfo`,
+  `FreePascalOSContextImplementation`): a config of the pixel format,
+  a window surface, a desktop OpenGL context with ContextAttribs'
+  version, profile and flags translated to EGL's; functions by name
+  from `libGL.so.1`, then `eglGetProcAddress`.
+- OpenAL is OpenAL Soft (`libopenal.so.1`, linked into the folder).
+  Sys: alerts on the error stream, URLs opened with `browser`, no
+  clipboard.
+
+There is no Ant on the build machine: `files/build-java.sh` runs LWJGL's
+generator (an annotation processor) over the templates with Temurin 8
+and compiles and packs `lwjgl.jar` and `lwjgl_util.jar`, and
+`files/build-natives.sh` compiles `liblwjgl64.so` as
+`platform_build/linux_ant` would (the common and generated OpenAL and
+OpenGL sources, Linux's OpenAL loader, `src/native/freepascalos` in
+place of the X11 and GLX code; OpenCL, OpenGL ES and the AWT surface lock
+left out).
+
 ## The Minecraft launcher
 
 **mclauncher** (`userland/apps/mclauncher`, Games in the Start menu)
@@ -303,9 +347,13 @@ with `..`, absolute paths or control characters are refused. The
 version's LWJGL is `org.lwjgl:lwjgl`'s version (or LWJGL 2's
 `org.lwjgl.lwjgl:lwjgl`), a suffix such as Mojang's `-mojang` dropped to
 name the release; a version on a release the system has no natives of
-(`SystemLwjglReleases`: 3.4.1, and 3.4.3 with SDL 3), or on SDL 3 with a
-release without it, is refused with the reason before anything big is
-fetched. Versions made from another
+(`SystemLwjglReleases`: 2.9.4 for every 2.9 release, 3.2.2 for every
+3.2 release, 3.4.1, and 3.4.3 with SDL 3), or on SDL 3 with a release
+without it, is refused with the reason before anything big is fetched.
+Old asset indexes want the assets under their names too: `"virtual":
+true` (the `legacy` index of 1.6 and 1.7.2) gets them copied to
+`assets/virtual/INDEX/NAME`, `"map_to_resources": true` (pre-1.6) to the
+game folder's `resources/NAME`, and `game_assets` points there. Versions made from another
 (`inheritsFrom`, modded) are not supported.
 
 **Starting the game** (`McLauncher.Arguments`, `McLauncher.Launching`).
@@ -315,9 +363,48 @@ arguments, the logging argument, the main class and the game's
 arguments, with their placeholders filled (`auth_player_name`,
 `auth_uuid`, `auth_access_token`, `auth_xuid`, `user_type` msa,
 `classpath`, `natives_directory`, ...; an unknown one is left as it is;
-features such as demo mode and custom resolution off). Java is
-`/usr/local/bin/java` (setting `Java`), the heap 2048 MB (setting
-`MemoryMegabytes`). It runs in the game folder in a process group of its
+features such as demo mode and custom resolution off). Versions before
+1.13 give their arguments as one string (`minecraftArguments`), and get
+the VM arguments every launcher gave them (`-Djava.library.path`, `-cp`).
+The heap is 2048 MB (setting `MemoryMegabytes`).
+
+**Which Java** (`McLauncher.Runtimes`). A version asks for a release
+(`javaVersion.majorVersion`; old files say nothing and are Java 8's:
+1.16.5 and older say 8, 1.17 says 16, 1.18 to 1.20.4 17, later 21 and
+25). The JDKs are found by the release files of `/usr/local/lib/jvm/*`
+(openjdk.md, "Several JDKs: the layout"). The launcher takes the path
+set for that release (`MinecraftLauncher/Java8`, `Java25`, ...), else
+for a release after 8 the path in `MinecraftLauncher/Java` when the user
+set one (the one setting before there were two JDKs), else for Java 8 a
+Java 8 (exactly: LWJGL 2's games do not run on a newer one) and for
+later releases the oldest JDK of that release or newer (Java 25 runs the
+games made for 16, 17 and 21). Without one it says which package is
+missing (openjdk8 or openjdk). The choice and its reason, and the LWJGL
+natives used, are printed (`java ...`, `lwjgl ...`) and written to
+`launcher.log` before the command.
+
+**LWJGL 2** (Minecraft 1.12.2 and older). LWJGL 2 is not only natives:
+its Java side has a platform of its own (Display, Keyboard, Mouse). The
+lwjgl2 port's jars, built from the 2.9.4 nightly Mojang ships with a
+FreePascalOS platform (below), replace Mojang's `lwjgl` and `lwjgl_util`
+on the class path for every 2.9 release (1.7.10's 2.9.1 included; its
+API is the same); jinput's jar stays (its natives are not needed: games
+that do not use Controllers never load them). No `-Dos.name`: this LWJGL
+knows `FreePascalOS`; `-Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/2.9.4`.
+
+**LWJGL 3.2** (Minecraft 1.14 to 1.18, 3.2.1 or 3.2.2). Mojang's jars on
+the lwjgl322 port's natives (`/usr/local/lib/lwjgl/3.2.2`), with the
+options of LWJGL 3 (`-Dos.name=Linux`, the system allocator). 3.2's core
+calls C through dyncall, which the port compiles in (dyncall 1.0, the
+release whose headers LWJGL 3.2.2 carries); its callback thunks are in
+writable and executable pages, which the Java VM's processes may map.
+OpenGL's functions are looked up by name in Mesa's `libGL.so.1` (3.2 has
+no EGL path; it looks for `glXGetProcAddress`, finds none and falls back
+to the library's symbols). LWJGL prints "Incompatible Java and native
+library versions" for each library: the jar carries the SHA-1 of
+LWJGL's own Linux build, which these natives are not; it goes on.
+Minecraft 1.13 (LWJGL 3.1.6) and 1.19 to 1.21 (3.3.x) have no natives
+yet (TODO.md). It runs in the game folder in a process group of its
 own, its output appended to `launcher.log` there after a line with the
 command (the access token hidden).
 
@@ -329,8 +416,10 @@ and plays. The program prints what happens a line at a time
 
 **Tests.** `make mclauncher-test` (`tools/McLauncherTest`) checks the
 plain units on the host against sample answers written for the test
-(`tools/McLauncherTest/samples`: a version list, versions old and new, an
-asset index, and Microsoft's, Xbox Live's and Minecraft's answers in
+(`tools/McLauncherTest/samples`: a version list, versions old and new
+(1.7.10, 1.12.2 and 1.16.5 among them: their Java, LWJGL, class path and
+arguments), the runtime choice over release files, an asset index and
+old indexes' layouts, and Microsoft's, Xbox Live's and Minecraft's answers in
 their documented shapes). In the guest the launcher lists Mojang's
 versions over HTTPS (below); signing in and playing need a Microsoft
 account that owns the game and a working JDK, and have not been run.
@@ -349,6 +438,19 @@ OpenAL), sdltest (`info`, `gl`, `es`, `render`, `vulkan`; `input` as
 glfwtest's; `play` and `capture` as altest's), lwjgltest (`core`, `gl`,
 and with `-v 3.4.3` `core`, `sdl`, `shaderc`, `vma`) and the launcher
 (its window lists the versions, or says why not without a network).
+With the openjdk8 and lwjgl2 ports' stages built (`LEGACY_JDK` and
+`LWJGL2_STAGE` name others) it puts them on a second disk with
+`tools/OpenJdkTest/java8/Lwjgl2Check.java` compiled by Java 8's javac,
+and checks LWJGL 2 on Java 8: Display.create's OpenGL context on the
+`freepascalos` platform, a frame read back with glReadPixels and seen in
+QEMU's screen dump, a click (button 0, y from the bottom), keys (A,
+right Control as an extended key, Up) through Keyboard, and an OpenAL
+tone heard at 440 Hz on the monitor. With the lwjgl322 stage and LWJGL
+3.2.2's jars from Maven Central (`LWJGL322_JARS`, default
+`~/Downloads/sources`) `Lwjgl3Check.java` checks LWJGL 3.2 on Java 8: a
+GLFW window's OpenGL 3.2 core context through LWJGL's own function
+provider, a frame read back, a key through a dyncall closure, OpenAL's
+device. Without them those two are skipped.
 `GAME_TESTS` takes groups separated by commas: `glfw_contexts`,
 `glfw_input`, `openal`, `sdl_contexts`, `sdl_input`, `sdl_audio`, `lwjgl`,
-`launcher`.
+`launcher`, `lwjgl2`, `lwjgl322`.

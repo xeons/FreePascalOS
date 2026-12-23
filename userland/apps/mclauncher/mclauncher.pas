@@ -31,17 +31,22 @@
 
   Play fetches what the version needs from Mojang's servers into
   ~/.minecraft (McLauncher.GameFiles; each file checked by its SHA-1)
-  and starts java (the openjdk package) with LWJGL's native libraries
-  from the system in place of the Linux ones the game lists
-  (McLauncher.Arguments), those of the version's LWJGL: 3.4.1 with GLFW
-  (the lwjgl package: Minecraft 26.1 to 26.2) or 3.4.3 with SDL 3 (the
-  lwjgl343 package: 26.3 and later).
+  and starts the Java the version was made for (McLauncher.Runtimes:
+  Java 8, the openjdk8 package, for 1.16.5 and older; Java 25, the
+  openjdk package, for the rest) with LWJGL's native libraries from the
+  system in place of the Linux ones the game lists (McLauncher.Arguments),
+  those of the version's LWJGL: 2.9.4 with its own jars (the lwjgl2
+  package: Minecraft 1.12.2 and older), 3.2.2 (lwjgl322: 1.14 to 1.18),
+  3.4.1 with GLFW (the lwjgl package: Minecraft 26.1 to 26.2) or 3.4.3 with SDL 3 (the lwjgl343
+  package: 26.3 and later).
 
   Prints what happens, a line each:
 
     versions N, latest release ID
     code CODE at URI          the code to enter, and where
     signed in as NAME, signed out
+    java HOW                  the Java chosen for the version (and why)
+    lwjgl NATIVES             its LWJGL and the system's natives used
     started ID                the game is running
     failed: WHY
     exit

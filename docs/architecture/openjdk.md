@@ -297,3 +297,69 @@ c-library.md, "the dynamic linker follows the symbolic links").
 The package (about 130 MB, 270 MB installed) stays out of
 `ports/image.list`, far more than the system disk's other ports; it is
 meant as its own package (`pkg install openjdk`).
+
+### Java 8 (openjdk8)
+
+Minecraft 1.16.5 and older were made for Java 8 (their version files
+say `javaVersion.majorVersion` 8, or nothing), and those on LWJGL 2
+(1.12.2 and older) do not run on a newer Java. `ports/lang/openjdk8`
+builds jdk8u (tag `jdk8u514-ga`, headless, the HotSpot server VM with
+C1 and C2) cross with the system's GCC and Temurin 8u514b01 as the boot
+JDK. Unlike 25 it is built **as Linux**: JDK 8's build has no place for
+a new OS, so `*freepascalos*` maps to `OPENJDK_TARGET_OS=linux`, the
+JDK's C is compiled with `-D__linux__` (and `-std=gnu11
+-Wno-incompatible-pointer-types` for GCC 16), and `FREEPASCALOS_TARGET`
+in spec.gmk marks the few places that differ. HotSpot's Linux layer is
+patched under `__freepascalos__` where Linux's own means are missing
+(no `/proc`: memory and processors from `sysinfo` and
+`sched_getaffinity`, no raw system calls); the class library's
+differences are small (no ALSA, SCTP, serviceability agent or libjawt;
+X.org's protocol headers from `files/x11-headers.sh` for the headless
+AWT). The make runs with `CFLAGS`, `CXXFLAGS` and `LDFLAGS` unset (the
+JDK's own flags only). 37 patches, one per changed file.
+
+What Java 8 found, fixed where it belonged:
+
+- C library: `pthread_getattr_np` (over `pthread_attr_get_np`; HotSpot
+  reads the main thread's stack with it), `readdir64_r` and
+  `sendfile64` (the large file names JDK 8's library uses), and
+  `getloadavg` over the kernel's load averages (HotSpot's error report
+  called it; the missing system call stopped the process). Each is
+  checked in ctest.
+- HotSpot asks for writable code (`fpos_allow_writable_code()`,
+  `<freepascalos/memory-policy.h>`) in `os::init`: the kernel keeps
+  pages writable or executable, and the code cache is both.
+- The class library chooses by `os.name`, which is `FreePascalOS`: its
+  providers take Linux's for it (the file system, the epoll selector
+  and asynchronous channels, `UNIXProcess` launching as on Linux, the
+  port configuration, `OSInfo`, fonts, `GraphicsEnvironment`, the
+  extended charsets, fontconfig and the print service lookup).
+- IPv6 is found with `getifaddrs` (an `AF_INET6` address), and
+  NetworkInterface enumerates IPv6 addresses from `getifaddrs`, not
+  `/proc/net/if_inet6`.
+
+**Verification.** `make openjdk8-test` (`JAVA_RELEASE=8
+scripts/test-openjdk.py`) runs `tools/OpenJdkTest/java8/JdkCheck.java`
+(the same checks in Java 8's language: no virtual threads or
+java.net.http, `HttpURLConnection` instead; CMS and ParNew beside
+Serial, Parallel and G1; the headless AWT drawing a BufferedImage and
+round-tripping a PNG through ImageIO), `java -version` reporting
+`1.8.0_514`, and the interpreter, C1 and C2 runs. LWJGL 2 and 3.2 on
+Java 8 are checked by `scripts/test-game-libraries.py` (java-games.md).
+
+### Several JDKs: the layout
+
+Each JDK is a folder of `/usr/local/lib/jvm` named by its feature
+release, with its `release` file:
+
+    /usr/local/lib/jvm/openjdk-25    ports/lang/openjdk
+    /usr/local/lib/jvm/openjdk-8     ports/lang/openjdk8
+
+The plain names in `/usr/local/bin` (`java`, `javac`, `jar`, ...) are
+Java 25's; versioned links name one release: `java25` (openjdk),
+`java8` and `javac8` (openjdk8). No `JAVA_HOME` is set system wide. A
+program that needs a release finds it by the folders' release files
+(`JAVA_VERSION="1.8.0_514"` is 8, `"25.0.5"` is 25), as the Minecraft
+launcher does (`McLauncher.Runtimes`; java-games.md, "The Minecraft
+launcher"), and a later JDK port adds its own folder and versioned
+links without moving the others.

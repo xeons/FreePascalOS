@@ -93,6 +93,9 @@ extern "C" ssize_t sendfile(int out_fd, int in_fd, off_t *offset, size_t count) 
 	return copy_between(in_fd, offset, out_fd, nullptr, count);
 }
 
+// The large file interface's name (off_t is 64 bits wide already).
+extern "C" [[gnu::alias("sendfile")]] ssize_t sendfile64(int out_fd, int in_fd, off_t *offset, size_t count);
+
 extern "C" ssize_t copy_file_range(int fd_in, off_t *off_in, int fd_out, off_t *off_out, size_t size,
 		unsigned int flags) {
 	if (flags != 0 || (off_in && *off_in < 0) || (off_out && *off_out < 0)) {

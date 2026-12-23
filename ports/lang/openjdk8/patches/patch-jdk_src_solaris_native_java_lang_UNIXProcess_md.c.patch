@@ -1,0 +1,13 @@
+--- a/jdk/src/solaris/native/java/lang/UNIXProcess_md.c
++++ b/jdk/src/solaris/native/java/lang/UNIXProcess_md.c
+@@ -398,7 +398,9 @@ __attribute_noinline__
+ #ifdef START_CHILD_USE_CLONE
+ static pid_t
+ cloneChild(ChildStuff *c) {
+-#ifdef __linux__
++/* (FreePascalOS has no clone: processes are made by fork, vfork and
++   posix_spawn.) */
++#if defined(__linux__) && !defined(__freepascalos__)
+ #define START_CHILD_CLONE_STACK_SIZE (64 * 1024)
+     /*
+      * See clone(2).

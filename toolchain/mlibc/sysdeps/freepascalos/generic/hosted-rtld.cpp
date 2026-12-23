@@ -345,6 +345,12 @@ void *resolve(void *handle, const char *name, void *return_address) {
 	return reinterpret_cast<void *>(address);
 }
 
+void *link_map(void *handle) {
+	(void)handle;
+	lastError = "dlinfo is not available in programs the kernel's loader hosts";
+	return nullptr;
+}
+
 int reverse(const void *address, __dlapi_symbol *info) {
 	struct fpos_module_details details;
 	long module = module_containing(reinterpret_cast<uintptr_t>(address), &details);

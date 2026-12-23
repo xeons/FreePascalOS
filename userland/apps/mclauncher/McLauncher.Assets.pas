@@ -20,7 +20,12 @@
   name to an object with its "hash" (SHA-1) and "size".
   Every asset (sounds, languages, ...) is stored and fetched by its
   SHA-1 (assets/objects/HH/HASH, resources.download.minecraft.net/HH/
-  HASH); one stored under several names is fetched once. Builds on the
+  HASH); one stored under several names is fetched once.
+
+  Old indexes want the assets under their names as well: "virtual":
+  true (the "legacy" index of 1.6 and 1.7.2) in assets/virtual/INDEX/
+  NAME, "map_to_resources": true (pre-1.6) in the game folder's
+  resources/NAME; the game is pointed there (game_assets). Builds on the
   host too (tools/McLauncherTest).
 }
 unit McLauncher.Assets;
@@ -37,9 +42,28 @@ type
   end;
   TAssetObjects = array of TAssetObject;
 
+  TNamedAsset = record
+    Name: string;
+    Hash: string;
+    Size: Int64;
+  end;
+  TNamedAssets = array of TNamedAsset;
+
+  { Where an index wants its assets by name (none, both False). }
+  TAssetLayout = record
+    Virtual: Boolean;
+    MapToResources: Boolean;
+    { Every name with its object, when one of the two is set; names that
+      are not safe relative paths are left out. }
+    Names: TNamedAssets;
+  end;
+
 { The distinct objects of the index in Text; False and why when it is
   not one. }
 function ParseAssetIndex(const Text: string; out Objects: TAssetObjects; out Problem: string): Boolean;
+
+{ The layout of the index in Text (an index ParseAssetIndex took). }
+function ParseAssetLayout(const Text: string; out Layout: TAssetLayout): Boolean;
 
 { Whether Text is a SHA-1 in hexadecimal (40 digits, lower case). }
 function IsSha1Text(const Text: string): Boolean;
@@ -49,7 +73,8 @@ implementation
 uses
   SysUtils,
   Json.Values,
-  Json.Parsing;
+  Json.Parsing,
+  McLauncher.Paths;
 
 function IsSha1Text(const Text: string): Boolean;
 var
@@ -157,6 +182,39 @@ begin
       Objects[Index] := Item;
     end;
     KeepDistinct(Objects);
+    Result := True;
+  finally
+    Document.Free;
+  end;
+end;
+
+function ParseAssetLayout(const Text: string; out Layout: TAssetLayout): Boolean;
+var
+  Document: TJsonValue;
+  Members: TJsonObject;
+  Index: Integer;
+  Item: TNamedAsset;
+begin
+  Layout := Default(TAssetLayout);
+  if not TryParseJson(Text, Document) then
+    Exit(False);
+  try
+    Members := Document.GetObject('objects');
+    if Members = nil then
+      Exit(False);
+    Layout.Virtual := Document.GetBoolean('virtual', False);
+    Layout.MapToResources := Document.GetBoolean('map_to_resources', False);
+    if Layout.Virtual or Layout.MapToResources then
+      for Index := 0 to Members.Count - 1 do
+      begin
+        Item.Name := Members.Keys[Index];
+        Item.Hash := LowerCase(Members.ValueAt[Index].GetString('hash', ''));
+        Item.Size := Members.ValueAt[Index].GetInteger('size', -1);
+        if not IsSha1Text(Item.Hash) or not IsSafeRelativePath(Item.Name) then
+          Continue;
+        SetLength(Layout.Names, Length(Layout.Names) + 1);
+        Layout.Names[High(Layout.Names)] := Item;
+      end;
     Result := True;
   finally
     Document.Free;

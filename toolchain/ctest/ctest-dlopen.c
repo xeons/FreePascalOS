@@ -18,7 +18,10 @@
 
 /* dlopen and dlsym of libctestplugin.so (through mlibc's ld.so). */
 
+#define _GNU_SOURCE
+
 #include <dlfcn.h>
+#include <link.h>
 #include <errno.h>
 #include <pthread.h>
 #include <string.h>
@@ -136,6 +139,12 @@ void test_dlopen(void) {
 		CHECK(*value == 1234, "plugin_value %d", *value);
 	}
 	CHECK(dlsym(plugin, "no_such_symbol") == NULL, "missing symbol");
+	/* dlinfo's link map names the library's file (dyncall's dlGetLibraryPath, LWJGL 3.2). */
+	struct link_map *map = NULL;
+	CHECK(dlinfo(plugin, RTLD_DI_LINKMAP, &map) == 0 && map != NULL, "dlinfo RTLD_DI_LINKMAP");
+	if (map)
+		CHECK(map->l_name && strstr(map->l_name, "libctestplugin.so") != NULL, "dlinfo: the link map names %s",
+		      map->l_name ? map->l_name : "nothing");
 	check_library_data_as_code(plugin);
 	check_library_static_tls(plugin);
 	CHECK(dlclose(plugin) == 0, "dlclose");

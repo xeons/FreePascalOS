@@ -1,0 +1,11 @@
+--- a/jdk/src/solaris/native/sun/management/OperatingSystemImpl.c
++++ b/jdk/src/solaris/native/sun/management/OperatingSystemImpl.c
+@@ -41,7 +41,7 @@
+ #include <sys/proc_info.h>
+ #include <libproc.h>
+ #endif
+-#elif !defined(_AIX)
++#elif !defined(_AIX) && !defined(__freepascalos__)
+ #include <sys/swap.h>
+ #endif
+ #include <sys/resource.h>

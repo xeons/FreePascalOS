@@ -1,0 +1,213 @@
+--- a/hotspot/src/os/linux/vm/os_linux.cpp
++++ b/hotspot/src/os/linux/vm/os_linux.cpp
+@@ -94,9 +94,15 @@
+ # include <semaphore.h>
+ # include <fcntl.h>
+ # include <string.h>
++#ifndef __freepascalos__
+ # include <syscall.h>
++#endif
+ # include <sys/sysinfo.h>
++#ifndef __freepascalos__
+ # include <gnu/libc-version.h>
++#else
++# include <freepascalos/memory-policy.h>
++#endif
+ # include <sys/ipc.h>
+ # include <sys/shm.h>
+ # include <link.h>
+@@ -255,7 +261,7 @@ bool os::have_special_privileges() {
+ }
+ 
+ 
+-#ifndef SYS_gettid
++#if !defined(SYS_gettid) && !defined(__freepascalos__)
+ // i386: 224, ia64: 1105, amd64: 186, sparc 143
+   #ifdef __ia64__
+     #define SYS_gettid 1105
+@@ -288,6 +294,10 @@ static char cpu_arch[] = HOTSPOT_LIB_ARCH;
+ // on NPTL, it returns the same pid for all threads, as required by POSIX.)
+ //
+ pid_t os::Linux::gettid() {
++#ifdef __freepascalos__
++  // The C library's: the kernel's id of the thread.
++  return ::gettid();
++#else
+   int rslt = syscall(SYS_gettid);
+   if (rslt == -1) {
+      // old kernel, no NPTL support
+@@ -295,6 +305,7 @@ pid_t os::Linux::gettid() {
+   } else {
+      return (pid_t)rslt;
+   }
++#endif
+ }
+ 
+ // Returns the amount of swap currently configured, in bytes.
+@@ -585,6 +596,15 @@ void os::Linux::hotspot_sigmask(Thread* thread) {
+ // detecting pthread library
+ 
+ void os::Linux::libpthread_init() {
++#ifdef __freepascalos__
++  // The C library is mlibc; every pthread is a kernel thread of its own
++  // with a stack of the size asked for, as with glibc's NPTL.
++  os::Linux::set_glibc_version("mlibc");
++  os::Linux::set_libpthread_version("NPTL (mlibc)");
++  os::Linux::set_is_NPTL();
++  os::Linux::set_is_floating_stack();
++  return;
++#else
+   // Save glibc and pthread version strings. Note that _CS_GNU_LIBC_VERSION
+   // and _CS_GNU_LIBPTHREAD_VERSION are supported in glibc >= 2.3.2. Use a
+   // generic name for earlier versions.
+@@ -643,6 +663,7 @@ void os::Linux::libpthread_init() {
+   if (os::Linux::is_NPTL() || os::Linux::supports_variable_stack_size()) {
+      os::Linux::set_is_floating_stack();
+   }
++#endif
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////
+@@ -800,7 +821,9 @@ static void *java_start(Thread *thread) {
+   // processors with hyperthreading technology.
+   static int counter = 0;
+   int pid = os::current_process_id();
+-  alloca(((pid ^ counter++) & 7) * 128);
++  void* stack_padding = alloca(((pid ^ counter++) & 7) * 128);
++  // Touched so that the allocation is kept (its result must be used).
++  *(volatile char*)stack_padding = 0;
+ 
+   ThreadLocalStorage::set_thread(thread);
+ 
+@@ -1162,6 +1185,28 @@ void os::Linux::capture_initial_stack(size_t max_size) {
+ 
+   // Maximum stack size is the easy part, get it from RLIMIT_STACK.
+   // If this is "unlimited" then it will be a huge value.
++#ifdef __freepascalos__
++  // The kernel gives the primordial thread a stack of a fixed size, all
++  // of it there from the start; the C library knows where it is.
++  {
++    pthread_attr_t attr;
++    void* stack_low;
++    size_t stack_extent;
++    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
++      int status = pthread_attr_getstack(&attr, &stack_low, &stack_extent);
++      pthread_attr_destroy(&attr);
++      if (status == 0) {
++        size_t usable = align_size_down(stack_extent, page_size());
++        if (max_size > 0) {
++          usable = MIN2(max_size, usable);
++        }
++        _initial_thread_stack_size = align_size_down(usable, page_size());
++        _initial_thread_stack_bottom = (address)stack_low + stack_extent - _initial_thread_stack_size;
++        return;
++      }
++    }
++  }
++#endif
+   struct rlimit rlim;
+   getrlimit(RLIMIT_STACK, &rlim);
+   size_t stack_size = rlim.rlim_cur;
+@@ -1392,6 +1437,11 @@ jlong os::javaTimeMillis() {
+ #endif
+ 
+ void os::Linux::clock_init() {
++#ifdef __freepascalos__
++  // clock_gettime is the C library's, CLOCK_MONOTONIC the kernel's.
++  _clock_gettime = ::clock_gettime;
++  return;
++#else
+   // we do dlopen's in this particular order due to bug in linux
+   // dynamical loader (see 6348968) leading to crash on exit
+   void* handle = dlopen("librt.so.1", RTLD_LAZY);
+@@ -1428,9 +1478,12 @@ void os::Linux::clock_init() {
+   }
+   warning("No monotonic clock was available - timed services may " \
+           "be adversely affected if the time-of-day clock changes");
++#endif
+ }
+ 
+-#ifndef SYS_clock_getres
++#ifdef __freepascalos__
++#define sys_clock_getres(x,y)  ::clock_getres(x, y)
++#elif !defined(SYS_clock_getres)
+ 
+ #if defined(IA32) || defined(AMD64) || defined(AARCH64)
+ #define SYS_clock_getres IA32_ONLY(266)  AMD64_ONLY(229) AARCH64_ONLY(114)
+@@ -1970,6 +2023,12 @@ void * os::dll_load(const char *filename, char *ebuf, int ebuflen)
+   #ifndef EM_RISCV
+   #define EM_RISCV      243               /* RISC-V */
+   #endif
++  #ifndef EM_SPARC32PLUS
++  #define EM_SPARC32PLUS 18               /* Sun's "v8plus" */
++  #endif
++  #ifndef EM_MIPS_RS3_LE
++  #define EM_MIPS_RS3_LE 10               /* MIPS R3000 little-endian */
++  #endif
+   #ifndef EM_LOONGARCH
+   #define EM_LOONGARCH  258               /* LoongArch */
+   #endif
+@@ -2987,7 +3046,13 @@ int os::Linux::sched_getcpu_syscall(void) {
+   unsigned int cpu = 0;
+   int retval = -1;
+ 
+-#if defined(AMD64)
++#if defined(__freepascalos__)
++  // No vsyscall page: the C library's (the kernel's current processor).
++  retval = ::sched_getcpu();
++  if (retval >= 0) {
++    cpu = (unsigned int)retval;
++  }
++#elif defined(AMD64)
+ // Unfortunately we have to bring all these macros here from vsyscall.h
+ // to be able to compile on old linuxes.
+ # define __NR_vgetcpu 2
+@@ -3187,6 +3252,7 @@ bool os::pd_uncommit_memory(char* addr, size_t size) {
+   return res  != (uintptr_t) MAP_FAILED;
+ }
+ 
++#ifndef __freepascalos__
+ static
+ address get_stack_commited_bottom(address bottom, size_t size) {
+   address nbot = bottom;
+@@ -3234,6 +3300,7 @@ address get_stack_commited_bottom(address bottom, size_t size) {
+ 
+   return nbot;
+ }
++#endif
+ 
+ 
+ // Linux uses a growable mapping for the stack, and if the mapping for
+@@ -3263,6 +3330,9 @@ address get_stack_commited_bottom(address bottom, size_t size) {
+ 
+ bool os::pd_create_stack_guard_pages(char* addr, size_t size) {
+ 
++#ifndef __freepascalos__
++  // (FreePascalOS's primordial stack does not grow on demand: it is all
++  // there, nothing to unmap below it.)
+   if (os::is_primordial_thread()) {
+     // As we manually grow stack up to bottom inside create_attached_thread(),
+     // it's likely that os::Linux::initial_thread_stack_bottom is mapped and
+@@ -3283,6 +3353,7 @@ bool os::pd_create_stack_guard_pages(char* addr, size_t size) {
+     }
+   }
+ 
++#endif
+   return os::commit_memory(addr, size, !ExecMem);
+ }
+ 
+@@ -5093,6 +5164,14 @@ void os::init(void) {
+ 
+   clock_tics_per_sec = sysconf(_SC_CLK_TCK);
+ 
++#ifdef __freepascalos__
++  // The code cache is written while executable (call sites patched in
++  // place): the system keeps memory W^X unless the process asks.
++  if (fpos_allow_writable_code() < 0) {
++    warning("the system refused writable code: the JIT compilers cannot run");
++  }
++#endif
++
+   init_random(1234567);
+ 
+   ThreadCritical::initialize();

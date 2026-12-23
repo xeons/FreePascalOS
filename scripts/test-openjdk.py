@@ -39,8 +39,17 @@ with root on the serial console (KVM, 4 processors, 3 GiB) and runs
 
     test-openjdk.py <esp-directory> <system-disk-image> [<jdk-image>]
 
+JAVA_RELEASE=8 (make openjdk8-test) tests the openjdk8 port's JDK
+instead: the checks of tools/OpenJdkTest/java8 (the same ones in Java
+8's language and library, without virtual threads, java.net.http and
+the Java 25 collectors' options, plus the headless AWT through
+ImageIO), java -version reporting 1.8.0, and the C1, C2 and interpreter
+runs as for 25. The release comes from the image's release file when
+JAVA_RELEASE is not given.
+
 The JDK image defaults to the port's stage
-(build/amd64/ports/openjdk/stage/usr/local/lib/jvm/openjdk-25);
+(build/amd64/ports/openjdk/stage/usr/local/lib/jvm/openjdk-25, or
+openjdk8's .../openjdk-8);
 OPENJDK_IMAGE or the third argument give another (a jdk directory of
 images/). BOOT_JDK names the build machine's JDK (javac);
 OPENJDK_TEST_ONLY=NAME,... runs only those checks; OPENJDK_TEST_SHELL
@@ -71,10 +80,23 @@ import time
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(os.path.abspath(esp_directory))
 source_directory = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+java_release = os.environ.get('JAVA_RELEASE', '')
 jdk_image = (sys.argv[3] if len(sys.argv) > 3 else os.environ.get('OPENJDK_IMAGE')) or \
-    os.path.join(build_directory, 'ports', 'openjdk', 'stage', 'usr', 'local', 'lib', 'jvm', 'openjdk-25')
+    (os.path.join(build_directory, 'ports', 'openjdk8', 'stage', 'usr', 'local', 'lib', 'jvm', 'openjdk-8')
+     if java_release == '8' else
+     os.path.join(build_directory, 'ports', 'openjdk', 'stage', 'usr', 'local', 'lib', 'jvm', 'openjdk-25'))
+if not java_release:
+    # The image's release file: JAVA_VERSION="1.8.0_514" or "25.0.5".
+    try:
+        with open(os.path.join(jdk_image, 'release')) as release_file:
+            release_match = re.search(r'JAVA_VERSION="(?:1\.)?(\d+)', release_file.read())
+        java_release = release_match.group(1) if release_match else '25'
+    except OSError:
+        java_release = '25'
+java8 = java_release == '8'
 boot_jdk = os.environ.get('BOOT_JDK') or \
-    os.path.join(build_directory, 'ports', 'openjdk', 'work', 'bootjdk', 'jdk-25.0.5.1+2')
+    (os.path.join(build_directory, 'ports', 'openjdk8', 'work', 'bootjdk', 'jdk8u514-b01') if java8 else
+     os.path.join(build_directory, 'ports', 'openjdk', 'work', 'bootjdk', 'jdk-25.0.5.1+2'))
 package = os.environ.get('OPENJDK_PACKAGE', '')
 if package and not os.path.isfile(package):
     print('OPENJDK TEST FAILED: no package ' + package + ' (make port-openjdk)')
@@ -82,13 +104,14 @@ if package and not os.path.isfile(package):
 compiler = os.path.join(source_directory, 'build', 'toolchain', 'x86_64-freepascalos', 'bin', 'x86_64-freepascalos-gcc')
 
 if not os.path.exists(os.path.join(jdk_image, 'bin', 'java')):
-    print('OPENJDK TEST FAILED: no JDK image at ' + jdk_image + ' (make port-openjdk, or OPENJDK_IMAGE)')
+    print('OPENJDK TEST FAILED: no JDK image at ' + jdk_image + ' (make port-' + ('openjdk8' if java8 else 'openjdk') +
+          ', or OPENJDK_IMAGE)')
     sys.exit(1)
 if not os.path.exists(os.path.join(boot_jdk, 'bin', 'javac')):
     print('OPENJDK TEST FAILED: no build machine JDK at ' + boot_jdk + ' (make port-openjdk unpacks it, or BOOT_JDK)')
     sys.exit(1)
 
-work = os.path.abspath(os.path.join(build_directory, 'openjdk-test'))
+work = os.path.abspath(os.path.join(build_directory, 'openjdk8-test' if java8 else 'openjdk-test'))
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 shutil.copytree(esp_directory, os.path.join(work, 'esp'))
@@ -104,8 +127,13 @@ if package:
     shutil.copy(package, os.path.join(content, os.path.basename(package)))
 else:
     shutil.copytree(jdk_image, os.path.join(content, 'jdk'), symlinks=True)
-subprocess.run([os.path.join(boot_jdk, 'bin', 'javac'), '--release', '25', '-d', checks_directory,
-                os.path.join(source_directory, 'tools', 'OpenJdkTest', 'JdkCheck.java')], check=True)
+if java8:
+    # Temurin 8's javac (no --release option before 9).
+    subprocess.run([os.path.join(boot_jdk, 'bin', 'javac'), '-nowarn', '-d', checks_directory,
+                    os.path.join(source_directory, 'tools', 'OpenJdkTest', 'java8', 'JdkCheck.java')], check=True)
+else:
+    subprocess.run([os.path.join(boot_jdk, 'bin', 'javac'), '--release', '25', '-d', checks_directory,
+                    os.path.join(source_directory, 'tools', 'OpenJdkTest', 'JdkCheck.java')], check=True)
 lwjgl_jar = os.environ.get('LWJGL_JAR', '')
 lwjgl_natives = os.environ.get('LWJGL_NATIVES', '')
 if lwjgl_jar:
@@ -332,7 +360,10 @@ for command in [c for c in os.environ.get('OPENJDK_TEST_SHELL', '').split(';;') 
     print('$ ' + command + '\n' + shell(command.replace('JAVA', java), 300))
 
 version = shell(java + ' -version 2>&1', 120)
-check('java -version', 'OpenJDK' in version and '25.0.5' in version, version)
+if java8:
+    check('java -version', 'OpenJDK' in version and 'version "1.8.0_514"' in version, version)
+else:
+    check('java -version', 'OpenJDK' in version and '25.0.5' in version, version)
 run_check('hello')
 run_check('threads')
 run_check('selector')
@@ -345,6 +376,10 @@ run_check('interfaces')
 run_check('gc', '-XX:+UseSerialGC -Xmx256m')
 run_check('gc', '-XX:+UseParallelGC -Xmx256m')
 run_check('gc', '-XX:+UseG1GC -Xmx256m')
+if java8:
+    # Minecraft 1.12's launcher profile: CMS, and the headless AWT.
+    run_check('gc', '-XX:+UseConcMarkSweepGC -XX:+UseParNewGC -Xmx256m')
+    run_check('awt', '-Djava.awt.headless=true')
 run_check('compile', '-Xint')
 run_check('compile', '-XX:TieredStopAtLevel=1')
 run_check('compile', '-XX:-TieredCompilation')

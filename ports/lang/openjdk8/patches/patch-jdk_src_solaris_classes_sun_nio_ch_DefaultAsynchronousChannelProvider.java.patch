@@ -1,0 +1,11 @@
+--- a/jdk/src/solaris/classes/sun/nio/ch/DefaultAsynchronousChannelProvider.java
++++ b/jdk/src/solaris/classes/sun/nio/ch/DefaultAsynchronousChannelProvider.java
+@@ -64,7 +64,7 @@ public class DefaultAsynchronousChannelProvider {
+             .doPrivileged(new GetPropertyAction("os.name"));
+         if (osname.equals("SunOS"))
+             return createProvider("sun.nio.ch.SolarisAsynchronousChannelProvider");
+-        if (osname.equals("Linux"))
++        if (osname.equals("Linux") || osname.equals("FreePascalOS"))
+             return createProvider("sun.nio.ch.LinuxAsynchronousChannelProvider");
+         if (osname.contains("OS X"))
+             return createProvider("sun.nio.ch.BsdAsynchronousChannelProvider");

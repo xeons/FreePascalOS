@@ -1,0 +1,31 @@
+--- a/common/autoconf/flags.m4
++++ b/common/autoconf/flags.m4
+@@ -417,6 +417,11 @@ AC_DEFUN_ONCE([FLAGS_SETUP_COMPILER_FLAGS_FOR_JDK],
+     FLAGS_CXX_COMPILER_CHECK_ARGUMENTS([[$]$2CXXSTD_CXXFLAG -Werror],
+                                        [], [$2CXXSTD_CXXFLAG=""])
+     $2CXXFLAGS_JDK="${$2CXXFLAGS_JDK} ${$2CXXSTD_CXXFLAG}"
++
++    # C as these sources were written for: C23 (GCC 15's default) makes
++    # "f()" a function of no parameters, and GCC 14 refuses the loops'
++    # tables of function pointers kept as void (*)(void).
++    $2CFLAGS_JDK="${$2CFLAGS_JDK} -std=gnu11 -Wno-incompatible-pointer-types"
+     $2JVM_CFLAGS="${$2JVM_CFLAGS} ${$2CXXSTD_CXXFLAG}"
+     AC_SUBST($2CXXSTD_CXXFLAG)
+   fi
+@@ -632,6 +637,16 @@ AC_DEFUN_ONCE([FLAGS_SETUP_COMPILER_FLAGS_FOR_JDK],
+   OPENJDK_TARGET_OS_UPPERCASE=`$ECHO $OPENJDK_TARGET_OS | $TR 'abcdefghijklmnopqrstuvwxyz' 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'`
+   CCXXFLAGS_JDK="$CCXXFLAGS_JDK -D$OPENJDK_TARGET_OS_UPPERCASE"
+ 
++  # FreePascalOS, built as Linux: the JDK's native code takes its Linux
++  # paths (__linux__), the system offering the interfaces they use; the
++  # few that differ are marked __freepascalos__, which the compiler
++  # defines.
++  case "$OPENJDK_TARGET_AUTOCONF_NAME" in
++    *freepascalos*)
++      CCXXFLAGS_JDK="$CCXXFLAGS_JDK -D__linux__"
++      ;;
++  esac
++
+   # Setup target CPU
+   CCXXFLAGS_JDK="$CCXXFLAGS_JDK -DARCH='\"$OPENJDK_TARGET_CPU_LEGACY\"' -D$OPENJDK_TARGET_CPU_LEGACY"
+ 

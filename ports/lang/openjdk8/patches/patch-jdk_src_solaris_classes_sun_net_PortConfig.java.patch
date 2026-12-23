@@ -1,0 +1,11 @@
+--- a/jdk/src/solaris/classes/sun/net/PortConfig.java
++++ b/jdk/src/solaris/classes/sun/net/PortConfig.java
+@@ -46,7 +46,7 @@ public final class PortConfig {
+                 public Void run() {
+                     System.loadLibrary("net");
+                     String os = System.getProperty("os.name");
+-                    if (os.startsWith("Linux")) {
++                    if (os.startsWith("Linux") || os.equals("FreePascalOS")) {
+                         defaultLower = 32768;
+                         defaultUpper = 61000;
+                     } else if (os.startsWith("SunOS")) {

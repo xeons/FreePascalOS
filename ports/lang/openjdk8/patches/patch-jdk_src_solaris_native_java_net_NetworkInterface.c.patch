@@ -1,0 +1,58 @@
+--- a/jdk/src/solaris/native/java/net/NetworkInterface.c
++++ b/jdk/src/solaris/native/java/net/NetworkInterface.c
+@@ -71,6 +71,10 @@
+ #include "jni_util.h"
+ #include "net_util.h"
+ 
++#if defined(__freepascalos__)
++#include <ifaddrs.h>
++#endif
++
+ #if defined(__linux__)
+     #define _PATH_PROCNET_IFINET6 "/proc/net/if_inet6"
+ #elif defined(__solaris__)
+@@ -1222,7 +1226,43 @@ static netif *enumIPv4Interfaces(JNIEnv *env, int sock, netif *ifs) {
+     return ifs;
+ }
+ 
+-#if defined(AF_INET6)
++#if defined(AF_INET6) && defined(__freepascalos__)
++
++/*
++ * Enumerates and returns all IPv6 interfaces on FreePascalOS: from
++ * getifaddrs (there is no /proc/net/if_inet6).
++ */
++static netif *enumIPv6Interfaces(JNIEnv *env, int sock, netif *ifs) {
++    struct ifaddrs *ifa, *origifa;
++
++    if (getifaddrs(&origifa) != 0) {
++        NET_ThrowByNameWithLastError(env, JNU_JAVANETPKG "SocketException",
++                                     "getifaddrs() failed");
++        return ifs;
++    }
++
++    for (ifa = origifa; ifa != NULL; ifa = ifa->ifa_next) {
++        if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET6)
++            continue;
++
++        ((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_scope_id =
++            getIndex(sock, ifa->ifa_name);
++
++        ifs = addif(env, sock, ifa->ifa_name, ifs, ifa->ifa_addr, NULL,
++                    AF_INET6, ifa->ifa_netmask == NULL ? 128 :
++                    translateIPv6AddressToPrefix((struct sockaddr_in6 *)
++                                                 ifa->ifa_netmask));
++
++        if ((*env)->ExceptionOccurred(env)) {
++            break;
++        }
++    }
++
++    freeifaddrs(origifa);
++    return ifs;
++}
++
++#elif defined(AF_INET6)
+ 
+ /*
+  * Enumerates and returns all IPv6 interfaces on Linux.

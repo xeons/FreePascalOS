@@ -1,0 +1,59 @@
+--- a/jdk/src/solaris/native/java/net/net_util_md.c
++++ b/jdk/src/solaris/native/java/net/net_util_md.c
+@@ -35,7 +35,12 @@
+ #include <dlfcn.h>
+ #include <sys/time.h>
+ 
+-#ifndef _ALLBSD_SOURCE
++#if defined(__freepascalos__)
++/* No glibc <values.h>: MAXINT is INT_MAX; getifaddrs for IPv6. */
++#include <ifaddrs.h>
++#include <limits.h>
++#define MAXINT INT_MAX
++#elif !defined(_ALLBSD_SOURCE)
+ #include <values.h>
+ #else
+ #include <limits.h>
+@@ -55,6 +60,12 @@
+ #ifdef __linux__
+ #include <arpa/inet.h>
+ #include <net/route.h>
++#if defined(__freepascalos__) && !defined(RTF_FLOW)
++/* Linux's IPv6 route flags, for the lines of /proc/net/ipv6_route; the
++   system has no such file (the code finds none and reads no routes). */
++#define RTF_FLOW 0x02000000
++#define RTF_POLICY 0x04000000
++#endif
+ #include <sys/utsname.h>
+ 
+ #ifndef IPV6_FLOWINFO_SEND
+@@ -345,7 +356,28 @@ jint  IPv6_supported()
+      * Linux - check if any interface has an IPv6 address.
+      * Don't need to parse the line - we just need an indication.
+      */
+-#ifdef __linux__
++#if defined(__freepascalos__)
++    /* No /proc: the interfaces' addresses from getifaddrs. */
++    {
++        struct ifaddrs *addresses, *item;
++        int found = 0;
++        if (getifaddrs(&addresses) != 0) {
++            close(fd);
++            return JNI_FALSE;
++        }
++        for (item = addresses; item != NULL; item = item->ifa_next) {
++            if (item->ifa_addr != NULL && item->ifa_addr->sa_family == AF_INET6) {
++                found = 1;
++                break;
++            }
++        }
++        freeifaddrs(addresses);
++        if (!found) {
++            close(fd);
++            return JNI_FALSE;
++        }
++    }
++#elif defined(__linux__)
+     {
+         FILE *fP = fopen("/proc/net/if_inet6", "r");
+         char buf[255];

@@ -145,6 +145,7 @@ struct FreePascalOsSysdepTags :
 	SetHostname,
 	Sysconf,
 	GetEntropy,
+	GetLoadavg,
 	GetRlimit,
 	SetRlimit,
 	GetRusage,

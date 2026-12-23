@@ -1,0 +1,11 @@
+--- a/jdk/src/solaris/classes/sun/print/PrintServiceLookupProvider.java
++++ b/jdk/src/solaris/classes/sun/print/PrintServiceLookupProvider.java
+@@ -156,7 +156,7 @@ public class PrintServiceLookupProvider extends PrintServiceLookup
+     }
+ 
+     static boolean isLinux() {
+-        return (osname.equals("Linux"));
++        return (osname.equals("Linux") || osname.equals("FreePascalOS"));
+     }
+ 
+     static boolean isBSD() {

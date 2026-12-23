@@ -16,7 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* sendfile (generic/file-copies.cpp); mlibc keeps it in the linux option. */
+/* sendfile and sendfile64 (generic/file-copies.cpp); mlibc keeps them in the
+   linux option. */
 
 #ifndef _SYS_SENDFILE_H
 #define _SYS_SENDFILE_H
@@ -29,6 +30,10 @@ extern "C" {
 
 #ifndef __MLIBC_ABI_ONLY
 ssize_t sendfile(int __out_fd, int __in_fd, off_t *__offset, size_t __count);
+#if defined(_LARGEFILE64_SOURCE)
+/* The large file interface's name: off_t is 64 bits wide already. */
+ssize_t sendfile64(int __out_fd, int __in_fd, off64_t *__offset, size_t __count);
+#endif
 #endif /* !__MLIBC_ABI_ONLY */
 
 #ifdef __cplusplus

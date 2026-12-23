@@ -80,7 +80,7 @@ begin
   Problem := '';
   if not FileExists(JavaPath) then
   begin
-    Problem := JavaPath + ' is not there: the openjdk package is needed';
+    Problem := JavaPath + ' is not there';
     Exit(-1);
   end;
   ForceDirectories(GameFolder);

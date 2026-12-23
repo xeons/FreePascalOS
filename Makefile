@@ -212,6 +212,8 @@
 #                   (build/toolchain/<triplet>, sysroot build/sysroot/<arch>)
 #   make openjdk-test  The openjdk port's JDK in the guest (scripts/test-openjdk.py;
 #                   OPENJDK_IMAGE for another image than the port's)
+#   make openjdk8-test  The openjdk8 port's Java 8 in the guest (the same script,
+#                   JAVA_RELEASE=8; OPENJDK8_IMAGE for another image than the port's)
 #   make fs-stress-test  fsstress on every writable format in the guest (AHCI, virtio-blk,
 #                   NVMe), checked after remount, reboot and a crash, then by the host's
 #                   fsck (FS_STRESS_ONLY, FS_STRESS_CONTROLLERS, FS_STRESS_SECONDS, FS_STRESS_SEED)
@@ -979,6 +981,10 @@ lcl-test: esp $(SYSTEM_DISK)
 .PHONY: openjdk-test
 openjdk-test: esp $(SYSTEM_DISK)
 	scripts/test-openjdk.py $(ESP_DIRECTORY) $(SYSTEM_DISK) $(OPENJDK_IMAGE)
+
+.PHONY: openjdk8-test
+openjdk8-test: esp $(SYSTEM_DISK)
+	JAVA_RELEASE=8 scripts/test-openjdk.py $(ESP_DIRECTORY) $(SYSTEM_DISK) $(OPENJDK8_IMAGE)
 
 # fsstress in the guest (scripts/test-fs-stress.py): a scratch disk per
 # format (ext2, ext4 with and without the journal, FAT12/16/32, exFAT,

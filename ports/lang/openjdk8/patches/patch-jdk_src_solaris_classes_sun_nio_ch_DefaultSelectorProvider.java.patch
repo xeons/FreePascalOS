@@ -1,0 +1,12 @@
+--- a/jdk/src/solaris/classes/sun/nio/ch/DefaultSelectorProvider.java
++++ b/jdk/src/solaris/classes/sun/nio/ch/DefaultSelectorProvider.java
+@@ -64,7 +64,8 @@ public class DefaultSelectorProvider {
+             .doPrivileged(new GetPropertyAction("os.name"));
+         if (osname.equals("SunOS"))
+             return createProvider("sun.nio.ch.DevPollSelectorProvider");
+-        if (osname.equals("Linux"))
++        // FreePascalOS has epoll.
++        if (osname.equals("Linux") || osname.equals("FreePascalOS"))
+             return createProvider("sun.nio.ch.EPollSelectorProvider");
+         return new sun.nio.ch.PollSelectorProvider();
+     }

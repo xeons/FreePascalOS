@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+# FreePascalOS port of OpenJDK: the part of Info-ZIP's zip the JDK's
+# build uses (make/common/ZipArchive.gmk, JarArchive.gmk, Bundles.gmk),
+# for build machines without zip: zip [-q] [-r] [-u] [-X] [-0..-9]
+# ARCHIVE PATH... [-i@LIST | -i PATTERN...] [-x PATTERN...], and
+# zip -d ARCHIVE NAME... (delete).
+import fnmatch, os, shutil, sys, tempfile, zipfile
+
+def parse(arguments):
+    flags, positional, include, exclude = set(), [], [], []
+    mode = None
+    for argument in arguments:
+        if argument.startswith('-i@'):
+            with open(argument[3:]) as listing:
+                include += [line.strip() for line in listing if line.strip()]
+            mode = None
+        elif argument in ('-i', '-x'):
+            mode = argument
+        elif argument.startswith('-') and len(argument) > 1 and mode is None:
+            flags.update(argument[1:])
+        elif mode == '-i':
+            include.append(argument)
+        elif mode == '-x':
+            exclude.append(argument)
+        else:
+            positional.append(argument)
+    return flags, positional, include, exclude
+
+def wanted(name, include, exclude):
+    if include and not any(fnmatch.fnmatch(name, p) for p in include):
+        return False
+    return not any(fnmatch.fnmatch(name, p) for p in exclude)
+
+def members(paths, recurse):
+    for path in paths:
+        if os.path.isdir(path) and recurse:
+            for top, directories, files in os.walk(path):
+                directories.sort()
+                for name in sorted(files):
+                    yield os.path.normpath(os.path.join(top, name))
+        elif os.path.isfile(path):
+            yield os.path.normpath(path)
+
+def rewrite(archive, keep):
+    handle, temporary = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(archive)))
+    os.close(handle)
+    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(temporary, 'w') as target:
+        for info in source.infolist():
+            if keep(info.filename):
+                target.writestr(info, source.read(info.filename))
+    shutil.move(temporary, archive)
+
+def main():
+    flags, positional, include, exclude = parse(sys.argv[1:])
+    if not positional:
+        sys.exit('zip: no archive named')
+    archive = positional[0]
+    if 'd' in flags:
+        names = positional[1:]
+        if os.path.exists(archive):
+            rewrite(archive, lambda name: not any(fnmatch.fnmatch(name, p) for p in names))
+        return
+    level = zipfile.ZIP_STORED if '0' in flags else zipfile.ZIP_DEFLATED
+    existing = {}
+    if os.path.exists(archive):
+        with zipfile.ZipFile(archive) as source:
+            existing = {info.filename: info for info in source.infolist()}
+    added = [name for name in members(positional[1:] or ['.'], 'r' in flags) if wanted(name, include, exclude)]
+    if existing:
+        rewrite(archive, lambda name: name not in added)
+    with zipfile.ZipFile(archive, 'a' if os.path.exists(archive) else 'w', level) as target:
+        for name in added:
+            target.write(name, name)
+
+main()

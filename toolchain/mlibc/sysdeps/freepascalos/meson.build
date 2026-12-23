@@ -66,6 +66,8 @@ libc_sources += files(
 	'generic/processor-caches.cpp',
 	'generic/mount-entries.cpp',
 	'generic/glibc-names.cpp',
+	# pthread_getattr_np over pthread_attr_get_np.
+	'generic/thread-attributes.cpp',
 	'generic/extended-attributes.cpp',
 	'generic/iconv.cpp',
 	# The CPU_* helpers of processor sets (generic/affinity.cpp).

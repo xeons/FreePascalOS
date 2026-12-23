@@ -1,0 +1,10 @@
+--- a/jdk/src/share/classes/java/awt/GraphicsEnvironment.java
++++ b/jdk/src/share/classes/java/awt/GraphicsEnvironment.java
+@@ -178,6 +178,7 @@ public abstract class GraphicsEnvironment {
+                             final String display = System.getenv("DISPLAY");
+                             headless = defaultHeadless =
+                                 ("Linux".equals(osName) ||
++                                 "FreePascalOS".equals(osName) ||
+                                  "SunOS".equals(osName) ||
+                                  "FreeBSD".equals(osName) ||
+                                  "NetBSD".equals(osName) ||

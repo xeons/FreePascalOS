@@ -25,7 +25,11 @@
     RefreshToken = TOKEN   the Microsoft account's refresh token, the
                            only secret kept: deleted by Sign Out
     Version = ID           the version last played ('' the latest release)
-    Java = PATH            /usr/local/bin/java unless set
+    Java = PATH            the Java of versions made for Java 9 and
+                           later, when set (McLauncher.Runtimes)
+    Java8, Java25, ... = PATH
+                           the Java of versions made for that release
+                           (else the system's JDKs are looked through)
     MemoryMegabytes = N    the Java heap (2048)
     GameFolder = PATH      $HOME/.minecraft unless set
 }
@@ -36,8 +40,10 @@ unit McLauncher.Settings;
 
 interface
 
+uses
+  McLauncher.Runtimes;
+
 const
-  DefaultJavaPath = '/usr/local/bin/java';
   DefaultMemoryMegabytes = 2048;
 
 type
@@ -45,7 +51,9 @@ type
     ClientId: string;
     RefreshToken: string;
     VersionId: string;
+    { '' unless the user set it. }
     JavaPath: string;
+    JavaOverrides: TJavaOverrides;
     MemoryMegabytes: Integer;
     GameFolder: string;
   end;
@@ -63,18 +71,32 @@ uses
 
 const
   Group = 'MinecraftLauncher/';
+  { The releases a JavaN setting is read for. }
+  NewestOverriddenJava = 40;
 
 function RememberedSettings: TLauncherSettings;
 var
   Store: TSettings;
   Home: string;
+  Major: Integer;
+  Path: string;
 begin
   Store := OpenSettings;
   try
     Result.ClientId := Trim(Store.ReadString(Group + 'ClientId', ''));
     Result.RefreshToken := Store.ReadString(Group + 'RefreshToken', '');
     Result.VersionId := Store.ReadString(Group + 'Version', '');
-    Result.JavaPath := Store.ReadString(Group + 'Java', DefaultJavaPath);
+    Result.JavaPath := Trim(Store.ReadString(Group + 'Java', ''));
+    Result.JavaOverrides := nil;
+    for Major := OldestJavaMajor to NewestOverriddenJava do
+    begin
+      Path := Trim(Store.ReadString(Group + 'Java' + IntToStr(Major), ''));
+      if Path = '' then
+        Continue;
+      SetLength(Result.JavaOverrides, Length(Result.JavaOverrides) + 1);
+      Result.JavaOverrides[High(Result.JavaOverrides)].Major := Major;
+      Result.JavaOverrides[High(Result.JavaOverrides)].JavaPath := Path;
+    end;
     Result.MemoryMegabytes := Store.ReadIntegerWithin(Group + 'MemoryMegabytes', DefaultMemoryMegabytes, 512, 65536);
     Home := CurrentHome;
     if Home = '' then

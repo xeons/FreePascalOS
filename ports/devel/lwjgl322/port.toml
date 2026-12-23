@@ -1,0 +1,94 @@
+# LWJGL 3.2.2's native libraries for Java programs on FreePascalOS, for
+# the games built on LWJGL 3.2 (Minecraft 1.14 to 1.18 list 3.2.1 or
+# 3.2.2, whose natives are the same). The Java side is the program's
+# own; it loads these from -Dorg.lwjgl.librarypath=/usr/local/lib/lwjgl/3.2.2
+# with -Dos.name=Linux. 3.2's core calls C through dyncall (3.3 and later
+# use libffi), so dyncall 1.0 is compiled into liblwjgl.so. OpenGL's
+# functions come from Mesa's libGL.so.1 by name (3.2 has no EGL path for
+# them; LWJGL's glXGetProcAddress lookup finds none and falls back).
+
+[port]
+name = "lwjgl322"
+version = "3.2.2"
+revision = 0
+summary = "LWJGL 3.2.2 natives (dyncall): core, OpenGL, stb, tinyfd"
+description = """
+The native side of LWJGL 3.2.2 for FreePascalOS, in
+/usr/local/lib/lwjgl/3.2.2: liblwjgl.so (memory, dynamic linking and
+dyncall's calls and callbacks), liblwjgl_opengl.so, liblwjgl_stb.so and
+liblwjgl_tinyfd.so, built from LWJGL's own sources, and links to the
+system's GLFW and OpenAL Soft. Games built on LWJGL 3.2 (Minecraft 1.14
+to 1.18) run on Java 8 or later with these.
+"""
+homepage = "https://www.lwjgl.org/"
+license = "BSD-3-Clause"
+license_files = ["LICENSE.md"]
+maintainer = "FreePascalOS ports"
+categories = ["devel", "games"]
+status = "untested"
+architectures = ["x86_64"]
+notes = """
+Built without LWJGL's Ant build by files/build-natives.sh, the compile
+and link of config/linux/build.xml. dyncall (ISC licence,
+modules/lwjgl/core/dyncall_license.txt) is the 1.0 release, whose
+headers LWJGL 3.2.2 carries; its callbacks' thunks are in writable and
+executable pages, which the Java VM's processes may map (HotSpot asks
+for them). Not built: jemalloc (-Dorg.lwjgl.system.allocator=system)
+and the bindings games do not use. The JNI headers are OpenJDK's
+(GPL-2.0 WITH Classpath-exception-2.0), used to compile only.
+"""
+
+[[sources]]
+url = "https://github.com/LWJGL/lwjgl3/archive/refs/tags/3.2.2.tar.gz"
+filename = "lwjgl3-3.2.2.tar.gz"
+sha256 = "e98805dbcab98f09df27848a229d7cb80687d9ce986b43d1f20b0712e1215f6e"
+size = 9055079
+extract_dir = "lwjgl3-3.2.2"
+
+[[sources]]
+url = "https://www.dyncall.org/r1.0/dyncall-1.0.tar.gz"
+filename = "dyncall-1.0.tar.gz"
+sha256 = "d1b6d9753d67dcd4d9ea0708ed4a3018fb5bfc1eca5f37537fba2bc4f90748f2"
+size = 482343
+extract_dir = "dyncall"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/openjdk/jdk25u/jdk-25.0.5.1-ga/src/java.base/share/native/include/jni.h"
+filename = "openjdk-25.0.5.1-jni.h"
+sha256 = "1e03bd83d1662ac00647f7a06c11d32333767ee537803ec1d153e89888414520"
+size = 76300
+
+[[sources]]
+url = "https://raw.githubusercontent.com/openjdk/jdk25u/jdk-25.0.5.1-ga/src/java.base/unix/native/include/jni_md.h"
+filename = "openjdk-25.0.5.1-jni_md.h"
+sha256 = "8232a5a68d36060aaa426fbfdb4537983ecfdfc5fe07a43230005ddd1a4b986a"
+size = 2191
+
+[dependencies]
+run = ["glfw", "openal-soft", "mesa"]
+provides = ["liblwjgl322"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+build = [
+    "rm -rf ${WORK}/jni && mkdir -p ${WORK}/jni",
+    "cp ${WORK}/work/openjdk-25.0.5.1-jni.h ${WORK}/jni/jni.h",
+    "cp ${WORK}/work/openjdk-25.0.5.1-jni_md.h ${WORK}/jni/jni_md.h",
+    "sh ${FILES}/build-natives.sh ${SOURCE} ${WORK}/work/dyncall/dyncall-1.0 ${WORK}/jni ${WORK}/natives",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/lib/lwjgl/3.2.2",
+    "install -m 0755 ${WORK}/natives/liblwjgl.so ${WORK}/natives/liblwjgl_opengl.so ${WORK}/natives/liblwjgl_stb.so ${WORK}/natives/liblwjgl_tinyfd.so ${STAGE}${PREFIX}/lib/lwjgl/3.2.2/",
+    # The names LWJGL's Java side loads (Platform.mapLibraryName).
+    "ln -s ../../libglfw.so.3 ${STAGE}${PREFIX}/lib/lwjgl/3.2.2/libglfw.so",
+    "ln -s ../../libopenal.so.1 ${STAGE}${PREFIX}/lib/lwjgl/3.2.2/libopenal.so",
+]
+
+[install]
+strip = true
+
+[test]
+system = ["test -f /usr/local/lib/lwjgl/3.2.2/liblwjgl.so"]

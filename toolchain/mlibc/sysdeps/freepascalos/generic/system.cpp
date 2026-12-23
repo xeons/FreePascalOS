@@ -180,6 +180,16 @@ int Sysdeps<GetEntropy>::operator()(void *buffer, size_t length) {
 	return error;
 }
 
+// getloadavg: the kernel's load averages over 1, 5 and 15 minutes (kept in
+// hundredths), as sysinfo gives them.
+int Sysdeps<GetLoadavg>::operator()(double *samples) {
+	struct fpos_system_information information;
+	if (int e = fpos::system_information(&information))
+		return e;
+	for (int i = 0; i < 3; i++)
+		samples[i] = (double)information.load_averages[i] / 100.0;
+	return 0;
+}
 
 } // namespace mlibc
 

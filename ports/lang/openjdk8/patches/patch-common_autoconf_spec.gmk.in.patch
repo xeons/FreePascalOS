@@ -1,0 +1,12 @@
+--- a/common/autoconf/spec.gmk.in
++++ b/common/autoconf/spec.gmk.in
+@@ -30,6 +30,9 @@
+ #   (called @OPENJDK_BUILD_AUTOCONF_NAME@ by autoconf)
+ # using 'configure @CONFIGURE_COMMAND_LINE@'
+ 
++# FreePascalOS is built as Linux (platform.m4); this marks what differs.
++FREEPASCALOS_TARGET:=$(if $(findstring freepascalos,@OPENJDK_TARGET_AUTOCONF_NAME@),true)
++
+ # When calling macros, the spaces between arguments are
+ # often semantically important! Sometimes we need to subst
+ # spaces and commas, therefore we need the following macros.

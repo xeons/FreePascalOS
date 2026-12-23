@@ -1,0 +1,11 @@
+--- a/jdk/src/share/classes/sun/font/FontUtilities.java
++++ b/jdk/src/share/classes/sun/font/FontUtilities.java
+@@ -79,7 +79,7 @@ public final class FontUtilities {
+                 String osName = System.getProperty("os.name", "unknownOS");
+                 isSolaris = osName.startsWith("SunOS");
+ 
+-                isLinux = osName.startsWith("Linux");
++                isLinux = osName.startsWith("Linux") || osName.equals("FreePascalOS");
+ 
+                 isMacOSX = osName.contains("OS X"); // TODO: MacOSX
+                 if (isMacOSX) {

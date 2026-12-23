@@ -219,7 +219,7 @@ static void test_interface_requests(void) {
 	close(sock);
 }
 
-/* sysinfo, the extended attribute calls (none kept: ENOTSUP) and
+/* sysinfo and getloadavg, the extended attribute calls (none kept: ENOTSUP) and
    glibc's XSI strerror_r. */
 extern int __xpg_strerror_r(int, char *, size_t);
 
@@ -228,6 +228,10 @@ static void test_system_information(void) {
 	CHECK(sysinfo(&info) == 0 && info.totalram > 0 && info.freeram <= info.totalram && info.mem_unit == 1
 		&& info.procs > 0, "sysinfo: %lu of %lu bytes free, %u processes", info.freeram, info.totalram, info.procs);
 	CHECK(get_nprocs() >= 1 && get_nprocs_conf() >= get_nprocs(), "get_nprocs %d", get_nprocs());
+	double loads[3] = {-1, -1, -1};
+	CHECK(getloadavg(loads, 3) == 3 && loads[0] >= 0 && loads[1] >= 0 && loads[2] >= 0
+		&& loads[0] < 100000 && loads[2] < 100000,
+		"getloadavg %.2f %.2f %.2f", loads[0], loads[1], loads[2]);
 	char value[16];
 	CHECK(getxattr("/", "user.test", value, sizeof(value)) < 0 && errno == ENOTSUP, "getxattr: ENOTSUP");
 	CHECK(getxattr("/no/such/file", "user.test", value, sizeof(value)) < 0 && errno == ENOENT, "getxattr: ENOENT");
