@@ -24,7 +24,20 @@
   devices tree             by connection: the buses and what is on each
   devices resources        by resource: memory, ports, interrupts, buses
   devices show DEVICE      one device in full (an identifier from the list,
-                           such as pci/0000:00:1f.3 or usb/1-3.2)
+                           such as pci/0000:00:1f.3 or usb/1-3.2, the device
+                           manager's number, or 8086:2725 if one device has
+                           it), with why its driver and its links
+  devices problems         only what is not working, with the reasons
+  devices why DEVICE       why this driver; the candidates that lost; or
+                           what it waits for
+  devices info             the device manager's generation and counts
+  devices timeline [DEVICE] the device manager's events of this boot
+  devices events [DEVICE]  the events as they come, for -t SECONDS
+                           (default 10; 0 until ended); "watch" is the same
+                           without an end
+  devices drivers          the kernel's drivers: rules, devices, disabled
+  devices driver NAME      one driver's match rules
+  devices rescan           look behind the hot plug ports again (root)
   devices find TEXT        the devices whose name, identifier, driver or
                            location holds TEXT
   devices report [-o DIR]  the hardware report with the devices, for a bug
@@ -42,8 +55,12 @@
   On the screen --json keeps every identifier: it is this machine's own
   terminal.
 
+  The device manager's part (states, reasons, timeline, events, drivers)
+  comes from /dev/devices; the buses it has no nodes for yet come from
+  the hardware data, as before.
+
   Exit status: 0 done, 1 a device or file not found or not written, 2
-  wrong usage.
+  wrong usage, 3 refused (rescan as a user).
 }
 program devices;
 
@@ -68,7 +85,10 @@ uses
   Devices.Placeholders,
   Devices.Diff,
   Devices.Report,
-  Devices.Contents;
+  Devices.ManagerReader,
+  Devices.ManagerKernel,
+  Devices.Contents,
+  DevicesCommand.Manager;
 
 const
   Usage = 'Usage: devices [COMMAND] [OPTION]...'#10 +
@@ -78,6 +98,15 @@ const
     '  tree                 by connection'#10 +
     '  resources            by resource (memory, I/O ports, interrupts, bus numbers)'#10 +
     '  show DEVICE          one device in full'#10 +
+    '  problems             only what is not working, with the reasons'#10 +
+    '  why DEVICE           why this driver, or what it waits for'#10 +
+    '  info                 the device manager''s generation and counts'#10 +
+    '  timeline [DEVICE]    the device manager''s events of this boot'#10 +
+    '  events [DEVICE]      the events as they come (-t SECONDS, default 10)'#10 +
+    '  watch [DEVICE]       the events as they come, until ended'#10 +
+    '  drivers              the kernel''s drivers'#10 +
+    '  driver NAME          one driver''s match rules'#10 +
+    '  rescan               look behind the hot plug ports again (root)'#10 +
     '  find TEXT            the devices that mention TEXT'#10 +
     '  report               write the hardware report with the devices'#10 +
     '  diff A B             compare two reports (devices.json or a report folder),'#10 +
@@ -89,6 +118,7 @@ const
     '      --all                  the hidden devices too'#10 +
     '      --details              show: the decoded raw data too'#10 +
     '      --from=PATH            read a recording or a devices.json instead of the system'#10 +
+    '  -t, --seconds=SECONDS      events: how long to watch'#10 +
     '  -o, --output=DIRECTORY     report: put the report''s folder in DIRECTORY'#10 +
     '      --include-identifiers  report, --json: keep serial numbers and addresses'#10;
 
@@ -99,6 +129,10 @@ const
   OptionOutput = 5;
   OptionIdentifiers = 6;
   OptionDetails = 7;
+  OptionSeconds = 8;
+
+type
+  PDeviceSource = ^TDeviceSource;
 
 var
   Command: string;
@@ -110,6 +144,7 @@ var
   FromPath: string;
   OutputBase: string;
   IncludeIdentifiers: Boolean;
+  Seconds: Integer;
 
 procedure ReadArguments;
 var
@@ -126,7 +161,9 @@ begin
     CommandOption(#0, 'details', False, OptionDetails),
     CommandOption(#0, 'from', True, OptionFrom),
     CommandOption('o', 'output', True, OptionOutput),
-    CommandOption(#0, 'include-identifiers', False, OptionIdentifiers)], Usage);
+    CommandOption(#0, 'include-identifiers', False, OptionIdentifiers),
+    CommandOption('t', 'seconds', True, OptionSeconds)], Usage);
+  Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
       OptionJson: AsJson := True;
@@ -136,6 +173,9 @@ begin
       OptionFrom: FromPath := Value;
       OptionOutput: OutputBase := Value;
       OptionIdentifiers: IncludeIdentifiers := True;
+      OptionSeconds:
+        if not TryStrToInt(Value, Seconds) or (Seconds < 0) then
+          FailWithUsageHint(Format('''%s'' is not a number of seconds', [Value]));
     end;
   Command := 'list';
   for Index := 0 to CommandLine.OperandCount - 1 do
@@ -147,13 +187,16 @@ begin
 end;
 
 { Reads the tree from Path: a devices.json, a report folder holding
-  one, a recording folder, or the running system for '' and 'now'. }
-function ReadTreeFrom(const Path: string; Tree: TDeviceTree): Boolean;
+  one, a recording folder, or the running system for '' and 'now'. The
+  source stays open in KeptSource when asked for (nil for a JSON file). }
+function ReadTreeFrom(const Path: string; Tree: TDeviceTree; KeptSource: PDeviceSource = nil): Boolean;
 var
   Source: TDeviceSource;
   JsonPath: string;
   Value: TJsonValue;
 begin
+  if KeptSource <> nil then
+    KeptSource^ := nil;
   if (Path = '') or (Path = 'now') then
     Source := OpenDeviceSource
   else
@@ -188,7 +231,10 @@ begin
   try
     Result := Source.ReadTree(Tree);
   finally
-    Source.Free;
+    if KeptSource <> nil then
+      KeptSource^ := Source
+    else
+      Source.Free;
   end;
 end;
 
@@ -274,7 +320,7 @@ var
   Placeholders: TPlaceholders;
   Options: TDeviceJsonOptions;
 begin
-  Node := Tree.Find(Id);
+  Node := ResolveDevice(Tree, Id);
   if Node = nil then
     Fail(1, Format('no device ''%s'' (devices list shows the identifiers)', [Id]));
   if AsJson then
@@ -323,6 +369,7 @@ end;
 procedure RecordNow(const Folder: string);
 var
   Reader: THardwareReader;
+  Manager: TKernelDeviceManagerReader;
   Count: Integer;
 begin
   Reader := TKernelHardwareReader.Create;
@@ -330,6 +377,13 @@ begin
     Count := RecordHardwareData(Reader, Folder);
   finally
     Reader.Free;
+  end;
+  Manager := TKernelDeviceManagerReader.Create(DeviceManagerFile);
+  try
+    if Manager.Opened then
+      Inc(Count, RecordDeviceManager(Manager, Folder));
+  finally
+    Manager.Free;
   end;
   WriteLn(Format('Recorded %d items in %s', [Count, Folder]));
 end;
@@ -356,6 +410,24 @@ begin
   end;
 end;
 
+{ The device named by the operand, or a failure. }
+function OperandDevice(Tree: TDeviceTree): TDeviceNode;
+begin
+  Result := ResolveDevice(Tree, Operands[0]);
+  if Result = nil then
+    Fail(1, Format('no device ''%s'' (devices list shows the identifiers)', [Operands[0]]));
+end;
+
+{ The identifier of the device an optional operand names, '' for all. }
+function OptionalDeviceId(Tree: TDeviceTree): string;
+begin
+  if Operands.Count > 1 then
+    FailWithUsageHint(Format('extra operand ''%s''', [Operands[1]]));
+  if Operands.Count = 0 then
+    Exit('');
+  Result := OperandDevice(Tree).Id;
+end;
+
 procedure NeedOperands(Count: Integer);
 begin
   if Operands.Count < Count then
@@ -367,6 +439,7 @@ end;
 var
   Tree: TDeviceTree;
   Filter: TDeviceFilter;
+  Source: TDeviceSource;
 begin
   ReadArguments;
   if Command = 'record' then
@@ -382,8 +455,11 @@ begin
     Exit;
   end;
   Tree := TDeviceTree.Create;
+  Source := nil;
   try
-    if not ReadTreeFrom(FromPath, Tree) then
+    { The source stays open for what follows the event queue (which
+      fills from its opening) or asks the kernel again. }
+    if not ReadTreeFrom(FromPath, Tree, @Source) then
       Report('few devices could be read: ' + Tree.Problems.Text);
     Filter := CurrentFilter;
     if Command = 'list' then
@@ -418,9 +494,55 @@ begin
       NeedOperands(0);
       WriteReport(Tree);
     end
+    else if Command = 'problems' then
+    begin
+      NeedOperands(0);
+      Filter.ProblemsOnly := True;
+      ShowView(Tree, ViewByConnection, Filter);
+    end
+    else if Command = 'why' then
+    begin
+      NeedOperands(1);
+      ShowWhy(OperandDevice(Tree));
+    end
+    else if Command = 'info' then
+    begin
+      NeedOperands(0);
+      ShowSnapshotInfo(Tree);
+    end
+    else if Command = 'timeline' then
+      ShowTimeline(Tree, OptionalDeviceId(Tree), AsJson)
+    else if (Command = 'events') or (Command = 'watch') then
+    begin
+      if Source = nil then
+        Fail(1, 'events come from the running system, not a file');
+      if Command = 'watch' then
+        Seconds := 0;
+      WatchEvents(Source, Tree, Seconds, OptionalDeviceId(Tree));
+    end
+    else if Command = 'drivers' then
+    begin
+      NeedOperands(0);
+      ShowDrivers(Tree, AsJson);
+    end
+    else if Command = 'driver' then
+    begin
+      NeedOperands(1);
+      if Source = nil then
+        Fail(1, 'a driver''s rules come from the running system or a recording');
+      ShowDriverRules(Source, Operands[0]);
+    end
+    else if Command = 'rescan' then
+    begin
+      NeedOperands(0);
+      if Source = nil then
+        Fail(1, 'rescan asks the running system');
+      RescanBuses(Source);
+    end
     else
       FailWithUsageHint(Format('unknown command ''%s''', [Command]));
   finally
+    Source.Free;
     Tree.Free;
     Operands.Free;
   end;

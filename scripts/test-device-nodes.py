@@ -19,16 +19,18 @@
 Device manager test (docs/architecture/device-nodes.md): boots q35 with
 an AHCI system disk, an e1000, an RTL8139 left to driver.disable=rtl8139
 and an empty hot plug capable PCI Express root port, and checks through
-the serial shell and devquery:
+the serial shell and the devices command:
 
 - the [devices] list in the log names the AHCI and e1000 drivers and
   shows the RTL8139 disabled with its driver named;
-- /dev/devices's tree, the drivers list (rtl8139 disabled), a node's
-  binding (the AHCI class rule won) and resources;
+- devices tree (the RTL8139 [off] with DEVICE-DISABLED/DRIVER-DISABLED
+  and its reason), drivers (rtl8139 disabled), show (the AHCI class rule
+  won; its BARs; the RTL8139's status and code), why, problems, info and
+  timeline;
 - an NVMe drive added to the root port through QEMU's monitor
-  (device_add) is found by devquery rescan, gets a node and the nvme
-  driver, and an open of /dev/devices waiting for events is told: node
-  added, driver bound.
+  (device_add) is found by devices rescan, gets a node and the nvme
+  driver, and devices events, following the event stream, prints the
+  node added and the driver bound.
 
 QEMU's ACPI hot plug of bridges is turned off, so the root port's own
 PCI Express slot is the one the kernel scans.
@@ -170,47 +172,60 @@ checks.append(('and the e1000', re.search(r'\[devices\] \S+ 8086:100E [^\n]*: st
 checks.append(('and the RTL8139 disabled with its driver named',
                re.search(r'\[devices\] \S+ 10EC:8139 [^\n]*: disabled \([^\n]*driver\.disable=rtl8139', log) is not None))
 if shell:
-    text, ok = run('devquery', 'TREE')
-    checks.append(('devquery shows the tree', ok and 'This computer' in text))
-    checks.append(('with the RTL8139 disabled', re.search(r'Ethernet controller: disabled', text) is not None))
-    checks.append(('and the root port started by the bridge driver', 'started, pci-bridge' in text))
-    ahci = re.search(r'(\d+) \S+ SATA controller \(AHCI\): started, ahci', text)
-    text, ok = run('devquery drivers', 'DRIVERS')
-    checks.append(('the drivers list has rtl8139 disabled', ok and re.search(r'rtl8139 \(pci\): .*disabled', text) is not None))
-    checks.append(('and ahci with one device', re.search(r'ahci \(pci\): \d+ rules, 1 devices', text) is not None))
+    text, ok = run('devices tree', 'TREE')
+    checks.append(('devices tree shows the tree', ok and 'This computer' in text))
+    checks.append(('with the RTL8139 disabled, its status code and reason',
+                   re.search(r'\[off\][^\n]*DEVICE-DISABLED/DRIVER-DISABLED: [^\n]*rtl8139', text) is not None))
+    checks.append(('and the root port started by the bridge driver', 'driver pci-bridge' in text))
+    ahci = re.search(r'\[(pci/[0-9a-f:.]+)\] #\d+  driver ahci', text)
+    text, ok = run('devices drivers', 'DRIVERS')
+    checks.append(('the drivers list has rtl8139 disabled',
+                   ok and re.search(r'rtl8139\s+pci\s+\d+ rules\s+\d+ devices\s+disabled', text) is not None))
+    checks.append(('and ahci with one device', re.search(r'ahci\s+pci\s+\d+ rules\s+1 devices', text) is not None))
     if ahci is not None:
-        text, ok = run('devquery show ' + ahci.group(1), 'SHOW')
+        text, ok = run('devices show ' + ahci.group(1), 'SHOW')
         checks.append(('the AHCI node says its class rule won',
-                       ok and 'candidate ahci by pci:c010601 (class): won' in text))
-        checks.append(('and has its registers BAR', re.search(r'BAR 5 memory', text) is not None))
+                       ok and re.search(r'won\s+ahci by pci:c010601 \(class\)', text) is not None))
+        checks.append(('and has its registers BAR', re.search(r'Memory: [^\n]*BAR 5', text) is not None))
     else:
         checks.append(('the AHCI node is in the tree', False))
-    text, ok = run('devquery info', 'INFO')
+    text, ok = run('devices show 10ec:8139', 'SHOWRTL')
+    checks.append(('devices show: the RTL8139 disabled with its reason',
+                   ok and re.search(r'Status:\s+\[off\] Disabled: [^\n]*rtl8139', text) is not None and
+                   'Code:        DEVICE-DISABLED/DRIVER-DISABLED' in text))
+    text, ok = run('devices why 10ec:8139', 'WHY')
+    checks.append(('devices why: its driver is disabled',
+                   ok and 'Its driver is disabled' in text and re.search(r'disabled\s+rtl8139 by', text) is not None))
+    text, ok = run('devices problems', 'PROBLEMS')
+    checks.append(('devices problems lists the RTL8139', ok and 'DEVICE-DISABLED/DRIVER-DISABLED' in text))
+    text, ok = run('devices info', 'INFO')
     generation = re.search(r'generation (\d+)', text)
-    checks.append(('devquery info answers', ok and generation is not None))
+    checks.append(('devices info answers', ok and generation is not None))
+    text, ok = run('devices timeline', 'TIMELINE')
+    checks.append(('devices timeline has the boot\'s bindings', ok and re.search(r'bound ahci', text) is not None))
     text, ok = run('ls /dev | grep -c "^disk[0-9]*$"', 'COUNT')
     disks_before = re.search(r'^(\d+)\s*$', text, re.M)
-    # An open waiting for events, then the drive plugged in and the
+    # The event stream followed, then the drive plugged in and the
     # ports scanned again.
-    type_line('devquery events -t 40 > /tmp/events.log &')
-    collect(2)
+    type_line('devices events -t 40 > /tmp/events.log &')
+    collect(3)
     answer = monitor('device_add nvme,id=hotnvme,bus=hotport,serial=hotplug1,drive=hot')
     checks.append(('QEMU added the NVMe drive', 'Error' not in answer))
     collect(2)
-    text, ok = run('devquery rescan', 'RESCAN', 60)
-    checks.append(('devquery rescan found it', ok and re.search(r'rescanned: [1-9]\d* functions arrived', text) is not None))
-    text, ok = run('devquery', 'AFTER')
+    text, ok = run('devices rescan', 'RESCAN', 60)
+    checks.append(('devices rescan found it', ok and re.search(r'rescanned: [1-9]\d* functions arrived', text) is not None))
+    text, ok = run('devices tree', 'AFTER')
     checks.append(('the NVMe controller has a node with the nvme driver',
-                   re.search(r'NVMe controller: started, nvme', text) is not None))
+                   re.search(r'\[ok\][^\n]*\] #\d+  driver nvme', text) is not None))
     text, ok = run('ls /dev | grep -c "^disk[0-9]*$"', 'COUNT2')
     disks_after = re.search(r'^(\d+)\s*$', text, re.M)
     checks.append(('and its disk is there', disks_before is not None and disks_after is not None and
                    int(disks_after.group(1)) == int(disks_before.group(1)) + 1))
     collect(40)
     text, ok = run('cat /tmp/events.log', 'EVENTS')
-    checks.append(('the waiting open was told a node was added', re.search(r'node \d+ added', text) is not None))
-    checks.append(('and that the nvme driver was bound', re.search(r'node \d+ bound, started, nvme', text) is not None))
-    text, ok = run('devquery info', 'INFO2')
+    checks.append(('devices events was told a node was added', re.search(r'#\d+\s+pci/\S+\s+added', text) is not None))
+    checks.append(('and that the nvme driver was bound', re.search(r'pci/\S+\s+bound nvme, started', text) is not None))
+    text, ok = run('devices info', 'INFO2')
     later = re.search(r'generation (\d+)', text)
     checks.append(('the generation went up', generation is not None and later is not None and
                    int(later.group(1)) > int(generation.group(1))))
