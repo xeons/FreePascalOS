@@ -182,7 +182,8 @@ uses
   Debug.FramebufferConsole,
   SystemVersion,
   Relay.Devices,
-  Relay.TestDevice;
+  Relay.TestDevice,
+  Relay.VirtualUsb;
 
 const
   KernelName = 'FreePascalOS';
@@ -502,6 +503,11 @@ begin
   { Thermal zones, batteries and _CST's idle states, read on a thread of
     their own. }
   StartAcpiPower;
+  { User-mode drivers before the buses: the driver index (dual-mode
+    drivers' modes), the driver service's port and /dev/relays, so a USB
+    interface found at boot can be bound to a relay that waits for its
+    driver. }
+  InitializeUserModeDrivers;
   InitializeIoSystem;
   { The kernel log in a file on the system volume, once the disks have
     it (bootlog=). }
@@ -565,10 +571,10 @@ begin
     journaled ones with a simulated crash that leaves them read-only. }
   if KernelOptionIsSet(OptionFileSystemWriteTests) then
     RunFileSystemWriteTests;
-  { User-mode drivers: the driver service's port, /dev/relays, and the
-    relay test device when asked (driver.test=on). }
-  InitializeUserModeDrivers;
+  { The relay test device when asked (driver.test=on), the virtual USB
+    devices of the user-mode USB drivers' tests (driver.test=usb-virtual). }
   StartRelayTestDeviceIfAsked;
+  StartVirtualUsbDevicesIfAsked;
   { Start-up is done with the boot information (Context): its pages go
     back to the allocator. }
   ReclaimBootData(PBootInformation(Context));

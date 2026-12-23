@@ -68,6 +68,9 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
+  Abi.SystemCalls,
+  Kernel.Clock,
+  Io.EventLatency,
   Drivers.Xhci,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
@@ -131,18 +134,26 @@ begin
     HandleUsbControlReport(Hid^.ControlKeys, Data, Length);
 end;
 
+var
+  { The kernel-mode interrupt to event latency of boot keyboards
+    (Io.EventLatency), from the report to its keys queued. }
+  KeyboardLatencyPath: LongInt = NoLatencyPath;
+
 procedure HandleReport(Device: PUsbDevice; Data: PByte; Length: LongWord; Context: Pointer);
 var
   Hid: PHidInterface;
   Boot: TBootKeyboardReport;
+  Stamp: QWord;
 begin
   Hid := PHidInterface(Context);
   case Hid^.Mode of
     HidModeBootKeyboard:
       if (Length >= BootKeyboardReportSize) and (Hid^.Keyboard <> nil) then
       begin
+        Stamp := ClockNanoseconds div 1000;
         CopyMemory(@Boot[0], Data, BootKeyboardReportSize);
         HandleUsbKeyboardReport(Hid^.Keyboard, Boot);
+        RecordLatency(KeyboardLatencyPath, MicrosecondsSince(Stamp));
       end;
     HidModeBootMouse:
       if Hid^.Pointer <> nil then
@@ -461,6 +472,7 @@ var
 { usbhid's hid_usb_ids: every HID interface. }
 procedure RegisterUsbHidDriver;
 begin
+  KeyboardLatencyPath := FindLatencyPath('usb-keyboard', EventLatencyKernelMode);
   HidMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
   HidMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);

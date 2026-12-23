@@ -65,8 +65,14 @@ uses
   Objects.Manager,
   Processes.Handles,
   Processes.Thread,
+  Memory.KernelHeap,
   Relay.Registry,
+  Relay.Index,
+  Relay.UsbDevices,
   Debug.Output;
+
+type
+  PAbiDriverServiceDriver = ^TAbiDriverServiceDriver;
 
 const
   ServiceThreadPriority = 10;
@@ -144,6 +150,39 @@ begin
 end;
 
 { The service's messages, until none waits. }
+{ A package's manifest, as the driver service read it: into the driver
+  index; a user-mode only driver's description is registered. }
+procedure TakeDriverRegistration(Message: PChannelMessage);
+var
+  Entry: PAbiDriverServiceDriver;
+  Driver: PIndexedDriver;
+  Error: LongInt;
+begin
+  if Message^.Length < SizeOf(TAbiDriverServiceDriver) then
+    Exit;
+  Entry := AllocateKernelMemory(SizeOf(TAbiDriverServiceDriver));
+  if Entry = nil then
+    Exit;
+  CopyMemory(Entry, @Message^.Data[0], SizeOf(TAbiDriverServiceDriver));
+  Driver := AddIndexedDriver(Entry^, Error);
+  if Driver <> nil then
+    RegisterUserModeDriver(Driver)
+  else
+  begin
+    Entry^.Name[DriverNameLength - 1] := #0;
+    DebugBeginMessage;
+    DebugWriteTag('relay');
+    DebugWrite('the driver index refused ');
+    DebugWrite(@Entry^.Name[0]);
+    DebugWrite(' (error ');
+    DebugWriteDecimal(QWord(-Error));
+    DebugWriteLine(')');
+    DebugEndMessage;
+  end;
+  FreeKernelMemory(Entry);
+  WakeAllRelays;
+end;
+
 procedure ReadServiceMessages;
 var
   Message: PChannelMessage;
@@ -173,7 +212,14 @@ begin
       else
         CopyMemory(@Body, @Message^.Data[0], SizeOf(Body));
       if Body.Header.Kind = DriverServiceHostStarted then
-        TakeHostReport(Body);
+        TakeHostReport(Body)
+      else if Body.Header.Kind = DriverServiceRegisterDriver then
+        TakeDriverRegistration(Message)
+      else if Body.Header.Kind = DriverServiceIndexDone then
+      begin
+        MarkIndexComplete;
+        WakeAllRelays;
+      end;
     end;
     FreeMessage(Message);
   until False;

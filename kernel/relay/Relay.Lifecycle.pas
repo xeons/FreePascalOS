@@ -30,10 +30,12 @@
        the same version left one (not to an instance after two that
        failed with one);
     4. StartDevice (PhaseStartDevice): the answer names the class
-       devices; the first must be the test class;
+       devices; the first must be the relay's class (the test class, a
+       keyboard light, a game controller);
     5. SetupStream (PhaseSetupStream) with the ring section and its two
-       events: then PhaseRunning, the opens are told (OpenClient) and
-       waiting requests go.
+       events: then PhaseRunning, the opens are told (OpenClient),
+       waiting requests go, and the class part posts its event reads and
+       applies again what was set (Relay.Classes).
 
   Each step's answer has a deadline; a missed one, a refusal, a wrong
   answer or the host going away is a failure (Relay.Recovery). While
@@ -82,6 +84,7 @@ uses
   Relay.Rings,
   Relay.Requests,
   Relay.Service,
+  Relay.Classes,
   Relay.Trace,
   Debug.Output;
 
@@ -176,6 +179,7 @@ begin
   Add^.RelayId := Relay^.Id;
   Add^.Generation := Relay^.Generation;
   Add^.RestartRecordBytes := RecordBytes;
+  Add^.BusKind := Relay^.BusKind;
   CopyText(@Add^.Identifier[0], @Relay^.Identifier[0], DriverIdentifierLength);
   if RecordBytes > 0 then
   begin
@@ -278,7 +282,7 @@ begin
   end;
   CopyMemory(@Answer, Relay^.ReceiveBuffer, SizeOf(Answer));
   if (Answer.ClassDeviceCount < 1) or (Answer.ClassDeviceCount > DriverMaximumClassDevices) or
-     (Answer.Classes[0] <> DriverClassTest) then
+     (Answer.Classes[0] <> Relay^.ClassKind) then
   begin
     Fail(Relay, FailureStartRefused);
     Exit;
@@ -320,6 +324,7 @@ begin
   DebugEndMessage;
   TellClients(Relay);
   SubmitWaitingRequests(Relay);
+  ClassInstanceRunning(Relay);
 end;
 
 procedure TakeAnswer(Relay: PRelay; const Header: TAbiDriverMessageHeader; Length: LongWord);

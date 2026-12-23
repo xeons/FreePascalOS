@@ -3,8 +3,11 @@
 <!-- summary: DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration -->
 
 Status: **DRAFT. A design under discussion; stage U0 (kernel
-groundwork) is built, see [U0 as built](driver-framework-user-mode-u0.md),
-with the corrections it made to this design. The rest is not decided yet.** This is a part of the
+groundwork) and stage U1 (USB interface grants, the driver index,
+qmk-backlight and gamepad-vendor in user mode) are built, see
+[U0 as built](driver-framework-user-mode-u0.md) and
+[U1 as built](driver-framework-user-mode-u1.md), with the corrections
+they made to this design. The rest is not decided yet.** This is a part of the
 [driver framework](driver-framework.md) design. The main note's "User-mode drivers" section is its summary. The
 other parts are the [class survey](driver-framework-classes.md), the
 [comparison with other systems](driver-framework-comparison.md) and the
@@ -1209,6 +1212,9 @@ Built so far, with the corrections U0 made to this design: see
   latency budget with a measurement.
 - The measurement harness (interrupt to event latency, both modes).
 - `crash-every` tests for both.
+
+Built, with the corrections U1 made to this design: see
+[user-mode drivers: U1 as built](driver-framework-user-mode-u1.md).
 
 **U2. Streams.** Stream pools and isochronous transfers through rings.
 The **USB camera driver** moves (`Drivers.UsbVideo*`, `Drivers.Uvc*`).

@@ -63,6 +63,12 @@ type
   with each interface node it is chosen for. }
 procedure RegisterUsbInterfaceDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
   Probe: TUsbClassProbe);
+{ The same for a driver known only once the system runs (a user-mode
+  driver the driver service registered: Relay.UsbDevices), with
+  Driver's name, matches and BusRoutine (its probe) filled in; offered
+  the interfaces of devices plugged in from then on. False if the
+  device manager refused it (its name taken, the table full). }
+function RegisterLateUsbInterfaceDriver(Driver: PDriverDescription): Boolean;
 { Called from a probe: claims interface Number of the device for the
   driver being offered one. False if there is no such interface or
   another driver has it. }
@@ -143,6 +149,13 @@ procedure RegisterUsbInterfaceDriver(var Driver: TDriverDescription; Name: PChar
 begin
   RegisterBusDriver(Driver, DeviceBusUsb, Name, Matches, DeviceServiceIoSystem, @StartUsbInterface);
   Driver.BusRoutine := Pointer(Probe);
+end;
+
+function RegisterLateUsbInterfaceDriver(Driver: PDriverDescription): Boolean;
+begin
+  Driver^.Bus := DeviceBusUsb;
+  Driver^.StartDevice := @StartUsbInterface;
+  Result := RegisterLateDeviceDriver(Driver);
 end;
 
 procedure WriteEndpoint(const Endpoint: TUsbEndpointInfo);

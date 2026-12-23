@@ -62,6 +62,9 @@ procedure InitializeDeviceManager;
 procedure RegisterDeviceDriver(Driver: PDriverDescription);
 { Fills Driver in as a driver of Bus (the optional routines nil) and
   registers it. }
+{ The same once devices are being bound (the binding lock taken): for
+  drivers registered at run time. True if Driver is registered. }
+function RegisterLateDeviceDriver(Driver: PDriverDescription): Boolean;
 procedure RegisterBusDriver(var Driver: TDriverDescription; Bus: LongWord; Name: PChar; Matches: PDeviceMatch;
   Service: TDeviceService; Start: TStartDeviceRoutine);
 { RegisterBusDriver for a PCI driver. }
@@ -231,6 +234,14 @@ begin
   Driver^.BoundCount := 0;
   Drivers[DriverCount] := Driver;
   Inc(DriverCount);
+end;
+
+function RegisterLateDeviceDriver(Driver: PDriverDescription): Boolean;
+begin
+  AcquireMutex(BindLock);
+  RegisterDeviceDriver(Driver);
+  Result := FindDeviceDriver(Driver^.Name) = Driver;
+  ReleaseMutex(BindLock);
 end;
 
 procedure RegisterBusDriver(var Driver: TDriverDescription; Bus: LongWord; Name: PChar; Matches: PDeviceMatch;

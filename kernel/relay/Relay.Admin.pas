@@ -23,7 +23,10 @@
   tracing on and off, reading the trace ring, ending a host on purpose
   (drivers restart), fault injection (drivers inject) and enabling a
   device marked failed. The worker does the restart and the enabling;
-  these requests only ask.
+  these requests only ask. Also the driver index (ControlRelayListDrivers),
+  a dual-mode driver's mode (ControlRelaySetMode, "NAME:user" or
+  "NAME:kernel" in the command's Rules) and the interrupt to event
+  latencies (ControlRelayLatency, ControlRelayLatencyClear).
 }
 unit Relay.Admin;
 
@@ -44,7 +47,14 @@ uses
   Relay.Types,
   Relay.Options,
   Relay.Registry,
+  Relay.BusRing,
+  Relay.Index,
+  Io.EventLatency,
   Relay.Trace;
+
+type
+  PAbiDriverIndexList = ^TAbiDriverIndexList;
+  PAbiEventLatencyList = ^TAbiEventLatencyList;
 
 function StateOf(Relay: PRelay): LongWord;
 begin
@@ -53,6 +63,8 @@ begin
     PhaseRunning: Result := RelayStateRunning;
     PhaseRestartDelay: Result := RelayStateRecovering;
     PhaseFailed: Result := RelayStateFailed;
+    PhaseRemoved: Result := RelayStateRemoved;
+    PhaseWaitingForDriver: Result := RelayStateWaitingForDriver;
   else
     Result := RelayStateStarting;
   end;
@@ -78,6 +90,40 @@ begin
   CopyText(@Status.DriverName[0], @Relay^.DriverName[0], DriverNameLength);
   CopyText(@Status.DeviceName[0], @Relay^.DeviceName[0], DriverNameLength);
   CopyText(@Status.Rules[0], @Relay^.Rules[0], RelayRulesLength);
+  Status.NodeId := Relay^.NodeId;
+  Status.BusKind := Relay^.BusKind;
+  Status.DualMode := Ord(Relay^.DualMode);
+  if Relay^.BusKind = DriverBusUsbInterface then
+    ReadBusCounters(Relay, Status.Transfers, Status.TransfersFailed, Status.ReportsDropped);
+end;
+
+function ListDrivers(var Request: TIoRequest): LongInt;
+begin
+  if Request.Length < SizeOf(TAbiDriverIndexList) then
+    Exit(ErrorInvalidArgument);
+  ListIndexedDrivers(PAbiDriverIndexList(Request.Buffer)^);
+  Result := ErrorNone;
+end;
+
+function ListLatencies(var Request: TIoRequest): LongInt;
+begin
+  if Request.Length < SizeOf(TAbiEventLatencyList) then
+    Exit(ErrorInvalidArgument);
+  ReadLatencies(PAbiEventLatencyList(Request.Buffer)^);
+  Result := ErrorNone;
+end;
+
+function SetMode(var Request: TIoRequest): LongInt;
+var
+  Command: TAbiRelayCommand;
+begin
+  if Request.Length < SizeOf(TAbiRelayCommand) then
+    Exit(ErrorInvalidArgument);
+  CopyMemory(@Command, Request.Buffer, SizeOf(Command));
+  Command.Rules[RelayRulesLength - 1] := #0;
+  if not SetDriverModeFromText(@Command.Rules[0]) then
+    Exit(ErrorInvalidArgument);
+  Result := ErrorNone;
 end;
 
 function ListRelays(var Request: TIoRequest): LongInt;
@@ -137,6 +183,14 @@ begin
   case Request.ControlCode of
     ControlRelayList: Exit(ListRelays(Request));
     ControlRelayReadTrace: Exit(ReadRelayTrace(Request));
+    ControlRelayListDrivers: Exit(ListDrivers(Request));
+    ControlRelayLatency: Exit(ListLatencies(Request));
+    ControlRelaySetMode: Exit(SetMode(Request));
+    ControlRelayLatencyClear:
+      begin
+        ClearLatencies;
+        Exit(ErrorNone);
+      end;
   end;
   Result := CommandOf(Request, Command, Relay);
   if Result <> ErrorNone then

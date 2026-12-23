@@ -19,7 +19,7 @@
 {
   drivertest: user-mode drivers in a running system (make
   user-mode-driver-test, with driver.test=on): the relay test device
-  (/dev/relaytest) driven by /lib/drivers/relaytest.so in a confined
+  (/dev/relaytest) driven by /lib/drivers/relaytest/relaytest.so in a confined
   /bin/driverhost.
 
     - completion: echo, data written then read, a read held until an

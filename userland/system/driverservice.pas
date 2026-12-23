@@ -33,6 +33,14 @@
   It reaps hosts that ended and logs how; restarting one is the
   relay's decision, which asks for a new host. If the kernel's channel
   breaks it connects again.
+
+  Once connected it builds the driver index: each installed package's
+  manifest (/lib/drivers/NAME/driver.toml, Driver.Manifest) is sent as
+  DriverServiceRegisterDriver, a dual-mode driver's mode as set in
+  /etc/drivers/modes ("NAME user" or "NAME kernel" lines; drivers mode
+  writes it) taking the place of the manifest's first mode, then
+  DriverServiceIndexDone. A manifest it cannot read is logged and
+  left out.
 }
 program driverservice;
 
@@ -40,17 +48,21 @@ program driverservice;
 
 uses
   SysUtils,
+  Classes,
   Abi.SystemCalls,
   Sys.Objects,
   Sys.Processes,
   Sys.Jobs,
-  Util.Logins;
+  Util.Logins,
+  Driver.Manifest;
 
 const
   HostProgram = '/bin/driverhost';
   HostUser = 'driver';
   ReconnectMilliseconds = 500;
   ReapMilliseconds = 1000;
+  PackageFolder = '/lib/drivers/';
+  ModesFile = '/etc/drivers/modes';
 
 type
   THost = record
@@ -77,6 +89,84 @@ begin
       Exit;
     SleepMilliseconds(ReconnectMilliseconds);
   until False;
+end;
+
+{ drivers mode's choice for Name: 'user', 'kernel', or '' (none). }
+function ChosenMode(Modes: TStrings; const Name: string): string;
+var
+  Index: LongInt;
+  Fields: TStringArray;
+begin
+  Result := '';
+  for Index := 0 to Modes.Count - 1 do
+  begin
+    Fields := Trim(Modes[Index]).Split([' ']);
+    if (Length(Fields) = 2) and (Fields[0] = Name) and ((Fields[1] = 'user') or (Fields[1] = 'kernel')) then
+      Result := Fields[1];
+  end;
+end;
+
+procedure RegisterPackage(Channel: Int64; const Folder: string; Modes: TStrings);
+var
+  Manifest: TDriverManifest;
+  Entry: TAbiDriverServiceDriver;
+  Mode: string;
+begin
+  try
+    Manifest := LoadDriverManifest(PackageFolder + Folder + '/driver.toml');
+    if Manifest.Name <> Folder then
+      raise EManifest.Create('its name is not its folder''s');
+    Entry := ManifestToServiceEntry(Manifest);
+  except
+    on Problem: Exception do
+    begin
+      Log(Format('the package %s is left out: %s', [Folder, Problem.Message]));
+      Exit;
+    end;
+  end;
+  Mode := ChosenMode(Modes, Manifest.Name);
+  if (Mode <> '') and ((Entry.Flags and DriverIndexDualMode) <> 0) then
+  begin
+    if Mode = 'user' then
+      Entry.Flags := Entry.Flags or DriverIndexUserMode
+    else
+      Entry.Flags := Entry.Flags and not DriverIndexUserMode;
+  end;
+  if SendMessage(Channel, @Entry, SizeOf(Entry), []) = ErrorNone then
+    Log(Format('indexed %s %s (%d matches)', [Manifest.Name, Manifest.Version, Length(Manifest.Matches)]));
+end;
+
+{ Every installed package into the kernel's driver index. }
+procedure RegisterPackages(Channel: Int64);
+var
+  Found: TSearchRec;
+  Modes: TStringList;
+  Done: TAbiDriverMessageHeader;
+begin
+  Modes := TStringList.Create;
+  try
+    if FileExists(ModesFile) then
+      try
+        Modes.LoadFromFile(ModesFile);
+      except
+        Modes.Clear;
+      end;
+    if FindFirst(PackageFolder + '*', faDirectory, Found) = 0 then
+    begin
+      repeat
+        if (Found.Name <> '.') and (Found.Name <> '..') and ((Found.Attr and faDirectory) <> 0) and
+           FileExists(PackageFolder + Found.Name + '/driver.toml') then
+          RegisterPackage(Channel, Found.Name, Modes);
+      until FindNext(Found) <> 0;
+      FindClose(Found);
+    end;
+  finally
+    Modes.Free;
+  end;
+  Done := Default(TAbiDriverMessageHeader);
+  Done.Size := SizeOf(Done);
+  Done.Kind := DriverServiceIndexDone;
+  SendMessage(Channel, @Done, SizeOf(Done), []);
 end;
 
 procedure Reap;
@@ -217,6 +307,7 @@ begin
   repeat
     Channel := Connect;
     Log('connected to the kernel''s relays');
+    RegisterPackages(Channel);
     Serve(Channel);
     CloseHandle(Channel);
     Log('the kernel closed the channel; connecting again');

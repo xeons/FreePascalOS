@@ -58,8 +58,15 @@ uses
   Io.Manager,
   Relay.Types;
 
-{ The class device's driver; its extension holds the PRelay. }
+{ The class device's driver; its extension holds the PRelay and its
+  incarnation. Name nil: a class device programs do not open (a light,
+  a game controller: their frameworks send the requests). }
 function CreateRelayClassDevice(Relay: PRelay; Name: PChar): PDeviceObject;
+{ Sends a request of the kernel's own (a class part's: Request's
+  Device is the class device, its Status StatusPending, its completion
+  routine or event set) to the driver; StatusPending, or the error it
+  failed with at once (it is not completed then). }
+function SendRelayRequest(Relay: PRelay; var Request: TIoRequest): LongInt;
 
 { The worker's part: moves waiting requests into the ring while there is
   room, sends cancels owed, takes completions. }
@@ -92,15 +99,52 @@ uses
   Processes.Process,
   Processes.Thread,
   Relay.Rings,
+  Relay.Latency,
   Relay.Trace;
 
 const
   SlotBits = 6;
   SlotMask = (1 shl SlotBits) - 1;
 
+var
+  ClassDriver: PDriverObject = nil;
+
+type
+  TClassDeviceExtension = record
+    Relay: PRelay;
+    Incarnation: LongWord;
+  end;
+  PClassDeviceExtension = ^TClassDeviceExtension;
+
 function RelayOfDevice(Device: PDeviceObject): PRelay;
 begin
-  Result := PRelay(PPointer(Device^.Extension)^);
+  Result := PClassDeviceExtension(Device^.Extension)^.Relay;
+end;
+
+{ The class device still belongs to its relay's device (a removed
+  relay's record may drive another device since). }
+function DeviceIsCurrent(Device: PDeviceObject): Boolean;
+var
+  Extension: PClassDeviceExtension;
+begin
+  Extension := PClassDeviceExtension(Device^.Extension);
+  Result := (Extension^.Incarnation = Extension^.Relay^.Incarnation) and
+    (Extension^.Relay^.Phase <> PhaseRemoved);
+end;
+
+{ When the request's class watchdog calls it a hang (0: never: a
+  posted class event read may wait as long as nothing happens). }
+function RequestDeadline(Relay: PRelay; Request: PIoRequest): QWord;
+var
+  Milliseconds: QWord;
+begin
+  if Request^.ControlCode = DriverControlClassEvent then
+    Exit(0);
+  if Relay^.ClassKind = DriverClassTest then
+    Milliseconds := TestClassRequestDeadline
+  else
+    Milliseconds := DeviceClassRequestDeadline;
+  Result := UptimeMilliseconds + ScaledDeadline(Relay, Milliseconds);
 end;
 
 function ProtocolViolation(Relay: PRelay; Detail: LongWord; RequestId: QWord): Boolean;
@@ -204,7 +248,7 @@ begin
     Entry.Flags := DriverEntryReplayed;
   if Request^.OpenFile <> nil then
     Entry.Context := LongWord(PtrUInt(Request^.OpenFile^.Context));
-  Entry.Deadline := UptimeMilliseconds + ScaledDeadline(Relay, TestClassRequestDeadline);
+  Entry.Deadline := RequestDeadline(Relay, Request);
   Entry.Offset := Request^.Offset;
   Entry.Code := Request^.ControlCode;
   Entry.Value := Int64(Request^.ControlArgument);
@@ -279,7 +323,7 @@ begin
   Queued := False;
   Submitted := False;
   PreviousLevel := AcquireSpinLock(Relay^.Lock);
-  Failed := Relay^.Phase = PhaseFailed;
+  Failed := Relay^.Phase in [PhaseFailed, PhaseRemoved];
   if not Failed then
   begin
     Inc(Relay^.RequestCount);
@@ -312,8 +356,15 @@ begin
   Result := StatusPending;
 end;
 
+function SendRelayRequest(Relay: PRelay; var Request: TIoRequest): LongInt;
+begin
+  Result := SendToDriver(Relay, Request);
+end;
+
 function DispatchTransfer(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 begin
+  if not DeviceIsCurrent(Device) then
+    Exit(ErrorNoDevice);
   Result := SendToDriver(RelayOfDevice(Device), Request);
 end;
 
@@ -343,6 +394,8 @@ var
   Information: Int64;
   Statistics: TAbiRelayClassStatistics;
 begin
+  if not DeviceIsCurrent(Device) then
+    Exit(ErrorNoDevice);
   Relay := RelayOfDevice(Device);
   case Request.ControlCode of
     ControlRelayClassGeneration:
@@ -389,6 +442,8 @@ var
   Index: LongInt;
   Peer: TRelayClient;
 begin
+  if not DeviceIsCurrent(Device) then
+    Exit(ErrorNoDevice);
   Relay := RelayOfDevice(Device);
   FillMemory(@Peer, SizeOf(Peer), 0);
   Peer.ProcessId := CurrentProcess^.ProcessId;
@@ -419,6 +474,9 @@ var
   Index: LongInt;
   Context: LongWord;
 begin
+  { A removed relay's opens are gone with it. }
+  if not DeviceIsCurrent(Device) then
+    Exit(ErrorNone);
   Relay := RelayOfDevice(Device);
   Context := LongWord(PtrUInt(Request.OpenFile^.Context));
   PreviousLevel := AcquireSpinLock(Relay^.Lock);
@@ -443,9 +501,15 @@ begin
   Dispatch[IoFunctionRead] := @DispatchTransfer;
   Dispatch[IoFunctionWrite] := @DispatchTransfer;
   Dispatch[IoFunctionControl] := @DispatchControl;
-  Result := CreateDevice(CreateDriver('relay', Dispatch), Name, DeviceKindCharacter, $1B6, SizeOf(Pointer));
+  if ClassDriver = nil then
+    ClassDriver := CreateDriver('relay', Dispatch);
+  Result := CreateDevice(ClassDriver, Name, DeviceKindCharacter, $1B6,
+    SizeOf(TClassDeviceExtension));
   if Result <> nil then
-    PPointer(Result^.Extension)^ := Relay;
+  begin
+    PClassDeviceExtension(Result^.Extension)^.Relay := Relay;
+    PClassDeviceExtension(Result^.Extension)^.Incarnation := Relay^.Incarnation;
+  end;
 end;
 
 procedure SubmitWaitingRequests(Relay: PRelay);
@@ -548,6 +612,12 @@ begin
   Request := Outstanding^.Request;
   if (Request <> nil) and (Outstanding^.Operation = DriverRequestRead) and (Entry.Status = ErrorNone) then
     CopyFromPool(Relay, PoolSlotOffset(Outstanding^.PoolSlot), Request^.Buffer, LongWord(Entry.Value));
+  { A read the driver answered with a device report carries when the
+    report came (the bus completion's stamp): the hop through user mode
+    is measured. }
+  if (Request <> nil) and (Entry.Offset <> 0) and (Entry.Status = ErrorNone) and
+     (Relay^.BusKind = DriverBusUsbInterface) and (Relay^.ClassKind = DriverClassTest) then
+    RecordRelayLatency(Relay, Entry.Offset);
   GivePoolSlot(Relay, Outstanding^.PoolSlot);
   Outstanding^.InUse := False;
   Outstanding^.Request := nil;

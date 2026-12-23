@@ -85,6 +85,16 @@ begin
   Binding := Item.PutObject('binding');
   Binding.PutString('rule', Node.BindingRule);
   Binding.PutString('rank', Node.BindingRank);
+  if Node.DriverMode <> '' then
+  begin
+    Binding.PutString('mode', Node.DriverMode);
+    if Node.DriverMode = 'user' then
+    begin
+      Binding.PutString('relayState', Node.RelayState);
+      Binding.PutInteger('hostProcess', Int64(Node.HostProcessId));
+      Binding.PutInteger('restarts', Node.DriverRestarts);
+    end;
+  end;
   Items := Binding.PutArray('candidates');
   for Index := 0 to High(Node.Candidates) do
   begin
@@ -140,6 +150,10 @@ begin
   begin
     Node.BindingRule := Binding.GetString('rule');
     Node.BindingRank := Binding.GetString('rank');
+    Node.DriverMode := Binding.GetString('mode');
+    Node.RelayState := Binding.GetString('relayState');
+    Node.HostProcessId := QWord(Binding.GetInteger('hostProcess'));
+    Node.DriverRestarts := LongWord(Binding.GetInteger('restarts'));
     Items := Binding.GetArray('candidates');
     if Items <> nil then
     begin

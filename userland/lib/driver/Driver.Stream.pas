@@ -69,6 +69,8 @@ type
       when the relay's index is impossible (never expected). }
     function Take(out Request: TDriverRequest; out BadBuffer: Boolean): TRingTake;
     procedure Complete(const Request: TDriverRequest; Status: LongInt; Value: Int64); override;
+    procedure CompleteWithTime(const Request: TDriverRequest; Status: LongInt; Value: Int64; ReportTime: QWord);
+      override;
     { Completions that waited for room, as far as room allows. }
     procedure Flush;
     { Before waiting: True if the submission ring is still empty. }
@@ -159,6 +161,23 @@ begin
   Entry.Context := Request.Entry.Context;
   Entry.Status := Status;
   Entry.Value := Value;
+  Entry.BufferOffset := Request.Entry.BufferOffset;
+  Entry.BufferLength := Request.Entry.BufferLength;
+  PutOrKeep(Entry);
+end;
+
+procedure TRequestStream.CompleteWithTime(const Request: TDriverRequest; Status: LongInt; Value: Int64;
+  ReportTime: QWord);
+var
+  Entry: TAbiDriverRingEntry;
+begin
+  Entry := Default(TAbiDriverRingEntry);
+  Entry.RequestId := Request.Entry.RequestId;
+  Entry.Operation := Request.Entry.Operation;
+  Entry.Context := Request.Entry.Context;
+  Entry.Status := Status;
+  Entry.Value := Value;
+  Entry.Offset := ReportTime;
   Entry.BufferOffset := Request.Entry.BufferOffset;
   Entry.BufferLength := Request.Entry.BufferLength;
   PutOrKeep(Entry);

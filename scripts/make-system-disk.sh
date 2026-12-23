@@ -114,10 +114,20 @@ if [[ -n "${AUTHORIZED_KEYS:-}" ]]; then
 fi
 cp "$user_build_directory"/bin/* "$staging_directory/bin/"
 cp "$user_build_directory"/lib/*.so "$staging_directory/lib/"
-# User-mode drivers (/lib/drivers), which /bin/driverhost loads.
+# User-mode driver packages (/lib/drivers/<name>/: the library, which
+# /bin/driverhost loads, and its manifest, driver.toml, which the driver
+# service reads into the driver index).
 if [[ -d "$user_build_directory/lib/drivers" ]]; then
     mkdir -p "$staging_directory/lib/drivers"
-    cp "$user_build_directory"/lib/drivers/*.so "$staging_directory/lib/drivers/"
+    for driver_library in "$user_build_directory"/lib/drivers/*.so; do
+        driver_name=$(basename "$driver_library" .so)
+        mkdir -p "$staging_directory/lib/drivers/$driver_name"
+        cp "$driver_library" "$staging_directory/lib/drivers/$driver_name/"
+        if [[ -f "$user_build_directory/lib/drivers/$driver_name.toml" ]]; then
+            cp "$user_build_directory/lib/drivers/$driver_name.toml" \
+                "$staging_directory/lib/drivers/$driver_name/driver.toml"
+        fi
+    done
 fi
 # The C runtime and the C test programs (/usr/lib, /usr/bin), when the
 # C toolchain is built (make c-runtime).

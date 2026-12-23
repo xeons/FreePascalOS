@@ -18,7 +18,7 @@
 
 {
   The relay test device: a device made of kernel memory, driven by the
-  user-mode test driver (/lib/drivers/relaytest.so) through a relay, so
+  user-mode test driver (/lib/drivers/relaytest/relaytest.so) through a relay, so
   that every part of a user-mode driver's life can be tried anywhere
   (make user-mode-driver-test). Made only with the kernel option
   driver.test=on; its class device is /dev/relaytest.
@@ -50,6 +50,7 @@ procedure StartRelayTestDeviceIfAsked;
 implementation
 
 uses
+  Relay.Index,
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
@@ -179,10 +180,9 @@ end;
 
 procedure StartRelayTestDeviceIfAsked;
 var
-  Value: array[0..15] of Char;
   Device: TRelayedDevice;
 begin
-  if not GetKernelOptionValue('driver.test', @Value[0], SizeOf(Value)) or not TextIsEqual(@Value[0], 'on') then
+  if not DriverTestOptionHas('on') then
     Exit;
   FillMemory(@Hardware, SizeOf(Hardware), 0);
   InitializeSpinLock(Hardware.Lock);
@@ -199,7 +199,7 @@ begin
   Device.InterruptSource := @InterruptSourceOf;
   Device.Reset := @ResetDevice;
   Device.ClassControl := @ClassControl;
-  CreateRelay('relaytest', 'relaytest.so', 'relaytest', 'relaytest', Device);
+  CreateRelay('relaytest', 'relaytest', 'relaytest', 'relaytest', Device);
 end;
 
 end.

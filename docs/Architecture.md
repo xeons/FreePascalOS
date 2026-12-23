@@ -1733,6 +1733,15 @@ user-mode drivers stage U0 as built: the driver ABI, request rings, grants and i
 - [Confinement: what is missing](architecture/driver-framework-user-mode-u0.md#confinement-what-is-missing)
 - [Design corrections from U0](architecture/driver-framework-user-mode-u0.md#design-corrections-from-u0)
 
+### [Driver framework: user-mode drivers, U1 as built](architecture/driver-framework-user-mode-u1.md)
+
+user-mode drivers stage U1 as built: USB interface grants with bus rings, the transfer policy, keyboard light and game controller classes through the relay, the driver index from package manifests, dual mode and its switching, qmk-backlight and gamepad-vendor in user mode, the usbtest driver, unplug and crash handling, interrupt to event latency in both modes, tests, what to try on real hardware, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u1.md#what-exists)
+- [Tests and measurements](architecture/driver-framework-user-mode-u1.md#tests-and-measurements)
+  - [On real hardware](architecture/driver-framework-user-mode-u1.md#on-real-hardware)
+- [Design corrections from U1](architecture/driver-framework-user-mode-u1.md#design-corrections-from-u1)
+
 ### [Driver framework: user-mode drivers (DRAFT design)](architecture/driver-framework-user-mode.md)
 
 DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration

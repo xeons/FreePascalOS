@@ -65,7 +65,10 @@
 
 const
   DriverProtocolMajor = 1;
-  DriverProtocolMinor = 0;
+  { 1.1: bus grants for USB interfaces (TAbiDriverAddDevice.BusKind,
+    ControlGrantUsb*, the bus ring), the keyboard light and gamepad
+    classes and their class events, the driver service's driver index. }
+  DriverProtocolMinor = 1;
   DriverProtocolOldestMajor = 1;
 
   DriverNameLength = 32;
@@ -126,7 +129,23 @@ const
 
   { Class devices a driver may publish (TAbiDriverStartAnswer.Classes). }
   DriverClassTest = 1;
+  { A keyboard backlight (Io.KeyboardBacklight): the relay asks the
+    level with DriverControlLightGet and sets it with
+    DriverControlLightSet; the driver publishes the light with a class
+    event (DriverClassEventLightPublished). }
+  DriverClassKeyboardLight = 2;
+  { A game controller (Io.Gamepads): the driver publishes it and its
+    state with class events; rumble and lights come down as writes
+    (DriverControlGamepadRumble, DriverControlGamepadLights). }
+  DriverClassGamepad = 3;
   DriverMaximumClassDevices = 4;
+
+  { TAbiDriverAddDevice.BusKind: what the grant reaches. }
+  { Resources: registers, interrupt lines (ControlGrantDescribe). }
+  DriverBusResources = 0;
+  { One USB interface of a device the kernel's host controller driver
+    drives (ControlGrantUsb*, the bus ring). }
+  DriverBusUsbInterface = 1;
 
   { The most a restart record holds (one message). }
   DriverRestartRecordBytes = 8192;
@@ -162,6 +181,65 @@ const
   DriverEntryReplayed = $0001;
   DriverEntryKnownFlags = $0001;
 
+  { Class requests the relay sends (TAbiDriverRingEntry.Code of a
+    DriverRequestControl, DriverRequestRead or DriverRequestWrite). }
+  { A read of a class event (TAbiDriverClassEvent in the pool): the relay
+    keeps a few posted, without a deadline; the driver completes one
+    when it has something to publish. }
+  DriverControlClassEvent = 1200;
+  { Keyboard light: the level now (the completion's Value, percent). }
+  DriverControlLightGet = 1201;
+  { Keyboard light: set the level (Value, percent). }
+  DriverControlLightSet = 1202;
+  { Gamepad: a write of a TAbiGamepadRumble. }
+  DriverControlGamepadRumble = 1203;
+  { Gamepad: a write of a TAbiGamepadLights. }
+  DriverControlGamepadLights = 1204;
+
+  { TAbiDriverClassEvent.Kind. }
+  DriverClassEventLightPublished = 1;
+  { The light may have lost its level (the device was reset). }
+  DriverClassEventLightLostLevel = 2;
+  DriverClassEventGamepadConnected = 3;
+  DriverClassEventGamepadState = 4;
+  DriverClassEventGamepadDisconnected = 5;
+
+  { --- The bus ring of a USB interface grant ------------------------ }
+
+  { ControlGrantUsbOpenRing gives the host a ring section laid out as a
+    class device's (DriverRingSectionBytes), used the other way round:
+    the host submits transfers, the kernel completes them. The host
+    places each transfer's data in the pool itself (BufferOffset,
+    BufferLength); the kernel checks every range. Operations
+    (TAbiDriverRingEntry.Operation): }
+  { Code: the setup packet, bmRequestType in bits 0-7, bRequest 8-15,
+    wValue 16-31, wIndex 32-47, wLength 48-63; BufferLength must be
+    wLength. }
+  DriverUsbControl = 16;
+  { Code: the endpoint address. One report of the interrupt IN endpoint
+    (the kernel reads it over and over from the first such read on);
+    the completion's Offset is when the report arrived in the kernel,
+    in microseconds since boot. Reports that come while no read waits
+    are kept, a few, the oldest dropped first. }
+  DriverUsbInterruptIn = 17;
+  DriverUsbInterruptOut = 18;
+  DriverUsbBulkIn = 19;
+  DriverUsbBulkOut = 20;
+  { Code: the endpoint address; CLEAR_FEATURE(ENDPOINT_HALT). }
+  DriverUsbClearHalt = 21;
+  { (DriverRequestCancel names a transfer to give up: an interrupt IN
+    read still waiting completes ErrorInterrupted; one being carried
+    out completes as it ends.) }
+  { The deadline in a submission (uptime milliseconds, 0 none): a read
+    still waiting then completes ErrorTimedOut. }
+
+  { TAbiGrantUsbEndpoint.Attributes bits 0-1, as in the descriptor. }
+  GrantUsbEndpointControl = 0;
+  GrantUsbEndpointIsochronous = 1;
+  GrantUsbEndpointBulk = 2;
+  GrantUsbEndpointInterrupt = 3;
+  GrantUsbMaximumEndpoints = 16;
+
   { --- Device grants (CallControlHandleWithData on a grant) ---------- }
 
   { TAbiGrantDescription out. }
@@ -173,6 +251,13 @@ const
     (resources too small to map, or that share a page). }
   ControlGrantReadMemory = 1102;
   ControlGrantWriteMemory = 1103;
+  { A USB interface grant: TAbiGrantUsbDescription out. }
+  ControlGrantUsbDescribe = 1104;
+  { A USB interface grant: TAbiGrantUsbRing out, with three new handles
+    in the caller's table (the ring section, the event the host signals
+    when it submitted, the event the kernel signals when it completed).
+    Once per grant. }
+  ControlGrantUsbOpenRing = 1105;
 
   { TAbiGrantResource.Kind. }
   GrantResourceMemory = 1;
@@ -200,6 +285,27 @@ const
   DriverServiceHostStarted = 2;
   { Service to kernel, first: who it is (the service's protocol). }
   DriverServiceHello = 3;
+  { Service to kernel: one user-mode driver of the driver index
+    (TAbiDriverServiceDriver), from its package's manifest. }
+  DriverServiceRegisterDriver = 4;
+  { Service to kernel: every driver of the index was sent. Nodes that
+    wait for a user-mode driver not in it stop waiting. }
+  DriverServiceIndexDone = 5;
+
+  { TAbiDriverServiceDriver.Flags. }
+  { mode lists "kernel" too: the kernel's driver of the same name is its
+    kernel-mode build. }
+  DriverIndexDualMode = $0001;
+  { The mode chosen is user mode (else kernel mode, for a dual-mode
+    driver). }
+  DriverIndexUserMode = $0002;
+  { A test driver: used only with driver.test=usb. }
+  DriverIndexTest = $0004;
+  DriverIndexKnownFlags = $0007;
+  DriverIndexMaximumMatches = 16;
+  DriverPropertyLength = 32;
+  { A field of TAbiDriverMatch left out. }
+  DriverMatchAny = $FFFFFFFF;
 
   { --- /dev/relays (root only) --------------------------------------- }
 
@@ -216,6 +322,15 @@ const
   ControlRelayInject = 1144;
   { A device marked failed is tried again. }
   ControlRelayEnable = 1145;
+  { TAbiRelayCommand with Rules "NAME:user" or "NAME:kernel": the mode
+    of a dual-mode driver from now on (devices bound from then on). }
+  ControlRelaySetMode = 1146;
+  { TAbiEventLatencyList out: interrupt to event latency, every path. }
+  ControlRelayLatency = 1147;
+  { Forgets the latency samples. }
+  ControlRelayLatencyClear = 1148;
+  { TAbiDriverIndexList out: the user-mode drivers the kernel knows. }
+  ControlRelayListDrivers = 1149;
 
   RelayMaximumListed = 16;
   RelayTraceReadEntries = 64;
@@ -227,6 +342,19 @@ const
   RelayStateRunning = 3;
   RelayStateRecovering = 4;
   RelayStateFailed = 5;
+  { Its device went away. }
+  RelayStateRemoved = 6;
+  { Waiting for the driver service to register its driver. }
+  RelayStateWaitingForDriver = 7;
+
+  { TAbiRelayStatus.BusKind is DriverBus*. }
+
+  EventLatencyMaximumPaths = 8;
+  EventLatencyNameLength = 32;
+  { TAbiEventLatency.Mode. }
+  EventLatencyKernelMode = 1;
+  EventLatencyUserMode = 2;
+  DriverIndexMaximumListed = 16;
 
   { TAbiRelayTraceEntry.Kind. }
   RelayTraceControlSent = 1;
@@ -329,7 +457,8 @@ type
     { How many times the device's driver was restarted. }
     Generation: LongWord;
     RestartRecordBytes: LongWord;
-    Reserved: LongWord;
+    { DriverBus* (1.1; 0 before). }
+    BusKind: LongWord;
     Identifier: array[0..DriverIdentifierLength - 1] of Char;
   end;
 
@@ -517,6 +646,16 @@ type
     DriverName: array[0..DriverNameLength - 1] of Char;
     DeviceName: array[0..DriverNameLength - 1] of Char;
     Rules: array[0..RelayRulesLength - 1] of Char;
+    { 1.1: the device node it drives (0: none, the test device), its bus
+      kind (DriverBus*), 1 if its driver is the user-mode build of a
+      dual-mode driver. }
+    NodeId: QWord;
+    BusKind: LongWord;
+    DualMode: LongWord;
+    { The bus ring's transfers (USB). }
+    Transfers: QWord;
+    TransfersFailed: QWord;
+    ReportsDropped: QWord;
   end;
 
   TAbiRelayList = record
@@ -567,3 +706,147 @@ type
     Replayed: QWord;
     Restarts: QWord;
   end;
+
+  { A class event (DriverControlClassEvent), in the pool. }
+  TAbiDriverClassEvent = record
+    Size: LongWord;
+    { DriverClassEvent*. }
+    Kind: LongWord;
+    { The kernel's time of the report the event comes from (the bus
+      completion's Offset, microseconds since boot); 0 if none. }
+    ReportTime: QWord;
+    { Light: its level now. }
+    Percent: LongWord;
+    Reserved: LongWord;
+    { Light: its name. }
+    Name: array[0..63] of Char;
+    { Gamepad: what it is (Connected), its state (Connected, State). }
+    Gamepad: TAbiGamepadDescription;
+    State: TAbiGamepadState;
+  end;
+  PAbiDriverClassEvent = ^TAbiDriverClassEvent;
+
+  TAbiGrantUsbEndpoint = record
+    { 80h set for IN. }
+    Address: Byte;
+    Attributes: Byte;
+    MaximumPacket: Word;
+    Interval: Byte;
+    Reserved: array[0..2] of Byte;
+  end;
+
+  TAbiGrantUsbDescription = record
+    Size: LongWord;
+    { Drivers.UsbTopology's speed. }
+    Speed: LongWord;
+    Vendor: Word;
+    Product: Word;
+    Release: Word;
+    DeviceClass: Byte;
+    DeviceSubclass: Byte;
+    DeviceProtocol: Byte;
+    InterfaceNumber: Byte;
+    InterfaceClass: Byte;
+    InterfaceSubclass: Byte;
+    InterfaceProtocol: Byte;
+    EndpointCount: Byte;
+    { The report descriptor's length (0: no HID descriptor). }
+    HidReportLength: Word;
+    Endpoints: array[0..GrantUsbMaximumEndpoints - 1] of TAbiGrantUsbEndpoint;
+    Location: array[0..31] of Char;
+  end;
+
+  TAbiGrantUsbRing = record
+    Size: LongWord;
+    SectionBytes: LongWord;
+    EntryCount: LongWord;
+    Reserved: LongWord;
+    Section: Int64;
+    { Signaled by the host after submitting (when the kernel said it
+      sleeps). }
+    SubmitEvent: Int64;
+    { Signaled by the kernel after completing (when the host said it
+      sleeps). }
+    CompleteEvent: Int64;
+  end;
+
+  { One [[match]] table of a manifest: every field named must hold
+    (DriverMatchAny leaves one out). }
+  TAbiDriverMatch = record
+    { DeviceBus* (USB only at 1.1). }
+    Bus: LongWord;
+    Vendor: LongWord;
+    Product: LongWord;
+    ReleaseLow: LongWord;
+    ReleaseHigh: LongWord;
+    DeviceClass: LongWord;
+    DeviceSubclass: LongWord;
+    DeviceProtocol: LongWord;
+    InterfaceClass: LongWord;
+    InterfaceSubclass: LongWord;
+    InterfaceProtocol: LongWord;
+    InterfaceNumber: LongWord;
+    { DeviceRank*, 0 from the fields. }
+    Rank: LongWord;
+    Reserved: LongWord;
+    { property.NAME = VALUE (empty: none): the node's property NAME must
+      read VALUE. }
+    PropertyName: array[0..DriverPropertyLength - 1] of Char;
+    PropertyValue: array[0..DriverPropertyLength - 1] of Char;
+  end;
+
+  TAbiDriverServiceDriver = record
+    Header: TAbiDriverMessageHeader;
+    { DriverIndex*. }
+    Flags: LongWord;
+    MatchCount: LongWord;
+    MemoryLimit: QWord;
+    Name: array[0..DriverNameLength - 1] of Char;
+    Version: array[0..DriverVersionLength - 1] of Char;
+    { Classes it publishes (DriverClass*), 0 ended. }
+    Publishes: array[0..DriverMaximumClassDevices - 1] of LongWord;
+    Matches: array[0..DriverIndexMaximumMatches - 1] of TAbiDriverMatch;
+  end;
+
+  TAbiDriverIndexEntry = record
+    Flags: LongWord;
+    MatchCount: LongWord;
+    BoundCount: LongWord;
+    { 1 once the driver service registered it (its package is installed). }
+    Installed: LongWord;
+    Name: array[0..DriverNameLength - 1] of Char;
+    Version: array[0..DriverVersionLength - 1] of Char;
+  end;
+
+  TAbiDriverIndexList = record
+    Count: LongWord;
+    { 1 once the driver service said the index was all sent. }
+    Complete: LongWord;
+    Drivers: array[0..DriverIndexMaximumListed - 1] of TAbiDriverIndexEntry;
+  end;
+
+  TAbiEventLatency = record
+    Name: array[0..EventLatencyNameLength - 1] of Char;
+    { EventLatency*Mode. }
+    Mode: LongWord;
+    Reserved: LongWord;
+    { Samples taken (all), and those the percentiles are of (the last
+      ones kept). }
+    Count: QWord;
+    Kept: LongWord;
+    { Microseconds. }
+    Minimum: LongWord;
+    Median: LongWord;
+    Percentile99: LongWord;
+    Percentile999: LongWord;
+    Maximum: LongWord;
+    Mean: LongWord;
+    Reserved2: LongWord;
+  end;
+
+  TAbiEventLatencyList = record
+    Count: LongWord;
+    Reserved: LongWord;
+    Paths: array[0..EventLatencyMaximumPaths - 1] of TAbiEventLatency;
+  end;
+

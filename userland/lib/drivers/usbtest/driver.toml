@@ -1,0 +1,21 @@
+# The USB test driver: QEMU's USB keyboard (usb-kbd), its boot keyboard
+# interface, driven from user mode (make usb-user-mode-driver-test).
+# A test driver: the index takes it only with driver.test=usb.
+name = "usbtest"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+mode = ["user"]
+protocol = "1"
+memory-limit = "16M"
+test = true
+
+[[match]]
+bus = "usb"
+id = ["usb:v0627p0001"]
+class = "03/01/01"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["test"]
