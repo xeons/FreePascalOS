@@ -412,7 +412,7 @@ begin
   Inc(NetworkInterface^.Neighbors.FilterUpdates);
   NetworkInterface^.Neighbors.FilterAddresses := Count;
   NetworkInterface^.Neighbors.FilterAllMulticast := Ord(AllMulticast);
-  Adapter^.Routines.SetMulticastFilter(Adapter^.Context, @Addresses[0], Count, AllMulticast);
+  AdapterSetMulticastFilter(Adapter, @Addresses[0], Count, AllMulticast);
 end;
 
 procedure JoinSolicitedNodeGroup(NetworkInterface: PNetworkInterface; constref Address: TIpv6Address);

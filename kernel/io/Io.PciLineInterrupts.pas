@@ -47,10 +47,18 @@ uses
   it. False if the device has no line, the line is not in the routing
   tables (or there are none), or it cannot be connected. }
 function ConnectPciLineInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ Handler with Context off Device's line (its INTx disabled at the
+  device first); returns once a handler still running has finished.
+  False if it was not connected there. Passive level. }
+function DisconnectPciLineInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ Whichever of the two Device's driver connected Handler by (MSI-X,
+  MSI or its line; Io.PciMessageInterrupts' ConnectPciInterrupt). }
+function DisconnectPciInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
 
 implementation
 
 uses
+  Io.PciMessageInterrupts,
   Firmware.AcpiPciRouting,
   Firmware.DeviceTreeInterrupts,
   Firmware.DeviceTreePci,
@@ -146,16 +154,16 @@ begin
   DebugEndMessage;
 end;
 
-function ConnectPciLineInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ The interrupt Device's line arrives as. }
+function LineOf(Device: PPciDevice; out Pin: Byte; out Gsi: LongWord; out LevelTriggered, ActiveLow: Boolean): Boolean;
 var
-  Pin: Byte;
   Route: PPciRoute;
-  Gsi: LongWord;
-  LevelTriggered: Boolean;
-  ActiveLow: Boolean;
   Gic: TGicInterrupt;
 begin
   Result := False;
+  Gsi := 0;
+  LevelTriggered := False;
+  ActiveLow := False;
   Pin := PciRead8(Device, PciConfigurationInterruptPin);
   if (Pin < 1) or (Pin > 4) then
     Exit;
@@ -175,6 +183,38 @@ begin
     ActiveLow := Gic.ActiveLow;
   end
   else
+    Exit;
+  Result := True;
+end;
+
+function DisconnectPciLineInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  Pin: Byte;
+  Gsi: LongWord;
+  LevelTriggered: Boolean;
+  ActiveLow: Boolean;
+begin
+  PciWrite16(Device, PciConfigurationCommand,
+    PciRead16(Device, PciConfigurationCommand) or PciCommandInterruptDisable);
+  Result := LineOf(Device, Pin, Gsi, LevelTriggered, ActiveLow) and DisconnectGlobalInterrupt(Gsi, Handler, Context);
+end;
+
+function DisconnectPciInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+begin
+  Result := DisconnectPciMessageInterrupt(Device, Handler, Context);
+  if not Result then
+    Result := DisconnectPciLineInterrupt(Device, Handler, Context);
+end;
+
+function ConnectPciLineInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  Pin: Byte;
+  Gsi: LongWord;
+  LevelTriggered: Boolean;
+  ActiveLow: Boolean;
+begin
+  Result := False;
+  if not LineOf(Device, Pin, Gsi, LevelTriggered, ActiveLow) then
     Exit;
   if not ConnectOwnedGlobalInterrupt(Gsi, LevelTriggered, ActiveLow, Handler, Context,
     PciInterruptOwner(Device^.Segment, (LongWord(Device^.Bus) shl 8) or (LongWord(Device^.Device) shl 3) or

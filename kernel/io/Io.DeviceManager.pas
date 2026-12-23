@@ -115,6 +115,23 @@ procedure BindClaimedDeviceNode(Node: PDeviceNode; Driver: PDriverDescription; R
 
 { The chosen driver of Node (bound or not), nil if none. }
 function ChosenDriverOf(Node: PDeviceNode): PDriverDescription;
+
+{ For Io.DeviceStopping (stop and start, migration phase 3). }
+{ Node's driver was stopped and removed: the node keeps no driver and
+  goes to State with StatusCode and Reason (Unbound, or Found to be
+  bound again). }
+procedure ForgetNodeDriver(Node: PDeviceNode; State, StatusCode: LongWord; Reason: PChar);
+{ Node's candidates are matched again (an administrator's choice,
+  Node^.ChosenDriver, ranked first) and it is Found: the next
+  BindDevices starts it. False if Node^.ChosenDriver is set but does
+  not match the node. }
+function PrepareNodeForBinding(Node: PDeviceNode): Boolean;
+{ Node (stopped, its driver's state kept) is started again by the same
+  driver: its StartDevice finds DriverContext as it left it. }
+function RestartStoppedNode(Node: PDeviceNode): Boolean;
+{ Hook for Io.DeviceStopping: run before a driver's start, on the
+  starting thread (unfencing a node it fenced). }
+procedure SetBeforeStartHook(Hook: TNodeRoutine);
 { True if one of Node's memory resources holds Address. }
 function NodeHoldsAddress(Node: PDeviceNode; Address: QWord): Boolean;
 
@@ -156,6 +173,8 @@ type
   PStartPlan = ^TStartPlan;
 
 var
+  BeforeStartHook: TNodeRoutine;
+  StartSequenceCounter: QWord;
   BindLock: TMutex;
   Drivers: array[0..MaximumDeviceDrivers - 1] of PDriverDescription;
   DriverCount: LongInt;
@@ -344,6 +363,11 @@ begin
     Node^.Candidates[Node^.CandidateCount] := Candidate;
     Inc(Node^.CandidateCount);
   end;
+  { An administrator's choice beats every rule (the design's ranks). }
+  if Node^.ChosenDriver <> nil then
+    for Index := 0 to Node^.CandidateCount - 1 do
+      if Drivers[Node^.Candidates[Index].DriverIndex] = Node^.ChosenDriver then
+        Node^.Candidates[Index].Rank := DeviceRankUserChoice;
   OrderCandidates(Node^.Candidates, Node^.CandidateCount);
   for Index := 0 to Node^.CandidateCount - 1 do
     if Node^.Candidates[Index].Disabled then
@@ -699,13 +723,31 @@ begin
     end;
 end;
 
+{ The driver's StartDevice as the node's ledger owner (a node bound
+  again after its driver's removal is no longer removed). }
+function RunDriverStart(Node: PDeviceNode; Driver: PDriverDescription): TDeviceStartStatus;
+var
+  PreviousOwner: LongWord;
+begin
+  Inc(StartSequenceCounter);
+  Node^.StartSequence := StartSequenceCounter;
+  ClearLedgerOwnerRemoved(LongWord(Node^.Id));
+  if Assigned(BeforeStartHook) then
+    BeforeStartHook(Node);
+  { What the start takes is the node's (Io.ResourceLedger). }
+  if Driver^.Checked then
+    MarkLedgerNodeChecked(LongWord(Node^.Id));
+  PreviousOwner := EnterLedgerOwner(LongWord(Node^.Id));
+  Result := Driver^.StartDevice(Node);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
 { Runs the chosen driver's start (the bind lock held, no tree lock). A
   node its driver declined goes back to found with the next candidate
   chosen, for the next round of the plan (that driver may need another
   service). }
 procedure StartNode(Node: PDeviceNode);
 var
-  PreviousOwner: LongWord;
   Chosen: LongInt;
   Driver: PDriverDescription;
   Status: TDeviceStartStatus;
@@ -723,12 +765,7 @@ begin
   Node^.PendingReason[0] := #0;
   UnlockDeviceTree;
   SetDeviceNodeState(Node, DeviceStateStarting, DeviceStatusNone, nil, 0);
-  { What the start takes is the node's (Io.ResourceLedger). }
-  if Driver^.Checked then
-    MarkLedgerNodeChecked(LongWord(Node^.Id));
-  PreviousOwner := EnterLedgerOwner(LongWord(Node^.Id));
-  Status := Driver^.StartDevice(Node);
-  LeaveLedgerOwner(PreviousOwner);
+  Status := RunDriverStart(Node, Driver);
   case Status of
     DeviceStartOk:
       begin
@@ -896,6 +933,84 @@ begin
   ReleaseMutex(BindLock);
 end;
 
+{ --- Stop and start (Io.DeviceStopping) ------------------------------------- }
+
+procedure SetBeforeStartHook(Hook: TNodeRoutine);
+begin
+  BeforeStartHook := Hook;
+end;
+
+procedure ForgetNodeDriver(Node: PDeviceNode; State, StatusCode: LongWord; Reason: PChar);
+var
+  Driver: PDriverDescription;
+begin
+  AcquireMutex(BindLock);
+  LockDeviceTree;
+  Driver := Node^.Driver;
+  if (Driver <> nil) and (Driver^.BoundCount > 0) then
+    Dec(Driver^.BoundCount);
+  Node^.Driver := nil;
+  Node^.Match := nil;
+  Node^.DriverContext := nil;
+  Node^.PendingReason[0] := #0;
+  UnlockDeviceTree;
+  SetDeviceNodeState(Node, State, StatusCode, Reason, DeviceEventDriverUnbound);
+  ReleaseMutex(BindLock);
+end;
+
+function PrepareNodeForBinding(Node: PDeviceNode): Boolean;
+var
+  Index: LongInt;
+  Found: Boolean;
+  Reason: array[0..DeviceStatusTextLength - 1] of Char;
+begin
+  AcquireMutex(BindLock);
+  FindCandidates(Node);
+  Found := Node^.ChosenDriver = nil;
+  for Index := 0 to Node^.CandidateCount - 1 do
+    if Drivers[Node^.Candidates[Index].DriverIndex] = Node^.ChosenDriver then
+      Found := True;
+  Result := Found;
+  if not Found then
+    { Not a driver of this device: the node stays as it is. }
+  else if Node^.CandidateCount = 0 then
+    SetDeviceNodeState(Node, DeviceStateNoDriver, DeviceStatusNoDriverMatch, 'no driver matches its identifiers', 0)
+  else if ChosenIndex(Node) < 0 then
+  begin
+    SayDisabled(Node, @Reason[0], SizeOf(Reason));
+    SetDeviceNodeState(Node, DeviceStateDisabled, DeviceStatusDisabledDriver, @Reason[0], 0);
+  end
+  else
+    SetDeviceNodeState(Node, DeviceStateFound, DeviceStatusNone, nil, 0);
+  ReleaseMutex(BindLock);
+end;
+
+function RestartStoppedNode(Node: PDeviceNode): Boolean;
+var
+  Driver: PDriverDescription;
+  Status: TDeviceStartStatus;
+begin
+  AcquireMutex(BindLock);
+  Driver := Node^.Driver;
+  Result := False;
+  if (Driver <> nil) and (Node^.State = DeviceStateStopped) then
+  begin
+    SetDeviceNodeState(Node, DeviceStateStarting, DeviceStatusNone, nil, 0);
+    Status := RunDriverStart(Node, Driver);
+    Result := Status = DeviceStartOk;
+    if Result then
+      SetDeviceNodeState(Node, DeviceStateStarted, DeviceStatusNone, nil, DeviceEventDriverBound)
+    else
+    begin
+      if Node^.PendingReason[0] = #0 then
+        SetNodeReason(Node, 'the driver could not start it again');
+      SetDeviceNodeState(Node, DeviceStateFailed, DeviceStatusStartFailedDriver, @Node^.PendingReason[0],
+        DeviceEventStartFailed);
+    end;
+  end;
+  ReleaseMutex(BindLock);
+end;
+
 { --- The list in the log ----------------------------------------------------- }
 
 type
@@ -960,7 +1075,7 @@ var
   Index: LongInt;
   Node: PDeviceNode;
   Listed: TListedNode;
-  Counts: array[DeviceStateFound..DeviceStateRemoved] of LongInt;
+  Counts: array[DeviceStateFound..DeviceStateUnbound] of LongInt;
   State: LongWord;
   Total: LongInt;
 begin
@@ -999,7 +1114,7 @@ begin
     if Node^.Bus <> Bus then
       Continue;
     WriteListedNode(Listed);
-    if (Listed.State >= DeviceStateFound) and (Listed.State <= DeviceStateRemoved) then
+    if (Listed.State >= DeviceStateFound) and (Listed.State <= DeviceStateUnbound) then
       Inc(Counts[Listed.State]);
     Inc(Total);
   until False;
@@ -1010,7 +1125,7 @@ begin
   DebugWriteTag('devices');
   DebugWriteDecimal(Total);
   DebugWrite(' nodes:');
-  for State := DeviceStateFound to DeviceStateRemoved do
+  for State := DeviceStateFound to DeviceStateUnbound do
     if Counts[State] > 0 then
     begin
       DebugWrite(' ');

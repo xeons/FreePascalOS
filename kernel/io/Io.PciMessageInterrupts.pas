@@ -83,6 +83,14 @@ function ConnectPciExtendedMessageInterrupt(Device: PPciDevice; Handler: TInterr
 function ConnectPciInterrupt(Device: PPciDevice; Handler: TInterruptHandler;
   Context: Pointer): TPciInterruptKind;
 
+{ Takes Device's message interrupt (MSI or MSI-X) whose handler is
+  Handler with Context away: off at the device, its MSI-X table no
+  longer mapped or reprogrammed on resume, its vector parked for the
+  device's next connection (Io.InterruptRouting). Returns once a
+  handler still running has finished. Passive level. False if Device
+  had none of these. }
+function DisconnectPciMessageInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+
 { MSI-X tables are in device memory, which waking from suspend to RAM
   resets (MSI lives in configuration space, which Io.Pci restores):
   every table entry programmed is written again. }
@@ -193,6 +201,9 @@ type
     Table: PByte;
     EntryCount: LongWord;
     Message: TInterruptMessage;
+    { The mapping the table is in (its page). }
+    MapBase: Pointer;
+    MapBytes: QWord;
   end;
 
 const
@@ -270,9 +281,14 @@ begin
   Table := PByte(MapDeviceMemory(MapStart, MapOffset + TableBytes));
   if Table = nil then
     Exit;
+  Programmed.MapBase := Table;
+  Programmed.MapBytes := MapOffset + TableBytes;
   Table := Table + MapOffset;
   if not ConnectPciMessageVector(Device, Handler, Context, Message) then
+  begin
+    UnmapDeviceMemory(Programmed.MapBase, Programmed.MapBytes);
     Exit;
+  end;
 
   Programmed.Device := Device;
   Programmed.Capability := Capability;
@@ -286,6 +302,52 @@ begin
     Inc(ProgrammedTableCount);
   end;
   Result := True;
+end;
+
+function DisconnectPciMessageInterrupt(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  Capability: Word;
+  Index: Integer;
+  Found: Integer;
+  RequesterId: LongWord;
+  MapBase: Pointer;
+  MapBytes: QWord;
+begin
+  Result := False;
+  { MSI-X: masked and off, the table forgotten. }
+  Found := -1;
+  for Index := 0 to ProgrammedTableCount - 1 do
+    if ProgrammedTables[Index].Device = Device then
+    begin
+      Found := Index;
+      Break;
+    end;
+  Capability := FindPciCapability(Device, PciCapabilityExtendedMessageInterrupts);
+  if Capability <> 0 then
+    PciWrite16(Device, Capability + MessageControlOffset,
+      (PciRead16(Device, Capability + MessageControlOffset) or ExtendedControlFunctionMask) and
+      not ExtendedControlEnable);
+  MapBase := nil;
+  MapBytes := 0;
+  if Found >= 0 then
+  begin
+    MapBase := ProgrammedTables[Found].MapBase;
+    MapBytes := ProgrammedTables[Found].MapBytes;
+    for Index := Found to ProgrammedTableCount - 2 do
+      ProgrammedTables[Index] := ProgrammedTables[Index + 1];
+    Dec(ProgrammedTableCount);
+  end;
+  { MSI: off. }
+  Capability := FindPciCapability(Device, PciCapabilityMessageInterrupts);
+  if Capability <> 0 then
+    PciWrite16(Device, Capability + MessageControlOffset,
+      PciRead16(Device, Capability + MessageControlOffset) and not MessageControlEnable);
+  RequesterId := (LongWord(Device^.Bus) shl 8) or (LongWord(Device^.Device) shl 3) or Device^.FunctionNumber;
+  Result := DisconnectMessageInterrupt(RequesterId, Handler, Context);
+  { After the wait: the handler that may have run no longer reads it. }
+  if MapBase <> nil then
+    UnmapDeviceMemory(MapBase, MapBytes);
+  Result := Result or (Found >= 0);
 end;
 
 function ConnectPciInterrupt(Device: PPciDevice; Handler: TInterruptHandler;

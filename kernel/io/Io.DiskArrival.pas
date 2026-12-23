@@ -55,7 +55,8 @@ procedure EnableDiskArrival;
   announces it. }
 function DiskArrivalIsEnabled: Boolean;
 
-{ Disk is registered (RegisterBlockDevice) and ready. }
+{ Disk is registered (RegisterBlockDevice) and ready; nothing for a
+  disk its driver registered again after a stop. }
 procedure AnnounceDiskArrival(Disk: PBlockDevice);
 { Disk is gone; its driver fails its requests already. }
 procedure AnnounceDiskRemoval(Disk: PBlockDevice);
@@ -97,6 +98,13 @@ procedure AnnounceDiskArrival(Disk: PBlockDevice);
 var
   PreviousOwner: TLedgerOwner;
 begin
+  { Back with its driver after a stop: its partitions, /dev devices and
+    volumes never went. }
+  if Disk^.CameBack then
+  begin
+    Disk^.CameBack := False;
+    Exit;
+  end;
   PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   ReportDisk(Disk, ': plugged in');
   ScanPartitions(Disk);
