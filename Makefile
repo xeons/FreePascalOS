@@ -1826,7 +1826,8 @@ $(IOMMU_TEST): tools/IommuTest/IommuTest.pas tools/IommuTest/framework16-ivrs.da
 iommu-test: $(IOMMU_TEST)
 	$(IOMMU_TEST)
 
-# The device manager's decisions: PCI match rules and their ranks,
+# The device manager's decisions: PCI and USB match rules and their ranks
+# (USB: usb_device_id's fields, the vendor specific class rule, table order),
 # candidate ranking (user choice, subsystem, vendor and device,
 # compatible, class, fallback; disabled never wins), start order and
 # what a node waits for, and the cycle check of dependency links
@@ -1834,7 +1835,7 @@ iommu-test: $(IOMMU_TEST)
 DEVICE_NODES_TEST := build/tools/DeviceNodesTest
 
 $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas kernel/io/Io.DeviceMatching.pas \
-		kernel/io/Io.DeviceStartPlanning.pas kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
+		kernel/io/Io.UsbMatching.pas kernel/io/Io.DeviceStartPlanning.pas kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
 	@mkdir -p build/tools/device-nodes-test-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-FEbuild/tools -FUbuild/tools/device-nodes-test-units $<

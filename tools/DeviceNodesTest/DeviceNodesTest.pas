@@ -34,6 +34,7 @@ uses
   SysUtils,
   Abi.SystemCalls,
   Io.DeviceMatching,
+  Io.UsbMatching,
   Io.DeviceStartPlanning;
 
 var
@@ -160,6 +161,136 @@ begin
     'nor does one of all ones');
 end;
 
+{ --- USB rules (usb_device_id) ------------------------------------------------ }
+
+function UsbDevice(Vendor, Product, Release: Word; DeviceClass, Subclass, Protocol: Byte): TUsbIdentity;
+begin
+  Result := Default(TUsbIdentity);
+  Result.VendorId := Vendor;
+  Result.ProductId := Product;
+  Result.BcdDevice := Release;
+  Result.DeviceClass := DeviceClass;
+  Result.DeviceSubclass := Subclass;
+  Result.DeviceProtocol := Protocol;
+end;
+
+function UsbInterface(constref Device: TUsbIdentity; InterfaceClass, Subclass, Protocol, Number: Byte): TUsbIdentity;
+begin
+  Result := Device;
+  Result.IsInterface := True;
+  Result.InterfaceClass := InterfaceClass;
+  Result.InterfaceSubclass := Subclass;
+  Result.InterfaceProtocol := Protocol;
+  Result.InterfaceNumber := Number;
+end;
+
+procedure TestUsbMatchApplies;
+var
+  Keyboard: TUsbIdentity;
+  KeyboardInterface: TUsbIdentity;
+  Hub: TUsbIdentity;
+  HubInterface: TUsbIdentity;
+  Pad: TUsbIdentity;
+  PadInterface: TUsbIdentity;
+  Hid: TDeviceMatch;
+  Release: TDeviceMatch;
+begin
+  Keyboard := UsbDevice($0627, $0001, $0000, 0, 0, 0);
+  KeyboardInterface := UsbInterface(Keyboard, $03, $01, $01, 0);
+  Hid := UsbInterfaceClassMatch($03, MatchAny, MatchAny, nil);
+  Check(UsbMatchApplies(Hid, KeyboardInterface), 'an interface class rule takes a HID interface');
+  Check(not UsbMatchApplies(Hid, Keyboard), 'but not the device''s node: interface rules are for interfaces');
+  Check(not UsbMatchApplies(UsbInterfaceClassMatch($03, $01, $02, nil), KeyboardInterface),
+    'a boot mouse rule leaves a boot keyboard');
+  CheckNumber(MatchRank(Hid), DeviceRankClass, 'an interface class rule''s rank');
+
+  Hub := UsbDevice($0409, $55AA, $0101, $09, $00, $03);
+  HubInterface := UsbInterface(Hub, $09, $00, $00, 0);
+  Check(UsbMatchApplies(UsbDeviceClassMatch($09, MatchAny, MatchAny, nil), Hub),
+    'a device class rule takes the device''s node');
+  Check(UsbMatchApplies(UsbDeviceClassMatch($09, MatchAny, MatchAny, nil), HubInterface),
+    'and its interfaces (the device''s fields are theirs too)');
+  Check(not UsbMatchApplies(UsbDeviceClassMatch($09, $00, $02, nil), Hub), 'a protocol named must be equal');
+
+  { Linux's rule for vendor specific devices (usb_match_one_id_intf). }
+  Pad := UsbDevice($045E, $028E, $0114, $FF, $FF, $FF);
+  PadInterface := UsbInterface(Pad, $FF, $5D, $01, 0);
+  Check(not UsbMatchApplies(UsbInterfaceClassMatch($FF, $5D, $01, nil), PadInterface),
+    'an interface rule without a vendor never takes a vendor specific device''s interface');
+  Check(UsbMatchApplies(UsbVendorInterfaceMatch($045E, $FF, $5D, $01, nil), PadInterface),
+    'one naming the vendor does');
+  Check(not UsbMatchApplies(UsbVendorInterfaceMatch($046D, $FF, $5D, $01, nil), PadInterface),
+    'another vendor''s does not');
+  Check(UsbMatchApplies(UsbDeviceClassMatch($FF, MatchAny, MatchAny, nil), PadInterface),
+    'a device class rule is not bound by it');
+  Check(UsbMatchApplies(UsbInterfaceClassMatch($FF, $5D, $01, nil),
+    UsbInterface(UsbDevice($1234, $0001, 0, 0, 0, 0), $FF, $5D, $01, 0)),
+    'nor is an interface rule for a device whose class is per interface');
+
+  Release := UsbDeviceVersionMatch($0627, $0001, $0100, $0200, nil);
+  Check(not UsbMatchApplies(Release, UsbDevice($0627, $0001, $0099, 0, 0, 0)), 'a release below the range');
+  Check(UsbMatchApplies(Release, UsbDevice($0627, $0001, $0100, 0, 0, 0)), 'the range''s first');
+  Check(UsbMatchApplies(Release, UsbDevice($0627, $0001, $0200, 0, 0, 0)), 'and its last (inclusive)');
+  Check(not UsbMatchApplies(Release, UsbDevice($0627, $0001, $0201, 0, 0, 0)), 'and one above it');
+  CheckNumber(MatchRank(Release), DeviceRankVendorDevice, 'a vendor and product rule''s rank');
+
+  Check(UsbMatchApplies(UsbDeviceInterfaceNumberMatch($8087, $0026, 1, nil),
+    UsbInterface(UsbDevice($8087, $0026, 2, $E0, 1, 1), $E0, $01, $01, 1)), 'an interface number rule');
+  Check(not UsbMatchApplies(UsbDeviceInterfaceNumberMatch($8087, $0026, 1, nil),
+    UsbInterface(UsbDevice($8087, $0026, 2, $E0, 1, 1), $E0, $01, $01, 0)), 'and another number');
+  Check(not UsbMatchApplies(PciDeviceMatch($0627, $0001, nil), Keyboard), 'a PCI rule takes no USB device');
+end;
+
+procedure TestUsbTableOrder;
+var
+  Table: array[0..2] of TDeviceMatch;
+  First: PDeviceMatch;
+  Marker: Integer;
+  Pad: TUsbIdentity;
+begin
+  { usb_match_id: the first entry that applies, in table order, even
+    when a later one is more specific. }
+  Table[0] := UsbInterfaceClassMatch($03, MatchAny, MatchAny, nil);
+  Table[1] := UsbDeviceMatch($054C, $0CE6, @Marker);
+  Table[2] := EndOfMatches;
+  Pad := UsbInterface(UsbDevice($054C, $0CE6, $0100, 0, 0, 0), $03, $00, $00, 3);
+  First := FirstUsbMatch(@Table[0], Pad);
+  Check(First = @Table[0], 'the first entry that applies is the rule');
+  CheckNumber(MatchRank(First^), DeviceRankClass, 'with its own rank');
+  Table[0] := UsbDeviceMatch($054C, $0CE6, @Marker);
+  Table[1] := UsbInterfaceClassMatch($03, MatchAny, MatchAny, nil);
+  First := FirstUsbMatch(@Table[0], Pad);
+  Check((First = @Table[0]) and (First^.Data = @Marker), 'a special case put first wins with its data');
+  Check(FirstUsbMatch(@Table[0], UsbInterface(UsbDevice(1, 2, 0, 0, 0, 0), $08, $06, $50, 0)) = nil,
+    'a disk matches none');
+end;
+
+procedure TestUsbRuleTexts;
+var
+  Identifiers: array[0..7] of TMatchText;
+  Count: Integer;
+begin
+  CheckText(RuleText(UsbVendorInterfaceMatch($045E, $FF, $5D, $01, nil)), 'usb:v045EicFFisc5Dip01',
+    'a vendor and interface rule');
+  CheckText(RuleText(UsbDeviceClassMatch($09, MatchAny, MatchAny, nil)), 'usb:dc09', 'a device class rule');
+  CheckText(RuleText(UsbInterfaceClassMatch($08, $06, $50, nil)), 'usb:ic08isc06ip50', 'an interface class rule');
+  CheckText(RuleText(UsbDeviceVersionMatch($0627, $0001, $0100, $0200, nil)), 'usb:v0627p0001d0100-0200',
+    'a release range');
+  CheckText(RuleText(UsbDeviceInterfaceNumberMatch($8087, $0026, 1, nil)), 'usb:v8087p0026in01',
+    'an interface number');
+  Count := FormatUsbIdentifiers(UsbInterface(UsbDevice($0627, $0001, $0000, 0, 0, 0), $03, $01, $01, 0),
+    @Identifiers[0], 8);
+  CheckNumber(Count, 7, 'an interface''s identifiers');
+  CheckText(string(PChar(@Identifiers[0][0])), 'usb:v0627p0001d0000', 'its release');
+  CheckText(string(PChar(@Identifiers[1][0])), 'usb:v0627p0001', 'its vendor and product');
+  CheckText(string(PChar(@Identifiers[2][0])), 'usb:ic03isc01ip01', 'its interface class triple');
+  CheckText(string(PChar(@Identifiers[4][0])), 'usb:ic03', 'its interface class');
+  CheckText(string(PChar(@Identifiers[5][0])), 'usb:dc00dsc00dp00', 'its device''s class triple');
+  Count := FormatUsbIdentifiers(UsbDevice($0409, $55AA, $0101, $09, $00, $03), @Identifiers[0], 8);
+  CheckNumber(Count, 4, 'a device''s identifiers');
+  CheckText(string(PChar(@Identifiers[2][0])), 'usb:dc09dsc00dp03', 'its class triple');
+end;
+
 { --- Ranking ------------------------------------------------------------------ }
 
 function Candidate(Driver: Integer; Rank: LongWord; Order: Integer): TMatchCandidate;
@@ -213,6 +344,18 @@ begin
   OrderCandidates(List, 3);
   CheckNumber(List[0].DriverIndex, 2, 'among equal ranks the higher probe score wins');
   CheckNumber(List[1].DriverIndex, 1, 'then the earlier registered driver');
+
+  { USB HID: the game pad driver (registered first) and the HID driver
+    both match a HID interface by its class; the game pad driver is
+    tried first, and its decline (no game controller in the report
+    descriptor) leaves the HID driver. The generic device driver only
+    loses. }
+  List[0] := Candidate(0, DeviceRankClass, 7);
+  List[1] := Candidate(1, DeviceRankClass, 6);
+  OrderCandidates(List, 2);
+  CheckNumber(List[0].DriverIndex, 1, 'the earlier registered of two class matches is tried first');
+  List[0].Outcome := DeviceCandidateDeclined;
+  CheckNumber(NextCandidateToTry(List, 2), 1, 'its decline passes the interface on');
 
   List[0] := Candidate(0, DeviceRankVendorDevice, 0);
   List[0].Outcome := DeviceCandidateDeclined;
@@ -397,6 +540,9 @@ begin
   TestMatchApplies;
   TestBestMatchOfTable;
   TestRuleTexts;
+  TestUsbMatchApplies;
+  TestUsbTableOrder;
+  TestUsbRuleTexts;
   TestRanking;
   TestStartOrder;
   TestSuppliers;
