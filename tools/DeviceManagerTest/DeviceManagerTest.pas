@@ -1,0 +1,410 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Host test of the device manager's decisions (make device-manager-test;
+  docs/architecture/driver-framework.md): matching a PCI function
+  against drivers' tables and ranking the candidates
+  (Io.DeviceMatching), which node starts next and what the others wait
+  for, and the cycle check of dependency links (Io.DeviceStartPlanning).
+
+  Prints every failed check and exits with 1 if there was one.
+}
+program DeviceManagerTest;
+
+{$mode objfpc}
+{$pointermath on}
+
+uses
+  SysUtils,
+  Abi.SystemCalls,
+  Io.DeviceMatching,
+  Io.DeviceStartPlanning;
+
+var
+  Failures: Integer = 0;
+  Checks: Integer = 0;
+
+procedure Check(Condition: Boolean; const What: string);
+begin
+  Inc(Checks);
+  if not Condition then
+  begin
+    WriteLn('DEVICE MANAGER TEST: failed: ', What);
+    Inc(Failures);
+  end;
+end;
+
+procedure CheckNumber(Actual, Expected: Int64; const What: string);
+begin
+  Check(Actual = Expected, Format('%s: %d, expected %d', [What, Actual, Expected]));
+end;
+
+procedure CheckText(const Actual, Expected, What: string);
+begin
+  Check(Actual = Expected, Format('%s: "%s", expected "%s"', [What, Actual, Expected]));
+end;
+
+function Identity(Vendor, Device, SubsystemVendor, Subsystem: Word; ClassCode: LongWord): TPciIdentity;
+begin
+  Result := Default(TPciIdentity);
+  Result.VendorId := Vendor;
+  Result.DeviceId := Device;
+  Result.SubsystemVendorId := SubsystemVendor;
+  Result.SubsystemId := Subsystem;
+  Result.ClassCode := ClassCode;
+end;
+
+function RuleText(constref Match: TDeviceMatch): string;
+var
+  Text: TMatchText;
+begin
+  FormatMatchRule(Match, Text);
+  Result := string(PChar(@Text[0]));
+end;
+
+{ --- Matching ---------------------------------------------------------------- }
+
+procedure TestMatchApplies;
+var
+  Ahci: TDeviceMatch;
+  E1000: TDeviceMatch;
+  Range: TDeviceMatch;
+  Amd: TDeviceMatch;
+  Subsystem: TDeviceMatch;
+  Sata: TPciIdentity;
+begin
+  Ahci := PciClassMatch(MatchAny, $010601, $FFFFFF, nil);
+  Sata := Identity($8086, $2922, $1AF4, $1100, $010601);
+  Check(PciMatchApplies(Ahci, Sata), 'the AHCI class rule takes an AHCI function');
+  Check(not PciMatchApplies(Ahci, Identity($8086, $2922, 0, 0, $010602)),
+    'the AHCI class rule leaves another programming interface');
+  CheckNumber(MatchRank(Ahci), DeviceRankClass, 'a class rule''s rank');
+
+  E1000 := PciDeviceMatch($8086, $100E, nil);
+  Check(PciMatchApplies(E1000, Identity($8086, $100E, 0, 0, $020000)), 'a vendor and device rule takes its device');
+  Check(not PciMatchApplies(E1000, Identity($8086, $100F, 0, 0, $020000)), 'and not the next device');
+  Check(not PciMatchApplies(E1000, Identity($10EC, $100E, 0, 0, $020000)), 'nor another vendor''s');
+  CheckNumber(MatchRank(E1000), DeviceRankVendorDevice, 'a vendor and device rule''s rank');
+
+  Range := PciDeviceRangeMatch($8086, $1E00, $1E0F, nil);
+  Check(PciMatchApplies(Range, Identity($8086, $1E07, 0, 0, 0)), 'a device range takes one inside');
+  Check(PciMatchApplies(Range, Identity($8086, $1E0F, 0, 0, 0)), 'and its last');
+  Check(not PciMatchApplies(Range, Identity($8086, $1E10, 0, 0, 0)), 'and not one after it');
+
+  Amd := PciClassMatch($1002, $030000, $FF0000, nil);
+  Check(PciMatchApplies(Amd, Identity($1002, $73DF, 0, 0, $030000)), 'a vendor and class rule takes a VGA GPU');
+  Check(PciMatchApplies(Amd, Identity($1002, $73DF, 0, 0, $038000)), 'and a display controller of other kind');
+  Check(not PciMatchApplies(Amd, Identity($1002, $AB28, 0, 0, $040300)), 'and not the GPU''s audio function');
+
+  Subsystem := PciDeviceMatch($8086, $2922, nil);
+  Subsystem.SubsystemVendorId := $1AF4;
+  Subsystem.SubsystemId := $1100;
+  Check(PciMatchApplies(Subsystem, Sata), 'a subsystem rule takes its board');
+  Check(not PciMatchApplies(Subsystem, Identity($8086, $2922, $17AA, $1100, $010601)), 'and not another board');
+  CheckNumber(MatchRank(Subsystem), DeviceRankSubsystem, 'a subsystem rule''s rank');
+end;
+
+procedure TestBestMatchOfTable;
+var
+  Table: array[0..3] of TDeviceMatch;
+  Best: PDeviceMatch;
+  Marker: Integer;
+begin
+  Table[0] := PciClassMatch(MatchAny, $020000, $FF0000, nil);
+  Table[1] := PciDeviceMatch($8086, $10D3, @Marker);
+  Table[2] := PciDeviceMatch($8086, $100E, nil);
+  Table[3] := EndOfMatches;
+  Best := BestPciMatch(@Table[0], Identity($8086, $10D3, 0, 0, $020000));
+  Check(Best = @Table[1], 'the vendor and device entry wins over the class entry of the same table');
+  Check((Best <> nil) and (Best^.Data = @Marker), 'and hands the driver its data');
+  Best := BestPciMatch(@Table[0], Identity($10EC, $8168, 0, 0, $020000));
+  Check(Best = @Table[0], 'a device no entry names takes the class entry');
+  Check(BestPciMatch(@Table[0], Identity($10EC, $8168, 0, 0, $010601)) = nil, 'a disk matches none');
+  CheckNumber(CountMatches(@Table[0]), 3, 'the entries counted');
+end;
+
+procedure TestRuleTexts;
+var
+  Identifiers: array[0..3] of TMatchText;
+  Count: Integer;
+begin
+  CheckText(RuleText(PciDeviceRangeMatch($8086, $1E00, $1E0F, nil)), 'pci:v8086d1E00-1E0F', 'a range rule');
+  CheckText(RuleText(PciClassMatch($1002, $030000, $FF0000, nil)), 'pci:v1002c03', 'a vendor and class rule');
+  CheckText(RuleText(PciClassMatch(MatchAny, $010601, $FFFFFF, nil)), 'pci:c010601', 'a class rule');
+  Count := FormatPciIdentifiers(Identity($8086, $2922, $1AF4, $1100, $010601), @Identifiers[0], 4);
+  CheckNumber(Count, 4, 'the identifiers of a function with a subsystem');
+  CheckText(string(PChar(@Identifiers[0][0])), 'pci:v8086d2922sv1AF4sd1100', 'its most specific identifier');
+  CheckText(string(PChar(@Identifiers[1][0])), 'pci:v8086d2922', 'its vendor and device');
+  CheckText(string(PChar(@Identifiers[2][0])), 'pci:c010601', 'its class');
+  CheckText(string(PChar(@Identifiers[3][0])), 'pci:c0106', 'its class and subclass');
+  Count := FormatPciIdentifiers(Identity($8086, $29C0, 0, 0, $060000), @Identifiers[0], 4);
+  CheckNumber(Count, 3, 'a subsystem of 0 names nothing');
+  CheckText(string(PChar(@Identifiers[0][0])), 'pci:v8086d29C0', 'and is left out');
+  CheckNumber(FormatPciIdentifiers(Identity($8086, $29C0, $FFFF, $FFFF, $060000), @Identifiers[0], 4), 3,
+    'nor does one of all ones');
+end;
+
+{ --- Ranking ------------------------------------------------------------------ }
+
+function Candidate(Driver: Integer; Rank: LongWord; Order: Integer): TMatchCandidate;
+begin
+  Result := Default(TMatchCandidate);
+  Result.DriverIndex := Driver;
+  Result.Rank := Rank;
+  Result.Order := Order;
+end;
+
+procedure TestRanking;
+var
+  List: array[0..4] of TMatchCandidate;
+begin
+  { The design's order: user choice > subsystem > vendor/device >
+    compatible > class > generic fallback; disabled never wins. }
+  List[0] := Candidate(0, DeviceRankGenericFallback, 0);
+  List[1] := Candidate(1, DeviceRankClass, 1);
+  List[2] := Candidate(2, DeviceRankVendorDevice, 2);
+  List[3] := Candidate(3, DeviceRankSubsystem, 3);
+  List[4] := Candidate(4, DeviceRankCompatible, 4);
+  OrderCandidates(List, 5);
+  CheckNumber(List[0].DriverIndex, 3, 'subsystem ranks first');
+  CheckNumber(List[1].DriverIndex, 2, 'then vendor and device');
+  CheckNumber(List[2].DriverIndex, 4, 'then compatible');
+  CheckNumber(List[3].DriverIndex, 1, 'then class');
+  CheckNumber(List[4].DriverIndex, 0, 'then the generic fallback');
+
+  List[0] := Candidate(0, DeviceRankSubsystem, 0);
+  List[1] := Candidate(1, DeviceRankGenericFallback, 1);
+  List[1].UserChoice := True;
+  OrderCandidates(List, 2);
+  CheckNumber(List[0].DriverIndex, 1, 'the user''s choice beats a subsystem match');
+
+  List[0] := Candidate(0, DeviceRankSubsystem, 0);
+  List[0].UserChoice := True;
+  List[0].Disabled := True;
+  List[1] := Candidate(1, DeviceRankClass, 1);
+  OrderCandidates(List, 2);
+  CheckNumber(List[0].DriverIndex, 1, 'a disabled driver loses, even the user''s choice');
+  CheckNumber(NextCandidateToTry(List, 2), 0, 'the enabled one is tried');
+
+  List[0] := Candidate(0, DeviceRankClass, 0);
+  List[0].Disabled := True;
+  CheckNumber(NextCandidateToTry(List, 1), -1, 'a device whose only driver is disabled has none to try');
+
+  List[0] := Candidate(0, DeviceRankClass, 5);
+  List[1] := Candidate(1, DeviceRankClass, 2);
+  List[2] := Candidate(2, DeviceRankClass, 9);
+  List[2].ProbeScore := 10;
+  OrderCandidates(List, 3);
+  CheckNumber(List[0].DriverIndex, 2, 'among equal ranks the higher probe score wins');
+  CheckNumber(List[1].DriverIndex, 1, 'then the earlier registered driver');
+
+  List[0] := Candidate(0, DeviceRankVendorDevice, 0);
+  List[0].Outcome := DeviceCandidateDeclined;
+  List[1] := Candidate(1, DeviceRankClass, 1);
+  List[1].Outcome := DeviceCandidateFailed;
+  List[2] := Candidate(2, DeviceRankGenericFallback, 2);
+  CheckNumber(NextCandidateToTry(List, 3), 2, 'declined and failed candidates are passed over');
+end;
+
+{ --- Start order and waiting ---------------------------------------------- }
+
+var
+  Items: array[0..7] of TStartItem;
+  Suppliers: array[0..15] of TStartSupplier;
+  SupplierCount: Integer;
+
+procedure ClearPlan;
+begin
+  FillChar(Items, SizeOf(Items), 0);
+  FillChar(Suppliers, SizeOf(Suppliers), 0);
+  SupplierCount := 0;
+end;
+
+procedure SetItem(Index: Integer; DriverOrder: LongInt; NodeOrder: QWord; ServiceReady: Boolean);
+begin
+  Items[Index].DriverOrder := DriverOrder;
+  Items[Index].NodeOrder := NodeOrder;
+  Items[Index].ServiceReady := ServiceReady;
+  Items[Index].FirstSupplier := SupplierCount;
+  Items[Index].SupplierCount := 0;
+end;
+
+procedure AddSupplier(Index: Integer; State: TSupplierState; Optional: Boolean);
+begin
+  Suppliers[SupplierCount].State := State;
+  Suppliers[SupplierCount].Optional := Optional;
+  Inc(SupplierCount);
+  Inc(Items[Index].SupplierCount);
+end;
+
+procedure TestStartOrder;
+var
+  Blocking: LongInt;
+begin
+  { AHCI registered before NVMe: its disk is disk0 though the NVMe
+    function was found first. }
+  ClearPlan;
+  SetItem(0, 5, 3, True);
+  SetItem(1, 3, 9, True);
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 1, 'the earlier registered driver starts first');
+  Items[1].Done := True;
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 0, 'then the other');
+  Items[0].Done := True;
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), -1, 'then none');
+
+  ClearPlan;
+  SetItem(0, 4, 12, True);
+  SetItem(1, 4, 7, True);
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 1, 'one driver''s nodes start in the order found');
+
+  { A display driver's node waits for the display framework. }
+  ClearPlan;
+  SetItem(0, 1, 1, False);
+  SetItem(1, 9, 2, True);
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 1, 'a node whose service is not running is passed over');
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitKernelService, 'and waits for the service');
+  CheckNumber(Blocking, -1, 'with no supplier to blame');
+end;
+
+procedure TestSuppliers;
+var
+  Blocking: LongInt;
+begin
+  { A function behind a bridge: it waits for the bridge. }
+  ClearPlan;
+  SetItem(0, 1, 5, True);
+  AddSupplier(0, SupplierPending, False);
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitSupplierPending, 'a node waits for its parent');
+  CheckNumber(Blocking, 0, 'and names it');
+  CheckNumber(PickNextStart(@Items[0], 1, @Suppliers[0]), -1, 'and does not start');
+  Suppliers[0].State := SupplierStarted;
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitNone, 'once the parent started it may');
+  CheckNumber(PickNextStart(@Items[0], 1, @Suppliers[0]), 0, 'and starts');
+
+  { The second supplier blocks, why it does. }
+  ClearPlan;
+  SetItem(0, 1, 5, True);
+  AddSupplier(0, SupplierStarted, False);
+  AddSupplier(0, SupplierFailed, False);
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitSupplierFailed, 'a failed supplier is said');
+  CheckNumber(Blocking, 1, 'the one that failed');
+  Suppliers[1].State := SupplierNoDriver;
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitSupplierNoDriver, 'a supplier without a driver');
+  Suppliers[1].State := SupplierDisabled;
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitSupplierDisabled, 'a disabled supplier');
+  Suppliers[1].State := SupplierRemoved;
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitSupplierRemoved, 'a removed supplier');
+
+  { An optional supplier is not waited for. }
+  ClearPlan;
+  SetItem(0, 1, 5, True);
+  AddSupplier(0, SupplierPending, True);
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitNone, 'an optional supplier is not waited for');
+
+  { A chain: root port, then switch, then the disk behind it, whatever
+    the drivers' order (the disk's driver registered first). }
+  ClearPlan;
+  SetItem(0, 0, 2, True);
+  SetItem(1, 0, 3, True);
+  AddSupplier(1, SupplierPending, False);
+  SetItem(2, -1, 4, True);
+  AddSupplier(2, SupplierPending, False);
+  CheckNumber(PickNextStart(@Items[0], 3, @Suppliers[0]), 0, 'the root port first');
+  Items[0].Done := True;
+  Suppliers[0].State := SupplierStarted;
+  CheckNumber(PickNextStart(@Items[0], 3, @Suppliers[0]), 1, 'then the switch below it');
+  Items[1].Done := True;
+  Suppliers[1].State := SupplierStarted;
+  CheckNumber(PickNextStart(@Items[0], 3, @Suppliers[0]), 2, 'then the disk');
+end;
+
+{ --- Cycles ----------------------------------------------------------------- }
+
+type
+  TNodeLinks = record
+    Count: Integer;
+    Suppliers: array[0..3] of Integer;
+  end;
+
+var
+  Graph: array[0..99] of TNodeLinks;
+
+function GraphCount(Context: Pointer; Node: Pointer): LongInt;
+begin
+  Result := Graph[PtrUInt(Node) - 1].Count;
+end;
+
+function GraphAt(Context: Pointer; Node: Pointer; Index: LongInt): Pointer;
+begin
+  Result := Pointer(PtrUInt(Graph[PtrUInt(Node) - 1].Suppliers[Index] + 1));
+end;
+
+procedure Link(Consumer, Supplier: Integer);
+begin
+  Graph[Consumer].Suppliers[Graph[Consumer].Count] := Supplier;
+  Inc(Graph[Consumer].Count);
+end;
+
+function NodeOf(Index: Integer): Pointer;
+begin
+  Result := Pointer(PtrUInt(Index + 1));
+end;
+
+procedure TestCycles;
+var
+  Links: TLinkGraph;
+  Index: Integer;
+begin
+  FillChar(Graph, SizeOf(Graph), 0);
+  Links.Context := nil;
+  Links.SupplierCount := @GraphCount;
+  Links.SupplierAt := @GraphAt;
+  { 0 needs 1, 1 needs 2. }
+  Link(0, 1);
+  Link(1, 2);
+  Check(LinkWouldCloseCycle(Links, NodeOf(2), NodeOf(0)), '2 needing 0 closes the cycle 0-1-2');
+  Check(not LinkWouldCloseCycle(Links, NodeOf(0), NodeOf(2)), '0 needing 2 as well does not');
+  Check(LinkWouldCloseCycle(Links, NodeOf(3), NodeOf(3)), 'a node needing itself is a cycle');
+  Check(not LinkWouldCloseCycle(Links, NodeOf(3), NodeOf(1)), 'a new node needing one of them is no cycle');
+  { Two ACPI devices naming each other in _DEP. }
+  Link(4, 5);
+  Check(LinkWouldCloseCycle(Links, NodeOf(5), NodeOf(4)), 'two devices naming each other');
+  { A chain deeper than any real one counts as a cycle. }
+  for Index := 10 to 10 + MaximumLinkDepth + 4 do
+    Link(Index, Index + 1);
+  Check(LinkWouldCloseCycle(Links, NodeOf(9), NodeOf(10)), 'a chain deeper than the limit counts as a cycle');
+  Check(not LinkWouldCloseCycle(Links, NodeOf(9), NodeOf(10 + MaximumLinkDepth)),
+    'a short one does not');
+end;
+
+begin
+  TestMatchApplies;
+  TestBestMatchOfTable;
+  TestRuleTexts;
+  TestRanking;
+  TestStartOrder;
+  TestSuppliers;
+  TestCycles;
+  if Failures > 0 then
+  begin
+    WriteLn(Format('device manager test: %d of %d checks FAILED', [Failures, Checks]));
+    Halt(1);
+  end;
+  WriteLn(Format('device manager test: passed (%d checks)', [Checks]));
+end.
