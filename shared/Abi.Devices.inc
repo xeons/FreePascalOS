@@ -85,10 +85,12 @@
 }
 
 const
-  DevicesAbiVersion = 1;
+  { 2: locations of 64 characters (device tree paths); interrupt
+    resources; the DMA, IOMMU and mailbox links; relaxed links. }
+  DevicesAbiVersion = 2;
 
   DeviceNameTextLength = 64;
-  DeviceLocationLength = 32;
+  DeviceLocationLength = 64;
   DeviceDriverNameLength = 32;
   DeviceIdentifierLength = 48;
   DeviceStatusCodeTextLength = 48;
@@ -230,11 +232,20 @@ const
   { Start: the DMA group; Index: DeviceDmaDomain*. }
   DeviceResourceDma = 5;
   DeviceResourceExpansionRom = 6;
+  { A platform device's interrupt: Start its number (an INTID, a
+    global system interrupt, or the parent's own number with
+    DeviceResourceInterruptLocal), Index its place in the list. }
+  DeviceResourceInterrupt = 7;
 
   { TAbiDeviceResource.Flags. }
   DeviceResourcePrefetchable = $1;
   DeviceResource64Bit = $2;
   DeviceResourceAddressHidden = $4;
+  { DeviceResourceInterrupt: level triggered (else edge), active low,
+    numbered by its parent's own interrupt controller (RP1's). }
+  DeviceResourceLevelTriggered = $8;
+  DeviceResourceActiveLow = $10;
+  DeviceResourceInterruptLocal = $20;
 
   { DMA domains (DeviceResourceDma's Index). }
   DeviceDmaDirect = 0;
@@ -257,6 +268,10 @@ const
   DeviceLinkOrdering = 11;
   DeviceLinkCompositePart = 12;
   DeviceLinkPartner = 13;
+  { Device tree "dmas", "iommus" (and "iommu-map"), "mboxes". }
+  DeviceLinkDma = 14;
+  DeviceLinkIommu = 15;
+  DeviceLinkMailbox = 16;
 
   { TAbiDeviceLink.Direction. }
   { The other node supplies this one. }
@@ -272,6 +287,10 @@ const
   { The firmware names an object that is no node (yet): OtherId 0,
     Name the firmware's path. Not waited for. }
   DeviceLinkUnresolved = $4;
+  { The supplier is a node no driver matches, so it never starts: kept
+    for the record, not waited for (Linux's fw_devlink relaxing a link
+    to a supplier that cannot match once the drivers are registered). }
+  DeviceLinkRelaxed = $8;
 
   { TAbiDeviceDriverSummary.Flags. }
   DeviceDriverDisabled = $1;

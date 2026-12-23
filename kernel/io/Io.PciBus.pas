@@ -93,7 +93,8 @@ uses
   Io.AcpiPciDevices,
   Firmware.AmlValues,
   Firmware.AmlNamespace,
-  Firmware.AcpiDeviceWalk;
+  Firmware.AcpiDeviceWalk,
+  Io.PlatformDevices;
 
 const
   ConfigurationSubsystemVendor = $2C;
@@ -168,7 +169,9 @@ begin
   Result := nil;
   if RootBusCount >= MaximumRootBuses then
     Exit;
-  Node := CreateDeviceNode(nil, DeviceBusPci);
+  { Below its host bridge's node, where the device tree has one (an
+    ECAM host, the Pi 5's brcm-pcie). }
+  Node := CreateDeviceNode(PDeviceNode(PlatformHostBridgeNode(Segment)), DeviceBusPci);
   if Node = nil then
     Exit;
   Node^.Location[0] := #0;

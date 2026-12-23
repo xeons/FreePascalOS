@@ -51,6 +51,7 @@ uses
   Firmware.AcpiResourceList,
   Io.PlatformDevices,
   Io.PlatformConnections,
+  Io.DeviceNodes,
   Io.I2cBuses;
 
 procedure CopyText(Source: PChar; var Destination: array of Char);
@@ -129,6 +130,7 @@ function DescribePlatformDevice(Index: Integer; WithAddresses: Boolean; out Item
 var
   Device: PPlatformDevice;
   IdIndex: Integer;
+  DriverName: PChar;
 begin
   ZeroMemory(@Item, SizeOf(Item));
   if (Index < 0) or (Index >= PlatformDeviceCount) then
@@ -148,7 +150,17 @@ begin
     Item.Flags := PlatformDeviceFromDeviceTree;
   Item.Segment := Device^.Segment;
   CopyResources(Device^.Resources, WithAddresses, Item);
-  CopyText(Device^.DriverName, Item.Driver);
+  { A device with a node: the driver the device manager bound to it. }
+  DriverName := Device^.DriverName;
+  if Device^.DeviceNode <> nil then
+  begin
+    DriverName := nil;
+    LockDeviceTree;
+    if PDeviceNode(Device^.DeviceNode)^.Driver <> nil then
+      DriverName := PDeviceNode(Device^.DeviceNode)^.Driver^.Name;
+    UnlockDeviceTree;
+  end;
+  CopyText(DriverName, Item.Driver);
   Result := True;
 end;
 

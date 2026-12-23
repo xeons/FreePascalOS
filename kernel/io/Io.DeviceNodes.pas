@@ -54,7 +54,8 @@ interface
 uses
   Abi.SystemCalls,
   Io.DeviceMatching,
-  Io.UsbMatching;
+  Io.UsbMatching,
+  Io.DeviceTreeMatching;
 
 const
   { Removed nodes stay (see above), so this is the boot's devices plus
@@ -62,7 +63,7 @@ const
     each time they are plugged in. }
   MaximumDeviceNodes = 4096;
   MaximumNodeProperties = 24;
-  MaximumNodeLinks = 8;
+  MaximumNodeLinks = DeviceMaximumLinks;
   NodeCandidateTextLength = DeviceEventTextLength;
 
   { TDriverDescription.Flags: a display driver that can take the
@@ -86,6 +87,12 @@ type
     device; the device manager's nodes wait for it (Io.Startup says
     when each runs). }
   TDeviceService = (
+    { The device manager runs (Io.Startup.InitializeBuses, after PCI's
+      configuration space is found): the platform's own devices that
+      need nothing more (interrupt controllers, PCI host bridges a
+      driver brings up, a watchdog, the firmware's mailbox, serial
+      ports, buses of the device tree). }
+    DeviceServicePlatform,
     { The buses are scanned (Io.Startup.InitializeBuses): bus drivers
       (bridges, RP1). }
     DeviceServiceBuses,
@@ -159,13 +166,16 @@ type
     Name: array[0..DeviceNameTextLength - 1] of Char;
     { The bus's own record of the device (Io.PciBus: PPciDevice;
       Drivers.UsbBus: PUsbDevice, an interface's node with the
-      interface's place in the device's list in BusIndex). }
+      interface's place in the device's list in BusIndex;
+      Io.DeviceTreeBus: PPlatformDevice, the tree node in BusIndex). }
     BusDevice: Pointer;
     BusIndex: LongInt;
     Pci: TPciIdentity;
     PciHeaderType: Byte;
     { A USB device's or interface's (Drivers.UsbBus). }
     Usb: TUsbIdentity;
+    { A device tree node's "compatible" (Io.DeviceTreeBus). }
+    Compatible: TCompatibleList;
     IdentifierCount: LongInt;
     Identifiers: array[0..DeviceMaximumIdentifiers - 1] of TMatchText;
     PropertyCount: LongInt;

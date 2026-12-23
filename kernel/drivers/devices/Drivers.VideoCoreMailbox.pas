@@ -92,8 +92,11 @@ const
   { The most 32-bit words a tag's value may take here. }
   MaximumTagWords = 64;
 
-{ Finds the mailbox among the ACPI platform devices; True if there is
-  one (only on a Raspberry Pi). }
+{ The driver of the device tree's mailbox node (bcm2835-mbox): its
+  start finds the mailbox, and fails if the firmware does not answer. }
+procedure RegisterVideoCoreMailboxDriver;
+{ The mailbox, if the device tree's started, else found among the ACPI
+  platform devices; True if there is one (only on a Raspberry Pi). }
 function InitializeVideoCoreMailbox: Boolean;
 function VideoCoreMailboxIsAvailable: Boolean;
 { The physical address of the mailbox's registers (0 without one): the
@@ -132,6 +135,10 @@ uses
   Kernel.Arch.Cpu,
   Io.Dma,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeDrivers,
   Debug.Output;
 
 const
@@ -475,20 +482,28 @@ begin
 end;
 
 const
-  MailboxIds: array[0..2] of PChar = ('BCM2849', 'brcm,bcm2835-mbox', nil);
+  AcpiMailboxIds: array[0..1] of PChar = ('BCM2849', nil);
   MailboxDriver: TPlatformDriver = (
     Name: 'videocore-mailbox';
-    Ids: @MailboxIds[0];
+    Ids: @AcpiMailboxIds[0];
     Probe: @ProbeMailbox);
+  DeviceTreeMailboxIds: array[0..0] of PChar = ('brcm,bcm2835-mbox');
 
-function InitializeVideoCoreMailbox: Boolean;
+var
+  MailboxMatches: array[0..1] of TDeviceMatch;
+  MailboxDescription: TDriverDescription;
+  { The device tree's mailbox was tried (InitializeVideoCoreMailbox
+    then looks no further). }
+  DeviceTreeMailboxTried: Boolean;
+
+{ Asks for the firmware's revision; False (the mailbox given up) if a
+  device tree's firmware does not answer. }
+function CheckFirmwareAnswers: Boolean;
 var
   Revision: LongWord;
   Answered: Boolean;
 begin
-  Result := BindPlatformDriver(MailboxDriver) > 0;
-  if not Result then
-    Exit;
+  Result := True;
   { Asked before the message is begun: a message holds the debug
     output's spin lock, and a question takes the mailbox's mutex. }
   Answered := QueryFirmwareWord(FirmwareTagFirmwareRevision, Revision);
@@ -512,6 +527,36 @@ begin
     DebugWrite(', the firmware does not answer');
   DebugWriteLine('');
   DebugEndMessage;
+end;
+
+function StartMailbox(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  DeviceTreeMailboxTried := True;
+  if Available then
+  begin
+    SetNodeReason(Node, 'another mailbox is in use');
+    Exit(DeviceStartDeclined);
+  end;
+  Result := StartWithPlatformProbe(Node, @ProbeMailbox, 'its registers or message pages could not be set up');
+  if (Result = DeviceStartOk) and not CheckFirmwareAnswers then
+  begin
+    SetNodeReason(Node, 'the firmware does not answer');
+    Result := DeviceStartFailed;
+  end;
+end;
+
+procedure RegisterVideoCoreMailboxDriver;
+begin
+  FillCompatibleMatches(MailboxMatches, DeviceTreeMailboxIds);
+  RegisterDeviceTreeDriver(MailboxDescription, 'bcm2835-mbox', @MailboxMatches[0], DeviceServicePlatform,
+    @StartMailbox);
+end;
+
+function InitializeVideoCoreMailbox: Boolean;
+begin
+  if Available or DeviceTreeMailboxTried then
+    Exit(Available);
+  Result := (BindPlatformDriver(MailboxDriver) > 0) and CheckFirmwareAnswers;
 end;
 
 function VideoCoreMailboxIsAvailable: Boolean;

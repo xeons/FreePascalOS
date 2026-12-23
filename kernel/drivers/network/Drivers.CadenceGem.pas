@@ -70,8 +70,11 @@ unit Drivers.CadenceGem;
 
 interface
 
-{ Starts every GEM the device tree describes; returns how many. }
-function InitializeCadenceGemAdapters: Integer;
+{ The driver of the device tree's GEM nodes (gem): each start brings an
+  adapter up, with the drivers of the system (DeviceServiceIoSystem),
+  after the PCI network cards (registered after them: eth0 stays the
+  first card's). }
+procedure RegisterCadenceGemDriver;
 
 implementation
 
@@ -93,6 +96,10 @@ uses
   Io.PlatformProperties,
   Io.Dma,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeDrivers,
   Io.NetworkAdapters,
   Drivers.NetworkCards,
   Drivers.EthernetPhy,
@@ -861,15 +868,21 @@ begin
 end;
 
 const
-  GemIds: array[0..2] of PChar = ('raspberrypi,rp1-gem', 'cdns,macb', nil);
-  GemDriver: TPlatformDriver = (
-    Name: 'gem';
-    Ids: @GemIds[0];
-    Probe: @ProbeCadenceGem);
+  GemIds: array[0..1] of PChar = ('raspberrypi,rp1-gem', 'cdns,macb');
 
-function InitializeCadenceGemAdapters: Integer;
+var
+  GemMatches: array[0..2] of TDeviceMatch;
+  GemDescription: TDriverDescription;
+
+function StartGem(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := BindPlatformDriver(GemDriver);
+  Result := StartWithPlatformProbe(Node, @ProbeCadenceGem, 'the adapter could not be brought up');
+end;
+
+procedure RegisterCadenceGemDriver;
+begin
+  FillCompatibleMatches(GemMatches, GemIds);
+  RegisterDeviceTreeDriver(GemDescription, 'gem', @GemMatches[0], DeviceServiceIoSystem, @StartGem);
 end;
 
 end.

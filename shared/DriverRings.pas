@@ -132,8 +132,9 @@ begin
     mfence
   end;
 {$elseif defined(CPUAARCH64)}
+  { dmb ish: FPC's assembler knows the option only as its number. }
   asm
-    dmb ish
+    dmb #11
   end;
 {$else}
   {$error no memory barrier for this processor}

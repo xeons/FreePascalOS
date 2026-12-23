@@ -51,8 +51,12 @@ unit Drivers.Rp1Pwm;
 
 interface
 
-{ Finds and sets up the PWM block and its clock; True if channel 3 can
-  be driven. }
+{ The drivers of RP1's PWM and clock generator nodes (rp1-pwm,
+  rp1-clocks): their starts map the blocks (the PWM driver takes only
+  PWM1, the fan's). }
+procedure RegisterRp1PwmDrivers;
+{ With both started: sets up the PWM block and its clock; True if
+  channel 3 can be driven. }
 function InitializeRp1Pwm: Boolean;
 function Rp1PwmIsAvailable: Boolean;
 { Drives channel 3 active for Percent of each period (inverted at the
@@ -64,6 +68,10 @@ implementation
 uses
   Runtime.Atomic,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeDrivers,
   Debug.Output;
 
 const
@@ -171,6 +179,8 @@ begin
   Result := False;
   if PwmRegisters <> nil then
     Exit;
+  if Device = nil then
+    Exit;
   { The fan's block is the one at 9C000h of RP1 (PWM1). }
   if not PlatformMemoryRange(Device, 0, Start, Length) or ((Start and $FFFFF) <> PwmBlockOffset) then
     Exit;
@@ -192,24 +202,46 @@ begin
 end;
 
 const
-  PwmIds: array[0..1] of PChar = ('raspberrypi,rp1-pwm', nil);
-  ClockIds: array[0..1] of PChar = ('raspberrypi,rp1-clocks', nil);
-  PwmDriver: TPlatformDriver = (
-    Name: 'rp1-pwm';
-    Ids: @PwmIds[0];
-    Probe: @ProbePwm);
-  ClockDriver: TPlatformDriver = (
-    Name: 'rp1-clocks';
-    Ids: @ClockIds[0];
-    Probe: @ProbeClocks);
+  PwmIds: array[0..0] of PChar = ('raspberrypi,rp1-pwm');
+  ClockIds: array[0..0] of PChar = ('raspberrypi,rp1-clocks');
+
+var
+  PwmMatches: array[0..1] of TDeviceMatch;
+  ClockMatches: array[0..1] of TDeviceMatch;
+  PwmDescription: TDriverDescription;
+  ClockDescription: TDriverDescription;
+
+function StartPwm(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if PwmRegisters <> nil then
+  begin
+    SetNodeReason(Node, 'only the fan''s PWM block (PWM1) is driven');
+    Exit(DeviceStartDeclined);
+  end;
+  Result := StartWithPlatformProbe(Node, @ProbePwm, 'not the fan''s PWM block (PWM1)');
+  if Result = DeviceStartFailed then
+    Result := DeviceStartDeclined;
+end;
+
+function StartClocks(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  Result := StartWithPlatformProbe(Node, @ProbeClocks, 'its registers are missing or too short');
+end;
+
+procedure RegisterRp1PwmDrivers;
+begin
+  FillCompatibleMatches(PwmMatches, PwmIds);
+  RegisterDeviceTreeDriver(PwmDescription, 'rp1-pwm', @PwmMatches[0], DeviceServicePlatform, @StartPwm);
+  FillCompatibleMatches(ClockMatches, ClockIds);
+  RegisterDeviceTreeDriver(ClockDescription, 'rp1-clocks', @ClockMatches[0], DeviceServicePlatform,
+    @StartClocks);
+end;
 
 function InitializeRp1Pwm: Boolean;
 begin
   Result := False;
   if Available then
     Exit(True);
-  BindPlatformDriver(PwmDriver);
-  BindPlatformDriver(ClockDriver);
   if (PwmRegisters = nil) or (ClockRegisters = nil) then
     Exit;
   if not StartPwmClock or not SetUpChannel then

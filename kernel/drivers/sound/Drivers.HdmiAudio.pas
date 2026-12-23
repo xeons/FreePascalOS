@@ -78,9 +78,12 @@ unit Drivers.HdmiAudio;
 
 interface
 
-{ Finds the HDMI ports and starts audio on each with a display; how many
-  outputs it registered. }
-function InitializeHdmiAudio: Integer;
+{ The driver of the device tree's HDMI nodes (hdmi-audio): each start
+  brings audio up on its port, with the drivers of the system; a port
+  without a display (or hdmiaudio=off) is declined. }
+procedure RegisterHdmiAudioDriver;
+{ How many outputs it registered. }
+function HdmiAudioOutputCount: Integer;
 
 implementation
 
@@ -98,6 +101,11 @@ uses
   Kernel.Arch.Cpu,
   DeviceTree.Blob,
   Firmware.DeviceTree,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeBus,
+  Io.DeviceTreeDrivers,
   Io.Dma,
   Io.PlatformDevices,
   Io.AudioOutput,
@@ -873,11 +881,13 @@ begin
 end;
 
 const
-  HdmiIds: array[0..2] of PChar = ('brcm,bcm2712-hdmi0', 'brcm,bcm2712-hdmi1', nil);
-  HdmiDriver: TPlatformDriver = (
-    Name: 'hdmi-audio';
-    Ids: @HdmiIds[0];
-    Probe: @ProbePort);
+  HdmiIds: array[0..1] of PChar = ('brcm,bcm2712-hdmi0', 'brcm,bcm2712-hdmi1');
+
+var
+  HdmiMatches: array[0..2] of TDeviceMatch;
+  HdmiDescription: TDriverDescription;
+  OptionsRead: Boolean;
+  TurnedOff: Boolean;
 
 { hdmiaudio=off or 0: True. hdmiaudio=force sets ForcedOn. }
 function OptionTurnsItOff: Boolean;
@@ -891,32 +901,53 @@ begin
   ForcedOn := TextIsEqual(@Value[0], 'force');
 end;
 
-function InitializeHdmiAudio: Integer;
+function StartHdmiPort(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Port: PAudioPort;
+begin
+  if not OptionsRead then
+  begin
+    TurnedOff := OptionTurnsItOff;
+    SteppingD0 := (FindCompatibleNode(SystemDeviceTree^, NoNode, 'brcm,bcm2712d0-vc6') <> NoNode) or
+      (FindCompatibleNode(SystemDeviceTree^, NoNode, 'brcm,bcm2712d0-pinctrl') <> NoNode);
+    OptionsRead := True;
+  end;
+  if TurnedOff then
+  begin
+    SetNodeReason(Node, 'hdmiaudio=off: HDMI audio left alone');
+    Exit(DeviceStartDeclined);
+  end;
+  if not ProbePort(PlatformDeviceOfNode(Node)) then
+  begin
+    SetNodeReason(Node, 'no room for another port');
+    Exit(DeviceStartFailed);
+  end;
+  Port := Ports[PortCount - 1];
+  BringUpPort(Port);
+  if Port^.Output = nil then
+  begin
+    SetNodeReason(Node, 'no audio on this port (no display, or see the hdmi-audio log)');
+    Exit(DeviceStartDeclined);
+  end;
+  NoteDeviceTaken(Node);
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterHdmiAudioDriver;
+begin
+  FillCompatibleMatches(HdmiMatches, HdmiIds);
+  RegisterDeviceTreeDriver(HdmiDescription, 'hdmi-audio', @HdmiMatches[0], DeviceServiceIoSystem,
+    @StartHdmiPort);
+end;
+
+function HdmiAudioOutputCount: Integer;
 var
   Index: Integer;
 begin
   Result := 0;
-  if not DeviceTreeIsAvailable then
-    Exit;
-  BindPlatformDriver(HdmiDriver);
-  if PortCount = 0 then
-    Exit;
-  if OptionTurnsItOff then
-  begin
-    DebugBeginMessage;
-    DebugWriteTag('hdmi-audio');
-    DebugWriteLine('hdmiaudio=off: HDMI audio left alone');
-    DebugEndMessage;
-    Exit;
-  end;
-  SteppingD0 := (FindCompatibleNode(SystemDeviceTree^, NoNode, 'brcm,bcm2712d0-vc6') <> NoNode) or
-    (FindCompatibleNode(SystemDeviceTree^, NoNode, 'brcm,bcm2712d0-pinctrl') <> NoNode);
   for Index := 0 to PortCount - 1 do
-  begin
-    BringUpPort(Ports[Index]);
     if Ports[Index]^.Output <> nil then
       Inc(Result);
-  end;
 end;
 
 end.

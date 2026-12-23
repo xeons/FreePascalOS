@@ -461,8 +461,9 @@ begin
   StartNetworkShell;
   StartFallbackAddressing(NetworkLogIsWanted or NetworkShellIsWanted);
   InitializeDisplays(PBootInformation(Context)^.Framebuffer);
-  { Every PCI function with its driver, or why it has none; then every
-  USB device and interface. }
+  { Every device tree node, PCI function, USB device and interface with
+    its driver, or why it has none. }
+  WriteDeviceList(DeviceBusDeviceTree);
   WriteDeviceList(DeviceBusPci);
   WriteDeviceList(DeviceBusUsb);
   StartAcpiEvents;
