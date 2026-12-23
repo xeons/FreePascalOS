@@ -51,7 +51,16 @@
                     says the namespace has it;
     rtc-cmos        PNP0B00-PNP0B02;
     hpet            PNP0103 (the timer itself is the HPET table's,
-                    Hal.Hpet).
+                    Hal.Hpet);
+  and what Linux's scan handlers and the PNP system driver take, so the
+  devices below them (a parent is a supplier) start and an honoured
+  _DEP on a PCI interrupt link is met:
+    pci-link        PNP0C0F (the links are evaluated through _PRT by
+                    Io.InterruptRouting);
+    container       ACPI0004, PNP0A05, PNP0A06 (the Raspberry Pi 4's
+                    peripherals are below an ACPI0004);
+    processor-container  ACPI0010;
+    system          PNP0C01, PNP0C02 (motherboard resources).
 
   The lists are written as the nodes bind (the startup thread, before
   the threads that use them start) and only grow.
@@ -78,7 +87,11 @@ type
     AcpiDriverChromeEcLpc,
     AcpiDriverI8042,
     AcpiDriverRtcCmos,
-    AcpiDriverHpet);
+    AcpiDriverHpet,
+    AcpiDriverPciLink,
+    AcpiDriverContainer,
+    AcpiDriverProcessorContainer,
+    AcpiDriverSystemBoard);
 
 const
   MaximumAcpiDriverDevices = 32;
@@ -108,10 +121,10 @@ uses
   Io.AcpiPlatformDrivers;
 
 const
-  MaximumIds = 16;
+  MaximumIds = 32;
   DriverNames: array[TAcpiCoreDriver] of PChar = (
     'ec', 'battery', 'ac', 'button', 'thermal', 'processor', 'acpi-lps0', 'amd-pmc', 'cros-ec-lpc', 'i8042',
-    'rtc-cmos', 'hpet');
+    'rtc-cmos', 'hpet', 'pci-link', 'container', 'processor-container', 'system');
 
   EcIds: array[0..1] of PChar = ('PNP0C09', nil);
   BatteryIds: array[0..2] of PChar = ('PNP0C0A', 'MSHW0146', nil);
@@ -129,6 +142,10 @@ const
     'SYN0801', nil);
   RtcIds: array[0..3] of PChar = ('PNP0B00', 'PNP0B01', 'PNP0B02', nil);
   HpetIds: array[0..1] of PChar = ('PNP0103', nil);
+  PciLinkIds: array[0..1] of PChar = ('PNP0C0F', nil);
+  ContainerIds: array[0..3] of PChar = ('ACPI0004', 'PNP0A05', 'PNP0A06', nil);
+  ProcessorContainerIds: array[0..1] of PChar = ('ACPI0010', nil);
+  SystemBoardIds: array[0..2] of PChar = ('PNP0C01', 'PNP0C02', nil);
 
 type
   TDriverSlot = record
@@ -156,7 +173,7 @@ begin
   for Driver := Low(TAcpiCoreDriver) to High(TAcpiCoreDriver) do
     if Node^.Driver = @Slots[Driver].Description then
       Exit(Driver);
-  Result := AcpiDriverHpet;
+  Result := AcpiDriverSystemBoard;
 end;
 
 { What a driver checks before it takes the device; '' if nothing stops it. }
@@ -227,6 +244,10 @@ begin
   RegisterOne(AcpiDriverI8042, @I8042Ids[0]);
   RegisterOne(AcpiDriverRtcCmos, @RtcIds[0]);
   RegisterOne(AcpiDriverHpet, @HpetIds[0]);
+  RegisterOne(AcpiDriverPciLink, @PciLinkIds[0]);
+  RegisterOne(AcpiDriverContainer, @ContainerIds[0]);
+  RegisterOne(AcpiDriverProcessorContainer, @ProcessorContainerIds[0]);
+  RegisterOne(AcpiDriverSystemBoard, @SystemBoardIds[0]);
 end;
 
 function AcpiDriverDeviceCount(Driver: TAcpiCoreDriver): Integer;

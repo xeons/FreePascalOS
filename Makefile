@@ -1141,6 +1141,16 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# ACPI devices as device nodes in QEMU, with tools/AcpiPowerTest's
+# batteries, thermal zones and laptop devices as an SSDT: the [devices]
+# list's ACPI part (battery, ac, thermal, button, i8042, rtc-cmos, hpet,
+# cros-ec-lpc, processor), a battery's binding and properties through
+# devquery, powerstat's batteries, and driver.disable=battery leaving
+# them disabled (docs/architecture/device-nodes.md, "ACPI").
+.PHONY: acpi-nodes-qemu-test
+acpi-nodes-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-acpi-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The timers in several configurations (the HPET as the clock and the
 # broadcast timer, by I/O APIC input, FSB message and legacy replacement,
 # the watchdog's fallback, no HPET nor PIT, KVM), each with timetest,

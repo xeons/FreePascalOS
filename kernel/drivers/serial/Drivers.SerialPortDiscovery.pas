@@ -216,10 +216,24 @@ begin
   Found.LegacyIrq := NoLegacyIrq;
 end;
 
+{ The device is the console's UART: the driver has it (as Linux's 8250
+  driver has the console's port), but it is no candidate: the kernel
+  keeps it for its log and /dev/serial0. }
+function IsConsoleDevice(Device: PPlatformDevice): Boolean;
+var
+  Start, Length: QWord;
+begin
+  if Device^.Resources.IoCount > 0 then
+    Exit(IsConsoleUart(True, Device^.Resources.Io[0].Start));
+  Result := PlatformMemoryRange(Device, 0, Start, Length) and IsConsoleUart(False, Start);
+end;
+
 function Probe16550(Device: PPlatformDevice): Boolean;
 var
   Found: TSerialPortFound;
 begin
+  if IsConsoleDevice(Device) then
+    Exit(True);
   StartCandidate(Device, SerialHardware16550, Found);
   if not LocateRegisters(Device, Found) then
     Exit(False);
@@ -248,6 +262,8 @@ function ProbePl011(Device: PPlatformDevice): Boolean;
 var
   Found: TSerialPortFound;
 begin
+  if IsConsoleDevice(Device) then
+    Exit(True);
   StartCandidate(Device, SerialHardwarePl011, Found);
   if not LocateRegisters(Device, Found) or Found.Hardware.IsPortIo then
     Exit(False);

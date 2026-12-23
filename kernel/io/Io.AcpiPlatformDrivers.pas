@@ -23,7 +23,7 @@
 
   RegisterAcpiPlatformDriver makes the driver's description: its match
   table from its ids, as Linux's platform drivers have an
-  acpi_match_table and an of_match_table: an ACPI or PNP id is seven or
+  acpi_match_table and an of_match_table: an ACPI or PNP id is four to
   eight capitals and digits, anything else is a device tree compatible
   string (matched through PRP0001's _DSD, and, in the device tree step,
   a device tree node's "compatible"). Its start calls the probe with the node's platform device;
@@ -79,9 +79,9 @@ var
   Slots: array[0..MaximumAcpiPlatformDrivers - 1] of TAcpiPlatformSlot;
   SlotCount: Integer;
 
-{ An ACPI or PNP id: seven or eight capitals and digits ("PNP0501",
-  "AMDI0010"); anything else ("ns16550a", "arm,pl011") is a device tree
-  compatible string. }
+{ An ACPI or PNP id: four to eight capitals, digits and underscores
+  ("PNP0501", "AMDI0010", the pseudo id "LNXCPU"); anything else
+  ("ns16550a", "arm,pl011") is a device tree compatible string. }
 function IsAcpiId(Text: PChar): Boolean;
 var
   Index: PtrUInt;
@@ -89,11 +89,11 @@ begin
   Index := 0;
   while Text[Index] <> #0 do
   begin
-    if not (Text[Index] in ['A'..'Z', '0'..'9']) then
+    if not (Text[Index] in ['A'..'Z', '0'..'9', '_']) then
       Exit(False);
     Inc(Index);
   end;
-  Result := (Index = 7) or (Index = 8);
+  Result := (Index >= 4) and (Index <= 8);
 end;
 
 function BuildAcpiMatches(Bus: LongWord; Ids: PPChar; Matches: PDeviceMatch; Capacity: Integer): Integer;

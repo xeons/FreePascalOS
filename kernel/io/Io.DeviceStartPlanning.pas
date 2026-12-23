@@ -20,7 +20,7 @@
   Which device starts next, and what the others wait for
   (docs/architecture/driver-framework.md, "Dependencies between
   devices"): the device manager's decisions, without its locks and
-  lists, so make device-manager-test can check them on the build
+  lists, so make device-nodes-test can check them on the build
   machine.
 
   The device manager describes every node that has a driver chosen but
@@ -37,6 +37,13 @@
   A node that may not start waits, and says for what: the service, or
   the first supplier in its list that is not started, with why (no
   driver, failed, disabled, removed, or just not started yet).
+
+  A weak supplier (DeviceLinkWeak: an ACPI _DEP Linux only orders
+  enumeration by, a GPIO line) is waited for only while it is pending
+  and may start now itself (its plan item is not done and waits for
+  nothing): it then starts first, and one that cannot start (no driver,
+  failed, waiting itself, not in the plan) holds nobody. Without a plan
+  (WaitReasonOf) a weak supplier never holds.
 
   Cycles: firmware descriptions contain them (two devices each naming
   the other in _DEP). LinkWouldCloseCycle answers before a link is
