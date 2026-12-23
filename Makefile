@@ -394,6 +394,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/bluetooth \
 	kernel/cryptography \
 	kernel/drivers/storage \
+	kernel/drivers/mmc \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
 	kernel/drivers/usb4 \

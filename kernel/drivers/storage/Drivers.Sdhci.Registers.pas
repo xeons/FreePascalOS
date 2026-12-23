@@ -163,36 +163,6 @@ const
     bits). }
   AdmaPieceBytes = 32 * 1024;
 
-  { --- SD commands --- }
-  SdGoIdleState = 0;
-  SdAllSendCid = 2;
-  SdSendRelativeAddress = 3;
-  SdSwitchFunction = 6;
-  SdSelectCard = 7;
-  SdSendInterfaceCondition = 8;
-  SdSendCsd = 9;
-  SdStopTransmission = 12;
-  SdSendStatus = 13;
-  SdSetBlockLength = 16;
-  SdReadSingleBlock = 17;
-  SdReadMultipleBlocks = 18;
-  SdWriteSingleBlock = 24;
-  SdWriteMultipleBlocks = 25;
-  SdApplicationCommand = 55;
-  { After SdApplicationCommand. }
-  SdAppSetBusWidth = 6;
-  SdAppSendOperatingCondition = 41;
-  SdAppSendScr = 51;
-
-  { CMD8's argument: 2.7-3.6 V and the check pattern. }
-  InterfaceConditionArgument = $1AA;
-  { ACMD41: high capacity supported, and 2.7-3.6 V. }
-  OperatingConditionHighCapacity = LongWord(1) shl 30;
-  OperatingConditionVoltages = LongWord($00FF8000);
-  OperatingConditionReady = LongWord(1) shl 31;
-
-  SdBlockSize = 512;
-
 implementation
 
 end.

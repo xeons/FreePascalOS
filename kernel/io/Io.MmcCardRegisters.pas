@@ -23,7 +23,7 @@
   registers as Linux prints them (cid, csd: 32 hex digits; scr: 16).
 
   The host keeps a 136-bit answer's bits 127..8 (the CRC dropped) in
-  its four response words, shifted down by 8 (as Drivers.Sdhci.Card's
+  its four response words, shifted down by 8 (as Drivers.Mmc.SdCard's
   ResponseBits reads them). Plain Pascal; the host test builds it.
 }
 unit Io.MmcCardRegisters;
