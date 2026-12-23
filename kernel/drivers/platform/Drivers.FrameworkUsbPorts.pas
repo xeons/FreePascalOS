@@ -64,6 +64,7 @@ uses
   Drivers.ChromeEcCells,
   Drivers.FrameworkEc,
   Io.KeyboardBacklight,
+  Drivers.ChromeEcUsbPdCharger,
   Debug.Output;
 
 const
@@ -144,6 +145,8 @@ begin
   ZeroMemory(@Record_, SizeOf(Record_));
   if HasPowerInfo and AskPowerInfo(Port, Info) then
   begin
+    { The cros-usbpd-charger cell's supply of the port. }
+    UpdateUsbPdCharger(Port, Info);
     Record_.ChargerType := Info.ChargerType;
     case Info.Role of
       PdPowerSource:
