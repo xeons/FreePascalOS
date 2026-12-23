@@ -2,8 +2,9 @@
 
 <!-- summary: DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration -->
 
-Status: **DRAFT. A design under discussion, not implemented; nothing
-here is decided yet.** This is a part of the
+Status: **DRAFT. A design under discussion; stage U0 (kernel
+groundwork) is built, see [U0 as built](driver-framework-user-mode-u0.md),
+with the corrections it made to this design. The rest is not decided yet.** This is a part of the
 [driver framework](driver-framework.md) design. The main note's "User-mode drivers" section is its summary. The
 other parts are the [class survey](driver-framework-classes.md), the
 [comparison with other systems](driver-framework-comparison.md) and the
@@ -1191,6 +1192,9 @@ driver service and `driverhost`; `libdriver` with the replay bus;
 `shared/Abi.Drivers.inc`; the trace ring. Test driver: a user-mode
 twin of the I/O self test's driver, exercising completion, cancel,
 deadlines, crash and restart in QEMU.
+
+Built so far, with the corrections U0 made to this design: see
+[user-mode drivers: U0 as built](driver-framework-user-mode-u0.md).
 
 **U1. USB and HID grants; the first real drivers.**
 - First: the **QMK/VIA keyboard backlight**
