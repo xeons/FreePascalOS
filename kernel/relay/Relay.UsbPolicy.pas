@@ -34,7 +34,11 @@
     refused: SET_ADDRESS, SET_CONFIGURATION, SET_FEATURE and
     CLEAR_FEATURE on the device, SET_INTERFACE (the kernel would not
     know the endpoints changed), SET_DESCRIPTOR, requests to "other",
-    vendor and class requests to the device.
+    vendor and class requests to the device - but vendor requests to
+    the device when every interface of its configuration is the
+    grant's or vendor-specific (GrantUsbVendorDeviceRequests: a serial
+    adapter's chip takes its commands at the device, wIndex naming the
+    port).
   - A data stage is at most PolicyMaximumTransfer bytes, and its length
     is the setup packet's wLength.
 
@@ -122,6 +126,7 @@ const
   TypeMask = $60;
   TypeStandard = $00;
   TypeClass = $20;
+  TypeVendor = $40;
   DirectionIn = $80;
   RequestGetStatus = 0;
   RequestGetDescriptor = 6;
@@ -178,6 +183,9 @@ begin
   case Fields.RequestType and RecipientMask of
     RecipientDevice:
       if IsStandard and IsReadingStandard(Fields, True) then
+        Result := ErrorNone
+      else if ((Fields.RequestType and TypeMask) = TypeVendor) and
+              ((Description.GrantFlags and GrantUsbVendorDeviceRequests) <> 0) then
         Result := ErrorNone
       else
         Result := ErrorAccessDenied;

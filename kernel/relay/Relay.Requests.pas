@@ -149,9 +149,15 @@ begin
   { Reads kept posted for what the driver has to say (a class event, a
     camera's next frame): no deadline. }
   if (Request^.ControlCode = DriverControlClassEvent) or (Request^.ControlCode = DriverControlCameraEvent) or
-     (Request^.ControlCode = DriverControlCameraFill) then
+     (Request^.ControlCode = DriverControlCameraFill) or (Request^.ControlCode = DriverControlSerialEvent) or
+     (Request^.ControlCode = DriverControlSerialReceive) then
     Exit(0);
   if Relay^.ClassKind = DriverClassTest then
+    Milliseconds := TestClassRequestDeadline
+  { A piece of a serial port's bytes may wait for the other end (RTS/CTS). }
+  else if Request^.ControlCode = DriverControlSerialTransmit then
+    Milliseconds := SerialTransmitDeadline
+  else if Relay^.ClassKind = DriverClassTest then
     Milliseconds := TestClassRequestDeadline
   else
     Milliseconds := DeviceClassRequestDeadline;
