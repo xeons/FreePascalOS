@@ -36,8 +36,9 @@
                              "kernel": dual mode, the first the default
     memory-limit = "32M"     the host's limit (K, M, G)
     test = true              a test driver: taken only with
-                             driver.test=usb
-    [publishes] classes      "keyboard-light", "gamepad", "camera", "test"
+                             driver.test=usb (an I2C one: driver.test=i2c)
+    [publishes] classes      "keyboard-light", "gamepad", "camera",
+                             "sensor", "nvmem", "test"
     [[match]]                each a table of conditions, all to hold:
       bus = "usb"
       id = ["usb:v045Ep028E", "usb:v32AC"]   any of them (vendor and
@@ -50,9 +51,22 @@
       rank = "vendor-device" ("class", "generic", "subsystem" ...;
                              default: from the fields named)
       property.NAME = "VALUE"  one property condition
+    [[match]] of an I2C device (1.3): bus = "i2c" and one of
+      acpi-id = "INT3499"    the ACPI device's id (or a list)
+      compatible = "atmel,24c02"   a PRP0001 device's compatible (or a
+                             list; Linux's of_device_id)
+      name = "24c02"         the I2C client's name (or a list;
+                             Linux's i2c_device_id)
+    [grant]                  what the device grant may do beyond its
+                             bus (1.3, I2C devices):
+      acpi-methods = ["RDVL"]  the device's own methods it may evaluate
+                             (four characters each; never the kernel's
+                             power, enumeration and sleep methods)
+      dsm = ["UUID/1,2"]     the _DSM functions it may call, per UUID
+                             (function 0, the query, always)
 
-  An id list makes one index match per id (with the table's other
-  conditions). Errors name the line.
+  An id (or text) list makes one index match per item (with the table's
+  other conditions). Errors name the line.
 }
 unit Driver.Manifest;
 
@@ -80,6 +94,10 @@ type
     IsTest: Boolean;
     Publishes: array of LongWord;
     Matches: array of TAbiDriverMatch;
+    { Each match's text (an I2C match's id, compatible or name). }
+    MatchTexts: array of TAbiDriverMatchText;
+    AcpiMethods: array of string;
+    AcpiFunctions: array of TAbiDriverAcpiFunctions;
   end;
 
 { Raises EManifest on what it cannot read. }
@@ -93,6 +111,9 @@ function ClassKindName(Kind: LongWord): string;
 
 implementation
 
+uses
+  Driver.I2cBus;
+
 function ClassKindOfName(const Name: string): LongWord;
 begin
   if Name = 'test' then
@@ -103,6 +124,10 @@ begin
     Result := DriverClassGamepad
   else if Name = 'camera' then
     Result := DriverClassCamera
+  else if Name = 'sensor' then
+    Result := DriverClassSensor
+  else if Name = 'nvmem' then
+    Result := DriverClassNvmem
   else
     Result := 0;
 end;
@@ -114,6 +139,8 @@ begin
     DriverClassKeyboardLight: Result := 'keyboard-light';
     DriverClassGamepad: Result := 'gamepad';
     DriverClassCamera: Result := 'camera';
+    DriverClassSensor: Result := 'sensor';
+    DriverClassNvmem: Result := 'nvmem';
   else
     Result := 'unknown';
   end;
@@ -260,6 +287,9 @@ type
   TMatchTable = record
     Fields: TAbiDriverMatch;
     Ids: TStringArray;
+    { An I2C match's texts and their kind. }
+    Texts: TStringArray;
+    TextKind: LongWord;
   end;
 
 { usb:vXXXX or usb:vXXXXpYYYY into Match. }
@@ -298,8 +328,31 @@ var
 begin
   if Key = 'bus' then
   begin
-    if Unquote(Line, Value) <> 'usb' then
-      Fail(Line, 'only USB matches are known');
+    if Unquote(Line, Value) = 'i2c' then
+      Table.Fields.Bus := DeviceBusI2c
+    else if Unquote(Line, Value) <> 'usb' then
+      Fail(Line, 'only USB and I2C matches are known');
+  end
+  else if (Key = 'acpi-id') or (Key = 'compatible') or (Key = 'name') then
+  begin
+    if Table.TextKind <> DriverMatchTextNone then
+      Fail(Line, 'one of acpi-id, compatible and name a match');
+    if Key = 'acpi-id' then
+      Table.TextKind := DriverMatchTextAcpiId
+    else if Key = 'compatible' then
+      Table.TextKind := DriverMatchTextCompatible
+    else
+      Table.TextKind := DriverMatchTextI2cName;
+    if (Value <> '') and (Value[1] = '[') then
+      Table.Texts := ParseStringArray(Line, Value)
+    else
+    begin
+      SetLength(Table.Texts, 1);
+      Table.Texts[0] := Unquote(Line, Value);
+    end;
+    for Number := 0 to High(Table.Texts) do
+      if (Table.Texts[Number] = '') or (Length(Table.Texts[Number]) >= DriverMatchTextLength) then
+        Fail(Line, 'a match text of 1 to 47 characters was expected: ' + Table.Texts[Number]);
   end
   else if Key = 'id' then
   begin
@@ -352,6 +405,60 @@ begin
     Fail(Line, 'unknown match key: ' + Key);
 end;
 
+{ [grant] acpi-methods and dsm. }
+procedure SetGrantKey(var Manifest: TDriverManifest; Line: LongInt; const Key, Value: string);
+var
+  Items: TStringArray;
+  Index: LongInt;
+  Slash: LongInt;
+  Entry: TAbiDriverAcpiFunctions;
+  Numbers: TStringArray;
+  Part: LongInt;
+  Number: LongInt;
+  Character: Char;
+begin
+  if Key = 'acpi-methods' then
+  begin
+    Items := ParseStringArray(Line, Value);
+    for Index := 0 to High(Items) do
+    begin
+      if Length(Items[Index]) <> 4 then
+        Fail(Line, 'an ACPI method name has four characters: ' + Items[Index]);
+      for Character in Items[Index] do
+        if not (Character in ['A'..'Z', '0'..'9', '_']) then
+          Fail(Line, 'not an ACPI method name: ' + Items[Index]);
+      if Items[Index] = '_DSM' then
+        Fail(Line, '_DSM is granted by function (dsm = ...)');
+      SetLength(Manifest.AcpiMethods, Length(Manifest.AcpiMethods) + 1);
+      Manifest.AcpiMethods[High(Manifest.AcpiMethods)] := Items[Index];
+    end;
+  end
+  else if Key = 'dsm' then
+  begin
+    Items := ParseStringArray(Line, Value);
+    for Index := 0 to High(Items) do
+    begin
+      Entry := Default(TAbiDriverAcpiFunctions);
+      Slash := Pos('/', Items[Index]);
+      if Slash = 0 then
+        Fail(Line, 'UUID/functions was expected: ' + Items[Index]);
+      if not ParseAcpiUuid(Copy(Items[Index], 1, Slash - 1), TAcpiUuid(Entry.Uuid)) then
+        Fail(Line, 'a UUID was expected: ' + Copy(Items[Index], 1, Slash - 1));
+      Numbers := Copy(Items[Index], Slash + 1, MaxInt).Split([',']);
+      for Part := 0 to High(Numbers) do
+      begin
+        if not TryStrToInt(Trim(Numbers[Part]), Number) or (Number < 0) or (Number > 63) then
+          Fail(Line, 'a _DSM function (0-63) was expected: ' + Numbers[Part]);
+        Entry.Functions := Entry.Functions or (QWord(1) shl Number);
+      end;
+      SetLength(Manifest.AcpiFunctions, Length(Manifest.AcpiFunctions) + 1);
+      Manifest.AcpiFunctions[High(Manifest.AcpiFunctions)] := Entry;
+    end;
+  end
+  else if Key <> 'kind' then
+    Fail(Line, 'unknown grant key: ' + Key);
+end;
+
 function ParseDriverManifest(const Text: string): TDriverManifest;
 var
   Lines: TStringList;
@@ -368,10 +475,18 @@ var
   Names: TStringArray;
   Kind: LongWord;
 
-  procedure AddMatch(const Fields: TAbiDriverMatch);
+  procedure AddMatch(const Fields: TAbiDriverMatch; Kind: LongWord; const MatchText: string);
+  var
+    Text: TAbiDriverMatchText;
   begin
     SetLength(Result.Matches, Length(Result.Matches) + 1);
     Result.Matches[High(Result.Matches)] := Fields;
+    Text := Default(TAbiDriverMatchText);
+    Text.Kind := Kind;
+    if MatchText <> '' then
+      Move(MatchText[1], Text.Text[0], Length(MatchText));
+    SetLength(Result.MatchTexts, Length(Result.MatchTexts) + 1);
+    Result.MatchTexts[High(Result.MatchTexts)] := Text;
   end;
 
 begin
@@ -394,6 +509,8 @@ begin
         SetLength(Tables, Length(Tables) + 1);
         Tables[High(Tables)].Fields := BlankMatch;
         Tables[High(Tables)].Ids := nil;
+        Tables[High(Tables)].Texts := nil;
+        Tables[High(Tables)].TextKind := DriverMatchTextNone;
         Continue;
       end;
       if Line[1] = '[' then
@@ -423,6 +540,8 @@ begin
           end;
         end;
       end
+      else if Section = 'grant' then
+        SetGrantKey(Result, LineIndex + 1, Key, Value)
       else if Section = '' then
       begin
         if Key = 'name' then
@@ -438,7 +557,7 @@ begin
         { Other keys (license, reference, protocol, host...) are the
           service's or the installer's. }
       end;
-      { Other tables ([grant], [firmware], [restart]) are not read at U1. }
+      { Other tables ([firmware], [restart]) are not read yet. }
     end;
   finally
     Lines.Free;
@@ -452,14 +571,23 @@ begin
       raise EManifest.Create('unknown mode: ' + Result.Modes[Index]);
   for Index := 0 to High(Tables) do
   begin
-    if Length(Tables[Index].Ids) = 0 then
-      AddMatch(Tables[Index].Fields)
+    if Tables[Index].Fields.Bus = DeviceBusI2c then
+    begin
+      if (Length(Tables[Index].Texts) = 0) or (Length(Tables[Index].Ids) <> 0) then
+        raise EManifest.Create('an I2C match needs an acpi-id, compatible or name (and no USB id)');
+      for IdIndex := 0 to High(Tables[Index].Texts) do
+        AddMatch(Tables[Index].Fields, Tables[Index].TextKind, Tables[Index].Texts[IdIndex]);
+    end
+    else if Length(Tables[Index].Texts) <> 0 then
+      raise EManifest.Create('acpi-id, compatible and name are I2C match keys')
+    else if Length(Tables[Index].Ids) = 0 then
+      AddMatch(Tables[Index].Fields, DriverMatchTextNone, '')
     else
       for IdIndex := 0 to High(Tables[Index].Ids) do
       begin
         Match := Tables[Index].Fields;
         ApplyId(0, Tables[Index].Ids[IdIndex], Match);
-        AddMatch(Match);
+        AddMatch(Match, DriverMatchTextNone, '');
       end;
   end;
 end;
@@ -511,7 +639,19 @@ begin
     Result.Publishes[Index] := Manifest.Publishes[Index];
   Result.MatchCount := Length(Manifest.Matches);
   for Index := 0 to High(Manifest.Matches) do
+  begin
     Result.Matches[Index] := Manifest.Matches[Index];
+    if Index <= High(Manifest.MatchTexts) then
+      Result.MatchTexts[Index] := Manifest.MatchTexts[Index];
+  end;
+  if Length(Manifest.AcpiMethods) > DriverIndexMaximumAcpiMethods then
+    raise EManifest.CreateFmt('more than %d ACPI methods', [DriverIndexMaximumAcpiMethods]);
+  for Index := 0 to High(Manifest.AcpiMethods) do
+    Move(Manifest.AcpiMethods[Index][1], Result.AcpiMethods[Index * 4], 4);
+  if Length(Manifest.AcpiFunctions) > DriverIndexMaximumAcpiFunctions then
+    raise EManifest.CreateFmt('more than %d _DSM UUIDs', [DriverIndexMaximumAcpiFunctions]);
+  for Index := 0 to High(Manifest.AcpiFunctions) do
+    Result.AcpiFunctions[Index] := Manifest.AcpiFunctions[Index];
 end;
 
 end.

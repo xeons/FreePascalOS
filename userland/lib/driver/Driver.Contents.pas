@@ -31,7 +31,9 @@
   interface's bus (Driver.UsbBus) over its grant and bus ring
   (Driver.GrantUsbBus), modelled, recorded and replayed for tests
   (Driver.UsbReplay), and the USB class drivers' base (Driver.UsbClass);
-  a driver package's manifest (Driver.Manifest).
+  an I2C device's bus (Driver.I2cBus: its address, GPIO lines, ACPI
+  methods) over its grant (Driver.GrantI2cBus) and modelled for tests
+  (Driver.I2cReplay); a driver package's manifest (Driver.Manifest).
   /bin/driverhost runs one driver package from /lib/drivers with it.
 }
 unit Driver.Contents;
@@ -52,6 +54,9 @@ uses
   Driver.GrantUsbBus,
   Driver.UsbReplay,
   Driver.UsbClass,
+  Driver.I2cBus,
+  Driver.GrantI2cBus,
+  Driver.I2cReplay,
   Driver.Manifest;
 
 implementation
