@@ -57,6 +57,7 @@ uses
   SystemSettings.Processors,
   SystemSettings.Platform,
   SystemSettings.Clock,
+  SystemSettings.Devices,
   SystemSettings.Report;
 
 function TextOf(const Field: array of Char): string;
@@ -256,6 +257,7 @@ begin
     SystemRequestApproveUsb4Device: Result := ApproveUsb4DeviceRequest(Request);
     SystemRequestSetTimeSync: Result := SetTimeSyncRequest(Request);
     SystemRequestSetHardwareClockLocalTime: Result := SetHardwareClockLocalTimeRequest(Request);
+    SystemRequestDeviceAction: Result := DeviceActionRequest(Request);
   else
     Result := ErrorInvalidArgument;
   end;

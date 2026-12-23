@@ -21,7 +21,7 @@
 
   devicemanager [--from PATH] [--view type|connection|resource] [--attention]
                 [--page overview|identifiers|resources|driver|log|details]
-                [DEVICE]
+                [--act disable|enable|restart|rebind] [DEVICE]
 
   The devices on the left in one of three views - by type (the class
   groups: display, network, sound, storage, input...), by connection
@@ -42,18 +42,23 @@
   disabled, no driver) and "Hidden devices" (empty buses, devices not
   connected now) filter the tree. Report writes the hardware report
   with the devices into a folder, serial numbers and addresses replaced
-  unless asked to keep them. Read-only: stage M2 of
-  docs/architecture/driver-framework-device-manager.md.
+  unless asked to keep them. The Action menu disables, enables,
+  restarts or rebinds the device chosen, after showing what that
+  affects (DeviceManager.Actions; stage M3 of
+  docs/architecture/driver-framework-device-manager.md).
 
   --attention starts with only the devices that need attention. --from
   reads a recording (devices record) instead of the running
   system; DEVICE (an identifier such as pci/0000:00:1f.3) is chosen at
-  start.
+  start, and --act does that action to it as the Action menu would
+  (the tests' way in).
 
   Prints what happens, a line each: "devicemanager: devices N interrupts
   N" and "generation N timeline N" after each reading, "view KEY", "page
   KEY", "chose ID", "status ID STATUS CODE: REASON", "search TEXT",
-  "filter attention on|off hidden on|off", "event KIND NODE DRIVER" for
+  "filter attention on|off hidden on|off", the actions' lines
+  (DeviceManager.Actions: "action KEY ID SEVERITY affected N users N",
+  then done, not done, refused or cancelled), "event KIND NODE DRIVER" for
   each event of the stream, "updated generation N" (read again after
   events) or "resync generation N" (after events were lost), "report
   FOLDER", "place NAME X Y" (the tree, the search box, the attention
@@ -61,6 +66,7 @@
   buttons, screen pixels) and "exit".
 
   The units are in userland/apps/devicemanager: DeviceManager.MainWindow,
+  DeviceManager.Actions,
   DeviceManager.DeviceTreePane, DeviceManager.DetailPane,
   DeviceManager.DevicePages, DeviceManager.TimelinePane and
   DeviceManager.Output; the devices come
@@ -79,6 +85,7 @@ uses
   Devices.Views,
   Devices.Contents,
   DeviceManager.DevicePages,
+  DeviceManager.Actions,
   DeviceManager.MainWindow;
 
 var
@@ -93,7 +100,10 @@ var
   Argument: string;
   Candidate: TDeviceView;
   PageCandidate: TDevicePage;
+  ActKey: string;
+  ActKind: TDeviceManagerAction;
 begin
+  ActKey := '';
   View := ViewByType;
   Page := PageOverview;
   DeviceId := '';
@@ -122,6 +132,11 @@ begin
         if DevicePageKeys[PageCandidate] = ParamStr(Index) then
           Page := PageCandidate;
     end
+    else if (Argument = '--act') and (Index < ParamCount) then
+    begin
+      Inc(Index);
+      ActKey := ParamStr(Index);
+    end
     else if Argument = '--attention' then
       Attention := True
     else
@@ -135,6 +150,8 @@ begin
   Window := TDeviceManagerWindow.Create(Source);
   Window.Show;
   Window.Start(View, DeviceId, Page, Attention);
+  if (ActKey <> '') and ActionOfKey(ActKey, ActKind) then
+    Window.ActOnChosen(ActKind);
   RunMessageLoop;
   Window.Free;
 end.

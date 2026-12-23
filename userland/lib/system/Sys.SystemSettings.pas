@@ -197,6 +197,14 @@ const
     the kernel as the clock's offset from UTC (CallHardwareClockOffset).
     Administrators only. }
   SystemRequestSetHardwareClockLocalTime = 33;
+  { ProcessId: a device manager node's id; PlatformValue: the
+    DeviceAction* to do to it (unbind, bind, rebind, restart); Text: the
+    driver to bind (bind, rebind; "" for the best match). Never forced:
+    an action the device manager refuses without force (the system
+    volume's disk) is refused (ErrorBusy), as is one it refuses
+    outright (ErrorNotPermitted); one that did not go through is
+    ErrorIo. The Device Manager's actions. Administrators only. }
+  SystemRequestDeviceAction = 34;
 
   SystemFlagMuted = $01;
   SystemFlagAdministrator = $02;

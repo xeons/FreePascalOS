@@ -69,6 +69,7 @@ uses
   Devices.Views,
   Devices.EventStream,
   DeviceManager.DevicePages,
+  DeviceManager.Actions,
   DeviceManager.DeviceTreePane,
   DeviceManager.DetailPane,
   DeviceManager.TimelinePane;
@@ -91,6 +92,7 @@ type
     FViewItems: array[TDeviceView] of TMenuItem;
     FAttentionItem: TMenuItem;
     FHiddenItem: TMenuItem;
+    FActionItems: array[TDeviceManagerAction] of TMenuItem;
     FSummary: TPanel;
     FSummaryLabel: TLabel;
     FFilterBar: TPanel;
@@ -138,6 +140,8 @@ type
     procedure CopyChosen(Item: TMenuItem);
     procedure ExitChosen(Item: TMenuItem);
     procedure AboutChosen(Item: TMenuItem);
+    procedure ActionChosen(Item: TMenuItem);
+    procedure EnableActions;
   protected
     procedure TimerFired(TimerId: LongWord); override;
     procedure CloseRequested; override;
@@ -147,6 +151,9 @@ type
     { Reads the devices and shows View, choosing DeviceId if given;
       Attention: only the devices that need attention. }
     procedure Start(View: TDeviceView; const DeviceId: string; Page: TDevicePage; Attention: Boolean);
+    { Does Kind to the device chosen (the Action menu's), then reads the
+      devices again. }
+    procedure ActOnChosen(Kind: TDeviceManagerAction);
   end;
 
 implementation
@@ -214,6 +221,7 @@ var
   Menu: TMenuItem;
   Item: TMenuItem;
   View: TDeviceView;
+  Kind: TDeviceManagerAction;
 begin
   FMenuBar := TMenuBar.Create(Root);
   Menu := FMenuBar.Menu.Add('&File');
@@ -237,6 +245,13 @@ begin
   Item := Menu.Add('&Refresh', @RefreshChosen, 'F5');
   AddItemAccelerator(Self, Item, KeyF5, 0);
   Menu := FMenuBar.Menu.Add('&Action');
+  FActionItems[ActionDisable] := Menu.Add('&Disable Device...', @ActionChosen);
+  FActionItems[ActionEnable] := Menu.Add('&Enable Device...', @ActionChosen);
+  FActionItems[ActionRestart] := Menu.Add('Re&start Device...', @ActionChosen);
+  FActionItems[ActionRebind] := Menu.Add('Re&bind Driver...', @ActionChosen);
+  for Kind := Low(TDeviceManagerAction) to High(TDeviceManagerAction) do
+    FActionItems[Kind].Tag := Ord(Kind);
+  Menu.AddSeparator;
   Item := Menu.Add('&Copy Page', @CopyChosen, 'Ctrl+Shift+C');
   AddItemAccelerator(Self, Item, KeyC, ModifierControl or ModifierShift);
   Menu := FMenuBar.Menu.Add('&Help');
@@ -434,6 +449,51 @@ begin
   if (Chosen <> nil) and not Chosen.IsGroup then
     Node := Chosen.Node;
   FTimeline.ShowEvents(FDeviceTree, Node);
+  EnableActions;
+end;
+
+{ The Action menu's device actions, for the device chosen. }
+procedure TDeviceManagerWindow.EnableActions;
+var
+  Node: TDeviceNode;
+  Kind: TDeviceManagerAction;
+begin
+  Node := nil;
+  if (FTreePane.Chosen <> nil) and not FTreePane.Chosen.IsGroup then
+    Node := FTreePane.Chosen.Node;
+  for Kind := Low(TDeviceManagerAction) to High(TDeviceManagerAction) do
+    FActionItems[Kind].Enabled := (FSource.DeviceManager <> nil) and ActionFits(Node, Kind);
+end;
+
+procedure TDeviceManagerWindow.ActOnChosen(Kind: TDeviceManagerAction);
+var
+  Node: TDeviceNode;
+  Key: string;
+begin
+  Node := nil;
+  if (FTreePane.Chosen <> nil) and not FTreePane.Chosen.IsGroup then
+    Node := FTreePane.Chosen.Node;
+  if not ActionFits(Node, Kind) or (FSource.DeviceManager = nil) then
+  begin
+    Say('action ' + ActionKey(Kind) + ' does not fit the device chosen');
+    Exit;
+  end;
+  Key := FTreePane.Chosen.Key;
+  if not RunDeviceAction(Self, FSource, Node, Kind) then
+    Exit;
+  { Its state changed: read again, the same device chosen. }
+  ReadDevices;
+  ShowView;
+  if FTreePane.Choose(Key) then
+    ShowChosen;
+  if (FTreePane.Chosen <> nil) and (FTreePane.Chosen.Node <> nil) then
+    Say(Format('status %s %s %s: %s', [FTreePane.Chosen.Key, StatusKey(FTreePane.Chosen.Node.Status),
+      FTreePane.Chosen.Node.StatusCode, FTreePane.Chosen.Node.StatusText]));
+end;
+
+procedure TDeviceManagerWindow.ActionChosen(Item: TMenuItem);
+begin
+  ActOnChosen(TDeviceManagerAction(Item.Tag));
 end;
 
 procedure TDeviceManagerWindow.ShowSummary;
