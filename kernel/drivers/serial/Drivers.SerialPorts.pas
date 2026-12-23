@@ -370,7 +370,6 @@ function StopPlatformPort(Device: PPlatformDevice): Boolean;
 var
   Port: PSerialPort;
   WereEnabled: Boolean;
-  Programming: TInterruptProgramming;
 begin
   Port := PortOfPlatform(Device);
   if (Port = nil) or Port^.IsStopped then
@@ -380,8 +379,9 @@ begin
   Port^.IsStopped := True;
   UnlockSerialPort(Port^, WereEnabled);
   UpdateSerialPortPolling(Port^);
-  if Port^.IsInterruptDriven and PlatformInterruptProgramming(Device, 0, Programming) then
-    DisconnectGlobalInterrupt(Programming.GlobalInterrupt, @HandleSerialInterrupt, Port);
+  { The GSI, or the line of the controller it comes through (RP1's). }
+  if Port^.IsInterruptDriven then
+    DisconnectPlatformInterrupt(Device, 0, @HandleSerialInterrupt, Port);
   RefreshSerialPortEvents(Port^);
   SayPort(Port^, 'its driver stopped: the device and its opener stay, the UART is left alone');
   Result := True;

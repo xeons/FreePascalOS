@@ -48,6 +48,7 @@ interface
 
 uses
   Kernel.Interrupts,
+  Io.InterruptRouting,
   Io.Pci,
   Io.PlatformDevices,
   Firmware.DeviceTreeRp1;
@@ -61,6 +62,13 @@ type
     Number: LongWord;
     LevelTriggered: Boolean;
     Connected: Boolean;
+    { Its message vector, kept once taken: a peripheral's driver that
+      stops and starts again gets the same one (the PCIe host's message
+      controller has no way to give one back). }
+    VectorTaken: Boolean;
+    Message: TInterruptMessage;
+    { Handlers running now (a disconnect waits for them). }
+    Calling: Int64;
     Handler: TInterruptHandler;
     Context: Pointer;
     Fired: QWord;
@@ -84,14 +92,19 @@ function StartRp1Interrupts(Interrupts: PRp1Interrupts): Boolean;
   PRp1Interrupts). }
 function ConnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
   Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ Its TPlatformInterruptDisconnect: the source masked and off, its
+  handler gone once a call running now returns; its vector kept for the
+  next connection. }
+function DisconnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
+  Handler: TInterruptHandler; Context: Pointer): Boolean;
 
 implementation
 
 uses
   Runtime.Atomic,
   Kernel.Arch.TrapFrame,
+  Kernel.Arch.Cpu,
   Memory.DeviceMapping,
-  Io.InterruptRouting,
   Io.PciMessageInterrupts,
   Debug.Output;
 
@@ -219,8 +232,10 @@ var
 begin
   Source := PRp1Source(Context);
   Inc(Source^.Fired);
+  AtomicIncrement(Source^.Calling);
   if Assigned(Source^.Handler) then
     Source^.Handler(Frame, Source^.Context);
+  AtomicDecrement(Source^.Calling);
   if Source^.LevelTriggered then
     WriteMsixConfig(Source^.Owner, RegisterSetAlias, Source^.Number, MsixConfigAcknowledge);
 end;
@@ -270,12 +285,20 @@ begin
     Exit;
   end;
   Source^.LevelTriggered := Device^.Resources.Interrupts[Index].LevelTriggered;
-  Source^.Handler := Handler;
   Source^.Context := Context;
-  if not ConnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Message) then
+  Source^.Handler := Handler;
+  if Source^.VectorTaken then
+    Message := Source^.Message
+  else
   begin
-    ReportInterrupts('FAILED: no message vector left for interrupt', Number);
-    Exit;
+    if not ConnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Message) then
+    begin
+      Source^.Handler := nil;
+      ReportInterrupts('FAILED: no message vector left for interrupt', Number);
+      Exit;
+    end;
+    Source^.Message := Message;
+    Source^.VectorTaken := True;
   end;
   Source^.Connected := True;
   WriteTable(Interrupts, Number, 0, LongWord(Message.Address));
@@ -288,6 +311,40 @@ begin
     WriteMsixConfig(Interrupts, RegisterClearAlias, Number, MsixConfigAcknowledgeEnable);
   WriteMsixConfig(Interrupts, RegisterSetAlias, Number, MsixConfigEnable);
   ReportConnection(Device, Source, Message);
+  Result := True;
+end;
+
+function DisconnectRp1Interrupt(Controller: Pointer; Device: PPlatformDevice; Index: Integer;
+  Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  Interrupts: PRp1Interrupts;
+  Number: LongWord;
+  Source: PRp1Source;
+  Spins: LongWord;
+begin
+  Result := False;
+  Interrupts := PRp1Interrupts(Controller);
+  if (Interrupts = nil) or (Interrupts^.Table = nil) or (Index < 0) or
+     (Index >= Device^.Resources.InterruptCount) then
+    Exit;
+  Number := Device^.Resources.Interrupts[Index].Number;
+  if Number >= Rp1InterruptCount then
+    Exit;
+  Source := @Interrupts^.Sources[Number];
+  if not Source^.Connected or (Pointer(Source^.Handler) <> Pointer(Handler)) or (Source^.Context <> Context) then
+    Exit;
+  WriteMsixConfig(Interrupts, RegisterClearAlias, Number, MsixConfigEnable);
+  WriteTable(Interrupts, Number, ExtendedEntryVectorControl, ExtendedEntryMasked);
+  Source^.Handler := nil;
+  { A call already in the handler finishes first. }
+  Spins := 0;
+  while (AtomicFetchAndAdd(Source^.Calling, 0) <> 0) and (Spins < 100000000) do
+  begin
+    CpuRelax;
+    Inc(Spins);
+  end;
+  Source^.Context := nil;
+  Source^.Connected := False;
   Result := True;
 end;
 

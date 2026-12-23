@@ -277,6 +277,7 @@ begin
     Inc(Index);
   end;
   Device^.InterruptConnect := @ConnectRp1Interrupt;
+  Device^.InterruptDisconnect := @DisconnectRp1Interrupt;
   Device^.InterruptController := @Rp1^.Interrupts;
 end;
 
@@ -396,6 +397,9 @@ begin
   Rp1Matches[0] := PciDeviceMatch(Rp1VendorId, Rp1DeviceId, nil);
   Rp1Matches[1] := EndOfMatches;
   RegisterPciDriver(Rp1Description, 'rp1', @Rp1Matches[0], DeviceServiceBuses, @StartRp1Device);
+  { docs/architecture/stop-and-start.md }
+  Rp1Description.StopRefusal := 'RP1''s peripherals'' nodes, made from its device tree node, are not removed ' +
+    'and re-made, and its MSI-X vectors cannot be given back to the PCIe host''s MSI controller';
 end;
 
 procedure ReportMissingRp1;

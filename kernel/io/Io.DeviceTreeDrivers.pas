@@ -44,6 +44,9 @@ function StartWithPlatformProbe(Node: PDeviceNode; Probe: TPlatformProbe; FailRe
 { The device then names Node's driver (a start routine of its own that
   took the device). }
 procedure NoteDeviceTaken(Node: PDeviceNode);
+{ The device names no driver again (a removal: its node's next start
+  binds it anew). }
+procedure NoteDeviceLetGo(Node: PDeviceNode);
 
 implementation
 
@@ -65,6 +68,15 @@ begin
   Device := PlatformDeviceOfNode(Node);
   if (Device <> nil) and (Node^.Driver <> nil) then
     Device^.DriverName := Node^.Driver^.Name;
+end;
+
+procedure NoteDeviceLetGo(Node: PDeviceNode);
+var
+  Device: PPlatformDevice;
+begin
+  Device := PlatformDeviceOfNode(Node);
+  if Device <> nil then
+    Device^.DriverName := nil;
 end;
 
 function StartWithPlatformProbe(Node: PDeviceNode; Probe: TPlatformProbe; FailReason: PChar): TDeviceStartStatus;

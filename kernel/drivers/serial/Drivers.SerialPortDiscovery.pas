@@ -369,25 +369,16 @@ begin
   Result := StartUart(Node, @Probe16550);
 end;
 
-procedure RegisterDeviceTreeSerialDrivers;
-begin
-  FillCompatibleMatches(Pl011Matches, DeviceTreePl011Ids);
-  RegisterDeviceTreeDriver(Pl011Description, 'uart-pl011', @Pl011Matches[0], DeviceServicePlatform, @StartPl011);
-  FillCompatibleMatches(Uart16550Matches, DeviceTree16550Ids);
-  RegisterDeviceTreeDriver(Uart16550Description, 'serial-8250', @Uart16550Matches[0], DeviceServicePlatform,
-    @Start16550);
-end;
-
 const
   ConsoleRefusal = 'the console''s UART: the kernel keeps it for its log and /dev/serial0';
-  GpioLineRefusal = 'its interrupt comes through a GPIO controller, which cannot give it back yet';
+  GpioLineRefusal = 'its interrupt comes through a controller that cannot give it back';
 
 function RefuseUart(Device: PPlatformDevice): PChar;
 begin
   Result := nil;
   if IsConsoleDevice(Device) then
     Result := ConsoleRefusal
-  else if Assigned(Device^.InterruptConnect) then
+  else if Assigned(Device^.InterruptConnect) and not Assigned(Device^.InterruptDisconnect) then
     Result := GpioLineRefusal;
 end;
 
@@ -397,6 +388,50 @@ begin
   if Assigned(SerialPortStopping) then
     SerialPortStopping(Device);
   Result := True;
+end;
+
+{ A device tree's UART: as the ACPI ones (the serial hold: /dev/serialN
+  and its opener stay, the UART is let go and taken back by the next
+  start, PortReturned); the console's node is refused. }
+function RefuseDeviceTreeUart(Node: PDeviceNode): PChar;
+var
+  Device: PPlatformDevice;
+begin
+  if IsConsoleNode(Node) then
+    Exit(ConsoleRefusal);
+  Device := PlatformDeviceOfNode(Node);
+  if Device = nil then
+    Exit(nil);
+  Result := RefuseUart(Device);
+end;
+
+function StopDeviceTreeUart(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Device: PPlatformDevice;
+begin
+  Device := PlatformDeviceOfNode(Node);
+  Result := (Device = nil) or StopUart(Device, Node, Reason);
+end;
+
+procedure RemoveDeviceTreeUart(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+end;
+
+procedure RegisterDeviceTreeSerialDrivers;
+begin
+  FillCompatibleMatches(Pl011Matches, DeviceTreePl011Ids);
+  RegisterDeviceTreeDriver(Pl011Description, 'uart-pl011', @Pl011Matches[0], DeviceServicePlatform, @StartPl011);
+  FillCompatibleMatches(Uart16550Matches, DeviceTree16550Ids);
+  RegisterDeviceTreeDriver(Uart16550Description, 'serial-8250', @Uart16550Matches[0], DeviceServicePlatform,
+    @Start16550);
+  { docs/architecture/stop-and-start.md }
+  Pl011Description.StopDevice := @StopDeviceTreeUart;
+  Pl011Description.RemoveDevice := @RemoveDeviceTreeUart;
+  Pl011Description.NodeStopRefusal := @RefuseDeviceTreeUart;
+  Uart16550Description.StopDevice := @StopDeviceTreeUart;
+  Uart16550Description.RemoveDevice := @RemoveDeviceTreeUart;
+  Uart16550Description.NodeStopRefusal := @RefuseDeviceTreeUart;
 end;
 
 procedure RegisterSerialPortDrivers;
