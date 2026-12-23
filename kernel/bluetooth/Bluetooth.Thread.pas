@@ -59,6 +59,7 @@ uses
   Kernel.Threads,
   Kernel.Clock,
   Processes.Thread,
+  Io.RadioSwitches,
   Bluetooth.Definitions,
   Bluetooth.ControllerSetup,
   Bluetooth.Connections,
@@ -217,11 +218,20 @@ var
   Controller: PBluetoothController;
   Packet: PReceivedPacket;
   Playing: Boolean;
+  Blocked: Boolean;
 begin
   Controller := PBluetoothController(Context);
   Packet := AllocateKernelMemory(SizeOf(TReceivedPacket));
+  { hci0's switch (hci_register_dev's rfkill, type bluetooth). }
+  Blocked := False;
+  Controller^.RadioSwitch := RegisterRadioSwitch(nil, 'hci0', RadioTypeBluetooth, False, @SetBluetoothRadioBlocked,
+    Controller, Blocked);
+  Controller^.RadioBlocked := Blocked;
   while (Packet <> nil) and not Controller^.Gone do
   begin
+    { Set up while blocked: powered off again. }
+    if Controller^.RadioBlocked and Controller^.Powered and (Controller^.Setup = BluetoothSetupReady) then
+      SetBluetoothRadioBlocked(Controller, True);
     if Controller^.NeedsSetup then
     begin
       Controller^.NeedsSetup := False;
@@ -285,6 +295,8 @@ begin
   DebugWriteLine('the controller went away');
   DebugEndMessage;
   PostBluetoothStateEvent;
+  UnregisterRadioSwitch(PRadioSwitch(Controller^.RadioSwitch));
+  Controller^.RadioSwitch := nil;
   if Packet <> nil then
     FreeKernelMemory(Packet);
   Controller^.ThreadDone := True;

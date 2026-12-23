@@ -242,6 +242,9 @@ type
 
     Powered: Boolean;
     Discoverable: Boolean;
+    { Soft blocked through the radio switch class (rfkill): kept off. }
+    RadioBlocked: Boolean;
+    RadioSwitch: Pointer;
     { Scratch for a packet being built or sent (the thread's). }
     SendBuffer: array[0..1031] of Byte;
   end;

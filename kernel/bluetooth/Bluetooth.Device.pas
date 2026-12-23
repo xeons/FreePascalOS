@@ -32,6 +32,9 @@ interface
 
 { Creates /dev/bluetooth (once). }
 procedure CreateBluetoothDevice;
+{ The radio switch's setter (Io.RadioSwitches): a soft block powers the
+  controller off and keeps it off (hci_rfkill_set_block). }
+function SetBluetoothRadioBlocked(Context: Pointer; Blocked: Boolean): LongInt;
 
 implementation
 
@@ -192,6 +195,9 @@ var
   Index: Integer;
 begin
   Result := ErrorNone;
+  { rfkill: powering on a blocked controller is refused (-ERFKILL). }
+  if On and Controller^.RadioBlocked then
+    Exit(ErrorNotPermitted);
   if Controller^.Powered = On then
     Exit;
   if not On then
@@ -220,6 +226,21 @@ begin
     DebugWriteLine('turning off');
   DebugEndMessage;
   PostBluetoothStateEvent;
+end;
+
+function SetBluetoothRadioBlocked(Context: Pointer; Blocked: Boolean): LongInt;
+var
+  Controller: PBluetoothController;
+begin
+  Controller := PBluetoothController(Context);
+  if (Controller = nil) or Controller^.Gone then
+    Exit(ErrorNotFound);
+  AcquireMutex(Controller^.Lock);
+  Controller^.RadioBlocked := Blocked;
+  Result := ErrorNone;
+  if Controller^.Setup = BluetoothSetupReady then
+    Result := SetPower(Controller, not Blocked);
+  ReleaseMutex(Controller^.Lock);
 end;
 
 function DeviceOfRequest(var Request: TIoRequest): PKnownDevice;

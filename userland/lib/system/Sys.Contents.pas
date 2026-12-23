@@ -71,6 +71,7 @@ uses
   Sys.BatteryFigures,
   Sys.ClassDevices,
   Sys.PowerSupplies,
+  Sys.RadioSwitches,
   Sys.Platform,
   Sys.Usb4,
   Sys.Time,
