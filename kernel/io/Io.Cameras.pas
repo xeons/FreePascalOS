@@ -352,10 +352,21 @@ end;
 
 { --- The device file ------------------------------------------------------------- }
 
+{ The open a request comes from. A close carries a copy of the device
+  file (Io.BoundedRequests), not the file itself, so an open is known by
+  its Context: the device file as it opened. }
+function OpenerOf(const Request: TIoRequest): PDeviceFile;
+begin
+  Result := nil;
+  if Request.OpenFile <> nil then
+    Result := PDeviceFile(Request.OpenFile^.Context);
+end;
+
 function OpenCamera(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 begin
   if StateOf(CameraOf(Device))^.Gone then
     Exit(ErrorNoDevice);
+  Request.OpenFile^.Context := Request.OpenFile;
   Result := ErrorNone;
 end;
 
@@ -367,7 +378,7 @@ begin
   Camera := CameraOf(Device);
   State := StateOf(Camera);
   AcquireMutex(State^.Lock);
-  if State^.Owner = Request.OpenFile then
+  if State^.Owner = OpenerOf(Request) then
     ReleaseOwnershipLocked(Camera);
   ReleaseMutex(State^.Lock);
   Result := ErrorNone;
@@ -381,7 +392,7 @@ begin
   State := StateOf(CameraOf(Device));
   AcquireMutex(State^.Lock);
   Result := ErrorInvalidArgument;
-  if State^.Owner <> Request.OpenFile then
+  if State^.Owner <> OpenerOf(Request) then
     Result := ErrorAccessDenied
   else
   begin
@@ -476,7 +487,7 @@ begin
   begin
     if not HasRecord(Request, SizeOf(TAbiCameraFrame)) then
       Exit(ErrorInvalidArgument);
-    Exit(WaitFrame(Camera, Request.OpenFile, TAbiCameraFrame(Request.Buffer^)));
+    Exit(WaitFrame(Camera, OpenerOf(Request), TAbiCameraFrame(Request.Buffer^)));
   end;
   AcquireMutex(State^.Lock);
   case Request.ControlCode of
@@ -486,13 +497,13 @@ begin
       Result := GetMode(Camera, Request);
     ControlCameraSetMode:
       if HasRecord(Request, SizeOf(TAbiCameraStream)) then
-        Result := SetMode(Camera, Request.OpenFile, TAbiCameraStream(Request.Buffer^))
+        Result := SetMode(Camera, OpenerOf(Request), TAbiCameraStream(Request.Buffer^))
       else
         Result := ErrorInvalidArgument;
     ControlCameraStart:
-      Result := StartStreaming(Camera, Request.OpenFile);
+      Result := StartStreaming(Camera, OpenerOf(Request));
     ControlCameraStop:
-      if State^.Owner = Request.OpenFile then
+      if State^.Owner = OpenerOf(Request) then
       begin
         StopStreamingLocked(Camera);
         Result := ErrorNone;
@@ -500,7 +511,7 @@ begin
       else
         Result := ErrorInvalidArgument;
     ControlCameraReleaseFrame:
-      if (State^.Owner = Request.OpenFile) and (Request.ControlArgument < CameraMaximumBuffers) and
+      if (State^.Owner = OpenerOf(Request)) and (Request.ControlArgument < CameraMaximumBuffers) and
          ReturnCameraBuffer(State^.Buffers, Integer(Request.ControlArgument)) then
         Result := ErrorNone
       else
