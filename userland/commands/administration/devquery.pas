@@ -317,9 +317,14 @@ begin
     Line('  firmware: ' + TextOf(Identity.FirmwarePath));
 
   Describe(Id, DevicePartIdentifiers, @Identifiers, SizeOf(Identifiers));
-  Line(Format('  ids: %.4x:%.4x subsystem %.4x:%.4x class %.6x revision %.2x', [Identifiers.VendorId,
-    Identifiers.DeviceId, Identifiers.SubsystemVendorId, Identifiers.SubsystemId, Identifiers.ClassCode,
-    Identifiers.Revision]));
+  if Identity.Summary.Bus = DeviceBusUsb then
+    { Vendor, product and the class triple (the interface's on an
+      interface's node). }
+    Line(Format('  ids: %.4x:%.4x class %.6x', [Identifiers.VendorId, Identifiers.DeviceId, Identifiers.ClassCode]))
+  else
+    Line(Format('  ids: %.4x:%.4x subsystem %.4x:%.4x class %.6x revision %.2x', [Identifiers.VendorId,
+      Identifiers.DeviceId, Identifiers.SubsystemVendorId, Identifiers.SubsystemId, Identifiers.ClassCode,
+      Identifiers.Revision]));
   for Index := 0 to Integer(Identifiers.Count) - 1 do
     Line('    ' + TextOf(Identifiers.Identifiers[Index].Text));
 

@@ -53,10 +53,14 @@ interface
 
 uses
   Abi.SystemCalls,
-  Io.DeviceMatching;
+  Io.DeviceMatching,
+  Io.UsbMatching;
 
 const
-  MaximumDeviceNodes = 1024;
+  { Removed nodes stay (see above), so this is the boot's devices plus
+    every arrival since: USB devices make a node and one per interface
+    each time they are plugged in. }
+  MaximumDeviceNodes = 4096;
   MaximumNodeProperties = 24;
   MaximumNodeLinks = 8;
   NodeCandidateTextLength = DeviceEventTextLength;
@@ -68,6 +72,11 @@ const
   { Only takes the firmware's console over (Intel's display driver):
     tried in the console step even when no BAR holds the framebuffer. }
   DriverFlagConsoleOnly = $2;
+  { A USB device driver (Linux's usb_device_driver: the generic "usb"):
+    it binds devices' nodes. A USB driver without it is an interface
+    driver (usb_driver), which binds interfaces' nodes only, whatever
+    its rules name. }
+  DriverFlagUsbDevice = $4;
 
 type
   PDeviceNode = ^TDeviceNode;
@@ -118,6 +127,9 @@ type
     SurpriseRemoved: TNodeRoutine;
     { DriverFlag*. }
     Flags: LongWord;
+    { The bus's own routine for the driver (USB: its TUsbClassProbe,
+      which Drivers.UsbInterfaces's start routine calls). }
+    BusRoutine: Pointer;
     { The device manager's. }
     Order: LongInt;
     Disabled: Boolean;
@@ -145,10 +157,15 @@ type
     Flags: LongWord;
     Location: array[0..DeviceLocationLength - 1] of Char;
     Name: array[0..DeviceNameTextLength - 1] of Char;
-    { The bus's own record of the device (Io.PciBus: PPciDevice). }
+    { The bus's own record of the device (Io.PciBus: PPciDevice;
+      Drivers.UsbBus: PUsbDevice, an interface's node with the
+      interface's place in the device's list in BusIndex). }
     BusDevice: Pointer;
+    BusIndex: LongInt;
     Pci: TPciIdentity;
     PciHeaderType: Byte;
+    { A USB device's or interface's (Drivers.UsbBus). }
+    Usb: TUsbIdentity;
     IdentifierCount: LongInt;
     Identifiers: array[0..DeviceMaximumIdentifiers - 1] of TMatchText;
     PropertyCount: LongInt;
