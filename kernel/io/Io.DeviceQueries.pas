@@ -118,6 +118,21 @@ begin
   Identity.StateTime := Node^.StateTime;
 end;
 
+{ A USB node's in the PCI fields' places: the vendor and product, the
+  class triple (the interface's on an interface's node); the release
+  is in the properties. }
+procedure DescribeUsbIdentity(Node: PDeviceNode; var Identifiers: TAbiDeviceIdentifiers);
+begin
+  Identifiers.VendorId := Node^.Usb.VendorId;
+  Identifiers.DeviceId := Node^.Usb.ProductId;
+  if Node^.Usb.IsInterface then
+    Identifiers.ClassCode := (LongWord(Node^.Usb.InterfaceClass) shl 16) or
+      (LongWord(Node^.Usb.InterfaceSubclass) shl 8) or Node^.Usb.InterfaceProtocol
+  else
+    Identifiers.ClassCode := (LongWord(Node^.Usb.DeviceClass) shl 16) or (LongWord(Node^.Usb.DeviceSubclass) shl 8) or
+      Node^.Usb.DeviceProtocol;
+end;
+
 procedure DescribeIdentifiers(Node: PDeviceNode; var Identifiers: TAbiDeviceIdentifiers);
 var
   Index: LongInt;
@@ -129,6 +144,8 @@ begin
   Identifiers.ClassCode := Node^.Pci.ClassCode;
   Identifiers.Revision := Node^.Pci.Revision;
   Identifiers.HeaderType := Node^.PciHeaderType;
+  if Node^.Bus = DeviceBusUsb then
+    DescribeUsbIdentity(Node, Identifiers);
   Identifiers.Count := LongWord(Node^.IdentifierCount);
   for Index := 0 to Node^.IdentifierCount - 1 do
     CopyText(@Identifiers.Identifiers[Index].Text[0], @Node^.Identifiers[Index][0], DeviceIdentifierLength);

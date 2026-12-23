@@ -60,8 +60,11 @@ const
 procedure InitializeDeviceManager;
 
 procedure RegisterDeviceDriver(Driver: PDriverDescription);
-{ Fills Driver in as a PCI driver (the optional routines nil) and
+{ Fills Driver in as a driver of Bus (the optional routines nil) and
   registers it. }
+procedure RegisterBusDriver(var Driver: TDriverDescription; Bus: LongWord; Name: PChar; Matches: PDeviceMatch;
+  Service: TDeviceService; Start: TStartDeviceRoutine);
+{ RegisterBusDriver for a PCI driver. }
 procedure RegisterPciDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
   Service: TDeviceService; Start: TStartDeviceRoutine);
 function DeviceDriverCount: LongInt;
@@ -91,6 +94,25 @@ procedure BindDevices;
   display framework takes the rest). True if it started. }
 function StartDeviceNodeNow(Node: PDeviceNode): Boolean;
 
+{ For buses that make and start nodes as one step (USB): while held,
+  no other thread binds, so the nodes made are started by the thread
+  that made them (StartBusChildNow), with the bus's own locks. Held
+  recursively; never while waiting for a lock a driver's start takes. }
+procedure AcquireDeviceBinding;
+procedure ReleaseDeviceBinding;
+{ For a bus driver making children (a USB device's interfaces, the
+  devices on a hub): offers nothing, but starts the offered Node at
+  once in this thread, trying its candidates in order until one starts
+  it or none is left, as Linux probes a device when it is added. Its
+  parent counts as started while it is starting (the bus driver making
+  it is the parent's). A node that must wait for something else stays
+  waiting, for BindDevices. }
+procedure StartBusChildNow(Node: PDeviceNode);
+{ Driver took Node along with another of its nodes (a USB driver
+  claiming a further interface of its function): Node is bound to it
+  and started, if no driver has it. }
+procedure BindClaimedDeviceNode(Node: PDeviceNode; Driver: PDriverDescription; Reason: PChar);
+
 { The chosen driver of Node (bound or not), nil if none. }
 function ChosenDriverOf(Node: PDeviceNode): PDriverDescription;
 { True if one of Node's memory resources holds Address. }
@@ -107,6 +129,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,
+  Io.UsbMatching,
   Kernel.Mutex,
   Kernel.Options,
   Debug.Output,
@@ -183,16 +206,22 @@ begin
   Inc(DriverCount);
 end;
 
-procedure RegisterPciDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
+procedure RegisterBusDriver(var Driver: TDriverDescription; Bus: LongWord; Name: PChar; Matches: PDeviceMatch;
   Service: TDeviceService; Start: TStartDeviceRoutine);
 begin
   ZeroMemory(@Driver, SizeOf(Driver));
   Driver.Name := Name;
-  Driver.Bus := DeviceBusPci;
+  Driver.Bus := Bus;
   Driver.Matches := Matches;
   Driver.Service := Service;
   Driver.StartDevice := Start;
   RegisterDeviceDriver(@Driver);
+end;
+
+procedure RegisterPciDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
+  Service: TDeviceService; Start: TStartDeviceRoutine);
+begin
+  RegisterBusDriver(Driver, DeviceBusPci, Name, Matches, Service, Start);
 end;
 
 function DeviceDriverCount: LongInt;
@@ -253,7 +282,11 @@ begin
   if Driver^.Bus <> Node^.Bus then
     Exit;
   if Node^.Bus = DeviceBusPci then
-    Result := BestPciMatch(Driver^.Matches, Node^.Pci);
+    Result := BestPciMatch(Driver^.Matches, Node^.Pci)
+  else if (Node^.Bus = DeviceBusUsb) and
+     (((Driver^.Flags and DriverFlagUsbDevice) <> 0) <> Node^.Usb.IsInterface) then
+    { A device driver binds devices, an interface driver interfaces. }
+    Result := FirstUsbMatch(Driver^.Matches, Node^.Usb);
 end;
 
 procedure FindCandidates(Node: PDeviceNode);
@@ -721,6 +754,83 @@ begin
   ReleaseMutex(BindLock);
 end;
 
+procedure AcquireDeviceBinding;
+begin
+  AcquireMutex(BindLock);
+end;
+
+procedure ReleaseDeviceBinding;
+begin
+  ReleaseMutex(BindLock);
+end;
+
+procedure StartBusChildNow(Node: PDeviceNode);
+var
+  Blocking: LongInt;
+  FirstSupplier: LongInt;
+  Tries: LongInt;
+begin
+  AcquireMutex(BindLock);
+  if Plan = nil then
+    Plan := PStartPlan(AllocateZeroedKernelMemory(SizeOf(TStartPlan)));
+  { One start a candidate: a decline brings the next one. }
+  Tries := 0;
+  while (Plan <> nil) and NodeMayBeStarted(Node) and (Tries <= DeviceMaximumCandidates) do
+  begin
+    Plan^.Count := 0;
+    Plan^.SupplierCount := 0;
+    LockDeviceTree;
+    AddPlanItem(Node, False);
+    FirstSupplier := Plan^.Items[0].FirstSupplier;
+    if (Node^.Parent <> nil) and (Node^.Parent^.State = DeviceStateStarting) and
+       (Plan^.Items[0].SupplierCount > 0) then
+      Plan^.Suppliers[FirstSupplier].State := SupplierStarted;
+    UnlockDeviceTree;
+    if WaitReasonOf(Plan^.Items[0], @Plan^.Suppliers[0], Blocking) <> WaitNone then
+    begin
+      MarkWaiting(0);
+      Break;
+    end;
+    StartNode(Node);
+    Inc(Tries);
+  end;
+  ReleaseMutex(BindLock);
+end;
+
+procedure BindClaimedDeviceNode(Node: PDeviceNode; Driver: PDriverDescription; Reason: PChar);
+var
+  Index: LongInt;
+  Chosen: LongInt;
+begin
+  if (Node = nil) or (Driver = nil) then
+    Exit;
+  AcquireMutex(BindLock);
+  if (Node^.State = DeviceStateStarted) or (Node^.State = DeviceStateRemoved) or (Node^.Driver <> nil) then
+  begin
+    ReleaseMutex(BindLock);
+    Exit;
+  end;
+  LockDeviceTree;
+  Chosen := -1;
+  for Index := 0 to Node^.CandidateCount - 1 do
+    if Drivers[Node^.Candidates[Index].DriverIndex] = Driver then
+      Chosen := Index;
+  Node^.Driver := Driver;
+  Node^.Match := nil;
+  if Chosen >= 0 then
+  begin
+    Node^.Match := Node^.Candidates[Chosen].Match;
+    SayCandidateOutcomes(Node, Chosen);
+  end;
+  for Index := 0 to Node^.CandidateCount - 1 do
+    if (Index <> Chosen) and (Node^.CandidateText[Index][0] = #0) then
+      CopyText(@Node^.CandidateText[Index][0], Reason, NodeCandidateTextLength);
+  Inc(Driver^.BoundCount);
+  UnlockDeviceTree;
+  SetDeviceNodeState(Node, DeviceStateStarted, DeviceStatusNone, nil, DeviceEventDriverBound);
+  ReleaseMutex(BindLock);
+end;
+
 { --- The list in the log ----------------------------------------------------- }
 
 type
@@ -790,6 +900,11 @@ begin
       CopyMemory(@Listed.StatusText[0], @Node^.StatusText[0], SizeOf(Listed.StatusText));
       Listed.VendorId := Node^.Pci.VendorId;
       Listed.DeviceId := Node^.Pci.DeviceId;
+      if Node^.Bus = DeviceBusUsb then
+      begin
+        Listed.VendorId := Node^.Usb.VendorId;
+        Listed.DeviceId := Node^.Usb.ProductId;
+      end;
       Listed.State := Node^.State;
       Listed.StatusCode := Node^.StatusCode;
       Listed.Driver := nil;

@@ -21,7 +21,9 @@
   and carries their reports and messages (the protocols themselves are
   in kernel/drivers/gamepads).
 
-  It is offered each interface before the HID driver, and takes:
+  Its match table is xpad's (vendor and interface class for the Xbox
+  pads) and every HID interface; registered before the HID driver, it
+  is tried first among equals, and takes:
 
   - Xbox 360 pads (FFh/5Dh/01h) and an Xbox 360 Wireless Receiver's
     four pad links (FFh/5Dh/81h; the headset links, 82h, are left);
@@ -46,8 +48,8 @@ unit Drivers.UsbGamepads;
 
 interface
 
-{ Registers the class driver with the USB core (before the HID driver,
-  so game pads are not taken for pointers). }
+{ Registers the interface driver with the device manager (before the
+  HID driver, so game pads are not taken for pointers). }
 procedure RegisterUsbGamepadDriver;
 
 implementation
@@ -59,6 +61,9 @@ uses
   Drivers.Xhci,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.GamepadMessages,
   Drivers.GamepadProtocols,
   Drivers.GamepadHosts,
@@ -260,10 +265,52 @@ begin
     DebugWriteLine('[usb] a game controller''s interrupt IN endpoint could not be started');
 end;
 
+const
+  { xpad's vendors of Xbox 360 style pads (XPAD_XBOX360_VENDOR) and of
+    Xbox One style pads (XPAD_XBOXONE_VENDOR), Linux 6.18: the devices'
+    own class is vendor specific, so their interfaces match only with
+    the vendor named (Io.UsbMatching). }
+  Xbox360Vendors: array[0..50] of Word = (
+    $0079, $0351, $03EB, $03F0, $044F, $045E, $046D, $0502, $056E, $06A3, $0738, $07FF, $0B05, $0C12, $0DB0,
+    $0E6F, $0F0D, $1038, $11C9, $11FF, $1209, $12AB, $1430, $146B, $1532, $15E4, $162E, $1689, $16D0, $17EF,
+    $1949, $1A86, $1BAD, $1EE9, $20BC, $20D6, $2345, $24C6, $2563, $260D, $2993, $2C22, $2DC8, $2F24, $31E3,
+    $3285, $3507, $3537, $3651, $37D7, $413D);
+  XboxOneVendors: array[0..17] of Word = (
+    $03F0, $044F, $045E, $0738, $0B05, $0E6F, $0F0D, $10F5, $1532, $20D6, $24C6, $294B, $2DC8, $2E24, $2E95,
+    $3285, $3537, $366C);
+
+var
+  GamepadMatches: array[0..High(Xbox360Vendors) * 2 + High(XboxOneVendors) + 4] of TDeviceMatch;
+  GamepadDriver: TDriverDescription;
+
+{ xpad's table (both Xbox 360 protocols a vendor, the Xbox One
+  protocol), then every HID interface (hid-sony, hid-playstation and
+  hid-generic's game pads: the probe reads the report descriptor and
+  leaves what is no game controller to the HID driver). }
 procedure RegisterUsbGamepadDriver;
+var
+  Count: Integer;
+  Index: Integer;
 begin
   InitializeGamepadHosts;
-  RegisterUsbClassDriver('gamepad', @ProbeUsbGamepad);
+  Count := 0;
+  for Index := 0 to High(Xbox360Vendors) do
+  begin
+    GamepadMatches[Count] := UsbVendorInterfaceMatch(Xbox360Vendors[Index], UsbClassVendorSpecific,
+      UsbSubclassXbox360, UsbProtocolXbox360Wired, nil);
+    GamepadMatches[Count + 1] := UsbVendorInterfaceMatch(Xbox360Vendors[Index], UsbClassVendorSpecific,
+      UsbSubclassXbox360, UsbProtocolXbox360Wireless, nil);
+    Inc(Count, 2);
+  end;
+  for Index := 0 to High(XboxOneVendors) do
+  begin
+    GamepadMatches[Count] := UsbVendorInterfaceMatch(XboxOneVendors[Index], UsbClassVendorSpecific,
+      UsbSubclassXboxOne, UsbProtocolXboxOne, nil);
+    Inc(Count);
+  end;
+  GamepadMatches[Count] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
+  GamepadMatches[Count + 1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(GamepadDriver, 'gamepad', @GamepadMatches[0], @ProbeUsbGamepad);
 end;
 
 end.

@@ -21,8 +21,9 @@
   HardwareDataUsbConfiguration): where each is (controller, root port,
   the hub and port it is on, its route string, speed), its device
   descriptor, its configuration descriptor as the device sent it, and
-  which class driver took each of its interfaces (Drivers.UsbInterfaces
-  records that as it binds them).
+  which driver is bound to each of its interfaces: the driver started
+  on the interface's device node (Drivers.UsbBus), as the PCI list's
+  comes from the function's node.
 
   The devices are visited under each controller's port lock
   (VisitUsbDevices), so a device read is whole; a device plugged in or
@@ -53,6 +54,7 @@ uses
   Runtime.Memory,
   Memory.KernelHeap,
   Io.Pci,
+  Io.DeviceNodes,
   Drivers.Xhci;
 
 type
@@ -80,6 +82,16 @@ begin
     Inc(Index);
   end;
   Destination[Index] := #0;
+end;
+
+{ The driver started on Node, nil if none (no node, no driver, or not
+  started). Nodes are never freed and descriptions are static; the
+  device's port lock keeps its node pointers. }
+function StartedDriverName(Node: PDeviceNode): PChar;
+begin
+  Result := nil;
+  if (Node <> nil) and (Node^.State = DeviceStateStarted) and (Node^.Driver <> nil) then
+    Result := Node^.Driver^.Name;
 end;
 
 procedure FillItem(Device: PUsbDevice; ControllerNumber: LongWord; ControllerPci: PPciDevice;
@@ -115,7 +127,7 @@ begin
     if Index < UsbReportInterfaces then
     begin
       Item.InterfaceNumbers[Index] := Device^.Interfaces.Interfaces[Index].Number;
-      CopyName(Device^.InterfaceDrivers[Index], Item.InterfaceDrivers[Index]);
+      CopyName(StartedDriverName(Device^.InterfaceNodes[Index]), Item.InterfaceDrivers[Index]);
     end;
 end;
 
