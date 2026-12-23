@@ -51,6 +51,8 @@ implementation
 
 uses
   Drivers.K10Temp,
+  Drivers.VirtioRng,
+  Drivers.IprocRng200,
   Io.AcpiCoreDrivers,
   Drivers.Ps2Nodes,
   Drivers.Bcm2835Watchdog,
@@ -137,6 +139,8 @@ begin
 {$endif}
   RegisterNvmeDriver;
   RegisterVirtioNetDriver;
+  RegisterVirtioRngDriver;
+  RegisterIprocRng200Driver;
   RegisterHdAudioDriver;
   RegisterChromeEcCellDrivers;
   RegisterAc97Driver;

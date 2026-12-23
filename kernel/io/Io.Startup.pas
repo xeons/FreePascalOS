@@ -131,6 +131,7 @@ uses
   Io.DeviceComposites,
   Io.ClassDevices,
   Drivers.CoreTemp,
+  Io.EntropySources,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
   Io.HardwareErrorsDevice,
@@ -261,8 +262,10 @@ begin
     driver binds them. }
   MarkDeviceServiceReady(DeviceServiceBuses);
   ReportMissingRp1;
-  { The processor's own sensor where no driver binds one (Intel's). }
+  { The processor's own sensor where no driver binds one (Intel's), and
+    its random number generator as an entropy source. }
   StartCoreTemperatureSensor;
+  RegisterProcessorEntropySource;
 {$ifdef CPUX86_64}
   ReportIommuSelfTestNotStarted;
 {$endif}
