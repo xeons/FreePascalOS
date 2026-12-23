@@ -107,18 +107,32 @@ Recording (`Io.AudioInput`, `Io.CaptureStreams`) mirrors playing:
   `/dev/audioin` is simply the first input's file; an input alias like
   `/dev/audio`'s would need a default input setting first.
 
-The Intel HD Audio driver resets the controller and talks to its codecs
-through the immediate command interface (`Drivers.HdAudio.Codecs`). In
-each codec's audio function group it looks for an output path (an output
-converter feeding an output pin) and an input path (an input pin feeding
-an input converter). Either may run directly or through one mixer or
-selector, and each may be on a different codec. The driver powers the
-path up, enables the pin and unmutes it.
-`Drivers.HdAudio.Streams` programs the first output stream and the first
-input stream: a buffer descriptor list with an entry per period, each
-interrupting when done (by MSI; otherwise a timer polls the positions).
-The output's volume and the input's gain are their converters'
-amplifiers (`Drivers.HdAudio`).
+The Intel HD Audio driver (`hd-audio`, `Drivers.HdAudio`) resets the
+controller, finds its codecs and makes each a function sub-node
+(`codecN`, device-nodes.md, "Composites and sub-nodes") with Linux's
+codec ids; it is their bus (`Drivers.HdAudio.Bus`: the immediate command
+interface, streams opened per output and input, stream tags counted per
+direction). The codec drivers (`Drivers.HdAudio.CodecDriver`:
+`hda-codec-realtek` with Linux's fix-ups for the Framework and MSI
+boards, `Drivers.HdAudio.Fixups`, and `hda-codec-generic`) look in the
+codec's audio function group for an output path (an output converter
+feeding an analog output pin) and an input path (a connected input pin
+feeding an input converter), directly or through one mixer or selector
+(`Drivers.HdAudio.Codecs`), power it up, enable the pin and unmute it,
+and register an output and an input for the codec. Each stream is a
+buffer descriptor list with an entry per period, each interrupting when
+done (by MSI; otherwise a timer polls the positions;
+`Drivers.HdAudio.Streams`). The output's volume and the input's gain
+are their converters' amplifiers. The codec's jacks are its node's
+properties (`Drivers.HdAudio.Jacks`, `.JackWatch`), polled once a
+second. HDMI and DisplayPort codecs (Intel, AMD, NVIDIA) are
+`hda-codec-hdmi`'s (`Drivers.HdAudio.HdmiCodec`, `.HdmiPorts`): their
+digital pins and converters, Intel's pin to port maps, and the
+`display-audio` composite with the GPU's display node, whose driver
+needs the display side's ELD and port audio (`Graphics.DisplayAudio`,
+`Graphics.Eld`; not written yet in the Intel and AMD display
+drivers). `make hda-codec-test` checks the codec logic on modelled
+codecs; `make hdaudio-codecs-qemu-test` the sub-nodes in QEMU.
 
 The AC'97 driver (`Drivers.Ac97`) drives Intel ICH-style controllers:
 the codec's mixer and the bus master are I/O ports, and the PCM out box
@@ -156,7 +170,9 @@ in [bluetooth.md](bluetooth.md).
 AMD's Ryzen 7040 laptops (the Framework Laptop 16) wire their
 microphones not to the HD Audio codec but to the audio coprocessor's
 PDM interface: ACP 6.3, PCI 1022:15E2 revision 63h.
-`Drivers.AcpPdm` makes them an input of the framework (`/dev/audioin1`
+`Drivers.AcpPdm` (`snd-pci-ps` for the coprocessor, `acp-pdm-dma` on
+its `pdm-dma` sub-node, as Linux's two drivers) makes them an input of
+the framework (`/dev/audioin1`
 beside the codec's `/dev/audioin`; `record -d /dev/audioin1 mic.wav 5`).
 Its registers come from Linux's `acp63_chip_offset_byte.h` and `acp63.h`
 (GPL-2.0-or-later); the sequences follow the behaviour of `pci-ps.c`

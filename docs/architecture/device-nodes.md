@@ -41,6 +41,10 @@ rebind, restart; system sleep in node order) is phase 3's:
 | `Io.DeviceTreeLinks` | a node's links from its suppliers (the device at or above each, deduplicated). Plain Pascal (host test) |
 | `Io.DeviceTreeBus` | the device tree's nodes: location, name, identifiers, properties, resources, links; the children a driver populates |
 | `Io.DeviceTreeDrivers` | registering a device tree driver, starting a node with a platform probe |
+| `Io.SubFunctionMatching` | function sub-nodes' identity (`TSubFunctionIdentity`: a function's name, an HD Audio codec's ids), `sub:` and `hdaudio:` rules, their ranks and texts. Plain Pascal (host test) |
+| `Io.SubFunctions` | making a driver's function sub-nodes, detaching them across its restart and giving them back, removing them with it |
+| `Io.CompositeAssembly` | a composite's readiness, the search for its parts, what it waits for. Plain Pascal (host test) |
+| `Io.DeviceComposites` | composite descriptions and nodes, their parts and part links, the worker that assembles them |
 | `Drivers.DeviceTreePlatform` | the drivers of the parts the kernel runs itself (GIC, timer, PSCI, PL031, simple buses, fixed clocks, the ECAM host, the Pi 5's reset and MSI controllers, the firmware and its clocks) |
 
 ### Nodes
@@ -534,6 +538,81 @@ for a platform device with no node (it skips every device with one and
 every ACPI device), from `Io.Startup`; the COM ports no ACPI device
 describes are still probed by `DiscoverSerialPorts`.
 
+### Composites and sub-nodes
+
+Phase 3a of [driver-framework.md](driver-framework.md) ("Composite
+nodes", "Function sub-nodes").
+
+**Function sub-nodes** are Linux's auxiliary bus (and its older MFD
+cells): a driver makes nodes below its own for functions other drivers
+drive, `CreateSubFunctionNode(Parent, Instance, Identity, Name,
+Interface)`. The node is on `DeviceBusSubFunction`, at
+`<parent's location>/<instance>` (`0000:00:1f.3/codec0`, id
+`sub/0000:00:1f.3/codec0`), flagged `DeviceNodeFlagSubFunction` (its
+parent `DeviceNodeFlagHasSubFunctions`), with a parent link; the
+pointer handed down (a routine table, a codec's access) is
+`SubFunctionInterface(Node)`. Its identity is a function name
+(`hd-audio.codec`, `cros-ec.hwmon`, `acp.pdm-dma`) and, for a codec,
+Linux's `hdaudio` modalias fields; rules are `sub:<name>`
+(`SubFunctionNameMatch`) and `hdaudio:vVVVVDDDD[-LAST][rREV][sSSSSssss]`
+(`HdAudioCodecMatch`, `HdAudioVendorMatch`), ranked as PCI's: subsystem,
+vendor and device, name (compatible), vendor (class), a generic
+fallback.
+
+Being the parent's children, sub-nodes stop before it (the stop plan's
+tree order). When the parent's driver stops, its sub-nodes are
+detached (`DeviceNodeFlagDetached`: kept, their interface taken
+away, waiting with "made again when its parent's driver starts"), and the driver's next start, calling `CreateSubFunctionNode`
+with the same identity, gets the same nodes back: ids, Device Manager's
+selection and the events' node numbers survive a restart. Detached
+nodes its new start did not claim are removed after it, and removing
+the parent removes them.
+
+**Composite nodes** are Linux's component framework: a node that comes
+up only when all its parts are bound. A driver (or a bus) describes one
+(`InitializeCompositeDescription`, `AddCompositePart`: a role, a text,
+required or not, and either a node or a test run on every node) and
+registers it (`RegisterCompositeNode`; the same location registers the
+same node again). The composite node is on `DeviceBusComposite`,
+flagged `DeviceNodeFlagComposite`, below the parent the description
+names. The `Composites` worker finds each part's node (`FindPartNode`:
+the first live node a part's test takes and no other part has; the
+tests see only what is fixed about a node, its identity and place,
+since they run again only when nodes come or go) and links the
+composite to it (`DeviceLinkCompositePart`, a strong link). So the
+start order waits for every part, the composite's status is
+`DeviceStatusWaitingParts` with "waits for its parts: display (no node
+yet)", and a part's stop plans the composite's first. A part going
+(removed, failed) stops a running composite (`StopNodesForLostPart`)
+when the part is required; it waits again until the part returns. The
+composite's driver gets a part by role (`GetCompositePart(Node,
+'codec')`).
+
+`/dev/devices` (ABI 5) reports both in `DevicePartAssembly`: the kind,
+a sub-node's function and parent, a parent's sub-node count, the
+composites a node is a part of, and a composite's parts (role, node,
+state, required, present, started, location, text); events
+`DeviceEventPartArrived`, `DeviceEventPartLost` and
+`DeviceEventPropertyChanged` ("name=value", jacks). `devices show`,
+`devices why` and Device Manager's overview print them: "function
+hd-audio.codec, made by the driver of ...", "3 sub-nodes made by its
+driver (stopped before it, made again when it starts)", "a part of 1
+composite", a composite's parts and what it waits for.
+
+Users:
+
+| Parent driver | Sub-nodes or composite | Their drivers |
+|---|---|---|
+| `hd-audio` | `codecN` (`hd-audio.codec`, the codec's vendor, device, revision, subsystem; codec address N) | `hda-codec-realtek` (vendor 10EC, Linux's fix-ups for the Framework and MSI boards), `hda-codec-hdmi` (Intel 2800-28FF, 0054, 29FB; AMD AA01, 791A; NVIDIA), `hda-codec-generic` (fallback) |
+| `hda-codec-hdmi` | the composite `display-audio` (parts: `codec`, this codec; `display`, the GPU's display node: an Intel GPU on bus 0, or the function at the codec's slot) | `display-audio`: needs the display driver's side (`Graphics.DisplayAudio`: ELD, port audio) |
+| `snd-pci-ps` (AMD ACP 6.3) | `pdm-dma` (`acp.pdm-dma`) when there are PDM microphones | `acp-pdm-dma` (the ring and the audio input) |
+| `cros-ec-lpc` (Framework EC) | `hwmon`, `charge-control`, `keyboard-leds`, `usbpd-charger` by the EC's feature flags, as `cros_ec_dev`'s cells | `cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger`: each lets its function answer (fans and sensors, the charge limit, the keyboard light, the USB-C ports) |
+
+A codec's jacks are its node's properties (`jack.headphone` = "plugged
+in", "unplugged", "always on (no presence detect)", "built in",
+"monitor with audio"; `jacks`, the count), polled once a second when
+one can detect presence, a change posted as a property event.
+
 ### /dev/devices
 
 The kernel side of Device Manager M2
@@ -579,6 +658,27 @@ resource ledger's ([resource-ledger.md](resource-ledger.md)).
 
 ### Tests
 
+- `make device-nodes-test` also covers composites and sub-nodes
+  (tools/DeviceNodesTest/AssemblyChecks.pas): the sub-node rules and
+  ranks on the Framework 16's and the GE76's codecs (QEMU's to the
+  generic driver, the Framework board's rule over Realtek's, Intel's
+  HDMI range, NVIDIA by vendor), the rules' texts; a composite's
+  readiness as its display part has no node, starts, runs, fails, goes
+  and comes back on another node, the wait text, optional parts; the
+  stop plans of a GPU (display audio first, the codecs stay), the
+  audio controller (the composite, the later codec, the other, the
+  controller), a codec and the embedded controller (its cells, the
+  latest first).
+- `make hda-codec-test` (host): modelled ALC295 (Framework) and
+  ALC1220 (MSI) codecs: identity and name, the fix-ups (pin 19h,
+  coefficient 7, GPIO3), the path search (an unconnected jack skipped),
+  jacks and presence, the HDMI models' pin to port maps, ELD from EDID.
+- `make hdaudio-codecs-qemu-test`: QEMU's intel-hda with hda-duplex,
+  hda-output and hda-micro: three codec sub-nodes with
+  `hda-codec-generic`, the controller's sub-node count, a codec's
+  identifiers and jacks; the controller restarted while playing (the
+  same nodes back, the ledger clean), one codec restarted (only it),
+  the controller unbound and bound.
 - `make device-nodes-test` (host): rules and their ranks, ranking
   (user choice, subsystem, vendor and device, compatible, class,
   fallback; a disabled driver never wins), declined and failed
@@ -677,6 +777,15 @@ resource ledger's ([resource-ledger.md](resource-ledger.md)).
   probe timeout, which we do not have); the device-less targets of
   unresolved links are not told apart from targets Linux would wait
   for.
+- Composites and sub-nodes: a composite's description comes from a
+  driver; none is read from firmware yet (ACPI's `_DSD` graph, the
+  device tree's ports, the sound machine tables). The display side of
+  HDMI audio (`Graphics.DisplayAudio`'s `EnableAudio` in the Intel and
+  AMD display drivers: Intel's AUD registers, AMD's azalia endpoints)
+  is not written, so `display-audio` fails with its reason on the
+  laptops; NVIDIA has no display driver at all, so its composite waits.
+  Intel LPSS is not split (its PCI functions are one I2C controller
+  each here, with no IDMA driver to give a sub-node).
 - ACPI: a parent is a supplier, so an ACPI device below a PCI function
   no driver takes waits for good (QEMU's and the laptops' legacy
   devices are below the ISA bridge, which has a driver now). The ACPI

@@ -1058,7 +1058,10 @@ table.
   device going away (unplugging an external GPU).
 - **User space sees:** `/dev/dri/cardN` and `renderDN` with Linux's
   ioctl surface, as now; per-process usage statistics.
-- **Gap:** sub-nodes for audio and AUX; the hybrid composite and
+- **Gap:** the display side of HDMI/DP audio (3a made the
+  `display-audio` composite and the `Graphics.DisplayAudio` provider
+  the Intel and AMD drivers register, but neither enables port audio
+  or hands over ELD yet); AUX sub-nodes; the hybrid composite and
   discrete GPU runtime power; the framebuffer hand-back; HDR; the
   reset ladder wired into the framework; MST. NVIDIA (the MSI's RTX
   3060): the open kernel modules NVIDIA publishes are MIT/GPL dual
@@ -1165,8 +1168,12 @@ table.
   firmware reload.
 - **User space sees:** `/dev/audioN` as now, plus jack events and the
   card's parts in the device tree.
-- **Gap:** the card composite, jack events, GPU audio, HD Audio
-  fix-up parity, USB audio 2.0, SoundWire and SOF (needed for the
+- **Gap:** (3a built codec sub-nodes with generic, Realtek and HDMI
+  codec drivers, jacks as properties and events, the display-audio
+  composite and ACP's microphones as a sub-node) the card composite
+  of controller, codec, amplifiers and microphones; automute and
+  headset mode; the display side of GPU audio; HD Audio fix-up parity
+  beyond the Framework and MSI boards, USB audio 2.0, SoundWire and SOF (needed for the
   MSI only if its codec is not on the HD Audio link, which has to be
   checked on the machine; needed for many other current laptops).
 
