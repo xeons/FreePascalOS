@@ -112,6 +112,9 @@ type
       ErrorUnsupported (packets past a page), ErrorOutOfMemory (no
       stream pool), ErrorNotFound (no such pool). }
     function Start(Serial: LongWord; Endpoint: Byte; ByBulk: Boolean; PacketBytes, ExpectedBytes: LongWord): LongInt;
+    { The stream pool, opened once (before an isochronous setting is
+      selected: the relay opens its endpoints into it). }
+    function OpenPool: LongInt;
     procedure Stop;
     { A fill read (DriverControlCameraFill). }
     procedure TakeFill(const Request: TDriverRequest);
@@ -190,14 +193,9 @@ begin
     else
       FStride := 4096;
   end;
-  if FBus.StreamPool = nil then
-  begin
-    Result := FBus.OpenStreamPool(StreamPoolBytes);
-    if Result <> ErrorNone then
-      Exit;
-  end;
-  if FBus.StreamPoolBytes < StreamPoolBytes then
-    Exit(ErrorOutOfMemory);
+  Result := OpenPool;
+  if Result <> ErrorNone then
+    Exit;
   if (FPool.Base = nil) or (FPool.Serial <> Serial) then
   begin
     FBus.UnmapClassPool(FPool);
@@ -216,6 +214,19 @@ begin
   FStreaming := True;
   for Index := 0 to TransferCount - 1 do
     SubmitTransfer(Index);
+  Result := ErrorNone;
+end;
+
+function TUvcStream.OpenPool: LongInt;
+begin
+  if FBus.StreamPool = nil then
+  begin
+    Result := FBus.OpenStreamPool(StreamPoolBytes);
+    if Result <> ErrorNone then
+      Exit;
+  end;
+  if FBus.StreamPoolBytes < StreamPoolBytes then
+    Exit(ErrorOutOfMemory);
   Result := ErrorNone;
 end;
 

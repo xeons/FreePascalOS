@@ -270,6 +270,10 @@ begin
   Granted.Numbers[1] := 1;
   Granted.SettingCounts[1] := 2;
   Result := CheckUsbSetInterface(Granted, InterfaceNumber, Setting);
+  { The relay opens the setting's isochronous endpoint into the stream
+    pool: none, no setting. }
+  if (Result = ErrorNone) and (Setting <> 0) and (StreamPool = nil) then
+    Result := ErrorInvalidArgument;
   if Result = ErrorNone then
     Self.Setting := Setting;
 end;

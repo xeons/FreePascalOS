@@ -171,6 +171,10 @@ begin
     than 1024 bytes a microframe. }
   if VirtualCameraSettingBytes(Setting) > 1024 then
     Exit(ErrorNoSpace);
+  { The relay opens an isochronous setting's endpoints into the stream
+    pool: none, no setting. }
+  if (Setting <> 0) and (StreamPool = nil) then
+    Exit(ErrorInvalidArgument);
   Result := SelectVirtualCameraSetting(Model, InterfaceNumber, Setting);
 end;
 

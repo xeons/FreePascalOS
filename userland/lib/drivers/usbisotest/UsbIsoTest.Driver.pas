@@ -30,8 +30,9 @@
   At the start it reads the configuration descriptor and:
   - asks for a setting the streaming interface has not (the policy
     refuses it: "usbisotest: setting N refused (error E)");
-  - selects setting 1 ("usbisotest: setting 1 selected", the endpoint);
-  - opens the stream pool and sends TransfersWanted transfers of
+  - opens the stream pool (before selecting a setting with isochronous
+    endpoints: the relay opens them into it), selects setting 1
+    ("usbisotest: setting 1 selected", the endpoint) and sends TransfersWanted transfers of
     PacketsEach packets (one a frame at full speed), TransfersInFlight
     at a time, a tone in them; then one more it cancels;
   - selects setting 0 and logs what came back: "usbisotest: isochronous
@@ -155,6 +156,12 @@ begin
   FPacketBytes := FEndpoint.RawMaximumPacket and $7FF;
   WriteLn(StdErr, 'usbisotest: streaming interface ', FStreaming, ', ', Settings, ' settings, endpoint ',
     IntToHex(FEndpoint.Address, 2), ' packets of ', FPacketBytes, ' bytes');
+  { The pool first: the relay opens the setting's endpoints into it. }
+  if FUsb.OpenStreamPool(PoolBytes) <> ErrorNone then
+  begin
+    WriteLn(StdErr, 'usbisotest: no stream pool');
+    Exit;
+  end;
   { One the interface has not: the policy refuses it. }
   Submit(UsbSetInterfaceTransfer(TagNoSuchSetting, FStreaming, Settings));
   Submit(UsbSetInterfaceTransfer(TagSettingOne, FStreaming, 1));
@@ -171,11 +178,6 @@ begin
     Exit;
   end;
   WriteLn(StdErr, 'usbisotest: setting 1 selected');
-  if FUsb.OpenStreamPool(PoolBytes) <> ErrorNone then
-  begin
-    WriteLn(StdErr, 'usbisotest: no stream pool');
-    Exit;
-  end;
   { A square tone, 16-bit stereo. }
   Pool := FUsb.StreamPool;
   for Index := 0 to PoolBytes div 2 - 1 do

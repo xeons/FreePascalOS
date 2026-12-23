@@ -432,6 +432,13 @@ begin
   end;
   if Fallback then
     Say('no alternate setting carries the bytes the camera asked for: using the largest');
+  Status := FStream.OpenPool;
+  if Status <> ErrorNone then
+  begin
+    Say(Format('no stream pool (error %d)', [Status]));
+    FinishCall(Status, 0);
+    Exit;
+  end;
   if not Submit(UsbSetInterfaceTransfer(TagSetInterface, FVideo.StreamingInterface,
     FVideo.Alternates[FAlternate].Setting)) then
     FinishCall(ErrorNoDevice, 0);
