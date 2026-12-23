@@ -57,6 +57,9 @@ type
   PDmaController = ^TDmaController;
   TDmaController = record
     Node: LongInt;
+    { Its device node (a PDeviceNode): the supplier of the clients'
+      "dmas" links. }
+    DeviceNode: Pointer;
     Name: PChar;
     { The controller's register page (every channel and the global
       registers) and where it is. }
@@ -65,12 +68,17 @@ type
     { Channels free for us, and those taken. }
     ChannelMask: LongWord;
     TakenMask: LongWord;
+    { Channels taken by a client that named no node. }
+    UnlinkedCount: LongWord;
     Dma: TDmaAttributes;
   end;
 
   PDmaChannel = ^TDmaChannel;
   TDmaChannel = record
     Controller: PDmaController;
+    { The client's device node (a PDeviceNode), its "dmas" link to the
+      controller marked in use while it holds the channel. }
+    ClientNode: Pointer;
     Number: LongWord;
     Registers: PByte;
     Request: TDmaRequest;
@@ -89,9 +97,15 @@ function Bcm2712DmaControllerCount: Integer;
 { A free 40-bit channel of the controller with phandle ControllerPhandle,
   set up for the client's "dmas" cell RequestCell. False (and logged) if
   there is no such controller or channel. ClientName names the client in
-  the log. }
+  the log; ClientNode (a PDeviceNode) is its node, whose link to the
+  controller is in use until the release, so a stop of the controller
+  stops the client first. Passive level. }
 function RequestDmaChannel(ControllerPhandle: LongWord; RequestCell: LongWord; ClientName: PChar;
-  out Channel: PDmaChannel): Boolean;
+  ClientNode: Pointer; out Channel: PDmaChannel): Boolean;
+{ Gives the channel back (Linux's dma_release_channel): stopped, its
+  control blocks freed, free for the next request; Channel is nil after.
+  Passive level. }
+procedure ReleaseDmaChannel(var Channel: PDmaChannel);
 
 { The controller's DMA attributes: buffers the channel reads come from
   these. }
@@ -111,6 +125,7 @@ procedure WriteDmaChannelState(Channel: PDmaChannel);
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Atomic,
   Kernel.Clock,
   Kernel.Arch.Cpu,
@@ -125,6 +140,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceTreeBus,
   Io.DeviceTreeDrivers,
+  Io.DeviceManager,
   Debug.Output;
 
 const
@@ -252,9 +268,20 @@ var
   DmaMatches: array[0..1] of TDeviceMatch;
   DmaDescription: TDriverDescription;
 
+function ControllerIndexOfNode(Node: PDeviceNode): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to ControllerCount - 1 do
+    if Controllers[Index]^.Node = Node^.BusIndex then
+      Exit(Index);
+  Result := -1;
+end;
+
 function StartDmaController(Node: PDeviceNode): TDeviceStartStatus;
 var
   Mask: LongWord;
+  Index: Integer;
 begin
   if not ReadCellProperty(SystemDeviceTree^, Node^.BusIndex, 'brcm,dma-channel-mask', Mask) or (Mask = 0) then
   begin
@@ -262,6 +289,59 @@ begin
     Exit(DeviceStartDeclined);
   end;
   Result := StartWithPlatformProbe(Node, @ProbeController, 'its registers are missing or could not be mapped');
+  Index := ControllerIndexOfNode(Node);
+  if (Result = DeviceStartOk) and (Index >= 0) then
+  begin
+    Controllers[Index]^.DeviceNode := Node;
+    Node^.DriverContext := Controllers[Index];
+  end;
+end;
+
+{ docs/architecture/stop-and-start.md: the clients stopped first (their
+  "dmas" links are in use while they hold a channel) and gave their
+  channels back; a channel still taken was taken by no node. }
+function RefuseDmaController(Node: PDeviceNode): PChar;
+var
+  Controller: PDmaController;
+begin
+  Result := nil;
+  Controller := PDmaController(Node^.DriverContext);
+  if (Controller <> nil) and (Controller^.TakenMask <> 0) and (Controller^.UnlinkedCount > 0) then
+    Result := 'a channel is held by a client that is no device node: it cannot be stopped first';
+end;
+
+function StopDmaController(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  { The channels are the clients': each stopped its own (StopDma) and
+    gave it back before this. }
+  Result := True;
+end;
+
+procedure RemoveDmaController(Node: PDeviceNode);
+var
+  Controller: PDmaController;
+  Index: Integer;
+  Last: Integer;
+begin
+  Controller := PDmaController(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  NoteDeviceLetGo(Node);
+  if Controller = nil then
+    Exit;
+  Index := ControllerIndexOfNode(Node);
+  if Index >= 0 then
+  begin
+    Last := ControllerCount - 1;
+    while Index < Last do
+    begin
+      Controllers[Index] := Controllers[Index + 1];
+      Inc(Index);
+    end;
+    Controllers[Last] := nil;
+    Dec(ControllerCount);
+  end;
+  UnmapDeviceMemory(Controller^.Registers, ControllerPageBytes);
+  FreeKernelMemory(Controller);
 end;
 
 procedure RegisterBcm2712DmaDriver;
@@ -269,9 +349,9 @@ begin
   FillCompatibleMatches(DmaMatches, DmaIds);
   RegisterDeviceTreeDriver(DmaDescription, 'bcm2712-dma', @DmaMatches[0], DeviceServicePlatform,
     @StartDmaController);
-  { docs/architecture/stop-and-start.md }
-  DmaDescription.StopRefusal := 'its channels are handed to drivers (HDMI audio) for good: none can be given ' +
-    'back (RequestDmaChannel has no release)';
+  DmaDescription.StopDevice := @StopDmaController;
+  DmaDescription.RemoveDevice := @RemoveDmaController;
+  DmaDescription.NodeStopRefusal := @RefuseDmaController;
 end;
 
 function Bcm2712DmaControllerCount: Integer;
@@ -295,7 +375,7 @@ begin
 end;
 
 function RequestDmaChannel(ControllerPhandle: LongWord; RequestCell: LongWord; ClientName: PChar;
-  out Channel: PDmaChannel): Boolean;
+  ClientNode: Pointer; out Channel: PDmaChannel): Boolean;
 var
   Node: LongInt;
   Index: Integer;
@@ -332,7 +412,30 @@ begin
   Channel^.Number := Number;
   Channel^.Registers := Controller^.Registers + Number * Dma40ChannelStride;
   Channel^.Request := DecodeDmaRequestCell(RequestCell);
+  Channel^.ClientNode := ClientNode;
+  if (ClientNode <> nil) and (Controller^.DeviceNode <> nil) then
+    MarkDeviceLinkInUse(PDeviceNode(ClientNode), PDeviceNode(Controller^.DeviceNode), DeviceLinkDma, True)
+  else
+    Inc(Controller^.UnlinkedCount);
   Result := True;
+end;
+
+procedure ReleaseDmaChannel(var Channel: PDmaChannel);
+var
+  Controller: PDmaController;
+begin
+  if Channel = nil then
+    Exit;
+  Controller := Channel^.Controller;
+  StopDma(Channel);
+  FreeDmaBuffer(Channel^.Blocks);
+  Controller^.TakenMask := Controller^.TakenMask and not (LongWord(1) shl Channel^.Number);
+  if (Channel^.ClientNode <> nil) and (Controller^.DeviceNode <> nil) then
+    MarkDeviceLinkInUse(PDeviceNode(Channel^.ClientNode), PDeviceNode(Controller^.DeviceNode), DeviceLinkDma, False)
+  else if Controller^.UnlinkedCount > 0 then
+    Dec(Controller^.UnlinkedCount);
+  FreeKernelMemory(Channel);
+  Channel := nil;
 end;
 
 function DmaChannelAttributes(Channel: PDmaChannel): PDmaAttributes;
