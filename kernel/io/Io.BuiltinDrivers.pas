@@ -79,6 +79,7 @@ uses
   Drivers.Nvme,
   Drivers.VirtioNet,
   Drivers.HdAudio,
+  Drivers.ChromeEcCellDrivers,
   Drivers.Ac97,
   Drivers.AcpPdm,
   Drivers.E1000,
@@ -135,6 +136,7 @@ begin
   RegisterNvmeDriver;
   RegisterVirtioNetDriver;
   RegisterHdAudioDriver;
+  RegisterChromeEcCellDrivers;
   RegisterAc97Driver;
   { After HD Audio, so the codec's input stays /dev/audioin. }
   RegisterAcpMicrophoneDriver;

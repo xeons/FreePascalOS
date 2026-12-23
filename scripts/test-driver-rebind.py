@@ -43,6 +43,8 @@ through the devices command, checking that
   lid and power button, the processors) restart, unbind and bind, the
   battery count, thermal policy and lid following; the EC-like and
   timer devices and the console's COM port refuse with their reasons;
+  cros-ec-lpc (no Framework controller in QEMU) restarts, unbinds and
+  binds;
 - a second COM port (serial8250) writes before and after its restart;
 - an SD card (sdhci-pci) reads after a restart, rebind and bind, and
   fails while unbound.
@@ -580,7 +582,10 @@ if shell and 'acpi' in parts:
             ('thermal zone', 'LNXTHERM:00', 'the thermal policy has it again'),
             ('lid', 'PNP0C0D:00', 'no lid switch'),
             ('power button', 'PNP0C0C:00', None),
-            ('fixed power button', 'LNXPWRBN:00', None)):
+            ('fixed power button', 'LNXPWRBN:00', None),
+            # Not a Framework machine: bound with no controller and no
+            # cells, it stops and starts all the same.
+            ('cros-ec-lpc', 'FRMWC004:00', None)):
         device = resolved(device)
         check(what + ': started', started(device))
         start = len(received)
@@ -608,7 +613,6 @@ if shell and 'acpi' in parts:
         removal_check('processor restart', start)
         check('processor: started again', started(name))
     for what, device, reason in (('rtc-cmos', 'PNP0B00:00', 'clock'), ('hpet', 'PNP0103:00', 'HPET'),
-                                 ('cros-ec-lpc', 'FRMWC004:00', 'Framework'),
                                  ('the console\'s COM port', 'PNP0501:00', 'console')):
         text, ok = run('devices restart %s --yes' % device, 60)
         check(what + ': refused with its reason', not ok and reason in text)
