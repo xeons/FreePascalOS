@@ -96,6 +96,7 @@ uses
   Relay.I2cPolicy,
   Relay.AcpiGrant,
   Relay.UsbDevices,
+  Relay.HidCollections,
   Debug.Output;
 
 const
@@ -168,6 +169,7 @@ begin
     if Bindings[Index].InUse and (Bindings[Index].NodeId = NodeId) and not Bindings[Index].Gone and
        (Bindings[Index].Relay <> nil) then
       Exit(Bindings[Index].Relay);
+  Result := RelayOfHidNode(NodeId);
 end;
 
 procedure MakeBindingsReady;

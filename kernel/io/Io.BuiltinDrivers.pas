@@ -71,6 +71,7 @@ uses
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
+  Drivers.HidSensorHub,
   Drivers.Genet,
   Drivers.PciBridge,
   Drivers.I6300EsbWatchdog,
@@ -168,6 +169,7 @@ begin
   { Devices on I2C controllers (nodes the controllers make as they
     start); the Pi 4's ACPI GENET after the PCI network cards. }
   RegisterI2cHidDriver;
+  RegisterHidSensorHubDriver;
   RegisterGenetDriver;
   { A device tree's, after the PCI ones of their kinds. }
   RegisterHdmiAudioDriver;
