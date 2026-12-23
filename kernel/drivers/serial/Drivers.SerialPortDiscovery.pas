@@ -342,7 +342,7 @@ var
   Device: PPlatformDevice;
   Start, Length: QWord;
 begin
-  Device := PlatformDeviceOfNode(Node);
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
   Result := (Device <> nil) and PlatformMemoryRange(Device, 0, Start, Length) and IsConsoleUart(False, Start);
 end;
 
@@ -399,7 +399,7 @@ var
 begin
   if IsConsoleNode(Node) then
     Exit(ConsoleRefusal);
-  Device := PlatformDeviceOfNode(Node);
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
   if Device = nil then
     Exit(nil);
   Result := RefuseUart(Device);
@@ -409,7 +409,7 @@ function StopDeviceTreeUart(Node: PDeviceNode; Reason: TDeviceStopReason): Boole
 var
   Device: PPlatformDevice;
 begin
-  Device := PlatformDeviceOfNode(Node);
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
   Result := (Device = nil) or StopUart(Device, Node, Reason);
 end;
 

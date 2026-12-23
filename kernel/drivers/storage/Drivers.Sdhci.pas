@@ -695,7 +695,7 @@ function StartDeviceTreeSlot(Node: PDeviceNode): TDeviceStartStatus;
 var
   Device: PPlatformDevice;
 begin
-  Device := PlatformDeviceOfNode(Node);
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
   if Bcm2712SlotHoldsSdioDevice(Device) then
   begin
     SetNodeReason(Node, 'it holds an SDIO device, not a card');
@@ -708,7 +708,7 @@ function StopDeviceTreeSlot(Node: PDeviceNode; Reason: TDeviceStopReason): Boole
 var
   Device: PPlatformDevice;
 begin
-  Device := PlatformDeviceOfNode(Node);
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
   Result := (Device = nil) or StopPlatformSlot(Device, Node, Reason);
 end;
 
@@ -716,7 +716,7 @@ procedure RemoveDeviceTreeSlot(Node: PDeviceNode);
 var
   Device: PPlatformDevice;
 begin
-  Device := PlatformDeviceOfNode(Node);
+  Device := Io.DeviceTreeBus.PlatformDeviceOfNode(Node);
   if Device <> nil then
     RemovePlatformSlot(Device, Node);
   NoteDeviceLetGo(Node);
