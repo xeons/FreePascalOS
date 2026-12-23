@@ -43,8 +43,9 @@ The second boot (driver.test=usb,usb-virtual with QEMU's USB keyboard
 plugged in at boot): the HID driver takes the keyboard while the index
 is not there; once the driver service says it is complete, the device
 manager matches again, usbtest outranks the HID driver (vendor and
-product over a class), which cannot stop, so the keyboard is set up
-again and taken by usbtest, whose reads then complete with its keys;
+product over a class), so the keyboard's interface is rebound (phase
+3: the HID driver stops, the device is not set up again) and taken by
+usbtest, whose reads then complete with its keys;
 the virtual devices there at boot are driven by their packages.
 
 The third boot (driver.mode=gamepad-vendor:kernel, a USB keyboard at
@@ -381,12 +382,10 @@ def run_cold_plugged():
     text = machine.text()
     machine.check('at boot the HID driver takes the keyboard',
                   re.search(r'\[usb\] Port 1-\d+: interface 0 class 03/01/01[^\r\n]*driver hid', text))
-    machine.check('once the index is complete usbtest outranks it and the keyboard is set up again',
-                  machine.wait_for('usbtest outranks its driver, which cannot stop: its USB device is set up again',
-                                   60))
-    machine.check('the keyboard is taken away and set up afresh',
-                  machine.wait_for('device taken away to be set up again', 30))
+    machine.check('once the index is complete usbtest outranks it and the keyboard\'s interface is rebound',
+                  machine.wait_for('usbtest outranks its driver: rebound', 60))
     machine.check('usbtest takes it', machine.wait_for('usbtest runs in process', 60))
+    machine.check('the keyboard is not set up again', 'device taken away to be set up again' not in machine.text())
     text, ok = machine.run('devices tree', 'TREE')
     machine.check('its node is bound to usbtest', re.search(r'\[(usb/[^\]]+)\] #\d+  driver usbtest', text))
     command = 'usbdrivertest read 3'
@@ -399,8 +398,10 @@ def run_cold_plugged():
     machine.check('the virtual pad by gamepad-vendor', machine.wait_for('gamepad-vendor runs in process', 30))
     text, ok = machine.run('usbdrivertest light 40', 'LIGHT', 40)
     machine.check('the keyboard light set to 40 % reads back', ok and 'keyboard backlight 40%' in text)
-    machine.check('nothing else was set up again',
-                  len(re.findall(r'its USB device is set up again', machine.text())) == 1)
+    text = machine.text()
+    machine.check('nothing else was rebound, restarted or set up again',
+                  len(re.findall(r'outranks its driver', text)) == 1 and 'its USB device is set up again' not in text
+                  and 'runs in the other mode now' not in text)
     print_latency(machine, 'cold plugged')
     machine.stop()
     return machine.report('cold plugged')
@@ -416,7 +417,10 @@ def run_kernel_mode():
     text, ok = machine.run('drivers index', 'INDEX')
     machine.check('driver.mode= puts gamepad-vendor in kernel mode',
                   ok and 'gamepad-vendor 1.0.0  dual mode, runs in kernel mode' in text)
-    machine.check('usbtest is left out without driver.test=usb', 'usbtest' not in text)
+    # The log's "[relay] the driver index refused usbtest" may come in
+    # the middle of the list: only the list's lines count.
+    listed = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('['))
+    machine.check('usbtest is left out without driver.test=usb', 'usbtest' not in listed)
     # Shift alone: reports that type nothing into the shell.
     for _ in range(40):
         machine.monitor('sendkey shift_r')

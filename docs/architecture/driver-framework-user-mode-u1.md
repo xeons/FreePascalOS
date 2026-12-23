@@ -98,15 +98,17 @@ where building it changed the design.
   offered again, its declines kept (`OfferNodeToNewDrivers`). A started
   one whose driver a new driver outranks (`NewDriverOutranking`: rank,
   then conditions, then device tree score) is rebound through phase
-  3's rebind (`RunDeviceAction`, `DeviceActionRebind`) when its driver
-  can stop; when it can't (the USB HID, usb-storage and gamepad
-  drivers today), its USB device is set up afresh
-  (`UsbEnumerateDeviceAgain` in `Drivers.Xhci`: the port watcher takes
-  it away and enumerates it again, on a root port or behind a hub, as
-  a replug), so its interfaces meet every driver. A started node bound
-  by a dual-mode driver in the other mode than the index settled on
-  (the kernel's build at boot while `/etc/drivers/modes` says user, or
-  a relay while it says kernel) is set up afresh the same way. A node
+  3's rebind (`RunDeviceAction`, `DeviceActionRebind`): every USB
+  interface driver can stop, so only that interface's driver stops and
+  the device stays configured. A started node bound by a dual-mode
+  driver in the other mode than the index settled on (the kernel's
+  build at boot while `/etc/drivers/modes` says user, or a relay while
+  it says kernel) is restarted (`DeviceActionRestart`): its probe binds
+  it again in the mode chosen. Only a USB interface whose driver still
+  cannot stop (a late driver that set no stop) has its USB device set
+  up afresh (`UsbEnumerateDeviceAgain` in `Drivers.Xhci`: the port
+  watcher takes it away and enumerates it again, as a replug), so its
+  interfaces meet every driver. A node
   bound as the index says is left alone: the new driver is among its
   candidates from its new enumeration on, so nothing is set up twice.
 - **Dual mode**: `qmk-backlight` and `gamepad-vendor` are built into
@@ -223,8 +225,9 @@ where building it changed the design.
   see the script's header. The second boot has QEMU's keyboard and the
   virtual QMK keyboard and pad there at boot: the HID driver takes the
   keyboard, the index completes, usbtest outranks the HID driver, the
-  keyboard is set up again and usbtest's reads complete with its keys;
-  nothing else is set up again. Among them: usbtest restarted 4 times by
+  keyboard's interface is rebound (the device not set up again) and
+  usbtest's reads complete with its keys; nothing else is rebound,
+  restarted or set up again. Among them: usbtest restarted 4 times by
   `crash-every=2` while 12 reads completed, a read waiting at the
   unplug failed `ErrorNoDevice` and the ledger found nothing left;
   `qmk-backlight` and `gamepad-vendor` each restarted 5 times, the
