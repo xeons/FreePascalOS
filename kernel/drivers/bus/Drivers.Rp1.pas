@@ -350,6 +350,7 @@ begin
   DebugEndMessage;
   if not ReadBars(Rp1) then
     Exit;
+  ClaimPciDevice(Rp1^.Pci, 'rp1');
   PciEnableDevice(Rp1^.Pci, True);
   if not CheckChip(Rp1) then
   begin

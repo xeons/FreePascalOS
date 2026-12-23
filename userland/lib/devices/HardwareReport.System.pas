@@ -14,6 +14,12 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
@@ -39,6 +45,9 @@ procedure DescribeSystem(Writer: TReportWriter; const KernelOptions: string);
 procedure DescribeProcessor(Writer: TReportWriter);
 procedure DescribeMemoryMap(Writer: TReportWriter);
 procedure DescribeKernelLog(Writer: TReportWriter);
+{ This boot's kernel log, a line each ("[    1.234567] [usb] ..."), with
+  a note where lines are no longer kept. }
+function ReadKernelLogLines: TStringList;
 
 implementation
 
@@ -155,43 +164,52 @@ begin
   Writer.Field('RAM the system may use', IntToStr(Usable shr 20) + ' MiB');
 end;
 
-procedure DescribeKernelLog(Writer: TReportWriter);
+function ReadKernelLogLines: TStringList;
 var
   Line: TAbiKernelLogLine;
   Sequence: QWord;
   Text: string;
   Pending: string;
   Lines: TStringList;
+begin
+  Lines := TStringList.Create;
+  Sequence := 1;
+  Pending := '';
+  while ReadHardwareRecord(HardwareDataKernelLogLine, Sequence, Line, SizeOf(Line)) = ErrorNone do
+  begin
+    if Line.Sequence > Sequence then
+    begin
+      if Pending <> '' then
+        Lines.Add(Pending);
+      Pending := '';
+      Lines.Add(Format('[ lines %d to %d are no longer kept ]', [Sequence, Line.Sequence - 1]));
+    end;
+    SetString(Text, PChar(@Line.Text[0]), Line.Length);
+    if Line.Continued <> 0 then
+      Pending := Pending + Text
+    else
+    begin
+      if Pending <> '' then
+        Lines.Add(Pending);
+      Pending := Format('[%5d.%.6d] ', [Line.UptimeNanoseconds div 1000000000,
+        (Line.UptimeNanoseconds mod 1000000000) div 1000]) + Text;
+    end;
+    Sequence := Line.Sequence + 1;
+  end;
+  if Pending <> '' then
+    Lines.Add(Pending);
+  Result := Lines;
+end;
+
+procedure DescribeKernelLog(Writer: TReportWriter);
+var
+  Text: string;
+  Lines: TStringList;
   Whole: string;
 begin
   Writer.Section('Kernel log of this boot (also saved as kernel.log)');
-  Lines := TStringList.Create;
+  Lines := ReadKernelLogLines;
   try
-    Sequence := 1;
-    Pending := '';
-    while ReadHardwareRecord(HardwareDataKernelLogLine, Sequence, Line, SizeOf(Line)) = ErrorNone do
-    begin
-      if Line.Sequence > Sequence then
-      begin
-        if Pending <> '' then
-          Lines.Add(Pending);
-        Pending := '';
-        Lines.Add(Format('[ lines %d to %d are no longer kept ]', [Sequence, Line.Sequence - 1]));
-      end;
-      SetString(Text, PChar(@Line.Text[0]), Line.Length);
-      if Line.Continued <> 0 then
-        Pending := Pending + Text
-      else
-      begin
-        if Pending <> '' then
-          Lines.Add(Pending);
-        Pending := Format('[%5d.%.6d] ', [Line.UptimeNanoseconds div 1000000000,
-          (Line.UptimeNanoseconds mod 1000000000) div 1000]) + Text;
-      end;
-      Sequence := Line.Sequence + 1;
-    end;
-    if Pending <> '' then
-      Lines.Add(Pending);
     for Text in Lines do
       Writer.Line(Text);
     Whole := Lines.Text;

@@ -1,0 +1,427 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  devices - the machine's devices: what there is, how it is connected,
+  which driver took it, and what it uses
+
+  devices [list]           by type: the class groups and their devices
+  devices tree             by connection: the buses and what is on each
+  devices resources        by resource: memory, ports, interrupts, buses
+  devices show DEVICE      one device in full (an identifier from the list,
+                           such as pci/0000:00:1f.3 or usb/1-3.2)
+  devices find TEXT        the devices whose name, identifier, driver or
+                           location holds TEXT
+  devices report [-o DIR]  the hardware report with the devices, for a bug
+  devices diff A B         what changed between two reports or recordings
+                           (now for the running system)
+  devices record DIR       keep the hardware data as it is now, to read back
+                           with --from (a test's fixture, another machine)
+
+  --json prints the tree (or the device) as JSON; --problems keeps only
+  the devices without a driver; --all shows hidden ones too; --from
+  reads a recording folder or a devices.json instead of the running
+  system. Reports replace serial numbers, hardware addresses and user
+  names with placeholders unless --include-identifiers is given.
+
+  On the screen --json keeps every identifier: it is this machine's own
+  terminal.
+
+  Exit status: 0 done, 1 a device or file not found or not written, 2
+  wrong usage.
+}
+program devices;
+
+{$mode objfpc}{$H+}
+
+uses
+  Classes,
+  SysUtils,
+  Util.CommandLine,
+  Util.Messages,
+  Json.Values,
+  Json.Parsing,
+  HardwareReport.Destination,
+  HardwareReport.Run,
+  Devices.Model,
+  Devices.Source,
+  Devices.HardwareReader,
+  Devices.KernelReader,
+  Devices.Views,
+  Devices.Json,
+  Devices.TextOutput,
+  Devices.Placeholders,
+  Devices.Diff,
+  Devices.Report,
+  Devices.Contents;
+
+const
+  Usage = 'Usage: devices [COMMAND] [OPTION]...'#10 +
+    'Show the machine''s devices, how they are connected and which driver took each.'#10#10 +
+    'Commands:'#10 +
+    '  list                 by type (the default)'#10 +
+    '  tree                 by connection'#10 +
+    '  resources            by resource (memory, I/O ports, interrupts, bus numbers)'#10 +
+    '  show DEVICE          one device in full'#10 +
+    '  find TEXT            the devices that mention TEXT'#10 +
+    '  report               write the hardware report with the devices'#10 +
+    '  diff A B             compare two reports (devices.json or a report folder),'#10 +
+    '                       recordings, or now'#10 +
+    '  record DIRECTORY     record the hardware data, to read back with --from'#10#10 +
+    'Options:'#10 +
+    '      --json                 print JSON'#10 +
+    '      --problems             only the devices that need attention'#10 +
+    '      --all                  the hidden devices too'#10 +
+    '      --details              show: the decoded raw data too'#10 +
+    '      --from=PATH            read a recording or a devices.json instead of the system'#10 +
+    '  -o, --output=DIRECTORY     report: put the report''s folder in DIRECTORY'#10 +
+    '      --include-identifiers  report, --json: keep serial numbers and addresses'#10;
+
+  OptionJson = 1;
+  OptionProblems = 2;
+  OptionAll = 3;
+  OptionFrom = 4;
+  OptionOutput = 5;
+  OptionIdentifiers = 6;
+  OptionDetails = 7;
+
+var
+  Command: string;
+  Operands: TStringList;
+  AsJson: Boolean;
+  ProblemsOnly: Boolean;
+  ShowAll: Boolean;
+  WithDetails: Boolean;
+  FromPath: string;
+  OutputBase: string;
+  IncludeIdentifiers: Boolean;
+
+procedure ReadArguments;
+var
+  CommandLine: TCommandLine;
+  Code: Integer;
+  Value: string;
+  Index: Integer;
+begin
+  Operands := TStringList.Create;
+  CommandLine := TCommandLine.Create([
+    CommandOption(#0, 'json', False, OptionJson),
+    CommandOption(#0, 'problems', False, OptionProblems),
+    CommandOption(#0, 'all', False, OptionAll),
+    CommandOption(#0, 'details', False, OptionDetails),
+    CommandOption(#0, 'from', True, OptionFrom),
+    CommandOption('o', 'output', True, OptionOutput),
+    CommandOption(#0, 'include-identifiers', False, OptionIdentifiers)], Usage);
+  while CommandLine.NextOption(Code, Value) do
+    case Code of
+      OptionJson: AsJson := True;
+      OptionProblems: ProblemsOnly := True;
+      OptionAll: ShowAll := True;
+      OptionDetails: WithDetails := True;
+      OptionFrom: FromPath := Value;
+      OptionOutput: OutputBase := Value;
+      OptionIdentifiers: IncludeIdentifiers := True;
+    end;
+  Command := 'list';
+  for Index := 0 to CommandLine.OperandCount - 1 do
+    if Index = 0 then
+      Command := CommandLine.Operands[0]
+    else
+      Operands.Add(CommandLine.Operands[Index]);
+  CommandLine.Free;
+end;
+
+{ Reads the tree from Path: a devices.json, a report folder holding
+  one, a recording folder, or the running system for '' and 'now'. }
+function ReadTreeFrom(const Path: string; Tree: TDeviceTree): Boolean;
+var
+  Source: TDeviceSource;
+  JsonPath: string;
+  Value: TJsonValue;
+begin
+  if (Path = '') or (Path = 'now') then
+    Source := OpenDeviceSource
+  else
+  begin
+    JsonPath := '';
+    if FileExists(Path) and not DirectoryExists(Path) then
+      JsonPath := Path
+    else if FileExists(IncludeTrailingPathDelimiter(Path) + 'devices.json') then
+      JsonPath := IncludeTrailingPathDelimiter(Path) + 'devices.json';
+    if JsonPath <> '' then
+    begin
+      try
+        Value := LoadJsonFile(JsonPath);
+      except
+        on E: Exception do
+          Fail(1, JsonPath + ': ' + E.Message);
+      end;
+      try
+        Result := TreeFromJson(Value, Tree);
+        if not Result then
+          Fail(1, JsonPath + ': not a devices.json');
+        Tree.SourceName := JsonPath;
+      finally
+        Value.Free;
+      end;
+      Exit;
+    end;
+    if not DirectoryExists(Path) then
+      Fail(1, Path + ': no such recording or report');
+    Source := OpenRecordedSource(Path);
+  end;
+  try
+    Result := Source.ReadTree(Tree);
+  finally
+    Source.Free;
+  end;
+end;
+
+function CurrentFilter: TDeviceFilter;
+begin
+  Result := NoFilter;
+  Result.ProblemsOnly := ProblemsOnly;
+  Result.ShowHidden := ShowAll;
+end;
+
+{ On the screen of the machine itself identifiers stay; reports (and
+  what is meant to leave the machine) get placeholders. }
+function JsonOptions: TDeviceJsonOptions;
+begin
+  Result.IncludeIdentifiers := True;
+  Result.IncludeDetails := WithDetails;
+end;
+
+procedure PrintLines(Lines: TStrings);
+var
+  Line: string;
+begin
+  for Line in Lines do
+    WriteLn(Line);
+end;
+
+procedure PrintJson(Value: TJsonValue);
+begin
+  try
+    WriteLn(Value.ToPrettyJson);
+  finally
+    Value.Free;
+  end;
+end;
+
+{ The tree as JSON, the devices the filter keeps. }
+procedure PrintTreeJson(Tree: TDeviceTree; constref Filter: TDeviceFilter);
+var
+  Top: TJsonObject;
+  Devices: TJsonArray;
+  Index: Integer;
+begin
+  Top := TreeToJson(Tree, JsonOptions);
+  if Filter.ProblemsOnly or (Filter.Text <> '') then
+  begin
+    Devices := Top.GetArray('devices');
+    for Index := Tree.Count - 1 downto 0 do
+      if not NodeMatches(Tree[Index], Filter) then
+        Devices.Delete(Index);
+  end;
+  PrintJson(Top);
+end;
+
+procedure ShowView(Tree: TDeviceTree; View: TDeviceView; constref Filter: TDeviceFilter);
+var
+  Root: TDeviceViewItem;
+  Lines: TStringList;
+begin
+  if AsJson then
+  begin
+    PrintTreeJson(Tree, Filter);
+    Exit;
+  end;
+  Lines := TStringList.Create;
+  Root := BuildView(Tree, View, Filter);
+  try
+    WriteSummary(Tree, Lines);
+    Lines.Add('');
+    WriteView(Root, View, Lines);
+    if Root.Count = 0 then
+      Lines.Add('(no devices match)');
+    PrintLines(Lines);
+  finally
+    Root.Free;
+    Lines.Free;
+  end;
+end;
+
+procedure ShowDevice(Tree: TDeviceTree; const Id: string);
+var
+  Node: TDeviceNode;
+  Lines: TStringList;
+  Placeholders: TPlaceholders;
+  Options: TDeviceJsonOptions;
+begin
+  Node := Tree.Find(Id);
+  if Node = nil then
+    Fail(1, Format('no device ''%s'' (devices list shows the identifiers)', [Id]));
+  if AsJson then
+  begin
+    Options := JsonOptions;
+    Options.IncludeDetails := True;
+    Placeholders := TPlaceholders.Create;
+    try
+      PrintJson(NodeToJson(Node, Options, Placeholders));
+    finally
+      Placeholders.Free;
+    end;
+    Exit;
+  end;
+  Lines := TStringList.Create;
+  try
+    WriteNode(Node, Lines, nil, True);
+    PrintLines(Lines);
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure WriteReport(Tree: TDeviceTree);
+var
+  Folder: string;
+  Options: TDeviceReportOptions;
+  ReportPath: string;
+begin
+  if not RunningAsRoot then
+    Report('not running as root: the PCI configuration spaces, ACPI tables and video BIOS will be missing ' +
+      '(su -c "devices report")');
+  Folder := MakeReportFolder(OutputBase);
+  if Folder = '' then
+    Fail(1, 'could not make a folder for the report');
+  Options := DefaultDeviceReportOptions;
+  Options.IncludeIdentifiers := IncludeIdentifiers;
+  if not WriteDeviceReport(Folder, Tree, Options, ReportPath) then
+    Fail(1, 'could not write the report in ' + Folder);
+  WriteLn('Report written: ' + Folder);
+  if not IncludeIdentifiers then
+    WriteLn('Serial numbers, hardware addresses and user names are replaced by placeholders ' +
+      '(--include-identifiers keeps them).');
+end;
+
+procedure RecordNow(const Folder: string);
+var
+  Reader: THardwareReader;
+  Count: Integer;
+begin
+  Reader := TKernelHardwareReader.Create;
+  try
+    Count := RecordHardwareData(Reader, Folder);
+  finally
+    Reader.Free;
+  end;
+  WriteLn(Format('Recorded %d items in %s', [Count, Folder]));
+end;
+
+procedure DiffNow(const First, Second: string);
+var
+  Before, After: TDeviceTree;
+  Lines: TStringList;
+begin
+  Before := TDeviceTree.Create;
+  After := TDeviceTree.Create;
+  Lines := TStringList.Create;
+  try
+    ReadTreeFrom(First, Before);
+    ReadTreeFrom(Second, After);
+    if DiffTrees(Before, After, Lines) = 0 then
+      WriteLn('No differences.')
+    else
+      PrintLines(Lines);
+  finally
+    Lines.Free;
+    After.Free;
+    Before.Free;
+  end;
+end;
+
+procedure NeedOperands(Count: Integer);
+begin
+  if Operands.Count < Count then
+    FailWithUsageHint(Format('%s needs %d operand(s)', [Command, Count]));
+  if Operands.Count > Count then
+    FailWithUsageHint(Format('extra operand ''%s''', [Operands[Count]]));
+end;
+
+var
+  Tree: TDeviceTree;
+  Filter: TDeviceFilter;
+begin
+  ReadArguments;
+  if Command = 'record' then
+  begin
+    NeedOperands(1);
+    RecordNow(Operands[0]);
+    Exit;
+  end;
+  if Command = 'diff' then
+  begin
+    NeedOperands(2);
+    DiffNow(Operands[0], Operands[1]);
+    Exit;
+  end;
+  Tree := TDeviceTree.Create;
+  try
+    if not ReadTreeFrom(FromPath, Tree) then
+      Report('few devices could be read: ' + Tree.Problems.Text);
+    Filter := CurrentFilter;
+    if Command = 'list' then
+    begin
+      NeedOperands(0);
+      ShowView(Tree, ViewByType, Filter);
+    end
+    else if Command = 'tree' then
+    begin
+      NeedOperands(0);
+      ShowView(Tree, ViewByConnection, Filter);
+    end
+    else if (Command = 'resources') or (Command = 'by-resource') then
+    begin
+      NeedOperands(0);
+      ShowView(Tree, ViewByResource, Filter);
+    end
+    else if Command = 'show' then
+    begin
+      NeedOperands(1);
+      ShowDevice(Tree, Operands[0]);
+    end
+    else if Command = 'find' then
+    begin
+      if Operands.Count = 0 then
+        FailWithUsageHint('find needs the text to look for');
+      Filter.Text := StringReplace(Operands.Text, LineEnding, ' ', [rfReplaceAll]);
+      ShowView(Tree, ViewByType, Filter);
+    end
+    else if Command = 'report' then
+    begin
+      NeedOperands(0);
+      WriteReport(Tree);
+    end
+    else
+      FailWithUsageHint(Format('unknown command ''%s''', [Command]));
+  finally
+    Tree.Free;
+    Operands.Free;
+  end;
+end.

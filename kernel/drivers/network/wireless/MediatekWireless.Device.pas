@@ -519,6 +519,7 @@ begin
   GetPciDmaAttributes(Pci, Device^.Dma);
   { dma_set_mask(32): the descriptors take 36 bits, mt76 asks for 32. }
   LimitDmaBusAddresses(Device^.Dma, QWord($100000000));
+  ClaimPciDevice(Pci, 'mt76');
   PciEnableDevice(Pci, True);
   Device^.Registers := MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes);
   Result := Device^.Registers <> nil;

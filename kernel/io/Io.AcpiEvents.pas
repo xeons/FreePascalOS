@@ -351,11 +351,11 @@ begin
   if IsaInterruptIsOverridden(Irq) then
   begin
     Routing := RoutingOfIsaInterrupt(Irq);
-    Result := ConnectGlobalInterrupt(Routing.GlobalInterrupt, Routing.LevelTriggered, Routing.ActiveLow,
-      @HandleSci, nil);
+    Result := ConnectOwnedGlobalInterrupt(Routing.GlobalInterrupt, Routing.LevelTriggered, Routing.ActiveLow,
+      @HandleSci, nil, NamedInterruptOwner('acpi'));
   end
   else
-    Result := ConnectGlobalInterrupt(Irq, True, True, @HandleSci, nil);
+    Result := ConnectOwnedGlobalInterrupt(Irq, True, True, @HandleSci, nil, NamedInterruptOwner('acpi'));
 end;
 
 { Every GPE off and cleared; those with a method on. }

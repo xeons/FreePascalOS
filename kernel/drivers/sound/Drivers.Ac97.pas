@@ -322,6 +322,7 @@ begin
   { The bus master puts out 32-bit addresses only. }
   GetPciDmaAttributes(Pci, Controller^.Dma);
   LimitDmaBusAddresses(Controller^.Dma, FourGibibytes);
+  ClaimPciDevice(Pci, 'ac97');
   PciEnableDevice(Pci, True);
   { Nothing was handed to the controller yet: what was taken is given
     back on failure. }

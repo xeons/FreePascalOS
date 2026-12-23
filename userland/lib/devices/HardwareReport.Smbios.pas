@@ -14,6 +14,12 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
@@ -38,6 +44,10 @@ uses
   HardwareReport.Writer;
 
 procedure DescribeSmbios(Writer: TReportWriter);
+{ The string field at FieldOffset of the first structure of type
+  StructureType in Item (a HardwareDataSmbios item: header, then the
+  table); '' if there is none. }
+function SmbiosText(const Item: TBytes; StructureType: Byte; FieldOffset: Integer): string;
 
 implementation
 
@@ -156,6 +166,29 @@ begin
     if ReadByte(Table, Start + 1) < 4 then
       Break;
     DescribeStructure(Writer, Table, Start);
+    Start := NextStructure(Table, Start);
+    Inc(Count);
+  end;
+end;
+
+function SmbiosText(const Item: TBytes; StructureType: Byte; FieldOffset: Integer): string;
+var
+  Table: TBytes;
+  Start: Integer;
+  Count: Integer;
+begin
+  Result := '';
+  if Length(Item) <= SizeOf(TAbiSmbiosTables) then
+    Exit;
+  Table := Copy(Item, SizeOf(TAbiSmbiosTables), Length(Item) - SizeOf(TAbiSmbiosTables));
+  Start := 0;
+  Count := 0;
+  while (Start + 4 <= Length(Table)) and (ReadByte(Table, Start) <> TypeEnd) and (Count < MaximumStructures) do
+  begin
+    if ReadByte(Table, Start + 1) < 4 then
+      Break;
+    if (ReadByte(Table, Start) = StructureType) and (FieldOffset < ReadByte(Table, Start + 1)) then
+      Exit(StructureString(Table, Start, ReadByte(Table, Start + FieldOffset)));
     Start := NextStructure(Table, Start);
     Inc(Count);
   end;

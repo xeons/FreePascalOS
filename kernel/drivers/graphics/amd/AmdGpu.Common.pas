@@ -175,6 +175,7 @@ begin
     Exit;
   end;
   { The PSP, the IH and later the engines read and write system memory. }
+  ClaimPciDevice(Gpu^.Pci, 'amdgpu');
   PciEnableDevice(Gpu^.Pci, True);
   ChooseBusInterfaceRegisters(Gpu, Registers);
   RemapHostDataPathRegisters(Gpu, Registers);

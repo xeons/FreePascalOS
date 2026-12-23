@@ -438,6 +438,7 @@ begin
   if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort then
     Exit;
   GetPciDmaAttributes(Pci, Transport^.Dma);
+  ClaimPciDevice(Pci, 'iwlwifi');
   PciEnableDevice(Pci, True);
   Transport^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Transport^.Registers = nil then

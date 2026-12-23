@@ -361,6 +361,7 @@ begin
     Exit;
 
   GetPciDmaAttributes(Pci, Device.Dma);
+  ClaimPciDevice(Pci, 'virtio');
   PciEnableDevice(Pci, True);
   Result := ResetAndAcknowledge(Device);
   { A device that does not offer VIRTIO_F_ACCESS_PLATFORM reaches

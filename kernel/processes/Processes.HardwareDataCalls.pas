@@ -25,7 +25,10 @@
   OpRegion (Io.GraphicsOpRegion), AMD GPUs' discovery binaries and
   registers (AmdGpu.Report), the ACPI and SMBIOS tables
   (Firmware.ReportTables), the boot's memory map and framebuffer
-  (Firmware.BootFacts) and the displays (Drivers.DisplayDevice).
+  (Firmware.BootFacts) and the displays (Drivers.DisplayDevice); for
+  the Device Manager the PCI devices' summaries (Io.PciSummary), the USB
+  devices (Drivers.UsbReport), the platform and I2C devices
+  (Io.PlatformReport) and the interrupt sources (Io.InterruptRouting).
 
   An item is copied from the caller's Offset, at most Capacity bytes;
   the result is its whole size. Reading devices' memory (the ROMs, the
@@ -58,6 +61,10 @@ uses
   Io.GraphicsOpRegion,
   AmdGpu.Report,
   Usb4.Report,
+  Io.PciSummary,
+  Io.PlatformReport,
+  Io.InterruptRouting,
+  Drivers.UsbReport,
   Firmware.BootFacts,
   Firmware.ReportTables,
   Drivers.DisplayDevice,
@@ -307,9 +314,58 @@ begin
   end;
 end;
 
+{ The Device Manager's items, which anyone may read. }
+function ReadDeviceItem(Kind, Index, BufferAddress, Capacity, Offset: QWord): Int64;
+var
+  Pci: TAbiPciDevice;
+  Usb: TAbiUsbDevice;
+  Platform: TAbiPlatformDevice;
+  I2c: TAbiI2cDevice;
+  Source: TAbiInterruptSource;
+  Configuration: PByte;
+  Length: LongWord;
+  Found: Boolean;
+begin
+  if Index > QWord(High(LongInt)) then
+    Exit(Failure(ErrorNotFound));
+  Result := Failure(ErrorNotFound);
+  case Kind of
+    HardwareDataPciDevice:
+      if DescribePciDevice(LongInt(Index), CallerIsRoot, Pci) then
+        Result := CopyItem(@Pci, SizeOf(Pci), BufferAddress, Capacity, Offset);
+    HardwareDataUsbDevice:
+      if DescribeUsbDevice(LongInt(Index), Usb) then
+        Result := CopyItem(@Usb, SizeOf(Usb), BufferAddress, Capacity, Offset);
+    HardwareDataUsbConfiguration:
+      begin
+        Configuration := CopyUsbConfiguration(LongInt(Index), Length);
+        if Configuration <> nil then
+        begin
+          Result := CopyItem(Configuration, Length, BufferAddress, Capacity, Offset);
+          FreeKernelMemory(Configuration);
+        end;
+      end;
+    HardwareDataPlatformDevice:
+      if DescribePlatformDevice(LongInt(Index), CallerIsRoot, Platform) then
+        Result := CopyItem(@Platform, SizeOf(Platform), BufferAddress, Capacity, Offset);
+    HardwareDataI2cDevice:
+      if DescribeI2cDevice(LongInt(Index), I2c) then
+        Result := CopyItem(@I2c, SizeOf(I2c), BufferAddress, Capacity, Offset);
+  else
+    begin
+      Found := DescribeInterruptSource(LongInt(Index), Source);
+      if Found then
+        Result := CopyItem(@Source, SizeOf(Source), BufferAddress, Capacity, Offset);
+    end;
+  end;
+end;
+
 function PerformReadHardwareData(Kind, Index, BufferAddress, Capacity, Offset: QWord): Int64;
 begin
   case Kind of
+    HardwareDataPciDevice, HardwareDataUsbDevice, HardwareDataUsbConfiguration, HardwareDataPlatformDevice,
+    HardwareDataI2cDevice, HardwareDataInterruptSource:
+      Result := ReadDeviceItem(Kind, Index, BufferAddress, Capacity, Offset);
     HardwareDataUsb4Domain, HardwareDataUsb4Router, HardwareDataUsb4Tunnel:
       Result := ReadUsb4Item(Kind, Index, BufferAddress, Capacity, Offset);
     HardwareDataKernelLogLine: Result := ReadKernelLogLine(Index, BufferAddress, Capacity, Offset);

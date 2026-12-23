@@ -168,6 +168,12 @@
 #   make css-test   Check libcss on the host: tokenizer, parsing and serialization,
 #                   selectors, the cascade, computed values, media queries, colors
 #                   (against Python's conversions), memory and style sharing
+#   make devices-test  Check libdevices on the host: a recorded made-up machine read
+#                   into the device tree (PCI, USB, ACPI, I2C, interrupts, class
+#                   devices), its views, filter, JSON, diff and placeholders, and the
+#                   Framework 16's kernel log read as a boot log from elsewhere
+#   make device-manager-test  Run devices --json and the Device Manager in QEMU and
+#                   check QEMU's PCI, USB and ACPI devices in them
 #   make json-test  Check libjson on the host: the parser, its options and limits, the
 #                   document model, the writer, numbers, pull and push reading, JSON
 #                   Pointer, Patch and Merge Patch, RTTI mapping; JSONTestSuite and the
@@ -420,7 +426,7 @@ KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
 .PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
-	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test
+	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
 all: esp
 
@@ -868,7 +874,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 test-disk: $(TEST_DISK)
 
 test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test \
-		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test esp $(TEST_DISK) \
+		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
 	scripts/test-panic-trace.sh $(ARCH) $(ESP_DIRECTORY)
@@ -2077,6 +2083,13 @@ processors-test: esp $(SYSTEM_DISK)
 battery-tray-test: esp $(SYSTEM_DISK)
 	scripts/test-battery-tray.py
 
+# The devices command and the Device Manager in QEMU: devices --json has
+# QEMU's PCI functions (with the drivers that took them), its USB tablet
+# and its ACPI devices; a recording reads back the same; the Device
+# Manager opens, filters and shows a device (screen checks).
+device-manager-test: esp $(SYSTEM_DISK)
+	scripts/test-device-manager.py
+
 # libcontrols' layout arithmetic (anchors, docking, constraints, flow and
 # table arrangement, split containers, scrolling), the Tab order, scroll
 # ranges, edit boxes' filters and libwindowing's frame geometry and click
@@ -2381,6 +2394,28 @@ css-test: $(CSS_TEST)
 		{ grep -A2 FAIL build/tools/css-test.out; echo "CSS TEST FAILED (build/tools/css-test.out)"; exit 1; }
 	@grep -a '^info' build/tools/css-test.out | sed 's/^info /  /'
 	@echo "CSS TEST PASSED: $$(tail -n 1 build/tools/css-test.out | cut -d ' ' -f 3-)"
+
+# libdevices builds for the host too (with stand-ins for the two system
+# units the hardware report's decoders name) and is checked there: a
+# made-up machine recorded as the kernel's hardware data (written into
+# build/tools/devices-test-scratch, each run over the last), and the
+# Framework 16's kernel log (its PCI, USB and I2C lines).
+DEVICES_TEST := build/tools/DevicesTest
+DEVICES_TEST_UNITS := build/tools/devices-test-units
+DEVICES_TEST_SOURCES := $(wildcard tools/DevicesTest/*.pas tools/DevicesTest/stubs/*.pas) tools/CryptoTest/TestChecks.pas \
+	$(wildcard userland/lib/devices/*.pas) $(filter-out %/Json.Contents.pas,$(wildcard userland/lib/json/*.pas)) \
+	shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc)
+
+$(DEVICES_TEST): $(DEVICES_TEST_SOURCES)
+	@mkdir -p $(DEVICES_TEST_UNITS)
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/DevicesTest -Futools/DevicesTest/stubs -Futools/CryptoTest \
+		-Fuuserland/lib/devices -Fuuserland/lib/json -Fushared -Fishared -FU$(DEVICES_TEST_UNITS) -o$@ \
+		tools/DevicesTest/DevicesTest.pas
+
+devices-test: $(DEVICES_TEST)
+	@$(DEVICES_TEST) tools/DevicesTest/fixtures build/tools/devices-test-scratch > build/tools/devices-test.out || \
+		{ grep -A2 FAIL build/tools/devices-test.out; echo "DEVICES TEST FAILED (build/tools/devices-test.out)"; exit 1; }
+	@echo "DEVICES TEST PASSED: $$(tail -n 1 build/tools/devices-test.out | cut -d ' ' -f 2-)"
 
 # libjson builds for the host too and is checked there: the parser, its
 # options and limits (a million levels deep without recursion), the

@@ -482,6 +482,7 @@ begin
   Card^.Ports := Word(Bar.PhysicalAddress);
   InitializeSpinLock(Card^.ReceiveLock);
   InitializeSpinLock(Card^.TransmitLock);
+  ClaimPciDevice(Pci, 'rtl8139');
   PciEnableDevice(Pci, True);
   if not ResetChip(Card) then
   begin

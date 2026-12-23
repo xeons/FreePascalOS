@@ -45,6 +45,8 @@
                of core, caches, memory nodes), taking one offline, the
                scheduling groups, isolated processors and the real-time
                limit of the next boots
+    devices    what the Device Manager shows, and buttons that open it
+               (by type, the devices without a driver, the resources)
 
   PAGE opens that page first. The window can be resized and maximized
   (down to the size the pages were made for; a page taller than the

@@ -94,6 +94,8 @@ begin
     Result := 'drive-usb'
   else if PageName = 'processors' then
     Result := 'device-processor'
+  else if PageName = 'devices' then
+    Result := 'app-device-manager'
   else
     Result := 'app-control-panel';
 end;
