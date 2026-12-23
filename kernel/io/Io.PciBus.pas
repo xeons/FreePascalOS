@@ -66,6 +66,10 @@ uses
 function CreatePciDeviceNodes(HotPlugged: Boolean): LongInt;
 { The functions Io.Pci marked removed: their nodes are removed. }
 procedure MarkRemovedPciNodes;
+{ A host bridge driver's removal (brcm-pcie): Segment's functions are
+  marked removed, their nodes and the root buses' removed; the next
+  start's functions get new ones (CreatePciDeviceNodes). }
+procedure RemovePciSegmentNodes(Segment: Word);
 { ACPI companions, after the namespace is loaded (Io.AcpiBus, which
   also makes their _DEP lists links). }
 procedure AttachPciFirmwareCompanions;
@@ -499,6 +503,26 @@ begin
     if (Pci <> nil) and Pci^.Removed and (Node^.State <> DeviceStateRemoved) then
       RemoveDeviceNode(Node);
   end;
+end;
+
+procedure RemovePciSegmentNodes(Segment: Word);
+var
+  Index: LongInt;
+  Kept: LongInt;
+  Value: Int64;
+begin
+  MarkPciBusesRemoved(Segment, 0, 255);
+  MarkRemovedPciNodes;
+  Kept := 0;
+  for Index := 0 to RootBusCount - 1 do
+    if ReadNodeIntegerProperty(RootBuses[Index], 'pci.segment', Value) and (Value = Segment) then
+      RemoveDeviceNode(RootBuses[Index])
+    else
+    begin
+      RootBuses[Kept] := RootBuses[Index];
+      Inc(Kept);
+    end;
+  RootBusCount := Kept;
 end;
 
 { --- DMA, read when asked ------------------------------------------------------------- }

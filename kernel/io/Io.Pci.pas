@@ -237,9 +237,16 @@ var
   TranslationCount: Integer = 0;
 
 procedure AddPciAddressTranslation(Segment: Word; BusStart, Size, PhysicalStart: QWord);
+var
+  Index: Integer;
 begin
   if (TranslationCount >= MaximumAddressTranslations) or (BusStart = PhysicalStart) then
     Exit;
+  { Its host started again: the same windows. }
+  for Index := 0 to TranslationCount - 1 do
+    if (Translations[Index].Segment = Segment) and (Translations[Index].BusStart = BusStart) and
+       (Translations[Index].Size = Size) and (Translations[Index].PhysicalStart = PhysicalStart) then
+      Exit;
   Translations[TranslationCount].Segment := Segment;
   Translations[TranslationCount].BusStart := BusStart;
   Translations[TranslationCount].Size := Size;
