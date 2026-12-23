@@ -220,6 +220,17 @@ begin
   Result := Devices[Index];
 end;
 
+{ Device's place in the list, -1 if it is not one of them. }
+function PlatformDeviceIndex(Device: PPlatformDevice): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to DeviceCount - 1 do
+    if Devices[Index] = Device then
+      Exit(Index);
+  Result := -1;
+end;
+
 function UpperCase(Character: Char): Char;
 begin
   if (Character >= 'a') and (Character <= 'z') then
@@ -358,8 +369,8 @@ begin
   if Assigned(Device^.InterruptConnect) then
     Exit(Device^.InterruptConnect(Device^.InterruptController, Device, Index, Handler, Context));
   PlatformInterruptProgramming(Device, Index, Programming);
-  Result := ConnectGlobalInterrupt(Programming.GlobalInterrupt, Programming.LevelTriggered, Programming.ActiveLow,
-    Handler, Context);
+  Result := ConnectOwnedGlobalInterrupt(Programming.GlobalInterrupt, Programming.LevelTriggered,
+    Programming.ActiveLow, Handler, Context, PlatformInterruptOwner(PlatformDeviceIndex(Device)));
 end;
 
 function PlatformInterruptNumber(Device: PPlatformDevice; Index: Integer): Int64;

@@ -311,6 +311,7 @@ begin
   Entry^.Subclass := Configuration[PciConfigurationRevision + 2];
   Entry^.ClassCode := Configuration[PciConfigurationRevision + 3];
   Entry^.HeaderType := Configuration[PciConfigurationHeaderType] and HeaderTypeMask;
+  Entry^.Removed := False;
   Inc(DeviceCount);
 end;
 

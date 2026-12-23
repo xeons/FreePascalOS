@@ -1,0 +1,608 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
+}
+
+
+{
+  libdevices' object model: the devices of the machine as nodes in one
+  tree, each with what is known of it.
+
+    TDeviceNode      one device, bus, function or interface: its node
+                     identifier ("pci/0000:00:1f.2", "usb/1-3.2",
+                     "usb/1-3.2:1.0", "acpi/\_SB_.PCI0.LPC0.EC0_",
+                     "dev/disk0"), the node it is connected to, its bus,
+                     its class groups (Display, Network...), a name, a
+                     location in words, its status and driver, the
+                     identifiers the matcher sees, other properties,
+                     its resources and the raw details
+    TDeviceResource  a register range, port range, interrupt, bus range
+                     or DMA window a node uses
+    TInterruptSource a vector in use, with its owners and count
+    TDeviceTree      all of them, with lookups by identifier
+
+  Back ends (Devices.Source) fill a tree; the views (Devices.Views), the
+  text and JSON forms (Devices.TextOutput, Devices.Json) and the
+  programs read it. Nothing here knows where the data came from, so the
+  /dev/devices back end of the driver framework replaces the hardware
+  data one without the callers changing.
+}
+unit Devices.Model;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes,
+  SysUtils,
+  Contnrs;
+
+type
+  TDeviceBus = (BusSystem, BusPci, BusUsb, BusPlatform, BusDeviceTree, BusI2c, BusUsb4, BusDisplay,
+    BusDeviceFile, BusGroup);
+
+  { The class groups of the By type view, in their order. }
+  TDeviceClassGroup = (GroupDisplay, GroupNetwork, GroupSound, GroupStorage, GroupInput, GroupCameras,
+    GroupUsbControllers, GroupBluetooth, GroupSensors, GroupPower, GroupFirmwareSecurity, GroupSystem, GroupOther);
+  TDeviceClassGroups = set of TDeviceClassGroup;
+
+  { The status vocabulary (driver-framework-device-manager.md, "Status
+    at a glance"); M0 and M1 know these. }
+  TDeviceStatus = (
+    { The kernel does not say (no claim table for this kind of node). }
+    StatusNotKnown,
+    { A driver is bound (its name in Driver). }
+    StatusStarted,
+    { Nothing took it. }
+    StatusNoDriver,
+    { A remembered or removed device (a PCI function unplugged). }
+    StatusGone);
+
+  TDeviceResourceKind = (ResourceMemory, ResourceIoPorts, ResourceInterrupt, ResourceBusNumbers, ResourceGpio,
+    ResourceDma);
+
+  { A name and a value as the detail pane shows them. Sensitive: a
+    serial number or another identifier of this very machine, replaced
+    by a placeholder in reports (Devices.Placeholders). }
+  TDeviceProperty = record
+    Name: string;
+    Value: string;
+    Sensitive: Boolean;
+  end;
+  TDeviceProperties = array of TDeviceProperty;
+
+  TDeviceNode = class;
+
+  TDeviceResource = class
+  public
+    Kind: TDeviceResourceKind;
+    Start: QWord;
+    Length: QWord;
+    { The address is known (root reads it; others see sizes). }
+    HasAddress: Boolean;
+    { "BAR 0, 64-bit, prefetchable", "GSI 9 level low", "vector 0x34" }
+    Description: string;
+    { Interrupts: how many came (since start), -1 if not known. }
+    Count: Int64;
+    Owner: TDeviceNode;
+    { The whole text, as a report read back has it. }
+    FixedText: string;
+    function Text: string;
+  end;
+
+  TDeviceNode = class
+  private
+    FChildren: TList;
+    FResources: TObjectList;
+    function GetChild(Index: Integer): TDeviceNode;
+    function GetChildCount: Integer;
+    function GetResource(Index: Integer): TDeviceResource;
+    function GetResourceCount: Integer;
+  public
+    Id: string;
+    ParentId: string;
+    Parent: TDeviceNode;
+    Bus: TDeviceBus;
+    Groups: TDeviceClassGroups;
+    Name: string;
+    { How the name came about ("from the class code", "the driver's"). }
+    NameSource: string;
+    { "PCI 0000:00:14.0", "USB port 1-3.2" }
+    Location: string;
+    Status: TDeviceStatus;
+    { Why: "no driver took this PCI function". }
+    StatusText: string;
+    Driver: string;
+    { The driver is the PCI core's or the kernel's own (bridges). }
+    DriverImplied: Boolean;
+    { Most specific first: "pci:v8086d2725sv8086sd0024", "8086:2725". }
+    Identifiers: TStringList;
+    Properties: TDeviceProperties;
+    { Decoded raw data for the Details tab (capabilities, descriptors). }
+    Details: TStringList;
+    { Details holds identifiers of this very machine (an EDID's serial
+      number): left out of reports unless they are asked for. }
+    DetailsSensitive: Boolean;
+    { The kernel log's tag for this node's lines and texts that mark them
+      ("usb" and "Port 1-3"): the Log tab (Devices.KernelLog). }
+    LogTags: TStringList;
+    LogMarks: TStringList;
+    { A bus or a hub: shown even without devices. }
+    IsBus: Boolean;
+    { Hidden in the views unless asked (an empty bridge). }
+    IsHidden: Boolean;
+    { A part of its parent (a USB interface): under it in By
+      connection, not a device of its own in By type. }
+    IsPart: Boolean;
+    constructor Create(const NodeId: string; NodeBus: TDeviceBus);
+    destructor Destroy; override;
+    procedure AddProperty(const PropertyName, Value: string; Sensitive: Boolean = False);
+    function PropertyValue(const PropertyName: string): string;
+    function AddResource(ResourceKind: TDeviceResourceKind; ResourceStart, ResourceLength: QWord;
+      Known: Boolean; const Text: string): TDeviceResource;
+    procedure AddChild(Child: TDeviceNode);
+    procedure ClearChildren;
+    property ChildCount: Integer read GetChildCount;
+    property Children[Index: Integer]: TDeviceNode read GetChild;
+    property ResourceCount: Integer read GetResourceCount;
+    property Resources[Index: Integer]: TDeviceResource read GetResource;
+  end;
+
+  TInterruptOwnerInfo = record
+    Node: TDeviceNode;
+    { What the kernel said when no node matched ("acpi", "PCI 00:1f.3"). }
+    Text: string;
+  end;
+
+  TInterruptSource = class
+  public
+    Vector: LongWord;
+    { "IRQ 1", "GSI 16", "message", "system" }
+    KindText: string;
+    Number: LongWord;
+    IsMessage: Boolean;
+    IsSystem: Boolean;
+    TargetProcessor: LongWord;
+    LevelTriggered: Boolean;
+    ActiveLow: Boolean;
+    Count: QWord;
+    Owners: array of TInterruptOwnerInfo;
+    function Title: string;
+    function OwnerText: string;
+  end;
+
+  TDeviceTree = class
+  private
+    FNodes: TObjectList;
+    FIndex: TStringList;
+    FInterrupts: TObjectList;
+    function GetNode(Index: Integer): TDeviceNode;
+    function GetCount: Integer;
+    function GetInterrupt(Index: Integer): TInterruptSource;
+    function GetInterruptCount: Integer;
+    function LeadsBackTo(Start, Node: TDeviceNode): Boolean;
+  public
+    { The machine: "Framework Laptop 16 (AMD Ryzen 7040 Series)". }
+    MachineName: string;
+    { Where the data came from ("hardware data", "/dev/devices", a file). }
+    SourceName: string;
+    { Root may read everything; others see no addresses or tables. }
+    ReadAsRoot: Boolean;
+    { What could not be read, for a note in the views and the report. }
+    Problems: TStringList;
+    Root: TDeviceNode;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Clear;
+    { Adds Node (taken over); an existing identifier gets a suffix. }
+    function Add(Node: TDeviceNode): TDeviceNode;
+    function Find(const NodeId: string): TDeviceNode;
+    function AddInterrupt: TInterruptSource;
+    { Links every node to its ParentId's node (the root if there is none
+      or it is unknown) and sorts children by identifier. }
+    procedure Link;
+    property Count: Integer read GetCount;
+    property Nodes[Index: Integer]: TDeviceNode read GetNode; default;
+    property InterruptCount: Integer read GetInterruptCount;
+    property Interrupts[Index: Integer]: TInterruptSource read GetInterrupt;
+  end;
+
+const
+  RootNodeId = 'system';
+
+function BusName(Bus: TDeviceBus): string;
+function GroupName(Group: TDeviceClassGroup): string;
+{ "display", "network" ...: the words of --json and the filters. }
+function GroupKey(Group: TDeviceClassGroup): string;
+function StatusName(Status: TDeviceStatus): string;
+{ "[ok]", "[none]", "[gone]", "[-]" }
+function StatusMark(Status: TDeviceStatus): string;
+function StatusKey(Status: TDeviceStatus): string;
+function ResourceKindName(Kind: TDeviceResourceKind): string;
+function ResourceKindKey(Kind: TDeviceResourceKind): string;
+function SizeWords(Bytes: QWord): string;
+
+implementation
+
+function BusName(Bus: TDeviceBus): string;
+const
+  Names: array[TDeviceBus] of string = ('system', 'pci', 'usb', 'acpi', 'devicetree', 'i2c', 'usb4', 'display',
+    'dev', 'group');
+begin
+  Result := Names[Bus];
+end;
+
+function GroupName(Group: TDeviceClassGroup): string;
+const
+  Names: array[TDeviceClassGroup] of string = ('Display', 'Network', 'Sound', 'Storage', 'Input', 'Cameras',
+    'USB controllers', 'Bluetooth', 'Sensors', 'Power and batteries', 'Firmware and security', 'System devices',
+    'Other');
+begin
+  Result := Names[Group];
+end;
+
+function GroupKey(Group: TDeviceClassGroup): string;
+const
+  Keys: array[TDeviceClassGroup] of string = ('display', 'network', 'sound', 'storage', 'input', 'cameras',
+    'usb', 'bluetooth', 'sensors', 'power', 'firmware', 'system', 'other');
+begin
+  Result := Keys[Group];
+end;
+
+function StatusName(Status: TDeviceStatus): string;
+const
+  Names: array[TDeviceStatus] of string = ('Not known', 'Started', 'No driver', 'Not connected');
+begin
+  Result := Names[Status];
+end;
+
+function StatusMark(Status: TDeviceStatus): string;
+const
+  Marks: array[TDeviceStatus] of string = ('[-]', '[ok]', '[none]', '[gone]');
+begin
+  Result := Marks[Status];
+end;
+
+function StatusKey(Status: TDeviceStatus): string;
+const
+  Keys: array[TDeviceStatus] of string = ('unknown', 'started', 'no-driver', 'gone');
+begin
+  Result := Keys[Status];
+end;
+
+function ResourceKindName(Kind: TDeviceResourceKind): string;
+const
+  Names: array[TDeviceResourceKind] of string = ('Memory', 'I/O ports', 'Interrupts', 'Bus numbers', 'GPIO lines',
+    'DMA');
+begin
+  Result := Names[Kind];
+end;
+
+function ResourceKindKey(Kind: TDeviceResourceKind): string;
+const
+  Keys: array[TDeviceResourceKind] of string = ('memory', 'ports', 'interrupts', 'buses', 'gpio', 'dma');
+begin
+  Result := Keys[Kind];
+end;
+
+function SizeWords(Bytes: QWord): string;
+begin
+  if Bytes = 0 then
+    Result := '0 bytes'
+  else if (Bytes mod (QWord(1) shl 30)) = 0 then
+    Result := IntToStr(Bytes shr 30) + ' GiB'
+  else if (Bytes mod (QWord(1) shl 20)) = 0 then
+    Result := IntToStr(Bytes shr 20) + ' MiB'
+  else if (Bytes mod 1024) = 0 then
+    Result := IntToStr(Bytes shr 10) + ' KiB'
+  else
+    Result := IntToStr(Bytes) + ' bytes';
+end;
+
+{ TDeviceResource }
+
+function TDeviceResource.Text: string;
+begin
+  if FixedText <> '' then
+    Exit(FixedText);
+  case Kind of
+    ResourceMemory, ResourceDma:
+      if HasAddress then
+        Result := Format('%.8xh-%.8xh (%s)', [Start, Start + Length - 1, SizeWords(Length)])
+      else
+        Result := SizeWords(Length) + ' (address for root only)';
+    ResourceIoPorts:
+      if HasAddress then
+        Result := Format('%.4xh-%.4xh', [Start, Start + Length - 1])
+      else
+        Result := IntToStr(Length) + ' ports (address for root only)';
+    ResourceBusNumbers:
+      Result := Format('%.2xh-%.2xh', [Start, Start + Length - 1]);
+  else
+    Result := '';
+  end;
+  if Description <> '' then
+  begin
+    if Result <> '' then
+      Result := Result + ', ';
+    Result := Result + Description;
+  end;
+  if Count >= 0 then
+    Result := Result + Format(', %d interrupts', [Count]);
+end;
+
+{ TDeviceNode }
+
+constructor TDeviceNode.Create(const NodeId: string; NodeBus: TDeviceBus);
+begin
+  inherited Create;
+  Id := NodeId;
+  Bus := NodeBus;
+  FChildren := TList.Create;
+  FResources := TObjectList.Create(True);
+  Identifiers := TStringList.Create;
+  Details := TStringList.Create;
+  LogTags := TStringList.Create;
+  LogMarks := TStringList.Create;
+end;
+
+destructor TDeviceNode.Destroy;
+begin
+  LogMarks.Free;
+  LogTags.Free;
+  Details.Free;
+  Identifiers.Free;
+  FResources.Free;
+  FChildren.Free;
+  inherited Destroy;
+end;
+
+procedure TDeviceNode.AddProperty(const PropertyName, Value: string; Sensitive: Boolean);
+begin
+  SetLength(Properties, Length(Properties) + 1);
+  Properties[High(Properties)].Name := PropertyName;
+  Properties[High(Properties)].Value := Value;
+  Properties[High(Properties)].Sensitive := Sensitive;
+end;
+
+function TDeviceNode.PropertyValue(const PropertyName: string): string;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Properties) do
+    if Properties[Index].Name = PropertyName then
+      Exit(Properties[Index].Value);
+  Result := '';
+end;
+
+function TDeviceNode.AddResource(ResourceKind: TDeviceResourceKind; ResourceStart, ResourceLength: QWord;
+  Known: Boolean; const Text: string): TDeviceResource;
+begin
+  Result := TDeviceResource.Create;
+  Result.Kind := ResourceKind;
+  Result.Start := ResourceStart;
+  Result.Length := ResourceLength;
+  Result.HasAddress := Known;
+  Result.Description := Text;
+  Result.Count := -1;
+  Result.Owner := Self;
+  FResources.Add(Result);
+end;
+
+procedure TDeviceNode.AddChild(Child: TDeviceNode);
+begin
+  FChildren.Add(Child);
+  Child.Parent := Self;
+end;
+
+procedure TDeviceNode.ClearChildren;
+begin
+  FChildren.Clear;
+end;
+
+function TDeviceNode.GetChild(Index: Integer): TDeviceNode;
+begin
+  Result := TDeviceNode(FChildren[Index]);
+end;
+
+function TDeviceNode.GetChildCount: Integer;
+begin
+  Result := FChildren.Count;
+end;
+
+function TDeviceNode.GetResource(Index: Integer): TDeviceResource;
+begin
+  Result := TDeviceResource(FResources[Index]);
+end;
+
+function TDeviceNode.GetResourceCount: Integer;
+begin
+  Result := FResources.Count;
+end;
+
+{ TInterruptSource }
+
+function TInterruptSource.Title: string;
+begin
+  Result := Format('%s (vector %.2xh)', [KindText, Vector]);
+end;
+
+function TInterruptSource.OwnerText: string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := 0 to High(Owners) do
+  begin
+    if Result <> '' then
+      Result := Result + ', ';
+    if Owners[Index].Node <> nil then
+      Result := Result + Owners[Index].Node.Name
+    else
+      Result := Result + Owners[Index].Text;
+  end;
+  if Result = '' then
+    Result := 'not known';
+end;
+
+{ TDeviceTree }
+
+function CompareChildren(First, Second: Pointer): Integer;
+begin
+  Result := CompareStr(TDeviceNode(First).Id, TDeviceNode(Second).Id);
+end;
+
+constructor TDeviceTree.Create;
+begin
+  inherited Create;
+  FNodes := TObjectList.Create(True);
+  FIndex := TStringList.Create;
+  FIndex.Sorted := True;
+  FIndex.Duplicates := dupError;
+  FIndex.CaseSensitive := True;
+  FInterrupts := TObjectList.Create(True);
+  Problems := TStringList.Create;
+  Clear;
+end;
+
+destructor TDeviceTree.Destroy;
+begin
+  Problems.Free;
+  FInterrupts.Free;
+  FIndex.Free;
+  FNodes.Free;
+  inherited Destroy;
+end;
+
+procedure TDeviceTree.Clear;
+begin
+  FIndex.Clear;
+  FNodes.Clear;
+  FInterrupts.Clear;
+  Problems.Clear;
+  MachineName := '';
+  Root := TDeviceNode.Create(RootNodeId, BusSystem);
+  Root.Name := 'This computer';
+  Root.Groups := [GroupSystem];
+  Root.IsBus := True;
+  Root.Status := StatusNotKnown;
+  Add(Root);
+end;
+
+function TDeviceTree.Add(Node: TDeviceNode): TDeviceNode;
+var
+  Suffix: Integer;
+  BaseId: string;
+begin
+  BaseId := Node.Id;
+  Suffix := 1;
+  while FIndex.IndexOf(Node.Id) >= 0 do
+  begin
+    Inc(Suffix);
+    Node.Id := BaseId + '#' + IntToStr(Suffix);
+  end;
+  FNodes.Add(Node);
+  FIndex.AddObject(Node.Id, Node);
+  Result := Node;
+end;
+
+function TDeviceTree.Find(const NodeId: string): TDeviceNode;
+var
+  Position: Integer;
+begin
+  Position := FIndex.IndexOf(NodeId);
+  if Position < 0 then
+    Exit(nil);
+  Result := TDeviceNode(FIndex.Objects[Position]);
+end;
+
+function TDeviceTree.AddInterrupt: TInterruptSource;
+begin
+  Result := TInterruptSource.Create;
+  FInterrupts.Add(Result);
+end;
+
+{ True if following parent identifiers up from Start reaches Node (a
+  loop, from a damaged snapshot). }
+function TDeviceTree.LeadsBackTo(Start, Node: TDeviceNode): Boolean;
+var
+  Steps: Integer;
+begin
+  Steps := 0;
+  while (Start <> nil) and (Steps <= Count) do
+  begin
+    if Start = Node then
+      Exit(True);
+    if Start.ParentId = '' then
+      Break;
+    Start := Find(Start.ParentId);
+    Inc(Steps);
+  end;
+  Result := Steps > Count;
+end;
+
+procedure TDeviceTree.Link;
+var
+  Index: Integer;
+  Node: TDeviceNode;
+  ParentNode: TDeviceNode;
+begin
+  for Index := 0 to Count - 1 do
+    Nodes[Index].ClearChildren;
+  for Index := 0 to Count - 1 do
+  begin
+    Node := Nodes[Index];
+    if Node = Root then
+      Continue;
+    ParentNode := nil;
+    if Node.ParentId <> '' then
+      ParentNode := Find(Node.ParentId);
+    if (ParentNode = nil) or LeadsBackTo(ParentNode, Node) then
+      ParentNode := Root;
+    ParentNode.AddChild(Node);
+  end;
+  for Index := 0 to Count - 1 do
+    Nodes[Index].FChildren.Sort(@CompareChildren);
+end;
+
+function TDeviceTree.GetNode(Index: Integer): TDeviceNode;
+begin
+  Result := TDeviceNode(FNodes[Index]);
+end;
+
+function TDeviceTree.GetCount: Integer;
+begin
+  Result := FNodes.Count;
+end;
+
+function TDeviceTree.GetInterrupt(Index: Integer): TInterruptSource;
+begin
+  Result := TInterruptSource(FInterrupts[Index]);
+end;
+
+function TDeviceTree.GetInterruptCount: Integer;
+begin
+  Result := FInterrupts.Count;
+end;
+
+end.

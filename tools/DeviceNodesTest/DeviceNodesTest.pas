@@ -17,7 +17,7 @@
 }
 
 {
-  Host test of the device manager's decisions (make device-manager-test;
+  Host test of the device manager's decisions (make device-nodes-test;
   docs/architecture/driver-framework.md): matching a PCI function
   against drivers' tables and ranking the candidates
   (Io.DeviceMatching), which node starts next and what the others wait
@@ -25,7 +25,7 @@
 
   Prints every failed check and exits with 1 if there was one.
 }
-program DeviceManagerTest;
+program DeviceNodesTest;
 
 {$mode objfpc}
 {$pointermath on}

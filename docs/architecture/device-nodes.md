@@ -182,15 +182,27 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
 
 ### Tests
 
-- `make device-manager-test` (host): rules and their ranks, ranking
+- `make device-nodes-test` (host): rules and their ranks, ranking
   (user choice, subsystem, vendor and device, compatible, class,
   fallback; a disabled driver never wins), declined and failed
   candidates passed over, the start order (registration, then node),
   services, every kind of supplier wait, optional suppliers, a chain of
   bridges, and the cycle check (a cycle, a self link, two devices
   naming each other, a chain deeper than the limit).
-- The core QEMU test's log has the `[devices]` list; `driver.disable=`
-  shows the node `Disabled` with its driver named.
+- The core QEMU test's log has the `[devices]` list.
+- `make device-nodes-qemu-test` (QEMU, `scripts/test-device-nodes.py`):
+  the `[devices]` list, an RTL8139 under `driver.disable=rtl8139`
+  shown disabled with its driver named, devquery's tree, drivers, a
+  node's binding and resources, and an NVMe drive added to an empty
+  `pcie-root-port` through QEMU's monitor (`device_add`; QEMU's ACPI
+  hot plug of bridges turned off with
+  `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`, so the
+  port's own slot is what the kernel scans): `devquery rescan` powers
+  the slot (its power controller holds the card off until then, as on
+  a PC), the drive gets a node and nvme, its disk appears in /dev, an
+  open waiting for events reads `added`, `starting`, `bound`, and the
+  generation goes up. There is no hot plug interrupt yet: the slot is
+  looked at on a rescan (devquery, the USB4 connection manager).
 
 ### Not done yet
 

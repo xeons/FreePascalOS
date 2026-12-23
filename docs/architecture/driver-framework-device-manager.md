@@ -2,8 +2,8 @@
 
 <!-- summary: DRAFT: the graphical Device Manager and its command-line twin (devices, drivers): views by type, connection, resource, driver and hidden devices; per-device and per-driver detail; status at a glance; actions with impact preview, permissions and undo; the event timeline; the hardware report; the kernel and service interfaces behind both; what can be built before the overhaul -->
 
-Status: **DRAFT. A design under discussion, not implemented; nothing
-here is decided yet.** This is a part of the
+Status: **DRAFT. A design under discussion; stages M0 and M1 are
+built (see "Built so far" below), the rest is not decided yet.** This is a part of the
 [driver framework](driver-framework.md) design: the program through
 which a person sees and controls devices and drivers. The other parts
 are the [class survey](driver-framework-classes.md),
@@ -604,6 +604,83 @@ M0 and M1 are independent of the rest of the overhaul and can start
 now. They also settle the library's object model and the two
 programs' layout before the kernel side exists, with the back end
 swapped underneath at M2.
+
+### Built so far (M0 and M1)
+
+- **Kernel (M1), new hardware data kinds** in `shared/Abi.HardwareData.inc`,
+  readable by every user (no configuration space, no addresses):
+  15 `PciDevice` (a summary of each function: identifiers, class,
+  bridge buses, capabilities by identifier, link, interrupt mode, BAR
+  sizes, and the driver started on the function's device node:
+  `Io.PciSummary` reads it from the node, the one record of the
+  binding, [device-nodes.md](device-nodes.md); the `ClaimPciDevice`
+  call each driver made at M1 went with the PCI step), 16 `UsbDevice` and 17
+  `UsbConfiguration` (each device behind the xHCI controllers with its
+  port path, speed, device descriptor and configuration descriptor,
+  and the driver of each interface: `Drivers.UsbReport`), 18
+  `PlatformDevice` (ACPI namespace devices with `_HID`, `_CID`, `_UID`,
+  `_STA` and their decoded `_CRS`, or device tree nodes, with the
+  kernel driver that took them: `Io.PlatformReport`), 19 `I2cDevice`
+  (I2C connections found in `_CRS`: controller, address, speed) and 20
+  `InterruptSource` (each vector: line or message, target processor,
+  count, and its owners: `Io.InterruptRouting`).
+- **`libdevices`** (`userland/lib/devices`): `TDeviceTree` of
+  `TDeviceNode`s (identifier, connection, bus, class groups, name and
+  where the name came from, status, driver and whether it is implied,
+  identifiers, properties with sensitive ones marked, resources with
+  interrupt counts, decoded details, log tags). `TDeviceSource` is
+  the back end; `THardwareDataSource` reads through a
+  `THardwareReader` (the kernel's `CallReadHardwareData`, or a
+  recording folder written by `devices record`), and falls back to
+  the kernel log's `[pci]`/`[usb]`/`[i2c-hid]` lines on kernels
+  without the M1 kinds. Views By type, By connection and By resource
+  with a search and a needs-attention filter; JSON (format 1) both
+  ways; diff; placeholders for hardware addresses, user names and
+  serial numbers; the Log tab's filter by driver prefix and device
+  address. The hardware report (`hwreport`) moved into the library
+  (`HardwareReport.*`) and the report adds `devices.txt` and
+  `devices.json`. `Devices.Contents.OpenDeviceSource` is where the M2
+  `/dev/devices` back end goes in; callers do not change.
+- **`devices`** command: `list`, `tree`, `resources`, `show ID`,
+  `find TEXT`, `report [-o FOLDER]`, `diff A B`, `record FOLDER`;
+  `--json`, `--problems`, `--all`, `--details`, `--from` (a recording,
+  a devices.json or a report folder), `--include-identifiers`.
+- **Device Manager** (`userland/apps/devicemanager`, Start menu
+  System): the three views, search, Needs attention and Hidden devices
+  filters, a summary strip, per-device pages (Overview, Identifiers,
+  Resources with interrupt rates, Driver, Log, Details), Copy and
+  Report (asking whether to keep identifiers). The Control Panel's
+  Devices and drivers page opens it, on the devices without a driver
+  or the resources.
+- **Tests:** `make devices-test` (host: a recorded made-up machine
+  and the Framework 16's kernel log, `tools/DevicesTest`),
+  `make device-manager-test` (QEMU: `devices --json` against QEMU's
+  devices, a recording read back, the report, the window and the
+  Control Panel page; `scripts/test-device-manager.py`). Screenshot
+  plan: `docs/screenshots/plans/device-manager.json`.
+
+### M2, kernel side (with the PCI step)
+
+`/dev/devices` is served ([device-nodes.md](device-nodes.md),
+`shared/Abi.Devices.inc`): the snapshot and generation, the node list,
+each node's identifiers, properties, resources, links, candidates with
+the rule that matched and its outcome, the drivers with their match
+rules, the timeline, a per-open event queue with filters, and a rescan
+for root. Every node has a state and a status code (`driver.disable=`
+shows `DEVICE-DISABLED/DRIVER-DISABLED`, a node waiting names the
+supplier). Only the PCI bus has nodes so far. `devquery` prints it raw.
+
+Not done: libdevices' back end over it. `OpenDeviceSource` still reads
+the hardware data; the back end is a source that maps the nodes onto
+`TDeviceTree` (states, status codes, the match explanation, the
+timeline) and keeps the hardware data for the buses that have no
+nodes yet (USB, ACPI, I2C, device tree). Until then the PCI functions'
+driver in kind 15 comes from the nodes, but a disabled or waiting
+function shows only as "no driver".
+
+Waits for later stages: hidden and remembered devices and the
+library side of M2; every action (M3); power and health (M4); load,
+unload and hosts (M5).
 
 ## Tests
 

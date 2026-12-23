@@ -14,6 +14,12 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
@@ -44,6 +50,9 @@ type
 function ReadPciFunctions(Writer: TReportWriter): TPciFunctionList;
 
 procedure DescribePciFunctions(Writer: TReportWriter; const Functions: TPciFunctionList);
+{ One function: its registers decoded, its capabilities and its
+  configuration space as hex. }
+procedure DescribePciFunction(Writer: TReportWriter; constref PciFunction: TAbiPciFunction);
 
 function PciAddressText(constref PciFunction: TAbiPciFunction): string;
 function PciVendorId(constref PciFunction: TAbiPciFunction): Word;
@@ -242,7 +251,7 @@ begin
   end;
 end;
 
-procedure DescribeFunction(Writer: TReportWriter; constref PciFunction: TAbiPciFunction);
+procedure DescribePciFunction(Writer: TReportWriter; constref PciFunction: TAbiPciFunction);
 var
   Configuration: TBytes;
   HeaderType: Byte;
@@ -301,7 +310,7 @@ begin
       Hex(Functions[Index].Configuration[8], 2), PciClassName(Functions[Index].Configuration[$0B],
       Functions[Index].Configuration[$0A], Functions[Index].Configuration[9])]));
   for Index := 0 to High(Functions) do
-    DescribeFunction(Writer, Functions[Index]);
+    DescribePciFunction(Writer, Functions[Index]);
 end;
 
 end.

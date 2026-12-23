@@ -14,6 +14,12 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
@@ -40,6 +46,9 @@ procedure DescribePciCapabilities(Writer: TReportWriter; const Configuration: TB
 
 { The PCI Express link speed of encoding Code ("8 GT/s", PCIe 3). }
 function LinkSpeedText(Code: Integer): string;
+{ "MSI-X", "PCI Express"; "advanced error reporting". }
+function StandardCapabilityName(Id: Byte): string;
+function ExtendedCapabilityName(Id: Word): string;
 
 implementation
 

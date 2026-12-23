@@ -176,7 +176,9 @@ begin
   end
   else
     Exit;
-  if not ConnectGlobalInterrupt(Gsi, LevelTriggered, ActiveLow, Handler, Context) then
+  if not ConnectOwnedGlobalInterrupt(Gsi, LevelTriggered, ActiveLow, Handler, Context,
+    PciInterruptOwner(Device^.Segment, (LongWord(Device^.Bus) shl 8) or (LongWord(Device^.Device) shl 3) or
+    Device^.FunctionNumber)) then
     Exit;
   { Let the device assert its line. }
   PciWrite16(Device, PciConfigurationCommand,

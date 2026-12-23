@@ -365,6 +365,19 @@ procedure UsbAddResumeHandler(Device: PUsbDevice; Handler: TUsbResumeHandler; Co
 procedure UsbAddRemovalHandler(Device: PUsbDevice; Handler: TUsbRemovalHandler; Context: Pointer);
 { How many controllers run (the port watcher is needed if any). }
 function XhciControllerCount: Integer;
+
+type
+  { Visiting the devices (VisitUsbDevices): False stops the visit. }
+  TUsbDeviceVisitor = function(Device: PUsbDevice; ControllerNumber: LongWord; ControllerPci: PPciDevice;
+    Context: Pointer): Boolean;
+
+{ Calls Visit for every device set up on every controller, slot by slot,
+  each controller's under its port lock, so that no device of it comes
+  or goes meanwhile (the hardware report, Drivers.UsbReport). At
+  passive level, never inside a log message. }
+procedure VisitUsbDevices(Visit: TUsbDeviceVisitor; Context: Pointer);
+{ Goes up each time a device is set up or taken away. }
+function UsbDeviceGeneration: QWord;
 { The PCI function of the device's controller (nil for one that is not
   on PCI): where its ACPI companion is found. }
 function UsbControllerPci(Device: PUsbDevice): PPciDevice;
@@ -624,6 +637,8 @@ var
   LastControllerNumber: LongWord;
   { Signaled by port status change events. }
   PortsChanged: TEvent;
+  { UsbDeviceGeneration. }
+  DeviceGeneration: Int64 = 0;
 
 { --- Registers -------------------------------------------------------------- }
 
@@ -2031,6 +2046,7 @@ begin
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
   Controller^.Devices[Slot] := Device;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  AtomicIncrement(DeviceGeneration);
 end;
 
 { Address Device for Device (its port reset, its slot taken): the slot
@@ -2855,6 +2871,7 @@ begin
   if Device^.IsTakenAway then
     Exit;
   Device^.IsTakenAway := True;
+  AtomicIncrement(DeviceGeneration);
   if Device^.Hub <> nil then
     TakeUsbHubDevicesAway(Device);
   DisableDeviceSlot(Controller, Device);
@@ -3159,6 +3176,38 @@ end;
 function XhciControllerCount: Integer;
 begin
   Result := ControllerCount;
+end;
+
+procedure VisitUsbDevices(Visit: TUsbDeviceVisitor; Context: Pointer);
+var
+  Index: Integer;
+  Controller: PXhciController;
+  Slot: LongWord;
+  Device: PUsbDevice;
+  KeepGoing: Boolean;
+begin
+  KeepGoing := True;
+  Index := 0;
+  while KeepGoing and (Index < ControllerCount) do
+  begin
+    Controller := Controllers[Index];
+    AcquireMutex(Controller^.PortLock);
+    Slot := 1;
+    while KeepGoing and (Slot <= MaximumEnabledSlots) do
+    begin
+      Device := Controller^.Devices[Slot];
+      if (Device <> nil) and not Device^.IsGone and not Device^.IsTakenAway then
+        KeepGoing := Visit(Device, Controller^.Number, Controller^.Pci, Context);
+      Inc(Slot);
+    end;
+    ReleaseMutex(Controller^.PortLock);
+    Inc(Index);
+  end;
+end;
+
+function UsbDeviceGeneration: QWord;
+begin
+  Result := QWord(AtomicFetchAndAdd(DeviceGeneration, 0));
 end;
 
 { One line for a port: its state and the device on it. }
