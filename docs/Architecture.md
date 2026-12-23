@@ -1744,6 +1744,15 @@ user-mode drivers stage U1 as built: USB interface grants with bus rings, the tr
   - [On real hardware](architecture/driver-framework-user-mode-u1.md#on-real-hardware)
 - [Design corrections from U1](architecture/driver-framework-user-mode-u1.md#design-corrections-from-u1)
 
+### [Driver framework: user-mode drivers, U2 as built](architecture/driver-framework-user-mode-u2.md)
+
+user-mode drivers stage U2 as built: USB stream pools, isochronous transfers through bus rings, alternate settings with bandwidth refusal, a grant's function interfaces, the camera class relay and its restart, usb-video in dual mode, the virtual UVC camera, usbisotest on QEMU's usb-audio, frame rate, drops, latency and processor time in both modes, tests, what to try on the laptops' webcams, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u2.md#what-exists)
+- [Tests and measurements](architecture/driver-framework-user-mode-u2.md#tests-and-measurements)
+- [What to try on the laptops](architecture/driver-framework-user-mode-u2.md#what-to-try-on-the-laptops)
+- [Design corrections from U2](architecture/driver-framework-user-mode-u2.md#design-corrections-from-u2)
+
 ### [Driver framework: user-mode drivers (DRAFT design)](architecture/driver-framework-user-mode.md)
 
 DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration
