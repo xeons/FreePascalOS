@@ -60,6 +60,18 @@ usb-virtual-fingerprint, Relay.VirtualFingerprint):
   - the driver crashing every 2 s: the reader comes back, the finger
     still verifies; a second finger deleted.
 
+Smart cards (usb-ccid, smartcardservice, smartcard): QEMU's usb-ccid
+reader (TPDU level, T=0; QEMU here has no card emulation, so the slot
+stays empty: the APDU path is the host test's, on modelled cards):
+
+  - the reader plugged in: its interface driven from user mode by
+    usb-ccid, registered with the service, listed by smartcard with an
+    empty slot; powering the card on: no card; waiting for a card: no
+    change;
+  - the driver crashing every 2 s: the reader comes back;
+  - unplugged: the reader leaves the service, the ledger finds nothing
+    left.
+
     test-usb-u3-drivers.py <esp-directory> <system-disk-image>
 
 ACCEL=kvm runs it under KVM (TCG otherwise). The serial logs stay in
@@ -572,7 +584,63 @@ def run_fingerprint():
     return machine.report('fingerprint')
 
 
-sections = {'serial': run_serial, 'printing': run_printing, 'fingerprint': run_fingerprint}
+def run_smartcard():
+    machine = Machine('smartcard', '', [])
+    shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
+    machine.check('the shell runs', shell)
+    if not shell:
+        machine.stop()
+        return machine.report('smartcard')
+    text, ok = machine.run('drivers index', 'INDEX')
+    machine.check('drivers index lists usb-ccid, user mode', ok and re.search(r'usb-ccid 1\.0\.0  user mode only', text))
+    plugged = len(machine.received)
+    machine.monitor('device_add usb-ccid,bus=xhci.0,id=ccid')
+    machine.collect(6)
+    machine.check('the reader\'s interface is driven from user mode by usb-ccid',
+                  re.search(r'\[relay\] usb:[^\r\n]* is driven from user mode by usb-ccid', machine.text(plugged)))
+    listed = ''
+    for attempt in range(10):
+        listed, ok = machine.run('smartcard readers', 'READERS%d' % attempt)
+        if 'ccid0:' in listed:
+            break
+        machine.collect(2)
+    machine.check('the reader registered with the service, its slot empty',
+                  re.search(r'0  ccid0:[0-9a-f]{4}:[0-9a-f]{4}:slot0  empty  -', listed))
+    text, ok = machine.run('smartcard atr', 'ATR', 30)
+    machine.check('powering the card on: no card', not ok and 'no card in the reader' in text)
+    text, ok = machine.run('smartcard wait 2', 'WAIT', 20)
+    machine.check('waiting for a card: no change in 2 s', not ok and 'reader 0: empty' in text and 'no change' in text)
+    text, ok = machine.run('drivers inject usb-ccid crash-every=2', 'INJECT')
+    machine.check('crash-every injected into usb-ccid', ok)
+    machine.collect(7)
+    machine.run('drivers inject usb-ccid clear', 'CLEAR')
+    machine.collect(4)
+    text, ok = machine.run('drivers', 'DRIVERS')
+    machine.check('usb-ccid restarted and runs (' + relay_line(text, 'usb-ccid').strip() + ')',
+                  restarts_of(text, 'usb-ccid') >= 1 and 'running' in relay_line(text, 'usb-ccid'))
+    listed = ''
+    for attempt in range(10):
+        listed, ok = machine.run('smartcard readers', 'AGAIN%d' % attempt)
+        if 'slot0  empty' in listed:
+            break
+        machine.collect(2)
+    machine.check('the reader came back to the service', 'slot0  empty' in listed)
+    removal = len(machine.received)
+    machine.monitor('device_del ccid')
+    machine.collect(6)
+    removed = machine.text(removal)
+    machine.check('the relay is told it went', re.search(r'\[relay\] usb-ccid: usb:[^\r\n]* was removed', removed))
+    machine.check('the ledger finds nothing left of usb-ccid after its removal',
+                  re.search(r'\[ledger\] [^\r\n]*\(usb-ccid\): nothing left after its removal', removed) and
+                  'left after its removal:' not in removed)
+    text, ok = machine.run('smartcard readers', 'GONE')
+    machine.check('the reader left the service', ok and 'no smart card readers' in text)
+    machine.stop()
+    return machine.report('smartcard')
+
+
+sections = {'serial': run_serial, 'printing': run_printing, 'fingerprint': run_fingerprint,
+            'smartcard': run_smartcard}
 wanted = os.environ.get('U3_TESTS', ','.join(sections)).split(',')
 passed = True
 for name in wanted:

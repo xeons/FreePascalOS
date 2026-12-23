@@ -1,0 +1,26 @@
+# USB smart card readers (CCID, class 0Bh) in user mode, registered with
+# the smart card service (smartcardservice), which shares them among
+# programs (docs/architecture/driver-framework-user-mode-u3.md, "Smart
+# cards"). TPDU-level readers are driven in T=0 and T=1, APDU-level ones
+# given the APDUs; character-level readers are refused.
+name = "usb-ccid"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "USB CCID 1.1 (usb.org), ISO/IEC 7816-3; pcsc-lite ccid-1.6 (read for behaviour)"
+mode = ["user"]
+protocol = "1"
+host = "per-device"
+memory-limit = "16M"
+
+[[match]]
+bus = "usb"
+class = "0B/*/*"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["service"]
+
+[service]
+port = "smartcard"

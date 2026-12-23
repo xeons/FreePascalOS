@@ -637,6 +637,10 @@ DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb
 # The print service's protocol, which the USB printer driver speaks.
 DRIVER_EXTRA_UNITS_usb-printer := -Fuuserland/system/printservice
 $(USER_DRIVER_OUTPUT)/usb-printer.so: $(wildcard userland/system/printservice/Print.Protocol.pas)
+# The smart card service's messages, which the CCID reader driver
+# speaks.
+DRIVER_EXTRA_UNITS_usb-ccid := -Fuuserland/system/smartcardservice
+$(USER_DRIVER_OUTPUT)/usb-ccid.so: $(wildcard userland/system/smartcardservice/Smartcard.Messages.pas)
 # The fingerprint service's messages, which the Goodix reader's driver
 # speaks.
 DRIVER_EXTRA_UNITS_goodix-fingerprint := -Fuuserland/system/fingerprintservice
@@ -1215,6 +1219,11 @@ $(LOGGING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lconfiguration
 $(LOGGING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(LOGGING_PROGRAMS): $(LOGGING_LIBRARY) $(CONFIGURATION_LIBRARY)
+# Smart cards: the smart card service and the smartcard command share
+# its messages and client (userland/system/smartcardservice).
+SMARTCARD_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,smartcardservice smartcard)
+$(SMARTCARD_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/smartcardservice
+$(SMARTCARD_PROGRAMS): $(wildcard userland/system/smartcardservice/*.pas)
 # Fingerprints: the fingerprint service, the fingerprint command and
 # login (which verifies a user with fingers enrolled) share its messages
 # and client (userland/system/fingerprintservice).
