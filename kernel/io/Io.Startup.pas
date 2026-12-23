@@ -103,6 +103,7 @@ uses
   Drivers.UsbAudio,
   Drivers.BluetoothUsb,
   Drivers.UsbVideo,
+  Drivers.UsbIsoTestBinding,
   Wireless.Thread,
   Drivers.SimulatedRadio,
   Drivers.Genet,
@@ -318,6 +319,9 @@ begin
   RegisterUsbAudioDriver;
   RegisterUsbBluetoothDriver;
   RegisterUsbVideoDriver;
+  { A test driver's built-in half (driver.test=usb): QEMU's USB audio
+    device bound at boot as a dual-mode driver's device. }
+  RegisterUsbIsoTestDriver;
   { The drivers of the I/O system (Io.BuiltinDrivers, in that order):
     the ACPI GPIO controllers laptop touch devices' attention lines go
     through, the ACPI I2C controllers (AMD's DesignWare ones), then the

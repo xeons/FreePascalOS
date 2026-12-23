@@ -4,11 +4,13 @@
 # transfers through the bus ring on a real xHCI (make
 # usb-user-mode-camera-test). A test driver: the index takes it only with
 # driver.test=usb; QEMU's id outranks the kernel's audio driver's class
-# match.
+# match. Dual mode: its built-in half (Drivers.UsbIsoTestBinding, a
+# kernel build that does nothing) binds the device at boot to a relay
+# waiting for this package, the path a real camera takes.
 name = "usbisotest"
 version = "1.0.0"
 license = "GPL-3.0-or-later"
-mode = ["user"]
+mode = ["user", "kernel"]
 protocol = "1"
 memory-limit = "16M"
 test = true
