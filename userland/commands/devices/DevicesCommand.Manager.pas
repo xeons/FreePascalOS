@@ -127,6 +127,10 @@ begin
   try
     Lines.Add(Format('%s %s  [%s]', [StatusMark(Node.Status), Node.Name, Node.Id]));
     WriteWhyDriver(Node, Lines, '  ');
+    if AssemblyWaitText(Node) <> '' then
+      Lines.Add('  ' + AssemblyWaitText(Node));
+    if Node.Assembly.Kind = 'subfunction' then
+      Lines.Add(Format('  a function of #%d: made by its driver, stopped before it', [Node.Assembly.ParentKernelId]));
     if Length(Node.Links) > 0 then
     begin
       Lines.Add('  Links:');

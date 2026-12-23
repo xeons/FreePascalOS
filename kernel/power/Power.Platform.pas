@@ -100,6 +100,7 @@ uses
   Io.InputEvents,
   Drivers.ChromeEcCommands,
   Drivers.FrameworkEc,
+  Drivers.ChromeEcCellDrivers,
   Io.IdleWake,
   Io.LowPowerStandby,
   Io.PowerManagement,
@@ -664,6 +665,29 @@ begin
   Result := True;
 end;
 
+var
+  { The Framework controller's ACPI node (cros-ec-lpc's), for its cells. }
+  ChromeEcNode: PDeviceNode;
+
+{ cros-ec-lpc stops (its cells stopped before): nothing touches the
+  controller until it starts again. }
+function StopChromeEc(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+begin
+  ReleaseFrameworkEc;
+  Result := True;
+end;
+
+{ At boot this thread looks for the controller (StartFrameworkEc in
+  RunPlatform) and makes its cells; after a stop the cells come back
+  here. }
+function ChromeEcStarted(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+begin
+  ChromeEcNode := Node;
+  if (Node^.StopCount > 0) and RetakeFrameworkEc then
+    CreateChromeEcCells(Node);
+  Result := True;
+end;
+
 procedure SetDriverHooks;
 var
   Hooks: TAcpiCoreHooks;
@@ -680,6 +704,10 @@ begin
   Hooks.Started := @PmcStarted;
   Hooks.Changed := nil;
   SetAcpiCoreDriverHooks(AcpiDriverAmdPmc, Hooks);
+  Hooks.Stop := @StopChromeEc;
+  Hooks.Started := @ChromeEcStarted;
+  Hooks.Changed := @NoteBoundDevicesChanged;
+  SetAcpiCoreDriverHooks(AcpiDriverChromeEcLpc, Hooks);
 end;
 
 procedure RunPlatform(Context: Pointer);
@@ -695,7 +723,8 @@ begin
   RegisterNotifyHandler(@NoteNotify);
   ReadLid;
   ReadAdapters;
-  StartFrameworkEc(Devices.HasChromeEc);
+  if StartFrameworkEc(Devices.HasChromeEc) then
+    CreateChromeEcCells(ChromeEcNode);
   StartFrameworkUsbPorts;
   StartAmdPmc;
   TakeControllerLid;

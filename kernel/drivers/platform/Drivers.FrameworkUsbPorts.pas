@@ -61,6 +61,7 @@ uses
   Kernel.PriorityLevel,
   Drivers.ChromeEcCommands,
   Drivers.ChromeEcPowerDelivery,
+  Drivers.ChromeEcCells,
   Drivers.FrameworkEc,
   Io.KeyboardBacklight,
   Debug.Output;
@@ -256,6 +257,9 @@ var
   Enabled: Boolean;
 begin
   Percent := 0;
+  { Its cell's driver stopped (cros-keyboard-leds): not asked. }
+  if not EcCellIsRunning(EcCellKeyboardLeds) then
+    Exit(False);
   Result := (SendFrameworkEcCommand(EcCommandGetKeyboardBacklight, 0, nil, 0, @Answer[0], SizeOf(Answer),
     Length) = EcResultSuccess) and DecodeKeyboardBacklight(@Answer[0], Length, Level, Enabled);
   if Result then
@@ -268,6 +272,8 @@ var
   Answer: array[0..7] of Byte;
   Length: LongWord;
 begin
+  if not EcCellIsRunning(EcCellKeyboardLeds) then
+    Exit(False);
   EncodeKeyboardBacklight(Percent, @Parameters[0]);
   Result := SendFrameworkEcCommand(EcCommandSetKeyboardBacklight, 0, @Parameters[0], 1, @Answer[0],
     SizeOf(Answer), Length) = EcResultSuccess;
@@ -377,7 +383,9 @@ var
   PreviousLevel: TPriorityLevel;
   Total: LongWord;
 begin
-  if not Known then
+  { Its cell's driver stopped (cros-usbpd-charger): the last reading
+    stays, not asked again. }
+  if not Known or not EcCellIsRunning(EcCellUsbPdCharger) then
     Exit;
   Total := 0;
   for Index := 0 to PortCount - 1 do
@@ -408,7 +416,7 @@ var
 begin
   Count := 0;
   InputMilliwatts := 0;
-  if not Known then
+  if not Known or not EcCellIsRunning(EcCellUsbPdCharger) then
     Exit(False);
   PreviousLevel := AcquireSpinLock(Lock);
   Count := PortCount;

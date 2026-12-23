@@ -44,7 +44,10 @@
     amd-pmc         AMDI0005-AMDI000C, AMD0004, AMD0005 (amd/pmc):
                     Drivers.AmdPmc;
     cros-ec-lpc     GOOG0004, FRMWC004 (cros_ec_lpc.c): Power.Platform
-                    starts the Framework EC when it has one;
+                    starts the Framework EC when it has one, and its
+                    functions become sub-nodes of the node
+                    (Drivers.ChromeEcCellDrivers); stopping it stops
+                    them, then releases the controller;
     i8042           the keyboard and auxiliary port ids
                     (i8042-acpipnpio.h): the controller was probed
                     before the namespace (Io.InputDevices); the driver
@@ -187,8 +190,6 @@ const
   EcRefusal: PChar = 'the boot embedded controller is the namespace''s own supplier: AML reads and writes its region ' +
     '(batteries, thermal zones, the lid) and its queries come as GPE events; as Linux keeps its boot EC, it is ' +
     'never stopped';
-  ChromeEcRefusal: PChar = 'the Framework embedded controller is the platform thread''s for the whole boot (its memory ' +
-    'map, fans, charge limit and USB ports); it has no stop yet';
   RtcRefusal: PChar = 'the kernel reads and sets the wall clock and its alarms in the CMOS clock itself (Hal); this ' +
     'node only names it';
   HpetRefusal: PChar = 'the HPET is the kernel''s clock source and event timer, set up from the HPET table before any ' +
@@ -358,7 +359,6 @@ begin
     DeviceServiceBuses, @StartCoreDevice);
   case Driver of
     AcpiDriverEc: Description^.StopRefusal := EcRefusal;
-    AcpiDriverChromeEcLpc: Description^.StopRefusal := ChromeEcRefusal;
     AcpiDriverRtcCmos: Description^.StopRefusal := RtcRefusal;
     AcpiDriverHpet: Description^.StopRefusal := HpetRefusal;
     AcpiDriverPciLink: Description^.StopRefusal := PciLinkRefusal;

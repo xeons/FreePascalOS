@@ -45,6 +45,13 @@ procedure WriteWhyDriver(Node: TDeviceNode; Lines: TStrings; const Indent: strin
 { Its suppliers and consumers. }
 procedure WriteLinks(Node: TDeviceNode; Lines: TStrings; const Indent: string);
 procedure WriteHistory(Node: TDeviceNode; Lines: TStrings; const Indent: string);
+{ A sub-node's function and parent, a composite's parts and what it
+  waits for, the sub-nodes a node's driver made and the composites it
+  is a part of; nothing for a node that is none of these. }
+procedure WriteAssembly(Tree: TDeviceTree; Node: TDeviceNode; Lines: TStrings; const Indent: string);
+{ "waits for its parts: display (no node yet)", '' when it waits for
+  none. }
+function AssemblyWaitText(Node: TDeviceNode): string;
 { What its driver holds (the resource ledger): by kind, then each thing
   (root), and what checking found. }
 procedure WriteLedger(Node: TDeviceNode; Lines: TStrings; const Indent: string);
@@ -67,7 +74,11 @@ uses
 function StatusShortText(Node: TDeviceNode): string;
 begin
   case Node.Status of
-    StatusWaiting: Result := 'waiting';
+    StatusWaiting:
+      if AssemblyWaitText(Node) <> '' then
+        Result := AssemblyWaitText(Node)
+      else
+        Result := 'waiting';
     StatusFailed: Result := 'failed';
     StatusDisabled: Result := 'disabled';
     StatusNoDriver: Result := 'no driver';
@@ -177,6 +188,85 @@ begin
       Text := Text + ' (' + Node.History[Index].StatusCode + ')';
     Lines.Add(Text);
   end;
+end;
+
+function PartStateText(constref Part: TDeviceAssemblyPart): string;
+begin
+  if not Part.Present then
+    Result := 'no node yet'
+  else if Part.Started then
+    Result := 'started'
+  else
+    Result := 'not started';
+end;
+
+function AssemblyWaitText(Node: TDeviceNode): string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  if not Node.Assembly.Known or (Node.Assembly.Kind <> 'composite') then
+    Exit;
+  for Index := 0 to High(Node.Assembly.Parts) do
+    if Node.Assembly.Parts[Index].Required and not Node.Assembly.Parts[Index].Started then
+    begin
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + Node.Assembly.Parts[Index].Role + ' (' + PartStateText(Node.Assembly.Parts[Index]) + ')';
+    end;
+  if Result <> '' then
+    Result := 'waits for its parts: ' + Result;
+end;
+
+function KernelNodeName(Tree: TDeviceTree; KernelId: QWord): string;
+var
+  Other: TDeviceNode;
+begin
+  Other := nil;
+  if Tree <> nil then
+    Other := Tree.FindKernelNode(KernelId);
+  if Other <> nil then
+    Result := Format('%s [%s] #%d', [Other.Name, Other.Id, KernelId])
+  else
+    Result := Format('#%d', [KernelId]);
+end;
+
+procedure WriteAssembly(Tree: TDeviceTree; Node: TDeviceNode; Lines: TStrings; const Indent: string);
+var
+  Index: Integer;
+  Part: TDeviceAssemblyPart;
+  Text: string;
+begin
+  if not Node.Assembly.Known then
+    Exit;
+  if Node.Assembly.Kind = 'subfunction' then
+    Lines.Add(Format('%sfunction %s, made by the driver of %s', [Indent, Node.Assembly.FunctionName,
+      KernelNodeName(Tree, Node.Assembly.ParentKernelId)]))
+  else if Node.Assembly.Kind = 'composite' then
+  begin
+    Lines.Add(Format('%scomposite %s: starts when all its parts run', [Indent, Node.Assembly.FunctionName]));
+    for Index := 0 to High(Node.Assembly.Parts) do
+    begin
+      Part := Node.Assembly.Parts[Index];
+      Text := Format('%s  part %-10s ', [Indent, Part.Role]);
+      if Part.Present then
+        Text := Text + KernelNodeName(Tree, Part.KernelId) + ', ' + PartStateText(Part)
+      else
+        Text := Text + PartStateText(Part);
+      if Part.Text <> '' then
+        Text := Text + ' (' + Part.Text + ')';
+      if not Part.Required then
+        Text := Text + ', optional';
+      Lines.Add(Text);
+    end;
+    if AssemblyWaitText(Node) <> '' then
+      Lines.Add(Indent + AssemblyWaitText(Node));
+  end;
+  if Node.Assembly.SubFunctionCount > 0 then
+    Lines.Add(Format('%s%d sub-node(s) made by its driver (stopped before it, made again when it starts)',
+      [Indent, Node.Assembly.SubFunctionCount]));
+  if Node.Assembly.CompositeCount > 0 then
+    Lines.Add(Format('%sa part of %d composite(s) (they stop before it)', [Indent, Node.Assembly.CompositeCount]));
 end;
 
 function LedgerBytesText(Bytes: QWord): string;

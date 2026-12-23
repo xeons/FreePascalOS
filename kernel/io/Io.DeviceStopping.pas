@@ -91,6 +91,12 @@ function RunDeviceAction(var Action: TAbiDeviceAction; Administrator: Boolean): 
   ends its tunnels from its domain thread) and else leaves the drivers
   as they are, their registers reading all ones. Passive level. }
 function StopNodesGoingAway(Node: PDeviceNode): LongWord;
+{ A part of the composite Node went while Node ran
+  (Io.DeviceComposites' thread): Node and what depends on it stop and
+  are left to start again (Node waits for its part; what its class
+  devices held fails when no driver takes them back). Returns the leaks
+  found. Passive level. }
+function StopNodesForLostPart(Node: PDeviceNode): LongWord;
 
 implementation
 
@@ -117,6 +123,7 @@ uses
   Io.NetworkAdapters,
   Io.InputClassHolds,
   Io.DeviceStopPlanning,
+  Io.SubFunctions,
   Debug.Output;
 
 const
@@ -512,6 +519,8 @@ begin
     FailStop(Node, DeviceStatusStopTimedOut, 'its driver''s removal did not return in time', Action);
     Exit;
   end;
+  { Its sub-nodes (stopped first) lose the interface it handed down. }
+  DetachSubFunctionNodes(Node);
   UnregisterPowerHandlersOf(Owner);
   { The check after removal, at once: anything left is a leak. }
   MarkLedgerOwnerRemoved(Owner);
@@ -851,6 +860,44 @@ begin
     end;
     Result := Action^.Leaks;
   end;
+  ReleaseMutex(ActionLock);
+  FreeKernelMemory(Action);
+end;
+
+function StopNodesForLostPart(Node: PDeviceNode): LongWord;
+var
+  Action: PAbiDeviceAction;
+  Previous: TLedgerOwner;
+begin
+  Result := 0;
+  if (Node = nil) or (Node^.State <> DeviceStateStarted) then
+    Exit;
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  Action := PAbiDeviceAction(AllocateZeroedKernelMemory(SizeOf(TAbiDeviceAction)));
+  if (Action <> nil) and (Plan = nil) then
+    Plan := PActionPlan(AllocateZeroedKernelMemory(SizeOf(TActionPlan)));
+  LeaveLedgerOwner(Previous);
+  if (Action = nil) or (Plan = nil) then
+  begin
+    if Action <> nil then
+      FreeKernelMemory(Action);
+    Exit;
+  end;
+  AcquireMutex(ActionLock);
+  BuildPlan(Node);
+  if PlanHasStarted then
+  begin
+    SayNode(Node, 'a part of it went: it and what depends on it stop');
+    Action^.Action := DeviceActionRestart;
+    if StopPlan(Action^) then
+      { Bound again once the part is back: the target waits for it, what
+        depends on it for the target. }
+      StartPlan(True, nil)
+    else
+      StartPlan(False, nil);
+    SettlePlan;
+  end;
+  Result := Action^.Leaks;
   ReleaseMutex(ActionLock);
   FreeKernelMemory(Action);
 end;

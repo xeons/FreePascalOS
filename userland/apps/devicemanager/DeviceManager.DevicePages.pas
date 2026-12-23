@@ -115,7 +115,7 @@ begin
     DescribeHardwareErrorRecord(Records[Index], Lines, '  ');
 end;
 
-procedure AddOverview(Node: TDeviceNode; Lines: TStrings);
+procedure AddOverview(Node: TDeviceNode; Tree: TDeviceTree; Lines: TStrings);
 var
   Index: Integer;
   Parts: Integer;
@@ -149,6 +149,18 @@ begin
   begin
     Lines.Add('Not connected: last seen ' + MillisecondsText(Node.StateTime) + ' after start.');
     Lines.Add('  Kept as a record of this boot; devices of earlier boots come with the driver service.');
+  end;
+  if Node.Assembly.Known and ((Node.Assembly.Kind <> '') or (Node.Assembly.SubFunctionCount > 0) or
+     (Node.Assembly.CompositeCount > 0)) then
+  begin
+    Lines.Add('');
+    if Node.Assembly.Kind = 'composite' then
+      Lines.Add('Composite (made of the parts below):')
+    else if Node.Assembly.Kind = 'subfunction' then
+      Lines.Add('Function of another device (a sub-node):')
+    else
+      Lines.Add('Assembly:');
+    WriteAssembly(Tree, Node, Lines, '  ');
   end;
   if Length(Node.Links) > 0 then
   begin
@@ -330,7 +342,7 @@ begin
   Lines := TStringList.Create;
   try
     case Page of
-      PageOverview: AddOverview(Node, Lines);
+      PageOverview: AddOverview(Node, Tree, Lines);
       PageIdentifiers: AddIdentifiers(Node, Lines);
       PageResources: AddResources(Node, Rates, Lines);
       PageDriver: AddDriver(Node, Lines);

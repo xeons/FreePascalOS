@@ -59,6 +59,26 @@ const
 
 procedure InitializeDeviceManager;
 
+type
+  { What the frameworks above nodes (Io.SubFunctions,
+    Io.DeviceComposites) add to binding; each optional. }
+  TDeviceManagerHooks = record
+    { Node must not start yet though its driver and suppliers would let
+      it (a composite missing a part). }
+    IsHeld: function(Node: PDeviceNode): Boolean;
+    { Before each round of binding (the bind lock held): composites'
+      parts found among the nodes made since. }
+    BeforeBinding: procedure;
+    { Node's driver started it (the bind lock held). }
+    AfterStart: TNodeRoutine;
+    { Node is removed (its state is DeviceStateRemoved already). }
+    NodeRemoved: TNodeRoutine;
+    { Node's started driver failed (MarkDeviceNodeFailed). }
+    NodeFailed: TNodeRoutine;
+  end;
+
+procedure RegisterDeviceManagerHooks(constref Hooks: TDeviceManagerHooks);
+
 procedure RegisterDeviceDriver(Driver: PDriverDescription);
 { Fills Driver in as a driver of Bus (the optional routines nil) and
   registers it. }
@@ -87,6 +107,9 @@ procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);
   FirmwarePath) supplies Consumer. A link that would close a cycle is
   kept with DeviceLinkDroppedCycle and not waited on (logged once). }
 procedure AddDeviceLink(Consumer, Supplier: PDeviceNode; Kind, Flags: LongWord; FirmwarePath: PChar);
+{ The link of Kind from Consumer to Supplier goes (a composite's part
+  played by another node now). }
+procedure RemoveDeviceLink(Consumer, Supplier: PDeviceNode; Kind: LongWord);
 { Consumer's driver uses Supplier now through a link of Kind (a GPIO
   line connected), or no longer: DeviceLinkInUse set or cleared, so a
   stop of Supplier stops Consumer first (Io.DeviceStopPlanning). A link
@@ -176,6 +199,7 @@ uses
   Io.UsbMatching,
   Io.AcpiMatching,
   Io.DeviceTreeMatching,
+  Io.SubFunctionMatching,
   Kernel.Mutex,
   Kernel.Options,
   Debug.Output,
@@ -187,6 +211,7 @@ uses
 
 const
   DisableListLength = 256;
+  MaximumHookSets = 4;
 
 type
   TStartPlan = record
@@ -209,6 +234,58 @@ var
   DisableList: array[0..DisableListLength - 1] of Char;
   { The bind loop's working memory (the bind lock held). }
   Plan: PStartPlan;
+  HookSets: array[0..MaximumHookSets - 1] of TDeviceManagerHooks;
+  HookSetCount: LongInt;
+
+procedure RegisterDeviceManagerHooks(constref Hooks: TDeviceManagerHooks);
+begin
+  if HookSetCount >= MaximumHookSets then
+    Exit;
+  HookSets[HookSetCount] := Hooks;
+  Inc(HookSetCount);
+end;
+
+function NodeIsHeldByHooks(Node: PDeviceNode): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to HookSetCount - 1 do
+    if Assigned(HookSets[Index].IsHeld) and HookSets[Index].IsHeld(Node) then
+      Exit(True);
+  Result := False;
+end;
+
+procedure RunBeforeBindingHooks;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to HookSetCount - 1 do
+    if Assigned(HookSets[Index].BeforeBinding) then
+      HookSets[Index].BeforeBinding();
+end;
+
+const
+  HookAfterStart = 0;
+  HookNodeRemoved = 1;
+  HookNodeFailed = 2;
+
+procedure RunNodeHooks(Node: PDeviceNode; Which: LongInt);
+var
+  Index: LongInt;
+  Routine: TNodeRoutine;
+begin
+  for Index := 0 to HookSetCount - 1 do
+  begin
+    case Which of
+      HookAfterStart: Routine := HookSets[Index].AfterStart;
+      HookNodeRemoved: Routine := HookSets[Index].NodeRemoved;
+    else
+      Routine := HookSets[Index].NodeFailed;
+    end;
+    if Assigned(Routine) then
+      Routine(Node);
+  end;
+end;
 
 procedure InitializeDeviceManager;
 begin
@@ -355,6 +432,8 @@ begin
      (((Driver^.Flags and DriverFlagUsbDevice) <> 0) <> Node^.Usb.IsInterface) then
     { A device driver binds devices, an interface driver interfaces. }
     Result := FirstUsbMatch(Driver^.Matches, Node^.Usb)
+  else if (Node^.Bus = DeviceBusSubFunction) or (Node^.Bus = DeviceBusComposite) then
+    Result := BestSubFunctionMatch(Driver^.Matches, Node^.Bus, Node^.SubFunction)
   else if (Node^.Bus = DeviceBusAcpi) or (Node^.Bus = DeviceBusI2c) then
   begin
     { The rank is the id's that matched (the _HID, a _CID, ...). }
@@ -461,6 +540,8 @@ begin
   { What its driver still holds is a leak (looked for once things have
     settled: Io.ResourceLedger). }
   ScheduleRemovalCheck(LongWord(Node^.Id));
+  { Its sub-nodes go with it; composites lose a part. }
+  RunNodeHooks(Node, HookNodeRemoved);
 end;
 
 procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);
@@ -472,6 +553,7 @@ begin
     Dec(Node^.Driver^.BoundCount);
   SetDeviceNodeState(Node, DeviceStateFailed, DeviceStatusStartFailedDriver, Reason, DeviceEventStartFailed);
   ReleaseMutex(BindLock);
+  RunNodeHooks(Node, HookNodeFailed);
 end;
 
 { --- Links ------------------------------------------------------------------ }
@@ -540,6 +622,31 @@ begin
   UnlockDeviceTree;
   if Dropped then
     SayDroppedCycle(Consumer, Supplier);
+end;
+
+procedure RemoveDeviceLink(Consumer, Supplier: PDeviceNode; Kind: LongWord);
+var
+  Index: LongInt;
+  Kept: LongInt;
+begin
+  if (Consumer = nil) or (Supplier = nil) then
+    Exit;
+  LockDeviceTree;
+  Kept := 0;
+  for Index := 0 to Consumer^.LinkCount - 1 do
+  begin
+    if (Consumer^.Links[Index].Supplier = Supplier) and (Consumer^.Links[Index].Kind = Kind) then
+      Continue;
+    if Kept <> Index then
+      Consumer^.Links[Kept] := Consumer^.Links[Index];
+    Inc(Kept);
+  end;
+  if Kept <> Consumer^.LinkCount then
+  begin
+    Consumer^.LinkCount := Kept;
+    NoteDeviceTreeChange;
+  end;
+  UnlockDeviceTree;
 end;
 
 procedure MoveDeviceLinksToNode(Old, New: PDeviceNode);
@@ -625,7 +732,7 @@ end;
 function NodeMayBeStarted(Node: PDeviceNode): Boolean;
 begin
   Result := ((Node^.State = DeviceStateFound) or (Node^.State = DeviceStateWaiting)) and (Node^.HeldStatus = 0) and
-    (ChosenIndex(Node) >= 0);
+    (ChosenIndex(Node) >= 0) and not NodeIsHeldByHooks(Node);
 end;
 
 procedure AddSupplier(Supplier: PDeviceNode; Optional, Weak: Boolean);
@@ -866,6 +973,7 @@ begin
         Inc(Driver^.BoundCount);
         UnlockDeviceTree;
         SetDeviceNodeState(Node, DeviceStateStarted, DeviceStatusNone, nil, DeviceEventDriverBound);
+        RunNodeHooks(Node, HookAfterStart);
       end;
     DeviceStartDeclined:
       begin
@@ -909,6 +1017,7 @@ begin
   if Plan = nil then
     Exit;
   repeat
+    RunBeforeBindingHooks;
     BuildPlan;
     Next := PickNextStart(@Plan^.Items[0], Plan^.Count, @Plan^.Suppliers[0]);
     if Next < 0 then
@@ -1213,7 +1322,10 @@ begin
     Status := RunDriverStart(Node, Driver);
     Result := Status = DeviceStartOk;
     if Result then
-      SetDeviceNodeState(Node, DeviceStateStarted, DeviceStatusNone, nil, DeviceEventDriverBound)
+    begin
+      SetDeviceNodeState(Node, DeviceStateStarted, DeviceStatusNone, nil, DeviceEventDriverBound);
+      RunNodeHooks(Node, HookAfterStart);
+    end
     else
     begin
       if Node^.PendingReason[0] = #0 then

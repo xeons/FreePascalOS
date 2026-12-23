@@ -17,15 +17,17 @@
 }
 
 {
-  HD Audio codecs: talking to them, and finding paths through them.
+  Paths through one HD Audio codec.
 
-  Commands go through the controller's immediate command interface, one
-  verb at a time, polled. A codec's audio function group holds widgets
-  wired together by connection lists. An output path runs from an audio
-  output converter to an output pin; an input path from an input pin to
-  an audio input converter; either may pass through one mixer or
-  selector on the way. SetUpOutputPath and SetUpInputPath look for one,
-  power it up, enable the pin and unmute the way through.
+  A codec's audio function group holds widgets wired together by
+  connection lists. An output path runs from an audio output converter
+  to an output pin; an input path from an input pin to an audio input
+  converter; either may pass through one mixer or selector on the way.
+  FindOutputPath and FindInputPath look for one, power it up, enable the
+  pin and unmute the way through. A pin's configuration may be
+  overridden (a machine's fix-ups, Drivers.HdAudio.Fixups, as Linux's
+  pin configuration quirks do). Through a THdAudioCodecAccess: plain
+  Pascal, played by the host tests.
 }
 unit Drivers.HdAudio.Codecs;
 
@@ -34,26 +36,29 @@ unit Drivers.HdAudio.Codecs;
 
 interface
 
-const
-  RegisterCapabilities = $00;
-  RegisterGlobalControl = $08;
-  RegisterStateChange = $0E;
-  RegisterInterruptControl = $20;
-  RegisterInterruptStatus = $24;
+uses
+  Drivers.HdAudio.Verbs;
 
-  VerbSetFormat = $2;
-  VerbSetAmplifier = $3;
-  AmplifierOutput = $8000;
-  AmplifierInput = $4000;
-  AmplifierBothSides = $3000;
-  AmplifierMute = $80;
-  RateBit48000 = $40;
+const
+  MaximumPinOverrides = 8;
+  { Configuration default, port connectivity: nothing attached. }
+  PortNotConnected = 1;
 
 type
+  { A machine's pin configurations, used instead of the codec's. }
+  TPinOverride = record
+    Pin: LongWord;
+    Configuration: LongWord;
+  end;
+  TPinOverrides = record
+    Count: LongInt;
+    Items: array[0..MaximumPinOverrides - 1] of TPinOverride;
+  end;
+  PPinOverrides = ^TPinOverrides;
+
   { A way through a codec: the converter, the pin, and the mixer or
     selector between them (0 if none). }
   TCodecPath = record
-    Codec: LongWord;
     Converter: LongWord;
     Pin: LongWord;
     Between: LongWord;
@@ -68,186 +73,53 @@ type
     SupportedRates: LongWord;
   end;
 
-function Read8(Base: PByte; Offset: LongWord): Byte;
-procedure Write8(Base: PByte; Offset: LongWord; Value: Byte);
-function Read16(Base: PByte; Offset: LongWord): Word;
-procedure Write16(Base: PByte; Offset: LongWord; Value: Word);
-function Read32(Base: PByte; Offset: LongWord): LongWord;
-procedure Write32(Base: PByte; Offset: LongWord; Value: LongWord);
-
-{ A four bit verb with a sixteen bit payload to Node of Codec. }
-function ShortVerb(Registers: PByte; Codec, Node, VerbId, Payload: LongWord): LongWord;
-{ Looks through every codec present for an output path, or an input
-  path, and sets it up with stream tag Tag. }
-function FindOutputPath(Registers: PByte; Tag: LongWord; out Path: TCodecPath): Boolean;
-function FindInputPath(Registers: PByte; Tag: LongWord; out Path: TCodecPath): Boolean;
+{ The configuration of Pin, the override's if there is one. }
+function EffectivePinConfiguration(constref Access: THdAudioCodecAccess; Pin: LongWord;
+  Overrides: PPinOverrides): LongWord;
+{ Looks through the codec's audio function group for an output path,
+  or an input path, and sets it up with stream tag Tag. }
+function FindOutputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
+function FindInputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
+{ The converter's format and stream tag again (after a stream changed
+  or the codec was reset). }
+procedure SetConverterStream(constref Access: THdAudioCodecAccess; constref Path: TCodecPath; Tag: LongWord);
 
 implementation
 
 uses
-  Runtime.Memory,
-  Runtime.Atomic,
-  Kernel.Arch.Cpu,
-  Kernel.Clock;
+  Runtime.Memory;
 
 const
-  RegisterCommandOut = $60;
-  RegisterCommandIn = $64;
-  RegisterCommandStatus = $68;
-  CommandBusy = 1;
-  CommandResultValid = 2;
-  CommandTimeoutMilliseconds = 100;
-
-  VerbGetParameter = $F00;
-  VerbGetConnectionList = $F02;
-  VerbGetConfiguration = $F1C;
-  VerbSetConnectionSelect = $701;
-  VerbSetPowerState = $705;
-  VerbSetStream = $706;
-  VerbSetPinControl = $707;
-  VerbSetExternalAmplifier = $70C;
-
-  ParameterNodeCount = $04;
-  ParameterFunctionType = $05;
-  ParameterWidgetCapabilities = $09;
-  ParameterPcmRates = $0A;
-  ParameterPinCapabilities = $0C;
-  ParameterInputAmplifier = $0D;
-  ParameterConnectionListLength = $0E;
-  ParameterOutputAmplifier = $12;
-
-  FunctionTypeAudio = 1;
-  WidgetTypeOutput = 0;
-  WidgetTypeInput = 1;
-  WidgetTypeMixer = 2;
-  WidgetTypeSelector = 3;
-  WidgetTypePin = 4;
-  PinCanOutput = $10;
-  PinCanInput = $20;
-  PinControlOutput = $40;
-  PinControlInput = $20;
-  { Configuration default, port connectivity: nothing attached. }
-  PortNotConnected = 1;
   MaximumGain = $7F;
-  { A node number is eight bits in a verb. }
-  MaximumNodeId = $FF;
 
 type
   TPathKind = (PathOutput, PathInput);
 
-{ --- Registers ----------------------------------------------------------------- }
-
-function Read8(Base: PByte; Offset: LongWord): Byte;
-begin
-  Result := PByte(Base + Offset)^;
-  FullMemoryBarrier;
-end;
-
-procedure Write8(Base: PByte; Offset: LongWord; Value: Byte);
-begin
-  FullMemoryBarrier;
-  PByte(Base + Offset)^ := Value;
-end;
-
-function Read16(Base: PByte; Offset: LongWord): Word;
-begin
-  Result := PWord(Base + Offset)^;
-  FullMemoryBarrier;
-end;
-
-procedure Write16(Base: PByte; Offset: LongWord; Value: Word);
-begin
-  FullMemoryBarrier;
-  PWord(Base + Offset)^ := Value;
-end;
-
-function Read32(Base: PByte; Offset: LongWord): LongWord;
-begin
-  Result := PLongWord(Base + Offset)^;
-  FullMemoryBarrier;
-end;
-
-procedure Write32(Base: PByte; Offset: LongWord; Value: LongWord);
-begin
-  FullMemoryBarrier;
-  PLongWord(Base + Offset)^ := Value;
-end;
-
-function WaitFor16(Base: PByte; Offset: LongWord; Mask, Expected: Word): Boolean;
+function EffectivePinConfiguration(constref Access: THdAudioCodecAccess; Pin: LongWord;
+  Overrides: PPinOverrides): LongWord;
 var
-  Deadline: QWord;
+  Index: LongInt;
 begin
-  Deadline := ClockTickCount + MillisecondsToTicks(CommandTimeoutMilliseconds);
-  while (Read16(Base, Offset) and Mask) <> Expected do
-  begin
-    if ClockTickCount > Deadline then
-      Exit(False);
-    CpuRelax;
-  end;
-  Result := True;
+  if Overrides <> nil then
+    for Index := 0 to Overrides^.Count - 1 do
+      if Overrides^.Items[Index].Pin = Pin then
+        Exit(Overrides^.Items[Index].Configuration);
+  Result := PinConfiguration(Access, Pin);
 end;
 
-{ --- Verbs ------------------------------------------------------------------------ }
-
-{ Sends a command (codec, node, verb and payload) and returns the
-  codec's response. }
-function SendCommand(Registers: PByte; Command: LongWord; out Response: LongWord): Boolean;
+function PinIsConnected(constref Access: THdAudioCodecAccess; Pin: LongWord; Overrides: PPinOverrides): Boolean;
 begin
-  Response := 0;
-  if not WaitFor16(Registers, RegisterCommandStatus, CommandBusy, 0) then
-    Exit(False);
-  Write16(Registers, RegisterCommandStatus, CommandResultValid);
-  Write32(Registers, RegisterCommandOut, Command);
-  Write16(Registers, RegisterCommandStatus, CommandBusy);
-  Result := WaitFor16(Registers, RegisterCommandStatus, CommandBusy or CommandResultValid, CommandResultValid);
-  if Result then
-    Response := Read32(Registers, RegisterCommandIn);
+  Result := (EffectivePinConfiguration(Access, Pin, Overrides) shr 30) <> PortNotConnected;
 end;
-
-{ A twelve bit verb with an eight bit payload. }
-function Verb(Registers: PByte; Codec, Node, VerbId, Payload: LongWord): LongWord;
-begin
-  SendCommand(Registers, (Codec shl 28) or (Node shl 20) or (VerbId shl 8) or (Payload and $FF), Result);
-end;
-
-function ShortVerb(Registers: PByte; Codec, Node, VerbId, Payload: LongWord): LongWord;
-begin
-  SendCommand(Registers, (Codec shl 28) or (Node shl 20) or (VerbId shl 16) or (Payload and $FFFF), Result);
-end;
-
-function Parameter(Registers: PByte; Codec, Node, Which: LongWord): LongWord;
-begin
-  Result := Verb(Registers, Codec, Node, VerbGetParameter, Which);
-end;
-
-function WidgetType(Registers: PByte; Codec, Node: LongWord): LongWord;
-begin
-  Result := (Parameter(Registers, Codec, Node, ParameterWidgetCapabilities) shr 20) and $F;
-end;
-
-function ConnectionCount(Registers: PByte; Codec, Node: LongWord): LongWord;
-begin
-  Result := Parameter(Registers, Codec, Node, ParameterConnectionListLength) and $7F;
-end;
-
-{ Entry Index of Node's connection list (short form), 0 if none. }
-function Connection(Registers: PByte; Codec, Node, Index: LongWord): LongWord;
-var
-  Length: LongWord;
-begin
-  Length := Parameter(Registers, Codec, Node, ParameterConnectionListLength);
-  if ((Length and $80) <> 0) or (Index >= (Length and $7F)) then
-    Exit(0);
-  Result := (Verb(Registers, Codec, Node, VerbGetConnectionList, Index and not 3) shr ((Index and 3) * 8)) and $FF;
-end;
-
-{ --- Paths ------------------------------------------------------------------------- }
 
 { The connection of From that is a widget of type Wanted (and, for a
-  pin, one that can take the path's direction), its index in From's
-  list returned too; 0 if none. }
-function ConnectedWidget(Registers: PByte; Codec, From, Wanted: LongWord; Kind: TPathKind;
-  out Index: LongWord): LongWord;
+  pin, one that can take the path's direction and has something
+  attached: an input converter's list often starts with pins its board
+  left unconnected), its index in From's list returned too; 0 if none. }
+function ConnectedWidget(constref Access: THdAudioCodecAccess; From, Wanted: LongWord; Kind: TPathKind;
+  Overrides: PPinOverrides; out Index: LongWord): LongWord;
 var
   Position: LongWord;
   Candidate: LongWord;
@@ -259,12 +131,12 @@ begin
   else
     PinWanted := PinCanInput;
   Position := 0;
-  while Position < ConnectionCount(Registers, Codec, From) do
+  while Position < ConnectionCount(Access, From) do
   begin
-    Candidate := Connection(Registers, Codec, From, Position);
-    if (Candidate <> 0) and (WidgetType(Registers, Codec, Candidate) = Wanted) and
-       ((Wanted <> WidgetTypePin) or
-        ((Parameter(Registers, Codec, Candidate, ParameterPinCapabilities) and PinWanted) <> 0)) then
+    Candidate := Connection(Access, From, Position);
+    if (Candidate <> 0) and (WidgetType(Access, Candidate) = Wanted) and
+       ((Wanted <> WidgetTypePin) or (((PinCapabilities(Access, Candidate) and PinWanted) <> 0) and
+       PinIsConnected(Access, Candidate, Overrides))) then
     begin
       Index := Position;
       Exit(Candidate);
@@ -279,7 +151,7 @@ end;
   converter and the end a pin. Directly, or through one mixer or
   selector (Middle, with the index of the end in its list). Index is
   the position in Node's list of what comes next. }
-function FollowPath(Registers: PByte; Codec, Node: LongWord; Kind: TPathKind;
+function FollowPath(constref Access: THdAudioCodecAccess; Node: LongWord; Kind: TPathKind; Overrides: PPinOverrides;
   out Index, Middle, Inner: LongWord): LongWord;
 var
   EndType: LongWord;
@@ -291,16 +163,16 @@ begin
     EndType := WidgetTypePin;
   Middle := 0;
   Inner := 0;
-  Result := ConnectedWidget(Registers, Codec, Node, EndType, Kind, Index);
+  Result := ConnectedWidget(Access, Node, EndType, Kind, Overrides, Index);
   if Result <> 0 then
     Exit;
   Position := 0;
-  while Position < ConnectionCount(Registers, Codec, Node) do
+  while Position < ConnectionCount(Access, Node) do
   begin
-    Middle := Connection(Registers, Codec, Node, Position);
-    if (Middle <> 0) and (WidgetType(Registers, Codec, Middle) in [WidgetTypeMixer, WidgetTypeSelector]) then
+    Middle := Connection(Access, Node, Position);
+    if (Middle <> 0) and (WidgetType(Access, Middle) in [WidgetTypeMixer, WidgetTypeSelector]) then
     begin
-      Result := ConnectedWidget(Registers, Codec, Middle, EndType, Kind, Inner);
+      Result := ConnectedWidget(Access, Middle, EndType, Kind, Overrides, Inner);
       if Result <> 0 then
       begin
         Index := Position;
@@ -313,18 +185,11 @@ begin
   Result := 0;
 end;
 
-function PinIsConnected(Registers: PByte; Codec, Pin: LongWord): Boolean;
+procedure PowerUp(constref Access: THdAudioCodecAccess; Node: LongWord);
 begin
-  Result := (Verb(Registers, Codec, Pin, VerbGetConfiguration, 0) shr 30) <> PortNotConnected;
+  CodecVerb(Access, Node, VerbSetPowerState, 0);
 end;
 
-procedure PowerUp(Registers: PByte; Codec, Node: LongWord);
-begin
-  Verb(Registers, Codec, Node, VerbSetPowerState, 0);
-end;
-
-{ Sets up a path found in Group: unmuted all the way, the converter on
-  stream Tag. }
 { Amplifier capabilities: offset (the 0 dB step) in bits 0-6, the
   number of steps less one in 8-14, the step size in quarter decibels
   less one in 16-22. }
@@ -335,70 +200,66 @@ begin
   Path.AmplifierStepMillibels := (((Capabilities shr 16) and $7F) + 1) * 25;
 end;
 
-procedure EnablePath(Registers: PByte; Group: LongWord; Kind: TPathKind; Tag: LongWord; Index, Inner: LongWord;
-  var Path: TCodecPath);
-var
-  Codec: LongWord;
-  Capabilities: LongWord;
+procedure SetConverterStream(constref Access: THdAudioCodecAccess; constref Path: TCodecPath; Tag: LongWord);
 begin
-  Codec := Path.Codec;
-  PowerUp(Registers, Codec, Path.Pin);
-  PowerUp(Registers, Codec, Path.Converter);
+  CodecVerb(Access, Path.Converter, VerbSetStream, Tag shl 4);
+  CodecShortVerb(Access, Path.Converter, VerbSetFormat, FormatStereo16Bit48000);
+end;
+
+{ Sets up a path found in Group: unmuted all the way, the converter on
+  stream Tag. }
+procedure EnablePath(constref Access: THdAudioCodecAccess; Group: LongWord; Kind: TPathKind; Tag: LongWord;
+  Overrides: PPinOverrides; Index, Inner: LongWord; var Path: TCodecPath);
+var
+  Capabilities: LongWord;
+  Control: LongWord;
+begin
+  PowerUp(Access, Path.Pin);
+  PowerUp(Access, Path.Converter);
   if Kind = PathOutput then
   begin
-    Verb(Registers, Codec, Path.Pin, VerbSetConnectionSelect, Index);
-    Verb(Registers, Codec, Path.Pin, VerbSetPinControl, PinControlOutput);
-    Verb(Registers, Codec, Path.Pin, VerbSetExternalAmplifier, 2);
-    ShortVerb(Registers, Codec, Path.Pin, VerbSetAmplifier, AmplifierOutput or AmplifierBothSides or MaximumGain);
-    Capabilities := Parameter(Registers, Codec, Path.Converter, ParameterOutputAmplifier);
+    CodecVerb(Access, Path.Pin, VerbSetConnectionSelect, Index);
+    Control := PinControlOutput;
+    { A headphone jack gets the headphone amplifier (Linux sets HP_EN on
+      headphone pins that can drive them). }
+    if (((EffectivePinConfiguration(Access, Path.Pin, Overrides) shr 20) and $F) = 2) and
+       ((PinCapabilities(Access, Path.Pin) and PinCanDriveHeadphones) <> 0) then
+      Control := Control or PinControlHeadphone;
+    CodecVerb(Access, Path.Pin, VerbSetPinControl, Control);
+    CodecVerb(Access, Path.Pin, VerbSetExternalAmplifier, 2);
+    CodecShortVerb(Access, Path.Pin, VerbSetAmplifier, AmplifierOutput or AmplifierBothSides or MaximumGain);
+    Capabilities := CodecParameter(Access, Path.Converter, ParameterOutputAmplifier);
     if Capabilities = 0 then
-      Capabilities := Parameter(Registers, Codec, Group, ParameterOutputAmplifier);
+      Capabilities := CodecParameter(Access, Group, ParameterOutputAmplifier);
     ReadAmplifier(Path, Capabilities);
   end
   else
   begin
-    Verb(Registers, Codec, Path.Converter, VerbSetConnectionSelect, Index);
+    CodecVerb(Access, Path.Converter, VerbSetConnectionSelect, Index);
     Path.ConnectionIndex := Index;
-    Verb(Registers, Codec, Path.Pin, VerbSetPinControl, PinControlInput);
-    ShortVerb(Registers, Codec, Path.Pin, VerbSetAmplifier, AmplifierInput or AmplifierBothSides or MaximumGain);
-    Capabilities := Parameter(Registers, Codec, Path.Converter, ParameterInputAmplifier);
+    CodecVerb(Access, Path.Pin, VerbSetPinControl, PinControlInput);
+    CodecShortVerb(Access, Path.Pin, VerbSetAmplifier, AmplifierInput or AmplifierBothSides or MaximumGain);
+    Capabilities := CodecParameter(Access, Path.Converter, ParameterInputAmplifier);
     if Capabilities = 0 then
-      Capabilities := Parameter(Registers, Codec, Group, ParameterInputAmplifier);
+      Capabilities := CodecParameter(Access, Group, ParameterInputAmplifier);
     ReadAmplifier(Path, Capabilities);
   end;
   if Path.Between <> 0 then
   begin
-    PowerUp(Registers, Codec, Path.Between);
-    Verb(Registers, Codec, Path.Between, VerbSetConnectionSelect, Inner);
-    ShortVerb(Registers, Codec, Path.Between, VerbSetAmplifier,
+    PowerUp(Access, Path.Between);
+    CodecVerb(Access, Path.Between, VerbSetConnectionSelect, Inner);
+    CodecShortVerb(Access, Path.Between, VerbSetAmplifier,
       AmplifierOutput or AmplifierInput or AmplifierBothSides or (Inner shl 8) or MaximumGain);
   end;
-  Verb(Registers, Codec, Path.Converter, VerbSetStream, Tag shl 4);
-  Path.SupportedRates := Parameter(Registers, Codec, Path.Converter, ParameterPcmRates);
+  CodecVerb(Access, Path.Converter, VerbSetStream, Tag shl 4);
+  Path.SupportedRates := CodecParameter(Access, Path.Converter, ParameterPcmRates);
   if Path.SupportedRates = 0 then
-    Path.SupportedRates := Parameter(Registers, Codec, Group, ParameterPcmRates);
-end;
-
-{ The "subordinate node count" answer (first node in bits 16-23, count
-  in bits 0-7) is the codec's: the nodes it names are walked only as far
-  as a node number fits a verb (NIDs to 255), and a count of 0 walks
-  none (an unsigned "First to First + Count - 1" would run from 0 to
-  4 billion). }
-function FirstSubordinate(Nodes: LongWord): LongWord;
-begin
-  Result := (Nodes shr 16) and $FF;
-end;
-
-function SubordinateCount(Nodes: LongWord): LongWord;
-begin
-  Result := Nodes and $FF;
-  if FirstSubordinate(Nodes) + Result > MaximumNodeId + 1 then
-    Result := MaximumNodeId + 1 - FirstSubordinate(Nodes);
+    Path.SupportedRates := CodecParameter(Access, Group, ParameterPcmRates);
 end;
 
 { Looks in the audio function group Group for a path of Kind. }
-function SetUpPath(Registers: PByte; Codec, Group: LongWord; Kind: TPathKind; Tag: LongWord;
-  out Path: TCodecPath): Boolean;
+function SetUpPath(constref Access: THdAudioCodecAccess; Group: LongWord; Kind: TPathKind; Tag: LongWord;
+  Overrides: PPinOverrides; out Path: TCodecPath): Boolean;
 var
   Nodes: LongWord;
   Node: LongWord;
@@ -411,21 +272,21 @@ var
 begin
   Result := False;
   ZeroMemory(@Path, SizeOf(Path));
-  Path.Codec := Codec;
-  Nodes := Parameter(Registers, Codec, Group, ParameterNodeCount);
+  Nodes := CodecParameter(Access, Group, ParameterNodeCount);
   First := FirstSubordinate(Nodes);
-  PowerUp(Registers, Codec, Group);
+  PowerUp(Access, Group);
   for Step := 1 to SubordinateCount(Nodes) do
   begin
     Node := First + Step - 1;
     if Kind = PathOutput then
     begin
-      { From an output pin back to a converter. }
-      if (WidgetType(Registers, Codec, Node) <> WidgetTypePin) or
-         ((Parameter(Registers, Codec, Node, ParameterPinCapabilities) and PinCanOutput) = 0) or
-         not PinIsConnected(Registers, Codec, Node) then
+      { From an output pin back to a converter; digital pins (HDMI,
+        S/PDIF) are the digital codec drivers'. }
+      if (WidgetType(Access, Node) <> WidgetTypePin) or
+         ((WidgetCapabilities(Access, Node) and WidgetIsDigital) <> 0) or
+         ((PinCapabilities(Access, Node) and PinCanOutput) = 0) or not PinIsConnected(Access, Node, Overrides) then
         Continue;
-      Found := FollowPath(Registers, Codec, Node, Kind, Index, Middle, Inner);
+      Found := FollowPath(Access, Node, Kind, Overrides, Index, Middle, Inner);
       if Found = 0 then
         Continue;
       Path.Pin := Node;
@@ -434,54 +295,40 @@ begin
     else
     begin
       { From an input converter back to a pin. }
-      if WidgetType(Registers, Codec, Node) <> WidgetTypeInput then
+      if WidgetType(Access, Node) <> WidgetTypeInput then
         Continue;
-      Found := FollowPath(Registers, Codec, Node, Kind, Index, Middle, Inner);
-      if (Found = 0) or not PinIsConnected(Registers, Codec, Found) then
+      Found := FollowPath(Access, Node, Kind, Overrides, Index, Middle, Inner);
+      if (Found = 0) or not PinIsConnected(Access, Found, Overrides) then
         Continue;
       Path.Converter := Node;
       Path.Pin := Found;
     end;
     Path.Between := Middle;
-    EnablePath(Registers, Group, Kind, Tag, Index, Inner, Path);
+    EnablePath(Access, Group, Kind, Tag, Overrides, Index, Inner, Path);
     Exit(True);
   end;
 end;
 
-function FindPath(Registers: PByte; Kind: TPathKind; Tag: LongWord; out Path: TCodecPath): Boolean;
+function FindPath(constref Access: THdAudioCodecAccess; Kind: TPathKind; Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
 var
-  Present: Word;
-  Codec: LongWord;
-  Nodes: LongWord;
   Group: LongWord;
-  Step: LongWord;
 begin
-  Result := False;
   ZeroMemory(@Path, SizeOf(Path));
-  Present := Read16(Registers, RegisterStateChange);
-  for Codec := 0 to 14 do
-  begin
-    if (Present and (1 shl Codec)) = 0 then
-      Continue;
-    Nodes := Parameter(Registers, Codec, 0, ParameterNodeCount);
-    for Step := 1 to SubordinateCount(Nodes) do
-    begin
-      Group := FirstSubordinate(Nodes) + Step - 1;
-      if ((Parameter(Registers, Codec, Group, ParameterFunctionType) and $FF) = FunctionTypeAudio) and
-         SetUpPath(Registers, Codec, Group, Kind, Tag, Path) then
-        Exit(True);
-    end;
-  end;
+  Group := AudioFunctionGroup(Access);
+  Result := (Group <> 0) and SetUpPath(Access, Group, Kind, Tag, Overrides, Path);
 end;
 
-function FindOutputPath(Registers: PByte; Tag: LongWord; out Path: TCodecPath): Boolean;
+function FindOutputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
 begin
-  Result := FindPath(Registers, PathOutput, Tag, Path);
+  Result := FindPath(Access, PathOutput, Tag, Overrides, Path);
 end;
 
-function FindInputPath(Registers: PByte; Tag: LongWord; out Path: TCodecPath): Boolean;
+function FindInputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
 begin
-  Result := FindPath(Registers, PathInput, Tag, Path);
+  Result := FindPath(Access, PathInput, Tag, Overrides, Path);
 end;
 
 end.

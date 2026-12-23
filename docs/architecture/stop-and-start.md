@@ -243,6 +243,7 @@ them.
 | i8042 (keyboard port, PNP0303) | port off and its interrupt bit cleared under polling, IRQ 1 disconnected (`DisconnectIsaLineInterrupt`), routine detached, held keys let go | nothing (the device and its translation state are the kernel's) | started again: the first port set up by polling, the second left as it is; `/dev/keyboard` kept |
 | i8042 (mouse port, PNP0F13 and the other aux ids) | second port off (interrupt bit, clock), IRQ 12 disconnected, buttons let go | nothing | the keyboard port goes on |
 | battery, ac, button (PNP0C0C, PNP0C0D, LNXPWRBN, LNXSLPBN), thermal, processor, acpi-lps0, amd-pmc | taken off the driver's list under the AML interpreter's lock; its consumer told (`TAcpiCoreHooks`) | nothing (the AML nodes are the namespace's) | see "The ACPI drivers" below |
+| cros-ec-lpc (Framework EC) | its cells (`cros-ec-hwmon`, `cros-charge-control`, `cros-keyboard-leds`, `cros-usbpd-charger`) stopped first, as its sub-nodes; the running command finished, then no port touched (`ReleaseFrameworkEc`) | the controller's state (the platform thread's); the cells' nodes, detached | its start takes the controller again and makes its cells again (device-nodes.md, "Composites and sub-nodes") |
 | serial8250, pl011 (ACPI) | interrupt disconnected, UART interrupts off, polling ended | nothing (the port is the kernel's) | the console's UART refuses (per node, `NodeStopRefusal`); one whose interrupt comes through a GPIO controller too |
 | sdhci (PCI), sdhci-platform (ACPI) | slot thread ended, the running request finished, card powered down, controller reset, interrupt disconnected | the disk's device object, DMA buffers, registers mapping, the slot | the parked disk comes back only to the same card (its CID) |
 | sdhci-brcmstb (Pi 5, device tree) | as sdhci-platform | as sdhci-platform, and the cfg block's pin select and card detect registers put back as found, its mapping given back | |
@@ -349,8 +350,6 @@ phase 3 converts drivers one by one)", or its own reason:
 - **ec (PNP0C09):** the boot EC is the namespace's own supplier (AML
   reads and writes its region, its queries arrive as GPEs); as Linux
   keeps its boot EC, it never stops.
-- **cros-ec-lpc:** the Framework EC is the platform thread's for the
-  whole boot (memory map, fans, charge limit, USB ports).
 - **rtc-cmos, hpet:** the kernel's clock and timers (Hal) use them
   directly; their nodes only name them.
 - **pci-link:** the links are routed once for every PCI interrupt line
@@ -425,8 +424,8 @@ block devices are never taken away.
   (`make-table.py --ssdt --buttons`) gives batteries, an AC adapter, a
   thermal zone, a lid and a power button, each restarted, unbound and
   bound (the battery count, the thermal policy and the lid following),
-  the fixed power button and a processor too; rtc-cmos, hpet,
-  cros-ec-lpc and the console's COM port refused with their reasons; a
+  the fixed power button, a processor and cros-ec-lpc too; rtc-cmos,
+  hpet and the console's COM port refused with their reasons; a
   second COM port written before and after its restart; an SD card
   (`sdhci-pci`, `sd-card`) restarted under `dd`, rebound, unbound
   (reads fail) and bound, its disk statistics filter moving each time.

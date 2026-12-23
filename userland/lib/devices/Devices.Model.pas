@@ -169,6 +169,31 @@ type
     MoreEntries: Boolean;
   end;
 
+  { A composite's part, or what a node's assembly says
+    (DevicePartAssembly). }
+  TDeviceAssemblyPart = record
+    Role: string;
+    { The node playing it (0: none yet), where it is and its words. }
+    KernelId: QWord;
+    Location: string;
+    Text: string;
+    Required: Boolean;
+    Present: Boolean;
+    Started: Boolean;
+  end;
+  TDeviceAssembly = record
+    Known: Boolean;
+    { 'composite', 'subfunction' or ''. }
+    Kind: string;
+    { A sub-node's function ("hd-audio.codec"), a composite's kind. }
+    FunctionName: string;
+    { A sub-node's parent (its kernel id). }
+    ParentKernelId: QWord;
+    SubFunctionCount: Integer;
+    CompositeCount: Integer;
+    Parts: array of TDeviceAssemblyPart;
+  end;
+
   { An event of the device manager's timeline. }
   TDeviceEvent = class
   public
@@ -289,6 +314,8 @@ type
     Links: TDeviceLinks;
     History: TDeviceHistory;
     Ledger: TDeviceLedger;
+    { Sub-node and composite (DevicePartAssembly). }
+    Assembly: TDeviceAssembly;
     { Milliseconds since start: when the node was made and when it
       entered its state (for a gone device: when it was last seen); 0
       not known. }

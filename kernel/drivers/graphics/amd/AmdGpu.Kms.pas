@@ -108,6 +108,7 @@ uses
   Graphics.KmsObjects,
   Graphics.Types,
   Graphics.Devices,
+  Graphics.DisplayAudio,
   AmdGpu.Discovery,
   AmdGpu.RegisterTypes,
   AmdGpu.Registers,
@@ -573,6 +574,10 @@ begin
     AmdLog(Gpu, 'KMS: the graphics device could not be registered');
     Exit;
   end;
+  { The connectors for the GPU's HDMI/DP audio function (its composite,
+    Drivers.HdAudio.HdmiCodec); the azalia endpoints are not programmed
+    yet (no EnableAudio). }
+  RegisterDisplayAudioProvider(Gpu^.Pci, @Kms^.Graphics, DisplayAudioAmd, nil, Kms);
   AmdLogBegin(Gpu);
   DebugWrite('KMS: /dev/dri/card');
   DebugWriteDecimal(Kms^.Graphics.Minor);

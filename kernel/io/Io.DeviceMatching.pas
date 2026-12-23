@@ -192,7 +192,8 @@ uses
   Io.TextBuffers,
   Io.UsbMatching,
   Io.AcpiMatching,
-  Io.DeviceTreeMatching;
+  Io.DeviceTreeMatching,
+  Io.SubFunctionMatching;
 
 function BlankDeviceMatch: TDeviceMatch;
 begin
@@ -277,6 +278,8 @@ function MatchRank(constref Match: TDeviceMatch): LongWord;
 begin
   if Match.Rank <> 0 then
     Exit(Match.Rank);
+  if Match.TextKind = MatchTextSubFunction then
+    Exit(SubFunctionMatchRank(Match));
   { ACPI and I2C entries rank by the id they matched (Io.AcpiMatching);
     alone, by what they can name. }
   case Match.TextKind of
@@ -374,6 +377,11 @@ begin
   if Match.Bus = DeviceBusUsb then
   begin
     FormatUsbMatchRule(Match, Text);
+    Exit;
+  end;
+  if Match.TextKind = MatchTextSubFunction then
+  begin
+    FormatSubFunctionRule(Match, Text);
     Exit;
   end;
   if Match.TextKind <> 0 then

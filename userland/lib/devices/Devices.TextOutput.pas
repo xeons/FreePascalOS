@@ -143,6 +143,12 @@ begin
       Lines.Add('  Links:');
       WriteLinks(Node, Lines, '    ');
     end;
+    if Node.Assembly.Known and ((Node.Assembly.Kind <> '') or (Node.Assembly.SubFunctionCount > 0) or
+       (Node.Assembly.CompositeCount > 0)) then
+    begin
+      Lines.Add('  Assembly:');
+      WriteAssembly(nil, Node, Lines, '    ');
+    end;
     if Length(Node.History) > 0 then
     begin
       Lines.Add('  History:');

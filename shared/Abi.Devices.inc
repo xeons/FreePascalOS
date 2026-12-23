@@ -49,7 +49,8 @@
     record starts with NodeId, Part (DevicePart*) and Generation, and
     the record's size must be that part's: TAbiDeviceIdentity,
     TAbiDeviceIdentifiers, TAbiDeviceProperties, TAbiDeviceBinding,
-    TAbiDeviceResources, TAbiDeviceDependencies, TAbiDeviceHistory.
+    TAbiDeviceResources, TAbiDeviceDependencies, TAbiDeviceHistory,
+    TAbiDeviceLedger, TAbiDeviceAssembly.
     Physical addresses in the resources are root's only: others get
     sizes and kinds, with DeviceResourceAddressHidden set.
   - ControlDevicesListDrivers: TAbiDevicesDriverList, a page of the
@@ -101,8 +102,12 @@ const
     mode, the ledger's events.
     4: stop and start (migration phase 3): the stopping, stopped and
     unbound states, ControlDevicesAction with its impact, drivers that
-    can stop, the driver events. }
-  DevicesAbiVersion = 4;
+    can stop, the driver events.
+    5: composite nodes and function sub-nodes (migration phase 3a): the
+    composite bus, the sub-node and composite flags, the parts' wait
+    (DEVICE-WAITING/COMPOSITE-PARTS), DevicePartAssembly, and the part
+    and property events. }
+  DevicesAbiVersion = 5;
 
   DeviceNameTextLength = 64;
   DeviceLocationLength = 64;
@@ -146,8 +151,14 @@ const
   DeviceBusAcpi = 3;
   DeviceBusI2c = 4;
   DeviceBusDeviceTree = 5;
-  { A function sub-node a parent driver made. }
+  { A function sub-node a parent driver made (Linux's auxiliary bus and
+    multi-function device cells): an HD Audio codec below its
+    controller, an embedded controller's fans below the controller. }
   DeviceBusSubFunction = 6;
+  { A composite node: one device made of several parts on other nodes
+    (Linux's component framework): HDMI audio from a GPU's display and
+    an HD Audio codec. }
+  DeviceBusComposite = 7;
 
   { States. }
   { Found; not looked at by the device manager yet. }
@@ -196,6 +207,10 @@ const
     kept for the device found again in its place, and removed if none
     is. }
   DeviceStatusWaitingBusDevice = $0207;
+  { DEVICE-WAITING/COMPOSITE-PARTS: a composite node whose required
+    parts are not all there yet (StatusText names the first missing;
+    DevicePartAssembly lists them all). }
+  DeviceStatusWaitingParts = $0208;
   { DEVICE-START-FAILED/DRIVER-ERROR: the driver said why in StatusText. }
   DeviceStatusStartFailedDriver = $0501;
   { DEVICE-START-FAILED/NO-RESOURCES: the bus could not give it what it
@@ -228,6 +243,15 @@ const
   DeviceNodeFlagHotPlugged = $0002;
   { Has a firmware companion (an ACPI device node). }
   DeviceNodeFlagCompanion = $0004;
+  { A function sub-node (DeviceBusSubFunction): its parent's driver made
+    it. }
+  DeviceNodeFlagSubFunction = $0008;
+  { A composite node (DeviceBusComposite). }
+  DeviceNodeFlagComposite = $0010;
+  { Has function sub-nodes below it. }
+  DeviceNodeFlagHasSubFunctions = $0020;
+  { Is a part of a composite node. }
+  DeviceNodeFlagCompositePart = $0040;
 
   { Parts of ControlDevicesDescribeNode. }
   DevicePartIdentity = 1;
@@ -239,6 +263,22 @@ const
   DevicePartHistory = 7;
   { What the node's driver holds (TAbiDeviceLedger). }
   DevicePartLedger = 8;
+  { A composite's parts, or a sub-node's function (TAbiDeviceAssembly). }
+  DevicePartAssembly = 9;
+
+  { TAbiDeviceAssembly.Kind. }
+  DeviceAssemblyNone = 0;
+  DeviceAssemblyComposite = 1;
+  DeviceAssemblySubFunction = 2;
+  { TAbiDeviceAssemblyPart.Flags. }
+  { The composite cannot start without it. }
+  DeviceAssemblyPartRequired = $1;
+  { A node plays it. }
+  DeviceAssemblyPartPresent = $2;
+  { ... and that node's driver is started. }
+  DeviceAssemblyPartStarted = $4;
+  DeviceMaximumParts = 8;
+  DeviceRoleLength = 32;
 
   { TAbiDeviceBinding.DriverMode. }
   DeviceDriverModeKernel = 0;
@@ -501,6 +541,13 @@ const
   { Its driver stopped it (Text: why: unbind, rebind, restart, cycle,
     sleep, shutdown). }
   DeviceEventDriverStopped = 22;
+  { On a composite node: a part's node arrived (Text: its role), or went
+    (removed, failed, stopped: the composite stops first). }
+  DeviceEventPartArrived = 23;
+  DeviceEventPartLost = 24;
+  { A property its driver keeps up to date changed (Text: "name=value":
+    a jack plugged in, a monitor's audio). }
+  DeviceEventPropertyChanged = 25;
 
 type
   TAbiDevicesSnapshotInfo = record
@@ -558,6 +605,39 @@ type
     Generation: QWord;
   end;
   PAbiDevicePartHeader = ^TAbiDevicePartHeader;
+
+  TAbiDeviceAssemblyPart = record
+    { 0 while no node plays it. }
+    NodeId: QWord;
+    { The node's DeviceState* (0 without a node). }
+    State: LongWord;
+    { DeviceAssemblyPart*. }
+    Flags: LongWord;
+    Role: array[0..DeviceRoleLength - 1] of Char;
+    Location: array[0..DeviceLocationLength - 1] of Char;
+    { What plays the part, or is looked for ("an HD Audio HDMI codec"). }
+    Text: array[0..DeviceEventTextLength - 1] of Char;
+  end;
+
+  { DevicePartAssembly: what a composite is made of, or which function
+    of its parent a sub-node is. }
+  TAbiDeviceAssembly = record
+    Header: TAbiDevicePartHeader;
+    { DeviceAssembly*. }
+    Kind: LongWord;
+    PartCount: LongWord;
+    { A sub-node: its function ("hd-audio.codec"); a composite: its
+      kind ("display-audio"). }
+    FunctionName: array[0..DeviceRoleLength - 1] of Char;
+    { A sub-node: the node whose driver made it. }
+    ParentId: QWord;
+    { How many sub-nodes this node's driver made (any kind). }
+    SubFunctionCount: LongWord;
+    { How many composites this node is a part of. }
+    CompositeCount: LongWord;
+    Parts: array[0..DeviceMaximumParts - 1] of TAbiDeviceAssemblyPart;
+  end;
+  PAbiDeviceAssembly = ^TAbiDeviceAssembly;
 
   TAbiDeviceIdentity = record
     Header: TAbiDevicePartHeader;

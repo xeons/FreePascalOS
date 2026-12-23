@@ -36,9 +36,6 @@ interface
 uses
   Io.Dma;
 
-const
-  FormatStereo16Bit48000 = $0011;
-
 type
   THdAudioStream = record
     Descriptor: PByte;
@@ -74,7 +71,8 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Clock,
   Io.AudioOutput,
-  Drivers.HdAudio.Codecs;
+  Drivers.HdAudio.Registers,
+  Drivers.HdAudio.Verbs;
 
 const
   StreamDescriptorBase = $80;

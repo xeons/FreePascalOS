@@ -53,7 +53,8 @@ uses
   LaptopTestChecks,
   LaptopStandbyTests,
   LaptopSensorTests,
-  LaptopPeripheralTests;
+  LaptopPeripheralTests,
+  Drivers.ChromeEcCells;
 
 
 { --- Host commands ------------------------------------------------------------------ }
@@ -393,6 +394,33 @@ end;
 
 { --- Backlight levels -------------------------------------------------------------------- }
 
+{ The controller's functions as Linux's cros_ec_dev cells. }
+procedure TestEcCells;
+var
+  Features: TEcFeatures;
+  Cells: TEcCells;
+begin
+  Features[0] := 0;
+  Features[1] := 0;
+  Check(EcCellsOf(Features, False, False) = [EcCellHwmon], 'EC cells: an old controller gets the hwmon cell only');
+  Check(EcCellsOf(Features, False, True) = [EcCellHwmon, EcCellChargeControl],
+    'EC cells: a Framework charge limit without features: charge-control');
+  { A Framework 16's answer: PWM_KEYB (3) off, CHARGER (16), USB_PD
+    (22), PWM_FAN (2), THERMAL (10), BATTERY (17); UCSI_PPM (54) in the
+    second word off. }
+  Features[0] := (1 shl 2) or (1 shl 10) or (1 shl 16) or (1 shl 17) or (1 shl 22);
+  Cells := EcCellsOf(Features, True, False);
+  Check(Cells = [EcCellHwmon, EcCellChargeControl, EcCellUsbPdCharger],
+    'EC cells: hwmon, charge-control and usbpd-charger by the feature bits');
+  Features[0] := Features[0] or (1 shl EcFeaturePwmKeyboard);
+  Check(EcCellKeyboardLeds in EcCellsOf(Features, True, False), 'EC cells: keyboard-leds with PWM_KEYB');
+  Features[1] := 1 shl (EcFeatureUcsiPpm - 32);
+  Check(EcHasFeature(Features, EcFeatureUcsiPpm) and not EcHasFeature(Features, 55), 'EC cells: a second-word feature');
+  Check(not EcHasFeature(Features, 64), 'EC cells: no feature past 63');
+  Check(StrPas(EcCellFunction(EcCellHwmon)) = 'cros-ec.hwmon', 'EC cells: the hwmon function''s name');
+  Check(StrPas(EcCellInstance(EcCellUsbPdCharger)) = 'usbpd-charger', 'EC cells: the USB-C cell''s place');
+end;
+
 procedure TestBacklightLevels;
 const
   { _BCL: AC 80, battery 50, then 0-100 by tens, 50 repeated, out of order. }
@@ -435,6 +463,7 @@ begin
   TestVersion;
   TestTransport;
   TestBacklightLevels;
+  TestEcCells;
   TestStandby;
   TestSensors;
   TestPeripherals;
