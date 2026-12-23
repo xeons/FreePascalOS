@@ -207,7 +207,8 @@ CSS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcss.so
 JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
 DEVICES_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdevices.so
 DRIVER_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdriver.so
-# User-mode drivers (/lib/drivers/<name>.so), loaded by /bin/driverhost.
+# User-mode driver packages (/lib/drivers/<name>/<name>.so and its
+# driver.toml), loaded by /bin/driverhost.
 USER_DRIVER_OUTPUT := $(USER_LIBRARY_OUTPUT)/drivers
 USER_DRIVER_FOLDERS := $(patsubst %/,%,$(wildcard userland/lib/drivers/*/))
 USER_DRIVERS := $(addprefix $(USER_DRIVER_OUTPUT)/,$(addsuffix .so,$(notdir $(USER_DRIVER_FOLDERS))))
@@ -625,14 +626,21 @@ $(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdriver.so -o $@ \
 		$(DRIVER_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
 
-# Each user-mode driver, userland/lib/drivers/<name>/<name>.pas (a Free
-# Pascal "library" exporting driver_create), with libdriver.
-$(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas)
+# Each user-mode driver package, userland/lib/drivers/<name>/: its
+# library, library.pas (or <name>.pas; a Free Pascal "library" exporting
+# driver_create), built with libdriver and the pure protocol units the
+# kernel's builds of dual-mode drivers share (kernel/drivers/gamepads,
+# Drivers.QmkVia), and its manifest, driver.toml, copied beside it as
+# <name>.toml (installed as /lib/drivers/<name>/driver.toml).
+DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb
+$(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas) $$(wildcard userland/lib/drivers/$$*/driver.toml)
 	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
 	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(DRIVER_LIBRARY_OBJECTS) \
+		$(DRIVER_SHARED_UNITS) \
 		-Fuuserland/lib/drivers/$* -FU$(USER_BUILD_DIRECTORY)/drivers/$* -FE$(USER_BUILD_DIRECTORY)/drivers/$* \
-		userland/lib/drivers/$*/$*.pas
+		$(firstword $(wildcard userland/lib/drivers/$*/library.pas) userland/lib/drivers/$*/$*.pas)
+	@if [ -f userland/lib/drivers/$*/driver.toml ]; then cp userland/lib/drivers/$*/driver.toml $(USER_DRIVER_OUTPUT)/$*.toml; fi
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname $*.so -init FPC_SHARED_LIB_START -fini FPC_LIB_EXIT \
 		-o $@ $(USER_BUILD_DIRECTORY)/drivers/$*/*.o $(RTL_USER_DIRECTORY)/si_dll.o -L$(USER_LIBRARY_OUTPUT) -ldriver -lsystem
 
@@ -1214,9 +1222,10 @@ $(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS)
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
 	-Fu$(IMAGE_LIBRARY_OBJECTS)
 $(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY)
-# The driver host runs a user-mode driver with libdriver; the drivers
-# command and drivertest only need the Abi.
-DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost)
+# The driver host runs a user-mode driver with libdriver, the driver
+# service reads the packages' manifests with it (Driver.Manifest); the
+# drivers command and drivertest only need the Abi.
+DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost driverservice)
 $(DRIVER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver
 $(DRIVER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS)
 $(DRIVER_PROGRAMS): $(DRIVER_LIBRARY)

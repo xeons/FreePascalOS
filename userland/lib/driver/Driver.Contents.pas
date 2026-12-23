@@ -27,8 +27,12 @@
   device grant (Driver.GrantBus), recorded (Driver.Recording) or
   replayed (Driver.Replay); the driver object layer (Driver.Objects);
   the request stream over the shared rings (Driver.Stream) and the
-  host's dispatcher for the relay's control channel (Driver.Host).
-  /bin/driverhost runs one driver library from /lib/drivers with it.
+  host's dispatcher for the relay's control channel (Driver.Host); a USB
+  interface's bus (Driver.UsbBus) over its grant and bus ring
+  (Driver.GrantUsbBus), modelled, recorded and replayed for tests
+  (Driver.UsbReplay), and the USB class drivers' base (Driver.UsbClass);
+  a driver package's manifest (Driver.Manifest).
+  /bin/driverhost runs one driver package from /lib/drivers with it.
 }
 unit Driver.Contents;
 
@@ -43,7 +47,12 @@ uses
   Driver.Replay,
   Driver.GrantBus,
   Driver.Stream,
-  Driver.Host;
+  Driver.Host,
+  Driver.UsbBus,
+  Driver.GrantUsbBus,
+  Driver.UsbReplay,
+  Driver.UsbClass,
+  Driver.Manifest;
 
 implementation
 

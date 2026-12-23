@@ -182,7 +182,8 @@ uses
   Debug.FramebufferConsole,
   SystemVersion,
   Relay.Devices,
-  Relay.TestDevice;
+  Relay.TestDevice,
+  Relay.VirtualUsb;
 
 const
   KernelName = 'FreePascalOS';
@@ -570,8 +571,10 @@ begin
     journaled ones with a simulated crash that leaves them read-only. }
   if KernelOptionIsSet(OptionFileSystemWriteTests) then
     RunFileSystemWriteTests;
-  { The relay test device when asked (driver.test=on). }
+  { The relay test device when asked (driver.test=on), the virtual USB
+    devices of the user-mode USB drivers' tests (driver.test=usb-virtual). }
   StartRelayTestDeviceIfAsked;
+  StartVirtualUsbDevicesIfAsked;
   { Start-up is done with the boot information (Context): its pages go
     back to the allocator. }
   ReclaimBootData(PBootInformation(Context));

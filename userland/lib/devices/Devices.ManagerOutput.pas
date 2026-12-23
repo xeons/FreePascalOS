@@ -119,6 +119,15 @@ begin
   else
     Lines.Add(Indent + Node.StatusText + '.');
   end;
+  if Node.DriverMode = 'user' then
+  begin
+    if Node.HostProcessId <> 0 then
+      Text := Format('host process %d', [Node.HostProcessId])
+    else
+      Text := 'no host process now';
+    Lines.Add(Format('%s%s runs in user mode: %s, %s, restarted %d times (drivers list).', [Indent, Node.Driver,
+      Node.RelayState, Text, Node.DriverRestarts]));
+  end;
   if Length(Node.Candidates) = 0 then
     Exit;
   Lines.Add(Indent + 'Drivers whose rules match, best first:');

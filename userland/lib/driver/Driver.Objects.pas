@@ -38,6 +38,11 @@
   away and restarts the driver as hung.
 
   Timers: NextTimer says when TimerDue is wanted next (0: never).
+
+  A bus with transfers of its own (a USB interface: Driver.UsbBus) has
+  its completions taken in ServeBus, after the requests, each turn of
+  the host. SurpriseRemoved says the device is gone: nothing more
+  reaches it, the host ends after it.
 }
 unit Driver.Objects;
 
@@ -61,6 +66,10 @@ type
   TRequestCompleter = class
   public
     procedure Complete(const Request: TDriverRequest; Status: LongInt; Value: Int64); virtual; abstract;
+    { The same with when the device's report the completion carries
+      came (microseconds since boot), for the relay's latency figures. }
+    procedure CompleteWithTime(const Request: TDriverRequest; Status: LongInt; Value: Int64; ReportTime: QWord);
+      virtual;
   end;
 
   TClassDeviceList = record
@@ -98,6 +107,8 @@ type
     { Every interrupt the driver connected, for the host to wait on. }
     function InterruptCount: LongInt; virtual;
     function InterruptAt(Index: LongInt): TDeviceInterrupt; virtual;
+    procedure ServeBus; virtual;
+    procedure SurpriseRemoved; virtual;
     procedure Complete(const Request: TDriverRequest; Status: LongInt; Value: Int64);
     property Completer: TRequestCompleter read FCompleter write FCompleter;
     property Bus: TDeviceBus read FBus;
@@ -108,6 +119,20 @@ type
   TDriverClass = class of TDriver;
 
 implementation
+
+procedure TRequestCompleter.CompleteWithTime(const Request: TDriverRequest; Status: LongInt; Value: Int64;
+  ReportTime: QWord);
+begin
+  Complete(Request, Status, Value);
+end;
+
+procedure TDriver.ServeBus;
+begin
+end;
+
+procedure TDriver.SurpriseRemoved;
+begin
+end;
 
 function TDriver.AddDevice(DeviceBus: TDeviceBus; const Identifier: string; Generation: LongWord;
   const RestartRecord: TBytes): LongInt;

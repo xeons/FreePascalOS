@@ -812,7 +812,8 @@ type
     Flags: LongWord;
     MatchCount: LongWord;
     BoundCount: LongWord;
-    Reserved: LongWord;
+    { 1 once the driver service registered it (its package is installed). }
+    Installed: LongWord;
     Name: array[0..DriverNameLength - 1] of Char;
     Version: array[0..DriverVersionLength - 1] of Char;
   end;

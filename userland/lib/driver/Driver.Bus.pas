@@ -70,6 +70,12 @@ type
     function WriteRegister(Index: LongWord; Offset: QWord; Width: LongWord; Value: QWord): LongInt;
       virtual; abstract;
     function ConnectInterrupt(Index: LongWord; out Interrupt: TDeviceInterrupt): LongInt; virtual; abstract;
+    { A bus with transfers of its own (a USB interface's ring): the
+      handle the host waits on for their completions (-1: none), and
+      the sleep handshake around the wait. }
+    function EventHandle: Int64; virtual;
+    function PrepareToSleep: Boolean; virtual;
+    procedure Woken; virtual;
     { The same, raising EDeviceBus on an error. }
     function Read32(Index: LongWord; Offset: QWord): LongWord;
     procedure Write32(Index: LongWord; Offset: QWord; Value: LongWord);
@@ -88,6 +94,20 @@ end;
 function TDeviceInterrupt.WaitHandle: Int64;
 begin
   Result := -1;
+end;
+
+function TDeviceBus.EventHandle: Int64;
+begin
+  Result := -1;
+end;
+
+function TDeviceBus.PrepareToSleep: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TDeviceBus.Woken;
+begin
 end;
 
 function TDeviceBus.Read32(Index: LongWord; Offset: QWord): LongWord;

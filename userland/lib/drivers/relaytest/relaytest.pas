@@ -22,7 +22,7 @@
   LICENSE.exception file for the exact terms.
 }
 {
-  /lib/drivers/relaytest.so: the relay test device's user-mode driver
+  /lib/drivers/relaytest/relaytest.so: the relay test device's user-mode driver
   (RelayTest.Driver), loaded by /bin/driverhost, which calls
   driver_create for the driver object.
 }

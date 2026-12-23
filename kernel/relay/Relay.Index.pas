@@ -452,7 +452,7 @@ begin
     begin
       List.Drivers[List.Count].Flags := Indexed[Index].Flags;
       if Indexed[Index].Installed then
-        List.Drivers[List.Count].Reserved := 1;
+        List.Drivers[List.Count].Installed := 1;
       List.Drivers[List.Count].MatchCount := Indexed[Index].MatchCount;
       List.Drivers[List.Count].BoundCount := Indexed[Index].BoundCount;
       CopyText(@List.Drivers[List.Count].Name[0], @Indexed[Index].Name[0], DriverNameLength);

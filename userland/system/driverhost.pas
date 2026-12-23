@@ -26,7 +26,7 @@
   with the relay's control channel passed under that handle number. It
   restricts itself (no network, no writing files, no new processes, no
   ports, no process control, files to read only under /lib and /etc),
-  loads /lib/drivers/<library> and asks it for its driver object
+  loads its package's library, /lib/drivers/<library>/<library>.so, and asks it for its driver object
   (driver_create), then gives up files altogether (RestrictAllFiles).
   Only then does the relay, which checks all of this itself, give it
   the device grant. From there libdriver's dispatcher (Driver.Host)
@@ -91,7 +91,12 @@ begin
     WriteLn(StdErr, 'driverhost: could not restrict itself');
     Halt(1);
   end;
-  Path := DriverFolder + LibraryName;
+  { A package's library (/lib/drivers/NAME/NAME.so); a name ending in
+    .so is a library of its own in the folder. }
+  if (Length(LibraryName) > 3) and (Copy(LibraryName, Length(LibraryName) - 2, 3) = '.so') then
+    Path := DriverFolder + LibraryName
+  else
+    Path := DriverFolder + LibraryName + '/' + LibraryName + '.so';
   LibraryHandle := LoadLibrary(PChar(Path));
   if LibraryHandle < 0 then
   begin

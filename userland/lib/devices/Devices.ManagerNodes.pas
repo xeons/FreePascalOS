@@ -373,6 +373,21 @@ begin
       end;
 end;
 
+function RelayStateText(State: LongWord): string;
+begin
+  case State of
+    RelayStateWaitingForService: Result := 'waiting for the driver service';
+    RelayStateStarting: Result := 'starting';
+    RelayStateRunning: Result := 'running';
+    RelayStateRecovering: Result := 'recovering';
+    RelayStateFailed: Result := 'failed';
+    RelayStateRemoved: Result := 'removed';
+    RelayStateWaitingForDriver: Result := 'waiting for its driver package';
+  else
+    Result := '';
+  end;
+end;
+
 procedure SetBinding(Node: TDeviceNode; constref Binding: TAbiDeviceBinding);
 var
   Index: Integer;
@@ -380,6 +395,16 @@ var
 begin
   Node.BindingRule := FieldText(Binding.Rule);
   Node.BindingRank := DeviceRankText(Binding.Rank);
+  if Binding.Driver[0] <> #0 then
+  begin
+    if Binding.DriverMode = DeviceDriverModeUser then
+      Node.DriverMode := 'user'
+    else
+      Node.DriverMode := 'kernel';
+    Node.RelayState := RelayStateText(Binding.RelayState);
+    Node.HostProcessId := Binding.HostProcessId;
+    Node.DriverRestarts := Binding.Restarts;
+  end;
   Count := Binding.CandidateCount;
   if Count > Length(Binding.Candidates) then
     Count := Length(Binding.Candidates);

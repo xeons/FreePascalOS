@@ -277,6 +277,13 @@ type
     { The rule its driver was bound by, and the rule's rank. }
     BindingRule: string;
     BindingRank: string;
+    { Where its driver runs: 'kernel', or 'user' for a user-mode driver
+      (its relay's state, its host process, 0 while there is none, and
+      how often the host was restarted). }
+    DriverMode: string;
+    RelayState: string;
+    HostProcessId: QWord;
+    DriverRestarts: LongWord;
     { Every driver whose rules matched, best first. }
     Candidates: TDeviceCandidates;
     Links: TDeviceLinks;

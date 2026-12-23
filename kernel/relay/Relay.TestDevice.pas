@@ -18,7 +18,7 @@
 
 {
   The relay test device: a device made of kernel memory, driven by the
-  user-mode test driver (/lib/drivers/relaytest.so) through a relay, so
+  user-mode test driver (/lib/drivers/relaytest/relaytest.so) through a relay, so
   that every part of a user-mode driver's life can be tried anywhere
   (make user-mode-driver-test). Made only with the kernel option
   driver.test=on; its class device is /dev/relaytest.
@@ -199,7 +199,7 @@ begin
   Device.InterruptSource := @InterruptSourceOf;
   Device.Reset := @ResetDevice;
   Device.ClassControl := @ClassControl;
-  CreateRelay('relaytest', 'relaytest.so', 'relaytest', 'relaytest', Device);
+  CreateRelay('relaytest', 'relaytest', 'relaytest', 'relaytest', Device);
 end;
 
 end.

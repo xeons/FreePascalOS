@@ -27,12 +27,17 @@
 
   It waits on the control channel, the submission ring's event (after
   telling the ring it sleeps), the driver's interrupt objects and the
-  driver's next timer, then: reads every control message (Hello,
-  AddDevice, StartDevice, SetupStream, StopDevice, Ping, OpenClient,
-  CloseClient; anything else is answered ErrorUnsupported), takes the
-  submitted requests and cancels to the driver, takes interrupts,
-  runs due timers, sends completions that waited for room and the
-  driver's new restart record.
+  driver's next timer and its bus's completions (a USB interface's bus
+  ring), then: reads every control message (Hello, AddDevice,
+  StartDevice, SetupStream, StopDevice, SurpriseRemoved, Ping,
+  OpenClient, CloseClient; anything else is answered ErrorUnsupported),
+  takes the submitted requests and cancels to the driver, takes
+  interrupts, the bus's completions, runs due timers, sends completions
+  that waited for room and the driver's new restart record.
+
+  AddDevice's bus kind says which bus the grant is: a device's
+  resources (TGrantBus) or a USB interface (TGrantUsbBus, its ring
+  opened at once).
 
   Under DriverCheckStrictProtocol (driver.check=) a malformed message
   from the relay ends the host instead of being answered with an error.
@@ -98,12 +103,13 @@ uses
   DriverRings,
   Sys.Objects,
   Sys.Time,
-  Driver.GrantBus;
+  Driver.GrantBus,
+  Driver.GrantUsbBus;
 
 const
   OurLowestMajor = 1;
   OurHighestMajor = 1;
-  OurMinor = 0;
+  OurMinor = 1;
   MaximumWaitMilliseconds = 1000;
 
 function HostUptime: QWord;
@@ -223,7 +229,25 @@ begin
     Move(FBuffer[SizeOf(Add)], RestartRecord[0], Add.RestartRecordBytes);
   end;
   Add.Identifier[DriverIdentifierLength - 1] := #0;
-  FBus := TGrantBus.Create(Handles[0]);
+  if Add.BusKind = DriverBusUsbInterface then
+  begin
+    FBus := TGrantUsbBus.Create(Handles[0]);
+    Status := TGrantUsbBus(FBus).Open;
+    if Status <> ErrorNone then
+    begin
+      WriteLn(StdErr, 'driverhost: the USB interface''s bus ring could not be opened (error ', Status, ')');
+      Answer(Header, Status, nil, 0);
+      Exit;
+    end;
+  end
+  else if Add.BusKind = DriverBusResources then
+    FBus := TGrantBus.Create(Handles[0])
+  else
+  begin
+    CloseHandle(Handles[0]);
+    Answer(Header, ErrorUnsupported, nil, 0);
+    Exit;
+  end;
   Status := FDriver.AddDevice(FBus, StrPas(@Add.Identifier[0]), Add.Generation, RestartRecord);
   Answer(Header, Status, nil, 0);
 end;
@@ -342,6 +366,14 @@ begin
       DriverMessageStartDevice: TakeStartDevice(Header);
       DriverMessageSetupStream: TakeSetupStream(Header, Length, Handles, HandleCount);
       DriverMessageStopDevice: TakeStopDevice(Header, Length);
+      DriverMessageSurpriseRemoved:
+        begin
+          FDriver.SurpriseRemoved;
+          if FStream <> nil then
+            FStream.Flush;
+          Answer(Header, ErrorNone, nil, 0);
+          FEnding := True;
+        end;
       DriverMessagePing: Answer(Header, ErrorNone, nil, 0);
       DriverMessageOpenClient, DriverMessageCloseClient: TakeClient(Header, Length);
     else
@@ -443,7 +475,7 @@ begin
   FExitCode := 0;
   while not FEnding do
   begin
-    SetLength(Handles, 2 + FDriver.InterruptCount);
+    SetLength(Handles, 3 + FDriver.InterruptCount);
     Count := 0;
     Handles[Count] := FChannel;
     Inc(Count);
@@ -453,6 +485,13 @@ begin
       Handles[Count] := FStream.SubmitEvent;
       Inc(Count);
       if not FStream.PrepareToSleep then
+        Timeout := 0;
+    end;
+    if (FBus <> nil) and (FBus.EventHandle >= 0) then
+    begin
+      Handles[Count] := FBus.EventHandle;
+      Inc(Count);
+      if not FBus.PrepareToSleep then
         Timeout := 0;
     end;
     for Index := 0 to FDriver.InterruptCount - 1 do
@@ -470,11 +509,15 @@ begin
       WaitForHandles(Copy(Handles, 0, Count), Timeout);
     if FStream <> nil then
       FStream.Woken;
+    if FBus <> nil then
+      FBus.Woken;
     ReadControlMessages;
     if FEnding then
       Break;
     TakeInterrupts;
     ServeRequests;
+    if FBus <> nil then
+      FDriver.ServeBus;
     Now := HostUptime;
     if (FDriver.NextTimer <> 0) and (FDriver.NextTimer <= Now) then
       FDriver.TimerDue(Now);

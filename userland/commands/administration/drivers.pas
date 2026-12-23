@@ -35,6 +35,17 @@
                                    interrupt-spurious=N; clear or ""
                                    clears)
   drivers enable ID                starts a device marked failed again
+  drivers index                    the driver index: every user-mode and
+                                   dual-mode driver the kernel knows, its
+                                   mode and how many devices it drives
+  drivers mode NAME user|kernel    a dual-mode driver's mode for devices
+                                   bound from now on (plugged in again,
+                                   or at the next start: it is kept in
+                                   /etc/drivers/modes)
+  drivers latency [clear]          interrupt to event latency of each
+                                   driver's input path, kernel and user
+                                   mode (microseconds: median, 99th and
+                                   99.9th percentile, maximum)
 
   Exit status 1 on an error. The subcommands are those of the Device
   Manager design's drivers command (driver-framework-device-manager.md,
@@ -46,11 +57,14 @@ program drivers;
 
 uses
   SysUtils,
+  Classes,
   Abi.SystemCalls,
   Sys.Kernel;
 
 const
   RelaysPath = '/dev/relays';
+  ModesFolder = '/etc/drivers';
+  ModesFile = '/etc/drivers/modes';
 
 var
   Relays: Int64;
@@ -74,6 +88,8 @@ begin
     RelayStateRunning: Result := 'running';
     RelayStateRecovering: Result := 'recovering';
     RelayStateFailed: Result := 'failed';
+    RelayStateRemoved: Result := 'removed';
+    RelayStateWaitingForDriver: Result := 'waiting for its driver';
   else
     Result := 'unknown';
   end;
@@ -85,6 +101,7 @@ var
   Index: LongInt;
   Status: ^TAbiRelayStatus;
   Result: Int64;
+  DeviceText: string;
 begin
   Relay := Default(TAbiRelayList);
   Result := Call(ControlRelayList, @Relay, SizeOf(Relay), ControlDataOut);
@@ -98,9 +115,17 @@ begin
   for Index := 0 to LongInt(Relay.Count) - 1 do
   begin
     Status := @Relay.Relays[Index];
-    WriteLn(Format('%d  /dev/%s  driver %s  %s  generation %d  restarts %d  host %d%s',
-      [Status^.RelayId, StrPas(@Status^.DeviceName[0]), StrPas(@Status^.DriverName[0]), StateName(Status^.State),
+    if Status^.DeviceName[0] <> #0 then
+      DeviceText := '/dev/' + StrPas(@Status^.DeviceName[0])
+    else
+      DeviceText := '-';
+    WriteLn(Format('%d  %s  driver %s  %s  generation %d  restarts %d  host %d%s',
+      [Status^.RelayId, DeviceText, StrPas(@Status^.DriverName[0]), StateName(Status^.State),
       Status^.Generation, Status^.Restarts, Status^.HostProcessId, BoolToStr(Status^.TraceOn <> 0, '  traced', '')]));
+    if Status^.BusKind = DriverBusUsbInterface then
+      WriteLn(Format('   USB interface (node %d)%s: %d transfers, %d failed, %d reports dropped',
+        [Status^.NodeId, BoolToStr(Status^.DualMode <> 0, ', dual mode', ''), Status^.Transfers,
+        Status^.TransfersFailed, Status^.ReportsDropped]));
     WriteLn(Format('   requests %d submitted, %d completed, %d cancelled, %d abandoned, %d replayed, ' +
       '%d past deadline; %d violations, %d interrupts',
       [Status^.Submitted, Status^.Completed, Status^.Cancelled, Status^.Abandoned, Status^.Replayed,
@@ -173,6 +198,113 @@ begin
     Fail(Format('relay %d refused (error %d)', [Id, -Result]));
 end;
 
+procedure ShowIndex;
+var
+  List: TAbiDriverIndexList;
+  Index: LongInt;
+  Entry: ^TAbiDriverIndexEntry;
+  Mode: string;
+  Result: Int64;
+begin
+  List := Default(TAbiDriverIndexList);
+  Result := Call(ControlRelayListDrivers, @List, SizeOf(List), ControlDataOut);
+  if Result < 0 then
+    Fail(Format('cannot read the driver index (error %d)', [-Result]));
+  if List.Count = 0 then
+    WriteLn('the driver index is empty');
+  for Index := 0 to LongInt(List.Count) - 1 do
+  begin
+    Entry := @List.Drivers[Index];
+    if (Entry^.Flags and DriverIndexDualMode) = 0 then
+      Mode := 'user mode only'
+    else if (Entry^.Flags and DriverIndexUserMode) <> 0 then
+      Mode := 'dual mode, runs in user mode'
+    else
+      Mode := 'dual mode, runs in kernel mode';
+    WriteLn(Format('%s %s  %s%s  %d matches  %d bound%s', [StrPas(@Entry^.Name[0]), StrPas(@Entry^.Version[0]),
+      Mode, BoolToStr((Entry^.Flags and DriverIndexTest) <> 0, ', test', ''), Entry^.MatchCount, Entry^.BoundCount,
+      BoolToStr(Entry^.Installed = 0, ', not installed', '')]));
+  end;
+  if List.Complete = 0 then
+    WriteLn('(the driver service has not finished the index)');
+end;
+
+{ Keeps NAME's mode in /etc/drivers/modes for the driver service. }
+procedure KeepMode(const Name, Mode: string);
+var
+  Lines: TStringList;
+  Index: LongInt;
+begin
+  Lines := TStringList.Create;
+  try
+    if FileExists(ModesFile) then
+      Lines.LoadFromFile(ModesFile);
+    for Index := Lines.Count - 1 downto 0 do
+      if (Copy(Lines[Index], 1, Length(Name) + 1) = Name + ' ') or (Trim(Lines[Index]) = '') then
+        Lines.Delete(Index);
+    Lines.Add(Name + ' ' + Mode);
+    if not DirectoryExists(ModesFolder) then
+      CreateDir(ModesFolder);
+    try
+      Lines.SaveToFile(ModesFile);
+    except
+      on Problem: Exception do
+        WriteLn(StdErr, 'drivers: the mode was set, but not kept in ', ModesFile, ': ', Problem.Message);
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure SetMode(const Name, Mode: string);
+var
+  Request: TAbiRelayCommand;
+  Result: Int64;
+begin
+  if (Mode <> 'user') and (Mode <> 'kernel') then
+    Fail('the mode is user or kernel');
+  Request := Default(TAbiRelayCommand);
+  StrPLCopy(@Request.Rules[0], Name + ':' + Mode, RelayRulesLength - 1);
+  Result := Call(ControlRelaySetMode, @Request, SizeOf(Request), ControlDataIn);
+  if Result < 0 then
+    Fail(Format('%s is no dual-mode driver the kernel knows (error %d)', [Name, -Result]));
+  KeepMode(Name, Mode);
+  WriteLn(Format('%s runs in %s mode for devices bound from now on (plug them in again)', [Name, Mode]));
+end;
+
+procedure ShowLatency;
+var
+  List: TAbiEventLatencyList;
+  Index: LongInt;
+  Path: ^TAbiEventLatency;
+  Result: Int64;
+begin
+  List := Default(TAbiEventLatencyList);
+  Result := Call(ControlRelayLatency, @List, SizeOf(List), ControlDataOut);
+  if Result < 0 then
+    Fail(Format('cannot read the latencies (error %d)', [-Result]));
+  if List.Count = 0 then
+    WriteLn('no input path has been measured');
+  for Index := 0 to LongInt(List.Count) - 1 do
+  begin
+    Path := @List.Paths[Index];
+    WriteLn(Format('latency %s %s: %d events, median %d us, 99%% %d us, 99.9%% %d us, max %d us, min %d us, mean %d us',
+      [StrPas(@Path^.Name[0]), BoolToStr(Path^.Mode = EventLatencyUserMode, 'user', 'kernel'), Path^.Count,
+      Path^.Median, Path^.Percentile99, Path^.Percentile999, Path^.Maximum, Path^.Minimum, Path^.Mean]));
+  end;
+end;
+
+procedure ClearLatency;
+var
+  Request: TAbiRelayCommand;
+  Result: Int64;
+begin
+  Request := Default(TAbiRelayCommand);
+  Result := Call(ControlRelayLatencyClear, @Request, SizeOf(Request), ControlDataIn);
+  if Result < 0 then
+    Fail(Format('cannot clear the latencies (error %d)', [-Result]));
+end;
+
 { A relay by its id, its device's name (relaytest, /dev/relaytest) or
   its driver's name. }
 function RelayId(Position: LongInt): LongWord;
@@ -195,7 +327,8 @@ begin
   if Call(ControlRelayList, @Relay, SizeOf(Relay), ControlDataOut) < 0 then
     Fail('cannot list the relays');
   for Index := 0 to LongInt(Relay.Count) - 1 do
-    if (StrPas(@Relay.Relays[Index].DeviceName[0]) = Name) or (StrPas(@Relay.Relays[Index].DriverName[0]) = Name) then
+    if (Relay.Relays[Index].State <> RelayStateRemoved) and
+       ((StrPas(@Relay.Relays[Index].DeviceName[0]) = Name) or (StrPas(@Relay.Relays[Index].DriverName[0]) = Name)) then
       Exit(Relay.Relays[Index].RelayId);
   Fail('no relay for ' + ParamStr(Position));
   Result := 0;
@@ -223,6 +356,15 @@ begin
     Command(ControlRelayInject, RelayId(2), 0, '')
   else if (Verb = 'inject') and (ParamCount = 3) then
     Command(ControlRelayInject, RelayId(2), 0, ParamStr(3))
+  else if (Verb = 'index') and (ParamCount = 1) then
+    ShowIndex
+  else if (Verb = 'mode') and (ParamCount = 3) then
+    SetMode(ParamStr(2), ParamStr(3))
+  else if (Verb = 'latency') and (ParamCount = 1) then
+    ShowLatency
+  else if (Verb = 'latency') and (ParamCount = 2) and (ParamStr(2) = 'clear') then
+    ClearLatency
   else
-    Fail('usage: drivers [list] | trace ID on|off|show | restart ID | inject ID RULES|clear | enable ID');
+    Fail('usage: drivers [list] | trace ID on|off|show | restart ID | inject ID RULES|clear | enable ID | index | ' +
+      'mode NAME user|kernel | latency [clear]');
 end.

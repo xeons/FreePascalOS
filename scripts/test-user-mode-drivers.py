@@ -18,7 +18,7 @@
 """
 User-mode driver test: boots the system with the relay test device
 (driver.test=on) and runs drivertest as root on the serial console: the
-test device's driver (/lib/drivers/relaytest.so) in a confined
+test device's driver (/lib/drivers/relaytest/relaytest.so) in a confined
 /bin/driverhost started by the driver service; completion, cancel,
 deadlines, a crash and restart with the client's handle kept, crashes
 injected under load, the sandbox and the permissions of /dev/relays and
