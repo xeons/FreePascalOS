@@ -225,6 +225,147 @@ const
   RegDmcubScratch7: TAmdRegister = (Offset: $01EA; Segment: 2);
   { DMCUB_SCRATCH15 }
   RegDmcubScratch15: TAmdRegister = (Offset: $01F2; Segment: 2);
+  { AZF0ENDPOINTn_AZALIA_F0_CODEC_ENDPOINT_INDEX, n = 0 to 7 }
+  RegAzf0endpointAzaliaF0CodecEndpointIndex: array[0..7] of TAmdRegister = (
+    (Offset: $0386; Segment: 2),
+    (Offset: $038C; Segment: 2),
+    (Offset: $0392; Segment: 2),
+    (Offset: $0398; Segment: 2),
+    (Offset: $039E; Segment: 2),
+    (Offset: $03A4; Segment: 2),
+    (Offset: $03AA; Segment: 2),
+    (Offset: $03B0; Segment: 2));
+  { AZF0ENDPOINTn_AZALIA_F0_CODEC_ENDPOINT_DATA, n = 0 to 7 }
+  RegAzf0endpointAzaliaF0CodecEndpointData: array[0..7] of TAmdRegister = (
+    (Offset: $0387; Segment: 2),
+    (Offset: $038D; Segment: 2),
+    (Offset: $0393; Segment: 2),
+    (Offset: $0399; Segment: 2),
+    (Offset: $039F; Segment: 2),
+    (Offset: $03A5; Segment: 2),
+    (Offset: $03AB; Segment: 2),
+    (Offset: $03B1; Segment: 2));
+  { AZALIA_F0_CODEC_FUNCTION_PARAMETER_SUPPORTED_SIZE_RATES }
+  RegAzaliaF0CodecFunctionParameterSupportedSizeRates: TAmdRegister = (Offset: $040B; Segment: 2);
+  { AZALIA_F0_CODEC_FUNCTION_PARAMETER_STREAM_FORMATS }
+  RegAzaliaF0CodecFunctionParameterStreamFormats: TAmdRegister = (Offset: $040C; Segment: 2);
+  { AZALIA_F0_CODEC_FUNCTION_PARAMETER_POWER_STATES }
+  RegAzaliaF0CodecFunctionParameterPowerStates: TAmdRegister = (Offset: $040D; Segment: 2);
+  { DCCG_AUDIO_DTO_SOURCE }
+  RegDccgAudioDtoSource: TAmdRegister = (Offset: $00AB; Segment: 1);
+  { DCCG_AUDIO_DTO0_PHASE }
+  RegDccgAudioDto0Phase: TAmdRegister = (Offset: $00AC; Segment: 1);
+  { DCCG_AUDIO_DTO0_MODULE }
+  RegDccgAudioDto0Module: TAmdRegister = (Offset: $00AD; Segment: 1);
+  { DCCG_AUDIO_DTO1_PHASE }
+  RegDccgAudioDto1Phase: TAmdRegister = (Offset: $00AE; Segment: 1);
+  { DCCG_AUDIO_DTO1_MODULE }
+  RegDccgAudioDto1Module: TAmdRegister = (Offset: $00AF; Segment: 1);
+  { DIGn_DIG_FE_CNTL, n = 0 to 4 }
+  RegDigDigFeCntl: array[0..4] of TAmdRegister = (
+    (Offset: $208B; Segment: 2),
+    (Offset: $218B; Segment: 2),
+    (Offset: $228B; Segment: 2),
+    (Offset: $238B; Segment: 2),
+    (Offset: $248B; Segment: 2));
+  FieldDigDigFeCntlDigSourceSelect: TAmdRegisterField = (Shift: 0; Mask: $00000007);
+  FieldDigDigFeCntlDigSymclkFeOn: TAmdRegisterField = (Shift: 24; Mask: $01000000);
+  { DIGn_DIG_BE_CNTL, n = 0 to 4 }
+  RegDigDigBeCntl: array[0..4] of TAmdRegister = (
+    (Offset: $20B1; Segment: 2),
+    (Offset: $21B1; Segment: 2),
+    (Offset: $22B1; Segment: 2),
+    (Offset: $23B1; Segment: 2),
+    (Offset: $24B1; Segment: 2));
+  FieldDigDigBeCntlDigFeSourceSelect: TAmdRegisterField = (Shift: 8; Mask: $00007F00);
+  FieldDigDigBeCntlDigMode: TAmdRegisterField = (Shift: 16; Mask: $00070000);
+  FieldDigDigBeCntlDigHpdSelect: TAmdRegisterField = (Shift: 28; Mask: $70000000);
+  { DIGn_DIG_BE_EN_CNTL, n = 0 to 4 }
+  RegDigDigBeEnCntl: array[0..4] of TAmdRegister = (
+    (Offset: $20B2; Segment: 2),
+    (Offset: $21B2; Segment: 2),
+    (Offset: $22B2; Segment: 2),
+    (Offset: $23B2; Segment: 2),
+    (Offset: $24B2; Segment: 2));
+  FieldDigDigBeEnCntlDigEnable: TAmdRegisterField = (Shift: 0; Mask: $00000001);
+  { DIGn_AFMT_CNTL, n = 0 to 4 }
+  RegDigAfmtCntl: array[0..4] of TAmdRegister = (
+    (Offset: $20B0; Segment: 2),
+    (Offset: $21B0; Segment: 2),
+    (Offset: $22B0; Segment: 2),
+    (Offset: $23B0; Segment: 2),
+    (Offset: $24B0; Segment: 2));
+  { DPn_DP_SEC_CNTL, n = 0 to 4 }
+  RegDpDpSecCntl: array[0..4] of TAmdRegister = (
+    (Offset: $212B; Segment: 2),
+    (Offset: $222B; Segment: 2),
+    (Offset: $232B; Segment: 2),
+    (Offset: $242B; Segment: 2),
+    (Offset: $252B; Segment: 2));
+  { DPn_DP_SEC_AUD_N, n = 0 to 4 }
+  RegDpDpSecAudN: array[0..4] of TAmdRegister = (
+    (Offset: $2131; Segment: 2),
+    (Offset: $2231; Segment: 2),
+    (Offset: $2331; Segment: 2),
+    (Offset: $2431; Segment: 2),
+    (Offset: $2531; Segment: 2));
+  { DPn_DP_SEC_TIMESTAMP, n = 0 to 4 }
+  RegDpDpSecTimestamp: array[0..4] of TAmdRegister = (
+    (Offset: $2135; Segment: 2),
+    (Offset: $2235; Segment: 2),
+    (Offset: $2335; Segment: 2),
+    (Offset: $2435; Segment: 2),
+    (Offset: $2535; Segment: 2));
+  { AFMTn_AFMT_AUDIO_PACKET_CONTROL, n = 0 to 4 }
+  RegAfmtAfmtAudioPacketControl: array[0..4] of TAmdRegister = (
+    (Offset: $2082; Segment: 2),
+    (Offset: $2182; Segment: 2),
+    (Offset: $2282; Segment: 2),
+    (Offset: $2382; Segment: 2),
+    (Offset: $2482; Segment: 2));
+  { AFMTn_AFMT_AUDIO_PACKET_CONTROL2, n = 0 to 4 }
+  RegAfmtAfmtAudioPacketControl2: array[0..4] of TAmdRegister = (
+    (Offset: $2075; Segment: 2),
+    (Offset: $2175; Segment: 2),
+    (Offset: $2275; Segment: 2),
+    (Offset: $2375; Segment: 2),
+    (Offset: $2475; Segment: 2));
+  { AFMTn_AFMT_INFOFRAME_CONTROL0, n = 0 to 4 }
+  RegAfmtAfmtInfoframeControl0: array[0..4] of TAmdRegister = (
+    (Offset: $2083; Segment: 2),
+    (Offset: $2183; Segment: 2),
+    (Offset: $2283; Segment: 2),
+    (Offset: $2383; Segment: 2),
+    (Offset: $2483; Segment: 2));
+  { AFMTn_AFMT_60958_0, n = 0 to 4 }
+  RegAfmtAfmt609580: array[0..4] of TAmdRegister = (
+    (Offset: $2078; Segment: 2),
+    (Offset: $2178; Segment: 2),
+    (Offset: $2278; Segment: 2),
+    (Offset: $2378; Segment: 2),
+    (Offset: $2478; Segment: 2));
+  { AFMTn_AFMT_AUDIO_SRC_CONTROL, n = 0 to 4 }
+  RegAfmtAfmtAudioSrcControl: array[0..4] of TAmdRegister = (
+    (Offset: $2085; Segment: 2),
+    (Offset: $2185; Segment: 2),
+    (Offset: $2285; Segment: 2),
+    (Offset: $2385; Segment: 2),
+    (Offset: $2485; Segment: 2));
+  { AFMTn_AFMT_MEM_PWR, n = 0 to 4 }
+  RegAfmtAfmtMemPwr: array[0..4] of TAmdRegister = (
+    (Offset: $2087; Segment: 2),
+    (Offset: $2187; Segment: 2),
+    (Offset: $2287; Segment: 2),
+    (Offset: $2387; Segment: 2),
+    (Offset: $2487; Segment: 2));
+  { HPDn_DC_HPD_INT_STATUS, n = 0 to 4 }
+  RegHpdDcHpdIntStatus: array[0..4] of TAmdRegister = (
+    (Offset: $1F14; Segment: 2),
+    (Offset: $1F1C; Segment: 2),
+    (Offset: $1F24; Segment: 2),
+    (Offset: $1F2C; Segment: 2),
+    (Offset: $1F34; Segment: 2));
+  FieldHpdDcHpdIntStatusDcHpdSense: TAmdRegisterField = (Shift: 1; Mask: $00000002);
 
 implementation
 

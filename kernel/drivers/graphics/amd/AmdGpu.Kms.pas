@@ -108,12 +108,12 @@ uses
   Graphics.KmsObjects,
   Graphics.Types,
   Graphics.Devices,
-  Graphics.DisplayAudio,
   AmdGpu.Discovery,
   AmdGpu.RegisterTypes,
   AmdGpu.Registers,
   AmdGpu.Log,
-  AmdGpu.DisplayRegisters;
+  AmdGpu.DisplayRegisters,
+  AmdGpu.AudioPorts;
 
 const
   BytesPerPixel = 4;
@@ -132,6 +132,9 @@ type
     Crtc: LongInt;
     PrimaryPlane: LongInt;
     Mode: TDrmModeModeinfo;
+    Connector: LongInt;
+    { AmdGpu.Panel's sink on the pipe, -1 if none. }
+    Sink: LongInt;
     { What the HUBP was given last. }
     ShownAddress: QWord;
     ShownPitchPixels: LongWord;
@@ -452,6 +455,8 @@ begin
     SetKmsConnectorModes(Graphics, Connector, DrmConnectionConnected, Modes, Size.WidthMillimetres,
       Size.HeightMillimetres, @Kms^.Gpu^.Sinks[Sink].Edid[0], Length(Kms^.Gpu^.Sinks[Sink].Edid));
   end;
+  Entry^.Connector := Connector;
+  Entry^.Sink := Sink;
   Entry^.ShownAddress := Kms^.Gpu^.Pipes[Pipe].SurfaceAddress;
   Entry^.ShownPitchPixels := Kms^.Gpu^.Pipes[Pipe].Pitch;
   Inc(Kms^.PipeCount);
@@ -509,6 +514,21 @@ begin
     'the display is left alone');
   AmdLogEnd;
   Result := False;
+end;
+
+procedure StartAudio(Kms: PAmdKms);
+var
+  Pipes: array[0..MaximumAmdDisplayPipes - 1] of TAmdAudioPipe;
+  Index: LongInt;
+begin
+  for Index := 0 to Kms^.PipeCount - 1 do
+  begin
+    Pipes[Index].Pipe := Kms^.Pipes[Index].Pipe;
+    Pipes[Index].Connector := Kms^.Pipes[Index].Connector;
+    Pipes[Index].Sink := Kms^.Pipes[Index].Sink;
+    Pipes[Index].Mode := Kms^.Pipes[Index].Mode;
+  end;
+  StartAmdDisplayAudio(Kms^.Gpu, @Kms^.Graphics, Pipes[0..Kms^.PipeCount - 1]);
 end;
 
 function StartAmdKms(Gpu: PAmdGpu): TAmdKmsStart;
@@ -574,10 +594,9 @@ begin
     AmdLog(Gpu, 'KMS: the graphics device could not be registered');
     Exit;
   end;
-  { The connectors for the GPU's HDMI/DP audio function (its composite,
-    Drivers.HdAudio.HdmiCodec); the azalia endpoints are not programmed
-    yet (no EnableAudio). }
-  RegisterDisplayAudioProvider(Gpu^.Pci, @Kms^.Graphics, DisplayAudioAmd, nil, Kms);
+  { The ports for the GPU's HDMI/DP audio function (its composite,
+    Drivers.HdAudio.HdmiCodec): monitors' ELDs, the azalia endpoints. }
+  StartAudio(Kms);
   AmdLogBegin(Gpu);
   DebugWrite('KMS: /dev/dri/card');
   DebugWriteDecimal(Kms^.Graphics.Minor);
