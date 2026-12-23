@@ -1,0 +1,14 @@
+--- a/src/java/org/lwjgl/openal/AL.java
++++ b/src/java/org/lwjgl/openal/AL.java
+@@ -131,6 +131,11 @@ public final class AL {
+ 				libname = "openal";
+ 				library_names = new String[]{"openal.dylib"};
+ 				break;
++			case LWJGLUtil.PLATFORM_FREEPASCALOS:
++				// OpenAL Soft (the openal-soft port), linked into LWJGL's folder too.
++				libname = "openal";
++				library_names = new String[]{"libopenal.so.1", "libopenal.so"};
++				break;
+ 			default:
+ 				throw new LWJGLException("Unknown platform: " + LWJGLUtil.getPlatform());
+ 		}

@@ -1,0 +1,83 @@
+# LWJGL 2.9.4 (the nightly of 2015-02-09 Minecraft 1.12.2 and older ship,
+# "2.9.4-nightly-20150209"), with a FreePascalOS platform of its own:
+# LWJGLUtil knows os.name "FreePascalOS" (PLATFORM_FREEPASCALOS), and
+# Display, Keyboard and Mouse are one window of the display server with
+# an OpenGL context of Mesa's EGL (files/src: FreePascalOSDisplay and
+# the natives in src/native/freepascalos); OpenAL is OpenAL Soft.
+#
+# LWJGL 2 is built with Ant, which the build machine need not have:
+# files/build-java.sh runs the generator over the templates and compiles
+# the classes (with Temurin 8, a source of the port), and
+# files/build-natives.sh compiles liblwjgl64.so with the system's
+# compiler. Both jars are installed: a game must use these, not Mojang's
+# (the launcher puts them on the class path in place of Mojang's
+# lwjgl and lwjgl_util; docs/architecture/java-games.md, "LWJGL 2").
+# jinput (controllers) has no natives: Minecraft does not use it, and
+# Controllers.create fails with an exception.
+
+[port]
+name = "lwjgl2"
+version = "2.9.4.20150209"
+revision = 0
+summary = "LWJGL 2.9.4 for Java 8 games, with a FreePascalOS display"
+description = """
+The Lightweight Java Game Library 2: Java bindings for OpenGL and
+OpenAL with a window, keyboard and mouse of its own (Display, Keyboard,
+Mouse), as Minecraft 1.12.2 and older use it. Built from the 2.9.4
+nightly Minecraft ships, with a FreePascalOS platform: windows of the
+display server, OpenGL through Mesa's EGL, OpenAL Soft. Installs
+lwjgl.jar, lwjgl_util.jar and liblwjgl64.so in lib/lwjgl/2.9.4.
+"""
+homepage = "https://legacy.lwjgl.org/"
+license = "BSD-3-Clause"
+license_files = ["doc/LICENSE"]
+maintainer = "FreePascalOS ports"
+categories = ["devel", "games"]
+status = "untested"
+architectures = ["x86_64"]
+
+[[sources]]
+url = "https://github.com/LWJGL/lwjgl/archive/e4b098c5e20b9f4465e3a5efc34cc40684df259d.tar.gz"
+filename = "lwjgl-e4b098c5e20b9f4465e3a5efc34cc40684df259d.tar.gz"
+sha256 = "96d10e45502e54357b12b1f604c6345c67fb24680442fa6e22a469467d3d7eb2"
+size = 15051887
+extract_dir = "lwjgl-e4b098c5e20b9f4465e3a5efc34cc40684df259d"
+
+# The build machine's Java 8 (the generator and javac; nothing of it is
+# installed), as the openjdk8 port's boot JDK.
+[[sources]]
+url = "https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jdk_x64_linux_hotspot_8u514b01.tar.gz"
+filename = "OpenJDK8U-jdk_x64_linux_hotspot_8u514b01.tar.gz"
+sha256 = "27eda854481d20806d918b30cdd417c6bed4fd15882e24f3595dc8ae7fb5d095"
+size = 103576533
+extract_dir = "bootjdk"
+
+[dependencies]
+host = ["sh"]
+run = ["openal-soft", "mesa"]
+provides = ["liblwjgl2"]
+
+[build]
+system = "custom"
+toolchain = "c"
+
+[build.steps]
+configure = ["cp -R ${FILES}/src/. ${SOURCE}/src/"]
+build = [
+    "sh ${FILES}/build-java.sh ${SOURCE} ${SOURCE}/../bootjdk/jdk8u514-b01 ${WORK}/java",
+    "sh ${FILES}/build-natives.sh ${SOURCE} ${WORK}/java ${SOURCE}/../bootjdk/jdk8u514-b01 ${WORK}/natives",
+]
+install = [
+    "mkdir -p ${STAGE}${PREFIX}/lib/lwjgl/2.9.4",
+    "install -m 0644 ${WORK}/java/lwjgl.jar ${WORK}/java/lwjgl_util.jar ${STAGE}${PREFIX}/lib/lwjgl/2.9.4/",
+    "install -m 0755 ${WORK}/natives/liblwjgl64.so ${STAGE}${PREFIX}/lib/lwjgl/2.9.4/",
+    # AL.create looks for OpenAL in LWJGL's folder by these names.
+    "ln -s ../../libopenal.so.1 ${STAGE}${PREFIX}/lib/lwjgl/2.9.4/libopenal.so.1",
+    "ln -s ../../libopenal.so.1 ${STAGE}${PREFIX}/lib/lwjgl/2.9.4/libopenal.so",
+]
+
+[install]
+strip = true
+
+[test]
+system = ["test -f /usr/local/lib/lwjgl/2.9.4/liblwjgl64.so"]
