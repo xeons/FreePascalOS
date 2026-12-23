@@ -37,6 +37,10 @@
     numbers, connected through RP1 (TPlatformDevice.InterruptConnect).
     Their DMA attributes stay those the tree gives (the "rp1" node's
     dma-ranges: RAM at bus address 10_0000_0000; not coherent).
+  - Then each becomes a device node below RP1's
+    (Io.DeviceTreeBus.CreateDeviceTreeChildNodes, as Linux's rp1 driver
+    populates its node), the "rp1" node being RP1's companion; their
+    drivers bind through the device manager.
 
   Everything is logged with the tag "rp1".
 }
@@ -71,6 +75,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.PciBus,
+  Io.DeviceTreeBus,
   Debug.Output;
 
 const
@@ -314,7 +319,7 @@ end;
 var
   Rp1Started: Boolean;
 
-function StartRp1(Pci: PPciDevice): Boolean;
+function StartRp1(Pci: PPciDevice; Node: PDeviceNode): Boolean;
 var
   Rp1: PRp1;
   Count: Integer;
@@ -365,6 +370,7 @@ begin
   end;
   Count := DescribePeripherals(Rp1);
   ReportWindow(Rp1, Count);
+  CreateDeviceTreeChildNodes(Node, Rp1^.Window.Node);
   Result := True;
 end;
 
@@ -379,7 +385,7 @@ begin
     SetNodeReason(Node, 'another RP1 is in use');
     Exit(DeviceStartDeclined);
   end;
-  if not StartRp1(PciOfNode(Node)) then
+  if not StartRp1(PciOfNode(Node), Node) then
     Exit(DeviceStartFailed);
   Rp1Started := True;
   Result := DeviceStartOk;

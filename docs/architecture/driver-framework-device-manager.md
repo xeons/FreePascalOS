@@ -668,18 +668,94 @@ the rule that matched and its outcome, the drivers with their match
 rules, the timeline, a per-open event queue with filters, and a rescan
 for root. Every node has a state and a status code (`driver.disable=`
 shows `DEVICE-DISABLED/DRIVER-DISABLED`, a node waiting names the
-supplier). Only the PCI bus has nodes so far. `devquery` prints it raw.
+supplier). Only the PCI bus has nodes so far.
 
-Not done: libdevices' back end over it. `OpenDeviceSource` still reads
-the hardware data; the back end is a source that maps the nodes onto
-`TDeviceTree` (states, status codes, the match explanation, the
-timeline) and keeps the hardware data for the buses that have no
-nodes yet (USB, ACPI, I2C, device tree). Until then the PCI functions'
-driver in kind 15 comes from the nodes, but a disabled or waiting
-function shows only as "no driver".
+### M2, library and programs
 
-Waits for later stages: hidden and remembered devices and the
-library side of M2; every action (M3); power and health (M4); load,
+- **The back end** (`userland/lib/devices`): `TDeviceManagerSource`
+  (`Devices.ManagerSource`) is what `OpenDeviceSource` returns when
+  `/dev/devices` opens: the hardware data's tree
+  (`THardwareDataSource`) with the device manager's nodes laid over it
+  (`Devices.ManagerNodes`), through a `TDeviceManagerReader`
+  (`Devices.ManagerKernel` over the device, or a recording:
+  `Devices.ManagerReader`, the `devices` folder `devices record` now
+  writes too).
+- **How the two sources merge, each device once.** A node's place
+  comes from its bus and location, named as the hardware data names
+  them (PCI `0000:00:1f.2` is `pci/0000:00:1f.2`, the root bus
+  `pci0000:00` is `pci/0000:00`; USB `usb/LOCATION`, ACPI
+  `acpi/PATH`, I2C, the device tree likewise, else the hardware data's
+  node of that bus whose identifier or location ends with the
+  location); the root is "This computer". Where the hardware data has
+  the device, its node keeps the name, identifiers, decoded details
+  and BARs, and takes the device manager's state, status code and
+  reason, driver, binding (rule, rank, every candidate's outcome and
+  text), links (by the other node's identifier in the tree), history,
+  times and DMA domain. A bridge or root bus no driver matches stays
+  the PCI core's. A node the hardware data does not have gets one of
+  its own from the records (identifiers, properties, resources, its
+  class from the class code). A removed node is a **remembered
+  device**: not connected, hidden unless Hidden devices is on, greyed,
+  with when it was last seen and the driver it had; a device that came
+  back is a new kernel node and takes the place, the old record beside
+  it (`pci/0000:01:00.0#2`). Buses without nodes yet (USB until its
+  conversion lands, ACPI, I2C, the device tree) keep what the hardware
+  data says, and gain the device manager's part as soon as their
+  nodes exist, with no change here.
+- **States**: `TDeviceStatus` has waiting, starting, failed, disabled
+  and removing besides started, no driver and gone; the marks
+  (`[wait]`, `[FAIL]`, `[off]`...) and the status codes as words are
+  the same in the tree, the detail, the command line and the JSON
+  (`statusCode`, `binding`, `links`, `history`, `kernelId`,
+  `remembered`; at the top `deviceManager`, `drivers`, `timeline`,
+  `eventsLost`: `Devices.JsonManager`). Needs attention: waiting,
+  failed, disabled, no driver, gone; not a remembered device.
+- **Consistency and live updates**: the nodes are read in pages; a
+  page at another generation than the first starts the reading again
+  (four times, then a note that the tree may be torn).
+  `TDeviceEventFollower` (`Devices.EventStream`) takes what the open's
+  queue holds as timeline entries and says when the tree is stale (the
+  generation moved) or events were lost (read it all again).
+- **`devices`** has the device manager's subcommands: `problems`,
+  `why DEVICE`, `info`, `timeline [DEVICE]`, `events [DEVICE] [-t S]`
+  and `watch` (the stream, re-reading on a stale tree and after events
+  lost), `drivers`, `driver NAME`, `rescan` (root; exit status 3 when
+  refused); a device can be named by its identifier, the device
+  manager's number or `8086:2725`. `devquery` is folded into it and
+  gone.
+- **Device Manager**: a mark over each device's picture (waiting,
+  failed, disabled, no driver; a group shows the worst of its devices;
+  `TTreeNode.Overlay` and `Dimmed` in libcontrols, the overlays
+  `overlay-waiting`, `-failed`, `-disabled`, `-no-driver`), the state
+  after each name, remembered devices greyed; the band has the reason
+  and the status code; the Driver page says why this driver (rule,
+  rank, every candidate and its outcome) or what it waits for; the
+  Overview has the links and the history; the timeline along the
+  bottom, newest first, for the device chosen and what is below it;
+  the summary strip counts what needs attention by state ("all devices
+  working"); the window follows the event stream every second and
+  reads the devices again when they changed.
+- **Tests**: `make devices-test` reads a recording of `/dev/devices`
+  over the made-up machine (each device once, a disabled, a waiting, a
+  failed device, a remembered one beside its return, a node of its
+  own, links, history, the timeline with lost events, the queue: an
+  event, a stale tree, events lost, a reading torn between two pages
+  read again); `make device-nodes-qemu-test` checks through `devices`;
+  `make device-manager-test` adds an RTL8139 under
+  `driver.disable=rtl8139` (disabled with its code and reason in
+  `devices --json`, `show`, `why` and the window) and an NVMe drive
+  hot plugged while the window is open (heard, read again, one more
+  device; `devices events` prints it).
+
+**Left of M2:** remembered devices of earlier boots and the timeline of
+earlier boots (the driver service, which also starts here for policy,
+is not written yet: only this boot's nodes are remembered); the other
+views of the design (By driver, By dependency, Problems as a view of
+its own, By power) and the timeline's filters by kind and severity;
+the remaining buses' nodes (USB in progress, then ACPI, I2C, the
+device tree), which need no change here.
+
+Waits for later stages: every action (M3); power and health (M4); load,
 unload and hosts (M5).
 
 ## Tests

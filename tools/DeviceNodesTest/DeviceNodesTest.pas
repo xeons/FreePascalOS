@@ -24,13 +24,20 @@
   for, weak links, and the cycle check of dependency links
   (Io.DeviceStartPlanning); ACPI and I2C matching as Linux's
   __acpi_match_device and i2c_device_match, and its _DEP rules
-  (Io.AcpiMatching), on devices of a Framework 16 like AMD laptop.
+  (Io.AcpiMatching), on devices of a Framework 16 like AMD laptop;
+  compatible matching and the links of device tree nodes on QEMU virt's
+  and the Raspberry Pi 5's trees (DeviceTreeNodeChecks).
+
+    DeviceNodesTest [VIRT.dtb [PI5.dtb]] [--verbose]
+
+  A tree not given or not there is skipped (said so); --verbose lists
+  every node's links.
 
   Prints every failed check and exits with 1 if there was one.
 }
 program DeviceNodesTest;
 
-{$mode objfpc}
+{$mode objfpc}{$H+}
 {$pointermath on}
 
 uses
@@ -40,7 +47,8 @@ uses
   Io.DeviceMatching,
   Io.UsbMatching,
   Io.AcpiMatching,
-  Io.DeviceStartPlanning;
+  Io.DeviceStartPlanning,
+  DeviceTreeNodeChecks;
 
 var
   Failures: Integer = 0;
@@ -605,7 +613,7 @@ begin
   CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), -1, 'and not another class');
 end;
 
-procedure TestDeviceTreeCompatible;
+procedure TestPrp0001Compatible;
 var
   Table: array[0..3] of TDeviceMatch;
   Device: TAcpiIdentity;
@@ -772,6 +780,32 @@ begin
   CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 0, 'a weak supplier that waits itself holds nobody');
 end;
 
+function TreeArgument(Index: Integer): string;
+var
+  Argument: Integer;
+  Seen: Integer;
+begin
+  Result := '';
+  Seen := 0;
+  for Argument := 1 to ParamCount do
+    if ParamStr(Argument) <> '--verbose' then
+    begin
+      Inc(Seen);
+      if Seen = Index then
+        Exit(ParamStr(Argument));
+    end;
+end;
+
+function IsVerbose: Boolean;
+var
+  Argument: Integer;
+begin
+  Result := False;
+  for Argument := 1 to ParamCount do
+    if ParamStr(Argument) = '--verbose' then
+      Exit(True);
+end;
+
 begin
   TestMatchApplies;
   TestBestMatchOfTable;
@@ -784,11 +818,14 @@ begin
   TestSuppliers;
   TestCycles;
   TestAcpiIdOrder;
-  TestDeviceTreeCompatible;
+  TestPrp0001Compatible;
   TestI2cMatching;
   TestAcpiTexts;
   TestAcpiDependencies;
   TestWeakSuppliers;
+  TestCompatibleMatching(@Check);
+  TestVirtLinks(@Check, TreeArgument(1), IsVerbose);
+  TestPi5Links(@Check, TreeArgument(2), IsVerbose);
   if Failures > 0 then
   begin
     WriteLn(Format('device manager test: %d of %d checks FAILED', [Failures, Checks]));

@@ -24,9 +24,9 @@ AC adapter and Framework EC id as an SSDT, twice:
   batteries bound to battery, the AC adapter to ac, the thermal zones to
   thermal, the fixed power button to button, the keyboard controller to
   i8042, the RTC to rtc-cmos, the HPET to hpet, the Framework EC id to
-  cros-ec-lpc, the processors to processor; devquery shows a battery's
+  cros-ec-lpc, the processors to processor; devices shows a battery's
   binding (the PNP0C0A rule), its properties (acpi.path) and the tree
-  with the ISA bridge started by isa-bridge; devquery drivers counts the
+  with the ISA bridge started by isa-bridge; devices drivers counts the
   batteries; powerstat lists them;
 - with driver.disable=battery: the batteries' nodes are disabled, naming
   the option, and powerstat has none.
@@ -172,22 +172,20 @@ checks.append(('the Framework EC id bound to cros-ec-lpc', listed(log, 'FRMWC004
 checks.append(('the processors bound to processor',
                re.search(r'\[devices\] (ACPI0007|LNXCPU):00 [^\n]*: started, processor', log) is not None))
 if shell:
-    text, ok = machine.run('devquery', 'TREE')
-    checks.append(('devquery shows the ISA bridge started by isa-bridge', ok and 'started, isa-bridge' in text))
-    battery = re.search(r'(\d+) PNP0C0A:00 [^\n]*: started, battery', text)
-    if battery is None:
-        battery = re.search(r'(\d+) \S+ Battery: started, battery', text)
+    text, ok = machine.run('devices tree', 'TREE')
+    checks.append(('devices tree shows the ISA bridge started by isa-bridge', ok and 'driver isa-bridge' in text))
+    battery = re.search(r'\[([^\]\s]+)\] #\d+\s+driver battery', text)
     if battery is not None:
-        text, ok = machine.run('devquery show ' + battery.group(1), 'SHOW')
+        text, ok = machine.run('devices show ' + battery.group(1), 'SHOW')
         checks.append(('a battery won by its PNP0C0A rule',
-                       ok and 'candidate battery by acpi:PNP0C0A (vendor+device): won' in text))
-        checks.append(('with its namespace path', re.search(r'property acpi\.path = \\_SB_\.BAT', text) is not None))
+                       ok and re.search(r'won\s+battery by acpi:PNP0C0A \(vendor\+device\)', text) is not None))
+        checks.append(('with its namespace path', re.search(r'acpi\.path: \\_SB_\.BAT', text) is not None))
         checks.append(('and its identifier', 'acpi:PNP0C0A' in text))
     else:
         checks.append(('a battery is in the tree', False))
-    text, ok = machine.run('devquery drivers', 'DRIVERS')
+    text, ok = machine.run('devices drivers', 'DRIVERS')
     checks.append(('the drivers list has battery with three devices',
-                   ok and re.search(r'battery \(acpi\): \d+ rules, 3 devices', text) is not None))
+                   ok and re.search(r'battery\s+acpi\s+\d+ rules\s+3 devices', text) is not None))
     text, ok = machine.run('powerstat', 'POWER', 60)
     checks.append(('powerstat lists the batteries', ok and 'Batteries:' in text and 'Batteries: none' not in text))
 machine.stop('first boot')

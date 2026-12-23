@@ -1,0 +1,332 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  libdevices' M2 back end on the host: the made-up machine's hardware
+  data with its device manager's records (DevicesTest.ManagerRecords)
+  laid over it - each device once, real states and status codes, the
+  PCI core's bridges kept, why each driver, links, history, a remembered
+  device beside the one that came back, a node the hardware data does
+  not have, the buses without nodes untouched, the drivers and the
+  timeline - then the views, text and JSON of it, the event stream (an
+  event, the generation moving, events lost) and a reading whose
+  generation moves between two pages, read again.
+}
+unit DevicesTest.Manager;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+procedure CheckDeviceManager(const Scratch: string);
+
+implementation
+
+uses
+  Classes,
+  SysUtils,
+  Contnrs,
+  TestChecks,
+  Abi.SystemCalls,
+  Json.Values,
+  Devices.Model,
+  Devices.HardwareReader,
+  Devices.Source,
+  Devices.ManagerReader,
+  Devices.ManagerNodes,
+  Devices.ManagerSource,
+  Devices.ManagerOutput,
+  Devices.EventStream,
+  Devices.Views,
+  Devices.Json,
+  Devices.TextOutput,
+  DevicesTest.Records,
+  DevicesTest.ManagerRecords;
+
+type
+  { Gives the nodes three at a time, and the second page of the first
+    reading at another generation (a device plugged in meanwhile). }
+  TShiftingReader = class(TRecordedDeviceManagerReader)
+  public
+    Calls: Integer;
+    function Control(Code: QWord; var Data; Size: QWord): LongInt; override;
+  end;
+
+function TShiftingReader.Control(Code: QWord; var Data; Size: QWord): LongInt;
+var
+  List: PAbiDevicesNodeList;
+begin
+  Result := inherited Control(Code, Data, Size);
+  if (Code <> ControlDevicesListNodes) or (Result <> ErrorNone) then
+    Exit;
+  List := @Data;
+  Inc(Calls);
+  if List^.Count > 3 then
+  begin
+    List^.Count := 3;
+    List^.More := 1;
+  end;
+  if Calls = 2 then
+    List^.Generation := List^.Generation + 1;
+end;
+
+function CountWithPrefix(Tree: TDeviceTree; const Prefix: string): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to Tree.Count - 1 do
+    if Copy(Tree[Index].Id, 1, Length(Prefix)) = Prefix then
+      Inc(Result);
+end;
+
+function ManagerSource(const Folder: string): TDeviceSource;
+begin
+  Result := TDeviceManagerSource.Create(THardwareDataSource.Create(TRecordedHardwareReader.Create(Folder), True),
+    TRecordedDeviceManagerReader.Create(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName));
+end;
+
+procedure CheckNodes(Tree: TDeviceTree);
+var
+  Node: TDeviceNode;
+  Index: Integer;
+  Found: Boolean;
+begin
+  Check(Tree.HasDeviceManager and (Tree.Generation = SyntheticGeneration), 'the device manager was read');
+  Check(Tree.Root.KernelId = 1, 'the root is the device manager''s node 1');
+  Check(CountWithPrefix(Tree, 'pci/0000:00:1f.3') = 1, 'the audio controller appears once');
+  Check(CountWithPrefix(Tree, 'pci/0000:00:14.0') = 1, 'the xHCI controller appears once');
+  Check(CountWithPrefix(Tree, 'pci/0000:00:00.0') = 1, 'the host bridge appears once');
+  Check(CountWithPrefix(Tree, 'pci/0000:01:00.0') = 2, 'the NVMe drive: the connected one and its record');
+  Node := Tree.Find('pci/0000:00:1f.3');
+  Check((Node <> nil) and (Node.Status = StatusDisabled) and (Node.KernelId = 6), 'the audio controller is disabled');
+  if Node <> nil then
+  begin
+    Check(Node.StatusCode = 'DEVICE-DISABLED/DRIVER-DISABLED', 'with its status code');
+    Check(Pos('driver.disable=hd-audio', Node.StatusText) > 0, 'and the reason');
+    Check((Length(Node.Candidates) = 1) and (Node.Candidates[0].Outcome = 'disabled') and
+      (Node.Candidates[0].Driver = 'hd-audio'), 'its candidate hd-audio is disabled');
+    Check(NodeNeedsAttention(Node), 'it needs attention');
+    Check(Node.NameSource = 'from its vendor and class codes', 'it keeps the hardware data''s name');
+  end;
+  Node := Tree.Find('pci/0000:00:00.0');
+  Check((Node <> nil) and (Node.Status = StatusStarted) and Node.DriverImplied and (Node.StatusCode = ''),
+    'the host bridge stays the PCI core''s');
+  Node := Tree.Find('pci/0000:00');
+  Check((Node <> nil) and (Node.KernelId = 2) and (Node.Status = StatusStarted), 'the root bus is node 2, the core''s');
+  Node := Tree.Find('pci/0000:00:14.0');
+  Check((Node <> nil) and (Node.Driver = 'xhci') and (Node.BindingRule = 'pci:c0c0330') and
+    (Node.BindingRank = 'class'), 'xHCI: bound by its class rule');
+  Check((Node <> nil) and (Length(Node.Candidates) = 1) and (Node.Candidates[0].Outcome = 'won'), 'which won');
+  Node := Tree.Find('pci/0000:01:00.0');
+  Check((Node <> nil) and (Node.KernelId = 8) and (Node.Status = StatusStarted) and Node.HotPlugged and
+    not Node.Remembered, 'the NVMe drive that came back has the place');
+  Check((Node <> nil) and (Node.Parent <> nil) and (Node.Parent.Id = 'pci/0000:00:1c.0'), 'behind its root port');
+  Node := Tree.FindKernelNode(7);
+  Check((Node <> nil) and Node.Remembered and Node.IsHidden and (Node.Status = StatusGone) and
+    (Node.Id = 'pci/0000:01:00.0#2'), 'its earlier self is remembered beside it');
+  Check((Node <> nil) and (Pos('its driver was nvme', Node.StatusText) > 0) and (Node.StateTime = 1050),
+    'with its driver and when it was last seen');
+  Check((Node <> nil) and not NodeNeedsAttention(Node), 'a remembered device is no problem');
+  Node := Tree.Find('pci/0000:00:1f.4');
+  Check((Node <> nil) and (Node.KernelId = 9) and (Node.Status = StatusWaiting), 'the SMBus controller waits');
+  if Node <> nil then
+  begin
+    Check((Node.Parent <> nil) and (Node.Parent.Id = 'pci/0000:00'), 'a node of its own, on the root bus');
+    Check(Node.StatusCode = 'DEVICE-WAITING/SUPPLIER-DISABLED', 'its status code');
+    Check((Length(Node.Links) = 1) and Node.Links[0].Supplier and (Node.Links[0].OtherId = 'pci/0000:00:1f.3') and
+      (Node.Links[0].OtherStatus = StatusDisabled), 'its supplier link names the audio controller');
+    Check(Node.Identifiers.IndexOf('8086:a0a3') >= 0, 'its identifiers from the records');
+    Check(GroupSystem in Node.Groups, 'its class from the class code');
+    Found := False;
+    for Index := 0 to Node.ResourceCount - 1 do
+      if (Node.Resources[Index].Kind = ResourceDma) and (Pos('translated', Node.Resources[Index].Text) > 0) then
+        Found := True;
+    Check(Found, 'its DMA domain');
+    Check((Node.ResourceCount >= 2) and not Node.Resources[0].HasAddress, 'its ports without an address');
+    Check((Length(Node.History) = 2) and (Node.History[1].Status = StatusWaiting), 'its history');
+  end;
+  Node := Tree.Find('pci/0000:00:02.0');
+  Check((Node <> nil) and (Node.Status = StatusFailed) and (Length(Node.Candidates) = 2) and
+    (Node.Candidates[1].Outcome = 'not tried'), 'the display controller failed; the next was not tried');
+  Found := False;
+  for Index := 0 to Tree.Count - 1 do
+    if (Tree[Index].Bus = BusUsb) and (Tree[Index].KernelId = 0) and (Tree[Index].Status = StatusStarted) then
+      Found := True;
+  Check(Found, 'USB keeps the hardware data''s nodes');
+  Check(Length(Tree.Drivers) = 4, 'the four drivers');
+  Check((Length(Tree.Drivers) = 4) and Tree.Drivers[2].Disabled and (Tree.Drivers[2].Name = 'hd-audio'),
+    'hd-audio is disabled');
+  Check(Tree.EventCount = 5, 'the timeline has five events');
+  Check(Tree.EventsLost = 2, 'the two oldest are lost');
+  Check((Tree.EventCount = 5) and (Tree.Event(0).NodeId = 'pci/0000:00:1f.3') and (Tree.Event(0).Kind = 'state'),
+    'the first is the audio controller''s');
+  Check((Tree.EventCount = 5) and (Tree.Event(4).Kind = 'bound') and (Tree.Event(4).Driver = 'nvme') and
+    (Tree.Event(4).NodeId = 'pci/0000:01:00.0'), 'the last binds nvme');
+end;
+
+procedure CheckForms(Tree: TDeviceTree);
+var
+  Filter: TDeviceFilter;
+  Root: TDeviceViewItem;
+  Lines: TStringList;
+  Json: TJsonObject;
+  Copy: TDeviceTree;
+  Node: TDeviceNode;
+begin
+  Filter := NoFilter;
+  Filter.ProblemsOnly := True;
+  Root := BuildView(Tree, ViewByConnection, Filter);
+  Lines := TStringList.Create;
+  try
+    WriteView(Root, ViewByConnection, Lines);
+    Check((Pos('pci/0000:00:1f.3', Lines.Text) > 0) and (Pos('pci/0000:00:1f.4', Lines.Text) > 0) and
+      (Pos('pci/0000:00:02.0', Lines.Text) > 0), 'Problems: disabled, waiting and failed');
+    Check(Pos('[off]', Lines.Text) > 0, 'with their marks');
+    Check(Pos('pci/0000:01:00.0#2', Lines.Text) = 0, 'but not the remembered device');
+    Root.Free;
+    Filter := NoFilter;
+    Filter.ShowHidden := True;
+    Root := BuildView(Tree, ViewByConnection, Filter);
+    Lines.Clear;
+    WriteView(Root, ViewByConnection, Lines);
+    Check(Pos('[gone]', Lines.Text) > 0, 'Hidden devices: the remembered one');
+    Lines.Clear;
+    WriteNode(Tree.Find('pci/0000:00:1f.3'), Lines, nil, False);
+    Check((Pos('Why this driver', Lines.Text) > 0) and (Pos('DEVICE-DISABLED/DRIVER-DISABLED', Lines.Text) > 0),
+      'show: why, with the code');
+    Check(Pos('disabled     hd-audio by pci:c0403 (class)', Lines.Text) > 0, 'show: the candidate');
+    Lines.Clear;
+    WriteNode(Tree.Find('pci/0000:00:1f.4'), Lines, nil, False);
+    Check(Pos('needs     ', Lines.Text) > 0, 'show: the supplier');
+    Lines.Clear;
+    WriteTimeline(Tree, '', Lines);
+    Check(Pos('(2 older events', Lines.Text) > 0, 'the timeline says what is lost');
+    Check(Pos('bound nvme', Lines.Text) > 0, 'the timeline: bound nvme');
+    Lines.Clear;
+    WriteTimeline(Tree, 'pci/0000:00:1c.0', Lines);
+    Check((Pos('bound nvme', Lines.Text) > 0) and (Pos('pci/0000:00:1f.3', Lines.Text) = 0),
+      'a device''s timeline has what is below it only');
+    Lines.Clear;
+    WriteDriverList(Tree, Lines);
+    Check(Pos('disabled (driver.disable=)', Lines.Text) > 0, 'the driver list');
+    Lines.Clear;
+    WriteSummary(Tree, Lines);
+    Check(Pos('1 disabled', Lines.Text) > 0, 'the summary counts by state');
+  finally
+    Lines.Free;
+    Root.Free;
+  end;
+  Json := TreeToJson(Tree, DefaultJsonOptions);
+  Copy := TDeviceTree.Create;
+  try
+    Check(TreeFromJson(Json, Copy), 'JSON reads back');
+    Check(Copy.HasDeviceManager and (Copy.Generation = SyntheticGeneration), 'JSON: the generation');
+    Node := Copy.Find('pci/0000:00:1f.3');
+    Check((Node <> nil) and (Node.Status = StatusDisabled) and (Node.StatusCode = 'DEVICE-DISABLED/DRIVER-DISABLED')
+      and (Length(Node.Candidates) = 1), 'JSON: the audio controller''s status and candidate');
+    Node := Copy.Find('pci/0000:01:00.0#2');
+    Check((Node <> nil) and Node.Remembered, 'JSON: the remembered device');
+    Node := Copy.Find('pci/0000:00:1f.4');
+    Check((Node <> nil) and (Length(Node.Links) = 1) and (Length(Node.History) = 2), 'JSON: links and history');
+    Check((Copy.EventCount = 5) and (Copy.EventsLost = 2) and (Length(Copy.Drivers) = 4),
+      'JSON: the timeline and drivers');
+  finally
+    Copy.Free;
+    Json.Free;
+  end;
+end;
+
+procedure CheckStream(Source: TDeviceSource; Tree: TDeviceTree; const Folder: string);
+var
+  Follower: TDeviceEventFollower;
+  Events: TObjectList;
+  Result_: TDeviceFollowResult;
+begin
+  Follower := TDeviceEventFollower.Create(Source.DeviceManager);
+  Events := TObjectList.Create(True);
+  try
+    Result_ := Follower.Poll(Tree, Events);
+    Check((Result_.Count = 1) and not Result_.Lost and not Result_.Stale, 'the queue: one event, the tree current');
+    Check((Events.Count = 1) and (TDeviceEvent(Events[0]).Kind = 'start-failed') and
+      (TDeviceEvent(Events[0]).NodeId = 'pci/0000:00:02.0'), 'the event names its device');
+    Result_ := Follower.Poll(Tree, Events);
+    Check(Result_.Count = 0, 'then nothing');
+    QueueEvents(Folder, SyntheticGeneration + 1, [DeviceEventNodeAdded], [11]);
+    Result_ := Follower.Poll(Tree, Events);
+    Check((Result_.Count = 1) and Result_.Stale and not Result_.Lost, 'a node added: the tree is stale');
+    Check((Events.Count = 2) and (TDeviceEvent(Events[1]).NodeId = ''), 'its node is not in the tree yet');
+    QueueEvents(Folder, SyntheticGeneration + 2, [DeviceEventEventsLost], [0]);
+    Result_ := Follower.Poll(Tree, Events);
+    Check(Result_.Lost and Result_.Stale, 'events lost: read again');
+    Check(Source.ReadTree(Tree) and (Tree.Generation = SyntheticGeneration + 2), 'the new reading has the generation');
+  finally
+    Events.Free;
+    Follower.Free;
+  end;
+end;
+
+procedure CheckShiftingRead(const Folder: string);
+var
+  Hardware: TDeviceSource;
+  Reader: TShiftingReader;
+  Tree: TDeviceTree;
+begin
+  Hardware := THardwareDataSource.Create(TRecordedHardwareReader.Create(Folder), True);
+  Reader := TShiftingReader.Create(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName);
+  Tree := TDeviceTree.Create;
+  try
+    Hardware.ReadTree(Tree);
+    Check(MergeDeviceManagerNodes(Tree, Reader), 'a reading in pages of three');
+    Check(Reader.Calls > 4, 'read again after the generation moved');
+    Check(Tree.Problems.IndexOf('The devices kept changing while they were read: the tree may be torn') < 0,
+      'and not torn');
+    Check(Tree.FindKernelNode(10) <> nil, 'with every node');
+  finally
+    Tree.Free;
+    Reader.Free;
+    Hardware.Free;
+  end;
+end;
+
+procedure CheckDeviceManager(const Scratch: string);
+var
+  Folder: string;
+  Source: TDeviceSource;
+  Tree: TDeviceTree;
+begin
+  Folder := IncludeTrailingPathDelimiter(Scratch) + 'manager';
+  WriteSyntheticRecording(Folder, False);
+  WriteDeviceManagerRecording(Folder);
+  Source := ManagerSource(Folder);
+  Tree := TDeviceTree.Create;
+  try
+    Check(Source.ReadTree(Tree), 'the recording with the device manager reads');
+    CheckNodes(Tree);
+    CheckForms(Tree);
+    CheckStream(Source, Tree, Folder);
+  finally
+    Tree.Free;
+    Source.Free;
+  end;
+  WriteDeviceManagerRecording(Folder);
+  CheckShiftingRead(Folder);
+end;
+
+end.

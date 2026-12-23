@@ -131,6 +131,7 @@ uses
   Memory.KernelHeap,
   Io.UsbMatching,
   Io.AcpiMatching,
+  Io.DeviceTreeMatching,
   Kernel.Mutex,
   Kernel.Options,
   Debug.Output,
@@ -277,13 +278,18 @@ end;
 
 { --- Candidates ------------------------------------------------------------ }
 
-function MatchOf(Driver: PDriverDescription; Node: PDeviceNode; out Rank: LongWord): PDeviceMatch;
+{ The entry of Driver's table that applies to Node, nil if none; Rank
+  its rank, Score how well a device tree entry matched (0 otherwise). }
+function MatchOf(Driver: PDriverDescription; Node: PDeviceNode; out Rank: LongWord; out Score: LongInt): PDeviceMatch;
 begin
   Result := nil;
   Rank := 0;
+  Score := 0;
   if Driver^.Bus <> Node^.Bus then
     Exit;
-  if Node^.Bus = DeviceBusPci then
+  if Node^.Bus = DeviceBusDeviceTree then
+    Result := BestCompatibleMatch(Driver^.Matches, Node^.Compatible, Score)
+  else if Node^.Bus = DeviceBusPci then
     Result := BestPciMatch(Driver^.Matches, Node^.Pci)
   else if (Node^.Bus = DeviceBusUsb) and
      (((Driver^.Flags and DriverFlagUsbDevice) <> 0) <> Node^.Usb.IsInterface) then
@@ -304,18 +310,20 @@ var
   Index: LongInt;
   Match: PDeviceMatch;
   Rank: LongWord;
+  Score: LongInt;
   Candidate: TMatchCandidate;
 begin
   Node^.CandidateCount := 0;
   for Index := 0 to DriverCount - 1 do
   begin
-    Match := MatchOf(Drivers[Index], Node, Rank);
+    Match := MatchOf(Drivers[Index], Node, Rank, Score);
     if (Match = nil) or (Node^.CandidateCount >= DeviceMaximumCandidates) then
       Continue;
     ZeroMemory(@Candidate, SizeOf(Candidate));
     Candidate.DriverIndex := Index;
     Candidate.Order := Drivers[Index]^.Order;
     Candidate.Rank := Rank;
+    Candidate.MatchScore := Score;
     Candidate.Match := Match;
     Candidate.Disabled := Drivers[Index]^.Disabled;
     if Candidate.Disabled then
@@ -407,7 +415,7 @@ begin
   if Index = 0 then
     Exit(PDeviceNode(Node)^.Parent);
   Link := @PDeviceNode(Node)^.Links[Index - 1];
-  if (Link^.Flags and (DeviceLinkDroppedCycle or DeviceLinkUnresolved)) <> 0 then
+  if (Link^.Flags and (DeviceLinkDroppedCycle or DeviceLinkUnresolved or DeviceLinkRelaxed)) <> 0 then
     Exit(nil);
   Result := Link^.Supplier;
 end;
@@ -528,7 +536,8 @@ begin
   for Index := 0 to Node^.LinkCount - 1 do
   begin
     Link := @Node^.Links[Index];
-    if (Link^.Supplier <> nil) and ((Link^.Flags and (DeviceLinkDroppedCycle or DeviceLinkUnresolved)) = 0) then
+    if (Link^.Supplier <> nil) and
+       ((Link^.Flags and (DeviceLinkDroppedCycle or DeviceLinkUnresolved or DeviceLinkRelaxed)) = 0) then
       AddSupplier(Link^.Supplier, (Link^.Flags and DeviceLinkOptional) <> 0, (Link^.Flags and DeviceLinkWeak) <> 0);
   end;
   Item^.SupplierCount := Plan^.SupplierCount - Item^.FirstSupplier;
@@ -582,6 +591,7 @@ begin
     Driver := ChosenDriverOf(Node);
     AppendText(Text, Capacity, 'waits for the kernel''s ');
     case Driver^.Service of
+      DeviceServicePlatform: AppendText(Text, Capacity, 'device manager');
       DeviceServiceBuses: AppendText(Text, Capacity, 'buses');
       DeviceServiceIoSystem: AppendText(Text, Capacity, 'I/O system');
       DeviceServiceDisplays: AppendText(Text, Capacity, 'display framework');
@@ -645,7 +655,10 @@ begin
       Node^.Candidates[Index].Outcome := DeviceCandidateWon
     else if Node^.Candidates[Index].Outcome = 0 then
     begin
-      if Node^.Candidates[Index].Rank < Node^.Candidates[Winner].Rank then
+      { A device tree rule for a later compatible string ranks lower too. }
+      if (Node^.Candidates[Index].Rank < Node^.Candidates[Winner].Rank) or
+         ((Node^.Candidates[Index].Rank = Node^.Candidates[Winner].Rank) and
+          (Node^.Candidates[Index].MatchScore < Node^.Candidates[Winner].MatchScore)) then
         Node^.Candidates[Index].Outcome := DeviceCandidateLowerRank
       else
         Node^.Candidates[Index].Outcome := DeviceCandidateNotTried;
@@ -873,6 +886,8 @@ type
     DeviceId: Word;
     { An ACPI or I2C node's first identifier ("acpi:PNP0C0A"), else empty. }
     Identifier: array[0..DeviceIdentifierLength - 1] of Char;
+    { A device tree node (its name holds its compatible string). }
+    IsTreeNode: Boolean;
     State: LongWord;
     Driver: PChar;
     StatusText: array[0..DeviceStatusTextLength - 1] of Char;
@@ -886,14 +901,17 @@ begin
   DebugWrite(@Listed.Location[0]);
   DebugWrite(' ');
   if Listed.Identifier[0] <> #0 then
-    DebugWrite(@Listed.Identifier[0])
-  else
+  begin
+    DebugWrite(@Listed.Identifier[0]);
+    DebugWrite(' ');
+  end
+  else if not Listed.IsTreeNode then
   begin
     DebugWriteHex(Listed.VendorId, 4);
     DebugWrite(':');
     DebugWriteHex(Listed.DeviceId, 4);
+    DebugWrite(' ');
   end;
-  DebugWrite(' ');
   DebugWrite(@Listed.Name[0]);
   DebugWrite(': ');
   DebugWrite(DeviceStateName(Listed.State));
@@ -939,6 +957,7 @@ begin
       CopyMemory(@Listed.StatusText[0], @Node^.StatusText[0], SizeOf(Listed.StatusText));
       Listed.VendorId := Node^.Pci.VendorId;
       Listed.DeviceId := Node^.Pci.DeviceId;
+      Listed.IsTreeNode := Node^.Bus = DeviceBusDeviceTree;
       if Node^.Bus = DeviceBusUsb then
       begin
         Listed.VendorId := Node^.Usb.VendorId;
@@ -964,6 +983,9 @@ begin
       Inc(Counts[Listed.State]);
     Inc(Total);
   until False;
+  { No device tree (a PC): nothing to say. }
+  if (Total = 0) and (Bus = DeviceBusDeviceTree) then
+    Exit;
   DebugBeginMessage;
   DebugWriteTag('devices');
   DebugWriteDecimal(Total);

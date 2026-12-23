@@ -19,7 +19,7 @@
 USB device nodes test (docs/architecture/device-nodes.md, "USB"): boots
 q35 with QEMU's xHCI holding a keyboard, a tablet, a USB disk, a USB
 audio device left to driver.disable=audio, and a hub with a mouse
-behind it, and checks through the serial shell and devquery:
+behind it, and checks through the serial shell and the devices command:
 
 - the [devices] list's USB part: the keyboard's and tablet's interfaces
   bound to hid, the disk's to usb-storage, the hub's to hub and the
@@ -168,12 +168,40 @@ def monitor(command):
             return ''
 
 
-def tree_line(text, pattern):
-    """The tree line matching pattern: its indentation, node and text."""
-    found = re.search(r'^( *)(\d+) ' + pattern, text, re.M)
+def node_line(text, node_id):
+    """The devices tree line of node_id ("usb/1-1:1.0"): its indentation,
+    the device manager's number and the line; None if it is not there."""
+    found = re.search(r'^( *)\S.*\[' + re.escape(node_id) + r'\] #(\d+)([^\r\n]*)', text, re.M)
     if found is None:
         return None
     return len(found.group(1)), int(found.group(2)), found.group(0)
+
+
+def listed_location(pattern):
+    """The location of the [devices] line matching pattern."""
+    for location, ids, rest in usb_lines:
+        if re.search(pattern, location + ' ' + ids + ' ' + rest):
+            return location
+    return None
+
+
+def connected_to(node_id):
+    """The node devices show says node_id is connected to."""
+    text, ok = run('devices show ' + node_id, 'PARENT' + str(len(received)))
+    found = re.search(r'Connected to: [^\r\n]*\[([^\]\r\n]+)\]', text)
+    return found.group(1) if found else None
+
+
+def is_below(node_id, ancestor_id):
+    """node_id is connected to ancestor_id, directly or through a root hub."""
+    parent = connected_to(node_id)
+    steps = 0
+    while parent is not None and steps < 3:
+        if parent == ancestor_id:
+            return True
+        parent = connected_to(parent)
+        steps += 1
+    return False
 
 
 def count_disks():
@@ -207,60 +235,71 @@ checks.append(('and the audio control interface disabled with its driver named',
                listed_has(r'USB audio control: disabled \([^\n]*driver\.disable=audio')))
 checks.append(('and the audio streaming interface without a driver', listed_has(r'USB audio streaming: no driver')))
 if shell:
-    text, ok = run('devquery', 'TREE')
-    nodes_before = set(int(found) for found in re.findall(r'^ *(\d+) ', text, re.M))
-    controller = tree_line(text, r'\S+ USB controller \(xHCI\): started, xhci')
-    keyboard_interface = tree_line(text, r'(\d+-[\d.]+):1\.0 USB HID boot keyboard: started, hid')
-    keyboard = None
-    if keyboard_interface is not None:
-        location = re.search(r' (\d+-[\d.]+):1\.0 ', keyboard_interface[2]).group(1)
-        keyboard = tree_line(text, re.escape(location) + r' USB device: started, usb')
-    hub = tree_line(text, r'(\d+-\d+) USB hub: started, usb')
-    mouse = None
-    if hub is not None:
-        location = re.search(r' (\d+-\d+) USB hub', hub[2]).group(1)
-        mouse = tree_line(text, re.escape(location) + r'\.1 USB device: started, usb')
-    checks.append(('devquery shows the xHCI controller', ok and controller is not None))
-    checks.append(('with the keyboard below it', controller is not None and keyboard is not None and
-                   keyboard[0] > controller[0]))
-    checks.append(('and its interface below the keyboard', keyboard is not None and keyboard_interface is not None and
-                   keyboard_interface[0] > keyboard[0]))
-    checks.append(('and the mouse below the hub', hub is not None and mouse is not None and mouse[0] > hub[0]))
-    if keyboard_interface is not None:
-        text, ok = run('devquery show ' + str(keyboard_interface[1]), 'SHOW')
+    text, ok = run('devices tree', 'TREE')
+    nodes_before = set(int(found) for found in re.findall(r'\] #(\d+)', text))
+    controller = re.search(r'\[(pci/[0-9a-f:.]+)\] #\d+  driver xhci', text)
+    keyboard_location = listed_location(r':1\.0 0627:0001 USB HID boot keyboard: started, hid')
+    keyboard_interface = node_line(text, 'usb/' + keyboard_location) if keyboard_location else None
+    keyboard_device = keyboard_location.split(':')[0] if keyboard_location else None
+    keyboard = node_line(text, 'usb/' + keyboard_device) if keyboard_device else None
+    hub_location = listed_location(r'^\d+-\d+ \S+ USB hub: started, usb$')
+    mouse_location = listed_location(r'^\d+-\d+\.1 0627:0001 USB device: started, usb')
+    checks.append(('devices tree shows the xHCI controller with its driver', ok and controller is not None))
+    checks.append(('and the keyboard and its interface, bound to usb and hid',
+                   keyboard is not None and 'driver usb' in keyboard[2] and
+                   keyboard_interface is not None and 'driver hid' in keyboard_interface[2]))
+    checks.append(('the keyboard below the xHCI function', controller is not None and keyboard_device is not None and
+                   is_below('usb/' + keyboard_device, controller.group(1))))
+    checks.append(('its interface below the keyboard', keyboard_location is not None and
+                   connected_to('usb/' + keyboard_location) == 'usb/' + keyboard_device))
+    checks.append(('and the mouse below the hub', hub_location is not None and mouse_location is not None and
+                   mouse_location.startswith(hub_location + '.') and
+                   connected_to('usb/' + mouse_location) == 'usb/' + hub_location))
+    if keyboard_location is not None:
+        text, ok = run('devices show usb/' + keyboard_location, 'SHOW')
         checks.append(('the keyboard interface was bound to hid by its interface class rule',
-                       ok and 'driver: hid by usb:ic03 (class)' in text))
+                       ok and 'hid was chosen by its rule usb:ic03 (class)' in text))
         checks.append(('the game pad driver was tried first and declined',
-                       re.search(r'candidate gamepad by usb:ic03 \(class\): declined', text) is not None))
+                       re.search(r'declined\s+gamepad by usb:ic03 \(class\)', text) is not None))
         checks.append(('its identifiers name the interface class', 'usb:ic03isc01ip01' in text))
-        checks.append(('and its properties the interface', 'property usb.interface-class = 3' in text))
+        checks.append(('and its vendor and product', '0627:0001' in text))
+        checks.append(('and its properties the interface', 'usb.interface-class: 3' in text))
     else:
-        checks.append(('the keyboard interface is in the tree', False))
-    text, ok = run('devquery drivers', 'DRIVERS')
-    checks.append(('the drivers list has audio disabled', ok and re.search(r'audio \(usb\): .*disabled', text) is not None))
-    checks.append(('and usb-storage with one device', re.search(r'usb-storage \(usb\): \d+ rules, 1 devices', text) is not None))
-    text, ok = run('devquery driver gamepad', 'GAMEPAD')
+        checks.append(('the keyboard interface is in the [devices] list', False))
+    text, ok = run('devices drivers', 'DRIVERS')
+    checks.append(('the drivers list has audio disabled',
+                   ok and re.search(r'^audio\s+usb\s+\d+ rules\s+\d+ devices\s+disabled', text, re.M) is not None))
+    checks.append(('and usb-storage with one device',
+                   re.search(r'^usb-storage\s+usb\s+\d+ rules\s+1 devices', text, re.M) is not None))
+    text, ok = run('devices driver gamepad', 'GAMEPAD')
     checks.append(('the game pad driver\'s rules are xpad\'s', ok and 'usb:v045EicFFisc5Dip01 (class)' in text))
     disks_before = count_disks()
 
-
-    def new_line(text, pattern):
-        """A tree line matching pattern of a node that was not there at first."""
-        for found in re.finditer(r'^( *)(\d+) ' + pattern, text, re.M):
-            if int(found.group(2)) not in nodes_before:
-                return len(found.group(1)), int(found.group(2)), found.group(0)
+    def new_node(text, pattern):
+        """The node id and number of a tree line matching pattern (a part
+        of its line after the number) of a node that was not there at
+        first."""
+        for found in re.finditer(r'\[(usb/[^\]]+)\] #(\d+)([^\r\n]*)', text):
+            if int(found.group(2)) not in nodes_before and re.search(pattern, found.group(3)):
+                return found.group(1), int(found.group(2)), found.group(0)
         return None
 
+    def gone(text, node):
+        """The node is shown not connected, or not at all."""
+        if node is None:
+            return False
+        found = re.search(r'^ *(\S+)[^\r\n]*\] #' + str(node[1]) + r'\b', text, re.M)
+        return found is None or found.group(1) == '[gone]'
 
-    # The disk plugged in and out, with an open waiting for events.
-    type_line('devquery events -t 60 > /tmp/events.log &')
+    # The disk plugged in and out, with the event stream followed.
+    type_line('devices events -t 60 > /tmp/events.log &')
     collect(2)
     answer = monitor('device_add usb-storage,bus=xhci.0,drive=hot,id=hotdisk')
     checks.append(('QEMU added the USB disk', 'Error' not in answer))
     collect(8)
-    text, ok = run('devquery', 'PLUGGED')
-    disk_device = new_line(text, r'\d+-[\d.]+ USB device: started, usb')
-    disk_interface = new_line(text, r'\d+-[\d.]+:1\.0 USB mass storage: started, usb-storage')
+    text, ok = run('devices tree', 'PLUGGED')
+    disk_device = new_node(text, r'driver usb$')
+    disk_interface = new_node(text, r'driver usb-storage')
     checks.append(('the plugged disk has a node bound to usb', disk_device is not None))
     checks.append(('and its interface one bound to usb-storage', disk_interface is not None))
     disks_plugged = count_disks()
@@ -268,40 +307,34 @@ if shell:
     answer = monitor('device_del hotdisk')
     checks.append(('QEMU took the USB disk away', 'Error' not in answer))
     collect(6)
-    text, ok = run('devquery', 'UNPLUGGED')
-    checks.append(('its nodes are removed', disk_device is not None and disk_interface is not None and
-                   re.search(r'^ *' + str(disk_device[1]) + r' \S+ USB device: removed', text, re.M) is not None and
-                   re.search(r'^ *' + str(disk_interface[1]) + r' \S+ USB mass storage: removed', text, re.M)
-                   is not None))
+    text, ok = run('devices tree', 'UNPLUGGED')
+    checks.append(('its nodes are removed', gone(text, disk_device) and gone(text, disk_interface)))
     checks.append(('and its disk is gone', count_disks() == disks_before))
-    text, ok = run('devquery drivers', 'DRIVERS2')
-    checks.append(('usb-storage has one device again', re.search(r'usb-storage \(usb\): \d+ rules, 1 devices', text)
-                   is not None))
+    text, ok = run('devices drivers', 'DRIVERS2')
+    checks.append(('usb-storage has one device again',
+                   re.search(r'^usb-storage\s+usb\s+\d+ rules\s+1 devices', text, re.M) is not None))
 
     # A keyboard likewise.
     answer = monitor('device_add usb-kbd,bus=xhci.0,id=hotkbd')
     checks.append(('QEMU added a keyboard', 'Error' not in answer))
     collect(6)
-    text, ok = run('devquery', 'KEYBOARD')
-    hot_keyboard = new_line(text, r'\d+-[\d.]+:1\.0 USB HID boot keyboard: started, hid')
+    text, ok = run('devices tree', 'KEYBOARD')
+    hot_keyboard = new_node(text, r'driver hid')
     checks.append(('the plugged keyboard\'s interface is bound to hid', hot_keyboard is not None))
     monitor('device_del hotkbd')
     collect(6)
-    text, ok = run('devquery', 'KEYBOARD2')
-    checks.append(('and removed when unplugged', hot_keyboard is not None and
-                   re.search(r'^ *' + str(hot_keyboard[1]) + r' \S+ USB HID boot keyboard: removed', text, re.M)
-                   is not None))
+    text, ok = run('devices tree', 'KEYBOARD2')
+    checks.append(('and removed when unplugged', gone(text, hot_keyboard)))
     collect(40)
     text, ok = run('cat /tmp/events.log', 'EVENTS')
     if disk_interface is not None:
-        node = str(disk_interface[1])
-        checks.append(('the waiting open was told the disk interface was added',
-                       re.search(r'node ' + node + r' added', text) is not None))
-        checks.append(('bound to usb-storage', re.search(r'node ' + node + r' bound, started, usb-storage', text)
-                       is not None))
-        checks.append(('and removed', re.search(r'node ' + node + r' removed, removed', text) is not None))
+        name = '(?:' + re.escape(disk_interface[0]) + '|node ' + str(disk_interface[1]) + ')'
+        checks.append(('the event stream told the disk interface was added',
+                       re.search(name + r'\s+added', text) is not None))
+        checks.append(('bound to usb-storage', re.search(name + r'\s+bound usb-storage, started', text) is not None))
+        checks.append(('and removed', re.search(name + r'\s+removed', text) is not None))
     else:
-        checks.append(('the waiting open was told of the disk', False))
+        checks.append(('the event stream told of the disk', False))
 if qemu.poll() is None:
     qemu.kill()
 qemu.wait()

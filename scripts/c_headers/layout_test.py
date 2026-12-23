@@ -171,8 +171,31 @@ class LayoutTestWriter:
             '  WriteLn;',
             'end;',
             '',
-            'begin',
-        ] + self.pascal_lines + ['end.', ''])
+        ] + self.pascal_parts() + ['end.', ''])
+
+    def pascal_parts(self):
+        """The checks in procedures of at most PASCAL_PART_LINES lines
+        each (FPC refuses one main block with thousands of WriteLn
+        calls: "Procedure too complex"), split only outside conditional
+        directives, then a main block calling them in order."""
+        parts = [[]]
+        depth = 0
+        for line in self.pascal_lines:
+            if depth == 0 and len(parts[-1]) >= PASCAL_PART_LINES:
+                parts.append([])
+            parts[-1].append(line)
+            if line.startswith('{$ifdef') or line.startswith('{$ifndef'):
+                depth += 1
+            elif line.startswith('{$endif'):
+                depth -= 1
+        lines = []
+        for number, part in enumerate(parts, 1):
+            lines += ['procedure PrintPart%d;' % number, 'begin'] + part + ['end;', '']
+        return lines + ['begin'] + ['  PrintPart%d;' % number for number in range(1, len(parts) + 1)]
+
+
+# Lines of checks in one generated Pascal procedure.
+PASCAL_PART_LINES = 1000
 
 
 def write_layout_test(translation, c_path, pascal_path):

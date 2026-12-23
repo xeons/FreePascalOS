@@ -1,6 +1,6 @@
 # Device nodes and the device manager (kernel)
 
-<!-- summary: what migration phase 1's PCI, USB, ACPI and I2C steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, ACPI devices as nodes with Linux's acpi_device_id and PRP0001 rules and _DEP links, I2C devices below their controllers, driver.disable=, the [devices] list, /dev/devices and devquery, the tests -->
+<!-- summary: what migration phase 1's PCI, USB, ACPI, I2C and device tree steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, ACPI devices as nodes with Linux's acpi_device_id and PRP0001 rules and _DEP links, I2C devices below their controllers, device tree nodes with of_match_device matching and fw_devlink's links, driver.disable=, the [devices] list, /dev/devices and devices, the tests -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -8,8 +8,7 @@ Part of the architecture notes; the index of every section is in
 The design is [driver-framework.md](driver-framework.md) ("The device
 model"; its "Status" says how far the migration is). This note
 describes what exists: the core every bus uses, and the PCI, USB,
-ACPI and I2C buses on it. The device tree still finds its devices the
-old way (each driver scanning, called from `Io.Startup`).
+ACPI, I2C and device tree buses on it.
 
 ### The units
 
@@ -33,6 +32,13 @@ old way (each driver scanning, called from `Io.Startup`).
 | `Io.AcpiPlatformDrivers` | platform drivers (`TPlatformDriver`) as drivers of ACPI and I2C nodes |
 | `Io.AcpiCoreDrivers` | the drivers of the devices the ACPI code drives itself (`ec`, `battery`, `ac`, `button`, `thermal`, `processor`...) and the devices each has |
 | `Io.I2cBusNodes` | the I2C devices' nodes below their controller's |
+| `Io.DeviceTreeMatching` | compatible rules and lists, Linux's `of_match_device` score, the `dt:` texts. Plain Pascal (host test) |
+| `Io.DeviceTreePopulation` | which tree nodes are devices (`of_platform_populate`'s rules). Plain Pascal (host test) |
+| `Firmware.DeviceTreeSuppliers` | the suppliers a node's properties name (fw_devlink's `of_supplier_bindings`). Plain Pascal (host test) |
+| `Io.DeviceTreeLinks` | a node's links from its suppliers (the device at or above each, deduplicated). Plain Pascal (host test) |
+| `Io.DeviceTreeBus` | the device tree's nodes: location, name, identifiers, properties, resources, links; the children a driver populates |
+| `Io.DeviceTreeDrivers` | registering a device tree driver, starting a node with a platform probe |
+| `Drivers.DeviceTreePlatform` | the drivers of the parts the kernel runs itself (GIC, timer, PSCI, PL031, simple buses, fixed clocks, the ECAM host, the Pi 5's reset and MSI controllers, the firmware and its clocks) |
 
 ### Nodes
 
@@ -91,7 +97,7 @@ interface) marks its node failed with `MarkDeviceNodeFailed` when the
 bring-up does not work after all.
 
 **`driver.disable=NAME[,NAME...]`** disables drivers by their names
-(`devquery drivers` lists them): their candidates never win; a node
+(`devices drivers` lists them): their candidates never win; a node
 whose only candidates are disabled is `Disabled`, with the driver
 named in its reason.
 
@@ -127,8 +133,13 @@ the first Wi-Fi card, SD hosts last among the disks.
 At boot:
 
 1. `InitializeBuses`: the device manager, the drivers, `/dev/devices`;
-   PCI is enumerated, then `CreatePciDeviceNodes` makes the nodes
-   (bridges first, so a function finds its parent).
+   ECAM PCI is enumerated; the device tree's nodes are made
+   (`CreateDeviceTreeNodes`) and the platform service runs: the
+   watchdog, the kernel's own parts, the mailbox, the UARTs, the Pi
+   5's PCIe hosts (which add their functions to PCI), DMA. Then
+   `CreatePciDeviceNodes` makes the PCI nodes (bridges first, so a
+   function finds its parent; a root bus below its host bridge's
+   device tree node).
 2. `StartBusDrivers` (after the IOMMU on x86-64): the bus service runs.
 3. After the namespace is loaded, `CreateAcpiDeviceNodes`: the PCI
    companions, the ACPI nodes and their links; the buses' service's
@@ -138,15 +149,16 @@ At boot:
    802.11 thread, the USB hub and class drivers), then the I/O service
    runs: the ACPI GPIO and I2C controllers (their I2C devices' nodes
    made as each bus registers), the PCI drivers in their order, HID
-   over I2C, GENET, the ACPI xHCI and SD hosts. The device tree's
-   platform parts follow (HDMI audio, its GENET, Cadence GEM, the
-   simulated radio, platform xHCI and SDHCI), then USB4.
+   over I2C, GENET, the ACPI xHCI and SD hosts, then the device tree's
+   that need it (HDMI audio, the GEM, dwc3, sdhci-brcmstb). The
+   simulated radio follows (and the old way's platform devices with no
+   node, if any), then USB4.
 5. `InitializeDisplays`: the console step, the firmware display if no
    driver took the console, then the display service.
-6. `WriteDeviceList(DeviceBusPci)`: one `[devices]` line per PCI node
-   with its state and driver, and the reason for every node without a
-   working driver, then the counts; then the same for the USB, ACPI and
-   I2C nodes.
+6. `WriteDeviceList`: one `[devices]` line per device tree node with
+   its state and driver, and the reason for every node without a
+   working driver, then the counts; then the same for the PCI, USB,
+   ACPI and I2C nodes.
 
 **The console step.** The display that shows the boot is chosen before
 the display service runs: `Drivers.Displays` starts (with
@@ -348,16 +360,16 @@ Linux's ids:
 | `rtc-cmos` | `PNP0B00`-`PNP0B02` | buses | |
 | `hpet` | `PNP0103` | buses | (the timer is the HPET table's) |
 | `pci-link`, `container`, `processor-container`, `system` | `PNP0C0F`; `ACPI0004`, `PNP0A05`, `PNP0A06`; `ACPI0010`; `PNP0C01`, `PNP0C02` | buses | what Linux's scan handlers and PNP system driver take: the devices below them start (a parent is a supplier), an honoured `_DEP` on an interrupt link is met |
-| `serial8250`, `pl011` | `PNP0500`, `PNP0501`; `ARMH0011`, `ARMHB000` (and their DT strings for PRP0001) | buses | a port for `Drivers.SerialPortDiscovery` to number; the console's UART is bound, not a candidate (the kernel keeps it) |
+| `serial8250`, `pl011` | `PNP0500`, `PNP0501`; `ARMH0011`, `ARMHB000` | buses | a port for `Drivers.SerialPortDiscovery` to number; the console's UART is bound, not a candidate (the kernel keeps it) |
 | `videocore-mailbox` | `BCM2849` | buses | the Raspberry Pi 4's firmware mailbox, before the I/O system starts |
 | `amd-gpio`, `intel-gpio` | `AMDI0030`, `AMD0030`; `INT34C5`, `INTC1055`, `INTC105E`, `INTC1083` | I/O system | the GPIO controllers, registered first among the I/O system's drivers |
 | `designware-i2c` | `AMDI0010`, `AMD0010`, `AMDI0019` | I/O system | registers the bus (its devices' nodes, below); `AMDI0019` declined (the security processor's bus arbitration is not done) |
 | `genet` | `BCM6E4E` | I/O system | after the PCI network cards |
 | `xhci-platform`, `sdhci-platform` | `PNP0D10`, `PNP0D15`; `BRCME88C`, `BCM2847` | I/O system | registered with the PCI `xhci` and `sdhci` |
 
-The device tree's devices still bind through `BindPlatformDriver`
-(which leaves ACPI devices alone) until the device tree step. The
-`[devices]` list has the ACPI nodes after the USB ones, their first
+The device tree's halves of the same drivers (`bcm2835-mbox`,
+`uart-pl011`, `serial-8250`, `dwc3`, `sdhci-brcmstb`) are its own
+descriptions (below). The `[devices]` list has the ACPI nodes after the USB ones, their first
 identifier in place of PCI's vendor and device:
 
     [devices] PNP0C0A:00 acpi:PNP0C0A Battery: started, battery
@@ -401,6 +413,111 @@ names (`I2cNameMatch`). `i2c-hid` binds `ACPI0C50` and `PNP0C50`
 (`i2c_hid_acpi_match`), declining Linux's blacklist (`CHPN0001`,
 `IDEA5002`); its start finds the bus and starts the device's thread.
 
+### The device tree
+
+After a native boot (the Raspberry Pi 5, QEMU's virt machine) the
+device tree is a bus like PCI (`Io.DeviceTreeBus`), as Linux's OF
+platform code makes it one.
+
+**Which nodes.** What Linux's `of_platform_populate` makes platform
+devices (`Io.DeviceTreePopulation`): the root's children with a
+`compatible` (and `/firmware`'s), and the children of `simple-bus`,
+`simple-mfd`, `isa` and `arm,amba-bus` nodes, on down; never a node
+that is not enabled or is below one that is not. The nodes below a
+device that is no such bus are its driver's to make
+(`CreateDeviceTreeChildNodes`, Linux's drivers calling
+`of_platform_populate` on their node): the Raspberry Pi firmware's
+clocks below the firmware's node, and RP1's peripherals below RP1's
+*PCI* node (the `rp1` tree node is that function's companion: its
+path is the PCI node's firmware path, and RP1's interrupt controller,
+which every peripheral names, is their parent, so no link). A UART's
+Bluetooth chip or an I2C controller's devices are not nodes (their
+platform devices are still in the hardware report).
+
+**A node.** Location: its path (`/soc@107c000000/serial@7d001000`,
+up to 63 characters: the Pi 5's RP1 paths need 50), so `devices show`
+and Device Manager find it (`dt` + path, as the hardware data's
+platform devices are named). Name: the node's name and its first
+compatible string (`serial (arm,pl011-axi)`). Identifiers: its
+compatible strings in order (`dt:arm,pl011-axi`, `dt:arm,pl011`,
+`dt:arm,primecell`). Properties: `dt.phandle`, `dma-coherent`,
+`pci.segment` (a PCI host). Resources: its memory ranges and
+interrupts (with their trigger and polarity; one numbered by another
+controller, as RP1's peripherals' are, marked local). Parent: the node
+of the nearest tree node above it, else the root. A PCI root bus is
+below its host bridge's node (`PlatformHostBridgeNode`), so RP1 sits
+under `/axi/pcie@1000120000` and QEMU's functions under
+`/pcie@10000000`.
+
+**Matching** is Linux's `of_match_device`: a driver's table holds
+compatible strings (`DeviceTreeCompatibleMatch`, rank 3); an entry's
+score is the position of the string in the node's list (the first
+best: `INT_MAX/2 - 4 * index`, `__of_device_is_compatible`), strings
+compare without case; within a table the best score wins, the first
+entry among equals; between drivers rank decides, then the score (a
+driver matching a node's first string beats one matching its third),
+then the probe score and registration order.
+
+**Links** are fw_devlink's (`Firmware.DeviceTreeSuppliers`,
+`Io.DeviceTreeLinks`, from `drivers/of/property.c`): every property is
+offered to the bindings in Linux's order, and the first that takes it
+is the only one: phandle lists with arguments (`clocks`,
+`interconnects`, `iommus`, `iommu-map`, `mboxes`, `io-channels`,
+`io-backends`, `dmas`, `power-domains`, `hwlocks`, `nvmem-cells`,
+`phys`, `pwms`, `resets`, `msi-parent`, `pses`,
+`access-controllers`), plain phandles (`extcon`, `wakeup-parent`,
+`pinctrl-N`, `leds`, `backlight`, `panel`, `power-supplies`,
+`mmc-pwrseq`, `*-supply`), GPIOs (`gpio`, `gpios` but not on a
+`gpio-hog`, `*-gpio`, `*-gpios` but never `,nr-gpios`), `interrupts`
+and `interrupts-extended` (each interrupt's controller after every
+nexus's `interrupt-map`), `interrupt-map`'s parents, and the remote
+endpoints of the node's ports. A list is read until an entry cannot be
+(a hole, a dangling phandle, a target without its `#...-cells`). A
+target counts only if it and every node above it is enabled, and the
+supplier is the device of that node or of the nearest above it (a pin
+configuration's pin controller, a clock output's controller). The
+node itself and its ancestors are never its suppliers (a parent
+already is); a device named several times is one link, of its first
+kind. `iommus`, `iommu-map` and `dmas` are Linux's optional bindings:
+optional links, not waited for (Linux waits only with
+`fw_devlink=strict`). `post-init-providers` is ignored. A target with
+no device (the `/clocks` fixed clocks on a board whose `/clocks` is no
+bus) is an unresolved link with its path, not waited for (Linux drops
+the link when the supplier's node was initialized without a device).
+A supplier no driver matches never starts: its links are relaxed (kept,
+not waited for), as `fw_devlink_drivers_done` relaxes them once the
+drivers are registered (ours all are when the nodes are made).
+
+**Drivers.** Every driver of a device tree node is a description with
+compatible rules (`RegisterDeviceTreeDriver`), registered in
+`Io.BuiltinDrivers` in the old start order:
+
+| Driver | Compatible | Service | Start |
+|---|---|---|---|
+| `bcm2835-wdt` | `brcm,bcm2712-pm`, `brcm,bcm2835-pm`, `brcm,bcm2835-pm-wdt` | platform | maps the PM block, registers the watchdog, arms it (`StartWatchdogPolicy`): registered first, so it guards every bring-up after it |
+| `gic` | GICv2, GICv3 | platform | the HAL runs it: the node at the distributor's address is started, another declined (its ITS and v2m frames are its own nodes, no devices) |
+| `arch-timer`, `psci`, `rtc-pl031` | `arm,armv8-timer`, `arm,psci-1.0`..., `arm,pl031` | platform | the node the HAL took |
+| `simple-pm-bus` | `simple-bus`, `simple-mfd`, `simple-pm-bus`, `isa`, `arm,amba-bus` | platform | nothing to do (Linux's simple-pm-bus binds simple buses too) |
+| `fixed-clock`, `pci-host-generic` | `fixed-clock`, `pci-host-ecam-generic` | platform | nothing to do (Io.Pci enumerated the ECAM host) |
+| `brcmstb-reset`, `brcm-rescal-reset`, `bcm2712-mip` | the Pi 5's reset and MSI controllers | platform | operated for the PCIe host that names them |
+| `bcm2835-mbox` | `brcm,bcm2835-mbox` | platform | the VideoCore mailbox; failed if the firmware does not answer |
+| `raspberrypi-firmware`, `raspberrypi-clk` | the firmware's node and its clocks | platform | the firmware waits for the mailbox (`mboxes`) and populates its node |
+| `uart-pl011`, `serial-8250` | `arm,pl011`, `arm,pl011-axi`, `arm,sbsa-uart`; `ns16550a`, `ns16550`, `ns8250`, `snps,dw-apb-uart` | platform | detects the UART and keeps it for `DiscoverSerialPorts`; the console's is started, kept by the kernel |
+| `brcm-pcie` | `brcm,bcm2712-pcie` | platform | brings the root complex up (watchdog pets suspended, asynchronous aborts on) and adds its functions; a link that does not come up fails the node |
+| `bcm2712-dma` | `brcm,bcm2712-dma` | platform | maps the controller; one without `brcm,dma-channel-mask` is declined |
+| `rp1-fan`, `rp1-pwm`, `rp1-clocks` | RP1's GPIO, PWM, clock generator | platform | map the blocks; `Power.BoardClocks` then drives the fan |
+| `hdmi-audio` | `brcm,bcm2712-hdmi0`, `-hdmi1` | I/O system | audio on the port; declined without a display or with `hdmiaudio=off` |
+| `gem` | `raspberrypi,rp1-gem`, `cdns,macb` | I/O system | the Ethernet adapter (after the PCI cards: eth0 stays theirs) |
+| `dwc3` | `snps,dwc3` | I/O system | host mode, then an xHCI controller whose USB devices are below the node |
+| `sdhci-brcmstb` | `brcm,bcm2712-sdhci` | I/O system | the slot and its card (after the other disks); a slot holding an SDIO device declined |
+
+The same drivers' ACPI halves (the Pi 3/4's mailbox `BCM2849`, SD
+hosts `BRCME88C`/`BCM2847`, ACPI xHCI `PNP0D10`/`PNP0D15`, the ACPI
+UARTs, GENET) are ACPI drivers (above). `BindPlatformDriver` is left
+for a platform device with no node (it skips every device with one and
+every ACPI device), from `Io.Startup`; the COM ports no ACPI device
+describes are still probed by `DiscoverSerialPorts`.
+
 ### /dev/devices
 
 The kernel side of Device Manager M2
@@ -425,9 +542,15 @@ holds events and read with `read()`; one that overflows gets one
 `EventsLost` record. Nodes posted: added, removed, bound, unbound,
 start failed, waiting began and ended.
 
-`devquery` (`userland/commands/administration/devquery.pas`) prints
-it raw, for tests: the tree, `info`, `show ID`, `drivers`,
-`driver NAME`, `timeline`, `events -t SECONDS`, `rescan`.
+libdevices reads it (`Devices.Manager*`: the nodes laid over the
+hardware data's tree, [driver-framework-device-manager.md](driver-framework-device-manager.md),
+"M2, library and programs"), and the `devices` command prints it:
+`devices tree` (each node's mark, identifier, number, driver, and the
+status code and reason of what is not working), `info`, `show DEVICE`
+(by identifier, number or `8086:2922`), `why DEVICE`, `problems`,
+`drivers`, `driver NAME`, `timeline [DEVICE]`, `events [-t SECONDS]`
+(the open's queue followed; `watch` without an end) and `rescan`
+(root). The `devquery` command it replaced is gone.
 
 ### Tests
 
@@ -472,19 +595,38 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
   with `driver.disable=battery`, the batteries disabled naming the
   option and powerstat without any. QEMU has no I2C controller: the
   I2C nodes are checked on the host only.
+- `make device-nodes-test` also checks the device tree: compatible
+  matching (the first string's entry wins over the table's first,
+  scores, case, a longer string being another), and the links
+  fw_devlink derives on QEMU virt's tree (dumped by QEMU) and the
+  Raspberry Pi 5's (`bcm2712-rpi-5-b.dtb` from `PI5_FIRMWARE`, default
+  `~/Downloads/pi5/boot`; skipped, said so, when it is not there):
+  one link for a clock named twice, interrupt-map parents, an MSI
+  controller naming itself, the SD slot's pin controllers, GPIO and
+  supplies, optional DMA and IOMMU links, which nodes are devices
+  (RP1's peripherals and the firmware's clocks yes, RP1's own node and
+  a UART's Bluetooth chip no). `VERBOSE_LINKS=--verbose` lists every
+  node's links.
+- `make arm64-native-test`'s dt-drivers case (QEMU virt, device tree
+  boot, GICv3): the GIC, the console's PL011, the ECAM
+  host, the timer, PSCI and the fixed clock bound by compatible, the
+  virtio network card's function, and under `driver.disable=rtc-pl031`
+  the PL031 disabled with its driver named.
 - `make device-nodes-qemu-test` (QEMU, `scripts/test-device-nodes.py`):
   the `[devices]` list, an RTL8139 under `driver.disable=rtl8139`
-  shown disabled with its driver named, devquery's tree, drivers, a
-  node's binding and resources, and an NVMe drive added to an empty
+  shown disabled with its driver named, `devices tree`, `drivers`,
+  `show` (a node's binding and resources; the RTL8139's status code and
+  reason), `why`, `problems`, `info` and `timeline`, and an NVMe drive
+  added to an empty
   `pcie-root-port` through QEMU's monitor (`device_add`; QEMU's ACPI
   hot plug of bridges turned off with
   `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`, so the
-  port's own slot is what the kernel scans): `devquery rescan` powers
+  port's own slot is what the kernel scans): `devices rescan` powers
   the slot (its power controller holds the card off until then, as on
   a PC), the drive gets a node and nvme, its disk appears in /dev, an
   open waiting for events reads `added`, `starting`, `bound`, and the
   generation goes up. There is no hot plug interrupt yet: the slot is
-  looked at on a rescan (devquery, the USB4 connection manager).
+  looked at on a rescan (devices, the USB4 connection manager).
 - `make usb-nodes-qemu-test` (QEMU, `scripts/test-usb-nodes.py`): with
   a keyboard, a tablet, a USB disk, a USB audio device under
   `driver.disable=audio` and a hub with a mouse on QEMU's xHCI, the
@@ -501,11 +643,15 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
 
 ### Not done yet
 
-- The device tree: its drivers still scan (`BindPlatformDriver`), and
-  its xHCI and SD hosts start from `Io.Startup`
-  (`StartPlatformXhciControllers`, `StartPlatformSdhciControllers`).
-  A platform xHCI controller's USB devices are below the root, ACPI's
-  too (the controller's node is not handed to the USB code yet).
+- A platform xHCI controller's USB devices are below the root, ACPI's
+  and the device tree's alike, unless the start handed its node to the
+  USB code (`dwc3` does).
+- The device tree: nodes are made at boot only (overlays applied at
+  run time are not looked at); a supplier whose driver declines or
+  fails keeps its consumers waiting (as Linux's do until its deferred
+  probe timeout, which we do not have); the device-less targets of
+  unresolved links are not told apart from targets Linux would wait
+  for.
 - ACPI: a parent is a supplier, so an ACPI device below a PCI function
   no driver takes waits for good (QEMU's and the laptops' legacy
   devices are below the ISA bridge, which has a driver now). The ACPI

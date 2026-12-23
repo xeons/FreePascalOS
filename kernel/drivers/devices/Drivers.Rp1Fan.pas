@@ -54,7 +54,10 @@ unit Drivers.Rp1Fan;
 
 interface
 
-{ Finds RP1's GPIO block; True if the fan pin can be driven. }
+{ The driver of RP1's GPIO node (rp1-fan): its start maps the block. }
+procedure RegisterRp1FanDriver;
+{ With RP1's GPIO block started: the PWM too (Drivers.Rp1Pwm); True if
+  the fan pin can be driven. }
 function InitializeRp1Fan: Boolean;
 function Rp1FanIsAvailable: Boolean;
 { Runs the fan at full speed or stops it. }
@@ -70,6 +73,10 @@ implementation
 uses
   Runtime.Atomic,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeDrivers,
   Drivers.Rp1Pwm,
   Debug.Output;
 
@@ -221,15 +228,26 @@ begin
 end;
 
 const
-  GpioIds: array[0..1] of PChar = ('raspberrypi,rp1-gpio', nil);
-  GpioDriver: TPlatformDriver = (
-    Name: 'rp1-fan';
-    Ids: @GpioIds[0];
-    Probe: @ProbeGpio);
+  GpioIds: array[0..0] of PChar = ('raspberrypi,rp1-gpio');
+
+var
+  GpioMatches: array[0..1] of TDeviceMatch;
+  GpioDescription: TDriverDescription;
+
+function StartGpio(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  Result := StartWithPlatformProbe(Node, @ProbeGpio, 'its register ranges are missing or too short');
+end;
+
+procedure RegisterRp1FanDriver;
+begin
+  FillCompatibleMatches(GpioMatches, GpioIds);
+  RegisterDeviceTreeDriver(GpioDescription, 'rp1-fan', @GpioMatches[0], DeviceServicePlatform, @StartGpio);
+end;
 
 function InitializeRp1Fan: Boolean;
 begin
-  Result := BindPlatformDriver(GpioDriver) > 0;
+  Result := Available;
   if not Result then
     Exit;
   InitializeRp1Pwm;

@@ -79,8 +79,12 @@ type
     IsRunning: Boolean;
   end;
 
-{ Finds the controllers in the device tree; how many there are. }
-function InitializeBcm2712DmaControllers: Integer;
+{ The driver of the device tree's brcm,bcm2712-dma nodes (bcm2712-dma):
+  its start maps a controller's registers; a node without channels for
+  us (no brcm,dma-channel-mask) is declined. }
+procedure RegisterBcm2712DmaDriver;
+{ How many controllers were started. }
+function Bcm2712DmaControllerCount: Integer;
 
 { A free 40-bit channel of the controller with phandle ControllerPhandle,
   set up for the client's "dmas" cell RequestCell. False (and logged) if
@@ -116,6 +120,11 @@ uses
   DeviceTree.Addresses,
   Firmware.DeviceTree,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeBus,
+  Io.DeviceTreeDrivers,
   Debug.Output;
 
 const
@@ -237,15 +246,33 @@ begin
 end;
 
 const
-  DmaIds: array[0..1] of PChar = ('brcm,bcm2712-dma', nil);
-  DmaDriver: TPlatformDriver = (
-    Name: 'bcm2712-dma';
-    Ids: @DmaIds[0];
-    Probe: @ProbeController);
+  DmaIds: array[0..0] of PChar = ('brcm,bcm2712-dma');
 
-function InitializeBcm2712DmaControllers: Integer;
+var
+  DmaMatches: array[0..1] of TDeviceMatch;
+  DmaDescription: TDriverDescription;
+
+function StartDmaController(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Mask: LongWord;
 begin
-  BindPlatformDriver(DmaDriver);
+  if not ReadCellProperty(SystemDeviceTree^, Node^.BusIndex, 'brcm,dma-channel-mask', Mask) or (Mask = 0) then
+  begin
+    SetNodeReason(Node, 'no brcm,dma-channel-mask: no channels to use');
+    Exit(DeviceStartDeclined);
+  end;
+  Result := StartWithPlatformProbe(Node, @ProbeController, 'its registers are missing or could not be mapped');
+end;
+
+procedure RegisterBcm2712DmaDriver;
+begin
+  FillCompatibleMatches(DmaMatches, DmaIds);
+  RegisterDeviceTreeDriver(DmaDescription, 'bcm2712-dma', @DmaMatches[0], DeviceServicePlatform,
+    @StartDmaController);
+end;
+
+function Bcm2712DmaControllerCount: Integer;
+begin
   Result := ControllerCount;
 end;
 

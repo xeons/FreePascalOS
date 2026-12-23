@@ -310,8 +310,12 @@ type
   plugged link brings (a dock's) as well: each is started and its
   devices enumerated. }
 procedure RegisterXhciDriver;
-{ Starts the platform ones (ACPI's PNP0D10/PNP0D15, a device tree's
-  DesignWare USB3); returns how many devices they found. }
+{ The driver of a device tree's DesignWare USB3 blocks (dwc3, after
+  RegisterXhciDriver): each start sets the block up for host mode and
+  starts it as an xHCI controller, whose devices go below its node. }
+procedure RegisterDwc3Driver;
+{ Starts the ACPI namespace's ones (PNP0D10/PNP0D15); returns how many
+  devices they found. }
 function StartPlatformXhciControllers: Integer;
 
 { A control transfer on endpoint 0: the setup packet's fields, and Length
@@ -481,6 +485,8 @@ uses
   Io.DeviceMatching,
   Io.DeviceManager,
   Io.PciBus,
+  Io.DeviceTreeMatching,
+  Io.DeviceTreeDrivers,
   Drivers.XhciRings,
   Drivers.XhciProtocols,
   Drivers.XhciPortStatus,
@@ -3548,6 +3554,10 @@ var
   { The devices the platform controllers found, for the caller. }
   PlatformDevicesFound: Integer;
 
+var
+  { The node of the device tree controller being started. }
+  StartingNode: PDeviceNode;
+
 function ProbePlatformController(Device: PPlatformDevice): Boolean;
 var
   Controller: PXhciController;
@@ -3558,6 +3568,7 @@ begin
   if Controller = nil then
     Exit;
   Controller^.Platform := Device;
+  Controller^.Node := StartingNode;
   Controller^.Dma := Device^.Dma;
   Controller^.Capabilities := PByte(MapPlatformMemory(Device, 0, Length));
   if (Controller^.Capabilities = nil) or (Length < PortRegisterBase) then
@@ -3572,7 +3583,8 @@ end;
 
 const
   { xHCI controllers with and without the USB debug capability. }
-  PlatformControllerIds: array[0..3] of PChar = ('PNP0D10', 'PNP0D15', 'snps,dwc3', nil);
+  PlatformControllerIds: array[0..2] of PChar = ('PNP0D10', 'PNP0D15', nil);
+  Dwc3Ids: array[0..0] of PChar = ('snps,dwc3');
   PlatformControllerDriver: TPlatformDriver = (
     Name: 'xhci';
     Ids: @PlatformControllerIds[0];
@@ -3581,6 +3593,30 @@ const
 var
   XhciMatches: array[0..1] of TDeviceMatch;
   XhciDescription: TDriverDescription;
+  Dwc3Matches: array[0..1] of TDeviceMatch;
+  Dwc3Description: TDriverDescription;
+
+function StartDwc3Device(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Before: Integer;
+begin
+  Before := ControllerCount;
+  StartingNode := Node;
+  Result := StartWithPlatformProbe(Node, @ProbePlatformController,
+    'its registers are missing, or it would not take host mode');
+  StartingNode := nil;
+  if (Result = DeviceStartOk) and (ControllerCount = Before) then
+  begin
+    SetNodeReason(Node, 'the controller could not be reset or run');
+    Result := DeviceStartFailed;
+  end;
+end;
+
+procedure RegisterDwc3Driver;
+begin
+  FillCompatibleMatches(Dwc3Matches, Dwc3Ids);
+  RegisterDeviceTreeDriver(Dwc3Description, 'dwc3', @Dwc3Matches[0], DeviceServiceIoSystem, @StartDwc3Device);
+end;
 
 function StartXhciDevice(Node: PDeviceNode): TDeviceStartStatus;
 var

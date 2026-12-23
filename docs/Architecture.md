@@ -1551,7 +1551,7 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 
 ### [Device nodes and the device manager (kernel)](architecture/device-nodes.md)
 
-what migration phase 1's PCI, USB, ACPI and I2C steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, ACPI devices as nodes with Linux's acpi_device_id and PRP0001 rules and _DEP links, I2C devices below their controllers, driver.disable=, the [devices] list, /dev/devices and devquery, the tests
+what migration phase 1's PCI, USB, ACPI, I2C and device tree steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, ACPI devices as nodes with Linux's acpi_device_id and PRP0001 rules and _DEP links, I2C devices below their controllers, device tree nodes with of_match_device matching and fw_devlink's links, driver.disable=, the [devices] list, /dev/devices and devices, the tests
 
   - [The units](architecture/device-nodes.md#the-units)
   - [Nodes](architecture/device-nodes.md#nodes)
@@ -1570,6 +1570,12 @@ what migration phase 1's PCI, USB, ACPI and I2C steps built: device nodes, drive
     - Links ([in ACPI](architecture/device-nodes.md#acpi))
     - Drivers ([in ACPI](architecture/device-nodes.md#acpi))
   - [I2C](architecture/device-nodes.md#i2c)
+  - [The device tree](architecture/device-nodes.md#the-device-tree)
+    - Which nodes ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - A node ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Matching ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Links ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Drivers ([in The device tree](architecture/device-nodes.md#the-device-tree))
   - [/dev/devices](architecture/device-nodes.md#devdevices)
   - [Tests](architecture/device-nodes.md#tests)
   - [Not done yet](architecture/device-nodes.md#not-done-yet)
@@ -1712,6 +1718,8 @@ DRAFT: the graphical Device Manager and its command-line twin (devices, drivers)
 - [What can be built before the overhaul](architecture/driver-framework-device-manager.md#what-can-be-built-before-the-overhaul)
   - [Built so far (M0 and M1)](architecture/driver-framework-device-manager.md#built-so-far-m0-and-m1)
   - [M2, kernel side (with the PCI step)](architecture/driver-framework-device-manager.md#m2-kernel-side-with-the-pci-step)
+  - [M2, library and programs](architecture/driver-framework-device-manager.md#m2-library-and-programs)
+    - Left of M2 ([in M2, library and programs](architecture/driver-framework-device-manager.md#m2-library-and-programs))
 - [Tests](architecture/driver-framework-device-manager.md#tests)
 - [Open questions](architecture/driver-framework-device-manager.md#open-questions)
 - [Sources](architecture/driver-framework-device-manager.md#sources)

@@ -29,9 +29,11 @@
   (OpenDeviceSource), read a TDeviceTree from it, and build views of it
   (Devices.Views); they never see where the data came from.
 
-  Today the source is the hardware data (CallReadHardwareData). When
-  the kernel has the device manager's /dev/devices (M2), OpenDeviceSource
-  returns a source over it instead, and nothing above changes.
+  When the kernel has the device manager's /dev/devices (M2), the
+  source is its nodes laid over the hardware data (Devices.ManagerSource);
+  otherwise the hardware data alone (CallReadHardwareData). A recording
+  with a "devices" folder (devices record) is read the same way. Live
+  updates follow the source's DeviceManager with Devices.EventStream.
 }
 unit Devices.Contents;
 
@@ -44,6 +46,12 @@ uses
   Devices.Source,
   Devices.HardwareReader,
   Devices.KernelReader,
+  Devices.ManagerReader,
+  Devices.ManagerKernel,
+  Devices.ManagerTexts,
+  Devices.ManagerNodes,
+  Devices.ManagerSource,
+  Devices.EventStream,
   Devices.Views,
   Devices.Json,
   Devices.KernelLog,
@@ -62,16 +70,36 @@ function OpenRecordedSource(const Folder: string): TDeviceSource;
 
 implementation
 
+uses
+  SysUtils;
+
 function OpenDeviceSource: TDeviceSource;
+var
+  Hardware: TDeviceSource;
+  Manager: TKernelDeviceManagerReader;
 begin
-  { /dev/devices (M2) is not served yet: when it is, a source over it
-    goes here, chosen when the file opens. }
-  Result := THardwareDataSource.Create(TKernelHardwareReader.Create, True);
+  Hardware := THardwareDataSource.Create(TKernelHardwareReader.Create, True);
+  Manager := TKernelDeviceManagerReader.Create(DeviceManagerFile);
+  if Manager.Opened then
+    Result := TDeviceManagerSource.Create(Hardware, Manager)
+  else
+  begin
+    Manager.Free;
+    Result := Hardware;
+  end;
 end;
 
 function OpenRecordedSource(const Folder: string): TDeviceSource;
+var
+  Hardware: TDeviceSource;
+  ManagerFolder: string;
 begin
-  Result := THardwareDataSource.Create(TRecordedHardwareReader.Create(Folder), True);
+  Hardware := THardwareDataSource.Create(TRecordedHardwareReader.Create(Folder), True);
+  ManagerFolder := IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName;
+  if DirectoryExists(ManagerFolder) then
+    Result := TDeviceManagerSource.Create(Hardware, TRecordedDeviceManagerReader.Create(ManagerFolder))
+  else
+    Result := Hardware;
 end;
 
 end.

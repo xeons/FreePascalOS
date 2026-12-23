@@ -132,8 +132,7 @@ begin
     mfence
   end;
 {$elseif defined(CPUAARCH64)}
-  { dmb ish: Free Pascal's AArch64 assembler reader takes the barrier
-    option only as its number (ISH is 11). }
+  { dmb ish: FPC's assembler knows the option only as its number. }
   asm
     dmb #11
   end;

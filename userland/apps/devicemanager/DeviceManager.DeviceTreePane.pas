@@ -18,7 +18,10 @@
 
 {
   The tree on the left: the view chosen (Devices.Views) with a picture
-  for each class and the status mark of each device. Filling it again
+  for each class and the status of each device at a glance: a mark over
+  the picture (waiting, failed, disabled, no driver), the state in
+  words after the name, a device that is not connected greyed; a group
+  shows the worst mark among its devices. Filling it again
   (a refresh, another filter) keeps the item chosen and the open
   branches by their keys.
 }
@@ -33,6 +36,7 @@ uses
   SysUtils,
   Classes,
   Controls.Base,
+  Controls.Icons,
   Controls.TreeView,
   Controls.ImageList,
   Devices.Model,
@@ -53,6 +57,7 @@ type
     function FindKey(Node: TTreeNode; const Key: string): TTreeNode;
     function IconFor(Item: TDeviceViewItem): LongInt;
     function CaptionOf(Item: TDeviceViewItem): string;
+    function OverlayOf(Item: TDeviceViewItem): TIconOverlay;
   public
     constructor Create(Parent: TControl);
     destructor Destroy; override;
@@ -66,10 +71,53 @@ type
     property Tree: TTreeView read FTree;
   end;
 
+{ The mark of a status (OverlayNone for a working device). }
+function StatusOverlay(Status: TDeviceStatus): TIconOverlay;
+
 implementation
 
 uses
-  Controls.IconTheme;
+  Controls.IconTheme,
+  Devices.ManagerOutput;
+
+function StatusOverlay(Status: TDeviceStatus): TIconOverlay;
+begin
+  case Status of
+    StatusWaiting, StatusStarting, StatusRemoving: Result := OverlayWaiting;
+    StatusFailed: Result := OverlayFailed;
+    StatusDisabled: Result := OverlayDisabled;
+    StatusNoDriver: Result := OverlayNoDriver;
+    StatusGone: Result := OverlayAttention;
+  else
+    Result := OverlayNone;
+  end;
+end;
+
+{ How bad a status is, for the worst among a group's devices. }
+function Severity(Status: TDeviceStatus): Integer;
+begin
+  case Status of
+    StatusFailed: Result := 5;
+    StatusWaiting: Result := 4;
+    StatusDisabled: Result := 3;
+    StatusNoDriver: Result := 2;
+    StatusGone, StatusStarting, StatusRemoving: Result := 1;
+  else
+    Result := 0;
+  end;
+end;
+
+function WorstStatus(Item: TDeviceViewItem; var Worst: TDeviceStatus): Boolean;
+var
+  Index: Integer;
+begin
+  if (Item.Node <> nil) and not Item.Node.Remembered and NodeNeedsAttention(Item.Node) and
+     (Severity(Item.Node.Status) > Severity(Worst)) then
+    Worst := Item.Node.Status;
+  for Index := 0 to Item.Count - 1 do
+    WorstStatus(Item[Index], Worst);
+  Result := Worst <> StatusStarted;
+end;
 
 const
   GroupIcons: array[TDeviceClassGroup] of string = ('device-display', 'network', 'device-audio', 'drive',
@@ -131,10 +179,23 @@ begin
     Exit;
   end;
   Result := Item.Text;
-  case Item.Node.Status of
-    StatusNoDriver: Result := Result + '  (no driver)';
-    StatusGone: Result := Result + '  (gone)';
-  end;
+  if StatusShortText(Item.Node) <> '' then
+    Result := Result + '  (' + StatusShortText(Item.Node) + ')';
+end;
+
+function TDeviceTreePane.OverlayOf(Item: TDeviceViewItem): TIconOverlay;
+var
+  Worst: TDeviceStatus;
+begin
+  if (Item.Node <> nil) and (FView <> ViewByResource) and NodeNeedsAttention(Item.Node) then
+    Exit(StatusOverlay(Item.Node.Status));
+  if not Item.IsGroup or (FView = ViewByResource) then
+    Exit(OverlayNone);
+  Worst := StatusStarted;
+  if WorstStatus(Item, Worst) then
+    Result := StatusOverlay(Worst)
+  else
+    Result := OverlayNone;
 end;
 
 procedure TDeviceTreePane.AddItems(Parent: TTreeNode; Item: TDeviceViewItem; Open: TStrings);
@@ -152,6 +213,8 @@ begin
       Node := Parent.Add(CaptionOf(Child));
     Node.Data := Child;
     Node.ImageIndex := IconFor(Child);
+    Node.Overlay := OverlayOf(Child);
+    Node.Dimmed := (Child.Node <> nil) and Child.Node.Remembered;
     AddItems(Node, Child, Open);
     { Open at first: the top two levels; afterwards what was open. }
     if Open = nil then

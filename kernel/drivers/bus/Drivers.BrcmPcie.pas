@@ -61,9 +61,14 @@ unit Drivers.BrcmPcie;
 
 interface
 
-{ Brings up every enabled brcm,bcm2712-pcie root complex and adds the
-  functions behind it to Io.Pci; returns how many links are up. }
-function InitializeBrcmPcieHosts: Integer;
+{ The driver of the brcm,bcm2712-pcie nodes (brcm-pcie), started with
+  the platform's devices, before the PCI functions get nodes: each
+  start brings the root complex up and adds the functions behind it to
+  Io.Pci. A link that does not come up leaves the host down, and its
+  node failed with the reason. }
+procedure RegisterBrcmPcieDriver;
+{ How many links are up. }
+function BrcmPcieLinksUp: Integer;
 
 implementation
 
@@ -78,6 +83,11 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.DeviceMatching,
+  Io.DeviceTreeMatching,
+  Io.DeviceNodes,
+  Io.DeviceTreeBus,
+  Io.DeviceTreeDrivers,
   Io.Watchdog,
   Kernel.Arch.Cpu,
   Drivers.BrcmPcie.Registers,
@@ -530,20 +540,49 @@ begin
 end;
 
 const
-  BrcmPcieIds: array[0..1] of PChar = ('brcm,bcm2712-pcie', nil);
-  BrcmPcieDriver: TPlatformDriver = (
-    Name: 'brcm-pcie';
-    Ids: @BrcmPcieIds[0];
-    Probe: @ProbeBrcmPcie);
+  BrcmPcieIds: array[0..0] of PChar = ('brcm,bcm2712-pcie');
 
-function InitializeBrcmPcieHosts: Integer;
+var
+  BrcmPcieMatches: array[0..1] of TDeviceMatch;
+  BrcmPcieDescription: TDriverDescription;
+
+function StartBrcmPcieDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Before: Integer;
 begin
-  LinksUp := 0;
+  Before := LinksUp;
+  { Only the probe pets the watchdog meanwhile, so a stalled bus resets
+    the board; an asynchronous abort panics with its syndrome. }
   SuspendWatchdogTimerPets;
   EnableAsynchronousAborts;
-  BindPlatformDriver(BrcmPcieDriver);
+  if not ProbeBrcmPcie(PlatformDeviceOfNode(Node)) then
+  begin
+    DisableAsynchronousAborts;
+    ResumeWatchdogTimerPets;
+    SetNodeReason(Node, 'its registers are missing or too short');
+    Exit(DeviceStartFailed);
+  end;
   DisableAsynchronousAborts;
   ResumeWatchdogTimerPets;
+  NoteDeviceTaken(Node);
+  if LinksUp = Before then
+  begin
+    SetNodeReason(Node, 'the link did not come up (the host is left down)');
+    Exit(DeviceStartFailed);
+  end;
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterBrcmPcieDriver;
+begin
+  LinksUp := 0;
+  FillCompatibleMatches(BrcmPcieMatches, BrcmPcieIds);
+  RegisterDeviceTreeDriver(BrcmPcieDescription, 'brcm-pcie', @BrcmPcieMatches[0], DeviceServicePlatform,
+    @StartBrcmPcieDevice);
+end;
+
+function BrcmPcieLinksUp: Integer;
+begin
   Result := LinksUp;
 end;
 

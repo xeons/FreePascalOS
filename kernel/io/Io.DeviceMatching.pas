@@ -39,8 +39,10 @@
 
   The candidates of a device are ordered best first: a driver that is
   disabled never wins; the user's choice beats every rank; then the
-  rank, the probe score (a driver's own ranking among equals) and the
-  order drivers were registered in.
+  rank, how specific the rule is among those of its rank (a device tree
+  rule's compatible string: Io.DeviceTreeMatching), the probe score (a
+  driver's own ranking among equals) and the order drivers were
+  registered in.
 
   A device's identifiers, most specific first, are the text forms of
   Linux's modalias cut to what our rules can name:
@@ -109,6 +111,8 @@ type
       ACPI class uses ClassCode and ClassMask. }
     Text: PChar;
     TextKind: LongWord;
+    { Device tree (Io.DeviceTreeMatching): the "compatible" string. }
+    Compatible: PChar;
     { 0: from the fields; otherwise DeviceRank*. }
     Rank: LongWord;
     { The driver's own, handed to it with the device (a model's facts). }
@@ -123,6 +127,10 @@ type
     { Registration order (lower first among equals). }
     Order: LongInt;
     Rank: LongWord;
+    { How specific the rule is among those of its rank (a device tree
+      rule: the earlier the string in the node's list, the higher;
+      0 for the other buses). }
+    MatchScore: LongInt;
     ProbeScore: LongInt;
     Disabled: Boolean;
     UserChoice: Boolean;
@@ -168,7 +176,8 @@ uses
   Runtime.Memory,
   Io.TextBuffers,
   Io.UsbMatching,
-  Io.AcpiMatching;
+  Io.AcpiMatching,
+  Io.DeviceTreeMatching;
 
 function BlankDeviceMatch: TDeviceMatch;
 begin
@@ -260,6 +269,8 @@ begin
     MatchTextCompatible: Exit(DeviceRankCompatible);
     MatchTextAcpiClass: Exit(DeviceRankClass);
   end;
+  if Match.Bus = DeviceBusDeviceTree then
+    Exit(DeviceRankCompatible);
   if (Match.SubsystemVendorId <> MatchAny) or (Match.SubsystemId <> MatchAny) then
     Result := DeviceRankSubsystem
   else if Match.DeviceId <> MatchAny then
@@ -317,6 +328,11 @@ begin
   if Match.TextKind <> 0 then
   begin
     FormatAcpiMatchRule(Match, Text);
+    Exit;
+  end;
+  if Match.Bus = DeviceBusDeviceTree then
+  begin
+    FormatCompatibleRule(Match, Text);
     Exit;
   end;
   if Match.Bus <> DeviceBusPci then
@@ -404,6 +420,8 @@ begin
     Exit(not First.Disabled);
   if EffectiveRank(First) <> EffectiveRank(Second) then
     Exit(EffectiveRank(First) > EffectiveRank(Second));
+  if First.MatchScore <> Second.MatchScore then
+    Exit(First.MatchScore > Second.MatchScore);
   if First.ProbeScore <> Second.ProbeScore then
     Exit(First.ProbeScore > Second.ProbeScore);
   Result := First.Order < Second.Order;

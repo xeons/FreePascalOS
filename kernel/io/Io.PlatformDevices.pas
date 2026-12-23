@@ -37,15 +37,17 @@
   nearest device above that says; _DMA: the windows its DMA goes
   through, likewise) and properties (_DSD).
 
-  ACPI devices are device nodes (Io.AcpiBus makes them, Io.I2cBusNodes
-  the I2C devices the namespace places): the device manager binds their
-  drivers (Io.AcpiPlatformDrivers turns a TPlatformDriver into a driver
-  description), and DeviceNode is the node. A device tree's devices are
-  not nodes yet: a driver gives a table of ids and a probe routine
-  (TPlatformDriver), and BindPlatformDriver offers it every device not
-  yet taken, and not a node, whose hardware id or one of whose
-  compatible ids is in the table, from the driver's own start routine,
-  in the order Io.Startup gives.
+  A device tree's devices are device nodes (Io.DeviceTreeBus), and so
+  are the ACPI namespace's (Io.AcpiBus makes them, Io.I2cBusNodes the
+  I2C devices the namespace places): the device manager binds their
+  drivers (descriptions with compatible rules, Io.DeviceTreeDrivers;
+  Io.AcpiPlatformDrivers turns a TPlatformDriver into an ACPI driver's
+  description), and DeviceNode is the node.
+
+  BindPlatformDriver, the old way, offers a TPlatformDriver every device
+  not yet taken, with no node and not of the ACPI namespace, whose
+  hardware id or one of whose compatible ids is in its table, from the
+  driver's own start routine.
 }
 unit Io.PlatformDevices;
 
@@ -126,11 +128,12 @@ type
     PowerResourceCount: Integer;
     PowerResources: array[0..AcpiMaximumPowerResources - 1] of array[0..AcpiPathLength - 1] of Char;
     WakeGpe: LongWord;
-    { Its device node (a PDeviceNode: Io.AcpiBus's or Io.I2cBusNodes's),
-      nil if it has none. }
-    DeviceNode: Pointer;
     { The driver that took it, or nil. }
     DriverName: PChar;
+    { Its device node (a PDeviceNode: Io.DeviceTreeBus, Io.AcpiBus or
+      Io.I2cBusNodes made one), nil while it has none. A device with a node is bound by the device
+      manager, never by BindPlatformDriver. }
+    DeviceNode: Pointer;
     { nil: the interrupts are global system interrupts. Otherwise they
       are numbered by another controller, which connects them. }
     InterruptConnect: TPlatformInterruptConnect;
@@ -157,9 +160,9 @@ function PlatformDeviceHasId(Device: PPlatformDevice; Id: PChar): Boolean;
 { The next device (from StartIndex) with Id, or -1. }
 function FindPlatformDevice(Id: PChar; StartIndex: Integer): Integer;
 
-{ Offers the driver every free, present and working device tree device
-  that has one of its ids; returns how many it took. ACPI devices are
-  left to the device manager. }
+{ Offers the driver every free, present and working device that has
+  one of its ids, no device node and is not of the ACPI namespace
+  (those are the device manager's); returns how many it took. }
 function BindPlatformDriver(constref Driver: TPlatformDriver): Integer;
 
 { Memory range Index of the device's _CRS. }
@@ -185,6 +188,10 @@ function PlatformInterruptNumber(Device: PPlatformDevice; Index: Integer): Int64
   not physical ones) and coherency are what the devices below it see;
   else the architecture's defaults. }
 procedure GetPciDmaAttributes(Pci: PPciDevice; out Attributes: TDmaAttributes);
+{ The device node (a PDeviceNode) of segment Segment's host bridge, nil
+  if it has none (an ACPI host bridge, or no platform device): the
+  parent of the segment's root buses. }
+function PlatformHostBridgeNode(Segment: Word): Pointer;
 
 { Every platform device: its path, ids, resources, DMA and driver (the
   kernel debug shell's "devices"). }
@@ -324,8 +331,9 @@ begin
   for Index := 0 to DeviceCount - 1 do
   begin
     Device := Devices[Index];
-    { ACPI devices are bound by the device manager (Io.AcpiBus). }
-    if (Device^.DriverName <> nil) or (Device^.Node <> nil) or not DeviceIsUsable(Device) or
+    { Nodes and ACPI devices are bound by the device manager. }
+    if (Device^.DriverName <> nil) or (Device^.DeviceNode <> nil) or (Device^.Node <> nil) or
+       not DeviceIsUsable(Device) or
        not DeviceMatchesDriver(Device, Driver) then
       Continue;
     if Driver.Probe(Device) then
@@ -403,6 +411,17 @@ begin
   Result := PlatformDeviceHasId(Device, 'PNP0A08') or PlatformDeviceHasId(Device, 'PNP0A03') or
     PlatformDeviceHasId(Device, 'pci-host-ecam-generic') or PlatformDeviceHasId(Device, 'brcm,bcm2712-pcie') or
     PlatformDeviceHasId(Device, 'brcm,bcm2711-pcie');
+end;
+
+function PlatformHostBridgeNode(Segment: Word): Pointer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to DeviceCount - 1 do
+    if IsPciHostBridge(Devices[Index]) and (Devices[Index]^.Segment = Segment) and
+       (Devices[Index]^.DeviceNode <> nil) then
+      Exit(Devices[Index]^.DeviceNode);
+  Result := nil;
 end;
 
 procedure GetPciDmaAttributes(Pci: PPciDevice; out Attributes: TDmaAttributes);

@@ -85,10 +85,12 @@
 }
 
 const
-  DevicesAbiVersion = 1;
+  { 2: locations of 64 characters (device tree paths); interrupt
+    resources; the DMA, IOMMU and mailbox links; relaxed links. }
+  DevicesAbiVersion = 2;
 
   DeviceNameTextLength = 64;
-  DeviceLocationLength = 32;
+  DeviceLocationLength = 64;
   DeviceDriverNameLength = 32;
   DeviceIdentifierLength = 48;
   DeviceStatusCodeTextLength = 48;
@@ -230,9 +232,10 @@ const
   { Start: the DMA group; Index: DeviceDmaDomain*. }
   DeviceResourceDma = 5;
   DeviceResourceExpansionRom = 6;
-  { An interrupt the firmware gives the device (ACPI _CRS): Start the
-    number (a global system interrupt, or an ISA IRQ with
-    DeviceResourceIsaIrq); Flags its trigger and polarity. }
+  { A platform device's interrupt: Start its number (an INTID, a
+    global system interrupt, an ISA IRQ with DeviceResourceIsaIrq, or
+    the parent's own number with DeviceResourceInterruptLocal), Index
+    its place in the list; Flags its trigger and polarity. }
   DeviceResourceInterrupt = 7;
   { A line on a GPIO controller (ACPI GpioInt, GpioIo): Start the pin,
     Length how many pins, Index the connection's place; the controller
@@ -246,15 +249,19 @@ const
   DeviceResourcePrefetchable = $1;
   DeviceResource64Bit = $2;
   DeviceResourceAddressHidden = $4;
-  { Interrupts and GPIO lines. }
+  { DeviceResourceInterrupt and DeviceResourceGpio: level triggered
+    (else edge), active low, numbered by its parent's own interrupt
+    controller (RP1's), shared, an ISA IRQ, able to wake. }
   DeviceResourceLevelTriggered = $8;
   DeviceResourceActiveLow = $10;
-  DeviceResourceShared = $20;
-  DeviceResourceIsaIrq = $40;
-  DeviceResourceWakeCapable = $80;
+  DeviceResourceInterruptLocal = $20;
+  DeviceResourceShared = $40;
+  DeviceResourceIsaIrq = $80;
+  DeviceResourceWakeCapable = $100;
   { A GPIO line that is an interrupt (GpioInt), not an output or input. }
-  DeviceResourceGpioInterrupt = $100;
-  DeviceResourceTenBitAddress = $200;
+  DeviceResourceGpioInterrupt = $200;
+  { DeviceResourceSerialBus: a ten-bit address. }
+  DeviceResourceTenBitAddress = $400;
 
   { DMA domains (DeviceResourceDma's Index). }
   DeviceDmaDirect = 0;
@@ -277,6 +284,10 @@ const
   DeviceLinkOrdering = 11;
   DeviceLinkCompositePart = 12;
   DeviceLinkPartner = 13;
+  { Device tree "dmas", "iommus" (and "iommu-map"), "mboxes". }
+  DeviceLinkDma = 14;
+  DeviceLinkIommu = 15;
+  DeviceLinkMailbox = 16;
 
   { TAbiDeviceLink.Direction. }
   { The other node supplies this one. }
@@ -292,11 +303,15 @@ const
   { The firmware names an object that is no node (yet): OtherId 0,
     Name the firmware's path. Not waited for. }
   DeviceLinkUnresolved = $4;
+  { The supplier is a node no driver matches, so it never starts: kept
+    for the record, not waited for (Linux's fw_devlink relaxing a link
+    to a supplier that cannot match once the drivers are registered). }
+  DeviceLinkRelaxed = $8;
   { An ordering link that holds the consumer only while the supplier
-    may still start: one without a driver, failed or disabled does not
-    hold it (ACPI _DEP that Linux does not honour, a GPIO interrupt a
-    driver can do without). }
-  DeviceLinkWeak = $8;
+    may start now: one without a driver, failed, disabled or waiting
+    itself does not hold it (an ACPI _DEP Linux only orders enumeration
+    by, a GPIO line a driver can do without). }
+  DeviceLinkWeak = $10;
 
   { TAbiDeviceDriverSummary.Flags. }
   DeviceDriverDisabled = $1;
