@@ -529,7 +529,7 @@ const
     { The order and lengths are what check-audio.py expects: a tone, a WAV
       file, two programs at once (mixed), then other rates, sample
       formats and channel counts (converted). }
-    (Command: 'tone 1000 1 && tone -o t.wav -r 44100 440 0.5 && wc -c < t.wav && play t.wav; echo $?; play /etc/passwd 2>&1; tone 600 1 & tone 1500 1; wait; tone -r 22050 -f u8 800 0.5; tone -r 96000 -f float -c 1 2000 0.5; tone -r 11025 -f s24 -c 6 300 0.5; voicetest play; record -d /dev/audiomonitor -r 16000 -c 1 m.wav 0.5 & record -d /dev/audiomonitor -r 96000 -c 6 -f float n.wav 0.5 & tone 900 1; wait; soundinfo m.wav n.wav; tone -d /dev/audio2 500 0.5'; ExpectedOutput: '88244'#10'0'#10'play: /etc/passwd: not a WAV file'#10'm.wav: 16000 Hz, 1 channel, s16, 0.50 s, peak 50%, 900 Hz'#10'n.wav: 96000 Hz, 6 channels, float, 0.50 s, peak 50%, 900 Hz'#10; ExpectedStatus: 0),
+    (Command: 'tone 1000 1 && tone -o t.wav -r 44100 440 0.5 && wc -c < t.wav && play t.wav; echo $?; play /etc/passwd 2>&1; tone 600 1 & tone 1500 1; wait; tone -r 22050 -f u8 800 0.5; tone -r 96000 -f float -c 1 2000 0.5; tone -r 11025 -f s24 -c 6 300 0.5; voicetest play; record -d /dev/audiomonitor -r 16000 -c 1 m.wav 0.5 & record -d /dev/audiomonitor -r 96000 -c 6 -f float n.wav 0.5 & tone 900 1; wait; soundinfo m.wav n.wav; tone -d /dev/audio3 500 0.5'; ExpectedOutput: '88244'#10'0'#10'play: /etc/passwd: not a WAV file'#10'm.wav: 16000 Hz, 1 channel, s16, 0.50 s, peak 50%, 900 Hz'#10'n.wav: 96000 Hz, 6 channels, float, 0.50 s, peak 50%, 900 Hz'#10; ExpectedStatus: 0),
     { /dev/audio is the default output: with the AC'97 output (1) the
       default, 700 Hz played there goes to it, and its monitor
       (/dev/audiomonitor follows the default too) records it. Then a
@@ -538,11 +538,11 @@ const
       stream of /dev/audio0 (2500 Hz) stays: check-audio.py finds 1700
       and 2500 Hz together for half a second, then 2500 Hz alone, on the
       HD Audio output, and 700 then 1700 Hz on the AC'97 one. }
-    (Command: 'mixer -D 1; record -d /dev/audiomonitor -r 16000 -c 1 d.wav 0.5 & tone -d /dev/audio 700 0.5; wait; soundinfo d.wav; mixer -D 0; tone -d /dev/audio 1700 1 & tone -d /dev/audio0 2500 1 & sleep 0.5; mixer -D 1; wait; mixer -D 0; mixer -l | head -n 1'; ExpectedOutput: 'd.wav: 16000 Hz, 1 channel, s16, 0.50 s, peak 50%, 700 Hz'#10'0 /dev/audio0 HD Audio: volume 100%, default'#10; ExpectedStatus: 0),
+    (Command: 'mixer -D 2; record -d /dev/audiomonitor -r 16000 -c 1 d.wav 0.5 & tone -d /dev/audio 700 0.5; wait; soundinfo d.wav; mixer -D 0; tone -d /dev/audio 1700 1 & tone -d /dev/audio0 2500 1 & sleep 0.5; mixer -D 2; wait; mixer -D 0; mixer -l | head -n 1'; ExpectedOutput: 'd.wav: 16000 Hz, 1 channel, s16, 0.50 s, peak 50%, 700 Hz'#10'0 /dev/audio0 HD Audio: volume 100%, default'#10; ExpectedStatus: 0),
     { The rate converter keeps the treble: 15 kHz at 44.1 kHz and half
       scale comes out of the mixer at half scale (linear interpolation
       gave 33%), on the AC'97 output (check-audio.py hears it there). }
-    (Command: 'record -d /dev/audiomonitor1 -r 48000 -c 1 h.wav 0.4 & tone -d /dev/audio1 -r 44100 15000 0.5; wait; p=$(soundinfo h.wav | grep -o "peak [0-9]*" | cut -d " " -f 2); test $p -ge 47 -a $p -le 56 && echo kept'; ExpectedOutput: 'kept'#10; ExpectedStatus: 0),
+    (Command: 'record -d /dev/audiomonitor2 -r 48000 -c 1 h.wav 0.4 & tone -d /dev/audio2 -r 44100 15000 0.5; wait; p=$(soundinfo h.wav | grep -o "peak [0-9]*" | cut -d " " -f 2); test $p -ge 47 -a $p -le 56 && echo kept'; ExpectedOutput: 'kept'#10; ExpectedStatus: 0),
     { The optical drive (ATAPI) on the fifth AHCI port: 2048-byte blocks,
       read only. }
     (Command: 'dd if=/dev/disk4 bs=2048 skip=37 count=1 2>/dev/null | head -c 26; echo; dd if=/dev/disk4 bs=2048 skip=10 count=3 2>/dev/null | tail -c 2048 | head -c 26; echo; echo x | dd of=/dev/disk4 2>&1 | head -n 1'; ExpectedOutput: 'FreePascalOS CD block 0037'#10'FreePascalOS CD block 0012'#10'dd: error writing ''/dev/disk4'': Read-only file system'#10; ExpectedStatus: 0),
@@ -725,7 +725,7 @@ const
     (Command: 'systemsettings > /tmp/systemsettings.log 2>&1 & until grep -q ready /tmp/systemsettings.log 2>/dev/null; do sleep 0.1; done; timezone Europe/Paris | cut -d " " -f 1; settings get -s Time/Zone; date -d @1782907200 "+%H:%M %Z"; touch -d "2026-07-01 14:00" tf; stat -c %y tf; ls -l tf | cut -d " " -f 6-8; rm tf'; ExpectedOutput: 'Europe/Paris'#10'Europe/Paris'#10'14:00 CEST'#10'2026-07-01 14:00:00 +0200'#10'Jul  1'#10; ExpectedStatus: 0),
     (Command: 'su user -c "echo wrong | timezone Asia/Tokyo" > /dev/null 2>&1 || echo refused; su user -c "echo root | timezone Asia/Tokyo" 2>/dev/null; timezone UTC; settings get -s Time/Zone'; ExpectedOutput: 'refused'#10'Asia/Tokyo +0900 JST'#10'UTC +0000 UTC'#10'UTC'#10; ExpectedStatus: 0),
     (Command: 'date -s @$(date +%s) > /dev/null; echo $?; su user -c "echo wrong | date -s @1800000000" > /dev/null 2>&1 || echo refused; grep -c "wrong password" /tmp/systemsettings.log'; ExpectedOutput: '0'#10'refused'#10'2'#10; ExpectedStatus: 0),
-    (Command: 'mixer -r 70; mixer; settings get -s Sound/0/Volume; mixer -m on; mixer; mixer -m off; mixer -r 100; mixer -l | head -n 2; mixer -D 1; mixer -l | grep default; mixer -D 0'; ExpectedOutput: 'volume 70%'#10'70'#10'volume 70%, muted'#10'0 /dev/audio0 HD Audio: volume 100%, default'#10'1 /dev/audio1 AC''97: volume 100%'#10'1 /dev/audio1 AC''97: volume 100%, default'#10; ExpectedStatus: 0),
+    (Command: 'mixer -r 70; mixer; settings get -s Sound/0/Volume; mixer -m on; mixer; mixer -m off; mixer -r 100; mixer -l | head -n 3; mixer -D 2; mixer -l | grep default; mixer -D 0'; ExpectedOutput: 'volume 70%'#10'70'#10'volume 70%, muted'#10'0 /dev/audio0 HD Audio: volume 100%, default'#10'1 /dev/audio1 HD Audio: volume 100%'#10'2 /dev/audio2 AC''97: volume 100%'#10'2 /dev/audio2 AC''97: volume 100%, default'#10; ExpectedStatus: 0),
     { Accounts (Util.AccountChanges): useradd, usermod and userdel, the
       home's owner and mode, logging in as the new user, what is
       refused; the files keep their modes. }
