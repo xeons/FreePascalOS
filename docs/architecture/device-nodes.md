@@ -1,21 +1,22 @@
 # Device nodes and the device manager (kernel)
 
-<!-- summary: what migration phase 1's PCI step built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, driver.disable=, the [devices] list, /dev/devices and devquery, the host test -->
+<!-- summary: what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and devquery, the tests -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
 
 The design is [driver-framework.md](driver-framework.md) ("The device
 model"; its "Status" says how far the migration is). This note
-describes what exists: the core every bus uses, and the PCI bus on it.
-USB, ACPI, I2C and the device tree still find their devices the old
-way (each driver scanning, called from `Io.Startup`).
+describes what exists: the core every bus uses, and the PCI and USB
+buses on it. ACPI, I2C and the device tree still find their devices
+the old way (each driver scanning, called from `Io.Startup`).
 
 ### The units
 
 | Unit | What it holds |
 |---|---|
-| `Io.DeviceMatching` | match table entries (`TDeviceMatch`: vendor, device or a range, subsystem, class under a mask, a rank, the driver's data), their ranks, the rule and identifier texts, candidate ordering. Plain Pascal (host test) |
+| `Io.DeviceMatching` | match table entries (`TDeviceMatch`: vendor, device or a range, subsystem, class under a mask; USB's fields; a rank, the driver's data), their ranks, the rule and identifier texts, candidate ordering. Plain Pascal (host test) |
+| `Io.UsbMatching` | USB entries (Linux's `usb_device_id`), whether one applies, a table's rule, the `usb:` texts. Plain Pascal (host test) |
 | `Io.DeviceStartPlanning` | which node starts next, what one waits for, the cycle check of links. Plain Pascal (host test) |
 | `Io.DeviceNodes` | `TDeviceNode` and `TDriverDescription`, the node list and tree under the tree lock, states with their history, properties, resources |
 | `Io.DeviceEvents` | the timeline (the last 256 events of the boot) and each open's event queue |
@@ -25,6 +26,8 @@ way (each driver scanning, called from `Io.Startup`).
 | `Io.DeviceQueries`, `Io.DevicesDevice` | `/dev/devices` |
 | `Drivers.PciBridge` | the driver of PCI bridges and PCI Express ports (it does nothing yet) |
 | `Drivers.FirmwareConsole` | the firmware's framebuffer and the console step's state, for the display drivers |
+| `Drivers.UsbBus` | the USB bus's nodes (devices and interfaces) and the generic device driver `usb` |
+| `Drivers.UsbInterfaces` | USB interface drivers' registration and start (their probes), starting a configured device's nodes, claimed interfaces |
 
 ### Nodes
 
@@ -45,7 +48,8 @@ Physical addresses are shown to root only; others see sizes.
 
 Nodes are never freed: a removed one keeps its record in state
 `Removed`, and a device that comes back is a new node with a new
-identifier.
+identifier. The list has room for 4096 (a USB device plugged in makes
+a node and one per interface each time).
 
 **States.** `Found` (made, not started), `Waiting` (with what for),
 `Starting`, `Started`, `Failed` (the driver's reason), `Disabled`
@@ -127,7 +131,8 @@ At boot:
    driver took the console, then the display service.
 5. `WriteDeviceList(DeviceBusPci)`: one `[devices]` line per PCI node
    with its state and driver, and the reason for every node without a
-   working driver, then the counts.
+   working driver, then the counts; then the same for the USB nodes
+   (`WriteDeviceList(DeviceBusUsb)`).
 
 **The console step.** The display that shows the boot is chosen before
 the display service runs: `Drivers.Displays` starts (with
@@ -151,6 +156,100 @@ handlers it had before. A function left without memory is held
 (`Failed`, `NO-RESOURCES`). Functions that went away with their link
 are marked removed (`MarkRemovedPciNodes`); their drivers still have
 no stop path (phase 3).
+
+### USB
+
+A configured USB device gets a node, and each of its interfaces a node
+below it (`Drivers.UsbBus`), as Linux has a `usb_device` with its
+`usb_interface`s:
+
+| | Device node | Interface node |
+|---|---|---|
+| Parent | its hub's device node; on a root port the xHCI function's node (the root for a platform controller, which has no node yet) | its device's node |
+| Location | Linux's name: controller number, port path (`1-3.2`) | `1-3.2:1.0` (configuration 1, interface 0) |
+| Name | `USB device`, `USB hub`, `USB composite device`, `USB device (<class>)` | `USB ` and the interface's kind (`USB HID boot keyboard`, `USB mass storage`) |
+| Identifiers | `usb:v0627p0001d0000`, `usb:v0627p0001`, `usb:dc09dsc00dp03`, `usb:dc09` | the device's two, then `usb:ic03isc01ip01`, `usb:ic03isc01`, `usb:ic03`, the device class's two |
+| Properties | `usb.vendor`, `.product`, `.release`, `.class`, `.subclass`, `.protocol`, `.controller`, `.root-port`, `.port-path`, `.depth`, `.route-string`, `.speed`, `.configuration`, `.interface-count` | `usb.interface`, `.interface-class`, `.interface-subclass`, `.interface-protocol`, `.settings`, `.endpoints`, `.hid-report-length` |
+
+`/dev/devices`'s identifiers part gives a USB node's vendor and product
+in the PCI vendor and device fields and its class triple (the
+interface's on an interface node) in the class field.
+
+**Matching** is Linux's `usb_device_id` (`Io.UsbMatching`): an entry
+names any of vendor, product, a release range (bcdDevice, inclusive),
+the device's class, subclass and protocol, the interface's class,
+subclass, protocol and number, and each one named must be equal. An
+entry naming an interface field never matches a device whose own class
+is vendor specific (FFh) unless it also names the vendor
+(`usb_match_one_id_intf`): an Xbox 360 pad's FFh/5Dh/01h interface is
+taken by the game pad driver's vendor entries (xpad's list), not by an
+interface rule alone. A device driver (`DriverFlagUsbDevice`, Linux's
+`usb_device_driver`: only the generic `usb`) binds devices' nodes; an
+interface driver (`usb_driver`: every other) binds interfaces' nodes
+only, its device fields tested against the interface's device (the
+hub driver's `usb:dc09` takes a hub's interface). A driver's rule is
+the **first** entry of its table that applies (`usb_match_id`), not the
+best ranked one as for PCI: tables put their special cases first, as
+Linux's do. Ranks are the framework's: vendor and product name a device
+(4), anything else a class (2), the generic device driver the
+generic fallback (1). Among equal ranks the earlier registered driver
+is tried first; a probe that declines passes the interface on.
+
+| Driver | Rules (in order) |
+|---|---|
+| `usb` (device driver) | every device (generic fallback) |
+| `hub` | `usb:dc09`, `usb:ic09` (hub_id_table without its quirk entries) |
+| `usb-storage` | `usb:ic08isc06ip50` (SCSI over bulk-only; other transports and unusual_devs.h not driven) |
+| `gamepad` | xpad's vendors' `usb:vVVVVicFFisc5Dip01` and `ip81` (Xbox 360), `usb:vVVVVicFFisc47ipD0` (Xbox One), then `usb:ic03` (PlayStation and HID pads; the probe reads the report descriptor and declines what is no game controller) |
+| `qmk-backlight` | `usb:v32ACic03` (the Framework modules' raw HID interface) |
+| `hid` | `usb:ic03` (hid_usb_ids) |
+| `audio` | `usb:ic01isc01` (audio control; streaming claimed with it) |
+| `bluetooth` | `usb:v8087p0A5A` (left alone), `usb:dcE0dsc01dp01`, `usb:icE0isc01ip01` (btusb's; the Intel quirks stay the probe's) |
+| `video` | `usb:ic0Eisc01` (video control; streaming claimed with it; Linux names protocols 0 and 1 only) |
+
+They register in `Io.Startup` with their frameworks, before the I/O
+service runs (so before any controller starts): `usb`, then hub,
+usb-storage, gamepad, qmk-backlight, hid, audio, bluetooth, video, the
+old probe order (gamepad before hid: a game pad's X and Y are no
+pointer).
+
+**Binding.** A USB device is set up by the thread that found it: the
+xHCI driver's start at boot (the controller's node is starting then),
+the port watcher after (holding the controller's port lock), which is
+also where hubs' ports are handled and devices taken away. Its nodes
+are started there too, never by another thread's `BindDevices`: the
+USB code holds binding (`AcquireDeviceBinding`) from making the nodes
+until each was tried, and starts them with `StartBusChildNow`, which
+tries a node's candidates in order at once, counting a parent that is
+starting as started (Linux probes a device as it is added, inside its
+parent's probe). The device's node is started first (the generic
+driver: the configuration is chosen already), then each interface's in
+order. An interface driver's start is its probe
+(`TUsbClassProbe`, kept in the description's `BusRoutine`), handed the
+node's device and interface. A driver may claim another interface of
+its function from its probe (`UsbClaimInterface`: audio and video their
+streaming interface, Bluetooth its SCO interface); that interface is
+not started on its own, and its node is bound to the claiming driver
+afterwards (`BindClaimedDeviceNode`, Linux's
+`usb_driver_claim_interface`). The per-interface log line follows as
+before.
+
+**Unplug.** When a device is taken away (unplugged, its hub or its
+controller gone, a failure, not set up again after waking), the order
+stays what it was, with the nodes last: the devices behind a hub first,
+then its transfers fail, its slot is disabled, its class drivers'
+removal handlers run (they are what phase 3's `SurpriseRemoved` will
+be), then its interfaces' nodes and its own are removed
+(`RemoveDeviceNode`: state `Removed`, the driver's bound count down, a
+`removed` event each). The device's record keeps its nodes until then,
+under the port lock, so `Drivers.UsbReport` (hardware data kinds 16
+and 17) reads an interface's driver from its node while the device is
+there. A device reset in place (`UsbResetDevice`) or set up again
+after waking keeps its nodes. A device that comes back is new nodes.
+USB audio has no removal handler (its output stays registered after an
+unplug, as before); stop and remove are phase 3's.
+
+The `[devices]` list in the log has the USB nodes after the PCI ones.
 
 ### /dev/devices
 
@@ -189,6 +288,10 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
   services, every kind of supplier wait, optional suppliers, a chain of
   bridges, and the cycle check (a cycle, a self link, two devices
   naming each other, a chain deeper than the limit).
+- `make device-nodes-test` also checks USB rules: every field, the
+  release range, the vendor specific device rule, a device class rule
+  taking interfaces, table order deciding the rule, the rule and
+  identifier texts, two class candidates tried in registration order.
 - The core QEMU test's log has the `[devices]` list.
 - `make device-nodes-qemu-test` (QEMU, `scripts/test-device-nodes.py`):
   the `[devices]` list, an RTL8139 under `driver.disable=rtl8139`
@@ -203,11 +306,33 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
   open waiting for events reads `added`, `starting`, `bound`, and the
   generation goes up. There is no hot plug interrupt yet: the slot is
   looked at on a rescan (devquery, the USB4 connection manager).
+- `make usb-nodes-qemu-test` (QEMU, `scripts/test-usb-nodes.py`): with
+  a keyboard, a tablet, a USB disk, a USB audio device under
+  `driver.disable=audio` and a hub with a mouse on QEMU's xHCI, the
+  `[devices]` list's USB part (interfaces bound to hid, usb-storage
+  and hub, devices to usb, the audio control interface disabled with
+  its driver named, the streaming interface without one), the tree
+  (devices below the xHCI function, interfaces below their device,
+  the mouse below the hub), the keyboard interface's binding (gamepad
+  declined, hid by `usb:ic03`), the drivers list, the game pad
+  driver's xpad rules; a USB disk and a keyboard plugged in and
+  unplugged through QEMU's monitor, their nodes bound and then
+  removed, the disk appearing and going, an open waiting for events
+  told added, bound and removed.
 
 ### Not done yet
 
-- The other buses (USB interfaces, ACPI devices, I2C children, the
-  device tree): their drivers still scan.
+- The other buses (ACPI devices, I2C children, the device tree): their
+  drivers still scan. Platform xHCI and SD host controllers
+  (`StartPlatformXhciControllers`, `StartPlatformSdhciControllers`,
+  ACPI and device tree platform devices) still start from
+  `Io.Startup`: the ACPI and device tree steps give them nodes; their
+  USB devices are below the root until then.
+- USB: interface association nodes (a function of several interfaces
+  is one driver claiming the others); `driver.disable=usb` leaves every
+  interface waiting for its device. Removed nodes are not reclaimed:
+  doing so needs every walker of the node list under the tree lock
+  (several PCI routines read it without), phase 3.
 - Stop and remove: no driver has `StopDevice` or `RemoveDevice`
   (phase 3); removed nodes keep their driver's state.
 - The user's choice of driver (`DeviceRankUserChoice`) has no way to

@@ -178,9 +178,13 @@ below and collected at the end under "Driver gaps by target machine".
   `power-management.rst`, `persist.rst`, `URB.rst`).
 - **Today:** `Drivers.Xhci*` (rings, contexts, transfers including
   isochronous, root ports), `Drivers.Dwc3`, `Drivers.UsbHubs`,
-  `Drivers.UsbTopology`, `Drivers.UsbInterfaces`
-  (`RegisterUsbClassDriver`, a probe per class driver, in registration
-  order). No EHCI, OHCI or UHCI (USB 2 ports on machines without xHCI
+  `Drivers.UsbTopology`, `Drivers.UsbInterfaces`, and since phase 1's
+  USB step `Drivers.UsbBus`: a node per device (`usb:vVVVVpPPPPdRRRR`,
+  `usb:vVVVVpPPPP`, `usb:dcCCdscSSdpPP`) bound to the generic driver
+  `usb`, a node per interface (with `usb:icCCiscSSipPP` and its
+  shorter forms) bound by the ordinary matcher, Linux's
+  `usb_device_id` rules and order ([device-nodes.md](device-nodes.md),
+  "USB"). No EHCI, OHCI or UHCI (USB 2 ports on machines without xHCI
   routing, and QEMU's `usb-ehci`, are not driven); no DWC2 (the Pi's
   USB-C port in host mode).
 - **Framework:** the host controller driver is a bus driver. It
@@ -211,7 +215,8 @@ below and collected at the end under "Driver gaps by target machine".
 - **User space sees:** the topology, descriptors, speeds, per-port
   power; raw access for unbound interfaces (user-mode note, "Raw
   access for applications").
-- **Gap:** device and interface nodes; EHCI (and the companion
+- **Gap:** interface association nodes (a function of several
+  interfaces is still one driver claiming the others); EHCI (and the companion
   question: OHCI and UHCI are **out of scope** unless a target machine
   needs them, since USB 1.1 devices work through a USB 2 hub's
   transaction translator on xHCI and EHCI); DWC2 for the Pi; selective
