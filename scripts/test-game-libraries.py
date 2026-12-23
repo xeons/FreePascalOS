@@ -47,6 +47,14 @@ build on, as LWJGL uses them, from the serial console:
   loader.
 - The Minecraft launcher (mclauncher): its window lists the versions
   from Mojang's server (or, without a network, says why not).
+- LWJGL 2 on Java 8 (lwjgl2), as Minecraft 1.12.2 and older use them:
+  the openjdk8 and lwjgl2 ports' stages go on a second disk (ext4,
+  mke2fs -d) with tools/OpenJdkTest/java8/Lwjgl2Check.java compiled by
+  the build machine's Java 8 (the lwjgl2 port's Temurin); a Display with
+  an OpenGL context drawing a frame read back and seen on the screen,
+  keys and buttons through Keyboard and Mouse, and an OpenAL tone heard
+  on the monitor. LEGACY_JDK, LWJGL2_STAGE and LEGACY_JAVAC name others;
+  without them the check is skipped.
 
 Screen dumps of the GLFW window and the launcher are kept in
 build/<arch>/game-libraries-test.
@@ -85,6 +93,31 @@ for candidate in ('/usr/share/OVMF/x64/OVMF_VARS.4m.fd', '/usr/share/OVMF/OVMF_V
         firmware_variables = candidate
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
 
+# Java 8 and LWJGL 2 on a disk of their own, when they are built.
+ports_directory = os.path.join(build_directory, 'ports')
+legacy_jdk = os.environ.get('LEGACY_JDK', os.path.join(ports_directory, 'openjdk8', 'stage', 'usr', 'local', 'lib',
+                                                       'jvm', 'openjdk-8'))
+lwjgl2_stage = os.environ.get('LWJGL2_STAGE', os.path.join(ports_directory, 'lwjgl2', 'stage', 'usr', 'local', 'lib',
+                                                           'lwjgl', '2.9.4'))
+legacy_javac = os.environ.get('LEGACY_JAVAC', os.path.join(ports_directory, 'lwjgl2', 'work', 'bootjdk',
+                                                           'jdk8u514-b01', 'bin', 'javac'))
+legacy_drive = []
+if all(os.path.exists(path) for path in (os.path.join(legacy_jdk, 'bin', 'java'), lwjgl2_stage, legacy_javac)):
+    content = os.path.join(work, 'legacy')
+    shutil.copytree(legacy_jdk, os.path.join(content, 'jdk'), symlinks=True)
+    shutil.copytree(lwjgl2_stage, os.path.join(content, 'lwjgl2'), symlinks=True)
+    source_directory = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs(os.path.join(content, 'check'))
+    subprocess.run([legacy_javac, '-nowarn', '-cp', os.path.join(lwjgl2_stage, 'lwjgl.jar'), '-d',
+                    os.path.join(content, 'check'),
+                    os.path.join(source_directory, 'tools', 'OpenJdkTest', 'java8', 'Lwjgl2Check.java')], check=True)
+    content_mib = int(subprocess.run(['du', '-sm', content], capture_output=True, text=True).stdout.split()[0])
+    subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'LEGACYJAVA', '-d', content, '-E', 'root_owner=0:0',
+                    os.path.join(work, 'legacy.img'), str(content_mib + content_mib // 4 + 64) + 'M'], check=True)
+    shutil.rmtree(content)
+    legacy_drive = ['-drive', 'if=none,id=legacy,format=raw,cache=unsafe,file=legacy.img',
+                    '-device', 'virtio-blk-pci,drive=legacy']
+
 SCREEN_WIDTH, SCREEN_HEIGHT = 1280, 800
 
 failures = []
@@ -104,7 +137,7 @@ qemu = subprocess.Popen(
      '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
      '-drive', 'if=pflash,format=raw,file=vars.fd',
      '-drive', 'format=raw,file=fat:rw:esp',
-     '-drive', 'format=raw,file=system.img',
+     '-drive', 'format=raw,file=system.img', *legacy_drive,
      '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0,id=tablet',
      '-device', 'usb-mouse,bus=xhci.0,id=mouse',
      '-audiodev', 'none,id=sound', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=sound',
@@ -504,6 +537,73 @@ def test_launcher():
     run('kill $!; wait')
 
 
+def test_lwjgl2():
+    if not legacy_drive:
+        print('test-game-libraries: no openjdk8 or lwjgl2 stage (or no Java 8 javac), LWJGL 2 skipped')
+        return
+    volume = ''
+    for _ in range(30):
+        match = re.search(r'LEGACY-AT=(/[^\s$]+)', run('for d in /volumes/*; do if test -e $d/jdk/bin/java; '
+                                                        'then echo LEGACY-AT=$d; fi; done'))
+        if match:
+            volume = match.group(1)
+            break
+        time.sleep(1)
+    check(volume != '', 'the Java 8 disk is mounted')
+    if not volume:
+        return
+    log = '/tmp/lwjgl2.log'
+    run('%s/jdk/bin/java -Dorg.lwjgl.librarypath=%s/lwjgl2 -cp %s/lwjgl2/lwjgl.jar:%s/check Lwjgl2Check 12 '
+        '> %s 2>&1 &' % (volume, volume, volume, volume, log))
+    text = expect_in_log(log, r'^(lwjgl2: ready at|lwjgl2: done)', 'Lwjgl2Check: its Display made', 60)
+    if text is None or 'lwjgl2: ready at' not in text:
+        print(text)
+        return
+    check(re.search(r'^CHECK lwjgl2-display ok platform freepascalos', text, re.MULTILINE) is not None,
+          'Display.create: an OpenGL context on the freepascalos platform')
+    check(re.search(r'^CHECK lwjgl2-frame ok', text, re.MULTILINE) is not None,
+          'the frame read back: red with a green triangle')
+    left, top = (int(value) for value in re.search(r'^lwjgl2: ready at (-?\d+) (-?\d+)', text, re.MULTILINE).groups())
+    time.sleep(1)
+    screenshot('lwjgl2')
+    picture = open(os.path.join(work, 'lwjgl2.ppm'), 'rb').read()
+    header = picture.split(b'\n', 3)
+    picture_width = int(header[1].split()[0])
+    pixels = header[3]
+
+    def pixel(x, y):
+        offset = (y * picture_width + x) * 3
+        return tuple(pixels[offset:offset + 3])
+    def near(colour, wanted):
+        return all(abs(a - b) <= 32 for a, b in zip(colour, wanted))
+    # Near: the screen's pixels are the composited window's.
+    check(near(pixel(left + 4, top + 4), (255, 0, 0)) and near(pixel(left + 160, top + 140), (0, 255, 0)),
+          'the window shows the frame on the screen (corner %s, triangle %s)' %
+          (pixel(left + 4, top + 4), pixel(left + 160, top + 140)))
+    click(left + 100, top + 60)
+    expect_in_log(log, r'^lwjgl2: button 0 down at 100 179', 'a left click: button 0, y up from the bottom')
+    expect_in_log(log, r'^lwjgl2: button 0 up', 'the button released')
+    key('a')
+    expect_in_log(log, r'^lwjgl2: key 30 A down char 97', 'A: KEY_A (30) with its character')
+    key('ctrl_r')
+    expect_in_log(log, r'^lwjgl2: key 157 RCONTROL down', 'right Control: an extended key (157)')
+    key('up')
+    expect_in_log(log, r'^lwjgl2: key 200 UP down', 'Up: KEY_UP (200)')
+    text = expect_in_log(log, r'^lwjgl2: playing', 'OpenAL: the tone started', 30)
+    if text is not None:
+        output = run('record -d /dev/audiomonitor -r 16000 -c 1 /tmp/lwjgl2.wav 1; soundinfo /tmp/lwjgl2.wav', 30)
+        check(re.search(r'/tmp/lwjgl2.wav: 16000 Hz, 1 channel, s16, 1.00 s, peak \d+%, 440 Hz', output) is not None,
+              'what LWJGL 2\'s OpenAL played is heard at 440 Hz on the monitor')
+        if '440 Hz' not in output:
+            print(output)
+    text = expect_in_log(log, r'^lwjgl2: done', 'Lwjgl2Check finished', 30)
+    if text is not None:
+        check(re.search(r'^CHECK lwjgl2-frames ok', text, re.MULTILINE) is not None, 'frames drawn and swapped')
+        check(re.search(r'^CHECK lwjgl2-openal ok', text, re.MULTILINE) is not None, 'AL.create and a source played')
+        if 'FAILED' in text:
+            print(text)
+
+
 try:
     if not wait_for('fpos login: ', 180):
         check(False, 'a login prompt on the serial console')
@@ -517,7 +617,7 @@ try:
         raise SystemExit(0)
     run('cd /tmp')
     for test in (test_glfw_contexts, test_glfw_input, test_openal, test_sdl_contexts, test_sdl_input, test_sdl_audio,
-                 test_lwjgl, test_launcher):
+                 test_lwjgl, test_launcher, test_lwjgl2):
         chosen = os.environ.get('GAME_TESTS', 'all').split(',')
         if 'all' in chosen or test.__name__[5:] in chosen:
             test()
