@@ -374,7 +374,7 @@ begin
       else
       begin
         if TableBuilt then
-          Consumers.Light := CreateHidLightSensor(Table^, @Hid^.Device^.Path[0]);
+          Consumers.Light := CreateHidLightSensor(Table^, @Hid^.Device^.Path[0], Hid^.Node);
         if Consumers.Light <> nil then
           SetHidLightSensorPower(Hid, Consumers.Light, True)
         else

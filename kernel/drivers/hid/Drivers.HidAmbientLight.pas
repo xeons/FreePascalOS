@@ -58,7 +58,7 @@ type
 
 { The sensor in Table, made and registered (Io.AmbientLight); nil if
   there is none. }
-function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar): PHidLightSensor;
+function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar; Node: Pointer): PHidLightSensor;
 { Power state and reporting on or off; logged. False if the feature
   report could not be read or written. }
 function SetHidLightSensorPower(Hid: PI2cHidDevice; Light: PHidLightSensor; TurnOn: Boolean): Boolean;
@@ -81,7 +81,7 @@ const
   FeatureCapacity = 64;
   LoggedFirstReadings = 3;
 
-function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar): PHidLightSensor;
+function CreateHidLightSensor(constref Table: THidFieldTable; Path: PChar; Node: Pointer): PHidLightSensor;
 var
   Sensor: TAmbientLightSensor;
 begin
@@ -93,7 +93,7 @@ begin
     Exit;
   Result^.Sensor := Sensor;
   Result^.Path := Path;
-  if not RegisterAmbientLightSensor(Path) then
+  if not RegisterAmbientLightSensor(Path, Node) then
   begin
     FreeKernelMemory(Result);
     Result := nil;
