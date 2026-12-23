@@ -27,7 +27,12 @@
       GET_REPORT with a fixed feature report;
     - TKeyboardModel: QEMU's USB keyboard, its device descriptor
       answered and the control policy of a grant (Relay.UsbPolicy)
-      applied, so a refused request fails as it does in the kernel.
+      applied, so a refused request fails as it does in the kernel;
+    - TAudioModel: QEMU's USB audio device (usb-audio): its
+      configuration descriptor (the audio control interface, the
+      streaming interface with settings 0 and 1, an isochronous OUT
+      endpoint of 192 bytes), SET_INTERFACE as the grant's policy
+      allows it, and the isochronous OUT packets it is sent.
 }
 unit UsbDriverModels;
 
@@ -77,6 +82,32 @@ type
   protected
     function AnswerControl(Setup: QWord; const Data: TBytes; out Answer: TBytes): LongInt; override;
   end;
+
+  TAudioModel = class(TModelUsbBus)
+  protected
+    function AnswerControl(Setup: QWord; const Data: TBytes; out Answer: TBytes): LongInt; override;
+    function SelectSetting(InterfaceNumber, Setting: Byte): LongInt; override;
+    procedure TakeIsochronous(Endpoint: Byte; Data: PByte; Length: LongWord); override;
+  public
+    Setting: Byte;
+    PacketsTaken: LongInt;
+    BytesTaken: QWord;
+    { A packet that was not the tone. }
+    WrongPackets: LongInt;
+    constructor Create;
+  end;
+
+const
+  AudioConfiguration: array[0..60] of Byte = (
+    $09, $02, 61, $00, $02, $01, $00, $80, $32,
+    { The audio control interface and its header (baInterfaceNr 1). }
+    $09, $04, $00, $00, $00, $01, $01, $00, $00,
+    $09, $24, $01, $00, $01, $09, $00, $01, $01,
+    { The streaming interface: setting 0, setting 1 with its endpoint. }
+    $09, $04, $01, $00, $00, $01, $02, $00, $00,
+    $09, $04, $01, $01, $01, $01, $02, $00, $00,
+    $09, $05, $01, $0D, $C0, $00, $01, $00, $00,
+    $07, $25, $01, $00, $00, $00, $00);
 
 implementation
 
@@ -186,6 +217,69 @@ begin
     for Index := 0 to High(DeviceDescriptor) do
       Answer[Index] := DeviceDescriptor[Index];
   end;
+end;
+
+constructor TAudioModel.Create;
+var
+  Description: TAbiGrantUsbDescription;
+begin
+  Description := Default(TAbiGrantUsbDescription);
+  Description.Size := SizeOf(Description);
+  Description.Speed := 1;
+  Description.Vendor := $46F4;
+  Description.Product := $0002;
+  Description.InterfaceNumber := 0;
+  Description.InterfaceClass := 1;
+  Description.InterfaceSubclass := 1;
+  Description.ClaimedCount := 1;
+  Description.Claimed[0] := 1;
+  Description.ConfigurationLength := SizeOf(AudioConfiguration);
+  StrPLCopy(@Description.Location[0], 'usb:1-3', High(Description.Location));
+  inherited Create(Description);
+end;
+
+function TAudioModel.AnswerControl(Setup: QWord; const Data: TBytes; out Answer: TBytes): LongInt;
+var
+  Fields: TUsbSetupFields;
+  Moved: LongInt;
+begin
+  Answer := nil;
+  Fields := DecodeUsbSetup(Setup);
+  Result := CheckUsbControl(FDescription, Setup, Fields.Length);
+  if Result <> ErrorNone then
+    Exit;
+  if (Fields.RequestType = $80) and (Fields.Request = $06) and (Fields.Value = $0200) then
+  begin
+    Moved := SizeOf(AudioConfiguration);
+    if Moved > Fields.Length then
+      Moved := Fields.Length;
+    SetLength(Answer, Moved);
+    Move(AudioConfiguration[0], Answer[0], Moved);
+  end;
+end;
+
+function TAudioModel.SelectSetting(InterfaceNumber, Setting: Byte): LongInt;
+var
+  Granted: TUsbGrantedInterfaces;
+begin
+  { The relay's check: the claimed interface and its two settings. }
+  Granted := Default(TUsbGrantedInterfaces);
+  Granted.Count := 2;
+  Granted.Numbers[0] := 0;
+  Granted.SettingCounts[0] := 1;
+  Granted.Numbers[1] := 1;
+  Granted.SettingCounts[1] := 2;
+  Result := CheckUsbSetInterface(Granted, InterfaceNumber, Setting);
+  if Result = ErrorNone then
+    Self.Setting := Setting;
+end;
+
+procedure TAudioModel.TakeIsochronous(Endpoint: Byte; Data: PByte; Length: LongWord);
+begin
+  Inc(PacketsTaken);
+  Inc(BytesTaken, Length);
+  if (Endpoint <> $01) or (Setting <> 1) or (Length <> 192) or (PWord(Data)^ <> $1000) then
+    Inc(WrongPackets);
 end;
 
 end.

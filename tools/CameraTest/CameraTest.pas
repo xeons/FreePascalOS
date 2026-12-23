@@ -21,8 +21,11 @@
   camera-test): descriptors, probe and commit, picture controls and the
   endpoint contexts of alternate settings (UvcDescriptorTests); payload
   headers, frame assembly and the xHCI isochronous bookkeeping
-  (UvcStreamTests). QEMU has no USB video device, so this is where the
-  driver's decisions are checked before the camera itself.
+  (UvcStreamTests); the user-mode build (the usb-video package) against
+  the modelled camera and on its recorded bus capture (UvcUserModeTests;
+  --record writes the capture anew). QEMU has no USB video device, so
+  this is where the driver's decisions are checked before the camera
+  itself.
 
   Prints every failed check and exits with 1 if there was one.
 }
@@ -33,11 +36,13 @@ program CameraTest;
 uses
   CameraTestChecks,
   UvcDescriptorTests,
-  UvcStreamTests;
+  UvcStreamTests,
+  UvcUserModeTests;
 
 begin
   TestUvcDescriptors;
   TestUvcStreams;
+  TestUvcUserMode;
   if Failures > 0 then
   begin
     WriteLn('CAMERA TEST: ', Failures, ' checks failed');

@@ -1787,11 +1787,14 @@ CAMERA_TEST := build/tools/CameraTest
 
 $(CAMERA_TEST): tools/CameraTest/CameraTest.pas kernel/drivers/usb/Drivers.UvcDescriptors.pas \
 		kernel/drivers/usb/Drivers.UvcControls.pas kernel/drivers/usb/Drivers.UvcPayload.pas \
+		kernel/drivers/usb/Drivers.UvcModes.pas kernel/relay/Relay.VirtualCameraModel.pas \
 		kernel/drivers/usb/Drivers.XhciIsochronousTracking.pas kernel/drivers/usb/Drivers.XhciContexts.pas \
-		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Runtime.Memory.pas \
-		$(wildcard tools/CameraTest/*.pas)
+		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Abi.Drivers.inc shared/Runtime.Memory.pas \
+		$(wildcard tools/CameraTest/*.pas) $(wildcard userland/lib/drivers/usb-video/*.pas) \
+		$(wildcard userland/lib/driver/*.pas)
 	@mkdir -p build/tools/camera-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/relay -Fushared -Fishared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fuuserland/lib/driver -Fuuserland/lib/drivers/usb-video \
 		-Futools/CameraTest -FEbuild/tools -FUbuild/tools/camera-units $<
 
 camera-test: $(CAMERA_TEST)
@@ -1923,6 +1926,7 @@ USB_DRIVER_REPLAY_TEST := build/tools/UsbDriverReplayTest
 USB_DRIVER_REPLAY_TEST_UNITS := build/tools/usb-driver-replay-test-units
 USB_DRIVER_REPLAY_TEST_SOURCES := tools/UsbDriverReplayTest/UsbDriverReplayTest.pas $(wildcard tools/UsbDriverReplayTest/*.pas) \
 	tools/CryptoTest/TestChecks.pas tools/GamepadReportTest/GamepadReportSamples.pas kernel/relay/Relay.UsbPolicy.pas \
+	kernel/drivers/usb/Drivers.UsbFunctionInterfaces.pas \
 	$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.QmkVia.pas kernel/drivers/usb/Drivers.HidReports.pas \
 	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
 	$(wildcard userland/lib/drivers/*/*.pas) $(wildcard userland/lib/drivers/*/driver.toml)
@@ -1932,7 +1936,8 @@ $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Futools/GamepadReportTest -Futools/UsbDriverReplayTest \
 		-Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fukernel/drivers/gamepads \
 		-Fukernel/drivers/usb -Fuuserland/lib/driver -Fuuserland/lib/drivers/qmk-backlight \
-		-Fuuserland/lib/drivers/gamepad-vendor -Fuuserland/lib/drivers/usbtest -FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
+		-Fuuserland/lib/drivers/gamepad-vendor -Fuuserland/lib/drivers/usbtest -Fuuserland/lib/drivers/usbisotest \
+		-FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
 
 usb-driver-replay-test: $(USB_DRIVER_REPLAY_TEST)
 	$(USB_DRIVER_REPLAY_TEST)
