@@ -49,7 +49,12 @@ LPIs), the PL031 ("arm,pl031") and the PCI I/O window from the host's
 on a GICv3 with driver.disable=rtc-pl031: the device tree's nodes must
 have their drivers bound by compatible (the GIC, the
 console's PL011, the ECAM host, the timer, PSCI, the fixed clock), the
-virtio network card's function, and the PL031's node disabled, saying by what. Not part
+virtio network card's function, and the PL031's node disabled, saying by what. The dt-stop
+case drives device actions (docs/architecture/stop-and-start.md) through the TCP
+debug shell's "device" command: the platform bus restarts (simple-pm-bus) and an
+AC'97 card behind the tree's ECAM host restarts, each with nothing left in the
+ledger; the fixed clock's plan is refused for its consumer, the console's PL011;
+the console, the GIC, PSCI and the ECAM host refuse with their reasons. Not part
 of make test; make arm64-native-test runs it.
 """
 
@@ -196,10 +201,100 @@ def network_case(image, system_image, log):
     return True
 
 
+def shell_command(shell, command, seconds=30):
+    """Sends command (None: nothing, for the first prompt) to the TCP debug
+    shell; what it wrote up to the next prompt."""
+    if command is not None:
+        shell.sendall(command.encode() + b'\n')
+    answer = b''
+    end = time.time() + seconds
+    while time.time() < end and b'kshell> ' not in answer:
+        try:
+            chunk = shell.recv(4096)
+        except socket.timeout:
+            continue
+        if not chunk:
+            break
+        answer += chunk
+    return answer.decode('utf-8', errors='replace')
+
+
+def dt_stop_case(image, system_image, log):
+    """Device actions on the device tree's nodes through the TCP shell."""
+    netlog = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    netlog.bind(('127.0.0.1', 0))
+    netlog.settimeout(0.5)
+    netlog_port = netlog.getsockname()[1]
+    shell_port = free_port()
+    options = 'init=/bin/true netlog=10.0.2.2:%d netshell=2323' % netlog_port
+    extra = ['-netdev', 'user,id=net0,hostfwd=tcp:127.0.0.1:%d-:2323' % shell_port,
+             '-device', 'virtio-net-pci,netdev=net0',
+             '-audiodev', 'none,id=native-sound', '-device', 'AC97,audiodev=native-sound,addr=05.0']
+    qemu = subprocess.Popen(qemu_command(image, system_image, options, log, el2=True, extra=extra, gic=3),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    lines = []
+    answers = {}
+    commands = [
+        ('bus', 'device restart /platform-bus@c000000'),
+        ('ac97', 'device restart 0000:00:05.0'),
+        ('ac97 cycle', 'device cycle 0000:00:05.0'),
+        ('clock', 'device check /apb-pclk'),
+        ('console', 'device restart /pl011@9000000'),
+        ('gic', 'device restart /intc@8000000'),
+        ('psci', 'device restart /psci'),
+        ('ecam', 'device restart /pcie@10000000'),
+    ]
+    deadline = time.time() + TIMEOUT
+    try:
+        while time.time() < deadline and qemu.poll() is None:
+            try:
+                data, _ = netlog.recvfrom(2048)
+                lines.append(data.decode('utf-8', errors='replace'))
+            except socket.timeout:
+                pass
+            if any('/bin/true exited' in line for line in lines):
+                break
+        try:
+            with socket.create_connection(('127.0.0.1', shell_port), timeout=10) as shell:
+                shell.settimeout(1)
+                # Its banner and first prompt, then help.
+                shell_command(shell, None, 10)
+                shell_command(shell, 'help', 10)
+                for name, command in commands:
+                    answers[name] = shell_command(shell, command, 60)
+        except OSError:
+            pass
+    finally:
+        qemu.kill()
+        qemu.wait()
+        netlog.close()
+    with open(log + '.shell', 'w') as written:
+        for name, command in commands:
+            written.write('>>> %s\n%s\n' % (command, answers.get(name, '(no answer)')))
+    expectations = [
+        ('the platform bus restarted', 'bus', ': done, 0 left'),
+        ('AC\'97 restarted', 'ac97', ': done, 0 left'),
+        ('AC\'97 cycled', 'ac97 cycle', ': done, 0 left'),
+        ('the fixed clock refused for a consumer', 'clock', ': refused, '),
+        ('the console refused', 'console', 'refused: /pl011@9000000 (uart-pl011): the console\'s UART'),
+        ('the GIC refused as the kernel\'s', 'gic', '(gic): the kernel\'s own'),
+        ('PSCI refused as the kernel\'s', 'psci', '(psci): the kernel\'s own'),
+        ('the ECAM host refused', 'ecam', ': refused'),
+    ]
+    missing = [what for what, name, needle in expectations if needle not in answers.get(name, '')]
+    if missing:
+        print('ARM64 NATIVE (dt-stop): failed (%s.shell), missing:' % log)
+        for what in missing:
+            print('    ' + what)
+        return False
+    print('ARM64 NATIVE (dt-stop): passed (%d device actions through the TCP shell)' % len(commands))
+    return True
+
+
 def main():
     image, system_image = sys.argv[1], sys.argv[2]
     directory = os.path.dirname(os.path.dirname(os.path.abspath(image)))
-    cases = os.environ.get('CASES', 'el1 el2 gic3 dt-drivers network').split()
+    cases = os.environ.get('CASES', 'el1 el2 gic3 dt-drivers dt-stop network').split()
     passed = True
     network = ['-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0']
     if 'el1' in cases:
@@ -239,6 +334,8 @@ def main():
             ('the virtio network card\'s function', '1AF4:1000 Ethernet controller: started, virtio-net'),
             ('a summary of the tree\'s nodes', ' nodes: '),
         ], status)
+    if 'dt-stop' in cases:
+        passed &= dt_stop_case(image, system_image, os.path.join(directory, 'test-arm64-native-dt-stop.log'))
     if 'network' in cases:
         passed &= network_case(image, system_image, os.path.join(directory, 'test-arm64-native-network.log'))
     sys.exit(0 if passed else 1)

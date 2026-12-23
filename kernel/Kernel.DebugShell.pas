@@ -42,6 +42,10 @@
                       the disks' statistics
     uptime            time since boot
     watchdog          the hardware watchdog: which, armed, timeout, pets
+    device ACTION NODE
+                      restart, unbind, bind, rebind, cycle or check (a dry
+                      run) a device node, by id or location
+                      (Kernel.DebugShellDevices)
     suspend [ram|idle [MS]]
                       suspends until woken: the machine's preferred way, to
                       RAM (ACPI S3) or to idle (s2idle; MS: a timer wakes it)
@@ -94,6 +98,7 @@ uses
   Power.Summary,
   Io.Watchdog,
   Processes.ThreadTraces,
+  Kernel.DebugShellDevices,
   Debug.Output;
 
 const
@@ -145,8 +150,8 @@ end;
 procedure ShowHelp;
 begin
   WriteLine('Commands: help, echo TEXT, ls [PATH], cat PATH, volumes, disks, ps, threads, modules ID,');
-  WriteLine('trace [THREAD], mem, cache, netcards, interrupts, devices, board, power, uptime, watchdog, suspend,');
-  WriteLine('poweroff, reboot, exit');
+  WriteLine('trace [THREAD], mem, cache, netcards, interrupts, devices, device ACTION NODE, board, power, uptime,');
+  WriteLine('watchdog, suspend, poweroff, reboot, exit');
 end;
 
 procedure ListDirectory(Path: PChar);
@@ -493,6 +498,8 @@ begin
     WriteSharedLineSummary
   else if TextIsEqual(@Command[0], 'devices') then
     WritePlatformDeviceSummary
+  else if TextIsEqual(@Command[0], 'device') then
+    RunDeviceCommand(Arguments)
   else if TextIsEqual(@Command[0], 'board') then
     WriteBoardInformation
   else if TextIsEqual(@Command[0], 'power') then
