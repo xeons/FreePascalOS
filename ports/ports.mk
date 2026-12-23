@@ -31,7 +31,10 @@
 # /var/cache/pkg: both come from build/ARCH/ports/image-root, which
 # scripts/make-system-disk.sh copies onto the disk.
 
-PORTS_TOOL := python3 -I scripts/ports.py --arch $(ARCH) --arch-directory $(BUILD_DIRECTORY)
+# PORTS_JOBS limits each port's parallel compile jobs (default: one per
+# processor), e.g. to keep a memory-capped build under its limit.
+PORTS_TOOL := python3 -I scripts/ports.py --arch $(ARCH) --arch-directory $(BUILD_DIRECTORY) \
+	$(if $(PORTS_JOBS),--jobs $(PORTS_JOBS))
 PORTS_PROCESSOR := $(if $(filter arm64,$(ARCH)),aarch64,x86_64)
 PORTS_BUILD_DIRECTORY := $(BUILD_DIRECTORY)/ports
 PORTS_PACKAGE_DIRECTORY := $(PORTS_BUILD_DIRECTORY)/packages

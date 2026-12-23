@@ -455,6 +455,7 @@ INDEX's bytes), served over HTTP or HTTPS:
 ```sh
 scripts/ports.py keygen repo.key repo.pub          # once; keep repo.key private
 make ports PORTS="ptop sqlite3"
+make ports PORTS="ptop sqlite3" PORTS_JOBS=4           # at most 4 compile jobs a port
 make ports-repo PORTS_SIGNING_KEY=repo.key         # build/amd64/ports/packages/INDEX{,.sig}
 ```
 
