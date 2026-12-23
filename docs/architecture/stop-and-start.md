@@ -383,6 +383,16 @@ phase 3 converts drivers one by one)", or its own reason:
   ACPI power, platform and event threads read every battery, zone and
   button; a stop changes their lists under the AML lock and tells them,
   so the node's driver owns nothing a removal could find.
+- **A stop and the start after it must be followed one by one.** The
+  ACPI power and platform threads first noted "the list changed" as a
+  flag: a restart whose stop and start both came before the thread
+  woke looked like no change (the zone never left the policy, the lid
+  never went). Each hook now counts its change and waits (3 s at most)
+  until the thread has followed it.
+- **A freed device object's address comes back.** The disk statistics
+  filter skipped a disk whose new storage device had the old one's
+  address, which the heap gives the next driver often: it is moved on
+  every return now.
 - **Some refusals are per node.** serial8250 stops a COM port but not
   the console's UART: `TDriverDescription.NodeStopRefusal` lets one
   node refuse while its driver's others stop.

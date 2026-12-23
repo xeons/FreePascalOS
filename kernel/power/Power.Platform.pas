@@ -90,6 +90,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Events,
   Kernel.Clock,
+  Kernel.Scheduler,
   Firmware.AmlNamespace,
   Firmware.AcpiLaptopDevices,
   Io.AcpiNamespace,
@@ -141,6 +142,11 @@ var
   { The ac or button driver's list changed (noted by their hook). }
   BoundDevicesChanged: Boolean;
   ThreadStarted: Boolean;
+  { Each change noted and the last one the thread followed (under
+    StateLock): the hook waits for its own, so a stop and the start
+    after it are not followed as one. }
+  ChangesNoted: LongWord;
+  ChangesFollowed: LongWord;
 
 { --- Log ------------------------------------------------------------------------- }
 
@@ -561,8 +567,12 @@ procedure FollowBoundDevices;
 var
   PreviousLevel: TPriorityLevel;
   HadLid: Boolean;
+  Noted: LongWord;
 begin
+  PreviousLevel := AcquireSpinLock(StateLock);
   BoundDevicesChanged := False;
+  Noted := ChangesNoted;
+  ReleaseSpinLock(StateLock, PreviousLevel);
   HadLid := Devices.Lid <> nil;
   LockAmlInterpreter;
   TakeBoundDevices;
@@ -595,14 +605,43 @@ begin
       SayNode('ac', 'AC adapter again: ', Devices.Adapters[0]);
     ReadAdapters;
   end;
+  PreviousLevel := AcquireSpinLock(StateLock);
+  ChangesFollowed := Noted;
+  ReleaseSpinLock(StateLock, PreviousLevel);
 end;
 
-{ The ac and button drivers' hook (Io.AcpiCoreDrivers). }
+{ The ac and button drivers' hook (Io.AcpiCoreDrivers): waits (a while
+  at most) until the thread followed this change. }
 procedure NoteBoundDevicesChanged;
+const
+  FollowMilliseconds = 3000;
+var
+  PreviousLevel: TPriorityLevel;
+  Noted: LongWord;
+  Followed: LongWord;
+  Deadline: QWord;
 begin
+  PreviousLevel := AcquireSpinLock(StateLock);
   BoundDevicesChanged := True;
-  if ThreadStarted then
-    SignalEvent(WorkArrived);
+  {$push}{$Q-}{$R-} { a count that wraps }
+  Inc(ChangesNoted);
+  {$pop}
+  Noted := ChangesNoted;
+  ReleaseSpinLock(StateLock, PreviousLevel);
+  if not ThreadStarted then
+    Exit;
+  SignalEvent(WorkArrived);
+  Deadline := UptimeMilliseconds + FollowMilliseconds;
+  repeat
+    PreviousLevel := AcquireSpinLock(StateLock);
+    Followed := ChangesFollowed;
+    ReleaseSpinLock(StateLock, PreviousLevel);
+    {$push}{$Q-}{$R-} { the counts wrap; their difference does not }
+    if LongInt(Followed - Noted) >= 0 then
+      Exit;
+    {$pop}
+    SleepMilliseconds(10);
+  until UptimeMilliseconds >= Deadline;
 end;
 
 procedure ButtonsChanged;
