@@ -4166,6 +4166,34 @@ Minecraft launcher: docs/architecture/java-games.md.
 - [ ] Minecraft's window under GLFW: check the platform hints it sets
       (it asks for X11 or Wayland on Linux in some versions) and that
       GLFW's platform choice still lands on FreePascalOS
+- [x] Java 8 for legacy Minecraft: OpenJDK 8u514 (ports/lang/openjdk8,
+      built as Linux; C library: pthread_getattr_np, readdir64_r,
+      sendfile64, getloadavg; HotSpot asks for writable code; the class
+      library's providers for os.name FreePascalOS; IPv6 by getifaddrs),
+      make openjdk8-test; LWJGL 2.9.4 with a FreePascalOS platform
+      (ports/devel/lwjgl2: Display, Keyboard, Mouse, EGL, OpenAL);
+      LWJGL 3.2.2's natives on dyncall (ports/devel/lwjgl322; C library:
+      dlinfo RTLD_DI_LINKMAP); the launcher chooses Java by the version's
+      release among /usr/local/lib/jvm's JDKs (JavaN settings), LWJGL 2
+      versions on the port's jars, old asset layouts; game-libraries-test
+      lwjgl2 and lwjgl322 on Java 8
+- [ ] LWJGL 3.1.6's natives (Minecraft 1.13, also dyncall) and 3.3.x's
+      (Minecraft 1.19 to 1.21: 3.3.1 and 3.3.3, libffi like 3.4): a port
+      each, or checking which releases' JNI functions are the same, and
+      the launcher's table (`SystemLwjglReleases`)
+- [ ] Legacy Minecraft end to end on Java 8 with an owned account: 1.7.10,
+      1.8.9 and 1.12.2 on LWJGL 2 (Display, input, sound, full screen and
+      back, the grabbed mouse in game), 1.16.5 on LWJGL 3.2; versions
+      before 1.6 (pre-1.6 assets in resources/, the applet-era main
+      classes through launchwrapper) are untested
+- [ ] LWJGL 2's missing pieces: Controllers (jinput's natives; no game
+      controller input yet), animated cursors (the first picture only),
+      gamma ramps, Pbuffers, Displays in AWT canvases (AWT is headless),
+      the clipboard (Sys.getClipboard); resizable set after the window
+      is made takes effect on the next window
+- [ ] openjdk8, lwjgl2 and lwjgl322 published as packages (`pkg install
+      openjdk8 lwjgl2 lwjgl322`), as openjdk is meant to be; until then
+      they are built with the ports tool and not on the system disk
 - [ ] Long term: the official Minecraft Launcher. It is a closed Linux ELF
       built against glibc, GTK3 and X11 with an embedded Chromium (CEF);
       it would take a Linux binary compatibility layer (the Linux system
