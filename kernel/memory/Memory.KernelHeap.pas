@@ -82,8 +82,12 @@ type
     the frame pointer of the heap's entry, for the taker's back trace. }
   TKernelHeapLedgerTaken = procedure(Block: Pointer; ByteCount: QWord; Owner: LongWord; Frame: QWord);
   TKernelHeapLedgerGiven = procedure(Block: Pointer; Owner: LongWord; Kind: LongWord; Caller: QWord);
+  { SetKernelMemoryOwner moved Block (ByteCount bytes) from Owner to
+    NewOwner. }
+  TKernelHeapLedgerMoved = procedure(Block: Pointer; ByteCount: QWord; Owner, NewOwner: LongWord);
 
-procedure SetKernelHeapLedgerRoutines(Taken: TKernelHeapLedgerTaken; Given: TKernelHeapLedgerGiven);
+procedure SetKernelHeapLedgerRoutines(Taken: TKernelHeapLedgerTaken; Given: TKernelHeapLedgerGiven;
+  Moved: TKernelHeapLedgerMoved);
 { What Owner's blocks hold now: how many, and the bytes asked for
   (large blocks: their pages). }
 procedure KernelHeapUseOf(Owner: LongWord; out Blocks: LongInt; out Bytes: QWord);
@@ -132,11 +136,14 @@ var
   OwnerBytes: array[0..LedgerOwnerLimit] of QWord;
   LedgerTaken: TKernelHeapLedgerTaken;
   LedgerGiven: TKernelHeapLedgerGiven;
+  LedgerMoved: TKernelHeapLedgerMoved;
 
-procedure SetKernelHeapLedgerRoutines(Taken: TKernelHeapLedgerTaken; Given: TKernelHeapLedgerGiven);
+procedure SetKernelHeapLedgerRoutines(Taken: TKernelHeapLedgerTaken; Given: TKernelHeapLedgerGiven;
+  Moved: TKernelHeapLedgerMoved);
 begin
   LedgerTaken := Taken;
   LedgerGiven := Given;
+  LedgerMoved := Moved;
 end;
 
 { Heap lock held. }
@@ -192,6 +199,7 @@ var
   PreviousLevel: TPriorityLevel;
   Bytes: QWord;
   Kind: Byte;
+  OldOwner: LongWord;
 begin
   if Block = nil then
     Exit;
@@ -201,10 +209,14 @@ begin
   PreviousLevel := AcquireSpinLock(HeapLock);
   Bytes := BlockBytes(Header);
   Kind := Header^.LedgerKind;
+  OldOwner := Header^.LedgerOwner;
   UncountForOwner(Header, Bytes);
   CountForOwner(Header, Owner, Bytes);
   Header^.LedgerKind := Kind;
   ReleaseSpinLock(HeapLock, PreviousLevel);
+  if Assigned(LedgerMoved) and (OldOwner <> Owner) and
+     (LedgerOwnerIsChecked(OldOwner) or LedgerOwnerIsChecked(Owner)) then
+    LedgerMoved(Block, Bytes, OldOwner, Owner);
 end;
 
 procedure SetKernelMemoryLedgerKind(Block: Pointer; Kind: Byte);

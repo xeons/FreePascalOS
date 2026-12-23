@@ -381,6 +381,24 @@ begin
   GiveWithTrace(Releaser, DeviceLedgerHeap, QWord(Block), Trace);
 end;
 
+{ Handed to another owner (SetKernelMemoryOwner): the checked heap
+  entry moves with it, or is made for a checked new owner. }
+procedure HeapBlockMoved(Block: Pointer; ByteCount: QWord; Owner, NewOwner: LongWord);
+var
+  PreviousLevel: TPriorityLevel;
+  Trace: array[0..LedgerTraceDepth - 1] of QWord;
+  Index: Integer;
+begin
+  if not Running then
+    Exit;
+  for Index := 0 to LedgerTraceDepth - 1 do
+    Trace[Index] := 0;
+  PreviousLevel := AcquireSpinLock(LedgerLock);
+  if not MoveLedgerEntry(Table, DeviceLedgerHeap, QWord(Block), NewOwner) and LedgerOwnerIsChecked(NewOwner) then
+    AddLedgerEntry(Table, NewOwner, DeviceLedgerHeap, QWord(Block), ByteCount, UptimeMilliseconds, nil, @Trace[0]);
+  ReleaseSpinLock(LedgerLock, PreviousLevel);
+end;
+
 { --- Recording --------------------------------------------------------------- }
 
 procedure InitializeResourceLedger;
@@ -405,7 +423,7 @@ begin
     Exit;
   InitializeLedgerTable(Table, Entries, Capacity);
   StartLedgerOwners;
-  SetKernelHeapLedgerRoutines(@HeapBlockTaken, @HeapBlockGiven);
+  SetKernelHeapLedgerRoutines(@HeapBlockTaken, @HeapBlockGiven, @HeapBlockMoved);
   Running := True;
 end;
 

@@ -663,8 +663,10 @@ begin
     Exit;
   end;
   { The record is the device's from here on (kept with it, as the
-    device's own record is). }
+    device's own record is: the controller's in the ledger). }
   Device^.Hub := Hub;
+  if UsbControllerNode(Device) <> nil then
+    SetKernelMemoryOwner(Hub, UsbControllerNode(Device)^.Id);
   if not UsbStartInterruptIn(Device, Endpoint.Address, Endpoint.MaximumPacket, Endpoint.Interval,
        @HandleStatusChange, Hub) then
   begin

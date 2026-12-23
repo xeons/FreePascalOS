@@ -480,6 +480,7 @@ uses
   Kernel.Threads,
   Kernel.Scheduler,
   Kernel.Clock,
+  Kernel.LedgerOwners,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.DeviceMatching,
@@ -1253,6 +1254,10 @@ var
   PageIndex: Integer;
   Chunk: LongWord;
 begin
+  { A gone device's pages may be freed (ReleaseGoneDeviceMemory): its
+    transfer fails anyway. }
+  if Device^.DmaPages[0] = nil then
+    Exit;
   PageIndex := 0;
   while LongWord(PageIndex) * 4096 < Length do
   begin
@@ -1271,6 +1276,8 @@ var
   PageIndex: Integer;
   Chunk: LongWord;
 begin
+  if Device^.DmaPages[0] = nil then
+    Exit;
   PageIndex := 0;
   while LongWord(PageIndex) * 4096 < Length do
   begin
@@ -1589,7 +1596,7 @@ end;
   contexts are the slot's and the control endpoint's), an endpoint
   already open, and one whose direction does not fit EndpointType (IN
   types are 5-7). A refused or failed endpoint leaves nothing behind. }
-function ConfigureEndpoint(Device: PUsbDevice; Address: Byte; EndpointType: LongWord; MaximumPacket: Word;
+function ConfigureEndpointLocked(Device: PUsbDevice; Address: Byte; EndpointType: LongWord; MaximumPacket: Word;
   Interval: Byte): Boolean;
 var
   ContextIndex: LongWord;
@@ -1613,6 +1620,33 @@ begin
   ReportDeviceFailure(Device, 'the controller refused an endpoint');
   Device^.Endpoints[ContextIndex].EndpointType := 0;
   FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);
+end;
+
+{ The memory of a device's endpoints is the controller's (its driver
+  frees it when the device goes), whichever class driver opens them. }
+function EnterControllerOwner(Device: PUsbDevice): TLedgerOwner;
+var
+  Node: PDeviceNode;
+begin
+  Node := PXhciController(Device^.Controller)^.Node;
+  if Node <> nil then
+    Result := EnterLedgerOwner(Node^.Id)
+  else
+    Result := EnterLedgerOwner(CurrentLedgerOwner);
+end;
+
+{ Under the transfer lock, so a device taken away meanwhile does not
+  have its memory freed under it (ReleaseGoneDeviceMemory). }
+function ConfigureEndpoint(Device: PUsbDevice; Address: Byte; EndpointType: LongWord; MaximumPacket: Word;
+  Interval: Byte): Boolean;
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  PreviousOwner := EnterControllerOwner(Device);
+  AcquireMutex(Device^.TransferLock);
+  Result := ConfigureEndpointLocked(Device, Address, EndpointType, MaximumPacket, Interval);
+  ReleaseMutex(Device^.TransferLock);
+  LeaveLedgerOwner(PreviousOwner);
 end;
 
 function UsbOpenBulkEndpoints(Device: PUsbDevice; InAddress, OutAddress: Byte;
@@ -1657,7 +1691,7 @@ begin
   Result := False;
 end;
 
-function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
+function StartInterruptInLocked(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
 var
   Controller: PXhciController;
@@ -1666,7 +1700,7 @@ var
   ContextIndex: LongWord;
 begin
   Controller := PXhciController(Device^.Controller);
-  if (Device^.InterruptPipeCount = MaximumInterruptPipes) or ((Address and $80) = 0) or
+  if Device^.IsGone or (Device^.InterruptPipeCount = MaximumInterruptPipes) or ((Address and $80) = 0) or
      not EndpointContextIndex(Address, ContextIndex) or HasInterruptPipe(Device, ContextIndex) or
      (MaximumPacket = 0) or (MaximumPacket > 1024) then
     Exit(False);
@@ -1697,7 +1731,19 @@ begin
   Result := True;
 end;
 
-function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
+function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
+  Handler: TUsbReportHandler; Context: Pointer): Boolean;
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  PreviousOwner := EnterControllerOwner(Device);
+  AcquireMutex(Device^.TransferLock);
+  Result := StartInterruptInLocked(Device, Address, MaximumPacket, Interval, Handler, Context);
+  ReleaseMutex(Device^.TransferLock);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
+function StartBulkInLocked(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
 var
   Controller: PXhciController;
@@ -1706,7 +1752,7 @@ var
   ContextIndex: LongWord;
 begin
   Controller := PXhciController(Device^.Controller);
-  if (Device^.InterruptPipeCount = MaximumInterruptPipes) or ((Address and $80) = 0) or
+  if Device^.IsGone or (Device^.InterruptPipeCount = MaximumInterruptPipes) or ((Address and $80) = 0) or
      not EndpointContextIndex(Address, ContextIndex) or HasInterruptPipe(Device, ContextIndex) or
      (MaximumPacket = 0) or (Length = 0) or (Length > PageSize) then
     Exit(False);
@@ -1733,6 +1779,18 @@ begin
   QueueInterruptRead(Device, Pipe^);
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   Result := True;
+end;
+
+function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
+  Handler: TUsbReportHandler; Context: Pointer): Boolean;
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  PreviousOwner := EnterControllerOwner(Device);
+  AcquireMutex(Device^.TransferLock);
+  Result := StartBulkInLocked(Device, Address, MaximumPacket, Length, Handler, Context);
+  ReleaseMutex(Device^.TransferLock);
+  LeaveLedgerOwner(PreviousOwner);
 end;
 
 { The stream's shape from the endpoint context just programmed. }
@@ -1811,6 +1869,12 @@ var
   Highest: LongWord;
   Index: LongWord;
 begin
+  AcquireMutex(Device^.TransferLock);
+  if Device^.IsGone then
+  begin
+    ReleaseMutex(Device^.TransferLock);
+    Exit(False);
+  end;
   Device^.Endpoints[ContextIndex].EndpointType := 0;
   Highest := 1;
   for Index := 2 to MaximumEndpointContexts - 1 do
@@ -1824,6 +1888,7 @@ begin
   InputSlotContext(Device)[0] := (InputSlotContext(Device)[0] and not (LongWord($1F) shl 27)) or (Highest shl 27);
   Result := RunCommand(PXhciController(Device^.Controller), Device^.InputContextBusAddress,
     (TrbTypeConfigureEndpoint shl TrbTypeShift) or (Device^.SlotId shl 24), Slot);
+  ReleaseMutex(Device^.TransferLock);
 end;
 
 procedure CloseIsochronousStream(Device: PUsbDevice; Stream: Integer);
@@ -1974,6 +2039,8 @@ begin
     Exit;
   { Freed with the device if anything fails from here on. }
   Device^.Configuration := PByte(AllocateKernelMemory(TotalLength));
+  if (Device^.Configuration <> nil) and (PXhciController(Device^.Controller)^.Node <> nil) then
+    SetKernelMemoryOwner(Device^.Configuration, PXhciController(Device^.Controller)^.Node^.Id);
   if (Device^.Configuration = nil) or
      not GetDescriptor(Device, UsbDescriptorConfiguration, Device^.Configuration, TotalLength) then
     Exit;
@@ -2150,17 +2217,14 @@ begin
     FreeDeviceMemory(Controller, Device);
 end;
 
-{ The device record and its memory for the device of speed Speed on
-  port Port (of Hub, or a root port if nil), slot Slot (not yet the
-  controller's). }
-function CreateUsbDeviceRecord(Controller: PXhciController; Hub: PUsbDevice; Port, Speed, Slot: LongWord): PUsbDevice;
+{ The rest of CreateUsbDeviceRecord (Device as allocated). }
+function FinishUsbDeviceRecord(Controller: PXhciController; Device: PUsbDevice; Hub: PUsbDevice;
+  Port, Speed, Slot: LongWord): PUsbDevice;
 var
-  Device: PUsbDevice;
   Index: Integer;
   Complete: Boolean;
 begin
   Result := nil;
-  Device := PUsbDevice(AllocateZeroedKernelMemory(SizeOf(TUsbDevice)));
   if Device = nil then
     Exit;
   Device^.Controller := Controller;
@@ -2191,6 +2255,26 @@ begin
     Exit;
   end;
   Result := Device;
+end;
+
+{ The device record and its memory for the device of speed Speed on
+  port Port (of Hub, or a root port if nil), slot Slot (not yet the
+  controller's). }
+function CreateUsbDeviceRecord(Controller: PXhciController; Hub: PUsbDevice; Port, Speed, Slot: LongWord): PUsbDevice;
+var
+  Device: PUsbDevice;
+  PreviousOwner: TLedgerOwner;
+begin
+  Result := nil;
+  { The record and its memory are the controller's, whichever thread (a
+    hub driver's) sets the device up. }
+  if Controller^.Node <> nil then
+    PreviousOwner := EnterLedgerOwner(Controller^.Node^.Id)
+  else
+    PreviousOwner := EnterLedgerOwner(CurrentLedgerOwner);
+  Device := PUsbDevice(AllocateZeroedKernelMemory(SizeOf(TUsbDevice)));
+  Result := FinishUsbDeviceRecord(Controller, Device, Hub, Port, Speed, Slot);
+  LeaveLedgerOwner(PreviousOwner);
 end;
 
 { Resets port Port of Hub (a root port if nil) again for the device on
@@ -2422,7 +2506,7 @@ begin
   Result := not Hub^.IsGone and SetUpDevice(PXhciController(Hub^.Controller), Hub, Port, Speed, Place);
 end;
 
-function UsbConfigureHub(Device: PUsbDevice; PortCount, ThinkTime: LongWord; IsMultipleTranslator: Boolean): Boolean;
+function ConfigureHubLocked(Device: PUsbDevice; PortCount, ThinkTime: LongWord; IsMultipleTranslator: Boolean): Boolean;
 var
   Controller: PXhciController;
   Ignored: LongWord;
@@ -2459,6 +2543,13 @@ begin
   FillSlotContext(Device, InputSlotContext(Device), Device^.HighestContext);
   Result := RunCommand(Controller, Device^.InputContextBusAddress,
     (Second shl TrbTypeShift) or (Device^.SlotId shl 24), Ignored);
+end;
+
+function UsbConfigureHub(Device: PUsbDevice; PortCount, ThinkTime: LongWord; IsMultipleTranslator: Boolean): Boolean;
+begin
+  AcquireMutex(Device^.TransferLock);
+  Result := not Device^.IsGone and ConfigureHubLocked(Device, PortCount, ThinkTime, IsMultipleTranslator);
+  ReleaseMutex(Device^.TransferLock);
 end;
 
 { --- Starting a controller ----------------------------------------------------- }
@@ -2891,14 +2982,64 @@ begin
   DebugEndMessage;
 end;
 
+{ The DMA memory of a device taken away, once the controller no longer
+  has its slot: its interrupt pipes' buffers, its rings, its contexts
+  and its transfer pages, under the transfer lock (a transfer started
+  meanwhile finds the device gone and touches none of it; one waited
+  for was failed by DisableDeviceSlot). Its isochronous streams are
+  finished as stopped. The record and its configuration descriptor are
+  kept (a class driver may still hold the device), the controller's. }
+procedure ReleaseGoneDeviceMemory(Controller: PXhciController; Device: PUsbDevice);
+var
+  PreviousLevel: TPriorityLevel;
+  PipeCount: Integer;
+  Index: Integer;
+  Stream: Integer;
+  ContextIndex: LongWord;
+begin
+  AcquireMutex(Device^.TransferLock);
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  PipeCount := Device^.InterruptPipeCount;
+  Device^.InterruptPipeCount := 0;
+  for Stream := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.IsochronousContexts[Stream] <> 0 then
+    begin
+      Device^.IsochronousContexts[Stream] := 0;
+      FinishStoppedIsochronousStream(Device^.Isochronous[Stream]);
+    end;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
+  for Index := 0 to PipeCount - 1 do
+  begin
+    FreeDmaBuffer(Device^.InterruptPipes[Index].BufferDma);
+    Device^.InterruptPipes[Index].Buffer := nil;
+  end;
+  for ContextIndex := 1 to MaximumEndpointContexts - 1 do
+  begin
+    FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);
+    Device^.Endpoints[ContextIndex].EndpointType := 0;
+  end;
+  for Index := 0 to UsbDmaPages - 1 do
+  begin
+    FreeDmaBuffer(Device^.DmaPageBuffers[Index]);
+    Device^.DmaPages[Index] := nil;
+  end;
+  FreeDmaBuffer(Device^.InputContextDma);
+  FreeDmaBuffer(Device^.OutputContextDma);
+  Device^.InputContext := nil;
+  Device^.OutputContext := nil;
+  ReleaseMutex(Device^.TransferLock);
+end;
+
 { The device was unplugged (or failed): a hub's devices go first, then
   its transfers fail (the one waited for at once), the controller
-  forgets its slot, its class drivers are told (once) and its device
-  nodes are removed. The record is kept: a class driver may still hold
-  it. }
+  forgets its slot, its class drivers are told (once), its device nodes
+  are removed and, once the slot is surely disabled, its DMA memory is
+  freed (ReleaseGoneDeviceMemory). The record is kept: a class driver
+  may still hold it. }
 procedure TakeDeviceAway(Controller: PXhciController; Device: PUsbDevice; What: PChar);
 var
   Index: Integer;
+  SlotReleased: Boolean;
 begin
   if Device^.IsTakenAway then
     Exit;
@@ -2906,12 +3047,14 @@ begin
   AtomicIncrement(DeviceGeneration);
   if Device^.Hub <> nil then
     TakeUsbHubDevicesAway(Device);
-  DisableDeviceSlot(Controller, Device);
+  SlotReleased := DisableDeviceSlot(Controller, Device);
   ReportDeviceEvent(Device, What);
   for Index := 0 to Device^.RemovalHandlerCount - 1 do
     Device^.RemovalHandlers[Index].Handler(Device, Device^.RemovalHandlers[Index].Context);
   { Then its nodes go (its interfaces' first), each removal posted. }
   RemoveUsbNodes(Device);
+  if SlotReleased then
+    ReleaseGoneDeviceMemory(Controller, Device);
 end;
 
 procedure UsbTakeDeviceAway(Device: PUsbDevice; What: PChar);

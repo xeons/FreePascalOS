@@ -221,7 +221,8 @@ begin
 end;
 
 { Unplugged: a held key must not go on repeating, a held button not
-  stay down; the keyboard and pointer are left for the next device. }
+  stay down; the keyboard and pointer are left for the next device,
+  and the interface's record is freed. }
 procedure RemoveHidInterface(Usb: PUsbDevice; Context: Pointer);
 var
   Hid: PHidInterface;
@@ -235,6 +236,10 @@ begin
   Hid^.Keyboard := nil;
   Hid^.Pointer := nil;
   Hid^.ControlKeys := nil;
+  { Nothing calls it with Hid any more: its reports stopped with the
+    slot, its lights routine was taken back (waiting for one being
+    sent), and a gone device is not woken. }
+  FreeKernelMemory(Hid);
 end;
 
 { The interface's report descriptor, parsed. Asked for after SET_IDLE
