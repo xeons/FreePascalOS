@@ -271,8 +271,8 @@ if shell:
                    ok and re.search(r'^audio\s+usb\s+\d+ rules\s+\d+ devices\s+disabled', text, re.M) is not None))
     checks.append(('and usb-storage with one device',
                    re.search(r'^usb-storage\s+usb\s+\d+ rules\s+1 devices', text, re.M) is not None))
-    text, ok = run('devices driver gamepad', 'GAMEPAD')
-    checks.append(('the game pad driver\'s rules are xpad\'s', ok and 'usb:v045EicFFisc5Dip01 (class)' in text))
+    text, ok = run('devices driver gamepad-vendor', 'GAMEPAD')
+    checks.append(('the vendor game pad driver\'s rules are xpad\'s', ok and 'usb:v045EicFFisc5Dip01 (class)' in text))
     disks_before = count_disks()
 
     def new_node(text, pattern):

@@ -11,7 +11,7 @@ where building it changed the design.
 | Stage | State | Where |
 |---|---|---|
 | U0 | built | [U0 as built](driver-framework-user-mode-u0.md) |
-| **U1** | built: host test and QEMU test pass; real QMK keyboard and real pads untested | `kernel/relay` (`Relay.UsbDevices`, `Relay.BusRing`, `Relay.UsbPolicy`, `Relay.Classes`, `Relay.LightClass`, `Relay.GamepadClass`, `Relay.Index`, `Relay.Latency`, `Relay.VirtualUsb`), `kernel/io/Io.EventLatency.pas`, `userland/lib/driver` (`Driver.UsbBus`, `Driver.GrantUsbBus`, `Driver.UsbClass`, `Driver.UsbReplay`, `Driver.Manifest`), `userland/lib/drivers/{qmk-backlight,gamepad-vendor,usbtest}` |
+| **U1** | built: host test and QEMU test pass; real QMK keyboard and real pads untested; input latency over budget in QEMU (below) | `kernel/relay` (`Relay.UsbDevices`, `Relay.BusRing`, `Relay.UsbPolicy`, `Relay.Classes`, `Relay.LightClass`, `Relay.GamepadClass`, `Relay.Index`, `Relay.Latency`, `Relay.VirtualUsb`), `kernel/io/Io.EventLatency.pas`, `userland/lib/driver` (`Driver.UsbBus`, `Driver.GrantUsbBus`, `Driver.UsbClass`, `Driver.UsbReplay`, `Driver.Manifest`), `userland/lib/drivers/{qmk-backlight,gamepad-vendor,usbtest}` |
 | U2 to U6 | not started | |
 
 ## What exists
@@ -186,8 +186,34 @@ where building it changed the design.
   cancelled, unplugged), and each driver replayed on its recorded
   capture (`tools/UsbDriverReplayTest/captures`). `make
   gamepad-report-test` and `make driver-ring-test` pass unchanged.
-- `make usb-user-mode-driver-test` (QEMU): see the script's header;
-  LATENCY_RESULTS
+- `make usb-user-mode-driver-test` (QEMU, 43 checks): see the
+  script's header. Among them: usbtest restarted 4 times by
+  `crash-every=2` while 12 reads completed, a read waiting at the
+  unplug failed `ErrorNoDevice` and the ledger found nothing left;
+  `qmk-backlight` and `gamepad-vendor` each restarted 5 times, the
+  light then took 70 %, the pad kept its slot.
+
+Interrupt to event latency, QEMU under KVM (4 virtual processors, the
+development machine), `drivers latency`:
+
+| Path | Mode | Events | Median | 99 % | Max |
+|---|---|---|---|---|---|
+| `usb-keyboard` (QEMU usb-kbd, kernel HID) | kernel | 80 | 9 us | 12 to 60 us | 60 us |
+| `usbtest` (QEMU usb-kbd, report handler to the read completed) | user | 14 | 418 us | 511 us | 511 us |
+| `gamepad-vendor` (virtual Xbox 360 pad, report to `UpdateGamepad`) | user | 2713 | 317 us | 661 us | 921 us |
+
+User mode adds about 300 to 400 us in QEMU: the completion put in the
+bus ring, the host woken from its wait, the driver, a class event
+completed into the request ring, the relay's completion routine. That
+is **over** the design's 200 us budget for input devices; U0's echo
+round trip (about 30 us median, no device) says the extra is mostly
+the two wake-ups (host, then the relay's worker for the class call)
+under KVM's idle exits, not the copying. To measure on the laptops:
+`drivers latency clear`, use the device a minute, `drivers latency`;
+then `drivers mode NAME kernel`, plug it in again, repeat. Before the
+"later" drivers of U6 move, the wake path needs a look (spinning a
+little before sleeping in the host, completing class events from the
+host's thread without the worker).
 - `make user-mode-driver-test`, `make usb-nodes-qemu-test`, `make
   usb-ledger-qemu-test` pass.
 
