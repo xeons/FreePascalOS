@@ -2801,6 +2801,11 @@ const
   ErrorMessageTooLong = 90;
   { The volume (or the device) went away: a USB disk was unplugged. }
   ErrorNoDevice = 19;
+  { Nobody answered at the address (an I2C device's, Linux's ENXIO). }
+  ErrorNoSuchAddress = 6;
+  { A device answered against its protocol (an SMBus block count out of
+    range, Linux's EPROTO). }
+  ErrorProtocol = 71;
   { Networking (the numbers Linux gives them). }
   ErrorDestinationRequired = 89;
   ErrorProtocolNotSupported = 93;

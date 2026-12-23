@@ -800,6 +800,9 @@ type
     RelayState: LongWord;
     Restarts: LongWord;
     HostProcessId: QWord;
+    { A user-mode driver's grant: DriverGrant* (Abi.Drivers.inc). }
+    GrantKinds: LongWord;
+    Reserved: LongWord;
   end;
   PAbiDeviceBinding = ^TAbiDeviceBinding;
 

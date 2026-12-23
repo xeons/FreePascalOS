@@ -76,8 +76,19 @@ const
     (DriverEntryStreamPool), the interfaces a grant claims with its own
     (TAbiGrantUsbDescription.Claimed), the camera class
     (DriverClassCamera, DriverControlCamera*, class pools through
-    ControlGrantMapClassPool). }
-  DriverProtocolMinor = 2;
+    ControlGrantMapClassPool).
+    1.3: I2C, GPIO, ACPI and HID grants (U4): I2C device grants
+    (DriverBusI2cDevice, ControlGrantI2cDescribe, I2C and SMBus
+    transfers through the bus ring, ControlGrantOpenBusRing), GPIO lines
+    (ControlGrantGpio*), the device's own ACPI methods, power state and
+    notifications (ControlGrantAcpi*, ControlGrantSetPower), HID
+    collection grants (DriverBusHidCollection, ControlGrantHid*, report
+    operations through the bus ring), the sensor class
+    (DriverClassSensor, DriverControlSensor*), the read-only memory class
+    (DriverClassNvmem), match texts and ACPI policy in the driver index
+    (TAbiDriverServiceDriver's MatchTexts, AcpiMethods, AcpiFunctions),
+    the grant kinds a relay's driver holds (TAbiRelayStatus.GrantKinds). }
+  DriverProtocolMinor = 3;
   DriverProtocolOldestMajor = 1;
 
   DriverNameLength = 32;
@@ -154,6 +165,16 @@ const
     the camera's frame pool (ControlGrantMapClassPool) that the driver
     fills with one frame. }
   DriverClassCamera = 4;
+  { 1.3. A sensor (Io.Sensors, an IIO device; an ambient light sensor
+    also feeds Io.AmbientLight): the driver publishes it and its
+    readings with sensor events (DriverControlSensorEvent); the relay
+    keeps the sensor across the driver's restarts. }
+  DriverClassSensor = 5;
+  { 1.3. A read-only memory (an EEPROM's contents, Linux's nvmem): a
+    device file /dev/nvmemN whose reads (at their offset) the driver
+    answers; the relay refuses writes and controls but
+    DriverControlNvmemSize. }
+  DriverClassNvmem = 6;
   DriverMaximumClassDevices = 4;
 
   { TAbiDriverAddDevice.BusKind: what the grant reaches. }
@@ -162,6 +183,27 @@ const
   { One USB interface of a device the kernel's host controller driver
     drives (ControlGrantUsb*, the bus ring). }
   DriverBusUsbInterface = 1;
+  { 1.3. One device on an I2C bus (or SMBus) the kernel's controller
+    driver drives: transfers to its own address only, through the bus
+    ring (ControlGrantOpenBusRing); its GPIO lines and ACPI methods
+    (ControlGrantGpio*, ControlGrantAcpi*). }
+  DriverBusI2cDevice = 2;
+  { 1.3. The top-level collections of a HID device whose transport
+    (I2C-HID, USB) stays the kernel's: the report descriptor
+    (ControlGrantHidReadDescriptor), input reports of the granted report
+    ids, get and set of their feature and output reports, through the
+    bus ring. }
+  DriverBusHidCollection = 3;
+
+  { TAbiRelayStatus.GrantKinds and TAbiDeviceBinding.GrantKinds: what a
+    relay's driver may reach. }
+  DriverGrantRegisters = $0001;
+  DriverGrantInterrupts = $0002;
+  DriverGrantUsb = $0004;
+  DriverGrantI2c = $0008;
+  DriverGrantGpio = $0010;
+  DriverGrantAcpi = $0020;
+  DriverGrantHid = $0040;
 
   { The most a restart record holds (one message). }
   DriverRestartRecordBytes = 8192;
@@ -252,6 +294,22 @@ const
   DriverClassEventGamepadConnected = 3;
   DriverClassEventGamepadState = 4;
   DriverClassEventGamepadDisconnected = 5;
+
+  { Sensor (1.3): a read of a TAbiDriverSensorEvent, kept posted like
+    DriverControlClassEvent, no deadline. }
+  DriverControlSensorEvent = 1230;
+  { Sensor: readings every Value milli-hertz from now on (a client set
+    sampling_frequency). }
+  DriverControlSensorSampling = 1231;
+  { Read-only memory: its size in bytes (the completion's Value). }
+  DriverControlNvmemSize = 1232;
+  { TAbiDriverSensorEvent.Kind. }
+  { The sensor: its IIO name, channels, sampling. }
+  DriverSensorEventPublished = 1;
+  { Readings (Values, one a channel, Mask the channels read). }
+  DriverSensorEventReading = 2;
+  DriverSensorMaximumChannels = 4;
+  DriverSensorNameLength = 24;
 
   { --- The bus ring of a USB interface grant ------------------------ }
 
@@ -352,6 +410,141 @@ const
   ControlGrantUsbReadConfiguration = 1108;
   GrantUsbConfigurationPieceBytes = 8192;
 
+  { --- I2C, GPIO, ACPI and HID grants (1.3) -------------------------- }
+
+  { TAbiGrantUsbRing out (the same record for every bus): the bus ring
+    of an I2C or HID grant, laid out as a USB grant's. Once per grant
+    instance. }
+  ControlGrantOpenBusRing = 1180;
+  { An I2C grant: TAbiGrantI2cDescription out. }
+  ControlGrantI2cDescribe = 1181;
+  { TAbiGrantGpioDescription out: the GPIO lines the node's resources
+    list (GpioIo and GpioInt, in their order). }
+  ControlGrantGpioDescribe = 1182;
+  { TAbiGrantGpioAccess: a GpioIo line's level (Value out), set (Value
+    in; an output line), or its direction (Output 0 or 1, Value the
+    level an output starts at), within what the resource restricts. }
+  ControlGrantGpioRead = 1183;
+  ControlGrantGpioWrite = 1184;
+  ControlGrantGpioDirection = 1185;
+  { TAbiGrantAcpiEvaluate, the argument's bytes after it in, the
+    result's bytes after it out: a method of the device's own scope that
+    the driver's manifest lists, or its _DSM with a listed UUID and
+    function (function 0, which says what there is, always). }
+  ControlGrantAcpiEvaluate = 1186;
+  { The device's ACPI notifications (Notify) as an interrupt object
+    (edge, its count the notifications); the handle is returned. }
+  ControlGrantAcpiConnectNotify = 1187;
+  { TAbiGrantAcpiNotifications out: the values notified since the last
+    take. }
+  ControlGrantAcpiTakeNotifications = 1188;
+  { TAbiGrantPower in: D0 or D3 (the kernel runs the device's _PS0 or
+    _PS3 and its power resources). }
+  ControlGrantSetPower = 1189;
+  { A HID grant: TAbiGrantHidDescription out. }
+  ControlGrantHidDescribe = 1190;
+  { A HID grant: TAbiGrantUsbConfigurationPiece then the report
+    descriptor's bytes from Offset, as ControlGrantUsbReadConfiguration. }
+  ControlGrantHidReadDescriptor = 1191;
+
+  { The bus ring of an I2C grant: operations. Every transfer goes to
+    the grant's own address. }
+  { Value: how many bytes of the buffer are written first; the rest of
+    BufferLength is read after a repeated start (a register's address,
+    then its contents). Either part may be empty, not both. The
+    completion's Value: the bytes read. Status: ErrorNone,
+    ErrorNoSuchAddress (nobody answered), ErrorIo (a byte refused),
+    ErrorWouldBlock (arbitration lost), ErrorTimedOut,
+    ErrorUnsupported (the controller cannot: an SMBus host has no plain
+    I2C), ErrorNoDevice. }
+  DriverI2cTransfer = 48;
+  { An SMBus transaction. Code: the protocol (bits 0-7, DriverSmbus*),
+    DriverSmbusRead (bit 8) for a read, the command byte (bits 16-23).
+    The buffer: a byte, a word (little endian), or a block (its count
+    first, then up to DriverSmbusBlockMaximum bytes); a read's comes
+    back the same way, its Value the bytes. Controllers that only do I2C
+    have it carried out as I2C transfers (as Linux's
+    i2c_smbus_xfer_emulated). }
+  DriverI2cSmbus = 49;
+  DriverSmbusQuick = 0;
+  DriverSmbusByte = 1;
+  DriverSmbusByteData = 2;
+  DriverSmbusWordData = 3;
+  DriverSmbusProcessCall = 4;
+  DriverSmbusBlockData = 5;
+  DriverSmbusI2cBlockData = 6;
+  DriverSmbusBlockProcessCall = 7;
+  DriverSmbusRead = $100;
+  DriverSmbusBlockMaximum = 32;
+  { The most one I2C transfer moves through the ring (a pool slot). }
+  DriverI2cTransferMaximum = 4096;
+
+  { TAbiGrantI2cDescription.Functionality (Linux's I2C_FUNC_*). }
+  DriverI2cFunctionI2c = $0001;
+  DriverI2cFunctionTenBit = $0002;
+  DriverI2cFunctionSmbusQuick = $0004;
+  DriverI2cFunctionSmbusByte = $0008;
+  DriverI2cFunctionSmbusByteData = $0010;
+  DriverI2cFunctionSmbusWordData = $0020;
+  DriverI2cFunctionSmbusProcessCall = $0040;
+  DriverI2cFunctionSmbusBlockData = $0080;
+  DriverI2cFunctionSmbusReadI2cBlock = $0100;
+  DriverI2cFunctionSmbusWriteI2cBlock = $0200;
+  DriverI2cFunctionSmbusBlockProcessCall = $0400;
+  DriverI2cFunctionSmbusPec = $0800;
+  { TAbiGrantI2cDescription.Flags. }
+  DriverI2cTenBitAddress = $0001;
+
+  { The bus ring of a HID grant: operations. Code bits 8-15: the report
+    id (0 for a device without ids). }
+  { A read: the next input report of report id Code (bits 8-15; 0 with
+    DriverHidAnyReport set in bits 0-7: any granted one), its id first
+    when the device numbers its reports; Offset: when it came
+    (microseconds since boot). Reports that come while no read waits
+    are kept, a few. }
+  DriverHidInputReport = 56;
+  { GET_REPORT: Code bits 0-7 the type (DriverHidReport*), 8-15 the id;
+    the report (its id first when numbered) comes back in the buffer,
+    Value its length. }
+  DriverHidGetReport = 57;
+  { SET_REPORT: the buffer holds the report (its id first when
+    numbered). }
+  DriverHidSetReport = 58;
+  DriverHidReportInput = 1;
+  DriverHidReportOutput = 2;
+  DriverHidReportFeature = 3;
+  DriverHidAnyReport = $FF;
+  DriverHidMaximumReport = 4096;
+
+  { TAbiGrantGpioLine.Kind. }
+  GrantGpioIo = 1;
+  GrantGpioInterrupt = 2;
+  { TAbiGrantGpioLine.Flags. }
+  GrantGpioActiveLow = $0001;
+  GrantGpioLevelTriggered = $0002;
+  GrantGpioPullUp = $0004;
+  GrantGpioPullDown = $0008;
+  { GpioIo's restriction: the line may only be an input, or an output. }
+  GrantGpioInputOnly = $0010;
+  GrantGpioOutputOnly = $0020;
+  GrantGpioWakeCapable = $0040;
+  GrantGpioShared = $0080;
+  GrantMaximumGpioLines = 8;
+
+  { TAbiGrantAcpiEvaluate.ArgumentKind and ResultKind. }
+  GrantAcpiNone = 0;
+  GrantAcpiInteger = 1;
+  GrantAcpiBuffer = 2;
+  GrantAcpiString = 3;
+  { A result only: a package of integers (each 8 bytes, little endian). }
+  GrantAcpiIntegers = 4;
+  GrantAcpiArgumentMaximum = 256;
+  GrantAcpiResultMaximum = 1024;
+  GrantAcpiMaximumNotifications = 16;
+  { TAbiGrantPower.State. }
+  GrantPowerD0 = 0;
+  GrantPowerD3 = 3;
+
   { TAbiGrantResource.Kind. }
   GrantResourceMemory = 1;
   GrantResourcePorts = 2;
@@ -395,6 +588,20 @@ const
   { A test driver: used only with driver.test=usb. }
   DriverIndexTest = $0004;
   DriverIndexKnownFlags = $0007;
+
+  { TAbiDriverMatchText.Kind (1.3): an identifier of the node a match
+    names besides its fields. }
+  DriverMatchTextNone = 0;
+  { An ACPI _HID or _CID ("PNP0C50"). }
+  DriverMatchTextAcpiId = 1;
+  { A device tree or PRP0001 compatible string ("atmel,24c02"). }
+  DriverMatchTextCompatible = 2;
+  { An I2C client name (i2c_device_id, "24c02"). }
+  DriverMatchTextI2cName = 3;
+  DriverMatchTextLength = 48;
+  { ACPI policy from a manifest's [grant]. }
+  DriverIndexMaximumAcpiMethods = 8;
+  DriverIndexMaximumAcpiFunctions = 4;
   DriverIndexMaximumMatches = 16;
   DriverPropertyLength = 32;
   { A field of TAbiDriverMatch left out. }
@@ -424,6 +631,10 @@ const
   ControlRelayLatencyClear = 1148;
   { TAbiDriverIndexList out: the user-mode drivers the kernel knows. }
   ControlRelayListDrivers = 1149;
+  { 1.3. TAbiRelayGpioSimulator: the GPIO simulator's (driver.test=gpio,
+    Linux's gpio-sim) line Pin pulled to Value (-1: left alone), and
+    its level and direction now. }
+  ControlRelayGpioSimulator = 1150;
 
   RelayMaximumListed = 16;
   RelayTraceReadEntries = 64;
@@ -756,6 +967,17 @@ type
     { 1.2: isochronous packets finished, and of them missed or failed. }
     IsochronousPackets: QWord;
     IsochronousPacketsLost: QWord;
+    { 1.3: DriverGrant*: what its grant reaches; the bus ring's
+      operations refused by the policy (an I2C transfer to another
+      address, a report id not granted); GPIO calls, ACPI evaluations
+      (allowed and refused) and notifications delivered. }
+    GrantKinds: LongWord;
+    Reserved3: LongWord;
+    Refused: QWord;
+    GpioCalls: QWord;
+    AcpiEvaluations: QWord;
+    AcpiRefused: QWord;
+    Notifications: QWord;
   end;
 
   TAbiRelayList = record
@@ -980,6 +1202,20 @@ type
     PropertyValue: array[0..DriverPropertyLength - 1] of Char;
   end;
 
+  TAbiDriverMatchText = record
+    { DriverMatchText*. }
+    Kind: LongWord;
+    Reserved: LongWord;
+    Text: array[0..DriverMatchTextLength - 1] of Char;
+  end;
+
+  TAbiDriverAcpiFunctions = record
+    { As _DSM takes it (the first three fields little endian); all zero:
+      none. }
+    Uuid: array[0..15] of Byte;
+    Functions: QWord;
+  end;
+
   TAbiDriverServiceDriver = record
     Header: TAbiDriverMessageHeader;
     { DriverIndex*. }
@@ -991,6 +1227,13 @@ type
     { Classes it publishes (DriverClass*), 0 ended. }
     Publishes: array[0..DriverMaximumClassDevices - 1] of LongWord;
     Matches: array[0..DriverIndexMaximumMatches - 1] of TAbiDriverMatch;
+    { 1.3: the identifier each match names (Kind DriverMatchTextNone: none). }
+    MatchTexts: array[0..DriverIndexMaximumMatches - 1] of TAbiDriverMatchText;
+    { 1.3: the device's ACPI methods it may evaluate (four characters
+      each, one after the other, the first #0 ending them), and its _DSM
+      UUIDs with the functions of each (bit N: function N). }
+    AcpiMethods: array[0..DriverIndexMaximumAcpiMethods * 4 - 1] of Char;
+    AcpiFunctions: array[0..DriverIndexMaximumAcpiFunctions - 1] of TAbiDriverAcpiFunctions;
   end;
 
   TAbiDriverIndexEntry = record
@@ -1033,5 +1276,156 @@ type
     Count: LongWord;
     Reserved: LongWord;
     Paths: array[0..EventLatencyMaximumPaths - 1] of TAbiEventLatency;
+  end;
+
+  { --- 1.3 records ---------------------------------------------------- }
+
+  TAbiGrantI2cDescription = record
+    Size: LongWord;
+    { DriverI2c* flags. }
+    Flags: LongWord;
+    Address: Word;
+    Reserved: Word;
+    { Hertz, as the firmware set it; the kernel keeps the bus at it. }
+    Speed: LongWord;
+    { DriverI2cFunction*: what the controller can carry out. }
+    Functionality: LongWord;
+    { The most one transfer moves. }
+    MaximumTransfer: LongWord;
+    { The controller ("i801", "designware") and the bus's name. }
+    BusName: array[0..31] of Char;
+    { The client's name (Linux's i2c_client name: a PRP0001 device's
+      compatible after the comma, else the ACPI id). }
+    ClientName: array[0..31] of Char;
+    { The device's ACPI path ("\_SB_.EEP0"). }
+    AcpiPath: array[0..63] of Char;
+    GpioLineCount: LongWord;
+    InterruptCount: LongWord;
+  end;
+
+  TAbiGrantGpioLine = record
+    { GrantGpio*. }
+    Kind: LongWord;
+    { GrantGpio* flags. }
+    Flags: LongWord;
+    { The pin on its controller (for the log), and for an interrupt line
+      its resource in TAbiGrantDescription (ControlGrantConnectInterrupt). }
+    Pin: LongWord;
+    Resource: LongWord;
+    { Hundredths of a millisecond. }
+    Debounce: LongWord;
+    Reserved: LongWord;
+    Controller: array[0..31] of Char;
+  end;
+
+  TAbiGrantGpioDescription = record
+    Size: LongWord;
+    Count: LongWord;
+    Lines: array[0..GrantMaximumGpioLines - 1] of TAbiGrantGpioLine;
+  end;
+
+  TAbiGrantGpioAccess = record
+    Size: LongWord;
+    { The line, as ControlGrantGpioDescribe lists it. }
+    Index: LongWord;
+    { ControlGrantGpioDirection: 1 an output, 0 an input. }
+    Output: LongWord;
+    { The level (1 high, 0 low; as the pin is, not as active-low says). }
+    Value: LongWord;
+  end;
+
+  { Followed by ArgumentLength bytes in, ResultLength bytes out. }
+  TAbiGrantAcpiEvaluate = record
+    Size: LongWord;
+    { '_DSM' or a method the manifest lists, of the device's own scope. }
+    Method: array[0..3] of Char;
+    { _DSM: its UUID, revision and function. }
+    Uuid: array[0..15] of Byte;
+    Revision: LongWord;
+    FunctionIndex: LongWord;
+    { The argument (a _DSM's in a package of one; none: an empty
+      package). GrantAcpi*. }
+    ArgumentKind: LongWord;
+    ArgumentLength: LongWord;
+    ArgumentInteger: QWord;
+    { Out. }
+    ResultKind: LongWord;
+    ResultLength: LongWord;
+    ResultInteger: QWord;
+  end;
+
+  TAbiGrantAcpiNotifications = record
+    Size: LongWord;
+    Count: LongWord;
+    { Notifications that found the list full (dropped). }
+    Lost: LongWord;
+    Reserved: LongWord;
+    Values: array[0..GrantAcpiMaximumNotifications - 1] of LongWord;
+  end;
+
+  TAbiGrantPower = record
+    Size: LongWord;
+    { GrantPower*. }
+    State: LongWord;
+  end;
+
+  TAbiGrantHidDescription = record
+    Size: LongWord;
+    { The transport (HID's bus numbers: 3 USB, 5 Bluetooth, 18h I2C). }
+    BusType: LongWord;
+    Vendor: Word;
+    Product: Word;
+    Version: Word;
+    Reserved: Word;
+    DescriptorLength: LongWord;
+    { The granted collection's usage (page in the high 16 bits). }
+    Application: LongWord;
+    MaximumInput: LongWord;
+    { 1 if the device numbers its reports. }
+    NumberedReports: LongWord;
+    { The report ids granted (bit N of byte N div 8: id N). }
+    ReportIds: array[0..31] of Byte;
+    Location: array[0..31] of Char;
+  end;
+
+  TAbiDriverSensorChannel = record
+    { IIO's channel name ("illuminance", "temp", "accel_x"). }
+    Name: array[0..DriverSensorNameLength - 1] of Char;
+    { in_<name>_scale as text ("0.001"). }
+    Scale: array[0..15] of Char;
+  end;
+
+  { DriverControlSensorEvent's record. }
+  TAbiDriverSensorEvent = record
+    Size: LongWord;
+    { DriverSensorEvent*. }
+    Kind: LongWord;
+    { The kernel's time of the report it comes from (microseconds since
+      boot); 0 if none. }
+    ReportTime: QWord;
+    { Published: the IIO device's name ("als"), its channels, its
+      sampling (milli-hertz, 0 unknown); 1 if it is an ambient light
+      sensor whose channel 0 is illuminance in thousandths of a lux. }
+    Name: array[0..DriverSensorNameLength - 1] of Char;
+    ChannelCount: LongWord;
+    SamplingMilliHertz: LongWord;
+    AmbientLight: LongWord;
+    { Reading: the channels read (bit N: channel N). }
+    Mask: LongWord;
+    Channels: array[0..DriverSensorMaximumChannels - 1] of TAbiDriverSensorChannel;
+    Values: array[0..DriverSensorMaximumChannels - 1] of Int64;
+  end;
+  PAbiDriverSensorEvent = ^TAbiDriverSensorEvent;
+
+  TAbiRelayGpioSimulator = record
+    Pin: LongWord;
+    { In: the level to pull it to, -1 to leave it. }
+    Value: LongInt;
+    { Out: its level, 1 if a driver made it an output, 1 if its
+      interrupt is connected. }
+    Level: LongWord;
+    Output: LongWord;
+    Connected: LongWord;
+    Reserved: LongWord;
   end;
 
