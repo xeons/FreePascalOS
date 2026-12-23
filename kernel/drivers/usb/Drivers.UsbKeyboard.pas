@@ -73,6 +73,9 @@ type
     Repeats: QWord;
     IsGone: Boolean;
     Lights: TKeyboardLights;
+    { The ledger owner (an interface node) that last had it: one taken
+      again by the same node (its driver's restart) is its own. }
+    Owner: LongWord;
   end;
 
 { A keyboard with its input device (usbkeyboardN), attached to the
@@ -88,6 +91,10 @@ procedure ResetUsbKeyboard(Keyboard: PUsbKeyboard);
 { Unplugged: the repeat stops, and the keyboard (with its input
   device) waits to be taken again by CreateUsbKeyboard. }
 procedure StopUsbKeyboard(Keyboard: PUsbKeyboard);
+{ Every key held counts as released (a release event each): its
+  driver stops (Io.InputClassHolds' release routine; Context the
+  keyboard). Passive level. }
+procedure ReleaseUsbKeyboardKeys(Context: Pointer);
 { How the keyboard's lights are set (nil: it has none). }
 procedure SetUsbKeyboardLightsRoutine(Keyboard: PUsbKeyboard; Routine: TSendLightsRoutine; Context: Pointer);
 { Keys pressed on every USB keyboard so far. }
@@ -367,16 +374,29 @@ end;
   keyboard that comes and goes (a laptop's keyboard module, a stick
   re-plugged, a device set up again after failing) keeps its name and
   never uses up the slots. Called by the port watcher thread only. }
-function ReuseGoneKeyboard: PUsbKeyboard;
+function ReuseGoneKeyboard(Owner: LongWord): PUsbKeyboard;
 var
   Index: Integer;
   Keyboard: PUsbKeyboard;
   PreviousLevel: TPriorityLevel;
+  Pass: Integer;
 begin
   Result := nil;
-  for Index := 0 to KeyboardCount - 1 do
+  { The owner's own first (a restart keeps its keyboard), then any. }
+  Pass := 0;
+  Index := 0;
+  while (Result = nil) and (Pass < 2) do
   begin
+    if Index = KeyboardCount then
+    begin
+      Inc(Pass);
+      Index := 0;
+      Continue;
+    end;
     Keyboard := Keyboards[Index];
+    Inc(Index);
+    if (Pass = 0) and (Keyboard^.Owner <> Owner) then
+      Continue;
     PreviousLevel := AcquireSpinLock(Keyboard^.Lock);
     if Keyboard^.IsGone then
     begin
@@ -387,8 +407,6 @@ begin
       Result := Keyboard;
     end;
     ReleaseSpinLock(Keyboard^.Lock, PreviousLevel);
-    if Result <> nil then
-      Break;
   end;
   if Result = nil then
     Exit;
@@ -462,7 +480,7 @@ var
   Owner: TLedgerOwner;
 begin
   Owner := CurrentLedgerOwner;
-  Result := ReuseGoneKeyboard;
+  Result := ReuseGoneKeyboard(Owner);
   if Result = nil then
   begin
     PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
@@ -471,7 +489,22 @@ begin
   end;
   { The interface holds the pool's keyboard until it is unplugged. }
   if Result <> nil then
+  begin
+    Result^.Owner := Owner;
     LedgerTakeFor(Owner, DeviceLedgerInput, PtrUInt(Result), 0, @Result^.Lights.Name[0]);
+  end;
+end;
+
+procedure ReleaseUsbKeyboardKeys(Context: Pointer);
+var
+  Keyboard: PUsbKeyboard;
+  Released: TBootKeyboardReport;
+begin
+  Keyboard := PUsbKeyboard(Context);
+  if (Keyboard = nil) or Keyboard^.IsGone then
+    Exit;
+  FillMemory(@Released[0], SizeOf(Released), 0);
+  HandleUsbKeyboardReport(Keyboard, Released);
 end;
 
 end.

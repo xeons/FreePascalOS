@@ -58,6 +58,9 @@ type
   updated. False if the table is full. Passive level. }
 function RegisterInputClassDevice(Node: LongWord; Name: PChar; Device: PDeviceObject;
   Release: TInputReleaseRoutine; Context: Pointer): Boolean;
+{ Node's input devices went with their hardware (a USB keyboard
+  unplugged): their records go. Passive level. }
+procedure ForgetInputClassDevices(Node: LongWord);
 { Io.DeviceStopping, at start. }
 procedure RegisterInputClassHolds;
 
@@ -114,6 +117,24 @@ begin
     Table[Found].Release := Release;
     Table[Found].Context := Context;
   end;
+  ReleaseMutex(TableLock);
+end;
+
+procedure ForgetInputClassDevices(Node: LongWord);
+var
+  Index: Integer;
+  Kept: Integer;
+begin
+  AcquireMutex(TableLock);
+  Kept := 0;
+  for Index := 0 to TableCount - 1 do
+    if Table[Index].Node <> Node then
+    begin
+      if Kept <> Index then
+        Table[Kept] := Table[Index];
+      Inc(Kept);
+    end;
+  TableCount := Kept;
   ReleaseMutex(TableLock);
 end;
 

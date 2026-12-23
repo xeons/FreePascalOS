@@ -51,6 +51,13 @@
   interface and a mouse interface (a boot mouse, or reports with ids:
   the mouse, consumer control, system control); each is a HID interface
   of its own, each driven here, each with its interrupt IN endpoint.
+
+  The driver stops (docs/architecture/stop-and-start.md): keys and
+  buttons held are released, the interrupt pipe was closed
+  (Drivers.UsbInterfaces), and the keyboard and pointer wait in their
+  pools; the next start on the same interface node takes the same
+  keyboard again (usbkeyboardN keeps its name and its readers). The
+  keyboard is an input device of the node for the input class's hold.
 }
 unit Drivers.UsbHid;
 
@@ -68,6 +75,8 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
+  Io.InputClassHolds,
   Abi.SystemCalls,
   Kernel.Clock,
   Io.EventLatency,
@@ -115,6 +124,8 @@ type
     ControlKeys: PUsbControlKeys;
     HasLights: Boolean;
     Lights: THidLightsLayout;
+    { Its interface node (the ledger owner of its probe). }
+    NodeId: LongWord;
   end;
 
 { --- Reports ------------------------------------------------------------------ }
@@ -231,14 +242,10 @@ begin
   ChooseProtocol(Hid);
 end;
 
-{ Unplugged: a held key must not go on repeating, a held button not
-  stay down; the keyboard and pointer are left for the next device,
-  and the interface's record is freed. }
-procedure RemoveHidInterface(Usb: PUsbDevice; Context: Pointer);
-var
-  Hid: PHidInterface;
+{ A held key must not go on repeating, a held button not stay down;
+  the keyboard and pointer are left for the next device. }
+procedure StopConsumers(Hid: PHidInterface);
 begin
-  Hid := PHidInterface(Context);
   if Hid^.Keyboard <> nil then
     StopUsbKeyboard(Hid^.Keyboard);
   if Hid^.Pointer <> nil then
@@ -247,10 +254,38 @@ begin
   Hid^.Keyboard := nil;
   Hid^.Pointer := nil;
   Hid^.ControlKeys := nil;
+end;
+
+{ Unplugged: its consumers stop, and the interface's record is freed. }
+procedure RemoveHidInterface(Usb: PUsbDevice; Context: Pointer);
+var
+  Hid: PHidInterface;
+begin
+  Hid := PHidInterface(Context);
+  StopConsumers(Hid);
+  ForgetInputClassDevices(Hid^.NodeId);
   { Nothing calls it with Hid any more: its reports stopped with the
     slot, its lights routine was taken back (waiting for one being
     sent), and a gone device is not woken. }
   FreeKernelMemory(Hid);
+end;
+
+{ The driver stops: as an unplug, the record kept for the removal. }
+function StopHidInterface(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Hid: PHidInterface;
+begin
+  Hid := PHidInterface(Context);
+  if Hid^.Keyboard <> nil then
+    ReleaseUsbKeyboardKeys(Hid^.Keyboard);
+  StopConsumers(Hid);
+  Result := True;
+end;
+
+procedure FreeHidInterface(Usb: PUsbDevice; Context: Pointer);
+begin
+  FreeKernelMemory(Context);
 end;
 
 { The interface's report descriptor, parsed. Asked for after SET_IDLE
@@ -414,6 +449,20 @@ end;
 
 { --- Taking an interface ---------------------------------------------------------- }
 
+{ The keyboard is an input device of the interface's node (the input
+  class lets its keys go when the driver stops, and lists it). }
+procedure RegisterInputs(Hid: PHidInterface);
+var
+  PreviousOwner: TLedgerOwner;
+begin
+  if (Hid^.Keyboard = nil) or (Hid^.NodeId = LedgerOwnerKernel) then
+    Exit;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  RegisterInputClassDevice(Hid^.NodeId, @Hid^.Keyboard^.Lights.Name[0], nil, @ReleaseUsbKeyboardKeys,
+    Hid^.Keyboard);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
 function ProbeUsbHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Hid: PHidInterface;
@@ -449,6 +498,7 @@ begin
   Hid^.Mode := Mode;
   Hid^.Description := Description;
   Hid^.Controls := Controls;
+  Hid^.NodeId := CurrentLedgerOwner;
   if not CreateConsumers(Hid) then
   begin
     WriteNotTaken(Usb, UsbInterface^.Number, 'HID left alone: too many keyboards or pointers');
@@ -460,6 +510,8 @@ begin
   ChooseLights(Hid);
   UsbAddResumeHandler(Usb, @ResumeHidInterface, Hid);
   UsbAddRemovalHandler(Usb, @RemoveHidInterface, Hid);
+  UsbSetInterfaceContext(Usb, Hid);
+  RegisterInputs(Hid);
   WriteHidSummary(Hid);
   if not UsbStartInterruptIn(Usb, Endpoint.Address, Endpoint.MaximumPacket, Endpoint.Interval, @HandleReport, Hid) then
     WriteNotTaken(Usb, UsbInterface^.Number, 'its interrupt IN endpoint could not be started');
@@ -476,8 +528,7 @@ begin
   HidMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
   HidMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);
-  HidDriver.StopRefusal := 'its driver cannot stop yet: the USB host has no way to stop one interface''s ' +
-    'interrupt pipe short of the device going (the USB group of phase 3)';
+  SetUsbInterfaceDriverStop(HidDriver, @StopHidInterface, @FreeHidInterface);
 end;
 
 end.

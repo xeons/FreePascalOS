@@ -89,7 +89,8 @@ function UsbClaimInterface(Device: PUsbDevice; Number: Byte): Boolean;
 type
   { An interface driver's stop: its transfers on the interface ended,
     its endpoints closed; Context is what its probe gave
-    UsbSetInterfaceContext. False: it could not let go. }
+    UsbSetInterfaceContext (never nil: without one there is nothing to
+    stop). False: it could not let go. }
   TUsbInterfaceStop = function(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
     Reason: TDeviceStopReason): Boolean;
   { After the stop: frees what Context holds. Device may be gone (its
@@ -220,7 +221,9 @@ begin
       UsbDisableInterface(Device, @Device^.Interfaces.Interfaces[Index]);
   UsbRemoveHandlers(Device, Node^.DriverContext);
   Entry := StopEntryOf(Node^.Driver);
-  if Entry >= 0 then
+  { A probe that took the interface and kept nothing (a disk that never
+    became ready) has nothing to stop. }
+  if (Entry >= 0) and (Node^.DriverContext <> nil) then
     Result := StopEntries[Entry].Stop(Device, @Device^.Interfaces.Interfaces[Own], Node^.DriverContext, Reason);
   for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
     if (Index = Own) or IsClaimedBy(Device, Index, Own) then
