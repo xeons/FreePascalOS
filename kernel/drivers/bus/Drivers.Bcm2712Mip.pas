@@ -35,7 +35,9 @@
 
   Each vector connected becomes one global system interrupt (an edge
   SPI) through the interrupt routing; the PCI message controller of the
-  host's segment (Io.PciMessageInterrupts) hands them out.
+  host's segment (Io.PciMessageInterrupts) hands them out, and takes
+  them back (DisconnectMipVector: the SPI disconnected, the vector free
+  for the next, as Linux's irq_domain_free_irqs on the MIP's bitmap).
 }
 unit Drivers.Bcm2712Mip;
 
@@ -48,6 +50,9 @@ uses
   Kernel.Interrupts,
   Io.InterruptRouting;
 
+const
+  MaximumMipVectors = 64;
+
 type
   PMipController = ^TMipController;
   TMipController = record
@@ -58,7 +63,7 @@ type
     FirstSpi: LongWord;
     Offset: LongWord;
     Count: LongWord;
-    NextVector: LongWord;
+    Taken: array[0..MaximumMipVectors - 1] of Boolean;
   end;
 
 { Sets up the MIP of device tree node Node; nil (and a line saying why)
@@ -69,6 +74,11 @@ function OpenMipController(Node: LongInt): PMipController;
   its SPI connected to Handler. }
 function ConnectMipVector(Controller: Pointer; Handler: TInterruptHandler; Context: Pointer;
   out Message: TInterruptMessage): Boolean;
+{ A TPciMessageControllerDisconnect: the vector of Message free again. }
+function DisconnectMipVector(Controller: Pointer; Handler: TInterruptHandler; Context: Pointer;
+  constref Message: TInterruptMessage): Boolean;
+{ Every vector given back first; the registers unmapped, Controller freed. }
+procedure CloseMipController(Controller: PMipController);
 
 implementation
 
@@ -150,6 +160,8 @@ begin
     ReportMip(Node, 'FAILED: no usable msi-ranges');
     Exit;
   end;
+  if Controller^.Count > MaximumMipVectors then
+    Controller^.Count := MaximumMipVectors;
   if not ReadCellProperty(Tree^, Node, 'brcm,msi-offset', Controller^.Offset) then
     Controller^.Offset := 0;
   if not ReadRegister(Tree^, Node, 1, Address, Size) then
@@ -205,9 +217,13 @@ begin
   Message.Data := 0;
   Mip := PMipController(Controller);
   Result := False;
-  if (Mip = nil) or (Mip^.NextVector >= Mip^.Count) then
+  if Mip = nil then
     Exit;
-  Vector := Mip^.NextVector;
+  Vector := 0;
+  while (Vector < Mip^.Count) and Mip^.Taken[Vector] do
+    Inc(Vector);
+  if Vector >= Mip^.Count then
+    Exit;
   Spi := Mip^.FirstSpi + Mip^.Offset + Vector;
   if not ConnectGlobalInterrupt(Spi + FirstSharedIntid, False, False, Handler, Context) then
   begin
@@ -219,10 +235,38 @@ begin
     DebugEndMessage;
     Exit;
   end;
-  Inc(Mip^.NextVector);
+  Mip^.Taken[Vector] := True;
   Message.Address := Mip^.Doorbell;
   Message.Data := Mip^.Offset + Vector;
   Result := True;
+end;
+
+function DisconnectMipVector(Controller: Pointer; Handler: TInterruptHandler; Context: Pointer;
+  constref Message: TInterruptMessage): Boolean;
+var
+  Mip: PMipController;
+  Vector: LongWord;
+begin
+  Result := False;
+  Mip := PMipController(Controller);
+  if (Mip = nil) or (Message.Address <> Mip^.Doorbell) or (Message.Data < Mip^.Offset) then
+    Exit;
+  Vector := Message.Data - Mip^.Offset;
+  if (Vector >= Mip^.Count) or not Mip^.Taken[Vector] then
+    Exit;
+  if not DisconnectGlobalInterrupt(Mip^.FirstSpi + Mip^.Offset + Vector + FirstSharedIntid, Handler, Context) then
+    Exit;
+  Mip^.Taken[Vector] := False;
+  Result := True;
+end;
+
+procedure CloseMipController(Controller: PMipController);
+begin
+  if Controller = nil then
+    Exit;
+  if Controller^.Registers <> nil then
+    UnmapDeviceMemory(Controller^.Registers, MipRegisterBytes);
+  FreeKernelMemory(Controller);
 end;
 
 end.

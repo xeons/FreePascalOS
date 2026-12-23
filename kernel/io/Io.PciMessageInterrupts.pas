@@ -55,16 +55,28 @@ type
     what a device writes, and where, to raise it. }
   TPciMessageControllerConnect = function(Controller: Pointer; Handler: TInterruptHandler; Context: Pointer;
     out Message: TInterruptMessage): Boolean;
+  { Gives the vector Message raises back (Handler, Context: what it was
+    connected with); a handler running now has returned once it does. }
+  TPciMessageControllerDisconnect = function(Controller: Pointer; Handler: TInterruptHandler; Context: Pointer;
+    constref Message: TInterruptMessage): Boolean;
 
 { The messages of the devices on Segment go to Controller. }
 procedure RegisterPciMessageController(Segment: Word; Connect: TPciMessageControllerConnect;
-  Controller: Pointer);
+  Disconnect: TPciMessageControllerDisconnect; Controller: Pointer);
+{ Segment's message controller goes (its host stops): the devices'
+  vectors come from the interrupt routing again. }
+procedure UnregisterPciMessageController(Segment: Word);
 
 { A vector for Device, from its segment's message controller (or the
   interrupt routing's): Handler runs when Device writes Message. For
   drivers that program the device's table themselves (RP1's MSI-X). }
 function ConnectPciMessageVector(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer;
   out Message: TInterruptMessage): Boolean;
+{ The vector ConnectPciMessageVector gave (Message) back to its message
+  controller, or parked by the interrupt routing for the device's next
+  connection. Passive level. }
+function DisconnectPciMessageVector(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer;
+  constref Message: TInterruptMessage): Boolean;
 
 { Connects Handler to Device's interrupt by MSI and turns its legacy
   interrupt line off. Returns False if the device has no MSI capability
@@ -109,6 +121,7 @@ type
   TMessageControllerEntry = record
     Segment: Word;
     Connect: TPciMessageControllerConnect;
+    Disconnect: TPciMessageControllerDisconnect;
     Controller: Pointer;
   end;
 
@@ -117,14 +130,30 @@ var
   MessageControllerCount: Integer;
 
 procedure RegisterPciMessageController(Segment: Word; Connect: TPciMessageControllerConnect;
-  Controller: Pointer);
+  Disconnect: TPciMessageControllerDisconnect; Controller: Pointer);
 begin
   if MessageControllerCount >= MaximumMessageControllers then
     Exit;
   MessageControllers[MessageControllerCount].Segment := Segment;
   MessageControllers[MessageControllerCount].Connect := Connect;
+  MessageControllers[MessageControllerCount].Disconnect := Disconnect;
   MessageControllers[MessageControllerCount].Controller := Controller;
   Inc(MessageControllerCount);
+end;
+
+procedure UnregisterPciMessageController(Segment: Word);
+var
+  Index: Integer;
+  Kept: Integer;
+begin
+  Kept := 0;
+  for Index := 0 to MessageControllerCount - 1 do
+    if MessageControllers[Index].Segment <> Segment then
+    begin
+      MessageControllers[Kept] := MessageControllers[Index];
+      Inc(Kept);
+    end;
+  MessageControllerCount := Kept;
 end;
 
 function ConnectPciMessageVector(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer;
@@ -139,6 +168,23 @@ begin
   RequesterId := (LongWord(Device^.Bus) shl 8) or (LongWord(Device^.Device) shl 3) or Device^.FunctionNumber;
   Result := ConnectOwnedMessageInterrupt(RequesterId, Handler, Context,
     PciInterruptOwner(Device^.Segment, RequesterId), Message);
+end;
+
+function DisconnectPciMessageVector(Device: PPciDevice; Handler: TInterruptHandler; Context: Pointer;
+  constref Message: TInterruptMessage): Boolean;
+var
+  Index: Integer;
+  RequesterId: LongWord;
+begin
+  for Index := 0 to MessageControllerCount - 1 do
+    if MessageControllers[Index].Segment = Device^.Segment then
+    begin
+      if not Assigned(MessageControllers[Index].Disconnect) then
+        Exit(False);
+      Exit(MessageControllers[Index].Disconnect(MessageControllers[Index].Controller, Handler, Context, Message));
+    end;
+  RequesterId := (LongWord(Device^.Bus) shl 8) or (LongWord(Device^.Device) shl 3) or Device^.FunctionNumber;
+  Result := DisconnectMessageInterrupt(RequesterId, Handler, Context);
 end;
 
 const
