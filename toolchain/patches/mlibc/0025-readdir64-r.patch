@@ -1,0 +1,25 @@
+diff -ru a/options/posix/generic/dirent.cpp b/options/posix/generic/dirent.cpp
+--- a/options/posix/generic/dirent.cpp
++++ b/options/posix/generic/dirent.cpp
+@@ -130,6 +130,10 @@
+ 	return 0;
+ }
+ 
++// The large file interface's name (_LARGEFILE64_SOURCE): struct dirent64
++// is struct dirent, so it is readdir_r itself.
++[[gnu::alias("readdir_r")]] int readdir64_r(DIR *dir, struct dirent64 *entry, struct dirent64 **result);
++
+ void rewinddir(DIR *dir) {
+ 	dir->__seek_offset = lseek(dir->__handle, 0, SEEK_SET);
+ 	dir->__ent_next = 0;
+diff -ru a/options/posix/include/dirent.h b/options/posix/include/dirent.h
+--- a/options/posix/include/dirent.h
++++ b/options/posix/include/dirent.h
+@@ -85,6 +85,7 @@
+ };
+ 
+ struct dirent64 *readdir64(DIR *__dirp);
++int readdir64_r(DIR *__restrict __dirp, struct dirent64 *__restrict __entry, struct dirent64 **__restrict __res);
+ int scandir64(const char *__pathname, struct dirent64 ***__res, int (*__select)(const struct dirent64 *__entry),
+ 		int (*__compare)(const struct dirent64 **__a, const struct dirent64 **__b));
+ int versionsort64(const struct dirent64 **__a, const struct dirent64 **__b);

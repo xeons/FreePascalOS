@@ -525,6 +525,53 @@ static void test_main_stack(void) {
 	CHECK(size == 8 * 1024 * 1024, "main stack size %zu", size);
 	CHECK((char *)address <= (char *)&local && (char *)&local < (char *)address + size, "a local lies in it");
 	pthread_attr_destroy(&attributes);
+
+	/* glibc's name for it (HotSpot 8 asks by it), which initializes the
+	   attributes itself. */
+	address = NULL;
+	size = 0;
+	CHECK(pthread_getattr_np(pthread_self(), &attributes) == 0, "pthread_getattr_np on the main thread");
+	pthread_attr_getstack(&attributes, &address, &size);
+	CHECK(size == 8 * 1024 * 1024, "pthread_getattr_np: main stack size %zu", size);
+	CHECK((char *)address <= (char *)&local && (char *)&local < (char *)address + size,
+		"pthread_getattr_np: a local lies in it");
+	pthread_attr_destroy(&attributes);
+}
+
+/* A created thread's own attributes: its stack of the size asked for,
+   holding its locals, and joinable. */
+static void *stack_reporter(void *argument) {
+	size_t *answer = argument;
+	pthread_attr_t attributes;
+	void *address = NULL;
+	size_t size = 0;
+	int state = -1;
+	int local = 0;
+	if (pthread_getattr_np(pthread_self(), &attributes) != 0)
+		return (void *)2;
+	pthread_attr_getstack(&attributes, &address, &size);
+	pthread_attr_getdetachstate(&attributes, &state);
+	pthread_attr_destroy(&attributes);
+	if (!((char *)address <= (char *)&local && (char *)&local < (char *)address + size))
+		return (void *)3;
+	if (state != PTHREAD_CREATE_JOINABLE)
+		return (void *)4;
+	answer[0] = size;
+	return (void *)1;
+}
+
+static void test_thread_attributes(void) {
+	pthread_attr_t attributes;
+	pthread_t thread;
+	size_t answer[1] = {0};
+	void *result = NULL;
+	pthread_attr_init(&attributes);
+	pthread_attr_setstacksize(&attributes, 512 * 1024);
+	CHECK(pthread_create(&thread, &attributes, stack_reporter, answer) == 0, "thread with a 512 KiB stack");
+	pthread_attr_destroy(&attributes);
+	pthread_join(thread, &result);
+	CHECK(result == (void *)1, "pthread_getattr_np in the thread: %ld", (long)(intptr_t)result);
+	CHECK(answer[0] >= 512 * 1024, "its stack is %zu bytes", answer[0]);
 }
 
 static void *pinned_thread(void *argument) {
@@ -812,5 +859,6 @@ void test_vm_support(void) {
 	test_limits();
 	test_usage();
 	test_main_stack();
+	test_thread_attributes();
 	test_processor_sets();
 }
