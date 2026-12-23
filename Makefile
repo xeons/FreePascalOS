@@ -612,7 +612,20 @@ image: esp
 	scripts/make-disk-image.sh $(ESP_DIRECTORY) $(BUILD_DIRECTORY)/FreePascalOS.img
 
 TEST_DISK := $(BUILD_DIRECTORY)/test-disk.img
-SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk.img
+# Image flavours (docs/architecture/installer-image.md, "Flavours"):
+# IMAGE_FLAVOR=minecraft makes the system disk and the installer image
+# with ports/image-minecraft.list's ports besides ports/image.list's
+# (Java 25 and 8, LWJGL 2 and 3.2), into files of their own
+# (system-disk-minecraft.img, installer-minecraft.img, ports/
+# image-root-minecraft): the default image and its ports stay as they
+# are. Empty (the default): the default image.
+IMAGE_FLAVORS := minecraft
+IMAGE_FLAVOR ?=
+ifneq ($(filter-out $(IMAGE_FLAVORS),$(IMAGE_FLAVOR)),)
+  $(error IMAGE_FLAVOR=$(IMAGE_FLAVOR): the flavours are $(IMAGE_FLAVORS))
+endif
+IMAGE_FLAVOR_SUFFIX := $(if $(IMAGE_FLAVOR),-$(IMAGE_FLAVOR))
+SYSTEM_DISK := $(BUILD_DIRECTORY)/system-disk$(IMAGE_FLAVOR_SUFFIX).img
 
 # A USB stick for real PCs (docs/Building.md, "Real hardware"): one GPT
 # disk with the EFI system partition (the loader, the kernel, the boot
@@ -648,14 +661,14 @@ usb-image: esp $(SYSTEM_DISK)
 # logged in and the installer started, a package cache of the system
 # disk's ports and the boot files to install. scripts/test-installer-image.py
 # boots it as a USB disk beside an internal disk (make installer-image-test).
-INSTALLER_IMAGE := $(BUILD_DIRECTORY)/installer.img
+INSTALLER_IMAGE := $(BUILD_DIRECTORY)/installer$(IMAGE_FLAVOR_SUFFIX).img
 
 .PHONY: installer-image installer-image-test
 # The live volume gets the graphics and Wi-Fi firmware as the system disk
 # does (LINUX_FIRMWARE, userland/userland.mk), and the installed system
 # from it.
 installer-image: esp $(SYSTEM_DISK)
-	LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" \
+	LINUX_FIRMWARE_DIRECTORY="$(LINUX_FIRMWARE)" PORTS_IMAGE_ROOT="$(SYSTEM_DISK_PORTS_ROOT)" \
 		scripts/make-installer-image.sh $(ESP_DIRECTORY) $(USER_BUILD_DIRECTORY) $(PORTS_BUILD_DIRECTORY) \
 		$(INSTALLER_IMAGE)
 

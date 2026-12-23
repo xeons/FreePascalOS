@@ -14,6 +14,8 @@ ports/
   port.schema.json     port.toml's format as a JSON Schema (lint checks it)
   licenses.txt         the licences a port may have (SPDX identifiers)
   image.list           the ports the system disk carries installed
+  image-FLAVOUR.list   an image flavour's ports besides image.list's
+                       (image-minecraft.list: make ... IMAGE_FLAVOR=minecraft)
   ports.mk             make ports, make port-NAME, ... (included by the Makefile)
   CATEGORY/NAME/
     port.toml          the port

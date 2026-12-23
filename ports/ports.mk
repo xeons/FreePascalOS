@@ -44,6 +44,20 @@ ifeq ($(CHECKED),1)
   PORTS_IMAGE_ROOT := $(PORTS_NORMAL_BUILD_DIRECTORY)/image-root
   PORTS_IMAGE_STAMP := $(PORTS_NORMAL_BUILD_DIRECTORY)/image-root.done
 endif
+# The ports the system disk carries: image-root's, or with IMAGE_FLAVOR
+# (Makefile) a copy of it with ports/image-FLAVOR.list's installed too,
+# in a folder and stamp of its own (image-root-FLAVOR, .done): a
+# flavour's build leaves image-root and its stamp as they are.
+SYSTEM_DISK_PORTS_ROOT := $(PORTS_IMAGE_ROOT)
+SYSTEM_DISK_PORTS_STAMP := $(PORTS_IMAGE_STAMP)
+ifneq ($(IMAGE_FLAVOR),)
+  PORTS_FLAVOR_LIST := ports/image-$(IMAGE_FLAVOR).list
+  SYSTEM_DISK_PORTS_ROOT := $(PORTS_BUILD_DIRECTORY)/image-root-$(IMAGE_FLAVOR)
+  SYSTEM_DISK_PORTS_STAMP := $(SYSTEM_DISK_PORTS_ROOT).done
+  # The flavour's own ports are packaged (built when they are not); what
+  # they run on is the default image's, installed there already.
+  PORTS_FLAVOR_PORTS := $(shell awk '!/^\#/ && NF { print $$1 }' $(PORTS_FLAVOR_LIST))
+endif
 PORTS_SOURCES := $(wildcard ports/*/*/port.toml ports/*/*/files/* ports/*/*/patches/*) ports/image.list \
 	ports/licenses.txt ports/port.schema.json $(wildcard scripts/portstool/*.py scripts/portstool/builders/*.py)
 PORTS_SELFTEST_PACKAGE := pkg-selftest-1.0-$(PORTS_PROCESSOR).pkg.tar.zst
@@ -114,7 +128,17 @@ $(PORTS_IMAGE_STAMP): $(PORTS_FPC_SETTINGS) $(PORTS_SOURCES) $(PORTS_PASCAL_LIBR
 	@touch $@
 endif
 
-$(SYSTEM_DISK): $(PORTS_IMAGE_STAMP)
+ifneq ($(IMAGE_FLAVOR),)
+$(SYSTEM_DISK_PORTS_STAMP): $(PORTS_IMAGE_STAMP) $(PORTS_FLAVOR_LIST) | userland $(PORTS_NATIVE_FPC)
+	@rm -rf $(SYSTEM_DISK_PORTS_ROOT)
+	cp -a $(PORTS_IMAGE_ROOT) $(SYSTEM_DISK_PORTS_ROOT)
+	$(PORTS_TOOL) package $(PORTS_FLAVOR_PORTS)
+	$(PORTS_TOOL) install-to-image --packaged --root $(SYSTEM_DISK_PORTS_ROOT) --list $(PORTS_FLAVOR_LIST) \
+		$(if $(PORTS_IMAGE_STRICT),--strict)
+	@touch $@
+endif
+
+$(SYSTEM_DISK): $(SYSTEM_DISK_PORTS_STAMP)
 
 # pkg's units on the host (all but /bin/sh and HTTP, which Pkg.System
 # gives on the system): versions against the ports tool's order,

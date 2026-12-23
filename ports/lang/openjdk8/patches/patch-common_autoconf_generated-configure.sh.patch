@@ -1,6 +1,6 @@
 --- a/common/autoconf/generated-configure.sh
 +++ b/common/autoconf/generated-configure.sh
-@@ -13791,6 +13791,14 @@ test -n "$target_alias" &&
+@@ -13791,6 +13791,14 @@
    # Convert the autoconf OS/CPU value to our own data, into the VAR_OS/CPU variables.
  
    case "$build_os" in
@@ -15,7 +15,7 @@
      *linux*)
        VAR_OS=linux
        VAR_OS_API=posix
-@@ -13941,6 +13949,14 @@ $as_echo "$OPENJDK_BUILD_OS-$OPENJDK_BUILD_CPU" >&6; }
+@@ -13941,6 +13949,14 @@
    # Convert the autoconf OS/CPU value to our own data, into the VAR_OS/CPU variables.
  
    case "$host_os" in
@@ -30,7 +30,23 @@
      *linux*)
        VAR_OS=linux
        VAR_OS_API=posix
-@@ -42696,6 +42712,11 @@ $as_echo "$supports" >&6; }
+@@ -14880,6 +14896,15 @@
+   if test "x$VAR_CPU" = xppc64 -o "x$VAR_CPU" = xppc64le ; then
+     INCLUDE_SA=false
+   fi
++  # FreePascalOS (built as Linux): no Serviceability Agent. It reads
++  # another process's memory through ptrace and /proc, which the system
++  # does not offer; HotSpot's sa.make and saproc.make build nothing for
++  # it, so the JDK's images must not ask for sa-jdi.jar and libsaproc.
++  case "$OPENJDK_TARGET_AUTOCONF_NAME" in
++    *freepascalos*)
++      INCLUDE_SA=false
++      ;;
++  esac
+ 
+ 
+   if test "x$OPENJDK_TARGET_OS" = "xmacosx"; then
+@@ -42696,6 +42721,11 @@
    fi
  
      CXXFLAGS_JDK="${CXXFLAGS_JDK} ${CXXSTD_CXXFLAG}"
@@ -42,7 +58,7 @@
      JVM_CFLAGS="${JVM_CFLAGS} ${CXXSTD_CXXFLAG}"
  
    fi
-@@ -43350,6 +43371,16 @@ $as_echo "$supports" >&6; }
+@@ -43350,6 +43380,16 @@
    OPENJDK_TARGET_OS_UPPERCASE=`$ECHO $OPENJDK_TARGET_OS | $TR 'abcdefghijklmnopqrstuvwxyz' 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'`
    CCXXFLAGS_JDK="$CCXXFLAGS_JDK -D$OPENJDK_TARGET_OS_UPPERCASE"
  
@@ -59,7 +75,7 @@
    # Setup target CPU
    CCXXFLAGS_JDK="$CCXXFLAGS_JDK -DARCH='\"$OPENJDK_TARGET_CPU_LEGACY\"' -D$OPENJDK_TARGET_CPU_LEGACY"
  
-@@ -43940,6 +43971,13 @@ $as_echo_n "checking what is not needed on Linux?... " >&6; }
+@@ -43940,6 +43980,13 @@
  $as_echo "pulse" >&6; }
    fi
  

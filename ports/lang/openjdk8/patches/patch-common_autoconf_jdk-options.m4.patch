@@ -1,0 +1,18 @@
+--- a/common/autoconf/jdk-options.m4
++++ b/common/autoconf/jdk-options.m4
+@@ -161,6 +161,15 @@
+   if test "x$VAR_CPU" = xppc64 -o "x$VAR_CPU" = xppc64le ; then
+     INCLUDE_SA=false
+   fi
++  # FreePascalOS (built as Linux): no Serviceability Agent. It reads
++  # another process's memory through ptrace and /proc, which the system
++  # does not offer; HotSpot's sa.make and saproc.make build nothing for
++  # it, so the JDK's images must not ask for sa-jdi.jar and libsaproc.
++  case "$OPENJDK_TARGET_AUTOCONF_NAME" in
++    *freepascalos*)
++      INCLUDE_SA=false
++      ;;
++  esac
+   AC_SUBST(INCLUDE_SA)
+ 
+   if test "x$OPENJDK_TARGET_OS" = "xmacosx"; then
