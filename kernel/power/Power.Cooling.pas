@@ -64,6 +64,7 @@ uses
   Runtime.Memory,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
+  Io.ThermalClass,
   Debug.Output;
 
 type
@@ -99,6 +100,9 @@ begin
     Inc(DeviceTotal);
   end;
   ReleaseSpinLock(Lock, PreviousLevel);
+  { Its class device, cooling_deviceN. }
+  if Result >= 0 then
+    PublishCoolingDevice(Result, Kind, nil);
 end;
 
 procedure WriteChange(Number: Integer; Percent: LongWord; Worked: Boolean);

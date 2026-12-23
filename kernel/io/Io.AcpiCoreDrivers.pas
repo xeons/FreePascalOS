@@ -135,6 +135,9 @@ function AcpiDriverDeviceWithId(Driver: TAcpiCoreDriver; Id: PChar): PPlatformDe
 { Node (a PAmlNode) is a device the driver has. Safe from AML (a
   Notify): only reads the list. }
 function AcpiDriverHasNode(Driver: TAcpiCoreDriver; Node: Pointer): Boolean;
+{ The device node of the device in Driver's list whose namespace node
+  is Node (nil if none): where its class devices go. }
+function AcpiDriverDeviceNodeOf(Driver: TAcpiCoreDriver; Node: Pointer): PDeviceNode;
 { The button driver has the FADT's fixed power and sleep buttons
   (LNXPWRBN, LNXSLPBN). }
 procedure FixedButtonsBound(out PowerButton, SleepButton: Boolean);
@@ -420,6 +423,16 @@ begin
     if Slots[Driver].Devices[Index]^.Node = Node then
       Exit(True);
   Result := False;
+end;
+
+function AcpiDriverDeviceNodeOf(Driver: TAcpiCoreDriver; Node: Pointer): PDeviceNode;
+var
+  Index: Integer;
+begin
+  for Index := 0 to Slots[Driver].Count - 1 do
+    if Slots[Driver].Devices[Index]^.Node = Node then
+      Exit(FindDeviceNodeOfBusDevice(DeviceBusAcpi, Slots[Driver].Devices[Index]));
+  Result := nil;
 end;
 
 end.

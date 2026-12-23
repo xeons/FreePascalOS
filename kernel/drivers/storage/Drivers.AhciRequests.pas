@@ -87,6 +87,7 @@ implementation
 
 uses
   Runtime.Atomic,
+  Drivers.AhciAtapi,
   Runtime.Memory,
   Abi.SystemCalls,
   Memory.Layout,
@@ -227,7 +228,7 @@ var
   Packet: TPacket;
 begin
   MakeRead10Packet(Packet, LongWord(Lba), Word(BlockCount));
-  Result := ExecutePacketCommand(Port, Packet, ByteCount);
+  Result := RunAtapiCommand(Port, Packet, ByteCount);
 end;
 
 function TransferPolled(Port: PAhciPort; var Request: TIoRequest): LongInt;

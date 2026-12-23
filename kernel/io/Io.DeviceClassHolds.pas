@@ -75,7 +75,7 @@ function DescribeClassUsersOfNode(Node: LongWord; Users: PAbiDeviceUser; Capacit
 implementation
 
 const
-  MaximumClasses = 8;
+  MaximumClasses = 12;
 
 var
   Classes: array[0..MaximumClasses - 1] of PClassHoldRoutines;

@@ -21,8 +21,8 @@
 
   An AHCI controller is a PCI device whose registers (the "HBA memory")
   live behind BAR 5. It has up to 32 ports, each of which may have a SATA
-  disk attached (ATAPI optical drives are not supported). For each disk
-  the driver sets up the port (Drivers.AhciPort), identifies the disk,
+  disk or an ATAPI optical drive (read only, Drivers.AhciAtapi) attached.
+  For each disk the driver sets up the port (Drivers.AhciPort), identifies the disk,
   creates its device object (Drivers.AhciRequests) and a block device
   "diskN" on top of it.
 
@@ -62,6 +62,7 @@ uses
   Io.PciBus,
   Drivers.AhciPort,
   Drivers.AhciRequests,
+  Drivers.AhciAtapi,
   Objects.Manager,
   Kernel.DeferredCalls,
   Debug.Output;
@@ -273,15 +274,14 @@ begin
   Identify := PWord(BounceBufferStart(Port));
   DecodeAtaString(Identify, 27, 20, @Device^.Model[0], BlockDeviceModelLength);
 
+  { The drive in the SCSI class (its INQUIRY), then the medium's size:
+    a drive just started reports a unit attention first, which the
+    midlayer's rules send again (Drivers.AhciAtapi). }
+  RegisterAtapiDevice(Port);
   FillMemory(@Packet[0], PacketSize, 0);
   Packet[0] := ScsiReadCapacity10;
-  { A drive just started reports a unit attention first; ask again. }
-  if not ExecutePacketCommand(Port, Packet, 8) then
-  begin
-    RecoverPort(Port);
-    if not ExecutePacketCommand(Port, Packet, 8) then
-      Exit;
-  end;
+  if not RunAtapiCommand(Port, Packet, 8) then
+    Exit;
   Capacity := BounceBufferStart(Port);
   LastBlock := (LongWord(Capacity[0]) shl 24) or (LongWord(Capacity[1]) shl 16) or
     (LongWord(Capacity[2]) shl 8) or Capacity[3];
@@ -298,6 +298,7 @@ procedure FreePortMemory(Port: PAhciPort);
 var
   PageIndex: Integer;
 begin
+  UnregisterAtapiDevice(Port);
   FreeDmaBuffer(Port^.ControlPageBuffer);
   for PageIndex := 0 to BounceBufferPages - 1 do
     FreeDmaBuffer(Port^.BouncePageBuffers[PageIndex]);
@@ -306,9 +307,9 @@ begin
   FreeKernelMemory(Port);
 end;
 
-{ Sets up the disk on port PortNumber (Dma: the controller's DMA
-  attributes); returns its port, or nil. }
-function SetUpDisk(Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
+{ Sets up the disk on port PortNumber of Node's controller (Dma: the
+  controller's DMA attributes); returns its port, or nil. }
+function SetUpDisk(Node: PDeviceNode; Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
 var
   Port: PAhciPort;
   Disk: PBlockDevice;
@@ -321,6 +322,7 @@ begin
     Exit;
   Port^.Registers := Registers + PortRegisterBase + PortNumber * PortRegisterStride;
   Port^.PortNumber := PortNumber;
+  Port^.Node := Node;
   Port^.Dma := Dma;
   Port^.SlotCount := ((ReadRegister(Registers, RegisterCapabilities) shr CapabilityCommandSlotsShift) and
     CapabilityCommandSlotsMask) + 1;
@@ -600,7 +602,7 @@ begin
     PortRegisters := Registers + PortRegisterBase + PortNumber * PortRegisterStride;
     if not PortHasLink(PortRegisters) then
       Continue;
-    Controller^.Ports[PortNumber] := SetUpDisk(Registers, PortNumber, Dma);
+    Controller^.Ports[PortNumber] := SetUpDisk(Node, Registers, PortNumber, Dma);
     if Controller^.Ports[PortNumber] <> nil then
       Inc(Result);
   end;

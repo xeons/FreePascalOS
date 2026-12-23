@@ -40,6 +40,8 @@
     driver-NAME.bin          TAbiDeviceDriverMatches
     timeline.bin             the kernel's ring of events (TAbiDeviceEvent)
     queue.bin                what this open's queue gives read() in turn
+    classes.bin              every TAbiClassDeviceSummary, in order
+    class-ID.bin             class device ID's TAbiClassAttribute records
 
   Every file is read when asked, so a test may change them between two
   requests (a device plugged in, the generation gone up).
@@ -86,6 +88,8 @@ type
     function ListDrivers(var List: TAbiDevicesDriverList): LongInt;
     function DescribeDriver(var Matches: TAbiDeviceDriverMatches): LongInt;
     function ReadTimeline(var Page: TAbiDevicesEventPage): LongInt;
+    function ListClassDevices(var List: TAbiClassDeviceList): LongInt;
+    function DescribeClassDevice(var Page: TAbiClassDeviceAttributes): LongInt;
   public
     { Folder: the recording's "devices" folder. }
     constructor Create(const Folder: string);
@@ -120,6 +124,7 @@ const
   DriversName = 'drivers.bin';
   TimelineName = 'timeline.bin';
   QueueName = 'queue.bin';
+  ClassesName = 'classes.bin';
   { Lists longer than this are cut (a damaged recording, a loop). }
   MaximumPages = 1024;
 
@@ -374,9 +379,89 @@ begin
         Result := ReadTimeline(TAbiDevicesEventPage(Data));
     ControlDevicesSetEventFilter:
       Result := ErrorNone;
+    ControlDevicesListClassDevices:
+      if Size <> SizeOf(TAbiClassDeviceList) then
+        Result := ErrorInvalidArgument
+      else
+        Result := ListClassDevices(TAbiClassDeviceList(Data));
+    ControlDevicesDescribeClassDevice:
+      if Size <> SizeOf(TAbiClassDeviceAttributes) then
+        Result := ErrorInvalidArgument
+      else
+        Result := DescribeClassDevice(TAbiClassDeviceAttributes(Data));
   else
     Result := ErrorInvalidArgument;
   end;
+end;
+
+function TRecordedDeviceManagerReader.ListClassDevices(var List: TAbiClassDeviceList): LongInt;
+var
+  Bytes: TBytes;
+  Index: Integer;
+  Total: Integer;
+  Summary: TAbiClassDeviceSummary;
+begin
+  List.Generation := Generation;
+  List.Count := 0;
+  List.More := 0;
+  if not LoadFile(ClassesName, Bytes) then
+    Exit(ErrorNone);
+  Total := Length(Bytes) div SizeOf(TAbiClassDeviceSummary);
+  for Index := 0 to Total - 1 do
+  begin
+    Move(Bytes[Index * SizeOf(TAbiClassDeviceSummary)], Summary, SizeOf(Summary));
+    if (Summary.Id <= List.AfterId) or ((List.ClassKind <> 0) and (Summary.ClassKind <> List.ClassKind)) or
+       ((List.NodeId <> 0) and (Summary.NodeId <> List.NodeId)) then
+      Continue;
+    if List.Count = ClassDevicePageSize then
+    begin
+      List.More := 1;
+      Break;
+    end;
+    List.Devices[List.Count] := Summary;
+    Inc(List.Count);
+  end;
+  Result := ErrorNone;
+end;
+
+function TRecordedDeviceManagerReader.DescribeClassDevice(var Page: TAbiClassDeviceAttributes): LongInt;
+var
+  Bytes: TBytes;
+  Index: Integer;
+  Total: Integer;
+  Summary: TAbiClassDeviceSummary;
+  Found: Boolean;
+begin
+  if not LoadFile(ClassesName, Bytes) then
+    Exit(ErrorNotFound);
+  Found := False;
+  for Index := 0 to Length(Bytes) div SizeOf(TAbiClassDeviceSummary) - 1 do
+  begin
+    Move(Bytes[Index * SizeOf(TAbiClassDeviceSummary)], Summary, SizeOf(Summary));
+    if Summary.Id = Page.Id then
+    begin
+      Page.Device := Summary;
+      Found := True;
+    end;
+  end;
+  if not Found then
+    Exit(ErrorNotFound);
+  Page.Count := 0;
+  Page.More := 0;
+  if LoadFile(Format('class-%d.bin', [Page.Id]), Bytes) then
+  begin
+    Total := Length(Bytes) div SizeOf(TAbiClassAttribute);
+    Index := Page.Skip;
+    while (Index < Total) and (Page.Count < ClassAttributePageSize) do
+    begin
+      Move(Bytes[Index * SizeOf(TAbiClassAttribute)], Page.Attributes[Page.Count], SizeOf(TAbiClassAttribute));
+      Inc(Page.Count);
+      Inc(Index);
+    end;
+    if Index < Total then
+      Page.More := 1;
+  end;
+  Result := ErrorNone;
 end;
 
 function TRecordedDeviceManagerReader.ReadQueuedEvents(out Events: TDeviceEventArray): LongInt;
@@ -541,6 +626,58 @@ begin
   end;
 end;
 
+{ classes.bin and each device's class-ID.bin. }
+function RecordClassDevices(Reader: TDeviceManagerReader; const Path: string): Integer;
+var
+  List: TAbiClassDeviceList;
+  Page: TAbiClassDeviceAttributes;
+  Summaries: array of TAbiClassDeviceSummary;
+  Attributes: array of TAbiClassAttribute;
+  Index, Pages, Count: Integer;
+begin
+  Result := 0;
+  Summaries := nil;
+  List := Default(TAbiClassDeviceList);
+  Pages := 0;
+  repeat
+    if Reader.Control(ControlDevicesListClassDevices, List, SizeOf(List)) <> ErrorNone then
+      Exit;
+    for Index := 0 to Integer(List.Count) - 1 do
+    begin
+      SetLength(Summaries, Length(Summaries) + 1);
+      Summaries[High(Summaries)] := List.Devices[Index];
+    end;
+    if List.Count > 0 then
+      List.AfterId := List.Devices[List.Count - 1].Id;
+    Inc(Pages);
+  until (List.More = 0) or (List.Count = 0) or (Pages > MaximumPages);
+  if Length(Summaries) = 0 then
+    Exit;
+  if SaveBytes(Path + ClassesName, Summaries[0], Length(Summaries) * SizeOf(TAbiClassDeviceSummary)) then
+    Inc(Result);
+  for Index := 0 to High(Summaries) do
+  begin
+    Attributes := nil;
+    Count := 0;
+    Pages := 0;
+    repeat
+      Page := Default(TAbiClassDeviceAttributes);
+      Page.Id := Summaries[Index].Id;
+      Page.Skip := Count;
+      if Reader.Control(ControlDevicesDescribeClassDevice, Page, SizeOf(Page)) <> ErrorNone then
+        Break;
+      SetLength(Attributes, Count + Integer(Page.Count));
+      if Page.Count > 0 then
+        Move(Page.Attributes[0], Attributes[Count], Page.Count * SizeOf(TAbiClassAttribute));
+      Inc(Count, Page.Count);
+      Inc(Pages);
+    until (Page.More = 0) or (Page.Count = 0) or (Pages > MaximumPages);
+    if (Count > 0) and SaveBytes(Path + Format('class-%d.bin', [Summaries[Index].Id]), Attributes[0],
+      Count * SizeOf(TAbiClassAttribute)) then
+      Inc(Result);
+  end;
+end;
+
 function RecordDeviceManager(Reader: TDeviceManagerReader; const Folder: string): Integer;
 var
   Path: string;
@@ -557,6 +694,7 @@ begin
   Inc(Result, RecordNodes(Reader, Path));
   Inc(Result, RecordDrivers(Reader, Path));
   Inc(Result, RecordTimeline(Reader, Path));
+  Inc(Result, RecordClassDevices(Reader, Path));
 end;
 
 end.

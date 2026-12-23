@@ -23,7 +23,9 @@
     Mute                     the default output muted or not
     Brightness Up, Down      the backlight by a tenth (BacklightLevels'
                              StepBacklightLevel), never down to black
-    Airplane mode            the Wi-Fi radio off, or back on
+    Airplane mode            every radio soft blocked (rfkill), or
+                             unblocked; without radio switches the
+                             Wi-Fi radio off, or back on
     Sleep                    the computer suspended (Desktop.Locking)
     Power                    asks to shut down (Desktop.PowerActions)
     Calculator, Browser Home, My Computer   those programs
@@ -76,6 +78,7 @@ uses
   Abi.SystemCalls,
   Sys.Errors,
   Sys.Platform,
+  Sys.RadioSwitches,
   Sys.SystemSettings,
   Sys.WirelessService,
   Audio.Outputs,
@@ -221,6 +224,17 @@ var
   Reply: TWirelessServiceReply;
   TurnOn: Boolean;
 begin
+  { rfkill's airplane mode: every radio (Wi-Fi and Bluetooth) blocked
+    together, or unblocked. }
+  if RadioSwitchesPresent then
+  begin
+    TurnOn := AirplaneModeIsOn;
+    if BlockRadioType('all', not TurnOn) <> ErrorNone then
+      Exit;
+    Say('key airplane mode ' + BoolToStr(not TurnOn, 'on', 'off'));
+    Indicator.ShowState('Airplane mode', BoolToStr(not TurnOn, 'On', 'Off'));
+    Exit;
+  end;
   Request := NewWirelessRequest(WirelessRequestStatus);
   if AskWirelessService(Request, Reply) <> ErrorNone then
   begin

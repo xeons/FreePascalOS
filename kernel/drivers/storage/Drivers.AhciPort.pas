@@ -201,6 +201,10 @@ type
     QueueDepth: LongWord;
     { An ATAPI device (an optical drive): SCSI commands in packets. }
     IsPacketDevice: Boolean;
+    { Its SCSI class device (Drivers.AhciAtapi, a PScsiDevice), under
+      the controller's device node (a PDeviceNode). }
+    Scsi: Pointer;
+    Node: Pointer;
     { The disk takes DATA SET MANAGEMENT with TRIM (IDENTIFY word 169). }
     SupportsTrim: Boolean;
     BlockSize: LongWord;

@@ -35,8 +35,9 @@ interface
 const
   AmbientLightNameLength = 32;
 
-{ False (logged) if a sensor is already there. }
-function RegisterAmbientLightSensor(Name: PChar): Boolean;
+{ False (logged) if a sensor is already there. Node: its device node
+  (a PDeviceNode, or nil): the sensor class's "als" device is on it. }
+function RegisterAmbientLightSensor(Name: PChar; Node: Pointer = nil): Boolean;
 { The sensor registered as Name goes (its driver stops): no reading
   until one registers again. }
 procedure UnregisterAmbientLightSensor(Name: PChar);
@@ -51,6 +52,7 @@ implementation
 
 uses
   Runtime.Text,
+  Io.Sensors,
   Kernel.Clock,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
@@ -63,8 +65,12 @@ var
   LastMilliLux: LongWord;
   LastTime: QWord;
   HasReading: Boolean = False;
+  { In the sensor class: hid-sensor-als's in_illuminance in thousandths
+    of a lux (scale 0.001). }
+  ClassSensor: PSensor;
+  IlluminanceChannel: LongInt;
 
-function RegisterAmbientLightSensor(Name: PChar): Boolean;
+function RegisterAmbientLightSensor(Name: PChar; Node: Pointer): Boolean;
 begin
   if Present then
   begin
@@ -78,6 +84,8 @@ begin
   end;
   InitializeSpinLock(Lock);
   CopyText(@SensorName[0], Name, AmbientLightNameLength);
+  ClassSensor := RegisterSensor(Node, 'als');
+  IlluminanceChannel := AddSensorChannel(ClassSensor, 'illuminance', '0.001000');
   Present := True;
   Result := True;
 end;
@@ -92,6 +100,8 @@ begin
   Present := False;
   HasReading := False;
   ReleaseSpinLock(Lock, PreviousLevel);
+  UnregisterSensor(ClassSensor);
+  ClassSensor := nil;
 end;
 
 procedure ReportAmbientLight(MilliLux: LongWord);
@@ -105,6 +115,7 @@ begin
   LastTime := UptimeMilliseconds;
   HasReading := True;
   ReleaseSpinLock(Lock, PreviousLevel);
+  ReportSensorValue(ClassSensor, IlluminanceChannel, MilliLux, True);
 end;
 
 function AmbientLightIsPresent: Boolean;

@@ -1550,6 +1550,24 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 - [The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1)
   - The Start menu ([in The desktop shell](architecture/desktop-shell.md#the-desktop-shell-1))
 
+### [Device classes (kernel)](architecture/device-classes.md)
+
+what migration phase 3b built: one class device registry tied to device nodes and the ledger (holds across a restart, claim back and replay, rundown, events, /dev/devices' list, describe and set), and the classes on it with Linux's names and units: power supplies, thermal zones, cooling devices, hardware monitors, lights with triggers, sensors, radio switches, Type-C connectors, the SCSI command layer, card hosts and memory cards, entropy sources; the programs that read them, the tests
+
+- [The class device registry](architecture/device-classes.md#the-class-device-registry)
+- [Power supplies](architecture/device-classes.md#power-supplies)
+- [Thermal zones, cooling devices and hardware monitors](architecture/device-classes.md#thermal-zones-cooling-devices-and-hardware-monitors)
+- [Lights](architecture/device-classes.md#lights)
+- [Sensors](architecture/device-classes.md#sensors)
+- [Radio switches](architecture/device-classes.md#radio-switches)
+- [Type-C connectors](architecture/device-classes.md#type-c-connectors)
+- [The SCSI command layer](architecture/device-classes.md#the-scsi-command-layer)
+- [Card hosts and memory cards](architecture/device-classes.md#card-hosts-and-memory-cards)
+- [Entropy sources](architecture/device-classes.md#entropy-sources)
+- [Device Manager and devices](architecture/device-classes.md#device-manager-and-devices)
+- [Tests](architecture/device-classes.md#tests)
+- [What phase 3b found](architecture/device-classes.md#what-phase-3b-found)
+
 ### [Device nodes and the device manager (kernel)](architecture/device-nodes.md)
 
 what migration phase 1's PCI, USB, ACPI, I2C and device tree steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, ACPI devices as nodes with Linux's acpi_device_id and PRP0001 rules and _DEP links, I2C devices below their controllers, device tree nodes with of_match_device matching and fw_devlink's links, driver.disable=, the [devices] list, /dev/devices and devices, the tests

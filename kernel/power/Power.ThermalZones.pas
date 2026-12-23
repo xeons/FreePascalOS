@@ -91,6 +91,9 @@ type
       limit, its fans let go; listed by nobody until it is registered
       again. }
     Detached: Boolean;
+    { The node of the driver that described it (a PDeviceNode; nil for
+      none): its thermal_zoneN class device's (Io.ThermalClass). }
+    Node: Pointer;
   end;
 
 { Adds a zone (its name, kind, reader, context, trip points and poll
@@ -127,6 +130,7 @@ uses
   Processes.Thread,
   Processes.Shutdown,
   Power.Performance,
+  Io.ThermalClass,
   Debug.Output;
 
 const
@@ -384,7 +388,7 @@ begin
   Result := GetKernelOptionValue(Name, @Value[0], SizeOf(Value)) and TextIsEqual(@Value[0], 'off');
 end;
 
-function RegisterThermalZone(constref Zone: TThermalZone): Boolean;
+function AddThermalZone(constref Zone: TThermalZone): Boolean;
 var
   PreviousLevel: TPriorityLevel;
   StartPolicy: Boolean;
@@ -440,6 +444,13 @@ begin
     PolicyStarted := False;
 end;
 
+function RegisterThermalZone(constref Zone: TThermalZone): Boolean;
+begin
+  Result := AddThermalZone(Zone);
+  if Result then
+    PublishThermalZone(Zone.Context, Zone.Node, Zone.Kind);
+end;
+
 procedure DetachThermalZone(Context: Pointer);
 var
   PreviousLevel: TPriorityLevel;
@@ -459,6 +470,8 @@ begin
   ReleaseSpinLock(Lock, PreviousLevel);
   if Found and PolicyStarted then
     SignalEvent(PolicyWake);
+  if Found then
+    WithdrawThermalZone(Context);
 end;
 
 function ThermalZoneCount: Integer;

@@ -57,6 +57,11 @@ uses
   Io.DeviceMatching,
   Io.DeviceManager,
   Drivers.ChromeEcCells,
+  Drivers.ChromeEcUsbPdCharger,
+  Drivers.ChromeEcHwmon,
+  Drivers.ChromeEcTypec,
+  Io.PowerSupplyProperties,
+  Io.PowerSupplies,
   Drivers.FrameworkEc;
 
 type
@@ -66,6 +71,7 @@ type
   end;
 
 var
+  ChargeControl: TPowerSupplyExtension;
   Interfaces: array[TEcCell] of TCellInterface;
   Descriptions: array[TEcCell] of TDriverDescription;
   Matches: array[TEcCell, 0..1] of TDeviceMatch;
@@ -104,6 +110,58 @@ begin
   end;
 end;
 
+{ cros-charge-control: the battery's end threshold, Linux's
+  charge_control_end_threshold, on every battery (the ACPI one). }
+procedure ReadChargeControl(Extension: PPowerSupplyExtension; var Values: TPowerSupplyValues);
+var
+  State: TFrameworkEcState;
+begin
+  GetFrameworkEcState(State);
+  if State.HasChargeLimit then
+    SetPowerValue(Values, PowerChargeControlEndThreshold, State.ChargeLimitPercent);
+end;
+
+function SetChargeControl(Extension: PPowerSupplyExtension; Prop: TPowerSupplyProperty; Value: Int64): LongInt;
+begin
+  if Prop <> PowerChargeControlEndThreshold then
+    Exit(ErrorNotPermitted);
+  Result := SetFrameworkChargeLimit(LongWord(Value));
+end;
+
+{ What a cell's function gives the classes while its driver runs. }
+procedure PublishCell(Node: PDeviceNode; Cell: TEcCell; Running: Boolean);
+begin
+  case Cell of
+    EcCellHwmon:
+      if Running then
+        AttachChromeEcHwmon(Node)
+      else
+        DetachChromeEcHwmon;
+    EcCellUsbPdCharger:
+      if Running then
+      begin
+        AttachUsbPdChargers(Node);
+        AttachChromeEcTypec(Node);
+      end
+      else
+      begin
+        DetachChromeEcTypec;
+        DetachUsbPdChargers;
+      end;
+    EcCellChargeControl:
+      if Running then
+      begin
+        ChargeControl.Name := 'cros-charge-control';
+        ChargeControl.Writable := [PowerChargeControlEndThreshold];
+        ChargeControl.Read := @ReadChargeControl;
+        ChargeControl.Setter := @SetChargeControl;
+        RegisterPowerSupplyExtension(@ChargeControl);
+      end
+      else
+        UnregisterPowerSupplyExtension(@ChargeControl);
+  end;
+end;
+
 function StartCell(Node: PDeviceNode): TDeviceStartStatus;
 var
   Interface_: PCellInterface;
@@ -117,11 +175,13 @@ begin
   Node^.DriverContext := Interface_;
   SetEcCellRunning(Interface_^.Cell, True);
   DescribeCell(Node, Interface_^.Cell);
+  PublishCell(Node, Interface_^.Cell, True);
   Result := DeviceStartOk;
 end;
 
 function StopCell(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
 begin
+  PublishCell(Node, PCellInterface(Node^.DriverContext)^.Cell, False);
   SetEcCellRunning(PCellInterface(Node^.DriverContext)^.Cell, False);
   Result := True;
 end;

@@ -107,6 +107,7 @@ uses
   Processes.Thread,
   Power.Cooling,
   Power.ThermalZones,
+  Power.AcpiSupplies,
   Power.PerformanceStates,
   Debug.Output;
 
@@ -319,6 +320,7 @@ begin
     Zone.Kind := ThermalZoneAcpi;
     Zone.Read := @ReadAcpiZone;
     Zone.Context := AcpiZones[Index].Node;
+    Zone.Node := AcpiDriverDeviceNodeOf(AcpiDriverThermal, AcpiZones[Index].Node);
     Zone.PassiveMilliCelsius := TripMilliCelsius(AcpiZones[Index].PassiveDeciKelvin);
     Zone.CriticalMilliCelsius := TripMilliCelsius(AcpiZones[Index].CriticalDeciKelvin);
     Zone.PollMilliseconds := AcpiZones[Index].PollDeciseconds * DecisecondsToMilliseconds;
@@ -421,19 +423,22 @@ end;
 
 procedure ReadBatteries;
 var
-  Reading: TAcpiBattery;
+  Readings: array[0..MaximumAcpiBatteries - 1] of TAcpiBattery;
   Index: Integer;
   PreviousLevel: TPriorityLevel;
 begin
   for Index := 0 to BatteryTotal - 1 do
   begin
     LockAmlInterpreter;
-    ReadAcpiBattery(BatteryNodes[Index], Reading);
+    ReadAcpiBattery(BatteryNodes[Index], Readings[Index]);
     UnlockAmlInterpreter;
     PreviousLevel := AcquireSpinLock(BatteryLock);
-    Batteries[Index] := Reading;
+    Batteries[Index] := Readings[Index];
     ReleaseSpinLock(BatteryLock, PreviousLevel);
   end;
+  { The power supply class's batteries (one per device the driver
+    lists; outside the interpreter's lock). }
+  SyncAcpiBatterySupplies(@BatteryNodes[0], @Readings[0], BatteryTotal);
 end;
 
 { --- Processors ---------------------------------------------------------------------- }

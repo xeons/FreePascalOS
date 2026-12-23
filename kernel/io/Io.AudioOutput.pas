@@ -188,6 +188,7 @@ uses
   Io.AudioStreams,
   Io.AudioInput,
   Io.AudioVolume,
+  Io.Lights,
   Debug.Output;
 
 type
@@ -763,7 +764,11 @@ begin
       if Argument > 1 then
         Result := ErrorInvalidArgument
       else
+      begin
         State^.Muted := Argument = 1;
+        { ledtrig-audio's audio-mute: the mute lights follow it. }
+        SetLightTriggerState('audio-mute', State^.Muted);
+      end;
     ControlAudioGetDefaultOutput:
       Request.Information := DefaultOutput;
     ControlAudioSetDefaultOutput:

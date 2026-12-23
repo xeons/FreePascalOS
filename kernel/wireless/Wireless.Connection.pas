@@ -77,6 +77,7 @@ uses
   Runtime.Memory,
   Runtime.Atomic,
   Kernel.Clock,
+  Wireless.RadioSwitch,
   Network.ChangeWatchers,
   Wireless.Definitions,
   Wireless.Adapters,
@@ -649,6 +650,7 @@ begin
   Event.Flags := WirelessAdapterFlags(Device);
   Post(Device, Event, nil, 0);
   NoteNetworkChange;
+  NoteWirelessRadio(Device);
   Result := ErrorNone;
 end;
 
@@ -1148,6 +1150,7 @@ var
   Purpose: TScanPurpose;
   Event: TWirelessEventHeader;
 begin
+  ServeWirelessRadioSwitch(Device);
   Pending := AtomicExchange(Device^.Pending, 0);
   if Pending = 0 then
     Exit;
@@ -1218,6 +1221,7 @@ begin
     else
       Say(Device, 'the radio switch is on');
     SayEnd;
+    NoteWirelessRadio(Device);
     Event := NewEvent(Device, WirelessEventRadioChanged);
     Event.Flags := WirelessAdapterFlags(Device);
     Post(Device, Event, nil, 0);

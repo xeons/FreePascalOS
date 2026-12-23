@@ -128,6 +128,9 @@ type
     RadioEnabled: Boolean;
     HardwareBlocked: Boolean;
     Failed: Boolean;
+    { Its radio switch (Wireless.RadioSwitch, a PRadioSwitch). }
+    RadioSwitch: Pointer;
+    RadioSwitchTried: Boolean;
     Options: LongWord;
 
     { The connection (the wireless lock). }

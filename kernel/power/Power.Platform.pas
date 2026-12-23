@@ -108,6 +108,7 @@ uses
   Io.AmbientLight,
   Drivers.AmdPmc,
   Drivers.FrameworkUsbPorts,
+  Power.AcpiSupplies,
   Processes.SuspendToIdle,
   AmbientBrightness,
   Usb4.Domains,
@@ -332,6 +333,8 @@ end;
 
 procedure ReadAdapters;
 var
+  Each: array[0..MaximumAcpiAdapters - 1] of Boolean;
+  EachOnline: array[0..MaximumAcpiAdapters - 1] of Boolean;
   Index: Integer;
   Online: Boolean;
   AnyOnline: Boolean;
@@ -346,12 +349,18 @@ begin
   Answered := False;
   LockAmlInterpreter;
   for Index := 0 to Devices.AdapterCount - 1 do
-    if ReadAdapterOnline(Devices.Adapters[Index], Online) then
+  begin
+    Each[Index] := ReadAdapterOnline(Devices.Adapters[Index], Online);
+    EachOnline[Index] := Each[Index] and Online;
+    if Each[Index] then
     begin
       Answered := True;
       AnyOnline := AnyOnline or Online;
     end;
+  end;
   UnlockAmlInterpreter;
+  { The power supply class's mains supplies. }
+  SyncAcpiAdapterSupplies(@Devices.Adapters[0], @EachOnline[0], @Each[0], Devices.AdapterCount);
   if not Answered then
     Exit;
   if AnyOnline then
@@ -594,6 +603,7 @@ begin
   end;
   if Devices.AdapterCount = 0 then
   begin
+    SyncAcpiAdapterSupplies(nil, nil, nil, 0);
     PreviousLevel := AcquireSpinLock(StateLock);
     if AdapterState <> PlatformStateUnknown then
       Say('ac', 'its driver stopped: no AC adapter');

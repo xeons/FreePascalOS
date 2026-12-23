@@ -42,6 +42,8 @@
 #   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
 #   make usb-camera-test   usb-video in user and kernel mode on the virtual camera, isochronous OUT on usb-audio (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
+#   make device-classes-test  The class devices' table, attributes, power supply words, hwmon names,
+#                         light triggers, SCSI sense and SD registers (host)
 #   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles; device tree
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
@@ -409,6 +411,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/bus \
 	kernel/drivers/iommu \
 	kernel/drivers/platform \
+	kernel/drivers/hwmon \
 	kernel/drivers/graphics \
 	kernel/drivers/graphics/intel \
 	kernel/drivers/graphics/amd \
@@ -438,7 +441,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test \
+.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -887,7 +890,7 @@ $(TEST_DISK): scripts/make-test-disk.sh scripts/exfat-tool.py scripts/ntfs-tool.
 
 test-disk: $(TEST_DISK)
 
-test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test \
+test: touchpad-test intel-touchpad-test touchpad-gesture-test docs-check interrupt-handler-check unsigned-loop-check unicode-test kernel-crypto-test runtime-text-test c-abi-check c-abi-layout-test c-header-example-test call-frame-info-test native-fpc-test fpc-packages-test aml-test region-tree-test mapped-file-test frame-run-test mount-test file-system-image-test scheduler-policy-test responsiveness-policy-test clock-page-test aslr-test acpi-device-test acpi-power-test sntp-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test usb4-test bluetooth-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test pi5-eeprom-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test system-panels-test shell-test apps-test arcade-test games-test mclauncher-test paint-test crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test decompression-test media-test video-test ssh-test netstat-test av1-test amdgpu-logic-test wireless-test bluetooth-test driver-ring-test usb-driver-replay-test \
 		quic-test css-test json-test wasm-test svg-test pdf-test xml-test web-test javascript-test web-layout-test web-load-test web-script-test web-ipc-test content-blocking-test navigation-controls-test imaging-controls-test icon-test cache-policy-test ports-test pkg-test hpet-test laptop-platform-test clang-driver-test devices-test esp $(TEST_DISK) \
 		$(SYSTEM_DISK)
 	scripts/test-qemu.sh $(ARCH) $(ESP_DIRECTORY) $(TEST_DISK) $(SYSTEM_DISK)
@@ -1210,6 +1213,15 @@ usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 .PHONY: usb-ledger-qemu-test
 usb-ledger-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-ledger.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The device classes in QEMU (docs/architecture/device-classes.md): the
+# ACPI batteries and thermal zones, a USB stick and an AHCI CD drive
+# through the SCSI layer, an SD card through the card host class and
+# virtio-rng as an entropy source, each shown by devices with its
+# attributes.
+.PHONY: device-classes-qemu-test
+device-classes-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-device-classes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # ACPI devices as device nodes in QEMU, with tools/AcpiPowerTest's
 # batteries, thermal zones and laptop devices as an SSDT: the [devices]
@@ -2059,6 +2071,20 @@ $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas tools/DeviceNode
 	@mkdir -p build/tools/device-nodes-test-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fukernel/firmware -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-Futools/DeviceNodesTest -FEbuild/tools -FUbuild/tools/device-nodes-test-units $<
+
+# The class device framework's decisions (docs/architecture/device-classes.md).
+DEVICE_CLASSES_TEST := build/tools/DeviceClassesTest
+
+$(DEVICE_CLASSES_TEST): tools/DeviceClassesTest/DeviceClassesTest.pas kernel/io/Io.ClassDeviceTable.pas \
+		kernel/io/Io.ClassAttributes.pas kernel/io/Io.PowerSupplyProperties.pas kernel/io/Io.HardwareMonitorChannels.pas \
+		kernel/io/Io.LightTriggerRules.pas kernel/io/Io.ScsiSense.pas kernel/io/Io.MmcCardRegisters.pas \
+		kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
+	@mkdir -p build/tools/device-classes-test-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+		-Futools/DeviceClassesTest -FEbuild/tools -FUbuild/tools/device-classes-test-units $<
+
+device-classes-test: $(DEVICE_CLASSES_TEST)
+	$(DEVICE_CLASSES_TEST)
 
 $(DEVICE_NODES_VIRT_DTB):
 	@mkdir -p build/tools

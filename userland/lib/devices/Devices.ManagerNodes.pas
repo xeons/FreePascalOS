@@ -79,7 +79,8 @@ uses
   Classes,
   SysUtils,
   Devices.Names,
-  Devices.ManagerTexts;
+  Devices.ManagerTexts,
+  Devices.ClassDeviceNodes;
 
 const
   ReadAttempts = 4;
@@ -874,6 +875,8 @@ begin
     if Describe(Reader, Summaries[Index].Id, DevicePartDependencies, Dependencies, SizeOf(Dependencies)) then
       SetLinks(Tree, Placed[Index], Dependencies);
   ReadDrivers(Tree, Reader);
+  { The class devices under the devices that published them. }
+  AddKernelClassDevices(Tree, Reader);
   ReadDeviceTimeline(Tree, Reader, 0);
   Tree.Link;
   Result := True;

@@ -44,7 +44,8 @@ uses
   Io.DeviceEvents,
   Io.DeviceQueries,
   Io.PciHotplug,
-  Io.DeviceStopping;
+  Io.DeviceStopping,
+  Io.ClassDevices;
 
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }
@@ -137,6 +138,21 @@ begin
     ControlDevicesAction:
       if RecordIs(Request, SizeOf(TAbiDeviceAction)) then
         Result := RunDeviceAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
+      else
+        Result := ErrorInvalidArgument;
+    ControlDevicesListClassDevices:
+      if RecordIs(Request, SizeOf(TAbiClassDeviceList)) then
+        ListClassDevices(PAbiClassDeviceList(Request.Buffer)^)
+      else
+        Result := ErrorInvalidArgument;
+    ControlDevicesDescribeClassDevice:
+      if RecordIs(Request, SizeOf(TAbiClassDeviceAttributes)) then
+        Result := DescribeClassDevice(PAbiClassDeviceAttributes(Request.Buffer)^)
+      else
+        Result := ErrorInvalidArgument;
+    ControlDevicesSetClassAttribute:
+      if RecordIs(Request, SizeOf(TAbiClassAttributeWrite)) then
+        Result := SetClassDeviceAttribute(PAbiClassAttributeWrite(Request.Buffer)^, RequesterIsAdministrator)
       else
         Result := ErrorInvalidArgument;
     ControlDevicesRescan:

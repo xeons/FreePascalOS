@@ -50,6 +50,7 @@ uses
   Devices.ManagerKernel,
   Devices.ManagerTexts,
   Devices.ManagerNodes,
+  Devices.ClassDeviceNodes,
   Devices.ManagerSource,
   Devices.EventStream,
   Devices.Views,

@@ -129,6 +129,9 @@ uses
   Io.DeviceStopping,
   Io.SubFunctions,
   Io.DeviceComposites,
+  Io.ClassDevices,
+  Drivers.CoreTemp,
+  Io.EntropySources,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
   Io.HardwareErrorsDevice,
@@ -223,6 +226,8 @@ begin
   { Function sub-nodes and composite nodes (migration phase 3a). }
   InitializeSubFunctions;
   InitializeDeviceComposites;
+  { The newer classes' devices (migration phase 3b). }
+  InitializeClassDevices;
   RegisterBuiltinDrivers;
   InitializeDevicesDevice;
   InitializeHardwareErrorsDevice;
@@ -257,6 +262,10 @@ begin
     driver binds them. }
   MarkDeviceServiceReady(DeviceServiceBuses);
   ReportMissingRp1;
+  { The processor's own sensor where no driver binds one (Intel's), and
+    its random number generator as an entropy source. }
+  StartCoreTemperatureSensor;
+  RegisterProcessorEntropySource;
 {$ifdef CPUX86_64}
   ReportIommuSelfTestNotStarted;
 {$endif}

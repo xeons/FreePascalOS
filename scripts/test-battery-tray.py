@@ -25,10 +25,12 @@ level not known, 17 charge cycles) and an empty slot. Then checks
   - powerstat lists each battery's health and charge cycles (the cycle
     count from _BIX, through the kernel's TAbiBattery);
   - the taskbar shows the battery icon (charging: one battery charges),
-    its tooltip the level and state, and no Bluetooth icon (QEMU has no
-    adapter);
+    its tooltip the level (the power supply class's capacity, rounded
+    as Linux's ACPI battery driver does: 63%) and state, and no
+    Bluetooth icon (QEMU has no adapter);
   - a click opens the battery pop-up: the level and state, each battery
-    in its slot with its capacities, health, cycles, voltage and rate;
+    in its slot with its technology in Linux's words, capacities,
+    health, cycles, voltage and rate;
   - its power mode switcher sets Power saver (powerstat --profile says
     so, the system settings keep it) and Balanced again;
   - "Power settings..." opens the Control Panel's Power page;
@@ -126,7 +128,7 @@ def test_icon(session):
         return None
     # One battery charges: the bolt (BatteryCharging0 + six tenths).
     check('the icon shows charging at six tenths', icon.group(1) == '38', icon.group(0))
-    check('its tooltip says the level and charging', icon.group(2).startswith('Battery: 62%, charging'),
+    check('its tooltip says the level and charging', icon.group(2).startswith('Battery: 63%, charging'),
           icon.group(0))
     # The display server numbers the icons: the shell's says which.
     shown = session.wait_for_line(r'^notification (\d+) Battery: ', 30)
@@ -148,17 +150,17 @@ def test_popup(session, place):
     session.shot('battery-popup')
     log = session.log()[before:]
     state = re.search(r'^battery-popup-state (.*)$', log, re.M)
-    check('the pop-up says the level and state', state is not None and state.group(1) == '62%, Charging',
+    check('the pop-up says the level and state', state is not None and state.group(1) == '63%, Charging',
           state.group(0) if state else log[-800:])
     batteries = re.findall(r'^battery-popup-battery \d+ (.*)$', log, re.M)
     check('the pop-up lists the two batteries in their slots', len(batteries) == 2, repr(batteries))
     first = [line for line in batteries if line.startswith('TestCell 4000')]
     second = [line for line in batteries if line.startswith('Second 3000')]
     check('the first battery\'s figures',
-          first == ['TestCell 4000 (LION) | 2.5 of 4.0 Wh | 5.0 Wh | 80% (Good) | not known | 11.4 V | '
+          first == ['TestCell 4000 (Li-ion) | 2.5 of 4.0 Wh | 5.0 Wh | 80% (Good) | not known | 11.4 V | '
                     'discharging at 1.5 W'], repr(first))
     check('the second battery\'s figures (mAh, level not known, 17 cycles)',
-          second == ['Second 3000 (LiP) | 2900 mAh when full | 3000 mAh | 96% (Good) | 17 | 8.0 V | '
+          second == ['Second 3000 (Li-poly) | 2900 mAh when full | 3000 mAh | 96% (Good) | 17 | 8.0 V | '
                      'charging at 0.80 A'], repr(second))
     check('no charge limit without a platform that has one', 'place battery-charge-limit-' not in log)
     saver = session.place('battery-mode-power-saver', 10, before)

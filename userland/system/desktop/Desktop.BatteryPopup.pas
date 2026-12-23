@@ -47,6 +47,7 @@ uses
   Drawing.Canvas,
   Abi.SystemCalls,
   Sys.Power,
+  Sys.PowerSupplies,
   Controls.Base,
   Controls.Window,
   Controls.Popups,
@@ -163,7 +164,7 @@ var
   Index: Integer;
 begin
   Result := nil;
-  All := ListBatteries;
+  All := ListClassBatteries;
   for Index := 0 to High(All) do
     if All[Index].Present <> 0 then
     begin

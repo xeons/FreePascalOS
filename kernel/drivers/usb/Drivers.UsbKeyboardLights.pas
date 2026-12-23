@@ -42,6 +42,12 @@ type
   TSendLightsRoutine = function(Context: Pointer; Lights: Byte): Boolean;
 
   PKeyboardLights = ^TKeyboardLights;
+  { One of the keyboard's lights in the lights class. }
+  TKeyboardLockLight = record
+    Owner: PKeyboardLights;
+    Bit: Byte;
+  end;
+
   TKeyboardLights = record
     Routine: TSendLightsRoutine;
     Context: Pointer;
@@ -52,6 +58,12 @@ type
     IsRegistered: Boolean;
     { The keyboard's input device, for the log. }
     Name: array[0..15] of Char;
+    { With the lights class (input-leds): its lights' triggers say what
+      is shown (HidLight* bits in ClassShown), not the keyboard's own
+      lock state. }
+    UsesClass: Boolean;
+    ClassShown: PtrUInt;
+    LockLights: array[0..2] of TKeyboardLockLight;
   end;
 
 { Registers Lights (kept by the caller for good) with the thread, which
@@ -79,6 +91,8 @@ uses
   Kernel.LedgerOwners,
   Kernel.Threads,
   Processes.Thread,
+  Runtime.Text,
+  Io.Lights,
   Debug.Output;
 
 const
@@ -133,7 +147,10 @@ begin
   begin
     Lights := Keyboards[Index];
     Inc(Index);
-    Wanted := AtomicLoad(Lights^.Wanted);
+    if Lights^.UsesClass then
+      Wanted := AtomicLoad(Lights^.ClassShown)
+    else
+      Wanted := AtomicLoad(Lights^.Wanted);
     if (Lights^.Routine = nil) or (Wanted = Lights^.Sent) then
       Continue;
     { Noted first: a change while sending is sent next time round. }
@@ -154,6 +171,51 @@ begin
     WaitForEvent(LightsChanged);
     SendWhatChanged;
   end;
+end;
+
+const
+  LockLightBits: array[0..2] of Byte = (HidLightNumLock, HidLightCapsLock, HidLightScrollLock);
+  LockLightSuffixes: array[0..2] of PChar = ('::numlock', '::capslock', '::scrolllock');
+  LockLightTriggers: array[0..2] of PChar = ('kbd-numlock', 'kbd-capslock', 'kbd-scrolllock');
+
+{ The lights thread's setter of one lock light. }
+function SetLockLight(Context: Pointer; Brightness: LongWord): Boolean;
+var
+  Light: ^TKeyboardLockLight;
+  Shown: PtrUInt;
+begin
+  Light := Context;
+  repeat
+    Shown := AtomicLoad(Light^.Owner^.ClassShown);
+  until AtomicCompareExchange(Light^.Owner^.ClassShown,
+    (Shown and not PtrUInt(Light^.Bit)) or PtrUInt(Ord(Brightness <> 0) * Light^.Bit), Shown) = Shown;
+  SignalEvent(LightsChanged);
+  Result := True;
+end;
+
+{ The keyboard's three lights as input-leds names them. }
+procedure RegisterLockLights(Lights: PKeyboardLights);
+var
+  Index: LongInt;
+  Name: array[0..31] of Char;
+  Registered: LongInt;
+begin
+  Registered := 0;
+  Lights^.ClassShown := Lights^.Wanted;
+  for Index := 0 to 2 do
+  begin
+    Lights^.LockLights[Index].Owner := Lights;
+    Lights^.LockLights[Index].Bit := LockLightBits[Index];
+    CopyText(@Name[0], @Lights^.Name[0], 16);
+    CopyText(@Name[TextLength(@Name[0])], LockLightSuffixes[Index], 16);
+    if RegisterLight(nil, @Name[0], 1, Ord(Lights^.Wanted and LockLightBits[Index] <> 0), LockLightTriggers[Index],
+      @SetLockLight, @Lights^.LockLights[Index]) <> nil then
+      Inc(Registered);
+  end;
+  Lights^.UsesClass := Registered = 3;
+  SetLightTriggerState('kbd-numlock', (Lights^.Wanted and HidLightNumLock) <> 0);
+  SetLightTriggerState('kbd-capslock', (Lights^.Wanted and HidLightCapsLock) <> 0);
+  SetLightTriggerState('kbd-scrolllock', (Lights^.Wanted and HidLightScrollLock) <> 0);
 end;
 
 procedure RegisterKeyboardLights(Lights: PKeyboardLights);
@@ -179,6 +241,7 @@ begin
   if AtomicLoad(KeyboardCount) = MaximumKeyboards then
     Exit;
   Lights^.Sent := NothingSent;
+  RegisterLockLights(Lights);
   Keyboards[KeyboardCount] := Lights;
   AtomicStore(KeyboardCount, KeyboardCount + 1);
   Lights^.IsRegistered := True;
@@ -200,6 +263,11 @@ end;
 procedure SetWantedLights(Lights: PKeyboardLights; Wanted: Byte);
 begin
   AtomicStore(Lights^.Wanted, PtrUInt(Wanted));
+  { The keyboard triggers (drivers/tty/vt/keyboard.c's kbd-*lock): the
+    lights class shows them on every light that follows them. }
+  SetLightTriggerState('kbd-numlock', (Wanted and HidLightNumLock) <> 0);
+  SetLightTriggerState('kbd-capslock', (Wanted and HidLightCapsLock) <> 0);
+  SetLightTriggerState('kbd-scrolllock', (Wanted and HidLightScrollLock) <> 0);
   if Lights^.IsRegistered then
     SignalEvent(LightsChanged);
 end;
