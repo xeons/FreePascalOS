@@ -53,6 +53,14 @@ procedure ProbeIntelOutputs(Gpu: PIntelGpu);
 function CheckIntelModeChange(Gpu: PIntelGpu; Pipe: LongInt; const Mode: TDrmModeModeinfo): PChar;
 { Sets Mode on Pipe (checked); False (logged) if a step failed. }
 function ApplyIntelModeChange(Gpu: PIntelGpu; Pipe: LongInt; const Mode: TDrmModeModeinfo): Boolean;
+{ The CDCLK the display runs at, in kHz. }
+function CurrentCdclk(Gpu: PIntelGpu): LongWord;
+{ The VBT's AUX channel as a register index: A-C, then the Type-C ones
+  (display 13 numbers them from DP_AUX_F, display 12 from DP_AUX_D). }
+function AuxIndexOf(Gpu: PIntelGpu; VbtAux: Byte): LongInt;
+{ The link the firmware trained on Pipe: its rate (kHz, as i915's
+  port_clock) from the link M/N. }
+function CurrentLinkRate(Gpu: PIntelGpu; Pipe: LongInt): LongWord;
 
 implementation
 

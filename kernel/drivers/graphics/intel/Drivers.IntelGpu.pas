@@ -93,7 +93,7 @@ uses
   Drivers.GraphicsOptions,
   Graphics.Types,
   Graphics.Devices,
-  Graphics.DisplayAudio,
+  Drivers.IntelAudioPorts,
   Graphics.DisplayEmulation,
   Drivers.IntelPlatforms,
   Drivers.IntelRegisters,
@@ -417,10 +417,9 @@ begin
     Log('the graphics device could not be registered; the firmware''s framebuffer stays');
     Exit;
   end;
-  { The connectors for the display codec's audio (its composite,
-    Drivers.HdAudio.HdmiCodec); the AUD_* registers are not programmed
-    yet (no EnableAudio). }
-  RegisterDisplayAudioProvider(Gpu^.Pci, @Gpu^.Graphics, DisplayAudioIntel, nil, Gpu);
+  { The display codec's audio ports (its composite,
+    Drivers.HdAudio.HdmiCodec): monitors' ELDs, the AUD_* sequence. }
+  StartIntelDisplayAudio(Gpu);
   { The first commit moves the plane: the log on the disk first. }
   FlushBootLogFile(BootLogFlushMilliseconds);
   Result := StartDisplayEmulation(@Gpu^.Graphics) > 0;

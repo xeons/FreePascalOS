@@ -40,6 +40,10 @@ uses
 { Requests what the firmware requested; False (logged) if a well did not
   come on in time. }
 function KeepFirmwarePowerWells(Gpu: PIntelGpu): Boolean;
+{ The well that holds audio playback (Linux's POWER_DOMAIN_AUDIO_PLAYBACK:
+  PW_3 on display 12, PW_2 on display 13) requested by the driver and
+  on; False if it did not come on in time. Not logged (it waits). }
+function RequestIntelAudioPowerWell(Gpu: PIntelGpu): Boolean;
 
 implementation
 
@@ -102,6 +106,26 @@ begin
     Result := IntelSpinFor(Gpu^.Mmio, Pair.Driver, States, States, WellWaitMicroseconds);
   end;
   LogWells(Pair, Firmware, Driver, IntelRead32(Gpu^.Mmio, Pair.Driver));
+end;
+
+function RequestIntelAudioPowerWell(Gpu: PIntelGpu): Boolean;
+var
+  WellIndex: LongInt;
+  Request: LongWord;
+  State: LongWord;
+  Driver: LongWord;
+begin
+  { ICL_PW_CTL_IDX_PW_2 is 1, PW_3 2: request bit 2n+1, state bit 2n. }
+  if Gpu^.Facts.DisplayVersion >= 13 then
+    WellIndex := 1
+  else
+    WellIndex := 2;
+  Request := LongWord(1) shl (2 * WellIndex + 1);
+  State := LongWord(1) shl (2 * WellIndex);
+  Driver := IntelRead32(Gpu^.Mmio, PowerWellDriverRequests);
+  if (Driver and Request) = 0 then
+    IntelWrite32(Gpu^.Mmio, PowerWellDriverRequests, Driver or Request);
+  Result := IntelSpinFor(Gpu^.Mmio, PowerWellDriverRequests, State, State, WellWaitMicroseconds);
 end;
 
 function KeepFirmwarePowerWells(Gpu: PIntelGpu): Boolean;
