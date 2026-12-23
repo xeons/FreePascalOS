@@ -56,6 +56,15 @@
 
   Io.AcpiSleep's ResetMachine uses ResetThroughWatchdog when the other
   ways did not reset the machine.
+
+  A driver that stops (docs/architecture/stop-and-start.md) unregisters
+  its watchdog (Linux's watchdog_unregister_device with
+  WDOG_STOP_ON_UNREGISTER): an armed one is stopped, its pets cancelled,
+  and its timeout handed over: the next watchdog registered (the same
+  driver started again, or another) is armed for it at once. Linux keeps
+  a watchdog user space armed with nowayout running; there is no user
+  space watchdog device here, so the kernel's policy is the only one
+  that arms it and nothing refuses the stop.
 }
 unit Io.Watchdog;
 
@@ -86,9 +95,14 @@ type
     DefaultSeconds: LongWord;
   end;
 
-{ Called by drivers while the system starts. The device record is
-  copied. }
+{ Called by drivers while the system starts (or a stopped driver starts
+  again). The device record is copied. A timeout handed over by
+  UnregisterWatchdog arms it at once. }
 procedure RegisterWatchdog(constref NewDevice: TWatchdogDevice);
+{ The watchdog whose routines and context these are is no longer used:
+  stopped if armed, its timeout kept for the next one registered. False
+  if it was not the one in use. Passive level. }
+function UnregisterWatchdog(constref OldDevice: TWatchdogDevice): Boolean;
 function WatchdogIsPresent: Boolean;
 function WatchdogName: PChar;
 
@@ -149,17 +163,50 @@ var
   PanicResetWasAsked: Boolean;
   PanicDelaySeconds: QWord;
   PanicPetsWhileWaiting: Boolean;
+  { The timeout of the watchdog unregistered while armed: the next one
+    registered is armed for it. }
+  HandedOverSeconds: LongWord;
+  Initialized: Boolean;
 
 procedure PetFromTimer(Context: Pointer); forward;
+procedure WriteArmed; forward;
 
 procedure RegisterWatchdog(constref NewDevice: TWatchdogDevice);
+var
+  Seconds: LongWord;
 begin
   if Present then
     Exit;
   Device := NewDevice;
   Present := True;
-  InitializeTimer(PetTimer);
-  InitializeDeferredCall(PetCall, @PetFromTimer, nil);
+  if not Initialized then
+  begin
+    InitializeTimer(PetTimer);
+    InitializeDeferredCall(PetCall, @PetFromTimer, nil);
+    Initialized := True;
+  end;
+  Seconds := HandedOverSeconds;
+  HandedOverSeconds := 0;
+  if (Seconds > 0) and ArmWatchdog(Seconds) then
+    WriteArmed;
+end;
+
+function UnregisterWatchdog(constref OldDevice: TWatchdogDevice): Boolean;
+begin
+  Result := Present and (Device.Context = OldDevice.Context) and (@Device.Routines.Pet = @OldDevice.Routines.Pet);
+  if not Result then
+    Exit;
+  if Armed then
+  begin
+    HandedOverSeconds := TimeoutSeconds;
+    Armed := False;
+    { The timer's call arms it no more once Armed is off. }
+    CancelTimer(PetTimer);
+    CancelDeferredCall(PetCall);
+    CancelTimer(PetTimer);
+    Device.Routines.Stop(Device.Context);
+  end;
+  Present := False;
 end;
 
 function WatchdogIsPresent: Boolean;
@@ -352,6 +399,9 @@ begin
   SetPanicResetRoutines(@AnnouncePanicReset, @PerformPanicReset);
 
   WatchdogWasAsked := GetKernelOptionNumber(OptionWatchdog, Seconds);
+  { Armed already (a timeout handed over to a driver started again). }
+  if Armed then
+    Exit;
   if not Present then
   begin
     if WatchdogWasAsked and (Seconds > 0) then

@@ -43,6 +43,10 @@
   (bcm2835-wdt), started with the platform's devices: its start arms
   the watchdog (StartWatchdogPolicy) at once, and the driver is
   registered before the PCIe hosts', so it guards their bring-up.
+
+  Its stop unregisters the watchdog (Io.Watchdog stops it and hands its
+  timeout to the next one registered: the driver started again is armed
+  at once); its removal unmaps the block.
 }
 unit Drivers.Bcm2835Watchdog;
 
@@ -162,9 +166,11 @@ begin
   Result := (Processor = ProcessorBcm2837) or (Processor = ProcessorBcm2711);
 end;
 
-procedure RegisterDevice(Physical: QWord; Name: PChar; Source: PChar);
 var
+  { What was registered (for the unregistration). }
   Device: TWatchdogDevice;
+
+procedure RegisterDevice(Physical: QWord; Name: PChar; Source: PChar);
 begin
   Device.Routines.Start := @StartWatchdog;
   Device.Routines.Pet := @PetWatchdog;
@@ -232,14 +238,27 @@ begin
   Result := DeviceStartOk;
 end;
 
+function StopWatchdogDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  UnregisterWatchdog(Device);
+  Result := True;
+end;
+
+procedure RemoveWatchdogDevice(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+  if Registers <> nil then
+    UnmapDeviceMemory(Registers, RegisterSpan);
+  Registers := nil;
+end;
+
 procedure RegisterBcm2835WatchdogDriver;
 begin
   FillCompatibleMatches(WatchdogMatches, WatchdogIds);
   RegisterDeviceTreeDriver(WatchdogDescription, 'bcm2835-wdt', @WatchdogMatches[0], DeviceServicePlatform,
     @StartWatchdogDevice);
-  { docs/architecture/stop-and-start.md }
-  WatchdogDescription.StopRefusal := 'the system''s watchdog: Io.Watchdog keeps the one it was given for the ' +
-    'whole run (none can be unregistered), and the machine would be left unguarded';
+  WatchdogDescription.StopDevice := @StopWatchdogDevice;
+  WatchdogDescription.RemoveDevice := @RemoveWatchdogDevice;
 end;
 
 function InitializeBcm2835Watchdog: Boolean;
