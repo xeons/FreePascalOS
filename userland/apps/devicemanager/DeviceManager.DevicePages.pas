@@ -27,7 +27,10 @@
   it waits for, why it failed, who disabled it), Log (the kernel log's
   lines about it) and Details (the decoded raw data: a configuration
   space, descriptors, an EDID). The Overview has the status code, the
-  links to the devices it needs and that need it, and its history.
+  links to the devices it needs and that need it, its history, and the
+  hardware errors the kernel recorded for it (PCIe AER/DPC, the
+  firmware's error sources: Devices.HardwareErrors), the last few in
+  full.
 }
 unit DeviceManager.DevicePages;
 
@@ -60,6 +63,8 @@ implementation
 
 uses
   SysUtils,
+  Abi.SystemCalls,
+  Devices.HardwareErrors,
   Devices.KernelLog,
   Devices.ManagerOutput;
 
@@ -79,6 +84,34 @@ begin
       Result := Result + ', ';
     Result := Result + GroupName(Group);
   end;
+end;
+
+const
+  HardwareErrorsShown = 3;
+
+{ A short section: how many errors of each severity, whether corrected
+  ones came often enough to warn of failing hardware, the last few. }
+procedure AddHardwareErrors(Node: TDeviceNode; Lines: TStrings);
+var
+  Counts: TAbiHardwareErrorNodeCounts;
+  Records: THardwareErrorRecords;
+  Index: Integer;
+  First: Integer;
+begin
+  if (Node.KernelId = 0) or not ReadNodeHardwareErrorCounts(Node.KernelId, Counts) then
+    Exit;
+  if SeverityCountsText(Counts.Counts) = '' then
+    Exit;
+  Lines.Add('');
+  Lines.Add('Hardware errors: ' + SeverityCountsText(Counts.Counts));
+  if Counts.Warning <> 0 then
+    Lines.Add('  Corrected errors come often: the device (or its slot, cable, link) may be failing.');
+  Records := ReadHardwareErrorRecords(Node.KernelId);
+  First := Length(Records) - HardwareErrorsShown;
+  if First < 0 then
+    First := 0;
+  for Index := First to High(Records) do
+    DescribeHardwareErrorRecord(Records[Index], Lines, '  ');
 end;
 
 procedure AddOverview(Node: TDeviceNode; Lines: TStrings);
@@ -125,6 +158,7 @@ begin
     Lines.Add('History:');
     WriteHistory(Node, Lines, '  ');
   end;
+  AddHardwareErrors(Node, Lines);
   Lines.Add('');
   if Node.Parent <> nil then
     Lines.Add('Connected to: ' + Node.Parent.Name + '  [' + Node.Parent.Id + ']');
