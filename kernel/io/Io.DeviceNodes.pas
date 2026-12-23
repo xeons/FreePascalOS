@@ -56,7 +56,8 @@ uses
   Io.DeviceMatching,
   Io.UsbMatching,
   Io.AcpiMatching,
-  Io.DeviceTreeMatching;
+  Io.DeviceTreeMatching,
+  Io.SubFunctionMatching;
 
 const
   { Removed nodes stay (see above), so this is the boot's devices plus
@@ -87,6 +88,12 @@ const
     still in DriverContext and starts the device from it; without the
     flag a restart removes the driver's state first. }
   DriverFlagRestartsInPlace = $10;
+
+  { TDeviceNode.Flags past the ABI's (DeviceNodeFlag*, never shown): a
+    function sub-node whose parent's driver stopped (Io.SubFunctions):
+    it has no interface until that driver starts and makes it again. }
+  DeviceNodeFlagDetached = $10000;
+  DeviceNodeFlagsShown = $FFFF;
 
 type
   PDeviceNode = ^TDeviceNode;
@@ -257,7 +264,10 @@ type
     { The bus's own record of the device (Io.PciBus: PPciDevice;
       Drivers.UsbBus: PUsbDevice, an interface's node with the
       interface's place in the device's list in BusIndex;
-      Io.DeviceTreeBus: PPlatformDevice, the tree node in BusIndex). }
+      Io.DeviceTreeBus: PPlatformDevice, the tree node in BusIndex;
+      a function sub-node: the interface its parent's driver hands
+      down, Io.SubFunctions; a composite: its record,
+      Io.DeviceComposites). }
     BusDevice: Pointer;
     BusIndex: LongInt;
     Pci: TPciIdentity;
@@ -269,6 +279,10 @@ type
     Acpi: TAcpiIdentity;
     { A device tree node's "compatible" (Io.DeviceTreeBus). }
     Compatible: TCompatibleList;
+    { A function sub-node's function and, for an HD Audio codec, its
+      identifiers (Io.SubFunctions); a composite's kind
+      (Io.DeviceComposites). }
+    SubFunction: TSubFunctionIdentity;
     IdentifierCount: LongInt;
     Identifiers: array[0..DeviceMaximumIdentifiers - 1] of TMatchText;
     PropertyCount: LongInt;
@@ -710,6 +724,7 @@ begin
     DeviceStatusWaitingSupplierDisabled: Result := 'DEVICE-WAITING/SUPPLIER-DISABLED';
     DeviceStatusWaitingSupplierRemoved: Result := 'DEVICE-WAITING/SUPPLIER-REMOVED';
     DeviceStatusWaitingBusDevice: Result := 'DEVICE-WAITING/BUS-DEVICE';
+    DeviceStatusWaitingParts: Result := 'DEVICE-WAITING/COMPOSITE-PARTS';
     DeviceStatusStartFailedDriver: Result := 'DEVICE-START-FAILED/DRIVER-ERROR';
     DeviceStatusStartFailedResources: Result := 'DEVICE-START-FAILED/NO-RESOURCES';
     DeviceStatusDisabledDriver: Result := 'DEVICE-DISABLED/DRIVER-DISABLED';

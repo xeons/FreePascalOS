@@ -59,6 +59,8 @@ uses
   Io.DeviceManager,
   Io.DeviceEvents,
   Io.LedgerQueries,
+  Io.SubFunctions,
+  Io.DeviceComposites,
   Io.PciBus;
 
 procedure FillSnapshotInfo(out Info: TAbiDevicesSnapshotInfo);
@@ -82,7 +84,7 @@ begin
   Summary.Bus := Node^.Bus;
   Summary.State := Node^.State;
   Summary.StatusCode := Node^.StatusCode;
-  Summary.Flags := Node^.Flags;
+  Summary.Flags := Node^.Flags and DeviceNodeFlagsShown;
   CopyText(@Summary.Location[0], @Node^.Location[0], SizeOf(Summary.Location));
   CopyText(@Summary.Name[0], @Node^.Name[0], SizeOf(Summary.Name));
   if Node^.Driver <> nil then
@@ -287,6 +289,21 @@ begin
     History.Entries[Index] := Node^.History[(Oldest + Index) mod DeviceMaximumHistory];
 end;
 
+procedure DescribeAssembly(Node: PDeviceNode; var Assembly: TAbiDeviceAssembly);
+begin
+  Assembly.SubFunctionCount := LongWord(SubFunctionCountOf(Node));
+  LockDeviceTree;
+  if Node^.Bus = DeviceBusSubFunction then
+  begin
+    Assembly.Kind := DeviceAssemblySubFunction;
+    CopyText(@Assembly.FunctionName[0], @Node^.SubFunction.Name[0], SizeOf(Assembly.FunctionName));
+    if Node^.Parent <> nil then
+      Assembly.ParentId := Node^.Parent^.Id;
+  end;
+  UnlockDeviceTree;
+  DescribeCompositeAssembly(Node, Assembly);
+end;
+
 function PartSize(Part: LongWord): QWord;
 begin
   case Part of
@@ -298,6 +315,7 @@ begin
     DevicePartDependencies: Result := SizeOf(TAbiDeviceDependencies);
     DevicePartHistory: Result := SizeOf(TAbiDeviceHistory);
     DevicePartLedger: Result := SizeOf(TAbiDeviceLedger);
+    DevicePartAssembly: Result := SizeOf(TAbiDeviceAssembly);
   else
     Result := 0;
   end;
@@ -332,6 +350,12 @@ begin
     PAbiDeviceLedger(Buffer)^.AfterEntry := AfterEntry;
     PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
     DescribeNodeLedger(Node, PAbiDeviceLedger(Buffer)^, ShowAddresses);
+    Exit(ErrorNone);
+  end;
+  if Header.Part = DevicePartAssembly then
+  begin
+    PAbiDevicePartHeader(Buffer)^.Generation := DeviceTreeGeneration;
+    DescribeAssembly(Node, PAbiDeviceAssembly(Buffer)^);
     Exit(ErrorNone);
   end;
   LockDeviceTree;

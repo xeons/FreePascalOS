@@ -127,6 +127,8 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.DeviceStopping,
+  Io.SubFunctions,
+  Io.DeviceComposites,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
   Io.HardwareErrorsDevice,
@@ -218,6 +220,9 @@ begin
     /dev/devices with them. }
   InitializeDeviceManager;
   InitializeDeviceStopping;
+  { Function sub-nodes and composite nodes (migration phase 3a). }
+  InitializeSubFunctions;
+  InitializeDeviceComposites;
   RegisterBuiltinDrivers;
   InitializeDevicesDevice;
   InitializeHardwareErrorsDevice;
