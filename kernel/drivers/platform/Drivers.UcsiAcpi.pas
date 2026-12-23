@@ -19,17 +19,24 @@
 {
   ucsi_acpi: the UCSI mailbox of an ACPI device with PNP0CA0 among its
   ids (USBC000 on the laptops; Linux's drivers/usb/typec/ucsi/
-  ucsi_acpi.c). The mailbox is the device's memory range; its _DSM
-  (UUID 6f8398c2-7ca4-11e4-ad36-631042b5008f, revision 1) has the
-  firmware send CONTROL to the PPM (function 1) and bring CCI and
-  MESSAGE_IN up to date (function 2); a Notify of the device tells of
-  a completed command or a connector change.
+  ucsi_acpi.c). The mailbox is the device's memory range, mapped
+  write-back as Linux's memremap(MEMREMAP_WB) does: it is RAM the
+  firmware shares, not registers (the AML's own uncached mapping of the
+  same page stays coherent: the processors self-snoop). Its _DSM (UUID
+  6f8398c2-7ca4-11e4-ad36-631042b5008f, revision 1) has the firmware
+  send CONTROL to the PPM (function 1, after CONTROL is written) and
+  bring VERSION, CCI and MESSAGE_IN up to date (function 2: before
+  VERSION is read and in PPM_RESET's polling); a failed _DSM fails the
+  operation. A Notify of the device is ucsi_acpi_notify: CCI read from
+  the mailbox as it is, the connector it names noted, the thread woken
+  (a command waiting completes). Linux's DMI quirk table has the LG
+  gram only (no Framework, no MSI entry).
 
   The "ucsi" thread does as ucsi_init: PPM_RESET, the basic
   notifications, GET_CAPABILITY, each connector's capability, status,
   and the port's alternate modes, then every supported notification;
-  then it waits for the PPM (a Notify, or every two seconds a look at
-  CCI) and handles each connector change as ucsi_handle_connector_
+  then, as Linux, it waits for the PPM's notifications only (no
+  polling) and handles each connector change as ucsi_handle_connector_
   change: GET_CONNECTOR_STATUS acknowledging the change, and with a
   partner its source PDOs (GET_PDOS) and alternate modes
   (GET_ALTERNATE_MODES, GET_CURRENT_CAM). Each connector is a Type-C
@@ -54,6 +61,7 @@ uses
   Runtime.Text,
   Kernel.Events,
   Kernel.Threads,
+  Kernel.Scheduler,
   Memory.KernelHeap,
   Memory.DeviceMapping,
   Processes.Thread,
@@ -79,7 +87,6 @@ const
   UcsiFunctionRead = 2;
   MaximumConnectors = 4;
   MaximumInstances = 2;
-  IdleMilliseconds = 2000;
   StopMilliseconds = 15000;
 
 type
@@ -106,6 +113,8 @@ type
     Wake: TEvent;
     Ended: TEvent;
     Stopping: PtrUInt;
+    { Connectors a notification's CCI named (bit N: connector N). }
+    NotifiedConnectors: PtrUInt;
     Thread: Pointer;
   end;
 
@@ -115,13 +124,21 @@ var
 
 { --- The transport (ucsi_acpi's operations) ----------------------------- }
 
-procedure CallFunction(Ucsi: PUcsi; FunctionIndex: LongWord);
-var
-  Ignored: QWord;
+{ ucsi_acpi_dsm: False if the _DSM could not be evaluated. }
+function CallFunction(Ucsi: PUcsi; FunctionIndex: LongWord): Boolean;
 begin
   LockAmlInterpreter;
-  EvaluateDeviceFunction(PAmlNode(Ucsi^.Device^.Node), UcsiFunctionsUuid, 1, FunctionIndex, Ignored);
+  Result := EvaluateDeviceFunctionStatus(PAmlNode(Ucsi^.Device^.Node), UcsiFunctionsUuid, 1, FunctionIndex);
   UnlockAmlInterpreter;
+  if not Result then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('ucsi');
+    DebugWrite('failed to evaluate _DSM ');
+    DebugWriteDecimal(FunctionIndex);
+    DebugWriteLine('');
+    DebugEndMessage;
+  end;
 end;
 
 function MailboxControl(Context: Pointer; Command: QWord): Boolean;
@@ -131,10 +148,10 @@ begin
   Ucsi := PUcsi(Context);
   if AtomicLoad(Ucsi^.Stopping) <> 0 then
     Exit(False);
-  PLongWord(Ucsi^.Mailbox + UcsiOffsetControl)^ := LongWord(Command);
-  PLongWord(Ucsi^.Mailbox + UcsiOffsetControl + 4)^ := LongWord(Command shr 32);
-  CallFunction(Ucsi, UcsiFunctionWrite);
-  Result := True;
+  PQWord(Ucsi^.Mailbox + UcsiOffsetControl)^ := Command;
+  { reinit_completion: what completes is this command's notification. }
+  ResetEvent(Ucsi^.Wake);
+  Result := CallFunction(Ucsi, UcsiFunctionWrite);
 end;
 
 function MailboxReadCci(Context: Pointer; Poll: Boolean; out Cci: LongWord): Boolean;
@@ -145,8 +162,8 @@ begin
   Cci := 0;
   if AtomicLoad(Ucsi^.Stopping) <> 0 then
     Exit(False);
-  if Poll then
-    CallFunction(Ucsi, UcsiFunctionRead);
+  if Poll and not CallFunction(Ucsi, UcsiFunctionRead) then
+    Exit(False);
   Cci := PLongWord(Ucsi^.Mailbox + UcsiOffsetCci)^;
   Result := True;
 end;
@@ -159,21 +176,23 @@ begin
   Ucsi := PUcsi(Context);
   if Size > UcsiMailboxBytes - UcsiOffsetMessageIn then
     Size := UcsiMailboxBytes - UcsiOffsetMessageIn;
-  { Byte by byte: the firmware's memory, read as it is now. }
   for Index := 0 to LongInt(Size) - 1 do
     Data[Index] := PByte(Ucsi^.Mailbox + UcsiOffsetMessageIn)[Index];
 end;
 
-procedure MailboxWait(Context: Pointer; Milliseconds: LongWord);
+function MailboxWait(Context: Pointer; Milliseconds: LongWord): Boolean;
 begin
-  WaitForEventWithOptions(PUcsi(Context)^.Wake, Milliseconds, False);
+  Result := WaitForEventWithOptions(PUcsi(Context)^.Wake, Milliseconds, False) = WaitSignaled;
 end;
 
-{ A Notify while AML runs: the thread looks. }
+{ A Notify while AML runs (ucsi_acpi_notify and ucsi_notify_common):
+  CCI as the mailbox has it, its connector noted, the thread woken. }
 function NoteUcsiNotify(Node: Pointer; Value: QWord): Boolean;
 var
   Index: LongInt;
   Ucsi: PUcsi;
+  Cci: LongWord;
+  Connector: LongWord;
 begin
   Result := False;
   for Index := 0 to MaximumInstances - 1 do
@@ -181,6 +200,10 @@ begin
     Ucsi := PUcsi(AtomicLoad(Instances[Index]));
     if (Ucsi <> nil) and (Ucsi^.Device^.Node = Node) then
     begin
+      Cci := PLongWord(Ucsi^.Mailbox + UcsiOffsetCci)^;
+      Connector := (Cci shr 1) and $7F;
+      if ((Cci and UcsiCciBusy) = 0) and (Connector > 0) and (Connector < 32) then
+        AtomicOr(Ucsi^.NotifiedConnectors, PtrUInt(1) shl Connector);
       SignalEvent(Ucsi^.Wake);
       Exit(True);
     end;
@@ -399,7 +422,8 @@ var
   Version: Word;
 begin
   Result := False;
-  CallFunction(Ucsi, UcsiFunctionRead);
+  if not CallFunction(Ucsi, UcsiFunctionRead) then
+    Exit;
   Version := PWord(Ucsi^.Mailbox + UcsiOffsetVersion)^;
   if Version = 0 then
     Version := $0100;
@@ -445,26 +469,35 @@ begin
   Result := True;
 end;
 
+{ The connectors that changed: those notifications and commands' CCIs
+  named, until none is left (a change during a read comes round again). }
 procedure HandleChanges(Ucsi: PUcsi);
 var
-  Cci: LongWord;
   Pending: LongWord;
   Index: LongInt;
+begin
+  while AtomicLoad(Ucsi^.Stopping) = 0 do
+  begin
+    Pending := Ucsi^.Box.PendingConnectors or LongWord(AtomicExchange(Ucsi^.NotifiedConnectors, 0));
+    Ucsi^.Box.PendingConnectors := 0;
+    if Pending = 0 then
+      Exit;
+    for Index := 0 to Ucsi^.ConnectorCount - 1 do
+      if (Pending and (LongWord(1) shl Ucsi^.Connectors[Index].Number)) <> 0 then
+        ReadConnector(Ucsi, @Ucsi^.Connectors[Index], True);
+  end;
+end;
+
+{ ucsi_init's end: a connector CCI already names (read_cci, as it is). }
+procedure NoteStartingCci(Ucsi: PUcsi);
+var
+  Cci: LongWord;
   Connector: LongWord;
 begin
-  if not Ucsi^.Box.Transport.ReadCci(Ucsi, True, Cci) then
-    Exit;
-  Pending := Ucsi^.Box.PendingConnectors;
-  Ucsi^.Box.PendingConnectors := 0;
-  if (Cci and UcsiCciBusy) = 0 then
-  begin
-    Connector := (Cci shr 1) and $7F;
-    if (Connector > 0) and (Connector < 32) then
-      Pending := Pending or (LongWord(1) shl Connector);
-  end;
-  for Index := 0 to Ucsi^.ConnectorCount - 1 do
-    if (Pending and (LongWord(1) shl Ucsi^.Connectors[Index].Number)) <> 0 then
-      ReadConnector(Ucsi, @Ucsi^.Connectors[Index], True);
+  Cci := PLongWord(Ucsi^.Mailbox + UcsiOffsetCci)^;
+  Connector := (Cci shr 1) and $7F;
+  if ((Cci and UcsiCciBusy) = 0) and (Connector > 0) and (Connector < 32) then
+    Ucsi^.Box.PendingConnectors := Ucsi^.Box.PendingConnectors or (LongWord(1) shl Connector);
 end;
 
 procedure RunUcsi(Context: Pointer);
@@ -473,11 +506,15 @@ var
 begin
   Ucsi := PUcsi(Context);
   if Initialize(Ucsi) then
+  begin
+    NoteStartingCci(Ucsi);
     while AtomicLoad(Ucsi^.Stopping) = 0 do
     begin
       HandleChanges(Ucsi);
-      WaitForEventWithOptions(Ucsi^.Wake, IdleMilliseconds, False);
+      { Notifications only, as Linux: no polling. }
+      WaitForEventWithOptions(Ucsi^.Wake, InfiniteTimeout, False);
     end;
+  end;
   SignalEvent(Ucsi^.Ended);
 end;
 
@@ -503,7 +540,7 @@ begin
     Exit;
   Ucsi^.Device := Device;
   Ucsi^.Node := PDeviceNode(Device^.DeviceNode);
-  Ucsi^.Mailbox := PByte(MapPlatformMemory(Device, 0, Ucsi^.MailboxBytes));
+  Ucsi^.Mailbox := PByte(MapPlatformMemoryWriteBack(Device, 0, Ucsi^.MailboxBytes));
   if (Ucsi^.Mailbox = nil) or (Ucsi^.MailboxBytes < UcsiMailboxBytes) then
   begin
     DebugWriteLine('[ucsi] no mailbox (the device''s memory range)');
@@ -519,6 +556,7 @@ begin
   Ucsi^.Box.Transport.ReadCci := @MailboxReadCci;
   Ucsi^.Box.Transport.ReadMessage := @MailboxReadMessage;
   Ucsi^.Box.Transport.Wait := @MailboxWait;
+  Ucsi^.Box.Notifications := True;
   AtomicStore(Instances[Slot], PtrUInt(Ucsi));
   Ucsi^.Thread := CreateSystemThread(@RunUcsi, Ucsi, DefaultThreadPriority, 'ucsi', False);
   if Ucsi^.Thread = nil then

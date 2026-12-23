@@ -55,6 +55,11 @@ const
   device has no _DSM or it returned neither. }
 function EvaluateDeviceFunction(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision, FunctionIndex: LongWord;
   out Number: QWord): Boolean;
+{ Node's _DSM(Uuid, Revision, FunctionIndex, empty package) for what it
+  does (acpi_evaluate_dsm's caller that only frees the answer): False
+  if the device has no _DSM or its evaluation failed. }
+function EvaluateDeviceFunctionStatus(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,
+  FunctionIndex: LongWord): Boolean;
 { Whether _DSM says it has FunctionIndex (function 0's bits); a _DSM
   that does not answer function 0 is taken at its word (True). }
 function DeviceFunctionIsSupported(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,
@@ -109,6 +114,31 @@ begin
     end;
     ReleaseValue(Value);
   end;
+  for Index := 0 to 3 do
+    ReleaseValue(Arguments[Index]);
+end;
+
+function EvaluateDeviceFunctionStatus(Node: PAmlNode; constref Uuid: TAcpiUuid; Revision,
+  FunctionIndex: LongWord): Boolean;
+var
+  Method: PAmlNode;
+  Arguments: array[0..3] of TAmlValue;
+  Value: TAmlValue;
+  Index: LongInt;
+begin
+  Result := False;
+  if Node = nil then
+    Exit;
+  Method := FindChild(Node, SegmentOf('_DSM'));
+  if Method = nil then
+    Exit;
+  Arguments[0] := MakeBufferFrom(@Uuid[0], SizeOf(Uuid));
+  Arguments[1] := MakeInteger(Revision);
+  Arguments[2] := MakeInteger(FunctionIndex);
+  Arguments[3] := MakePackage(0);
+  Result := EvaluateNode(Method, @Arguments[0], 4, Value);
+  if Result then
+    ReleaseValue(Value);
   for Index := 0 to 3 do
     ReleaseValue(Arguments[Index]);
 end;

@@ -168,19 +168,30 @@ lists, blocks and unblocks.
 
 - **UCSI over ACPI** (`Drivers.UcsiAcpi`, ucsi_acpi.c, with the
   protocol in `Io.UcsiProtocol`, ucsi.c): a present PNP0CA0 device
-  (USBC000) with a `_DSM`; its mailbox is its memory range, `_DSM`
-  function 1 sends CONTROL and function 2 refreshes CCI and MESSAGE_IN,
-  a Notify wakes the `ucsi` thread (which also looks every two
-  seconds). The thread resets the PPM, reads GET_CAPABILITY and each
-  connector's capability, status and alternate modes, enables the
-  supported notifications, then on each connector change reads
+  (USBC000) with a `_DSM`. Its mailbox is its memory range, mapped
+  write-back (`MapPlatformMemoryWriteBack`, Linux's
+  `memremap(MEMREMAP_WB)`): it is RAM shared with the firmware, not
+  registers; uncached mappings stay for real MMIO. (The AML maps the
+  same page uncached; the processors' self-snoop keeps the two
+  coherent.) `_DSM` revision 1, function 1 after CONTROL is written,
+  function 2 before VERSION is read and in PPM_RESET's polling; a failed
+  `_DSM` fails the operation. Commands complete by notification, as
+  ucsi_sync_control_common: the device's Notify reads CCI as the
+  mailbox has it, notes the connector it names and wakes the waiting
+  `ucsi` thread, which then reads CCI (no refresh) and MESSAGE_IN, ten
+  seconds at most. There is no polling otherwise, as on Linux. The
+  thread resets the PPM, reads GET_CAPABILITY and each connector's
+  capability, status and alternate modes, enables the supported
+  notifications, then on each connector change reads
   GET_CONNECTOR_STATUS (acknowledging the change), the partner's
   source PDOs (GET_PDOS) and alternate modes with the current one
   (GET_ALTERNATE_MODES, GET_CURRENT_CAM). Each connector is a port
   (roles from the partner type as ucsi.c, the contract from the RDO
   and the PDO it names, the revisions from the capability, orientation
   unknown as on Linux) and a `ucsi-source-psy-USBC000:00N` power
-  supply with ucsi/psy.c's values.
+  supply with ucsi/psy.c's values. Linux's DMI quirk table lists only
+  the LG gram (another set of operations); nothing for the Framework
+  or the MSI GE76.
 - **cros-ec** (`Drivers.ChromeEcTypec`, the usbpd cell: the EC's power
   info, PD control version 2 and the mux state), only when the firmware
   has the GOOG0014 device Linux's cros_ec_typec binds to. The Framework

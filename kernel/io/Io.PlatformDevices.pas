@@ -175,6 +175,9 @@ function PlatformMemoryRange(Device: PPlatformDevice; Index: Integer; out Start,
 { Maps memory range Index (device memory, uncached); nil if there is no
   such range or it could not be mapped. }
 function MapPlatformMemory(Device: PPlatformDevice; Index: Integer; out Length: QWord): Pointer;
+{ The same write-back cached (MapMemoryWriteBack): a range that is RAM
+  shared with the firmware, not registers. }
+function MapPlatformMemoryWriteBack(Device: PPlatformDevice; Index: Integer; out Length: QWord): Pointer;
 { Connects interrupt Index of the device's _CRS. }
 function ConnectPlatformInterrupt(Device: PPlatformDevice; Index: Integer; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
@@ -372,6 +375,16 @@ begin
   if not PlatformMemoryRange(Device, Index, Start, Length) then
     Exit;
   Result := MapDeviceMemory(Start, Length);
+end;
+
+function MapPlatformMemoryWriteBack(Device: PPlatformDevice; Index: Integer; out Length: QWord): Pointer;
+var
+  Start: QWord;
+begin
+  Result := nil;
+  if not PlatformMemoryRange(Device, Index, Start, Length) then
+    Exit;
+  Result := MapMemoryWriteBack(Start, Length);
 end;
 
 function PlatformInterruptProgramming(Device: PPlatformDevice; Index: Integer;

@@ -33,11 +33,14 @@
   when it says acknowledge complete); its answer is read from
   MESSAGE_IN and then acknowledged, the connector change with it when
   the caller asks (GET_CONNECTOR_STATUS after a change), as
-  ucsi_run_command does. A PPM that is busy is sent CANCEL. CCI is
-  polled every 20 ms (the transport's Wait also ends early on the
-  PPM's notification) for up to ten seconds (UCSI_TIMEOUT_MS). A CCI
-  naming a connector while a command runs is kept for the caller
-  (PendingConnectors).
+  ucsi_run_command does. A PPM that is busy is sent CANCEL. With
+  Notifications (ucsi_sync_control_common, as ucsi_acpi has it) the
+  wait is for the PPM's notification, CCI then read as it is in the
+  mailbox (read_cci, no refresh); without, CCI is refreshed and read
+  every 20 ms (poll_cci). Either way for up to ten seconds
+  (UCSI_TIMEOUT_MS). PPM_RESET is always polled, as ucsi_reset_ppm
+  does. A CCI naming a connector while a command runs is kept for the
+  caller (PendingConnectors).
 
   Decoded here, by bit position as ucsi.h declares the fields:
   GET_CAPABILITY, GET_CONNECTOR_CAPABILITY, GET_CONNECTOR_STATUS, the
@@ -154,13 +157,16 @@ type
     ReadCci: function(Context: Pointer; Poll: Boolean; out Cci: LongWord): Boolean;
     { Copies Size bytes of MESSAGE_IN. }
     ReadMessage: procedure(Context: Pointer; Data: PByte; Size: LongWord);
-    { Waits up to Milliseconds (less if the PPM notifies). }
-    Wait: procedure(Context: Pointer; Milliseconds: LongWord);
+    { Waits up to Milliseconds; True if the PPM notified meanwhile
+      (since the last Control). }
+    Wait: function(Context: Pointer; Milliseconds: LongWord): Boolean;
   end;
 
   TUcsiMailbox = record
     Transport: TUcsiTransport;
     Version: Word;
+    { Commands complete by the PPM's notification (else polled). }
+    Notifications: Boolean;
     { Connectors CCI named while commands ran (bit N: connector N). }
     PendingConnectors: LongWord;
   end;
@@ -283,12 +289,31 @@ begin
     Mailbox.PendingConnectors := Mailbox.PendingConnectors or (LongWord(1) shl Connector);
 end;
 
-{ Polls CCI until one of Done's bits (and not busy), or the time is up. }
+{ CCI until one of Done's bits (or busy), or the time is up. }
 function WaitFor(var Mailbox: TUcsiMailbox; Done: LongWord; out Cci: LongWord): LongInt;
 var
   Waited: LongWord;
 begin
   Waited := 0;
+  Cci := 0;
+  if Mailbox.Notifications then
+  begin
+    { ucsi_notify_common completes on command or acknowledge complete
+      only (a busy CCI is ignored): the run then reads CCI. }
+    while Waited < UcsiTimeoutMilliseconds do
+    begin
+      if Mailbox.Transport.Wait(Mailbox.Transport.Context, UcsiPollMilliseconds) then
+      begin
+        if not Mailbox.Transport.ReadCci(Mailbox.Transport.Context, False, Cci) then
+          Exit(UcsiTransportFailed);
+        NoteConnector(Mailbox, Cci);
+        if ((Cci and UcsiCciBusy) = 0) and ((Cci and Done) <> 0) then
+          Exit(0);
+      end;
+      Inc(Waited, UcsiPollMilliseconds);
+    end;
+    Exit(UcsiTimedOut);
+  end;
   while True do
   begin
     if not Mailbox.Transport.ReadCci(Mailbox.Transport.Context, True, Cci) then

@@ -44,7 +44,12 @@ function MapDeviceMemory(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord):
   it at the bus's speed. }
 function MapDeviceMemoryWriteCombined(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
 
-{ Undoes MapDeviceMemory and MapDeviceMemoryWriteCombined. Pass the
+{ The same, write-back cached (Linux's memremap MEMREMAP_WB): for RAM a
+  device shares with its firmware rather than registers (the UCSI
+  mailbox, which ACPI's _DSM fills). Never for real MMIO. }
+function MapMemoryWriteBack(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
+{ Undoes MapDeviceMemory, MapDeviceMemoryWriteCombined and
+  MapMemoryWriteBack. Pass the
   same size that was mapped. }
 procedure UnmapDeviceMemory(Address: Pointer; SizeInBytes: QWord);
 
@@ -122,6 +127,13 @@ end;
 function MapDeviceMemoryWriteCombined(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
 begin
   Result := MapDeviceRange(PhysicalAddress, SizeInBytes, MappingWritable or MappingWriteCombining or MappingDevice);
+  if Result <> nil then
+    LedgerTake(DeviceLedgerDeviceMemory, PtrUInt(Result), SizeInBytes, nil);
+end;
+
+function MapMemoryWriteBack(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
+begin
+  Result := MapDeviceRange(PhysicalAddress, SizeInBytes, MappingWritable);
   if Result <> nil then
     LedgerTake(DeviceLedgerDeviceMemory, PtrUInt(Result), SizeInBytes, nil);
 end;

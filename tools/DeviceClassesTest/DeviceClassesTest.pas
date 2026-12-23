@@ -304,6 +304,9 @@ type
     Acks: LongInt;
     ConnectorAcks: LongInt;
     Waits: LongInt;
+    { CCI refreshed (poll_cci) and read as it is (read_cci). }
+    Polls: LongInt;
+    Reads: LongInt;
     { CCI names connector 1 on the next command's completion. }
     ChangeOnNext: Boolean;
   end;
@@ -404,6 +407,10 @@ end;
 
 function ModelReadCci(Context: Pointer; Poll: Boolean; out Cci: LongWord): Boolean;
 begin
+  if Poll then
+    Inc(PModelPpm(Context)^.Polls)
+  else
+    Inc(PModelPpm(Context)^.Reads);
   Cci := PModelPpm(Context)^.Cci;
   Result := True;
 end;
@@ -413,9 +420,11 @@ begin
   Move(PModelPpm(Context)^.Message[0], Data^, Size);
 end;
 
-procedure ModelWait(Context: Pointer; Milliseconds: LongWord);
+{ The model notifies at once: each command's completion. }
+function ModelWait(Context: Pointer; Milliseconds: LongWord): Boolean;
 begin
   Inc(PModelPpm(Context)^.Waits);
+  Result := True;
 end;
 
 procedure CheckUcsi;
@@ -450,6 +459,13 @@ begin
   Check(UcsiConnectorCommand(UcsiGetConnectorStatus, 1) = $10012, 'ucsi: a connector''s command');
   Check(UcsiRunCommand(Box, $33, nil, 0, False) = UcsiNotSupported, 'ucsi: not supported');
   Check(Ppm.Acks = 2, 'ucsi: a failed command acknowledged too');
+  { ucsi_acpi's way: the notification completes, CCI read as it is. }
+  Box.Notifications := True;
+  Ppm.Polls := 0;
+  Ppm.Reads := 0;
+  Check((UcsiRunCommand(Box, UcsiGetCapability, @Data[0], 16, False) = 16) and (Ppm.Polls = 0) and
+    (Ppm.Reads = 2), 'ucsi: a command completed by notification, CCI not refreshed');
+  Box.Notifications := False;
   Ppm.ChangeOnNext := True;
   UcsiRunCommand(Box, UcsiSetNotificationEnable, nil, 0, False);
   Check(Box.PendingConnectors = 2, 'ucsi: a change during a command kept');
