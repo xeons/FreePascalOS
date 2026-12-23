@@ -451,8 +451,9 @@ const
     the grant's own address. }
   { Value: how many bytes of the buffer are written first; the rest of
     BufferLength is read after a repeated start (a register's address,
-    then its contents). Either part may be empty, not both. The
-    completion's Value: the bytes read. Status: ErrorNone,
+    then its contents). Either part may be empty, not both. What is
+    read comes back at the buffer's start; the completion's Value: the
+    bytes read. Code: 0 (anything else is refused). Status: ErrorNone,
     ErrorNoSuchAddress (nobody answered), ErrorIo (a byte refused),
     ErrorWouldBlock (arbitration lost), ErrorTimedOut,
     ErrorUnsupported (the controller cannot: an SMBus host has no plain
@@ -497,11 +498,10 @@ const
 
   { The bus ring of a HID grant: operations. Code bits 8-15: the report
     id (0 for a device without ids). }
-  { A read: the next input report of report id Code (bits 8-15; 0 with
-    DriverHidAnyReport set in bits 0-7: any granted one), its id first
-    when the device numbers its reports; Offset: when it came
-    (microseconds since boot). Reports that come while no read waits
-    are kept, a few. }
+  { A read: the next input report of the granted ids, in the order they
+    came (Code: DriverHidAnyReport), its id first when the device
+    numbers its reports; Offset: when it came (microseconds since
+    boot). Reports that come while no read waits are kept, a few. }
   DriverHidInputReport = 56;
   { GET_REPORT: Code bits 0-7 the type (DriverHidReport*), 8-15 the id;
     the report (its id first when numbered) comes back in the buffer,
@@ -1428,4 +1428,5 @@ type
     Connected: LongWord;
     Reserved: LongWord;
   end;
+  PAbiRelayGpioSimulator = ^TAbiRelayGpioSimulator;
 

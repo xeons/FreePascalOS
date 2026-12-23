@@ -66,6 +66,7 @@ uses
   Drivers.HdmiAudio,
   Drivers.CadenceGem,
   Drivers.AmdGpio,
+  Drivers.GpioSimulator,
   Drivers.UcsiAcpi,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
@@ -130,6 +131,7 @@ begin
   { With the I/O system: the ACPI GPIO and I2C controllers first (the
     touch devices' lines and buses), then the PCI drivers. }
   RegisterAmdGpioDriver;
+  RegisterGpioSimulatorDriver;
   RegisterIntelGpioDriver;
   RegisterDesignWareI2cDriver;
   RegisterUcsiAcpiDriver;

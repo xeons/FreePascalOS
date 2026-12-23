@@ -50,6 +50,7 @@ uses
   Relay.BusRing,
   Relay.UsbStreams,
   Relay.Index,
+  Drivers.GpioSimulator,
   Io.EventLatency,
   Relay.Trace;
 
@@ -198,6 +199,12 @@ begin
     ControlRelayListDrivers: Exit(ListDrivers(Request));
     ControlRelayLatency: Exit(ListLatencies(Request));
     ControlRelaySetMode: Exit(SetMode(Request));
+    ControlRelayGpioSimulator:
+      begin
+        if Request.Length < SizeOf(TAbiRelayGpioSimulator) then
+          Exit(ErrorInvalidArgument);
+        Exit(PullGpioSimulatorLine(PAbiRelayGpioSimulator(Request.Buffer)^));
+      end;
     ControlRelayLatencyClear:
       begin
         ClearLatencies;
