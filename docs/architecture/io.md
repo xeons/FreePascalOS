@@ -473,11 +473,14 @@ described only by the ACPI namespace.
   (a buffer, or a package of integers: `local-mac-address`).
 - **The list** (`Io.PlatformDevices`, filled by `Io.AcpiDevices` while
   the namespace loads) keeps each device with its DMA attributes (below)
-  and its `_DSD`. Drivers bind by id: a `TPlatformDriver` names its ids
-  and a probe routine, and `BindPlatformDriver` offers it every free,
-  present and working device whose `_HID` or a `_CID` is one of them;
-  each driver binds from its own start routine, so start order and
-  device names stay as `Io.Startup` has them. Helpers map a memory
+  and its `_DSD`. An ACPI device is a device node bound by the device
+  manager ([device-nodes.md](device-nodes.md), "ACPI": a
+  `TPlatformDriver` registers as a description, `Io.AcpiPlatformDrivers`);
+  a device tree's are still bound by id: `BindPlatformDriver` offers a
+  `TPlatformDriver` every free, present and working device whose
+  compatible string is one of its ids, from the driver's own start
+  routine, so start order and device names stay as `Io.Startup` has
+  them. Helpers map a memory
   range, connect an interrupt (a GSI is a GIC INTID on AArch64) and give
   a PCI device the DMA attributes of its segment's root bridge. The
   kernel debug shell's `devices` lists them all.

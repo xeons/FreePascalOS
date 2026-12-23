@@ -1,15 +1,15 @@
 # Device nodes and the device manager (kernel)
 
-<!-- summary: what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and devquery, the tests -->
+<!-- summary: what migration phase 1's PCI, USB, ACPI and I2C steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, ACPI devices as nodes with Linux's acpi_device_id and PRP0001 rules and _DEP links, I2C devices below their controllers, driver.disable=, the [devices] list, /dev/devices and devquery, the tests -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
 
 The design is [driver-framework.md](driver-framework.md) ("The device
 model"; its "Status" says how far the migration is). This note
-describes what exists: the core every bus uses, and the PCI and USB
-buses on it. ACPI, I2C and the device tree still find their devices
-the old way (each driver scanning, called from `Io.Startup`).
+describes what exists: the core every bus uses, and the PCI, USB,
+ACPI and I2C buses on it. The device tree still finds its devices the
+old way (each driver scanning, called from `Io.Startup`).
 
 ### The units
 
@@ -22,12 +22,17 @@ the old way (each driver scanning, called from `Io.Startup`).
 | `Io.DeviceEvents` | the timeline (the last 256 events of the boot) and each open's event queue |
 | `Io.DeviceManager` | registration, `driver.disable=`, offering nodes, binding, links, services, the `[devices]` list |
 | `Io.BuiltinDrivers` | the registration list of the drivers in the image, in start order |
-| `Io.PciBus`, `Io.PciClassNames` | the PCI bus's nodes: location, name, identifiers, properties, resources, ACPI companions and `_DEP` |
+| `Io.PciBus`, `Io.PciClassNames` | the PCI bus's nodes: location, name, identifiers, properties, resources, ACPI companions (the root buses' root bridges too) |
 | `Io.DeviceQueries`, `Io.DevicesDevice` | `/dev/devices` |
-| `Drivers.PciBridge` | the driver of PCI bridges and PCI Express ports (it does nothing yet) |
+| `Drivers.PciBridge` | the drivers of PCI bridges and PCI Express ports, and of ISA (LPC) bridges, the parents of the namespace's legacy devices (they do nothing yet) |
 | `Drivers.FirmwareConsole` | the firmware's framebuffer and the console step's state, for the display drivers |
 | `Drivers.UsbBus` | the USB bus's nodes (devices and interfaces) and the generic device driver `usb` |
 | `Drivers.UsbInterfaces` | USB interface drivers' registration and start (their probes), starting a configured device's nodes, claimed interfaces |
+| `Io.AcpiMatching` | ACPI and I2C identities and table entries (ids, classes, compatible strings, I2C names), Linux's match order, the `acpi:`, `dt:` and `i2c:` texts, Linux's `_DEP` treatment. Plain Pascal (host test) |
+| `Io.AcpiBus`, `Io.AcpiNodeDescription`, `Io.AcpiLinks`, `Io.AcpiDeviceNames` | the ACPI bus's nodes: parents, identity, properties, resources, `_DEP` and GPIO links, names |
+| `Io.AcpiPlatformDrivers` | platform drivers (`TPlatformDriver`) as drivers of ACPI and I2C nodes |
+| `Io.AcpiCoreDrivers` | the drivers of the devices the ACPI code drives itself (`ec`, `battery`, `ac`, `button`, `thermal`, `processor`...) and the devices each has |
+| `Io.I2cBusNodes` | the I2C devices' nodes below their controller's |
 
 ### Nodes
 
@@ -105,7 +110,11 @@ Two things replace the hand-written sequence `Io.Startup` had:
 - **Suppliers.** A node's parent is always its supplier (a function
   waits for the bridge it is behind); its links add more. Unresolved
   links (a firmware object that is no node yet) and links that would
-  close a cycle are recorded and not waited on.
+  close a cycle are recorded and not waited on. A weak link
+  (`DeviceLinkWeak`: an ACPI `_DEP` Linux only orders enumeration by, a
+  GPIO line) holds its consumer only while the supplier is pending and
+  may start now itself, so the supplier starts first when both are
+  ready, and a supplier without a driver holds nobody.
 
 Among the nodes that may start, the earliest **registered** driver's
 start first, then the lowest node identifier. `Io.BuiltinDrivers`'s
@@ -121,18 +130,23 @@ At boot:
    PCI is enumerated, then `CreatePciDeviceNodes` makes the nodes
    (bridges first, so a function finds its parent).
 2. `StartBusDrivers` (after the IOMMU on x86-64): the bus service runs.
-3. `InitializeIoSystem`: what PCI drivers need first (the 802.11
-   thread, the USB hub and class drivers, the GPIO and ACPI I2C
-   controllers), `AttachPciFirmwareCompanions` (the namespace is loaded
-   now), then the I/O service runs: the PCI drivers start in their
-   order. The platform parts follow (HDMI audio, GENET, Cadence GEM,
-   the simulated radio, I2C HID, platform xHCI and SDHCI), then USB4.
-4. `InitializeDisplays`: the console step, the firmware display if no
+3. After the namespace is loaded, `CreateAcpiDeviceNodes`: the PCI
+   companions, the ACPI nodes and their links; the buses' service's
+   ACPI drivers bind (EC, batteries, buttons, thermal zones, serial
+   ports, the Pi 4's mailbox...).
+4. `InitializeIoSystem`: what the I/O system's drivers need first (the
+   802.11 thread, the USB hub and class drivers), then the I/O service
+   runs: the ACPI GPIO and I2C controllers (their I2C devices' nodes
+   made as each bus registers), the PCI drivers in their order, HID
+   over I2C, GENET, the ACPI xHCI and SD hosts. The device tree's
+   platform parts follow (HDMI audio, its GENET, Cadence GEM, the
+   simulated radio, platform xHCI and SDHCI), then USB4.
+5. `InitializeDisplays`: the console step, the firmware display if no
    driver took the console, then the display service.
-5. `WriteDeviceList(DeviceBusPci)`: one `[devices]` line per PCI node
+6. `WriteDeviceList(DeviceBusPci)`: one `[devices]` line per PCI node
    with its state and driver, and the reason for every node without a
-   working driver, then the counts; then the same for the USB nodes
-   (`WriteDeviceList(DeviceBusUsb)`).
+   working driver, then the counts; then the same for the USB, ACPI and
+   I2C nodes.
 
 **The console step.** The display that shows the boot is chosen before
 the display service runs: `Drivers.Displays` starts (with
@@ -251,6 +265,142 @@ unplug, as before); stop and remove are phase 3's.
 
 The `[devices]` list in the log has the USB nodes after the PCI ones.
 
+### ACPI
+
+Once the namespace is loaded (`Kernel.Startup`, after the buses'
+service runs and before the threads that read batteries and thermal
+zones start), `Io.AcpiBus.CreateAcpiDeviceNodes` makes the ACPI bus's
+nodes, on a thread with a large stack (`_BBN` and `_DEP` may be
+methods; the buses' service's drivers bind as the nodes are offered):
+
+1. the PCI functions get their companions (the device whose `_ADR`
+   names them), and each PCI root bus node the root bridge's (`PNP0A08`,
+   `PNP0A03`, by `_SEG` and `_BBN`): Linux's PCI root scan handler, so a
+   root bridge is no node of its own;
+2. every device the namespace walk described (`Io.PlatformDevices`:
+   each device whose `_STA` says present or functioning with a `_HID`,
+   thermal zones as `LNXTHERM`, processor objects as `LNXCPU`) gets a
+   node, but for root bridges, PCI functions' companions, and devices
+   with an `I2cSerialBusV2`, SPI or UART resource: Linux's
+   `acpi_device_enumeration_by_parent` leaves those to their bus's
+   controller (I2C, below), except the ids it lists in
+   `ignore_serial_bus_ids`;
+3. the FADT's fixed power and sleep buttons are `LNXPWRBN` and
+   `LNXSLPBN` nodes below the namespace's;
+4. the links, then every node is offered and the ready ones bound.
+
+| | ACPI node |
+|---|---|
+| Parent | the node of its nearest namespace ancestor that has one (an ACPI node; a PCI function whose companion the ancestor is: the EC, keyboard controller and COM ports are below the ISA bridge's node; a root bus), else `LNXSYSTM:00`, the namespace's own node (started as it is made) |
+| Location | Linux's device name: the `_HID` and the instance in hex (`PNP0C0A:00`, `PNP0C0A:01`) |
+| Name | what the id is (`Io.AcpiDeviceNames`: `Battery`, `Embedded controller`, `HID over I2C device`...), else `ACPI device` |
+| Identifiers | in matching order: `acpi:` and the `_HID`, each `_CID`, the `_CLS` (`acpi:c010601`), then a PRP0001 device's `_DSD` compatible strings (`dt:bosch,bma250`) |
+| Properties | `acpi.path`, `.hid`, `.uid`, `.status`, `.adr` (with an `_ADR`), `.class` (`_CLS`), `.power-resources` (`_PR0`'s paths, for phase 4a's runtime power), `.wake-gpe` (`_PRW`), then the `_DSD` device properties under their own names (integers, strings, a list's first) while there is room (32 properties a node) |
+| Resources | memory ranges and I/O ports (consumers only), interrupts (`DeviceResourceInterrupt`, with level, active low, shared and ISA IRQ flags), GPIO lines (`DeviceResourceGpio`: first pin, count, interrupt and wake flags), I2C places (`DeviceResourceSerialBus`: address, speed, ten-bit) |
+
+**Matching** is Linux's `__acpi_match_device` (`Io.AcpiMatching`): the
+outer loop is the device's ids (the `_HID`, each `_CID`, then the
+`_CLS` id), the inner the driver's table, so a driver listing a
+device's `_HID` gets it by the `_HID` though its table names a `_CID`
+first. Ids compare case and all. Reaching `PRP0001` ends the search: its
+compatible strings are tried, each against the table's compatible
+entries, case ignored (Linux's `of_match_table`), and nothing after it
+is. A device `_STA` says is absent matches nothing. Ranks: a `_HID`
+names the device (`vendor+device`), a `_CID` or a compatible string is
+`compatible`, a class is `class`. Platform drivers
+(`Io.AcpiPlatformDrivers`) keep their id lists: an id of four to eight
+capitals and digits is an ACPI id, anything else a compatible string.
+
+**Links** (`Io.AcpiLinks`), made with the nodes:
+
+- `_DEP` as Linux's `acpi_scan_add_dep` treats it: a supplier among
+  `acpi_ignore_dep_ids` (the PEP device `PNP0D80`, `INT33BD`,
+  `LATT2021`) is left out; one among `acpi_honor_dep_ids` (camera PMICs
+  `INT3472`, the IVSC, PCI interrupt links `PNP0C0F`, `ACPI0016`...) is
+  an ordering link the consumer waits for; any other only orders
+  enumeration (Linux's second pass), a **weak** ordering link
+  (`DeviceLinkWeak`): it holds the consumer only while the supplier may
+  start now (its node is pending and waits for nothing itself), never
+  for a supplier with no driver. A PCI function's companion has no
+  `_HID`, and Linux reads `_DEP` only of devices with one: its links are
+  all weak.
+- each `GpioInt` and `GpioIo` resource: an interrupt or GPIO link to the
+  controller's node, weak (HID over I2C polls a device without its
+  line).
+- a firmware object that is no node: an unresolved link, recorded and
+  not waited for.
+
+**Drivers.** Every driver of ACPI devices registers a description with
+Linux's ids:
+
+| Driver | Ids | Service | What binding does |
+|---|---|---|---|
+| `ec` | `PNP0C09` | buses | the boot controller (connected from the ECDT or the namespace while it loaded, as Linux's boot EC; `Io.AcpiEmbeddedController`); another is declined |
+| `battery` | `PNP0C0A`, `MSHW0146` | buses | `Io.AcpiPower` reads the batteries this driver has |
+| `ac` | `ACPI0003` | buses | `Power.Platform`'s adapters |
+| `button` | `PNP0C0C`, `LNXPWRBN`, `PNP0C0E`, `LNXSLPBN`, `PNP0C0D` | buses | the lid for `Power.Platform`; a control method button's Notify and the fixed buttons' events are taken only for buttons it has (`Io.AcpiEvents`) |
+| `thermal` | `LNXTHERM` | buses | `Io.AcpiPower` registers the zones it has |
+| `processor` | `ACPI0007`, `LNXCPU` | buses | `Io.AcpiPower` tells these processors the capabilities (`_OSC`, `_PDC`) |
+| `acpi-lps0` | `PNP0D80` | buses | `Io.LowPowerStandby` |
+| `amd-pmc` | `AMDI0005`-`AMDI000C`, `AMD0004`, `AMD0005` | buses | `Drivers.AmdPmc` |
+| `cros-ec-lpc` | `GOOG0004`, `FRMWC004` | buses | `Power.Platform` starts the Framework EC when it has one |
+| `i8042` | the keyboard and auxiliary ids of `i8042-acpipnpio.h` | buses | says the namespace has the controller probed before it |
+| `rtc-cmos` | `PNP0B00`-`PNP0B02` | buses | |
+| `hpet` | `PNP0103` | buses | (the timer is the HPET table's) |
+| `pci-link`, `container`, `processor-container`, `system` | `PNP0C0F`; `ACPI0004`, `PNP0A05`, `PNP0A06`; `ACPI0010`; `PNP0C01`, `PNP0C02` | buses | what Linux's scan handlers and PNP system driver take: the devices below them start (a parent is a supplier), an honoured `_DEP` on an interrupt link is met |
+| `serial8250`, `pl011` | `PNP0500`, `PNP0501`; `ARMH0011`, `ARMHB000` (and their DT strings for PRP0001) | buses | a port for `Drivers.SerialPortDiscovery` to number; the console's UART is bound, not a candidate (the kernel keeps it) |
+| `videocore-mailbox` | `BCM2849` | buses | the Raspberry Pi 4's firmware mailbox, before the I/O system starts |
+| `amd-gpio`, `intel-gpio` | `AMDI0030`, `AMD0030`; `INT34C5`, `INTC1055`, `INTC105E`, `INTC1083` | I/O system | the GPIO controllers, registered first among the I/O system's drivers |
+| `designware-i2c` | `AMDI0010`, `AMD0010`, `AMDI0019` | I/O system | registers the bus (its devices' nodes, below); `AMDI0019` declined (the security processor's bus arbitration is not done) |
+| `genet` | `BCM6E4E` | I/O system | after the PCI network cards |
+| `xhci-platform`, `sdhci-platform` | `PNP0D10`, `PNP0D15`; `BRCME88C`, `BCM2847` | I/O system | registered with the PCI `xhci` and `sdhci` |
+
+The device tree's devices still bind through `BindPlatformDriver`
+(which leaves ACPI devices alone) until the device tree step. The
+`[devices]` list has the ACPI nodes after the USB ones, their first
+identifier in place of PCI's vendor and device:
+
+    [devices] PNP0C0A:00 acpi:PNP0C0A Battery: started, battery
+    [devices] PNP0C0A:00 acpi:PNP0C0A Battery: disabled (DEVICE-DISABLED/DRIVER-DISABLED: its driver is disabled (driver.disable=battery))
+
+Hardware data kinds 18 (platform devices) and 19 (I2C devices) read the
+driver from the device's node, as kinds 15 and 16 do.
+
+Still the old way (`Io.AcpiPower`, `Firmware.*`): the processors'
+`_CST` and `_PSS` are read from the first processor object found by the
+walk; the backlight outputs are found by walking for `_BCL` (Linux's
+ACPI video bus, `LNXVIDEO`, has no node here); the embedded controller
+is connected while the namespace loads, before any node exists; the
+PCI interrupt links are evaluated through `_PRT` by
+`Io.InterruptRouting`. There is no WMI bus (`PNP0C14` is a node without
+a driver), no TPM driver, and no SMBus controller driver.
+
+### I2C
+
+When a controller's driver registers its bus (`Io.I2cBuses.RegisterI2cBus`,
+from its start: `designware-i2c` for an ACPI controller,
+`intel-lpss-i2c` for a PCI function), every ACPI device whose first
+`I2cSerialBusV2` names that controller gets a node of bus I2C below the
+controller's node (`Io.I2cBusNodes`), as Linux's
+`i2c_acpi_register_devices` makes an `i2c_client` for each (one per
+device; further connections are `serial-multi-instantiate`'s, which
+there is not). The nodes are offered from inside the controller's
+start and start after it in the same round of binding.
+
+| | I2C node |
+|---|---|
+| Parent | the controller's node (the ACPI node; the PCI function's for LPSS) |
+| Location | `i2c-` and the client's name (`i2c-PNP0C50:00`) |
+| Identity | the ACPI device's ids (as an ACPI node's) and the client name: a PRP0001 device's first compatible string after the vendor's comma (`bosch,bma250`: `bma250`), any other the ACPI device name (Linux's `acpi_set_modalias`), so `i2c_device_id` tables match only PRP0001 devices, as in Linux; identifier `i2c:bma250` |
+| Properties | the ACPI ones, and `i2c.address`, `.speed`, `.ten-bit`, `.controller` |
+| Links | its GPIO interrupt line, weak, to the GPIO controller |
+
+Matching is Linux's `i2c_device_match`: the ACPI ids (and PRP0001's
+compatible strings) first, then the client name against `i2c_device_id`
+names (`I2cNameMatch`). `i2c-hid` binds `ACPI0C50` and `PNP0C50`
+(`i2c_hid_acpi_match`), declining Linux's blacklist (`CHPN0001`,
+`IDEA5002`); its start finds the bus and starts the device's thread.
+
 ### /dev/devices
 
 The kernel side of Device Manager M2
@@ -292,7 +442,36 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
   release range, the vendor specific device rule, a device class rule
   taking interfaces, table order deciding the rule, the rule and
   identifier texts, two class candidates tried in registration order.
+- `make device-nodes-test` also checks ACPI and I2C matching: a
+  `_HID` winning over a `_CID` the table lists first, a `_CID` at
+  compatible rank, case, an absent device, a table of the other bus,
+  `_CLS` after the ids, PRP0001's compatible strings (case ignored,
+  nothing after PRP0001 tried, none without it), a touchpad by its
+  `PNP0C50` `_CID`, an `i2c_device_id` name from a compatible string,
+  the identifier and rule texts, Linux's `_DEP` treatment (the PEP
+  device left out, an EC or GPIO controller ordering only, a camera
+  PMIC and an interrupt link waited for), and weak links (a supplier
+  that may start holds its consumer; one that cannot, has no driver,
+  failed or waits itself holds nobody).
+- `make acpi-device-test` (host) walks a table with a Framework 16
+  like laptop's devices besides the Raspberry Pi 4's: an EC below an
+  LPC bridge, a battery whose `_DEP` names it and the PEP device (with
+  their ids), a PRP0001 accelerometer's properties by index, an AHCI
+  device's `_ADR`, `_CLS`, `_PR0` and `_PRW`, a thermal zone as
+  `LNXTHERM`, a processor object as `LNXCPU`.
 - The core QEMU test's log has the `[devices]` list.
+- `make acpi-nodes-qemu-test` (QEMU, `scripts/test-acpi-nodes.py`;
+  `ACCEL=kvm` for KVM): with tools/AcpiPowerTest's batteries, thermal
+  zones, AC adapter and Framework EC id as an SSDT, the `[devices]`
+  list's ACPI part (the namespace's node, three batteries on
+  `battery`, `ac`, `thermal`, the fixed power button on `button`, the
+  keyboard and mouse ports on `i8042`, the console's COM port on
+  `serial8250`, `rtc-cmos`, `hpet`, `cros-ec-lpc`, `processor`), the
+  ISA bridge on `isa-bridge`, a battery's binding (`acpi:PNP0C0A`, its
+  `acpi.path`), the drivers list, powerstat's batteries; booted again
+  with `driver.disable=battery`, the batteries disabled naming the
+  option and powerstat without any. QEMU has no I2C controller: the
+  I2C nodes are checked on the host only.
 - `make device-nodes-qemu-test` (QEMU, `scripts/test-device-nodes.py`):
   the `[devices]` list, an RTL8139 under `driver.disable=rtl8139`
   shown disabled with its driver named, devquery's tree, drivers, a
@@ -322,12 +501,20 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
 
 ### Not done yet
 
-- The other buses (ACPI devices, I2C children, the device tree): their
-  drivers still scan. Platform xHCI and SD host controllers
-  (`StartPlatformXhciControllers`, `StartPlatformSdhciControllers`,
-  ACPI and device tree platform devices) still start from
-  `Io.Startup`: the ACPI and device tree steps give them nodes; their
-  USB devices are below the root until then.
+- The device tree: its drivers still scan (`BindPlatformDriver`), and
+  its xHCI and SD hosts start from `Io.Startup`
+  (`StartPlatformXhciControllers`, `StartPlatformSdhciControllers`).
+  A platform xHCI controller's USB devices are below the root, ACPI's
+  too (the controller's node is not handed to the USB code yet).
+- ACPI: a parent is a supplier, so an ACPI device below a PCI function
+  no driver takes waits for good (QEMU's and the laptops' legacy
+  devices are below the ISA bridge, which has a driver now). The ACPI
+  drivers bind their devices but have no stop; the code that drives
+  them still runs where it did (the power thread, the event thread,
+  `Power.Platform`). No WMI bus, TPM or SMBus driver; the ACPI video
+  bus has no node.
+- I2C: one node per device (its first I2C connection); no SMBus
+  controller makes nodes; QEMU has no I2C controller to test with.
 - USB: interface association nodes (a function of several interfaces
   is one driver claiming the others); `driver.disable=usb` leaves every
   interface waiting for its device. Removed nodes are not reclaimed:

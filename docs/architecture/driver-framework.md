@@ -1582,8 +1582,8 @@ for a description of the present.
 
 | Part | Today | In the design | Moves in phase |
 |---|---|---|---|
-| Finding devices | PCI and USB: the bus makes nodes and the device manager matches and binds every PCI and USB driver ([device-nodes.md](device-nodes.md)). ACPI, I2C and the device tree (platform xHCI and SD hosts among them): each driver scans and claims what it knows, called in order from `Io.Startup` | buses create nodes; the device manager matches and binds | 1 (PCI and USB done) |
-| Order | PCI: kernel services, the parent and `_DEP` links as suppliers, then registration order (`Io.BuiltinDrivers`, so device names stay); waits name what they wait for. USB: started by the thread that set the device up, device then interfaces, as Linux probes them (`StartBusChildNow`). The other buses: the hand-written sequence in `Io.Startup`, around the PCI pass | dependency links from firmware; waits name their supplier | 1 (PCI and USB done) |
+| Finding devices | PCI, USB, ACPI and I2C: the bus makes nodes and the device manager matches and binds every driver of them ([device-nodes.md](device-nodes.md)). The device tree (the Raspberry Pi 5's platform xHCI and SD hosts among them): each driver scans and claims what it knows, called in order from `Io.Startup` | buses create nodes; the device manager matches and binds | 1 (PCI, USB, ACPI and I2C done) |
+| Order | PCI and ACPI: kernel services, the parent and firmware links (`_DEP` by Linux's rules, GPIO lines; weak links for what only orders enumeration) as suppliers, then registration order (`Io.BuiltinDrivers`, so device names stay); waits name what they wait for. USB: started by the thread that set the device up, device then interfaces, as Linux probes them (`StartBusChildNow`). I2C: made and offered by the controller's start. The device tree: the hand-written sequence in `Io.Startup`, around the device manager's passes | dependency links from firmware; waits name their supplier | 1 (all but the device tree done) |
 | The I/O manager's objects (`TDriverObject`, `TDeviceObject`, `TDeviceFile`, `TIoRequest`, filters by `AttachDevice`) | exist and work; a device object is created by its driver with no link to the hardware it stands for | stay as the request path. A device object gains its node; the node's driver stack *is* the device stack; class devices are registered against the node | 1 |
 | USB class binding | device and interface nodes; interface drivers match by Linux's `usb_device_id` rules (`RegisterUsbInterfaceDriver`), their probe is their start; a function of several interfaces is one driver claiming the others (`UsbClaimInterface`, the claimed nodes bound to it) | interface association nodes | 1 (done but for association nodes) |
 | HID | separate USB, I2C and Bluetooth paths sharing parser units | a HID bus with transports below and HID drivers above | 1, with the input classes |
@@ -1616,7 +1616,7 @@ hot-plug path).
 | 1, the core | done: nodes, driver descriptions, matching and ranking, `driver.disable=`, kernel services and supplier links as the start order, the waiting state with its reason, the `[devices]` list, `/dev/devices` with events (M2's kernel side) | branch `driver-framework`; [device-nodes.md](device-nodes.md) |
 | 1, PCI | done: every PCI driver registers a description (storage, network, wireless, sound, xHCI, USB4, LPSS I2C, SDHCI, graphics, RP1, the 6300ESB watchdog, the IOMMU self test, bridges); PCI hot plug binds through the device manager | branch `driver-framework` |
 | 1, USB | done: device and interface nodes (the hub tree below the xHCI function), every USB driver a description with Linux's `usb_device_id` rules (the generic `usb`, hub, usb-storage, gamepad, qmk-backlight, hid, audio, bluetooth, video), removal on unplug, `driver.disable=`, hardware data kind 16 from the nodes. Platform xHCI controllers still start from `Io.Startup` (the DT and ACPI steps) | branch `driver-framework`; [device-nodes.md](device-nodes.md), "USB" |
-| 1, ACPI and I2C | not started (ACPI companions of PCI nodes and their `_DEP` exist) | |
+| 1, ACPI and I2C | done: ACPI devices as nodes (identity in Linux's order, `_DSD` properties, resources, `_DEP` and GPIO links, the fixed buttons, root bridges as the PCI root buses' companions), every ACPI driver a description with Linux's ids (`ec`, `battery`, `ac`, `button`, `thermal`, `processor`, `acpi-lps0`, `amd-pmc`, `cros-ec-lpc`, `i8042`, `rtc-cmos`, `hpet`, `serial8250`, `pl011`, `videocore-mailbox`, `amd-gpio`, `intel-gpio`, `designware-i2c`, `genet`, `xhci-platform`, `sdhci-platform`, and `pci-link`, `container`, `processor-container`, `system` for Linux's scan handlers), I2C devices as nodes below their controllers with `i2c-hid` bound through its table, hardware data kinds 18 and 19 from the nodes. No WMI bus, TPM or SMBus driver exists to convert | branch `driver-framework`; [device-nodes.md](device-nodes.md), "ACPI" and "I2C" |
 | 1, device tree | not started | |
 | 7a, DMA remapping | done | [iommu.md](iommu.md) |
 | the others | not started | |
@@ -1666,6 +1666,50 @@ What phase 1's USB step found:
   arrival adds nodes for good (the list now has room for 4096).
   Reclaiming removed nodes needs every walker of the node list under
   the tree lock first; phase 3, with stop and remove.
+
+What phase 1's ACPI and I2C step found:
+
+- **A parent that is a supplier needs a driver.** Linux binds no
+  driver to most ACPI parents (containers, PCI interrupt links, system
+  boards, the LPC bridge) and its children probe anyway; here a parent
+  is a supplier, so those got drivers that only bind (`container`,
+  `pci-link`, `system`, `isa-bridge`...), and an ACPI device below a
+  PCI function no driver takes waits for good. Either every parent
+  kind gets a driver, or a bus may say its parent is no supplier.
+- **Most `_DEP` entries are not dependencies.** Linux waits only for
+  the suppliers it lists (`acpi_honor_dep_ids`: camera PMICs, the IVSC,
+  interrupt links); for the rest a `_DEP` only puts the device in the
+  second enumeration pass, and the PEP device it leaves out. Waiting
+  for all of them would hold batteries for an EC with no driver of its
+  own and touchpads for the PEP device. So links gained a weak kind
+  (`DeviceLinkWeak`): the consumer waits only while the supplier may
+  start now. GPIO lines are weak links too.
+- **The core ACPI devices are driven by threads, not by starts.** The
+  batteries, thermal zones, buttons and processors are read by the
+  power and event threads with the AML interpreter's large stack; their
+  drivers bind the nodes and the threads ask a driver for the devices
+  it has (`Io.AcpiCoreDrivers`), so `driver.disable=battery` works.
+  Starting and stopping them in the driver (phase 3) needs those
+  threads to take devices as they come and go.
+- **The boot embedded controller comes before the nodes.** `_INI`
+  methods read the EC while the namespace loads, so it is connected
+  then (from the ECDT or the namespace, as Linux's boot EC); the `ec`
+  driver binds only that controller's node.
+- **The ACPI nodes are made on a thread with a large stack.** `_BBN`
+  and `_DEP` may be methods, and the buses' service's drivers bind as
+  the nodes are offered, so the node pass runs as the namespace load
+  does.
+- **Registration order still names and orders.** Among ACPI drivers
+  too: the GPIO and I2C controllers' drivers register first among the
+  I/O system's (the touch devices' lines and buses before anything),
+  GENET after the PCI network cards (eth0 stays the first card's), the
+  Pi 4's mailbox with the buses' service (the I/O system's start asks
+  it for clocks before the I/O system's drivers run), the platform xHCI
+  and SD hosts with the PCI ones of their kind.
+- **An I2C controller's start makes its children.** As with USB, the
+  devices on a bus are made by the controller's driver when the bus is
+  there; they are offered (not started at once): their GPIO
+  controller's weak link may still hold them.
 
 ## Migration plan
 
