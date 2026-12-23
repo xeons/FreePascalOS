@@ -43,7 +43,11 @@ in, as scripts/take-screenshots.py does) and checks
     QEMU's monitor and found by devices rescan (as root) appears live:
     the open Device Manager hears the events and reads the devices
     again (one more device, its timeline), and devices events prints the
-    node added and nvme bound.
+    node added and nvme bound;
+  - its actions (stage M3, devicemanager --act): the PS/2 mouse port
+    restarted, disabled and enabled after the box showing what it
+    affects (Enter goes on, root's password as the administrator's), the
+    system volume's controller refused as protected.
 
     scripts/test-device-manager.py
 
@@ -421,6 +425,57 @@ def test_control_panel(session):
     time.sleep(2)
 
 
+def device_action(session, device_id, key, output):
+    """devicemanager --act KEY on device_id, going on in its box; the
+    line that ends the action."""
+    # Quoted: an ACPI device's identifier is its namespace path (acpi/\_SB_...).
+    session.output("devicemanager --act %s '%s' > %s 2>&1 &" % (key, device_id, output))
+    impact = session.wait_for_line(output, r'action %s %s (\S+) affected (\d+) users (\d+)' %
+                                   (key, re.escape(device_id)), 60)
+    check('%s: the Device Manager shows what it affects' % key, impact is not None and
+          impact.group(1) not in ('refused', 'forced-only') and (key == 'enable' or int(impact.group(2)) >= 1),
+          impact.group(0) if impact else '')
+    time.sleep(2)
+    session.shot('device-manager-%s-impact' % key)
+    session.machine.monitor_command('sendkey ret')
+    if session.wait_for_line(output, r'password-asked', 10):
+        session.machine.type_keys('root\n')
+    ended = session.wait_for_line(output, r'action %s %s (done|not done.*|refused.*|cancelled)' %
+                                  (key, re.escape(device_id)), 90)
+    check('%s: done' % key, ended is not None and ended.group(1) == 'done', ended.group(0) if ended else '')
+    status = session.wait_for_line(output, r'status %s (\S+)' % re.escape(device_id), 30)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+    return status.group(1) if status else None
+
+
+def test_actions(session, tree):
+    """Restart, disable and enable the PS/2 mouse port; the system
+    volume's controller protected."""
+    mouse = with_identifier(tree or {}, 'acpi:PNP0F13')
+    check('the PS/2 mouse port is a device', len(mouse) == 1,
+          repr([d['id'] for d in (tree or {}).get('devices', []) if 'acpi' in d['id']][:30]))
+    if mouse:
+        mouse_id = mouse[0]['id']
+        status = device_action(session, mouse_id, 'restart', '/tmp/dm-restart.out')
+        check('restart: the port is started again', status == 'started', repr(status))
+        status = device_action(session, mouse_id, 'disable', '/tmp/dm-disable.out')
+        check('disable: the port is left without a driver', status not in (None, 'started'), repr(status))
+        status = device_action(session, mouse_id, 'enable', '/tmp/dm-enable.out')
+        check('enable: the port is started again', status == 'started', repr(status))
+    session.output('devicemanager --act restart pci/0000:00:1f.2 > /tmp/dm-protected.out 2>&1 &')
+    refused = session.wait_for_line('/tmp/dm-protected.out', r'action restart pci/0000:00:1f.2 refused: (.*)', 60)
+    protected = session.wait_for_line('/tmp/dm-protected.out', r'action restart pci/0000:00:1f.2 forced-only', 5)
+    check('the system volume\'s controller is refused as protected', refused is not None and protected is not None,
+          refused.group(0) if refused else '')
+    time.sleep(2)
+    session.shot('device-manager-protected')
+    session.machine.monitor_command('sendkey ret')
+    time.sleep(1)
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(2)
+
+
 def main():
     if not os.path.exists(os.path.join(ROOT, 'build/amd64/system-disk.img')):
         print('DEVICE MANAGER TEST: build the system disk first (make esp system-disk)')
@@ -447,6 +502,7 @@ def main():
         test_window(session, tree)
         test_control_panel(session)
         test_live(session, rtl_id)
+        test_actions(session, tree)
     finally:
         machine.stop()
         if not os.environ.get('DEVICE_TEST_KEEP'):
