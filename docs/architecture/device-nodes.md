@@ -1,6 +1,6 @@
 # Device nodes and the device manager (kernel)
 
-<!-- summary: what migration phase 1's PCI step built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, driver.disable=, the [devices] list, /dev/devices and devquery, the host test -->
+<!-- summary: what migration phase 1's PCI step built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, driver.disable=, the [devices] list, /dev/devices and the devices command, the host test -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -82,7 +82,7 @@ interface) marks its node failed with `MarkDeviceNodeFailed` when the
 bring-up does not work after all.
 
 **`driver.disable=NAME[,NAME...]`** disables drivers by their names
-(`devquery drivers` lists them): their candidates never win; a node
+(`devices drivers` lists them): their candidates never win; a node
 whose only candidates are disabled is `Disabled`, with the driver
 named in its reason.
 
@@ -176,9 +176,15 @@ holds events and read with `read()`; one that overflows gets one
 `EventsLost` record. Nodes posted: added, removed, bound, unbound,
 start failed, waiting began and ended.
 
-`devquery` (`userland/commands/administration/devquery.pas`) prints
-it raw, for tests: the tree, `info`, `show ID`, `drivers`,
-`driver NAME`, `timeline`, `events -t SECONDS`, `rescan`.
+libdevices reads it (`Devices.Manager*`: the nodes laid over the
+hardware data's tree, [driver-framework-device-manager.md](driver-framework-device-manager.md),
+"M2, library and programs"), and the `devices` command prints it:
+`devices tree` (each node's mark, identifier, number, driver, and the
+status code and reason of what is not working), `info`, `show DEVICE`
+(by identifier, number or `8086:2922`), `why DEVICE`, `problems`,
+`drivers`, `driver NAME`, `timeline [DEVICE]`, `events [-t SECONDS]`
+(the open's queue followed; `watch` without an end) and `rescan`
+(root). The `devquery` command it replaced is gone.
 
 ### Tests
 
@@ -192,17 +198,20 @@ it raw, for tests: the tree, `info`, `show ID`, `drivers`,
 - The core QEMU test's log has the `[devices]` list.
 - `make device-nodes-qemu-test` (QEMU, `scripts/test-device-nodes.py`):
   the `[devices]` list, an RTL8139 under `driver.disable=rtl8139`
-  shown disabled with its driver named, devquery's tree, drivers, a
-  node's binding and resources, and an NVMe drive added to an empty
+  shown disabled with its driver named, `devices tree`, `drivers`,
+  `show` (a node's binding and resources; the RTL8139's status code and
+  reason), `why`, `problems`, `info` and `timeline`, and an NVMe drive
+  added to an empty
   `pcie-root-port` through QEMU's monitor (`device_add`; QEMU's ACPI
   hot plug of bridges turned off with
   `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`, so the
-  port's own slot is what the kernel scans): `devquery rescan` powers
+  port's own slot is what the kernel scans): `devices rescan` powers
   the slot (its power controller holds the card off until then, as on
-  a PC), the drive gets a node and nvme, its disk appears in /dev, an
-  open waiting for events reads `added`, `starting`, `bound`, and the
-  generation goes up. There is no hot plug interrupt yet: the slot is
-  looked at on a rescan (devquery, the USB4 connection manager).
+  a PC), the drive gets a node and nvme, its disk appears in /dev,
+  `devices events` (following the event stream) prints `added` and
+  `bound nvme`, and the generation goes up. There is no hot plug
+  interrupt yet: the slot is looked at on a rescan (`devices rescan`,
+  the USB4 connection manager).
 
 ### Not done yet
 
