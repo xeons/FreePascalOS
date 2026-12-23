@@ -21,6 +21,14 @@ where building it changed the design.
   the stream pool, isochronous transfers, alternate settings, bulk
   transfers in the pool (`DriverEntryStreamPool`), the interfaces a
   grant claims with its own, the camera class and class pools.
+- **The whole configuration descriptor** (`ControlGrantUsbReadConfiguration`):
+  the bus driver's copy, `wTotalLength` up to 64 KiB, read in pieces of
+  8 KiB (a control call's record is at most 16 KiB); libdriver's
+  `ReadConfiguration` puts them together, and usb-video reads its modes
+  from it (a camera with many MJPEG and H.264 modes has more than the
+  4 KiB a `GET_DESCRIPTOR` through a ring slot moves, which is left as
+  the fallback for a bus without the call). Captures record it as a
+  `D` line.
 - **A grant's function.** A USB interface grant covers one interface;
   a camera or a sound device is a *function* of several (the video
   control interface and its streaming interface). When a video or audio
@@ -47,7 +55,13 @@ where building it changed the design.
   and checks each packet (`CheckUsbIsochronousPacket`: inside the
   pool, at most what the endpoint moves an interval, an IN packet in
   one page, an OUT one in at most two), then queues it: 16 transfers a
-  queue, a queue an open endpoint. The controller asks for packets as
+  queue, a queue an open endpoint, up to 4 a grant of either direction
+  (a camera's video and metadata at once, a sound function's playback
+  and capture). xHCI keeps a stream an endpoint as well (4 a device,
+  `MaximumIsochronousStreams`; one an endpoint, not one a direction),
+  and each endpoint gets its bandwidth when its setting is selected:
+  a second stream that does not fit beside the first is refused
+  `ErrorNoSpace` on its own. The controller asks for packets as
   it has room (`NextPacket`, at dispatch level, from xHCI's isochronous
   stream; 64 IN packets kept on the controller, one interrupt every 8)
   and says how each ended (`PacketDone`): the bytes, the status (an
@@ -124,14 +138,30 @@ where building it changed the design.
   camera terminal and a processing unit (brightness, contrast), the
   streaming interface with settings 1 to 3 (512, 1024 and 3 x 1024
   bytes a microframe), YUY2 at 160x120, 320x240 and 640x480 at 30
-  frames a second, probe and commit, the controls' GET and SET, and
-  payloads with FID, EOF, PTS and SCR, each frame starting with its
-  number. `Relay.VirtualCamera` streams it in real time: a thread wakes
-  every millisecond and serves the microframes due, through the relay
-  and its stream queues in user mode (the bus refuses more than 1024
-  bytes a microframe: 640x480 needs setting 3, `ErrorNoSpace`), through
-  the kernel's frame assembler in kernel mode
-  (`driver.mode=usb-video:kernel`).
+  frames a second and 44 MJPEG frames of 16 intervals each (so the
+  descriptor is 4323 bytes: 47 modes), probe and commit, the controls'
+  GET and SET, and payloads with FID, EOF, PTS and SCR, each frame
+  starting with its number; a second streaming interface (2) with a
+  stream-based format, its endpoint 82h moving 64 bytes a microframe:
+  a metadata block (UVC payload header, the block's number, PTS,
+  exposure, brightness) each frame interval. `Relay.VirtualCamera`
+  streams it in real time: a thread wakes every millisecond and serves
+  the microframes due of each open stream, through the relay and its
+  stream queues in user mode (the bus fits 1050 bytes a microframe over
+  both endpoints: 640x480 needs setting 3, `ErrorNoSpace`; 320x240's
+  setting 2 leaves no room for the metadata, which is refused while the
+  video streams), through the kernel's frame assembler in kernel mode
+  (`driver.mode=usb-video:kernel`, YUY2 only).
+- **The metadata stream** (`Drivers.UvcMetadata`, pure; `UsbVideo.Metadata`):
+  usb-video finds a second streaming interface of its function with a
+  stream-based format (`VS_FORMAT_STREAM_BASED`, UVC 1.5's metadata
+  beside the video), and when the pictures stream selects its setting
+  and keeps 4 isochronous transfers of 32 packets on its endpoint,
+  through its own queue, at the same time; blocks (payloads up to EOF,
+  FID toggled each) are counted and logged at the stop (`metadata
+  stream: N blocks, B bytes, O out of step, L packets lost`). Without
+  the bandwidth the video streams alone. The camera ABI has nothing for
+  metadata yet, so programs do not see it.
 - **usbisotest** (a test driver, `driver.test=usb`): QEMU's USB audio
   device (46F4:0002) from user mode, outranking the kernel's audio
   driver by its id: it opens the stream pool, has a setting the
@@ -141,9 +171,12 @@ where building it changed the design.
 - **libdriver** (`Driver.UsbBus`): transfers carry packets
   (`UsbIsochronousTransfer`), pool offsets (`UsbPoolBulkTransfer`) and
   settings (`UsbSetInterfaceTransfer`); completions carry each
-  packet's result; the bus opens the stream pool and maps class pools.
+  packet's result; the bus opens the stream pool, maps class pools and
+  reads the whole configuration descriptor.
   The model bus (`TModelUsbBus`) has a stream pool and class pools of
-  its own and moves time a microframe at a time (`ServeMicroframes`);
+  its own and moves time a microframe at a time (`ServeMicroframes`,
+  a packet for each endpoint streaming, so two streams of one device
+  go side by side);
   the recording and replay buses capture isochronous transfers (`I`,
   `P`) and pool transfers (`B`) with their data, runs folded
   (`CompactHex`, "(0A80*74)").
@@ -180,6 +213,16 @@ camera at 160x120 YUY2, 30 frames a second, setting 1).
 - **Bandwidth:** 640x480 (2394 bytes a microframe, setting 3) is
   refused: `camera` fails at the start, the driver logs `setting 3: the
   bus has not the bandwidth`.
+- **Two isochronous IN streams of one device** (the virtual camera's
+  video and metadata, through two queues of the relay): in the 10 s
+  stream 301 metadata blocks beside the 300 frames, 4816 bytes, none
+  out of step, no packet lost; usb-video's host then used 373
+  processor ms in 10 s (3.2 % of the four processors busy, the second
+  stream's wake-ups with it); at 320x240 the metadata is refused for
+  bandwidth (`metadata setting 1: the bus has not the bandwidth beside
+  the video`) and the video streams at 30 a second. On a real xHCI two
+  IN streams of one device are not tested: QEMU has no device with two
+  isochronous endpoints.
 - **Isochronous OUT on the xHCI** (usbisotest on QEMU's usb-audio, full
   speed): 2048 packets of 192 bytes in 2047 to 2048 ms (a packet a
   frame), none missed or failed, frame numbers in order; the cancelled
@@ -188,8 +231,11 @@ camera at 160x120 YUY2, 30 frames a second, setting 1).
   nothing left of it (`[ledger] ... (usbisotest): nothing left after
   its removal`).
 - `make camera-test` (host): the usb-video package against the
-  modelled camera (`UvcUserModeTests`): the camera published with its
-  modes, probe and commit, 640x480 refused for bandwidth, setting 1
+  modelled camera (`UvcUserModeTests`): the descriptor past 4 KiB read
+  whole, the camera published with its 47 modes in two events, the
+  metadata stream found and streamed beside the video (blocks whole,
+  none out of step; refused beside 320x240's setting 2 while the video
+  streams), probe and commit, 640x480 refused for bandwidth, setting 1
   selected, 6 transfers of 32 packets queued, frames in order and of
   the right size in the frame pool, carrying the bus completion's
   time; brightness read with its range and set, a control the camera
@@ -222,10 +268,12 @@ host of its own):
 
 1. `drivers index` lists `usb-video 1.0.0  dual mode, runs in user
    mode`; `drivers` has its relay running with a host; `log show -g
-   usb-video` has `UVC ... camera VID:PID, N modes, streaming
-   interface 1 by isochronous transfers`. A line `the configuration
-   descriptor has N bytes: reading the first 4096` means modes past
-   4 KiB of descriptors are missing in user mode (below).
+   usb-video` has `UVC ... camera VID:PID, N modes (B bytes of
+   descriptors), streaming interface 1 by isochronous transfers`: N
+   should be what `camera` lists in kernel mode too. A UVC 1.5 camera
+   with a metadata interface adds `metadata stream on interface ...`,
+   and after a stream `metadata stream: ... blocks` (the Framework's
+   module and the MSI's webcam may have none).
 2. `camera` lists the modes; `camera -s 640x480 -f yuy2 -n stream 30`
    (drop `-n`: a real camera's frames do not carry numbers) should give
    the mode's rate with no packets lost; `camera -s 1920x1080 -f mjpg
@@ -271,12 +319,12 @@ host of its own):
   interface too, an audio device its streaming interfaces. The relay
   claims them at bind from the IAD or the class header, and the policy
   treats them as the grant's own (but for `SET_INTERFACE`).
-- **One isochronous IN and one OUT stream a device.** xHCI's
-  isochronous streams are per device (`UsbOpenIsochronousIn`/`Out`), so
-  a grant's queues are too: a function with two isochronous IN
-  endpoints at once (some UVC 1.5 cameras with a metadata endpoint, a
-  sound device recording on two interfaces) needs the controller driver
-  to keep streams per endpoint first.
+- **Isochronous streams are per endpoint, not per direction.** xHCI
+  kept one IN and one OUT stream a device; a UVC 1.5 camera's metadata
+  endpoint, or a camera with a microphone in the same grant, needs two
+  IN streams at once. xHCI, the relay's bindings and its stream queues
+  now keep one an endpoint (4 a device and a grant), and bandwidth is
+  asked for each endpoint as its setting is selected.
 - **A camera restart is replayed by the relay, not by a restart
   record.** The design kept "a camera's negotiated format" in the
   driver's restart record; the relay already knows the mode, interval
@@ -284,12 +332,12 @@ host of its own):
   When that fails the program sees `ErrorIo` on its wait and starts
   again; the design's "generation" event for camera clients is not
   needed for this.
-- **The configuration descriptor is read in one pool page.** The
-  user-mode build reads at most 4 KiB (`GET_DESCRIPTOR` through a ring
-  slot); a camera with more descriptors (some 4K webcams list over 100
-  frame descriptors) loses the formats past it in user mode, which the
-  kernel's build reads whole. A grant call that copies the whole
-  descriptor into the stream pool is the fix if a real camera needs it.
+- **The configuration descriptor comes from the grant, whole.** A
+  `GET_DESCRIPTOR` through a ring slot moves at most 4 KiB, which many
+  webcams pass (dozens of MJPEG and H.264 frame descriptors); the bus
+  driver has the whole descriptor from enumeration, so the grant gives
+  it (`ControlGrantUsbReadConfiguration`), in pieces since a control
+  call's record is at most 16 KiB.
 - **QEMU's UVC device does not exist.** The design's `crash-every`
   test "during a camera capture from QEMU's UVC device" runs against
   the relay's virtual camera instead, and the real isochronous path is
