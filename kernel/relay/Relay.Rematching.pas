@@ -1,0 +1,235 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+{
+  Matching again once the driver index is complete
+  (docs/architecture/driver-framework-user-mode-u1.md, "Devices there
+  before the index").
+
+  The user-mode drivers are registered when the driver service has
+  read their manifests, seconds after the buses were scanned: the
+  devices plugged in at boot were matched without them. When the
+  service says the index is complete (DriverServiceIndexDone), this
+  thread looks at every node:
+
+    - a node with no driver that a new driver matches is offered again
+      (the design's "the device manager then looks at unbound nodes
+      again"), its declines kept;
+    - a started node whose bound driver a new driver outranks
+      (Io.DeviceManager.NewDriverOutranking: the user-mode usbtest's
+      vendor and product over the HID driver's class) is rebound by
+      phase 3's rebind (Io.DeviceStopping): only that interface's
+      driver stops, the device stays configured;
+    - a started node bound by a dual-mode driver in the other mode than
+      the one the index settled on (the built-in default at boot, the
+      manifest or /etc/drivers/modes after it) is restarted: its
+      driver's probe binds it again in the mode chosen.
+
+  Every USB interface driver can stop (the USB group of phase 3). A
+  USB interface whose driver still could not (a late driver that set
+  no stop) has its device set up afresh instead
+  (Drivers.Xhci.UsbEnumerateDeviceAgain: taken away and enumerated
+  again, as if replugged, so its interfaces meet every driver).
+
+  A node whose driver cannot stop and that is no USB interface keeps
+  its driver (said in the log). Nothing here runs again for a node
+  once it is bound as the index says: the new driver is then among its
+  candidates.
+}
+unit Relay.Rematching;
+
+{$mode objfpc}
+
+interface
+
+procedure StartRematching;
+{ The index is complete (again): every node is looked at. }
+procedure AskForRematching;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Runtime.Text,
+  Abi.SystemCalls,
+  Kernel.Events,
+  Memory.KernelHeap,
+  Processes.Thread,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.DeviceStopping,
+  Drivers.Xhci,
+  Drivers.UsbBus,
+  Relay.Index,
+  Relay.UsbDevices,
+  Debug.Output;
+
+const
+  RematchThreadPriority = 10;
+
+var
+  RematchAsked: TEvent;
+  Started: Boolean;
+
+procedure SayNode(Node: PDeviceNode; Driver: PChar; What: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('relay');
+  DebugWrite(@Node^.Location[0]);
+  DebugWrite(': ');
+  DebugWrite(Driver);
+  DebugWriteLine(What);
+  DebugEndMessage;
+end;
+
+{ Node is bound by a dual-mode driver in the mode the index no longer
+  has for it. }
+function BoundInOtherMode(Node: PDeviceNode): Boolean;
+var
+  Indexed: PIndexedDriver;
+begin
+  Result := False;
+  if (Node^.State <> DeviceStateStarted) or (Node^.Driver = nil) or (Node^.Bus <> DeviceBusUsb) then
+    Exit;
+  Indexed := FindIndexedDriver(Node^.Driver^.Name);
+  if (Indexed = nil) or ((Indexed^.Flags and DriverIndexDualMode) = 0) then
+    Exit;
+  Result := (RelayOfNode(QWord(Node^.Id)) <> nil) <> DualModeDriverRunsInUserMode(Node^.Driver^.Name);
+end;
+
+{ Phase 3's rebind of Node to DriverName, or its restart (DriverName
+  nil). }
+function RunAction(Node: PDeviceNode; Kind: LongWord; DriverName: PChar): Boolean;
+var
+  Action: PAbiDeviceAction;
+begin
+  Result := False;
+  Action := PAbiDeviceAction(AllocateZeroedKernelMemory(SizeOf(TAbiDeviceAction)));
+  if Action = nil then
+    Exit;
+  Action^.NodeId := QWord(Node^.Id);
+  Action^.Action := Kind;
+  if DriverName <> nil then
+    CopyText(@Action^.Driver[0], DriverName, DeviceDriverNameLength);
+  Result := (RunDeviceAction(Action^, True) = ErrorNone) and (Action^.Done <> 0);
+  FreeKernelMemory(Action);
+end;
+
+{ Node's USB device set up afresh; False if Node is no USB node. }
+function EnumerateAgain(Node: PDeviceNode): Boolean;
+var
+  Device: PUsbDevice;
+begin
+  Result := False;
+  if Node^.Bus <> DeviceBusUsb then
+    Exit;
+  Device := UsbDeviceOfNode(Node);
+  if Device = nil then
+    Exit;
+  UsbEnumerateDeviceAgain(Device);
+  Result := True;
+end;
+
+procedure LookAtStartedNode(Node: PDeviceNode);
+var
+  Better: PDriverDescription;
+begin
+  Better := NewDriverOutranking(Node);
+  if Better <> nil then
+  begin
+    if NodeCanStop(Node) then
+    begin
+      SayNode(Node, Better^.Name, ' outranks its driver: rebound');
+      if not RunAction(Node, DeviceActionRebind, Better^.Name) then
+        SayNode(Node, Better^.Name, ' could not take it (see its status)');
+    end
+    else if EnumerateAgain(Node) then
+      SayNode(Node, Better^.Name, ' outranks its driver, which cannot stop: its USB device is set up again')
+    else
+      SayNode(Node, Better^.Name, ' outranks its driver, which cannot stop: it keeps its driver');
+    Exit;
+  end;
+  if not BoundInOtherMode(Node) then
+    Exit;
+  if NodeCanStop(Node) then
+  begin
+    SayNode(Node, Node^.Driver^.Name, ' runs in the other mode now: restarted');
+    if not RunAction(Node, DeviceActionRestart, nil) then
+      SayNode(Node, Node^.Driver^.Name, ' did not start again (see its status)');
+  end
+  else if EnumerateAgain(Node) then
+    SayNode(Node, Node^.Driver^.Name, ' runs in the other mode now: its USB device is set up again');
+end;
+
+procedure RematchAll;
+var
+  Ids: PQWord;
+  Count: LongInt;
+  Index: LongInt;
+  Node: PDeviceNode;
+  Offered: Boolean;
+begin
+  Ids := AllocateKernelMemory(SizeOf(QWord) * MaximumDeviceNodes);
+  if Ids = nil then
+    Exit;
+  LockDeviceTree;
+  Count := DeviceNodeCount;
+  if Count > MaximumDeviceNodes then
+    Count := MaximumDeviceNodes;
+  for Index := 0 to Count - 1 do
+    Ids[Index] := QWord(DeviceNodeAt(Index)^.Id);
+  UnlockDeviceTree;
+  Offered := False;
+  for Index := 0 to Count - 1 do
+  begin
+    Node := FindDeviceNode(Ids[Index]);
+    if Node = nil then
+      Continue;
+    if Node^.State = DeviceStateNoDriver then
+    begin
+      if OfferNodeToNewDrivers(Node) then
+        Offered := True;
+    end
+    else if Node^.State = DeviceStateStarted then
+      LookAtStartedNode(Node);
+  end;
+  FreeKernelMemory(Ids);
+  if Offered then
+    BindDevices;
+end;
+
+procedure RematchThreadMain(Context: Pointer);
+begin
+  repeat
+    WaitForEvent(RematchAsked);
+    RematchAll;
+  until False;
+end;
+
+procedure StartRematching;
+begin
+  InitializeEvent(RematchAsked, EventKindSynchronization, False);
+  Started := CreateSystemThread(@RematchThreadMain, nil, RematchThreadPriority, 'DriverRematch', False) <> nil;
+end;
+
+procedure AskForRematching;
+begin
+  if Started then
+    SignalEvent(RematchAsked);
+end;
+
+end.

@@ -168,6 +168,26 @@ begin
   FreeKernelMemory(Context);
 end;
 
+{ The driver stops (docs/architecture/stop-and-start.md): as an unplug,
+  the record kept for the removal; a pad in user mode is its relay's
+  (Relay.UsbDevices). The game controller's place goes: the next start
+  registers it again. }
+function StopUsbGamepad(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+begin
+  if IsUsbRelayBinding(Context) then
+    Exit(UsbRelayStop(Usb, UsbInterface, Context, Reason));
+  StopGamepadHost(@PUsbGamepad(Context)^.Host);
+  UnregisterGamepadHost(@PUsbGamepad(Context)^.Host);
+  Result := True;
+end;
+
+procedure FreeUsbGamepad(Usb: PUsbDevice; Context: Pointer);
+begin
+  if not IsUsbRelayBinding(Context) then
+    FreeKernelMemory(Context);
+end;
+
 procedure ResumeUsbGamepad(Usb: PUsbDevice; Context: Pointer);
 begin
   RestartGamepadHost(@PUsbGamepad(Context)^.Host);
@@ -286,6 +306,7 @@ begin
   WriteTaken(Usb, UsbInterface^.Number, Device, Pad^.OutAddress <> 0);
   UsbAddResumeHandler(Usb, @ResumeUsbGamepad, Pad);
   UsbAddRemovalHandler(Usb, @RemoveUsbGamepad, Pad);
+  UsbSetInterfaceContext(Usb, Pad);
   if not UsbStartInterruptIn(Usb, InEndpoint.Address, InEndpoint.MaximumPacket, InEndpoint.Interval, @HandleReport,
        Pad) then
     DebugWriteLine('[usb] a game controller''s interrupt IN endpoint could not be started');
@@ -349,10 +370,12 @@ begin
   end;
   VendorMatches[Count] := EndOfMatches;
   RegisterUsbInterfaceDriver(VendorDriver, VendorDriverName, @VendorMatches[0], @ProbeUsbGamepad);
+  SetUsbInterfaceDriverStop(VendorDriver, @StopUsbGamepad, @FreeUsbGamepad);
   RegisterDualModeDriver(VendorDriverName, DriverClassGamepad, True);
   GamepadMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
   GamepadMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(GamepadDriver, 'gamepad', @GamepadMatches[0], @ProbeUsbGamepad);
+  SetUsbInterfaceDriverStop(GamepadDriver, @StopUsbGamepad, @FreeUsbGamepad);
 end;
 
 end.

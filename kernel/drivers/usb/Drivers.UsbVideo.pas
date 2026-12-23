@@ -156,6 +156,22 @@ begin
   SetKernelMemoryOwner(Camera, LedgerOwnerKernel);
 end;
 
+{ The driver stops (docs/architecture/stop-and-start.md): as an unplug
+  (the camera leaves /dev, a program streaming from it gets its error;
+  the next start makes the camera again). The streaming interface's
+  endpoint was closed already (Drivers.UsbInterfaces). }
+function StopCamera(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+begin
+  CameraRemoved(Device, Context);
+  Result := True;
+end;
+
+{ The record was handed to the kernel at the stop. }
+procedure ForgetCamera(Device: PUsbDevice; Context: Pointer);
+begin
+end;
+
 procedure CameraResumed(Device: PUsbDevice; Context: Pointer);
 var
   Camera: PUsbVideo;
@@ -335,6 +351,7 @@ begin
   Camera^.Camera.Context := Camera;
   UsbAddRemovalHandler(Device, @CameraRemoved, Camera);
   UsbAddResumeHandler(Device, @CameraResumed, Camera);
+  UsbSetInterfaceContext(Device, Camera);
   { Taken even if the device file could not be made: the interfaces
     are the driver's, and the log says why there is no camera. }
   if not RegisterCamera(@Camera^.Camera) then
@@ -355,6 +372,7 @@ begin
   VideoMatches[0] := UsbInterfaceClassMatch(UvcClassVideo, UvcSubclassControl, MatchAny, nil);
   VideoMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(VideoDriver, 'video', @VideoMatches[0], @ProbeUsbVideo);
+  SetUsbInterfaceDriverStop(VideoDriver, @StopCamera, @ForgetCamera);
 end;
 
 end.

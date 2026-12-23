@@ -365,7 +365,7 @@ begin
      (Index >= Device^.Resources.InterruptCount) then
     Exit;
   Number := Device^.Resources.Interrupts[Index].Number;
-  if Number >= Rp1InterruptCount then
+  if (Number >= Rp1InterruptCount) or (Number >= Interrupts^.TableEntries) then
     Exit;
   Source := @Interrupts^.Sources[Number];
   if not Source^.Connected or (Pointer(Source^.Handler) <> Pointer(Handler)) or (Source^.Context <> Context) then

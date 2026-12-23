@@ -135,8 +135,9 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    describing neither a keyboard nor a pointer.) Devices come and go
    while the system
    runs: a port whose connection changes raises a port status change
-   event, which wakes the `UsbPorts` thread (`RunUsbPortWatcher`; it also
-   looks at every port once a second, for polled controllers). A port
+   event, which wakes its controller's `UsbPorts` thread (`RunPortWatcher`,
+   one per controller; it also looks at every port once a second, for
+   polled controllers). A port
    that lost its connection has its device taken away: marked gone (its
    transfers fail, the one being waited for at once), its slot disabled,
    its class drivers told and its nodes removed (its interfaces' first).

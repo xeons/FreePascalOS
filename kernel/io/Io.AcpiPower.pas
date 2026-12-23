@@ -151,6 +151,11 @@ var
     drivers' hooks for the thread. }
   BoundDevicesChanged: Boolean = False;
   ProcessorsChanged: Boolean = False;
+  { Each change noted and the last one the thread followed: the hook
+    waits for its own (a stop and the start after it must not be
+    followed as one, which would see nothing change). }
+  ChangesNoted: LongWord = 0;
+  ChangesFollowed: LongWord = 0;
   ThreadStarted: Boolean = False;
 
 function ReadAcpiZone(Zone: PThermalZone; out MilliCelsius: LongInt): Boolean;
@@ -617,12 +622,14 @@ var
   PreviousLevel: TPriorityLevel;
   Devices: Boolean;
   Processors: Boolean;
+  Noted: LongWord;
 begin
   PreviousLevel := AcquireSpinLock(PendingLock);
   Devices := BoundDevicesChanged;
   Processors := ProcessorsChanged;
   BoundDevicesChanged := False;
   ProcessorsChanged := False;
+  Noted := ChangesNoted;
   ReleaseSpinLock(PendingLock, PreviousLevel);
   if Devices then
   begin
@@ -631,6 +638,33 @@ begin
   end;
   if Processors then
     TellProcessors;
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  ChangesFollowed := Noted;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+end;
+
+{ Until the thread followed change Noted (or a while passed). }
+procedure WaitUntilFollowed(Noted: LongWord);
+const
+  FollowMilliseconds = 3000;
+var
+  Deadline: QWord;
+  PreviousLevel: TPriorityLevel;
+  Followed: LongWord;
+begin
+  if not ThreadStarted then
+    Exit;
+  Deadline := UptimeMilliseconds + FollowMilliseconds;
+  repeat
+    PreviousLevel := AcquireSpinLock(PendingLock);
+    Followed := ChangesFollowed;
+    ReleaseSpinLock(PendingLock, PreviousLevel);
+    {$push}{$Q-}{$R-} { the counts wrap; their difference does not }
+    if LongInt(Followed - Noted) >= 0 then
+      Exit;
+    {$pop}
+    SleepMilliseconds(10);
+  until UptimeMilliseconds >= Deadline;
 end;
 
 { The battery and thermal drivers' hook (Io.AcpiCoreDrivers): their list
@@ -638,23 +672,35 @@ end;
 procedure NoteBoundDevicesChanged;
 var
   PreviousLevel: TPriorityLevel;
+  Noted: LongWord;
 begin
   PreviousLevel := AcquireSpinLock(PendingLock);
   BoundDevicesChanged := True;
+  {$push}{$Q-}{$R-} { a count that wraps }
+  Inc(ChangesNoted);
+  {$pop}
+  Noted := ChangesNoted;
   ReleaseSpinLock(PendingLock, PreviousLevel);
   if ThreadStarted then
     SignalEvent(WorkArrived);
+  WaitUntilFollowed(Noted);
 end;
 
 procedure NoteProcessorsChanged;
 var
   PreviousLevel: TPriorityLevel;
+  Noted: LongWord;
 begin
   PreviousLevel := AcquireSpinLock(PendingLock);
   ProcessorsChanged := True;
+  {$push}{$Q-}{$R-} { a count that wraps }
+  Inc(ChangesNoted);
+  {$pop}
+  Noted := ChangesNoted;
   ReleaseSpinLock(PendingLock, PreviousLevel);
   if ThreadStarted then
     SignalEvent(WorkArrived);
+  WaitUntilFollowed(Noted);
 end;
 
 procedure DoPendingWork;

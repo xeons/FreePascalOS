@@ -534,9 +534,8 @@ begin
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the cache writer', 0, 0, 0, 0);
   if CreateSystemThread(@RunMemoryPressureWatcher, nil, MemoryPressureThreadPriority, 'MemoryPressure', False) = nil then
     KernelPanicWithCode(PanicInitializationFailed, 'could not create the memory pressure thread', 0, 0, 0, 0);
-  if (XhciControllerCount > 0) and
-     (CreateSystemThread(@RunUsbPortWatcher, nil, PhaseOneThreadPriority, 'UsbPorts', False) = nil) then
-    KernelPanicWithCode(PanicInitializationFailed, 'could not create the USB port watcher', 0, 0, 0, 0);
+  { A thread per xHCI controller (each ends with its driver's stop). }
+  StartUsbPortWatchers;
   StartAudioThreads;
   StartTerminalSignalHandler;
   StartHangWatch;

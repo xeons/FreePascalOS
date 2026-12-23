@@ -191,6 +191,11 @@ const
   DeviceStatusWaitingSupplierDisabled = $0205;
   { DEVICE-WAITING/SUPPLIER-REMOVED }
   DeviceStatusWaitingSupplierRemoved = $0206;
+  { DEVICE-WAITING/BUS-DEVICE: its bus took its device away to set it up
+    again (a USB controller or hub stopped and started): the node is
+    kept for the device found again in its place, and removed if none
+    is. }
+  DeviceStatusWaitingBusDevice = $0207;
   { DEVICE-START-FAILED/DRIVER-ERROR: the driver said why in StatusText. }
   DeviceStatusStartFailedDriver = $0501;
   { DEVICE-START-FAILED/NO-RESOURCES: the bus could not give it what it

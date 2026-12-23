@@ -83,8 +83,11 @@ Matching follows the design's "Matching and ranking": every driver
 whose table has an entry that applies is a candidate with that
 entry's rank (subsystem 5, vendor and device 4, compatible 3, class
 2, generic fallback 1; the user's choice 6, not settable yet), and
-the best that is not disabled is chosen: rank, then the probe score,
-then registration order. `StartDevice` answers:
+the best that is not disabled is chosen: rank, then the number of
+conditions the rule sets (more win at the same rank:
+`MatchConditionCount`, each identifier field named, a class under its
+mask one a byte, a driver index entry's property condition one more),
+then the probe score, then registration order. `StartDevice` answers:
 
 - **Ok**: the node is started; its driver's bound count goes up.
 - **Declined**: not a device this driver drives after all (a model it
@@ -276,8 +279,16 @@ under the port lock, so `Drivers.UsbReport` (hardware data kinds 16
 and 17) reads an interface's driver from its node while the device is
 there. A device reset in place (`UsbResetDevice`) or set up again
 after waking keeps its nodes. A device that comes back is new nodes.
-USB audio has no removal handler (its output stays registered after an
-unplug, as before); stop and remove are phase 3's.
+
+**Stop** (phase 3, [stop-and-start.md](stop-and-start.md), "USB"):
+an interface driver stops alone, its interface's endpoints closed
+(`UsbDisableInterface`) with the device still configured. A
+controller's or hub's stop takes its devices away keeping their nodes,
+detached (`DetachUsbNodes`: no bus device, waiting with
+`DEVICE-WAITING/BUS-DEVICE`); the start's enumeration gives a detached
+node back to the device found at its place with its vendor and product
+(`CreateUsbNodes`), and removes those left after the first full pass
+(`RemoveDetachedUsbNodes`).
 
 The `[devices]` list in the log has the USB nodes after the PCI ones.
 
@@ -458,7 +469,8 @@ compatible strings (`DeviceTreeCompatibleMatch`, rank 3); an entry's
 score is the position of the string in the node's list (the first
 best: `INT_MAX/2 - 4 * index`, `__of_device_is_compatible`), strings
 compare without case; within a table the best score wins, the first
-entry among equals; between drivers rank decides, then the score (a
+entry among equals; between drivers rank decides, then the conditions
+(a compatible rule has one), then the score (a
 driver matching a node's first string beats one matching its third),
 then the probe score and registration order.
 

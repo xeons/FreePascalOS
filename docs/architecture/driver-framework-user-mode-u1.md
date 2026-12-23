@@ -11,7 +11,7 @@ where building it changed the design.
 | Stage | State | Where |
 |---|---|---|
 | U0 | built | [U0 as built](driver-framework-user-mode-u0.md) |
-| **U1** | built: host test and QEMU test pass; real QMK keyboard and real pads untested; input latency over budget in QEMU (below) | `kernel/relay` (`Relay.UsbDevices`, `Relay.BusRing`, `Relay.UsbPolicy`, `Relay.Classes`, `Relay.LightClass`, `Relay.GamepadClass`, `Relay.Index`, `Relay.Latency`, `Relay.VirtualUsb`), `kernel/io/Io.EventLatency.pas`, `userland/lib/driver` (`Driver.UsbBus`, `Driver.GrantUsbBus`, `Driver.UsbClass`, `Driver.UsbReplay`, `Driver.Manifest`), `userland/lib/drivers/{qmk-backlight,gamepad-vendor,usbtest}` |
+| **U1** | built: host test and QEMU test pass; real QMK keyboard and real pads untested; input latency within the 200 us budget at the median in QEMU, not at the 99th percentile (below) | `kernel/relay` (`Relay.UsbDevices`, `Relay.BusRing`, `Relay.UsbPolicy`, `Relay.Classes`, `Relay.LightClass`, `Relay.GamepadClass`, `Relay.Index`, `Relay.Rematching`, `Relay.Latency`, `Relay.VirtualUsb`), `kernel/io/Io.EventLatency.pas`, `userland/lib/driver` (`Driver.UsbBus`, `Driver.GrantUsbBus`, `Driver.UsbClass`, `Driver.UsbReplay`, `Driver.Manifest`), `userland/lib/drivers/{qmk-backlight,gamepad-vendor,usbtest}` |
 | U2 to U6 | not started | |
 
 ## What exists
@@ -85,7 +85,32 @@ where building it changed the design.
   (`RegisterLateUsbInterfaceDriver`, `Io.DeviceManager`'s
   `RegisterLateDeviceDriver`), matched and ranked as built-in ones are,
   whose probe binds the interface to a relay. Test drivers
-  (`test = true`) are taken only with `driver.test=usb`.
+  (`test = true`) are taken only with `driver.test=usb`. A rule with
+  more conditions outranks one with fewer at the same rank
+  (`MatchConditionCount` in `Io.DeviceMatching`: each identifier field
+  named, a class under its mask a condition a byte, an index entry's
+  property condition one more), before the device tree score, probe
+  score and registration order.
+- **Devices there before the index** (`Relay.Rematching`): when the
+  driver service says the index is complete, a thread looks at every
+  node. One without a driver that a driver new to it matches (a driver
+  not among its candidates: registered after they were found) is
+  offered again, its declines kept (`OfferNodeToNewDrivers`). A started
+  one whose driver a new driver outranks (`NewDriverOutranking`: rank,
+  then conditions, then device tree score) is rebound through phase
+  3's rebind (`RunDeviceAction`, `DeviceActionRebind`): every USB
+  interface driver can stop, so only that interface's driver stops and
+  the device stays configured. A started node bound by a dual-mode
+  driver in the other mode than the index settled on (the kernel's
+  build at boot while `/etc/drivers/modes` says user, or a relay while
+  it says kernel) is restarted (`DeviceActionRestart`): its probe binds
+  it again in the mode chosen. Only a USB interface whose driver still
+  cannot stop (a late driver that set no stop) has its USB device set
+  up afresh (`UsbEnumerateDeviceAgain` in `Drivers.Xhci`: the port
+  watcher takes it away and enumerates it again, as a replug), so its
+  interfaces meet every driver. A node
+  bound as the index says is left alone: the new driver is among its
+  candidates from its new enumeration on, so nothing is set up twice.
 - **Dual mode**: `qmk-backlight` and `gamepad-vendor` are built into
   the kernel and installed as packages. The kernel's build matches the
   device as before; when the driver runs in user mode
@@ -96,8 +121,11 @@ where building it changed the design.
   mode NAME user|kernel` at run time (kept in `/etc/drivers/modes`,
   which the driver service applies when it registers the package at the
   next boot); the manifest's first `mode`; the built-in default (user
-  for both). A mode change applies to devices bound after it (plugged
-  in again, or the next boot); a bound device keeps its driver. A
+  for both). A mode change at run time applies to devices bound after
+  it (plugged in again, or the next boot); a bound device keeps its
+  driver. At boot the built-in default decides until the index is
+  complete; a device the index then wants in the other mode is set up
+  again in that mode (above). A
   device of a dual-mode driver in user mode whose package is not
   installed waits for it (`RelayStateWaitingForDriver`); there is no
   fall back to the kernel's build.
@@ -162,7 +190,7 @@ where building it changed the design.
   Device Manager's Driver page say where a node's driver runs (kernel
   or user mode), and for user mode the relay's state, the host process
   and its restarts (`TAbiDeviceBinding`'s new fields).
-- **Interrupt to event latency** (`Io.EventLatency`): up to 8 named
+- **Interrupt to event latency** (`Io.EventLatency`): up to 16 named
   paths, the last 1024 samples each, percentiles on request
   (`ControlRelayLatency`, `drivers latency`). Kernel mode: `usb-keyboard`
   (the HID boot keyboard's report handler to the key event) and
@@ -170,6 +198,13 @@ where building it changed the design.
   mode: a path per driver (`usbtest`, `gamepad-vendor`, `qmk-backlight`)
   from the report handler (the completion's `Offset`) to the class
   read completed (`usbtest`) or `UpdateGamepad` (`gamepad-vendor`).
+  And where the time goes, three stage paths per driver: `NAME/wake`
+  (the report to the host's wait returning, `Driver.Stream`'s
+  `NoteHostWake`), `NAME/driver` (to the driver completing the read
+  that carries the report) and `NAME/relay` (to the relay taking that
+  completion). The host puts its two stamps in the completion's `Code`
+  (microseconds after the report, low and high 32 bits), the relay
+  records them as it accepts the completion.
 
 ## Tests and measurements
 
@@ -186,15 +221,20 @@ where building it changed the design.
   cancelled, unplugged), and each driver replayed on its recorded
   capture (`tools/UsbDriverReplayTest/captures`). `make
   gamepad-report-test` and `make driver-ring-test` pass unchanged.
-- `make usb-user-mode-driver-test` (QEMU, 43 checks): see the
-  script's header. Among them: usbtest restarted 4 times by
+- `make usb-user-mode-driver-test` (QEMU, 54 checks, three boots):
+  see the script's header. The second boot has QEMU's keyboard and the
+  virtual QMK keyboard and pad there at boot: the HID driver takes the
+  keyboard, the index completes, usbtest outranks the HID driver, the
+  keyboard's interface is rebound (the device not set up again) and
+  usbtest's reads complete with its keys; nothing else is rebound,
+  restarted or set up again. Among them: usbtest restarted 4 times by
   `crash-every=2` while 12 reads completed, a read waiting at the
   unplug failed `ErrorNoDevice` and the ledger found nothing left;
   `qmk-backlight` and `gamepad-vendor` each restarted 5 times, the
   light then took 70 %, the pad kept its slot.
 
 Interrupt to event latency, QEMU under KVM (4 virtual processors, the
-development machine), `drivers latency`:
+development machine), `drivers latency`. As first built:
 
 | Path | Mode | Events | Median | 99 % | Max |
 |---|---|---|---|---|---|
@@ -202,18 +242,57 @@ development machine), `drivers latency`:
 | `usbtest` (QEMU usb-kbd, report handler to the read completed) | user | 14 | 418 us | 511 us | 511 us |
 | `gamepad-vendor` (virtual Xbox 360 pad, report to `UpdateGamepad`) | user | 2713 | 317 us | 661 us | 921 us |
 
-User mode adds about 300 to 400 us in QEMU: the completion put in the
-bus ring, the host woken from its wait, the driver, a class event
-completed into the request ring, the relay's completion routine. That
-is **over** the design's 200 us budget for input devices; U0's echo
-round trip (about 30 us median, no device) says the extra is mostly
-the two wake-ups (host, then the relay's worker for the class call)
-under KVM's idle exits, not the copying. To measure on the laptops:
+The stages (medians, microseconds after the report) showed where it
+went:
+
+| Driver | Host woke | Driver completed | Relay took it | Class called |
+|---|---|---|---|---|
+| `gamepad-vendor` | 100 | 153 | 314 | 323 |
+| `usbtest` | 233 | 298 | 425 | 426 |
+
+Two thread wake-ups, each 100 to 230 us under KVM (an idle virtual
+processor halted, its wake an inter-processor interrupt and the
+host's scheduler): the host's, then the relay worker's after the host
+set the completion event. The driver's own work was 50 to 65 us; the
+class call under 10. Two changes:
+
+- **The relay takes the host's completions in the host's call**
+  (`Relay.Requests`' `TakeCompletionsInHostCalls`): an event object
+  can carry a set routine (`Objects.Events`), run by `PerformSetEvent`
+  in the setting thread before the event is set; the relay's
+  completion event runs `TakeCompletions`, so the class call happens
+  in the host's own `SetEvent` and the worker wakes afterwards for its
+  housekeeping. Every ring access is under the relay's lock with the
+  stream ready, so the two takers can't collide and a call after the
+  stream ended takes nothing; `ReleaseRingSection` takes the routine
+  away.
+- **A woken thread goes to the idle processor that wakes it**
+  (`Kernel.PlacementPolicy`, `IsAwakeWaker`): a device's interrupt or
+  deferred call that came on an idle processor's idle thread places
+  the thread it readies there, awake, over the thread's last processor
+  (halted: an inter-processor interrupt and an idle exit away), unless
+  the thread wants another kind of core. On real hardware the same
+  saves a deep C-state's exit.
+
+The spin before sleeping was not needed and not built: reports come
+every 8 to 20 ms, far past any spin worth its power. After the two:
+
+| Path | Mode | Boot | Events | Median | 99 % | Max |
+|---|---|---|---|---|---|---|
+| `usb-keyboard` | kernel | third | 80 | 5 us | 16 us | 16 us |
+| `gamepad-vendor` | user | first (crashes injected, a keyboard hot-plugged) | 2722 | 49 us | 333 us | 632 us |
+| `gamepad-vendor` | user | second (devices at boot) | 321 | 37 us | 132 us | 225 us |
+| `usbtest` | user | first (most of its reads while it crashes every 2 s) | 14 | 198 us | 516 us | 516 us |
+| `usbtest` | user | second | 3 | 62 us | 73 us | 73 us |
+
+with the stages (second boot, medians): `gamepad-vendor` woke 17,
+completed 31, taken 35, class 37 us; `usbtest` 37, 48, 60, 62 us. The
+user-mode paths are within the design's 200 us budget at the median;
+the 99th percentile is still over it in the busy first boot (the
+host's wake when the waking processor is busy, a restarting
+instance), within it in the second. To measure on the laptops:
 `drivers latency clear`, use the device a minute, `drivers latency`;
-then `drivers mode NAME kernel`, plug it in again, repeat. Before the
-"later" drivers of U6 move, the wake path needs a look (spinning a
-little before sleeping in the host, completing class events from the
-host's thread without the worker).
+then `drivers mode NAME kernel`, plug it in again, repeat.
 - `make user-mode-driver-test`, `make usb-nodes-qemu-test`, `make
   usb-ledger-qemu-test` pass.
 
@@ -277,13 +356,27 @@ DualShock 4, DualSense):
   service reads the manifests at each start and registers them (no
   stored index file); built-in dual-mode drivers register themselves.
   The mode kept by `drivers mode` is the service's file.
-- **Drivers registered late don't see nodes already there.** A
-  user-mode-only driver's description is registered when its manifest
-  arrives; nodes bound before (to a kernel driver) or left without a
-  driver are not offered to it again until they are plugged in again.
-  The rank rule "more conditions outrank fewer" is not implemented:
-  ranks are the main note's (vendor and product, class).
-- **A mode switch waits for the next bind**, and a user-mode device
+- **Devices there before the index are matched again, not held.** The
+  design keeps a stored index so the kernel knows the user-mode drivers
+  at boot, and has nodes that want one wait. There is no stored index
+  (the service registers the manifests each boot, seconds after the
+  buses were scanned), and holding back the nodes a dual-mode driver
+  matches would hold the very keyboard its kernel build declines: the
+  `qmk-backlight` rule matches every HID interface of vendor 32AC (the
+  probe tells the raw HID interface apart), so the Framework 16's
+  keyboard interface would wait for the driver service, which may be
+  behind an encrypted volume's password typed on it. So binding goes
+  ahead at boot with what is known (a dual-mode driver's relay waits
+  for its package, "waiting for its driver"), and when the index is
+  complete the device manager matches again (`Relay.Rematching`):
+  unbound nodes are offered again, outranked bindings are rebound by
+  phase 3 where the driver can stop and set up afresh where it can't
+  (USB), and dual-mode bindings in the wrong mode are set up afresh.
+  The fallback to the kernel's build after a timeout
+  (`Drivers/FallBackToKernel`) is not built: a missing package stays
+  visible as a relay waiting for its driver.
+- **A mode switch at run time waits for the next bind** (at boot the
+  index's mode is applied once it is complete: above), and a user-mode device
   without its package waits instead of falling back to the kernel's
   build, so a missing package is visible.
 - **HID grants** (a top-level collection of a HID device) are not

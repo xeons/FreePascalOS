@@ -26,8 +26,13 @@ through the devices command, checking that
   ("nothing left after its driver's removal" in the log);
 - its users go on: a network card pings its gateway (each card on a
   QEMU user network of its own), a disk reads on (a second disk, never
-  the system's), sound plays on, USB keyboard and disk are there again
-  after their controller's restart;
+  the system's), sound plays on;
+- USB: single interfaces (usb-storage, HID, audio) restart and rebind
+  without their device being set up again, a hub's restart brings the
+  device behind it back, and the xHCI controller restarts, rebinds,
+  unbinds, binds and cycles 5 times while the USB keyboard types, the
+  USB disk reads and USB audio plays: the disk keeps its name, the
+  keyboard types, every node comes back;
 - unbound, a card's interface has no link and a disk's reads fail;
   bound again, they work;
 - the system volume's disk (AHCI) is refused without --force;
@@ -115,9 +120,12 @@ if 'audio' in parts:
     machine += ['-audiodev', 'none,id=snd', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd',
                 '-device', 'AC97,audiodev=snd']
 if 'usb' in parts:
-    machine += ['-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0,id=usbkbd',
+    machine += ['-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0,port=1,id=usbkbd',
                 '-drive', 'if=none,id=stick,format=raw,file=' + os.path.join(work, 'stick.img'),
-                '-device', 'usb-storage,bus=xhci.0,drive=stick']
+                '-device', 'usb-storage,bus=xhci.0,port=2,drive=stick',
+                '-audiodev', 'none,id=usbsnd', '-device', 'usb-audio,bus=xhci.0,port=3,audiodev=usbsnd',
+                # A hub with a mouse behind it.
+                '-device', 'usb-hub,bus=xhci.0,port=4,id=usbhub', '-device', 'usb-mouse,bus=xhci.0,port=4.1']
 
 if 'acpi' in parts:
     subprocess.run(['python3', '-I', os.path.join(root, 'tools/AcpiPowerTest/make-table.py'),
@@ -395,10 +403,111 @@ if shell and 'audio' in parts:
         text, ok = run('ls /dev/audio0 /dev/audioin', 20)
         check(driver + ': its device files are there', ok)
 
+def usb_nodes():
+    """The USB nodes with a driver: {name: driver}, from devices tree."""
+    text, ok = run('devices tree', 60)
+    return dict((name, driver) for name, driver in re.findall(r'\[(usb/[^\]]+)\] #\d+\s+driver (\S+)', text))
+
+
+def usb_node_of(nodes, driver):
+    for name, bound in sorted(nodes.items()):
+        if bound == driver:
+            return name
+    return None
+
+
+def set_up_again(start):
+    """A USB device was set up (enumerated) since start."""
+    return re.search(rb'\[usb\] Port [\d.-]+: device [0-9a-f]{4}:[0-9a-f]{4}, ', received[start:]) is not None
+
+
+def all_started(nodes):
+    return all(started(name) for name in nodes)
+
+
 if shell and 'usb' in parts:
-    # Not converted yet: refused with its reason.
-    text, ok = run('devices restart 1b36:000d --yes', 60)
-    check('xhci: refused with its reason', not ok and 'cannot stop yet' in text)
+    xhci = '1b36:000d'
+    collect(3)
+    nodes = usb_nodes()
+    keyboard_node = usb_node_of(nodes, 'hid')
+    storage_node = usb_node_of(nodes, 'usb-storage')
+    audio_node = usb_node_of(nodes, 'audio')
+    hub_node = usb_node_of(nodes, 'hub')
+    check('usb: the keyboard, disk, audio and hub interfaces are bound (%s)' % ', '.join(sorted(nodes)),
+          None not in (keyboard_node, storage_node, audio_node, hub_node))
+    stick = find_disk('stick')
+    check('usb: the stick is a disk', stick is not None)
+    check('usb keyboard: types before', keyboard_types('usbkbd-before'))
+    # Single interfaces: their drivers stop, the device stays set up.
+    for what, node in (('usb-storage', storage_node), ('usb keyboard', keyboard_node), ('usb audio', audio_node)):
+        if node is None:
+            continue
+        if what == 'usb-storage' and stick is not None:
+            type_line('dd if=/dev/%s of=/dev/null bs=4096 count=8192 > /tmp/dd-usb.log 2>&1 &' % stick)
+            collect(0.5)
+        if what == 'usb audio':
+            type_line('head -c 400000 /dev/zero > /dev/audio &')
+            collect(0.5)
+        for command in ('restart', 'rebind'):
+            start = len(received)
+            action(command, node, what)
+            removal_check('%s %s' % (what, command), start)
+            check('%s: started again after the %s' % (what, command), started(node))
+            check('%s: its device not set up again by the %s' % (what, command), not set_up_again(start))
+            if what == 'usb-storage' and stick is not None:
+                check('usb-storage: %s reads after the %s' % (stick, command), reads(stick))
+            if what == 'usb keyboard':
+                check('usb keyboard: types after the ' + command, keyboard_types('usbkbd-' + command))
+    if hub_node is not None:
+        behind = [name for name in nodes if name.startswith(hub_node.rsplit(':', 1)[0] + '.')]
+        start = len(received)
+        action('restart', hub_node, 'usb hub')
+        removal_check('usb hub restart', start)
+        check('usb hub: started again', started(hub_node))
+        collect(3)
+        check('usb hub: the device behind it is back (%s)' % ', '.join(behind),
+              set(behind) <= set(usb_nodes()) and all_started(behind))
+    # The controller, with the keyboard, disk and audio in use.
+    for command in ('restart', 'rebind'):
+        if stick is not None:
+            type_line('dd if=/dev/%s of=/dev/null bs=4096 count=8192 > /tmp/dd-usb.log 2>&1 &' % stick)
+        type_line('head -c 400000 /dev/zero > /dev/audio &')
+        collect(0.5)
+        start = len(received)
+        action(command, xhci, 'xhci')
+        removal_check('xhci ' + command, start)
+        check('xhci: started again after the ' + command, started(xhci))
+        collect(3)
+        again = usb_nodes()
+        check('xhci: every USB node back after the %s' % command, set(nodes) <= set(again) and all_started(nodes))
+        if stick is not None:
+            check('xhci: the stick keeps its name and reads after the ' + command, reads(stick))
+        check('xhci: the usb keyboard types after the ' + command, keyboard_types('xhci-' + command))
+    start = len(received)
+    action('unbind', xhci, 'xhci')
+    removal_check('xhci unbind', start)
+    text, ok = run('devices show ' + xhci)
+    check('xhci: unbound', 'unbound' in text.lower())
+    if stick is not None:
+        check('xhci: the stick fails while unbound', not reads(stick))
+    action('bind', xhci, 'xhci')
+    check('xhci: started after the bind', started(xhci))
+    collect(3)
+    if stick is not None:
+        check('xhci: the stick reads after the bind', reads(stick))
+    check('xhci: the usb keyboard types after the bind', keyboard_types('xhci-bind'))
+    if stick is not None:
+        type_line('dd if=/dev/%s of=/dev/null bs=4096 count=40000 > /tmp/cycle-usb.log 2>&1 &' % stick)
+        collect(0.5)
+    start = len(received)
+    text, ok = run('devices cycle %s 5 --yes' % xhci, 400)
+    check('xhci: five cycles under load', ok and 'done, 5 cycles, 0 leaks' in text)
+    removal_check('xhci cycles', start)
+    collect(3)
+    if stick is not None:
+        check('xhci: the stick reads after the cycles', reads(stick))
+    check('xhci: the usb keyboard types after the cycles', keyboard_types('xhci-cycles'))
+    check('xhci: every USB node back after the cycles', set(nodes) <= set(usb_nodes()))
 
 if shell and 'refuse' in parts:
     # The system volume's disk is on the AHCI controller.

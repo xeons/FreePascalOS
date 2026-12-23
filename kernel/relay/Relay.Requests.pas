@@ -72,6 +72,12 @@ function SendRelayRequest(Relay: PRelay; var Request: TIoRequest): LongInt;
   room, sends cancels owed, takes completions. }
 procedure SubmitWaitingRequests(Relay: PRelay);
 procedure TakeCompletions(Relay: PRelay);
+{ The host's completions are taken in its own call when it sets the
+  completion event (Objects.Events' set routine), not on the worker
+  after it wakes: a device's event reaches its class framework one
+  thread wake sooner. Made after CreateRingSection; ReleaseRingSection
+  takes it away. }
+procedure TakeCompletionsInHostCalls(Relay: PRelay);
 { Requests past their deadline or their cancel's grace: completed by
   the relay. True if one missed its deadline (a hang). }
 function ExpireRequests(Relay: PRelay; Now: QWord): Boolean;
@@ -100,7 +106,9 @@ uses
   Processes.Thread,
   Relay.Rings,
   Relay.Latency,
-  Relay.Trace;
+  Relay.Trace,
+  Kernel.LedgerOwners,
+  Objects.Events;
 
 const
   SlotBits = 6;
@@ -616,8 +624,12 @@ begin
     report came (the bus completion's stamp): the hop through user mode
     is measured. }
   if (Request <> nil) and (Entry.Offset <> 0) and (Entry.Status = ErrorNone) and
-     (Relay^.BusKind = DriverBusUsbInterface) and (Relay^.ClassKind = DriverClassTest) then
-    RecordRelayLatency(Relay, Entry.Offset);
+     (Outstanding^.Operation = DriverRequestRead) and (Relay^.BusKind = DriverBusUsbInterface) then
+  begin
+    RecordRelayStages(Relay, Entry.Offset, Entry.Code);
+    if Relay^.ClassKind = DriverClassTest then
+      RecordRelayLatency(Relay, Entry.Offset);
+  end;
   GivePoolSlot(Relay, Outstanding^.PoolSlot);
   Outstanding^.InUse := False;
   Outstanding^.Request := nil;
@@ -664,6 +676,32 @@ begin
   { Room again: waiting requests may go. }
   if Taken > 0 then
     SubmitWaitingRequests(Relay);
+end;
+
+{ The completion event's set routine: on the host's thread, at passive
+  level. Every ring access is under the relay's lock with the stream
+  ready, so this may run beside the worker, and after the stream ended
+  (a setter that read the routine just before ReleaseRingSection took
+  it away) it takes nothing. }
+procedure TakeCompletionsAtOnce(Context: Pointer);
+var
+  Relay: PRelay;
+  PreviousOwner: TLedgerOwner;
+begin
+  Relay := PRelay(Context);
+  if (Relay = nil) or not Relay^.StreamReady then
+    Exit;
+  PreviousOwner := EnterLedgerOwner(TLedgerOwner(Relay^.NodeId));
+  TakeCompletions(Relay);
+  LeaveLedgerOwner(PreviousOwner);
+end;
+
+procedure TakeCompletionsInHostCalls(Relay: PRelay);
+begin
+  if Relay^.CompleteEvent = nil then
+    Exit;
+  Relay^.CompleteEvent^.SetContext := Relay;
+  Relay^.CompleteEvent^.SetRoutine := @TakeCompletionsAtOnce;
 end;
 
 function ExpireRequests(Relay: PRelay; Now: QWord): Boolean;

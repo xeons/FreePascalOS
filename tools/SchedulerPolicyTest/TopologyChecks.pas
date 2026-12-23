@@ -241,6 +241,7 @@ end;
 
 function Candidate(WholeCoreIdle, IsLast, Hot, Level2, Level3, Node: Boolean; CoreType: LongWord): TPlacementCandidate;
 begin
+  Result := Default(TPlacementCandidate);
   Result.WholeCoreIdle := WholeCoreIdle;
   Result.IsLastProcessor := IsLast;
   Result.LastIsHot := Hot;
@@ -251,7 +252,18 @@ begin
 end;
 
 procedure CheckPlacement;
+var
+  Awake: TPlacementCandidate;
 begin
+  Awake := Candidate(True, False, False, False, True, True, 0);
+  Awake.IsAwakeWaker := True;
+  Check(PlacementScore(Awake, CorePreferenceAny) >
+    PlacementScore(Candidate(True, True, True, True, True, True, 0), CorePreferenceAny),
+    'the idle processor waking it (awake in an interrupt) beats the hot last one, halted');
+  Awake.CoreType := PlacementCoreEfficient;
+  Check(PlacementScore(Awake, CorePreferencePerformance) <
+    PlacementScore(Candidate(True, False, False, False, True, True, PlacementCorePerformance), CorePreferencePerformance),
+    'but not a fast core the thread wants');
   Check(PlacementScore(Candidate(True, False, False, False, True, True, 0), CorePreferenceAny) >
     PlacementScore(Candidate(False, True, True, True, True, True, 0), CorePreferenceAny),
     'a wholly idle core beats the hot last processor whose sibling is busy');

@@ -44,6 +44,16 @@
   The device's record keeps pointers to its nodes until then, under the
   controller's port lock, so a node is read through its device only
   while the device is there.
+
+  A device taken away by a stop (its controller's or its hub's, every
+  driver below stopped first: docs/architecture/stop-and-start.md)
+  keeps its nodes, detached: no device (BusDevice nil) and held
+  (DEVICE-WAITING/BUS-DEVICE), so nothing starts them. The device set
+  up in its place afterwards (the same parent node, location and
+  vendor and product) takes them again, its interfaces' nodes too, so
+  each keeps its id and what its class holds for it (a disk's name, a
+  keyboard's input device). The controller's start, and a hub's first
+  look at its ports, remove the nodes below them left detached.
 }
 unit Drivers.UsbBus;
 
@@ -65,6 +75,12 @@ procedure CreateUsbNodes(Device: PUsbDevice);
 { The device was taken away: its interfaces' nodes and its own are
   removed. }
 procedure RemoveUsbNodes(Device: PUsbDevice);
+{ The device was taken away by a stop: its nodes are kept, detached
+  (see above). }
+procedure DetachUsbNodes(Device: PUsbDevice);
+{ Removes the detached nodes below Below (a controller's or a hub's
+  node) that no device took again. }
+procedure RemoveDetachedUsbNodes(Below: PDeviceNode);
 
 function UsbDeviceOfNode(Node: PDeviceNode): PUsbDevice;
 { An interface's node's interface, nil for a device's node. }
@@ -102,7 +118,7 @@ end;
 function UsbInterfaceOfNode(Node: PDeviceNode): PUsbInterfaceInfo;
 begin
   Result := nil;
-  if (Node = nil) or (Node^.Bus <> DeviceBusUsb) or not Node^.Usb.IsInterface then
+  if (Node = nil) or (Node^.Bus <> DeviceBusUsb) or not Node^.Usb.IsInterface or (Node^.BusDevice = nil) then
     Exit;
   Result := @PUsbDevice(Node^.BusDevice)^.Interfaces.Interfaces[Node^.BusIndex];
 end;
@@ -122,6 +138,18 @@ begin
   Result := DeviceStartOk;
 end;
 
+{ The generic driver holds nothing of the device (its configuration is
+  the controller driver's): its interfaces' drivers, below it, stop
+  first. }
+function StopUsbDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := True;
+end;
+
+procedure RemoveUsbDevice(Node: PDeviceNode);
+begin
+end;
+
 procedure RegisterUsbDeviceDriver;
 begin
   GenericMatches[0] := UsbDeviceClassMatch(MatchAny, MatchAny, MatchAny, nil);
@@ -129,6 +157,8 @@ begin
   GenericMatches[1] := EndOfMatches;
   RegisterBusDriver(GenericDriver, DeviceBusUsb, 'usb', @GenericMatches[0], DeviceServiceIoSystem, @StartUsbDevice);
   GenericDriver.Flags := DriverFlagUsbDevice;
+  GenericDriver.StopDevice := @StopUsbDevice;
+  GenericDriver.RemoveDevice := @RemoveUsbDevice;
 end;
 
 { --- Making the nodes ---------------------------------------------------------- }
@@ -210,23 +240,78 @@ begin
   SetNodeIntegerProperty(Node, 'usb.interface-count', Device^.Interfaces.InterfaceCount);
 end;
 
-function MakeDeviceNode(Device: PUsbDevice): PDeviceNode;
+function IsDetached(Node: PDeviceNode): Boolean;
+begin
+  Result := (Node <> nil) and (Node^.Bus = DeviceBusUsb) and (Node^.BusDevice = nil) and
+    (Node^.HeldStatus = DeviceStatusWaitingBusDevice) and (Node^.State <> DeviceStateRemoved);
+end;
+
+{ A detached node below Parent at Location, of a device (or interface)
+  with Identity's vendor and product (and interface number); nil if
+  none. }
+function FindDetachedNode(Parent: PDeviceNode; Location: PChar; constref Identity: TUsbIdentity): PDeviceNode;
+var
+  Index: LongInt;
+  Node: PDeviceNode;
+begin
+  Result := nil;
+  if Parent = nil then
+    Exit;
+  LockDeviceTree;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    if IsDetached(Node) and (Node^.Parent = Parent) and TextIsEqual(@Node^.Location[0], Location) and
+       (Node^.Usb.IsInterface = Identity.IsInterface) and (Node^.Usb.VendorId = Identity.VendorId) and
+       (Node^.Usb.ProductId = Identity.ProductId) and
+       (not Identity.IsInterface or (Node^.Usb.InterfaceNumber = Identity.InterfaceNumber)) then
+    begin
+      Result := Node;
+      Break;
+    end;
+  end;
+  UnlockDeviceTree;
+end;
+
+{ Node (a detached one) is the device's again. }
+procedure Reattach(Node: PDeviceNode; Device: PUsbDevice);
+begin
+  Node^.BusDevice := Device;
+  Node^.HeldStatus := 0;
+end;
+
+{ The device's node: a detached one in its place, taken again (Reused),
+  or a new one. }
+function MakeDeviceNode(Device: PUsbDevice; out Reused: Boolean): PDeviceNode;
 var
   Parent: PDeviceNode;
+  Identity: TUsbIdentity;
+  Location: array[0..DeviceLocationLength - 1] of Char;
 begin
   if Device^.Parent <> nil then
     Parent := Device^.Parent^.Node
   else
     Parent := UsbControllerNode(Device);
-  Result := CreateDeviceNode(Parent, DeviceBusUsb);
-  if Result = nil then
-    Exit;
-  Result^.BusDevice := Device;
-  FillDeviceIdentity(Device, Result^.Usb);
-  FormatDeviceLocation(Device, @Result^.Location[0], SizeOf(Result^.Location));
+  FillDeviceIdentity(Device, Identity);
+  FormatDeviceLocation(Device, @Location[0], SizeOf(Location));
+  Result := FindDetachedNode(Parent, @Location[0], Identity);
+  Reused := Result <> nil;
+  if not Reused then
+  begin
+    Result := CreateDeviceNode(Parent, DeviceBusUsb);
+    if Result = nil then
+      Exit;
+    CopyText(@Result^.Location[0], @Location[0], SizeOf(Result^.Location));
+  end
+  else
+    LockDeviceTree;
+  Result^.Usb := Identity;
   NameDevice(Result);
   Result^.IdentifierCount := FormatUsbIdentifiers(Result^.Usb, @Result^.Identifiers[0][0], DeviceMaximumIdentifiers);
   SetDeviceProperties(Result, Device);
+  Reattach(Result, Device);
+  if Reused then
+    UnlockDeviceTree;
 end;
 
 procedure SetInterfaceProperties(Node: PDeviceNode; UsbInterface: PUsbInterfaceInfo);
@@ -241,32 +326,46 @@ begin
     SetNodeIntegerProperty(Node, 'usb.hid-report-length', UsbInterface^.HidReportLength);
 end;
 
-function MakeInterfaceNode(Device: PUsbDevice; DeviceNode: PDeviceNode; Index: Integer): PDeviceNode;
+function MakeInterfaceNode(Device: PUsbDevice; DeviceNode: PDeviceNode; Index: Integer;
+  out Reused: Boolean): PDeviceNode;
 var
   UsbInterface: PUsbInterfaceInfo;
+  Identity: TUsbIdentity;
+  Location: array[0..DeviceLocationLength - 1] of Char;
 begin
   UsbInterface := @Device^.Interfaces.Interfaces[Index];
-  Result := CreateDeviceNode(DeviceNode, DeviceBusUsb);
-  if Result = nil then
-    Exit;
-  Result^.BusDevice := Device;
+  Identity := DeviceNode^.Usb;
+  Identity.IsInterface := True;
+  Identity.InterfaceClass := UsbInterface^.InterfaceClass;
+  Identity.InterfaceSubclass := UsbInterface^.Subclass;
+  Identity.InterfaceProtocol := UsbInterface^.Protocol;
+  Identity.InterfaceNumber := UsbInterface^.Number;
+  CopyText(@Location[0], @DeviceNode^.Location[0], SizeOf(Location));
+  AppendText(@Location[0], SizeOf(Location), ':');
+  AppendDecimalText(@Location[0], SizeOf(Location), Device^.ConfigurationValue);
+  AppendText(@Location[0], SizeOf(Location), '.');
+  AppendDecimalText(@Location[0], SizeOf(Location), UsbInterface^.Number);
+  Result := FindDetachedNode(DeviceNode, @Location[0], Identity);
+  Reused := Result <> nil;
+  if not Reused then
+  begin
+    Result := CreateDeviceNode(DeviceNode, DeviceBusUsb);
+    if Result = nil then
+      Exit;
+    CopyText(@Result^.Location[0], @Location[0], SizeOf(Result^.Location));
+  end
+  else
+    LockDeviceTree;
   Result^.BusIndex := Index;
-  Result^.Usb := DeviceNode^.Usb;
-  Result^.Usb.IsInterface := True;
-  Result^.Usb.InterfaceClass := UsbInterface^.InterfaceClass;
-  Result^.Usb.InterfaceSubclass := UsbInterface^.Subclass;
-  Result^.Usb.InterfaceProtocol := UsbInterface^.Protocol;
-  Result^.Usb.InterfaceNumber := UsbInterface^.Number;
-  CopyText(@Result^.Location[0], @DeviceNode^.Location[0], SizeOf(Result^.Location));
-  AppendText(@Result^.Location[0], SizeOf(Result^.Location), ':');
-  AppendDecimalText(@Result^.Location[0], SizeOf(Result^.Location), Device^.ConfigurationValue);
-  AppendText(@Result^.Location[0], SizeOf(Result^.Location), '.');
-  AppendDecimalText(@Result^.Location[0], SizeOf(Result^.Location), UsbInterface^.Number);
+  Result^.Usb := Identity;
   CopyText(@Result^.Name[0], 'USB ', SizeOf(Result^.Name));
   AppendText(@Result^.Name[0], SizeOf(Result^.Name), UsbInterfaceKindName(UsbInterface^.InterfaceClass,
     UsbInterface^.Subclass, UsbInterface^.Protocol));
   Result^.IdentifierCount := FormatUsbIdentifiers(Result^.Usb, @Result^.Identifiers[0][0], DeviceMaximumIdentifiers);
   SetInterfaceProperties(Result, UsbInterface);
+  Reattach(Result, Device);
+  if Reused then
+    UnlockDeviceTree;
 end;
 
 procedure SayNoRoom(Device: PUsbDevice);
@@ -278,32 +377,122 @@ begin
   DebugEndMessage;
 end;
 
+{ A new node is published and offered; one taken again is matched again
+  and found, for the start that follows (as a stopped node is). }
+procedure OfferNode(Node: PDeviceNode; Reused: Boolean);
+begin
+  if Reused then
+    PrepareNodeForBinding(Node)
+  else
+  begin
+    PublishDeviceNode(Node);
+    OfferDeviceNode(Node);
+  end;
+end;
+
 procedure CreateUsbNodes(Device: PUsbDevice);
 var
   Node: PDeviceNode;
   Index: Integer;
+  Reused: Boolean;
+  DeviceReused: Boolean;
 begin
-  Node := MakeDeviceNode(Device);
+  Node := MakeDeviceNode(Device, DeviceReused);
   if Node = nil then
   begin
     SayNoRoom(Device);
     Exit;
   end;
-  PublishDeviceNode(Node);
   Device^.Node := Node;
-  OfferDeviceNode(Node);
+  OfferNode(Node, DeviceReused);
   for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
   begin
-    Node := MakeInterfaceNode(Device, Device^.Node, Index);
+    Node := MakeInterfaceNode(Device, Device^.Node, Index, Reused);
     if Node = nil then
     begin
       SayNoRoom(Device);
       Break;
     end;
-    PublishDeviceNode(Node);
     Device^.InterfaceNodes[Index] := Node;
-    OfferDeviceNode(Node);
+    OfferNode(Node, Reused);
   end;
+  { Interfaces of the device's last configuration it no longer has. }
+  if DeviceReused then
+    RemoveDetachedUsbNodes(Device^.Node);
+end;
+
+procedure Detach(Node: PDeviceNode);
+begin
+  Node^.BusDevice := nil;
+  Node^.HeldStatus := DeviceStatusWaitingBusDevice;
+  SetDeviceNodeState(Node, Node^.State, DeviceStatusWaitingBusDevice, 'its device is being set up again', 0);
+end;
+
+procedure DetachUsbNodes(Device: PUsbDevice);
+var
+  Index: Integer;
+begin
+  for Index := 0 to MaximumUsbInterfaces - 1 do
+    if Device^.InterfaceNodes[Index] <> nil then
+    begin
+      Detach(Device^.InterfaceNodes[Index]);
+      Device^.InterfaceNodes[Index] := nil;
+    end;
+  if Device^.Node <> nil then
+  begin
+    Detach(Device^.Node);
+    Device^.Node := nil;
+  end;
+end;
+
+{ How far below the root Node is. }
+function NodeDepth(Node: PDeviceNode): LongInt;
+begin
+  Result := 0;
+  while Node^.Parent <> nil do
+  begin
+    Node := Node^.Parent;
+    Inc(Result);
+  end;
+end;
+
+procedure RemoveDetachedUsbNodes(Below: PDeviceNode);
+const
+  MaximumAtOnce = 64;
+var
+  Found: array[0..MaximumAtOnce - 1] of PDeviceNode;
+  Count: LongInt;
+  Index: LongInt;
+  Deepest: LongInt;
+  Node: PDeviceNode;
+begin
+  if Below = nil then
+    Exit;
+  repeat
+    { The deepest first: an interface's node before its device's. }
+    Count := 0;
+    Deepest := -1;
+    LockDeviceTree;
+    for Index := 0 to DeviceNodeCount - 1 do
+    begin
+      Node := DeviceNodeAt(Index);
+      if not IsDetached(Node) or not NodeIsBelow(Node, Below) then
+        Continue;
+      if NodeDepth(Node) > Deepest then
+      begin
+        Deepest := NodeDepth(Node);
+        Count := 0;
+      end;
+      if (NodeDepth(Node) = Deepest) and (Count < MaximumAtOnce) then
+      begin
+        Found[Count] := Node;
+        Inc(Count);
+      end;
+    end;
+    UnlockDeviceTree;
+    for Index := 0 to Count - 1 do
+      RemoveDeviceNode(Found[Index]);
+  until Count = 0;
 end;
 
 procedure RemoveUsbNodes(Device: PUsbDevice);

@@ -20,6 +20,13 @@
   user-mode driver, named after it, sampled when an event reaches its
   class framework (a relayed read completed with a report's stamp, a
   game controller's state given to /dev/gamepads).
+
+  Where the time goes, from the stamps a completion carries
+  (TAbiDriverRingEntry.Code): three paths more per driver, NAME/wake
+  (from the report to the host waking for it), NAME/driver (to the
+  driver completing the read that carries it) and NAME/relay (to the
+  relay taking that completion); the whole path, NAME, ends where the
+  event reaches its class framework.
 }
 unit Relay.Latency;
 
@@ -33,12 +40,21 @@ uses
 { Stamp: when the report came (microseconds since boot); 0 (a report
   that was kept until a read came) is not recorded. }
 procedure RecordRelayLatency(Relay: PRelay; Stamp: QWord);
+{ A completion of a read answered with a report: Stamp its time, Stages
+  the host's stamps (TAbiDriverRingEntry.Code; 0: none). Any level up
+  to dispatch. }
+procedure RecordRelayStages(Relay: PRelay; Stamp, Stages: QWord);
 
 implementation
 
 uses
   Abi.SystemCalls,
+  Runtime.Text,
+  Io.TextBuffers,
   Io.EventLatency;
+
+const
+  StageNames: array[0..2] of PChar = ('/wake', '/driver', '/relay');
 
 procedure RecordRelayLatency(Relay: PRelay; Stamp: QWord);
 begin
@@ -50,6 +66,31 @@ begin
     Relay^.LatencyPathKnown := True;
   end;
   RecordLatency(Relay^.LatencyPath, MicrosecondsSince(Stamp));
+end;
+
+procedure FindStagePaths(Relay: PRelay);
+var
+  Index: LongInt;
+  Name: array[0..EventLatencyNameLength - 1] of Char;
+begin
+  for Index := 0 to High(StageNames) do
+  begin
+    CopyText(@Name[0], @Relay^.DriverName[0], SizeOf(Name));
+    AppendText(@Name[0], SizeOf(Name), StageNames[Index]);
+    Relay^.StagePaths[Index] := FindLatencyPath(@Name[0], EventLatencyUserMode);
+  end;
+  Relay^.StagePathsKnown := True;
+end;
+
+procedure RecordRelayStages(Relay: PRelay; Stamp, Stages: QWord);
+begin
+  if (Stamp = 0) or (Stages = 0) then
+    Exit;
+  if not Relay^.StagePathsKnown then
+    FindStagePaths(Relay);
+  RecordLatency(Relay^.StagePaths[0], Stages and $FFFFFFFF);
+  RecordLatency(Relay^.StagePaths[1], Stages shr 32);
+  RecordLatency(Relay^.StagePaths[2], MicrosecondsSince(Stamp));
 end;
 
 end.

@@ -39,10 +39,13 @@
 
   The candidates of a device are ordered best first: a driver that is
   disabled never wins; the user's choice beats every rank; then the
-  rank, how specific the rule is among those of its rank (a device tree
-  rule's compatible string: Io.DeviceTreeMatching), the probe score (a
-  driver's own ranking among equals) and the order drivers were
-  registered in.
+  rank, the number of conditions the rule has (at the same rank a rule
+  naming more wins: a vendor's interface class over the class alone, an
+  index entry's property condition over the same entry without one:
+  MatchConditionCount), how specific the rule is among those of its
+  rank (a device tree rule's compatible string: Io.DeviceTreeMatching),
+  the probe score (a driver's own ranking among equals) and the order
+  drivers were registered in.
 
   A device's identifiers, most specific first, are the text forms of
   Linux's modalias cut to what our rules can name:
@@ -115,6 +118,10 @@ type
     Compatible: PChar;
     { 0: from the fields; otherwise DeviceRank*. }
     Rank: LongWord;
+    { Conditions the driver's probe checks besides these fields (a
+      driver index entry's property.NAME = VALUE): counted among the
+      rule's conditions (MatchConditionCount). }
+    ExtraConditions: LongWord;
     { The driver's own, handed to it with the device (a model's facts). }
     Data: Pointer;
   end;
@@ -131,6 +138,9 @@ type
       rule: the earlier the string in the node's list, the higher;
       0 for the other buses). }
     MatchScore: LongInt;
+    { The rule's conditions (MatchConditionCount): more win at the same
+      rank. }
+    Conditions: LongInt;
     ProbeScore: LongInt;
     Disabled: Boolean;
     UserChoice: Boolean;
@@ -152,6 +162,11 @@ function EndOfMatches: TDeviceMatch;
 
 function PciMatchApplies(constref Match: TDeviceMatch; constref Identity: TPciIdentity): Boolean;
 function MatchRank(constref Match: TDeviceMatch): LongWord;
+{ How many conditions Match sets: each identifier field it names (a
+  release range, a device range and a class under its mask counting one
+  for each of the class's bytes), its text or compatible string, and its
+  ExtraConditions. }
+function MatchConditionCount(constref Match: TDeviceMatch): LongInt;
 { The best ranked entry of Table that applies (the first among equals),
   nil if none does. }
 function BestPciMatch(Table: PDeviceMatch; constref Identity: TPciIdentity): PDeviceMatch;
@@ -277,6 +292,42 @@ begin
     Result := DeviceRankVendorDevice
   else
     Result := DeviceRankClass;
+end;
+
+function MatchConditionCount(constref Match: TDeviceMatch): LongInt;
+
+  procedure Count(Value: LongWord);
+  begin
+    if Value <> MatchAny then
+      Inc(Result);
+  end;
+
+begin
+  Result := 0;
+  Count(Match.VendorId);
+  Count(Match.DeviceId);
+  Count(Match.SubsystemVendorId);
+  Count(Match.SubsystemId);
+  if (Match.ClassMask and $FF0000) <> 0 then
+    Inc(Result);
+  if (Match.ClassMask and $00FF00) <> 0 then
+    Inc(Result);
+  if (Match.ClassMask and $0000FF) <> 0 then
+    Inc(Result);
+  if (Match.BcdDeviceLow <> MatchAny) or (Match.BcdDeviceHigh <> MatchAny) then
+    Inc(Result);
+  Count(Match.DeviceClass);
+  Count(Match.DeviceSubclass);
+  Count(Match.DeviceProtocol);
+  Count(Match.InterfaceClass);
+  Count(Match.InterfaceSubclass);
+  Count(Match.InterfaceProtocol);
+  Count(Match.InterfaceNumber);
+  if Match.Text <> nil then
+    Inc(Result);
+  if Match.Compatible <> nil then
+    Inc(Result);
+  Inc(Result, LongInt(Match.ExtraConditions));
 end;
 
 function BestPciMatch(Table: PDeviceMatch; constref Identity: TPciIdentity): PDeviceMatch;
@@ -420,6 +471,8 @@ begin
     Exit(not First.Disabled);
   if EffectiveRank(First) <> EffectiveRank(Second) then
     Exit(EffectiveRank(First) > EffectiveRank(Second));
+  if First.Conditions <> Second.Conditions then
+    Exit(First.Conditions > Second.Conditions);
   if First.MatchScore <> Second.MatchScore then
     Exit(First.MatchScore > Second.MatchScore);
   if First.ProbeScore <> Second.ProbeScore then

@@ -58,10 +58,10 @@ type
   updated. False if the table is full. Passive level. }
 function RegisterInputClassDevice(Node: LongWord; Name: PChar; Device: PDeviceObject;
   Release: TInputReleaseRoutine; Context: Pointer): Boolean;
-{ Node's driver was removed and its records go with it (an I2C device
-  whose node its bus takes away: the next node registers again; its
-  Release context is freed). The device itself stays the kernel's.
-  Passive level. }
+{ Node's driver was removed, or its hardware went (a USB keyboard
+  unplugged), and its records go with it (an I2C device whose node its
+  bus takes away: the next node registers again). The device itself
+  stays the kernel's. Passive level. }
 procedure UnregisterInputClassDevices(Node: LongWord);
 { Io.DeviceStopping, at start. }
 procedure RegisterInputClassHolds;
@@ -132,7 +132,8 @@ begin
   for Index := 0 to TableCount - 1 do
     if Table[Index].Node <> Node then
     begin
-      Table[Kept] := Table[Index];
+      if Kept <> Index then
+        Table[Kept] := Table[Index];
       Inc(Kept);
     end;
   TableCount := Kept;

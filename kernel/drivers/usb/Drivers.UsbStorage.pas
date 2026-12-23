@@ -61,6 +61,14 @@
   A disk plugged in after startup is announced (Io.DiskArrival), which
   mounts its volumes. When it is unplugged, its requests fail from then
   on and its removal is announced, which takes its volumes away.
+
+  The driver stops (docs/architecture/stop-and-start.md): the disk is
+  parked by the block class (its requests wait), the record and device
+  object go, and the next start on the same interface node (a rebind of
+  the interface, or its controller's restart, which finds the device
+  again in its place) takes the disk back by name, with its volumes and
+  open files, if it is the same disk (vendor, product and capacity:
+  its medium identity).
 }
 unit Drivers.UsbStorage;
 
@@ -84,6 +92,7 @@ uses
   Kernel.Mutex,
   Kernel.Scheduler,
   Kernel.Clock,
+  Objects.Manager,
   Io.Manager,
   Io.BlockDevice,
   Io.DiskArrival,
@@ -340,6 +349,10 @@ var
   Command: TScsiCommand;
 begin
   Disk := PUsbDisk(Device^.Extension);
+  { The driver stopped and let go of the device (the block class holds
+    requests meanwhile). }
+  if Disk = nil then
+    Exit(ErrorNoDevice);
   AcquireMutex(Disk^.Lock);
   Result := ErrorNone;
   if Disk^.IsGone or Disk^.IsGivenUp then
@@ -477,6 +490,20 @@ begin
   EndStep(Disk^.Usb, 'reading its capacity', Started, Result);
 end;
 
+{ What tells this disk from another in its place: its vendor and
+  product, and its capacity. }
+function DiskIdentity(Disk: PUsbDisk): QWord;
+var
+  VendorId: Word;
+  ProductId: Word;
+begin
+  VendorId := Disk^.Usb^.DeviceDescriptor[8] or (Word(Disk^.Usb^.DeviceDescriptor[9]) shl 8);
+  ProductId := Disk^.Usb^.DeviceDescriptor[10] or (Word(Disk^.Usb^.DeviceDescriptor[11]) shl 8);
+  Result := (QWord(VendorId) shl 48) or (QWord(ProductId) shl 32) or (Disk^.BlockCount and $FFFFFFFF);
+  if Disk^.BlockSize > 512 then
+    Result := Result xor (QWord(Disk^.BlockSize) shl 20);
+end;
+
 function ProbeUsbStorage(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Disk: PUsbDisk;
@@ -517,7 +544,7 @@ begin
     Exit;
   Disk^.Device^.Extension := Disk;
   Disk^.Device^.SizeInBytes := Disk^.BlockCount * Disk^.BlockSize;
-  GenerateDiskName(@Name[0]);
+  GenerateDiskNameForMedium(@Name[0], DiskIdentity(Disk));
   BlockDevice := CreateBlockDevice(@Name[0]);
   if BlockDevice = nil then
     Exit;
@@ -528,6 +555,7 @@ begin
   BlockDevice^.BlockCount := Disk^.BlockCount;
   BlockDevice^.StorageDevice := Disk^.Device;
   BlockDevice^.IsRemovable := True;
+  BlockDevice^.MediumIdentity := DiskIdentity(Disk);
   Started := BeginStep;
   BlockDevice^.WriteProtected := ReadWriteProtect(Disk);
   EndStep(Usb, 'reading its write protection (MODE SENSE)', Started, True);
@@ -536,6 +564,7 @@ begin
   WriteBlockDeviceDescription(BlockDevice);
   UsbAddResumeHandler(Usb, @ResumeStorage, Disk);
   UsbAddRemovalHandler(Usb, @RemoveStorage, Disk);
+  UsbSetInterfaceContext(Usb, Disk);
   EndStep(Usb, 'bringing it up', ProbeStarted, True);
   if DiskArrivalIsEnabled then
   begin
@@ -543,6 +572,36 @@ begin
     AnnounceDiskArrival(BlockDevice);
     EndStep(Usb, 'reading its partitions and mounting its volumes', Started, True);
   end;
+end;
+
+{ The driver stops: its requests ended (the block class waited for
+  them, and holds new ones at the disk's gate); one that comes anyway
+  fails. }
+function StopStorage(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Disk: PUsbDisk;
+begin
+  Disk := PUsbDisk(Context);
+  AcquireMutex(Disk^.Lock);
+  Disk^.IsGone := True;
+  ReleaseMutex(Disk^.Lock);
+  Result := True;
+end;
+
+{ The device object and the record go; the disk (the block class's)
+  stays parked for the next start. }
+procedure FreeStorage(Usb: PUsbDevice; Context: Pointer);
+var
+  Disk: PUsbDisk;
+begin
+  Disk := PUsbDisk(Context);
+  if Disk^.Device <> nil then
+  begin
+    Disk^.Device^.Extension := nil;
+    DereferenceObject(Disk^.Device);
+  end;
+  FreeKernelMemory(Disk);
 end;
 
 var
@@ -558,8 +617,7 @@ begin
   StorageMatches[0] := UsbInterfaceClassMatch(UsbClassMassStorage, SubclassScsi, ProtocolBulkOnly, nil);
   StorageMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(StorageDriver, 'usb-storage', @StorageMatches[0], @ProbeUsbStorage);
-  StorageDriver.StopRefusal := 'its driver cannot stop yet: the USB host has no way to close one interface''s ' +
-    'endpoints short of the device going (the USB group of phase 3)';
+  SetUsbInterfaceDriverStop(StorageDriver, @StopStorage, @FreeStorage);
 end;
 
 end.

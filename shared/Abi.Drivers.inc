@@ -349,7 +349,7 @@ const
 
   { TAbiRelayStatus.BusKind is DriverBus*. }
 
-  EventLatencyMaximumPaths = 8;
+  EventLatencyMaximumPaths = 16;
   EventLatencyNameLength = 32;
   { TAbiEventLatency.Mode. }
   EventLatencyKernelMode = 1;
@@ -557,7 +557,11 @@ type
       since boot; 0 for none. }
     Deadline: QWord;
     Offset: QWord;
-    { Control requests: the code. }
+    { Control requests: the code. Completions of a read answered with a
+      device's report (Offset its time): how long after it the host woke
+      for it (low 32 bits) and the driver completed the read (high 32
+      bits), in microseconds; 0 if not measured (the relay's latency
+      stages). }
     Code: QWord;
     { Submissions: the control argument; completions: the information
       value (bytes moved, the control result). }

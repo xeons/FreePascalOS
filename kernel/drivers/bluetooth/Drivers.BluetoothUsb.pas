@@ -45,6 +45,11 @@
   setup set one, otherwise a reset of the USB device, after which the
   whole setup runs again.
 
+  The driver stops (docs/architecture/stop-and-start.md) as the device
+  goes: the transport sends nothing more, the controller's thread ends
+  (its connections dropped) and is waited for; the controller record is
+  taken again by the next start (CreateBluetoothController).
+
   The log says what was found:
 
     [bluetooth] Port 1-5: Intel AX210 (8087:0032), events 81, ACL 82/02
@@ -63,6 +68,8 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
+  Kernel.Scheduler,
+  Kernel.LedgerOwners,
   Drivers.Xhci,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
@@ -88,6 +95,9 @@ const
   IntelResetOpcode = $FC01;
   { HCI_MAX_FRAME_SIZE. }
   BulkReadLength = 1028;
+  { How long a stop waits for the controller's thread to end. }
+  ThreadEndMilliseconds = 8000;
+  ThreadPollMilliseconds = 10;
 
 type
   PUsbBluetooth = ^TUsbBluetooth;
@@ -111,6 +121,8 @@ type
       controller's, but the transfer may not use it directly). }
     OutBuffer: array[0..1031] of Byte;
     Sco: TUsbSco;
+    { The driver stopped: nothing is sent. }
+    Stopped: Boolean;
   end;
 
 function IntelProductName(Product: Word): PChar;
@@ -189,7 +201,7 @@ var
   Transport: PUsbBluetooth;
 begin
   Transport := PUsbBluetooth(Context);
-  if Transport^.Usb^.IsGone then
+  if Transport^.Usb^.IsGone or Transport^.Stopped then
     Exit(False);
   if Transport^.Bootloader and (Length >= 2) then
   begin
@@ -207,12 +219,12 @@ var
   Transport: PUsbBluetooth;
 begin
   Transport := PUsbBluetooth(Context);
-  Result := not Transport^.Usb^.IsGone and SendBulk(Transport, Packet, Length);
+  Result := not Transport^.Usb^.IsGone and not Transport^.Stopped and SendBulk(Transport, Packet, Length);
 end;
 
 function SendSco(Context: Pointer; Packet: PByte; Length: LongWord): Boolean;
 begin
-  Result := UsbSendSco(PUsbBluetooth(Context)^.Sco, Packet, Length);
+  Result := not PUsbBluetooth(Context)^.Stopped and UsbSendSco(PUsbBluetooth(Context)^.Sco, Packet, Length);
 end;
 
 procedure ScoLinksChanged(Context: Pointer; Count: Integer; AirMode: Byte; VoiceSetting: Word; Handles: PWord);
@@ -282,6 +294,38 @@ begin
   Transport := PUsbBluetooth(Context);
   Transport^.Controller^.Gone := True;
   WakeController(Transport^.Controller);
+end;
+
+{ The driver stops: as an unplug, and the thread waited for (it calls
+  the transport until it ends). }
+function StopBluetooth(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Transport: PUsbBluetooth;
+  Waited: QWord;
+begin
+  Transport := PUsbBluetooth(Context);
+  Transport^.Stopped := True;
+  RemoveBluetooth(Usb, Transport);
+  Waited := 0;
+  while not Transport^.Controller^.ThreadDone and (Waited < ThreadEndMilliseconds) do
+  begin
+    SleepMilliseconds(ThreadPollMilliseconds);
+    Inc(Waited, ThreadPollMilliseconds);
+  end;
+  Result := True;
+end;
+
+{ Freed once the thread ended; else (stuck) it stays, the kernel's. }
+procedure FreeBluetooth(Usb: PUsbDevice; Context: Pointer);
+var
+  Transport: PUsbBluetooth;
+begin
+  Transport := PUsbBluetooth(Context);
+  if Transport^.Controller^.ThreadDone then
+    FreeKernelMemory(Transport)
+  else
+    SetKernelMemoryOwner(Transport, LedgerOwnerKernel);
 end;
 
 procedure WriteFound(Usb: PUsbDevice; Transport: PUsbBluetooth; Name: PChar; Vendor, Product: Word);
@@ -402,6 +446,7 @@ begin
   WriteFound(Usb, Transport, Name, Vendor, Product);
   UsbAddResumeHandler(Usb, @ResumeBluetooth, Transport);
   UsbAddRemovalHandler(Usb, @RemoveBluetooth, Transport);
+  UsbSetInterfaceContext(Usb, Transport);
   StartEndpoints(Transport);
   StartBluetoothThread(Controller);
 end;
@@ -420,6 +465,7 @@ begin
   BluetoothMatches[2] := UsbInterfaceClassMatch($E0, $01, $01, nil);
   BluetoothMatches[3] := EndOfMatches;
   RegisterUsbInterfaceDriver(BluetoothDriver, 'bluetooth', @BluetoothMatches[0], @ProbeUsbBluetooth);
+  SetUsbInterfaceDriverStop(BluetoothDriver, @StopBluetooth, @FreeBluetooth);
 end;
 
 end.

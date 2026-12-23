@@ -49,6 +49,7 @@ implementation
 uses
   Abi.SystemCalls,
   Memory.KernelHeap,
+  Kernel.Mutex,
   Io.AudioOutput,
   Io.AudioVolume,
   Drivers.Xhci,
@@ -113,6 +114,11 @@ type
     ReadOffset: LongWord;
     Played: QWord;
     Generation: LongWord;
+    { Keeps the mixer's start apart from the probe's assignment of
+      Output: a waiting stream (a restart while playing) may be started
+      before RegisterAudioOutput returned. }
+    StartLock: TMutex;
+    StartPending: Boolean;
   end;
 
 { --- Finding the streaming setting --------------------------------------- }
@@ -280,20 +286,39 @@ end;
 
 { --- The framework's routines ------------------------------------------------ }
 
-procedure StartPlaying(Context: Pointer);
-var
-  Audio: PUsbAudio;
+procedure StartStream(Audio: PUsbAudio);
 begin
-  Audio := PUsbAudio(Context);
   Inc(Audio^.Generation);
   Audio^.ReadOffset := 0;
   Audio^.Played := 0;
   UsbStartIsochronous(Audio^.Device);
 end;
 
-procedure StopPlaying(Context: Pointer);
+{ Before the probe has the output (its packets point into its ring):
+  left for the probe. }
+procedure StartPlaying(Context: Pointer);
+var
+  Audio: PUsbAudio;
 begin
-  UsbStopIsochronous(PUsbAudio(Context)^.Device);
+  Audio := PUsbAudio(Context);
+  AcquireMutex(Audio^.StartLock);
+  if Audio^.Output = nil then
+    Audio^.StartPending := True
+  else
+    StartStream(Audio);
+  ReleaseMutex(Audio^.StartLock);
+end;
+
+procedure StopPlaying(Context: Pointer);
+var
+  Audio: PUsbAudio;
+begin
+  Audio := PUsbAudio(Context);
+  AcquireMutex(Audio^.StartLock);
+  Audio^.StartPending := False;
+  if Audio^.Output <> nil then
+    UsbStopIsochronous(Audio^.Device);
+  ReleaseMutex(Audio^.StartLock);
 end;
 
 function PlayingPosition(Context: Pointer): LongWord;
@@ -376,6 +401,7 @@ var
   Audio: PUsbAudio;
   Packets: TIsochronousRoutines;
   Routines: TAudioDriverRoutines;
+  Output: PAudioOutput;
 begin
   Result := False;
   if (UsbInterface^.InterfaceClass <> ClassAudio) or (UsbInterface^.Subclass <> SubclassAudioControl) then
@@ -384,6 +410,7 @@ begin
   if Audio = nil then
     Exit;
   Audio^.Device := Device;
+  InitializeMutex(Audio^.StartLock);
   if not ParseConfiguration(Audio) then
   begin
     FreeKernelMemory(Audio);
@@ -410,10 +437,17 @@ begin
   Routines.PeriodWritten := nil;
   { The periods in the controller's DMA space: device addresses of its
     domain where the IOMMU translates. }
-  Audio^.Output := RegisterAudioOutput(Routines, Audio, UsbDeviceDma(Device));
-  if Audio^.Output = nil then
+  Output := RegisterAudioOutput(Routines, Audio, UsbDeviceDma(Device));
+  if Output = nil then
     Exit;
+  AcquireMutex(Audio^.StartLock);
+  Audio^.Output := Output;
+  if Audio^.StartPending then
+    StartStream(Audio);
+  Audio^.StartPending := False;
+  ReleaseMutex(Audio^.StartLock);
   UsbAddRemovalHandler(Device, @RemoveUsbAudio, Audio);
+  UsbSetInterfaceContext(Device, Audio);
 
   DebugBeginMessage;
   DebugWriteTag('audio');
@@ -428,6 +462,28 @@ begin
   Result := True;
 end;
 
+{ The driver stops (docs/architecture/stop-and-start.md), as HD Audio's
+  does: its streaming endpoint was closed (Drivers.UsbInterfaces), the
+  output goes (its streams move to the default; the next output takes
+  its place, /dev/audioN again). }
+function StopUsbAudio(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Audio: PUsbAudio;
+begin
+  Audio := PUsbAudio(Context);
+  UnregisterAudioOutput(Audio^.Output);
+  AcquireMutex(Audio^.StartLock);
+  Audio^.Output := nil;
+  ReleaseMutex(Audio^.StartLock);
+  Result := True;
+end;
+
+procedure FreeUsbAudio(Device: PUsbDevice; Context: Pointer);
+begin
+  FreeKernelMemory(Context);
+end;
+
 var
   AudioMatches: array[0..1] of TDeviceMatch;
   AudioDriver: TDriverDescription;
@@ -439,6 +495,7 @@ begin
   AudioMatches[0] := UsbInterfaceClassMatch(ClassAudio, SubclassAudioControl, MatchAny, nil);
   AudioMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(AudioDriver, 'audio', @AudioMatches[0], @ProbeUsbAudio);
+  SetUsbInterfaceDriverStop(AudioDriver, @StopUsbAudio, @FreeUsbAudio);
 end;
 
 end.

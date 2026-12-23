@@ -134,12 +134,18 @@ end;
 function PerformSetEvent(Handle: Int64; Signal: Boolean): Int64;
 var
   EventObject: PEventObject;
+  Routine: TEventSetRoutine;
 begin
   EventObject := PEventObject(ReferenceHandleOfKind(Handle, Processes.Handles.HandleKindEvent));
   if EventObject = nil then
     Exit(Failure(ErrorBadHandle));
   if Signal then
-    SignalEvent(EventObject^.Event)
+  begin
+    Routine := EventObject^.SetRoutine;
+    if Assigned(Routine) then
+      Routine(EventObject^.SetContext);
+    SignalEvent(EventObject^.Event);
+  end
   else
     ResetEvent(EventObject^.Event);
   DereferenceObject(EventObject);

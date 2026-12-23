@@ -266,6 +266,10 @@ type
       first sample. }
     LatencyPath: LongInt;
     LatencyPathKnown: Boolean;
+    { Its stages (Relay.Latency): the host waking, the driver
+      completing, the relay taking the completion. }
+    StagePaths: array[0..2] of LongInt;
+    StagePathsKnown: Boolean;
 
     { Guards the request state below (and the submission ring, whose
       only producer the relay is). Never held while waiting. }

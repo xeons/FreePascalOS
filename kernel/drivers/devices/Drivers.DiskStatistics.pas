@@ -129,9 +129,7 @@ begin
 end;
 
 { Io.BlockDevice: Disk came back with a new storage device (its gate
-  still held, so no request is between the two). The new device may
-  have been made where the old one was freed: the filter is still
-  attached only if it sits above it, not if the address is the same. }
+  still held, so no request is between the two). }
 procedure MoveFilterToNewDevice(Disk: PBlockDevice);
 var
   Index: Integer;
@@ -140,9 +138,10 @@ begin
   for Index := 0 to FilterCount - 1 do
   begin
     Statistics := Filters[Index];
+    { Always moved, even when the new device has the old one's address:
+      the old object was freed with its driver and the new one, made at
+      the same place, has no filter above it. }
     if (Statistics^.Disk <> Disk) or (Disk^.StorageDevice = nil) then
-      Continue;
-    if (Statistics^.Lower = Disk^.StorageDevice) and (Disk^.StorageDevice^.AttachedAbove = Statistics^.Filter) then
       Continue;
     DetachDevice(Statistics^.Filter);
     Statistics^.Lower := AttachDevice(Statistics^.Filter, Disk^.StorageDevice);

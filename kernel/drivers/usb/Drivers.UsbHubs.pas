@@ -34,7 +34,7 @@
   every port looked at once.
 
   Looking at a port happens in the port watcher thread (Drivers.Xhci's
-  RunUsbPortWatcher, with the controller's port lock held), which a
+  RunPortWatcher, with the controller's port lock held), which a
   report of the status change endpoint wakes: CheckUsbHubTree takes a
   hub's changed ports, then goes down to the hubs behind it, so one
   pass from the root ports covers every tier. A port's status is read
@@ -58,6 +58,16 @@
   (Drivers.Xhci sets hubs up before the devices behind them): its slot
   fields, depth and port power; then each device behind it is reset on
   its port (ResetUsbHubPortAfterWaking) and set up again in place.
+
+  Stopping the hub driver (docs/architecture/stop-and-start.md), as
+  Linux's usb_hub_disconnect: the devices behind it are taken away (as
+  an unplug: their drivers are told and their nodes go), its status
+  pipe was closed by Drivers.UsbInterfaces, and its record is freed by
+  its removal. A device behind it whose drivers stopped already (its
+  controller's or its hub device's restart, which stop what is below
+  them first) keeps its nodes for the device found again on the port
+  (Drivers.UsbBus); the hub's first look at its ports after its start
+  removes those not found again.
 
   Not done: a hub's own status (local power, over-current of the hub as
   a whole) is only cleared and logged; suspending ports and the USB 3
@@ -92,6 +102,7 @@ procedure WriteUsbHubSummary(Device: PUsbDevice);
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Atomic,
   Memory.KernelHeap,
@@ -99,6 +110,7 @@ uses
   Drivers.UsbDescriptors,
   Drivers.UsbHubDescriptors,
   Drivers.UsbInterfaces,
+  Drivers.UsbBus,
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.UsbMatching,
@@ -141,6 +153,9 @@ type
     { The device on the port could not be set up: not tried again until
       it is unplugged. }
     PortFailed: array[1..MaximumHubPorts] of Boolean;
+    { Every port was looked at once since the hub was taken (the nodes
+      of devices it had before a stop and did not find again go then). }
+    FirstPassDone: Boolean;
   end;
 
 function HubOf(Device: PUsbDevice): PUsbHub;
@@ -454,6 +469,19 @@ begin
       TakePortDeviceAway(Hub, Port, ': device failed, taken away');
       Hub^.PortFailed[Port] := True;
     end;
+    { Asked to be set up afresh (UsbEnumerateDeviceAgain). }
+    if (Hub^.Devices[Port] <> nil) and Hub^.Devices[Port]^.EnumerateAgain then
+    begin
+      TakePortDeviceAway(Hub, Port, ': device taken away to be set up again (a better driver wants it)');
+      Hub^.PortFailed[Port] := False;
+      SetUpPortDevice(Hub, Port);
+    end;
+  end;
+  if not Hub^.FirstPassDone and ((Changed and not PtrUInt(1)) <> 0) then
+  begin
+    Hub^.FirstPassDone := True;
+    if Device^.Node <> nil then
+      RemoveDetachedUsbNodes(Device^.Node);
   end;
   for Port := 1 to Hub^.Description.PortCount do
     if Hub^.Devices[Port] <> nil then
@@ -484,7 +512,7 @@ begin
     Exit;
   Hub^.Devices[Device^.ParentPort] := nil;
   AtomicOr(Hub^.ChangedPorts, PtrUInt(1) shl Device^.ParentPort);
-  UsbWakePortWatcher;
+  UsbWakePortWatcher(Device^.Parent);
 end;
 
 function ResetUsbHubPortAfterWaking(Hub: PUsbDevice; Port: LongWord; out Speed: LongWord): Boolean;
@@ -521,7 +549,7 @@ begin
   if Length > 1 then
     Bits := Bits or (PtrUInt(Data[1]) shl 8);
   AtomicOr(PUsbHub(Context)^.ChangedPorts, Bits);
-  UsbWakePortWatcher;
+  UsbWakePortWatcher(Device);
 end;
 
 function ReadHubDescriptor(Hub: PUsbHub): Boolean;
@@ -676,6 +704,7 @@ begin
     Exit;
   end;
   UsbAddResumeHandler(Device, @ResumeHub, Hub);
+  UsbSetInterfaceContext(Device, Hub);
   ReportNewHub(Hub);
   PowerPorts(Hub);
   MarkEveryPortChanged(Hub);
@@ -709,6 +738,58 @@ begin
   end;
 end;
 
+{ --- Stopping ------------------------------------------------------------------- }
+
+{ The device's drivers stopped already (its nodes are not started):
+  taken away by a stop of what is above it, its nodes kept. }
+function DriversStopped(Device: PUsbDevice): Boolean;
+begin
+  Result := (Device^.Node <> nil) and (Device^.Node^.State <> DeviceStateStarted) and
+    (Device^.Node^.State <> DeviceStateStarting);
+end;
+
+{ Marks the devices behind the hub (and behind hubs behind it) whose
+  drivers stopped. }
+procedure MarkStoppedDevicesBehind(Hub: PUsbHub);
+var
+  Port: LongWord;
+  Behind: PUsbDevice;
+begin
+  for Port := 1 to Hub^.Description.PortCount do
+  begin
+    Behind := Hub^.Devices[Port];
+    if Behind = nil then
+      Continue;
+    if DriversStopped(Behind) then
+      Behind^.KeepsNodes := True;
+    if Behind^.Hub <> nil then
+      MarkStoppedDevicesBehind(HubOf(Behind));
+  end;
+end;
+
+{ Under the controller's port lock (Drivers.UsbInterfaces). }
+function StopUsbHub(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Hub: PUsbHub;
+  Port: LongWord;
+begin
+  Result := True;
+  Hub := PUsbHub(Context);
+  if (Hub = nil) or (Device^.Hub <> Hub) then
+    Exit;
+  MarkStoppedDevicesBehind(Hub);
+  for Port := 1 to Hub^.Description.PortCount do
+    TakePortDeviceAway(Hub, Port, ': device taken away (its hub''s driver stops)');
+  Device^.Hub := nil;
+end;
+
+procedure RemoveUsbHub(Device: PUsbDevice; Context: Pointer);
+begin
+  if Context <> nil then
+    FreeKernelMemory(Context);
+end;
+
 var
   HubMatches: array[0..2] of TDeviceMatch;
   HubDriver: TDriverDescription;
@@ -721,6 +802,7 @@ begin
   HubMatches[1] := UsbInterfaceClassMatch(UsbClassHub, MatchAny, MatchAny, nil);
   HubMatches[2] := EndOfMatches;
   RegisterUsbInterfaceDriver(HubDriver, 'hub', @HubMatches[0], @ProbeUsbHub);
+  SetUsbInterfaceDriverStop(HubDriver, @StopUsbHub, @RemoveUsbHub);
 end;
 
 end.

@@ -254,6 +254,7 @@ begin
     Fail(Relay, FailureStartRefused);
     Exit;
   end;
+  TakeCompletionsInHostCalls(Relay);
   FillMemory(@Setup, SizeOf(Setup), 0);
   Setup.ClassDevice := 0;
   Setup.Queue := 0;

@@ -41,6 +41,13 @@
   instance and itself, and waits up to RemovalWaitMilliseconds for it,
   so the node's removal finds nothing of the relay's left.
 
+  A driver stop of the node (docs/architecture/stop-and-start.md: a
+  restart, a rebind, the controller stopping) is the same as a removal
+  (UsbRelayStop; the interface's endpoints were closed already by
+  Drivers.UsbInterfaces): the relay ends and is waited for, and the
+  next start binds a new one. A dual-mode driver's stop hands a
+  binding here (IsUsbRelayBinding).
+
   Bindings are kept in a table, one per relay record, never freed: an
   interrupt IN pipe hands its reports to a binding until its device is
   gone, and a binding whose device is gone ignores them.
@@ -54,6 +61,7 @@ interface
 
 uses
   Abi.SystemCalls,
+  Io.DeviceNodes,
   Drivers.Xhci,
   Drivers.UsbDescriptors,
   Relay.Types,
@@ -67,6 +75,15 @@ function BindUsbInterfaceToRelay(Device: PUsbDevice; UsbInterface: PUsbInterface
   description is made and registered with the device manager (devices
   plugged in from now on are offered to it). }
 procedure RegisterUserModeDriver(Driver: PIndexedDriver);
+{ True if Context (an interface node's driver context) is a relay
+  binding: the interface runs in user mode. }
+function IsUsbRelayBinding(Context: Pointer): Boolean;
+{ The interface's driver stops (Drivers.UsbInterfaces' stop routine,
+  Context a binding): the relay ends, waited for. }
+function UsbRelayStop(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+{ Its removal: bindings stay in their table (nothing to free). }
+procedure UsbRelayForget(Device: PUsbDevice; Context: Pointer);
 { The relay bound to node NodeId, nil if none. }
 function RelayOfNode(NodeId: QWord): PRelay;
 { Device queries show the user-mode part of the nodes' bindings. }
@@ -82,7 +99,6 @@ uses
   Kernel.PriorityLevel,
   Kernel.Mutex,
   Io.DeviceMatching,
-  Io.DeviceNodes,
   Io.UsbMatching,
   Io.DeviceQueries,
   Io.TextBuffers,
@@ -359,7 +375,7 @@ var
   Index: LongInt;
 begin
   Binding := PUsbBinding(Context);
-  if (Binding^.Device <> Device) or Binding^.Gone then
+  if (Device = nil) or (Binding^.Device <> Device) or Binding^.Gone then
     Exit;
   Binding^.Gone := True;
   Relay := Binding^.Relay;
@@ -370,6 +386,22 @@ begin
   SignalEvent(Relay^.Work);
   Events[0] := @Relay^.RemovalDone;
   WaitForAnyEvent(@Events[0], 1, RemovalWaitMilliseconds, False, Index);
+end;
+
+function IsUsbRelayBinding(Context: Pointer): Boolean;
+begin
+  Result := (PtrUInt(Context) >= PtrUInt(@Bindings[0])) and (PtrUInt(Context) <= PtrUInt(@Bindings[MaximumBindings - 1]));
+end;
+
+function UsbRelayStop(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+begin
+  InterfaceRemoved(Device, Context);
+  Result := True;
+end;
+
+procedure UsbRelayForget(Device: PUsbDevice; Context: Pointer);
+begin
 end;
 
 { --- Binding ---------------------------------------------------------------- }
@@ -471,6 +503,7 @@ begin
     Inc(Indexed^.BoundCount);
   Binding^.Relay := Relay;
   UsbAddRemovalHandler(Device, @InterfaceRemoved, Binding);
+  UsbSetInterfaceContext(Device, Binding);
   Result := True;
 end;
 
@@ -561,6 +594,7 @@ begin
     Driver^.Description.Matches := @Driver^.Matches[0];
     Driver^.Description.Service := DeviceServiceIoSystem;
     Driver^.Description.BusRoutine := Pointer(@ProbeUserModeInterface);
+    SetUsbInterfaceDriverStop(Driver^.Description, @UsbRelayStop, @UsbRelayForget);
     Driver^.DescriptionRegistered := RegisterLateUsbInterfaceDriver(@Driver^.Description);
     if Driver^.DescriptionRegistered then
     begin
