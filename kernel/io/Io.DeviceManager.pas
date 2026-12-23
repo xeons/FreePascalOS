@@ -137,7 +137,9 @@ uses
   Debug.Output,
   Io.TextBuffers,
   Io.DeviceEvents,
-  Io.DeviceStartPlanning;
+  Io.DeviceStartPlanning,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger;
 
 const
   DisableListLength = 256;
@@ -164,6 +166,9 @@ var
 
 procedure InitializeDeviceManager;
 begin
+  { The ledger first: what the drivers take from here on is theirs. }
+  InitializeResourceLedger;
+  StartResourceLedgerThread;
   InitializeDeviceEvents;
   InitializeDeviceNodes;
   InitializeMutex(BindLock);
@@ -203,6 +208,7 @@ begin
     Exit;
   Driver^.Order := DriverCount;
   Driver^.Disabled := NameIsDisabled(Driver^.Name);
+  Driver^.Checked := DriverIsChecked(Driver^.Name);
   Driver^.BoundCount := 0;
   Drivers[DriverCount] := Driver;
   Inc(DriverCount);
@@ -307,6 +313,7 @@ end;
 
 procedure FindCandidates(Node: PDeviceNode);
 var
+  PreviousOwner: LongWord;
   Index: LongInt;
   Match: PDeviceMatch;
   Rank: LongWord;
@@ -329,7 +336,11 @@ begin
     if Candidate.Disabled then
       Candidate.Outcome := DeviceCandidateDisabled;
     if Assigned(Drivers[Index]^.ProbeDevice) and not Candidate.Disabled then
+    begin
+      PreviousOwner := EnterLedgerOwner(LongWord(Node^.Id));
       Candidate.ProbeScore := Drivers[Index]^.ProbeDevice(Node);
+      LeaveLedgerOwner(PreviousOwner);
+    end;
     Node^.Candidates[Node^.CandidateCount] := Candidate;
     Inc(Node^.CandidateCount);
   end;
@@ -387,6 +398,9 @@ begin
   if (Node^.Driver <> nil) and (Node^.State = DeviceStateStarted) and (Node^.Driver^.BoundCount > 0) then
     Dec(Node^.Driver^.BoundCount);
   SetDeviceNodeState(Node, DeviceStateRemoved, DeviceStatusRemoved, 'the hardware is gone', DeviceEventNodeRemoved);
+  { What its driver still holds is a leak (looked for once things have
+    settled: Io.ResourceLedger). }
+  ScheduleRemovalCheck(LongWord(Node^.Id));
 end;
 
 procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);
@@ -691,6 +705,7 @@ end;
   service). }
 procedure StartNode(Node: PDeviceNode);
 var
+  PreviousOwner: LongWord;
   Chosen: LongInt;
   Driver: PDriverDescription;
   Status: TDeviceStartStatus;
@@ -708,7 +723,12 @@ begin
   Node^.PendingReason[0] := #0;
   UnlockDeviceTree;
   SetDeviceNodeState(Node, DeviceStateStarting, DeviceStatusNone, nil, 0);
+  { What the start takes is the node's (Io.ResourceLedger). }
+  if Driver^.Checked then
+    MarkLedgerNodeChecked(LongWord(Node^.Id));
+  PreviousOwner := EnterLedgerOwner(LongWord(Node^.Id));
   Status := Driver^.StartDevice(Node);
+  LeaveLedgerOwner(PreviousOwner);
   case Status of
     DeviceStartOk:
       begin

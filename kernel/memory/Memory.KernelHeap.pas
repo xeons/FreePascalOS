@@ -76,6 +76,25 @@ type
 
 procedure SetKernelHeapReclaimer(Reclaimer: TKernelHeapReclaimer);
 
+type
+  { The resource ledger's (Io.ResourceLedger) record of a block taken or
+    given back by an owner whose driver is in checking mode: Frame is
+    the frame pointer of the heap's entry, for the taker's back trace. }
+  TKernelHeapLedgerTaken = procedure(Block: Pointer; ByteCount: QWord; Owner: LongWord; Frame: QWord);
+  TKernelHeapLedgerGiven = procedure(Block: Pointer; Owner: LongWord; Kind: LongWord; Caller: QWord);
+
+procedure SetKernelHeapLedgerRoutines(Taken: TKernelHeapLedgerTaken; Given: TKernelHeapLedgerGiven);
+{ What Owner's blocks hold now: how many, and the bytes asked for
+  (large blocks: their pages). }
+procedure KernelHeapUseOf(Owner: LongWord; out Blocks: LongInt; out Bytes: QWord);
+{ Block (from AllocateKernelMemory) counts for Owner from now on: a
+  framework keeping it for every device (a pool slot) gives it to the
+  kernel (0). }
+procedure SetKernelMemoryOwner(Block: Pointer; Owner: LongWord);
+{ Block is the resource ledger's entry of Kind (DeviceLedger*: a
+  firmware file) too: freeing it gives the entry back. }
+procedure SetKernelMemoryLedgerKind(Block: Pointer; Kind: Byte);
+
 implementation
 
 uses
@@ -92,6 +111,7 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Panic,
+  Kernel.LedgerOwners,
   Debug.Output;
 
 type
@@ -107,6 +127,96 @@ var
   LargeAllocationCount: QWord;
   LargeAllocationPages: QWord;
   HeapReclaimer: TKernelHeapReclaimer;
+  { Per owner (heap lock): blocks and bytes held. }
+  OwnerBlocks: array[0..LedgerOwnerLimit] of LongInt;
+  OwnerBytes: array[0..LedgerOwnerLimit] of QWord;
+  LedgerTaken: TKernelHeapLedgerTaken;
+  LedgerGiven: TKernelHeapLedgerGiven;
+
+procedure SetKernelHeapLedgerRoutines(Taken: TKernelHeapLedgerTaken; Given: TKernelHeapLedgerGiven);
+begin
+  LedgerTaken := Taken;
+  LedgerGiven := Given;
+end;
+
+{ Heap lock held. }
+procedure CountForOwner(Block: PBlockHeader; Owner: LongWord; Bytes: QWord);
+begin
+  if Owner > LedgerOwnerLimit then
+    Owner := LedgerOwnerKernel;
+  Block^.LedgerOwner := Word(Owner);
+  Block^.LedgerKind := 0;
+  Inc(OwnerBlocks[Owner]);
+  OwnerBytes[Owner] := OwnerBytes[Owner] + Bytes;
+end;
+
+{ Heap lock held. }
+procedure UncountForOwner(Block: PBlockHeader; Bytes: QWord);
+var
+  Owner: LongWord;
+begin
+  Owner := Block^.LedgerOwner;
+  if OwnerBlocks[Owner] > 0 then
+    Dec(OwnerBlocks[Owner]);
+  if OwnerBytes[Owner] >= Bytes then
+    OwnerBytes[Owner] := OwnerBytes[Owner] - Bytes
+  else
+    OwnerBytes[Owner] := 0;
+end;
+
+function BlockBytes(Block: PBlockHeader): QWord;
+begin
+  if Block^.Magic = HeaderMagicLargeAllocated then
+    Result := Block^.PageCount * PageSize
+  else
+    Result := Block^.RequestedBytes;
+end;
+
+procedure KernelHeapUseOf(Owner: LongWord; out Blocks: LongInt; out Bytes: QWord);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  Blocks := 0;
+  Bytes := 0;
+  if Owner > LedgerOwnerLimit then
+    Exit;
+  PreviousLevel := AcquireSpinLock(HeapLock);
+  Blocks := OwnerBlocks[Owner];
+  Bytes := OwnerBytes[Owner];
+  ReleaseSpinLock(HeapLock, PreviousLevel);
+end;
+
+procedure SetKernelMemoryOwner(Block: Pointer; Owner: LongWord);
+var
+  Header: PBlockHeader;
+  PreviousLevel: TPriorityLevel;
+  Bytes: QWord;
+  Kind: Byte;
+begin
+  if Block = nil then
+    Exit;
+  Header := PBlockHeader(Block) - 1;
+  if (Header^.Magic <> HeaderMagicSmallAllocated) and (Header^.Magic <> HeaderMagicLargeAllocated) then
+    Exit;
+  PreviousLevel := AcquireSpinLock(HeapLock);
+  Bytes := BlockBytes(Header);
+  Kind := Header^.LedgerKind;
+  UncountForOwner(Header, Bytes);
+  CountForOwner(Header, Owner, Bytes);
+  Header^.LedgerKind := Kind;
+  ReleaseSpinLock(HeapLock, PreviousLevel);
+end;
+
+procedure SetKernelMemoryLedgerKind(Block: Pointer; Kind: Byte);
+var
+  Header: PBlockHeader;
+begin
+  if Block = nil then
+    Exit;
+  Header := PBlockHeader(Block) - 1;
+  if (Header^.Magic = HeaderMagicSmallAllocated) or (Header^.Magic = HeaderMagicLargeAllocated) then
+    Header^.LedgerKind := Kind;
+end;
 
 procedure WriteHeapCheckLevel;
 begin
@@ -182,7 +292,7 @@ begin
   while Offset + BlockSize <= PageSize do
   begin
     Block := PBlockHeader(PageStart + Offset);
-    Block^.SizeClass := LongWord(ClassIndex);
+    Block^.SizeClass := Byte(ClassIndex);
     if KernelHeapCheckLevel <> HeapChecksOff then
       FillNewFreeBlock(Block);
     PushFreeSmallBlock(Block);
@@ -193,7 +303,7 @@ begin
   Result := True;
 end;
 
-function AllocateSmallBlock(ClassIndex: Integer; ByteCount: QWord): Pointer;
+function AllocateSmallBlock(ClassIndex: Integer; ByteCount: QWord; Owner: LongWord): Pointer;
 var
   PreviousLevel: TPriorityLevel;
   Block: PBlockHeader;
@@ -221,6 +331,7 @@ begin
     CheckFreeBlockBeforeReuse(Block);
   Block^.Magic := HeaderMagicSmallAllocated;
   Block^.RequestedBytes := ByteCount;
+  CountForOwner(Block, Owner, ByteCount);
 
   ReleaseSpinLock(HeapLock, PreviousLevel);
   if KernelHeapCheckLevel <> HeapChecksOff then
@@ -247,7 +358,7 @@ begin
   Result := StartAddress;
 end;
 
-function AllocateLargeBlock(TotalBytes: QWord): Pointer;
+function AllocateLargeBlock(TotalBytes: QWord; Owner: LongWord): Pointer;
 var
   PageCount: QWord;
   StartAddress: QWord;
@@ -267,6 +378,7 @@ begin
   PreviousLevel := AcquireSpinLock(HeapLock);
   Inc(LargeAllocationCount);
   LargeAllocationPages := LargeAllocationPages + PageCount;
+  CountForOwner(Block, Owner, PageCount * PageSize);
   ReleaseSpinLock(HeapLock, PreviousLevel);
 
   { The pages come zeroed; with heap checks they hold junk instead, as
@@ -282,30 +394,40 @@ begin
   HeapReclaimer := Reclaimer;
 end;
 
-function TryAllocate(ByteCount, TotalBytes: QWord): Pointer;
+function TryAllocate(ByteCount, TotalBytes: QWord; Owner: LongWord): Pointer;
 begin
   if TotalBytes <= LargestSmallBlock then
-    Result := AllocateSmallBlock(SizeClassFor(TotalBytes), ByteCount)
+    Result := AllocateSmallBlock(SizeClassFor(TotalBytes), ByteCount, Owner)
   else
-    Result := AllocateLargeBlock(TotalBytes);
+    Result := AllocateLargeBlock(TotalBytes, Owner);
 end;
 
+{ Built with a frame (rbp chain): the ledger's back trace of the taker
+  starts at it. }
+{$push}
+{$stackframes on}
 function AllocateKernelMemory(ByteCount: QWord): Pointer;
 var
   TotalBytes: QWord;
   Reclaimer: TKernelHeapReclaimer;
+  Owner: LongWord;
 begin
   if ByteCount = 0 then
     Exit(nil);
 
+  Owner := CurrentLedgerOwner;
   TotalBytes := ByteCount + SizeOf(TBlockHeader);
-  Result := TryAllocate(ByteCount, TotalBytes);
-  if Result <> nil then
-    Exit;
-  Reclaimer := HeapReclaimer;
-  if Assigned(Reclaimer) and Reclaimer(PagesForBytes(TotalBytes) + 1) then
-    Result := TryAllocate(ByteCount, TotalBytes);
+  Result := TryAllocate(ByteCount, TotalBytes, Owner);
+  if Result = nil then
+  begin
+    Reclaimer := HeapReclaimer;
+    if Assigned(Reclaimer) and Reclaimer(PagesForBytes(TotalBytes) + 1) then
+      Result := TryAllocate(ByteCount, TotalBytes, Owner);
+  end;
+  if (Result <> nil) and Assigned(LedgerTaken) and LedgerOwnerIsChecked(Owner) then
+    LedgerTaken(Result, ByteCount, Owner, ReadFramePointer);
 end;
+{$pop}
 
 function AllocateZeroedKernelMemory(ByteCount: QWord): Pointer;
 begin
@@ -345,6 +467,9 @@ var
   PreviousLevel: TPriorityLevel;
 begin
   CheckSizeClass(Block);
+  PreviousLevel := AcquireSpinLock(HeapLock);
+  UncountForOwner(Block, Block^.RequestedBytes);
+  ReleaseSpinLock(HeapLock, PreviousLevel);
   if KernelHeapCheckLevel <> HeapChecksOff then
     PrepareFreedSmallBlock(Block, Caller);
 
@@ -371,6 +496,7 @@ begin
   Block^.Magic := HeaderMagicFree;
 
   PreviousLevel := AcquireSpinLock(HeapLock);
+  UncountForOwner(Block, PageCount * PageSize);
   Dec(LargeAllocationCount);
   LargeAllocationPages := LargeAllocationPages - PageCount;
   ReleaseSpinLock(HeapLock, PreviousLevel);
@@ -398,6 +524,10 @@ begin
     for the heap check reports. }
   Caller := PQWord(ReadFramePointer + QWord(SizeOf(QWord)))^;
   Header := PBlockHeader(Block) - 1;
+  if Assigned(LedgerGiven) and
+     ((Header^.Magic = HeaderMagicSmallAllocated) or (Header^.Magic = HeaderMagicLargeAllocated)) and
+     ((Header^.LedgerKind <> 0) or LedgerOwnerIsChecked(Header^.LedgerOwner)) then
+    LedgerGiven(Block, Header^.LedgerOwner, Header^.LedgerKind, Caller);
   case Header^.Magic of
     HeaderMagicSmallAllocated:
       FreeSmallBlock(Header, Caller);

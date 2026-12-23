@@ -242,6 +242,11 @@ type
       by their NextOwned; nil for none. Given up as abandoned when the
       thread ends (Kernel.MutexEvents). Dispatcher lock. }
     OwnedMutexes: Pointer;
+
+    { The resource ledger's owner of what the thread takes
+      (Kernel.LedgerOwners): the device node it works for, 0 for the
+      kernel. A kernel thread inherits its creator's. }
+    LedgerOwner: LongWord;
   end;
 
 { The 64-byte aligned register image inside Thread^.FpuState (XSAVE

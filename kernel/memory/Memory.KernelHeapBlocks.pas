@@ -44,7 +44,14 @@ type
   { Exactly 16 bytes so that the memory after it stays 16-byte aligned. }
   TBlockHeader = record
     Magic: LongWord;
-    SizeClass: LongWord;
+    SizeClass: Byte;
+    { An allocated block that is a resource ledger entry of this kind as
+      well (a firmware file: Io.Firmware), given back when it is freed;
+      0 for none. }
+    LedgerKind: Byte;
+    { The resource ledger's owner of an allocated block
+      (Kernel.LedgerOwners: a device node's identifier, 0 the kernel). }
+    LedgerOwner: Word;
     case Integer of
       { Large blocks: the number of mapped pages. }
       0: (PageCount: QWord);

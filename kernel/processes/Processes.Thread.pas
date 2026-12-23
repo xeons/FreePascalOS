@@ -186,6 +186,7 @@ uses
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Scheduler,
+  Kernel.LedgerOwners,
   Kernel.Panic;
 
 function ThreadFromProcessLink(Entry: PListEntry): PThread;
@@ -333,6 +334,9 @@ begin
     InitializeThreadControlBlock(@Thread^.ControlBlock, Thread^.KernelStack.Base,
       Thread^.KernelStack.Top, StartRoutine, StartContext, Priority, Name);
   Thread^.ControlBlock.ThreadId := AllocateProcessOrThreadId;
+  { A kernel thread works for the device its creator works for. }
+  if Process = SystemProcess then
+    Thread^.ControlBlock.LedgerOwner := CurrentLedgerOwner;
   Thread^.ControlBlock.Owner := Thread;
   Thread^.ControlBlock.AddressSpaceRoot := Process^.PageTableRoot;
   { Set before it starts: once started it may run (and end) at once. }

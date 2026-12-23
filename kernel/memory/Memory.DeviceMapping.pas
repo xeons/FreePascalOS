@@ -51,8 +51,10 @@ procedure UnmapDeviceMemory(Address: Pointer; SizeInBytes: QWord);
 implementation
 
 uses
+  Abi.SystemCalls,
   Memory.VirtualRanges,
-  Memory.Arch.PageTables;
+  Memory.Arch.PageTables,
+  Io.ResourceLedger;
 
 { The physical pages belong to the device, so they are only unmapped,
   never freed. }
@@ -108,14 +110,20 @@ begin
   Result := Pointer(VirtualStart + OffsetInPage);
 end;
 
+{ The resource ledger's: the mapping is its taker's (the device whose
+  driver maps it). }
 function MapDeviceMemory(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
 begin
   Result := MapDeviceRange(PhysicalAddress, SizeInBytes, MappingWritable or MappingUncached);
+  if Result <> nil then
+    LedgerTake(DeviceLedgerDeviceMemory, PtrUInt(Result), SizeInBytes, nil);
 end;
 
 function MapDeviceMemoryWriteCombined(PhysicalAddress: TPhysicalAddress; SizeInBytes: QWord): Pointer;
 begin
   Result := MapDeviceRange(PhysicalAddress, SizeInBytes, MappingWritable or MappingWriteCombining or MappingDevice);
+  if Result <> nil then
+    LedgerTake(DeviceLedgerDeviceMemory, PtrUInt(Result), SizeInBytes, nil);
 end;
 
 procedure UnmapDeviceMemory(Address: Pointer; SizeInBytes: QWord);
@@ -126,6 +134,7 @@ var
 begin
   if (Address = nil) or (SizeInBytes = 0) then
     Exit;
+  LedgerGive(DeviceLedgerDeviceMemory, PtrUInt(Address));
 
   VirtualStart := RoundDownToPage(QWord(Address));
   OffsetInPage := QWord(Address) - VirtualStart;

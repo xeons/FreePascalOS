@@ -19,36 +19,70 @@
 {
   Firmware files for drivers: patches and microcode a device needs from
   the operating system, kept in /lib/firmware on the system volume
-  (laid out like linux-firmware: rtl_nic/rtl8125b-2.fw and so on).
+  (laid out like linux-firmware: rtl_nic/rtl8125b-2.fw and so on), the
+  firmware service of docs/architecture/driver-framework.md.
 
   Drivers start before any volume is mounted, so a driver asks for a
-  file (RequestFirmware) and is called back with it once the volumes
-  are (Io.Startup calls DeliverRequestedFirmware after mounting them);
-  a request made after that is answered at once. The callback runs at
-  passive level on the startup thread, and gets the file's contents in
-  kernel memory, which become the driver's (FreeKernelMemory when done),
-  or nil if there is no system volume or no such file - the driver then
-  carries on without it.
+  file (RequestDeviceFirmware, or RequestFirmware for one name) and is
+  called back with it once the volumes are (Io.Startup calls
+  DeliverRequestedFirmware after mounting them); a request made after
+  that is answered at once. The callback runs at passive level, as the
+  device that asked (Kernel.LedgerOwners), and gets the file's
+  contents in kernel memory, which become the driver's: it frees them
+  (FreeKernelMemory, or ReleaseFirmware) when done, or nil if there is
+  no system volume or no such file - the driver then carries on without
+  it.
+
+    - Candidates: a request names up to MaximumFirmwareNames files, best
+      first (a newer API version, then older ones); the first that
+      exists wins and the callback is told which. Each is looked for in
+      /lib/firmware/updates first, then /lib/firmware (Linux's order).
+    - FirmwareOptional: a file the driver can do without (a calibration
+      override): its absence is not reported as a failure.
+    - FirmwareKeepForResume: the service keeps a copy of the bytes, and a
+      later request for the same file (on resume, when the volume may
+      sit on a device that resumes later) is answered from it.
+    - The node: the file chosen, its size, its CRC-32 and how many names
+      were tried are the node's properties (firmware.file, .size,
+      .crc32, .tried), and the request and its answer are its events.
+    - The ledger: the delivered buffer is the asking node's firmware
+      entry (Io.ResourceLedger, DeviceLedgerFirmware, with the file's
+      name) until it is freed.
 }
 unit Io.Firmware;
 
 {$mode objfpc}
+{$pointermath on}
 
 interface
 
 type
   { Data is nil if the file could not be read. }
   TFirmwareArrived = procedure(Context: Pointer; Data: PByte; Size: QWord);
+  { The same for a list of candidates: NameIndex says which one Data
+    is (-1 when none was found). }
+  TFirmwareChosen = procedure(Context: Pointer; Data: PByte; Size: QWord; NameIndex: LongInt);
 
 const
   { Larger files are refused (firmware files are a few KiB to a few
     hundred). }
   MaximumFirmwareBytes = 4 * 1024 * 1024;
+  MaximumFirmwareNames = 8;
+
+  FirmwareOptional = $1;
+  FirmwareKeepForResume = $2;
 
 { Asks for /lib/firmware/Name (Name relative to it, e.g.
   "rtl_nic/rtl8125b-2.fw"). Passive level. Name must stay valid until
-  the callback. }
+  the callback. For the device the caller works for. }
 procedure RequestFirmware(Name: PChar; Arrived: TFirmwareArrived; Context: Pointer);
+{ Asks for the first of Names[0..NameCount - 1] that exists, for Node
+  (a PDeviceNode; nil: the device the caller works for), with
+  Firmware* flags. The names must stay valid until the callback. }
+procedure RequestDeviceFirmware(Node: Pointer; Names: PPChar; NameCount: LongInt; Flags: LongWord;
+  Chosen: TFirmwareChosen; Context: Pointer);
+{ The driver is done with a delivered file. }
+procedure ReleaseFirmware(Data: PByte);
 
 { Once the volumes are mounted, and again whenever the system volume
   is found: if there is a system volume, reads the requests made so far
@@ -61,7 +95,10 @@ procedure DeliverRequestedFirmware;
 implementation
 
 uses
+  Abi.SystemCalls,
+  Runtime.Memory,
   Runtime.Text,
+  Runtime.Checksums,
   Memory.KernelHeap,
   FileSystem.Types,
   FileSystem.Files,
@@ -69,18 +106,34 @@ uses
   Processes.Paths,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
+  Kernel.LedgerOwners,
+  Io.DeviceNodes,
+  Io.DeviceEvents,
+  Io.ResourceLedger,
   Debug.Output;
 
 const
   FirmwareDirectory = '/lib/firmware/';
+  UpdatesDirectory = '/lib/firmware/updates/';
   MaximumRequests = 32;
+  MaximumCachedFiles = 16;
   PathCapacity = 256;
 
 type
   TFirmwareRequest = record
-    Name: PChar;
+    Names: array[0..MaximumFirmwareNames - 1] of PChar;
+    NameCount: LongInt;
+    Flags: LongWord;
+    Owner: LongWord;
     Arrived: TFirmwareArrived;
+    Chosen: TFirmwareChosen;
     Context: Pointer;
+  end;
+
+  TCachedFirmware = record
+    Name: array[0..PathCapacity - 1] of Char;
+    Data: PByte;
+    Size: QWord;
   end;
 
 var
@@ -91,6 +144,11 @@ var
   SaidHeld: Boolean;
   { Guards the three above (requests come from drivers' threads). }
   Lock: TSpinLock;
+  { Kept for resume (FirmwareKeepForResume): the kernel's copies. Its
+    own lock: the copies are made outside Lock. }
+  Cache: array[0..MaximumCachedFiles - 1] of TCachedFirmware;
+  CacheCount: Integer;
+  CacheLock: TSpinLock;
 
 procedure Report(Name: PChar; Text: PChar);
 begin
@@ -103,8 +161,9 @@ begin
   DebugEndMessage;
 end;
 
-{ The file's contents in kernel memory, or nil. }
-function ReadFirmwareFile(Name: PChar; out Size: QWord): PByte;
+{ The file at Directory + Name in kernel memory, or nil (Missing: it is
+  not there, rather than unreadable). }
+function ReadFromDirectory(Directory, Name: PChar; out Size: QWord; out Missing: Boolean): PByte;
 var
   RelativePath: array[0..PathCapacity - 1] of Char;
   KernelPath: array[0..ProcessPathCapacity - 1] of Char;
@@ -114,19 +173,13 @@ var
 begin
   Result := nil;
   Size := 0;
-  if not SelectSystemVolume then
-  begin
-    Report(Name, 'not loaded, there is no system volume');
-    Exit;
-  end;
-  CopyText(@RelativePath[0], FirmwareDirectory, PathCapacity);
+  Missing := True;
+  CopyText(@RelativePath[0], Directory, PathCapacity);
   CopyText(@RelativePath[TextLength(@RelativePath[0])], Name, PathCapacity - TextLength(@RelativePath[0]));
   SystemVolumePath(@RelativePath[0], @KernelPath[0], ProcessPathCapacity);
   if OpenPath(@KernelPath[0], OpenedFile) <> StatusSuccess then
-  begin
-    Report(Name, 'not found, going on without it');
     Exit;
-  end;
+  Missing := False;
   if (GetFileInformation(OpenedFile, Information) <> StatusSuccess) or (Information.SizeInBytes = 0) or
      (Information.SizeInBytes > MaximumFirmwareBytes) then
   begin
@@ -152,7 +205,7 @@ begin
   DebugBeginMessage;
   DebugWriteTag('firmware');
   DebugWrite('loaded ');
-  DebugWrite(FirmwareDirectory);
+  DebugWrite(Directory);
   DebugWrite(Name);
   DebugWrite(', ');
   DebugWriteDecimal(Size);
@@ -160,24 +213,183 @@ begin
   DebugEndMessage;
 end;
 
-procedure Deliver(const Request: TFirmwareRequest);
+{ A copy of the cached file Name, or nil. }
+function CopyFromCache(Name: PChar; out Size: QWord): PByte;
+var
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+  Found: Integer;
+begin
+  Result := nil;
+  Size := 0;
+  Found := -1;
+  PreviousLevel := AcquireSpinLock(CacheLock);
+  for Index := 0 to CacheCount - 1 do
+    if TextIsEqual(@Cache[Index].Name[0], Name) then
+    begin
+      Found := Index;
+      Size := Cache[Index].Size;
+      Break;
+    end;
+  ReleaseSpinLock(CacheLock, PreviousLevel);
+  if Found < 0 then
+    Exit;
+  { Cached files are never dropped: the entry stays where it is. }
+  Result := PByte(AllocateKernelMemory(Size));
+  if Result <> nil then
+    CopyMemory(Result, Cache[Found].Data, Size);
+end;
+
+procedure KeepInCache(Name: PChar; Data: PByte; Size: QWord);
+var
+  Copy: PByte;
+  PreviousLevel: TPriorityLevel;
+  PreviousOwner: LongWord;
+  Index: Integer;
+  Kept: Boolean;
+begin
+  PreviousLevel := AcquireSpinLock(CacheLock);
+  for Index := 0 to CacheCount - 1 do
+    if TextIsEqual(@Cache[Index].Name[0], Name) then
+    begin
+      ReleaseSpinLock(CacheLock, PreviousLevel);
+      Exit;
+    end;
+  Kept := CacheCount < MaximumCachedFiles;
+  ReleaseSpinLock(CacheLock, PreviousLevel);
+  if not Kept then
+    Exit;
+  { The cache is the kernel's, not the device's. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  Copy := PByte(AllocateKernelMemory(Size));
+  LeaveLedgerOwner(PreviousOwner);
+  if Copy = nil then
+    Exit;
+  CopyMemory(Copy, Data, Size);
+  PreviousLevel := AcquireSpinLock(CacheLock);
+  if CacheCount < MaximumCachedFiles then
+  begin
+    CopyText(@Cache[CacheCount].Name[0], Name, PathCapacity);
+    Cache[CacheCount].Data := Copy;
+    Cache[CacheCount].Size := Size;
+    Inc(CacheCount);
+    Copy := nil;
+  end;
+  ReleaseSpinLock(CacheLock, PreviousLevel);
+  if Copy <> nil then
+    FreeKernelMemory(Copy);
+end;
+
+{ The first candidate there is: the cache's copy, then updates, then
+  the directory itself. }
+function ReadCandidates(constref Request: TFirmwareRequest; out Size: QWord; out NameIndex: LongInt): PByte;
+var
+  Missing: Boolean;
+  Index: LongInt;
+begin
+  Result := nil;
+  Size := 0;
+  for Index := 0 to Request.NameCount - 1 do
+  begin
+    NameIndex := Index;
+    if (Request.Flags and FirmwareKeepForResume) <> 0 then
+    begin
+      Result := CopyFromCache(Request.Names[NameIndex], Size);
+      if Result <> nil then
+        Exit;
+    end;
+    Result := ReadFromDirectory(UpdatesDirectory, Request.Names[NameIndex], Size, Missing);
+    if (Result = nil) and Missing then
+      Result := ReadFromDirectory(FirmwareDirectory, Request.Names[NameIndex], Size, Missing);
+    if Result <> nil then
+    begin
+      if (Request.Flags and FirmwareKeepForResume) <> 0 then
+        KeepInCache(Request.Names[NameIndex], Result, Size);
+      Exit;
+    end;
+    if not Missing then
+      Break;
+  end;
+  NameIndex := -1;
+end;
+
+procedure RecordOnNode(Node: PDeviceNode; constref Request: TFirmwareRequest; Data: PByte; Size: QWord;
+  NameIndex: LongInt);
+var
+  Tried: LongInt;
+begin
+  if Node = nil then
+    Exit;
+  if NameIndex >= 0 then
+    Tried := NameIndex + 1
+  else
+    Tried := Request.NameCount;
+  LockDeviceTree;
+  SetNodeIntegerProperty(Node, 'firmware.tried', Tried);
+  if Data <> nil then
+  begin
+    SetNodeTextProperty(Node, 'firmware.file', Request.Names[NameIndex]);
+    SetNodeIntegerProperty(Node, 'firmware.size', Int64(Size));
+    SetNodeIntegerProperty(Node, 'firmware.crc32', Crc32(Data, PtrUInt(Size)));
+  end;
+  NoteDeviceTreeChange;
+  UnlockDeviceTree;
+  if Data <> nil then
+    PostDeviceEvent(Node, DeviceEventFirmwareAnswered, nil, Request.Names[NameIndex])
+  else
+    PostDeviceEvent(Node, DeviceEventFirmwareAnswered, nil, 'no firmware file found');
+end;
+
+procedure Deliver(constref Request: TFirmwareRequest);
 var
   Data: PByte;
   Size: QWord;
+  NameIndex: LongInt;
+  PreviousOwner: LongWord;
+  Node: PDeviceNode;
 begin
-  Data := ReadFirmwareFile(Request.Name, Size);
-  Request.Arrived(Request.Context, Data, Size);
+  PreviousOwner := EnterLedgerOwner(Request.Owner);
+  Node := FindDeviceNode(Request.Owner);
+  if not SelectSystemVolume then
+  begin
+    Report(Request.Names[0], 'not loaded, there is no system volume');
+    Data := nil;
+    Size := 0;
+    NameIndex := -1;
+  end
+  else
+  begin
+    Data := ReadCandidates(Request, Size, NameIndex);
+    if Data = nil then
+      if (Request.Flags and FirmwareOptional) <> 0 then
+        Report(Request.Names[0], 'not there (optional)')
+      else
+        Report(Request.Names[0], 'not found, going on without it');
+  end;
+  if Data <> nil then
+  begin
+    { The buffer counts as the device's firmware, not as its memory. }
+    SetKernelMemoryOwner(Data, LedgerOwnerKernel);
+    LedgerTakeFor(Request.Owner, DeviceLedgerFirmware, PtrUInt(Data), Size, Request.Names[NameIndex]);
+    SetKernelMemoryLedgerKind(Data, DeviceLedgerFirmware);
+  end;
+  RecordOnNode(Node, Request, Data, Size, NameIndex);
+  if Assigned(Request.Chosen) then
+    Request.Chosen(Request.Context, Data, Size, NameIndex)
+  else
+    Request.Arrived(Request.Context, Data, Size);
+  LeaveLedgerOwner(PreviousOwner);
 end;
 
-procedure RequestFirmware(Name: PChar; Arrived: TFirmwareArrived; Context: Pointer);
+procedure Submit(var Request: TFirmwareRequest);
 var
-  Request: TFirmwareRequest;
   PreviousLevel: TPriorityLevel;
   Answer: (AnswerNow, AnswerHeld, AnswerFull);
+  Node: PDeviceNode;
 begin
-  Request.Name := Name;
-  Request.Arrived := Arrived;
-  Request.Context := Context;
+  Node := FindDeviceNode(Request.Owner);
+  if Node <> nil then
+    PostDeviceEvent(Node, DeviceEventFirmwareRequested, nil, Request.Names[0]);
   PreviousLevel := AcquireSpinLock(Lock);
   if VolumesAreMounted then
     Answer := AnswerNow
@@ -195,10 +407,58 @@ begin
       Deliver(Request);
     AnswerFull:
       begin
-        Report(Name, 'too many firmware requests, not loaded');
-        Arrived(Context, nil, 0);
+        Report(Request.Names[0], 'too many firmware requests, not loaded');
+        if Assigned(Request.Chosen) then
+          Request.Chosen(Request.Context, nil, 0, -1)
+        else
+          Request.Arrived(Request.Context, nil, 0);
       end;
   end;
+end;
+
+procedure RequestFirmware(Name: PChar; Arrived: TFirmwareArrived; Context: Pointer);
+var
+  Request: TFirmwareRequest;
+begin
+  ZeroMemory(@Request, SizeOf(Request));
+  Request.Names[0] := Name;
+  Request.NameCount := 1;
+  Request.Owner := CurrentLedgerOwner;
+  Request.Arrived := Arrived;
+  Request.Context := Context;
+  Submit(Request);
+end;
+
+procedure RequestDeviceFirmware(Node: Pointer; Names: PPChar; NameCount: LongInt; Flags: LongWord;
+  Chosen: TFirmwareChosen; Context: Pointer);
+var
+  Request: TFirmwareRequest;
+  Index: LongInt;
+begin
+  ZeroMemory(@Request, SizeOf(Request));
+  if NameCount > MaximumFirmwareNames then
+    NameCount := MaximumFirmwareNames;
+  for Index := 0 to NameCount - 1 do
+    Request.Names[Index] := Names[Index];
+  Request.NameCount := NameCount;
+  Request.Flags := Flags;
+  if Node <> nil then
+    Request.Owner := LongWord(PDeviceNode(Node)^.Id)
+  else
+    Request.Owner := CurrentLedgerOwner;
+  Request.Chosen := Chosen;
+  Request.Context := Context;
+  if NameCount <= 0 then
+  begin
+    Chosen(Context, nil, 0, -1);
+    Exit;
+  end;
+  Submit(Request);
+end;
+
+procedure ReleaseFirmware(Data: PByte);
+begin
+  FreeKernelMemory(Data);
 end;
 
 procedure DeliverRequestedFirmware;

@@ -86,8 +86,10 @@
 
 const
   { 2: locations of 64 characters (device tree paths); interrupt
-    resources; the DMA, IOMMU and mailbox links; relaxed links. }
-  DevicesAbiVersion = 2;
+    resources; the DMA, IOMMU and mailbox links; relaxed links.
+    3: the resource ledger (DevicePartLedger), drivers in checking
+    mode, the ledger's events. }
+  DevicesAbiVersion = 3;
 
   DeviceNameTextLength = 64;
   DeviceLocationLength = 64;
@@ -195,6 +197,42 @@ const
   DevicePartResources = 5;
   DevicePartDependencies = 6;
   DevicePartHistory = 7;
+  { What the node's driver holds (TAbiDeviceLedger). }
+  DevicePartLedger = 8;
+
+  { The resource ledger's kinds (TAbiDeviceLedgerEntry.Kind, the index
+    of TAbiDeviceLedger.Kinds). }
+  DeviceLedgerHeap = 1;
+  DeviceLedgerDmaBuffer = 2;
+  DeviceLedgerDmaMapping = 3;
+  DeviceLedgerDeviceMemory = 4;
+  DeviceLedgerIoPorts = 5;
+  DeviceLedgerFirmware = 6;
+  DeviceLedgerInterrupt = 7;
+  DeviceLedgerTimer = 8;
+  DeviceLedgerThread = 9;
+  DeviceLedgerDeferredCall = 10;
+  DeviceLedgerDeviceFile = 11;
+  DeviceLedgerNetworkAdapter = 12;
+  DeviceLedgerBlockDevice = 13;
+  DeviceLedgerAudio = 14;
+  DeviceLedgerInput = 15;
+  DeviceLedgerDisplay = 16;
+  { Any other class registration (game pads, cameras, backlights...). }
+  DeviceLedgerClass = 17;
+  DeviceLedgerEvent = 18;
+  { Routines registered with a framework (power, USB removal). }
+  DeviceLedgerHandler = 19;
+  DeviceLedgerKindCount = 20;
+  DeviceLedgerPageSize = 32;
+  DeviceLedgerTextLength = 32;
+  DeviceLedgerWhereLength = 48;
+
+  { TAbiDeviceLedger.Flags. }
+  { Its driver is in checking mode (driver.check=). }
+  DeviceLedgerChecked = $1;
+  { Removed, and the check after its removal ran. }
+  DeviceLedgerRemovalChecked = $2;
 
   { TAbiDeviceProperty.Kind. }
   DevicePropertyInteger = 1;
@@ -317,6 +355,8 @@ const
   DeviceDriverDisabled = $1;
   { Compiled into the kernel image. }
   DeviceDriverBuiltIn = $2;
+  { In checking mode (driver.check=). }
+  DeviceDriverChecked = $4;
 
   { Event kinds (TAbiDeviceEvent.Kind). }
   DeviceEventNodeAdded = 1;
@@ -340,6 +380,11 @@ const
   { This open's queue was full: events were dropped; read the snapshot
     again. }
   DeviceEventEventsLost = 19;
+  { The check after the node's removal found what its driver left. }
+  DeviceEventLedgerLeak = 20;
+  { A checking mode check failed (a foreign or double release, a use
+    after removal). }
+  DeviceEventLedgerCheckFailed = 21;
 
 type
   TAbiDevicesSnapshotInfo = record
@@ -537,6 +582,46 @@ type
     Entries: array[0..DeviceMaximumHistory - 1] of TAbiDeviceHistoryEntry;
   end;
   PAbiDeviceHistory = ^TAbiDeviceHistory;
+
+  TAbiDeviceLedgerKind = record
+    Count: LongWord;
+    Reserved: LongWord;
+    Bytes: QWord;
+  end;
+
+  TAbiDeviceLedgerEntry = record
+    { DeviceLedger*. }
+    Kind: LongWord;
+    Reserved: LongWord;
+    { Root only (0 for others): what it is found by (an address, a
+      vector) and the code that took it, with its routine's name. }
+    Key: QWord;
+    Where: QWord;
+    Size: QWord;
+    { Milliseconds since the system started. }
+    Time: QWord;
+    { A firmware file's or a thread's name, a class device's. }
+    Text: array[0..DeviceLedgerTextLength - 1] of Char;
+    WhereText: array[0..DeviceLedgerWhereLength - 1] of Char;
+  end;
+
+  TAbiDeviceLedger = record
+    Header: TAbiDevicePartHeader;
+    { In: the entries to skip (the Count of the pages before). }
+    AfterEntry: LongWord;
+    { Out. DeviceLedger* flags. }
+    Flags: LongWord;
+    { Found by the check after removal, and failed checking mode checks. }
+    LeakCount: LongWord;
+    ViolationCount: LongWord;
+    { Everything held, by kind (index DeviceLedger*). }
+    Kinds: array[0..DeviceLedgerKindCount - 1] of TAbiDeviceLedgerKind;
+    { The entries; root only (0 for others). }
+    Count: LongWord;
+    More: LongWord;
+    Entries: array[0..DeviceLedgerPageSize - 1] of TAbiDeviceLedgerEntry;
+  end;
+  PAbiDeviceLedger = ^TAbiDeviceLedger;
 
   TAbiDeviceDriverSummary = record
     Name: array[0..DeviceDriverNameLength - 1] of Char;
