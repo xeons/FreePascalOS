@@ -19,8 +19,11 @@
   The classes a user-mode driver publishes besides the test class
   (docs/architecture/driver-framework-user-mode.md, "The relay"): a
   keyboard light (Relay.LightClass), a game controller
-  (Relay.GamepadClass) and a camera (Relay.CameraClass, which keeps its
-  own camera event and fill reads posted).
+  (Relay.GamepadClass), a camera (Relay.CameraClass, which keeps its
+  own camera event and fill reads posted) and a serial port
+  (Relay.SerialClass, which keeps its own event and receive reads
+  posted). A driver of a user-mode class service (DriverClassService)
+  publishes nothing here.
 
   What the driver publishes comes up the ring as class events: the relay
   keeps EventReadsPosted reads of DriverControlClassEvent posted (no
@@ -71,7 +74,8 @@ uses
   Relay.Requests,
   Relay.LightClass,
   Relay.GamepadClass,
-  Relay.CameraClass;
+  Relay.CameraClass,
+  Relay.SerialClass;
 
 const
   EventReadsPosted = 4;
@@ -147,6 +151,8 @@ begin
   Result := True;
   if Relay^.ClassKind = DriverClassCamera then
     Exit(InitializeCameraClass(Relay));
+  if Relay^.ClassKind = DriverClassSerial then
+    Exit(InitializeSerialClass(Relay));
   if not (Relay^.ClassKind in [DriverClassKeyboardLight, DriverClassGamepad]) then
     Exit;
   if Relay^.ClassState = nil then
@@ -174,6 +180,11 @@ begin
     CameraInstanceRunning(Relay);
     Exit;
   end;
+  if Relay^.ClassKind = DriverClassSerial then
+  begin
+    SerialInstanceRunning(Relay);
+    Exit;
+  end;
   State := StateOf(Relay);
   if (State = nil) or State^.Withdrawn then
     Exit;
@@ -195,6 +206,11 @@ begin
     ServeCameraClass(Relay);
     Exit;
   end;
+  if Relay^.ClassKind = DriverClassSerial then
+  begin
+    ServeSerialClass(Relay);
+    Exit;
+  end;
   State := StateOf(Relay);
   if (State = nil) or State^.Withdrawn then
     Exit;
@@ -211,6 +227,11 @@ begin
   if Relay^.ClassKind = DriverClassCamera then
   begin
     WithdrawCameraClass(Relay);
+    Exit;
+  end;
+  if Relay^.ClassKind = DriverClassSerial then
+  begin
+    WithdrawSerialClass(Relay);
     Exit;
   end;
   State := StateOf(Relay);

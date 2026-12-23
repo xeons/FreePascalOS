@@ -40,6 +40,7 @@
 #   make usb-driver-replay-test  user-mode USB drivers on modelled devices and bus captures (host)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
+#   make usb-u3-driver-test  U3's drivers in QEMU: USB serial (FTDI), smart cards, printers, raw access (QEMU)
 #   make usb-camera-test   usb-video in user and kernel mode on the virtual camera, isochronous OUT on usb-audio (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-classes-test  The class devices' table, attributes, power supply words, hwmon names,
@@ -442,7 +443,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test \
+.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test hda-codec-test display-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test device-classes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test usb-driver-replay-test user-mode-driver-test \ print-test usb-u3-driver-test
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -1139,6 +1140,12 @@ user-mode-driver-test: esp $(SYSTEM_DISK)
 .PHONY: usb-user-mode-driver-test
 usb-user-mode-driver-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-user-mode-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# The drivers new in U3 in QEMU (docs/architecture/
+# driver-framework-user-mode-u3.md): usb-serial on QEMU's FTDI adapter
+# (U3_TESTS= picks sections).
+usb-u3-driver-test: esp $(SYSTEM_DISK)
+	scripts/test-usb-u3-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The USB camera in QEMU (driver.test=usb,usb-virtual): usb-video in user
 # mode on the relay's virtual UVC camera (frame rate, drops, processor
@@ -1996,7 +2003,9 @@ USB_DRIVER_REPLAY_TEST_SOURCES := tools/UsbDriverReplayTest/UsbDriverReplayTest.
 	kernel/drivers/usb/Drivers.UsbFunctionInterfaces.pas \
 	$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.QmkVia.pas kernel/drivers/usb/Drivers.HidReports.pas \
 	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
-	$(wildcard userland/lib/drivers/*/*.pas) $(wildcard userland/lib/drivers/*/driver.toml)
+	$(wildcard userland/lib/drivers/*/*.pas) $(wildcard userland/lib/drivers/*/driver.toml) \
+	userland/system/printservice/Print.Protocol.pas userland/system/fingerprintservice/Fingerprint.Messages.pas \
+	userland/system/smartcardservice/Smartcard.Messages.pas $(wildcard tools/UsbDriverReplayTest/hoststubs/*.pas)
 
 $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 	@mkdir -p $(USB_DRIVER_REPLAY_TEST_UNITS)
@@ -2004,10 +2013,28 @@ $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 		-Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fukernel/drivers/gamepads \
 		-Fukernel/drivers/usb -Fuuserland/lib/driver -Fuuserland/lib/drivers/qmk-backlight \
 		-Fuuserland/lib/drivers/gamepad-vendor -Fuuserland/lib/drivers/usbtest -Fuuserland/lib/drivers/usbisotest \
-		-FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
+		-Fuuserland/lib/drivers/usb-serial -Fuuserland/lib/drivers/usb-printer -Fuuserland/system/printservice \
+		-Fuuserland/lib/drivers/goodix-fingerprint -Fuuserland/system/fingerprintservice \
+		-Fuuserland/lib/drivers/usb-ccid -Fuuserland/system/smartcardservice -Futools/UsbDriverReplayTest/hoststubs -FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
 
 usb-driver-replay-test: $(USB_DRIVER_REPLAY_TEST)
 	$(USB_DRIVER_REPLAY_TEST)
+
+# The print service's protocol units on the host: IPP's encoding, PWG
+# raster and URF, HTTP/1.1 over a byte transport, printer URIs, eSCL
+# and scanned pages as PDF
+# (docs/architecture/driver-framework-user-mode-u3.md).
+PRINT_TEST := build/tools/PrintTest
+
+$(PRINT_TEST): tools/PrintTest/PrintTest.pas tools/CryptoTest/TestChecks.pas userland/system/printservice/Ipp.Messages.pas \
+		userland/system/printservice/Ipp.Http.pas userland/system/printservice/Pwg.Raster.pas \
+		userland/system/printservice/Escl.Protocol.pas userland/system/printservice/Scan.Documents.pas
+	@mkdir -p build/tools/print-test-units
+	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Fuuserland/system/printservice -Fushared -Fishared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -FEbuild/tools -FUbuild/tools/print-test-units $<
+
+print-test: $(PRINT_TEST)
+	$(PRINT_TEST)
 
 # DMA remapping's pure parts: the IVRS reader on the Framework 16's own
 # table and on made ones, the DMAR reader, the device address allocator

@@ -165,7 +165,8 @@ type
     procedure CancelTransfer(TransferId: QWord); override;
     function TakeCompletion(out Completion: TUsbCompletion): Boolean; override;
     function Outstanding: LongInt; override;
-    { A report on an interrupt IN endpoint, made at Clock. }
+    { A report on an interrupt IN endpoint (or what a bulk IN endpoint
+      read outside the pool gets), made at Clock. }
     procedure SendReport(Endpoint: Byte; const Data: TBytes);
     { The device was unplugged: everything waiting fails. }
     procedure Unplug;
@@ -722,7 +723,9 @@ begin
           Completion.Moved := Transfer.Length;
         AddCompletion(Completion);
       end;
-    DriverUsbInterruptIn:
+    { A bulk IN read outside the pool waits like an interrupt IN read
+      (the relay streams the endpoint: Relay.BusRing). }
+    DriverUsbInterruptIn, DriverUsbBulkIn:
       begin
         for Index := 0 to High(FKept) do
           if FKept[Index].Endpoint = Transfer.Endpoint then

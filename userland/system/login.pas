@@ -58,6 +58,7 @@ uses
   Util.Logins,
   Util.Messages,
   Util.Passwords,
+  Fingerprint.Client,
   Sys.LogRecords,
   Sys.Logging;
 
@@ -78,6 +79,7 @@ const
   OptionProgram = 3;
   MaximumTries = 3;
   PauseAfterWrongMilliseconds = 1000;
+  FingerprintMilliseconds = 15000;
   StatusNobodyLoggedIn = 1;
 
 var
@@ -132,6 +134,25 @@ begin
   Result := ReadTextLine(StandardInput, Name, HadLineEnd);
 end;
 
+{ True if Name has fingers enrolled and touched the reader with one of
+  them within FingerprintMilliseconds (docs/architecture/
+  driver-framework-user-mode-u3.md, "Fingerprints"). }
+function AskForFingerprint(const Name: string): Boolean;
+begin
+  Result := False;
+  if not HasFingerprints(Name) then
+    Exit;
+  PrintStringLine(Format('Touch the fingerprint reader (or wait %d s for the password prompt)',
+    [FingerprintMilliseconds div 1000]));
+  FlushStream(StandardOutput);
+  Result := VerifyFingerprint(Name, FingerprintMilliseconds);
+  if not Result then
+  begin
+    PrintStringLine('Fingerprint not recognized');
+    FlushStream(StandardOutput);
+  end;
+end;
+
 { Asks until someone gives a right name and password. False at the end
   of input or after MaximumTries. }
 function AskForAccount(out Account: TLoginAccount): Boolean;
@@ -153,6 +174,9 @@ begin
     Known := FindLoginAccount(Name, Account);
     { An account without a password (the live system's) is not asked one. }
     if Known and HasEmptyPassword(Name) then
+      Exit(True);
+    { A user with fingers enrolled may touch the reader instead. }
+    if Known and AskForFingerprint(Name) then
       Exit(True);
     Password := ReadPassword('Password: ');
     if Password = nil then

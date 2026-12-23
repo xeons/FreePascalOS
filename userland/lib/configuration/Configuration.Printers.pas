@@ -25,9 +25,12 @@
 {
   The printers a program can print to, and what a print asks for.
 
-  The system has no printer drivers: its one printer is "Save as PDF",
-  which writes the pages as a PDF document to a file the user names (a
-  program draws them with libpdf's writer). The print dialog lists the
+  The first printer is "Save as PDF", which writes the pages as a PDF
+  document to a file the user names (a program draws them with libpdf's
+  writer); the others are the print service's (printservice: network
+  IPP printers and USB printers), to which a program sends the same PDF
+  document (SendToPrintService) and the service makes it what the
+  printer takes. The print dialog lists the
   printers with their status, kind, place and comment; the default is
   the user's setting
 
@@ -51,13 +54,14 @@ unit Configuration.Printers;
 interface
 
 uses
+  SysUtils,
   Configuration.Settings,
   Configuration.PaperSizes,
   Configuration.PageSetup,
   Configuration.PageRanges;
 
 type
-  TPrinterOutput = (OutputPdfFile);
+  TPrinterOutput = (OutputPdfFile, OutputPrintService);
   TPaperKinds = set of TPaperKind;
 
   TPrinterInfo = record
@@ -99,8 +103,13 @@ const
   DefaultPrinterSetting = 'Printing/DefaultPrinter';
   AllPaperKinds = [Low(TPaperKind)..High(TPaperKind)];
 
-{ Every printer, the built-in PDF printer first. }
+{ Every printer, the built-in PDF printer first, then the print
+  service's (none when it does not run). }
 function SystemPrinters: TPrinterInfos;
+{ Sends a document (PDF, an image, text) to a print service printer as
+  a job titled Title; False with Problem if it was not taken. }
+function SendToPrintService(const PrinterName, Title: string; const Document: TBytes; Copies: LongInt;
+  out Problem: string): Boolean;
 { The printer named Name (case ignored); False if there is none. }
 function FindPrinter(const Name: string; out Printer: TPrinterInfo): Boolean;
 function ReadDefaultPrinterName(Store: TSettings): string;
@@ -119,7 +128,8 @@ function PagesToPrint(constref Job: TPrintJobSettings; PageCount, CurrentPage: L
 implementation
 
 uses
-  SysUtils,
+  Abi.SystemCalls,
+  Print.Client,
   Configuration.Locations;
 
 function PdfPrinter: TPrinterInfo;
@@ -136,11 +146,85 @@ begin
   Result.FileExtension := 'pdf';
 end;
 
+{ The print service's printers ("name\turi\tkind\tstate\tformats\tdevice id"
+  lines). }
+procedure AddServicePrinters(var Printers: TPrinterInfos);
+var
+  Client: TPrintClient;
+  Text: string;
+  Lines, Fields: TStringArray;
+  Index: LongInt;
+  Printer: TPrinterInfo;
+begin
+  Client := TPrintClient.Create;
+  try
+    if (Client.Connect <> ErrorNone) or (Client.ListPrinters(Text) <> ErrorNone) then
+      Exit;
+    Lines := Text.Split([#10]);
+    for Index := 0 to High(Lines) do
+    begin
+      Fields := Lines[Index].Split([#9]);
+      if Length(Fields) < 4 then
+        Continue;
+      Printer := PdfPrinter;
+      Printer.Name := Fields[0];
+      Printer.Status := Fields[3];
+      if Fields[3] = 'idle' then
+        Printer.Status := 'Ready';
+      if Fields[2] = 'network' then
+        Printer.Kind := 'IPP printer'
+      else if Fields[2] = 'usb-ipp' then
+        Printer.Kind := 'USB printer (IPP over USB)'
+      else
+        Printer.Kind := 'USB printer';
+      Printer.Location := Fields[1];
+      if Length(Fields) > 5 then
+        Printer.Comment := Fields[5]
+      else
+        Printer.Comment := '';
+      Printer.Output := OutputPrintService;
+      Insert(Printer, Printers, Length(Printers));
+    end;
+  finally
+    Client.Free;
+  end;
+end;
+
 function SystemPrinters: TPrinterInfos;
 begin
   Result := nil;
   SetLength(Result, 1);
   Result[0] := PdfPrinter;
+  AddServicePrinters(Result);
+end;
+
+function SendToPrintService(const PrinterName, Title: string; const Document: TBytes; Copies: LongInt;
+  out Problem: string): Boolean;
+var
+  Client: TPrintClient;
+  JobId: LongInt;
+  Used: string;
+  Status: LongInt;
+begin
+  Problem := '';
+  Client := TPrintClient.Create;
+  try
+    Status := Client.Connect;
+    if Status <> ErrorNone then
+    begin
+      Problem := 'the print service does not run';
+      Exit(False);
+    end;
+    Status := Client.PrintData(PrinterName, Title, '', Copies, Document, JobId, Used);
+    Result := Status = ErrorNone;
+    if not Result then
+      if Client.Problem <> '' then
+        Problem := Client.Problem
+      else
+        Problem := Format('error %d', [Status]);
+  finally
+    Client.Free;
+  end;
 end;
 
 function FindPrinter(const Name: string; out Printer: TPrinterInfo): Boolean;

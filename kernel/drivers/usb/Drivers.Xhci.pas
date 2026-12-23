@@ -182,6 +182,7 @@ type
     leaves the pipe for the port watcher to recover (NeedsRecovery,
     with the completion it ended with); Failures counts the recoveries
     since the last report. }
+  PUsbInterruptPipe = ^TUsbInterruptPipe;
   TUsbInterruptPipe = record
     ContextIndex: LongWord;
     BufferDma: TDmaBuffer;
@@ -194,6 +195,11 @@ type
     NeedsRecovery: Boolean;
     FailedCode: LongWord;
     Failures: LongWord;
+    { The handler asked for no next read (UsbHoldReports: whoever takes
+      the reports has no room), and the pipe stopped after that report
+      (Held) until UsbReleaseReports queues the next read. }
+    HoldAsked: Boolean;
+    Held: Boolean;
   end;
 
   TUsbResumeEntry = record
@@ -366,6 +372,15 @@ function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: W
   MaximumInterruptPipes. }
 function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
+{ Called by a report handler (UsbStartInterruptIn, UsbStartBulkIn) of
+  endpoint Address, inside the handler: no next read is queued after
+  this report, so nothing more comes until UsbReleaseReports (a bulk
+  stream whose taker has no room: the device holds the data, nothing is
+  lost). }
+procedure UsbHoldReports(Device: PUsbDevice; Address: Byte);
+{ Queues the next read of a pipe held (any level up to dispatch, never
+  inside its handler); nothing if it is not held. }
+procedure UsbReleaseReports(Device: PUsbDevice; Address: Byte);
 { Makes the isochronous OUT endpoint Address (Interval as in its
   endpoint descriptor) usable for a stream fed by Routines. A stream an
   endpoint, up to MaximumIsochronousStreams a device. }
@@ -958,7 +973,10 @@ begin
     Residue := Event.Status and $FFFFFF;
     if Residue <= Pipe.Length then
       Pipe.Handler(Device, Pipe.Buffer, Pipe.Length - Residue, Pipe.HandlerContext);
-    QueueInterruptRead(Device, Pipe);
+    if Pipe.HoldAsked then
+      Pipe.Held := True
+    else
+      QueueInterruptRead(Device, Pipe);
   end
   else if Code = CompletionMissedService then
     QueueInterruptRead(Device, Pipe)
@@ -1820,6 +1838,8 @@ begin
   Pipe^.Trb := 0;
   Pipe^.NeedsRecovery := False;
   Pipe^.Failures := 0;
+  Pipe^.HoldAsked := False;
+  Pipe^.Held := False;
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
   Inc(Device^.InterruptPipeCount);
   QueueInterruptRead(Device, Pipe^);
@@ -1870,11 +1890,58 @@ begin
   Pipe^.Trb := 0;
   Pipe^.NeedsRecovery := False;
   Pipe^.Failures := 0;
+  Pipe^.HoldAsked := False;
+  Pipe^.Held := False;
   PreviousLevel := AcquireSpinLock(Controller^.EventLock);
   Inc(Device^.InterruptPipeCount);
   QueueInterruptRead(Device, Pipe^);
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   Result := True;
+end;
+
+{ The pipe reading endpoint Address, nil if none. Caller holds the
+  event lock (or is the pipe's handler). }
+function PipeOfAddress(Device: PUsbDevice; Address: Byte): PUsbInterruptPipe;
+var
+  ContextIndex: LongWord;
+  Index: Integer;
+begin
+  Result := nil;
+  if not EndpointContextIndex(Address, ContextIndex) then
+    Exit;
+  for Index := 0 to Device^.InterruptPipeCount - 1 do
+    if Device^.InterruptPipes[Index].ContextIndex = ContextIndex then
+      Exit(@Device^.InterruptPipes[Index]);
+end;
+
+procedure UsbHoldReports(Device: PUsbDevice; Address: Byte);
+var
+  Pipe: PUsbInterruptPipe;
+begin
+  Pipe := PipeOfAddress(Device, Address);
+  if Pipe <> nil then
+    Pipe^.HoldAsked := True;
+end;
+
+procedure UsbReleaseReports(Device: PUsbDevice; Address: Byte);
+var
+  Controller: PXhciController;
+  PreviousLevel: TPriorityLevel;
+  Pipe: PUsbInterruptPipe;
+begin
+  Controller := PXhciController(Device^.Controller);
+  PreviousLevel := AcquireSpinLock(Controller^.EventLock);
+  Pipe := PipeOfAddress(Device, Address);
+  if Pipe <> nil then
+  begin
+    Pipe^.HoldAsked := False;
+    if Pipe^.Held and not Device^.IsGone and (Pipe^.Trb = 0) and not Pipe^.NeedsRecovery then
+    begin
+      Pipe^.Held := False;
+      QueueInterruptRead(Device, Pipe^);
+    end;
+  end;
+  ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
 end;
 
 function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;

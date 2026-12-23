@@ -119,6 +119,9 @@ uses
 const
   MaximumBindings = RelayMaximumRelays;
   RemovalWaitMilliseconds = 5000;
+  { Each read of a bulk IN endpoint read over and over (StartBulkReads):
+    what the bus ring keeps of one transfer. }
+  BulkReadBytes = 1024;
 
 type
   PUsbBinding = ^TUsbBinding;
@@ -210,7 +213,52 @@ begin
         end;
 end;
 
-{ The interface's or a claimed one's endpoint of that address. }
+{ True if interface Number is the grant's own or a claimed one. }
+function IsGrantedInterface(Binding: PUsbBinding; Number: Byte): Boolean;
+var
+  Claimed: LongInt;
+begin
+  Result := Number = Binding^.Info.Number;
+  for Claimed := 0 to Binding^.ClaimedCount - 1 do
+    if Binding^.Claimed[Claimed] = Number then
+      Result := True;
+end;
+
+{ An endpoint of an alternate setting of one of the grant's interfaces,
+  from the configuration descriptor (IPP over USB's 7/1/4 setting
+  beside a printer's 7/1/2 one). }
+function FindSettingEndpoint(Binding: PUsbBinding; Address: Byte; out Info: TUsbEndpointInfo): Boolean;
+var
+  Data: PByte;
+  Length, Offset: LongWord;
+  InterfaceNumber: LongInt;
+begin
+  Result := False;
+  Data := Binding^.Device^.Configuration;
+  Length := Binding^.Device^.ConfigurationLength;
+  if Data = nil then
+    Exit;
+  Offset := 0;
+  InterfaceNumber := -1;
+  while (Offset + 2 <= Length) and (Data[Offset] >= 2) and (Offset + Data[Offset] <= Length) do
+  begin
+    if (Data[Offset + 1] = 4) and (Data[Offset] >= 9) then
+      InterfaceNumber := Data[Offset + 2]
+    else if (Data[Offset + 1] = 5) and (Data[Offset] >= 7) and (InterfaceNumber >= 0) and
+            (Data[Offset + 2] = Address) and IsGrantedInterface(Binding, Byte(InterfaceNumber)) then
+    begin
+      Info.Address := Address;
+      Info.Attributes := Data[Offset + 3];
+      Info.MaximumPacket := Data[Offset + 4] or (Word(Data[Offset + 5]) shl 8);
+      Info.Interval := Data[Offset + 6];
+      Exit(True);
+    end;
+    Inc(Offset, Data[Offset]);
+  end;
+end;
+
+{ The interface's or a claimed one's endpoint of that address (setting
+  0's, else an alternate setting's). }
 function FindAnyEndpoint(Binding: PUsbBinding; Address: Byte; out Info: TUsbEndpointInfo): Boolean;
 var
   Index: LongInt;
@@ -235,6 +283,71 @@ begin
             Info := Interfaces^.Interfaces[Index].Endpoints[Endpoint];
             Exit(True);
           end;
+  Result := FindSettingEndpoint(Binding, Address, Info);
+end;
+
+{ Every interface of the device's configuration is the grant's (its
+  own or claimed) or vendor-specific: vendor requests to the device
+  concern only what the grant drives (a serial adapter's chip). }
+function VendorRequestsAreTheGrants(Binding: PUsbBinding): Boolean;
+var
+  Index: LongInt;
+  Claimed: LongInt;
+  Number: Byte;
+  IsGrants: Boolean;
+begin
+  Result := True;
+  for Index := 0 to Binding^.Device^.Interfaces.InterfaceCount - 1 do
+  begin
+    Number := Binding^.Device^.Interfaces.Interfaces[Index].Number;
+    IsGrants := Number = Binding^.Info.Number;
+    for Claimed := 0 to Binding^.ClaimedCount - 1 do
+      if Binding^.Claimed[Claimed] = Number then
+        IsGrants := True;
+    if not IsGrants and (Binding^.Device^.Interfaces.Interfaces[Index].InterfaceClass <> $FF) then
+      Exit(False);
+  end;
+end;
+
+{ The bulk endpoints of the grant's interfaces' alternate settings join
+  the description (IPP over USB's 7/1/4 setting); isochronous ones are
+  the streams' (Relay.UsbStreams). }
+procedure AddSettingEndpoints(Binding: PUsbBinding; var Description: TAbiGrantUsbDescription);
+var
+  Data: PByte;
+  Length, Offset: LongWord;
+  InterfaceNumber, Index: LongInt;
+  Known: Boolean;
+begin
+  Data := Binding^.Device^.Configuration;
+  Length := Binding^.Device^.ConfigurationLength;
+  if Data = nil then
+    Exit;
+  Offset := 0;
+  InterfaceNumber := -1;
+  while (Offset + 2 <= Length) and (Data[Offset] >= 2) and (Offset + Data[Offset] <= Length) do
+  begin
+    if (Data[Offset + 1] = 4) and (Data[Offset] >= 9) then
+      InterfaceNumber := Data[Offset + 2]
+    else if (Data[Offset + 1] = 5) and (Data[Offset] >= 7) and (InterfaceNumber >= 0) and
+            ((Data[Offset + 3] and 3) = 2) and IsGrantedInterface(Binding, Byte(InterfaceNumber)) then
+    begin
+      Known := False;
+      for Index := 0 to LongInt(Description.EndpointCount) - 1 do
+        if Description.Endpoints[Index].Address = Data[Offset + 2] then
+          Known := True;
+      if not Known and (Description.EndpointCount < GrantUsbMaximumEndpoints) then
+      begin
+        Description.Endpoints[Description.EndpointCount].Address := Data[Offset + 2];
+        Description.Endpoints[Description.EndpointCount].Attributes := Data[Offset + 3];
+        Description.Endpoints[Description.EndpointCount].MaximumPacket := Data[Offset + 4] or
+          (Word(Data[Offset + 5]) shl 8);
+        Description.Endpoints[Description.EndpointCount].Interval := Data[Offset + 6];
+        Inc(Description.EndpointCount);
+      end;
+    end;
+    Inc(Offset, Data[Offset]);
+  end;
 end;
 
 procedure DescribeInterface(Context: Pointer; var Description: TAbiGrantUsbDescription);
@@ -276,7 +389,10 @@ begin
     Description.Claimed[Index] := Binding^.Claimed[Index];
     AddClaimedEndpoints(Binding, Binding^.Claimed[Index], Description);
   end;
+  AddSettingEndpoints(Binding, Description);
   Description.ConfigurationLength := Binding^.Device^.ConfigurationLength;
+  if VendorRequestsAreTheGrants(Binding) then
+    Description.GrantFlags := Description.GrantFlags or GrantUsbVendorDeviceRequests;
 end;
 
 function TransferError(Binding: PUsbBinding; Status: TUsbTransferStatus): LongInt;
@@ -432,6 +548,42 @@ begin
     Exit(ErrorIo);
   end;
   Result := ErrorNone;
+end;
+
+function StartBulkReads(Context: Pointer; Endpoint: Byte; Handler: TRelayReportHandler;
+  HandlerContext: Pointer): LongInt;
+var
+  Binding: PUsbBinding;
+  Info: TUsbEndpointInfo;
+  Hook: ^TEndpointHook;
+begin
+  Binding := PUsbBinding(Context);
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  if not FindAnyEndpoint(Binding, Endpoint, Info) or ((Endpoint and $80) = 0) then
+    Exit(ErrorInvalidArgument);
+  Hook := @Binding^.Hooks[Endpoint and $F];
+  Hook^.Binding := Binding;
+  Hook^.Endpoint := Endpoint;
+  Hook^.HandlerContext := HandlerContext;
+  Hook^.Handler := Handler;
+  if not UsbStartBulkIn(Binding^.Device, Endpoint, Info.MaximumPacket, BulkReadBytes, @TakeUsbReport, Hook) then
+  begin
+    Hook^.Handler := nil;
+    Exit(ErrorIo);
+  end;
+  Result := ErrorNone;
+end;
+
+procedure HoldReportsOf(Context: Pointer; Endpoint: Byte);
+begin
+  UsbHoldReports(PUsbBinding(Context)^.Device, Endpoint);
+end;
+
+procedure ReleaseReportsOf(Context: Pointer; Endpoint: Byte);
+begin
+  if not BindingIsGone(PUsbBinding(Context)) then
+    UsbReleaseReports(PUsbBinding(Context)^.Device, Endpoint);
 end;
 
 function InterfaceIsGone(Context: Pointer): Boolean;
@@ -592,7 +744,24 @@ var
   Index: Integer;
 begin
   Binding^.ClaimedCount := 0;
-  if not (UsbInterface^.InterfaceClass in [$01, $0E]) or (UsbInterface^.Subclass <> $01) then
+  if UsbInterface^.InterfaceClass = $07 then
+  begin
+    { A printer: every printer interface of the device goes with the
+      first bound (IPP over USB wants at least two, beside a legacy
+      7/1/2 one), so one driver decides how to print. }
+    for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
+      if (Device^.Interfaces.Interfaces[Index].InterfaceClass = $07) and
+         (Device^.Interfaces.Interfaces[Index].Number <> UsbInterface^.Number) and
+         (Binding^.ClaimedCount <= High(Binding^.Claimed)) and
+         UsbClaimInterface(Device, Device^.Interfaces.Interfaces[Index].Number) then
+      begin
+        Binding^.Claimed[Binding^.ClaimedCount] := Device^.Interfaces.Interfaces[Index].Number;
+        Inc(Binding^.ClaimedCount);
+      end;
+    Exit;
+  end;
+  if not (((UsbInterface^.InterfaceClass in [$01, $0E]) and (UsbInterface^.Subclass = $01)) or
+          ((UsbInterface^.InterfaceClass = $02) and (UsbInterface^.Subclass = $02))) then
     Exit;
   FindUsbFunctionInterfaces(Device^.Configuration, Device^.ConfigurationLength, UsbInterface^.Number, Interfaces);
   for Index := 1 to Interfaces.Count - 1 do
@@ -730,6 +899,9 @@ begin
   Setup.Usb.CloseIsochronous := @CloseIsochronousOf;
   Setup.Usb.CurrentFrame := @CurrentFrameOf;
   Setup.Usb.Dma := @DmaOf;
+  Setup.Usb.StartBulkReads := @StartBulkReads;
+  Setup.Usb.HoldReports := @HoldReportsOf;
+  Setup.Usb.ReleaseReports := @ReleaseReportsOf;
   if ClassKind = DriverClassTest then
   begin
     { Programs read the test class: a device of its own. }

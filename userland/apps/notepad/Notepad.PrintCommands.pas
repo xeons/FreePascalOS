@@ -143,6 +143,8 @@ var
   Path, Title: string;
   Pdf: TBytes;
   Order: TPageNumbers;
+  Destination: TPrinterInfo;
+  Problem: string;
 begin
   Job := DefaultPrintJobSettings(RememberedPageSetup);
   Options := [PrintShowFindPrinter];
@@ -165,6 +167,18 @@ begin
     Pdf := Printer.WritePdf(Order);
   finally
     Printer.Free;
+  end;
+  { A print service printer takes the PDF document (the copies are in
+    it, PagesToPrint's). }
+  if not Job.PrintToFile and FindPrinter(Job.PrinterName, Destination) and
+     (Destination.Output = OutputPrintService) then
+  begin
+    if SendToPrintService(Destination.Name, ExtractFileName(FileName), Pdf, 1, Problem) then
+      Say('printed to ' + Destination.Name + ' ' + IntToStr(Length(Order)))
+    else
+      ShowMessageBox('Notepad', 'The pages could not be printed on ' + Destination.Name + ': ' + Problem + '.', MessageOk,
+        SignError, Owner);
+    Exit;
   end;
   if Job.PrintToFile then
     Title := 'Print to File'

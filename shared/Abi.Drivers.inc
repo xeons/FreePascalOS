@@ -76,8 +76,14 @@ const
     (DriverEntryStreamPool), the interfaces a grant claims with its own
     (TAbiGrantUsbDescription.Claimed), the camera class
     (DriverClassCamera, DriverControlCamera*, class pools through
-    ControlGrantMapClassPool). }
-  DriverProtocolMinor = 2;
+    ControlGrantMapClassPool).
+    1.3: U3: the serial port class (DriverClassSerial, DriverControlSerial*,
+    TAbiDriverSerialEvent), drivers of a user-mode class service
+    (DriverClassService), vendor requests to a device whose interfaces
+    are all vendor-specific (TAbiGrantUsbDescription.GrantFlags), bulk IN
+    reads that wait for the device, and raw access for programs
+    (/dev/usb: ControlUsbRaw*). }
+  DriverProtocolMinor = 3;
   DriverProtocolOldestMajor = 1;
 
   DriverNameLength = 32;
@@ -154,6 +160,21 @@ const
     the camera's frame pool (ControlGrantMapClassPool) that the driver
     fills with one frame. }
   DriverClassCamera = 4;
+  { A serial port (1.3): /dev/serialN with the serial port ABI
+    (Abi.SerialPorts.inc), kept by the relay (Relay.SerialClass). The
+    driver says what the port is and how its modem inputs change with
+    serial events (DriverControlSerialEvent), hands received bytes up by
+    completing the receive reads the relay keeps posted
+    (DriverControlSerialReceive), and takes what programs write as
+    transmit writes (DriverControlSerialTransmit) and the line's
+    settings, modem outputs, break and purges as control requests. }
+  DriverClassSerial = 5;
+  { A driver of a class whose framework is a user-mode service (1.3):
+    printers, scanners, fingerprint readers, smart card readers. The
+    relay publishes nothing; the driver service connects the host to the
+    service's port its manifest names ([service] port) and the driver
+    speaks that service's protocol over it. }
+  DriverClassService = 6;
   DriverMaximumClassDevices = 4;
 
   { TAbiDriverAddDevice.BusKind: what the grant reaches. }
@@ -237,6 +258,37 @@ const
     frame pool whose serial is in the high 32 bits with the next frame,
     and complete it when the frame ends. }
   DriverControlCameraFill = 1216;
+  { Serial port (1.3): a read of a TAbiDriverSerialEvent, kept posted,
+    no deadline. }
+  DriverControlSerialEvent = 1220;
+  { Serial port: a read of received bytes (up to the request's length),
+    kept posted, no deadline: completed when bytes came. }
+  DriverControlSerialReceive = 1221;
+  { Serial port: a write of bytes to send; the completion's Value is how
+    many the device took (all of them unless it failed). }
+  DriverControlSerialTransmit = 1222;
+  { Serial port: the line settings (Value: packed as
+    ControlSerialSetSettings's argument); ErrorUnsupported for what the
+    chip cannot do. }
+  DriverControlSerialSettings = 1223;
+  { Serial port: the modem outputs (Value: SerialModemDtr and
+    SerialModemRts set or not). }
+  DriverControlSerialModemLines = 1224;
+  { Serial port: Value 1 holds a break, 0 ends it. }
+  DriverControlSerialBreak = 1225;
+  { Serial port: Value SerialPurge* bits: the chip's own buffers emptied. }
+  DriverControlSerialPurge = 1226;
+  { Serial port: Value 1, a program took the port for data (the chip
+    enabled, its settings applied next); 0, it let it go (the chip
+    quieted). }
+  DriverControlSerialOpen = 1227;
+
+  { TAbiDriverSerialEvent.Kind. }
+  { What the port is (Name, SerialKind, Capabilities, MaximumBaud). }
+  DriverSerialEventPublished = 1;
+  { The modem inputs changed (ModemInputs), or errors came (Errors), or
+    the chip's transmitter emptied (TransmitterEmpty). }
+  DriverSerialEventStatus = 2;
 
   { TAbiDriverCameraEvent.Kind. }
   { The camera, and its first modes. }
@@ -315,6 +367,20 @@ const
   GrantUsbEndpointBulk = 2;
   GrantUsbEndpointInterrupt = 3;
   GrantUsbMaximumEndpoints = 16;
+  { TAbiGrantUsbDescription.GrantFlags (1.3). }
+  { Vendor requests to the device (bmRequestType 40h/C0h) are allowed:
+    every interface of its configuration is the grant's or
+    vendor-specific (class FFh), as on serial adapters, whose chips take
+    their commands at the device (FTDI, CH34x, PL2303). }
+  GrantUsbVendorDeviceRequests = $0001;
+  { The grant is a program's (raw access, ControlUsbRawOpen), not a
+    driver host's. }
+  GrantUsbRawAccess = $0002;
+  { (DriverUsbBulkIn, 1.3: a read in the ring's pool waits for the
+    device as an interrupt IN read does: the kernel reads the endpoint
+    over and over from the first such read on, and what comes while no
+    read waits is kept, the endpoint paused once a few transfers' worth
+    wait, so nothing is dropped.) }
 
   { --- Device grants (CallControlHandleWithData on a grant) ---------- }
 
@@ -460,6 +526,36 @@ const
   RelayTraceFailure = 8;
   RelayTraceRestart = 9;
   RelayTraceViolation = 10;
+
+  { --- /dev/usb: raw access for programs (1.3) ---------------------- }
+  { A program that talks to a USB device itself (libusb and what is built
+    on it: flashing tools, scanner and SDR programs) opens /dev/usb:
+    - ControlUsbRawList: TAbiUsbRawList out, every USB device with its
+      interfaces and what drives each;
+    - ControlUsbRawOpen: TAbiUsbRawOpen in; the call's result is the
+      handle of a new USB interface grant (as a driver host's: the
+      ControlGrantUsb* calls and the bus ring work on it, with
+      GrantUsbRawAccess set) for an interface no driver has, bound to the
+      calling process and released when it closes the handle or ends.
+      Root may open any such interface; any other program only one the
+      driver service authorized for its process (ControlUsbRawAuthorize)
+      and never one of a class the system drives itself (hubs, storage,
+      HID keyboards and pointers, audio, video, networking, wireless):
+      ErrorAccessDenied;
+    - ControlUsbRawAuthorize (the driver service, root): TAbiUsbRawOpen
+      with ProcessId: that process may open that interface (until it
+      ends, or the device goes). }
+  ControlUsbRawList = 1190;
+  ControlUsbRawOpen = 1191;
+  ControlUsbRawAuthorize = 1192;
+  UsbRawMaximumDevices = 24;
+  UsbRawMaximumInterfaces = 8;
+  { TAbiUsbRawInterface.Bound. }
+  UsbRawUnbound = 0;
+  UsbRawKernelDriver = 1;
+  UsbRawUserModeDriver = 2;
+  { A program has it open (raw access). }
+  UsbRawProgram = 3;
 
   { --- The test device (/dev/relaytest) ------------------------------ }
 
@@ -835,6 +931,71 @@ type
     Reserved: array[0..2] of Byte;
   end;
 
+  TAbiDriverSerialEvent = record
+    Size: LongWord;
+    { DriverSerialEvent*. }
+    Kind: LongWord;
+    { Published: SerialKind* and SerialCapability* (Abi.SerialPorts.inc),
+      the highest speed it makes. }
+    SerialKind: LongWord;
+    Capabilities: LongWord;
+    MaximumBaud: LongWord;
+    { Status: SerialModemCts, ...Dsr, ...Ring, ...Carrier as they are
+      now; SerialError* bits since the last event; 1 if everything sent
+      has left the chip (0 if unknown or not). }
+    ModemInputs: LongWord;
+    Errors: LongWord;
+    TransmitterEmpty: LongWord;
+    { Published: the chip, "FT232R", "CP2102", "CDC ACM". }
+    Name: array[0..31] of Char;
+  end;
+
+  TAbiUsbRawInterface = record
+    Number: Byte;
+    InterfaceClass: Byte;
+    InterfaceSubclass: Byte;
+    InterfaceProtocol: Byte;
+    EndpointCount: Byte;
+    { UsbRaw*. }
+    Bound: Byte;
+    Reserved: Word;
+    { The driver's name ("" unbound; the program's process id for
+      UsbRawProgram, as text). }
+    Driver: array[0..23] of Char;
+  end;
+
+  TAbiUsbRawDevice = record
+    Vendor: Word;
+    Product: Word;
+    Release: Word;
+    DeviceClass: Byte;
+    DeviceSubclass: Byte;
+    DeviceProtocol: Byte;
+    { Drivers.UsbTopology's speed. }
+    Speed: Byte;
+    InterfaceCount: Byte;
+    ConfigurationValue: Byte;
+    { Its device node (0: none). }
+    NodeId: QWord;
+    { "Port 1-2.4": what ControlUsbRawOpen names it by. }
+    Location: array[0..31] of Char;
+    Interfaces: array[0..UsbRawMaximumInterfaces - 1] of TAbiUsbRawInterface;
+  end;
+
+  TAbiUsbRawList = record
+    Count: LongWord;
+    Reserved: LongWord;
+    Devices: array[0..UsbRawMaximumDevices - 1] of TAbiUsbRawDevice;
+  end;
+
+  TAbiUsbRawOpen = record
+    Size: LongWord;
+    InterfaceNumber: LongWord;
+    { ControlUsbRawAuthorize: the process allowed (0 in ControlUsbRawOpen). }
+    ProcessId: QWord;
+    Location: array[0..31] of Char;
+  end;
+
   TAbiGrantUsbDescription = record
     Size: LongWord;
     { Drivers.UsbTopology's speed. }
@@ -860,7 +1021,8 @@ type
     ClaimedCount: Byte;
     Claimed: array[0..6] of Byte;
     ConfigurationLength: LongWord;
-    Reserved2: LongWord;
+    { 1.3: GrantUsb* flags. }
+    GrantFlags: LongWord;
   end;
   PAbiGrantUsbDescription = ^TAbiGrantUsbDescription;
 

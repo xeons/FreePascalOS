@@ -37,7 +37,11 @@
     memory-limit = "32M"     the host's limit (K, M, G)
     test = true              a test driver: taken only with
                              driver.test=usb
-    [publishes] classes      "keyboard-light", "gamepad", "camera", "test"
+    [publishes] classes      "keyboard-light", "gamepad", "camera", "serial",
+                             "service" (a user-mode class service's
+                             driver), "test"
+    [service] port = "NAME"  the class service's port the driver service
+                             connects the host to (DriverClassService)
     [[match]]                each a table of conditions, all to hold:
       bus = "usb"
       id = ["usb:v045Ep028E", "usb:v32AC"]   any of them (vendor and
@@ -80,6 +84,8 @@ type
     IsTest: Boolean;
     Publishes: array of LongWord;
     Matches: array of TAbiDriverMatch;
+    { [service] port: the class service's port ('' none). }
+    ServicePort: string;
   end;
 
 { Raises EManifest on what it cannot read. }
@@ -103,6 +109,10 @@ begin
     Result := DriverClassGamepad
   else if Name = 'camera' then
     Result := DriverClassCamera
+  else if Name = 'serial' then
+    Result := DriverClassSerial
+  else if Name = 'service' then
+    Result := DriverClassService
   else
     Result := 0;
 end;
@@ -114,6 +124,8 @@ begin
     DriverClassKeyboardLight: Result := 'keyboard-light';
     DriverClassGamepad: Result := 'gamepad';
     DriverClassCamera: Result := 'camera';
+    DriverClassSerial: Result := 'serial';
+    DriverClassService: Result := 'service';
   else
     Result := 'unknown';
   end;
@@ -422,6 +434,11 @@ begin
             Result.Publishes[High(Result.Publishes)] := Kind;
           end;
         end;
+      end
+      else if Section = 'service' then
+      begin
+        if Key = 'port' then
+          Result.ServicePort := Unquote(LineIndex + 1, Value);
       end
       else if Section = '' then
       begin
