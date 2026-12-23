@@ -486,7 +486,10 @@ After a native boot the device tree's nodes are the platform devices
 instead (`Io.DeviceTreeDevices`, see "Native boot (device tree)"), with
 the same driver-facing shape: ids (the compatible strings), memory
 ranges, interrupts as GSIs, DMA attributes; `Io.PlatformProperties`
-reads a property from either `_DSD` or the node.
+reads a property from either `_DSD` or the node. Those are device nodes
+too, bound by the device manager ([device-nodes.md](device-nodes.md),
+"The device tree"); `BindPlatformDriver` passes over a device with a
+node, so it binds only the ACPI namespace's.
 
 The drivers that bind: `xhci` (`PNP0D10`, `PNP0D15`), `sdhci`
 (`BRCME88C`, `BCM2847`), `videocore-mailbox` (`BCM2849`) and `genet`

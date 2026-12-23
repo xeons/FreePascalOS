@@ -305,6 +305,18 @@ begin
           DeviceResourceInterruptPin:
             Node.AddResource(ResourceInterrupt, 0, 0, False, '').FixedText :=
               Format('pin INT%s, line %d', [Chr(Ord('A') + Integer(Start) - 1), Length]);
+          DeviceResourceInterrupt:
+            begin
+              if (Flags and DeviceResourceLevelTriggered) <> 0 then
+                Text := 'level'
+              else
+                Text := 'edge';
+              if (Flags and DeviceResourceActiveLow) <> 0 then
+                Text := Text + ', active low';
+              if (Flags and DeviceResourceInterruptLocal) <> 0 then
+                Text := Text + ', the parent''s controller''s';
+              Node.AddResource(ResourceInterrupt, 0, 0, False, '').FixedText := Format('interrupt %d, %s', [Start, Text]);
+            end;
           DeviceResourceMessageInterrupts:
             if Index = 1 then
               Node.AddResource(ResourceInterrupt, 0, 0, False, '').FixedText := Format('MSI-X, %d vectors', [Length])
@@ -385,6 +397,8 @@ begin
         Notes := 'optional';
       if (Flags and DeviceLinkUnresolved) <> 0 then
         Notes := Trim(Notes + ' no node (' + FieldText(Name) + ')');
+      if (Flags and DeviceLinkRelaxed) <> 0 then
+        Notes := Trim(Notes + ' not waited for: no driver matches the supplier');
       if (Flags and DeviceLinkDroppedCycle) <> 0 then
         Notes := Trim(Notes + ' dropped: it would close a cycle');
       Node.Links[Index].Notes := Notes;

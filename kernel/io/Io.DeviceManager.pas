@@ -851,7 +851,8 @@ type
     VendorId: Word;
     DeviceId: Word;
     { A device tree node's first compatible string, shown instead. }
-    Compatible: TMatchText;
+    { A device tree node (its name holds its compatible string). }
+    IsTreeNode: Boolean;
     State: LongWord;
     Driver: PChar;
     StatusText: array[0..DeviceStatusTextLength - 1] of Char;
@@ -864,15 +865,13 @@ begin
   DebugWriteTag('devices');
   DebugWrite(@Listed.Location[0]);
   DebugWrite(' ');
-  if Listed.Compatible[0] <> #0 then
-    DebugWrite(@Listed.Compatible[0])
-  else
+  if not Listed.IsTreeNode then
   begin
     DebugWriteHex(Listed.VendorId, 4);
     DebugWrite(':');
     DebugWriteHex(Listed.DeviceId, 4);
+    DebugWrite(' ');
   end;
-  DebugWrite(' ');
   DebugWrite(@Listed.Name[0]);
   DebugWrite(': ');
   DebugWrite(DeviceStateName(Listed.State));
@@ -918,9 +917,7 @@ begin
       CopyMemory(@Listed.StatusText[0], @Node^.StatusText[0], SizeOf(Listed.StatusText));
       Listed.VendorId := Node^.Pci.VendorId;
       Listed.DeviceId := Node^.Pci.DeviceId;
-      Listed.Compatible[0] := #0;
-      if (Node^.Bus = DeviceBusDeviceTree) and (Node^.Compatible.Count > 0) then
-        CopyMemory(@Listed.Compatible[0], @Node^.Compatible.Strings[0][0], SizeOf(Listed.Compatible));
+      Listed.IsTreeNode := Node^.Bus = DeviceBusDeviceTree;
       if Node^.Bus = DeviceBusUsb then
       begin
         Listed.VendorId := Node^.Usb.VendorId;

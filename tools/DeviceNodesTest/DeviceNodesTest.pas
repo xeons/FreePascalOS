@@ -21,13 +21,20 @@
   docs/architecture/driver-framework.md): matching a PCI function
   against drivers' tables and ranking the candidates
   (Io.DeviceMatching), which node starts next and what the others wait
-  for, and the cycle check of dependency links (Io.DeviceStartPlanning).
+  for, and the cycle check of dependency links (Io.DeviceStartPlanning);
+  compatible matching and the links of device tree nodes on QEMU virt's
+  and the Raspberry Pi 5's trees (DeviceTreeNodeChecks).
+
+    DeviceNodesTest [VIRT.dtb [PI5.dtb]] [--verbose]
+
+  A tree not given or not there is skipped (said so); --verbose lists
+  every node's links.
 
   Prints every failed check and exits with 1 if there was one.
 }
 program DeviceNodesTest;
 
-{$mode objfpc}
+{$mode objfpc}{$H+}
 {$pointermath on}
 
 uses
@@ -35,7 +42,8 @@ uses
   Abi.SystemCalls,
   Io.DeviceMatching,
   Io.UsbMatching,
-  Io.DeviceStartPlanning;
+  Io.DeviceStartPlanning,
+  DeviceTreeNodeChecks;
 
 var
   Failures: Integer = 0;
@@ -536,6 +544,32 @@ begin
     'a short one does not');
 end;
 
+function TreeArgument(Index: Integer): string;
+var
+  Argument: Integer;
+  Seen: Integer;
+begin
+  Result := '';
+  Seen := 0;
+  for Argument := 1 to ParamCount do
+    if ParamStr(Argument) <> '--verbose' then
+    begin
+      Inc(Seen);
+      if Seen = Index then
+        Exit(ParamStr(Argument));
+    end;
+end;
+
+function IsVerbose: Boolean;
+var
+  Argument: Integer;
+begin
+  Result := False;
+  for Argument := 1 to ParamCount do
+    if ParamStr(Argument) = '--verbose' then
+      Exit(True);
+end;
+
 begin
   TestMatchApplies;
   TestBestMatchOfTable;
@@ -547,6 +581,9 @@ begin
   TestStartOrder;
   TestSuppliers;
   TestCycles;
+  TestCompatibleMatching(@Check);
+  TestVirtLinks(@Check, TreeArgument(1), IsVerbose);
+  TestPi5Links(@Check, TreeArgument(2), IsVerbose);
   if Failures > 0 then
   begin
     WriteLn(Format('device manager test: %d of %d checks FAILED', [Failures, Checks]));

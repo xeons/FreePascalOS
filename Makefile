@@ -39,7 +39,8 @@
 #   make driver-ring-test     user-mode drivers: request rings, hostile peers, replay bus (host)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
-#   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles (host)
+#   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles; device tree
+#                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
@@ -1877,14 +1878,28 @@ iommu-test: $(IOMMU_TEST)
 # (docs/architecture/driver-framework.md).
 DEVICE_NODES_TEST := build/tools/DeviceNodesTest
 
-$(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas kernel/io/Io.DeviceMatching.pas \
-		kernel/io/Io.UsbMatching.pas kernel/io/Io.DeviceStartPlanning.pas kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
-	@mkdir -p build/tools/device-nodes-test-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
-		-FEbuild/tools -FUbuild/tools/device-nodes-test-units $<
+# The device tree checks run on QEMU virt's tree (dumped by QEMU) and the
+# Raspberry Pi 5's (PI5_FIRMWARE, default ~/Downloads/pi5/boot); either
+# is skipped when it is not there.
+DEVICE_NODES_VIRT_DTB := build/tools/device-nodes-virt.dtb
+DEVICE_NODES_PI5_DTB = $(or $(PI5_FIRMWARE),$(HOME)/Downloads/pi5/boot)/bcm2712-rpi-5-b.dtb
 
-device-nodes-test: $(DEVICE_NODES_TEST)
-	$(DEVICE_NODES_TEST)
+$(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas tools/DeviceNodesTest/DeviceTreeNodeChecks.pas \
+		kernel/io/Io.DeviceMatching.pas kernel/io/Io.UsbMatching.pas kernel/io/Io.DeviceStartPlanning.pas \
+		kernel/io/Io.TextBuffers.pas kernel/io/Io.DeviceTreeMatching.pas kernel/io/Io.DeviceTreeLinks.pas \
+		kernel/io/Io.DeviceTreePopulation.pas \
+		kernel/firmware/Firmware.DeviceTreeSuppliers.pas kernel/firmware/Firmware.DeviceTreeInterrupts.pas \
+		$(wildcard shared/DeviceTree.*.pas) shared/Abi.Devices.inc
+	@mkdir -p build/tools/device-nodes-test-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fukernel/firmware -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+		-Futools/DeviceNodesTest -FEbuild/tools -FUbuild/tools/device-nodes-test-units $<
+
+$(DEVICE_NODES_VIRT_DTB):
+	@mkdir -p build/tools
+	-qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -m 1G -nographic > /dev/null 2>&1
+
+device-nodes-test: $(DEVICE_NODES_TEST) $(DEVICE_NODES_VIRT_DTB)
+	$(DEVICE_NODES_TEST) $(DEVICE_NODES_VIRT_DTB) $(DEVICE_NODES_PI5_DTB) $(VERBOSE_LINKS)
 
 # The USB4 connection manager's logic: CRC-32C and control packet frames
 # against independently computed vectors, route strings, capability

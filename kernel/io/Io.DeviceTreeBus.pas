@@ -18,10 +18,11 @@
 
 {
   The device tree as a bus (docs/architecture/device-nodes.md, "The
-  device tree"): a device node for each of the tree's platform devices
-  (Io.DeviceTreeDevices: every enabled node with a "compatible", the
-  subtrees of disabled nodes left out), as Linux's of_platform_populate
-  makes platform devices.
+  device tree"): a device node for each of the tree's devices
+  (Io.DeviceTreePopulation: the root's children with a "compatible",
+  and those of the simple buses below, as Linux's of_platform_populate
+  makes platform devices), each with its platform device
+  (Io.DeviceTreeDevices).
 
   - Location: the node's path ("/soc@107c000000/serial@7d001000");
     name: the node's name and its first compatible string.
@@ -40,13 +41,14 @@
     is relaxed (kept, not waited for), as Linux relaxes such links once
     its drivers are registered.
 
-  What a PCI host's node holds below it describes PCI devices: those
-  nodes are made by the driver of the PCI function the tree describes
-  (Drivers.Rp1: RP1's peripherals, below RP1's node), with
-  CreateDeviceTreeChildNodes, when it starts, as Linux's rp1 driver
-  populates its node. The function's tree node is its companion: the
-  peripherals' links to it (their interrupt controller) are links to
-  their parent, so no link.
+  The nodes below a device that is no simple bus are its driver's to
+  make, with CreateDeviceTreeChildNodes when it starts, as Linux's
+  drivers populate their nodes: the firmware's (its clocks, below its
+  node), and those below a PCI host, which describe PCI devices: the
+  driver of the PCI function the tree describes (Drivers.Rp1) makes
+  RP1's peripherals below RP1's node. That function's tree node is its
+  companion: the peripherals' links to it (their interrupt controller)
+  are links to their parent, so no link.
 }
 unit Io.DeviceTreeBus;
 
@@ -58,12 +60,13 @@ uses
   Io.DeviceNodes,
   Io.PlatformDevices;
 
-{ Nodes for the tree's platform devices but those below PCI hosts,
-  offered, with their links. Returns how many were made. }
+{ Nodes for the tree's devices, offered, with their links. Returns how
+  many were made. }
 function CreateDeviceTreeNodes: LongInt;
-{ For the driver of a PCI function the tree describes (RP1): the tree
-  node Companion is Parent's; nodes for the platform devices below it,
-  children of Parent (or of one another), offered, with their links. }
+{ For a driver populating its tree node Companion (the firmware's), or
+  that of the PCI function it drives (RP1's, then Companion's node):
+  nodes for Companion's children, children of Parent, offered, with
+  their links. }
 function CreateDeviceTreeChildNodes(Parent: PDeviceNode; Companion: LongInt): LongInt;
 
 { The platform device of a device tree node, nil for another bus's. }
@@ -79,7 +82,7 @@ uses
   Runtime.Text,
   DeviceTree.Blob,
   Firmware.DeviceTree,
-  Firmware.DeviceTreeRp1,
+  Io.DeviceTreePopulation,
   Io.TextBuffers,
   Io.DeviceTreeMatching,
   Io.DeviceTreeLinks,
@@ -130,24 +133,6 @@ begin
 end;
 
 { --- One node ------------------------------------------------------------ }
-
-{ Below a PCI host bridge: the PCI devices' side (device_type "pci"
-  above it). }
-function IsBelowPciHost(Tree: PDeviceTree; TreeNode: LongInt): Boolean;
-var
-  Step: Integer;
-begin
-  Step := 0;
-  TreeNode := ParentNode(Tree^, TreeNode);
-  while (TreeNode <> NoNode) and (Step < MaximumDeviceTreeDepth) do
-  begin
-    if NodeHasDeviceType(Tree^, TreeNode, 'pci') then
-      Exit(True);
-    TreeNode := ParentNode(Tree^, TreeNode);
-    Inc(Step);
-  end;
-  Result := False;
-end;
 
 { The node made for the nearest tree node above TreeNode, Fallback if
   none. }
@@ -368,7 +353,7 @@ begin
   begin
     Device := PlatformDeviceAt(Index);
     if (Device^.DeviceTreeNode = NoDeviceTreeNode) or (Device^.DeviceNode <> nil) or
-       IsBelowPciHost(Tree, Device^.DeviceTreeNode) then
+       not NodeIsPopulatedBelow(Tree^, Device^.DeviceTreeNode, RootNode(Tree^), False) then
       Continue;
     MakeNode(Device, ParentOf(Tree, Device^.DeviceTreeNode, nil));
   end;
@@ -385,13 +370,14 @@ begin
   if not DeviceTreeIsAvailable or (Parent = nil) or (Companion = NoNode) then
     Exit;
   Tree := SystemDeviceTree;
-  { The companion's path is the parent's firmware path. }
-  LockDeviceTree;
-  PathOf(Tree, Companion, @Parent^.FirmwarePath[0], SizeOf(Parent^.FirmwarePath));
-  NoteDeviceTreeChange;
-  UnlockDeviceTree;
-  if CompanionCount < MaximumCompanions then
+  { Another bus's node (RP1's PCI function): the tree node is its
+    companion, whose path is its firmware path. }
+  if (Parent^.Bus <> DeviceBusDeviceTree) and (CompanionCount < MaximumCompanions) then
   begin
+    LockDeviceTree;
+    PathOf(Tree, Companion, @Parent^.FirmwarePath[0], SizeOf(Parent^.FirmwarePath));
+    NoteDeviceTreeChange;
+    UnlockDeviceTree;
     Companions[CompanionCount].TreeNode := Companion;
     Companions[CompanionCount].Node := Parent;
     Inc(CompanionCount);
@@ -400,8 +386,8 @@ begin
   for Index := 0 to PlatformDeviceCount - 1 do
   begin
     Device := PlatformDeviceAt(Index);
-    if (Device^.DeviceTreeNode = NoDeviceTreeNode) or (Device^.DeviceTreeNode = Companion) or
-       (Device^.DeviceNode <> nil) or not NodeIsWithin(Tree^, Device^.DeviceTreeNode, Companion) then
+    if (Device^.DeviceTreeNode = NoDeviceTreeNode) or (Device^.DeviceNode <> nil) or
+       not NodeIsPopulatedBelow(Tree^, Device^.DeviceTreeNode, Companion, True) then
       Continue;
     MakeNode(Device, ParentOf(Tree, Device^.DeviceTreeNode, Parent));
   end;

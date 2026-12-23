@@ -22,9 +22,10 @@
   their nodes are started (and their consumers' links to them hold)
   instead of standing without a driver:
 
-  - gic, gic-v3-its, gic-v2m: the interrupt controller the HAL runs
-    (Hal.Gic, from Firmware.DeviceTreeMachine) - the node at its
-    distributor's (ITS's, frame's) address; any other GIC is declined;
+  - gic: the interrupt controller the HAL runs (Hal.Gic, from
+    Firmware.DeviceTreeMachine), the node at its distributor's address;
+    any other GIC is declined (its ITS or v2m frames are nodes of its
+    own, no devices, as in Linux);
   - arch-timer, psci, rtc-pl031: the generic timer, PSCI, the PL031
     the HAL uses (the first such node, as the HAL takes it);
   - simple-pm-bus: "simple-bus", "simple-mfd", "simple-pm-bus", "isa",
@@ -68,17 +69,15 @@ uses
   Drivers.VideoCoreMailbox;
 
 type
-  TPart = (PartGic, PartGicIts, PartGicFrame, PartTimer, PartPsci, PartRtc, PartBus, PartFixedClock, PartEcamHost,
+  TPart = (PartGic, PartTimer, PartPsci, PartRtc, PartBus, PartFixedClock, PartEcamHost,
     PartResets, PartRescal, PartMip, PartFirmware, PartFirmwareClocks);
 
 const
-  PartNames: array[TPart] of PChar = ('gic', 'gic-v3-its', 'gic-v2m', 'arch-timer', 'psci', 'rtc-pl031',
+  PartNames: array[TPart] of PChar = ('gic', 'arch-timer', 'psci', 'rtc-pl031',
     'simple-pm-bus', 'fixed-clock', 'pci-host-generic', 'brcmstb-reset', 'brcm-rescal-reset', 'bcm2712-mip',
     'raspberrypi-firmware', 'raspberrypi-clk');
   GicIds: array[0..5] of PChar = ('arm,gic-400', 'arm,cortex-a15-gic', 'arm,gic-v2', 'arm,cortex-a9-gic',
     'arm,cortex-a7-gic', 'arm,gic-v3');
-  GicItsIds: array[0..0] of PChar = ('arm,gic-v3-its');
-  GicFrameIds: array[0..0] of PChar = ('arm,gic-v2m-frame');
   TimerIds: array[0..1] of PChar = ('arm,armv8-timer', 'arm,armv7-timer');
   PsciIds: array[0..2] of PChar = ('arm,psci-1.0', 'arm,psci-0.2', 'arm,psci');
   RtcIds: array[0..0] of PChar = ('arm,pl031');
@@ -140,22 +139,6 @@ begin
     'not the interrupt controller the kernel runs');
 end;
 
-function StartGicIts(Node: PDeviceNode): TDeviceStartStatus;
-var
-  Gic: TDeviceTreeGic;
-begin
-  Result := Kept(Node, DescribeDeviceTreeGic(Gic) and NodeIsAt(Node, Gic.ItsAddress),
-    'not the ITS the kernel uses');
-end;
-
-function StartGicFrame(Node: PDeviceNode): TDeviceStartStatus;
-var
-  Gic: TDeviceTreeGic;
-begin
-  Result := Kept(Node, DescribeDeviceTreeGic(Gic) and NodeIsAt(Node, Gic.MessageFrameAddress),
-    'not the message frame the kernel uses');
-end;
-
 function StartTimer(Node: PDeviceNode): TDeviceStartStatus;
 begin
   Result := Kept(Node, NodeIsFirstOf(Node, TimerIds), 'not the timer the kernel uses');
@@ -179,7 +162,13 @@ end;
 function StartFirmware(Node: PDeviceNode): TDeviceStartStatus;
 begin
   if VideoCoreMailboxIsAvailable then
-    Exit(Kept(Node, True, nil));
+  begin
+    Result := Kept(Node, True, nil);
+    { Its children (the firmware's clocks, GPIOs) are its to make, as
+      Linux's raspberrypi-firmware driver populates its node. }
+    CreateDeviceTreeChildNodes(Node, Node^.BusIndex);
+    Exit;
+  end;
   SetNodeReason(Node, 'the VideoCore mailbox does not answer');
   Result := DeviceStartFailed;
 end;
@@ -193,8 +182,6 @@ end;
 procedure RegisterDeviceTreePlatformDrivers;
 begin
   RegisterPart(PartGic, GicIds, @StartGic);
-  RegisterPart(PartGicIts, GicItsIds, @StartGicIts);
-  RegisterPart(PartGicFrame, GicFrameIds, @StartGicFrame);
   RegisterPart(PartTimer, TimerIds, @StartTimer);
   RegisterPart(PartPsci, PsciIds, @StartPsci);
   RegisterPart(PartRtc, RtcIds, @StartRtc);

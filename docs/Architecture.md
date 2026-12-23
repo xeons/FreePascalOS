@@ -1551,7 +1551,7 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 
 ### [Device nodes and the device manager (kernel)](architecture/device-nodes.md)
 
-what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and devices, the tests
+what migration phase 1's PCI, USB and device tree steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, device tree nodes with of_match_device matching and fw_devlink's links, driver.disable=, the [devices] list, /dev/devices and devices, the tests
 
   - [The units](architecture/device-nodes.md#the-units)
   - [Nodes](architecture/device-nodes.md#nodes)
@@ -1565,6 +1565,12 @@ what migration phase 1's PCI and USB steps built: device nodes, driver descripti
     - Matching ([in USB](architecture/device-nodes.md#usb))
     - Binding ([in USB](architecture/device-nodes.md#usb))
     - Unplug ([in USB](architecture/device-nodes.md#usb))
+  - [The device tree](architecture/device-nodes.md#the-device-tree)
+    - Which nodes ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - A node ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Matching ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Links ([in The device tree](architecture/device-nodes.md#the-device-tree))
+    - Drivers ([in The device tree](architecture/device-nodes.md#the-device-tree))
   - [/dev/devices](architecture/device-nodes.md#devdevices)
   - [Tests](architecture/device-nodes.md#tests)
   - [Not done yet](architecture/device-nodes.md#not-done-yet)
