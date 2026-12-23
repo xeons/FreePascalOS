@@ -78,6 +78,9 @@ uses
   Drivers.UvcDescriptors,
   Drivers.UvcControls,
   Drivers.UvcPayload,
+  Drivers.UvcModes,
+  Io.EventLatency,
+  Kernel.Clock,
   Debug.Output;
 
 procedure ReportStream(Camera: PUsbVideo; What: PChar);
@@ -115,19 +118,6 @@ begin
   end;
 end;
 
-{ The bytes an uncompressed frame of the mode takes (0 for MJPEG). }
-function UncompressedFrameBytes(Camera: PUsbVideo; FrameIndex: Integer): LongWord;
-var
-  Format: Integer;
-begin
-  Result := 0;
-  Format := FindUvcFormat(Camera^.Video, Camera^.Video.Frames[FrameIndex].FormatIndex);
-  if (Format < 0) or (Camera^.Video.Formats[Format].Kind <> UvcFormatUncompressed) then
-    Exit;
-  Result := LongWord(Camera^.Video.Frames[FrameIndex].Width) * Camera^.Video.Frames[FrameIndex].Height *
-    Camera^.Video.Formats[Format].BitsPerPixel div 8;
-end;
-
 function NegotiateUsbVideoMode(Camera: PUsbVideo; ModeIndex: LongWord; var Interval: LongWord;
   out FrameBytes: LongWord): LongInt;
 var
@@ -155,19 +145,8 @@ begin
     ReportStream(Camera, 'the camera answered the probe with another format or no payload size');
     Exit(ErrorInvalidArgument);
   end;
-  { Frame sizes as Linux takes them: the descriptor's if the device says
-    nothing; for uncompressed frames, never under the image's size. }
-  FrameBytes := Answer.MaximumFrameBytes;
-  if FrameBytes = 0 then
-    FrameBytes := Frame^.MaximumFrameBytes;
-  Camera^.ExpectedBytes := UncompressedFrameBytes(Camera, FrameIndex);
-  if FrameBytes < Camera^.ExpectedBytes then
-    FrameBytes := Camera^.ExpectedBytes;
-  if FrameBytes = 0 then
-    FrameBytes := LongWord(Frame^.Width) * Frame^.Height * 2;
-  Answer.MaximumFrameBytes := FrameBytes;
-  if Answer.FrameInterval = 0 then
-    Answer.FrameInterval := Asked.FrameInterval;
+  { Frame sizes as Linux takes them (Drivers.UvcModes). }
+  FrameBytes := SettleUvcFrameBytes(Camera^.Video, FrameIndex, Asked, Answer, Camera^.ExpectedBytes);
   Interval := Answer.FrameInterval;
   Camera^.Committed := Answer;
   Camera^.ModeIndex := Integer(ModeIndex);
@@ -209,6 +188,7 @@ var
   Ignored: QWord;
 begin
   Camera := PUsbVideo(Context);
+  Camera^.PacketStamp := ClockNanoseconds div 1000;
   case Status of
     IsochronousPacketDone:
       begin
@@ -239,18 +219,11 @@ end;
 
 procedure SinkEndFrame(Context: Pointer; BytesUsed, Flags, PresentationTime: LongWord);
 var
-  CameraFlags: LongWord;
+  Camera: PUsbVideo;
 begin
-  CameraFlags := 0;
-  if (Flags and UvcFrameError) <> 0 then
-    CameraFlags := CameraFlags or CameraFrameError;
-  if (Flags and UvcFrameTruncated) <> 0 then
-    CameraFlags := CameraFlags or CameraFrameTruncated;
-  if (Flags and UvcFrameStillImage) <> 0 then
-    CameraFlags := CameraFlags or CameraFrameStillImage;
-  if (Flags and UvcFrameHasTimeStamp) <> 0 then
-    CameraFlags := CameraFlags or CameraFrameHasTimeStamp;
-  CameraEndFrame(@PUsbVideo(Context)^.Camera, BytesUsed, CameraFlags, PresentationTime);
+  Camera := PUsbVideo(Context);
+  CameraEndFrame(@Camera^.Camera, BytesUsed, UvcCameraFrameFlags(Flags), PresentationTime);
+  RecordLatency(UsbVideoLatencyPath, MicrosecondsSince(Camera^.PacketStamp));
 end;
 
 procedure PrepareAssembler(Camera: PUsbVideo);
@@ -311,25 +284,12 @@ end;
 
 function ChooseSetting(Camera: PUsbVideo): Boolean;
 var
-  IsSuperSpeed: Boolean;
-  Index: Integer;
-  Best: Integer;
+  Fallback: Boolean;
 begin
-  IsSuperSpeed := UsbSpeedIsSuper(Camera^.Device^.Speed);
-  Result := ChooseUvcAlternate(Camera^.Video, Camera^.Committed.MaximumPayloadBytes, IsSuperSpeed,
-    Camera^.AlternateIndex);
-  if Result or (Camera^.Video.AlternateCount = 0) then
-    Exit;
-  { None carries what the camera says it sends: the largest, as some
-    cameras ask for more than they use. }
-  Best := 0;
-  for Index := 1 to Camera^.Video.AlternateCount - 1 do
-    if UvcAlternateBandwidth(Camera^.Video.Alternates[Index], IsSuperSpeed) >
-       UvcAlternateBandwidth(Camera^.Video.Alternates[Best], IsSuperSpeed) then
-      Best := Index;
-  Camera^.AlternateIndex := Best;
-  ReportStream(Camera, 'no alternate setting carries the bytes the camera asked for: using the largest');
-  Result := True;
+  Result := ChooseUvcStreamingAlternate(Camera^.Video, Camera^.Committed.MaximumPayloadBytes,
+    UsbSpeedIsSuper(Camera^.Device^.Speed), Camera^.AlternateIndex, Fallback);
+  if Result and Fallback then
+    ReportStream(Camera, 'no alternate setting carries the bytes the camera asked for: using the largest');
 end;
 
 procedure ReportStarted(Camera: PUsbVideo; Bandwidth: LongWord);

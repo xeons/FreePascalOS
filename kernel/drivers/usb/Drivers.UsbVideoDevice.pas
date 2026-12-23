@@ -34,7 +34,8 @@ uses
   Drivers.Xhci,
   Drivers.UvcDescriptors,
   Drivers.UvcControls,
-  Drivers.UvcPayload;
+  Drivers.UvcPayload,
+  Drivers.UvcModes;
 
 const
   { Packets kept queued (12 ms at high speed, as Linux's five URBs of
@@ -54,7 +55,7 @@ type
     Video: TUvcFunction;
     Camera: TCamera;
     { The frame (Video.Frames) of each camera mode. }
-    ModeFrames: array[0..MaximumCameraModes - 1] of Integer;
+    ModeFrames: TUvcModeFrames;
     { Held while starting, stopping, negotiating and setting controls
       (the camera framework already serialises its own requests; this
       also keeps out the removal and resume handlers). }
@@ -81,7 +82,14 @@ type
     Assembler: TUvcFrameAssembler;
     Packets: QWord;
     Bytes: QWord;
+    { When the packet being taken finished (microseconds): a frame it
+      ends is measured from it (the "usb-video" kernel-mode latency
+      path, as the user-mode build's). }
+    PacketStamp: QWord;
   end;
+
+var
+  UsbVideoLatencyPath: LongInt = -1;
 
 const
   { bmRequestType of class requests to the control and streaming
