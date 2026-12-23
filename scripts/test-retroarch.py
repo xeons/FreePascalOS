@@ -18,8 +18,12 @@
 """
 RetroArch test: boots the system in its graphical mode (KVM, the session
 of user logged in automatically) and runs RetroArch (the port
-ports/emulators/retroarch) from the serial console:
+ports/emulators/retroarch) from the serial console, the display the
+firmware's framebuffer alone at 2560x1600:
 
+- A first start as on a new system: a home with no configuration, no
+  content, the default drivers; still running after its first frames,
+  the joypad driver started, the menu drawn.
 - Its menus: ozone, xmb, rgui and glui each drawn on the OpenGL core
   driver (Mesa through EGL on a display server window), the screen dumped
   and checked to hold the menu (many colours where the desktop was), the
@@ -50,7 +54,7 @@ Screen dumps are kept in build/<arch>/retroarch-test.
 
 Exits with 0 when every check passed, or when the system disk has no
 RetroArch (the ports need the C toolchain). RETROARCH_TESTS picks parts
-(menus, content, drivers, software, audio, keyboard, gamepad, cores,
+(fresh, menus, content, drivers, software, audio, keyboard, gamepad, cores,
 libraries;
 all by default).
 """
@@ -92,6 +96,11 @@ LOG = '/tmp/retroarch.log'
 SOFTWARE_SECONDS = 20
 SOFTWARE_FRAME_MILLISECONDS = 6
 
+# The display's size (the firmware takes it from the VGA device's EDID)
+DISPLAY_SIZE = (2560, 1600)
+# A first start's home: no retroarch.cfg yet
+FRESH_HOME = '/tmp/retroarch-fresh'
+
 failures = []
 
 
@@ -113,6 +122,9 @@ qemu = subprocess.Popen(
      '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0,id=tablet',
      '-audiodev', 'none,id=sound', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=sound',
      '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0',
+     # The firmware's framebuffer only (no display driver of the kernel's
+     # takes QEMU's VGA), at a laptop's size: as on the Framework 16
+     '-vga', 'none', '-device', 'VGA,xres=%d,yres=%d,vgamem_mb=64' % DISPLAY_SIZE,
      '-serial', 'pipe:serial', '-display', 'none', '-no-reboot',
      '-monitor', 'unix:monitor.sock,server,nowait'],
     cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -303,10 +315,37 @@ def start_retroarch(settings, content=True, core=TEST_CORE, content_path='/tmp/t
 def stop_retroarch():
     run('kill $!; wait', 30)
     text = log_text()
-    crashed = re.search(r'(segmentation|fault at|page fault|terminated by signal)', text, re.IGNORECASE)
+    crashed = re.search(r'(segmentation|SIGSEGV|fault at|page fault|terminated by signal)', text, re.IGNORECASE)
     if crashed:
         print('\n'.join(text.splitlines()[-30:]))
     return text
+
+
+def test_fresh():
+    """A first start as the desktop's icon makes it on a new system: a
+    home with no configuration, no content, every driver the default (the
+    video driver "freepascalos", Mesa being in software): the menu runs
+    and reads the joypad driver (the software video driver once handed
+    over its input driver with none, and the menu's input read through a
+    NULL joypad driver on its first frame)."""
+    desktop = screenshot('fresh-desktop')
+    run('rm -rf %s %s; mkdir -p %s; HOME=%s XDG_CONFIG_HOME=%s/.config retroarch --verbose > %s 2>&1 &' %
+        (FRESH_HOME, LOG, FRESH_HOME, FRESH_HOME, FRESH_HOME, LOG))
+    expect_in_log(r'\[FreePascalOS\] Software video: the display server scales the frames',
+                  'fresh: the default video driver is "freepascalos"', 40)
+    expect_in_log(r'\[Input\] Found joypad driver: "freepascalos"', 'fresh: the joypad driver started', 20)
+    time.sleep(8)
+    alive = run('kill -0 $! && echo RUNNING-$((40+2))')
+    check('RUNNING-42' in alive, 'fresh: RetroArch still runs after its first frames')
+    menu = screenshot('fresh-menu')
+    check(menu[0] == DISPLAY_SIZE[0] and menu[1] == DISPLAY_SIZE[1],
+          'fresh: the display is %dx%d' % DISPLAY_SIZE)
+    changed = differing_share(desktop, menu)
+    check(len(colours_in(menu)) > 12 and changed > 0.05,
+          'fresh: the menu is drawn (%.0f%% of the screen changed)' % (changed * 100))
+    text = stop_retroarch()
+    check(not re.search(r'SIGSEGV|segmentation', text, re.IGNORECASE), 'fresh: no fault in the log')
+    run('rm -rf ' + FRESH_HOME)
 
 
 def test_menus():
@@ -537,7 +576,7 @@ try:
     # Content for the test core: 4096 bytes of a known pattern
     run("i=0; : > /tmp/test.fptest; while [ $i -lt 256 ]; do printf '0123456789abcdef' >> /tmp/test.fptest; "
         "i=$((i+1)); done; ls -l /tmp/test.fptest")
-    for test in (test_menus, test_content, test_drivers, test_software, test_audio, test_keyboard, test_gamepad, test_cores,
+    for test in (test_fresh, test_menus, test_content, test_drivers, test_software, test_audio, test_keyboard, test_gamepad, test_cores,
                  test_libraries):
         chosen = os.environ.get('RETROARCH_TESTS', 'all').split(',')
         if 'all' in chosen or test.__name__[5:] in chosen:

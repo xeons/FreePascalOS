@@ -91,7 +91,11 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   configuration that names a driver keeps it (a `retroarch.cfg` saved
   before this driver says `gl`: change Settings > Drivers > Video or
   delete the line). Cores that render with OpenGL or Vulkan switch to
-  `glcore` or `vulkan` themselves (`driver_switch_enable`).
+  `glcore` or `vulkan` themselves (`driver_switch_enable`). It hands
+  over the `freepascalos` input driver itself, so it starts the joypad
+  driver too (`input_driver_init_joypads`, as the context driver does:
+  RetroArch only does it for input drivers it starts); without one the
+  menu's input read a NULL joypad driver on its first frame.
 - **`freepascalos`** input driver (`input/drivers/fpos_input.c`): the
   keyboard (`rarch_key_map_fpos` in `input/input_keymaps.c` turns scan
   codes into RetroArch's keys, so the keyboard layout does not move
@@ -151,7 +155,11 @@ crossings, keys from its keyboard callback, and rumble (on while B is
 held). It loads any file ending in `.fptest`, `.txt` or `.bin`.
 
 `make retroarch-test` (`scripts/test-retroarch.py`, KVM, the graphical
-session): the four menus drawn on `glcore` (screen dumps checked for a
+session, the firmware's framebuffer alone at 2560x1600 as on a laptop
+whose graphics the kernel does not drive): a first start as from the
+desktop (a home with no `retroarch.cfg`, no content, every driver the
+default) running past its first frames with the joypad driver started
+and the menu drawn; the four menus drawn on `glcore` (screen dumps checked for a
 menu where the desktop was) and the keyboard moving through ozone; the
 test core on `glcore`, `gl` and `vulkan` with its colour bars on the
 screen; on the default driver (with no setting: `freepascalos`, Mesa

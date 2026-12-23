@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/gfx/drivers/fpos_gfx.c
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,684 @@
 +/*  RetroArch - A frontend for libretro.
 + *  Copyright (C) 2026 - Brandon Scott
 + *
@@ -391,6 +391,11 @@
 +            settings->arrays.input_joypad_driver);
 +      *input      = fpos_input ? &input_fpos : NULL;
 +      *input_data = fpos_input;
++      /* As fpos_ctx.c does: an input driver the video driver hands over
++       * gets no joypad driver from input_driver_init_wrap, and without
++       * one the menu's input reads a NULL driver */
++      if (fpos_input)
++         input_driver_init_joypads();
 +   }
 +   RARCH_LOG("[FreePascalOS] Software video: the display server scales the frames (%s).\n",
 +         gfx->smooth ? "bilinear" : "nearest");
