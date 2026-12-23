@@ -525,7 +525,7 @@ begin
   end;
   Printer.Path[Field] := #0;
   Printer.BodyWanted := 0;
-  for Index := 0 to Printer.HeadLength - 1 do
+  for Index := 0 to Printer.HeadLength - 1 do { unsigned-loop: a head always holds its request line (HeadLength >= 4) }
     if ((Index = 0) or (Printer.Head[Index - 1] = 10)) and FieldIs(Index, 'content-length:') then
     begin
       Field := Index + 15;

@@ -318,13 +318,20 @@ def run_user_mode():
                   restarts_of(text, 'usbtest') >= 2 and 'running' in relay_line(text, 'usbtest'))
     machine.check('drivers shows the USB interface\'s counters', 'USB interface (node' in text)
 
-    command = 'usbdrivertest wait-read'
-    start = machine.start_command(command, 'WAIT')
-    machine.wait_for('usbdrivertest: waiting on', 20, start)
-    machine.collect(1)
+    # Reports of keys pressed after the last read ended are kept for the
+    # next reads (a release, a key typed as the read ended): wait-read
+    # takes them at once. Read until a read waits.
+    for attempt in range(18):
+        marker = 'WAIT%d' % attempt
+        command = 'usbdrivertest wait-read'
+        start = machine.start_command(command, marker)
+        machine.wait_for('usbdrivertest: waiting on', 20, start)
+        machine.collect(1.5)
+        if machine.finished(marker, start, command) is None:
+            break
     removal = len(machine.received)
     machine.monitor('device_del hot1')
-    machine.wait_for('WAIT-', 30, start)
+    machine.wait_for(marker + '-', 30, start)
     machine.collect(3)
     output = machine.text(start)
     machine.check('a read waiting when it is unplugged fails ErrorNoDevice', 'read failed: error 19' in output)
@@ -419,7 +426,7 @@ def run_kernel_mode():
                   ok and 'gamepad-vendor 1.0.0  dual mode, runs in kernel mode' in text)
     # The log's "[relay] the driver index refused usbtest" may come in
     # the middle of the list: only the list's lines count.
-    listed = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('['))
+    listed = '\n'.join(line for line in text.splitlines() if '[relay]' not in line)
     machine.check('usbtest is left out without driver.test=usb', 'usbtest' not in listed)
     # Shift alone: reports that type nothing into the shell.
     for _ in range(40):
