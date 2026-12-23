@@ -31,12 +31,30 @@ on a socket this script holds, plugged in once the shell runs:
   - unplugged while open: the port leaves /dev, the ledger finds nothing
     left of usb-serial.
 
+Printing and scanning (usb-printer, printservice, print, scan): the
+kernel's virtual IPP over USB printer (driver.test=usb-virtual-printer,
+Relay.VirtualPrinter, with an eSCL scanner) and a network printer and
+scanner served by scripts/ipp-test-server.py on the host:
+
+  - the printer registered by usb-printer, listed by print with the
+    formats its attributes give; print info;
+  - text printed to it: made a PDF, rendered, sent as PWG raster, the
+    printer reading the raster's page header (A4 at 75 dpi);
+  - the driver crashing every 2 s: the printer comes back under its
+    name, a job sent meanwhile still completes;
+  - scan caps and scan to PNG, JPEG and PDF through the same pipe;
+  - a network printer added by URI: text sent as PDF (which it takes),
+    and to one that takes only URF, rendered as URF; the server's log
+    has both jobs, their formats and first bytes;
+  - scan from the network scanner by its eSCL URI.
+
     test-usb-u3-drivers.py <esp-directory> <system-disk-image>
 
 ACCEL=kvm runs it under KVM (TCG otherwise). The serial logs stay in
 build/<arch>/usb-u3-driver-test-*/serial.log when a check fails.
 """
 
+import json
 import os
 import re
 import shutil
@@ -354,7 +372,125 @@ def run_serial():
     return machine.report('usb-serial')
 
 
-sections = {'serial': run_serial}
+def server_log(path):
+    entries = []
+    if os.path.exists(path):
+        with open(path) as log:
+            for line in log:
+                try:
+                    entries.append(json.loads(line))
+                except ValueError:
+                    pass
+    return entries
+
+
+def run_printing():
+    work = os.path.join(build_directory, 'usb-u3-driver-test-print-server')
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    port_file = os.path.join(work, 'port')
+    log_file = os.path.join(work, 'jobs.log')
+    server = subprocess.Popen([sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                  'ipp-test-server.py'), port_file, log_file])
+    deadline = time.time() + 10
+    while not os.path.exists(port_file) and time.time() < deadline:
+        time.sleep(0.1)
+    time.sleep(0.2)
+    port = open(port_file).read().strip() if os.path.exists(port_file) else '0'
+    machine = Machine('print', 'driver.test=usb-virtual-printer',
+                      ['-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0'])
+    try:
+        return printing_checks(machine, port, log_file)
+    finally:
+        server.kill()
+        server.wait()
+
+
+def printing_checks(machine, port, log_file):
+    shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
+    machine.check('the shell runs', shell)
+    if not shell:
+        machine.stop()
+        return machine.report('printing')
+    listed = ''
+    for attempt in range(20):
+        listed, ok = machine.run('print printers', 'PRINTERS%d' % attempt)
+        if 'virtual-ipp-printer' in listed and 'image/pwg-raster' in listed:
+            break
+        machine.collect(2)
+    machine.check('usb-printer registered the virtual printer with the print service, its formats known',
+                  'virtual-ipp-printer' in listed and 'usb-ipp' in listed and 'image/pwg-raster' in listed)
+    machine.check('the printer is driven from user mode by usb-printer',
+                  re.search(r'\[relay\] usb:virtual-ipp-printer[^\r\n]* is driven from user mode by usb-printer',
+                            machine.text()))
+    text, ok = machine.run('print info virtual-ipp-printer', 'INFO')
+    machine.check('print info: what the printer says of itself',
+                  ok and 'printer-make-and-model=FreePascalOS Virtual IPP Printer' in text)
+
+    text, ok = machine.run('print -w -P virtual-ipp-printer -t passwd /etc/passwd', 'JOB1', 120)
+    machine.check('text printed over IPP over USB, sent as PWG raster',
+                  ok and re.search(r'job \d+: completed: sent as image/pwg-raster', text))
+    text, ok = machine.run('print info virtual-ipp-printer', 'INFO2')
+    machine.check('the printer read the raster\'s page header (A4 at 75 dpi)', 'PWG raster 619x877' in text)
+    text, ok = machine.run('print queue', 'QUEUE')
+    machine.check('print queue lists the job, completed', ok and re.search(r'\d+\s+virtual-ipp-printer\s+completed', text))
+
+    text, ok = machine.run('scan caps -d virtual-ipp-printer', 'CAPS', 60)
+    machine.check('scan caps through the same pipe (eSCL)',
+                  ok and 'FreePascalOS Virtual Scanner' in text and '75 150 300 dpi' in text)
+    for name, output in (('PNG', '/tmp/page.png'), ('JPEG', '/tmp/page.jpg'), ('PDF', '/tmp/page.pdf')):
+        text, ok = machine.run('scan -d virtual-ipp-printer -r 150 -o ' + output, 'SCAN' + name, 90)
+        machine.check('scan to ' + name, ok and ('scanned 1 page(s) at 150 dpi RGB24 as image/jpeg: ' + output) in text)
+    text, ok = machine.run('ls -l /tmp', 'LS')
+    print(PREFIX + 'scanned files: ' + ' | '.join(line.strip() for line in text.splitlines() if 'page.' in line))
+
+    text, ok = machine.run('drivers inject usb-printer crash-every=2', 'INJECT')
+    machine.check('crash-every injected into usb-printer', ok)
+    machine.collect(5)
+    text, ok = machine.run('print -w -P virtual-ipp-printer -t crash /etc/group', 'JOB2', 180)
+    machine.check('a job sent while the driver crashes completes', ok and re.search(r'job \d+: completed', text))
+    machine.run('drivers inject usb-printer clear', 'CLEAR')
+    machine.collect(4)
+    text, ok = machine.run('drivers', 'DRIVERS')
+    machine.check('usb-printer restarted and runs (' + relay_line(text, 'usb-printer').strip() + ')',
+                  restarts_of(text, 'usb-printer') >= 1 and 'running' in relay_line(text, 'usb-printer'))
+    listed = ''
+    for attempt in range(10):
+        listed, ok = machine.run('print printers', 'AGAIN%d' % attempt)
+        if 'virtual-ipp-printer' in listed and 'unplugged' not in listed:
+            break
+        machine.collect(2)
+    machine.check('the printer came back under its name', 'virtual-ipp-printer' in listed and
+                  'virtual-ipp-printer-2' not in listed and 'unplugged' not in listed)
+
+    uri = 'ipp://10.0.2.2:%s/ipp/print' % port
+    text, ok = machine.run('print add office ' + uri + ' && print add urfonly ipp://10.0.2.2:%s/ipp/urf' % port, 'ADD')
+    machine.check('network printers added by URI', ok)
+    text, ok = machine.run('print -w -P office -t network /etc/passwd', 'NET1', 120)
+    machine.check('text to the network printer: sent as PDF, which it takes',
+                  ok and re.search(r'completed: sent as application/pdf', text))
+    text, ok = machine.run('print -w -P urfonly -t urf /etc/group', 'NET2', 120)
+    machine.check('to a printer of URF only: rendered as URF', ok and re.search(r'completed: sent as image/urf', text))
+    jobs = [entry for entry in server_log(log_file) if entry.get('operation') == 'Print-Job']
+    pdf = [job for job in jobs if job['format'] == 'application/pdf' and job['start'].startswith('255044462d')]
+    urf = [job for job in jobs if job['format'] == 'image/urf' and job['start'].startswith('554e4952415354')]
+    machine.check('the server got a PDF document (%d jobs logged)' % len(jobs), len(pdf) == 1 and pdf[0]['name'] == 'network')
+    machine.check('the server got a URF document', len(urf) == 1 and urf[0]['user'] == 'root')
+
+    text, ok = machine.run('scan -u http://10.0.2.2:%s/eSCL -o /tmp/net.pdf' % port, 'NETSCAN', 90)
+    machine.check('scan from the network scanner by its eSCL URI, to PDF',
+                  ok and 'scanned 1 page(s) at 200 dpi RGB24 as image/jpeg: /tmp/net.pdf' in text)
+    settings = [entry for entry in server_log(log_file) if entry.get('escl') == 'ScanJobs']
+    machine.check('the scanner got ScanSettings at its resolution',
+                  len(settings) == 1 and '<scan:XResolution>200</scan:XResolution>' in settings[0]['settings'])
+    text, removed = machine.run('print remove urfonly', 'REMOVE')
+    text, ok = machine.run('print printers', 'LISTED')
+    machine.check('print remove', removed and ok and 'ipp/urf' not in text and 'office' in text)
+    machine.stop()
+    return machine.report('printing')
+
+
+sections = {'serial': run_serial, 'printing': run_printing}
 wanted = os.environ.get('U3_TESTS', ','.join(sections)).split(',')
 passed = True
 for name in wanted:

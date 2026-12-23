@@ -170,6 +170,28 @@ begin
      (AllowConfiguration and (Fields.Request = RequestGetConfiguration)));
 end;
 
+{ Interface Number is the grant's own or one it claimed. }
+function InterfaceIsGranted(constref Description: TAbiGrantUsbDescription; Number: Byte): Boolean;
+var
+  Index: LongInt;
+begin
+  Result := Number = Description.InterfaceNumber;
+  for Index := 0 to LongInt(Description.ClaimedCount) - 1 do
+    if (Index <= High(Description.Claimed)) and (Description.Claimed[Index] = Number) then
+      Result := True;
+end;
+
+{ The printer class's GET_DEVICE_ID names the interface in wIndex's high
+  byte and the alternate setting in its low one (USB printer class 1.1,
+  4.2.1). }
+function IsPrinterDeviceIdRequest(constref Description: TAbiGrantUsbDescription;
+  constref Fields: TUsbSetupFields): Boolean;
+begin
+  Result := (Description.InterfaceClass = $07) and ((Fields.RequestType and TypeMask) = TypeClass) and
+    ((Fields.RequestType and DirectionIn) <> 0) and (Fields.Request = 0) and
+    InterfaceIsGranted(Description, Byte(Fields.Index shr 8));
+end;
+
 function CheckUsbControl(constref Description: TAbiGrantUsbDescription; Setup: QWord;
   BufferLength: LongWord): LongInt;
 var
@@ -190,7 +212,9 @@ begin
       else
         Result := ErrorAccessDenied;
     RecipientInterface:
-      if (Fields.Index and $FF) <> Description.InterfaceNumber then
+      if IsPrinterDeviceIdRequest(Description, Fields) then
+        Result := ErrorNone
+      else if not InterfaceIsGranted(Description, Byte(Fields.Index and $FF)) then
         Result := ErrorAccessDenied
       else if IsStandard and not IsReadingStandard(Fields, False) then
         Result := ErrorAccessDenied

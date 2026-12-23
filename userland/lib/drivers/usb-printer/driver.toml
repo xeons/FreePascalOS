@@ -1,0 +1,26 @@
+# USB printers in user mode: IPP over USB (7/1/4, the HTTP stream on its
+# bulk endpoints) or a legacy printer (7/1/1, 7/1/2), registered with the
+# print service (printservice), which does the printing: IPP Everywhere
+# for IPP over USB, the printer's own language for a legacy one
+# (docs/architecture/driver-framework-user-mode-u3.md).
+name = "usb-printer"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+reference = "IPP over USB 1.0 (usb.org), USB printer class 1.1; linux-7.3 drivers/usb/class/usblp.c (read)"
+mode = ["user"]
+protocol = "1"
+host = "per-device"
+memory-limit = "16M"
+
+[[match]]
+bus = "usb"
+class = "07/01/*"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["service"]
+
+[service]
+port = "print"

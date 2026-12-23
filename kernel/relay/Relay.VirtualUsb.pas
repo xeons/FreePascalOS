@@ -65,6 +65,7 @@ uses
   Relay.Index,
   Drivers.QmkVia,
   Relay.VirtualCamera,
+  Relay.VirtualPrinter,
   Debug.Output;
 
 const
@@ -311,6 +312,7 @@ end;
 
 procedure StartVirtualUsbDevicesIfAsked;
 begin
+  StartVirtualPrinterIfAsked;
   if not DriverTestOptionHas('usb-virtual') then
     Exit;
   Bind(Keyboard, VirtualKeyboard, 'qmk-backlight', 'usb:virtual-qmk-keyboard', DriverClassKeyboardLight);
