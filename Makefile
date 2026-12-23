@@ -39,6 +39,7 @@
 #   make driver-ring-test     user-mode drivers: request rings, hostile peers, replay bus (host)
 #   make usb-driver-replay-test  user-mode USB drivers on modelled devices and bus captures (host)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
+#   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles; device tree
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
@@ -1120,6 +1121,16 @@ iommu-qemu-test: esp $(TEST_DISK) $(SYSTEM_DISK)
 .PHONY: user-mode-driver-test
 user-mode-driver-test: esp $(SYSTEM_DISK)
 	scripts/test-user-mode-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# User-mode USB drivers in QEMU (driver.test=usb,usb-virtual): the driver
+# index from the packages' manifests, the virtual QMK keyboard and Xbox
+# 360 pad driven by qmk-backlight and gamepad-vendor, QEMU's USB keyboard
+# taken by usbtest (reads, crash-every, unplugged in flight, the ledger
+# after), both packages crashing every 2 s and still working, drivers
+# mode, and the interrupt to event latency in user and kernel mode.
+.PHONY: usb-user-mode-driver-test
+usb-user-mode-driver-test: esp $(SYSTEM_DISK)
+	scripts/test-usb-user-mode-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 .PHONY: interrupt-remapping-test
 interrupt-remapping-test: esp $(SYSTEM_DISK)
