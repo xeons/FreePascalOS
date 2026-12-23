@@ -48,6 +48,8 @@ const
 procedure AddClassDeviceNodes(Tree: TDeviceTree; Lines: TStrings);
 { The class group of a device file's name ("audio0": Sound). }
 function DeviceFileGroup(const Name: string): TDeviceClassGroup;
+{ The "Device files and interfaces" group node (made if missing). }
+function EnsureClassDeviceGroup(Tree: TDeviceTree): TDeviceNode;
 
 implementation
 
@@ -112,6 +114,11 @@ begin
   Result.ParentId := RootNodeId;
   Result.Status := StatusStarted;
   Tree.Add(Result);
+end;
+
+function EnsureClassDeviceGroup(Tree: TDeviceTree): TDeviceNode;
+begin
+  Result := EnsureGroup(Tree);
 end;
 
 procedure AddClassDeviceNodes(Tree: TDeviceTree; Lines: TStrings);
