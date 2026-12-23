@@ -1,0 +1,12 @@
+--- a/hotspot/make/linux/makefiles/defs.make
++++ b/hotspot/make/linux/makefiles/defs.make
+@@ -331,6 +331,9 @@ ADD_SA_BINARIES/zero  =
+ 
+ -include $(HS_ALT_MAKE)/linux/makefiles/defs.make
+ 
++# No SA on FreePascalOS (saproc.make).
++ifneq ($(FREEPASCALOS_TARGET),true)
+ EXPORT_LIST += $(ADD_SA_BINARIES/$(HS_ARCH))
++endif
+ 
+ 

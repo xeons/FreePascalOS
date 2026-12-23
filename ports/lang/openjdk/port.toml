@@ -80,6 +80,8 @@ install = [
     "mkdir -p ${STAGE}${PREFIX}/lib/jvm ${STAGE}${PREFIX}/bin",
     "cp -a ${SOURCE}/build/*/images/jdk ${STAGE}${PREFIX}/lib/jvm/openjdk-25",
     "for tool in java javac jar jshell jlink jcmd jps jstack keytool; do ln -s ../lib/jvm/openjdk-25/bin/$tool ${STAGE}${PREFIX}/bin/$tool; done",
+    # java25 beside java: the versioned name, as Java 8's java8 (openjdk8).
+    "ln -s ../lib/jvm/openjdk-25/bin/java ${STAGE}${PREFIX}/bin/java25",
 ]
 
 [test]

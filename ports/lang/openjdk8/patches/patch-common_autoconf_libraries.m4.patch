@@ -1,0 +1,16 @@
+--- a/common/autoconf/libraries.m4
++++ b/common/autoconf/libraries.m4
+@@ -36,6 +36,13 @@ AC_DEFUN_ONCE([LIB_SETUP_INIT],
+     AC_MSG_RESULT([pulse])
+   fi
+ 
++  # FreePascalOS (built as Linux): no ALSA; its sound is the system's own.
++  case "$OPENJDK_TARGET_AUTOCONF_NAME" in
++    *freepascalos*)
++      ALSA_NOT_NEEDED=yes
++      ;;
++  esac
++
+   if test "x$OPENJDK_TARGET_OS" = xsolaris; then
+     AC_MSG_CHECKING([what is not needed on Solaris?])
+     ALSA_NOT_NEEDED=yes

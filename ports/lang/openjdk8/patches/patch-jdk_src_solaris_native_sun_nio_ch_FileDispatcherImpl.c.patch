@@ -1,0 +1,14 @@
+--- a/jdk/src/solaris/native/sun/nio/ch/FileDispatcherImpl.c
++++ b/jdk/src/solaris/native/sun/nio/ch/FileDispatcherImpl.c
+@@ -34,7 +34,11 @@
+ #include <unistd.h>
+ #include <sys/stat.h>
+ #if defined(__linux__)
++/* (FreePascalOS has no <linux/fs.h>: no BLKGETSIZE64, block devices are
++   sized as files are.) */
++#if !defined(__freepascalos__)
+ #include <linux/fs.h>
++#endif
+ #include <sys/ioctl.h>
+ #endif
+ 

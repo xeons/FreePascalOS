@@ -1,0 +1,31 @@
+--- a/hotspot/src/os/linux/vm/cgroupSubsystem_linux.cpp
++++ b/hotspot/src/os/linux/vm/cgroupSubsystem_linux.cpp
+@@ -25,7 +25,9 @@
+ #include <string.h>
+ #include <math.h>
+ #include <errno.h>
++#ifndef __freepascalos__
+ #include <sys/vfs.h>
++#endif
+ #include "cgroupSubsystem_linux.hpp"
+ #include "cgroupV1Subsystem_linux.hpp"
+ #include "cgroupV2Subsystem_linux.hpp"
+@@ -54,6 +56,10 @@ static inline int cg_v2_controller_index(const char* name) {
+ }
+ 
+ CgroupSubsystem* CgroupSubsystemFactory::create() {
++#ifdef __freepascalos__
++  // FreePascalOS has no control groups: never in a container.
++  return NULL;
++#else
+   CgroupV1MemoryController* memory = NULL;
+   CgroupV1Controller* cpuset = NULL;
+   CgroupV1Controller* cpu = NULL;
+@@ -144,6 +150,7 @@ CgroupSubsystem* CgroupSubsystemFactory::create() {
+   }
+   cleanup(cg_infos);
+   return new CgroupV1Subsystem(cpuset, cpu, cpuacct, memory);
++#endif // __freepascalos__
+ }
+ 
+ void CgroupSubsystemFactory::set_controller_paths(CgroupInfo* cg_infos,

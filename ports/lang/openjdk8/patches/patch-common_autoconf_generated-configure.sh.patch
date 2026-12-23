@@ -1,0 +1,75 @@
+--- a/common/autoconf/generated-configure.sh
++++ b/common/autoconf/generated-configure.sh
+@@ -13791,6 +13791,14 @@ test -n "$target_alias" &&
+   # Convert the autoconf OS/CPU value to our own data, into the VAR_OS/CPU variables.
+ 
+   case "$build_os" in
++    *freepascalos*)
++      # FreePascalOS offers the Linux interfaces the JDK's Linux code
++      # uses (epoll, inotify, the mount table, sendfile): the build
++      # treats it as Linux; FREEPASCALOS_TARGET marks what differs.
++      VAR_OS=linux
++      VAR_OS_API=posix
++      VAR_OS_ENV=linux
++      ;;
+     *linux*)
+       VAR_OS=linux
+       VAR_OS_API=posix
+@@ -13941,6 +13949,14 @@ $as_echo "$OPENJDK_BUILD_OS-$OPENJDK_BUILD_CPU" >&6; }
+   # Convert the autoconf OS/CPU value to our own data, into the VAR_OS/CPU variables.
+ 
+   case "$host_os" in
++    *freepascalos*)
++      # FreePascalOS offers the Linux interfaces the JDK's Linux code
++      # uses (epoll, inotify, the mount table, sendfile): the build
++      # treats it as Linux; FREEPASCALOS_TARGET marks what differs.
++      VAR_OS=linux
++      VAR_OS_API=posix
++      VAR_OS_ENV=linux
++      ;;
+     *linux*)
+       VAR_OS=linux
+       VAR_OS_API=posix
+@@ -42696,6 +42712,11 @@ $as_echo "$supports" >&6; }
+   fi
+ 
+     CXXFLAGS_JDK="${CXXFLAGS_JDK} ${CXXSTD_CXXFLAG}"
++
++    # C as these sources were written for: C23 (GCC 15's default) makes
++    # "f()" a function of no parameters, and GCC 14 refuses the loops'
++    # tables of function pointers kept as void (*)(void).
++    CFLAGS_JDK="${CFLAGS_JDK} -std=gnu11 -Wno-incompatible-pointer-types"
+     JVM_CFLAGS="${JVM_CFLAGS} ${CXXSTD_CXXFLAG}"
+ 
+   fi
+@@ -43350,6 +43371,16 @@ $as_echo "$supports" >&6; }
+   OPENJDK_TARGET_OS_UPPERCASE=`$ECHO $OPENJDK_TARGET_OS | $TR 'abcdefghijklmnopqrstuvwxyz' 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'`
+   CCXXFLAGS_JDK="$CCXXFLAGS_JDK -D$OPENJDK_TARGET_OS_UPPERCASE"
+ 
++  # FreePascalOS, built as Linux: the JDK's native code takes its Linux
++  # paths (__linux__), the system offering the interfaces they use; the
++  # few that differ are marked __freepascalos__, which the compiler
++  # defines.
++  case "$OPENJDK_TARGET_AUTOCONF_NAME" in
++    *freepascalos*)
++      CCXXFLAGS_JDK="$CCXXFLAGS_JDK -D__linux__"
++      ;;
++  esac
++
+   # Setup target CPU
+   CCXXFLAGS_JDK="$CCXXFLAGS_JDK -DARCH='\"$OPENJDK_TARGET_CPU_LEGACY\"' -D$OPENJDK_TARGET_CPU_LEGACY"
+ 
+@@ -43940,6 +43971,13 @@ $as_echo_n "checking what is not needed on Linux?... " >&6; }
+ $as_echo "pulse" >&6; }
+   fi
+ 
++  # FreePascalOS (built as Linux): no ALSA; its sound is the system's own.
++  case "$OPENJDK_TARGET_AUTOCONF_NAME" in
++    *freepascalos*)
++      ALSA_NOT_NEEDED=yes
++      ;;
++  esac
++
+   if test "x$OPENJDK_TARGET_OS" = xsolaris; then
+     { $as_echo "$as_me:${as_lineno-$LINENO}: checking what is not needed on Solaris?" >&5
+ $as_echo_n "checking what is not needed on Solaris?... " >&6; }

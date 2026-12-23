@@ -1,0 +1,28 @@
+--- a/jdk/src/solaris/native/java/net/net_util_md.c
++++ b/jdk/src/solaris/native/java/net/net_util_md.c
+@@ -35,7 +35,11 @@
+ #include <dlfcn.h>
+ #include <sys/time.h>
+ 
+-#ifndef _ALLBSD_SOURCE
++#if defined(__freepascalos__)
++/* No glibc <values.h>: MAXINT is INT_MAX. */
++#include <limits.h>
++#define MAXINT INT_MAX
++#elif !defined(_ALLBSD_SOURCE)
+ #include <values.h>
+ #else
+ #include <limits.h>
+@@ -55,6 +59,12 @@
+ #ifdef __linux__
+ #include <arpa/inet.h>
+ #include <net/route.h>
++#if defined(__freepascalos__) && !defined(RTF_FLOW)
++/* Linux's IPv6 route flags, for the lines of /proc/net/ipv6_route; the
++   system has no such file (the code finds none and reads no routes). */
++#define RTF_FLOW 0x02000000
++#define RTF_POLICY 0x04000000
++#endif
+ #include <sys/utsname.h>
+ 
+ #ifndef IPV6_FLOWINFO_SEND

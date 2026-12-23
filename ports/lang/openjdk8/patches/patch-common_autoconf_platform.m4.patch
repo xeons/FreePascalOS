@@ -1,0 +1,17 @@
+--- a/common/autoconf/platform.m4
++++ b/common/autoconf/platform.m4
+@@ -120,6 +120,14 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_CPU],
+ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_OS],
+ [
+   case "$1" in
++    *freepascalos*)
++      # FreePascalOS offers the Linux interfaces the JDK's Linux code
++      # uses (epoll, inotify, the mount table, sendfile): the build
++      # treats it as Linux; FREEPASCALOS_TARGET marks what differs.
++      VAR_OS=linux
++      VAR_OS_API=posix
++      VAR_OS_ENV=linux
++      ;;
+     *linux*)
+       VAR_OS=linux
+       VAR_OS_API=posix

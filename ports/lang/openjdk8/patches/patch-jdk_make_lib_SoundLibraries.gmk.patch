@@ -1,0 +1,14 @@
+--- a/jdk/make/lib/SoundLibraries.gmk
++++ b/jdk/make/lib/SoundLibraries.gmk
+@@ -67,7 +67,10 @@ ifeq ($(OPENJDK_TARGET_OS), windows)
+ endif # OPENJDK_TARGET_OS windows
+ 
+ ifeq ($(OPENJDK_TARGET_OS), linux)
+-  EXTRA_SOUND_JNI_LIBS += jsoundalsa
++  # FreePascalOS has no ALSA: javax.sound keeps its own mixer alone.
++  ifneq ($(FREEPASCALOS_TARGET), true)
++    EXTRA_SOUND_JNI_LIBS += jsoundalsa
++  endif
+   LIBJSOUND_CFLAGS += -DX_PLATFORM=X_LINUX
+ endif # OPENJDK_TARGET_OS linux
+ 

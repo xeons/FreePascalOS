@@ -1,0 +1,13 @@
+--- a/hotspot/make/linux/makefiles/dtrace.make
++++ b/hotspot/make/linux/makefiles/dtrace.make
+@@ -39,6 +39,10 @@ else
+ # But it does have a SystemTap dtrace compatible sys/sdt.h
+ ifneq ($(ALT_SDT_H),)
+   SDT_H_FILE = $(ALT_SDT_H)
++else ifeq ($(FREEPASCALOS_TARGET), true)
++  # The build machine's header says nothing of the target's (FreePascalOS
++  # has no SystemTap probes).
++  SDT_H_FILE = $(FREEPASCALOS_TARGET)-has-no-sys/sdt.h
+ else
+   SDT_H_FILE = /usr/include/sys/sdt.h
+ endif

@@ -1,0 +1,12 @@
+--- a/jdk/make/lib/NioLibraries.gmk
++++ b/jdk/make/lib/NioLibraries.gmk
+@@ -167,7 +167,8 @@ $(BUILD_LIBNIO): $(BUILD_LIBNET)
+ 
+ ifeq ($(OPENJDK_TARGET_OS_API), posix)
+ 
+-  ifeq (, $(filter $(OPENJDK_TARGET_OS), macosx aix))
++  # No SCTP on FreePascalOS: the system has no such sockets.
++  ifeq (, $(filter $(OPENJDK_TARGET_OS), macosx aix)$(FREEPASCALOS_TARGET))
+ 
+     # Suppress unused parameters required by exported JNI functions.
+     SCTP_WERROR := -Werror -Wno-error=unused-parameter

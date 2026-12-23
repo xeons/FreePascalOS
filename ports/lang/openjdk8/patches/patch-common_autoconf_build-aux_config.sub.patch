@@ -1,0 +1,19 @@
+--- a/common/autoconf/build-aux/config.sub
++++ b/common/autoconf/build-aux/config.sub
+@@ -29,6 +29,16 @@
+ 
+ DIR=`dirname $0`
+ 
++# FreePascalOS (x86_64-freepascalos): its triplet is not in autoconf's
++# list; canonical with the pc vendor.
++if echo $* | grep freepascalos >/dev/null ; then
++    case $1 in
++        x86_64-freepascalos) echo x86_64-pc-freepascalos ;;
++        *) echo $* ;;
++    esac
++    exit
++fi
++
+ # First, filter out everything that doesn't begin with "aarch64-"
+ if ! echo $* | grep '^aarch64-' >/dev/null ; then
+     . $DIR/autoconf-config.sub "$@"
