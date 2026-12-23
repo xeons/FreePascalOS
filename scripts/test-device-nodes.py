@@ -30,7 +30,12 @@ the serial shell and the devices command:
 - an NVMe drive added to the root port through QEMU's monitor
   (device_add) is found by devices rescan, gets a node and the nvme
   driver, and devices events, following the event stream, prints the
-  node added and the driver bound.
+  node added and the driver bound;
+- the drive taken away again (device_del presses the slot's attention
+  button): devices rescan stops the nvme driver before the slot is
+  powered off, the disk's transfers fail from then (it stays, as for an
+  unbind: block devices are not taken away), and the ledger finds
+  nothing left.
 
 QEMU's ACPI hot plug of bridges is turned off, so the root port's own
 PCI Express slot is the one the kernel scans.
@@ -230,6 +235,23 @@ if shell:
     later = re.search(r'generation (\d+)', text)
     checks.append(('the generation went up', generation is not None and later is not None and
                    int(later.group(1)) > int(generation.group(1))))
+    # Taken away: QEMU presses the attention button and waits for the
+    # slot's power to go off.
+    removal_start = len(received)
+    answer = monitor('device_del hotnvme')
+    checks.append(('QEMU asked for the NVMe drive back', 'Error' not in answer))
+    collect(2)
+    text, ok = run('devices rescan', 'RESCAN2', 60)
+    collect(3)
+    collect(5)
+    removal = received[removal_start:].decode('utf-8', 'replace')
+    checks.append(('the attention button stopped what is below the slot',
+                   'hot plug: the attention button' in removal and
+                   'its hardware went away: it and what depends on it stop' in removal))
+    checks.append(('and its disk fails its transfers from then',
+                   re.search(r'disk\d+: its driver is gone', removal) is not None))
+    checks.append(('the ledger finds nothing left of the nvme driver',
+                   re.search(r'\(nvme\): left after', removal) is None))
 if qemu.poll() is None:
     qemu.kill()
 qemu.wait()

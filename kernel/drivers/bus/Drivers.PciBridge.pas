@@ -31,6 +31,12 @@
   controller, COM ports, the RTC) are nodes below its node
   (Io.AcpiBus), so it is started for them. Linux binds nothing there
   (lpc_ich is a multi-function driver of its own).
+
+  Stopping (docs/architecture/stop-and-start.md; Linux's
+  pcie_portdrv_remove): what is below stops first (the plan's
+  children), the bridge itself has nothing to let go; the stop's fence
+  turns its bus mastering off, so its start after a stop turns it back
+  on (the functions below cannot reach memory through it otherwise).
 }
 unit Drivers.PciBridge;
 
@@ -43,9 +49,14 @@ procedure RegisterPciBridgeDriver;
 implementation
 
 uses
+  Io.Pci,
+  Io.PciBus,
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager;
+
+const
+  CommandBusMaster = $0004;
 
 var
   Matches: array[0..1] of TDeviceMatch;
@@ -54,8 +65,22 @@ var
   IsaDescription: TDriverDescription;
 
 function StartBridge(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Pci: PPciDevice;
 begin
+  Pci := PciOfNode(Node);
+  if (Node^.StopCount > 0) and (Pci <> nil) and not Pci^.Removed then
+    PciWrite16(Pci, PciConfigurationCommand, PciRead16(Pci, PciConfigurationCommand) or CommandBusMaster);
   Result := DeviceStartOk;
+end;
+
+function StopBridge(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := True;
+end;
+
+procedure RemoveBridge(Node: PDeviceNode);
+begin
 end;
 
 procedure RegisterPciBridgeDriver;
@@ -63,9 +88,13 @@ begin
   Matches[0] := PciClassMatch(MatchAny, $060400, $FFFF00, nil);
   Matches[1] := EndOfMatches;
   RegisterPciDriver(Description, 'pci-bridge', @Matches[0], DeviceServiceBuses, @StartBridge);
+  Description.StopDevice := @StopBridge;
+  Description.RemoveDevice := @RemoveBridge;
   IsaMatches[0] := PciClassMatch(MatchAny, $060100, $FFFF00, nil);
   IsaMatches[1] := EndOfMatches;
   RegisterPciDriver(IsaDescription, 'isa-bridge', @IsaMatches[0], DeviceServiceBuses, @StartBridge);
+  IsaDescription.StopDevice := @StopBridge;
+  IsaDescription.RemoveDevice := @RemoveBridge;
 end;
 
 end.

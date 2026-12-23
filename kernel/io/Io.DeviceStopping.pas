@@ -81,6 +81,16 @@ function NodeStopRefusal(Node: PDeviceNode): PChar;
   dry run or the impact refuses it, does it. Administrator decides
   whether anything is done (a dry run is anyone's). An Error* code. }
 function RunDeviceAction(var Action: TAbiDeviceAction; Administrator: Boolean): LongInt;
+{ Node's hardware went away (a PCI hot plug link down, Linux's
+  pci_stop_and_remove_bus_device): Node, what is below it and its
+  consumers stop and are removed, children first, their class devices
+  failed (as an unbind); a driver that cannot stop is left as it is.
+  The caller marks the nodes removed after. Returns the leaks found.
+  Waits for a running action at most GoingAwayLockMilliseconds (the
+  action may be waiting for the caller: a USB4 host interface's stop
+  ends its tunnels from its domain thread) and else leaves the drivers
+  as they are, their registers reading all ones. Passive level. }
+function StopNodesGoingAway(Node: PDeviceNode): LongWord;
 
 implementation
 
@@ -89,6 +99,7 @@ uses
   Runtime.Text,
   Kernel.Mutex,
   Kernel.Clock,
+  Kernel.Scheduler,
   Kernel.LedgerOwners,
   Memory.KernelHeap,
   Io.TextBuffers,
@@ -757,6 +768,82 @@ begin
     Action.Done := 1;
   Action.Generation := DeviceTreeGeneration;
   ReleaseMutex(ActionLock);
+end;
+
+{ Something of Node's plan still runs a driver. }
+function PlanHasStarted: Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Plan^.Stop.Count - 1 do
+    if Plan^.Stop.Members[Index].Stops and (PlanNode(Index)^.State = DeviceStateStarted) then
+      Exit(True);
+  Result := False;
+end;
+
+const
+  GoingAwayLockMilliseconds = 3000;
+  GoingAwayLockPollMilliseconds = 20;
+
+function AcquireActionLockForGoingAway: Boolean;
+var
+  Waited: QWord;
+begin
+  Waited := 0;
+  repeat
+    if TryAcquireMutex(ActionLock) then
+      Exit(True);
+    SleepMilliseconds(GoingAwayLockPollMilliseconds);
+    Inc(Waited, GoingAwayLockPollMilliseconds);
+  until Waited >= GoingAwayLockMilliseconds;
+  Result := False;
+end;
+
+function StopNodesGoingAway(Node: PDeviceNode): LongWord;
+var
+  Action: PAbiDeviceAction;
+  Previous: TLedgerOwner;
+  Position: LongInt;
+  Index: LongInt;
+  Member: PDeviceNode;
+begin
+  Result := 0;
+  if (Node = nil) or (Node^.State = DeviceStateRemoved) then
+    Exit;
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
+  Action := PAbiDeviceAction(AllocateZeroedKernelMemory(SizeOf(TAbiDeviceAction)));
+  if (Action <> nil) and (Plan = nil) then
+    Plan := PActionPlan(AllocateZeroedKernelMemory(SizeOf(TActionPlan)));
+  LeaveLedgerOwner(Previous);
+  if (Action = nil) or (Plan = nil) then
+  begin
+    if Action <> nil then
+      FreeKernelMemory(Action);
+    Exit;
+  end;
+  if not AcquireActionLockForGoingAway then
+  begin
+    SayNode(Node, 'its hardware went away while an action runs: its driver is left as it is');
+    FreeKernelMemory(Action);
+    Exit;
+  end;
+  BuildPlan(Node);
+  if PlanHasStarted then
+  begin
+    SayNode(Node, 'its hardware went away: it and what depends on it stop');
+    for Position := 0 to Plan^.Stop.StopCount - 1 do
+    begin
+      Index := Plan^.Stop.StopOrder[Position];
+      Member := PlanNode(Index);
+      if (Member^.State <> DeviceStateStarted) or not NodeCanStop(Member) then
+        Continue;
+      if StopAndRemove(Member, DeviceStopUnbind, Action^) then
+        ForgetNodeDriver(Member, DeviceStateStopped, DeviceStatusRemoved, 'its hardware went away');
+    end;
+    Result := Action^.Leaks;
+  end;
+  ReleaseMutex(ActionLock);
+  FreeKernelMemory(Action);
 end;
 
 procedure InitializeDeviceStopping;

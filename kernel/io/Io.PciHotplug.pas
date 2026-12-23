@@ -48,9 +48,14 @@
   When the firmware left the port no windows, or not enough, nothing
   below it is given memory and the log says so.
 
-  Removal only marks the functions gone (Io.Pci no longer finds them)
-  and their nodes removed; drivers that took one see its registers read
-  as all ones (they have no stop path yet: migration phase 3).
+  Removal (a link down, or the slot's attention button, after which the
+  slot is powered off as Linux's pciehp does) stops the drivers of the
+  functions below first,
+  children first, with what depends on them (Io.DeviceStopping's
+  StopNodesGoingAway, Linux's pci_stop_and_remove_bus_device); then the
+  functions are marked gone (Io.Pci no longer finds them) and their
+  nodes removed. A driver that cannot stop is left with registers that
+  read as all ones.
 
   Rescans are serialized (a mutex): the USB4 connection manager's
   threads and /dev/devices's rescan may ask at once.
@@ -89,6 +94,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.PciBus,
+  Io.DeviceStopping,
   Kernel.Mutex,
   Kernel.Scheduler,
   Debug.Output;
@@ -123,7 +129,9 @@ const
   ExpressSlotPowerOff = $0400;
   ExpressSlotPowerIndicatorMask = $0300;
   ExpressSlotPowerIndicatorOn = $0100;
+  ExpressSlotPowerIndicatorOff = $0300;
   ExpressSlotStatus = $1A;
+  ExpressSlotAttentionPressed = $0001;
   ExpressSlotPresenceDetected = $0040;
   { As Linux's pciehp: up to a second for the link after power on, then
     100 ms before the functions are read. }
@@ -828,6 +836,66 @@ begin
   Result := True;
 end;
 
+{ The drivers of the functions below Port stop, the topmost first (the
+  plan of each takes what is below it). }
+procedure StopFunctionsBelow(Port: PPciDevice);
+var
+  Index: LongInt;
+  Node: PDeviceNode;
+  Pci: PPciDevice;
+  Parent: PPciDevice;
+  First: Byte;
+  Last: Byte;
+begin
+  First := SecondaryBus(Port);
+  Last := SubordinateBus(Port);
+  if First = 0 then
+    Exit;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    Pci := PciOfNode(Node);
+    if (Pci = nil) or (Node^.State <> DeviceStateStarted) or (Pci^.Segment <> Port^.Segment) or
+       (Pci^.Bus < First) or (Pci^.Bus > Last) then
+      Continue;
+    Parent := PciOfNode(Node^.Parent);
+    if (Parent <> nil) and (Parent^.Segment = Port^.Segment) and (Parent^.Bus >= First) and
+       (Parent^.Bus <= Last) then
+      Continue;
+    StopNodesGoingAway(Node);
+  end;
+end;
+
+{ The slot's attention button was pressed (QEMU's device_del, a button
+  by the slot): as Linux's pciehp_disable_slot, the drivers of what is
+  below stop, then the slot is powered off and its power indicator put
+  out (the card may be pulled), and the functions are gone. True if it
+  was pressed. }
+function RemoveOnAttention(Port: PPciDevice; Below: Boolean): Boolean;
+var
+  Capability: Word;
+  Control: Word;
+begin
+  Result := False;
+  Capability := FindPciCapability(Port, PciCapabilityExpress);
+  if (Capability = 0) or ((PciRead16(Port, Capability + ExpressSlotStatus) and ExpressSlotAttentionPressed) = 0) then
+    Exit;
+  { Write one to clear. }
+  PciWrite16(Port, Capability + ExpressSlotStatus, ExpressSlotAttentionPressed);
+  if not Below then
+    Exit;
+  Result := True;
+  SayDevice(Port, 'hot plug: the attention button, the functions below stop and the slot is powered off');
+  StopFunctionsBelow(Port);
+  if (PciRead32(Port, Capability + ExpressSlotCapabilities) and ExpressSlotPowerControllerPresent) <> 0 then
+  begin
+    Control := PciRead16(Port, Capability + ExpressSlotControl);
+    Control := (Control and not ExpressSlotPowerIndicatorMask) or ExpressSlotPowerOff or ExpressSlotPowerIndicatorOff;
+    PciWrite16(Port, Capability + ExpressSlotControl, Control);
+  end;
+  MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
+end;
+
 function RescanPciHotplugPorts: Integer;
 var
   Index: Integer;
@@ -846,6 +914,8 @@ begin
     if not IsHotplugPort(Port) then
       Continue;
     Below := AnythingBelow(Port);
+    if RemoveOnAttention(Port, Below) then
+      Continue;
     { QEMU's root ports have the link up with the slot's power off,
       the card hidden until it is powered. }
     if not Below then
@@ -855,8 +925,11 @@ begin
       Inc(Result, RescanPort(Port))
     else if not Up and Below then
     begin
+      { Gone already (a surprise removal, a tunnel taken down): marked
+        first, so their drivers stop without waiting on the hardware. }
       MarkPciBusesRemoved(Port^.Segment, SecondaryBus(Port), SubordinateBus(Port));
       SayDevice(Port, 'hot plug: link down, the functions below are gone');
+      StopFunctionsBelow(Port);
     end;
   end;
   MarkRemovedPciNodes;
