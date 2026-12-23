@@ -250,6 +250,7 @@ begin
   Lpss := PLpssI2c(Controller^.PlatformContext);
   State.PowerStateBefore := PowerStateOf(Lpss^.Pci);
   PowerUpFunction(Lpss^.Pci);
+  ClaimPciDevice(Lpss^.Pci, 'lpss-i2c');
   PciEnableDevice(Lpss^.Pci, True);
   Capabilities := ReadLpss(Lpss, LpssCapabilities);
   if Capabilities = AllOnes then

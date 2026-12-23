@@ -359,6 +359,7 @@ begin
       SleepMilliseconds(10);
     end;
   end;
+  ClaimPciDevice(Pci, 'acp-pdm');
   PciEnableDevice(Pci, True);
   if PciRead16(Pci, 0) = $FFFF then
   begin

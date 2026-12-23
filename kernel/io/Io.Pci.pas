@@ -94,6 +94,9 @@ type
     { Gone with the hot plugged bridge above it (USB4 unplug): no
       longer found, its configuration space no longer there. }
     Removed: Boolean;
+    { The built-in driver that took it (ClaimPciDevice), nil if none:
+      what the Device Manager shows (HardwareDataPciDevice). }
+    DriverName: PChar;
   end;
   PPciDevice = ^TPciDevice;
 
@@ -141,6 +144,9 @@ function TranslateBusAddress(Segment: Word; BusAddress: QWord): QWord;
 function AddPciFunction(Segment: Word; Bus, Device, FunctionNumber: Byte; Configuration: PByte): PPciDevice;
 
 procedure PciEnableDevice(Device: PPciDevice; EnableBusMastering: Boolean);
+{ Says that the driver DriverName (a constant string: kept, not copied)
+  took Device. Each PCI driver calls it as it takes a function. }
+procedure ClaimPciDevice(Device: PPciDevice; DriverName: PChar);
 
 { The offset of capability CapabilityId (PciCapability*) in Device's
   configuration space, or 0 if it has none. }
@@ -300,6 +306,8 @@ begin
   Entry^.Subclass := Configuration[PciConfigurationRevision + 2];
   Entry^.ClassCode := Configuration[PciConfigurationRevision + 3];
   Entry^.HeaderType := Configuration[PciConfigurationHeaderType] and HeaderTypeMask;
+  Entry^.Removed := False;
+  Entry^.DriverName := nil;
   Inc(DeviceCount);
 end;
 
@@ -663,6 +671,12 @@ const
   PciConfigurationCapabilitiesPointer = $34;
   PciStatusHasCapabilities = $0010;
   MaximumCapabilities = 48;
+
+procedure ClaimPciDevice(Device: PPciDevice; DriverName: PChar);
+begin
+  if Device <> nil then
+    Device^.DriverName := DriverName;
+end;
 
 function FindPciCapability(Device: PPciDevice; CapabilityId: Byte): Word;
 var

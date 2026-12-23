@@ -478,6 +478,7 @@ begin
   Card^.IsSuspended := True;
   InitializeMutex(Card^.ConfigurationLock);
   InitializeSpinLock(Card^.IndirectAccessLock);
+  ClaimPciDevice(Pci, 'r8169');
   PciEnableDevice(Pci, True);
   Card^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   Card^.RegistersBytes := Bar.SizeInBytes;

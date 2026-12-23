@@ -262,6 +262,7 @@ begin
      Framebuffer.IsIoPort or (Framebuffer.PhysicalAddress = 0) or not PciReadBar(Device, RegisterBar, Registers) or
      Registers.IsIoPort or (Registers.PhysicalAddress = 0) or (Registers.SizeInBytes < RegisterBytes) then
     Exit;
+  ClaimPciDevice(Device, 'bochs');
   PciEnableDevice(Device, False);
   Result := @BochsDisplays[BochsDisplayCount];
   ZeroMemory(Result, SizeOf(Result^));

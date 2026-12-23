@@ -861,6 +861,7 @@ begin
     Exit;
   Controller^.Pci := Pci;
   GetPciDmaAttributes(Pci, Controller^.Dma);
+  ClaimPciDevice(Pci, 'nvme');
   PciEnableDevice(Pci, True);
   Controller^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   InitializeSpinLock(Controller^.StateLock);

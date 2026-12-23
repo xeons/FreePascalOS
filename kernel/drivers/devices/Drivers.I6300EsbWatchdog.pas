@@ -159,6 +159,7 @@ begin
   Pci := FindWatchdogFunction;
   if (Pci = nil) or not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort or (Bar.PhysicalAddress = 0) then
     Exit;
+  ClaimPciDevice(Pci, 'i6300esb');
   PciEnableDevice(Pci, False);
   Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Registers = nil then

@@ -413,6 +413,7 @@ begin
   if Slot = nil then
     Exit;
   Slot^.Pci := Pci;
+  ClaimPciDevice(Pci, 'sdhci');
   PciEnableDevice(Pci, True);
   Slot^.Host.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, SdhciRegisterSpan));
   if Slot^.Host.Registers = nil then

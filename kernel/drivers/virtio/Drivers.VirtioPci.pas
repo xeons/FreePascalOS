@@ -358,6 +358,7 @@ begin
     Exit;
 
   GetPciDmaAttributes(Pci, Device.Dma);
+  ClaimPciDevice(Pci, 'virtio');
   PciEnableDevice(Pci, True);
   Result := ResetAndAcknowledge(Device);
 end;

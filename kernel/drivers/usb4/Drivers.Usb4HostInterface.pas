@@ -651,6 +651,7 @@ begin
   Host^.PowerOk := PowerUp(Host);
   if not Host^.PowerOk then
     Say(Host, 'the firmware did not say it is ready after force power; trying anyway');
+  ClaimPciDevice(Pci, 'usb4');
   PciEnableDevice(Pci, True);
   Host^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   Host^.RegistersBytes := Bar.SizeInBytes;

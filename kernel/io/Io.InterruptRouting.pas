@@ -47,9 +47,21 @@ unit Io.InterruptRouting;
 interface
 
 uses
+  Abi.SystemCalls,
   Kernel.Interrupts;
 
 type
+  { Who connects an interrupt, for the Device Manager's interrupt
+    sources (HardwareDataInterruptSource): a PCI function, a platform
+    device, or a name (a constant string, kept). }
+  TInterruptOwner = record
+    { InterruptOwner*. }
+    Kind: LongWord;
+    Segment: LongWord;
+    Id: LongWord;
+    Name: PChar;
+  end;
+
   { What a device writes, and where, to raise its interrupt. }
   TInterruptMessage = record
     Address: QWord;
@@ -86,6 +98,17 @@ function ConnectIsaInterrupt(Irq: Byte; Handler: TInterruptHandler; Context: Poi
   differently. }
 function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
+{ ConnectGlobalInterrupt, saying who connects it. }
+function ConnectOwnedGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean; Handler: TInterruptHandler;
+  Context: Pointer; constref Owner: TInterruptOwner): Boolean;
+{ The owner of a PCI function's interrupt (Id: bus, device, function as
+  a requester id), of platform device Index's, of a named one. }
+function PciInterruptOwner(Segment: Word; RequesterId: LongWord): TInterruptOwner;
+function PlatformInterruptOwner(Index: Integer): TInterruptOwner;
+function NamedInterruptOwner(Name: PChar): TInterruptOwner;
+{ Interrupt source Index (from 0): the device vectors in use, then the
+  clock's and the processors' messages. False past the last. }
+function DescribeInterruptSource(Index: Integer; out Item: TAbiInterruptSource): Boolean;
 { The global system interrupt ISA IRQ Irq arrives on. }
 function GlobalInterruptOfIsaIrq(Irq: Byte): LongWord;
 
@@ -106,6 +129,9 @@ procedure WriteGlobalInterruptState(constref State: TGlobalInterruptState);
   free. }
 function ConnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
   out Message: TInterruptMessage): Boolean;
+{ ConnectMessageInterrupt, saying who connects it. }
+function ConnectOwnedMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
+  constref Owner: TInterruptOwner; out Message: TInterruptMessage): Boolean;
 
 implementation
 
@@ -132,6 +158,82 @@ var
   { The processor the last interrupt was given to. }
   LastTargetIndex: LongWord = 0;
   NextVector: Integer = DeviceInterruptVectorFirst;
+
+type
+  { What each device vector was connected for (under RoutingLock). }
+  TVectorSource = record
+    Kind: LongWord;
+    Number: LongWord;
+    TargetProcessor: LongWord;
+    Flags: LongWord;
+    OwnerCount: Integer;
+    Owners: array[0..InterruptSourceOwners - 1] of TInterruptOwner;
+  end;
+
+var
+  VectorSources: array[0..DeviceInterruptVectorCount - 1] of TVectorSource;
+
+const
+  NoOwner: TInterruptOwner = (Kind: InterruptOwnerUnknown; Segment: 0; Id: 0; Name: nil);
+
+{ Notes what Vector (just connected) is for. Caller holds RoutingLock. }
+procedure NoteVectorSource(Vector: Byte; Kind, Number, TargetProcessor, Flags: LongWord);
+var
+  Slot: Integer;
+begin
+  Slot := Integer(Vector) - DeviceInterruptVectorFirst;
+  if (Slot < 0) or (Slot >= DeviceInterruptVectorCount) then
+    Exit;
+  VectorSources[Slot].Kind := Kind;
+  VectorSources[Slot].Number := Number;
+  VectorSources[Slot].TargetProcessor := TargetProcessor;
+  VectorSources[Slot].Flags := Flags;
+  VectorSources[Slot].OwnerCount := 0;
+end;
+
+{ Adds Owner to Vector's owners. Caller holds RoutingLock. }
+procedure NoteVectorOwner(Vector: Byte; constref Owner: TInterruptOwner);
+var
+  Slot: Integer;
+begin
+  Slot := Integer(Vector) - DeviceInterruptVectorFirst;
+  if (Slot < 0) or (Slot >= DeviceInterruptVectorCount) or
+     (VectorSources[Slot].OwnerCount >= InterruptSourceOwners) then
+    Exit;
+  VectorSources[Slot].Owners[VectorSources[Slot].OwnerCount] := Owner;
+  Inc(VectorSources[Slot].OwnerCount);
+end;
+
+function LineFlags(LevelTriggered, ActiveLow: Boolean): LongWord;
+begin
+  Result := 0;
+  if LevelTriggered then
+    Result := Result or InterruptLevelTriggered;
+  if ActiveLow then
+    Result := Result or InterruptActiveLow;
+end;
+
+function PciInterruptOwner(Segment: Word; RequesterId: LongWord): TInterruptOwner;
+begin
+  Result := NoOwner;
+  Result.Kind := InterruptOwnerPci;
+  Result.Segment := Segment;
+  Result.Id := RequesterId;
+end;
+
+function PlatformInterruptOwner(Index: Integer): TInterruptOwner;
+begin
+  Result := NoOwner;
+  Result.Kind := InterruptOwnerPlatform;
+  Result.Id := LongWord(Index);
+end;
+
+function NamedInterruptOwner(Name: PChar): TInterruptOwner;
+begin
+  Result := NoOwner;
+  Result.Kind := InterruptOwnerNamed;
+  Result.Name := Name;
+end;
 
 procedure InitializeInterruptRouting;
 begin
@@ -219,6 +321,8 @@ begin
     ReleaseLastVector(Vector);
     Exit(False);
   end;
+  NoteVectorSource(Vector, InterruptSourceIsaIrq, Irq, Target^.Index,
+    LineFlags(Routing.LevelTriggered, Routing.ActiveLow) or InterruptIsaIrq);
   ReportConnection('IRQ', Irq, Vector, Target);
   Result := True;
 end;
@@ -272,7 +376,7 @@ begin
 end;
 
 function ConnectGlobalInterruptLocked(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean;
-  Handler: TInterruptHandler; Context: Pointer): Boolean;
+  Handler: TInterruptHandler; Context: Pointer; constref Owner: TInterruptOwner): Boolean;
 var
   Index: Integer;
   Line: PSharedLine;
@@ -295,6 +399,7 @@ begin
       Line^.Contexts[Line^.Count] := Context;
       FullMemoryBarrier;
       Inc(Line^.Count);
+      NoteVectorOwner(Line^.Vector, Owner);
       Exit(True);
     end;
   if SharedLineCount = MaximumSharedLines then
@@ -317,18 +422,26 @@ begin
     Exit;
   end;
   Inc(SharedLineCount);
+  NoteVectorSource(Vector, InterruptSourceGlobal, Gsi, Target^.Index, LineFlags(LevelTriggered, ActiveLow));
+  NoteVectorOwner(Vector, Owner);
   ReportConnection('GSI', Gsi, Vector, Target);
   Result := True;
 end;
 
-function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean; Handler: TInterruptHandler;
-  Context: Pointer): Boolean;
+function ConnectOwnedGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean; Handler: TInterruptHandler;
+  Context: Pointer; constref Owner: TInterruptOwner): Boolean;
 var
   PreviousLevel: TPriorityLevel;
 begin
   PreviousLevel := AcquireSpinLock(RoutingLock);
-  Result := ConnectGlobalInterruptLocked(Gsi, LevelTriggered, ActiveLow, Handler, Context);
+  Result := ConnectGlobalInterruptLocked(Gsi, LevelTriggered, ActiveLow, Handler, Context, Owner);
   ReleaseSpinLock(RoutingLock, PreviousLevel);
+end;
+
+function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolean; Handler: TInterruptHandler;
+  Context: Pointer): Boolean;
+begin
+  Result := ConnectOwnedGlobalInterrupt(Gsi, LevelTriggered, ActiveLow, Handler, Context, NoOwner);
 end;
 
 procedure WriteSharedLineSummary;
@@ -429,7 +542,7 @@ begin
 end;
 
 function ConnectMessageInterruptLocked(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
-  out Message: TInterruptMessage): Boolean;
+  constref Owner: TInterruptOwner; out Message: TInterruptMessage): Boolean;
 var
   Vector: Byte;
   Target: PProcessor;
@@ -444,18 +557,88 @@ begin
     ReleaseLastVector(Vector);
     Exit(False);
   end;
+  NoteVectorSource(Vector, InterruptSourceMessage, RequesterId, Target^.Index, 0);
+  NoteVectorOwner(Vector, Owner);
   ReportConnection('Message interrupt', -1, Vector, Target);
   Result := True;
 end;
 
-function ConnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
-  out Message: TInterruptMessage): Boolean;
+function ConnectOwnedMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
+  constref Owner: TInterruptOwner; out Message: TInterruptMessage): Boolean;
 var
   PreviousLevel: TPriorityLevel;
 begin
   PreviousLevel := AcquireSpinLock(RoutingLock);
-  Result := ConnectMessageInterruptLocked(RequesterId, Handler, Context, Message);
+  Result := ConnectMessageInterruptLocked(RequesterId, Handler, Context, Owner, Message);
   ReleaseSpinLock(RoutingLock, PreviousLevel);
+end;
+
+function ConnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
+  out Message: TInterruptMessage): Boolean;
+begin
+  Result := ConnectOwnedMessageInterrupt(RequesterId, Handler, Context, NoOwner, Message);
+end;
+
+procedure CopyOwner(constref Owner: TInterruptOwner; var Destination: TAbiInterruptOwner);
+var
+  Index: Integer;
+begin
+  Destination.Kind := Owner.Kind;
+  Destination.Segment := Owner.Segment;
+  Destination.Id := Owner.Id;
+  if Owner.Name = nil then
+    Exit;
+  Index := 0;
+  while (Owner.Name[Index] <> #0) and (Index < InterruptOwnerNameCapacity - 1) do
+  begin
+    Destination.Name[Index] := Owner.Name[Index];
+    Inc(Index);
+  end;
+end;
+
+procedure DescribeSystemVector(Vector: Byte; Name: PChar; out Item: TAbiInterruptSource);
+begin
+  Item.Vector := Vector;
+  Item.Kind := InterruptSourceSystem;
+  Item.OwnerCount := 1;
+  CopyOwner(NamedInterruptOwner(Name), Item.Owners[0]);
+  Item.Count := InterruptCountForVector(Vector);
+end;
+
+function DescribeInterruptSource(Index: Integer; out Item: TAbiInterruptSource): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  InUse: Integer;
+  Source: TVectorSource;
+  OwnerIndex: Integer;
+begin
+  ZeroMemory(@Item, SizeOf(Item));
+  if Index < 0 then
+    Exit(False);
+  PreviousLevel := AcquireSpinLock(RoutingLock);
+  InUse := NextVector - DeviceInterruptVectorFirst;
+  if Index < InUse then
+    Source := VectorSources[Index];
+  ReleaseSpinLock(RoutingLock, PreviousLevel);
+  Result := True;
+  if Index < InUse then
+  begin
+    Item.Vector := LongWord(DeviceInterruptVectorFirst + Index);
+    Item.Kind := Source.Kind;
+    Item.Number := Source.Number;
+    Item.TargetProcessor := Source.TargetProcessor;
+    Item.Flags := Source.Flags;
+    Item.OwnerCount := LongWord(Source.OwnerCount);
+    for OwnerIndex := 0 to Source.OwnerCount - 1 do
+      CopyOwner(Source.Owners[OwnerIndex], Item.Owners[OwnerIndex]);
+    Item.Count := InterruptCountForVector(Byte(Item.Vector));
+  end
+  else if Index = InUse then
+    DescribeSystemVector(ClockInterruptVector, 'clock', Item)
+  else if Index = InUse + 1 then
+    DescribeSystemVector(InterProcessorInterruptVector, 'processors', Item)
+  else
+    Result := False;
 end;
 
 end.

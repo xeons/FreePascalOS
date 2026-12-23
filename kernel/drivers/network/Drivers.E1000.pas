@@ -286,6 +286,7 @@ begin
     ones take 64-bit addresses. }
   if (Model^.Family = FamilyClassic) or (Model^.Family = FamilyClassicLater) then
     LimitNetworkCardDma(Card^.Dma);
+  ClaimPciDevice(Pci, 'e1000');
   PciEnableDevice(Pci, True);
   Card^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Card^.Registers = nil then

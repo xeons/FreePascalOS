@@ -123,12 +123,14 @@ function ConnectPciMessageVector(Device: PPciDevice; Handler: TInterruptHandler;
   out Message: TInterruptMessage): Boolean;
 var
   Index: Integer;
+  RequesterId: LongWord;
 begin
   for Index := 0 to MessageControllerCount - 1 do
     if MessageControllers[Index].Segment = Device^.Segment then
       Exit(MessageControllers[Index].Connect(MessageControllers[Index].Controller, Handler, Context, Message));
-  Result := ConnectMessageInterrupt((LongWord(Device^.Bus) shl 8) or (LongWord(Device^.Device) shl 3) or
-    Device^.FunctionNumber, Handler, Context, Message);
+  RequesterId := (LongWord(Device^.Bus) shl 8) or (LongWord(Device^.Device) shl 3) or Device^.FunctionNumber;
+  Result := ConnectOwnedMessageInterrupt(RequesterId, Handler, Context,
+    PciInterruptOwner(Device^.Segment, RequesterId), Message);
 end;
 
 const

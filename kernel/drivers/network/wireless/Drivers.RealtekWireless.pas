@@ -500,6 +500,7 @@ begin
     SayLine(Device, 'no memory BAR 2');
     Exit;
   end;
+  ClaimPciDevice(Pci, 'rtw89');
   PciEnableDevice(Pci, True);
   Device^.Registers := MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes);
   if Device^.Registers = nil then

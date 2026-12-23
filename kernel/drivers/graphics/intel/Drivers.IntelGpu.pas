@@ -348,6 +348,7 @@ begin
   DetectIntelSouthBridge(Gpu);
   if not MapRegisters(Gpu, GgttPhysical) then
     Exit;
+  ClaimPciDevice(Gpu^.Pci, 'intel-gpu');
   PciEnableDevice(Gpu^.Pci, True);
   LogIntelIdentity(Gpu);
   if not InitializeIntelGgtt(Gpu, GgttPhysical) then

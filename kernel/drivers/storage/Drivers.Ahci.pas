@@ -498,6 +498,7 @@ begin
   if Controller = nil then
     Exit;
 
+  ClaimPciDevice(PciDevice, 'ahci');
   PciEnableDevice(PciDevice, True);
   Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
   if Registers = nil then
