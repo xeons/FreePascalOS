@@ -114,6 +114,11 @@ if [[ -n "${AUTHORIZED_KEYS:-}" ]]; then
 fi
 cp "$user_build_directory"/bin/* "$staging_directory/bin/"
 cp "$user_build_directory"/lib/*.so "$staging_directory/lib/"
+# User-mode drivers (/lib/drivers), which /bin/driverhost loads.
+if [[ -d "$user_build_directory/lib/drivers" ]]; then
+    mkdir -p "$staging_directory/lib/drivers"
+    cp "$user_build_directory"/lib/drivers/*.so "$staging_directory/lib/drivers/"
+fi
 # The C runtime and the C test programs (/usr/lib, /usr/bin), when the
 # C toolchain is built (make c-runtime).
 if [[ -d "$user_build_directory/usr" ]]; then

@@ -1,0 +1,224 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  driverservice: the driver service (docs/architecture/
+  driver-framework-user-mode.md). It holds the kernel's 'drivers' port
+  connection (only one, and only root's, is kept) and starts a driver
+  host when a relay asks (DriverServiceStartHost):
+
+    - /bin/driverhost as the user "driver", in a new session, with the
+      relay's control channel passed to it, in a job of its own whose
+      commit limit is the relay's memory limit;
+    - with HEAP_CHECKS=pages when the relay checks heaps
+      (driver.check=...heap);
+
+  and answers DriverServiceHostStarted with the host's process id (the
+  relay binds the device grant to that process), or with the error.
+  It reaps hosts that ended and logs how; restarting one is the
+  relay's decision, which asks for a new host. If the kernel's channel
+  breaks it connects again.
+}
+program driverservice;
+
+{$mode objfpc}{$H+}
+
+uses
+  SysUtils,
+  Abi.SystemCalls,
+  Sys.Objects,
+  Sys.Processes,
+  Sys.Jobs,
+  Util.Logins;
+
+const
+  HostProgram = '/bin/driverhost';
+  HostUser = 'driver';
+  ReconnectMilliseconds = 500;
+  ReapMilliseconds = 1000;
+
+type
+  THost = record
+    Process: Int64;
+    Job: Int64;
+    ProcessId: Int64;
+    RelayId: LongWord;
+    Name: string;
+  end;
+
+var
+  Hosts: array of THost;
+
+procedure Log(const Text: string);
+begin
+  WriteLn('driverservice: ', Text);
+end;
+
+function Connect: Int64;
+begin
+  repeat
+    Result := ConnectPort(DriverServicePortName);
+    if Result >= 0 then
+      Exit;
+    SleepMilliseconds(ReconnectMilliseconds);
+  until False;
+end;
+
+procedure Reap;
+var
+  Index: LongInt;
+  ExitCode: LongInt;
+begin
+  Index := 0;
+  while Index < Length(Hosts) do
+  begin
+    if WaitForProgramWithTimeout(Hosts[Index].Process, 0, ExitCode) = ErrorNone then
+    begin
+      Log(Format('the host of %s (relay %d, process %d) ended with %d',
+        [Hosts[Index].Name, Hosts[Index].RelayId, Hosts[Index].ProcessId, ExitCode]));
+      CloseHandle(Hosts[Index].Process);
+      CloseHandle(Hosts[Index].Job);
+      Delete(Hosts, Index, 1);
+    end
+    else
+      Inc(Index);
+  end;
+end;
+
+function StartHost(const Request: TAbiDriverServiceMessage; HostChannel: Int64; out ProcessId: Int64): LongInt;
+var
+  Account: TLoginAccount;
+  Options: TProcessOptions;
+  Arguments: array[0..3] of PChar;
+  ChannelText, LibraryText: string;
+  Environment: array[0..2] of PChar;
+  Passed: array[0..0] of Int64;
+  Host: THost;
+begin
+  ProcessId := 0;
+  if not FindLoginAccount(HostUser, Account) then
+    Exit(ErrorNotFound);
+  DefaultProcessOptions(Options);
+  Options.Identity := @Account.Identity;
+  Options.WorkingDirectory := '/';
+  Options.NewSession := True;
+  Environment[0] := 'PATH=/bin';
+  Environment[1] := nil;
+  if (Request.CheckFlags and DriverCheckHeap) <> 0 then
+  begin
+    Environment[1] := 'HEAP_CHECKS=pages';
+    Environment[2] := nil;
+  end;
+  Options.Environment := @Environment[0];
+  Passed[0] := HostChannel;
+  Options.PassedHandles := @Passed[0];
+  Options.PassedHandleCount := 1;
+  ChannelText := IntToStr(HostChannel);
+  LibraryText := StrPas(@Request.LibraryName[0]);
+  Arguments[0] := HostProgram;
+  Arguments[1] := PChar(ChannelText);
+  Arguments[2] := PChar(LibraryText);
+  Arguments[3] := nil;
+  Host := Default(THost);
+  Host.Job := CreateJob;
+  if Host.Job < 0 then
+    Exit(LongInt(-Host.Job));
+  if Request.MemoryLimit > 0 then
+    SetJobCommitLimit(Host.Job, Request.MemoryLimit);
+  Host.Process := StartProgram(HostProgram, @Arguments[0], Options);
+  if Host.Process < 0 then
+  begin
+    CloseHandle(Host.Job);
+    Exit(LongInt(-Host.Process));
+  end;
+  AssignProcessToJob(Host.Job, Host.Process);
+  Host.ProcessId := ProcessIdOf(Host.Process);
+  Host.RelayId := Request.RelayId;
+  Host.Name := StrPas(@Request.DriverName[0]);
+  Insert(Host, Hosts, Length(Hosts));
+  ProcessId := Host.ProcessId;
+  Result := ErrorNone;
+end;
+
+procedure Answer(Channel: Int64; const Request: TAbiDriverServiceMessage; Status: LongInt; ProcessId: Int64);
+var
+  Reply: TAbiDriverServiceMessage;
+begin
+  Reply := Default(TAbiDriverServiceMessage);
+  Reply.Header.Size := SizeOf(Reply);
+  Reply.Header.Kind := DriverServiceHostStarted;
+  Reply.Header.Answers := Request.Header.Sequence;
+  Reply.Header.Status := Status;
+  Reply.RelayId := Request.RelayId;
+  Reply.Attempt := Request.Attempt;
+  Reply.ProcessId := ProcessId;
+  Reply.DriverName := Request.DriverName;
+  SendMessage(Channel, @Reply, SizeOf(Reply), []);
+end;
+
+procedure Serve(Channel: Int64);
+var
+  Request: TAbiDriverServiceMessage;
+  Length: QWord;
+  Handles: array[0..MaximumMessageHandles - 1] of Int64;
+  HandleCount: QWord;
+  Status: LongInt;
+  ProcessId: Int64;
+  Index: LongInt;
+begin
+  repeat
+    Status := WaitForMessage(Channel, @Request, SizeOf(Request), Length, Handles, HandleCount, ReapMilliseconds);
+    Reap;
+    if Status = ErrorTimedOut then
+      Continue;
+    if Status <> ErrorNone then
+      Exit;
+    if (Length < SizeOf(Request)) or (Request.Header.Kind <> DriverServiceStartHost) or (HandleCount <> 1) or
+       (Handles[0] < 0) then
+    begin
+      for Index := 0 to LongInt(HandleCount) - 1 do
+        if Handles[Index] >= 0 then
+          CloseHandle(Handles[Index]);
+      Continue;
+    end;
+    Request.DriverName[DriverNameLength - 1] := #0;
+    Request.LibraryName[DriverNameLength - 1] := #0;
+    Status := StartHost(Request, Handles[0], ProcessId);
+    { The host has its own copy of the channel now. }
+    CloseHandle(Handles[0]);
+    if Status = ErrorNone then
+      Log(Format('started the host of %s (relay %d, attempt %d) as process %d',
+        [StrPas(@Request.DriverName[0]), Request.RelayId, Request.Attempt, ProcessId]))
+    else
+      Log(Format('could not start the host of %s: error %d', [StrPas(@Request.DriverName[0]), Status]));
+    Answer(Channel, Request, Status, ProcessId);
+  until False;
+end;
+
+var
+  Channel: Int64;
+
+begin
+  repeat
+    Channel := Connect;
+    Log('connected to the kernel''s relays');
+    Serve(Channel);
+    CloseHandle(Channel);
+    Log('the kernel closed the channel; connecting again');
+  until False;
+end.

@@ -1,0 +1,290 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The device relay's state: one TRelay per device bound to a user-mode
+  driver (docs/architecture/driver-framework-user-mode.md, "The
+  relay").
+
+  A relay knows its device only through TRelayedDevice: what a grant
+  may reach of it (its description, its registers, its interrupt
+  sources) and how it is reset. Whatever owns the device fills that in:
+  today the relay test device (Relay.TestDevice); a device node's
+  binding later, when the device manager binds the relay as a node's
+  function driver. Nothing in the relay looks at the device otherwise.
+
+  The units: Relay.Interrupts (interrupt objects), Relay.Grants (grant
+  objects and their calls), Relay.Trace (the trace ring), Relay.Rings
+  (the ring section and transfer pool in kernel memory), Relay.Requests
+  (the class device's requests through the rings), Relay.Control (the
+  control channel), Relay.Recovery (fencing and restart),
+  Relay.Service (the driver service's port), Relay.Worker (each
+  relay's thread), Relay.Admin (/dev/relays), Relay.Options
+  (driver.check= and driver.inject=), Relay.Devices (making relays).
+}
+unit Relay.Types;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Abi.SystemCalls,
+  DriverRings,
+  Kernel.Events,
+  Kernel.SpinLock,
+  Io.Manager,
+  Objects.Sections,
+  Objects.Events,
+  Processes.Channels,
+  Relay.Interrupts,
+  Relay.Trace;
+
+const
+  RelayMaximumRelays = 16;
+  RelayMaximumOutstanding = DriverRingEntries;
+  RelayPoolSlotBytes = 4096;
+  RelayPoolSlots = DriverRingPoolBytes div RelayPoolSlotBytes;
+  RelayPoolPages = DriverRingPoolBytes div 4096;
+  RelayMaximumClients = 32;
+  { Deadlines of the control messages (milliseconds), before checking
+    mode quarters them. }
+  HelloDeadline = 5000;
+  AddDeviceDeadline = 5000;
+  StartDeviceDeadline = 30000;
+  StopDeviceDeadline = 1000;
+  SetupStreamDeadline = 2000;
+  PingDeadline = 5000;
+  ClientDeadline = 2000;
+  { How long the driver service may take to start a host. }
+  HostStartDeadline = 10000;
+  PingInterval = 10000;
+  InterruptAcknowledgeDeadline = 2000;
+  { The test class's request watchdog. }
+  TestClassRequestDeadline = 4000;
+  RecoveryWindowMilliseconds = 600000;
+  RecoveryLimit = 3;
+  ViolationLimit = 16;
+  ViolationWindowMilliseconds = 60000;
+
+type
+  { What a grant reaches of the device. Called at PassiveLevel. }
+  TRelayedDevice = record
+    Context: Pointer;
+    Describe: procedure(Context: Pointer; var Description: TAbiGrantDescription);
+    { ErrorNone, or ErrorInvalidArgument outside the resource. }
+    ReadRegister: function(Context: Pointer; Index: LongWord; Offset: QWord; Width: LongWord;
+      out Value: QWord): LongInt;
+    WriteRegister: function(Context: Pointer; Index: LongWord; Offset: QWord; Width: LongWord;
+      Value: QWord): LongInt;
+    { The interrupt source of resource Index; nil if it is none. }
+    InterruptSource: function(Context: Pointer; Index: LongWord): PInterruptSource;
+    { The strongest reset the device has (after a failure). }
+    Reset: procedure(Context: Pointer);
+    { Control requests on the class device the device answers itself
+      (the test device's ControlRelayTestRaise); ErrorUnsupported for
+      the rest, which go to the driver. }
+    ClassControl: function(Context: Pointer; Code, Argument: QWord; out Information: Int64): LongInt;
+  end;
+  PRelayedDevice = ^TRelayedDevice;
+
+  TRelayPhase = (
+    PhaseIdle,
+    PhaseWaitingForService,
+    PhaseWaitingForHost,
+    PhaseHello,
+    PhaseAddDevice,
+    PhaseStartDevice,
+    PhaseSetupStream,
+    PhaseRunning,
+    PhaseRestartDelay,
+    PhaseFailed
+  );
+
+  TOutstandingRequest = record
+    InUse: Boolean;
+    { nil once the relay completed it itself (abandoned, past its
+      deadline): a later completion is dropped. }
+    Request: PIoRequest;
+    RequestId: QWord;
+    Operation: Word;
+    Length: LongWord;
+    Deadline: QWord;
+    { When the cancel entry went out (0: none); CancelWaiting: one is
+      owed but the ring was full. }
+    CancelSentAt: QWord;
+    CancelWaiting: Boolean;
+    PoolSlot: LongInt;
+  end;
+
+  { An open of the class device. Told: the driver instance running now
+    had OpenClient for it; ClosePending: closed, CloseClient still owed
+    (the entry is free once it went). }
+  TRelayClient = record
+    InUse: Boolean;
+    Told: Boolean;
+    ClosePending: Boolean;
+    Context: LongWord;
+    ProcessId: QWord;
+    UserId: LongWord;
+  end;
+
+  TRelayInjection = record
+    CrashEverySeconds: QWord;
+    { A DriverMessage* kind whose answer is dropped; 0 none. }
+    HangAtMessage: LongWord;
+    { The Nth request fails (ErrorIo) in the relay; 0 none. }
+    RequestFailAt: QWord;
+    InterruptLoseAt: QWord;
+    InterruptSpuriousAt: QWord;
+  end;
+
+  TRelayCounters = record
+    Submitted: QWord;
+    Completed: QWord;
+    Cancelled: QWord;
+    Abandoned: QWord;
+    Replayed: QWord;
+    Violations: QWord;
+    DeadlinesMissed: QWord;
+    Interrupts: QWord;
+  end;
+
+  { Why the driver instance is being ended. }
+  TRelayFailure = (
+    FailureNone,
+    FailureHostEnded,
+    FailureDeadline,
+    FailureRequestHang,
+    FailureInterruptHang,
+    FailureViolations,
+    FailureReported,
+    FailureNotConfined,
+    FailureVersion,
+    FailureStartRefused,
+    FailureInjectedCrash,
+    FailureRestartAsked
+  );
+
+  PRelay = ^TRelay;
+  TRelay = record
+    Id: LongWord;
+    DriverName: array[0..DriverNameLength - 1] of Char;
+    LibraryName: array[0..DriverNameLength - 1] of Char;
+    Identifier: array[0..DriverIdentifierLength - 1] of Char;
+    DeviceName: array[0..DriverNameLength - 1] of Char;
+    Device: TRelayedDevice;
+    ClassDevice: PDeviceObject;
+    MemoryLimit: QWord;
+
+    { Guards the request state below (and the submission ring, whose
+      only producer the relay is). Never held while waiting. }
+    Lock: TSpinLock;
+    { The worker's wake-up (synchronization event). }
+    Work: TEvent;
+
+    Phase: TRelayPhase;
+    PhaseDeadline: QWord;
+    AwaitedKind: LongWord;
+    AwaitedSequence: LongWord;
+    NextSequence: LongWord;
+    Generation: LongWord;
+    Restarts: LongWord;
+    StartAttempts: LongWord;
+    FailureTimes: array[0..RecoveryLimit - 1] of QWord;
+    RestartAt: QWord;
+    HostProcessId: QWord;
+    { Set by the driver service's thread. }
+    HostReported: Boolean;
+    HostReportStatus: LongInt;
+    HostReportProcessId: QWord;
+
+    { The relay's end of the control channel (the kernel holds it); nil
+      between instances. }
+    KernelEnd: PChannelEnd;
+    Grant: Pointer;
+    Interrupts: array[0..GrantMaximumResources - 1] of PInterruptObject;
+
+    { The class device's rings (one queue). }
+    RingSection: PSectionObject;
+    RingHeader: PAbiDriverRingHeader;
+    Submission: TDriverRingView;
+    Completion: TDriverRingView;
+    PoolPages: array[0..RelayPoolPages - 1] of PByte;
+    SubmitEvent: PEventObject;
+    CompleteEvent: PEventObject;
+    StreamReady: Boolean;
+    SubmitSignalOwed: Boolean;
+
+    Outstanding: array[0..RelayMaximumOutstanding - 1] of TOutstandingRequest;
+    PoolSlotsUsed: LongWord;
+    NextSerial: QWord;
+    { Requests waiting for the driver: those sent again after a restart
+      first, then new ones. }
+    Replay: TRequestQueue;
+    Held: TRequestQueue;
+
+    Clients: array[0..RelayMaximumClients - 1] of TRelayClient;
+    NextClientContext: LongWord;
+
+    Counters: TRelayCounters;
+    RequestCount: QWord;
+    ViolationTimes: array[0..ViolationLimit - 1] of QWord;
+    ViolationIndex: LongWord;
+
+    CheckFlags: LongWord;
+    Injection: TRelayInjection;
+    Rules: array[0..RelayRulesLength - 1] of Char;
+    NextInjectedCrash: QWord;
+
+    DriverVersion: array[0..DriverVersionLength - 1] of Char;
+    RestartRecord: PByte;
+    RestartRecordBytes: LongWord;
+    RestartRecordVersion: array[0..DriverVersionLength - 1] of Char;
+    { Failures in a row of instances given the record. }
+    RecordFailures: LongWord;
+    GaveRecord: Boolean;
+
+    { The worker's buffer for the host's messages (MaximumMessageBytes). }
+    ReceiveBuffer: PByte;
+    LastActivity: QWord;
+    PingOutstanding: Boolean;
+
+    { Asked from outside (Relay.Admin), done by the worker. }
+    RestartAsked: Boolean;
+    EnableAsked: Boolean;
+    PendingFailure: TRelayFailure;
+
+    Trace: TRelayTrace;
+  end;
+
+{ The deadline of a control message of Kind under the relay's checking
+  flags. }
+function ScaledDeadline(Relay: PRelay; Milliseconds: QWord): QWord;
+
+implementation
+
+function ScaledDeadline(Relay: PRelay; Milliseconds: QWord): QWord;
+begin
+  if (Relay^.CheckFlags and DriverCheckTightDeadlines) <> 0 then
+    Result := Milliseconds div 4
+  else
+    Result := Milliseconds;
+end;
+
+end.

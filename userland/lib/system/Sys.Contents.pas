@@ -98,6 +98,7 @@ uses
   Sys.PseudoTerminals,
   SerialLineSettings,
   CharacterColumns,
+  DriverRings,
   Sys.SerialSettingsText,
   Sys.SerialPorts,
   Sys.Cameras,
