@@ -89,6 +89,10 @@ function ConsoleHeightInPixels: LongWord;
 { A filled rectangle in Color, clipped to the screen; for pictures such
   as the panic screen's. Takes no lock and allocates nothing. }
 procedure ConsoleFillPixels(Left, Top, Width, Height: LongWord; const Color: TColor);
+{ Text starts Left pixels from the screen's left edge from now on (the
+  panic screen keeps its picture to the left of the text); the columns
+  are counted again. }
+procedure ConsoleSetTextLeft(Left: LongWord);
 
 { Gives the console a copy of the screen in ordinary memory (Shadow,
   Width x Height pixels), once the kernel heap can provide one; from then
@@ -147,6 +151,8 @@ type
     Shadow: PLongWord;
     { A program has the screen: only the shadow is drawn. }
     DrawingSuspended: Boolean;
+    { Where text starts: ConsoleMargin unless ConsoleSetTextLeft moved it. }
+    TextLeft: LongWord;
     Columns: LongWord;
     Rows: LongWord;
     CursorColumn: LongWord;
@@ -309,6 +315,7 @@ begin
   Console.HeightInPixels := Framebuffer.Height;
   Console.PixelFormat := Framebuffer.PixelFormat;
   Console.Shadow := nil;
+  Console.TextLeft := ConsoleMargin;
   Console.Columns := (Framebuffer.Width - 2 * ConsoleMargin) div ConsoleFontWidth;
   Console.Rows := (Framebuffer.Height - 2 * ConsoleMargin) div ConsoleFontHeight;
   Console.DefaultForegroundPixel := EncodePixel(ColorLightGray);
@@ -426,6 +433,18 @@ begin
   FillRectangle(Left, Top, Width, Height, EncodePixel(Color));
 end;
 
+procedure ConsoleSetTextLeft(Left: LongWord);
+begin
+  if not Console.IsAvailable then
+    Exit;
+  if (Left < ConsoleMargin) or (Left + ConsoleMargin + ConsoleFontWidth > Console.WidthInPixels) then
+    Left := ConsoleMargin;
+  Console.TextLeft := Left;
+  Console.Columns := (Console.WidthInPixels - Left - ConsoleMargin) div ConsoleFontWidth;
+  if Console.CursorColumn >= Console.Columns then
+    Console.CursorColumn := Console.Columns - 1;
+end;
+
 function ConsoleColumnCount: LongWord;
 begin
   Result := Console.Columns;
@@ -504,7 +523,7 @@ begin
     InkPixel := Console.ForegroundPixel;
     PaperPixel := Console.BackgroundPixel;
   end;
-  PixelLeft := ConsoleMargin + Column * ConsoleFontWidth;
+  PixelLeft := Console.TextLeft + Column * ConsoleFontWidth;
   PixelTop := ConsoleMargin + Row * ConsoleFontHeight;
   for GlyphRow := 0 to ConsoleFontHeight - 1 do
   begin
@@ -522,7 +541,7 @@ procedure ClearCells(Row, FirstColumn, LastColumn: LongWord);
 begin
   if FirstColumn > LastColumn then
     Exit;
-  FillRectangle(ConsoleMargin + FirstColumn * ConsoleFontWidth, ConsoleMargin + Row * ConsoleFontHeight,
+  FillRectangle(Console.TextLeft + FirstColumn * ConsoleFontWidth, ConsoleMargin + Row * ConsoleFontHeight,
     (LastColumn - FirstColumn + 1) * ConsoleFontWidth, ConsoleFontHeight, Console.BackgroundPixel);
 end;
 
