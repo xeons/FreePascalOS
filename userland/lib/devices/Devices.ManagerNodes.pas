@@ -511,6 +511,8 @@ begin
         Notes := Trim(Notes + ' not waited for: no driver matches the supplier');
       if (Flags and DeviceLinkWeak) <> 0 then
         Notes := Trim(Notes + ' weak: waited for only while the supplier may start');
+      if (Flags and DeviceLinkInUse) <> 0 then
+        Notes := Trim(Notes + ' in use: its driver holds a line of the supplier''s');
       if (Flags and DeviceLinkDroppedCycle) <> 0 then
         Notes := Trim(Notes + ' dropped: it would close a cycle');
       Node.Links[Index].Notes := Notes;

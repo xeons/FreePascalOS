@@ -390,6 +390,10 @@ const
     itself does not hold it (an ACPI _DEP Linux only orders enumeration
     by, a GPIO line a driver can do without). }
   DeviceLinkWeak = $10;
+  { The consumer's driver uses the supplier now (a GPIO interrupt line
+    connected through it): a stop of the supplier stops the consumer
+    first, though the link is weak (docs/architecture/stop-and-start.md). }
+  DeviceLinkInUse = $20;
 
   { TAbiDeviceDriverSummary.Flags. }
   DeviceDriverDisabled = $1;

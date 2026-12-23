@@ -152,6 +152,8 @@ const
   Usb4DomainFailed = 3;
   { The usb4=off kernel option. }
   Usb4DomainDisabled = 4;
+  { Its host interface's driver stopped (Device Manager). }
+  Usb4DomainStopped = 5;
   { TAbiUsb4Domain.Handover. }
   Usb4HandoverNoAcpi = 0;
   Usb4HandoverNoOsc = 1;

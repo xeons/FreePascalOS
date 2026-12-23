@@ -284,6 +284,7 @@ begin
     Usb4DomainLeftToFirmware: Result := 'left to the firmware''s connection manager';
     Usb4DomainFailed: Result := 'failed';
     Usb4DomainDisabled: Result := 'turned off (usb4=off)';
+    Usb4DomainStopped: Result := 'stopped';
   else
     Result := 'state ' + IntToStr(State);
   end;

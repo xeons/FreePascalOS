@@ -165,6 +165,7 @@ begin
     Usb4DomainLeftToFirmware: Result := 'left to the firmware';
     Usb4DomainFailed: Result := 'failed';
     Usb4DomainDisabled: Result := 'off';
+    Usb4DomainStopped: Result := 'stopped';
   else
     Result := 'unknown';
   end;
