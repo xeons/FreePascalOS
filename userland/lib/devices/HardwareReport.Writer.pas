@@ -14,6 +14,12 @@
 
   You should have received a copy of the GNU General Public License
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
 }
 
 {
@@ -59,6 +65,9 @@ type
     function Finish(out ReportPath: string): Boolean;
     property Folder: string read FFolder;
     property SavedFiles: TStringList read FSavedFiles;
+    { report.txt so far (a writer used for a part only, as the Device
+      Manager's Details tab does, never Finishes). }
+    property Lines: TStringList read FLines;
   end;
 
 function Hex(Value: QWord; Digits: Integer): string;

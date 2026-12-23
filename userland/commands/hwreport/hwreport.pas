@@ -51,7 +51,8 @@
 
   --power-off powers the machine off once the report is written: the
   boot menu's "hardware report" choice (mode=report) runs it so.
-  The units are in userland/commands/hwreport (HardwareReport.*).
+  The units are in libdevices (userland/lib/devices, HardwareReport.*),
+  which the Device Manager's report (devices report) writes with too.
 }
 program hwreport;
 
@@ -65,13 +66,7 @@ uses
   Util.Messages,
   HardwareReport.Writer,
   HardwareReport.Destination,
-  HardwareReport.System,
-  HardwareReport.Smbios,
-  HardwareReport.Pci,
-  HardwareReport.Displays,
-  HardwareReport.VideoBios,
-  HardwareReport.AmdGpu,
-  HardwareReport.Acpi;
+  HardwareReport.Run;
 
 const
   Usage = 'Usage: hwreport [OPTION]...'#10 +
@@ -87,8 +82,12 @@ const
   OptionPowerOff = 3;
   OptionNoAmdGpu = 4;
 
-  PreviousBootLogs = 5;
   PowerOffDelaySeconds = 20;
+
+type
+  TProgressPrinter = class
+    procedure Say(const Text: string);
+  end;
 
 var
   OutputBase: string;
@@ -96,16 +95,9 @@ var
   ReadAmdGpus: Boolean;
   PowerOffAfter: Boolean;
 
-procedure Say(const Text: string);
+procedure TProgressPrinter.Say(const Text: string);
 begin
   WriteLn(Text);
-end;
-
-function RunningAsRoot: Boolean;
-var
-  Credentials: TAbiCredentials;
-begin
-  Result := (KernelGetCredentials(Credentials) >= 0) and (Credentials.EffectiveUserId = 0);
 end;
 
 procedure ReadArguments;
@@ -138,42 +130,27 @@ end;
 procedure WriteReport(const Folder: string);
 var
   Writer: TReportWriter;
-  Functions: TPciFunctionList;
-  KernelOptions: string;
+  Options: THardwareReportOptions;
+  Printer: TProgressPrinter;
   ReportPath: string;
-  Copied: Integer;
 begin
-  Writer := TReportWriter.Create(Folder);
+  Printer := TProgressPrinter.Create;
   try
-    KernelOptions := ReadKernelOptions;
-    Say('Reading the system, the processor and the memory map...');
-    DescribeSystem(Writer, KernelOptions);
-    if not RunningAsRoot then
-      Writer.Line('  NOTE: not run as root: the PCI devices, ACPI and SMBIOS tables and video BIOS are missing.');
-    DescribeSmbios(Writer);
-    DescribeProcessor(Writer);
-    DescribeMemoryMap(Writer);
-    Say('Reading the PCI devices...');
-    Functions := ReadPciFunctions(Writer);
-    Say('Reading the display path and the video BIOS...');
-    DescribeDisplayPath(Writer, Functions, KernelOptions);
-    DescribeVideoBios(Writer, Functions, ReadRoms);
-    DescribeAmdGpus(Writer, Functions, ReadAmdGpus);
-    Say('Reading the ACPI tables...');
-    DescribeAcpiTables(Writer);
-    DescribePciFunctions(Writer, Functions);
-    Copied := CopyBootLogs(Folder, PreviousBootLogs);
-    Writer.Section('Boot logs');
-    Writer.Line(Format('  %d earlier boot log(s) from /var/log copied into boot-logs/', [Copied]));
-    DescribeKernelLog(Writer);
-    if not Writer.Finish(ReportPath) then
-      Fail(1, 'could not write ' + ReportPath);
-    KernelSync;
-    Say('');
-    Say('Report written: ' + ReportPath);
-    Say(Format('With %d more file(s) in %s', [Writer.SavedFiles.Count, Folder]));
+    Options := DefaultHardwareReportOptions;
+    Options.ReadRoms := ReadRoms;
+    Options.ReadAmdGpus := ReadAmdGpus;
+    Options.Progress := @Printer.Say;
+    if not WriteHardwareReport(Folder, Options, Writer, ReportPath) then
+      Fail(1, 'could not write the report in ' + Folder);
+    try
+      WriteLn('');
+      WriteLn('Report written: ' + ReportPath);
+      WriteLn(Format('With %d more file(s) in %s', [Writer.SavedFiles.Count, Folder]));
+    finally
+      Writer.Free;
+    end;
   finally
-    Writer.Free;
+    Printer.Free;
   end;
 end;
 
@@ -189,7 +166,7 @@ begin
   WriteReport(Folder);
   if PowerOffAfter then
   begin
-    Say(Format('The report is on the disk. The machine powers off in %d seconds.', [PowerOffDelaySeconds]));
+    WriteLn(Format('The report is on the disk. The machine powers off in %d seconds.', [PowerOffDelaySeconds]));
     Sleep(PowerOffDelaySeconds * 1000);
     KernelShutdown(ShutdownPowerOff);
   end;

@@ -52,6 +52,9 @@
 #                  changes as an administrator; Control Panel, task manager)
 #                  libsystem <- libcss (the style engine; cssdump, libweb)
 #                  libsystem <- libjson (JSON reading and writing; jsonformat)
+#                  libcoreutils, libjson <- libdevices (the machine's devices
+#                  and the hardware report; devices, hwreport, the Device
+#                  Manager)
 #                  libcryptography <- libwireless (Wi-Fi security: the 4-way
 #                  handshake, SAE, OWE, EAP over libtls; the wireless
 #                  service, wifisim)
@@ -161,6 +164,7 @@ QUIC_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/quic
 HTTP_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/http
 CSS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/css
 JSON_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/json
+DEVICES_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/devices
 WIRELESS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/wireless
 LOGGING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/logging
 SVG_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/svg
@@ -200,6 +204,7 @@ QUIC_LIBRARY := $(USER_LIBRARY_OUTPUT)/libquic.so
 HTTP_LIBRARY := $(USER_LIBRARY_OUTPUT)/libhttp.so
 CSS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcss.so
 JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
+DEVICES_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdevices.so
 WIRELESS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwireless.so
 LOGGING_LIBRARY := $(USER_LIBRARY_OUTPUT)/liblogging.so
 SVG_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsvg.so
@@ -343,7 +348,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(INSTALLATION_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(DEVICES_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(INSTALLATION_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP) $(TIME_ZONE_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -590,6 +595,18 @@ $(JSON_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/json/*.pas)
 		-FU$(JSON_LIBRARY_OBJECTS) userland/lib/json/Json.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libjson.so -o $@ \
 		$(JSON_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+
+# libdevices: the machine's devices as a tree (PCI, USB, ACPI and device
+# tree, I2C, displays, USB4, class devices, interrupts) read from the
+# hardware data, its views, JSON and text, and the hardware report.
+$(DEVICES_LIBRARY): $(CORE_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/devices/*.pas)
+	@rm -rf $(DEVICES_LIBRARY_OBJECTS)
+	@mkdir -p $(DEVICES_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(CRYPTO_LIBRARY_OBJECTS) \
+		-Fu$(CORE_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) -Fuuserland/lib/devices \
+		-FU$(DEVICES_LIBRARY_OBJECTS) userland/lib/devices/Devices.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdevices.so -o $@ \
+		$(DEVICES_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ljson -lcoreutils -lcryptography -lsystem
 
 # libwasm: the WebAssembly engine (decoder, validator, compiler to slot
 # code, interpreter, store and instantiation); nothing links it yet.
@@ -1154,6 +1171,21 @@ $(LOGGING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lconfiguration
 $(LOGGING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(LOGGING_PROGRAMS): $(LOGGING_LIBRARY) $(CONFIGURATION_LIBRARY)
+# The devices command and hwreport read the machine's devices and write
+# the hardware report through libdevices.
+DEVICES_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,devices hwreport)
+$(DEVICES_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson
+$(DEVICES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS)
+$(DEVICES_PROGRAMS): $(DEVICES_LIBRARY)
+# The Device Manager shows them.
+DEVICE_MANAGER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,devicemanager)
+$(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson -lcontrols -lwindowing -lconfiguration -lfont \
+	-limage -lcompression -ldrawing
+$(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
+	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
+	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
+	-Fu$(IMAGE_LIBRARY_OBJECTS)
+$(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY)
 # jsonformat checks and prints JSON through libjson.
 JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
 $(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson
