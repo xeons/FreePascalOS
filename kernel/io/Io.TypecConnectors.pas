@@ -130,8 +130,11 @@ type
   TTypecPart = (PartPort, PartPartner, PartCable, PartMode0, PartMode1);
   PTypecHandle = ^TTypecHandle;
   TTypecHandle = record
+    { The port's record, or Saved once the port is taken away while
+      its node is held (the part parked, serving its last state). }
     Port: PTypecPort;
     Part: TTypecPart;
+    Saved: TTypecPort;
   end;
 
 var
@@ -328,7 +331,9 @@ begin
   else if Claimed then
   begin
     { A held part claimed back: it points at this port record now. }
+    AcquireMutex(Lock);
     PTypecHandle(Result^.ClassData)^.Port := Port;
+    ReleaseMutex(Lock);
     FreeKernelMemory(Handle);
   end;
 end;
@@ -371,14 +376,35 @@ begin
   DropPart(Port^.Partner);
 end;
 
+{ Points Device's handle at its own copy of Port, so a parked part
+  outlives the port's record. }
+procedure KeepState(Port: PTypecPort; Device: PClassDevice);
+var
+  Handle: PTypecHandle;
+begin
+  if Device = nil then
+    Exit;
+  Handle := PTypecHandle(Device^.ClassData);
+  AcquireMutex(Lock);
+  Handle^.Saved := Port^;
+  Handle^.Port := @Handle^.Saved;
+  ReleaseMutex(Lock);
+end;
+
 procedure UnregisterTypecPort(Port: PTypecPort);
+var
+  Index: LongInt;
 begin
   if Port = nil then
     Exit;
+  for Index := 0 to MaximumTypecModes - 1 do
+    KeepState(Port, Port^.Modes[Index]);
+  KeepState(Port, Port^.Cable);
+  KeepState(Port, Port^.Partner);
+  KeepState(Port, Port^.Port);
   DropChildren(Port);
   DropPart(Port^.Port);
-  { A held part (parked) still points here until it is claimed or
-    released: the record is kept for that (one per port, for good). }
+  FreeKernelMemory(Port);
 end;
 
 procedure UpdateTypecPort(Port: PTypecPort; constref State: TTypecPortState);

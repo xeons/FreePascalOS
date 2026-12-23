@@ -312,7 +312,8 @@ begin
   { The SCSI class's logical unit: a host per device, as usb-storage
     makes one (target 0, lun 0), under the interface's node. }
   if Disk^.Scsi = nil then
-    Disk^.Scsi := RegisterScsiDevice(InterfaceNodeOf(Disk), AllocateScsiHost, 0, 0, 0, @Inquiry[0],
+    Disk^.Scsi := RegisterScsiDevice(InterfaceNodeOf(Disk),
+      AllocateScsiHostFor(InterfaceNodeOf(Disk), Disk^.InterfaceNumber), 0, 0, 0, @Inquiry[0],
       SizeOf(Inquiry), 'usb-storage');
   { Vendor (8 bytes) and product (16 bytes), each padded with spaces. }
   Length := 0;

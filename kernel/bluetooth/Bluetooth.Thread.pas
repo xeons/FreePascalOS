@@ -54,6 +54,7 @@ implementation
 uses
   Abi.SystemCalls,
   Memory.KernelHeap,
+  Io.DeviceNodes,
   Kernel.Events,
   Kernel.Mutex,
   Kernel.Threads,
@@ -224,7 +225,7 @@ begin
   Packet := AllocateKernelMemory(SizeOf(TReceivedPacket));
   { hci0's switch (hci_register_dev's rfkill, type bluetooth). }
   Blocked := False;
-  Controller^.RadioSwitch := RegisterRadioSwitch(nil, 'hci0', RadioTypeBluetooth, False, @SetBluetoothRadioBlocked,
+  Controller^.RadioSwitch := RegisterRadioSwitch(PDeviceNode(Controller^.Node), 'hci0', RadioTypeBluetooth, False, @SetBluetoothRadioBlocked,
     Controller, Blocked);
   Controller^.RadioBlocked := Blocked;
   while (Packet <> nil) and not Controller^.Gone do

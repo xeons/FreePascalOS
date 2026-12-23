@@ -61,6 +61,10 @@ type
 
 { A new host number (scsi_host's hostN). }
 function AllocateScsiHost: LongWord;
+{ The host number of Node's host Key (an AHCI port, a USB interface):
+  the one it had when its driver restarts (its devices held), else a
+  new one. Kept until the host's last device is freed. }
+function AllocateScsiHostFor(Node: PDeviceNode; Key: LongWord): LongWord;
 { Inquiry: the standard INQUIRY data (at least 36 bytes for the names). }
 function RegisterScsiDevice(Node: PDeviceNode; Host, Channel, Target, Lun: LongWord; Inquiry: PByte;
   InquiryLength: LongWord; Transport: PChar): PScsiDevice;
@@ -90,9 +94,68 @@ var
   NextHost: Int64 = -1;
   Routines: TClassDeviceRoutines;
 
+const
+  MaximumHostNumbers = 64;
+
+type
+  THostNumber = record
+    InUse: Boolean;
+    NodeId: QWord;
+    Key: LongWord;
+    Host: LongWord;
+  end;
+
+var
+  HostNumbers: array[0..MaximumHostNumbers - 1] of THostNumber;
+
+procedure EnsureReady; forward;
+
 function AllocateScsiHost: LongWord;
 begin
   Result := LongWord(AtomicIncrement(NextHost));
+end;
+
+function AllocateScsiHostFor(Node: PDeviceNode; Key: LongWord): LongWord;
+var
+  Index: LongInt;
+  Free: LongInt;
+begin
+  if Node = nil then
+    Exit(AllocateScsiHost);
+  EnsureReady;
+  AcquireMutex(Lock);
+  Free := -1;
+  for Index := 0 to MaximumHostNumbers - 1 do
+    if HostNumbers[Index].InUse then
+    begin
+      if (HostNumbers[Index].NodeId = Node^.Id) and (HostNumbers[Index].Key = Key) then
+      begin
+        Result := HostNumbers[Index].Host;
+        ReleaseMutex(Lock);
+        Exit;
+      end;
+    end
+    else if Free < 0 then
+      Free := Index;
+  Result := AllocateScsiHost;
+  if Free >= 0 then
+  begin
+    HostNumbers[Free].InUse := True;
+    HostNumbers[Free].NodeId := Node^.Id;
+    HostNumbers[Free].Key := Key;
+    HostNumbers[Free].Host := Result;
+  end;
+  ReleaseMutex(Lock);
+end;
+
+{ Host's number is no longer Node's (its last device freed). Lock held. }
+procedure ForgetHostNumber(Host: LongWord);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to MaximumHostNumbers - 1 do
+    if HostNumbers[Index].InUse and (HostNumbers[Index].Host = Host) then
+      HostNumbers[Index].InUse := False;
 end;
 
 procedure Describe(Device: PClassDevice; var List: TClassAttributeList);
@@ -131,6 +194,9 @@ end;
 
 procedure Release(Device: PClassDevice);
 begin
+  AcquireMutex(Lock);
+  ForgetHostNumber(PScsiDevice(Device^.ClassData)^.Host);
+  ReleaseMutex(Lock);
   FreeKernelMemory(Device^.ClassData);
 end;
 
@@ -215,7 +281,15 @@ begin
   AcquireMutex(Lock);
   if Claimed then
   begin
+    { The same unit again (its node, host and address): what it says
+      of itself now. }
     Result^.Offline := False;
+    Result^.DeviceType := Fresh^.DeviceType;
+    Result^.Removable := Fresh^.Removable;
+    Result^.ScsiLevel := Fresh^.ScsiLevel;
+    Result^.Vendor := Fresh^.Vendor;
+    Result^.Model := Fresh^.Model;
+    Result^.Revision := Fresh^.Revision;
     FreeKernelMemory(Fresh);
   end;
   Result^.Device := Device;

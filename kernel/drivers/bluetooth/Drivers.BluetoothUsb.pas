@@ -426,6 +426,8 @@ begin
     Exit;
   end;
   Transport^.Controller := Controller;
+  { The interface being probed: its radio switch's node. }
+  Controller^.Node := Usb^.ProbingNode;
   if Transport^.IsIntel then
     UseIntelSetup(Controller, Flags, Usb);
   if not UsbOpenBulkOut(Usb, BulkOut.Address, BulkOut.MaximumPacket) then

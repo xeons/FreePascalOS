@@ -45,6 +45,8 @@ uses
   Runtime.Text,
   Kernel.Mutex,
   Io.TextBuffers,
+  Io.DeviceNodes,
+  Io.NetworkAdapters,
   Io.RadioSwitches,
   Wireless.Connection;
 
@@ -75,6 +77,7 @@ procedure ServeWirelessRadioSwitch(Device: PWirelessDevice);
 var
   Name: array[0..15] of Char;
   Blocked: Boolean;
+  Node: PDeviceNode;
 begin
   if Device^.RadioSwitchTried then
     Exit;
@@ -83,7 +86,11 @@ begin
   AppendText(@Name[0], SizeOf(Name), 'phy');
   AppendDecimalText(@Name[0], SizeOf(Name), IndexOf(Device));
   Blocked := not Device^.RadioEnabled;
-  Device^.RadioSwitch := RegisterRadioSwitch(nil, @Name[0], RadioTypeWlan, False, @SetBlocked, Device, Blocked);
+  { Under the adapter's node (its driver's PCI or USB device). }
+  Node := nil;
+  if (Device^.Adapter <> nil) and (Device^.Adapter^.OwnerNode <> 0) then
+    Node := FindDeviceNode(Device^.Adapter^.OwnerNode);
+  Device^.RadioSwitch := RegisterRadioSwitch(Node, @Name[0], RadioTypeWlan, False, @SetBlocked, Device, Blocked);
   if Device^.RadioSwitch = nil then
     Exit;
   if Device^.HardwareBlocked then
