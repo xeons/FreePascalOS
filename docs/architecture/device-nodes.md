@@ -529,12 +529,17 @@ Anyone may open it; control requests (with a record in and out):
 |---|---|---|
 | 800 | `ControlDevicesGetSnapshotInfo` | ABI version, generation, node and driver counts, last event |
 | 801 | `ControlDevicesListNodes` | 64 node summaries after `AfterNode`, of one parent or all, `More` |
-| 802 | `ControlDevicesDescribeNode` | one part: identity, identifiers, properties, binding (rule, rank, every candidate's outcome and text), resources, dependencies (both directions), history |
+| 802 | `ControlDevicesDescribeNode` | one part: identity, identifiers, properties, binding (rule, rank, every candidate's outcome and text), resources, dependencies (both directions), history, the resource ledger (by kind; root: each entry with where it was taken; [resource-ledger.md](resource-ledger.md)) |
 | 803 | `ControlDevicesListDrivers` | 32 drivers after `AfterIndex` with their bus, flags, bound count and rule count |
 | 804 | `ControlDevicesDescribeDriver` | a driver's rules (the first 32) with their ranks |
 | 805 | `ControlDevicesReadEvents` | the timeline after a sequence number (`Lost`: what fell out of the ring) |
 | 806 | `ControlDevicesSetEventFilter` | this open's filter: a mask of event kinds, a subtree |
 | 807 | `ControlDevicesRescan` | root only: the hot plug ports scanned again; the functions that arrived |
+
+Since ABI version 3 the drivers list marks drivers in the ledger's
+checking mode (`DeviceDriverChecked`), and the events include the
+ledger's leak reports and failed checks (`DeviceEventLedgerLeak`,
+`DeviceEventLedgerCheckFailed`).
 
 Every answer carries the generation it was read at. Each open has an
 event queue of 128 records, ready (for `CallWaitForHandles`) while it
@@ -550,7 +555,11 @@ status code and reason of what is not working), `info`, `show DEVICE`
 (by identifier, number or `8086:2922`), `why DEVICE`, `problems`,
 `drivers`, `driver NAME`, `timeline [DEVICE]`, `events [-t SECONDS]`
 (the open's queue followed; `watch` without an end) and `rescan`
-(root). The `devquery` command it replaced is gone.
+(root). The `devquery` command it replaced is gone. `devices show`
+prints what the node's driver holds ("Resources held").
+
+What a node's driver holds and what is left after its removal is the
+resource ledger's ([resource-ledger.md](resource-ledger.md)).
 
 ### Tests
 
@@ -667,7 +676,8 @@ status code and reason of what is not working), `info`, `show DEVICE`
   doing so needs every walker of the node list under the tree lock
   (several PCI routines read it without), phase 3.
 - Stop and remove: no driver has `StopDevice` or `RemoveDevice`
-  (phase 3); removed nodes keep their driver's state.
+  (phase 3); removed nodes keep their driver's state. The ledger
+  reports what a removed node left; nothing reclaims it yet.
 - The user's choice of driver (`DeviceRankUserChoice`) has no way to
   be set; the actions besides rescan (bind, unbind, restart, enable)
   are phase 3's.
