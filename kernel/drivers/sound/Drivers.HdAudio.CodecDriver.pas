@@ -318,7 +318,7 @@ begin
   ApplyCaptureGain(Codec);
 end;
 
-function JackPresent(Codec: PCodecDriver; Pin: LongWord): Boolean;
+function PinJackPresent(Codec: PCodecDriver; Pin: LongWord): Boolean;
 var
   Index: LongInt;
 begin
@@ -387,13 +387,13 @@ begin
     ReadOutputJacks(Codec^.Outputs, Codec^.Jacks.Jacks);
   if Codec^.HasCapture then
   begin
-    Wanted := WantedInputPin(Codec^.Choice, JackPresent(Codec, Codec^.Choice.External),
+    Wanted := WantedInputPin(Codec^.Choice, PinJackPresent(Codec, Codec^.Choice.External),
       Codec^.Outputs.HeadphonePresent);
     if (Wanted <> 0) and (Wanted <> Codec^.InputPin) then
       SwitchInput(Codec, Wanted);
   end;
   if Codec^.HasHeadset then
-    UpdateRealtekHeadset(Codec^.Access, Codec^.Headset, JackPresent(Codec, Codec^.Headset.HeadphonePin),
+    UpdateRealtekHeadset(Codec^.Access, Codec^.Headset, PinJackPresent(Codec, Codec^.Headset.HeadphonePin),
       Codec^.InputPin = Codec^.Headset.MicrophonePin);
   if Codec^.HasPlayback then
     UpdateAutomute(Codec^.Access, Codec^.Outputs);

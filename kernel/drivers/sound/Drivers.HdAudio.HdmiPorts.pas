@@ -115,6 +115,12 @@ begin
       end;
     HdmiModelIntelIceLake: Result := IndexIn(Pin, IceLakeMap);
     HdmiModelIntelTigerLake: Result := IndexIn(Pin, TigerLakeMap);
+    { atihdmi_pin2port: pins from 3 in steps of 2. }
+    HdmiModelAmd:
+      if Pin >= 3 then
+        Result := LongInt(Pin div 2) - 1
+      else
+        Result := -1;
   else
     Result := Index;
   end;

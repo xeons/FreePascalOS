@@ -43,6 +43,7 @@ uses
   Drivers.HdAudio.Fixups,
   Drivers.HdAudio.HdmiPorts,
   Graphics.Eld,
+  HdmiStreamChecks,
   HdAudioModel,
   JackPolicyChecks;
 
@@ -220,7 +221,8 @@ begin
     (HdmiPinPort(HdmiModelIntelHaswell, $2809, $07, 2) = 3), 'HDMI: Haswell pins 05h..07h are ports 1..3');
   Check(HdmiModelOf($1002, $AA01) = HdmiModelAmd, 'HDMI: AMD');
   Check((HdmiModelOf($10DE, $00A3) = HdmiModelNvidia) and (IntelVendorNode(HdmiModelNvidia) = 0), 'HDMI: NVIDIA');
-  Check(HdmiPinPort(HdmiModelAmd, $AA01, $03, 2) = 2, 'HDMI: AMD ports in pin order');
+  Check((HdmiPinPort(HdmiModelAmd, $AA01, $03, 2) = 0) and (HdmiPinPort(HdmiModelAmd, $AA01, $07, 0) = 2),
+    'HDMI: AMD port n is pin 3 + 2n (atihdmi_pin2port)');
 end;
 
 procedure TestEld;
@@ -290,6 +292,7 @@ begin
   TestOutputsAndAutomute;
   TestInputChoice;
   TestHeadsetMode;
+  TestHdmiStream;
   if Failures > 0 then
   begin
     WriteLn('hd audio codec test: ', Failures, ' of ', Checks, ' checks FAILED');

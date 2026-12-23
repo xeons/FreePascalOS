@@ -71,6 +71,7 @@ uses
   Drivers.HdAudio.Jacks,
   Drivers.HdAudio.JackWatch,
   Drivers.HdAudio.HdmiPorts,
+  Drivers.HdAudio.HdmiStream,
   Drivers.HdAudio.Bus,
   Debug.Output,
   Io.DeviceMatching,
@@ -102,6 +103,13 @@ type
     Converter: LongWord;
     Stream: PHdAudioStreamHandle;
     Output: PAudioOutput;
+    { The display driver's port at Port (-1: none), its monitor and
+      ELD, and whether the port's audio was turned on. }
+    ProviderPort: LongInt;
+    Present: Boolean;
+    PortIsDisplayPort: Boolean;
+    Eld: TEld;
+    PortEnabled: Boolean;
   end;
 
   THdmiCodec = record
@@ -109,6 +117,8 @@ type
     Bus: PHdAudioBus;
     Access: THdAudioCodecAccess;
     Model: THdmiModel;
+    Kind: THdmiCodecKind;
+    AmdRevision3: Boolean;
     PinCount: LongInt;
     Pins: array[0..MaximumHdmiPins - 1] of THdmiPin;
     ConverterCount: LongInt;
@@ -209,9 +219,13 @@ var
   Routines: TAudioDriverRoutines;
   ConverterIndex: LongInt;
   Connection_: LongInt;
-  Path: TCodecPath;
+  Stream: THdmiPinStream;
+  Pcm: TMonitorPcm;
 begin
   Result := False;
+  MonitorPcmOf(Pin^.Eld, Pcm);
+  if not MonitorTakes(Pcm, 48000, 2, 16) then
+    Exit;
   ConverterIndex := PickConverter(Codec, Pin, Connection_);
   if ConverterIndex < 0 then
     Exit;
@@ -235,15 +249,22 @@ begin
     Exit;
   end;
   Codec^.ConverterUsed[ConverterIndex] := True;
+  { The display's side first (i915's and amdgpu's audio enable, the
+    rate synced), then the codec's. }
+  Pin^.PortEnabled := EnableDisplayAudioPort(Codec^.Running^.Provider, Pin^.ProviderPort, 48000, 2);
   CodecVerb(Codec^.Access, Pin^.Converter, VerbSetPowerState, 0);
   CodecVerb(Codec^.Access, Pin^.Node, VerbSetPowerState, 0);
   CodecVerb(Codec^.Access, Pin^.Node, VerbSetConnectionSelect, LongWord(Connection_));
-  CodecVerb(Codec^.Access, Pin^.Node, VerbSetPinControl, PinControlOutput);
-  CodecShortVerb(Codec^.Access, Pin^.Node, VerbSetAmplifier, AmplifierOutput or AmplifierBothSides);
-  CodecVerb(Codec^.Access, Pin^.Converter, VerbSetChannelCount, 1);
+  if Codec^.Kind <> HdmiCodecStandard then
+    CodecVerb(Codec^.Access, Pin^.Node, VerbSetPinControl, PinControlOutput);
   CodecVerb(Codec^.Access, Pin^.Converter, VerbSetDigitalConverter, DigitalConverterEnable);
-  Path.Converter := Pin^.Converter;
-  SetConverterStream(Codec^.Access, Path, Codec^.Bus^.StreamTag(Pin^.Stream));
+  Stream.Pin := Pin^.Node;
+  Stream.Converter := Pin^.Converter;
+  Stream.DisplayPort := Pin^.PortIsDisplayPort;
+  Stream.Kind := Codec^.Kind;
+  Stream.AmdRevision3 := Codec^.AmdRevision3;
+  Stream.StreamTag := Codec^.Bus^.StreamTag(Pin^.Stream);
+  PrepareHdmiStream(Codec^.Access, Stream);
   Result := True;
 end;
 
@@ -257,6 +278,9 @@ begin
   if Pin^.Stream <> nil then
     Codec^.Bus^.CloseStream(Codec^.Bus^.Controller, Pin^.Stream);
   Pin^.Stream := nil;
+  if Pin^.PortEnabled and (Codec^.Running <> nil) then
+    DisableDisplayAudioPort(Codec^.Running^.Provider, Pin^.ProviderPort);
+  Pin^.PortEnabled := False;
   if Pin^.Converter = 0 then
     Exit;
   CodecVerb(Codec^.Access, Pin^.Converter, VerbSetDigitalConverter, 0);
@@ -268,9 +292,11 @@ begin
   Pin^.Converter := 0;
 end;
 
+{ A monitor with audio on the pin's port (Linux: monitor_present and
+  eld_valid from the audio component). }
 function PinHasMonitor(Codec: PHdmiCodec; Pin: PHdmiPin): Boolean;
 begin
-  Result := (Pin^.Jack >= 0) and (Codec^.Jacks.Jacks.Items[Pin^.Jack].Presence = JackPresent);
+  Result := (Codec^.Running <> nil) and (Pin^.ProviderPort >= 0) and Pin^.Present and (Pin^.Eld.Length > 0);
 end;
 
 { Under the codec's lock: an output on each pin with a monitor. }
@@ -289,15 +315,52 @@ begin
   end;
 end;
 
-{ The jack thread: a monitor came or went. }
-procedure HdmiJackChanged(Context: Pointer; Jack: LongInt);
+procedure PublishRunning(Codec: PHdmiCodec); forward;
+
+{ Under the codec's lock: each pin's port, monitor and ELD from the
+  display driver, and the pins' jacks set from them. }
+procedure RefreshPorts(Codec: PHdmiCodec);
+var
+  Index: LongInt;
+  PortIndex: LongInt;
+  Port: TDisplayAudioPort;
+  Pin: PHdmiPin;
+begin
+  for Index := 0 to Codec^.PinCount - 1 do
+  begin
+    Pin := @Codec^.Pins[Index];
+    Pin^.ProviderPort := -1;
+    Pin^.Present := False;
+    Pin^.Eld.Length := 0;
+    if Codec^.Running = nil then
+      Continue;
+    for PortIndex := 0 to DisplayAudioPortCount(Codec^.Running^.Provider) - 1 do
+      if ReadDisplayAudioPort(Codec^.Running^.Provider, PortIndex, Port) and (Port.CodecPort >= 0) and
+         (Port.CodecPort = Pin^.Port) then
+      begin
+        Pin^.ProviderPort := PortIndex;
+        Pin^.Present := Port.Present;
+        Pin^.PortIsDisplayPort := Port.IsDisplayPort;
+        Pin^.Eld := Port.Eld;
+      end;
+    SetJackPresence(Codec^.Jacks, Pin^.Jack, Pin^.Present, Pin^.Eld.Length > 0);
+  end;
+end;
+
+{ The jack thread, each second: the display driver asked whether a
+  monitor came or went. }
+procedure HdmiPolled(Context: Pointer);
 var
   Codec: PHdmiCodec;
 begin
   Codec := PHdmiCodec(Context);
   AcquireMutex(Codec^.Lock);
-  if Codec^.Running <> nil then
+  if (Codec^.Running <> nil) and PollDisplayAudio(Codec^.Running^.Provider) then
+  begin
+    RefreshPorts(Codec);
     UpdatePinOutputs(Codec);
+    PublishRunning(Codec);
+  end;
   ReleaseMutex(Codec^.Lock);
 end;
 
@@ -355,6 +418,7 @@ begin
           Pin^.IsDisplayPort := (Capabilities and PinIsDisplayPort) <> 0;
           Pin^.Port := HdmiPinPort(Codec^.Model, Codec^.Node^.SubFunction.DeviceId, Node, Codec^.PinCount);
           Pin^.Jack := -1;
+          Pin^.ProviderPort := -1;
           Inc(Codec^.PinCount);
         end;
     end;
@@ -433,6 +497,7 @@ function StartHdmiCodec(Node: PDeviceNode): TDeviceStartStatus;
 var
   Codec: PHdmiCodec;
   Bus: PHdAudioBus;
+  Index: LongInt;
 begin
   Bus := HdAudioBusOf(Node);
   if Bus = nil then
@@ -448,6 +513,15 @@ begin
   Codec^.Access := Bus^.Access;
   Codec^.Model := HdmiModelOf(Node^.SubFunction.VendorId, Node^.SubFunction.DeviceId);
   InitializeMutex(Codec^.Lock);
+  Codec^.Kind := HdmiCodecStandard;
+  if Codec^.Model = HdmiModelAmd then
+  begin
+    Codec^.Kind := HdmiCodecAmd;
+    Codec^.AmdRevision3 := (Node^.SubFunction.DeviceId = $AA01) and
+      IsAmdRevision3(CodecParameter(Codec^.Access, 0, ParameterRevisionId));
+  end
+  else if IntelVendorNode(Codec^.Model) <> 0 then
+    Codec^.Kind := HdmiCodecIntel;
   EnableIntelPins(Codec);
   FindDigitalWidgets(Codec);
   if (Codec^.PinCount = 0) or (Codec^.ConverterCount = 0) then
@@ -457,7 +531,13 @@ begin
     Exit(DeviceStartFailed);
   end;
   Node^.DriverContext := Codec;
-  StartJackWatch(Codec^.Jacks, Node, Codec^.Access, nil, @HdmiJackChanged, Codec);
+  if Codec^.Kind = HdmiCodecAmd then
+    for Index := 0 to Codec^.PinCount - 1 do
+      InitializeAmdHdmiPin(Codec^.Access, Codec^.Pins[Index].Node, Codec^.AmdRevision3);
+  { The display driver tells where the monitors are (the pins' sense is
+    read once). }
+  Codec^.Jacks.External := True;
+  StartJackWatch(Codec^.Jacks, Node, Codec^.Access, nil, nil, Codec, @HdmiPolled);
   MapPinJacks(Codec);
   SetNodeTextProperty(Node, 'hdmi.model', HdmiModelName(Codec^.Model));
   SetNodeIntegerProperty(Node, 'hdmi.pins', Codec^.PinCount);
@@ -505,10 +585,14 @@ begin
     if not ReadDisplayAudioPort(Audio^.Provider, Index, Port) then
       Continue;
     Name[0] := #0;
-    AppendText(@Name[0], SizeOf(Name), 'display.connector');
-    AppendDecimalText(@Name[0], SizeOf(Name), LongWord(Port.Connector));
+    AppendText(@Name[0], SizeOf(Name), 'display.port');
+    AppendDecimalText(@Name[0], SizeOf(Name), LongWord(Port.CodecPort));
     Text[0] := #0;
-    if not Port.Connected then
+    if Port.IsDisplayPort then
+      AppendText(@Text[0], SizeOf(Text), 'DisplayPort, ')
+    else
+      AppendText(@Text[0], SizeOf(Text), 'HDMI, ');
+    if not Port.Present then
       AppendText(@Text[0], SizeOf(Text), 'no monitor')
     else if Port.Eld.Length = 0 then
       AppendText(@Text[0], SizeOf(Text), 'a monitor without audio')
@@ -519,9 +603,11 @@ begin
       AppendText(@Text[0], SizeOf(Text), ', ');
       AppendDecimalText(@Text[0], SizeOf(Text), EldSadCount(Port.Eld));
       AppendText(@Text[0], SizeOf(Text), ' audio formats');
-      { The display driver's part: audio on at its port. }
-      if Assigned(Audio^.Provider^.EnableAudio) then
-        Audio^.Provider^.EnableAudio(Audio^.Provider^.Context, Index, @Port.Eld);
+    end;
+    if Port.Connector >= 0 then
+    begin
+      AppendText(@Text[0], SizeOf(Text), ', connector ');
+      AppendDecimalText(@Text[0], SizeOf(Text), LongWord(Port.Connector));
     end;
     SetNodeTextProperty(Audio^.Node, @Name[0], @Text[0]);
   end;
@@ -556,12 +642,21 @@ begin
   end;
 end;
 
+procedure PublishRunning(Codec: PHdmiCodec);
+begin
+  if Codec^.Running = nil then
+    Exit;
+  PublishDisplayPorts(Codec^.Running);
+  PublishPins(Codec^.Running);
+end;
+
 function StartDisplayAudio(Node: PDeviceNode): TDeviceStartStatus;
 var
   CodecNode: PDeviceNode;
   DisplayNode: PDeviceNode;
   Audio: PDisplayAudio;
   Provider: PDisplayAudioProvider;
+  Reason: PChar;
 begin
   CodecNode := GetCompositePart(Node, 'codec');
   DisplayNode := GetCompositePart(Node, 'display');
@@ -577,6 +672,12 @@ begin
     SetNodeReason(Node, 'the display driver does not offer its side of HDMI/DP audio (ELD, port audio)');
     Exit(DeviceStartFailed);
   end;
+  Reason := PowerUpDisplayAudio(Provider);
+  if Reason <> nil then
+  begin
+    SetNodeReason(Node, Reason);
+    Exit(DeviceStartFailed);
+  end;
   Audio := PDisplayAudio(AllocateZeroedKernelMemory(SizeOf(TDisplayAudio)));
   if Audio = nil then
     Exit(DeviceStartFailed);
@@ -584,12 +685,13 @@ begin
   Audio^.Codec := PHdmiCodec(CodecNode^.DriverContext);
   Audio^.Provider := Provider;
   Node^.DriverContext := Audio;
-  PublishDisplayPorts(Audio);
+  SetNodeIntegerProperty(Node, 'display.ports', DisplayAudioPortCount(Provider));
   AcquireMutex(Audio^.Codec^.Lock);
   Audio^.Codec^.Running := Audio;
+  RefreshPorts(Audio^.Codec);
   UpdatePinOutputs(Audio^.Codec);
+  PublishRunning(Audio^.Codec);
   ReleaseMutex(Audio^.Codec^.Lock);
-  PublishPins(Audio);
   Result := DeviceStartOk;
 end;
 
@@ -600,9 +702,10 @@ var
 begin
   Audio := PDisplayAudio(Node^.DriverContext);
   AcquireMutex(Audio^.Codec^.Lock);
-  Audio^.Codec^.Running := nil;
   for Index := 0 to Audio^.Codec^.PinCount - 1 do
     StopPinOutput(Audio^.Codec, @Audio^.Codec^.Pins[Index]);
+  Audio^.Codec^.Running := nil;
+  RefreshPorts(Audio^.Codec);
   ReleaseMutex(Audio^.Codec^.Lock);
   Result := True;
 end;
