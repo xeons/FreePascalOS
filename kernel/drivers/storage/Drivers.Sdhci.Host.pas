@@ -133,6 +133,12 @@ type
   the slot does not reset or has no usable clock. Host^.Registers,
   Quirks and Dma are filled in by the caller. }
 function InitializeHost(Host: PSdhciHost): Boolean;
+{ Its driver stops (docs/architecture/stop-and-start.md): the card's
+  power and clock off, no interrupt signalled, the controller reset.
+  FreeHostBuffers then (its interrupt disconnected) gives its DMA
+  buffers back. }
+procedure ShutDownHost(Host: PSdhciHost);
+procedure FreeHostBuffers(Host: PSdhciHost);
 { Turns bus power on at 3.3 V (3.0 V if that is all it has), signals at
   3.3 V, clocks the card for identification and enables the status bits
   (and their interrupt, if UsesInterrupts). }
@@ -414,6 +420,22 @@ begin
     Host^.UsesAdma := AllocateDmaBuffer(Host^.Dma, SdhciBounceBytes, DmaStreaming, Host^.Bounce) and
       AllocateDmaBuffer(Host^.Dma, AdmaTableBytes, DmaShared, Host^.AdmaTable);
   Result := True;
+end;
+
+procedure ShutDownHost(Host: PSdhciHost);
+begin
+  Write32(Host, SdhciInterruptSignalEnable, 0);
+  Write32(Host, SdhciInterruptStatusEnable, 0);
+  PowerDownCard(Host);
+  ResetLines(Host, ResetAll);
+  Write32(Host, SdhciInterruptStatus, $FFFFFFFF);
+end;
+
+procedure FreeHostBuffers(Host: PSdhciHost);
+begin
+  FreeDmaBuffer(Host^.Bounce);
+  FreeDmaBuffer(Host^.AdmaTable);
+  Host^.UsesAdma := False;
 end;
 
 function CardVoltageBits(Host: PSdhciHost): Byte;
