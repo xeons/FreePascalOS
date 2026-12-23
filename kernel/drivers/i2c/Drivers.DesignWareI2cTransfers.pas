@@ -75,6 +75,9 @@ type
       companion (Intel LPSS). }
     Device: PPlatformDevice;
     Registers: PByte;
+    { Mapped by the ACPI driver (an LPSS function's registers are its
+      own); 0 when not. }
+    RegistersLength: QWord;
     PhysicalStart: QWord;
     ClockKilohertz: LongWord;
     { The platform's line timing (0: the defaults): SDA hold, SDA and SCL

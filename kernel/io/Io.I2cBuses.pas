@@ -112,6 +112,11 @@ type
   the namespace places on it become device nodes below Bus^.Node
   (Io.I2cBusNodes). }
 procedure RegisterI2cBus(Bus: PI2cBus);
+{ From the controller driver's stop: the nodes of the devices on it are
+  removed (their drivers stopped first) and the bus taken off the list
+  (Linux's i2c_del_adapter); False, and it stays, while a driver has one
+  of its devices. No transfer runs on it after this returns. }
+function UnregisterI2cBus(Bus: PI2cBus): Boolean;
 { The bus registered for Device's I2cSerialBus Source, or nil. }
 function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;
 { Brings the bus up for Speed (once: later calls keep the first speed);
@@ -133,6 +138,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Io.DeviceNodes,
   Io.PlatformConnections,
   Io.I2cBusNodes;
 
@@ -149,6 +155,31 @@ begin
   Inc(BusCount);
   if Bus^.Node <> nil then
     CreateI2cDeviceNodes(Bus^.Device, Bus^.Node);
+end;
+
+function UnregisterI2cBus(Bus: PI2cBus): Boolean;
+var
+  Index: Integer;
+  Found: Integer;
+begin
+  if (Bus^.Node <> nil) and not RemoveI2cDeviceNodes(PDeviceNode(Bus^.Node)) then
+    Exit(False);
+  Found := -1;
+  for Index := 0 to BusCount - 1 do
+    if Buses[Index] = Bus then
+      Found := Index;
+  if Found >= 0 then
+  begin
+    for Index := Found to BusCount - 2 do
+      Buses[Index] := Buses[Index + 1];
+    Dec(BusCount);
+    Buses[BusCount] := nil;
+  end;
+  { A transfer begun before (a driver that never had a node) ends first. }
+  AcquireMutex(Bus^.Turn);
+  Bus^.IsPrepared := False;
+  ReleaseMutex(Bus^.Turn);
+  Result := True;
 end;
 
 function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;

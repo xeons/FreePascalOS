@@ -39,6 +39,12 @@
   The nodes are offered from inside the controller's start, so they
   start after it (their parent) has started, in the same round of the
   device manager.
+
+  When the controller's driver stops (docs/architecture/stop-and-start.md),
+  its bus is unregistered and the nodes are removed after their drivers
+  stopped (the stop plan stops what is below a node first), as Linux's
+  i2c_del_adapter unregisters its clients; the controller's next start
+  makes them again, new nodes for the same devices.
 }
 unit Io.I2cBusNodes;
 
@@ -54,6 +60,9 @@ uses
   Controller (its platform device: Bus.Device), below ControllerNode;
   returns how many it made. }
 function CreateI2cDeviceNodes(Controller: PPlatformDevice; ControllerNode: PDeviceNode): Integer;
+{ Removes the nodes of the devices below ControllerNode; False, and
+  none removed, while a driver has one of them. }
+function RemoveI2cDeviceNodes(ControllerNode: PDeviceNode): Boolean;
 
 implementation
 
@@ -149,6 +158,43 @@ begin
       Continue;
     OfferDeviceNode(Node);
     Inc(Result);
+  end;
+end;
+
+function IsDeviceOnBus(Node, ControllerNode: PDeviceNode): Boolean;
+begin
+  Result := (Node <> nil) and (Node^.Parent = ControllerNode) and (Node^.Bus = DeviceBusI2c) and
+    (Node^.State <> DeviceStateRemoved);
+end;
+
+function RemoveI2cDeviceNodes(ControllerNode: PDeviceNode): Boolean;
+var
+  Index: LongInt;
+  Node: PDeviceNode;
+  Device: PPlatformDevice;
+begin
+  Result := True;
+  if ControllerNode = nil then
+    Exit;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    if IsDeviceOnBus(Node, ControllerNode) and ((Node^.State = DeviceStateStarted) or
+       (Node^.State = DeviceStateStarting) or (Node^.State = DeviceStateStopping)) then
+      Exit(False);
+  end;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    if not IsDeviceOnBus(Node, ControllerNode) then
+      Continue;
+    Device := PPlatformDevice(Node^.BusDevice);
+    if Device <> nil then
+    begin
+      Device^.DeviceNode := nil;
+      Device^.DriverName := nil;
+    end;
+    RemoveDeviceNode(Node);
   end;
 end;
 

@@ -41,6 +41,14 @@
   platform's clock). Then the DesignWare setup proper: the firmware's
   SSCN/FMCN/FPCN counts if the companion has them, else computed.
 
+  Stopping (docs/architecture/stop-and-start.md; Linux's
+  intel_lpss_remove): the devices on the bus stop first, then the
+  DesignWare side is stopped (bus unregistered, its devices' nodes
+  removed, controller disabled, interrupt disconnected), the function
+  held in reset; the removal frees the records and unmaps BAR 0. The
+  companion's platform device stays (the namespace's); started again,
+  the function is probed as at boot.
+
   Behaviour after Linux's intel-lpss and intel-lpss-pci (read for how
   the hardware behaves, not translated).
 }
@@ -188,6 +196,19 @@ begin
   Result := Lpss^.InterruptKind <> LpssInterruptNone;
 end;
 
+function DisconnectLpssInterrupt(Context: Pointer; Device: PPlatformDevice; Index: Integer;
+  Handler: TInterruptHandler; HandlerContext: Pointer): Boolean;
+var
+  Lpss: PLpssI2c;
+begin
+  Lpss := PLpssI2c(Context);
+  Result := False;
+  if (Index <> 0) or (Lpss^.InterruptKind = LpssInterruptNone) then
+    Exit;
+  Result := DisconnectPciInterrupt(Lpss^.Pci, Handler, HandlerContext);
+  Lpss^.InterruptKind := LpssInterruptNone;
+end;
+
 { --- Setting the function up ------------------------------------------------------ }
 
 type
@@ -331,6 +352,7 @@ begin
   Result^.Resources.Interrupts[0].ActiveLow := True;
   Result^.Resources.Interrupts[0].Shared := True;
   Result^.InterruptConnect := @ConnectLpssInterrupt;
+  Result^.InterruptDisconnect := @DisconnectLpssInterrupt;
   Result^.InterruptController := Lpss;
   Result^.DriverName := 'intel-lpss-i2c';
 end;
@@ -415,6 +437,8 @@ begin
   if Device = nil then
   begin
     ReportFound(Lpss, nil, nil, PowerState, Capabilities);
+    UnmapDeviceMemory(Lpss^.Registers, Lpss^.BarLength);
+    FreeKernelMemory(Lpss);
     Exit;
   end;
   ReportFound(Lpss, Node, @Device^.Path[0], PowerState, Capabilities);
@@ -422,12 +446,48 @@ begin
   Timing.SdaHoldNanoseconds := Platform.SdaHoldNanoseconds;
   Timing.SdaFallNanoseconds := Platform.SdaFallNanoseconds;
   Timing.SclFallNanoseconds := Platform.SclFallNanoseconds;
-  Lpss^.Controller := RegisterDesignWareController(Device, PciNode, Lpss^.Registers, Bar.PhysicalAddress, Timing);
+  { Its platform hook set before the bus is registered: a device on it
+    may be started (and prepare it) from inside the registration. }
+  Lpss^.Controller := RegisterDesignWareController(Device, PciNode, Lpss^.Registers, Bar.PhysicalAddress, Timing,
+    @PrepareLpssFunction, Lpss);
   if Lpss^.Controller = nil then
+  begin
+    UnmapDeviceMemory(Lpss^.Registers, Lpss^.BarLength);
+    FreeKernelMemory(Lpss);
     Exit;
-  Lpss^.Controller^.PreparePlatform := @PrepareLpssFunction;
-  Lpss^.Controller^.PlatformContext := Lpss;
+  end;
+  if PciNode <> nil then
+    PciNode^.DriverContext := Lpss;
   Result := True;
+end;
+
+function StopLpssI2cDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Lpss: PLpssI2c;
+begin
+  Lpss := PLpssI2c(Node^.DriverContext);
+  if Lpss = nil then
+    Exit(True);
+  Result := StopDesignWareController(Lpss^.Controller);
+  if not Result then
+    Exit;
+  { Held in reset (the function and its DMA engine), as the next start's
+    prepare finds it. }
+  if ReadLpss(Lpss, LpssCapabilities) <> AllOnes then
+    WriteLpss(Lpss, LpssResets, 0);
+end;
+
+procedure RemoveLpssI2cDevice(Node: PDeviceNode);
+var
+  Lpss: PLpssI2c;
+begin
+  Lpss := PLpssI2c(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  if Lpss = nil then
+    Exit;
+  FreeDesignWareController(Lpss^.Controller);
+  UnmapDeviceMemory(Lpss^.Registers, Lpss^.BarLength);
+  FreeKernelMemory(Lpss);
 end;
 
 const
@@ -464,8 +524,8 @@ begin
   LpssMatches[Count] := EndOfMatches;
   RegisterPciDriver(LpssDescription, 'intel-lpss-i2c', @LpssMatches[0], DeviceServiceIoSystem, @StartLpssI2cDevice);
   { docs/architecture/stop-and-start.md }
-  LpssDescription.StopRefusal := 'its driver cannot stop yet: its bus stays registered for the I2C HID devices ' +
-    'on it, which cannot stop either';
+  LpssDescription.StopDevice := @StopLpssI2cDevice;
+  LpssDescription.RemoveDevice := @RemoveLpssI2cDevice;
 end;
 
 end.

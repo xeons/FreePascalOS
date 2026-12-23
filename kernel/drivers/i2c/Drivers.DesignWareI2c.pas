@@ -47,6 +47,16 @@
   register through RegisterDesignWareController with their platform's
   clock and line timing, and a prepare hook of their own that takes the
   function out of reset first.
+
+  Stopping (docs/architecture/stop-and-start.md; Linux's
+  i2c_dw_remove): the devices on the bus stop first (they are below the
+  controller's node), then the bus is unregistered (their nodes
+  removed: Io.I2cBuses.UnregisterI2cBus), the controller disabled with
+  its interrupts masked, its interrupt disconnected; the removal frees
+  the record and unmaps the registers. Started again, the bus is
+  registered as at boot and its devices get new nodes. The interrupt
+  is connected as the controller's node (the first device's thread
+  prepares the bus), so it is never counted as that device's.
 }
 unit Drivers.DesignWareI2c;
 
@@ -75,7 +85,13 @@ procedure RegisterDesignWareI2cDriver;
   described by Device (its ACPI node: the bus devices' I2cSerialBus
   names it), registered as a bus; nil if there is no memory for it. }
 function RegisterDesignWareController(Device: PPlatformDevice; Node: Pointer; Registers: PByte; PhysicalStart: QWord;
-  constref Timing: TDesignWarePlatformTiming): PDesignWareI2c;
+  constref Timing: TDesignWarePlatformTiming; PreparePlatform: TDesignWarePlatformPrepare;
+  PlatformContext: Pointer): PDesignWareI2c;
+{ A driver's stop: the bus unregistered (False: a device on it still
+  has its driver), the controller disabled, its interrupt disconnected. }
+function StopDesignWareController(Controller: PDesignWareI2c): Boolean;
+{ After the stop: the record freed (the registers are the caller's). }
+procedure FreeDesignWareController(Controller: PDesignWareI2c);
 
 implementation
 
@@ -83,6 +99,9 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Kernel.Interrupts,
+  Kernel.LedgerOwners,
+  Kernel.Mutex,
+  Memory.DeviceMapping,
   Kernel.Events,
   Kernel.DeferredCalls,
   Kernel.Arch.TrapFrame,
@@ -295,6 +314,7 @@ var
   HoldSource: THoldSource;
   Control: LongWord;
   SdaHold: LongWord;
+  PreviousOwner: TLedgerOwner;
 begin
   Result := False;
   Controller := PDesignWareI2c(Bus^.Context);
@@ -352,9 +372,17 @@ begin
   WriteDwRegister(Controller, DwReceiveThreshold, 0);
   WriteDwRegister(Controller, DwInterruptMask, 0);
   ReadDwRegister(Controller, DwClearInterrupts);
-  if Controller^.Device^.Resources.InterruptCount > 0 then
+  { Once (a resume prepares the bus again), as the controller's node. }
+  if (Controller^.Device^.Resources.InterruptCount > 0) and not Controller^.InterruptConnected then
+  begin
+    PreviousOwner := CurrentLedgerOwner;
+    if Bus^.Node <> nil then
+      PreviousOwner := EnterLedgerOwner(TLedgerOwner(PDeviceNode(Bus^.Node)^.Id));
     Controller^.InterruptConnected := ConnectPlatformInterrupt(Controller^.Device, 0, @HandleDwInterrupt,
       Controller);
+    if Bus^.Node <> nil then
+      LeaveLedgerOwner(PreviousOwner);
+  end;
   Controller^.InterruptsWork := Controller^.InterruptConnected;
   Controller^.Bus.Statistics.InterruptDriven := Controller^.InterruptsWork;
   Controller^.BusHertz := Speed;
@@ -371,7 +399,8 @@ begin
 end;
 
 function RegisterDesignWareController(Device: PPlatformDevice; Node: Pointer; Registers: PByte; PhysicalStart: QWord;
-  constref Timing: TDesignWarePlatformTiming): PDesignWareI2c;
+  constref Timing: TDesignWarePlatformTiming; PreparePlatform: TDesignWarePlatformPrepare;
+  PlatformContext: Pointer): PDesignWareI2c;
 var
   Controller: PDesignWareI2c;
 begin
@@ -386,6 +415,8 @@ begin
   Controller^.SdaHoldNanoseconds := Timing.SdaHoldNanoseconds;
   Controller^.SdaFallNanoseconds := Timing.SdaFallNanoseconds;
   Controller^.SclFallNanoseconds := Timing.SclFallNanoseconds;
+  Controller^.PreparePlatform := PreparePlatform;
+  Controller^.PlatformContext := PlatformContext;
   InitializeEvent(Controller^.Woken, EventKindNotification, False);
   InitializeDeferredCall(Controller^.WakeCall, @WakeTransfer, Controller);
   Controller^.Bus.Name := 'designware-i2c';
@@ -398,12 +429,35 @@ begin
   Result := Controller;
 end;
 
+function StopDesignWareController(Controller: PDesignWareI2c): Boolean;
+begin
+  Result := UnregisterI2cBus(@Controller^.Bus);
+  if not Result then
+    Exit;
+  AcquireMutex(Controller^.Bus.Turn);
+  WriteDwRegister(Controller, DwInterruptMask, 0);
+  DisableDwController(Controller);
+  ReadDwRegister(Controller, DwClearInterrupts);
+  ReleaseMutex(Controller^.Bus.Turn);
+  if Controller^.InterruptConnected then
+    DisconnectPlatformInterrupt(Controller^.Device, 0, @HandleDwInterrupt, Controller);
+  Controller^.InterruptConnected := False;
+  Controller^.InterruptsWork := False;
+  CancelDeferredCall(Controller^.WakeCall);
+end;
+
+procedure FreeDesignWareController(Controller: PDesignWareI2c);
+begin
+  FreeKernelMemory(Controller);
+end;
+
 function ProbeDesignWare(Device: PPlatformDevice): Boolean;
 var
   Registers: PByte;
   Start: QWord;
   Length: QWord;
   Timing: TDesignWarePlatformTiming;
+  Controller: PDesignWareI2c;
 begin
   Result := False;
   if not PlatformMemoryRange(Device, 0, Start, Length) or (Length < $100) then
@@ -413,8 +467,15 @@ begin
     Exit;
   FillMemory(@Timing, SizeOf(Timing), 0);
   Timing.ClockKilohertz := ClockOf(Device);
-  if RegisterDesignWareController(Device, Device^.DeviceNode, Registers, Start, Timing) = nil then
+  Controller := RegisterDesignWareController(Device, Device^.DeviceNode, Registers, Start, Timing, nil, nil);
+  if Controller = nil then
+  begin
+    UnmapDeviceMemory(Registers, Length);
     Exit;
+  end;
+  Controller^.RegistersLength := Length;
+  if Device^.DeviceNode <> nil then
+    PDeviceNode(Device^.DeviceNode)^.DriverContext := Controller;
   DebugBeginMessage;
   DebugWriteTag('i2c');
   DebugWrite('DesignWare controller ');
@@ -453,6 +514,28 @@ begin
   Result := DeviceStartOk;
 end;
 
+function StopDesignWareNode(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := (Node^.DriverContext = nil) or StopDesignWareController(PDesignWareI2c(Node^.DriverContext));
+end;
+
+procedure RemoveDesignWareNode(Node: PDeviceNode);
+var
+  Controller: PDesignWareI2c;
+  Device: PPlatformDevice;
+begin
+  Controller := PDesignWareI2c(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  Device := PlatformDeviceOfNode(Node);
+  if Device <> nil then
+    Device^.DriverName := nil;
+  if Controller = nil then
+    Exit;
+  if Controller^.Registers <> nil then
+    UnmapDeviceMemory(Controller^.Registers, Controller^.RegistersLength);
+  FreeDesignWareController(Controller);
+end;
+
 procedure RegisterDesignWareI2cDriver;
 begin
   Matches[0] := AcpiIdMatch(DeviceBusAcpi, 'AMDI0010', nil);
@@ -462,8 +545,8 @@ begin
   RegisterBusDriver(Description, DeviceBusAcpi, 'designware-i2c', @Matches[0], DeviceServiceIoSystem,
     @StartDesignWareNode);
   { docs/architecture/stop-and-start.md }
-  Description.StopRefusal := 'its driver cannot stop yet: its bus stays registered for the I2C HID devices on ' +
-    'it, which cannot stop either';
+  Description.StopDevice := @StopDesignWareNode;
+  Description.RemoveDevice := @RemoveDesignWareNode;
 end;
 
 end.
