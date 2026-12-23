@@ -59,6 +59,7 @@ uses
   Drivers.ChromeEcCells,
   Drivers.ChromeEcUsbPdCharger,
   Drivers.ChromeEcHwmon,
+  Drivers.ChromeEcTypec,
   Io.PowerSupplyProperties,
   Io.PowerSupplies,
   Drivers.FrameworkEc;
@@ -138,9 +139,15 @@ begin
         DetachChromeEcHwmon;
     EcCellUsbPdCharger:
       if Running then
-        AttachUsbPdChargers(Node)
+      begin
+        AttachUsbPdChargers(Node);
+        AttachChromeEcTypec(Node);
+      end
       else
+      begin
+        DetachChromeEcTypec;
         DetachUsbPdChargers;
+      end;
     EcCellChargeControl:
       if Running then
       begin

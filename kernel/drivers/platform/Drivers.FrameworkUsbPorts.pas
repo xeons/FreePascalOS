@@ -65,6 +65,7 @@ uses
   Drivers.FrameworkEc,
   Io.KeyboardBacklight,
   Drivers.ChromeEcUsbPdCharger,
+  Drivers.ChromeEcTypec,
   Debug.Output;
 
 const
@@ -141,9 +142,16 @@ var
   Info: TEcPdPowerInfo;
   Control: TEcPdControl;
   Mux: Byte;
+  HasInfo, HasControl, HasMux: Boolean;
 begin
   ZeroMemory(@Record_, SizeOf(Record_));
-  if HasPowerInfo and AskPowerInfo(Port, Info) then
+  ZeroMemory(@Info, SizeOf(Info));
+  ZeroMemory(@Control, SizeOf(Control));
+  Mux := 0;
+  HasInfo := HasPowerInfo and AskPowerInfo(Port, Info);
+  HasControl := False;
+  HasMux := False;
+  if HasInfo then
   begin
     { The cros-usbpd-charger cell's supply of the port. }
     UpdateUsbPdCharger(Port, Info);
@@ -164,7 +172,8 @@ begin
       Record_.MaximumPowerMilliwatts := Info.MaximumPower div 1000;
     end;
   end;
-  if AskControl(Port, Control) then
+  HasControl := AskControl(Port, Control);
+  if HasControl then
   begin
     if (Control.Enabled and PdControlConnected) <> 0 then
       Record_.Flags := Record_.Flags or UsbCPortConnected;
@@ -174,7 +183,8 @@ begin
       Record_.Flags := Record_.Flags or UsbCPortDataHost;
     CopyText(@Record_.StateName[0], @Control.StateName[0], AbiPlatformNameCapacity);
   end;
-  if AskMux(Port, Mux) then
+  HasMux := AskMux(Port, Mux);
+  if HasMux then
   begin
     if (Mux and PdMuxUsbEnabled) <> 0 then
       Record_.Flags := Record_.Flags or UsbCPortUsb;
@@ -185,6 +195,8 @@ begin
     if (Mux and PdMuxThunderboltEnabled) <> 0 then
       Record_.Flags := Record_.Flags or UsbCPortThunderbolt;
   end;
+  { The Type-C connector class's port, partner, cable and modes. }
+  UpdateChromeEcTypec(Port, HasInfo, Info, HasControl, Control, HasMux, Mux);
 end;
 
 procedure WritePort(Port: LongWord; constref Record_: TAbiUsbCPort);
