@@ -1752,12 +1752,13 @@ hdmi-audio-test: $(HDMI_AUDIO_TEST)
 # from EDID (tools/HdAudioTest).
 HDA_CODEC_TEST := build/tools/HdAudioTest
 
-$(HDA_CODEC_TEST): tools/HdAudioTest/HdAudioTest.pas $(wildcard kernel/drivers/sound/Drivers.HdAudio.*.pas) \
+$(HDA_CODEC_TEST): $(wildcard tools/HdAudioTest/*.pas) $(wildcard kernel/drivers/sound/Drivers.HdAudio.*.pas) \
 		kernel/drivers/graphics/Graphics.Eld.pas kernel/io/Io.SubFunctionMatching.pas kernel/io/Io.DeviceMatching.pas \
 		shared/Abi.Devices.inc
 	@mkdir -p build/tools/hda-codec-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/sound -Fukernel/drivers/graphics -Fukernel/io -Fushared \
-		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -FEbuild/tools -FUbuild/tools/hda-codec-units $<
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Futools/HdAudioTest -FEbuild/tools -FUbuild/tools/hda-codec-units \
+		tools/HdAudioTest/HdAudioTest.pas
 
 hda-codec-test: $(HDA_CODEC_TEST)
 	$(HDA_CODEC_TEST)

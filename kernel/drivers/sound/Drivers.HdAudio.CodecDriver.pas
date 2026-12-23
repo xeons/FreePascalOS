@@ -30,10 +30,16 @@
   output, one with an input path an audio input, each on a stream of
   the controller (Drivers.HdAudio.Bus). Both carry 16-bit stereo at
   48 kHz; the output's volume and the input's gain are their
-  converters' amplifiers. The codec's jacks are properties of its node
-  (jack.headphone = "plugged in"): read when it starts and, when a jack
-  can detect presence, every second by the codec's thread (Linux's jack
-  polling), a change posted as a property event.
+  converters' amplifiers. The output plays on every analog output pin
+  (speakers, headphones, line outs: Drivers.HdAudio.Automute), the
+  input records from the microphone Drivers.HdAudio.InputChoice picks.
+  The codec's jacks are properties of its node (jack.headphone =
+  "plugged in"): read when it starts and, when a jack can detect
+  presence, every second by the codec's thread (Linux's jack polling),
+  a change posted as a property event. A change of the jacks runs, on
+  that thread, what Linux's jack callbacks do: the input's microphone,
+  a Realtek combo jack's headset mode (Drivers.HdAudio.HeadsetMode,
+  when the machine's fix-up has it) and the automute of the speakers.
 
   The output and input belong to the codec's node: stopping the codec
   (or its controller, which stops the codec first) unregisters the
@@ -64,7 +70,13 @@ uses
   Drivers.HdAudio.Jacks,
   Drivers.HdAudio.JackWatch,
   Drivers.HdAudio.Fixups,
+  Drivers.HdAudio.Automute,
+  Drivers.HdAudio.InputChoice,
+  Drivers.HdAudio.HeadsetMode,
   Drivers.HdAudio.Bus,
+  Kernel.Mutex,
+  Kernel.Scheduler,
+  Io.TextBuffers,
   Debug.Output,
   Io.DeviceMatching,
   Io.DeviceNodes,
@@ -94,6 +106,14 @@ type
     HasPlayback: Boolean;
     HasCapture: Boolean;
     Jacks: TJackWatch;
+    { Guards the pins' state below and the amplifiers. }
+    Lock: TMutex;
+    Outputs: TCodecOutputs;
+    Choice: TInputChoice;
+    InputPin: LongWord;
+    CaptureGainPercent: LongWord;
+    HasHeadset: Boolean;
+    Headset: TRealtekHeadset;
   end;
 
 function OverridesOf(Codec: PCodecDriver): PPinOverrides;
@@ -155,21 +175,30 @@ end;
 
 procedure SetPlaybackVolume(Context: Pointer; Percent: LongWord);
 var
-  Direction: PCodecDirection;
+  Codec: PCodecDriver;
 begin
-  Direction := PCodecDirection(Context);
-  CodecShortVerb(Direction^.Codec^.Access, Direction^.Path.Converter, VerbSetAmplifier,
-    AmplifierOutput or AmplifierBothSides or PlaybackGain(Direction^.Path, Percent));
+  Codec := PCodecDirection(Context)^.Codec;
+  AcquireMutex(Codec^.Lock);
+  SetOutputsAmplifier(Codec^.Access, Codec^.Outputs, PlaybackGain(Codec^.Playback.Path, Percent));
+  ReleaseMutex(Codec^.Lock);
+end;
+
+procedure ApplyCaptureGain(Codec: PCodecDriver);
+begin
+  CodecShortVerb(Codec^.Access, Codec^.Capture.Path.Converter, VerbSetAmplifier,
+    AmplifierInput or AmplifierBothSides or (Codec^.Capture.Path.ConnectionIndex shl 8) or
+    InputGain(Codec^.Capture.Path, Codec^.CaptureGainPercent));
 end;
 
 procedure SetCaptureGain(Context: Pointer; Percent: LongWord);
 var
-  Direction: PCodecDirection;
+  Codec: PCodecDriver;
 begin
-  Direction := PCodecDirection(Context);
-  CodecShortVerb(Direction^.Codec^.Access, Direction^.Path.Converter, VerbSetAmplifier,
-    AmplifierInput or AmplifierBothSides or (Direction^.Path.ConnectionIndex shl 8) or
-    InputGain(Direction^.Path, Percent));
+  Codec := PCodecDirection(Context)^.Codec;
+  AcquireMutex(Codec^.Lock);
+  Codec^.CaptureGainPercent := Percent;
+  ApplyCaptureGain(Codec);
+  ReleaseMutex(Codec^.Lock);
 end;
 
 { The controller's deferred call: periods of the stream are done. }
@@ -205,8 +234,10 @@ begin
   Direction := @Codec^.Playback;
   Direction^.Codec := Codec;
   Direction^.IsInput := False;
-  if not FindOutputPath(Codec^.Access, 0, OverridesOf(Codec), Direction^.Path) or
-     ((Direction^.Path.SupportedRates and RateBit48000) = 0) then
+  if not FindCodecOutputs(Codec^.Access, 0, OverridesOf(Codec), Codec^.Outputs) then
+    Exit;
+  Direction^.Path := Codec^.Outputs.Items[0].Path;
+  if (Direction^.Path.SupportedRates and RateBit48000) = 0 then
     Exit;
   Routines.Start := @StartDirection;
   Routines.Stop := @StopDirection;
@@ -225,7 +256,7 @@ begin
     Direction^.Output := nil;
     Exit;
   end;
-  SetConverterStream(Codec^.Access, Direction^.Path, Codec^.Bus^.StreamTag(Direction^.Stream));
+  SetOutputsStream(Codec^.Access, Codec^.Outputs, Codec^.Bus^.StreamTag(Direction^.Stream));
   Result := True;
 end;
 
@@ -257,7 +288,144 @@ begin
     Exit;
   end;
   SetConverterStream(Codec^.Access, Direction^.Path, Codec^.Bus^.StreamTag(Direction^.Stream));
+  Codec^.InputPin := Direction^.Path.Pin;
+  Codec^.CaptureGainPercent := 100;
   Result := True;
+end;
+
+{ --- The jacks' consequences ---------------------------------------------------- }
+
+procedure CodecDelay(Milliseconds: LongWord);
+begin
+  SleepMilliseconds(Milliseconds);
+end;
+
+{ The input records from Pin now: its path set up (the old converter
+  let go of the stream when the new one is another), the gain kept. }
+procedure SwitchInput(Codec: PCodecDriver; Pin: LongWord);
+var
+  Path: TCodecPath;
+  Tag: LongWord;
+begin
+  Tag := Codec^.Bus^.StreamTag(Codec^.Capture.Stream);
+  if not FindInputPathTo(Codec^.Access, Pin, Tag, OverridesOf(Codec), Path) then
+    Exit;
+  if Path.Converter <> Codec^.Capture.Path.Converter then
+    CodecVerb(Codec^.Access, Codec^.Capture.Path.Converter, VerbSetStream, 0);
+  SetConverterStream(Codec^.Access, Path, Tag);
+  Codec^.Capture.Path := Path;
+  Codec^.InputPin := Pin;
+  ApplyCaptureGain(Codec);
+end;
+
+function JackPresent(Codec: PCodecDriver; Pin: LongWord): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Codec^.Jacks.Jacks.Count - 1 do
+    if Codec^.Jacks.Jacks.Items[Index].Pin = Pin then
+      Exit(Codec^.Jacks.Jacks.Items[Index].Detectable and
+        (Codec^.Jacks.Jacks.Items[Index].Presence = JackPresent));
+  Result := False;
+end;
+
+procedure PublishPins(Codec: PCodecDriver);
+var
+  Text: array[0..63] of Char;
+  Index: LongInt;
+begin
+  if Codec^.HasPlayback and (Codec^.Outputs.AutomuteSpeaker or Codec^.Outputs.AutomuteLineOut) then
+  begin
+    Text[0] := #0;
+    for Index := 0 to Codec^.Outputs.Count - 1 do
+      if Codec^.Outputs.Items[Index].Muted then
+      begin
+        if Text[0] <> #0 then
+          AppendText(@Text[0], SizeOf(Text), ', ');
+        AppendText(@Text[0], SizeOf(Text), OutputRoleName(Codec^.Outputs.Items[Index].Role));
+      end;
+    if Text[0] = #0 then
+      AppendText(@Text[0], SizeOf(Text), 'nothing muted')
+    else
+      AppendText(@Text[0], SizeOf(Text), ' muted');
+    SetNodeTextProperty(Codec^.Node, 'automute', @Text[0]);
+  end;
+  if Codec^.HasCapture then
+  begin
+    Text[0] := #0;
+    if Codec^.InputPin = Codec^.Choice.Internal then
+      AppendText(@Text[0], SizeOf(Text), 'built-in microphone, pin ')
+    else if Codec^.Choice.FollowsHeadphone and (Codec^.InputPin = Codec^.Choice.External) then
+      AppendText(@Text[0], SizeOf(Text), 'headset microphone, pin ')
+    else
+      AppendText(@Text[0], SizeOf(Text), 'microphone, pin ');
+    AppendHexText(@Text[0], SizeOf(Text), Codec^.InputPin, 2);
+    SetNodeTextProperty(Codec^.Node, 'input', @Text[0]);
+  end;
+  if Codec^.HasHeadset then
+  begin
+    Text[0] := #0;
+    AppendText(@Text[0], SizeOf(Text), HeadsetModeName(Codec^.Headset.Mode));
+    if Codec^.Headset.Mode = HeadsetModeHeadset then
+    begin
+      AppendText(@Text[0], SizeOf(Text), ' (');
+      AppendText(@Text[0], SizeOf(Text), HeadsetPlugName(Codec^.Headset.Plug));
+      AppendText(@Text[0], SizeOf(Text), ')');
+    end;
+    SetNodeTextProperty(Codec^.Node, 'headset', @Text[0]);
+  end;
+end;
+
+{ What Linux's jack callbacks do, in its order: the microphone
+  (auto-mic or the capture source), the headset mode, the automute. }
+procedure FollowJacks(Codec: PCodecDriver);
+var
+  Wanted: LongWord;
+begin
+  AcquireMutex(Codec^.Lock);
+  if Codec^.HasPlayback then
+    ReadOutputJacks(Codec^.Outputs, Codec^.Jacks.Jacks);
+  if Codec^.HasCapture then
+  begin
+    Wanted := WantedInputPin(Codec^.Choice, JackPresent(Codec, Codec^.Choice.External),
+      Codec^.Outputs.HeadphonePresent);
+    if (Wanted <> 0) and (Wanted <> Codec^.InputPin) then
+      SwitchInput(Codec, Wanted);
+  end;
+  if Codec^.HasHeadset then
+    UpdateRealtekHeadset(Codec^.Access, Codec^.Headset, JackPresent(Codec, Codec^.Headset.HeadphonePin),
+      Codec^.InputPin = Codec^.Headset.MicrophonePin);
+  if Codec^.HasPlayback then
+    UpdateAutomute(Codec^.Access, Codec^.Outputs);
+  ReleaseMutex(Codec^.Lock);
+  PublishPins(Codec);
+end;
+
+procedure CodecJackChanged(Context: Pointer; Jack: LongInt);
+begin
+  FollowJacks(PCodecDriver(Context));
+end;
+
+{ The headset mode, when the fix-up has it and the codec is one whose
+  steps are known: on the first headphone pin and the headset
+  microphone. }
+procedure SetUpHeadset(Codec: PCodecDriver);
+var
+  Index: LongInt;
+  HeadphonePin: LongWord;
+begin
+  Codec^.HasHeadset := False;
+  if not Codec^.HasFixup or not Codec^.Fixup.HeadsetMode or
+     not HasRealtekHeadsetMode(Codec^.Node^.SubFunction.DeviceId) or not Codec^.Choice.FollowsHeadphone then
+    Exit;
+  HeadphonePin := 0;
+  for Index := 0 to Codec^.Outputs.Count - 1 do
+    if (HeadphonePin = 0) and (Codec^.Outputs.Items[Index].Role = OutputHeadphone) then
+      HeadphonePin := Codec^.Outputs.Items[Index].Path.Pin;
+  if HeadphonePin = 0 then
+    Exit;
+  SetUpRealtekHeadset(Codec^.Headset, HeadphonePin, Codec^.Choice.External, @CodecDelay);
+  Codec^.HasHeadset := True;
 end;
 
 { --- Starting, waking, stopping ------------------------------------------------- }
@@ -284,11 +452,21 @@ begin
       DebugWrite(' mB, 0 dB at ');
       DebugWriteDecimal(AmplifierZeroStep);
     end;
+  if Codec^.HasPlayback and (Codec^.Outputs.Count > 1) then
+  begin
+    DebugWrite(', ');
+    DebugWriteDecimal(Codec^.Outputs.Count);
+    DebugWrite(' output pins');
+    if Codec^.Outputs.AutomuteSpeaker then
+      DebugWrite(' (speaker automute)');
+  end;
   if Codec^.HasCapture then
   begin
     DebugWrite(', input from pin ');
     DebugWriteDecimal(Codec^.Capture.Path.Pin);
   end;
+  if Codec^.HasHeadset then
+    DebugWrite(', headset mode');
   DebugWrite(', ');
   DebugWriteDecimal(Codec^.Jacks.Jacks.Count);
   DebugWrite(' jacks (');
@@ -310,12 +488,18 @@ var
   Codec: PCodecDriver;
 begin
   Codec := PCodecDriver(Context);
+  AcquireMutex(Codec^.Lock);
   if Codec^.HasFixup then
     ApplyCodecFixup(Codec^.Access, Codec^.Fixup);
-  if Codec^.HasPlayback and FindOutputPath(Codec^.Access, 0, OverridesOf(Codec), Codec^.Playback.Path) then
-    SetConverterStream(Codec^.Access, Codec^.Playback.Path, Codec^.Bus^.StreamTag(Codec^.Playback.Stream));
-  if Codec^.HasCapture and FindInputPath(Codec^.Access, 0, OverridesOf(Codec), Codec^.Capture.Path) then
+  if Codec^.HasPlayback and FindCodecOutputs(Codec^.Access, 0, OverridesOf(Codec), Codec^.Outputs) then
+    SetOutputsStream(Codec^.Access, Codec^.Outputs, Codec^.Bus^.StreamTag(Codec^.Playback.Stream));
+  if Codec^.HasCapture and FindInputPathTo(Codec^.Access, Codec^.InputPin, 0, OverridesOf(Codec),
+     Codec^.Capture.Path) then
     SetConverterStream(Codec^.Access, Codec^.Capture.Path, Codec^.Bus^.StreamTag(Codec^.Capture.Stream));
+  if Codec^.HasHeadset then
+    ForgetRealtekHeadset(Codec^.Headset);
+  ReleaseMutex(Codec^.Lock);
+  FollowJacks(Codec);
 end;
 
 procedure QuietCodec(Codec: PCodecDriver);
@@ -351,6 +535,7 @@ begin
   Codec^.Node := Node;
   Codec^.Bus := Bus;
   Codec^.Access := Bus^.Access;
+  InitializeMutex(Codec^.Lock);
   Codec^.HasFixup := FindCodecFixup(Node^.SubFunction, Codec^.Fixup);
   if Codec^.HasFixup then
   begin
@@ -367,7 +552,10 @@ begin
     Exit(DeviceStartFailed);
   end;
   Node^.DriverContext := Codec;
-  StartJackWatch(Codec^.Jacks, Node, Codec^.Access, OverridesOf(Codec), nil, nil);
+  FindInputChoice(Codec^.Access, OverridesOf(Codec), Codec^.HasFixup and Codec^.Fixup.HeadsetMode, Codec^.Choice);
+  SetUpHeadset(Codec);
+  StartJackWatch(Codec^.Jacks, Node, Codec^.Access, OverridesOf(Codec), @CodecJackChanged, Codec);
+  FollowJacks(Codec);
   RegisterPowerHandler('HD Audio codec', PowerStageDevices, nil, @ResumeCodec, Codec);
   DescribeCodec(Codec);
   Result := DeviceStartOk;

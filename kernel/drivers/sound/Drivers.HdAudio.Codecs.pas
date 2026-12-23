@@ -82,6 +82,16 @@ function FindOutputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Ove
   out Path: TCodecPath): Boolean;
 function FindInputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Overrides: PPinOverrides;
   out Path: TCodecPath): Boolean;
+{ The same for one pin: an output path from Pin (to a converter other
+  than Avoid when the pin reaches one, Avoid itself otherwise; 0 avoids
+  none), an input path to Pin. }
+function FindOutputPathFrom(constref Access: THdAudioCodecAccess; Pin, Avoid, Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
+function FindInputPathTo(constref Access: THdAudioCodecAccess; Pin, Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
+{ The pin control an output pin is driven with: out, and the headphone
+  amplifier on a headphone jack that has one. }
+function OutputPinControl(constref Access: THdAudioCodecAccess; Pin: LongWord; Overrides: PPinOverrides): LongWord;
 { The converter's format and stream tag again (after a stream changed
   or the codec was reset). }
 procedure SetConverterStream(constref Access: THdAudioCodecAccess; constref Path: TCodecPath; Tag: LongWord);
@@ -117,9 +127,11 @@ end;
 { The connection of From that is a widget of type Wanted (and, for a
   pin, one that can take the path's direction and has something
   attached: an input converter's list often starts with pins its board
-  left unconnected), its index in From's list returned too; 0 if none. }
+  left unconnected), its index in From's list returned too; 0 if none.
+  Only (when not 0) is the one wanted, Skip (when not 0) one passed
+  over. }
 function ConnectedWidget(constref Access: THdAudioCodecAccess; From, Wanted: LongWord; Kind: TPathKind;
-  Overrides: PPinOverrides; out Index: LongWord): LongWord;
+  Overrides: PPinOverrides; Only, Skip: LongWord; out Index: LongWord): LongWord;
 var
   Position: LongWord;
   Candidate: LongWord;
@@ -134,7 +146,8 @@ begin
   while Position < ConnectionCount(Access, From) do
   begin
     Candidate := Connection(Access, From, Position);
-    if (Candidate <> 0) and (WidgetType(Access, Candidate) = Wanted) and
+    if (Candidate <> 0) and ((Only = 0) or (Candidate = Only)) and (Candidate <> Skip) and
+       (WidgetType(Access, Candidate) = Wanted) and
        ((Wanted <> WidgetTypePin) or (((PinCapabilities(Access, Candidate) and PinWanted) <> 0) and
        PinIsConnected(Access, Candidate, Overrides))) then
     begin
@@ -152,7 +165,7 @@ end;
   selector (Middle, with the index of the end in its list). Index is
   the position in Node's list of what comes next. }
 function FollowPath(constref Access: THdAudioCodecAccess; Node: LongWord; Kind: TPathKind; Overrides: PPinOverrides;
-  out Index, Middle, Inner: LongWord): LongWord;
+  Only, Skip: LongWord; out Index, Middle, Inner: LongWord): LongWord;
 var
   EndType: LongWord;
   Position: LongWord;
@@ -163,7 +176,7 @@ begin
     EndType := WidgetTypePin;
   Middle := 0;
   Inner := 0;
-  Result := ConnectedWidget(Access, Node, EndType, Kind, Overrides, Index);
+  Result := ConnectedWidget(Access, Node, EndType, Kind, Overrides, Only, Skip, Index);
   if Result <> 0 then
     Exit;
   Position := 0;
@@ -172,7 +185,7 @@ begin
     Middle := Connection(Access, Node, Position);
     if (Middle <> 0) and (WidgetType(Access, Middle) in [WidgetTypeMixer, WidgetTypeSelector]) then
     begin
-      Result := ConnectedWidget(Access, Middle, EndType, Kind, Overrides, Inner);
+      Result := ConnectedWidget(Access, Middle, EndType, Kind, Overrides, Only, Skip, Inner);
       if Result <> 0 then
       begin
         Index := Position;
@@ -200,6 +213,15 @@ begin
   Path.AmplifierStepMillibels := (((Capabilities shr 16) and $7F) + 1) * 25;
 end;
 
+function OutputPinControl(constref Access: THdAudioCodecAccess; Pin: LongWord; Overrides: PPinOverrides): LongWord;
+begin
+  Result := PinControlOutput;
+  { Linux sets HP_EN on headphone pins that can drive them. }
+  if (((EffectivePinConfiguration(Access, Pin, Overrides) shr 20) and $F) = 2) and
+     ((PinCapabilities(Access, Pin) and PinCanDriveHeadphones) <> 0) then
+    Result := Result or PinControlHeadphone;
+end;
+
 procedure SetConverterStream(constref Access: THdAudioCodecAccess; constref Path: TCodecPath; Tag: LongWord);
 begin
   CodecVerb(Access, Path.Converter, VerbSetStream, Tag shl 4);
@@ -212,20 +234,13 @@ procedure EnablePath(constref Access: THdAudioCodecAccess; Group: LongWord; Kind
   Overrides: PPinOverrides; Index, Inner: LongWord; var Path: TCodecPath);
 var
   Capabilities: LongWord;
-  Control: LongWord;
 begin
   PowerUp(Access, Path.Pin);
   PowerUp(Access, Path.Converter);
   if Kind = PathOutput then
   begin
     CodecVerb(Access, Path.Pin, VerbSetConnectionSelect, Index);
-    Control := PinControlOutput;
-    { A headphone jack gets the headphone amplifier (Linux sets HP_EN on
-      headphone pins that can drive them). }
-    if (((EffectivePinConfiguration(Access, Path.Pin, Overrides) shr 20) and $F) = 2) and
-       ((PinCapabilities(Access, Path.Pin) and PinCanDriveHeadphones) <> 0) then
-      Control := Control or PinControlHeadphone;
-    CodecVerb(Access, Path.Pin, VerbSetPinControl, Control);
+    CodecVerb(Access, Path.Pin, VerbSetPinControl, OutputPinControl(Access, Path.Pin, Overrides));
     CodecVerb(Access, Path.Pin, VerbSetExternalAmplifier, 2);
     CodecShortVerb(Access, Path.Pin, VerbSetAmplifier, AmplifierOutput or AmplifierBothSides or MaximumGain);
     Capabilities := CodecParameter(Access, Path.Converter, ParameterOutputAmplifier);
@@ -257,9 +272,10 @@ begin
     Path.SupportedRates := CodecParameter(Access, Group, ParameterPcmRates);
 end;
 
-{ Looks in the audio function group Group for a path of Kind. }
+{ Looks in the audio function group Group for a path of Kind: any, or
+  (Pin not 0) the one of that pin, its converter not Skip (0: any). }
 function SetUpPath(constref Access: THdAudioCodecAccess; Group: LongWord; Kind: TPathKind; Tag: LongWord;
-  Overrides: PPinOverrides; out Path: TCodecPath): Boolean;
+  Overrides: PPinOverrides; Pin, Skip: LongWord; out Path: TCodecPath): Boolean;
 var
   Nodes: LongWord;
   Node: LongWord;
@@ -282,11 +298,11 @@ begin
     begin
       { From an output pin back to a converter; digital pins (HDMI,
         S/PDIF) are the digital codec drivers'. }
-      if (WidgetType(Access, Node) <> WidgetTypePin) or
+      if ((Pin <> 0) and (Node <> Pin)) or (WidgetType(Access, Node) <> WidgetTypePin) or
          ((WidgetCapabilities(Access, Node) and WidgetIsDigital) <> 0) or
          ((PinCapabilities(Access, Node) and PinCanOutput) = 0) or not PinIsConnected(Access, Node, Overrides) then
         Continue;
-      Found := FollowPath(Access, Node, Kind, Overrides, Index, Middle, Inner);
+      Found := FollowPath(Access, Node, Kind, Overrides, 0, Skip, Index, Middle, Inner);
       if Found = 0 then
         Continue;
       Path.Pin := Node;
@@ -297,7 +313,7 @@ begin
       { From an input converter back to a pin. }
       if WidgetType(Access, Node) <> WidgetTypeInput then
         Continue;
-      Found := FollowPath(Access, Node, Kind, Overrides, Index, Middle, Inner);
+      Found := FollowPath(Access, Node, Kind, Overrides, Pin, 0, Index, Middle, Inner);
       if (Found = 0) or not PinIsConnected(Access, Found, Overrides) then
         Continue;
       Path.Converter := Node;
@@ -310,25 +326,38 @@ begin
 end;
 
 function FindPath(constref Access: THdAudioCodecAccess; Kind: TPathKind; Tag: LongWord; Overrides: PPinOverrides;
-  out Path: TCodecPath): Boolean;
+  Pin, Skip: LongWord; out Path: TCodecPath): Boolean;
 var
   Group: LongWord;
 begin
   ZeroMemory(@Path, SizeOf(Path));
   Group := AudioFunctionGroup(Access);
-  Result := (Group <> 0) and SetUpPath(Access, Group, Kind, Tag, Overrides, Path);
+  Result := (Group <> 0) and SetUpPath(Access, Group, Kind, Tag, Overrides, Pin, Skip, Path);
 end;
 
 function FindOutputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Overrides: PPinOverrides;
   out Path: TCodecPath): Boolean;
 begin
-  Result := FindPath(Access, PathOutput, Tag, Overrides, Path);
+  Result := FindPath(Access, PathOutput, Tag, Overrides, 0, 0, Path);
 end;
 
 function FindInputPath(constref Access: THdAudioCodecAccess; Tag: LongWord; Overrides: PPinOverrides;
   out Path: TCodecPath): Boolean;
 begin
-  Result := FindPath(Access, PathInput, Tag, Overrides, Path);
+  Result := FindPath(Access, PathInput, Tag, Overrides, 0, 0, Path);
+end;
+
+function FindOutputPathFrom(constref Access: THdAudioCodecAccess; Pin, Avoid, Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
+begin
+  Result := ((Avoid <> 0) and FindPath(Access, PathOutput, Tag, Overrides, Pin, Avoid, Path)) or
+    FindPath(Access, PathOutput, Tag, Overrides, Pin, 0, Path);
+end;
+
+function FindInputPathTo(constref Access: THdAudioCodecAccess; Pin, Tag: LongWord; Overrides: PPinOverrides;
+  out Path: TCodecPath): Boolean;
+begin
+  Result := FindPath(Access, PathInput, Tag, Overrides, Pin, 0, Path);
 end;
 
 end.

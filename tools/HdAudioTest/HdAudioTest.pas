@@ -23,8 +23,10 @@
   the drivers send) and an ALC1220 as on an MSI board. Checked: the
   codec's identity and name, Linux's fix-ups (the Framework microphone
   pin, the MSI coefficient), the output and input path search, jacks
-  and their presence; the HDMI codecs' models and Intel's pin to port
-  maps; ELD from a monitor's EDID (Graphics.Eld).
+  and their presence, the speakers' automute, the microphone chosen and
+  the combo jack's headset mode (JackPolicyChecks); the HDMI codecs'
+  models and Intel's pin to port maps; ELD from a monitor's EDID
+  (Graphics.Eld). The codec model is HdAudioModel.
 }
 program HdAudioTest;
 
@@ -40,189 +42,9 @@ uses
   Drivers.HdAudio.CodecIds,
   Drivers.HdAudio.Fixups,
   Drivers.HdAudio.HdmiPorts,
-  Graphics.Eld;
-
-var
-  Checks: Integer = 0;
-  Failures: Integer = 0;
-
-procedure Check(Condition: Boolean; const What: string);
-begin
-  Inc(Checks);
-  if not Condition then
-  begin
-    Inc(Failures);
-    WriteLn('HD AUDIO TEST: failed: ', What);
-  end;
-end;
-
-{ --- The modelled codec --------------------------------------------------------------- }
-
-const
-  FunctionGroupNode = 1;
-  FirstWidget = 2;
-  LastWidget = $21;
-
-type
-  TModelWidget = record
-    Capabilities: LongWord;
-    PinCapabilities: LongWord;
-    Configuration: LongWord;
-    Connections: array[0..3] of Byte;
-    ConnectionCount: LongWord;
-    Sense: LongWord;
-    { What the driver set. }
-    PinControl: LongWord;
-    Stream: LongWord;
-    Format: LongWord;
-    Selected: LongWord;
-  end;
-
-  TModelCodec = record
-    VendorId: LongWord;
-    Subsystem: LongWord;
-    Widgets: array[0..LastWidget] of TModelWidget;
-    Coefficients: array[0..15] of Word;
-    CoefficientIndex: LongWord;
-    GpioData: LongWord;
-    Commands: Integer;
-  end;
-
-var
-  Model: TModelCodec;
-
-function WidgetCapability(WidgetType: LongWord; Digital: Boolean): LongWord;
-begin
-  Result := WidgetType shl 20;
-  if Digital then
-    Result := Result or WidgetIsDigital;
-end;
-
-procedure SetWidget(Node, WidgetType, PinCaps, Configuration: LongWord; const Connections: array of Byte);
-var
-  Index: Integer;
-begin
-  FillChar(Model.Widgets[Node], SizeOf(TModelWidget), 0);
-  Model.Widgets[Node].Capabilities := WidgetCapability(WidgetType, False);
-  Model.Widgets[Node].PinCapabilities := PinCaps;
-  Model.Widgets[Node].Configuration := Configuration;
-  for Index := 0 to High(Connections) do
-    Model.Widgets[Node].Connections[Index] := Connections[Index];
-  Model.Widgets[Node].ConnectionCount := Length(Connections);
-end;
-
-function Parameter(Node, Which: LongWord): LongWord;
-begin
-  Result := 0;
-  if Node = 0 then
-    case Which of
-      ParameterVendorId: Result := Model.VendorId;
-      ParameterRevisionId: Result := $100002;
-      ParameterNodeCount: Result := (FunctionGroupNode shl 16) or 1;
-    end
-  else if Node = FunctionGroupNode then
-    case Which of
-      ParameterFunctionType: Result := FunctionTypeAudio;
-      ParameterNodeCount: Result := (FirstWidget shl 16) or (LastWidget - FirstWidget + 1);
-      ParameterPcmRates: Result := $E0560;
-      ParameterOutputAmplifier: Result := $80057F57;
-    end
-  else if Node <= LastWidget then
-    case Which of
-      ParameterWidgetCapabilities: Result := Model.Widgets[Node].Capabilities;
-      ParameterPinCapabilities: Result := Model.Widgets[Node].PinCapabilities;
-      ParameterConnectionListLength: Result := Model.Widgets[Node].ConnectionCount;
-    end;
-end;
-
-function Answer(Context: Pointer; Command: LongWord; out Response: LongWord): Boolean;
-var
-  Node: LongWord;
-  Verb: LongWord;
-  Payload: LongWord;
-  Short: LongWord;
-  Index: Integer;
-begin
-  Inc(Model.Commands);
-  Response := 0;
-  Result := True;
-  Node := (Command shr 20) and $FF;
-  Short := (Command shr 16) and $F;
-  { Four-bit verbs: 2 (format), 3 (amplifier), 4, 5, C (coefficients). }
-  if Short in [VerbSetFormat, VerbSetAmplifier, VerbSetProcessingCoefficient, VerbSetCoefficientIndex,
-     VerbGetProcessingCoefficient] then
-  begin
-    Payload := Command and $FFFF;
-    case Short of
-      VerbSetFormat: if Node <= LastWidget then Model.Widgets[Node].Format := Payload;
-      VerbSetCoefficientIndex: if Node = RealtekVendorNode then Model.CoefficientIndex := Payload and $F;
-      VerbGetProcessingCoefficient: if Node = RealtekVendorNode then
-        Response := Model.Coefficients[Model.CoefficientIndex];
-      VerbSetProcessingCoefficient: if Node = RealtekVendorNode then
-        Model.Coefficients[Model.CoefficientIndex] := Word(Payload);
-    end;
-    Exit;
-  end;
-  Verb := (Command shr 8) and $FFF;
-  Payload := Command and $FF;
-  case Verb of
-    VerbGetParameter: Response := Parameter(Node, Payload);
-    VerbGetConfiguration: if Node <= LastWidget then Response := Model.Widgets[Node].Configuration;
-    VerbGetSubsystemId: if Node = FunctionGroupNode then Response := Model.Subsystem;
-    VerbGetPinSense: if Node <= LastWidget then Response := Model.Widgets[Node].Sense;
-    VerbGetConnectionList:
-      if Node <= LastWidget then
-        for Index := 0 to 3 do
-          if Payload + LongWord(Index) < Model.Widgets[Node].ConnectionCount then
-            Response := Response or (LongWord(Model.Widgets[Node].Connections[Payload + LongWord(Index)]) shl
-              (8 * Index));
-    VerbSetPinControl: if Node <= LastWidget then Model.Widgets[Node].PinControl := Payload;
-    VerbSetStream: if Node <= LastWidget then Model.Widgets[Node].Stream := Payload;
-    VerbSetConnectionSelect: if Node <= LastWidget then Model.Widgets[Node].Selected := Payload;
-    VerbSetGpioData: if Node = FunctionGroupNode then Model.GpioData := Payload;
-  end;
-end;
-
-const
-  PinSpeaker = $14;
-  PinMicrophoneJack = $19;
-  PinHeadphone = $21;
-  PinInternalMicrophone = $12;
-  PinUnused = $1B;
-  ConverterFront = $02;
-  ConverterHeadphone = $03;
-  ConverterCapture = $08;
-  { Unconnected (port connectivity 1), as the Framework's BIOS leaves
-    the headset microphone pin. }
-  ConfigurationNone = $411111F0;
-
-{ The Framework 16's ALC295 as its BIOS leaves it. }
-procedure BuildFrameworkCodec;
-var
-  Node: LongWord;
-begin
-  FillChar(Model, SizeOf(Model), 0);
-  Model.VendorId := $10EC0295;
-  Model.Subsystem := $F1110006;
-  for Node := FirstWidget to LastWidget do
-    SetWidget(Node, $F, 0, 0, []);
-  SetWidget(ConverterFront, WidgetTypeOutput, 0, 0, []);
-  SetWidget(ConverterHeadphone, WidgetTypeOutput, 0, 0, []);
-  SetWidget(ConverterCapture, WidgetTypeInput, 0, 0, [PinMicrophoneJack, PinInternalMicrophone]);
-  SetWidget(PinSpeaker, WidgetTypePin, PinCanOutput, $90170110, [ConverterFront]);
-  SetWidget(PinHeadphone, WidgetTypePin, PinCanOutput or PinCanDriveHeadphones or PinCanDetectPresence, $03211020,
-    [ConverterHeadphone]);
-  SetWidget(PinMicrophoneJack, WidgetTypePin, PinCanInput or PinCanDetectPresence, ConfigurationNone, []);
-  SetWidget(PinInternalMicrophone, WidgetTypePin, PinCanInput, $90A60130, []);
-  SetWidget(PinUnused, WidgetTypePin, PinCanOutput, ConfigurationNone, [ConverterFront]);
-end;
-
-function Access: THdAudioCodecAccess;
-begin
-  Result.Context := nil;
-  Result.Command := @Answer;
-  Result.Address := 0;
-end;
+  Graphics.Eld,
+  HdAudioModel,
+  JackPolicyChecks;
 
 { --- Checks ------------------------------------------------------------------------- }
 
@@ -267,9 +89,9 @@ begin
   Identity.SubsystemId := $1228;
   Check(FindCodecFixup(Identity, Fixup) and (StrPas(Fixup.Name) = 'ALC1220_FIXUP_CLEVO_P950'),
     'MSI ALC1220 1462:1228: the Clevo P950 fix-up');
-  Model.Coefficients[7] := $0010;
+  Model.Coefficients[0, 7] := $0010;
   ApplyCodecFixup(Access, Fixup);
-  Check(Model.Coefficients[7] = $03D3, 'MSI ALC1220: coefficient 7 read, 3c3 set: ' + IntToHex(Model.Coefficients[7], 4));
+  Check(Model.Coefficients[0, 7] = $03D3, 'MSI ALC1220: coefficient 7 read, 3c3 set: ' + IntToHex(Model.Coefficients[0, 7], 4));
   Identity.SubsystemId := $7350;
   Check(not FindCodecFixup(Identity, Fixup), 'MSI 1462:7350: Linux has another fix-up, none here');
   Identity.SubsystemId := $1234;
@@ -465,6 +287,9 @@ begin
   TestJacks;
   TestHdmiPorts;
   TestEld;
+  TestOutputsAndAutomute;
+  TestInputChoice;
+  TestHeadsetMode;
   if Failures > 0 then
   begin
     WriteLn('hd audio codec test: ', Failures, ' of ', Checks, ' checks FAILED');

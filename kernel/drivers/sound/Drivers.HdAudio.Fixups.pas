@@ -27,9 +27,9 @@
     0010 and the PTL boards' 000f and 010f with the internal microphone
     boost limited): ALC295_FIXUP_FRAMEWORK_LAPTOP_MIC_NO_PRESENCE, the
     headset microphone pin 19h configured 02a1112c (a jack without its
-    own presence detect). Linux chains the headset mode
-    (ALC269_FIXUP_HEADSET_MODE_NO_HP_MIC, coefficient programming of
-    the combo jack) on it: not done here.
+    own presence detect), with the headset mode Linux chains on it
+    (ALC269_FIXUP_HEADSET_MODE_NO_HP_MIC: Drivers.HdAudio.HeadsetMode,
+    the combo jack's coefficients for each plug).
   - MSI GE63, GP63, GP73, GL63, GL73, GP65 (ALC1220,
     ALC1220_FIXUP_CLEVO_P950): coefficient 7 gets 3c3; Linux also
     rewires pins 14h and 1bh to DAC 0ch, not done here.
@@ -72,6 +72,8 @@ type
     CoefficientIndex: LongWord;
     CoefficientMask: LongWord;
     CoefficientBits: LongWord;
+    { The combo jack's headset mode (alc_fixup_headset_mode_no_hp_mic). }
+    HeadsetMode: Boolean;
   end;
 
 { The fix-up for the codec on this machine; False if none. }
@@ -136,6 +138,7 @@ begin
     Fixup.Pins.Count := 1;
     Fixup.Pins.Items[0].Pin := $19;
     Fixup.Pins.Items[0].Configuration := $02A1112C;
+    Fixup.HeadsetMode := True;
     Exit(True);
   end;
   if (Identity.SubsystemVendorId = VendorMsi) and IsAlc882Family(Identity.DeviceId) then
