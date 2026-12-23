@@ -308,8 +308,16 @@ function CreateThreadInProcess(Process: PProcess; StartRoutine: TThreadStartRout
   Prepare: TThreadPreparation; PrepareContext: Pointer): PThread;
 var
   Thread: PThread;
+  Creator: TLedgerOwner;
+  Previous: TLedgerOwner;
 begin
+  { The thread object is the kernel's: it outlives the thread's routine
+    until the reaper drops it, which may be after a driver's removal is
+    checked (the thread itself is its creator's, below). }
+  Creator := CurrentLedgerOwner;
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   Thread := PThread(CreateObject(ThreadObjectType, nil));
+  LeaveLedgerOwner(Previous);
   if Thread = nil then
     Exit(nil);
   InitializeEvent(Thread^.ExitEvent, EventKindNotification, False);
@@ -336,7 +344,7 @@ begin
   Thread^.ControlBlock.ThreadId := AllocateProcessOrThreadId;
   { A kernel thread works for the device its creator works for. }
   if Process = SystemProcess then
-    Thread^.ControlBlock.LedgerOwner := CurrentLedgerOwner;
+    Thread^.ControlBlock.LedgerOwner := Creator;
   Thread^.ControlBlock.Owner := Thread;
   Thread^.ControlBlock.AddressSpaceRoot := Process^.PageTableRoot;
   { Set before it starts: once started it may run (and end) at once. }
