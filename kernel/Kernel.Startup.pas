@@ -345,13 +345,28 @@ begin
   end;
 end;
 
+var
+  { Set as the first program starts. A press before that is one the
+    embedded controller kept from switching the machine on (the
+    Framework's sends it as a query once ACPI events are on); on Linux it
+    becomes a key press nobody reads yet, so it is dropped. }
+  PowerButtonArmed: Boolean = False;
+
 { The power policy: the power button powers off. Only S5 can be
   entered, so the sleep button only says so. }
 procedure HandlePowerEvent(Event: TPowerEvent);
 begin
   case Event of
     PowerEventPowerButton:
-      RequestShutdown(PowerActionOff);
+      if PowerButtonArmed then
+        RequestShutdown(PowerActionOff)
+      else
+      begin
+        DebugBeginMessage;
+        DebugWriteTag('power');
+        DebugWriteLine('the power button was pressed before start-up ended: left alone');
+        DebugEndMessage;
+      end;
     PowerEventSleepButton:
       begin
         DebugBeginMessage;
@@ -593,6 +608,7 @@ begin
   DebugWriteLine(' context switches so far');
   DebugEndMessage;
 
+  PowerButtonArmed := True;
   if KernelOptionIsSet(OptionKernelShell) then
     RunDebugShell;
 
