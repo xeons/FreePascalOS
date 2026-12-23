@@ -59,9 +59,9 @@
 
   Plugging in and unplugging: a port whose connection changes raises a
   port status change event, which wakes the port watcher thread
-  (RunUsbPortWatcher, which also looks at every port once a second, for
-  polled controllers and changes that raised no event). What it does
-  with a port is Drivers.XhciPortStatus' decision. A device on a port
+  (RunPortWatcher, one thread per controller, which also looks at every
+  port once a second, for polled controllers and changes that raised no
+  event). What it does with a port is Drivers.XhciPortStatus' decision. A device on a port
   that lost its connection is taken away: it is marked gone (its
   transfers fail, the one waited for at once), its slot disabled, and
   its class drivers told (UsbAddRemovalHandler). A port that gained a

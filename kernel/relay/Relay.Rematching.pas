@@ -31,15 +31,19 @@
       again"), its declines kept;
     - a started node whose bound driver a new driver outranks
       (Io.DeviceManager.NewDriverOutranking: the user-mode usbtest's
-      vendor and product over the HID driver's class) is rebound: by
-      phase 3's rebind (Io.DeviceStopping) when its driver can stop,
-      else, for a USB interface, by its device being set up afresh
-      (Drivers.Xhci.UsbEnumerateDeviceAgain: taken away and enumerated
-      again, as if replugged, so its interfaces meet every driver);
+      vendor and product over the HID driver's class) is rebound by
+      phase 3's rebind (Io.DeviceStopping): only that interface's
+      driver stops, the device stays configured;
     - a started node bound by a dual-mode driver in the other mode than
       the one the index settled on (the built-in default at boot, the
-      manifest or /etc/drivers/modes after it) is set up afresh the
-      same way, so that it is bound in the mode chosen.
+      manifest or /etc/drivers/modes after it) is restarted: its
+      driver's probe binds it again in the mode chosen.
+
+  Every USB interface driver can stop (the USB group of phase 3). A
+  USB interface whose driver still could not (a late driver that set
+  no stop) has its device set up afresh instead
+  (Drivers.Xhci.UsbEnumerateDeviceAgain: taken away and enumerated
+  again, as if replugged, so its interfaces meet every driver).
 
   A node whose driver cannot stop and that is no USB interface keeps
   its driver (said in the log). Nothing here runs again for a node
@@ -107,8 +111,9 @@ begin
   Result := (RelayOfNode(QWord(Node^.Id)) <> nil) <> DualModeDriverRunsInUserMode(Node^.Driver^.Name);
 end;
 
-{ Phase 3's rebind of Node to Driver. }
-function Rebind(Node: PDeviceNode; Driver: PDriverDescription): Boolean;
+{ Phase 3's rebind of Node to DriverName, or its restart (DriverName
+  nil). }
+function RunAction(Node: PDeviceNode; Kind: LongWord; DriverName: PChar): Boolean;
 var
   Action: PAbiDeviceAction;
 begin
@@ -117,8 +122,9 @@ begin
   if Action = nil then
     Exit;
   Action^.NodeId := QWord(Node^.Id);
-  Action^.Action := DeviceActionRebind;
-  CopyText(@Action^.Driver[0], Driver^.Name, DeviceDriverNameLength);
+  Action^.Action := Kind;
+  if DriverName <> nil then
+    CopyText(@Action^.Driver[0], DriverName, DeviceDriverNameLength);
   Result := (RunDeviceAction(Action^, True) = ErrorNone) and (Action^.Done <> 0);
   FreeKernelMemory(Action);
 end;
@@ -148,7 +154,7 @@ begin
     if NodeCanStop(Node) then
     begin
       SayNode(Node, Better^.Name, ' outranks its driver: rebound');
-      if not Rebind(Node, Better) then
+      if not RunAction(Node, DeviceActionRebind, Better^.Name) then
         SayNode(Node, Better^.Name, ' could not take it (see its status)');
     end
     else if EnumerateAgain(Node) then
@@ -157,7 +163,15 @@ begin
       SayNode(Node, Better^.Name, ' outranks its driver, which cannot stop: it keeps its driver');
     Exit;
   end;
-  if BoundInOtherMode(Node) and EnumerateAgain(Node) then
+  if not BoundInOtherMode(Node) then
+    Exit;
+  if NodeCanStop(Node) then
+  begin
+    SayNode(Node, Node^.Driver^.Name, ' runs in the other mode now: restarted');
+    if not RunAction(Node, DeviceActionRestart, nil) then
+      SayNode(Node, Node^.Driver^.Name, ' did not start again (see its status)');
+  end
+  else if EnumerateAgain(Node) then
     SayNode(Node, Node^.Driver^.Name, ' runs in the other mode now: its USB device is set up again');
 end;
 
