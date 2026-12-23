@@ -1991,7 +1991,8 @@ USB_DRIVER_REPLAY_TEST_SOURCES := tools/UsbDriverReplayTest/UsbDriverReplayTest.
 	$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.QmkVia.pas kernel/drivers/usb/Drivers.HidReports.pas \
 	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
 	$(wildcard userland/lib/drivers/*/*.pas) $(wildcard userland/lib/drivers/*/driver.toml) \
-	userland/system/printservice/Print.Protocol.pas $(wildcard tools/UsbDriverReplayTest/hoststubs/*.pas)
+	userland/system/printservice/Print.Protocol.pas userland/system/fingerprintservice/Fingerprint.Messages.pas \
+	$(wildcard tools/UsbDriverReplayTest/hoststubs/*.pas)
 
 $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 	@mkdir -p $(USB_DRIVER_REPLAY_TEST_UNITS)
@@ -2000,7 +2001,7 @@ $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 		-Fukernel/drivers/usb -Fuuserland/lib/driver -Fuuserland/lib/drivers/qmk-backlight \
 		-Fuuserland/lib/drivers/gamepad-vendor -Fuuserland/lib/drivers/usbtest -Fuuserland/lib/drivers/usbisotest \
 		-Fuuserland/lib/drivers/usb-serial -Fuuserland/lib/drivers/usb-printer -Fuuserland/system/printservice \
-		-Futools/UsbDriverReplayTest/hoststubs -FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
+		-Fuuserland/lib/drivers/goodix-fingerprint -Fuuserland/system/fingerprintservice -Futools/UsbDriverReplayTest/hoststubs -FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
 
 usb-driver-replay-test: $(USB_DRIVER_REPLAY_TEST)
 	$(USB_DRIVER_REPLAY_TEST)

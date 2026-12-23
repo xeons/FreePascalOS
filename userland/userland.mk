@@ -637,6 +637,10 @@ DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb
 # The print service's protocol, which the USB printer driver speaks.
 DRIVER_EXTRA_UNITS_usb-printer := -Fuuserland/system/printservice
 $(USER_DRIVER_OUTPUT)/usb-printer.so: $(wildcard userland/system/printservice/Print.Protocol.pas)
+# The fingerprint service's messages, which the Goodix reader's driver
+# speaks.
+DRIVER_EXTRA_UNITS_goodix-fingerprint := -Fuuserland/system/fingerprintservice
+$(USER_DRIVER_OUTPUT)/goodix-fingerprint.so: $(wildcard userland/system/fingerprintservice/Fingerprint.Messages.pas)
 $(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas) $$(wildcard userland/lib/drivers/$$*/driver.toml)
 	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
 	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)
@@ -1211,6 +1215,12 @@ $(LOGGING_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -llogging -ljson -lconfiguration
 $(LOGGING_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(LOGGING_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
 	-Fu$(CONFIGURATION_LIBRARY_OBJECTS)
 $(LOGGING_PROGRAMS): $(LOGGING_LIBRARY) $(CONFIGURATION_LIBRARY)
+# Fingerprints: the fingerprint service, the fingerprint command and
+# login (which verifies a user with fingers enrolled) share its messages
+# and client (userland/system/fingerprintservice).
+FINGERPRINT_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,fingerprintservice fingerprint login)
+$(FINGERPRINT_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fuuserland/system/fingerprintservice
+$(FINGERPRINT_PROGRAMS): $(wildcard userland/system/fingerprintservice/*.pas)
 # Printing and scanning: the print service renders documents through
 # libpdf and libimage; print and scan speak its protocol and share its
 # IPP, HTTP and raster units (userland/system/printservice).

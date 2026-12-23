@@ -46,7 +46,8 @@
     - usb-serial on modelled FTDI, CP210x, CH34x and CDC ACM adapters
       and its rates against Linux's (UsbSerialTests);
     - usb-printer on a modelled IPP over USB printer and a legacy one
-      (UsbPrinterTests);
+      (UsbPrinterTests); goodix-fingerprint on a modelled Goodix reader
+      (GoodixTests);
     - replay: each driver run again on the bus capture
       (tools/UsbDriverReplayTest/captures/*.txt) recorded from its
       model, every transfer it submits checked against the recording.
@@ -80,7 +81,8 @@ uses
   UsbDriverHarness,
   UsbDriverModels,
   UsbSerialTests,
-  UsbPrinterTests;
+  UsbPrinterTests,
+  GoodixTests;
 
 const
   CaptureFolder = 'tools/UsbDriverReplayTest/captures/';
@@ -288,6 +290,11 @@ begin
     'manifest: usb-printer matches printer interfaces, a class service');
   Check(LoadDriverManifest(PackageFolder + 'usb-printer/driver.toml').ServicePort = 'print',
     'manifest: usb-printer''s service is the print service''s port');
+  Check(LoadPackage('goodix-fingerprint', Entry) and (Entry.Publishes[0] = DriverClassService) and
+    ((Entry.Flags and DriverIndexUserMode) <> 0) and (Entry.MatchCount = 1) and (Entry.Matches[0].Vendor = $27C6) and
+    (Entry.Matches[0].InterfaceClass = $FF), 'manifest: goodix-fingerprint matches Goodix''s vendor interfaces');
+  Check(LoadDriverManifest(PackageFolder + 'goodix-fingerprint/driver.toml').ServicePort = 'fingerprint',
+    'manifest: goodix-fingerprint''s service is the fingerprint service''s port');
   Check(LoadPackage('usbisotest', Entry) and ((Entry.Flags and DriverIndexTest) <> 0) and
     (Entry.Matches[0].Vendor = $46F4) and (Entry.Matches[0].Product = $0002) and
     (Entry.Matches[0].InterfaceClass = 1), 'manifest: usbisotest, a test driver of QEMU''s USB audio device');
@@ -926,5 +933,6 @@ begin
   TestUsbIsoTest;
   TestUsbSerial;
   TestUsbPrinter;
+  TestGoodixFingerprint;
   FinishChecks('USB driver replay test');
 end.

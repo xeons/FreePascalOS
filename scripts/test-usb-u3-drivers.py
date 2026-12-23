@@ -48,6 +48,18 @@ scanner served by scripts/ipp-test-server.py on the host:
     has both jobs, their formats and first bytes;
   - scan from the network scanner by its eSCL URI.
 
+Fingerprints (goodix-fingerprint, fingerprintservice, fingerprint,
+login): the kernel's virtual Goodix reader (driver.test=
+usb-virtual-fingerprint, Relay.VirtualFingerprint):
+
+  - the reader registered with the service; a finger enrolled (12
+    touches, one asked again to center), listed, its file in
+    /etc/fingerprints root's alone; enrolled twice refused;
+  - verified; another user cannot read or ask for root's fingers;
+  - login: root logging in by a touch instead of the password;
+  - the driver crashing every 2 s: the reader comes back, the finger
+    still verifies; a second finger deleted.
+
     test-usb-u3-drivers.py <esp-directory> <system-disk-image>
 
 ACCEL=kvm runs it under KVM (TCG otherwise). The serial logs stay in
@@ -490,7 +502,77 @@ def printing_checks(machine, port, log_file):
     return machine.report('printing')
 
 
-sections = {'serial': run_serial, 'printing': run_printing}
+def run_fingerprint():
+    machine = Machine('fingerprint', 'driver.test=usb-virtual-fingerprint', [])
+    shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
+    machine.check('the shell runs', shell)
+    if not shell:
+        machine.stop()
+        return machine.report('fingerprint')
+    listed = ''
+    for attempt in range(20):
+        listed, ok = machine.run('fingerprint readers', 'READERS%d' % attempt)
+        if 'fingerprint0 27c6:609c' in listed:
+            break
+        machine.collect(2)
+    machine.check('goodix-fingerprint registered the reader with the service',
+                  'fingerprint0 27c6:609c firmware=03.02.17 templates=10 touches=12' in listed)
+    machine.check('the reader is driven from user mode by goodix-fingerprint',
+                  re.search(r'\[relay\] usb:virtual-goodix-reader[^\r\n]* is driven from user mode by goodix-fingerprint',
+                            machine.text()))
+    text, ok = machine.run('fingerprint enroll right-index', 'ENROLL', 90)
+    machine.check('a finger enrolled in 12 touches', ok and 'stage 12 of 12' in text and 'right-index enrolled' in text)
+    machine.check('the off-center touch asked again', 'center the finger on the reader' in text)
+    text, ok = machine.run('fingerprint list', 'LIST')
+    machine.check('fingerprint list', ok and 'right-index' in text)
+    text, ok = machine.run('ls -l /etc/fingerprints', 'FILES')
+    machine.check('the templates\' file is root\'s alone', ok and re.search(r'-rw------- +1 root +root .* root', text))
+    text, ok = machine.run('fingerprint enroll right-index', 'TWICE', 30)
+    machine.check('a finger enrolled twice is refused', not ok and 'delete it first' in text)
+    text, ok = machine.run('fingerprint verify', 'VERIFY', 60)
+    machine.check('the finger verifies', ok and 'verified' in text)
+    text, ok = machine.run("su user -c 'fingerprint list -u root; cat /etc/fingerprints/root'", 'OTHER', 30)
+    machine.check('another user can neither ask for nor read root\'s fingers',
+                  'only root asks for another user' in text and 'right-index' not in text.split('OTHER')[0][-200:]
+                  and ':FP1-' not in text)
+    start = machine.start_command('login -e /bin/true', 'LOGIN')
+    machine.wait_for('fpos login: ', 30, start)
+    machine.type_line('root')
+    touched = machine.wait_for('Touch the fingerprint reader', 30, start)
+    deadline = time.time() + 40
+    while machine.finished('LOGIN', start, 'login -e /bin/true') is None and time.time() < deadline:
+        machine.collect(0.5)
+    text = machine.text(start)
+    machine.check('login offers the reader to a user with fingers enrolled', touched)
+    machine.check('login lets root in by a touch', 'LOGIN-0' in text and 'Password:' not in text)
+
+    text, ok = machine.run('fingerprint enroll left-index', 'ENROLL2', 90)
+    machine.check('a second finger enrolled', ok and 'left-index enrolled' in text)
+    text, ok = machine.run('drivers inject goodix-fingerprint crash-every=2', 'INJECT')
+    machine.check('crash-every injected into goodix-fingerprint', ok)
+    machine.collect(7)
+    machine.run('drivers inject goodix-fingerprint clear', 'CLEAR')
+    machine.collect(4)
+    text, ok = machine.run('drivers', 'DRIVERS')
+    machine.check('goodix-fingerprint restarted and runs (' + relay_line(text, 'goodix-fingerprint').strip() + ')',
+                  restarts_of(text, 'goodix-fingerprint') >= 1 and 'running' in relay_line(text, 'goodix-fingerprint'))
+    listed = ''
+    for attempt in range(10):
+        listed, ok = machine.run('fingerprint readers', 'AGAIN%d' % attempt)
+        if '27c6:609c' in listed and 'ready' in listed:
+            break
+        machine.collect(2)
+    machine.check('the reader came back to the service', '27c6:609c' in listed)
+    text, ok = machine.run('fingerprint verify', 'VERIFY2', 60)
+    machine.check('the finger still verifies after the crashes', ok and 'verified' in text)
+    text, ok = machine.run('fingerprint delete left-index && fingerprint list', 'DELETE')
+    machine.check('a finger deleted', ok and 'deleted' in text and 'left-index' not in text.split('deleted', 1)[-1]
+                  and 'right-index' in text)
+    machine.stop()
+    return machine.report('fingerprint')
+
+
+sections = {'serial': run_serial, 'printing': run_printing, 'fingerprint': run_fingerprint}
 wanted = os.environ.get('U3_TESTS', ','.join(sections)).split(',')
 passed = True
 for name in wanted:
