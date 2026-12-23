@@ -232,7 +232,9 @@ phase 3 converts drivers one by one)", or its own reason:
   parts by `DRIVERS=net,disk,audio,usb,refuse,cycle`, cards by
   `CARDS=`): each card on its own network restarted, rebound, unbound
   and bound with pings between; virtio-blk and NVMe restarted under a
-  running `dd`, rebound, unbound (reads fail) and bound; HD Audio and
+  running `dd`, rebound, unbound (reads fail) and bound, and so is a
+  second AHCI controller (`pci/0000:00:10.0`, the first holds the
+  system volume); HD Audio and
   AC'97 restarted while playing; xHCI refused with its reason; the
   system volume's controller refused without `--force` and shown in
   the dry run; five cycles of virtio-net under a ping flood and of

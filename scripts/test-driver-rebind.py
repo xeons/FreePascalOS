@@ -67,7 +67,7 @@ with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as opti
     options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
-for name in ('blk', 'nvme', 'stick'):
+for name in ('blk', 'nvme', 'sata', 'stick'):
     with open(os.path.join(work, name + '.img'), 'wb') as image:
         # A recognizable first block for the reads.
         image.write(b'REBIND-' + name.encode() + b'\n' + bytes(512 - 8 - len(name)))
@@ -93,7 +93,12 @@ if 'disk' in parts or 'cycle' in parts:
     machine += ['-drive', 'if=none,id=blk,format=raw,file=' + os.path.join(work, 'blk.img'),
                 '-device', 'virtio-blk-pci,drive=blk',
                 '-drive', 'if=none,id=nv,format=raw,file=' + os.path.join(work, 'nvme.img'),
-                '-device', 'nvme,drive=nv,serial=rebind1']
+                '-device', 'nvme,drive=nv,serial=rebind1',
+                # A second AHCI controller (the first holds the system
+                # volume), at a known place.
+                '-device', 'ahci,id=ahci2,addr=0x10',
+                '-drive', 'if=none,id=sata,format=raw,file=' + os.path.join(work, 'sata.img'),
+                '-device', 'ide-hd,drive=sata,bus=ahci2.0']
 if 'audio' in parts:
     machine += ['-audiodev', 'none,id=snd', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd',
                 '-device', 'AC97,audiodev=snd']
@@ -283,7 +288,7 @@ def reads(disk):
     return ok and 'REBIND-' in text
 
 
-disks = [('virtio-blk', '1af4:1001', 'blk'), ('nvme', '1b36:0010', 'nvme')]
+disks = [('virtio-blk', '1af4:1001', 'blk'), ('nvme', '1b36:0010', 'nvme'), ('ahci', 'pci/0000:00:10.0', 'sata')]
 if shell and 'disk' in parts:
     for driver, device, label in disks:
         disk = find_disk(label)
@@ -336,10 +341,10 @@ if shell and 'usb' in parts:
 
 if shell and 'refuse' in parts:
     # The system volume's disk is on the AHCI controller.
-    text, ok = run('devices restart 8086:2922 --yes', 60)
+    text, ok = run('devices restart pci/0000:00:1f.2 --yes', 60)
     check('the system volume\'s controller is refused without --force',
           not ok and 'only with --force' in text)
-    text, ok = run('devices restart 8086:2922 --dry-run', 60)
+    text, ok = run('devices restart pci/0000:00:1f.2 --dry-run', 60)
     check('and --dry-run shows the system volume among its users', ok and 'system volume' in text)
 
 if shell and 'cycle' in parts:
