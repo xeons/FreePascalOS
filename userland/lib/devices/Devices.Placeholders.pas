@@ -176,7 +176,7 @@ begin
     while (Position <= Length(Result)) and not (Result[Position] in [':', ' ']) do
       Inc(Position);
     if (Position <= Length(Result)) and (Result[Position] = ' ') and (Position < Length(Result)) and
-       (Copy(Lower, Position, 8) = ' number ') then
+       (Copy(Lower, Position, 7) = ' number') then
       Inc(Position, 7);
     while (Position <= Length(Result)) and (Result[Position] in [':', ' ', '=']) do
       Inc(Position);

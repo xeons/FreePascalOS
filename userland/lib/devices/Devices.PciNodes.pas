@@ -80,12 +80,12 @@ const
 
 function PciNodeId(Segment: Word; Bus, Device, FunctionNumber: Byte): string;
 begin
-  Result := Format('pci/%.4x:%.2x:%.2x.%d', [Segment, Bus, Device, FunctionNumber]);
+  Result := LowerCase(Format('pci/%.4x:%.2x:%.2x.%d', [Segment, Bus, Device, FunctionNumber]));
 end;
 
 function PciBusId(Segment: Word; Bus: Byte): string;
 begin
-  Result := Format('pci/%.4x:%.2x', [Segment, Bus]);
+  Result := LowerCase(Format('pci/%.4x:%.2x', [Segment, Bus]));
 end;
 
 function FindPciNode(Tree: TDeviceTree; Segment: Word; RequesterId: LongWord): TDeviceNode;
@@ -176,7 +176,7 @@ begin
     Node.Identifiers.Add(Format('pci:v%.4Xd%.4Xsv%.4Xsd%.4X', [Summary.VendorId, Summary.DeviceId,
       Summary.SubsystemVendorId, Summary.SubsystemId]));
   Node.Identifiers.Add(Format('pci:v%.4Xd%.4X', [Summary.VendorId, Summary.DeviceId]));
-  Node.Identifiers.Add(Format('%.4x:%.4x', [Summary.VendorId, Summary.DeviceId]));
+  Node.Identifiers.Add(LowerCase(Format('%.4x:%.4x', [Summary.VendorId, Summary.DeviceId])));
   Node.Identifiers.Add(Format('pci:c%.2X%.2X%.2X', [Summary.ClassCode, Summary.Subclass,
     Summary.ProgrammingInterface]));
 end;
@@ -300,7 +300,8 @@ var
   Address: string;
 begin
   Node := TDeviceNode.Create(PciNodeId(Summary.Segment, Summary.Bus, Summary.Device, Summary.FunctionNumber), BusPci);
-  Address := Format('%.4x:%.2x:%.2x.%d', [Summary.Segment, Summary.Bus, Summary.Device, Summary.FunctionNumber]);
+  Address := LowerCase(Format('%.4x:%.2x:%.2x.%d', [Summary.Segment, Summary.Bus, Summary.Device,
+    Summary.FunctionNumber]));
   Node.Name := PciDeviceName(Summary);
   Node.NameSource := 'from its vendor and class codes';
   Node.Location := 'PCI ' + Address;
@@ -336,8 +337,9 @@ begin
   Node.LogTags.Add('pci');
   if (Node.Driver <> '') and not Node.DriverImplied then
     Node.LogTags.Add(Node.Driver);
-  Node.LogMarks.Add(Format('%.2x:%.2x.%d', [Summary.Bus, Summary.Device, Summary.FunctionNumber]));
-  Node.LogMarks.Add(Format('%.2X:%.2X.%d', [Summary.Bus, Summary.Device, Summary.FunctionNumber]));
+  { The kernel writes the address in capitals, other logs may not. }
+  Node.LogMarks.Add(UpperCase(Format('%.2x:%.2x.%d', [Summary.Bus, Summary.Device, Summary.FunctionNumber])));
+  Node.LogMarks.Add(LowerCase(Format('%.2x:%.2x.%d', [Summary.Bus, Summary.Device, Summary.FunctionNumber])));
   Result := Tree.Add(Node);
 end;
 
@@ -348,7 +350,7 @@ var
   Node: TDeviceNode;
   Prefix: string;
 begin
-  Prefix := Format('pci/%.4x:', [Segment]);
+  Prefix := LowerCase(Format('pci/%.4x:', [Segment]));
   for Index := 0 to Tree.Count - 1 do
   begin
     Node := Tree[Index];
@@ -387,7 +389,7 @@ begin
     if RootBus = nil then
     begin
       RootBus := TDeviceNode.Create(PciBusId(Segment, Bus), BusPci);
-      RootBus.Name := Format('PCI root bus %.4x:%.2x', [Segment, Bus]);
+      RootBus.Name := 'PCI root bus ' + LowerCase(Format('%.4x:%.2x', [Segment, Bus]));
       RootBus.NameSource := 'the kernel''s PCI scan';
       RootBus.Location := Format('PCI segment %.4x, bus %.2x', [Segment, Bus]);
       RootBus.Groups := [GroupSystem];

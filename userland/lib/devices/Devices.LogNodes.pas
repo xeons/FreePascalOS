@@ -117,7 +117,7 @@ begin
   else
     Node.Name := Rest;
   Node.NameSource := 'the kernel log''s PCI scan';
-  Node.Location := Format('PCI 0000:%.2x:%.2x.%d', [Bus, Device, FunctionNumber]);
+  Node.Location := LowerCase(Format('PCI 0000:%.2x:%.2x.%d', [Bus, Device, FunctionNumber]));
   Node.Status := StatusNotKnown;
   Node.StatusText := 'read from the kernel log: the driver is not known';
   if Pos('bridge', Rest) > 0 then
@@ -135,7 +135,7 @@ begin
   else
     Node.Groups := [GroupOther];
   Node.Identifiers.Add(Format('pci:v%.4Xd%.4X', [Vendor, Product]));
-  Node.Identifiers.Add(Format('%.4x:%.4x', [Vendor, Product]));
+  Node.Identifiers.Add(LowerCase(Format('%.4x:%.4x', [Vendor, Product])));
   Node.AddProperty('Vendor', Format('%.4xh %s', [Vendor, Vendor_]));
   Node.AddProperty('Device', Format('%.4xh', [Product]));
   Node.LogTags.Add('pci');
@@ -209,16 +209,36 @@ begin
      HexValue(Copy(Rest, 8, 4), Vendor) and HexValue(Copy(Rest, 13, 4), Product) then
   begin
     Node := UsbNodeOfPath(Tree, Path);
+    Node.Identifiers.Clear;
+    Node.Properties := nil;
+    Node.Driver := '';
     Vendor_ := UsbVendorName(Vendor);
     if Vendor_ <> '' then
       Node.Name := Format('%s device (%.4x:%.4x)', [Vendor_, Vendor, Product])
     else
       Node.Name := Format('USB device %.4x:%.4x', [Vendor, Product]);
     Node.Identifiers.Add(Format('usb:v%.4Xp%.4X', [Vendor, Product]));
-    Node.Identifiers.Add(Format('%.4x:%.4x', [Vendor, Product]));
+    Node.Identifiers.Add(LowerCase(Format('%.4x:%.4x', [Vendor, Product])));
     Words := Copy(Rest, 18, MaxInt);
     if Pos(' speed', Words) > 0 then
       Node.AddProperty('Speed', Trim(Copy(Words, 1, Pos(' speed', Words) - 1)));
+    Exit(True);
+  end;
+  if Rest = 'device unplugged' then
+  begin
+    Node := UsbNodeOfPath(Tree, Path);
+    Node.Status := StatusGone;
+    Node.StatusText := 'the kernel log says it was unplugged';
+    Exit(True);
+  end;
+  if Rest = 'device plugged in' then
+  begin
+    Node := UsbNodeOfPath(Tree, Path);
+    if Node.Status = StatusGone then
+    begin
+      Node.Status := StatusNotKnown;
+      Node.StatusText := 'read from the kernel log';
+    end;
     Exit(True);
   end;
   if (Copy(Rest, 1, 4) = 'hub,') then
@@ -237,7 +257,20 @@ begin
        HexValue(Copy(Words, 4, 2), Subclass) and HexValue(Copy(Words, 7, 2), Protocol)) then
       Exit;
     Node := UsbNodeOfPath(Tree, Path);
-    Part := TDeviceNode.Create(Format('%s:1.%d', [Node.Id, Number]), BusUsb);
+    { Plugged in again: the interface's node is there already. }
+    Part := Tree.Find(Format('%s:1.%d', [Node.Id, Number]));
+    if Part <> nil then
+    begin
+      Part.Identifiers.Clear;
+      Part.Properties := nil;
+      Part.LogMarks.Clear;
+      Part.LogTags.Clear;
+    end
+    else
+    begin
+      Part := TDeviceNode.Create(Format('%s:1.%d', [Node.Id, Number]), BusUsb);
+      Tree.Add(Part);
+    end;
     Part.ParentId := Node.Id;
     Part.IsPart := True;
     Part.Name := Format('Interface %d: %s', [Number, UsbClassName(ClassCode, Subclass, Protocol)]);
@@ -277,7 +310,6 @@ begin
     end;
     Part.LogTags.Add('usb');
     Part.LogMarks.AddStrings(Node.LogMarks);
-    Tree.Add(Part);
     Exit(True);
   end;
 end;

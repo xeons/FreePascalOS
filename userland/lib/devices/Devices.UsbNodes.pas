@@ -238,7 +238,7 @@ begin
   end;
   Node.Identifiers.Add(Format('usb:v%.4Xp%.4Xd%.4X', [Fields.VendorId, Fields.ProductId, Fields.DeviceRelease]));
   Node.Identifiers.Add(Format('usb:v%.4Xp%.4X', [Fields.VendorId, Fields.ProductId]));
-  Node.Identifiers.Add(Format('%.4x:%.4x', [Fields.VendorId, Fields.ProductId]));
+  Node.Identifiers.Add(LowerCase(Format('%.4x:%.4x', [Fields.VendorId, Fields.ProductId])));
   Node.AddProperty('Vendor', Format('%.4xh %s', [Fields.VendorId, UsbVendorName(Fields.VendorId)]));
   Node.AddProperty('Product', Format('%.4xh', [Fields.ProductId]));
   Node.AddProperty('Release', BcdText(Fields.DeviceRelease));

@@ -258,10 +258,10 @@ begin
   if Node = nil then
     Exit;
   ControllerPath := TextOf(Connection.Controller);
-  Node.AddProperty('I2C address', Format('%.2xh%s at %d kHz', [Connection.Address,
+  Node.AddProperty('I2C address', Format('%sh%s at %d kHz', [LowerCase(IntToHex(Connection.Address, 2)),
     BoolToStr((Connection.Flags and I2cTenBitAddress) <> 0, ' (10-bit)', ''), Connection.Speed div 1000]));
   Node.AddProperty(I2cControllerProperty, ControllerPath);
-  Node.Identifiers.Add(Format('i2c:%s:%.2x', [ControllerPath, Connection.Address]));
+  Node.Identifiers.Add(Format('i2c:%s:%s', [ControllerPath, LowerCase(IntToHex(Connection.Address, 2))]));
   Controller := Tree.Find('acpi/' + ControllerPath);
   if Controller <> nil then
   begin
