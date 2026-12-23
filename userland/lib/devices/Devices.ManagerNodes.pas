@@ -107,6 +107,8 @@ begin
         Result := 'dt' + Location
       else
         Result := 'dt/' + Location;
+    DeviceBusSubFunction: Result := 'sub/' + LowerCase(Location);
+    DeviceBusComposite: Result := 'composite/' + LowerCase(Location);
   else
     Result := 'node/' + Location;
   end;
@@ -563,6 +565,38 @@ begin
   Result := Tree.Add(Result);
 end;
 
+procedure SetAssembly(Node: TDeviceNode; constref Assembly: TAbiDeviceAssembly);
+var
+  Index: Integer;
+  Count: Integer;
+begin
+  Node.Assembly.Known := True;
+  case Assembly.Kind of
+    DeviceAssemblyComposite: Node.Assembly.Kind := 'composite';
+    DeviceAssemblySubFunction: Node.Assembly.Kind := 'subfunction';
+  else
+    Node.Assembly.Kind := '';
+  end;
+  Node.Assembly.FunctionName := FieldText(Assembly.FunctionName);
+  Node.Assembly.ParentKernelId := Assembly.ParentId;
+  Node.Assembly.SubFunctionCount := Assembly.SubFunctionCount;
+  Node.Assembly.CompositeCount := Assembly.CompositeCount;
+  Count := Assembly.PartCount;
+  if Count > DeviceMaximumParts then
+    Count := DeviceMaximumParts;
+  SetLength(Node.Assembly.Parts, Count);
+  for Index := 0 to Count - 1 do
+  begin
+    Node.Assembly.Parts[Index].Role := FieldText(Assembly.Parts[Index].Role);
+    Node.Assembly.Parts[Index].KernelId := Assembly.Parts[Index].NodeId;
+    Node.Assembly.Parts[Index].Location := FieldText(Assembly.Parts[Index].Location);
+    Node.Assembly.Parts[Index].Text := FieldText(Assembly.Parts[Index].Text);
+    Node.Assembly.Parts[Index].Required := (Assembly.Parts[Index].Flags and DeviceAssemblyPartRequired) <> 0;
+    Node.Assembly.Parts[Index].Present := (Assembly.Parts[Index].Flags and DeviceAssemblyPartPresent) <> 0;
+    Node.Assembly.Parts[Index].Started := (Assembly.Parts[Index].Flags and DeviceAssemblyPartStarted) <> 0;
+  end;
+end;
+
 { The state, reason, driver and binding of the node. }
 procedure ApplyRecords(Tree: TDeviceTree; Reader: TDeviceManagerReader; Node: TDeviceNode;
   constref Summary: TAbiDeviceNodeSummary; OwnNode: Boolean);
@@ -574,6 +608,7 @@ var
   Resources: TAbiDeviceResources;
   History: TAbiDeviceHistory;
   Ledger: TAbiDeviceLedger;
+  Assembly: TAbiDeviceAssembly;
   Status: TDeviceStatus;
   Driver: string;
   KernelName: string;
@@ -614,6 +649,9 @@ begin
   Ledger := Default(TAbiDeviceLedger);
   if Describe(Reader, Summary.Id, DevicePartLedger, Ledger, SizeOf(Ledger)) then
     SetLedger(Node, Ledger);
+  Assembly := Default(TAbiDeviceAssembly);
+  if Describe(Reader, Summary.Id, DevicePartAssembly, Assembly, SizeOf(Assembly)) then
+    SetAssembly(Node, Assembly);
   if Describe(Reader, Summary.Id, DevicePartResources, Resources, SizeOf(Resources)) then
     AddRecordResources(Node, Resources, OwnNode);
   { A bridge or root bus no driver matched is the PCI core's (the

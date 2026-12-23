@@ -154,6 +154,7 @@ begin
     DevicePartDependencies: Result := SizeOf(TAbiDeviceDependencies);
     DevicePartHistory: Result := SizeOf(TAbiDeviceHistory);
     DevicePartLedger: Result := SizeOf(TAbiDeviceLedger);
+    DevicePartAssembly: Result := SizeOf(TAbiDeviceAssembly);
   else
     Result := 0;
   end;
@@ -457,8 +458,10 @@ begin
       begin
         AppendBytes(Stream, List.Nodes[Index], SizeOf(TAbiDeviceNodeSummary));
         Inc(Result);
-        for Part := DevicePartIdentity to DevicePartHistory do
+        for Part := DevicePartIdentity to DevicePartAssembly do
         begin
+          if Part = DevicePartLedger then
+            Continue;
           SetLength(Buffer, DevicePartSize(Part));
           FillChar(Buffer[0], Length(Buffer), 0);
           PAbiDevicePartHeader(@Buffer[0])^.NodeId := List.Nodes[Index].Id;

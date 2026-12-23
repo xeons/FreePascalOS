@@ -112,6 +112,7 @@ begin
     DeviceStatusWaitingSupplierDisabled: Result := 'DEVICE-WAITING/SUPPLIER-DISABLED';
     DeviceStatusWaitingSupplierRemoved: Result := 'DEVICE-WAITING/SUPPLIER-REMOVED';
     DeviceStatusWaitingBusDevice: Result := 'DEVICE-WAITING/BUS-DEVICE';
+    DeviceStatusWaitingParts: Result := 'DEVICE-WAITING/COMPOSITE-PARTS';
     DeviceStatusStartFailedDriver: Result := 'DEVICE-START-FAILED/DRIVER-ERROR';
     DeviceStatusStartFailedResources: Result := 'DEVICE-START-FAILED/NO-RESOURCES';
     DeviceStatusDisabledDriver: Result := 'DEVICE-DISABLED/DRIVER-DISABLED';
@@ -137,6 +138,7 @@ begin
     DeviceBusI2c: Result := 'i2c';
     DeviceBusDeviceTree: Result := 'devicetree';
     DeviceBusSubFunction: Result := 'subfunction';
+    DeviceBusComposite: Result := 'composite';
   else
     Result := Format('bus %d', [Bus]);
   end;
@@ -232,6 +234,9 @@ begin
     DeviceEventEventsLost: Result := 'events-lost';
     DeviceEventLedgerLeak: Result := 'ledger-leak';
     DeviceEventLedgerCheckFailed: Result := 'check-failed';
+    DeviceEventPartArrived: Result := 'part-arrived';
+    DeviceEventPartLost: Result := 'part-lost';
+    DeviceEventPropertyChanged: Result := 'property';
   else
     Result := Format('kind-%d', [Kind]);
   end;
