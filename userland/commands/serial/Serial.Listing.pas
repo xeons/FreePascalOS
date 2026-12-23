@@ -21,6 +21,7 @@
   settings, lines, buffers and errors.
 
     serial1  16550  I/O 2F8h  interrupts  115200 8N1
+    serial2  USB FTDI   node 41   user mode  9600 8N1
     serial0  the console's port (kept by the kernel)
 }
 unit Serial.Listing;
@@ -49,7 +50,10 @@ uses
 
 function AddressText(Capabilities: LongWord; Address: QWord): string;
 begin
-  if (Capabilities and SerialCapabilityPortIo) <> 0 then
+  { A USB adapter's port: its device node (devices show NODE). }
+  if (Capabilities and SerialCapabilityUsb) <> 0 then
+    Result := 'node ' + IntToStr(Address)
+  else if (Capabilities and SerialCapabilityPortIo) <> 0 then
     Result := 'I/O ' + IntToHex(Address, 1) + 'h'
   else
     Result := IntToHex(Address, 1) + 'h';
@@ -57,7 +61,9 @@ end;
 
 function DeliveryText(Capabilities: LongWord): string;
 begin
-  if (Capabilities and SerialCapabilityInterrupts) <> 0 then
+  if (Capabilities and SerialCapabilityUsb) <> 0 then
+    Result := 'user mode'
+  else if (Capabilities and SerialCapabilityInterrupts) <> 0 then
     Result := 'interrupts'
   else
     Result := 'polled';

@@ -43,6 +43,8 @@
       has not refused, isochronous OUT transfers through the stream
       pool with per-packet results and frame numbers, one cancelled,
       setting 0 at the end, unplugged in flight;
+    - usb-serial on modelled FTDI, CP210x, CH34x and CDC ACM adapters
+      and its rates against Linux's (UsbSerialTests);
     - replay: each driver run again on the bus capture
       (tools/UsbDriverReplayTest/captures/*.txt) recorded from its
       model, every transfer it submits checked against the recording.
@@ -74,7 +76,8 @@ uses
   UsbTest.Driver,
   UsbIsoTest.Driver,
   UsbDriverHarness,
-  UsbDriverModels;
+  UsbDriverModels,
+  UsbSerialTests;
 
 const
   CaptureFolder = 'tools/UsbDriverReplayTest/captures/';
@@ -271,6 +274,11 @@ begin
     (Entry.Matches[0].InterfaceSubclass = 1) and (Entry.Matches[0].InterfaceProtocol = DriverMatchAny),
     'manifest: usb-video matches video control interfaces');
   Check(Entry.Publishes[0] = DriverClassCamera, 'manifest: usb-video publishes a camera');
+  Check(LoadPackage('usb-serial', Entry) and (Entry.Publishes[0] = DriverClassSerial) and
+    ((Entry.Flags and DriverIndexUserMode) <> 0) and (Entry.MatchCount = 1 + 1 + 7 + 6) and
+    (Entry.Matches[0].InterfaceClass = 2) and (Entry.Matches[0].InterfaceSubclass = 2) and
+    (Entry.Matches[1].Vendor = $0403) and (Entry.Matches[1].InterfaceClass = $FF),
+    'manifest: usb-serial matches CDC ACM, FTDI, CP210x and CH34x, publishes a serial port');
   Check(LoadPackage('usbisotest', Entry) and ((Entry.Flags and DriverIndexTest) <> 0) and
     (Entry.Matches[0].Vendor = $46F4) and (Entry.Matches[0].Product = $0002) and
     (Entry.Matches[0].InterfaceClass = 1), 'manifest: usbisotest, a test driver of QEMU''s USB audio device');
@@ -907,5 +915,6 @@ begin
   TestGamepads;
   TestUsbTest;
   TestUsbIsoTest;
+  TestUsbSerial;
   FinishChecks('USB driver replay test');
 end.
