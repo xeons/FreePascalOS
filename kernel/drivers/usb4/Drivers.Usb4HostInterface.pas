@@ -198,6 +198,7 @@ uses
   Io.DeviceManager,
   Io.PciBus,
   Kernel.LedgerOwners,
+  Usb4.PortLinks,
   Debug.Output;
 
 const
@@ -260,6 +261,9 @@ var
   Recorded: array[0..MaximumUsb4HostInterfaces - 1] of PDeviceNode;
   Hosts: array[0..MaximumUsb4HostInterfaces - 1] of PUsb4HostInterface;
   SlotCount: Integer;
+  { The PCIe ports linked as consumers of each slot's node
+    (Usb4.PortLinks). }
+  PortLinks: array[0..MaximumUsb4HostInterfaces - 1] of Integer;
 
 function Usb4HostVendorName(Vendor: TUsb4HostVendor): PChar;
 begin
@@ -794,6 +798,8 @@ begin
   Result^.Node := Node;
   Result^.Slot := Slot;
   Hosts[Slot] := Result;
+  { The ports its PCIe tunnels arrive at stop before it. }
+  PortLinks[Slot] := LinkUsb4TunnelPorts(Node);
 end;
 
 { Intel's force power let go (Linux's icl_nhi_shutdown). }
@@ -896,12 +902,11 @@ begin
   Hosts[Slot] := nil;
 end;
 
-{ A PCIe tunnel is up: the PCI functions behind it would lose their
-  link under drivers still running, since a PCI hot plug removal only
-  marks them gone (Io.PciHotplug) and the PCIe ports' driver
-  (pci-bridge) cannot stop to stop them first. Linux links the ports
-  the firmware names (_DSD usb4-host-interface, tb_acpi_add_links) to
-  the NHI for that. }
+{ A PCIe tunnel is up and the firmware names no port it arrives at
+  (_DSD usb4-host-interface, Usb4.PortLinks): the PCI functions behind
+  it are not in the stop's plan, so they would only be stopped as the
+  tunnel's link goes down under them (Io.PciHotplug). With the ports
+  linked, they and what is below them stop first. }
 function RefuseHostInterface(Node: PDeviceNode): PChar;
 var
   Slot: Integer;
@@ -910,8 +915,9 @@ begin
   Slot := SlotOfStartedNode(Node);
   if (Slot < 0) or not Assigned(Usb4PcieTunnelCount) or (Usb4PcieTunnelCount(Slot) = 0) then
     Exit;
-  Result := 'a PCIe tunnel is up: the PCI devices behind it cannot be stopped first (PCI hot plug removal ' +
-    'does not stop their drivers yet, and the PCIe ports'' driver cannot stop)';
+  if PortLinks[Slot] = 0 then
+    Result := 'a PCIe tunnel is up and the firmware names no port of it (_DSD usb4-host-interface): the ' +
+      'devices behind it cannot be stopped first';
 end;
 
 procedure RegisterUsb4HostInterfaceDriver;
