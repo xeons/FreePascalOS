@@ -200,6 +200,11 @@ const
   { What the node's driver holds (TAbiDeviceLedger). }
   DevicePartLedger = 8;
 
+  { TAbiDeviceBinding.DriverMode. }
+  DeviceDriverModeKernel = 0;
+  { The relay drives it for a driver host (a user-mode driver). }
+  DeviceDriverModeUser = 1;
+
   { The resource ledger's kinds (TAbiDeviceLedgerEntry.Kind, the index
     of TAbiDeviceLedger.Kinds). }
   DeviceLedgerHeap = 1;
@@ -523,6 +528,14 @@ type
       them. }
     CandidateCount: LongWord;
     Candidates: array[0..DeviceMaximumCandidates - 1] of TAbiDeviceCandidate;
+    { DeviceDriverMode*: where the driver runs. A user-mode driver's
+      relay, its state (RelayState*), its host process (0 while there
+      is none), and how often its host was restarted. }
+    DriverMode: LongWord;
+    RelayId: LongWord;
+    RelayState: LongWord;
+    Restarts: LongWord;
+    HostProcessId: QWord;
   end;
   PAbiDeviceBinding = ^TAbiDeviceBinding;
 

@@ -30,7 +30,10 @@
       unacknowledged interrupt, the ping of an idle host, the injected
       crash;
     - recovers from whatever failed (Relay.Recovery), and does what
-      /dev/relays asked (a restart, enabling a failed device).
+      /dev/relays asked (a restart, enabling a failed device);
+    - sends what the class part owes the driver (Relay.Classes);
+    - for a device that was removed, ends the instance and itself
+      (Relay.UsbDevices waits for RemovalDone).
 
   It sets the completion ring's Sleeping word before it waits, so the
   host signals only then.
@@ -59,6 +62,8 @@ uses
   Relay.Lifecycle,
   Relay.Recovery,
   Relay.Requests,
+  Relay.Classes,
+  Relay.Index,
   Relay.Service;
 
 const
@@ -111,6 +116,9 @@ begin
   end;
   Now := UptimeMilliseconds;
   case Relay^.Phase of
+    PhaseWaitingForDriver:
+      if DriverIsInstalled(@Relay^.DriverName[0]) then
+        BeginHostStart(Relay);
     PhaseIdle:
       BeginHostStart(Relay);
     PhaseWaitingForService:
@@ -128,6 +136,7 @@ begin
     TakeCompletions(Relay);
     SubmitWaitingRequests(Relay);
     TellClients(Relay);
+    ServeClass(Relay);
     PingIfIdle(Relay, Now);
   end;
   if Relay^.PendingFailure = FailureNone then
@@ -146,6 +155,8 @@ var
 begin
   Relay := PRelay(Context);
   repeat
+    if Relay^.RemovalAsked then
+      Break;
     Step(Relay);
     Events[0] := @Relay^.Work;
     Count := 1;
@@ -168,6 +179,9 @@ begin
     if Relay^.StreamReady then
       CancelSleep(Relay^.Completion);
   until False;
+  RemoveRelayedDevice(Relay);
+  Relay^.WorkerEnded := True;
+  SignalEvent(Relay^.RemovalDone);
 end;
 
 procedure StartRelayWorker(Relay: PRelay);

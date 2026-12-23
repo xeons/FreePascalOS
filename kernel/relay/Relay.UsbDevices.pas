@@ -1,0 +1,577 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+{
+  USB interfaces driven from user mode (docs/architecture/
+  driver-framework-user-mode.md, "Bus grants", U1).
+
+  An interface node is offered to drivers as always (Io.DeviceManager,
+  Drivers.UsbInterfaces). Two kinds of driver bind it to a relay here
+  (BindUsbInterfaceToRelay), from their probe:
+
+    - a dual-mode driver's built-in twin (qmk-backlight,
+      gamepad-vendor) whose mode is user (Relay.Index), after its own
+      checks of what the interface is (they decline what they would
+      decline in kernel mode);
+    - a driver that is user mode only, whose description the driver
+      service's registration made (RegisterUserModeDriver): its probe
+      checks the property condition of the table entry that matched,
+      then binds.
+
+  The binding is the interface's backend (TRelayUsbBackend over
+  Drivers.Xhci: control transfers on endpoint 0 as Relay.UsbPolicy
+  allows them, the interface's interrupt and bulk endpoints, its
+  interrupt IN reports) and the node's: the relay's worker and rings
+  are made in the node's name in the ledger. Its removal handler (the
+  port watcher's thread) marks the bus gone, asks the worker to end the
+  instance and itself, and waits up to RemovalWaitMilliseconds for it,
+  so the node's removal finds nothing of the relay's left.
+
+  Bindings are kept in a table, one per relay record, never freed: an
+  interrupt IN pipe hands its reports to a binding until its device is
+  gone, and a binding whose device is gone ignores them.
+}
+unit Relay.UsbDevices;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+uses
+  Abi.SystemCalls,
+  Drivers.Xhci,
+  Drivers.UsbDescriptors,
+  Relay.Types,
+  Relay.Index;
+
+{ Binds the interface being probed to a relay running DriverName
+  (publishing ClassKind). False if no relay could be made. }
+function BindUsbInterfaceToRelay(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; DriverName: PChar;
+  ClassKind: LongWord; DualMode: Boolean): Boolean;
+{ The driver service registered a user-mode only driver: its
+  description is made and registered with the device manager (devices
+  plugged in from now on are offered to it). }
+procedure RegisterUserModeDriver(Driver: PIndexedDriver);
+{ The relay bound to node NodeId, nil if none. }
+function RelayOfNode(NodeId: QWord): PRelay;
+{ Device queries show the user-mode part of the nodes' bindings. }
+procedure InstallUserModeBindingQueries;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Runtime.Text,
+  Kernel.Events,
+  Kernel.SpinLock,
+  Kernel.PriorityLevel,
+  Kernel.Mutex,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
+  Io.DeviceQueries,
+  Io.TextBuffers,
+  Drivers.UsbInterfaces,
+  Relay.Devices,
+  Relay.Registry,
+  Relay.BusRing,
+  Debug.Output;
+
+const
+  MaximumBindings = RelayMaximumRelays;
+  RemovalWaitMilliseconds = 5000;
+
+type
+  PUsbBinding = ^TUsbBinding;
+
+  TEndpointHook = record
+    Binding: PUsbBinding;
+    Endpoint: Byte;
+    Handler: TRelayReportHandler;
+    HandlerContext: Pointer;
+  end;
+
+  TUsbBinding = record
+    InUse: Boolean;
+    Gone: Boolean;
+    Device: PUsbDevice;
+    Info: TUsbInterfaceInfo;
+    NodeId: QWord;
+    Location: array[0..31] of Char;
+    Relay: PRelay;
+    OutOpened: LongWord;
+    BulkOpened: Boolean;
+    Hooks: array[0..15] of TEndpointHook;
+  end;
+
+var
+  BindingsLock: TSpinLock;
+  BindingsReady: Boolean = False;
+  Bindings: array[0..MaximumBindings - 1] of TUsbBinding;
+  DescriptionLock: TMutex;
+
+procedure MakeBindingsReady;
+begin
+  if BindingsReady then
+    Exit;
+  InitializeSpinLock(BindingsLock);
+  InitializeMutex(DescriptionLock);
+  BindingsReady := True;
+end;
+
+function DescriptorWord(Device: PUsbDevice; Offset: Integer): Word;
+begin
+  Result := Device^.DeviceDescriptor[Offset] or (Word(Device^.DeviceDescriptor[Offset + 1]) shl 8);
+end;
+
+{ --- The backend ---------------------------------------------------------- }
+
+function BindingIsGone(Binding: PUsbBinding): Boolean;
+begin
+  Result := Binding^.Gone or Binding^.Device^.IsGone or Binding^.Device^.IsTakenAway;
+end;
+
+procedure DescribeInterface(Context: Pointer; var Description: TAbiGrantUsbDescription);
+var
+  Binding: PUsbBinding;
+  Index: LongInt;
+  Count: LongInt;
+begin
+  Binding := PUsbBinding(Context);
+  FillMemory(@Description, SizeOf(Description), 0);
+  Description.Size := SizeOf(Description);
+  Description.Speed := Binding^.Device^.Speed;
+  Description.Vendor := DescriptorWord(Binding^.Device, 8);
+  Description.Product := DescriptorWord(Binding^.Device, 10);
+  Description.Release := DescriptorWord(Binding^.Device, 12);
+  Description.DeviceClass := Binding^.Device^.DeviceDescriptor[4];
+  Description.DeviceSubclass := Binding^.Device^.DeviceDescriptor[5];
+  Description.DeviceProtocol := Binding^.Device^.DeviceDescriptor[6];
+  Description.InterfaceNumber := Binding^.Info.Number;
+  Description.InterfaceClass := Binding^.Info.InterfaceClass;
+  Description.InterfaceSubclass := Binding^.Info.Subclass;
+  Description.InterfaceProtocol := Binding^.Info.Protocol;
+  Description.HidReportLength := Binding^.Info.HidReportLength;
+  Count := Binding^.Info.EndpointCount;
+  if Count > GrantUsbMaximumEndpoints then
+    Count := GrantUsbMaximumEndpoints;
+  Description.EndpointCount := Count;
+  for Index := 0 to Count - 1 do
+  begin
+    Description.Endpoints[Index].Address := Binding^.Info.Endpoints[Index].Address;
+    Description.Endpoints[Index].Attributes := Binding^.Info.Endpoints[Index].Attributes;
+    Description.Endpoints[Index].MaximumPacket := Binding^.Info.Endpoints[Index].MaximumPacket;
+    Description.Endpoints[Index].Interval := Binding^.Info.Endpoints[Index].Interval;
+  end;
+  CopyText(@Description.Location[0], @Binding^.Location[0], SizeOf(Description.Location));
+end;
+
+function TransferError(Binding: PUsbBinding; Status: TUsbTransferStatus): LongInt;
+begin
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  case Status of
+    UsbTransferDone: Result := ErrorNone;
+    UsbTransferStalled: Result := ErrorBusy;
+    UsbTransferTimedOut: Result := ErrorTimedOut;
+  else
+    Result := ErrorIo;
+  end;
+end;
+
+function FindEndpoint(Binding: PUsbBinding; Address: Byte): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Binding^.Info.EndpointCount - 1 do
+    if Binding^.Info.Endpoints[Index].Address = Address then
+      Exit(Index);
+  Result := -1;
+end;
+
+function ControlTransfer(Context: Pointer; Setup: QWord; Buffer: Pointer; out Moved: LongWord): LongInt;
+var
+  Binding: PUsbBinding;
+  Length: Word;
+begin
+  Binding := PUsbBinding(Context);
+  Moved := 0;
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  Length := Word(Setup shr 48);
+  if not UsbControlTransfer(Binding^.Device, Byte(Setup), Byte(Setup shr 8), Word(Setup shr 16), Word(Setup shr 32),
+     Buffer, Length) then
+  begin
+    if BindingIsGone(Binding) then
+      Exit(ErrorNoDevice);
+    Exit(ErrorIo);
+  end;
+  Moved := Length;
+  Result := ErrorNone;
+end;
+
+function InterruptOut(Context: Pointer; Endpoint: Byte; Buffer: Pointer; Length: LongWord): LongInt;
+var
+  Binding: PUsbBinding;
+  Index: LongInt;
+  Bit: LongWord;
+begin
+  Binding := PUsbBinding(Context);
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  Index := FindEndpoint(Binding, Endpoint);
+  if Index < 0 then
+    Exit(ErrorInvalidArgument);
+  Bit := LongWord(1) shl (Endpoint and $F);
+  if (Binding^.OutOpened and Bit) = 0 then
+  begin
+    if not UsbOpenInterruptOut(Binding^.Device, Endpoint, Binding^.Info.Endpoints[Index].MaximumPacket,
+       Binding^.Info.Endpoints[Index].Interval) then
+      Exit(ErrorIo);
+    Binding^.OutOpened := Binding^.OutOpened or Bit;
+  end;
+  Result := TransferError(Binding, UsbInterruptOutTransfer(Binding^.Device, Endpoint, Buffer, Length));
+end;
+
+{ The interface's first bulk endpoint of a direction, -1 if none. }
+function FirstBulk(Binding: PUsbBinding; WantIn: Boolean): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Binding^.Info.EndpointCount - 1 do
+    if ((Binding^.Info.Endpoints[Index].Attributes and 3) = 2) and
+       (((Binding^.Info.Endpoints[Index].Address and $80) <> 0) = WantIn) then
+      Exit(Index);
+  Result := -1;
+end;
+
+function OpenBulk(Binding: PUsbBinding): Boolean;
+var
+  InIndex: LongInt;
+  OutIndex: LongInt;
+begin
+  if Binding^.BulkOpened then
+    Exit(True);
+  InIndex := FirstBulk(Binding, True);
+  OutIndex := FirstBulk(Binding, False);
+  if (InIndex >= 0) and (OutIndex >= 0) then
+    Result := UsbOpenBulkEndpoints(Binding^.Device, Binding^.Info.Endpoints[InIndex].Address,
+      Binding^.Info.Endpoints[OutIndex].Address, Binding^.Info.Endpoints[InIndex].MaximumPacket,
+      Binding^.Info.Endpoints[OutIndex].MaximumPacket)
+  else if OutIndex >= 0 then
+    Result := UsbOpenBulkOut(Binding^.Device, Binding^.Info.Endpoints[OutIndex].Address,
+      Binding^.Info.Endpoints[OutIndex].MaximumPacket)
+  else
+    Result := False;
+  Binding^.BulkOpened := Result;
+end;
+
+function BulkTransfer(Context: Pointer; Endpoint: Byte; Buffer: Pointer; Length: LongWord; out Moved: LongWord): LongInt;
+var
+  Binding: PUsbBinding;
+begin
+  Binding := PUsbBinding(Context);
+  Moved := 0;
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  if not OpenBulk(Binding) then
+    Exit(ErrorUnsupported);
+  Result := TransferError(Binding, UsbBulkTransfer(Binding^.Device, Endpoint, Buffer, Length, Moved));
+end;
+
+function ClearHalt(Context: Pointer; Endpoint: Byte): LongInt;
+var
+  Binding: PUsbBinding;
+begin
+  Binding := PUsbBinding(Context);
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  if UsbClearEndpointHalt(Binding^.Device, Endpoint) then
+    Result := ErrorNone
+  else
+    Result := ErrorIo;
+end;
+
+{ Every report of a pipe the binding started (dispatch level). }
+procedure TakeUsbReport(Device: PUsbDevice; Data: PByte; Length: LongWord; Context: Pointer);
+var
+  Hook: ^TEndpointHook;
+begin
+  Hook := Context;
+  if (Hook^.Binding^.Device <> Device) or Hook^.Binding^.Gone or not Assigned(Hook^.Handler) then
+    Exit;
+  Hook^.Handler(Hook^.HandlerContext, Hook^.Endpoint, Data, Length);
+end;
+
+function StartReports(Context: Pointer; Endpoint: Byte; Handler: TRelayReportHandler; HandlerContext: Pointer): LongInt;
+var
+  Binding: PUsbBinding;
+  Index: LongInt;
+  Hook: ^TEndpointHook;
+begin
+  Binding := PUsbBinding(Context);
+  if BindingIsGone(Binding) then
+    Exit(ErrorNoDevice);
+  Index := FindEndpoint(Binding, Endpoint);
+  if (Index < 0) or ((Endpoint and $80) = 0) then
+    Exit(ErrorInvalidArgument);
+  Hook := @Binding^.Hooks[Endpoint and $F];
+  Hook^.Binding := Binding;
+  Hook^.Endpoint := Endpoint;
+  Hook^.HandlerContext := HandlerContext;
+  Hook^.Handler := Handler;
+  if not UsbStartInterruptIn(Binding^.Device, Endpoint, Binding^.Info.Endpoints[Index].MaximumPacket,
+     Binding^.Info.Endpoints[Index].Interval, @TakeUsbReport, Hook) then
+  begin
+    Hook^.Handler := nil;
+    Exit(ErrorIo);
+  end;
+  Result := ErrorNone;
+end;
+
+function InterfaceIsGone(Context: Pointer): Boolean;
+begin
+  Result := BindingIsGone(PUsbBinding(Context));
+end;
+
+{ --- Removal ---------------------------------------------------------------- }
+
+procedure InterfaceRemoved(Device: PUsbDevice; Context: Pointer);
+var
+  Binding: PUsbBinding;
+  Relay: PRelay;
+  Events: array[0..0] of PEvent;
+  Index: LongInt;
+begin
+  Binding := PUsbBinding(Context);
+  if (Binding^.Device <> Device) or Binding^.Gone then
+    Exit;
+  Binding^.Gone := True;
+  Relay := Binding^.Relay;
+  if Relay = nil then
+    Exit;
+  MarkBusGone(Relay);
+  Relay^.RemovalAsked := True;
+  SignalEvent(Relay^.Work);
+  Events[0] := @Relay^.RemovalDone;
+  WaitForAnyEvent(@Events[0], 1, RemovalWaitMilliseconds, False, Index);
+end;
+
+{ --- Binding ---------------------------------------------------------------- }
+
+function ClaimBinding: PUsbBinding;
+var
+  Index: LongInt;
+  PreviousLevel: TPriorityLevel;
+begin
+  MakeBindingsReady;
+  Result := nil;
+  PreviousLevel := AcquireSpinLock(BindingsLock);
+  for Index := 0 to MaximumBindings - 1 do
+    { A binding is free once its device is gone and its relay ended. }
+    if not Bindings[Index].InUse or (Bindings[Index].Gone and (Bindings[Index].Relay <> nil) and
+       Bindings[Index].Relay^.WorkerEnded) then
+    begin
+      Bindings[Index].InUse := True;
+      Result := @Bindings[Index];
+      Break;
+    end;
+  ReleaseSpinLock(BindingsLock, PreviousLevel);
+end;
+
+function BindingNumber(Binding: PUsbBinding): LongInt;
+begin
+  Result := (PtrUInt(Binding) - PtrUInt(@Bindings[0])) div SizeOf(TUsbBinding);
+end;
+
+function BindUsbInterfaceToRelay(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; DriverName: PChar;
+  ClassKind: LongWord; DualMode: Boolean): Boolean;
+var
+  Binding: PUsbBinding;
+  Setup: TRelaySetup;
+  InterfaceIndex: LongInt;
+  Node: PDeviceNode;
+  DeviceName: array[0..DriverNameLength - 1] of Char;
+  Identifier: array[0..DriverIdentifierLength - 1] of Char;
+  Indexed: PIndexedDriver;
+  Relay: PRelay;
+begin
+  Result := False;
+  InterfaceIndex := (PtrUInt(UsbInterface) - PtrUInt(@Device^.Interfaces.Interfaces[0])) div SizeOf(TUsbInterfaceInfo);
+  if (InterfaceIndex < 0) or (InterfaceIndex >= Device^.Interfaces.InterfaceCount) then
+    Exit;
+  Node := Device^.InterfaceNodes[InterfaceIndex];
+  if Node = nil then
+    Exit;
+  Binding := ClaimBinding;
+  if Binding = nil then
+    Exit;
+  { The binding's last device (gone) may still report: pointers are
+    compared, never followed. }
+  Binding^.Gone := False;
+  Binding^.Relay := nil;
+  Binding^.Device := Device;
+  Binding^.Info := UsbInterface^;
+  Binding^.NodeId := Node^.Id;
+  Binding^.OutOpened := 0;
+  Binding^.BulkOpened := False;
+  FillMemory(@Binding^.Hooks[0], SizeOf(Binding^.Hooks), 0);
+  CopyText(@Binding^.Location[0], @Node^.Location[0], SizeOf(Binding^.Location));
+  BlankRelaySetup(Setup);
+  Setup.DriverName := DriverName;
+  Setup.LibraryName := DriverName;
+  Setup.Identifier := @Identifier[0];
+  CopyText(@Identifier[0], 'usb:', DriverIdentifierLength);
+  AppendText(@Identifier[0], DriverIdentifierLength, @Node^.Location[0]);
+  Setup.NodeId := Node^.Id;
+  Setup.BusKind := DriverBusUsbInterface;
+  Setup.ClassKind := ClassKind;
+  Setup.DualMode := DualMode;
+  Setup.WaitForDriver := not DriverIsInstalled(DriverName);
+  Setup.Usb.Context := Binding;
+  Setup.Usb.Describe := @DescribeInterface;
+  Setup.Usb.Control := @ControlTransfer;
+  Setup.Usb.InterruptOut := @InterruptOut;
+  Setup.Usb.Bulk := @BulkTransfer;
+  Setup.Usb.ClearHalt := @ClearHalt;
+  Setup.Usb.StartReports := @StartReports;
+  Setup.Usb.IsGone := @InterfaceIsGone;
+  if ClassKind = DriverClassTest then
+  begin
+    { Programs read the test class: a device of its own. }
+    CopyText(@DeviceName[0], DriverName, DriverNameLength - 4);
+    AppendDecimalText(@DeviceName[0], DriverNameLength, BindingNumber(Binding));
+    Setup.DeviceName := @DeviceName[0];
+  end;
+  Relay := CreateRelayFromSetup(Setup);
+  if Relay = nil then
+  begin
+    Binding^.InUse := False;
+    Exit;
+  end;
+  Indexed := FindIndexedDriver(DriverName);
+  if (Indexed <> nil) and (Indexed^.MemoryLimit <> 0) then
+    Relay^.MemoryLimit := Indexed^.MemoryLimit;
+  if Indexed <> nil then
+    Inc(Indexed^.BoundCount);
+  Binding^.Relay := Relay;
+  UsbAddRemovalHandler(Device, @InterfaceRemoved, Binding);
+  Result := True;
+end;
+
+function RelayOfNode(NodeId: QWord): PRelay;
+var
+  Index: LongInt;
+begin
+  MakeBindingsReady;
+  for Index := 0 to MaximumBindings - 1 do
+    if Bindings[Index].InUse and (Bindings[Index].NodeId = NodeId) and not Bindings[Index].Gone and
+       (Bindings[Index].Relay <> nil) then
+      Exit(Bindings[Index].Relay);
+  Result := nil;
+end;
+
+procedure DescribeBinding(NodeId: QWord; var Binding: TAbiDeviceBinding);
+var
+  Relay: PRelay;
+begin
+  Relay := RelayOfNode(NodeId);
+  if Relay = nil then
+    Exit;
+  Binding.DriverMode := DeviceDriverModeUser;
+  Binding.RelayId := Relay^.Id;
+  case Relay^.Phase of
+    PhaseRunning: Binding.RelayState := RelayStateRunning;
+    PhaseRestartDelay: Binding.RelayState := RelayStateRecovering;
+    PhaseFailed: Binding.RelayState := RelayStateFailed;
+    PhaseRemoved: Binding.RelayState := RelayStateRemoved;
+    PhaseWaitingForDriver: Binding.RelayState := RelayStateWaitingForDriver;
+    PhaseWaitingForService: Binding.RelayState := RelayStateWaitingForService;
+  else
+    Binding.RelayState := RelayStateStarting;
+  end;
+  Binding.Restarts := Relay^.Restarts;
+  Binding.HostProcessId := Relay^.HostProcessId;
+end;
+
+procedure InstallUserModeBindingQueries;
+begin
+  MakeBindingsReady;
+  DescribeUserModeBinding := @DescribeBinding;
+end;
+
+{ --- User-mode only drivers ----------------------------------------------------- }
+
+{ The probe of every user-mode only driver: the index entry of the
+  driver being offered the interface (Device^.ProbingDriver), its
+  matching entry's property condition, then the relay. }
+function ProbeUserModeInterface(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
+var
+  Driver: PIndexedDriver;
+  InterfaceIndex: LongInt;
+  Node: PDeviceNode;
+  Match: PDeviceMatch;
+  Index: LongWord;
+begin
+  Result := False;
+  if Device^.ProbingDriver = nil then
+    Exit;
+  Driver := FindIndexedDriver(Device^.ProbingDriver);
+  if Driver = nil then
+    Exit;
+  InterfaceIndex := (PtrUInt(UsbInterface) - PtrUInt(@Device^.Interfaces.Interfaces[0])) div SizeOf(TUsbInterfaceInfo);
+  Node := Device^.InterfaceNodes[InterfaceIndex];
+  if Node = nil then
+    Exit;
+  Match := FirstUsbMatch(@Driver^.Matches[0], Node^.Usb);
+  if Match = nil then
+    Exit;
+  Index := LongWord(PtrUInt(Match^.Data));
+  if not IndexedConditionHolds(Driver, Index, Node) then
+    Exit;
+  Result := BindUsbInterfaceToRelay(Device, UsbInterface, Device^.ProbingDriver, Driver^.ClassKind, False);
+end;
+
+procedure RegisterUserModeDriver(Driver: PIndexedDriver);
+begin
+  MakeBindingsReady;
+  if Driver^.DescriptionRegistered or ((Driver^.Flags and DriverIndexDualMode) <> 0) or (Driver^.MatchCount = 0) then
+    Exit;
+  AcquireMutex(DescriptionLock);
+  if not Driver^.DescriptionRegistered then
+  begin
+    FillMemory(@Driver^.Description, SizeOf(Driver^.Description), 0);
+    Driver^.Description.Name := @Driver^.Name[0];
+    Driver^.Description.Bus := DeviceBusUsb;
+    Driver^.Description.Matches := @Driver^.Matches[0];
+    Driver^.Description.Service := DeviceServiceIoSystem;
+    Driver^.Description.BusRoutine := Pointer(@ProbeUserModeInterface);
+    Driver^.DescriptionRegistered := RegisterLateUsbInterfaceDriver(@Driver^.Description);
+    if Driver^.DescriptionRegistered then
+    begin
+      DebugBeginMessage;
+      DebugWriteTag('relay');
+      DebugWrite(@Driver^.Name[0]);
+      DebugWriteLine(' (user mode) takes USB interfaces from now on');
+      DebugEndMessage;
+    end;
+  end;
+  ReleaseMutex(DescriptionLock);
+end;
+
+end.

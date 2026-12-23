@@ -21,9 +21,15 @@
   and carries their reports and messages (the protocols themselves are
   in kernel/drivers/gamepads).
 
-  Its match table is xpad's (vendor and interface class for the Xbox
-  pads) and every HID interface; registered before the HID driver, it
-  is tried first among equals, and takes:
+  It is two drivers. gamepad-vendor has xpad's table (vendor and
+  interface class for the Xbox pads) and Sony's pads by vendor and
+  product (HID interfaces), and is dual mode: in user mode (the default;
+  driver.mode=gamepad-vendor:kernel or drivers mode for the kernel's)
+  its probe binds the interface to a relay running the gamepad-vendor
+  package (Relay.UsbDevices), which speaks the same protocols with the
+  same units. gamepad has every HID interface, kernel mode only (generic
+  HID controllers). Registered before the HID driver, they are tried
+  first among equals, and take:
 
   - Xbox 360 pads (FFh/5Dh/01h) and an Xbox 360 Wireless Receiver's
     four pad links (FFh/5Dh/81h; the headset links, 82h, are left);
@@ -67,7 +73,14 @@ uses
   Drivers.GamepadMessages,
   Drivers.GamepadProtocols,
   Drivers.GamepadHosts,
+  Drivers.PlayStationReports,
+  Runtime.Text,
+  Relay.Index,
+  Relay.UsbDevices,
   Debug.Output;
+
+const
+  VendorDriverName = 'gamepad-vendor';
 
 const
   RequestGetDescriptor = 6;
@@ -222,6 +235,11 @@ begin
     FreeKernelMemory(Descriptor);
 end;
 
+function IsVendorDriver(Usb: PUsbDevice): Boolean;
+begin
+  Result := (Usb^.ProbingDriver <> nil) and TextIsEqual(Usb^.ProbingDriver, VendorDriverName);
+end;
+
 function ProbeUsbGamepad(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Protocol: Word;
@@ -243,6 +261,10 @@ begin
     Exit;
   if not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, True, InEndpoint) then
     Exit;
+  { gamepad-vendor's pads in user mode: the package drives them. }
+  if IsVendorDriver(Usb) and (Protocol <> GamepadProtocolHid) and
+     DualModeDriverRunsInUserMode(VendorDriverName) then
+    Exit(BindUsbInterfaceToRelay(Usb, UsbInterface, VendorDriverName, DriverClassGamepad, True));
   if not PrepareDevice(Usb, UsbInterface, Protocol, Device) then
     Exit;
   Pad := PUsbGamepad(AllocateZeroedKernelMemory(SizeOf(TUsbGamepad)));
@@ -283,14 +305,21 @@ const
     $03F0, $044F, $045E, $0738, $0B05, $0E6F, $0F0D, $10F5, $1532, $20D6, $24C6, $294B, $2DC8, $2E24, $2E95,
     $3285, $3537, $366C);
 
+  SonyProducts: array[0..5] of Word = (
+    ProductDualShock3, ProductDualShock4, ProductDualShock4Second, ProductDualShock4Adapter, ProductDualSense,
+    ProductDualSenseEdge);
+
 var
-  GamepadMatches: array[0..High(Xbox360Vendors) * 2 + High(XboxOneVendors) + 4] of TDeviceMatch;
+  VendorMatches: array[0..High(Xbox360Vendors) * 2 + High(XboxOneVendors) + High(SonyProducts) + 4] of TDeviceMatch;
+  VendorDriver: TDriverDescription;
+  GamepadMatches: array[0..1] of TDeviceMatch;
   GamepadDriver: TDriverDescription;
 
-{ xpad's table (both Xbox 360 protocols a vendor, the Xbox One
-  protocol), then every HID interface (hid-sony, hid-playstation and
-  hid-generic's game pads: the probe reads the report descriptor and
-  leaves what is no game controller to the HID driver). }
+{ gamepad-vendor: xpad's table (both Xbox 360 protocols a vendor, the
+  Xbox One protocol) and Sony's pads (hid-sony, hid-playstation); then
+  gamepad: every HID interface (hid-generic's game pads: the probe reads
+  the report descriptor and leaves what is no game controller to the
+  HID driver). }
 procedure RegisterUsbGamepadDriver;
 var
   Count: Integer;
@@ -300,20 +329,29 @@ begin
   Count := 0;
   for Index := 0 to High(Xbox360Vendors) do
   begin
-    GamepadMatches[Count] := UsbVendorInterfaceMatch(Xbox360Vendors[Index], UsbClassVendorSpecific,
+    VendorMatches[Count] := UsbVendorInterfaceMatch(Xbox360Vendors[Index], UsbClassVendorSpecific,
       UsbSubclassXbox360, UsbProtocolXbox360Wired, nil);
-    GamepadMatches[Count + 1] := UsbVendorInterfaceMatch(Xbox360Vendors[Index], UsbClassVendorSpecific,
+    VendorMatches[Count + 1] := UsbVendorInterfaceMatch(Xbox360Vendors[Index], UsbClassVendorSpecific,
       UsbSubclassXbox360, UsbProtocolXbox360Wireless, nil);
     Inc(Count, 2);
   end;
   for Index := 0 to High(XboxOneVendors) do
   begin
-    GamepadMatches[Count] := UsbVendorInterfaceMatch(XboxOneVendors[Index], UsbClassVendorSpecific,
+    VendorMatches[Count] := UsbVendorInterfaceMatch(XboxOneVendors[Index], UsbClassVendorSpecific,
       UsbSubclassXboxOne, UsbProtocolXboxOne, nil);
     Inc(Count);
   end;
-  GamepadMatches[Count] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
-  GamepadMatches[Count + 1] := EndOfMatches;
+  for Index := 0 to High(SonyProducts) do
+  begin
+    VendorMatches[Count] := UsbDeviceInterfaceMatch(VendorSony, SonyProducts[Index], UsbClassHid, MatchAny,
+      MatchAny, nil);
+    Inc(Count);
+  end;
+  VendorMatches[Count] := EndOfMatches;
+  RegisterUsbInterfaceDriver(VendorDriver, VendorDriverName, @VendorMatches[0], @ProbeUsbGamepad);
+  RegisterDualModeDriver(VendorDriverName, DriverClassGamepad, True);
+  GamepadMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
+  GamepadMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(GamepadDriver, 'gamepad', @GamepadMatches[0], @ProbeUsbGamepad);
 end;
 

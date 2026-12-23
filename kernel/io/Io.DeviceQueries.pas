@@ -31,6 +31,15 @@ interface
 uses
   Abi.SystemCalls;
 
+type
+  { Fills in the user-mode part of a node's binding (its mode, relay,
+    host process and restarts) when a relay drives it; set by the relay
+    (Relay.Devices). }
+  TDescribeUserModeBinding = procedure(NodeId: QWord; var Binding: TAbiDeviceBinding);
+
+var
+  DescribeUserModeBinding: TDescribeUserModeBinding = nil;
+
 procedure FillSnapshotInfo(out Info: TAbiDevicesSnapshotInfo);
 procedure ListDeviceNodes(var List: TAbiDevicesNodeList);
 { Buffer holds a part's record (Length bytes) with its header filled
@@ -179,6 +188,9 @@ begin
       if Node^.Candidates[Index].Outcome = DeviceCandidateWon then
         Binding.Rank := Node^.Candidates[Index].Rank;
   end;
+  Binding.DriverMode := DeviceDriverModeKernel;
+  if (Node^.Driver <> nil) and Assigned(DescribeUserModeBinding) then
+    DescribeUserModeBinding(Node^.Id, Binding);
   Binding.CandidateCount := LongWord(Node^.CandidateCount);
   for Index := 0 to Node^.CandidateCount - 1 do
   begin

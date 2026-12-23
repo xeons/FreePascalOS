@@ -101,13 +101,17 @@ uses
   Processes.Thread,
   Kernel.Scheduler,
   Kernel.LedgerOwners,
+  Kernel.Clock,
   Io.Gamepads,
+  Io.EventLatency,
   Debug.Output;
 
 const
   MaximumHosts = 32;
 
 var
+  { Kernel mode's interrupt to event latency (Io.EventLatency). }
+  LatencyPath: LongInt = NoLatencyPath;
   Hosts: array[0..MaximumHosts - 1] of PGamepadHost;
   HostCount: PtrUInt;
   HostsLock: TSpinLock;
@@ -204,7 +208,9 @@ var
   Slot: LongInt;
   HasMessages: Boolean;
   PreviousLevel: TPriorityLevel;
+  Stamp: QWord;
 begin
+  Stamp := ClockNanoseconds div 1000;
   PreviousLevel := AcquireSpinLock(Host^.Lock);
   if Host^.IsStopped then
   begin
@@ -221,7 +227,12 @@ begin
   if GamepadPadArrived in Outcomes then
     ConnectPad(Host)
   else if (GamepadStateChanged in Outcomes) and (Slot >= 0) then
+  begin
     UpdateGamepad(Slot, State);
+    { Interrupt to event latency, kernel mode: the report to its state
+      in /dev/gamepads. }
+    RecordLatency(LatencyPath, MicrosecondsSince(Stamp));
+  end;
   if HasMessages then
     WakeThread;
 end;
@@ -392,6 +403,7 @@ procedure InitializeGamepadHosts;
 begin
   InitializeSpinLock(HostsLock);
   InitializeEvent(WorkQueued, EventKindSynchronization, False);
+  LatencyPath := FindLatencyPath('gamepad', EventLatencyKernelMode);
 end;
 
 end.

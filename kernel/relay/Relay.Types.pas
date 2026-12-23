@@ -23,10 +23,13 @@
 
   A relay knows its device only through TRelayedDevice: what a grant
   may reach of it (its description, its registers, its interrupt
-  sources) and how it is reset. Whatever owns the device fills that in:
-  today the relay test device (Relay.TestDevice); a device node's
-  binding later, when the device manager binds the relay as a node's
-  function driver. Nothing in the relay looks at the device otherwise.
+  sources) and how it is reset, and for a USB interface through
+  TRelayUsbBackend (its descriptors, its transfers, its interrupt IN
+  reports). Whatever owns the device fills that in: the relay test
+  device (Relay.TestDevice), a USB interface node bound to a user-mode
+  driver (Relay.UsbDevices), the virtual USB devices of the tests
+  (Relay.VirtualUsb). Nothing in the relay looks at the device
+  otherwise.
 
   The units: Relay.Interrupts (interrupt objects), Relay.Grants (grant
   objects and their calls), Relay.Trace (the trace ring), Relay.Rings
@@ -35,7 +38,13 @@
   control channel), Relay.Recovery (fencing and restart),
   Relay.Service (the driver service's port), Relay.Worker (each
   relay's thread), Relay.Admin (/dev/relays), Relay.Options
-  (driver.check= and driver.inject=), Relay.Devices (making relays).
+  (driver.check= and driver.inject=), Relay.Devices (making relays),
+  Relay.BusRing and Relay.UsbPolicy (a USB interface grant's
+  transfers), Relay.Classes, Relay.LightClass and Relay.GamepadClass
+  (the classes a driver publishes), Relay.Index (the user-mode drivers
+  the driver service registered, dual mode), Relay.UsbDevices (USB
+  interfaces bound to a user-mode driver), Relay.Removal (the device
+  went away), Relay.VirtualUsb (test devices).
 }
 unit Relay.Types;
 
@@ -56,7 +65,7 @@ uses
   Relay.Trace;
 
 const
-  RelayMaximumRelays = 16;
+  RelayMaximumRelays = 32;
   RelayMaximumOutstanding = DriverRingEntries;
   RelayPoolSlotBytes = 4096;
   RelayPoolSlots = DriverRingPoolBytes div RelayPoolSlotBytes;
@@ -77,6 +86,10 @@ const
   InterruptAcknowledgeDeadline = 2000;
   { The test class's request watchdog. }
   TestClassRequestDeadline = 4000;
+  { The light and gamepad classes' (a light set, a rumble written). }
+  DeviceClassRequestDeadline = 2000;
+  { How long a removal waits for the driver's answer to SurpriseRemoved. }
+  SurpriseRemovedDeadline = 1000;
   RecoveryWindowMilliseconds = 600000;
   RecoveryLimit = 3;
   ViolationLimit = 16;
@@ -103,6 +116,30 @@ type
   end;
   PRelayedDevice = ^TRelayedDevice;
 
+  { Each report of an interrupt IN endpoint, at dispatch level. }
+  TRelayReportHandler = procedure(Context: Pointer; Endpoint: Byte; Data: PByte; Length: LongWord);
+
+  { A USB interface as its grant reaches it (DriverBusUsbInterface). The
+    transfers are called at PassiveLevel and wait for the transfer;
+    each answers an Abi error (ErrorNoDevice once the device is gone,
+    ErrorBusy for a stalled endpoint). }
+  TRelayUsbBackend = record
+    Context: Pointer;
+    Describe: procedure(Context: Pointer; var Description: TAbiGrantUsbDescription);
+    { Setup as in DriverUsbControl; Buffer holds wLength bytes. }
+    Control: function(Context: Pointer; Setup: QWord; Buffer: Pointer; out Moved: LongWord): LongInt;
+    InterruptOut: function(Context: Pointer; Endpoint: Byte; Buffer: Pointer; Length: LongWord): LongInt;
+    Bulk: function(Context: Pointer; Endpoint: Byte; Buffer: Pointer; Length: LongWord;
+      out Moved: LongWord): LongInt;
+    ClearHalt: function(Context: Pointer; Endpoint: Byte): LongInt;
+    { Starts reading the interrupt IN endpoint over and over: Handler
+      gets each report. It cannot be stopped; it ends with the device. }
+    StartReports: function(Context: Pointer; Endpoint: Byte; Handler: TRelayReportHandler;
+      HandlerContext: Pointer): LongInt;
+    IsGone: function(Context: Pointer): Boolean;
+  end;
+  PRelayUsbBackend = ^TRelayUsbBackend;
+
   TRelayPhase = (
     PhaseIdle,
     PhaseWaitingForService,
@@ -113,7 +150,11 @@ type
     PhaseSetupStream,
     PhaseRunning,
     PhaseRestartDelay,
-    PhaseFailed
+    PhaseFailed,
+    { No driver of its name registered by the driver service yet. }
+    PhaseWaitingForDriver,
+    { The device went away: the worker took the instance down and ended. }
+    PhaseRemoved
   );
 
   TOutstandingRequest = record
@@ -178,7 +219,8 @@ type
     FailureVersion,
     FailureStartRefused,
     FailureInjectedCrash,
-    FailureRestartAsked
+    FailureRestartAsked,
+    FailureDeviceGone
   );
 
   PRelay = ^TRelay;
@@ -191,6 +233,39 @@ type
     Device: TRelayedDevice;
     ClassDevice: PDeviceObject;
     MemoryLimit: QWord;
+    { Goes up each time the record is used for another device (removed
+      relays' records are used again): a class device of an earlier one
+      finds it changed. }
+    Incarnation: LongWord;
+    { The device node it drives (0: none, the test device or a virtual
+      device) and its location. }
+    NodeId: QWord;
+    { DriverBus*; for DriverBusUsbInterface, Usb is the interface and
+      Bus the bus ring's state (Relay.BusRing). }
+    BusKind: LongWord;
+    Usb: TRelayUsbBackend;
+    Bus: Pointer;
+    { The class it publishes (DriverClass*) and the class part's state
+      (Relay.LightClass, Relay.GamepadClass). }
+    ClassKind: LongWord;
+    ClassState: Pointer;
+    { The light's or the game controller's own state (the record is kept
+      for the relay's next device, sized for the larger). }
+    ClassPart: Pointer;
+    { The user-mode build of a dual-mode driver. }
+    DualMode: Boolean;
+    { Interrupt IN endpoints whose reports run (bit: endpoint number);
+      they cannot be stopped, so they outlive instances. }
+    ReportsStarted: LongWord;
+    { Set by Relay.Removal; the worker takes the instance down, says so
+      (RemovalDone) and ends. }
+    RemovalAsked: Boolean;
+    RemovalDone: TEvent;
+    WorkerEnded: Boolean;
+    { Its interrupt to event latency path (Io.EventLatency), found at the
+      first sample. }
+    LatencyPath: LongInt;
+    LatencyPathKnown: Boolean;
 
     { Guards the request state below (and the submission ring, whose
       only producer the relay is). Never held while waiting. }

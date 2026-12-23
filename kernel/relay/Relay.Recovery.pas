@@ -40,6 +40,12 @@
 
   The class device stays: clients keep their handles throughout, and
   its generation goes up at each restart.
+
+  A USB interface's bus ring closes with the instance (Relay.BusRing);
+  a removed device (RemoveRelayedDevice, the worker's last turn) gets
+  SurpriseRemoved and up to 1 s, then its host is ended, everything
+  waiting fails with ErrorNoDevice, the class registrations are
+  withdrawn and the class device unlisted.
 }
 unit Relay.Recovery;
 
@@ -53,6 +59,8 @@ uses
 procedure RecoverFromFailure(Relay: PRelay; Failure: TRelayFailure);
 { A failed device is given another start (drivers enable). }
 procedure EnableFailedDevice(Relay: PRelay);
+{ The device went: the instance ends, nothing is restarted. Worker. }
+procedure RemoveRelayedDevice(Relay: PRelay);
 
 implementation
 
@@ -72,6 +80,9 @@ uses
   Relay.Interrupts,
   Relay.Requests,
   Relay.Rings,
+  Relay.BusRing,
+  Relay.Classes,
+  Io.Manager,
   Relay.Trace,
   Debug.Output;
 
@@ -89,6 +100,7 @@ begin
     FailureStartRefused: Result := 'the start failed';
     FailureInjectedCrash: Result := 'injected crash';
     FailureRestartAsked: Result := 'restart asked for';
+    FailureDeviceGone: Result := 'the device was removed';
   else
     Result := 'unknown';
   end;
@@ -114,9 +126,9 @@ begin
     end;
 end;
 
-{ StopDevice (recovery) to a host that still answers; up to 1 s for its
-  answer, keeping what it saves meanwhile. }
-procedure StopCleanly(Relay: PRelay);
+{ StopDevice (recovery), or SurpriseRemoved, to a host that still
+  answers; up to 1 s for its answer, keeping what it saves meanwhile. }
+procedure StopCleanly(Relay: PRelay; Kind: LongWord);
 var
   Stop: TAbiDriverStopDevice;
   Handles: TControlHandles;
@@ -135,8 +147,13 @@ begin
   FillMemory(@Stop, SizeOf(Stop), 0);
   Stop.Reason := DriverStopRecovery;
   NoHandles(Handles);
-  if SendControlMessage(Relay, DriverMessageStopDevice, @Stop, SizeOf(Stop), Handles, StopDeviceDeadline) <>
-     ErrorNone then
+  if Kind = DriverMessageSurpriseRemoved then
+  begin
+    if SendControlMessage(Relay, Kind, @Stop, SizeOf(TAbiDriverMessageHeader), Handles, SurpriseRemovedDeadline) <>
+       ErrorNone then
+      Exit;
+  end
+  else if SendControlMessage(Relay, Kind, @Stop, SizeOf(Stop), Handles, StopDeviceDeadline) <> ErrorNone then
     Exit;
   Sequence := Relay^.NextSequence;
   GiveUpAt := UptimeMilliseconds + StopDeviceDeadline;
@@ -156,7 +173,7 @@ begin
     if Length < SizeOf(Header) then
       Continue;
     CopyMemory(@Header, Relay^.ReceiveBuffer, SizeOf(Header));
-    if (Header.Answers = Sequence) and (Header.Kind = DriverMessageStopDevice) then
+    if (Header.Answers = Sequence) and (Header.Kind = Kind) then
       Exit;
     { A record saved on the way out. }
     if (Header.Kind = DriverMessageSaveRestartRecord) and (Length >= SizeOf(Save)) then
@@ -183,8 +200,10 @@ procedure EndInstance(Relay: PRelay; Failure: TRelayFailure);
 begin
   if (Relay^.KernelEnd <> nil) and (Relay^.Phase = PhaseRunning) and
      not (Failure in [FailureHostEnded, FailureInjectedCrash, FailureRestartAsked, FailureViolations,
-       FailureNotConfined]) then
-    StopCleanly(Relay);
+       FailureNotConfined, FailureDeviceGone]) then
+    StopCleanly(Relay, DriverMessageStopDevice)
+  else if (Relay^.KernelEnd <> nil) and (Relay^.Phase = PhaseRunning) and (Failure = FailureDeviceGone) then
+    StopCleanly(Relay, DriverMessageSurpriseRemoved);
   EndHostProcess(Relay^.HostProcessId);
   if Relay^.KernelEnd <> nil then
     DereferenceObject(Relay^.KernelEnd);
@@ -196,6 +215,7 @@ end;
 
 procedure Reclaim(Relay: PRelay);
 begin
+  CloseBusRing(Relay);
   ReclaimOutstandingRequests(Relay);
   Relay^.Device.Reset(Relay^.Device.Context);
   ReleaseRingSection(Relay);
@@ -278,6 +298,32 @@ begin
   AddTraceEntry(Relay^.Trace, RelayTraceRestart, Relay^.Generation, 0, Int64(Delay), 0, 0);
   Relay^.Phase := PhaseRestartDelay;
   Relay^.RestartAt := UptimeMilliseconds + Delay;
+end;
+
+procedure RemoveRelayedDevice(Relay: PRelay);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  MarkBusGone(Relay);
+  AddTraceEntry(Relay^.Trace, RelayTraceFailure, Ord(FailureDeviceGone), 0, 0, 0, 0);
+  Relay^.PendingFailure := FailureNone;
+  Fence(Relay);
+  EndInstance(Relay, FailureDeviceGone);
+  PreviousLevel := AcquireSpinLock(Relay^.Lock);
+  Relay^.Phase := PhaseRemoved;
+  ReleaseSpinLock(Relay^.Lock, PreviousLevel);
+  Reclaim(Relay);
+  FailWaitingRequests(Relay, ErrorNoDevice);
+  WithdrawClass(Relay);
+  if Relay^.ClassDevice <> nil then
+    UnlistDevice(Relay^.ClassDevice);
+  DebugBeginMessage;
+  DebugWriteTag('relay');
+  DebugWrite(@Relay^.DriverName[0]);
+  DebugWrite(': ');
+  DebugWrite(@Relay^.Identifier[0]);
+  DebugWriteLine(' was removed');
+  DebugEndMessage;
 end;
 
 procedure EnableFailedDevice(Relay: PRelay);

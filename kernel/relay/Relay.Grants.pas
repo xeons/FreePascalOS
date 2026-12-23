@@ -34,7 +34,10 @@
   register read or write within a memory resource, and connecting an
   interrupt resource (a new interrupt object in the caller's handle
   table, which the relay keeps a reference to so it can disconnect it).
-  Each is traced; one refused is logged in checking mode.
+  A USB interface's grant (DriverBusUsbInterface) describes the
+  interface (ControlGrantUsbDescribe) and opens its bus ring
+  (ControlGrantUsbOpenRing, Relay.BusRing), through which its transfers
+  go. Each is traced; one refused is logged in checking mode.
 }
 unit Relay.Grants;
 
@@ -80,6 +83,7 @@ uses
   Processes.Thread,
   Kernel.Mutex,
   Relay.Interrupts,
+  Relay.BusRing,
   Relay.Trace,
   Debug.Output;
 
@@ -123,6 +127,9 @@ end;
 
 procedure NoteRefused(Grant: PDeviceGrant; Code: QWord; Error: LongInt);
 begin
+  { A revoked grant's relay may drive another device by now. }
+  if Grant^.Revoked then
+    Exit;
   AddTraceEntry(Grant^.Relay^.Trace, RelayTraceGrantCall, LongWord(Code), 0, 0, Error, 0);
   if (Grant^.Relay^.CheckFlags and DriverCheckStrictProtocol) = 0 then
     Exit;
@@ -243,6 +250,43 @@ begin
     ErrorNone, 0);
 end;
 
+function DescribeUsb(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Description: TAbiGrantUsbDescription;
+  Relay: PRelay;
+begin
+  Relay := Grant^.Relay;
+  if Relay^.BusKind <> DriverBusUsbInterface then
+    Exit(Refuse(Grant, ControlGrantUsbDescribe, ErrorUnsupported));
+  if DataBytes < SizeOf(Description) then
+    Exit(Refuse(Grant, ControlGrantUsbDescribe, ErrorInvalidArgument));
+  FillMemory(@Description, SizeOf(Description), 0);
+  Relay^.Usb.Describe(Relay^.Usb.Context, Description);
+  Description.Size := SizeOf(Description);
+  CopyMemory(Data, @Description, SizeOf(Description));
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantUsbDescribe, 0, 0, ErrorNone, 0);
+  Result := 0;
+end;
+
+function OpenUsbRing(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Ring: TAbiGrantUsbRing;
+  Error: LongInt;
+  Relay: PRelay;
+begin
+  Relay := Grant^.Relay;
+  if Relay^.BusKind <> DriverBusUsbInterface then
+    Exit(Refuse(Grant, ControlGrantUsbOpenRing, ErrorUnsupported));
+  if DataBytes < SizeOf(Ring) then
+    Exit(Refuse(Grant, ControlGrantUsbOpenRing, ErrorInvalidArgument));
+  Error := OpenBusRing(Relay, Ring);
+  if Error <> ErrorNone then
+    Exit(Refuse(Grant, ControlGrantUsbOpenRing, Error));
+  CopyMemory(Data, @Ring, SizeOf(Ring));
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantUsbOpenRing, 0, 0, ErrorNone, 0);
+  Result := 0;
+end;
+
 function ControlDeviceGrant(Grant: PDeviceGrant; Code: QWord; Data: Pointer; DataBytes: QWord): Int64;
 begin
   if Grant^.BoundProcessId <> CurrentProcess^.ProcessId then
@@ -253,6 +297,8 @@ begin
     ControlGrantDescribe: Result := Describe(Grant, Data, DataBytes);
     ControlGrantConnectInterrupt: Result := ConnectInterrupt(Grant, Data, DataBytes);
     ControlGrantReadMemory, ControlGrantWriteMemory: Result := AccessMemory(Grant, Code, Data, DataBytes);
+    ControlGrantUsbDescribe: Result := DescribeUsb(Grant, Data, DataBytes);
+    ControlGrantUsbOpenRing: Result := OpenUsbRing(Grant, Data, DataBytes);
   else
     Result := Refuse(Grant, Code, ErrorUnsupported);
   end;

@@ -50,6 +50,7 @@ procedure StartRelayTestDeviceIfAsked;
 implementation
 
 uses
+  Relay.Index,
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
@@ -179,10 +180,9 @@ end;
 
 procedure StartRelayTestDeviceIfAsked;
 var
-  Value: array[0..15] of Char;
   Device: TRelayedDevice;
 begin
-  if not GetKernelOptionValue('driver.test', @Value[0], SizeOf(Value)) or not TextIsEqual(@Value[0], 'on') then
+  if not DriverTestOptionHas('on') then
     Exit;
   FillMemory(@Hardware, SizeOf(Hardware), 0);
   InitializeSpinLock(Hardware.Lock);

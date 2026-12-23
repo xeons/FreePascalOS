@@ -62,13 +62,19 @@ uses
   Kernel.Threads,
   Kernel.Mutex,
   Memory.KernelHeap,
+  Abi.SystemCalls,
   Io.KeyboardBacklight,
+  Relay.Index,
+  Relay.UsbDevices,
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.UsbMatching,
   Drivers.UsbInterfaces,
   Drivers.QmkVia,
   Debug.Output;
+
+const
+  QmkDriverName = 'qmk-backlight';
 
 const
   FrameworkVendorId = $32AC;
@@ -219,6 +225,10 @@ begin
      not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, False, OutEndpoint) or
      not IsRawHid(Usb, UsbInterface) then
     Exit;
+  { In user mode (driver.mode=, drivers mode) the qmk-backlight
+    package drives the interface through a relay. }
+  if DualModeDriverRunsInUserMode(QmkDriverName) then
+    Exit(BindUsbInterfaceToRelay(Usb, UsbInterface, QmkDriverName, DriverClassKeyboardLight, True));
   Light := PQmkLight(AllocateZeroedKernelMemory(SizeOf(TQmkLight)));
   if Light = nil then
     Exit;
@@ -278,7 +288,10 @@ procedure RegisterQmkBacklightDriver;
 begin
   QmkMatches[0] := UsbVendorInterfaceMatch(FrameworkVendorId, UsbClassHid, MatchAny, MatchAny, nil);
   QmkMatches[1] := EndOfMatches;
-  RegisterUsbInterfaceDriver(QmkDriver, 'qmk-backlight', @QmkMatches[0], @ProbeQmkRawHid);
+  RegisterUsbInterfaceDriver(QmkDriver, QmkDriverName, @QmkMatches[0], @ProbeQmkRawHid);
+  { Dual mode: its user-mode build is the qmk-backlight package, run by
+    default. }
+  RegisterDualModeDriver(QmkDriverName, DriverClassKeyboardLight, True);
 end;
 
 end.
