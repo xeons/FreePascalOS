@@ -1,6 +1,6 @@
 --- a/hotspot/src/os/linux/vm/os_linux.cpp
 +++ b/hotspot/src/os/linux/vm/os_linux.cpp
-@@ -94,9 +94,13 @@
+@@ -94,9 +94,15 @@
  # include <semaphore.h>
  # include <fcntl.h>
  # include <string.h>
@@ -10,11 +10,13 @@
  # include <sys/sysinfo.h>
 +#ifndef __freepascalos__
  # include <gnu/libc-version.h>
++#else
++# include <freepascalos/memory-policy.h>
 +#endif
  # include <sys/ipc.h>
  # include <sys/shm.h>
  # include <link.h>
-@@ -255,7 +259,7 @@ bool os::have_special_privileges() {
+@@ -255,7 +261,7 @@ bool os::have_special_privileges() {
  }
  
  
@@ -23,7 +25,7 @@
  // i386: 224, ia64: 1105, amd64: 186, sparc 143
    #ifdef __ia64__
      #define SYS_gettid 1105
-@@ -288,6 +292,10 @@ static char cpu_arch[] = HOTSPOT_LIB_ARCH;
+@@ -288,6 +294,10 @@ static char cpu_arch[] = HOTSPOT_LIB_ARCH;
  // on NPTL, it returns the same pid for all threads, as required by POSIX.)
  //
  pid_t os::Linux::gettid() {
@@ -34,7 +36,7 @@
    int rslt = syscall(SYS_gettid);
    if (rslt == -1) {
       // old kernel, no NPTL support
-@@ -295,6 +303,7 @@ pid_t os::Linux::gettid() {
+@@ -295,6 +305,7 @@ pid_t os::Linux::gettid() {
    } else {
       return (pid_t)rslt;
    }
@@ -42,7 +44,7 @@
  }
  
  // Returns the amount of swap currently configured, in bytes.
-@@ -585,6 +594,15 @@ void os::Linux::hotspot_sigmask(Thread* thread) {
+@@ -585,6 +596,15 @@ void os::Linux::hotspot_sigmask(Thread* thread) {
  // detecting pthread library
  
  void os::Linux::libpthread_init() {
@@ -58,7 +60,7 @@
    // Save glibc and pthread version strings. Note that _CS_GNU_LIBC_VERSION
    // and _CS_GNU_LIBPTHREAD_VERSION are supported in glibc >= 2.3.2. Use a
    // generic name for earlier versions.
-@@ -643,6 +661,7 @@ void os::Linux::libpthread_init() {
+@@ -643,6 +663,7 @@ void os::Linux::libpthread_init() {
    if (os::Linux::is_NPTL() || os::Linux::supports_variable_stack_size()) {
       os::Linux::set_is_floating_stack();
    }
@@ -66,7 +68,7 @@
  }
  
  /////////////////////////////////////////////////////////////////////////////
-@@ -800,7 +819,9 @@ static void *java_start(Thread *thread) {
+@@ -800,7 +821,9 @@ static void *java_start(Thread *thread) {
    // processors with hyperthreading technology.
    static int counter = 0;
    int pid = os::current_process_id();
@@ -77,7 +79,7 @@
  
    ThreadLocalStorage::set_thread(thread);
  
-@@ -1162,6 +1183,28 @@ void os::Linux::capture_initial_stack(size_t max_size) {
+@@ -1162,6 +1185,28 @@ void os::Linux::capture_initial_stack(size_t max_size) {
  
    // Maximum stack size is the easy part, get it from RLIMIT_STACK.
    // If this is "unlimited" then it will be a huge value.
@@ -106,7 +108,7 @@
    struct rlimit rlim;
    getrlimit(RLIMIT_STACK, &rlim);
    size_t stack_size = rlim.rlim_cur;
-@@ -1392,6 +1435,11 @@ jlong os::javaTimeMillis() {
+@@ -1392,6 +1437,11 @@ jlong os::javaTimeMillis() {
  #endif
  
  void os::Linux::clock_init() {
@@ -118,7 +120,7 @@
    // we do dlopen's in this particular order due to bug in linux
    // dynamical loader (see 6348968) leading to crash on exit
    void* handle = dlopen("librt.so.1", RTLD_LAZY);
-@@ -1428,9 +1476,12 @@ void os::Linux::clock_init() {
+@@ -1428,9 +1478,12 @@ void os::Linux::clock_init() {
    }
    warning("No monotonic clock was available - timed services may " \
            "be adversely affected if the time-of-day clock changes");
@@ -132,7 +134,7 @@
  
  #if defined(IA32) || defined(AMD64) || defined(AARCH64)
  #define SYS_clock_getres IA32_ONLY(266)  AMD64_ONLY(229) AARCH64_ONLY(114)
-@@ -1970,6 +2021,12 @@ void * os::dll_load(const char *filename, char *ebuf, int ebuflen)
+@@ -1970,6 +2023,12 @@ void * os::dll_load(const char *filename, char *ebuf, int ebuflen)
    #ifndef EM_RISCV
    #define EM_RISCV      243               /* RISC-V */
    #endif
@@ -145,7 +147,7 @@
    #ifndef EM_LOONGARCH
    #define EM_LOONGARCH  258               /* LoongArch */
    #endif
-@@ -2987,7 +3044,13 @@ int os::Linux::sched_getcpu_syscall(void) {
+@@ -2987,7 +3046,13 @@ int os::Linux::sched_getcpu_syscall(void) {
    unsigned int cpu = 0;
    int retval = -1;
  
@@ -160,7 +162,7 @@
  // Unfortunately we have to bring all these macros here from vsyscall.h
  // to be able to compile on old linuxes.
  # define __NR_vgetcpu 2
-@@ -3187,6 +3250,7 @@ bool os::pd_uncommit_memory(char* addr, size_t size) {
+@@ -3187,6 +3252,7 @@ bool os::pd_uncommit_memory(char* addr, size_t size) {
    return res  != (uintptr_t) MAP_FAILED;
  }
  
@@ -168,7 +170,7 @@
  static
  address get_stack_commited_bottom(address bottom, size_t size) {
    address nbot = bottom;
-@@ -3234,6 +3298,7 @@ address get_stack_commited_bottom(address bottom, size_t size) {
+@@ -3234,6 +3300,7 @@ address get_stack_commited_bottom(address bottom, size_t size) {
  
    return nbot;
  }
@@ -176,7 +178,7 @@
  
  
  // Linux uses a growable mapping for the stack, and if the mapping for
-@@ -3263,6 +3328,9 @@ address get_stack_commited_bottom(address bottom, size_t size) {
+@@ -3263,6 +3330,9 @@ address get_stack_commited_bottom(address bottom, size_t size) {
  
  bool os::pd_create_stack_guard_pages(char* addr, size_t size) {
  
@@ -186,7 +188,7 @@
    if (os::is_primordial_thread()) {
      // As we manually grow stack up to bottom inside create_attached_thread(),
      // it's likely that os::Linux::initial_thread_stack_bottom is mapped and
-@@ -3283,6 +3351,7 @@ bool os::pd_create_stack_guard_pages(char* addr, size_t size) {
+@@ -3283,6 +3353,7 @@ bool os::pd_create_stack_guard_pages(char* addr, size_t size) {
      }
    }
  
@@ -194,3 +196,18 @@
    return os::commit_memory(addr, size, !ExecMem);
  }
  
+@@ -5093,6 +5164,14 @@ void os::init(void) {
+ 
+   clock_tics_per_sec = sysconf(_SC_CLK_TCK);
+ 
++#ifdef __freepascalos__
++  // The code cache is written while executable (call sites patched in
++  // place): the system keeps memory W^X unless the process asks.
++  if (fpos_allow_writable_code() < 0) {
++    warning("the system refused writable code: the JIT compilers cannot run");
++  }
++#endif
++
+   init_random(1234567);
+ 
+   ThreadCritical::initialize();

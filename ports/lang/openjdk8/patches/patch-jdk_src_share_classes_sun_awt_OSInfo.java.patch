@@ -1,0 +1,11 @@
+--- a/jdk/src/share/classes/sun/awt/OSInfo.java
++++ b/jdk/src/share/classes/sun/awt/OSInfo.java
+@@ -93,7 +93,7 @@ public class OSInfo {
+                 return WINDOWS;
+             }
+ 
+-            if (osName.contains("Linux")) {
++            if (osName.contains("Linux") || osName.equals("FreePascalOS")) {
+                 return LINUX;
+             }
+ 

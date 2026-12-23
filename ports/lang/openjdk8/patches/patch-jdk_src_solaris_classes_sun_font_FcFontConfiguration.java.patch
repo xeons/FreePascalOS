@@ -1,0 +1,11 @@
+--- a/jdk/src/solaris/classes/sun/font/FcFontConfiguration.java
++++ b/jdk/src/solaris/classes/sun/font/FcFontConfiguration.java
+@@ -306,7 +306,7 @@ public class FcFontConfiguration extends FontConfiguration {
+ 
+         super.setOsNameAndVersion();
+ 
+-        if (!osName.equals("Linux")) {
++        if (!osName.equals("Linux") && !osName.equals("FreePascalOS")) {
+             return;
+         }
+         try {

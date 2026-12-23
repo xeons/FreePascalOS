@@ -1,0 +1,12 @@
+--- a/jdk/src/solaris/classes/sun/nio/fs/DefaultFileSystemProvider.java
++++ b/jdk/src/solaris/classes/sun/nio/fs/DefaultFileSystemProvider.java
+@@ -59,7 +59,8 @@ public class DefaultFileSystemProvider {
+             .doPrivileged(new GetPropertyAction("os.name"));
+         if (osname.equals("SunOS"))
+             return createProvider("sun.nio.fs.SolarisFileSystemProvider");
+-        if (osname.equals("Linux"))
++        // FreePascalOS offers Linux's interfaces (the mount table, inotify).
++        if (osname.equals("Linux") || osname.equals("FreePascalOS"))
+             return createProvider("sun.nio.fs.LinuxFileSystemProvider");
+         if (osname.contains("OS X"))
+             return createProvider("sun.nio.fs.MacOSXFileSystemProvider");
