@@ -90,6 +90,7 @@ uses
   Io.DeviceManager,
   Io.PciBus,
   Kernel.Mutex,
+  Kernel.Scheduler,
   Debug.Output;
 
 const
@@ -116,6 +117,19 @@ const
   ExpressLinkActive = $2000;
   ExpressSlotCapabilities = $14;
   ExpressSlotHotPlugCapable = $00000040;
+  ExpressSlotPowerControllerPresent = $00000002;
+  ExpressSlotControl = $18;
+  { Power controller control: set is off. }
+  ExpressSlotPowerOff = $0400;
+  ExpressSlotPowerIndicatorMask = $0300;
+  ExpressSlotPowerIndicatorOn = $0100;
+  ExpressSlotStatus = $1A;
+  ExpressSlotPresenceDetected = $0040;
+  { As Linux's pciehp: up to a second for the link after power on, then
+    100 ms before the functions are read. }
+  LinkWaitMilliseconds = 1000;
+  LinkPollMilliseconds = 20;
+  LinkSettleMilliseconds = 100;
 
   BarIo = $1;
   Bar64Bit = $4;
@@ -776,6 +790,44 @@ begin
   end;
 end;
 
+{ A slot with a power controller (QEMU's root ports, a PC's hot plug
+  slots; a USB4 tunnel's downstream ports have none) leaves a card in it
+  unpowered until told: as Linux's pciehp does, the slot is powered and
+  its power indicator lit, then the link waited for. True if it was
+  powered and the link is up. }
+function PowerOnOccupiedSlot(Port: PPciDevice): Boolean;
+var
+  Capability: Word;
+  Control: Word;
+  Waited: LongWord;
+begin
+  Result := False;
+  Capability := FindPciCapability(Port, PciCapabilityExpress);
+  if (Capability = 0) or
+     ((PciRead32(Port, Capability + ExpressSlotCapabilities) and ExpressSlotPowerControllerPresent) = 0) or
+     ((PciRead16(Port, Capability + ExpressSlotStatus) and ExpressSlotPresenceDetected) = 0) then
+    Exit;
+  Control := PciRead16(Port, Capability + ExpressSlotControl);
+  if (Control and ExpressSlotPowerOff) = 0 then
+    Exit;
+  Control := (Control and not (ExpressSlotPowerOff or ExpressSlotPowerIndicatorMask)) or ExpressSlotPowerIndicatorOn;
+  PciWrite16(Port, Capability + ExpressSlotControl, Control);
+  SayDevice(Port, 'hot plug: a card in the slot, power on');
+  Waited := 0;
+  while not LinkIsActive(Port) and (Waited < LinkWaitMilliseconds) do
+  begin
+    SleepMilliseconds(LinkPollMilliseconds);
+    Inc(Waited, LinkPollMilliseconds);
+  end;
+  if not LinkIsActive(Port) then
+  begin
+    SayDevice(Port, 'hot plug: no link after power on');
+    Exit;
+  end;
+  SleepMilliseconds(LinkSettleMilliseconds);
+  Result := True;
+end;
+
 function RescanPciHotplugPorts: Integer;
 var
   Index: Integer;
@@ -793,8 +845,12 @@ begin
     Inc(Index);
     if not IsHotplugPort(Port) then
       Continue;
-    Up := LinkIsActive(Port);
     Below := AnythingBelow(Port);
+    { QEMU's root ports have the link up with the slot's power off,
+      the card hidden until it is powered. }
+    if not Below then
+      PowerOnOccupiedSlot(Port);
+    Up := LinkIsActive(Port);
     if Up and not Below then
       Inc(Result, RescanPort(Port))
     else if not Up and Below then

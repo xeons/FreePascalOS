@@ -504,7 +504,7 @@ procedure Rescan;
 var
   Answer: Int64;
 begin
-  Answer := KernelControlHandleWithData(Handle, ControlDevicesRescan, nil, 0, 0);
+  Answer := KernelControlHandle(Handle, ControlDevicesRescan, 0);
   if Answer < 0 then
     FailWithError(1, ErrorCodeOf(Answer), 'cannot rescan');
   Line(Format('rescanned: %d functions arrived', [Answer]));

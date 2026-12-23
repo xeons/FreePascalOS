@@ -95,6 +95,7 @@ uses
   Io.PlatformDevices,
   Io.Manager,
   Io.BlockDevice,
+  Io.DiskArrival,
   Drivers.NvmeQueues,
   Drivers.NvmeQueueMemory,
   Debug.Output,
@@ -828,6 +829,10 @@ begin
   BlockDevice^.MaximumDiscardBlocks := LargestDeallocateBlocks;
   RegisterBlockDevice(BlockDevice);
   WriteBlockDeviceDescription(BlockDevice);
+  { After boot (a drive in a USB4 enclosure, a hot plug slot): its
+    partitions, /dev entries and volumes as for a USB disk. }
+  if DiskArrivalIsEnabled then
+    AnnounceDiskArrival(BlockDevice);
   Result := True;
 end;
 
