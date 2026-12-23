@@ -184,16 +184,16 @@ type
 
 const
   { Why the drivers that cannot stop cannot. }
-  EcRefusal = 'the boot embedded controller is the namespace''s own supplier: AML reads and writes its region ' +
+  EcRefusal: PChar = 'the boot embedded controller is the namespace''s own supplier: AML reads and writes its region ' +
     '(batteries, thermal zones, the lid) and its queries come as GPE events; as Linux keeps its boot EC, it is ' +
     'never stopped';
-  ChromeEcRefusal = 'the Framework embedded controller is the platform thread''s for the whole boot (its memory ' +
+  ChromeEcRefusal: PChar = 'the Framework embedded controller is the platform thread''s for the whole boot (its memory ' +
     'map, fans, charge limit and USB ports); it has no stop yet';
-  RtcRefusal = 'the kernel reads and sets the wall clock and its alarms in the CMOS clock itself (Hal); this ' +
+  RtcRefusal: PChar = 'the kernel reads and sets the wall clock and its alarms in the CMOS clock itself (Hal); this ' +
     'node only names it';
-  HpetRefusal = 'the HPET is the kernel''s clock source and event timer, set up from the HPET table before any ' +
+  HpetRefusal: PChar = 'the HPET is the kernel''s clock source and event timer, set up from the HPET table before any ' +
     'driver (Hal.Hpet)';
-  PciLinkRefusal = 'the PCI interrupt links are routed once for every PCI interrupt line (Io.InterruptRouting); ' +
+  PciLinkRefusal: PChar = 'the PCI interrupt links are routed once for every PCI interrupt line (Io.InterruptRouting); ' +
     'the lines connected through them stay';
 
 var
