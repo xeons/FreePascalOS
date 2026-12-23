@@ -262,6 +262,7 @@ uses
   Runtime.Text,
   Abi.SystemCalls,
   Io.DeviceQueueRules,
+  Io.Lights,
   Kernel.Mutex,
   Kernel.Clock,
   Io.PowerManagement,
@@ -629,6 +630,8 @@ begin
   Request.Offset := FirstBlock * Device^.BlockSize;
   if not EnterGates(Device) then
     Exit(False);
+  { ledtrig-disk's disk-activity, disk-read and disk-write. }
+  NoteDiskActivity(Operation = IoFunctionWrite);
   Result := (CallDriverAndWaitBounded(Device^.StorageDevice, Request, False) = ErrorNone) and
     (QWord(Request.Information) = Request.Length);
   LeaveGates(Device);

@@ -70,6 +70,7 @@ uses
   Kernel.Arch.Cpu,
   Kernel.Mutex,
   Io.PowerManagement,
+  Io.Lights,
   Debug.Output;
 
 const
@@ -84,6 +85,8 @@ type
     Context: Pointer;
     Percent: LongWord;
     LostLevel: Boolean;
+    { Its light in the lights class. }
+    ClassLight: PLight;
   end;
 
 var
@@ -121,10 +124,47 @@ begin
   DebugEndMessage;
 end;
 
+{ The lights class's setter: the one light. }
+function SetClassLight(Context: Pointer; Brightness: LongWord): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  if DevicesAreSuspended then
+    Exit;
+  TakeLock;
+  for Index := 0 to LightCount - 1 do
+    if Lights[Index].Context = Context then
+    begin
+      Result := Lights[Index].Setter(Context, Brightness);
+      if Result then
+        Lights[Index].Percent := Brightness;
+    end;
+  ReleaseMutex(Lock);
+end;
+
+{ Linux's names: cros_kbd_led_backlight's "chromeos::kbd_backlight" for
+  the embedded controller's (no context), "NAME::kbd_backlight" for a
+  keyboard's. }
+procedure MakeClassLightName(Name: PChar; Context: Pointer; Text: PChar; Capacity: Integer);
+var
+  Length_: PtrUInt;
+begin
+  if Context = nil then
+    CopyText(Text, 'chromeos', Capacity)
+  else
+    CopyText(Text, Name, Capacity - 16);
+  Length_ := TextLength(Text);
+  CopyText(Text + Length_, '::kbd_backlight', Capacity - Integer(Length_));
+end;
+
 procedure RegisterKeyboardLight(Name: PChar; Setter: TKeyboardLightSetter; Getter: TKeyboardLightGetter;
   Context: Pointer; Percent: LongWord);
 var
   Light: ^TKeyboardLight;
+  ClassName: array[0..47] of Char;
+  ClassLight: PLight;
+  Index: Integer;
 begin
   TakeLock;
   if LightCount = MaximumLights then
@@ -142,24 +182,38 @@ begin
   Inc(LightCount);
   if (Wanted <> NoLevelWanted) and Setter(Context, Wanted) then
     Light^.Percent := Wanted;
+  Percent := Light^.Percent;
   ReleaseMutex(Lock);
-  WriteLevel(Name, ': keyboard backlight, at ', Light^.Percent);
+  WriteLevel(Name, ': keyboard backlight, at ', Percent);
+  { The class's light, outside the lock (the lights thread takes it
+    while setting). }
+  MakeClassLightName(Name, Context, @ClassName[0], SizeOf(ClassName));
+  ClassLight := RegisterLight(nil, @ClassName[0], 100, Percent, nil, @SetClassLight, Context);
+  TakeLock;
+  for Index := 0 to LightCount - 1 do
+    if Lights[Index].Context = Context then
+      Lights[Index].ClassLight := ClassLight;
+  ReleaseMutex(Lock);
 end;
 
 procedure RemoveKeyboardLight(Context: Pointer);
 var
   Index: Integer;
   Last: Integer;
+  ClassLight: PLight;
 begin
+  ClassLight := nil;
   TakeLock;
   for Index := LightCount - 1 downto 0 do
     if Lights[Index].Context = Context then
     begin
+      ClassLight := Lights[Index].ClassLight;
       for Last := Index to LightCount - 2 do
         Lights[Last] := Lights[Last + 1];
       Dec(LightCount);
     end;
   ReleaseMutex(Lock);
+  UnregisterLight(ClassLight);
 end;
 
 procedure KeyboardLightLostLevel(Context: Pointer);
@@ -180,6 +234,8 @@ function SetKeyboardBacklightPercent(Percent: LongWord): LongInt;
 var
   Index: Integer;
   Failed: Integer;
+  Changed: array[0..MaximumLights - 1] of PLight;
+  Last: Integer;
 begin
   if Percent > 100 then
     Exit(ErrorInvalidArgument);
@@ -189,12 +245,17 @@ begin
   Wanted := Percent;
   Failed := 0;
   for Index := 0 to LightCount - 1 do
+  begin
+    Changed[Index] := Lights[Index].ClassLight;
     if Lights[Index].Setter(Lights[Index].Context, Percent) then
       Lights[Index].Percent := Percent
     else
       Inc(Failed);
+  end;
   Index := LightCount;
   ReleaseMutex(Lock);
+  for Last := 0 to Index - 1 do
+    NoteLightBrightness(Changed[Last], Percent, False);
   if Index = 0 then
     Exit(ErrorNotFound);
   if Failed = Index then
@@ -206,7 +267,11 @@ procedure RefreshKeyboardBacklight;
 var
   Index: Integer;
   Percent: LongWord;
+  Count: Integer;
+  Changed: array[0..MaximumLights - 1] of PLight;
+  Levels: array[0..MaximumLights - 1] of LongWord;
 begin
+  Count := 0;
   if (LightCount = 0) or DevicesAreSuspended then
     Exit;
   TakeLock;
@@ -219,9 +284,20 @@ begin
         Lights[Index].Percent := Wanted;
     end
     else if Assigned(Lights[Index].Getter) and Lights[Index].Getter(Lights[Index].Context, Percent) then
+    begin
+      { Changed by the keyboard's own keys (Fn+Space). }
+      if Percent <> Lights[Index].Percent then
+      begin
+        Changed[Count] := Lights[Index].ClassLight;
+        Levels[Count] := Percent;
+        Inc(Count);
+      end;
       Lights[Index].Percent := Percent;
+    end;
   end;
   ReleaseMutex(Lock);
+  for Index := 0 to Count - 1 do
+    NoteLightBrightness(Changed[Index], Levels[Index], True);
 end;
 
 function GetKeyboardBacklight(out Percent: LongWord; Name: PChar; Capacity: Integer): Integer;
