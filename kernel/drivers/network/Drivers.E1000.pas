@@ -45,8 +45,9 @@ unit Drivers.E1000;
 
 interface
 
-{ Starts every supported Intel controller; returns how many. }
-function InitializeE1000Adapters: Integer;
+{ The driver of Intel's 8254x, 8257x/8258x and I21x Ethernet
+  controllers (e1000 and e1000e), by device ID. }
+procedure RegisterE1000Driver;
 
 implementation
 
@@ -72,7 +73,11 @@ uses
   Drivers.E1000.Models,
   Drivers.E1000.Hardware,
   Drivers.E1000.Rings,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciClassNetwork = $02;
@@ -329,22 +334,26 @@ begin
   Result := True;
 end;
 
-function InitializeE1000Adapters: Integer;
+var
+  E1000Matches: array[0..MaximumE1000Models] of TDeviceMatch;
+  E1000Description: TDriverDescription;
+
+function StartE1000Device(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if StartCard(PciOfNode(Node), PE1000Model(Node^.Match^.Data)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterE1000Driver;
 var
   Index: Integer;
-  Pci: PPciDevice;
-  Model: PE1000Model;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> IntelVendorId) or (Pci^.ClassCode <> PciClassNetwork) then
-      Continue;
-    Model := FindE1000Model(Pci^.DeviceId);
-    if (Model <> nil) and StartCard(Pci, Model) then
-      Inc(Result);
-  end;
+  for Index := 0 to E1000ModelCount - 1 do
+    E1000Matches[Index] := PciDeviceMatch(IntelVendorId, E1000ModelAt(Index)^.DeviceId, E1000ModelAt(Index));
+  E1000Matches[E1000ModelCount] := EndOfMatches;
+  RegisterPciDriver(E1000Description, 'e1000', @E1000Matches[0], DeviceServiceIoSystem, @StartE1000Device);
 end;
 
 end.

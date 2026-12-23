@@ -47,9 +47,12 @@ unit Drivers.Rp1;
 
 interface
 
-{ Finds RP1 on the PCI buses and presents its peripherals; True if it
-  is there and working. }
-function InitializeRp1: Boolean;
+{ The driver of RP1 (1de4:0001, the Pi 5's south bridge), started with
+  the buses: its peripherals become platform devices with working
+  memory and interrupts before any driver binds them. }
+procedure RegisterRp1Driver;
+{ Says so when a Pi 5's PCIe host is there but RP1 was not started. }
+procedure ReportMissingRp1;
 
 implementation
 
@@ -64,6 +67,10 @@ uses
   Io.Pci,
   Io.PlatformDevices,
   Drivers.Rp1Interrupts,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
   Debug.Output;
 
 const
@@ -103,20 +110,6 @@ begin
   end;
   DebugWriteLine('');
   DebugEndMessage;
-end;
-
-function FindRp1Function: PPciDevice;
-var
-  Index: Integer;
-  Candidate: PPciDevice;
-begin
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Candidate := PciDeviceAt(Index);
-    if (Candidate^.VendorId = Rp1VendorId) and (Candidate^.DeviceId = Rp1DeviceId) then
-      Exit(Candidate);
-  end;
-  Result := nil;
 end;
 
 { The brcm,bcm2712-pcie node of the segment RP1 is on. }
@@ -318,7 +311,10 @@ begin
   DebugEndMessage;
 end;
 
-function InitializeRp1: Boolean;
+var
+  Rp1Started: Boolean;
+
+function StartRp1(Pci: PPciDevice): Boolean;
 var
   Rp1: PRp1;
   Count: Integer;
@@ -327,13 +323,7 @@ begin
   Rp1 := PRp1(AllocateZeroedKernelMemory(SizeOf(TRp1)));
   if Rp1 = nil then
     Exit;
-  Rp1^.Pci := FindRp1Function;
-  if Rp1^.Pci = nil then
-  begin
-    if FindPlatformDevice('brcm,bcm2712-pcie', 0) >= 0 then
-      Report('not found on the PCI buses (is the pcie2 link up?)', -1);
-    Exit;
-  end;
+  Rp1^.Pci := Pci;
   DebugBeginMessage;
   DebugWriteTag('rp1');
   DebugWrite('RP1 at ');
@@ -376,6 +366,36 @@ begin
   Count := DescribePeripherals(Rp1);
   ReportWindow(Rp1, Count);
   Result := True;
+end;
+
+var
+  Rp1Matches: array[0..1] of TDeviceMatch;
+  Rp1Description: TDriverDescription;
+
+function StartRp1Device(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if Rp1Started then
+  begin
+    SetNodeReason(Node, 'another RP1 is in use');
+    Exit(DeviceStartDeclined);
+  end;
+  if not StartRp1(PciOfNode(Node)) then
+    Exit(DeviceStartFailed);
+  Rp1Started := True;
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterRp1Driver;
+begin
+  Rp1Matches[0] := PciDeviceMatch(Rp1VendorId, Rp1DeviceId, nil);
+  Rp1Matches[1] := EndOfMatches;
+  RegisterPciDriver(Rp1Description, 'rp1', @Rp1Matches[0], DeviceServiceBuses, @StartRp1Device);
+end;
+
+procedure ReportMissingRp1;
+begin
+  if not Rp1Started and (FindPlatformDevice('brcm,bcm2712-pcie', 0) >= 0) then
+    Report('not found on the PCI buses (is the pcie2 link up?)', -1);
 end;
 
 end.

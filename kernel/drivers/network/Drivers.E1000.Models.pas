@@ -54,9 +54,14 @@ type
 
 const
   IntelVendorId = $8086;
+  { At least the models listed (the driver's match table is this big). }
+  MaximumE1000Models = 96;
 
 { The model with DeviceId (Intel's vendor ID assumed), or nil. }
 function FindE1000Model(DeviceId: Word): PE1000Model;
+{ Every model, for the driver's match table. }
+function E1000ModelCount: Integer;
+function E1000ModelAt(Index: Integer): PE1000Model;
 
 implementation
 
@@ -151,6 +156,16 @@ const
     (DeviceId: $57A0; Family: FamilyHub; Name: 'Intel I219-LM'),
     (DeviceId: $57A1; Family: FamilyHub; Name: 'Intel I219-V')
   );
+
+function E1000ModelCount: Integer;
+begin
+  Result := ModelCount;
+end;
+
+function E1000ModelAt(Index: Integer): PE1000Model;
+begin
+  Result := @Models[Index];
+end;
 
 function FindE1000Model(DeviceId: Word): PE1000Model;
 var

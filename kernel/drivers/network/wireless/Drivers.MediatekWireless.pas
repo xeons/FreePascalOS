@@ -96,7 +96,9 @@ unit Drivers.MediatekWireless;
 
 interface
 
-function InitializeMediatekWirelessAdapters: Integer;
+{ The driver of MediaTek's MT7921/MT7922/MT7925 Wi-Fi adapters, by
+  device ID; mt7921.disable leaves them alone. }
+procedure RegisterMediatekWirelessDriver;
 
 implementation
 
@@ -123,7 +125,11 @@ uses
   MediatekWireless.Suspend,
   MediatekWireless.AccessPoint,
   Io.PowerManagement,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 function OptionOff(Name: PChar): Boolean;
 var
@@ -417,34 +423,48 @@ begin
   Result := True;
 end;
 
-function InitializeMediatekWirelessAdapters: Integer;
+var
+  MediatekWirelessMatches: array[0..MediatekModelCount] of TDeviceMatch;
+  MediatekWirelessDescription: TDriverDescription;
+
+function StartMediatekWirelessDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Pci: PPciDevice;
+begin
+  Pci := PciOfNode(Node);
+  if KernelOptionIsSet('mt7921.disable') then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('mt76');
+    DebugWrite('14c3:');
+    DebugWriteHex(Pci^.DeviceId, 4);
+    DebugWriteLine(' left alone (mt7921.disable)');
+    DebugEndMessage;
+    SetNodeReason(Node, 'left alone (mt7921.disable)');
+    Exit(DeviceStartDeclined);
+  end;
+  if StartAdapter(Pci, PMediatekModel(Node^.Match^.Data)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterMediatekWirelessDriver;
 var
   Index: Integer;
-  Pci: PPciDevice;
-  Model: PMediatekModel;
+  Count: Integer;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if Pci^.VendorId <> MediatekVendorId then
-      Continue;
-    Model := FindMediatekModel(Pci^.DeviceId);
-    if Model = nil then
-      Continue;
-    if KernelOptionIsSet('mt7921.disable') then
+  Count := 0;
+  for Index := 0 to MediatekModelCount - 1 do
+    if MediatekModels[Index].Name <> nil then
     begin
-      DebugBeginMessage;
-      DebugWriteTag('mt76');
-      DebugWrite('14c3:');
-      DebugWriteHex(Pci^.DeviceId, 4);
-      DebugWriteLine(' left alone (mt7921.disable)');
-      DebugEndMessage;
-      Continue;
+      MediatekWirelessMatches[Count] := PciDeviceMatch(MediatekVendorId, MediatekModels[Index].DeviceId,
+        @MediatekModels[Index]);
+      Inc(Count);
     end;
-    if StartAdapter(Pci, Model) then
-      Inc(Result);
-  end;
+  MediatekWirelessMatches[Count] := EndOfMatches;
+  RegisterPciDriver(MediatekWirelessDescription, 'mt7921', @MediatekWirelessMatches[0], DeviceServiceIoSystem,
+    @StartMediatekWirelessDevice);
 end;
 
 end.

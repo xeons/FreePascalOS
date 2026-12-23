@@ -62,6 +62,9 @@ uses
 
 procedure InitializePlatformTables(const BootInformation: TBootInformation);
 procedure InitializeBuses;
+{ After the IOMMU (Kernel.Startup): the drivers that need only the
+  buses start (bridges, a watchdog, RP1). }
+procedure StartBusDrivers;
 procedure InitializeIoSystem;
 { Which keyboards the keys came from (the input test checks both). }
 procedure WriteKeyboardSummary;
@@ -86,14 +89,9 @@ uses
   Io.PciSizes,
   Io.PciPortWindow,
   Drivers.BrcmPcie,
-  Drivers.Rp1,
   Io.BlockDevice,
   Io.Partitions,
-  Drivers.Ahci,
-  Drivers.VirtioBlock,
   Drivers.RamDisk,
-  Drivers.VirtioNet,
-  Drivers.Nvme,
   Drivers.Sdhci,
   Drivers.Xhci,
   Usb4.ConnectionManager,
@@ -101,27 +99,16 @@ uses
   Drivers.AmdGpio,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
-  Drivers.IntelLpssI2c,
   Drivers.I2cHid,
   Drivers.UsbStorage,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
-  Drivers.HdAudio,
-  Drivers.AcpPdm,
-  Drivers.Ac97,
   Drivers.Bcm2712Dma,
   Drivers.HdmiAudio,
   Drivers.UsbAudio,
   Drivers.BluetoothUsb,
   Drivers.UsbVideo,
-  Drivers.E1000,
-  Drivers.Rtl8139,
-  Drivers.Rtl8168,
-  Drivers.Rtl8125,
   Wireless.Thread,
-  Drivers.IntelWireless,
-  Drivers.RealtekWireless,
-  Drivers.MediatekWireless,
   Drivers.SimulatedRadio,
   Drivers.Genet,
   Drivers.CadenceGem,
@@ -141,8 +128,18 @@ uses
   Drivers.RaspberryPiBoard,
   Power.BoardClocks,
   Drivers.Bcm2835Watchdog,
-  Drivers.I6300EsbWatchdog,
-  Io.Watchdog;
+  Io.Watchdog,
+  Drivers.Rp1,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.BuiltinDrivers,
+  Io.DevicesDevice,
+  Io.PciBus,
+  Io.PciHotplug,
+{$ifdef CPUX86_64}
+  Iommu.EduSelfTest,
+{$endif}
+  Abi.SystemCalls;
 
 procedure ScanAllDisksForPartitions;
 var
@@ -213,13 +210,26 @@ begin
   InitializeInterruptRouting;
 end;
 
+var
+  { A device tree's watchdog policy runs from InitializeBuses on. }
+  WatchdogPolicyStarted: Boolean;
+
 procedure InitializeBuses;
 begin
   InitializeInputDevices;
   { A device tree's watchdog (the Pi 5's) armed before any bus is
     brought up, so a bring-up that hangs the machine resets it. }
   if InitializeBcm2835WatchdogFromDeviceTree then
+  begin
     StartWatchdogPolicy;
+    WatchdogPolicyStarted := True;
+  end;
+  { The device manager and its drivers before the buses make nodes;
+    /dev/devices with them. }
+  InitializeDeviceManager;
+  RegisterBuiltinDrivers;
+  InitializeDevicesDevice;
+  InitializePciHotplug;
   InitializePci;
   { Root complexes that are not ECAM (the Raspberry Pi 5's) add their
     functions themselves. }
@@ -230,12 +240,24 @@ begin
     a device (measuring switches its decoding off for a moment). }
   RecordPciSizes;
   WritePciSummary;
-  { The Pi 5's south bridge: its peripherals become platform devices
-    with working memory and interrupts before any driver binds them. }
-  InitializeRp1;
+  { A node for every function; drivers bind to them as the services
+    they need start. }
+  CreatePciDeviceNodes(False);
   { Suspend to RAM: configuration space first, then the MSI-X tables. }
   RegisterPciPowerHandler;
   RegisterMessageInterruptPowerHandler;
+end;
+
+procedure StartBusDrivers;
+begin
+  { The Pi 5's south bridge (Drivers.Rp1): its peripherals become
+    platform devices with working memory and interrupts before any
+    driver binds them. }
+  MarkDeviceServiceReady(DeviceServiceBuses);
+  ReportMissingRp1;
+{$ifdef CPUX86_64}
+  ReportIommuSelfTestNotStarted;
+{$endif}
 end;
 
 procedure InitializeIoSystem;
@@ -250,11 +272,12 @@ begin
   end;
   { The hardware watchdog as early as it can be found (the Pi 3/4's
     needs the mailbox), armed if the options or its driver say so;
-    a device tree's is armed already (InitializeBuses). }
-  if not WatchdogIsPresent then
+    a device tree's is armed already (InitializeBuses), a PCI one
+    (Drivers.I6300EsbWatchdog) started with the buses. }
+  if not WatchdogPolicyStarted then
   begin
-    if not InitializeBcm2835Watchdog then
-      InitializeI6300EsbWatchdog;
+    if not WatchdogIsPresent then
+      InitializeBcm2835Watchdog;
     StartWatchdogPolicy;
   end;
   { The PCI I/O space window (AArch64: from the root bridge's _CRS). }
@@ -267,59 +290,13 @@ begin
   RegisterBlockIoPowerHandler;
   { The image a network boot brought (ramdisk0), the system volume. }
   InitializeRamDisk;
-  { The boot volume's disk first, so it is disk0: an AHCI port on x86-64
-    PCs (and QEMU's q35), a virtio disk on QEMU's AArch64 virt machine,
-    whose firmware cannot boot from AHCI. }
-{$ifdef CPUAARCH64}
-  InitializeVirtioBlockDevices;
-  InitializeAhciControllers;
-{$else}
-  InitializeAhciControllers;
-  InitializeVirtioBlockDevices;
-{$endif}
-  InitializeNvmeControllers;
-  { Network adapters (Io.NetworkAdapters). }
-  InitializeVirtioNetDevices;
-  { Built-in sound first, so it keeps the first device names. }
-  InitializeHdAudioControllers;
-  InitializeAc97Controllers;
-  { The AMD audio coprocessor's digital microphones (after HD Audio, so
-    the codec's input stays /dev/audioin). }
-  InitializeAcpMicrophones;
-  { The Raspberry Pi 5's HDMI audio: its DMA controller first (device
-    tree platform devices; both find nothing elsewhere). }
-  InitializeBcm2712DmaControllers;
-  InitializeHdmiAudio;
-  { Network cards register their adapters (eth0, eth1, ...). }
-  InitializeE1000Adapters;
-  InitializeRtl8139Adapters;
-  InitializeRtl8168Adapters;
-  InitializeRtl8125Adapters;
-  { The Raspberry Pi 4's own Ethernet (an ACPI platform device). }
-  InitializeGenetAdapters;
-  { The Raspberry Pi 5's Ethernet, in RP1 (a device tree platform
-    device once Drivers.Rp1 described it). }
-  InitializeCadenceGemAdapters;
-  { Wireless adapters (wlan0, wlan1, ...): the 802.11 layer's thread
-    first, then the Intel AX210-family cards, the Realtek rtw89 cards
-    and the MediaTek mt7921-family cards (detection and checks so far)
-    and, with the simradio
-    option, the simulated radio. }
+  { What the drivers below the PCI ones need: the 802.11 layer's thread,
+    the USB hub and class drivers (before xHCI enumerates), the GPIO
+    controllers laptop touch devices' attention lines go through and
+    the I2C controllers that are ACPI devices (AMD's; Intel's LPSS ones
+    are PCI functions). }
   StartWirelessLayer;
-  InitializeIntelWirelessAdapters;
-  InitializeRealtekWirelessAdapters;
-  InitializeMediatekWirelessAdapters;
-  InitializeSimulatedRadio;
   RegisterUsbHubDriver;
-  { Laptop touchpads and touch screens on I2C (HID over I2C): the GPIO
-    controller their attention lines go through and the I2C controllers
-    first (AMD's are ACPI devices, Intel's LPSS ones PCI functions);
-    each device is brought up by a thread of its own. }
-  InitializeAmdGpioControllers;
-  InitializeIntelGpioControllers;
-  InitializeDesignWareI2cControllers;
-  InitializeIntelLpssI2cControllers;
-  InitializeI2cHidDevices;
   RegisterUsbStorageDriver;
   { Before the HID driver: a game pad's X and Y are no pointer. }
   RegisterUsbGamepadDriver;
@@ -327,12 +304,39 @@ begin
   RegisterUsbAudioDriver;
   RegisterUsbBluetoothDriver;
   RegisterUsbVideoDriver;
-  InitializeXhciControllers;
+  InitializeAmdGpioControllers;
+  InitializeIntelGpioControllers;
+  InitializeDesignWareI2cControllers;
+  { The PCI functions' ACPI companions, their _DEP lists as links, now
+    that the namespace is loaded. }
+  AttachPciFirmwareCompanions;
+  { The PCI drivers (Io.BuiltinDrivers, in that order): disks (the boot
+    volume's first), sound, network and wireless cards, LPSS I2C,
+    xHCI, USB4, SD hosts. }
+  MarkDeviceServiceReady(DeviceServiceIoSystem);
+  { The Raspberry Pi 5's HDMI audio: its DMA controller first (device
+    tree platform devices; both find nothing elsewhere). }
+  InitializeBcm2712DmaControllers;
+  InitializeHdmiAudio;
+  { The Raspberry Pi 4's own Ethernet (an ACPI platform device). }
+  InitializeGenetAdapters;
+  { The Raspberry Pi 5's Ethernet, in RP1 (a device tree platform
+    device once Drivers.Rp1 described it). }
+  InitializeCadenceGemAdapters;
+  { With the simradio option, the simulated radio (after the cards:
+    wlan0 stays the first card's). }
+  InitializeSimulatedRadio;
+  { Laptop touchpads and touch screens on I2C (HID over I2C), with the
+    I2C controllers up; each device is brought up by a thread of its
+    own. }
+  InitializeI2cHidDevices;
+  { xHCI controllers that are platform devices (ACPI's, the Pi 5's). }
+  StartPlatformXhciControllers;
   { After NVMe and xHCI, whose drivers take what a PCIe tunnel brings;
     in a thread of its own, nothing here waits for it. }
   StartUsb4;
-  { After the other disks, so their names stay as they were. }
-  InitializeSdhciControllers;
+  { SD hosts that are platform devices, after the other disks. }
+  StartPlatformSdhciControllers;
   AttachDiskStatistics;
   ScanAllDisksForPartitions;
   InitializeDiskDevices;

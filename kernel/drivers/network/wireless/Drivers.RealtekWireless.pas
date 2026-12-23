@@ -83,8 +83,9 @@ unit Drivers.RealtekWireless;
 
 interface
 
-{ Probes every supported adapter; how many were found. }
-function InitializeRealtekWirelessAdapters: Integer;
+{ The driver of Realtek's rtw89 Wi-Fi adapters, by device ID;
+  rtw89.disable leaves them alone. }
+procedure RegisterRealtekWirelessDriver;
 
 implementation
 
@@ -118,7 +119,11 @@ uses
   RealtekWireless.ReceivePaths,
   RealtekWireless.Calibration,
   RealtekWireless.WlanAdapter,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 type
   PRealtekAdapter = ^TRealtekAdapter;
@@ -538,34 +543,42 @@ begin
   Result := True;
 end;
 
-function InitializeRealtekWirelessAdapters: Integer;
+var
+  RealtekWirelessMatches: array[0..RealtekModelCount] of TDeviceMatch;
+  RealtekWirelessDescription: TDriverDescription;
+
+function StartRealtekWirelessDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Pci: PPciDevice;
+begin
+  Pci := PciOfNode(Node);
+  if KernelOptionIsSet('rtw89.disable') then
+  begin
+    DebugBeginMessage;
+    DebugWriteTag('rtw89');
+    DebugWrite('10ec:');
+    DebugWriteHex(Pci^.DeviceId, 4);
+    DebugWriteLine(' left alone (rtw89.disable)');
+    DebugEndMessage;
+    SetNodeReason(Node, 'left alone (rtw89.disable)');
+    Exit(DeviceStartDeclined);
+  end;
+  if StartAdapter(Pci, PRealtekModel(Node^.Match^.Data)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterRealtekWirelessDriver;
 var
   Index: Integer;
-  Pci: PPciDevice;
-  Model: PRealtekModel;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if Pci^.VendorId <> RealtekVendorId then
-      Continue;
-    Model := FindRealtekModel(Pci^.DeviceId);
-    if Model = nil then
-      Continue;
-    if KernelOptionIsSet('rtw89.disable') then
-    begin
-      DebugBeginMessage;
-      DebugWriteTag('rtw89');
-      DebugWrite('10ec:');
-      DebugWriteHex(Pci^.DeviceId, 4);
-      DebugWriteLine(' left alone (rtw89.disable)');
-      DebugEndMessage;
-      Continue;
-    end;
-    if StartAdapter(Pci, Model) then
-      Inc(Result);
-  end;
+  for Index := 0 to RealtekModelCount - 1 do
+    RealtekWirelessMatches[Index] := PciDeviceMatch(RealtekVendorId, RealtekModels[Index].DeviceId,
+      @RealtekModels[Index]);
+  RealtekWirelessMatches[RealtekModelCount] := EndOfMatches;
+  RegisterPciDriver(RealtekWirelessDescription, 'rtw89', @RealtekWirelessMatches[0], DeviceServiceIoSystem,
+    @StartRealtekWirelessDevice);
 end;
 
 end.

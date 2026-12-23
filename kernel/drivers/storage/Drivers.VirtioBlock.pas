@@ -54,8 +54,8 @@ unit Drivers.VirtioBlock;
 
 interface
 
-{ Starts every virtio block device found on PCI; returns how many. }
-function InitializeVirtioBlockDevices: Integer;
+{ The driver of virtio block devices on PCI (modern and transitional). }
+procedure RegisterVirtioBlockDriver;
 
 implementation
 
@@ -77,7 +77,11 @@ uses
   Io.BlockDevice,
   Io.Dma,
   Drivers.VirtioPci,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   TransitionalBlockDeviceId = $1001;
@@ -592,23 +596,26 @@ begin
   Result := True;
 end;
 
-function InitializeVirtioBlockDevices: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  VirtioBlockMatches: array[0..2] of TDeviceMatch;
+  VirtioBlockDescription: TDriverDescription;
+
+function StartVirtioBlockDevice(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> VirtioVendorId) or
-       ((Pci^.DeviceId <> VirtioModernDeviceIdBase + VirtioDeviceTypeBlock) and
-        (Pci^.DeviceId <> TransitionalBlockDeviceId)) then
-      Continue;
-    CreateVirtioBlockDriver;
-    if StartDisk(Pci) then
-      Inc(Result);
-  end;
+  CreateVirtioBlockDriver;
+  if StartDisk(PciOfNode(Node)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterVirtioBlockDriver;
+begin
+  VirtioBlockMatches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeBlock, nil);
+  VirtioBlockMatches[1] := PciDeviceMatch(VirtioVendorId, TransitionalBlockDeviceId, nil);
+  VirtioBlockMatches[2] := EndOfMatches;
+  RegisterPciDriver(VirtioBlockDescription, 'virtio-blk', @VirtioBlockMatches[0], DeviceServiceIoSystem,
+    @StartVirtioBlockDevice);
 end;
 
 end.

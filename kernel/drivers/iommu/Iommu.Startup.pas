@@ -43,7 +43,6 @@ uses
   Io.DmaRemapping,
   Iommu.AmdDomains,
   Iommu.IntelDomains,
-  Iommu.EduSelfTest,
   Debug.Output;
 
 function UnderHypervisor: Boolean;
@@ -89,7 +88,6 @@ begin
     StartAmdDmaRemapping(Ord(Mode))
   else
     StartIntelDmaRemapping(Ord(Mode));
-  StartIommuSelfTest;
 end;
 
 end.

@@ -41,15 +41,19 @@
      plug (on the laptops: 194 MiB and 448 MiB). I/O BARs are left
      unassigned (no hot plugged device here needs them).
   3. The bridges get their windows and memory decoding and bus
-     mastering on; every other function is offered to the arrival
-     handlers the drivers registered (NVMe, xHCI), in order, until one
-     takes it.
+     mastering on; every function found gets a device node (Io.PciBus)
+     and the device manager binds drivers to them as at boot
+     (Io.DeviceManager: NVMe, xHCI, a dock's network card...).
 
   When the firmware left the port no windows, or not enough, nothing
   below it is given memory and the log says so.
 
-  Removal only marks the functions gone (Io.Pci no longer finds them);
-  drivers that took one see its registers read as all ones.
+  Removal only marks the functions gone (Io.Pci no longer finds them)
+  and their nodes removed; drivers that took one see its registers read
+  as all ones (they have no stop path yet: migration phase 3).
+
+  Rescans are serialized (a mutex): the USB4 connection manager's
+  threads and /dev/devices's rescan may ask at once.
 }
 unit Io.PciHotplug;
 
@@ -61,14 +65,7 @@ interface
 uses
   Io.Pci;
 
-const
-  MaximumPciArrivalHandlers = 8;
-
-type
-  { True if the driver took the function. }
-  TPciArrivalHandler = function(Pci: PPciDevice): Boolean;
-
-procedure RegisterPciArrivalHandler(Handler: TPciArrivalHandler);
+procedure InitializePciHotplug;
 { Ports whose link is up but nothing is known below: rescanned. Ports
   whose link went down with functions below: those marked removed.
   Returns how many functions arrived. }
@@ -87,7 +84,12 @@ implementation
 
 uses
   Runtime.Memory,
+  Abi.SystemCalls,
   Io.DmaRemapping,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Kernel.Mutex,
   Debug.Output;
 
 const
@@ -153,17 +155,12 @@ type
   PRescan = ^TRescan;
 
 var
-  Handlers: array[0..MaximumPciArrivalHandlers - 1] of TPciArrivalHandler;
-  HandlerCount: Integer;
   Scratch: TRescan;
+  RescanLock: TMutex;
 
-procedure RegisterPciArrivalHandler(Handler: TPciArrivalHandler);
+procedure InitializePciHotplug;
 begin
-  if HandlerCount < MaximumPciArrivalHandlers then
-  begin
-    Handlers[HandlerCount] := Handler;
-    Inc(HandlerCount);
-  end;
+  InitializeMutex(RescanLock);
 end;
 
 procedure SayDevice(Pci: PPciDevice; Text: PChar);
@@ -667,14 +664,30 @@ begin
   DebugEndMessage;
 end;
 
-function OfferToDrivers(Pci: PPciDevice): Boolean;
+{ Nodes for what arrived; those left without memory are held (not
+  started), then the device manager binds the rest. }
+procedure BindArrivedFunctions(MemoryOk: Boolean);
 var
   Index: Integer;
+  Node: PDeviceNode;
 begin
-  for Index := 0 to HandlerCount - 1 do
-    if Handlers[Index](Pci) then
-      Exit(True);
-  Result := False;
+  CreatePciDeviceNodes(True);
+  if not MemoryOk then
+    for Index := 0 to Scratch.Count - 1 do
+    begin
+      Node := FindPciNode(Scratch.Nodes[Index].Pci);
+      if (Node <> nil) and not Scratch.Nodes[Index].IsBridge then
+        HoldDeviceNode(Node, DeviceStatusStartFailedResources, 'hot plugged, left without memory');
+    end;
+  BindDevices;
+end;
+
+function DriverStarted(Pci: PPciDevice): Boolean;
+var
+  Node: PDeviceNode;
+begin
+  Node := FindPciNode(Pci);
+  Result := (Node <> nil) and (Node^.State = DeviceStateStarted);
 end;
 
 procedure AddHotplugFunctionsToDmaRemapping;
@@ -733,14 +746,15 @@ begin
     domains of their own whatever the mode, before any driver starts
     them. }
   AddHotplugFunctionsToDmaRemapping;
+  BindArrivedFunctions(MemoryOk);
   for Index := 0 to Scratch.Count - 1 do
   begin
     if Scratch.Nodes[Index].IsBridge then
       Continue;
     if MemoryOk then
-      WriteArrival(Scratch.Nodes[Index].Pci, OfferToDrivers(Scratch.Nodes[Index].Pci))
+      WriteArrival(Scratch.Nodes[Index].Pci, DriverStarted(Scratch.Nodes[Index].Pci))
     else
-      SayDevice(Scratch.Nodes[Index].Pci, 'hot plugged, left without memory: not offered to drivers');
+      SayDevice(Scratch.Nodes[Index].Pci, 'hot plugged, left without memory: not started');
   end;
   Result := Scratch.Count;
 end;
@@ -770,6 +784,7 @@ var
   Below: Boolean;
 begin
   Result := 0;
+  AcquireMutex(RescanLock);
   Index := 0;
   { The list grows while scanning; ports found below are looked at too. }
   while Index < PciDeviceCount do
@@ -788,6 +803,8 @@ begin
       SayDevice(Port, 'hot plug: link down, the functions below are gone');
     end;
   end;
+  MarkRemovedPciNodes;
+  ReleaseMutex(RescanLock);
 end;
 
 end.

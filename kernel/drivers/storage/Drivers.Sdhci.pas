@@ -53,9 +53,12 @@ unit Drivers.Sdhci;
 
 interface
 
-{ Starts every SD host controller (PCI, then ACPI platform) and the card
-  in it; returns how many cards became disks. }
-function InitializeSdhciControllers: Integer;
+{ The driver of SD host controllers on PCI (class 08:05, interfaces 0
+  and 1); each slot's card becomes a disk. }
+procedure RegisterSdhciDriver;
+{ Starts the platform ones (ACPI's, a device tree's) and the cards in
+  them; returns how many cards became disks. }
+function StartPlatformSdhciControllers: Integer;
 
 implementation
 
@@ -83,7 +86,11 @@ uses
   Drivers.Sdhci.Card,
   Drivers.Sdhci.Bcm2712,
   Drivers.VideoCoreMailbox,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciClassBaseSystem = $08;
@@ -398,13 +405,16 @@ begin
     CreateSystemThread(@WatchSlot, Slot, DefaultThreadPriority + 4, 'SdCards', False);
 end;
 
-function StartPciSlot(Pci: PPciDevice): Boolean;
+{ True if a card became a disk; Taken if the slot is this driver's
+  (with or without a card). }
+function StartPciSlot(Pci: PPciDevice; out Taken: Boolean): Boolean;
 var
   Slot: PSdSlot;
   Bar: TPciBar;
   BarIndex: Integer;
 begin
   Result := False;
+  Taken := False;
   BarIndex := PciRead8(Pci, PciSlotInformation) and 7;
   if (BarIndex > 5) or not PciReadBar(Pci, BarIndex, Bar) or Bar.IsIoPort or
      (Bar.SizeInBytes < SdhciRegisterSpan) then
@@ -418,6 +428,7 @@ begin
   if Slot^.Host.Registers = nil then
     Exit;
   GetPciDmaAttributes(Pci, Slot^.Host.Dma);
+  Taken := True;
   Result := StartSlot(Slot);
 end;
 
@@ -482,22 +493,36 @@ const
     Ids: @PlatformSlotIds[0];
     Probe: @ProbePlatformSlot);
 
-function InitializeSdhciControllers: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  SdhciMatches: array[0..2] of TDeviceMatch;
+  SdhciDescription: TDriverDescription;
+
+function StartSdhciDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Taken: Boolean;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.ClassCode = PciClassBaseSystem) and (Pci^.Subclass = PciSubclassSdHost) and
-       (Pci^.ProgrammingInterface <= 1) and StartPciSlot(Pci) then
-      Inc(Result);
-  end;
+  StartPciSlot(PciOfNode(Node), Taken);
+  if Taken then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'no usable register BAR');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterSdhciDriver;
+begin
+  SdhciMatches[0] := PciClassMatch(MatchAny, (LongWord(PciClassBaseSystem) shl 16) or
+    (LongWord(PciSubclassSdHost) shl 8), $FFFFFF, nil);
+  SdhciMatches[1] := PciClassMatch(MatchAny, (LongWord(PciClassBaseSystem) shl 16) or
+    (LongWord(PciSubclassSdHost) shl 8) or 1, $FFFFFF, nil);
+  SdhciMatches[2] := EndOfMatches;
+  RegisterPciDriver(SdhciDescription, 'sdhci', @SdhciMatches[0], DeviceServiceIoSystem, @StartSdhciDevice);
+end;
+
+function StartPlatformSdhciControllers: Integer;
+begin
   PlatformCardsFound := 0;
   BindPlatformDriver(PlatformSlotDriver);
-  Result := Result + PlatformCardsFound;
+  Result := PlatformCardsFound;
 end;
 
 end.

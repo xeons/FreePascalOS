@@ -89,6 +89,9 @@ type
   PIntelWirelessModel = ^TIntelWirelessModel;
 
 function FindIntelWirelessModel(DeviceId: Word): PIntelWirelessModel;
+{ Every model, for the driver's match table. }
+function IntelWirelessModelCount: Integer;
+function IntelWirelessModelAt(Index: Integer): PIntelWirelessModel;
 { The firmware file's stem for a MAC and radio type ("iwlwifi-so-a0-gf-a0"),
   nil for a combination the driver does not know. }
 function FirmwareStem(MacType, RadioType: LongWord): PChar;
@@ -120,6 +123,16 @@ const
       CrystalLatency: 500; LtrDelay: 1; ImrEnabled: False),
     (DeviceId: $7F70; Name: 'Intel Wi-Fi 6E AX211 160MHz'; Integrated: True; LowLatencyCrystal: False;
       CrystalLatency: 500; LtrDelay: 1; ImrEnabled: False));
+
+function IntelWirelessModelCount: Integer;
+begin
+  Result := ModelCount;
+end;
+
+function IntelWirelessModelAt(Index: Integer): PIntelWirelessModel;
+begin
+  Result := @Models[Index];
+end;
 
 function FindIntelWirelessModel(DeviceId: Word): PIntelWirelessModel;
 var

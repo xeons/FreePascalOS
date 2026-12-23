@@ -37,9 +37,9 @@ unit Drivers.Ahci;
 
 interface
 
-{ Finds every AHCI controller and registers a block device per disk.
-  Returns the number of disks found. }
-function InitializeAhciControllers: Integer;
+{ The driver of AHCI controllers (class 01:06:01): the device manager
+  starts each, and a block device is registered per disk. }
+procedure RegisterAhciDriver;
 
 implementation
 
@@ -55,6 +55,10 @@ uses
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.BlockDevice,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
   Drivers.AhciPort,
   Drivers.AhciRequests,
   Debug.Output;
@@ -481,7 +485,7 @@ begin
   end;
 end;
 
-function InitializeController(PciDevice: PPciDevice): Integer;
+function InitializeController(PciDevice: PPciDevice; out Started: Boolean): Integer;
 var
   Bar: TPciBar;
   Registers: PByte;
@@ -492,6 +496,7 @@ var
   Dma: TDmaAttributes;
 begin
   Result := 0;
+  Started := False;
   if (not PciReadBar(PciDevice, AhciBarIndex, Bar)) or Bar.IsIoPort then
     Exit;
   Controller := PAhciController(AllocateZeroedKernelMemory(SizeOf(TAhciController)));
@@ -503,6 +508,7 @@ begin
   if Registers = nil then
     Exit;
   Controller^.Registers := Registers;
+  Started := True;
 
   TakeOwnershipFromFirmware(Registers);
   WriteRegister(Registers, RegisterGlobalControl,
@@ -535,19 +541,27 @@ begin
   end;
 end;
 
-function InitializeAhciControllers: Integer;
 var
-  DeviceIndex: Integer;
+  AhciMatches: array[0..1] of TDeviceMatch;
+  AhciDescription: TDriverDescription;
+
+function StartAhciController(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Started: Boolean;
 begin
-  Result := 0;
+  InitializeController(PciOfNode(Node), Started);
+  if Started then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'no memory BAR 5 (the HBA registers)');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterAhciDriver;
+begin
   CreateAhciDriver;
-  DeviceIndex := FindPciDeviceByClass(PciClassMassStorage, PciSubclassSata, PciInterfaceAhci, 0);
-  while DeviceIndex >= 0 do
-  begin
-    Result := Result + InitializeController(PciDeviceAt(DeviceIndex));
-    DeviceIndex := FindPciDeviceByClass(PciClassMassStorage, PciSubclassSata, PciInterfaceAhci,
-      DeviceIndex + 1);
-  end;
+  AhciMatches[0] := PciClassMatch(MatchAny, $010601, $FFFFFF, nil);
+  AhciMatches[1] := EndOfMatches;
+  RegisterPciDriver(AhciDescription, 'ahci', @AhciMatches[0], DeviceServiceIoSystem, @StartAhciController);
 end;
 
 end.

@@ -62,7 +62,6 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Memory.KernelHeap,
-  Kernel.Options,
   Kernel.Events,
   Kernel.Scheduler,
   Kernel.Clock,
@@ -92,7 +91,6 @@ const
   ThreadStackSize = 256 * 1024;
   ThreadPriority = 16;
   EventWaitMs = 250;
-  DisabledOption = 'usb4';
 
 { --- Logging ------------------------------------------------------------ }
 
@@ -685,19 +683,11 @@ begin
   end;
 end;
 
-function UsbDisabled: Boolean;
-var
-  Value: array[0..7] of Char;
-begin
-  Result := GetKernelOptionValue(DisabledOption, @Value[0], SizeOf(Value)) and (Value[0] = 'o') and
-    (Value[1] = 'f') and (Value[2] = 'f');
-end;
-
 procedure StartUsb4;
 begin
   InitializeUsb4Report;
   InitializeUsb4Domains;
-  if UsbDisabled then
+  if Usb4IsTurnedOff then
   begin
     DebugBeginMessage;
     DebugWriteTag('usb4');

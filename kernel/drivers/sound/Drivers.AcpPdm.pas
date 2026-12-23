@@ -54,9 +54,9 @@ unit Drivers.AcpPdm;
 
 interface
 
-{ Finds the ACP 6.3 and, if it has microphones, registers them as an
-  audio input. Returns how many were registered (0 or 1). }
-function InitializeAcpMicrophones: Integer;
+{ The driver of AMD's audio coprocessor (1022:15e2), revision 6.3: its
+  digital microphones become an audio input. }
+procedure RegisterAcpMicrophoneDriver;
 
 implementation
 
@@ -76,7 +76,11 @@ uses
   Io.AudioInput,
   Drivers.AcpPdmRules,
   Drivers.AcpPdmAcpi,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciCommandRegister = $04;
@@ -487,25 +491,32 @@ begin
   Result := True;
 end;
 
-function InitializeAcpMicrophones: Integer;
 var
-  Index: Integer;
+  AcpMatches: array[0..1] of TDeviceMatch;
+  AcpDescription: TDriverDescription;
+
+function StartAcpDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
   Pci: PPciDevice;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
+  Pci := PciOfNode(Node);
+  if Pci^.Revision <> AcpRevision63 then
   begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> AcpVendorAmd) or (Pci^.DeviceId <> AcpDeviceId) then
-      Continue;
-    if Pci^.Revision <> AcpRevision63 then
-    begin
-      ReportValue('an ACP of another revision, not used:', Pci^.Revision);
-      Continue;
-    end;
-    if StartAcp(Pci) then
-      Inc(Result);
+    ReportValue('an ACP of another revision, not used:', Pci^.Revision);
+    SetNodeReason(Node, 'an ACP of another revision than 6.3');
+    Exit(DeviceStartDeclined);
   end;
+  if StartAcp(Pci) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterAcpMicrophoneDriver;
+begin
+  AcpMatches[0] := PciDeviceMatch(AcpVendorAmd, AcpDeviceId, nil);
+  AcpMatches[1] := EndOfMatches;
+  RegisterPciDriver(AcpDescription, 'acp-pdm', @AcpMatches[0], DeviceServiceIoSystem, @StartAcpDevice);
 end;
 
 end.

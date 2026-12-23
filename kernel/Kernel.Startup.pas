@@ -50,6 +50,8 @@ uses
   Iommu.Startup,
   {$endif}
   Kernel.RuntimeChecks,
+  Io.DeviceManager,
+  Abi.SystemCalls,
   Kernel.IdleStates,
   Io.AcpiPower,
   Power.PerformanceStates,
@@ -434,6 +436,9 @@ begin
     gives a device an address (Io.DmaRemapping). }
   StartIommu;
   {$endif}
+  { Bridges, a PCI watchdog, RP1: what needs only the buses (and, for
+    DMA, the IOMMU above). }
+  StartBusDrivers;
   LoadAcpiNamespaceOnLargeStack;
   { Hardware P-states where the processor has them (before ACPI's
     performance states are looked at). }
@@ -454,6 +459,8 @@ begin
   StartNetworkShell;
   StartFallbackAddressing(NetworkLogIsWanted or NetworkShellIsWanted);
   InitializeDisplays(PBootInformation(Context)^.Framebuffer);
+  { Every PCI function with its driver, or why it has none. }
+  WriteDeviceList(DeviceBusPci);
   StartAcpiEvents;
   { The lid, the AC adapter, ACPI's backlight and a Framework laptop's
     embedded controller (Power.Platform). }

@@ -79,8 +79,9 @@ unit Drivers.IntelWireless;
 
 interface
 
-{ Probes every supported adapter; returns how many were found. }
-function InitializeIntelWirelessAdapters: Integer;
+{ The driver of Intel's Wi-Fi 6/6E/7 adapters (iwlwifi's MVM ones), by
+  device ID; iwl.disable leaves them alone. }
+procedure RegisterIntelWirelessDriver;
 
 implementation
 
@@ -111,7 +112,11 @@ uses
   IntelWireless.WakeOnWireless,
   IntelWireless.AccessPoint,
   Kernel.Clock,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   RfKillPollMilliseconds = 1000;
@@ -522,30 +527,45 @@ begin
   Result := True;
 end;
 
-function InitializeIntelWirelessAdapters: Integer;
+const
+  MaximumIntelWirelessModels = 16;
+
+var
+  IntelWirelessMatches: array[0..MaximumIntelWirelessModels] of TDeviceMatch;
+  IntelWirelessDescription: TDriverDescription;
+
+function StartIntelWirelessDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Pci: PPciDevice;
+begin
+  Pci := PciOfNode(Node);
+  if KernelOptionIsSet('iwl.disable') then
+  begin
+    Say(Pci, 'left alone (iwl.disable)');
+    SayEnd;
+    SetNodeReason(Node, 'left alone (iwl.disable)');
+    Exit(DeviceStartDeclined);
+  end;
+  if StartAdapter(Pci, PIntelWirelessModel(Node^.Match^.Data)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterIntelWirelessDriver;
 var
   Index: Integer;
-  Pci: PPciDevice;
-  Model: PIntelWirelessModel;
+  Count: Integer;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if Pci^.VendorId <> IntelVendorId then
-      Continue;
-    Model := FindIntelWirelessModel(Pci^.DeviceId);
-    if Model = nil then
-      Continue;
-    if KernelOptionIsSet('iwl.disable') then
-    begin
-      Say(Pci, 'left alone (iwl.disable)');
-      SayEnd;
-      Continue;
-    end;
-    if StartAdapter(Pci, Model) then
-      Inc(Result);
-  end;
+  Count := IntelWirelessModelCount;
+  if Count > MaximumIntelWirelessModels then
+    Count := MaximumIntelWirelessModels;
+  for Index := 0 to Count - 1 do
+    IntelWirelessMatches[Index] := PciDeviceMatch(IntelVendorId, IntelWirelessModelAt(Index)^.DeviceId,
+      IntelWirelessModelAt(Index));
+  IntelWirelessMatches[Count] := EndOfMatches;
+  RegisterPciDriver(IntelWirelessDescription, 'iwlwifi', @IntelWirelessMatches[0], DeviceServiceIoSystem,
+    @StartIntelWirelessDevice);
 end;
 
 end.

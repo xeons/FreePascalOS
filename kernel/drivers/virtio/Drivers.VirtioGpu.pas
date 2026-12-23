@@ -44,13 +44,11 @@ unit Drivers.VirtioGpu;
 
 interface
 
-uses
-  Boot.Information;
-
-{ Registers every virtio GPU but one holding Framebuffer as a graphics
-  device and shows its outputs as display devices; returns how many
-  displays that made. }
-function RegisterVirtioGpuDisplays(const Framebuffer: TFramebufferInformation): LongInt;
+{ The driver of virtio GPUs (1af4:1050): each but one holding the
+  firmware's framebuffer (virtio-vga's, which stays the firmware's
+  display) becomes a graphics device with its outputs as display
+  devices. }
+procedure RegisterVirtioGpuDriver;
 
 implementation
 
@@ -78,7 +76,13 @@ uses
   Graphics.KmsState,
   Graphics.KmsObjects,
   Graphics.Devices,
-  Graphics.DisplayEmulation;
+  Graphics.DisplayEmulation,
+  Boot.Information,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.FirmwareConsole;
 
 const
   VgaFramebufferBar = 0;
@@ -392,21 +396,37 @@ begin
   Operations.DirtyFramebuffer := @GpuDirtyFramebuffer;
 end;
 
-function RegisterVirtioGpuDisplays(const Framebuffer: TFramebufferInformation): LongInt;
 var
-  Index: LongInt;
+  VirtioGpuMatches: array[0..1] of TDeviceMatch;
+  VirtioGpuDescription: TDriverDescription;
+
+function StartVirtioGpu(Node: PDeviceNode): TDeviceStartStatus;
+var
   Pci: PPciDevice;
 begin
-  Result := 0;
-  SetOperations;
-  for Index := 0 to PciDeviceCount - 1 do
+  Pci := PciOfNode(Node);
+  if HoldsFramebuffer(Pci, FirmwareFramebuffer.PhysicalBase) then
   begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> VirtioVendorId) or (Pci^.DeviceId <> VirtioModernDeviceIdBase + VirtioDeviceTypeGpu) or
-       HoldsFramebuffer(Pci, Framebuffer.PhysicalBase) or not GraphicsDriverMayStart(GraphicsDriverVirtioGpu, Pci) then
-      Continue;
-    Result := Result + StartDevice(Pci);
+    SetNodeReason(Node, 'holds the firmware''s framebuffer, which stays the firmware''s display');
+    Exit(DeviceStartDeclined);
   end;
+  if not GraphicsDriverMayStart(GraphicsDriverVirtioGpu, Pci) then
+  begin
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
+  end;
+  if StartDevice(Pci) > 0 then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'not set up, or no output');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterVirtioGpuDriver;
+begin
+  SetOperations;
+  VirtioGpuMatches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeGpu, nil);
+  VirtioGpuMatches[1] := EndOfMatches;
+  RegisterPciDriver(VirtioGpuDescription, 'virtio-gpu', @VirtioGpuMatches[0], DeviceServiceDisplays, @StartVirtioGpu);
 end;
 
 end.

@@ -300,9 +300,13 @@ type
     RemovalHandlerCount: Integer;
   end;
 
-{ Starts every xHCI controller (on PCI, then the ACPI platform ones) and
-  enumerates its devices; returns how many devices were found. }
-function InitializeXhciControllers: Integer;
+{ The driver of xHCI controllers on PCI (class 0c:03:30), those a hot
+  plugged link brings (a dock's) as well: each is started and its
+  devices enumerated. }
+procedure RegisterXhciDriver;
+{ Starts the platform ones (ACPI's PNP0D10/PNP0D15, a device tree's
+  DesignWare USB3); returns how many devices they found. }
+function StartPlatformXhciControllers: Integer;
 
 { A control transfer on endpoint 0: the setup packet's fields, and Length
   bytes of data from or to Buffer (direction from RequestType). }
@@ -448,7 +452,10 @@ uses
   Kernel.Clock,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
-  Io.PciHotplug,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
   Drivers.XhciRings,
   Drivers.XhciProtocols,
   Drivers.XhciPortStatus,
@@ -3493,33 +3500,36 @@ const
     Ids: @PlatformControllerIds[0];
     Probe: @ProbePlatformController);
 
-{ A controller that came with a hot plugged PCIe link (a Thunderbolt
-  dock's own xHCI). }
-function TakeHotPluggedController(Pci: PPciDevice): Boolean;
+var
+  XhciMatches: array[0..1] of TDeviceMatch;
+  XhciDescription: TDriverDescription;
+
+function StartXhciDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Before: Integer;
 begin
-  Result := (Pci^.ClassCode = PciClassSerialBus) and (Pci^.Subclass = PciSubclassUsb) and
-    (Pci^.ProgrammingInterface = PciInterfaceXhci);
-  if Result then
-    StartPciController(Pci);
+  Before := ControllerCount;
+  StartPciController(PciOfNode(Node));
+  if ControllerCount > Before then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'the controller could not be reset or run');
+  Result := DeviceStartFailed;
 end;
 
-function InitializeXhciControllers: Integer;
-var
-  Index: Integer;
+procedure RegisterXhciDriver;
 begin
-  Result := 0;
   InitializeEvent(PortsChanged, EventKindSynchronization, False);
-  RegisterPciArrivalHandler(@TakeHotPluggedController);
+  XhciMatches[0] := PciClassMatch(MatchAny, (LongWord(PciClassSerialBus) shl 16) or (LongWord(PciSubclassUsb) shl 8) or
+    PciInterfaceXhci, $FFFFFF, nil);
+  XhciMatches[1] := EndOfMatches;
+  RegisterPciDriver(XhciDescription, 'xhci', @XhciMatches[0], DeviceServiceIoSystem, @StartXhciDevice);
+end;
 
-  Index := FindPciDeviceByClass(PciClassSerialBus, PciSubclassUsb, PciInterfaceXhci, 0);
-  while Index >= 0 do
-  begin
-    Result := Result + StartPciController(PciDeviceAt(Index));
-    Index := FindPciDeviceByClass(PciClassSerialBus, PciSubclassUsb, PciInterfaceXhci, Index + 1);
-  end;
+function StartPlatformXhciControllers: Integer;
+begin
   PlatformDevicesFound := 0;
   BindPlatformDriver(PlatformControllerDriver);
-  Result := Result + PlatformDevicesFound;
+  Result := PlatformDevicesFound;
 end;
 
 end.

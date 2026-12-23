@@ -53,11 +53,12 @@ interface
 uses
   Boot.Information;
 
-{ Registers the Bochs device the firmware's framebuffer is in as the
-  first display (the console's); False if there is none. }
-function RegisterBochsConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
-{ Registers every other Bochs device as a display, each set to a mode. }
-procedure RegisterOtherBochsDisplays;
+{ The driver of Bochs display devices (1234:1111: QEMU's -vga std and
+  bochs-display). Started in the console step (Drivers.Displays), the
+  device the firmware's framebuffer is in becomes the first display (the
+  console's) in the firmware's mode; every other is a display of its
+  own, set to a mode. }
+procedure RegisterBochsDisplayDriver;
 
 implementation
 
@@ -71,7 +72,12 @@ uses
   Debug.FramebufferConsole,
   Drivers.Edid,
   Drivers.GraphicsOptions,
-  Drivers.DisplayDevice;
+  Drivers.DisplayDevice,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.FirmwareConsole;
 
 const
   BochsVendor = $1234;
@@ -232,11 +238,6 @@ end;
 
 { --- Finding and registering ---------------------------------------------------- }
 
-function IsBochsDevice(Device: PPciDevice): Boolean;
-begin
-  Result := (Device^.VendorId = BochsVendor) and (Device^.DeviceId = BochsDevice);
-end;
-
 function IsTaken(Device: PPciDevice): Boolean;
 var
   Index: LongInt;
@@ -297,37 +298,27 @@ begin
     (Physical < Bar.PhysicalAddress + Bar.SizeInBytes);
 end;
 
-function RegisterBochsConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+function TakeConsole(Device: PPciDevice; const Framebuffer: TFramebufferInformation): Boolean;
 var
-  Index: LongInt;
-  Device: PPciDevice;
   Adapter: TDisplayAdapter;
 begin
   Result := False;
-  if (Framebuffer.PhysicalBase = 0) or (Framebuffer.Width = 0) then
+  if TakeDevice(Device, Adapter) = nil then
     Exit;
-  for Index := 0 to PciDeviceCount - 1 do
+  { The firmware's mode, where it put it. }
+  Adapter.FramebufferBytes := Adapter.FramebufferBytes - (Framebuffer.PhysicalBase - Adapter.FramebufferPhysical);
+  Adapter.FramebufferPhysical := Framebuffer.PhysicalBase;
+  Adapter.Width := Framebuffer.Width;
+  Adapter.Height := Framebuffer.Height;
+  Adapter.Pitch := QWord(Framebuffer.PixelsPerScanLine) * BytesPerPixel;
+  if Framebuffer.PixelFormat = PixelFormatRedGreenBlue then
+    Adapter.PixelFormat := DisplayFormatRedGreenBlue;
+  if not Adapter.HasEdid and (Framebuffer.HasEdid <> 0) then
   begin
-    Device := PciDeviceAt(Index);
-    if not IsBochsDevice(Device) or not HoldsFramebuffer(Device, Framebuffer.PhysicalBase) then
-      Continue;
-    if not GraphicsDriverMayStart(GraphicsDriverBochs, Device) or (TakeDevice(Device, Adapter) = nil) then
-      Exit;
-    { The firmware's mode, where it put it. }
-    Adapter.FramebufferBytes := Adapter.FramebufferBytes - (Framebuffer.PhysicalBase - Adapter.FramebufferPhysical);
-    Adapter.FramebufferPhysical := Framebuffer.PhysicalBase;
-    Adapter.Width := Framebuffer.Width;
-    Adapter.Height := Framebuffer.Height;
-    Adapter.Pitch := QWord(Framebuffer.PixelsPerScanLine) * BytesPerPixel;
-    if Framebuffer.PixelFormat = PixelFormatRedGreenBlue then
-      Adapter.PixelFormat := DisplayFormatRedGreenBlue;
-    if not Adapter.HasEdid and (Framebuffer.HasEdid <> 0) then
-    begin
-      CopyMemory(@Adapter.Edid[0], @Framebuffer.Edid[0], EdidBlockSize);
-      Adapter.HasEdid := True;
-    end;
-    Exit(RegisterDisplay(Adapter));
+    CopyMemory(@Adapter.Edid[0], @Framebuffer.Edid[0], EdidBlockSize);
+    Adapter.HasEdid := True;
   end;
+  Result := RegisterDisplay(Adapter);
 end;
 
 { The mode a display without a picture starts in: what its EDID prefers. }
@@ -347,30 +338,64 @@ begin
   end;
 end;
 
-procedure RegisterOtherBochsDisplays;
+function TakeOtherDisplay(Device: PPciDevice): Boolean;
 var
-  Index: LongInt;
-  Device: PPciDevice;
   Adapter: TDisplayAdapter;
   Width: LongWord;
   Height: LongWord;
   Pitch: QWord;
 begin
-  for Index := 0 to PciDeviceCount - 1 do
+  Result := False;
+  if TakeDevice(Device, Adapter) = nil then
+    Exit;
+  ChooseFirstMode(Adapter, Width, Height);
+  if not SetBochsMode(@Adapter, Width, Height, Pitch) then
+    Exit;
+  Adapter.Width := Width;
+  Adapter.Height := Height;
+  Adapter.Pitch := Pitch;
+  RegisterDisplay(Adapter);
+  Result := True;
+end;
+
+var
+  BochsMatches: array[0..1] of TDeviceMatch;
+  BochsDescription: TDriverDescription;
+
+function StartBochsDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Device: PPciDevice;
+  Framebuffer: TFramebufferInformation;
+begin
+  Device := PciOfNode(Node);
+  if IsTaken(Device) then
+    Exit(DeviceStartFailed);
+  if not GraphicsDriverMayStart(GraphicsDriverBochs, Device) then
   begin
-    Device := PciDeviceAt(Index);
-    if not IsBochsDevice(Device) or IsTaken(Device) or not GraphicsDriverMayStart(GraphicsDriverBochs, Device) then
-      Continue;
-    if TakeDevice(Device, Adapter) = nil then
-      Continue;
-    ChooseFirstMode(Adapter, Width, Height);
-    if not SetBochsMode(@Adapter, Width, Height, Pitch) then
-      Continue;
-    Adapter.Width := Width;
-    Adapter.Height := Height;
-    Adapter.Pitch := Pitch;
-    RegisterDisplay(Adapter);
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
   end;
+  Framebuffer := FirmwareFramebuffer;
+  if ConsoleTakeoverIsOpen and (Framebuffer.PhysicalBase <> 0) and (Framebuffer.Width <> 0) and
+     HoldsFramebuffer(Device, Framebuffer.PhysicalBase) then
+  begin
+    if not TakeConsole(Device, Framebuffer) then
+      Exit(DeviceStartFailed);
+    MarkConsoleTaken;
+    Exit(DeviceStartOk);
+  end;
+  if TakeOtherDisplay(Device) then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'unusable BARs, or no mode could be set');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterBochsDisplayDriver;
+begin
+  BochsMatches[0] := PciDeviceMatch(BochsVendor, BochsDevice, nil);
+  BochsMatches[1] := EndOfMatches;
+  RegisterPciDriver(BochsDescription, 'bochs', @BochsMatches[0], DeviceServiceDisplays, @StartBochsDevice);
+  BochsDescription.Flags := DriverFlagFirmwareConsole;
 end;
 
 end.

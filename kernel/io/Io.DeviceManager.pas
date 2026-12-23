@@ -139,6 +139,7 @@ var
 
 procedure InitializeDeviceManager;
 begin
+  InitializeDeviceEvents;
   InitializeDeviceNodes;
   InitializeMutex(BindLock);
   DriverCount := 0;

@@ -47,8 +47,8 @@ unit Drivers.Rtl8139;
 
 interface
 
-{ Starts every RTL8139 card; returns how many. }
-function InitializeRtl8139Adapters: Integer;
+{ The driver of RTL8139 cards (Realtek's and the boards built on it). }
+procedure RegisterRtl8139Driver;
 
 implementation
 
@@ -73,7 +73,11 @@ uses
   Drivers.NetworkCards,
   Drivers.NetworkBuffers,
   Drivers.Rtl8139.Registers,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   ReceiveRingBytes = 32768;
@@ -532,18 +536,31 @@ begin
   Result := True;
 end;
 
-function InitializeRtl8139Adapters: Integer;
+var
+  Rtl8139Matches: array[0..MaximumRtl8139CardIds] of TDeviceMatch;
+  Rtl8139Description: TDriverDescription;
+
+function StartRtl8139Device(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if StartCard(PciOfNode(Node)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterRtl8139Driver;
 var
   Index: Integer;
-  Pci: PPciDevice;
+  VendorId: Word;
+  DeviceId: Word;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
+  for Index := 0 to Rtl8139CardIdCount - 1 do
   begin
-    Pci := PciDeviceAt(Index);
-    if IsRtl8139(Pci^.VendorId, Pci^.DeviceId) and StartCard(Pci) then
-      Inc(Result);
+    Rtl8139CardIdAt(Index, VendorId, DeviceId);
+    Rtl8139Matches[Index] := PciDeviceMatch(VendorId, DeviceId, nil);
   end;
+  Rtl8139Matches[Rtl8139CardIdCount] := EndOfMatches;
+  RegisterPciDriver(Rtl8139Description, 'rtl8139', @Rtl8139Matches[0], DeviceServiceIoSystem, @StartRtl8139Device);
 end;
 
 end.

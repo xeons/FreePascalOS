@@ -1,0 +1,58 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  PCI-to-PCI bridges and PCI Express ports (Linux's pcieport): their
+  nodes are the parents, and so the suppliers, of what is below them,
+  and this driver is what starts them. It does nothing to the bridge
+  yet: the windows and bus numbers are Io.Pci's and Io.PciResources's,
+  hot plug Io.PciHotplug's. Port services (AER, PME, hot plug
+  interrupts) move here when they come.
+}
+unit Drivers.PciBridge;
+
+{$mode objfpc}
+
+interface
+
+procedure RegisterPciBridgeDriver;
+
+implementation
+
+uses
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager;
+
+var
+  Matches: array[0..1] of TDeviceMatch;
+  Description: TDriverDescription;
+
+function StartBridge(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterPciBridgeDriver;
+begin
+  Matches[0] := PciClassMatch(MatchAny, $060400, $FFFF00, nil);
+  Matches[1] := EndOfMatches;
+  RegisterPciDriver(Description, 'pci-bridge', @Matches[0], DeviceServiceBuses, @StartBridge);
+end;
+
+end.

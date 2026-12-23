@@ -42,7 +42,10 @@ unit Drivers.I6300EsbWatchdog;
 
 interface
 
-function InitializeI6300EsbWatchdog: Boolean;
+{ The driver of the 6300ESB's watchdog function (8086:25ab, QEMU's
+  i6300esb): started with the buses, so it is there before any storage
+  driver; declines when a watchdog is registered already. }
+procedure RegisterI6300EsbWatchdogDriver;
 
 implementation
 
@@ -53,6 +56,10 @@ uses
   Memory.DeviceMapping,
   Io.Pci,
   Io.Watchdog,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
   Debug.Output;
 
 const
@@ -136,28 +143,19 @@ begin
     CpuRelax;
 end;
 
-function FindWatchdogFunction: PPciDevice;
-var
-  Index: Integer;
-  Candidate: PPciDevice;
-begin
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Candidate := PciDeviceAt(Index);
-    if (Candidate^.VendorId = VendorIntel) and (Candidate^.DeviceId = DeviceI6300EsbWatchdog) then
-      Exit(Candidate);
-  end;
-  Result := nil;
-end;
-
-function InitializeI6300EsbWatchdog: Boolean;
+function StartWatchdogFunction(Node: PDeviceNode): TDeviceStartStatus;
 var
   Bar: TPciBar;
   Device: TWatchdogDevice;
 begin
-  Result := False;
-  Pci := FindWatchdogFunction;
-  if (Pci = nil) or not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort or (Bar.PhysicalAddress = 0) then
+  if WatchdogIsPresent then
+  begin
+    SetNodeReason(Node, 'another watchdog is in use');
+    Exit(DeviceStartDeclined);
+  end;
+  Result := DeviceStartFailed;
+  Pci := PciOfNode(Node);
+  if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort or (Bar.PhysicalAddress = 0) then
     Exit;
   PciEnableDevice(Pci, False);
   Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
@@ -192,7 +190,18 @@ begin
     DebugWrite('; it reset the machine last time');
   DebugWriteLine('');
   DebugEndMessage;
-  Result := True;
+  Result := DeviceStartOk;
+end;
+
+var
+  WatchdogMatches: array[0..1] of TDeviceMatch;
+  WatchdogDescription: TDriverDescription;
+
+procedure RegisterI6300EsbWatchdogDriver;
+begin
+  WatchdogMatches[0] := PciDeviceMatch(VendorIntel, DeviceI6300EsbWatchdog, nil);
+  WatchdogMatches[1] := EndOfMatches;
+  RegisterPciDriver(WatchdogDescription, 'i6300esb', @WatchdogMatches[0], DeviceServiceBuses, @StartWatchdogFunction);
 end;
 
 end.

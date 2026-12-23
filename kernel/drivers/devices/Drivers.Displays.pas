@@ -19,15 +19,20 @@
 {
   Finding the displays, the console's first.
 
-  The first display is the one the firmware showed the boot on: if a
-  native driver knows its adapter (Drivers.BochsDisplay; on x86-64 the
-  Intel GPU's, Drivers.IntelGpu, which takes the firmware's pipes over)
-  it drives it; otherwise the firmware's framebuffer is
-  used as it is, in the one mode the firmware set. Then every other
-  adapter a native driver finds is a display of its own: the other Bochs
-  devices, then each scanout of a virtio GPU (Drivers.VirtioGpu), which
-  is the first display when the firmware left no framebuffer (its own
-  graphics output on a virtio GPU only blits).
+  The first display is the one the firmware showed the boot on. In the
+  console step the device manager starts the display driver that can
+  take it over: a driver with DriverFlagFirmwareConsole on the PCI node
+  whose memory holds the firmware's framebuffer (Drivers.BochsDisplay),
+  else, on x86-64, one with DriverFlagConsoleOnly (Drivers.IntelGpu,
+  which takes the firmware's pipes over). If none took it, the
+  firmware's framebuffer is used as it is, in the one mode the firmware
+  set. Then the display service is marked running and the device
+  manager starts every other display driver's nodes in their order:
+  the other Bochs devices, each scanout of a virtio GPU
+  (Drivers.VirtioGpu, the first display when the firmware left no
+  framebuffer: its own graphics output on a virtio GPU only blits), the
+  AMD GPUs (each brought up on a thread of its own; the firmware's
+  framebuffer stays the console until one registers a KMS device).
 }
 unit Drivers.Displays;
 
@@ -47,13 +52,10 @@ uses
   Runtime.Memory,
   Drivers.DisplayDevice,
   Drivers.GraphicsOptions,
-  Drivers.BochsDisplay,
   Drivers.NarrowFramebuffer,
-{$ifdef CPUX86_64}
-  Drivers.IntelGpu,
-{$endif}
-  Drivers.VirtioGpu,
-  AmdGpu.Probe;
+  Drivers.FirmwareConsole,
+  Io.DeviceNodes,
+  Io.DeviceManager;
 
 const
   BytesPerPixel = 4;
@@ -92,27 +94,58 @@ begin
   RegisterDisplay(Adapter);
 end;
 
-{ A native driver that takes the firmware's display over (its console). }
-function RegisterNativeConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+{ The first PCI node whose chosen driver has Flag and
+  (WithFramebuffer) whose memory holds the framebuffer; nil if none. }
+function FindConsoleNode(Flag: LongWord; WithFramebuffer: Boolean; Physical: QWord): PDeviceNode;
+var
+  Index: LongInt;
+  Node: PDeviceNode;
+  Driver: PDriverDescription;
 begin
-  Result := RegisterBochsConsoleDisplay(Framebuffer);
-{$ifdef CPUX86_64}
-  if not Result then
-    Result := RegisterIntelConsoleDisplay(Framebuffer);
-{$endif}
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    if (Node^.Bus <> DeviceBusPci) or ((Node^.State <> DeviceStateFound) and (Node^.State <> DeviceStateWaiting)) then
+      Continue;
+    Driver := ChosenDriverOf(Node);
+    if (Driver = nil) or ((Driver^.Flags and Flag) = 0) then
+      Continue;
+    if WithFramebuffer and not NodeHoldsAddress(Node, Physical) then
+      Continue;
+    Exit(Node);
+  end;
+  Result := nil;
+end;
+
+{ A native driver that takes the firmware's display over (its console). }
+procedure TakeConsoleOver(const Framebuffer: TFramebufferInformation);
+var
+  Node: PDeviceNode;
+begin
+  OpenConsoleTakeover;
+  if (Framebuffer.PhysicalBase <> 0) and (Framebuffer.Width <> 0) then
+  begin
+    Node := FindConsoleNode(DriverFlagFirmwareConsole, True, Framebuffer.PhysicalBase);
+    if Node <> nil then
+      StartDeviceNodeNow(Node);
+  end;
+  if not ConsoleIsTaken then
+  begin
+    Node := FindConsoleNode(DriverFlagConsoleOnly, False, 0);
+    if Node <> nil then
+      StartDeviceNodeNow(Node);
+  end;
+  CloseConsoleTakeover;
 end;
 
 procedure InitializeDisplays(const Framebuffer: TFramebufferInformation);
 begin
   WriteGraphicsOptionsSummary;
-  if not RegisterNativeConsoleDisplay(Framebuffer) then
+  SetFirmwareFramebuffer(Framebuffer);
+  TakeConsoleOver(Framebuffer);
+  if not ConsoleIsTaken then
     RegisterFirmwareDisplay(Framebuffer);
-  RegisterOtherBochsDisplays;
-  RegisterVirtioGpuDisplays(Framebuffer);
-  { Native drivers of real GPUs bring their cards up on threads of
-    their own; the firmware's framebuffer above stays the console until
-    one registers a KMS device. }
-  StartAmdGpus(Framebuffer);
+  MarkDeviceServiceReady(DeviceServiceDisplays);
 end;
 
 end.

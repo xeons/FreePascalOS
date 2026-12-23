@@ -37,9 +37,9 @@ unit Drivers.HdAudio;
 
 interface
 
-{ Starts every HD Audio controller with a usable output; returns how
-  many. }
-function InitializeHdAudioControllers: Integer;
+{ The driver of HD Audio controllers (class 04:03): started when it has
+  a codec with a usable output. }
+procedure RegisterHdAudioDriver;
 
 implementation
 
@@ -62,7 +62,11 @@ uses
   Io.AudioVolume,
   Drivers.HdAudio.Codecs,
   Drivers.HdAudio.Streams,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciClassMultimedia = $04;
@@ -417,18 +421,24 @@ begin
   Result := True;
 end;
 
-function InitializeHdAudioControllers: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  HdAudioMatches: array[0..1] of TDeviceMatch;
+  HdAudioDescription: TDriverDescription;
+
+function StartHdAudioController(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.ClassCode = PciClassMultimedia) and (Pci^.Subclass = PciSubclassAudio) and StartController(Pci) then
-      Inc(Result);
-  end;
+  if StartController(PciOfNode(Node)) then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'not set up, or no codec with a usable output');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterHdAudioDriver;
+begin
+  HdAudioMatches[0] := PciClassMatch(MatchAny, (LongWord(PciClassMultimedia) shl 16) or
+    (LongWord(PciSubclassAudio) shl 8), $FFFF00, nil);
+  HdAudioMatches[1] := EndOfMatches;
+  RegisterPciDriver(HdAudioDescription, 'hd-audio', @HdAudioMatches[0], DeviceServiceIoSystem, @StartHdAudioController);
 end;
 
 end.

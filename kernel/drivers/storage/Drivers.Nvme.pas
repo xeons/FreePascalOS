@@ -61,8 +61,9 @@ unit Drivers.Nvme;
 
 interface
 
-{ Starts every NVMe controller on PCI; returns how many disks it found. }
-function InitializeNvmeControllers: Integer;
+{ The driver of NVMe controllers (class 01:08:02), those a hot plugged
+  link brings (a USB4 enclosure) as well. }
+procedure RegisterNvmeDriver;
 
 implementation
 
@@ -92,12 +93,15 @@ uses
   Io.Pci,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
-  Io.PciHotplug,
   Io.Manager,
   Io.BlockDevice,
   Drivers.NvmeQueues,
   Drivers.NvmeQueueMemory,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciInterfaceNvme = $02;
@@ -846,6 +850,7 @@ begin
   DebugEndMessage;
 end;
 
+{ The disks it found; -1 if the controller could not be started. }
 function StartController(Pci: PPciDevice): Integer;
 var
   Controller: PNvmeController;
@@ -853,7 +858,7 @@ var
   NamespaceList: array[0..MaximumNamespaces - 1] of LongWord;
   Index: Integer;
 begin
-  Result := 0;
+  Result := -1;
   if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort then
     Exit;
   Controller := PNvmeController(AllocateZeroedKernelMemory(SizeOf(TNvmeController)));
@@ -876,6 +881,7 @@ begin
   ReadControllerIdentity(Controller);
   if not CreateIoQueues(Controller) then
     Exit;
+  Result := 0;
   { Interrupt driven requests need the recovery thread (else they are
     polled, and recovered from in place). }
   if CreateSystemThread(@RunNvmeRecovery, Controller, DefaultThreadPriority + 4, 'NvmeRecovery', False) <> nil then
@@ -894,31 +900,25 @@ begin
   AllowPciLowPowerInIdle(Controller^.Pci);
 end;
 
-{ A controller that came with a hot plugged PCIe link (a USB4 or
-  Thunderbolt enclosure). }
-function TakeHotPluggedController(Pci: PPciDevice): Boolean;
+var
+  NvmeMatches: array[0..1] of TDeviceMatch;
+  NvmeDescription: TDriverDescription;
+
+function StartNvmeController(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := (Pci^.ClassCode = PciClassMassStorage) and (Pci^.Subclass = PciSubclassNvm) and
-    (Pci^.ProgrammingInterface = PciInterfaceNvme);
-  if not Result then
-    Exit;
   CreateNvmeDriver;
-  StartController(Pci);
+  if StartController(PciOfNode(Node)) >= 0 then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
 end;
 
-function InitializeNvmeControllers: Integer;
-var
-  Index: Integer;
+procedure RegisterNvmeDriver;
 begin
-  Result := 0;
-  RegisterPciArrivalHandler(@TakeHotPluggedController);
-  Index := FindPciDeviceByClass(PciClassMassStorage, PciSubclassNvm, PciInterfaceNvme, 0);
-  while Index >= 0 do
-  begin
-    CreateNvmeDriver;
-    Result := Result + StartController(PciDeviceAt(Index));
-    Index := FindPciDeviceByClass(PciClassMassStorage, PciSubclassNvm, PciInterfaceNvme, Index + 1);
-  end;
+  NvmeMatches[0] := PciClassMatch(MatchAny, (LongWord(PciClassMassStorage) shl 16) or
+    (LongWord(PciSubclassNvm) shl 8) or PciInterfaceNvme, $FFFFFF, nil);
+  NvmeMatches[1] := EndOfMatches;
+  RegisterPciDriver(NvmeDescription, 'nvme', @NvmeMatches[0], DeviceServiceIoSystem, @StartNvmeController);
 end;
 
 end.

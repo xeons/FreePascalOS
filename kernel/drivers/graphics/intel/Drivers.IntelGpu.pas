@@ -21,7 +21,7 @@
   of Alder Lake-P and its relatives, and Tiger Lake. Linux's driver name,
   i915, so libdrm and Mesa know the device.
 
-  RegisterIntelConsoleDisplay brings the GPU up in the order the design
+  Its start (StartIntelGpu, in the console step) brings the GPU up in the order the design
   gives - probe, identity, stolen memory and GGTT, the VBT, the power
   wells, the interrupt, the firmware's display read back - and takes the
   firmware's pipes over: the graphics device /dev/dri/card0 with a CRTC,
@@ -67,12 +67,11 @@ unit Drivers.IntelGpu;
 
 interface
 
-uses
-  Boot.Information;
-
-{ Takes over the firmware's display on an Intel GPU; True if the console
-  now runs on it (the firmware framebuffer must then not be registered). }
-function RegisterIntelConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+{ The driver of Intel GPUs (display class, a platform it knows): it only
+  takes over the firmware's display, in Drivers.Displays's console step
+  (then the firmware framebuffer is not registered); outside it, it
+  declines. }
+procedure RegisterIntelGpuDriver;
 
 implementation
 
@@ -119,7 +118,17 @@ uses
   Drivers.IntelVmBindings,
   Drivers.IntelModeset,
   Drivers.IntelSuspend,
-  Drivers.IntelDmc;
+  Drivers.IntelDmc,
+  Boot.Information,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.FirmwareConsole;
+
+var
+  { The last take over found intel.display=off. }
+  DisplayLeftAlone: Boolean;
 
 const
   IntelVendorId = $8086;
@@ -188,25 +197,6 @@ begin
 end;
 
 { The Intel display controller the driver knows, and its index. }
-function FindIntelGpu(out Index: LongInt; out Facts: TIntelPlatformFacts): PPciDevice;
-var
-  Device: PPciDevice;
-  Candidate: LongInt;
-begin
-  for Candidate := 0 to PciDeviceCount - 1 do
-  begin
-    Device := PciDeviceAt(Candidate);
-    if (Device^.VendorId = IntelVendorId) and (Device^.ClassCode = PciClassDisplay) and
-       FindIntelPlatform(Device^.DeviceId, Facts) then
-    begin
-      Index := Candidate;
-      Exit(Device);
-    end;
-  end;
-  Index := -1;
-  Result := nil;
-end;
-
 function MapRegisters(Gpu: PIntelGpu; out GgttPhysical: QWord): Boolean;
 var
   Bar: TPciBar;
@@ -370,28 +360,24 @@ begin
   Result := True;
 end;
 
-function RegisterIntelConsoleDisplay(const Framebuffer: TFramebufferInformation): Boolean;
+function TakeConsole(Pci: PPciDevice; const Facts: TIntelPlatformFacts;
+  const Framebuffer: TFramebufferInformation): Boolean;
 var
   Gpu: PIntelGpu;
-  Pci: PPciDevice;
-  Index: LongInt;
-  Facts: TIntelPlatformFacts;
   Taken: LongInt;
 begin
   Result := False;
-  Pci := FindIntelGpu(Index, Facts);
-  if (Pci = nil) or not GraphicsDriverMayStart(GraphicsDriverIntel, Pci) then
-    Exit;
   Gpu := AllocateZeroedKernelMemory(SizeOf(TIntelGpu));
   if Gpu = nil then
     Exit;
   Gpu^.Pci := Pci;
-  Gpu^.PciIndex := Index;
+  Gpu^.PciIndex := PciDeviceIndexOf(Pci);
   Gpu^.Facts := Facts;
   ReadOptions(Gpu);
   if not Gpu^.DisplayAllowed then
   begin
     Log('intel.display=off: the display is left to the firmware');
+    DisplayLeftAlone := True;
     Exit;
   end;
   Gpu^.FirmwareFramebufferPhysical := Framebuffer.PhysicalBase;
@@ -452,6 +438,54 @@ begin
   else
     DebugWriteLine('the display emulation did not start; the firmware''s framebuffer is the console');
   DebugEndMessage;
+end;
+
+var
+  IntelGpuMatches: array[0..1] of TDeviceMatch;
+  IntelGpuDescription: TDriverDescription;
+
+function StartIntelGpu(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Pci: PPciDevice;
+  Facts: TIntelPlatformFacts;
+begin
+  Pci := PciOfNode(Node);
+  if not FindIntelPlatform(Pci^.DeviceId, Facts) then
+  begin
+    SetNodeReason(Node, 'not a platform this driver knows');
+    Exit(DeviceStartDeclined);
+  end;
+  if not ConsoleTakeoverIsOpen or ConsoleIsTaken then
+  begin
+    SetNodeReason(Node, 'only takes the firmware''s console over');
+    Exit(DeviceStartDeclined);
+  end;
+  if not GraphicsDriverMayStart(GraphicsDriverIntel, Pci) then
+  begin
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
+  end;
+  DisplayLeftAlone := False;
+  if TakeConsole(Pci, Facts, FirmwareFramebuffer) then
+  begin
+    MarkConsoleTaken;
+    Exit(DeviceStartOk);
+  end;
+  if DisplayLeftAlone then
+  begin
+    SetNodeReason(Node, 'left alone (intel.display=off)');
+    Exit(DeviceStartDeclined);
+  end;
+  SetNodeReason(Node, 'the display was not taken over; the firmware''s framebuffer stays');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterIntelGpuDriver;
+begin
+  IntelGpuMatches[0] := PciClassMatch(IntelVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
+  IntelGpuMatches[1] := EndOfMatches;
+  RegisterPciDriver(IntelGpuDescription, 'intel-gpu', @IntelGpuMatches[0], DeviceServiceDisplays, @StartIntelGpu);
+  IntelGpuDescription.Flags := DriverFlagConsoleOnly;
 end;
 
 end.

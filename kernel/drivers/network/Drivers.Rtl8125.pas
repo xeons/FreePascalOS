@@ -48,8 +48,9 @@ unit Drivers.Rtl8125;
 
 interface
 
-{ Starts every RTL8125/RTL8126 card; returns how many. }
-function InitializeRtl8125Adapters: Integer;
+{ The driver of RTL8125 and RTL8126 cards (10ec:8125, 3000, 8126,
+  5000). }
+procedure RegisterRtl8125Driver;
 
 implementation
 
@@ -67,7 +68,11 @@ uses
   Drivers.RealtekFirmware,
   Drivers.Rtl8125.Versions,
   Drivers.Rtl8125.Setup,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   RegisterStationAddressBackup = $19E0;
@@ -271,18 +276,26 @@ begin
   Result := True;
 end;
 
-function InitializeRtl8125Adapters: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  Rtl8125Matches: array[0..4] of TDeviceMatch;
+  Rtl8125Description: TDriverDescription;
+
+function StartRtl8125Device(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if IsRtl8125Family(Pci^.VendorId, Pci^.DeviceId) and StartCard(Pci) then
-      Inc(Result);
-  end;
+  if StartCard(PciOfNode(Node)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterRtl8125Driver;
+begin
+  Rtl8125Matches[0] := PciDeviceMatch($10EC, $8125, nil);
+  Rtl8125Matches[1] := PciDeviceMatch($10EC, $3000, nil);
+  Rtl8125Matches[2] := PciDeviceMatch($10EC, $8126, nil);
+  Rtl8125Matches[3] := PciDeviceMatch($10EC, $5000, nil);
+  Rtl8125Matches[4] := EndOfMatches;
+  RegisterPciDriver(Rtl8125Description, 'r8125', @Rtl8125Matches[0], DeviceServiceIoSystem, @StartRtl8125Device);
 end;
 
 end.

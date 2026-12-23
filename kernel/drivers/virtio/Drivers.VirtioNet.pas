@@ -46,8 +46,8 @@ unit Drivers.VirtioNet;
 
 interface
 
-{ Starts every virtio network card found on PCI; returns how many. }
-function InitializeVirtioNetDevices: Integer;
+{ The driver of virtio network devices on PCI (modern and transitional). }
+procedure RegisterVirtioNetDriver;
 
 implementation
 
@@ -69,7 +69,11 @@ uses
   Drivers.NetworkBuffers,
   Drivers.VirtioPci,
   Drivers.VirtioUsedRing,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   TransitionalNetworkDeviceId = $1000;
@@ -451,22 +455,25 @@ begin
   Result := True;
 end;
 
-function InitializeVirtioNetDevices: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  VirtioNetMatches: array[0..2] of TDeviceMatch;
+  VirtioNetDescription: TDriverDescription;
+
+function StartVirtioNetDevice(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> VirtioVendorId) or
-       ((Pci^.DeviceId <> VirtioModernDeviceIdBase + VirtioDeviceTypeNetwork) and
-        (Pci^.DeviceId <> TransitionalNetworkDeviceId)) then
-      Continue;
-    if StartCard(Pci) then
-      Inc(Result);
-  end;
+  if StartCard(PciOfNode(Node)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterVirtioNetDriver;
+begin
+  VirtioNetMatches[0] := PciDeviceMatch(VirtioVendorId, VirtioModernDeviceIdBase + VirtioDeviceTypeNetwork, nil);
+  VirtioNetMatches[1] := PciDeviceMatch(VirtioVendorId, TransitionalNetworkDeviceId, nil);
+  VirtioNetMatches[2] := EndOfMatches;
+  RegisterPciDriver(VirtioNetDescription, 'virtio-net', @VirtioNetMatches[0], DeviceServiceIoSystem,
+    @StartVirtioNetDevice);
 end;
 
 end.

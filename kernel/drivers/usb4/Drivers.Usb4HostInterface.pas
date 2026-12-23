@@ -123,8 +123,15 @@ type
   end;
   PUsb4HostInterface = ^TUsb4HostInterface;
 
-{ Finds the USB4 host interfaces on PCI and brings each up to running
-  rings; returns how many. }
+{ The driver of USB4 host interfaces (class 0c:03:40): starting one only
+  records it (usb4=off declines), the connection manager's thread brings
+  it up (FindUsb4HostInterfaces), so the boot does not wait for its
+  firmware. }
+procedure RegisterUsb4HostInterfaceDriver;
+{ The usb4=off kernel option. }
+function Usb4IsTurnedOff: Boolean;
+{ Brings each recorded host interface up to running rings (one that
+  cannot be marks its device node failed); returns how many run. }
 function FindUsb4HostInterfaces: Integer;
 function Usb4HostInterfaceCount: Integer;
 function Usb4HostInterfaceAt(Index: Integer): PUsb4HostInterface;
@@ -153,7 +160,12 @@ uses
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.PowerManagement,
+  Kernel.Options,
   Io.PciHotplug,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
   Debug.Output;
 
 const
@@ -212,6 +224,9 @@ const
 var
   Hosts: array[0..MaximumUsb4HostInterfaces - 1] of PUsb4HostInterface;
   HostCount: Integer;
+  { The nodes the driver was given, brought up by FindUsb4HostInterfaces. }
+  Recorded: array[0..MaximumUsb4HostInterfaces - 1] of PDeviceNode;
+  RecordedCount: Integer;
 
 function Usb4HostVendorName(Vendor: TUsb4HostVendor): PChar;
 begin
@@ -713,18 +728,55 @@ var
   Host: PUsb4HostInterface;
 begin
   HostCount := 0;
-  Index := FindPciDeviceByClass(PciClassSerialBusCode, PciSubclassUsbCode, PciInterfaceUsb4, 0);
-  while (Index >= 0) and (HostCount < MaximumUsb4HostInterfaces) do
+  for Index := 0 to RecordedCount - 1 do
   begin
-    Host := StartHost(PciDeviceAt(Index));
+    Host := StartHost(PciOfNode(Recorded[Index]));
     if Host <> nil then
     begin
       Hosts[HostCount] := Host;
       Inc(HostCount);
-    end;
-    Index := FindPciDeviceByClass(PciClassSerialBusCode, PciSubclassUsbCode, PciInterfaceUsb4, Index + 1);
+    end
+    else
+      MarkDeviceNodeFailed(Recorded[Index], 'the host interface could not be brought up');
   end;
   Result := HostCount;
+end;
+
+function Usb4IsTurnedOff: Boolean;
+var
+  Value: array[0..7] of Char;
+begin
+  Result := GetKernelOptionValue('usb4', @Value[0], SizeOf(Value)) and (Value[0] = 'o') and
+    (Value[1] = 'f') and (Value[2] = 'f');
+end;
+
+var
+  Usb4Matches: array[0..1] of TDeviceMatch;
+  Usb4Description: TDriverDescription;
+
+function RecordHostInterface(Node: PDeviceNode): TDeviceStartStatus;
+begin
+  if Usb4IsTurnedOff then
+  begin
+    SetNodeReason(Node, 'left alone (usb4=off)');
+    Exit(DeviceStartDeclined);
+  end;
+  if RecordedCount >= MaximumUsb4HostInterfaces then
+  begin
+    SetNodeReason(Node, 'more host interfaces than the connection manager takes');
+    Exit(DeviceStartFailed);
+  end;
+  Recorded[RecordedCount] := Node;
+  Inc(RecordedCount);
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterUsb4HostInterfaceDriver;
+begin
+  Usb4Matches[0] := PciClassMatch(MatchAny, (LongWord(PciClassSerialBusCode) shl 16) or
+    (LongWord(PciSubclassUsbCode) shl 8) or PciInterfaceUsb4, $FFFFFF, nil);
+  Usb4Matches[1] := EndOfMatches;
+  RegisterPciDriver(Usb4Description, 'usb4-nhi', @Usb4Matches[0], DeviceServiceIoSystem, @RecordHostInterface);
 end;
 
 function Usb4HostInterfaceCount: Integer;

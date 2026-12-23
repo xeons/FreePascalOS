@@ -45,8 +45,8 @@ unit Drivers.Ac97;
 
 interface
 
-{ Starts every AC'97 controller; returns how many. }
-function InitializeAc97Controllers: Integer;
+{ The driver of AC'97 controllers (class 04:01). }
+procedure RegisterAc97Driver;
 
 implementation
 
@@ -66,7 +66,11 @@ uses
   Io.PciLineInterrupts,
   Io.AudioOutput,
   Io.AudioVolume,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciClassMultimedia = $04;
@@ -371,19 +375,24 @@ begin
   Result := True;
 end;
 
-function InitializeAc97Controllers: Integer;
 var
-  Index: Integer;
-  Pci: PPciDevice;
+  Ac97Matches: array[0..1] of TDeviceMatch;
+  Ac97Description: TDriverDescription;
+
+function StartAc97Controller(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.ClassCode = PciClassMultimedia) and (Pci^.Subclass = PciSubclassAudioController) and
-       StartController(Pci) then
-      Inc(Result);
-  end;
+  if StartController(PciOfNode(Node)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterAc97Driver;
+begin
+  Ac97Matches[0] := PciClassMatch(MatchAny, (LongWord(PciClassMultimedia) shl 16) or
+    (LongWord(PciSubclassAudioController) shl 8), $FFFF00, nil);
+  Ac97Matches[1] := EndOfMatches;
+  RegisterPciDriver(Ac97Description, 'ac97', @Ac97Matches[0], DeviceServiceIoSystem, @StartAc97Controller);
 end;
 
 end.

@@ -38,8 +38,8 @@ unit Drivers.Rtl8168;
 
 interface
 
-{ Starts every RTL8168/8111 card; returns how many. }
-function InitializeRtl8168Adapters: Integer;
+{ The driver of RTL8168/8111 cards (10ec:8168, 10ec:8161). }
+procedure RegisterRtl8168Driver;
 
 implementation
 
@@ -51,7 +51,11 @@ uses
   Drivers.RealtekGigabit.Registers,
   Drivers.RealtekGigabit.Rings,
   Drivers.RealtekGigabit,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   RegisterTransmitPoll = $38;
@@ -155,14 +159,24 @@ begin
   Result := StartRealtekCard(Card, 'Realtek RTL8168/8111');
 end;
 
-function InitializeRtl8168Adapters: Integer;
 var
-  Index: Integer;
+  Rtl8168Matches: array[0..2] of TDeviceMatch;
+  Rtl8168Description: TDriverDescription;
+
+function StartRtl8168Device(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-    if IsRtl8168(PciDeviceAt(Index)) and StartCard(PciDeviceAt(Index)) then
-      Inc(Result);
+  if StartCard(PciOfNode(Node)) then
+    Result := DeviceStartOk
+  else
+    Result := DeviceStartFailed;
+end;
+
+procedure RegisterRtl8168Driver;
+begin
+  Rtl8168Matches[0] := PciDeviceMatch(RealtekVendorId, $8168, nil);
+  Rtl8168Matches[1] := PciDeviceMatch(RealtekVendorId, $8161, nil);
+  Rtl8168Matches[2] := EndOfMatches;
+  RegisterPciDriver(Rtl8168Description, 'r8168', @Rtl8168Matches[0], DeviceServiceIoSystem, @StartRtl8168Device);
 end;
 
 end.

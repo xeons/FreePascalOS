@@ -94,9 +94,14 @@ const
   BasicModeStatusLinkUp = $0004;
 
   RealtekVendorId = $10EC;
+  { At least the card IDs listed (the driver's match table is this big). }
+  MaximumRtl8139CardIds = 16;
 
 { True for the PCI IDs of RTL8139 cards. }
 function IsRtl8139(VendorId, DeviceId: Word): Boolean;
+{ The cards' IDs one by one, for the driver's match table. }
+function Rtl8139CardIdCount: Integer;
+procedure Rtl8139CardIdAt(Index: Integer; out VendorId, DeviceId: Word);
 
 implementation
 
@@ -122,6 +127,17 @@ const
     (VendorId: $14EA; DeviceId: $AB07),  { Planex }
     (VendorId: $11DB; DeviceId: $1234)   { Sega Dreamcast broadband adapter }
   );
+
+function Rtl8139CardIdCount: Integer;
+begin
+  Result := CardIdCount;
+end;
+
+procedure Rtl8139CardIdAt(Index: Integer; out VendorId, DeviceId: Word);
+begin
+  VendorId := CardIds[Index].VendorId;
+  DeviceId := CardIds[Index].DeviceId;
+end;
 
 function IsRtl8139(VendorId, DeviceId: Word): Boolean;
 var

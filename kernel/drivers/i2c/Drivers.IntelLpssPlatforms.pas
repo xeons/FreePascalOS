@@ -97,6 +97,9 @@ type
 { The platform of an Intel LPSS I2C function's PCI device id; False if
   the id is none of them. }
 function FindLpssI2cPlatform(DeviceId: Word; out Platform: TLpssI2cPlatform): Boolean;
+{ The device ids one by one, for the driver's match table. }
+function LpssI2cIdCount: Integer;
+function LpssI2cIdAt(Index: Integer): Word;
 { The function type CAPS says (LpssTypeI2c, ...). }
 function LpssFunctionType(Capabilities: LongWord): LongWord;
 function LpssHasDma(Capabilities: LongWord): Boolean;
@@ -251,6 +254,16 @@ const
     (DeviceId: $E451; Family: LpssElkhartLakeClass; Name: 'Panther Lake-P'),
     (DeviceId: $E478; Family: LpssElkhartLakeClass; Name: 'Panther Lake-P'),
     (DeviceId: $E479; Family: LpssElkhartLakeClass; Name: 'Panther Lake-P'));
+
+function LpssI2cIdCount: Integer;
+begin
+  Result := Length(LpssI2cIds);
+end;
+
+function LpssI2cIdAt(Index: Integer): Word;
+begin
+  Result := LpssI2cIds[Low(LpssI2cIds) + Index].DeviceId;
+end;
 
 function FindLpssI2cPlatform(DeviceId: Word; out Platform: TLpssI2cPlatform): Boolean;
 var

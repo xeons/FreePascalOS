@@ -52,14 +52,11 @@ unit AmdGpu.Probe;
 
 interface
 
-uses
-  Boot.Information;
-
-{ Starts the driver on every AMD GPU it knows that the graphics options
-  allow. Returns at once: each GPU's bring-up runs on its own thread.
-  Framebuffer is the firmware's (the console), to tell whether a GPU
-  shows it. }
-procedure StartAmdGpus(const Framebuffer: TFramebufferInformation);
+{ The driver of AMD GPUs (1002, display class): started on every one it
+  knows that the graphics options allow; each GPU's bring-up runs on its
+  own thread. The firmware's framebuffer (Drivers.FirmwareConsole) tells
+  whether a GPU shows the console. }
+procedure RegisterAmdGpuDriver;
 
 implementation
 
@@ -89,7 +86,12 @@ uses
   AmdGpu.Common,
   AmdGpu.Psp,
   AmdGpu.VramWindow,
-  AmdGpu.Kms;
+  AmdGpu.Kms,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus,
+  Drivers.FirmwareConsole;
 
 const
   PciClassDisplay = $03;
@@ -475,25 +477,35 @@ begin
   AmdLogEnd;
 end;
 
-procedure StartAmdGpus(const Framebuffer: TFramebufferInformation);
 var
-  Index: LongInt;
+  AmdGpuMatches: array[0..1] of TDeviceMatch;
+  AmdGpuDescription: TDriverDescription;
+
+function StartAmdGpu(Node: PDeviceNode): TDeviceStartStatus;
+var
   Pci: PPciDevice;
 begin
-  for Index := 0 to PciDeviceCount - 1 do
+  Pci := PciOfNode(Node);
+  if AmdGenerationOfDeviceId(Pci^.DeviceId) = AmdGenerationUnknown then
   begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId <> AmdVendorId) or (Pci^.ClassCode <> PciClassDisplay) then
-      Continue;
-    if AmdGenerationOfDeviceId(Pci^.DeviceId) = AmdGenerationUnknown then
-    begin
-      SayUnknownDevice(Pci);
-      Continue;
-    end;
-    if not GraphicsDriverMayStart(GraphicsDriverAmd, Pci) then
-      Continue;
-    StartGpu(Pci, Index, Framebuffer.PhysicalBase);
+    SayUnknownDevice(Pci);
+    SetNodeReason(Node, 'a GPU generation this driver does not know');
+    Exit(DeviceStartDeclined);
   end;
+  if not GraphicsDriverMayStart(GraphicsDriverAmd, Pci) then
+  begin
+    SetNodeReason(Node, 'left alone by the graphics options');
+    Exit(DeviceStartDeclined);
+  end;
+  StartGpu(Pci, PciDeviceIndexOf(Pci), FirmwareFramebuffer.PhysicalBase);
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterAmdGpuDriver;
+begin
+  AmdGpuMatches[0] := PciClassMatch(AmdVendorId, LongWord(PciClassDisplay) shl 16, $FF0000, nil);
+  AmdGpuMatches[1] := EndOfMatches;
+  RegisterPciDriver(AmdGpuDescription, 'amdgpu', @AmdGpuMatches[0], DeviceServiceDisplays, @StartAmdGpu);
 end;
 
 end.

@@ -51,8 +51,9 @@ unit Drivers.IntelLpssI2c;
 
 interface
 
-{ Binds every Intel LPSS I2C function; returns how many. }
-function InitializeIntelLpssI2cControllers: Integer;
+{ The driver of Intel's LPSS I2C functions (by device ID): each becomes
+  a DesignWare I2C controller of its ACPI companion. }
+procedure RegisterIntelLpssI2cDriver;
 
 implementation
 
@@ -76,7 +77,11 @@ uses
   Drivers.IntelLpssPlatforms,
   Drivers.DesignWareI2c,
   Drivers.DesignWareI2cTransfers,
-  Debug.Output;
+  Debug.Output,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.PciBus;
 
 const
   PciCapabilityPowerManagement = $01;
@@ -425,20 +430,39 @@ begin
   Result := True;
 end;
 
-function InitializeIntelLpssI2cControllers: Integer;
+const
+  MaximumLpssI2cIds = 128;
+
 var
-  Index: Integer;
+  LpssMatches: array[0..MaximumLpssI2cIds] of TDeviceMatch;
+  LpssDescription: TDriverDescription;
+
+function StartLpssI2cDevice(Node: PDeviceNode): TDeviceStartStatus;
+var
   Pci: PPciDevice;
   Platform: TLpssI2cPlatform;
 begin
-  Result := 0;
-  for Index := 0 to PciDeviceCount - 1 do
-  begin
-    Pci := PciDeviceAt(Index);
-    if (Pci^.VendorId = IntelVendorId) and FindLpssI2cPlatform(Pci^.DeviceId, Platform) and
-       ProbeLpss(Pci, Platform) then
-      Inc(Result);
-  end;
+  Pci := PciOfNode(Node);
+  if not FindLpssI2cPlatform(Pci^.DeviceId, Platform) then
+    Exit(DeviceStartDeclined);
+  if ProbeLpss(Pci, Platform) then
+    Exit(DeviceStartOk);
+  SetNodeReason(Node, 'no ACPI companion, or its controller could not be registered');
+  Result := DeviceStartFailed;
+end;
+
+procedure RegisterIntelLpssI2cDriver;
+var
+  Index: Integer;
+  Count: Integer;
+begin
+  Count := LpssI2cIdCount;
+  if Count > MaximumLpssI2cIds then
+    Count := MaximumLpssI2cIds;
+  for Index := 0 to Count - 1 do
+    LpssMatches[Index] := PciDeviceMatch(IntelVendorId, LpssI2cIdAt(Index), nil);
+  LpssMatches[Count] := EndOfMatches;
+  RegisterPciDriver(LpssDescription, 'intel-lpss-i2c', @LpssMatches[0], DeviceServiceIoSystem, @StartLpssI2cDevice);
 end;
 
 end.
