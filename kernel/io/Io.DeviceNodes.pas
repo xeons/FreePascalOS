@@ -194,6 +194,11 @@ type
     { Optional: a node of the driver that cannot stop though others can
       (the console's UART), and why. }
     NodeStopRefusal: TNodeStopRefusalRoutine;
+    { Optional: after its start in a restart, waits (bounded) until the
+      children its bus finds again in its own time (a hub's port pass)
+      are back, so that what was held for them is claimed before the
+      plan settles (Io.DeviceStopping). }
+    AwaitChildren: TNodeRoutine;
     { System sleep (Io.DeviceSleep), each optional, in Linux's phases:
       prepare (may refuse; stop making children) and complete; suspend
       (quiesce I/O, save state; interrupts still work) and resume;

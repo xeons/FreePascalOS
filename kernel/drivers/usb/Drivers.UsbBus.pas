@@ -282,6 +282,29 @@ end;
 
 { The device's node: a detached one in its place, taken again (Reused),
   or a new one. }
+{ A device behind a hub depends on the hub's interface (its driver
+  drives the port): a link, so that a stop of the hub's driver stops
+  the device's drivers first and keeps their nodes (Io.DeviceStopping
+  plans consumers), as the tree has the device below the hub's device,
+  not below its interface. }
+procedure LinkToHubInterface(Node: PDeviceNode; Device: PUsbDevice);
+const
+  UsbClassHub = 9;
+var
+  Hub: PUsbDevice;
+  Index: Integer;
+begin
+  Hub := Device^.Parent;
+  if Hub = nil then
+    Exit;
+  for Index := 0 to Hub^.Interfaces.InterfaceCount - 1 do
+    if (Hub^.Interfaces.Interfaces[Index].InterfaceClass = UsbClassHub) and (Hub^.InterfaceNodes[Index] <> nil) then
+    begin
+      AddDeviceLink(Node, Hub^.InterfaceNodes[Index], DeviceLinkOrdering, 0, nil);
+      Exit;
+    end;
+end;
+
 function MakeDeviceNode(Device: PUsbDevice; out Reused: Boolean): PDeviceNode;
 var
   Parent: PDeviceNode;
@@ -302,6 +325,7 @@ begin
     if Result = nil then
       Exit;
     CopyText(@Result^.Location[0], @Location[0], SizeOf(Result^.Location));
+    LinkToHubInterface(Result, Device);
   end
   else
     LockDeviceTree;

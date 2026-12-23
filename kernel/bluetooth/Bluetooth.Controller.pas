@@ -188,8 +188,11 @@ type
     HardwareErrorCode: Byte;
     { When a close waiting for links to go gives up waiting. }
     CloseDeadline: QWord;
-    { The thread ended (after Gone): the record may be used again. }
+    { The thread ended (after Gone), or never started: the record may
+      be used again. Ended is signalled with it (a transport's stop
+      waits on it). }
     ThreadDone: Boolean;
+    Ended: TEvent;
 
     ReceiveLock: TSpinLock;
     Received: array[0..ReceiveSlots - 1] of TReceivedPacket;
@@ -399,6 +402,7 @@ begin
   Result^.CommandCredits := 1;
   InitializeSpinLock(Result^.ReceiveLock);
   InitializeEvent(Result^.Work, EventKindSynchronization, False);
+  InitializeEvent(Result^.Ended, EventKindNotification, False);
   InitializeMutex(Result^.Lock);
   TheController := Result;
 end;

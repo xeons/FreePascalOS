@@ -81,10 +81,13 @@ shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
 shutil.copytree(esp_directory, os.path.join(work, 'esp'))
 with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
-    options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
+    # The usb part: the mouse behind the hub has its first interface drop
+    # fail (as a controller refusing it would).
+    fault = ' usbdropfault=1-8.1' if 'usb' in parts else ''
+    options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '') + fault).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
-for name in ('blk', 'nvme', 'sata', 'stick', 'sd'):
+for name in ('blk', 'nvme', 'sata', 'stick', 'hubstick', 'sd'):
     with open(os.path.join(work, name + '.img'), 'wb') as image:
         # A recognizable first block for the reads.
         image.write(b'REBIND-' + name.encode() + b'\n' + bytes(512 - 8 - len(name)))
@@ -124,8 +127,10 @@ if 'usb' in parts:
                 '-drive', 'if=none,id=stick,format=raw,file=' + os.path.join(work, 'stick.img'),
                 '-device', 'usb-storage,bus=xhci.0,port=2,drive=stick',
                 '-audiodev', 'none,id=usbsnd', '-device', 'usb-audio,bus=xhci.0,port=3,audiodev=usbsnd',
-                # A hub with a mouse behind it.
-                '-device', 'usb-hub,bus=xhci.0,port=4,id=usbhub', '-device', 'usb-mouse,bus=xhci.0,port=4.1']
+                # A hub with a mouse and a second stick behind it.
+                '-device', 'usb-hub,bus=xhci.0,port=4,id=usbhub', '-device', 'usb-mouse,bus=xhci.0,port=4.1',
+                '-drive', 'if=none,id=hubstick,format=raw,file=' + os.path.join(work, 'hubstick.img'),
+                '-device', 'usb-storage,bus=xhci.0,port=4.2,drive=hubstick']
 
 if 'acpi' in parts:
     subprocess.run(['python3', '-I', os.path.join(root, 'tools/AcpiPowerTest/make-table.py'),
@@ -459,14 +464,33 @@ if shell and 'usb' in parts:
             if what == 'usb keyboard':
                 check('usb keyboard: types after the ' + command, keyboard_types('usbkbd-' + command))
     if hub_node is not None:
-        behind = [name for name in nodes if name.startswith(hub_node.rsplit(':', 1)[0] + '.')]
+        hub_place = hub_node.rsplit(':', 1)[0]
+        behind = [name for name in nodes if name.startswith(hub_place + '.')]
+        mouse_node = hub_place + '.1:1.0'
+        hub_stick = find_disk('hubstick')
+        check('usb hub: the stick behind it is a disk', hub_stick is not None)
+        # The mouse's interface: its endpoints are not dropped (usbdropfault),
+        # their memory kept with the device, not charged to its driver.
+        if mouse_node in nodes:
+            start = len(received)
+            action('restart', mouse_node, 'usb mouse (its drop failing)')
+            check('usb mouse: the drop failed as injected',
+                  wait_for("would not drop an interface's endpoints", 10, start))
+            removal_check('usb mouse restart with its drop failing', start)
+        if hub_stick is not None:
+            type_line('dd if=/dev/%s of=/dev/null bs=4096 count=8192 > /tmp/dd-hub.log 2>&1 &' % hub_stick)
+            collect(0.5)
         start = len(received)
         action('restart', hub_node, 'usb hub')
         removal_check('usb hub restart', start)
         check('usb hub: started again', started(hub_node))
-        collect(3)
-        check('usb hub: the device behind it is back (%s)' % ', '.join(behind),
+        # No wait here: the restart settled once the hub's ports were looked at.
+        check('usb hub: the devices behind it are back (%s)' % ', '.join(behind),
               set(behind) <= set(usb_nodes()) and all_started(behind))
+        if hub_stick is not None:
+            # A parked disk failed at the settle would read nothing (a new
+            # one would have another name).
+            check('usb hub: the stick behind it kept its disk (%s) and reads' % hub_stick, reads(hub_stick))
     # The controller, with the keyboard, disk and audio in use.
     for command in ('restart', 'rebind'):
         if stick is not None:

@@ -68,7 +68,7 @@ implementation
 uses
   Runtime.Memory,
   Memory.KernelHeap,
-  Kernel.Scheduler,
+  Kernel.Events,
   Kernel.LedgerOwners,
   Drivers.Xhci,
   Drivers.UsbDescriptors,
@@ -95,9 +95,12 @@ const
   IntelResetOpcode = $FC01;
   { HCI_MAX_FRAME_SIZE. }
   BulkReadLength = 1028;
-  { How long a stop waits for the controller's thread to end. }
+  { How long a stop waits for the controller's thread to end: every
+    wait of the thread ends on Gone (its command and setup waits, the
+    firmware file's), and the transport sends nothing once stopped, so
+    it ends at once unless it is inside an ACPI reset method or a
+    firmware load answering within its second. }
   ThreadEndMilliseconds = 8000;
-  ThreadPollMilliseconds = 10;
 
 type
   PUsbBluetooth = ^TUsbBluetooth;
@@ -302,17 +305,11 @@ function StopBluetooth(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context
   Reason: TDeviceStopReason): Boolean;
 var
   Transport: PUsbBluetooth;
-  Waited: QWord;
 begin
   Transport := PUsbBluetooth(Context);
   Transport^.Stopped := True;
   RemoveBluetooth(Usb, Transport);
-  Waited := 0;
-  while not Transport^.Controller^.ThreadDone and (Waited < ThreadEndMilliseconds) do
-  begin
-    SleepMilliseconds(ThreadPollMilliseconds);
-    Inc(Waited, ThreadPollMilliseconds);
-  end;
+  WaitForEventWithOptions(Transport^.Controller^.Ended, ThreadEndMilliseconds, False);
   Result := True;
 end;
 
