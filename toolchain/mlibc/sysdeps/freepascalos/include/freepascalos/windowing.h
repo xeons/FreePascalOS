@@ -93,6 +93,7 @@ extern "C" {
 #define FPOS_REQUEST_SET_POINTER_POSITION 65
 #define FPOS_REQUEST_CREATE_POINTER_PICTURE 66
 #define FPOS_REQUEST_DESTROY_POINTER_PICTURE 67
+#define FPOS_REQUEST_SET_SURFACE_SCALING 72
 
 /* Events: server to program. */
 #define FPOS_EVENT_WELCOME 101
@@ -134,6 +135,11 @@ extern "C" {
    after which the server no longer reads the other). The calls below use
    one surface, which the program should draw into only whole frames. */
 #define FPOS_SURFACE_BUFFER_PAIR 2
+
+/* fpos_window_set_surface_scaling's filter: each pixel the picture's pixel
+   under its centre, or mixed from the four nearest (bilinear). */
+#define FPOS_SURFACE_SCALING_NEAREST 0
+#define FPOS_SURFACE_SCALING_SMOOTH 1
 
 /* RequestHello's flags. */
 #define FPOS_HELLO_ANSWERS_PINGS 0x01
@@ -618,6 +624,31 @@ static inline void fpos_window_damage(struct fpos_window *window, int32_t left, 
 	message.top = top;
 	message.width = width;
 	message.height = height;
+	fpos_display_send(window->display, &message, -1);
+}
+
+/* Shows the picture of picture_width x picture_height pixels at the top
+   left of the surface stretched (or shrunk) over (left, top, width,
+   height) of the client area, in surface pixels, the rest of the client
+   area filled with background (0xRRGGBB); the picture's alpha is not
+   used. It holds for later surfaces too. A program with a small picture
+   (an emulator's frame) hands it over as it is and the server scales it
+   once as it composes. A picture_width or picture_height of 0 shows the
+   surface as it is again. Damage the picture's pixels as usual. */
+static inline void fpos_window_set_surface_scaling(struct fpos_window *window, int32_t picture_width,
+						   int32_t picture_height, int32_t left, int32_t top, int32_t width,
+						   int32_t height, uint32_t filter, uint32_t background)
+{
+	struct fpos_window_message message =
+		fpos_window_message_new(FPOS_REQUEST_SET_SURFACE_SCALING, window->number);
+	message.surface_width = picture_width;
+	message.surface_height = picture_height;
+	message.left = left;
+	message.top = top;
+	message.width = width;
+	message.height = height;
+	message.code = filter;
+	message.value = (int32_t)(background & 0xFFFFFF);
 	fpos_display_send(window->display, &message, -1);
 }
 

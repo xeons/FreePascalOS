@@ -1,0 +1,682 @@
+--- /dev/null
++++ b/gfx/drivers/fpos_gfx.c
+@@ -0,0 +1,679 @@
++/*  RetroArch - A frontend for libretro.
++ *  Copyright (C) 2026 - Brandon Scott
++ *
++ *  RetroArch is free software: you can redistribute it and/or modify it under the terms
++ *  of the GNU General Public License as published by the Free Software Found-
++ *  ation, either version 3 of the License, or (at your option) any later version.
++ *
++ *  RetroArch is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ *  without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
++ *  PURPOSE.  See the GNU General Public License for more details.
++ *
++ *  You should have received a copy of the GNU General Public License along with RetroArch.
++ *  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* FreePascalOS: the "freepascalos" video driver, for cores that draw in
++ * software. The core's frame goes as it is (320x224 for a Mega Drive)
++ * to the top left of the window's surface, and the display server
++ * stretches it over the viewport as it composes, nearest or bilinear
++ * (video_smooth), the rest of the window black
++ * (fpos_window_set_surface_scaling): one small copy a frame, and one
++ * scaling, where OpenGL through a software renderer clears and draws the
++ * whole window and copies it to the surface first. The menu is RGUI's
++ * picture (set_texture_frame), laid over the frame by its alpha.
++ *
++ * It is the default when Mesa has no hardware driver for the machine
++ * (fpos_default_video_driver); "gl", "glcore" and "vulkan" stay in
++ * Settings > Drivers, for shaders, and cores that render with OpenGL or
++ * Vulkan switch to those themselves. */
++
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++#ifdef HAVE_CONFIG_H
++#include "../../config.h"
++#endif
++
++#ifdef HAVE_EGL
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#endif
++
++#ifdef HAVE_MENU
++#include "../../menu/menu_driver.h"
++#endif
++
++#include "../common/fpos_common.h"
++#include "../video_driver.h"
++#include "../../configuration.h"
++#include "../../input/input_driver.h"
++#include "../../verbosity.h"
++
++#define FPOS_GFX_FRAME_NANOSECONDS (1000000000LL / 60)
++
++extern input_driver_t input_fpos;
++void *input_fpos_init_for(fpos_window_data_t *window, const char *joypad_driver);
++
++typedef struct fpos_gfx_picture
++{
++   /* XRGB8888 (the menu's ARGB8888), width x height, packed */
++   uint32_t *pixels;
++   unsigned width;
++   unsigned height;
++   size_t capacity;
++} fpos_gfx_picture_t;
++
++typedef struct fpos_gfx
++{
++   fpos_window_data_t window;
++   fpos_gfx_picture_t frame;
++   fpos_gfx_picture_t menu;
++   bool menu_shown;
++   bool rgb32;
++   bool smooth;
++   bool force_aspect;
++   bool vsync;
++   unsigned swap_interval;
++   unsigned rotation;
++   int64_t next_frame;
++   struct video_viewport vp;
++   /* What the server was told (fpos_gfx_tell_scaling) */
++   bool told;
++   unsigned told_width;
++   unsigned told_height;
++   struct video_viewport told_vp;
++   bool told_smooth;
++   unsigned told_surface_width;
++   unsigned told_surface_height;
++} fpos_gfx_t;
++
++static int64_t fpos_gfx_now(void)
++{
++   struct timespec now;
++   clock_gettime(CLOCK_MONOTONIC, &now);
++   return (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
++}
++
++/* The display server does not tell when a display refreshes: a frame at
++ * most every swap interval sixtieths of a second, counted from the first
++ * so the pace holds (as Mesa's EGL on the system does). */
++static void fpos_gfx_pace(fpos_gfx_t *gfx)
++{
++   int64_t now      = fpos_gfx_now();
++   int64_t deadline = gfx->next_frame;
++   unsigned interval = gfx->swap_interval ? gfx->swap_interval : 1;
++
++   if (!gfx->vsync)
++   {
++      gfx->next_frame = 0;
++      return;
++   }
++   if (deadline > now)
++   {
++      struct timespec pause;
++      pause.tv_sec  = (time_t)((deadline - now) / 1000000000LL);
++      pause.tv_nsec = (long)((deadline - now) % 1000000000LL);
++      while (nanosleep(&pause, &pause) != 0)
++         ;
++      now = deadline;
++   }
++   if (deadline == 0 || now - deadline >= FPOS_GFX_FRAME_NANOSECONDS)
++      deadline = now;
++   gfx->next_frame = deadline + (int64_t)interval * FPOS_GFX_FRAME_NANOSECONDS;
++}
++
++static bool fpos_gfx_picture_size(fpos_gfx_picture_t *picture,
++      unsigned width, unsigned height)
++{
++   size_t needed = (size_t)width * height;
++   if (needed > picture->capacity)
++   {
++      uint32_t *pixels = (uint32_t*)realloc(picture->pixels, needed * sizeof(uint32_t));
++      if (!pixels)
++         return false;
++      picture->pixels   = pixels;
++      picture->capacity = needed;
++   }
++   picture->width  = width;
++   picture->height = height;
++   return true;
++}
++
++static INLINE uint32_t fpos_gfx_from_rgb565(uint16_t pixel)
++{
++   uint32_t r = (pixel >> 11) & 0x1F;
++   uint32_t g = (pixel >> 5)  & 0x3F;
++   uint32_t b =  pixel        & 0x1F;
++   return 0xFF000000u
++      | (((r << 3) | (r >> 2)) << 16)
++      | (((g << 2) | (g >> 4)) << 8)
++      |  ((b << 3) | (b >> 2));
++}
++
++/* The core's pixel (column x, line y of a width-wide frame) */
++static INLINE uint32_t fpos_gfx_core_pixel(const uint8_t *frame, unsigned pitch,
++      bool rgb32, unsigned x, unsigned y)
++{
++   if (rgb32)
++      return ((const uint32_t*)(frame + (size_t)pitch * y))[x] | 0xFF000000u;
++   return fpos_gfx_from_rgb565(((const uint16_t*)(frame + (size_t)pitch * y))[x]);
++}
++
++/* The core's frame into gfx->frame, turned by the core's rotation (each
++ * step 90 degrees counter-clockwise) */
++static bool fpos_gfx_take_frame(fpos_gfx_t *gfx, const void *frame,
++      unsigned width, unsigned height, unsigned pitch)
++{
++   const uint8_t *source = (const uint8_t*)frame;
++   unsigned rotation     = gfx->rotation & 3;
++   unsigned out_width    = (rotation & 1) ? height : width;
++   unsigned out_height   = (rotation & 1) ? width  : height;
++   unsigned x, y;
++   uint32_t *target;
++
++   if (!fpos_gfx_picture_size(&gfx->frame, out_width, out_height))
++      return false;
++   target = gfx->frame.pixels;
++
++   if (rotation == 0)
++   {
++      for (y = 0; y < height; y++, target += width)
++      {
++         if (gfx->rgb32)
++         {
++            const uint32_t *line = (const uint32_t*)(source + (size_t)pitch * y);
++            for (x = 0; x < width; x++)
++               target[x] = line[x] | 0xFF000000u;
++         }
++         else
++         {
++            const uint16_t *line = (const uint16_t*)(source + (size_t)pitch * y);
++            for (x = 0; x < width; x++)
++               target[x] = fpos_gfx_from_rgb565(line[x]);
++         }
++      }
++      return true;
++   }
++
++   for (y = 0; y < out_height; y++)
++      for (x = 0; x < out_width; x++)
++      {
++         unsigned sx, sy;
++         switch (rotation)
++         {
++            case 1:
++               sx = width - 1 - y;
++               sy = x;
++               break;
++            case 2:
++               sx = width - 1 - x;
++               sy = height - 1 - y;
++               break;
++            default:
++               sx = y;
++               sy = height - 1 - x;
++               break;
++         }
++         target[(size_t)y * out_width + x] = fpos_gfx_core_pixel(source, pitch, gfx->rgb32, sx, sy);
++      }
++   return true;
++}
++
++/* Where the picture goes in the window: the whole window, kept to the
++ * core's aspect ratio or to whole multiples as the settings say */
++static void fpos_gfx_update_viewport(fpos_gfx_t *gfx, unsigned picture_width,
++      unsigned picture_height)
++{
++   settings_t *settings = config_get_ptr();
++   unsigned width       = gfx->window.width;
++   unsigned height      = gfx->window.height;
++
++   gfx->vp.x           = 0;
++   gfx->vp.y           = 0;
++   gfx->vp.width       = width;
++   gfx->vp.height      = height;
++   gfx->vp.full_width  = width;
++   gfx->vp.full_height = height;
++
++   if (gfx->menu_shown)
++   {
++      /* RGUI's picture at its own shape */
++      if (picture_width && picture_height)
++      {
++         float aspect = (float)picture_width / (float)picture_height;
++         if ((float)width / (float)height > aspect)
++         {
++            gfx->vp.width = (unsigned)((float)height * aspect + 0.5f);
++            gfx->vp.x     = (int)(width - gfx->vp.width) / 2;
++         }
++         else
++         {
++            gfx->vp.height = (unsigned)((float)width / aspect + 0.5f);
++            gfx->vp.y      = (int)(height - gfx->vp.height) / 2;
++         }
++      }
++      return;
++   }
++   if (settings->bools.video_scale_integer)
++      video_viewport_get_scaled_integer(&gfx->vp, width, height,
++            video_driver_get_aspect_ratio(), gfx->force_aspect, true);
++   else if (gfx->force_aspect)
++      video_viewport_get_scaled_aspect(&gfx->vp, width, height, true);
++}
++
++/* Tells the server how to show the picture, if that changed */
++static void fpos_gfx_tell_scaling(fpos_gfx_t *gfx, unsigned picture_width,
++      unsigned picture_height)
++{
++   if (     gfx->told
++         && gfx->told_width          == picture_width
++         && gfx->told_height         == picture_height
++         && gfx->told_smooth         == gfx->smooth
++         && gfx->told_surface_width  == gfx->window.width
++         && gfx->told_surface_height == gfx->window.height
++         && gfx->told_vp.x           == gfx->vp.x
++         && gfx->told_vp.y           == gfx->vp.y
++         && gfx->told_vp.width       == gfx->vp.width
++         && gfx->told_vp.height      == gfx->vp.height)
++      return;
++   fpos_window_set_surface_scaling(&gfx->window.window,
++         (int32_t)picture_width, (int32_t)picture_height,
++         gfx->vp.x, gfx->vp.y, (int32_t)gfx->vp.width, (int32_t)gfx->vp.height,
++         gfx->smooth ? FPOS_SURFACE_SCALING_SMOOTH : FPOS_SURFACE_SCALING_NEAREST,
++         0x000000);
++   gfx->told                = true;
++   gfx->told_width          = picture_width;
++   gfx->told_height         = picture_height;
++   gfx->told_smooth         = gfx->smooth;
++   gfx->told_surface_width  = gfx->window.width;
++   gfx->told_surface_height = gfx->window.height;
++   gfx->told_vp             = gfx->vp;
++}
++
++/* The picture to the top left of the window's surface (as much as fits),
++ * shown */
++static void fpos_gfx_show_picture(fpos_gfx_t *gfx, const fpos_gfx_picture_t *picture)
++{
++   unsigned width  = picture->width;
++   unsigned height = picture->height;
++   unsigned y;
++   uint32_t *surface = gfx->window.window.pixels;
++
++   if (!surface || !width || !height)
++      return;
++   if (width > gfx->window.width)
++      width = gfx->window.width;
++   if (height > gfx->window.height)
++      height = gfx->window.height;
++   for (y = 0; y < height; y++)
++      memcpy(surface + (size_t)gfx->window.width * y,
++            picture->pixels + (size_t)picture->width * y, width * sizeof(uint32_t));
++   fpos_gfx_update_viewport(gfx, picture->width, picture->height);
++   fpos_gfx_tell_scaling(gfx, width, height);
++   fpos_window_damage(&gfx->window.window, 0, 0, (int32_t)width, (int32_t)height);
++}
++
++/* RGUI's picture laid over the frame (sampled at the menu's size) by its
++ * alpha: what is shown while the menu is */
++static void fpos_gfx_show_menu(fpos_gfx_t *gfx, fpos_gfx_picture_t *mixed)
++{
++   const fpos_gfx_picture_t *menu  = &gfx->menu;
++   const fpos_gfx_picture_t *frame = &gfx->frame;
++   unsigned x, y;
++
++   if (!fpos_gfx_picture_size(mixed, menu->width, menu->height))
++      return;
++   for (y = 0; y < menu->height; y++)
++   {
++      const uint32_t *line    = menu->pixels + (size_t)menu->width * y;
++      uint32_t *target        = mixed->pixels + (size_t)menu->width * y;
++      const uint32_t *under   = NULL;
++      if (frame->width && frame->height)
++         under = frame->pixels + (size_t)frame->width * ((size_t)y * frame->height / menu->height);
++      for (x = 0; x < menu->width; x++)
++      {
++         uint32_t top   = line[x];
++         uint32_t alpha = top >> 24;
++         uint32_t below = under ? under[(size_t)x * frame->width / menu->width] : 0;
++         uint32_t keep  = 255 - alpha;
++         uint32_t rb    = ((top & 0xFF00FF) * alpha + (below & 0xFF00FF) * keep) / 255;
++         uint32_t g     = ((top & 0x00FF00) * alpha + (below & 0x00FF00) * keep) / 255;
++         target[x]      = 0xFF000000u | (rb & 0xFF00FF) | (g & 0x00FF00);
++      }
++   }
++   fpos_gfx_show_picture(gfx, mixed);
++}
++
++static void fpos_gfx_free(void *data)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   if (!gfx)
++      return;
++   fpos_window_data_destroy(&gfx->window);
++   free(gfx->frame.pixels);
++   free(gfx->menu.pixels);
++   free(gfx);
++}
++
++static void *fpos_gfx_init(const video_info_t *video,
++      input_driver_t **input, void **input_data)
++{
++   settings_t *settings = config_get_ptr();
++   fpos_gfx_t *gfx      = (fpos_gfx_t*)calloc(1, sizeof(*gfx));
++   void *fpos_input;
++
++   if (!gfx)
++      return NULL;
++   gfx->rgb32         = video->rgb32;
++   gfx->smooth        = video->smooth;
++   gfx->force_aspect  = video->force_aspect;
++   gfx->vsync         = video->vsync;
++   gfx->swap_interval = video->swap_interval > 0 ? (unsigned)video->swap_interval : 1;
++
++   if (     !fpos_window_data_connect(&gfx->window)
++         || !fpos_window_data_set_mode(&gfx->window, video->width, video->height,
++            video->fullscreen, "RetroArch"))
++   {
++      fpos_gfx_free(gfx);
++      return NULL;
++   }
++   video_driver_set_size(gfx->window.width, gfx->window.height);
++
++   if (input && input_data)
++   {
++      fpos_input  = input_fpos_init_for(&gfx->window,
++            settings->arrays.input_joypad_driver);
++      *input      = fpos_input ? &input_fpos : NULL;
++      *input_data = fpos_input;
++   }
++   RARCH_LOG("[FreePascalOS] Software video: the display server scales the frames (%s).\n",
++         gfx->smooth ? "bilinear" : "nearest");
++   return gfx;
++}
++
++static bool fpos_gfx_frame(void *data, const void *frame, unsigned width,
++      unsigned height, uint64_t frame_count,
++      unsigned pitch, const char *msg, video_frame_info_t *video_info)
++{
++   static fpos_gfx_picture_t mixed;
++   fpos_gfx_t *gfx    = (fpos_gfx_t*)data;
++   bool quit          = false;
++   bool resize        = false;
++   unsigned window_width, window_height;
++   bool new_frame     = frame && width && height && frame != RETRO_HW_FRAME_BUFFER_VALID;
++#ifdef HAVE_MENU
++   bool menu_is_alive = (video_info->menu_st_flags & MENU_ST_FLAG_ALIVE) ? true : false;
++#endif
++   (void)frame_count;
++   (void)msg;
++
++   fpos_window_data_check(&gfx->window, &quit, &resize, &window_width, &window_height);
++   if (resize)
++      video_driver_set_size(window_width, window_height);
++
++   if (new_frame && !fpos_gfx_take_frame(gfx, frame, width, height, pitch))
++      new_frame = false;
++
++#ifdef HAVE_MENU
++   menu_driver_frame(menu_is_alive, video_info);
++#endif
++
++   if (gfx->menu_shown && gfx->menu.width)
++      fpos_gfx_show_menu(gfx, &mixed);
++   else if (new_frame || resize)
++      fpos_gfx_show_picture(gfx, &gfx->frame);
++
++   fpos_gfx_pace(gfx);
++   return true;
++}
++
++static void fpos_gfx_set_nonblock_state(void *data, bool toggle,
++      bool adaptive_vsync_enabled, unsigned swap_interval)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   (void)adaptive_vsync_enabled;
++   gfx->vsync         = !toggle;
++   gfx->swap_interval = swap_interval ? swap_interval : 1;
++}
++
++static bool fpos_gfx_alive(void *data)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   bool quit       = false;
++   bool resize     = false;
++   unsigned width, height;
++   fpos_window_data_check(&gfx->window, &quit, &resize, &width, &height);
++   if (resize)
++   {
++      video_driver_set_size(width, height);
++      gfx->window.resized = true;
++   }
++   return !quit;
++}
++
++static bool fpos_gfx_focus(void *data)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   return gfx->window.focused;
++}
++
++static bool fpos_gfx_suppress_screensaver(void *data, bool enable)
++{
++   (void)data;
++   (void)enable;
++   return false;
++}
++
++static bool fpos_gfx_has_windowed(void *data)
++{
++   (void)data;
++   return true;
++}
++
++static bool fpos_gfx_set_shader(void *data,
++      enum rarch_shader_type type, const char *path)
++{
++   (void)data;
++   (void)type;
++   (void)path;
++   return false;
++}
++
++static void fpos_gfx_set_rotation(void *data, unsigned rotation)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   gfx->rotation   = rotation;
++}
++
++static void fpos_gfx_viewport_info(void *data, struct video_viewport *vp)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   if (!gfx->vp.full_width)
++      fpos_gfx_update_viewport(gfx, gfx->frame.width, gfx->frame.height);
++   *vp = gfx->vp;
++}
++
++static float fpos_gfx_get_refresh_rate(void *data)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   return fpos_window_data_refresh_rate(&gfx->window);
++}
++
++static void fpos_gfx_set_filtering(void *data, unsigned index, bool smooth, bool ctx_scaling)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   (void)index;
++   (void)ctx_scaling;
++   gfx->smooth = smooth;
++}
++
++static void fpos_gfx_set_aspect_ratio(void *data, unsigned aspect_ratio_idx)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   (void)aspect_ratio_idx;
++   gfx->force_aspect = true;
++   /* Shown again at the next frame */
++   gfx->window.resized = true;
++}
++
++static void fpos_gfx_apply_state_changes(void *data)
++{
++   fpos_gfx_t *gfx     = (fpos_gfx_t*)data;
++   gfx->window.resized = true;
++}
++
++static void fpos_gfx_set_texture_frame(void *data, const void *frame, bool rgb32,
++      unsigned width, unsigned height, float alpha)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   unsigned x, y;
++   (void)alpha;
++
++   if (!frame || !width || !height)
++      return;
++   if (!fpos_gfx_picture_size(&gfx->menu, width, height))
++      return;
++   for (y = 0; y < height; y++)
++   {
++      uint32_t *target = gfx->menu.pixels + (size_t)width * y;
++      if (rgb32)
++         memcpy(target, (const uint32_t*)frame + (size_t)width * y, width * sizeof(uint32_t));
++      else
++      {
++         /* RGBA4444 */
++         const uint16_t *line = (const uint16_t*)frame + (size_t)width * y;
++         for (x = 0; x < width; x++)
++         {
++            uint32_t pixel = line[x];
++            uint32_t r     = (pixel >> 12) & 0xF;
++            uint32_t g     = (pixel >> 8)  & 0xF;
++            uint32_t b     = (pixel >> 4)  & 0xF;
++            uint32_t a     =  pixel        & 0xF;
++            target[x]      = ((a * 0x11) << 24) | ((r * 0x11) << 16) | ((g * 0x11) << 8) | (b * 0x11);
++         }
++      }
++   }
++}
++
++static void fpos_gfx_texture_enable(void *data, bool enable, bool full_screen)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   (void)full_screen;
++   if (gfx->menu_shown && !enable)
++      gfx->window.resized = true;
++   gfx->menu_shown = enable;
++}
++
++static void fpos_gfx_show_mouse(void *data, bool state)
++{
++   fpos_gfx_t *gfx = (fpos_gfx_t*)data;
++   fpos_window_data_show_pointer(&gfx->window, state);
++}
++
++static uint32_t fpos_gfx_get_flags(void *data)
++{
++   (void)data;
++   return 0;
++}
++
++static const video_poke_interface_t fpos_gfx_poke_interface = {
++   fpos_gfx_get_flags,
++   NULL, /* load_texture */
++   NULL, /* unload_texture */
++   NULL, /* set_video_mode */
++   fpos_gfx_get_refresh_rate,
++   fpos_gfx_set_filtering,
++   NULL, /* get_video_output_size */
++   NULL, /* get_video_output_prev */
++   NULL, /* get_video_output_next */
++   NULL, /* get_current_framebuffer */
++   NULL, /* get_proc_address */
++   fpos_gfx_set_aspect_ratio,
++   fpos_gfx_apply_state_changes,
++   fpos_gfx_set_texture_frame,
++   fpos_gfx_texture_enable,
++   NULL, /* set_osd_msg */
++   fpos_gfx_show_mouse,
++   NULL, /* grab_mouse_toggle */
++   NULL, /* get_current_shader */
++   NULL, /* get_current_software_framebuffer */
++   NULL, /* get_hw_render_interface */
++   NULL, /* set_hdr_max_nits */
++   NULL, /* set_hdr_paper_white_nits */
++   NULL, /* set_hdr_contrast */
++   NULL  /* set_hdr_expand_gamut */
++};
++
++static void fpos_gfx_get_poke_interface(void *data,
++      const video_poke_interface_t **iface)
++{
++   (void)data;
++   *iface = &fpos_gfx_poke_interface;
++}
++
++/* The default video driver: this one unless Mesa's EGL takes a hardware
++ * driver on this machine (its driver is not "swrast"), asked once */
++const char *fpos_default_video_driver(void)
++{
++   static const char *chosen = NULL;
++#ifdef HAVE_EGL
++   struct fpos_display display;
++   EGLDisplay egl_display;
++   EGLint major = 0, minor = 0;
++   const char *driver = NULL;
++   PFNEGLGETDISPLAYDRIVERNAMEPROC get_driver_name;
++
++   if (chosen)
++      return chosen;
++   chosen = "freepascalos";
++   memset(&display, 0, sizeof(display));
++   if (fpos_display_connect(&display) < 0)
++      return chosen;
++   egl_display = eglGetDisplay((EGLNativeDisplayType)&display);
++   if (egl_display != EGL_NO_DISPLAY && eglInitialize(egl_display, &major, &minor))
++   {
++      get_driver_name = (PFNEGLGETDISPLAYDRIVERNAMEPROC)
++         eglGetProcAddress("eglGetDisplayDriverName");
++      if (get_driver_name)
++         driver = get_driver_name(egl_display);
++      if (driver && strcmp(driver, "swrast") != 0)
++         chosen = "gl";
++      RARCH_LOG("[FreePascalOS] Mesa's driver: %s; video driver \"%s\" by default.\n",
++            driver ? driver : "unknown", chosen);
++      eglTerminate(egl_display);
++   }
++   fpos_display_disconnect(&display);
++#else
++   chosen = "freepascalos";
++#endif
++   return chosen;
++}
++
++video_driver_t video_fpos = {
++   fpos_gfx_init,
++   fpos_gfx_frame,
++   fpos_gfx_set_nonblock_state,
++   fpos_gfx_alive,
++   fpos_gfx_focus,
++   fpos_gfx_suppress_screensaver,
++   fpos_gfx_has_windowed,
++   fpos_gfx_set_shader,
++   fpos_gfx_free,
++   "freepascalos",
++   NULL, /* set_viewport */
++   fpos_gfx_set_rotation,
++   fpos_gfx_viewport_info,
++   NULL, /* read_viewport */
++   NULL, /* read_frame_raw */
++#ifdef HAVE_OVERLAY
++   NULL, /* get_overlay_interface */
++#endif
++   fpos_gfx_get_poke_interface,
++   NULL, /* wrap_type_to_enum */
++#ifdef HAVE_GFX_WIDGETS
++   NULL  /* gfx_widgets_enabled */
++#endif
++};

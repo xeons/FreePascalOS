@@ -559,6 +559,7 @@ Display devices, DRM/KMS entry points (see Graphics.md), the display server
 - [The display device](architecture/display.md#the-display-device)
 - [Graphics devices (DRM and KMS)](architecture/display.md#graphics-devices-drm-and-kms)
 - [The display server](architecture/display.md#the-display-server)
+  - Scaled surfaces ([in The display server](architecture/display.md#the-display-server))
   - How the server keeps up ([in The display server](architecture/display.md#the-display-server))
 
 ### [The graphics framework](Graphics.md)

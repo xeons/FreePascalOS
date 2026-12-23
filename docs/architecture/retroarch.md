@@ -68,6 +68,30 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   `VK_FPOS_window_surface` (`vkCreateWindowSurfaceFPOS`, added to
   `gfx/common/vulkan_common.c` as `VULKAN_WSI_FPOS`); the swap chain
   remade on resize. Lavapipe in QEMU; ANV on Intel graphics.
+- **`freepascalos`** video driver (`gfx/drivers/fpos_gfx.c`), for cores
+  that draw in software: the core's frame (RGB565 or XRGB8888, turned by
+  the core's rotation) goes as it is to the top left of the window's
+  surface, and the display server stretches it over the viewport as it
+  composes (`fpos_window_set_surface_scaling`, display.md "Scaled
+  surfaces"): nearest, or bilinear with `video_smooth`; the viewport
+  kept to the core's aspect ratio or to whole multiples as the settings
+  say, the rest of the window black. A Mega Drive frame is 320x224: one
+  copy of 280 KB a frame and one scaling, where OpenGL through llvmpipe
+  clears and draws the whole window (4 million pixels full screen at
+  2560x1600) on eight threads and copies it to the surface, which the
+  server then copies again. The menu is RGUI (other menus need
+  OpenGL or Vulkan; RetroArch switches to RGUI itself), its picture
+  (`set_texture_frame`, RGBA4444) laid over the frame by its alpha.
+  Frames are paced to 60 a second with vsync on (the swap interval
+  honoured), as Mesa's EGL on the system does. No shaders, overlays or
+  on-screen notifications. It is the default when Mesa has no hardware
+  driver for the machine: `config_get_default_video` asks
+  `fpos_default_video_driver`, which opens an EGL display once and reads
+  `eglGetDisplayDriverName` ("swrast": `freepascalos`, else `gl`); a
+  configuration that names a driver keeps it (a `retroarch.cfg` saved
+  before this driver says `gl`: change Settings > Drivers > Video or
+  delete the line). Cores that render with OpenGL or Vulkan switch to
+  `glcore` or `vulkan` themselves (`driver_switch_enable`).
 - **`freepascalos`** input driver (`input/drivers/fpos_input.c`): the
   keyboard (`rarch_key_map_fpos` in `input/input_keymaps.c` turns scan
   codes into RetroArch's keys, so the keyboard layout does not move
@@ -97,7 +121,8 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   model, the memory, the power state (the batteries' charge and whether
   charging), restarting RetroArch, the user's language from `LANG`.
 
-Each driver is the first choice of its kind (`configuration.c`).
+Each driver is the first choice of its kind (`configuration.c`; the
+video driver as above).
 
 **Folders.** Cores in `/usr/local/lib/libretro` (where core ports
 install them, `*_libretro.so`) and the user's own in
@@ -129,7 +154,11 @@ held). It loads any file ending in `.fptest`, `.txt` or `.bin`.
 session): the four menus drawn on `glcore` (screen dumps checked for a
 menu where the desktop was) and the keyboard moving through ozone; the
 test core on `glcore`, `gl` and `vulkan` with its colour bars on the
-screen; its tone recorded from `/dev/audiomonitor` and measured at
+screen; on the default driver (with no setting: `freepascalos`, Mesa
+being software in QEMU) its colour bars on the screen, its frames at 50
+to 66 a second over 20 s (the core logs every 60th frame) and RetroArch's
+processor time under 6 ms a frame (`ps -o cputimems`; about 1 ms under
+KVM), the display server's printed; its tone recorded from `/dev/audiomonitor` and measured at
 440 Hz; keys reaching it as RetroPad buttons and through its keyboard
 callback; a virtual Xbox 360 pad (`gamepads inject`, as root through
 `su`) configured by the built-in profile, its buttons and stick reaching

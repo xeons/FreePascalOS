@@ -155,6 +155,15 @@ type
       pixels: RequestSetWindowShape), if HasShape. }
     HasShape: Boolean;
     Shape: TRegion;
+    { Its surface's picture shown stretched (RequestSetSurfaceScaling,
+      Server.SurfaceScaling): the picture's size at the surface's top
+      left (0: not scaled), where in the client area it goes (surface
+      pixels), how it is scaled and the colour around it. }
+    ScaledWidth: LongInt;
+    ScaledHeight: LongInt;
+    ScaledTarget: TRectangle;
+    ScaledFilter: LongWord;
+    ScaledBackground: LongWord;
     constructor Create(WindowId: LongWord; Owner: TObject; WindowFlags: LongWord; OwningWindow: TServerWindow);
     destructor Destroy; override;
   end;

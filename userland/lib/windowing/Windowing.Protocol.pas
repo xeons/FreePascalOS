@@ -496,6 +496,19 @@ const
     packs them). Any program may change them, as the mouse's. Answered
     by EventTouchpadSettings with what they are now. }
   RequestSetTouchpadSettings = 71;
+  { Window: one of this program's; SurfaceWidth, SurfaceHeight: the part
+    of its surface, from the top left, that holds the picture (0: none,
+    the surface shown as it is again, as at first); Left, Top, Width,
+    Height: where in the client area (surface pixels) that picture is
+    shown, stretched or shrunk to fill it; Code: SurfaceScalingNearest
+    or SurfaceScalingSmooth; Value: the colour ($RRGGBB) of the rest of
+    the client area. The picture's alpha is not used. It holds for the
+    surfaces given later too (a part larger than the surface is cut to
+    it). A program with a small picture (an emulator's frame, a game
+    drawn at a low resolution) hands it over as it is and the server
+    scales it once, as it composes, instead of the program filling a
+    whole window with it first. Not answered. }
+  RequestSetSurfaceScaling = 72;
 
   { --- Events: server to program ---------------------------------------- }
 
@@ -745,6 +758,11 @@ const
   { RequestCreateWindow's and RequestSetSurface's Value: the section
     holds two surfaces, one after the other. }
   SurfaceBufferPair = 2;
+
+  { RequestSetSurfaceScaling's Code: each pixel the picture's pixel under
+    its centre, or mixed from the four nearest (bilinear). }
+  SurfaceScalingNearest = 0;
+  SurfaceScalingSmooth = 1;
 
   { EventWheel's Code. }
   WheelVertical = 0;

@@ -92,7 +92,8 @@ uses
   Server.ScreenLock,
   Server.WindowShapes,
   Server.WindowShadows,
-  Server.WindowCorners;
+  Server.WindowCorners,
+  Server.SurfaceScaling;
 
 var
   Damage: TRegion;
@@ -163,9 +164,7 @@ begin
   KeepWindowCorners(Canvas, Window, Corners);
   if IsFramed(Window) and ClipReachesFrame(Canvas, Window, False) then
     DrawFrame(Canvas, Window, Window = ActiveWindow);
-  if Window.Surface.Pixels <> nil then
-    DrawSurface(Canvas, Window.Surface, MakeRectangle(0, 0, Window.Surface.Width, Window.Surface.Height),
-      Window.ClientLeft, Window.ClientTop, HasSurfaceAlpha(Window), 255);
+  DrawClientArea(Canvas, Window);
   if IsFramed(Window) and ClipReachesFrame(Canvas, Window, True) then
     DrawFrameOutline(Canvas, Window, Window = ActiveWindow);
   BlendWindowCorners(Canvas, Corners);

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/gfx/common/fpos_common.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,120 @@
 +/*  RetroArch - A frontend for libretro.
 + *  Copyright (C) 2026 - Brandon Scott
 + *
@@ -111,6 +111,11 @@
 +
 +void fpos_window_data_get_metrics(fpos_window_data_t *data,
 +      unsigned type, float *value, bool *ok);
++
++/* The video driver RetroArch takes when none is set: "freepascalos"
++ * (gfx/drivers/fpos_gfx.c) when Mesa draws in software, "gl" when it
++ * has a hardware driver */
++const char *fpos_default_video_driver(void);
 +
 +/* The window whose events the input driver reads */
 +extern fpos_window_data_t *fpos_window_data_current;

@@ -26,7 +26,10 @@ ports/emulators/retroarch) from the serial console:
   keyboard moving through it.
 - The port's test core (/usr/local/lib/retroarch/testcore_libretro.so,
   files/testcore): content loaded and its frames run on the glcore,
-  gl and vulkan video drivers, its colour bars on the screen; its 440 Hz
+  gl and vulkan video drivers, its colour bars on the screen; on the
+  default driver with Mesa in software, "freepascalos" (the display
+  server scaling the core's frame), at the display's rate and under a
+  bound of processor time a frame; its 440 Hz
   tone played through /dev/audio, recorded from the output's monitor and
   measured by soundinfo; keys (QEMU's sendkey) reaching the core both as
   joypad buttons and through its keyboard callback; a virtual Xbox 360
@@ -47,7 +50,8 @@ Screen dumps are kept in build/<arch>/retroarch-test.
 
 Exits with 0 when every check passed, or when the system disk has no
 RetroArch (the ports need the C toolchain). RETROARCH_TESTS picks parts
-(menus, content, drivers, audio, keyboard, gamepad, cores, libraries;
+(menus, content, drivers, software, audio, keyboard, gamepad, cores,
+libraries;
 all by default).
 """
 import importlib.util
@@ -82,6 +86,11 @@ shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
 
 TEST_CORE = '/usr/local/lib/retroarch/testcore_libretro.so'
 LOG = '/tmp/retroarch.log'
+# The software driver's frame rate and cost are measured over this long,
+# RetroArch's processor time a frame (the test core's 320x240 frame taken,
+# paced, events read; under KVM about 1 ms) bounded by this
+SOFTWARE_SECONDS = 20
+SOFTWARE_FRAME_MILLISECONDS = 6
 
 failures = []
 
@@ -348,6 +357,55 @@ def test_drivers():
         stop_retroarch()
 
 
+def frame_and_processor_time():
+    """The test core's last logged frame and RetroArch's and the display
+    server's processor time (ms), read at one moment in the guest."""
+    text = run("f=$(grep -o 'testcore\\] frame [0-9]*' %s | tail -n 1 | grep -o '[0-9]*$'); "
+               "echo FRAME $f; ps -e -o cputimems,comm | grep -E 'retroarch|displayserver'" % LOG)
+    frame = re.search(r'FRAME (\d+)', text)
+    times = {name: int(ms) for ms, name in re.findall(r'^\s*(\d+)\s+(retroarch|displayserver)\s*$', text, re.MULTILINE)}
+    return (int(frame.group(1)) if frame else None), times
+
+
+def test_software():
+    """The default video driver with Mesa in software: "freepascalos",
+    the core's frame scaled by the display server; frames at the
+    display's rate and a bound on what each costs."""
+    start_retroarch({'menu_driver': 'ozone'})
+    expect_in_log(r'\[FreePascalOS\] Mesa\'s driver: swrast; video driver "freepascalos" by default',
+                  'software: Mesa draws in software, so "freepascalos" is the default video driver', 40)
+    expect_in_log(r'\[FreePascalOS\] Software video: the display server scales the frames',
+                  'software: the freepascalos video driver runs', 10)
+    if expect_in_log(r'\[testcore\] frame 180', 'software: the core runs frames', 40) is None:
+        stop_retroarch()
+        return
+    shown, counts = colour_bars_shown(screenshot('content-freepascalos'))
+    check(shown, 'software: the colour bars are on the screen, stretched over the window (%s)' % counts)
+    first_frame, first_times = frame_and_processor_time()
+    first_moment = time.time()
+    time.sleep(SOFTWARE_SECONDS)
+    last_frame, last_times = frame_and_processor_time()
+    # Each look takes about as long over the serial console: the time
+    # between their ends is the time between the guest's two readings
+    seconds = time.time() - first_moment
+    if first_frame is None or last_frame is None or 'retroarch' not in first_times or 'retroarch' not in last_times:
+        check(False, 'software: frames and processor time read (%s %s)' % (first_frame, last_frame))
+        stop_retroarch()
+        return
+    frames = last_frame - first_frame
+    # Logged every 60 frames: up to 3 a second either way over 20 s
+    rate = frames / seconds
+    check(50 <= rate <= 66, 'software: frames at the display\'s rate (%.1f a second)' % rate)
+    per_frame = (last_times['retroarch'] - first_times['retroarch']) / max(frames, 1)
+    check(per_frame < SOFTWARE_FRAME_MILLISECONDS,
+          'software: RetroArch spends %.2f ms of processor time a frame (under %d)' %
+          (per_frame, SOFTWARE_FRAME_MILLISECONDS))
+    if 'displayserver' in first_times and 'displayserver' in last_times:
+        print('software: the display server spends %.2f ms a frame' %
+              ((last_times['displayserver'] - first_times['displayserver']) / max(frames, 1)))
+    stop_retroarch()
+
+
 def test_audio():
     start_retroarch({'video_driver': 'glcore', 'menu_driver': 'ozone', 'audio_driver': 'freepascalos'})
     if expect_in_log(r'\[testcore\] frame 120', 'audio: the core runs', 40) is None:
@@ -479,7 +537,7 @@ try:
     # Content for the test core: 4096 bytes of a known pattern
     run("i=0; : > /tmp/test.fptest; while [ $i -lt 256 ]; do printf '0123456789abcdef' >> /tmp/test.fptest; "
         "i=$((i+1)); done; ls -l /tmp/test.fptest")
-    for test in (test_menus, test_content, test_drivers, test_audio, test_keyboard, test_gamepad, test_cores,
+    for test in (test_menus, test_content, test_drivers, test_software, test_audio, test_keyboard, test_gamepad, test_cores,
                  test_libraries):
         chosen = os.environ.get('RETROARCH_TESTS', 'all').split(',')
         if 'all' in chosen or test.__name__[5:] in chosen:
