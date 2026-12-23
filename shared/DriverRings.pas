@@ -132,8 +132,10 @@ begin
     mfence
   end;
 {$elseif defined(CPUAARCH64)}
+  { dmb ish: Free Pascal's AArch64 assembler reader takes the barrier
+    option only as its number (ISH is 11). }
   asm
-    dmb ish
+    dmb #11
   end;
 {$else}
   {$error no memory barrier for this processor}
