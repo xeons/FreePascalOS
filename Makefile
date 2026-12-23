@@ -2021,14 +2021,15 @@ usb-driver-replay-test: $(USB_DRIVER_REPLAY_TEST)
 	$(USB_DRIVER_REPLAY_TEST)
 
 # The print service's protocol units on the host: IPP's encoding, PWG
-# raster and URF, HTTP/1.1 over a byte transport, printer URIs, eSCL
-# and scanned pages as PDF
+# raster and URF, HTTP/1.1 over a byte transport, printer URIs, eSCL,
+# scanned pages as PDF and DNS-SD's messages
 # (docs/architecture/driver-framework-user-mode-u3.md).
 PRINT_TEST := build/tools/PrintTest
 
 $(PRINT_TEST): tools/PrintTest/PrintTest.pas tools/CryptoTest/TestChecks.pas userland/system/printservice/Ipp.Messages.pas \
 		userland/system/printservice/Ipp.Http.pas userland/system/printservice/Pwg.Raster.pas \
-		userland/system/printservice/Escl.Protocol.pas userland/system/printservice/Scan.Documents.pas
+		userland/system/printservice/Escl.Protocol.pas userland/system/printservice/Scan.Documents.pas \
+		userland/system/printservice/Dnssd.Messages.pas
 	@mkdir -p build/tools/print-test-units
 	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Fuuserland/system/printservice -Fushared -Fishared \
 		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -FEbuild/tools -FUbuild/tools/print-test-units $<

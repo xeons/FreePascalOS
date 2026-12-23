@@ -435,16 +435,18 @@ def run_printing():
         time.sleep(0.1)
     time.sleep(0.2)
     port = open(port_file).read().strip() if os.path.exists(port_file) else '0'
+    secure = open(port_file + '.tls').read().split() if os.path.exists(port_file + '.tls') else ['0', '']
+    dnssd = open(port_file + '.dnssd').read().strip() if os.path.exists(port_file + '.dnssd') else '0'
     machine = Machine('print', 'driver.test=usb-virtual-printer',
                       ['-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0'])
     try:
-        return printing_checks(machine, port, log_file)
+        return printing_checks(machine, port, secure, dnssd, log_file)
     finally:
         server.kill()
         server.wait()
 
 
-def printing_checks(machine, port, log_file):
+def printing_checks(machine, port, secure, dnssd, log_file):
     shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
     machine.check('the shell runs', shell)
     if not shell:
@@ -509,7 +511,7 @@ def printing_checks(machine, port, log_file):
                   ok and re.search(r'completed: sent as application/pdf', text))
     text, ok = machine.run('print -w -P urfonly -t urf /etc/group', 'NET2', 120)
     machine.check('to a printer of URF only: rendered as URF', ok and re.search(r'completed: sent as image/urf', text))
-    jobs = [entry for entry in server_log(log_file) if entry.get('operation') == 'Print-Job']
+    jobs = [entry for entry in server_log(log_file) if entry.get('operation') == 'Print-Job' and not entry['tls']]
     pdf = [job for job in jobs if job['format'] == 'application/pdf' and job['start'].startswith('255044462d')]
     urf = [job for job in jobs if job['format'] == 'image/urf' and job['start'].startswith('554e4952415354')]
     machine.check('the server got a PDF document (%d jobs logged)' % len(jobs), len(pdf) == 1 and pdf[0]['name'] == 'network')
@@ -518,12 +520,54 @@ def printing_checks(machine, port, log_file):
     text, ok = machine.run('scan -u http://10.0.2.2:%s/eSCL -o /tmp/net.pdf' % port, 'NETSCAN', 90)
     machine.check('scan from the network scanner by its eSCL URI, to PDF',
                   ok and 'scanned 1 page(s) at 200 dpi RGB24 as image/jpeg: /tmp/net.pdf' in text)
-    settings = [entry for entry in server_log(log_file) if entry.get('escl') == 'ScanJobs']
+    settings = [entry for entry in server_log(log_file) if entry.get('escl') == 'ScanJobs' and not entry['tls']]
     machine.check('the scanner got ScanSettings at its resolution',
                   len(settings) == 1 and '<scan:XResolution>200</scan:XResolution>' in settings[0]['settings'])
     text, removed = machine.run('print remove urfonly', 'REMOVE')
     text, ok = machine.run('print printers', 'LISTED')
     machine.check('print remove', removed and ok and 'ipp/urf' not in text and 'office' in text)
+
+    # DNS-SD: the queries to the test's responder by unicast (QEMU's
+    # user network carries no multicast to the host).
+    text, ok = machine.run('print discover -s 10.0.2.2:%s -t 3' % dnssd, 'DISCOVER', 30)
+    machine.check('print discover: both printers by DNS-SD, their URIs from SRV, TXT and A',
+                  ok and ('FreePascalOS Test Printer  ipp://10.0.2.2:%s/ipp/print  FreePascalOS Test Printer' % port) in text
+                  and ('FreePascalOS Secure Printer  ipps://10.0.2.2:%s/ipp/print' % secure[0]) in text)
+    text, ok = machine.run('scan discover -s 10.0.2.2:%s -t 3' % dnssd, 'SCANDISCOVER', 30)
+    machine.check('scan discover: the scanners, the host\'s address asked for after',
+                  ok and ('FreePascalOS Test Scanner  http://10.0.2.2:%s/eSCL' % port) in text and
+                  ('FreePascalOS Secure Scanner  https://10.0.2.2:%s/eSCL' % secure[0]) in text)
+    queries = [entry for entry in server_log(log_file) if 'dnssd' in entry]
+    machine.check('the responder was asked PTR of the service types, then A of the scanners\' host',
+                  any('_ipps._tcp.local' in entry['dnssd'] and entry['kinds'][0] == 12 for entry in queries) and
+                  any(entry['kinds'] == [1] and entry['dnssd'] == ['fpos-test-printer.local'] for entry in queries))
+
+    # ipps: TLS, the printer's own certificate learnt by its fingerprint.
+    text, ok = machine.run('print add secure ipps://10.0.2.2:%s/ipp/print' % secure[0], 'ADDTLS')
+    machine.check('an ipps printer added', ok)
+    text, ok = machine.run('print -w -P secure -t tls /etc/passwd', 'TLS1', 120)
+    machine.check('a job to the ipps printer completes', ok and re.search(r'completed: sent as application/pdf', text))
+    tls_jobs = [entry for entry in server_log(log_file) if entry.get('operation') == 'Print-Job' and entry['tls']]
+    machine.check('the server got it over TLS', len(tls_jobs) == 1 and tls_jobs[0]['name'] == 'tls')
+    text, ok = machine.run('cat /var/lib/print/printers', 'PINS')
+    machine.check('the printer\'s certificate is kept by its fingerprint (%s)' % secure[1][:20],
+                  ok and secure[1] != '' and re.search(r'secure\s+ipps://\S+\s+' + re.escape(secure[1]), text))
+    text, ok = machine.run('scan -u https://10.0.2.2:%s/eSCL -r 200 -o /tmp/tls.png' % secure[0], 'TLSSCAN', 90)
+    machine.check('scan over https', ok and 'scanned 1 page(s) at 200 dpi' in text and secure[1] in text)
+
+    # The print service's own restart: the USB printer comes back.
+    text, ok = machine.run('service restart printservice', 'RESTART', 30)
+    machine.check('the print service restarted', ok)
+    listed = ''
+    for attempt in range(15):
+        machine.collect(2)
+        listed, ok = machine.run('print printers', 'RESTARTED%d' % attempt)
+        if 'virtual-ipp-printer' in listed and 'image/pwg-raster' in listed:
+            break
+    machine.check('after its restart the print service has the USB printer again, and its network printers',
+                  'virtual-ipp-printer' in listed and 'usb-ipp' in listed and 'office' in listed and 'secure' in listed)
+    text, ok = machine.run('print -w -P virtual-ipp-printer -t again /etc/group', 'JOB3', 120)
+    machine.check('and prints to it', ok and re.search(r'job \d+: completed', text))
     machine.stop()
     return machine.report('printing')
 

@@ -34,6 +34,8 @@
         PNG); several pages: FILE-2.png... or one PDF
     scan devices                  the print service's printers that scan
     scan caps [-d PRINTER | -u URI]   what the scanner offers
+    scan discover [-s HOST:PORT] [-t SECONDS]
+                                  the network's eSCL scanners by DNS-SD
 }
 program scan;
 
@@ -48,6 +50,8 @@ uses
   Image.Files,
   Ipp.Http,
   Ipp.Transports,
+  Dnssd.Messages,
+  Dnssd.Browser,
   Print.Client,
   Escl.Protocol,
   Scan.Documents;
@@ -68,7 +72,40 @@ procedure Usage;
 begin
   WriteLn('usage: scan [-d PRINTER | -u http://host[:port]/eSCL] [-r DPI] [-m color|gray|lineart] [-f png|jpeg|pdf] [-o FILE]');
   WriteLn('       scan devices | caps [-d PRINTER | -u URI]');
+  WriteLn('       scan discover [-s HOST:PORT] [-t SECONDS]');
   Halt(2);
+end;
+
+procedure Discover;
+var
+  Server: string;
+  Seconds, Index, Status: LongInt;
+  Lines: TStringArray;
+begin
+  Server := '';
+  Seconds := 3;
+  Index := 2;
+  while Index <= ParamCount do
+  begin
+    if (ParamStr(Index) = '-s') and (Index < ParamCount) then
+      Server := ParamStr(Index + 1)
+    else if (ParamStr(Index) = '-t') and (Index < ParamCount) then
+      Seconds := StrToIntDef(ParamStr(Index + 1), 3)
+    else
+      Usage;
+    Inc(Index, 2);
+  end;
+  Lines := DiscoveredLines(BrowseServices(ScannerServiceTypes, Server, Seconds * 1000, Status));
+  if Status <> ErrorNone then
+    Fail(Format('discover: no query could be sent (error %d)', [Status]));
+  if Length(Lines) = 0 then
+  begin
+    WriteLn('no scanners answered');
+    Exit;
+  end;
+  WriteLn('NAME  URI  MODEL');
+  for Index := 0 to High(Lines) do
+    WriteLn(StringReplace(Lines[Index], #9, '  ', [rfReplaceAll]));
 end;
 
 function ConnectService: Boolean;
@@ -81,6 +118,9 @@ begin
   end;
   Result := Client <> nil;
 end;
+
+var
+  ShownPin: Boolean = False;
 
 { An HTTP exchange with the scanner. }
 function Exchange(const Method, Path, ContentType, Body: string; out Status: LongInt; out ResponseType, Location: string;
@@ -110,12 +150,22 @@ begin
     Exit;
   end;
   if not ParsePrinterUri(Uri, Parsed) then
-    Fail('give the scanner as http://host[:port]/eSCL');
+    Fail('give the scanner as http[s]://host[:port]/eSCL');
   Transport := TTcpTransport.Create;
   try
     Result := Transport.Connect(Parsed.Host, Parsed.Port);
     if Result <> ErrorNone then
       Exit;
+    if Parsed.Secure then
+    begin
+      { A scanner's certificate is its own: taken, and shown. }
+      Result := Transport.StartTls(Parsed.Host, '');
+      if Result <> ErrorNone then
+        Fail('TLS: ' + Transport.TlsError);
+      if not ShownPin then
+        WriteLn(StdErr, 'scan: the scanner''s certificate is ', Transport.PeerPin);
+      ShownPin := True;
+    end;
     Connection := THttpConnection.Create(Transport, Parsed.Host + ':' + IntToStr(Parsed.Port));
     try
       Result := Connection.Exchange(Method, Path, ContentType, BodyBytes, 120000, Http);
@@ -312,6 +362,11 @@ begin
   Resolution := 300;
   Command := 'scan';
   Index := 1;
+  if ParamStr(1) = 'discover' then
+  begin
+    Discover;
+    Halt(0);
+  end;
   if (ParamCount >= 1) and ((ParamStr(1) = 'devices') or (ParamStr(1) = 'caps')) then
   begin
     Command := ParamStr(1);

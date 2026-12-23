@@ -36,10 +36,12 @@ program printservice;
 uses
   SysUtils,
   PrintService.Printers,
-  PrintService.Server;
+  PrintService.Server,
+  PrintService.UsbPrinters;
 
 var
   Server: TPrintServer;
+  Asked: Integer;
 
 begin
   LoadPrinterList;
@@ -50,6 +52,10 @@ begin
     Halt(1);
   end;
   Server.StartWorkers;
+  { The USB printers plugged in before this service started. }
+  Asked := AskUsbPrintersAgain;
+  if Asked > 0 then
+    WriteLn('printservice: asked ', Asked, ' USB printer driver(s) to register again');
   WriteLn('printservice: ready');
   Server.Run;
 end.

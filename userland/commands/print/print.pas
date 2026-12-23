@@ -33,7 +33,10 @@
     print printers                the printers, their state and formats
     print queue                   the jobs
     print cancel JOB...           cancels jobs
-    print add NAME URI            a network printer (ipp://host[:port]/path)
+    print add NAME URI            a network printer (ipp[s]://host[:port]/path)
+    print discover [-s HOST:PORT] [-t SECONDS]
+                                  the network's printers by DNS-SD (multicast
+                                  DNS, or the server given)
     print remove NAME
     print info PRINTER            what the printer says of itself
     print wait JOB [SECONDS]      waits for a job to end
@@ -46,6 +49,8 @@ uses
   SysUtils,
   Classes,
   Abi.SystemCalls,
+  Dnssd.Messages,
+  Dnssd.Browser,
   Print.Client;
 
 var
@@ -61,6 +66,7 @@ procedure Usage;
 begin
   WriteLn('usage: print [-P printer] [-t title] [-n copies] [-T type] [--raw] [-w] [file...]');
   WriteLn('       print printers | queue | cancel JOB... | add NAME URI | remove NAME | info PRINTER | wait JOB [SECONDS]');
+  WriteLn('       print discover [-s HOST:PORT] [-t SECONDS]');
   Halt(2);
 end;
 
@@ -84,6 +90,39 @@ begin
   for Index := 0 to High(Lines) do
     if Lines[Index] <> '' then
       WriteLn(StringReplace(Lines[Index], #9, '  ', [rfReplaceAll]));
+end;
+
+{ print discover: no print service needed. }
+procedure Discover;
+var
+  Server: string;
+  Seconds, Index, Status: LongInt;
+  Lines: TStringArray;
+begin
+  Server := '';
+  Seconds := 3;
+  Index := 2;
+  while Index <= ParamCount do
+  begin
+    if (ParamStr(Index) = '-s') and (Index < ParamCount) then
+      Server := ParamStr(Index + 1)
+    else if (ParamStr(Index) = '-t') and (Index < ParamCount) then
+      Seconds := StrToIntDef(ParamStr(Index + 1), 3)
+    else
+      Usage;
+    Inc(Index, 2);
+  end;
+  Lines := DiscoveredLines(BrowseServices(PrinterServiceTypes, Server, Seconds * 1000, Status));
+  if Status <> ErrorNone then
+    Fail(Format('discover: no query could be sent (error %d)', [Status]));
+  if Length(Lines) = 0 then
+  begin
+    WriteLn('no printers answered');
+    Exit;
+  end;
+  WriteLn('NAME  URI  MODEL');
+  for Index := 0 to High(Lines) do
+    WriteLn(StringReplace(Lines[Index], #9, '  ', [rfReplaceAll]));
 end;
 
 function ReadAll(const Path: string): TBytes;
@@ -198,6 +237,11 @@ var
   Index: LongInt;
 
 begin
+  if ParamStr(1) = 'discover' then
+  begin
+    Discover;
+    Halt(0);
+  end;
   Client := TPrintClient.Create;
   if Client.Connect <> ErrorNone then
     Fail('the print service does not run (service start printservice)');
