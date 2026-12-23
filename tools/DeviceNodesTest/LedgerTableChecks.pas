@@ -45,6 +45,7 @@ uses
 procedure TestLedgerTable(Check: TCheckRoutine);
 const
   Capacity = 64;
+  FirmwareKey = QWord($FFFF800000100000);
 var
   Table: TLedgerTable;
   Entries: array[0..Capacity - 1] of TLedgerEntry;
@@ -64,7 +65,7 @@ begin
   Check(AddLedgerEntry(Table, 7, DeviceLedgerDmaBuffer, $100000, 4096, 10, 'ring', @Trace[0]) <> LedgerNoEntry,
     'ledger: a DMA buffer of owner 7 is recorded');
   AddLedgerEntry(Table, 7, DeviceLedgerDmaBuffer, $101000, 8192, 11, nil, nil);
-  AddLedgerEntry(Table, 7, DeviceLedgerFirmware, $FFFF800000100000, 300000, 12, 'iwlwifi-so-a0-gf-a0-89.ucode', nil);
+  AddLedgerEntry(Table, 7, DeviceLedgerFirmware, FirmwareKey, 300000, 12, 'intel/iwlwifi-so-a0-gf-a0-89.ucode', nil);
   AddLedgerEntry(Table, 9, DeviceLedgerDmaBuffer, $200000, 4096, 13, nil, nil);
   { The same key of another kind is another thing. }
   AddLedgerEntry(Table, 9, DeviceLedgerDeviceMemory, $100000, 4096, 14, nil, nil);
@@ -76,7 +77,7 @@ begin
     'ledger: found by kind and key, with its size, back trace and text');
   Index := FindLedgerEntry(Table, DeviceLedgerDeviceMemory, $100000);
   Check((Index <> LedgerNoEntry) and (Table.Entries[Index].Owner = 9), 'ledger: the same key of another kind is apart');
-  Index := FindLedgerEntry(Table, DeviceLedgerFirmware, $FFFF800000100000);
+  Index := FindLedgerEntry(Table, DeviceLedgerFirmware, FirmwareKey);
   Check((Index <> LedgerNoEntry) and (StrLen(@Table.Entries[Index].Text[0]) = LedgerTextLength - 1),
     'ledger: a long text is cut to fit');
   TotalLedgerEntries(Table, 7, Totals);
@@ -98,7 +99,7 @@ begin
     'ledger: the kernel may give anything back');
   Check(LedgerEntryCountOf(Table, 9) = 0, 'ledger: owner 9 holds nothing after');
   { Handed over. }
-  Check(MoveLedgerEntry(Table, DeviceLedgerFirmware, $FFFF800000100000, 0),
+  Check(MoveLedgerEntry(Table, DeviceLedgerFirmware, FirmwareKey, 0),
     'ledger: the firmware file is handed to the kernel');
   Check((LedgerEntryCountOf(Table, 7) = 1) and (LedgerEntryCountOf(Table, 0) = 1),
     'ledger: and moves from owner 7''s list to the kernel''s');
