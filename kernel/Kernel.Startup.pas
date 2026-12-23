@@ -48,6 +48,7 @@ implementation
 uses
   {$ifdef CPUX86_64}
   Iommu.Startup,
+  Kernel.Arch.MachineChecks,
   {$endif}
   Kernel.RuntimeChecks,
   Io.DeviceManager,
@@ -171,6 +172,12 @@ uses
   Drivers.DiskStatistics,
   Drivers.RamDisk,
   Io.Pipes,
+  Io.HardwareErrorRecords,
+  Io.HardwareErrorService,
+  Io.GenericErrorSources,
+  Io.ErrorRecordStore,
+  Io.ErrorInjection,
+  Io.PciErrorReporting,
   Debug.Output,
   Debug.FramebufferConsole,
   SystemVersion,
@@ -440,6 +447,19 @@ begin
   DebugWriteLine('Phase 1 started');
 
   StartThreadReaper;
+  { The thread that turns what the machine check handler and the
+    interrupts queued into records. }
+  StartHardwareErrorService;
+  {$ifdef CPUX86_64}
+  StartMachineCheckService;
+  {$endif}
+  { The firmware's error interfaces (APEI): its error sources, the
+    previous boot's errors (the boot error region and the kernel's own
+    records in the error record store), error injection (einj=on). }
+  StartGenericErrorSources;
+  ReadBootErrorRegion;
+  StartErrorRecordStore;
+  StartErrorInjection;
   InitializePlatformTables(PBootInformation(Context)^);
   { The platform's timer (the HPET's comparator), now that its interrupt
     can be routed: the broadcast timer of deep idle states, before the
@@ -467,6 +487,9 @@ begin
     DMA, the IOMMU above). }
   StartBusDrivers;
   LoadAcpiNamespaceOnLargeStack;
+  { PCI Express error reporting and containment, where the host
+    bridges' _OSC lets the kernel have them. }
+  StartPciErrorReporting;
   { The namespace's devices as device nodes, bound by the drivers that
     need only the buses (the embedded controller, batteries, buttons,
     thermal zones...) before the threads that use them start. }
@@ -661,6 +684,13 @@ begin
     BootStackBase + BootInformation^.BootStackSizeInBytes);
   InitializeDeferredCalls;
   InitializeTimers;
+  { Hardware error records (docs/architecture/hardware-errors.md): the
+    ring, then the boot processor's machine check banks, with what they
+    held from before the reset (the others' as they start). }
+  InitializeHardwareErrorRecords;
+  {$ifdef CPUX86_64}
+  InitializeMachineChecks;
+  {$endif}
   InitializeScheduler(@IdleThread^.ControlBlock);
   { Caches shrink when memory runs short (deferred calls are ready). }
   InitializeMemoryPressure;

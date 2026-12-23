@@ -70,6 +70,10 @@ function UserMemoryProtectionIsOnHere: Boolean;
 { For the page fault handler: if the current thread faulted on a user
   address inside a copy routine, redirects it and returns True. }
 function RecoverFromUserCopyFault(Frame: PTrapFrame; FaultAddress: QWord): Boolean;
+{ True if Frame interrupted the user copy routines while a system call
+  copied (a machine check there is recoverable: Linux's
+  MCE_IN_KERNEL_COPYIN). Takes no lock. }
+function FrameIsInUserCopy(Frame: PTrapFrame): Boolean;
 
 implementation
 
@@ -183,6 +187,16 @@ begin
   { Leave user accesses forbidden again (clears RFLAGS.AC). }
   Frame^.Rflags := Frame^.Rflags and not FlagsAlignmentCheck;
   Result := True;
+end;
+
+function FrameIsInUserCopy(Frame: PTrapFrame): Boolean;
+var
+  Thread: PThreadControlBlock;
+begin
+  Thread := CurrentThread;
+  Result := (Thread <> nil) and Thread^.UserCopyActive and
+    (IsInside(Frame^.Rip, @ArchUserCopyBytesStart, @ArchUserCopyBytesEnd) or
+     IsInside(Frame^.Rip, @ArchUserCopyStringStart, @ArchUserCopyStringEnd));
 end;
 
 end.

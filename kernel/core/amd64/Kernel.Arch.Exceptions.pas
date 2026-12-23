@@ -57,9 +57,21 @@ type
     disabled. }
   TUserDebugTrapHandler = function(Frame: PTrapFrame): Boolean;
 
+  { The machine check exception's handler (Kernel.Arch.MachineChecks):
+    True if the program it interrupted must not go on (its thread is
+    then given to the user exception handler). NMI-like: no locks. }
+  TMachineCheckHandler = function(Frame: PTrapFrame): Boolean;
+
+  { Asked about an NMI: True if it was its own (a firmware error source
+    that notifies by NMI). NMI context: no locks, no heap, no logging. }
+  TNonMaskableInterruptHandler = function(Frame: PTrapFrame): Boolean;
+
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
 procedure SetUserExceptionHandler(Handler: TUserExceptionHandler);
 procedure SetUserDebugTrapHandler(Handler: TUserDebugTrapHandler);
+procedure SetMachineCheckHandler(Handler: TMachineCheckHandler);
+{ At start, before the source can send an NMI. }
+procedure AddNonMaskableInterruptHandler(Handler: TNonMaskableInterruptHandler);
 
 function IsProcessorException(Vector: Byte): Boolean;
 procedure HandleProcessorException(Frame: PTrapFrame);
@@ -80,6 +92,7 @@ const
   VectorDebug = 1;
   VectorNonMaskableInterrupt = 2;
   VectorBreakpoint = 3;
+  VectorMachineCheck = 18;
   { DR6: which of DR0-DR3 matched. }
   DebugStatusBreakpointHits = $0F;
 
@@ -127,6 +140,32 @@ var
   PageFaultResolver: TPageFaultResolver = nil;
   UserExceptionHandler: TUserExceptionHandler = nil;
   UserDebugTrapHandler: TUserDebugTrapHandler = nil;
+  MachineCheckHandler: TMachineCheckHandler = nil;
+  NonMaskableInterruptHandlers: array[0..3] of TNonMaskableInterruptHandler;
+  NonMaskableInterruptHandlerCount: LongWord = 0;
+
+procedure SetMachineCheckHandler(Handler: TMachineCheckHandler);
+begin
+  MachineCheckHandler := Handler;
+end;
+
+procedure AddNonMaskableInterruptHandler(Handler: TNonMaskableInterruptHandler);
+begin
+  if NonMaskableInterruptHandlerCount > High(NonMaskableInterruptHandlers) then
+    Exit;
+  NonMaskableInterruptHandlers[NonMaskableInterruptHandlerCount] := Handler;
+  Inc(NonMaskableInterruptHandlerCount);
+end;
+
+function NonMaskableInterruptWasClaimed(Frame: PTrapFrame): Boolean;
+var
+  Index: LongWord;
+begin
+  for Index := 1 to NonMaskableInterruptHandlerCount do
+    if NonMaskableInterruptHandlers[Index - 1](Frame) then
+      Exit(True);
+  Result := False;
+end;
 
 procedure SetPageFaultResolver(Resolver: TPageFaultResolver);
 begin
@@ -238,6 +277,15 @@ begin
   FaultAddress := 0;
   Vector := TrapFrameVector(Frame);
 
+  { From a program, the entry code moved the frame to the thread's
+    kernel stack, so its thread may be ended like at any exception. }
+  if (Vector = VectorMachineCheck) and Assigned(MachineCheckHandler) then
+  begin
+    if MachineCheckHandler(Frame) and ArchFrameIsFromUserMode(Frame) and Assigned(UserExceptionHandler) then
+      UserExceptionHandler(Frame, 'machine check (uncorrected hardware error)', 0);
+    Exit;
+  end;
+
   { A debugger's breakpoint, single step or watchpoint in a program. }
   if ((Vector = VectorBreakpoint) or (Vector = VectorDebug)) and ArchFrameIsFromUserMode(Frame) and
      Assigned(UserDebugTrapHandler) and UserDebugTrapHandler(Frame) then
@@ -265,6 +313,9 @@ begin
       DisableInterrupts;
       HaltProcessor;
     end;
+
+  if (Vector = VectorNonMaskableInterrupt) and NonMaskableInterruptWasClaimed(Frame) then
+    Exit;
 
   if Vector = VectorPageFault then
   begin

@@ -1951,6 +1951,23 @@ The games in Programs > Games: libcards (vector cards, card backs, the felt tabl
 - [Checkers](architecture/games.md#checkers)
 - [Testing](architecture/games.md#testing)
 
+### [Hardware errors](architecture/hardware-errors.md)
+
+hardware error records: x86 machine checks (banks, CMCI, AMD SMCA threshold and deferred interrupts, the poll, the #MC handler), ACPI APEI (HEST's generic sources, BERT, ERST, EINJ), CPER decoding, PCIe AER and DPC with driver error routines, the record stream, hwreport and Device Manager, arm64, the tests
+
+- [The record stream](architecture/hardware-errors.md#the-record-stream)
+  - recoverable ([in The record stream](architecture/hardware-errors.md#the-record-stream))
+- [Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64)
+  - Setting up ([in Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64))
+  - The exception (#MC) ([in Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64))
+  - Decoding ([in Machine checks (x86-64)](architecture/hardware-errors.md#machine-checks-x86-64))
+- [The firmware's error interfaces (APEI)](architecture/hardware-errors.md#the-firmwares-error-interfaces-apei)
+- [PCI Express: AER and DPC](architecture/hardware-errors.md#pci-express-aer-and-dpc)
+- [arm64](architecture/hardware-errors.md#arm64)
+- [Linux parity, and what differs](architecture/hardware-errors.md#linux-parity-and-what-differs)
+- [On the laptops](architecture/hardware-errors.md#on-the-laptops)
+- [Tests](architecture/hardware-errors.md#tests)
+
 ### [Intel Wi-Fi commands](architecture/intel-wireless-commands.md)
 
 every host command, notification and answer of the Intel driver, checked against iwlwifi for the AX210's firmware 89

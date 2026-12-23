@@ -71,7 +71,8 @@ uses
   HardwareReport.Displays,
   HardwareReport.VideoBios,
   HardwareReport.AmdGpu,
-  HardwareReport.Acpi;
+  HardwareReport.Acpi,
+  HardwareReport.HardwareErrors;
 
 const
   PreviousBootLogs = 5;
@@ -122,6 +123,7 @@ begin
     Tell(Options, 'Reading the ACPI tables...');
     DescribeAcpiTables(Writer);
     DescribePciFunctions(Writer, Functions);
+    DescribeHardwareErrors(Writer);
     Copied := CopyBootLogs(Folder, PreviousBootLogs);
     Writer.Section('Boot logs');
     Writer.Line(Format('  %d earlier boot log(s) from /var/log copied into boot-logs/', [Copied]));

@@ -118,6 +118,28 @@ type
   TProbeDeviceRoutine = function(Node: PDeviceNode): LongInt;
   TNodeRoutine = procedure(Node: PDeviceNode);
 
+  { PCI Express error recovery (migration phase 9a, Io.PciErrorRecovery;
+    Linux's pci_error_handlers): the state of the device's link... }
+  TPciChannelState = (
+    PciChannelNormal,
+    { ... no longer reaching the device (a fatal error, or containment
+      took the link down): no register access until reset. }
+    PciChannelFrozen,
+    { ... gone for good. }
+    PciChannelPermanentFailure);
+  { ... and what the driver says should happen next. }
+  TPciRecoveryVote = (
+    PciRecoveryNone,
+    PciRecoveryCanRecover,
+    PciRecoveryNeedReset,
+    PciRecoveryDisconnect,
+    PciRecoveryRecovered,
+    { The driver has no error routine: recovery fails (Linux's
+      PCI_ERS_RESULT_NO_AER_DRIVER). }
+    PciRecoveryNoRoutine);
+  TErrorDetectedRoutine = function(Node: PDeviceNode; State: TPciChannelState): TPciRecoveryVote;
+  TErrorRecoveryRoutine = function(Node: PDeviceNode): TPciRecoveryVote;
+
   { A driver describes itself once (Io.DeviceManager.RegisterDeviceDriver);
     the record must stay where it is. Only Name, Bus, Matches, Service
     and StartDevice are required. }
@@ -138,6 +160,16 @@ type
     { The bus's own routine for the driver (USB: its TUsbClassProbe,
       which Drivers.UsbInterfaces's start routine calls). }
     BusRoutine: Pointer;
+    { PCI Express error recovery (Io.PciErrorRecovery), each optional:
+      an error was detected (stop using the device, say what is next);
+      register access works again (after a non-fatal error); the link
+      was reset (initialize the device again); all went well (go on).
+      Without ErrorDetected, a bound driver's device cannot be
+      recovered. }
+    ErrorDetected: TErrorDetectedRoutine;
+    MemoryAccessEnabled: TErrorRecoveryRoutine;
+    LinkReset: TErrorRecoveryRoutine;
+    ResumeAfterError: TNodeRoutine;
     { The device manager's. }
     Order: LongInt;
     Disabled: Boolean;

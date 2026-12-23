@@ -1142,9 +1142,9 @@ Windows' WHEA and Linux's RAS code and APEI support do
 
 | Source | What it reports | Today |
 |---|---|---|
-| Machine checks (x86) and the ARM equivalents (synchronous external aborts, SError) | processor, cache, bus and memory errors, corrected and uncorrected | the exception stub exists (`VectorMachineCheck`); banks are not decoded and corrected errors are not read |
-| PCIe advanced error reporting and downstream port containment | link and transaction errors per function | none |
-| ACPI platform error interface (the HEST, BERT and generic error source tables; firmware-first errors delivered by interrupt, NMI or polling) | whatever the firmware saw first: memory, PCIe, processor; errors from the previous boot | none |
+| Machine checks (x86) and the ARM equivalents (synchronous external aborts, SError) | processor, cache, bus and memory errors, corrected and uncorrected | x86-64: records (phase 9a); arm64's synchronous external aborts and SErrors still panic |
+| PCIe advanced error reporting and downstream port containment | link and transaction errors per function | records and recovery where `_OSC` grants them (phase 9a) |
+| ACPI platform error interface (the HEST, BERT and generic error source tables; firmware-first errors delivered by interrupt, NMI or polling) | whatever the firmware saw first: memory, PCIe, processor; errors from the previous boot | records (phase 9a); SDEI, SEA and SEI notified sources polled |
 | IOMMU faults | a device's DMA outside its domain | read every 100 ms, logged per function (rate limited), the driver's handler called, a storm fenced (`Io.DmaRemapping.ReportDmaFault`); not yet a hardware error record |
 | Storage: NVMe critical warnings and its error log, SATA SMART thresholds | failing media | none |
 | USB: repeated transaction errors, over-current on a port | bad cables, ports, hubs | logged by the hub driver |
@@ -1170,6 +1170,8 @@ raw bytes. Records go to the log's System channel under the source
 A fatal machine check still stops the machine, as it must; the gain
 is that the panic names the component and the record survives in the
 firmware's boot error record table where the platform has one.
+
+Built in phase 9a: [hardware-errors.md](hardware-errors.md).
 
 ### Faults in kernel-mode code: when they can be survived
 
@@ -1597,7 +1599,7 @@ for a description of the present.
 | System sleep | `RegisterPowerHandler` with five stages (`Io.PowerManagement`) | tree and link order with four phases; drivers' `Suspend` and `Resume` | 3 |
 | Runtime power | none in the framework; a few drivers manage their own device (the AMD GPU's platform power, the USB4 host interface) | use counts, idle delays, power domains, wake | 4a |
 | Recovery | per driver: the Intel Wi-Fi firmware restart; USB re-enumeration; bounded requests; interrupt storm masking; hardware watchdogs | health reporters and one ladder | 9 |
-| Hardware errors | a machine check stub; nothing for AER or firmware-reported errors | hardware error records | 9a |
+| Hardware errors | hardware error records ([hardware-errors.md](hardware-errors.md)): x86 machine checks (banks, CMCI, AMD's threshold and deferred interrupts, the poll, the #MC handler), APEI (HEST's generic sources, BERT, ERST, EINJ), PCIe AER and DPC with driver error routines; one ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager. Recovery that needs a driver stopped and started waits for a restart routine (`SetPciRecoveryRestart`); IOMMU faults, storage and USB errors are not records yet; arm64's RAS registers and SDEI are not read | the rest of the sources as records; recovery through the node's ladder | 9a (done but for those), 3 and 9 |
 | Classes | block, network, wireless, sound, input, gamepads, cameras, graphics, backlight, keyboard backlight, ambient light, thermal zones, batteries exist, each with its own registration style | one registration shape taking the node; new classes from the survey | 1 onward, class by class |
 | What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; `/dev/devices` with the PCI nodes, their drivers, states, resources and links, the timeline and per-open events (libdevices reads it: the `devices` command and Device Manager) | the same for every bus, and Device Manager | M0 now; M2's kernel side with phase 1's PCI step |
 | Where drivers run | all in the kernel image; the Bluetooth and wireless *services* in user mode hold policy only | kernel modules and user-mode driver hosts | 5 and U0 onward |
@@ -1620,6 +1622,7 @@ hot-plug path).
 | 1, device tree | done: the nodes `of_platform_populate` would make (and those RP1's and the firmware's drivers populate), matched as `of_match_device` does, with fw_devlink's links; every device tree driver a description with compatible rules (the watchdog, brcm-pcie, the mailbox and firmware, the UARTs, DMA, RP1's fan, PWM and clocks, HDMI audio, the GEM, dwc3, sdhci-brcmstb, and the parts the kernel runs itself: GIC, timer, PSCI, PL031, simple buses, fixed clocks, the ECAM host, reset and MSI controllers); PCI root buses below their host bridge's node; hardware data kind 18 names a node's driver. | [device-nodes.md](device-nodes.md), "The device tree" |
 | 2, the resource ledger | done but reclaiming: owners on threads, deferred calls, timers, interrupts and heap blocks; entries for DMA, device memory, firmware and class registrations with back traces; the check after removal and its leak reports; checking mode (`driver.check=`, foreign and unknown releases, use after removal); the firmware service's additions; node-owned DMA attributes; the ledger in `/dev/devices`, `devices` and Device Manager; every leak USB unplug showed fixed | [resource-ledger.md](resource-ledger.md) |
 | 7a, DMA remapping | done | [iommu.md](iommu.md) |
+| 9a, hardware error records | done: machine checks on x86-64 with Linux's defaults and quirks (Intel CMCI and LMCE; AMD SMCA, threshold and deferred error interrupts), the adaptive poll and storms, the #MC handler (a panic with the record kept, ending a program, failing a user copy, retiring the page); APEI's GHES sources (polled, SCI/GPIO, NMI), BERT, ERST keeping a fatal record across the reset, EINJ behind `einj=on`; CPER decoding; PCIe AER and DPC where `_OSC` grants them, with recovery through optional driver error routines; the record ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager's errors section. Not done: other sources as records (IOMMU faults, storage, USB), arm64's RAS registers and SDEI, restarting drivers in recovery (phases 3 and 9) | [hardware-errors.md](hardware-errors.md) |
 | the others | not started | |
 
 What phase 2 found (the details are in

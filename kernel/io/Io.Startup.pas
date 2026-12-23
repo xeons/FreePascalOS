@@ -128,6 +128,7 @@ uses
   Io.DeviceManager,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
+  Io.HardwareErrorsDevice,
   Io.PciBus,
   Io.DeviceTreeBus,
   Io.PciHotplug,
@@ -217,6 +218,7 @@ begin
   InitializeDeviceManager;
   RegisterBuiltinDrivers;
   InitializeDevicesDevice;
+  InitializeHardwareErrorsDevice;
   InitializePciHotplug;
   InitializePci;
   { A device tree's devices: nodes, their links, and their drivers

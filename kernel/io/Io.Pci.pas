@@ -127,8 +127,10 @@ procedure PciWrite8(Device: PPciDevice; Offset: Word; Value: Byte);
 procedure PciWrite16(Device: PPciDevice; Offset: Word; Value: Word);
 procedure PciWrite32(Device: PPciDevice; Offset: Word; Value: LongWord);
 
-{ Decodes base address register BarIndex (0..5), including its size;
-  PhysicalAddress is where the processor reaches it. }
+{ Decodes base address register BarIndex (0..5; a bridge's type 1
+  header has only 0 and 1, where a PCI Express port keeps its MSI-X
+  table), including its size; PhysicalAddress is where the processor
+  reaches it. }
 function PciReadBar(Device: PPciDevice; BarIndex: Integer; out Bar: TPciBar): Boolean;
 
 { Memory of Segment's buses at [BusStart, BusStart + Size) is at
@@ -148,6 +150,19 @@ procedure PciEnableDevice(Device: PPciDevice; EnableBusMastering: Boolean);
 { The offset of capability CapabilityId (PciCapability*) in Device's
   configuration space, or 0 if it has none. }
 function FindPciCapability(Device: PPciDevice; CapabilityId: Byte): Word;
+{ The offset of extended capability Id (PciExtendedCapability*) of a
+  PCI Express function, or 0 if it has none. }
+function FindPciExtendedCapability(Device: PPciDevice; Id: Word): Word;
+
+type
+  { A function's first 256 bytes of configuration space, kept across a
+    reset (PCIe error recovery, Io.PciErrorRecovery). }
+  TPciSavedConfiguration = array[0..63] of LongWord;
+
+procedure SavePciFunctionConfiguration(Device: PPciDevice; out Saved: TPciSavedConfiguration);
+{ As after suspend to RAM: everything after the identification and
+  command/status words, then the command register. }
+procedure RestorePciFunctionConfiguration(Device: PPciDevice; constref Saved: TPciSavedConfiguration);
 
 { After boot, for buses a hot plugged link brought (Io.PciHotplug): maps
   the configuration space of Bus and records the functions on it not
@@ -605,7 +620,8 @@ begin
   Bar.IsIoPort := False;
   Bar.Is64Bit := False;
   Result := False;
-  if (BarIndex < 0) or (BarIndex > 5) or (Device^.HeaderType <> 0) then
+  if (BarIndex < 0) or (BarIndex > 5) or (Device^.HeaderType > 1) or
+     ((Device^.HeaderType = 1) and (BarIndex > 1)) then
     Exit;
 
   Offset := PciConfigurationBar0 + Word(BarIndex) * 4;
@@ -885,6 +901,49 @@ begin
       PLongWord(Devices[Index].Configuration + Slot * 4)^ := SavedConfiguration[Index, Slot];
     PWord(Devices[Index].Configuration + CommandRegister)^ := Word(SavedConfiguration[Index, 1]);
   end;
+end;
+
+function FindPciExtendedCapability(Device: PPciDevice; Id: Word): Word;
+const
+  ExtendedCapabilityStart = $100;
+var
+  Offset: Word;
+  Header: LongWord;
+  Steps: Integer;
+begin
+  Result := 0;
+  if (Device = nil) or (Device^.Configuration = nil) or Device^.Removed or
+     (FindPciCapability(Device, PciCapabilityExpress) = 0) then
+    Exit;
+  Offset := ExtendedCapabilityStart;
+  Steps := 0;
+  while (Offset >= ExtendedCapabilityStart) and (Steps < 64) do
+  begin
+    Header := PciRead32(Device, Offset);
+    if (Header = 0) or (Header = $FFFFFFFF) then
+      Exit;
+    if (Header and $FFFF) = Id then
+      Exit(Offset);
+    Offset := (Header shr 20) and $FFC;
+    Inc(Steps);
+  end;
+end;
+
+procedure SavePciFunctionConfiguration(Device: PPciDevice; out Saved: TPciSavedConfiguration);
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to High(Saved) do
+    Saved[Slot] := PLongWord(Device^.Configuration + Slot * 4)^;
+end;
+
+procedure RestorePciFunctionConfiguration(Device: PPciDevice; constref Saved: TPciSavedConfiguration);
+var
+  Slot: Integer;
+begin
+  for Slot := 3 to High(Saved) do
+    PLongWord(Device^.Configuration + Slot * 4)^ := Saved[Slot];
+  PWord(Device^.Configuration + CommandRegister)^ := Word(Saved[1]);
 end;
 
 procedure RegisterPciPowerHandler;

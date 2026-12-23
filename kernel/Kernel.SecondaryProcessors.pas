@@ -61,6 +61,9 @@ function BringUpPluggedProcessor(ApicId: LongWord): Boolean;
 implementation
 
 uses
+  {$ifdef CPUX86_64}
+  Kernel.Arch.MachineChecks,
+  {$endif}
   Runtime.Text,
   Kernel.ProcessorTopology,
   Runtime.Atomic,
@@ -100,6 +103,9 @@ begin
       HaltProcessor;
     end;
   InitializeThisSecondaryProcessor(Processor);
+  {$ifdef CPUX86_64}
+  InitializeProcessorMachineChecks;
+  {$endif}
   DescribeThisProcessor(Processor^.Index);
   InitializeProcessorTimers(Processor);
   StartSchedulingOnThisProcessor(Processor^.IdleThread);

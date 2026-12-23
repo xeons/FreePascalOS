@@ -21,8 +21,10 @@
   nodes are the parents, and so the suppliers, of what is below them,
   and this driver is what starts them. It does nothing to the bridge
   yet: the windows and bus numbers are Io.Pci's and Io.PciResources's,
-  hot plug Io.PciHotplug's. Port services (AER, PME, hot plug
-  interrupts) move here when they come.
+  hot plug Io.PciHotplug's, error reporting and containment (AER, DPC)
+  Io.PciErrorReporting's (started before the device manager binds, so
+  boot errors are seen). PME and hot plug interrupts would share the
+  port's interrupt with them when they come.
 
   ISA (LPC) bridges likewise ("isa-bridge"): the ACPI devices the
   namespace puts below one (the embedded controller, the keyboard

@@ -432,7 +432,7 @@ KERNEL_LINKER_SCRIPT := kernel/link/$(ARCH).ld
 LOADER_EFI := $(BUILD_DIRECTORY)/$(EFI_BOOT_FILE)
 KERNEL_ELF := $(BUILD_DIRECTORY)/kernel.elf
 
-.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test user-mode-driver-test \
+.PHONY: interrupt-handler-check touchpad-test intel-touchpad-test touchpad-gesture-test laptop-platform-test library-fuzz unicode-test kernel-crypto-test runtime-text-test call-frame-info-test all loader kernel esp run debug test test-disk image font clean check-kernel imaging-controls-test icon-test apps-test arcade-test games-test mclauncher-test paint-test aml-test region-tree-test mapped-file-test frame-run-test clock-page-test hpet-test mount-test scheduler-policy-test responsiveness-policy-test topology-test acpi-power-test sntp-test aslr-test acpi-device-test device-tree-test gem-descriptor-test serial-port-test hdmi-audio-test audio-resampler-test usb-descriptor-test camera-test acp-audio-test gamepad-report-test nvme-queue-test iommu-test device-nodes-test hardware-error-test hardware-errors-qemu-test usb4-test acpi-table-test virtio-used-ring-test graphics-logic-test intel-gpu-test tcp-test drawing-test font-test text-test chart-test settings-test logging-test files-test browser-test controls-test date-controls-test time-zone-test shell-test suspend-stress amdgpu-logic-test driver-ring-test user-mode-driver-test \
 	crypto-test tls-test wget-test http-test ipv6-test sharing-test network-protocol-test image-test compression-test archive-test partition-test formatting-test boot-entries-test keyboard-layout-test keyboard-layout-qemu-test installer-image installer-image-test formatting-qemu-test firmware-variables-qemu-test install-test first-boot-test decompression-test media-test video-test ssh-test netstat-test av1-test \
 	ports-test pkg-test quic-test css-test json-test wasm-test wasm-spec-test wasm-spec-test-3 svg-test pdf-test xml-test xml-test-expectations web-test javascript-test test262 test262-expectations web-layout-test webrender web-load-test web-media-test web-script-test webbrowse wpt web-ipc-test content-blocking-test navigation-controls-test update-fonts system-panels-test processors-test battery-tray-test devices-test device-manager-test
 
@@ -1133,6 +1133,14 @@ interrupt-remapping-test: esp $(SYSTEM_DISK)
 .PHONY: device-nodes-qemu-test
 device-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-device-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# Hardware error records in QEMU: AER errors injected at a device behind
+# a PCI Express root port, machine checks from the monitor (corrected,
+# action required in a program, fatal), the fatal record kept in the
+# error record store (acpi-erst) and read back after the reset
+# (docs/architecture/hardware-errors.md).
+hardware-errors-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-hardware-errors.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # USB devices and interfaces as device nodes in QEMU: the [devices]
 # list's USB part, the tree below the xHCI function, a keyboard
@@ -1891,6 +1899,23 @@ $(IOMMU_TEST): tools/IommuTest/IommuTest.pas tools/IommuTest/framework16-ivrs.da
 
 iommu-test: $(IOMMU_TEST)
 	$(IOMMU_TEST)
+
+# Hardware error decoding (docs/architecture/hardware-errors.md): Linux's
+# machine check severity rules for Intel and AMD, SMCA bank types and the
+# decoded records, corrected error storms, the log rate limit, CPER
+# blocks and records, the APEI tables, PCIe AER and DPC status words.
+HARDWARE_ERROR_TEST := build/tools/HardwareErrorTest
+
+$(HARDWARE_ERROR_TEST): tools/HardwareErrorTest/HardwareErrorTest.pas kernel/core/amd64/Kernel.Arch.MachineCheckDecode.pas \
+		kernel/core/amd64/Kernel.Arch.MachineCheckStorms.pas kernel/io/Io.HardwareErrorText.pas \
+		kernel/io/Io.HardwareErrorRates.pas kernel/io/Io.PciErrorDecode.pas kernel/firmware/Firmware.CperRecords.pas \
+		kernel/firmware/Firmware.ApeiTables.pas kernel/io/Io.TextBuffers.pas shared/Abi.HardwareErrors.inc
+	@mkdir -p build/tools/hardware-error-test-units
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fukernel/firmware -Fukernel/core/amd64 -Fushared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -FEbuild/tools -FUbuild/tools/hardware-error-test-units $<
+
+hardware-error-test: $(HARDWARE_ERROR_TEST)
+	$(HARDWARE_ERROR_TEST)
 
 # The device manager's decisions: PCI and USB match rules and their ranks
 # (USB: usb_device_id's fields, the vendor specific class rule, table order),

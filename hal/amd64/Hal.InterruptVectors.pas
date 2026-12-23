@@ -27,6 +27,9 @@
     0x00 .. 0x1F   Processor exceptions
     0x2F           Dispatch level software interrupt (level 2)
     0x30 .. 0x3F   Device interrupts (level 3)
+    0xC0, 0xC1     Machine check interrupts: corrected errors (Intel's
+                   CMCI, AMD's threshold) and AMD's deferred errors
+                   (level 12)
     0xD0           Clock (level 13)
     0xD1           The HPET's comparator: the broadcast timer (level 13)
     0xE0           Inter-processor interrupts (level 14)
@@ -45,6 +48,11 @@ const
 
   DeviceInterruptVectorFirst = $30;
   DeviceInterruptVectorCount = 16;
+
+  { Kernel.Arch.MachineChecks: they only read banks and leave entries
+    for the hardware errors thread, so above the devices. }
+  MachineCheckThresholdVector = $C0;
+  MachineCheckDeferredVector = $C1;
 
   ClockInterruptVector = $D0;
   { The HPET comparator that wakes processors in deep idle states
