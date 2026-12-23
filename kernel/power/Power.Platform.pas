@@ -75,6 +75,8 @@ implementation
 uses
   Runtime.Memory,
   Runtime.Text,
+  Io.PlatformDevices,
+  Io.AcpiCoreDrivers,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
   Kernel.Events,
@@ -407,6 +409,27 @@ end;
 
 { --- The thread -------------------------------------------------------------------------------------- }
 
+{ The lid, the adapters and the ChromeOS EC are the ones their drivers
+  have (Io.AcpiCoreDrivers); the walk finds the backlight outputs. }
+procedure TakeBoundDevices;
+var
+  Index: Integer;
+  Lid: PPlatformDevice;
+begin
+  Devices.Lid := nil;
+  Lid := AcpiDriverDeviceWithId(AcpiDriverButton, 'PNP0C0D');
+  if Lid <> nil then
+    Devices.Lid := PAmlNode(Lid^.Node);
+  Devices.AdapterCount := 0;
+  for Index := 0 to AcpiDriverDeviceCount(AcpiDriverAc) - 1 do
+    if Devices.AdapterCount < MaximumAcpiAdapters then
+    begin
+      Devices.Adapters[Devices.AdapterCount] := PAmlNode(AcpiDriverDevice(AcpiDriverAc, Index)^.Node);
+      Inc(Devices.AdapterCount);
+    end;
+  Devices.HasChromeEc := AcpiDriverDeviceCount(AcpiDriverChromeEcLpc) > 0;
+end;
+
 procedure FindAcpiDevices;
 var
   Current: LongWord;
@@ -417,6 +440,7 @@ begin
     Exit;
   LockAmlInterpreter;
   FindAcpiLaptopDevices(Devices);
+  TakeBoundDevices;
   HasBacklight := ChooseBacklightOutput(Current, HasCurrent);
   UnlockAmlInterpreter;
   { Suspend to idle needs nothing of the firmware. }

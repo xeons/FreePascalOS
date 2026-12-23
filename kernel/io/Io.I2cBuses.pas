@@ -91,7 +91,10 @@ type
 
   TI2cBus = record
     Name: PChar;
+    { The controller's ACPI device, and its device node (a PDeviceNode:
+      the ACPI node, or the PCI function's for an LPSS controller). }
     Device: PPlatformDevice;
+    Node: Pointer;
     Prepare: TI2cPrepareRoutine;
     Transfer: TI2cTransferRoutine;
     Context: Pointer;
@@ -105,6 +108,9 @@ type
     Statistics: TI2cBusStatistics;
   end;
 
+{ From the controller driver's start: the bus is there, and the devices
+  the namespace places on it become device nodes below Bus^.Node
+  (Io.I2cBusNodes). }
 procedure RegisterI2cBus(Bus: PI2cBus);
 { The bus registered for Device's I2cSerialBus Source, or nil. }
 function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;
@@ -127,7 +133,8 @@ implementation
 
 uses
   Runtime.Memory,
-  Io.PlatformConnections;
+  Io.PlatformConnections,
+  Io.I2cBusNodes;
 
 var
   Buses: array[0..MaximumI2cBuses - 1] of PI2cBus;
@@ -140,6 +147,8 @@ begin
   InitializeMutex(Bus^.Turn);
   Buses[BusCount] := Bus;
   Inc(BusCount);
+  if Bus^.Node <> nil then
+    CreateI2cDeviceNodes(Bus^.Device, Bus^.Node);
 end;
 
 function FindI2cBus(Device: PPlatformDevice; Source: PChar): PI2cBus;

@@ -54,15 +54,17 @@ interface
 uses
   Abi.SystemCalls,
   Io.DeviceMatching,
-  Io.UsbMatching;
+  Io.UsbMatching,
+  Io.AcpiMatching,
+  Io.DeviceTreeMatching;
 
 const
   { Removed nodes stay (see above), so this is the boot's devices plus
     every arrival since: USB devices make a node and one per interface
     each time they are plugged in. }
   MaximumDeviceNodes = 4096;
-  MaximumNodeProperties = 24;
-  MaximumNodeLinks = 8;
+  MaximumNodeProperties = DeviceMaximumProperties;
+  MaximumNodeLinks = DeviceMaximumLinks;
   NodeCandidateTextLength = DeviceEventTextLength;
 
   { TDriverDescription.Flags: a display driver that can take the
@@ -86,6 +88,12 @@ type
     device; the device manager's nodes wait for it (Io.Startup says
     when each runs). }
   TDeviceService = (
+    { The device manager runs (Io.Startup.InitializeBuses, after PCI's
+      configuration space is found): the platform's own devices that
+      need nothing more (interrupt controllers, PCI host bridges a
+      driver brings up, a watchdog, the firmware's mailbox, serial
+      ports, buses of the device tree). }
+    DeviceServicePlatform,
     { The buses are scanned (Io.Startup.InitializeBuses): bus drivers
       (bridges, RP1). }
     DeviceServiceBuses,
@@ -191,13 +199,19 @@ type
     Name: array[0..DeviceNameTextLength - 1] of Char;
     { The bus's own record of the device (Io.PciBus: PPciDevice;
       Drivers.UsbBus: PUsbDevice, an interface's node with the
-      interface's place in the device's list in BusIndex). }
+      interface's place in the device's list in BusIndex;
+      Io.DeviceTreeBus: PPlatformDevice, the tree node in BusIndex). }
     BusDevice: Pointer;
     BusIndex: LongInt;
     Pci: TPciIdentity;
     PciHeaderType: Byte;
     { A USB device's or interface's (Drivers.UsbBus). }
     Usb: TUsbIdentity;
+    { An ACPI device's, or an I2C device's the namespace places
+      (Io.AcpiBus, Io.I2cBusNodes). }
+    Acpi: TAcpiIdentity;
+    { A device tree node's "compatible" (Io.DeviceTreeBus). }
+    Compatible: TCompatibleList;
     IdentifierCount: LongInt;
     Identifiers: array[0..DeviceMaximumIdentifiers - 1] of TMatchText;
     PropertyCount: LongInt;
@@ -224,7 +238,8 @@ type
     Driver: PDriverDescription;
     Match: PDeviceMatch;
     DriverContext: Pointer;
-    { The ACPI device node of a PCI function (a PAmlNode), and its path. }
+    { The ACPI device node (a PAmlNode) of a PCI function, a PCI root
+      bus, an ACPI node or an I2C device, and its path. }
     FirmwareCompanion: Pointer;
     FirmwarePath: array[0..DevicePropertyTextLength - 1] of Char;
     { Set by a bus: not to be started (DeviceStatus*), 0 if it may. }
@@ -257,6 +272,9 @@ function DeviceNodeAt(Index: LongInt): PDeviceNode;
 function FindDeviceNode(Id: QWord): PDeviceNode;
 { The node made for BusDevice (the newest one), nil if none. }
 function FindDeviceNodeOfBusDevice(Bus: LongWord; BusDevice: Pointer): PDeviceNode;
+{ The live node whose firmware companion (an ACPI device node) is
+  Companion, nil if none. }
+function FindDeviceNodeOfCompanion(Companion: Pointer): PDeviceNode;
 function NodeIsBelow(Node, Ancestor: PDeviceNode): Boolean;
 
 { Records a new state, status and reason (nil: none) and posts the
@@ -431,6 +449,18 @@ begin
     if (Nodes[Index]^.Bus = Bus) and (Nodes[Index]^.BusDevice = BusDevice) then
       Exit(Nodes[Index]);
   Result := nil;
+end;
+
+function FindDeviceNodeOfCompanion(Companion: Pointer): PDeviceNode;
+var
+  Index: LongInt;
+begin
+  Result := nil;
+  if Companion = nil then
+    Exit;
+  for Index := NodeCount - 1 downto 0 do
+    if (Nodes[Index]^.FirmwareCompanion = Companion) and (Nodes[Index]^.State <> DeviceStateRemoved) then
+      Exit(Nodes[Index]);
 end;
 
 function NodeIsBelow(Node, Ancestor: PDeviceNode): Boolean;

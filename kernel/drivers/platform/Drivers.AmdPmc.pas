@@ -22,7 +22,7 @@
   the package to S0i3, and the statistics that say whether it did.
 
   Found safely (StartAmdPmc, at start): nothing is touched unless the
-  firmware describes the PMC (an ACPI device AMDI0005-AMDI000A) and the
+  firmware describes the PMC (an ACPI device the amd-pmc driver has) and the
   root complex (00:00.0) is AMD's with a device id whose mailbox is
   known (Renoir/Cezanne, Rembrandt, Mendocino, Phoenix). Then the base
   is read from the SMN, mapped, its response register must read like a
@@ -70,6 +70,7 @@ procedure GetAmdPmcReport(out Report: TAmdPmcReport);
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
   Runtime.Memory,
   Kernel.Clock,
   Kernel.Arch.Cpu,
@@ -88,8 +89,6 @@ const
   FchS0i3ExitLow = $38;
   FchS0i3ExitHigh = $3C;
   FchTicksPerMicrosecond = 48;
-  PmcIds: array[0..7] of PChar = ('AMDI0005', 'AMDI0006', 'AMDI0007', 'AMDI0008', 'AMDI0009', 'AMDI000A',
-    'AMD0004', 'AMD0005');
   MetricsBytes = 96;
 
 var
@@ -163,18 +162,10 @@ end;
 
 { --- Finding it --------------------------------------------------------------------- }
 
+{ The device the amd-pmc driver has (Io.AcpiCoreDrivers, Linux's ids). }
 function FindPmcDevice: PPlatformDevice;
-var
-  Index: Integer;
-  Found: Integer;
 begin
-  for Index := 0 to High(PmcIds) do
-  begin
-    Found := FindPlatformDevice(PmcIds[Index], 0);
-    if Found >= 0 then
-      Exit(PlatformDeviceAt(Found));
-  end;
-  Result := nil;
+  Result := AcpiDriverDevice(AcpiDriverAmdPmc, 0);
 end;
 
 procedure WriteFound(Device: PPlatformDevice; Base: QWord; constref Version: TPmcVersion);

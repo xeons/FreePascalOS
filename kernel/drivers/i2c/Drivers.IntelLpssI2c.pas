@@ -378,7 +378,7 @@ begin
   DebugEndMessage;
 end;
 
-function ProbeLpss(Pci: PPciDevice; constref Platform: TLpssI2cPlatform): Boolean;
+function ProbeLpss(Pci: PPciDevice; PciNode: PDeviceNode; constref Platform: TLpssI2cPlatform): Boolean;
 var
   Lpss: PLpssI2c;
   Bar: TPciBar;
@@ -422,7 +422,7 @@ begin
   Timing.SdaHoldNanoseconds := Platform.SdaHoldNanoseconds;
   Timing.SdaFallNanoseconds := Platform.SdaFallNanoseconds;
   Timing.SclFallNanoseconds := Platform.SclFallNanoseconds;
-  Lpss^.Controller := RegisterDesignWareController(Device, Lpss^.Registers, Bar.PhysicalAddress, Timing);
+  Lpss^.Controller := RegisterDesignWareController(Device, PciNode, Lpss^.Registers, Bar.PhysicalAddress, Timing);
   if Lpss^.Controller = nil then
     Exit;
   Lpss^.Controller^.PreparePlatform := @PrepareLpssFunction;
@@ -445,7 +445,7 @@ begin
   Pci := PciOfNode(Node);
   if not FindLpssI2cPlatform(Pci^.DeviceId, Platform) then
     Exit(DeviceStartDeclined);
-  if ProbeLpss(Pci, Platform) then
+  if ProbeLpss(Pci, Node, Platform) then
     Exit(DeviceStartOk);
   SetNodeReason(Node, 'no ACPI companion, or its controller could not be registered');
   Result := DeviceStartFailed;

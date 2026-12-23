@@ -473,11 +473,14 @@ described only by the ACPI namespace.
   (a buffer, or a package of integers: `local-mac-address`).
 - **The list** (`Io.PlatformDevices`, filled by `Io.AcpiDevices` while
   the namespace loads) keeps each device with its DMA attributes (below)
-  and its `_DSD`. Drivers bind by id: a `TPlatformDriver` names its ids
-  and a probe routine, and `BindPlatformDriver` offers it every free,
-  present and working device whose `_HID` or a `_CID` is one of them;
-  each driver binds from its own start routine, so start order and
-  device names stay as `Io.Startup` has them. Helpers map a memory
+  and its `_DSD`. An ACPI device is a device node bound by the device
+  manager ([device-nodes.md](device-nodes.md), "ACPI": a
+  `TPlatformDriver` registers as a description, `Io.AcpiPlatformDrivers`);
+  a device tree's are still bound by id: `BindPlatformDriver` offers a
+  `TPlatformDriver` every free, present and working device whose
+  compatible string is one of its ids, from the driver's own start
+  routine, so start order and device names stay as `Io.Startup` has
+  them. Helpers map a memory
   range, connect an interrupt (a GSI is a GIC INTID on AArch64) and give
   a PCI device the DMA attributes of its segment's root bridge. The
   kernel debug shell's `devices` lists them all.
@@ -486,7 +489,10 @@ After a native boot the device tree's nodes are the platform devices
 instead (`Io.DeviceTreeDevices`, see "Native boot (device tree)"), with
 the same driver-facing shape: ids (the compatible strings), memory
 ranges, interrupts as GSIs, DMA attributes; `Io.PlatformProperties`
-reads a property from either `_DSD` or the node.
+reads a property from either `_DSD` or the node. Those are device nodes
+too, bound by the device manager ([device-nodes.md](device-nodes.md),
+"The device tree"); `BindPlatformDriver` passes over a device with a
+node, so it binds only the ACPI namespace's.
 
 The drivers that bind: `xhci` (`PNP0D10`, `PNP0D15`), `sdhci`
 (`BRCME88C`, `BCM2847`), `videocore-mailbox` (`BCM2849`) and `genet`

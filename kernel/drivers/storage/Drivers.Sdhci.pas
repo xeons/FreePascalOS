@@ -56,13 +56,19 @@ interface
 { The driver of SD host controllers on PCI (class 08:05, interfaces 0
   and 1); each slot's card becomes a disk. }
 procedure RegisterSdhciDriver;
-{ Starts the platform ones (ACPI's, a device tree's) and the cards in
-  them; returns how many cards became disks. }
+{ The driver of a device tree's SD hosts (sdhci-brcmstb, the Pi 5's
+  brcm,bcm2712-sdhci), registered after the PCI one: each start brings
+  the slot and its card up; a slot that holds an SDIO device (the
+  Wi-Fi's) is declined. }
+procedure RegisterDeviceTreeSdhciDriver;
+{ Starts the ACPI namespace's ones (the Pi 3/4's under UEFI) and the
+  cards in them; returns how many cards became disks. }
 function StartPlatformSdhciControllers: Integer;
 
 implementation
 
 uses
+  Io.AcpiPlatformDrivers,
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
@@ -90,7 +96,10 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
-  Io.PciBus;
+  Io.PciBus,
+  Io.DeviceTreeMatching,
+  Io.DeviceTreeBus,
+  Io.DeviceTreeDrivers;
 
 const
   PciClassBaseSystem = $08;
@@ -487,7 +496,8 @@ begin
 end;
 
 const
-  PlatformSlotIds: array[0..3] of PChar = ('BRCME88C', 'BCM2847', 'brcm,bcm2712-sdhci', nil);
+  PlatformSlotIds: array[0..2] of PChar = ('BRCME88C', 'BCM2847', nil);
+  DeviceTreeSlotIds: array[0..0] of PChar = ('brcm,bcm2712-sdhci');
   PlatformSlotDriver: TPlatformDriver = (
     Name: 'sdhci';
     Ids: @PlatformSlotIds[0];
@@ -496,6 +506,28 @@ const
 var
   SdhciMatches: array[0..2] of TDeviceMatch;
   SdhciDescription: TDriverDescription;
+  DeviceTreeSlotMatches: array[0..1] of TDeviceMatch;
+  DeviceTreeSlotDescription: TDriverDescription;
+
+function StartDeviceTreeSlot(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Device: PPlatformDevice;
+begin
+  Device := PlatformDeviceOfNode(Node);
+  if Bcm2712SlotHoldsSdioDevice(Device) then
+  begin
+    SetNodeReason(Node, 'it holds an SDIO device, not a card');
+    Exit(DeviceStartDeclined);
+  end;
+  Result := StartWithPlatformProbe(Node, @ProbePlatformSlot, 'its registers are missing or too short');
+end;
+
+procedure RegisterDeviceTreeSdhciDriver;
+begin
+  FillCompatibleMatches(DeviceTreeSlotMatches, DeviceTreeSlotIds);
+  RegisterDeviceTreeDriver(DeviceTreeSlotDescription, 'sdhci-brcmstb', @DeviceTreeSlotMatches[0],
+    DeviceServiceIoSystem, @StartDeviceTreeSlot);
+end;
 
 function StartSdhciDevice(Node: PDeviceNode): TDeviceStartStatus;
 var
@@ -516,11 +548,12 @@ begin
     (LongWord(PciSubclassSdHost) shl 8) or 1, $FFFFFF, nil);
   SdhciMatches[2] := EndOfMatches;
   RegisterPciDriver(SdhciDescription, 'sdhci', @SdhciMatches[0], DeviceServiceIoSystem, @StartSdhciDevice);
+  { The Pi 4's ACPI SD hosts (BRCME88C, BCM2847). }
+  RegisterAcpiPlatformDriver(PlatformSlotDriver, 'sdhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
 end;
 
 function StartPlatformSdhciControllers: Integer;
 begin
-  PlatformCardsFound := 0;
   BindPlatformDriver(PlatformSlotDriver);
   Result := PlatformCardsFound;
 end;

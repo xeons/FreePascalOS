@@ -132,8 +132,8 @@ begin
     mfence
   end;
 {$elseif defined(CPUAARCH64)}
+  { dmb ish: FPC's assembler knows the option only as its number. }
   asm
-    { ISH: Free Pascal 3.2's assembler takes the option only as its number }
     dmb #11
   end;
 {$else}

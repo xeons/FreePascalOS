@@ -18,7 +18,8 @@
 
 {
   The drivers built into the kernel, registered with the device manager
-  before the buses make their nodes (migration phase 1: the PCI ones).
+  before the buses make their nodes (migration phase 1: the PCI ones and
+  the device tree's).
 
   Among the nodes that may start at once the device manager starts the
   earliest registered driver's first, so this list is the start order
@@ -28,6 +29,15 @@
   boot from AHCI), built-in sound before the rest, the network cards in
   their old order (eth0, eth1, ...), SD host controllers last among the
   disks.
+
+  A device tree's platform devices start first (DeviceServicePlatform,
+  before the PCI buses are brought up): the watchdog before anything,
+  so a bring-up that hangs the machine resets it, the kernel's own
+  parts, the firmware's mailbox and the serial ports, then the PCIe
+  hosts that are not ECAM (the Pi 5's). Their drivers that need the I/O
+  system come after the PCI ones of their kind, in the old order: HDMI
+  audio and the GEM after the PCI cards, the DesignWare USB3 blocks
+  after PCI xHCI, the SD hosts last.
 }
 unit Io.BuiltinDrivers;
 
@@ -40,6 +50,22 @@ procedure RegisterBuiltinDrivers;
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
+  Drivers.Bcm2835Watchdog,
+  Drivers.DeviceTreePlatform,
+  Drivers.VideoCoreMailbox,
+  Drivers.SerialPortDiscovery,
+  Drivers.BrcmPcie,
+  Drivers.Bcm2712Dma,
+  Drivers.Rp1Fan,
+  Drivers.Rp1Pwm,
+  Drivers.HdmiAudio,
+  Drivers.CadenceGem,
+  Drivers.AmdGpio,
+  Drivers.IntelGpio,
+  Drivers.DesignWareI2c,
+  Drivers.I2cHid,
+  Drivers.Genet,
   Drivers.PciBridge,
   Drivers.I6300EsbWatchdog,
   Drivers.Rp1,
@@ -71,14 +97,32 @@ uses
 
 procedure RegisterBuiltinDrivers;
 begin
+  { With the platform's devices (a device tree's). The mailbox's
+    registers its ACPI driver too (with the ACPI drivers below). }
+  RegisterBcm2835WatchdogDriver;
+  RegisterDeviceTreePlatformDrivers;
+  RegisterVideoCoreMailboxDriver;
+  RegisterDeviceTreeSerialDrivers;
+  RegisterBrcmPcieDriver;
+  RegisterBcm2712DmaDriver;
+  RegisterRp1FanDriver;
+  RegisterRp1PwmDrivers;
   { With the buses (Io.Startup.InitializeBuses, after the IOMMU). }
   RegisterPciBridgeDriver;
+  { ACPI devices, bound as their nodes are made (Io.AcpiBus), after the
+    namespace is loaded. }
+  RegisterAcpiCoreDrivers;
+  RegisterSerialPortDrivers;
   RegisterI6300EsbWatchdogDriver;
   RegisterRp1Driver;
 {$ifdef CPUX86_64}
   RegisterIommuSelfTestDriver;
 {$endif}
-  { With the I/O system. }
+  { With the I/O system: the ACPI GPIO and I2C controllers first (the
+    touch devices' lines and buses), then the PCI drivers. }
+  RegisterAmdGpioDriver;
+  RegisterIntelGpioDriver;
+  RegisterDesignWareI2cDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;
@@ -102,8 +146,18 @@ begin
   RegisterIntelLpssI2cDriver;
   RegisterXhciDriver;
   RegisterUsb4HostInterfaceDriver;
-  { After the other disks, so their names stay as they were. }
+  { After the other disks, so their names stay as they were (the ACPI
+    SD hosts' driver with the PCI one). }
   RegisterSdhciDriver;
+  { Devices on I2C controllers (nodes the controllers make as they
+    start); the Pi 4's ACPI GENET after the PCI network cards. }
+  RegisterI2cHidDriver;
+  RegisterGenetDriver;
+  { A device tree's, after the PCI ones of their kinds. }
+  RegisterHdmiAudioDriver;
+  RegisterCadenceGemDriver;
+  RegisterDwc3Driver;
+  RegisterDeviceTreeSdhciDriver;
   { With the displays (Drivers.Displays). }
   RegisterBochsDisplayDriver;
 {$ifdef CPUX86_64}

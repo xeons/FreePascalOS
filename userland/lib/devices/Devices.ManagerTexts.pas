@@ -185,6 +185,9 @@ begin
     DeviceLinkOrdering: Result := 'ordering';
     DeviceLinkCompositePart: Result := 'composite part';
     DeviceLinkPartner: Result := 'partner';
+    DeviceLinkDma: Result := 'dma';
+    DeviceLinkIommu: Result := 'iommu';
+    DeviceLinkMailbox: Result := 'mailbox';
   else
     Result := Format('link %d', [Kind]);
   end;

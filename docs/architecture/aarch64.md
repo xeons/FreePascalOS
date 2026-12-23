@@ -390,6 +390,7 @@ trigger and polarity from the flags).
 | PCIe that is not ECAM (`Drivers.BrcmPcie`) | `brcm,bcm2712-pcie`: its registers, `ranges` (outbound windows), `dma-ranges` (inbound windows), `resets`/`reset-names` ("bridge", "rescal"), `max-link-speed`, `aspm-no-l0s`, `brcm,clkreq-mode`, `brcm,vdm-qos-map`, `msi-parent` (a `brcm,bcm2712-mip`: its `msi-ranges`, `brcm,msi-offset` and doorbell `reg`) |
 | RP1's peripherals (`Drivers.Rp1`, `Firmware.DeviceTreeRp1`) | the `rp1` node below pcie2: its `ranges` (C0_4000_0000 = PCI 0), each child's `reg` as an offset into BAR1/BAR2, its `interrupts` as RP1 numbers with their trigger |
 | platform devices (`Io.DeviceTreeDevices`) | every enabled node with `compatible` (not below a disabled node, not `/chosen`, `/aliases`, `/cpus`, `/memory`, `/reserved-memory`): ids = the compatible strings, memory = translated `reg` entries, interrupts = those resolving to the GIC, DMA = `dma-coherent` (above too) and the nearest `dma-ranges`, `DeviceTreeNode` for the rest |
+| device nodes (`Io.DeviceTreeBus`, [device-nodes.md](device-nodes.md), "The device tree") | the platform devices Linux's `of_platform_populate` would make (the root's children and simple buses' children, on down; what a driver populates, RP1's peripherals and the firmware's clocks, when it starts), matched by compatible as `of_match_device` does, with fw_devlink's links from their phandle properties |
 
 A 16-bit framebuffer (`PixelFormatRedGreenBlue565`, what a Pi's firmware
 gives unless `framebuffer_depth=32` takes) is drawn by the framebuffer
@@ -404,14 +405,19 @@ PL031 and the I/O window from the tree with an AC'97 card) boots `qemu-system-aa
 -append "test-exit init=/bin/true"` with virtio-net and ramfb, at EL1 and
 at EL2, and checks the stub, the tree's devices, GIC/timer/PSCI, four
 processors, the assigned BARs, the framebuffer, the system volume on
-`/ramdisk0p1` and user mode; a third boot sends the kernel log with
+`/ramdisk0p1` and user mode; a dt-drivers boot (GICv3,
+`driver.disable=rtc-pl031`) checks the tree's nodes bound by
+compatible and the PL031's disabled with its driver named; another sends the kernel log with
 `netlog=` over virtio-net (the kernel's own DHCP) and has the TCP debug
 shell (`netshell=`) answer. The r5g6b5 path was checked by hand with a
 QEMU tree given an r5g6b5 `simple-framebuffer` in `/chosen` (`-dtb`).
 virtio-mmio devices are listed but have no transport driver.
 
-**For Pi 5 drivers.** Bind a `TPlatformDriver` by compatible string
-(`brcm,bcm2712-pcie`, `brcm,bcm2712-sdhci`, ...), map
+**For Pi 5 drivers.** Register a description with compatible rules
+(`FillCompatibleMatches`, `RegisterDeviceTreeDriver`; its start gets
+the node, `PlatformDeviceOfNode` its platform device, and
+`StartWithPlatformProbe` runs a probe written for platform devices),
+in `Io.BuiltinDrivers` where it belongs in the start order; map
 `PlatformMemoryRange` entries (already physical: `/soc` and `/axi`
 ranges applied), connect interrupts with `ConnectPlatformInterrupt`, use
 `Device^.Dma` (the Pi 5's devices are not `dma-coherent` unless their
@@ -422,7 +428,9 @@ gives a PCIe host's outbound windows; `ReadDmaRange` its inbound ones;
 sit below the PCIe node with addresses relative to RP1's own bus and
 interrupts of RP1's controller: `Drivers.Rp1` rewrites their memory from
 RP1's BARs and gives them RP1 interrupts (`TPlatformDevice.InterruptConnect`),
-so their drivers bind and connect like any other platform device's.
+then makes their device nodes below RP1's PCI node
+(`CreateDeviceTreeChildNodes`), so their drivers bind and connect like
+any other platform device's.
 
 ### Raspberry Pi 4 notes, and the Pi 5
 

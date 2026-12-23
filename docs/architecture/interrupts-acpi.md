@@ -182,7 +182,9 @@ for now the routing of PCI interrupt lines.
 - **Loading** (`Io.AcpiNamespace`) gives the interpreter the kernel as
   its host and loads the DSDT (through the FADT) and every SSDT. It then
   runs the devices' `_STA` and `_INI`, builds the routing and records
-  the platform devices (`Io.AcpiDevices`, see "Platform devices"). The
+  the platform devices (`Io.AcpiDevices`, see "Platform devices"),
+  which then become device nodes bound by their drivers (`Io.AcpiBus`,
+  [device-nodes.md](device-nodes.md), "ACPI"). The
   interpreter recurses as the AML nests, so it runs on a thread with a
   256 KiB stack (`CreateSystemThread` takes a stack size; a kernel
   thread's exit event is signalled when its routine returns, so it can
@@ -215,8 +217,11 @@ for now the routing of PCI interrupt lines.
 
   Only GPEs with a method are ever enabled. The AML's `Notify` reaches
   the kernel through `AmlHost.Notify`. 0x80 to a power or sleep button
-  device (`PNP0C0C`, `PNP0C0E`: buttons with control methods) is a
-  press; other notifications are logged. Button presses go to the power
+  device the `button` driver has (`PNP0C0C`, `PNP0C0E`: buttons with
+  control methods) is a press; other notifications are logged. The
+  fixed buttons are enabled when the `button` driver has their nodes
+  (`LNXPWRBN`, `LNXSLPBN`, made from the FADT's flags), so
+  `driver.disable=button` leaves the power button alone. Button presses go to the power
   policy `Kernel.Startup` gives: the power button powers off. The
   interpreter is not reentrant, so all AML after loading runs under one
   lock (`LockAmlInterpreter`).

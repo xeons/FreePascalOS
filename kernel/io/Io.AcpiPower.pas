@@ -23,9 +23,10 @@
 
   Once the namespace is loaded a thread ("AcpiPower", with the large
   stack AML needs) reads:
-  - every processor object is told what the kernel can do (_OSC, else
+  - every processor object the processor driver has (Io.AcpiCoreDrivers)
+    is told what the kernel can do (_OSC, else
     _PDC: Firmware.AcpiProcessorControl), first;
-  - the thermal zones (Firmware.AcpiThermal), each registered with the
+  - the thermal zones the thermal driver has (Firmware.AcpiThermal), each registered with the
     thermal policy (Power.ThermalZones) with its passive, critical and
     active trip points; their _TMP is read by the policy's thread, which
     has a large stack too, under the interpreter's lock, and so are the
@@ -39,7 +40,7 @@
     (Power.PerformanceStates), unless the processor has hardware
     P-states;
   - the wake devices (Io.AcpiWake);
-  - the batteries (Firmware.AcpiBatteries), then again every 10
+  - the batteries the battery driver has (Firmware.AcpiBatteries), then again every 10
     seconds, kept for the system call that lists them
     (CallListBatteries) so that no AML runs on a caller's small stack.
   Then it waits for work the firmware's notifications bring (noted by
@@ -73,6 +74,7 @@ procedure WriteAcpiPowerSummary;
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
   Runtime.Text,
   Runtime.Memory,
   Abi.SystemCalls,
@@ -269,6 +271,22 @@ begin
     end;
 end;
 
+{ Only the zones the thermal driver has (driver.disable=thermal leaves
+  them all out). }
+function KeepBoundZones(Count: Integer): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to Count - 1 do
+    if AcpiDriverHasNode(AcpiDriverThermal, AcpiZones[Index].Node) then
+    begin
+      if Result <> Index then
+        AcpiZones[Result] := AcpiZones[Index];
+      Inc(Result);
+    end;
+end;
+
 procedure RegisterZones;
 var
   Count: Integer;
@@ -277,7 +295,7 @@ var
   Zone: TThermalZone;
 begin
   LockAmlInterpreter;
-  Count := ListAcpiThermalZones(AcpiZones);
+  Count := KeepBoundZones(ListAcpiThermalZones(AcpiZones));
   for Index := 0 to Count - 1 do
     RegisterZoneFans(AcpiZones[Index]);
   UnlockAmlInterpreter;
@@ -371,6 +389,7 @@ begin
   LockAmlInterpreter;
   Count := ListAcpiProcessors(Nodes);
   for Index := 0 to Count - 1 do
+    if AcpiDriverHasNode(AcpiDriverProcessor, Nodes[Index]) then
     case TellProcessorCapabilities(Nodes[Index], Capabilities) of
       CapabilitiesByOsc: Inc(ByOsc);
       CapabilitiesByPdc: Inc(ByPdc);
@@ -401,6 +420,20 @@ begin
   UnlockAmlInterpreter;
   if Found then
     UseFirmwarePerformanceStates(Performance);
+end;
+
+{ The batteries the battery driver has. }
+function ListBoundBatteries: Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to AcpiDriverDeviceCount(AcpiDriverBattery) - 1 do
+    if Result < MaximumAcpiBatteries then
+    begin
+      BatteryNodes[Result] := PAmlNode(AcpiDriverDevice(AcpiDriverBattery, Index)^.Node);
+      Inc(Result);
+    end;
 end;
 
 function IsListedBattery(Node: PAmlNode): Boolean;
@@ -562,7 +595,7 @@ begin
   TakePerformanceStates;
   LockAmlInterpreter;
   InitializeAcpiWake;
-  BatteryTotal := ListAcpiBatteries(BatteryNodes);
+  BatteryTotal := ListBoundBatteries;
   UnlockAmlInterpreter;
   WriteWakeSources;
   ReadBatteries;

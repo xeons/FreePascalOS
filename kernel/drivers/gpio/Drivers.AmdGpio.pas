@@ -47,12 +47,16 @@ unit Drivers.AmdGpio;
 
 interface
 
-{ Binds every AMDI0030 controller; returns how many. }
-function InitializeAmdGpioControllers: Integer;
+{ The driver of the controllers' ACPI nodes (Io.BuiltinDrivers), bound once
+  the I/O system runs (Io.AcpiPlatformDrivers). }
+procedure RegisterAmdGpioDriver;
 
 implementation
 
 uses
+  Abi.SystemCalls,
+  Io.DeviceNodes,
+  Io.AcpiPlatformDrivers,
   Runtime.Memory,
   Runtime.Atomic,
   Kernel.Interrupts,
@@ -378,9 +382,9 @@ const
   AmdGpioIds: array[0..2] of PChar = ('AMDI0030', 'AMD0030', nil);
   AmdGpioDriver: TPlatformDriver = (Name: 'amd-gpio'; Ids: @AmdGpioIds[0]; Probe: @ProbeAmdGpio);
 
-function InitializeAmdGpioControllers: Integer;
+procedure RegisterAmdGpioDriver;
 begin
-  Result := BindPlatformDriver(AmdGpioDriver);
+  RegisterAcpiPlatformDriver(AmdGpioDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
 end;
 
 end.

@@ -47,6 +47,7 @@ function PlatformIsAmd: Boolean;
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
   Firmware.AmlNamespace,
   Firmware.AcpiDeviceFunctions,
   Io.AcpiNamespace,
@@ -126,20 +127,16 @@ begin
 end;
 
 function FindLowPowerStandbyDevice: Boolean;
-var
-  Index: Integer;
 begin
   if Searched then
     Exit(Device <> nil);
   Searched := True;
   IsAmd := PlatformIsAmd;
-  Index := FindPlatformDevice('PNP0D80', 0);
-  if (Index >= 0) and AcpiNamespaceIsLoaded then
-  begin
-    Device := PlatformDeviceAt(Index);
-    if Device^.Node = nil then
-      Device := nil;
-  end;
+  { The device the acpi-lps0 driver has (Io.AcpiCoreDrivers). }
+  if AcpiNamespaceIsLoaded then
+    Device := AcpiDriverDevice(AcpiDriverLps0, 0);
+  if (Device <> nil) and (Device^.Node = nil) then
+    Device := nil;
   if Device <> nil then
   begin
     LockAmlInterpreter;

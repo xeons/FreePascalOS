@@ -127,6 +127,7 @@ uses
   Io.AudioOutput,
   Io.AudioInput,
   Io.AcpiNamespace,
+  Io.AcpiBus,
   Io.AcpiEvents,
   Processes.Shutdown,
   Drivers.Ps2Keyboard,
@@ -385,6 +386,30 @@ begin
   DereferenceObject(Thread);
 end;
 
+procedure RunCreateAcpiDeviceNodes(Context: Pointer);
+begin
+  CreateAcpiDeviceNodes;
+end;
+
+{ The ACPI devices as device nodes (Io.AcpiBus), on a large stack too:
+  root bridges' _BBN and companions' _DEP may be methods, and the
+  drivers of the buses' service bind as the nodes are offered. }
+procedure CreateAcpiDeviceNodesOnLargeStack;
+const
+  NodeStackSize = 256 * 1024;
+var
+  Thread: PThread;
+begin
+  if not AcpiNamespaceIsLoaded then
+    Exit;
+  Thread := CreateSystemThread(@RunCreateAcpiDeviceNodes, nil, PhaseOneThreadPriority, 'AcpiDevices', True,
+    NodeStackSize);
+  if Thread = nil then
+    Exit;
+  WaitForEvent(Thread^.ExitEvent);
+  DereferenceObject(Thread);
+end;
+
 { The mixer and the capture thread, only where there are outputs and
   inputs: a thread that ended at once would free its stack under the
   self tests' feet. }
@@ -465,6 +490,10 @@ begin
   { PCI Express error reporting and containment, where the host
     bridges' _OSC lets the kernel have them. }
   StartPciErrorReporting;
+  { The namespace's devices as device nodes, bound by the drivers that
+    need only the buses (the embedded controller, batteries, buttons,
+    thermal zones...) before the threads that use them start. }
+  CreateAcpiDeviceNodesOnLargeStack;
   { Hardware P-states where the processor has them (before ACPI's
     performance states are looked at). }
   StartHardwarePStates;
@@ -484,10 +513,13 @@ begin
   StartNetworkShell;
   StartFallbackAddressing(NetworkLogIsWanted or NetworkShellIsWanted);
   InitializeDisplays(PBootInformation(Context)^.Framebuffer);
-  { Every PCI function with its driver, or why it has none; then every
-  USB device and interface. }
+  { Every device tree node, PCI function, USB device and interface with
+    its driver, or why it has none. }
+  WriteDeviceList(DeviceBusDeviceTree);
   WriteDeviceList(DeviceBusPci);
   WriteDeviceList(DeviceBusUsb);
+  WriteDeviceList(DeviceBusAcpi);
+  WriteDeviceList(DeviceBusI2c);
   StartAcpiEvents;
   { The lid, the AC adapter, ACPI's backlight and a Framework laptop's
     embedded controller (Power.Platform). }

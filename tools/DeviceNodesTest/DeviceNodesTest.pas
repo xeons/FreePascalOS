@@ -21,21 +21,34 @@
   docs/architecture/driver-framework.md): matching a PCI function
   against drivers' tables and ranking the candidates
   (Io.DeviceMatching), which node starts next and what the others wait
-  for, and the cycle check of dependency links (Io.DeviceStartPlanning).
+  for, weak links, and the cycle check of dependency links
+  (Io.DeviceStartPlanning); ACPI and I2C matching as Linux's
+  __acpi_match_device and i2c_device_match, and its _DEP rules
+  (Io.AcpiMatching), on devices of a Framework 16 like AMD laptop;
+  compatible matching and the links of device tree nodes on QEMU virt's
+  and the Raspberry Pi 5's trees (DeviceTreeNodeChecks).
+
+    DeviceNodesTest [VIRT.dtb [PI5.dtb]] [--verbose]
+
+  A tree not given or not there is skipped (said so); --verbose lists
+  every node's links.
 
   Prints every failed check and exits with 1 if there was one.
 }
 program DeviceNodesTest;
 
-{$mode objfpc}
+{$mode objfpc}{$H+}
 {$pointermath on}
 
 uses
   SysUtils,
   Abi.SystemCalls,
+  Runtime.Text,
   Io.DeviceMatching,
   Io.UsbMatching,
-  Io.DeviceStartPlanning;
+  Io.AcpiMatching,
+  Io.DeviceStartPlanning,
+  DeviceTreeNodeChecks;
 
 var
   Failures: Integer = 0;
@@ -536,6 +549,263 @@ begin
     'a short one does not');
 end;
 
+
+{ --- ACPI and I2C ------------------------------------------------------------ }
+
+function AcpiDevice(const Ids: array of AnsiString): TAcpiIdentity;
+var
+  Index: Integer;
+begin
+  ClearAcpiIdentity(Result);
+  Result.Present := True;
+  for Index := 0 to High(Ids) do
+    AddAcpiIdentityId(Result, PChar(Ids[Index]));
+end;
+
+function MatchOf(Table: PDeviceMatch; Bus: LongWord; constref Device: TAcpiIdentity; out Rank: LongWord): Integer;
+var
+  Found: PDeviceMatch;
+begin
+  Found := FirstAcpiMatch(Table, Bus, Device, Rank);
+  if Found = nil then
+    Result := -1
+  else
+    Result := Found - Table;
+end;
+
+procedure TestAcpiIdOrder;
+var
+  Table: array[0..3] of TDeviceMatch;
+  Device: TAcpiIdentity;
+  Rank: LongWord;
+begin
+  { A table that lists the _CID before the _HID: the _HID still wins
+    (the device's ids are the outer loop). }
+  Table[0] := AcpiIdMatch(DeviceBusAcpi, 'PNP0C0A', nil);
+  Table[1] := AcpiIdMatch(DeviceBusAcpi, 'MSHW0146', nil);
+  Table[2] := EndOfMatches;
+  Device := AcpiDevice(['MSHW0146', 'PNP0C0A']);
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), 1, 'the _HID''s entry, though the _CID''s is first');
+  CheckNumber(Rank, DeviceRankVendorDevice, 'a _HID match names the device');
+  Device := AcpiDevice(['ACME0001', 'PNP0C0A']);
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), 0, 'a device whose _CID the table lists');
+  CheckNumber(Rank, DeviceRankCompatible, 'is a compatible match');
+  Device := AcpiDevice(['pnp0c0a']);
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), -1, 'ids are compared case and all (strcmp)');
+  Device := AcpiDevice(['PNP0C0A']);
+  Device.Present := False;
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), -1, 'a device _STA says is absent matches nothing');
+  Device := AcpiDevice(['PNP0C0A']);
+  CheckNumber(MatchOf(@Table[0], DeviceBusI2c, Device, Rank), -1, 'an ACPI table does not take an I2C node''s ids');
+
+  { _CLS: the class id comes after the _CIDs. }
+  Table[0] := AcpiClassMatch(DeviceBusAcpi, $010601, $FFFFFF, nil);
+  Table[1] := AcpiIdMatch(DeviceBusAcpi, 'AMDI0600', nil);
+  Table[2] := EndOfMatches;
+  Device := AcpiDevice(['AMDI0600']);
+  Device.ClassCode := $010601;
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), 1, 'an id match is found before the class');
+  Device := AcpiDevice(['ACME0601']);
+  Device.ClassCode := $010601;
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), 0, 'the class entry takes an AHCI _CLS');
+  CheckNumber(Rank, DeviceRankClass, 'at class rank');
+  Device.ClassCode := $010802;
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), -1, 'and not another class');
+end;
+
+procedure TestPrp0001Compatible;
+var
+  Table: array[0..3] of TDeviceMatch;
+  Device: TAcpiIdentity;
+  Rank: LongWord;
+begin
+  Table[0] := AcpiIdMatch(DeviceBusAcpi, 'ACME0002', nil);
+  Table[1] := AcpiCompatibleMatch(DeviceBusAcpi, 'snps,dw-apb-uart', nil);
+  Table[2] := EndOfMatches;
+  Device := AcpiDevice(['PRP0001']);
+  AddAcpiCompatible(Device, 'vendor,other');
+  AddAcpiCompatible(Device, 'SNPS,DW-APB-UART');
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), 1,
+    'PRP0001: a later compatible string, case ignored');
+  CheckNumber(Rank, DeviceRankCompatible, 'at compatible rank');
+  { PRP0001 as _HID ends the search: a _CID after it is not tried. }
+  Device := AcpiDevice(['PRP0001', 'ACME0002']);
+  AddAcpiCompatible(Device, 'vendor,other');
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), -1, 'nothing after PRP0001 is tried');
+  { A _HID before PRP0001 (its _CID) is tried first. }
+  Device := AcpiDevice(['ACME0002', 'PRP0001']);
+  AddAcpiCompatible(Device, 'snps,dw-apb-uart');
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), 0, 'a _HID before PRP0001 wins');
+  { Compatible strings mean nothing without PRP0001. }
+  Device := AcpiDevice(['ACME0003']);
+  AddAcpiCompatible(Device, 'snps,dw-apb-uart');
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), -1, 'compatible strings need PRP0001');
+end;
+
+procedure TestI2cMatching;
+var
+  Table: array[0..4] of TDeviceMatch;
+  Device: TAcpiIdentity;
+  Rank: LongWord;
+  Name: TAcpiCompatible;
+begin
+  { i2c-hid's table (ACPI ids) and an I2C driver's i2c_device_id. }
+  Table[0] := AcpiIdMatch(DeviceBusI2c, 'ACPI0C50', nil);
+  Table[1] := AcpiIdMatch(DeviceBusI2c, 'PNP0C50', nil);
+  Table[2] := I2cNameMatch('bma250', nil);
+  Table[3] := EndOfMatches;
+  { The Framework 16's touchpad: a vendor _HID with PNP0C50 as _CID. }
+  Device := AcpiDevice(['PIXA3854', 'PNP0C50']);
+  CopyText(@Device.I2cName[0], 'PIXA3854:00', SizeOf(Device.I2cName));
+  CheckNumber(MatchOf(@Table[0], DeviceBusI2c, Device, Rank), 1, 'a touchpad by its PNP0C50 _CID');
+  CheckNumber(Rank, DeviceRankCompatible, 'a compatible match');
+  CheckNumber(MatchOf(@Table[0], DeviceBusAcpi, Device, Rank), -1, 'an I2C table does not bind ACPI nodes');
+  { A PRP0001 device's client name is its compatible string's part
+    after the comma, and the i2c_device_id table matches it. }
+  Device := AcpiDevice(['PRP0001']);
+  AddAcpiCompatible(Device, 'bosch,bma250');
+  I2cNameOfCompatible(@Device.Compatibles[0][0], Name);
+  CheckText(string(PChar(@Name[0])), 'bma250', 'the client name of bosch,bma250');
+  Device.I2cName := Name;
+  CheckNumber(MatchOf(@Table[0], DeviceBusI2c, Device, Rank), 2, 'the I2C name entry takes it');
+  CheckNumber(Rank, DeviceRankVendorDevice, 'by name');
+  I2cNameOfCompatible('nocomma', Name);
+  CheckText(string(PChar(@Name[0])), 'nocomma', 'a compatible string without a vendor is the name');
+  { The client name of any other device is the ACPI device's name:
+    i2c_device_id tables do not match it. }
+  Device := AcpiDevice(['ACME0250']);
+  CopyText(@Device.I2cName[0], 'ACME0250:00', SizeOf(Device.I2cName));
+  CheckNumber(MatchOf(@Table[0], DeviceBusI2c, Device, Rank), -1, 'a device of another _HID matches nothing');
+end;
+
+procedure TestAcpiTexts;
+var
+  Identifiers: array[0..5] of TMatchText;
+  Device: TAcpiIdentity;
+  Count: Integer;
+begin
+  CheckText(RuleText(AcpiIdMatch(DeviceBusAcpi, 'PNP0C0A', nil)), 'acpi:PNP0C0A', 'an ACPI id rule');
+  CheckText(RuleText(AcpiClassMatch(DeviceBusAcpi, $010601, $FFFFFF, nil)), 'acpi:c010601', 'an ACPI class rule');
+  CheckText(RuleText(AcpiCompatibleMatch(DeviceBusAcpi, 'snps,dw-apb-uart', nil)), 'dt:snps,dw-apb-uart',
+    'a compatible rule');
+  CheckText(RuleText(I2cNameMatch('bma250', nil)), 'i2c:bma250', 'an I2C name rule');
+  CheckNumber(MatchRank(AcpiIdMatch(DeviceBusAcpi, 'PNP0C0A', nil)), DeviceRankVendorDevice, 'an id rule''s rank');
+  CheckNumber(MatchRank(AcpiCompatibleMatch(DeviceBusAcpi, 'a,b', nil)), DeviceRankCompatible,
+    'a compatible rule''s rank');
+  Device := AcpiDevice(['PRP0001', 'ACME0001']);
+  Device.ClassCode := $0C0500;
+  AddAcpiCompatible(Device, 'bosch,bma250');
+  CopyText(@Device.I2cName[0], 'bma250', SizeOf(Device.I2cName));
+  Count := FormatAcpiIdentifiers(Device, @Identifiers[0], 6);
+  CheckNumber(Count, 5, 'a device''s identifiers');
+  CheckText(string(PChar(@Identifiers[0][0])), 'acpi:PRP0001', 'its _HID first');
+  CheckText(string(PChar(@Identifiers[1][0])), 'acpi:ACME0001', 'its _CID');
+  CheckText(string(PChar(@Identifiers[2][0])), 'acpi:c0C0500', 'its class');
+  CheckText(string(PChar(@Identifiers[3][0])), 'dt:bosch,bma250', 'its compatible string');
+  CheckText(string(PChar(@Identifiers[4][0])), 'i2c:bma250', 'its client name');
+end;
+
+function Dependency(const Ids: array of AnsiString): LongWord;
+var
+  List: TAcpiIdentityIdArray;
+  Index: Integer;
+begin
+  FillChar(List, SizeOf(List), 0);
+  for Index := 0 to High(Ids) do
+    CopyText(@List[Index][0], PChar(Ids[Index]), AcpiIdentityIdLength);
+  Result := ClassifyAcpiDependency(@List, Length(Ids));
+end;
+
+procedure TestAcpiDependencies;
+begin
+  { What a Framework 16's DSDT names in _DEP: the PEP device (ignored),
+    the embedded controller and GPIO controller (ordering only). }
+  CheckNumber(Dependency(['PNP0D80']), AcpiDependencyIgnored, 'the PEP device is left out');
+  CheckNumber(Dependency(['ACME0001', 'PNP0D80']), AcpiDependencyIgnored, 'by its _CID too');
+  CheckNumber(Dependency(['PNP0C09']), AcpiDependencyOrdering, 'the EC only orders enumeration');
+  CheckNumber(Dependency(['AMDI0030']), AcpiDependencyOrdering, 'and so does the GPIO controller');
+  CheckNumber(Dependency(['INT3472']), AcpiDependencyHonoured, 'a camera PMIC is waited for');
+  CheckNumber(Dependency(['PNP0C0F']), AcpiDependencyHonoured, 'a PCI interrupt link is waited for');
+  CheckNumber(Dependency([]), AcpiDependencyOrdering, 'an object without ids orders only');
+end;
+
+procedure AddWeakSupplier(Index: Integer; State: TSupplierState; Item: LongInt);
+begin
+  Suppliers[SupplierCount].State := State;
+  Suppliers[SupplierCount].Weak := True;
+  Suppliers[SupplierCount].Item := Item;
+  Inc(SupplierCount);
+  Inc(Items[Index].SupplierCount);
+end;
+
+procedure TestWeakSuppliers;
+var
+  Blocking: LongInt;
+begin
+  { A touchpad (item 0) with a weak link to its GPIO controller (item
+    1): it waits while the controller may start now, so the controller
+    starts first though the touchpad's driver was registered earlier. }
+  ClearPlan;
+  SetItem(0, 1, 9, True);
+  AddWeakSupplier(0, SupplierPending, 1);
+  SetItem(1, 5, 3, True);
+  Check(WaitReasonInPlan(@Items[0], 0, @Suppliers[0], Blocking) = WaitSupplierPending,
+    'a weak supplier that may start holds the consumer');
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 1, 'so the supplier starts first');
+  Items[1].Done := True;
+  Suppliers[0].State := SupplierStarted;
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 0, 'then the consumer');
+  { The supplier's own service is not running: it may not start now,
+    and the consumer does not wait for it. }
+  ClearPlan;
+  SetItem(0, 1, 9, True);
+  AddWeakSupplier(0, SupplierPending, 1);
+  SetItem(1, 5, 3, False);
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 0, 'a weak supplier that cannot start now holds nobody');
+  { No driver, failed, or not in the plan: never waited for. }
+  ClearPlan;
+  SetItem(0, 1, 9, True);
+  AddWeakSupplier(0, SupplierNoDriver, -1);
+  AddWeakSupplier(0, SupplierFailed, -1);
+  AddWeakSupplier(0, SupplierPending, -1);
+  Check(WaitReasonInPlan(@Items[0], 0, @Suppliers[0], Blocking) = WaitNone,
+    'weak suppliers without a driver, failed or outside the plan hold nobody');
+  Check(WaitReasonOf(Items[0], @Suppliers[0], Blocking) = WaitNone, 'and without a plan none holds');
+  { A weak supplier that itself waits for a pending supplier. }
+  ClearPlan;
+  SetItem(0, 1, 9, True);
+  AddWeakSupplier(0, SupplierPending, 1);
+  SetItem(1, 5, 3, True);
+  AddSupplier(1, SupplierPending, False);
+  CheckNumber(PickNextStart(@Items[0], 2, @Suppliers[0]), 0, 'a weak supplier that waits itself holds nobody');
+end;
+
+function TreeArgument(Index: Integer): string;
+var
+  Argument: Integer;
+  Seen: Integer;
+begin
+  Result := '';
+  Seen := 0;
+  for Argument := 1 to ParamCount do
+    if ParamStr(Argument) <> '--verbose' then
+    begin
+      Inc(Seen);
+      if Seen = Index then
+        Exit(ParamStr(Argument));
+    end;
+end;
+
+function IsVerbose: Boolean;
+var
+  Argument: Integer;
+begin
+  Result := False;
+  for Argument := 1 to ParamCount do
+    if ParamStr(Argument) = '--verbose' then
+      Exit(True);
+end;
+
 begin
   TestMatchApplies;
   TestBestMatchOfTable;
@@ -547,6 +817,15 @@ begin
   TestStartOrder;
   TestSuppliers;
   TestCycles;
+  TestAcpiIdOrder;
+  TestPrp0001Compatible;
+  TestI2cMatching;
+  TestAcpiTexts;
+  TestAcpiDependencies;
+  TestWeakSuppliers;
+  TestCompatibleMatching(@Check);
+  TestVirtLinks(@Check, TreeArgument(1), IsVerbose);
+  TestPi5Links(@Check, TreeArgument(2), IsVerbose);
   if Failures > 0 then
   begin
     WriteLn(Format('device manager test: %d of %d checks FAILED', [Failures, Checks]));

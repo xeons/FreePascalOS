@@ -89,6 +89,14 @@ begin
   Device.HasDmaObject := Description.HasDma;
   Device.Properties := Description.Properties;
   Device.Segment := Description.Segment;
+  Device.HasAddress := Description.HasAddress;
+  Device.Address := Description.Address;
+  Device.ClassCode := Description.ClassCode;
+  Device.DependencyCount := Description.DependencyCount;
+  Device.Dependencies := Description.Dependencies;
+  Device.PowerResourceCount := Description.PowerResourceCount;
+  Device.PowerResources := Description.PowerResources;
+  Device.WakeGpe := Description.WakeGpe;
   { The list keeps the properties; dropped if it is full. }
   if not AddPlatformDevice(Device) then
     ReleaseValue(Description.Properties);

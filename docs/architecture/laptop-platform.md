@@ -132,10 +132,13 @@ the level as `Display/Brightness` (0-1000) and sets it again at start.
 
 ## The lid and the AC adapter
 
-**Found** (`Firmware.AcpiLaptopDevices.FindAcpiLaptopDevices`): the lid
-switch (`PNP0C0D`), up to two AC adapters (`ACPI0003`), the backlight
-outputs, and whether the Framework controller's device (`FRMWC004`, or
-ChromeOS's `GOOG0004`) is described. `_LID` and `_PSR` are read at
+**Found**: the lid switch (`PNP0C0D`, the node the `button` driver
+has), up to two AC adapters (`ACPI0003`, the `ac` driver's), whether
+the Framework controller's device (`FRMWC004`, or ChromeOS's
+`GOOG0004`) is bound to `cros-ec-lpc` (`Io.AcpiCoreDrivers`,
+[device-nodes.md](device-nodes.md), "ACPI"), and the backlight outputs
+(still by walking the namespace for `_BCL`:
+`Firmware.AcpiLaptopDevices.FindAcpiLaptopDevices`). `_LID` and `_PSR` are read at
 start (`[lid] open at start`, `[ac] adapter online`) and again on their
 Notify 0x80 (`Io.AcpiEvents.RegisterNotifyHandler`: the handler only
 notes which and signals the Platform thread, since it runs while AML

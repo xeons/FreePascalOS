@@ -20,7 +20,7 @@
   Which device starts next, and what the others wait for
   (docs/architecture/driver-framework.md, "Dependencies between
   devices"): the device manager's decisions, without its locks and
-  lists, so make device-manager-test can check them on the build
+  lists, so make device-nodes-test can check them on the build
   machine.
 
   The device manager describes every node that has a driver chosen but
@@ -37,6 +37,13 @@
   A node that may not start waits, and says for what: the service, or
   the first supplier in its list that is not started, with why (no
   driver, failed, disabled, removed, or just not started yet).
+
+  A weak supplier (DeviceLinkWeak: an ACPI _DEP Linux only orders
+  enumeration by, a GPIO line) is waited for only while it is pending
+  and may start now itself (its plan item is not done and waits for
+  nothing): it then starts first, and one that cannot start (no driver,
+  failed, waiting itself, not in the plan) holds nobody. Without a plan
+  (WaitReasonOf) a weak supplier never holds.
 
   Cycles: firmware descriptions contain them (two devices each naming
   the other in _DEP). LinkWouldCloseCycle answers before a link is
@@ -56,7 +63,13 @@ type
 
   TStartSupplier = record
     State: TSupplierState;
+    { Never waited for. }
     Optional: Boolean;
+    { Waited for only while it may start now (DeviceLinkWeak): its item
+      in the plan (Item) is not done and waits for nothing itself. A
+      weak supplier that is not in the plan (Item -1) holds nobody. }
+    Weak: Boolean;
+    Item: LongInt;
   end;
   PStartSupplier = ^TStartSupplier;
 
@@ -92,8 +105,13 @@ const
   MaximumLinkDepth = 64;
 
 { What Item waits for; WaitNone when it may start. Blocking is the
-  index (in Suppliers) of the supplier it waits for, -1 if none. }
+  index (in Suppliers) of the supplier it waits for, -1 if none. Weak
+  suppliers hold nobody here (there is no plan to look them up in). }
 function WaitReasonOf(constref Item: TStartItem; Suppliers: PStartSupplier; out Blocking: LongInt): TWaitReason;
+{ The same for Items[Index] of a plan: a weak supplier holds it while
+  the supplier's own item may start. }
+function WaitReasonInPlan(Items: PStartItem; Index: LongInt; Suppliers: PStartSupplier;
+  out Blocking: LongInt): TWaitReason;
 { The item to start next, -1 if none may. }
 function PickNextStart(Items: PStartItem; Count: LongInt; Suppliers: PStartSupplier): LongInt;
 
@@ -104,7 +122,11 @@ function LinkWouldCloseCycle(constref Graph: TLinkGraph; Consumer, Supplier: Poi
 
 implementation
 
-function WaitReasonOf(constref Item: TStartItem; Suppliers: PStartSupplier; out Blocking: LongInt): TWaitReason;
+function WeakSupplierHolds(Items: PStartItem; constref Supplier: TStartSupplier; Suppliers: PStartSupplier;
+  Depth: LongInt): Boolean; forward;
+
+function PlanWaitReason(Items: PStartItem; constref Item: TStartItem; Suppliers: PStartSupplier; Depth: LongInt;
+  out Blocking: LongInt): TWaitReason;
 var
   Index: LongInt;
   Supplier: PStartSupplier;
@@ -117,6 +139,13 @@ begin
     Supplier := @Suppliers[Index];
     if Supplier^.Optional or (Supplier^.State = SupplierStarted) then
       Continue;
+    if Supplier^.Weak then
+    begin
+      if (Supplier^.State <> SupplierPending) or not WeakSupplierHolds(Items, Supplier^, Suppliers, Depth) then
+        Continue;
+      Blocking := Index;
+      Exit(WaitSupplierPending);
+    end;
     Blocking := Index;
     case Supplier^.State of
       SupplierNoDriver: Exit(WaitSupplierNoDriver);
@@ -130,6 +159,30 @@ begin
   Result := WaitNone;
 end;
 
+{ A weak supplier holds its consumer while its own item may start now. }
+function WeakSupplierHolds(Items: PStartItem; constref Supplier: TStartSupplier; Suppliers: PStartSupplier;
+  Depth: LongInt): Boolean;
+var
+  Blocking: LongInt;
+begin
+  if (Items = nil) or (Supplier.Item < 0) or (Depth >= MaximumLinkDepth) then
+    Exit(False);
+  if Items[Supplier.Item].Done then
+    Exit(False);
+  Result := PlanWaitReason(Items, Items[Supplier.Item], Suppliers, Depth + 1, Blocking) = WaitNone;
+end;
+
+function WaitReasonOf(constref Item: TStartItem; Suppliers: PStartSupplier; out Blocking: LongInt): TWaitReason;
+begin
+  Result := PlanWaitReason(nil, Item, Suppliers, 0, Blocking);
+end;
+
+function WaitReasonInPlan(Items: PStartItem; Index: LongInt; Suppliers: PStartSupplier;
+  out Blocking: LongInt): TWaitReason;
+begin
+  Result := PlanWaitReason(Items, Items[Index], Suppliers, 0, Blocking);
+end;
+
 function PickNextStart(Items: PStartItem; Count: LongInt; Suppliers: PStartSupplier): LongInt;
 var
   Index: LongInt;
@@ -138,7 +191,7 @@ begin
   Result := -1;
   for Index := 0 to Count - 1 do
   begin
-    if Items[Index].Done or (WaitReasonOf(Items[Index], Suppliers, Blocking) <> WaitNone) then
+    if Items[Index].Done or (WaitReasonInPlan(Items, Index, Suppliers, Blocking) <> WaitNone) then
       Continue;
     if (Result < 0) or (Items[Index].DriverOrder < Items[Result].DriverOrder) or
        ((Items[Index].DriverOrder = Items[Result].DriverOrder) and

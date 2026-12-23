@@ -69,6 +69,11 @@ type
   (no fixed hardware). }
 function InitializeAcpiHardware: Boolean;
 function AcpiHardware: TAcpiHardware;
+{ What the FADT says of the buttons, without setting anything up: True
+  and whether the power and sleep buttons are fixed hardware (not
+  control method devices); False without an FADT or when it is
+  hardware reduced. }
+function ReadFixedButtons(out PowerButton, SleepButton: Boolean): Boolean;
 { Moves the machine from legacy mode into ACPI mode (SCI_EN). }
 function EnableAcpiMode: Boolean;
 
@@ -375,6 +380,25 @@ begin
 end;
 
 { --- Setting up ------------------------------------------------------------------- }
+
+function ReadFixedButtons(out PowerButton, SleepButton: Boolean): Boolean;
+var
+  Table: PByte;
+  Flags: LongWord;
+begin
+  PowerButton := False;
+  SleepButton := False;
+  Result := False;
+  Table := PByte(FindAcpiTable('FACP', 0));
+  if (Table = nil) or (PAcpiTableHeader(Table)^.Length < OffsetFlags + 4) then
+    Exit;
+  Flags := PLongWord(Table + OffsetFlags)^;
+  if (Flags and FlagHardwareReduced) <> 0 then
+    Exit;
+  PowerButton := (Flags and FlagControlMethodPowerButton) = 0;
+  SleepButton := (Flags and FlagControlMethodSleepButton) = 0;
+  Result := True;
+end;
 
 function InitializeAcpiHardware: Boolean;
 var

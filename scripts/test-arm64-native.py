@@ -45,8 +45,12 @@ must be unpacked by the kernel, which logs the sizes and the time. Serial logs s
 case boots on a GICv3 at EL2, all from the tree: the distributor, the
 redistributors and the ITS ("arm,gic-v3-its", message interrupts as
 LPIs), the PL031 ("arm,pl031") and the PCI I/O window from the host's
-"ranges" (an AC'97 card on a line interrupt). Not part of make test;
-make arm64-native-test runs it.
+"ranges" (an AC'97 card on a line interrupt). The dt-drivers case boots
+on a GICv3 with driver.disable=rtc-pl031: the device tree's nodes must
+have their drivers bound by compatible (the GIC, the
+console's PL011, the ECAM host, the timer, PSCI, the fixed clock), the
+virtio network card's function, and the PL031's node disabled, saying by what. Not part
+of make test; make arm64-native-test runs it.
 """
 
 import os
@@ -195,7 +199,7 @@ def network_case(image, system_image, log):
 def main():
     image, system_image = sys.argv[1], sys.argv[2]
     directory = os.path.dirname(os.path.dirname(os.path.abspath(image)))
-    cases = os.environ.get('CASES', 'el1 el2 gic3 network').split()
+    cases = os.environ.get('CASES', 'el1 el2 gic3 dt-drivers network').split()
     passed = True
     network = ['-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0']
     if 'el1' in cases:
@@ -218,6 +222,22 @@ def main():
             ('the PL031 from the tree', 'AArch64 platform (GIC, ASIDs, PL031): passed'),
             ('the I/O window from the host\'s ranges', '[pci] I/O ports 0-0xFFFF through the window at'),
             ('AC\'97 on its line', 'AC\'97 8086:2415, interrupts by line'),
+        ], status)
+    if 'dt-drivers' in cases:
+        log = os.path.join(directory, 'test-arm64-native-dt-drivers.log')
+        status = run_to_exit(qemu_command(image, system_image, 'test-exit init=/bin/true driver.disable=rtc-pl031',
+                                          log, el2=True, extra=network, gic=3))
+        passed &= check('device tree drivers', log, [
+            ('the GIC bound by compatible', '[devices] /intc@8000000 intc (arm,gic-v3): started, gic'),
+            ('the console\'s PL011', '[devices] /pl011@9000000 pl011 (arm,pl011): started, uart-pl011'),
+            ('the ECAM host', '[devices] /pcie@10000000 pcie (pci-host-ecam-generic): started, pci-host-generic'),
+            ('the generic timer', '[devices] /timer timer (arm,armv8-timer): started, arch-timer'),
+            ('PSCI', '[devices] /psci psci (arm,psci-1.0): started, psci'),
+            ('the fixed clock', '[devices] /apb-pclk apb-pclk (fixed-clock): started, fixed-clock'),
+            ('the PL031 disabled', '[devices] /pl031@9010000 pl031 (arm,pl031): disabled ('),
+            ('saying by what', 'its driver is disabled (driver.disable=rtc-pl031)'),
+            ('the virtio network card\'s function', '1AF4:1000 Ethernet controller: started, virtio-net'),
+            ('a summary of the tree\'s nodes', ' nodes: '),
         ], status)
     if 'network' in cases:
         passed &= network_case(image, system_image, os.path.join(directory, 'test-arm64-native-network.log'))

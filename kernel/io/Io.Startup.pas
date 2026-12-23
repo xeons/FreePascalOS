@@ -88,7 +88,6 @@ uses
   Io.PciResources,
   Io.PciSizes,
   Io.PciPortWindow,
-  Drivers.BrcmPcie,
   Io.BlockDevice,
   Io.Partitions,
   Drivers.RamDisk,
@@ -98,22 +97,15 @@ uses
   Drivers.UsbHubs,
   Drivers.UsbBus,
   Drivers.QmkKeyboardBacklight,
-  Drivers.AmdGpio,
-  Drivers.IntelGpio,
-  Drivers.DesignWareI2c,
-  Drivers.I2cHid,
   Drivers.UsbStorage,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
-  Drivers.Bcm2712Dma,
-  Drivers.HdmiAudio,
   Drivers.UsbAudio,
   Drivers.BluetoothUsb,
   Drivers.UsbVideo,
   Wireless.Thread,
   Drivers.SimulatedRadio,
   Drivers.Genet,
-  Drivers.CadenceGem,
   Io.Firmware,
   FileSystem.Volumes,
   Io.DiskArrival,
@@ -138,6 +130,7 @@ uses
   Io.DevicesDevice,
   Io.HardwareErrorsDevice,
   Io.PciBus,
+  Io.DeviceTreeBus,
   Io.PciHotplug,
 {$ifdef CPUX86_64}
   Iommu.EduSelfTest,
@@ -220,13 +213,6 @@ var
 procedure InitializeBuses;
 begin
   InitializeInputDevices;
-  { A device tree's watchdog (the Pi 5's) armed before any bus is
-    brought up, so a bring-up that hangs the machine resets it. }
-  if InitializeBcm2835WatchdogFromDeviceTree then
-  begin
-    StartWatchdogPolicy;
-    WatchdogPolicyStarted := True;
-  end;
   { The device manager and its drivers before the buses make nodes;
     /dev/devices with them. }
   InitializeDeviceManager;
@@ -235,9 +221,14 @@ begin
   InitializeHardwareErrorsDevice;
   InitializePciHotplug;
   InitializePci;
-  { Root complexes that are not ECAM (the Raspberry Pi 5's) add their
-    functions themselves. }
-  InitializeBrcmPcieHosts;
+  { A device tree's devices: nodes, their links, and their drivers
+    started. The watchdog (the Pi 5's) first, armed before any bus is
+    brought up, so a bring-up that hangs the machine resets it; root
+    complexes that are not ECAM (the Raspberry Pi 5's) add their
+    functions as their nodes start. }
+  CreateDeviceTreeNodes;
+  MarkDeviceServiceReady(DeviceServicePlatform);
+  WatchdogPolicyStarted := WatchdogIsPresent;
   { After a native boot nobody gave the devices addresses yet. }
   AssignPciResources;
   { The BARs' sizes for the hardware report, before any driver uses
@@ -295,10 +286,7 @@ begin
   { The image a network boot brought (ramdisk0), the system volume. }
   InitializeRamDisk;
   { What the drivers below the PCI ones need: the 802.11 layer's thread,
-    the USB hub and class drivers (before xHCI enumerates), the GPIO
-    controllers laptop touch devices' attention lines go through and
-    the I2C controllers that are ACPI devices (AMD's; Intel's LPSS ones
-    are PCI functions). }
+    the USB hub and class drivers (before xHCI enumerates). }
   StartWirelessLayer;
   { The USB drivers (with the device manager, which matches the nodes
     of the devices xHCI finds against them; among equal ranks the
@@ -314,38 +302,30 @@ begin
   RegisterUsbAudioDriver;
   RegisterUsbBluetoothDriver;
   RegisterUsbVideoDriver;
-  InitializeAmdGpioControllers;
-  InitializeIntelGpioControllers;
-  InitializeDesignWareI2cControllers;
-  { The PCI functions' ACPI companions, their _DEP lists as links, now
-    that the namespace is loaded. }
-  AttachPciFirmwareCompanions;
-  { The PCI drivers (Io.BuiltinDrivers, in that order): disks (the boot
-    volume's first), sound, network and wireless cards, LPSS I2C,
-    xHCI, USB4, SD hosts. }
+  { The drivers of the I/O system (Io.BuiltinDrivers, in that order):
+    the ACPI GPIO controllers laptop touch devices' attention lines go
+    through, the ACPI I2C controllers (AMD's DesignWare ones), then the
+    PCI ones: disks (the boot volume's first), sound, network and
+    wireless cards, LPSS I2C, xHCI, USB4, SD hosts; then HID over I2C
+    (the devices on the controllers, nodes the controllers made, their
+    GPIO controllers waited for by their links), the Pi 4's ACPI GENET,
+    the ACPI xHCI and SD hosts. }
   MarkDeviceServiceReady(DeviceServiceIoSystem);
-  { The Raspberry Pi 5's HDMI audio: its DMA controller first (device
-    tree platform devices; both find nothing elsewhere). }
-  InitializeBcm2712DmaControllers;
-  InitializeHdmiAudio;
-  { The Raspberry Pi 4's own Ethernet (an ACPI platform device). }
+  { (A device tree's HDMI audio, GEM, DesignWare USB3 and SD hosts
+    started with them, after the PCI ones of their kinds; the Pi 4's
+    ACPI GENET, xHCI and SD hosts likewise, as ACPI nodes.) What a
+    TPlatformDriver binds the old way (a platform device with no node)
+    is left to the calls below. }
   InitializeGenetAdapters;
-  { The Raspberry Pi 5's Ethernet, in RP1 (a device tree platform
-    device once Drivers.Rp1 described it). }
-  InitializeCadenceGemAdapters;
   { With the simradio option, the simulated radio (after the cards:
     wlan0 stays the first card's). }
   InitializeSimulatedRadio;
-  { Laptop touchpads and touch screens on I2C (HID over I2C), with the
-    I2C controllers up; each device is brought up by a thread of its
-    own. }
-  InitializeI2cHidDevices;
-  { xHCI controllers that are platform devices (ACPI's, the Pi 5's). }
+  { Platform xHCI controllers with no node (the old way). }
   StartPlatformXhciControllers;
   { After NVMe and xHCI, whose drivers take what a PCIe tunnel brings;
     in a thread of its own, nothing here waits for it. }
   StartUsb4;
-  { SD hosts that are platform devices, after the other disks. }
+  { Platform SD hosts with no node (the old way), after the other disks. }
   StartPlatformSdhciControllers;
   AttachDiskStatistics;
   ScanAllDisksForPartitions;

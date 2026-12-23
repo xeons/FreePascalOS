@@ -61,11 +61,17 @@ interface
 
 { Starts every GENET v5 controller the firmware describes; returns how
   many. }
+{ The driver of the Pi 4's ACPI GENET (BCM6E4E), once the I/O system
+  runs (Io.BuiltinDrivers). }
+procedure RegisterGenetDriver;
 function InitializeGenetAdapters: Integer;
 
 implementation
 
 uses
+  Abi.SystemCalls,
+  Io.DeviceNodes,
+  Io.AcpiPlatformDrivers,
   Runtime.Memory,
   Runtime.Atomic,
   Memory.Layout,
@@ -759,6 +765,11 @@ const
     Name: 'genet';
     Ids: @GenetIds[0];
     Probe: @ProbeGenet);
+
+procedure RegisterGenetDriver;
+begin
+  RegisterAcpiPlatformDriver(GenetDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
+end;
 
 function InitializeGenetAdapters: Integer;
 begin
