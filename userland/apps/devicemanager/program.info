@@ -1,0 +1,11 @@
+# Device Manager: how the Start menu and the desktop show it
+# (Configuration.ProgramInfo). Installed as /app/devicemanager/program.info.
+
+[Program]
+Name = Device Manager
+Description = The machine's devices: what there is, how it is connected and which driver took each
+Category = System
+Icon = app-device-manager
+Executable = devicemanager
+Keywords = ["devices", "drivers", "hardware", "pci", "usb", "acpi", "interrupts", "resources"]
+Version = 1.0
