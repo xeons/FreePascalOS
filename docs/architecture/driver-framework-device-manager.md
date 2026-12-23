@@ -768,8 +768,23 @@ its own, By power) and the timeline's filters by kind and severity;
 the remaining buses' nodes (USB in progress, then ACPI, I2C, the
 device tree), which need no change here.
 
-Waits for later stages: every action (M3); power and health (M4); load,
-unload and hosts (M5).
+**M3 so far** (`DeviceManager.Actions`): the Action menu's Disable
+Device, Enable Device, Restart Device and Rebind Driver on the device
+chosen (enabled only where they fit: Enable for a device without a
+driver). Each makes a dry run first and shows what it affects (the
+devices below and depending on it, the class devices' users and what
+happens to each); a device that cannot stop shows why and nothing is
+offered, and one the device manager does only with force (the system
+volume's disk) is refused outright here, since the system needs it
+(`devices --force`, as root, is the only way). Root acts at once;
+anyone else through the system settings service
+(`SystemRequestDeviceAction`, never forced; their password asked
+once). `--act KEY` does the same for the device given at start (the
+tests). Left: reset, rescan, eject, undo, the ledger in the Resources
+tab.
+
+Waits for later stages: the rest of M3 (above); power and health (M4);
+load, unload and hosts (M5).
 
 ## Tests
 

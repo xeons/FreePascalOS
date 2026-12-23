@@ -531,6 +531,8 @@ if shell and 'sdhci' in parts:
             removal_check('sdhci ' + command, start)
             check('sdhci: started again after the ' + command, started(device))
             check('sdhci: its card reads after the ' + command, reads(disk))
+            check('sdhci: the disk statistics filter moved to the new device after the ' + command,
+                  wait_for(disk + ": its filter moved to the new driver's device", 5, start))
         start = len(received)
         action('unbind', device, 'sdhci')
         removal_check('sdhci unbind', start)
