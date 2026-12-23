@@ -44,6 +44,13 @@
   ms, so a late thread loses nothing; a far later one loses the oldest
   (counted in the log once).
 
+  Two drivers, as Linux's: snd-pci-ps takes the PCI function (power,
+  reset, the pin configuration and ACPI's word on the microphones,
+  pci-ps.c) and makes a function sub-node, pdm-dma (acp.pdm-dma), when
+  there are PDM microphones; acp-pdm-dma (ps-pdm-dma.c) binds it and
+  owns the ring and the audio input. Stopping the controller stops the
+  microphones' driver first; the input waits for its readers meanwhile.
+
   Its registers and their meaning come from Linux's ACP 6.3 headers;
   the sequences follow the behaviour of its ps-pdm-dma.c and pci-ps.c.
 }
@@ -54,14 +61,16 @@ unit Drivers.AcpPdm;
 
 interface
 
-{ The driver of AMD's audio coprocessor (1022:15e2), revision 6.3: its
-  digital microphones become an audio input. }
+{ The drivers of AMD's audio coprocessor (1022:15e2), revision 6.3, and
+  of its digital microphones' function (an audio input). }
 procedure RegisterAcpMicrophoneDriver;
 
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Memory,
+  Runtime.Text,
   Runtime.Atomic,
   Memory.KernelHeap,
   Memory.DeviceMapping,
@@ -75,6 +84,8 @@ uses
   Io.NodeDma,
   Io.AudioOutput,
   Io.AudioInput,
+  Io.SubFunctionMatching,
+  Io.SubFunctions,
   Drivers.AcpPdmRules,
   Drivers.AcpPdmAcpi,
   Debug.Output,
@@ -101,6 +112,7 @@ type
   TAcpMicrophones = record
     Pci: PPciDevice;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     Ring: array[0..AcpRingPages - 1] of TDmaBuffer;
     Input: PAudioInput;
@@ -429,16 +441,17 @@ begin
   DebugEndMessage;
 end;
 
-function StartAcp(Pci: PPciDevice): Boolean;
+{ The controller: up, and its microphones looked for; Acp nil if it
+  could not be brought up. }
+function StartAcp(Pci: PPciDevice; out Acp: PAcpMicrophones): Boolean;
 var
-  Acp: PAcpMicrophones;
   Bar: TPciBar;
   Findings: TAcpAcpiFindings;
   PinConfig: LongWord;
   Verdict: TAcpMicrophoneVerdict;
-  Routines: TAudioInputRoutines;
 begin
   Result := False;
+  Acp := nil;
   if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort or (Bar.SizeInBytes < MinimumRegisterBytes) then
   begin
     Report('BAR 0 is missing or too small');
@@ -453,18 +466,23 @@ begin
   Acp^.Gain := UnityGain;
   GetPciFunctionDmaAttributes(Pci, Acp^.Dma);
   Acp^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
+  Acp^.RegistersBytes := Bar.SizeInBytes;
   if Acp^.Registers = nil then
   begin
     Report('its registers could not be mapped');
     FreeKernelMemory(Acp);
+    Acp := nil;
     Exit;
   end;
   { The pin configuration is read once powered on. }
   if not BringUp(Acp) then
   begin
+    UnmapDeviceMemory(Acp^.Registers, Acp^.RegistersBytes);
     FreeKernelMemory(Acp);
+    Acp := nil;
     Exit;
   end;
+  RegisterPowerHandler('ACP', PowerStageDevices, nil, @ResumeAcp, Acp);
   PinConfig := ReadRegister(Acp, AcpPinConfig);
   ReadAcpAcpiFindings(Pci, Findings);
   ReportFound(Acp, PinConfig, Findings);
@@ -472,11 +490,37 @@ begin
   if Verdict <> AcpMicrophonesPresent then
   begin
     Report(AcpMicrophoneVerdictText(Verdict));
-    FreeKernelMemory(Acp);
     Exit;
   end;
+  Result := True;
+end;
+
+{ --- The microphones' function (acp-pdm-dma) -------------------------------------------- }
+
+procedure FreeRing(Acp: PAcpMicrophones);
+var
+  Index: Integer;
+begin
+  for Index := 0 to AcpRingPages - 1 do
+    FreeDmaBuffer(Acp^.Ring[Index]);
+end;
+
+function StartPdmDma(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Acp: PAcpMicrophones;
+  Routines: TAudioInputRoutines;
+begin
+  Acp := PAcpMicrophones(SubFunctionInterface(Node));
+  if Acp = nil then
+  begin
+    SetNodeReason(Node, 'its controller (snd-pci-ps) is not running');
+    Exit(DeviceStartFailed);
+  end;
   if not AllocateRing(Acp) then
-    Exit;
+  begin
+    FreeRing(Acp);
+    Exit(DeviceStartFailed);
+  end;
   Routines.Start := @StartCapture;
   Routines.Stop := @StopCapture;
   Routines.Position := @CapturePosition;
@@ -485,20 +529,47 @@ begin
   if Acp^.Input = nil then
   begin
     Report('the sound framework took no more inputs');
-    Exit;
+    FreeRing(Acp);
+    Exit(DeviceStartFailed);
   end;
-  RegisterPowerHandler('ACP microphones', PowerStageDevices, nil, @ResumeAcp, Acp);
+  Node^.DriverContext := Acp;
   Report('PDM microphones, 2 channels at 48 kHz (32-bit, captured as 16-bit), polled');
+  Result := DeviceStartOk;
+end;
+
+{ The input waits with its readers (the next start takes it again); the
+  DMA stops. }
+function StopPdmDma(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Acp: PAcpMicrophones;
+begin
+  Acp := PAcpMicrophones(Node^.DriverContext);
+  if Acp^.Input <> nil then
+    DetachAudioInput(Acp^.Input);
+  Acp^.Input := nil;
+  StopCapture(Acp);
   Result := True;
 end;
+
+procedure RemovePdmDma(Node: PDeviceNode);
+begin
+  FreeRing(PAcpMicrophones(Node^.DriverContext));
+  Node^.DriverContext := nil;
+end;
+
+{ --- The controller (snd-pci-ps) -------------------------------------------------------- }
 
 var
   AcpMatches: array[0..1] of TDeviceMatch;
   AcpDescription: TDriverDescription;
+  PdmMatches: array[0..1] of TDeviceMatch;
+  PdmDescription: TDriverDescription;
 
 function StartAcpDevice(Node: PDeviceNode): TDeviceStartStatus;
 var
   Pci: PPciDevice;
+  Acp: PAcpMicrophones;
+  Identity: TSubFunctionIdentity;
 begin
   Pci := PciOfNode(Node);
   if Pci^.Revision <> AcpRevision63 then
@@ -507,17 +578,52 @@ begin
     SetNodeReason(Node, 'an ACP of another revision than 6.3');
     Exit(DeviceStartDeclined);
   end;
-  if StartAcp(Pci) then
-    Result := DeviceStartOk
-  else
-    Result := DeviceStartFailed;
+  if StartAcp(Pci, Acp) then
+  begin
+    ZeroMemory(@Identity, SizeOf(Identity));
+    CopyText(@Identity.Name[0], 'acp.pdm-dma', SizeOf(Identity.Name));
+    CreateSubFunctionNode(Node, 'pdm-dma', Identity, 'ACP digital microphones', Acp);
+  end;
+  if Acp = nil then
+  begin
+    SetNodeReason(Node, 'the coprocessor did not come up (the log says why)');
+    Exit(DeviceStartFailed);
+  end;
+  Node^.DriverContext := Acp;
+  Result := DeviceStartOk;
+end;
+
+{ Its microphones' driver stopped before (a child). }
+function StopAcpDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := True;
+end;
+
+procedure RemoveAcpDevice(Node: PDeviceNode);
+var
+  Acp: PAcpMicrophones;
+begin
+  Acp := PAcpMicrophones(Node^.DriverContext);
+  if Acp = nil then
+    Exit;
+  UnmapDeviceMemory(Acp^.Registers, Acp^.RegistersBytes);
+  FreeKernelMemory(Acp);
+  Node^.DriverContext := nil;
 end;
 
 procedure RegisterAcpMicrophoneDriver;
 begin
   AcpMatches[0] := PciDeviceMatch(AcpVendorAmd, AcpDeviceId, nil);
   AcpMatches[1] := EndOfMatches;
-  RegisterPciDriver(AcpDescription, 'acp-pdm', @AcpMatches[0], DeviceServiceIoSystem, @StartAcpDevice);
+  RegisterPciDriver(AcpDescription, 'snd-pci-ps', @AcpMatches[0], DeviceServiceIoSystem, @StartAcpDevice);
+  AcpDescription.StopDevice := @StopAcpDevice;
+  AcpDescription.RemoveDevice := @RemoveAcpDevice;
+  PdmMatches[0] := SubFunctionNameMatch(DeviceBusSubFunction, 'acp.pdm-dma', 0, nil);
+  PdmMatches[1] := EndOfMatches;
+  RegisterBusDriver(PdmDescription, DeviceBusSubFunction, 'acp-pdm-dma', @PdmMatches[0], DeviceServiceIoSystem,
+    @StartPdmDma);
+  PdmDescription.StopDevice := @StopPdmDma;
+  PdmDescription.RemoveDevice := @RemovePdmDma;
 end;
 
 end.
