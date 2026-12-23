@@ -63,6 +63,8 @@ type
     DualMode: Boolean;
     { Waits for the driver service to register the driver. }
     WaitForDriver: Boolean;
+    { Not 0: a program's raw access (PhaseProgram), no host started. }
+    ProgramProcessId: QWord;
   end;
 
 procedure InitializeUserModeDrivers;
@@ -97,6 +99,7 @@ uses
   Relay.Trace,
   Relay.Worker,
   Relay.UsbDevices,
+  Relay.UsbRaw,
   Debug.Output;
 
 const
@@ -110,6 +113,7 @@ begin
   InstallUserModeBindingQueries;
   StartRelayService;
   CreateRelayAdminDevice;
+  CreateUsbRawDevice;
 end;
 
 procedure NoDescription(Context: Pointer; var Description: TAbiGrantDescription);
@@ -234,7 +238,10 @@ begin
   InitializeRequestQueue(Relay^.Replay);
   InitializeRequestQueue(Relay^.Held);
   InitializeTrace(Relay^.Trace);
-  if Setup.WaitForDriver then
+  Relay^.ProgramProcessId := Setup.ProgramProcessId;
+  if Setup.ProgramProcessId <> 0 then
+    Relay^.Phase := PhaseProgram
+  else if Setup.WaitForDriver then
     Relay^.Phase := PhaseWaitingForDriver
   else
     Relay^.Phase := PhaseIdle;
@@ -313,8 +320,16 @@ begin
   end
   else
     DebugWrite(Setup.Identifier);
-  DebugWrite(' is driven from user mode by ');
-  DebugWrite(Setup.DriverName);
+  if Setup.ProgramProcessId <> 0 then
+  begin
+    DebugWrite(' is opened by process ');
+    DebugWriteDecimal(Setup.ProgramProcessId);
+  end
+  else
+  begin
+    DebugWrite(' is driven from user mode by ');
+    DebugWrite(Setup.DriverName);
+  end;
   if Result^.CheckFlags <> 0 then
     DebugWrite(' (checked)');
   if Result^.Rules[0] <> #0 then
