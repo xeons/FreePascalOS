@@ -212,30 +212,46 @@ begin
   Result := nil;
 end;
 
+{ The kernel's identifiers of Node, those it has not already. }
 procedure AddRecordIdentifiers(Node: TDeviceNode; constref Identifiers: TAbiDeviceIdentifiers);
 var
   Index: Integer;
+  Text: string;
 begin
   for Index := 0 to Integer(Identifiers.Count) - 1 do
     if Index <= High(Identifiers.Identifiers) then
-      Node.Identifiers.Add(FieldText(Identifiers.Identifiers[Index].Text));
+    begin
+      Text := FieldText(Identifiers.Identifiers[Index].Text);
+      if Node.Identifiers.IndexOf(Text) < 0 then
+        Node.Identifiers.Add(Text);
+    end;
   if (Identifiers.VendorId <> 0) or (Identifiers.DeviceId <> 0) then
-    Node.Identifiers.Add(LowerCase(Format('%.4x:%.4x', [Identifiers.VendorId, Identifiers.DeviceId])));
+  begin
+    Text := LowerCase(Format('%.4x:%.4x', [Identifiers.VendorId, Identifiers.DeviceId]));
+    if Node.Identifiers.IndexOf(Text) < 0 then
+      Node.Identifiers.Add(Text);
+  end;
 end;
 
+{ The kernel's properties of Node, those it has not already. }
 procedure AddRecordProperties(Node: TDeviceNode; constref Properties: TAbiDeviceProperties);
 var
   Index: Integer;
+  Name: string;
 begin
   for Index := 0 to Integer(Properties.Count) - 1 do
     if Index <= High(Properties.Properties) then
-      with Properties.Properties[Index] do
-        if Kind = DevicePropertyText then
-          Node.AddProperty(FieldText(Name), FieldText(Text))
-        else if Kind = DevicePropertyNode then
-          Node.AddProperty(FieldText(Name), 'node ' + IntToStr(Value))
-        else
-          Node.AddProperty(FieldText(Name), IntToStr(Value));
+    begin
+      Name := FieldText(Properties.Properties[Index].Name);
+      if Node.PropertyValue(Name) <> '' then
+        Continue;
+      if Properties.Properties[Index].Kind = DevicePropertyText then
+        Node.AddProperty(Name, FieldText(Properties.Properties[Index].Text))
+      else if Properties.Properties[Index].Kind = DevicePropertyNode then
+        Node.AddProperty(Name, 'node ' + IntToStr(Properties.Properties[Index].Value))
+      else
+        Node.AddProperty(Name, IntToStr(Properties.Properties[Index].Value));
+    end;
 end;
 
 function DmaDomainText(Domain: LongWord): string;
@@ -419,6 +435,8 @@ procedure ApplyRecords(Tree: TDeviceTree; Reader: TDeviceManagerReader; Node: TD
   constref Summary: TAbiDeviceNodeSummary; OwnNode: Boolean);
 var
   Identity: TAbiDeviceIdentity;
+  Identifiers: TAbiDeviceIdentifiers;
+  Properties: TAbiDeviceProperties;
   Binding: TAbiDeviceBinding;
   Resources: TAbiDeviceResources;
   History: TAbiDeviceHistory;
@@ -442,6 +460,15 @@ begin
   end
   else
     Node.StatusCode := DeviceStatusCodeText(Summary.StatusCode);
+  { A node of the hardware data's gets the kernel's identifiers and
+    properties too (its own node has them already, MakeNode). }
+  if not OwnNode then
+  begin
+    if Describe(Reader, Summary.Id, DevicePartIdentifiers, Identifiers, SizeOf(Identifiers)) then
+      AddRecordIdentifiers(Node, Identifiers);
+    if Describe(Reader, Summary.Id, DevicePartProperties, Properties, SizeOf(Properties)) then
+      AddRecordProperties(Node, Properties);
+  end;
   if Describe(Reader, Summary.Id, DevicePartBinding, Binding, SizeOf(Binding)) then
     SetBinding(Node, Binding);
   if Describe(Reader, Summary.Id, DevicePartHistory, History, SizeOf(History)) then
