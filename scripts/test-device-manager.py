@@ -174,7 +174,9 @@ def test_command(session):
     check('the host bridge is the PCI core\'s', len(host) == 1 and host[0]['status'] == 'started' and
           host[0]['driverImplied'], repr(host))
     xhci = [device for device in pci if device['driver'] == 'xhci']
-    tablet = with_identifier(tree, 'usb:v0627p0001')
+    # The device, not its interface (whose identifiers include the
+    # device's, as Linux's interface modalias does).
+    tablet = [device for device in with_identifier(tree, 'usb:v0627p0001') if ':' not in device['id']]
     check('the USB tablet is there', len(tablet) == 1, repr([d['id'] for d in tree['devices'] if d['bus'] == 'usb']))
     if tablet and xhci:
         hub = [device for device in tree['devices'] if device['id'] == tablet[0]['parent']]
