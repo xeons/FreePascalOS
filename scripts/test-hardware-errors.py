@@ -17,20 +17,20 @@
 
 """
 Hardware error records in QEMU (docs/architecture/hardware-errors.md).
-Boots q35 (one Intel processor, TCG) with an e1000e behind a PCI Express
-root port and QEMU's error record store (acpi-erst, backed by a file),
-and checks:
+Boots q35 (one Intel processor, TCG) with a virtio network adapter
+behind a PCI Express root port and QEMU's error record store (acpi-erst,
+backed by a file), and checks:
 
 - the log: machine checks set up (Intel, 10 banks, software recovery),
   AER on the root ports (the host bridge's _OSC granted it), the error
   record store in use;
-- AER: a correctable error (bad TLP) injected at the e1000e with the
+- AER: a correctable error (bad TLP) injected at the adapter with the
   monitor's pcie_aer_inject_error becomes a corrected PCIe record of
   that function; an uncorrectable non-fatal one (unsupported request)
   a recoverable record with its recovery;
 - machine checks: a corrected error put in bank 2 with the monitor's
   mce is found by the poll (mce.interval=2); an action required data
-  load error while a program runs (yes) ends that program and leaves a
+  load error while a program runs (a shell loop) ends that program and leaves a
   recoverable record that says so; hwreport --errors lists them;
 - a fatal machine check (processor context corrupt) panics, writing the
   record, which the error record store keeps: after system_reset the
@@ -47,6 +47,10 @@ import socket
 import subprocess
 import sys
 import time
+
+# The adapter is virtio-net with aer=on: QEMU's e1000e keeps its Device
+# Control error reporting bits read-only zero (no pcie_cap_deverr_init),
+# so it never sends an error message.
 
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(esp_directory)
@@ -85,7 +89,7 @@ qemu = subprocess.Popen([
     ',size=0x10000,share=on',
     '-device', 'acpi-erst,memdev=erstnvram',
     '-device', 'pcie-root-port,id=errport,chassis=2,slot=2',
-    '-netdev', 'user,id=net0', '-device', 'e1000e,netdev=net0,bus=errport,id=errnic',
+    '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0,bus=errport,id=errnic,aer=on',
     '-serial', 'pipe:' + os.path.join(work, 'serial'),
     '-monitor', 'unix:' + monitor_path + ',server,nowait',
     '-display', 'none'],
@@ -138,7 +142,7 @@ def run(command, marker, seconds=30):
     type_line(command + '; echo ' + marker + '-$?')
     wait_for(marker + '-', seconds, start)
     collect(0.3)
-    text = received[start:].decode('utf-8', 'replace')
+    text = plain(received[start:])
     found = re.search(re.escape(marker) + r'-(\d+)', text[len(command):])
     return text, found is not None and found.group(1) == '0'
 
@@ -155,36 +159,47 @@ def monitor(command):
         connection.sendall(command.encode() + b'\n')
         time.sleep(1)
         try:
-            return connection.recv(65536).decode('utf-8', 'replace')
+            reply = connection.recv(65536).decode('utf-8', 'replace')
         except socket.timeout:
-            return ''
+            reply = ''
+        # What the monitor said, for the log of a failed run.
+        reply = re.sub(r'\x1b\[[0-9;]*[A-Za-z]|\(qemu\) ?', '', reply)
+        # The monitor echoes the command as it is typed: keep what follows.
+        reply = reply.split(command)[-1].strip()
+        print('monitor: ' + command + (' -> ' + reply.replace('\n', ' | ') if reply else ''))
+        return reply
+
+
+def plain(data):
+    # The log's tags are colored: drop the escape sequences.
+    return re.sub(r'\x1b\[[0-9;]*m', '', data.decode('utf-8', 'replace'))
 
 
 def log_since(start):
-    return received[start:].decode('utf-8', 'replace')
+    return plain(received[start:])
 
 
 checks = []
 shell = serial_in is not None and wait_for('fpos:/$ ', 150)
 checks.append(('the shell runs', shell))
-log = received.decode('utf-8', 'replace')
+log = plain(received)
 checks.append(('machine checks set up: Intel, 10 banks, software recovery',
                re.search(r'\[hardware\] machine checks: Intel, 10 banks[^\n]*software recovery', log) is not None))
-checks.append(('the host bridge''s _OSC granted AER', re.search(r'_OSC granted:[^\n]* AER', log) is not None))
+checks.append(("the host bridge's _OSC granted AER", re.search(r'_OSC granted:[^\n]* AER', log) is not None))
 checks.append(('the root port reports errors (AER)',
-               re.search(r'\[pci\] [0-9a-f:.]+ error reporting \(AER\)', log) is not None))
+               re.search(r'\[pci\] [0-9a-fA-F:.]+ error reporting \(AER\)', log) is not None))
 checks.append(('the error record store is used', '[hardware] error record store: 0 records read' in log))
 
 if shell:
     # AER: correctable, then uncorrectable non-fatal.
     start = len(received)
-    reply = monitor('pcie_aer_inject_error -c errnic 0x40')
+    monitor('pcie_aer_inject_error -c errnic 0x40')
     seen = wait_for('PCIe correctable error', 15, start)
     checks.append(('an injected correctable AER error is logged', seen))
     text = log_since(start)
-    checks.append(('as the e1000e''s corrected record with bad TLP',
-                   re.search(r'corrected[^\n]*PCIe correctable error, 8086:10D3', text) is not None or
-                   ('bad TLP' in text and 'corrected' in text)))
+    checks.append(("as the adapter's corrected record, attributed to its device node",
+                   re.search(r'corrected PCI Express error #\d+ at 0000:01:00\.0 \(device #\d+\): '
+                             r'PCIe correctable error, 1AF4:', text) is not None))
     start = len(received)
     monitor('pcie_aer_inject_error errnic 0x100000')
     seen = wait_for('PCIe uncorrectable error (non-fatal)', 15, start)
@@ -195,15 +210,19 @@ if shell:
 
     # A corrected machine check, found by the poll.
     start = len(received)
-    monitor('mce 0 2 0x9000000000000000 0 0 0')
+    monitor('mce 0 2 0x9c0000000000009f 0 0x7654321000 0x8c')
     checks.append(('a corrected machine check in bank 2 is found by the poll',
                    wait_for('bank 2', 20, start) and 'corrected' in log_since(start)))
 
     # An action required data load while a program runs: it ends.
-    text, ok = run('yes > /dev/null &', 'YES')
+    # A shell loop runs in user mode nearly all the time, where the
+    # machine check must land (in the kernel it would panic, rightly).
+    start = len(received)
+    type_line('sh -c "while :; do :; done" &')
+    wait_for('fpos:/$ ', 10, start)
     time.sleep(2)
     start = len(received)
-    monitor('mce 0 1 0xbd80000000000134 0x2 0x123456000 0x8c')
+    monitor('mce 0 1 0xbd80000000000134 0x6 0x123456000 0x8c')
     ended = wait_for('ended', 20, start)
     text = log_since(start)
     checks.append(('an action required error in a program is recorded as recoverable',
@@ -213,26 +232,27 @@ if shell:
     text, ok = run('hwreport --errors', 'ERRORS', 60)
     checks.append(('hwreport --errors lists the PCIe and machine check records',
                    ok and 'PCIe AER' in text and 'machine check' in text))
+    checks.append(("with the corrected record's decoded status (bad TLP)", 'bad TLP' in text))
     checks.append(('with the summary (AER ports, ERST in use)',
                    'ERST (in use)' in text and re.search(r'PCIe error reporting: [1-9]', text) is not None))
 
     # A fatal machine check: panic, the record kept in the ERST.
     start = len(received)
-    monitor('mce 0 3 0xb200000000000150 0x1 0 0')
+    monitor('mce 0 3 0xb200000000000150 0x5 0 0')
     panicked = wait_for('fatal hardware error', 30, start)
     checks.append(('a processor context corrupt machine check panics', panicked))
     checks.append(('and the record is kept in the error record store',
-                   wait_for('kept in the firmware''s error record store', 10, start)))
+                   wait_for("kept in the firmware's error record store", 10, start)))
     start = len(received)
     monitor('system_reset')
     shell2 = wait_for('fpos:/$ ', 180, start)
     checks.append(('the machine boots again', shell2))
     text = log_since(start)
     checks.append(('the store gives the record back at start',
-                   re.search(r'error record store: 1 records read, 1 of the kernel''s cleared', text) is not None))
+                   re.search(r"error record store: 1 records read, 1 of the kernel's cleared", text) is not None))
     if shell2:
         text, ok = run('hwreport --errors', 'ERRORS2', 60)
-        checks.append(('hwreport --errors shows it as the previous boot''s',
+        checks.append(("hwreport --errors shows it as the previous boot's",
                        ok and 'previous boot' in text and 'error record store (ERST)' in text and 'fatal' in text))
 
 qemu.terminate()

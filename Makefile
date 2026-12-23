@@ -1132,6 +1132,14 @@ interrupt-remapping-test: esp $(SYSTEM_DISK)
 device-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-device-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# Hardware error records in QEMU: AER errors injected at a device behind
+# a PCI Express root port, machine checks from the monitor (corrected,
+# action required in a program, fatal), the fatal record kept in the
+# error record store (acpi-erst) and read back after the reset
+# (docs/architecture/hardware-errors.md).
+hardware-errors-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-hardware-errors.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # USB devices and interfaces as device nodes in QEMU: the [devices]
 # list's USB part, the tree below the xHCI function, a keyboard
 # interface's candidates (gamepad declined, hid by its class rule),

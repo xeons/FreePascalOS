@@ -243,6 +243,9 @@ generic" with a HEST present).
   them. `pcie_ports=native` and `pcie_ports=compat` as in Linux.
   Power management events are not asked for (the kernel has no PME
   service yet).
+- **Every bridge**, whoever drives AER (Linux's `pci_configure_serr`):
+  SERR# enable in Bridge Control, without which a bridge forwards no
+  ERR_ message from below.
 - **Every function** of a native segment (Linux's `pci_aer_init`): AER
   status cleared, advisory non-fatal errors unmasked where it reports
   errors by role, Device Control's correctable, non-fatal, fatal and
@@ -252,7 +255,8 @@ generic" with a HEST present).
   `Io.PciHotplug` yet).
 - **Root ports and event collectors** (`aer_enable_rootport`): system
   errors on error messages off in Root Control, the root status
-  cleared, the interrupt connected (MSI-X or MSI, else the INTx line;
+  cleared, the interrupt connected (MSI-X - a port's table is in its
+  type 1 header's BAR 0 - or MSI, else the INTx line;
   with neither, polled each second), Root Error Command on for all
   three kinds. **DPC** on root and downstream ports where native:
   status cleared, triggered by ERR_FATAL with its interrupt (Linux's
@@ -369,7 +373,7 @@ What to look for in the boot log (`[hardware]`, `[pci]` lines):
   status block with memory and PCIe sections, the kernel's CPER record
   read back, HEST/BERT/ERST parsing, AER and DPC words.
 - `make hardware-errors-qemu-test` (`scripts/test-hardware-errors.py`):
-  q35 with an e1000e behind a root port and `acpi-erst`; AER errors
+  q35 with a virtio network adapter (`aer=on`: QEMU's e1000e cannot send error messages, its Device Control reporting bits being read-only zero) behind a root port and `acpi-erst`; AER errors
   injected with `pcie_aer_inject_error` (correctable and non-fatal),
   machine checks with the monitor's `mce` (a corrected one found by
   the poll, an action required data load ending a running program, a
