@@ -42,6 +42,8 @@ void exit();
 void *open(const char *file, int flags, void *return_address);
 void *resolve(void *handle, const char *name, void *return_address);
 int reverse(const void *address, __dlapi_symbol *info);
+// dlinfo's link_map: none (the kernel's loader keeps no link maps).
+void *link_map(void *handle);
 int iterate_phdr(int (*callback)(struct dl_phdr_info *, size_t, void *), void *data);
 int find_object(void *address, struct dl_find_object *result);
 Tcb *allocate_tcb();
