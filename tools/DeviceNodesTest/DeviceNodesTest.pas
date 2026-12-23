@@ -50,7 +50,8 @@ uses
   Io.AcpiMatching,
   Io.DeviceStartPlanning,
   DeviceTreeNodeChecks,
-  LedgerTableChecks;
+  LedgerTableChecks,
+  StopAndSleepChecks;
 
 var
   Failures: Integer = 0;
@@ -826,6 +827,8 @@ begin
   TestAcpiDependencies;
   TestWeakSuppliers;
   TestLedgerTable(@Check);
+  TestDeviceQueues(@Check);
+  TestSleepOrder(@Check);
   TestCompatibleMatching(@Check);
   TestVirtLinks(@Check, TreeArgument(1), IsVerbose);
   TestPi5Links(@Check, TreeArgument(2), IsVerbose);

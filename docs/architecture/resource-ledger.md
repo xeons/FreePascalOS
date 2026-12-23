@@ -11,8 +11,14 @@ records against are [device-nodes.md](device-nodes.md). This note
 describes what phase 2 built: everything a driver takes from the
 kernel is recorded against the device node it took it for, the
 device manager checks what is left once a node is removed, and a
-checking mode makes the stricter checks. Nothing is reclaimed yet:
-freeing what a removed driver left needs its stop path (phase 3).
+checking mode makes the stricter checks. Phase 3's stop path
+([stop-and-start.md](stop-and-start.md)) checks a node at once after
+its driver's `RemoveDevice` (`CheckRemovedOwner` returns the count and
+names the occasion: "nothing left after its driver's removal") and
+reclaims what the kernel safely can (`Io.LedgerReclaim`: heap blocks,
+firmware files, device memory mappings, interrupt vectors; DMA buffers
+and threads are only reported). A driver starting on the node again
+clears its removed mark (`ClearLedgerOwnerRemoved`).
 
 ### Owners
 

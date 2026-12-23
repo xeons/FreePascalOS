@@ -95,6 +95,12 @@ type
   memory is short. }
 function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer;
   Dma: PDmaAttributes = nil): PAudioInput;
+{ The input's driver stops (docs/architecture/stop-and-start.md): its
+  capture stops and its ring goes, but the input and /dev/audioinN stay
+  with their readers (whose reads wait). The next driver to register an
+  input from the same device node (ledger owner) takes it again, and
+  capture starts again if anyone still reads. }
+procedure DetachAudioInput(Input: PAudioInput);
 { Creates the monitor input of output Number (/dev/audiomonitorN). }
 function RegisterAudioMonitor(Number: Integer): PAudioInput;
 { Creates /dev/audiomonitor, which the mixer feeds what the default
@@ -126,6 +132,7 @@ uses
   Kernel.Scheduler,
   Kernel.Events,
   Kernel.Mutex,
+  Kernel.LedgerOwners,
   Io.AudioOutput;
 
 const
@@ -145,6 +152,11 @@ type
     { Periods handed to the streams since capturing started. }
     Consumed: QWord;
     Gain: LongWord;
+    { The node whose driver registered it, and whether that driver
+      stopped (DetachAudioInput) and how its ring was taken. }
+    Owner: TLedgerOwner;
+    Detached: Boolean;
+    RingIsDma: Boolean;
   end;
 
 var
@@ -200,7 +212,7 @@ var
 begin
   State := StateOf(Input);
   AcquireMutex(State^.StreamsLock);
-  if State^.IsCapturing then
+  if State^.IsCapturing and not State^.Detached then
   begin
     Filling := (Input^.Routines.Position(Input^.Context) div AudioPeriodBytes) mod AudioPeriodCount;
     while (State^.Consumed mod AudioPeriodCount) <> Filling do
@@ -241,7 +253,7 @@ begin
   begin
     State := StateOf(Inputs[Index]);
     AcquireMutex(State^.StreamsLock);
-    if State^.IsCapturing then
+    if State^.IsCapturing and not State^.Detached then
       Inputs[Index]^.Routines.Stop(Inputs[Index]^.Context);
     ReleaseMutex(State^.StreamsLock);
   end;
@@ -255,7 +267,7 @@ begin
   for Index := 0 to InputCount - 1 do
   begin
     State := StateOf(Inputs[Index]);
-    if State^.IsMonitor then
+    if State^.IsMonitor or State^.Detached then
       Continue;
     AcquireMutex(State^.StreamsLock);
     if Assigned(Inputs[Index]^.Routines.SetGain) then
@@ -307,7 +319,8 @@ begin
   begin
     State^.Consumed := 0;
     State^.IsCapturing := True;
-    Input^.Routines.Start(Input^.Context);
+    if not State^.Detached then
+      Input^.Routines.Start(Input^.Context);
   end;
   ReleaseMutex(State^.StreamsLock);
   Request.OpenFile^.Context := Stream;
@@ -340,7 +353,8 @@ begin
   if (State^.StreamCount = 0) and State^.IsCapturing then
   begin
     State^.IsCapturing := False;
-    Input^.Routines.Stop(Input^.Context);
+    if not State^.Detached then
+      Input^.Routines.Stop(Input^.Context);
   end;
   ReleaseMutex(State^.StreamsLock);
   DestroyCaptureStream(Stream);
@@ -402,7 +416,7 @@ begin
       else
       begin
         State^.Gain := LongWord(Argument);
-        if Assigned(Input^.Routines.SetGain) then
+        if Assigned(Input^.Routines.SetGain) and not State^.Detached then
           Input^.Routines.SetGain(Input^.Context, State^.Gain);
       end;
     ControlAudioGetQueued:
@@ -435,6 +449,7 @@ const
 var
   Dispatch: TDispatchTable;
   State: PInputState;
+  PreviousOwner: TLedgerOwner;
 begin
   Result := nil;
   if InputCount = MaximumInputs then
@@ -449,20 +464,86 @@ begin
     InputDriver := CreateDriver('audioin', Dispatch);
     InitializeEvent(CaptureWake, EventKindSynchronization, False);
   end;
+  { The records and the device file are the system's (they stay across
+    a driver's stop); the ring is the driver's node's. }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   State := PInputState(AllocateZeroedKernelMemory(SizeOf(TInputState)));
   Result := PAudioInput(AllocateZeroedKernelMemory(SizeOf(TAudioInput)));
   if (State = nil) or (Result = nil) then
+  begin
+    LeaveLedgerOwner(PreviousOwner);
     Exit(nil);
+  end;
   InitializeMutex(State^.StreamsLock);
   State^.IsMonitor := IsMonitor;
   State^.Gain := DefaultGain;
   Result^.State := State;
   Result^.Device := CreateDevice(InputDriver, Name, DeviceKindCharacter, EveryoneReadWrite, 0);
+  LeaveLedgerOwner(PreviousOwner);
   if Result^.Device = nil then
     Exit(nil);
+  State^.Owner := CurrentLedgerOwner;
   Result^.Device^.Extension := Result;
   Inputs[InputCount] := Result;
   Inc(InputCount);
+end;
+
+procedure DoNothing(Context: Pointer);
+begin
+end;
+
+function NoPosition(Context: Pointer): LongWord;
+begin
+  Result := 0;
+end;
+
+procedure DetachAudioInput(Input: PAudioInput);
+var
+  State: PInputState;
+  Index: Integer;
+begin
+  if Input = nil then
+    Exit;
+  State := StateOf(Input);
+  AcquireMutex(State^.StreamsLock);
+  if State^.Detached then
+  begin
+    ReleaseMutex(State^.StreamsLock);
+    Exit;
+  end;
+  if State^.IsCapturing then
+    Input^.Routines.Stop(Input^.Context);
+  State^.Detached := True;
+  Input^.Routines.Start := @DoNothing;
+  Input^.Routines.Stop := @DoNothing;
+  Input^.Routines.Position := @NoPosition;
+  Input^.Routines.SetGain := nil;
+  Input^.Context := nil;
+  for Index := 0 to AudioPeriodCount - 1 do
+  begin
+    if Input^.Periods[Index] <> nil then
+      FreeAudioPeriod(State^.RingIsDma, Input^.Periods[Index], Input^.PeriodsPhysical[Index],
+        Input^.PeriodsDeviceAddress[Index]);
+    Input^.Periods[Index] := nil;
+    Input^.PeriodsPhysical[Index] := 0;
+    Input^.PeriodsDeviceAddress[Index] := 0;
+  end;
+  ReleaseMutex(State^.StreamsLock);
+end;
+
+{ An input a driver of the current owner's node had before it stopped. }
+function DetachedInputOfCurrentOwner: PAudioInput;
+var
+  Index: Integer;
+  Owner: TLedgerOwner;
+begin
+  Result := nil;
+  Owner := CurrentLedgerOwner;
+  if Owner = LedgerOwnerKernel then
+    Exit;
+  for Index := 0 to InputCount - 1 do
+    if StateOf(Inputs[Index])^.Detached and (StateOf(Inputs[Index])^.Owner = Owner) then
+      Exit(Inputs[Index]);
 end;
 
 function RegisterAudioInput(const Routines: TAudioInputRoutines; Context: Pointer;
@@ -473,15 +554,44 @@ var
   Pages: array[0..AudioPeriodCount - 1] of PByte;
   Physical: array[0..AudioPeriodCount - 1] of QWord;
   DeviceAddresses: array[0..AudioPeriodCount - 1] of QWord;
+  State: PInputState;
+  PreviousOwner: TLedgerOwner;
 begin
   Result := nil;
   for Index := 0 to AudioPeriodCount - 1 do
     if not AllocateAudioPeriod(Dma, Pages[Index], Physical[Index], DeviceAddresses[Index]) then
       Exit;
+  Result := DetachedInputOfCurrentOwner;
+  if Result <> nil then
+  begin
+    { Back with its driver: the new ring, and capture again if read. }
+    State := StateOf(Result);
+    AcquireMutex(State^.StreamsLock);
+    for Index := 0 to AudioPeriodCount - 1 do
+    begin
+      Result^.PeriodsPhysical[Index] := Physical[Index];
+      Result^.PeriodsDeviceAddress[Index] := DeviceAddresses[Index];
+      Result^.Periods[Index] := Pages[Index];
+    end;
+    State^.RingIsDma := Dma <> nil;
+    Result^.Routines := Routines;
+    Result^.Context := Context;
+    State^.Detached := False;
+    if Assigned(Routines.SetGain) then
+      Routines.SetGain(Context, State^.Gain);
+    if State^.IsCapturing then
+    begin
+      State^.Consumed := 0;
+      Routines.Start(Context);
+    end;
+    ReleaseMutex(State^.StreamsLock);
+    Exit;
+  end;
   NumberedName(@Name[0], SizeOf(Name), 'audioin', HardwareInputCount);
   Result := CreateInput(@Name[0], False);
   if Result = nil then
     Exit;
+  StateOf(Result)^.RingIsDma := Dma <> nil;
   for Index := 0 to AudioPeriodCount - 1 do
   begin
     Result^.PeriodsPhysical[Index] := Physical[Index];
@@ -493,7 +603,12 @@ begin
   if Assigned(Routines.SetGain) then
     Routines.SetGain(Context, DefaultGain);
   if HardwareInputCount = 0 then
+  begin
+    { The system's (a driver's stop does not take it away). }
+    PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
     RegisterPowerHandler('audio inputs', PowerStageServices, @SuspendInputs, @ResumeInputs, nil);
+    LeaveLedgerOwner(PreviousOwner);
+  end;
   Inc(HardwareInputCount);
 end;
 

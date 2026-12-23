@@ -558,6 +558,8 @@ begin
   StorageMatches[0] := UsbInterfaceClassMatch(UsbClassMassStorage, SubclassScsi, ProtocolBulkOnly, nil);
   StorageMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(StorageDriver, 'usb-storage', @StorageMatches[0], @ProbeUsbStorage);
+  StorageDriver.StopRefusal := 'its driver cannot stop yet: the USB host has no way to close one interface''s ' +
+    'endpoints short of the device going (the USB group of phase 3)';
 end;
 
 end.

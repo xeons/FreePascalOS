@@ -1,0 +1,276 @@
+# Stop and start (kernel)
+
+<!-- summary: migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted and which refuse, the tests, what phase 3 found -->
+
+Part of the architecture notes; the index of every section is in
+[docs/Architecture.md](../Architecture.md).
+
+The design is [driver-framework.md](driver-framework.md) ("Hot swap",
+"Request queues", "System sleep phases", "Checking mode", and phase 3
+of "Migration plan"); the nodes are [device-nodes.md](device-nodes.md)
+and the ledger that checks a removal is
+[resource-ledger.md](resource-ledger.md). This note describes what
+phase 3 built so far: the contract a driver implements to be stopped
+and started again while the system runs, the engine that does it
+(`Io.DeviceStopping`), the queues and class holds that keep clients
+waiting across it, the device actions of `/dev/devices` and the
+`devices` command, system sleep in device order, and the drivers that
+are converted. The phase is **partial**: the drivers listed under
+"Converted" stop and start; every other driver refuses with a reason.
+
+### The driver contract
+
+A driver description (`TDriverDescription`, `Io.DeviceNodes`) gains:
+
+- `StopDevice(Node, Reason): Boolean`: quiesce. No new requests reach
+  the hardware, what is in flight finishes or is cancelled, interrupts
+  are off and disconnected (`DisconnectPciInterrupt`,
+  `DisconnectPciMessageInterrupt`, `DisconnectPciLineInterrupt`;
+  message vectors are parked for the device's next driver, since there
+  are only 16), DMA stopped, timers and deferred calls cancelled,
+  threads ended. False if it could not.
+- `RemoveDevice(Node)`: free everything the driver took for the node,
+  so the resource ledger finds nothing of the node's afterwards: DMA
+  buffers, device memory mappings, heap blocks, device objects it does
+  not hand to a class (it drops its references).
+- `StopRefusal`: why a driver without `StopDevice` cannot stop (nil:
+  the generic "its driver cannot stop yet"). A node whose driver cannot
+  stop refuses every action that would stop it.
+- `DriverFlagRemovesChildren`: a bus driver that takes its children
+  away itself on stop, as if unplugged (meant for xHCI; no converted
+  driver uses it yet).
+- `DriverFlagRestartsInPlace`: a driver whose start after a stop
+  finds the state it left (none yet).
+
+A node gains the states `Stopping`, `Stopped` and `Unbound` (ABI 4:
+`DeviceStateStopping` 10, `DeviceStateStopped` 11,
+`DeviceStateUnbound` 12), a `StartSequence` (the order drivers
+started in, for sleep and stop order), `StopReason` and `StopCount`,
+and `ChosenDriver` (the driver a rebind named). The device manager
+assigns `StartSequence` and clears the ledger's removed mark when a
+driver starts a node again (`RunDriverStart`).
+
+**Deadlines.** `StopDevice` and `RemoveDevice` run through
+`Io.DriverCalls.CallDriverWithDeadline`: on a worker thread as the
+node's ledger owner, waited for at most 10 s (a quarter of that for a
+driver in checking mode). A routine that misses it is abandoned (its
+worker never runs another call), the node is failed with
+`DeviceStatusStopTimedOut` and keeps what it holds: nothing is freed
+under a driver that may still run. The watchdog hook
+(`SetDriverCallWatchdog`) hears of every abandoned call; recovery
+(phase 9) builds on it.
+
+### Device queues
+
+`Io.DeviceQueues` is the framework's request queue; its decisions are
+in `Io.DeviceQueueRules` (host tested). A queue has a mode:
+
+- **sequential:** the driver gets the next request when it completes
+  the one before (virtio-blk, NVMe);
+- **parallel:** up to a limit in the driver at once (a disk's command
+  slots), the rest wait in order;
+- **manual:** requests wait until the driver takes them.
+
+and a state, which is how it fences a driver during a stop:
+
+- **running:** requests reach the driver as the mode says;
+- **holding:** none reach it; new ones wait (a restart or a rebind:
+  they go on with the driver started again);
+- **failing:** none reach it; new ones and those waiting fail with
+  `ErrorNoDevice` (an unbind, a removal).
+
+Draining (`DrainDeviceQueue`) waits for the requests already in the
+driver to come back. The driver's start routine returns
+`StatusPending` and later calls `CompleteDeviceRequest`, which
+dispatches the next. Cancellation and power-managed queues
+(driver-framework.md) are not built yet.
+
+### Class holds
+
+A stop must not break the clients of the node's class devices.
+`Io.DeviceClassHolds` lets each class register a hold: hold or fail
+the class devices of a node, settle them once the node is started
+again (or not), and describe their users for the impact.
+
+- **Disks** (`Io.BlockDeviceHolds`, `Io.BlockDevice`): each disk has a
+  gate (a device queue) that every transfer, flush and discard passes
+  through. A stop holds or fails the gate and drains it. The disk
+  (its name, partitions, mounted volumes, open files) is parked under
+  its owner node; when a driver of the same node registers a disk
+  again (`CreateBlockDevice`, `GenerateDiskName`,
+  `RegisterBlockDevice`), it gets the parked one back with the new
+  driver's device object below it, and the partitions are not scanned
+  again (`Io.DiskArrival`). Users: volumes (the system volume above
+  all) and open `/dev` disks.
+- **Network adapters** (`Io.NetworkAdapters`): an adapter is detached
+  (frames to send are dropped and counted, the link reported down) and
+  reattached when a driver of the same node registers an adapter
+  again; the interface (`eth0`), its addresses and sockets stay.
+  The interface and adapter records are the kernel's, not the node's.
+- **Audio** (`Io.AudioOutput`, `Io.AudioInput`): an output is
+  unregistered (its streams move to the default output) and the next
+  output takes its place and number; an input is detached
+  (`DetachAudioInput`: capture stops, its ring is freed, readers wait)
+  and taken again by the next driver of the same node.
+- Input devices have no hold yet (no input driver is converted).
+
+### Device actions
+
+`/dev/devices` control code `ControlDevicesAction` (808, root only:
+`ErrorNotPermitted` otherwise) takes a `TAbiDeviceAction`: the
+action (unbind, bind, rebind with a driver's name, restart, cycle),
+flags (`DeviceActionDryRun`, `DeviceActionForce`) and the node. It
+answers the impact first (none, notice, warning, forced only,
+refused), the affected nodes (target, children, consumers), the users
+of their class devices, the reason when refused, and after doing it
+the leaks the ledger found.
+
+`Io.DeviceStopping.RunDeviceAction` builds the plan: the node, the
+nodes below it and the consumers of each through non-weak links, as
+far as they go. Each started node must be able to stop, or the action
+is refused with that driver's reason. A plan that would hold or fail
+the system volume is done only with force. The dependents stop first
+(latest started first), then the node. A stop is:
+
+1. the class devices held (restart, rebind) or failed (unbind), and
+   drained;
+2. `StopDevice` with its deadline;
+3. **fenced:** bus mastering off at the PCI function, and when the
+   IOMMU translates the device its group is put in the blocking
+   domain (`FenceDmaDevice`) until a driver starts it again;
+4. the node `Stopped` (event `DeviceEventDriverStopped`);
+5. `RemoveDevice` with its deadline, the power handlers registered as
+   the node dropped (`UnregisterPowerHandlersOf`), the node marked
+   removed in the ledger and checked at once
+   (`CheckRemovedOwner(Owner, 'its driver''s removal')`, logging
+   "nothing left after its driver's removal" or what is left), and
+   what is left reclaimed where the kernel can
+   (`Io.LedgerReclaim`: heap blocks, firmware files, device memory
+   mappings, interrupt vectors; logged as a leak).
+
+Then a restart or rebind starts the nodes again (rebind with the named
+driver at rank `DeviceRankUserChoice`) and settles the class holds; an
+unbind leaves the node `Unbound` (`DeviceStatusUnboundByAdministrator`)
+until `bind`. A cycle is a restart repeated, for checking mode.
+
+The `devices` command:
+
+```
+devices unbind|bind|restart ID [--dry-run] [-y|--yes] [--force] [--json]
+devices rebind ID DRIVER
+devices cycle ID [N]
+devices check DRIVER cycle=N
+```
+
+shows the impact first (exit 3 if refused), asks unless `--yes` when
+there is a warning, then acts and prints "*action*: done, N leaks"
+(`cycle: done, N cycles, N leaks`). `check DRIVER cycle=N` cycles
+every started node of that driver. Device Manager's actions (M3's
+graphical side) are not built yet.
+
+### System sleep
+
+`Io.DeviceSleep` replaces the power handler stages for suspend to RAM
+and suspend to idle (`Processes.Suspend`, `Processes.SuspendToIdle`).
+The started nodes are ordered each after its parent and suppliers,
+earlier started first (`Io.DeviceSleepOrder`, host tested; a cycle is
+broken at the earliest started). Suspend walks the order backwards,
+resume forwards, in Linux's phases:
+
+- **prepare:** each node's `PrepareSleep`; a refusal stops the sleep
+  (`ErrorBusy`), those prepared get `CompleteSleep`;
+- **suspend:** the frameworks above drivers first (power handlers of
+  stage Services: the block I/O gate, audio), then each node: its
+  `Suspend` and the power handlers registered while it started, last
+  first; then handlers no node owns (stage Devices, then Buses). A
+  failure resumes what was suspended;
+- **late:** each node's `SuspendLate`, then the firmware's handlers
+  (ACPI);
+- **noirq:** each node's `SuspendNoInterrupts`, then the platform's
+  handlers (PCI configuration space, MSI-X tables). It cannot fail.
+
+The slowest routine is logged after waking (`[power] slowest: ...`).
+Power handlers record their owner (`CurrentLedgerOwner`); class-wide
+ones are registered as the kernel so a driver's stop does not drop
+them.
+
+### Converted
+
+| Driver | Stop | Remove | Notes |
+|---|---|---|---|
+| virtio-net | device reset, MSI-X disconnected, rings quiet | rings, buffers, mappings, the card | adapter held across restart |
+| virtio-blk | queue held and drained, device reset | queue, pages, mappings, device object | sequential device queue |
+| e1000 / e1000e | receive and transmit off, interrupt disconnected | rings, buffers, registers mapping | |
+| rtl8139 | receive and transmit off, line interrupt disconnected | ring, buffers | |
+| NVMe | queue held and drained, controller shut down and disabled, recovery thread ended | queue pairs, pages, namespaces' device objects, registers mapping | sequential device queue |
+| AHCI | ports quiet (no command, nothing waiting), recovery threads ended, ports stopped, MSI disconnected | port memory, device objects, registers mapping | the system volume's controller only with `--force` |
+| HD Audio | output unregistered, input detached, streams halted, controller in reset | stream lists, registers mapping | |
+| AC'97 | output unregistered, box reset, line interrupt disconnected | descriptor list | |
+
+### Not converted, and why
+
+Every other driver refuses with "its driver cannot stop yet (migration
+phase 3 converts drivers one by one)", or its own reason:
+
+- **xHCI:** its rings, contexts and device pages are not kept for
+  freeing (they are allocated as bare pages), and its port watcher
+  cannot end. Stopping it should take every USB device away as an
+  unplug does (`DriverFlagRemovesChildren`), then halt the controller.
+- **usb-storage, HID** (and the other USB interface drivers): the USB
+  host has no way to close one interface's endpoints short of the
+  device going; they stop with their device when xHCI does.
+- Everything else (graphics, wireless, Bluetooth, the platform and
+  ACPI drivers, I2C, SD, USB4, input) has not been gone through.
+
+### Tests
+
+- `make device-nodes-test` (host): queue modes, hold, drain, fail and
+  release request by request; sleep order (parent and supplier before,
+  never-started last, a cycle broken, a 512-node chain against its
+  start order, too many refused).
+- `make driver-rebind-qemu-test` (`scripts/test-driver-rebind.py`,
+  parts by `DRIVERS=net,disk,audio,usb,refuse,cycle`, cards by
+  `CARDS=`): each card on its own network restarted, rebound, unbound
+  and bound with pings between; virtio-blk and NVMe restarted under a
+  running `dd`, rebound, unbound (reads fail) and bound; HD Audio and
+  AC'97 restarted while playing; xHCI refused with its reason; the
+  system volume's controller refused without `--force` and shown in
+  the dry run; five cycles of virtio-net under a ping flood and of
+  virtio-blk under `dd`, with 0 leaks. Every removal must log "nothing
+  left after its driver's removal".
+- The suspend tests (`suspend-idle-test` and the S3 tests) run the new
+  order.
+
+### What phase 3 found
+
+- **Class records must be the kernel's.** The first virtio-net restart
+  left 3 KiB: the network interface was allocated while the driver
+  started, as the node. Interfaces, adapters, audio input records and
+  class-wide power handlers are now made as the kernel; only what the
+  hardware needs (rings, the ring's pages) is the node's.
+- **A disk must come back as itself.** Volumes, open files and the
+  disk statistics point at the block device, so a restarted driver
+  takes the parked disk (and its name) back instead of making a new
+  one. The disk statistics filter, attached once at boot below the
+  disk, is not attached to the new driver's device object: after a
+  restart the disk's statistics stop counting (its old filter's lower
+  object is never called again). Filters need re-attachment through
+  the class hold.
+- **DMA buffers and threads cannot be reclaimed by the kernel.** The
+  device may still write a buffer, and a thread may be anywhere: the
+  ledger reports them; only heap blocks, firmware files, device memory
+  and interrupt vectors are reclaimed. Drivers had to start keeping
+  the `TDmaBuffer` of every page they allocated (NVMe, AHCI), which
+  many do not yet (xHCI).
+- **Interrupt vectors are scarce.** With 16 device vectors, a driver
+  that reconnects on every restart runs out in a few cycles; vectors
+  are parked per device on disconnect and given back on its next
+  connect.
+- **Fencing is per IOMMU group, not per device.** Putting a function
+  in the blocking domain fences every function of its group, so a
+  function whose group has another started device keeps only bus
+  mastering off as its fence. Stopping a whole group together (the
+  plan taking in the group's other devices) is left for later.
+- **Drivers' own recovery threads need an end.** NVMe and AHCI each
+  ran a recovery thread with no way out; a stop now wakes it with a
+  stopping flag and waits for it to say it ended.

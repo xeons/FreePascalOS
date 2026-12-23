@@ -1935,7 +1935,9 @@ hardware-error-test: $(HARDWARE_ERROR_TEST)
 # (Linux's id order, PRP0001 compatible strings, I2C names, _DEP rules),
 # start order and what a node waits for (weak links too), the cycle
 # check of dependency links (docs/architecture/driver-framework.md) and
-# the resource ledger's table (docs/architecture/resource-ledger.md).
+# the resource ledger's table (docs/architecture/resource-ledger.md), and
+# phase 3's device queue modes and fencing and the system sleep order
+# (docs/architecture/stop-and-start.md).
 DEVICE_NODES_TEST := build/tools/DeviceNodesTest
 
 # The device tree checks run on QEMU virt's tree (dumped by QEMU) and the
@@ -1946,6 +1948,7 @@ DEVICE_NODES_PI5_DTB = $(or $(PI5_FIRMWARE),$(HOME)/Downloads/pi5/boot)/bcm2712-
 
 $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas tools/DeviceNodesTest/DeviceTreeNodeChecks.pas \
 		tools/DeviceNodesTest/LedgerTableChecks.pas kernel/io/Io.LedgerTable.pas \
+		tools/DeviceNodesTest/StopAndSleepChecks.pas kernel/io/Io.DeviceQueueRules.pas kernel/io/Io.DeviceSleepOrder.pas \
 		kernel/io/Io.DeviceMatching.pas kernel/io/Io.UsbMatching.pas kernel/io/Io.AcpiMatching.pas kernel/io/Io.DeviceStartPlanning.pas \
 		kernel/io/Io.TextBuffers.pas kernel/io/Io.DeviceTreeMatching.pas kernel/io/Io.DeviceTreeLinks.pas \
 		kernel/io/Io.DeviceTreePopulation.pas \

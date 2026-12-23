@@ -1621,6 +1621,7 @@ hot-plug path).
 | 1, ACPI and I2C | done: ACPI devices as nodes (identity in Linux's order, `_DSD` properties, resources, `_DEP` and GPIO links, the fixed buttons, root bridges as the PCI root buses' companions), every ACPI driver a description with Linux's ids (`ec`, `battery`, `ac`, `button`, `thermal`, `processor`, `acpi-lps0`, `amd-pmc`, `cros-ec-lpc`, `i8042`, `rtc-cmos`, `hpet`, `serial8250`, `pl011`, `videocore-mailbox`, `amd-gpio`, `intel-gpio`, `designware-i2c`, `genet`, `xhci-platform`, `sdhci-platform`, and `pci-link`, `container`, `processor-container`, `system` for Linux's scan handlers), I2C devices as nodes below their controllers with `i2c-hid` bound through its table, hardware data kinds 18 and 19 from the nodes; the ACPI halves of the platform drivers (mailbox, UARTs, xHCI, SD hosts, GENET) registered next to their device tree halves. No WMI bus, TPM or SMBus driver exists to convert | branch `driver-framework`; [device-nodes.md](device-nodes.md), "ACPI" and "I2C" |
 | 1, device tree | done: the nodes `of_platform_populate` would make (and those RP1's and the firmware's drivers populate), matched as `of_match_device` does, with fw_devlink's links; every device tree driver a description with compatible rules (the watchdog, brcm-pcie, the mailbox and firmware, the UARTs, DMA, RP1's fan, PWM and clocks, HDMI audio, the GEM, dwc3, sdhci-brcmstb, and the parts the kernel runs itself: GIC, timer, PSCI, PL031, simple buses, fixed clocks, the ECAM host, reset and MSI controllers); PCI root buses below their host bridge's node; hardware data kind 18 names a node's driver. | [device-nodes.md](device-nodes.md), "The device tree" |
 | 2, the resource ledger | done but reclaiming: owners on threads, deferred calls, timers, interrupts and heap blocks; entries for DMA, device memory, firmware and class registrations with back traces; the check after removal and its leak reports; checking mode (`driver.check=`, foreign and unknown releases, use after removal); the firmware service's additions; node-owned DMA attributes; the ledger in `/dev/devices`, `devices` and Device Manager; every leak USB unplug showed fixed | [resource-ledger.md](resource-ledger.md) |
+| 3, stop and start | partial: the contract (`StopDevice`, `RemoveDevice`, `StopRefusal`, deadlines and the watchdog hook), device queues (sequential, parallel, manual; hold, drain, fail), class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact and the system volume only when forced, fencing (bus mastering, the IOMMU's blocking domain), the ledger check and reclaim after each removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, `devices unbind/bind/rebind/restart/cycle/check`. Converted: virtio-net, virtio-blk, e1000/e1000e, rtl8139, NVMe, AHCI, HD Audio, AC'97. Not yet: xHCI, usb-storage, HID and every other driver (they refuse with a reason); Device Manager's action buttons | [stop-and-start.md](stop-and-start.md) |
 | 7a, DMA remapping | done | [iommu.md](iommu.md) |
 | 9a, hardware error records | done: machine checks on x86-64 with Linux's defaults and quirks (Intel CMCI and LMCE; AMD SMCA, threshold and deferred error interrupts), the adaptive poll and storms, the #MC handler (a panic with the record kept, ending a program, failing a user copy, retiring the page); APEI's GHES sources (polled, SCI/GPIO, NMI), BERT, ERST keeping a fatal record across the reset, EINJ behind `einj=on`; CPER decoding; PCIe AER and DPC where `_OSC` grants them, with recovery through optional driver error routines; the record ring, `/dev/hardwareerrors`, `hwreport --errors`, Device Manager's errors section. Not done: other sources as records (IOMMU faults, storage, USB), arm64's RAS registers and SDEI, restarting drivers in recovery (phases 3 and 9) | [hardware-errors.md](hardware-errors.md) |
 | the others | not started | |
@@ -1640,6 +1641,27 @@ What phase 2 found (the details are in
   trace) is checking mode's.
 - **Shared service threads and pools are the kernel's,** not the first
   device's that started them.
+
+What phase 3 found so far (the details are in
+[stop-and-start.md](stop-and-start.md), "What phase 3 found"):
+
+- **Class records must be the kernel's.** Interfaces, adapters, audio
+  input records, received packets and class-wide power handlers were
+  allocated as the starting node and showed up as its leaks after a
+  restart.
+- **A class device must come back as itself.** A restarted disk driver
+  takes its parked disk (name, volumes, open files) back; filters
+  attached below the old device object (disk statistics) are lost and
+  need re-attaching through the class hold.
+- **DMA buffers and threads are reported, never reclaimed,** and
+  drivers must keep the record of every page they allocate (many
+  allocate bare pages: xHCI).
+- **Interrupt vectors are parked per device** across a driver's stop,
+  or a few restarts run out of the 16 device vectors.
+- **Fencing is per IOMMU group:** a function sharing its group with a
+  running device is fenced by bus mastering only.
+- **Driver-private threads need an end** (NVMe's and AHCI's recovery
+  threads had none).
 
 What phase 1's PCI step found about this design:
 

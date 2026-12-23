@@ -175,6 +175,28 @@ begin
 end;
 
 { Bus mastering off; the IOMMU's blocking domain when it translates. }
+{ Another started PCI node shares Pci's IOMMU group: fencing the group
+  would cut its DMA too. }
+function GroupHasOtherStarted(Node: PDeviceNode; Pci: PPciDevice): Boolean;
+var
+  Index: LongInt;
+  Other: PDeviceNode;
+  Group: Integer;
+begin
+  Result := False;
+  Group := DmaRemapGroupOf(DmaRemapDeviceOf(Pci));
+  if Group < 0 then
+    Exit;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Other := DeviceNodeAt(Index);
+    if (Other = nil) or (Other = Node) or (Other^.State <> DeviceStateStarted) or (PciOf(Other) = nil) then
+      Continue;
+    if DmaRemapGroupOf(DmaRemapDeviceOf(PciOf(Other))) = Group then
+      Exit(True);
+  end;
+end;
+
 procedure FenceNode(Node: PDeviceNode);
 var
   Pci: PPciDevice;
@@ -185,7 +207,9 @@ begin
     Exit;
   Command := PciRead16(Pci, PciConfigurationCommand);
   PciWrite16(Pci, PciConfigurationCommand, Command and not PciCommandBusMaster);
-  if DmaRemapDeviceIsTranslated(DmaRemapDeviceOf(Pci)) and FenceDmaDevice(Pci, 'its driver stopped') then
+  { Bus mastering off is the fence for a group still in use. }
+  if DmaRemapDeviceIsTranslated(DmaRemapDeviceOf(Pci)) and not GroupHasOtherStarted(Node, Pci) and
+     FenceDmaDevice(Pci, 'its driver stopped') then
     RememberFenced(Node^.Id);
 end;
 

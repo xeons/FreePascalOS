@@ -125,6 +125,8 @@ while serial_in is None and time.time() < deadline and qemu.poll() is None:
     except OSError:
         time.sleep(0.1)
 received = bytearray()
+# Written as it arrives, so a hung or killed run still leaves it.
+live_log = open(os.path.join(work, 'serial-live.log'), 'wb', buffering=0)
 
 
 def collect(seconds):
@@ -134,6 +136,7 @@ def collect(seconds):
             chunk = os.read(serial_out, 4096)
             if chunk:
                 received.extend(chunk)
+                live_log.write(chunk)
                 continue
         except BlockingIOError:
             pass
@@ -160,7 +163,10 @@ def wait_for(text, seconds, start=0):
 
 def type_line(text):
     for byte in text.encode() + b'\r':
-        serial_in.write(bytes([byte]))
+        try:
+            serial_in.write(bytes([byte]))
+        except BrokenPipeError:
+            return
         time.sleep(0.01)
 
 
@@ -303,6 +309,30 @@ if shell and 'disk' in parts:
         action('bind', device, driver)
         check(driver + ': started after the bind', started(device))
         check(driver + ': its disk reads after the bind', reads(disk))
+
+if shell and 'audio' in parts:
+    # Playing while the driver restarts: the output's streams move to
+    # the default and its place comes back; capture waits for the input.
+    for driver, device in (('hd-audio', '8086:2668'), ('ac97', '8086:2415')):
+        check(driver + ': started', started(device))
+        type_line('head -c 400000 /dev/zero > /dev/audio &')
+        collect(0.5)
+        start = len(received)
+        action('restart', device, driver)
+        removal_check(driver + ' restart', start)
+        check(driver + ': started again', started(device))
+        start = len(received)
+        action('unbind', device, driver)
+        removal_check(driver + ' unbind', start)
+        action('bind', device, driver)
+        check(driver + ': started after the bind', started(device))
+        text, ok = run('ls /dev/audio0 /dev/audioin', 20)
+        check(driver + ': its device files are there', ok)
+
+if shell and 'usb' in parts:
+    # Not converted yet: refused with its reason.
+    text, ok = run('devices restart 1b36:000d --yes', 60)
+    check('xhci: refused with its reason', not ok and 'cannot stop yet' in text)
 
 if shell and 'refuse' in parts:
     # The system volume's disk is on the AHCI controller.

@@ -247,7 +247,11 @@ begin
   Result := DetachedAdapterOfCurrentOwner(Routines.Kind);
   if Result <> nil then
     Exit(ReattachAdapter(Result, Routines, Context, Address, Description));
+  { The network stack (its threads, the loopback interface) is the
+    kernel's, though the first card's start begins it. }
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   InitializeNetworking;
+  LeaveLedgerOwner(Previous);
   Result := PNetworkAdapter(AllocateZeroedKernelMemory(SizeOf(TNetworkAdapter)));
   if Result = nil then
     Exit;
@@ -409,11 +413,16 @@ procedure NetworkFrameReceived(Adapter: PNetworkAdapter; Frame: PByte; Length: L
 var
   NetworkInterface: PNetworkInterface;
   Packet: PPacket;
+  PreviousOwner: TLedgerOwner;
 begin
   NetworkInterface := PNetworkInterface(Adapter^.State);
   if (NetworkInterface = nil) or (Length > MaximumFrameBytes) or (Length = 0) then
     Exit;
+  { The network stack's, not the card's node's: a packet may stay in a
+    socket long after (and past its driver's removal). }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Packet := AllocatePacket(0);
+  LeaveLedgerOwner(PreviousOwner);
   if Packet = nil then
   begin
     AtomicIncrement(NetworkInterface^.QueueDrops);

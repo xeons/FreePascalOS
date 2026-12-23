@@ -3781,6 +3781,8 @@ begin
     PciInterfaceXhci, $FFFFFF, nil);
   XhciMatches[1] := EndOfMatches;
   RegisterPciDriver(XhciDescription, 'xhci', @XhciMatches[0], DeviceServiceIoSystem, @StartXhciDevice);
+  XhciDescription.StopRefusal := 'its driver cannot stop yet: its rings, contexts and device pages are not kept ' +
+    'for freeing, and its port watcher cannot end (the USB group of phase 3)';
   { The ACPI namespace's controllers (PNP0D10, PNP0D15). }
   RegisterAcpiPlatformDriver(PlatformControllerDriver, 'xhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
 end;

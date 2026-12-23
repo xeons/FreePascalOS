@@ -156,6 +156,8 @@ procedure UnregisterAudioOutput(Output: PAudioOutput);
   says (Io.AudioInput's rings too). False if memory is short. }
 function AllocateAudioPeriod(Dma: PDmaAttributes; out Address: PByte; out Physical: QWord;
   out DeviceAddress: QWord): Boolean;
+{ Gives back a page AllocateAudioPeriod took (IsDma: it was given Dma). }
+procedure FreeAudioPeriod(IsDma: Boolean; Address: PByte; Physical, DeviceAddress: QWord);
 { For the driver, at dispatch level or below: the hardware went on (it
   interrupted). }
 procedure AudioPeriodsElapsed(Output: PAudioOutput);
@@ -824,27 +826,34 @@ begin
   Result := 0;
 end;
 
+procedure FreeAudioPeriod(IsDma: Boolean; Address: PByte; Physical, DeviceAddress: QWord);
+var
+  Buffer: TDmaBuffer;
+begin
+  if IsDma then
+  begin
+    ZeroMemory(@Buffer, SizeOf(Buffer));
+    Buffer.Address := Address;
+    Buffer.Physical := Physical;
+    Buffer.DeviceAddress := DeviceAddress;
+    Buffer.SizeInBytes := AudioPeriodBytes;
+    FreeDmaBuffer(Buffer);
+  end
+  else
+    FreePhysicalPage(Physical);
+end;
+
 { The ring's pages given back (as AllocateAudioPeriod took them). }
 procedure FreeAudioRing(Output: PAudioOutput; IsDma: Boolean);
 var
   Index: Integer;
-  Buffer: TDmaBuffer;
 begin
   for Index := 0 to AudioPeriodCount - 1 do
   begin
     if Output^.Periods[Index] = nil then
       Continue;
-    if IsDma then
-    begin
-      ZeroMemory(@Buffer, SizeOf(Buffer));
-      Buffer.Address := Output^.Periods[Index];
-      Buffer.Physical := Output^.PeriodsPhysical[Index];
-      Buffer.DeviceAddress := Output^.PeriodsDeviceAddress[Index];
-      Buffer.SizeInBytes := AudioPeriodBytes;
-      FreeDmaBuffer(Buffer);
-    end
-    else
-      FreePhysicalPage(Output^.PeriodsPhysical[Index]);
+    FreeAudioPeriod(IsDma, Output^.Periods[Index], Output^.PeriodsPhysical[Index],
+      Output^.PeriodsDeviceAddress[Index]);
     Output^.Periods[Index] := nil;
     Output^.PeriodsPhysical[Index] := 0;
     Output^.PeriodsDeviceAddress[Index] := 0;
