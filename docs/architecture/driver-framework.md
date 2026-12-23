@@ -1738,6 +1738,10 @@ after phase 1 it is written once.
   scanning start with the driverless protocols most current devices
   speak (IPP Everywhere / IPP over USB, eSCL); fingerprint readers
   with the targets' own sensors.
+- **No `/sys` tree (question 9):** ports that read sysfs paths keep
+  being patched in their system-dependent layer (as libdrm is). A
+  small read-only compatibility tree, generated from the device model,
+  is the fallback if those patches become a burden.
 - **Firmware updates (question 13):** on hold; neither LVFS nor user
   supplied capsules for now.
 
