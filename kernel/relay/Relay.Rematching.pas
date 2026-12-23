@@ -39,6 +39,9 @@
       manifest or /etc/drivers/modes after it) is restarted: its
       driver's probe binds it again in the mode chosen.
 
+  An interface claimed along with another (a function's streaming
+  interface) is never looked at on its own: it goes with its owner.
+
   Every USB interface driver can stop (the USB group of phase 3). A
   USB interface whose driver still could not (a late driver that set
   no stop) has its device set up afresh instead
@@ -74,6 +77,7 @@ uses
   Io.DeviceStopping,
   Drivers.Xhci,
   Drivers.UsbBus,
+  Drivers.UsbInterfaces,
   Relay.Index,
   Relay.UsbDevices,
   Debug.Output;
@@ -97,7 +101,8 @@ begin
 end;
 
 { Node is bound by a dual-mode driver in the mode the index no longer
-  has for it. }
+  has for it. A claimed interface (UsbInterfaceNodeIsClaimed) has no
+  relay of its own even in user mode: it is never asked about. }
 function BoundInOtherMode(Node: PDeviceNode): Boolean;
 var
   Indexed: PIndexedDriver;
@@ -152,6 +157,12 @@ var
   Bound: PDriverDescription;
   BoundName: PChar;
 begin
+  { A claimed interface goes with the interface whose driver claimed
+    it (that one is looked at, and a restart or rebind of it lets go of
+    this one and claims it again): on its own it would be restarted
+    without the function it belongs to, and left without a driver. }
+  if (Node^.Bus = DeviceBusUsb) and UsbInterfaceNodeIsClaimed(Node) then
+    Exit;
   Better := NewDriverOutranking(Node);
   if Better <> nil then
   begin

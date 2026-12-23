@@ -26,8 +26,15 @@ time from the modelled camera.
 The first boot (driver.test=usb,usb-virtual, QEMU's usb-audio on the
 xHCI) has usb-video in user mode, the default:
 
-  - drivers index: usb-video dual mode in user mode, usbisotest a test
-    driver; the camera's relay runs in a host process;
+  - drivers index: usb-video dual mode in user mode, usbisotest a dual
+    mode test driver; the camera's relay runs in a host process;
+  - QEMU's USB audio device, a real USB node, bound at boot by
+    usbisotest's built-in half to a relay waiting for the package, its
+    streaming interface claimed with the function (a laptop camera's
+    path before the index is complete): once the index is, the rematch
+    restarts nothing (a claimed interface restarted on its own was
+    left without a driver, a panic on the Framework 16) and both
+    interfaces stay bound;
   - camera lists it (1209:0001, three modes); 160x120 streams for 10 s:
     the frame rate, no frame damaged, none missed (the frames carry
     their numbers), and the processor time of the host (printed);
@@ -342,9 +349,36 @@ def run_user_mode():
     text, ok = machine.run('drivers index', 'INDEX')
     machine.check('drivers index lists usb-video, dual mode in user mode',
                   ok and re.search(r'usb-video 1\.0\.0  dual mode, runs in user mode', text))
-    machine.check('and the usbisotest test driver', re.search(r'usbisotest 1\.0\.0  user mode only, test', text))
+    machine.check('and the usbisotest test driver, dual mode in user mode',
+                  re.search(r'usbisotest 1\.0\.0  dual mode, runs in user mode, test', text))
+    # QEMU's USB audio device is a real USB node bound at boot by
+    # usbisotest's built-in half to a relay waiting for the package,
+    # its streaming interface claimed with it: the path a laptop's
+    # camera (usb-video) and keyboard modules (qmk-backlight) take
+    # before the index is complete, which the rematch then walks.
+    boot = machine.text()
+    port = re.search(r'\[usb\] Port (\S+): device 46F4:0002', boot)
+    location = port.group(1) if port else '?'
+    machine.check('at boot the audio device\'s control interface is bound to a relay waiting for usbisotest',
+                  port and re.search(r'is driven from user mode by usbisotest once it is installed\s*[\r\n]+'
+                                     r'\[usb\] Port ' + re.escape(location) + r': interface 0 [^\r\n]*'
+                                     r'driver usbisotest', boot))
+    for number in ('0', '1'):
+        machine.check('%s:1.%s started, usbisotest (the streaming interface claimed with the function)' %
+                      (location, number),
+                      re.search(r'\[devices\] ' + re.escape(location) + r':1\.' + number +
+                                r' 46F4:0002 [^\r\n]*: started, usbisotest', boot))
     machine.check('the virtual camera is driven by usb-video in a host process',
                   machine.wait_for('usb-video runs in process', 60))
+    machine.check('usbisotest\'s package runs the relay that waited for it',
+                  machine.wait_for('usbisotest runs in process', 60))
+    text = machine.text()
+    machine.check('the rematch left the claimed interface with its function (not restarted on its own)',
+                  'runs in the other mode now' not in text and 'did not start again' not in text and
+                  'outranks its driver' not in text)
+    text, ok = machine.run('devices tree', 'TREE')
+    machine.check('both interfaces of the audio device stay bound to usbisotest',
+                  ok and len(re.findall(r'#\d+  driver usbisotest', text)) == 2)
     machine.collect(2)
     output = host_log(machine, 'usb-video', 'LOG1')
     found = re.search(r'(\d+) modes \((\d+) bytes of descriptors\), streaming interface 1 by isochronous transfers',
