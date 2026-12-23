@@ -68,7 +68,9 @@ uses
   Drivers.UvcDescriptors,
   Drivers.UvcControls,
   Drivers.UvcModes,
-  UsbVideo.Stream;
+  Drivers.UvcMetadata,
+  UsbVideo.Stream,
+  UsbVideo.Metadata;
 
 type
   TCallKind = (CallNone, CallConfigure, CallStart, CallStop, CallGetControl, CallSetControl);
@@ -83,6 +85,12 @@ type
     FEventReads: array of TDriverRequest;
     FEvents: array of TAbiDriverCameraEvent;
     FStream: TUvcStream;
+    { The function's second stream (Drivers.UvcMetadata), if the grant
+      has its interface. }
+    FMetadataStream: TUvcMetadataStream;
+    FHaveMetadata: Boolean;
+    FMetadata: TUvcMetadataReader;
+    FStopsWaiting: Integer;
     { The relay's call being carried out. }
     FCall: TDriverRequest;
     FCallKind: TCallKind;
@@ -111,9 +119,13 @@ type
     procedure StartSetControl;
     procedure ControlRead(Tag: QWord; Request: Byte);
     procedure ConfigurationRead(const Completion: TUsbCompletion);
+    procedure ConfigurationArrived(const Data: TBytes);
     procedure ProbeAnswered(const Completion: TUsbCompletion);
     procedure Committed(const Completion: TUsbCompletion);
     procedure SettingSelected(const Completion: TUsbCompletion);
+    procedure MetadataSettingSelected(const Completion: TUsbCompletion);
+    procedure StopDone;
+    function GrantHasInterface(Number: Byte): Boolean;
     procedure ControlValueRead(const Completion: TUsbCompletion);
     procedure FrameDone(const Request: TDriverRequest; Status: LongInt; const Frame: TAbiDriverCameraFrame);
   protected
@@ -131,6 +143,8 @@ type
     function ModeCount: Integer;
     function Streaming: Boolean;
     function Statistics: TAbiCameraStatistics;
+    function Metadata: TUvcMetadataReader;
+    function HasMetadata: Boolean;
   end;
 
 implementation
@@ -144,6 +158,9 @@ const
   TagStopInterface = 6;
   TagControlSet = 7;
   TagExposureModes = 8;
+  TagMetadataSetting = 9;
+  TagMetadataStop = 10;
+  TagMetadataUndo = 11;
   { GET_CUR, GET_MIN, GET_MAX, GET_RES, GET_DEF: TagControlRead + 0..4. }
   TagControlRead = 16;
   UsbDescriptorConfiguration = 2;
@@ -154,6 +171,7 @@ const
 
 destructor TUsbVideoDriver.Destroy;
 begin
+  FMetadata.Free;
   FStream.Free;
   inherited Destroy;
 end;
@@ -196,9 +214,30 @@ begin
     Result := Default(TAbiCameraStatistics);
 end;
 
+function TUsbVideoDriver.Metadata: TUvcMetadataReader;
+begin
+  Result := FMetadata;
+end;
+
+function TUsbVideoDriver.HasMetadata: Boolean;
+begin
+  Result := FHaveMetadata;
+end;
+
+function TUsbVideoDriver.GrantHasInterface(Number: Byte): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to FUsbDescription.ClaimedCount - 1 do
+    if (Index <= High(FUsbDescription.Claimed)) and (FUsbDescription.Claimed[Index] = Number) then
+      Exit(True);
+  Result := False;
+end;
+
 function TUsbVideoDriver.StartUsb: LongInt;
 var
   Length: LongWord;
+  Data: TBytes;
 begin
   if FUsbDescription.ClaimedCount = 0 then
   begin
@@ -206,6 +245,15 @@ begin
     Exit(ErrorNoDevice);
   end;
   FStream := TUvcStream.Create(FUsb, @FrameDone);
+  FMetadata := TUvcMetadataReader.Create(FUsb);
+  { The whole descriptor from the grant (a camera with many modes has
+    more than a transfer moves). }
+  Result := FUsb.ReadConfiguration(Data);
+  if Result = ErrorNone then
+  begin
+    ConfigurationArrived(Data);
+    Exit;
+  end;
   Length := FUsbDescription.ConfigurationLength;
   if (Length = 0) or (Length > UsbMaximumTransfer) then
   begin
@@ -227,7 +275,13 @@ begin
     Say(Format('the configuration descriptor could not be read (error %d)', [Completion.Status]));
     Exit;
   end;
-  if not ParseUvcFunction(@Completion.Data[0], Length(Completion.Data), FUsbDescription.InterfaceNumber, FVideo) then
+  ConfigurationArrived(Completion.Data);
+end;
+
+procedure TUsbVideoDriver.ConfigurationArrived(const Data: TBytes);
+begin
+  if (Length(Data) = 0) or
+     not ParseUvcFunction(@Data[0], Length(Data), FUsbDescription.InterfaceNumber, FVideo) then
   begin
     Say('no video function with a streaming format');
     Exit;
@@ -239,9 +293,15 @@ begin
     Exit;
   end;
   FHaveVideo := True;
-  Say(Format('UVC %x.%.2x camera %.4x:%.4x, %d modes, streaming interface %d by %s', [FVideo.Version shr 8,
-    FVideo.Version and $FF, FUsbDescription.Vendor, FUsbDescription.Product, FModeCount, FVideo.StreamingInterface,
-    BoolToStr(FVideo.StreamsByBulk, 'bulk', 'isochronous') + ' transfers']));
+  FHaveMetadata := FindUvcMetadataStream(@Data[0], Length(Data), FUsbDescription.InterfaceNumber,
+    FVideo.StreamingInterface, FMetadataStream) and GrantHasInterface(FMetadataStream.InterfaceNumber);
+  Say(Format('UVC %x.%.2x camera %.4x:%.4x, %d modes (%d bytes of descriptors), streaming interface %d by %s',
+    [FVideo.Version shr 8, FVideo.Version and $FF, FUsbDescription.Vendor, FUsbDescription.Product, FModeCount,
+    Length(Data), FVideo.StreamingInterface, BoolToStr(FVideo.StreamsByBulk, 'bulk', 'isochronous') + ' transfers']));
+  if FHaveMetadata then
+    Say(Format('metadata stream on interface %d, setting %d, endpoint %.2xh (%d bytes an interval)',
+      [FMetadataStream.InterfaceNumber, FMetadataStream.Setting, FMetadataStream.Endpoint,
+      FMetadataStream.PacketBytes]));
   PublishCamera;
 end;
 
@@ -478,18 +538,62 @@ begin
   Say(Format('streaming %dx%d interval %d, setting %d (%d bytes an interval, %d asked), frames up to %d bytes',
     [FVideo.Frames[FFrameIndex].Width, FVideo.Frames[FFrameIndex].Height, FCommitted.FrameInterval, Alternate.Setting,
     Bandwidth, FCommitted.MaximumPayloadBytes, FCommitted.MaximumFrameBytes]));
+  { The second stream beside it, on its own endpoint. }
+  if FHaveMetadata and Submit(UsbSetInterfaceTransfer(TagMetadataSetting, FMetadataStream.InterfaceNumber,
+    FMetadataStream.Setting)) then
+    Exit;
   FinishCall(ErrorNone, 0);
+end;
+
+procedure TUsbVideoDriver.MetadataSettingSelected(const Completion: TUsbCompletion);
+var
+  Status: LongInt;
+begin
+  if FCallKind <> CallStart then
+    Exit;
+  { The pictures stream either way: the metadata is extra. }
+  if Completion.Status = ErrorNoSpace then
+    Say(Format('metadata setting %d: the bus has not the bandwidth beside the video', [FMetadataStream.Setting]))
+  else if Completion.Status <> ErrorNone then
+    Say(Format('the camera refused metadata setting %d (error %d)', [FMetadataStream.Setting, Completion.Status]))
+  else
+  begin
+    Status := FMetadata.Start(FMetadataStream);
+    if Status = ErrorNone then
+      Say(Format('metadata streaming on endpoint %.2xh beside the video', [FMetadataStream.Endpoint]))
+    else
+    begin
+      Say(Format('the metadata stream could not start (error %d)', [Status]));
+      Submit(UsbSetInterfaceTransfer(TagMetadataUndo, FMetadataStream.InterfaceNumber, 0));
+    end;
+  end;
+  FinishCall(ErrorNone, 0);
+end;
+
+procedure TUsbVideoDriver.StopDone;
+begin
+  if FCallKind <> CallStop then
+    Exit;
+  Dec(FStopsWaiting);
+  if FStopsWaiting <= 0 then
+    FinishCall(ErrorNone, 0);
 end;
 
 procedure TUsbVideoDriver.StopStream;
 begin
   FStream.Stop;
-  if FVideo.StreamsByBulk or FGone then
-    begin
-      FinishCall(ErrorNone, 0);
-      Exit;
-    end;
-  if not Submit(UsbSetInterfaceTransfer(TagStopInterface, FVideo.StreamingInterface, 0)) then
+  FStopsWaiting := 0;
+  if FMetadata.Streaming then
+  begin
+    FMetadata.Stop;
+    Say('metadata stream: ' + FMetadata.Summary);
+    if not FGone and Submit(UsbSetInterfaceTransfer(TagMetadataStop, FMetadataStream.InterfaceNumber, 0)) then
+      Inc(FStopsWaiting);
+  end;
+  if not FVideo.StreamsByBulk and not FGone and
+     Submit(UsbSetInterfaceTransfer(TagStopInterface, FVideo.StreamingInterface, 0)) then
+    Inc(FStopsWaiting);
+  if FStopsWaiting = 0 then
     FinishCall(ErrorNone, 0);
 end;
 
@@ -679,14 +783,15 @@ procedure TUsbVideoDriver.UsbCompleted(const Completion: TUsbCompletion);
 begin
   if (FStream <> nil) and FStream.TakeCompletion(Completion) then
     Exit;
+  if (FMetadata <> nil) and FMetadata.TakeCompletion(Completion) then
+    Exit;
   case Completion.Tag of
     TagConfiguration: ConfigurationRead(Completion);
     TagProbeSet, TagProbeGet: ProbeAnswered(Completion);
     TagCommit: Committed(Completion);
     TagSetInterface: SettingSelected(Completion);
-    TagStopInterface:
-      if FCallKind = CallStop then
-        FinishCall(ErrorNone, 0);
+    TagStopInterface, TagMetadataStop: StopDone;
+    TagMetadataSetting: MetadataSettingSelected(Completion);
     TagControlSet:
       if FCallKind = CallSetControl then
         if Completion.Status = ErrorNone then
@@ -736,6 +841,8 @@ begin
   inherited SurpriseRemoved;
   if FStream <> nil then
     FStream.Stop;
+  if FMetadata <> nil then
+    FMetadata.Stop;
   FinishCall(ErrorNoDevice, 0);
 end;
 

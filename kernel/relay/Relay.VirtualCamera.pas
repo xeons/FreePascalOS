@@ -25,12 +25,15 @@
     - With usb-video in user mode (the default), it is a USB interface
       behind a TRelayUsbBackend, bound to a relay running the usb-video
       package exactly as Relay.UsbDevices binds a real camera: control
-      transfers answered by the model, SET_INTERFACE, its isochronous IN
-      stream fed from the stream pool's packets (NextPacket, PacketDone
-      as the controller would; a microframe with no packet queued loses
-      its piece). Its "bus" fits 1024 bytes a microframe: setting 3
+      transfers answered by the model, SET_INTERFACE, its two
+      isochronous IN streams (the video on 81h, the metadata on 82h)
+      fed from the stream pool's packets, each through a queue of its
+      own (NextPacket, PacketDone as the controller would; a microframe
+      with no packet queued loses its piece). Its "bus" fits
+      VirtualCameraBusBytes a microframe over both endpoints: setting 3
       (3 x 1024) is refused (ErrorNoSpace), as a controller short of
-      bandwidth refuses it.
+      bandwidth refuses it, and so is a stream that does not fit beside
+      the other one.
     - With usb-video in kernel mode (driver.mode=usb-video:kernel), its
       payloads go straight into the kernel driver's frame assembler
       (Drivers.UvcPayload) and a camera of Io.Cameras, what
@@ -77,8 +80,10 @@ uses
 const
   DriverName: PChar = 'usb-video';
   ThreadPriority = 14;
-  { The "bus": bytes it fits a microframe. }
+  { The kernel-mode stream's setting 2. }
   BusBytes = 1024;
+  VideoStream = 0;
+  MetadataStream = 1;
   { Microframes caught up at most in one turn (a thread held up longer
     loses the rest). }
   MostEachTurn = 1600;
@@ -90,7 +95,6 @@ type
     Routines: TRelayIsochronousRoutines;
     Context: Pointer;
     Capacity: LongWord;
-    StartTime: QWord;
     Done: QWord;
   end;
 
@@ -113,7 +117,10 @@ var
   Model: TVirtualCameraModel;
   Lock: TMutex;
   Wake: TEvent;
-  Stream: TStream;
+  Streams: array[VideoStream..MetadataStream] of TStream;
+  { The device's time, from the first stream started. }
+  StartTime: QWord;
+  Running: Boolean;
   KernelCamera: PKernelCamera;
   LatencyPath: LongInt = -1;
 
@@ -122,40 +129,72 @@ begin
   Result := ClockNanoseconds div 1000;
 end;
 
-procedure StartClock;
+function MicroframesNow: QWord;
 begin
-  Stream.StartTime := Now;
-  Stream.Done := 0;
+  Result := (Now - StartTime) div 125;
+end;
+
+{ Stream Which starts now (the device's clock with the first one). }
+procedure StartStream(Which: Integer);
+begin
+  if not Running then
+  begin
+    StartTime := Now;
+    Running := True;
+  end;
+  Streams[Which].Done := MicroframesNow;
+  Streams[Which].Started := True;
+end;
+
+procedure StopStream(Which: Integer);
+begin
+  Streams[Which].Open := False;
+  Streams[Which].Started := False;
+  if not Streams[VideoStream].Started and not Streams[MetadataStream].Started then
+    Running := False;
 end;
 
 { --- The thread -------------------------------------------------------------------- }
 
-{ One microframe of the user-mode stream. }
-procedure ServeRelayMicroframe;
+procedure SkipMicroframe(Which: Integer);
+begin
+  if Which = VideoStream then
+    SkipVirtualCameraMicroframe(Model)
+  else
+    SkipVirtualCameraMetadata(Model);
+end;
+
+{ One microframe of a user-mode stream. }
+procedure ServeRelayMicroframe(Which: Integer);
 var
   Packet: TRelayIsochronousPacket;
   Length: LongWord;
+  Stream: ^TStream;
 begin
-  if not Stream.Routines.NextPacket(Stream.Context, Packet) then
+  Stream := @Streams[Which];
+  if not Stream^.Routines.NextPacket(Stream^.Context, Packet) then
   begin
-    SkipVirtualCameraMicroframe(Model);
+    SkipMicroframe(Which);
     Exit;
   end;
   if (Packet.PieceCount <> 1) or (Packet.Address = nil) then
   begin
-    Stream.Routines.PacketDone(Stream.Context, Packet.Tag, RelayPacketFailed, 0);
-    SkipVirtualCameraMicroframe(Model);
+    Stream^.Routines.PacketDone(Stream^.Context, Packet.Tag, RelayPacketFailed, 0);
+    SkipMicroframe(Which);
     Exit;
   end;
-  Length := NextVirtualCameraPayload(Model, Packet.Address, Packet.Length[0]);
-  Stream.Routines.PacketDone(Stream.Context, Packet.Tag, RelayPacketDone, Length);
+  if Which = VideoStream then
+    Length := NextVirtualCameraPayload(Model, Packet.Address, Packet.Length[0])
+  else
+    Length := NextVirtualCameraMetadata(Model, Packet.Address, Packet.Length[0]);
+  Stream^.Routines.PacketDone(Stream^.Context, Packet.Tag, RelayPacketDone, Length);
 end;
 
 procedure ServeKernelMicroframe;
 var
   Length: LongWord;
 begin
-  Length := NextVirtualCameraPayload(Model, @KernelCamera^.Buffer[0], Stream.Capacity);
+  Length := NextVirtualCameraPayload(Model, @KernelCamera^.Buffer[0], Streams[VideoStream].Capacity);
   KernelCamera^.PacketStamp := Now;
   Inc(KernelCamera^.Packets);
   Inc(KernelCamera^.Bytes, Length);
@@ -166,28 +205,36 @@ procedure CameraThread(Context: Pointer);
 var
   Due: QWord;
   Turn: LongWord;
+  Which: Integer;
+  Stream: ^TStream;
 begin
   repeat
     WaitForEventWithOptions(Wake, 1, False);
     AcquireMutex(Lock);
-    if Stream.Open and Stream.Started then
+    if Running then
     begin
-      Due := (Now - Stream.StartTime) div 125;
-      Turn := 0;
-      while (Stream.Done < Due) and (Turn < MostEachTurn) do
+      Due := MicroframesNow;
+      for Which := VideoStream to MetadataStream do
       begin
-        if KernelCamera <> nil then
-          ServeKernelMicroframe
-        else
-          ServeRelayMicroframe;
-        Inc(Stream.Done);
-        Inc(Turn);
-      end;
-      { Held up too long: what it could not serve is lost. }
-      while Stream.Done < Due do
-      begin
-        SkipVirtualCameraMicroframe(Model);
-        Inc(Stream.Done);
+        Stream := @Streams[Which];
+        if not (Stream^.Open and Stream^.Started) then
+          Continue;
+        Turn := 0;
+        while (Stream^.Done < Due) and (Turn < MostEachTurn) do
+        begin
+          if KernelCamera <> nil then
+            ServeKernelMicroframe
+          else
+            ServeRelayMicroframe(Which);
+          Inc(Stream^.Done);
+          Inc(Turn);
+        end;
+        { Held up too long: what it could not serve is lost. }
+        while Stream^.Done < Due do
+        begin
+          SkipMicroframe(Which);
+          Inc(Stream^.Done);
+        end;
       end;
     end;
     ReleaseMutex(Lock);
@@ -212,8 +259,9 @@ begin
   Description.InterfaceNumber := VirtualCameraControlInterface;
   Description.InterfaceClass := $0E;
   Description.InterfaceSubclass := $01;
-  Description.ClaimedCount := 1;
+  Description.ClaimedCount := 2;
   Description.Claimed[0] := VirtualCameraStreamingInterface;
+  Description.Claimed[1] := VirtualCameraMetadataInterface;
   VirtualCameraConfiguration(Length);
   Description.ConfigurationLength := Length;
   Description.Location[0] := 'v';
@@ -266,46 +314,77 @@ begin
   ReleaseMutex(Lock);
 end;
 
+function StreamOfEndpoint(Endpoint: Byte): Integer;
+begin
+  if Endpoint = VirtualCameraEndpoint then
+    Result := VideoStream
+  else if Endpoint = VirtualCameraMetadataEndpoint then
+    Result := MetadataStream
+  else
+    Result := -1;
+end;
+
 function OpenIsochronousOf(Context: Pointer; Endpoint: Byte; RawMaximumPacket: Word; Interval: Byte;
   Limit: Integer; const Routines: TRelayIsochronousRoutines; RoutinesContext: Pointer): LongInt;
+var
+  Which: Integer;
+  Other: Integer;
+  Bytes: LongWord;
 begin
-  if Endpoint <> VirtualCameraEndpoint then
+  Which := StreamOfEndpoint(Endpoint);
+  if Which < 0 then
     Exit(ErrorInvalidArgument);
-  if UsbIntervalBytes(RawMaximumPacket) > BusBytes then
-    Exit(ErrorNoSpace);
   AcquireMutex(Lock);
-  if Stream.Open then
+  { The bandwidth of every endpoint open, this one with them. }
+  Bytes := UsbIntervalBytes(RawMaximumPacket);
+  for Other := VideoStream to MetadataStream do
+    if (Other <> Which) and Streams[Other].Open then
+      Inc(Bytes, Streams[Other].Capacity);
+  if Streams[Which].Open then
     Result := ErrorBusy
+  else if Bytes > VirtualCameraBusBytes then
+    Result := ErrorNoSpace
   else
   begin
-    Stream.Routines := Routines;
-    Stream.Context := RoutinesContext;
-    Stream.Capacity := UsbIntervalBytes(RawMaximumPacket);
-    Stream.Started := False;
-    Stream.Open := True;
+    Streams[Which].Routines := Routines;
+    Streams[Which].Context := RoutinesContext;
+    Streams[Which].Capacity := UsbIntervalBytes(RawMaximumPacket);
+    Streams[Which].Started := False;
+    Streams[Which].Open := True;
     Result := ErrorNone;
   end;
   ReleaseMutex(Lock);
 end;
 
 procedure StartIsochronousOf(Context: Pointer);
+var
+  Which: Integer;
+  Started: Boolean;
 begin
-  { The device's time runs from the first packets queued. }
-  if Stream.Open and not Stream.Started then
-  begin
-    StartClock;
-    Stream.Started := True;
+  { A stream's time runs from its first packets queued (any level up to
+    dispatch: no lock; the thread looks at Started under it). }
+  Started := False;
+  for Which := VideoStream to MetadataStream do
+    if Streams[Which].Open and not Streams[Which].Started then
+    begin
+      StartStream(Which);
+      Started := True;
+    end;
+  if Started then
     SignalEvent(Wake);
-  end;
 end;
 
 procedure CloseIsochronousOf(Context: Pointer; Endpoint: Byte);
+var
+  Which: Integer;
 begin
+  Which := StreamOfEndpoint(Endpoint);
+  if Which < 0 then
+    Exit;
   { The thread finishes each packet as it takes it: none is in flight
     once it lets go of the lock. }
   AcquireMutex(Lock);
-  Stream.Open := False;
-  Stream.Started := False;
+  StopStream(Which);
   ReleaseMutex(Lock);
 end;
 
@@ -379,6 +458,9 @@ begin
   Frame := KernelCamera^.ModeFrames[ModeIndex];
   KernelCamera^.FrameIndex := KernelCamera^.Video.Frames[Frame].Index;
   KernelCamera^.Expected := UvcUncompressedFrameBytes(KernelCamera^.Video, Frame);
+  { The kernel path streams the YUY2 frames only (CommitVirtualCamera). }
+  if KernelCamera^.Expected = 0 then
+    Exit(ErrorUnsupported);
   MaximumFrameBytes := KernelCamera^.Expected;
   Interval := VirtualCameraInterval;
   Result := ErrorNone;
@@ -397,15 +479,14 @@ begin
     Exit(ErrorNoSpace);
   end;
   Model.Setting := 2;
-  Stream.Capacity := BusBytes;
+  Streams[VideoStream].Capacity := BusBytes;
   Sink.BeginFrame := @SinkBeginFrame;
   Sink.AppendData := @SinkAppendData;
   Sink.EndFrame := @SinkEndFrame;
   InitializeUvcFrameAssembler(KernelCamera^.Assembler, Sink, KernelCamera, KernelCamera^.Expected);
   KernelCamera^.Streaming := True;
-  Stream.Open := True;
-  StartClock;
-  Stream.Started := True;
+  Streams[VideoStream].Open := True;
+  StartStream(VideoStream);
   ReleaseMutex(Lock);
   Result := ErrorNone;
 end;
@@ -413,8 +494,7 @@ end;
 procedure KernelStop(Context: Pointer);
 begin
   AcquireMutex(Lock);
-  Stream.Open := False;
-  Stream.Started := False;
+  StopStream(VideoStream);
   if KernelCamera^.Streaming then
     StopUvcFrameAssembler(KernelCamera^.Assembler);
   KernelCamera^.Streaming := False;
@@ -486,7 +566,8 @@ begin
   InitializeVirtualCamera(Model);
   InitializeMutex(Lock);
   InitializeEvent(Wake, EventKindSynchronization, False);
-  FillMemory(@Stream, SizeOf(Stream), 0);
+  FillMemory(@Streams, SizeOf(Streams), 0);
+  Running := False;
   if DualModeDriverRunsInUserMode(DriverName) then
     BindRelay
   else

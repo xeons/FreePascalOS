@@ -115,7 +115,10 @@ uses
 
 const
   QueueTransfers = 16;
-  MaximumQueues = 2;
+  { A queue an open isochronous endpoint, of either direction: a UVC 1.5
+    camera's video and metadata, an audio function's playback and
+    capture, at once. As many as Drivers.Xhci keeps a device. }
+  MaximumQueues = 4;
   PageBytes = 4096;
   { An IN stream's packets kept on the controller, and how often one
     interrupts (a camera's every 125 us: every 8th is once a
@@ -777,7 +780,8 @@ begin
     CompleteBusEntry(Relay, Entries[Index]);
 end;
 
-function FreeQueue(Streams: PUsbStreams; IsIn: Boolean): PStreamQueue;
+{ A queue for Endpoint; nil if none is free or Endpoint has one. }
+function FreeQueue(Streams: PUsbStreams; Endpoint: Byte): PStreamQueue;
 var
   Index: Integer;
 begin
@@ -785,7 +789,7 @@ begin
   if Streams^.Queues = nil then
     Exit;
   for Index := 0 to MaximumQueues - 1 do
-    if Streams^.Queues^[Index].Open and (Streams^.Queues^[Index].IsIn = IsIn) then
+    if Streams^.Queues^[Index].Open and (Streams^.Queues^[Index].Endpoint = Endpoint) then
       Exit(nil);
   for Index := 0 to MaximumQueues - 1 do
     if not Streams^.Queues^[Index].Open then
@@ -819,7 +823,7 @@ begin
     if Streams^.Section = nil then
       Exit(ErrorInvalidArgument);
     IsIn := (Endpoint^.Address and $80) <> 0;
-    Queue := FreeQueue(Streams, IsIn);
+    Queue := FreeQueue(Streams, Endpoint^.Address);
     if Queue = nil then
       Exit(ErrorBusy);
     FillMemory(@Queue^.Transfers[0], SizeOf(Queue^.Transfers), 0);
@@ -961,16 +965,18 @@ var
   Queue: Integer;
   Index: Integer;
   Transfer: ^TStreamTransfer;
-  Entries: array[0..QueueTransfers * MaximumQueues - 1] of TAbiDriverRingEntry;
+  Entries: array[0..QueueTransfers - 1] of TAbiDriverRingEntry;
   Count: Integer;
   Picked: Boolean;
 begin
   Found := False;
-  Count := 0;
   if Streams^.Queues = nil then
     Exit;
-  PreviousLevel := AcquireSpinLock(Streams^.Lock);
+  { A queue at a time, its completions sent before the next. }
   for Queue := 0 to MaximumQueues - 1 do
+  begin
+    Count := 0;
+    PreviousLevel := AcquireSpinLock(Streams^.Lock);
     for Index := 0 to QueueTransfers - 1 do
     begin
       Transfer := @Streams^.Queues^[Queue].Transfers[Index];
@@ -989,9 +995,10 @@ begin
       if TakeFinishedLocked(Streams, Transfer^, Entries[Count]) then
         Inc(Count);
     end;
-  ReleaseSpinLock(Streams^.Lock, PreviousLevel);
-  for Index := 0 to Count - 1 do
-    CompleteBusEntry(Streams^.Relay, Entries[Index]);
+    ReleaseSpinLock(Streams^.Lock, PreviousLevel);
+    for Index := 0 to Count - 1 do
+      CompleteBusEntry(Streams^.Relay, Entries[Index]);
+  end;
 end;
 
 function CancelStreamTransfer(Relay: PRelay; RequestId: QWord): Boolean;

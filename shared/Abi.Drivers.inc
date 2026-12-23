@@ -344,6 +344,13 @@ const
     frame buffers) as a section handle, the one whose serial the
     relay's request named. }
   ControlGrantMapClassPool = 1107;
+  { A USB interface grant (1.2): TAbiGrantUsbConfigurationPiece, then up
+    to GrantUsbConfigurationPieceBytes bytes of the device's whole
+    configuration descriptor (wTotalLength, up to 64 KiB) from Offset;
+    the host reads piece after piece (a control call's record is at
+    most MaximumControlDataBytes). }
+  ControlGrantUsbReadConfiguration = 1108;
+  GrantUsbConfigurationPieceBytes = 8192;
 
   { TAbiGrantResource.Kind. }
   GrantResourceMemory = 1;
@@ -879,6 +886,16 @@ type
     Bytes: LongWord;
     { Out: the section's handle. }
     Section: Int64;
+  end;
+
+  TAbiGrantUsbConfigurationPiece = record
+    Size: LongWord;
+    { In: where in the descriptor the piece starts. }
+    Offset: LongWord;
+    { Out: the bytes that follow the record, and the descriptor's
+      length. }
+    Length: LongWord;
+    TotalLength: LongWord;
   end;
 
   TAbiGrantClassPool = record

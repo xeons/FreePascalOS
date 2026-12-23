@@ -153,7 +153,8 @@ type
     { The function's other interfaces, claimed with this one. }
     ClaimedCount: Integer;
     Claimed: array[0..6] of Byte;
-    Isochronous: array[0..1] of TIsochronousHook;
+    { A stream an endpoint (Drivers.Xhci keeps as many a device). }
+    Isochronous: array[0..MaximumIsochronousStreams - 1] of TIsochronousHook;
   end;
 
 var
@@ -515,16 +516,19 @@ var
   Binding: PUsbBinding;
   Hook: PIsochronousHook;
   Opened: Boolean;
+  Index: Integer;
 begin
   Binding := PUsbBinding(Context);
   if BindingIsGone(Binding) then
     Exit(ErrorNoDevice);
-  { One IN and one OUT stream a device (Drivers.Xhci). }
-  if (Endpoint and $80) <> 0 then
-    Hook := @Binding^.Isochronous[0]
-  else
-    Hook := @Binding^.Isochronous[1];
-  if Hook^.Open then
+  { A stream an endpoint (Drivers.Xhci). }
+  Hook := nil;
+  for Index := High(Binding^.Isochronous) downto 0 do
+    if not Binding^.Isochronous[Index].Open then
+      Hook := @Binding^.Isochronous[Index]
+    else if Binding^.Isochronous[Index].Endpoint = Endpoint then
+      Exit(ErrorBusy);
+  if Hook = nil then
     Exit(ErrorBusy);
   Hook^.Endpoint := Endpoint;
   Hook^.Routines := Routines;

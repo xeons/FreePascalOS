@@ -329,6 +329,42 @@ begin
   Result := 0;
 end;
 
+{ A piece of the device's configuration descriptor, whole as the bus
+  driver read it at enumeration (wTotalLength). }
+function ReadUsbConfiguration(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Piece: TAbiGrantUsbConfigurationPiece;
+  Relay: PRelay;
+  Configuration: PByte;
+  Length: LongWord;
+  Room: QWord;
+begin
+  Relay := Grant^.Relay;
+  if (Relay^.BusKind <> DriverBusUsbInterface) or not Assigned(Relay^.Usb.Configuration) then
+    Exit(Refuse(Grant, ControlGrantUsbReadConfiguration, ErrorUnsupported));
+  if DataBytes < SizeOf(Piece) then
+    Exit(Refuse(Grant, ControlGrantUsbReadConfiguration, ErrorInvalidArgument));
+  CopyMemory(@Piece, Data, SizeOf(Piece));
+  if not Relay^.Usb.Configuration(Relay^.Usb.Context, Configuration, Length) then
+    Exit(Refuse(Grant, ControlGrantUsbReadConfiguration, ErrorNoDevice));
+  if Piece.Offset > Length then
+    Exit(Refuse(Grant, ControlGrantUsbReadConfiguration, ErrorInvalidArgument));
+  Room := DataBytes - SizeOf(Piece);
+  if Room > GrantUsbConfigurationPieceBytes then
+    Room := GrantUsbConfigurationPieceBytes;
+  Piece.Length := Length - Piece.Offset;
+  if Piece.Length > Room then
+    Piece.Length := LongWord(Room);
+  Piece.TotalLength := Length;
+  Piece.Size := SizeOf(Piece);
+  CopyMemory(Data, @Piece, SizeOf(Piece));
+  if Piece.Length > 0 then
+    CopyMemory(PByte(Data) + SizeOf(Piece), Configuration + Piece.Offset, Piece.Length);
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantUsbReadConfiguration, Piece.Offset, Piece.Length,
+    ErrorNone, 0);
+  Result := 0;
+end;
+
 function ControlDeviceGrant(Grant: PDeviceGrant; Code: QWord; Data: Pointer; DataBytes: QWord): Int64;
 begin
   if Grant^.BoundProcessId <> CurrentProcess^.ProcessId then
@@ -343,6 +379,7 @@ begin
     ControlGrantUsbOpenRing: Result := OpenUsbRing(Grant, Data, DataBytes);
     ControlGrantUsbOpenStream: Result := OpenUsbStream(Grant, Data, DataBytes);
     ControlGrantMapClassPool: Result := MapClassPool(Grant, Data, DataBytes);
+    ControlGrantUsbReadConfiguration: Result := ReadUsbConfiguration(Grant, Data, DataBytes);
   else
     Result := Refuse(Grant, Code, ErrorUnsupported);
   end;

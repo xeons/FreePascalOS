@@ -49,6 +49,8 @@ uses
   Driver.UsbClass,
   Driver.UsbReplay,
   Relay.VirtualCameraModel,
+  Drivers.UsbFunctionInterfaces,
+  Drivers.UvcMetadata,
   UsbVideo.Driver;
 
 const
@@ -58,7 +60,9 @@ const
   PoolSerial = 7;
   MicroframesEachFrame = 266;
   ModeSmall = 0;
+  ModeMiddle = 1;
   ModeLarge = 2;
+  ModeTotal = 3 + VirtualCameraMjpegFrames;
 
 type
   TCameraBus = class(TModelUsbBus)
@@ -66,7 +70,7 @@ type
     function AnswerControl(Setup: QWord; const Data: TBytes; out Answer: TBytes): LongInt; override;
     function SelectSetting(InterfaceNumber, Setting: Byte): LongInt; override;
     function FillIsochronous(Endpoint: Byte; Data: PByte; Capacity: LongWord): LongWord; override;
-    procedure MissMicroframe; override;
+    procedure MissMicroframe(Endpoint: Byte); override;
   public
     Model: TVirtualCameraModel;
     constructor Create;
@@ -138,8 +142,9 @@ begin
   Description.InterfaceNumber := VirtualCameraControlInterface;
   Description.InterfaceClass := $0E;
   Description.InterfaceSubclass := $01;
-  Description.ClaimedCount := 1;
+  Description.ClaimedCount := 2;
   Description.Claimed[0] := VirtualCameraStreamingInterface;
+  Description.Claimed[1] := VirtualCameraMetadataInterface;
   VirtualCameraConfiguration(Length);
   Description.ConfigurationLength := Length;
   StrPLCopy(@Description.Location[0], 'v3', High(Description.Location));
@@ -149,10 +154,11 @@ end;
 
 function TCameraBus.AnswerControl(Setup: QWord; const Data: TBytes; out Answer: TBytes): LongInt;
 var
-  Buffer: array[0..4095] of Byte;
+  Buffer: TBytes;
   Moved: LongWord;
 begin
-  FillChar(Buffer, SizeOf(Buffer), 0);
+  SetLength(Buffer, 65536);
+  FillChar(Buffer[0], Length(Buffer), 0);
   if Length(Data) > 0 then
     Move(Data[0], Buffer[0], Length(Data));
   Result := AnswerVirtualCameraControl(Model, Setup, @Buffer[0], Moved);
@@ -166,10 +172,18 @@ begin
 end;
 
 function TCameraBus.SelectSetting(InterfaceNumber, Setting: Byte): LongInt;
+var
+  Bytes: LongWord;
 begin
-  { What the relay's virtual camera does: the bus has no room for more
-    than 1024 bytes a microframe. }
-  if VirtualCameraSettingBytes(Setting) > 1024 then
+  { What the relay's virtual camera does: the bus fits
+    VirtualCameraBusBytes a microframe over both streams. }
+  if InterfaceNumber = VirtualCameraMetadataInterface then
+    Bytes := VirtualCameraEndpointBytes(InterfaceNumber, Setting) +
+      VirtualCameraEndpointBytes(VirtualCameraStreamingInterface, Model.Setting)
+  else
+    Bytes := VirtualCameraEndpointBytes(InterfaceNumber, Setting) +
+      VirtualCameraEndpointBytes(VirtualCameraMetadataInterface, Model.MetadataSetting);
+  if Bytes > VirtualCameraBusBytes then
     Exit(ErrorNoSpace);
   { The relay opens an isochronous setting's endpoints into the stream
     pool: none, no setting. }
@@ -180,14 +194,18 @@ end;
 
 function TCameraBus.FillIsochronous(Endpoint: Byte; Data: PByte; Capacity: LongWord): LongWord;
 begin
+  if Endpoint = VirtualCameraMetadataEndpoint then
+    Exit(NextVirtualCameraMetadata(Model, Data, Capacity));
   if Model.Setting = 0 then
     Exit(0);
   Result := NextVirtualCameraPayload(Model, Data, Capacity);
 end;
 
-procedure TCameraBus.MissMicroframe;
+procedure TCameraBus.MissMicroframe(Endpoint: Byte);
 begin
-  if Model.Setting <> 0 then
+  if Endpoint = VirtualCameraMetadataEndpoint then
+    SkipVirtualCameraMetadata(Model)
+  else if Model.Setting <> 0 then
     SkipVirtualCameraMicroframe(Model);
 end;
 
@@ -363,6 +381,7 @@ var
   Control: TAbiCameraControl;
   Asked: TAsked;
   Live: Boolean;
+  ConfigurationLength: LongWord;
 begin
   Live := Run.Model <> nil;
   Run.Completer := TCompleter.Create;
@@ -384,8 +403,12 @@ begin
   if Live then
   begin
     CheckNumber(Event.Kind, DriverCameraEventPublished, 'user mode: the camera published');
-    CheckNumber(Event.ModeTotal, 3, 'user mode: its three modes');
-    CheckNumber(Event.ModeCount, 3, 'user mode: all in the first event');
+    VirtualCameraConfiguration(ConfigurationLength);
+    Check(ConfigurationLength > 4096, Format('user mode: the camera''s descriptors pass 4 KiB (%d bytes)',
+      [ConfigurationLength]));
+    CheckNumber(Event.ModeTotal, ModeTotal, 'user mode: every mode, past the first 4 KiB of descriptors');
+    CheckNumber(Event.ModeCount, DriverCameraEventModesEach, 'user mode: the first event full');
+    Check(Run.Driver.HasMetadata, 'user mode: the metadata stream found (interface 2)');
     CheckNumber(Event.Description.Vendor, VirtualCameraVendor, 'user mode: the vendor');
     CheckNumber(Event.Description.Version, $0110, 'user mode: UVC 1.1');
     CheckNumber(Event.Modes[0].Width, 160, 'user mode: mode 0 is 160 wide');
@@ -394,8 +417,17 @@ begin
       'user mode: brightness among the controls');
     Check(StrPas(@Event.Description.Location[0]) = 'Port v3', 'user mode: the location');
   end;
+  Check(Call(Run, DriverRequestRead, DriverControlCameraEvent, 0, SizeOf(TAbiDriverCameraEvent), Item) and
+    (Item.Status = ErrorNone), 'user mode: the second event read completes');
+  Event := EventOf(Item);
+  if Live then
+  begin
+    CheckNumber(Event.Kind, DriverCameraEventModes, 'user mode: the rest of the modes');
+    CheckNumber(Event.FirstMode, DriverCameraEventModesEach, 'user mode: from where the first ended');
+    CheckNumber(Event.ModeCount, ModeTotal - DriverCameraEventModesEach, 'user mode: the MJPEG modes after');
+  end;
   Asked := Ask(Run, DriverRequestRead, DriverControlCameraEvent, 0, SizeOf(TAbiDriverCameraEvent));
-  Check(not Run.Completer.Take(Asked.Request.Entry.RequestId, Item), 'user mode: a second event read waits');
+  Check(not Run.Completer.Take(Asked.Request.Entry.RequestId, Item), 'user mode: a third event read waits');
   { Configure the large mode, start: no bandwidth. }
   Check(Call(Run, DriverRequestControl, DriverControlCameraConfigure, ModeLarge, 0, Item) and
     (Item.Status = ErrorNone), 'user mode: 640x480 configures');
@@ -417,7 +449,10 @@ begin
   if Live then
   begin
     CheckNumber(Run.Model.Model.Setting, 1, 'user mode: setting 1 selected (512 bytes a microframe)');
-    CheckNumber(Run.Model.QueuedStreamPackets, 6 * 32, 'user mode: 6 transfers of 32 packets queued');
+    CheckNumber(Run.Model.Model.MetadataSetting, 1, 'user mode: the metadata''s setting 1 beside it');
+    Check(Run.Driver.Metadata.Streaming, 'user mode: the metadata streams');
+    CheckNumber(Run.Model.QueuedStreamPackets, 6 * 32 + 4 * 32,
+      'user mode: 6 transfers of 32 packets queued for the video, 4 for the metadata');
   end;
   PostFill(Run);
   PostFill(Run);
@@ -432,6 +467,11 @@ begin
     CheckNumber(Run.LastStatistics.LostPackets, 0, 'user mode: no packet lost');
     Check(Run.LastStatistics.Packets >= QWord(MicroframesEachFrame * 3), 'user mode: the packets counted');
     Check(Run.LastReportTime <> 0, 'user mode: frames carry the bus completion''s time');
+    Check(Run.Driver.Metadata.Counts.Blocks >= 4, Format('user mode: metadata blocks came beside the frames (%d)',
+      [Run.Driver.Metadata.Counts.Blocks]));
+    CheckNumber(Run.Driver.Metadata.Counts.OutOfStep, 0, 'user mode: no metadata block lost');
+    CheckNumber(Run.Driver.Metadata.Counts.Bytes, Run.Driver.Metadata.Counts.Blocks * VirtualCameraMetadataBlockBytes,
+      'user mode: every metadata block whole');
   end;
   { Controls while streaming. }
   Check(Call(Run, DriverRequestRead, DriverControlCameraGetControl, CameraControlBrightness,
@@ -483,9 +523,29 @@ begin
   if Live then
   begin
     CheckNumber(Run.Model.Model.Setting, 0, 'user mode: setting 0 again');
+    CheckNumber(Run.Model.Model.MetadataSetting, 0, 'user mode: the metadata''s setting 0 again');
     CheckNumber(Run.Model.QueuedStreamPackets, 0, 'user mode: no transfer left');
   end;
   TakeFrames(Run, False);
+  { 320x240 takes setting 2: the metadata does not fit beside it (each
+    endpoint's bandwidth counted), the pictures stream without it. }
+  Check(Call(Run, DriverRequestControl, DriverControlCameraConfigure, ModeMiddle, 0, Item) and
+    (Item.Status = ErrorNone), 'user mode: 320x240 configures');
+  Check(Call(Run, DriverRequestControl, DriverControlCameraStart, PoolSerial, 0, Item) and
+    (Item.Status = ErrorNone), 'user mode: 320x240 starts');
+  Check(Run.Driver.Streaming and not Run.Driver.Metadata.Streaming,
+    'user mode: the video streams, the metadata (no bandwidth beside setting 2) does not');
+  if Live then
+  begin
+    CheckNumber(Run.Model.Model.Setting, 2, 'user mode: setting 2 selected');
+    CheckNumber(Run.Model.Model.MetadataSetting, 0, 'user mode: the metadata stays at setting 0');
+    CheckNumber(Run.Model.QueuedStreamPackets, 6 * 32, 'user mode: only the video''s transfers queued');
+  end;
+  Advance(Run, MicroframesEachFrame * 2, False);
+  Check(Call(Run, DriverRequestControl, DriverControlCameraStop, PoolSerial, 0, Item) and (Item.Status = ErrorNone),
+    'user mode: stop again');
+  if Live then
+    CheckNumber(Run.Model.QueuedStreamPackets, 0, 'user mode: nothing left queued');
   Check(Call(Run, DriverRequestRead, DriverControlCameraFill, Int64(QWord(0) or (QWord(PoolSerial) shl 32)),
     SizeOf(TAbiDriverCameraFrame), Item) and (Item.Status = ErrorInterrupted),
     'user mode: a fill while stopped completes ErrorInterrupted');
@@ -502,6 +562,52 @@ begin
   Run.Completer.Free;
 end;
 
+{ The metadata stream found in the descriptors; blocks counted. }
+procedure TestMetadataUnits;
+var
+  Data: PByte;
+  Length: LongWord;
+  Interfaces: TUsbFunctionInterfaces;
+  Stream: TUvcMetadataStream;
+  Counts: TUvcMetadataCounts;
+  Payload: array[0..27] of Byte;
+
+  procedure Send(Flags: Byte; Bytes: LongWord);
+  begin
+    FillChar(Payload, SizeOf(Payload), 0);
+    Payload[0] := 12;
+    Payload[1] := $80 or Flags;
+    UvcMetadataPayloadArrived(Counts, @Payload[0], 12 + Bytes);
+  end;
+
+begin
+  Data := VirtualCameraConfiguration(Length);
+  FindUsbFunctionInterfaces(Data, Length, VirtualCameraControlInterface, Interfaces);
+  CheckNumber(Interfaces.Count, 3, 'metadata: the function has three interfaces');
+  Check(FindUvcMetadataStream(Data, Length, VirtualCameraControlInterface, VirtualCameraStreamingInterface, Stream),
+    'metadata: the second streaming interface found');
+  CheckNumber(Stream.InterfaceNumber, VirtualCameraMetadataInterface, 'metadata: interface 2');
+  CheckNumber(Stream.Setting, 1, 'metadata: its setting 1');
+  CheckNumber(Stream.Endpoint, VirtualCameraMetadataEndpoint, 'metadata: endpoint 82h');
+  CheckNumber(Stream.PacketBytes, VirtualCameraMetadataBytes, 'metadata: 64 bytes an interval');
+  Check(not FindUvcMetadataStream(Data, 200, VirtualCameraControlInterface, VirtualCameraStreamingInterface, Stream),
+    'metadata: none in a descriptor cut short');
+  ResetUvcMetadataCounts(Counts);
+  Send($02, 16);
+  Send($00, 0);
+  Send($01, 8);
+  Send($03, 8);
+  { FID not toggled: a block's end was lost. }
+  Send($03, 16);
+  Send($40, 0);
+  UvcMetadataPayloadArrived(Counts, @Payload[0], 1);
+  CheckNumber(Counts.Blocks, 3, 'metadata: blocks end at EOF');
+  CheckNumber(Counts.Bytes, 48, 'metadata: their bytes');
+  CheckNumber(Counts.OutOfStep, 1, 'metadata: a block with FID not toggled');
+  CheckNumber(Counts.Errors, 1, 'metadata: a payload with ERR');
+  CheckNumber(Counts.Invalid, 1, 'metadata: a payload shorter than its header');
+end;
+
 procedure TestUvcUserMode;
 var
   Run: TRun;
@@ -509,6 +615,7 @@ var
   Capture: TStringList;
   Description: TAbiGrantUsbDescription;
 begin
+  TestMetadataUnits;
   Run := Default(TRun);
   Run.Model := TCameraBus.Create;
   Recording := TRecordingUsbBus.Create(Run.Model);

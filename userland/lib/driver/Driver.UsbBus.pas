@@ -151,6 +151,11 @@ type
     { The class device's pool whose serial the relay named. }
     function MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt; virtual;
     procedure UnmapClassPool(var Pool: TClassPool); virtual;
+    { The device's whole configuration descriptor (wTotalLength, up to
+      64 KiB, as the bus driver read it), ErrorUnsupported for a bus
+      that cannot give it (then a GET_DESCRIPTOR through a transfer
+      reads at most UsbMaximumTransfer). }
+    function ReadConfiguration(out Data: TBytes): LongInt; virtual;
   end;
 
 { DriverUsbControl's setup packet. }
@@ -259,6 +264,12 @@ end;
 procedure TUsbDeviceBus.UnmapClassPool(var Pool: TClassPool);
 begin
   Pool := Default(TClassPool);
+end;
+
+function TUsbDeviceBus.ReadConfiguration(out Data: TBytes): LongInt;
+begin
+  Data := nil;
+  Result := ErrorUnsupported;
 end;
 
 function UsbIsochronousTransfer(Tag: QWord; Operation: LongWord; Endpoint: Byte;

@@ -62,8 +62,11 @@ const
   TransfersInFlight = 6;
   PacketsPerTransfer = 32;
   BulkTransfersInFlight = 4;
-  { The pool: room for the largest packets (a page each). }
-  StreamPoolBytes = TransfersInFlight * PacketsPerTransfer * 4096;
+  { The pool: room for the largest packets (a page each), then the
+    metadata stream's (UsbVideo.Metadata: 4 transfers of 32 packets of
+    1 KiB at most). }
+  StreamMetadataOffset = TransfersInFlight * PacketsPerTransfer * 4096;
+  StreamPoolBytes = StreamMetadataOffset + 4 * PacketsPerTransfer * 1024;
   { Tags of the stream's transfers: StreamTagBase + the transfer's
     index. }
   StreamTagBase = $10000;

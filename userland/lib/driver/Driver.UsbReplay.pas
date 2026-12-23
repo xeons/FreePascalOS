@@ -40,9 +40,11 @@
 
   Streams (U2): the model bus has a stream pool and class pools (memory
   of its own); a test moves time on with ServeMicroframes, each
-  microframe giving the oldest isochronous IN packet queued to the model
-  (FillIsochronous; none queued: MissMicroframe) and each OUT one to
-  TakeIsochronous. Bulk transfers in the pool are answered at once
+  microframe giving, for each endpoint streaming (one with isochronous
+  transfers submitted since the last SET_INTERFACE that found it idle),
+  its oldest packet queued to the model: an IN one to FillIsochronous
+  (none queued: MissMicroframe), an OUT one to TakeIsochronous. Two
+  streams of one device go on side by side. Bulk transfers in the pool are answered at once
   (FillBulk, TakeOut), alternate settings by SelectSetting.
 
   A capture is text, a line an event:
@@ -53,6 +55,7 @@
     I <id> <operation> <endpoint> <count> <length,length,...> <data|->
     P <id> <status> <moved> <actual/status/frame,...> <data|->
     B <id> <operation> <endpoint> <length> <data|->
+    D 0 <status> <data|->
 
   numbers in hexadecimal but status, counts and lengths in decimal,
   data as hex bytes (an isochronous transfer's: its packets' bytes one
@@ -60,7 +63,9 @@
   replay puts in its pool where the transfer asked), runs folded in
   them ("(0A80*74)": 0A 80 74 times, CompactHex); '#' starts a
   comment line. Ids are the recorded run's. I and P are isochronous
-  transfers, B a bulk transfer in the stream pool (its completion a C).
+  transfers, B a bulk transfer in the stream pool (its completion a C),
+  D the whole configuration descriptor read from the grant
+  (ReadConfiguration).
 }
 unit Driver.UsbReplay;
 
@@ -113,7 +118,10 @@ type
       FPool: TBytes;
       FClassPools: array of TModelPool;
       FMicroframe: QWord;
+      FActive: array of Byte;
     procedure AddCompletion(const Completion: TUsbCompletion);
+    procedure Activate(Endpoint: Byte);
+    procedure DeactivateIdle;
     procedure FinishStream(Index: LongInt; Status: LongInt);
   protected
     FDescription: TAbiGrantUsbDescription;
@@ -128,7 +136,7 @@ type
       queued. }
     function FillIsochronous(Endpoint: Byte; Data: PByte; Capacity: LongWord): LongWord; virtual;
     procedure TakeIsochronous(Endpoint: Byte; Data: PByte; Length: LongWord); virtual;
-    procedure MissMicroframe; virtual;
+    procedure MissMicroframe(Endpoint: Byte); virtual;
     { A bulk IN transfer in the pool: what comes (up to Capacity). }
     function FillBulk(Endpoint: Byte; Data: PByte; Capacity: LongWord): LongWord; virtual;
   public
@@ -143,6 +151,8 @@ type
     function StreamPool: PByte; override;
     function StreamPoolBytes: LongWord; override;
     function MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt; override;
+    { The descriptor as GET_DESCRIPTOR of 64 KiB answers it. }
+    function ReadConfiguration(out Data: TBytes): LongInt; override;
     { A class pool the relay would have made (a camera's frame buffers). }
     procedure ProvideClassPool(Serial, BufferCount, BufferBytes: LongWord);
     { Moves time on Count microframes (125 us each; Clock goes with it,
@@ -182,6 +192,7 @@ type
     function StreamPoolBytes: LongWord; override;
     function MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt; override;
     procedure UnmapClassPool(var Pool: TClassPool); override;
+    function ReadConfiguration(out Data: TBytes): LongInt; override;
     constructor Create(Inner: TUsbDeviceBus);
     destructor Destroy; override;
     function DescribeUsb(out Description: TAbiGrantUsbDescription): LongInt; override;
@@ -240,6 +251,7 @@ type
     function StreamPoolBytes: LongWord; override;
     function MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt; override;
     procedure ProvideClassPool(Serial, BufferCount, BufferBytes: LongWord);
+    function ReadConfiguration(out Data: TBytes): LongInt; override;
     constructor Create(const Description: TAbiGrantUsbDescription; Capture: TStrings);
     function DescribeUsb(out Description: TAbiGrantUsbDescription): LongInt; override;
     function Submit(const Transfer: TUsbTransfer; out TransferId: QWord): LongInt; override;
@@ -439,8 +451,45 @@ procedure TModelUsbBus.TakeIsochronous(Endpoint: Byte; Data: PByte; Length: Long
 begin
 end;
 
-procedure TModelUsbBus.MissMicroframe;
+procedure TModelUsbBus.MissMicroframe(Endpoint: Byte);
 begin
+end;
+
+function TModelUsbBus.ReadConfiguration(out Data: TBytes): LongInt;
+const
+  GetConfiguration = QWord($80) or (QWord(6) shl 8) or (QWord($0200) shl 16) or (QWord($FFFF) shl 48);
+begin
+  Result := AnswerControl(GetConfiguration, nil, Data);
+  if Result <> ErrorNone then
+    Data := nil;
+end;
+
+procedure TModelUsbBus.Activate(Endpoint: Byte);
+var
+  Index: LongInt;
+begin
+  for Index := 0 to High(FActive) do
+    if FActive[Index] = Endpoint then
+      Exit;
+  Insert(Endpoint, FActive, Length(FActive));
+end;
+
+{ A SET_INTERFACE: endpoints with nothing queued stop streaming. }
+procedure TModelUsbBus.DeactivateIdle;
+var
+  Index: LongInt;
+  Stream: LongInt;
+  Busy: Boolean;
+begin
+  for Index := High(FActive) downto 0 do
+  begin
+    Busy := False;
+    for Stream := 0 to High(FStreams) do
+      if FStreams[Stream].Endpoint = FActive[Index] then
+        Busy := True;
+    if not Busy then
+      Delete(FActive, Index, 1);
+  end;
 end;
 
 function TModelUsbBus.FillBulk(Endpoint: Byte; Data: PByte; Capacity: LongWord): LongWord;
@@ -525,7 +574,9 @@ procedure TModelUsbBus.ServeMicroframes(Count: LongInt);
 var
   Turn: LongInt;
   Index: LongInt;
+  Active: LongInt;
   Wanted: LongWord;
+  Endpoint: Byte;
   Served: Boolean;
   Packet: ^TAbiUsbIsochronousPacket;
 begin
@@ -533,11 +584,16 @@ begin
   begin
     Inc(FMicroframe);
     Inc(Clock, 125);
-    for Wanted := DriverUsbIsochronousIn to DriverUsbIsochronousOut do
+    for Active := 0 to High(FActive) do
     begin
+      Endpoint := FActive[Active];
+      if (Endpoint and $80) <> 0 then
+        Wanted := DriverUsbIsochronousIn
+      else
+        Wanted := DriverUsbIsochronousOut;
       Served := False;
       for Index := 0 to High(FStreams) do
-        if (FStreams[Index].Operation = Wanted) and (FStreams[Index].Next < Length(FStreams[Index].Packets)) then
+        if (FStreams[Index].Endpoint = Endpoint) and (FStreams[Index].Next < Length(FStreams[Index].Packets)) then
         begin
           Packet := @FStreams[Index].Packets[FStreams[Index].Next];
           if Wanted = DriverUsbIsochronousIn then
@@ -566,7 +622,7 @@ begin
       if not Served and (Wanted = DriverUsbIsochronousIn) then
       begin
         Inc(Missed);
-        MissMicroframe;
+        MissMicroframe(Endpoint);
       end;
     end;
   end;
@@ -623,6 +679,7 @@ begin
     FStreams[High(FStreams)].Operation := Transfer.Operation;
     FStreams[High(FStreams)].Endpoint := Transfer.Endpoint;
     FStreams[High(FStreams)].Packets := Copy(Transfer.Packets);
+    Activate(Transfer.Endpoint);
     Exit(ErrorNone);
   end;
   if Transfer.InPool then
@@ -647,6 +704,7 @@ begin
   case Transfer.Operation of
     DriverUsbSetInterface:
       begin
+        DeactivateIdle;
         Completion.Status := SelectSetting(Byte(Transfer.Setup), Byte(Transfer.Setup shr 8));
         AddCompletion(Completion);
       end;
@@ -961,6 +1019,15 @@ begin
   Result := FInner.Outstanding;
 end;
 
+function TRecordingUsbBus.ReadConfiguration(out Data: TBytes): LongInt;
+begin
+  Result := FInner.ReadConfiguration(Data);
+  if Length(Data) > 0 then
+    FCapture.Add(Format('D 0 %d %s', [Result, CompactHex(Data)]))
+  else
+    FCapture.Add(Format('D 0 %d -', [Result]));
+end;
+
 procedure TRecordingUsbBus.Comment(const Text: string);
 begin
   FCapture.Add('# ' + Text);
@@ -1001,6 +1068,11 @@ begin
           Event.Status := StrToInt(Fields[2]);
           Event.Moved := StrToInt(Fields[3]);
           Event.Data := ExpandHex(Fields[4]);
+        end;
+      'D':
+        begin
+          Event.Status := StrToInt(Fields[2]);
+          Event.Data := ExpandHex(Fields[3]);
         end;
       'I':
         begin
@@ -1070,6 +1142,19 @@ begin
     if FPairs[Index].Recorded = Recorded then
       Exit(Index);
   Result := -1;
+end;
+
+function TReplayUsbBus.ReadConfiguration(out Data: TBytes): LongInt;
+begin
+  Data := nil;
+  if (FPosition >= Length(FEvents)) or (FEvents[FPosition].Kind <> 'D') then
+  begin
+    Mismatch('an unrecorded read of the configuration descriptor');
+    Exit(ErrorIo);
+  end;
+  Data := Copy(FEvents[FPosition].Data);
+  Result := FEvents[FPosition].Status;
+  Inc(FPosition);
 end;
 
 function TReplayUsbBus.OpenStreamPool(Bytes: LongWord): LongInt;

@@ -97,6 +97,7 @@ type
     function StreamPoolBytes: LongWord; override;
     function MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt; override;
     procedure UnmapClassPool(var Pool: TClassPool); override;
+    function ReadConfiguration(out Data: TBytes): LongInt; override;
     function EventHandle: Int64; override;
     function PrepareToSleep: Boolean; override;
     procedure Woken; override;
@@ -191,6 +192,36 @@ begin
   if FStreamPool = nil then
     Exit(ErrorOutOfMemory);
   FStreamBytes := Bytes;
+end;
+
+function TGrantUsbBus.ReadConfiguration(out Data: TBytes): LongInt;
+var
+  Buffer: array of Byte;
+  Piece: ^TAbiGrantUsbConfigurationPiece;
+  Offset: LongWord;
+begin
+  Data := nil;
+  SetLength(Buffer, SizeOf(TAbiGrantUsbConfigurationPiece) + GrantUsbConfigurationPieceBytes);
+  Piece := @Buffer[0];
+  Offset := 0;
+  repeat
+    FillChar(Buffer[0], Length(Buffer), 0);
+    Piece^.Size := SizeOf(TAbiGrantUsbConfigurationPiece);
+    Piece^.Offset := Offset;
+    Result := StatusOf(KernelControlHandleWithData(FGrant, ControlGrantUsbReadConfiguration, @Buffer[0],
+      Length(Buffer), ControlDataIn or ControlDataOut));
+    if Result <> ErrorNone then
+      Exit;
+    if Length(Data) = 0 then
+      SetLength(Data, Piece^.TotalLength);
+    if (Piece^.TotalLength <> LongWord(Length(Data))) or (Piece^.Length > Piece^.TotalLength - Offset) then
+      Exit(ErrorInvalidArgument);
+    if Piece^.Length > 0 then
+      Move(Buffer[SizeOf(TAbiGrantUsbConfigurationPiece)], Data[Offset], Piece^.Length);
+    Inc(Offset, Piece^.Length);
+  until (Piece^.Length = 0) or (Offset >= Piece^.TotalLength);
+  if Offset <> LongWord(Length(Data)) then
+    Result := ErrorIo;
 end;
 
 function TGrantUsbBus.StreamPool: PByte;

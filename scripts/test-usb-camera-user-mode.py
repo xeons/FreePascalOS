@@ -346,11 +346,19 @@ def run_user_mode():
     machine.check('the virtual camera is driven by usb-video in a host process',
                   machine.wait_for('usb-video runs in process', 60))
     machine.collect(2)
-    machine.check('usb-video found the camera\'s modes',
-                  '3 modes, streaming interface 1 by isochronous transfers' in host_log(machine, 'usb-video', 'LOG1'))
+    output = host_log(machine, 'usb-video', 'LOG1')
+    found = re.search(r'(\d+) modes \((\d+) bytes of descriptors\), streaming interface 1 by isochronous transfers',
+                      output)
+    machine.check('usb-video found every mode of the camera (%s)' % (found.group(1) if found else 'none'),
+                  found is not None and found.group(1) == '47')
+    machine.check('reading the whole configuration descriptor (%s bytes, past 4 KiB)' %
+                  (found.group(2) if found else '?'), found is not None and int(found.group(2)) > 4096)
+    machine.check('and the metadata stream beside the video',
+                  'metadata stream on interface 2, setting 1, endpoint 82h (64 bytes an interval)' in output)
     text, ok = machine.run('camera', 'LIST')
     machine.check('camera lists it: 1209:0001, UVC 1.10', ok and 'USB camera 1209:0001, UVC 1.10' in text)
-    machine.check('with its three modes', 'mode 2: YUY2 640 x 480' in text)
+    machine.check('with its YUY2 modes', 'mode 2: YUY2 640 x 480' in text)
+    machine.check('and its MJPEG modes past the first 4 KiB of descriptors', 'mode 46: MJPG 1568 x 882' in text)
 
     text, ok, values = measure(machine, 'user mode')
     machine.check('160x120 streams for 10 s', ok and values is not None)
@@ -360,6 +368,22 @@ def run_user_mode():
                       values['gaps'] == 0)
         machine.check('no packet lost', values['lost'] == 0)
     print_latency(machine, 'user mode')
+    output = host_log(machine, 'metadata', 'LOG4')
+    machine.check('the metadata streamed beside the video (two isochronous IN streams of one device)',
+                  'metadata streaming on endpoint 82h beside the video' in output)
+    blocks = re.findall(r'metadata stream: (\d+) blocks, (\d+) bytes, (\d+) out of step, (\d+) packets lost', output)
+    if blocks:
+        print(PREFIX + 'user mode: metadata beside the video: %s blocks, %s bytes, %s out of step, %s packets lost' %
+              blocks[-1])
+    machine.check('a metadata block a frame, none lost', blocks and int(blocks[-1][0]) >= 250 and
+                  blocks[-1][2] == '0' and blocks[-1][3] == '0')
+
+    text, ok, values = stream(machine, '-m 1 -n', 3, 'MIDDLE')
+    machine.check('320x240 streams (setting 2)', ok and values is not None and values['fps'] >= 25 and
+                  values['bad'] == 0 and values['missed'] == 0)
+    machine.check('without the metadata, which the bus cannot fit beside setting 2 (each endpoint\'s bandwidth)',
+                  'metadata setting 1: the bus has not the bandwidth beside the video' in
+                  host_log(machine, 'metadata', 'LOG5'))
 
     start = len(machine.received)
     text, ok = machine.run('camera -m 2 stream 2', 'LARGE', 40)

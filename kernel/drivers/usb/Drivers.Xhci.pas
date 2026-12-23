@@ -151,9 +151,12 @@ const
 
   { Interrupt IN endpoints read over and over, per device. }
   MaximumInterruptPipes = 8;
-  { One isochronous OUT and one IN stream a device (a Bluetooth
-    controller's SCO audio goes both ways at once). }
-  MaximumIsochronousStreams = 2;
+  { Isochronous streams a device, one an endpoint, of either direction
+    (a Bluetooth controller's SCO audio goes both ways at once; a UVC
+    1.5 camera streams video and metadata on two IN endpoints, and may
+    have a microphone besides). Each open endpoint gets its bandwidth
+    from Configure Endpoint. }
+  MaximumIsochronousStreams = 4;
   { Resume and removal handlers per device (one per class driver of an
     interface, at most). }
   MaximumDeviceHandlers = 8;
@@ -364,8 +367,8 @@ function UsbStartInterruptIn(Device: PUsbDevice; Address: Byte; MaximumPacket: W
 function UsbStartBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Length: LongWord;
   Handler: TUsbReportHandler; Context: Pointer): Boolean;
 { Makes the isochronous OUT endpoint Address (Interval as in its
-  endpoint descriptor) usable for a stream fed by Routines. One OUT
-  stream per device. }
+  endpoint descriptor) usable for a stream fed by Routines. A stream an
+  endpoint, up to MaximumIsochronousStreams a device. }
 function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte;
   const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 { Makes the isochronous IN endpoint Address usable for a stream whose
@@ -374,8 +377,8 @@ function UsbOpenIsochronousOut(Device: PUsbDevice; Address: Byte; MaximumPacket:
   (bits 11-12: a high speed endpoint's extra transactions), which tells
   apart alternate settings of the same endpoint. Up to Limit packets
   are kept queued; every InterruptEvery'th interrupts. False if the
-  controller refuses it (not enough bandwidth, say). One IN and one OUT
-  stream per device. }
+  controller refuses it (not enough bandwidth, say), or a stream is
+  open on Address already or MaximumIsochronousStreams are. }
 function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacket: Word; Interval: Byte;
   Limit, InterruptEvery: Integer; const Routines: TIsochronousRoutines; Context: Pointer): Boolean;
 { Closes the device's isochronous streams: each endpoint stopped, every
@@ -1899,9 +1902,9 @@ begin
   Shape.IsVersionOneOrLater := PXhciController(Device^.Controller)^.InterfaceVersion >= $100;
 end;
 
-{ A free stream slot of the device, -1 if none or if a stream of that
-  direction is open already. }
-function FreeIsochronousStream(Device: PUsbDevice; IsInput: Boolean): Integer;
+{ A free stream slot of the device, -1 if none or if a stream is open
+  on endpoint context ContextIndex already. }
+function FreeIsochronousStream(Device: PUsbDevice; ContextIndex: LongWord): Integer;
 var
   Index: Integer;
 begin
@@ -1909,7 +1912,7 @@ begin
   for Index := MaximumIsochronousStreams - 1 downto 0 do
     if Device^.IsochronousContexts[Index] = 0 then
       Result := Index
-    else if Device^.Isochronous[Index].Shape.IsInput = IsInput then
+    else if Device^.IsochronousContexts[Index] = ContextIndex then
       Exit(-1);
 end;
 
@@ -1920,9 +1923,10 @@ var
   Shape: TIsochronousShape;
   Stream: Integer;
 begin
-  Stream := FreeIsochronousStream(Device, False);
-  if (Stream < 0) or (MaximumPacket = 0) or ((Address and $80) <> 0) or
-     not EndpointContextIndex(Address, ContextIndex) then
+  if (MaximumPacket = 0) or ((Address and $80) <> 0) or not EndpointContextIndex(Address, ContextIndex) then
+    Exit(False);
+  Stream := FreeIsochronousStream(Device, ContextIndex);
+  if Stream < 0 then
     Exit(False);
   Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousOut, MaximumPacket, Interval);
   if not Result then
@@ -1940,9 +1944,11 @@ var
   Shape: TIsochronousShape;
   Stream: Integer;
 begin
-  Stream := FreeIsochronousStream(Device, True);
-  if (Stream < 0) or ((RawMaximumPacket and $7FF) = 0) or ((Address and $80) = 0) or
+  if ((RawMaximumPacket and $7FF) = 0) or ((Address and $80) = 0) or
      not EndpointContextIndex(Address, ContextIndex) then
+    Exit(False);
+  Stream := FreeIsochronousStream(Device, ContextIndex);
+  if Stream < 0 then
     Exit(False);
   Result := ConfigureEndpoint(Device, Address, XhciEndpointIsochronousIn, RawMaximumPacket, Interval);
   if not Result then
