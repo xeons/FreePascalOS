@@ -92,6 +92,13 @@ const
   AerCorrectableAdvisoryNonFatal = LongWord(1) shl 13;
 
   { The PCI Express capability. }
+  { A type 1 header's Bridge Control (PCI-to-PCI Bridge 3.2, 3.2.5.18):
+    SERR# enable, without which a bridge forwards no ERR_ message from
+    its secondary side. }
+  PciBridgeControl = $3E;
+  PciBridgeControlSystemError = 2;
+  PciHeaderTypeBridge = 1;
+
   ExpressDeviceControl = $08;
   ExpressDeviceStatus = $0A;
   ExpressRootControl = $1C;

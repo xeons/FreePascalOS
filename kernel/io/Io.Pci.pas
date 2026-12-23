@@ -127,8 +127,10 @@ procedure PciWrite8(Device: PPciDevice; Offset: Word; Value: Byte);
 procedure PciWrite16(Device: PPciDevice; Offset: Word; Value: Word);
 procedure PciWrite32(Device: PPciDevice; Offset: Word; Value: LongWord);
 
-{ Decodes base address register BarIndex (0..5), including its size;
-  PhysicalAddress is where the processor reaches it. }
+{ Decodes base address register BarIndex (0..5; a bridge's type 1
+  header has only 0 and 1, where a PCI Express port keeps its MSI-X
+  table), including its size; PhysicalAddress is where the processor
+  reaches it. }
 function PciReadBar(Device: PPciDevice; BarIndex: Integer; out Bar: TPciBar): Boolean;
 
 { Memory of Segment's buses at [BusStart, BusStart + Size) is at
@@ -618,7 +620,8 @@ begin
   Bar.IsIoPort := False;
   Bar.Is64Bit := False;
   Result := False;
-  if (BarIndex < 0) or (BarIndex > 5) or (Device^.HeaderType <> 0) then
+  if (BarIndex < 0) or (BarIndex > 5) or (Device^.HeaderType > 1) or
+     ((Device^.HeaderType = 1) and (BarIndex > 1)) then
     Exit;
 
   Offset := PciConfigurationBar0 + Word(BarIndex) * 4;

@@ -160,6 +160,19 @@ begin
     PciRead16(Device, Express + ExpressDeviceControl) or ExpressDeviceControlErrorReporting);
 end;
 
+{ Linux's pci_configure_serr, done at enumeration whoever drives AER:
+  bridges forward error messages from below only with SERR# enabled. }
+procedure EnableBridgeErrorForwarding(Device: PPciDevice);
+var
+  Control: Word;
+begin
+  if (Device = nil) or Device^.Removed or (Device^.HeaderType <> PciHeaderTypeBridge) then
+    Exit;
+  Control := PciRead16(Device, PciBridgeControl);
+  if (Control and PciBridgeControlSystemError) = 0 then
+    PciWrite16(Device, PciBridgeControl, Control or PciBridgeControlSystemError);
+end;
+
 { --- The interrupt (no locks, no logging) --- }
 
 function TakePortEvents(Index: LongWord): Boolean;
@@ -549,6 +562,7 @@ begin
   for Index := 0 to PciDeviceCount - 1 do
   begin
     Device := PciDeviceAt(Index);
+    EnableBridgeErrorForwarding(Device);
     if (Device = nil) or Device^.Removed or not PciErrorReportingIsNative(Device^.Segment) then
       Continue;
     EnablePciFunctionErrorReporting(Device);
