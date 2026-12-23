@@ -77,10 +77,13 @@ mode) in memory the kernel takes at start; what does not fit is
 counted as dropped. `Io.ResourceLedger` holds the table behind a spin
 lock (a give may come at dispatch level).
 
-The ledger's kinds not yet fed by any routine (io-ports, display,
-class, event, handler) are in the ABI for the drivers phase 3
-converts: I/O port ranges have no claim routine, power handlers and
-GPIO interrupts no owner yet.
+The handler kind holds the GPIO interrupt lines: `ConnectGpioInterrupt`
+takes one per connected pin as its consumer (the touchpad's i2c-hid
+node, say), named "*controller* pin", and `DisconnectGpioInterrupt`
+gives it back, so a consumer's removal that leaves its line connected
+is reported. The kinds not yet fed by any routine (io-ports, display,
+class, event) are in the ABI for the drivers phase 3 converts: I/O
+port ranges have no claim routine.
 
 ### The check after removal
 

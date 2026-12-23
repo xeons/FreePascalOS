@@ -150,9 +150,18 @@ refused), the affected nodes (target, children, consumers), the users
 of their class devices, the reason when refused, and after doing it
 the leaks the ledger found.
 
-`Io.DeviceStopping.RunDeviceAction` builds the plan: the node, the
-nodes below it and the consumers of each through non-weak links, as
-far as they go. Each started node must be able to stop, or the action
+`Io.DeviceStopping.RunDeviceAction` builds the plan
+(`Io.DeviceStopPlanning`, host tested): the node, the nodes below it
+and the consumers of each through non-weak links, as far as they go.
+A weak link is followed while the consumer's driver uses the supplier
+(`DeviceLinkInUse`): ACPI's GpioInt links are weak (a device may poll
+instead), and the GPIO controllers mark the consumer's link in use
+while one of its interrupt lines is connected
+(`MarkDeviceLinkInUse`), so a GPIO controller's stop stops the
+touchpad first but not a device whose line is only described, as
+Linux unbinds the consumers of a managed link. Removed nodes (an I2C
+controller's devices, removed by its stop) are neither stopped nor
+started again by the plan. Each started node must be able to stop, or the action
 is refused with that driver's reason. A plan that would hold or fail
 the system volume is done only with force. The dependents stop first
 (latest started first), then the node. A stop is:
@@ -236,6 +245,14 @@ them.
 | battery, ac, button (PNP0C0C, PNP0C0D, LNXPWRBN, LNXSLPBN), thermal, processor, acpi-lps0, amd-pmc | taken off the driver's list under the AML interpreter's lock; its consumer told (`TAcpiCoreHooks`) | nothing (the AML nodes are the namespace's) | see "The ACPI drivers" below |
 | serial8250, pl011 (ACPI) | interrupt disconnected, UART interrupts off, polling ended | nothing (the port is the kernel's) | the console's UART refuses (per node, `NodeStopRefusal`); one whose interrupt comes through a GPIO controller too |
 | sdhci (PCI), sdhci-platform (ACPI) | slot thread ended, the running request finished, card powered down, controller reset, interrupt disconnected | the disk's device object, DMA buffers, registers mapping, the slot | the parked disk comes back only to the same card (its CID) |
+| sdhci-brcmstb (Pi 5, device tree) | as sdhci-platform | as sdhci-platform, and the cfg block's pin select and card detect registers put back as found, its mapping given back | |
+| amd-gpio, intel-gpio | the controller's interrupt disconnected, once no line of it is connected (`UnregisterGpioController` refuses before) | the registers' mappings, the controller | a line's disconnect (`DisconnectGpioInterrupt`): AMD's pin disabled and masked, its status cleared (`DisconnectedPinValue`, Linux's `amd_gpio_irq_disable`), Intel's pad's enable bit and status cleared; a handler running finishes first; the pin is a `DeviceLedgerHandler` entry of the consumer's |
+| designware-i2c, intel-lpss-i2c | the bus unregistered (`UnregisterI2cBus`: its devices' nodes removed, refused while one still runs, as `i2c_del_adapter` removes its clients first), interrupts masked, the controller disabled, its interrupt disconnected; LPSS held in reset | the controller, the registers' mappings | started again: the devices' nodes are made anew (new Ids) and bound |
+| i2c-hid | the device thread told to end: inputs released, the touchpad parked, the pointer and light sensor given back, the device put to sleep (`SET_POWER`), its attention line disconnected; the thread is the kernel's before it says it ended | the device record, its input class device | the touchpad (kernel's, by name) is taken back by the next start with its input source, its frames and gestures started over; the input class hold lets go of fingers and buttons first |
+| usb4-nhi | its domain's thread takes the domain down (`Usb4.Teardown`: tunnels to the deepest routers first, DisplayPort, USB3, PCIe; then the device routers, deepest first) and ends; rings stopped, interrupts masked, MSI/MSI-X disconnected, Intel's force power let go | the rings' and frames' DMA buffers, BAR 0's mapping, the record | refused while a PCIe tunnel is up (below); started after boot, its domain starts at once in the same slot (the host router is reset, so tunnels cannot outlive the driver as in Linux's `tb_stop`) |
+| uart-pl011, serial-8250 (device tree) | as the ACPI ones: interrupt disconnected (RP1's through `DisconnectRp1Interrupt`), UART interrupts off | nothing (the port is the kernel's) | the console's refuses |
+| gem (RP1), genet (Pi 4, ACPI) | transmits refused, receive and transmit off, interrupts masked, timers and deferred calls cancelled, interrupt disconnected; GENET's DMA engines stopped (a stop fails if one does not) | rings, ring pages, registers mapping, the card | the adapter stays the network layer's for the next start |
+| simple-pm-bus, fixed-clock (device tree) | nothing to let go: children and consumers stop first | nothing | |
 
 #### The ACPI drivers
 
@@ -291,19 +308,26 @@ phase 3 converts drivers one by one)", or its own reason:
   and the lines connected through them stay.
 - **The console's UART** (serial8250 or pl011 on that node): the
   kernel's log and `/dev/serial0`.
-- **usb4-nhi:** the connection manager's tunnels (PCIe, USB 3,
-  DisplayPort) and the devices behind them would go with it, and its
-  rings are not given back.
-- **i2c-hid** (and the touchpad and HID sensors on it): its device
-  thread has no end, and its GPIO interrupt cannot be given back to
-  the GPIO controller (`InterruptConnect` has no disconnect).
-- **designware-i2c, intel-lpss-i2c:** their buses stay registered for
-  the I2C HID devices, which cannot stop.
-- **amd-gpio, intel-gpio:** other devices' interrupts (the touchpad's,
-  the I2C HID devices') come through their pins.
-- **sdhci-brcmstb** (the Pi 5's slot, device tree): its cfg block set
-  up for SD is not undone. The device tree's UART drivers
-  (uart-pl011, serial-8250) are not converted either.
+- **usb4-nhi while a PCIe tunnel is up** (`NodeStopRefusal`): the PCI
+  functions behind it would lose their link under running drivers,
+  since a PCI hot plug removal only marks them gone (`Io.PciHotplug`)
+  and the PCIe ports' driver (pci-bridge) cannot stop. Linux links the
+  ports the firmware names (`_DSD` `usb4-host-interface`,
+  `tb_acpi_add_links`) to the NHI so they stop first; that needs
+  pci-bridge and hot plug removal converted.
+- **The Pi 5's and the device tree's other drivers**, each with its
+  reason: bcm2835-wdt (`Io.Watchdog` keeps the one watchdog for the
+  whole run), bcm2835-mbox (the firmware's mailbox, asked at any time
+  by the kernel), bcm2712-dma (`RequestDmaChannel` has no release),
+  hdmi-audio (its DMA channel, and the driver's table of ports), rp1
+  (its peripherals' nodes are not removed and re-made, its MSI-X
+  vectors cannot be given back to the PCIe host's MSI controller),
+  brcm-pcie (its functions are not removed with it), rp1-fan, rp1-pwm
+  and rp1-clocks (the kernel's cooling and board clocks use them from
+  no node), dwc3 (it runs an xHCI controller), and the kernel's own
+  platform nodes (gic, arch-timer, psci, rtc-pl031; pci-host-generic;
+  the PCIe host's resets and MSI controller; the firmware's interface
+  and clocks).
 - Everything else (graphics, wireless, Bluetooth, the remaining
   platform drivers) has not been gone through. No Realtek card reader
   driver exists yet.
@@ -313,7 +337,18 @@ phase 3 converts drivers one by one)", or its own reason:
 - `make device-nodes-test` (host): queue modes, hold, drain, fail and
   release request by request; sleep order (parent and supplier before,
   never-started last, a cycle broken, a 512-node chain against its
-  start order, too many refused).
+  start order, too many refused); the stop plan on a modelled laptop
+  (a GPIO controller's stop takes the touchpad whose line is connected
+  and a strong consumer, not a device whose line is unconnected or only
+  GpioIo; an I2C controller's devices stop first, the latest started
+  first; removed and stopped nodes left out; xHCI's devices go with
+  it).
+- `make touchpad-test` (host): an AMD pin disconnected (disabled,
+  masked, status cleared, trigger and debounce kept) and connected
+  again.
+- `make usb4-test` (host): the teardown order on a domain of a dock, a
+  display behind it and a second device (tunnels deepest first,
+  DisplayPort, USB3, PCIe; routers deepest first, never the host's).
 - `make driver-rebind-qemu-test` (`scripts/test-driver-rebind.py`,
   parts by `DRIVERS=net,disk,audio,usb,refuse,cycle`, cards by
   `CARDS=`): each card on its own network restarted, rebound, unbound
@@ -394,3 +429,34 @@ phase 3 converts drivers one by one)", or its own reason:
 - **The thermal policy had no way to drop a zone**: zones were only
   registered. A detached zone keeps its slot (and its number) and is
   skipped by every reader.
+- **A described link is not a used one.** ACPI's GpioInt links are
+  weak, so the plan ignored them and a GPIO controller's stop would
+  have pulled the touchpad's line from under it; following every weak
+  link instead stops devices that only describe a line. The link is
+  marked in use while the line is connected, and the line is the
+  consumer's in the ledger (`DeviceLedgerHandler`, unused until now),
+  so a removal that forgets to disconnect shows.
+- **An interrupt belongs to whoever connected it.** The DesignWare
+  controller's interrupt was connected by the first I2C HID device's
+  thread, so the ledger counted it as the touchpad's, and every resume
+  connected it again. It is the controller's node's now, connected
+  once.
+- **A thread that ends must leave its node first.** The ledger's thread
+  scan skips ended threads, but a thread between signaling "ended" and
+  ending is still the node's: the i2c-hid and USB4 domain threads
+  switch to the kernel before they say so.
+- **Child nodes are made again, with new Ids.** Device nodes are never
+  freed; an I2C controller's restart removes its devices' nodes and
+  makes new ones, so records keyed by node Id (input class devices,
+  power handlers) are dropped with the old node and the touchpad is
+  found again by name.
+- **Our USB4 start resets the host router**, so the tunnels Linux keeps
+  across `tb_stop` (PCIe, USB3, active DisplayPort) are taken down
+  here, in order, rather than cut by the next start.
+- **Some interrupt controllers cannot give a vector back.** The PCIe
+  host's MSI controller on the Pi 5 has no disconnect, so RP1 keeps
+  each source's vector for its next connection and only masks and
+  disables the source.
+- **Failed bring-ups leaked.** GEM's and GENET's probes left their
+  mappings and DMA pages behind on every failure path; the stop work
+  gave them one routine that frees what was taken.
