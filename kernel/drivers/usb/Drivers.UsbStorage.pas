@@ -286,6 +286,17 @@ begin
     end;
 end;
 
+{ The device node of Disk's interface (nil before the bus made it). }
+function InterfaceNodeOf(Disk: PUsbDisk): PDeviceNode;
+var
+  Index: Integer;
+begin
+  Result := nil;
+  for Index := 0 to Disk^.Usb^.Interfaces.InterfaceCount - 1 do
+    if (Index < MaximumUsbInterfaces) and (Disk^.Usb^.Interfaces.Interfaces[Index].Number = Disk^.InterfaceNumber) then
+      Exit(Disk^.Usb^.InterfaceNodes[Index]);
+end;
+
 procedure ReadModel(Disk: PUsbDisk; Model: PChar; Capacity: Integer);
 var
   Command: TScsiCommand;
@@ -299,9 +310,10 @@ begin
   if not RunScsiQuery(Disk, Command, 6, @Inquiry[0], SizeOf(Inquiry), SizeOf(Inquiry)) then
     Exit;
   { The SCSI class's logical unit: a host per device, as usb-storage
-    makes one (target 0, lun 0). }
+    makes one (target 0, lun 0), under the interface's node. }
   if Disk^.Scsi = nil then
-    Disk^.Scsi := RegisterScsiDevice(nil, AllocateScsiHost, 0, 0, 0, @Inquiry[0], SizeOf(Inquiry), 'usb-storage');
+    Disk^.Scsi := RegisterScsiDevice(InterfaceNodeOf(Disk), AllocateScsiHost, 0, 0, 0, @Inquiry[0],
+      SizeOf(Inquiry), 'usb-storage');
   { Vendor (8 bytes) and product (16 bytes), each padded with spaces. }
   Length := 0;
   AppendTrimmed(Model, Length, Capacity, @Inquiry[8], 8);

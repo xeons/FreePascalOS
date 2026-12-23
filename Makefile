@@ -1203,6 +1203,15 @@ usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 usb-ledger-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-ledger.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# The device classes in QEMU (docs/architecture/device-classes.md): the
+# ACPI batteries and thermal zones, a USB stick and an AHCI CD drive
+# through the SCSI layer, an SD card through the card host class and
+# virtio-rng as an entropy source, each shown by devices with its
+# attributes.
+.PHONY: device-classes-qemu-test
+device-classes-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-device-classes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # ACPI devices as device nodes in QEMU, with tools/AcpiPowerTest's
 # batteries, thermal zones and laptop devices as an SSDT: the [devices]
 # list's ACPI part (battery, ac, thermal, button, i8042, rtc-cmos, hpet,

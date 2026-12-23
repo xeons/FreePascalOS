@@ -50,6 +50,7 @@ implementation
 uses
   Runtime.Memory,
   Kernel.Scheduler,
+  Io.DeviceNodes,
   Io.ScsiSense,
   Io.ScsiDevices;
 
@@ -124,7 +125,8 @@ begin
   if not RunAtapiCommand(Port, Packet, InquiryBytes) then
     Exit;
   CopyMemory(@Inquiry[0], BounceBufferStart(Port), InquiryBytes);
-  Port^.Scsi := RegisterScsiDevice(nil, AllocateScsiHost, 0, 0, 0, @Inquiry[0], InquiryBytes, 'ahci');
+  Port^.Scsi := RegisterScsiDevice(PDeviceNode(Port^.Node), AllocateScsiHost, 0, 0, 0, @Inquiry[0], InquiryBytes,
+    'ahci');
 end;
 
 procedure UnregisterAtapiDevice(Port: PAhciPort);

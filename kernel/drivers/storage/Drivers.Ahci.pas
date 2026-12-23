@@ -307,9 +307,9 @@ begin
   FreeKernelMemory(Port);
 end;
 
-{ Sets up the disk on port PortNumber (Dma: the controller's DMA
-  attributes); returns its port, or nil. }
-function SetUpDisk(Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
+{ Sets up the disk on port PortNumber of Node's controller (Dma: the
+  controller's DMA attributes); returns its port, or nil. }
+function SetUpDisk(Node: PDeviceNode; Registers: PByte; PortNumber: LongWord; constref Dma: TDmaAttributes): PAhciPort;
 var
   Port: PAhciPort;
   Disk: PBlockDevice;
@@ -322,6 +322,7 @@ begin
     Exit;
   Port^.Registers := Registers + PortRegisterBase + PortNumber * PortRegisterStride;
   Port^.PortNumber := PortNumber;
+  Port^.Node := Node;
   Port^.Dma := Dma;
   Port^.SlotCount := ((ReadRegister(Registers, RegisterCapabilities) shr CapabilityCommandSlotsShift) and
     CapabilityCommandSlotsMask) + 1;
@@ -601,7 +602,7 @@ begin
     PortRegisters := Registers + PortRegisterBase + PortNumber * PortRegisterStride;
     if not PortHasLink(PortRegisters) then
       Continue;
-    Controller^.Ports[PortNumber] := SetUpDisk(Registers, PortNumber, Dma);
+    Controller^.Ports[PortNumber] := SetUpDisk(Node, Registers, PortNumber, Dma);
     if Controller^.Ports[PortNumber] <> nil then
       Inc(Result);
   end;
