@@ -51,6 +51,15 @@
   thermal policy (0x80 read now, 0x81 trip points read again).
   Machines without these (QEMU's) simply have none; everything here
   copes with their absence.
+
+  The battery, thermal and processor drivers can stop and start again
+  (docs/architecture/stop-and-start.md): their lists change
+  (Io.AcpiCoreDrivers), and this thread, told so, lists the batteries
+  again (a stopped battery is not read or listed), detaches a stopped
+  zone from the thermal policy and registers a started one again
+  (Power.ThermalZones), and tells the processors the capabilities
+  again. The thread is the kernel's, for every one of them; it is
+  driven per node, not ended.
 }
 unit Io.AcpiPower;
 
@@ -138,6 +147,11 @@ var
   IdleStatesChanged: Boolean = False;
   BatteryNotified: Boolean = False;
   FirstProcessor: PAmlNode = nil;
+  { A driver's list changed (an administrator's action): noted by the
+    drivers' hooks for the thread. }
+  BoundDevicesChanged: Boolean = False;
+  ProcessorsChanged: Boolean = False;
+  ThreadStarted: Boolean = False;
 
 function ReadAcpiZone(Zone: PThermalZone; out MilliCelsius: LongInt): Boolean;
 var
@@ -158,6 +172,16 @@ begin
     Result := NoTripPoint
   else
     Result := DeciKelvinToMilliCelsius(DeciKelvin);
+end;
+
+procedure SayZone(Index: Integer; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('thermal');
+  DebugWrite(@AcpiZones[Index].Path[0]);
+  DebugWrite(': ');
+  DebugWriteLine(Text);
+  DebugEndMessage;
 end;
 
 { --- Fans ------------------------------------------------------------------------- }
@@ -271,37 +295,20 @@ begin
     end;
 end;
 
-{ Only the zones the thermal driver has (driver.disable=thermal leaves
-  them all out). }
-function KeepBoundZones(Count: Integer): Integer;
-var
-  Index: Integer;
+{ Zone Index is one the thermal driver has (driver.disable=thermal
+  leaves them all out; a stopped driver its zone). }
+function ZoneIsBound(Index: Integer): Boolean;
 begin
-  Result := 0;
-  for Index := 0 to Count - 1 do
-    if AcpiDriverHasNode(AcpiDriverThermal, AcpiZones[Index].Node) then
-    begin
-      if Result <> Index then
-        AcpiZones[Result] := AcpiZones[Index];
-      Inc(Result);
-    end;
+  Result := AcpiDriverHasNode(AcpiDriverThermal, AcpiZones[Index].Node);
 end;
 
-procedure RegisterZones;
+{ Registers zone Index with the policy (again after its driver
+  started again). }
+procedure RegisterOneZone(Index: Integer);
 var
-  Count: Integer;
-  Index: Integer;
   Level: Integer;
   Zone: TThermalZone;
 begin
-  LockAmlInterpreter;
-  Count := KeepBoundZones(ListAcpiThermalZones(AcpiZones));
-  for Index := 0 to Count - 1 do
-    RegisterZoneFans(AcpiZones[Index]);
-  UnlockAmlInterpreter;
-  AcpiZoneTotal := Count;
-  for Index := 0 to Count - 1 do
-  begin
     ZeroMemory(@Zone, SizeOf(Zone));
     CopyText(@Zone.Name[0], @AcpiZones[Index].Path[0], ThermalZoneNameCapacity);
     Zone.Kind := ThermalZoneAcpi;
@@ -318,6 +325,62 @@ begin
     Zone.ReadTrips := @ReadAcpiZoneTrips;
     if RegisterThermalZone(Zone) then
       Inc(ThermalZoneTotal);
+end;
+
+procedure RegisterZones;
+var
+  Count: Integer;
+  Index: Integer;
+  Bound: array[0..MaximumZones - 1] of Boolean;
+begin
+  { Every zone is kept (a zone whose driver starts later is registered
+    then); only the bound ones are registered and their fans known. }
+  LockAmlInterpreter;
+  Count := ListAcpiThermalZones(AcpiZones);
+  for Index := 0 to Count - 1 do
+  begin
+    Bound[Index] := ZoneIsBound(Index);
+    if Bound[Index] then
+      RegisterZoneFans(AcpiZones[Index]);
+  end;
+  UnlockAmlInterpreter;
+  AcpiZoneTotal := Count;
+  for Index := 0 to Count - 1 do
+    if Bound[Index] then
+      RegisterOneZone(Index);
+end;
+
+{ After the thermal driver's list changed: a zone it no longer has
+  leaves the policy, one it has again comes back. }
+procedure FollowBoundZones;
+var
+  Index: Integer;
+  Bound: Boolean;
+  Registered: Boolean;
+begin
+  for Index := 0 to AcpiZoneTotal - 1 do
+  begin
+    LockAmlInterpreter;
+    Bound := ZoneIsBound(Index);
+    if Bound then
+      RegisterZoneFans(AcpiZones[Index]);
+    UnlockAmlInterpreter;
+    Registered := FindThermalZone(AcpiZones[Index].Node) >= 0;
+    if Bound and not Registered then
+    begin
+      LockAmlInterpreter;
+      ReadAcpiZoneTripPoints(AcpiZones[Index]);
+      UnlockAmlInterpreter;
+      if ThermalZoneTotal > 0 then
+        Dec(ThermalZoneTotal);
+      RegisterOneZone(Index);
+      SayZone(Index, 'its driver started: the thermal policy has it again');
+    end
+    else if not Bound and Registered then
+    begin
+      DetachThermalZone(AcpiZones[Index].Node);
+      SayZone(Index, 'its driver stopped: left out of the thermal policy');
+    end;
   end;
 end;
 
@@ -526,6 +589,74 @@ begin
     BringUpPluggedProcessor(ApicId);
 end;
 
+{ After the battery driver's list changed: listed and read again. }
+procedure FollowBoundBatteries;
+var
+  Count: Integer;
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+begin
+  LockAmlInterpreter;
+  Count := ListBoundBatteries;
+  PreviousLevel := AcquireSpinLock(BatteryLock);
+  for Index := Count to MaximumAcpiBatteries - 1 do
+    ZeroMemory(@Batteries[Index], SizeOf(TAcpiBattery));
+  BatteryTotal := Count;
+  ReleaseSpinLock(BatteryLock, PreviousLevel);
+  UnlockAmlInterpreter;
+  ReadBatteries;
+  DebugBeginMessage;
+  DebugWriteTag('battery');
+  DebugWriteDecimal(Count);
+  DebugWriteLine(' batteries now (the battery driver''s list changed)');
+  DebugEndMessage;
+end;
+
+procedure FollowBoundDevices;
+var
+  PreviousLevel: TPriorityLevel;
+  Devices: Boolean;
+  Processors: Boolean;
+begin
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  Devices := BoundDevicesChanged;
+  Processors := ProcessorsChanged;
+  BoundDevicesChanged := False;
+  ProcessorsChanged := False;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+  if Devices then
+  begin
+    FollowBoundBatteries;
+    FollowBoundZones;
+  end;
+  if Processors then
+    TellProcessors;
+end;
+
+{ The battery and thermal drivers' hook (Io.AcpiCoreDrivers): their list
+  changed. Any thread. }
+procedure NoteBoundDevicesChanged;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  BoundDevicesChanged := True;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+  if ThreadStarted then
+    SignalEvent(WorkArrived);
+end;
+
+procedure NoteProcessorsChanged;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(PendingLock);
+  ProcessorsChanged := True;
+  ReleaseSpinLock(PendingLock, PreviousLevel);
+  if ThreadStarted then
+    SignalEvent(WorkArrived);
+end;
+
 procedure DoPendingWork;
 var
   PreviousLevel: TPriorityLevel;
@@ -533,6 +664,7 @@ var
   Performance: Boolean;
   Idle: Boolean;
 begin
+  FollowBoundDevices;
   repeat
     Node := nil;
     PreviousLevel := AcquireSpinLock(PendingLock);
@@ -627,12 +759,22 @@ begin
 end;
 
 procedure StartAcpiPower;
+var
+  Hooks: TAcpiCoreHooks;
 begin
   if not AcpiNamespaceIsLoaded then
     Exit;
   InitializeEvent(WorkArrived, EventKindSynchronization, False);
   RegisterNotifyHandler(@NoteNotify);
-  CreateSystemThread(@RunAcpiPower, nil, AcpiPowerPriority, 'AcpiPower', False, AcpiPowerStackSize);
+  Hooks.Stop := nil;
+  Hooks.Started := nil;
+  Hooks.Changed := @NoteBoundDevicesChanged;
+  SetAcpiCoreDriverHooks(AcpiDriverBattery, Hooks);
+  SetAcpiCoreDriverHooks(AcpiDriverThermal, Hooks);
+  Hooks.Changed := @NoteProcessorsChanged;
+  SetAcpiCoreDriverHooks(AcpiDriverProcessor, Hooks);
+  ThreadStarted := CreateSystemThread(@RunAcpiPower, nil, AcpiPowerPriority, 'AcpiPower', False,
+    AcpiPowerStackSize) <> nil;
 end;
 
 function AcpiBatteryCount: Integer;

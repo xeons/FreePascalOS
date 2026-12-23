@@ -63,7 +63,18 @@
     system          PNP0C01, PNP0C02 (motherboard resources).
 
   The lists are written as the nodes bind (the startup thread, before
-  the threads that use them start) and only grow.
+  the threads that use them start), and under the AML interpreter's
+  lock when an administrator's action stops or starts a driver again
+  (migration phase 3, docs/architecture/stop-and-start.md): its
+  StopDevice takes the device off its driver's list (after the code
+  that drives it let it go: TAcpiCoreHooks.Stop), and the code that
+  reads the list hears of it (Changed: the battery and thermal driver's
+  thread lists them again, the platform thread its lid and adapters,
+  suspend to idle its LPS0 device). Those that cannot stop say why:
+  the boot embedded controller (AML's own supplier), the ChromeOS EC
+  (the platform thread's for the whole boot), the CMOS clock and the
+  HPET (the kernel's clocks, not this driver's) and the PCI interrupt
+  links (routed once for every PCI line).
 }
 unit Io.AcpiCoreDrivers;
 
@@ -72,7 +83,8 @@ unit Io.AcpiCoreDrivers;
 interface
 
 uses
-  Io.PlatformDevices;
+  Io.PlatformDevices,
+  Io.DeviceNodes;
 
 type
   TAcpiCoreDriver = (
@@ -96,8 +108,23 @@ type
 const
   MaximumAcpiDriverDevices = 32;
 
+type
+  { What the code that drives a core driver's devices does around a
+    stop (each optional). Stop: before the device leaves the list, it
+    lets the device go (False: it could not, the node fails). Started:
+    after a start, the first at boot too (Node^.StopCount > 0 after a
+    stop); False fails the start. Changed: after the list changed by a stop or a start after
+    one (not at boot), outside the interpreter's lock. }
+  TAcpiCoreHooks = record
+    Stop: function(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+    Started: function(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+    Changed: procedure;
+  end;
+
 { Io.BuiltinDrivers. }
 procedure RegisterAcpiCoreDrivers;
+{ The code driving Driver's devices; at start, before any action. }
+procedure SetAcpiCoreDriverHooks(Driver: TAcpiCoreDriver; constref Hooks: TAcpiCoreHooks);
 function AcpiDriverDeviceCount(Driver: TAcpiCoreDriver): Integer;
 function AcpiDriverDevice(Driver: TAcpiCoreDriver; Index: Integer): PPlatformDevice;
 { The first of Driver's devices with Id, nil if none. }
@@ -114,8 +141,8 @@ implementation
 uses
   Abi.SystemCalls,
   Io.DeviceMatching,
-  Io.DeviceNodes,
   Io.DeviceManager,
+  Io.AcpiNamespace,
   Io.AcpiMatching,
   Io.AcpiEmbeddedController,
   Io.AcpiPlatformDrivers;
@@ -155,8 +182,23 @@ type
     Devices: array[0..MaximumAcpiDriverDevices - 1] of PPlatformDevice;
   end;
 
+const
+  { Why the drivers that cannot stop cannot. }
+  EcRefusal = 'the boot embedded controller is the namespace''s own supplier: AML reads and writes its region ' +
+    '(batteries, thermal zones, the lid) and its queries come as GPE events; as Linux keeps its boot EC, it is ' +
+    'never stopped';
+  ChromeEcRefusal = 'the Framework embedded controller is the platform thread''s for the whole boot (its memory ' +
+    'map, fans, charge limit and USB ports); it has no stop yet';
+  RtcRefusal = 'the kernel reads and sets the wall clock and its alarms in the CMOS clock itself (Hal); this ' +
+    'node only names it';
+  HpetRefusal = 'the HPET is the kernel''s clock source and event timer, set up from the HPET table before any ' +
+    'driver (Hal.Hpet)';
+  PciLinkRefusal = 'the PCI interrupt links are routed once for every PCI interrupt line (Io.InterruptRouting); ' +
+    'the lines connected through them stay';
+
 var
   Slots: array[TAcpiCoreDriver] of TDriverSlot;
+  DriverHooks: array[TAcpiCoreDriver] of TAcpiCoreHooks;
   FixedPowerButtonBound: Boolean;
   FixedSleepButtonBound: Boolean;
 
@@ -184,6 +226,24 @@ begin
     Result := 'only the boot embedded controller (connected as the namespace loaded) is driven';
 end;
 
+{ Takes Device off Driver's list; the interpreter's lock held. }
+procedure TakeOffList(Driver: TAcpiCoreDriver; Device: PPlatformDevice);
+var
+  Index: Integer;
+  Found: Integer;
+begin
+  Found := -1;
+  for Index := 0 to Slots[Driver].Count - 1 do
+    if Slots[Driver].Devices[Index] = Device then
+      Found := Index;
+  if Found < 0 then
+    Exit;
+  for Index := Found to Slots[Driver].Count - 2 do
+    Slots[Driver].Devices[Index] := Slots[Driver].Devices[Index + 1];
+  Dec(Slots[Driver].Count);
+  Slots[Driver].Devices[Slots[Driver].Count] := nil;
+end;
+
 function StartCoreDevice(Node: PDeviceNode): TDeviceStartStatus;
 var
   Driver: TAcpiCoreDriver;
@@ -201,6 +261,9 @@ begin
         FixedPowerButtonBound := True;
       if AcpiIdentityHasId(Node^.Acpi, 'LNXSLPBN') then
         FixedSleepButtonBound := True;
+      Node^.DriverContext := nil;
+      if (Node^.StopCount > 0) and Assigned(DriverHooks[Driver].Changed) then
+        DriverHooks[Driver].Changed();
       Exit(DeviceStartOk);
     end;
     SetNodeReason(Node, 'not a device of the namespace');
@@ -217,17 +280,94 @@ begin
     SetNodeReason(Node, 'the driver has as many devices as it keeps');
     Exit(DeviceStartFailed);
   end;
+  { A start after a stop changes a list others read. }
+  if Node^.StopCount > 0 then
+    LockAmlInterpreter;
   Slots[Driver].Devices[Slots[Driver].Count] := Device;
   Inc(Slots[Driver].Count);
+  if Node^.StopCount > 0 then
+    UnlockAmlInterpreter;
   Device^.DriverName := DriverNames[Driver];
+  Node^.DriverContext := Device;
+  if Assigned(DriverHooks[Driver].Started) and not DriverHooks[Driver].Started(Device, Node) then
+  begin
+    LockAmlInterpreter;
+    TakeOffList(Driver, Device);
+    UnlockAmlInterpreter;
+    Device^.DriverName := nil;
+    Node^.DriverContext := nil;
+    SetNodeReason(Node, 'its device did not come up again (the log says why)');
+    Exit(DeviceStartFailed);
+  end;
+  if (Node^.StopCount > 0) and Assigned(DriverHooks[Driver].Changed) then
+    DriverHooks[Driver].Changed();
   Result := DeviceStartOk;
 end;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ The driver's code lets the device go, then it leaves the list (the
+  fixed buttons, which have no device, their flag). }
+function StopCoreDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Driver: TAcpiCoreDriver;
+  Device: PPlatformDevice;
+begin
+  Driver := DriverOf(Node);
+  Device := PPlatformDevice(Node^.DriverContext);
+  if Assigned(DriverHooks[Driver].Stop) and not DriverHooks[Driver].Stop(Device, Node) then
+    Exit(False);
+  LockAmlInterpreter;
+  if Device <> nil then
+    TakeOffList(Driver, Device)
+  else if Driver = AcpiDriverButton then
+  begin
+    if AcpiIdentityHasId(Node^.Acpi, 'LNXPWRBN') then
+      FixedPowerButtonBound := False;
+    if AcpiIdentityHasId(Node^.Acpi, 'LNXSLPBN') then
+      FixedSleepButtonBound := False;
+  end;
+  UnlockAmlInterpreter;
+  if Assigned(DriverHooks[Driver].Changed) then
+    DriverHooks[Driver].Changed();
+  Result := True;
+end;
+
+procedure RemoveCoreDevice(Node: PDeviceNode);
+var
+  Device: PPlatformDevice;
+begin
+  Device := PPlatformDevice(Node^.DriverContext);
+  if Device <> nil then
+    Device^.DriverName := nil;
+  Node^.DriverContext := nil;
+end;
+
+procedure SetAcpiCoreDriverHooks(Driver: TAcpiCoreDriver; constref Hooks: TAcpiCoreHooks);
+begin
+  DriverHooks[Driver] := Hooks;
+end;
+
 procedure RegisterOne(Driver: TAcpiCoreDriver; Ids: PPChar);
+var
+  Description: PDriverDescription;
 begin
   BuildAcpiMatches(DeviceBusAcpi, Ids, @Slots[Driver].Matches[0], MaximumIds);
-  RegisterBusDriver(Slots[Driver].Description, DeviceBusAcpi, DriverNames[Driver], @Slots[Driver].Matches[0],
+  Description := @Slots[Driver].Description;
+  RegisterBusDriver(Description^, DeviceBusAcpi, DriverNames[Driver], @Slots[Driver].Matches[0],
     DeviceServiceBuses, @StartCoreDevice);
+  case Driver of
+    AcpiDriverEc: Description^.StopRefusal := EcRefusal;
+    AcpiDriverChromeEcLpc: Description^.StopRefusal := ChromeEcRefusal;
+    AcpiDriverRtcCmos: Description^.StopRefusal := RtcRefusal;
+    AcpiDriverHpet: Description^.StopRefusal := HpetRefusal;
+    AcpiDriverPciLink: Description^.StopRefusal := PciLinkRefusal;
+  else
+    begin
+      Description^.StopDevice := @StopCoreDevice;
+      Description^.RemoveDevice := @RemoveCoreDevice;
+    end;
+  end;
 end;
 
 procedure RegisterAcpiCoreDrivers;

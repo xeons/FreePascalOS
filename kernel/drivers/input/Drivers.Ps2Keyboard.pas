@@ -54,6 +54,20 @@ function Ps2KeyboardKeyCount: QWord;
 { Returns False if there is no controller or no interrupt routing. }
 function InitializePs2Keyboard: Boolean;
 
+{ The i8042 driver's keyboard node (Drivers.Ps2Nodes;
+  docs/architecture/stop-and-start.md). }
+function Ps2KeyboardIsPresent: Boolean;
+function Ps2KeyboardDevice: Pointer;
+{ The first port off and its interrupt disconnected, every key held
+  released, commands under way dropped; /dev/keyboard stays (its readers
+  wait). Passive level. }
+procedure StopPs2Keyboard;
+{ The first port configured and on again (the second left as it is),
+  the interrupt connected, the lights and repeat sent. }
+function RestartPs2Keyboard: Boolean;
+{ The input class hold's routine: every key held released. }
+procedure ReleasePs2Keys(Context: Pointer);
+
 implementation
 
 uses
@@ -101,6 +115,11 @@ var
   LightsOutdated: Boolean;
   TypematicOutdated: Boolean;
   KeyboardInput: PInputDevice;
+  KeyboardDevice: Pointer;
+  KeyboardPresent: Boolean;
+  { Its driver stopped (an administrator's action): no command is sent,
+    a resume leaves the port off. }
+  KeyboardStopped: Boolean;
 
 procedure SendToKeyboard(Value: Byte);
 begin
@@ -162,7 +181,7 @@ procedure SendNextCommand;
 begin
   { While a driver polls the controller, its answers would be taken for
     the poller's: the command waits for the end of polling. }
-  if (CommandState <> CommandIdle) or Ps2PollingIsRequested then
+  if (CommandState <> CommandIdle) or Ps2PollingIsRequested or KeyboardStopped then
     Exit;
   if LightsOutdated then
   begin
@@ -298,6 +317,7 @@ begin
   if Device = nil then
     Exit(False);
   Device^.IsExclusive := True;
+  KeyboardDevice := Device;
   KeyboardInput := PInputDevice(Device^.Extension);
   InitializeInputDevice(KeyboardInput^);
   InitializeKeyboardState(Keyboard, KeyboardInput);
@@ -348,6 +368,8 @@ end;
 { Waking from suspend to RAM reset the controller. }
 procedure ResumeKeyboard(Context: Pointer);
 begin
+  if KeyboardStopped then
+    Exit;
   { A command under way before sleeping is not answered after it, and
     nothing is sent before the port is on again (StartKeyboard sends
     both commands). }
@@ -370,8 +392,9 @@ begin
   SetPs2KeyboardRoutine(@HandleScanCode);
   SetPs2KeyboardCommandRoutines(@CommandIsUnderWay, @ResumeCommands);
   SetKeyRepeatChangedRoutine(@KeyRepeatChanged);
-  if not ConnectIsaInterrupt(KeyboardIrq, @HandleKeyboardInterrupt, nil) then
+  if not ConnectIsaLineInterrupt(KeyboardIrq, @HandleKeyboardInterrupt, nil) then
     Exit;
+  KeyboardPresent := True;
   StartKeyboard;
   RegisterPowerHandler('PS/2 keyboard', PowerStageDevices, nil, @ResumeKeyboard, nil);
 
@@ -381,6 +404,103 @@ begin
   DebugWriteLine(CurrentKeyboardLayoutName);
   DebugEndMessage;
   Result := True;
+end;
+
+{ --- Stop and start (docs/architecture/stop-and-start.md) ------------------ }
+
+function Ps2KeyboardIsPresent: Boolean;
+begin
+  Result := KeyboardPresent;
+end;
+
+function Ps2KeyboardDevice: Pointer;
+begin
+  Result := KeyboardDevice;
+end;
+
+{ In turn with the interrupts (the bytes' lock held). }
+procedure ReleaseKeysInTurn;
+begin
+  ReleaseHeldKeys(Keyboard);
+  ExtendedPrefix := False;
+end;
+
+procedure ReleasePs2Keys(Context: Pointer);
+begin
+  if KeyboardPresent then
+    Ps2RunInTurnWithInterrupts(@ReleaseKeysInTurn);
+end;
+
+procedure DetachKeyboardInTurn;
+begin
+  SetPs2KeyboardRoutine(nil);
+  CommandState := CommandIdle;
+  LightsOutdated := False;
+  TypematicOutdated := False;
+  ReleaseHeldKeys(Keyboard);
+  ExtendedPrefix := False;
+end;
+
+procedure AttachKeyboardInTurn;
+begin
+  ExtendedPrefix := False;
+  SetPs2KeyboardRoutine(@HandleScanCode);
+end;
+
+procedure TurnFirstPortOffByPolling;
+var
+  Configuration: Byte;
+begin
+  Ps2SendCommand(Ps2CommandDisableFirstPort);
+  Ps2FlushOutputBuffer;
+  if Ps2ReadConfiguration(Configuration) then
+    Ps2WriteConfiguration(Configuration and not Ps2ConfigurationFirstPortInterrupt);
+end;
+
+{ The first port's interrupt and translation on, the second port as it
+  is (the mouse may be running). }
+function ConfigureFirstPortByPolling: Boolean;
+var
+  Configuration: Byte;
+begin
+  Result := False;
+  Ps2SendCommand(Ps2CommandDisableFirstPort);
+  Ps2FlushOutputBuffer;
+  if not Ps2ReadConfiguration(Configuration) then
+    Exit;
+  Ps2WriteConfiguration(Configuration or Ps2ConfigurationFirstPortInterrupt or Ps2ConfigurationTranslation);
+  Result := True;
+end;
+
+procedure StopPs2Keyboard;
+begin
+  if not KeyboardPresent or KeyboardStopped then
+    Exit;
+  { No command from here on; one under way ends first (polling waits). }
+  KeyboardStopped := True;
+  Ps2BeginPolling;
+  TurnFirstPortOffByPolling;
+  Ps2EndPolling;
+  DisconnectIsaLineInterrupt(KeyboardIrq, @HandleKeyboardInterrupt, nil);
+  Ps2RunInTurnWithInterrupts(@DetachKeyboardInTurn);
+end;
+
+function RestartPs2Keyboard: Boolean;
+begin
+  Result := not KeyboardStopped;
+  if not KeyboardPresent or Result then
+    Exit;
+  Ps2BeginPolling;
+  Result := ConfigureFirstPortByPolling;
+  Ps2EndPolling;
+  if not Result then
+    Exit;
+  Ps2RunInTurnWithInterrupts(@AttachKeyboardInTurn);
+  Result := ConnectIsaLineInterrupt(KeyboardIrq, @HandleKeyboardInterrupt, nil);
+  if not Result then
+    Exit;
+  KeyboardStopped := False;
+  StartKeyboard;
 end;
 
 end.

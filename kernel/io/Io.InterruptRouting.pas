@@ -89,6 +89,12 @@ function InterruptRoutingIsAvailable: Boolean;
 { Connects ISA IRQ Irq (0-15) to Handler. Returns False if no vector is
   free or the IRQ cannot be routed. }
 function ConnectIsaInterrupt(Irq: Byte; Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ ConnectIsaInterrupt on a line of its own kind (triggered and
+  polarized as the MADT routes the IRQ), so its driver can disconnect it
+  (DisconnectIsaLineInterrupt) and connect it again after a stop
+  (docs/architecture/stop-and-start.md): the PS/2 ports'. }
+function ConnectIsaLineInterrupt(Irq: Byte; Handler: TInterruptHandler; Context: Pointer): Boolean;
+function DisconnectIsaLineInterrupt(Irq: Byte; Handler: TInterruptHandler; Context: Pointer): Boolean;
 
 { Connects global system interrupt Gsi (an I/O APIC input) to Handler,
   triggered and polarized as given. A line may be shared: several
@@ -496,6 +502,20 @@ function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolea
   Context: Pointer): Boolean;
 begin
   Result := ConnectOwnedGlobalInterrupt(Gsi, LevelTriggered, ActiveLow, Handler, Context, NoOwner);
+end;
+
+function ConnectIsaLineInterrupt(Irq: Byte; Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  Routing: TIsaInterruptRouting;
+begin
+  Routing := RoutingOfIsaInterrupt(Irq);
+  Result := ConnectOwnedGlobalInterrupt(Routing.GlobalInterrupt, Routing.LevelTriggered, Routing.ActiveLow, Handler,
+    Context, NoOwner);
+end;
+
+function DisconnectIsaLineInterrupt(Irq: Byte; Handler: TInterruptHandler; Context: Pointer): Boolean;
+begin
+  Result := DisconnectGlobalInterrupt(RoutingOfIsaInterrupt(Irq).GlobalInterrupt, Handler, Context);
 end;
 
 function DisconnectGlobalInterrupt(Gsi: LongWord; Handler: TInterruptHandler; Context: Pointer): Boolean;

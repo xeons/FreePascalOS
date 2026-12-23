@@ -103,6 +103,7 @@ uses
   Io.DriverCalls,
   Io.BlockDeviceHolds,
   Io.NetworkAdapters,
+  Io.InputClassHolds,
   Debug.Output;
 
 const
@@ -803,6 +804,7 @@ begin
   SetBeforeStartHook(@UnfenceBeforeStart);
   RegisterBlockDeviceHolds;
   RegisterNetworkAdapterHolds;
+  RegisterInputClassHolds;
 end;
 
 end.

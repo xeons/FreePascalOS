@@ -60,8 +60,12 @@ type
     IdleMask: LongWord;
   end;
 
-{ At start (the platform thread); logs what it found. }
+{ At start (the platform thread); logs what it found. Again when the
+  amd-pmc driver starts after a stop. }
 procedure StartAmdPmc;
+{ The amd-pmc driver stops (docs/architecture/stop-and-start.md): the
+  PMC is not used any more and its mappings are given back. }
+procedure StopAmdPmc;
 function AmdPmcIsPresent: Boolean;
 procedure EnterAmdPmcIdle;
 procedure LeaveAmdPmcIdle(SleptMilliseconds: QWord);
@@ -99,6 +103,8 @@ var
   Fch: PByte;
   Mailbox: TPmcMailbox;
   Metrics: PByte;
+  MetricsMapping: Pointer;
+  MetricsMappingBytes: QWord;
   MetricsAsked: Boolean = False;
   FchEntryBefore: QWord;
   Report: TAmdPmcReport;
@@ -203,6 +209,8 @@ var
   Version: TPmcVersion;
   Alive: LongWord;
 begin
+  { Again after a stop: nothing of the last time is kept. }
+  StopAmdPmc;
   Device := FindPmcDevice;
   if Device = nil then
     Exit;
@@ -273,6 +281,23 @@ begin
   Present := True;
 end;
 
+procedure StopAmdPmc;
+begin
+  Present := False;
+  Report.Present := False;
+  if Metrics <> nil then
+    UnmapDeviceMemory(MetricsMapping, MetricsMappingBytes);
+  Metrics := nil;
+  MetricsMapping := nil;
+  MetricsAsked := False;
+  if Fch <> nil then
+    UnmapDeviceMemory(Fch, FchMappingSize);
+  Fch := nil;
+  if Registers <> nil then
+    UnmapDeviceMemory(Registers, PmcMappingSize);
+  Registers := nil;
+end;
+
 function AmdPmcIsPresent: Boolean;
 begin
   Result := Present;
@@ -299,7 +324,9 @@ begin
   Address := (QWord(High_) shl 32) or Low;
   if Address = 0 then
     Exit;
-  Metrics := PByte(MapDeviceMemory(Address and not QWord($FFF), (Address and $FFF) + MetricsBytes));
+  MetricsMappingBytes := (Address and $FFF) + MetricsBytes;
+  MetricsMapping := MapDeviceMemory(Address and not QWord($FFF), MetricsMappingBytes);
+  Metrics := PByte(MetricsMapping);
   if Metrics <> nil then
     Metrics := Metrics + (Address and $FFF);
 end;
