@@ -35,7 +35,10 @@
     backlight;
   - cros-ec.usbpd-charger (EC_FEATURE_USB_PD, 22, as Linux's
     cros-usbpd-charger when the controller has no UCSI PPM, and its
-    cros_ec_ucsi otherwise): the USB-C ports.
+    cros_ec_ucsi otherwise): the USB-C chargers, and the Type-C ports
+    when the firmware has the GOOG0014 device Linux's cros_ec_typec
+    binds to (the Framework laptops have none: their ports are the
+    UCSI device's, Drivers.UcsiAcpi);
 
   The rest of Linux's cells (LEDs, RTC, GPIO, the watchdog, CEC,
   sensors hub, the character device) are not made: no driver here would

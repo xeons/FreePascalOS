@@ -66,6 +66,7 @@ uses
   Drivers.HdmiAudio,
   Drivers.CadenceGem,
   Drivers.AmdGpio,
+  Drivers.UcsiAcpi,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
   Drivers.I2cHid,
@@ -130,6 +131,7 @@ begin
   RegisterAmdGpioDriver;
   RegisterIntelGpioDriver;
   RegisterDesignWareI2cDriver;
+  RegisterUcsiAcpiDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;

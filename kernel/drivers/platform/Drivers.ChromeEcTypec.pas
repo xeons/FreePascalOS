@@ -54,6 +54,7 @@ implementation
 uses
   Runtime.Memory,
   Runtime.Text,
+  Io.TypecStates,
   Io.TypecConnectors;
 
 const

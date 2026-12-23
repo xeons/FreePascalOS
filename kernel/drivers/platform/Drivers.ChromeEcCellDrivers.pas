@@ -62,6 +62,7 @@ uses
   Drivers.ChromeEcTypec,
   Io.PowerSupplyProperties,
   Io.PowerSupplies,
+  Io.PlatformDevices,
   Drivers.FrameworkEc;
 
 type
@@ -141,7 +142,11 @@ begin
       if Running then
       begin
         AttachUsbPdChargers(Node);
-        AttachChromeEcTypec(Node);
+        { Linux's cros_ec_typec binds only to the firmware's GOOG0014
+          device; without it (the Framework laptops) the ports are
+          ucsi_acpi's (USBC000, Drivers.UcsiAcpi). }
+        if FindPlatformDevice('GOOG0014', 0) >= 0 then
+          AttachChromeEcTypec(Node);
       end
       else
       begin
