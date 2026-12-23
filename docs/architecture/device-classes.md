@@ -1,6 +1,6 @@
 # Device classes (kernel)
 
-<!-- summary: what migration phase 3b built: one class device registry tied to device nodes and the ledger (holds across a restart, claim back and replay, rundown, events, /dev/devices' list, describe and set), and the classes on it with Linux's names and units: power supplies, thermal zones, cooling devices, hardware monitors, lights with triggers, sensors, radio switches, Type-C connectors, the SCSI command layer, card hosts and memory cards, entropy sources; the programs that read them, the tests -->
+<!-- summary: what migration phase 3b built: one class device registry tied to device nodes and the ledger (holds across a restart, claim back and replay, rundown, events, /dev/devices' list, describe and set), and the classes on it with Linux's names and units: power supplies, thermal zones, cooling devices, hardware monitors, lights with triggers and multicolor lights (cros-ec LEDs), sensors, radio switches, Type-C connectors (UCSI over ACPI, cros-ec), the SCSI command layer, card hosts and memory cards over the mmc core, entropy sources; the programs that read them, the tests -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -51,10 +51,20 @@ from it:
   `ClassAttributeAnyoneWrites` (rfkill's, as uaccess gives the seat's
   user `/dev/rfkill`). Userland reads them through `Sys.ClassDevices`.
 
-Class devices without a node (a USB keyboard's lights, the radio
-switches of Wi-Fi and Bluetooth, the SCSI devices of usb-storage, the
-processor's random generator) are the system's: no holds apply, their
-driver registers them again after a restart.
+Class devices are registered under the node of the device they belong
+to, so holds apply across that driver's restart: a USB keyboard's lock
+lights under its HID interface's node (registered once when the
+keyboard comes, taken away when it stops), the Wi-Fi radio switch under
+its adapter's node, Bluetooth's under its USB interface's, the SCSI
+devices under their AHCI controller's or USB interface's. Only the
+processor's random generator has no node: it is the system's.
+
+A restarted driver's records come back whole: a Type-C port's record is
+freed when its driver takes it away (the class keeps a copy of each
+held part's last state), and a SCSI host asks for its number by its
+node and key (`AllocateScsiHostFor`: the AHCI port number, the USB
+interface number), so an AHCI or usb-storage restart keeps each logical
+unit's `H:C:T:L`.
 
 ## Power supplies
 
@@ -98,10 +108,15 @@ sensor temperatures).
 ## Lights
 
 `Io.Lights` with `Io.LightTriggerRules`: Linux's `leds` class.
-`NAME::function` names, `brightness` and `max_brightness`, `trigger` in
-Linux's form (every trigger listed, the current one in brackets;
-writing one selects it, writing a brightness of 0 turns the trigger
-off), `brightness_hw_changed` where the hardware changes it. The
+`NAME::function` names, `brightness` and `max_brightness`, `trigger`
+(the current one only, not Linux's bracketed list of all; writing one
+selects it, writing a brightness of 0 turns the trigger off),
+`brightness_hw_changed` where the hardware changes it. Multicolor lights
+(`Io.LightColors`, led-class-multicolor) have `multi_index` and
+`multi_intensity` (each part's level is brightness times intensity over
+max_brightness, rounded to the closest); a light can have a hardware
+trigger of its own (led_hw_trigger_type), activated once and then left
+to the hardware. The
 triggers, run by one thread: `none`, `kbd-capslock`, `kbd-numlock`,
 `kbd-scrolllock`, `audio-mute`, `audio-micmute`, `rfkill-any`,
 `rfkill-none`, `mmc0`, `panic`, `disk-activity`, `disk-read` and
@@ -110,7 +125,12 @@ supply's `-charging-or-full`, `-charging`, `-full`,
 `-charging-blink-full-solid` and `-online`. On it: the keyboard
 backlights (`chromeos::kbd_backlight`, the QMK keyboards'), and every
 USB keyboard's lock lights (`KEYBOARD::numlock`, `::capslock`,
-`::scrolllock` with input-leds' default triggers).
+`::scrolllock` with input-leds' default triggers), and cros-ec's lights
+(`Drivers.ChromeEcLeds`, leds-cros_ec, the `cros-ec.led` cell with
+EC_FEATURE_LED): each LED id EC_CMD_LED_CONTROL answers becomes
+`chromeos:<colour or multicolor>:<function>` (charging, power, adapter,
+left, right, ...) with the `chromeos-auto` hardware trigger as its
+default.
 
 ## Sensors
 
@@ -143,9 +163,31 @@ lists, blocks and unblocks.
 `portN-partner` (`accessory_mode`, `supports_usb_power_delivery`,
 `usb_mode`, the contract's voltage, current and power), a cable
 `portN-cable` (`type`, `plug_type`) and alternate modes
-`portN-partner.M` (`svid`, `mode`, `active`, `description`). On it: the
-Framework's ports from cros-ec (the usbpd cell, from the EC's power
-info, PD control version 2 and the mux state). No UCSI driver exists.
+`portN-partner.M` (`svid`, `mode`, `active`, `description`).
+`power_operation_mode` has Linux's `1.5A` and `3.0A` too. On it:
+
+- **UCSI over ACPI** (`Drivers.UcsiAcpi`, ucsi_acpi.c, with the
+  protocol in `Io.UcsiProtocol`, ucsi.c): a present PNP0CA0 device
+  (USBC000) with a `_DSM`; its mailbox is its memory range, `_DSM`
+  function 1 sends CONTROL and function 2 refreshes CCI and MESSAGE_IN,
+  a Notify wakes the `ucsi` thread (which also looks every two
+  seconds). The thread resets the PPM, reads GET_CAPABILITY and each
+  connector's capability, status and alternate modes, enables the
+  supported notifications, then on each connector change reads
+  GET_CONNECTOR_STATUS (acknowledging the change), the partner's
+  source PDOs (GET_PDOS) and alternate modes with the current one
+  (GET_ALTERNATE_MODES, GET_CURRENT_CAM). Each connector is a port
+  (roles from the partner type as ucsi.c, the contract from the RDO
+  and the PDO it names, the revisions from the capability, orientation
+  unknown as on Linux) and a `ucsi-source-psy-USBC000:00N` power
+  supply with ucsi/psy.c's values.
+- **cros-ec** (`Drivers.ChromeEcTypec`, the usbpd cell: the EC's power
+  info, PD control version 2 and the mux state), only when the firmware
+  has the GOOG0014 device Linux's cros_ec_typec binds to. The Framework
+  laptops have none: as on Linux their ports are UCSI's.
+
+The MSI GE76's `\_SB.UBTC` (USBC000) has `_STA` 0, so it is not
+enumerated and nothing binds, as on Linux.
 
 ## The SCSI command layer
 
@@ -159,7 +201,7 @@ logical unit as `H:C:T:L` with Linux's attributes (`type`, `vendor`,
 usb-storage's Bulk-Only transport (REQUEST SENSE after a failed
 command, the disposition instead of its own retry rule) and AHCI's
 ATAPI drives (a failed packet recovers the port, then REQUEST SENSE).
-No UAS driver exists.
+No UAS driver exists yet.
 
 ## Card hosts and memory cards
 
@@ -168,8 +210,10 @@ No UAS driver exists.
 `mmcN:RRRR` with sd.c's attributes (`type`, `name`, `manfid`, `oemid`,
 `serial`, `date`, `hwrev`, `fwrev`, `cid`, `csd`, `scr`, `size`)
 decoded from the CID. On it: SDHCI's PCI, platform and `sdhci-brcmstb`
-slots. The SD protocol itself is still in `Drivers.Sdhci.Card`; it is
-not yet an mmc core behind host operations.
+slots, through the mmc core (`kernel/drivers/mmc`, see
+[io.md](io.md)): each slot is an mmc host with SDHCI's operations, the
+core brings the card up (`Drivers.Mmc.SdCard`) and the block driver
+(`Drivers.Mmc.Block`) makes its disk and adds it to the classes.
 
 ## Entropy sources
 
@@ -200,7 +244,11 @@ the tests read them back.
 `make device-classes-test` (host) checks the table's claim back,
 parking and settling, attribute paging, power supply names, words and
 summary, hwmon channel names, the light triggers, sense decoding and
-dispositions, and the SD registers.
+dispositions, the SD registers, the multicolor lights' reading and
+components, and UCSI against a model PPM (the reset, a command and its
+acknowledgement, not supported, a connector change seen during a
+command, the capability and status decoding, a 20 V 3.25 A PD contract
+in DisplayPort mode as port state and power supply values).
 
 `make device-classes-qemu-test` boots QEMU with tools/AcpiPowerTest's
 batteries and thermal zones, a USB stick, an empty CD drive on AHCI, an
@@ -224,7 +272,8 @@ thermal, SDHCI, AHCI, usb-storage) with nothing left in the ledger.
 - **Drivers push readings.** A class device that asked its driver on
   every read would call into a stopped driver while held; drivers
   report values and the class serves the last ones.
-- **Some devices have no node.** USB keyboards' lights, Wi-Fi and
-  Bluetooth radios and usb-storage's logical units are registered by
-  code that has no device node of its own; they are the system's
-  until those drivers' nodes reach them.
+- **Some devices had no node.** USB keyboards' lights, Wi-Fi and
+  Bluetooth radios and usb-storage's logical units were registered by
+  code that had no device node of its own; each now finds the node of
+  the device it belongs to (the interface's, the adapter's), which is
+  what makes holds work for them.

@@ -1552,7 +1552,7 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 
 ### [Device classes (kernel)](architecture/device-classes.md)
 
-what migration phase 3b built: one class device registry tied to device nodes and the ledger (holds across a restart, claim back and replay, rundown, events, /dev/devices' list, describe and set), and the classes on it with Linux's names and units: power supplies, thermal zones, cooling devices, hardware monitors, lights with triggers, sensors, radio switches, Type-C connectors, the SCSI command layer, card hosts and memory cards, entropy sources; the programs that read them, the tests
+what migration phase 3b built: one class device registry tied to device nodes and the ledger (holds across a restart, claim back and replay, rundown, events, /dev/devices' list, describe and set), and the classes on it with Linux's names and units: power supplies, thermal zones, cooling devices, hardware monitors, lights with triggers and multicolor lights (cros-ec LEDs), sensors, radio switches, Type-C connectors (UCSI over ACPI, cros-ec), the SCSI command layer, card hosts and memory cards over the mmc core, entropy sources; the programs that read them, the tests
 
 - [The class device registry](architecture/device-classes.md#the-class-device-registry)
 - [Power supplies](architecture/device-classes.md#power-supplies)
