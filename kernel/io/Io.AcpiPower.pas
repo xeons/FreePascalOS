@@ -320,6 +320,7 @@ begin
     Zone.Kind := ThermalZoneAcpi;
     Zone.Read := @ReadAcpiZone;
     Zone.Context := AcpiZones[Index].Node;
+    Zone.Node := AcpiDriverDeviceNodeOf(AcpiDriverThermal, AcpiZones[Index].Node);
     Zone.PassiveMilliCelsius := TripMilliCelsius(AcpiZones[Index].PassiveDeciKelvin);
     Zone.CriticalMilliCelsius := TripMilliCelsius(AcpiZones[Index].CriticalDeciKelvin);
     Zone.PollMilliseconds := AcpiZones[Index].PollDeciseconds * DecisecondsToMilliseconds;

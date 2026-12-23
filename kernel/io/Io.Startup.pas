@@ -130,6 +130,7 @@ uses
   Io.SubFunctions,
   Io.DeviceComposites,
   Io.ClassDevices,
+  Drivers.CoreTemp,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
   Io.HardwareErrorsDevice,
@@ -260,6 +261,8 @@ begin
     driver binds them. }
   MarkDeviceServiceReady(DeviceServiceBuses);
   ReportMissingRp1;
+  { The processor's own sensor where no driver binds one (Intel's). }
+  StartCoreTemperatureSensor;
 {$ifdef CPUX86_64}
   ReportIommuSelfTestNotStarted;
 {$endif}

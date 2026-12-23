@@ -58,6 +58,7 @@ uses
   Io.DeviceManager,
   Drivers.ChromeEcCells,
   Drivers.ChromeEcUsbPdCharger,
+  Drivers.ChromeEcHwmon,
   Io.PowerSupplyProperties,
   Io.PowerSupplies,
   Drivers.FrameworkEc;
@@ -130,6 +131,11 @@ end;
 procedure PublishCell(Node: PDeviceNode; Cell: TEcCell; Running: Boolean);
 begin
   case Cell of
+    EcCellHwmon:
+      if Running then
+        AttachChromeEcHwmon(Node)
+      else
+        DetachChromeEcHwmon;
     EcCellUsbPdCharger:
       if Running then
         AttachUsbPdChargers(Node)

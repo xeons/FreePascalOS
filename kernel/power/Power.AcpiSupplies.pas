@@ -67,7 +67,6 @@ uses
   Abi.SystemCalls,
   Runtime.Memory,
   Runtime.Text,
-  Io.PlatformDevices,
   Io.DeviceNodes,
   Io.AcpiCoreDrivers,
   Io.PowerSupplies;
@@ -225,20 +224,6 @@ begin
   end;
 end;
 
-function DeviceNodeOf(Driver: TAcpiCoreDriver; Node: PAmlNode): PDeviceNode;
-var
-  Index: Integer;
-  Device: PPlatformDevice;
-begin
-  for Index := 0 to AcpiDriverDeviceCount(Driver) - 1 do
-  begin
-    Device := AcpiDriverDevice(Driver, Index);
-    if (Device <> nil) and (Device^.Node = Pointer(Node)) then
-      Exit(FindDeviceNodeOfBusDevice(DeviceBusAcpi, Device));
-  end;
-  Result := nil;
-end;
-
 function IsListed(Node: PAmlNode; Nodes: PPAmlNode; Count: LongInt): Boolean;
 var
   Index: LongInt;
@@ -282,7 +267,7 @@ begin
     ZeroMemory(@Description, SizeOf(Description));
     Description.Name := @Name[0];
     Description.SupplyType := SupplyType;
-    Slots[Free].Supply := RegisterPowerSupply(DeviceNodeOf(Driver, Nodes[Index]), Description);
+    Slots[Free].Supply := RegisterPowerSupply(AcpiDriverDeviceNodeOf(Driver, Nodes[Index]), Description);
     if Slots[Free].Supply <> nil then
       Slots[Free].Node := Nodes[Index];
     Supplies[Index] := Slots[Free].Supply;

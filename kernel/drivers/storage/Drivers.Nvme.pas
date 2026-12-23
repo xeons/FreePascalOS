@@ -107,6 +107,8 @@ uses
   Io.DeviceMatching,
   Io.DeviceNodes,
   Io.DeviceManager,
+  Io.HardwareMonitorChannels,
+  Io.HardwareMonitors,
   Io.PciBus;
 
 const
@@ -132,7 +134,16 @@ const
 
   AdminCreateSubmissionQueue = $01;
   AdminCreateCompletionQueue = $05;
+  AdminGetLogPage = $02;
   AdminIdentify = $06;
+  { The SMART / health information log: 512 bytes, the composite
+    temperature (kelvin) at 1, the sensors' at 200 (0: not there). }
+  LogSmartHealth = $02;
+  SmartLogBytes = 512;
+  SmartCompositeOffset = 1;
+  SmartSensorOffset = 200;
+  IdentifyWarningTemperatureOffset = 266;
+  IdentifyCriticalTemperatureOffset = 268;
   AdminSetFeatures = $09;
   FeatureNumberOfQueues = $07;
   IdentifyNamespace = 0;
@@ -219,6 +230,13 @@ type
     HasRecoveryThread: Boolean;
     { Polled requests. }
     PollingLock: TMutex;
+    { Its temperatures (Linux's nvme hwmon): the composite and the
+      sensors the health log has; the warning and critical composite
+      temperatures from Identify (kelvin, 0 if not given). }
+    Temperatures: PHardwareMonitor;
+    TemperatureChannels: array[0..8] of LongInt;
+    WarningKelvin: Word;
+    CriticalKelvin: Word;
   end;
 
 var
@@ -800,6 +818,8 @@ begin
   while (Index > 0) and (Controller^.Model[Index - 1] in [' ', #0]) do
     Dec(Index);
   Controller^.Model[Index] := #0;
+  Controller^.WarningKelvin := PWord(Controller^.ScratchPage + IdentifyWarningTemperatureOffset)^;
+  Controller^.CriticalKelvin := PWord(Controller^.ScratchPage + IdentifyCriticalTemperatureOffset)^;
   Controller^.SupportsDeallocate :=
     (PWord(Controller^.ScratchPage + OptionalCommandsOffset)^ and OptionalDatasetManagement) <> 0;
   Controller^.MaximumTransfer := BouncePageCount * PageBytes;
@@ -937,11 +957,99 @@ begin
   FreeKernelMemory(Controller);
 end;
 
+{ --- Temperatures (Linux's drivers/nvme/host/hwmon.c) ---------------- }
+
+function KelvinToMilliCelsius(Kelvin: Word): Int64;
+begin
+  Result := (Int64(Kelvin) - 273) * 1000;
+end;
+
+{ The health log into Log; False if the controller did not give it. }
+function ReadSmartLog(Controller: PNvmeController; Log: PByte): Boolean;
+var
+  Command: TNvmeCommand;
+begin
+  AcquireMutex(Controller^.PollingLock);
+  ClearCommand(Command);
+  Command.OpcodeAndIdentifier := AdminGetLogPage;
+  Command.NamespaceId := $FFFFFFFF;
+  Command.DataPointer1 := Controller^.ScratchPageBusAddress;
+  { The log's identifier, and its length in dwords less one. }
+  Command.CommandDword10 := LogSmartHealth or ((SmartLogBytes div 4 - 1) shl 16);
+  Result := RunAdminCommand(Controller, Command);
+  if Result then
+    CopyMemory(Log, Controller^.ScratchPage, SmartLogBytes);
+  ReleaseMutex(Controller^.PollingLock);
+end;
+
+function SensorKelvin(Log: PByte; Sensor: LongInt): Word;
+begin
+  if Sensor = 0 then
+    Result := PWord(Log + SmartCompositeOffset)^
+  else
+    Result := PWord(Log + SmartSensorOffset + (Sensor - 1) * 2)^;
+end;
+
+procedure RefreshNvmeTemperatures(Monitor: PHardwareMonitor);
+var
+  Controller: PNvmeController;
+  Log: array[0..SmartLogBytes - 1] of Byte;
+  Sensor: LongInt;
+  Answered: Boolean;
+begin
+  Controller := PNvmeController(Monitor^.Context);
+  Answered := ReadSmartLog(Controller, @Log[0]);
+  for Sensor := 0 to 8 do
+    if Controller^.TemperatureChannels[Sensor] >= 0 then
+      SetHwmonReading(Monitor, Controller^.TemperatureChannels[Sensor], KelvinToMilliCelsius(SensorKelvin(@Log[0],
+        Sensor)), Answered);
+end;
+
+const
+  TemperatureLabels: array[0..8] of PChar = ('Composite', 'Sensor 1', 'Sensor 2', 'Sensor 3', 'Sensor 4',
+    'Sensor 5', 'Sensor 6', 'Sensor 7', 'Sensor 8');
+
+procedure RegisterNvmeTemperatures(Controller: PNvmeController);
+var
+  Log: array[0..SmartLogBytes - 1] of Byte;
+  Sensor: LongInt;
+begin
+  for Sensor := 0 to 8 do
+    Controller^.TemperatureChannels[Sensor] := -1;
+  if not ReadSmartLog(Controller, @Log[0]) then
+    Exit;
+  Controller^.Temperatures := RegisterHardwareMonitor(Controller^.Node, 'nvme', @RefreshNvmeTemperatures,
+    Controller);
+  if Controller^.Temperatures = nil then
+    Exit;
+  for Sensor := 0 to 8 do
+    if (Sensor = 0) or (SensorKelvin(@Log[0], Sensor) <> 0) then
+    begin
+      Controller^.TemperatureChannels[Sensor] := AddHwmonSensor(Controller^.Temperatures, HwmonTemperature,
+        TemperatureLabels[Sensor]);
+      SetHwmonReading(Controller^.Temperatures, Controller^.TemperatureChannels[Sensor],
+        KelvinToMilliCelsius(SensorKelvin(@Log[0], Sensor)), True);
+    end;
+  SetHwmonLimits(Controller^.Temperatures, Controller^.TemperatureChannels[0], Controller^.WarningKelvin <> 0,
+    KelvinToMilliCelsius(Controller^.WarningKelvin), Controller^.CriticalKelvin <> 0,
+    KelvinToMilliCelsius(Controller^.CriticalKelvin));
+end;
+
+procedure UnregisterNvmeTemperatures(Controller: PNvmeController);
+begin
+  if Controller^.Temperatures = nil then
+    Exit;
+  UnregisterHardwareMonitor(Controller^.Temperatures);
+  Controller^.Temperatures := nil;
+end;
+
 function StopNvmeController(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
 var
   Controller: PNvmeController;
 begin
   Controller := PNvmeController(Node^.DriverContext);
+  { The temperatures first: no health log asked for past here. }
+  UnregisterNvmeTemperatures(Controller);
   HoldDeviceQueue(Controller^.Requests);
   Result := DrainDeviceQueue(Controller^.Requests, IoTimeoutMilliseconds * 2);
   if not Result then
@@ -963,6 +1071,7 @@ var
   Controller: PNvmeController;
 begin
   Controller := PNvmeController(Node^.DriverContext);
+  UnregisterNvmeTemperatures(Controller);
   FailDeviceQueue(Controller^.Requests);
   FreeController(Controller);
   Node^.DriverContext := nil;
@@ -1026,6 +1135,7 @@ begin
     if (NamespaceList[Index] <> 0) and AddNamespace(Controller, NamespaceList[Index]) then
       Inc(Result);
   ReportController(Controller, Result);
+  RegisterNvmeTemperatures(Controller);
   RegisterPowerHandler('NVMe', PowerStageDevices, @SuspendController, @ResumeController, Controller);
   { Shut down for suspend to idle too: then D3hot (Io.Pci). }
   AllowPciLowPowerInIdle(Controller^.Pci);

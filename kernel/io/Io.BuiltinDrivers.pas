@@ -50,6 +50,7 @@ procedure RegisterBuiltinDrivers;
 implementation
 
 uses
+  Drivers.K10Temp,
   Io.AcpiCoreDrivers,
   Drivers.Ps2Nodes,
   Drivers.Bcm2835Watchdog,
@@ -117,6 +118,7 @@ begin
   RegisterPs2NodeHooks;
   RegisterSerialPortDrivers;
   RegisterI6300EsbWatchdogDriver;
+  RegisterK10TempDriver;
   RegisterRp1Driver;
 {$ifdef CPUX86_64}
   RegisterIommuSelfTestDriver;

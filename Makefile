@@ -408,6 +408,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/drivers/bus \
 	kernel/drivers/iommu \
 	kernel/drivers/platform \
+	kernel/drivers/hwmon \
 	kernel/drivers/graphics \
 	kernel/drivers/graphics/intel \
 	kernel/drivers/graphics/amd \
