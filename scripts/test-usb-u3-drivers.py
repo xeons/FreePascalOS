@@ -72,6 +72,20 @@ stays empty: the APDU path is the host test's, on modelled cards):
   - unplugged: the reader leaves the service, the ledger finds nothing
     left.
 
+Raw access (/dev/usb, lsusb, the libusb port's libusbtest): QEMU's
+usb-mtp (46f4:0004, an MTP interface no driver takes) and usb-kbd:
+
+  - lsusb lists both, the keyboard's interface driven by the kernel, the
+    MTP interface free; lsusb -v reads its descriptors;
+  - libusbtest list, control (GET_STATUS, the device descriptor, the
+    product string) and mtp (GetDeviceInfo by bulk transfers) as root;
+    the interface free again once the program ended;
+  - the keyboard's interface: busy;
+  - the user, not in group usb: refused by the driver service; with a
+    rule for its group in /etc/drivers/usb-access: authorized, and
+    libusbtest mtp works; both answers in the Security log;
+  - libusbtest hotplug: the device unplugged and plugged back in.
+
     test-usb-u3-drivers.py <esp-directory> <system-disk-image>
 
 ACCEL=kvm runs it under KVM (TCG otherwise). The serial logs stay in
@@ -639,8 +653,90 @@ def run_smartcard():
     return machine.report('smartcard')
 
 
+def place_of(listing, ids):
+    found = re.search(r'^(\S+)  ID ' + ids, listing, re.M)
+    return found.group(1) if found else ''
+
+
+def run_raw():
+    machine = Machine('raw', '', [])
+    shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
+    machine.check('the shell runs', shell)
+    if not shell:
+        machine.stop()
+        return machine.report('raw')
+    media = os.path.abspath(os.path.join(machine.work, 'mtp'))
+    os.makedirs(media)
+    with open(os.path.join(media, 'note.txt'), 'w') as note:
+        note.write('hello from the host\n')
+    added = machine.monitor('device_add usb-mtp,bus=xhci.0,id=mtp,rootdir=' + media + ',readonly=on')
+    machine.check('QEMU added usb-mtp', 'rror' not in added)
+    machine.monitor('device_add usb-kbd,bus=xhci.0,id=keyboard')
+    machine.collect(6)
+    listing, ok = machine.run('lsusb', 'LIST')
+    place = place_of(listing, '46f4:0004')
+    keyboard = place_of(listing, '0627:0001')
+    machine.check('lsusb lists the MTP device, its interface free (' + place + ')',
+                  ok and place and re.search(re.escape(place) + r':1\.0  06/01/01 image, 3 endpoints  -', listing))
+    machine.check('lsusb lists the keyboard, its interface the kernel\'s (' + keyboard + ')',
+                  keyboard and re.search(re.escape(keyboard) + r':1\.0  03/01/01 HID, 1 endpoints  \S', listing) and
+                  not re.search(re.escape(keyboard) + r':1\.0  [^\r\n]*  -\r?$', listing, re.M))
+    text, ok = machine.run('lsusb -v -d 46f4:0004', 'VERBOSE')
+    machine.check('lsusb -v reads the descriptors',
+                  ok and 'interface 0 setting 0: class 06' in text and re.search(r'endpoint 8\d bulk', text))
+    text, ok = machine.run('libusbtest list', 'LUSB', 30)
+    machine.check('libusbtest list: the device and its interface',
+                  ok and 'device 46f4:0004' in text and 'interface 0 class 06/01/01' in text and
+                  'libusbtest: ok' in text)
+    text, ok = machine.run('libusbtest control 46f4:0004', 'CONTROL', 30)
+    machine.check('libusbtest control: GET_STATUS, the device descriptor, the product string',
+                  ok and re.search(r'status [0-9a-f]{4}', text) and 'device descriptor read, vendor 46f4' in text and
+                  'product "' in text and 'libusbtest: ok' in text)
+    text, ok = machine.run('libusbtest mtp 46f4:0004', 'MTP', 40)
+    machine.check('libusbtest mtp: GetDeviceInfo by bulk transfers',
+                  ok and 'command sent' in text and 'response OK' in text and 'libusbtest: ok' in text)
+    listing, ok = machine.run('lsusb -d 46f4:0004', 'AFTER')
+    machine.check('the interface is free again after the program ended',
+                  ok and re.search(re.escape(place) + r':1\.0  06/01/01 [^\r\n]*  -', listing))
+    if keyboard:
+        text, ok = machine.run('lsusb access ' + keyboard + ' 0', 'BUSY')
+        machine.check('the keyboard\'s interface is busy', not ok and 'not opened: error 16' in text)
+    text, ok = machine.run("su user -c 'lsusb access " + place + " 0'", 'REFUSED', 30)
+    machine.check('the user (not in group usb) is refused by the driver service',
+                  not ok and 'did not authorize' in text)
+    text, ok = machine.run("su user -c 'libusbtest control 46f4:0004'", 'LREFUSED', 30)
+    machine.check('libusbtest as the user: refused', not ok and 'cannot open 46f4:0004' in text)
+    machine.run("echo '46f4:0004 user' >> /etc/drivers/usb-access", 'RULE')
+    text, ok = machine.run("su user -c 'libusbtest mtp 46f4:0004'", 'ALLOWED', 40)
+    machine.check('with a rule for its group the user is authorized: libusbtest mtp works',
+                  ok and 'response OK' in text and 'libusbtest: ok' in text)
+    text, ok = machine.run('log -c Security', 'SECURITY')
+    machine.check('the Security log has the refusal and the authorization',
+                  ok and ('raw USB access refused: ' + place + ' interface 0 (46f4:0004) for user') in text and
+                  ('raw USB access: ' + place + ' interface 0 (46f4:0004) for user (46f4:0004 user)') in text)
+    command = 'libusbtest hotplug 46f4:0004 40'
+    start = machine.start_command(command, 'HOTPLUG')
+    watching = machine.wait_for('watching 46f4:0004', 20, start)
+    removal = len(machine.received)
+    machine.monitor('device_del mtp')
+    machine.collect(5)
+    machine.monitor('device_add usb-mtp,bus=xhci.0,id=mtp,rootdir=' + media + ',readonly=on')
+    end = time.time() + 40
+    while time.time() < end and machine.finished('HOTPLUG', start, command) is None:
+        machine.collect(0.5)
+    text = machine.text(start)
+    machine.check('libusbtest hotplug: the device left and arrived',
+                  watching and machine.finished('HOTPLUG', start, command) and 'left 46f4:0004' in text and
+                  'arrived 46f4:0004' in text and 'libusbtest: ok' in text)
+    removed = machine.text(removal)
+    machine.check('the ledger finds nothing left after the MTP device\'s removal',
+                  'left after its removal:' not in removed)
+    machine.stop()
+    return machine.report('raw')
+
+
 sections = {'serial': run_serial, 'printing': run_printing, 'fingerprint': run_fingerprint,
-            'smartcard': run_smartcard}
+            'smartcard': run_smartcard, 'raw': run_raw}
 wanted = os.environ.get('U3_TESTS', ','.join(sections)).split(',')
 passed = True
 for name in wanted:

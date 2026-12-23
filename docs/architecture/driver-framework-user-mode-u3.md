@@ -1,6 +1,6 @@
 # Driver framework: user-mode drivers, U3 as built
 
-<!-- summary: user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid with the smart card service, the virtual printer, scanner and reader, tests, what to try on real hardware, what is not built (libusb and raw access), corrections to the design -->
+<!-- summary: user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design -->
 
 Status: **built but for raw access** (stage U3 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
@@ -11,7 +11,7 @@ changed the design.
 | Stage | State | Where |
 |---|---|---|
 | U0 to U2 | built | [U0](driver-framework-user-mode-u0.md), [U1](driver-framework-user-mode-u1.md), [U2](driver-framework-user-mode-u2.md) |
-| **U3** | built: USB serial, printing and scanning, the fingerprint reader, smart card readers, each a package in `/lib/drivers` with its manifest, matched through the driver index, run under `crash-every` and its service or command; host tests on modelled devices and QEMU tests pass; real devices untested. **Not built:** raw access for programs (`/dev/usb`'s kernel side) and the libusb port | `userland/lib/drivers/{usb-serial,usb-printer,goodix-fingerprint,usb-ccid}`, `userland/system/{printservice,fingerprintservice,smartcardservice}`, `userland/commands/{serial,print,scan,fingerprint,smartcard}`, `userland/system/login.pas`, `kernel/relay` (`Relay.SerialClass`, `Relay.SerialPortFiles`, `Relay.VirtualPrinter`, `Relay.VirtualScanner`, `Relay.VirtualFingerprint`, changes in `Relay.UsbDevices`, `Relay.UsbPolicy`) |
+| **U3** | built: USB serial, printing and scanning, the fingerprint reader, smart card readers, each a package in `/lib/drivers` with its manifest, matched through the driver index, run under `crash-every` and its service or command; host tests on modelled devices and QEMU tests pass; raw access for programs: `/dev/usb`, `lsusb`, the driver service authorizing users by `/etc/drivers/usb-access`, the libusb port with its own back end; real devices untested | `userland/lib/drivers/{usb-serial,usb-printer,goodix-fingerprint,usb-ccid}`, `userland/system/{printservice,fingerprintservice,smartcardservice}`, `userland/commands/{serial,print,scan,fingerprint,smartcard}`, `userland/system/login.pas`, `userland/system/driverservice/DriverService.UsbAccess.pas`, `userland/commands/administration/lsusb.pas`, `ports/devel/libusb`, `kernel/relay` (`Relay.UsbRaw`, `Relay.SerialClass`, `Relay.SerialPortFiles`, `Relay.VirtualPrinter`, `Relay.VirtualScanner`, `Relay.VirtualFingerprint`, changes in `Relay.UsbDevices`, `Relay.UsbPolicy`) |
 | U4 to U6 | not started | |
 
 ## What exists
@@ -24,8 +24,8 @@ changed the design.
   interfaces are all the grant's or vendor-specific
   (`GrantUsbVendorDeviceRequests`), bulk IN streamed through the bus
   ring with the endpoint held while the ring is full, and the ABI of
-  raw access (`ControlUsbRaw*`, `GrantUsbRawAccess`; not implemented,
-  see "Not built").
+  raw access (`ControlUsbRaw*`, `GrantUsbRawAccess`; see "Raw access",
+  which added `ControlUsbRawReadDescriptors`).
 - **Class services.** A manifest's `[service] port = "NAME"` makes the
   driver service connect to that port (as root) when it starts the
   host and pass the channel; `TDriver.ServiceChannel` is it, and the
@@ -124,40 +124,81 @@ changed the design.
   answer from a thread of their own, a packet at a time, held when the
   relay holds the endpoint.
 
-## Not built: raw access and libusb
+## Raw access: /dev/usb, lsusb and libusb
 
-Item 6 of the stage was not started: the ABI is defined (protocol 1.3,
-`ControlUsbRawList`, `ControlUsbRawOpen`, `ControlUsbRawAuthorize`,
-`TAbiUsbRawList`, `TAbiUsbRawOpen`), nothing implements it. What it
-needs:
+A program talks to a USB interface no driver has through **/dev/usb**
+(`kernel/relay/Relay.UsbRaw.pas`; anyone may open it, rw-rw-rw-):
 
-1. **/dev/usb in the kernel** (`kernel/relay`, a unit of its own):
-   `ControlUsbRawList` walking the USB topology (each device, its
-   interfaces, and whether a kernel driver, a relay or a program has
-   each); `ControlUsbRawOpen` making a relay with no driver host for an
-   unbound interface (`BindUsbInterfaceToRelay` without the host's
-   start) and a grant (`CreateDeviceGrant`) for the calling process
-   with `GrantUsbRawAccess`, released when the handle closes or the
-   process ends (the relay unbound, the ledger checked);
-   `ControlUsbRawAuthorize` for the driver service.
-2. **The permission model**: root opens any unbound interface; others
-   only what the driver service authorized for their process, and never
-   a class the system drives (hubs, storage, HID keyboards and
-   pointers, audio, video, networking, wireless). The driver service
-   would authorize by rules in its settings (vendor and product, or
-   class, to a group), as udev rules do.
-3. **The libusb port** (`ports/libusb`, LGPL-2.1, a port): a
-   `freepascalos` backend (`os/freepascalos_usb.c`) over the grant: the
-   bus ring in C (submission and completion entries as
-   `Driver.GrantUsbBus` uses them), `ControlGrantUsbReadConfiguration`
-   for descriptors, events through the ring's wait handle; hot plug
-   from `/dev/devices` events.
-4. **lsusb** over `ControlUsbRawList`, and a libusb test program for
-   QEMU (an unbound device such as `usb-mtp`).
+- `ControlUsbRawList` (`TAbiUsbRawList`): every configured device under
+  the device tree's lock: ids, speed, place ("1-2.4"), node, and each
+  interface with its class and who has it (`UsbRawUnbound`,
+  `UsbRawKernelDriver`, `UsbRawUserModeDriver`, `UsbRawProgram` with
+  the process id).
+- `ControlUsbRawReadDescriptors` (`TAbiUsbRawDescriptorPiece`, added
+  in U3's raw stage): a device's descriptor and its configuration
+  descriptor in pieces of `GrantUsbConfigurationPieceBytes`, by place,
+  without opening anything (libusb's device list).
+- `ControlUsbRawOpen` (`TAbiUsbRawOpen`): an interface whose node has
+  no driver (state no driver or unbound; `ErrorBusy` otherwise) becomes
+  a **program relay**: `BindUsbInterfaceForProgram` makes the binding
+  and a relay of the service class with no host (`PhaseProgram`;
+  `ProgramProcessId` instead of a host process), the node is bound to
+  the driver `usb-raw` (registered late, with no match table, with the
+  relay's stop), and a device grant with `GrantUsbRawAccess`, bound to
+  the caller, goes into the caller's handle table: the result is the
+  handle. Everything a host does with a grant works on it (describe,
+  `OpenRing`, the bus ring, streams), checked by the same policy.
+- The worker watches the grant's handle count: when the program closes
+  it or ends, the relay is removed as a host's would be (fence, end,
+  reclaim), then `ProgramLetGo` takes the interface back as an
+  interface driver's stop does (its endpoints closed and pipes stopped
+  by `UsbDisableInterface`, setting 0 put back, the node to no driver),
+  so the next program or driver finds it fresh. Unplugged while open:
+  the relay goes as any relay does, the ledger checks the node.
+- **Permissions.** Root opens any interface no driver has. Anyone else
+  only an interface the driver service authorized for their process
+  (`ControlUsbRawAuthorize`, root's: 32 recent (interface, process)
+  pairs), and never one of a class the system drives (hubs, storage,
+  HID boot keyboards and mice, audio, video, wireless, CDC networking:
+  `ErrorAccessDenied` whatever the rules say).
+- **The driver service's port `usbaccess`**
+  (`userland/system/driverservice/DriverService.UsbAccess.pas`): a
+  program sends the place and interface (`TUsbAccessRequest`,
+  `Sys.UsbAccess.AskUsbAccess`); the service reads
+  `/etc/drivers/usb-access` each time (`WHAT GROUP` lines; WHAT is
+  `VID:PID`, `VID:*`, `class=XX` or `*`; `Driver.UsbAccessRules`), the
+  caller's groups, and authorizes the caller's process id (the channel
+  peer's) or refuses; both answers go to the Security log. The shipped
+  file gives everything to group `usb` (gid 30, new in `/etc/group`),
+  as udev's `plugdev` rules do.
+- **lsusb** (`userland/commands/administration/lsusb.pas`): the list
+  (`-d VID:[PID]`, `-s PLACE`), `-v` for the descriptors, and `lsusb
+  access PLACE N` to try an open (asking the driver service when
+  refused).
+- **libusb** (`ports/devel/libusb`, 1.0.29, LGPL-2.1-or-later): the
+  library's core and POSIX event and thread code with a back end of
+  its own, `files/freepascalos_usb.c`, built by
+  `files/Makefile.freepascalos` (static and shared). Devices and
+  descriptors come from the list; `libusb_open` opens the first
+  interface it can (for control transfers), `libusb_claim_interface`
+  each other one, each a grant with its bus ring mapped (the ring's
+  indices, sleeping flags and barriers in C, as `DriverRings`); a
+  thread per handle takes completions and hands them to libusb's event
+  loop (`usbi_signal_transfer_completion`). A transfer longer than one
+  4 KiB pool slot goes in slots one after another; cancelling is a
+  `DriverRequestCancel` entry; `libusb_clear_halt` and
+  `libusb_set_interface_alt_setting` are ring operations. A program
+  not root that is refused asks the driver service and opens again.
+  Hotplug: no `get_device_list`, the devices are the contexts' lists,
+  kept in step with `/dev/usb`'s every half second by a thread.
+  `libusb_kernel_driver_active` reads the list; detaching a driver is
+  not offered. Not supported: isochronous transfers (the ring has
+  them; the back end does not yet), bulk streams, another
+  configuration, resetting a device.
 
 ## Tests and measurements
 
-- **usb-driver-replay-test** (host; 341 checks): usb-serial on modelled
+- **usb-driver-replay-test** (host; 355 checks): usb-serial on modelled
   FTDI, CP210x, CH34x and CDC ACM adapters and its rates against
   Linux's; usb-printer on a modelled IPP over USB printer (the setting
   chosen and selected, `GET_DEVICE_ID`'s `wIndex`, the registration,
@@ -173,12 +214,13 @@ needs:
   descriptor, ATRs with a wrong TCK, SetParameters, T=0 on a modelled
   card, T=1 with chaining both ways, WTX and a bad LRC; the driver on
   TPDU and APDU readers with cards put in and taken out, a time
-  extension, a timeout, the unplug); the manifests of all four.
+  extension, a timeout, the unplug); the manifests of all four; the
+  raw access rules (`UsbAccessRulesTests`).
 - **print-test** (host; 47 checks): IPP encoding byte for byte and
   decoding, PWG raster and URF headers and line compression both ways,
   HTTP with every split of the bytes (lengths, chunked, to the end),
   printer URIs, eSCL capabilities and settings XML, the scan PDF.
-- **usb-u3-driver-test** (QEMU, `U3_TESTS=serial,printing,fingerprint,smartcard`):
+- **usb-u3-driver-test** (QEMU, `U3_TESTS=serial,printing,fingerprint,smartcard,raw`):
   - *serial*: QEMU's FTDI adapter plugged in (`/dev/serialN`), sending,
     echo, `crash-every`, unplugged while open, the ledger clean;
   - *printing*: the virtual printer registered with its formats, text
@@ -197,7 +239,17 @@ needs:
     slot, no card on power on, no change while waiting, `crash-every`,
     unplugged with the ledger clean and the reader gone from the
     service. QEMU here has no card emulation (`ccid-card-emulated`
-    needs NSS); APDUs are the host test's.
+    needs NSS); APDUs are the host test's;
+  - *raw*: QEMU's usb-mtp (no driver takes MTP) and usb-kbd: `lsusb`
+    lists both (the keyboard's interface the kernel's), `lsusb -v` reads
+    the descriptors; `libusbtest list`, `control` (GET_STATUS, the
+    device descriptor, the product string) and `mtp` (GetDeviceInfo:
+    the command, a 201 byte data container and the OK response by bulk
+    transfers) as root, the interface free again afterwards and a
+    second program's bulk transfers working; the keyboard's interface
+    busy; the user refused by the driver service, then authorized by a
+    rule for its group, both in the Security log; `libusbtest hotplug`
+    seeing the device leave and come back; the ledger clean.
 
 ## What to try on real hardware
 
@@ -216,6 +268,10 @@ needs:
   ipp://ADDRESS/ipp/print`.
 - **A scanner**: an IPP over USB multifunction printer's (`scan -d
   PRINTER`) or a network one's (`scan -u http://ADDRESS/eSCL`).
+- **libusb**: `lsusb`, then `libusbtest list`; a device no driver
+  takes (a microcontroller board in its boot loader, an SDR stick, a
+  phone's MTP interface) with a libusb program (`libusbtest control
+  VID:PID`; ported tools as they come).
 - **A smart card reader and card** (a CCID reader, a bank or identity
   card, a YubiKey's CCID interface): `smartcard readers`, `smartcard
   atr`, `smartcard apdu 00A404000E315041592E5359532E4444463031`
@@ -250,6 +306,14 @@ needs:
   manifest matches the vendor's vendor-specific interfaces and the
   driver refuses products it does not know, as usb-serial does for
   FTDI.
-- **Raw access is a stage of its own.** It needs relays without a host,
-  grants held by programs, a permission service and a C port of the
-  bus ring; it is the remaining item of U3.
+- **Raw access is a relay without a host.** The grant goes to the
+  program and the relay's worker watches its handle count instead of a
+  host process; ending it is a host's end followed by an interface
+  driver's stop, because the xHCI side keeps endpoints and pipes open
+  across a host's restart (which wants them) but the next program must
+  find them closed. Descriptors are read through `/dev/usb` before
+  anything is opened (`ControlUsbRawReadDescriptors`), since libusb
+  lists every device's configuration without opening it. Hot plug
+  reads the list rather than `/dev/devices` events: the list is what
+  the back end needs, and half a second is soon enough for libusb's
+  callbacks.

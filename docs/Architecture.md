@@ -1814,10 +1814,10 @@ user-mode drivers stage U2 as built: USB stream pools, isochronous transfers thr
 
 ### [Driver framework: user-mode drivers, U3 as built](architecture/driver-framework-user-mode-u3.md)
 
-user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid with the smart card service, the virtual printer, scanner and reader, tests, what to try on real hardware, what is not built (libusb and raw access), corrections to the design
+user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design
 
 - [What exists](architecture/driver-framework-user-mode-u3.md#what-exists)
-- [Not built: raw access and libusb](architecture/driver-framework-user-mode-u3.md#not-built-raw-access-and-libusb)
+- [Raw access: /dev/usb, lsusb and libusb](architecture/driver-framework-user-mode-u3.md#raw-access-devusb-lsusb-and-libusb)
 - [Tests and measurements](architecture/driver-framework-user-mode-u3.md#tests-and-measurements)
 - [What to try on real hardware](architecture/driver-framework-user-mode-u3.md#what-to-try-on-real-hardware)
 - [Design corrections from U3](architecture/driver-framework-user-mode-u3.md#design-corrections-from-u3)
