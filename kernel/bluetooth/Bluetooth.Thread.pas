@@ -288,6 +288,7 @@ begin
   if Packet <> nil then
     FreeKernelMemory(Packet);
   Controller^.ThreadDone := True;
+  SignalEvent(Controller^.Ended);
 end;
 
 procedure StartBluetoothThread(Controller: PBluetoothController);
@@ -300,6 +301,9 @@ begin
     DebugWriteTag('bluetooth');
     DebugWriteLine('could not start the thread');
     DebugEndMessage;
+    { Nothing runs for it: a stop has nothing to wait for. }
+    Controller^.ThreadDone := True;
+    SignalEvent(Controller^.Ended);
   end;
 end;
 

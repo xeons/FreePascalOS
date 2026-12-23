@@ -261,12 +261,12 @@ them.
 | brcm-pcie | nothing of the host: the functions behind it stop first (the root bus's node is its child); the link stays up | the segment's functions, their nodes and the root bus's (`RemovePciSegmentNodes`), the message controller (unregistered, the MIP closed) | the next start takes the kept link over as at boot and makes the functions' nodes (`CreatePciDeviceNodes`); the host's record and register mapping are the kernel's, as Io.Pci's removed entries still point into its configuration window |
 | rp1-fan, rp1-pwm, rp1-clocks | the fan left at full speed (the pin a plain output, low; PWM1 at full duty), the cooling's calls doing nothing meanwhile (they wait on a lock); the clocks keep running | the register mappings | rp1-pwm stops before rp1-clocks (its `clocks` link), and every RP1 peripheral with a clock or a pin of theirs before them (the console's UART refuses); started again, the PWM is set up anew and the fan runs at the speed last asked for |
 | xHCI (PCI), xhci-platform (ACPI PNP0D10), dwc3 (device tree, the Pi 5's RP1) | its port watcher ended (one per controller), every device taken away as an unplug does but its nodes kept (detached), controller halted and reset, interrupt disconnected (MSI-X, or the platform's: RP1's `DisconnectRp1Interrupt`), slots of devices that did not answer released after the reset | every DMA page (rings, contexts, scratchpads, the event ring's segment table, kept in `Unreleased`), the registers mapping; the controller record stays (its number) | see "USB" below |
-| hub | under the port lock every port's device taken away (behind it first); a device whose drivers the plan stopped keeps its nodes | the hub's record | the devices behind it come back on the next port pass |
+| hub | under the port lock every port's device taken away (behind it first); a device whose drivers the plan stopped keeps its nodes | the hub's record | the devices behind it are its interface's consumers (a link), so their drivers stop first and their nodes are kept; the restart settles after the hub's first port pass (`AwaitChildren`), so their disks come back as themselves |
 | usb-storage | the disk marked gone (transfers fail with no device), its interface's endpoints closed | the device object dereferenced, the record | the disk parked under its interface node: same name, volumes, open files, given back only to the same medium (vendor, product, capacity) |
 | hid | held keys released (a release event each), the keyboard, pointer and control keys left in their pools, the interrupt IN pipe closed | the record | the keyboard is an input device of the node; the next start on the node takes the same `usbkeyboardN` (its readers, the console's attachment) |
 | audio (USB) | output unregistered (streams move to the default), the isochronous endpoint closed | the record | as HD Audio: the next output takes its place |
 | video (UVC) | the camera leaves `/dev` (streaming stops, a program streaming gets its error), as on an unplug | nothing (the record is the kernel's: a device file may point into it) | made again on start |
-| bluetooth (btusb) | the transport sends nothing more, the controller's thread ends (connections dropped) and is waited for (8 s) | the record (kept as the kernel's if the thread did not end) | the controller record is taken again by the next start |
+| bluetooth (btusb) | the transport sends nothing more, the controller's thread ends (connections dropped) and is waited for (its `Ended` event, at most 8 s: every wait of the thread ends on `Gone`; only an ACPI reset method running stays) | the record (kept as the kernel's if the thread did not end) | the controller record is taken again by the next start |
 | gamepad, gamepad-vendor | the gamepad host stopped and unregistered | the record | in user mode: its relay's stop |
 | qmk-backlight | the light taken off the backlight list (its requests are made under the list's lock: none in flight after) | the record | in user mode: its relay's stop |
 | user-mode USB drivers (relay bound) | the relay ends (bus gone, removal asked, waited for up to 5 s) as on an unplug | nothing (bindings are a table) | `Relay.UsbDevices.UsbRelayStop`, set for every user-mode only driver |
@@ -298,6 +298,13 @@ interface, number) takes its detached node back (`CreateUsbNodes`), the
 class device returns, and what is left detached after the first full
 pass (the device was unplugged meanwhile) is removed
 (`RemoveDetachedUsbNodes`). A hub does the same for its ports.
+
+Endpoints the controller would not drop (Configure Endpoint failing)
+keep their rings and their pipes' buffers with the device, which may
+still write them: they are handed to the kernel in the ledger (the
+interface's driver is not charged) and freed with the device's other
+DMA memory. `usbdropfault=LOCATION` (a device node's, `1-8.1`) makes
+the first drop of that device fail, for the test.
 
 #### The ACPI drivers
 
@@ -424,11 +431,14 @@ block devices are never taken away.
   (`sdhci-pci`, `sd-card`) restarted under `dd`, rebound, unbound
   (reads fail) and bound, its disk statistics filter moving each time.
   The `usb` part: a USB keyboard, a USB stick, QEMU's `usb-audio` and
-  a hub with a mouse behind it on `qemu-xhci`; the usb-storage
+  a hub with a mouse and a second stick behind it on `qemu-xhci`; the usb-storage
   interface restarted and rebound under `dd`, the HID keyboard's
   interface and the audio interface (playing) restarted and rebound,
   each without its device being set up again (no `device VID:PID`
-  line); the hub restarted (the mouse behind it back); xHCI
+  line); the mouse's interface restarted with its drop failing
+  (`usbdropfault`), nothing charged to it; the hub restarted under
+  `dd` on the stick behind it (both devices back, the stick under its
+  name); xHCI
   restarted and rebound while the keyboard types, the stick reads and
   audio plays (every USB node back, the stick under the same name, the
   keyboard typing), unbound (the stick fails) and bound, then cycled 5

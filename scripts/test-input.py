@@ -1714,8 +1714,12 @@ time.sleep(3)
 
 
 def notepad_log(marker):
+    # From where the typing started: a kernel log line (a ledger check
+    # after an unplug) may split the echoed command, and a search for it
+    # would then find nothing.
+    start = len(received)
     type_and_wait_for_marker(b'm=DONE; cat /tmp/n.log; echo ' + marker.encode() + b' $m\r', marker, 15)
-    return bytes(received[received.rfind(marker.encode() + b' $m'):])
+    return bytes(received[start:])
 
 
 def last_status(log):
@@ -3450,8 +3454,11 @@ checks.append(('a USB disk plugged in: its files read, the volume removable',
 
 
 def hotplug_files_log(marker):
+    # From where the typing started (the unplug's delayed ledger lines
+    # may split the echoed command: searching for it found nothing).
+    start = len(received)
     type_and_wait_for_marker(b'm=DONE; cat /tmp/f2.log; echo ' + marker.encode() + b' $m\r', marker, 15)
-    return bytes(received[received.rfind(marker.encode() + b' $m'):])
+    return bytes(received[start:])
 
 
 files_log_now = hotplug_files_log('HOTPLUG-FILES')

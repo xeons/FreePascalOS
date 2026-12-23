@@ -597,11 +597,20 @@ begin
   BindDevices;
 end;
 
-{ What no driver claimed back fails from now. }
+{ What no driver claimed back fails from now: once the started nodes'
+  children found again later (a hub's devices) are back. }
 procedure SettlePlan;
 var
   Index: LongInt;
+  Node: PDeviceNode;
 begin
+  for Index := 0 to Plan^.Stop.Count - 1 do
+  begin
+    Node := PlanNode(Index);
+    if Plan^.Stopped[Index] and (Node^.State = DeviceStateStarted) and (Node^.Driver <> nil) and
+       Assigned(Node^.Driver^.AwaitChildren) then
+      Node^.Driver^.AwaitChildren(Node);
+  end;
   for Index := 0 to Plan^.Stop.Count - 1 do
     if Plan^.Stopped[Index] then
       SettleClassDevicesOfNode(LongWord(PlanNode(Index)^.Id));

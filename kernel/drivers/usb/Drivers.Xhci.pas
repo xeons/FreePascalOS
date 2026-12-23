@@ -287,6 +287,11 @@ type
       the count goes up under the event lock). }
     InterruptPipes: array[0..MaximumInterruptPipes - 1] of TUsbInterruptPipe;
     InterruptPipeCount: Integer;
+    { Buffers of pipes taken off whose endpoints the controller would
+      not drop (UsbDisableInterface): it may still write them, so they
+      are freed with the device's other DMA memory. }
+    HeldBuffers: array[0..MaximumInterruptPipes - 1] of TDmaBuffer;
+    HeldBufferCount: Integer;
     { The isochronous streams (at most one OUT and one IN): each one's
       endpoint context (0 if none). }
     IsochronousContexts: array[0..MaximumIsochronousStreams - 1] of LongWord;
@@ -521,6 +526,8 @@ uses
   Kernel.Scheduler,
   Kernel.Clock,
   Kernel.LedgerOwners,
+  Kernel.Options,
+  Io.ResourceLedger,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.NodeDma,
@@ -2094,6 +2101,54 @@ begin
     (TrbTypeConfigureEndpoint shl TrbTypeShift) or (Device^.SlotId shl 24), Slot);
 end;
 
+var
+  { usbdropfault=LOCATION (a device node's, "1-8.1"): the first
+    interface drop of the device there fails, as a controller refusing
+    it would (the test of the path that keeps the endpoints' memory). }
+  DropFaultRead: Boolean;
+  DropFaultLocation: array[0..31] of Char;
+  DropFaultArmed: Boolean;
+
+function DropFaultInjected(Device: PUsbDevice): Boolean;
+begin
+  if not DropFaultRead then
+  begin
+    DropFaultRead := True;
+    DropFaultArmed := GetKernelOptionValue('usbdropfault', @DropFaultLocation[0], SizeOf(DropFaultLocation));
+  end;
+  Result := DropFaultArmed and (Device^.Node <> nil) and TextIsEqual(@Device^.Node^.Location[0], @DropFaultLocation[0]);
+  if Result then
+    DropFaultArmed := False;
+end;
+
+{ Endpoints the controller would not drop: their rings and the buffers
+  of their pipes stay with the device (it may still write them), freed
+  with its other DMA memory; the kernel's in the ledger from now on, so
+  the interface's driver, which stops, is not charged with them. }
+procedure HoldUndroppedMemory(Device: PUsbDevice; Contexts: LongWord; const Freed: array of TDmaBuffer;
+  FreedCount: Integer);
+var
+  Index: Integer;
+  ContextIndex: LongWord;
+begin
+  for Index := 0 to FreedCount - 1 do
+  begin
+    LedgerHandOver(DeviceLedgerDmaBuffer, Freed[Index].Physical, LedgerOwnerKernel);
+    LedgerHandOver(DeviceLedgerDmaMapping, Freed[Index].DeviceAddress, LedgerOwnerKernel);
+    if Device^.HeldBufferCount < MaximumInterruptPipes then
+    begin
+      Device^.HeldBuffers[Device^.HeldBufferCount] := Freed[Index];
+      Inc(Device^.HeldBufferCount);
+    end;
+  end;
+  for ContextIndex := 2 to MaximumEndpointContexts - 1 do
+    if ((Contexts and (LongWord(1) shl ContextIndex)) <> 0) and (Device^.Rings[ContextIndex].Trbs <> nil) then
+    begin
+      LedgerHandOver(DeviceLedgerDmaBuffer, Device^.Rings[ContextIndex].Physical, LedgerOwnerKernel);
+      LedgerHandOver(DeviceLedgerDmaMapping, Device^.Rings[ContextIndex].BusAddress, LedgerOwnerKernel);
+    end;
+end;
+
 procedure UsbDisableInterface(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo);
 var
   Controller: PXhciController;
@@ -2125,7 +2180,10 @@ begin
       { Refused by an endpoint already stopped or halted: as good. }
       RunCommand(Controller, 0, (TrbTypeStopEndpoint shl TrbTypeShift) or (ContextIndex shl 16) or
         (Device^.SlotId shl 24), Ignored);
-  Dropped := DropEndpointsLocked(Device, Contexts);
+  if DropFaultInjected(Device) then
+    Dropped := False
+  else
+    Dropped := DropEndpointsLocked(Device, Contexts);
   if Dropped then
   begin
     for ContextIndex := 2 to MaximumEndpointContexts - 1 do
@@ -2133,7 +2191,9 @@ begin
         FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);
     for Index := 0 to FreedCount - 1 do
       FreeDmaBuffer(Freed[Index]);
-  end;
+  end
+  else
+    HoldUndroppedMemory(Device, Contexts, Freed, FreedCount);
   ReleaseMutex(Device^.TransferLock);
   if not Dropped then
     { Kept for the controller, which may still use them; freed with the
@@ -2368,11 +2428,21 @@ end;
 { The memory of a device that is no longer the controller's (its slot
   disabled, or never addressed): DMA pages, rings, its configuration
   descriptor and the record. }
+procedure FreeHeldBuffers(Device: PUsbDevice);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Device^.HeldBufferCount - 1 do
+    FreeDmaBuffer(Device^.HeldBuffers[Index]);
+  Device^.HeldBufferCount := 0;
+end;
+
 procedure FreeDeviceMemory(Controller: PXhciController; Device: PUsbDevice);
 var
   Index: Integer;
   ContextIndex: LongWord;
 begin
+  FreeHeldBuffers(Device);
   for Index := 0 to UsbDmaPages - 1 do
     FreeDmaBuffer(Device^.DmaPageBuffers[Index]);
   for Index := 0 to Device^.InterruptPipeCount - 1 do
@@ -3265,6 +3335,7 @@ begin
     FreeDmaBuffer(Device^.InterruptPipes[Index].BufferDma);
     Device^.InterruptPipes[Index].Buffer := nil;
   end;
+  FreeHeldBuffers(Device);
   for ContextIndex := 1 to MaximumEndpointContexts - 1 do
   begin
     FreeProducerRing(Controller^.Dma, Device^.Rings[ContextIndex]);

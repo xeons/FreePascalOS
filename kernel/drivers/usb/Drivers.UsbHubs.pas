@@ -67,7 +67,9 @@
   controller's or its hub device's restart, which stop what is below
   them first) keeps its nodes for the device found again on the port
   (Drivers.UsbBus); the hub's first look at its ports after its start
-  removes those not found again.
+  removes those not found again. A restart waits for that look (and the
+  one at the hubs behind it) before it settles (AwaitHubPorts), so the
+  devices found again claim what was held for them.
 
   Not done: a hub's own status (local power, over-current of the hub as
   a whole) is only cleared and logged; suspending ports and the USB 3
@@ -156,6 +158,8 @@ type
     { Every port was looked at once since the hub was taken (the nodes
       of devices it had before a stop and did not find again go then). }
     FirstPassDone: Boolean;
+    { ... and so were those of the hubs behind it (AwaitHubPorts). }
+    TreePassDone: Boolean;
   end;
 
 function HubOf(Device: PUsbDevice): PUsbHub;
@@ -486,6 +490,8 @@ begin
   for Port := 1 to Hub^.Description.PortCount do
     if Hub^.Devices[Port] <> nil then
       CheckUsbHubTree(Hub^.Devices[Port]);
+  if Hub^.FirstPassDone and (Device^.Hub = Hub) then
+    Hub^.TreePassDone := True;
 end;
 
 procedure TakeUsbHubDevicesAway(Device: PUsbDevice);
@@ -784,6 +790,34 @@ begin
   Device^.Hub := nil;
 end;
 
+const
+  HubPassWaitMilliseconds = 10000;
+  HubPassPollMilliseconds = 10;
+
+{ The hub's node started again in a restart: its first port pass (the
+  port watcher's) is waited for, under no lock of the device manager's. }
+procedure AwaitHubPorts(Node: PDeviceNode);
+var
+  Device: PUsbDevice;
+  Waited: QWord;
+  Done: Boolean;
+begin
+  Device := UsbDeviceOfNode(Node);
+  if Device = nil then
+    Exit;
+  UsbWakePortWatcher(Device);
+  Waited := 0;
+  repeat
+    UsbAcquirePortLock(Device);
+    Done := Device^.IsTakenAway or (Device^.Hub = nil) or HubOf(Device)^.TreePassDone;
+    UsbReleasePortLock(Device);
+    if Done then
+      Exit;
+    SleepMilliseconds(HubPassPollMilliseconds);
+    Inc(Waited, HubPassPollMilliseconds);
+  until Waited >= HubPassWaitMilliseconds;
+end;
+
 procedure RemoveUsbHub(Device: PUsbDevice; Context: Pointer);
 begin
   if Context <> nil then
@@ -803,6 +837,7 @@ begin
   HubMatches[2] := EndOfMatches;
   RegisterUsbInterfaceDriver(HubDriver, 'hub', @HubMatches[0], @ProbeUsbHub);
   SetUsbInterfaceDriverStop(HubDriver, @StopUsbHub, @RemoveUsbHub);
+  HubDriver.AwaitChildren := @AwaitHubPorts;
 end;
 
 end.
