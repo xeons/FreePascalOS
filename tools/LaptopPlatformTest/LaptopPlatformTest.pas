@@ -414,6 +414,9 @@ begin
     'EC cells: hwmon, charge-control and usbpd-charger by the feature bits');
   Features[0] := Features[0] or (1 shl EcFeaturePwmKeyboard);
   Check(EcCellKeyboardLeds in EcCellsOf(Features, True, False), 'EC cells: keyboard-leds with PWM_KEYB');
+  Features[0] := Features[0] or (1 shl EcFeatureLed);
+  Check(EcCellLeds in EcCellsOf(Features, True, False), 'EC cells: led with LED');
+  Check(StrPas(EcCellFunction(EcCellLeds)) = 'cros-ec.led', 'EC cells: the lights'' function');
   Features[1] := 1 shl (EcFeatureUcsiPpm - 32);
   Check(EcHasFeature(Features, EcFeatureUcsiPpm) and not EcHasFeature(Features, 55), 'EC cells: a second-word feature');
   Check(not EcHasFeature(Features, 64), 'EC cells: no feature past 63');

@@ -142,6 +142,9 @@ type
 
   TBluetoothController = record
     Transport: TBluetoothTransport;
+    { The transport's device node (a PDeviceNode: the USB interface's),
+      for the radio switch; nil if it has none. }
+    Node: Pointer;
     VendorSetup: TVendorSetupRoutine;
     VendorEvent: TVendorEventRoutine;
     { Closing the controller (hdev->shutdown); nil: nothing but what the

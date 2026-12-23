@@ -50,50 +50,10 @@ interface
 
 uses
   Io.DeviceNodes,
-  Io.ClassDevices;
-
-const
-  TypecOrientationUnknown = 0;
-  TypecOrientationNormal = 1;
-  TypecOrientationReverse = 2;
-  TypecAccessoryNone = 0;
-  TypecAccessoryAudio = 1;
-  TypecAccessoryDebug = 2;
-  TypecUsbMode2 = 2;
-  TypecUsbMode3 = 3;
-  TypecUsbMode4 = 4;
-  TypecSvidDisplayPort = $FF01;
-  TypecSvidThunderbolt = $8087;
-  MaximumTypecModes = 2;
+  Io.ClassDevices,
+  Io.TypecStates;
 
 type
-  TTypecPortState = record
-    Connected: Boolean;
-    PowerSource: Boolean;
-    DataHost: Boolean;
-    VconnSource: Boolean;
-    DualPower: Boolean;
-    DualData: Boolean;
-    PdCapable: Boolean;
-    Orientation: LongWord;
-    Accessory: LongWord;
-    UsbMode: LongWord;
-    { The contract (millivolts, milliamperes, milliwatts). }
-    VoltageMillivolts: LongWord;
-    CurrentMilliamps: LongWord;
-    MaximumMilliwatts: LongWord;
-    CablePresent: Boolean;
-    CableActive: Boolean;
-    CableSpeed: LongWord;
-    CableGeneration: LongWord;
-    ModeCount: LongInt;
-    ModeSvids: array[0..MaximumTypecModes - 1] of Word;
-    ModeNumbers: array[0..MaximumTypecModes - 1] of LongWord;
-    ModeActive: array[0..MaximumTypecModes - 1] of Boolean;
-    { The policy engine's state ("SNK_READY"), for the port. }
-    StateName: array[0..31] of Char;
-  end;
-
   PTypecPort = ^TTypecPort;
   TTypecPort = record
     Node: PDeviceNode;
@@ -130,8 +90,11 @@ type
   TTypecPart = (PartPort, PartPartner, PartCable, PartMode0, PartMode1);
   PTypecHandle = ^TTypecHandle;
   TTypecHandle = record
+    { The port's record, or Saved once the port is taken away while
+      its node is held (the part parked, serving its last state). }
     Port: PTypecPort;
     Part: TTypecPart;
+    Saved: TTypecPort;
   end;
 
 var
@@ -191,6 +154,17 @@ begin
     Result := 'no';
 end;
 
+{ A BCD revision as typec's sysfs shows it ("2.0"; Default for 0). }
+procedure RevisionText(Text: PChar; Capacity: LongInt; Revision, Default: Word);
+begin
+  if Revision = 0 then
+    Revision := Default;
+  Text[0] := #0;
+  AppendDecimalText(Text, Capacity, (Revision shr 8) and $FF);
+  AppendText(Text, Capacity, '.');
+  AppendDecimalText(Text, Capacity, (Revision shr 4) and $0F);
+end;
+
 procedure DescribePort(constref Port: TTypecPort; var List: TClassAttributeList);
 var
   Text: array[0..ClassAttributeTextLength - 1] of Char;
@@ -206,17 +180,28 @@ begin
   else
     AddTextAttribute(List, 'port_type', 'sink');
   AddTextAttribute(List, 'vconn_source', YesNo(Port.State.VconnSource));
-  if Port.State.Connected and Port.State.PdCapable then
-    AddTextAttribute(List, 'power_operation_mode', 'usb_power_delivery')
+  if not Port.State.Connected then
+    AddTextAttribute(List, 'power_operation_mode', 'default')
   else
-    AddTextAttribute(List, 'power_operation_mode', 'default');
+    case Port.State.PowerOperationMode of
+      TypecOperation1_5A: AddTextAttribute(List, 'power_operation_mode', '1.5A');
+      TypecOperation3_0A: AddTextAttribute(List, 'power_operation_mode', '3.0A');
+      TypecOperationPd: AddTextAttribute(List, 'power_operation_mode', 'usb_power_delivery');
+    else
+      if Port.State.PdCapable then
+        AddTextAttribute(List, 'power_operation_mode', 'usb_power_delivery')
+      else
+        AddTextAttribute(List, 'power_operation_mode', 'default');
+    end;
   if Port.State.Connected then
     AddTextAttribute(List, 'orientation', OrientationText(Port.State.Orientation))
   else
     AddTextAttribute(List, 'orientation', 'unknown');
   AddTextAttribute(List, 'preferred_role', 'none');
-  AddTextAttribute(List, 'usb_typec_revision', '2.0');
-  AddTextAttribute(List, 'usb_power_delivery_revision', '3.0');
+  RevisionText(@Text[0], SizeOf(Text), Port.State.TypecRevision, $0200);
+  AddTextAttribute(List, 'usb_typec_revision', @Text[0]);
+  RevisionText(@Text[0], SizeOf(Text), Port.State.PdRevision, $0300);
+  AddTextAttribute(List, 'usb_power_delivery_revision', @Text[0]);
   AddTextAttribute(List, 'pd_state', @Port.State.StateName[0]);
 end;
 
@@ -328,7 +313,9 @@ begin
   else if Claimed then
   begin
     { A held part claimed back: it points at this port record now. }
+    AcquireMutex(Lock);
     PTypecHandle(Result^.ClassData)^.Port := Port;
+    ReleaseMutex(Lock);
     FreeKernelMemory(Handle);
   end;
 end;
@@ -371,14 +358,35 @@ begin
   DropPart(Port^.Partner);
 end;
 
+{ Points Device's handle at its own copy of Port, so a parked part
+  outlives the port's record. }
+procedure KeepState(Port: PTypecPort; Device: PClassDevice);
+var
+  Handle: PTypecHandle;
+begin
+  if Device = nil then
+    Exit;
+  Handle := PTypecHandle(Device^.ClassData);
+  AcquireMutex(Lock);
+  Handle^.Saved := Port^;
+  Handle^.Port := @Handle^.Saved;
+  ReleaseMutex(Lock);
+end;
+
 procedure UnregisterTypecPort(Port: PTypecPort);
+var
+  Index: LongInt;
 begin
   if Port = nil then
     Exit;
+  for Index := 0 to MaximumTypecModes - 1 do
+    KeepState(Port, Port^.Modes[Index]);
+  KeepState(Port, Port^.Cable);
+  KeepState(Port, Port^.Partner);
+  KeepState(Port, Port^.Port);
   DropChildren(Port);
   DropPart(Port^.Port);
-  { A held part (parked) still points here until it is claimed or
-    released: the record is kept for that (one per port, for good). }
+  FreeKernelMemory(Port);
 end;
 
 procedure UpdateTypecPort(Port: PTypecPort; constref State: TTypecPortState);

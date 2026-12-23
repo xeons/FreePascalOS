@@ -394,6 +394,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/bluetooth \
 	kernel/cryptography \
 	kernel/drivers/storage \
+	kernel/drivers/mmc \
 	kernel/drivers/virtio \
 	kernel/drivers/usb \
 	kernel/drivers/usb4 \
@@ -2078,6 +2079,7 @@ DEVICE_CLASSES_TEST := build/tools/DeviceClassesTest
 $(DEVICE_CLASSES_TEST): tools/DeviceClassesTest/DeviceClassesTest.pas kernel/io/Io.ClassDeviceTable.pas \
 		kernel/io/Io.ClassAttributes.pas kernel/io/Io.PowerSupplyProperties.pas kernel/io/Io.HardwareMonitorChannels.pas \
 		kernel/io/Io.LightTriggerRules.pas kernel/io/Io.ScsiSense.pas kernel/io/Io.MmcCardRegisters.pas \
+		kernel/io/Io.TypecStates.pas kernel/io/Io.UcsiProtocol.pas kernel/io/Io.LightColors.pas \
 		kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
 	@mkdir -p build/tools/device-classes-test-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \

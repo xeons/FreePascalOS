@@ -117,6 +117,7 @@ uses
   Io.InputDevice,
   Io.ConsoleInput,
   Io.IdleWake,
+  Io.DeviceNodes,
   Debug.Output;
 
 const
@@ -340,7 +341,10 @@ begin
   ReleaseSpinLock(Keyboard^.Lock, PreviousLevel);
   SetSendLightsRoutine(@Keyboard^.Lights, nil, nil);
   if not WasGone then
+  begin
+    DetachLockLights(@Keyboard^.Lights);
     LedgerGive(DeviceLedgerInput, PtrUInt(Keyboard));
+  end;
 end;
 
 procedure SetUsbKeyboardLightsRoutine(Keyboard: PUsbKeyboard; Routine: TSendLightsRoutine; Context: Pointer);
@@ -492,6 +496,12 @@ begin
   begin
     Result^.Owner := Owner;
     LedgerTakeFor(Owner, DeviceLedgerInput, PtrUInt(Result), 0, @Result^.Lights.Name[0]);
+    { Its lock lights under the node that took it (the HID interface's;
+      a Bluetooth keyboard's are the system's). }
+    if Owner = LedgerOwnerKernel then
+      AttachLockLights(@Result^.Lights, nil)
+    else
+      AttachLockLights(@Result^.Lights, FindDeviceNode(Owner));
   end;
 end;
 

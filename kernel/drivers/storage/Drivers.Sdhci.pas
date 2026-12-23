@@ -36,10 +36,13 @@
       SD and presence forced, the card taken as present, the base clock
       from the capabilities or the tree's clock).
 
-  The card in a slot (Drivers.Sdhci.Card) becomes a whole disk of 512-byte
-  blocks (disk0, disk1, ...; partitions and file systems follow as for
-  any disk). Requests run in the caller's thread, one at a time per
-  slot; flushes have nothing to do (SD cards write through).
+  Each slot is an mmc host (Drivers.Sdhci.MmcOperations, sdhci_ops) of
+  the mmc core: the card in it is brought up by the core
+  (Drivers.Mmc.SdCard) and becomes a whole disk of 512-byte blocks
+  through the mmc block driver (Drivers.Mmc.Block; disk0, disk1, ...;
+  partitions and file systems follow as for any disk). Requests run in
+  the caller's thread, one at a time per slot (the host claimed);
+  flushes have nothing to do (SD cards write through).
 
   Card detect: where the slot has it, a card inserted or removed raises
   an interrupt (or is noticed once a second without one) that wakes the
@@ -101,7 +104,11 @@ uses
   Io.Dma,
   Drivers.Sdhci.Registers,
   Drivers.Sdhci.Host,
-  Drivers.Sdhci.Card,
+  Drivers.Sdhci.MmcOperations,
+  Drivers.Mmc.Commands,
+  Drivers.Mmc.Host,
+  Drivers.Mmc.SdCard,
+  Drivers.Mmc.Block,
   Drivers.Sdhci.Bcm2712,
   Io.MemoryCards,
   Drivers.VideoCoreMailbox,
@@ -133,24 +140,16 @@ const
 type
   PSdSlot = ^TSdSlot;
 
-  { One card, while it is in its slot. }
-  PSdDisk = ^TSdDisk;
-  TSdDisk = record
-    Slot: PSdSlot;
-    Card: TSdCard;
-    Device: PDeviceObject;
-    BlockDevice: PBlockDevice;
-    IsGone: Boolean;
-  end;
-
   TSdSlot = record
     Host: TSdhciHost;
     { How it was found. }
     Pci: PPciDevice;
     Platform: PPlatformDevice;
-    { Held while a request or card change runs. }
-    Lock: TMutex;
-    Disk: PSdDisk;
+    { The slot as an mmc host (Drivers.Sdhci.MmcOperations); claimed
+      while a request or card change runs. }
+    Mmc: TMmcHost;
+    { Its card's disk, while it is in the slot. }
+    Disk: PMmcDisk;
     { Its registers' mapping. }
     RegistersBytes: QWord;
     { The card watching thread: running, asked to end, ended. }
@@ -164,60 +163,6 @@ type
     Node: PDeviceNode;
     CardHost: PCardHost;
   end;
-
-var
-  SdhciDriver: PDriverObject;
-
-{ --- Requests ----------------------------------------------------------------- }
-
-function TransferSdCard(Device: PDeviceObject; var Request: TIoRequest): LongInt;
-var
-  Disk: PSdDisk;
-  FirstBlock: QWord;
-  BlockCount: QWord;
-  Moved: Boolean;
-begin
-  Disk := PSdDisk(Device^.Extension);
-  AcquireMutex(Disk^.Slot^.Lock);
-  Result := ErrorNone;
-  if Disk^.IsGone then
-    Result := ErrorIo
-  else if Request.Operation = IoFunctionFlush then
-    Result := ErrorNone
-  else if (Request.Length = 0) or (Request.Length mod SdBlockSize <> 0) or
-          (Request.Offset mod SdBlockSize <> 0) or
-          ((Request.Offset + Request.Length) div SdBlockSize > Disk^.Card.BlockCount) then
-    Result := ErrorInvalidArgument
-  else
-  begin
-    FirstBlock := Request.Offset div SdBlockSize;
-    BlockCount := Request.Length div SdBlockSize;
-    if Request.Operation = IoFunctionWrite then
-      Moved := WriteCardBlocks(@Disk^.Slot^.Host, Disk^.Card, FirstBlock, LongWord(BlockCount),
-        PByte(Request.Buffer))
-    else
-      Moved := ReadCardBlocks(@Disk^.Slot^.Host, Disk^.Card, FirstBlock, LongWord(BlockCount),
-        PByte(Request.Buffer));
-    if Moved then
-      Request.Information := Int64(Request.Length)
-    else
-      Result := ErrorIo;
-  end;
-  ReleaseMutex(Disk^.Slot^.Lock);
-end;
-
-procedure CreateSdhciDriver;
-var
-  Dispatch: TDispatchTable;
-begin
-  if SdhciDriver <> nil then
-    Exit;
-  FillMemory(@Dispatch, SizeOf(Dispatch), 0);
-  Dispatch[IoFunctionRead] := @TransferSdCard;
-  Dispatch[IoFunctionWrite] := @TransferSdCard;
-  Dispatch[IoFunctionFlush] := @TransferSdCard;
-  SdhciDriver := CreateDriver('sdhci', Dispatch);
-end;
 
 { --- Cards ------------------------------------------------------------------- }
 
@@ -241,7 +186,7 @@ begin
   end;
 end;
 
-procedure ReportCard(Slot: PSdSlot; Disk: PSdDisk);
+procedure ReportCard(Slot: PSdSlot; Disk: PMmcDisk);
 var
   Host: PSdhciHost;
 begin
@@ -250,7 +195,7 @@ begin
   DebugWriteTag('sdhci');
   DebugWrite(@Disk^.BlockDevice^.Name[0]);
   DebugWrite(': ');
-  DebugWrite(CardKindText(Disk^.Card));
+  DebugWrite(MmcCardKindText(Disk^.Card));
   DebugWrite(' card "');
   DebugWrite(@Disk^.Card.ProductName[0]);
   DebugWrite('", ');
@@ -299,114 +244,43 @@ begin
   DebugEndMessage;
 end;
 
-{ Builds the model text: "SD card <product name>". }
-procedure MakeModel(Disk: PSdDisk; Model: PChar; Capacity: PtrUInt);
-begin
-  CopyText(Model, 'SD card ', Capacity);
-  if TextLength(Model) + 6 < Capacity then
-    CopyText(Model + TextLength(Model), @Disk^.Card.ProductName[0], Capacity - TextLength(Model));
-end;
-
-{ The card's identity for its parked disk: its CID folded (manufacturer,
-  product, serial number, date), never 0. }
-function CardIdentity(constref Card: TSdCard): QWord;
-begin
-  Result := (QWord(Card.Cid[0] xor Card.Cid[2]) shl 32) or (Card.Cid[1] xor Card.Cid[3]);
-  if Result = 0 then
-    Result := 1;
-end;
-
-{ The card in the mmc classes: the bus as it was set, then the card. }
-procedure PublishCard(Slot: PSdSlot; Disk: PSdDisk);
-var
-  Info: TMemoryCardInfo;
-  Clock: LongWord;
-  Width: LongWord;
-begin
-  ZeroMemory(@Info, SizeOf(Info));
-  Info.Rca := Disk^.Card.Rca;
-  CopyMemory(@Info.Cid[0], @Disk^.Card.Cid[0], SizeOf(Info.Cid));
-  CopyMemory(@Info.Csd[0], @Disk^.Card.Csd[0], SizeOf(Info.Csd));
-  CopyMemory(@Info.Scr[0], @Disk^.Card.Scr[0], SizeOf(Info.Scr));
-  Info.BlockCount := Disk^.Card.BlockCount;
-  Info.HighCapacity := Disk^.Card.HighCapacity;
-  Info.FourBitBus := Disk^.Card.FourBitBus;
-  Info.HighSpeed := Disk^.Card.HighSpeed;
-  if Disk^.Card.HighSpeed then
-    Clock := 50000000
-  else
-    Clock := 25000000;
-  if Disk^.Card.FourBitBus then
-    Width := 4
-  else
-    Width := 1;
-  SetCardHostBus(Slot^.CardHost, Clock, Width, Disk^.Card.HighSpeed);
-  RegisterMemoryCard(Slot^.CardHost, Info);
-end;
-
 { Brings up the card in the slot and makes it a disk (registered, not
   announced). Caller holds the slot's lock. }
-function BringUpCard(Slot: PSdSlot): PSdDisk;
+function BringUpCard(Slot: PSdSlot): PMmcDisk;
 var
-  Disk: PSdDisk;
+  Card: TMmcCard;
   Failure: PChar;
-  Name: array[0..BlockDeviceNameLength - 1] of Char;
 begin
   Result := nil;
-  if not CardIsInserted(@Slot^.Host) then
+  if not MmcCardIsPresent(@Slot^.Mmc) then
   begin
     ReportNoCard(Slot, 'no card');
     Exit;
   end;
-  Disk := PSdDisk(AllocateZeroedKernelMemory(SizeOf(TSdDisk)));
-  if Disk = nil then
-    Exit;
-  Disk^.Slot := Slot;
-  if not PowerUpCard(@Slot^.Host) or not InitializeCard(@Slot^.Host, Disk^.Card, Failure) then
+  if not MmcPowerUp(@Slot^.Mmc) or not MmcAttachSd(@Slot^.Mmc, Card, Failure) then
   begin
     ReportNoCard(Slot, 'the card did not come up:');
     ReportNoCard(Slot, Failure);
-    PowerDownCard(@Slot^.Host);
-    FreeKernelMemory(Disk);
+    MmcPowerOff(@Slot^.Mmc);
     Exit;
   end;
-  CreateSdhciDriver;
-  Disk^.Device := CreateDevice(SdhciDriver, nil, DeviceKindBlock, 0, 0);
-  if Disk^.Device = nil then
-    Exit;
-  Disk^.Device^.Extension := Disk;
-  Disk^.Device^.SizeInBytes := Disk^.Card.BlockCount * SdBlockSize;
-  GenerateDiskNameForMedium(@Name[0], CardIdentity(Disk^.Card));
-  Disk^.BlockDevice := CreateBlockDevice(@Name[0]);
-  if Disk^.BlockDevice = nil then
-    Exit;
-  Disk^.BlockDevice^.MediumIdentity := CardIdentity(Disk^.Card);
-  MakeModel(Disk, @Disk^.BlockDevice^.Model[0], BlockDeviceModelLength);
-  Disk^.BlockDevice^.BlockSize := SdBlockSize;
-  Disk^.BlockDevice^.BlockCount := Disk^.Card.BlockCount;
-  Disk^.BlockDevice^.WriteProtected := CardIsWriteProtected(@Slot^.Host);
-  Disk^.BlockDevice^.IsRemovable := (Slot^.Host.Quirks.Flags and QuirkBrokenCardDetect) = 0;
-  Disk^.BlockDevice^.StorageDevice := Disk^.Device;
-  RegisterBlockDevice(Disk^.BlockDevice);
-  WriteBlockDeviceDescription(Disk^.BlockDevice);
-  ReportCard(Slot, Disk);
-  PublishCard(Slot, Disk);
-  Result := Disk;
+  Result := MmcCreateDisk(@Slot^.Mmc, Card, Slot^.CardHost);
+  if Result <> nil then
+    ReportCard(Slot, Result);
 end;
 
 { --- Card detect -------------------------------------------------------------- }
 
 procedure TakeCardAway(Slot: PSdSlot);
 var
-  Disk: PSdDisk;
+  Disk: PMmcDisk;
 begin
-  AcquireMutex(Slot^.Lock);
+  ClaimMmcHost(@Slot^.Mmc);
   Disk := Slot^.Disk;
   Slot^.Disk := nil;
-  if Disk <> nil then
-    Disk^.IsGone := True;
-  PowerDownCard(@Slot^.Host);
-  ReleaseMutex(Slot^.Lock);
+  MmcDiskIsGone(Disk);
+  MmcPowerOff(@Slot^.Mmc);
+  ReleaseMmcHost(@Slot^.Mmc);
   if Disk = nil then
     Exit;
   UnregisterMemoryCard(Slot^.CardHost);
@@ -417,12 +291,12 @@ end;
 
 procedure TakeCardIn(Slot: PSdSlot);
 var
-  Disk: PSdDisk;
+  Disk: PMmcDisk;
 begin
-  AcquireMutex(Slot^.Lock);
+  ClaimMmcHost(@Slot^.Mmc);
   Disk := BringUpCard(Slot);
   Slot^.Disk := Disk;
-  ReleaseMutex(Slot^.Lock);
+  ReleaseMmcHost(@Slot^.Mmc);
   if Disk <> nil then
     AnnounceDiskArrival(Disk^.BlockDevice);
 end;
@@ -438,10 +312,10 @@ begin
     WaitForEventWithOptions(Slot^.Host.CardChanged, CardWatchMilliseconds, False);
     if Slot^.WatcherStopping then
       Break;
-    if CardIsInserted(@Slot^.Host) = (Slot^.Disk <> nil) then
+    if MmcCardIsPresent(@Slot^.Mmc) = (Slot^.Disk <> nil) then
       Continue;
     SleepMilliseconds(CardSettleMilliseconds);
-    if CardIsInserted(@Slot^.Host) then
+    if MmcCardIsPresent(@Slot^.Mmc) then
     begin
       if Slot^.Disk = nil then
         TakeCardIn(Slot);
@@ -480,17 +354,18 @@ begin
     else
       Slot^.CardHost := RegisterCardHost(Slot^.Node, 'sdhci-iproc');
   end;
-  InitializeMutex(Slot^.Lock);
+  InitializeMmcHost(@Slot^.Mmc);
   InitializeEvent(Slot^.WatcherEnded, EventKindNotification, False);
   if not InitializeHost(@Slot^.Host) then
   begin
     ReportNoCard(Slot, 'the controller did not reset, or has no base clock');
     Exit;
   end;
+  SetUpSdhciMmcHost(@Slot^.Host, @Slot^.Mmc);
   Slot^.Host.UsesInterrupts := ConnectSlotInterrupt(Slot);
-  AcquireMutex(Slot^.Lock);
+  ClaimMmcHost(@Slot^.Mmc);
   Slot^.Disk := BringUpCard(Slot);
-  ReleaseMutex(Slot^.Lock);
+  ReleaseMmcHost(@Slot^.Mmc);
   Result := Slot^.Disk <> nil;
   { After boot (a restart): its disk back, as a hot plugged disk. }
   if Result and DiskArrivalIsEnabled then
@@ -565,11 +440,10 @@ begin
       Exit(False);
     Slot^.HasWatcher := False;
   end;
-  AcquireMutex(Slot^.Lock);
-  if Slot^.Disk <> nil then
-    Slot^.Disk^.IsGone := True;
+  ClaimMmcHost(@Slot^.Mmc);
+  MmcDiskIsGone(Slot^.Disk);
   ShutDownHost(@Slot^.Host);
-  ReleaseMutex(Slot^.Lock);
+  ReleaseMmcHost(@Slot^.Mmc);
   DisconnectSlotInterrupt(Slot);
   CancelDeferredCall(Slot^.Host.WakeWaiter);
   Result := True;
@@ -582,16 +456,8 @@ begin
   UnlistSlot(Slot);
   UnregisterCardHost(Slot^.CardHost);
   Slot^.CardHost := nil;
-  if Slot^.Disk <> nil then
-  begin
-    if Slot^.Disk^.Device <> nil then
-    begin
-      Slot^.Disk^.Device^.Extension := nil;
-      DereferenceObject(Slot^.Disk^.Device);
-    end;
-    FreeKernelMemory(Slot^.Disk);
-    Slot^.Disk := nil;
-  end;
+  MmcFreeDisk(Slot^.Disk);
+  Slot^.Disk := nil;
   FreeHostBuffers(@Slot^.Host);
   if Slot^.Host.Registers <> nil then
     UnmapDeviceMemory(Slot^.Host.Registers, Slot^.RegistersBytes);

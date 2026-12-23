@@ -46,6 +46,8 @@ type
   TKeyboardLockLight = record
     Owner: PKeyboardLights;
     Bit: Byte;
+    { Its class light (a PLight) while a keyboard uses the record. }
+    Light: Pointer;
   end;
 
   TKeyboardLights = record
@@ -69,6 +71,12 @@ type
 { Registers Lights (kept by the caller for good) with the thread, which
   is started the first time. Passive level. }
 procedure RegisterKeyboardLights(Lights: PKeyboardLights);
+{ The keyboard's lock lights in the lights class, under Node (the
+  interface's node; nil: the system's), and taken away when the
+  keyboard stops (held, with its node, across a driver's restart).
+  Passive level. }
+procedure AttachLockLights(Lights: PKeyboardLights; Node: Pointer);
+procedure DetachLockLights(Lights: PKeyboardLights);
 { Sets the routine that sends the lights (nil: the keyboard has none).
   Passive level: waits while the old routine is sending, so its context
   may be freed once this returns. }
@@ -92,6 +100,7 @@ uses
   Kernel.Threads,
   Processes.Thread,
   Runtime.Text,
+  Io.DeviceNodes,
   Io.Lights,
   Debug.Output;
 
@@ -194,7 +203,7 @@ begin
 end;
 
 { The keyboard's three lights as input-leds names them. }
-procedure RegisterLockLights(Lights: PKeyboardLights);
+procedure AttachLockLights(Lights: PKeyboardLights; Node: Pointer);
 var
   Index: LongInt;
   Name: array[0..31] of Char;
@@ -208,14 +217,30 @@ begin
     Lights^.LockLights[Index].Bit := LockLightBits[Index];
     CopyText(@Name[0], @Lights^.Name[0], 16);
     CopyText(@Name[TextLength(@Name[0])], LockLightSuffixes[Index], 16);
-    if RegisterLight(nil, @Name[0], 1, Ord(Lights^.Wanted and LockLightBits[Index] <> 0), LockLightTriggers[Index],
-      @SetLockLight, @Lights^.LockLights[Index]) <> nil then
+    if Lights^.LockLights[Index].Light = nil then
+      Lights^.LockLights[Index].Light := RegisterLight(PDeviceNode(Node), @Name[0], 1,
+        Ord(Lights^.Wanted and LockLightBits[Index] <> 0), LockLightTriggers[Index], @SetLockLight,
+        @Lights^.LockLights[Index]);
+    if Lights^.LockLights[Index].Light <> nil then
       Inc(Registered);
   end;
   Lights^.UsesClass := Registered = 3;
   SetLightTriggerState('kbd-numlock', (Lights^.Wanted and HidLightNumLock) <> 0);
   SetLightTriggerState('kbd-capslock', (Lights^.Wanted and HidLightCapsLock) <> 0);
   SetLightTriggerState('kbd-scrolllock', (Lights^.Wanted and HidLightScrollLock) <> 0);
+end;
+
+procedure DetachLockLights(Lights: PKeyboardLights);
+var
+  Index: LongInt;
+begin
+  Lights^.UsesClass := False;
+  for Index := 0 to 2 do
+    if Lights^.LockLights[Index].Light <> nil then
+    begin
+      UnregisterLight(PLight(Lights^.LockLights[Index].Light));
+      Lights^.LockLights[Index].Light := nil;
+    end;
 end;
 
 procedure RegisterKeyboardLights(Lights: PKeyboardLights);
@@ -241,7 +266,6 @@ begin
   if AtomicLoad(KeyboardCount) = MaximumKeyboards then
     Exit;
   Lights^.Sent := NothingSent;
-  RegisterLockLights(Lights);
   Keyboards[KeyboardCount] := Lights;
   AtomicStore(KeyboardCount, KeyboardCount + 1);
   Lights^.IsRegistered := True;

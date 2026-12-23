@@ -413,15 +413,25 @@ memory card in a slot a disk of 512-byte blocks.
   controller without ADMA2 (or with `QuirkNoDma`, or the kernel option
   `sdhcipio`) moves data through the buffer data port, a block at a time
   as "buffer read/write ready" says.
-- **The card** (`Drivers.Sdhci.Card`): CMD0, CMD8 (a version 2 card
-  answers), ACMD41 until ready (offering high capacity; CCS says SDHC/SDXC
-  addressed by block, or SDSC by byte), CMD2 (CID: the product name for
-  the model), CMD3 (relative address), CMD9 (CSD: the capacity, version
-  1 or 2), CMD7, CMD16, ACMD51 (SCR: bus widths, specification version),
-  ACMD6 to a 4-bit bus, CMD6 to high speed and 50 MHz where card and host
-  can (else 25 MHz). Blocks move by CMD17/18 and CMD24/25 (multiple
-  blocks with auto CMD12), at most 128 KiB a command; a failed piece is
-  tried once more. Flushes have nothing to do.
+- **The mmc core** (`kernel/drivers/mmc`, Linux's drivers/mmc/core):
+  each slot is an mmc host (`Drivers.Mmc.Host`: `mmc_host_ops` Request,
+  SetIos, CardDetect, ReadOnly; the bus set through `mmc_ios`, power,
+  clock clamped to the host's f_max, width, timing; the host claimed by
+  one user at a time). `Drivers.Sdhci.MmcOperations` is SDHCI's
+  `sdhci_ops` (4-bit data, SD high speed where the controller has it,
+  non-removable without card detect, the bounce buffer as the largest
+  request). The card (`Drivers.Mmc.SdCard`, sd.c and sd_ops.c): CMD0,
+  CMD8 (a version 2 card answers), ACMD41 until ready (offering high
+  capacity; CCS says SDHC/SDXC addressed by block, or SDSC by byte), CMD2
+  (CID: the product name for the model), CMD3 (relative address), CMD9
+  (CSD: the capacity, version 1 or 2), CMD7, CMD16, ACMD51 (SCR: bus
+  widths, specification version), ACMD6 to a 4-bit bus, CMD6 to high
+  speed and 50 MHz where card and host can (else 25 MHz). The block
+  driver (`Drivers.Mmc.Block`, block.c; driver object `mmcblk`): blocks
+  move by CMD17/18 and CMD24/25 (multiple blocks with auto CMD12), at
+  most the host's largest request a command; a failed piece is tried
+  once more. Flushes have nothing to do. It also puts the card in the
+  mmc classes (`Io.MemoryCards`).
 - **Card detect.** Where the slot has it, insertion and removal
   interrupts (or a look every second) wake the slot's `SdCards` thread:
   a removed card's disk fails its requests and goes away, an inserted

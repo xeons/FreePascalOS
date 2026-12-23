@@ -36,6 +36,15 @@
   Across a driver's restart the light is held: its brightness and
   trigger are applied again when the driver registers it once more.
   Setting a brightness of 0 takes the trigger away, as on Linux.
+
+  A multicolor light (led-class-multicolor.c, Io.LightColors) has
+  multi_index (its parts' colours) and multi_intensity (root: each
+  part's intensity); its driver's colour setter is given each part's
+  level for the brightness. A light may have a hardware trigger of its
+  own (led_hw_trigger_type: cros-ec's "chromeos-auto"), offered to it
+  only: the thread hands the light to it once (the trigger's activate)
+  and leaves it to the hardware until another trigger or a brightness
+  is set.
 }
 unit Io.Lights;
 
@@ -46,11 +55,37 @@ interface
 uses
   Io.DeviceNodes,
   Io.ClassDevices,
-  Io.LightTriggerRules;
+  Io.LightTriggerRules,
+  Io.LightColors;
 
 type
   { Shows Brightness (0 to the light's maximum); False if it failed. }
   TLightSetter = function(Context: Pointer; Brightness: LongWord): Boolean;
+  { A multicolor light's parts' levels (Io.LightColors). }
+  TLightColorSetter = function(Context: Pointer; constref Components: TLightComponents): Boolean;
+  { Hands the light to its hardware trigger. }
+  TLightActivate = function(Context: Pointer): Boolean;
+
+  { What a driver registers. }
+  TLightDescription = record
+    { Linux's "device:color:function" form. }
+    Name: PChar;
+    MaxBrightness: LongWord;
+    Brightness: LongWord;
+    { nil: none. }
+    DefaultTrigger: PChar;
+    Setter: TLightSetter;
+    Context: Pointer;
+    { A multicolor light: its parts' colours (LightColor*) and starting
+      intensities, and ColorSetter instead of Setter. }
+    ColorCount: LongInt;
+    Colors: array[0..MaximumLightColors - 1] of Byte;
+    Intensities: TLightComponents;
+    ColorSetter: TLightColorSetter;
+    { The light's hardware trigger's name (nil: none) and its routine. }
+    HardwareTrigger: PChar;
+    Activate: TLightActivate;
+  end;
 
   PLight = ^TLight;
   TLight = record
@@ -73,12 +108,21 @@ type
     { The level the keys changed it to themselves (brightness_hw_changed),
       -1 never. }
     ChangedByHardware: Int64;
+    ColorCount: LongInt;
+    Colors: array[0..MaximumLightColors - 1] of Byte;
+    Intensities: TLightComponents;
+    ColorSetter: TLightColorSetter;
+    HardwareTrigger: array[0..LightTriggerNameLength - 1] of Char;
+    Activate: TLightActivate;
+    { The hardware trigger was handed the light. }
+    HardwareShown: Boolean;
   end;
 
 { Registers a light (Name in Linux's "device::function" form) with its
   default trigger (nil: none). Passive level. }
 function RegisterLight(Node: PDeviceNode; Name: PChar; MaxBrightness, Brightness: LongWord; DefaultTrigger: PChar;
   Setter: TLightSetter; Context: Pointer): PLight;
+function RegisterLightWith(Node: PDeviceNode; constref Description: TLightDescription): PLight;
 procedure UnregisterLight(Light: PLight);
 { The light's level changed without the class: by its own keys
   (ByHardware: brightness_hw_changed) or set by an older interface. }
@@ -182,7 +226,10 @@ var
   Rule: TSupplyTriggerRule;
   Supply: array[0..LightTriggerNameLength - 1] of Char;
 begin
-  Kind := LightTriggerKindOf(Name);
+  if (Light^.HardwareTrigger[0] <> #0) and TextIsEqual(Name, @Light^.HardwareTrigger[0]) then
+    Kind := TriggerHardware
+  else
+    Kind := LightTriggerKindOf(Name);
   Supply[0] := #0;
   Rule := SupplyCharging;
   if (Kind = TriggerState) and (StateTriggerIndex(Name) < 0) then
@@ -198,6 +245,7 @@ begin
   Light^.SupplyRule := Rule;
   Light^.DiskSeen := -1;
   Light^.BlinkPhase := BlinkIdle;
+  Light^.HardwareShown := False;
   Result := True;
 end;
 
@@ -302,9 +350,15 @@ end;
 procedure ShowLights(out Due: QWord);
 var
   Index: LongInt;
+  Part: LongInt;
   Light: PLight;
   Level: LongWord;
   Now: QWord;
+  Setter: TLightSetter;
+  ColorSetter: TLightColorSetter;
+  Activate: TLightActivate;
+  Context: Pointer;
+  Components: TLightComponents;
 begin
   ReadSupplies;
   Now := UptimeMilliseconds;
@@ -321,15 +375,45 @@ begin
     end;
     Light := Lights[Index];
     Inc(Index);
+    Context := Light^.Context;
+    if ClassDeviceIsHeld(Light^.Device) then
+    begin
+      ReleaseMutex(Lock);
+      Continue;
+    end;
+    if Light^.TriggerKind = TriggerHardware then
+    begin
+      { Once (led_trigger_set's activate); left to the hardware then. }
+      Activate := Light^.Activate;
+      if Light^.HardwareShown or not Assigned(Activate) then
+      begin
+        ReleaseMutex(Lock);
+        Continue;
+      end;
+      Light^.HardwareShown := True;
+      Light^.Shown := High(LongWord);
+      ReleaseMutex(Lock);
+      Activate(Context);
+      Continue;
+    end;
     Level := LevelOf(Light, Now, Due);
-    if (Level = Light^.Shown) or not Assigned(Light^.Setter) or ClassDeviceIsHeld(Light^.Device) then
+    Setter := Light^.Setter;
+    ColorSetter := Light^.ColorSetter;
+    if (Level = Light^.Shown) or (not Assigned(Setter) and not Assigned(ColorSetter)) then
     begin
       ReleaseMutex(Lock);
       Continue;
     end;
     Light^.Shown := Level;
+    for Part := 0 to MaximumLightColors - 1 do
+      Components[Part] := 0;
+    for Part := 0 to Light^.ColorCount - 1 do
+      Components[Part] := LightColorComponent(Level, Light^.Intensities[Part], Light^.MaxBrightness);
     ReleaseMutex(Lock);
-    Light^.Setter(Light^.Context, Level);
+    if Assigned(ColorSetter) then
+      ColorSetter(Context, Components)
+    else
+      Setter(Context, Level);
   end;
   ReleaseMutex(SetLock);
 end;
@@ -352,22 +436,34 @@ procedure Describe(Device: PClassDevice; var List: TClassAttributeList);
 var
   Light: PLight;
   Copy: TLight;
+  Text: array[0..ClassAttributeTextLength] of Char;
 begin
   Light := PLight(Device^.ClassData);
   AcquireMutex(Lock);
   Copy := Light^;
   ReleaseMutex(Lock);
+  { Not yet shown again (or the hardware's): the level set. }
+  if Copy.Shown = High(LongWord) then
+    Copy.Shown := Copy.Brightness;
   AddIntegerAttribute(List, 'brightness', Copy.Shown, ClassAttributeWritable);
   AddIntegerAttribute(List, 'max_brightness', Copy.MaxBrightness);
   AddTextAttribute(List, 'trigger', @Copy.Trigger[0], ClassAttributeWritable);
   if Copy.ChangedByHardware >= 0 then
     AddIntegerAttribute(List, 'brightness_hw_changed', Copy.ChangedByHardware);
+  if Copy.ColorCount > 0 then
+  begin
+    FormatLightColorNames(@Copy.Colors[0], Copy.ColorCount, @Text[0], SizeOf(Text));
+    AddTextAttribute(List, 'multi_index', @Text[0]);
+    FormatLightIntensities(Copy.Intensities, Copy.ColorCount, @Text[0], SizeOf(Text));
+    AddTextAttribute(List, 'multi_intensity', @Text[0], ClassAttributeWritable);
+  end;
 end;
 
 function Store(Device: PClassDevice; constref Attribute: TAbiClassAttribute): LongInt;
 var
   Light: PLight;
   Name: array[0..ClassAttributeTextLength] of Char;
+  Intensities: TLightComponents;
 begin
   Light := PLight(Device^.ClassData);
   Result := ErrorNone;
@@ -384,9 +480,25 @@ begin
         Light^.Brightness := Light^.MaxBrightness
       else
         Light^.Brightness := LongWord(Attribute.Value);
-      if (Light^.Brightness = 0) or (Light^.TriggerKind = TriggerDefaultOn) then
+      { The hardware trigger too: Linux keeps its name though the
+        light is set by hand then; here the trigger shows it. }
+      if (Light^.Brightness = 0) or (Light^.TriggerKind = TriggerDefaultOn) or
+        (Light^.TriggerKind = TriggerHardware) then
         TakeTrigger(Light, 'none');
     end;
+  end
+  else if AttributeIs(Attribute, 'multi_intensity') and (Light^.ColorCount > 0) then
+  begin
+    CopyMemory(@Name[0], @Attribute.Text[0], ClassAttributeTextLength);
+    Name[ClassAttributeTextLength] := #0;
+    if ParseLightIntensities(@Name[0], Light^.ColorCount, Intensities) then
+    begin
+      Light^.Intensities := Intensities;
+      { led_set_brightness again: the parts at the new intensities. }
+      Light^.Shown := High(LongWord);
+    end
+    else
+      Result := ErrorInvalidArgument;
   end
   else if AttributeIs(Attribute, 'trigger') then
   begin
@@ -413,6 +525,7 @@ begin
   AcquireMutex(Lock);
   { Shown again by the thread: the driver's light starts dark. }
   Light^.Shown := High(LongWord);
+  Light^.HardwareShown := False;
   ReleaseMutex(Lock);
   if Started then
     SignalEvent(Wake);
@@ -458,6 +571,20 @@ end;
 function RegisterLight(Node: PDeviceNode; Name: PChar; MaxBrightness, Brightness: LongWord; DefaultTrigger: PChar;
   Setter: TLightSetter; Context: Pointer): PLight;
 var
+  Description: TLightDescription;
+begin
+  ZeroMemory(@Description, SizeOf(Description));
+  Description.Name := Name;
+  Description.MaxBrightness := MaxBrightness;
+  Description.Brightness := Brightness;
+  Description.DefaultTrigger := DefaultTrigger;
+  Description.Setter := Setter;
+  Description.Context := Context;
+  Result := RegisterLightWith(Node, Description);
+end;
+
+function RegisterLightWith(Node: PDeviceNode; constref Description: TLightDescription): PLight;
+var
   Fresh: PLight;
   Device: PClassDevice;
   Claimed: Boolean;
@@ -471,15 +598,26 @@ begin
   LeaveLedgerOwner(PreviousOwner);
   if Fresh = nil then
     Exit;
-  Fresh^.MaxBrightness := MaxBrightness;
-  Fresh^.Setter := Setter;
-  Fresh^.Context := Context;
-  Fresh^.Brightness := Brightness;
-  Fresh^.Shown := Brightness;
+  Fresh^.MaxBrightness := Description.MaxBrightness;
+  Fresh^.Setter := Description.Setter;
+  Fresh^.Context := Description.Context;
+  Fresh^.Brightness := Description.Brightness;
+  Fresh^.Shown := Description.Brightness;
   Fresh^.ChangedByHardware := -1;
-  if (DefaultTrigger = nil) or not TakeTrigger(Fresh, DefaultTrigger) then
+  Fresh^.ColorCount := Description.ColorCount;
+  if Fresh^.ColorCount > MaximumLightColors then
+    Fresh^.ColorCount := MaximumLightColors;
+  if Fresh^.ColorCount < 0 then
+    Fresh^.ColorCount := 0;
+  Fresh^.Colors := Description.Colors;
+  Fresh^.Intensities := Description.Intensities;
+  Fresh^.ColorSetter := Description.ColorSetter;
+  Fresh^.Activate := Description.Activate;
+  if Description.HardwareTrigger <> nil then
+    CopyText(@Fresh^.HardwareTrigger[0], Description.HardwareTrigger, SizeOf(Fresh^.HardwareTrigger));
+  if (Description.DefaultTrigger = nil) or not TakeTrigger(Fresh, Description.DefaultTrigger) then
     TakeTrigger(Fresh, 'none');
-  Device := RegisterClassDevice(Node, DeviceClassLight, Name, 'led', @Routines, Fresh, Claimed);
+  Device := RegisterClassDevice(Node, DeviceClassLight, Description.Name, 'led', @Routines, Fresh, Claimed);
   if Device = nil then
   begin
     FreeKernelMemory(Fresh);
@@ -491,10 +629,22 @@ begin
   if Claimed then
   begin
     { Its brightness and trigger kept; the new driver's routine. }
-    Result^.Setter := Setter;
-    Result^.Context := Context;
-    Result^.MaxBrightness := MaxBrightness;
+    Result^.Setter := Fresh^.Setter;
+    Result^.Context := Fresh^.Context;
+    Result^.MaxBrightness := Fresh^.MaxBrightness;
     Result^.Shown := High(LongWord);
+    Result^.ColorSetter := Fresh^.ColorSetter;
+    Result^.Activate := Fresh^.Activate;
+    Result^.HardwareTrigger := Fresh^.HardwareTrigger;
+    Result^.HardwareShown := False;
+    Result^.Colors := Fresh^.Colors;
+    { The intensities kept unless the parts are others now. }
+    if Result^.ColorCount <> Fresh^.ColorCount then
+      Result^.Intensities := Fresh^.Intensities;
+    Result^.ColorCount := Fresh^.ColorCount;
+    { A trigger only the old driver's light had: none. }
+    if (Result^.TriggerKind = TriggerHardware) and not TextIsEqual(@Result^.Trigger[0], @Result^.HardwareTrigger[0]) then
+      TakeTrigger(Result, 'none');
   end;
   if LightCount < MaximumLights then
   begin
@@ -525,6 +675,8 @@ begin
       Dec(LightCount);
     end;
   Light^.Setter := nil;
+  Light^.ColorSetter := nil;
+  Light^.Activate := nil;
   ReleaseMutex(Lock);
   ReleaseMutex(SetLock);
   UnregisterClassDevice(Light^.Device);

@@ -125,7 +125,8 @@ begin
   if not RunAtapiCommand(Port, Packet, InquiryBytes) then
     Exit;
   CopyMemory(@Inquiry[0], BounceBufferStart(Port), InquiryBytes);
-  Port^.Scsi := RegisterScsiDevice(PDeviceNode(Port^.Node), AllocateScsiHost, 0, 0, 0, @Inquiry[0], InquiryBytes,
+  Port^.Scsi := RegisterScsiDevice(PDeviceNode(Port^.Node),
+    AllocateScsiHostFor(PDeviceNode(Port^.Node), Port^.PortNumber), 0, 0, 0, @Inquiry[0], InquiryBytes,
     'ahci');
 end;
 

@@ -60,8 +60,10 @@ uses
   Drivers.ChromeEcUsbPdCharger,
   Drivers.ChromeEcHwmon,
   Drivers.ChromeEcTypec,
+  Drivers.ChromeEcLeds,
   Io.PowerSupplyProperties,
   Io.PowerSupplies,
+  Io.PlatformDevices,
   Drivers.FrameworkEc;
 
 type
@@ -137,11 +139,20 @@ begin
         AttachChromeEcHwmon(Node)
       else
         DetachChromeEcHwmon;
+    EcCellLeds:
+      if Running then
+        AttachChromeEcLeds(Node)
+      else
+        DetachChromeEcLeds;
     EcCellUsbPdCharger:
       if Running then
       begin
         AttachUsbPdChargers(Node);
-        AttachChromeEcTypec(Node);
+        { Linux's cros_ec_typec binds only to the firmware's GOOG0014
+          device; without it (the Framework laptops) the ports are
+          ucsi_acpi's (USBC000, Drivers.UcsiAcpi). }
+        if FindPlatformDevice('GOOG0014', 0) >= 0 then
+          AttachChromeEcTypec(Node);
       end
       else
       begin
@@ -197,6 +208,7 @@ begin
     EcCellHwmon: Result := 'cros-ec-hwmon';
     EcCellChargeControl: Result := 'cros-charge-control';
     EcCellKeyboardLeds: Result := 'cros-keyboard-leds';
+    EcCellLeds: Result := 'cros-ec-led';
   else
     Result := 'cros-usbpd-charger';
   end;

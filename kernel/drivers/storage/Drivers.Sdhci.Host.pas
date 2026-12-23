@@ -146,8 +146,8 @@ function PowerUpCard(Host: PSdhciHost): Boolean;
 procedure PowerDownCard(Host: PSdhciHost);
 { Programs the card clock at Hertz or the fastest rate below it. }
 function SetCardClock(Host: PSdhciHost; Hertz: LongWord): Boolean;
-procedure SetFourBitBus(Host: PSdhciHost);
-procedure SetHighSpeedTiming(Host: PSdhciHost);
+procedure SetFourBitBus(Host: PSdhciHost; FourBits: Boolean);
+procedure SetHighSpeedTiming(Host: PSdhciHost; HighSpeed: Boolean);
 
 { Runs a command without data. ResponseKind is CommandResponse* with
   CommandCrcCheck / CommandIndexCheck as the response type needs. The
@@ -176,6 +176,7 @@ uses
   Kernel.Options,
   Kernel.Scheduler,
   Drivers.Sdhci.Registers,
+  Drivers.Mmc.Commands,
   Drivers.VideoCoreMailbox;
 
 const
@@ -534,14 +535,19 @@ begin
   Result := True;
 end;
 
-procedure SetFourBitBus(Host: PSdhciHost);
+procedure SetFourBitBus(Host: PSdhciHost; FourBits: Boolean);
 begin
-  Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) or HostControlFourBitBus);
+  if FourBits then
+    Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) or HostControlFourBitBus)
+  else
+    Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) and not HostControlFourBitBus);
 end;
 
-procedure SetHighSpeedTiming(Host: PSdhciHost);
+procedure SetHighSpeedTiming(Host: PSdhciHost; HighSpeed: Boolean);
 begin
-  if (Host^.Quirks.Flags and QuirkNoHighSpeedBit) = 0 then
+  if not HighSpeed then
+    Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) and not HostControlHighSpeed)
+  else if (Host^.Quirks.Flags and QuirkNoHighSpeedBit) = 0 then
     Write8(Host, SdhciHostControl1, Read8(Host, SdhciHostControl1) or HostControlHighSpeed);
 end;
 
@@ -751,7 +757,7 @@ begin
   begin
     RecoverFromError(Host, Host^.LastError, True);
     if BlockCount > 1 then
-      RunCommand(Host, SdStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
+      RunCommand(Host, MmcStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
     Exit;
   end;
   Status := WaitForStatus(Host, InterruptTransferComplete, DataTimeoutMilliseconds);
@@ -759,7 +765,7 @@ begin
   begin
     RecoverFromError(Host, Status, True);
     if BlockCount > 1 then
-      RunCommand(Host, SdStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
+      RunCommand(Host, MmcStopTransmission, 0, CommandResponse48Busy or CommandTypeAbort);
     Exit;
   end;
   if Host^.UsesAdma and IsRead then

@@ -33,11 +33,16 @@
     health;
   - cros-ec.keyboard-leds (EC_FEATURE_PWM_KEYB, 3): the keyboard
     backlight;
+  - cros-ec.led (EC_FEATURE_LED, 5; Linux's cros-ec-led): the
+    controller's lights (charging, power, ...; Drivers.ChromeEcLeds);
   - cros-ec.usbpd-charger (EC_FEATURE_USB_PD, 22, as Linux's
     cros-usbpd-charger when the controller has no UCSI PPM, and its
-    cros_ec_ucsi otherwise): the USB-C ports.
+    cros_ec_ucsi otherwise): the USB-C chargers, and the Type-C ports
+    when the firmware has the GOOG0014 device Linux's cros_ec_typec
+    binds to (the Framework laptops have none: their ports are the
+    UCSI device's, Drivers.UcsiAcpi);
 
-  The rest of Linux's cells (LEDs, RTC, GPIO, the watchdog, CEC,
+  The rest of Linux's cells (RTC, GPIO, the watchdog, CEC,
   sensors hub, the character device) are not made: no driver here would
   take them. Plain Pascal (tools/LaptopPlatformTest).
 }
@@ -56,7 +61,7 @@ const
   EcFeatureUcsiPpm = 54;
 
 type
-  TEcCell = (EcCellHwmon, EcCellChargeControl, EcCellKeyboardLeds, EcCellUsbPdCharger);
+  TEcCell = (EcCellHwmon, EcCellChargeControl, EcCellKeyboardLeds, EcCellLeds, EcCellUsbPdCharger);
   TEcCells = set of TEcCell;
   TEcFeatures = array[0..1] of LongWord;
 
@@ -89,6 +94,8 @@ begin
     Exit;
   if EcHasFeature(Features, EcFeaturePwmKeyboard) then
     Include(Result, EcCellKeyboardLeds);
+  if EcHasFeature(Features, EcFeatureLed) then
+    Include(Result, EcCellLeds);
   if EcHasFeature(Features, EcFeatureUsbPd) then
     Include(Result, EcCellUsbPdCharger);
 end;
@@ -99,6 +106,7 @@ begin
     EcCellHwmon: Result := 'cros-ec.hwmon';
     EcCellChargeControl: Result := 'cros-ec.charge-control';
     EcCellKeyboardLeds: Result := 'cros-ec.keyboard-leds';
+    EcCellLeds: Result := 'cros-ec.led';
   else
     Result := 'cros-ec.usbpd-charger';
   end;
@@ -110,6 +118,7 @@ begin
     EcCellHwmon: Result := 'hwmon';
     EcCellChargeControl: Result := 'charge-control';
     EcCellKeyboardLeds: Result := 'keyboard-leds';
+    EcCellLeds: Result := 'led';
   else
     Result := 'usbpd-charger';
   end;
@@ -121,6 +130,7 @@ begin
     EcCellHwmon: Result := 'Embedded controller fans and temperatures';
     EcCellChargeControl: Result := 'Embedded controller battery charge control';
     EcCellKeyboardLeds: Result := 'Embedded controller keyboard backlight';
+    EcCellLeds: Result := 'Embedded controller lights';
   else
     Result := 'Embedded controller USB-C ports';
   end;

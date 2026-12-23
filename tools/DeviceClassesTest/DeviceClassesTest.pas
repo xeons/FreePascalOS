@@ -43,7 +43,10 @@ uses
   Io.HardwareMonitorChannels,
   Io.LightTriggerRules,
   Io.ScsiSense,
-  Io.MmcCardRegisters;
+  Io.MmcCardRegisters,
+  Io.TypecStates,
+  Io.UcsiProtocol,
+  Io.LightColors;
 
 var
   Failures: Integer = 0;
@@ -262,6 +265,234 @@ begin
   Check(TextIsEqual(@Text[0], '035344534333324780123456780155' + '00'), 'cid text: ' + StrPas(@Text[0]));
 end;
 
+procedure CheckLightColors;
+var
+  Values: TLightComponents;
+  Colors: array[0..2] of Byte;
+  Text: array[0..63] of Char;
+begin
+  Check(TextIsEqual(LightColorName(LightColorMulti), 'multicolor') and TextIsEqual(LightColorName(LightColorAmber),
+    'amber') and TextIsEqual(LightColorName(99), ''), 'light colour names');
+  { DIV_ROUND_CLOSEST(brightness * intensity, max_brightness). }
+  Check(LightColorComponent(100, 100, 100) = 100, 'a part at full');
+  Check(LightColorComponent(50, 255, 100) = 128, 'a part rounded to the closest');
+  Check(LightColorComponent(0, 100, 100) = 0, 'a dark part');
+  Check(ParseLightIntensities('100 0x20 010' + #10, 3, Values) and (Values[0] = 100) and (Values[1] = 32) and
+    (Values[2] = 8), 'multi_intensity read as %i');
+  Check(not ParseLightIntensities('100 20', 3, Values), 'multi_intensity: too few');
+  Check(not ParseLightIntensities('1 2 3 4', 3, Values), 'multi_intensity: too many');
+  Check(not ParseLightIntensities('-1 2 3', 3, Values), 'multi_intensity: negative');
+  Values[0] := 255;
+  Values[1] := 0;
+  Values[2] := 7;
+  FormatLightIntensities(Values, 3, @Text[0], SizeOf(Text));
+  Check(TextIsEqual(@Text[0], '255 0 7'), 'multi_intensity shown: ' + StrPas(@Text[0]));
+  Colors[0] := LightColorRed;
+  Colors[1] := LightColorGreen;
+  Colors[2] := LightColorBlue;
+  FormatLightColorNames(@Colors[0], 3, @Text[0], SizeOf(Text));
+  Check(TextIsEqual(@Text[0], 'red green blue'), 'multi_index: ' + StrPas(@Text[0]));
+end;
+
+{ A model PPM: one dual role connector with a PD charger dock (20 V at
+  3 A of 3.25 A, the second of its two fixed PDOs) in DisplayPort mode. }
+type
+  TModelPpm = record
+    Cci: LongWord;
+    Message: array[0..47] of Byte;
+    Commands: LongInt;
+    Acks: LongInt;
+    ConnectorAcks: LongInt;
+    Waits: LongInt;
+    { CCI names connector 1 on the next command's completion. }
+    ChangeOnNext: Boolean;
+  end;
+  PModelPpm = ^TModelPpm;
+
+procedure SetBits(Data: PByte; Offset, Size: LongWord; Value: QWord);
+var
+  Index: LongInt;
+  Bit: LongWord;
+begin
+  for Index := 0 to LongInt(Size) - 1 do
+  begin
+    Bit := Offset + LongWord(Index);
+    if ((Value shr Index) and 1) <> 0 then
+      Data[Bit div 8] := Data[Bit div 8] or (1 shl (Bit mod 8));
+  end;
+end;
+
+procedure Answer(Ppm: PModelPpm; Length: LongWord);
+begin
+  Ppm^.Cci := UcsiCciCommandComplete or (Length shl 8);
+end;
+
+function ModelControl(Context: Pointer; Command: QWord): Boolean;
+var
+  Ppm: PModelPpm;
+  Offset: LongWord;
+begin
+  Ppm := PModelPpm(Context);
+  Inc(Ppm^.Commands);
+  FillChar(Ppm^.Message, SizeOf(Ppm^.Message), 0);
+  Offset := (Command shr 32) and $FF;
+  case Command and $FF of
+    UcsiPpmReset: Ppm^.Cci := UcsiCciResetComplete;
+    UcsiAckCcCi:
+      begin
+        Inc(Ppm^.Acks);
+        if (Command and UcsiAckConnectorChange) <> 0 then
+          Inc(Ppm^.ConnectorAcks);
+        Ppm^.Cci := UcsiCciAckComplete;
+      end;
+    UcsiSetNotificationEnable: Answer(Ppm, 0);
+    UcsiGetCapability:
+      begin
+        SetBits(@Ppm^.Message[0], 0, 32, UcsiAttributePowerAcSupply);
+        SetBits(@Ppm^.Message[0], 32, 8, 1);
+        SetBits(@Ppm^.Message[0], 40, 16, UcsiFeatureAltModeDetails or UcsiFeaturePdoDetails);
+        SetBits(@Ppm^.Message[0], 64, 8, 1);
+        SetBits(@Ppm^.Message[0], 96, 16, $0300);
+        SetBits(@Ppm^.Message[0], 112, 16, $0200);
+        Answer(Ppm, 16);
+      end;
+    UcsiGetConnectorCapability:
+      begin
+        { DRP and USB 3; provider and consumer. }
+        SetBits(@Ppm^.Message[0], 0, 8, $44);
+        SetBits(@Ppm^.Message[0], 8, 2, 3);
+        Answer(Ppm, 4);
+      end;
+    UcsiGetConnectorStatus:
+      begin
+        SetBits(@Ppm^.Message[0], 0, 16, UcsiChangeConnect);
+        SetBits(@Ppm^.Message[0], 16, 3, UcsiOpModePd);
+        SetBits(@Ppm^.Message[0], 19, 1, 1);
+        SetBits(@Ppm^.Message[0], 20, 1, 0);
+        SetBits(@Ppm^.Message[0], 21, 8, 3);
+        SetBits(@Ppm^.Message[0], 29, 3, UcsiPartnerDfp);
+        { RDO: position 2, 3 A operating, 3.25 A maximum. }
+        SetBits(@Ppm^.Message[0], 32, 32, (QWord(2) shl 28) or (300 shl 10) or 325);
+        Answer(Ppm, 9);
+      end;
+    UcsiGetPdos:
+      begin
+        SetBits(@Ppm^.Message[0], 0, 32, (100 shl 10) or 300);
+        SetBits(@Ppm^.Message[0], 32, 32, (400 shl 10) or 325);
+        Answer(Ppm, 8);
+      end;
+    UcsiGetAlternateModes:
+      if Offset = 0 then
+      begin
+        SetBits(@Ppm^.Message[0], 0, 16, $FF01);
+        SetBits(@Ppm^.Message[0], 16, 32, $1C46);
+        Answer(Ppm, 6);
+      end
+      else
+        Answer(Ppm, 0);
+    UcsiGetCurrentCam: Answer(Ppm, 1);
+  else
+    Ppm^.Cci := UcsiCciCommandComplete or UcsiCciNotSupported;
+  end;
+  if Ppm^.ChangeOnNext and ((Command and $FF) <> UcsiAckCcCi) then
+  begin
+    Ppm^.Cci := Ppm^.Cci or (1 shl 1);
+    Ppm^.ChangeOnNext := False;
+  end;
+  Result := True;
+end;
+
+function ModelReadCci(Context: Pointer; Poll: Boolean; out Cci: LongWord): Boolean;
+begin
+  Cci := PModelPpm(Context)^.Cci;
+  Result := True;
+end;
+
+procedure ModelReadMessage(Context: Pointer; Data: PByte; Size: LongWord);
+begin
+  Move(PModelPpm(Context)^.Message[0], Data^, Size);
+end;
+
+procedure ModelWait(Context: Pointer; Milliseconds: LongWord);
+begin
+  Inc(PModelPpm(Context)^.Waits);
+end;
+
+procedure CheckUcsi;
+var
+  Ppm: TModelPpm;
+  Box: TUcsiMailbox;
+  Data: array[0..23] of Byte;
+  Capability: TUcsiCapability;
+  Reading: TUcsiConnectorReading;
+  State: TTypecPortState;
+  Values: TPowerSupplyValues;
+  Length: LongInt;
+begin
+  FillChar(Ppm, SizeOf(Ppm), 0);
+  FillChar(Box, SizeOf(Box), 0);
+  FillChar(Reading, SizeOf(Reading), 0);
+  Box.Version := UcsiVersion2_0;
+  Box.Transport.Context := @Ppm;
+  Box.Transport.Control := @ModelControl;
+  Box.Transport.ReadCci := @ModelReadCci;
+  Box.Transport.ReadMessage := @ModelReadMessage;
+  Box.Transport.Wait := @ModelWait;
+  Check(UcsiResetPpm(Box) and (Ppm.Waits = 1), 'ucsi: the PPM reset');
+  FillChar(Data, SizeOf(Data), 0);
+  Length := UcsiRunCommand(Box, UcsiGetCapability, @Data[0], 16, False);
+  DecodeUcsiCapability(@Data[0], Capability);
+  Check((Length = 16) and (Ppm.Acks = 1), 'ucsi: a command answered and acknowledged');
+  Check((Capability.Connectors = 1) and (Capability.AltModes = 1) and (Capability.PdVersion = $0300) and
+    (Capability.TypecVersion = $0200), 'ucsi: GET_CAPABILITY');
+  Check((UcsiSupportedNotifications(Capability, UcsiVersion1_2) and UcsiNotifyCamChange) <> 0,
+    'ucsi: CAM change notifications with alternate mode details');
+  Check(UcsiConnectorCommand(UcsiGetConnectorStatus, 1) = $10012, 'ucsi: a connector''s command');
+  Check(UcsiRunCommand(Box, $33, nil, 0, False) = UcsiNotSupported, 'ucsi: not supported');
+  Check(Ppm.Acks = 2, 'ucsi: a failed command acknowledged too');
+  Ppm.ChangeOnNext := True;
+  UcsiRunCommand(Box, UcsiSetNotificationEnable, nil, 0, False);
+  Check(Box.PendingConnectors = 2, 'ucsi: a change during a command kept');
+  FillChar(Data, SizeOf(Data), 0);
+  UcsiRunCommand(Box, UcsiConnectorCommand(UcsiGetConnectorCapability, 1), @Data[0], 16, False);
+  DecodeUcsiConnectorCapability(@Data[0], Box.Version, Reading.Capability);
+  FillChar(Data, SizeOf(Data), 0);
+  UcsiRunCommand(Box, UcsiConnectorCommand(UcsiGetConnectorStatus, 1), @Data[0], 19, True);
+  Check(Ppm.ConnectorAcks = 1, 'ucsi: the connector change acknowledged');
+  DecodeUcsiConnectorStatus(@Data[0], Box.Version, Reading.Status);
+  Check(Reading.Status.Connected and not Reading.Status.PowerSource and
+    (Reading.Status.PowerOperationMode = UcsiOpModePd) and (Reading.Status.PartnerType = UcsiPartnerDfp),
+    'ucsi: GET_CONNECTOR_STATUS');
+  FillChar(Data, SizeOf(Data), 0);
+  UcsiRunCommand(Box, UcsiConnectorCommand(UcsiGetPdos, 1), @Data[0], 16, False);
+  Reading.PdoCount := 2;
+  Reading.SourcePdos[0] := PLongWord(@Data[0])^;
+  Reading.SourcePdos[1] := PLongWord(@Data[4])^;
+  Reading.PartnerModeCount := 1;
+  Reading.PartnerModes[0].Svid := $FF01;
+  Reading.ActiveMode := 0;
+  UcsiPortState(Capability, Reading, State);
+  Check(State.Connected and not State.PowerSource and not State.DataHost and State.DualPower and State.DualData,
+    'ucsi: roles (a DFP partner: the port is the device)');
+  Check(State.PdCapable and (State.PowerOperationMode = TypecOperationPd), 'ucsi: power delivery');
+  Check((State.VoltageMillivolts = 20000) and (State.CurrentMilliamps = 3000) and (State.MaximumMilliwatts = 65000),
+    'ucsi: the contract: ' + IntToStr(State.VoltageMillivolts) + ' mV ' + IntToStr(State.CurrentMilliamps) + ' mA');
+  Check((State.ModeCount = 1) and (State.ModeSvids[0] = $FF01) and State.ModeActive[0], 'ucsi: DisplayPort mode');
+  Check((State.UsbMode = TypecUsbMode3) and (State.Orientation = TypecOrientationUnknown), 'ucsi: USB 3, no orientation');
+  Check((State.TypecRevision = $0200) and (State.PdRevision = $0300), 'ucsi: revisions');
+  UcsiSupplyValues(Capability, Reading, Values);
+  Check(Values.Values[PowerOnline] = 1, 'ucsi psy: online');
+  Check(Values.Values[PowerUsbType] = PowerSupplyUsbPd, 'ucsi psy: usb_type PD');
+  Check((Values.Values[PowerVoltageMax] = 20000000) and (Values.Values[PowerVoltageNow] = 20000000), 'ucsi psy: voltage');
+  Check((Values.Values[PowerCurrentMax] = 3250000) and (Values.Values[PowerCurrentNow] = 3000000), 'ucsi psy: current');
+  Check(Values.Values[PowerScope] = PowerSupplyScopeSystem, 'ucsi psy: scope');
+  Reading.Status.Connected := False;
+  Reading.Status.PowerOperationMode := UcsiOpModeTypec1_5;
+  UcsiSupplyValues(Capability, Reading, Values);
+  Check((Values.Values[PowerOnline] = 0) and (Values.Values[PowerCurrentMax] = 0) and
+    (Values.Values[PowerUsbType] = PowerSupplyUsbC), 'ucsi psy: nothing plugged in');
+end;
+
 begin
   CheckTable;
   CheckAttributes;
@@ -270,6 +501,8 @@ begin
   CheckTriggers;
   CheckScsi;
   CheckSdRegisters;
+  CheckUcsi;
+  CheckLightColors;
   if Failures > 0 then
   begin
     WriteLn('DEVICE CLASSES TEST: ', Failures, ' of ', Checks, ' checks failed');
