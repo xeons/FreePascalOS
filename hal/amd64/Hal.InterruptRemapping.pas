@@ -78,6 +78,8 @@ uses
   Hal.LocalApic,
   Hal.IntelRemapping,
   Hal.AmdRemapping,
+  Hal.AmdIommuUnits,
+  Hal.IntelIommuUnits,
   Debug.Output;
 
 const
@@ -136,6 +138,11 @@ begin
     RemappingIntel: ResumeIntelRemapping;
     RemappingAmd: ResumeAmdRemapping;
   end;
+  { DMA remapping (Iommu.*Domains): the same IOMMUs, turned on again
+    for it when interrupts did not already. }
+  if Kind <> RemappingAmd then
+    ResumeAmdIommus;
+  ResumeIntelTranslation(Kind = RemappingIntel);
 end;
 
 function RemapIoApicEntry(IoApicId: Byte; Vector: Byte; Destination: LongWord; ActiveLow, LevelTriggered: Boolean;

@@ -206,7 +206,7 @@ What the kernel must gain for this (none of it exists today):
 | Channel ends held by the kernel (today both ends of a channel belong to processes, `Processes.Channels`) | the control channel between relay and host |
 | Grant objects in the handle table, bound to one process | device access |
 | Interrupt objects: a waitable handle signalled from a deferred call | interrupts as events |
-| DMA remapping in the IOMMU drivers (today `Hal.IntelRemapping` and `Hal.AmdRemapping` do interrupt remapping only, docs/architecture/interrupts-acpi.md, "Interrupt remapping") | DMA isolation |
+| DMA grants on DMA remapping (the remapping itself exists: docs/architecture/iommu.md; a host's device needs a domain of its own that the grant maps the host's pinned pages into) | DMA isolation |
 | Pinning the pages of a section for a device, with the ledger as owner | zero-copy buffers |
 | A process creation call that makes a restricted driver host | the sandbox |
 

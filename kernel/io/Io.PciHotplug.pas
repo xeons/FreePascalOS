@@ -87,6 +87,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Io.DmaRemapping,
   Debug.Output;
 
 const
@@ -676,6 +677,16 @@ begin
   Result := False;
 end;
 
+procedure AddHotplugFunctionsToDmaRemapping;
+var
+  Functions: array[0..MaximumNodes - 1] of PPciDevice;
+  Index: Integer;
+begin
+  for Index := 0 to Scratch.Count - 1 do
+    Functions[Index] := Scratch.Nodes[Index].Pci;
+  AddDmaRemapFunctions(Functions, Scratch.Count, True);
+end;
+
 function RescanPort(Port: PPciDevice): Integer;
 var
   NextBus: Integer;
@@ -718,6 +729,10 @@ begin
   end;
   DebugWriteLine('');
   DebugEndMessage;
+  { Behind a hot plugged link (USB4, Thunderbolt): in translated
+    domains of their own whatever the mode, before any driver starts
+    them. }
+  AddHotplugFunctionsToDmaRemapping;
   for Index := 0 to Scratch.Count - 1 do
   begin
     if Scratch.Nodes[Index].IsBridge then

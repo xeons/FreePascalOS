@@ -139,6 +139,7 @@ begin
   Sco := PUsbSco(Context);
   Packet.PieceCount := 1;
   Packet.Physical[0] := Sco^.InPage.Physical + QWord(Sco^.InSlot * ScoInSlotBytes);
+  Packet.DeviceAddress[0] := Sco^.InPage.DeviceAddress + QWord(Sco^.InSlot * ScoInSlotBytes);
   Packet.Length[0] := Sco^.InPacketBytes;
   Packet.Tag := Sco^.InSlot;
   Sco^.InSlot := (Sco^.InSlot + 1) mod ScoInSlots;
@@ -187,6 +188,7 @@ begin
     begin
       Packet.PieceCount := 1;
       Packet.Physical[0] := Sco^.OutPage.Physical + QWord(Slot * ScoOutSlotBytes) + Sco^.FrameOffset;
+      Packet.DeviceAddress[0] := Sco^.OutPage.DeviceAddress + QWord(Slot * ScoOutSlotBytes) + Sco^.FrameOffset;
       Packet.Length[0] := Sco^.Frames.Lengths[Sco^.FrameIndex];
       Packet.Tag := 0;
       Inc(Sco^.FrameOffset, Sco^.Frames.Lengths[Sco^.FrameIndex]);

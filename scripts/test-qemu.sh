@@ -126,7 +126,7 @@ run_virtio_disk_image="$build_directory/test-disk-virtio-run.img"
 if [[ -n "$test_disk_image" && -f "${test_disk_image%.img}-virtio.img" ]]; then
     cp -f "${test_disk_image%.img}-virtio.img" "$run_virtio_disk_image"
     disk_arguments+=(-drive if=none,id=virtio0,format=raw,cache=unsafe,file="$run_virtio_disk_image"
-        -device virtio-blk-pci,drive=virtio0)
+        -device "virtio-blk-pci,drive=virtio0${VIRTIO_DEVICE_OPTIONS:-}")
 else
     run_virtio_disk_image=""
 fi
@@ -267,7 +267,7 @@ web_forwards+=",guestfwd=tcp:10.0.2.107:443-cmd:$web_server https-h2 server-chai
 # advertises. (Naming ipv6-net, ipv6-host or ipv6-dns explicitly stops
 # QEMU 11's DHCP server from answering, so the defaults are relied on.)
 network_arguments=(-netdev "user,id=net0,guestfwd=tcp:10.0.2.100:7-cmd:cat,$web_forwards"
-    -device virtio-net-pci,netdev=net0)
+    -device "virtio-net-pci,netdev=net0${VIRTIO_DEVICE_OPTIONS:-}")
 
 # ACCEL=kvm runs on the real processor (faster, and with the processor's
 # own behaviour, such as SIMD floating point exceptions, which QEMU's
@@ -296,8 +296,15 @@ print(partition["start"], partition["size"])')
     rm -f "$partition"
 }
 
+# TEST_QEMU_MACHINE replaces the machine (q35,kernel-irqchip=split for
+# an IOMMU), TEST_QEMU_ARGUMENTS adds devices first (an IOMMU must come
+# before the PCI devices it translates), and VIRTIO_DEVICE_OPTIONS
+# is added to the virtio devices (",iommu_platform=on": their DMA
+# through the IOMMU) - make iommu-qemu-test.
+read -r -a extra_qemu_arguments <<< "${TEST_QEMU_ARGUMENTS:-}"
 timeout "$timeout_seconds" qemu-system-x86_64 \
-    -machine q35 "${cpu_arguments[@]}" -m 512M -smp ${PROCESSORS:-4} \
+    -machine "${TEST_QEMU_MACHINE:-q35}" "${cpu_arguments[@]}" -m 512M -smp ${PROCESSORS:-4} \
+    "${extra_qemu_arguments[@]}" \
     -drive if=pflash,format=raw,readonly=on,file="$firmware_code" \
     -drive if=pflash,format=raw,file="$firmware_variables" \
     "${disk_arguments[@]}" \

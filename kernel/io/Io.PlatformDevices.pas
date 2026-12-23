@@ -185,6 +185,7 @@ uses
   Memory.DeviceMapping,
   Firmware.Madt,
   Io.InterruptRouting,
+  Io.DmaRemapping,
   Debug.Output;
 
 var
@@ -389,10 +390,13 @@ begin
         Attributes := Device^.ChildDma
       else
         Attributes := Device^.Dma;
+      Attributes.Remapping := DmaRemapDeviceOf(Pci);
       Exit;
     end;
   end;
   SetDefaultDmaAttributes(Attributes);
+  { The function's domain where the IOMMU translates its DMA. }
+  Attributes.Remapping := DmaRemapDeviceOf(Pci);
 end;
 
 { --- The summary --------------------------------------------------------------- }

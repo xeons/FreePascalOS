@@ -194,7 +194,9 @@ var
 begin
   Camera := PUsbVideo(Context);
   Packet.PieceCount := 1;
-  SlotAddress(Camera, Camera^.NextSlot, Packet.Physical[0]);
+  SlotAddress(Camera, Camera^.NextSlot, Packet.DeviceAddress[0]);
+  { An IN piece: no cache maintenance, no physical address needed. }
+  Packet.Physical[0] := 0;
   Packet.Length[0] := Camera^.PacketBytes;
   Packet.Tag := Camera^.NextSlot;
   Camera^.NextSlot := (Camera^.NextSlot + 1) mod UsbVideoPacketsInFlight;
