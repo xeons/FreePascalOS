@@ -109,7 +109,9 @@ where building it changed the design.
   cannot stop (a late driver that set no stop) has its USB device set
   up afresh (`UsbEnumerateDeviceAgain` in `Drivers.Xhci`: the port
   watcher takes it away and enumerates it again, as a replug), so its
-  interfaces meet every driver. A node
+  interfaces meet every driver. An interface claimed along with
+  another (a camera's streaming interface, `UsbInterfaceNodeIsClaimed`)
+  is never looked at: it goes with its owner. A node
   bound as the index says is left alone: the new driver is among its
   candidates from its new enumeration on, so nothing is set up twice.
 - **Dual mode**: `qmk-backlight` and `gamepad-vendor` are built into
