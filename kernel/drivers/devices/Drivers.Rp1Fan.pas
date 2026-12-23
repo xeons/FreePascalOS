@@ -46,6 +46,14 @@
   to the root complex's Slot Control register before each one) so that
   pin changes arrive in order after the link wakes from L1. The fan's
   writes are few and far apart, so it goes without.
+
+  Stopping (docs/architecture/stop-and-start.md): the fan is the
+  kernel's (Power.BoardClocks and Power.Cooling set its speed, from no
+  node), so the stop leaves it at full speed (the pin a plain output,
+  low), the board cooled while nothing drives it, and calls meanwhile do
+  nothing. RP1's peripherals whose pins it muxes (their "pinctrl-0") are
+  its consumers and stop first. Started again, it runs the fan at the
+  speed last asked for.
 }
 unit Drivers.Rp1Fan;
 
@@ -72,6 +80,8 @@ implementation
 
 uses
   Runtime.Atomic,
+  Kernel.Mutex,
+  Memory.DeviceMapping,
   Io.PlatformDevices,
   Io.DeviceMatching,
   Io.DeviceTreeMatching,
@@ -106,9 +116,16 @@ const
 
 var
   InputOutput: PByte = nil;
+  InputOutputBytes: QWord = 0;
   RegisteredInputOutput: PByte = nil;
+  RegisteredInputOutputBytes: QWord = 0;
   Pads: PByte = nil;
+  PadsBytes: QWord = 0;
   Available: Boolean = False;
+  { The speed last asked for (put back by a start after a stop). }
+  LastPercent: LongWord = 0;
+  { Held around the registers' use, the stop and the removal. }
+  FanLock: TMutex;
   PinConfigured: Boolean = False;
   PinOnPwm: Boolean = False;
 
@@ -164,7 +181,9 @@ begin
   Result := Available and Rp1PwmIsAvailable;
 end;
 
-function SetRp1FanSpeed(Percent: LongWord): LongWord;
+procedure DriveRunning(Running: Boolean); forward;
+
+function DriveSpeed(Percent: LongWord): LongWord;
 begin
   Result := 0;
   if not Available then
@@ -178,25 +197,16 @@ begin
       ConfigurePinForPwm;
     Exit(Percent);
   end;
-  SetRp1FanRunning(Percent > 0);
+  DriveRunning(Percent > 0);
   if Percent > 0 then
     Result := 100;
 end;
 
-procedure SetRp1FanRunning(Running: Boolean);
+{ The pin as a plain output, the fan on or off. }
+procedure DriveRunningByPin(Running: Boolean);
 var
   Mask: LongWord;
 begin
-  if not Available then
-    Exit;
-  if Rp1PwmIsAvailable then
-  begin
-    if Running then
-      SetRp1FanSpeed(100)
-    else
-      SetRp1FanSpeed(0);
-    Exit;
-  end;
   Mask := LongWord(1) shl FanPinInBank;
   { Low runs the fan (the line is inverted on the board). }
   if Running then
@@ -205,24 +215,75 @@ begin
     WriteWord(RegisteredInputOutput, BankTwoRegisteredInputOutput + AliasSet + RegisteredOutput, Mask);
   if not PinConfigured then
     ConfigurePin;
+  PinOnPwm := False;
+end;
+
+procedure DriveRunning(Running: Boolean);
+begin
+  if not Available then
+    Exit;
+  if Rp1PwmIsAvailable then
+  begin
+    if Running then
+      DriveSpeed(100)
+    else
+      DriveSpeed(0);
+    Exit;
+  end;
+  DriveRunningByPin(Running);
+end;
+
+function SetRp1FanSpeed(Percent: LongWord): LongWord;
+begin
+  if Percent > 100 then
+    Percent := 100;
+  AcquireMutex(FanLock);
+  LastPercent := Percent;
+  Result := DriveSpeed(Percent);
+  ReleaseMutex(FanLock);
+end;
+
+procedure SetRp1FanRunning(Running: Boolean);
+begin
+  AcquireMutex(FanLock);
+  if Running then
+    LastPercent := 100
+  else
+    LastPercent := 0;
+  DriveRunning(Running);
+  ReleaseMutex(FanLock);
+end;
+
+procedure UnmapBlocks;
+begin
+  if InputOutput <> nil then
+    UnmapDeviceMemory(InputOutput, InputOutputBytes);
+  if RegisteredInputOutput <> nil then
+    UnmapDeviceMemory(RegisteredInputOutput, RegisteredInputOutputBytes);
+  if Pads <> nil then
+    UnmapDeviceMemory(Pads, PadsBytes);
+  InputOutput := nil;
+  RegisteredInputOutput := nil;
+  Pads := nil;
 end;
 
 function ProbeGpio(Device: PPlatformDevice): Boolean;
-var
-  Length: QWord;
 begin
   Result := False;
   if Available then
     Exit;
-  InputOutput := PByte(MapPlatformMemory(Device, 0, Length));
-  if (InputOutput = nil) or (Length < BankTwoInputOutput + $1000) then
+  InputOutput := PByte(MapPlatformMemory(Device, 0, InputOutputBytes));
+  RegisteredInputOutput := PByte(MapPlatformMemory(Device, 1, RegisteredInputOutputBytes));
+  Pads := PByte(MapPlatformMemory(Device, 2, PadsBytes));
+  if (InputOutput = nil) or (InputOutputBytes < BankTwoInputOutput + $1000) or (RegisteredInputOutput = nil) or
+     (RegisteredInputOutputBytes < BankTwoRegisteredInputOutput + AliasClear + $10) or (Pads = nil) or
+     (PadsBytes < BankTwoPads + $100) then
+  begin
+    UnmapBlocks;
     Exit;
-  RegisteredInputOutput := PByte(MapPlatformMemory(Device, 1, Length));
-  if (RegisteredInputOutput = nil) or (Length < BankTwoRegisteredInputOutput + AliasClear + $10) then
-    Exit;
-  Pads := PByte(MapPlatformMemory(Device, 2, Length));
-  if (Pads = nil) or (Length < BankTwoPads + $100) then
-    Exit;
+  end;
+  PinConfigured := False;
+  PinOnPwm := False;
   Available := True;
   Result := True;
 end;
@@ -236,16 +297,41 @@ var
 
 function StartGpio(Node: PDeviceNode): TDeviceStartStatus;
 begin
+  AcquireMutex(FanLock);
   Result := StartWithPlatformProbe(Node, @ProbeGpio, 'its register ranges are missing or too short');
+  { Started again: the speed last asked for (at boot the board's power
+    sets it). }
+  if (Result = DeviceStartOk) and (Node^.StopCount > 0) then
+    DriveSpeed(LastPercent);
+  ReleaseMutex(FanLock);
+end;
+
+{ The fan at full speed, by the pin, and left so. }
+function StopGpio(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  AcquireMutex(FanLock);
+  if Available then
+    DriveRunningByPin(True);
+  Available := False;
+  ReleaseMutex(FanLock);
+  Result := True;
+end;
+
+procedure RemoveGpio(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+  AcquireMutex(FanLock);
+  UnmapBlocks;
+  ReleaseMutex(FanLock);
 end;
 
 procedure RegisterRp1FanDriver;
 begin
   FillCompatibleMatches(GpioMatches, GpioIds);
   RegisterDeviceTreeDriver(GpioDescription, 'rp1-fan', @GpioMatches[0], DeviceServicePlatform, @StartGpio);
-  { docs/architecture/stop-and-start.md }
-  GpioDescription.StopRefusal := 'the kernel''s cooling (Power.Cooling) runs the fan through it at any time, ' +
-    'from no node that could be stopped first; the fan would stay as last set';
+  GpioDescription.StopDevice := @StopGpio;
+  GpioDescription.RemoveDevice := @RemoveGpio;
+  InitializeMutex(FanLock);
 end;
 
 function InitializeRp1Fan: Boolean;
