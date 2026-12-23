@@ -361,6 +361,7 @@ begin
     Candidate.Order := Drivers[Index]^.Order;
     Candidate.Rank := Rank;
     Candidate.MatchScore := Score;
+    Candidate.Conditions := MatchConditionCount(Match^);
     Candidate.Match := Match;
     Candidate.Disabled := Drivers[Index]^.Disabled;
     if Candidate.Disabled then
@@ -707,7 +708,9 @@ begin
       { A device tree rule for a later compatible string ranks lower too. }
       if (Node^.Candidates[Index].Rank < Node^.Candidates[Winner].Rank) or
          ((Node^.Candidates[Index].Rank = Node^.Candidates[Winner].Rank) and
-          (Node^.Candidates[Index].MatchScore < Node^.Candidates[Winner].MatchScore)) then
+          ((Node^.Candidates[Index].Conditions < Node^.Candidates[Winner].Conditions) or
+           ((Node^.Candidates[Index].Conditions = Node^.Candidates[Winner].Conditions) and
+            (Node^.Candidates[Index].MatchScore < Node^.Candidates[Winner].MatchScore)))) then
         Node^.Candidates[Index].Outcome := DeviceCandidateLowerRank
       else
         Node^.Candidates[Index].Outcome := DeviceCandidateNotTried;

@@ -297,6 +297,9 @@ begin
   Entry^.Data := Pointer(PtrUInt(Index));
   CopyText(@Driver^.PropertyNames[Index][0], @Match.PropertyName[0], DriverPropertyLength);
   CopyText(@Driver^.PropertyValues[Index][0], @Match.PropertyValue[0], DriverPropertyLength);
+  { Checked by the probe (IndexedConditionHolds): one condition more. }
+  if Match.PropertyName[0] <> #0 then
+    Entry^.ExtraConditions := 1;
 end;
 
 function MatchIsWellFormed(const Match: TAbiDriverMatch): Boolean;
