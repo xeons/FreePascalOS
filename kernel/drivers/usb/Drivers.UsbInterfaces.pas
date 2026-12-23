@@ -101,6 +101,11 @@ type
   registered): Driver can stop. }
 procedure SetUsbInterfaceDriverStop(var Driver: TDriverDescription; Stop: TUsbInterfaceStop;
   Remove: TUsbInterfaceRemove);
+{ Node is an interface another interface's driver claimed along with
+  its own (a camera's streaming interface, taken by the video control
+  interface's driver or its relay): it has no driver choice of its
+  own, it goes and comes with its owner. }
+function UsbInterfaceNodeIsClaimed(Node: PDeviceNode): Boolean;
 { Called from a probe: what the driver's stop and removal are handed
   for this interface (its record). }
 procedure UsbSetInterfaceContext(Device: PUsbDevice; Context: Pointer);
@@ -175,6 +180,19 @@ begin
     if StopEntries[Index].Driver = Driver then
       Exit(Index);
   Result := -1;
+end;
+
+function UsbInterfaceNodeIsClaimed(Node: PDeviceNode): Boolean;
+var
+  Device: PUsbDevice;
+begin
+  Result := False;
+  if UsbInterfaceOfNode(Node) = nil then
+    Exit;
+  Device := UsbDeviceOfNode(Node);
+  if (Device = nil) or (Node^.BusIndex < 0) or (Node^.BusIndex >= Device^.Interfaces.InterfaceCount) then
+    Exit;
+  Result := Device^.InterfaceClaimedBy[Node^.BusIndex] <> 0;
 end;
 
 { Interface Index is claimed by interface Owner's driver. }
