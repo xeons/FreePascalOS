@@ -246,7 +246,7 @@ A node records:
   bus:
   - PCI: `pci:v8086d51E8sv1462sd1324`, `pci:v8086d51E8`, `pci:c0C8000`
   - ACPI: `acpi:MSNB0001`, `acpi:PNP0C50`
-  - USB: `usb:v8087p0026`, `usb:c E0 s01 p01`
+  - USB: `usb:v8087p0026`, `usb:icE0isc01ip01`, `usb:dcE0dsc01dp01`
   - device tree: `dt:brcm,bcm2712-pcie`
 - its **resources**: memory ranges, I/O ports, interrupts, GPIO lines,
   DMA ranges (PCI BARs, ACPI `_CRS`, device-tree `reg`);
@@ -882,7 +882,7 @@ device node it took it for, or against the module for global things:
   sources.
 
 These are the routines drivers already call (`ConnectPlatformInterrupt`,
-`RegisterPowerHandler`, `RegisterUsbClassDriver`, `RequestFirmware`,
+`RegisterPowerHandler`, `RegisterUsbInterfaceDriver`, `RequestFirmware`,
 ...). They gain an owner. After `RemoveDevice`, the device manager
 checks the ledger. Anything left is released by the kernel and logged as
 a leak (`driver nvme left 2 DMA buffers on 02:00.0: freed`). A module
@@ -1581,13 +1581,13 @@ for a description of the present.
 
 | Part | Today | In the design | Moves in phase |
 |---|---|---|---|
-| Finding devices | PCI: the bus makes nodes and the device manager matches and binds every PCI driver ([device-nodes.md](device-nodes.md)). USB, ACPI, I2C and the device tree: each driver scans and claims what it knows, called in order from `Io.Startup` | buses create nodes; the device manager matches and binds | 1 (PCI done) |
-| Order | PCI: kernel services, the parent and `_DEP` links as suppliers, then registration order (`Io.BuiltinDrivers`, so device names stay); waits name what they wait for. The other buses: the hand-written sequence in `Io.Startup`, around the PCI pass | dependency links from firmware; waits name their supplier | 1 (PCI done) |
+| Finding devices | PCI and USB: the bus makes nodes and the device manager matches and binds every PCI and USB driver ([device-nodes.md](device-nodes.md)). ACPI, I2C and the device tree (platform xHCI and SD hosts among them): each driver scans and claims what it knows, called in order from `Io.Startup` | buses create nodes; the device manager matches and binds | 1 (PCI and USB done) |
+| Order | PCI: kernel services, the parent and `_DEP` links as suppliers, then registration order (`Io.BuiltinDrivers`, so device names stay); waits name what they wait for. USB: started by the thread that set the device up, device then interfaces, as Linux probes them (`StartBusChildNow`). The other buses: the hand-written sequence in `Io.Startup`, around the PCI pass | dependency links from firmware; waits name their supplier | 1 (PCI and USB done) |
 | The I/O manager's objects (`TDriverObject`, `TDeviceObject`, `TDeviceFile`, `TIoRequest`, filters by `AttachDevice`) | exist and work; a device object is created by its driver with no link to the hardware it stands for | stay as the request path. A device object gains its node; the node's driver stack *is* the device stack; class devices are registered against the node | 1 |
-| USB class binding | `RegisterUsbClassDriver`: a probe per class driver, offered every interface in registration order | interface nodes and the ordinary matcher, with ranks | 1 |
+| USB class binding | device and interface nodes; interface drivers match by Linux's `usb_device_id` rules (`RegisterUsbInterfaceDriver`), their probe is their start; a function of several interfaces is one driver claiming the others (`UsbClaimInterface`, the claimed nodes bound to it) | interface association nodes | 1 (done but for association nodes) |
 | HID | separate USB, I2C and Bluetooth paths sharing parser units | a HID bus with transports below and HID drivers above | 1, with the input classes |
 | Resources | drivers call `ConnectPlatformInterrupt`, `AllocateDmaBuffer`, `RequestFirmware`, `RegisterPowerHandler` with no owner recorded | the same routines take the node; the ledger records and reclaims | 2 |
-| Removal | correct for USB unplug in the drivers that handle it; most PCI and platform drivers have no stop path at all | `StopDevice` and `RemoveDevice` for every driver | 3 |
+| Removal | correct for USB unplug in the drivers that handle it (their removal handlers, then the nodes removed; USB audio has none); most PCI and platform drivers have no stop path at all; removed nodes are kept, never reclaimed | `StopDevice` and `RemoveDevice` for every driver | 3 |
 | Request queues | `TRequestQueue` is a list; cancellation by `CancelRequest`; bounded requests (`Io.BoundedRequests`) give up on a driver that never completes | queues with dispatch modes, power and fencing; the bounded-request deadline becomes the class's request watchdog and feeds recovery instead of only abandoning the request | 3 and 9 |
 | Interrupts | drivers connect handlers and queue deferred calls themselves; the rules are checked by `scripts/check-interrupt-handlers.py`; storms by `Io.LineInterruptStorms` | interrupt sources with an interrupt routine and a deferred routine, connected and counted by the framework | 2 |
 | DMA | `Io.Dma` with attributes each driver passes; physical addresses translated by windows, or device addresses of the function's IOMMU domain (`MapDmaPhysical`, `MapDmaVirtual`, `MapDmaPageRun`) | attributes on the node; direct, bounce, translated and blocked modes behind one interface | 2 for ownership |
@@ -1614,7 +1614,7 @@ hot-plug path).
 |---|---|---|
 | 1, the core | done: nodes, driver descriptions, matching and ranking, `driver.disable=`, kernel services and supplier links as the start order, the waiting state with its reason, the `[devices]` list, `/dev/devices` with events (M2's kernel side) | branch `driver-framework`; [device-nodes.md](device-nodes.md) |
 | 1, PCI | done: every PCI driver registers a description (storage, network, wireless, sound, xHCI, USB4, LPSS I2C, SDHCI, graphics, RP1, the 6300ESB watchdog, the IOMMU self test, bridges); PCI hot plug binds through the device manager | branch `driver-framework` |
-| 1, USB | not started: class drivers still probe interfaces in registration order | |
+| 1, USB | done: device and interface nodes (the hub tree below the xHCI function), every USB driver a description with Linux's `usb_device_id` rules (the generic `usb`, hub, usb-storage, gamepad, qmk-backlight, hid, audio, bluetooth, video), removal on unplug, `driver.disable=`, hardware data kind 16 from the nodes. Platform xHCI controllers still start from `Io.Startup` (the DT and ACPI steps) | branch `driver-framework`; [device-nodes.md](device-nodes.md), "USB" |
 | 1, ACPI and I2C | not started (ACPI companions of PCI nodes and their `_DEP` exist) | |
 | 1, device tree | not started | |
 | 7a, DMA remapping | done | [iommu.md](iommu.md) |
@@ -1638,6 +1638,33 @@ What phase 1's PCI step found about this design:
   the boot has to be taken over (or left to the firmware) before the
   display framework starts the rest, so display drivers have a console
   step of their own.
+
+What phase 1's USB step found:
+
+- **A bus driver's children start inside its start.** Linux probes a
+  device as it is added, so a hub's devices and a device's interfaces
+  are bound while the controller's or hub's own probe runs, and USB's
+  enumeration, hub port handling and unplug all run under the
+  controller's port lock in one thread. The parent-is-a-supplier rule
+  had to admit a parent that is starting, for children its own bus
+  driver makes (`StartBusChildNow`), and the bus holds binding while it
+  makes and starts them (`AcquireDeviceBinding`), so no other thread's
+  `BindDevices` starts them without the bus's locks.
+- **Device drivers and interface drivers are kinds of driver, not of
+  rule.** A device class rule applies to a device and to each of its
+  interfaces (a hub's `usb:dc09`), so which nodes a USB driver binds is
+  a property of the driver (`DriverFlagUsbDevice`), as in Linux.
+- **Within a table, the order is the driver's.** USB tables put their
+  special cases first and Linux takes the first entry that applies;
+  ranking entries by specificity (as PCI tables are) would change which
+  entry's data a driver gets. Ranks order drivers, not entries.
+- **The design's identifier form `usb:c E0 s01 p01` is Linux's
+  modalias instead** (`usb:dcE0dsc01dp01`, `usb:icE0isc01ip01`), and a
+  device's release (bcdDevice) is an identifier and a rule field.
+- **Removed nodes accumulate.** Nodes are never freed, so every USB
+  arrival adds nodes for good (the list now has room for 4096).
+  Reclaiming removed nodes needs every walker of the node list under
+  the tree lock first; phase 3, with stop and remove.
 
 ## Migration plan
 

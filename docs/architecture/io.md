@@ -98,10 +98,16 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    into its interfaces (`Drivers.UsbDescriptors`: one entry per
    interface number with setting 0's class, subclass, protocol and
    endpoints, its HID report descriptor length, how many alternate
-   settings it has and where its descriptors are), and each interface
-   is offered to the class drivers (`RegisterUsbClassDriver(Name,
-   Probe)`, in registration order: storage, HID, audio) until one takes
-   it. A composite device thus gets a driver per interface: a wireless
+   settings it has and where its descriptors are), the device and each
+   interface get a device node (`Drivers.UsbBus`,
+   [device-nodes.md](device-nodes.md) "USB"), and the device manager
+   matches them against the drivers' tables (Linux's `usb_device_id`
+   rules, `Io.UsbMatching`): the generic driver `usb` binds the device,
+   interface drivers (`RegisterUsbInterfaceDriver(Driver, Name, Matches,
+   Probe)`: hub, usb-storage, gamepad, qmk-backlight, hid, audio,
+   bluetooth, video) its interfaces, best rank first and registration
+   order among equals, a driver's probe declining passing the interface
+   on. A composite device thus gets a driver per interface: a wireless
    keyboard and mouse receiver's boot keyboard and mouse interfaces are
    two HID interfaces. A driver may claim more interfaces of the
    function it drives from its probe (`UsbClaimInterface`: the audio
@@ -132,8 +138,9 @@ Started from phase 1 by `Io.Startup`, in dependency order:
    event, which wakes the `UsbPorts` thread (`RunUsbPortWatcher`; it also
    looks at every port once a second, for polled controllers). A port
    that lost its connection has its device taken away: marked gone (its
-   transfers fail, the one being waited for at once), its slot disabled
-   and its class drivers told. A port that gained
+   transfers fail, the one being waited for at once), its slot disabled,
+   its class drivers told and its nodes removed (its interfaces' first).
+   A port that gained
    one is enumerated as at startup once the connection has settled
    (100 ms). The record of a device taken away is kept, since its class
    drivers may still hold it. Transfers

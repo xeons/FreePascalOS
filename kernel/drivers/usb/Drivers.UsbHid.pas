@@ -71,13 +71,15 @@ uses
   Drivers.Xhci,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.HidReports,
   Drivers.HidControlReports,
   Drivers.UsbControlKeys,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
   Drivers.UsbPointer,
-  Drivers.QmkKeyboardBacklight,
   Debug.Output;
 
 const
@@ -409,9 +411,6 @@ begin
   if (UsbInterface^.InterfaceClass <> UsbClassHid) or
      not FindUsbEndpoint(UsbInterface^, UsbTransferInterrupt, True, Endpoint) then
     Exit;
-  { A Framework keyboard module's raw HID interface: its backlight. }
-  if ProbeQmkRawHid(Usb, UsbInterface) then
-    Exit(True);
   Parsed := ReadReportDescriptor(Usb, UsbInterface, Description, Controls);
   Mode := ChooseHidMode(UsbInterface^.Subclass, UsbInterface^.Protocol, Parsed, Description);
   { Only control keys (a media key interface): its reports. }
@@ -450,9 +449,16 @@ begin
     WriteNotTaken(Usb, UsbInterface^.Number, 'its interrupt IN endpoint could not be started');
 end;
 
+var
+  HidMatches: array[0..1] of TDeviceMatch;
+  HidDriver: TDriverDescription;
+
+{ usbhid's hid_usb_ids: every HID interface. }
 procedure RegisterUsbHidDriver;
 begin
-  RegisterUsbClassDriver('hid', @ProbeUsbHid);
+  HidMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
+  HidMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);
 end;
 
 end.
