@@ -300,7 +300,7 @@ def command_install_to_image(session, arguments):
                       "non-commercial software is never put on a system image")
                 return 1
     os.makedirs(arguments.root, exist_ok=True)
-    if names:
+    if names and not arguments.packaged:
         status = run_phase(session, "package", names, with_run_dependencies=True,
                            strict=arguments.strict, keep_going=False)
         if status:
@@ -315,7 +315,7 @@ def command_install_to_image(session, arguments):
             print(f"SKIP {entry.name}: goes with {entry.companion}, which is not going on the image")
             continue
         accompanying.append(entry.name)
-    if accompanying:
+    if accompanying and not arguments.packaged:
         status = run_phase(session, "package", accompanying, with_run_dependencies=True,
                            strict=arguments.strict, keep_going=False)
         if status:
@@ -393,6 +393,9 @@ def make_parser():
     sub.add_argument("--list", help="a list file (ports/image.list)")
     sub.add_argument("--strict", action="store_true",
                      help="a port that cannot be built fails (status 2) instead of being left out (releases)")
+    sub.add_argument("--packaged", action="store_true",
+                     help="install the package files there are and build none (an image "
+                          "flavour's ports, packaged first; their dependencies are the image's)")
     sub.add_argument("ports", nargs="*")
     sub.set_defaults(handler=command_install_to_image)
 

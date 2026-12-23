@@ -1,0 +1,17 @@
+# The "minecraft" flavour of the system disk and the installer image
+# (make installer-image IMAGE_FLAVOR=minecraft; docs/architecture/
+# installer-image.md): these ports besides ports/image.list's, the same
+# format. Everything Minecraft Java Edition needs that the default
+# image leaves out; the launcher (mclauncher), GLFW, OpenAL Soft, Mesa
+# and LWJGL 3.4.1's and 3.4.3's natives (lwjgldemos) are on the default
+# image already.
+
+# Java 25 (/usr/local/lib/jvm/openjdk-25; java, java25): Minecraft 1.17
+# and later.
+openjdk on x86_64
+# Java 8 (/usr/local/lib/jvm/openjdk-8; java8, javac8): 1.16.5 and older.
+openjdk8 on x86_64
+# LWJGL 2.9.4 with its FreePascalOS platform: 1.12.2 and older.
+lwjgl2 on x86_64
+# LWJGL 3.2.2's natives: 1.14 to 1.18.
+lwjgl322 on x86_64

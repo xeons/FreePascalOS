@@ -378,6 +378,20 @@ check('first boot: the user is there, an administrator', b'wheel' in machine.out
 check('first boot: the computer name', b'\nlivebox' in machine.output_of('hostname', 'HOST'))
 check('first boot: the time zone', b'Europe/Berlin' in machine.output_of('timezone', 'ZONE'))
 check('first boot: the keyboard layouts', b'layout de, layouts de,us' in machine.output_of('keyboard', 'KEYS'))
+# The minecraft flavour (IMAGE_FLAVOR=minecraft) carries Java 25 and 8:
+# both run on the live system, and the launcher finds both.
+if b'JAVA8-HERE' in machine.output_of('test -x /usr/local/lib/jvm/openjdk-8/bin/java && h=HERE; echo JAVA8-$h', 'JDK8'):
+    check('minecraft flavour: java -version is Java 25',
+          re.search(rb'version "25', machine.output_of('java -version 2>&1', 'JAVA', seconds=90)) is not None)
+    check('minecraft flavour: java8 -version is Java 8',
+          b'version "1.8.0_' in machine.output_of('java8 -version 2>&1', 'JAVA8', seconds=90))
+    runtimes = machine.output_of('mclauncher --runtimes', 'RUNTIMES', seconds=30)
+    check('minecraft flavour: the launcher finds Java 8 and Java 25',
+          re.search(rb'runtime Java 8 1\.8\.0_\d+ /usr/local/lib/jvm/openjdk-8', runtimes) is not None and
+          re.search(rb'runtime Java 25 25\.\S+ /usr/local/lib/jvm/openjdk-25', runtimes) is not None)
+    check('minecraft flavour: LWJGL 2 and 3.2 are there', b'LWJGL-BOTH' in machine.output_of(
+        'test -f /usr/local/lib/lwjgl/2.9.4/lwjgl.jar && test -f /usr/local/lib/lwjgl/3.2.2/liblwjgl.so && '
+        'b=BOTH; echo LWJGL-$b', 'LWJGL'))
 machine.finish()
 
 # --- Installing from the image ----------------------------------------------------
@@ -395,7 +409,8 @@ subprocess.run(['mdel', '-i', esp_in_install_stick, '::/FreePascalOS/menu.txt'],
 target = os.path.join(work, 'target.img')
 with open(target, 'wb') as disk:
     disk.write(MARKER.encode())
-os.truncate(target, 3 * 1024 * 1024 * 1024)
+# 3 GiB, or room for a larger image's system (a flavour's) and more.
+os.truncate(target, max(3 * 1024 * 1024 * 1024, 2 * os.path.getsize(installer_image)))
 
 machine = Machine('install', install_stick, disk=target)
 check('install: the live system boots with the empty disk', machine.wait_for(

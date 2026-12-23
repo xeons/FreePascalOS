@@ -66,7 +66,12 @@ output_image="$4"
 
 script_directory=$(dirname "$0")
 source_directory=$(cd "$script_directory/.." && pwd)
-work_directory="$(dirname "$output_image")/installer"
+# Its own work folder (installer, installer-minecraft, ...), so a
+# flavour's image and the default one are made apart.
+work_directory="$(dirname "$output_image")/$(basename "$output_image" .img)"
+# The ports the live system carries (a flavour's own, ports/ports.mk).
+ports_image_root="${PORTS_IMAGE_ROOT:-$ports_directory/image-root}"
+export PORTS_IMAGE_ROOT="$ports_image_root"
 live_root="$work_directory/live-root"
 boot_files="$work_directory/boot"
 live_volume_image="$work_directory/live-volume.img"
@@ -119,8 +124,8 @@ cp "$etc/services/console.service" "$originals/etc/services/"
 
 # The package cache: the packages the system disk carries installed.
 cache="$live_root/var/cache/installer/packages"
-if [[ -d "$ports_directory/image-root/var/db/pkg" ]]; then
-    for installed in "$ports_directory"/image-root/var/db/pkg/*/; do
+if [[ -d "$ports_image_root/var/db/pkg" ]]; then
+    for installed in "$ports_image_root"/var/db/pkg/*/; do
         name=$(basename "$installed")
         found=no
         for package in "$ports_directory"/packages/"$name"-[0-9]*.pkg.tar.zst; do
@@ -153,10 +158,10 @@ cp -r "$esp_directory"/. "$live_root/var/cache/installer/esp/"
     echo "set_inode_field /var/cache/installer/system/etc/shadow mode 0100600"
 } > "$debugfs_script"
 
-SYSTEM_VOLUME_LABEL=FPOSLIVE STAGING_NAME=live-staging EXTRA_ROOT_DIRECTORY="$live_root" \
+SYSTEM_VOLUME_LABEL=FPOSLIVE STAGING_NAME="live-staging$(basename "$output_image" .img | sed 's/^installer//')" EXTRA_ROOT_DIRECTORY="$live_root" \
     EXTRA_DEBUGFS_SCRIPT="$debugfs_script" \
     "$source_directory/scripts/make-system-disk.sh" "$user_build_directory" "$live_volume_image"
-rm -rf "${user_build_directory:?}/live-staging"
+rm -rf "${user_build_directory:?}/live-staging$(basename "$output_image" .img | sed 's/^installer//')"
 
 # The boot options and menu.
 cat > "$boot_files/options.txt" <<'EOF'

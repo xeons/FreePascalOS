@@ -381,7 +381,8 @@ later releases the oldest JDK of that release or newer (Java 25 runs the
 games made for 16, 17 and 21). Without one it says which package is
 missing (openjdk8 or openjdk). The choice and its reason, and the LWJGL
 natives used, are printed (`java ...`, `lwjgl ...`) and written to
-`launcher.log` before the command.
+`launcher.log` before the command. `mclauncher --runtimes` prints the JDKs it finds
+(`runtime Java N VERSION HOME`) and ends.
 
 **LWJGL 2** (Minecraft 1.12.2 and older). LWJGL 2 is not only natives:
 its Java side has a platform of its own (Display, Keyboard, Mouse). The

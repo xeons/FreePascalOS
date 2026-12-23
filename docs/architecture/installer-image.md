@@ -57,6 +57,41 @@ built from the same files): `SYSTEM_VOLUME_LABEL`, `STAGING_NAME`,
 `EXTRA_DEBUGFS_SCRIPT` (owners and modes of what it brought).
 `make-usb-image.sh` takes `USB_SYSTEM_PARTITION_NAME`.
 
+### Flavours
+
+`IMAGE_FLAVOR=NAME` on make's command line (today `minecraft`) makes a
+system disk and an installer image that carry `ports/image-NAME.list`'s
+ports besides `ports/image.list`'s, without touching the default ones:
+
+    make installer-image IMAGE_FLAVOR=minecraft    build/amd64/installer-minecraft.img
+    make system-disk IMAGE_FLAVOR=minecraft        build/amd64/system-disk-minecraft.img
+
+The flavour's ports are packaged first (`ports.py package`: built when
+there is no current package); then `build/ARCH/ports/image-root` is
+copied to `image-root-NAME` and they are installed into it
+(`install-to-image --packaged`: the package files there are, no
+dependency rebuilt, since what they run on is the default image's), with
+their stamp `image-root-NAME.done`. The default `image-root`, its stamp,
+`system-disk.img` and `installer.img` are left as they are, and so are
+`make system-disk`, `make installer-image` and the tests without the
+variable; `make test` builds no flavour. The installer image's work
+folder and live staging are named after the image (`installer-minecraft`,
+`live-staging-minecraft`), and its package cache takes the flavour's
+installed packages, so a system installed from it can put them back
+with `pkg`; the installed system itself is a copy of the live one, the
+flavour's ports included. The installer's space check counts the live
+system's files (`Installation.Runner`), so the larger system needs no
+other change; `scripts/test-installer-image.py` gives its empty target
+disk twice the image's size when that is more than 3 GiB.
+
+`minecraft` (`ports/image-minecraft.list`) adds Java 25 (openjdk) and
+Java 8 (openjdk8), LWJGL 2 (lwjgl2) and LWJGL 3.2's natives (lwjgl322):
+with the default image's launcher, GLFW, OpenAL Soft, Mesa and LWJGL
+3.4's natives, all Minecraft needs (docs/architecture/java-games.md).
+The installer image test checks, on such an image's live system, that
+`java -version` is 25, `java8 -version` is 8, `mclauncher --runtimes`
+finds both, and LWJGL 2's and 3.2's files are there.
+
 ### ISO
 
 A hybrid ISO (one file that boots from a DVD and, written raw, from a

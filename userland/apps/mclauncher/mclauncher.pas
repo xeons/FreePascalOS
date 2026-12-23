@@ -20,8 +20,10 @@
   Edition
 
   mclauncher
+  mclauncher --runtimes
 
-  A window (McLauncher.MainWindow) to sign in, choose a version and play.
+  --runtimes prints the JDKs the launcher finds (McLauncher.Runtimes),
+  "runtime Java N VERSION HOME" a line, and ends. Otherwise a window (McLauncher.MainWindow) to sign in, choose a version and play.
   Signing in uses Microsoft's device code sign-in: the launcher shows a
   code, the player enters it at microsoft.com/link in a browser and
   signs in there, never in the launcher; Xbox Live and Minecraft's
@@ -64,12 +66,34 @@ program MinecraftLauncher;
 {$H+}
 
 uses
+  SysUtils,
   Windowing.Windows,
+  McLauncher.Output,
+  McLauncher.Runtimes,
   McLauncher.MainWindow;
+
+procedure SayRuntimes;
+var
+  Runtime: TJavaRuntime;
+  Count: Integer;
+begin
+  Count := 0;
+  for Runtime in FindRuntimes(SystemJvmRoot) do
+  begin
+    Say(Format('runtime Java %d %s %s', [Runtime.Major, Runtime.Version, Runtime.Home]));
+    Inc(Count);
+  end;
+  Say(Format('runtimes %d in %s', [Count, SystemJvmRoot]));
+end;
 
 var
   Window: TLauncherWindow;
 begin
+  if (ParamCount = 1) and (ParamStr(1) = '--runtimes') then
+  begin
+    SayRuntimes;
+    Exit;
+  end;
   Window := TLauncherWindow.Create;
   Window.Show;
   RunMessageLoop;

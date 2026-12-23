@@ -1456,6 +1456,7 @@ The USB image, boot options and logs for real machines
 ### [Installer image](architecture/installer-image.md)
 
 - [The image](architecture/installer-image.md#the-image)
+  - [Flavours](architecture/installer-image.md#flavours)
   - [ISO](architecture/installer-image.md#iso)
   - [Raspberry Pi](architecture/installer-image.md#raspberry-pi)
 - [Live mode in the kernel](architecture/installer-image.md#live-mode-in-the-kernel)
