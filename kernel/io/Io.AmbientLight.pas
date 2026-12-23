@@ -37,6 +37,9 @@ const
 
 { False (logged) if a sensor is already there. }
 function RegisterAmbientLightSensor(Name: PChar): Boolean;
+{ The sensor registered as Name goes (its driver stops): no reading
+  until one registers again. }
+procedure UnregisterAmbientLightSensor(Name: PChar);
 procedure ReportAmbientLight(MilliLux: LongWord);
 function AmbientLightIsPresent: Boolean;
 { The last reading and its age in milliseconds; False if there is no
@@ -77,6 +80,18 @@ begin
   CopyText(@SensorName[0], Name, AmbientLightNameLength);
   Present := True;
   Result := True;
+end;
+
+procedure UnregisterAmbientLightSensor(Name: PChar);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if not Present or not TextIsEqual(@SensorName[0], Name) then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Lock);
+  Present := False;
+  HasReading := False;
+  ReleaseSpinLock(Lock, PreviousLevel);
 end;
 
 procedure ReportAmbientLight(MilliLux: LongWord);

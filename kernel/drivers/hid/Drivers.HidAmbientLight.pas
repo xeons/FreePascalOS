@@ -65,6 +65,8 @@ function SetHidLightSensorPower(Hid: PI2cHidDevice; Light: PHidLightSensor; Turn
 { Whether an input (its id first) is the sensor's. }
 function IsHidLightReport(Light: PHidLightSensor; Payload: PByte; Length: LongWord): Boolean;
 procedure HandleHidLightReport(Light: PHidLightSensor; Payload: PByte; Length: LongWord);
+{ Its driver stops: unregistered, freed. }
+procedure FreeHidLightSensor(Light: PHidLightSensor);
 
 implementation
 
@@ -244,6 +246,14 @@ begin
   DebugWriteDecimal(MilliLux div 1000);
   DebugWriteLine(' lux');
   DebugEndMessage;
+end;
+
+procedure FreeHidLightSensor(Light: PHidLightSensor);
+begin
+  if Light = nil then
+    Exit;
+  UnregisterAmbientLightSensor(Light^.Path);
+  FreeKernelMemory(Light);
 end;
 
 end.

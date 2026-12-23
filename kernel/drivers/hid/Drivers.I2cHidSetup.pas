@@ -67,6 +67,13 @@ function DispatchHidInput(Hid: PI2cHidDevice; var Consumers: THidConsumers): Boo
   on). On the device's thread. }
 procedure PutHidDeviceToSleep(Hid: PI2cHidDevice; var Consumers: THidConsumers);
 procedure WakeHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+{ Every finger lifted and every button let go (the input class hold of
+  a stop). On the device's thread. }
+procedure ReleaseHidInputs(var Consumers: THidConsumers);
+{ Its driver stops (Linux's i2c_hid_core_remove): its inputs let go of,
+  the touchpad parked, the pointer and light sensor given back, the
+  device put to sleep. On the device's thread. }
+procedure ShutDownHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
 
 implementation
 
@@ -501,6 +508,36 @@ begin
     SetTouchpadMode(Hid, Consumers.Touchpad^.Assembler.Layout);
   if Consumers.Light <> nil then
     SetHidLightSensorPower(Hid, Consumers.Light, True);
+end;
+
+procedure ReleaseHidInputs(var Consumers: THidConsumers);
+begin
+  if Consumers.Touchpad <> nil then
+    ReleaseTouchpadContacts(Consumers.Touchpad);
+  if Consumers.Pointer <> nil then
+    ResetUsbPointer(Consumers.Pointer);
+end;
+
+procedure ShutDownHidDevice(Hid: PI2cHidDevice; var Consumers: THidConsumers);
+begin
+  if Consumers.Light <> nil then
+  begin
+    SetHidLightSensorPower(Hid, Consumers.Light, False);
+    FreeHidLightSensor(Consumers.Light);
+    Consumers.Light := nil;
+  end;
+  if Consumers.Touchpad <> nil then
+  begin
+    ParkTouchpad(Consumers.Touchpad);
+    Consumers.Touchpad := nil;
+  end;
+  if Consumers.Pointer <> nil then
+  begin
+    StopUsbPointer(Consumers.Pointer);
+    Consumers.Pointer := nil;
+  end;
+  if not SetHidPower(Hid, HidI2cPowerSleep) then
+    SayFailure(Hid, 'power to sleep as its driver stops');
 end;
 
 end.

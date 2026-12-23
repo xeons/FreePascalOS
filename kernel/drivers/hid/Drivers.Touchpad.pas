@@ -23,6 +23,12 @@
   over I2C now; a USB one would hand its reports here the same way).
   What the fingers mean - pointer motion, clicks, scrolling, gestures -
   is the display server's to decide, by the user's settings.
+
+  A touchpad is the kernel's (docs/architecture/stop-and-start.md): its
+  driver stopping parks it (ParkTouchpad: every finger lifted, so the
+  display server's gesture in progress ends), and the driver started
+  again for the same device takes it back with its input source number;
+  its frames start from a reset assembler (no finger, no gesture state).
 }
 unit Drivers.Touchpad;
 
@@ -43,6 +49,9 @@ type
     { Touchpad* flags for the frame events. }
     Kind: LongWord;
     FramesSent: QWord;
+    { The device it is (its path), and whether no driver has it now. }
+    Name: array[0..63] of Char;
+    Parked: Boolean;
   end;
 
 { A touchpad with this layout and pad type (PadType*, PadTypeUnknown);
@@ -55,12 +64,18 @@ procedure HandleTouchpadReport(Touchpad: PTouchpad; Report: PByte; Length: LongW
 { Every finger counts as lifted (the device was reset or the system
   woke). }
 procedure ReleaseTouchpadContacts(Touchpad: PTouchpad);
+{ Its driver stops: every finger lifted, the touchpad kept for the next
+  driver of the same device (CreateTouchpad with the same Name). }
+procedure ParkTouchpad(Touchpad: PTouchpad);
 
 implementation
 
 uses
   Runtime.Memory,
+  Runtime.Text,
+  Runtime.Atomic,
   Abi.SystemCalls,
+  Kernel.LedgerOwners,
   Memory.KernelHeap,
   Io.InputEvents,
   Debug.Output;
@@ -184,14 +199,61 @@ begin
   DebugEndMessage;
 end;
 
+const
+  MaximumTouchpads = 4;
+
+var
+  { Slots taken with a compare and exchange: two devices' threads may
+    make theirs at once. }
+  Touchpads: array[0..MaximumTouchpads - 1] of PtrUInt;
+
+procedure ParkTouchpad(Touchpad: PTouchpad);
+begin
+  if Touchpad = nil then
+    Exit;
+  ReleaseTouchpadContacts(Touchpad);
+  Touchpad^.Parked := True;
+end;
+
+{ A parked touchpad of the device Name, else a new one (the kernel's). }
+function TakeTouchpadRecord(Name: PChar; out Fresh: Boolean): PTouchpad;
+var
+  Index: Integer;
+  PreviousOwner: TLedgerOwner;
+begin
+  Fresh := False;
+  for Index := 0 to High(Touchpads) do
+  begin
+    Result := PTouchpad(Touchpads[Index]);
+    if (Result <> nil) and Result^.Parked and TextIsEqual(@Result^.Name[0], Name) then
+    begin
+      Result^.Parked := False;
+      Exit;
+    end;
+  end;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+  Result := PTouchpad(AllocateZeroedKernelMemory(SizeOf(TTouchpad)));
+  LeaveLedgerOwner(PreviousOwner);
+  if Result = nil then
+    Exit;
+  Fresh := True;
+  CopyText(@Result^.Name[0], Name, SizeOf(Result^.Name));
+  for Index := 0 to High(Touchpads) do
+    if AtomicCompareExchange(Touchpads[Index], PtrUInt(Result), 0) = 0 then
+      Break;
+end;
+
 function CreateTouchpad(constref Layout: TTouchpadLayout; PadType: LongInt; ContactCountMaximum: LongInt;
   Name: PChar): PTouchpad;
+var
+  Fresh: Boolean;
 begin
-  Result := PTouchpad(AllocateZeroedKernelMemory(SizeOf(TTouchpad)));
+  Result := TakeTouchpadRecord(Name, Fresh);
   if Result = nil then
     Exit;
   InitializeTouchpadAssembler(Result^.Assembler, Layout);
-  Result^.Source := NewInputSource;
+  if Fresh then
+    Result^.Source := NewInputSource;
   Result^.Kind := KindOf(Layout, PadType);
   ReportTouchpad(Result, Layout, ContactCountMaximum, Name);
 end;

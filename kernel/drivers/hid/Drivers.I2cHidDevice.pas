@@ -74,6 +74,16 @@ type
     Sleeping: Boolean;
     PowerDone: TEvent;
     Woken: TEvent;
+    { Its driver stops (docs/architecture/stop-and-start.md): Stopping
+      set and Attended signaled, the thread lets go of the device (its
+      inputs released, the device asleep, its line disconnected) and
+      signals Ended as its last act. ReleaseWanted: the input class hold
+      asks for the keys and buttons to be let go of. }
+    Stopping: Boolean;
+    ReleaseWanted: Boolean;
+    Ended: TEvent;
+    { Its device node (a PDeviceNode). }
+    Node: Pointer;
   end;
 
 { Reads the HID descriptor at DescriptorRegister (tries a few times: the
@@ -99,6 +109,9 @@ procedure InitializeHidAttention(Hid: PI2cHidDevice);
 { Connects the attention line: the GpioInt, else an edge interrupt, else
   none (polled); logged. }
 procedure ConnectHidAttention(Hid: PI2cHidDevice);
+{ Gives the attention line back (the GPIO line or the interrupt), the
+  deferred call cancelled after it. }
+procedure DisconnectHidAttention(Hid: PI2cHidDevice);
 { The device holds its line asserted (always True without a GPIO line:
   then the device is just read). }
 function HidAttentionAsserted(Hid: PI2cHidDevice): Boolean;
@@ -321,6 +334,16 @@ begin
   DebugEndMessage;
 end;
 
+procedure DisconnectHidAttention(Hid: PI2cHidDevice);
+begin
+  case Hid^.Attention of
+    AttentionGpio: DisconnectGpioInterrupt(Hid^.Line);
+    AttentionInterrupt: DisconnectPlatformInterrupt(Hid^.Device, 0, @HandleInterruptAttention, Hid);
+  end;
+  Hid^.Attention := AttentionPolled;
+  CancelDeferredCall(Hid^.WakeCall);
+end;
+
 { Whether the device says it has an input waiting. }
 function HidAttentionAsserted(Hid: PI2cHidDevice): Boolean;
 begin
@@ -342,6 +365,7 @@ begin
   InitializeEvent(Hid^.Attended, EventKindNotification, False);
   InitializeEvent(Hid^.PowerDone, EventKindSynchronization, False);
   InitializeEvent(Hid^.Woken, EventKindSynchronization, False);
+  InitializeEvent(Hid^.Ended, EventKindNotification, False);
   InitializeDeferredCall(Hid^.WakeCall, @WakeHidThread, Hid);
 end;
 
