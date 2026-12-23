@@ -459,6 +459,11 @@ phase 3 converts drivers one by one)", or its own reason:
 - **Pools keyed by arrival need an owner.** The USB keyboard pool gave
   a restarted interface whichever gone keyboard came first; it now
   prefers the one its node had, so `usbkeyboardN` keeps its name.
+- **A class may call a driver back before its registration returns.**
+  A stream waiting through a USB audio restart had the mixer start the
+  new output inside `RegisterAudioOutput`, before the driver had the
+  output its packets point into (a page fault in checking mode's
+  timing); the start is now left for the probe under a lock.
 - **Relay-bound interfaces stop as they are unplugged.** Rematching
   after the driver index used to set a whole device up again to move
   an interface to another driver or mode; it now rebinds or restarts
