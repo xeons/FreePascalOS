@@ -72,7 +72,12 @@ const
 type
   TIsochronousPacket = record
     PieceCount: Integer;
+    { Each piece's physical address (for the cache maintenance of OUT
+      pieces) and the address the controller is given (from the
+      buffer's DeviceAddress: a device address of its own where the
+      IOMMU translates). }
     Physical: array[0..MaximumPacketPieces - 1] of QWord;
+    DeviceAddress: array[0..MaximumPacketPieces - 1] of QWord;
     Length: array[0..MaximumPacketPieces - 1] of LongWord;
     Tag: QWord;
   end;
@@ -159,15 +164,12 @@ begin
 end;
 
 { The bus address of a piece: an OUT piece's bytes written out of the
-  caches first, an IN piece's (shared memory) left as they are (the
-  physical address itself if the controller cannot be told it, which a
-  controller reaching all of memory never refuses). }
-function PreparePiece(var Stream: TIsochronousStream; Physical: QWord; Length: LongWord): QWord;
+  caches first, an IN piece's (shared memory) left as they are. }
+function PreparePiece(var Stream: TIsochronousStream; Physical, DeviceAddress: QWord; Length: LongWord): QWord;
 begin
-  if not Stream.Shape.IsInput then
+  if not Stream.Shape.IsInput and (Physical <> 0) then
     PrepareDmaToDevice(Stream.Dma^, PhysicalToVirtual(Physical), Length);
-  if not TranslateDmaAddress(Stream.Dma^, Physical, Length, Result) then
-    Result := Physical;
+  Result := DeviceAddress;
 end;
 
 { Puts Packet on the ring as one transfer descriptor; returns the TRB
@@ -205,7 +207,7 @@ begin
     end;
     { TD Size 0: no packets follow this TRB's in the descriptor beyond
       what its own length says (the last TRB's is always 0). }
-    Result := EnqueueTrb(Stream.Ring^, PreparePiece(Stream, Packet.Physical[Piece], Packet.Length[Piece]),
+    Result := EnqueueTrb(Stream.Ring^, PreparePiece(Stream, Packet.Physical[Piece], Packet.DeviceAddress[Piece], Packet.Length[Piece]),
       Packet.Length[Piece], Control);
   end;
   Inc(Stream.Queued);

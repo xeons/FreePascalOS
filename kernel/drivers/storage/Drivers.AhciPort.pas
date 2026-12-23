@@ -174,7 +174,13 @@ type
     UsesBounce: Boolean;
     Queued: Boolean;
     Deadline: QWord;
+    { The piece's pages mapped for the controller where the IOMMU
+      translates (MapDmaVirtual): unmapped when the piece is done. }
+    MappedAddress: QWord;
+    MappedBytes: QWord;
   end;
+
+  PAhciSlotState = ^TAhciSlot;
 
   PAhciPort = ^TAhciPort;
   TAhciPort = record

@@ -47,6 +47,10 @@ type
     Height: LongWord;
     Format: LongWord;
     Buffer: PGraphicsBufferObject;
+    { Where the IOMMU translates: the buffer's pages as one run of
+      device addresses (kept while the resource lives). }
+    MappedAddress: QWord;
+    MappedBytes: QWord;
     { Every resource of the device (made again after waking). }
     Next: PGpuResource;
   end;

@@ -373,9 +373,44 @@ end;
 { Builds and issues the next piece of the request in Slot (Done and
   Piece set). Caller holds StateLock. False if it needs the bounce buffer
   and that is busy (nothing is issued then). }
+{ Where the IOMMU translates: the piece as one run of device
+  addresses. False if it cannot be mapped (the bounce buffer then). }
+function MapPiece(Port: PAhciPort; State: PAhciSlotState; IsWrite: Boolean; out Segments: TDataSegments;
+  out SegmentCount: Integer): Boolean;
+var
+  Direction: TDmaMapDirection;
+begin
+  Result := False;
+  FillMemory(@Segments, SizeOf(Segments), 0);
+  SegmentCount := 0;
+  if not DmaIsTranslated(Port^.Dma) or ((PtrUInt(State^.Request^.Buffer) + State^.Done) and 1 <> 0) then
+    Exit;
+  if IsWrite then
+    Direction := DmaMapToDevice
+  else
+    Direction := DmaMapFromDevice;
+  if not MapDmaVirtual(Port^.Dma, PByte(State^.Request^.Buffer) + State^.Done, State^.Piece, Direction,
+    State^.MappedAddress) then
+    Exit;
+  State^.MappedBytes := State^.Piece;
+  Segments[0].BusAddress := State^.MappedAddress;
+  Segments[0].Length := State^.Piece;
+  SegmentCount := 1;
+  Result := True;
+end;
+
+procedure UnmapPieceLocked(Port: PAhciPort; State: PAhciSlotState);
+begin
+  if State^.MappedBytes = 0 then
+    Exit;
+  UnmapDmaVirtual(Port^.Dma, State^.MappedAddress, State^.MappedBytes);
+  State^.MappedAddress := 0;
+  State^.MappedBytes := 0;
+end;
+
 function IssuePieceLocked(Port: PAhciPort; Slot: LongWord): Boolean;
 var
-  State: ^TAhciSlot;
+  State: PAhciSlotState;
   Request: PIoRequest;
   Segments: TDataSegments;
   SegmentCount: Integer;
@@ -402,7 +437,8 @@ begin
   State^.UsesBounce := False;
   SegmentCount := 0;
   if (State^.Piece > 0) and
-     DescribeBuffer(Port, PByte(Request^.Buffer) + State^.Done, State^.Piece, Segments, SegmentCount) then
+     (MapPiece(Port, State, IsWrite, Segments, SegmentCount) or
+      DescribeBuffer(Port, PByte(Request^.Buffer) + State^.Done, State^.Piece, Segments, SegmentCount)) then
   begin
     { Straight to the request's pages: through the caches' maintenance
       for a controller that does not snoop. }
@@ -514,6 +550,7 @@ end;
 
 procedure ReleaseSlotLocked(Port: PAhciPort; Slot: LongWord);
 begin
+  UnmapPieceLocked(Port, @Port^.Slots[Slot]);
   if Port^.Slots[Slot].UsesBounce then
     Port^.BounceBusy := False;
   Port^.Slots[Slot].Request := nil;
@@ -555,7 +592,7 @@ procedure CollectFinishedLocked(Port: PAhciPort; var Finished: TFinishedRequests
 var
   Running: LongWord;
   Slot: LongWord;
-  State: ^TAhciSlot;
+  State: PAhciSlotState;
 begin
   Running := ReadRegister(Port^.Registers, PortCommandIssue) or
     ReadRegister(Port^.Registers, PortSataActive);
@@ -568,6 +605,7 @@ begin
       CopyFromBounceBuffer(Port, PByte(State^.Request^.Buffer) + State^.Done, State^.Piece)
     else if (State^.Request^.Operation = IoFunctionRead) and (State^.Piece > 0) then
       FinishDmaFromDevice(Port^.Dma, PByte(State^.Request^.Buffer) + State^.Done, State^.Piece);
+    UnmapPieceLocked(Port, State);
     if State^.UsesBounce then
     begin
       Port^.BounceBusy := False;

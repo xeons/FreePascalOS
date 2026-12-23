@@ -83,8 +83,17 @@ type
     BusAddressLimit: QWord;
     { No buffer crosses a multiple of this (a power of two; 0: none). }
     BoundaryBytes: QWord;
+    { The function's DMA remapping record (Io.DmaRemapping), nil if its
+      DMA is not remapped: in a translated domain, buffers and mappings
+      get device addresses of their own, and TranslateDmaAddress (the
+      physical address for the device) fails. }
+    Remapping: Pointer;
   end;
   PDmaAttributes = ^TDmaAttributes;
+
+  { What the device does with mapped memory: reads it (to the device),
+    writes it (from the device), or both. }
+  TDmaMapDirection = (DmaMapToDevice, DmaMapFromDevice, DmaMapBidirectional);
 
   TDmaBufferKind = (DmaShared, DmaStreaming);
 
@@ -129,6 +138,29 @@ function AllocateAlignedDmaBuffer(constref Attributes: TDmaAttributes; SizeInByt
   AlignmentBytes: QWord; Kind: TDmaBufferKind; out Buffer: TDmaBuffer): Boolean;
 procedure FreeDmaBuffer(var Buffer: TDmaBuffer);
 
+{ Device addresses for memory the driver did not allocate with
+  AllocateDmaBuffer (a request's pages): [Physical, Physical +
+  SizeInBytes) mapped for the transfer in a translated domain (then
+  UnmapDmaPhysical when it is done), else what TranslateDmaAddress
+  gives. False if the device cannot reach it. }
+function MapDmaPhysical(constref Attributes: TDmaAttributes; Physical, SizeInBytes: QWord;
+  Direction: TDmaMapDirection; out DeviceAddress: QWord): Boolean;
+procedure UnmapDmaPhysical(constref Attributes: TDmaAttributes; DeviceAddress, SizeInBytes: QWord);
+{ Kernel memory [Address, Address + SizeInBytes), its pages anywhere,
+  as one run of device addresses: possible in a translated domain
+  only (False otherwise; then the driver describes it page by page
+  with MapDmaPhysical). }
+function MapDmaVirtual(constref Attributes: TDmaAttributes; Address: Pointer; SizeInBytes: QWord;
+  Direction: TDmaMapDirection; out DeviceAddress: QWord): Boolean;
+procedure UnmapDmaVirtual(constref Attributes: TDmaAttributes; DeviceAddress, SizeInBytes: QWord);
+{ Pages (PageCount physical addresses of 4 KiB pages) as one run of
+  device addresses: translated domains only (False otherwise). Undone
+  with UnmapDmaPhysical(DeviceAddress, PageCount * 4096). }
+function MapDmaPageRun(constref Attributes: TDmaAttributes; Pages: PQWord; PageCount: QWord;
+  Direction: TDmaMapDirection; out DeviceAddress: QWord): Boolean;
+{ True if the function's DMA goes through a translated domain. }
+function DmaIsTranslated(constref Attributes: TDmaAttributes): Boolean;
+
 { Cache maintenance around a transfer, for memory reached through the
   caches (streaming buffers, or any kernel memory); nothing for a
   coherent device. }
@@ -148,7 +180,11 @@ uses
   Memory.VirtualRanges,
   Memory.Arch.PageTables,
   Kernel.Options,
+  Io.DmaRemapping,
   Hal.DmaCoherency;
+
+const
+  MaximumVirtualMapPages = 256;
 
 procedure SetDefaultDmaAttributes(out Attributes: TDmaAttributes);
 begin
@@ -222,6 +258,8 @@ var
 begin
   Result := False;
   DeviceAddress := 0;
+  if DmaRemapDeviceIsTranslated(PDmaRemapDevice(Attributes.Remapping)) then
+    Exit;
   if Attributes.WindowCount = 0 then
   begin
     DeviceAddress := Physical;
@@ -369,6 +407,102 @@ begin
   end;
 end;
 
+{ Translated: physically contiguous pages anywhere in memory. }
+function AllocateTranslatedPages(PageCount: QWord): QWord;
+var
+  Constraints: TPhysicalRunConstraints;
+begin
+  SetPhysicalRunConstraints(Constraints, PageCount);
+  Result := AllocatePhysicalRun(Constraints, PageUsageGeneral, True);
+end;
+
+{ The buffer at Physical, if it was mapped in a translated domain,
+  unmapped. }
+procedure ReleaseRemapping(Physical: QWord);
+var
+  Device: PDmaRemapDevice;
+  DeviceAddress: QWord;
+  Bytes: QWord;
+begin
+  if ForgetDmaBuffer(Physical, Device, DeviceAddress, Bytes) then
+    UnmapDmaPages(Device, DeviceAddress, Bytes);
+end;
+
+function DmaIsTranslated(constref Attributes: TDmaAttributes): Boolean;
+begin
+  Result := DmaRemapDeviceIsTranslated(PDmaRemapDevice(Attributes.Remapping));
+end;
+
+function RemapDirection(Direction: TDmaMapDirection): TDmaDirection;
+begin
+  case Direction of
+    DmaMapToDevice: Result := DmaToDevice;
+    DmaMapFromDevice: Result := DmaFromDevice;
+  else
+    Result := DmaBidirectional;
+  end;
+end;
+
+function MapDmaPhysical(constref Attributes: TDmaAttributes; Physical, SizeInBytes: QWord;
+  Direction: TDmaMapDirection; out DeviceAddress: QWord): Boolean;
+begin
+  if DmaIsTranslated(Attributes) then
+    Result := MapDmaPages(PDmaRemapDevice(Attributes.Remapping), Physical, SizeInBytes, RemapDirection(Direction), 0,
+      Attributes.BoundaryBytes, Attributes.BusAddressLimit, DeviceAddress)
+  else
+    Result := TranslateDmaAddress(Attributes, Physical, SizeInBytes, DeviceAddress);
+end;
+
+procedure UnmapDmaPhysical(constref Attributes: TDmaAttributes; DeviceAddress, SizeInBytes: QWord);
+begin
+  if DmaIsTranslated(Attributes) then
+    UnmapDmaPages(PDmaRemapDevice(Attributes.Remapping), DeviceAddress, SizeInBytes);
+end;
+
+function MapDmaVirtual(constref Attributes: TDmaAttributes; Address: Pointer; SizeInBytes: QWord;
+  Direction: TDmaMapDirection; out DeviceAddress: QWord): Boolean;
+var
+  Pages: array[0..MaximumVirtualMapPages - 1] of QWord;
+  Count: Integer;
+  Start: QWord;
+  Offset: QWord;
+  Physical: QWord;
+begin
+  Result := False;
+  DeviceAddress := 0;
+  if not DmaIsTranslated(Attributes) or (SizeInBytes = 0) then
+    Exit;
+  Offset := PtrUInt(Address) and (PageSize - 1);
+  if (Offset + SizeInBytes + PageSize - 1) div PageSize > MaximumVirtualMapPages then
+    Exit;
+  Start := PtrUInt(Address) - Offset;
+  Count := 0;
+  while QWord(Count) * PageSize < Offset + SizeInBytes do
+  begin
+    if not TranslateVirtualAddress(Start + QWord(Count) * PageSize, Physical) then
+      Exit;
+    Pages[Count] := Physical and not QWord(PageSize - 1);
+    Inc(Count);
+  end;
+  Result := MapDmaPageList(PDmaRemapDevice(Attributes.Remapping), @Pages[0], QWord(Count), RemapDirection(Direction),
+    Attributes.BoundaryBytes, Attributes.BusAddressLimit, DeviceAddress);
+  if Result then
+    DeviceAddress := DeviceAddress + Offset;
+end;
+
+function MapDmaPageRun(constref Attributes: TDmaAttributes; Pages: PQWord; PageCount: QWord;
+  Direction: TDmaMapDirection; out DeviceAddress: QWord): Boolean;
+begin
+  DeviceAddress := 0;
+  Result := DmaIsTranslated(Attributes) and MapDmaPageList(PDmaRemapDevice(Attributes.Remapping), Pages, PageCount,
+    RemapDirection(Direction), Attributes.BoundaryBytes, Attributes.BusAddressLimit, DeviceAddress);
+end;
+
+procedure UnmapDmaVirtual(constref Attributes: TDmaAttributes; DeviceAddress, SizeInBytes: QWord);
+begin
+  UnmapDmaPhysical(Attributes, DeviceAddress, SizeInBytes);
+end;
+
 function AllocateAlignedDmaBuffer(constref Attributes: TDmaAttributes; SizeInBytes: QWord;
   AlignmentBytes: QWord; Kind: TDmaBufferKind; out Buffer: TDmaBuffer): Boolean;
 var
@@ -379,14 +513,40 @@ begin
   if (SizeInBytes = 0) or ((AlignmentBytes and (AlignmentBytes - 1)) <> 0) then
     Exit;
   PageCount := PagesForBytes(SizeInBytes);
-  Buffer.Physical := AllocateReachablePages(Attributes, PageCount, AlignmentBytes);
-  if Buffer.Physical = 0 then
-    Exit;
-  Buffer.SizeInBytes := PageCount * PageSize;
-  if not TranslateDmaAddress(Attributes, Buffer.Physical, Buffer.SizeInBytes, Buffer.DeviceAddress) then
+  if DmaIsTranslated(Attributes) then
   begin
-    FreePages(Buffer.Physical, PageCount);
-    Exit;
+    { Any memory: the device address is the domain's, aligned, below
+      the limit and inside the boundary as asked. }
+    Buffer.Physical := AllocateTranslatedPages(PageCount);
+    if Buffer.Physical = 0 then
+      Exit;
+    Buffer.SizeInBytes := PageCount * PageSize;
+    if not MapDmaPages(PDmaRemapDevice(Attributes.Remapping), Buffer.Physical, Buffer.SizeInBytes,
+      DmaBidirectional, AlignmentBytes, Attributes.BoundaryBytes, Attributes.BusAddressLimit,
+      Buffer.DeviceAddress) then
+    begin
+      FreePages(Buffer.Physical, PageCount);
+      Exit;
+    end;
+    if not RememberDmaBuffer(Buffer.Physical, PDmaRemapDevice(Attributes.Remapping), Buffer.DeviceAddress,
+      Buffer.SizeInBytes) then
+    begin
+      UnmapDmaPages(PDmaRemapDevice(Attributes.Remapping), Buffer.DeviceAddress, Buffer.SizeInBytes);
+      FreePages(Buffer.Physical, PageCount);
+      Exit;
+    end;
+  end
+  else
+  begin
+    Buffer.Physical := AllocateReachablePages(Attributes, PageCount, AlignmentBytes);
+    if Buffer.Physical = 0 then
+      Exit;
+    Buffer.SizeInBytes := PageCount * PageSize;
+    if not TranslateDmaAddress(Attributes, Buffer.Physical, Buffer.SizeInBytes, Buffer.DeviceAddress) then
+    begin
+      FreePages(Buffer.Physical, PageCount);
+      Exit;
+    end;
   end;
   Buffer.Address := PByte(PhysicalToVirtual(Buffer.Physical));
   { The zeros are in the cache: written out (and dropped, for the
@@ -397,6 +557,7 @@ begin
     Buffer.Address := MapUncached(Buffer.Physical, PageCount);
     if Buffer.Address = nil then
     begin
+      ReleaseRemapping(Buffer.Physical);
       FreePages(Buffer.Physical, PageCount);
       Exit;
     end;
@@ -420,6 +581,8 @@ begin
   PageCount := Buffer.SizeInBytes div PageSize;
   if Buffer.IsUncachedMapping then
     UnmapUncached(Buffer.Address, PageCount);
+  { The device cannot reach the pages any more before they are free. }
+  ReleaseRemapping(Buffer.Physical);
   FreePages(Buffer.Physical, PageCount);
   ZeroMemory(@Buffer, SizeOf(Buffer));
 end;

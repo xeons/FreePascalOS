@@ -1932,6 +1932,22 @@ every host command, notification and answer of the Intel driver, checked against
 - [Scan values (SCAN_REQ_UMAC v17)](architecture/intel-wireless-commands.md#scan-values-scan_req_umac-v17)
   - Not done ([in Scan values (SCAN_REQ_UMAC v17)](architecture/intel-wireless-commands.md#scan-values-scan_req_umac-v17))
 
+### [DMA remapping (the IOMMU)](architecture/iommu.md)
+
+DMA remapping through AMD-Vi and VT-d: domains, groups and aliases, device addresses, strict and lazy invalidation, reserved regions, faults and fencing, the iommu= option, the tests
+
+- [The pieces](architecture/iommu.md#the-pieces)
+- [Domains and groups](architecture/iommu.md#domains-and-groups)
+  - Policy ([in Domains and groups](architecture/iommu.md#domains-and-groups))
+  - Reserved regions ([in Domains and groups](architecture/iommu.md#domains-and-groups))
+- [Device addresses and invalidation](architecture/iommu.md#device-addresses-and-invalidation)
+  - Strict ([in Device addresses and invalidation](architecture/iommu.md#device-addresses-and-invalidation))
+  - Lazy ([in Device addresses and invalidation](architecture/iommu.md#device-addresses-and-invalidation))
+- [Faults and fencing](architecture/iommu.md#faults-and-fencing)
+- [Starting, options and the default](architecture/iommu.md#starting-options-and-the-default)
+- [Not done yet](architecture/iommu.md#not-done-yet)
+- [Tests](architecture/iommu.md#tests)
+
 ### [Java games: GLFW, OpenAL, LWJGL and the Minecraft launcher](architecture/java-games.md)
 
 The native side of Java games (Minecraft: Java Edition): GLFW's FreePascalOS platform, SDL 3's video and audio drivers, the Vulkan loader's window surfaces, OpenAL Soft's system sound backend, libffi's static trampolines, FreeType, shaderc and SPIRV-Cross, LWJGL 3.4.1's and 3.4.3's native libraries, the Minecraft launcher, and their tests

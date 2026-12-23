@@ -46,6 +46,9 @@ procedure KernelEntryPoint(BootInformation: PBootInformation);
 implementation
 
 uses
+  {$ifdef CPUX86_64}
+  Iommu.Startup,
+  {$endif}
   Kernel.RuntimeChecks,
   Kernel.IdleStates,
   Io.AcpiPower,
@@ -426,6 +429,11 @@ begin
   WriteProcessorTopology;
   RunEarlyKernelSelfTests;
   InitializeBuses;
+  {$ifdef CPUX86_64}
+  { DMA remapping, with the PCI functions known and before any driver
+    gives a device an address (Io.DmaRemapping). }
+  StartIommu;
+  {$endif}
   LoadAcpiNamespaceOnLargeStack;
   { Hardware P-states where the processor has them (before ACPI's
     performance states are looked at). }

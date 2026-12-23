@@ -44,7 +44,9 @@
   their buffers too (AllocateDmaBuffer, or TranslateDmaAddress for
   memory found some other way) and bracket streaming buffers with the
   cache maintenance calls. VIRTIO_F_ACCESS_PLATFORM is accepted when
-  offered: the driver does give translated addresses. A used ring entry
+  offered: the driver does give translated addresses; a device that
+  does not offer it goes around the IOMMU, so its group is given the
+  identity domain (Io.DmaRemapping.RequestDirectDma). A used ring entry
   whose id is not a descriptor of the queue is skipped
   (Drivers.VirtioUsedRing); the lengths are the drivers' to clamp.
 
@@ -179,6 +181,7 @@ uses
   Memory.DeviceMapping,
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
+  Io.DmaRemapping,
   Drivers.VirtioUsedRing;
 
 const
@@ -360,6 +363,15 @@ begin
   GetPciDmaAttributes(Pci, Device.Dma);
   PciEnableDevice(Pci, True);
   Result := ResetAndAcknowledge(Device);
+  { A device that does not offer VIRTIO_F_ACCESS_PLATFORM reaches
+    memory by physical address, around the IOMMU (QEMU's without
+    iommu_platform=on): its group sees physical memory. }
+  if Result and DmaIsTranslated(Device.Dma) then
+  begin
+    Write32(Device.Common, CommonDeviceFeatureSelect, 1);
+    if (Read32(Device.Common, CommonDeviceFeature) and (LongWord(1) shl (VirtioFeatureAccessPlatform - 32))) = 0 then
+      RequestDirectDma(Pci, 'virtio device without ACCESS_PLATFORM goes around the IOMMU');
+  end;
 end;
 
 function NegotiateVirtioFeatures(var Device: TVirtioDevice; Wanted: QWord; out Accepted: QWord): Boolean;

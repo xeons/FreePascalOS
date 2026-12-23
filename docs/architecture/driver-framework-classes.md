@@ -56,7 +56,7 @@ survey, with where each is designed:
 | No way for one driver to offer several functions to others | AMD and Intel GPUs (display audio), ACP (microphones, SoundWire, DSP), the embedded controller, Intel LPSS, RP1, USB4 | main note, "Function sub-nodes" |
 | No runtime power management (devices idle at full power) | everything on a laptop; required for the deepest standby states | main note, "Power management" |
 | No power domains or wake arming in the framework | PCI D3cold, USB selective suspend, ACPI power resources, wake on LAN, wake on USB | main note, "Power management" |
-| No DMA remapping (the IOMMU drivers remap interrupts only) | fencing in recovery, user-mode DMA, Thunderbolt and USB4 security | this note, "IOMMU"; user-mode note, "DMA" |
+| DMA remapping exists (docs/architecture/iommu.md) but is off on real hardware by default, the GPU drivers still use identity domains, and user-mode DMA has no grants | fencing in recovery, user-mode DMA, Thunderbolt and USB4 security | this note, "IOMMU"; user-mode note, "DMA" |
 | No PCIe error handling (AER, DPC), no function-level or bus reset helpers | recovery's reset step, error reporting | this note, "PCI and PCI Express" |
 | No hardware error records (machine checks, AER, firmware-first errors) | diagnosing real hardware faults | main note, "Hardware error records" |
 | No health reporting per driver | recovery that is lighter than a restart; bug reports | main note, "Health reporters" |
@@ -1412,10 +1412,16 @@ table.
   `Documentation/userspace-api/iommufd.rst`,
   `Documentation/core-api/dma-api.rst`, `dma-api-howto.rst`,
   `Documentation/core-api/swiotlb.rst`.
-- **Today:** interrupt remapping on both vendors' IOMMUs
-  (`Hal.IntelRemapping`, `Hal.AmdRemapping`). **No DMA remapping.**
-  The DMA unit (`Io.Dma`) handles address windows, limits and cache
-  coherency, with physical addresses given to devices.
+- **Today:** interrupt remapping and DMA remapping on both vendors'
+  IOMMUs (docs/architecture/iommu.md): domains (identity, translated,
+  blocking), groups from aliases, quirks and ACS, reserved regions
+  (RMRR, IVMD, the interrupt window, PCI windows), strict and lazy
+  invalidation, faults read on a thread and reported per function,
+  fencing into the blocking domain, hot plugged functions always
+  translated, `iommu=off|pt|on`. `Io.Dma` gives translated functions
+  device addresses of their domain; AHCI, xHCI isochronous streams and
+  virtio-gpu map their requests' pages. Graphics (Intel, AMD) gets the
+  identity domain: those drivers hand out physical addresses.
 - **Framework:** DMA remapping is the base of three things in this
   design: fencing a failed device in recovery, confining user-mode
   drivers' devices, and protecting against hostile devices on
@@ -1446,9 +1452,12 @@ table.
     the kernel must enable translation before bus mastering is
     turned on for external ports.
 - **Power and recovery:** IOMMU state is rebuilt after suspend to RAM
-  (the interrupt remapping part does this already).
-- **Gap:** all of DMA remapping. It is the largest single prerequisite
-  in this design, needed first by recovery's fencing step.
+  (both parts, `ResumeInterruptRemapping`).
+- **Gap:** the real-hardware default (off until tried on the
+  laptops), the GPU drivers' mapping, user-mode DMA grants, ATS and
+  PASID, the fault interrupts (polled), AMD's `ivrs_*` overrides; the
+  node-owned DMA service of the main note ("The DMA service") is not
+  there yet: drivers still pass `TDmaAttributes`.
 
 ### NFC, fingerprint readers, smart cards
 

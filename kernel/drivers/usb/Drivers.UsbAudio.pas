@@ -243,12 +243,14 @@ begin
   if First > Audio^.PacketBytes then
     First := Audio^.PacketBytes;
   Packet.Physical[0] := Audio^.Output^.PeriodsPhysical[Page] + Offset;
+  Packet.DeviceAddress[0] := Audio^.Output^.PeriodsDeviceAddress[Page] + Offset;
   Packet.Length[0] := First;
   Packet.PieceCount := 1;
   if First < Audio^.PacketBytes then
   begin
     { The rest from the start of the next page. }
     Packet.Physical[1] := Audio^.Output^.PeriodsPhysical[(Page + 1) mod AudioPeriodCount];
+    Packet.DeviceAddress[1] := Audio^.Output^.PeriodsDeviceAddress[(Page + 1) mod AudioPeriodCount];
     Packet.Length[1] := Audio^.PacketBytes - First;
     Packet.PieceCount := 2;
   end;

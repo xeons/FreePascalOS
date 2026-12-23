@@ -178,7 +178,7 @@ end;
 { The buffer's pages as memory entries (a run of contiguous pages each),
   in shared DMA memory; False if memory is short or a page cannot be
   reached by the device. }
-function MakeMemoryEntries(Gpu: PVirtioGpu; Buffer: PGraphicsBufferObject; out Memory: TDmaBuffer;
+function MakeMemoryEntries(Gpu: PVirtioGpu; Resource: PGpuResource; out Memory: TDmaBuffer;
   out Count: LongWord): Boolean;
 var
   Entries: ^TGpuMemoryEntry;
@@ -186,8 +186,28 @@ var
   Start: QWord;
   Pages: QWord;
   Address: QWord;
+  Buffer: PGraphicsBufferObject;
 begin
   Count := 0;
+  Buffer := Resource^.Buffer;
+  { Translated: the pages as one run of device addresses, one entry. }
+  if DmaIsTranslated(Gpu^.Gpu.Virtio.Dma) then
+  begin
+    if (Resource^.MappedBytes = 0) and MapDmaPageRun(Gpu^.Gpu.Virtio.Dma, Buffer^.Pages, Buffer^.PageCount,
+      DmaMapToDevice, Resource^.MappedAddress) then
+      Resource^.MappedBytes := Buffer^.PageCount * PageSize;
+    if Resource^.MappedBytes = 0 then
+      Exit(False);
+    Result := AllocateDmaBuffer(Gpu^.Gpu.Virtio.Dma, PageSize, DmaShared, Memory);
+    if not Result then
+      Exit;
+    Entries := Pointer(Memory.Address);
+    Entries[0].Address := Resource^.MappedAddress;
+    Entries[0].Length := LongWord(Resource^.MappedBytes);
+    Entries[0].Padding := 0;
+    Count := 1;
+    Exit;
+  end;
   Result := AllocateDmaBuffer(Gpu^.Gpu.Virtio.Dma, RoundUpToPage(Buffer^.PageCount * SizeOf(TGpuMemoryEntry)),
     DmaShared, Memory);
   if not Result then
@@ -222,7 +242,7 @@ var
   Command: ^TGpuAttachBackingHeader;
 begin
   Device := @Gpu^.Gpu;
-  if not MakeMemoryEntries(Gpu, Resource^.Buffer, Memory, Count) then
+  if not MakeMemoryEntries(Gpu, Resource, Memory, Count) then
     Exit(False);
   Result := BeginCreateResource(Device, Resource^.Id, Resource^.Format, Resource^.Width, Resource^.Height);
   if Result then
@@ -262,6 +282,9 @@ begin
   Unlist(Gpu, Resource);
   if BeginUnreferenceResource(@Gpu^.Gpu, Resource^.Id) then
     RunGpuCommands(@Gpu^.Gpu);
+  { The host let go of the backing: the device addresses go too. }
+  if Resource^.MappedBytes <> 0 then
+    UnmapDmaPhysical(Gpu^.Gpu.Virtio.Dma, Resource^.MappedAddress, Resource^.MappedBytes);
   FreeKernelMemory(Resource);
 end;
 

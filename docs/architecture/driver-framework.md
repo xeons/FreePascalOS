@@ -139,9 +139,8 @@ module relies on:
 
 - memory, the scheduler, threads, synchronization, clocks and timers;
 - the hardware layer: interrupt controllers (APIC, I/O APIC, the GIC),
-  the HPET and the architectural timers, the IOMMU (today it remaps
-  interrupts only; DMA remapping is to be written, see the class
-  survey's "IOMMU");
+  the HPET and the architectural timers, the IOMMU (interrupt and DMA
+  remapping, docs/architecture/iommu.md);
 - processor frequency and idle state code, which the scheduler calls
   at raised level and which has no device to stop or restart;
 - firmware tables: ACPI and its AML interpreter, the device tree; the
@@ -1144,7 +1143,7 @@ Windows' WHEA and Linux's RAS code and APEI support do
 | Machine checks (x86) and the ARM equivalents (synchronous external aborts, SError) | processor, cache, bus and memory errors, corrected and uncorrected | the exception stub exists (`VectorMachineCheck`); banks are not decoded and corrected errors are not read |
 | PCIe advanced error reporting and downstream port containment | link and transaction errors per function | none |
 | ACPI platform error interface (the HEST, BERT and generic error source tables; firmware-first errors delivered by interrupt, NMI or polling) | whatever the firmware saw first: memory, PCIe, processor; errors from the previous boot | none |
-| IOMMU faults | a device's DMA outside its domain | none (no DMA remapping) |
+| IOMMU faults | a device's DMA outside its domain | read every 100 ms, logged per function (rate limited), the driver's handler called, a storm fenced (`Io.DmaRemapping.ReportDmaFault`); not yet a hardware error record |
 | Storage: NVMe critical warnings and its error log, SATA SMART thresholds | failing media | none |
 | USB: repeated transaction errors, over-current on a port | bad cables, ports, hubs | logged by the hub driver |
 | Thermal trips, a watchdog reset noticed at the next boot, the embedded controller's fault flags | | partly |
@@ -1590,8 +1589,8 @@ for a description of the present.
 | Removal | correct for USB unplug in the drivers that handle it; most PCI and platform drivers have no stop path at all | `StopDevice` and `RemoveDevice` for every driver | 3 |
 | Request queues | `TRequestQueue` is a list; cancellation by `CancelRequest`; bounded requests (`Io.BoundedRequests`) give up on a driver that never completes | queues with dispatch modes, power and fencing; the bounded-request deadline becomes the class's request watchdog and feeds recovery instead of only abandoning the request | 3 and 9 |
 | Interrupts | drivers connect handlers and queue deferred calls themselves; the rules are checked by `scripts/check-interrupt-handlers.py`; storms by `Io.LineInterruptStorms` | interrupt sources with an interrupt routine and a deferred routine, connected and counted by the framework | 2 |
-| DMA | `Io.Dma` with attributes each driver passes; physical addresses translated by windows; no IOMMU translation | attributes on the node; direct, bounce, translated and blocked modes behind one interface | 2 for ownership; the IOMMU work is its own phase |
-| IOMMU | interrupt remapping only (`Hal.IntelRemapping`, `Hal.AmdRemapping`) | DMA remapping, domains, groups | 7a |
+| DMA | `Io.Dma` with attributes each driver passes; physical addresses translated by windows, or device addresses of the function's IOMMU domain (`MapDmaPhysical`, `MapDmaVirtual`, `MapDmaPageRun`) | attributes on the node; direct, bounce, translated and blocked modes behind one interface | 2 for ownership |
+| IOMMU | interrupt and DMA remapping (docs/architecture/iommu.md): domains, groups, reserved regions, faults, fencing; off on real hardware by default; graphics in identity domains | the node's DMA service on it, user-mode grants, GPU drivers mapping | 7a for the rest |
 | Firmware files | `Io.Firmware`: one name, a callback, a wait for the system volume | candidate lists, optional files, the manifest's list, a resume cache, recorded versions | 2 |
 | System sleep | `RegisterPowerHandler` with five stages (`Io.PowerManagement`) | tree and link order with four phases; drivers' `Suspend` and `Resume` | 3 |
 | Runtime power | none in the framework; a few drivers manage their own device (the AMD GPU's platform power, the USB4 host interface) | use counts, idle delays, power domains, wake | 4a |

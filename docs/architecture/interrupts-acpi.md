@@ -70,7 +70,13 @@ QEMU's `intel-iommu,intremap=on` and `amd-iommu,intremap=on` with
 `kernel-irqchip=split`: serial and keyboard through the I/O APIC, xHCI
 and AHCI by message, e1000 by a level triggered line), `intremap=off`
 never. After suspend to RAM the IOMMUs are set up again before the I/O
-APIC entries are written back. DMA remapping is not done.
+APIC entries are written back. The IOMMUs themselves (registers,
+the locked command buffer or invalidation queue, turning them on) are
+`Hal.AmdIommuUnits` and `Hal.IntelIommuUnits`, which DMA remapping uses
+too (docs/architecture/iommu.md); the IVRS is read by
+`Firmware.IvrsTable`, which takes only the IVHD type the first IOMMU is
+listed with last, so an IOMMU listed as 10h, 11h and 40h (the
+Framework 16's) is one IOMMU, not two.
 `make interrupt-remapping-test` (also in `make test`) boots behind each
 IOMMU: the console, the e1000's level line (DHCP, ping), AHCI by
 message, and ping again after an alarm-woken suspend to RAM. Its handler
