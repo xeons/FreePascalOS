@@ -9,6 +9,15 @@ waits and heap calls are not allowed there either. Handlers queue a
 deferred call (QueueDeferredCall) for that work instead. This follows each
 handler into the routines of the same unit it calls (a few levels deep)
 and fails on any such call. The *AtCurrentLevel lock routines are allowed.
+
+Machine check and NMI handlers (given to SetMachineCheckHandler,
+AddNonMaskableInterruptHandler or SetFatalRecordKeeper, and the machine
+check exception's HandleMachineCheck) interrupt anything, a spin lock's
+holder or the deferred call queue among them: they may take no lock at
+all (*AtCurrentLevel included), queue no deferred call, map no memory and
+submit no record; only lock-free slots (Io.HardwareErrorPending) and
+atomics. A routine that begins a kernel panic is the panic path, where
+writing the panic is allowed: it is not followed.
 """
 import os
 import re
@@ -20,6 +29,13 @@ FORBIDDEN = re.compile(
     r'AcquireQueuedLock\w*|WaitFor\w*|Log[A-Z]\w*|DebugBeginMessage|DebugWrite\w*|Say|'
     r'KernelPrint\w*|AllocatePool\w*|FreePool|GetMem|FreeMem|KernelAllocate\w*|KernelFree\w*|'
     r'Sleep\w*|RaisePriorityLevel)\s*\(')
+NMI_FORBIDDEN = re.compile(
+    r'\b(AcquireSpinLock\w*|ReleaseSpinLock\w*|QueueDeferredCall|MapDevice\w*|UnmapDevice\w*|'
+    r'Allocate\w*KernelMemory|FreeKernelMemory|SubmitHardwareErrorRecord|WakeHardwareErrorService|'
+    r'RunOnEveryProcessor|LockDeviceTree|LockAmlInterpreter)\s*\(')
+NMI_REGISTRATION = re.compile(
+    r'(?:SetMachineCheckHandler|AddNonMaskableInterruptHandler|SetFatalRecordKeeper)\(\s*@(\w+)')
+NMI_ENTRY_POINTS = {'HandleMachineCheck'}
 ROUTINE = re.compile(r'\n(?:procedure|function)\s+(?:\w+\.)?(\w+)\b[^;]*;(.*?)\nend;', re.S)
 DEPTH = 4
 
@@ -30,10 +46,39 @@ def handlers_of(text):
     return names
 
 
+def nmi_handlers_of(text, bodies):
+    names = set(NMI_REGISTRATION.findall(text))
+    names |= {name for name in NMI_ENTRY_POINTS if name in bodies}
+    return names
+
+
+def check_nmi_handlers(path, text, bodies):
+    problems = []
+    for handler in sorted(nmi_handlers_of(text, bodies)):
+        seen = set()
+        pending = [(handler, [handler])]
+        while pending:
+            name, chain = pending.pop()
+            if name in seen or name not in bodies or len(chain) > DEPTH + 2:
+                continue
+            seen.add(name)
+            body = bodies[name]
+            if 'BeginKernelPanic(' in body:
+                continue
+            calls = set(FORBIDDEN.findall(body)) | set(NMI_FORBIDDEN.findall(body))
+            for call in sorted(calls):
+                problems.append(f'{path}: machine check/NMI handler {handler} calls {call} '
+                                f'(through {" -> ".join(chain)})')
+            for callee in re.findall(r'\b(\w+)\s*\(', body):
+                if callee in bodies and callee != name:
+                    pending.append((callee, chain + [callee]))
+    return problems
+
+
 def check_unit(path):
     text = open(path, encoding='utf-8', errors='replace').read()
     bodies = {match.group(1): match.group(2) for match in ROUTINE.finditer(text)}
-    problems = []
+    problems = check_nmi_handlers(path, text, bodies)
     for handler in sorted(handlers_of(text)):
         seen = set()
         pending = [(handler, [handler])]
