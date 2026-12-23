@@ -73,6 +73,9 @@ const
   AmdPinInterruptUnmasked = LongWord(1) shl 12;
   AmdPinWakeMask = LongWord(7) shl 13;
   AmdPinLevel = LongWord(1) shl 16;
+  { Linux's OUTPUT_VALUE_OFF and OUTPUT_ENABLE_OFF. }
+  AmdPinOutputValue = LongWord(1) shl 22;
+  AmdPinOutputEnable = LongWord(1) shl 23;
   AmdPinInterruptStatus = LongWord(1) shl 28;
   AmdPinWakeStatus = LongWord(1) shl 29;
   AmdPinPending = AmdPinInterruptStatus or AmdPinWakeStatus;

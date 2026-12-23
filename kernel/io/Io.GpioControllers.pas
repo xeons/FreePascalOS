@@ -72,6 +72,11 @@ type
   TGpioDisconnectRoutine = procedure(Controller: PGpioController; Pin: LongWord);
   TGpioMaskRoutine = procedure(Controller: PGpioController; Pin: LongWord; Masked: Boolean);
   TGpioReadRoutine = function(Controller: PGpioController; Pin: LongWord): Boolean;
+  { A GpioIo line's output level, and its direction (an output's level
+    with it); False if the pin cannot be driven (not in GPIO mode,
+    locked, another agent's). Passive level. }
+  TGpioWriteRoutine = procedure(Controller: PGpioController; Pin: LongWord; High: Boolean);
+  TGpioDirectionRoutine = function(Controller: PGpioController; Pin: LongWord; Output, High: Boolean): Boolean;
 
   TGpioController = record
     Name: PChar;
@@ -81,6 +86,9 @@ type
     Disconnect: TGpioDisconnectRoutine;
     SetMasked: TGpioMaskRoutine;
     ReadPin: TGpioReadRoutine;
+    { nil: the controller's lines are inputs only here. }
+    WritePin: TGpioWriteRoutine;
+    SetDirection: TGpioDirectionRoutine;
     { The driver's own. }
     Context: Pointer;
   end;
@@ -119,6 +127,18 @@ procedure UnmaskGpioLine(constref Line: TGpioLine);
 function GpioLineIsAsserted(constref Line: TGpioLine): Boolean;
 { The GpioIndex-th interrupt resource of Device, or nil. }
 function GpioInterruptResource(Device: PPlatformDevice; GpioIndex: Integer): PAcpiGpioConnection;
+{ The I/O lines (GpioIo, Linux's gpiod_get on an ACPI device): the
+  IoIndex-th of Device's GpioIo resources (counting those only), its
+  controller and first pin; False if there is none or its controller
+  has no driver. Lines are not connected: reading, writing and the
+  direction go to the controller as asked (the caller keeps to the
+  resource's IoRestriction). Passive level. }
+function FindGpioIoLine(Device: PPlatformDevice; IoIndex: Integer; out Line: TGpioLine): Boolean;
+function GpioIoResource(Device: PPlatformDevice; IoIndex: Integer): PAcpiGpioConnection;
+function ReadGpioIoLine(constref Line: TGpioLine): Boolean;
+{ False if the controller cannot drive its lines. }
+function WriteGpioIoLine(constref Line: TGpioLine; High: Boolean): Boolean;
+function SetGpioIoDirection(constref Line: TGpioLine; Output, High: Boolean): Boolean;
 
 implementation
 
@@ -256,6 +276,62 @@ begin
       Inc(Seen);
     end;
   Result := nil;
+end;
+
+function GpioIoResource(Device: PPlatformDevice; IoIndex: Integer): PAcpiGpioConnection;
+var
+  Index: Integer;
+  Seen: Integer;
+begin
+  Seen := 0;
+  for Index := 0 to Device^.Resources.GpioCount - 1 do
+    if not Device^.Resources.Gpios[Index].IsInterrupt then
+    begin
+      if Seen = IoIndex then
+        Exit(@Device^.Resources.Gpios[Index]);
+      Inc(Seen);
+    end;
+  Result := nil;
+end;
+
+function FindGpioIoLine(Device: PPlatformDevice; IoIndex: Integer; out Line: TGpioLine): Boolean;
+var
+  Connection: PAcpiGpioConnection;
+  Controller: PGpioController;
+begin
+  ZeroMemory(@Line, SizeOf(Line));
+  Result := False;
+  EnsureLock;
+  Connection := GpioIoResource(Device, IoIndex);
+  if Connection = nil then
+    Exit;
+  AcquireMutex(LinesLock);
+  Controller := FindGpioController(Device, @Connection^.Source[0]);
+  ReleaseMutex(LinesLock);
+  if (Controller = nil) or (Connection^.Pins[0] >= Controller^.PinCount) then
+    Exit;
+  Line.Controller := Controller;
+  Line.Pin := Connection^.Pins[0];
+  Line.ActiveLow := Connection^.Polarity = GpioActiveLow;
+  Result := True;
+end;
+
+function ReadGpioIoLine(constref Line: TGpioLine): Boolean;
+begin
+  Result := (Line.Controller <> nil) and Line.Controller^.ReadPin(Line.Controller, Line.Pin);
+end;
+
+function WriteGpioIoLine(constref Line: TGpioLine; High: Boolean): Boolean;
+begin
+  Result := (Line.Controller <> nil) and Assigned(Line.Controller^.WritePin);
+  if Result then
+    Line.Controller^.WritePin(Line.Controller, Line.Pin, High);
+end;
+
+function SetGpioIoDirection(constref Line: TGpioLine; Output, High: Boolean): Boolean;
+begin
+  Result := (Line.Controller <> nil) and Assigned(Line.Controller^.SetDirection) and
+    Line.Controller^.SetDirection(Line.Controller, Line.Pin, Output, High);
 end;
 
 { The ledger's key of a line: a controller's place and the pin. }

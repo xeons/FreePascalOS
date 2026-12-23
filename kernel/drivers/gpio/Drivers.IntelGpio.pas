@@ -370,6 +370,73 @@ begin
   Result := PadLevel(ReadCommunity(Gpio, Location.Community, PadConfigOffsetOf(Gpio, Location) + PadConfig0));
 end;
 
+{ The pad may be driven by its GPIO driver (pinctrl-intel's
+  intel_gpio_request, and intel_pad_locked for the TX state): in GPIO
+  mode, the host's, the driver's (not ACPI's), its TX state not locked. }
+function PadDrivable(Gpio: PIntelGpio; constref Location: TIntelPadLocation): Boolean;
+var
+  State: TIntelPadState;
+begin
+  State := ReadPad(Gpio, Location);
+  Result := (PadMode(State.Config0) = 0) and (State.Owner = PadOwnerHost) and State.DriverMode and
+    not State.TransmitLocked;
+end;
+
+{ intel_gpio_set: PADCFG0's GPIOTXSTATE. }
+procedure WriteIntelPad(Controller: PGpioController; Pin: LongWord; High: Boolean);
+var
+  Gpio: PIntelGpio;
+  Location: TIntelPadLocation;
+  Offset: LongWord;
+  Value: LongWord;
+  WereEnabled: Boolean;
+begin
+  Gpio := PIntelGpio(Controller^.Context);
+  if not LocateIntelGpio(Gpio^.Soc, Pin, Location) or not PadDrivable(Gpio, Location) then
+    Exit;
+  Offset := PadConfigOffsetOf(Gpio, Location) + PadConfig0;
+  WereEnabled := LockGpio(Gpio);
+  Value := ReadCommunity(Gpio, Location.Community, Offset);
+  if High then
+    Value := Value or PadTransmitState
+  else
+    Value := Value and not PadTransmitState;
+  WriteCommunity(Gpio, Location.Community, Offset, Value);
+  UnlockGpio(Gpio, WereEnabled);
+end;
+
+{ intel_gpio_direction_input and _output: GPIOTXDIS (the input stays
+  on either way, as __intel_gpio_set_direction leaves GPIORXDIS); an
+  output's level set first. }
+function SetIntelPadDirection(Controller: PGpioController; Pin: LongWord; Output, High: Boolean): Boolean;
+var
+  Gpio: PIntelGpio;
+  Location: TIntelPadLocation;
+  Offset: LongWord;
+  Value: LongWord;
+  WereEnabled: Boolean;
+begin
+  Gpio := PIntelGpio(Controller^.Context);
+  if not LocateIntelGpio(Gpio^.Soc, Pin, Location) or not PadDrivable(Gpio, Location) then
+    Exit(False);
+  Offset := PadConfigOffsetOf(Gpio, Location) + PadConfig0;
+  WereEnabled := LockGpio(Gpio);
+  Value := ReadCommunity(Gpio, Location.Community, Offset);
+  if Output then
+  begin
+    if High then
+      Value := Value or PadTransmitState
+    else
+      Value := Value and not PadTransmitState;
+    Value := Value and not PadTransmitDisabled;
+  end
+  else
+    Value := Value or PadTransmitDisabled;
+  WriteCommunity(Gpio, Location.Community, Offset, Value);
+  UnlockGpio(Gpio, WereEnabled);
+  Result := True;
+end;
+
 { --- Probing ---------------------------------------------------------------------- }
 
 { Every group's interrupts disabled and their statuses cleared. }
@@ -480,6 +547,8 @@ begin
   Gpio^.Controller.Disconnect := @DisconnectIntelPad;
   Gpio^.Controller.SetMasked := @SetIntelPadMasked;
   Gpio^.Controller.ReadPin := @ReadIntelPad;
+  Gpio^.Controller.WritePin := @WriteIntelPad;
+  Gpio^.Controller.SetDirection := @SetIntelPadDirection;
   Gpio^.Controller.Context := Gpio;
   if Device^.Resources.InterruptCount > 0 then
     Gpio^.InterruptConnected := ConnectPlatformInterrupt(Device, 0, @HandleIntelGpioInterrupt, Gpio);

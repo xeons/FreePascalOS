@@ -338,6 +338,54 @@ begin
   Result := (ReadRegister(Gpio, Pin * 4) and AmdPinLevel) <> 0;
 end;
 
+{ pinctrl-amd's amd_gpio_set_value. }
+procedure WriteAmdPin(Controller: PGpioController; Pin: LongWord; High: Boolean);
+var
+  Gpio: PAmdGpio;
+  Value: LongWord;
+  WereEnabled: Boolean;
+begin
+  Gpio := PAmdGpio(Controller^.Context);
+  if Pin >= Gpio^.PinCount then
+    Exit;
+  WereEnabled := LockGpio(Gpio);
+  Value := ReadRegister(Gpio, Pin * 4) and not AmdPinPending;
+  if High then
+    Value := Value or AmdPinOutputValue
+  else
+    Value := Value and not AmdPinOutputValue;
+  WriteRegister(Gpio, Pin * 4, Value);
+  UnlockGpio(Gpio, WereEnabled);
+end;
+
+{ amd_gpio_direction_input and _output (the level set with the enable,
+  in one write). }
+function SetAmdPinDirection(Controller: PGpioController; Pin: LongWord; Output, High: Boolean): Boolean;
+var
+  Gpio: PAmdGpio;
+  Value: LongWord;
+  WereEnabled: Boolean;
+begin
+  Gpio := PAmdGpio(Controller^.Context);
+  if Pin >= Gpio^.PinCount then
+    Exit(False);
+  WereEnabled := LockGpio(Gpio);
+  Value := ReadRegister(Gpio, Pin * 4) and not AmdPinPending;
+  if Output then
+  begin
+    Value := Value or AmdPinOutputEnable;
+    if High then
+      Value := Value or AmdPinOutputValue
+    else
+      Value := Value and not AmdPinOutputValue;
+  end
+  else
+    Value := Value and not AmdPinOutputEnable;
+  WriteRegister(Gpio, Pin * 4, Value);
+  UnlockGpio(Gpio, WereEnabled);
+  Result := True;
+end;
+
 { --- Probing ---------------------------------------------------------------------- }
 
 procedure ReportController(Device: PPlatformDevice; Gpio: PAmdGpio; Start: QWord);
@@ -414,6 +462,8 @@ begin
   Gpio^.Controller.Disconnect := @DisconnectAmdPin;
   Gpio^.Controller.SetMasked := @SetAmdPinMasked;
   Gpio^.Controller.ReadPin := @ReadAmdPin;
+  Gpio^.Controller.WritePin := @WriteAmdPin;
+  Gpio^.Controller.SetDirection := @SetAmdPinDirection;
   Gpio^.Controller.Context := Gpio;
   if Device^.Resources.InterruptCount > 0 then
     Gpio^.InterruptConnected := ConnectPlatformInterrupt(Device, 0, @HandleGpioInterrupt, Gpio);
