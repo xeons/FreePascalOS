@@ -27,13 +27,21 @@
     the tree of devices       (DeviceManager.DeviceTreePane) on the
                               left, its width dragged with a splitter
     the device chosen         (DeviceManager.DetailPane) on the right
+    the timeline              (DeviceManager.TimelinePane) along the
+                              bottom: the events of this boot, of the
+                              device chosen and what is below it
     a status bar              where the data came from, problems
 
-  Everything is read-only (stages M0 and M1 of the design): the data
-  comes from libdevices' source, the kernel's hardware data today.
-  Typing in the search box filters after a short pause; while the
-  Resources page or the By resource view shows, the data is read again
-  every few seconds for the interrupt rates.
+  Everything is read-only (stage M2 of the design): the data comes from
+  libdevices' source, the device manager's nodes (/dev/devices) laid
+  over the hardware data. The window follows the device manager's event
+  stream: every second it takes what the open's queue holds, and when
+  the tree it shows is no longer the kernel's (the generation moved, or
+  events were lost) it reads the devices again, so devices appear and
+  go as they are plugged in and out. Typing in the search box filters
+  after a short pause; while the Resources page or the By resource view
+  shows, the data is read again every few seconds for the interrupt
+  rates.
 }
 unit DeviceManager.MainWindow;
 
@@ -59,9 +67,11 @@ uses
   Devices.Model,
   Devices.Source,
   Devices.Views,
+  Devices.EventStream,
   DeviceManager.DevicePages,
   DeviceManager.DeviceTreePane,
-  DeviceManager.DetailPane;
+  DeviceManager.DetailPane,
+  DeviceManager.TimelinePane;
 
 type
   TDeviceManagerWindow = class(TControlWindow)
@@ -90,7 +100,9 @@ type
     FTreePane: TDeviceTreePane;
     FTreeSplitter: TSplitter;
     FDetail: TDetailPane;
+    FTimeline: TTimelinePane;
     FStatusBar: TStatusBar;
+    FFollower: TDeviceEventFollower;
     FFilling: Boolean;
     procedure BuildMenus;
     procedure BuildCommandBar;
@@ -105,6 +117,7 @@ type
     function CurrentFilter: TDeviceFilter;
     function WantsRates: Boolean;
     procedure WriteReport;
+    procedure FollowEvents;
     procedure TreeChanged(Sender: TControl);
     procedure PageChanged(Sender: TControl);
     procedure SearchChanged(Sender: TControl);
@@ -139,6 +152,7 @@ type
 implementation
 
 uses
+  Contnrs,
   Abi.SystemCalls,
   Sys.Time,
   Windowing.Windows,
@@ -155,8 +169,11 @@ const
   ProgramName = 'Device Manager';
   SearchTimer = 1;
   RatesTimer = 2;
+  EventsTimer = 3;
   SearchPauseMilliseconds = 300;
   RatesMilliseconds = 3000;
+  EventsMilliseconds = 1000;
+  TimelineHeight = 130;
   SummaryHeight = 30;
   FilterBarHeight = 34;
   StatusSourceWidth = 320;
@@ -169,6 +186,8 @@ begin
   FDeviceTree := TDeviceTree.Create;
   FRates := TStringList.Create;
   FCounts := TStringList.Create;
+  if FSource.DeviceManager <> nil then
+    FFollower := TDeviceEventFollower.Create(FSource.DeviceManager);
   BuildMenus;
   BuildCommandBar;
   FStatusBar := TStatusBar.Create(Root);
@@ -178,6 +197,7 @@ end;
 destructor TDeviceManagerWindow.Destroy;
 begin
   inherited Destroy;
+  FFollower.Free;
   FTreePane.Free;
   FDeviceTree.Free;
   FLogLines.Free;
@@ -270,13 +290,16 @@ begin
   FAttentionBox := TCheckBox.Create(FFilterBar);
   FAttentionBox.Text := 'Needs attention';
   FAttentionBox.SetBounds(340, 7, 140, 20);
-  FAttentionBox.Hint := 'Only the devices that have no driver or are gone';
+  FAttentionBox.Hint := 'Only the devices that are waiting, failed, disabled, have no driver or are gone';
   FAttentionBox.OnChange := @FilterBoxChanged;
   FHiddenBox := TCheckBox.Create(FFilterBar);
   FHiddenBox.Text := 'Hidden devices';
   FHiddenBox.SetBounds(490, 7, 140, 20);
-  FHiddenBox.Hint := 'Show the devices hidden by default too';
+  FHiddenBox.Hint := 'Show the devices hidden by default too: empty buses, and devices not connected now (greyed)';
   FHiddenBox.OnChange := @FilterBoxChanged;
+  FTimeline := TTimelinePane.Create(Root);
+  FTimeline.SetBounds(0, 0, 0, TimelineHeight);
+  FTimeline.Align := AlignBottom;
   FTreePane := TDeviceTreePane.Create(Root);
   FTreePane.Tree.SetBounds(0, 0, 380, 0);
   FTreePane.Tree.Align := AlignLeft;
@@ -340,6 +363,40 @@ begin
   FLogLines := FSource.KernelLogLines;
   NoteRates;
   Say(Format('devices %d interrupts %d', [FDeviceTree.Count, FDeviceTree.InterruptCount]));
+  if FDeviceTree.HasDeviceManager then
+    Say(Format('generation %d timeline %d', [FDeviceTree.Generation, FDeviceTree.EventCount]));
+end;
+
+{ What the event queue gave since the last look: each event said, and
+  the devices read again when the tree is not the kernel's any more. }
+procedure TDeviceManagerWindow.FollowEvents;
+var
+  Events: TObjectList;
+  Outcome: TDeviceFollowResult;
+  Index: Integer;
+  Event: TDeviceEvent;
+begin
+  if FFollower = nil then
+    Exit;
+  Events := TObjectList.Create(True);
+  try
+    Outcome := FFollower.Poll(FDeviceTree, Events);
+    for Index := 0 to Events.Count - 1 do
+    begin
+      Event := TDeviceEvent(Events[Index]);
+      Say(Format('event %s %d %s', [Event.Kind, Event.KernelNodeId, Event.Driver]));
+    end;
+    if not Outcome.Stale then
+      Exit;
+    ReadDevices;
+    ShowView;
+    if Outcome.Lost then
+      Say(Format('resync generation %d', [FDeviceTree.Generation]))
+    else
+      Say(Format('updated generation %d', [FDeviceTree.Generation]));
+  finally
+    Events.Free;
+  end;
 end;
 
 function TDeviceManagerWindow.CurrentFilter: TDeviceFilter;
@@ -367,42 +424,68 @@ begin
 end;
 
 procedure TDeviceManagerWindow.ShowChosen;
+var
+  Chosen: TDeviceViewItem;
+  Node: TDeviceNode;
 begin
-  FDetail.ShowItem(FTreePane.Chosen, FDeviceTree, FLogLines, FRates);
+  Chosen := FTreePane.Chosen;
+  FDetail.ShowItem(Chosen, FDeviceTree, FLogLines, FRates);
+  Node := nil;
+  if (Chosen <> nil) and not Chosen.IsGroup then
+    Node := Chosen.Node;
+  FTimeline.ShowEvents(FDeviceTree, Node);
 end;
 
 procedure TDeviceManagerWindow.ShowSummary;
 var
   Index: Integer;
   Node: TDeviceNode;
-  Devices, Without, Gone: Integer;
+  Devices, Problems, Remembered: Integer;
+  Counts: array[TDeviceStatus] of Integer;
+  Status: TDeviceStatus;
   Text: string;
+  Parts: string;
 begin
   Devices := 0;
-  Without := 0;
-  Gone := 0;
+  Problems := 0;
+  Remembered := 0;
+  for Status := Low(TDeviceStatus) to High(TDeviceStatus) do
+    Counts[Status] := 0;
   for Index := 0 to FDeviceTree.Count - 1 do
   begin
     Node := FDeviceTree[Index];
     if (Node = FDeviceTree.Root) or (Node.Bus = BusGroup) or Node.IsPart then
       Continue;
+    if Node.Remembered then
+    begin
+      Inc(Remembered);
+      Continue;
+    end;
     Inc(Devices);
     if NodeNeedsAttention(Node) then
     begin
-      if Node.Status = StatusGone then
-        Inc(Gone)
-      else
-        Inc(Without);
+      Inc(Problems);
+      Inc(Counts[Node.Status]);
     end;
   end;
   Text := FDeviceTree.Root.Name;
   Text := Text + Format('   -   %d devices', [Devices]);
-  if Without > 0 then
-    Text := Text + Format(', %d without a driver', [Without])
+  if Problems = 0 then
+    Text := Text + ': all devices working'
   else
-    Text := Text + ', every one with a driver or the kernel''s own';
-  if Gone > 0 then
-    Text := Text + Format(', %d gone', [Gone]);
+  begin
+    Parts := '';
+    for Status in [StatusFailed, StatusWaiting, StatusDisabled, StatusNoDriver, StatusGone] do
+      if Counts[Status] > 0 then
+      begin
+        if Parts <> '' then
+          Parts := Parts + ', ';
+        Parts := Parts + Format('%d %s', [Counts[Status], LowerCase(StatusName(Status))]);
+      end;
+    Text := Text + Format(', %d need attention (%s)', [Problems, Parts]);
+  end;
+  if Remembered > 0 then
+    Text := Text + Format(', %d not connected now', [Remembered]);
   if not FDeviceTree.ReadAsRoot then
     Text := Text + '   -   as a user: addresses and raw data for root only';
   FSummaryLabel.Text := Text;
@@ -410,6 +493,8 @@ begin
   FStatusBar.PanelText[0] := ' ' + ViewName(FView) + ' - ' + FSource.Name;
   if FDeviceTree.Problems.Count > 0 then
     FStatusBar.PanelText[1] := ' ' + FDeviceTree.Problems[0]
+  else if FDeviceTree.HasDeviceManager and (FFollower <> nil) then
+    FStatusBar.PanelText[1] := Format(' Live: following the device manager (generation %d)', [FDeviceTree.Generation])
   else
     FStatusBar.PanelText[1] := ' Read-only: drivers are built into the kernel';
 end;
@@ -435,6 +520,7 @@ begin
   SayControlPlace('details', Self, FDetail.Tabs);
   SayControlPlace('copy', Self, FDetail.CopyButton);
   SayControlPlace('report', Self, FReportButton);
+  SayControlPlace('timeline', Self, FTimeline);
   for View := Low(TDeviceView) to High(TDeviceView) do
     SayControlPlace('view-' + ViewKey(View), Self, FViewButtons[View]);
 end;
@@ -456,10 +542,15 @@ begin
     else
       Say('no device ' + DeviceId);
     ShowChosen;
+    if (FTreePane.Chosen <> nil) and (FTreePane.Chosen.Node <> nil) then
+      Say(Format('status %s %s %s: %s', [FTreePane.Chosen.Key, StatusKey(FTreePane.Chosen.Node.Status),
+        FTreePane.Chosen.Node.StatusCode, FTreePane.Chosen.Node.StatusText]));
   end;
   FDetail.Page := Page;
   if WantsRates then
     StartTimer(RatesTimer, RatesMilliseconds);
+  if FFollower <> nil then
+    StartTimer(EventsTimer, EventsMilliseconds);
   Say('view ' + ViewKey(FView));
   Say('page ' + DevicePageKeys[FDetail.Page]);
   TellPlaces;
@@ -505,7 +596,12 @@ begin
     Exit;
   ShowChosen;
   if FTreePane.Chosen <> nil then
+  begin
     Say('chose ' + FTreePane.Chosen.Key);
+    if FTreePane.Chosen.Node <> nil then
+      Say(Format('status %s %s %s: %s', [FTreePane.Chosen.Key, StatusKey(FTreePane.Chosen.Node.Status),
+        FTreePane.Chosen.Node.StatusCode, FTreePane.Chosen.Node.StatusText]));
+  end;
 end;
 
 procedure TDeviceManagerWindow.PageChanged(Sender: TControl);
@@ -551,6 +647,8 @@ begin
       end
       else
         StopTimer(RatesTimer);
+    EventsTimer:
+      FollowEvents;
   end;
 end;
 

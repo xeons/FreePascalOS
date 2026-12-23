@@ -22,9 +22,12 @@
   it is connected to and what is connected to it), Identifiers (as the
   driver matcher sees them, most specific first, and the properties),
   Resources (memory, ports, interrupts with their counts and rates,
-  buses, GPIO), Driver (which took it, or that none did and what would
-  match), Log (the kernel log's lines about it) and Details (the decoded
-  raw data: a configuration space, descriptors, an EDID).
+  buses, GPIO, the DMA domain), Driver (which took it and why: the rule
+  and its rank, every driver that matched and what came of it; or what
+  it waits for, why it failed, who disabled it), Log (the kernel log's
+  lines about it) and Details (the decoded raw data: a configuration
+  space, descriptors, an EDID). The Overview has the status code, the
+  links to the devices it needs and that need it, and its history.
 }
 unit DeviceManager.DevicePages;
 
@@ -57,7 +60,8 @@ implementation
 
 uses
   SysUtils,
-  Devices.KernelLog;
+  Devices.KernelLog,
+  Devices.ManagerOutput;
 
 function Join(Lines: TStrings): string;
 begin
@@ -96,8 +100,31 @@ begin
   Lines.Add(Format('Status:       %s %s', [StatusMark(Node.Status), StatusName(Node.Status)]));
   if Node.StatusText <> '' then
     Lines.Add('              ' + Node.StatusText);
+  if Node.StatusCode <> '' then
+    Lines.Add('Code:         ' + Node.StatusCode);
   if Node.Driver <> '' then
     Lines.Add('Driver:       ' + Node.Driver);
+  if Node.KernelId <> 0 then
+    Lines.Add(Format('Node:         %d (the device manager''s)', [Node.KernelId]));
+  if Node.HotPlugged then
+    Lines.Add('Arrived:      ' + MillisecondsText(Node.CreatedTime) + ' after start (hot plugged)');
+  if Node.Remembered then
+  begin
+    Lines.Add('Not connected: last seen ' + MillisecondsText(Node.StateTime) + ' after start.');
+    Lines.Add('  Kept as a record of this boot; devices of earlier boots come with the driver service.');
+  end;
+  if Length(Node.Links) > 0 then
+  begin
+    Lines.Add('');
+    Lines.Add('Links:');
+    WriteLinks(Node, Lines, '  ');
+  end;
+  if Length(Node.History) > 0 then
+  begin
+    Lines.Add('');
+    Lines.Add('History:');
+    WriteHistory(Node, Lines, '  ');
+  end;
   Lines.Add('');
   if Node.Parent <> nil then
     Lines.Add('Connected to: ' + Node.Parent.Name + '  [' + Node.Parent.Id + ']');
@@ -183,6 +210,27 @@ procedure AddDriver(Node: TDeviceNode; Lines: TStrings);
 var
   Index: Integer;
 begin
+  if Node.KernelId <> 0 then
+  begin
+    if Node.Driver <> '' then
+      Lines.Add('Driver: ' + Node.Driver)
+    else
+      Lines.Add('No driver runs it.');
+    Lines.Add('');
+    Lines.Add('Why this driver:');
+    WriteWhyDriver(Node, Lines, '  ');
+    if Node.Identifiers.Count > 0 then
+    begin
+      Lines.Add('');
+      Lines.Add('Its identifiers, as the rules see them:');
+      for Index := 0 to Node.Identifiers.Count - 1 do
+        Lines.Add('  ' + Node.Identifiers[Index]);
+    end;
+    Lines.Add('');
+    Lines.Add('Drivers are built into the kernel: disabling, binding another and restarting come with stage M3 ' +
+      '(driver.disable= at boot disables one now).');
+    Exit;
+  end;
   if (Node.Driver <> '') and Node.DriverImplied then
   begin
     Lines.Add('Run by the kernel itself: ' + Node.Driver);
