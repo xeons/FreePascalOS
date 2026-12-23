@@ -30,8 +30,10 @@
     its own, matched and ranked like the built-in ones
     (Relay.UsbDevices): its tables in Linux's usb_device_id form, rank
     from the fields named, a property condition (property.NAME = VALUE)
-    checked when it is offered a node, and more conditions winning over
-    fewer among equals.
+    checked when it is offered a node (one condition more: a rule with
+    more conditions outranks one with fewer at the same rank). The
+    devices there before it was registered are matched again once the
+    index is complete (Relay.Rematching).
   - A dual-mode driver's kernel build is a built-in driver of the same
     name, which registered itself as dual-mode at boot
     (RegisterDualModeDriver) with the mode its manifest puts first.
@@ -45,9 +47,12 @@
   kernel|user (the kernel option, for debugging), the one set at run
   time (drivers mode, ControlRelaySetMode), the one the driver service
   registers (its setting, or the manifest's first mode), the default
-  the built-in gave. It applies to devices bound from then on: a device
-  bound already keeps its driver until it is plugged in again (a
-  kernel-mode driver has no stop path to hand the device over with).
+  the built-in gave. Set at run time, it applies to devices bound from
+  then on: a device bound already keeps its driver until it is plugged
+  in again (a kernel-mode driver has no stop path to hand the device
+  over with). Once the index is complete, the devices bound at boot in
+  the other mode than the index settled on are set up again in its
+  mode (Relay.Rematching).
 
   A test driver (DriverIndexTest) is taken only with driver.test=usb.
 }

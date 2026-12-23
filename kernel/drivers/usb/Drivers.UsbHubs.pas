@@ -454,6 +454,13 @@ begin
       TakePortDeviceAway(Hub, Port, ': device failed, taken away');
       Hub^.PortFailed[Port] := True;
     end;
+    { Asked to be set up afresh (UsbEnumerateDeviceAgain). }
+    if (Hub^.Devices[Port] <> nil) and Hub^.Devices[Port]^.EnumerateAgain then
+    begin
+      TakePortDeviceAway(Hub, Port, ': device taken away to be set up again (a better driver wants it)');
+      Hub^.PortFailed[Port] := False;
+      SetUpPortDevice(Hub, Port);
+    end;
   end;
   for Port := 1 to Hub^.Description.PortCount do
     if Hub^.Devices[Port] <> nil then
