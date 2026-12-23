@@ -55,6 +55,7 @@ procedure CommonInterruptEntry;
 implementation
 
 uses
+  Kernel.Arch.ProcessorBlock,
   Kernel.Interrupts;
 
 const
@@ -90,6 +91,43 @@ asm
   mov qword ptr [rsp + 32], 1
 @GsBaseChecked:
   pop rdx
+  pop rcx
+  pop rax
+  { A machine check from a program leaves its own stack for the thread's
+    kernel stack (empty while the thread runs the program), as any other
+    exception from a program would be on, so its handler may end the
+    thread (Kernel.Arch.MachineCheckException); Linux does the same. }
+  cmp qword ptr [rsp], VectorMachineCheck
+  jne @FromKernel
+  test byte ptr [rsp + 24], 3
+  jz @FromKernel
+  push rax
+  push rcx
+  push rsi
+  { Stack: rsi, rcx, rax, vector (+24), error code, RIP, CS, RFLAGS,
+    RSP, SS (+72). }
+  mov rsi, rsp
+  mov rax, qword ptr gs:[ProcessorSystemCallStackOffset]
+  sub rax, 56
+  mov rcx, qword ptr [rsi + 24]
+  mov qword ptr [rax], rcx
+  mov rcx, qword ptr [rsi + 32]
+  mov qword ptr [rax + 8], rcx
+  mov rcx, qword ptr [rsi + 40]
+  mov qword ptr [rax + 16], rcx
+  mov rcx, qword ptr [rsi + 48]
+  mov qword ptr [rax + 24], rcx
+  mov rcx, qword ptr [rsi + 56]
+  mov qword ptr [rax + 32], rcx
+  mov rcx, qword ptr [rsi + 64]
+  mov qword ptr [rax + 40], rcx
+  mov rcx, qword ptr [rsi + 72]
+  mov qword ptr [rax + 48], rcx
+  mov rsp, rax
+  push qword ptr [rsi + 16]
+  push qword ptr [rsi + 8]
+  push qword ptr [rsi]
+  pop rsi
   pop rcx
   pop rax
 @FromKernel:

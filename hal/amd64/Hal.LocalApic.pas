@@ -68,6 +68,15 @@ procedure StartLocalApicOneShotTimer(Vector: Byte);
 procedure SetLocalApicTimerCount(Count: LongWord);
 procedure StopLocalApicTimer;
 
+{ Machine check interrupts (Kernel.Arch.MachineChecks). The corrected
+  machine check interrupt entry (LVT CMCI, Intel's), unmasked on Vector. }
+procedure LocalApicSetCorrectedMachineCheckVector(Vector: Byte);
+{ AMD's extended interrupt entry Offset (the APIC's extended LVT at
+  0x500 + 16 * Offset, Linux's setup_APIC_eilvt): set to Vector, fixed
+  delivery, unmasked. False if the APIC has no such entry or the entry
+  already carries another vector unmasked. }
+function LocalApicSetExtendedEntry(Offset: LongWord; Vector: Byte): Boolean;
+
 implementation
 
 uses
@@ -97,6 +106,9 @@ const
   RegisterTimerInitialCount = $380;
   RegisterTimerCurrentCount = $390;
   RegisterTimerDivide = $3E0;
+  RegisterLvtCorrectedMachineCheck = $2F0;
+  RegisterExtendedFeatures = $400;
+  RegisterExtendedLvtBase = $500;
 
   SpuriousVectorApicEnable = $100;
   LvtMasked = LongWord(1) shl 16;
@@ -304,6 +316,28 @@ procedure StopLocalApicTimer;
 begin
   WriteApicRegister(RegisterLvtTimer, LvtMasked);
   WriteApicRegister(RegisterTimerInitialCount, 0);
+end;
+
+procedure LocalApicSetCorrectedMachineCheckVector(Vector: Byte);
+begin
+  WriteApicRegister(RegisterLvtCorrectedMachineCheck, Vector);
+end;
+
+function LocalApicSetExtendedEntry(Offset: LongWord; Vector: Byte): Boolean;
+var
+  Count: LongWord;
+  Current: LongWord;
+begin
+  { Bits 23:16 of the extended feature register: how many extended LVT
+    entries there are. }
+  Count := (ReadApicRegister(RegisterExtendedFeatures) shr 16) and $FF;
+  if Offset >= Count then
+    Exit(False);
+  Current := ReadApicRegister(RegisterExtendedLvtBase + Offset * 16);
+  if ((Current and LvtMasked) = 0) and ((Current and $FF) <> 0) and ((Current and $FF) <> Vector) then
+    Exit(False);
+  WriteApicRegister(RegisterExtendedLvtBase + Offset * 16, Vector);
+  Result := True;
 end;
 
 end.
