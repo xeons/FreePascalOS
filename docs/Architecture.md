@@ -1551,7 +1551,7 @@ the desktop, taskbar, Start menu, desktop switcher, notification area and window
 
 ### [Device nodes and the device manager (kernel)](architecture/device-nodes.md)
 
-what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and the devices command, the tests
+what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and devices, the tests
 
   - [The units](architecture/device-nodes.md#the-units)
   - [Nodes](architecture/device-nodes.md#nodes)

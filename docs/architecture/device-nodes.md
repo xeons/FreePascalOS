@@ -1,6 +1,6 @@
 # Device nodes and the device manager (kernel)
 
-<!-- summary: what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and the devices command, the tests -->
+<!-- summary: what migration phase 1's PCI and USB steps built: device nodes, driver descriptions and their match tables, ranking, kernel services and suppliers as the start order, the console step, PCI hot plug through the device manager, USB devices and interfaces as nodes with Linux's usb_device_id rules, unplug, driver.disable=, the [devices] list, /dev/devices and devices, the tests -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -310,11 +310,10 @@ status code and reason of what is not working), `info`, `show DEVICE`
   `-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`, so the
   port's own slot is what the kernel scans): `devices rescan` powers
   the slot (its power controller holds the card off until then, as on
-  a PC), the drive gets a node and nvme, its disk appears in /dev,
-  `devices events` (following the event stream) prints `added` and
-  `bound nvme`, and the generation goes up. There is no hot plug
-  interrupt yet: the slot is looked at on a rescan (`devices rescan`,
-  the USB4 connection manager).
+  a PC), the drive gets a node and nvme, its disk appears in /dev, an
+  open waiting for events reads `added`, `starting`, `bound`, and the
+  generation goes up. There is no hot plug interrupt yet: the slot is
+  looked at on a rescan (devices, the USB4 connection manager).
 - `make usb-nodes-qemu-test` (QEMU, `scripts/test-usb-nodes.py`): with
   a keyboard, a tablet, a USB disk, a USB audio device under
   `driver.disable=audio` and a hub with a mouse on QEMU's xHCI, the
