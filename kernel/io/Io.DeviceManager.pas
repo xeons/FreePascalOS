@@ -119,6 +119,21 @@ procedure BindClaimedDeviceNode(Node: PDeviceNode; Driver: PDriverDescription; R
 { The chosen driver of Node (bound or not), nil if none. }
 function ChosenDriverOf(Node: PDeviceNode): PDriverDescription;
 
+{ Matching again for drivers registered late (the driver index's user-
+  mode drivers: Relay.Rematching). A driver is new to Node when it is
+  not among Node's candidates: it was registered after they were
+  found. }
+{ The best new driver whose rule outranks the bound driver's (higher
+  rank, or more conditions at the same rank, or a better device tree
+  score); nil if none, if Node is not started or its driver was the
+  administrator's choice. }
+function NewDriverOutranking(Node: PDeviceNode): PDriverDescription;
+{ Node has no driver (none matched, or each declined) and a new driver
+  matches it: its candidates are found again (those that declined keep
+  their decline) and it is Found, for the next BindDevices. False if
+  no new driver matches. }
+function OfferNodeToNewDrivers(Node: PDeviceNode): Boolean;
+
 { For Io.DeviceStopping (stop and start, migration phase 3). }
 { Node's driver was stopped and removed: the node keeps no driver and
   goes to State with StatusCode and Reason (Unbound, or Found to be
@@ -361,6 +376,7 @@ begin
     Candidate.Order := Drivers[Index]^.Order;
     Candidate.Rank := Rank;
     Candidate.MatchScore := Score;
+    Candidate.Conditions := MatchConditionCount(Match^);
     Candidate.Match := Match;
     Candidate.Disabled := Drivers[Index]^.Disabled;
     if Candidate.Disabled then
@@ -707,7 +723,9 @@ begin
       { A device tree rule for a later compatible string ranks lower too. }
       if (Node^.Candidates[Index].Rank < Node^.Candidates[Winner].Rank) or
          ((Node^.Candidates[Index].Rank = Node^.Candidates[Winner].Rank) and
-          (Node^.Candidates[Index].MatchScore < Node^.Candidates[Winner].MatchScore)) then
+          ((Node^.Candidates[Index].Conditions < Node^.Candidates[Winner].Conditions) or
+           ((Node^.Candidates[Index].Conditions = Node^.Candidates[Winner].Conditions) and
+            (Node^.Candidates[Index].MatchScore < Node^.Candidates[Winner].MatchScore)))) then
         Node^.Candidates[Index].Outcome := DeviceCandidateLowerRank
       else
         Node^.Candidates[Index].Outcome := DeviceCandidateNotTried;
@@ -941,6 +959,119 @@ begin
   Inc(Driver^.BoundCount);
   UnlockDeviceTree;
   SetDeviceNodeState(Node, DeviceStateStarted, DeviceStatusNone, nil, DeviceEventDriverBound);
+  ReleaseMutex(BindLock);
+end;
+
+{ --- Matching again (Relay.Rematching) --------------------------------------- }
+
+function IsCandidateOf(Node: PDeviceNode; DriverIndex: LongInt): Boolean;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Node^.CandidateCount - 1 do
+    if Node^.Candidates[Index].DriverIndex = DriverIndex then
+      Exit(True);
+  Result := False;
+end;
+
+{ Candidate's rule ranks above Other's: probes and registration order
+  are left out (they only order equals). }
+function RuleOutranks(constref Candidate, Other: TMatchCandidate): Boolean;
+begin
+  if Candidate.Rank <> Other.Rank then
+    Exit(Candidate.Rank > Other.Rank);
+  if Candidate.Conditions <> Other.Conditions then
+    Exit(Candidate.Conditions > Other.Conditions);
+  Result := Candidate.MatchScore > Other.MatchScore;
+end;
+
+function NewDriverOutranking(Node: PDeviceNode): PDriverDescription;
+var
+  Index: LongInt;
+  Bound: LongInt;
+  Match: PDeviceMatch;
+  Rank: LongWord;
+  Score: LongInt;
+  Best: TMatchCandidate;
+  Trial: TMatchCandidate;
+begin
+  Result := nil;
+  AcquireMutex(BindLock);
+  if (Node^.State <> DeviceStateStarted) or (Node^.Driver = nil) or (Node^.ChosenDriver <> nil) then
+  begin
+    ReleaseMutex(BindLock);
+    Exit;
+  end;
+  Bound := -1;
+  for Index := 0 to Node^.CandidateCount - 1 do
+    if Drivers[Node^.Candidates[Index].DriverIndex] = Node^.Driver then
+      Bound := Index;
+  { Bound without a rule of its own (claimed along with another
+    interface): left as it is. }
+  if Bound >= 0 then
+  begin
+    Best := Node^.Candidates[Bound];
+    for Index := 0 to DriverCount - 1 do
+    begin
+      if Drivers[Index]^.Disabled or IsCandidateOf(Node, Index) then
+        Continue;
+      Match := MatchOf(Drivers[Index], Node, Rank, Score);
+      if Match = nil then
+        Continue;
+      ZeroMemory(@Trial, SizeOf(Trial));
+      Trial.DriverIndex := Index;
+      Trial.Rank := Rank;
+      Trial.MatchScore := Score;
+      Trial.Conditions := MatchConditionCount(Match^);
+      if RuleOutranks(Trial, Best) then
+      begin
+        Best := Trial;
+        Result := Drivers[Index];
+      end;
+    end;
+  end;
+  ReleaseMutex(BindLock);
+end;
+
+function OfferNodeToNewDrivers(Node: PDeviceNode): Boolean;
+var
+  Index: LongInt;
+  Kept: LongInt;
+  Rank: LongWord;
+  Score: LongInt;
+  Declined: array[0..DeviceMaximumCandidates - 1] of LongInt;
+  DeclinedCount: LongInt;
+begin
+  Result := False;
+  AcquireMutex(BindLock);
+  if (Node^.State <> DeviceStateNoDriver) or (Node^.Driver <> nil) or (Node^.HeldStatus <> 0) then
+  begin
+    ReleaseMutex(BindLock);
+    Exit;
+  end;
+  for Index := 0 to DriverCount - 1 do
+    if not Drivers[Index]^.Disabled and not IsCandidateOf(Node, Index) and
+       (MatchOf(Drivers[Index], Node, Rank, Score) <> nil) then
+      Result := True;
+  if Result then
+  begin
+    DeclinedCount := 0;
+    for Index := 0 to Node^.CandidateCount - 1 do
+      if Node^.Candidates[Index].Outcome = DeviceCandidateDeclined then
+      begin
+        Declined[DeclinedCount] := Node^.Candidates[Index].DriverIndex;
+        Inc(DeclinedCount);
+      end;
+    FindCandidates(Node);
+    for Index := 0 to Node^.CandidateCount - 1 do
+      for Kept := 0 to DeclinedCount - 1 do
+        if Node^.Candidates[Index].DriverIndex = Declined[Kept] then
+          Node^.Candidates[Index].Outcome := DeviceCandidateDeclined;
+    if ChosenIndex(Node) >= 0 then
+      SetDeviceNodeState(Node, DeviceStateFound, DeviceStatusNone, nil, 0)
+    else
+      Result := False;
+  end;
   ReleaseMutex(BindLock);
 end;
 

@@ -69,6 +69,7 @@ uses
   Relay.Registry,
   Relay.Index,
   Relay.UsbDevices,
+  Relay.Rematching,
   Debug.Output;
 
 type
@@ -219,6 +220,8 @@ begin
       begin
         MarkIndexComplete;
         WakeAllRelays;
+        { The devices matched before the index was: again. }
+        AskForRematching;
       end;
     end;
     FreeMessage(Message);
@@ -288,6 +291,7 @@ procedure StartRelayService;
 begin
   InitializeMutex(ServiceLock);
   ServiceChannel := nil;
+  StartRematching;
   if CreatePort(DriverServicePortName, 0, 0, ServicePort) <> ErrorNone then
   begin
     ServicePort := nil;

@@ -507,6 +507,7 @@ begin
       Timeout := 1;
     if Timeout > 0 then
       WaitForHandles(Copy(Handles, 0, Count), Timeout);
+    NoteHostWake;
     if FStream <> nil then
       FStream.Woken;
     if FBus <> nil then

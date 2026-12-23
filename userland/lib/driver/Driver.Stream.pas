@@ -82,10 +82,54 @@ type
     property WaitingCount: LongInt read FWaitingCount;
   end;
 
+{ The host woke (its wait returned): the time completions carrying a
+  report's time measure the host's wake against (the relay's latency
+  stages, TAbiDriverRingEntry.Code). }
+procedure NoteHostWake;
+
 implementation
 
 uses
-  Sys.Objects;
+  Sys.Objects,
+  Sys.Time;
+
+var
+  HostWokenAt: QWord;
+
+function MicrosecondsNow: QWord;
+begin
+  Result := MonotonicNanoseconds div 1000;
+end;
+
+procedure NoteHostWake;
+begin
+  HostWokenAt := MicrosecondsNow;
+end;
+
+{ Code's stamps for a completion carrying ReportTime: the host's wake
+  and now, after the report (at least 1 for now: 0 is "none"). }
+function StageStamps(ReportTime: QWord): QWord;
+var
+  Woke: QWord;
+  Done: QWord;
+  Now: QWord;
+begin
+  Now := MicrosecondsNow;
+  if (ReportTime = 0) or (Now < ReportTime) then
+    Exit(0);
+  Done := Now - ReportTime;
+  { Woken before the report came: the host was awake already. }
+  Woke := 0;
+  if HostWokenAt > ReportTime then
+    Woke := HostWokenAt - ReportTime;
+  if Done > High(LongWord) then
+    Done := High(LongWord);
+  if Woke > Done then
+    Woke := Done;
+  if Done = 0 then
+    Done := 1;
+  Result := Woke or (Done shl 32);
+end;
 
 function TRequestStream.Open(Section, SubmitEvent, CompleteEvent: Int64; SectionBytes, EntryCount: LongWord): Boolean;
 begin
@@ -178,6 +222,7 @@ begin
   Entry.Status := Status;
   Entry.Value := Value;
   Entry.Offset := ReportTime;
+  Entry.Code := StageStamps(ReportTime);
   Entry.BufferOffset := Request.Entry.BufferOffset;
   Entry.BufferLength := Request.Entry.BufferLength;
   PutOrKeep(Entry);

@@ -302,6 +302,9 @@ type
     IsGone: Boolean;
     { Its class drivers were told it went (only once). }
     IsTakenAway: Boolean;
+    { UsbEnumerateDeviceAgain asked for it: the port watcher takes it
+      away and sets it up afresh, as if unplugged and plugged in. }
+    EnumerateAgain: Boolean;
     RemovalHandlers: array[0..MaximumDeviceHandlers - 1] of TUsbRemovalEntry;
     RemovalHandlerCount: Integer;
   end;
@@ -420,6 +423,13 @@ function UsbConfigureHub(Device: PUsbDevice; PortCount, ThinkTime: LongWord; IsM
   takes it away. PassiveLevel; not from a removal handler. }
 function UsbResetDevice(Device: PUsbDevice): Boolean;
 procedure UsbTakeDeviceAway(Device: PUsbDevice; What: PChar);
+{ Asks the port watcher to take the device away and set it up afresh
+  (its interfaces offered to the drivers again), as if it were
+  unplugged and plugged in: for a device whose interface a better
+  driver now wants while the driver bound to it cannot stop (the device
+  manager's matching again, once the driver index is complete). Any
+  level below dispatch; does not wait. }
+procedure UsbEnumerateDeviceAgain(Device: PUsbDevice);
 { Wakes the port watcher (callable at dispatch level): a hub's port
   changed. }
 procedure UsbWakePortWatcher;
@@ -3068,6 +3078,14 @@ begin
   SignalEvent(PortsChanged);
 end;
 
+procedure UsbEnumerateDeviceAgain(Device: PUsbDevice);
+begin
+  if (Device = nil) or Device^.IsTakenAway then
+    Exit;
+  Device^.EnumerateAgain := True;
+  SignalEvent(PortsChanged);
+end;
+
 function UsbResetDevice(Device: PUsbDevice): Boolean;
 const
   PortLockWaitMilliseconds = 30000;
@@ -3190,6 +3208,13 @@ begin
   if (Status and PortConnected) = 0 then
     Controller^.PortFailed[PortNumber] := False;
   Device := Controller^.PortDevices[PortNumber];
+  if (Device <> nil) and Device^.EnumerateAgain and not Device^.IsGone and ((Status and PortConnected) <> 0) then
+  begin
+    TakePortDeviceAway(Controller, PortNumber, ': device taken away to be set up again (a better driver wants it)');
+    Controller^.PortFailed[PortNumber] := False;
+    SetUpPluggedDevice(Controller, PortNumber);
+    Exit;
+  end;
   case DecideRootPortAction(Status, RootPortIsUsb3(Controller^.RootPorts, PortNumber), Device <> nil,
        (Device <> nil) and Device^.IsGone, Controller^.PortFailed[PortNumber]) of
     RootPortTakeAway:

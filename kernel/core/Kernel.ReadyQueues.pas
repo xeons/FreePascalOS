@@ -322,6 +322,9 @@ var
   LastPlace: PProcessorPlace;
 begin
   Result.WholeCoreIdle := CoreSiblingsIdle(Candidate^.Index);
+  { Only idle candidates are scored as idle ones: this one is the
+    current processor's idle thread, interrupted. }
+  Result.IsAwakeWaker := (Candidate = CurrentProcessor) and IsIdle(Candidate);
   Result.IsLastProcessor := Candidate = Last;
   Result.LastIsHot := LastIsHot;
   Result.SharesLevel2WithLast := False;

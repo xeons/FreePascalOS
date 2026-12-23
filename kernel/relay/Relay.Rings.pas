@@ -117,7 +117,11 @@ begin
   if Relay^.SubmitEvent <> nil then
     DereferenceObject(Relay^.SubmitEvent);
   if Relay^.CompleteEvent <> nil then
+  begin
+    { The host may still hold it: no more taking in its calls. }
+    Relay^.CompleteEvent^.SetRoutine := nil;
     DereferenceObject(Relay^.CompleteEvent);
+  end;
   if Relay^.RingSection <> nil then
     DereferenceObject(Relay^.RingSection);
   Relay^.SubmitEvent := nil;

@@ -381,6 +381,69 @@ begin
   CheckNumber(NextCandidateToTry(List, 3), 2, 'declined and failed candidates are passed over');
 end;
 
+{ The design's "a match with more conditions outranks one with fewer at
+  the same rank". }
+function RuleCandidate(Driver: Integer; constref Match: TDeviceMatch; Order: Integer): TMatchCandidate;
+begin
+  Result := Candidate(Driver, MatchRank(Match), Order);
+  Result.Conditions := MatchConditionCount(Match);
+end;
+
+procedure TestConditionRanking;
+var
+  List: array[0..3] of TMatchCandidate;
+  Match: TDeviceMatch;
+begin
+  CheckNumber(MatchConditionCount(UsbInterfaceClassMatch(3, MatchAny, MatchAny, nil)), 1,
+    'an interface class rule has one condition');
+  CheckNumber(MatchConditionCount(UsbInterfaceClassMatch(3, 1, 1, nil)), 3, 'a class triple three');
+  CheckNumber(MatchConditionCount(UsbVendorInterfaceMatch($32AC, 3, MatchAny, MatchAny, nil)), 2,
+    'a vendor''s interface class two');
+  CheckNumber(MatchConditionCount(UsbDeviceInterfaceMatch($0627, 1, 3, 1, 1, nil)), 5,
+    'vendor, product and class triple five');
+  CheckNumber(MatchConditionCount(UsbDeviceVersionMatch($0627, 1, $100, $200, nil)), 3,
+    'a release range counts once');
+  CheckNumber(MatchConditionCount(PciClassMatch(MatchAny, $010601, $FFFFFF, nil)), 3,
+    'a PCI class with subclass and interface: three');
+  CheckNumber(MatchConditionCount(PciClassMatch($8086, $010600, $FFFF00, nil)), 3, 'a vendor''s class and subclass');
+  Match := UsbDeviceInterfaceMatch($0627, 1, 3, 1, 1, nil);
+  Match.ExtraConditions := 1;
+  CheckNumber(MatchConditionCount(Match), 6, 'a property condition counts');
+
+  { Same rank (class): the vendor's interface class wins over the class
+    alone, though registered later. }
+  List[0] := RuleCandidate(0, UsbInterfaceClassMatch(3, MatchAny, MatchAny, nil), 0);
+  List[1] := RuleCandidate(1, UsbVendorInterfaceMatch($32AC, 3, MatchAny, MatchAny, nil), 1);
+  CheckNumber(LongInt(List[0].Rank), LongInt(List[1].Rank), 'both rules are class rank');
+  OrderCandidates(List, 2);
+  CheckNumber(List[0].DriverIndex, 1, 'more conditions outrank fewer at the same rank');
+
+  { Same rank (vendor and product): the class triple beside them wins,
+    and a property condition beside the same rule wins again. }
+  List[0] := RuleCandidate(0, UsbDeviceMatch($0627, 1, nil), 0);
+  List[1] := RuleCandidate(1, UsbDeviceInterfaceMatch($0627, 1, 3, 1, 1, nil), 1);
+  Match := UsbDeviceInterfaceMatch($0627, 1, 3, 1, 1, nil);
+  Match.ExtraConditions := 1;
+  List[2] := RuleCandidate(2, Match, 2);
+  OrderCandidates(List, 3);
+  CheckNumber(List[0].DriverIndex, 2, 'the rule with a property condition first');
+  CheckNumber(List[1].DriverIndex, 1, 'then the one with the class triple');
+  CheckNumber(List[2].DriverIndex, 0, 'then vendor and product alone');
+
+  { The rank still comes first: a class rule with many conditions loses
+    to vendor and product. }
+  List[0] := RuleCandidate(0, UsbVendorInterfaceMatch($045E, $FF, $5D, 1, nil), 0);
+  List[1] := RuleCandidate(1, UsbDeviceMatch($045E, $028E, nil), 1);
+  OrderCandidates(List, 2);
+  CheckNumber(List[0].DriverIndex, 1, 'a higher rank beats more conditions');
+
+  { Equal conditions: the registration order as before. }
+  List[0] := RuleCandidate(0, UsbInterfaceClassMatch(3, MatchAny, MatchAny, nil), 4);
+  List[1] := RuleCandidate(1, UsbInterfaceClassMatch(3, MatchAny, MatchAny, nil), 3);
+  OrderCandidates(List, 2);
+  CheckNumber(List[0].DriverIndex, 1, 'equal conditions: the earlier registered');
+end;
+
 { --- Start order and waiting ---------------------------------------------- }
 
 var
@@ -817,6 +880,7 @@ begin
   TestUsbTableOrder;
   TestUsbRuleTexts;
   TestRanking;
+  TestConditionRanking;
   TestStartOrder;
   TestSuppliers;
   TestCycles;
