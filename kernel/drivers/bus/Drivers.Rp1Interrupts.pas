@@ -38,6 +38,10 @@
 
   Each source has one handler; RP1's few shared sources (the display
   outputs) are left to whoever comes first.
+
+  A source's vector is kept across its peripheral's stop and start, and
+  given back to the message controller when RP1 itself stops
+  (StopRp1Interrupts, as Linux's rp1_remove frees its MSI-X vectors).
 }
 unit Drivers.Rp1Interrupts;
 
@@ -63,8 +67,8 @@ type
     LevelTriggered: Boolean;
     Connected: Boolean;
     { Its message vector, kept once taken: a peripheral's driver that
-      stops and starts again gets the same one (the PCIe host's message
-      controller has no way to give one back). }
+      stops and starts again gets the same one; given back when RP1
+      stops. }
     VectorTaken: Boolean;
     Message: TInterruptMessage;
     { Handlers running now (a disconnect waits for them). }
@@ -87,6 +91,9 @@ type
 { Finds the MSI-X table, masks every entry, turns MSI-X on. False (with
   a line saying why) if the device has none or it cannot be mapped. }
 function StartRp1Interrupts(Interrupts: PRp1Interrupts): Boolean;
+{ RP1 stops (its peripherals stopped first): every source off, every
+  vector given back, MSI-X off, the table unmapped. Passive level. }
+procedure StopRp1Interrupts(Interrupts: PRp1Interrupts);
 
 { The TPlatformInterruptConnect of RP1's peripherals (Controller: the
   PRp1Interrupts). }
@@ -224,6 +231,36 @@ begin
   DebugWriteLine('');
   DebugEndMessage;
   Result := True;
+end;
+
+procedure HandleRp1Vector(Frame: PTrapFrame; Context: Pointer); forward;
+
+procedure StopRp1Interrupts(Interrupts: PRp1Interrupts);
+var
+  Number: LongWord;
+  Source: PRp1Source;
+  Control: Word;
+begin
+  if Interrupts^.Table = nil then
+    Exit;
+  for Number := 0 to Rp1InterruptCount - 1 do
+  begin
+    Source := @Interrupts^.Sources[Number];
+    WriteMsixConfig(Interrupts, RegisterClearAlias, Number, MsixConfigEnable);
+    if Number < Interrupts^.TableEntries then
+      WriteTable(Interrupts, Number, ExtendedEntryVectorControl, ExtendedEntryMasked);
+    Source^.Handler := nil;
+    Source^.Connected := False;
+    if Source^.VectorTaken and
+       not DisconnectPciMessageVector(Interrupts^.Pci, @HandleRp1Vector, Source, Source^.Message) then
+      ReportInterrupts('its vector could not be given back, interrupt', Number);
+    Source^.VectorTaken := False;
+  end;
+  Control := PciRead16(Interrupts^.Pci, Interrupts^.Capability + MessageControlOffset);
+  PciWrite16(Interrupts^.Pci, Interrupts^.Capability + MessageControlOffset,
+    Control and not (ExtendedControlEnable or ExtendedControlFunctionMask));
+  UnmapDeviceMemory(Interrupts^.Table, QWord(Interrupts^.TableEntries) * ExtendedEntrySize);
+  Interrupts^.Table := nil;
 end;
 
 procedure HandleRp1Vector(Frame: PTrapFrame; Context: Pointer);
