@@ -54,8 +54,8 @@
   card is brought up again and its disk (parked meanwhile) comes back
   with its partitions and volumes. A card changed while stopped (its
   CID differs) is a new disk, and the parked one fails. The device tree's
-  slot (sdhci-brcmstb, the Pi 5's) cannot stop yet: its cfg block set
-  up by PrepareBcm2712Slot is not undone.
+  slot (sdhci-brcmstb, the Pi 5's) does the same, and its removal puts
+  the cfg block set up by PrepareBcm2712Slot back as it was found.
 }
 unit Drivers.Sdhci;
 
@@ -156,6 +156,8 @@ type
     HasWatcher: Boolean;
     WatcherStopping: Boolean;
     WatcherEnded: TEvent;
+    { The BCM2712's cfg block, set up for SD (put back on removal). }
+    Bcm2712: TBcm2712SlotConfig;
   end;
 
 var
@@ -547,6 +549,7 @@ begin
   FreeHostBuffers(@Slot^.Host);
   if Slot^.Host.Registers <> nil then
     UnmapDeviceMemory(Slot^.Host.Registers, Slot^.RegistersBytes);
+  RestoreBcm2712Slot(Slot^.Bcm2712);
   FreeKernelMemory(Slot);
 end;
 
@@ -618,13 +621,13 @@ var
   PlatformCardsFound: Integer;
 
 { The quirks of the platform devices this driver takes. }
-procedure SetPlatformQuirks(Device: PPlatformDevice; var Quirks: TSdhciQuirks);
+procedure SetPlatformQuirks(Device: PPlatformDevice; Slot: PSdSlot; var Quirks: TSdhciQuirks);
 var
   TreeClockHertz: LongWord;
 begin
   if PlatformDeviceHasId(Device, 'brcm,bcm2712-sdhci') then
   begin
-    PrepareBcm2712Slot(Device, TreeClockHertz);
+    PrepareBcm2712Slot(Device, TreeClockHertz, Slot^.Bcm2712);
     Quirks.Flags := QuirkBrokenCardDetect;
     Quirks.FallbackClockHertz := TreeClockHertz;
   end
@@ -666,7 +669,7 @@ begin
     Exit;
   end;
   Slot^.Host.Dma := Device^.Dma;
-  SetPlatformQuirks(Device, Slot^.Host.Quirks);
+  SetPlatformQuirks(Device, Slot, Slot^.Host.Quirks);
   ListSlot(Slot);
   if StartSlot(Slot) then
     Inc(PlatformCardsFound);
@@ -701,13 +704,32 @@ begin
   Result := StartWithPlatformProbe(Node, @ProbePlatformSlot, 'its registers are missing or too short');
 end;
 
+function StopDeviceTreeSlot(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Device: PPlatformDevice;
+begin
+  Device := PlatformDeviceOfNode(Node);
+  Result := (Device = nil) or StopPlatformSlot(Device, Node, Reason);
+end;
+
+procedure RemoveDeviceTreeSlot(Node: PDeviceNode);
+var
+  Device: PPlatformDevice;
+begin
+  Device := PlatformDeviceOfNode(Node);
+  if Device <> nil then
+    RemovePlatformSlot(Device, Node);
+  NoteDeviceLetGo(Node);
+end;
+
 procedure RegisterDeviceTreeSdhciDriver;
 begin
   FillCompatibleMatches(DeviceTreeSlotMatches, DeviceTreeSlotIds);
   RegisterDeviceTreeDriver(DeviceTreeSlotDescription, 'sdhci-brcmstb', @DeviceTreeSlotMatches[0],
     DeviceServiceIoSystem, @StartDeviceTreeSlot);
-  DeviceTreeSlotDescription.StopRefusal := 'its driver cannot stop yet: the slot''s cfg block set up for SD is ' +
-    'not undone';
+  { docs/architecture/stop-and-start.md }
+  DeviceTreeSlotDescription.StopDevice := @StopDeviceTreeSlot;
+  DeviceTreeSlotDescription.RemoveDevice := @RemoveDeviceTreeSlot;
 end;
 
 function StartSdhciDevice(Node: PDeviceNode): TDeviceStartStatus;

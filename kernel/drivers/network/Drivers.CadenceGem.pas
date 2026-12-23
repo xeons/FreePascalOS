@@ -62,6 +62,14 @@
   The kernel option "gemdebug" logs the controller's counters every 10
   seconds; without it they are logged once if the link is up and no
   frame arrived in its first 10 seconds.
+
+  Stopping (docs/architecture/stop-and-start.md; Linux's macb_remove):
+  transmits refused from then on, receive and transmit off, every
+  interrupt masked, the timers and deferred calls cancelled (neither
+  arms the other again), the RP1 interrupt disconnected; the removal
+  takes the card from the list (its adapter stays the network layer's,
+  for the next start of the same node: Drivers.NetworkCards), gives the
+  rings and their pages back and unmaps the registers. The PHY is left as it is.
 }
 unit Drivers.CadenceGem;
 
@@ -83,6 +91,7 @@ uses
   Runtime.Atomic,
   Memory.Layout,
   Memory.KernelHeap,
+  Memory.DeviceMapping,
   Kernel.Arch.TrapFrame,
   Kernel.Arch.Cpu,
   Kernel.PriorityLevel,
@@ -99,6 +108,7 @@ uses
   Io.DeviceMatching,
   Io.DeviceTreeMatching,
   Io.DeviceNodes,
+  Io.DeviceTreeBus,
   Io.DeviceTreeDrivers,
   Io.NetworkAdapters,
   Drivers.NetworkCards,
@@ -140,6 +150,7 @@ type
     Device: PPlatformDevice;
     Name: PChar;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     Address: TEthernetAddress;
     Mdio: TMdioBus;
@@ -172,6 +183,8 @@ type
     PollTimer: TTimer;
     WatchCall: TDeferredCall;
     WatchTimer: TTimer;
+    { Its driver stops: nothing sent, no timer armed again. }
+    Stopping: Boolean;
   end;
 
 { --- Registers -------------------------------------------------------------- }
@@ -612,6 +625,11 @@ begin
   Card := PGemCard(Context);
   Result := False;
   PreviousLevel := AcquireSpinLock(Card^.TransmitLock);
+  if Card^.Stopping then
+  begin
+    ReleaseSpinLock(Card^.TransmitLock, PreviousLevel);
+    Exit;
+  end;
   if (Length = 0) or (Length > MaximumFrameBytes) then
   begin
     Inc(Card^.Card.Statistics.TransmitErrors);
@@ -686,6 +704,8 @@ begin
     if (Status and InterruptBusError) <> 0 then
       Inc(Card^.BusErrors);
   end;
+  if Card^.Stopping then
+    Exit;
   ReceiveFrames(Card);
   ReclaimTransmits(Card);
   if not Card^.UsesInterrupts then
@@ -704,6 +724,8 @@ var
   Link: TNetworkLinkState;
 begin
   Card := PGemCard(Context);
+  if Card^.Stopping then
+    Exit;
   ReadPhyLink(Card^.Mdio, Card^.PhyAddress, Link);
   if LinksDiffer(Link, Card^.MacLink) then
     ConfigureMacForLink(Card, Link);
@@ -774,7 +796,48 @@ begin
   Result := True;
 end;
 
-function ProbeCadenceGem(Device: PPlatformDevice): Boolean;
+{ What the bring-up took, given back (after StopCard, or a failed
+  bring-up). }
+procedure FreeCard(Card: PGemCard; RegistersBytes: QWord);
+var
+  Index: Integer;
+begin
+  for Index := 0 to PagesPerRing - 1 do
+  begin
+    if Card^.ReceivePages[Index].Address <> nil then
+      FreeDmaBuffer(Card^.ReceivePages[Index]);
+    if Card^.TransmitPages[Index].Address <> nil then
+      FreeDmaBuffer(Card^.TransmitPages[Index]);
+  end;
+  if Card^.Descriptors.Address <> nil then
+    FreeDmaBuffer(Card^.Descriptors);
+  if Card^.Registers <> nil then
+    UnmapDeviceMemory(Card^.Registers, RegistersBytes);
+  FreeKernelMemory(Card);
+end;
+
+procedure StopCard(Card: PGemCard);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Card^.TransmitLock);
+  Card^.Stopping := True;
+  ReleaseSpinLock(Card^.TransmitLock, PreviousLevel);
+  ChangeGem(Card, GemNetworkControl, ControlReceiveEnable or ControlTransmitEnable, 0);
+  WriteGem(Card, GemInterruptDisable, $FFFFFFFF);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  if Card^.UsesInterrupts then
+    DisconnectPlatformInterrupt(Card^.Device, 0, @HandleGemInterrupt, Card);
+  Card^.UsesInterrupts := False;
+  CancelDeferredCall(Card^.ServiceCall);
+  CancelDeferredCall(Card^.WatchCall);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  ResetController(Card);
+end;
+
+function ProbeCadenceGem(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
 var
   Card: PGemCard;
   Length: QWord;
@@ -796,8 +859,10 @@ begin
   if (Card^.Registers = nil) or (Length < GemQueueReceiveFirst + MaximumQueues * 4) then
   begin
     ReportFailure(Card, 'mapping: registers missing or short, length', Int64(Length));
+    FreeCard(Card, Length);
     Exit;
   end;
+  Card^.RegistersBytes := Length;
   ModuleId := ReadGem(Card, GemModuleId);
   Design1 := ReadGem(Card, GemDesignConfiguration1);
   Design6 := ReadGem(Card, GemDesignConfiguration6);
@@ -807,11 +872,13 @@ begin
   if ((ModuleId shr ModuleIdShift) and ModuleIdMask) < ModuleIdOfGem then
   begin
     ReportFailure(Card, 'identification: not a GEM (all ones: RP1 unreachable), id', ModuleId);
+    FreeCard(Card, Length);
     Exit;
   end;
   if (Design6 and Design6DmaAddress64) = 0 then
   begin
     ReportFailure(Card, 'design: no 64-bit DMA (RP1 needs it), dcfg6', Design6);
+    FreeCard(Card, Length);
     Exit;
   end;
   InitializeSpinLock(Card^.ReceiveLock);
@@ -823,12 +890,14 @@ begin
   if not FindMacAddress(Card) then
   begin
     ReportFailure(Card, 'address: no usable Ethernet address in local-mac-address or SA1', -1);
+    FreeCard(Card, Length);
     Exit;
   end;
   if not AllocateDmaBuffer(Card^.Dma, DescriptorBufferBytes, DmaShared, Card^.Descriptors) or
      not AllocateRingPages(Card, Card^.ReceivePages) or not AllocateRingPages(Card, Card^.TransmitPages) then
   begin
     ReportFailure(Card, 'memory: not enough DMA memory', -1);
+    FreeCard(Card, Length);
     Exit;
   end;
   Card^.ReceiveRing := PGemDescriptor(Card^.Descriptors.Address + ReceiveRingOffset);
@@ -837,7 +906,10 @@ begin
   ResetController(Card);
   ConfigureController(Card, Design1);
   if not StartPhyOfCard(Card) then
+  begin
+    FreeCard(Card, Length);
     Exit;
+  end;
   FillRings(Card);
   PointQueues(Card);
   ReadPhyLink(Card^.Mdio, Card^.PhyAddress, Card^.Card.Link);
@@ -855,10 +927,12 @@ begin
   Routines.SetMulticastFilter := nil;
   if not AddNetworkCard(@Card^.Card, Routines, Card, Card^.Address, Description) then
   begin
-    ChangeGem(Card, GemNetworkControl, ControlReceiveEnable or ControlTransmitEnable, 0);
     ReportFailure(Card, 'registration: the adapter could not be registered', -1);
+    StopCard(Card);
+    FreeCard(Card, Length);
     Exit;
   end;
+  Node^.DriverContext := Card;
   if Card^.UsesInterrupts then
     WriteGem(Card, GemInterruptEnable, InterruptsUsed)
   else
@@ -875,14 +949,47 @@ var
   GemDescription: TDriverDescription;
 
 function StartGem(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Device: PPlatformDevice;
 begin
-  Result := StartWithPlatformProbe(Node, @ProbeCadenceGem, 'the adapter could not be brought up');
+  Device := PlatformDeviceOfNode(Node);
+  if (Device <> nil) and ProbeCadenceGem(Device, Node) then
+  begin
+    NoteDeviceTaken(Node);
+    Exit(DeviceStartOk);
+  end;
+  if Node^.PendingReason[0] = #0 then
+    SetNodeReason(Node, 'the adapter could not be brought up');
+  Result := DeviceStartFailed;
+end;
+
+function StopGem(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  if Node^.DriverContext <> nil then
+    StopCard(PGemCard(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveGem(Node: PDeviceNode);
+var
+  Card: PGemCard;
+begin
+  Card := PGemCard(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  NoteDeviceLetGo(Node);
+  if Card = nil then
+    Exit;
+  RemoveNetworkCard(@Card^.Card);
+  FreeCard(Card, Card^.RegistersBytes);
 end;
 
 procedure RegisterCadenceGemDriver;
 begin
   FillCompatibleMatches(GemMatches, GemIds);
   RegisterDeviceTreeDriver(GemDescription, 'gem', @GemMatches[0], DeviceServiceIoSystem, @StartGem);
+  { docs/architecture/stop-and-start.md }
+  GemDescription.StopDevice := @StopGem;
+  GemDescription.RemoveDevice := @RemoveGem;
 end;
 
 end.

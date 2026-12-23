@@ -51,6 +51,14 @@
   deferred call that does the work; without the interrupt a timer polls.
   The link is the PHY's, looked at every second; when it changes the
   MAC's speed and duplex and the RGMII link bit follow it.
+
+  Stopping (docs/architecture/stop-and-start.md; Linux's
+  bcmgenet_remove): transmits refused from then on, the MAC's receive
+  and transmit off, interrupts masked, the timers and deferred calls
+  cancelled, the interrupt disconnected, both DMA engines stopped (a
+  stop fails, keeping everything, if one does not); the removal takes
+  the card from the list (its adapter stays the network layer's, for
+  the next start), gives the ring pages back and unmaps the registers.
 }
 unit Drivers.Genet;
 
@@ -76,6 +84,7 @@ uses
   Runtime.Atomic,
   Memory.Layout,
   Memory.KernelHeap,
+  Memory.DeviceMapping,
   Kernel.Arch.TrapFrame,
   Kernel.Arch.Cpu,
   Kernel.PriorityLevel,
@@ -142,6 +151,9 @@ type
     PollTimer: TTimer;
     WatchCall: TDeferredCall;
     WatchTimer: TTimer;
+    RegistersBytes: QWord;
+    { Its driver stops: nothing sent, no timer armed again. }
+    Stopping: Boolean;
   end;
 
 { --- Registers -------------------------------------------------------------- }
@@ -528,6 +540,11 @@ begin
   Card := PGenetCard(Context);
   Result := False;
   PreviousLevel := AcquireSpinLock(Card^.TransmitLock);
+  if Card^.Stopping then
+  begin
+    ReleaseSpinLock(Card^.TransmitLock, PreviousLevel);
+    Exit;
+  end;
   if (Length = 0) or (Length > MaximumFrameBytes) then
   begin
     Inc(Card^.Card.Statistics.TransmitErrors);
@@ -593,6 +610,8 @@ var
 begin
   Card := PGenetCard(Context);
   AtomicExchange(Card^.PendingStatus, 0);
+  if Card^.Stopping then
+    Exit;
   ReceiveFrames(Card);
   ReclaimTransmits(Card);
   if not Card^.UsesInterrupts then
@@ -611,6 +630,8 @@ var
   Link: TNetworkLinkState;
 begin
   Card := PGenetCard(Context);
+  if Card^.Stopping then
+    Exit;
   ReadPhyLink(Card^.Mdio, Card^.PhyAddress, Link);
   if LinksDiffer(Link, Card^.MacLink) then
     ConfigureMacForLink(Card, Link);
@@ -659,6 +680,44 @@ begin
   DebugEndMessage;
 end;
 
+procedure FreeCard(Card: PGenetCard);
+var
+  Index: Integer;
+begin
+  for Index := 0 to PagesPerRing - 1 do
+  begin
+    if Card^.ReceivePages[Index].Address <> nil then
+      FreeDmaBuffer(Card^.ReceivePages[Index]);
+    if Card^.TransmitPages[Index].Address <> nil then
+      FreeDmaBuffer(Card^.TransmitPages[Index]);
+  end;
+  if Card^.Registers <> nil then
+    UnmapDeviceMemory(Card^.Registers, Card^.RegistersBytes);
+  FreeKernelMemory(Card);
+end;
+
+{ False if a DMA engine did not stop: its pages stay the card's. }
+function StopCard(Card: PGenetCard): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Card^.TransmitLock);
+  Card^.Stopping := True;
+  ReleaseSpinLock(Card^.TransmitLock, PreviousLevel);
+  WriteRegister(Card, MacCommand, 0);
+  WriteRegister(Card, GenetInterrupt0Block + InterruptMaskSet, $FFFFFFFF);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  if Card^.UsesInterrupts then
+    DisconnectPlatformInterrupt(Card^.Device, 0, @HandleGenetInterrupt, Card);
+  Card^.UsesInterrupts := False;
+  CancelDeferredCall(Card^.ServiceCall);
+  CancelDeferredCall(Card^.WatchCall);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  Result := StopDmaEngine(Card, GenetReceiveDmaBlock) and StopDmaEngine(Card, GenetTransmitDmaBlock);
+end;
+
 function ProbeGenet(Device: PPlatformDevice): Boolean;
 var
   Card: PGenetCard;
@@ -681,16 +740,20 @@ begin
   if Card^.Registers = nil then
   begin
     ReportFailure(Device, 'its registers could not be mapped');
+    FreeCard(Card);
     Exit;
   end;
+  Card^.RegistersBytes := Length;
   if Length < GenetTransmitDmaBlock + DmaEngineRegistersStart + $40 then
   begin
     ReportFailure(Device, 'its register range is too short');
+    FreeCard(Card);
     Exit;
   end;
   if not ControllerIsVersion5(Card, Major, Minor) then
   begin
     ReportVersion(Device, Major, Minor);
+    FreeCard(Card);
     Exit;
   end;
   InitializeSpinLock(Card^.ReceiveLock);
@@ -703,11 +766,13 @@ begin
   if not FindMacAddress(Card) then
   begin
     ReportFailure(Device, 'no usable Ethernet address');
+    FreeCard(Card);
     Exit;
   end;
   if not AllocateRingPages(Card, Card^.ReceivePages) or not AllocateRingPages(Card, Card^.TransmitPages) then
   begin
     ReportFailure(Device, 'not enough DMA memory');
+    FreeCard(Card);
     Exit;
   end;
   ResetMac(Card);
@@ -717,12 +782,14 @@ begin
   if not FindPhy(Card^.Mdio, DefaultPhyAddress, Card^.PhyAddress, Card^.PhyId) then
   begin
     ReportFailure(Device, 'no PHY answers on the MDIO bus');
+    FreeCard(Card);
     Exit;
   end;
   ReportPhy(Card);
   if not StartPhy(Card^.Mdio, Card^.PhyAddress, Card^.PhyId, RgmiiReceiveDelay, PhyStep) then
   begin
     ReportFailure(Device, 'the PHY could not be reset');
+    FreeCard(Card);
     Exit;
   end;
   if not SetUpDma(Card) then
@@ -747,10 +814,13 @@ begin
   Routines.SetMulticastFilter := nil;
   if not AddNetworkCard(@Card^.Card, Routines, Card, Card^.Address, Description) then
   begin
-    WriteRegister(Card, MacCommand, 0);
     ReportFailure(Device, 'the adapter could not be registered');
+    if StopCard(Card) then
+      FreeCard(Card);
     Exit;
   end;
+  if Device^.DeviceNode <> nil then
+    PDeviceNode(Device^.DeviceNode)^.DriverContext := Card;
   if Card^.UsesInterrupts then
     WriteRegister(Card, GenetInterrupt0Block + InterruptMaskClear, InterruptsUsed)
   else
@@ -766,9 +836,28 @@ const
     Ids: @GenetIds[0];
     Probe: @ProbeGenet);
 
+function StopGenet(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := (Node^.DriverContext = nil) or StopCard(PGenetCard(Node^.DriverContext));
+end;
+
+procedure RemoveGenet(Device: PPlatformDevice; Node: PDeviceNode);
+var
+  Card: PGenetCard;
+begin
+  Card := PGenetCard(Node^.DriverContext);
+  Node^.DriverContext := nil;
+  if Card = nil then
+    Exit;
+  RemoveNetworkCard(@Card^.Card);
+  FreeCard(Card);
+end;
+
 procedure RegisterGenetDriver;
 begin
   RegisterAcpiPlatformDriver(GenetDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
+  { docs/architecture/stop-and-start.md }
+  SetAcpiPlatformDriverStop(GenetDriver, @StopGenet, @RemoveGenet, nil, nil);
 end;
 
 function InitializeGenetAdapters: Integer;
