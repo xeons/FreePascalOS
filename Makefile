@@ -1871,13 +1871,15 @@ iommu-test: $(IOMMU_TEST)
 # The device manager's decisions: PCI and USB match rules and their ranks
 # (USB: usb_device_id's fields, the vendor specific class rule, table order),
 # candidate ranking (user choice, subsystem, vendor and device,
-# compatible, class, fallback; disabled never wins), start order and
-# what a node waits for, and the cycle check of dependency links
-# (docs/architecture/driver-framework.md).
+# compatible, class, fallback; disabled never wins), ACPI and I2C matching
+# (Linux's id order, PRP0001 compatible strings, I2C names, _DEP rules),
+# start order and what a node waits for (weak links too), and the cycle
+# check of dependency links (docs/architecture/driver-framework.md).
 DEVICE_NODES_TEST := build/tools/DeviceNodesTest
 
 $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas kernel/io/Io.DeviceMatching.pas \
-		kernel/io/Io.UsbMatching.pas kernel/io/Io.DeviceStartPlanning.pas kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
+		kernel/io/Io.UsbMatching.pas kernel/io/Io.AcpiMatching.pas kernel/io/Io.DeviceStartPlanning.pas \
+		kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
 	@mkdir -p build/tools/device-nodes-test-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-FEbuild/tools -FUbuild/tools/device-nodes-test-units $<

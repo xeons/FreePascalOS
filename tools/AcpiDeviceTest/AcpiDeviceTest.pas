@@ -58,7 +58,7 @@ uses
   Firmware.AcpiDeviceWalk;
 
 const
-  MaximumDevices = 16;
+  MaximumDevices = 32;
 
 var
   Devices: array[0..MaximumDevices - 1] of TAcpiDeviceDescription;
@@ -217,8 +217,8 @@ end;
 procedure CheckEthernet;
 var
   Index: Integer;
-  Address: array[0..7] of Byte;
-  Length: LongWord;
+  MacBytes: array[0..7] of Byte;
+  ByteCount: LongWord;
   Text: array[0..31] of Char;
   Number: QWord;
 begin
@@ -232,16 +232,16 @@ begin
     CheckNumber(Resources.InterruptCount, 2, 'GENET interrupts');
     CheckNumber(Resources.Interrupts[1].Number, $BE, 'GENET second interrupt');
     Check(Properties.Kind = AmlPackage, 'GENET _DSD kept');
-    Check(DevicePropertyBytes(Properties, 'local-mac-address', @Address[0], SizeOf(Address), Length),
+    Check(DevicePropertyBytes(Properties, 'local-mac-address', @MacBytes[0], SizeOf(MacBytes), ByteCount),
       'local-mac-address found');
-    CheckNumber(Length, 6, 'local-mac-address length');
-    CheckNumber(Address[0], $DC, 'local-mac-address first byte');
-    CheckNumber(Address[5], $03, 'local-mac-address last byte');
+    CheckNumber(ByteCount, 6, 'local-mac-address length');
+    CheckNumber(MacBytes[0], $DC, 'local-mac-address first byte');
+    CheckNumber(MacBytes[5], $03, 'local-mac-address last byte');
     Check(DevicePropertyText(Properties, 'phy-mode', @Text[0], SizeOf(Text)) and
       (string(PChar(@Text[0])) = 'rgmii-rxid'), 'phy-mode text');
     Check(DevicePropertyInteger(Properties, 'phy-address', Number) and (Number = 1), 'phy-address integer');
-    Check(DevicePropertyBytes(Properties, 'byte-list', @Address[0], SizeOf(Address), Length) and
-      (Length = 3) and (Address[2] = 3), 'a package of integers as bytes');
+    Check(DevicePropertyBytes(Properties, 'byte-list', @MacBytes[0], SizeOf(MacBytes), ByteCount) and
+      (ByteCount = 3) and (MacBytes[2] = 3), 'a package of integers as bytes');
     Check(not DevicePropertyInteger(Properties, 'missing', Number), 'a missing property');
     Check(not DevicePropertyInteger(Properties, 'phy-mode', Number), 'a text property is no integer');
   end;
@@ -368,11 +368,81 @@ begin
   end;
 end;
 
+function IdOf(constref Id: array of Char): string;
+begin
+  Result := string(PChar(@Id[0]));
+end;
+
+{ What device nodes are made of (Io.AcpiBus): _DEP with its suppliers'
+  ids, _ADR, _CLS, _PR0, _PRW, _DSD properties by index, the pseudo ids
+  of thermal zones and processor objects. }
+procedure CheckLaptopDevices;
+var
+  Index: Integer;
+  Name: array[0..31] of Char;
+  Value: TAmlValue;
+  Found: Integer;
+begin
+  Index := DeviceAt('\_SB_.BAT1');
+  Check(Index >= 0, 'the battery found');
+  if Index >= 0 then
+    with Devices[Index] do
+    begin
+      CheckNumber(DependencyCount, 2, 'the battery''s _DEP');
+      Check(IdOf(Dependencies[0].Path) = '\_SB_.LPCB.EC0_', 'its first supplier''s path');
+      CheckNumber(Dependencies[0].IdCount, 1, 'the EC''s ids');
+      Check(IdOf(Dependencies[0].Ids[0]) = 'PNP0C09', 'the EC''s _HID');
+      CheckNumber(Dependencies[1].IdCount, 2, 'the PEP device''s ids');
+      Check((IdOf(Dependencies[1].Ids[0]) = 'AMDI0007') and (IdOf(Dependencies[1].Ids[1]) = 'PNP0D80'),
+        'the PEP device''s _HID and _CID');
+      Check(Dependencies[1].Node <> nil, 'and its node');
+      Check(not HasAddress, 'the battery has no _ADR');
+      CheckNumber(ClassCode, AcpiNoClass, 'nor a _CLS');
+      CheckNumber(WakeGpe, AcpiNoWakeGpe, 'nor a _PRW');
+    end;
+  Index := DeviceAt('\_SB_.SATA');
+  Check(Index >= 0, 'the AHCI device found');
+  if Index >= 0 then
+    with Devices[Index] do
+    begin
+      Check(HasAddress, 'its _ADR');
+      CheckNumber(Address, $00080002, 'its address');
+      CheckNumber(ClassCode, $010601, 'its _CLS');
+      CheckNumber(PowerResourceCount, 1, 'its _PR0');
+      Check(IdOf(PowerResources[0]) = '\_SB_.PRT0', 'its power resource');
+      CheckNumber(WakeGpe, $0D, 'its wake GPE');
+    end;
+  Index := DeviceAt('\_SB_.LPCB.EC0_');
+  Check(Index >= 0, 'the EC below the LPC bridge (no _HID of its own) found');
+  Index := DeviceAt('\_SB_.ACCL');
+  Check(Index >= 0, 'the PRP0001 device found');
+  if Index >= 0 then
+    with Devices[Index] do
+    begin
+      Found := 0;
+      while DevicePropertyAt(Properties, Found, @Name[0], SizeOf(Name), Value) do
+      begin
+        if Found = 0 then
+          Check(string(PChar(@Name[0])) = 'compatible', 'the first property''s name');
+        if Found = 1 then
+          Check((string(PChar(@Name[0])) = 'wakeup-source') and (Value.Kind = AmlInteger) and (Value.Integer = 1),
+            'the second property, an integer');
+        Inc(Found);
+      end;
+      CheckNumber(Found, 2, 'properties by index');
+      CheckNumber(Resources.SerialBusCount, 1, 'its I2C connection');
+    end;
+  Index := DeviceAt('\_SB_.TZ00');
+  Check((Index >= 0) and (IdOf(Devices[Index].HardwareId) = 'LNXTHERM'), 'a thermal zone as LNXTHERM');
+  Index := DeviceAt('\_SB_.C000');
+  Check((Index >= 0) and (IdOf(Devices[Index].HardwareId) = 'LNXCPU'), 'a processor object as LNXCPU');
+end;
+
 procedure CheckWalk;
 var
   Index: Integer;
 begin
-  CheckNumber(DeviceCount, 11, 'devices found');
+  CheckNumber(DeviceCount, 18, 'devices found');
   for Index := 0 to DeviceCount - 1 do
     Check(Copy(string(PChar(@Devices[Index].HardwareId[0])), 1, 4) <> 'TEST',
       'an absent device (or its child) was found: ' + string(PChar(@Devices[Index].Path[0])));
@@ -386,6 +456,7 @@ begin
   CheckRootBridge;
   CheckTouchpad;
   CheckConditionalTouchpad;
+  CheckLaptopDevices;
 end;
 
 { GpioInt (Level, ActiveLow, ExclusiveAndWake, PullUp, 0x0000,

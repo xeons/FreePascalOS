@@ -55,10 +55,17 @@ def name_segment(name):
 
 
 def name_string(path):
-    """A name string: "\\_SB_" or a relative single segment."""
+    """A name string: "\\_SB_", "\\_SB_.LPCB.EC0_" or a relative one."""
+    prefix = b""
     if path.startswith("\\"):
-        return b"\\" + name_segment(path[1:])
-    return name_segment(path)
+        prefix = b"\\"
+        path = path[1:]
+    segments = [name_segment(part) for part in path.split(".")]
+    if len(segments) == 1:
+        return prefix + segments[0]
+    if len(segments) == 2:
+        return prefix + b"\x2E" + b"".join(segments)
+    return prefix + b"\x2F" + bytes([len(segments)]) + b"".join(segments)
 
 
 def integer(value):
@@ -101,6 +108,21 @@ def scope(path, *terms):
 def device(segment, *terms):
     body = name_segment(segment) + b"".join(terms)
     return b"\x5B\x82" + package_length(len(body)) + body
+
+
+def thermal_zone(segment, *terms):
+    body = name_segment(segment) + b"".join(terms)
+    return b"\x5B\x85" + package_length(len(body)) + body
+
+
+def power_resource(segment, system_level, order, *terms):
+    body = name_segment(segment) + bytes([system_level]) + struct.pack("<H", order) + b"".join(terms)
+    return b"\x5B\x84" + package_length(len(body)) + body
+
+
+def processor(segment, number):
+    body = name_segment(segment) + bytes([number]) + struct.pack("<I", 0) + bytes([0])
+    return b"\x5B\x83" + package_length(len(body)) + body
 
 
 def method_returning(segment, value):
@@ -322,6 +344,60 @@ body = scope(
             ),
         ),
     ),
+    # A Framework 16 like laptop's ACPI devices: the embedded controller
+    # under the LPC bridge (a PCI function: _ADR), the battery whose _DEP
+    # names it and the PEP device (which Linux leaves out), the PEP
+    # device itself (AMD's id, PNP0D80 its _CID), a PRP0001 accelerometer
+    # on the touchpad's bus, an AHCI device described by _CLS with a
+    # power resource and a wake GPE, a thermal zone and a processor
+    # object.
+    power_resource("PRT0", 0, 0),
+    device(
+        "LPCB",
+        name("_ADR", integer(0x001F0000)),
+        device(
+            "EC0_",
+            name("_HID", eisa_id("PNP0C09")),
+            name("_GPE", integer(0x0B)),
+            name("_CRS", template(io_ports(0x62, 1), io_ports(0x66, 1))),
+        ),
+    ),
+    device(
+        "BAT1",
+        name("_HID", eisa_id("PNP0C0A")),
+        name("_UID", integer(1)),
+        name("_DEP", package(name_string("\\_SB_.LPCB.EC0_"), name_string("\\_SB_.PEP_"))),
+    ),
+    device(
+        "PEP_",
+        name("_HID", string("AMDI0007")),
+        name("_CID", eisa_id("PNP0D80")),
+    ),
+    device(
+        "ACCL",
+        name("_HID", string("PRP0001")),
+        name("_CRS", template(i2c_serial_bus(0x19, 400000, "\\_SB.I2CA"))),
+        name(
+            "_DSD",
+            package(
+                uuid(DEVICE_PROPERTIES),
+                package(
+                    package(string("compatible"), string("st,lis3dh")),
+                    package(string("wakeup-source"), integer(1)),
+                ),
+            ),
+        ),
+    ),
+    device(
+        "SATA",
+        name("_HID", string("AMDI0600")),
+        name("_ADR", integer(0x00080002)),
+        name("_CLS", package(integer(1), integer(6), integer(1))),
+        name("_PR0", package(name_string("\\_SB_.PRT0"))),
+        name("_PRW", package(integer(0x0D), integer(3))),
+    ),
+    thermal_zone("TZ00", method_returning("_TMP", integer(3000))),
+    processor("C000", 0),
 )
 
 header_length = 36
