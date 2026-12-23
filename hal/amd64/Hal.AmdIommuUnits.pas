@@ -650,6 +650,27 @@ begin
   Result := True;
 end;
 
+procedure InvalidateValidEntries(var Iommu: TAmdIommu);
+var
+  DeviceId: LongWord;
+  Queued: LongWord;
+begin
+  DeviceId := 0;
+  Queued := 0;
+  while DeviceId < DeviceIdLimit do
+  begin
+    if (DeviceTable[DeviceId * 4] and AmdEntryValid) <> 0 then
+    begin
+      QueueAmdCommand(Iommu, DeviceId, AmdCommandInvalidateDeviceEntry shl 28, 0, 0);
+      Inc(Queued);
+      if (Queued mod 64) = 0 then
+        WaitForAmdCommands(Iommu);
+    end;
+    Inc(DeviceId);
+  end;
+  WaitForAmdCommands(Iommu);
+end;
+
 procedure ResumeAmdIommus;
 var
   Index: Integer;
@@ -657,7 +678,14 @@ begin
   if not Started then
     Exit;
   for Index := 0 to IommuCount - 1 do
+  begin
     EnableIommu(Iommus[Index]);
+    { Every entry in use told again, one by one, even where INVALIDATE_ALL
+      was enough: after a reset QEMU's AMD-Vi picks a device's address
+      space (translated or not) only from an entry invalidation. }
+    if WantDma then
+      InvalidateValidEntries(Iommus[Index]);
+  end;
 end;
 
 procedure RestartAmdEventLog(var Iommu: TAmdIommu);

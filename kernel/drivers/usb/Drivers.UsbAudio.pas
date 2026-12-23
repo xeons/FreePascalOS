@@ -393,7 +393,9 @@ begin
   Routines.SetVolume := @SetVolume;
   Routines.Kind := AudioOutputKindUsb;
   Routines.PeriodWritten := nil;
-  Audio^.Output := RegisterAudioOutput(Routines, Audio);
+  { The periods in the controller's DMA space: device addresses of its
+    domain where the IOMMU translates. }
+  Audio^.Output := RegisterAudioOutput(Routines, Audio, UsbDeviceDma(Device));
   if Audio^.Output = nil then
     Exit;
 

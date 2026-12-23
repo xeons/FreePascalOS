@@ -55,7 +55,9 @@ def run_machine(iommu, expected_line):
     os.makedirs(work)
     shutil.copytree(esp_directory, os.path.join(work, 'esp'))
     with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
-        options.write('mode=text autologin=root intremap=on\n')
+        # TEST_KERNEL_OPTIONS adds options (iommu=off: interrupt remapping
+        # without DMA remapping).
+        options.write(('mode=text autologin=root intremap=on ' + os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
     shutil.copy(system_disk, os.path.join(work, 'system.img'))
     shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
     for suffix in ('.in', '.out'):
@@ -66,7 +68,12 @@ def run_machine(iommu, expected_line):
         '-drive', 'if=pflash,format=raw,file=' + os.path.join(work, 'vars.fd'),
         '-drive', 'format=raw,file=fat:rw:' + os.path.join(work, 'esp'),
         '-drive', 'format=raw,file=' + os.path.join(work, 'system.img'),
-        '-device', iommu + ',intremap=on',
+        # dma-remap=on: QEMU's AMD-Vi translates DMA only with it, and
+        # the kernel turns DMA remapping on under a hypervisor. Without it
+        # QEMU ignores the translated entries, and under TCG the kernel's
+        # group wake check came out late every time (with iommu=off or
+        # dma-remap=on it passes; the cause inside QEMU was not found).
+        '-device', iommu + ',intremap=on' + (',dma-remap=on' if iommu == 'amd-iommu' else ''),
         '-netdev', 'user,id=net0', '-device', 'e1000,netdev=net0',
         '-serial', 'pipe:' + os.path.join(work, 'serial'),
         '-display', 'none', '-no-reboot'],

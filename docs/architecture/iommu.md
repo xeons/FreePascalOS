@@ -136,7 +136,7 @@ the unit offers it, then a wait descriptor.
 ranges are cleared from the table and queued; one domain-wide
 invalidation frees up to 64 of them, at the latest 10 ms after the
 first. A device may still reach a freed page during those 10 ms.
-Measured by the self test on QEMU (TCG), one map and unmap of a page:
+Measured by the self test on QEMU, one map and unmap of a page:
 see the table under "Tests".
 
 Mapping needs an invalidation too where the IOMMU caches absent
@@ -188,8 +188,13 @@ expects the OS to keep doing so.
 
 After suspend to RAM the IOMMUs are set up again with interrupt
 remapping (`Hal.InterruptRemapping.ResumeInterruptRemapping`): the
-AMD units with their device table and event log, the VT-d units'
+AMD units with their device table and event log, then every valid
+device entry invalidated one by one (QEMU's AMD-Vi, reset by the wake,
+chooses a device's address space only from an entry invalidation; the
+global INVALIDATE_ALL Linux sends is not enough there), the VT-d units'
 queue, root table, global invalidation and translation.
+`make interrupt-remapping-test` runs QEMU's AMD-Vi with `dma-remap=on`
+so DMA remapping is exercised there too, through suspend to RAM.
 
 ## Not done yet
 
@@ -230,7 +235,18 @@ queue, root table, global invalidation and translation.
   reaches nothing, that it works again unfenced, and measures strict
   and lazy invalidation.
 
-| QEMU, TCG | strict | lazy |
+One map and unmap of a page, 2000 rounds (QEMU 11.1 under KVM on an
+i9-12900H; the emulated IOMMUs make each invalidation an exit to QEMU,
+so on hardware both are far cheaper and the gap is what to compare):
+
+| IOMMU | strict | lazy |
 |---|---|---|
-| VT-d (caching mode), map and unmap of a page | see below | see below |
-| AMD-Vi, map and unmap of a page | see below | see below |
+| VT-d (caching mode) | 7.1 us | 4.1 us |
+| AMD-Vi | 6.7 us | 4.0 us |
+
+Under TCG on a busy host the core test's scheduler timing checks fail
+with or without an IOMMU, so `make iommu-qemu-test` runs under KVM
+(`ACCEL=` to override). QEMU's AMD-Vi writes its page fault events
+without the address and with the interrupt flag set: the self test
+accepts an address of 0 as "not recorded", and the fault's text then
+says "interrupt request".
