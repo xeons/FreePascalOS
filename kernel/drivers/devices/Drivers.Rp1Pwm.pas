@@ -235,6 +235,11 @@ begin
   FillCompatibleMatches(ClockMatches, ClockIds);
   RegisterDeviceTreeDriver(ClockDescription, 'rp1-clocks', @ClockMatches[0], DeviceServicePlatform,
     @StartClocks);
+  { docs/architecture/stop-and-start.md }
+  PwmDescription.StopRefusal := 'the fan''s PWM: the kernel''s cooling (Power.Cooling) sets its duty at any ' +
+    'time, from no node that could be stopped first';
+  ClockDescription.StopRefusal := 'RP1''s clock generator: the kernel''s board clocks (Power.BoardClocks) and ' +
+    'the fan''s PWM read and set it at any time, from no node that could be stopped first';
 end;
 
 function InitializeRp1Pwm: Boolean;

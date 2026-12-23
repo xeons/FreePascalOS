@@ -269,6 +269,9 @@ begin
   FillCompatibleMatches(DmaMatches, DmaIds);
   RegisterDeviceTreeDriver(DmaDescription, 'bcm2712-dma', @DmaMatches[0], DeviceServicePlatform,
     @StartDmaController);
+  { docs/architecture/stop-and-start.md }
+  DmaDescription.StopRefusal := 'its channels are handed to drivers (HDMI audio) for good: none can be given ' +
+    'back (RequestDmaChannel has no release)';
 end;
 
 function Bcm2712DmaControllerCount: Integer;

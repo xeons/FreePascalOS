@@ -173,10 +173,45 @@ begin
   Result := DeviceStartFailed;
 end;
 
+{ A bus node or a fixed clock: nothing to let go, its children or its
+  consumers (links) stopped first. }
+function StopNothing(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := True;
+end;
+
+procedure RemoveNothing(Node: PDeviceNode);
+begin
+  NoteDeviceLetGo(Node);
+end;
+
+const
+  { docs/architecture/stop-and-start.md }
+  KernelPartRefusal = 'the kernel''s own (the HAL runs it from boot to shutdown)';
+  HostPartRefusal = 'run for the PCIe host by its driver, which cannot stop';
+  FirmwarePartRefusal = 'the firmware''s interface: the kernel asks it at any time, from no node that could be ' +
+    'stopped first';
+
 procedure RegisterPart(Part: TPart; const Ids: array of PChar; Start: TStartDeviceRoutine);
 begin
   FillCompatibleMatches(Matches[Part], Ids);
   RegisterDeviceTreeDriver(Descriptions[Part], PartNames[Part], @Matches[Part][0], DeviceServicePlatform, Start);
+  case Part of
+    PartBus, PartFixedClock:
+      begin
+        Descriptions[Part].StopDevice := @StopNothing;
+        Descriptions[Part].RemoveDevice := @RemoveNothing;
+      end;
+    PartGic, PartTimer, PartPsci, PartRtc:
+      Descriptions[Part].StopRefusal := KernelPartRefusal;
+    PartEcamHost:
+      Descriptions[Part].StopRefusal := 'the ECAM host bridge Io.Pci enumerated at boot: its functions are not ' +
+        'removed with it';
+    PartResets, PartRescal, PartMip:
+      Descriptions[Part].StopRefusal := HostPartRefusal;
+  else
+    Descriptions[Part].StopRefusal := FirmwarePartRefusal;
+  end;
 end;
 
 procedure RegisterDeviceTreePlatformDrivers;

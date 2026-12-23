@@ -237,6 +237,9 @@ begin
   FillCompatibleMatches(WatchdogMatches, WatchdogIds);
   RegisterDeviceTreeDriver(WatchdogDescription, 'bcm2835-wdt', @WatchdogMatches[0], DeviceServicePlatform,
     @StartWatchdogDevice);
+  { docs/architecture/stop-and-start.md }
+  WatchdogDescription.StopRefusal := 'the system''s watchdog: Io.Watchdog keeps the one it was given for the ' +
+    'whole run (none can be unregistered), and the machine would be left unguarded';
 end;
 
 function InitializeBcm2835Watchdog: Boolean;

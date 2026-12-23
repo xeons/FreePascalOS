@@ -556,6 +556,10 @@ begin
   FillCompatibleMatches(MailboxMatches, DeviceTreeMailboxIds);
   RegisterDeviceTreeDriver(MailboxDescription, 'bcm2835-mbox', @MailboxMatches[0], DeviceServicePlatform,
     @StartMailbox);
+  { docs/architecture/stop-and-start.md }
+  MailboxDescription.StopRefusal := 'the firmware''s mailbox: the kernel asks the firmware through it at any ' +
+    'time (clocks, power, board revision, the framebuffer, the watchdog''s board check), from no node that ' +
+    'could be stopped first';
   RegisterAcpiPlatformDriver(MailboxDriver, nil, DeviceBusAcpi, DeviceServiceBuses);
 end;
 

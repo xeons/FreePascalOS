@@ -243,6 +243,9 @@ procedure RegisterRp1FanDriver;
 begin
   FillCompatibleMatches(GpioMatches, GpioIds);
   RegisterDeviceTreeDriver(GpioDescription, 'rp1-fan', @GpioMatches[0], DeviceServicePlatform, @StartGpio);
+  { docs/architecture/stop-and-start.md }
+  GpioDescription.StopRefusal := 'the kernel''s cooling (Power.Cooling) runs the fan through it at any time, ' +
+    'from no node that could be stopped first; the fan would stay as last set';
 end;
 
 function InitializeRp1Fan: Boolean;

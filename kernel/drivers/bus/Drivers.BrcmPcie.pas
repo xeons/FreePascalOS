@@ -579,6 +579,9 @@ begin
   FillCompatibleMatches(BrcmPcieMatches, BrcmPcieIds);
   RegisterDeviceTreeDriver(BrcmPcieDescription, 'brcm-pcie', @BrcmPcieMatches[0], DeviceServicePlatform,
     @StartBrcmPcieDevice);
+  { docs/architecture/stop-and-start.md }
+  BrcmPcieDescription.StopRefusal := 'a PCIe host: the functions it enumerated (RP1 and everything on it) are ' +
+    'not removed with it, and its MSI controller cannot give vectors back';
 end;
 
 function BrcmPcieLinksUp: Integer;

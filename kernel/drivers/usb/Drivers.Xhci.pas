@@ -3760,6 +3760,9 @@ procedure RegisterDwc3Driver;
 begin
   FillCompatibleMatches(Dwc3Matches, Dwc3Ids);
   RegisterDeviceTreeDriver(Dwc3Description, 'dwc3', @Dwc3Matches[0], DeviceServiceIoSystem, @StartDwc3Device);
+  { docs/architecture/stop-and-start.md }
+  Dwc3Description.StopRefusal := 'it runs an xHCI controller, whose driver cannot stop yet (the USB group of ' +
+    'phase 3)';
 end;
 
 function StartXhciDevice(Node: PDeviceNode): TDeviceStartStatus;

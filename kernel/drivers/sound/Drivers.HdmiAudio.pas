@@ -938,6 +938,9 @@ begin
   FillCompatibleMatches(HdmiMatches, HdmiIds);
   RegisterDeviceTreeDriver(HdmiDescription, 'hdmi-audio', @HdmiMatches[0], DeviceServiceIoSystem,
     @StartHdmiPort);
+  { docs/architecture/stop-and-start.md }
+  HdmiDescription.StopRefusal := 'its DMA channel cannot be given back to bcm2712-dma (no release), and its ' +
+    'port stays in the driver''s table of ports';
 end;
 
 function HdmiAudioOutputCount: Integer;
