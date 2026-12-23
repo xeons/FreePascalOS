@@ -37,7 +37,8 @@
 
   AddDevice's bus kind says which bus the grant is: a device's
   resources (TGrantBus), a USB interface (TGrantUsbBus, its ring
-  opened at once) or an I2C device (TGrantI2cBus, the same).
+  opened at once), an I2C device (TGrantI2cBus, the same) or a HID
+  collection (TGrantHidBus, the same).
 
   Under DriverCheckStrictProtocol (driver.check=) a malformed message
   from the relay ends the host instead of being answered with an error.
@@ -105,7 +106,8 @@ uses
   Sys.Time,
   Driver.GrantBus,
   Driver.GrantUsbBus,
-  Driver.GrantI2cBus;
+  Driver.GrantI2cBus,
+  Driver.GrantHidBus;
 
 const
   OurLowestMajor = 1;
@@ -248,6 +250,17 @@ begin
     if Status <> ErrorNone then
     begin
       WriteLn(StdErr, 'driverhost: the I2C device''s bus ring could not be opened (error ', Status, ')');
+      Answer(Header, Status, nil, 0);
+      Exit;
+    end;
+  end
+  else if Add.BusKind = DriverBusHidCollection then
+  begin
+    FBus := TGrantHidBus.Create(Handles[0]);
+    Status := TGrantHidBus(FBus).Open;
+    if Status <> ErrorNone then
+    begin
+      WriteLn(StdErr, 'driverhost: the HID collection''s bus ring could not be opened (error ', Status, ')');
       Answer(Header, Status, nil, 0);
       Exit;
     end;

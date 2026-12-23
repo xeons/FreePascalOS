@@ -1,0 +1,24 @@
+# The user-mode I2C driver test's device (FPOS0001 in the test's SSDT):
+# every U4 grant (SMBus at its address, its GPIO lines, its own ACPI
+# methods and _DSM functions, power, notifications). A test driver:
+# taken only with driver.test=i2c.
+name = "i2ctest"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+mode = ["user"]
+protocol = "1.3"
+host = "per-device"
+memory-limit = "8M"
+test = true
+
+[[match]]
+bus = "i2c"
+acpi-id = "FPOS0001"
+
+[grant]
+kind = "i2c-device"
+acpi-methods = ["TSTM", "NTFY"]
+dsm = ["6E3A2C91-5B1D-4F7A-9C2E-0F4B8D7A1C35/1"]
+
+[publishes]
+classes = ["test"]

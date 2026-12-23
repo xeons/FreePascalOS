@@ -632,7 +632,7 @@ $(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
 # kernel's builds of dual-mode drivers share (kernel/drivers/gamepads,
 # Drivers.QmkVia), and its manifest, driver.toml, copied beside it as
 # <name>.toml (installed as /lib/drivers/<name>/driver.toml).
-DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb
+DRIVER_SHARED_UNITS := -Fukernel/drivers/gamepads -Fukernel/drivers/usb -Fukernel/drivers/hid
 $(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas) $$(wildcard userland/lib/drivers/$$*/driver.toml)
 	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
 	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)
