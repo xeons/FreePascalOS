@@ -51,7 +51,8 @@ uses
   Io.DeviceStartPlanning,
   DeviceTreeNodeChecks,
   LedgerTableChecks,
-  StopAndSleepChecks;
+  StopAndSleepChecks,
+  StopPlanChecks;
 
 var
   Failures: Integer = 0;
@@ -829,6 +830,7 @@ begin
   TestLedgerTable(@Check);
   TestDeviceQueues(@Check);
   TestSleepOrder(@Check);
+  TestStopPlans(@Check);
   TestCompatibleMatching(@Check);
   TestVirtLinks(@Check, TreeArgument(1), IsVerbose);
   TestPi5Links(@Check, TreeArgument(2), IsVerbose);

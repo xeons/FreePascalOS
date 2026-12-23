@@ -1990,6 +1990,7 @@ DEVICE_NODES_PI5_DTB = $(or $(PI5_FIRMWARE),$(HOME)/Downloads/pi5/boot)/bcm2712-
 $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas tools/DeviceNodesTest/DeviceTreeNodeChecks.pas \
 		tools/DeviceNodesTest/LedgerTableChecks.pas kernel/io/Io.LedgerTable.pas \
 		tools/DeviceNodesTest/StopAndSleepChecks.pas kernel/io/Io.DeviceQueueRules.pas kernel/io/Io.DeviceSleepOrder.pas \
+		tools/DeviceNodesTest/StopPlanChecks.pas kernel/io/Io.DeviceStopPlanning.pas \
 		kernel/io/Io.DeviceMatching.pas kernel/io/Io.UsbMatching.pas kernel/io/Io.AcpiMatching.pas kernel/io/Io.DeviceStartPlanning.pas \
 		kernel/io/Io.TextBuffers.pas kernel/io/Io.DeviceTreeMatching.pas kernel/io/Io.DeviceTreeLinks.pas \
 		kernel/io/Io.DeviceTreePopulation.pas \

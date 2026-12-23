@@ -23,9 +23,10 @@
   restart and checking mode's cycle) and the impact an action has,
   shown before it is done.
 
-  An action on a node first finds what it affects: the nodes below it
-  and the consumers of each (device links, not weak ones), as far as
-  they go. Each started one must have a driver that can stop
+  An action on a node first finds what it affects (Io.DeviceStopPlanning):
+  the nodes below it and the consumers of each (device links, not weak
+  ones unless the consumer's driver uses the supplier now: a GPIO line
+  connected through it), as far as they go. Each started one must have a driver that can stop
   (StopDevice and RemoveDevice), or the action is refused with that
   driver's reason. A bus driver with DriverFlagRemovesChildren (xHCI)
   takes its children away itself, as if unplugged: they need not stop.
@@ -104,6 +105,7 @@ uses
   Io.BlockDeviceHolds,
   Io.NetworkAdapters,
   Io.InputClassHolds,
+  Io.DeviceStopPlanning,
   Debug.Output;
 
 const
@@ -111,25 +113,12 @@ const
   GenericRefusal = 'its driver cannot stop yet (migration phase 3 converts drivers one by one)';
 
 type
-  TPlanNode = record
-    Node: PDeviceNode;
-    Relation: LongWord;
-    { Taken away by a bus driver that removes its children (not stopped
-      by the plan). }
-    ByBus: Boolean;
-    { Started now: the plan stops it. }
-    Stops: Boolean;
-    Stopped: Boolean;
-    { Its driver, for starting it again. }
-    Driver: PDriverDescription;
-  end;
-
   TActionPlan = record
-    Count: LongInt;
-    Overflow: Boolean;
-    Nodes: array[0..MaximumPlanNodes - 1] of TPlanNode;
-    StopOrder: array[0..MaximumPlanNodes - 1] of LongInt;
-    StopCount: LongInt;
+    Stop: TStopPlan;
+    { Per member: stopped by this action, and its driver then (for
+      starting it again). }
+    Stopped: array[0..MaximumStopPlanMembers - 1] of Boolean;
+    Drivers: array[0..MaximumStopPlanMembers - 1] of PDriverDescription;
   end;
   PActionPlan = ^TActionPlan;
 
@@ -234,138 +223,99 @@ end;
 
 { --- The plan ----------------------------------------------------------------- }
 
-function PlanIndexOf(Node: PDeviceNode): LongInt;
-var
-  Index: LongInt;
+function GraphNodeCount(Context: Pointer): LongInt;
 begin
-  for Index := 0 to Plan^.Count - 1 do
-    if Plan^.Nodes[Index].Node = Node then
-      Exit(Index);
-  Result := -1;
+  Result := DeviceNodeCount;
 end;
 
-procedure AddToPlan(Node: PDeviceNode; Relation: LongWord; ByBus: Boolean);
-var
-  Item: ^TPlanNode;
+function GraphNodeAt(Context: Pointer; Index: LongInt): Pointer;
 begin
-  if PlanIndexOf(Node) >= 0 then
-    Exit;
-  if Plan^.Count = MaximumPlanNodes then
-  begin
-    Plan^.Overflow := True;
-    Exit;
-  end;
-  Item := @Plan^.Nodes[Plan^.Count];
-  Item^.Node := Node;
-  Item^.Relation := Relation;
-  Item^.ByBus := ByBus;
-  Item^.Stops := (not ByBus) and (Node^.State = DeviceStateStarted) and (Node^.Driver <> nil);
-  Item^.Stopped := False;
-  Item^.Driver := Node^.Driver;
-  Inc(Plan^.Count);
+  Result := DeviceNodeAt(Index);
 end;
 
-{ True if Consumer depends on Supplier through a link the plan follows. }
-function LinksTo(Consumer, Supplier: PDeviceNode): Boolean;
-var
-  Index: LongInt;
+function GraphParentOf(Context: Pointer; Node: Pointer): Pointer;
 begin
-  for Index := 0 to Consumer^.LinkCount - 1 do
-    if (Consumer^.Links[Index].Supplier = Supplier) and
-       ((Consumer^.Links[Index].Flags and (DeviceLinkDroppedCycle or DeviceLinkWeak)) = 0) and
-       (Consumer^.Links[Index].Kind <> DeviceLinkParent) then
-      Exit(True);
-  Result := False;
+  Result := PDeviceNode(Node)^.Parent;
 end;
 
-{ The target, what is below it and the consumers of each, transitively. }
+function GraphIsGone(Context: Pointer; Node: Pointer): Boolean;
+begin
+  Result := PDeviceNode(Node)^.State = DeviceStateRemoved;
+end;
+
+function GraphLinkCount(Context: Pointer; Node: Pointer): LongInt;
+begin
+  Result := PDeviceNode(Node)^.LinkCount;
+end;
+
+function GraphLinkAt(Context: Pointer; Node: Pointer; Index: LongInt; out Kind, Flags: LongWord): Pointer;
+begin
+  Kind := PDeviceNode(Node)^.Links[Index].Kind;
+  Flags := PDeviceNode(Node)^.Links[Index].Flags;
+  Result := PDeviceNode(Node)^.Links[Index].Supplier;
+end;
+
+function GraphRemovesChildren(Context: Pointer; Node: Pointer): Boolean;
+begin
+  Result := (PDeviceNode(Node)^.Driver <> nil) and
+    ((PDeviceNode(Node)^.Driver^.Flags and DriverFlagRemovesChildren) <> 0);
+end;
+
+function GraphIsStarted(Context: Pointer; Node: Pointer): Boolean;
+begin
+  Result := (PDeviceNode(Node)^.State = DeviceStateStarted) and (PDeviceNode(Node)^.Driver <> nil);
+end;
+
+function GraphStartSequence(Context: Pointer; Node: Pointer): QWord;
+begin
+  Result := PDeviceNode(Node)^.StartSequence;
+end;
+
+procedure DescribeGraph(out Graph: TStopGraph);
+begin
+  Graph.Context := nil;
+  Graph.NodeCount := @GraphNodeCount;
+  Graph.NodeAt := @GraphNodeAt;
+  Graph.ParentOf := @GraphParentOf;
+  Graph.IsGone := @GraphIsGone;
+  Graph.LinkCount := @GraphLinkCount;
+  Graph.LinkAt := @GraphLinkAt;
+  Graph.RemovesChildren := @GraphRemovesChildren;
+  Graph.IsStarted := @GraphIsStarted;
+  Graph.StartSequence := @GraphStartSequence;
+end;
+
+function PlanNode(Index: LongInt): PDeviceNode;
+begin
+  Result := PDeviceNode(Plan^.Stop.Members[Index].Node);
+end;
+
+{ The target, what is below it and the consumers of each, transitively,
+  and the order they stop in. }
 procedure BuildPlan(Target: PDeviceNode);
 var
-  Next: LongInt;
-  Item: PDeviceNode;
+  Graph: TStopGraph;
   Index: LongInt;
-  Other: PDeviceNode;
-  RemovedByBus: Boolean;
 begin
-  FillMemory(Plan, SizeOf(TActionPlan), 0);
+  DescribeGraph(Graph);
   LockDeviceTree;
-  AddToPlan(Target, DeviceAffectedTarget, False);
-  Next := 0;
-  while Next < Plan^.Count do
-  begin
-    Item := Plan^.Nodes[Next].Node;
-    { A bus that removes its children takes them (and what is below
-      them) away itself; a node taken away by a bus goes with it. }
-    RemovedByBus := Plan^.Nodes[Next].ByBus or
-      ((Item^.Driver <> nil) and ((Item^.Driver^.Flags and DriverFlagRemovesChildren) <> 0));
-    for Index := 0 to DeviceNodeCount - 1 do
-    begin
-      Other := DeviceNodeAt(Index);
-      if (Other = nil) or (Other = Item) or (Other^.State = DeviceStateRemoved) then
-        Continue;
-      if Other^.Parent = Item then
-        AddToPlan(Other, DeviceAffectedChild, RemovedByBus)
-      else if LinksTo(Other, Item) then
-        AddToPlan(Other, DeviceAffectedConsumer, False);
-    end;
-    Inc(Next);
-  end;
+  BuildStopPlan(Graph, Target, Plan^.Stop);
+  OrderStopPlan(Graph, Plan^.Stop);
   UnlockDeviceTree;
+  for Index := 0 to Plan^.Stop.Count - 1 do
+  begin
+    Plan^.Stopped[Index] := False;
+    Plan^.Drivers[Index] := PlanNode(Index)^.Driver;
+  end;
 end;
 
-{ True if Item has a dependent in the plan that stops and has not been
-  ordered yet. }
-function HasPendingDependent(Item: LongInt; constref Ordered: array of Boolean): Boolean;
-var
-  Index: LongInt;
-  Node: PDeviceNode;
-  Other: PDeviceNode;
+function RelationCode(Relation: TStopRelation): LongWord;
 begin
-  Node := Plan^.Nodes[Item].Node;
-  for Index := 0 to Plan^.Count - 1 do
-  begin
-    if (Index = Item) or Ordered[Index] or not Plan^.Nodes[Index].Stops then
-      Continue;
-    Other := Plan^.Nodes[Index].Node;
-    if NodeIsBelow(Other, Node) or LinksTo(Other, Node) then
-      Exit(True);
-  end;
-  Result := False;
-end;
-
-{ The stop order: dependents first, the latest started first. }
-procedure OrderStops;
-var
-  Ordered: array[0..MaximumPlanNodes - 1] of Boolean;
-  Index: LongInt;
-  Best: LongInt;
-  Remaining: LongInt;
-begin
-  Remaining := 0;
-  for Index := 0 to Plan^.Count - 1 do
-  begin
-    Ordered[Index] := not Plan^.Nodes[Index].Stops;
-    if Plan^.Nodes[Index].Stops then
-      Inc(Remaining);
-  end;
-  Plan^.StopCount := 0;
-  while Remaining > 0 do
-  begin
-    Best := -1;
-    for Index := 0 to Plan^.Count - 1 do
-      if not Ordered[Index] and not HasPendingDependent(Index, Ordered) and
-         ((Best < 0) or (Plan^.Nodes[Index].Node^.StartSequence > Plan^.Nodes[Best].Node^.StartSequence)) then
-        Best := Index;
-    if Best < 0 then
-      { A cycle the device manager should have dropped: the latest. }
-      for Index := 0 to Plan^.Count - 1 do
-        if not Ordered[Index] and
-           ((Best < 0) or (Plan^.Nodes[Index].Node^.StartSequence > Plan^.Nodes[Best].Node^.StartSequence)) then
-          Best := Index;
-    Ordered[Best] := True;
-    Plan^.StopOrder[Plan^.StopCount] := Best;
-    Inc(Plan^.StopCount);
-    Dec(Remaining);
+  case Relation of
+    StopRelationTarget: Result := DeviceAffectedTarget;
+    StopRelationChild: Result := DeviceAffectedChild;
+  else
+    Result := DeviceAffectedConsumer;
   end;
 end;
 
@@ -391,7 +341,8 @@ end;
 procedure ComputeImpact(var Action: TAbiDeviceAction; Holds: Boolean);
 var
   Index: LongInt;
-  Item: ^TPlanNode;
+  Item: ^TStopPlanMember;
+  Node: PDeviceNode;
   Entry: PAbiDeviceAffected;
   Users: array[0..DeviceActionMaximumUsers - 1] of TAbiDeviceUser;
   Found: LongInt;
@@ -400,40 +351,41 @@ begin
   Action.Severity := DeviceImpactNone;
   Action.AffectedCount := 0;
   Action.UserCount := 0;
-  if Plan^.Count > 1 then
+  if Plan^.Stop.Count > 1 then
     RaiseSeverity(Action, DeviceImpactNotice);
-  for Index := 0 to Plan^.Count - 1 do
+  for Index := 0 to Plan^.Stop.Count - 1 do
   begin
-    Item := @Plan^.Nodes[Index];
+    Item := @Plan^.Stop.Members[Index];
+    Node := PDeviceNode(Item^.Node);
     if Action.AffectedCount < DeviceActionMaximumAffected then
     begin
       Entry := @Action.Affected[Action.AffectedCount];
-      Entry^.NodeId := Item^.Node^.Id;
-      Entry^.Relation := Item^.Relation;
-      Entry^.State := Item^.Node^.State;
-      Entry^.CanStop := Ord(Item^.ByBus or not Item^.Stops or NodeCanStop(Item^.Node));
-      CopyText(@Entry^.Location[0], @Item^.Node^.Location[0], SizeOf(Entry^.Location));
-      if Item^.Node^.Driver <> nil then
-        CopyText(@Entry^.Driver[0], Item^.Node^.Driver^.Name, SizeOf(Entry^.Driver))
+      Entry^.NodeId := Node^.Id;
+      Entry^.Relation := RelationCode(Item^.Relation);
+      Entry^.State := Node^.State;
+      Entry^.CanStop := Ord(Item^.ByBus or not Item^.Stops or NodeCanStop(Node));
+      CopyText(@Entry^.Location[0], @Node^.Location[0], SizeOf(Entry^.Location));
+      if Node^.Driver <> nil then
+        CopyText(@Entry^.Driver[0], Node^.Driver^.Name, SizeOf(Entry^.Driver))
       else
         Entry^.Driver[0] := #0;
       Inc(Action.AffectedCount);
     end;
-    if Item^.Stops and not NodeCanStop(Item^.Node) then
+    if Item^.Stops and not NodeCanStop(Node) then
     begin
       if Action.Severity < DeviceImpactRefused then
       begin
-        SetReason(Action, @Item^.Node^.Location[0]);
+        SetReason(Action, @Node^.Location[0]);
         AppendReason(Action, ' (');
-        AppendReason(Action, Item^.Node^.Driver^.Name);
+        AppendReason(Action, Node^.Driver^.Name);
         AppendReason(Action, '): ');
-        AppendReason(Action, NodeStopRefusal(Item^.Node));
+        AppendReason(Action, NodeStopRefusal(Node));
       end;
       RaiseSeverity(Action, DeviceImpactRefused);
     end;
     if not Item^.Stops and not Item^.ByBus and (Index > 0) then
       Continue;
-    Found := DescribeClassUsersOfNode(LongWord(Item^.Node^.Id), @Users[0], Length(Users));
+    Found := DescribeClassUsersOfNode(LongWord(Node^.Id), @Users[0], Length(Users));
     for User := 0 to Found - 1 do
     begin
       if Holds then
@@ -449,7 +401,7 @@ begin
           SetReason(Action, 'the system volume is on ');
           AppendReason(Action, @Users[User].Name[0]);
           AppendReason(Action, ' (');
-          AppendReason(Action, @Item^.Node^.Location[0]);
+          AppendReason(Action, @Node^.Location[0]);
           AppendReason(Action, '): only with --force');
         end;
         RaiseSeverity(Action, DeviceImpactForcedOnly);
@@ -463,7 +415,7 @@ begin
       end;
     end;
   end;
-  if Plan^.Overflow then
+  if Plan^.Stop.Overflow then
   begin
     SetReason(Action, 'it affects more devices than one action handles');
     RaiseSeverity(Action, DeviceImpactRefused);
@@ -582,13 +534,17 @@ var
   Index: LongInt;
   Node: PDeviceNode;
 begin
-  for Position := 0 to Plan^.StopCount - 1 do
+  for Position := 0 to Plan^.Stop.StopCount - 1 do
   begin
-    Index := Plan^.StopOrder[Position];
-    Node := Plan^.Nodes[Index].Node;
+    Index := Plan^.Stop.StopOrder[Position];
+    Node := PlanNode(Index);
+    { Taken away meanwhile (an I2C controller's stop removes the nodes of
+      the devices on its bus after they stopped). }
+    if Node^.State = DeviceStateRemoved then
+      Continue;
     if not StopAndRemove(Node, ReasonFor(Index, Action.Action), Action) then
       Exit(False);
-    Plan^.Nodes[Index].Stopped := True;
+    Plan^.Stopped[Index] := True;
     if Index = 0 then
     begin
       if Action.Action = DeviceActionUnbind then
@@ -611,12 +567,14 @@ var
   Index: LongInt;
   Node: PDeviceNode;
 begin
-  for Position := Plan^.StopCount - 1 downto 0 do
+  for Position := Plan^.Stop.StopCount - 1 downto 0 do
   begin
-    Index := Plan^.StopOrder[Position];
-    if not Plan^.Nodes[Index].Stopped then
+    Index := Plan^.Stop.StopOrder[Position];
+    Node := PlanNode(Index);
+    { A node its bus took away when it stopped (the bus makes a new one
+      as it starts) is not started again. }
+    if not Plan^.Stopped[Index] or (Node^.State = DeviceStateRemoved) then
       Continue;
-    Node := Plan^.Nodes[Index].Node;
     if Index = 0 then
     begin
       if not IncludeTarget then
@@ -633,14 +591,14 @@ procedure SettlePlan;
 var
   Index: LongInt;
 begin
-  for Index := 0 to Plan^.Count - 1 do
-    if Plan^.Nodes[Index].Stopped then
-      SettleClassDevicesOfNode(LongWord(Plan^.Nodes[Index].Node^.Id));
+  for Index := 0 to Plan^.Stop.Count - 1 do
+    if Plan^.Stopped[Index] then
+      SettleClassDevicesOfNode(LongWord(PlanNode(Index)^.Id));
 end;
 
 function TargetStarted: Boolean;
 begin
-  Result := Plan^.Nodes[0].Node^.State = DeviceStateStarted;
+  Result := PlanNode(0)^.State = DeviceStateStarted;
 end;
 
 { One restart of the plan (restart, rebind, a cycle's turn). }
@@ -660,7 +618,7 @@ begin
   if not Result and (Action.Reason[0] = #0) then
   begin
     SetReason(Action, 'it did not start again: ');
-    AppendReason(Action, @Plan^.Nodes[0].Node^.StatusText[0]);
+    AppendReason(Action, @PlanNode(0)^.StatusText[0]);
   end;
 end;
 
@@ -706,7 +664,6 @@ begin
           { The plan again each turn: the nodes below a bus are new. }
           Kept := Action;
           BuildPlan(Target);
-          OrderStops;
           Action.AffectedCount := Kept.AffectedCount;
           Result := RestartOnce(Action, nil);
           if Result then
@@ -787,7 +744,6 @@ begin
     Exit;
   end;
   BuildPlan(Target);
-  OrderStops;
   Holds := Action.Action <> DeviceActionUnbind;
   ComputeImpact(Action, Holds);
   if DryRun or (Action.Severity = DeviceImpactRefused) or

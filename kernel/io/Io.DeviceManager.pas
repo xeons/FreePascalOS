@@ -87,6 +87,11 @@ procedure MarkDeviceNodeFailed(Node: PDeviceNode; Reason: PChar);
   FirmwarePath) supplies Consumer. A link that would close a cycle is
   kept with DeviceLinkDroppedCycle and not waited on (logged once). }
 procedure AddDeviceLink(Consumer, Supplier: PDeviceNode; Kind, Flags: LongWord; FirmwarePath: PChar);
+{ Consumer's driver uses Supplier now through a link of Kind (a GPIO
+  line connected), or no longer: DeviceLinkInUse set or cleared, so a
+  stop of Supplier stops Consumer first (Io.DeviceStopPlanning). A link
+  is added (weak) if the firmware described none. Passive level. }
+procedure MarkDeviceLinkInUse(Consumer, Supplier: PDeviceNode; Kind: LongWord; InUse: Boolean);
 
 procedure MarkDeviceServiceReady(Service: TDeviceService);
 function DeviceServiceIsReady(Service: TDeviceService): Boolean;
@@ -515,6 +520,31 @@ begin
   UnlockDeviceTree;
   if Dropped then
     SayDroppedCycle(Consumer, Supplier);
+end;
+
+procedure MarkDeviceLinkInUse(Consumer, Supplier: PDeviceNode; Kind: LongWord; InUse: Boolean);
+var
+  Index: LongInt;
+  Found: Boolean;
+begin
+  if (Consumer = nil) or (Supplier = nil) or (Consumer = Supplier) then
+    Exit;
+  Found := False;
+  LockDeviceTree;
+  for Index := 0 to Consumer^.LinkCount - 1 do
+    if (Consumer^.Links[Index].Supplier = Supplier) and (Consumer^.Links[Index].Kind = Kind) then
+    begin
+      Found := True;
+      if InUse then
+        Consumer^.Links[Index].Flags := Consumer^.Links[Index].Flags or DeviceLinkInUse
+      else
+        Consumer^.Links[Index].Flags := Consumer^.Links[Index].Flags and not DeviceLinkInUse;
+    end;
+  if Found then
+    NoteDeviceTreeChange;
+  UnlockDeviceTree;
+  if not Found and InUse then
+    AddDeviceLink(Consumer, Supplier, Kind, DeviceLinkWeak or DeviceLinkInUse, nil);
 end;
 
 { --- Binding ----------------------------------------------------------------- }
