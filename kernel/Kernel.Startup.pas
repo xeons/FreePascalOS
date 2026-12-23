@@ -170,7 +170,9 @@ uses
   Io.Pipes,
   Debug.Output,
   Debug.FramebufferConsole,
-  SystemVersion;
+  SystemVersion,
+  Relay.Devices,
+  Relay.TestDevice;
 
 const
   KernelName = 'FreePascalOS';
@@ -499,6 +501,10 @@ begin
     journaled ones with a simulated crash that leaves them read-only. }
   if KernelOptionIsSet(OptionFileSystemWriteTests) then
     RunFileSystemWriteTests;
+  { User-mode drivers: the driver service's port, /dev/relays, and the
+    relay test device when asked (driver.test=on). }
+  InitializeUserModeDrivers;
+  StartRelayTestDeviceIfAsked;
   { Start-up is done with the boot information (Context): its pages go
     back to the allocator. }
   ReclaimBootData(PBootInformation(Context));

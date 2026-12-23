@@ -372,6 +372,7 @@ KERNEL_UNIT_DIRECTORIES := \
 	kernel/processes kernel/processes/$(ARCH) \
 	kernel/firmware kernel/firmware/$(ARCH) \
 	kernel/io \
+	kernel/relay \
 	kernel/power \
 	kernel/network \
 	kernel/wireless \

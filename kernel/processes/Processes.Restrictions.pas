@@ -26,6 +26,8 @@
   paths may be opened or looked at (RestrictedPathReadable): those
   under /lib and /etc, which hold what any program needs to run
   (libraries, fonts, the system's settings) and nothing of the user's.
+  RestrictAllFiles leaves not even those (nor any device, nor loading a
+  library): a driver host once its driver is loaded.
 }
 unit Processes.Restrictions;
 
@@ -64,6 +66,9 @@ var
 begin
   if (Value and not QWord(RestrictionsAll)) <> 0 then
     Exit(-Int64(ErrorInvalidArgument));
+  { No files at all includes no reading and no writing of them. }
+  if (Value and RestrictAllFiles) <> 0 then
+    Value := Value or RestrictFileReads or RestrictFileWrites;
   Process := CurrentProcess;
   AcquireMutex(Process^.Lock);
   Result := Int64(Process^.Restrictions);
@@ -118,13 +123,15 @@ end;
 
 function RestrictedPathReadable(Path: PChar): Boolean;
 begin
-  if (Path = nil) or HasParentStep(Path) then
+  if (Path = nil) or HasParentStep(Path) or CallerRestricted(RestrictAllFiles) then
     Exit(False);
   Result := PathIsUnder(Path, '/lib') or PathIsUnder(Path, '/etc');
 end;
 
 function RestrictedDeviceReadable(Name: PChar): Boolean;
 begin
+  if CallerRestricted(RestrictAllFiles) then
+    Exit(False);
   Result := TextIsEqual(Name, 'null') or TextIsEqual(Name, 'random') or TextIsEqual(Name, 'urandom');
 end;
 

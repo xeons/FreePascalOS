@@ -103,7 +103,7 @@ begin
       Result := ErrorBadHandle;
       Break;
     end;
-    if Item^.Kind = Processes.Handles.HandleKindThread then
+    if HandleKindStaysWithProcess(Item^.Kind) then
     begin
       Result := ErrorInvalidArgument;
       Break;

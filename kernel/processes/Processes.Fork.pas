@@ -120,7 +120,7 @@ begin
   Bound := HandleNumberBound(Parent^.Handles);
   while Handle < Bound do
   begin
-    if LookupHandle(Parent^.Handles, Handle, Kind, ObjectBody) and (Kind <> HandleKindThread) then
+    if LookupHandle(Parent^.Handles, Handle, Kind, ObjectBody) and not HandleKindStaysWithProcess(Kind) then
       if not SetInheritedHandle(Child^.Handles, Integer(Handle), Kind, ObjectBody) then
       begin
         Result := ErrorOutOfMemory;

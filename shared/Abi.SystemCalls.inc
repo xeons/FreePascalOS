@@ -2641,7 +2641,12 @@ const
   RestrictPortConnections = $10;
   { No other process ended, stopped, continued or asked to end. }
   RestrictProcessControl = $20;
-  RestrictionsAll = $3F;
+  { Nothing opened, looked at or loaded by path at all (not /lib and
+    /etc either, no device, no library loaded); implies RestrictFileReads
+    and RestrictFileWrites. What a driver host runs under once its
+    driver library is loaded. }
+  RestrictAllFiles = $40;
+  RestrictionsAll = $7F;
 
   { Protections (CallCommitMemory, CallProtectMemory, TAbiMemoryInformation). }
   MemoryNoAccess = 0;
@@ -2882,6 +2887,10 @@ const
   HandleKindJob = 25;
   { A debug port (CallCreateDebugPort). }
   HandleKindDebugPort = 26;
+  { A user-mode driver's device grant and its interrupt objects
+    (Abi.Drivers.inc). Neither can be passed to another process. }
+  HandleKindDeviceGrant = 27;
+  HandleKindInterrupt = 28;
 
   AbiNameCapacity = 256;
   AbiTextCapacity = 64;
@@ -4437,3 +4446,4 @@ const
 {$include Abi.Touchpads.inc}
 {$include Abi.Bluetooth.inc}
 {$include Abi.Cameras.inc}
+{$include Abi.Drivers.inc}

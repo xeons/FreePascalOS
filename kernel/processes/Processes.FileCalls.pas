@@ -105,7 +105,9 @@ uses
   Processes.SocketCalls,
   Processes.LocalSocketCalls,
   Processes.Restrictions,
-  Processes.EventDescriptorCalls;
+  Processes.EventDescriptorCalls,
+  Relay.Grants,
+  Relay.Interrupts;
 
 const
   PathCapacity = ProcessPathCapacity;
@@ -808,6 +810,8 @@ begin
     HandleKindWatchGroup: Result := Abi.SystemCalls.HandleKindWatchGroup;
     HandleKindJob: Result := Abi.SystemCalls.HandleKindJob;
     HandleKindDebugPort: Result := Abi.SystemCalls.HandleKindDebugPort;
+    HandleKindDeviceGrant: Result := Abi.SystemCalls.HandleKindDeviceGrant;
+    HandleKindInterrupt: Result := Abi.SystemCalls.HandleKindInterrupt;
   else
     Result := Failure(ErrorBadHandle);
   end;
@@ -1304,6 +1308,45 @@ end;
 { A control request with a record: copied in (ControlDataIn), handed to
   the driver as the request's buffer, copied back out (ControlDataOut).
   Only devices take records. }
+{ A device grant's or an interrupt object's call (Relay.Grants,
+  Relay.Interrupts), with the record copied in and out. }
+function ControlDriverHandle(Handle: Int64; Request, DataAddress, DataBytes, Direction: QWord): Int64;
+var
+  Kind: THandleKind;
+  ObjectBody: Pointer;
+  Data: Pointer;
+  Error: LongInt;
+begin
+  ObjectBody := ReferenceHandle(Handle, Kind);
+  if ObjectBody = nil then
+    Exit(Failure(ErrorBadHandle));
+  Data := AllocateZeroedKernelMemory(DataBytes);
+  if Data = nil then
+  begin
+    DereferenceObject(ObjectBody);
+    Exit(Failure(ErrorOutOfMemory));
+  end;
+  Error := ErrorNone;
+  if (Direction and ControlDataIn) <> 0 then
+    Error := CopyFromUser(Data, DataAddress, DataBytes);
+  if Error = ErrorNone then
+  begin
+    if Kind = HandleKindDeviceGrant then
+      Result := ControlDeviceGrant(PDeviceGrant(ObjectBody), Request, Data, DataBytes)
+    else
+      Result := ControlInterruptObject(PInterruptObject(ObjectBody), CurrentProcess^.ProcessId, Request, Data,
+        DataBytes);
+    if (Result >= 0) and ((Direction and ControlDataOut) <> 0) then
+      Error := CopyToUser(DataAddress, Data, DataBytes);
+    if Error <> ErrorNone then
+      Result := Failure(Error);
+  end
+  else
+    Result := Failure(Error);
+  FreeKernelMemory(Data);
+  DereferenceObject(ObjectBody);
+end;
+
 function PerformControlHandleWithData(Handle: Int64; Request, DataAddress, DataBytes, Direction: QWord): Int64;
 var
   OpenFile: PDeviceFile;
@@ -1318,9 +1361,11 @@ begin
   OpenFile := PDeviceFile(ReferenceHandleOfKind(Handle, HandleKindDevice));
   if OpenFile = nil then
   begin
-    if LookupCurrentHandle(Handle, Kind, ObjectBody) then
-      Exit(Failure(ErrorUnsupported));
-    Exit(Failure(ErrorBadHandle));
+    if not LookupCurrentHandle(Handle, Kind, ObjectBody) then
+      Exit(Failure(ErrorBadHandle));
+    if Kind in [HandleKindDeviceGrant, HandleKindInterrupt] then
+      Exit(ControlDriverHandle(Handle, Request, DataAddress, DataBytes, Direction));
+    Exit(Failure(ErrorUnsupported));
   end;
   Data := AllocateZeroedKernelMemory(DataBytes);
   if Data = nil then

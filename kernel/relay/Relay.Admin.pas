@@ -1,0 +1,166 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  /dev/relays (root only, mode 0600): the relays' kernel state for the
+  drivers command and the Device Manager (CallControlHandleWithData,
+  ControlRelay*): the list with each relay's state and counters,
+  tracing on and off, reading the trace ring, ending a host on purpose
+  (drivers restart), fault injection (drivers inject) and enabling a
+  device marked failed. The worker does the restart and the enabling;
+  these requests only ask.
+}
+unit Relay.Admin;
+
+{$mode objfpc}
+
+interface
+
+procedure CreateRelayAdminDevice;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Runtime.Text,
+  Abi.SystemCalls,
+  Kernel.Events,
+  Io.Manager,
+  Relay.Types,
+  Relay.Options,
+  Relay.Registry,
+  Relay.Trace;
+
+function StateOf(Relay: PRelay): LongWord;
+begin
+  case Relay^.Phase of
+    PhaseWaitingForService: Result := RelayStateWaitingForService;
+    PhaseRunning: Result := RelayStateRunning;
+    PhaseRestartDelay: Result := RelayStateRecovering;
+    PhaseFailed: Result := RelayStateFailed;
+  else
+    Result := RelayStateStarting;
+  end;
+end;
+
+procedure DescribeRelay(Relay: PRelay; out Status: TAbiRelayStatus);
+begin
+  FillMemory(@Status, SizeOf(Status), 0);
+  Status.RelayId := Relay^.Id;
+  Status.State := StateOf(Relay);
+  Status.Generation := Relay^.Generation;
+  Status.Restarts := Relay^.Restarts;
+  Status.HostProcessId := Relay^.HostProcessId;
+  Status.Submitted := Relay^.Counters.Submitted;
+  Status.Completed := Relay^.Counters.Completed;
+  Status.Cancelled := Relay^.Counters.Cancelled;
+  Status.Abandoned := Relay^.Counters.Abandoned;
+  Status.Replayed := Relay^.Counters.Replayed;
+  Status.Violations := Relay^.Counters.Violations;
+  Status.DeadlinesMissed := Relay^.Counters.DeadlinesMissed;
+  Status.Interrupts := Relay^.Counters.Interrupts;
+  Status.TraceOn := Ord(Relay^.Trace.IsOn);
+  CopyText(@Status.DriverName[0], @Relay^.DriverName[0], DriverNameLength);
+  CopyText(@Status.DeviceName[0], @Relay^.DeviceName[0], DriverNameLength);
+  CopyText(@Status.Rules[0], @Relay^.Rules[0], RelayRulesLength);
+end;
+
+function ListRelays(var Request: TIoRequest): LongInt;
+var
+  List: ^TAbiRelayList;
+  Index: LongWord;
+begin
+  if Request.Length < SizeOf(TAbiRelayList) then
+    Exit(ErrorInvalidArgument);
+  List := Request.Buffer;
+  FillMemory(List, SizeOf(TAbiRelayList), 0);
+  Index := 0;
+  while (Index < RelayCount) and (Index < RelayMaximumListed) do
+  begin
+    DescribeRelay(RelayAt(Index), List^.Relays[Index]);
+    Inc(Index);
+  end;
+  List^.Count := Index;
+  Result := ErrorNone;
+end;
+
+function CommandOf(var Request: TIoRequest; out Command: TAbiRelayCommand; out Relay: PRelay): LongInt;
+begin
+  Relay := nil;
+  if Request.Length < SizeOf(TAbiRelayCommand) then
+    Exit(ErrorInvalidArgument);
+  CopyMemory(@Command, Request.Buffer, SizeOf(Command));
+  Command.Rules[RelayRulesLength - 1] := #0;
+  Relay := RelayById(Command.RelayId);
+  if Relay = nil then
+    Exit(ErrorNotFound);
+  Result := ErrorNone;
+end;
+
+function ReadRelayTrace(var Request: TIoRequest): LongInt;
+var
+  Read: ^TAbiRelayTraceRead;
+  Relay: PRelay;
+begin
+  if Request.Length < SizeOf(TAbiRelayTraceRead) then
+    Exit(ErrorInvalidArgument);
+  Read := Request.Buffer;
+  Relay := RelayById(Read^.RelayId);
+  if Relay = nil then
+    Exit(ErrorNotFound);
+  ReadTrace(Relay^.Trace, Read^);
+  Result := ErrorNone;
+end;
+
+function DispatchControl(Device: PDeviceObject; var Request: TIoRequest): LongInt;
+var
+  Command: TAbiRelayCommand;
+  Relay: PRelay;
+begin
+  if Request.Buffer = nil then
+    Exit(ErrorInvalidArgument);
+  case Request.ControlCode of
+    ControlRelayList: Exit(ListRelays(Request));
+    ControlRelayReadTrace: Exit(ReadRelayTrace(Request));
+  end;
+  Result := CommandOf(Request, Command, Relay);
+  if Result <> ErrorNone then
+    Exit;
+  case Request.ControlCode of
+    ControlRelayTrace: SetTraceOn(Relay^.Trace, Command.Value <> 0);
+    ControlRelayRestart: Relay^.RestartAsked := True;
+    ControlRelayEnable: Relay^.EnableAsked := True;
+    ControlRelayInject:
+      if not SetInjectionRules(Relay, @Command.Rules[0]) then
+        Exit(ErrorInvalidArgument);
+  else
+    Exit(ErrorUnsupported);
+  end;
+  SignalEvent(Relay^.Work);
+end;
+
+procedure CreateRelayAdminDevice;
+var
+  Dispatch: TDispatchTable;
+begin
+  FillMemory(@Dispatch, SizeOf(Dispatch), 0);
+  Dispatch[IoFunctionControl] := @DispatchControl;
+  CreateDevice(CreateDriver('relays', Dispatch), 'relays', DeviceKindCharacter, $180, 0);
+end;
+
+end.
