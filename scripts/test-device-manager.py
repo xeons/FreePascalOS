@@ -264,7 +264,8 @@ def test_device_manager_states(session, tree):
           re.search(r'Status:\s+\[off\] Disabled: [^\n]*rtl8139', shown) is not None and
           'DEVICE-DISABLED/DRIVER-DISABLED' in shown, shown[-800:])
     why = session.output('devices why 10ec:8139')
-    check('devices why: its driver is disabled', 'Its driver is disabled' in why, why[-400:])
+    check('devices why: its driver is disabled', 'Disabled: its driver is disabled (driver.disable=rtl8139)' in why and
+          re.search(r'disabled\s+rtl8139 by', why) is not None, why[-400:])
     timeline = session.output('devices timeline')
     check('devices timeline has the boot\'s bindings', re.search(r'bound (xhci|ahci|virtio)', timeline) is not None,
           timeline[-600:])

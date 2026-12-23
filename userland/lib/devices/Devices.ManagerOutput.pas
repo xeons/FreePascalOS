@@ -103,7 +103,7 @@ begin
     StatusWaiting:
       Lines.Add(Indent + 'It waits: ' + Node.StatusText + ' (' + Node.StatusCode + ').');
     StatusDisabled:
-      Lines.Add(Indent + 'Its driver is disabled: ' + Node.StatusText + ' (' + Node.StatusCode + ').');
+      Lines.Add(Indent + 'Disabled: ' + Node.StatusText + ' (' + Node.StatusCode + ').');
     StatusFailed:
       Lines.Add(Indent + 'Its driver could not start it: ' + Node.StatusText + ' (' + Node.StatusCode + ').');
     StatusNoDriver:

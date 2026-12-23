@@ -195,7 +195,8 @@ if shell:
                    'Code:        DEVICE-DISABLED/DRIVER-DISABLED' in text))
     text, ok = run('devices why 10ec:8139', 'WHY')
     checks.append(('devices why: its driver is disabled',
-                   ok and 'Its driver is disabled' in text and re.search(r'disabled\s+rtl8139 by', text) is not None))
+                   ok and 'Disabled: its driver is disabled (driver.disable=rtl8139)' in text and
+                   re.search(r'disabled\s+rtl8139 by', text) is not None))
     text, ok = run('devices problems', 'PROBLEMS')
     checks.append(('devices problems lists the RTL8139', ok and 'DEVICE-DISABLED/DRIVER-DISABLED' in text))
     text, ok = run('devices info', 'INFO')
