@@ -163,12 +163,16 @@ var
   WereEnabled: Boolean;
 begin
   WereEnabled := LockSerialPort(Port);
-  ResetSerialHardware(Port.Hardware);
-  { Settings the UART took before (or the defaults, which every UART
-    with a known clock makes): nothing to refuse. }
-  ApplySerialSettings(Port.Hardware, Port.Settings);
-  Port.UartWatchesCts := (Port.Settings.FlowControl = SerialFlowRtsCts) and
-    SetSerialHardwareFlowControl(Port.Hardware, True);
+  { Its driver stopped: set up when it starts again. }
+  if not Port.IsStopped then
+  begin
+    ResetSerialHardware(Port.Hardware);
+    { Settings the UART took before (or the defaults, which every UART
+      with a known clock makes): nothing to refuse. }
+    ApplySerialSettings(Port.Hardware, Port.Settings);
+    Port.UartWatchesCts := (Port.Settings.FlowControl = SerialFlowRtsCts) and
+      SetSerialHardwareFlowControl(Port.Hardware, True);
+  end;
   ClearSerialRing(Port.Receive);
   ClearSerialRing(Port.Transmit);
   Port.PendingErrors := 0;
@@ -178,8 +182,11 @@ begin
   Port.WantDtr := True;
   Port.WantRts := True;
   ApplyModemOutputsLocked(Port);
-  Port.ModemInputs := ReadSerialModemInputs(Port.Hardware);
-  EnableSerialInterrupts(Port.Hardware, True);
+  if not Port.IsStopped then
+  begin
+    Port.ModemInputs := ReadSerialModemInputs(Port.Hardware);
+    EnableSerialInterrupts(Port.Hardware, True);
+  end;
   UnlockSerialPort(Port, WereEnabled);
   UpdateSerialPortPolling(Port);
   RefreshSerialPortEvents(Port);
@@ -198,18 +205,24 @@ procedure StopPortForData(var Port: TSerialPort);
 var
   WereEnabled: Boolean;
 begin
-  DrainSerialPort(Port, CloseDrainMilliseconds(Port));
+  { Its driver stopped: nothing is sent, so nothing to wait for. }
+  if not Port.IsStopped then
+    DrainSerialPort(Port, CloseDrainMilliseconds(Port));
   WereEnabled := LockSerialPort(Port);
-  EnableSerialInterrupts(Port.Hardware, False);
+  if not Port.IsStopped then
+    EnableSerialInterrupts(Port.Hardware, False);
   Port.IsOpenForData := False;
   UnlockSerialPort(Port, WereEnabled);
   UpdateSerialPortPolling(Port);
   WereEnabled := LockSerialPort(Port);
-  SetSerialBreak(Port.Hardware, False);
-  SetSerialLoopback(Port.Hardware, False);
-  SetSerialHardwareFlowControl(Port.Hardware, False);
-  SetSerialModemOutputs(Port.Hardware, False, False);
-  ClearSerialFifos(Port.Hardware, True, True);
+  if not Port.IsStopped then
+  begin
+    SetSerialBreak(Port.Hardware, False);
+    SetSerialLoopback(Port.Hardware, False);
+    SetSerialHardwareFlowControl(Port.Hardware, False);
+    SetSerialModemOutputs(Port.Hardware, False, False);
+    ClearSerialFifos(Port.Hardware, True, True);
+  end;
   ClearSerialRing(Port.Receive);
   ClearSerialRing(Port.Transmit);
   Port.IsBreakOn := False;

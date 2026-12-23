@@ -158,6 +158,16 @@ function CreateBlockDevice(Name: PChar): PBlockDevice;
 
 procedure RegisterBlockDevice(Device: PBlockDevice);
 
+type
+  { A whole disk registered again by a driver after a stop, its new
+    storage device in place, before what waited at its gate goes on. }
+  TBlockDeviceReturnRoutine = procedure(Device: PBlockDevice);
+
+{ For what is attached to a disk's storage device (the disk statistics
+  filter): told when the disk comes back with a new one. At start; a
+  few at most. }
+procedure RegisterBlockDeviceReturnRoutine(Routine: TBlockDeviceReturnRoutine);
+
 { Creates and registers a partition of Disk. }
 function CreatePartitionDevice(Disk: PBlockDevice; PartitionNumber: LongWord;
   FirstBlock, BlockCount: QWord; PartitionGuid: PByte = nil): PBlockDevice;
@@ -319,18 +329,34 @@ begin
     CopyText(@Result^.Name[0], Name, BlockDeviceNameLength);
 end;
 
+var
+  ReturnRoutines: array[0..3] of TBlockDeviceReturnRoutine;
+  ReturnRoutineCount: Integer;
+
+procedure RegisterBlockDeviceReturnRoutine(Routine: TBlockDeviceReturnRoutine);
+begin
+  if ReturnRoutineCount > High(ReturnRoutines) then
+    Exit;
+  ReturnRoutines[ReturnRoutineCount] := Routine;
+  Inc(ReturnRoutineCount);
+end;
+
 procedure RegisterBlockDevice(Device: PBlockDevice);
 var
   Listed: Boolean;
+  Index: Integer;
 begin
   if Device^.Parked then
   begin
-    { Back with a driver: what waited at its gate goes on. }
+    { Back with a driver: what is attached to the disk moves to its new
+      storage device, then what waited at its gate goes on. }
     Device^.OwnerNode := CurrentLedgerOwner;
     Device^.Parked := False;
     Device^.Claimed := False;
     Device^.CameBack := True;
     LedgerHandOver(DeviceLedgerBlockDevice, PtrUInt(Device), Device^.OwnerNode);
+    for Index := 0 to ReturnRoutineCount - 1 do
+      ReturnRoutines[Index](Device);
     ReleaseDeviceQueue(Device^.Gate);
     DebugBeginMessage;
     DebugWriteTag('block');

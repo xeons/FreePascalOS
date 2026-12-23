@@ -35,6 +35,13 @@
 
   After suspend to RAM every port is set up again as it was.
 
+  A port found as an ACPI device can have its driver (serial8250,
+  pl011) stopped and started again (docs/architecture/stop-and-start.md):
+  /dev/serialN and its opener stay, its interrupt is disconnected and
+  its UART left alone (written bytes wait, readers wait, line settings
+  cannot change), and started again the UART is set up as its opener
+  had it and what waited goes out.
+
   Each port's start-up line (the tests look for it):
 
     [serial] serial1: 16550 at I/O 2F8h, IRQ 3 (GSI 3), 1843200 Hz clock, interrupts
@@ -59,6 +66,7 @@ uses
   Firmware.AcpiResourceList,
   Io.Manager,
   Io.InterruptRouting,
+  Firmware.LegacyIrqOverrides,
   Io.PlatformDevices,
   Io.PowerManagement,
   Hal.SerialPort,
@@ -280,6 +288,7 @@ begin
   Port^.Hardware := Found.Hardware;
   Port^.Number := Found.Number;
   Port^.Device := Device;
+  Port^.Platform := Found.Platform;
   CopyText(@Port^.Name[0], @Name[0], SerialPortNameLength);
   ResetSerialHardware(Port^.Hardware);
   Port^.IsInterruptDriven := ConnectPortInterrupt(Port^, Found);
@@ -337,6 +346,82 @@ begin
   end;
 end;
 
+function PortOfPlatform(Device: PPlatformDevice): PSerialPort;
+var
+  Index: Integer;
+begin
+  for Index := 0 to PortCount - 1 do
+    if Ports[Index]^.Platform = Device then
+      Exit(Ports[Index]);
+  Result := nil;
+end;
+
+procedure SayPort(constref Port: TSerialPort; Text: PChar);
+begin
+  DebugBeginMessage;
+  DebugWriteTag('serial');
+  DebugWrite(@Port.Name[0]);
+  DebugWrite(': ');
+  DebugWriteLine(Text);
+  DebugEndMessage;
+end;
+
+function StopPlatformPort(Device: PPlatformDevice): Boolean;
+var
+  Port: PSerialPort;
+  WereEnabled: Boolean;
+  Programming: TInterruptProgramming;
+begin
+  Port := PortOfPlatform(Device);
+  if (Port = nil) or Port^.IsStopped then
+    Exit(False);
+  WereEnabled := LockSerialPort(Port^);
+  EnableSerialInterrupts(Port^.Hardware, False);
+  Port^.IsStopped := True;
+  UnlockSerialPort(Port^, WereEnabled);
+  UpdateSerialPortPolling(Port^);
+  if Port^.IsInterruptDriven and PlatformInterruptProgramming(Device, 0, Programming) then
+    DisconnectGlobalInterrupt(Programming.GlobalInterrupt, @HandleSerialInterrupt, Port);
+  RefreshSerialPortEvents(Port^);
+  SayPort(Port^, 'its driver stopped: the device and its opener stay, the UART is left alone');
+  Result := True;
+end;
+
+function ReturnPlatformPort(Device: PPlatformDevice): Boolean;
+var
+  Port: PSerialPort;
+  WereEnabled: Boolean;
+begin
+  Port := PortOfPlatform(Device);
+  if (Port = nil) or not Port^.IsStopped then
+    Exit(False);
+  if Port^.IsInterruptDriven and not ConnectPlatformInterrupt(Device, 0, @HandleSerialInterrupt, Port) then
+    Port^.IsInterruptDriven := False;
+  WereEnabled := LockSerialPort(Port^);
+  Port^.IsStopped := False;
+  Port^.Hardware.InterruptsAllowed := Port^.IsInterruptDriven;
+  ResetSerialHardware(Port^.Hardware);
+  if Port^.IsOpenForData then
+  begin
+    ApplySerialSettings(Port^.Hardware, Port^.Settings);
+    Port^.UartWatchesCts := (Port^.Settings.FlowControl = SerialFlowRtsCts) and
+      SetSerialHardwareFlowControl(Port^.Hardware, True);
+    ApplyModemOutputsLocked(Port^);
+    SetSerialBreak(Port^.Hardware, Port^.IsBreakOn);
+    SetSerialLoopback(Port^.Hardware, Port^.IsLoopbackOn);
+    EnableSerialInterrupts(Port^.Hardware, True);
+    ServiceSerialPortLocked(Port^);
+  end;
+  UnlockSerialPort(Port^, WereEnabled);
+  UpdateSerialPortPolling(Port^);
+  RefreshSerialPortEvents(Port^);
+  if Port^.IsInterruptDriven then
+    SayPort(Port^, 'its driver started again: the UART set up as its opener had it, interrupts')
+  else
+    SayPort(Port^, 'its driver started again: the UART set up as its opener had it, polled');
+  Result := True;
+end;
+
 function InitializeSerialPorts: Integer;
 begin
   PortCount := 0;
@@ -346,6 +431,8 @@ begin
   if SerialDriver = nil then
     Exit(0);
   DiscoverSerialPorts(@AddPort);
+  SerialPortStopping := @StopPlatformPort;
+  SerialPortReturning := @ReturnPlatformPort;
   if PortCount > 0 then
     RegisterPowerHandler('serial ports', PowerStageDevices, nil, @ResumeSerialPorts, nil);
   Result := PortCount;
