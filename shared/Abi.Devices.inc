@@ -83,10 +83,10 @@
     and the dependency links; the class devices that go and who uses
     them; a severity), computed whether or not the action runs:
     DeviceActionDryRun only computes it. A refused action (the system
-    volume's disk, a driver that cannot stop yet) answers
-    ErrorNotPermitted with the reason; DeviceActionForce overrides
-    the system volume's protection, never a driver that cannot stop.
-    Anyone may ask for a dry run; acting is root's.
+    volume's disk, a driver that cannot stop yet) answers Done 0 with
+    the reason; DeviceActionForce overrides the system volume's
+    protection, never a driver that cannot stop. Anyone may ask for a
+    dry run; acting is root's (ErrorNotPermitted).
 
   Status codes: every state that is not working carries one, a class
   and a reason (DEVICE-WAITING/SUPPLIER-NO-DRIVER). The records give

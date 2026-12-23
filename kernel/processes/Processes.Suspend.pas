@@ -24,7 +24,7 @@
   wakes), with a large stack (it runs AML):
   1. \_PTS(3) and the S3 types (Io.AcpiSleep); the volumes are synced,
      in case the machine does not come back;
-  2. every power handler suspends, last stage first (Io.PowerManagement):
+  2. the devices suspend in the tree's order, by phases (Io.DeviceSleep):
      block I/O and the audio framework stop taking work, the drivers
      quiet their hardware;
   3. every other processor freezes (Kernel.ProcessorPower), and the boot
@@ -81,6 +81,7 @@ uses
   Kernel.ProcessorPower,
   FileSystem.Files,
   Io.PowerManagement,
+  Io.DeviceSleep,
   Io.AcpiSleep,
   Io.AcpiHardware,
   Io.AcpiNamespace,
@@ -120,8 +121,12 @@ begin
   begin
     Report('suspending to RAM');
     SyncAllVolumes;
-    SuspendPowerHandlers;
-    if FreezeOtherProcessors then
+    if not SuspendDevices then
+    begin
+      Report('a driver refused or failed to suspend; not suspending');
+      Outcome := ErrorBusy;
+    end
+    else if FreezeOtherProcessors then
     begin
       Slept := SleepAndWake(@EnterSuspendToRam);
       EnableInterrupts;
@@ -139,7 +144,8 @@ begin
       Report('a processor did not freeze; not suspending');
       WakeOtherProcessors;
     end;
-    ResumePowerHandlers;
+    if Outcome <> ErrorBusy then
+      ResumeDevices;
     if Outcome = ErrorNone then
       Report('resumed');
   end;

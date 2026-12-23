@@ -43,7 +43,8 @@ uses
   Io.Requester,
   Io.DeviceEvents,
   Io.DeviceQueries,
-  Io.PciHotplug;
+  Io.PciHotplug,
+  Io.DeviceStopping;
 
 const
   EveryoneReadWrite = $1B6; { rw-rw-rw- }
@@ -131,6 +132,11 @@ begin
     ControlDevicesSetEventFilter:
       if RecordIs(Request, SizeOf(TAbiDevicesEventFilter)) then
         SetDeviceEventFilter(PDeviceEventReader(Request.OpenFile^.Context), PAbiDevicesEventFilter(Request.Buffer)^)
+      else
+        Result := ErrorInvalidArgument;
+    ControlDevicesAction:
+      if RecordIs(Request, SizeOf(TAbiDeviceAction)) then
+        Result := RunDeviceAction(PAbiDeviceAction(Request.Buffer)^, RequesterIsAdministrator)
       else
         Result := ErrorInvalidArgument;
     ControlDevicesRescan:
