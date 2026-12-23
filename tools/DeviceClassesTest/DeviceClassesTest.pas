@@ -311,12 +311,12 @@ type
 
 procedure SetBits(Data: PByte; Offset, Size: LongWord; Value: QWord);
 var
-  Index: LongWord;
+  Index: LongInt;
   Bit: LongWord;
 begin
-  for Index := 0 to Size - 1 do
+  for Index := 0 to LongInt(Size) - 1 do
   begin
-    Bit := Offset + Index;
+    Bit := Offset + LongWord(Index);
     if ((Value shr Index) and 1) <> 0 then
       Data[Bit div 8] := Data[Bit div 8] or (1 shl (Bit mod 8));
   end;
