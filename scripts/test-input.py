@@ -1751,7 +1751,8 @@ if notepad_started:
     file_ok = wait_for('NOTE DONE', 10)
     file_output = bytes(received[received.rfind(b'NOTE $m'):])
     file_ok = file_ok and re.search(rb'\nroot:x:0:0:Administrator:/:/bin/sh\r?\nuser:x:1000:.*\r?\n'
-                                    rb'nobody:x:65534:65534:Nobody:/:/bin/false\r?\nhello worldNOTE DONE',
+                                    rb'nobody:x:65534:65534:Nobody:/:/bin/false\r?\n'
+                                    rb'driver:x:90:90:User-mode driver hosts:/:/bin/false\r?\nhello worldNOTE DONE',
                                     file_output) is not None
     press('ctrl-home')
     press('ctrl-f')

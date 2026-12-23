@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/gfx/common/fpos_common.c
-@@ -0,0 +1,472 @@
+@@ -0,0 +1,499 @@
 +/*  RetroArch - A frontend for libretro.
 + *  Copyright (C) 2026 - Brandon Scott
 + *
@@ -35,14 +35,28 @@
 +
 +fpos_window_data_t *fpos_window_data_current = NULL;
 +
++/* A press reads as down at once. A release takes the key up at once only
++ * when a poll has shown it down; otherwise it stays down until one has, so
++ * a tap shorter than a frame (QEMU's sendkey holds a key 10 ms) is not
++ * lost between two polls (fpos_window_data_poll) */
 +static void fpos_set_key(fpos_window_data_t *data, unsigned code, bool down)
 +{
++   const unsigned index = code >> 3;
++   const uint8_t bit    = (uint8_t)(1 << (code & 7));
 +   if (code >= FPOS_COMMON_KEY_CODES)
 +      return;
 +   if (down)
-+      data->key_state[code >> 3] |= (uint8_t)(1 << (code & 7));
++   {
++      data->key_held[index]  |= bit;
++      data->key_state[index] |= bit;
++      data->key_shown[index] &= (uint8_t)~bit;
++   }
 +   else
-+      data->key_state[code >> 3] &= (uint8_t)~(1 << (code & 7));
++   {
++      data->key_held[index]  &= (uint8_t)~bit;
++      if (data->key_shown[index] & bit)
++         data->key_state[index] &= (uint8_t)~bit;
++   }
 +}
 +
 +static uint16_t fpos_retro_modifiers(uint32_t modifiers)
@@ -137,6 +151,8 @@
 +   {
 +      /* Keys held when the keyboard went elsewhere are released there */
 +      memset(data->key_state, 0, sizeof(data->key_state));
++      memset(data->key_held, 0, sizeof(data->key_held));
++      memset(data->key_shown, 0, sizeof(data->key_shown));
 +      memset(data->mouse_buttons, 0, sizeof(data->mouse_buttons));
 +      data->pointer_locked = false;
 +   }
@@ -393,6 +409,17 @@
 +   }
 +   if (data->display.broken)
 +      data->quit = true;
++}
++
++void fpos_window_data_poll(fpos_window_data_t *data)
++{
++   unsigned index;
++   /* Keys released after an earlier poll showed them down go up now */
++   for (index = 0; index < sizeof(data->key_state); index++)
++      data->key_state[index] &= (uint8_t)(data->key_held[index] | ~data->key_shown[index]);
++   fpos_window_data_pump(data);
++   /* What is down now is what this poll shows */
++   memcpy(data->key_shown, data->key_state, sizeof(data->key_shown));
 +}
 +
 +void fpos_window_data_check(fpos_window_data_t *data, bool *quit,

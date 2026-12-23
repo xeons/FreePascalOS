@@ -16,7 +16,7 @@
 [port]
 name = "retroarch"
 version = "1.22.2"
-revision = 0
+revision = 1
 summary = "RetroArch, the libretro frontend: emulators and games behind one interface"
 description = """
 RetroArch runs libretro cores - emulators, game engines and media
