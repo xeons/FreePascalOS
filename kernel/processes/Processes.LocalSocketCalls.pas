@@ -265,7 +265,7 @@ begin
     ObjectBody := ReferenceHandle(Numbers[Index], Kind);
     if ObjectBody = nil then
       Result := ErrorBadHandle
-    else if (Kind = HandleKindThread) or (Kind = HandleKindReserved) then
+    else if HandleKindStaysWithProcess(Kind) or (Kind = HandleKindReserved) then
       Result := ErrorInvalidArgument;
     if Result <> ErrorNone then
     begin

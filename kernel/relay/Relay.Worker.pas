@@ -1,0 +1,178 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Each relay's thread. It waits for its Work event, the control
+  channel and the completion ring's event (at most a tick, for the
+  timers), and then
+
+    - starts a host when one is due (no host yet, the restart delay
+      over, the driver service back);
+    - takes the service's answer and the host's messages, moving the
+      start along (Relay.Lifecycle);
+    - drains completions, sends waiting requests and cancels;
+    - watches the deadlines: the awaited answer, every request, every
+      unacknowledged interrupt, the ping of an idle host, the injected
+      crash;
+    - recovers from whatever failed (Relay.Recovery), and does what
+      /dev/relays asked (a restart, enabling a failed device).
+
+  It sets the completion ring's Sleeping word before it waits, so the
+  host signals only then.
+}
+unit Relay.Worker;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Relay.Types;
+
+procedure StartRelayWorker(Relay: PRelay);
+
+implementation
+
+uses
+  Abi.SystemCalls,
+  DriverRings,
+  Kernel.Clock,
+  Kernel.Events,
+  Kernel.Scheduler,
+  Processes.Thread,
+  Relay.Control,
+  Relay.Lifecycle,
+  Relay.Recovery,
+  Relay.Requests,
+  Relay.Service;
+
+const
+  WorkerPriority = 12;
+  TickMilliseconds = 50;
+
+procedure CheckDeadlines(Relay: PRelay; Now: QWord);
+var
+  Index: LongWord;
+begin
+  if (Relay^.Phase = PhaseWaitingForHost) and (Now > Relay^.PhaseDeadline) then
+    Relay^.PendingFailure := FailureStartRefused
+  else if (Relay^.AwaitedSequence <> 0) and (Now > Relay^.PhaseDeadline) then
+    Relay^.PendingFailure := FailureDeadline;
+  if Relay^.PendingFailure <> FailureNone then
+    Exit;
+  if ExpireRequests(Relay, Now) then
+  begin
+    Relay^.PendingFailure := FailureRequestHang;
+    Exit;
+  end;
+  for Index := 0 to GrantMaximumResources - 1 do
+    if (Relay^.Interrupts[Index] <> nil) and (Relay^.Interrupts[Index]^.MaskedSince <> 0) and
+       (Now - Relay^.Interrupts[Index]^.MaskedSince > ScaledDeadline(Relay, InterruptAcknowledgeDeadline)) then
+    begin
+      Relay^.PendingFailure := FailureInterruptHang;
+      Exit;
+    end;
+  if (Relay^.Phase = PhaseRunning) and (Relay^.NextInjectedCrash <> 0) and (Now >= Relay^.NextInjectedCrash) then
+  begin
+    Relay^.NextInjectedCrash := 0;
+    Relay^.PendingFailure := FailureInjectedCrash;
+  end;
+end;
+
+procedure Step(Relay: PRelay);
+var
+  Now: QWord;
+begin
+  if Relay^.EnableAsked then
+  begin
+    Relay^.EnableAsked := False;
+    EnableFailedDevice(Relay);
+  end;
+  if Relay^.RestartAsked then
+  begin
+    Relay^.RestartAsked := False;
+    if Relay^.Phase in [PhaseHello..PhaseRunning] then
+      Relay^.PendingFailure := FailureRestartAsked;
+  end;
+  Now := UptimeMilliseconds;
+  case Relay^.Phase of
+    PhaseIdle:
+      BeginHostStart(Relay);
+    PhaseWaitingForService:
+      if DriverServiceIsConnected then
+        BeginHostStart(Relay);
+    PhaseRestartDelay:
+      if Now >= Relay^.RestartAt then
+        BeginHostStart(Relay);
+  end;
+  if Relay^.HostReported then
+    TakeHostReport(Relay);
+  ReadHostMessages(Relay);
+  if Relay^.StreamReady then
+  begin
+    TakeCompletions(Relay);
+    SubmitWaitingRequests(Relay);
+    TellClients(Relay);
+    PingIfIdle(Relay, Now);
+  end;
+  if Relay^.PendingFailure = FailureNone then
+    CheckDeadlines(Relay, UptimeMilliseconds);
+  if Relay^.PendingFailure <> FailureNone then
+    RecoverFromFailure(Relay, Relay^.PendingFailure);
+end;
+
+procedure WorkerMain(Context: Pointer);
+var
+  Relay: PRelay;
+  Events: array[0..2] of PEvent;
+  Count: LongInt;
+  Index: LongInt;
+  Timeout: QWord;
+begin
+  Relay := PRelay(Context);
+  repeat
+    Step(Relay);
+    Events[0] := @Relay^.Work;
+    Count := 1;
+    if Relay^.KernelEnd <> nil then
+    begin
+      Events[Count] := @Relay^.KernelEnd^.Readable;
+      Inc(Count);
+    end;
+    Timeout := TickMilliseconds;
+    if Relay^.StreamReady and (Relay^.CompleteEvent <> nil) then
+    begin
+      Events[Count] := @Relay^.CompleteEvent^.Event;
+      Inc(Count);
+      { Entries came meanwhile: no wait. }
+      if not PrepareToSleep(Relay^.Completion) then
+        Timeout := 0;
+    end;
+    if Timeout > 0 then
+      WaitForAnyEvent(@Events[0], Count, Timeout, False, Index);
+    if Relay^.StreamReady then
+      CancelSleep(Relay^.Completion);
+  until False;
+end;
+
+procedure StartRelayWorker(Relay: PRelay);
+begin
+  CreateSystemThread(@WorkerMain, Relay, WorkerPriority, 'Relay', False);
+end;
+
+end.

@@ -1,0 +1,261 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Device grants: the handle (HandleKindDeviceGrant) through which a
+  driver host reaches one device and nothing else.
+
+  The relay makes a grant for the process the driver service said it
+  started, and sends it in AddDevice; the grant binds to the process
+  that receives it, and only to that one (a grant received by any other
+  process is dropped on arrival). It cannot be passed on: sending it in
+  a message, passing it to a new process, or a fork's copy are refused
+  (Processes.ObjectCalls, Processes.HandlePassing, Processes.Fork).
+  Every call checks that the caller is the bound process and that the
+  grant was not revoked (the relay revokes it when it fences the
+  device): then every call fails with ErrorNoDevice.
+
+  The calls (CallControlHandleWithData, ControlGrant*): Describe, a
+  register read or write within a memory resource, and connecting an
+  interrupt resource (a new interrupt object in the caller's handle
+  table, which the relay keeps a reference to so it can disconnect it).
+  Each is traced; one refused is logged in checking mode.
+}
+unit Relay.Grants;
+
+{$mode objfpc}
+
+interface
+
+uses
+  Relay.Types;
+
+type
+  PDeviceGrant = ^TDeviceGrant;
+  TDeviceGrant = record
+    Relay: PRelay;
+    ExpectedProcessId: QWord;
+    BoundProcessId: QWord;
+    Revoked: Boolean;
+  end;
+
+procedure InitializeDeviceGrants;
+{ A new grant for the device of Relay, for process ProcessId (one
+  reference, the caller's). }
+function CreateDeviceGrant(Relay: PRelay; ProcessId: QWord): PDeviceGrant;
+procedure RevokeDeviceGrant(Grant: PDeviceGrant);
+
+{ A grant or interrupt object arriving in process ProcessId (a received
+  message): binds it, or says False if it belongs to another. Any other
+  kind of object: True. }
+function BindReceivedHandle(IsGrant, IsInterrupt: Boolean; ObjectBody: Pointer; ProcessId: QWord): Boolean;
+
+{ The calls (ControlGrant*) of the current process: Information out, or
+  minus an Abi error. }
+function ControlDeviceGrant(Grant: PDeviceGrant; Code: QWord; Data: Pointer; DataBytes: QWord): Int64;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Abi.SystemCalls,
+  Objects.Manager,
+  Processes.Handles,
+  Processes.Process,
+  Processes.Thread,
+  Kernel.Mutex,
+  Relay.Interrupts,
+  Relay.Trace,
+  Debug.Output;
+
+var
+  DeviceGrantObjectType: TObjectType;
+
+procedure InitializeDeviceGrants;
+begin
+  RegisterObjectType(DeviceGrantObjectType, 'DeviceGrant', SizeOf(TDeviceGrant), nil);
+end;
+
+function CreateDeviceGrant(Relay: PRelay; ProcessId: QWord): PDeviceGrant;
+begin
+  Result := PDeviceGrant(CreateObject(DeviceGrantObjectType, nil));
+  if Result = nil then
+    Exit;
+  Result^.Relay := Relay;
+  Result^.ExpectedProcessId := ProcessId;
+end;
+
+procedure RevokeDeviceGrant(Grant: PDeviceGrant);
+begin
+  Grant^.Revoked := True;
+end;
+
+function BindReceivedHandle(IsGrant, IsInterrupt: Boolean; ObjectBody: Pointer; ProcessId: QWord): Boolean;
+var
+  Grant: PDeviceGrant;
+begin
+  if IsInterrupt then
+    Exit(PInterruptObject(ObjectBody)^.BoundProcessId = ProcessId);
+  if not IsGrant then
+    Exit(True);
+  Grant := PDeviceGrant(ObjectBody);
+  if Grant^.ExpectedProcessId <> ProcessId then
+    Exit(False);
+  if Grant^.BoundProcessId = 0 then
+    Grant^.BoundProcessId := ProcessId;
+  Result := Grant^.BoundProcessId = ProcessId;
+end;
+
+procedure NoteRefused(Grant: PDeviceGrant; Code: QWord; Error: LongInt);
+begin
+  AddTraceEntry(Grant^.Relay^.Trace, RelayTraceGrantCall, LongWord(Code), 0, 0, Error, 0);
+  if (Grant^.Relay^.CheckFlags and DriverCheckStrictProtocol) = 0 then
+    Exit;
+  DebugBeginMessage;
+  DebugWriteTag('relay');
+  DebugWrite(@Grant^.Relay^.DriverName[0]);
+  DebugWrite(': grant call ');
+  DebugWriteDecimal(Code);
+  DebugWrite(' refused (error ');
+  DebugWriteDecimal(QWord(Error));
+  DebugWriteLine(')');
+  DebugEndMessage;
+end;
+
+function Refuse(Grant: PDeviceGrant; Code: QWord; Error: LongInt): Int64;
+begin
+  NoteRefused(Grant, Code, Error);
+  Result := -Int64(Error);
+end;
+
+function Describe(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Description: TAbiGrantDescription;
+  Relay: PRelay;
+begin
+  if DataBytes < SizeOf(Description) then
+    Exit(Refuse(Grant, ControlGrantDescribe, ErrorInvalidArgument));
+  Relay := Grant^.Relay;
+  FillMemory(@Description, SizeOf(Description), 0);
+  Relay^.Device.Describe(Relay^.Device.Context, Description);
+  Description.Size := SizeOf(Description);
+  CopyMemory(Data, @Description, SizeOf(Description));
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantDescribe, 0, 0, ErrorNone, 0);
+  Result := 0;
+end;
+
+function AccessMemory(Grant: PDeviceGrant; Code: QWord; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Access: TAbiGrantMemoryAccess;
+  Relay: PRelay;
+  Error: LongInt;
+begin
+  if DataBytes < SizeOf(Access) then
+    Exit(Refuse(Grant, Code, ErrorInvalidArgument));
+  CopyMemory(@Access, Data, SizeOf(Access));
+  if not (Access.Width in [1, 2, 4]) or ((Access.Offset mod Access.Width) <> 0) then
+    Exit(Refuse(Grant, Code, ErrorInvalidArgument));
+  Relay := Grant^.Relay;
+  if Code = ControlGrantReadMemory then
+    Error := Relay^.Device.ReadRegister(Relay^.Device.Context, Access.Index, Access.Offset, Access.Width,
+      Access.Value)
+  else
+    Error := Relay^.Device.WriteRegister(Relay^.Device.Context, Access.Index, Access.Offset, Access.Width,
+      Access.Value);
+  if Error <> ErrorNone then
+    Exit(Refuse(Grant, Code, Error));
+  CopyMemory(Data, @Access, SizeOf(Access));
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, LongWord(Code), Access.Offset, Int64(Access.Value),
+    ErrorNone, Access.Width);
+  Result := 0;
+end;
+
+{ Told by the interrupt objects of deliveries and acknowledges. }
+procedure NoteInterrupt(Owner: Pointer; Resource: LongWord; Delivered: Boolean; Count: QWord);
+var
+  Relay: PRelay;
+begin
+  Relay := PRelay(Owner);
+  if Delivered then
+  begin
+    Inc(Relay^.Counters.Interrupts, Count);
+    AddTraceEntry(Relay^.Trace, RelayTraceInterruptDelivered, Resource, 0, Int64(Count), ErrorNone, 0);
+  end
+  else
+    AddTraceEntry(Relay^.Trace, RelayTraceInterruptAcknowledged, Resource, 0, 0, ErrorNone, 0);
+end;
+
+function ConnectInterrupt(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Request: TAbiGrantInterrupt;
+  Relay: PRelay;
+  Source: PInterruptSource;
+  InterruptObject: PInterruptObject;
+  Process: PProcess;
+begin
+  if DataBytes < SizeOf(Request) then
+    Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorInvalidArgument));
+  CopyMemory(@Request, Data, SizeOf(Request));
+  if Request.Flags <> 0 then
+    Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorInvalidArgument));
+  Relay := Grant^.Relay;
+  Source := nil;
+  if Request.Index < GrantMaximumResources then
+    Source := Relay^.Device.InterruptSource(Relay^.Device.Context, Request.Index);
+  if Source = nil then
+    Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorInvalidArgument));
+  if Relay^.Interrupts[Request.Index] <> nil then
+    Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorBusy));
+  InterruptObject := ConnectInterruptObject(Source, Request.Index, Grant^.BoundProcessId, Relay, @NoteInterrupt);
+  if InterruptObject = nil then
+    Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorOutOfMemory));
+  InterruptObject^.LoseAt := Relay^.Injection.InterruptLoseAt;
+  InterruptObject^.SpuriousAt := Relay^.Injection.InterruptSpuriousAt;
+  { The handle takes a reference of its own; the relay keeps the
+    creation reference until it disconnects the object. }
+  Process := CurrentProcess;
+  AcquireMutex(Process^.Lock);
+  Result := InsertHandle(Process^.Handles, Processes.Handles.HandleKindInterrupt, InterruptObject, 0);
+  ReleaseMutex(Process^.Lock);
+  if Result < 0 then
+  begin
+    DisconnectInterruptObject(InterruptObject);
+    DereferenceObject(InterruptObject);
+    Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorTooManyHandles));
+  end;
+  Relay^.Interrupts[Request.Index] := InterruptObject;
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantConnectInterrupt, Request.Index, Result,
+    ErrorNone, 0);
+end;
+
+function ControlDeviceGrant(Grant: PDeviceGrant; Code: QWord; Data: Pointer; DataBytes: QWord): Int64;
+begin
+  if Grant^.BoundProcessId <> CurrentProcess^.ProcessId then
+    Exit(Refuse(Grant, Code, ErrorAccessDenied));
+  if Grant^.Revoked then
+    Exit(Refuse(Grant, Code, ErrorNoDevice));
+  case Code of
+    ControlGrantDescribe: Result := Describe(Grant, Data, DataBytes);
+    ControlGrantConnectInterrupt: Result := ConnectInterrupt(Grant, Data, DataBytes);
+    ControlGrantReadMemory, ControlGrantWriteMemory: Result := AccessMemory(Grant, Code, Data, DataBytes);
+  else
+    Result := Refuse(Grant, Code, ErrorUnsupported);
+  end;
+end;
+
+end.

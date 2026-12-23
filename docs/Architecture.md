@@ -1707,6 +1707,15 @@ DRAFT: the graphical Device Manager and its command-line twin (devices, drivers)
 - [Open questions](architecture/driver-framework-device-manager.md#open-questions)
 - [Sources](architecture/driver-framework-device-manager.md#sources)
 
+### [Driver framework: user-mode drivers, U0 as built](architecture/driver-framework-user-mode-u0.md)
+
+user-mode drivers stage U0 as built: the driver ABI, request rings, grants and interrupt objects, the relay, driver service and driverhost, libdriver with record and replay, checking and fault injection, the test device, tests and latency, confinement gaps, corrections to the design
+
+- [What exists](architecture/driver-framework-user-mode-u0.md#what-exists)
+- [Tests and measurements](architecture/driver-framework-user-mode-u0.md#tests-and-measurements)
+- [Confinement: what is missing](architecture/driver-framework-user-mode-u0.md#confinement-what-is-missing)
+- [Design corrections from U0](architecture/driver-framework-user-mode-u0.md#design-corrections-from-u0)
+
 ### [Driver framework: user-mode drivers (DRAFT design)](architecture/driver-framework-user-mode.md)
 
 DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration

@@ -168,6 +168,12 @@ type
     QueueLink: TListEntry;
     IsQueued: Boolean;
     CancelRequested: Boolean;
+    { Set by a driver that holds the request somewhere other than a
+      request queue (the device relay: in a driver host's ring): run by
+      CancelRequest for a request that is not queued, at the canceller's
+      level (at most DispatchLevel). It must not complete the request
+      itself unless it can be sure nobody else does. }
+    CancelRoutine: TCompletionRoutine;
   end;
 
   { Requests a driver holds until it can finish them. }
@@ -300,8 +306,13 @@ procedure InitializeRequestQueue(out Queue: TRequestQueue);
 function QueueRequest(var Queue: TRequestQueue; var Request: TIoRequest): Boolean;
 { Takes the oldest request out of Queue; nil if it is empty. }
 function TakeQueuedRequest(var Queue: TRequestQueue): PIoRequest;
+{ Puts a request just taken back at the front of Queue (as for
+  QueueRequest, False if it was cancelled meanwhile). }
+function QueueRequestAtFront(var Queue: TRequestQueue; var Request: TIoRequest): Boolean;
+function RequestQueueIsEmpty(var Queue: TRequestQueue): Boolean;
 { Completes Request with ErrorInterrupted if it is waiting in a queue;
-  otherwise marks it, so that queueing it later fails. }
+  otherwise marks it, so that queueing it later fails, and runs its
+  CancelRoutine if the driver set one. }
 procedure CancelRequest(var Request: TIoRequest);
 
 implementation
@@ -535,6 +546,7 @@ begin
   Request.Status := StatusPending;
   Request.IsQueued := False;
   Request.CancelRequested := False;
+  Request.CancelRoutine := nil;
   Request.LayerCount := 0;
   Result := DispatchRequest(TopOfStack(Device), Request);
   if Result <> StatusPending then
@@ -615,6 +627,29 @@ begin
   ReleaseSpinLock(QueueLock, PreviousLevel);
 end;
 
+function QueueRequestAtFront(var Queue: TRequestQueue; var Request: TIoRequest): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(QueueLock);
+  Result := not Request.CancelRequested;
+  if Result then
+  begin
+    InsertAtHead(Queue.Requests, @Request.QueueLink);
+    Request.IsQueued := True;
+  end;
+  ReleaseSpinLock(QueueLock, PreviousLevel);
+end;
+
+function RequestQueueIsEmpty(var Queue: TRequestQueue): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(QueueLock);
+  Result := ListIsEmpty(Queue.Requests);
+  ReleaseSpinLock(QueueLock, PreviousLevel);
+end;
+
 procedure CancelRequest(var Request: TIoRequest);
 var
   PreviousLevel: TPriorityLevel;
@@ -631,7 +666,9 @@ begin
   ReleaseSpinLock(QueueLock, PreviousLevel);
   { Out of the queue, so the driver can no longer complete it. }
   if WasQueued then
-    CompleteRequest(Request, ErrorInterrupted);
+    CompleteRequest(Request, ErrorInterrupted)
+  else if Assigned(Request.CancelRoutine) then
+    Request.CancelRoutine(@Request);
 end;
 
 end.
