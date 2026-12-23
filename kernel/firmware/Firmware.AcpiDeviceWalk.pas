@@ -26,7 +26,13 @@
   or a package of them), _UID, _STA, _CRS (decoded by
   Firmware.AcpiResourceList), _CCA and _DMA (each from the device or the
   nearest device above that has one, as ACPI has children inherit
-  them), _DSD (as it is, for Firmware.AcpiProperties) and _SEG.
+  them), _DSD (as it is, for Firmware.AcpiProperties), _SEG, _ADR, _CLS,
+  _DEP (each supplier with its own _HID and _CIDs, for Linux's rules of
+  which to honour), the power resources of _PR0 and the GPE of _PRW.
+
+  Thermal zones and processor objects have no _HID; they are described
+  with Linux's pseudo ids, LNXTHERM and LNXCPU, as Linux makes ACPI
+  devices of them (drivers/acpi/scan.c, acpi_set_pnp_ids).
 
   An object is looked for among the device's own children only (a bare
   name would otherwise be searched for upwards and find the parent's).
@@ -51,6 +57,13 @@ const
   AcpiIdLength = 16;
   AcpiMaximumCompatibleIds = 4;
   AcpiPathLength = 64;
+  AcpiMaximumDependencies = 8;
+  AcpiMaximumPowerResources = 4;
+  { _CLS absent. }
+  AcpiNoClass = $FFFFFFFF;
+  AcpiNoWakeGpe = $FFFFFFFF;
+  AcpiThermalZoneId = 'LNXTHERM';
+  AcpiProcessorObjectId = 'LNXCPU';
 
   { _STA bits. }
   AcpiStatusPresent = 1;
@@ -58,6 +71,14 @@ const
 
 type
   TAcpiIdText = array[0..AcpiIdLength - 1] of Char;
+
+  { A _DEP entry: the supplier and its own ids (_HID first). }
+  TAcpiDependency = record
+    Node: PAmlNode;
+    Path: array[0..AcpiPathLength - 1] of Char;
+    IdCount: Integer;
+    Ids: array[0..AcpiMaximumCompatibleIds] of TAcpiIdText;
+  end;
 
   TAcpiDeviceDescription = record
     Node: PAmlNode;
@@ -81,6 +102,20 @@ type
     Properties: TAmlValue;
     { PCI root bridges: _SEG (0 without one). }
     Segment: Word;
+    { _ADR, when it has one. }
+    HasAddress: Boolean;
+    Address: QWord;
+    { _CLS as $CCSSPP (class, subclass, programming interface), or
+      AcpiNoClass. }
+    ClassCode: LongWord;
+    DependencyCount: Integer;
+    Dependencies: array[0..AcpiMaximumDependencies - 1] of TAcpiDependency;
+    { _PR0's power resources (D0), by path. }
+    PowerResourceCount: Integer;
+    PowerResources: array[0..AcpiMaximumPowerResources - 1] of array[0..AcpiPathLength - 1] of Char;
+    { _PRW's GPE (a plain GPE number; one in another GPE block's device
+      is not followed), AcpiNoWakeGpe without _PRW. }
+    WakeGpe: LongWord;
   end;
 
   TAcpiDeviceVisitor = procedure(var Description: TAcpiDeviceDescription; Context: Pointer);
@@ -93,6 +128,9 @@ function EvaluateChild(Node: PAmlNode; Name: PChar; out Value: TAmlValue): Boole
 function ChildInteger(Node: PAmlNode; Name: PChar; Default: QWord): QWord;
 { Node's path, "\_SB_.PCI0.BAT0". }
 procedure BuildPath(Node: PAmlNode; var Path: array of Char);
+{ The node a package element names (a reference, a name path or a
+  path in a string), nil if none. }
+function ReferencedNode(constref Element: TAmlValue): PAmlNode;
 
 implementation
 
@@ -115,6 +153,13 @@ begin
   if Child = nil then
     Exit(False);
   Result := EvaluateNode(Child, nil, 0, Value);
+end;
+
+function TextLengthOf(Text: PChar): Integer;
+begin
+  Result := 0;
+  while Text[Result] <> #0 do
+    Inc(Result);
 end;
 
 function ChildInteger(Node: PAmlNode; Name: PChar; Default: QWord): QWord;
@@ -258,6 +303,167 @@ begin
   Path[Length] := #0;
 end;
 
+function ReferencedNode(constref Element: TAmlValue): PAmlNode;
+begin
+  Result := nil;
+  case Element.Kind of
+    AmlNodeReference: Result := PAmlNode(Element.Node);
+    AmlNamePath:
+      if Element.Bytes <> nil then
+        Result := LookupNameString(PAmlNode(Element.Node), Element.Bytes^.Data, Element.Bytes^.Length);
+    AmlString:
+      if Element.Bytes <> nil then
+        Result := LookupText(PAmlNode(Element.Node), PChar(Element.Bytes^.Data));
+  end;
+end;
+
+{ A supplier's _HID and _CIDs. }
+procedure ReadSupplierIds(var Dependency: TAcpiDependency);
+var
+  Value: TAmlValue;
+  Index: LongWord;
+begin
+  if EvaluateChild(Dependency.Node, '_HID', Value) then
+  begin
+    if IdText(Value, Dependency.Ids[0]) then
+      Dependency.IdCount := 1;
+    ReleaseValue(Value);
+  end;
+  if not EvaluateChild(Dependency.Node, '_CID', Value) then
+    Exit;
+  if Value.Kind = AmlPackage then
+  begin
+    for Index := 1 to Value.Package^.Count do
+      if (Dependency.IdCount <= AcpiMaximumCompatibleIds) and
+         IdText(Value.Package^.Elements[Index - 1], Dependency.Ids[Dependency.IdCount]) then
+        Inc(Dependency.IdCount);
+  end
+  else if (Dependency.IdCount <= AcpiMaximumCompatibleIds) and IdText(Value, Dependency.Ids[Dependency.IdCount]) then
+    Inc(Dependency.IdCount);
+  ReleaseValue(Value);
+end;
+
+procedure ReadDependencies(Node: PAmlNode; var Device: TAcpiDeviceDescription);
+var
+  Value: TAmlValue;
+  Index: LongWord;
+  Target: PAmlNode;
+begin
+  if not EvaluateChild(Node, '_DEP', Value) then
+    Exit;
+  if (Value.Kind = AmlPackage) and (Value.Package <> nil) then
+    for Index := 1 to Value.Package^.Count do
+    begin
+      if Device.DependencyCount >= AcpiMaximumDependencies then
+        Break;
+      Target := ReferencedNode(Value.Package^.Elements[Index - 1]);
+      if Target = nil then
+        Continue;
+      Device.Dependencies[Device.DependencyCount].Node := Target;
+      BuildPath(Target, Device.Dependencies[Device.DependencyCount].Path);
+      ReadSupplierIds(Device.Dependencies[Device.DependencyCount]);
+      Inc(Device.DependencyCount);
+    end;
+  ReleaseValue(Value);
+end;
+
+procedure ReadPowerResources(Node: PAmlNode; var Device: TAcpiDeviceDescription);
+var
+  Value: TAmlValue;
+  Index: LongWord;
+  Target: PAmlNode;
+begin
+  if not EvaluateChild(Node, '_PR0', Value) then
+    Exit;
+  if (Value.Kind = AmlPackage) and (Value.Package <> nil) then
+    for Index := 1 to Value.Package^.Count do
+    begin
+      if Device.PowerResourceCount >= AcpiMaximumPowerResources then
+        Break;
+      Target := ReferencedNode(Value.Package^.Elements[Index - 1]);
+      if Target = nil then
+        Continue;
+      BuildPath(Target, Device.PowerResources[Device.PowerResourceCount]);
+      Inc(Device.PowerResourceCount);
+    end;
+  ReleaseValue(Value);
+end;
+
+{ _CLS: a package of the class, subclass and programming interface. }
+procedure ReadClass(Node: PAmlNode; var Device: TAcpiDeviceDescription);
+var
+  Value: TAmlValue;
+begin
+  Device.ClassCode := AcpiNoClass;
+  if not EvaluateChild(Node, '_CLS', Value) then
+    Exit;
+  if (Value.Kind = AmlPackage) and (Value.Package <> nil) and (Value.Package^.Count >= 3) and
+     (Value.Package^.Elements[0].Kind = AmlInteger) and (Value.Package^.Elements[1].Kind = AmlInteger) and
+     (Value.Package^.Elements[2].Kind = AmlInteger) then
+    Device.ClassCode := ((LongWord(Value.Package^.Elements[0].Integer) and $FF) shl 16) or
+      ((LongWord(Value.Package^.Elements[1].Integer) and $FF) shl 8) or
+      (LongWord(Value.Package^.Elements[2].Integer) and $FF);
+  ReleaseValue(Value);
+end;
+
+{ _PRW: the GPE first (an integer; a package naming a GPE block device
+  is left out). }
+procedure ReadWake(Node: PAmlNode; var Device: TAcpiDeviceDescription);
+var
+  Value: TAmlValue;
+begin
+  Device.WakeGpe := AcpiNoWakeGpe;
+  if not EvaluateChild(Node, '_PRW', Value) then
+    Exit;
+  if (Value.Kind = AmlPackage) and (Value.Package <> nil) and (Value.Package^.Count >= 1) and
+     (Value.Package^.Elements[0].Kind = AmlInteger) then
+    Device.WakeGpe := LongWord(Value.Package^.Elements[0].Integer);
+  ReleaseValue(Value);
+end;
+
+procedure DescribeObjects(Node: PAmlNode; var Device: TAcpiDeviceDescription);
+var
+  Value: TAmlValue;
+begin
+  BuildPath(Node, Device.Path);
+  ReadCompatibleIds(Node, Device);
+  Device.UniqueId := ChildInteger(Node, '_UID', 0);
+  ReadResources(Node, '_CRS', Device.Resources);
+  ReadCoherency(Node, Device);
+  ReadDmaRanges(Node, Device);
+  if EvaluateChild(Node, '_DSD', Value) then
+  begin
+    if Value.Kind = AmlPackage then
+      Device.Properties := Value
+    else
+      ReleaseValue(Value);
+  end;
+  Device.Segment := Word(ChildInteger(Node, '_SEG', 0));
+  if FindChild(Node, SegmentOf('_ADR')) <> nil then
+  begin
+    Device.HasAddress := True;
+    Device.Address := ChildInteger(Node, '_ADR', 0);
+  end;
+  ReadClass(Node, Device);
+  ReadDependencies(Node, Device);
+  ReadPowerResources(Node, Device);
+  ReadWake(Node, Device);
+end;
+
+{ A thermal zone or processor object, with its pseudo id. }
+procedure DescribePseudoDevice(Node: PAmlNode; Id: PChar; Status: LongWord; Visit: TAcpiDeviceVisitor;
+  Context: Pointer);
+var
+  Device: TAcpiDeviceDescription;
+begin
+  ZeroMemory(@Device, SizeOf(Device));
+  CopyMemory(@Device.HardwareId[0], Id, TextLengthOf(Id) + 1);
+  Device.Node := Node;
+  Device.Status := Status;
+  DescribeObjects(Node, Device);
+  Visit(Device, Context);
+end;
+
 procedure DescribeDevice(Node: PAmlNode; Status: LongWord; Visit: TAcpiDeviceVisitor; Context: Pointer);
 var
   Device: TAcpiDeviceDescription;
@@ -273,20 +479,7 @@ begin
     Exit;
   Device.Node := Node;
   Device.Status := Status;
-  BuildPath(Node, Device.Path);
-  ReadCompatibleIds(Node, Device);
-  Device.UniqueId := ChildInteger(Node, '_UID', 0);
-  ReadResources(Node, '_CRS', Device.Resources);
-  ReadCoherency(Node, Device);
-  ReadDmaRanges(Node, Device);
-  if EvaluateChild(Node, '_DSD', Value) then
-  begin
-    if Value.Kind = AmlPackage then
-      Device.Properties := Value
-    else
-      ReleaseValue(Value);
-  end;
-  Device.Segment := Word(ChildInteger(Node, '_SEG', 0));
+  DescribeObjects(Node, Device);
   Visit(Device, Context);
 end;
 
@@ -312,6 +505,14 @@ begin
         end;
       NodeScope:
         WalkScope(Child, Depth + 1, Visit, Context);
+      NodeThermalZone:
+        DescribePseudoDevice(Child, AcpiThermalZoneId, AcpiStatusPresent or AcpiStatusFunctioning, Visit, Context);
+      NodeProcessor:
+        begin
+          Status := LongWord(ChildInteger(Child, '_STA', $F));
+          if (Status and (AcpiStatusPresent or AcpiStatusFunctioning)) <> 0 then
+            DescribePseudoDevice(Child, AcpiProcessorObjectId, Status, Visit, Context);
+        end;
     end;
     Child := Child^.NextSibling;
   end;

@@ -172,6 +172,11 @@ begin
     FormatMatchRule(Node^.Match^, Rule);
     CopyText(@Binding.Rule[0], @Rule[0], SizeOf(Binding.Rule));
     Binding.Rank := MatchRank(Node^.Match^);
+    { The rank the rule won with (an ACPI id's depends on which of the
+      device's ids it named). }
+    for Index := 0 to Node^.CandidateCount - 1 do
+      if Node^.Candidates[Index].Outcome = DeviceCandidateWon then
+        Binding.Rank := Node^.Candidates[Index].Rank;
   end;
   Binding.CandidateCount := LongWord(Node^.CandidateCount);
   for Index := 0 to Node^.CandidateCount - 1 do

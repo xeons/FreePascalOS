@@ -104,6 +104,11 @@ type
     InterfaceSubclass: LongWord;
     InterfaceProtocol: LongWord;
     InterfaceNumber: LongWord;
+    { ACPI and I2C (Io.AcpiMatching): an ACPI id, a compatible string or
+      an I2C name, by TextKind (MatchText*; 0 for the other buses); an
+      ACPI class uses ClassCode and ClassMask. }
+    Text: PChar;
+    TextKind: LongWord;
     { 0: from the fields; otherwise DeviceRank*. }
     Rank: LongWord;
     { The driver's own, handed to it with the device (a model's facts). }
@@ -162,7 +167,8 @@ implementation
 uses
   Runtime.Memory,
   Io.TextBuffers,
-  Io.UsbMatching;
+  Io.UsbMatching,
+  Io.AcpiMatching;
 
 function BlankDeviceMatch: TDeviceMatch;
 begin
@@ -247,6 +253,13 @@ function MatchRank(constref Match: TDeviceMatch): LongWord;
 begin
   if Match.Rank <> 0 then
     Exit(Match.Rank);
+  { ACPI and I2C entries rank by the id they matched (Io.AcpiMatching);
+    alone, by what they can name. }
+  case Match.TextKind of
+    MatchTextAcpiId, MatchTextI2cName: Exit(DeviceRankVendorDevice);
+    MatchTextCompatible: Exit(DeviceRankCompatible);
+    MatchTextAcpiClass: Exit(DeviceRankClass);
+  end;
   if (Match.SubsystemVendorId <> MatchAny) or (Match.SubsystemId <> MatchAny) then
     Result := DeviceRankSubsystem
   else if Match.DeviceId <> MatchAny then
@@ -299,6 +312,11 @@ begin
   if Match.Bus = DeviceBusUsb then
   begin
     FormatUsbMatchRule(Match, Text);
+    Exit;
+  end;
+  if Match.TextKind <> 0 then
+  begin
+    FormatAcpiMatchRule(Match, Text);
     Exit;
   end;
   if Match.Bus <> DeviceBusPci then

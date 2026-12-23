@@ -37,12 +37,15 @@
   nearest device above that says; _DMA: the windows its DMA goes
   through, likewise) and properties (_DSD).
 
-  Drivers bind by id: a driver gives a table of ids and a probe routine
+  ACPI devices are device nodes (Io.AcpiBus makes them, Io.I2cBusNodes
+  the I2C devices the namespace places): the device manager binds their
+  drivers (Io.AcpiPlatformDrivers turns a TPlatformDriver into a driver
+  description), and DeviceNode is the node. A device tree's devices are
+  not nodes yet: a driver gives a table of ids and a probe routine
   (TPlatformDriver), and BindPlatformDriver offers it every device not
-  yet taken whose hardware id or one of whose compatible ids is in the
-  table. Each driver binds from its own start routine, so the order
-  drivers start in (and the names their devices get) stays the one
-  Io.Startup gives.
+  yet taken, and not a node, whose hardware id or one of whose
+  compatible ids is in the table, from the driver's own start routine,
+  in the order Io.Startup gives.
 }
 unit Io.PlatformDevices;
 
@@ -113,6 +116,19 @@ type
     Properties: TAmlValue;
     { PCI root bridges: their segment (_SEG, linux,pci-domain). }
     Segment: Word;
+    { From the namespace (Firmware.AcpiDeviceWalk): _ADR, _CLS, _DEP,
+      _PR0, _PRW. }
+    HasAddress: Boolean;
+    Address: QWord;
+    ClassCode: LongWord;
+    DependencyCount: Integer;
+    Dependencies: array[0..AcpiMaximumDependencies - 1] of TAcpiDependency;
+    PowerResourceCount: Integer;
+    PowerResources: array[0..AcpiMaximumPowerResources - 1] of array[0..AcpiPathLength - 1] of Char;
+    WakeGpe: LongWord;
+    { Its device node (a PDeviceNode: Io.AcpiBus's or Io.I2cBusNodes's),
+      nil if it has none. }
+    DeviceNode: Pointer;
     { The driver that took it, or nil. }
     DriverName: PChar;
     { nil: the interrupts are global system interrupts. Otherwise they
@@ -141,8 +157,9 @@ function PlatformDeviceHasId(Device: PPlatformDevice; Id: PChar): Boolean;
 { The next device (from StartIndex) with Id, or -1. }
 function FindPlatformDevice(Id: PChar; StartIndex: Integer): Integer;
 
-{ Offers the driver every free, present and working device that has
-  one of its ids; returns how many it took. }
+{ Offers the driver every free, present and working device tree device
+  that has one of its ids; returns how many it took. ACPI devices are
+  left to the device manager. }
 function BindPlatformDriver(constref Driver: TPlatformDriver): Integer;
 
 { Memory range Index of the device's _CRS. }
@@ -307,7 +324,8 @@ begin
   for Index := 0 to DeviceCount - 1 do
   begin
     Device := Devices[Index];
-    if (Device^.DriverName <> nil) or not DeviceIsUsable(Device) or
+    { ACPI devices are bound by the device manager (Io.AcpiBus). }
+    if (Device^.DriverName <> nil) or (Device^.Node <> nil) or not DeviceIsUsable(Device) or
        not DeviceMatchesDriver(Device, Driver) then
       Continue;
     if Driver.Probe(Device) then

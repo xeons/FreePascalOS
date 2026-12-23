@@ -230,11 +230,31 @@ const
   { Start: the DMA group; Index: DeviceDmaDomain*. }
   DeviceResourceDma = 5;
   DeviceResourceExpansionRom = 6;
+  { An interrupt the firmware gives the device (ACPI _CRS): Start the
+    number (a global system interrupt, or an ISA IRQ with
+    DeviceResourceIsaIrq); Flags its trigger and polarity. }
+  DeviceResourceInterrupt = 7;
+  { A line on a GPIO controller (ACPI GpioInt, GpioIo): Start the pin,
+    Length how many pins, Index the connection's place; the controller
+    is the node's interrupt or GPIO link. }
+  DeviceResourceGpio = 8;
+  { A place on a serial bus (ACPI I2cSerialBusV2): Start the address,
+    Length the speed in hertz. }
+  DeviceResourceSerialBus = 9;
 
   { TAbiDeviceResource.Flags. }
   DeviceResourcePrefetchable = $1;
   DeviceResource64Bit = $2;
   DeviceResourceAddressHidden = $4;
+  { Interrupts and GPIO lines. }
+  DeviceResourceLevelTriggered = $8;
+  DeviceResourceActiveLow = $10;
+  DeviceResourceShared = $20;
+  DeviceResourceIsaIrq = $40;
+  DeviceResourceWakeCapable = $80;
+  { A GPIO line that is an interrupt (GpioInt), not an output or input. }
+  DeviceResourceGpioInterrupt = $100;
+  DeviceResourceTenBitAddress = $200;
 
   { DMA domains (DeviceResourceDma's Index). }
   DeviceDmaDirect = 0;
@@ -272,6 +292,11 @@ const
   { The firmware names an object that is no node (yet): OtherId 0,
     Name the firmware's path. Not waited for. }
   DeviceLinkUnresolved = $4;
+  { An ordering link that holds the consumer only while the supplier
+    may still start: one without a driver, failed or disabled does not
+    hold it (ACPI _DEP that Linux does not honour, a GPIO interrupt a
+    driver can do without). }
+  DeviceLinkWeak = $8;
 
   { TAbiDeviceDriverSummary.Flags. }
   DeviceDriverDisabled = $1;

@@ -54,14 +54,15 @@ interface
 uses
   Abi.SystemCalls,
   Io.DeviceMatching,
-  Io.UsbMatching;
+  Io.UsbMatching,
+  Io.AcpiMatching;
 
 const
   { Removed nodes stay (see above), so this is the boot's devices plus
     every arrival since: USB devices make a node and one per interface
     each time they are plugged in. }
   MaximumDeviceNodes = 4096;
-  MaximumNodeProperties = 24;
+  MaximumNodeProperties = DeviceMaximumProperties;
   MaximumNodeLinks = 8;
   NodeCandidateTextLength = DeviceEventTextLength;
 
@@ -166,6 +167,9 @@ type
     PciHeaderType: Byte;
     { A USB device's or interface's (Drivers.UsbBus). }
     Usb: TUsbIdentity;
+    { An ACPI device's, or an I2C device's the namespace places
+      (Io.AcpiBus, Io.I2cBusNodes). }
+    Acpi: TAcpiIdentity;
     IdentifierCount: LongInt;
     Identifiers: array[0..DeviceMaximumIdentifiers - 1] of TMatchText;
     PropertyCount: LongInt;
@@ -192,7 +196,8 @@ type
     Driver: PDriverDescription;
     Match: PDeviceMatch;
     DriverContext: Pointer;
-    { The ACPI device node of a PCI function (a PAmlNode), and its path. }
+    { The ACPI device node (a PAmlNode) of a PCI function, a PCI root
+      bus, an ACPI node or an I2C device, and its path. }
     FirmwareCompanion: Pointer;
     FirmwarePath: array[0..DevicePropertyTextLength - 1] of Char;
     { Set by a bus: not to be started (DeviceStatus*), 0 if it may. }
@@ -225,6 +230,9 @@ function DeviceNodeAt(Index: LongInt): PDeviceNode;
 function FindDeviceNode(Id: QWord): PDeviceNode;
 { The node made for BusDevice (the newest one), nil if none. }
 function FindDeviceNodeOfBusDevice(Bus: LongWord; BusDevice: Pointer): PDeviceNode;
+{ The live node whose firmware companion (an ACPI device node) is
+  Companion, nil if none. }
+function FindDeviceNodeOfCompanion(Companion: Pointer): PDeviceNode;
 function NodeIsBelow(Node, Ancestor: PDeviceNode): Boolean;
 
 { Records a new state, status and reason (nil: none) and posts the
@@ -399,6 +407,18 @@ begin
     if (Nodes[Index]^.Bus = Bus) and (Nodes[Index]^.BusDevice = BusDevice) then
       Exit(Nodes[Index]);
   Result := nil;
+end;
+
+function FindDeviceNodeOfCompanion(Companion: Pointer): PDeviceNode;
+var
+  Index: LongInt;
+begin
+  Result := nil;
+  if Companion = nil then
+    Exit;
+  for Index := NodeCount - 1 downto 0 do
+    if (Nodes[Index]^.FirmwareCompanion = Companion) and (Nodes[Index]^.State <> DeviceStateRemoved) then
+      Exit(Nodes[Index]);
 end;
 
 function NodeIsBelow(Node, Ancestor: PDeviceNode): Boolean;
