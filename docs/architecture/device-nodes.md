@@ -279,8 +279,16 @@ under the port lock, so `Drivers.UsbReport` (hardware data kinds 16
 and 17) reads an interface's driver from its node while the device is
 there. A device reset in place (`UsbResetDevice`) or set up again
 after waking keeps its nodes. A device that comes back is new nodes.
-USB audio has no removal handler (its output stays registered after an
-unplug, as before); stop and remove are phase 3's.
+
+**Stop** (phase 3, [stop-and-start.md](stop-and-start.md), "USB"):
+an interface driver stops alone, its interface's endpoints closed
+(`UsbDisableInterface`) with the device still configured. A
+controller's or hub's stop takes its devices away keeping their nodes,
+detached (`DetachUsbNodes`: no bus device, waiting with
+`DEVICE-WAITING/BUS-DEVICE`); the start's enumeration gives a detached
+node back to the device found at its place with its vendor and product
+(`CreateUsbNodes`), and removes those left after the first full pass
+(`RemoveDetachedUsbNodes`).
 
 The `[devices]` list in the log has the USB nodes after the PCI ones.
 

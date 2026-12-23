@@ -1,6 +1,6 @@
 # Stop and start (kernel)
 
-<!-- summary: migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted and which refuse, the tests, what phase 3 found -->
+<!-- summary: migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted (the USB group: xHCI with detached nodes, per-interface unbind, the interface drivers) and which refuse, the tests, what phase 3 found -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -236,6 +236,44 @@ them.
 | battery, ac, button (PNP0C0C, PNP0C0D, LNXPWRBN, LNXSLPBN), thermal, processor, acpi-lps0, amd-pmc | taken off the driver's list under the AML interpreter's lock; its consumer told (`TAcpiCoreHooks`) | nothing (the AML nodes are the namespace's) | see "The ACPI drivers" below |
 | serial8250, pl011 (ACPI) | interrupt disconnected, UART interrupts off, polling ended | nothing (the port is the kernel's) | the console's UART refuses (per node, `NodeStopRefusal`); one whose interrupt comes through a GPIO controller too |
 | sdhci (PCI), sdhci-platform (ACPI) | slot thread ended, the running request finished, card powered down, controller reset, interrupt disconnected | the disk's device object, DMA buffers, registers mapping, the slot | the parked disk comes back only to the same card (its CID) |
+| xHCI (PCI), xhci-platform (ACPI PNP0D10), dwc3 (device tree, the Pi 5's RP1) | its port watcher ended (one per controller), every device taken away as an unplug does but its nodes kept (detached), controller halted and reset, interrupt disconnected (MSI-X, or the platform's: RP1's `DisconnectRp1Interrupt`), slots of devices that did not answer released after the reset | every DMA page (rings, contexts, scratchpads, the event ring's segment table, kept in `Unreleased`), the registers mapping; the controller record stays (its number) | see "USB" below |
+| hub | under the port lock every port's device taken away (behind it first); a device whose drivers the plan stopped keeps its nodes | the hub's record | the devices behind it come back on the next port pass |
+| usb-storage | the disk marked gone (transfers fail with no device), its interface's endpoints closed | the device object dereferenced, the record | the disk parked under its interface node: same name, volumes, open files, given back only to the same medium (vendor, product, capacity) |
+| hid | held keys released (a release event each), the keyboard, pointer and control keys left in their pools, the interrupt IN pipe closed | the record | the keyboard is an input device of the node; the next start on the node takes the same `usbkeyboardN` (its readers, the console's attachment) |
+| audio (USB) | output unregistered (streams move to the default), the isochronous endpoint closed | the record | as HD Audio: the next output takes its place |
+| video (UVC) | the camera leaves `/dev` (streaming stops, a program streaming gets its error), as on an unplug | nothing (the record is the kernel's: a device file may point into it) | made again on start |
+| bluetooth (btusb) | the transport sends nothing more, the controller's thread ends (connections dropped) and is waited for (8 s) | the record (kept as the kernel's if the thread did not end) | the controller record is taken again by the next start |
+| gamepad, gamepad-vendor | the gamepad host stopped and unregistered | the record | in user mode: its relay's stop |
+| qmk-backlight | the light taken off the backlight list (its requests are made under the list's lock: none in flight after) | the record | in user mode: its relay's stop |
+| user-mode USB drivers (relay bound) | the relay ends (bus gone, removal asked, waited for up to 5 s) as on an unplug | nothing (bindings are a table) | `Relay.UsbDevices.UsbRelayStop`, set for every user-mode only driver |
+
+#### USB
+
+An interface driver stops alone (`Drivers.UsbInterfaces`,
+`SetUsbInterfaceDriverStop`): under the device's port lock, its
+interface's endpoints, and those of the interfaces it claimed, are
+closed (`UsbDisableInterface`: transfers taken off, Stop Endpoint for
+each, then one Configure Endpoint with their drop flags, as Linux's
+`usb_disable_interface` and `usb_hcd_alloc_bandwidth`), its removal and
+resume handlers go (`UsbRemoveHandlers`), the driver's stop runs with
+the context its probe gave (`UsbSetInterfaceContext`), and an interface
+with alternate settings is put back in setting 0. The device stays
+configured; the next start offers the interface again. A claimed
+interface (the audio and video streaming interfaces, Bluetooth's SCO)
+has a link to the one that claimed it: its node's stop does nothing,
+and it is rebound once the claimer's probe ran again.
+
+The controller's stop is planned children first, so every interface
+driver has stopped when xHCI's runs. It then takes the devices away
+with `KeepsNodes`: their nodes are detached (`DetachUsbNodes`: no bus
+device, `DEVICE-WAITING/BUS-DEVICE`) instead of removed, so their
+class holds (the disk, the keyboard) wait on the same node ids. The
+start sets the controller up again and enumerates its ports; a device
+found at the same place with the same vendor and product (and, for an
+interface, number) takes its detached node back (`CreateUsbNodes`), the
+class device returns, and what is left detached after the first full
+pass (the device was unplugged meanwhile) is removed
+(`RemoveDetachedUsbNodes`). A hub does the same for its ports.
 
 #### The ACPI drivers
 
@@ -273,13 +311,10 @@ not ended.
 Every other driver refuses with "its driver cannot stop yet (migration
 phase 3 converts drivers one by one)", or its own reason:
 
-- **xHCI:** its rings, contexts and device pages are not kept for
-  freeing (they are allocated as bare pages), and its port watcher
-  cannot end. Stopping it should take every USB device away as an
-  unplug does (`DriverFlagRemovesChildren`), then halt the controller.
-- **usb-storage, HID** (and the other USB interface drivers): the USB
-  host has no way to close one interface's endpoints short of the
-  device going; they stop with their device when xHCI does.
+- **USB:** every USB driver in the tree stops (above). There is no USB
+  network adapter driver (no CDC ECM/NCM, RNDIS, ASIX or Realtek USB)
+  and no other CDC or class driver (serial, printer) to convert.
+  usb4-nhi is not part of the USB group (below).
 - **ec (PNP0C09):** the boot EC is the namespace's own supplier (AML
   reads and writes its region, its queries arrive as GPEs); as Linux
   keeps its boot EC, it never stops.
@@ -304,8 +339,8 @@ phase 3 converts drivers one by one)", or its own reason:
 - **sdhci-brcmstb** (the Pi 5's slot, device tree): its cfg block set
   up for SD is not undone. The device tree's UART drivers
   (uart-pl011, serial-8250) are not converted either.
-- Everything else (graphics, wireless, Bluetooth, the remaining
-  platform drivers) has not been gone through. No Realtek card reader
+- Everything else (graphics, wireless, the remaining platform drivers)
+  has not been gone through. No Realtek card reader
   driver exists yet.
 
 ### Tests
@@ -321,7 +356,7 @@ phase 3 converts drivers one by one)", or its own reason:
   running `dd`, rebound, unbound (reads fail) and bound, and so is a
   second AHCI controller (`pci/0000:00:10.0`, the first holds the
   system volume); HD Audio and
-  AC'97 restarted while playing; xHCI refused with its reason; the
+  AC'97 restarted while playing; the USB part (below); the
   system volume's controller refused without `--force` and shown in
   the dry run; five cycles of virtio-net under a ping flood and of
   virtio-blk under `dd`, with 0 leaks. Every removal must log "nothing
@@ -336,7 +371,18 @@ phase 3 converts drivers one by one)", or its own reason:
   second COM port written before and after its restart; an SD card
   (`sdhci-pci`, `sd-card`) restarted under `dd`, rebound, unbound
   (reads fail) and bound, its disk statistics filter moving each time.
-  Run plain and with `TEST_KERNEL_OPTIONS=driver.check=all`.
+  The `usb` part: a USB keyboard, a USB stick, QEMU's `usb-audio` and
+  a hub with a mouse behind it on `qemu-xhci`; the usb-storage
+  interface restarted and rebound under `dd`, the HID keyboard's
+  interface and the audio interface (playing) restarted and rebound,
+  each without its device being set up again (no `device VID:PID`
+  line); the hub restarted (the mouse behind it back); xHCI
+  restarted and rebound while the keyboard types, the stick reads and
+  audio plays (every USB node back, the stick under the same name, the
+  keyboard typing), unbound (the stick fails) and bound, then cycled 5
+  times under `dd` with 0 leaks.
+  Run plain and with `TEST_KERNEL_OPTIONS=driver.check=all` (the usb
+  part with `driver.check=xhci,usb-storage,hid,audio,hub,usb`).
 - `make device-manager-test`: the Device Manager's actions (`--act`).
 - The suspend tests (`suspend-idle-test` and the S3 tests) run the new
   order.
@@ -394,3 +440,26 @@ phase 3 converts drivers one by one)", or its own reason:
 - **The thermal policy had no way to drop a zone**: zones were only
   registered. A detached zone keeps its slot (and its number) and is
   skipped by every reader.
+- **A controller's stop must keep its children's nodes.** Removing the
+  USB nodes as an unplug does lost the class holds (a disk parks under
+  its interface node's id). Detached nodes, taken back by place and
+  identity when the device is found again, keep the ids; a device
+  plugged elsewhere meanwhile is new.
+- **The USB host could not close one interface.** Endpoints were only
+  dropped with the device's slot; `UsbDisableInterface` drops one
+  interface's endpoints in a single Configure Endpoint, so an
+  interface driver stops without its device going.
+- **xHCI allocated bare pages and ran one watcher for every
+  controller.** Every DMA page is now a kept `TDmaBuffer` (rings,
+  contexts, scratchpads, the event ring's segment table), and each
+  controller has a port watcher of its own that ends on stop.
+- **RP1's interrupts had no disconnect**, so the Pi 5's dwc3 could not
+  give its interrupt back (`DisconnectPlatformInterrupt`,
+  `DisconnectRp1Interrupt`: the vector is reused on reconnect).
+- **Pools keyed by arrival need an owner.** The USB keyboard pool gave
+  a restarted interface whichever gone keyboard came first; it now
+  prefers the one its node had, so `usbkeyboardN` keeps its name.
+- **Relay-bound interfaces stop as they are unplugged.** Rematching
+  after the driver index used to set a whole device up again to move
+  an interface to another driver or mode; it now rebinds or restarts
+  the interface alone.
