@@ -202,6 +202,19 @@ parking and settling, attribute paging, power supply names, words and
 summary, hwmon channel names, the light triggers, sense decoding and
 dispositions, and the SD registers.
 
+`make device-classes-qemu-test` boots QEMU with tools/AcpiPowerTest's
+batteries and thermal zones, a USB stick, an empty CD drive on AHCI, an
+SD card on sdhci-pci and virtio-rng, and checks through `devices` that
+each is a class device with its attributes: the supplies and zones in
+Linux's units, the stick's and the CD's INQUIRY (the CD's empty tray
+read through REQUEST SENSE: Not Ready, Medium not present), both SCSI
+devices under their controller's or interface's node, `mmc0` and its
+card's CID fields, virtio-rng's bytes credited next to the processor's
+generator. The battery tray test reads the supplies through the class
+(the level rounded as Linux's ACPI battery driver rounds it), and the
+driver rebind test restarts the drivers on the classes (ACPI batteries,
+thermal, SDHCI, AHCI, usb-storage) with nothing left in the ledger.
+
 ## What phase 3b found
 
 - **One registry, not one per class.** Every class needs the same
