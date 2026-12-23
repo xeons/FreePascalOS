@@ -122,7 +122,9 @@ var
   HestFound: Boolean;
   BertFound: Boolean;
   SciNotified: PtrUInt;
+  {$ifdef CPUX86_64}
   NmiSourceCount: LongWord;
+  {$endif}
   { The copy a block is read into (the thread's; the NMI path decodes in
     place). }
   BlockCopy: PByte;

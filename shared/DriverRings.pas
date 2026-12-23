@@ -133,7 +133,8 @@ begin
   end;
 {$elseif defined(CPUAARCH64)}
   asm
-    dmb ish
+    { ISH: Free Pascal 3.2's assembler takes the option only as its number }
+    dmb #11
   end;
 {$else}
   {$error no memory barrier for this processor}
