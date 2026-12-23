@@ -636,6 +636,8 @@ var
   ModulesBefore: Integer;
 begin
   Process := CurrentProcess;
+  if CallerRestricted(RestrictAllFiles) then
+    Exit(Failure(ErrorAccessDenied));
   Error := CopyStringFromUser(PathAddress, @UserPath[0], ProcessPathCapacity);
   if Error <> ErrorNone then
     Exit(Failure(Error));

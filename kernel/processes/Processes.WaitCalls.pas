@@ -89,7 +89,8 @@ uses
   Processes.SignalDescriptors,
   Processes.EventPolls,
   Processes.EventDescriptorCalls,
-  Processes.DebugPorts;
+  Processes.DebugPorts,
+  Relay.Interrupts;
 
 var
   { Signaled from the start and never reset: what files wait on. }
@@ -152,6 +153,8 @@ begin
     HandleKindSignalDescriptor: Result := @PSignalDescriptor(ObjectBody)^.Ready;
     HandleKindEventPoll: Result := @PEventPoll(ObjectBody)^.Ready;
     HandleKindWatchGroup: Result := @PWatchGroup(ObjectBody)^.Ready;
+    { Interrupts counted and not taken (or cut off). }
+    HandleKindInterrupt: Result := @PInterruptObject(ObjectBody)^.Event;
   else
     Result := nil;
   end;

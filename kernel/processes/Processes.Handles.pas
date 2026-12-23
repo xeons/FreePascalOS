@@ -104,6 +104,10 @@ type
     HandleKindJob,
     { A debug port (Processes.DebugPorts). }
     HandleKindDebugPort,
+    { A user-mode driver's device grant and its interrupt objects
+      (Relay.Grants, Relay.Interrupts): bound to one process. }
+    HandleKindDeviceGrant,
+    HandleKindInterrupt,
     { Held for an object about to be stored (ReserveHandle): taken, but
       not usable and never looked up. }
     HandleKindReserved
@@ -186,6 +190,10 @@ function CountOpenHandles(const Table: THandleTable): LongWord;
   reference, and for pipe ends an open end. }
 procedure TakeHandleReference(Kind: THandleKind; ObjectBody: Pointer);
 procedure DropHandleReference(Kind: THandleKind; ObjectBody: Pointer);
+{ Handles that mean something only in the process holding them: a
+  thread of it, a device grant and interrupt object bound to it. They
+  are not passed in messages, to new processes or to a fork's child. }
+function HandleKindStaysWithProcess(Kind: THandleKind): Boolean;
 
 implementation
 
@@ -260,6 +268,11 @@ procedure TakeHandleReference(Kind: THandleKind; ObjectBody: Pointer);
 begin
   ReferenceObject(ObjectBody);
   NoteHandleOpened(Kind, ObjectBody);
+end;
+
+function HandleKindStaysWithProcess(Kind: THandleKind): Boolean;
+begin
+  Result := Kind in [HandleKindThread, HandleKindDeviceGrant, HandleKindInterrupt];
 end;
 
 procedure DropHandleReference(Kind: THandleKind; ObjectBody: Pointer);

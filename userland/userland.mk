@@ -165,6 +165,7 @@ HTTP_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/http
 CSS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/css
 JSON_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/json
 DEVICES_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/devices
+DRIVER_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/driver
 WIRELESS_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/wireless
 LOGGING_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/logging
 SVG_LIBRARY_OBJECTS := $(USER_BUILD_DIRECTORY)/svg
@@ -205,6 +206,11 @@ HTTP_LIBRARY := $(USER_LIBRARY_OUTPUT)/libhttp.so
 CSS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libcss.so
 JSON_LIBRARY := $(USER_LIBRARY_OUTPUT)/libjson.so
 DEVICES_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdevices.so
+DRIVER_LIBRARY := $(USER_LIBRARY_OUTPUT)/libdriver.so
+# User-mode drivers (/lib/drivers/<name>.so), loaded by /bin/driverhost.
+USER_DRIVER_OUTPUT := $(USER_LIBRARY_OUTPUT)/drivers
+USER_DRIVER_FOLDERS := $(patsubst %/,%,$(wildcard userland/lib/drivers/*/))
+USER_DRIVERS := $(addprefix $(USER_DRIVER_OUTPUT)/,$(addsuffix .so,$(notdir $(USER_DRIVER_FOLDERS))))
 WIRELESS_LIBRARY := $(USER_LIBRARY_OUTPUT)/libwireless.so
 LOGGING_LIBRARY := $(USER_LIBRARY_OUTPUT)/liblogging.so
 SVG_LIBRARY := $(USER_LIBRARY_OUTPUT)/libsvg.so
@@ -348,7 +354,7 @@ ICONS_STAMP := $(ICON_OUTPUT)/.drawn
 .SECONDEXPANSION:
 
 userland: $(SYSTEM_LIBRARY) $(CRYPTO_LIBRARY) $(CORE_LIBRARY) $(AUDIO_LIBRARY) $(DRAWING_LIBRARY) $(FONT_LIBRARY) $(WINDOWING_LIBRARY) $(CONTROLS_LIBRARY) $(SYSTEM_PANELS_LIBRARY) $(AV1_LIBRARY) \
-	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(DEVICES_LIBRARY) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(INSTALLATION_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
+	$(CONFIGURATION_LIBRARY) $(TLS_LIBRARY) $(SSH_LIBRARY) $(QUIC_LIBRARY) $(HTTP_LIBRARY) $(CSS_LIBRARY) $(JSON_LIBRARY) $(DEVICES_LIBRARY) $(DRIVER_LIBRARY) $(USER_DRIVERS) $(WIRELESS_LIBRARY) $(LOGGING_LIBRARY) $(SVG_LIBRARY) $(PDF_LIBRARY) $(WEB_LIBRARY) $(WEBIPC_LIBRARY) $(CONTENTBLOCKING_LIBRARY) $(WEBVIEW_LIBRARY) $(JAVASCRIPT_LIBRARY) $(IMAGE_LIBRARY) $(COMPRESSION_LIBRARY) $(ARCHIVE_LIBRARY) $(FORMATTING_LIBRARY) $(INSTALLATION_LIBRARY) $(PARTITIONS_LIBRARY) $(XML_LIBRARY) $(PLUGIN_LIBRARY) $(TLSTEST_LIBRARY) $(DYNTLS_LIBRARY) $(STATICTLS_LIBRARY) $(DYNPASCAL_LIBRARY) $(MEDIA_LIBRARY) $(VIDEO_LIBRARY) $(WEBMEDIA_LIBRARY) $(WASM_LIBRARY) $(USER_PROGRAMS) $(SYSTEM_FONTS_STAMP) \
 	$(OUTLINE_FONTS_STAMP) $(ICONS_STAMP) $(APP_FOLDERS) $(CONTENT_BLOCKING_STAMP) $(PDF_CMAP_STAMP) $(TIME_ZONE_STAMP)
 
 # The compiler and the runtime library's flags: when they change (a new
@@ -389,7 +395,7 @@ endif
 $(SYSTEM_LIBRARY): $(RTL_USER_DIRECTORY)/si_prc.ppu $(wildcard userland/lib/system/*.pas) \
 		shared/Runtime.Memory.pas shared/Runtime.Text.pas shared/Runtime.Time.pas shared/Abi.SystemCalls.pas \
 		shared/AddressSelection.pas shared/SerialLineSettings.pas shared/Abi.Graphics.pas \
-		shared/CharacterColumns.pas $(wildcard shared/Abi.*.inc)
+		shared/CharacterColumns.pas shared/DriverRings.pas $(wildcard shared/Abi.*.inc)
 	@rm -rf $(SYSTEM_LIBRARY_OBJECTS)
 	@mkdir -p $(SYSTEM_LIBRARY_OBJECTS) $(USER_LIBRARY_OUTPUT)
 	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fushared -Fuuserland/lib/system \
@@ -607,6 +613,28 @@ $(DEVICES_LIBRARY): $(CORE_LIBRARY) $(JSON_LIBRARY) $(wildcard userland/lib/devi
 		-FU$(DEVICES_LIBRARY_OBJECTS) userland/lib/devices/Devices.Contents.pas
 	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdevices.so -o $@ \
 		$(DEVICES_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -ljson -lcoreutils -lcryptography -lsystem
+
+# libdriver: what user-mode drivers are built on (the device bus over a
+# grant, recorded or replayed; the driver object layer; the request
+# stream and the host's dispatcher).
+$(DRIVER_LIBRARY): $(SYSTEM_LIBRARY) $(wildcard userland/lib/driver/*.pas)
+	@rm -rf $(DRIVER_LIBRARY_OBJECTS)
+	@mkdir -p $(DRIVER_LIBRARY_OBJECTS)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fuuserland/lib/driver \
+		-FU$(DRIVER_LIBRARY_OBJECTS) userland/lib/driver/Driver.Contents.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname libdriver.so -o $@ \
+		$(DRIVER_LIBRARY_OBJECTS)/*.o -L$(USER_LIBRARY_OUTPUT) -lsystem
+
+# Each user-mode driver, userland/lib/drivers/<name>/<name>.pas (a Free
+# Pascal "library" exporting driver_create), with libdriver.
+$(USER_DRIVER_OUTPUT)/%.so: $(DRIVER_LIBRARY) $$(wildcard userland/lib/drivers/$$*/*.pas)
+	@rm -rf $(USER_BUILD_DIRECTORY)/drivers/$*
+	@mkdir -p $(USER_BUILD_DIRECTORY)/drivers/$* $(USER_DRIVER_OUTPUT)
+	$(TARGET_FPC) $(USER_FLAGS) -Fu$(RTL_USER_DIRECTORY) -Fu$(SYSTEM_LIBRARY_OBJECTS) -Fu$(DRIVER_LIBRARY_OBJECTS) \
+		-Fuuserland/lib/drivers/$* -FU$(USER_BUILD_DIRECTORY)/drivers/$* -FE$(USER_BUILD_DIRECTORY)/drivers/$* \
+		userland/lib/drivers/$*/$*.pas
+	$(LD) -shared $(USER_LIBRARY_LINK_FLAGS) -soname $*.so -init FPC_SHARED_LIB_START -fini FPC_LIB_EXIT \
+		-o $@ $(USER_BUILD_DIRECTORY)/drivers/$*/*.o $(RTL_USER_DIRECTORY)/si_dll.o -L$(USER_LIBRARY_OUTPUT) -ldriver -lsystem
 
 # libwasm: the WebAssembly engine (decoder, validator, compiler to slot
 # code, interpreter, store and instantiation); nothing links it yet.
@@ -1186,6 +1214,12 @@ $(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS)
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
 	-Fu$(IMAGE_LIBRARY_OBJECTS)
 $(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY)
+# The driver host runs a user-mode driver with libdriver; the drivers
+# command and drivertest only need the Abi.
+DRIVER_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,driverhost)
+$(DRIVER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldriver
+$(DRIVER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DRIVER_LIBRARY_OBJECTS)
+$(DRIVER_PROGRAMS): $(DRIVER_LIBRARY)
 # jsonformat checks and prints JSON through libjson.
 JSON_PROGRAMS := $(addprefix $(USER_PROGRAM_OUTPUT)/,jsonformat)
 $(JSON_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ljson
