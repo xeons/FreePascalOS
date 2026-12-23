@@ -38,6 +38,20 @@
   devices drivers          the kernel's drivers: rules, devices, disabled
   devices driver NAME      one driver's match rules
   devices rescan           look behind the hot plug ports again (root)
+  devices unbind DEVICE    stop its driver and leave it without one (root)
+  devices bind DEVICE [DRIVER]  give it a driver again (DRIVER, or the
+                           device manager's choice)
+  devices rebind DEVICE [DRIVER]  stop its driver and bind DRIVER (or the
+                           same) in its place; its disks and network
+                           interfaces wait meanwhile
+  devices restart DEVICE   stop and start its driver again
+  devices cycle DEVICE [N] restart it N times (checking mode's cycling)
+  devices check DRIVER cycle=N  cycle every device DRIVER drives
+                           Each action shows first what it affects (what
+                           stops with it, who uses its disks, volumes and
+                           interfaces); --dry-run only shows it, --yes
+                           does not ask, --force acts on the system
+                           volume's disk too
   devices find TEXT        the devices whose name, identifier, driver or
                            location holds TEXT
   devices report [-o DIR]  the hardware report with the devices, for a bug
@@ -60,7 +74,8 @@
   the hardware data, as before.
 
   Exit status: 0 done, 1 a device or file not found or not written, 2
-  wrong usage, 3 refused (rescan as a user).
+  wrong usage, 3 refused (rescan or an action as a user, an action the
+  impact refuses).
 }
 program devices;
 
@@ -88,7 +103,8 @@ uses
   Devices.ManagerReader,
   Devices.ManagerKernel,
   Devices.Contents,
-  DevicesCommand.Manager;
+  DevicesCommand.Manager,
+  DevicesCommand.Actions;
 
 const
   Usage = 'Usage: devices [COMMAND] [OPTION]...'#10 +
@@ -107,6 +123,12 @@ const
     '  drivers              the kernel''s drivers'#10 +
     '  driver NAME          one driver''s match rules'#10 +
     '  rescan               look behind the hot plug ports again (root)'#10 +
+    '  unbind DEVICE        stop its driver, leave it without one (root)'#10 +
+    '  bind DEVICE [DRIVER] give it a driver again'#10 +
+    '  rebind DEVICE [DRIVER]  stop its driver and bind DRIVER (or the same)'#10 +
+    '  restart DEVICE       stop and start its driver again'#10 +
+    '  cycle DEVICE [N]     restart it N times (default 10)'#10 +
+    '  check DRIVER cycle=N cycle every device DRIVER drives'#10 +
     '  find TEXT            the devices that mention TEXT'#10 +
     '  report               write the hardware report with the devices'#10 +
     '  diff A B             compare two reports (devices.json or a report folder),'#10 +
@@ -120,7 +142,10 @@ const
     '      --from=PATH            read a recording or a devices.json instead of the system'#10 +
     '  -t, --seconds=SECONDS      events: how long to watch'#10 +
     '  -o, --output=DIRECTORY     report: put the report''s folder in DIRECTORY'#10 +
-    '      --include-identifiers  report, --json: keep serial numbers and addresses'#10;
+    '      --include-identifiers  report, --json: keep serial numbers and addresses'#10 +
+    '      --dry-run              actions: only show what the action affects'#10 +
+    '  -y, --yes                  actions: do not ask'#10 +
+    '      --force                actions: the system volume''s disk too'#10;
 
   OptionJson = 1;
   OptionProblems = 2;
@@ -130,6 +155,9 @@ const
   OptionIdentifiers = 6;
   OptionDetails = 7;
   OptionSeconds = 8;
+  OptionDryRun = 9;
+  OptionYes = 10;
+  OptionForce = 11;
 
 type
   PDeviceSource = ^TDeviceSource;
@@ -145,6 +173,7 @@ var
   OutputBase: string;
   IncludeIdentifiers: Boolean;
   Seconds: Integer;
+  ActionOptions: TDeviceActionOptions;
 
 procedure ReadArguments;
 var
@@ -162,7 +191,10 @@ begin
     CommandOption(#0, 'from', True, OptionFrom),
     CommandOption('o', 'output', True, OptionOutput),
     CommandOption(#0, 'include-identifiers', False, OptionIdentifiers),
-    CommandOption('t', 'seconds', True, OptionSeconds)], Usage);
+    CommandOption('t', 'seconds', True, OptionSeconds),
+    CommandOption(#0, 'dry-run', False, OptionDryRun),
+    CommandOption('y', 'yes', False, OptionYes),
+    CommandOption(#0, 'force', False, OptionForce)], Usage);
   Seconds := 10;
   while CommandLine.NextOption(Code, Value) do
     case Code of
@@ -176,6 +208,9 @@ begin
       OptionSeconds:
         if not TryStrToInt(Value, Seconds) or (Seconds < 0) then
           FailWithUsageHint(Format('''%s'' is not a number of seconds', [Value]));
+      OptionDryRun: ActionOptions.DryRun := True;
+      OptionYes: ActionOptions.Yes := True;
+      OptionForce: ActionOptions.Force := True;
     end;
   Command := 'list';
   for Index := 0 to CommandLine.OperandCount - 1 do
@@ -428,6 +463,55 @@ begin
   Result := OperandDevice(Tree).Id;
 end;
 
+procedure NeedOperands(Count: Integer); forward;
+
+procedure NeedOperandsBetween(Least, Most: Integer);
+begin
+  if Operands.Count < Least then
+    FailWithUsageHint(Format('%s needs %d operand(s)', [Command, Least]));
+  if Operands.Count > Most then
+    FailWithUsageHint(Format('extra operand ''%s''', [Operands[Most]]));
+end;
+
+{ unbind, bind, rebind, restart, cycle; check DRIVER cycle=N. }
+procedure RunAction(Source: TDeviceSource; Tree: TDeviceTree);
+var
+  Value: string;
+  Cycles: Integer;
+begin
+  ActionOptions.AsJson := AsJson;
+  ActionOptions.Cycles := 0;
+  if Source = nil then
+    Fail(1, Command + ' acts on the running system');
+  if Command = 'check' then
+  begin
+    NeedOperands(2);
+    Value := Operands[1];
+    if (Copy(Value, 1, 6) <> 'cycle=') or not TryStrToInt(Copy(Value, 7, MaxInt), Cycles) or (Cycles < 1) then
+      FailWithUsageHint(Format('''%s'': check takes cycle=N', [Value]));
+    ActionOptions.Cycles := LongWord(Cycles);
+    CycleDriverDevices(Source, Tree, Operands[0], ActionOptions);
+    Exit;
+  end;
+  if (Command = 'unbind') or (Command = 'restart') then
+    NeedOperands(1)
+  else
+    NeedOperandsBetween(1, 2);
+  if Command = 'cycle' then
+  begin
+    ActionOptions.Cycles := 10;
+    if Operands.Count = 2 then
+    begin
+      if not TryStrToInt(Operands[1], Cycles) or (Cycles < 1) then
+        FailWithUsageHint(Format('''%s'' is not a number of cycles', [Operands[1]]));
+      ActionOptions.Cycles := LongWord(Cycles);
+    end;
+  end
+  else if Operands.Count = 2 then
+    ActionOptions.Driver := Operands[1];
+  RunDeviceActionCommand(Source, OperandDevice(Tree), Command, ActionOptions);
+end;
+
 procedure NeedOperands(Count: Integer);
 begin
   if Operands.Count < Count then
@@ -532,6 +616,9 @@ begin
         Fail(1, 'a driver''s rules come from the running system or a recording');
       ShowDriverRules(Source, Operands[0]);
     end
+    else if (Command = 'unbind') or (Command = 'bind') or (Command = 'rebind') or (Command = 'restart') or
+            (Command = 'cycle') or (Command = 'check') then
+      RunAction(Source, Tree)
     else if Command = 'rescan' then
     begin
       NeedOperands(0);

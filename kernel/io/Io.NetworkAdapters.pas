@@ -242,6 +242,7 @@ function RegisterNetworkAdapter(const Routines: TNetworkDriverRoutines; Context:
   const Address: TEthernetAddress; Description: PChar): PNetworkAdapter;
 var
   NetworkInterface: PNetworkInterface;
+  Previous: TLedgerOwner;
 begin
   Result := DetachedAdapterOfCurrentOwner(Routines.Kind);
   if Result <> nil then
@@ -256,9 +257,12 @@ begin
   Result^.OwnerNode := CurrentLedgerOwner;
   CopyText(@Result^.Description[0], Description, SizeOf(Result^.Description));
   NameAdapter(Result);
+  { The interface is the network layer's: it outlives a driver's stop. }
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   LockNetwork;
   NetworkInterface := CreateNetworkInterface(Result, False);
   UnlockNetwork;
+  LeaveLedgerOwner(Previous);
   if NetworkInterface = nil then
   begin
     FreeKernelMemory(Result);

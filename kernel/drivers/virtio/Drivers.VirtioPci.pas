@@ -126,6 +126,12 @@ type
     ConfigurationChangesSignalled: Boolean;
     { The features agreed on (for resetting the device again). }
     AcceptedFeatures: QWord;
+    { The register areas' mappings (CloseVirtioDevice unmaps them). }
+    MappingCount: Integer;
+    Mappings: array[0..3] of record
+      Base: Pointer;
+      Bytes: QWord;
+    end;
   end;
 
 { Finds the register areas of a virtio PCI device and resets it.
@@ -156,6 +162,15 @@ function RestartVirtioDevice(var Device: TVirtioDevice; var Queue: TVirtqueue): 
   writes them again). }
 function RestartVirtioDeviceQueues(var Device: TVirtioDevice; Queues: PPVirtqueue; Count: Integer): Boolean;
 procedure FailVirtioDevice(var Device: TVirtioDevice);
+
+{ A driver's stop (docs/architecture/stop-and-start.md): resets the
+  device (it stops using its queues and interrupting) and takes its
+  message interrupt connected with Handler and Context away. }
+procedure StopVirtioDevice(var Device: TVirtioDevice; Handler: TInterruptHandler; Context: Pointer);
+{ A driver's removal: Queue's memory freed (the device reset first). }
+procedure FreeVirtqueue(var Queue: TVirtqueue);
+{ ... and the register areas unmapped. }
+procedure CloseVirtioDevice(var Device: TVirtioDevice);
 
 { Makes the descriptor chain starting at descriptor 0 available and
   notifies the device. }
@@ -279,9 +294,11 @@ end;
 
 { --- Finding the register areas ------------------------------------------- }
 
-{ Maps the area a virtio capability at CapabilityOffset describes. }
-function MapCapabilityArea(Pci: PPciDevice; Capability: Word): PByte;
+{ Maps the area a virtio capability at CapabilityOffset describes (the
+  mapping remembered for CloseVirtioDevice). }
+function MapCapabilityArea(var Device: TVirtioDevice; Capability: Word): PByte;
 var
+  Pci: PPciDevice;
   Bar: TPciBar;
   Offset: LongWord;
   Length: LongWord;
@@ -289,6 +306,7 @@ var
   WithinPage: QWord;
 begin
   Result := nil;
+  Pci := Device.Pci;
   if not PciReadBar(Pci, PciRead8(Pci, Capability + CapabilityBar), Bar) or Bar.IsIoPort then
     Exit;
   Offset := PciRead32(Pci, Capability + CapabilityOffset);
@@ -296,8 +314,15 @@ begin
   PageStart := (Bar.PhysicalAddress + Offset) and not QWord($FFF);
   WithinPage := (Bar.PhysicalAddress + Offset) and QWord($FFF);
   Result := PByte(MapDeviceMemory(PageStart, WithinPage + Length));
-  if Result <> nil then
-    Result := Result + WithinPage;
+  if Result = nil then
+    Exit;
+  if Device.MappingCount <= High(Device.Mappings) then
+  begin
+    Device.Mappings[Device.MappingCount].Base := Result;
+    Device.Mappings[Device.MappingCount].Bytes := WithinPage + Length;
+    Inc(Device.MappingCount);
+  end;
+  Result := Result + WithinPage;
 end;
 
 { Resets the device (a bounded wait for it to say so), then acknowledges
@@ -340,19 +365,19 @@ begin
       case PciRead8(Pci, Capability + CapabilityConfigurationType) of
         ConfigurationCommon:
           if Device.Common = nil then
-            Device.Common := MapCapabilityArea(Pci, Capability);
+            Device.Common := MapCapabilityArea(Device, Capability);
         ConfigurationNotify:
           if Device.NotifyBase = nil then
           begin
-            Device.NotifyBase := MapCapabilityArea(Pci, Capability);
+            Device.NotifyBase := MapCapabilityArea(Device, Capability);
             Device.NotifyMultiplier := PciRead32(Pci, Capability + CapabilityNotifyMultiplier);
           end;
         ConfigurationInterruptStatus:
           if Device.InterruptStatus = nil then
-            Device.InterruptStatus := MapCapabilityArea(Pci, Capability);
+            Device.InterruptStatus := MapCapabilityArea(Device, Capability);
         ConfigurationDevice:
           if Device.DeviceConfiguration = nil then
-            Device.DeviceConfiguration := MapCapabilityArea(Pci, Capability);
+            Device.DeviceConfiguration := MapCapabilityArea(Device, Capability);
       end;
     end;
     Capability := PciRead8(Pci, Capability + 1) and $FC;
@@ -538,6 +563,41 @@ begin
   else
     Write16(Device.Common, CommonConfigurationVector, NoVector);
   StartVirtioDevice(Device);
+end;
+
+procedure StopVirtioDevice(var Device: TVirtioDevice; Handler: TInterruptHandler; Context: Pointer);
+var
+  Deadline: QWord;
+begin
+  if Device.Common <> nil then
+  begin
+    { A reset: the device lets go of its queues and stops interrupting. }
+    Write8(Device.Common, CommonDeviceStatus, 0);
+    Deadline := ClockNanoseconds + ResetTimeoutNanoseconds;
+    while (Read8(Device.Common, CommonDeviceStatus) <> 0) and (ClockNanoseconds <= Deadline) do
+      CpuRelax;
+  end;
+  { Connected even when the device then refused the entry. }
+  DisconnectPciMessageInterrupt(Device.Pci, Handler, Context);
+  Device.UsesInterrupts := False;
+end;
+
+procedure FreeVirtqueue(var Queue: TVirtqueue);
+begin
+  FreeQueueMemory(Queue);
+end;
+
+procedure CloseVirtioDevice(var Device: TVirtioDevice);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Device.MappingCount - 1 do
+    UnmapDeviceMemory(Device.Mappings[Index].Base, Device.Mappings[Index].Bytes);
+  Device.MappingCount := 0;
+  Device.Common := nil;
+  Device.NotifyBase := nil;
+  Device.InterruptStatus := nil;
+  Device.DeviceConfiguration := nil;
 end;
 
 procedure FailVirtioDevice(var Device: TVirtioDevice);

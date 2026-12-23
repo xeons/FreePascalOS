@@ -368,7 +368,15 @@ end;
 procedure GenerateDiskName(Name: PChar);
 var
   NumberText: TNumberText;
+  Parked: PBlockDevice;
 begin
+  { A driver starting again on its node: its parked disk's name. }
+  Parked := ParkedDiskOfCurrentOwner(nil);
+  if Parked <> nil then
+  begin
+    CopyText(Name, @Parked^.Name[0], BlockDeviceNameLength);
+    Exit;
+  end;
   AcquireMutex(DeviceListLock);
   CopyText(Name, 'disk', BlockDeviceNameLength);
   AppendText(Name, BlockDeviceNameLength, FormatDecimal(NextDiskNumber, NumberText));

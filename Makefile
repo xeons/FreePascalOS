@@ -42,6 +42,7 @@
 #   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles; device tree
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
+#   make driver-rebind-qemu-test  Drivers restarted, rebound, unbound and bound while in use; nothing left in the ledger
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
@@ -1133,6 +1134,16 @@ interrupt-remapping-test: esp $(SYSTEM_DISK)
 .PHONY: device-nodes-qemu-test
 device-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-device-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
+# Stop and start (migration phase 3, docs/architecture/stop-and-start.md):
+# each converted driver restarted, rebound, unbound and bound while its
+# device is in use (cards ping, disks read, sound plays, USB behind
+# xHCI), nothing left in the ledger after each removal, the system
+# volume's disk refused without --force, cycling under load. DRIVERS=
+# picks parts (net,disk,audio,usb,refuse,cycle).
+.PHONY: driver-rebind-qemu-test
+driver-rebind-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # Hardware error records in QEMU: AER errors injected at a device behind
 # a PCI Express root port, machine checks from the monitor (corrected,
