@@ -1599,7 +1599,7 @@ for a description of the present.
 | Recovery | per driver: the Intel Wi-Fi firmware restart; USB re-enumeration; bounded requests; interrupt storm masking; hardware watchdogs | health reporters and one ladder | 9 |
 | Hardware errors | a machine check stub; nothing for AER or firmware-reported errors | hardware error records | 9a |
 | Classes | block, network, wireless, sound, input, gamepads, cameras, graphics, backlight, keyboard backlight, ambient light, thermal zones, batteries exist, each with its own registration style | one registration shape taking the node; new classes from the survey | 1 onward, class by class |
-| What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; `/dev/devices` with the PCI nodes, their drivers, states, resources and links, the timeline and per-open events (`devquery` prints it) | the same for every bus, and Device Manager | M0 now; M2's kernel side with phase 1's PCI step |
+| What programs see | `/dev` class devices; `CallReadHardwareData` and `hwreport` for the raw hardware; `/dev/devices` with the PCI nodes, their drivers, states, resources and links, the timeline and per-open events (libdevices reads it: the `devices` command and Device Manager) | the same for every bus, and Device Manager | M0 now; M2's kernel side with phase 1's PCI step |
 | Where drivers run | all in the kernel image; the Bluetooth and wireless *services* in user mode hold policy only | kernel modules and user-mode driver hosts | 5 and U0 onward |
 | Checking | heap checks (kernel option `heapchecks`), the static interrupt-handler check, self tests at boot | checking mode per driver and fault injection | alongside 2, 3 and 9 |
 

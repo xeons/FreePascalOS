@@ -31,11 +31,19 @@
   chosen on the right: its name and status, and the pages Overview,
   Identifiers, Resources (with interrupt rates), Driver, Log (the kernel
   log's lines about it) and Details (its configuration space,
-  descriptors or EDID decoded). A search box and "Needs attention"
-  (devices without a driver) filter the tree. Report writes the
-  hardware report with the devices into a folder, serial numbers and
-  addresses replaced unless asked to keep them. Read-only: stages M0 and
-  M1 of docs/architecture/driver-framework-device-manager.md.
+  descriptors or EDID decoded). Each device's state shows at a glance
+  (a mark over its picture: waiting, failed, disabled, no driver; the
+  state after its name; a device not connected greyed), the Driver page
+  says why this driver (the rule, its rank, every candidate and what
+  came of it) or what the device waits for, and the timeline along the
+  bottom has the device manager's events of this boot. The window
+  follows the event stream: devices appear and go as they are plugged
+  in and out. A search box, "Needs attention" (waiting, failed,
+  disabled, no driver) and "Hidden devices" (empty buses, devices not
+  connected now) filter the tree. Report writes the hardware report
+  with the devices into a folder, serial numbers and addresses replaced
+  unless asked to keep them. Read-only: stage M2 of
+  docs/architecture/driver-framework-device-manager.md.
 
   --attention starts with only the devices that need attention. --from
   reads a recording (devices record) instead of the running
@@ -43,15 +51,19 @@
   start.
 
   Prints what happens, a line each: "devicemanager: devices N interrupts
-  N" after each reading, "view KEY", "page KEY", "chose ID", "search
-  TEXT", "filter attention on|off hidden on|off", "report FOLDER",
-  "place NAME X Y" (the tree, the search box, the attention box, the
-  details, the Copy and Report buttons, the view buttons, screen pixels)
-  and "exit".
+  N" and "generation N timeline N" after each reading, "view KEY", "page
+  KEY", "chose ID", "status ID STATUS CODE: REASON", "search TEXT",
+  "filter attention on|off hidden on|off", "event KIND NODE DRIVER" for
+  each event of the stream, "updated generation N" (read again after
+  events) or "resync generation N" (after events were lost), "report
+  FOLDER", "place NAME X Y" (the tree, the search box, the attention
+  box, the details, the Copy and Report buttons, the timeline, the view
+  buttons, screen pixels) and "exit".
 
   The units are in userland/apps/devicemanager: DeviceManager.MainWindow,
   DeviceManager.DeviceTreePane, DeviceManager.DetailPane,
-  DeviceManager.DevicePages and DeviceManager.Output; the devices come
+  DeviceManager.DevicePages, DeviceManager.TimelinePane and
+  DeviceManager.Output; the devices come
   from libdevices (userland/lib/devices).
 }
 program DeviceManager;

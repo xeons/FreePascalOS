@@ -17,8 +17,8 @@
 }
 
 {
-  The device chosen, on the right: a band with its name and status and
-  a Copy button, then its pages (Overview, Identifiers, Resources,
+  The device chosen, on the right: a band with its name, its status
+  with the reason and the status code, and a Copy button, then its pages (Overview, Identifiers, Resources,
   Driver, Log, Details: DeviceManager.DevicePages) as tabs, each text
   that can be selected. Copy puts the page shown on the clipboard.
 }
@@ -200,6 +200,8 @@ begin
   end;
   FTitle.Text := FNode.Name;
   FStatus.Text := Format('%s %s - %s', [StatusMark(FNode.Status), StatusName(FNode.Status), FNode.StatusText]);
+  if FNode.StatusCode <> '' then
+    FStatus.Text := FStatus.Text + '   ' + FNode.StatusCode;
   for Each := Low(TDevicePage) to High(TDevicePage) do
     FTexts[Each].SetAllText(DevicePageText(FNode, Each, Tree, LogLines, Rates));
   FCopyButton.Enabled := True;

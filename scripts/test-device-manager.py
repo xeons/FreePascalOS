@@ -33,7 +33,17 @@ in, as scripts/take-screenshots.py does) and checks
     devices.json, the hardware address replaced by a placeholder;
   - the Device Manager opens (the screen changes, the tree is drawn),
     searches, starts on a device and a page, and the Control Panel's
-    Devices and drivers page opens it.
+    Devices and drivers page opens it;
+  - the device manager's part (/dev/devices, stage M2): an RTL8139 under
+    driver.disable=rtl8139 is "disabled" with its status code and
+    reason in devices --json, devices show and why, and in the Device
+    Manager (its status line on its Driver page); devices timeline has
+    the boot's bindings;
+  - an NVMe drive added to an empty PCI Express root port through
+    QEMU's monitor and found by devices rescan (as root) appears live:
+    the open Device Manager hears the events and reads the devices
+    again (one more device, its timeline), and devices events prints the
+    node added and nvme bound.
 
     scripts/test-device-manager.py
 
@@ -224,6 +234,95 @@ def test_report(session):
     check('a placeholder in its place', not kept.strip().endswith('0') and kept.strip()[-1:].isdigit(), kept)
 
 
+def run_as_root(session, command, output, seconds=60):
+    """Runs command as root through su (root's password typed), its
+    output in the file output; that file's text."""
+    machine = session.machine
+    start = len(machine.received)
+    machine.type_on_serial(('su -c "%s > %s 2>&1" root; m=42; echo STEP-$m\r' % (command, output)).encode())
+    if machine.wait_for('Password: ', 10, start):
+        machine.type_on_serial(b'root\r')
+    machine.wait_for('STEP-42', seconds, start)
+    return session.output('cat ' + output)
+
+
+def test_device_manager_states(session, tree):
+    """The RTL8139 left to driver.disable=: disabled, with its reason."""
+    rtl = with_identifier(tree or {}, '10ec:8139')
+    check('the RTL8139 is a device', len(rtl) == 1, repr([d['id'] for d in (tree or {}).get('devices', [])][:40]))
+    if not rtl:
+        return None
+    check('devices --json: it is disabled with its status code',
+          rtl[0]['status'] == 'disabled' and rtl[0].get('statusCode') == 'DEVICE-DISABLED/DRIVER-DISABLED',
+          repr({key: rtl[0].get(key) for key in ('status', 'statusCode', 'statusText')}))
+    check('and the reason names the driver', 'rtl8139' in rtl[0].get('statusText', ''), rtl[0].get('statusText'))
+    candidates = rtl[0].get('binding', {}).get('candidates', [])
+    check('its candidate rtl8139 is disabled', any(c['driver'] == 'rtl8139' and c['outcome'] == 'disabled'
+                                                    for c in candidates), repr(candidates))
+    shown = session.output('devices show ' + rtl[0]['id'])
+    check('devices show: disabled with the reason and code',
+          re.search(r'Status:\s+\[off\] Disabled: [^\n]*rtl8139', shown) is not None and
+          'DEVICE-DISABLED/DRIVER-DISABLED' in shown, shown[-800:])
+    why = session.output('devices why 10ec:8139')
+    check('devices why: its driver is disabled', 'Disabled: its driver is disabled (driver.disable=rtl8139)' in why and
+          re.search(r'disabled\s+rtl8139 by', why) is not None, why[-400:])
+    timeline = session.output('devices timeline')
+    check('devices timeline has the boot\'s bindings', re.search(r'bound (xhci|ahci|virtio)', timeline) is not None,
+          timeline[-600:])
+    return rtl[0]['id']
+
+
+def test_live(session, rtl_id):
+    """The Device Manager on the disabled device; then a hot plug seen
+    live by it and by devices events."""
+    if rtl_id is None:
+        return
+    session.output('devicemanager --page driver %s > /tmp/dm3.out 2>&1 &' % rtl_id)
+    status = session.wait_for_line('/tmp/dm3.out', r'status %s (\S+) (\S+): (.*)' % re.escape(rtl_id), 60)
+    check('the Device Manager shows the RTL8139 disabled with its code',
+          status is not None and status.group(1) == 'disabled' and
+          status.group(2) == 'DEVICE-DISABLED/DRIVER-DISABLED', status.group(0) if status else '')
+    check('and the reason', status is not None and 'rtl8139' in status.group(3), status.group(0) if status else '')
+    before = session.wait_for_line('/tmp/dm3.out', r'devices (\d+) interrupts', 20)
+    time.sleep(3)
+    session.shot('device-manager-disabled-driver')
+    session.output('devices events -t 45 > /tmp/events.log 2>&1 &')
+    time.sleep(2)
+    answer = session.machine.monitor_command('device_add nvme,id=hotnvme,bus=hotport,serial=hotplug1,drive=hot')
+    check('QEMU added an NVMe drive', 'Error' not in (answer or ''), repr(answer))
+    time.sleep(2)
+    rescanned = run_as_root(session, 'devices rescan', '/tmp/rescan.out', 90)
+    check('devices rescan (as root) found it', re.search(r'rescanned: [1-9]\d* functions arrived', rescanned)
+          is not None, rescanned[-400:])
+    added = session.wait_for_line('/tmp/dm3.out', r'event added (\d+)', 30)
+    check('the open Device Manager heard the node added', added is not None)
+    updated = session.wait_for_line('/tmp/dm3.out', r'(updated|resync) generation (\d+)', 30)
+    check('and read the devices again', updated is not None)
+    after = None
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        lines = [re.search(r'devices (\d+) interrupts', line) for line in session.program_lines('/tmp/dm3.out')]
+        counts = [int(match.group(1)) for match in lines if match]
+        if before and counts and counts[-1] > int(before.group(1)):
+            after = counts[-1]
+            break
+        time.sleep(1)
+    check('with the drive in its tree', after is not None, repr(before.group(0) if before else None))
+    bound = session.wait_for_line('/tmp/dm3.out', r'event bound \d+ nvme', 30)
+    check('and heard nvme bound', bound is not None)
+    time.sleep(2)
+    session.shot('device-manager-hot-plugged')
+    session.machine.monitor_command('sendkey alt-f4')
+    time.sleep(45)
+    events = session.output('cat /tmp/events.log')
+    check('devices events printed the node added', re.search(r'#\d+\s+pci/\S+\s+added', events) is not None,
+          events[-600:])
+    check('and nvme bound', re.search(r'pci/\S+\s+bound nvme, started', events) is not None, events[-600:])
+    listed = session.output('devices tree')
+    check('devices tree has the NVMe controller with nvme', re.search(r'\] #\d+  driver nvme', listed) is not None,
+          listed[-600:])
+
+
 def changed_fraction(first, second):
     a = Image.open(first).convert('RGB')
     b = Image.open(second).convert('RGB')
@@ -317,15 +416,26 @@ def main():
         sys.exit(2)
     shutil.rmtree(OUTPUT, ignore_errors=True)
     work = tempfile.mkdtemp(prefix='fpos-devices-')
-    machine = screenshots.Machine(ROOT, work)
+    with open(os.path.join(work, 'hot.img'), 'wb') as image:
+        image.truncate(16 * 1024 * 1024)
+    # An RTL8139 its driver is disabled for, and an empty hot plug port
+    # (QEMU's ACPI hot plug of bridges off, so the port's own slot is
+    # the one the kernel scans: docs/architecture/device-nodes.md).
+    machine = screenshots.Machine(ROOT, work, kernel_options='autologin=user driver.disable=rtl8139', qemu_arguments=(
+        '-netdev', 'user,id=net1', '-device', 'rtl8139,netdev=net1',
+        '-device', 'pcie-root-port,id=hotport,chassis=1,slot=1',
+        '-global', 'ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off',
+        '-drive', 'if=none,id=hot,format=raw,file=hot.img'))
     try:
         machine.log_in()
         session = Session(machine)
         tree = test_command(session)
         test_recording(session)
         test_report(session)
+        rtl_id = test_device_manager_states(session, tree)
         test_window(session, tree)
         test_control_panel(session)
+        test_live(session, rtl_id)
     finally:
         machine.stop()
         if not os.environ.get('DEVICE_TEST_KEEP'):

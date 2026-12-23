@@ -26,11 +26,10 @@
 {
   Where the device tree comes from. Callers (the devices command, the
   Device Manager, the report) ask a TDeviceSource for a TDeviceTree and
-  never look behind it: today's source reads the hardware data
-  (THardwareDataSource, M0 and M1), and the device manager's
-  /dev/devices (M2, records in shared/Abi.Devices.inc) will be another
-  TDeviceSource that fills the same tree, chosen by OpenDeviceSource
-  (Devices.Contents) when the kernel has it.
+  never look behind it: THardwareDataSource reads the hardware data
+  (M0 and M1), and TDeviceManagerSource (Devices.ManagerSource, M2) lays
+  the device manager's nodes of /dev/devices over what it read;
+  OpenDeviceSource (Devices.Contents) chooses.
 
   THardwareDataSource builds the tree in this order: the machine; the
   PCI functions (the summaries anyone may read, with the whole
@@ -51,11 +50,15 @@ uses
   Classes,
   SysUtils,
   Devices.Model,
-  Devices.HardwareReader;
+  Devices.HardwareReader,
+  Devices.ManagerReader;
 
 type
   TDeviceSource = class
   public
+    { The device manager's reader behind the source (its event queue, a
+      rescan), nil if it has none. The source keeps it. }
+    function DeviceManager: TDeviceManagerReader; virtual;
     { Fills Tree (cleared first); False if nothing could be read (the
       reasons in Tree.Problems). }
     function ReadTree(Tree: TDeviceTree): Boolean; virtual; abstract;
@@ -94,6 +97,11 @@ uses
 
 const
   MaximumItems = 4096;
+
+function TDeviceSource.DeviceManager: TDeviceManagerReader;
+begin
+  Result := nil;
+end;
 
 constructor THardwareDataSource.Create(Reader: THardwareReader; OwnsReader: Boolean);
 begin

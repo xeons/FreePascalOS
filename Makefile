@@ -40,7 +40,7 @@
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles (host)
-#   make device-nodes-qemu-test  driver.disable=, /dev/devices and devquery, a PCIe hot plugged NVMe drive in QEMU
+#   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
 #   make usb4-test            USB4: control packets, routes, DROM, paths, tunnels on a simulated domain (host)
@@ -1123,10 +1123,11 @@ interrupt-remapping-test: esp $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
 # The device manager in QEMU: the [devices] list, driver.disable= (an
-# RTL8139 left without its driver), /dev/devices through devquery, and
-# an NVMe drive hot plugged into a PCI Express root port (QEMU's
-# monitor) found by devquery rescan, bound to nvme, its disk announced
-# and an open waiting for events told (docs/architecture/device-nodes.md).
+# RTL8139 left without its driver), /dev/devices through the devices
+# command (tree, show, why, drivers, timeline), and an NVMe drive hot
+# plugged into a PCI Express root port (QEMU's monitor) found by devices
+# rescan, bound to nvme, its disk announced and devices events told
+# (docs/architecture/device-nodes.md).
 .PHONY: device-nodes-qemu-test
 device-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-device-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
