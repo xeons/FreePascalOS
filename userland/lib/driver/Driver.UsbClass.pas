@@ -146,8 +146,12 @@ begin
     Request := FEventReads[0];
     Delete(FEventReads, 0, 1);
     Move(FEvents[0], Request.Data^, SizeOf(TAbiDriverClassEvent));
+    { With the report's time: the relay measures the stages. }
+    if FCompleter <> nil then
+      FCompleter.CompleteWithTime(Request, ErrorNone, SizeOf(TAbiDriverClassEvent), FEvents[0].ReportTime)
+    else
+      Complete(Request, ErrorNone, SizeOf(TAbiDriverClassEvent));
     Delete(FEvents, 0, 1);
-    Complete(Request, ErrorNone, SizeOf(TAbiDriverClassEvent));
   end;
 end;
 
