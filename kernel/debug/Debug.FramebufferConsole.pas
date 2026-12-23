@@ -83,6 +83,13 @@ procedure ConsoleClearScreen;
 function ConsoleColumnCount: LongWord;
 function ConsoleRowCount: LongWord;
 
+{ The screen in pixels (0 when there is no framebuffer console). }
+function ConsoleWidthInPixels: LongWord;
+function ConsoleHeightInPixels: LongWord;
+{ A filled rectangle in Color, clipped to the screen; for pictures such
+  as the panic screen's. Takes no lock and allocates nothing. }
+procedure ConsoleFillPixels(Left, Top, Width, Height: LongWord; const Color: TColor);
+
 { Gives the console a copy of the screen in ordinary memory (Shadow,
   Width x Height pixels), once the kernel heap can provide one; from then
   on scrolling moves the copy and only writes the framebuffer. }
@@ -386,6 +393,37 @@ end;
 function FramebufferConsoleIsAvailable: Boolean;
 begin
   Result := Console.IsAvailable;
+end;
+
+function ConsoleWidthInPixels: LongWord;
+begin
+  if Console.IsAvailable then
+    Result := Console.WidthInPixels
+  else
+    Result := 0;
+end;
+
+function ConsoleHeightInPixels: LongWord;
+begin
+  if Console.IsAvailable then
+    Result := Console.HeightInPixels
+  else
+    Result := 0;
+end;
+
+procedure ConsoleFillPixels(Left, Top, Width, Height: LongWord; const Color: TColor);
+begin
+  if not Console.IsAvailable then
+    Exit;
+  if (Left >= Console.WidthInPixels) or (Top >= Console.HeightInPixels) then
+    Exit;
+  if Width > Console.WidthInPixels - Left then
+    Width := Console.WidthInPixels - Left;
+  if Height > Console.HeightInPixels - Top then
+    Height := Console.HeightInPixels - Top;
+  if (Width = 0) or (Height = 0) then
+    Exit;
+  FillRectangle(Left, Top, Width, Height, EncodePixel(Color));
 end;
 
 function ConsoleColumnCount: LongWord;

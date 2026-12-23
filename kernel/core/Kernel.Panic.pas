@@ -107,6 +107,7 @@ uses
   Kernel.SpinLock,
   Debug.Output,
   Debug.FramebufferConsole,
+  Debug.PanicPicture,
   Hal.Platform,
   Kernel.Processors,
   Debug.StackTrace;
@@ -226,6 +227,7 @@ begin
   ResumeConsoleDrawing;
   ConsoleSetBackgroundColor(ColorDarkRed);
   ConsoleClearScreen;
+  DrawPanicPicture;
   DebugSetColor(ColorWhite);
 
   DebugWriteLine('');
