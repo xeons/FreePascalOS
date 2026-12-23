@@ -62,6 +62,8 @@ uses
   Io.PciBus,
   Drivers.AhciPort,
   Drivers.AhciRequests,
+  Objects.Manager,
+  Kernel.DeferredCalls,
   Debug.Output;
 
 const
@@ -486,7 +488,74 @@ begin
   end;
 end;
 
-function InitializeController(PciDevice: PPciDevice; out Started: Boolean): Integer;
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+const
+  QuietMilliseconds = 5000;
+
+function StopAhciController(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Controller: PAhciController;
+  PortNumber: LongWord;
+  Port: PAhciPort;
+begin
+  Controller := PAhciController(Node^.DriverContext);
+  Result := True;
+  for PortNumber := 0 to MaximumPorts - 1 do
+  begin
+    Port := Controller^.Ports[PortNumber];
+    if (Port <> nil) and not QuiescePort(Port, QuietMilliseconds) then
+      Result := False;
+  end;
+  if not Result then
+    Exit;
+  { The controller's interrupt off, then each port's command engine. }
+  WriteRegister(Controller^.Registers, RegisterGlobalControl,
+    ReadRegister(Controller^.Registers, RegisterGlobalControl) and not GlobalControlInterruptEnable);
+  for PortNumber := 0 to MaximumPorts - 1 do
+  begin
+    Port := Controller^.Ports[PortNumber];
+    if Port = nil then
+      Continue;
+    WriteRegister(Port^.Registers, PortInterruptEnable, 0);
+    StopPort(Port);
+    WriteRegister(Port^.Registers, PortInterruptStatus, $FFFFFFFF);
+  end;
+  if Controller^.UsesInterrupts then
+    DisconnectPciMessageInterrupt(PciOfNode(Node), @HandleAhciInterrupt, Controller);
+  Controller^.UsesInterrupts := False;
+  { A deferred call the interrupt queued last. }
+  for PortNumber := 0 to MaximumPorts - 1 do
+    if Controller^.Ports[PortNumber] <> nil then
+      CancelDeferredCall(Controller^.Ports[PortNumber]^.FinishCommand);
+end;
+
+procedure RemoveAhciController(Node: PDeviceNode);
+var
+  Controller: PAhciController;
+  PortNumber: LongWord;
+  Port: PAhciPort;
+begin
+  Controller := PAhciController(Node^.DriverContext);
+  for PortNumber := 0 to MaximumPorts - 1 do
+  begin
+    Port := Controller^.Ports[PortNumber];
+    if Port = nil then
+      Continue;
+    { Its block device is the block class's (held for the next driver). }
+    if Port^.Device <> nil then
+    begin
+      Port^.Device^.Extension := nil;
+      DereferenceObject(Port^.Device);
+    end;
+    FreePortMemory(Port);
+  end;
+  UnmapDeviceMemory(Controller^.Registers, Controller^.RegistersBytes);
+  FreeKernelMemory(Controller);
+  Node^.DriverContext := nil;
+end;
+
+function InitializeController(Node: PDeviceNode; PciDevice: PPciDevice; out Started: Boolean): Integer;
 var
   Bar: TPciBar;
   Registers: PByte;
@@ -509,7 +578,9 @@ begin
   if Registers = nil then
     Exit;
   Controller^.Registers := Registers;
+  Controller^.RegistersBytes := Bar.SizeInBytes;
   Started := True;
+  Node^.DriverContext := Controller;
 
   TakeOwnershipFromFirmware(Registers);
   WriteRegister(Registers, RegisterGlobalControl,
@@ -550,7 +621,7 @@ function StartAhciController(Node: PDeviceNode): TDeviceStartStatus;
 var
   Started: Boolean;
 begin
-  InitializeController(PciOfNode(Node), Started);
+  InitializeController(Node, PciOfNode(Node), Started);
   if Started then
     Exit(DeviceStartOk);
   SetNodeReason(Node, 'no memory BAR 5 (the HBA registers)');
@@ -563,6 +634,8 @@ begin
   AhciMatches[0] := PciClassMatch(MatchAny, $010601, $FFFFFF, nil);
   AhciMatches[1] := EndOfMatches;
   RegisterPciDriver(AhciDescription, 'ahci', @AhciMatches[0], DeviceServiceIoSystem, @StartAhciController);
+  AhciDescription.StopDevice := @StopAhciController;
+  AhciDescription.RemoveDevice := @RemoveAhciController;
 end;
 
 end.

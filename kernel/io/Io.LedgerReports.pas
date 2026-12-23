@@ -37,8 +37,10 @@ interface
 uses
   Io.ResourceLedger;
 
-{ The check after Owner's removal: logs what is left and posts it. }
-procedure CheckRemovedOwner(Owner: LongWord);
+{ The check after Owner's removal: logs what is left and posts it;
+  how many things were left. What says after what ("its removal", "its
+  driver's removal"). }
+function CheckRemovedOwner(Owner: LongWord; What: PChar = nil): LongWord;
 { Logs a failed check and posts it; panics if Panic. }
 procedure ReportLedgerViolation(constref Violation: TLedgerViolation; Panic: Boolean);
 { "Unit.Routine+0x1C" for Address into Text (an address in hex when
@@ -255,7 +257,7 @@ begin
   Item(LongWord(Scan.VectorCount + Scan.SharedHandlerCount), 'interrupt');
 end;
 
-procedure CheckRemovedOwner(Owner: LongWord);
+function CheckRemovedOwner(Owner: LongWord; What: PChar): LongWord;
 var
   Node: PDeviceNode;
   Scan: TLedgerScan;
@@ -277,18 +279,25 @@ begin
   for Kind := DeviceLedgerDmaBuffer to DeviceLedgerKindCount - 1 do
     Inc(TableCount, Totals[Kind].Count);
   Left := LongWord(TableCount + ScannedRunningCount(Scan) + Scan.HeapBlocks);
+  Result := Left;
   NoteLedgerLeaks(Owner, Left);
+  if What = nil then
+    What := 'its removal';
 
   DebugBeginMessage;
   DebugWriteTag('ledger');
   WriteOwnerName(Owner);
   if Left = 0 then
   begin
-    DebugWriteLine(': nothing left after its removal');
+    DebugWrite(': nothing left after ');
+    DebugWrite(What);
+    DebugWriteLine('');
     DebugEndMessage;
     Exit;
   end;
-  DebugWrite(': left after its removal: ');
+  DebugWrite(': left after ');
+  DebugWrite(What);
+  DebugWrite(': ');
   SayKinds(@Text[0], SizeOf(Text), Totals, Scan);
   DebugWrite(@Text[0]);
   if Scan.HeapBlocks > 0 then

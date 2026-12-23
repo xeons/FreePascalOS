@@ -80,11 +80,29 @@ type
     Description: array[0..47] of Char;
     { Private to the network layer. }
     State: Pointer;
+    { The device node its driver registered it for (the resource
+      ledger's owner), and whether the driver is stopped
+      (docs/architecture/stop-and-start.md): AdapterAttached, or held
+      (frames wait in the network layer) or failing (frames are
+      dropped) while it is stopped. }
+    OwnerNode: LongWord;
+    Detached: PtrUInt;
+    { Calls into the driver running now (AdapterTransmit and the rest). }
+    CallsInDriver: Int64;
+    DroppedWhileDetached: Int64;
   end;
 
+const
+  AdapterAttached = 0;
+  AdapterHeld = 1;
+  AdapterFailing = 2;
+
 { Registers an adapter and names it (eth0, eth1, ... in the order they
-  register; wlan0, wlan1, ... for wireless ones). nil if memory is short. Called while the system starts, at
-  passive level. }
+  register; wlan0, wlan1, ... for wireless ones). nil if memory is
+  short. Called while the system starts, or as a driver starts, at
+  passive level. A driver starting again on a node whose adapter it
+  stopped (a restart, a rebind) gets that adapter back: the same name,
+  interface, addresses and routes, with its new routines. }
 function RegisterNetworkAdapter(const Routines: TNetworkDriverRoutines; Context: Pointer;
   const Address: TEthernetAddress; Description: PChar): PNetworkAdapter;
 { For the driver, at dispatch level or below (its deferred routine): a
@@ -96,6 +114,18 @@ procedure NetworkLinkChanged(Adapter: PNetworkAdapter);
 procedure NetworkTransmitReady(Adapter: PNetworkAdapter);
 { How many adapters registered. }
 function NetworkAdapterCount: Integer;
+
+{ The network layer's calls into the driver, which a stop fences: a
+  held adapter refuses frames (they wait, NetworkTransmitReady comes
+  when the driver is back), a failing one drops them; both say the
+  link is down. }
+function AdapterTransmit(Adapter: PNetworkAdapter; Frame: PByte; Length: LongWord): Boolean;
+function AdapterLinkUp(Adapter: PNetworkAdapter): Boolean;
+procedure AdapterSetMulticastFilter(Adapter: PNetworkAdapter; Addresses: PEthernetAddress; Count: LongWord;
+  AllMulticast: Boolean);
+
+{ The class's part in a driver's stop (Io.DeviceClassHolds). }
+procedure RegisterNetworkAdapterHolds;
 
 implementation
 
@@ -110,6 +140,10 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Runtime.Atomic,
+  Kernel.Clock,
+  Kernel.Scheduler,
+  Io.TextBuffers,
+  Io.DeviceClassHolds,
   Abi.SystemCalls,
   Memory.KernelHeap,
   Kernel.LedgerOwners,
@@ -161,23 +195,78 @@ begin
   DebugEndMessage;
 end;
 
+const
+  MaximumAdapters = 32;
+
+var
+  Adapters: array[0..MaximumAdapters - 1] of PNetworkAdapter;
+  KnownAdapterCount: Integer;
+
+{ A stopped adapter of the current owner's, nil if none. }
+function DetachedAdapterOfCurrentOwner(Kind: LongWord): PNetworkAdapter;
+var
+  Index: Integer;
+  Owner: LongWord;
+begin
+  Result := nil;
+  Owner := CurrentLedgerOwner;
+  if Owner = LedgerOwnerKernel then
+    Exit;
+  for Index := 0 to KnownAdapterCount - 1 do
+    if (Adapters[Index]^.OwnerNode = Owner) and (Adapters[Index]^.Detached <> AdapterAttached) and
+       (Adapters[Index]^.Routines.Kind = Kind) then
+      Exit(Adapters[Index]);
+end;
+
+function ReattachAdapter(Adapter: PNetworkAdapter; const Routines: TNetworkDriverRoutines; Context: Pointer;
+  const Address: TEthernetAddress; Description: PChar): PNetworkAdapter;
+begin
+  Adapter^.Routines := Routines;
+  Adapter^.Context := Context;
+  Adapter^.Address := Address;
+  CopyText(@Adapter^.Description[0], Description, SizeOf(Adapter^.Description));
+  LedgerHandOver(DeviceLedgerNetworkAdapter, PtrUInt(Adapter), CurrentLedgerOwner);
+  FullMemoryBarrier;
+  AtomicExchange(Adapter^.Detached, AdapterAttached);
+  DebugBeginMessage;
+  DebugWriteTag('network');
+  DebugWrite(@Adapter^.Name[0]);
+  DebugWriteLine(': back with its driver');
+  DebugEndMessage;
+  NetworkLinkChanged(Adapter);
+  NetworkTransmitReady(Adapter);
+  Result := Adapter;
+end;
+
 function RegisterNetworkAdapter(const Routines: TNetworkDriverRoutines; Context: Pointer;
   const Address: TEthernetAddress; Description: PChar): PNetworkAdapter;
 var
   NetworkInterface: PNetworkInterface;
+  Previous: TLedgerOwner;
 begin
+  Result := DetachedAdapterOfCurrentOwner(Routines.Kind);
+  if Result <> nil then
+    Exit(ReattachAdapter(Result, Routines, Context, Address, Description));
+  { The network stack (its threads, the loopback interface) is the
+    kernel's, though the first card's start begins it. }
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   InitializeNetworking;
+  LeaveLedgerOwner(Previous);
   Result := PNetworkAdapter(AllocateZeroedKernelMemory(SizeOf(TNetworkAdapter)));
   if Result = nil then
     Exit;
   Result^.Routines := Routines;
   Result^.Context := Context;
   Result^.Address := Address;
+  Result^.OwnerNode := CurrentLedgerOwner;
   CopyText(@Result^.Description[0], Description, SizeOf(Result^.Description));
   NameAdapter(Result);
+  { The interface is the network layer's: it outlives a driver's stop. }
+  Previous := EnterLedgerOwner(LedgerOwnerKernel);
   LockNetwork;
   NetworkInterface := CreateNetworkInterface(Result, False);
   UnlockNetwork;
+  LeaveLedgerOwner(Previous);
   if NetworkInterface = nil then
   begin
     FreeKernelMemory(Result);
@@ -189,18 +278,151 @@ begin
   { The adapter is the network layer's from now on (interfaces are
     never taken away yet); its driver's node holds its registration. }
   SetKernelMemoryOwner(Result, LedgerOwnerKernel);
-  LedgerTake(DeviceLedgerNetworkAdapter, PtrUInt(Result), 0, Description);
+  LedgerTake(DeviceLedgerNetworkAdapter, PtrUInt(Result), 0, @Result^.Name[0]);
+  if KnownAdapterCount < MaximumAdapters then
+  begin
+    Adapters[KnownAdapterCount] := Result;
+    Inc(KnownAdapterCount);
+  end;
+end;
+
+function AdapterTransmit(Adapter: PNetworkAdapter; Frame: PByte; Length: LongWord): Boolean;
+begin
+  AtomicIncrement(Adapter^.CallsInDriver);
+  case Adapter^.Detached of
+    AdapterAttached: Result := Adapter^.Routines.Transmit(Adapter^.Context, Frame, Length);
+    AdapterHeld: Result := False;
+  else
+    begin
+      AtomicIncrement(Adapter^.DroppedWhileDetached);
+      Result := True;
+    end;
+  end;
+  AtomicDecrement(Adapter^.CallsInDriver);
+end;
+
+function AdapterLinkUp(Adapter: PNetworkAdapter): Boolean;
+begin
+  AtomicIncrement(Adapter^.CallsInDriver);
+  Result := (Adapter^.Detached = AdapterAttached) and Adapter^.Routines.LinkUp(Adapter^.Context);
+  AtomicDecrement(Adapter^.CallsInDriver);
+end;
+
+procedure AdapterSetMulticastFilter(Adapter: PNetworkAdapter; Addresses: PEthernetAddress; Count: LongWord;
+  AllMulticast: Boolean);
+begin
+  AtomicIncrement(Adapter^.CallsInDriver);
+  if (Adapter^.Detached = AdapterAttached) and Assigned(Adapter^.Routines.SetMulticastFilter) then
+    Adapter^.Routines.SetMulticastFilter(Adapter^.Context, Addresses, Count, AllMulticast);
+  AtomicDecrement(Adapter^.CallsInDriver);
+end;
+
+{ --- A driver's stop --------------------------------------------------- }
+
+function HoldAdapters(Node: LongWord; Mode: TClassHoldMode; Milliseconds: QWord): Boolean;
+var
+  Index: Integer;
+  Adapter: PNetworkAdapter;
+  GiveUpAt: QWord;
+begin
+  Result := True;
+  for Index := 0 to KnownAdapterCount - 1 do
+  begin
+    Adapter := Adapters[Index];
+    if (Adapter^.OwnerNode <> Node) or (Adapter^.Detached <> AdapterAttached) then
+      Continue;
+    if Mode = ClassHoldWait then
+      AtomicExchange(Adapter^.Detached, AdapterHeld)
+    else
+      AtomicExchange(Adapter^.Detached, AdapterFailing);
+    { The calls that came in before are waited for. }
+    GiveUpAt := UptimeMilliseconds + Milliseconds;
+    while Adapter^.CallsInDriver <> 0 do
+    begin
+      if UptimeMilliseconds > GiveUpAt then
+      begin
+        Result := False;
+        Break;
+      end;
+      SleepMilliseconds(1);
+    end;
+    LedgerHandOver(DeviceLedgerNetworkAdapter, PtrUInt(Adapter), LedgerOwnerKernel);
+    NetworkLinkChanged(Adapter);
+    DebugBeginMessage;
+    DebugWriteTag('network');
+    DebugWrite(@Adapter^.Name[0]);
+    if Mode = ClassHoldWait then
+      DebugWriteLine(': held while its driver stops (frames wait)')
+    else
+      DebugWriteLine(': its driver is gone; frames are dropped until one is bound');
+    DebugEndMessage;
+  end;
+end;
+
+procedure SettleAdapters(Node: LongWord);
+var
+  Index: Integer;
+begin
+  for Index := 0 to KnownAdapterCount - 1 do
+    if (Adapters[Index]^.OwnerNode = Node) and (Adapters[Index]^.Detached = AdapterHeld) then
+    begin
+      AtomicExchange(Adapters[Index]^.Detached, AdapterFailing);
+      { What waited in the network layer is dropped now. }
+      NetworkTransmitReady(Adapters[Index]);
+    end;
+end;
+
+function DescribeAdapterUsers(Node: LongWord; Users: PAbiDeviceUser; Capacity: LongInt): LongInt;
+var
+  Index: Integer;
+  Adapter: PNetworkAdapter;
+begin
+  Result := 0;
+  for Index := 0 to KnownAdapterCount - 1 do
+  begin
+    Adapter := Adapters[Index];
+    if (Adapter^.OwnerNode <> Node) or (Result >= Capacity) then
+      Continue;
+    ZeroMemory(@Users[Result], SizeOf(TAbiDeviceUser));
+    Users[Result].Kind := DeviceUserNetworkInterface;
+    Users[Result].NodeId := Node;
+    Users[Result].Count := 1;
+    CopyText(@Users[Result].Name[0], @Adapter^.Name[0], SizeOf(Users[Result].Name));
+    CopyText(@Users[Result].Text[0], @Adapter^.Name[0], SizeOf(Users[Result].Text));
+    if (Adapter^.State <> nil) and PNetworkInterface(Adapter^.State)^.LinkIsUp then
+      AppendText(@Users[Result].Text[0], SizeOf(Users[Result].Text), ': link up, its traffic waits or drops')
+    else
+      AppendText(@Users[Result].Text[0], SizeOf(Users[Result].Text), ': link down');
+    Inc(Result);
+  end;
+end;
+
+var
+  HoldRoutines: TClassHoldRoutines;
+
+procedure RegisterNetworkAdapterHolds;
+begin
+  HoldRoutines.Name := 'network';
+  HoldRoutines.Hold := @HoldAdapters;
+  HoldRoutines.Settle := @SettleAdapters;
+  HoldRoutines.DescribeUsers := @DescribeAdapterUsers;
+  RegisterClassHolds(@HoldRoutines);
 end;
 
 procedure NetworkFrameReceived(Adapter: PNetworkAdapter; Frame: PByte; Length: LongWord);
 var
   NetworkInterface: PNetworkInterface;
   Packet: PPacket;
+  PreviousOwner: TLedgerOwner;
 begin
   NetworkInterface := PNetworkInterface(Adapter^.State);
   if (NetworkInterface = nil) or (Length > MaximumFrameBytes) or (Length = 0) then
     Exit;
+  { The network stack's, not the card's node's: a packet may stay in a
+    socket long after (and past its driver's removal). }
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   Packet := AllocatePacket(0);
+  LeaveLedgerOwner(PreviousOwner);
   if Packet = nil then
   begin
     AtomicIncrement(NetworkInterface^.QueueDrops);

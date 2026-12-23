@@ -2094,6 +2094,21 @@ The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context dr
 - [The test core](architecture/retroarch.md#the-test-core)
 - [Not there yet](architecture/retroarch.md#not-there-yet)
 
+### [Stop and start (kernel)](architecture/stop-and-start.md)
+
+migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted and which refuse, the tests, what phase 3 found
+
+  - [The driver contract](architecture/stop-and-start.md#the-driver-contract)
+    - Deadlines ([in The driver contract](architecture/stop-and-start.md#the-driver-contract))
+  - [Device queues](architecture/stop-and-start.md#device-queues)
+  - [Class holds](architecture/stop-and-start.md#class-holds)
+  - [Device actions](architecture/stop-and-start.md#device-actions)
+  - [System sleep](architecture/stop-and-start.md#system-sleep)
+  - [Converted](architecture/stop-and-start.md#converted)
+  - [Not converted, and why](architecture/stop-and-start.md#not-converted-and-why)
+  - [Tests](architecture/stop-and-start.md#tests)
+  - [What phase 3 found](architecture/stop-and-start.md#what-phase-3-found)
+
 ### [Touchpads](architecture/touchpad.md)
 
 laptop touchpads on I2C: ACPI GpioInt/I2cSerialBus resources, the AMD and Intel GPIO controllers, DesignWare I2C masters (AMD ACPI ones, Intel LPSS PCI ones and their ACPI companions), HID over I2C, precision touchpad reports into touch frames (Abi.Touchpads.inc), the display server's gesture engine (taps, clicks, scrolling, pinch, swipes, palms), the touchpad settings and their Control Panel page

@@ -71,7 +71,8 @@ interface
 
 uses
   Kernel.Events,
-  Io.Manager;
+  Io.Manager,
+  Io.DeviceQueues;
 
 const
   BlockDeviceNameLength = 32;
@@ -116,6 +117,24 @@ type
     { Partitions only: reads and writes go to the disk, past an overlay
       on the way. }
     BypassesOverlay: Boolean;
+
+    { Whole disks: the device node its driver registered it for (the
+      resource ledger's owner), and the gate its transfers pass
+      (Io.DeviceQueues): held while the driver stops for a restart or
+      a rebind, failing after an unbind
+      (docs/architecture/stop-and-start.md). }
+    OwnerNode: LongWord;
+    Gate: TDeviceQueue;
+    GateReady: Boolean;
+    { Its driver stopped: the disk waits for a driver on its node to
+      claim it back (CreateBlockDevice with its name). Claimed: taken
+      back by the driver starting now, not yet registered again. }
+    Parked: Boolean;
+    Claimed: Boolean;
+    { Registered again by a driver after a stop: its partitions, /dev
+      devices and volumes are still there (AnnounceDiskArrival says it
+      is back and does nothing more). }
+    CameBack: Boolean;
   end;
 
   { One run of blocks for WriteBlocksTogether; Request and Completed
@@ -143,7 +162,10 @@ procedure RegisterBlockDevice(Device: PBlockDevice);
 function CreatePartitionDevice(Disk: PBlockDevice; PartitionNumber: LongWord;
   FirstBlock, BlockCount: QWord; PartitionGuid: PByte = nil): PBlockDevice;
 
-{ Builds the next free whole-disk name, for example "disk2". }
+{ Builds the next free whole-disk name, for example "disk2"; for a
+  driver starting on a node whose disks are parked (a restart, a
+  rebind), the next parked disk's name, which CreateBlockDevice then
+  gives back. }
 procedure GenerateDiskName(Name: PChar);
 
 function ReadBlocks(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
@@ -204,12 +226,24 @@ procedure WriteBlockDeviceDescription(Device: PBlockDevice);
   flight. }
 procedure RegisterBlockIoPowerHandler;
 
+{ The block class's part in a driver's stop (Io.DeviceClassHolds,
+  docs/architecture/stop-and-start.md). Node's disks: held (Wait) or
+  failing, drained within Milliseconds, and parked as the kernel's. }
+function HoldBlockDevicesOfNode(Node: LongWord; Wait: Boolean; Milliseconds: QWord): Boolean;
+{ What a driver started on Node did not claim back fails from now. }
+procedure SettleBlockDevicesOfNode(Node: LongWord);
+{ Takes Disk's next transfer through its gate (False: it fails); for
+  callers outside this unit that send requests themselves. }
+function EnterDiskGate(Disk: PBlockDevice): Boolean;
+procedure LeaveDiskGate(Disk: PBlockDevice);
+
 implementation
 
 uses
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
+  Io.DeviceQueueRules,
   Kernel.Mutex,
   Kernel.Clock,
   Io.PowerManagement,
@@ -239,11 +273,40 @@ begin
   NextDiskNumber := 0;
 end;
 
+{ The parked disk of the current owner's named Name (any, for nil)
+  that no driver claimed yet; nil if none. }
+function ParkedDiskOfCurrentOwner(Name: PChar): PBlockDevice;
+var
+  Index: Integer;
+  Owner: TLedgerOwner;
+begin
+  Result := nil;
+  Owner := CurrentLedgerOwner;
+  if Owner = LedgerOwnerKernel then
+    Exit;
+  AcquireMutex(DeviceListLock);
+  for Index := 0 to DeviceCount - 1 do
+    if Devices[Index]^.Parked and not Devices[Index]^.Claimed and (Devices[Index]^.OwnerNode = Owner) and
+       ((Name = nil) or TextIsEqual(@Devices[Index]^.Name[0], Name)) then
+    begin
+      Result := Devices[Index];
+      Break;
+    end;
+  ReleaseMutex(DeviceListLock);
+end;
+
 function CreateBlockDevice(Name: PChar): PBlockDevice;
 var
   Path: array[0..BlockDeviceNameLength + 15] of Char;
   PreviousOwner: TLedgerOwner;
 begin
+  { A driver starting again on its node gets its disk back. }
+  Result := ParkedDiskOfCurrentOwner(Name);
+  if Result <> nil then
+  begin
+    Result^.Claimed := True;
+    Exit;
+  end;
   { Named \Storage\<name> in the object namespace. The object is the
     object manager's (volumes and caches may hold it past its driver's
     node); the node holds its place in the list (RegisterBlockDevice). }
@@ -260,6 +323,28 @@ procedure RegisterBlockDevice(Device: PBlockDevice);
 var
   Listed: Boolean;
 begin
+  if Device^.Parked then
+  begin
+    { Back with a driver: what waited at its gate goes on. }
+    Device^.OwnerNode := CurrentLedgerOwner;
+    Device^.Parked := False;
+    Device^.Claimed := False;
+    Device^.CameBack := True;
+    LedgerHandOver(DeviceLedgerBlockDevice, PtrUInt(Device), Device^.OwnerNode);
+    ReleaseDeviceQueue(Device^.Gate);
+    DebugBeginMessage;
+    DebugWriteTag('block');
+    DebugWrite(@Device^.Name[0]);
+    DebugWriteLine(': back with its driver');
+    DebugEndMessage;
+    Exit;
+  end;
+  if (Device^.Parent = nil) and not Device^.GateReady then
+  begin
+    Device^.OwnerNode := CurrentLedgerOwner;
+    InitializeDeviceQueue(Device^.Gate, @Device^.Name[0], DeviceQueueParallel, High(LongInt), nil, nil);
+    Device^.GateReady := True;
+  end;
   AcquireMutex(DeviceListLock);
   Listed := DeviceCount < MaximumBlockDevices;
   if Listed then
@@ -283,7 +368,15 @@ end;
 procedure GenerateDiskName(Name: PChar);
 var
   NumberText: TNumberText;
+  Parked: PBlockDevice;
 begin
+  { A driver starting again on its node: its parked disk's name. }
+  Parked := ParkedDiskOfCurrentOwner(nil);
+  if Parked <> nil then
+  begin
+    CopyText(Name, @Parked^.Name[0], BlockDeviceNameLength);
+    Exit;
+  end;
   AcquireMutex(DeviceListLock);
   CopyText(Name, 'disk', BlockDeviceNameLength);
   AppendText(Name, BlockDeviceNameLength, FormatDecimal(NextDiskNumber, NumberText));
@@ -390,6 +483,89 @@ begin
   RegisterPowerHandler('block I/O', PowerStageServices, @CloseGate, @OpenGate, nil);
 end;
 
+{ --- Each disk's gate (a driver's stop) --------------------------------- }
+
+function EnterDiskGate(Disk: PBlockDevice): Boolean;
+begin
+  if (Disk = nil) or not Disk^.GateReady then
+    Exit(True);
+  Result := EnterDeviceQueue(Disk^.Gate) = ErrorNone;
+end;
+
+procedure LeaveDiskGate(Disk: PBlockDevice);
+begin
+  if (Disk <> nil) and Disk^.GateReady then
+    LeaveDeviceQueue(Disk^.Gate);
+end;
+
+{ Both gates: the disk's (a stop), then the system's (suspend). }
+function EnterGates(Disk: PBlockDevice): Boolean;
+begin
+  Result := EnterDiskGate(Disk);
+  if Result then
+    EnterGate;
+end;
+
+procedure LeaveGates(Disk: PBlockDevice);
+begin
+  LeaveGate;
+  LeaveDiskGate(Disk);
+end;
+
+function HoldBlockDevicesOfNode(Node: LongWord; Wait: Boolean; Milliseconds: QWord): Boolean;
+var
+  Index: Integer;
+  Disk: PBlockDevice;
+  Found: array[0..MaximumBlockDevices - 1] of PBlockDevice;
+  Count: Integer;
+begin
+  Result := True;
+  Count := 0;
+  AcquireMutex(DeviceListLock);
+  for Index := 0 to DeviceCount - 1 do
+    if (Devices[Index]^.Parent = nil) and Devices[Index]^.GateReady and not Devices[Index]^.Parked and
+       (Devices[Index]^.OwnerNode = Node) then
+    begin
+      Found[Count] := Devices[Index];
+      Inc(Count);
+    end;
+  ReleaseMutex(DeviceListLock);
+  for Index := 0 to Count - 1 do
+  begin
+    Disk := Found[Index];
+    if Wait then
+      HoldDeviceQueue(Disk^.Gate)
+    else
+      FailDeviceQueue(Disk^.Gate);
+    if not DrainDeviceQueue(Disk^.Gate, Milliseconds) then
+      Result := False;
+    Disk^.Claimed := False;
+    Disk^.Parked := True;
+    { The disk is the kernel's while no driver has it. }
+    LedgerHandOver(DeviceLedgerBlockDevice, PtrUInt(Disk), LedgerOwnerKernel);
+    DebugBeginMessage;
+    DebugWriteTag('block');
+    DebugWrite(@Disk^.Name[0]);
+    if Wait then
+      DebugWriteLine(': held while its driver stops')
+    else
+      DebugWriteLine(': its driver is gone; transfers fail until one is bound');
+    DebugEndMessage;
+  end;
+end;
+
+procedure SettleBlockDevicesOfNode(Node: LongWord);
+var
+  Index: Integer;
+begin
+  AcquireMutex(DeviceListLock);
+  for Index := 0 to DeviceCount - 1 do
+    if Devices[Index]^.Parked and (Devices[Index]^.OwnerNode = Node) and
+       (DeviceQueueState(Devices[Index]^.Gate) <> DeviceQueueFailing) then
+      FailDeviceQueue(Devices[Index]^.Gate);
+  ReleaseMutex(DeviceListLock);
+end;
+
 function RangeIsValid(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord): Boolean;
 begin
   Result := (BlockCount > 0) and (FirstBlock < Device^.BlockCount) and
@@ -408,10 +584,11 @@ begin
   Request.Buffer := Buffer;
   Request.Length := QWord(BlockCount) * Device^.BlockSize;
   Request.Offset := FirstBlock * Device^.BlockSize;
-  EnterGate;
+  if not EnterGates(Device) then
+    Exit(False);
   Result := (CallDriverAndWaitBounded(Device^.StorageDevice, Request, False) = ErrorNone) and
     (QWord(Request.Information) = Request.Length);
-  LeaveGate;
+  LeaveGates(Device);
 end;
 
 { The device's own blocks, below any overlay. }
@@ -683,7 +860,8 @@ begin
     Shift := Shift + Disk^.FirstBlockOnParent;
     Disk := Disk^.Parent;
   end;
-  EnterGate;
+  if not EnterGates(Disk) then
+    Exit(False);
   { All in flight at once, each a bounded request (or, without memory
     for one, sent and waited for on its own as before). }
   for Index := 0 to Count - 1 do
@@ -709,7 +887,7 @@ begin
     if (Write^.Request.Status <> ErrorNone) or (QWord(Write^.Request.Information) <> Write^.Request.Length) then
       Result := False;
   end;
-  LeaveGate;
+  LeaveGates(Disk);
 end;
 
 function FlushBlockDevice(Device: PBlockDevice): Boolean;
@@ -730,9 +908,10 @@ begin
     Exit(False);
   FillMemory(@Request, SizeOf(Request), 0);
   Request.Operation := IoFunctionFlush;
-  EnterGate;
+  if not EnterGates(Device) then
+    Exit(False);
   Status := CallDriverAndWaitBounded(Device^.StorageDevice, Request, False);
-  LeaveGate;
+  LeaveGates(Device);
   Result := (Status = ErrorNone) or (Status = ErrorUnsupported);
 end;
 
@@ -767,10 +946,11 @@ begin
     Request.Operation := IoFunctionDiscard;
     Request.Offset := FirstBlock * Device^.BlockSize;
     Request.Length := Piece * Device^.BlockSize;
-    EnterGate;
+    if not EnterGates(Device) then
+      Exit(False);
     if CallDriverAndWaitBounded(Device^.StorageDevice, Request, False) <> ErrorNone then
       Result := False;
-    LeaveGate;
+    LeaveGates(Device);
     if not Result then
       Exit;
     FirstBlock := FirstBlock + Piece;

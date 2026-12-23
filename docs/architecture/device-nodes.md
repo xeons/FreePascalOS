@@ -9,6 +9,9 @@ The design is [driver-framework.md](driver-framework.md) ("The device
 model"; its "Status" says how far the migration is). This note
 describes what exists: the core every bus uses, and the PCI, USB,
 ACPI, I2C and device tree buses on it.
+Stopping, removing and starting a node's driver again (unbind, bind,
+rebind, restart; system sleep in node order) is phase 3's:
+[stop-and-start.md](stop-and-start.md).
 
 ### The units
 

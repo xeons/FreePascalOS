@@ -97,6 +97,10 @@ uses
   Io.Manager,
   Io.BlockDevice,
   Io.DiskArrival,
+  Io.DeviceQueueRules,
+  Io.DeviceQueues,
+  Io.PciLineInterrupts,
+  Objects.Manager,
   Drivers.NvmeQueues,
   Drivers.NvmeQueueMemory,
   Debug.Output,
@@ -159,13 +163,23 @@ type
   end;
 
   TNvmeController = record
+    Node: PDeviceNode;
     Pci: PPciDevice;
     { What its DMA reaches and whether it snoops (Io.Dma). }
     Dma: TDmaAttributes;
     Registers: PByte;
+    RegistersBytes: QWord;
     DoorbellStride: LongWord;
     Admin: TNvmeQueuePair;
     Io: TNvmeQueuePair;
+    AdminMemory: TNvmeQueueMemory;
+    IoMemory: TNvmeQueueMemory;
+    { The pages' records (a driver's removal frees them). }
+    ScratchMemory: TDmaBuffer;
+    PrpListMemory: TDmaBuffer;
+    BounceMemory: array[0..BouncePageCount - 1] of TDmaBuffer;
+    NamespaceCount: Integer;
+    Namespaces: array[0..MaximumNamespaces - 1] of PNvmeNamespace;
     { Bytes per command: the bounce pages, or less if the controller
       says so. }
     MaximumTransfer: QWord;
@@ -182,7 +196,9 @@ type
     UsesInterrupts: Boolean;
     { Interrupt driven requests. }
     StateLock: TSpinLock;
-    Waiting: TRequestQueue;
+    { Sequential: one request at a time (Io.DeviceQueues; a stop holds
+      or fails it). }
+    Requests: TDeviceQueue;
     Current: PIoRequest;
     CurrentNamespace: PNvmeNamespace;
     CurrentDone: QWord;
@@ -197,6 +213,10 @@ type
       nothing is submitted or taken meanwhile. }
     Recovering: Boolean;
     RecoveryNeeded: TEvent;
+    { A driver's stop: the recovery thread ends (and says so). }
+    Stopping: Boolean;
+    RecoveryEnded: TEvent;
+    HasRecoveryThread: Boolean;
     { Polled requests. }
     PollingLock: TMutex;
   end;
@@ -532,11 +552,10 @@ begin
   else
     Outcome := ErrorIo;
   Request^.Information := Int64(Controller^.CurrentDone);
-  Controller^.Current := TakeQueuedRequest(Controller^.Waiting);
-  if Controller^.Current <> nil then
-    BeginRequestLocked(Controller, Controller^.Current);
+  Controller^.Current := nil;
   ReleaseSpinLock(Controller^.StateLock, PreviousLevel);
-  CompleteRequest(Request^, Outcome);
+  { The queue gives the next one. }
+  CompleteDeviceRequest(Controller^.Requests, Request^, Outcome);
 end;
 
 { Timer call: the current command is overdue (it may have finished
@@ -573,19 +592,22 @@ begin
   while True do
   begin
     WaitForEventWithOptions(Controller^.RecoveryNeeded, InfiniteTimeout, False);
+    if Controller^.Stopping then
+    begin
+      SignalEvent(Controller^.RecoveryEnded);
+      Exit;
+    end;
     ReportReset(Controller, ResetController(Controller));
     PreviousLevel := AcquireSpinLock(Controller^.StateLock);
     Request := Controller^.Current;
     Done := Controller^.CurrentDone;
     Controller^.Recovering := False;
-    Controller^.Current := TakeQueuedRequest(Controller^.Waiting);
-    if Controller^.Current <> nil then
-      BeginRequestLocked(Controller, Controller^.Current);
+    Controller^.Current := nil;
     ReleaseSpinLock(Controller^.StateLock, PreviousLevel);
     if Request <> nil then
     begin
       Request^.Information := Int64(Done);
-      CompleteRequest(Request^, ErrorIo);
+      CompleteDeviceRequest(Controller^.Requests, Request^, ErrorIo);
     end;
   end;
 end;
@@ -595,17 +617,23 @@ begin
   QueueDeferredCall(PNvmeController(Context)^.FinishCommand);
 end;
 
-function TransferWithInterrupts(Controller: PNvmeController; var Request: TIoRequest): LongInt;
+{ The queue's start routine (one in the driver at a time: the recovery
+  completes a timed out one before the next is given). }
+function StartQueuedRequest(Queue: PDeviceQueue; Request: PIoRequest): LongInt;
 var
+  Controller: PNvmeController;
   PreviousLevel: TPriorityLevel;
 begin
-  Result := StatusPending;
+  Controller := PNvmeController(Queue^.Context);
   PreviousLevel := AcquireSpinLock(Controller^.StateLock);
-  if (Controller^.Current = nil) and not Controller^.Recovering then
-    BeginRequestLocked(Controller, @Request)
-  else if not QueueRequest(Controller^.Waiting, Request) then
-    Result := ErrorInterrupted;
+  BeginRequestLocked(Controller, Request);
   ReleaseSpinLock(Controller^.StateLock, PreviousLevel);
+  Result := StatusPending;
+end;
+
+function TransferWithInterrupts(Controller: PNvmeController; var Request: TIoRequest): LongInt;
+begin
+  Result := SubmitDeviceRequest(Controller^.Requests, Request);
 end;
 
 { --- The driver -------------------------------------------------------------- }
@@ -651,11 +679,10 @@ end;
 
 { A page of the controller's DMA memory (shared: uncached if it does
   not snoop, so no cache maintenance is needed around transfers). }
-function AllocatePage(Controller: PNvmeController; out BusAddress: QWord): Pointer;
-var
-  Buffer: TDmaBuffer;
+function AllocatePage(Controller: PNvmeController; out BusAddress: QWord; out Buffer: TDmaBuffer): Pointer;
 begin
   BusAddress := 0;
+  FillMemory(@Buffer, SizeOf(Buffer), 0);
   if not AllocateDmaBuffer(Controller^.Dma, PageBytes, DmaShared, Buffer) then
     Exit(nil);
   BusAddress := Buffer.DeviceAddress;
@@ -666,12 +693,15 @@ function AllocateControllerPages(Controller: PNvmeController): Boolean;
 var
   Index: Integer;
 begin
-  Controller^.ScratchPage := PByte(AllocatePage(Controller, Controller^.ScratchPageBusAddress));
-  Controller^.PrpListPage := PQWord(AllocatePage(Controller, Controller^.PrpListPageBusAddress));
+  Controller^.ScratchPage := PByte(AllocatePage(Controller, Controller^.ScratchPageBusAddress,
+    Controller^.ScratchMemory));
+  Controller^.PrpListPage := PQWord(AllocatePage(Controller, Controller^.PrpListPageBusAddress,
+    Controller^.PrpListMemory));
   Result := (Controller^.ScratchPage <> nil) and (Controller^.PrpListPage <> nil);
   for Index := 0 to BouncePageCount - 1 do
   begin
-    Controller^.BouncePages[Index] := PByte(AllocatePage(Controller, Controller^.BouncePagesBusAddress[Index]));
+    Controller^.BouncePages[Index] := PByte(AllocatePage(Controller, Controller^.BouncePagesBusAddress[Index],
+      Controller^.BounceMemory[Index]));
     if Controller^.BouncePages[Index] = nil then
       Result := False;
   end;
@@ -698,9 +728,9 @@ begin
   Capabilities := ReadCapabilities(Controller);
   Controller^.DoorbellStride := LongWord(4) shl ((Capabilities shr 32) and $F);
   if not AllocateQueuePair(Controller^.Dma, 0, Controller^.Registers, Controller^.DoorbellStride,
-       Controller^.Admin) or
+       Controller^.Admin, Controller^.AdminMemory) or
      not AllocateQueuePair(Controller^.Dma, 1, Controller^.Registers, Controller^.DoorbellStride,
-       Controller^.Io) then
+       Controller^.Io, Controller^.IoMemory) then
     Exit(False);
   Result := ProgramAdminQueue(Controller);
 end;
@@ -818,6 +848,11 @@ begin
     Exit;
   Namespace^.Device^.Extension := Namespace;
   Namespace^.Device^.SizeInBytes := Namespace^.BlockCount * Namespace^.BlockSize;
+  if Controller^.NamespaceCount < MaximumNamespaces then
+  begin
+    Controller^.Namespaces[Controller^.NamespaceCount] := Namespace;
+    Inc(Controller^.NamespaceCount);
+  end;
   GenerateDiskName(@Name[0]);
   BlockDevice := CreateBlockDevice(@Name[0]);
   if BlockDevice = nil then
@@ -857,7 +892,83 @@ begin
 end;
 
 { The disks it found; -1 if the controller could not be started. }
-function StartController(Pci: PPciDevice): Integer;
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ Shut down (its cache written out), then disabled: nothing more in
+  flight, no interrupts. }
+procedure ShutDownController(Controller: PNvmeController);
+begin
+  if Controller^.Pci^.Removed or (Controller^.Registers = nil) then
+    Exit;
+  SuspendController(Controller);
+  WriteRegister32(Controller, RegisterConfiguration, 0);
+  WaitForReady(Controller, False);
+end;
+
+procedure EndRecoveryThread(Controller: PNvmeController);
+begin
+  if not Controller^.HasRecoveryThread then
+    Exit;
+  Controller^.Stopping := True;
+  SignalEvent(Controller^.RecoveryNeeded);
+  WaitForEventWithOptions(Controller^.RecoveryEnded, ShutdownTimeoutMilliseconds * 2, False);
+  Controller^.HasRecoveryThread := False;
+end;
+
+procedure FreeController(Controller: PNvmeController);
+var
+  Index: Integer;
+begin
+  for Index := 0 to Controller^.NamespaceCount - 1 do
+  begin
+    Controller^.Namespaces[Index]^.Device^.Extension := nil;
+    DereferenceObject(Controller^.Namespaces[Index]^.Device);
+    FreeKernelMemory(Controller^.Namespaces[Index]);
+  end;
+  Controller^.NamespaceCount := 0;
+  FreeQueuePair(Controller^.Admin, Controller^.AdminMemory);
+  FreeQueuePair(Controller^.Io, Controller^.IoMemory);
+  FreeDmaBuffer(Controller^.ScratchMemory);
+  FreeDmaBuffer(Controller^.PrpListMemory);
+  for Index := 0 to BouncePageCount - 1 do
+    FreeDmaBuffer(Controller^.BounceMemory[Index]);
+  if Controller^.Registers <> nil then
+    UnmapDeviceMemory(Controller^.Registers, Controller^.RegistersBytes);
+  FreeKernelMemory(Controller);
+end;
+
+function StopNvmeController(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Controller: PNvmeController;
+begin
+  Controller := PNvmeController(Node^.DriverContext);
+  HoldDeviceQueue(Controller^.Requests);
+  Result := DrainDeviceQueue(Controller^.Requests, IoTimeoutMilliseconds * 2);
+  if not Result then
+    Exit;
+  AcquireMutex(Controller^.PollingLock);
+  ShutDownController(Controller);
+  ReleaseMutex(Controller^.PollingLock);
+  if Controller^.UsesInterrupts then
+    DisconnectPciInterrupt(Controller^.Pci, @HandleNvmeInterrupt, Controller);
+  Controller^.UsesInterrupts := False;
+  CancelTimer(Controller^.Timeout);
+  CancelDeferredCall(Controller^.TimeoutCall);
+  CancelDeferredCall(Controller^.FinishCommand);
+  EndRecoveryThread(Controller);
+end;
+
+procedure RemoveNvmeController(Node: PDeviceNode);
+var
+  Controller: PNvmeController;
+begin
+  Controller := PNvmeController(Node^.DriverContext);
+  FailDeviceQueue(Controller^.Requests);
+  FreeController(Controller);
+  Node^.DriverContext := nil;
+end;
+
+function StartController(Node: PDeviceNode; Pci: PPciDevice): Integer;
 var
   Controller: PNvmeController;
   Bar: TPciBar;
@@ -871,27 +982,41 @@ begin
   if Controller = nil then
     Exit;
   Controller^.Pci := Pci;
+  Controller^.Node := Node;
   GetPciFunctionDmaAttributes(Pci, Controller^.Dma);
   PciEnableDevice(Pci, True);
   Controller^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
+  Controller^.RegistersBytes := Bar.SizeInBytes;
   InitializeSpinLock(Controller^.StateLock);
   InitializeMutex(Controller^.PollingLock);
-  InitializeRequestQueue(Controller^.Waiting);
+  InitializeDeviceQueue(Controller^.Requests, 'nvme', DeviceQueueSequential, 1, @StartQueuedRequest, Controller);
+  InitializeEvent(Controller^.RecoveryEnded, EventKindNotification, False);
   InitializeDeferredCall(Controller^.FinishCommand, @FinishCommand, Controller);
   InitializeTimer(Controller^.Timeout);
   InitializeDeferredCall(Controller^.TimeoutCall, @HandleCommandTimeout, Controller);
   InitializeEvent(Controller^.RecoveryNeeded, EventKindSynchronization, False);
   if (Controller^.Registers = nil) or not AllocateControllerPages(Controller) or
      not EnableController(Controller) or not Identify(Controller, IdentifyController, 0) then
+  begin
+    ShutDownController(Controller);
+    FreeController(Controller);
     Exit;
+  end;
   ReadControllerIdentity(Controller);
   if not CreateIoQueues(Controller) then
+  begin
+    ShutDownController(Controller);
+    FreeController(Controller);
     Exit;
+  end;
   Result := 0;
   { Interrupt driven requests need the recovery thread (else they are
     polled, and recovered from in place). }
-  if CreateSystemThread(@RunNvmeRecovery, Controller, DefaultThreadPriority + 4, 'NvmeRecovery', False) <> nil then
+  Controller^.HasRecoveryThread :=
+    CreateSystemThread(@RunNvmeRecovery, Controller, DefaultThreadPriority + 4, 'NvmeRecovery', False) <> nil;
+  if Controller^.HasRecoveryThread then
     Controller^.UsesInterrupts := ConnectPciInterrupt(Pci, @HandleNvmeInterrupt, Controller) <> PciInterruptNone;
+  Node^.DriverContext := Controller;
 
   if not Identify(Controller, IdentifyActiveNamespaces, 0) then
     Exit;
@@ -913,7 +1038,7 @@ var
 function StartNvmeController(Node: PDeviceNode): TDeviceStartStatus;
 begin
   CreateNvmeDriver;
-  if StartController(PciOfNode(Node)) >= 0 then
+  if StartController(Node, PciOfNode(Node)) >= 0 then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
@@ -925,6 +1050,8 @@ begin
     (LongWord(PciSubclassNvm) shl 8) or PciInterfaceNvme, $FFFFFF, nil);
   NvmeMatches[1] := EndOfMatches;
   RegisterPciDriver(NvmeDescription, 'nvme', @NvmeMatches[0], DeviceServiceIoSystem, @StartNvmeController);
+  NvmeDescription.StopDevice := @StopNvmeController;
+  NvmeDescription.RemoveDevice := @RemoveNvmeController;
 end;
 
 end.

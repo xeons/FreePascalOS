@@ -470,7 +470,48 @@ begin
   Result := AllocateNetworkBuffers(Card^.Dma, @Card^.TransmitBuffers[0], TransmitSlotCount);
 end;
 
-function StartCard(Pci: PPciDevice): Boolean;
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+procedure StopCard(Card: PRtl8139Card);
+begin
+  SetSuspended(Card, True);
+  WritePortWord(Card^.Ports + RegisterInterruptMask, 0);
+  WritePortByte(Card^.Ports + RegisterCommand, 0);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  CancelDeferredCall(Card^.WatchCall);
+  if Card^.UsesInterrupts then
+    DisconnectPciLineInterrupt(Card^.Pci, @HandleRtl8139Interrupt, Card);
+  Card^.UsesInterrupts := False;
+  CancelDeferredCall(Card^.ServiceCall);
+  CancelTimer(Card^.PollTimer);
+  CancelTimer(Card^.WatchTimer);
+end;
+
+procedure FreeCard(Card: PRtl8139Card);
+begin
+  FreeNetworkBuffers(@Card^.TransmitBuffers[0], TransmitSlotCount);
+  FreeDmaBuffer(Card^.ReceiveMemory);
+  FreeKernelMemory(Card);
+end;
+
+function StopRtl8139Device(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  StopCard(PRtl8139Card(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveRtl8139Device(Node: PDeviceNode);
+var
+  Card: PRtl8139Card;
+begin
+  Card := PRtl8139Card(Node^.DriverContext);
+  RemoveNetworkCard(@Card^.Card);
+  FreeCard(Card);
+  Node^.DriverContext := nil;
+end;
+
+function StartCard(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Card: PRtl8139Card;
   Bar: TPciBar;
@@ -491,6 +532,7 @@ begin
   if not ResetChip(Card) then
   begin
     ReportFailure(Pci, 'the reset did not finish');
+    FreeCard(Card);
     Exit;
   end;
   for Index := 0 to EthernetAddressLength - 1 do
@@ -498,11 +540,13 @@ begin
   if not EthernetAddressIsUsable(Card^.Address) then
   begin
     ReportFailure(Pci, 'no valid station address');
+    FreeCard(Card);
     Exit;
   end;
   if not AllocateMemory(Card) then
   begin
     ReportFailure(Pci, 'not enough memory below 4 GiB');
+    FreeCard(Card);
     Exit;
   end;
   InitializeDeferredCall(Card^.ServiceCall, @ServiceCard, Card);
@@ -526,10 +570,12 @@ begin
   Routines.SetMulticastFilter := nil;
   if not AddNetworkCard(@Card^.Card, Routines, Card, Card^.Address, 'Realtek RTL8139') then
   begin
-    WritePortByte(Card^.Ports + RegisterCommand, 0);
     ReportFailure(Pci, 'the adapter could not be registered');
+    StopCard(Card);
+    FreeCard(Card);
     Exit;
   end;
+  Node^.DriverContext := Card;
   SetSuspended(Card, False);
   EnableInterrupts(Card);
   StartTimers(Card);
@@ -543,7 +589,7 @@ var
 
 function StartRtl8139Device(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  if StartCard(PciOfNode(Node)) then
+  if StartCard(Node, PciOfNode(Node)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
@@ -562,6 +608,8 @@ begin
   end;
   Rtl8139Matches[Rtl8139CardIdCount] := EndOfMatches;
   RegisterPciDriver(Rtl8139Description, 'rtl8139', @Rtl8139Matches[0], DeviceServiceIoSystem, @StartRtl8139Device);
+  Rtl8139Description.StopDevice := @StopRtl8139Device;
+  Rtl8139Description.RemoveDevice := @RemoveRtl8139Device;
 end;
 
 end.

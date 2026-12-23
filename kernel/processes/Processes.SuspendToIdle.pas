@@ -81,6 +81,7 @@ uses
   Kernel.IdleStates,
   FileSystem.Files,
   Io.PowerManagement,
+  Io.DeviceSleep,
   Io.AcpiHardware,
   Io.AcpiNamespace,
   Io.AcpiEvents,
@@ -195,7 +196,16 @@ begin
     down wakes the machine as soon as it is asleep. }
   ArmIdleWake;
   SetSuspendKind(SuspendKindIdle);
-  SuspendPowerHandlers;
+  if not SuspendDevices then
+  begin
+    DisarmIdleWake;
+    SetSuspendKind(SuspendKindRam);
+    if Blanked then
+      SetBacklightBlanked(False);
+    ThawUserThreads;
+    Say('a driver refused or failed to suspend; not suspending');
+    Exit(ErrorBusy);
+  end;
   ArmIdleWakeSources(UsesAcpi);
   if UsesAcpi then
     EnterIdleWakeEnables;
@@ -227,7 +237,7 @@ begin
   if UsesAcpi then
     LeaveIdleWakeEnables;
   DisarmIdleWakeSources(UsesAcpi, Reasons, Detail);
-  ResumePowerHandlers;
+  ResumeDevices;
   SetSuspendKind(SuspendKindRam);
   if Blanked then
     SetBacklightBlanked(False);

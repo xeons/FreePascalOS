@@ -99,6 +99,9 @@ function AllocateE1000Rings(var Rings: TE1000Rings; Registers: PByte; Card: PNet
 procedure ProgramE1000Rings(var Rings: TE1000Rings);
 { Nothing more is sent or received until ProgramE1000Rings. }
 procedure StopE1000Rings(var Rings: TE1000Rings);
+{ A driver's removal (the card stopped): what AllocateE1000Rings took,
+  any part of it. }
+procedure FreeE1000Rings(var Rings: TE1000Rings);
 
 { Hands every finished frame to the network layer. True if the ring had
   more than one pass takes (call again). Dispatch level or below. }
@@ -139,6 +142,16 @@ begin
      not AllocateNetworkBuffers(Dma, @Rings.TransmitBuffers[0], E1000TransmitDescriptors) then
     Exit;
   Result := True;
+end;
+
+procedure FreeE1000Rings(var Rings: TE1000Rings);
+begin
+  FreeNetworkBuffers(@Rings.ReceiveBuffers[0], E1000ReceiveDescriptors);
+  FreeNetworkBuffers(@Rings.TransmitBuffers[0], E1000TransmitDescriptors);
+  FreeDmaBuffer(Rings.ReceiveRing);
+  FreeDmaBuffer(Rings.TransmitRing);
+  Rings.ReceiveDescriptors := nil;
+  Rings.TransmitDescriptors := nil;
 end;
 
 procedure ProgramE1000Rings(var Rings: TE1000Rings);

@@ -92,6 +92,7 @@ type
     Pci: PPciDevice;
     Model: PE1000Model;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     Address: TEthernetAddress;
     Rings: TE1000Rings;
@@ -254,6 +255,52 @@ begin
   QueueDeferredCall(Card^.ServiceCall);
 end;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ The card quiet: receive and transmit off, its interrupts masked and
+  disconnected, the timers and deferred routines cancelled. }
+procedure StopCard(Card: PE1000Card);
+begin
+  Card^.IsSuspended := True;
+  StopE1000Rings(Card^.Rings);
+  DisableE1000ReceiveAndTransmit(Card^.Registers);
+  CancelTimer(Card^.WatchTimer);
+  CancelTimer(Card^.PollTimer);
+  CancelDeferredCall(Card^.WatchCall);
+  if Card^.UsesInterrupts then
+    DisconnectPciInterrupt(Card^.Pci, @HandleE1000Interrupt, Card);
+  Card^.UsesInterrupts := False;
+  { Nothing queues them any more; a run that set its timer again is
+    undone. }
+  CancelDeferredCall(Card^.ServiceCall);
+  CancelTimer(Card^.PollTimer);
+  CancelTimer(Card^.WatchTimer);
+end;
+
+procedure FreeCard(Card: PE1000Card);
+begin
+  FreeE1000Rings(Card^.Rings);
+  if Card^.Registers <> nil then
+    UnmapDeviceMemory(Card^.Registers, Card^.RegistersBytes);
+  FreeKernelMemory(Card);
+end;
+
+function StopE1000Device(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  StopCard(PE1000Card(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveE1000Device(Node: PDeviceNode);
+var
+  Card: PE1000Card;
+begin
+  Card := PE1000Card(Node^.DriverContext);
+  RemoveNetworkCard(@Card^.Card);
+  FreeCard(Card);
+  Node^.DriverContext := nil;
+end;
+
 { --- Finding cards ------------------------------------------------------------ }
 
 procedure ConnectInterrupt(Card: PE1000Card);
@@ -272,7 +319,7 @@ begin
     Card^.Card.InterruptDescription := 'polling';
 end;
 
-function StartCard(Pci: PPciDevice; Model: PE1000Model): Boolean;
+function StartCard(Node: PDeviceNode; Pci: PPciDevice; Model: PE1000Model): Boolean;
 var
   Card: PE1000Card;
   Bar: TPciBar;
@@ -294,18 +341,24 @@ begin
     LimitNetworkCardDma(Card^.Dma);
   PciEnableDevice(Pci, True);
   Card^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
+  Card^.RegistersBytes := Bar.SizeInBytes;
   if Card^.Registers = nil then
+  begin
+    FreeCard(Card);
     Exit;
+  end;
   if not ResetE1000(Card^.Registers, Model^.Family) then
     ReportFailure(Pci, 'the reset did not finish; going on');
   if not ReadE1000Address(Card^.Registers, Model^.Family, Pci^.FunctionNumber, Card^.Address) then
   begin
     ReportFailure(Pci, 'no valid station address');
+    FreeCard(Card);
     Exit;
   end;
   if not AllocateE1000Rings(Card^.Rings, Card^.Registers, @Card^.Card, Card^.Dma) then
   begin
     ReportFailure(Pci, 'not enough memory for the rings');
+    FreeCard(Card);
     Exit;
   end;
   InitializeDeferredCall(Card^.ServiceCall, @ServiceCard, Card);
@@ -323,11 +376,12 @@ begin
   Routines.SetMulticastFilter := nil;
   if not AddNetworkCard(@Card^.Card, Routines, Card, Card^.Address, Model^.Name) then
   begin
-    DisableE1000ReceiveAndTransmit(Card^.Registers);
-    StopE1000Rings(Card^.Rings);
     ReportFailure(Pci, 'the adapter could not be registered');
+    StopCard(Card);
+    FreeCard(Card);
     Exit;
   end;
+  Node^.DriverContext := Card;
   EnableE1000Receive(Card^.Registers);
   EnableInterrupts(Card);
   StartTimers(Card);
@@ -341,7 +395,7 @@ var
 
 function StartE1000Device(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  if StartCard(PciOfNode(Node), PE1000Model(Node^.Match^.Data)) then
+  if StartCard(Node, PciOfNode(Node), PE1000Model(Node^.Match^.Data)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
@@ -355,6 +409,8 @@ begin
     E1000Matches[Index] := PciDeviceMatch(IntelVendorId, E1000ModelAt(Index)^.DeviceId, E1000ModelAt(Index));
   E1000Matches[E1000ModelCount] := EndOfMatches;
   RegisterPciDriver(E1000Description, 'e1000', @E1000Matches[0], DeviceServiceIoSystem, @StartE1000Device);
+  E1000Description.StopDevice := @StopE1000Device;
+  E1000Description.RemoveDevice := @RemoveE1000Device;
 end;
 
 end.

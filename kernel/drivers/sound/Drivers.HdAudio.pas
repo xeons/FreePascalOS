@@ -108,6 +108,7 @@ type
   THdAudioController = record
     Pci: PPciDevice;
     Registers: PByte;
+    RegistersBytes: QWord;
     Dma: TDmaAttributes;
     UsesInterrupts: Boolean;
     Playback: TDirection;
@@ -390,7 +391,7 @@ begin
   EnableStreamInterrupts(Controller);
 end;
 
-function StartController(Pci: PPciDevice): Boolean;
+function StartController(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Controller: PHdAudioController;
   Bar: TPciBar;
@@ -405,6 +406,7 @@ begin
   GetPciFunctionDmaAttributes(Pci, Controller^.Dma);
   PciEnableDevice(Pci, True);
   Controller^.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
+  Controller^.RegistersBytes := Bar.SizeInBytes;
   if (Controller^.Registers = nil) or (Bar.SizeInBytes < MinimumRegisterBytes) then
     Exit;
   { Without "64-bit addresses supported" the streams and lists stay below
@@ -418,6 +420,7 @@ begin
   Controller^.UsesInterrupts := ConnectPciMessageInterrupt(Pci, @HandleHdAudioInterrupt, Controller);
   EnableStreamInterrupts(Controller);
   RegisterPowerHandler('HD Audio', PowerStageDevices, nil, @ResumeController, Controller);
+  Node^.DriverContext := Controller;
   DescribeController(Controller);
   Result := True;
 end;
@@ -426,9 +429,60 @@ var
   HdAudioMatches: array[0..1] of TDeviceMatch;
   HdAudioDescription: TDriverDescription;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+procedure QuietDirection(var Direction: TDirection);
+begin
+  Direction.IsRunning := False;
+  if Direction.Stream.List.Address <> nil then
+    HaltStream(Direction.Stream);
+  CancelTimer(Direction.PollTimer);
+  CancelDeferredCall(Direction.PeriodCall);
+end;
+
+{ The output goes (its streams move to the default; the next driver's
+  output takes its place), the input is held with its readers, the
+  streams halt, the interrupt is disconnected and the controller is put
+  in reset. }
+function StopHdAudioController(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Controller: PHdAudioController;
+begin
+  Controller := PHdAudioController(Node^.DriverContext);
+  UnregisterAudioOutput(Controller^.Playback.Output);
+  Controller^.Playback.Output := nil;
+  if Controller^.HasCapture then
+    DetachAudioInput(Controller^.Capture.Input);
+  Controller^.Capture.Input := nil;
+  QuietDirection(Controller^.Playback);
+  if Controller^.HasCapture then
+    QuietDirection(Controller^.Capture);
+  Write32(Controller^.Registers, RegisterInterruptControl, 0);
+  if Controller^.UsesInterrupts then
+    DisconnectPciMessageInterrupt(Controller^.Pci, @HandleHdAudioInterrupt, Controller);
+  Controller^.UsesInterrupts := False;
+  CancelDeferredCall(Controller^.Playback.PeriodCall);
+  CancelDeferredCall(Controller^.Capture.PeriodCall);
+  Write32(Controller^.Registers, RegisterGlobalControl,
+    Read32(Controller^.Registers, RegisterGlobalControl) and not GlobalControlReset);
+  Result := True;
+end;
+
+procedure RemoveHdAudioController(Node: PDeviceNode);
+var
+  Controller: PHdAudioController;
+begin
+  Controller := PHdAudioController(Node^.DriverContext);
+  FreeDmaBuffer(Controller^.Playback.Stream.List);
+  FreeDmaBuffer(Controller^.Capture.Stream.List);
+  UnmapDeviceMemory(Controller^.Registers, Controller^.RegistersBytes);
+  FreeKernelMemory(Controller);
+  Node^.DriverContext := nil;
+end;
+
 function StartHdAudioController(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  if StartController(PciOfNode(Node)) then
+  if StartController(Node, PciOfNode(Node)) then
     Exit(DeviceStartOk);
   SetNodeReason(Node, 'not set up, or no codec with a usable output');
   Result := DeviceStartFailed;
@@ -440,6 +494,8 @@ begin
     (LongWord(PciSubclassAudio) shl 8), $FFFF00, nil);
   HdAudioMatches[1] := EndOfMatches;
   RegisterPciDriver(HdAudioDescription, 'hd-audio', @HdAudioMatches[0], DeviceServiceIoSystem, @StartHdAudioController);
+  HdAudioDescription.StopDevice := @StopHdAudioController;
+  HdAudioDescription.RemoveDevice := @RemoveHdAudioController;
 end;
 
 end.

@@ -357,6 +357,51 @@ begin
   NetworkTransmitReady(Card^.Adapter);
 end;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ Nothing reaches the card any more: transmits refused, the poll and
+  the completion cancelled, the device reset and its interrupt taken
+  away. }
+procedure StopCard(Card: PVirtioNetCard);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(Card^.TransmitLock);
+  Card^.Suspended := True;
+  ReleaseSpinLock(Card^.TransmitLock, PreviousLevel);
+  CancelTimer(Card^.PollTimer);
+  CancelDeferredCall(Card^.PollCall);
+  CancelTimer(Card^.PollTimer);
+  StopVirtioDevice(Card^.Virtio, @HandleVirtioNetInterrupt, Card);
+  { After the interrupt is gone: nothing queues it again. }
+  CancelDeferredCall(Card^.Completion);
+end;
+
+{ What SetUpCard took (any part of it). }
+procedure FreeCard(Card: PVirtioNetCard);
+begin
+  FreeNetworkBuffers(@Card^.ReceiveBuffers[0], MaximumQueueSize);
+  FreeNetworkBuffers(@Card^.TransmitBuffers[0], MaximumQueueSize);
+  FreeVirtqueue(Card^.ReceiveQueue);
+  FreeVirtqueue(Card^.TransmitQueue);
+  CloseVirtioDevice(Card^.Virtio);
+  FreeKernelMemory(Card);
+end;
+
+function StopVirtioNetDevice(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  StopCard(PVirtioNetCard(Node^.DriverContext));
+  Result := True;
+end;
+
+procedure RemoveVirtioNetDevice(Node: PDeviceNode);
+begin
+  { The adapter is the network layer's: held or failing (Io.NetworkAdapters)
+    until a driver registers on this node again. }
+  FreeCard(PVirtioNetCard(Node^.DriverContext));
+  Node^.DriverContext := nil;
+end;
+
 procedure ReadAddress(Card: PVirtioNetCard; Accepted: QWord);
 var
   Index: Integer;
@@ -414,7 +459,7 @@ begin
   Result := True;
 end;
 
-function StartCard(Pci: PPciDevice): Boolean;
+function StartCard(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Card: PVirtioNetCard;
   Routines: TNetworkDriverRoutines;
@@ -424,7 +469,10 @@ begin
   if Card = nil then
     Exit;
   if not SetUpCard(Card, Pci) then
+  begin
+    FreeCard(Card);
     Exit;
+  end;
   Routines.Transmit := @TransmitFrame;
   Routines.LinkUp := @ReportLink;
   Routines.Kind := NetworkAdapterKindEthernet;
@@ -434,8 +482,11 @@ begin
   if Card^.Adapter = nil then
   begin
     FailVirtioDevice(Card^.Virtio);
+    StopCard(Card);
+    FreeCard(Card);
     Exit;
   end;
+  Node^.DriverContext := Card;
   if not Card^.Virtio.UsesInterrupts then
     SetTimer(Card^.PollTimer, PollMilliseconds, Card^.PollCall);
 
@@ -461,7 +512,7 @@ var
 
 function StartVirtioNetDevice(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  if StartCard(PciOfNode(Node)) then
+  if StartCard(Node, PciOfNode(Node)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
@@ -474,6 +525,8 @@ begin
   VirtioNetMatches[2] := EndOfMatches;
   RegisterPciDriver(VirtioNetDescription, 'virtio-net', @VirtioNetMatches[0], DeviceServiceIoSystem,
     @StartVirtioNetDevice);
+  VirtioNetDescription.StopDevice := @StopVirtioNetDevice;
+  VirtioNetDescription.RemoveDevice := @RemoveVirtioNetDevice;
 end;
 
 end.

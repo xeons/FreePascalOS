@@ -77,6 +77,16 @@
     0 for all): looks behind every hot plug capable PCI Express port
     again; returns how many functions arrived. What arrives gets nodes
     and drivers as at boot.
+  - ControlDevicesAction (TAbiDeviceAction, in and out): unbind, bind,
+    rebind, restart or cycle one node's driver (DeviceAction*). The
+    answer is the impact first (what stops with it, through the tree
+    and the dependency links; the class devices that go and who uses
+    them; a severity), computed whether or not the action runs:
+    DeviceActionDryRun only computes it. A refused action (the system
+    volume's disk, a driver that cannot stop yet) answers Done 0 with
+    the reason; DeviceActionForce overrides the system volume's
+    protection, never a driver that cannot stop. Anyone may ask for a
+    dry run; acting is root's (ErrorNotPermitted).
 
   Status codes: every state that is not working carries one, a class
   and a reason (DEVICE-WAITING/SUPPLIER-NO-DRIVER). The records give
@@ -88,8 +98,11 @@ const
   { 2: locations of 64 characters (device tree paths); interrupt
     resources; the DMA, IOMMU and mailbox links; relaxed links.
     3: the resource ledger (DevicePartLedger), drivers in checking
-    mode, the ledger's events. }
-  DevicesAbiVersion = 3;
+    mode, the ledger's events.
+    4: stop and start (migration phase 3): the stopping, stopped and
+    unbound states, ControlDevicesAction with its impact, drivers that
+    can stop, the driver events. }
+  DevicesAbiVersion = 4;
 
   DeviceNameTextLength = 64;
   DeviceLocationLength = 64;
@@ -123,6 +136,8 @@ const
   ControlDevicesSetEventFilter = 806;
   { Without a record (CallControlHandle); root only. }
   ControlDevicesRescan = 807;
+  { With a record, in and out (TAbiDeviceAction). }
+  ControlDevicesAction = 808;
 
   { The bus that found a node. }
   DeviceBusRoot = 0;
@@ -151,6 +166,15 @@ const
   DeviceStateRemoving = 8;
   { The hardware is gone (remembered until replaced). }
   DeviceStateRemoved = 9;
+  { Its driver is being stopped (requests held or failed, the driver
+    quiescing the device). }
+  DeviceStateStopping = 10;
+  { Its driver stopped it: the device is quiet and fenced; it starts
+    again with the same or another driver. }
+  DeviceStateStopped = 11;
+  { No driver, by an administrator's unbind (devices unbind): left
+    alone until devices bind. }
+  DeviceStateUnbound = 12;
 
   { Status codes (StatusCodeText in parentheses). }
   DeviceStatusNone = 0;
@@ -180,6 +204,17 @@ const
   DeviceStatusNoDriverDeclined = $0702;
   { DEVICE-REMOVED/GONE }
   DeviceStatusRemoved = $0901;
+  { DEVICE-FAILED/STOP-TIMED-OUT: its driver's stop or remove did not
+    return within the deadline; the node keeps what it holds (never
+    reclaimed) and its recovery is phase 9's. }
+  DeviceStatusStopTimedOut = $0503;
+  { DEVICE-FAILED/STOP-FAILED: its driver said it could not quiesce
+    the device. }
+  DeviceStatusStopFailed = $0504;
+  { DEVICE-STOPPED/RESTARTING: stopped for a restart or a rebind. }
+  DeviceStatusStoppedForRestart = $0B01;
+  { DEVICE-UNBOUND/BY-ADMINISTRATOR }
+  DeviceStatusUnboundByAdministrator = $0C01;
 
   { TAbiDeviceNodeSummary.Flags. }
   { Has children of its own (a bridge, a root bus). }
@@ -357,6 +392,70 @@ const
   DeviceDriverBuiltIn = $2;
   { In checking mode (driver.check=). }
   DeviceDriverChecked = $4;
+  { Has the stop and remove routines: may be unbound, rebound and
+    restarted while the system runs. }
+  DeviceDriverCanStop = $8;
+
+  { TAbiDeviceAction.Action. }
+  { Stop the node's driver and take it away; the node stays unbound. }
+  DeviceActionUnbind = 1;
+  { Bind the node's best match, or the driver named (an unbound or
+    driverless node). }
+  DeviceActionBind = 2;
+  { Unbind, then bind the best match or the driver named; the class
+    devices are held across it (requests wait). }
+  DeviceActionRebind = 3;
+  { Stop and start with the same driver, keeping its state where the
+    driver can. }
+  DeviceActionRestart = 4;
+  { Checking mode's stop and start cycling: Count rebinds, one after
+    the other, under whatever load runs; Cycles and Leaks say how it
+    went. }
+  DeviceActionCycle = 5;
+
+  { TAbiDeviceAction.Flags. }
+  { Only compute the impact. }
+  DeviceActionDryRun = $1;
+  { Act though the impact is refused for being in use (the system
+    volume's disk); never overrides a driver that cannot stop. }
+  DeviceActionForce = $2;
+
+  { TAbiDeviceAction.Severity (the Device Manager design's). }
+  DeviceImpactNone = 0;
+  DeviceImpactNotice = 1;
+  DeviceImpactWarning = 2;
+  { Not done without DeviceActionForce. }
+  DeviceImpactForcedOnly = 3;
+  DeviceImpactRefused = 4;
+
+  { TAbiDeviceAffected.Relation. }
+  DeviceAffectedTarget = 1;
+  { Below it in the tree. }
+  DeviceAffectedChild = 2;
+  { Takes something from it through a dependency link. }
+  DeviceAffectedConsumer = 3;
+
+  { TAbiDeviceUser.Kind: what a stopped node's class devices are to
+    their users. }
+  DeviceUserOpenFiles = 1;
+  DeviceUserMountedVolume = 2;
+  { The volume the system runs from. }
+  DeviceUserSystemVolume = 3;
+  DeviceUserNetworkInterface = 4;
+  DeviceUserAudioStream = 5;
+  DeviceUserInputDevice = 6;
+
+  { TAbiDeviceUser.Effect: what happens to that user. }
+  { Its requests wait and go on with the driver started again. }
+  DeviceUserHeld = 1;
+  { Its requests fail (ErrorNoDevice) until a driver is bound again. }
+  DeviceUserFailed = 2;
+  { The device goes away and comes back as a new one (USB below a
+    controller that stops). }
+  DeviceUserRemoved = 3;
+
+  DeviceActionMaximumAffected = 24;
+  DeviceActionMaximumUsers = 8;
 
   { Event kinds (TAbiDeviceEvent.Kind). }
   DeviceEventNodeAdded = 1;
@@ -385,6 +484,9 @@ const
   { A checking mode check failed (a foreign or double release, a use
     after removal). }
   DeviceEventLedgerCheckFailed = 21;
+  { Its driver stopped it (Text: why: unbind, rebind, restart, cycle,
+    sleep, shutdown). }
+  DeviceEventDriverStopped = 22;
 
 type
   TAbiDevicesSnapshotInfo = record
@@ -688,6 +790,66 @@ type
     Subtree: QWord;
   end;
   PAbiDevicesEventFilter = ^TAbiDevicesEventFilter;
+
+  TAbiDeviceAffected = record
+    NodeId: QWord;
+    { DeviceAffected*. }
+    Relation: LongWord;
+    { Its DeviceState* now. }
+    State: LongWord;
+    { Its driver can stop (0: it refuses, and so does the action). }
+    CanStop: LongWord;
+    Reserved: LongWord;
+    Location: array[0..DeviceLocationLength - 1] of Char;
+    Driver: array[0..DeviceDriverNameLength - 1] of Char;
+  end;
+
+  TAbiDeviceUser = record
+    { DeviceUser* (what), DeviceUserEffect* (what happens to it). }
+    Kind: LongWord;
+    Effect: LongWord;
+    { The node whose class device it uses. }
+    NodeId: QWord;
+    { How many (open files, streams). }
+    Count: LongWord;
+    Reserved: LongWord;
+    { The class device: disk1, eth0, audio0, a volume's mount point. }
+    Name: array[0..DeviceDriverNameLength - 1] of Char;
+    Text: array[0..DeviceEventTextLength - 1] of Char;
+  end;
+
+  TAbiDeviceAction = record
+    { In. }
+    NodeId: QWord;
+    { DeviceAction*. }
+    Action: LongWord;
+    { DeviceActionDryRun, DeviceActionForce. }
+    Flags: LongWord;
+    { DeviceActionCycle: how many rebinds. }
+    Count: LongWord;
+    Reserved: LongWord;
+    { Bind, rebind: the driver to bind (empty: the best match). }
+    Driver: array[0..DeviceDriverNameLength - 1] of Char;
+    { Out. }
+    Generation: QWord;
+    { DeviceImpact*. }
+    Severity: LongWord;
+    { The action ran (0: a dry run, or refused). }
+    Done: LongWord;
+    { Cycles that went through, and what the ledger found left after
+      the removals (0 when clean). }
+    Cycles: LongWord;
+    Leaks: LongWord;
+    { Why it was refused, or what it did. }
+    Reason: array[0..DeviceStatusTextLength - 1] of Char;
+    AffectedCount: LongWord;
+    UserCount: LongWord;
+    Affected: array[0..DeviceActionMaximumAffected - 1] of TAbiDeviceAffected;
+    Users: array[0..DeviceActionMaximumUsers - 1] of TAbiDeviceUser;
+  end;
+  PAbiDeviceAction = ^TAbiDeviceAction;
+  PAbiDeviceUser = ^TAbiDeviceUser;
+  PAbiDeviceAffected = ^TAbiDeviceAffected;
 
   TAbiDevicesEventPage = record
     { In. }

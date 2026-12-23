@@ -64,6 +64,9 @@ function EnterLedgerOwner(Owner: TLedgerOwner): TLedgerOwner;
 procedure LeaveLedgerOwner(Previous: TLedgerOwner);
 
 procedure MarkLedgerOwnerRemoved(Owner: TLedgerOwner);
+{ A driver starts on Owner's node again (after an unbind or a rebind):
+  no longer removed. }
+procedure ClearLedgerOwnerRemoved(Owner: TLedgerOwner);
 function LedgerOwnerIsRemoved(Owner: TLedgerOwner): Boolean;
 procedure MarkLedgerOwnerChecked(Owner: TLedgerOwner);
 function LedgerOwnerIsChecked(Owner: TLedgerOwner): Boolean;
@@ -143,6 +146,12 @@ procedure MarkLedgerOwnerRemoved(Owner: TLedgerOwner);
 begin
   if (Owner <> LedgerOwnerKernel) and (Owner <= LedgerOwnerLimit) then
     Flags[Owner] := Flags[Owner] or OwnerRemoved;
+end;
+
+procedure ClearLedgerOwnerRemoved(Owner: TLedgerOwner);
+begin
+  if (Owner <> LedgerOwnerKernel) and (Owner <= LedgerOwnerLimit) then
+    Flags[Owner] := Flags[Owner] and not OwnerRemoved;
 end;
 
 function LedgerOwnerIsRemoved(Owner: TLedgerOwner): Boolean;

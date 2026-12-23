@@ -59,6 +59,13 @@ function RegisterInterruptHandler(Vector: Byte; Handler: TInterruptHandler;
   Context: Pointer): Boolean;
 
 procedure UnregisterInterruptHandler(Vector: Byte);
+{ Returns once no processor runs Vector's handler any more (Linux's
+  synchronize_irq): after a driver turned its device's interrupt off and
+  took its handler away, the handler that may still have been running
+  elsewhere has finished. Passive level; never from the handler. }
+procedure WaitForInterruptHandler(Vector: Byte);
+{ True if Vector's handler is Handler with Context. }
+function InterruptHandlerIs(Vector: Byte; Handler: TInterruptHandler; Context: Pointer): Boolean;
 { Vectors whose handler was registered for Owner (the resource ledger:
   Kernel.LedgerOwners), and the first. }
 function CountInterruptVectorsOf(Owner: LongWord; out FirstVector: LongInt): LongInt;
@@ -111,6 +118,8 @@ type
 
 var
   Registrations: array[0..255] of TInterruptRegistration;
+  { Handlers of each vector running now, on any processor. }
+  Running: array[0..255] of Int64;
   UserModeReturnHook: TUserModeReturnHook = nil;
 
 procedure SetUserModeReturnHook(Hook: TUserModeReturnHook);
@@ -145,6 +154,17 @@ begin
   Registrations[Vector].Context := nil;
   Registrations[Vector].Owner := 0;
   RestoreInterrupts(WereEnabled);
+end;
+
+procedure WaitForInterruptHandler(Vector: Byte);
+begin
+  while Running[Vector] <> 0 do
+    CpuRelax;
+end;
+
+function InterruptHandlerIs(Vector: Byte; Handler: TInterruptHandler; Context: Pointer): Boolean;
+begin
+  Result := (Registrations[Vector].Handler = Handler) and (Registrations[Vector].Context = Context);
 end;
 
 function CountInterruptVectorsOf(Owner: LongWord; out FirstVector: LongInt): LongInt;
@@ -289,6 +309,9 @@ begin
   HalEndOfInterrupt;
   AtomicIncrement(Registrations[Vector].Count);
 
+  { Counted from before the handler is read, so a driver taking it away
+    can wait for this one (WaitForInterruptHandler). }
+  AtomicIncrement(Running[Vector]);
   EnableInterrupts;
 
   Handler := Registrations[Vector].Handler;
@@ -298,6 +321,7 @@ begin
     ReportUnexpectedInterrupt(Vector);
 
   DisableInterrupts;
+  AtomicDecrement(Running[Vector]);
   RaiseHeldInterrupts(PreviousLevel);
   ArchSetPriorityLevel(PreviousLevel);
 end;

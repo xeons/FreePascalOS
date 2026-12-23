@@ -42,6 +42,7 @@
 #   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles; device tree
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
+#   make driver-rebind-qemu-test  Drivers restarted, rebound, unbound and bound while in use; nothing left in the ledger
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
@@ -1134,6 +1135,16 @@ interrupt-remapping-test: esp $(SYSTEM_DISK)
 device-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-device-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# Stop and start (migration phase 3, docs/architecture/stop-and-start.md):
+# each converted driver restarted, rebound, unbound and bound while its
+# device is in use (cards ping, disks read, sound plays, USB behind
+# xHCI), nothing left in the ledger after each removal, the system
+# volume's disk refused without --force, cycling under load. DRIVERS=
+# picks parts (net,disk,audio,usb,refuse,cycle).
+.PHONY: driver-rebind-qemu-test
+driver-rebind-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # Hardware error records in QEMU: AER errors injected at a device behind
 # a PCI Express root port, machine checks from the monitor (corrected,
 # action required in a program, fatal), the fatal record kept in the
@@ -1924,7 +1935,9 @@ hardware-error-test: $(HARDWARE_ERROR_TEST)
 # (Linux's id order, PRP0001 compatible strings, I2C names, _DEP rules),
 # start order and what a node waits for (weak links too), the cycle
 # check of dependency links (docs/architecture/driver-framework.md) and
-# the resource ledger's table (docs/architecture/resource-ledger.md).
+# the resource ledger's table (docs/architecture/resource-ledger.md), and
+# phase 3's device queue modes and fencing and the system sleep order
+# (docs/architecture/stop-and-start.md).
 DEVICE_NODES_TEST := build/tools/DeviceNodesTest
 
 # The device tree checks run on QEMU virt's tree (dumped by QEMU) and the
@@ -1935,6 +1948,7 @@ DEVICE_NODES_PI5_DTB = $(or $(PI5_FIRMWARE),$(HOME)/Downloads/pi5/boot)/bcm2712-
 
 $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas tools/DeviceNodesTest/DeviceTreeNodeChecks.pas \
 		tools/DeviceNodesTest/LedgerTableChecks.pas kernel/io/Io.LedgerTable.pas \
+		tools/DeviceNodesTest/StopAndSleepChecks.pas kernel/io/Io.DeviceQueueRules.pas kernel/io/Io.DeviceSleepOrder.pas \
 		kernel/io/Io.DeviceMatching.pas kernel/io/Io.UsbMatching.pas kernel/io/Io.AcpiMatching.pas kernel/io/Io.DeviceStartPlanning.pas \
 		kernel/io/Io.TextBuffers.pas kernel/io/Io.DeviceTreeMatching.pas kernel/io/Io.DeviceTreeLinks.pas \
 		kernel/io/Io.DeviceTreePopulation.pas \

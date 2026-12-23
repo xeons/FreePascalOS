@@ -136,6 +136,18 @@ function ConnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandl
 function ConnectOwnedMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
   constref Owner: TInterruptOwner; out Message: TInterruptMessage): Boolean;
 
+{ A driver's stop (docs/architecture/stop-and-start.md): Handler with
+  Context no longer runs for the shared line Gsi once this returns (a
+  dispatch on another processor is waited for); the place is the
+  kernel's, taken again by the next driver connecting it. False if it
+  was not connected. }
+function DisconnectGlobalInterrupt(Gsi: LongWord; Handler: TInterruptHandler; Context: Pointer): Boolean;
+{ The same for the message interrupts of the device with RequesterId
+  (every vector connected with Handler and Context): each vector is
+  parked, ignored until the device's next driver connects again and
+  gets it back with the message it had (the device vectors are few). }
+function DisconnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer): Boolean;
+
 implementation
 
 uses
@@ -172,6 +184,10 @@ type
     Flags: LongWord;
     OwnerCount: Integer;
     Owners: array[0..InterruptSourceOwners - 1] of TInterruptOwner;
+    { A message vector its driver disconnected, kept for the requester
+      (DisconnectMessageInterrupt) with the message it had. }
+    Parked: Boolean;
+    Message: TInterruptMessage;
   end;
 
 var
@@ -199,11 +215,19 @@ end;
 procedure NoteVectorOwner(Vector: Byte; constref Owner: TInterruptOwner);
 var
   Slot: Integer;
+  Index: Integer;
 begin
   Slot := Integer(Vector) - DeviceInterruptVectorFirst;
   if (Slot < 0) or (Slot >= DeviceInterruptVectorCount) or
      (VectorSources[Slot].OwnerCount >= InterruptSourceOwners) then
     Exit;
+  { A driver connecting again (after a stop) is the same owner. }
+  for Index := 0 to VectorSources[Slot].OwnerCount - 1 do
+    if (VectorSources[Slot].Owners[Index].Kind = Owner.Kind) and
+       (VectorSources[Slot].Owners[Index].Segment = Owner.Segment) and
+       (VectorSources[Slot].Owners[Index].Id = Owner.Id) and
+       (VectorSources[Slot].Owners[Index].Name = Owner.Name) then
+      Exit;
   VectorSources[Slot].Owners[VectorSources[Slot].OwnerCount] := Owner;
   Inc(VectorSources[Slot].OwnerCount);
 end;
@@ -365,6 +389,12 @@ var
   SharedLineCount: Integer;
 
 { The vector's handler for a line: every handler on it. }
+{ A sharer's place its driver gave up (DisconnectGlobalInterrupt):
+  kept, doing nothing, until another handler takes it. }
+procedure IgnoreLeftLine(Frame: PTrapFrame; Context: Pointer);
+begin
+end;
+
 procedure DispatchSharedLine(Frame: PTrapFrame; Context: Pointer);
 var
   Line: PSharedLine;
@@ -385,6 +415,7 @@ function ConnectGlobalInterruptLocked(Gsi: LongWord; LevelTriggered, ActiveLow: 
   Handler: TInterruptHandler; Context: Pointer; constref Owner: TInterruptOwner): Boolean;
 var
   Index: Integer;
+  Sharer: Integer;
   Line: PSharedLine;
   Vector: Byte;
   Target: PProcessor;
@@ -396,8 +427,21 @@ begin
     if SharedLines[Index].Gsi = Gsi then
     begin
       Line := @SharedLines[Index];
-      if (Line^.Count = MaximumSharers) or (Line^.LevelTriggered <> LevelTriggered) or
-         (Line^.ActiveLow <> ActiveLow) then
+      if (Line^.LevelTriggered <> LevelTriggered) or (Line^.ActiveLow <> ActiveLow) then
+        Exit;
+      { A place a stopped driver left: the dispatcher calls it already,
+        so the context goes first, then the handler. }
+      for Sharer := 0 to Line^.Count - 1 do
+        if Line^.Handlers[Sharer] = @IgnoreLeftLine then
+        begin
+          Line^.LedgerOwners[Sharer] := CurrentLedgerOwner;
+          Line^.Contexts[Sharer] := Context;
+          FullMemoryBarrier;
+          Line^.Handlers[Sharer] := Handler;
+          NoteVectorOwner(Line^.Vector, Owner);
+          Exit(True);
+        end;
+      if Line^.Count = MaximumSharers then
         Exit;
       { The handler before the count, so the dispatcher never calls an
         empty slot. }
@@ -452,6 +496,39 @@ function ConnectGlobalInterrupt(Gsi: LongWord; LevelTriggered, ActiveLow: Boolea
   Context: Pointer): Boolean;
 begin
   Result := ConnectOwnedGlobalInterrupt(Gsi, LevelTriggered, ActiveLow, Handler, Context, NoOwner);
+end;
+
+function DisconnectGlobalInterrupt(Gsi: LongWord; Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  Index: Integer;
+  Sharer: Integer;
+  Line: PSharedLine;
+  Vector: LongInt;
+begin
+  Vector := -1;
+  PreviousLevel := AcquireSpinLock(RoutingLock);
+  for Index := 0 to SharedLineCount - 1 do
+    if SharedLines[Index].Gsi = Gsi then
+    begin
+      Line := @SharedLines[Index];
+      for Sharer := 0 to Line^.Count - 1 do
+        if (Line^.Handlers[Sharer] = Handler) and (Line^.Contexts[Sharer] = Context) then
+        begin
+          { The handler first: a dispatch already past it may still
+            read the context, which stays valid until the wait below. }
+          Line^.Handlers[Sharer] := @IgnoreLeftLine;
+          FullMemoryBarrier;
+          Line^.LedgerOwners[Sharer] := LedgerOwnerKernel;
+          Vector := Line^.Vector;
+          Break;
+        end;
+      Break;
+    end;
+  ReleaseSpinLock(RoutingLock, PreviousLevel);
+  Result := Vector >= 0;
+  if Result then
+    WaitForInterruptHandler(Byte(Vector));
 end;
 
 function CountSharedLineHandlersOf(Owner: LongWord; out FirstGsi: LongInt): LongInt;
@@ -571,14 +648,45 @@ begin
   DebugWrite(')');
 end;
 
+{ The parked vector of RequesterId's, -1 if none. RoutingLock held. }
+function ParkedVectorSlotOf(RequesterId: LongWord): Integer;
+var
+  Slot: Integer;
+begin
+  for Slot := 0 to DeviceInterruptVectorCount - 1 do
+    if VectorSources[Slot].Parked and (VectorSources[Slot].Kind = InterruptSourceMessage) and
+       (VectorSources[Slot].Number = RequesterId) then
+      Exit(Slot);
+  Result := -1;
+end;
+
+{ What a parked vector runs: its device was told not to raise it, so
+  nothing (an interrupt already on its way finds no driver). }
+procedure IgnoreParkedInterrupt(Frame: PTrapFrame; Context: Pointer);
+begin
+end;
+
 function ConnectMessageInterruptLocked(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;
   constref Owner: TInterruptOwner; out Message: TInterruptMessage): Boolean;
 var
   Vector: Byte;
   Target: PProcessor;
+  Slot: Integer;
 begin
   Message.Address := 0;
   Message.Data := 0;
+  Slot := ParkedVectorSlotOf(RequesterId);
+  if Slot >= 0 then
+  begin
+    Vector := Byte(DeviceInterruptVectorFirst + Slot);
+    UnregisterInterruptHandler(Vector);
+    if not RegisterInterruptHandler(Vector, Handler, Context) then
+      Exit(False);
+    VectorSources[Slot].Parked := False;
+    Message := VectorSources[Slot].Message;
+    NoteVectorOwner(Vector, Owner);
+    Exit(True);
+  end;
   if not AllocateVector(Handler, Context, Vector) then
     Exit(False);
   Target := ChooseTargetProcessor;
@@ -589,8 +697,48 @@ begin
   end;
   NoteVectorSource(Vector, InterruptSourceMessage, RequesterId, Target^.Index, 0);
   NoteVectorOwner(Vector, Owner);
+  Slot := Integer(Vector) - DeviceInterruptVectorFirst;
+  if (Slot >= 0) and (Slot < DeviceInterruptVectorCount) then
+  begin
+    VectorSources[Slot].Parked := False;
+    VectorSources[Slot].Message := Message;
+  end;
   ReportConnection('Message interrupt', -1, Vector, Target);
   Result := True;
+end;
+
+function DisconnectMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+  Slot: Integer;
+  Found: Integer;
+  Vector: Byte;
+  Previous: LongWord;
+begin
+  Found := -1;
+  PreviousLevel := AcquireSpinLock(RoutingLock);
+  for Slot := 0 to DeviceInterruptVectorCount - 1 do
+    if not VectorSources[Slot].Parked and (VectorSources[Slot].Kind = InterruptSourceMessage) and
+       (VectorSources[Slot].Number = RequesterId) and
+       InterruptHandlerIs(Byte(DeviceInterruptVectorFirst + Slot), Handler, Context) then
+    begin
+      Found := Slot;
+      Break;
+    end;
+  if Found >= 0 then
+  begin
+    Vector := Byte(DeviceInterruptVectorFirst + Found);
+    UnregisterInterruptHandler(Vector);
+    { The parked vector is the kernel's, not the stopped driver's. }
+    Previous := EnterLedgerOwner(LedgerOwnerKernel);
+    RegisterInterruptHandler(Vector, @IgnoreParkedInterrupt, nil);
+    LeaveLedgerOwner(Previous);
+    VectorSources[Found].Parked := True;
+  end;
+  ReleaseSpinLock(RoutingLock, PreviousLevel);
+  Result := Found >= 0;
+  if Result then
+    WaitForInterruptHandler(Byte(DeviceInterruptVectorFirst + Found));
 end;
 
 function ConnectOwnedMessageInterrupt(RequesterId: LongWord; Handler: TInterruptHandler; Context: Pointer;

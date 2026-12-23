@@ -464,6 +464,8 @@ begin
   HidMatches[0] := UsbInterfaceClassMatch(UsbClassHid, MatchAny, MatchAny, nil);
   HidMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(HidDriver, 'hid', @HidMatches[0], @ProbeUsbHid);
+  HidDriver.StopRefusal := 'its driver cannot stop yet: the USB host has no way to stop one interface''s ' +
+    'interrupt pipe short of the device going (the USB group of phase 3)';
 end;
 
 end.

@@ -32,9 +32,9 @@
   Identifiers are never reused in a boot: 1 is the root, then each node
   as it is made, so a parent always has a lower one than its children.
   Nodes are never freed: a removed device's node stays with
-  DeviceStateRemoved (its driver may still hold it: drivers have no
-  stop path yet, migration phase 3), and a device that comes back gets
-  a new node.
+  DeviceStateRemoved (a driver without a stop path may still hold it;
+  migration phase 3 gives drivers one, Io.DeviceStopping), and a
+  device that comes back gets a new node.
 
   The tree's lock (a mutex, passive level only) covers the structure
   and every node's fields that queries read; it is held briefly, never
@@ -79,6 +79,14 @@ const
     driver (usb_driver), which binds interfaces' nodes only, whatever
     its rules name. }
   DriverFlagUsbDevice = $4;
+  { A bus driver whose stop takes its children away itself (xHCI: the
+    USB devices below it are removed as on unplug, and found again when
+    it starts): the device manager does not stop them first. }
+  DriverFlagRemovesChildren = $8;
+  { StartDevice after StopDevice (a restart) finds the driver's state
+    still in DriverContext and starts the device from it; without the
+    flag a restart removes the driver's state first. }
+  DriverFlagRestartsInPlace = $10;
 
 type
   PDeviceNode = ^TDeviceNode;
@@ -118,6 +126,27 @@ type
   TProbeDeviceRoutine = function(Node: PDeviceNode): LongInt;
   TNodeRoutine = procedure(Node: PDeviceNode);
 
+  { Why a driver is asked to stop (Io.DeviceStopping). The class
+    frameworks hold the node's class devices across a restart or a
+    rebind (requests wait) and fail them for an unbind. }
+  TDeviceStopReason = (
+    DeviceStopUnbind,
+    DeviceStopRebind,
+    DeviceStopRestart,
+    { The parent's driver stops (its children with it), or a supplier's. }
+    DeviceStopForSupplier,
+    DeviceStopShutdown);
+  { Quiesces Node's device: no new requests reach the hardware, those
+    in flight are finished or cancelled, interrupts are off and
+    disconnected, timers and deferred calls cancelled, DMA stopped. What
+    the driver allocated stays (RemoveDevice frees it), and so do the
+    node's resources. False: the device could not be quiesced (the
+    node is failed and keeps what it holds). }
+  TStopDeviceRoutine = function(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+  { System sleep's phases (Io.DeviceSleep): False refuses the sleep
+    (prepare) or fails it (suspend, late); the noirq phase cannot fail. }
+  TSleepRoutine = function(Node: PDeviceNode): Boolean;
+
   { PCI Express error recovery (migration phase 9a, Io.PciErrorRecovery;
     Linux's pci_error_handlers): the state of the device's link... }
   TPciChannelState = (
@@ -151,10 +180,31 @@ type
     Service: TDeviceService;
     StartDevice: TStartDeviceRoutine;
     ProbeDevice: TProbeDeviceRoutine;
-    { Migration phase 3: no driver has them yet. }
-    StopDevice: TNodeRoutine;
+    { Migration phase 3 (Io.DeviceStopping): quiesce, then free what the
+      driver took for the node (after RemoveDevice the resource ledger
+      finds nothing of the node's). A driver without StopDevice cannot
+      be unbound, rebound or restarted; StopRefusal says why (nil: the
+      generic answer). }
+    StopDevice: TStopDeviceRoutine;
     RemoveDevice: TNodeRoutine;
     SurpriseRemoved: TNodeRoutine;
+    StopRefusal: PChar;
+    { System sleep (Io.DeviceSleep), each optional, in Linux's phases:
+      prepare (may refuse; stop making children) and complete; suspend
+      (quiesce I/O, save state; interrupts still work) and resume;
+      late suspend (arm wake; no interrupts but wake from here) and
+      early resume; no-interrupt suspend (the final state, device
+      interrupts off) and no-interrupt resume. A driver without its own
+      Suspend still gets the power handlers it registered while
+      starting, in the suspend phase and in its node's place. }
+    PrepareSleep: TSleepRoutine;
+    CompleteSleep: TNodeRoutine;
+    Suspend: TSleepRoutine;
+    Resume: TNodeRoutine;
+    SuspendLate: TSleepRoutine;
+    ResumeEarly: TNodeRoutine;
+    SuspendNoInterrupts: TSleepRoutine;
+    ResumeNoInterrupts: TNodeRoutine;
     { DriverFlag*. }
     Flags: LongWord;
     { The bus's own routine for the driver (USB: its TUsbClassProbe,
@@ -248,6 +298,17 @@ type
     HeldStatus: LongWord;
     { What a driver said when declining or failing (SetNodeReason). }
     PendingReason: array[0..DeviceStatusTextLength - 1] of Char;
+    { When its driver last began to start it, counting up across the
+      boot: system sleep resumes in this order and suspends in the
+      reverse (Linux's dpm_list), the links permitting. }
+    StartSequence: QWord;
+    { Io.DeviceStopping: why its driver is stopping or stopped, and how
+      often it was stopped this boot. }
+    StopReason: TDeviceStopReason;
+    StopCount: LongWord;
+    { The driver an administrator chose (devices bind NODE DRIVER), nil
+      for the best match. }
+    ChosenDriver: PDriverDescription;
   end;
 
 procedure InitializeDeviceNodes;
@@ -625,6 +686,9 @@ begin
     DeviceStateNoDriver: Result := 'no driver';
     DeviceStateRemoving: Result := 'removing';
     DeviceStateRemoved: Result := 'removed';
+    DeviceStateStopping: Result := 'stopping';
+    DeviceStateStopped: Result := 'stopped';
+    DeviceStateUnbound: Result := 'unbound';
   else
     Result := 'unknown';
   end;
@@ -646,6 +710,10 @@ begin
     DeviceStatusNoDriverMatch: Result := 'DEVICE-NO-DRIVER/NO-MATCH';
     DeviceStatusNoDriverDeclined: Result := 'DEVICE-NO-DRIVER/ALL-DECLINED';
     DeviceStatusRemoved: Result := 'DEVICE-REMOVED/GONE';
+    DeviceStatusStopTimedOut: Result := 'DEVICE-FAILED/STOP-TIMED-OUT';
+    DeviceStatusStopFailed: Result := 'DEVICE-FAILED/STOP-FAILED';
+    DeviceStatusStoppedForRestart: Result := 'DEVICE-STOPPED/RESTARTING';
+    DeviceStatusUnboundByAdministrator: Result := 'DEVICE-UNBOUND/BY-ADMINISTRATOR';
   else
     Result := 'DEVICE-UNKNOWN';
   end;

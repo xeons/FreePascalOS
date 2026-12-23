@@ -126,6 +126,7 @@ uses
   Drivers.Rp1,
   Io.DeviceNodes,
   Io.DeviceManager,
+  Io.DeviceStopping,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
   Io.HardwareErrorsDevice,
@@ -216,6 +217,7 @@ begin
   { The device manager and its drivers before the buses make nodes;
     /dev/devices with them. }
   InitializeDeviceManager;
+  InitializeDeviceStopping;
   RegisterBuiltinDrivers;
   InitializeDevicesDevice;
   InitializeHardwareErrorsDevice;

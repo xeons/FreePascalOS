@@ -72,6 +72,10 @@ begin
     DeviceStateNoDriver: Result := StatusNoDriver;
     DeviceStateRemoving: Result := StatusRemoving;
     DeviceStateRemoved: Result := StatusGone;
+    { A driver's stop (devices unbind, rebind, restart). }
+    DeviceStateStopping: Result := StatusRemoving;
+    DeviceStateStopped: Result := StatusWaiting;
+    DeviceStateUnbound: Result := StatusNoDriver;
   else
     Result := StatusNotKnown;
   end;
@@ -89,6 +93,9 @@ begin
     DeviceStateNoDriver: Result := 'no driver';
     DeviceStateRemoving: Result := 'removing';
     DeviceStateRemoved: Result := 'removed';
+    DeviceStateStopping: Result := 'stopping';
+    DeviceStateStopped: Result := 'stopped';
+    DeviceStateUnbound: Result := 'unbound';
   else
     Result := Format('state %d', [State]);
   end;
@@ -110,6 +117,10 @@ begin
     DeviceStatusNoDriverMatch: Result := 'DEVICE-NO-DRIVER/NO-MATCH';
     DeviceStatusNoDriverDeclined: Result := 'DEVICE-NO-DRIVER/ALL-DECLINED';
     DeviceStatusRemoved: Result := 'DEVICE-REMOVED/GONE';
+    DeviceStatusStopTimedOut: Result := 'DEVICE-FAILED/STOP-TIMED-OUT';
+    DeviceStatusStopFailed: Result := 'DEVICE-FAILED/STOP-FAILED';
+    DeviceStatusStoppedForRestart: Result := 'DEVICE-STOPPED/RESTARTING';
+    DeviceStatusUnboundByAdministrator: Result := 'DEVICE-UNBOUND/BY-ADMINISTRATOR';
   else
     Result := Format('DEVICE-STATUS/%.4x', [Code]);
   end;

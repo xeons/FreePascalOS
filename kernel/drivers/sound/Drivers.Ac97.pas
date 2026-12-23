@@ -307,7 +307,7 @@ begin
       ReadPortLongWord(Controller^.BusMasterPorts + GlobalControl) or GlobalControlInterruptEnable);
 end;
 
-function StartController(Pci: PPciDevice): Boolean;
+function StartController(Node: PDeviceNode; Pci: PPciDevice): Boolean;
 var
   Controller: PAc97Controller;
   MixerBar: TPciBar;
@@ -361,6 +361,7 @@ begin
     WritePortLongWord(Controller^.BusMasterPorts + GlobalControl,
       ReadPortLongWord(Controller^.BusMasterPorts + GlobalControl) or GlobalControlInterruptEnable);
   RegisterPowerHandler('AC''97', PowerStageDevices, nil, @ResumeController, Controller);
+  Node^.DriverContext := Controller;
 
   DebugBeginMessage;
   DebugWriteTag('audio');
@@ -380,9 +381,43 @@ var
   Ac97Matches: array[0..1] of TDeviceMatch;
   Ac97Description: TDriverDescription;
 
+{ --- Stop and removal (docs/architecture/stop-and-start.md) ------------- }
+
+{ The output goes (its streams move to the default output; the next
+  driver's output takes its place, /dev/audioN again), the box stops,
+  the interrupt is disconnected. }
+function StopAc97Controller(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Controller: PAc97Controller;
+begin
+  Controller := PAc97Controller(Node^.DriverContext);
+  UnregisterAudioOutput(Controller^.Output);
+  Controller^.Output := nil;
+  Controller^.IsRunning := False;
+  ResetBox(Controller);
+  WritePortLongWord(Controller^.BusMasterPorts + GlobalControl,
+    ReadPortLongWord(Controller^.BusMasterPorts + GlobalControl) and not GlobalControlInterruptEnable);
+  if Controller^.UsesInterrupts then
+    DisconnectPciLineInterrupt(Controller^.Pci, @HandleAc97Interrupt, Controller);
+  Controller^.UsesInterrupts := False;
+  CancelTimer(Controller^.PollTimer);
+  CancelDeferredCall(Controller^.PeriodCall);
+  Result := True;
+end;
+
+procedure RemoveAc97Controller(Node: PDeviceNode);
+var
+  Controller: PAc97Controller;
+begin
+  Controller := PAc97Controller(Node^.DriverContext);
+  FreeDmaBuffer(Controller^.DescriptorMemory);
+  FreeKernelMemory(Controller);
+  Node^.DriverContext := nil;
+end;
+
 function StartAc97Controller(Node: PDeviceNode): TDeviceStartStatus;
 begin
-  if StartController(PciOfNode(Node)) then
+  if StartController(Node, PciOfNode(Node)) then
     Result := DeviceStartOk
   else
     Result := DeviceStartFailed;
@@ -394,6 +429,8 @@ begin
     (LongWord(PciSubclassAudioController) shl 8), $FFFF00, nil);
   Ac97Matches[1] := EndOfMatches;
   RegisterPciDriver(Ac97Description, 'ac97', @Ac97Matches[0], DeviceServiceIoSystem, @StartAc97Controller);
+  Ac97Description.StopDevice := @StopAc97Controller;
+  Ac97Description.RemoveDevice := @RemoveAc97Controller;
 end;
 
 end.

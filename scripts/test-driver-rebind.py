@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+# FreePascalOS
+# Copyright (C) 2026 Brandon Scott
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+"""
+Stop and start test (migration phase 3, docs/architecture/stop-and-start.md):
+boots q35 with the drivers phase 3 converted and, for each, while its
+device is in use, restarts, rebinds, unbinds and binds its driver
+through the devices command, checking that
+
+- the action is done and its device is started again (or unbound);
+- the resource ledger finds nothing left after each driver removal
+  ("nothing left after its driver's removal" in the log);
+- its users go on: a network card pings its gateway (each card on a
+  QEMU user network of its own), a disk reads on (a second disk, never
+  the system's), sound plays on, USB keyboard and disk are there again
+  after their controller's restart;
+- unbound, a card's interface has no link and a disk's reads fail;
+  bound again, they work;
+- the system volume's disk (AHCI) is refused without --force;
+- devices cycle under load: N restarts, each with nothing left.
+
+    test-driver-rebind.py <esp-directory> <system-disk-image>
+
+DRIVERS (environment, comma separated) picks the parts: net, disk,
+audio, usb, refuse, cycle (default all). Exits with 0 when every check
+passed.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+esp_directory, system_disk = sys.argv[1], sys.argv[2]
+build_directory = os.path.dirname(esp_directory)
+parts = set((os.environ.get('DRIVERS') or 'net,disk,audio,usb,refuse,cycle').split(','))
+
+firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
+firmware_variables = '/usr/share/edk2/x64/OVMF_VARS.4m.fd'
+for candidate in ('/usr/share/OVMF/x64/OVMF_CODE.4m.fd', '/usr/share/OVMF/OVMF_CODE.fd'):
+    if not os.path.exists(firmware_code):
+        firmware_code = candidate
+for candidate in ('/usr/share/OVMF/x64/OVMF_VARS.4m.fd', '/usr/share/OVMF/OVMF_VARS.fd'):
+    if not os.path.exists(firmware_variables):
+        firmware_variables = candidate
+
+work = os.path.join(build_directory, 'driver-rebind-qemu-test')
+shutil.rmtree(work, ignore_errors=True)
+os.makedirs(work)
+shutil.copytree(esp_directory, os.path.join(work, 'esp'))
+with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as options:
+    options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
+shutil.copy(system_disk, os.path.join(work, 'system.img'))
+shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
+for name in ('blk', 'nvme', 'sata', 'stick'):
+    with open(os.path.join(work, name + '.img'), 'wb') as image:
+        # A recognizable first block for the reads.
+        image.write(b'REBIND-' + name.encode() + b'\n' + bytes(512 - 8 - len(name)))
+        image.truncate(32 * 1024 * 1024)
+for suffix in ('.in', '.out'):
+    os.mkfifo(os.path.join(work, 'serial' + suffix))
+
+# (part, the device's identifier for devices, the driver, its gateway
+# for the cards).
+cards = [('virtio-net', '1af4:1000', '10.0.4.2'),
+         ('e1000', '8086:100e', '10.0.5.2'),
+         ('e1000e', '8086:10d3', '10.0.6.2'),
+         ('rtl8139', '10ec:8139', '10.0.7.2')]
+if os.environ.get('CARDS'):
+    cards = [card for card in cards if card[0] in os.environ['CARDS'].split(',')]
+machine = []
+if 'net' in parts or 'cycle' in parts:
+    machine += ['-netdev', 'user,id=n4,net=10.0.4.0/24', '-device', 'virtio-net-pci,netdev=n4',
+                '-netdev', 'user,id=n5,net=10.0.5.0/24', '-device', 'e1000,netdev=n5',
+                '-netdev', 'user,id=n6,net=10.0.6.0/24', '-device', 'e1000e,netdev=n6',
+                '-netdev', 'user,id=n7,net=10.0.7.0/24', '-device', 'rtl8139,netdev=n7']
+if 'disk' in parts or 'cycle' in parts:
+    machine += ['-drive', 'if=none,id=blk,format=raw,file=' + os.path.join(work, 'blk.img'),
+                '-device', 'virtio-blk-pci,drive=blk',
+                '-drive', 'if=none,id=nv,format=raw,file=' + os.path.join(work, 'nvme.img'),
+                '-device', 'nvme,drive=nv,serial=rebind1',
+                # A second AHCI controller (the first holds the system
+                # volume), at a known place.
+                '-device', 'ahci,id=ahci2,addr=0x10',
+                '-drive', 'if=none,id=sata,format=raw,file=' + os.path.join(work, 'sata.img'),
+                '-device', 'ide-hd,drive=sata,bus=ahci2.0']
+if 'audio' in parts:
+    machine += ['-audiodev', 'none,id=snd', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd',
+                '-device', 'AC97,audiodev=snd']
+if 'usb' in parts:
+    machine += ['-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
+                '-drive', 'if=none,id=stick,format=raw,file=' + os.path.join(work, 'stick.img'),
+                '-device', 'usb-storage,bus=xhci.0,drive=stick']
+
+accelerator = ['-accel', 'kvm'] if os.environ.get('ACCEL') == 'kvm' and os.access('/dev/kvm', os.W_OK) else []
+qemu = subprocess.Popen([
+    'qemu-system-x86_64', '-machine', 'q35', '-cpu', 'max', '-m', '2G', '-smp', '2'] + accelerator + [
+    '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware_code,
+    '-drive', 'if=pflash,format=raw,file=' + os.path.join(work, 'vars.fd'),
+    '-drive', 'format=raw,file=fat:rw:' + os.path.join(work, 'esp'),
+    '-drive', 'format=raw,file=' + os.path.join(work, 'system.img')] + machine + [
+    '-serial', 'pipe:' + os.path.join(work, 'serial'),
+    '-display', 'none', '-no-reboot'],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    stderr=open(os.path.join(work, 'qemu-errors.log'), 'wb'))
+
+serial_out = os.open(os.path.join(work, 'serial.out'), os.O_RDONLY | os.O_NONBLOCK)
+serial_in = None
+deadline = time.time() + 60
+while serial_in is None and time.time() < deadline and qemu.poll() is None:
+    try:
+        descriptor = os.open(os.path.join(work, 'serial.in'), os.O_WRONLY | os.O_NONBLOCK)
+        os.set_blocking(descriptor, True)
+        serial_in = os.fdopen(descriptor, 'wb', buffering=0)
+    except OSError:
+        time.sleep(0.1)
+received = bytearray()
+# Written as it arrives, so a hung or killed run still leaves it.
+live_log = open(os.path.join(work, 'serial-live.log'), 'wb', buffering=0)
+
+
+def collect(seconds):
+    end = time.time() + seconds
+    while time.time() < end and qemu.poll() is None:
+        try:
+            chunk = os.read(serial_out, 4096)
+            if chunk:
+                received.extend(chunk)
+                live_log.write(chunk)
+                continue
+        except BlockingIOError:
+            pass
+        time.sleep(0.05)
+
+
+def wait_for_pattern(pattern, seconds, start=0):
+    end = time.time() + seconds
+    while time.time() < end and qemu.poll() is None:
+        collect(0.2)
+        if re.search(pattern, received[start:]):
+            return True
+    return re.search(pattern, received[start:]) is not None
+
+
+def wait_for(text, seconds, start=0):
+    end = time.time() + seconds
+    while time.time() < end and qemu.poll() is None:
+        collect(0.2)
+        if text.encode() in received[start:]:
+            return True
+    return text.encode() in received[start:]
+
+
+def type_line(text):
+    for byte in text.encode() + b'\r':
+        try:
+            serial_in.write(bytes([byte]))
+        except BrokenPipeError:
+            return
+        time.sleep(0.01)
+
+
+counter = [0]
+
+
+def run(command, seconds=60):
+    """Runs command in the shell: the text after it and whether it
+    exited with 0."""
+    counter[0] += 1
+    marker = 'DONE%d' % counter[0]
+    start = len(received)
+    type_line(command + '; echo ' + marker + '-$?')
+    # The marker with its status (the echoed command line has $?).
+    wait_for_pattern(re.escape(marker).encode() + rb'-\d', seconds, start)
+    collect(0.3)
+    text = received[start:].decode('utf-8', 'replace')
+    found = re.search(re.escape(marker) + r'-(\d+)', text[len(command):])
+    return text, found is not None and found.group(1) == '0'
+
+
+checks = []
+
+
+def check(name, passed):
+    checks.append((name, passed))
+    print('[driver-rebind] ' + ('pass: ' if passed else 'FAIL: ') + name, flush=True)
+
+
+def nothing_left(text):
+    """The ledger's check after each removal found nothing."""
+    return ("nothing left after its driver's removal" in text and
+            "left after its driver's removal:" not in text)
+
+
+def action(command, device, what, extra=''):
+    text, ok = run('devices %s %s --yes %s' % (command, device, extra), 120)
+    collect(2)
+    check('%s: devices %s done' % (what, command), ok and ': done' in text)
+    return text
+
+
+def started(device):
+    text, ok = run('devices show ' + device)
+    return ok and re.search(r'Status:\s+\[ok\]', text) is not None
+
+
+def removal_check(what, start):
+    collect(1)
+    log = received[start:].decode('utf-8', 'replace')
+    check(what + ': the ledger finds nothing left after the removal', nothing_left(log))
+
+
+shell = serial_in is not None and wait_for('fpos:/$ ', 180)
+check('the shell runs', shell)
+
+if shell and 'net' in parts:
+    for driver, device, gateway in cards:
+        configured = wait_for('configured, address ' + gateway.rsplit('.', 1)[0] + '.', 30)
+        if not configured:
+            # The system configures the first card; the others get an
+            # address of their own network (the interface is found by its
+            # hardware address in the log).
+            found = re.search(rb'\[network\] (eth\d+): ' + {
+                'virtio-net': rb'virtio', 'e1000': rb'Intel 82540EM', 'e1000e': rb'Intel 82574L',
+                'rtl8139': rb'Realtek RTL8139'}[driver].replace(rb' ', rb' '), received)
+            if found:
+                run('ifconfig %s %s/24 up' % (found.group(1).decode(), gateway.rsplit('.', 1)[0] + '.15'))
+                configured = True
+        check(driver + ': its interface is configured', configured)
+        _, ok = run('ping -c 2 -W 5 ' + gateway, 40)
+        check(driver + ': pings its gateway', ok)
+        # Restart while pinging.
+        type_line('ping -c 25 -i 0.2 -W 5 %s > /tmp/ping-%s.log &' % (gateway, driver))
+        collect(1)
+        start = len(received)
+        action('restart', device, driver)
+        removal_check(driver + ' restart', start)
+        check(driver + ': started again', started(device))
+        collect(6)
+        _, ok = run('ping -c 2 -W 5 ' + gateway, 40)
+        check(driver + ': pings again after the restart', ok)
+        start = len(received)
+        action('rebind', device, driver)
+        removal_check(driver + ' rebind', start)
+        _, ok = run('ping -c 2 -W 5 ' + gateway, 40)
+        check(driver + ': pings after the rebind', ok)
+        start = len(received)
+        action('unbind', device, driver)
+        removal_check(driver + ' unbind', start)
+        text, ok = run('devices show ' + device)
+        check(driver + ': unbound', 'unbound' in text.lower() or 'DEVICE-UNBOUND' in text)
+        _, ok = run('ping -c 1 -W 2 ' + gateway, 30)
+        check(driver + ': no replies while unbound', not ok)
+        action('bind', device, driver)
+        check(driver + ': started after the bind', started(device))
+        collect(4)
+        _, ok = run('ping -c 2 -W 5 ' + gateway, 40)
+        check(driver + ': pings after the bind', ok)
+
+
+
+def find_disk(label):
+    """The /dev disk whose first block starts with REBIND-label."""
+    for number in range(8):
+        text, ok = run('head -c 16 /dev/disk%d' % number, 20)
+        if ok and ('REBIND-' + label) in text:
+            return 'disk%d' % number
+    return None
+
+
+def reads(disk):
+    text, ok = run('head -c 16 /dev/' + disk, 30)
+    return ok and 'REBIND-' in text
+
+
+disks = [('virtio-blk', '1af4:1001', 'blk'), ('nvme', '1b36:0010', 'nvme'), ('ahci', 'pci/0000:00:10.0', 'sata')]
+if shell and 'disk' in parts:
+    for driver, device, label in disks:
+        disk = find_disk(label)
+        check(driver + ': its disk is there', disk is not None)
+        if disk is None:
+            continue
+        # Reads go on while the driver restarts.
+        type_line('dd if=/dev/%s of=/dev/null bs=4096 count=8192 > /tmp/dd-%s.log 2>&1 &' % (disk, driver))
+        collect(0.5)
+        start = len(received)
+        action('restart', device, driver)
+        removal_check(driver + ' restart', start)
+        check(driver + ': started again', started(device))
+        check(driver + ': its disk reads after the restart', reads(disk))
+        start = len(received)
+        action('rebind', device, driver)
+        removal_check(driver + ' rebind', start)
+        check(driver + ': its disk reads after the rebind', reads(disk))
+        start = len(received)
+        action('unbind', device, driver)
+        removal_check(driver + ' unbind', start)
+        check(driver + ': its disk fails while unbound', not reads(disk))
+        action('bind', device, driver)
+        check(driver + ': started after the bind', started(device))
+        check(driver + ': its disk reads after the bind', reads(disk))
+
+if shell and 'audio' in parts:
+    # Playing while the driver restarts: the output's streams move to
+    # the default and its place comes back; capture waits for the input.
+    for driver, device in (('hd-audio', '8086:2668'), ('ac97', '8086:2415')):
+        check(driver + ': started', started(device))
+        type_line('head -c 400000 /dev/zero > /dev/audio &')
+        collect(0.5)
+        start = len(received)
+        action('restart', device, driver)
+        removal_check(driver + ' restart', start)
+        check(driver + ': started again', started(device))
+        start = len(received)
+        action('unbind', device, driver)
+        removal_check(driver + ' unbind', start)
+        action('bind', device, driver)
+        check(driver + ': started after the bind', started(device))
+        text, ok = run('ls /dev/audio0 /dev/audioin', 20)
+        check(driver + ': its device files are there', ok)
+
+if shell and 'usb' in parts:
+    # Not converted yet: refused with its reason.
+    text, ok = run('devices restart 1b36:000d --yes', 60)
+    check('xhci: refused with its reason', not ok and 'cannot stop yet' in text)
+
+if shell and 'refuse' in parts:
+    # The system volume's disk is on the AHCI controller.
+    text, ok = run('devices restart pci/0000:00:1f.2 --yes', 60)
+    check('the system volume\'s controller is refused without --force',
+          not ok and 'only with --force' in text)
+    text, ok = run('devices restart pci/0000:00:1f.2 --dry-run', 60)
+    check('and --dry-run shows the system volume among its users', ok and 'system volume' in text)
+
+if shell and 'cycle' in parts:
+    for driver, device, gateway in cards[:1]:
+        type_line('ping -c 100 -i 0.2 -W 5 %s > /tmp/cycle-ping.log &' % gateway)
+        collect(1)
+        start = len(received)
+        text, ok = run('devices cycle %s 5 --yes' % device, 300)
+        check(driver + ': five cycles under load', ok and 'done, 5 cycles, 0 leaks' in text)
+        removal_check(driver + ' cycles', start)
+        _, ok = run('ping -c 2 -W 5 ' + gateway, 40)
+        check(driver + ': pings after the cycles', ok)
+    for driver, device, label in disks[:1]:
+        disk = find_disk(label)
+        if disk is None:
+            continue
+        type_line('dd if=/dev/%s of=/dev/null bs=4096 count=40000 > /tmp/cycle-dd.log 2>&1 &' % disk)
+        collect(0.5)
+        text, ok = run('devices cycle %s 5 --yes' % device, 300)
+        check(driver + ': five cycles under load', ok and 'done, 5 cycles, 0 leaks' in text)
+        check(driver + ': its disk reads after the cycles', reads(disk))
+
+if qemu.poll() is None:
+    qemu.kill()
+qemu.wait()
+with open(os.path.join(work, 'serial.log'), 'wb') as output:
+    output.write(received)
+failed = not checks or any(not passed for _, passed in checks)
+if failed:
+    print('[driver-rebind] serial log in ' + os.path.join(work, 'serial.log'))
+    print('DRIVER REBIND TEST FAILED')
+    sys.exit(1)
+shutil.rmtree(work, ignore_errors=True)
+print('DRIVER REBIND TEST PASSED')

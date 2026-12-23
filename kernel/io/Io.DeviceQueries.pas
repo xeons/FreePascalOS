@@ -366,6 +366,8 @@ begin
       Summary^.Flags := Summary^.Flags or DeviceDriverDisabled;
     if Driver^.Checked then
       Summary^.Flags := Summary^.Flags or DeviceDriverChecked;
+    if Assigned(Driver^.StopDevice) and Assigned(Driver^.RemoveDevice) then
+      Summary^.Flags := Summary^.Flags or DeviceDriverCanStop;
     Summary^.BoundCount := LongWord(Driver^.BoundCount);
     Summary^.MatchCount := LongWord(CountMatches(Driver^.Matches));
     Inc(List.Count);
@@ -390,6 +392,8 @@ begin
   Matches.Flags := DeviceDriverBuiltIn;
   if Driver^.Disabled then
     Matches.Flags := Matches.Flags or DeviceDriverDisabled;
+  if Assigned(Driver^.StopDevice) and Assigned(Driver^.RemoveDevice) then
+    Matches.Flags := Matches.Flags or DeviceDriverCanStop;
   Index := 0;
   while (Driver^.Matches <> nil) and (Driver^.Matches[Index].Bus <> 0) and
         (Matches.Count < DeviceDriverMaximumMatches) do

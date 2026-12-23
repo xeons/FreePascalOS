@@ -251,11 +251,16 @@ type
     Recovering: Boolean;
     IsDead: Boolean;
     RecoveryNeeded: TEvent;
+    { A driver's stop: the recovery thread ends and says so. }
+    HasRecoveryThread: Boolean;
+    Stopping: Boolean;
+    RecoveryEnded: TEvent;
   end;
 
   PAhciController = ^TAhciController;
   TAhciController = record
     Registers: PByte;
+    RegistersBytes: QWord;
     Ports: array[0..MaximumPorts - 1] of PAhciPort;
     UsesInterrupts: Boolean;
   end;
