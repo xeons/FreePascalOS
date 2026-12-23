@@ -57,6 +57,7 @@ uses
   Usb4.Links,
   Usb4.Paths,
   Usb4.Tunnels,
+  Usb4.Teardown,
   Usb4.NhiRings;
 
 const
@@ -1016,6 +1017,73 @@ begin
   CheckNumber(FindRouter(Topology, 1), -1, 'router 1 forgotten');
 end;
 
+{ A stop of the host interface's driver (Usb4.Teardown): tunnels to the
+  deepest routers first, DisplayPort, USB3, PCIe at the same depth;
+  then the device routers, deepest first. Host (slot 0), a dock (route
+  1, slot 1), a display behind the dock (route 0301h, slot 2) and a
+  second device on the host's other port (route 3, slot 3). }
+var
+  TeardownTopology: TUsb4Topology;
+  TeardownTunnels: array[0..7] of TUsb4Tunnel;
+  TeardownUsed: array[0..7] of Boolean;
+
+procedure SetTeardownTunnel(Index: Integer; Kind: TUsb4TunnelKind; Target: Integer);
+begin
+  FillChar(TeardownTunnels[Index], SizeOf(TUsb4Tunnel), 0);
+  TeardownTunnels[Index].Kind := Kind;
+  TeardownTunnels[Index].SourceRouter := 0;
+  TeardownTunnels[Index].TargetRouter := Target;
+  TeardownUsed[Index] := True;
+end;
+
+procedure TestTeardownOrder;
+var
+  Order: array[0..15] of Integer;
+  Count: Integer;
+  Dock: Integer;
+  Display: Integer;
+  Second: Integer;
+  Position: Integer;
+begin
+  ClearTopology(TeardownTopology);
+  AddRouter(TeardownTopology, 0, -1);
+  Dock := AddRouter(TeardownTopology, 1, 0);
+  Display := AddRouter(TeardownTopology, $0301, Dock);
+  Second := AddRouter(TeardownTopology, 3, 0);
+  CheckNumber(Display, 2, 'teardown: the display router''s slot');
+  FillChar(TeardownUsed, SizeOf(TeardownUsed), 0);
+  SetTeardownTunnel(0, TunnelPcie, Dock);
+  SetTeardownTunnel(1, TunnelUsb3, Dock);
+  SetTeardownTunnel(2, TunnelDisplayPort, Dock);
+  SetTeardownTunnel(3, TunnelPcie, Display);
+  SetTeardownTunnel(5, TunnelDisplayPort, Display);
+  SetTeardownTunnel(6, TunnelUsb3, Second);
+  { Slot 4 free, slot 7 unused. }
+  Count := OrderTunnelTeardown(TeardownTopology, TeardownTunnels, TeardownUsed, Order);
+  CheckNumber(Count, 6, 'teardown: every tunnel in use');
+  CheckNumber(Order[0], 5, 'teardown: the deepest router''s DisplayPort first');
+  CheckNumber(Order[1], 3, 'teardown: then its PCIe');
+  CheckNumber(Order[2], 2, 'teardown: at depth 1, DisplayPort first');
+  CheckNumber(Order[3], 1, 'teardown: then the dock''s USB3');
+  CheckNumber(Order[4], 6, 'teardown: then the second device''s USB3 (slot order)');
+  CheckNumber(Order[5], 0, 'teardown: the dock''s PCIe last');
+  for Position := 0 to Count - 1 do
+    Check(TeardownUsed[Order[Position]], 'teardown: only tunnels in use');
+
+  Count := OrderRouterRemoval(TeardownTopology, Order);
+  CheckNumber(Count, 3, 'teardown: three device routers');
+  CheckNumber(Order[0], Display, 'teardown: the router below the dock first');
+  Check(((Order[1] = Dock) and (Order[2] = Second)) or ((Order[1] = Second) and (Order[2] = Dock)),
+    'teardown: then the routers on the host''s ports');
+  for Position := 0 to Count - 1 do
+    Check(Order[Position] <> 0, 'teardown: the host router is never removed');
+
+  { Nothing in use: nothing to do. }
+  FillChar(TeardownUsed, SizeOf(TeardownUsed), 0);
+  CheckNumber(OrderTunnelTeardown(TeardownTopology, TeardownTunnels, TeardownUsed, Order), 0,
+    'teardown: no tunnels, nothing to end');
+end;
+
 begin
   TestChecksums;
   TestControlPackets;
@@ -1026,6 +1094,7 @@ begin
   TestRouterSetup;
   TestPaths;
   TestTunnels;
+  TestTeardownOrder;
   if Failures > 0 then
   begin
     WriteLn('USB4 TEST: ', Failures, ' failure(s)');

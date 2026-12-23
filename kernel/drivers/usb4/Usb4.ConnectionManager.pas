@@ -43,6 +43,12 @@
      policy and approvals, and a resume (after which everything starts
      over at 3).
 
+  6. Its host interface's driver stopping (Device Manager, a restart)
+     ends the thread after the domain is taken down (Usb4.Teardown):
+     the tunnels, deepest first, then the device routers, deepest
+     first; started again, the node's domain starts over at 1 in the
+     same slot.
+
   Anything that fails is logged with the reason, the device is left as
   it is, and the thread goes on; boot never waits for any of it.
   The usb4=off kernel option keeps the host interfaces untouched.
@@ -83,6 +89,10 @@ uses
   Usb4.Report,
   Usb4.Domains,
   Usb4.TunnelManager,
+  Usb4.Teardown,
+  Kernel.Mutex,
+  Kernel.Threads,
+  Kernel.LedgerOwners,
   Io.PciHotplug,
   Drivers.Usb4HostInterface,
   Debug.Output;
@@ -91,6 +101,14 @@ const
   ThreadStackSize = 256 * 1024;
   ThreadPriority = 16;
   EventWaitMs = 250;
+  { A stop waits this long for the thread (a router being set up takes
+    a few seconds at most). }
+  EndMilliseconds = 10000;
+
+var
+  { Domain records are made and their threads started under it (the
+    start-up thread and a node's start after boot). }
+  DomainsLock: TMutex;
 
 { --- Logging ------------------------------------------------------------ }
 
@@ -595,12 +613,40 @@ begin
   end;
 end;
 
-procedure RunDomain(Context: Pointer);
+{ The domain taken down for a stop: the tunnels, then the device
+  routers, deepest first (Usb4.Teardown). }
+procedure TakeDomainDown(var Domain: TUsb4Domain);
 var
-  Domain: PUsb4Domain;
+  Order: array[0..Usb4MaximumRouters - 1] of Integer;
+  Count: Integer;
+  Index: Integer;
+begin
+  TearDownTunnelsForStop(Domain);
+  Count := OrderRouterRemoval(Domain.Topology, Order);
+  for Index := 0 to Count - 1 do
+  begin
+    SayRouter(Domain, Order[Index], 'removed (the host interface''s driver stops)');
+    Domain.Approved[Order[Index]] := False;
+    RemoveRouter(Domain.Topology, Order[Index]);
+  end;
+end;
+
+{ The host interface brought up, the firmware asked, the host router
+  set up; then events until the stop. }
+procedure RunDomainUntilStopped(Domain: PUsb4Domain);
+var
   Packet: TUsb4Packet;
 begin
-  Domain := PUsb4Domain(Context);
+  Domain^.Host := StartUsb4HostInterface(Domain^.Index);
+  if Domain^.Host = nil then
+  begin
+    Domain^.State := Usb4DomainFailed;
+    Domain^.StatusText := 'the host interface could not be brought up';
+    PublishDomain(Domain^);
+    Exit;
+  end;
+  InitializeControlChannel(Domain^.Channel, Domain^.Host);
+  Domain^.Access := ChannelAccess(@Domain^.Channel);
   NegotiateUsb4Control(Domain^.Handover);
   DebugBeginMessage;
   DebugWriteTag('usb4');
@@ -635,10 +681,13 @@ begin
   PublishDomain(Domain^);
   ScanDownstreamPorts(Domain^, 0);
   PublishDomain(Domain^);
-  repeat
+  while not Domain^.Stopping do
+  begin
     if WaitForChannelEvent(Domain^.Channel, EventWaitMs) then
-      while TakeChannelEvent(Domain^.Channel, Packet) do
+      while not Domain^.Stopping and TakeChannelEvent(Domain^.Channel, Packet) do
         HandlePacket(Domain^, Packet);
+    if Domain^.Stopping then
+      Break;
     if Domain^.Host^.Resumed then
     begin
       Domain^.Host^.Resumed := False;
@@ -646,47 +695,123 @@ begin
     end;
     ApplyApprovals(Domain^);
     PollTunnels(Domain^);
-  until False;
+  end;
+  TakeDomainDown(Domain^);
 end;
 
-procedure StartDomains(Context: Pointer);
+procedure RunDomain(Context: Pointer);
 var
-  Count: Integer;
-  Index: Integer;
   Domain: PUsb4Domain;
 begin
-  Count := FindUsb4HostInterfaces;
-  if Count = 0 then
-    Exit;
-  if Count > Usb4MaximumDomains then
-    Count := Usb4MaximumDomains;
-  SetUsb4DomainCount(Count);
-  for Index := 0 to Count - 1 do
+  Domain := PUsb4Domain(Context);
+  RunDomainUntilStopped(Domain);
+  if Domain^.Stopping then
+  begin
+    Domain^.State := Usb4DomainStopped;
+    Domain^.StatusText := 'its host interface''s driver stopped';
+    PublishDomain(Domain^);
+  end;
+  { The kernel's from here: the check after the removal must not find
+    the thread ending under the node. }
+  EnterLedgerOwner(LedgerOwnerKernel);
+  SignalEvent(Domain^.Ended);
+end;
+
+{ Slot's domain record (made once, kept: the report shows it) and its
+  thread. Under DomainsLock. }
+function StartDomainLocked(Slot: Integer): Boolean;
+var
+  Domain: PUsb4Domain;
+begin
+  if (Slot < 0) or (Slot >= Usb4MaximumDomains) then
+    Exit(False);
+  Domain := Usb4Domains[Slot];
+  if Domain = nil then
   begin
     Domain := PUsb4Domain(AllocateZeroedKernelMemory(SizeOf(TUsb4Domain)));
     if Domain = nil then
-      Exit;
-    Domain^.Index := Index;
-    Domain^.Host := Usb4HostInterfaceAt(Index);
-    Domain^.State := Usb4DomainStarting;
-    InitializeControlChannel(Domain^.Channel, Domain^.Host);
-    Domain^.Access := ChannelAccess(@Domain^.Channel);
-    Usb4Domains[Index] := Domain;
-    Usb4DomainCount := Index + 1;
-    PublishDomain(Domain^);
-    if CreateSystemThread(@RunDomain, Domain, ThreadPriority, 'Usb4Domain', False, ThreadStackSize) = nil then
-    begin
-      Domain^.State := Usb4DomainFailed;
-      Domain^.StatusText := 'no thread for the connection manager';
-      PublishDomain(Domain^);
-    end;
+      Exit(False);
+    Usb4Domains[Slot] := Domain;
+  end
+  else if not EventIsSignaled(Domain^.Ended) then
+    { Its thread still runs: started already (the start-up thread and a
+      start crossed), or a stop that timed out. }
+    Exit(not Domain^.Stopping)
+  else
+    FillMemory(Domain, SizeOf(TUsb4Domain), 0);
+  Domain^.Index := Slot;
+  Domain^.State := Usb4DomainStarting;
+  InitializeEvent(Domain^.Ended, EventKindNotification, False);
+  if Usb4DomainCount < Slot + 1 then
+  begin
+    SetUsb4DomainCount(Slot + 1);
+    Usb4DomainCount := Slot + 1;
   end;
+  PublishDomain(Domain^);
+  Result := CreateSystemThread(@RunDomain, Domain, ThreadPriority, 'Usb4Domain', False, ThreadStackSize) <> nil;
+  if not Result then
+  begin
+    Domain^.State := Usb4DomainFailed;
+    Domain^.StatusText := 'no thread for the connection manager';
+    Domain^.Stopping := True;
+    SignalEvent(Domain^.Ended);
+    PublishDomain(Domain^);
+  end;
+end;
+
+function StartDomainOfSlot(Slot: Integer): Boolean;
+begin
+  AcquireMutex(DomainsLock);
+  Result := StartDomainLocked(Slot);
+  ReleaseMutex(DomainsLock);
+end;
+
+function StopDomainOfSlot(Slot: Integer): Boolean;
+var
+  Domain: PUsb4Domain;
+begin
+  if (Slot < 0) or (Slot >= Usb4MaximumDomains) then
+    Exit(True);
+  AcquireMutex(DomainsLock);
+  Domain := Usb4Domains[Slot];
+  if Domain <> nil then
+    Domain^.Stopping := True;
+  ReleaseMutex(DomainsLock);
+  if Domain = nil then
+    Exit(True);
+  if Domain^.Host <> nil then
+    SignalEvent(Domain^.Host^.Activity);
+  Result := WaitForEventWithOptions(Domain^.Ended, EndMilliseconds, False) = WaitSignaled;
+end;
+
+function PcieTunnelsOfSlot(Slot: Integer): Integer;
+begin
+  if (Slot < 0) or (Slot >= Usb4MaximumDomains) or (Usb4Domains[Slot] = nil) then
+    Exit(0);
+  Result := PcieTunnelCount(Usb4Domains[Slot]^);
+end;
+
+{ Every node recorded at boot gets its domain; later ones start theirs
+  as they are started. }
+procedure StartDomains(Context: Pointer);
+var
+  Slot: Integer;
+begin
+  AcquireMutex(DomainsLock);
+  for Slot := 0 to Usb4HostSlotCount - 1 do
+    if (Slot < Usb4MaximumDomains) and (Usb4HostSlotNode(Slot) <> nil) then
+      StartDomainLocked(Slot);
+  Usb4DomainStarter := @StartDomainOfSlot;
+  ReleaseMutex(DomainsLock);
 end;
 
 procedure StartUsb4;
 begin
   InitializeUsb4Report;
   InitializeUsb4Domains;
+  InitializeMutex(DomainsLock);
+  Usb4DomainStopper := @StopDomainOfSlot;
+  Usb4PcieTunnelCount := @PcieTunnelsOfSlot;
   if Usb4IsTurnedOff then
   begin
     DebugBeginMessage;

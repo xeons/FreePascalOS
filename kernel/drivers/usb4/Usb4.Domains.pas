@@ -43,6 +43,7 @@ uses
   Usb4.ControlChannel,
   Usb4.FirmwareHandover,
   Usb4.Report,
+  Kernel.Events,
   Drivers.Usb4HostInterface;
 
 const
@@ -71,6 +72,10 @@ type
     PcieFunctionsFound: Integer;
     { The policy this domain last acted on. }
     PolicySeen: LongWord;
+    { Its host interface's driver stops: the thread takes the domain
+      down and signals Ended (docs/architecture/stop-and-start.md). }
+    Stopping: Boolean;
+    Ended: TEvent;
     DromImage: array[0..DromMaximumBytes - 1] of Byte;
     Report: TUsb4DomainReport;
   end;
@@ -97,6 +102,8 @@ procedure WakeUsb4Domains;
 { The domain's state into Usb4.Report. }
 procedure PublishDomain(var Domain: TUsb4Domain);
 function FindTunnelSlot(var Domain: TUsb4Domain): Integer;
+{ How many PCIe tunnels the domain has up. }
+function PcieTunnelCount(constref Domain: TUsb4Domain): Integer;
 
 { The log: "usb4: <text>" and with the router's route first. }
 procedure SayDomain(var Domain: TUsb4Domain; Text: PChar);
@@ -110,7 +117,6 @@ uses
   Usb4.Registers,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
-  Kernel.Events,
   Kernel.Options,
   Debug.Output;
 
@@ -437,6 +443,16 @@ begin
   DebugWrite(': ');
   DebugWriteLine(Usb4ResultName(Outcome));
   DebugEndMessage;
+end;
+
+function PcieTunnelCount(constref Domain: TUsb4Domain): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  for Index := 0 to Usb4MaximumTunnels - 1 do
+    if Domain.TunnelUsed[Index] and (Domain.Tunnels[Index].Kind = TunnelPcie) then
+      Inc(Result);
 end;
 
 end.

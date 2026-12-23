@@ -62,6 +62,15 @@
   host interfaces (1022:1668, 1022:1669 in Phoenix) need nothing more
   than D0.
 
+  Stopping (docs/architecture/stop-and-start.md; Linux's nhi_remove):
+  the connection manager's thread takes its domain down first
+  (Usb4.ConnectionManager: tunnels, then routers, deepest first), then
+  the rings are stopped with every interrupt masked, the message
+  interrupt disconnected, an Intel host's force power let go
+  (icl_nhi_shutdown); the removal gives the rings' and frames' DMA
+  buffers back, unmaps BAR 0 and frees the record. Started again (after
+  boot), the node's domain is started at once, in the same slot.
+
   Written from the USB4 specification and the behaviour of Linux's
   drivers/thunderbolt (nhi.c, nhi_regs.h, nhi_ops; GPL-2.0-only, read
   for behaviour only) and FreeBSD's nhi.c (BSD-2-Clause).
@@ -91,6 +100,9 @@ type
 
   TUsb4HostInterface = record
     Pci: PPciDevice;
+    { Its device node (a PDeviceNode) and its domain's slot. }
+    Node: Pointer;
+    Slot: Integer;
     Registers: PByte;
     RegistersBytes: QWord;
     Dma: TDmaAttributes;
@@ -123,18 +135,36 @@ type
   end;
   PUsb4HostInterface = ^TUsb4HostInterface;
 
-{ The driver of USB4 host interfaces (class 0c:03:40): starting one only
-  records it (usb4=off declines), the connection manager's thread brings
-  it up (FindUsb4HostInterfaces), so the boot does not wait for its
-  firmware. }
+type
+  { The connection manager's part in a start and a stop of a host
+    interface's node (Usb4.ConnectionManager sets them): start Slot's
+    domain (after boot), take it down and end its thread (False: it
+    did not end in time). }
+  TUsb4DomainRoutine = function(Slot: Integer): Boolean;
+
+  { How many PCIe tunnels Slot's domain has up. }
+  TUsb4TunnelCountRoutine = function(Slot: Integer): Integer;
+
+var
+  Usb4DomainStarter: TUsb4DomainRoutine;
+  Usb4DomainStopper: TUsb4DomainRoutine;
+  Usb4PcieTunnelCount: TUsb4TunnelCountRoutine;
+
+{ The driver of USB4 host interfaces (class 0c:03:40): starting one at
+  boot only records it in a slot (usb4=off declines), and the connection
+  manager's threads bring it up, so the boot does not wait for its
+  firmware; started after boot (a restart), its domain is started at
+  once. }
 procedure RegisterUsb4HostInterfaceDriver;
 { The usb4=off kernel option. }
 function Usb4IsTurnedOff: Boolean;
-{ Brings each recorded host interface up to running rings (one that
-  cannot be marks its device node failed); returns how many run. }
-function FindUsb4HostInterfaces: Integer;
-function Usb4HostInterfaceCount: Integer;
-function Usb4HostInterfaceAt(Index: Integer): PUsb4HostInterface;
+{ Slots 0 to Usb4HostSlotCount - 1, each a recorded node or none. }
+function Usb4HostSlotCount: Integer;
+function Usb4HostSlotNode(Slot: Integer): Pointer;
+{ Brings slot Slot's host interface up to running rings, as its node
+  (from its domain's thread); nil (its node failed, logged) if it
+  cannot be. }
+function StartUsb4HostInterface(Slot: Integer): PUsb4HostInterface;
 
 { Sends one control frame (Bytes with the CRC, at most 256) with
   protocol defined field Pdf; waits (up to 50 ms) for the controller to
@@ -167,6 +197,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.PciBus,
+  Kernel.LedgerOwners,
   Debug.Output;
 
 const
@@ -223,11 +254,12 @@ const
     $8A17, $8A0D, $9A1B, $9A1D, $9A1F, $9A21, $463E, $466D, $A73E, $A76D, $7EB2, $7EC2);
 
 var
-  Hosts: array[0..MaximumUsb4HostInterfaces - 1] of PUsb4HostInterface;
-  HostCount: Integer;
-  { The nodes the driver was given, brought up by FindUsb4HostInterfaces. }
+  { The nodes the driver was given, each in a slot of its own (a node
+    started again takes its slot back), and the host interface brought
+    up in each. }
   Recorded: array[0..MaximumUsb4HostInterfaces - 1] of PDeviceNode;
-  RecordedCount: Integer;
+  Hosts: array[0..MaximumUsb4HostInterfaces - 1] of PUsb4HostInterface;
+  SlotCount: Integer;
 
 function Usb4HostVendorName(Vendor: TUsb4HostVendor): PChar;
 begin
@@ -641,6 +673,18 @@ begin
   SignalEvent(Host^.Activity);
 end;
 
+{ What StartHost took, given back (a failed start, or the removal). }
+procedure FreeHost(Host: PUsb4HostInterface);
+begin
+  if Host^.RingMemory.Address <> nil then
+    FreeDmaBuffer(Host^.RingMemory);
+  if Host^.FrameMemory.Address <> nil then
+    FreeDmaBuffer(Host^.FrameMemory);
+  if Host^.Registers <> nil then
+    UnmapDeviceMemory(Host^.Registers, Host^.RegistersBytes);
+  FreeKernelMemory(Host);
+end;
+
 function StartHost(Pci: PPciDevice): PUsb4HostInterface;
 var
   Host: PUsb4HostInterface;
@@ -662,6 +706,7 @@ begin
   if not PciReadBar(Pci, 0, Bar) or Bar.IsIoPort or (Bar.SizeInBytes < $40000) then
   begin
     Say(Host, 'BAR 0 missing or too small; left alone');
+    FreeHost(Host);
     Exit;
   end;
   Host^.PowerOk := PowerUp(Host);
@@ -673,12 +718,14 @@ begin
   if Host^.Registers = nil then
   begin
     Say(Host, 'could not map its registers; left alone');
+    FreeHost(Host);
     Exit;
   end;
   Value := ReadRegister(Host, RegisterCapabilities);
   if Value = $FFFFFFFF then
   begin
     Say(Host, 'registers read as all ones (powered down?); left alone');
+    FreeHost(Host);
     Exit;
   end;
   Host^.HopCount := Value and $3FF;
@@ -689,6 +736,7 @@ begin
   if Host^.HopCount < 1 then
   begin
     Say(Host, 'reports no hops; left alone');
+    FreeHost(Host);
     Exit;
   end;
   { Version 2 host routers are reset to a known state first. }
@@ -705,6 +753,7 @@ begin
   if not AllocateRings(Host) then
   begin
     Say(Host, 'not enough memory for the rings; left alone');
+    FreeHost(Host);
     Exit;
   end;
   InitializeEvent(Host^.Activity, EventKindSynchronization, False);
@@ -723,24 +772,35 @@ begin
   Result := Host;
 end;
 
-function FindUsb4HostInterfaces: Integer;
+function StartUsb4HostInterface(Slot: Integer): PUsb4HostInterface;
 var
-  Index: Integer;
-  Host: PUsb4HostInterface;
+  Node: PDeviceNode;
+  PreviousOwner: TLedgerOwner;
 begin
-  HostCount := 0;
-  for Index := 0 to RecordedCount - 1 do
+  Result := nil;
+  if (Slot < 0) or (Slot >= SlotCount) or (Recorded[Slot] = nil) then
+    Exit;
+  Node := Recorded[Slot];
+  { What the host interface takes is its node's, whichever thread
+    brings it up. }
+  PreviousOwner := EnterLedgerOwner(TLedgerOwner(Node^.Id));
+  Result := StartHost(PciOfNode(Node));
+  LeaveLedgerOwner(PreviousOwner);
+  if Result = nil then
   begin
-    Host := StartHost(PciOfNode(Recorded[Index]));
-    if Host <> nil then
-    begin
-      Hosts[HostCount] := Host;
-      Inc(HostCount);
-    end
-    else
-      MarkDeviceNodeFailed(Recorded[Index], 'the host interface could not be brought up');
+    MarkDeviceNodeFailed(Node, 'the host interface could not be brought up');
+    Exit;
   end;
-  Result := HostCount;
+  Result^.Node := Node;
+  Result^.Slot := Slot;
+  Hosts[Slot] := Result;
+end;
+
+{ Intel's force power let go (Linux's icl_nhi_shutdown). }
+procedure ReleaseForcePower(Host: PUsb4HostInterface);
+begin
+  if Host^.Vendor = HostVendorIntelForcePower then
+    PciWrite32(Host^.Pci, VsCap22, PciRead32(Host^.Pci, VsCap22) and not VsCap22ForcePower);
 end;
 
 function Usb4IsTurnedOff: Boolean;
@@ -755,21 +815,103 @@ var
   Usb4Matches: array[0..1] of TDeviceMatch;
   Usb4Description: TDriverDescription;
 
+function SlotOfNode(Node: PDeviceNode): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to SlotCount - 1 do
+    if Recorded[Index] = Node then
+      Exit(Index);
+  Result := -1;
+end;
+
 function RecordHostInterface(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Slot: Integer;
 begin
   if Usb4IsTurnedOff then
   begin
     SetNodeReason(Node, 'left alone (usb4=off)');
     Exit(DeviceStartDeclined);
   end;
-  if RecordedCount >= MaximumUsb4HostInterfaces then
+  Slot := SlotOfNode(Node);
+  if Slot < 0 then
   begin
-    SetNodeReason(Node, 'more host interfaces than the connection manager takes');
+    if SlotCount >= MaximumUsb4HostInterfaces then
+    begin
+      SetNodeReason(Node, 'more host interfaces than the connection manager takes');
+      Exit(DeviceStartFailed);
+    end;
+    Slot := SlotCount;
+    Recorded[Slot] := Node;
+    Inc(SlotCount);
+  end;
+  Node^.DriverContext := Pointer(PtrUInt(Slot + 1));
+  { After boot the connection manager runs: its domain starts now. }
+  if Assigned(Usb4DomainStarter) and not Usb4DomainStarter(Slot) then
+  begin
+    SetNodeReason(Node, 'no thread for its domain''s connection manager');
     Exit(DeviceStartFailed);
   end;
-  Recorded[RecordedCount] := Node;
-  Inc(RecordedCount);
   Result := DeviceStartOk;
+end;
+
+function SlotOfStartedNode(Node: PDeviceNode): Integer;
+begin
+  Result := Integer(PtrUInt(Node^.DriverContext)) - 1;
+end;
+
+function StopHostInterface(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Slot: Integer;
+  Host: PUsb4HostInterface;
+begin
+  Slot := SlotOfStartedNode(Node);
+  if (Slot < 0) or (Slot >= SlotCount) then
+    Exit(True);
+  { The domain down (tunnels, routers) and its thread ended. }
+  if Assigned(Usb4DomainStopper) and not Usb4DomainStopper(Slot) then
+    Exit(False);
+  Host := Hosts[Slot];
+  if Host = nil then
+    Exit(True);
+  StopUsb4HostInterface(Host);
+  if (Host^.InterruptKind <> nil) and (Host^.InterruptKind[0] = 'M') then
+    DisconnectPciMessageInterrupt(Host^.Pci, @HandleInterrupt, Host);
+  CancelDeferredCall(Host^.WakeCall);
+  UnregisterPowerHandlersOf(LongWord(Node^.Id));
+  ReleaseForcePower(Host);
+  Result := True;
+end;
+
+procedure RemoveHostInterface(Node: PDeviceNode);
+var
+  Slot: Integer;
+begin
+  Slot := SlotOfStartedNode(Node);
+  Node^.DriverContext := nil;
+  if (Slot < 0) or (Slot >= SlotCount) or (Hosts[Slot] = nil) then
+    Exit;
+  FreeHost(Hosts[Slot]);
+  Hosts[Slot] := nil;
+end;
+
+{ A PCIe tunnel is up: the PCI functions behind it would lose their
+  link under drivers still running, since a PCI hot plug removal only
+  marks them gone (Io.PciHotplug) and the PCIe ports' driver
+  (pci-bridge) cannot stop to stop them first. Linux links the ports
+  the firmware names (_DSD usb4-host-interface, tb_acpi_add_links) to
+  the NHI for that. }
+function RefuseHostInterface(Node: PDeviceNode): PChar;
+var
+  Slot: Integer;
+begin
+  Result := nil;
+  Slot := SlotOfStartedNode(Node);
+  if (Slot < 0) or not Assigned(Usb4PcieTunnelCount) or (Usb4PcieTunnelCount(Slot) = 0) then
+    Exit;
+  Result := 'a PCIe tunnel is up: the PCI devices behind it cannot be stopped first (PCI hot plug removal ' +
+    'does not stop their drivers yet, and the PCIe ports'' driver cannot stop)';
 end;
 
 procedure RegisterUsb4HostInterfaceDriver;
@@ -779,20 +921,21 @@ begin
   Usb4Matches[1] := EndOfMatches;
   RegisterPciDriver(Usb4Description, 'usb4-nhi', @Usb4Matches[0], DeviceServiceIoSystem, @RecordHostInterface);
   { docs/architecture/stop-and-start.md }
-  Usb4Description.StopRefusal := 'its driver cannot stop yet: the connection manager''s tunnels (PCIe, USB 3, ' +
-    'DisplayPort) and the devices behind them would go with it, and its rings are not given back';
+  Usb4Description.StopDevice := @StopHostInterface;
+  Usb4Description.RemoveDevice := @RemoveHostInterface;
+  Usb4Description.NodeStopRefusal := @RefuseHostInterface;
 end;
 
-function Usb4HostInterfaceCount: Integer;
+function Usb4HostSlotCount: Integer;
 begin
-  Result := HostCount;
+  Result := SlotCount;
 end;
 
-function Usb4HostInterfaceAt(Index: Integer): PUsb4HostInterface;
+function Usb4HostSlotNode(Slot: Integer): Pointer;
 begin
-  if (Index < 0) or (Index >= HostCount) then
+  if (Slot < 0) or (Slot >= SlotCount) then
     Exit(nil);
-  Result := Hosts[Index];
+  Result := Recorded[Slot];
 end;
 
 end.
