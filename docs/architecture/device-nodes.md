@@ -83,8 +83,11 @@ Matching follows the design's "Matching and ranking": every driver
 whose table has an entry that applies is a candidate with that
 entry's rank (subsystem 5, vendor and device 4, compatible 3, class
 2, generic fallback 1; the user's choice 6, not settable yet), and
-the best that is not disabled is chosen: rank, then the probe score,
-then registration order. `StartDevice` answers:
+the best that is not disabled is chosen: rank, then the number of
+conditions the rule sets (more win at the same rank:
+`MatchConditionCount`, each identifier field named, a class under its
+mask one a byte, a driver index entry's property condition one more),
+then the probe score, then registration order. `StartDevice` answers:
 
 - **Ok**: the node is started; its driver's bound count goes up.
 - **Declined**: not a device this driver drives after all (a model it
@@ -458,7 +461,8 @@ compatible strings (`DeviceTreeCompatibleMatch`, rank 3); an entry's
 score is the position of the string in the node's list (the first
 best: `INT_MAX/2 - 4 * index`, `__of_device_is_compatible`), strings
 compare without case; within a table the best score wins, the first
-entry among equals; between drivers rank decides, then the score (a
+entry among equals; between drivers rank decides, then the conditions
+(a compatible rule has one), then the score (a
 driver matching a node's first string beats one matching its third),
 then the probe score and registration order.
 

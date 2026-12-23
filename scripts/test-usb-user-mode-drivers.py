@@ -39,7 +39,15 @@ plugged in and taken by the usbtest test driver:
     /etc/drivers/modes;
   - drivers latency: the user-mode paths (printed).
 
-The second boot (driver.mode=gamepad-vendor:kernel, a USB keyboard at
+The second boot (driver.test=usb,usb-virtual with QEMU's USB keyboard
+plugged in at boot): the HID driver takes the keyboard while the index
+is not there; once the driver service says it is complete, the device
+manager matches again, usbtest outranks the HID driver (vendor and
+product over a class), which cannot stop, so the keyboard is set up
+again and taken by usbtest, whose reads then complete with its keys;
+the virtual devices there at boot are driven by their packages.
+
+The third boot (driver.mode=gamepad-vendor:kernel, a USB keyboard at
 boot) has the kernel's HID driver take the keyboard: its interrupt to
 event latency in kernel mode (printed), and gamepad-vendor in kernel
 mode in the index.
@@ -363,6 +371,41 @@ def run_user_mode():
     return machine.report('user mode')
 
 
+def run_cold_plugged():
+    machine = Machine('cold', 'driver.test=usb,usb-virtual', ['-device', 'usb-kbd,bus=xhci.0,id=kbd'])
+    shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
+    machine.check('the shell runs', shell)
+    if not shell:
+        machine.stop()
+        return machine.report('cold plugged')
+    text = machine.text()
+    machine.check('at boot the HID driver takes the keyboard',
+                  re.search(r'\[usb\] Port 1-\d+: interface 0 class 03/01/01[^\r\n]*driver hid', text))
+    machine.check('once the index is complete usbtest outranks it and the keyboard is set up again',
+                  machine.wait_for('usbtest outranks its driver, which cannot stop: its USB device is set up again',
+                                   60))
+    machine.check('the keyboard is taken away and set up afresh',
+                  machine.wait_for('device taken away to be set up again', 30))
+    machine.check('usbtest takes it', machine.wait_for('usbtest runs in process', 60))
+    text, ok = machine.run('devices tree', 'TREE')
+    machine.check('its node is bound to usbtest', re.search(r'\[(usb/[^\]]+)\] #\d+  driver usbtest', text))
+    command = 'usbdrivertest read 3'
+    start = machine.start_command(command, 'READ1')
+    machine.collect(1)
+    done = machine.keys_until('READ1', start, command, 40)
+    machine.check('reads complete with the keyboard\'s reports', done and 'report 3:' in machine.text(start))
+    machine.check('the virtual QMK keyboard there at boot is driven by qmk-backlight',
+                  machine.wait_for('qmk-backlight runs in process', 30))
+    machine.check('the virtual pad by gamepad-vendor', machine.wait_for('gamepad-vendor runs in process', 30))
+    text, ok = machine.run('usbdrivertest light 40', 'LIGHT', 40)
+    machine.check('the keyboard light set to 40 % reads back', ok and 'keyboard backlight 40%' in text)
+    machine.check('nothing else was set up again',
+                  len(re.findall(r'its USB device is set up again', machine.text())) == 1)
+    print_latency(machine, 'cold plugged')
+    machine.stop()
+    return machine.report('cold plugged')
+
+
 def run_kernel_mode():
     machine = Machine('kernel', 'driver.mode=gamepad-vendor:kernel', ['-device', 'usb-kbd,bus=xhci.0,id=kbd'])
     shell = machine.serial_in is not None and machine.wait_for('fpos:/$ ', 150)
@@ -386,6 +429,7 @@ def run_kernel_mode():
 
 
 passed = run_user_mode()
+passed = run_cold_plugged() and passed
 passed = run_kernel_mode() and passed
 if not passed:
     print('USB USER-MODE DRIVER TEST FAILED')
