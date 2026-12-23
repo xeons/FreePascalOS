@@ -1161,6 +1161,14 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# HD Audio codecs as sub-nodes of their controller (docs/architecture/
+# device-nodes.md): three QEMU codecs, each a node with the generic codec
+# driver and its jacks as properties; the controller and one codec
+# restarted while playing, the controller unbound and bound.
+.PHONY: hdaudio-codecs-qemu-test
+hdaudio-codecs-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-hdaudio-codecs.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # Hardware error records in QEMU: AER errors injected at a device behind
 # a PCI Express root port, machine checks from the monitor (corrected,
 # action required in a program, fatal), the fatal record kept in the
