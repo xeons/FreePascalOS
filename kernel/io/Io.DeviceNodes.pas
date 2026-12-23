@@ -1,0 +1,591 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  Device nodes: every device the kernel knows, in one tree
+  (docs/architecture/driver-framework.md, "Device nodes").
+
+  A bus makes a node for each device it finds (Io.PciBus: one per PCI
+  function, under its bridge or root bus) with its location,
+  identifiers, properties and resources, and hands it to the device
+  manager (Io.DeviceManager), which chooses its driver and starts it.
+  The node records the bus's device (BusDevice: a PPciDevice), its
+  state with the reason for it, the driver bound and what the driver
+  keeps for it (DriverContext), its dependency links (suppliers) and a
+  short history of its states.
+
+  Identifiers are never reused in a boot: 1 is the root, then each node
+  as it is made, so a parent always has a lower one than its children.
+  Nodes are never freed: a removed device's node stays with
+  DeviceStateRemoved (its driver may still hold it: drivers have no
+  stop path yet, migration phase 3), and a device that comes back gets
+  a new node.
+
+  The tree's lock (a mutex, passive level only) covers the structure
+  and every node's fields that queries read; it is held briefly, never
+  across a driver's routine. Every change goes through a routine here
+  that raises the generation.
+
+  The driver descriptions are declared here too, since nodes and
+  drivers name each other; Io.DeviceManager registers and binds them.
+}
+unit Io.DeviceNodes;
+
+{$mode objfpc}
+{$pointermath on}
+
+interface
+
+uses
+  Abi.SystemCalls,
+  Io.DeviceMatching;
+
+const
+  MaximumDeviceNodes = 1024;
+  MaximumNodeProperties = 24;
+  MaximumNodeLinks = 8;
+  NodeCandidateTextLength = DeviceEventTextLength;
+
+  { TDriverDescription.Flags: a display driver that can take the
+    firmware's console over (Drivers.Displays's console step starts it
+    first, on the node that holds the firmware's framebuffer). }
+  DriverFlagFirmwareConsole = $1;
+  { Only takes the firmware's console over (Intel's display driver):
+    tried in the console step even when no BAR holds the framebuffer. }
+  DriverFlagConsoleOnly = $2;
+
+type
+  PDeviceNode = ^TDeviceNode;
+  PDriverDescription = ^TDriverDescription;
+
+  { The part of the kernel a driver needs running before it may start a
+    device; the device manager's nodes wait for it (Io.Startup says
+    when each runs). }
+  TDeviceService = (
+    { The buses are scanned (Io.Startup.InitializeBuses): bus drivers
+      (bridges, RP1). }
+    DeviceServiceBuses,
+    { The I/O system's frameworks are up (block devices, the 802.11
+      layer, the USB class drivers): almost every driver. }
+    DeviceServiceIoSystem,
+    { The display framework (Drivers.Displays): graphics drivers. }
+    DeviceServiceDisplays);
+
+  TDeviceStartStatus = (
+    DeviceStartOk,
+    { Not a device this driver drives after all (a model it doesn't
+      know, an option leaving it alone): the next candidate is tried. }
+    DeviceStartDeclined,
+    { The driver's start failed: the node is failed. }
+    DeviceStartFailed);
+
+  { Starts Node; the driver sets Node^.DriverContext as it likes and,
+    declining or failing, says why with SetNodeReason. }
+  TStartDeviceRoutine = function(Node: PDeviceNode): TDeviceStartStatus;
+  { Scores Node among candidates of equal rank (higher wins). }
+  TProbeDeviceRoutine = function(Node: PDeviceNode): LongInt;
+  TNodeRoutine = procedure(Node: PDeviceNode);
+
+  { A driver describes itself once (Io.DeviceManager.RegisterDeviceDriver);
+    the record must stay where it is. Only Name, Bus, Matches, Service
+    and StartDevice are required. }
+  TDriverDescription = record
+    Name: PChar;
+    Bus: LongWord;
+    { Ended by an entry with Bus 0. }
+    Matches: PDeviceMatch;
+    Service: TDeviceService;
+    StartDevice: TStartDeviceRoutine;
+    ProbeDevice: TProbeDeviceRoutine;
+    { Migration phase 3: no driver has them yet. }
+    StopDevice: TNodeRoutine;
+    RemoveDevice: TNodeRoutine;
+    SurpriseRemoved: TNodeRoutine;
+    { DriverFlag*. }
+    Flags: LongWord;
+    { The device manager's. }
+    Order: LongInt;
+    Disabled: Boolean;
+    BoundCount: LongInt;
+  end;
+
+  TDeviceLinkRecord = record
+    { nil for a firmware object that is no node (DeviceLinkUnresolved). }
+    Supplier: PDeviceNode;
+    { DeviceLink*. }
+    Kind: LongWord;
+    Flags: LongWord;
+    { The firmware's name for the supplier, when it gave one. }
+    FirmwarePath: array[0..DevicePropertyTextLength - 1] of Char;
+  end;
+
+  TDeviceNode = record
+    Id: QWord;
+    Parent: PDeviceNode;
+    FirstChild: PDeviceNode;
+    LastChild: PDeviceNode;
+    NextSibling: PDeviceNode;
+    { DeviceBus*, DeviceNodeFlag*. }
+    Bus: LongWord;
+    Flags: LongWord;
+    Location: array[0..DeviceLocationLength - 1] of Char;
+    Name: array[0..DeviceNameTextLength - 1] of Char;
+    { The bus's own record of the device (Io.PciBus: PPciDevice). }
+    BusDevice: Pointer;
+    Pci: TPciIdentity;
+    PciHeaderType: Byte;
+    IdentifierCount: LongInt;
+    Identifiers: array[0..DeviceMaximumIdentifiers - 1] of TMatchText;
+    PropertyCount: LongInt;
+    Properties: array[0..MaximumNodeProperties - 1] of TAbiDeviceProperty;
+    ResourceCount: LongInt;
+    Resources: array[0..DeviceMaximumResources - 1] of TAbiDeviceResource;
+    { This node's suppliers. }
+    LinkCount: LongInt;
+    Links: array[0..MaximumNodeLinks - 1] of TDeviceLinkRecord;
+    { DeviceState*, DeviceStatus*, and the reason in words. }
+    State: LongWord;
+    StatusCode: LongWord;
+    StatusText: array[0..DeviceStatusTextLength - 1] of Char;
+    CreatedTime: QWord;
+    StateTime: QWord;
+    HistoryCount: LongInt;
+    HistoryNext: LongInt;
+    History: array[0..DeviceMaximumHistory - 1] of TAbiDeviceHistoryEntry;
+    { The drivers whose rules matched, best first, and why each lost. }
+    CandidateCount: LongInt;
+    Candidates: array[0..DeviceMaximumCandidates - 1] of TMatchCandidate;
+    CandidateText: array[0..DeviceMaximumCandidates - 1] of array[0..NodeCandidateTextLength - 1] of Char;
+    { Bound driver, the rule that matched, the driver's state. }
+    Driver: PDriverDescription;
+    Match: PDeviceMatch;
+    DriverContext: Pointer;
+    { The ACPI device node of a PCI function (a PAmlNode), and its path. }
+    FirmwareCompanion: Pointer;
+    FirmwarePath: array[0..DevicePropertyTextLength - 1] of Char;
+    { Set by a bus: not to be started (DeviceStatus*), 0 if it may. }
+    HeldStatus: LongWord;
+    { What a driver said when declining or failing (SetNodeReason). }
+    PendingReason: array[0..DeviceStatusTextLength - 1] of Char;
+  end;
+
+procedure InitializeDeviceNodes;
+
+procedure LockDeviceTree;
+procedure UnlockDeviceTree;
+
+function DeviceTreeRoot: PDeviceNode;
+function DeviceTreeGeneration: QWord;
+{ Raises the generation (the tree's lock held). }
+procedure NoteDeviceTreeChange;
+
+{ A new node below Parent (nil: the root), zeroed but for its
+  identifier, parent, bus and state (Found). The caller fills it in and
+  publishes it with PublishDeviceNode. nil when the list is full. }
+function CreateDeviceNode(Parent: PDeviceNode; Bus: LongWord): PDeviceNode;
+{ Links Node into the tree, raises the generation and posts its
+  arrival. }
+procedure PublishDeviceNode(Node: PDeviceNode);
+
+function DeviceNodeCount: LongInt;
+{ In identifier order (index 0 the root); nil past the end. }
+function DeviceNodeAt(Index: LongInt): PDeviceNode;
+function FindDeviceNode(Id: QWord): PDeviceNode;
+{ The node made for BusDevice (the newest one), nil if none. }
+function FindDeviceNodeOfBusDevice(Bus: LongWord; BusDevice: Pointer): PDeviceNode;
+function NodeIsBelow(Node, Ancestor: PDeviceNode): Boolean;
+
+{ Records a new state, status and reason (nil: none) and posts the
+  event Kind (0: DeviceEventStateChanged). Takes the tree's lock. }
+procedure SetDeviceNodeState(Node: PDeviceNode; State, StatusCode: LongWord; Reason: PChar; EventKind: LongWord);
+
+{ For drivers declining or failing a start: the sentence that says why. }
+procedure SetNodeReason(Node: PDeviceNode; Reason: PChar);
+
+{ Properties (the node not yet published, or the tree's lock held). }
+procedure SetNodeIntegerProperty(Node: PDeviceNode; Name: PChar; Value: Int64);
+procedure SetNodeTextProperty(Node: PDeviceNode; Name: PChar; Text: PChar);
+procedure SetNodeReferenceProperty(Node: PDeviceNode; Name: PChar; Other: PDeviceNode);
+{ False if Node has no such property, or not of that kind. }
+function ReadNodeIntegerProperty(Node: PDeviceNode; Name: PChar; out Value: Int64): Boolean;
+function ReadNodeTextProperty(Node: PDeviceNode; Name: PChar; Text: PChar; Capacity: PtrUInt): Boolean;
+
+procedure AddNodeResource(Node: PDeviceNode; Kind, Index, Flags: LongWord; Start, Length: QWord);
+
+function DeviceStateName(State: LongWord): PChar;
+{ "DEVICE-WAITING/SUPPLIER-NO-DRIVER" }
+function DeviceStatusCodeText(StatusCode: LongWord): PChar;
+
+implementation
+
+uses
+  Runtime.Memory,
+  Runtime.Text,
+  Kernel.Mutex,
+  Kernel.Clock,
+  Memory.KernelHeap,
+  Io.DeviceEvents;
+
+var
+  TreeLock: TMutex;
+  Nodes: array[0..MaximumDeviceNodes - 1] of PDeviceNode;
+  NodeCount: LongInt;
+  NextId: QWord;
+  Generation: QWord;
+
+procedure LockDeviceTree;
+begin
+  AcquireMutex(TreeLock);
+end;
+
+procedure UnlockDeviceTree;
+begin
+  ReleaseMutex(TreeLock);
+end;
+
+function DeviceTreeRoot: PDeviceNode;
+begin
+  Result := Nodes[0];
+end;
+
+function DeviceTreeGeneration: QWord;
+begin
+  Result := Generation;
+end;
+
+procedure NoteDeviceTreeChange;
+begin
+  Inc(Generation);
+end;
+
+procedure RecordHistory(Node: PDeviceNode);
+begin
+  Node^.History[Node^.HistoryNext].Time := Node^.StateTime;
+  Node^.History[Node^.HistoryNext].State := Node^.State;
+  Node^.History[Node^.HistoryNext].StatusCode := Node^.StatusCode;
+  Node^.HistoryNext := (Node^.HistoryNext + 1) mod DeviceMaximumHistory;
+  if Node^.HistoryCount < DeviceMaximumHistory then
+    Inc(Node^.HistoryCount);
+end;
+
+function CreateDeviceNode(Parent: PDeviceNode; Bus: LongWord): PDeviceNode;
+begin
+  Result := nil;
+  if NodeCount >= MaximumDeviceNodes then
+    Exit;
+  Result := PDeviceNode(AllocateZeroedKernelMemory(SizeOf(TDeviceNode)));
+  if Result = nil then
+    Exit;
+  if Parent = nil then
+    Parent := Nodes[0];
+  Result^.Parent := Parent;
+  Result^.Bus := Bus;
+  Result^.State := DeviceStateFound;
+  Result^.CreatedTime := UptimeMilliseconds;
+  Result^.StateTime := Result^.CreatedTime;
+end;
+
+procedure PostNodeEvent(Node: PDeviceNode; Kind: LongWord; Text: PChar);
+var
+  DriverName: PChar;
+begin
+  DriverName := nil;
+  if Node^.Driver <> nil then
+    DriverName := Node^.Driver^.Name;
+  PostDeviceEvent(Node, Kind, DriverName, Text);
+end;
+
+procedure PublishDeviceNode(Node: PDeviceNode);
+var
+  Parent: PDeviceNode;
+begin
+  LockDeviceTree;
+  if NodeCount >= MaximumDeviceNodes then
+  begin
+    UnlockDeviceTree;
+    Exit;
+  end;
+  Node^.Id := NextId;
+  Inc(NextId);
+  Nodes[NodeCount] := Node;
+  Inc(NodeCount);
+  Parent := Node^.Parent;
+  if Parent <> nil then
+  begin
+    if Parent^.LastChild = nil then
+      Parent^.FirstChild := Node
+    else
+      Parent^.LastChild^.NextSibling := Node;
+    Parent^.LastChild := Node;
+    Parent^.Flags := Parent^.Flags or DeviceNodeFlagBus;
+  end;
+  RecordHistory(Node);
+  NoteDeviceTreeChange;
+  UnlockDeviceTree;
+  PostNodeEvent(Node, DeviceEventNodeAdded, @Node^.Location[0]);
+end;
+
+function DeviceNodeCount: LongInt;
+begin
+  Result := NodeCount;
+end;
+
+function DeviceNodeAt(Index: LongInt): PDeviceNode;
+begin
+  if (Index < 0) or (Index >= NodeCount) then
+    Exit(nil);
+  Result := Nodes[Index];
+end;
+
+function FindDeviceNode(Id: QWord): PDeviceNode;
+var
+  Low: LongInt;
+  High: LongInt;
+  Middle: LongInt;
+begin
+  { Identifiers grow with the index. }
+  Low := 0;
+  High := NodeCount - 1;
+  while Low <= High do
+  begin
+    Middle := (Low + High) div 2;
+    if Nodes[Middle]^.Id = Id then
+      Exit(Nodes[Middle]);
+    if Nodes[Middle]^.Id < Id then
+      Low := Middle + 1
+    else
+      High := Middle - 1;
+  end;
+  Result := nil;
+end;
+
+function FindDeviceNodeOfBusDevice(Bus: LongWord; BusDevice: Pointer): PDeviceNode;
+var
+  Index: LongInt;
+begin
+  for Index := NodeCount - 1 downto 0 do
+    if (Nodes[Index]^.Bus = Bus) and (Nodes[Index]^.BusDevice = BusDevice) then
+      Exit(Nodes[Index]);
+  Result := nil;
+end;
+
+function NodeIsBelow(Node, Ancestor: PDeviceNode): Boolean;
+begin
+  while Node <> nil do
+  begin
+    if Node = Ancestor then
+      Exit(True);
+    Node := Node^.Parent;
+  end;
+  Result := False;
+end;
+
+procedure SetDeviceNodeState(Node: PDeviceNode; State, StatusCode: LongWord; Reason: PChar; EventKind: LongWord);
+var
+  Changed: Boolean;
+begin
+  LockDeviceTree;
+  Changed := (Node^.State <> State) or (Node^.StatusCode <> StatusCode);
+  Node^.State := State;
+  Node^.StatusCode := StatusCode;
+  if Reason = nil then
+    Node^.StatusText[0] := #0
+  else
+    CopyText(@Node^.StatusText[0], Reason, SizeOf(Node^.StatusText));
+  if Changed then
+  begin
+    Node^.StateTime := UptimeMilliseconds;
+    RecordHistory(Node);
+  end;
+  NoteDeviceTreeChange;
+  UnlockDeviceTree;
+  if EventKind = 0 then
+    EventKind := DeviceEventStateChanged;
+  if Changed or (EventKind <> DeviceEventStateChanged) then
+    PostNodeEvent(Node, EventKind, Reason);
+end;
+
+procedure SetNodeReason(Node: PDeviceNode; Reason: PChar);
+begin
+  CopyText(@Node^.PendingReason[0], Reason, SizeOf(Node^.PendingReason));
+end;
+
+function FindProperty(Node: PDeviceNode; Name: PChar): LongInt;
+var
+  Index: LongInt;
+begin
+  for Index := 0 to Node^.PropertyCount - 1 do
+    if TextIsEqual(@Node^.Properties[Index].Name[0], Name) then
+      Exit(Index);
+  Result := -1;
+end;
+
+function PropertySlot(Node: PDeviceNode; Name: PChar): PAbiDeviceProperty;
+var
+  Index: LongInt;
+begin
+  Result := nil;
+  Index := FindProperty(Node, Name);
+  if Index < 0 then
+  begin
+    if Node^.PropertyCount >= MaximumNodeProperties then
+      Exit;
+    Index := Node^.PropertyCount;
+    Inc(Node^.PropertyCount);
+  end;
+  Result := @Node^.Properties[Index];
+  ZeroMemory(Result, SizeOf(Result^));
+  CopyText(@Result^.Name[0], Name, SizeOf(Result^.Name));
+end;
+
+procedure SetNodeIntegerProperty(Node: PDeviceNode; Name: PChar; Value: Int64);
+var
+  Slot: PAbiDeviceProperty;
+begin
+  Slot := PropertySlot(Node, Name);
+  if Slot = nil then
+    Exit;
+  Slot^.Kind := DevicePropertyInteger;
+  Slot^.Value := Value;
+end;
+
+procedure SetNodeTextProperty(Node: PDeviceNode; Name: PChar; Text: PChar);
+var
+  Slot: PAbiDeviceProperty;
+begin
+  Slot := PropertySlot(Node, Name);
+  if Slot = nil then
+    Exit;
+  Slot^.Kind := DevicePropertyText;
+  CopyText(@Slot^.Text[0], Text, SizeOf(Slot^.Text));
+end;
+
+procedure SetNodeReferenceProperty(Node: PDeviceNode; Name: PChar; Other: PDeviceNode);
+var
+  Slot: PAbiDeviceProperty;
+begin
+  Slot := PropertySlot(Node, Name);
+  if (Slot = nil) or (Other = nil) then
+    Exit;
+  Slot^.Kind := DevicePropertyNode;
+  Slot^.Value := Int64(Other^.Id);
+  CopyText(@Slot^.Text[0], @Other^.Location[0], SizeOf(Slot^.Text));
+end;
+
+function ReadNodeIntegerProperty(Node: PDeviceNode; Name: PChar; out Value: Int64): Boolean;
+var
+  Index: LongInt;
+begin
+  Value := 0;
+  Index := FindProperty(Node, Name);
+  Result := (Index >= 0) and (Node^.Properties[Index].Kind <> DevicePropertyText);
+  if Result then
+    Value := Node^.Properties[Index].Value;
+end;
+
+function ReadNodeTextProperty(Node: PDeviceNode; Name: PChar; Text: PChar; Capacity: PtrUInt): Boolean;
+var
+  Index: LongInt;
+begin
+  Index := FindProperty(Node, Name);
+  Result := (Index >= 0) and (Node^.Properties[Index].Kind = DevicePropertyText);
+  if Result then
+    CopyText(Text, @Node^.Properties[Index].Text[0], Capacity)
+  else if Capacity > 0 then
+    Text[0] := #0;
+end;
+
+procedure AddNodeResource(Node: PDeviceNode; Kind, Index, Flags: LongWord; Start, Length: QWord);
+var
+  Resource: PAbiDeviceResource;
+begin
+  if Node^.ResourceCount >= DeviceMaximumResources then
+    Exit;
+  Resource := @Node^.Resources[Node^.ResourceCount];
+  Inc(Node^.ResourceCount);
+  Resource^.Kind := Kind;
+  Resource^.Index := Index;
+  Resource^.Flags := Flags;
+  Resource^.Reserved := 0;
+  Resource^.Start := Start;
+  Resource^.Length := Length;
+end;
+
+function DeviceStateName(State: LongWord): PChar;
+begin
+  case State of
+    DeviceStateFound: Result := 'found';
+    DeviceStateWaiting: Result := 'waiting';
+    DeviceStateStarting: Result := 'starting';
+    DeviceStateStarted: Result := 'started';
+    DeviceStateFailed: Result := 'failed';
+    DeviceStateDisabled: Result := 'disabled';
+    DeviceStateNoDriver: Result := 'no driver';
+    DeviceStateRemoving: Result := 'removing';
+    DeviceStateRemoved: Result := 'removed';
+  else
+    Result := 'unknown';
+  end;
+end;
+
+function DeviceStatusCodeText(StatusCode: LongWord): PChar;
+begin
+  case StatusCode of
+    DeviceStatusNone: Result := '';
+    DeviceStatusWaitingKernelService: Result := 'DEVICE-WAITING/KERNEL-SERVICE';
+    DeviceStatusWaitingSupplier: Result := 'DEVICE-WAITING/SUPPLIER-NOT-STARTED';
+    DeviceStatusWaitingSupplierNoDriver: Result := 'DEVICE-WAITING/SUPPLIER-NO-DRIVER';
+    DeviceStatusWaitingSupplierFailed: Result := 'DEVICE-WAITING/SUPPLIER-FAILED';
+    DeviceStatusWaitingSupplierDisabled: Result := 'DEVICE-WAITING/SUPPLIER-DISABLED';
+    DeviceStatusWaitingSupplierRemoved: Result := 'DEVICE-WAITING/SUPPLIER-REMOVED';
+    DeviceStatusStartFailedDriver: Result := 'DEVICE-START-FAILED/DRIVER-ERROR';
+    DeviceStatusStartFailedResources: Result := 'DEVICE-START-FAILED/NO-RESOURCES';
+    DeviceStatusDisabledDriver: Result := 'DEVICE-DISABLED/DRIVER-DISABLED';
+    DeviceStatusNoDriverMatch: Result := 'DEVICE-NO-DRIVER/NO-MATCH';
+    DeviceStatusNoDriverDeclined: Result := 'DEVICE-NO-DRIVER/ALL-DECLINED';
+    DeviceStatusRemoved: Result := 'DEVICE-REMOVED/GONE';
+  else
+    Result := 'DEVICE-UNKNOWN';
+  end;
+end;
+
+procedure InitializeDeviceNodes;
+var
+  Root: PDeviceNode;
+begin
+  InitializeMutex(TreeLock);
+  NodeCount := 0;
+  NextId := 1;
+  Generation := 1;
+  Root := PDeviceNode(AllocateZeroedKernelMemory(SizeOf(TDeviceNode)));
+  if Root = nil then
+    Exit;
+  Root^.Id := NextId;
+  Inc(NextId);
+  Root^.Bus := DeviceBusRoot;
+  Root^.State := DeviceStateStarted;
+  CopyText(@Root^.Location[0], 'root', SizeOf(Root^.Location));
+  CopyText(@Root^.Name[0], 'This computer', SizeOf(Root^.Name));
+  Root^.CreatedTime := UptimeMilliseconds;
+  Root^.StateTime := Root^.CreatedTime;
+  RecordHistory(Root);
+  Nodes[0] := Root;
+  NodeCount := 1;
+end;
+
+end.

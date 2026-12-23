@@ -108,6 +108,9 @@ procedure InitializePci;
 
 function PciDeviceCount: Integer;
 function PciDeviceAt(Index: Integer): PPciDevice;
+{ Device's place in the list (PciDeviceAt's index), -1 if it is none of
+  the list's. }
+function PciDeviceIndexOf(Device: PPciDevice): Integer;
 
 { Finds the next device (starting at StartIndex) with the given class,
   subclass and programming interface. Returns its index or -1. }
@@ -248,6 +251,14 @@ end;
 function PciDeviceAt(Index: Integer): PPciDevice;
 begin
   Result := @Devices[Index];
+end;
+
+function PciDeviceIndexOf(Device: PPciDevice): Integer;
+begin
+  if (Device = nil) or (PtrUInt(Device) < PtrUInt(@Devices[0])) or
+     (PtrUInt(Device) >= PtrUInt(@Devices[0]) + PtrUInt(DeviceCount) * SizeOf(TPciDevice)) then
+    Exit(-1);
+  Result := Integer((PtrUInt(Device) - PtrUInt(@Devices[0])) div SizeOf(TPciDevice));
 end;
 
 function PciRead8(Device: PPciDevice; Offset: Word): Byte;

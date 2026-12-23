@@ -4437,3 +4437,4 @@ const
 {$include Abi.Touchpads.inc}
 {$include Abi.Bluetooth.inc}
 {$include Abi.Cameras.inc}
+{$include Abi.Devices.inc}

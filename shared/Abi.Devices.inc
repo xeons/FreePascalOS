@@ -1,0 +1,576 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+  As an additional permission under section 7 of the GNU General Public
+  License, version 3, this file is covered by the FreePascalOS Platform
+  Linking Exception, version 1.0: independent applications targeting
+  FreePascalOS may link with it under terms of their choice. See the
+  LICENSE.exception file for the exact terms.
+}
+
+{
+  The device manager's device, /dev/devices (Io.DevicesDevice;
+  docs/architecture/driver-framework-device-manager.md, "Kernel: the
+  devices device"). Included at the end of Abi.SystemCalls.inc.
+
+  Every device the kernel knows is a node of one tree (the root, then
+  the buses' nodes: PCI root buses and their functions so far). A node
+  is named by a 64-bit identifier that is never used again in the same
+  boot, so a stale identifier is ErrorNotFound, never another device.
+  Every answer carries the tree's generation: a number that goes up at
+  every change (a node added or removed, a state changed, a driver
+  bound). A client paging through a list that sees the generation move
+  starts again, or applies the events in between.
+
+  Queries (CallControlHandleWithData, ControlDataIn or ControlDataOut,
+  the record named; anyone may ask):
+
+  - ControlDevicesGetSnapshotInfo: TAbiDevicesSnapshotInfo.
+  - ControlDevicesListNodes: TAbiDevicesNodeList, a page of node
+    summaries in identifier order (parents come before their children).
+    In: Parent (0: every node; otherwise its children only) and
+    AfterNode (0 for the first page, then the last Id of the page
+    before). Out: Count, More (1 when there are more), Generation.
+  - ControlDevicesDescribeNode: one part of one node. Every part's
+    record starts with NodeId, Part (DevicePart*) and Generation, and
+    the record's size must be that part's: TAbiDeviceIdentity,
+    TAbiDeviceIdentifiers, TAbiDeviceProperties, TAbiDeviceBinding,
+    TAbiDeviceResources, TAbiDeviceDependencies, TAbiDeviceHistory.
+    Physical addresses in the resources are root's only: others get
+    sizes and kinds, with DeviceResourceAddressHidden set.
+  - ControlDevicesListDrivers: TAbiDevicesDriverList, a page of the
+    drivers the kernel has (AfterIndex: 0, then the Next of the page
+    before).
+  - ControlDevicesDescribeDriver: TAbiDeviceDriverMatches, what a
+    driver (by Name) would bind: its match rules with their ranks.
+  - ControlDevicesReadEvents: TAbiDevicesEventPage, the timeline of
+    this boot from the kernel's ring of recent events, after
+    AfterSequence (0 for the oldest kept); Lost counts events that
+    fell out of the ring before the first one given.
+
+  Events of this open: every open of /dev/devices has a queue of its
+  own, filled from the moment it was opened. read() gives whole
+  TAbiDeviceEvent records and never waits (ErrorWouldBlock when none
+  waits); the handle is ready (CallWaitForHandles) while events wait.
+  ControlDevicesSetEventFilter (TAbiDevicesEventFilter) chooses kinds
+  and a subtree. A reader that falls behind loses nothing silently:
+  when its queue is full it gets one DeviceEventEventsLost record and
+  should read the snapshot again.
+
+  Actions (root only, ErrorNotPermitted otherwise):
+
+  - ControlDevicesRescan (CallControlHandle, the argument a bus node or
+    0 for all): looks behind every hot plug capable PCI Express port
+    again; returns how many functions arrived. What arrives gets nodes
+    and drivers as at boot.
+
+  Status codes: every state that is not working carries one, a class
+  and a reason (DEVICE-WAITING/SUPPLIER-NO-DRIVER). The records give
+  its words in StatusCodeText as well as the number, and the reason in
+  a sentence in StatusText; the words are what bug reports quote.
+}
+
+const
+  DevicesAbiVersion = 1;
+
+  DeviceNameTextLength = 64;
+  DeviceLocationLength = 32;
+  DeviceDriverNameLength = 32;
+  DeviceIdentifierLength = 48;
+  DeviceStatusCodeTextLength = 48;
+  DeviceStatusTextLength = 96;
+  DevicePropertyNameLength = 32;
+  DevicePropertyTextLength = 64;
+  DeviceEventTextLength = 64;
+  DeviceRuleLength = 48;
+
+  DevicesNodePageSize = 64;
+  DevicesDriverPageSize = 32;
+  DevicesEventPageSize = 32;
+  DeviceMaximumIdentifiers = 8;
+  DeviceMaximumProperties = 32;
+  DeviceMaximumCandidates = 8;
+  DeviceMaximumResources = 16;
+  DeviceMaximumLinks = 16;
+  DeviceMaximumHistory = 8;
+  DeviceDriverMaximumMatches = 32;
+
+  { Requests with records (CallControlHandleWithData). }
+  ControlDevicesGetSnapshotInfo = 800;
+  ControlDevicesListNodes = 801;
+  ControlDevicesDescribeNode = 802;
+  ControlDevicesListDrivers = 803;
+  ControlDevicesDescribeDriver = 804;
+  ControlDevicesReadEvents = 805;
+  ControlDevicesSetEventFilter = 806;
+  { Without a record (CallControlHandle); root only. }
+  ControlDevicesRescan = 807;
+
+  { The bus that found a node. }
+  DeviceBusRoot = 0;
+  DeviceBusPci = 1;
+  DeviceBusUsb = 2;
+  DeviceBusAcpi = 3;
+  DeviceBusI2c = 4;
+  DeviceBusDeviceTree = 5;
+  { A function sub-node a parent driver made. }
+  DeviceBusSubFunction = 6;
+
+  { States. }
+  { Found; not looked at by the device manager yet. }
+  DeviceStateFound = 1;
+  { Can't start yet: StatusCode and StatusText say what it waits for. }
+  DeviceStateWaiting = 2;
+  DeviceStateStarting = 3;
+  { A driver is bound and the device works. }
+  DeviceStateStarted = 4;
+  { The driver's start failed. }
+  DeviceStateFailed = 5;
+  { Its driver is disabled (driver.disable=, by the user). }
+  DeviceStateDisabled = 6;
+  { Nothing matched, or every driver that matched declined it. }
+  DeviceStateNoDriver = 7;
+  DeviceStateRemoving = 8;
+  { The hardware is gone (remembered until replaced). }
+  DeviceStateRemoved = 9;
+
+  { Status codes (StatusCodeText in parentheses). }
+  DeviceStatusNone = 0;
+  { DEVICE-WAITING/KERNEL-SERVICE: the part of the kernel its driver
+    needs is not running yet (the I/O system, the displays). }
+  DeviceStatusWaitingKernelService = $0201;
+  { DEVICE-WAITING/SUPPLIER-NOT-STARTED: a supplier has not started yet. }
+  DeviceStatusWaitingSupplier = $0202;
+  { DEVICE-WAITING/SUPPLIER-NO-DRIVER }
+  DeviceStatusWaitingSupplierNoDriver = $0203;
+  { DEVICE-WAITING/SUPPLIER-FAILED }
+  DeviceStatusWaitingSupplierFailed = $0204;
+  { DEVICE-WAITING/SUPPLIER-DISABLED }
+  DeviceStatusWaitingSupplierDisabled = $0205;
+  { DEVICE-WAITING/SUPPLIER-REMOVED }
+  DeviceStatusWaitingSupplierRemoved = $0206;
+  { DEVICE-START-FAILED/DRIVER-ERROR: the driver said why in StatusText. }
+  DeviceStatusStartFailedDriver = $0501;
+  { DEVICE-START-FAILED/NO-RESOURCES: the bus could not give it what it
+    needs (a hot plugged function left without memory). }
+  DeviceStatusStartFailedResources = $0502;
+  { DEVICE-DISABLED/DRIVER-DISABLED: driver.disable= names its driver. }
+  DeviceStatusDisabledDriver = $0601;
+  { DEVICE-NO-DRIVER/NO-MATCH }
+  DeviceStatusNoDriverMatch = $0701;
+  { DEVICE-NO-DRIVER/ALL-DECLINED: drivers matched and each declined. }
+  DeviceStatusNoDriverDeclined = $0702;
+  { DEVICE-REMOVED/GONE }
+  DeviceStatusRemoved = $0901;
+
+  { TAbiDeviceNodeSummary.Flags. }
+  { Has children of its own (a bridge, a root bus). }
+  DeviceNodeFlagBus = $0001;
+  { Arrived after boot (behind a hot plugged link). }
+  DeviceNodeFlagHotPlugged = $0002;
+  { Has a firmware companion (an ACPI device node). }
+  DeviceNodeFlagCompanion = $0004;
+
+  { Parts of ControlDevicesDescribeNode. }
+  DevicePartIdentity = 1;
+  DevicePartIdentifiers = 2;
+  DevicePartProperties = 3;
+  DevicePartBinding = 4;
+  DevicePartResources = 5;
+  DevicePartDependencies = 6;
+  DevicePartHistory = 7;
+
+  { TAbiDeviceProperty.Kind. }
+  DevicePropertyInteger = 1;
+  DevicePropertyText = 2;
+  { Value: another node's identifier. }
+  DevicePropertyNode = 3;
+
+  { Match ranks, best last: a match of a higher rank wins. }
+  DeviceRankGenericFallback = 1;
+  DeviceRankClass = 2;
+  DeviceRankCompatible = 3;
+  DeviceRankVendorDevice = 4;
+  DeviceRankSubsystem = 5;
+  DeviceRankUserChoice = 6;
+
+  { TAbiDeviceCandidate.Outcome. }
+  DeviceCandidateWon = 1;
+  DeviceCandidateLowerRank = 2;
+  DeviceCandidateDisabled = 3;
+  { Its driver looked and said the device is not one it drives. }
+  DeviceCandidateDeclined = 4;
+  DeviceCandidateFailed = 5;
+  { Ranked below the winner; never asked. }
+  DeviceCandidateNotTried = 6;
+
+  { TAbiDeviceResource.Kind. }
+  DeviceResourceMemory = 1;
+  DeviceResourcePorts = 2;
+  { Start: the pin (1 INTA to 4 INTD); Length: the line the firmware
+    routed it to, or 0 when not known yet. }
+  DeviceResourceInterruptPin = 3;
+  { Length: the vectors the function can have (MSI or MSI-X); Index 0
+    MSI, 1 MSI-X. }
+  DeviceResourceMessageInterrupts = 4;
+  { Start: the DMA group; Index: DeviceDmaDomain*. }
+  DeviceResourceDma = 5;
+  DeviceResourceExpansionRom = 6;
+
+  { TAbiDeviceResource.Flags. }
+  DeviceResourcePrefetchable = $1;
+  DeviceResource64Bit = $2;
+  DeviceResourceAddressHidden = $4;
+
+  { DMA domains (DeviceResourceDma's Index). }
+  DeviceDmaDirect = 0;
+  DeviceDmaIdentity = 1;
+  DeviceDmaTranslated = 2;
+  DeviceDmaBlocked = 3;
+
+  { TAbiDeviceLink.Kind. }
+  DeviceLinkParent = 1;
+  DeviceLinkInterrupt = 2;
+  DeviceLinkGpio = 3;
+  DeviceLinkClock = 4;
+  DeviceLinkReset = 5;
+  DeviceLinkRegulator = 6;
+  DeviceLinkPhy = 7;
+  DeviceLinkPwm = 8;
+  DeviceLinkPinControl = 9;
+  DeviceLinkPower = 10;
+  { ACPI _DEP; a link a driver or a quirk adds. }
+  DeviceLinkOrdering = 11;
+  DeviceLinkCompositePart = 12;
+  DeviceLinkPartner = 13;
+
+  { TAbiDeviceLink.Direction. }
+  { The other node supplies this one. }
+  DeviceLinkToSupplier = 1;
+  { The other node consumes this one. }
+  DeviceLinkToConsumer = 2;
+
+  { TAbiDeviceLink.Flags. }
+  { The consumer may start without the supplier. }
+  DeviceLinkOptional = $1;
+  { Would have closed a cycle: kept for the record, not followed. }
+  DeviceLinkDroppedCycle = $2;
+  { The firmware names an object that is no node (yet): OtherId 0,
+    Name the firmware's path. Not waited for. }
+  DeviceLinkUnresolved = $4;
+
+  { TAbiDeviceDriverSummary.Flags. }
+  DeviceDriverDisabled = $1;
+  { Compiled into the kernel image. }
+  DeviceDriverBuiltIn = $2;
+
+  { Event kinds (TAbiDeviceEvent.Kind). }
+  DeviceEventNodeAdded = 1;
+  DeviceEventNodeRemoved = 2;
+  DeviceEventStateChanged = 3;
+  DeviceEventDriverBound = 4;
+  DeviceEventDriverUnbound = 5;
+  DeviceEventStartFailed = 6;
+  DeviceEventWaitingBegan = 7;
+  DeviceEventWaitingEnded = 8;
+  DeviceEventPowerChanged = 9;
+  DeviceEventFailureDetected = 10;
+  DeviceEventRecoveryStep = 11;
+  DeviceEventFirmwareRequested = 12;
+  DeviceEventFirmwareAnswered = 13;
+  DeviceEventHardwareError = 14;
+  DeviceEventDriverLoaded = 15;
+  DeviceEventDriverUnloaded = 16;
+  DeviceEventConfigurationChanged = 17;
+  DeviceEventActionRequested = 18;
+  { This open's queue was full: events were dropped; read the snapshot
+    again. }
+  DeviceEventEventsLost = 19;
+
+type
+  TAbiDevicesSnapshotInfo = record
+    { DevicesAbiVersion. }
+    Version: LongWord;
+    NodeCount: LongWord;
+    Generation: QWord;
+    DriverCount: LongWord;
+    Reserved: LongWord;
+    { The newest event's sequence number (0: none yet). }
+    LastEventSequence: QWord;
+  end;
+  PAbiDevicesSnapshotInfo = ^TAbiDevicesSnapshotInfo;
+
+  TAbiDeviceNodeSummary = record
+    Id: QWord;
+    { 0 for the root. }
+    ParentId: QWord;
+    { DeviceBus*. }
+    Bus: LongWord;
+    { DeviceState*. }
+    State: LongWord;
+    { DeviceStatus*. }
+    StatusCode: LongWord;
+    { DeviceNodeFlag*. }
+    Flags: LongWord;
+    { Where on its bus: "0000:00:1f.2" for PCI. }
+    Location: array[0..DeviceLocationLength - 1] of Char;
+    { What it is, in words ("SATA controller (AHCI)"). }
+    Name: array[0..DeviceNameTextLength - 1] of Char;
+    { The bound driver, empty if none. }
+    Driver: array[0..DeviceDriverNameLength - 1] of Char;
+  end;
+  PAbiDeviceNodeSummary = ^TAbiDeviceNodeSummary;
+
+  TAbiDevicesNodeList = record
+    { In. }
+    Parent: QWord;
+    AfterNode: QWord;
+    { Out. }
+    Generation: QWord;
+    Count: LongWord;
+    More: LongWord;
+    Nodes: array[0..DevicesNodePageSize - 1] of TAbiDeviceNodeSummary;
+  end;
+  PAbiDevicesNodeList = ^TAbiDevicesNodeList;
+
+  { Every part of ControlDevicesDescribeNode starts with these. }
+  TAbiDevicePartHeader = record
+    { In. }
+    NodeId: QWord;
+    Part: LongWord;
+    Reserved: LongWord;
+    { Out. }
+    Generation: QWord;
+  end;
+  PAbiDevicePartHeader = ^TAbiDevicePartHeader;
+
+  TAbiDeviceIdentity = record
+    Header: TAbiDevicePartHeader;
+    Summary: TAbiDeviceNodeSummary;
+    StatusCodeText: array[0..DeviceStatusCodeTextLength - 1] of Char;
+    StatusText: array[0..DeviceStatusTextLength - 1] of Char;
+    { The firmware companion's path ("\_SB_.PCI0.GP17.XHC1"), empty if
+      none. }
+    FirmwarePath: array[0..DevicePropertyTextLength - 1] of Char;
+    { Milliseconds since the system started: when the node was made,
+      and when it entered its state. }
+    CreatedTime: QWord;
+    StateTime: QWord;
+  end;
+  PAbiDeviceIdentity = ^TAbiDeviceIdentity;
+
+  TAbiDeviceIdentifierText = record
+    Text: array[0..DeviceIdentifierLength - 1] of Char;
+  end;
+
+  TAbiDeviceIdentifiers = record
+    Header: TAbiDevicePartHeader;
+    { PCI: the configuration space's fields. }
+    VendorId: Word;
+    DeviceId: Word;
+    SubsystemVendorId: Word;
+    SubsystemId: Word;
+    { Class, subclass and programming interface: $010601. }
+    ClassCode: LongWord;
+    Revision: Byte;
+    HeaderType: Byte;
+    Reserved: Word;
+    { The identifiers the matcher used, most specific first
+      ("pci:v8086d2922sv1af4sd1100", "pci:v8086d2922", "pci:c010601"). }
+    Count: LongWord;
+    Identifiers: array[0..DeviceMaximumIdentifiers - 1] of TAbiDeviceIdentifierText;
+  end;
+  PAbiDeviceIdentifiers = ^TAbiDeviceIdentifiers;
+
+  TAbiDeviceProperty = record
+    Name: array[0..DevicePropertyNameLength - 1] of Char;
+    { DeviceProperty*. }
+    Kind: LongWord;
+    Reserved: LongWord;
+    { DevicePropertyInteger: the number; DevicePropertyNode: the node. }
+    Value: Int64;
+    { DevicePropertyText: the text. }
+    Text: array[0..DevicePropertyTextLength - 1] of Char;
+  end;
+  PAbiDeviceProperty = ^TAbiDeviceProperty;
+
+  TAbiDeviceProperties = record
+    Header: TAbiDevicePartHeader;
+    Count: LongWord;
+    Reserved: LongWord;
+    Properties: array[0..DeviceMaximumProperties - 1] of TAbiDeviceProperty;
+  end;
+  PAbiDeviceProperties = ^TAbiDeviceProperties;
+
+  TAbiDeviceCandidate = record
+    Driver: array[0..DeviceDriverNameLength - 1] of Char;
+    { The rule of the driver's that matched ("pci:c0106"). }
+    Rule: array[0..DeviceRuleLength - 1] of Char;
+    { DeviceRank*. }
+    Rank: LongWord;
+    { DeviceCandidate*. }
+    Outcome: LongWord;
+    { Why it lost, declined or failed, in words. }
+    Text: array[0..DeviceEventTextLength - 1] of Char;
+  end;
+
+  TAbiDeviceBinding = record
+    Header: TAbiDevicePartHeader;
+    { The driver bound, its rule and rank (empty and 0 when none). }
+    Driver: array[0..DeviceDriverNameLength - 1] of Char;
+    Rule: array[0..DeviceRuleLength - 1] of Char;
+    Rank: LongWord;
+    { Every driver whose rules matched, best first, the winner among
+      them. }
+    CandidateCount: LongWord;
+    Candidates: array[0..DeviceMaximumCandidates - 1] of TAbiDeviceCandidate;
+  end;
+  PAbiDeviceBinding = ^TAbiDeviceBinding;
+
+  TAbiDeviceResource = record
+    { DeviceResource*. }
+    Kind: LongWord;
+    { The BAR's number for memory and ports. }
+    Index: LongWord;
+    Flags: LongWord;
+    Reserved: LongWord;
+    Start: QWord;
+    Length: QWord;
+  end;
+  PAbiDeviceResource = ^TAbiDeviceResource;
+
+  TAbiDeviceResources = record
+    Header: TAbiDevicePartHeader;
+    Count: LongWord;
+    Reserved: LongWord;
+    Resources: array[0..DeviceMaximumResources - 1] of TAbiDeviceResource;
+  end;
+  PAbiDeviceResources = ^TAbiDeviceResources;
+
+  TAbiDeviceLink = record
+    { The node at the other end (0: DeviceLinkUnresolved). }
+    OtherId: QWord;
+    { DeviceLink*. }
+    Kind: LongWord;
+    { DeviceLinkToSupplier or DeviceLinkToConsumer. }
+    Direction: LongWord;
+    Flags: LongWord;
+    { The other node's DeviceState*. }
+    OtherState: LongWord;
+    { The other node's location, or the firmware's path. }
+    Name: array[0..DevicePropertyTextLength - 1] of Char;
+  end;
+
+  TAbiDeviceDependencies = record
+    Header: TAbiDevicePartHeader;
+    Count: LongWord;
+    Reserved: LongWord;
+    Links: array[0..DeviceMaximumLinks - 1] of TAbiDeviceLink;
+  end;
+  PAbiDeviceDependencies = ^TAbiDeviceDependencies;
+
+  TAbiDeviceHistoryEntry = record
+    Time: QWord;
+    State: LongWord;
+    StatusCode: LongWord;
+  end;
+
+  TAbiDeviceHistory = record
+    Header: TAbiDevicePartHeader;
+    { The last DeviceMaximumHistory states, oldest first. }
+    Count: LongWord;
+    Reserved: LongWord;
+    Entries: array[0..DeviceMaximumHistory - 1] of TAbiDeviceHistoryEntry;
+  end;
+  PAbiDeviceHistory = ^TAbiDeviceHistory;
+
+  TAbiDeviceDriverSummary = record
+    Name: array[0..DeviceDriverNameLength - 1] of Char;
+    { DeviceBus*: the bus its rules are for. }
+    Bus: LongWord;
+    { DeviceDriver*. }
+    Flags: LongWord;
+    { Nodes it drives now. }
+    BoundCount: LongWord;
+    MatchCount: LongWord;
+  end;
+
+  TAbiDevicesDriverList = record
+    { In: 0, then the Next of the page before. }
+    AfterIndex: LongWord;
+    { Out. }
+    Next: LongWord;
+    Generation: QWord;
+    Count: LongWord;
+    More: LongWord;
+    Drivers: array[0..DevicesDriverPageSize - 1] of TAbiDeviceDriverSummary;
+  end;
+  PAbiDevicesDriverList = ^TAbiDevicesDriverList;
+
+  TAbiDeviceDriverMatch = record
+    Rule: array[0..DeviceRuleLength - 1] of Char;
+    Rank: LongWord;
+    Reserved: LongWord;
+  end;
+
+  TAbiDeviceDriverMatches = record
+    { In. }
+    Name: array[0..DeviceDriverNameLength - 1] of Char;
+    { Out. }
+    Count: LongWord;
+    { DeviceDriver*. }
+    Flags: LongWord;
+    Matches: array[0..DeviceDriverMaximumMatches - 1] of TAbiDeviceDriverMatch;
+  end;
+  PAbiDeviceDriverMatches = ^TAbiDeviceDriverMatches;
+
+  TAbiDeviceEvent = record
+    { Counts up from 1 across the boot. }
+    Sequence: QWord;
+    { Milliseconds since the system started. }
+    Time: QWord;
+    NodeId: QWord;
+    { DeviceEvent*. }
+    Kind: LongWord;
+    { The node's DeviceState* and DeviceStatus* after the event. }
+    State: LongWord;
+    StatusCode: LongWord;
+    Reserved: LongWord;
+    Driver: array[0..DeviceDriverNameLength - 1] of Char;
+    Text: array[0..DeviceEventTextLength - 1] of Char;
+  end;
+  PAbiDeviceEvent = ^TAbiDeviceEvent;
+
+  TAbiDevicesEventFilter = record
+    { Bit N: events of kind N (0: every kind). DeviceEventEventsLost is
+      always given. }
+    KindMask: QWord;
+    { Only events of this node and the nodes below it (0: all). }
+    Subtree: QWord;
+  end;
+  PAbiDevicesEventFilter = ^TAbiDevicesEventFilter;
+
+  TAbiDevicesEventPage = record
+    { In. }
+    AfterSequence: QWord;
+    { Out. }
+    Generation: QWord;
+    Count: LongWord;
+    Lost: LongWord;
+    Events: array[0..DevicesEventPageSize - 1] of TAbiDeviceEvent;
+  end;
+  PAbiDevicesEventPage = ^TAbiDevicesEventPage;

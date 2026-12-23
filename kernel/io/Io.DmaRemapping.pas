@@ -190,6 +190,9 @@ function DmaRemapDeviceOf(Pci: PPciDevice): PDmaRemapDevice;
 function FindDmaRemapDevice(Segment, RequesterId: Word): PDmaRemapDevice;
 { True if Device's mappings get device addresses of their own. }
 function DmaRemapDeviceIsTranslated(Device: PDmaRemapDevice): Boolean;
+{ The group Device is in (its first member's index; the device manager
+  shows it), -1 for nil. }
+function DmaRemapGroupOf(Device: PDmaRemapDevice): Integer;
 
 { A graphics or other driver that hands the device physical addresses
   asks for the identity domain (its group's), with a log line naming
@@ -1018,6 +1021,17 @@ begin
         if Devices[Index].Aliases.Ids[Alias] = RequesterId then
           Exit(@Devices[Index]);
   Result := nil;
+end;
+
+function DmaRemapGroupOf(Device: PDmaRemapDevice): Integer;
+var
+  Index: Integer;
+begin
+  Result := -1;
+  if Device = nil then
+    Exit;
+  Index := (PtrUInt(Device) - PtrUInt(@Devices[0])) div SizeOf(TDmaRemapDevice);
+  Result := GroupRoot(Integer(Index));
 end;
 
 function DmaRemapDeviceIsTranslated(Device: PDmaRemapDevice): Boolean;

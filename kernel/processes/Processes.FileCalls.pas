@@ -1357,6 +1357,11 @@ begin
   Result := PDeviceFile(ReferenceHandleOfKind(Handle, HandleKindDevice));
 end;
 
+function RequesterActsAsRoot: Boolean;
+begin
+  Result := (CurrentProcess <> nil) and (CurrentProcess^.Credentials.EffectiveUserId = RootUserId);
+end;
+
 procedure InitializeRequesterServices;
 var
   Services: TRequesterServices;
@@ -1365,6 +1370,7 @@ begin
   Services.CopyTo := @CopyToUser;
   Services.InsertDeviceFile := @InsertRequesterDeviceFile;
   Services.ReferenceDeviceFile := @ReferenceRequesterHandle;
+  Services.IsAdministrator := @RequesterActsAsRoot;
   SetRequesterServices(Services);
 end;
 
