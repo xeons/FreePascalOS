@@ -55,6 +55,9 @@ uses
   Io.Cameras,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.UsbTopology,
   Drivers.Xhci,
   Drivers.UvcDescriptors,
@@ -335,9 +338,19 @@ begin
   Result := True;
 end;
 
+var
+  VideoMatches: array[0..1] of TDeviceMatch;
+  VideoDriver: TDriverDescription;
+
+{ uvcvideo's generic entries: a video control interface (Linux names
+  protocols 0 and 1, UVC 1.0 to 1.5; any is taken here, the probe
+  reads what the function says). Its streaming interface is claimed
+  with it. }
 procedure RegisterUsbVideoDriver;
 begin
-  RegisterUsbClassDriver('video', @ProbeUsbVideo);
+  VideoMatches[0] := UsbInterfaceClassMatch(UvcClassVideo, UvcSubclassControl, MatchAny, nil);
+  VideoMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(VideoDriver, 'video', @VideoMatches[0], @ProbeUsbVideo);
 end;
 
 end.

@@ -33,6 +33,9 @@
   or is given (DeviceRankGenericFallback: a driver that should lose to
   anything better). Of one driver's entries the best ranked one that
   applies is its candidate's rule (the first in the table among equals).
+  USB entries (Io.UsbMatching) are Linux's usb_device_id, ranked the
+  same way (vendor and product, or a class), and of those the first
+  that applies is the rule, as in Linux.
 
   The candidates of a device are ordered best first: a driver that is
   disabled never wins; the user's choice beats every rank; then the
@@ -88,6 +91,19 @@ type
     { Tested under ClassMask; a mask of 0 leaves the class out. }
     ClassCode: LongWord;
     ClassMask: LongWord;
+    { USB (Io.UsbMatching; VendorId and DeviceId are the vendor and
+      product): the release (bcdDevice) range, inclusive, the device's
+      class triple, the interface's class triple and number. MatchAny
+      leaves each out. }
+    BcdDeviceLow: LongWord;
+    BcdDeviceHigh: LongWord;
+    DeviceClass: LongWord;
+    DeviceSubclass: LongWord;
+    DeviceProtocol: LongWord;
+    InterfaceClass: LongWord;
+    InterfaceSubclass: LongWord;
+    InterfaceProtocol: LongWord;
+    InterfaceNumber: LongWord;
     { 0: from the fields; otherwise DeviceRank*. }
     Rank: LongWord;
     { The driver's own, handed to it with the device (a model's facts). }
@@ -110,6 +126,8 @@ type
     Match: PDeviceMatch;
   end;
 
+{ An entry that names nothing (every field MatchAny, no bus yet). }
+function BlankDeviceMatch: TDeviceMatch;
 { Entry constructors for tables built at start. }
 function PciDeviceMatch(VendorId, DeviceId: Word; Data: Pointer): TDeviceMatch;
 function PciDeviceRangeMatch(VendorId, FirstDeviceId, LastDeviceId: Word; Data: Pointer): TDeviceMatch;
@@ -143,20 +161,30 @@ implementation
 
 uses
   Runtime.Memory,
-  Io.TextBuffers;
+  Io.TextBuffers,
+  Io.UsbMatching;
 
-function BlankMatch: TDeviceMatch;
+function BlankDeviceMatch: TDeviceMatch;
 begin
   ZeroMemory(@Result, SizeOf(Result));
   Result.VendorId := MatchAny;
   Result.DeviceId := MatchAny;
   Result.SubsystemVendorId := MatchAny;
   Result.SubsystemId := MatchAny;
+  Result.BcdDeviceLow := MatchAny;
+  Result.BcdDeviceHigh := MatchAny;
+  Result.DeviceClass := MatchAny;
+  Result.DeviceSubclass := MatchAny;
+  Result.DeviceProtocol := MatchAny;
+  Result.InterfaceClass := MatchAny;
+  Result.InterfaceSubclass := MatchAny;
+  Result.InterfaceProtocol := MatchAny;
+  Result.InterfaceNumber := MatchAny;
 end;
 
 function PciDeviceMatch(VendorId, DeviceId: Word; Data: Pointer): TDeviceMatch;
 begin
-  Result := BlankMatch;
+  Result := BlankDeviceMatch;
   Result.Bus := DeviceBusPci;
   Result.VendorId := VendorId;
   Result.DeviceId := DeviceId;
@@ -172,7 +200,7 @@ end;
 
 function PciClassMatch(VendorId: LongWord; ClassCode, ClassMask: LongWord; Data: Pointer): TDeviceMatch;
 begin
-  Result := BlankMatch;
+  Result := BlankDeviceMatch;
   Result.Bus := DeviceBusPci;
   Result.VendorId := VendorId;
   Result.ClassCode := ClassCode and ClassMask;
@@ -268,6 +296,11 @@ var
   Digits: LongWord;
 begin
   Text[0] := #0;
+  if Match.Bus = DeviceBusUsb then
+  begin
+    FormatUsbMatchRule(Match, Text);
+    Exit;
+  end;
   if Match.Bus <> DeviceBusPci then
     Exit;
   AppendText(@Text[0], SizeOf(Text), 'pci:');

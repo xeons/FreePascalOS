@@ -20,14 +20,21 @@
   Binding class drivers to a USB device's interfaces.
 
   Once a device is configured, its configuration descriptor is walked
-  (Drivers.UsbDescriptors) and each interface is offered to the class
-  drivers in the order they registered, until one takes it. A driver
-  takes an interface, not the device: a wireless keyboard and mouse
-  receiver's boot keyboard interface and its mouse interface each get a
-  driver (the HID driver twice), a disk's storage interface its own. A
-  driver may claim further interfaces that belong to the function it
-  drives (UsbClaimInterface: an audio function's streaming interface
-  with its control interface); those are not offered again.
+  (Drivers.UsbDescriptors), and the device and each interface get a
+  device node (Drivers.UsbBus). The device manager matches them against
+  the drivers' tables (Io.UsbMatching: Linux's usb_device_id rules) and
+  ranks the candidates; here they are started at once, in this thread
+  (the one setting the device up, which holds the controller's port
+  lock, or the controller's start), the device's node first (the
+  generic driver), then each interface's in order. A class driver is
+  an interface driver: its start is its probe, handed the device and
+  the interface; declining passes the interface to the next candidate.
+  A wireless keyboard and mouse receiver's boot keyboard interface and
+  its mouse interface each get a driver (the HID driver twice), a
+  disk's storage interface its own. A driver may claim further
+  interfaces that belong to the function it drives (UsbClaimInterface:
+  an audio function's streaming interface with its control interface):
+  those are not started on their own, and their nodes are bound to it.
 
   Then each interface is logged, one line apiece, with what it is, its
   endpoints and the driver that took it ("no driver" otherwise):
@@ -41,6 +48,8 @@ unit Drivers.UsbInterfaces;
 interface
 
 uses
+  Io.DeviceMatching,
+  Io.DeviceNodes,
   Drivers.UsbDescriptors,
   Drivers.Xhci;
 
@@ -48,43 +57,28 @@ type
   { Offered an interface of Device; True if the driver took it. }
   TUsbClassProbe = function(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 
-{ Registers a class driver (before the controllers start). Name goes in
-  the log. }
-procedure RegisterUsbClassDriver(Name: PChar; Probe: TUsbClassProbe);
+{ Fills Driver in as an interface driver whose rules are Matches (USB
+  entries, Io.UsbMatching) and registers it with the device manager
+  (before the controllers start; Io.BuiltinDrivers): Probe is called
+  with each interface node it is chosen for. }
+procedure RegisterUsbInterfaceDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
+  Probe: TUsbClassProbe);
 { Called from a probe: claims interface Number of the device for the
   driver being offered one. False if there is no such interface or
   another driver has it. }
 function UsbClaimInterface(Device: PUsbDevice; Number: Byte): Boolean;
-{ Offers every interface of a configured device to the class drivers and
-  logs what took each (the host controller driver calls it). }
+{ Makes the nodes of a configured device and its interfaces, binds
+  their drivers and logs what took each interface (the host controller
+  driver calls it). }
 procedure BindUsbInterfaces(Device: PUsbDevice);
 
 implementation
 
 uses
-  Debug.Output;
-
-const
-  MaximumClassDrivers = 8;
-
-type
-  TClassDriver = record
-    Name: PChar;
-    Probe: TUsbClassProbe;
-  end;
-
-var
-  ClassDrivers: array[0..MaximumClassDrivers - 1] of TClassDriver;
-  ClassDriverCount: Integer;
-
-procedure RegisterUsbClassDriver(Name: PChar; Probe: TUsbClassProbe);
-begin
-  if ClassDriverCount = MaximumClassDrivers then
-    Exit;
-  ClassDrivers[ClassDriverCount].Name := Name;
-  ClassDrivers[ClassDriverCount].Probe := Probe;
-  Inc(ClassDriverCount);
-end;
+  Abi.SystemCalls,
+  Debug.Output,
+  Io.DeviceManager,
+  Drivers.UsbBus;
 
 function InterfaceIndexOf(Device: PUsbDevice; Number: Byte): Integer;
 var
@@ -108,21 +102,47 @@ begin
   Result := True;
 end;
 
-{ Offers one interface to each driver in turn until one takes it. }
-procedure OfferInterface(Device: PUsbDevice; Index: Integer);
+{ The start routine of every interface driver: its probe, handed the
+  node's device and interface. }
+function StartUsbInterface(Node: PDeviceNode): TDeviceStartStatus;
 var
-  DriverIndex: Integer;
+  Device: PUsbDevice;
+  UsbInterface: PUsbInterfaceInfo;
+  Index: Integer;
+  Probe: TUsbClassProbe;
+  Took: Boolean;
 begin
-  for DriverIndex := 0 to ClassDriverCount - 1 do
+  Device := UsbDeviceOfNode(Node);
+  UsbInterface := UsbInterfaceOfNode(Node);
+  if (Device = nil) or (UsbInterface = nil) or Device^.IsGone or Device^.IsTakenAway then
   begin
-    Device^.ProbingDriver := ClassDrivers[DriverIndex].Name;
-    if ClassDrivers[DriverIndex].Probe(Device, @Device^.Interfaces.Interfaces[Index]) then
-    begin
-      Device^.InterfaceDrivers[Index] := ClassDrivers[DriverIndex].Name;
-      Break;
-    end;
+    SetNodeReason(Node, 'the device is gone');
+    Exit(DeviceStartFailed);
   end;
+  Index := Node^.BusIndex;
+  if Device^.InterfaceDrivers[Index] <> nil then
+  begin
+    SetNodeReason(Node, 'another driver claimed the interface');
+    Exit(DeviceStartDeclined);
+  end;
+  Probe := TUsbClassProbe(Node^.Driver^.BusRoutine);
+  Device^.ProbingDriver := Node^.Driver^.Name;
+  Took := Probe(Device, UsbInterface);
   Device^.ProbingDriver := nil;
+  if not Took then
+  begin
+    SetNodeReason(Node, 'its probe left the interface alone');
+    Exit(DeviceStartDeclined);
+  end;
+  Device^.InterfaceDrivers[Index] := Node^.Driver^.Name;
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterUsbInterfaceDriver(var Driver: TDriverDescription; Name: PChar; Matches: PDeviceMatch;
+  Probe: TUsbClassProbe);
+begin
+  RegisterBusDriver(Driver, DeviceBusUsb, Name, Matches, DeviceServiceIoSystem, @StartUsbInterface);
+  Driver.BusRoutine := Pointer(Probe);
 end;
 
 procedure WriteEndpoint(const Endpoint: TUsbEndpointInfo);
@@ -201,17 +221,41 @@ begin
   DebugEndMessage;
 end;
 
+{ The interfaces a driver claimed along with the one it took: their
+  nodes are bound to it. }
+procedure BindClaimedInterfaces(Device: PUsbDevice);
+var
+  Index: Integer;
+  Node: PDeviceNode;
+begin
+  for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
+  begin
+    Node := Device^.InterfaceNodes[Index];
+    if (Node <> nil) and (Device^.InterfaceDrivers[Index] <> nil) and (Node^.State <> DeviceStateStarted) then
+      BindClaimedDeviceNode(Node, FindDeviceDriver(Device^.InterfaceDrivers[Index]),
+        'its interface was claimed by the driver of another');
+  end;
+end;
+
 procedure BindUsbInterfaces(Device: PUsbDevice);
 var
   Index: Integer;
 begin
   if not ParseUsbConfiguration(Device^.Configuration, Device^.ConfigurationLength, Device^.Interfaces) then
     WriteBadConfiguration(Device);
+  { No other thread starts these nodes: binding is held from making
+    them until every one was tried. }
+  AcquireDeviceBinding;
+  CreateUsbNodes(Device);
+  if Device^.Node <> nil then
+    StartBusChildNow(Device^.Node);
   for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
-    if Device^.InterfaceDrivers[Index] = nil then
-      OfferInterface(Device, Index);
-  { After every offer: a driver may claim an interface after it, or one
+    if (Device^.InterfaceNodes[Index] <> nil) and (Device^.InterfaceDrivers[Index] = nil) then
+      StartBusChildNow(Device^.InterfaceNodes[Index]);
+  { After every start: a driver may claim an interface after it, or one
     already passed over. }
+  BindClaimedInterfaces(Device);
+  ReleaseDeviceBinding;
   for Index := 0 to Device^.Interfaces.InterfaceCount - 1 do
     WriteInterfaceLine(Device, Index);
 end;

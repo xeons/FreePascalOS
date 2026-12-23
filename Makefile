@@ -39,6 +39,7 @@
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices and devquery, a PCIe hot plugged NVMe drive in QEMU
+#   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
 #   make usb4-test            USB4: control packets, routes, DROM, paths, tunnels on a simulated domain (host)
 #   make acpi-table-test      ACPI table lengths and checksums checked before use (host)
@@ -1119,6 +1120,16 @@ interrupt-remapping-test: esp $(SYSTEM_DISK)
 device-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-device-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# USB devices and interfaces as device nodes in QEMU: the [devices]
+# list's USB part, the tree below the xHCI function, a keyboard
+# interface's candidates (gamepad declined, hid by its class rule),
+# driver.disable=audio, and a USB disk and a keyboard plugged in and
+# out through QEMU's monitor, their nodes bound and removed, with the
+# events (docs/architecture/device-nodes.md, "USB").
+.PHONY: usb-nodes-qemu-test
+usb-nodes-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-usb-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # The timers in several configurations (the HPET as the clock and the
 # broadcast timer, by I/O APIC input, FSB message and legacy replacement,
 # the watchdog's fallback, no HPET nor PIT, KVM), each with timetest,
@@ -1826,7 +1837,8 @@ $(IOMMU_TEST): tools/IommuTest/IommuTest.pas tools/IommuTest/framework16-ivrs.da
 iommu-test: $(IOMMU_TEST)
 	$(IOMMU_TEST)
 
-# The device manager's decisions: PCI match rules and their ranks,
+# The device manager's decisions: PCI and USB match rules and their ranks
+# (USB: usb_device_id's fields, the vendor specific class rule, table order),
 # candidate ranking (user choice, subsystem, vendor and device,
 # compatible, class, fallback; disabled never wins), start order and
 # what a node waits for, and the cycle check of dependency links
@@ -1834,7 +1846,7 @@ iommu-test: $(IOMMU_TEST)
 DEVICE_NODES_TEST := build/tools/DeviceNodesTest
 
 $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas kernel/io/Io.DeviceMatching.pas \
-		kernel/io/Io.DeviceStartPlanning.pas kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
+		kernel/io/Io.UsbMatching.pas kernel/io/Io.DeviceStartPlanning.pas kernel/io/Io.TextBuffers.pas shared/Abi.Devices.inc
 	@mkdir -p build/tools/device-nodes-test-units
 	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/io -Fushared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
 		-FEbuild/tools -FUbuild/tools/device-nodes-test-units $<

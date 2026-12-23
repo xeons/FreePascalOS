@@ -99,6 +99,9 @@ uses
   Drivers.UsbDescriptors,
   Drivers.UsbHubDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.UsbTopology,
   Debug.Output;
 
@@ -704,9 +707,18 @@ begin
   end;
 end;
 
+var
+  HubMatches: array[0..2] of TDeviceMatch;
+  HubDriver: TDriverDescription;
+
+{ Linux's hub_id_table without its quirk entries: a hub device, a hub
+  interface. }
 procedure RegisterUsbHubDriver;
 begin
-  RegisterUsbClassDriver('hub', @ProbeUsbHub);
+  HubMatches[0] := UsbDeviceClassMatch(UsbClassHub, MatchAny, MatchAny, nil);
+  HubMatches[1] := UsbInterfaceClassMatch(UsbClassHub, MatchAny, MatchAny, nil);
+  HubMatches[2] := EndOfMatches;
+  RegisterUsbInterfaceDriver(HubDriver, 'hub', @HubMatches[0], @ProbeUsbHub);
 end;
 
 end.

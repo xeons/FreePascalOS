@@ -56,6 +56,9 @@ uses
   Drivers.XhciIsochronous,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.UsbTopology,
   Debug.Output;
 
@@ -412,9 +415,17 @@ begin
   Result := True;
 end;
 
+var
+  AudioMatches: array[0..1] of TDeviceMatch;
+  AudioDriver: TDriverDescription;
+
+{ snd-usb-audio's generic entry: an audio control interface (its
+  streaming interface is claimed with it). }
 procedure RegisterUsbAudioDriver;
 begin
-  RegisterUsbClassDriver('audio', @ProbeUsbAudio);
+  AudioMatches[0] := UsbInterfaceClassMatch(ClassAudio, SubclassAudioControl, MatchAny, nil);
+  AudioMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(AudioDriver, 'audio', @AudioMatches[0], @ProbeUsbAudio);
 end;
 
 end.
