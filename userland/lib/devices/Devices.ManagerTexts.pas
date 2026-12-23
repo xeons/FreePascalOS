@@ -51,6 +51,9 @@ function DeviceOutcomeText(Outcome: LongWord): string;
 function DeviceLinkKindText(Kind: LongWord): string;
 { "added", "removed", "bound", "waiting", "events-lost"... }
 function DeviceEventKindText(Kind: LongWord): string;
+{ A resource ledger kind's word ("dma-buffer"), as the kernel's log has
+  it. }
+function DeviceLedgerKindText(Kind: LongWord): string;
 
 implementation
 
@@ -215,6 +218,35 @@ begin
     DeviceEventConfigurationChanged: Result := 'configuration';
     DeviceEventActionRequested: Result := 'action';
     DeviceEventEventsLost: Result := 'events-lost';
+    DeviceEventLedgerLeak: Result := 'ledger-leak';
+    DeviceEventLedgerCheckFailed: Result := 'check-failed';
+  else
+    Result := Format('kind-%d', [Kind]);
+  end;
+end;
+
+function DeviceLedgerKindText(Kind: LongWord): string;
+begin
+  case Kind of
+    DeviceLedgerHeap: Result := 'memory';
+    DeviceLedgerDmaBuffer: Result := 'dma-buffer';
+    DeviceLedgerDmaMapping: Result := 'dma-mapping';
+    DeviceLedgerDeviceMemory: Result := 'device-memory';
+    DeviceLedgerIoPorts: Result := 'io-ports';
+    DeviceLedgerFirmware: Result := 'firmware';
+    DeviceLedgerInterrupt: Result := 'interrupt';
+    DeviceLedgerTimer: Result := 'timer';
+    DeviceLedgerThread: Result := 'thread';
+    DeviceLedgerDeferredCall: Result := 'deferred-call';
+    DeviceLedgerDeviceFile: Result := 'device-file';
+    DeviceLedgerNetworkAdapter: Result := 'network-adapter';
+    DeviceLedgerBlockDevice: Result := 'block-device';
+    DeviceLedgerAudio: Result := 'audio';
+    DeviceLedgerInput: Result := 'input';
+    DeviceLedgerDisplay: Result := 'display';
+    DeviceLedgerClass: Result := 'class';
+    DeviceLedgerEvent: Result := 'event';
+    DeviceLedgerHandler: Result := 'handler';
   else
     Result := Format('kind-%d', [Kind]);
   end;

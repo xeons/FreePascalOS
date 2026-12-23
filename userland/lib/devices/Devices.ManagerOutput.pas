@@ -45,6 +45,9 @@ procedure WriteWhyDriver(Node: TDeviceNode; Lines: TStrings; const Indent: strin
 { Its suppliers and consumers. }
 procedure WriteLinks(Node: TDeviceNode; Lines: TStrings; const Indent: string);
 procedure WriteHistory(Node: TDeviceNode; Lines: TStrings; const Indent: string);
+{ What its driver holds (the resource ledger): by kind, then each thing
+  (root), and what checking found. }
+procedure WriteLedger(Node: TDeviceNode; Lines: TStrings; const Indent: string);
 { "  12.345 s  #17  pci/0000:01:00.0  bound nvme, started" }
 function EventLine(Event: TDeviceEvent): string;
 { The timeline, oldest first; NodeId '' for every device, else that
@@ -167,6 +170,57 @@ begin
   end;
 end;
 
+function LedgerBytesText(Bytes: QWord): string;
+begin
+  if Bytes >= 1024 * 1024 then
+    Result := Format('%d MiB', [Bytes div (1024 * 1024)])
+  else if Bytes >= 1024 then
+    Result := Format('%d KiB', [Bytes div 1024])
+  else
+    Result := Format('%d bytes', [Bytes]);
+end;
+
+procedure WriteLedger(Node: TDeviceNode; Lines: TStrings; const Indent: string);
+var
+  Index: Integer;
+  Text: string;
+  Entry: TDeviceLedgerEntry;
+begin
+  if Length(Node.Ledger.Kinds) = 0 then
+    Lines.Add(Indent + 'nothing')
+  else
+    for Index := 0 to High(Node.Ledger.Kinds) do
+    begin
+      Text := Format('%s%-16s %4d', [Indent, Node.Ledger.Kinds[Index].Name, Node.Ledger.Kinds[Index].Count]);
+      if Node.Ledger.Kinds[Index].Bytes > 0 then
+        Text := Text + '  ' + LedgerBytesText(Node.Ledger.Kinds[Index].Bytes);
+      Lines.Add(Text);
+    end;
+  if Node.Ledger.Checked then
+    Lines.Add(Indent + 'checking mode on (driver.check=)');
+  if Node.Ledger.RemovalChecked then
+    Lines.Add(Format('%schecked after its removal: %d left', [Indent, Node.Ledger.LeakCount]));
+  if Node.Ledger.ViolationCount > 0 then
+    Lines.Add(Format('%s%d checking mode checks failed (the kernel log has them)', [Indent,
+      Node.Ledger.ViolationCount]));
+  for Index := 0 to High(Node.Ledger.Entries) do
+  begin
+    Entry := Node.Ledger.Entries[Index];
+    Text := Format('%s  %-14s', [Indent, Entry.Kind]);
+    if Entry.Key <> 0 then
+      Text := Text + Format(' %x', [Entry.Key]);
+    if Entry.Size > 0 then
+      Text := Text + ' ' + LedgerBytesText(Entry.Size);
+    if Entry.Text <> '' then
+      Text := Text + ' ' + Entry.Text;
+    if Entry.Where <> '' then
+      Text := Text + '  at ' + Entry.Where;
+    Lines.Add(Text);
+  end;
+  if Node.Ledger.MoreEntries then
+    Lines.Add(Indent + '  and more');
+end;
+
 function EventLine(Event: TDeviceEvent): string;
 var
   Device: string;
@@ -242,6 +296,8 @@ begin
       Text := Text + '  disabled (driver.disable=)';
     if Driver.BuiltIn then
       Text := Text + '  built in';
+    if Driver.Checked then
+      Text := Text + '  checked (driver.check=)';
     Lines.Add(Text);
   end;
   Lines.Add(Format('%d drivers', [Length(Tree.Drivers)]));

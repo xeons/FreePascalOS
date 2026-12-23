@@ -145,6 +145,11 @@ begin
       Lines.Add('  History:');
       WriteHistory(Node, Lines, '    ');
     end;
+    if Node.Ledger.Known then
+    begin
+      Lines.Add('  Resources held:');
+      WriteLedger(Node, Lines, '    ');
+    end;
   end;
   if Node.Identifiers.Count > 0 then
   begin
