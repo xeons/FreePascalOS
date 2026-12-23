@@ -135,6 +135,7 @@ uses
   Kernel.Events,
   Io.Dma,
   Io.Pci,
+  Io.DeviceNodes,
   Drivers.UsbDescriptors,
   Drivers.UsbTopology,
   Drivers.XhciTrbs,
@@ -247,6 +248,11 @@ type
     { The class driver being offered an interface (UsbClaimInterface
       claims more for it). }
     ProbingDriver: PChar;
+    { Its device node and its interfaces' (Drivers.UsbBus): made as its
+      interfaces are bound, removed when it is taken away (nil then, and
+      when the node list had no room). Guarded by the port lock. }
+    Node: PDeviceNode;
+    InterfaceNodes: array[0..MaximumUsbInterfaces - 1] of PDeviceNode;
 
     { Private to the xHCI driver. }
     InputContextDma: TDmaBuffer;
@@ -378,6 +384,11 @@ type
 procedure VisitUsbDevices(Visit: TUsbDeviceVisitor; Context: Pointer);
 { Goes up each time a device is set up or taken away. }
 function UsbDeviceGeneration: QWord;
+{ The device node of the device's controller (nil for a platform
+  controller, which has none yet) and the controller's number ("1" of
+  "1-2.4"). }
+function UsbControllerNode(Device: PUsbDevice): PDeviceNode;
+function UsbControllerNumber(Device: PUsbDevice): LongWord;
 { The PCI function of the device's controller (nil for one that is not
   on PCI): where its ACPI companion is found. }
 function UsbControllerPci(Device: PUsbDevice): PPciDevice;
@@ -466,7 +477,6 @@ uses
   Io.PciMessageInterrupts,
   Io.PlatformDevices,
   Io.DeviceMatching,
-  Io.DeviceNodes,
   Io.DeviceManager,
   Io.PciBus,
   Drivers.XhciRings,
@@ -475,6 +485,7 @@ uses
   Drivers.XhciRootPorts,
   Drivers.Dwc3,
   Drivers.UsbInterfaces,
+  Drivers.UsbBus,
   Drivers.UsbHubs,
   Debug.Output;
 
@@ -624,6 +635,8 @@ type
     PortDevices: array[1..MaximumRootPorts] of PUsbDevice;
     PortFailed: array[1..MaximumRootPorts] of Boolean;
     PortLock: TMutex;
+    { Its PCI function's node (nil for a platform controller). }
+    Node: PDeviceNode;
     { From suspending until the controller is set up again after waking:
       its ports say nothing about the devices then, and are not looked
       at. }
@@ -1851,6 +1864,16 @@ begin
     CloseIsochronousStream(Device, Stream);
 end;
 
+function UsbControllerNode(Device: PUsbDevice): PDeviceNode;
+begin
+  Result := PXhciController(Device^.Controller)^.Node;
+end;
+
+function UsbControllerNumber(Device: PUsbDevice): LongWord;
+begin
+  Result := PXhciController(Device^.Controller)^.Number;
+end;
+
 function UsbControllerPci(Device: PUsbDevice): PPciDevice;
 begin
   Result := PXhciController(Device^.Controller)^.Pci;
@@ -2862,8 +2885,9 @@ end;
 
 { The device was unplugged (or failed): a hub's devices go first, then
   its transfers fail (the one waited for at once), the controller
-  forgets its slot, and its class drivers are told (once). The record
-  is kept: a class driver may still hold it. }
+  forgets its slot, its class drivers are told (once) and its device
+  nodes are removed. The record is kept: a class driver may still hold
+  it. }
 procedure TakeDeviceAway(Controller: PXhciController; Device: PUsbDevice; What: PChar);
 var
   Index: Integer;
@@ -2878,6 +2902,8 @@ begin
   ReportDeviceEvent(Device, What);
   for Index := 0 to Device^.RemovalHandlerCount - 1 do
     Device^.RemovalHandlers[Index].Handler(Device, Device^.RemovalHandlers[Index].Context);
+  { Then its nodes go (its interfaces' first), each removal posted. }
+  RemoveUsbNodes(Device);
 end;
 
 procedure UsbTakeDeviceAway(Device: PUsbDevice; What: PChar);
@@ -3495,7 +3521,7 @@ begin
   end;
 end;
 
-function StartPciController(Pci: PPciDevice): Integer;
+function StartPciController(Pci: PPciDevice; Node: PDeviceNode): Integer;
 var
   Controller: PXhciController;
   Bar: TPciBar;
@@ -3507,6 +3533,7 @@ begin
   if Controller = nil then
     Exit;
   Controller^.Pci := Pci;
+  Controller^.Node := Node;
   GetPciDmaAttributes(Pci, Controller^.Dma);
   PciEnableDevice(Pci, True);
   Controller^.Capabilities := PByte(MapDeviceMemory(Bar.PhysicalAddress, Bar.SizeInBytes));
@@ -3558,7 +3585,7 @@ var
   Before: Integer;
 begin
   Before := ControllerCount;
-  StartPciController(PciOfNode(Node));
+  StartPciController(PciOfNode(Node), Node);
   if ControllerCount > Before then
     Exit(DeviceStartOk);
   SetNodeReason(Node, 'the controller could not be reset or run');

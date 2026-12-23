@@ -89,6 +89,9 @@ uses
   Drivers.Xhci,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.UsbStorageStatus,
   Drivers.UsbStorageTransport,
   Debug.Output;
@@ -535,11 +538,19 @@ begin
   end;
 end;
 
+var
+  StorageMatches: array[0..1] of TDeviceMatch;
+  StorageDriver: TDriverDescription;
 
+{ Linux's usb-storage entry for SCSI over bulk-only transport
+  (USUAL_DEV(USB_SC_SCSI, USB_PR_BULK)); the other subclasses and
+  transports, and unusual_devs.h, are not driven. }
 procedure RegisterUsbStorageDriver;
 begin
   InitializeUsbStorageTransport;
-  RegisterUsbClassDriver('usb-storage', @ProbeUsbStorage);
+  StorageMatches[0] := UsbInterfaceClassMatch(UsbClassMassStorage, SubclassScsi, ProtocolBulkOnly, nil);
+  StorageMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(StorageDriver, 'usb-storage', @StorageMatches[0], @ProbeUsbStorage);
 end;
 
 end.

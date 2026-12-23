@@ -66,6 +66,9 @@ uses
   Drivers.Xhci,
   Drivers.UsbDescriptors,
   Drivers.UsbInterfaces,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
   Drivers.BluetoothUsbFrames,
   Drivers.BluetoothUsbSco,
   Bluetooth.Packets,
@@ -403,9 +406,20 @@ begin
   StartBluetoothThread(Controller);
 end;
 
+var
+  BluetoothMatches: array[0..3] of TDeviceMatch;
+  BluetoothDriver: TDriverDescription;
+
+{ btusb's: Intel's RAM bootloader by its id (left alone by the probe),
+  a Bluetooth device by its class, a Bluetooth interface (the Intel
+  ids' quirks are the probe's, IntelBluetooth.Rules). }
 procedure RegisterUsbBluetoothDriver;
 begin
-  RegisterUsbClassDriver('bluetooth', @ProbeUsbBluetooth);
+  BluetoothMatches[0] := UsbDeviceMatch(IntelVendorId, $0A5A, nil);
+  BluetoothMatches[1] := UsbDeviceClassMatch($E0, $01, $01, nil);
+  BluetoothMatches[2] := UsbInterfaceClassMatch($E0, $01, $01, nil);
+  BluetoothMatches[3] := EndOfMatches;
+  RegisterUsbInterfaceDriver(BluetoothDriver, 'bluetooth', @BluetoothMatches[0], @ProbeUsbBluetooth);
 end;
 
 end.

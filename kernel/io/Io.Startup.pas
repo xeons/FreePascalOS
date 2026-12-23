@@ -96,6 +96,8 @@ uses
   Drivers.Xhci,
   Usb4.ConnectionManager,
   Drivers.UsbHubs,
+  Drivers.UsbBus,
+  Drivers.QmkKeyboardBacklight,
   Drivers.AmdGpio,
   Drivers.IntelGpio,
   Drivers.DesignWareI2c,
@@ -296,10 +298,16 @@ begin
     the I2C controllers that are ACPI devices (AMD's; Intel's LPSS ones
     are PCI functions). }
   StartWirelessLayer;
+  { The USB drivers (with the device manager, which matches the nodes
+    of the devices xHCI finds against them; among equal ranks the
+    earlier registered is tried first). }
+  RegisterUsbDeviceDriver;
   RegisterUsbHubDriver;
   RegisterUsbStorageDriver;
-  { Before the HID driver: a game pad's X and Y are no pointer. }
+  { Before the HID driver: a game pad's X and Y are no pointer, a
+    Framework module's raw HID interface is its backlight. }
   RegisterUsbGamepadDriver;
+  RegisterQmkBacklightDriver;
   RegisterUsbHidDriver;
   RegisterUsbAudioDriver;
   RegisterUsbBluetoothDriver;

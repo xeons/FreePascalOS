@@ -21,8 +21,10 @@
   numpad and macropad modules (vendor 32AC), through the VIA protocol on
   their raw HID interface (Drivers.QmkVia says the bytes).
 
-  The HID class driver offers each Framework HID interface here first
-  (ProbeQmkRawHid): one whose report descriptor is QMK's raw HID
+  The driver "qmk-backlight" matches the HID interfaces of vendor 32AC
+  and comes before the HID driver among equals (Io.Startup registers
+  it first; a declined interface goes on to "hid"): one whose report
+  descriptor is QMK's raw HID
   collection (usage page FF60h, usage 61h) with an interrupt IN and an
   interrupt OUT endpoint is taken. The protocol version is asked, then
   the brightness of the RGB matrix, the LED matrix and the backlight
@@ -48,9 +50,8 @@ uses
   Drivers.Xhci,
   Drivers.UsbDescriptors;
 
-{ Takes Interface if it is a Framework module's raw HID interface with
-  lighting; False otherwise (the HID driver goes on with it). }
-function ProbeQmkRawHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
+{ Registers the driver (before the HID driver). }
+procedure RegisterQmkBacklightDriver;
 
 implementation
 
@@ -62,6 +63,10 @@ uses
   Kernel.Mutex,
   Memory.KernelHeap,
   Io.KeyboardBacklight,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.UsbMatching,
+  Drivers.UsbInterfaces,
   Drivers.QmkVia,
   Debug.Output;
 
@@ -190,6 +195,8 @@ begin
   DebugEndMessage;
 end;
 
+{ Takes the interface if it is a Framework module's raw HID interface
+  with lighting; False otherwise (the HID driver goes on with it). }
 function ProbeQmkRawHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   VendorId: Word;
@@ -261,6 +268,17 @@ begin
     end;
   end;
   Say(Light, 'VIA answers, but no lighting channel does (a module without lights)');
+end;
+
+var
+  QmkMatches: array[0..1] of TDeviceMatch;
+  QmkDriver: TDriverDescription;
+
+procedure RegisterQmkBacklightDriver;
+begin
+  QmkMatches[0] := UsbVendorInterfaceMatch(FrameworkVendorId, UsbClassHid, MatchAny, MatchAny, nil);
+  QmkMatches[1] := EndOfMatches;
+  RegisterUsbInterfaceDriver(QmkDriver, 'qmk-backlight', @QmkMatches[0], @ProbeQmkRawHid);
 end;
 
 end.

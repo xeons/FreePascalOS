@@ -459,8 +459,10 @@ begin
   StartNetworkShell;
   StartFallbackAddressing(NetworkLogIsWanted or NetworkShellIsWanted);
   InitializeDisplays(PBootInformation(Context)^.Framebuffer);
-  { Every PCI function with its driver, or why it has none. }
+  { Every PCI function with its driver, or why it has none; then every
+  USB device and interface. }
   WriteDeviceList(DeviceBusPci);
+  WriteDeviceList(DeviceBusUsb);
   StartAcpiEvents;
   { The lid, the AC adapter, ACPI's backlight and a Framework laptop's
     embedded controller (Power.Platform). }
