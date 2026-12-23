@@ -57,8 +57,6 @@ const
   { At least the models listed (the driver's match table is this big). }
   MaximumE1000Models = 96;
 
-{ The model with DeviceId (Intel's vendor ID assumed), or nil. }
-function FindE1000Model(DeviceId: Word): PE1000Model;
 { Every model, for the driver's match table. }
 function E1000ModelCount: Integer;
 function E1000ModelAt(Index: Integer): PE1000Model;
@@ -165,16 +163,6 @@ end;
 function E1000ModelAt(Index: Integer): PE1000Model;
 begin
   Result := @Models[Index];
-end;
-
-function FindE1000Model(DeviceId: Word): PE1000Model;
-var
-  Index: Integer;
-begin
-  for Index := 0 to ModelCount - 1 do
-    if Models[Index].DeviceId = DeviceId then
-      Exit(@Models[Index]);
-  Result := nil;
 end;
 
 end.

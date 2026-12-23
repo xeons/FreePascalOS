@@ -51,8 +51,6 @@ function FindRtl8125Version(Xid: Word): PRtl8125Version;
 { For a chip whose XID is not known: the most common version of the
   family its PCI ID belongs to (tried, with a warning). }
 function FallbackRtl8125Version(DeviceId: Word): PRtl8125Version;
-{ True for the PCI IDs of the RTL8125/8126 family. }
-function IsRtl8125Family(VendorId, DeviceId: Word): Boolean;
 function IsRtl8126DeviceId(DeviceId: Word): Boolean;
 
 implementation
@@ -92,12 +90,6 @@ begin
     Result := @Versions[Fallback8126Index]
   else
     Result := @Versions[Fallback8125Index];
-end;
-
-function IsRtl8125Family(VendorId, DeviceId: Word): Boolean;
-begin
-  Result := (VendorId = $10EC) and
-    ((DeviceId = $8125) or (DeviceId = $3000) or (DeviceId = $8126) or (DeviceId = $5000));
 end;
 
 end.

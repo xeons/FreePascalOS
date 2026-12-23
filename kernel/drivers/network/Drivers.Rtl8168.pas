@@ -127,11 +127,6 @@ begin
     Link.SpeedMegabits := 10;
 end;
 
-function IsRtl8168(Pci: PPciDevice): Boolean;
-begin
-  Result := (Pci^.VendorId = RealtekVendorId) and ((Pci^.DeviceId = $8168) or (Pci^.DeviceId = $8161));
-end;
-
 function StartCard(Pci: PPciDevice): Boolean;
 var
   Chip: TRealtekChip;
