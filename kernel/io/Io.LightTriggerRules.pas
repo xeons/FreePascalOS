@@ -48,7 +48,10 @@ const
   DiskBlinkMilliseconds = 30;
 
 type
-  TLightTriggerKind = (TriggerNone, TriggerDefaultOn, TriggerState, TriggerBlink, TriggerSupply);
+  { TriggerHardware: the light's own hardware trigger (Linux's
+    led_hw_trigger_type, such as cros-ec's "chromeos-auto"): the light's
+    device drives it; LightTriggerKindOf never answers it. }
+  TLightTriggerKind = (TriggerNone, TriggerDefaultOn, TriggerState, TriggerBlink, TriggerSupply, TriggerHardware);
 
   { What a power supply trigger follows. }
   TSupplyTriggerRule = (SupplyChargingOrFull, SupplyCharging, SupplyFull, SupplyChargingBlinkFullSolid,

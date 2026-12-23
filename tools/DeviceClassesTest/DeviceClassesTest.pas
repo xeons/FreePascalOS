@@ -45,7 +45,8 @@ uses
   Io.ScsiSense,
   Io.MmcCardRegisters,
   Io.TypecStates,
-  Io.UcsiProtocol;
+  Io.UcsiProtocol,
+  Io.LightColors;
 
 var
   Failures: Integer = 0;
@@ -264,6 +265,35 @@ begin
   Check(TextIsEqual(@Text[0], '035344534333324780123456780155' + '00'), 'cid text: ' + StrPas(@Text[0]));
 end;
 
+procedure CheckLightColors;
+var
+  Values: TLightComponents;
+  Colors: array[0..2] of Byte;
+  Text: array[0..63] of Char;
+begin
+  Check(TextIsEqual(LightColorName(LightColorMulti), 'multicolor') and TextIsEqual(LightColorName(LightColorAmber),
+    'amber') and TextIsEqual(LightColorName(99), ''), 'light colour names');
+  { DIV_ROUND_CLOSEST(brightness * intensity, max_brightness). }
+  Check(LightColorComponent(100, 100, 100) = 100, 'a part at full');
+  Check(LightColorComponent(50, 255, 100) = 128, 'a part rounded to the closest');
+  Check(LightColorComponent(0, 100, 100) = 0, 'a dark part');
+  Check(ParseLightIntensities('100 0x20 010' + #10, 3, Values) and (Values[0] = 100) and (Values[1] = 32) and
+    (Values[2] = 8), 'multi_intensity read as %i');
+  Check(not ParseLightIntensities('100 20', 3, Values), 'multi_intensity: too few');
+  Check(not ParseLightIntensities('1 2 3 4', 3, Values), 'multi_intensity: too many');
+  Check(not ParseLightIntensities('-1 2 3', 3, Values), 'multi_intensity: negative');
+  Values[0] := 255;
+  Values[1] := 0;
+  Values[2] := 7;
+  FormatLightIntensities(Values, 3, @Text[0], SizeOf(Text));
+  Check(TextIsEqual(@Text[0], '255 0 7'), 'multi_intensity shown: ' + StrPas(@Text[0]));
+  Colors[0] := LightColorRed;
+  Colors[1] := LightColorGreen;
+  Colors[2] := LightColorBlue;
+  FormatLightColorNames(@Colors[0], 3, @Text[0], SizeOf(Text));
+  Check(TextIsEqual(@Text[0], 'red green blue'), 'multi_index: ' + StrPas(@Text[0]));
+end;
+
 { A model PPM: one dual role connector with a PD charger dock (20 V at
   3 A of 3.25 A, the second of its two fixed PDOs) in DisplayPort mode. }
 type
@@ -472,6 +502,7 @@ begin
   CheckScsi;
   CheckSdRegisters;
   CheckUcsi;
+  CheckLightColors;
   if Failures > 0 then
   begin
     WriteLn('DEVICE CLASSES TEST: ', Failures, ' of ', Checks, ' checks failed');

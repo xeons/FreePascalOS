@@ -60,6 +60,7 @@ uses
   Drivers.ChromeEcUsbPdCharger,
   Drivers.ChromeEcHwmon,
   Drivers.ChromeEcTypec,
+  Drivers.ChromeEcLeds,
   Io.PowerSupplyProperties,
   Io.PowerSupplies,
   Io.PlatformDevices,
@@ -138,6 +139,11 @@ begin
         AttachChromeEcHwmon(Node)
       else
         DetachChromeEcHwmon;
+    EcCellLeds:
+      if Running then
+        AttachChromeEcLeds(Node)
+      else
+        DetachChromeEcLeds;
     EcCellUsbPdCharger:
       if Running then
       begin
@@ -202,6 +208,7 @@ begin
     EcCellHwmon: Result := 'cros-ec-hwmon';
     EcCellChargeControl: Result := 'cros-charge-control';
     EcCellKeyboardLeds: Result := 'cros-keyboard-leds';
+    EcCellLeds: Result := 'cros-ec-led';
   else
     Result := 'cros-usbpd-charger';
   end;
