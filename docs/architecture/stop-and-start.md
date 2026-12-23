@@ -1,6 +1,6 @@
 # Stop and start (kernel)
 
-<!-- summary: migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted and which refuse, the tests, what phase 3 found -->
+<!-- summary: migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted and which refuse (boot-set suppliers), PCI hot plug removal, the tests, what phase 3 found -->
 
 Part of the architecture notes; the index of every section is in
 [docs/Architecture.md](../Architecture.md).
@@ -249,10 +249,17 @@ them.
 | amd-gpio, intel-gpio | the controller's interrupt disconnected, once no line of it is connected (`UnregisterGpioController` refuses before) | the registers' mappings, the controller | a line's disconnect (`DisconnectGpioInterrupt`): AMD's pin disabled and masked, its status cleared (`DisconnectedPinValue`, Linux's `amd_gpio_irq_disable`), Intel's pad's enable bit and status cleared; a handler running finishes first; the pin is a `DeviceLedgerHandler` entry of the consumer's |
 | designware-i2c, intel-lpss-i2c | the bus unregistered (`UnregisterI2cBus`: its devices' nodes removed, refused while one still runs, as `i2c_del_adapter` removes its clients first), interrupts masked, the controller disabled, its interrupt disconnected; LPSS held in reset | the controller, the registers' mappings | started again: the devices' nodes are made anew (new Ids) and bound |
 | i2c-hid | the device thread told to end: inputs released, the touchpad parked, the pointer and light sensor given back, the device put to sleep (`SET_POWER`), its attention line disconnected; the thread is the kernel's before it says it ended | the device record, its input class device | the touchpad (kernel's, by name) is taken back by the next start with its input source, its frames and gestures started over; the input class hold lets go of fingers and buttons first |
-| usb4-nhi | its domain's thread takes the domain down (`Usb4.Teardown`: tunnels to the deepest routers first, DisplayPort, USB3, PCIe; then the device routers, deepest first) and ends; rings stopped, interrupts masked, MSI/MSI-X disconnected, Intel's force power let go | the rings' and frames' DMA buffers, BAR 0's mapping, the record | refused while a PCIe tunnel is up (below); started after boot, its domain starts at once in the same slot (the host router is reset, so tunnels cannot outlive the driver as in Linux's `tb_stop`) |
+| usb4-nhi | its domain's thread takes the domain down (`Usb4.Teardown`: tunnels to the deepest routers first, DisplayPort, USB3, PCIe; then the device routers, deepest first) and ends; rings stopped, interrupts masked, MSI/MSI-X disconnected, Intel's force power let go | the rings' and frames' DMA buffers, BAR 0's mapping, the record | the PCIe root and downstream ports the firmware names (`_DSD` `usb4-host-interface`, `Usb4.PortLinks`, Linux's `tb_acpi_add_links`) are its consumers, so they and the functions behind the tunnels stop first; refused only while a PCIe tunnel is up and no port is named; started after boot, its domain starts at once in the same slot (the host router is reset, so tunnels cannot outlive the driver as in Linux's `tb_stop`) |
 | uart-pl011, serial-8250 (device tree) | as the ACPI ones: interrupt disconnected (RP1's through `DisconnectRp1Interrupt`), UART interrupts off | nothing (the port is the kernel's) | the console's refuses |
 | gem (RP1), genet (Pi 4, ACPI) | transmits refused, receive and transmit off, interrupts masked, timers and deferred calls cancelled, interrupt disconnected; GENET's DMA engines stopped (a stop fails if one does not) | rings, ring pages, registers mapping, the card | the adapter stays the network layer's for the next start |
-| simple-pm-bus, fixed-clock (device tree) | nothing to let go: children and consumers stop first | nothing | |
+| simple-pm-bus, fixed-clock, brcmstb-reset, brcm-rescal-reset, bcm2712-mip (device tree) | nothing to let go: children and consumers (brcm-pcie by its `resets` and `msi-parent`) stop first | nothing | |
+| pci-bridge, isa-bridge | nothing (the functions below are its children and stop first); the stop's fence turns its bus mastering off | nothing | started again: bus mastering back on (Linux's `pcie_portdrv_remove` leaves the windows to the PCI core) |
+| bcm2712-dma | nothing: each client stopped its channel and gave it back first (`ReleaseDmaChannel`, Linux's `dma_release_channel`); a client's `dmas` link is in use while it holds a channel, so the plan stops it first | the registers' mapping, the controller | refused only if a channel is held by a client that named no node |
+| hdmi-audio | output unregistered (streams to the default), its timer and deferred call cancelled, DMA stopped, the audio InfoFrame no longer sent and the MAI reset and flushed (Linux's `vc4_hdmi_audio_reset`) | the slots, the DMA channel (to bcm2712-dma), the register mappings, the port | a declined start gives back what its steps took; the display's part of the port is left alone |
+| bcm2835-wdt (device tree) | the watchdog unregistered (`UnregisterWatchdog`, Linux's `watchdog_unregister_device` with stop on unregister): stopped, its pets cancelled, its timeout handed to the next one registered | the register mapping | started again, it is armed at once for the timeout handed over; nothing refuses, as no user space can arm it with nowayout here |
+| rp1 | its peripherals stopped first (its children); every source off, every MSI-X vector given back to the MIP (`DisconnectPciMessageVector`, the MIP's `DisconnectMipVector`), MSI-X off | the peripherals' nodes (`RemoveDeviceTreeChildNodes`; links other nodes had to them move to the new nodes the next start makes), the PCIe block's and table's mappings, the record | as Linux's `rp1_remove` |
+| brcm-pcie | nothing of the host: the functions behind it stop first (the root bus's node is its child); the link stays up | the segment's functions, their nodes and the root bus's (`RemovePciSegmentNodes`), the message controller (unregistered, the MIP closed) | the next start takes the kept link over as at boot and makes the functions' nodes (`CreatePciDeviceNodes`); the host's record and register mapping are the kernel's, as Io.Pci's removed entries still point into its configuration window |
+| rp1-fan, rp1-pwm, rp1-clocks | the fan left at full speed (the pin a plain output, low; PWM1 at full duty), the cooling's calls doing nothing meanwhile (they wait on a lock); the clocks keep running | the register mappings | rp1-pwm stops before rp1-clocks (its `clocks` link), and every RP1 peripheral with a clock or a pin of theirs before them (the console's UART refuses); started again, the PWM is set up anew and the fan runs at the speed last asked for |
 
 #### The ACPI drivers
 
@@ -308,29 +315,41 @@ phase 3 converts drivers one by one)", or its own reason:
   and the lines connected through them stay.
 - **The console's UART** (serial8250 or pl011 on that node): the
   kernel's log and `/dev/serial0`.
-- **usb4-nhi while a PCIe tunnel is up** (`NodeStopRefusal`): the PCI
-  functions behind it would lose their link under running drivers,
-  since a PCI hot plug removal only marks them gone (`Io.PciHotplug`)
-  and the PCIe ports' driver (pci-bridge) cannot stop. Linux links the
-  ports the firmware names (`_DSD` `usb4-host-interface`,
-  `tb_acpi_add_links`) to the NHI so they stop first; that needs
-  pci-bridge and hot plug removal converted.
-- **The Pi 5's and the device tree's other drivers**, each with its
-  reason: bcm2835-wdt (`Io.Watchdog` keeps the one watchdog for the
-  whole run), bcm2835-mbox (the firmware's mailbox, asked at any time
-  by the kernel), bcm2712-dma (`RequestDmaChannel` has no release),
-  hdmi-audio (its DMA channel, and the driver's table of ports), rp1
-  (its peripherals' nodes are not removed and re-made, its MSI-X
-  vectors cannot be given back to the PCIe host's MSI controller),
-  brcm-pcie (its functions are not removed with it), rp1-fan, rp1-pwm
-  and rp1-clocks (the kernel's cooling and board clocks use them from
-  no node), dwc3 (it runs an xHCI controller), and the kernel's own
-  platform nodes (gic, arch-timer, psci, rtc-pl031; pci-host-generic;
-  the PCIe host's resets and MSI controller; the firmware's interface
-  and clocks).
+- **usb4-nhi while a PCIe tunnel is up and the firmware names no port
+  of it** (`NodeStopRefusal`): the functions behind the tunnel are not
+  in the plan, so they would only stop as the tunnel's link goes down
+  under them.
+- **Boot-set suppliers**, which the kernel itself uses from boot to
+  shutdown, from no node that could be stopped first: bcm2835-mbox
+  (the firmware's mailbox: clocks, the board's power, the display ask
+  it at any time), the kernel's own platform nodes (gic, arch-timer,
+  psci, rtc-pl031: the HAL's), pci-host-generic (Io.Pci enumerated its
+  functions at boot and nothing scans an ECAM host again), and the
+  firmware's interface and clocks (raspberrypi-firmware,
+  raspberrypi-clk).
+- **dwc3:** it runs an xHCI controller (with xHCI).
 - Everything else (graphics, wireless, Bluetooth, the remaining
   platform drivers) has not been gone through. No Realtek card reader
   driver exists yet.
+
+### PCI hot plug removal
+
+A port's link going down, or its slot's attention button (QEMU's
+`device_del`), removes what is below it as Linux's
+`pci_stop_and_remove_bus_device` does: the drivers of the functions
+below stop first, the topmost first, each with its children and
+consumers (`StopNodesGoingAway`, as an unbind: class devices fail),
+then the functions are marked gone and their nodes removed. After the
+attention button (`pciehp_disable_slot`) the drivers stop while the
+hardware is still there and the slot is powered off after; after a
+link down (a surprise removal, a USB4 tunnel taken down) the functions
+are marked gone first, so their drivers do not wait on the hardware. A
+driver that cannot stop is left with registers that read as all ones.
+A removal while an action runs waits for it at most three seconds (the
+action may be waiting for the caller: a USB4 host interface's stop ends
+its tunnels from its domain thread), else leaves the drivers. The disk
+of a removed drive stays, failing every transfer, as after an unbind:
+block devices are never taken away.
 
 ### Tests
 
@@ -373,6 +392,18 @@ phase 3 converts drivers one by one)", or its own reason:
   (reads fail) and bound, its disk statistics filter moving each time.
   Run plain and with `TEST_KERNEL_OPTIONS=driver.check=all`.
 - `make device-manager-test`: the Device Manager's actions (`--act`).
+- `make device-nodes-qemu-test`: an NVMe drive hot plugged into a root
+  port and taken away again (`device_del`, the attention button): its
+  driver stops before the slot is powered off, its disk fails from
+  then, and the ledger finds nothing left.
+- `make arm64-native-test`, case dt-stop: device actions through the
+  TCP debug shell's `device` command (`Kernel.DebugShellDevices`) on
+  QEMU's virt machine: the platform bus restarted and an AC'97 card
+  behind the tree's ECAM host restarted and cycled, each with nothing
+  left; the fixed clock's plan refused for a consumer; the console's
+  PL011, the GIC, PSCI and the ECAM host refused with their reasons.
+  The Pi 5's drivers (RP1, its peripherals, brcm-pcie, HDMI audio, the
+  watchdog) are built but run only on the board.
 - The suspend tests (`suspend-idle-test` and the S3 tests) run the new
   order.
 
@@ -453,10 +484,29 @@ phase 3 converts drivers one by one)", or its own reason:
 - **Our USB4 start resets the host router**, so the tunnels Linux keeps
   across `tb_stop` (PCIe, USB3, active DisplayPort) are taken down
   here, in order, rather than cut by the next start.
-- **Some interrupt controllers cannot give a vector back.** The PCIe
-  host's MSI controller on the Pi 5 has no disconnect, so RP1 keeps
-  each source's vector for its next connection and only masks and
-  disables the source.
+- **Some interrupt controllers could not give a vector back.** The Pi
+  5's MIP handed vectors out in sequence; it keeps a map of the taken
+  ones now, PCI message controllers have a disconnect, and RP1 gives
+  its vectors back when it stops (a peripheral's restart keeps its
+  source's vector).
+- **A thread object outlives its thread.** A driver thread that ended
+  just before its node's removal was checked left its 4 KiB object
+  counted as the node's until the reaper dropped it: the intermittent
+  "4 KiB left" after NVMe and AHCI rebinds. Thread objects are the
+  kernel's; the thread still works for its creator's node.
+- **QEMU's hot unplug needs the attention button.** `device_del` on a
+  PCI Express slot presses the button and waits for the slot's power
+  to go off; the kernel did nothing with it, so nothing was ever
+  removed.
+- **Two units, one name.** `PlatformDeviceOfNode` is in
+  Io.AcpiPlatformDrivers and Io.DeviceTreeBus; the serial driver had
+  both, and the ACPI one won, so a device tree UART's refusal and stop
+  never saw their device (the console's PL011 restarted). The device
+  tree calls name their unit now.
+- **Nodes made again must keep their consumers.** RP1's peripherals'
+  nodes are removed and made again with RP1; a node outside RP1 that
+  links to one (a GPIO line, a clock) would wait for the removed node
+  for ever, so the new node takes the old one's links.
 - **Failed bring-ups leaked.** GEM's and GENET's probes left their
   mappings and DMA pages behind on every failure path; the stop work
   gave them one routine that frees what was taken.

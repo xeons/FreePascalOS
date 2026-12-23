@@ -2106,7 +2106,7 @@ The RetroArch port (1.22.2): its FreePascalOS drivers (EGL and Vulkan context dr
 
 ### [Stop and start (kernel)](architecture/stop-and-start.md)
 
-migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted and which refuse, the tests, what phase 3 found
+migration phase 3 of the driver framework as far as it is built: the driver contract (StopDevice, RemoveDevice, StopRefusal, deadlines and the watchdog hook), device queues with sequential, parallel and manual modes and hold, drain and fail fencing, class holds for disks, network adapters and audio, device actions (unbind, bind, rebind, restart, cycle) with their impact, fencing with bus mastering and the IOMMU's blocking domain, the ledger check and reclaim after removal, system sleep in tree and link order with prepare, suspend, late and noirq phases, which drivers are converted and which refuse (boot-set suppliers), PCI hot plug removal, the tests, what phase 3 found
 
   - [The driver contract](architecture/stop-and-start.md#the-driver-contract)
     - Deadlines ([in The driver contract](architecture/stop-and-start.md#the-driver-contract))
@@ -2116,6 +2116,7 @@ migration phase 3 of the driver framework as far as it is built: the driver cont
   - [System sleep](architecture/stop-and-start.md#system-sleep)
   - [Converted](architecture/stop-and-start.md#converted)
   - [Not converted, and why](architecture/stop-and-start.md#not-converted-and-why)
+  - [PCI hot plug removal](architecture/stop-and-start.md#pci-hot-plug-removal)
   - [Tests](architecture/stop-and-start.md#tests)
   - [What phase 3 found](architecture/stop-and-start.md#what-phase-3-found)
 
