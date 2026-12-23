@@ -26,7 +26,8 @@
   __acpi_match_device and i2c_device_match, and its _DEP rules
   (Io.AcpiMatching), on devices of a Framework 16 like AMD laptop;
   compatible matching and the links of device tree nodes on QEMU virt's
-  and the Raspberry Pi 5's trees (DeviceTreeNodeChecks).
+  and the Raspberry Pi 5's trees (DeviceTreeNodeChecks); the resource
+  ledger's table (LedgerTableChecks).
 
     DeviceNodesTest [VIRT.dtb [PI5.dtb]] [--verbose]
 
@@ -48,7 +49,8 @@ uses
   Io.UsbMatching,
   Io.AcpiMatching,
   Io.DeviceStartPlanning,
-  DeviceTreeNodeChecks;
+  DeviceTreeNodeChecks,
+  LedgerTableChecks;
 
 var
   Failures: Integer = 0;
@@ -823,6 +825,7 @@ begin
   TestAcpiTexts;
   TestAcpiDependencies;
   TestWeakSuppliers;
+  TestLedgerTable(@Check);
   TestCompatibleMatching(@Check);
   TestVirtLinks(@Check, TreeArgument(1), IsVerbose);
   TestPi5Links(@Check, TreeArgument(2), IsVerbose);

@@ -43,6 +43,7 @@
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
 #   make device-nodes-qemu-test  driver.disable=, /dev/devices through devices, a PCIe hot plugged NVMe drive in QEMU
 #   make usb-nodes-qemu-test  USB devices and interfaces as nodes: bindings, driver.disable=audio, hot plug in QEMU
+#   make usb-ledger-qemu-test  The resource ledger in checking mode: USB devices plugged in and out, nothing left
 #   make iommu-qemu-test  The core boot test behind QEMU's Intel and AMD IOMMUs with DMA remapping, plus its self test
 #   make usb4-test            USB4: control packets, routes, DROM, paths, tunnels on a simulated domain (host)
 #   make acpi-table-test      ACPI table lengths and checksums checked before use (host)
@@ -1143,6 +1144,17 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 usb-nodes-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-nodes.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# The resource ledger on USB unplug in QEMU, every driver in checking
+# mode (driver.check=all): a keyboard, a mouse, a tablet, a USB disk, a
+# USB audio device, a mouse behind a hub and a hub with a keyboard
+# behind it plugged in and out CYCLES times (default 2), the check
+# after each removal finding nothing left and no check failing;
+# devices show's ledger and devices drivers' checking mode
+# (docs/architecture/resource-ledger.md).
+.PHONY: usb-ledger-qemu-test
+usb-ledger-qemu-test: esp $(SYSTEM_DISK)
+	scripts/test-usb-ledger.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 # ACPI devices as device nodes in QEMU, with tools/AcpiPowerTest's
 # batteries, thermal zones and laptop devices as an SSDT: the [devices]
 # list's ACPI part (battery, ac, thermal, button, i8042, rtc-cmos, hpet,
@@ -1885,8 +1897,9 @@ iommu-test: $(IOMMU_TEST)
 # candidate ranking (user choice, subsystem, vendor and device,
 # compatible, class, fallback; disabled never wins), ACPI and I2C matching
 # (Linux's id order, PRP0001 compatible strings, I2C names, _DEP rules),
-# start order and what a node waits for (weak links too), and the cycle
-# check of dependency links (docs/architecture/driver-framework.md).
+# start order and what a node waits for (weak links too), the cycle
+# check of dependency links (docs/architecture/driver-framework.md) and
+# the resource ledger's table (docs/architecture/resource-ledger.md).
 DEVICE_NODES_TEST := build/tools/DeviceNodesTest
 
 # The device tree checks run on QEMU virt's tree (dumped by QEMU) and the
@@ -1896,6 +1909,7 @@ DEVICE_NODES_VIRT_DTB := build/tools/device-nodes-virt.dtb
 DEVICE_NODES_PI5_DTB = $(or $(PI5_FIRMWARE),$(HOME)/Downloads/pi5/boot)/bcm2712-rpi-5-b.dtb
 
 $(DEVICE_NODES_TEST): tools/DeviceNodesTest/DeviceNodesTest.pas tools/DeviceNodesTest/DeviceTreeNodeChecks.pas \
+		tools/DeviceNodesTest/LedgerTableChecks.pas kernel/io/Io.LedgerTable.pas \
 		kernel/io/Io.DeviceMatching.pas kernel/io/Io.UsbMatching.pas kernel/io/Io.AcpiMatching.pas kernel/io/Io.DeviceStartPlanning.pas \
 		kernel/io/Io.TextBuffers.pas kernel/io/Io.DeviceTreeMatching.pas kernel/io/Io.DeviceTreeLinks.pas \
 		kernel/io/Io.DeviceTreePopulation.pas \
