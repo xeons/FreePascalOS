@@ -1716,6 +1716,31 @@ gaps by target machine") are not phases of this plan: each is written
 against whatever the framework is when its turn comes, and written
 after phase 1 it is written once.
 
+## Decided (2026-12-22)
+
+- **NVIDIA (question 10):** Linux's nouveau/nova path with Mesa's NVK
+  for the MSI's RTX 3060 (open user space, so 3D works here; the same
+  GSP firmware). NVIDIA's open kernel modules are read for behaviour
+  only.
+- **DMA remapping (question 8):** started now, as its own project,
+  ahead of the rest: recovery's fencing, user-mode DMA drivers and
+  USB4 security all wait on it.
+- **Order (questions 6 and 7):** the user left it open; the order
+  chosen is phases 1 to 3 (nodes, ledger, stop and start) first, as
+  everything else builds on them; DMA remapping alongside; then the
+  user-mode phases U0 to U4, since isolation and restart are the
+  framework's main goals and need no loader; then the module loader
+  and the survey's additions. Revisit if image size or "disable a
+  driver at boot" start to hurt.
+- **Fingerprint, printing and scanning (question 14):** native stacks,
+  not ported libfprint, CUPS or SANE. libfprint, CUPS and SANE are
+  read for behaviour only (device protocols, quirks). Printing and
+  scanning start with the driverless protocols most current devices
+  speak (IPP Everywhere / IPP over USB, eSCL); fingerprint readers
+  with the targets' own sensors.
+- **Firmware updates (question 13):** on hold; neither LVFS nor user
+  supplied capsules for now.
+
 ## Open questions
 
 1. **Boot set granularity.** One generic boot set on every image

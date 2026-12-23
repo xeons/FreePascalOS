@@ -1840,6 +1840,7 @@ DRAFT: device nodes, matching, dependencies, composite and sub-nodes, modules, t
 - [Migration plan](architecture/driver-framework.md#migration-plan)
   - Checking mode and fault injection ([in Migration plan](architecture/driver-framework.md#migration-plan))
   - Missing drivers ([in Migration plan](architecture/driver-framework.md#migration-plan))
+- [Decided (2026-12-22)](architecture/driver-framework.md#decided-2026-12-22)
 - [Open questions](architecture/driver-framework.md#open-questions)
 
 ### [File system creation](architecture/file-system-creation.md)
