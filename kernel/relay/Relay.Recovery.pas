@@ -238,10 +238,11 @@ begin
   FailWaitingRequests(Relay, ErrorNoDevice);
   DebugBeginMessage;
   DebugWriteTag('relay');
-  DebugWrite(@Relay^.DriverName[0]);
-  DebugWrite(': ');
+  DebugWrite('/dev/');
   DebugWrite(@Relay^.DeviceName[0]);
-  DebugWriteLine(' failed too often and is marked failed until it is enabled again');
+  DebugWrite(' (driver ');
+  DebugWrite(@Relay^.DriverName[0]);
+  DebugWriteLine(') failed too often and is marked failed until it is enabled again');
   DebugEndMessage;
 end;
 

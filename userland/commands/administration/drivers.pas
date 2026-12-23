@@ -19,6 +19,8 @@
 {
   drivers - the user-mode drivers' relays (/dev/relays, root only)
 
+  ID is a relay's number, its device's name or its driver's name.
+
   drivers [list]                   every relay: its device, driver, state,
                                    generation, restarts, host process and
                                    request counters
@@ -30,10 +32,13 @@
   drivers inject ID RULES          fault injection, as driver.inject=
                                    (crash-every=S, hang-at=MESSAGE,
                                    request-fail=N, interrupt-lose=N,
-                                   interrupt-spurious=N; "" clears)
+                                   interrupt-spurious=N; clear or ""
+                                   clears)
   drivers enable ID                starts a device marked failed again
 
-  Exit status 1 on an error.
+  Exit status 1 on an error. The subcommands are those of the Device
+  Manager design's drivers command (driver-framework-device-manager.md,
+  "The command line"), which takes this one's place with /dev/devices.
 }
 program drivers;
 
@@ -168,13 +173,32 @@ begin
     Fail(Format('relay %d refused (error %d)', [Id, -Result]));
 end;
 
+{ A relay by its id, its device's name (relaytest, /dev/relaytest) or
+  its driver's name. }
 function RelayId(Position: LongInt): LongWord;
 var
   Value: LongInt;
+  Name: string;
+  Relay: TAbiRelayList;
+  Index: LongInt;
 begin
-  if not TryStrToInt(ParamStr(Position), Value) or (Value <= 0) then
-    Fail('not a relay id: ' + ParamStr(Position));
-  Result := LongWord(Value);
+  Name := ParamStr(Position);
+  if TryStrToInt(Name, Value) then
+  begin
+    if Value <= 0 then
+      Fail('not a relay id: ' + Name);
+    Exit(LongWord(Value));
+  end;
+  if Copy(Name, 1, 5) = '/dev/' then
+    Delete(Name, 1, 5);
+  Relay := Default(TAbiRelayList);
+  if Call(ControlRelayList, @Relay, SizeOf(Relay), ControlDataOut) < 0 then
+    Fail('cannot list the relays');
+  for Index := 0 to LongInt(Relay.Count) - 1 do
+    if (StrPas(@Relay.Relays[Index].DeviceName[0]) = Name) or (StrPas(@Relay.Relays[Index].DriverName[0]) = Name) then
+      Exit(Relay.Relays[Index].RelayId);
+  Fail('no relay for ' + ParamStr(Position));
+  Result := 0;
 end;
 
 var
@@ -195,8 +219,10 @@ begin
     Command(ControlRelayRestart, RelayId(2), 0, '')
   else if (Verb = 'enable') and (ParamCount = 2) then
     Command(ControlRelayEnable, RelayId(2), 0, '')
+  else if (Verb = 'inject') and (ParamCount = 3) and (ParamStr(3) = 'clear') then
+    Command(ControlRelayInject, RelayId(2), 0, '')
   else if (Verb = 'inject') and (ParamCount = 3) then
     Command(ControlRelayInject, RelayId(2), 0, ParamStr(3))
   else
-    Fail('usage: drivers [list] | trace ID on|off|show | restart ID | inject ID RULES | enable ID');
+    Fail('usage: drivers [list] | trace ID on|off|show | restart ID | inject ID RULES|clear | enable ID');
 end.
