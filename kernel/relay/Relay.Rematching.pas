@@ -144,9 +144,13 @@ begin
   Result := True;
 end;
 
+{ The node's driver changes under the actions below (a restart that
+  fails leaves it without one), so its name is taken first. }
 procedure LookAtStartedNode(Node: PDeviceNode);
 var
   Better: PDriverDescription;
+  Bound: PDriverDescription;
+  BoundName: PChar;
 begin
   Better := NewDriverOutranking(Node);
   if Better <> nil then
@@ -165,14 +169,18 @@ begin
   end;
   if not BoundInOtherMode(Node) then
     Exit;
+  Bound := Node^.Driver;
+  if Bound = nil then
+    Exit;
+  BoundName := Bound^.Name;
   if NodeCanStop(Node) then
   begin
-    SayNode(Node, Node^.Driver^.Name, ' runs in the other mode now: restarted');
+    SayNode(Node, BoundName, ' runs in the other mode now: restarted');
     if not RunAction(Node, DeviceActionRestart, nil) then
-      SayNode(Node, Node^.Driver^.Name, ' did not start again (see its status)');
+      SayNode(Node, BoundName, ' did not start again (see its status)');
   end
   else if EnumerateAgain(Node) then
-    SayNode(Node, Node^.Driver^.Name, ' runs in the other mode now: its USB device is set up again');
+    SayNode(Node, BoundName, ' runs in the other mode now: its USB device is set up again');
 end;
 
 procedure RematchAll;
