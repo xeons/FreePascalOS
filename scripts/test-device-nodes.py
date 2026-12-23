@@ -221,11 +221,11 @@ with open(os.path.join(work, 'serial.log'), 'wb') as output:
     output.write(received)
 failed = False
 for name, passed in checks:
-    print('[devices-test] ' + ('pass: ' if passed else 'FAIL: ') + name)
+    print('[device-nodes] ' + ('pass: ' if passed else 'FAIL: ') + name)
     failed = failed or not passed
 if failed:
-    print('[devices-test] serial log in ' + os.path.join(work, 'serial.log'))
-    print('DEVICE MANAGER TEST FAILED')
+    print('[device-nodes] serial log in ' + os.path.join(work, 'serial.log'))
+    print('DEVICE NODES TEST FAILED')
     sys.exit(1)
 shutil.rmtree(work, ignore_errors=True)
-print('DEVICE MANAGER TEST PASSED')
+print('DEVICE NODES TEST PASSED')
