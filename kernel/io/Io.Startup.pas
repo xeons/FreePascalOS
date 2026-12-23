@@ -136,6 +136,7 @@ uses
   Io.DeviceManager,
   Io.BuiltinDrivers,
   Io.DevicesDevice,
+  Io.HardwareErrorsDevice,
   Io.PciBus,
   Io.PciHotplug,
 {$ifdef CPUX86_64}
@@ -231,6 +232,7 @@ begin
   InitializeDeviceManager;
   RegisterBuiltinDrivers;
   InitializeDevicesDevice;
+  InitializeHardwareErrorsDevice;
   InitializePciHotplug;
   InitializePci;
   { Root complexes that are not ECAM (the Raspberry Pi 5's) add their

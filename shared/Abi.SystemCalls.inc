@@ -4452,3 +4452,4 @@ const
 {$include Abi.Cameras.inc}
 {$include Abi.Devices.inc}
 {$include Abi.Drivers.inc}
+{$include Abi.HardwareErrors.inc}
