@@ -81,6 +81,7 @@ uses
   Relay.Requests,
   Relay.Rings,
   Relay.BusRing,
+  Relay.UsbStreams,
   Relay.Classes,
   Io.Manager,
   Relay.Trace,
@@ -216,6 +217,8 @@ end;
 procedure Reclaim(Relay: PRelay);
 begin
   CloseBusRing(Relay);
+  { After the ring: nothing submits any more. }
+  CloseUsbStreams(Relay);
   ReclaimOutstandingRequests(Relay);
   Relay^.Device.Reset(Relay^.Device.Context);
   ReleaseRingSection(Relay);

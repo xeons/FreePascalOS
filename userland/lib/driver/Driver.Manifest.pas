@@ -37,7 +37,7 @@
     memory-limit = "32M"     the host's limit (K, M, G)
     test = true              a test driver: taken only with
                              driver.test=usb
-    [publishes] classes      "keyboard-light", "gamepad", "test"
+    [publishes] classes      "keyboard-light", "gamepad", "camera", "test"
     [[match]]                each a table of conditions, all to hold:
       bus = "usb"
       id = ["usb:v045Ep028E", "usb:v32AC"]   any of them (vendor and
@@ -101,6 +101,8 @@ begin
     Result := DriverClassKeyboardLight
   else if Name = 'gamepad' then
     Result := DriverClassGamepad
+  else if Name = 'camera' then
+    Result := DriverClassCamera
   else
     Result := 0;
 end;
@@ -111,6 +113,7 @@ begin
     DriverClassTest: Result := 'test';
     DriverClassKeyboardLight: Result := 'keyboard-light';
     DriverClassGamepad: Result := 'gamepad';
+    DriverClassCamera: Result := 'camera';
   else
     Result := 'unknown';
   end;

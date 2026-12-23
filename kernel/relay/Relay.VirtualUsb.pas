@@ -64,6 +64,7 @@ uses
   Relay.Devices,
   Relay.Index,
   Drivers.QmkVia,
+  Relay.VirtualCamera,
   Debug.Output;
 
 const
@@ -315,6 +316,7 @@ begin
   Bind(Keyboard, VirtualKeyboard, 'qmk-backlight', 'usb:virtual-qmk-keyboard', DriverClassKeyboardLight);
   Bind(Pad, VirtualPad, 'gamepad-vendor', 'usb:virtual-xbox360-pad', DriverClassGamepad);
   CreateSystemThread(@PadThread, nil, 12, 'VirtualPad', False);
+  StartVirtualCameraIfAsked;
 end;
 
 end.

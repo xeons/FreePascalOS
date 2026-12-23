@@ -3,10 +3,13 @@
 <!-- summary: DRAFT: which drivers run in user mode, driver hosts, device grants (registers, ports, configuration space, interrupts, DMA through the IOMMU, bus grants), the relay, request rings, restart, performance budget, checking mode, packaging, migration -->
 
 Status: **DRAFT. A design under discussion; stage U0 (kernel
-groundwork) and stage U1 (USB interface grants, the driver index,
-qmk-backlight and gamepad-vendor in user mode) are built, see
-[U0 as built](driver-framework-user-mode-u0.md) and
-[U1 as built](driver-framework-user-mode-u1.md), with the corrections
+groundwork), stage U1 (USB interface grants, the driver index,
+qmk-backlight and gamepad-vendor in user mode) and stage U2 (stream
+pools, isochronous transfers and alternate settings through rings, the
+camera class relay, usb-video in user mode) are built, see
+[U0 as built](driver-framework-user-mode-u0.md),
+[U1 as built](driver-framework-user-mode-u1.md) and
+[U2 as built](driver-framework-user-mode-u2.md), with the corrections
 they made to this design. The rest is not decided yet.** This is a part of the
 [driver framework](driver-framework.md) design. The main note's "User-mode drivers" section is its summary. The
 other parts are the [class survey](driver-framework-classes.md), the
@@ -847,7 +850,7 @@ question of whether the kernel's state survived.
    | block | reads, writes, discards and flushes are **held and sent again** to the new instance | they are idempotent, and the file system above must not see an error for a recoverable fault. MINIX 3 recovers block drivers the same way |
    | network | transmits are dropped; the adapter reports link down, then up | protocols above retransmit; a replayed packet would be stale |
    | sound | the stream is stopped and restarted at the current position, with silence for the gap | replaying old periods would only add delay |
-   | camera | frames in flight are dropped; streaming restarts with the mode the client had set | |
+   | camera | frames in flight are dropped; streaming restarts with the mode and controls the client had set, replayed by the relay; if that fails the client's wait fails with `ErrorIo` and it starts again | built in U2 |
    | input, gamepads, sensors | nothing to replay; state is re-read after restart | |
    | lights | the last values set are applied again by the relay | so a keyboard backlight comes back as it was |
    | serial | failed with `ErrorDeviceReset` | a byte stream can't be replayed safely: the device may have acted on half of it |
@@ -1220,6 +1223,11 @@ Built, with the corrections U1 made to this design: see
 The **USB camera driver** moves (`Drivers.UsbVideo*`, `Drivers.Uvc*`).
 The camera framework's device ABI is unchanged; `make camera-test`
 gains replay captures.
+
+Built, with the corrections U2 made to this design (two pools, the
+grant's and the class's; alternate settings as a ring operation; a
+grant covering a function): see
+[user-mode drivers: U2 as built](driver-framework-user-mode-u2.md).
 
 **U3. Drivers that are new anyway**, written for user mode from the
 start, none of which exist today: USB serial adapters (CDC ACM, FTDI,

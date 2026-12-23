@@ -40,6 +40,7 @@
 #   make usb-driver-replay-test  user-mode USB drivers on modelled devices and bus captures (host)
 #   make user-mode-driver-test  user-mode drivers in QEMU: completion, cancel, deadlines, restart (QEMU)
 #   make usb-user-mode-driver-test  user-mode USB drivers in QEMU: keyboard light, pads, usb-kbd, crashes (QEMU)
+#   make usb-camera-test   usb-video in user and kernel mode on the virtual camera, isochronous OUT on usb-audio (QEMU)
 #   make iommu-test       IVRS and DMAR reading, device addresses, IOMMU page tables (host)
 #   make device-nodes-test  Driver matching and ranking, start order, waiting and link cycles; device tree
 #                   compatible matching and fw_devlink links on QEMU virt's and the Pi 5's trees (host)
@@ -1135,6 +1136,16 @@ user-mode-driver-test: esp $(SYSTEM_DISK)
 usb-user-mode-driver-test: esp $(SYSTEM_DISK)
 	scripts/test-usb-user-mode-drivers.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
 
+# The USB camera in QEMU (driver.test=usb,usb-virtual): usb-video in user
+# mode on the relay's virtual UVC camera (frame rate, drops, processor
+# time, ErrorNoSpace for 640x480, controls, crash-every while streaming),
+# usbisotest's isochronous OUT transfers through the bus ring on QEMU's
+# usb-audio and the ledger after its removal; then the same camera in
+# kernel mode, with the latency of both paths.
+.PHONY: usb-camera-test
+usb-camera-test: esp $(SYSTEM_DISK)
+	scripts/test-usb-camera-user-mode.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
+
 .PHONY: interrupt-remapping-test
 interrupt-remapping-test: esp $(SYSTEM_DISK)
 	scripts/test-interrupt-remapping.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
@@ -1830,11 +1841,14 @@ CAMERA_TEST := build/tools/CameraTest
 
 $(CAMERA_TEST): tools/CameraTest/CameraTest.pas kernel/drivers/usb/Drivers.UvcDescriptors.pas \
 		kernel/drivers/usb/Drivers.UvcControls.pas kernel/drivers/usb/Drivers.UvcPayload.pas \
+		kernel/drivers/usb/Drivers.UvcModes.pas kernel/relay/Relay.VirtualCameraModel.pas \
 		kernel/drivers/usb/Drivers.XhciIsochronousTracking.pas kernel/drivers/usb/Drivers.XhciContexts.pas \
-		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Runtime.Memory.pas \
-		$(wildcard tools/CameraTest/*.pas)
+		shared/Abi.SystemCalls.inc shared/Abi.Cameras.inc shared/Abi.Drivers.inc shared/Runtime.Memory.pas \
+		$(wildcard tools/CameraTest/*.pas) $(wildcard userland/lib/drivers/usb-video/*.pas) \
+		$(wildcard userland/lib/driver/*.pas)
 	@mkdir -p build/tools/camera-units
-	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) \
+	$(FPC) -O2 $(HOST_TEST_FLAGS) -Fukernel/drivers/usb -Fukernel/relay -Fushared -Fishared \
+		-Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fuuserland/lib/driver -Fuuserland/lib/drivers/usb-video \
 		-Futools/CameraTest -FEbuild/tools -FUbuild/tools/camera-units $<
 
 camera-test: $(CAMERA_TEST)
@@ -1966,6 +1980,7 @@ USB_DRIVER_REPLAY_TEST := build/tools/UsbDriverReplayTest
 USB_DRIVER_REPLAY_TEST_UNITS := build/tools/usb-driver-replay-test-units
 USB_DRIVER_REPLAY_TEST_SOURCES := tools/UsbDriverReplayTest/UsbDriverReplayTest.pas $(wildcard tools/UsbDriverReplayTest/*.pas) \
 	tools/CryptoTest/TestChecks.pas tools/GamepadReportTest/GamepadReportSamples.pas kernel/relay/Relay.UsbPolicy.pas \
+	kernel/drivers/usb/Drivers.UsbFunctionInterfaces.pas \
 	$(wildcard kernel/drivers/gamepads/*.pas) kernel/drivers/usb/Drivers.QmkVia.pas kernel/drivers/usb/Drivers.HidReports.pas \
 	shared/Runtime.Memory.pas shared/Abi.SystemCalls.pas $(wildcard shared/Abi.*.inc) $(wildcard userland/lib/driver/*.pas) \
 	$(wildcard userland/lib/drivers/*/*.pas) $(wildcard userland/lib/drivers/*/driver.toml)
@@ -1975,7 +1990,8 @@ $(USB_DRIVER_REPLAY_TEST): $(USB_DRIVER_REPLAY_TEST_SOURCES)
 	fpc -Mobjfpc -O2 $(HOST_TEST_FLAGS) -vew -Futools/CryptoTest -Futools/GamepadReportTest -Futools/UsbDriverReplayTest \
 		-Fushared -Fishared -Fukernel/runtime/$(HOST_RUNTIME_ARCH) -Fukernel/relay -Fukernel/drivers/gamepads \
 		-Fukernel/drivers/usb -Fuuserland/lib/driver -Fuuserland/lib/drivers/qmk-backlight \
-		-Fuuserland/lib/drivers/gamepad-vendor -Fuuserland/lib/drivers/usbtest -FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
+		-Fuuserland/lib/drivers/gamepad-vendor -Fuuserland/lib/drivers/usbtest -Fuuserland/lib/drivers/usbisotest \
+		-FU$(USB_DRIVER_REPLAY_TEST_UNITS) -o$@ $<
 
 usb-driver-replay-test: $(USB_DRIVER_REPLAY_TEST)
 	$(USB_DRIVER_REPLAY_TEST)

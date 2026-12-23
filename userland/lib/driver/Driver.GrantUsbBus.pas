@@ -27,7 +27,9 @@
   bus ring (ControlGrantUsbOpenRing: a section like the request
   stream's, with two events), in which this side submits and the kernel
   completes. Transfer data goes through the ring's pool, one 4 KiB slot
-  a transfer. The kernel's event is signalled only when it said it
+  a transfer (an isochronous transfer's packet table too); the stream
+  pool (ControlGrantUsbOpenStream) and a class device's pool
+  (ControlGrantMapClassPool) are sections mapped here. The kernel's event is signalled only when it said it
   sleeps, and the host sleeps on the completion event the same way
   (PrepareToSleep).
 
@@ -57,6 +59,8 @@ type
     Endpoint: Byte;
     Slot: LongInt;
     Length: LongWord;
+    PacketCount: LongInt;
+    InPool: Boolean;
   end;
 
   TGrantUsbBus = class(TUsbDeviceBus)
@@ -73,6 +77,9 @@ type
     FNextId: QWord;
     FOutstandingCount: LongInt;
     FViolation: Boolean;
+    FStreamSection: Int64;
+    FStreamPool: PByte;
+    FStreamBytes: LongWord;
     function FreeSlot: LongInt;
     function Put(const Entry: TAbiDriverRingEntry): Boolean;
   public
@@ -85,6 +92,11 @@ type
     procedure CancelTransfer(TransferId: QWord); override;
     function TakeCompletion(out Completion: TUsbCompletion): Boolean; override;
     function Outstanding: LongInt; override;
+    function OpenStreamPool(Bytes: LongWord): LongInt; override;
+    function StreamPool: PByte; override;
+    function StreamPoolBytes: LongWord; override;
+    function MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt; override;
+    procedure UnmapClassPool(var Pool: TClassPool); override;
     function EventHandle: Int64; override;
     function PrepareToSleep: Boolean; override;
     procedure Woken; override;
@@ -105,10 +117,15 @@ begin
   FSection := -1;
   FSubmitEvent := -1;
   FCompleteEvent := -1;
+  FStreamSection := -1;
 end;
 
 destructor TGrantUsbBus.Destroy;
 begin
+  if FStreamPool <> nil then
+    UnmapSection(FStreamPool);
+  if FStreamSection >= 0 then
+    CloseHandle(FStreamSection);
   if FBase <> nil then
     UnmapSection(FBase);
   if FSection >= 0 then
@@ -156,6 +173,73 @@ begin
     ControlDataIn or ControlDataOut));
 end;
 
+function TGrantUsbBus.OpenStreamPool(Bytes: LongWord): LongInt;
+var
+  Request: TAbiGrantUsbStream;
+begin
+  if FStreamPool <> nil then
+    Exit(ErrorBusy);
+  Request := Default(TAbiGrantUsbStream);
+  Request.Size := SizeOf(Request);
+  Request.Bytes := Bytes;
+  Result := StatusOf(KernelControlHandleWithData(FGrant, ControlGrantUsbOpenStream, @Request, SizeOf(Request),
+    ControlDataIn or ControlDataOut));
+  if Result <> ErrorNone then
+    Exit;
+  FStreamSection := Request.Section;
+  FStreamPool := MapSection(FStreamSection, 0, Bytes);
+  if FStreamPool = nil then
+    Exit(ErrorOutOfMemory);
+  FStreamBytes := Bytes;
+end;
+
+function TGrantUsbBus.StreamPool: PByte;
+begin
+  Result := FStreamPool;
+end;
+
+function TGrantUsbBus.StreamPoolBytes: LongWord;
+begin
+  Result := FStreamBytes;
+end;
+
+function TGrantUsbBus.MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt;
+var
+  Request: TAbiGrantClassPool;
+begin
+  Pool := Default(TClassPool);
+  Pool.Handle := -1;
+  Request := Default(TAbiGrantClassPool);
+  Request.Size := SizeOf(Request);
+  Request.Serial := Serial;
+  Result := StatusOf(KernelControlHandleWithData(FGrant, ControlGrantMapClassPool, @Request, SizeOf(Request),
+    ControlDataIn or ControlDataOut));
+  if Result <> ErrorNone then
+    Exit;
+  Pool.Handle := Request.Section;
+  Pool.Base := MapSection(Request.Section, 0, Request.Bytes);
+  if Pool.Base = nil then
+  begin
+    CloseHandle(Pool.Handle);
+    Pool.Handle := -1;
+    Exit(ErrorOutOfMemory);
+  end;
+  Pool.Bytes := Request.Bytes;
+  Pool.BufferCount := Request.BufferCount;
+  Pool.BufferBytes := Request.BufferBytes;
+  Pool.Serial := Serial;
+end;
+
+procedure TGrantUsbBus.UnmapClassPool(var Pool: TClassPool);
+begin
+  if Pool.Base <> nil then
+    UnmapSection(Pool.Base);
+  if Pool.Handle >= 0 then
+    CloseHandle(Pool.Handle);
+  Pool := Default(TClassPool);
+  Pool.Handle := -1;
+end;
+
 function TGrantUsbBus.FreeSlot: LongInt;
 var
   Index: LongInt;
@@ -179,12 +263,31 @@ var
   Index: LongInt;
   Unused: LongInt;
   Slot: LongInt;
+  IsIsochronous: Boolean;
+  SlotBytes: LongWord;
 begin
   TransferId := 0;
   if FBase = nil then
     Exit(ErrorNoDevice);
-  if Transfer.Length > UsbMaximumTransfer then
-    Exit(ErrorInvalidArgument);
+  IsIsochronous := Transfer.Operation in [DriverUsbIsochronousIn, DriverUsbIsochronousOut];
+  if IsIsochronous then
+  begin
+    if (Length(Transfer.Packets) = 0) or (Length(Transfer.Packets) > DriverUsbIsochronousMaximumPackets) then
+      Exit(ErrorInvalidArgument);
+    SlotBytes := Length(Transfer.Packets) * SizeOf(TAbiUsbIsochronousPacket);
+  end
+  else if Transfer.InPool then
+  begin
+    if (Transfer.Length = 0) or (Transfer.Length > DriverUsbStreamTransferMaximum) then
+      Exit(ErrorInvalidArgument);
+    SlotBytes := 0;
+  end
+  else
+  begin
+    if Transfer.Length > UsbMaximumTransfer then
+      Exit(ErrorInvalidArgument);
+    SlotBytes := Transfer.Length;
+  end;
   Unused := -1;
   for Index := 0 to High(FOutstanding) do
     if not FOutstanding[Index].InUse then
@@ -195,7 +298,7 @@ begin
   if Unused < 0 then
     Exit(ErrorBusy);
   Slot := -1;
-  if Transfer.Length > 0 then
+  if SlotBytes > 0 then
   begin
     Slot := FreeSlot;
     if Slot < 0 then
@@ -206,11 +309,24 @@ begin
   Entry.RequestId := FNextId;
   Entry.Operation := Transfer.Operation;
   Entry.Deadline := Transfer.Deadline;
-  if Transfer.Operation = DriverUsbControl then
+  if Transfer.Operation in [DriverUsbControl, DriverUsbSetInterface] then
     Entry.Code := Transfer.Setup
   else
     Entry.Code := Transfer.Endpoint;
-  if Slot >= 0 then
+  if IsIsochronous then
+  begin
+    Entry.Value := Length(Transfer.Packets);
+    Entry.BufferOffset := LongWord(Slot) * UsbMaximumTransfer;
+    Entry.BufferLength := SlotBytes;
+    Move(Transfer.Packets[0], FBase[DriverRingPoolOffset + Entry.BufferOffset], SlotBytes);
+  end
+  else if Transfer.InPool then
+  begin
+    Entry.Flags := DriverEntryStreamPool;
+    Entry.BufferOffset := Transfer.PoolOffset;
+    Entry.BufferLength := Transfer.Length;
+  end
+  else if Slot >= 0 then
   begin
     Entry.BufferOffset := LongWord(Slot) * UsbMaximumTransfer;
     Entry.BufferLength := Transfer.Length;
@@ -230,6 +346,8 @@ begin
   FOutstanding[Unused].Endpoint := Byte(Entry.Code);
   FOutstanding[Unused].Slot := Slot;
   FOutstanding[Unused].Length := Transfer.Length;
+  FOutstanding[Unused].PacketCount := Length(Transfer.Packets);
+  FOutstanding[Unused].InPool := Transfer.InPool;
   Inc(FOutstandingCount);
   TransferId := Entry.RequestId;
   Result := ErrorNone;
@@ -281,7 +399,14 @@ begin
             Moved := LongWord(Entry.Value);
         end;
         Completion.Moved := Moved;
-        if (Moved > 0) and (FOutstanding[Index].Slot >= 0) and
+        if FOutstanding[Index].PacketCount > 0 then
+        begin
+          { The packet table, as the kernel filled it in. }
+          SetLength(Completion.Packets, FOutstanding[Index].PacketCount);
+          Move(FBase[DriverRingPoolOffset + LongWord(FOutstanding[Index].Slot) * UsbMaximumTransfer],
+            Completion.Packets[0], FOutstanding[Index].PacketCount * SizeOf(TAbiUsbIsochronousPacket));
+        end
+        else if (Moved > 0) and not FOutstanding[Index].InPool and (FOutstanding[Index].Slot >= 0) and
            ((Completion.Operation in [DriverUsbInterruptIn, DriverUsbBulkIn]) or
             ((Completion.Operation = DriverUsbControl) and ((Byte(Entry.Code) and UsbDirectionIn) <> 0))) then
         begin

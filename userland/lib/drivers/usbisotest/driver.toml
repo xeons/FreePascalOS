@@ -1,0 +1,25 @@
+# The isochronous test driver: QEMU's USB audio device (usb-audio,
+# 46f4:0002), its audio control interface with the streaming interface
+# the grant claims, driven from user mode to send isochronous OUT
+# transfers through the bus ring on a real xHCI (make
+# usb-user-mode-camera-test). A test driver: the index takes it only with
+# driver.test=usb; QEMU's id outranks the kernel's audio driver's class
+# match.
+name = "usbisotest"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+mode = ["user"]
+protocol = "1"
+memory-limit = "16M"
+test = true
+
+[[match]]
+bus = "usb"
+id = ["usb:v46F4p0002"]
+class = "01/01/*"
+
+[grant]
+kind = "usb-interface"
+
+[publishes]
+classes = ["test"]

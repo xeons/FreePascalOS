@@ -33,11 +33,21 @@
     - interrupt IN reads (a report each, completed when one comes, with
       when it came: ReportTime, microseconds since boot), interrupt OUT
       writes, bulk reads and writes on the interface's own endpoints;
-    - clearing an endpoint's halt.
+    - clearing an endpoint's halt;
+    - streams (U2, docs/architecture/driver-framework-user-mode-u2.md):
+      the stream pool (OpenStreamPool: memory the host controller moves
+      packets to and from, mapped here, StreamPool), isochronous
+      transfers of up to DriverUsbIsochronousMaximumPackets packets in
+      it (each packet's bytes moved, status and frame number come back
+      in the completion's Packets), bulk transfers in it (PoolOffset,
+      up to DriverUsbStreamTransferMaximum bytes), alternate settings
+      (UsbSetInterfaceTransfer: ErrorNoSpace when the bus has not the
+      bandwidth); and a class device's buffer pool (MapClassPool: a
+      camera's frame buffers).
 
-  Each transfer is at most UsbMaximumTransfer bytes and carries a tag
-  of the driver's. TakeCompletion gives the completions in the order
-  they came; a transfer cancelled (CancelTransfer) completes with
+  Each transfer is at most UsbMaximumTransfer bytes (but those in the
+  stream pool) and carries a tag of the driver's. TakeCompletion gives
+  the completions in the order they came; a transfer cancelled (CancelTransfer) completes with
   ErrorInterrupted if it was still waiting, ErrorNoDevice once the
   device is gone.
 
@@ -59,6 +69,7 @@ uses
 const
   UsbMaximumTransfer = 4096;
   UsbTransferControl = 0;
+  UsbTransferIsochronous = 1;
   UsbTransferBulk = 2;
   UsbTransferInterrupt = 3;
   { bmRequestType's direction, type and recipient. }
@@ -84,6 +95,13 @@ type
     Length: LongWord;
     { Uptime milliseconds; 0 for none (a read waiting for a report). }
     Deadline: QWord;
+    { Isochronous transfers: the packets (Offset, Length in the stream
+      pool). }
+    Packets: array of TAbiUsbIsochronousPacket;
+    { Bulk transfers in the stream pool (DriverEntryStreamPool): where,
+      Length bytes. }
+    InPool: Boolean;
+    PoolOffset: LongWord;
   end;
 
   TUsbCompletion = record
@@ -95,8 +113,21 @@ type
     { What came in (IN transfers), the bytes moved long. }
     Data: TBytes;
     Moved: LongWord;
-    { Interrupt IN: when the report came, microseconds since boot. }
+    { Interrupt IN: when the report came; isochronous and pool
+      transfers: when the transfer finished (microseconds since boot). }
     ReportTime: QWord;
+    { Isochronous: each packet as it finished (Actual, Status, Frame). }
+    Packets: array of TAbiUsbIsochronousPacket;
+  end;
+
+  { A class device's buffer pool, mapped. }
+  TClassPool = record
+    Base: PByte;
+    Bytes: QWord;
+    BufferCount: LongWord;
+    BufferBytes: LongWord;
+    Serial: LongWord;
+    Handle: Int64;
   end;
 
   TUsbDeviceBus = class(TDeviceBus)
@@ -112,6 +143,14 @@ type
     function TakeCompletion(out Completion: TUsbCompletion): Boolean; virtual; abstract;
     { How many transfers wait for their completion. }
     function Outstanding: LongInt; virtual; abstract;
+    { The stream pool, Bytes of it (once; ErrorUnsupported for a bus
+      without one). }
+    function OpenStreamPool(Bytes: LongWord): LongInt; virtual;
+    function StreamPool: PByte; virtual;
+    function StreamPoolBytes: LongWord; virtual;
+    { The class device's pool whose serial the relay named. }
+    function MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt; virtual;
+    procedure UnmapClassPool(var Pool: TClassPool); virtual;
   end;
 
 { DriverUsbControl's setup packet. }
@@ -120,6 +159,14 @@ function UsbControlTransfer(Tag: QWord; RequestType, Request: Byte; Value, Index
   Length: Word): TUsbTransfer;
 function UsbInterruptInTransfer(Tag: QWord; Endpoint: Byte; Length: LongWord): TUsbTransfer;
 function UsbInterruptOutTransfer(Tag: QWord; Endpoint: Byte; const Data: TBytes): TUsbTransfer;
+{ An isochronous transfer (DriverUsbIsochronousIn or ...Out). }
+function UsbIsochronousTransfer(Tag: QWord; Operation: LongWord; Endpoint: Byte;
+  const Packets: array of TAbiUsbIsochronousPacket): TUsbTransfer;
+{ A bulk transfer (DriverUsbBulkIn or ...Out) of Length bytes at Offset
+  in the stream pool. }
+function UsbPoolBulkTransfer(Tag: QWord; Operation: LongWord; Endpoint: Byte; Offset, Length: LongWord): TUsbTransfer;
+{ Selects alternate setting Setting of interface InterfaceNumber. }
+function UsbSetInterfaceTransfer(Tag: QWord; InterfaceNumber, Setting: Byte): TUsbTransfer;
 { The interface's first endpoint of a transfer type and direction; False
   if it has none. }
 function FindUsbEndpoint(const Description: TAbiGrantUsbDescription; TransferType: Byte; WantIn: Boolean;
@@ -188,6 +235,68 @@ begin
   Result.Length := Length(Data);
 end;
 
+function TUsbDeviceBus.OpenStreamPool(Bytes: LongWord): LongInt;
+begin
+  Result := ErrorUnsupported;
+end;
+
+function TUsbDeviceBus.StreamPool: PByte;
+begin
+  Result := nil;
+end;
+
+function TUsbDeviceBus.StreamPoolBytes: LongWord;
+begin
+  Result := 0;
+end;
+
+function TUsbDeviceBus.MapClassPool(Serial: LongWord; out Pool: TClassPool): LongInt;
+begin
+  Pool := Default(TClassPool);
+  Result := ErrorUnsupported;
+end;
+
+procedure TUsbDeviceBus.UnmapClassPool(var Pool: TClassPool);
+begin
+  Pool := Default(TClassPool);
+end;
+
+function UsbIsochronousTransfer(Tag: QWord; Operation: LongWord; Endpoint: Byte;
+  const Packets: array of TAbiUsbIsochronousPacket): TUsbTransfer;
+var
+  Index: LongInt;
+begin
+  Result := Default(TUsbTransfer);
+  Result.Tag := Tag;
+  Result.Operation := Operation;
+  Result.Endpoint := Endpoint;
+  SetLength(Result.Packets, Length(Packets));
+  for Index := 0 to High(Packets) do
+  begin
+    Result.Packets[Index] := Packets[Index];
+    Inc(Result.Length, Packets[Index].Length);
+  end;
+end;
+
+function UsbPoolBulkTransfer(Tag: QWord; Operation: LongWord; Endpoint: Byte; Offset, Length: LongWord): TUsbTransfer;
+begin
+  Result := Default(TUsbTransfer);
+  Result.Tag := Tag;
+  Result.Operation := Operation;
+  Result.Endpoint := Endpoint;
+  Result.InPool := True;
+  Result.PoolOffset := Offset;
+  Result.Length := Length;
+end;
+
+function UsbSetInterfaceTransfer(Tag: QWord; InterfaceNumber, Setting: Byte): TUsbTransfer;
+begin
+  Result := Default(TUsbTransfer);
+  Result.Tag := Tag;
+  Result.Operation := DriverUsbSetInterface;
+  Result.Setup := QWord(InterfaceNumber) or (QWord(Setting) shl 8);
+end;
+
 function FindUsbEndpoint(const Description: TAbiGrantUsbDescription; TransferType: Byte; WantIn: Boolean;
   out Endpoint: TAbiGrantUsbEndpoint): Boolean;
 var
@@ -213,6 +322,9 @@ begin
     DriverUsbBulkIn: Result := 'bulk-in';
     DriverUsbBulkOut: Result := 'bulk-out';
     DriverUsbClearHalt: Result := 'clear-halt';
+    DriverUsbIsochronousIn: Result := 'isochronous-in';
+    DriverUsbIsochronousOut: Result := 'isochronous-out';
+    DriverUsbSetInterface: Result := 'set-interface';
   else
     Result := 'unknown';
   end;

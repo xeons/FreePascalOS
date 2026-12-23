@@ -89,6 +89,17 @@ procedure WriteCameraBuffer(var Pool: TCameraBufferPool; Offset: LongWord; Data:
 { The buffer being filled is ready; True if there was one. }
 function FinishCameraBuffer(var Pool: TCameraBufferPool; BytesUsed, Flags, PresentationTime: LongWord;
   Time: QWord): Boolean;
+{ For a driver that fills several buffers at once (a user-mode
+  driver's fills, through the relay: Io.Cameras' CameraTakeFillBuffer):
+  a buffer taken as TakeCameraBufferToFill would, without making it the
+  one WriteCameraBuffer writes; finished or dropped by its index. }
+function TakeCameraBufferAt(var Pool: TCameraBufferPool; out Index: Integer; out Capacity: LongWord): Boolean;
+{ Buffer Index (being filled) is ready; False if it was not being filled
+  (the stream was reset since). }
+function FinishCameraBufferAt(var Pool: TCameraBufferPool; Index: Integer; BytesUsed, Flags, PresentationTime: LongWord;
+  Time: QWord): Boolean;
+{ Buffer Index, being filled, is free again (its frame was lost). }
+procedure DropCameraBufferAt(var Pool: TCameraBufferPool; Index: Integer);
 { For the program: the oldest ready buffer, now held; False if none. }
 function TakeReadyCameraBuffer(var Pool: TCameraBufferPool; out Index: Integer;
   out Frame: TCameraFrameRecord): Boolean;
@@ -186,10 +197,11 @@ begin
   ReleaseSpinLock(Pool.Lock, PreviousLevel);
 end;
 
+function ChooseBufferLocked(var Pool: TCameraBufferPool): Integer; forward;
+
 function TakeCameraBufferToFill(var Pool: TCameraBufferPool; out Capacity: LongWord): Boolean;
 var
   PreviousLevel: TPriorityLevel;
-  Index: Integer;
   Chosen: Integer;
 begin
   Capacity := 0;
@@ -197,20 +209,8 @@ begin
   PreviousLevel := AcquireSpinLock(Pool.Lock);
   if Pool.Accepting and (Pool.Filling < 0) then
   begin
-    for Index := 0 to Pool.Count - 1 do
-      if Pool.States[Index] = CameraBufferFree then
-      begin
-        Chosen := Index;
-        Break;
-      end;
     { None free: the oldest frame the program has not taken yet goes. }
-    if (Chosen < 0) and (Pool.ReadyCount > 0) then
-    begin
-      Chosen := Pool.Ready[Pool.ReadyHead];
-      Pool.ReadyHead := (Pool.ReadyHead + 1) mod CameraMaximumBuffers;
-      Dec(Pool.ReadyCount);
-      Inc(Pool.Dropped);
-    end;
+    Chosen := ChooseBufferLocked(Pool);
     if Chosen >= 0 then
     begin
       Pool.States[Chosen] := CameraBufferFilling;
@@ -220,6 +220,89 @@ begin
   end;
   ReleaseSpinLock(Pool.Lock, PreviousLevel);
   Result := Chosen >= 0;
+end;
+
+{ A buffer to fill: a free one, else the oldest ready one (dropped).
+  Lock held. }
+function ChooseBufferLocked(var Pool: TCameraBufferPool): Integer;
+var
+  Index: Integer;
+begin
+  Result := -1;
+  for Index := 0 to Pool.Count - 1 do
+    if Pool.States[Index] = CameraBufferFree then
+      Exit(Index);
+  if Pool.ReadyCount > 0 then
+  begin
+    Result := Pool.Ready[Pool.ReadyHead];
+    Pool.ReadyHead := (Pool.ReadyHead + 1) mod CameraMaximumBuffers;
+    Dec(Pool.ReadyCount);
+    Inc(Pool.Dropped);
+  end;
+end;
+
+function TakeCameraBufferAt(var Pool: TCameraBufferPool; out Index: Integer; out Capacity: LongWord): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  Capacity := 0;
+  Index := -1;
+  PreviousLevel := AcquireSpinLock(Pool.Lock);
+  if Pool.Accepting then
+    Index := ChooseBufferLocked(Pool);
+  if Index >= 0 then
+  begin
+    Pool.States[Index] := CameraBufferFilling;
+    Capacity := Pool.BufferBytes;
+  end;
+  ReleaseSpinLock(Pool.Lock, PreviousLevel);
+  Result := Index >= 0;
+end;
+
+{ Lock held: Buffer becomes ready (or free when not accepting). }
+procedure MakeReadyLocked(var Pool: TCameraBufferPool; Buffer: Integer; BytesUsed, Flags, PresentationTime: LongWord;
+  Time: QWord);
+begin
+  Pool.Frames[Buffer].BytesUsed := BytesUsed;
+  Pool.Frames[Buffer].Flags := Flags;
+  Pool.Frames[Buffer].PresentationTime := PresentationTime;
+  Pool.Frames[Buffer].Sequence := Pool.Sequence;
+  Pool.Frames[Buffer].Time := Time;
+  Inc(Pool.Sequence);
+  if Pool.Accepting then
+  begin
+    Pool.States[Buffer] := CameraBufferReady;
+    Pool.Ready[(Pool.ReadyHead + Pool.ReadyCount) mod CameraMaximumBuffers] := Buffer;
+    Inc(Pool.ReadyCount);
+  end
+  else
+    Pool.States[Buffer] := CameraBufferFree;
+end;
+
+function FinishCameraBufferAt(var Pool: TCameraBufferPool; Index: Integer; BytesUsed, Flags, PresentationTime: LongWord;
+  Time: QWord): Boolean;
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Index < 0) or (Index >= CameraMaximumBuffers) then
+    Exit(False);
+  PreviousLevel := AcquireSpinLock(Pool.Lock);
+  Result := (Index < Pool.Count) and (Pool.States[Index] = CameraBufferFilling) and (Pool.Filling <> Index);
+  if Result then
+    MakeReadyLocked(Pool, Index, BytesUsed, Flags, PresentationTime, Time);
+  ReleaseSpinLock(Pool.Lock, PreviousLevel);
+end;
+
+procedure DropCameraBufferAt(var Pool: TCameraBufferPool; Index: Integer);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  if (Index < 0) or (Index >= CameraMaximumBuffers) then
+    Exit;
+  PreviousLevel := AcquireSpinLock(Pool.Lock);
+  if (Index < Pool.Count) and (Pool.States[Index] = CameraBufferFilling) and (Pool.Filling <> Index) then
+    Pool.States[Index] := CameraBufferFree;
+  ReleaseSpinLock(Pool.Lock, PreviousLevel);
 end;
 
 procedure WriteCameraBuffer(var Pool: TCameraBufferPool; Offset: LongWord; Data: PByte; Length: LongWord);
@@ -261,20 +344,7 @@ begin
   if Result then
   begin
     Pool.Filling := -1;
-    Pool.Frames[Buffer].BytesUsed := BytesUsed;
-    Pool.Frames[Buffer].Flags := Flags;
-    Pool.Frames[Buffer].PresentationTime := PresentationTime;
-    Pool.Frames[Buffer].Sequence := Pool.Sequence;
-    Pool.Frames[Buffer].Time := Time;
-    Inc(Pool.Sequence);
-    if Pool.Accepting then
-    begin
-      Pool.States[Buffer] := CameraBufferReady;
-      Pool.Ready[(Pool.ReadyHead + Pool.ReadyCount) mod CameraMaximumBuffers] := Buffer;
-      Inc(Pool.ReadyCount);
-    end
-    else
-      Pool.States[Buffer] := CameraBufferFree;
+    MakeReadyLocked(Pool, Buffer, BytesUsed, Flags, PresentationTime, Time);
   end;
   ReleaseSpinLock(Pool.Lock, PreviousLevel);
 end;

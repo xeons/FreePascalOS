@@ -48,6 +48,7 @@ uses
   Relay.Options,
   Relay.Registry,
   Relay.BusRing,
+  Relay.UsbStreams,
   Relay.Index,
   Io.EventLatency,
   Relay.Trace;
@@ -94,7 +95,10 @@ begin
   Status.BusKind := Relay^.BusKind;
   Status.DualMode := Ord(Relay^.DualMode);
   if Relay^.BusKind = DriverBusUsbInterface then
+  begin
     ReadBusCounters(Relay, Status.Transfers, Status.TransfersFailed, Status.ReportsDropped);
+    ReadStreamCounters(Relay, Status.IsochronousPackets, Status.IsochronousPacketsLost);
+  end;
 end;
 
 function ListDrivers(var Request: TIoRequest): LongInt;

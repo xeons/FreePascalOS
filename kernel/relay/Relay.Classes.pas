@@ -18,8 +18,9 @@
 {
   The classes a user-mode driver publishes besides the test class
   (docs/architecture/driver-framework-user-mode.md, "The relay"): a
-  keyboard light (Relay.LightClass) and a game controller
-  (Relay.GamepadClass).
+  keyboard light (Relay.LightClass), a game controller
+  (Relay.GamepadClass) and a camera (Relay.CameraClass, which keeps its
+  own camera event and fill reads posted).
 
   What the driver publishes comes up the ring as class events: the relay
   keeps EventReadsPosted reads of DriverControlClassEvent posted (no
@@ -69,7 +70,8 @@ uses
   Io.Manager,
   Relay.Requests,
   Relay.LightClass,
-  Relay.GamepadClass;
+  Relay.GamepadClass,
+  Relay.CameraClass;
 
 const
   EventReadsPosted = 4;
@@ -143,6 +145,8 @@ var
   State: PClassState;
 begin
   Result := True;
+  if Relay^.ClassKind = DriverClassCamera then
+    Exit(InitializeCameraClass(Relay));
   if not (Relay^.ClassKind in [DriverClassKeyboardLight, DriverClassGamepad]) then
     Exit;
   if Relay^.ClassState = nil then
@@ -165,6 +169,11 @@ var
   Index: LongInt;
   State: PClassState;
 begin
+  if Relay^.ClassKind = DriverClassCamera then
+  begin
+    CameraInstanceRunning(Relay);
+    Exit;
+  end;
   State := StateOf(Relay);
   if (State = nil) or State^.Withdrawn then
     Exit;
@@ -181,6 +190,11 @@ procedure ServeClass(Relay: PRelay);
 var
   State: PClassState;
 begin
+  if Relay^.ClassKind = DriverClassCamera then
+  begin
+    ServeCameraClass(Relay);
+    Exit;
+  end;
   State := StateOf(Relay);
   if (State = nil) or State^.Withdrawn then
     Exit;
@@ -194,6 +208,11 @@ procedure WithdrawClass(Relay: PRelay);
 var
   State: PClassState;
 begin
+  if Relay^.ClassKind = DriverClassCamera then
+  begin
+    WithdrawCameraClass(Relay);
+    Exit;
+  end;
   State := StateOf(Relay);
   if (State = nil) or State^.Withdrawn then
     Exit;

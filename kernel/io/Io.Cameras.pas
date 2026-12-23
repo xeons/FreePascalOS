@@ -89,6 +89,24 @@ function CameraBeginFrame(Camera: PCamera; out Capacity: LongWord): Boolean;
 procedure CameraAppendFrame(Camera: PCamera; Offset: LongWord; Data: PByte; Length: LongWord);
 procedure CameraEndFrame(Camera: PCamera; BytesUsed, Flags, PresentationTime: LongWord);
 
+{ For a driver that fills several frames at once from elsewhere (the
+  relay, for a user-mode driver: docs/architecture/
+  driver-framework-user-mode-u2.md), at dispatch level or below: a
+  buffer to fill (a free one, else the oldest frame not taken), its
+  frame finished (False: the stream was reset since) or lost. }
+function CameraTakeFillBuffer(Camera: PCamera; out Index: Integer; out Capacity: LongWord): Boolean;
+function CameraFinishFillBuffer(Camera: PCamera; Index: Integer; BytesUsed, Flags, PresentationTime: LongWord): Boolean;
+procedure CameraDropFillBuffer(Camera: PCamera; Index: Integer);
+{ The frame buffers' pages (BufferCount buffers of BufferBytes, one
+  after another), from the driver's Start routine (the camera's lock is
+  held then); False if there are none. }
+function CameraFramePages(Camera: PCamera; out Pages: PQWord; out BufferCount, BufferBytes: LongWord): Boolean;
+{ The stream broke under its owner (a user-mode driver could not take
+  it up again after a restart): waiting for a frame fails with Status
+  until the owner stops and starts the stream again. Takes no lock (any
+  level up to dispatch). }
+procedure CameraStreamInterrupted(Camera: PCamera; Status: LongInt);
+
 implementation
 
 uses
@@ -124,6 +142,8 @@ type
     Stream: TAbiCameraStream;
     Buffers: TCameraBufferPool;
     FrameArrived: TEvent;
+    { CameraStreamInterrupted's status (0: none). }
+    StreamError: LongInt;
   end;
 
 var
@@ -157,6 +177,46 @@ begin
     SignalEvent(StateOf(Camera)^.FrameArrived);
 end;
 
+function CameraTakeFillBuffer(Camera: PCamera; out Index: Integer; out Capacity: LongWord): Boolean;
+begin
+  Result := TakeCameraBufferAt(StateOf(Camera)^.Buffers, Index, Capacity);
+end;
+
+function CameraFinishFillBuffer(Camera: PCamera; Index: Integer; BytesUsed, Flags, PresentationTime: LongWord): Boolean;
+begin
+  Result := FinishCameraBufferAt(StateOf(Camera)^.Buffers, Index, BytesUsed, Flags, PresentationTime,
+    ClockNanoseconds);
+  if Result then
+    SignalEvent(StateOf(Camera)^.FrameArrived);
+end;
+
+procedure CameraDropFillBuffer(Camera: PCamera; Index: Integer);
+begin
+  DropCameraBufferAt(StateOf(Camera)^.Buffers, Index);
+end;
+
+function CameraFramePages(Camera: PCamera; out Pages: PQWord; out BufferCount, BufferBytes: LongWord): Boolean;
+var
+  State: PCameraState;
+begin
+  State := StateOf(Camera);
+  Pages := State^.Buffers.Pages;
+  BufferCount := LongWord(State^.Buffers.Count);
+  BufferBytes := State^.Buffers.BufferBytes;
+  Result := (Pages <> nil) and (BufferCount > 0);
+end;
+
+procedure CameraStreamInterrupted(Camera: PCamera; Status: LongInt);
+var
+  State: PCameraState;
+begin
+  State := StateOf(Camera);
+  if State = nil then
+    Exit;
+  State^.StreamError := Status;
+  SignalEvent(State^.FrameArrived);
+end;
+
 { --- Streaming ------------------------------------------------------------------- }
 
 { Caller holds the lock. }
@@ -165,6 +225,7 @@ var
   State: PCameraState;
 begin
   State := StateOf(Camera);
+  State^.StreamError := 0;
   if not State^.Streaming then
     Exit;
   State^.Streaming := False;
@@ -238,6 +299,7 @@ begin
   if State^.Streaming then
     Exit(ErrorNone);
   ResetCameraBuffers(State^.Buffers, True);
+  State^.StreamError := 0;
   State^.Streaming := True;
   Result := Camera^.Routines.Start(Camera^.Context);
   if Result <> ErrorNone then
@@ -267,6 +329,8 @@ begin
       Exit(ErrorNoDevice);
     if not State^.Streaming then
       Exit(ErrorInvalidArgument);
+    if State^.StreamError <> 0 then
+      Exit(State^.StreamError);
     if TakeReadyCameraBuffer(State^.Buffers, Index, Taken) then
     begin
       Frame.Buffer := LongWord(Index);
@@ -288,10 +352,21 @@ end;
 
 { --- The device file ------------------------------------------------------------- }
 
+{ The open a request comes from. A close carries a copy of the device
+  file (Io.BoundedRequests), not the file itself, so an open is known by
+  its Context: the device file as it opened. }
+function OpenerOf(const Request: TIoRequest): PDeviceFile;
+begin
+  Result := nil;
+  if Request.OpenFile <> nil then
+    Result := PDeviceFile(Request.OpenFile^.Context);
+end;
+
 function OpenCamera(Device: PDeviceObject; var Request: TIoRequest): LongInt;
 begin
   if StateOf(CameraOf(Device))^.Gone then
     Exit(ErrorNoDevice);
+  Request.OpenFile^.Context := Request.OpenFile;
   Result := ErrorNone;
 end;
 
@@ -303,7 +378,7 @@ begin
   Camera := CameraOf(Device);
   State := StateOf(Camera);
   AcquireMutex(State^.Lock);
-  if State^.Owner = Request.OpenFile then
+  if State^.Owner = OpenerOf(Request) then
     ReleaseOwnershipLocked(Camera);
   ReleaseMutex(State^.Lock);
   Result := ErrorNone;
@@ -317,7 +392,7 @@ begin
   State := StateOf(CameraOf(Device));
   AcquireMutex(State^.Lock);
   Result := ErrorInvalidArgument;
-  if State^.Owner <> Request.OpenFile then
+  if State^.Owner <> OpenerOf(Request) then
     Result := ErrorAccessDenied
   else
   begin
@@ -412,7 +487,7 @@ begin
   begin
     if not HasRecord(Request, SizeOf(TAbiCameraFrame)) then
       Exit(ErrorInvalidArgument);
-    Exit(WaitFrame(Camera, Request.OpenFile, TAbiCameraFrame(Request.Buffer^)));
+    Exit(WaitFrame(Camera, OpenerOf(Request), TAbiCameraFrame(Request.Buffer^)));
   end;
   AcquireMutex(State^.Lock);
   case Request.ControlCode of
@@ -422,13 +497,13 @@ begin
       Result := GetMode(Camera, Request);
     ControlCameraSetMode:
       if HasRecord(Request, SizeOf(TAbiCameraStream)) then
-        Result := SetMode(Camera, Request.OpenFile, TAbiCameraStream(Request.Buffer^))
+        Result := SetMode(Camera, OpenerOf(Request), TAbiCameraStream(Request.Buffer^))
       else
         Result := ErrorInvalidArgument;
     ControlCameraStart:
-      Result := StartStreaming(Camera, Request.OpenFile);
+      Result := StartStreaming(Camera, OpenerOf(Request));
     ControlCameraStop:
-      if State^.Owner = Request.OpenFile then
+      if State^.Owner = OpenerOf(Request) then
       begin
         StopStreamingLocked(Camera);
         Result := ErrorNone;
@@ -436,7 +511,7 @@ begin
       else
         Result := ErrorInvalidArgument;
     ControlCameraReleaseFrame:
-      if (State^.Owner = Request.OpenFile) and (Request.ControlArgument < CameraMaximumBuffers) and
+      if (State^.Owner = OpenerOf(Request)) and (Request.ControlArgument < CameraMaximumBuffers) and
          ReturnCameraBuffer(State^.Buffers, Integer(Request.ControlArgument)) then
         Result := ErrorNone
       else

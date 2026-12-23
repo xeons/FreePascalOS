@@ -58,6 +58,7 @@ uses
   Kernel.Events,
   Kernel.SpinLock,
   Io.Manager,
+  Io.Dma,
   Objects.Sections,
   Objects.Events,
   Processes.Channels,
@@ -119,6 +120,30 @@ type
   { Each report of an interrupt IN endpoint, at dispatch level. }
   TRelayReportHandler = procedure(Context: Pointer; Endpoint: Byte; Data: PByte; Length: LongWord);
 
+  TRelayPacketStatus = (RelayPacketDone, RelayPacketMissed, RelayPacketFailed, RelayPacketStopped);
+
+  { An isochronous packet of a stream pool (Relay.UsbStreams), as the
+    host controller (or a virtual device) is given it: one piece (IN),
+    or two where an OUT packet crosses a page. Address: the kernel's
+    view of the first piece, Address2 of the second. }
+  TRelayIsochronousPacket = record
+    PieceCount: Integer;
+    Address: PByte;
+    Address2: PByte;
+    Physical: array[0..1] of QWord;
+    DeviceAddress: array[0..1] of QWord;
+    Length: array[0..1] of LongWord;
+    Tag: QWord;
+  end;
+
+  { How a stream's packets are supplied and heard back, at dispatch
+    level (the controller's event lock held) or, for a virtual device,
+    from its thread. }
+  TRelayIsochronousRoutines = record
+    NextPacket: function(Context: Pointer; out Packet: TRelayIsochronousPacket): Boolean;
+    PacketDone: procedure(Context: Pointer; Tag: QWord; Status: TRelayPacketStatus; Length: LongWord);
+  end;
+
   { A USB interface as its grant reaches it (DriverBusUsbInterface). The
     transfers are called at PassiveLevel and wait for the transfer;
     each answers an Abi error (ErrorNoDevice once the device is gone,
@@ -137,6 +162,27 @@ type
     StartReports: function(Context: Pointer; Endpoint: Byte; Handler: TRelayReportHandler;
       HandlerContext: Pointer): LongInt;
     IsGone: function(Context: Pointer): Boolean;
+    { Streams (U2; nil in a backend without them). The configuration
+      descriptor, for the alternate settings' endpoints. }
+    Configuration: function(Context: Pointer; out Data: PByte; out Length: LongWord): Boolean;
+    { SET_INTERFACE for one of the grant's interfaces (its endpoints
+      closed first by the caller). }
+    SetInterface: function(Context: Pointer; InterfaceNumber, Setting: Byte): LongInt;
+    { Opens an isochronous endpoint of the setting selected (ErrorNoSpace:
+      no bandwidth); Limit packets kept queued. }
+    OpenIsochronous: function(Context: Pointer; Endpoint: Byte; RawMaximumPacket: Word; Interval: Byte;
+      Limit: Integer; const Routines: TRelayIsochronousRoutines; RoutinesContext: Pointer): LongInt;
+    { Queues packets (NextPacket) on every stream open; any level up to
+      dispatch. }
+    StartIsochronous: procedure(Context: Pointer);
+    { Closes the stream on Endpoint: what was in flight finishes as
+      stopped. Passive level. }
+    CloseIsochronous: procedure(Context: Pointer; Endpoint: Byte);
+    { The bus's frame number now (1 ms, 11 bits). }
+    CurrentFrame: function(Context: Pointer): LongWord;
+    { The controller's DMA attributes (the stream pool's pages are mapped
+      with them); nil for a device that does no DMA (a virtual one). }
+    Dma: function(Context: Pointer): PDmaAttributes;
   end;
   PRelayUsbBackend = ^TRelayUsbBackend;
 
@@ -245,6 +291,9 @@ type
     BusKind: LongWord;
     Usb: TRelayUsbBackend;
     Bus: Pointer;
+    { The grant's stream pool and isochronous streams (Relay.UsbStreams),
+      kept with the record like Bus. }
+    Streams: Pointer;
     { The class it publishes (DriverClass*) and the class part's state
       (Relay.LightClass, Relay.GamepadClass). }
     ClassKind: LongWord;

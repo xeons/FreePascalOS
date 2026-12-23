@@ -347,6 +347,9 @@ function UsbOpenBulkEndpoints(Device: PUsbDevice; InAddress, OutAddress: Byte;
 { Makes the bulk OUT endpoint Address alone usable (its IN partner read
   by UsbStartBulkIn). }
 function UsbOpenBulkOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word): Boolean;
+{ Makes the bulk IN endpoint Address alone usable (a camera streaming
+  by bulk transfers, through a user-mode driver's grant). }
+function UsbOpenBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word): Boolean;
 { Starts reading the interrupt IN endpoint Address (Interval as in its
   endpoint descriptor) over and over; Handler gets every report. Each
   interface may have its own (up to MaximumInterruptPipes a device). }
@@ -380,6 +383,12 @@ function UsbOpenIsochronousIn(Device: PUsbDevice; Address: Byte; RawMaximumPacke
   device's context and its ring freed. Waits for commands: not at
   dispatch level. }
 procedure UsbCloseIsochronous(Device: PUsbDevice);
+{ Closes only the isochronous stream on endpoint Address (if one is
+  open there), as UsbCloseIsochronous does. Not at dispatch level. }
+procedure UsbCloseIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+{ The bus's frame number now (1 ms frames, 11 bits), from the
+  controller's microframe index (xHCI 5.5.1, MFINDEX). Any level. }
+function UsbCurrentFrame(Device: PUsbDevice): LongWord;
 { The DMA attributes of the device's controller: what a class driver
   allocates the memory of its isochronous IN packets with (DmaShared). }
 function UsbDeviceDma(Device: PUsbDevice): PDmaAttributes;
@@ -1740,6 +1749,11 @@ begin
   Result := ((Address and $80) = 0) and ConfigureEndpoint(Device, Address, XhciEndpointBulkOut, MaximumPacket, 0);
 end;
 
+function UsbOpenBulkIn(Device: PUsbDevice; Address: Byte; MaximumPacket: Word): Boolean;
+begin
+  Result := ((Address and $80) <> 0) and ConfigureEndpoint(Device, Address, XhciEndpointBulkIn, MaximumPacket, 0);
+end;
+
 function UsbOpenInterruptOut(Device: PUsbDevice; Address: Byte; MaximumPacket: Word; Interval: Byte): Boolean;
 begin
   Result := ((Address and $80) = 0) and (MaximumPacket <= 1024) and
@@ -2014,6 +2028,25 @@ var
 begin
   for Stream := 0 to MaximumIsochronousStreams - 1 do
     CloseIsochronousStream(Device, Stream);
+end;
+
+procedure UsbCloseIsochronousEndpoint(Device: PUsbDevice; Address: Byte);
+var
+  Stream: Integer;
+  ContextIndex: LongWord;
+begin
+  if not EndpointContextIndex(Address, ContextIndex) then
+    Exit;
+  for Stream := 0 to MaximumIsochronousStreams - 1 do
+    if Device^.IsochronousContexts[Stream] = ContextIndex then
+      CloseIsochronousStream(Device, Stream);
+end;
+
+function UsbCurrentFrame(Device: PUsbDevice): LongWord;
+const
+  MicroframeIndexRegister = 0;
+begin
+  Result := (Read32(PXhciController(Device^.Controller)^.Runtime, MicroframeIndexRegister) shr 3) and $7FF;
 end;
 
 { The open endpoint contexts of the device whose endpoints belong to the

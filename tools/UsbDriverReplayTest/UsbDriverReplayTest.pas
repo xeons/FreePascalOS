@@ -36,6 +36,13 @@
     - usbtest against a modelled QEMU keyboard: the descriptor read,
       SET_CONFIGURATION refused by the policy, reads completed with the
       report's time, cancelled, and failed by an unplug;
+    - streams (U2): the policy of a grant's function (claimed
+      interfaces, SET_INTERFACE, isochronous packets in the stream
+      pool), the capture's folded hex, and usbisotest against a
+      modelled QEMU USB audio device: setting 1 selected, a setting it
+      has not refused, isochronous OUT transfers through the stream
+      pool with per-packet results and frame numbers, one cancelled,
+      setting 0 at the end, unplugged in flight;
     - replay: each driver run again on the bus capture
       (tools/UsbDriverReplayTest/captures/*.txt) recorded from its
       model, every transfer it submits checked against the recording.
@@ -65,6 +72,7 @@ uses
   QmkBacklight.Driver,
   GamepadVendor.Driver,
   UsbTest.Driver,
+  UsbIsoTest.Driver,
   UsbDriverHarness,
   UsbDriverModels;
 
@@ -78,6 +86,16 @@ var
 function Hex(const Values: array of Byte): string;
 begin
   Result := Driver.UsbReplay.BytesToHex(MakeBytes(Values));
+end;
+
+procedure CheckNumber(Actual, Expected: Int64; const Name: string);
+begin
+  Check(Actual = Expected, Format('%s (%d, not %d)', [Name, Actual, Expected]));
+end;
+
+procedure CheckText(const Actual, Expected, Name: string);
+begin
+  Check(Actual = Expected, Name + ' ("' + Actual + '", not "' + Expected + '")');
 end;
 
 { --- the grant's policy ---------------------------------------------------- }
@@ -131,6 +149,54 @@ begin
     'policy: an endpoint of another interface is refused');
   Check(CheckUsbTransfer(Grant, DriverUsbInterruptIn, $81, 5000) = ErrorInvalidArgument,
     'policy: an oversized transfer is refused');
+end;
+
+procedure TestStreamPolicy;
+var
+  Grant: TAbiGrantUsbDescription;
+  Granted: TUsbGrantedInterfaces;
+  Folded: TBytes;
+  Index: LongInt;
+begin
+  Grant := UsbInterface($1209, $0001, 0, $0E, 1, 0, [Endpoint($83, 3, 16)]);
+  Granted := Default(TUsbGrantedInterfaces);
+  Granted.Count := 2;
+  Granted.Numbers[0] := 0;
+  Granted.SettingCounts[0] := 1;
+  Granted.Numbers[1] := 1;
+  Granted.SettingCounts[1] := 4;
+  Granted.Endpoints := GrantedEndpointBit($83) or GrantedEndpointBit($81);
+  Check(CheckUsbControlOfFunction(Grant, Granted, EncodeUsbSetup($21, $01, $0100, 1, 26), 26) = ErrorNone,
+    'stream policy: the probe to the claimed streaming interface');
+  Check(CheckUsbControlOfFunction(Grant, Granted, EncodeUsbSetup($A1, $81, $0100, 1, 26), 26) = ErrorNone,
+    'stream policy: GET_CUR of the probe');
+  Check(CheckUsbControlOfFunction(Grant, Granted, EncodeUsbSetup($21, $01, $0100, 2, 26), 26) = ErrorAccessDenied,
+    'stream policy: an interface not claimed is refused');
+  Check(CheckUsbControlOfFunction(Grant, Granted, EncodeUsbSetup($01, $0B, 1, 1, 0), 0) = ErrorAccessDenied,
+    'stream policy: SET_INTERFACE as a control transfer is refused (DriverUsbSetInterface does it)');
+  Check(CheckUsbControlOfFunction(Grant, Granted, EncodeUsbSetup($82, $00, 0, $81, 2), 2) = ErrorNone,
+    'stream policy: GET_STATUS of an endpoint of a claimed interface''s setting');
+  Check(CheckUsbControlOfFunction(Grant, Granted, EncodeUsbSetup($82, $00, 0, $82, 2), 2) = ErrorAccessDenied,
+    'stream policy: of an endpoint of none is refused');
+  Check(CheckUsbSetInterface(Granted, 1, 3) = ErrorNone, 'stream policy: setting 3 of the streaming interface');
+  Check(CheckUsbSetInterface(Granted, 1, 4) = ErrorInvalidArgument, 'stream policy: a setting it has not');
+  Check(CheckUsbSetInterface(Granted, 2, 0) = ErrorAccessDenied, 'stream policy: an interface not granted');
+  CheckNumber(UsbIntervalBytes($1400), 3 * 1024, 'stream policy: a high-bandwidth endpoint''s bytes an interval');
+  Check(CheckUsbIsochronousPacket(4096, 1024, 65536, 1024, True) = ErrorNone, 'stream policy: an IN packet');
+  Check(CheckUsbIsochronousPacket(4000, 1024, 65536, 1024, True) = ErrorInvalidArgument,
+    'stream policy: an IN packet across a page is refused');
+  Check(CheckUsbIsochronousPacket(4000, 1024, 65536, 1024, False) = ErrorNone,
+    'stream policy: an OUT packet may cross a page');
+  Check(CheckUsbIsochronousPacket(0, 1025, 65536, 1024, True) = ErrorInvalidArgument,
+    'stream policy: more than the endpoint moves an interval is refused');
+  Check(CheckUsbIsochronousPacket(65000, 1024, 65536, 1024, False) = ErrorInvalidArgument,
+    'stream policy: past the pool is refused');
+  CheckText(CompactHex(MakeBytes([1, 2, $80, 0, $80, 0, $80, 0, $80, 0, 3])), '0102(8000*4)03',
+    'capture: runs folded');
+  SetLength(Folded, 1000);
+  for Index := 0 to High(Folded) do
+    Folded[Index] := Byte(Index div 7);
+  Check(BytesToHex(ExpandHex(CompactHex(Folded))) = BytesToHex(Folded), 'capture: folded hex reads back');
 end;
 
 { --- manifests -------------------------------------------------------------- }
@@ -198,6 +264,16 @@ begin
   Check((Entry.MatchCount = 1) and (Entry.Matches[0].Product = $0001) and (Entry.Matches[0].InterfaceProtocol = 1),
     'manifest: usbtest matches QEMU''s keyboard interface');
   Check(LoadPackage('relaytest', Entry) and (Entry.MatchCount = 0), 'manifest: relaytest has no matches');
+  Check(LoadPackage('usb-video', Entry), 'manifest: usb-video reads');
+  Check((Entry.Flags and (DriverIndexDualMode or DriverIndexUserMode)) = (DriverIndexDualMode or DriverIndexUserMode),
+    'manifest: usb-video is dual mode, user first');
+  Check((Entry.MatchCount = 1) and (Entry.Matches[0].InterfaceClass = $0E) and
+    (Entry.Matches[0].InterfaceSubclass = 1) and (Entry.Matches[0].InterfaceProtocol = DriverMatchAny),
+    'manifest: usb-video matches video control interfaces');
+  Check(Entry.Publishes[0] = DriverClassCamera, 'manifest: usb-video publishes a camera');
+  Check(LoadPackage('usbisotest', Entry) and ((Entry.Flags and DriverIndexTest) <> 0) and
+    (Entry.Matches[0].Vendor = $46F4) and (Entry.Matches[0].Product = $0002) and
+    (Entry.Matches[0].InterfaceClass = 1), 'manifest: usbisotest, a test driver of QEMU''s USB audio device');
   Check(ManifestRefused('version = "1"' + LineEnding + 'mode = ["user"]'), 'manifest: no name is refused');
   Check(ManifestRefused('name = "x"'), 'manifest: no mode is refused');
   Check(ManifestRefused('name = "x"' + LineEnding + 'mode = ["fast"]'), 'manifest: an unknown mode is refused');
@@ -746,12 +822,90 @@ begin
   Keyboard.Free;
 end;
 
+{ --- usbisotest -------------------------------------------------------------- }
+
+procedure IsoScenario(Bus: TUsbDeviceBus; Model: TModelUsbBus);
+var
+  Driver: TUsbIsoTestDriver;
+  Completer: TListCompleter;
+  Requests: TList;
+  Completion: TCompletion;
+  Turn: LongInt;
+  Audio: TAudioModel;
+begin
+  Driver := TUsbIsoTestDriver.Create;
+  Completer := TListCompleter.Create;
+  Requests := TList.Create;
+  Check(StartDriver(Driver, Bus, Completer, DriverClassTest), 'usbisotest: starts');
+  for Turn := 1 to 80 do
+  begin
+    if Model <> nil then
+      Model.ServeMicroframes(32);
+    Settle(Driver);
+  end;
+  Ask(Driver, Requests, 1, DriverRequestControl, 1, 0, 0);
+  Check(Completer.Find(1, Completion) and (Completion.Value = 64 * 32),
+    Format('usbisotest: 64 transfers of 32 packets went (%d)', [Completion.Value]));
+  if Model <> nil then
+  begin
+    Audio := TAudioModel(Model);
+    CheckNumber(Audio.PacketsTaken, 64 * 32, 'usbisotest: the device took every packet');
+    CheckNumber(Audio.WrongPackets, 0, 'usbisotest: each on setting 1, 192 bytes of the tone');
+    CheckNumber(Audio.Setting, 0, 'usbisotest: setting 0 at the end');
+    CheckNumber(Model.QueuedStreamPackets, 0, 'usbisotest: the cancelled transfer is gone');
+    CheckNumber(Model.Outstanding, 0, 'usbisotest: nothing left on the bus');
+  end;
+  FreeRequests(Requests);
+  Driver.Free;
+  Completer.Free;
+end;
+
+procedure TestUsbIsoTest;
+var
+  Audio: TAudioModel;
+  Recording: TRecordingUsbBus;
+  Driver: TUsbIsoTestDriver;
+  Completer: TListCompleter;
+  Requests: TList;
+  Completion: TCompletion;
+  Description: TAbiGrantUsbDescription;
+begin
+  Audio := TAudioModel.Create;
+  Recording := TRecordingUsbBus.Create(Audio);
+  IsoScenario(Recording, Audio);
+  SaveCapture(Recording, 'usbisotest-audio');
+  Audio.DescribeUsb(Description);
+  Recording.Free;
+  Audio.Free;
+  Replay('usbisotest-audio', Description, @IsoScenario);
+  { Unplugged with transfers in flight. }
+  Audio := TAudioModel.Create;
+  Driver := TUsbIsoTestDriver.Create;
+  Completer := TListCompleter.Create;
+  Requests := TList.Create;
+  Check(StartDriver(Driver, Audio, Completer, DriverClassTest), 'usbisotest: starts again');
+  Audio.ServeMicroframes(40);
+  Settle(Driver);
+  Check(Audio.QueuedStreamPackets > 0, 'usbisotest: transfers in flight');
+  Audio.Unplug;
+  Settle(Driver);
+  CheckNumber(Audio.Outstanding, 0, 'usbisotest: unplugged, every transfer completed');
+  Ask(Driver, Requests, 1, DriverRequestControl, 1, 0, 0);
+  Check(Completer.Find(1, Completion) and (Completion.Value < 64 * 32), 'usbisotest: the run cut short');
+  FreeRequests(Requests);
+  Driver.Free;
+  Completer.Free;
+  Audio.Free;
+end;
+
 begin
   Recording := ParamStr(1) = '--record';
   TestPolicy;
+  TestStreamPolicy;
   TestManifests;
   TestQmk;
   TestGamepads;
   TestUsbTest;
+  TestUsbIsoTest;
   FinishChecks('USB driver replay test');
 end.

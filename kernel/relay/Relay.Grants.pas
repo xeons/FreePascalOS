@@ -84,6 +84,8 @@ uses
   Kernel.Mutex,
   Relay.Interrupts,
   Relay.BusRing,
+  Relay.UsbStreams,
+  Relay.CameraClass,
   Relay.Trace,
   Debug.Output;
 
@@ -287,6 +289,46 @@ begin
   Result := 0;
 end;
 
+function OpenUsbStream(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Request: TAbiGrantUsbStream;
+  Error: LongInt;
+  Relay: PRelay;
+begin
+  Relay := Grant^.Relay;
+  if Relay^.BusKind <> DriverBusUsbInterface then
+    Exit(Refuse(Grant, ControlGrantUsbOpenStream, ErrorUnsupported));
+  if DataBytes < SizeOf(Request) then
+    Exit(Refuse(Grant, ControlGrantUsbOpenStream, ErrorInvalidArgument));
+  CopyMemory(@Request, Data, SizeOf(Request));
+  Error := OpenUsbStreamPool(Relay, Request);
+  if Error <> ErrorNone then
+    Exit(Refuse(Grant, ControlGrantUsbOpenStream, Error));
+  Request.Size := SizeOf(Request);
+  CopyMemory(Data, @Request, SizeOf(Request));
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantUsbOpenStream, 0, Request.Bytes, ErrorNone, 0);
+  Result := 0;
+end;
+
+function MapClassPool(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Request: TAbiGrantClassPool;
+  Error: LongInt;
+  Relay: PRelay;
+begin
+  Relay := Grant^.Relay;
+  if DataBytes < SizeOf(Request) then
+    Exit(Refuse(Grant, ControlGrantMapClassPool, ErrorInvalidArgument));
+  CopyMemory(@Request, Data, SizeOf(Request));
+  Error := MapCameraPool(Relay, Request);
+  if Error <> ErrorNone then
+    Exit(Refuse(Grant, ControlGrantMapClassPool, Error));
+  Request.Size := SizeOf(Request);
+  CopyMemory(Data, @Request, SizeOf(Request));
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantMapClassPool, 0, Request.Serial, ErrorNone, 0);
+  Result := 0;
+end;
+
 function ControlDeviceGrant(Grant: PDeviceGrant; Code: QWord; Data: Pointer; DataBytes: QWord): Int64;
 begin
   if Grant^.BoundProcessId <> CurrentProcess^.ProcessId then
@@ -299,6 +341,8 @@ begin
     ControlGrantReadMemory, ControlGrantWriteMemory: Result := AccessMemory(Grant, Code, Data, DataBytes);
     ControlGrantUsbDescribe: Result := DescribeUsb(Grant, Data, DataBytes);
     ControlGrantUsbOpenRing: Result := OpenUsbRing(Grant, Data, DataBytes);
+    ControlGrantUsbOpenStream: Result := OpenUsbStream(Grant, Data, DataBytes);
+    ControlGrantMapClassPool: Result := MapClassPool(Grant, Data, DataBytes);
   else
     Result := Refuse(Grant, Code, ErrorUnsupported);
   end;

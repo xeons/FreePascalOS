@@ -79,6 +79,13 @@ procedure CloseBusRing(Relay: PRelay);
 { The device went away: what waits fails, what comes fails. }
 procedure MarkBusGone(Relay: PRelay);
 procedure ReadBusCounters(Relay: PRelay; out Transfers, Failed, Dropped: QWord);
+{ For Relay.UsbStreams: the grant's description (as the ring opened);
+  the ring's pool; a completion put in the ring (any level up to
+  dispatch; nothing once the ring is closed). }
+function BusDescription(Relay: PRelay): PAbiGrantUsbDescription;
+procedure CopyToBusPool(Relay: PRelay; Offset: LongWord; Source: Pointer; Length: LongWord);
+procedure CopyFromBusPool(Relay: PRelay; Offset: LongWord; Destination: Pointer; Length: LongWord);
+procedure CompleteBusEntry(Relay: PRelay; const Entry: TAbiDriverRingEntry);
 
 implementation
 
@@ -101,6 +108,7 @@ uses
   Processes.Process,
   Processes.Thread,
   Relay.UsbPolicy,
+  Relay.UsbStreams,
   Relay.Trace;
 
 const
@@ -188,6 +196,7 @@ begin
   InitializeSpinLock(Ring^.Lock);
   InitializeEvent(Ring^.Wake, EventKindSynchronization, False);
   InitializeEvent(Ring^.ThreadEnded, EventKindNotification, True);
+  Result := InitializeUsbStreams(Relay);
 end;
 
 procedure ReadBusCounters(Relay: PRelay; out Transfers, Failed, Dropped: QWord);
@@ -541,7 +550,10 @@ begin
     Dec(Ring^.InFlight);
   ReleaseSpinLock(Ring^.Lock, PreviousLevel);
   if Signal then
-    SignalHost(Ring);
+    SignalHost(Ring)
+  else
+    { An isochronous transfer, perhaps. }
+    CancelStreamTransfer(Ring^.Relay, RequestId);
 end;
 
 { A control, interrupt OUT, bulk transfer or clearing a halt, carried
@@ -559,7 +571,7 @@ begin
   IsIn := False;
   if Entry.Operation = DriverUsbControl then
   begin
-    Status := CheckUsbControl(Ring^.Description, Entry.Code, Entry.BufferLength);
+    Status := CheckStreamControl(Relay, Entry.Code, Entry.BufferLength);
     Setup := DecodeUsbSetup(Entry.Code);
     IsIn := (Setup.RequestType and $80) <> 0;
   end
@@ -631,10 +643,26 @@ begin
     TakeCancel(Ring, Entry.RequestId);
     Exit;
   end;
-  if not PoolRangeOk(Entry) or ((Entry.Flags and not DriverEntryKnownFlags) <> 0) then
+  if (Entry.Flags and not DriverEntryKnownFlags) <> 0 then
+    Complete(Ring, Completion(Entry, ErrorInvalidArgument, 0))
+  else if (Entry.Flags and DriverEntryStreamPool) <> 0 then
+  begin
+    { Its buffer is in the stream pool (Relay.UsbStreams checks it). }
+    if Gone or Ring^.Relay^.Usb.IsGone(Ring^.Relay^.Usb.Context) then
+      Complete(Ring, Completion(Entry, ErrorNoDevice, 0))
+    else if Entry.Operation in [DriverUsbBulkIn, DriverUsbBulkOut] then
+      TakeStreamBulk(Ring^.Relay, Entry)
+    else
+      Complete(Ring, Completion(Entry, ErrorInvalidArgument, 0));
+  end
+  else if not PoolRangeOk(Entry) then
     Complete(Ring, Completion(Entry, ErrorInvalidArgument, 0))
   else if Gone or Ring^.Relay^.Usb.IsGone(Ring^.Relay^.Usb.Context) then
     Complete(Ring, Completion(Entry, ErrorNoDevice, 0))
+  else if Entry.Operation in [DriverUsbIsochronousIn, DriverUsbIsochronousOut] then
+    TakeIsochronousTransfer(Ring^.Relay, Entry)
+  else if Entry.Operation = DriverUsbSetInterface then
+    TakeSetInterface(Ring^.Relay, Entry)
   else if Entry.Operation = DriverUsbInterruptIn then
   begin
     if CheckUsbTransfer(Ring^.Description, Entry.Operation, Byte(Entry.Code), Entry.BufferLength) <> ErrorNone then
@@ -693,6 +721,7 @@ begin
     ReleaseSpinLock(Ring^.Lock, PreviousLevel);
     if Signal then
       SignalHost(Ring);
+    SweepUsbStreams(Ring^.Relay, UptimeMilliseconds, Ring^.IsGone);
     if Ring^.Stopping then
       Break;
     Timeout := TickMilliseconds;
@@ -709,6 +738,32 @@ begin
     CancelSleep(Ring^.Submission);
   until Ring^.Stopping;
   SignalEvent(Ring^.ThreadEnded);
+end;
+
+{ --- For the streams ------------------------------------------------------ }
+
+function BusDescription(Relay: PRelay): PAbiGrantUsbDescription;
+begin
+  Result := @RingOf(Relay)^.Description;
+end;
+
+procedure CopyToBusPool(Relay: PRelay; Offset: LongWord; Source: Pointer; Length: LongWord);
+begin
+  if PoolRangeIsValid(Offset, Length, DriverRingPoolBytes) then
+    CopyToPool(RingOf(Relay), Offset, Source, Length);
+end;
+
+procedure CopyFromBusPool(Relay: PRelay; Offset: LongWord; Destination: Pointer; Length: LongWord);
+begin
+  if PoolRangeIsValid(Offset, Length, DriverRingPoolBytes) then
+    CopyFromPool(RingOf(Relay), Offset, Destination, Length)
+  else
+    FillMemory(Destination, Length, 0);
+end;
+
+procedure CompleteBusEntry(Relay: PRelay; const Entry: TAbiDriverRingEntry);
+begin
+  Complete(RingOf(Relay), Entry);
 end;
 
 { --- Opening and closing ------------------------------------------------- }
@@ -783,6 +838,7 @@ begin
     State^.Pool[Index] := PageOf(State^.Section, DriverRingPoolOffset div 4096 + Index);
   FillMemory(@State^.Description, SizeOf(State^.Description), 0);
   Relay^.Usb.Describe(Relay^.Usb.Context, State^.Description);
+  PrepareUsbStreams(Relay, State^.Description);
   Process := CurrentProcess;
   AcquireMutex(Process^.Lock);
   Handles[0] := InsertHandle(Process^.Handles, HandleKindSection, State^.Section, 0);
