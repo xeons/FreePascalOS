@@ -78,6 +78,7 @@ uses
   Kernel.PriorityLevel,
   Kernel.Events,
   Processes.Thread,
+  Kernel.LedgerOwners,
   Debug.Output;
 
 const
@@ -156,14 +157,19 @@ begin
   end;
 end;
 
-{ Once, by the first backend (drivers may register from two threads). }
+{ Once, by the first backend (drivers may register from two threads);
+  the kernel's thread, not that driver's. }
 procedure StartThread;
+var
+  PreviousOwner: TLedgerOwner;
 begin
   if AtomicExchange(ThreadStarting, 1) <> 0 then
     Exit;
   InitializeEvent(WorkArrived, EventKindSynchronization, False);
   ThreadReady := True;
+  PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
   CreateSystemThread(@RunBacklight, nil, BacklightThreadPriority, 'Backlight', False, BacklightStackSize);
+  LeaveLedgerOwner(PreviousOwner);
 end;
 
 procedure WakeThread;

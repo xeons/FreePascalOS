@@ -76,6 +76,7 @@ uses
   Drivers.HidReports,
   Kernel.Events,
   Kernel.Mutex,
+  Kernel.LedgerOwners,
   Kernel.Threads,
   Processes.Thread,
   Debug.Output;
@@ -156,12 +157,19 @@ begin
 end;
 
 procedure RegisterKeyboardLights(Lights: PKeyboardLights);
+var
+  PreviousOwner: TLedgerOwner;
+  Thread: Pointer;
 begin
   if not ThreadStarted then
   begin
     InitializeEvent(LightsChanged, EventKindSynchronization, False);
     InitializeMutex(SendLock);
-    if CreateSystemThread(@RunLightsThread, nil, DefaultThreadPriority, 'UsbLights', False) = nil then
+    { Every keyboard's: the kernel's. }
+    PreviousOwner := EnterLedgerOwner(LedgerOwnerKernel);
+    Thread := CreateSystemThread(@RunLightsThread, nil, DefaultThreadPriority, 'UsbLights', False);
+    LeaveLedgerOwner(PreviousOwner);
+    if Thread = nil then
     begin
       DebugWriteLine('[usb] no thread for the keyboard lights');
       Exit;

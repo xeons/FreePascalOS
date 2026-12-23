@@ -146,9 +146,13 @@ begin
   TakeHostReport(@PUsbGamepad(Context)^.Host, Data, Length);
 end;
 
+{ Unplugged: the host stops and gives up its place, then the record is
+  freed (its reports stopped with the device's slot). }
 procedure RemoveUsbGamepad(Usb: PUsbDevice; Context: Pointer);
 begin
   StopGamepadHost(@PUsbGamepad(Context)^.Host);
+  UnregisterGamepadHost(@PUsbGamepad(Context)^.Host);
+  FreeKernelMemory(Context);
 end;
 
 procedure ResumeUsbGamepad(Usb: PUsbDevice; Context: Pointer);

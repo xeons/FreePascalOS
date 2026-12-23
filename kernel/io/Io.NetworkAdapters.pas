@@ -110,7 +110,10 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Runtime.Atomic,
+  Abi.SystemCalls,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
+  Io.ResourceLedger,
   Network.Packets,
   Network.Core,
   Network.Interfaces,
@@ -183,6 +186,10 @@ begin
   Result^.State := NetworkInterface;
   Inc(RegisteredAdapterCount);
   WriteAdapterDescription(Result);
+  { The adapter is the network layer's from now on (interfaces are
+    never taken away yet); its driver's node holds its registration. }
+  SetKernelMemoryOwner(Result, LedgerOwnerKernel);
+  LedgerTake(DeviceLedgerNetworkAdapter, PtrUInt(Result), 0, Description);
 end;
 
 procedure NetworkFrameReceived(Adapter: PNetworkAdapter; Frame: PByte; Length: LongWord);

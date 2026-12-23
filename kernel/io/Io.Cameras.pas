@@ -95,6 +95,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Memory.KernelHeap,
+  Kernel.LedgerOwners,
   Kernel.Mutex,
   Kernel.Events,
   Kernel.Threads,
@@ -535,6 +536,8 @@ begin
   SignalEvent(State^.FrameArrived);
   ReleaseMutex(State^.Lock);
   UnlistDevice(Camera^.Device);
+  { Kept for the files still open on it: the kernel's. }
+  SetKernelMemoryOwner(State, LedgerOwnerKernel);
 end;
 
 end.
