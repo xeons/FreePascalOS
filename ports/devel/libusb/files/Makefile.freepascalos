@@ -1,0 +1,41 @@
+# libusb for FreePascalOS: the library's core and POSIX event and
+# thread code with the /dev/usb back end (freepascalos_usb.c), as a
+# static and a shared library. Run in the build tree: make -f
+# FILES/Makefile.freepascalos SOURCE=... FILES=...
+
+LIBUSB := $(SOURCE)/libusb
+CORE := core.c descriptor.c hotplug.c io.c strerror.c sync.c os/events_posix.c os/threads_posix.c
+OBJECTS := $(patsubst %.c,objects/%.o,$(CORE)) objects/os/freepascalos_usb.o
+LIBUSB_CFLAGS := $(CFLAGS) -fPIC -fvisibility=hidden -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+	-I$(FILES) -I$(LIBUSB) -I$(LIBUSB)/os -include $(FILES)/config.h -pthread
+
+all: libusb-1.0.a libusb-1.0.so.0 libusbtest
+
+objects/%.o: $(LIBUSB)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBUSB_CFLAGS) -c -o $@ $<
+
+objects/os/freepascalos_usb.o: $(FILES)/freepascalos_usb.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LIBUSB_CFLAGS) -c -o $@ $<
+
+libusb-1.0.a: $(OBJECTS)
+	$(AR) rcs $@ $^
+
+libusb-1.0.so.0: $(OBJECTS)
+	$(CC) $(LDFLAGS) -shared -Wl,-soname,libusb-1.0.so.0 -o $@ $^ -pthread
+
+libusbtest: $(FILES)/libusbtest.c libusb-1.0.so.0
+	$(CC) $(CFLAGS) -std=gnu11 -Wall -Wextra -I$(LIBUSB) -o $@ $< $(LDFLAGS) -L. -l:libusb-1.0.so.0 -pthread
+
+install: all
+	mkdir -p $(DESTDIR)$(PREFIX)/lib/pkgconfig $(DESTDIR)$(PREFIX)/include/libusb-1.0 $(DESTDIR)$(PREFIX)/bin
+	install -m 0644 libusb-1.0.a $(DESTDIR)$(PREFIX)/lib/libusb-1.0.a
+	install -m 0755 libusb-1.0.so.0 $(DESTDIR)$(PREFIX)/lib/libusb-1.0.so.0
+	ln -sf libusb-1.0.so.0 $(DESTDIR)$(PREFIX)/lib/libusb-1.0.so
+	install -m 0644 $(LIBUSB)/libusb.h $(DESTDIR)$(PREFIX)/include/libusb-1.0/libusb.h
+	install -m 0755 libusbtest $(DESTDIR)$(PREFIX)/bin/libusbtest
+	printf 'prefix=%s\nexec_prefix=$${prefix}\nlibdir=$${exec_prefix}/lib\nincludedir=$${prefix}/include\n\nName: libusb-1.0\nDescription: C API for USB device access from user space\nVersion: 1.0.29\nLibs: -L$${libdir} -lusb-1.0\nLibs.private: -pthread\nCflags: -I$${includedir}/libusb-1.0\n' \
+		'$(PREFIX)' > $(DESTDIR)$(PREFIX)/lib/pkgconfig/libusb-1.0.pc
+
+.PHONY: all install
