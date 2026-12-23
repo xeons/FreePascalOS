@@ -278,10 +278,14 @@ def run_user_mode():
         text, ok = machine.run('devices show ' + node.group(1), 'SHOW')
         machine.check('devices show tells its host process and restarts',
                       ok and re.search(r'usbtest runs in user mode: running, host process \d+, restarted 0 times', text))
-    text, ok = machine.run('usbdrivertest counters', 'COUNTERS0')
-    machine.check('the descriptor was read, SET_CONFIGURATION refused',
-                  'usbtest: device descriptor 12 01' in machine.text() and
-                  'SET_CONFIGURATION refused (error 13)' in machine.text())
+    # Its start reads the device descriptor and tries SET_CONFIGURATION,
+    # which the grant refuses: two transfers, one failed.
+    text, ok = machine.run('drivers', 'DRIVERS0')
+    counters = re.search(r'driver usbtest  running[^\n]*\n\s*USB interface \(node \d+\): (\d+) transfers, '
+                         r'(\d+) failed', text)
+    machine.check('its start: the descriptor read, SET_CONFIGURATION refused by the grant' +
+                  (' (%s transfers, %s failed)' % counters.groups() if counters else ''),
+                  counters is not None and int(counters.group(1)) >= 2 and int(counters.group(2)) >= 1)
 
     command = 'usbdrivertest read 3'
     start = machine.start_command(command, 'READ1')

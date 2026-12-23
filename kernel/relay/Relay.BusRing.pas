@@ -37,7 +37,9 @@
       signalled), stamped with when it came (the completion's Offset,
       microseconds). A report that finds no read waiting is kept (up to
       QueuedReportLimit, the oldest dropped and counted) for the next
-      read; a new instance of the driver starts with none kept;
+      read, which completes with it at once, stamped 0 (it waited:
+      no latency is measured from it); a new instance of the driver
+      starts with none kept;
     - cancels: a read still waiting completes ErrorInterrupted; any
       other transfer is being carried out or done, and completes as it
       ends;
@@ -506,8 +508,9 @@ begin
     begin
       Slot := (Ring^.QueuedHead + LongWord(Kept)) mod QueuedReportLimit;
       Inc(Ring^.InFlight);
-      Signal := CompleteReadLocked(Ring, LongWord(Index), @Ring^.Queued[Slot].Data[0], Ring^.Queued[Slot].Length,
-        Ring^.Queued[Slot].Time);
+      { Stamped 0: a report that waited for its read is no measure
+        of interrupt to event latency. }
+      Signal := CompleteReadLocked(Ring, LongWord(Index), @Ring^.Queued[Slot].Data[0], Ring^.Queued[Slot].Length, 0);
       DropKeptLocked(Ring, LongWord(Kept));
     end;
   end;

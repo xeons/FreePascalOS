@@ -30,7 +30,8 @@ interface
 uses
   Relay.Types;
 
-{ Stamp: when the report came (microseconds since boot). }
+{ Stamp: when the report came (microseconds since boot); 0 (a report
+  that was kept until a read came) is not recorded. }
 procedure RecordRelayLatency(Relay: PRelay; Stamp: QWord);
 
 implementation
@@ -41,6 +42,8 @@ uses
 
 procedure RecordRelayLatency(Relay: PRelay; Stamp: QWord);
 begin
+  if Stamp = 0 then
+    Exit;
   if not Relay^.LatencyPathKnown then
   begin
     Relay^.LatencyPath := FindLatencyPath(@Relay^.DriverName[0], EventLatencyUserMode);
