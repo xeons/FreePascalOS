@@ -33,7 +33,8 @@
   "driverImplied", "identifiers", "properties" (name and value),
   "resources" (kind, start, length, known, text, count) and "details"),
   and "interrupts" (vector, kind, number, processor, level, count and
-  owners, each a device's id or a text).
+  owners, each a device's id or a text). With the device manager read
+  (M2) the devices and the top carry its fields too (Devices.JsonManager).
 
   Without identifiers (the default for reports) sensitive properties and
   the details lines that hold serial numbers get placeholders
@@ -69,6 +70,9 @@ function TreeFromJson(Value: TJsonValue; Tree: TDeviceTree): Boolean;
 function DefaultJsonOptions: TDeviceJsonOptions;
 
 implementation
+
+uses
+  Devices.JsonManager;
 
 function DefaultJsonOptions: TDeviceJsonOptions;
 begin
@@ -126,6 +130,7 @@ begin
     Result.PutBoolean('isPart', True);
   if Node.IsHidden then
     Result.PutBoolean('isHidden', True);
+  PutNodeManagerFields(Node, Result);
   Items := Result.PutArray('identifiers');
   for Index := 0 to Node.Identifiers.Count - 1 do
     Items.AddString(Node.Identifiers[Index]);
@@ -223,6 +228,7 @@ begin
           Owner.PutString('text', Source.Owners[OwnerIndex].Text);
         end;
     end;
+    PutTreeManagerFields(Tree, Result);
   finally
     Placeholders.Free;
   end;
@@ -239,13 +245,8 @@ begin
 end;
 
 function StatusOfKey(const Key: string): TDeviceStatus;
-var
-  Status: TDeviceStatus;
 begin
-  for Status := Low(TDeviceStatus) to High(TDeviceStatus) do
-    if StatusKey(Status) = Key then
-      Exit(Status);
-  Result := StatusNotKnown;
+  Result := StatusOfKeyText(Key);
 end;
 
 function ResourceOfKey(const Key: string): TDeviceResourceKind;
@@ -284,6 +285,7 @@ begin
   Node.IsBus := Item.GetBoolean('isBus');
   Node.IsPart := Item.GetBoolean('isPart');
   Node.IsHidden := Item.GetBoolean('isHidden');
+  ReadNodeManagerFields(Item, Node);
   Items := Item.GetArray('groups');
   if Items <> nil then
   begin
@@ -349,6 +351,7 @@ begin
   for Index := 0 to Devices.Count - 1 do
     if Devices[Index].IsObject then
       ReadNode(Devices[Index].AsObject, Tree);
+  ReadTreeManagerFields(Top, Tree);
   Tree.Link;
   Result := True;
 end;

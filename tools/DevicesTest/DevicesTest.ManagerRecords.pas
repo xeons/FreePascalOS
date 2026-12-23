@@ -1,0 +1,353 @@
+{
+  FreePascalOS
+  Copyright (C) 2026 Brandon Scott
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+}
+
+{
+  The made-up machine's device manager (DevicesTest.Records has its
+  hardware data) as a recording of /dev/devices
+  (Devices.ManagerReader's files): the root, the PCI root bus, the host
+  bridge no driver matches (the PCI core's), xHCI started by its class
+  rule, the root port started by pci-bridge, the HD Audio controller
+  disabled by driver.disable=hd-audio, the NVMe drive removed and back
+  as a new node, an SMBus controller the hardware data does not have
+  waiting for the disabled audio controller, and a display controller
+  whose driver failed; the timeline with its two oldest events lost; a
+  queue with one event.
+}
+unit DevicesTest.ManagerRecords;
+
+{$mode objfpc}
+{$H+}
+
+interface
+
+uses
+  Abi.SystemCalls;
+
+const
+  SyntheticGeneration = 41;
+
+{ Writes the device manager's records into Folder/devices. }
+procedure WriteDeviceManagerRecording(const Folder: string);
+{ Changes the recording as a hot plug would: the generation up and the
+  events (Kinds and nodes) put into the open's queue. }
+procedure QueueEvents(const Folder: string; Generation: QWord; const Kinds: array of LongWord;
+  const NodeIds: array of QWord);
+function SyntheticEvent(Sequence, Node: QWord; Kind, State, Code: LongWord; const Driver, Text: string):
+  TAbiDeviceEvent;
+
+implementation
+
+uses
+  Classes,
+  SysUtils,
+  Devices.ManagerReader;
+
+var
+  ManagerPath: string;
+  Nodes: array of TAbiDeviceNodeSummary;
+
+procedure SaveRecord(const FileName: string; const Data; Size: Integer);
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(ManagerPath + FileName, fmCreate);
+  try
+    Stream.WriteBuffer(Data, Size);
+  finally
+    Stream.Free;
+  end;
+end;
+
+procedure AppendRecord(const FileName: string; const Data; Size: Integer);
+var
+  Stream: TFileStream;
+begin
+  if FileExists(ManagerPath + FileName) then
+  begin
+    Stream := TFileStream.Create(ManagerPath + FileName, fmOpenReadWrite);
+    Stream.Seek(0, soEnd);
+  end
+  else
+    Stream := TFileStream.Create(ManagerPath + FileName, fmCreate);
+  try
+    Stream.WriteBuffer(Data, Size);
+  finally
+    Stream.Free;
+  end;
+end;
+
+procedure SaveInfo(Generation: QWord; LastEvent: QWord);
+var
+  Info: TAbiDevicesSnapshotInfo;
+begin
+  Info := Default(TAbiDevicesSnapshotInfo);
+  Info.Version := DevicesAbiVersion;
+  Info.NodeCount := Length(Nodes);
+  Info.Generation := Generation;
+  Info.DriverCount := 4;
+  Info.LastEventSequence := LastEvent;
+  SaveRecord('info.bin', Info, SizeOf(Info));
+end;
+
+{ A node, its identity and binding. }
+procedure AddNode(Id, Parent: QWord; Bus, State, Code, Flags: LongWord; const Location, Name, Driver, CodeText,
+  Reason: string; StateTime: QWord);
+var
+  Summary: TAbiDeviceNodeSummary;
+  Identity: TAbiDeviceIdentity;
+begin
+  Summary := Default(TAbiDeviceNodeSummary);
+  Summary.Id := Id;
+  Summary.ParentId := Parent;
+  Summary.Bus := Bus;
+  Summary.State := State;
+  Summary.StatusCode := Code;
+  Summary.Flags := Flags;
+  SetFieldText(Summary.Location, Location);
+  SetFieldText(Summary.Name, Name);
+  SetFieldText(Summary.Driver, Driver);
+  SetLength(Nodes, Length(Nodes) + 1);
+  Nodes[High(Nodes)] := Summary;
+  Identity := Default(TAbiDeviceIdentity);
+  Identity.Header.NodeId := Id;
+  Identity.Header.Part := DevicePartIdentity;
+  Identity.Summary := Summary;
+  SetFieldText(Identity.StatusCodeText, CodeText);
+  SetFieldText(Identity.StatusText, Reason);
+  Identity.CreatedTime := 100 + Id;
+  Identity.StateTime := StateTime;
+  SaveRecord(RecordedPartName(Id, DevicePartIdentity), Identity, SizeOf(Identity));
+end;
+
+procedure SetCandidate(var Candidate: TAbiDeviceCandidate; const Driver, Rule: string; Rank, Outcome: LongWord;
+  const Text: string);
+begin
+  SetFieldText(Candidate.Driver, Driver);
+  SetFieldText(Candidate.Rule, Rule);
+  Candidate.Rank := Rank;
+  Candidate.Outcome := Outcome;
+  SetFieldText(Candidate.Text, Text);
+end;
+
+procedure SaveBinding(Id: QWord; const Driver, Rule: string; Rank: LongWord; const Candidates: array of string;
+  const Outcomes: array of LongWord; const Texts: array of string);
+var
+  Binding: TAbiDeviceBinding;
+  Index: Integer;
+begin
+  Binding := Default(TAbiDeviceBinding);
+  Binding.Header.NodeId := Id;
+  Binding.Header.Part := DevicePartBinding;
+  SetFieldText(Binding.Driver, Driver);
+  SetFieldText(Binding.Rule, Rule);
+  Binding.Rank := Rank;
+  Binding.CandidateCount := Length(Candidates);
+  for Index := 0 to High(Candidates) do
+    SetCandidate(Binding.Candidates[Index], Candidates[Index], Rule, Rank, Outcomes[Index], Texts[Index]);
+  SaveRecord(RecordedPartName(Id, DevicePartBinding), Binding, SizeOf(Binding));
+end;
+
+procedure SaveSupplierLink(Id, Supplier: QWord; Kind, SupplierState: LongWord; const SupplierName: string);
+var
+  Dependencies: TAbiDeviceDependencies;
+begin
+  Dependencies := Default(TAbiDeviceDependencies);
+  Dependencies.Header.NodeId := Id;
+  Dependencies.Header.Part := DevicePartDependencies;
+  Dependencies.Count := 1;
+  Dependencies.Links[0].OtherId := Supplier;
+  Dependencies.Links[0].Kind := Kind;
+  Dependencies.Links[0].Direction := DeviceLinkToSupplier;
+  Dependencies.Links[0].OtherState := SupplierState;
+  SetFieldText(Dependencies.Links[0].Name, SupplierName);
+  SaveRecord(RecordedPartName(Id, DevicePartDependencies), Dependencies, SizeOf(Dependencies));
+end;
+
+procedure SaveOwnParts(Id: QWord);
+var
+  Identifiers: TAbiDeviceIdentifiers;
+  Resources: TAbiDeviceResources;
+  History: TAbiDeviceHistory;
+begin
+  Identifiers := Default(TAbiDeviceIdentifiers);
+  Identifiers.Header.NodeId := Id;
+  Identifiers.Header.Part := DevicePartIdentifiers;
+  Identifiers.VendorId := $8086;
+  Identifiers.DeviceId := $A0A3;
+  Identifiers.ClassCode := $0C0500;
+  Identifiers.Count := 2;
+  SetFieldText(Identifiers.Identifiers[0].Text, 'pci:v8086dA0A3');
+  SetFieldText(Identifiers.Identifiers[1].Text, 'pci:c0c0500');
+  SaveRecord(RecordedPartName(Id, DevicePartIdentifiers), Identifiers, SizeOf(Identifiers));
+  Resources := Default(TAbiDeviceResources);
+  Resources.Header.NodeId := Id;
+  Resources.Header.Part := DevicePartResources;
+  Resources.Count := 2;
+  Resources.Resources[0].Kind := DeviceResourcePorts;
+  Resources.Resources[0].Index := 4;
+  Resources.Resources[0].Flags := DeviceResourceAddressHidden;
+  Resources.Resources[0].Length := 32;
+  Resources.Resources[1].Kind := DeviceResourceDma;
+  Resources.Resources[1].Index := DeviceDmaTranslated;
+  Resources.Resources[1].Start := 7;
+  SaveRecord(RecordedPartName(Id, DevicePartResources), Resources, SizeOf(Resources));
+  History := Default(TAbiDeviceHistory);
+  History.Header.NodeId := Id;
+  History.Header.Part := DevicePartHistory;
+  History.Count := 2;
+  History.Entries[0].Time := 110;
+  History.Entries[0].State := DeviceStateFound;
+  History.Entries[1].Time := 250;
+  History.Entries[1].State := DeviceStateWaiting;
+  History.Entries[1].StatusCode := DeviceStatusWaitingSupplierDisabled;
+  SaveRecord(RecordedPartName(Id, DevicePartHistory), History, SizeOf(History));
+end;
+
+procedure SaveDrivers;
+const
+  Names: array[0..3] of string = ('xhci', 'pci-bridge', 'hd-audio', 'nvme');
+var
+  Driver: TAbiDeviceDriverSummary;
+  Matches: TAbiDeviceDriverMatches;
+  Index: Integer;
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(ManagerPath + 'drivers.bin', fmCreate);
+  try
+    for Index := 0 to High(Names) do
+    begin
+      Driver := Default(TAbiDeviceDriverSummary);
+      SetFieldText(Driver.Name, Names[Index]);
+      Driver.Bus := DeviceBusPci;
+      Driver.Flags := DeviceDriverBuiltIn;
+      if Names[Index] = 'hd-audio' then
+        Driver.Flags := Driver.Flags or DeviceDriverDisabled;
+      Driver.MatchCount := Index + 1;
+      if Names[Index] <> 'hd-audio' then
+        Driver.BoundCount := 1;
+      Stream.WriteBuffer(Driver, SizeOf(Driver));
+      Matches := Default(TAbiDeviceDriverMatches);
+      Matches.Name := Driver.Name;
+      Matches.Count := 1;
+      Matches.Flags := Driver.Flags;
+      SetFieldText(Matches.Matches[0].Rule, 'pci:c0c0330');
+      Matches.Matches[0].Rank := DeviceRankClass;
+      SaveRecord(RecordedDriverName(Names[Index]), Matches, SizeOf(Matches));
+    end;
+  finally
+    Stream.Free;
+  end;
+end;
+
+function SyntheticEvent(Sequence, Node: QWord; Kind, State, Code: LongWord; const Driver, Text: string):
+  TAbiDeviceEvent;
+begin
+  Result := Default(TAbiDeviceEvent);
+  Result.Sequence := Sequence;
+  Result.Time := 1000 + Sequence * 10;
+  Result.NodeId := Node;
+  Result.Kind := Kind;
+  Result.State := State;
+  Result.StatusCode := Code;
+  SetFieldText(Result.Driver, Driver);
+  SetFieldText(Result.Text, Text);
+end;
+
+procedure SaveTimeline;
+var
+  Events: array[0..4] of TAbiDeviceEvent;
+begin
+  { Sequences 1 and 2 fell out of the ring. }
+  Events[0] := SyntheticEvent(3, 6, DeviceEventStateChanged, DeviceStateDisabled, DeviceStatusDisabledDriver, '',
+    'driver.disable=hd-audio');
+  Events[1] := SyntheticEvent(4, 9, DeviceEventWaitingBegan, DeviceStateWaiting, DeviceStatusWaitingSupplierDisabled,
+    '', 'waits for 0000:00:1f.3');
+  Events[2] := SyntheticEvent(5, 7, DeviceEventNodeRemoved, DeviceStateRemoved, DeviceStatusRemoved, 'nvme', '');
+  Events[3] := SyntheticEvent(6, 8, DeviceEventNodeAdded, DeviceStateFound, 0, '', '0000:01:00.0');
+  Events[4] := SyntheticEvent(7, 8, DeviceEventDriverBound, DeviceStateStarted, 0, 'nvme', 'pci:c010802');
+  SaveRecord('timeline.bin', Events[0], SizeOf(Events));
+end;
+
+procedure WriteDeviceManagerRecording(const Folder: string);
+var
+  Stream: TFileStream;
+  Summary: TAbiDeviceNodeSummary;
+  Event: TAbiDeviceEvent;
+begin
+  ManagerPath := IncludeTrailingPathDelimiter(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName);
+  ForceDirectories(ManagerPath);
+  Nodes := nil;
+  AddNode(1, 0, DeviceBusRoot, DeviceStateStarted, 0, DeviceNodeFlagBus, '', 'This computer', '', '', '', 1);
+  AddNode(2, 1, DeviceBusPci, DeviceStateNoDriver, DeviceStatusNoDriverMatch, DeviceNodeFlagBus, 'pci0000:00',
+    'PCI root bus', '', 'DEVICE-NO-DRIVER/NO-MATCH', 'no driver matches', 2);
+  AddNode(3, 2, DeviceBusPci, DeviceStateNoDriver, DeviceStatusNoDriverMatch, 0, '0000:00:00.0', 'Host bridge', '',
+    'DEVICE-NO-DRIVER/NO-MATCH', 'no driver matches', 3);
+  AddNode(4, 2, DeviceBusPci, DeviceStateStarted, 0, 0, '0000:00:14.0', 'USB controller (xHCI)', 'xhci', '', '', 4);
+  SaveBinding(4, 'xhci', 'pci:c0c0330', DeviceRankClass, ['xhci'], [DeviceCandidateWon], ['']);
+  AddNode(5, 2, DeviceBusPci, DeviceStateStarted, 0, DeviceNodeFlagBus, '0000:00:1c.0', 'PCI bridge', 'pci-bridge',
+    '', '', 5);
+  AddNode(6, 2, DeviceBusPci, DeviceStateDisabled, DeviceStatusDisabledDriver, 0, '0000:00:1f.3',
+    'Audio device', '', 'DEVICE-DISABLED/DRIVER-DISABLED', 'its driver hd-audio is disabled (driver.disable=hd-audio)',
+    1030);
+  SaveBinding(6, '', 'pci:c0403', DeviceRankClass, ['hd-audio'], [DeviceCandidateDisabled],
+    ['disabled by driver.disable=']);
+  AddNode(7, 5, DeviceBusPci, DeviceStateRemoved, DeviceStatusRemoved, DeviceNodeFlagHotPlugged, '0000:01:00.0',
+    'NVMe controller', 'nvme', 'DEVICE-REMOVED/GONE', '', 1050);
+  AddNode(8, 5, DeviceBusPci, DeviceStateStarted, 0, DeviceNodeFlagHotPlugged, '0000:01:00.0', 'NVMe controller',
+    'nvme', '', '', 1070);
+  SaveBinding(8, 'nvme', 'pci:c010802', DeviceRankClass, ['nvme'], [DeviceCandidateWon], ['']);
+  AddNode(9, 2, DeviceBusPci, DeviceStateWaiting, DeviceStatusWaitingSupplierDisabled, 0, '0000:00:1f.4',
+    'SMBus controller', '', 'DEVICE-WAITING/SUPPLIER-DISABLED', 'waits for 0000:00:1f.3: its driver is disabled',
+    250);
+  SaveSupplierLink(9, 6, DeviceLinkOrdering, DeviceStateDisabled, '0000:00:1f.3');
+  SaveOwnParts(9);
+  AddNode(10, 2, DeviceBusPci, DeviceStateFailed, DeviceStatusStartFailedDriver, 0, '0000:00:02.0',
+    'VGA compatible controller', '', 'DEVICE-START-FAILED/DRIVER-ERROR', 'the firmware''s framebuffer is gone', 300);
+  SaveBinding(10, '', 'pci:v1234d1111', DeviceRankVendorDevice, ['bochs', 'firmware-display'],
+    [DeviceCandidateFailed, DeviceCandidateNotTried], ['the firmware''s framebuffer is gone', '']);
+  Stream := TFileStream.Create(ManagerPath + 'nodes.bin', fmCreate);
+  try
+    for Summary in Nodes do
+      Stream.WriteBuffer(Summary, SizeOf(Summary));
+  finally
+    Stream.Free;
+  end;
+  SaveInfo(SyntheticGeneration, 7);
+  SaveDrivers;
+  SaveTimeline;
+  Event := SyntheticEvent(8, 10, DeviceEventStartFailed, DeviceStateFailed, DeviceStatusStartFailedDriver, 'bochs',
+    'the firmware''s framebuffer is gone');
+  SaveRecord('queue.bin', Event, SizeOf(Event));
+end;
+
+procedure QueueEvents(const Folder: string; Generation: QWord; const Kinds: array of LongWord;
+  const NodeIds: array of QWord);
+var
+  Index: Integer;
+  Event: TAbiDeviceEvent;
+begin
+  ManagerPath := IncludeTrailingPathDelimiter(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName);
+  for Index := 0 to High(Kinds) do
+  begin
+    Event := SyntheticEvent(20 + Index, NodeIds[Index], Kinds[Index], DeviceStateStarted, 0, '', '');
+    AppendRecord('queue.bin', Event, SizeOf(Event));
+  end;
+  SaveInfo(Generation, 20 + Length(Kinds));
+end;
+
+end.

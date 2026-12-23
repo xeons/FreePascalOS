@@ -59,9 +59,11 @@ type
   TDeviceFilter = record
     { Words that must all appear (any case). }
     Text: string;
-    { Only devices that need attention: no driver, gone. }
+    { Only devices that need attention: waiting, failed, disabled, no
+      driver, gone. }
     ProblemsOnly: Boolean;
-    { The hidden devices too (empty buses). }
+    { The hidden devices too (empty buses, remembered devices that are
+      not connected). }
     ShowHidden: Boolean;
   end;
 
@@ -130,7 +132,8 @@ end;
 
 function NodeNeedsAttention(Node: TDeviceNode): Boolean;
 begin
-  Result := (Node.Status in [StatusNoDriver, StatusGone]) and not Node.IsBus;
+  Result := (Node.Status in ProblemStatuses) and not Node.Remembered and
+    (not Node.IsBus or (Node.Status in [StatusWaiting, StatusFailed, StatusDisabled]));
 end;
 
 function NodeTitle(Node: TDeviceNode): string;
@@ -171,7 +174,10 @@ function NodeText(Node: TDeviceNode): string;
 var
   Index: Integer;
 begin
-  Result := Node.Name + #10 + Node.Id + #10 + Node.Driver + #10 + Node.Location + #10 + Node.StatusText;
+  Result := Node.Name + #10 + Node.Id + #10 + Node.Driver + #10 + Node.Location + #10 + Node.StatusText + #10 +
+    Node.StatusCode;
+  if Node.KernelId <> 0 then
+    Result := Result + #10'#' + IntToStr(Node.KernelId);
   for Index := 0 to Node.Identifiers.Count - 1 do
     Result := Result + #10 + Node.Identifiers[Index];
   for Index := 0 to High(Node.Properties) do

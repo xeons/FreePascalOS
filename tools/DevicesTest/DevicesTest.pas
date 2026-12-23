@@ -24,7 +24,9 @@
   attribution, class devices - and its views, filter, JSON both ways,
   diff, placeholders and the Log tab's filter; then the Framework 16's
   kernel log (fixtures/framework-16-kernel.log, its PCI, USB and I2C
-  lines only) read the way a boot log from another machine is.
+  lines only) read the way a boot log from another machine is; and the
+  device manager's records laid over the made-up machine
+  (DevicesTest.Manager).
 
   DevicesTest FIXTURES_FOLDER SCRATCH_FOLDER
 }
@@ -49,7 +51,8 @@ uses
   Devices.Diff,
   Devices.LogNodes,
   Devices.UsbDescriptors,
-  DevicesTest.Records;
+  DevicesTest.Records,
+  DevicesTest.Manager;
 
 function ReadRecording(const Folder: string; Tree: TDeviceTree): Boolean;
 var
@@ -441,6 +444,7 @@ begin
   CheckPlaceholders;
   CheckDescriptors;
   CheckSynthetic(ParamStr(2));
+  CheckDeviceManager(ParamStr(2));
   CheckFramework(ParamStr(1));
   FinishChecks('DEVICES');
 end.
