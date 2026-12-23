@@ -89,7 +89,7 @@ begin
   if Slot = nil then
     Exit;
   CopyText(@Slot^.Name[0], Name, ClassAttributeNameLength);
-  Slot^.Kind := ClassAttributeInteger;
+  Slot^.Kind := ClassAttributeKindInteger;
   Slot^.Flags := Flags;
   Slot^.Value := Value;
 end;
@@ -102,7 +102,7 @@ begin
   if Slot = nil then
     Exit;
   CopyText(@Slot^.Name[0], Name, ClassAttributeNameLength);
-  Slot^.Kind := ClassAttributeText;
+  Slot^.Kind := ClassAttributeKindText;
   Slot^.Flags := Flags;
   if Text <> nil then
     CopyText(@Slot^.Text[0], Text, ClassAttributeTextLength);
@@ -116,7 +116,7 @@ begin
   if Slot = nil then
     Exit;
   CopyText(@Slot^.Name[0], Name, ClassAttributeNameLength);
-  Slot^.Kind := ClassAttributeText;
+  Slot^.Kind := ClassAttributeKindText;
   Slot^.Flags := Flags;
   Slot^.Value := Value;
   if Text <> nil then

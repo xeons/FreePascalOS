@@ -88,6 +88,7 @@ implementation
 
 uses
   Sys.Power,
+  Sys.PowerSupplies,
   Sys.BatteryFigures,
   Sys.Processors,
   Sys.SystemSettings,
@@ -254,7 +255,7 @@ var
   Top: LongWord;
   Line: string;
 begin
-  FBattery.Text := BatteryText(ListBatteries);
+  FBattery.Text := BatteryText(ListClassBatteries);
   if not GetPerformanceControl(Control) then
   begin
     FDriver.Text := 'not known';

@@ -69,6 +69,8 @@ uses
   Sys.Debugging,
   Sys.Power,
   Sys.BatteryFigures,
+  Sys.ClassDevices,
+  Sys.PowerSupplies,
   Sys.Platform,
   Sys.Usb4,
   Sys.Time,

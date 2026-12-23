@@ -227,7 +227,7 @@ begin
   Value := Attribute.Value;
   if Prop = PowerChargeBehaviour then
   begin
-    if Attribute.Kind = ClassAttributeText then
+    if Attribute.Kind = ClassAttributeKindText then
       Value := PowerSupplyBehaviourOf(@Attribute.Text[0]);
     if Value < 0 then
       Exit(ErrorInvalidArgument);

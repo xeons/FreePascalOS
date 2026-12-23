@@ -193,8 +193,8 @@ const
   ClassDeviceFailing = $2;
 
   { TAbiClassAttribute.Kind. }
-  ClassAttributeInteger = 1;
-  ClassAttributeText = 2;
+  ClassAttributeKindInteger = 1;
+  ClassAttributeKindText = 2;
   { TAbiClassAttribute.Flags. }
   ClassAttributeWritable = $1;
   { ... by anyone, not only root (a light's brightness, a radio's soft
