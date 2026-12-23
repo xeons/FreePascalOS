@@ -502,7 +502,10 @@ def test_cores():
     picture = screenshot('core-dosbox-pure')
     colours = len(colours_in(picture))
     changed = differing_share(before, picture)
-    check(colours > 150 and changed > 0.2,
+    # Half of what the 960x720 window covers changed (19% of the screen
+    # at 2560x1600)
+    window_share = 960 * 720 / (DISPLAY_SIZE[0] * DISPLAY_SIZE[1])
+    check(colours > 150 and changed > window_share / 2,
           'DOSBox Pure: the DOS program\'s 256 colours are on the screen (%d colours, %.0f%% changed)'
           % (colours, changed * 100))
     stop_retroarch()
