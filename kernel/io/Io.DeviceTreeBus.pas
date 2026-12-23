@@ -68,6 +68,12 @@ function CreateDeviceTreeNodes: LongInt;
   nodes for Companion's children, children of Parent, offered, with
   their links. }
 function CreateDeviceTreeChildNodes(Parent: PDeviceNode; Companion: LongInt): LongInt;
+{ The removal of such a driver (docs/architecture/stop-and-start.md):
+  the nodes CreateDeviceTreeChildNodes made are removed, their devices
+  free for the next start's (which moves the links other nodes had to
+  them to the new ones). False, and nothing removed, while a driver is
+  still on one (the stop plan stops them first). }
+function RemoveDeviceTreeChildNodes(Parent: PDeviceNode; Companion: LongInt): Boolean;
 
 { The platform device of a device tree node, nil for another bus's. }
 function PlatformDeviceOfNode(Node: PDeviceNode): PPlatformDevice;
@@ -224,11 +230,16 @@ end;
 function MakeNode(Device: PPlatformDevice; Parent: PDeviceNode): PDeviceNode;
 var
   Tree: PDeviceTree;
+  Previous: PDeviceNode;
 begin
   Result := nil;
   if MadeCount >= MaximumMade then
     Exit;
   Tree := SystemDeviceTree;
+  { The node a removal left (nodes are never freed). }
+  Previous := FindDeviceNodeOfBusDevice(DeviceBusDeviceTree, Device);
+  if (Previous <> nil) and (Previous^.State <> DeviceStateRemoved) then
+    Previous := nil;
   Result := CreateDeviceNode(Parent, DeviceBusDeviceTree);
   if Result = nil then
     Exit;
@@ -241,6 +252,8 @@ begin
   DescribeResources(Result, Device);
   PublishDeviceNode(Result);
   Device^.DeviceNode := Result;
+  if Previous <> nil then
+    MoveDeviceLinksToNode(Previous, Result);
   Made[MadeCount] := Result;
   Inc(MadeCount);
 end;
@@ -392,6 +405,53 @@ begin
     MakeNode(Device, ParentOf(Tree, Device^.DeviceTreeNode, Parent));
   end;
   Result := FinishStep;
+end;
+
+function IsMadeBelow(Device: PPlatformDevice; Companion: LongInt): Boolean;
+begin
+  { What CreateDeviceTreeChildNodes made nodes for. }
+  Result := (Device^.DeviceTreeNode <> NoDeviceTreeNode) and (Device^.DeviceNode <> nil) and
+    NodeIsPopulatedBelow(SystemDeviceTree^, Device^.DeviceTreeNode, Companion, True);
+end;
+
+function RemoveDeviceTreeChildNodes(Parent: PDeviceNode; Companion: LongInt): Boolean;
+var
+  Index: Integer;
+  Kept: Integer;
+  Device: PPlatformDevice;
+  Node: PDeviceNode;
+begin
+  Result := True;
+  if not DeviceTreeIsAvailable or (Parent = nil) or (Companion = NoNode) then
+    Exit;
+  for Index := 0 to PlatformDeviceCount - 1 do
+  begin
+    Device := PlatformDeviceAt(Index);
+    if not IsMadeBelow(Device, Companion) then
+      Continue;
+    Node := PDeviceNode(Device^.DeviceNode);
+    if (Node^.State = DeviceStateStarted) or (Node^.State = DeviceStateStarting) or
+       (Node^.State = DeviceStateStopping) then
+      Exit(False);
+  end;
+  for Index := 0 to PlatformDeviceCount - 1 do
+  begin
+    Device := PlatformDeviceAt(Index);
+    if not IsMadeBelow(Device, Companion) then
+      Continue;
+    Node := PDeviceNode(Device^.DeviceNode);
+    Device^.DeviceNode := nil;
+    Device^.DriverName := nil;
+    RemoveDeviceNode(Node);
+  end;
+  Kept := 0;
+  for Index := 0 to CompanionCount - 1 do
+    if Companions[Index].Node <> Parent then
+    begin
+      Companions[Kept] := Companions[Index];
+      Inc(Kept);
+    end;
+  CompanionCount := Kept;
 end;
 
 end.

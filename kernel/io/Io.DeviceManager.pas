@@ -92,6 +92,10 @@ procedure AddDeviceLink(Consumer, Supplier: PDeviceNode; Kind, Flags: LongWord; 
   stop of Supplier stops Consumer first (Io.DeviceStopPlanning). A link
   is added (weak) if the firmware described none. Passive level. }
 procedure MarkDeviceLinkInUse(Consumer, Supplier: PDeviceNode; Kind: LongWord; InUse: Boolean);
+{ A bus made New again for the device Old was made for (RP1's
+  peripherals after RP1 started again): the links of other nodes to Old
+  go to New (no longer in use: their drivers stopped with Old's). }
+procedure MoveDeviceLinksToNode(Old, New: PDeviceNode);
 
 procedure MarkDeviceServiceReady(Service: TDeviceService);
 function DeviceServiceIsReady(Service: TDeviceService): Boolean;
@@ -520,6 +524,35 @@ begin
   UnlockDeviceTree;
   if Dropped then
     SayDroppedCycle(Consumer, Supplier);
+end;
+
+procedure MoveDeviceLinksToNode(Old, New: PDeviceNode);
+var
+  Index: LongInt;
+  LinkIndex: LongInt;
+  Node: PDeviceNode;
+  Moved: Boolean;
+begin
+  if (Old = nil) or (New = nil) or (Old = New) then
+    Exit;
+  Moved := False;
+  LockDeviceTree;
+  for Index := 0 to DeviceNodeCount - 1 do
+  begin
+    Node := DeviceNodeAt(Index);
+    if (Node = nil) or (Node = Old) or (Node = New) then
+      Continue;
+    for LinkIndex := 0 to Node^.LinkCount - 1 do
+      if Node^.Links[LinkIndex].Supplier = Old then
+      begin
+        Node^.Links[LinkIndex].Supplier := New;
+        Node^.Links[LinkIndex].Flags := Node^.Links[LinkIndex].Flags and not DeviceLinkInUse;
+        Moved := True;
+      end;
+  end;
+  if Moved then
+    NoteDeviceTreeChange;
+  UnlockDeviceTree;
 end;
 
 procedure MarkDeviceLinkInUse(Consumer, Supplier: PDeviceNode; Kind: LongWord; InUse: Boolean);
