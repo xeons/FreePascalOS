@@ -64,7 +64,7 @@ function AddRestrictions(Value: QWord): Int64;
 var
   Process: PProcess;
 begin
-  if (Value and not QWord(RestrictionsAll)) <> 0 then
+  if (Value and not QWord(RestrictionsKnown)) <> 0 then
     Exit(-Int64(ErrorInvalidArgument));
   { No files at all includes no reading and no writing of them. }
   if (Value and RestrictAllFiles) <> 0 then

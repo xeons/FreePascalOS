@@ -46,7 +46,7 @@ uses
 
 const
   { The restrictions a driver host must have before it gets a grant. }
-  DriverHostRestrictions = RestrictionsAll;
+  DriverHostRestrictions = RestrictionsKnown;
 
 type
   TControlHandles = record

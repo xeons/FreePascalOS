@@ -2646,7 +2646,11 @@ const
     and RestrictFileWrites. What a driver host runs under once its
     driver library is loaded. }
   RestrictAllFiles = $40;
-  RestrictionsAll = $7F;
+  { Every restriction a sandboxed program can still run under (a
+    browser's content process): all but RestrictAllFiles. }
+  RestrictionsAll = $3F;
+  { Every flag there is (a driver host's, checked by its relay). }
+  RestrictionsKnown = $7F;
 
   { Protections (CallCommitMemory, CallProtectMemory, TAbiMemoryInformation). }
   MemoryNoAccess = 0;

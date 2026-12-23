@@ -122,9 +122,9 @@ after three restarts).
 Measured (`drivertest`, 2000 echo round trips: a control request from
 a program through the relay, the submission ring, the host's wake-up,
 the driver, the completion ring and back, touching no hardware), under
-KVM on the development machine (4 virtual processors), two runs: mean
-40 and 64 us, median 38 and 59 us, 99th percentile 75 and 93 us, best
-31 and 44 us (the second run with other builds on the host). That is
+KVM on the development machine (4 virtual processors), three runs:
+mean 28 to 64 us, median 28 to 59 us, 99th percentile 31 to 93 us,
+best 27 to 44 us (the slow run with other builds on the host). That is
 within the 200 us the performance budget gives input devices for the
 whole hop; U1's harness measures interrupt to event on real machines.
 
@@ -136,13 +136,15 @@ Against ["What a host may do"](driver-framework-user-mode.md#what-a-host-may-do)
   the host as an ordinary process as the user `driver`; the host
   restricts itself; the relay checks before it sends the grant that the
   process is a user process, not root (real and effective), with every
-  restriction (`RestrictionsAll`), and fails the start otherwise. A
+  restriction there is (`RestrictionsKnown`), and fails the start
+  otherwise. A
   host that restricts itself late gets nothing.
 - The root is not an empty directory; `RestrictAllFiles` (new) refuses
-  every open, look-up by path and device open, and loading a library.
-  Paths in other calls that take one (the object namespace's named
-  objects: events, sections, semaphores by name) are not covered:
-  ports are (`RestrictPortConnections`), the rest is open.
+  every open, look-up by path and device open, and loading a library;
+  `RestrictPortConnections` already keeps the object namespace (ports,
+  named events, sections) closed. `RestrictionsAll` keeps its meaning
+  (what the browser's content process runs under: all but
+  `RestrictAllFiles`); `RestrictionsKnown` is every flag.
 - Port connections are all refused; the manifest's named exceptions
   wait for manifests (packaging is not built).
 - Standard output and error go to the driver service's log, not to the

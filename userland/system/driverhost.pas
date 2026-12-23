@@ -52,7 +52,7 @@ type
 
 const
   DriverFolder = '/lib/drivers/';
-  RestrictionsBeforeLoading = RestrictionsAll and not RestrictAllFiles;
+  RestrictionsBeforeLoading = RestrictionsAll;
 
 function ValidLibraryName(const Name: string): Boolean;
 var
