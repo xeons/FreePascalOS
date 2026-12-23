@@ -163,6 +163,25 @@ begin
   { The record stays: a request in flight may still look at it. }
 end;
 
+{ The driver stops (docs/architecture/stop-and-start.md): the light
+  leaves the backlight's list (no request is in flight after: they are
+  made under its lock), the record is freed at the removal. In user
+  mode the relay's (Relay.UsbDevices). }
+function StopLight(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+begin
+  if IsUsbRelayBinding(Context) then
+    Exit(UsbRelayStop(Usb, UsbInterface, Context, Reason));
+  RemoveKeyboardLight(Context);
+  Result := True;
+end;
+
+procedure FreeLight(Usb: PUsbDevice; Context: Pointer);
+begin
+  if not IsUsbRelayBinding(Context) then
+    FreeKernelMemory(Context);
+end;
+
 function IsRawHid(Usb: PUsbDevice; UsbInterface: PUsbInterfaceInfo): Boolean;
 var
   Descriptor: PByte;
@@ -247,6 +266,7 @@ begin
   end;
   { Taken from here on: its endpoints are ours. }
   Result := True;
+  UsbSetInterfaceContext(Usb, Light);
   BuildProtocolVersionQuery(Request);
   HasVersion := Ask(Light, Request, Answer) and DecodeProtocolVersion(Answer, Version);
   if not HasVersion then
@@ -289,6 +309,7 @@ begin
   QmkMatches[0] := UsbVendorInterfaceMatch(FrameworkVendorId, UsbClassHid, MatchAny, MatchAny, nil);
   QmkMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(QmkDriver, QmkDriverName, @QmkMatches[0], @ProbeQmkRawHid);
+  SetUsbInterfaceDriverStop(QmkDriver, @StopLight, @FreeLight);
   { Dual mode: its user-mode build is the qmk-backlight package, run by
     default. }
   RegisterDualModeDriver(QmkDriverName, DriverClassKeyboardLight, True);

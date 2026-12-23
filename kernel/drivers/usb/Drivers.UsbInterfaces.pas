@@ -151,7 +151,8 @@ end;
 { --- Stopping ----------------------------------------------------------------- }
 
 const
-  MaximumStoppingDrivers = 32;
+  { The built-in interface drivers and the user-mode only ones. }
+  MaximumStoppingDrivers = 64;
   RequestSetInterface = 11;
   RequestTypeInterfaceOut = $01;
 

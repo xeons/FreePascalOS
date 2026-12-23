@@ -414,6 +414,7 @@ begin
   if Audio^.Output = nil then
     Exit;
   UsbAddRemovalHandler(Device, @RemoveUsbAudio, Audio);
+  UsbSetInterfaceContext(Device, Audio);
 
   DebugBeginMessage;
   DebugWriteTag('audio');
@@ -428,6 +429,26 @@ begin
   Result := True;
 end;
 
+{ The driver stops (docs/architecture/stop-and-start.md), as HD Audio's
+  does: its streaming endpoint was closed (Drivers.UsbInterfaces), the
+  output goes (its streams move to the default; the next output takes
+  its place, /dev/audioN again). }
+function StopUsbAudio(Device: PUsbDevice; UsbInterface: PUsbInterfaceInfo; Context: Pointer;
+  Reason: TDeviceStopReason): Boolean;
+var
+  Audio: PUsbAudio;
+begin
+  Audio := PUsbAudio(Context);
+  UnregisterAudioOutput(Audio^.Output);
+  Audio^.Output := nil;
+  Result := True;
+end;
+
+procedure FreeUsbAudio(Device: PUsbDevice; Context: Pointer);
+begin
+  FreeKernelMemory(Context);
+end;
+
 var
   AudioMatches: array[0..1] of TDeviceMatch;
   AudioDriver: TDriverDescription;
@@ -439,6 +460,7 @@ begin
   AudioMatches[0] := UsbInterfaceClassMatch(ClassAudio, SubclassAudioControl, MatchAny, nil);
   AudioMatches[1] := EndOfMatches;
   RegisterUsbInterfaceDriver(AudioDriver, 'audio', @AudioMatches[0], @ProbeUsbAudio);
+  SetUsbInterfaceDriverStop(AudioDriver, @StopUsbAudio, @FreeUsbAudio);
 end;
 
 end.
