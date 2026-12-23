@@ -104,6 +104,7 @@ uses
   Io.UsbMatching,
   Drivers.UsbStorageStatus,
   Drivers.UsbStorageTransport,
+  Io.ScsiDevices,
   Debug.Output;
 
 const
@@ -297,6 +298,10 @@ begin
   Command[4] := SizeOf(Inquiry);
   if not RunScsiQuery(Disk, Command, 6, @Inquiry[0], SizeOf(Inquiry), SizeOf(Inquiry)) then
     Exit;
+  { The SCSI class's logical unit: a host per device, as usb-storage
+    makes one (target 0, lun 0). }
+  if Disk^.Scsi = nil then
+    Disk^.Scsi := RegisterScsiDevice(nil, AllocateScsiHost, 0, 0, 0, @Inquiry[0], SizeOf(Inquiry), 'usb-storage');
   { Vendor (8 bytes) and product (16 bytes), each padded with spaces. }
   Length := 0;
   AppendTrimmed(Model, Length, Capacity, @Inquiry[8], 8);
@@ -596,6 +601,8 @@ var
   Disk: PUsbDisk;
 begin
   Disk := PUsbDisk(Context);
+  UnregisterScsiDevice(PScsiDevice(Disk^.Scsi));
+  Disk^.Scsi := nil;
   if Disk^.Device <> nil then
   begin
     Disk^.Device^.Extension := nil;
