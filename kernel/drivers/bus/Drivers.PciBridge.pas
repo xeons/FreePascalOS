@@ -23,6 +23,12 @@
   yet: the windows and bus numbers are Io.Pci's and Io.PciResources's,
   hot plug Io.PciHotplug's. Port services (AER, PME, hot plug
   interrupts) move here when they come.
+
+  ISA (LPC) bridges likewise ("isa-bridge"): the ACPI devices the
+  namespace puts below one (the embedded controller, the keyboard
+  controller, COM ports, the RTC) are nodes below its node
+  (Io.AcpiBus), so it is started for them. Linux binds nothing there
+  (lpc_ich is a multi-function driver of its own).
 }
 unit Drivers.PciBridge;
 
@@ -42,6 +48,8 @@ uses
 var
   Matches: array[0..1] of TDeviceMatch;
   Description: TDriverDescription;
+  IsaMatches: array[0..1] of TDeviceMatch;
+  IsaDescription: TDriverDescription;
 
 function StartBridge(Node: PDeviceNode): TDeviceStartStatus;
 begin
@@ -53,6 +61,9 @@ begin
   Matches[0] := PciClassMatch(MatchAny, $060400, $FFFF00, nil);
   Matches[1] := EndOfMatches;
   RegisterPciDriver(Description, 'pci-bridge', @Matches[0], DeviceServiceBuses, @StartBridge);
+  IsaMatches[0] := PciClassMatch(MatchAny, $060100, $FFFF00, nil);
+  IsaMatches[1] := EndOfMatches;
+  RegisterPciDriver(IsaDescription, 'isa-bridge', @IsaMatches[0], DeviceServiceBuses, @StartBridge);
 end;
 
 end.

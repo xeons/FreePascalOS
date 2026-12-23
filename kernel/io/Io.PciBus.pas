@@ -36,12 +36,10 @@
     scanned);
   - properties: its capabilities, its PCI Express port type, whether it
     is a hot plug capable port, whether it arrived by hot plug;
-  - once the ACPI namespace is loaded (AttachPciFirmwareCompanions),
-    its firmware companion (the ACPI device whose _ADR names it) and
-    the companion's _DEP list as ordering links: to the node whose
-    companion it names, or, for an ACPI object that is no node yet (the
-    ACPI bus is still on the old path), an unresolved link that is
-    recorded and not waited on.
+  - once the ACPI namespace is loaded (AttachPciFirmwareCompanions,
+    from Io.AcpiBus), its firmware companion (the ACPI device whose
+    _ADR names it); a root bus the root bridge's (PNP0A08). Io.AcpiBus
+    makes the companion's _DEP list links.
 
   The parent is a supplier of every node (a function waits for its
   bridge), so bridges are started by a driver of their own
@@ -68,8 +66,12 @@ uses
 function CreatePciDeviceNodes(HotPlugged: Boolean): LongInt;
 { The functions Io.Pci marked removed: their nodes are removed. }
 procedure MarkRemovedPciNodes;
-{ ACPI companions and _DEP, after the namespace is loaded. }
+{ ACPI companions, after the namespace is loaded (Io.AcpiBus, which
+  also makes their _DEP lists links). }
 procedure AttachPciFirmwareCompanions;
+{ The ACPI root bridge Companion (its path Path) of root bus Bus of
+  Segment: the bus's node, or nil if there is none (or it has one). }
+function AttachPciRootBusCompanion(Segment: Word; Bus: Byte; Companion: Pointer; Path: PChar): PDeviceNode;
 { Before a query: what changes after a node is made (DMA). }
 procedure RefreshPciNode(Node: PDeviceNode);
 
@@ -91,7 +93,6 @@ uses
   Io.DmaRemapping,
   Io.AcpiNamespace,
   Io.AcpiPciDevices,
-  Firmware.AmlValues,
   Firmware.AmlNamespace,
   Firmware.AcpiDeviceWalk;
 
@@ -534,73 +535,17 @@ begin
   UnlockDeviceTree;
 end;
 
-{ --- ACPI companions and _DEP --------------------------------------------------------- }
+{ --- ACPI companions ------------------------------------------------------------------- }
 
-type
-  TFoundDependency = record
-    Target: PAmlNode;
-    Path: array[0..DevicePropertyTextLength - 1] of Char;
-  end;
-
-const
-  MaximumDependencies = 8;
-
-var
-  { The nodes AttachPciFirmwareCompanions gave a companion this time
-    (phase 1's thread only). }
-  Attached: array[0..MaximumDeviceNodes - 1] of PDeviceNode;
-
-function ReferencedNode(constref Element: TAmlValue): PAmlNode;
+procedure AttachCompanion(Node: PDeviceNode; Companion: PAmlNode; constref Path: array of Char);
 begin
-  Result := nil;
-  case Element.Kind of
-    AmlNodeReference: Result := PAmlNode(Element.Node);
-    AmlNamePath:
-      if Element.Bytes <> nil then
-        Result := LookupNameString(PAmlNode(Element.Node), Element.Bytes^.Data, Element.Bytes^.Length);
-    AmlString:
-      if Element.Bytes <> nil then
-        Result := LookupText(PAmlNode(Element.Node), PChar(Element.Bytes^.Data));
-  end;
-end;
-
-{ The companion's _DEP targets (the interpreter's lock held). }
-function ReadDependencies(Companion: PAmlNode; var Found: array of TFoundDependency): LongInt;
-var
-  Value: TAmlValue;
-  Index: LongWord;
-  Target: PAmlNode;
-begin
-  Result := 0;
-  if not EvaluateChild(Companion, '_DEP', Value) then
-    Exit;
-  if (Value.Kind = AmlPackage) and (Value.Package <> nil) then
-    for Index := 1 to Value.Package^.Count do
-    begin
-      if Result >= Length(Found) then
-        Break;
-      Target := ReferencedNode(Value.Package^.Elements[Index - 1]);
-      if Target = nil then
-        Continue;
-      Found[Result].Target := Target;
-      BuildPath(Target, Found[Result].Path);
-      Inc(Result);
-    end;
-  ReleaseValue(Value);
-end;
-
-function NodeOfCompanion(Companion: PAmlNode): PDeviceNode;
-var
-  Index: LongInt;
-  Node: PDeviceNode;
-begin
-  for Index := 0 to DeviceNodeCount - 1 do
-  begin
-    Node := DeviceNodeAt(Index);
-    if (Node^.FirmwareCompanion = Companion) and (Node^.State <> DeviceStateRemoved) then
-      Exit(Node);
-  end;
-  Result := nil;
+  LockDeviceTree;
+  Node^.FirmwareCompanion := Companion;
+  CopyText(@Node^.FirmwarePath[0], @Path[0], SizeOf(Node^.FirmwarePath));
+  Node^.Flags := Node^.Flags or DeviceNodeFlagCompanion;
+  SetNodeTextProperty(Node, 'acpi.path', @Path[0]);
+  NoteDeviceTreeChange;
+  UnlockDeviceTree;
 end;
 
 procedure AttachPciFirmwareCompanions;
@@ -609,16 +554,10 @@ var
   Node: PDeviceNode;
   Pci: PPciDevice;
   Companion: PAmlNode;
-  Dependencies: array[0..MaximumDependencies - 1] of TFoundDependency;
-  DependencyCount: LongInt;
-  Dependency: LongInt;
   Path: array[0..DevicePropertyTextLength - 1] of Char;
-  AttachedCount: LongInt;
 begin
   if not AcpiNamespaceIsLoaded then
     Exit;
-  AttachedCount := 0;
-  { First every companion, so a _DEP can name another function's. }
   for Index := 0 to DeviceNodeCount - 1 do
   begin
     Node := DeviceNodeAt(Index);
@@ -630,28 +569,26 @@ begin
     if Companion <> nil then
       BuildPath(Companion, Path);
     UnlockAmlInterpreter;
-    if Companion = nil then
-      Continue;
-    LockDeviceTree;
-    Node^.FirmwareCompanion := Companion;
-    CopyText(@Node^.FirmwarePath[0], @Path[0], SizeOf(Node^.FirmwarePath));
-    Node^.Flags := Node^.Flags or DeviceNodeFlagCompanion;
-    SetNodeTextProperty(Node, 'acpi.path', @Path[0]);
-    NoteDeviceTreeChange;
-    UnlockDeviceTree;
-    Attached[AttachedCount] := Node;
-    Inc(AttachedCount);
+    if Companion <> nil then
+      AttachCompanion(Node, Companion, Path);
   end;
-  for Index := 0 to AttachedCount - 1 do
-  begin
-    Node := Attached[Index];
-    LockAmlInterpreter;
-    DependencyCount := ReadDependencies(PAmlNode(Node^.FirmwareCompanion), Dependencies);
-    UnlockAmlInterpreter;
-    for Dependency := 0 to DependencyCount - 1 do
-      AddDeviceLink(Node, NodeOfCompanion(Dependencies[Dependency].Target), DeviceLinkOrdering, 0,
-        @Dependencies[Dependency].Path[0]);
-  end;
+end;
+
+function AttachPciRootBusCompanion(Segment: Word; Bus: Byte; Companion: Pointer; Path: PChar): PDeviceNode;
+var
+  Index: LongInt;
+  Value: Int64;
+  Text: array[0..DevicePropertyTextLength - 1] of Char;
+begin
+  Result := nil;
+  for Index := 0 to RootBusCount - 1 do
+    if ReadNodeIntegerProperty(RootBuses[Index], 'pci.segment', Value) and (Value = Segment) and
+       ReadNodeIntegerProperty(RootBuses[Index], 'pci.bus', Value) and (Value = Bus) then
+      Result := RootBuses[Index];
+  if (Result = nil) or (Result^.FirmwareCompanion <> nil) then
+    Exit;
+  CopyText(@Text[0], Path, SizeOf(Text));
+  AttachCompanion(Result, PAmlNode(Companion), Text);
 end;
 
 end.

@@ -94,6 +94,9 @@ const
 
 { Finds the mailbox among the ACPI platform devices; True if there is
   one (only on a Raspberry Pi). }
+{ The driver of the ACPI namespace's mailbox (BCM2849), binding as the
+  ACPI nodes are made, before the I/O system starts (Io.BuiltinDrivers). }
+procedure RegisterVideoCoreMailboxDriver;
 function InitializeVideoCoreMailbox: Boolean;
 function VideoCoreMailboxIsAvailable: Boolean;
 { The physical address of the mailbox's registers (0 without one): the
@@ -125,6 +128,9 @@ function SetFirmwarePowerState(DeviceId: LongWord; TurnOn: Boolean): Boolean;
 implementation
 
 uses
+  Abi.SystemCalls,
+  Io.DeviceNodes,
+  Io.AcpiPlatformDrivers,
   Runtime.Memory,
   Runtime.Atomic,
   Kernel.Mutex,
@@ -481,12 +487,20 @@ const
     Ids: @MailboxIds[0];
     Probe: @ProbeMailbox);
 
+procedure RegisterVideoCoreMailboxDriver;
+begin
+  RegisterAcpiPlatformDriver(MailboxDriver, nil, DeviceBusAcpi, DeviceServiceBuses);
+end;
+
 function InitializeVideoCoreMailbox: Boolean;
 var
   Revision: LongWord;
   Answered: Boolean;
 begin
-  Result := BindPlatformDriver(MailboxDriver) > 0;
+  { A device tree's mailbox; an ACPI one (the Pi 4's BCM2849) was bound
+    as its node was made. }
+  BindPlatformDriver(MailboxDriver);
+  Result := Available;
   if not Result then
     Exit;
   { Asked before the message is begun: a message holds the debug

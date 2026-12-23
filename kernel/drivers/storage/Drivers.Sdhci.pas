@@ -63,6 +63,7 @@ function StartPlatformSdhciControllers: Integer;
 implementation
 
 uses
+  Io.AcpiPlatformDrivers,
   Runtime.Memory,
   Runtime.Text,
   Abi.SystemCalls,
@@ -516,11 +517,12 @@ begin
     (LongWord(PciSubclassSdHost) shl 8) or 1, $FFFFFF, nil);
   SdhciMatches[2] := EndOfMatches;
   RegisterPciDriver(SdhciDescription, 'sdhci', @SdhciMatches[0], DeviceServiceIoSystem, @StartSdhciDevice);
+  { The Pi 4's ACPI SD hosts (BRCME88C, BCM2847). }
+  RegisterAcpiPlatformDriver(PlatformSlotDriver, 'sdhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
 end;
 
 function StartPlatformSdhciControllers: Integer;
 begin
-  PlatformCardsFound := 0;
   BindPlatformDriver(PlatformSlotDriver);
   Result := PlatformCardsFound;
 end;

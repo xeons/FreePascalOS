@@ -30,7 +30,9 @@
     the driver's routine instead;
   - a button press goes to the power policy (the handler the kernel
     gave), and so does a Notify of 0x80 to a power or sleep button
-    device (PNP0C0C, PNP0C0E: buttons with control methods); other
+    device the button driver has (PNP0C0C, PNP0C0E: buttons with
+    control methods; Io.AcpiCoreDrivers); the fixed buttons are enabled
+    when the button driver has their nodes (LNXPWRBN, LNXSLPBN); other
     notifications go to the handlers registered for them
     (RegisterNotifyHandler: thermal zones, processors), each of which
     may only note it (AML is running), and are logged.
@@ -76,6 +78,7 @@ procedure LeaveIdleWakeEnables;
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
   Runtime.Atomic,
   Kernel.Arch.TrapFrame,
   Kernel.DeferredCalls,
@@ -229,7 +232,7 @@ var
 begin
   if Value = NotifyButtonPressed then
   begin
-    if DeviceHasId(PAmlNode(Node), 'PNP0C0C') then
+    if DeviceHasId(PAmlNode(Node), 'PNP0C0C') and AcpiDriverHasNode(AcpiDriverButton, Node) then
     begin
       { Suspended to idle, the press only wakes the machine. }
       if IdleWakeIsArmed then
@@ -238,7 +241,7 @@ begin
         AtomicOr(NotifiedButtons, Pm1PowerButton);
       Exit;
     end;
-    if DeviceHasId(PAmlNode(Node), 'PNP0C0E') then
+    if DeviceHasId(PAmlNode(Node), 'PNP0C0E') and AcpiDriverHasNode(AcpiDriverButton, Node) then
     begin
       if IdleWakeIsArmed then
         RequestIdleWake(IdleWakeSleepButton, 0)
@@ -462,6 +465,8 @@ end;
 function InitializeAcpiEvents(Handler: TPowerEventHandler): Boolean;
 var
   Enabled: Word;
+  PowerBound: Boolean;
+  SleepBound: Boolean;
   Gpes: Integer;
 begin
   Result := False;
@@ -479,10 +484,13 @@ begin
   UnlockAmlInterpreter;
   if not ConnectSci then
     Exit;
+  { The fixed buttons the button driver has (their nodes, LNXPWRBN and
+    LNXSLPBN, are the FADT's: Io.AcpiBus). }
+  FixedButtonsBound(PowerBound, SleepBound);
   Enabled := 0;
-  if AcpiHardware.FixedPowerButton then
+  if AcpiHardware.FixedPowerButton and PowerBound then
     Enabled := Enabled or Pm1PowerButton;
-  if AcpiHardware.FixedSleepButton then
+  if AcpiHardware.FixedSleepButton and SleepBound then
     Enabled := Enabled or Pm1SleepButton;
   WritePm1Enable(Enabled);
   EnabledFixed := Enabled;

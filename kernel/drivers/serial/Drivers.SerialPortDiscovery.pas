@@ -19,7 +19,8 @@
 {
   Finding the serial ports.
 
-  - Platform devices (Io.PlatformDevices): the ACPI namespace's 16550s
+  - ACPI device nodes (Io.AcpiBus) the drivers here bind, and device
+    tree platform devices (Io.PlatformDevices): the ACPI namespace's 16550s
     (PNP0500, PNP0501: a PC's COM ports, with their I/O ports and IRQ)
     and PL011s (ARMH0011; ARMHB000, the SBSA generic UART), and a
     device tree's (arm,pl011, arm,pl011-axi: the Raspberry Pi 5's RP1
@@ -70,6 +71,12 @@ type
 
   TSerialPortFoundRoutine = procedure(constref Found: TSerialPortFound);
 
+{ The drivers of the ACPI namespace's UARTs: serial8250 (PNP0500,
+  PNP0501: Linux's 8250_pnp has these among many) and pl011 (ARMH0011,
+  ARMHB000: Linux's sbsa-uart and amba-pl011's ACPI ids), binding as the
+  nodes are made: each node bound is a candidate DiscoverSerialPorts
+  numbers. Io.BuiltinDrivers. }
+procedure RegisterSerialPortDrivers;
 { Calls Found for every port, by number, with its registers mapped and a
   UART detected there. Returns how many there were. }
 function DiscoverSerialPorts(Found: TSerialPortFoundRoutine): Integer;
@@ -79,6 +86,8 @@ implementation
 uses
   Runtime.Memory,
   Abi.SystemCalls,
+  Io.DeviceNodes,
+  Io.AcpiPlatformDrivers,
   DeviceTree.Blob,
   Firmware.DeviceTree,
   Hal.PortIo,
@@ -102,8 +111,22 @@ var
   ConsoleAddress: QWord;
   HasConsole: Boolean;
 
+var
+  ConsoleKnown: Boolean;
+
+{ Where the console's UART is, asked once (the ACPI drivers probe before
+  DiscoverSerialPorts runs). }
+procedure KnowConsole;
+begin
+  if ConsoleKnown then
+    Exit;
+  HasConsole := SerialConsoleLocation(ConsoleIsPortIo, ConsoleAddress);
+  ConsoleKnown := True;
+end;
+
 function IsConsoleUart(IsPortIo: Boolean; Address: QWord): Boolean;
 begin
+  KnowConsole;
   Result := HasConsole and (IsPortIo = ConsoleIsPortIo) and (Address = ConsoleAddress);
 end;
 
@@ -247,6 +270,12 @@ const
     Ids: @Pl011Ids[0];
     Probe: @ProbePl011);
 
+procedure RegisterSerialPortDrivers;
+begin
+  RegisterAcpiPlatformDriver(Uart16550Driver, 'serial8250', DeviceBusAcpi, DeviceServiceBuses);
+  RegisterAcpiPlatformDriver(Pl011Driver, 'pl011', DeviceBusAcpi, DeviceServiceBuses);
+end;
+
 { The standard COM ports nothing described, where a UART answers. }
 procedure ProbeStandardComPorts;
 var
@@ -315,8 +344,9 @@ var
   Number: Integer;
   Index: Integer;
 begin
-  CandidateCount := 0;
-  HasConsole := SerialConsoleLocation(ConsoleIsPortIo, ConsoleAddress);
+  { The ACPI namespace's UARTs are candidates already (their drivers
+    bound their nodes); a device tree's are bound here. }
+  KnowConsole;
   BindPlatformDriver(Uart16550Driver);
   BindPlatformDriver(Pl011Driver);
   ProbeStandardComPorts;

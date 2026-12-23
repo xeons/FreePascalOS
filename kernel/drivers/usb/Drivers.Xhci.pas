@@ -458,6 +458,8 @@ function UsbInterruptOutTransfer(Device: PUsbDevice; Address: Byte; Buffer: Poin
 implementation
 
 uses
+  Abi.SystemCalls,
+  Io.AcpiPlatformDrivers,
   Io.PowerManagement,
   Runtime.Memory,
   Runtime.Atomic,
@@ -3599,11 +3601,12 @@ begin
     PciInterfaceXhci, $FFFFFF, nil);
   XhciMatches[1] := EndOfMatches;
   RegisterPciDriver(XhciDescription, 'xhci', @XhciMatches[0], DeviceServiceIoSystem, @StartXhciDevice);
+  { The ACPI namespace's controllers (PNP0D10, PNP0D15). }
+  RegisterAcpiPlatformDriver(PlatformControllerDriver, 'xhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
 end;
 
 function StartPlatformXhciControllers: Integer;
 begin
-  PlatformDevicesFound := 0;
   BindPlatformDriver(PlatformControllerDriver);
   Result := PlatformDevicesFound;
 end;

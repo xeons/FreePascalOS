@@ -109,6 +109,22 @@ begin
   end;
 end;
 
+{ An interrupt's or GPIO line's trigger and sharing. }
+function TriggerText(Flags: LongWord): string;
+begin
+  Result := '';
+  if (Flags and DeviceResourceLevelTriggered) <> 0 then
+    Result := Result + ', level'
+  else
+    Result := Result + ', edge';
+  if (Flags and DeviceResourceActiveLow) <> 0 then
+    Result := Result + ', active low';
+  if (Flags and DeviceResourceShared) <> 0 then
+    Result := Result + ', shared';
+  if (Flags and DeviceResourceWakeCapable) <> 0 then
+    Result := Result + ', wakes';
+end;
+
 function BusText(Bus: LongWord): string;
 begin
   case Bus of
@@ -321,6 +337,10 @@ begin
     { Vendor, product and the class triple (the interface's on an
       interface's node). }
     Line(Format('  ids: %.4x:%.4x class %.6x', [Identifiers.VendorId, Identifiers.DeviceId, Identifiers.ClassCode]))
+  else if (Identity.Summary.Bus = DeviceBusAcpi) or (Identity.Summary.Bus = DeviceBusI2c) then
+    { The ids in matching order (_HID, _CIDs, the class; compatible
+      strings, the I2C name), below. }
+    Line('  ids:')
   else
     Line(Format('  ids: %.4x:%.4x subsystem %.4x:%.4x class %.6x revision %.2x', [Identifiers.VendorId,
       Identifiers.DeviceId, Identifiers.SubsystemVendorId, Identifiers.SubsystemId, Identifiers.ClassCode,
@@ -355,7 +375,14 @@ begin
       case Kind of
         DeviceResourceMemory, DeviceResourcePorts, DeviceResourceExpansionRom:
           begin
-            if Kind = DeviceResourcePorts then
+            if Identity.Summary.Bus <> DeviceBusPci then
+            begin
+              if Kind = DeviceResourcePorts then
+                Text := Format('  ports %d', [Index])
+              else
+                Text := Format('  memory %d', [Index]);
+            end
+            else if Kind = DeviceResourcePorts then
               Text := Format('  BAR %d ports', [Index])
             else if Kind = DeviceResourceExpansionRom then
               Text := '  expansion ROM'
@@ -380,6 +407,25 @@ begin
             Line(Format('  MSI: %d vectors', [Length]));
         DeviceResourceDma:
           Line(Format('  DMA: group %d, domain kind %d', [Start, Index]));
+        DeviceResourceInterrupt:
+          Line(Format('  interrupt %d%s', [Start, TriggerText(Flags)]));
+        DeviceResourceGpio:
+          begin
+            if (Flags and DeviceResourceGpioInterrupt) <> 0 then
+              Text := Format('  GPIO interrupt: pin %d', [Start])
+            else
+              Text := Format('  GPIO: pin %d', [Start]);
+            if Length > 1 then
+              Text := Text + Format(' and %d more', [Length - 1]);
+            Line(Text + TriggerText(Flags));
+          end;
+        DeviceResourceSerialBus:
+          begin
+            Text := Format('  I2C address 0x%.2x, %d Hz', [Start, Length]);
+            if (Flags and DeviceResourceTenBitAddress) <> 0 then
+              Text := Text + ', ten-bit';
+            Line(Text);
+          end;
       end;
 
   Describe(Id, DevicePartDependencies, @Dependencies, SizeOf(Dependencies));
@@ -397,6 +443,8 @@ begin
         Text := Text + ', dropped (cycle)';
       if (Flags and DeviceLinkOptional) <> 0 then
         Text := Text + ', optional';
+      if (Flags and DeviceLinkWeak) <> 0 then
+        Text := Text + ', weak (orders only while the supplier may start)';
       Line(Text);
     end;
 

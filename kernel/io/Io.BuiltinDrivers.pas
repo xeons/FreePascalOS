@@ -40,6 +40,14 @@ procedure RegisterBuiltinDrivers;
 implementation
 
 uses
+  Io.AcpiCoreDrivers,
+  Drivers.SerialPortDiscovery,
+  Drivers.VideoCoreMailbox,
+  Drivers.AmdGpio,
+  Drivers.IntelGpio,
+  Drivers.DesignWareI2c,
+  Drivers.I2cHid,
+  Drivers.Genet,
   Drivers.PciBridge,
   Drivers.I6300EsbWatchdog,
   Drivers.Rp1,
@@ -73,12 +81,21 @@ procedure RegisterBuiltinDrivers;
 begin
   { With the buses (Io.Startup.InitializeBuses, after the IOMMU). }
   RegisterPciBridgeDriver;
+  { ACPI devices, bound as their nodes are made (Io.AcpiBus), after the
+    namespace is loaded. }
+  RegisterAcpiCoreDrivers;
+  RegisterSerialPortDrivers;
+  RegisterVideoCoreMailboxDriver;
   RegisterI6300EsbWatchdogDriver;
   RegisterRp1Driver;
 {$ifdef CPUX86_64}
   RegisterIommuSelfTestDriver;
 {$endif}
-  { With the I/O system. }
+  { With the I/O system: the ACPI GPIO and I2C controllers first (the
+    touch devices' lines and buses), then the PCI drivers. }
+  RegisterAmdGpioDriver;
+  RegisterIntelGpioDriver;
+  RegisterDesignWareI2cDriver;
 {$ifdef CPUAARCH64}
   RegisterVirtioBlockDriver;
   RegisterAhciDriver;
@@ -102,8 +119,13 @@ begin
   RegisterIntelLpssI2cDriver;
   RegisterXhciDriver;
   RegisterUsb4HostInterfaceDriver;
-  { After the other disks, so their names stay as they were. }
+  { After the other disks, so their names stay as they were (the ACPI
+    SD hosts' driver with the PCI one). }
   RegisterSdhciDriver;
+  { Devices on I2C controllers (nodes the controllers make as they
+    start); the Pi 4's ACPI GENET after the PCI network cards. }
+  RegisterI2cHidDriver;
+  RegisterGenetDriver;
   { With the displays (Drivers.Displays). }
   RegisterBochsDisplayDriver;
 {$ifdef CPUX86_64}

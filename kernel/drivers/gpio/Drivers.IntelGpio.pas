@@ -57,12 +57,16 @@ unit Drivers.IntelGpio;
 
 interface
 
-{ Binds every Intel GPIO controller of a layout here; returns how many. }
-function InitializeIntelGpioControllers: Integer;
+{ The driver of the controllers' ACPI nodes (Io.BuiltinDrivers), bound once
+  the I/O system runs (Io.AcpiPlatformDrivers). }
+procedure RegisterIntelGpioDriver;
 
 implementation
 
 uses
+  Abi.SystemCalls,
+  Io.DeviceNodes,
+  Io.AcpiPlatformDrivers,
   Runtime.Memory,
   Runtime.Atomic,
   Kernel.Interrupts,
@@ -424,9 +428,9 @@ const
   IntelGpioIds: array[0..4] of PChar = ('INT34C5', 'INTC1055', 'INTC105E', 'INTC1083', nil);
   IntelGpioDriver: TPlatformDriver = (Name: 'intel-gpio'; Ids: @IntelGpioIds[0]; Probe: @ProbeIntelGpio);
 
-function InitializeIntelGpioControllers: Integer;
+procedure RegisterIntelGpioDriver;
 begin
-  Result := BindPlatformDriver(IntelGpioDriver);
+  RegisterAcpiPlatformDriver(IntelGpioDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
 end;
 
 end.

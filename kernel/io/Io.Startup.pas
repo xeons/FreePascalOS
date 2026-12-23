@@ -98,10 +98,6 @@ uses
   Drivers.UsbHubs,
   Drivers.UsbBus,
   Drivers.QmkKeyboardBacklight,
-  Drivers.AmdGpio,
-  Drivers.IntelGpio,
-  Drivers.DesignWareI2c,
-  Drivers.I2cHid,
   Drivers.UsbStorage,
   Drivers.UsbKeyboard,
   Drivers.UsbKeyboardLights,
@@ -293,10 +289,7 @@ begin
   { The image a network boot brought (ramdisk0), the system volume. }
   InitializeRamDisk;
   { What the drivers below the PCI ones need: the 802.11 layer's thread,
-    the USB hub and class drivers (before xHCI enumerates), the GPIO
-    controllers laptop touch devices' attention lines go through and
-    the I2C controllers that are ACPI devices (AMD's; Intel's LPSS ones
-    are PCI functions). }
+    the USB hub and class drivers (before xHCI enumerates). }
   StartWirelessLayer;
   { The USB drivers (with the device manager, which matches the nodes
     of the devices xHCI finds against them; among equal ranks the
@@ -312,21 +305,20 @@ begin
   RegisterUsbAudioDriver;
   RegisterUsbBluetoothDriver;
   RegisterUsbVideoDriver;
-  InitializeAmdGpioControllers;
-  InitializeIntelGpioControllers;
-  InitializeDesignWareI2cControllers;
-  { The PCI functions' ACPI companions, their _DEP lists as links, now
-    that the namespace is loaded. }
-  AttachPciFirmwareCompanions;
-  { The PCI drivers (Io.BuiltinDrivers, in that order): disks (the boot
-    volume's first), sound, network and wireless cards, LPSS I2C,
-    xHCI, USB4, SD hosts. }
+  { The drivers of the I/O system (Io.BuiltinDrivers, in that order):
+    the ACPI GPIO controllers laptop touch devices' attention lines go
+    through, the ACPI I2C controllers (AMD's DesignWare ones), then the
+    PCI ones: disks (the boot volume's first), sound, network and
+    wireless cards, LPSS I2C, xHCI, USB4, SD hosts; then HID over I2C
+    (the devices on the controllers, nodes the controllers made, their
+    GPIO controllers waited for by their links), the Pi 4's ACPI GENET,
+    the ACPI xHCI and SD hosts. }
   MarkDeviceServiceReady(DeviceServiceIoSystem);
   { The Raspberry Pi 5's HDMI audio: its DMA controller first (device
     tree platform devices; both find nothing elsewhere). }
   InitializeBcm2712DmaControllers;
   InitializeHdmiAudio;
-  { The Raspberry Pi 4's own Ethernet (an ACPI platform device). }
+  { A device tree's GENET (the Pi 4's ACPI one is bound above). }
   InitializeGenetAdapters;
   { The Raspberry Pi 5's Ethernet, in RP1 (a device tree platform
     device once Drivers.Rp1 described it). }
@@ -334,16 +326,12 @@ begin
   { With the simradio option, the simulated radio (after the cards:
     wlan0 stays the first card's). }
   InitializeSimulatedRadio;
-  { Laptop touchpads and touch screens on I2C (HID over I2C), with the
-    I2C controllers up; each device is brought up by a thread of its
-    own. }
-  InitializeI2cHidDevices;
-  { xHCI controllers that are platform devices (ACPI's, the Pi 5's). }
+  { xHCI controllers that are device tree platform devices (the Pi 5's). }
   StartPlatformXhciControllers;
   { After NVMe and xHCI, whose drivers take what a PCIe tunnel brings;
     in a thread of its own, nothing here waits for it. }
   StartUsb4;
-  { SD hosts that are platform devices, after the other disks. }
+  { SD hosts that are device tree platform devices, after the other disks. }
   StartPlatformSdhciControllers;
   AttachDiskStatistics;
   ScanAllDisksForPartitions;

@@ -34,10 +34,14 @@
   connected if it has one (transfers wait on it; without it they poll:
   Drivers.DesignWareI2cTransfers).
 
-  AMDI0019 (the buses some Cezanne and Mendocino designs share with the
-  platform security processor, which arbitrates through a mailbox) is
-  not taken: that arbitration is not done here. Phoenix's touchpad bus
-  is an AMDI0010.
+  The driver ("designware-i2c") binds the ACPI nodes of AMDI0010,
+  AMD0010 and AMDI0019 (Linux's dw_i2c_acpi_match, cut to AMD's), from
+  the device manager once the I/O system runs. AMDI0019 (the buses some
+  Cezanne and Mendocino designs share with the platform security
+  processor, which arbitrates through a mailbox) is declined, saying
+  so: that arbitration is not done here. Phoenix's touchpad bus is an
+  AMDI0010. Registering a bus makes the nodes of the devices on it
+  (Io.I2cBusNodes).
 
   Intel's LPSS controllers are PCI functions (Drivers.IntelLpssI2c): they
   register through RegisterDesignWareController with their platform's
@@ -65,17 +69,18 @@ type
     SclFallNanoseconds: LongWord;
   end;
 
-{ Binds every controller (registers its bus); returns how many. }
-function InitializeDesignWareI2cControllers: Integer;
+{ The driver's description (Io.BuiltinDrivers). }
+procedure RegisterDesignWareI2cDriver;
 { A controller whose registers are mapped at Registers (PhysicalStart),
   described by Device (its ACPI node: the bus devices' I2cSerialBus
   names it), registered as a bus; nil if there is no memory for it. }
-function RegisterDesignWareController(Device: PPlatformDevice; Registers: PByte; PhysicalStart: QWord;
+function RegisterDesignWareController(Device: PPlatformDevice; Node: Pointer; Registers: PByte; PhysicalStart: QWord;
   constref Timing: TDesignWarePlatformTiming): PDesignWareI2c;
 
 implementation
 
 uses
+  Abi.SystemCalls,
   Runtime.Memory,
   Kernel.Interrupts,
   Kernel.Events,
@@ -91,6 +96,11 @@ uses
   Io.InterruptRouting,
   Io.PlatformConnections,
   Io.I2cBuses,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.AcpiMatching,
+  Io.AcpiPlatformDrivers,
   Drivers.DesignWareI2cRegisters,
   Drivers.DesignWareI2cTiming,
   Debug.Output;
@@ -360,7 +370,7 @@ begin
     Result := NewerAmdClock;
 end;
 
-function RegisterDesignWareController(Device: PPlatformDevice; Registers: PByte; PhysicalStart: QWord;
+function RegisterDesignWareController(Device: PPlatformDevice; Node: Pointer; Registers: PByte; PhysicalStart: QWord;
   constref Timing: TDesignWarePlatformTiming): PDesignWareI2c;
 var
   Controller: PDesignWareI2c;
@@ -380,6 +390,7 @@ begin
   InitializeDeferredCall(Controller^.WakeCall, @WakeTransfer, Controller);
   Controller^.Bus.Name := 'designware-i2c';
   Controller^.Bus.Device := Device;
+  Controller^.Bus.Node := Node;
   Controller^.Bus.Prepare := @PrepareDesignWare;
   Controller^.Bus.Transfer := @TransferOnDesignWare;
   Controller^.Bus.Context := Controller;
@@ -402,7 +413,7 @@ begin
     Exit;
   FillMemory(@Timing, SizeOf(Timing), 0);
   Timing.ClockKilohertz := ClockOf(Device);
-  if RegisterDesignWareController(Device, Registers, Start, Timing) = nil then
+  if RegisterDesignWareController(Device, Device^.DeviceNode, Registers, Start, Timing) = nil then
     Exit;
   DebugBeginMessage;
   DebugWriteTag('i2c');
@@ -417,24 +428,39 @@ begin
   Result := True;
 end;
 
-const
-  DesignWareIds: array[0..2] of PChar = ('AMDI0010', 'AMD0010', nil);
-  DesignWareDriver: TPlatformDriver = (Name: 'designware-i2c'; Ids: @DesignWareIds[0]; Probe: @ProbeDesignWare);
-
-function InitializeDesignWareI2cControllers: Integer;
 var
-  Index: Integer;
+  Matches: array[0..3] of TDeviceMatch;
+  Description: TDriverDescription;
+
+function StartDesignWareNode(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Device: PPlatformDevice;
 begin
-  Result := BindPlatformDriver(DesignWareDriver);
-  Index := FindPlatformDevice('AMDI0019', 0);
-  if Index >= 0 then
+  Device := PlatformDeviceOfNode(Node);
+  if Device = nil then
+    Exit(DeviceStartDeclined);
+  if AcpiIdentityHasId(Node^.Acpi, 'AMDI0019') then
   begin
-    DebugBeginMessage;
-    DebugWriteTag('i2c');
-    DebugWrite(@PlatformDeviceAt(Index)^.Path[0]);
-    DebugWriteLine(': AMDI0019 (shared with the security processor) not taken: no arbitration');
-    DebugEndMessage;
+    SetNodeReason(Node, 'shared with the security processor, whose bus arbitration is not done');
+    Exit(DeviceStartDeclined);
   end;
+  if not ProbeDesignWare(Device) then
+  begin
+    SetNodeReason(Node, 'its registers could not be mapped');
+    Exit(DeviceStartFailed);
+  end;
+  Device^.DriverName := 'designware-i2c';
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterDesignWareI2cDriver;
+begin
+  Matches[0] := AcpiIdMatch(DeviceBusAcpi, 'AMDI0010', nil);
+  Matches[1] := AcpiIdMatch(DeviceBusAcpi, 'AMD0010', nil);
+  Matches[2] := AcpiIdMatch(DeviceBusAcpi, 'AMDI0019', nil);
+  Matches[3] := EndOfMatches;
+  RegisterBusDriver(Description, DeviceBusAcpi, 'designware-i2c', @Matches[0], DeviceServiceIoSystem,
+    @StartDesignWareNode);
 end;
 
 end.

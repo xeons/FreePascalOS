@@ -21,7 +21,9 @@
   (HardwareDataPlatformDevice, HardwareDataI2cDevice): what the ACPI
   namespace (or the device tree) said of each device when the kernel
   walked it (Io.PlatformDevices: _HID, _CID, _UID, _STA and _CRS
-  decoded), the driver that took it, and each I2cSerialBus connection
+  decoded), the driver its device node is bound to (Io.AcpiBus,
+  Io.I2cBusNodes; a device tree device's: the platform driver that took
+  it), and each I2cSerialBus connection
   with whether an I2C bus driver runs its controller (Io.I2cBuses).
 
   Memory and port ranges' addresses only for root. Nothing is
@@ -51,6 +53,7 @@ uses
   Firmware.AcpiResourceList,
   Io.PlatformDevices,
   Io.PlatformConnections,
+  Io.DeviceNodes,
   Io.I2cBuses;
 
 procedure CopyText(Source: PChar; var Destination: array of Char);
@@ -66,6 +69,30 @@ begin
     Inc(Index);
   end;
   Destination[Index] := #0;
+end;
+
+{ The driver that has the device: its device node's (an ACPI or I2C
+  node, Io.AcpiBus), as /dev/devices says, the same as the hardware
+  data kinds of PCI and USB; a device tree device's from the old
+  binding. Copied with the tree's lock held (a name stays: drivers'
+  descriptions are never freed). }
+procedure CopyDriverName(Device: PPlatformDevice; var Destination: array of Char);
+var
+  Node: PDeviceNode;
+  Name: PChar;
+begin
+  Node := PDeviceNode(Device^.DeviceNode);
+  if Node = nil then
+  begin
+    CopyText(Device^.DriverName, Destination);
+    Exit;
+  end;
+  Name := nil;
+  LockDeviceTree;
+  if (Node^.Driver <> nil) and (Node^.State = DeviceStateStarted) then
+    Name := Node^.Driver^.Name;
+  UnlockDeviceTree;
+  CopyText(Name, Destination);
 end;
 
 function InterruptFlags(constref Interrupt: TAcpiInterrupt): LongWord;
@@ -148,7 +175,7 @@ begin
     Item.Flags := PlatformDeviceFromDeviceTree;
   Item.Segment := Device^.Segment;
   CopyResources(Device^.Resources, WithAddresses, Item);
-  CopyText(Device^.DriverName, Item.Driver);
+  CopyDriverName(Device, Item.Driver);
   Result := True;
 end;
 
@@ -188,7 +215,7 @@ begin
         Item.Flags := Item.Flags or I2cControllerInitiated;
       CopyText(@Device^.Path[0], Item.DevicePath);
       CopyText(@Device^.HardwareId[0], Item.HardwareId);
-      CopyText(Device^.DriverName, Item.DeviceDriver);
+      CopyDriverName(Device, Item.DeviceDriver);
       Controller := FindConnectedPlatformDevice(Device, @Connection^.Source[0]);
       if Controller <> nil then
         CopyText(@Controller^.Path[0], Item.Controller)

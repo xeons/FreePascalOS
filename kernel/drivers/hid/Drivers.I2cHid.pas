@@ -65,8 +65,12 @@ unit Drivers.I2cHid;
 
 interface
 
-{ Binds every PNP0C50 device and starts its thread; returns how many. }
-function InitializeI2cHidDevices: Integer;
+{ The driver of I2C devices with PNP0C50 or ACPI0C50 (Linux's
+  i2c_hid_acpi_match), less Linux's i2c_hid_acpi_blacklist (CHPN0001,
+  whose _CID is PNP0C50 but which is no HID device; IDEA5002, whose
+  interrupts storm): its start finds the bus and starts the device's
+  thread. }
+procedure RegisterI2cHidDriver;
 
 implementation
 
@@ -88,6 +92,12 @@ uses
   Io.PlatformConnections,
   Io.I2cBuses,
   Io.GpioControllers,
+  Abi.SystemCalls,
+  Io.DeviceMatching,
+  Io.DeviceNodes,
+  Io.DeviceManager,
+  Io.AcpiMatching,
+  Io.AcpiPlatformDrivers,
   Drivers.I2cHidProtocol,
   Drivers.I2cHidDevice,
   Drivers.I2cHidSetup,
@@ -330,13 +340,37 @@ begin
   Result := True;
 end;
 
-const
-  I2cHidIds: array[0..2] of PChar = ('PNP0C50', 'ACPI0C50', nil);
-  I2cHidDriver: TPlatformDriver = (Name: 'i2c-hid'; Ids: @I2cHidIds[0]; Probe: @ProbeI2cHid);
+var
+  Matches: array[0..2] of TDeviceMatch;
+  Description: TDriverDescription;
 
-function InitializeI2cHidDevices: Integer;
+function StartI2cHidNode(Node: PDeviceNode): TDeviceStartStatus;
+var
+  Device: PPlatformDevice;
 begin
-  Result := BindPlatformDriver(I2cHidDriver);
+  Device := PlatformDeviceOfNode(Node);
+  if Device = nil then
+    Exit(DeviceStartDeclined);
+  if AcpiIdentityHasId(Node^.Acpi, 'CHPN0001') or AcpiIdentityHasId(Node^.Acpi, 'IDEA5002') then
+  begin
+    SetNodeReason(Node, 'listed by Linux as no HID device (or one whose interrupts storm)');
+    Exit(DeviceStartDeclined);
+  end;
+  if not ProbeI2cHid(Device) then
+  begin
+    SetNodeReason(Node, 'its bus or its thread could not be had (the log says which)');
+    Exit(DeviceStartFailed);
+  end;
+  Device^.DriverName := 'i2c-hid';
+  Result := DeviceStartOk;
+end;
+
+procedure RegisterI2cHidDriver;
+begin
+  Matches[0] := AcpiIdMatch(DeviceBusI2c, 'ACPI0C50', nil);
+  Matches[1] := AcpiIdMatch(DeviceBusI2c, 'PNP0C50', nil);
+  Matches[2] := EndOfMatches;
+  RegisterBusDriver(Description, DeviceBusI2c, 'i2c-hid', @Matches[0], DeviceServiceIoSystem, @StartI2cHidNode);
 end;
 
 end.
