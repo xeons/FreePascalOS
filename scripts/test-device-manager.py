@@ -162,6 +162,16 @@ def test_command(session):
     check('devices --json prints the tree', tree is not None and tree.get('format') == 1, detail)
     if tree is None:
         return None
+    os.makedirs(OUTPUT, exist_ok=True)
+    with open(os.path.join(OUTPUT, 'devices.json'), 'w') as saved:
+        json.dump(tree, saved, indent=1)
+    ids = [device['id'] for device in tree['devices']]
+    check('each device once', len(ids) == len(set(ids)), repr(sorted({i for i in ids if ids.count(i) > 1})))
+    kernel = [device['kernelId'] for device in tree['devices'] if device.get('kernelId')]
+    check('each kernel node in one entry', len(kernel) == len(set(kernel)),
+          repr(sorted({k for k in kernel if kernel.count(k) > 1})))
+    check('every kernel node placed by its bus', not any(i.startswith('node/') for i in ids),
+          repr([i for i in ids if i.startswith('node/')]))
     pci = [device for device in tree['devices'] if device['bus'] == 'pci' and '.' in device['id']]
     check('QEMU\'s PCI functions are there', len(pci) >= 6, repr([device['id'] for device in pci]))
     drivers = {device['driver'] for device in pci}
@@ -175,7 +185,8 @@ def test_command(session):
           host[0]['driverImplied'], repr(host))
     xhci = [device for device in pci if device['driver'] == 'xhci']
     tablet = with_identifier(tree, 'usb:v0627p0001')
-    check('the USB tablet is there', len(tablet) == 1, repr([d['id'] for d in tree['devices'] if d['bus'] == 'usb']))
+    check('the USB tablet is there', len(tablet) == 1,
+          repr([(d['id'], d['identifiers']) for d in tree['devices'] if d['bus'] == 'usb']))
     if tablet and xhci:
         hub = [device for device in tree['devices'] if device['id'] == tablet[0]['parent']]
         check('the tablet is on the xHCI controller\'s root hub',

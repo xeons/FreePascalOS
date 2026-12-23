@@ -73,6 +73,8 @@ begin
   if Node.KernelId = 0 then
     Exit;
   Item.PutInteger('kernelId', Int64(Node.KernelId));
+  if Node.KernelName <> '' then
+    Item.PutString('kernelName', Node.KernelName);
   Item.PutString('statusCode', Node.StatusCode);
   Item.PutInteger('created', Int64(Node.CreatedTime));
   Item.PutInteger('stateTime', Int64(Node.StateTime));
@@ -127,6 +129,7 @@ begin
   Node.KernelId := QWord(Item.GetInteger('kernelId'));
   if Node.KernelId = 0 then
     Exit;
+  Node.KernelName := Item.GetString('kernelName');
   Node.StatusCode := Item.GetString('statusCode');
   Node.CreatedTime := QWord(Item.GetInteger('created'));
   Node.StateTime := QWord(Item.GetInteger('stateTime'));

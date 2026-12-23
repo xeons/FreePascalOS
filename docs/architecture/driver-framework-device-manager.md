@@ -683,25 +683,38 @@ supplier). Only the PCI bus has nodes so far.
 - **How the two sources merge, each device once.** A node's place
   comes from its bus and location, named as the hardware data names
   them (PCI `0000:00:1f.2` is `pci/0000:00:1f.2`, the root bus
-  `pci0000:00` is `pci/0000:00`; USB `usb/LOCATION`, ACPI
-  `acpi/PATH`, I2C, the device tree likewise, else the hardware data's
-  node of that bus whose identifier or location ends with the
-  location); the root is "This computer". Where the hardware data has
-  the device, its node keeps the name, identifiers, decoded details
-  and BARs, and takes the device manager's state, status code and
-  reason, driver, binding (rule, rank, every candidate's outcome and
-  text), links (by the other node's identifier in the tree), history,
-  times and DMA domain. A bridge or root bus no driver matches stays
-  the PCI core's. A node the hardware data does not have gets one of
-  its own from the records (identifiers, properties, resources, its
-  class from the class code). A removed node is a **remembered
-  device**: not connected, hidden unless Hidden devices is on, greyed,
-  with when it was last seen and the driver it had; a device that came
-  back is a new kernel node and takes the place, the old record beside
-  it (`pci/0000:01:00.0#2`). Buses without nodes yet (USB until its
-  conversion lands, ACPI, I2C, the device tree) keep what the hardware
-  data says, and gain the device manager's part as soon as their
-  nodes exist, with no change here.
+  `pci0000:00` is `pci/0000:00`; USB `usb/1-3.2` and `usb/1-3.2:1.0`
+  as both name them; a device tree node `dt` and its path). An ACPI or
+  I2C node's location is Linux's device name (`PNP0C0A:00`,
+  `i2c-PNP0C50:00`) and the hardware data names the device by its
+  namespace path, so the node's firmware path finds it
+  (`acpi/\_SB_.BAT0`); else the hardware data's node of that bus whose
+  identifier or location ends with the location. A merged node whose
+  kernel name differs keeps it (`KernelName`: `devices show` prints it
+  on the Node line, `devices show PNP0C0A:00` finds the device, as
+  does its node number). Where the hardware data has the device, its
+  node keeps the name (one that is only an id, `LNXCPU`, becomes the
+  device manager's with the id: `Processor (LNXCPU)`), decoded details
+  and BARs, adds the kernel's identifiers and properties it lacks, and
+  takes the device manager's state, status code and reason, driver,
+  binding (rule, rank, every candidate's outcome and text), links (by
+  the other node's identifier in the tree), history, times and DMA
+  domain. A USB interface's kernel identifiers repeat its device's
+  (`usb:vVVVVpPPPP`, `usb:dcDD`, as Linux matches interface drivers
+  against them): those stay the device's, so `0627:0001` or
+  `usb:v0627p0001` names the device alone, and the interface shows
+  its device's vendor and product as a property. A bridge or root bus
+  no driver matches stays the PCI core's. A node the hardware data
+  does not have gets one of its own from the records (identifiers,
+  properties, resources, its group from the PCI class code or the USB
+  class triple). A removed node is a **remembered device**: not
+  connected, hidden unless Hidden devices is on, greyed, with when it
+  was last seen and the driver it had; a device that came back is a
+  new kernel node and takes the place, the old record beside it
+  (`pci/0000:01:00.0#2`). The root, ACPI's namespace node
+  (`acpi/LNXSYSTM:00`) and the fixed buttons are nodes of their own;
+  the PCI root bridge's ACPI device (`acpi/\_SB_.PCI0`) stays the
+  hardware data's, the root bus node being its companion.
 - **States**: `TDeviceStatus` has waiting, starting, failed, disabled
   and removing besides started, no driver and gone; the marks
   (`[wait]`, `[FAIL]`, `[off]`...) and the status codes as words are

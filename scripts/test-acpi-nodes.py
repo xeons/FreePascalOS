@@ -174,13 +174,16 @@ checks.append(('the processors bound to processor',
 if shell:
     text, ok = machine.run('devices tree', 'TREE')
     checks.append(('devices tree shows the ISA bridge started by isa-bridge', ok and 'driver isa-bridge' in text))
-    battery = re.search(r'\[([^\]\s]+)\] #\d+\s+driver battery', text)
+    # By its node number: the hardware data's name of it is its namespace
+    # path (acpi/\_SB_.BAT0), which a shell would take the backslash of.
+    battery = re.search(r'\[[^\]\s]+\] #(\d+)\s+driver battery', text)
     if battery is not None:
         text, ok = machine.run('devices show ' + battery.group(1), 'SHOW')
         checks.append(('a battery won by its PNP0C0A rule',
                        ok and re.search(r'won\s+battery by acpi:PNP0C0A \(vendor\+device\)', text) is not None))
         checks.append(('with its namespace path', re.search(r'acpi\.path: \\_SB_\.BAT', text) is not None))
         checks.append(('and its identifier', 'acpi:PNP0C0A' in text))
+        checks.append(('and the device manager\'s name of it', 'acpi/PNP0C0A:' in text))
     else:
         checks.append(('a battery is in the tree', False))
     text, ok = machine.run('devices drivers', 'DRIVERS')

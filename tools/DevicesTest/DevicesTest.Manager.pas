@@ -102,6 +102,75 @@ begin
     TRecordedDeviceManagerReader.Create(IncludeTrailingPathDelimiter(Folder) + DeviceManagerFolderName));
 end;
 
+function WithIdentifier(Tree: TDeviceTree; const Identifier: string): string;
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := 0 to Tree.Count - 1 do
+    if Tree[Index].Identifiers.IndexOf(Identifier) >= 0 then
+      Result := Trim(Result + ' ' + Tree[Index].Id);
+end;
+
+{ USB's kernel nodes over the hardware data's: one entry each, a
+  device's vendor and product ids its own, not its interfaces'. }
+procedure CheckUsbNodes(Tree: TDeviceTree);
+var
+  Node: TDeviceNode;
+begin
+  Check(CountWithPrefix(Tree, 'usb/1-2.1') = 2, 'the keyboard and its interface once each');
+  Node := Tree.Find('usb/1-2.1');
+  Check((Node <> nil) and (Node.KernelId = 12) and (Node.Identifiers.IndexOf('046d:c31c') >= 0) and
+    (Node.Identifiers.IndexOf('usb:v046DpC31Cd0100') >= 0) and (Node.Identifiers.IndexOf('usb:dc00') >= 0),
+    'the keyboard has the hardware data''s and the kernel''s ids');
+  Check((Node <> nil) and (Node.Name <> 'USB device'), 'the keyboard keeps the hardware data''s name');
+  Check(WithIdentifier(Tree, 'usb:v046DpC31C') = 'usb/1-2.1', 'usb:v046DpC31C finds the keyboard only');
+  Check(WithIdentifier(Tree, '046d:c31c') = 'usb/1-2.1', '046d:c31c finds the keyboard only');
+  Node := Tree.Find('usb/1-2.1:1.0');
+  Check((Node <> nil) and (Node.KernelId = 13) and (Node.Driver = 'hid') and
+    (Node.Identifiers.IndexOf('usb:ic03isc01ip01') >= 0) and (Node.Identifiers.IndexOf('usb:ic03') >= 0) and
+    (Node.Identifiers.IndexOf('usb:dc00') < 0), 'the interface has its own ids, not its device''s');
+  Check((Node <> nil) and (Node.PropertyValue('Device''s vendor and product') = '046d:c31c'),
+    'and its device''s vendor and product as a property');
+  Check(WithIdentifier(Tree, 'usb:v0627p0001') = 'usb/1-4', 'a device the hardware data lacks: one node');
+  Node := Tree.Find('usb/1-4');
+  Check((Node <> nil) and (Node.Identifiers.IndexOf('0627:0001') >= 0) and (Node.Parent <> nil) and
+    (Node.Parent.Id = 'pci/0000:00:14.0') and Node.HotPlugged, 'its ids, on the xHCI controller');
+  Node := Tree.Find('usb/1-4:1.0');
+  Check((Node <> nil) and (Node.Parent <> nil) and (Node.Parent.Id = 'usb/1-4') and (GroupInput in Node.Groups) and
+    (Node.Identifiers.IndexOf('usb:ic03isc00ip00') >= 0) and (Node.Identifiers.IndexOf('0627:0001') < 0),
+    'its interface: input, its own ids');
+  Node := Tree.Find('usb/1-3');
+  Check((Node <> nil) and (Node.KernelId = 0), 'a device without a kernel node keeps the hardware data''s');
+  Check(CountWithPrefix(Tree, 'node/') = 0, 'no node the merge could not place');
+end;
+
+{ ACPI's and I2C's kernel nodes on the hardware data's namespace
+  paths: one entry each, the hardware data's names kept. }
+procedure CheckAcpiNodes(Tree: TDeviceTree);
+var
+  Node: TDeviceNode;
+begin
+  Node := Tree.Find('acpi/\_SB_.PCI0.LPC0.EC0_');
+  Check((Node <> nil) and (Node.KernelId = 16) and (Node.Driver = 'ec') and
+    (Node.Identifiers.IndexOf('acpi:PNP0C09') >= 0), 'the EC by its namespace path, with its driver');
+  Check((Node <> nil) and (Node.KernelName = 'acpi/PNP0C09:00'), 'and the device manager''s name of it');
+  Check((Tree.Find('usb/1-2.1') <> nil) and (Tree.Find('usb/1-2.1').KernelName = ''),
+    'no second name where both name it alike');
+  Node := Tree.Find('acpi/\_SB_.I2CA.TPAD');
+  Check((Node <> nil) and (Node.KernelId = 18) and (Node.Driver = 'i2c-hid') and
+    (Node.Identifiers.IndexOf('i2c:PIXA3854:00') >= 0) and (Node.ParentId = 'acpi/\_SB_.I2CA'),
+    'the I2C touchpad by its path, on its controller');
+  Node := Tree.Find('acpi/\_SB_.TPM_');
+  Check((Node <> nil) and (Node.KernelId = 19) and (Pos('TPM 2.0', Node.Name) = 1), 'the TPM keeps its name');
+  Check((CountWithPrefix(Tree, 'acpi/PNP0C09') = 0) and (CountWithPrefix(Tree, 'acpi/AMDI0010') = 0) and
+    (CountWithPrefix(Tree, 'i2c/') = 0) and (CountWithPrefix(Tree, 'acpi/MSFT0101') = 0),
+    'no second entry by Linux''s device name');
+  Node := Tree.Find('acpi/LNXPWRBN:00');
+  Check((Node <> nil) and (Node.KernelId = 20) and (Node.Driver = 'button'),
+    'the fixed power button, a node of its own');
+end;
+
 procedure CheckNodes(Tree: TDeviceTree);
 var
   Node: TDeviceNode;
@@ -165,11 +234,8 @@ begin
   Node := Tree.Find('pci/0000:00:02.0');
   Check((Node <> nil) and (Node.Status = StatusFailed) and (Length(Node.Candidates) = 2) and
     (Node.Candidates[1].Outcome = 'not tried'), 'the display controller failed; the next was not tried');
-  Found := False;
-  for Index := 0 to Tree.Count - 1 do
-    if (Tree[Index].Bus = BusUsb) and (Tree[Index].KernelId = 0) and (Tree[Index].Status = StatusStarted) then
-      Found := True;
-  Check(Found, 'USB keeps the hardware data''s nodes');
+  CheckUsbNodes(Tree);
+  CheckAcpiNodes(Tree);
   Check(Length(Tree.Drivers) = 4, 'the four drivers');
   Check((Length(Tree.Drivers) = 4) and Tree.Drivers[2].Disabled and (Tree.Drivers[2].Name = 'hd-audio'),
     'hd-audio is disabled');
@@ -268,7 +334,7 @@ begin
       (TDeviceEvent(Events[0]).NodeId = 'pci/0000:00:02.0'), 'the event names its device');
     Result_ := Follower.Poll(Tree, Events);
     Check(Result_.Count = 0, 'then nothing');
-    QueueEvents(Folder, SyntheticGeneration + 1, [DeviceEventNodeAdded], [11]);
+    QueueEvents(Folder, SyntheticGeneration + 1, [DeviceEventNodeAdded], [31]);
     Result_ := Follower.Poll(Tree, Events);
     Check((Result_.Count = 1) and Result_.Stale and not Result_.Lost, 'a node added: the tree is stale');
     Check((Events.Count = 2) and (TDeviceEvent(Events[1]).NodeId = ''), 'its node is not in the tree yet');

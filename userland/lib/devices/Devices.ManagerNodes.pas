@@ -83,6 +83,7 @@ uses
 
 const
   ReadAttempts = 4;
+  DeviceVendorProductProperty = 'Device''s vendor and product';
   MaximumPages = 1024;
 
 type
@@ -212,25 +213,44 @@ begin
   Result := nil;
 end;
 
-{ The kernel's identifiers of Node, those it has not already. }
-procedure AddRecordIdentifiers(Node: TDeviceNode; constref Identifiers: TAbiDeviceIdentifiers);
+{ A USB interface's node (Linux's 1-3.2:1.0) under its device's. }
+function IsUsbInterface(Node, Parent: TDeviceNode): Boolean;
+begin
+  Result := (Node.Bus = BusUsb) and (Parent <> nil) and (Parent.Bus = BusUsb) and
+    (Pos(':', Copy(Node.Id, 5, Length(Node.Id))) > 0);
+end;
+
+{ The kernel's identifiers of Node, those it has not already. A USB
+  interface's matching ids repeat its device's (usb:vVVVVpPPPP,
+  usb:dcDD): those stay its device's, so the device's ids name the device
+  and not each of its interfaces too; an interface says its device's
+  vendor and product as a property. }
+procedure AddRecordIdentifiers(Node, Parent: TDeviceNode; constref Identifiers: TAbiDeviceIdentifiers);
 var
   Index: Integer;
   Text: string;
+  InterfaceOfDevice: Boolean;
 begin
+  InterfaceOfDevice := IsUsbInterface(Node, Parent);
   for Index := 0 to Integer(Identifiers.Count) - 1 do
     if Index <= High(Identifiers.Identifiers) then
     begin
       Text := FieldText(Identifiers.Identifiers[Index].Text);
+      if InterfaceOfDevice and (Parent.Identifiers.IndexOf(Text) >= 0) then
+        Continue;
       if Node.Identifiers.IndexOf(Text) < 0 then
         Node.Identifiers.Add(Text);
     end;
-  if (Identifiers.VendorId <> 0) or (Identifiers.DeviceId <> 0) then
+  if (Identifiers.VendorId = 0) and (Identifiers.DeviceId = 0) then
+    Exit;
+  Text := LowerCase(Format('%.4x:%.4x', [Identifiers.VendorId, Identifiers.DeviceId]));
+  if InterfaceOfDevice then
   begin
-    Text := LowerCase(Format('%.4x:%.4x', [Identifiers.VendorId, Identifiers.DeviceId]));
-    if Node.Identifiers.IndexOf(Text) < 0 then
-      Node.Identifiers.Add(Text);
-  end;
+    if Node.PropertyValue(DeviceVendorProductProperty) = '' then
+      Node.AddProperty(DeviceVendorProductProperty, Text);
+  end
+  else if Node.Identifiers.IndexOf(Text) < 0 then
+    Node.Identifiers.Add(Text);
 end;
 
 { The kernel's properties of Node, those it has not already. }
@@ -460,9 +480,14 @@ begin
   Result.Groups := [GroupOther];
   if Describe(Reader, Summary.Id, DevicePartIdentifiers, Identifiers, SizeOf(Identifiers)) then
   begin
-    AddRecordIdentifiers(Result, Identifiers);
+    AddRecordIdentifiers(Result, Parent, Identifiers);
+    { The class field: PCI's class code, a USB node's class triple (an
+      interface's own). }
     if Summary.Bus = DeviceBusPci then
-      Result.Groups := [PciClassGroup(Byte(Identifiers.ClassCode shr 16), Byte(Identifiers.ClassCode shr 8))];
+      Result.Groups := [PciClassGroup(Byte(Identifiers.ClassCode shr 16), Byte(Identifiers.ClassCode shr 8))]
+    else if (Summary.Bus = DeviceBusUsb) and (Identifiers.ClassCode <> 0) then
+      Result.Groups := [UsbClassGroup(Byte(Identifiers.ClassCode shr 16), Byte(Identifiers.ClassCode shr 8),
+        Byte(Identifiers.ClassCode))];
   end;
   if Result.IsBus and (Summary.Bus = DeviceBusPci) then
     Result.Groups := [GroupSystem];
@@ -485,9 +510,13 @@ var
   History: TAbiDeviceHistory;
   Status: TDeviceStatus;
   Driver: string;
+  KernelName: string;
   Reason: string;
 begin
   Node.KernelId := Summary.Id;
+  Node.KernelName := DeviceManagerNodeId(Summary.Bus, FieldText(Summary.Location));
+  if (Node.KernelName = Node.Id) or (Summary.Bus = DeviceBusRoot) then
+    Node.KernelName := '';
   Node.HotPlugged := (Summary.Flags and DeviceNodeFlagHotPlugged) <> 0;
   Status := StatusOfDeviceState(Summary.State);
   Driver := FieldText(Summary.Driver);
@@ -508,7 +537,7 @@ begin
   if not OwnNode then
   begin
     if Describe(Reader, Summary.Id, DevicePartIdentifiers, Identifiers, SizeOf(Identifiers)) then
-      AddRecordIdentifiers(Node, Identifiers);
+      AddRecordIdentifiers(Node, Tree.Find(Node.ParentId), Identifiers);
     if Describe(Reader, Summary.Id, DevicePartProperties, Properties, SizeOf(Properties)) then
       AddRecordProperties(Node, Properties);
   end;
@@ -531,6 +560,13 @@ begin
     Exit;
   end;
   Node.Status := Status;
+  KernelName := FieldText(Summary.Name);
+  if not OwnNode and (KernelName <> '') and (KernelName <> 'ACPI device') and
+     (Node.Identifiers.IndexOf(Node.Name) >= 0) then
+  begin
+    Node.Name := KernelName + ' (' + Node.Name + ')';
+    Node.NameSource := 'the device manager''s';
+  end;
   if Driver <> '' then
   begin
     Node.Driver := Driver;
@@ -632,6 +668,32 @@ begin
   until (Page.Count = 0) or (Pages >= MaximumPages);
 end;
 
+{ The hardware data's node of an ACPI or I2C node (the kernel's
+  location is Linux's device name, PNP0C0A:00; the hardware data names
+  the device by its namespace path) or of a device tree node: the one
+  its firmware path names. }
+function FindByFirmwarePath(Tree: TDeviceTree; Reader: TDeviceManagerReader;
+  constref Summary: TAbiDeviceNodeSummary): TDeviceNode;
+var
+  Identity: TAbiDeviceIdentity;
+  Path: string;
+begin
+  Result := nil;
+  if (Summary.Bus <> DeviceBusAcpi) and (Summary.Bus <> DeviceBusI2c) and (Summary.Bus <> DeviceBusDeviceTree) then
+    Exit;
+  if not Describe(Reader, Summary.Id, DevicePartIdentity, Identity, SizeOf(Identity)) then
+    Exit;
+  Path := FieldText(Identity.FirmwarePath);
+  if Path = '' then
+    Exit;
+  if Summary.Bus = DeviceBusDeviceTree then
+    Result := Tree.Find(DeviceManagerNodeId(DeviceBusDeviceTree, Path))
+  else
+    Result := Tree.Find('acpi/' + Path);
+  if (Result <> nil) and (Result.KernelId <> 0) then
+    Result := nil;
+end;
+
 { The node for Summary: the hardware data's, or one of its own. }
 function PlaceNode(Tree: TDeviceTree; Reader: TDeviceManagerReader; constref Summary: TAbiDeviceNodeSummary;
   const Summaries: TSummaryList; const Placed: TNodeList; out OwnNode: Boolean): TDeviceNode;
@@ -645,6 +707,8 @@ begin
     Exit(Tree.Root);
   NodeId := DeviceManagerNodeId(Summary.Bus, FieldText(Summary.Location));
   Result := Tree.Find(NodeId);
+  if Result = nil then
+    Result := FindByFirmwarePath(Tree, Reader, Summary);
   if (Result = nil) and (Summary.Bus <> DeviceBusPci) then
     Result := FindByLocation(Tree, DeviceBusOf(Summary.Bus), FieldText(Summary.Location));
   if (Result <> nil) and (Result.KernelId = 0) then

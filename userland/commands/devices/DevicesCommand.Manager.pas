@@ -86,7 +86,9 @@ begin
   Wanted := LowerCase(Text);
   for Index := 0 to Tree.Count - 1 do
     if (Tree[Index].Identifiers.IndexOf(Wanted) >= 0) or (LowerCase(Tree[Index].Name) = Wanted) or
-       (Tree[Index].Id = 'dev/' + Text) or (Tree[Index].Id = 'net/' + Text) then
+       (Tree[Index].Id = 'dev/' + Text) or (Tree[Index].Id = 'net/' + Text) or
+       ((Tree[Index].KernelName <> '') and ((Tree[Index].KernelName = Text) or
+       (Copy(Tree[Index].KernelName, Pos('/', Tree[Index].KernelName) + 1, MaxInt) = Text))) then
     begin
       if (Match <> nil) and not Tree[Index].Remembered then
         Exit(nil);

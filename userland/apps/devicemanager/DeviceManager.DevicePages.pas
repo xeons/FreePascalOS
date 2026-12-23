@@ -105,7 +105,10 @@ begin
   if Node.Driver <> '' then
     Lines.Add('Driver:       ' + Node.Driver);
   if Node.KernelId <> 0 then
-    Lines.Add(Format('Node:         %d (the device manager''s)', [Node.KernelId]));
+    if Node.KernelName <> '' then
+      Lines.Add(Format('Node:         %d (the device manager''s %s)', [Node.KernelId, Node.KernelName]))
+    else
+      Lines.Add(Format('Node:         %d (the device manager''s)', [Node.KernelId]));
   if Node.HotPlugged then
     Lines.Add('Arrived:      ' + MillisecondsText(Node.CreatedTime) + ' after start (hot plugged)');
   if Node.Remembered then

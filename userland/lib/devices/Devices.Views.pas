@@ -178,6 +178,8 @@ begin
     Node.StatusCode;
   if Node.KernelId <> 0 then
     Result := Result + #10'#' + IntToStr(Node.KernelId);
+  if Node.KernelName <> '' then
+    Result := Result + #10 + Node.KernelName;
   for Index := 0 to Node.Identifiers.Count - 1 do
     Result := Result + #10 + Node.Identifiers[Index];
   for Index := 0 to High(Node.Properties) do

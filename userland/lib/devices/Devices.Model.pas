@@ -235,6 +235,10 @@ type
     { The device manager's node (/dev/devices; 0: the hardware data's
       only), the number devices prints and the kernel's records use. }
     KernelId: QWord;
+    { The device manager's name of it when the hardware data names it
+      otherwise: Linux's device name on its bus (acpi/PNP0C0A:00 for
+      acpi/\_SB_.BAT0); '' when it is Id. }
+    KernelName: string;
     { The status code as words ("DEVICE-DISABLED/DRIVER-DISABLED"), ''
       when working. }
     StatusCode: string;

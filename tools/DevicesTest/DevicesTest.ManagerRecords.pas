@@ -25,7 +25,9 @@
   disabled by driver.disable=hd-audio, the NVMe drive removed and back
   as a new node, an SMBus controller the hardware data does not have
   waiting for the disabled audio controller, and a display controller
-  whose driver failed; the timeline with its two oldest events lost; a
+  whose driver failed; USB's kernel nodes with Linux's modalias ids
+  (the hub, the keyboard and its interface over the hardware data's, a
+  tablet and its interface the hardware data does not have); the timeline with its two oldest events lost; a
   queue with one event.
 }
 unit DevicesTest.ManagerRecords;
@@ -106,7 +108,7 @@ end;
 
 { A node, its identity and binding. }
 procedure AddNode(Id, Parent: QWord; Bus, State, Code, Flags: LongWord; const Location, Name, Driver, CodeText,
-  Reason: string; StateTime: QWord);
+  Reason: string; StateTime: QWord; const FirmwarePath: string = '');
 var
   Summary: TAbiDeviceNodeSummary;
   Identity: TAbiDeviceIdentity;
@@ -129,6 +131,7 @@ begin
   Identity.Summary := Summary;
   SetFieldText(Identity.StatusCodeText, CodeText);
   SetFieldText(Identity.StatusText, Reason);
+  SetFieldText(Identity.FirmwarePath, FirmwarePath);
   Identity.CreatedTime := 100 + Id;
   Identity.StateTime := StateTime;
   SaveRecord(RecordedPartName(Id, DevicePartIdentity), Identity, SizeOf(Identity));
@@ -216,6 +219,75 @@ begin
   History.Entries[1].State := DeviceStateWaiting;
   History.Entries[1].StatusCode := DeviceStatusWaitingSupplierDisabled;
   SaveRecord(RecordedPartName(Id, DevicePartHistory), History, SizeOf(History));
+end;
+
+{ A node's identifiers part (a USB node's vendor and product in the PCI
+  fields, its class triple, an interface's own, in the class field). }
+procedure SaveIdentifiers(Id: QWord; Vendor, Product: Word; ClassCode: LongWord;
+  const Texts: array of string);
+var
+  Identifiers: TAbiDeviceIdentifiers;
+  Index: Integer;
+begin
+  Identifiers := Default(TAbiDeviceIdentifiers);
+  Identifiers.Header.NodeId := Id;
+  Identifiers.Header.Part := DevicePartIdentifiers;
+  Identifiers.VendorId := Vendor;
+  Identifiers.DeviceId := Product;
+  Identifiers.ClassCode := ClassCode;
+  Identifiers.Count := Length(Texts);
+  for Index := 0 to High(Texts) do
+    SetFieldText(Identifiers.Identifiers[Index].Text, Texts[Index]);
+  SaveRecord(RecordedPartName(Id, DevicePartIdentifiers), Identifiers, SizeOf(Identifiers));
+end;
+
+{ USB's nodes as Drivers.UsbBus makes them: each device on its hub's
+  node (a root port's on the xHCI function's), each interface on its
+  device's, the interface's ids its own and then its device's. }
+procedure AddUsbNodes;
+begin
+  AddNode(11, 4, DeviceBusUsb, DeviceStateStarted, 0, DeviceNodeFlagBus, '1-2', 'USB hub', 'usb', '', '', 400);
+  SaveIdentifiers(11, $05E3, $0610, $090001, ['usb:v05E3p0610d0100', 'usb:v05E3p0610', 'usb:dc09dsc00dp01',
+    'usb:dc09']);
+  AddNode(12, 11, DeviceBusUsb, DeviceStateStarted, 0, 0, '1-2.1', 'USB device', 'usb', '', '', 410);
+  SaveIdentifiers(12, $046D, $C31C, 0, ['usb:v046DpC31Cd0100', 'usb:v046DpC31C', 'usb:dc00dsc00dp00',
+    'usb:dc00']);
+  AddNode(13, 12, DeviceBusUsb, DeviceStateStarted, 0, 0, '1-2.1:1.0', 'USB HID boot keyboard', 'hid', '', '',
+    420);
+  SaveIdentifiers(13, $046D, $C31C, $030101, ['usb:v046DpC31Cd0100dc00dsc00dp00ic03isc01ip01in00',
+    'usb:ic03isc01ip01', 'usb:v046DpC31Cd0100', 'usb:v046DpC31C', 'usb:ic03isc01', 'usb:ic03', 'usb:dc00dsc00dp00',
+    'usb:dc00']);
+  AddNode(14, 4, DeviceBusUsb, DeviceStateStarted, 0, DeviceNodeFlagHotPlugged, '1-4', 'USB device', 'usb', '', '',
+    1100);
+  SaveIdentifiers(14, $0627, $0001, 0, ['usb:v0627p0001d0000', 'usb:v0627p0001', 'usb:dc00dsc00dp00',
+    'usb:dc00']);
+  AddNode(15, 14, DeviceBusUsb, DeviceStateStarted, 0, DeviceNodeFlagHotPlugged, '1-4:1.0', 'USB HID', 'hid', '',
+    '', 1110);
+  SaveIdentifiers(15, $0627, $0001, $030000, ['usb:v0627p0001d0000dc00dsc00dp00ic03isc00ip00in00',
+    'usb:ic03isc00ip00', 'usb:v0627p0001d0000', 'usb:v0627p0001', 'usb:ic03isc00', 'usb:ic03',
+    'usb:dc00dsc00dp00', 'usb:dc00']);
+end;
+
+{ ACPI's and I2C's nodes: Linux's device names as their locations, the
+  namespace paths the hardware data names them by as their firmware
+  paths; the fixed power button the hardware data does not have. }
+procedure AddAcpiNodes;
+begin
+  AddNode(16, 1, DeviceBusAcpi, DeviceStateStarted, 0, 0, 'PNP0C09:00', 'Embedded controller', 'ec', '', '', 500,
+    '\_SB_.PCI0.LPC0.EC0_');
+  SaveIdentifiers(16, 0, 0, 0, ['acpi:PNP0C09']);
+  AddNode(17, 1, DeviceBusAcpi, DeviceStateStarted, 0, DeviceNodeFlagBus, 'AMDI0010:00', 'I2C controller',
+    'designware-i2c', '', '', 510, '\_SB_.I2CA');
+  SaveIdentifiers(17, 0, 0, 0, ['acpi:AMDI0010']);
+  AddNode(18, 17, DeviceBusI2c, DeviceStateStarted, 0, 0, 'i2c-PIXA3854:00', 'HID over I2C device', 'i2c-hid', '',
+    '', 520, '\_SB_.I2CA.TPAD');
+  SaveIdentifiers(18, 0, 0, 0, ['acpi:PIXA3854', 'acpi:PNP0C50', 'i2c:PIXA3854:00']);
+  AddNode(19, 1, DeviceBusAcpi, DeviceStateNoDriver, DeviceStatusNoDriverMatch, 0, 'MSFT0101:00', 'TPM', '',
+    'DEVICE-NO-DRIVER/NO-MATCH', 'no driver matches', 530, '\_SB_.TPM_');
+  SaveIdentifiers(19, 0, 0, 0, ['acpi:MSFT0101']);
+  AddNode(20, 1, DeviceBusAcpi, DeviceStateStarted, 0, 0, 'LNXPWRBN:00', 'Power button (fixed)', 'button', '', '',
+    530);
+  SaveIdentifiers(20, 0, 0, 0, ['acpi:LNXPWRBN']);
 end;
 
 procedure SaveDrivers;
@@ -320,6 +392,8 @@ begin
     'VGA compatible controller', '', 'DEVICE-START-FAILED/DRIVER-ERROR', 'the firmware''s framebuffer is gone', 300);
   SaveBinding(10, '', 'pci:v1234d1111', DeviceRankVendorDevice, ['bochs', 'firmware-display'],
     [DeviceCandidateFailed, DeviceCandidateNotTried], ['the firmware''s framebuffer is gone', '']);
+  AddUsbNodes;
+  AddAcpiNodes;
   Stream := TFileStream.Create(ManagerPath + 'nodes.bin', fmCreate);
   try
     for Summary in Nodes do

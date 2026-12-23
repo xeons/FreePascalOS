@@ -101,7 +101,10 @@ begin
   Lines.Add(Node.Name);
   Lines.Add('  Id:          ' + Node.Id);
   if Node.KernelId <> 0 then
-    Lines.Add(Format('  Node:        %d (the device manager''s)', [Node.KernelId]));
+    if Node.KernelName <> '' then
+      Lines.Add(Format('  Node:        %d (the device manager''s %s)', [Node.KernelId, Node.KernelName]))
+    else
+      Lines.Add(Format('  Node:        %d (the device manager''s)', [Node.KernelId]));
   if Node.Parent <> nil then
     Lines.Add('  Connected to: ' + Node.Parent.Name + ' [' + Node.Parent.Id + ']');
   Lines.Add('  Bus:         ' + BusName(Node.Bus));
