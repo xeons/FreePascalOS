@@ -173,7 +173,7 @@ checks.append(('and the RTL8139 disabled with its driver named',
                re.search(r'\[devices\] \S+ 10EC:8139 [^\n]*: disabled \([^\n]*driver\.disable=rtl8139', log) is not None))
 if shell:
     text, ok = run('devices tree', 'TREE')
-    checks.append(('devices tree shows the tree', ok and 'This computer' in text))
+    checks.append(('devices tree shows the tree from the root, node 1', ok and '[system] #1' in text))
     checks.append(('with the RTL8139 disabled, its status code and reason',
                    re.search(r'\[off\][^\n]*DEVICE-DISABLED/DRIVER-DISABLED: [^\n]*rtl8139', text) is not None))
     checks.append(('and the root port started by the bridge driver', 'driver pci-bridge' in text))
