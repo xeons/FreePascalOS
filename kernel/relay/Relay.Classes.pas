@@ -71,6 +71,7 @@ uses
   Relay.Requests,
   Relay.LightClass,
   Relay.GamepadClass,
+  Relay.SensorClass,
   Relay.CameraClass;
 
 const
@@ -80,6 +81,8 @@ type
   TEventRead = record
     Request: TIoRequest;
     Event: TAbiDriverClassEvent;
+    { A sensor's reads (DriverControlSensorEvent) take this instead. }
+    Sensor: TAbiDriverSensorEvent;
     Relay: PRelay;
     Posted: Boolean;
   end;
@@ -108,7 +111,13 @@ begin
   Read^.Posted := False;
   if StateOf(Relay)^.Withdrawn then
     Exit;
-  if (Request^.Status = ErrorNone) and (Request^.Information >= SizeOf(LongWord) * 2) and
+  if Relay^.ClassKind = DriverClassSensor then
+  begin
+    if (Request^.Status = ErrorNone) and (Request^.Information >= SizeOf(LongWord) * 2) and
+       (Read^.Sensor.Size >= SizeOf(TAbiDriverSensorEvent)) then
+      TakeSensorEvent(Relay, Read^.Sensor);
+  end
+  else if (Request^.Status = ErrorNone) and (Request^.Information >= SizeOf(LongWord) * 2) and
      (Read^.Event.Size >= SizeOf(TAbiDriverClassEvent)) then
     case Relay^.ClassKind of
       DriverClassKeyboardLight: TakeLightEvent(Relay, Read^.Event);
@@ -128,9 +137,19 @@ begin
   FillMemory(@Read^.Event, SizeOf(TAbiDriverClassEvent), 0);
   Read^.Request.Operation := IoFunctionRead;
   Read^.Request.Device := Read^.Relay^.ClassDevice;
-  Read^.Request.Buffer := @Read^.Event;
-  Read^.Request.Length := SizeOf(TAbiDriverClassEvent);
-  Read^.Request.ControlCode := DriverControlClassEvent;
+  if Read^.Relay^.ClassKind = DriverClassSensor then
+  begin
+    FillMemory(@Read^.Sensor, SizeOf(TAbiDriverSensorEvent), 0);
+    Read^.Request.Buffer := @Read^.Sensor;
+    Read^.Request.Length := SizeOf(TAbiDriverSensorEvent);
+    Read^.Request.ControlCode := DriverControlSensorEvent;
+  end
+  else
+  begin
+    Read^.Request.Buffer := @Read^.Event;
+    Read^.Request.Length := SizeOf(TAbiDriverClassEvent);
+    Read^.Request.ControlCode := DriverControlClassEvent;
+  end;
   Read^.Request.Status := StatusPending;
   Read^.Request.CompletionRoutine := @TakeEvent;
   Read^.Request.CompletionContext := Read;
@@ -147,7 +166,7 @@ begin
   Result := True;
   if Relay^.ClassKind = DriverClassCamera then
     Exit(InitializeCameraClass(Relay));
-  if not (Relay^.ClassKind in [DriverClassKeyboardLight, DriverClassGamepad]) then
+  if not (Relay^.ClassKind in [DriverClassKeyboardLight, DriverClassGamepad, DriverClassSensor]) then
     Exit;
   if Relay^.ClassState = nil then
     Relay^.ClassState := AllocateZeroedKernelMemory(SizeOf(TClassState))
@@ -161,6 +180,7 @@ begin
   case Relay^.ClassKind of
     DriverClassKeyboardLight: Result := InitializeLightClass(Relay);
     DriverClassGamepad: Result := InitializeGamepadClass(Relay);
+    DriverClassSensor: Result := InitializeSensorClass(Relay);
   end;
 end;
 
@@ -220,6 +240,7 @@ begin
   case Relay^.ClassKind of
     DriverClassKeyboardLight: WithdrawLightClass(Relay);
     DriverClassGamepad: WithdrawGamepadClass(Relay);
+    DriverClassSensor: WithdrawSensorClass(Relay);
   end;
 end;
 

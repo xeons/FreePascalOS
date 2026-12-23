@@ -98,7 +98,15 @@ begin
   begin
     ReadBusCounters(Relay, Status.Transfers, Status.TransfersFailed, Status.ReportsDropped);
     ReadStreamCounters(Relay, Status.IsochronousPackets, Status.IsochronousPacketsLost);
-  end;
+  end
+  else if Relay^.BusKind <> DriverBusResources then
+    ReadBusCounters(Relay, Status.Transfers, Status.TransfersFailed, Status.ReportsDropped);
+  Status.GrantKinds := Relay^.GrantKinds;
+  Status.Refused := Relay^.Refused;
+  Status.GpioCalls := Relay^.GpioCalls;
+  Status.AcpiEvaluations := Relay^.AcpiEvaluations;
+  Status.AcpiRefused := Relay^.AcpiRefused;
+  Status.Notifications := Relay^.Notifications;
 end;
 
 function ListDrivers(var Request: TIoRequest): LongInt;

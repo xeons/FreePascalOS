@@ -93,6 +93,11 @@ function RelayOfNode(NodeId: QWord): PRelay;
 { Device queries show the user-mode part of the nodes' bindings. }
 procedure InstallUserModeBindingQueries;
 
+var
+  { The relays of other buses' nodes (Relay.I2cDevices, Relay.HidCollections
+    install it), asked by RelayOfNode after the USB bindings. }
+  OtherRelayOfNode: function(NodeId: QWord): PRelay = nil;
+
 implementation
 
 uses
@@ -764,6 +769,8 @@ begin
        (Bindings[Index].Relay <> nil) then
       Exit(Bindings[Index].Relay);
   Result := nil;
+  if Assigned(OtherRelayOfNode) then
+    Result := OtherRelayOfNode(NodeId);
 end;
 
 procedure DescribeBinding(NodeId: QWord; var Binding: TAbiDeviceBinding);
@@ -787,6 +794,7 @@ begin
   end;
   Binding.Restarts := Relay^.Restarts;
   Binding.HostProcessId := Relay^.HostProcessId;
+  Binding.GrantKinds := Relay^.GrantKinds;
 end;
 
 procedure InstallUserModeBindingQueries;

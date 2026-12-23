@@ -186,6 +186,51 @@ type
   end;
   PRelayUsbBackend = ^TRelayUsbBackend;
 
+  { A bus grant other than a USB interface's (DriverBusI2cDevice,
+    DriverBusHidCollection) as its bus ring reaches it (Relay.BusRing).
+    Called at PassiveLevel; the report handler at any level up to
+    dispatch. }
+  TRelayBusBackend = record
+    Context: Pointer;
+    { Checks Entry against the grant's policy and carries it out: Buffer
+      holds the pool's BufferLength bytes and gets what was read (from
+      its start); Moved is the completion's Value. ErrorAccessDenied for
+      what the policy refuses (counted in Relay^.Refused). }
+    CarryOut: function(Context: Pointer; const Entry: TAbiDriverRingEntry; Buffer: PByte;
+      out Moved: LongWord): LongInt;
+    { The operation whose reads wait for reports (0: none) and its check;
+      Reports start at the first such read and run for the device's
+      life, handed to Handler with endpoint 0. }
+    ReportOperation: LongWord;
+    CheckRead: function(Context: Pointer; const Entry: TAbiDriverRingEntry): LongInt;
+    StartReports: function(Context: Pointer; Handler: TRelayReportHandler; HandlerContext: Pointer): LongInt;
+    IsGone: function(Context: Pointer): Boolean;
+    { The largest buffer an operation takes. }
+    MaximumTransfer: LongWord;
+  end;
+
+  { What the grant calls of an I2C or HID grant reach besides the ring
+    (Relay.PlatformGrants): nil routines are refused (ErrorUnsupported).
+    Passive level. }
+  TRelayPlatformAccess = record
+    Context: Pointer;
+    DescribeI2c: function(Context: Pointer; out Description: TAbiGrantI2cDescription): LongInt;
+    DescribeGpio: function(Context: Pointer; out Description: TAbiGrantGpioDescription): LongInt;
+    { ControlGrantGpioRead, ControlGrantGpioWrite, ControlGrantGpioDirection. }
+    AccessGpio: function(Context: Pointer; Code: QWord; var Access: TAbiGrantGpioAccess): LongInt;
+    { Argument: Request.ArgumentLength bytes; Output: room for
+      ResultCapacity bytes. }
+    EvaluateAcpi: function(Context: Pointer; var Request: TAbiGrantAcpiEvaluate; Argument: PByte;
+      Output: PByte; ResultCapacity: LongWord): LongInt;
+    { The resource of TAbiGrantDescription that is the device's ACPI
+      notifications (an edge interrupt source); -1 if none. }
+    NotifyResource: function(Context: Pointer): LongInt;
+    TakeNotifications: function(Context: Pointer; out Notifications: TAbiGrantAcpiNotifications): LongInt;
+    SetPower: function(Context: Pointer; State: LongWord): LongInt;
+    DescribeHid: function(Context: Pointer; out Description: TAbiGrantHidDescription): LongInt;
+    HidDescriptor: function(Context: Pointer; out Data: PByte; out Length: LongWord): Boolean;
+  end;
+
   TRelayPhase = (
     PhaseIdle,
     PhaseWaitingForService,
@@ -290,6 +335,11 @@ type
       Bus the bus ring's state (Relay.BusRing). }
     BusKind: LongWord;
     Usb: TRelayUsbBackend;
+    { The other bus grants' (DriverBusI2cDevice, DriverBusHidCollection). }
+    BusBackend: TRelayBusBackend;
+    Platform: TRelayPlatformAccess;
+    { DriverGrant*: what the grant reaches (Device Manager, drivers). }
+    GrantKinds: LongWord;
     Bus: Pointer;
     { The grant's stream pool and isochronous streams (Relay.UsbStreams),
       kept with the record like Bus. }
@@ -399,6 +449,14 @@ type
     PendingFailure: TRelayFailure;
 
     Trace: TRelayTrace;
+    { The grant's policy at work (TAbiRelayStatus): bus ring operations
+      and grant calls refused, GPIO calls, ACPI evaluations and the ones
+      refused, notifications delivered. }
+    Refused: QWord;
+    GpioCalls: QWord;
+    AcpiEvaluations: QWord;
+    AcpiRefused: QWord;
+    Notifications: QWord;
   end;
 
 { The deadline of a control message of Kind under the relay's checking

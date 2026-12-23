@@ -56,6 +56,16 @@
   thread is stopped and waited for (after the transfer it is carrying
   out, if any), nothing is completed any more, the ring's references
   and the bounce page go. The host's handles go with its process.
+
+  The ring of an I2C device's or a HID collection's grant (U4:
+  DriverBusI2cDevice, DriverBusHidCollection, opened with
+  ControlGrantOpenBusRing) works the same way over the relay's
+  TRelayBusBackend: each operation is checked and carried out by the
+  backend (Relay.I2cDevices: transfers to the grant's own address;
+  Relay.HidCollections: reports of the granted ids) one after the other,
+  what the policy refuses completing ErrorAccessDenied and counted; its
+  report operation (DriverHidInputReport) waits for reports as an
+  interrupt IN read does, under endpoint 0.
 }
 unit Relay.BusRing;
 
@@ -124,6 +134,9 @@ type
   TPendingRead = record
     InUse: Boolean;
     Endpoint: Byte;
+    { The read's operation and code, as its completion carries them. }
+    Operation: Word;
+    Code: QWord;
     RequestId: QWord;
     Serial: QWord;
     BufferOffset: LongWord;
@@ -317,8 +330,8 @@ begin
   CopyToPool(Ring, Read^.BufferOffset, Data, Length);
   FillMemory(@Entry, SizeOf(Entry), 0);
   Entry.RequestId := Read^.RequestId;
-  Entry.Operation := DriverUsbInterruptIn;
-  Entry.Code := Read^.Endpoint;
+  Entry.Operation := Read^.Operation;
+  Entry.Code := Read^.Code;
   Entry.Offset := Time;
   Entry.Status := ErrorNone;
   Entry.Value := Length;
@@ -337,8 +350,8 @@ begin
   Read := @Ring^.Pending[Index];
   FillMemory(@Entry, SizeOf(Entry), 0);
   Entry.RequestId := Read^.RequestId;
-  Entry.Operation := DriverUsbInterruptIn;
-  Entry.Code := Read^.Endpoint;
+  Entry.Operation := Read^.Operation;
+  Entry.Code := Read^.Code;
   Entry.Status := Status;
   Entry.BufferOffset := Read^.BufferOffset;
   Entry.BufferLength := Read^.BufferLength;
@@ -439,12 +452,17 @@ procedure StartEndpointReports(Ring: PRelayBusRing; Endpoint: Byte);
 var
   Relay: PRelay;
   Bit: LongWord;
+  Status: LongInt;
 begin
   Relay := Ring^.Relay;
   Bit := LongWord(1) shl (Endpoint and $F);
   if (Relay^.ReportsStarted and Bit) <> 0 then
     Exit;
-  if Relay^.Usb.StartReports(Relay^.Usb.Context, Endpoint, @TakeReport, Ring) = ErrorNone then
+  if Relay^.BusKind = DriverBusUsbInterface then
+    Status := Relay^.Usb.StartReports(Relay^.Usb.Context, Endpoint, @TakeReport, Ring)
+  else
+    Status := Relay^.BusBackend.StartReports(Relay^.BusBackend.Context, @TakeReport, Ring);
+  if Status = ErrorNone then
     Relay^.ReportsStarted := Relay^.ReportsStarted or Bit;
 end;
 
@@ -486,7 +504,10 @@ var
   Signal: Boolean;
   Endpoint: Byte;
 begin
-  Endpoint := Byte(Entry.Code);
+  if Ring^.Relay^.BusKind = DriverBusUsbInterface then
+    Endpoint := Byte(Entry.Code)
+  else
+    Endpoint := 0;
   StartEndpointReports(Ring, Endpoint);
   Signal := False;
   PreviousLevel := AcquireSpinLock(Ring^.Lock);
@@ -502,6 +523,8 @@ begin
     Inc(Ring^.NextSerial);
     Ring^.Pending[Index].InUse := True;
     Ring^.Pending[Index].Endpoint := Endpoint;
+    Ring^.Pending[Index].Operation := Entry.Operation;
+    Ring^.Pending[Index].Code := Entry.Code;
     Ring^.Pending[Index].RequestId := Entry.RequestId;
     Ring^.Pending[Index].Serial := Ring^.NextSerial;
     Ring^.Pending[Index].BufferOffset := Entry.BufferOffset;
@@ -551,9 +574,65 @@ begin
   ReleaseSpinLock(Ring^.Lock, PreviousLevel);
   if Signal then
     SignalHost(Ring)
-  else
+  else if Ring^.Relay^.BusKind = DriverBusUsbInterface then
     { An isochronous transfer, perhaps. }
     CancelStreamTransfer(Ring^.Relay, RequestId);
+end;
+
+{ An I2C or HID operation (Relay^.BusBackend), carried out now. }
+procedure CarryOutOnBackend(Ring: PRelayBusRing; const Entry: TAbiDriverRingEntry);
+var
+  Relay: PRelay;
+  Status: LongInt;
+  Moved: LongWord;
+begin
+  Relay := Ring^.Relay;
+  Moved := 0;
+  if Entry.BufferLength > Relay^.BusBackend.MaximumTransfer then
+    Status := ErrorInvalidArgument
+  else
+  begin
+    if Entry.BufferLength > 0 then
+      CopyFromPool(Ring, Entry.BufferOffset, Ring^.Bounce, Entry.BufferLength);
+    Status := Relay^.BusBackend.CarryOut(Relay^.BusBackend.Context, Entry, Ring^.Bounce, Moved);
+  end;
+  if Status = ErrorAccessDenied then
+  begin
+    Inc(Relay^.Refused);
+    AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, Entry.Operation, Entry.RequestId, Int64(Entry.Code), Status, 0);
+  end;
+  if (Status <> ErrorNone) or (Moved > Entry.BufferLength) then
+    Moved := 0;
+  if Moved > 0 then
+    CopyToPool(Ring, Entry.BufferOffset, Ring^.Bounce, Moved);
+  Complete(Ring, Completion(Entry, Status, Moved));
+end;
+
+{ A submission of an I2C or HID grant's ring. }
+procedure TakeBackendSubmission(Ring: PRelayBusRing; const Entry: TAbiDriverRingEntry; Gone: Boolean);
+var
+  Relay: PRelay;
+  Status: LongInt;
+begin
+  Relay := Ring^.Relay;
+  if (Entry.Flags and not DriverEntryKnownFlags) <> 0 then
+    Complete(Ring, Completion(Entry, ErrorInvalidArgument, 0))
+  else if ((Entry.Flags and DriverEntryStreamPool) <> 0) or not PoolRangeOk(Entry) then
+    Complete(Ring, Completion(Entry, ErrorInvalidArgument, 0))
+  else if Gone or Relay^.BusBackend.IsGone(Relay^.BusBackend.Context) then
+    Complete(Ring, Completion(Entry, ErrorNoDevice, 0))
+  else if (Relay^.BusBackend.ReportOperation <> 0) and (Entry.Operation = Relay^.BusBackend.ReportOperation) then
+  begin
+    Status := Relay^.BusBackend.CheckRead(Relay^.BusBackend.Context, Entry);
+    if Status = ErrorAccessDenied then
+      Inc(Relay^.Refused);
+    if Status <> ErrorNone then
+      Complete(Ring, Completion(Entry, Status, 0))
+    else
+      TakeRead(Ring, Entry);
+  end
+  else
+    CarryOutOnBackend(Ring, Entry);
 end;
 
 { A control, interrupt OUT, bulk transfer or clearing a halt, carried
@@ -643,6 +722,11 @@ begin
     TakeCancel(Ring, Entry.RequestId);
     Exit;
   end;
+  if Ring^.Relay^.BusKind <> DriverBusUsbInterface then
+  begin
+    TakeBackendSubmission(Ring, Entry, Gone);
+    Exit;
+  end;
   if (Entry.Flags and not DriverEntryKnownFlags) <> 0 then
     Complete(Ring, Completion(Entry, ErrorInvalidArgument, 0))
   else if (Entry.Flags and DriverEntryStreamPool) <> 0 then
@@ -721,7 +805,8 @@ begin
     ReleaseSpinLock(Ring^.Lock, PreviousLevel);
     if Signal then
       SignalHost(Ring);
-    SweepUsbStreams(Ring^.Relay, UptimeMilliseconds, Ring^.IsGone);
+    if Ring^.Relay^.BusKind = DriverBusUsbInterface then
+      SweepUsbStreams(Ring^.Relay, UptimeMilliseconds, Ring^.IsGone);
     if Ring^.Stopping then
       Break;
     Timeout := TickMilliseconds;
@@ -809,11 +894,15 @@ var
   Handles: array[0..2] of Int64;
   PreviousOwner: TLedgerOwner;
   PreviousLevel: TPriorityLevel;
+  BounceBytes: LongWord;
 begin
   FillMemory(@Ring, SizeOf(Ring), 0);
   State := RingOf(Relay);
-  if (State = nil) or (Relay^.BusKind <> DriverBusUsbInterface) then
+  if (State = nil) or not (Relay^.BusKind in [DriverBusUsbInterface, DriverBusI2cDevice, DriverBusHidCollection]) then
     Exit(ErrorUnsupported);
+  BounceBytes := PolicyMaximumTransfer;
+  if (Relay^.BusKind <> DriverBusUsbInterface) and (Relay^.BusBackend.MaximumTransfer > BounceBytes) then
+    BounceBytes := Relay^.BusBackend.MaximumTransfer;
   if State^.Section <> nil then
     Exit(ErrorBusy);
   { What the ring needs is the device's: its node is the owner. }
@@ -821,7 +910,7 @@ begin
   State^.Section := CreateSectionObject(DriverRingSectionBytes);
   State^.SubmitEvent := CreateEventObject(False, False);
   State^.CompleteEvent := CreateEventObject(False, False);
-  State^.Bounce := AllocateKernelMemory(PolicyMaximumTransfer);
+  State^.Bounce := AllocateKernelMemory(BounceBytes);
   LeaveLedgerOwner(PreviousOwner);
   if (State^.Section = nil) or (State^.SubmitEvent = nil) or (State^.CompleteEvent = nil) or (State^.Bounce = nil) then
   begin
@@ -837,8 +926,11 @@ begin
   for Index := 0 to PoolPages - 1 do
     State^.Pool[Index] := PageOf(State^.Section, DriverRingPoolOffset div 4096 + Index);
   FillMemory(@State^.Description, SizeOf(State^.Description), 0);
-  Relay^.Usb.Describe(Relay^.Usb.Context, State^.Description);
-  PrepareUsbStreams(Relay, State^.Description);
+  if Relay^.BusKind = DriverBusUsbInterface then
+  begin
+    Relay^.Usb.Describe(Relay^.Usb.Context, State^.Description);
+    PrepareUsbStreams(Relay, State^.Description);
+  end;
   Process := CurrentProcess;
   AcquireMutex(Process^.Lock);
   Handles[0] := InsertHandle(Process^.Handles, HandleKindSection, State^.Section, 0);

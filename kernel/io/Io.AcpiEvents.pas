@@ -107,7 +107,7 @@ uses
 
 const
   MaximumGpes = 256;
-  MaximumNotifyHandlers = 4;
+  MaximumNotifyHandlers = 8;
   { Notify values. }
   NotifyButtonPressed = $80;
 

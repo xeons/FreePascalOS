@@ -376,6 +376,9 @@ function DispatchTransfer(Device: PDeviceObject; var Request: TIoRequest): LongI
 begin
   if not DeviceIsCurrent(Device) then
     Exit(ErrorNoDevice);
+  { A read-only memory (an EEPROM's contents) takes no writes. }
+  if (RelayOfDevice(Device)^.ClassKind = DriverClassNvmem) and (Request.Operation = IoFunctionWrite) then
+    Exit(ErrorReadOnly);
   Result := SendToDriver(RelayOfDevice(Device), Request);
 end;
 
@@ -432,6 +435,8 @@ begin
   end;
   { Control requests with a record are not relayed at protocol 1.0. }
   if Request.Buffer <> nil then
+    Exit(ErrorUnsupported);
+  if (Relay^.ClassKind = DriverClassNvmem) and (Request.ControlCode <> DriverControlNvmemSize) then
     Exit(ErrorUnsupported);
   Result := SendToDriver(Relay, Request);
 end;

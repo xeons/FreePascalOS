@@ -59,6 +59,9 @@ type
     NodeId: QWord;
     BusKind: LongWord;
     Usb: TRelayUsbBackend;
+    BusBackend: TRelayBusBackend;
+    Platform: TRelayPlatformAccess;
+    GrantKinds: LongWord;
     ClassKind: LongWord;
     DualMode: Boolean;
     { Waits for the driver service to register the driver. }
@@ -202,6 +205,14 @@ begin
   Streams := Relay^.Streams;
   ClassState := Relay^.ClassState;
   ClassPart := Relay^.ClassPart;
+  { A class part is sized for its class: another class's record gets one
+    of its own (the old one's registrations were withdrawn with its
+    device). }
+  if (ClassPart <> nil) and (Relay^.ClassKind <> Setup.ClassKind) then
+  begin
+    FreeKernelMemory(ClassPart);
+    ClassPart := nil;
+  end;
   Latency := Relay^.LatencyPath;
   LatencyKnown := Relay^.LatencyPathKnown and TextIsEqual(@Relay^.DriverName[0], Setup.DriverName);
   if Relay^.RestartRecord <> nil then
@@ -223,6 +234,15 @@ begin
   CopyText(@Relay^.Identifier[0], Setup.Identifier, DriverIdentifierLength);
   Relay^.Device := Setup.Device;
   Relay^.Usb := Setup.Usb;
+  Relay^.BusBackend := Setup.BusBackend;
+  Relay^.Platform := Setup.Platform;
+  Relay^.GrantKinds := Setup.GrantKinds;
+  if Relay^.GrantKinds = 0 then
+    case Setup.BusKind of
+      DriverBusUsbInterface: Relay^.GrantKinds := DriverGrantUsb;
+    else
+      Relay^.GrantKinds := DriverGrantRegisters or DriverGrantInterrupts;
+    end;
   Relay^.NodeId := Setup.NodeId;
   Relay^.BusKind := Setup.BusKind;
   Relay^.ClassKind := Setup.ClassKind;
@@ -268,7 +288,7 @@ begin
   if Ready then
   begin
     PrepareRecord(Result, Setup);
-    Ready := (Setup.BusKind <> DriverBusUsbInterface) or InitializeBusState(Result);
+    Ready := (Setup.BusKind = DriverBusResources) or InitializeBusState(Result);
     Ready := Ready and InitializeClass(Result);
     if not Ready and not Fresh then
     begin

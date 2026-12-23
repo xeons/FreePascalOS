@@ -38,6 +38,13 @@
   interface (ControlGrantUsbDescribe) and opens its bus ring
   (ControlGrantUsbOpenRing, Relay.BusRing), through which its transfers
   go. Each is traced; one refused is logged in checking mode.
+
+  An I2C device's or a HID collection's grant (U4) opens its bus ring
+  with ControlGrantOpenBusRing; its other calls (ControlGrantI2cDescribe,
+  GPIO lines, ACPI methods and power, the HID description and report
+  descriptor) are Relay.PlatformGrants'. Its ACPI notifications are an
+  interrupt resource of its description, connected like any other
+  (ControlGrantAcpiConnectNotify names it without its index).
 }
 unit Relay.Grants;
 
@@ -86,6 +93,7 @@ uses
   Relay.BusRing,
   Relay.UsbStreams,
   Relay.CameraClass,
+  Relay.PlatformGrants,
   Relay.Trace,
   Debug.Output;
 
@@ -209,19 +217,46 @@ begin
     AddTraceEntry(Relay^.Trace, RelayTraceInterruptAcknowledged, Resource, 0, 0, ErrorNone, 0);
 end;
 
+function ConnectResource(Grant: PDeviceGrant; const Request: TAbiGrantInterrupt): Int64; forward;
+
 function ConnectInterrupt(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
 var
   Request: TAbiGrantInterrupt;
-  Relay: PRelay;
-  Source: PInterruptSource;
-  InterruptObject: PInterruptObject;
-  Process: PProcess;
 begin
   if DataBytes < SizeOf(Request) then
     Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorInvalidArgument));
   CopyMemory(@Request, Data, SizeOf(Request));
   if Request.Flags <> 0 then
     Exit(Refuse(Grant, ControlGrantConnectInterrupt, ErrorInvalidArgument));
+  Result := ConnectResource(Grant, Request);
+end;
+
+{ The device's ACPI notifications: the resource the platform names. }
+function ConnectAcpiNotify(Grant: PDeviceGrant): Int64;
+var
+  Request: TAbiGrantInterrupt;
+  Relay: PRelay;
+  Index: LongInt;
+begin
+  Relay := Grant^.Relay;
+  if not Assigned(Relay^.Platform.NotifyResource) then
+    Exit(Refuse(Grant, ControlGrantAcpiConnectNotify, ErrorUnsupported));
+  Index := Relay^.Platform.NotifyResource(Relay^.Platform.Context);
+  if Index < 0 then
+    Exit(Refuse(Grant, ControlGrantAcpiConnectNotify, ErrorUnsupported));
+  FillMemory(@Request, SizeOf(Request), 0);
+  Request.Size := SizeOf(Request);
+  Request.Index := LongWord(Index);
+  Result := ConnectResource(Grant, Request);
+end;
+
+function ConnectResource(Grant: PDeviceGrant; const Request: TAbiGrantInterrupt): Int64;
+var
+  Relay: PRelay;
+  Source: PInterruptSource;
+  InterruptObject: PInterruptObject;
+  Process: PProcess;
+begin
   Relay := Grant^.Relay;
   Source := nil;
   if Request.Index < GrantMaximumResources then
@@ -267,6 +302,26 @@ begin
   Description.Size := SizeOf(Description);
   CopyMemory(Data, @Description, SizeOf(Description));
   AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantUsbDescribe, 0, 0, ErrorNone, 0);
+  Result := 0;
+end;
+
+{ An I2C or HID grant's bus ring. }
+function OpenOtherRing(Grant: PDeviceGrant; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Ring: TAbiGrantUsbRing;
+  Error: LongInt;
+  Relay: PRelay;
+begin
+  Relay := Grant^.Relay;
+  if not (Relay^.BusKind in [DriverBusI2cDevice, DriverBusHidCollection]) then
+    Exit(Refuse(Grant, ControlGrantOpenBusRing, ErrorUnsupported));
+  if DataBytes < SizeOf(Ring) then
+    Exit(Refuse(Grant, ControlGrantOpenBusRing, ErrorInvalidArgument));
+  Error := OpenBusRing(Relay, Ring);
+  if Error <> ErrorNone then
+    Exit(Refuse(Grant, ControlGrantOpenBusRing, Error));
+  CopyMemory(Data, @Ring, SizeOf(Ring));
+  AddTraceEntry(Relay^.Trace, RelayTraceGrantCall, ControlGrantOpenBusRing, 0, 0, ErrorNone, 0);
   Result := 0;
 end;
 
@@ -366,6 +421,8 @@ begin
 end;
 
 function ControlDeviceGrant(Grant: PDeviceGrant; Code: QWord; Data: Pointer; DataBytes: QWord): Int64;
+var
+  Handled: Boolean;
 begin
   if Grant^.BoundProcessId <> CurrentProcess^.ProcessId then
     Exit(Refuse(Grant, Code, ErrorAccessDenied));
@@ -380,8 +437,14 @@ begin
     ControlGrantUsbOpenStream: Result := OpenUsbStream(Grant, Data, DataBytes);
     ControlGrantMapClassPool: Result := MapClassPool(Grant, Data, DataBytes);
     ControlGrantUsbReadConfiguration: Result := ReadUsbConfiguration(Grant, Data, DataBytes);
+    ControlGrantOpenBusRing: Result := OpenOtherRing(Grant, Data, DataBytes);
+    ControlGrantAcpiConnectNotify: Result := ConnectAcpiNotify(Grant);
   else
-    Result := Refuse(Grant, Code, ErrorUnsupported);
+    begin
+      Result := ControlPlatformGrant(Grant^.Relay, Code, Data, DataBytes, Handled);
+      if Result < 0 then
+        NoteRefused(Grant, Code, LongInt(-Result));
+    end;
   end;
 end;
 

@@ -69,6 +69,7 @@ uses
   Relay.Registry,
   Relay.Index,
   Relay.UsbDevices,
+  Relay.I2cDevices,
   Relay.Rematching,
   Debug.Output;
 
@@ -166,7 +167,9 @@ begin
     Exit;
   CopyMemory(Entry, @Message^.Data[0], SizeOf(TAbiDriverServiceDriver));
   Driver := AddIndexedDriver(Entry^, Error);
-  if Driver <> nil then
+  if (Driver <> nil) and (Driver^.MatchCount > 0) and (Driver^.Matches[0].Bus = DeviceBusI2c) then
+    RegisterUserModeI2cDriver(Driver)
+  else if Driver <> nil then
     RegisterUserModeDriver(Driver)
   else
   begin

@@ -54,7 +54,14 @@
   the other mode than the index settled on are set up again in its
   mode (Relay.Rematching).
 
-  A test driver (DriverIndexTest) is taken only with driver.test=usb.
+  A test driver (DriverIndexTest) is taken only with driver.test=usb
+  (or i2c, for one whose matches name I2C devices).
+
+  1.3 (U4): a match names a bus (USB or I2C); an I2C match also names
+  an identifier of the node (Linux's acpi_device_id, of_device_id or
+  i2c_device_id: TAbiDriverServiceDriver.MatchTexts), and the entry
+  carries the ACPI methods and _DSM functions the driver's grants may
+  use (Relay.I2cPolicy).
 }
 unit Relay.Index;
 
@@ -85,6 +92,11 @@ type
     Matches: array[0..DriverIndexMaximumMatches] of TDeviceMatch;
     PropertyNames: array[0..DriverIndexMaximumMatches - 1] of array[0..DriverPropertyLength - 1] of Char;
     PropertyValues: array[0..DriverIndexMaximumMatches - 1] of array[0..DriverPropertyLength - 1] of Char;
+    { 1.3: the identifiers I2C and ACPI matches name (their TDeviceMatch
+      Text points here), and the ACPI policy of its grants. }
+    MatchTexts: array[0..DriverIndexMaximumMatches - 1] of array[0..DriverMatchTextLength - 1] of Char;
+    AcpiMethods: array[0..DriverIndexMaximumAcpiMethods * 4 - 1] of Char;
+    AcpiFunctions: array[0..DriverIndexMaximumAcpiFunctions - 1] of TAbiDriverAcpiFunctions;
     { A user-mode only driver's description (Relay.UsbDevices). }
     Description: TDriverDescription;
     DescriptionRegistered: Boolean;
@@ -96,7 +108,8 @@ type
 procedure InitializeDriverIndex;
 { driver.test= (a comma separated list) names Item: on (the relay test
   device), usb (test drivers of USB devices), usb-virtual (the virtual
-  USB devices of the tests). }
+  USB devices of the tests), i2c (test drivers of I2C devices), gpio
+  (the GPIO simulator), hid-virtual (the virtual HID sensor hub). }
 function DriverTestOptionHas(Item: PChar): Boolean;
 { A built-in driver (Name, kept by the caller) whose user-mode build
   publishes ClassKind; DefaultUserMode: its manifest's first mode is
@@ -142,6 +155,7 @@ var
   Complete: Boolean;
   ModeText: array[0..OptionCapacity - 1] of Char;
   UsbTestsWanted: Boolean;
+  I2cTestsWanted: Boolean;
 
 { The mode driver.mode= gives Name: 1 user, 0 kernel, -1 none. }
 function ForcedMode(Name: PChar): LongInt;
@@ -206,6 +220,7 @@ begin
   if not GetKernelOptionValue(ModeOption, @ModeText[0], SizeOf(ModeText)) then
     ModeText[0] := #0;
   UsbTestsWanted := DriverTestOptionHas('usb');
+  I2cTestsWanted := DriverTestOptionHas('i2c');
 end;
 
 function FreeEntryLocked: PIndexedDriver;
@@ -279,7 +294,8 @@ begin
   ReleaseMutex(IndexLock);
 end;
 
-procedure ConvertMatch(Driver: PIndexedDriver; Index: LongWord; const Match: TAbiDriverMatch);
+procedure ConvertMatch(Driver: PIndexedDriver; Index: LongWord; const Match: TAbiDriverMatch;
+  const Text: TAbiDriverMatchText);
 var
   Entry: ^TDeviceMatch;
 begin
@@ -305,12 +321,33 @@ begin
   { Checked by the probe (IndexedConditionHolds): one condition more. }
   if Match.PropertyName[0] <> #0 then
     Entry^.ExtraConditions := 1;
+  if (Match.Bus = DeviceBusI2c) and (Text.Kind <> DriverMatchTextNone) then
+  begin
+    CopyText(@Driver^.MatchTexts[Index][0], @Text.Text[0], DriverMatchTextLength);
+    Driver^.MatchTexts[Index][DriverMatchTextLength - 1] := #0;
+    Entry^.Text := @Driver^.MatchTexts[Index][0];
+    { DriverMatchText* are Io.AcpiMatching's MatchText*. }
+    Entry^.TextKind := Text.Kind;
+  end;
 end;
 
-function MatchIsWellFormed(const Match: TAbiDriverMatch): Boolean;
+function MatchIsWellFormed(const Match: TAbiDriverMatch; const Text: TAbiDriverMatchText): Boolean;
 begin
-  Result := (Match.Bus = DeviceBusUsb) and (Match.Rank <= DeviceRankUserChoice) and
+  Result := (Match.Bus in [DeviceBusUsb, DeviceBusI2c]) and (Match.Rank <= DeviceRankUserChoice) and
     (Match.PropertyName[DriverPropertyLength - 1] = #0) and (Match.PropertyValue[DriverPropertyLength - 1] = #0);
+  if Match.Bus = DeviceBusI2c then
+    Result := Result and (Text.Kind in [DriverMatchTextAcpiId, DriverMatchTextCompatible, DriverMatchTextI2cName]) and
+      (Text.Text[0] <> #0)
+  else
+    Result := Result and (Text.Kind = DriverMatchTextNone);
+end;
+
+{ The bus of an entry's matches (all one bus), 0 if none. }
+function MatchBusOf(const Entry: TAbiDriverServiceDriver): LongWord;
+begin
+  Result := 0;
+  if Entry.MatchCount > 0 then
+    Result := Entry.Matches[0].Bus;
 end;
 
 function AddIndexedDriver(const Entry: TAbiDriverServiceDriver; out Error: LongInt): PIndexedDriver;
@@ -325,9 +362,11 @@ begin
      (Entry.Name[0] = #0) then
     Exit;
   for Index := 1 to Entry.MatchCount do
-    if not MatchIsWellFormed(Entry.Matches[Index - 1]) then
+    if not MatchIsWellFormed(Entry.Matches[Index - 1], Entry.MatchTexts[Index - 1]) or
+       (Entry.Matches[Index - 1].Bus <> MatchBusOf(Entry)) then
       Exit;
-  if ((Entry.Flags and DriverIndexTest) <> 0) and not UsbTestsWanted then
+  if ((Entry.Flags and DriverIndexTest) <> 0) and not UsbTestsWanted and
+     not ((MatchBusOf(Entry) = DeviceBusI2c) and I2cTestsWanted) then
   begin
     Error := ErrorAccessDenied;
     Exit;
@@ -371,9 +410,11 @@ begin
   begin
     Driver^.MatchCount := Entry.MatchCount;
     for Index := 1 to Entry.MatchCount do
-      ConvertMatch(Driver, Index - 1, Entry.Matches[Index - 1]);
+      ConvertMatch(Driver, Index - 1, Entry.Matches[Index - 1], Entry.MatchTexts[Index - 1]);
     Driver^.Matches[Driver^.MatchCount] := EndOfMatches;
   end;
+  CopyMemory(@Driver^.AcpiMethods[0], @Entry.AcpiMethods[0], SizeOf(Driver^.AcpiMethods));
+  CopyMemory(@Driver^.AcpiFunctions[0], @Entry.AcpiFunctions[0], SizeOf(Driver^.AcpiFunctions));
   ApplyForcedMode(Driver);
   Driver^.Installed := True;
   ReleaseMutex(IndexLock);
