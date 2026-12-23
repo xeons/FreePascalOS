@@ -31,24 +31,36 @@ through the devices command, checking that
 - unbound, a card's interface has no link and a disk's reads fail;
   bound again, they work;
 - the system volume's disk (AHCI) is refused without --force;
-- devices cycle under load: N restarts, each with nothing left.
+- devices cycle under load: N restarts, each with nothing left;
+- the PS/2 keyboard types before and after its port's restart and
+  rebind (QEMU sendkey), the mouse port restarts beside it;
+- the ACPI drivers (power.aml's batteries, AC adapter, thermal zone,
+  lid and power button, the processors) restart, unbind and bind, the
+  battery count, thermal policy and lid following; the EC-like and
+  timer devices and the console's COM port refuse with their reasons;
+- a second COM port (serial8250) writes before and after its restart;
+- an SD card (sdhci-pci) reads after a restart, rebind and bind, and
+  fails while unbound.
 
     test-driver-rebind.py <esp-directory> <system-disk-image>
 
 DRIVERS (environment, comma separated) picks the parts: net, disk,
-audio, usb, refuse, cycle (default all). Exits with 0 when every check
-passed.
+audio, usb, refuse, cycle, input, acpi, serial, sdhci (default all).
+TEST_KERNEL_OPTIONS adds kernel options (driver.check=all: checking
+mode). Exits with 0 when every check passed.
 """
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
 
 esp_directory, system_disk = sys.argv[1], sys.argv[2]
 build_directory = os.path.dirname(esp_directory)
-parts = set((os.environ.get('DRIVERS') or 'net,disk,audio,usb,refuse,cycle').split(','))
+parts = set((os.environ.get('DRIVERS') or 'net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci').split(','))
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 firmware_code = '/usr/share/edk2/x64/OVMF_CODE.4m.fd'
 firmware_variables = '/usr/share/edk2/x64/OVMF_VARS.4m.fd'
@@ -67,7 +79,7 @@ with open(os.path.join(work, 'esp', 'FreePascalOS', 'options.txt'), 'w') as opti
     options.write(('mode=text autologin=root ' + os.environ.get('TEST_KERNEL_OPTIONS', '')).strip() + '\n')
 shutil.copy(system_disk, os.path.join(work, 'system.img'))
 shutil.copy(firmware_variables, os.path.join(work, 'vars.fd'))
-for name in ('blk', 'nvme', 'sata', 'stick'):
+for name in ('blk', 'nvme', 'sata', 'stick', 'sd'):
     with open(os.path.join(work, name + '.img'), 'wb') as image:
         # A recognizable first block for the reads.
         image.write(b'REBIND-' + name.encode() + b'\n' + bytes(512 - 8 - len(name)))
@@ -103,9 +115,22 @@ if 'audio' in parts:
     machine += ['-audiodev', 'none,id=snd', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd',
                 '-device', 'AC97,audiodev=snd']
 if 'usb' in parts:
-    machine += ['-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
+    machine += ['-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0,id=usbkbd',
                 '-drive', 'if=none,id=stick,format=raw,file=' + os.path.join(work, 'stick.img'),
                 '-device', 'usb-storage,bus=xhci.0,drive=stick']
+
+if 'acpi' in parts:
+    subprocess.run(['python3', '-I', os.path.join(root, 'tools/AcpiPowerTest/make-table.py'),
+                    os.path.join(work, 'power.aml'), '--ssdt', '--buttons'], check=True, stdout=subprocess.DEVNULL)
+    machine += ['-acpitable', 'file=' + os.path.join(work, 'power.aml')]
+if 'sdhci' in parts:
+    machine += ['-device', 'sdhci-pci', '-drive', 'if=none,id=sd,format=raw,file=' + os.path.join(work, 'sd.img'),
+                '-device', 'sd-card,drive=sd']
+monitor_path = os.path.join(work, 'monitor.socket')
+machine += ['-monitor', 'unix:%s,server,nowait' % monitor_path]
+# The console's COM port is the first; the second (serial8250's) is
+# written to a file.
+serial_two = ['-serial', 'file:' + os.path.join(work, 'com2.log')] if 'serial' in parts else []
 
 accelerator = ['-accel', 'kvm'] if os.environ.get('ACCEL') == 'kvm' and os.access('/dev/kvm', os.W_OK) else []
 qemu = subprocess.Popen([
@@ -114,7 +139,7 @@ qemu = subprocess.Popen([
     '-drive', 'if=pflash,format=raw,file=' + os.path.join(work, 'vars.fd'),
     '-drive', 'format=raw,file=fat:rw:' + os.path.join(work, 'esp'),
     '-drive', 'format=raw,file=' + os.path.join(work, 'system.img')] + machine + [
-    '-serial', 'pipe:' + os.path.join(work, 'serial'),
+    '-serial', 'pipe:' + os.path.join(work, 'serial')] + serial_two + [
     '-display', 'none', '-no-reboot'],
     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
     stderr=open(os.path.join(work, 'qemu-errors.log'), 'wb'))
@@ -227,6 +252,42 @@ def removal_check(what, start):
 
 shell = serial_in is not None and wait_for('fpos:/$ ', 180)
 check('the shell runs', shell)
+if shell:
+    # The services start after the prompt; what is typed meanwhile may
+    # be lost.
+    collect(8)
+
+monitor = None
+for attempt in range(50):
+    try:
+        monitor = socket.socket(socket.AF_UNIX)
+        monitor.connect(monitor_path)
+        break
+    except OSError:
+        monitor = None
+        time.sleep(0.1)
+
+
+def to_monitor(command):
+    if monitor is not None:
+        monitor.sendall((command + '\n').encode())
+        time.sleep(0.06)
+
+
+KEY_NAMES = {' ': 'spc', '-': 'minus', '.': 'dot', '/': 'slash', '>': 'shift-dot'}
+
+
+def type_on_keyboard(text):
+    for character in text:
+        to_monitor('sendkey ' + KEY_NAMES.get(character, character))
+    to_monitor('sendkey ret')
+
+
+def keyboard_types(word):
+    """The PS/2 keyboard types a command the shell runs."""
+    start = len(received)
+    type_on_keyboard('echo ' + word)
+    return wait_for('\n' + word, 15, start)
 
 if shell and 'net' in parts:
     for driver, device, gateway in cards:
@@ -366,6 +427,119 @@ if shell and 'cycle' in parts:
         text, ok = run('devices cycle %s 5 --yes' % device, 300)
         check(driver + ': five cycles under load', ok and 'done, 5 cycles, 0 leaks' in text)
         check(driver + ': its disk reads after the cycles', reads(disk))
+
+if shell and 'input' in parts:
+    if 'usb' in parts:
+        # sendkey goes to the USB keyboard while there is one.
+        to_monitor('device_del usbkbd')
+        collect(2)
+    check('ps/2 keyboard: types before', keyboard_types('kbd-before'))
+    for command in ('restart', 'rebind'):
+        start = len(received)
+        action(command, 'PNP0303:00', 'ps/2 keyboard')
+        removal_check('ps/2 keyboard ' + command, start)
+        check('ps/2 keyboard: started again after the ' + command, started('PNP0303:00'))
+        check('ps/2 keyboard: types after the ' + command, keyboard_types('kbd-after-' + command))
+    start = len(received)
+    action('restart', 'PNP0F13:00', 'ps/2 mouse')
+    removal_check('ps/2 mouse restart', start)
+    check('ps/2 mouse: started again', started('PNP0F13:00'))
+    to_monitor('mouse_move 10 10')
+    to_monitor('mouse_button 1')
+    to_monitor('mouse_button 0')
+    check('ps/2 keyboard: types after the mouse port\'s restart', keyboard_types('kbd-after-mouse'))
+    text, ok = run('devices restart PNP0303:00 --dry-run', 30)
+    check('ps/2 keyboard: the impact names /dev/keyboard', ok and 'keyboard' in text and 'input' in text)
+
+
+def resolved(name):
+    """The name devices takes for a kernel node: its own, else the
+    device manager's (acpi/NAME), else its node number."""
+    for candidate in (name, 'acpi/' + name):
+        _, ok = run('devices show ' + candidate)
+        if ok:
+            return candidate
+    text, ok = run('devices tree', 60)
+    found = re.search(r'#(\d+)[^\n]*' + re.escape(name), text) or re.search(re.escape(name) + r'[^\n]*#(\d+)', text)
+    return found.group(1) if found else name
+
+
+if shell and 'acpi' in parts:
+    for what, device, follows in (
+            ('battery', 'PNP0C0A:01', 'batteries now'),
+            ('ac adapter', 'ACPI0003:00', None),
+            ('thermal zone', 'LNXTHERM:00', 'the thermal policy has it again'),
+            ('lid', 'PNP0C0D:00', 'no lid switch'),
+            ('power button', 'PNP0C0C:00', None),
+            ('fixed power button', 'LNXPWRBN:00', None)):
+        device = resolved(device)
+        check(what + ': started', started(device))
+        start = len(received)
+        action('restart', device, what)
+        removal_check(what + ' restart', start)
+        check(what + ': started again', started(device))
+        if follows is not None:
+            check(what + ': followed after the restart', wait_for(follows, 10, start))
+        start = len(received)
+        action('unbind', device, what)
+        removal_check(what + ' unbind', start)
+        text, ok = run('devices show ' + device)
+        check(what + ': unbound', 'unbound' in text.lower())
+        action('bind', device, what)
+        check(what + ': started after the bind', started(device))
+    start = len(received)
+    action('unbind', 'LNXTHERM:00', 'thermal zone')
+    check('thermal zone: left out of the policy while unbound', wait_for('left out of the thermal policy', 10, start))
+    action('bind', 'LNXTHERM:00', 'thermal zone')
+    processor = re.search(rb'\[devices\] ((?:ACPI0007|LNXCPU):00) [^\n]*: started, processor', received)
+    if processor is not None:
+        name = processor.group(1).decode()
+        start = len(received)
+        action('restart', name, 'processor')
+        removal_check('processor restart', start)
+        check('processor: started again', started(name))
+    for what, device, reason in (('rtc-cmos', 'PNP0B00:00', 'clock'), ('hpet', 'PNP0103:00', 'HPET'),
+                                 ('cros-ec-lpc', 'FRMWC004:00', 'Framework'),
+                                 ('the console\'s COM port', 'PNP0501:00', 'console')):
+        text, ok = run('devices restart %s --yes' % device, 60)
+        check(what + ': refused with its reason', not ok and reason in text)
+
+if shell and 'serial' in parts:
+    com2 = os.path.join(work, 'com2.log')
+    _, ok = run('echo serial-before > /dev/serial1', 30)
+    check('serial: COM2 written before', ok)
+    start = len(received)
+    action('restart', 'PNP0501:01', 'serial')
+    removal_check('serial restart', start)
+    check('serial: started again', started('PNP0501:01'))
+    check('serial: the port let go and taken back', wait_for('its driver started again', 10, start))
+    _, ok = run('echo serial-after > /dev/serial1', 30)
+    collect(1)
+    written = open(com2, 'rb').read() if os.path.exists(com2) else b''
+    check('serial: COM2 writes after the restart', ok and b'serial-before' in written and b'serial-after' in written)
+
+if shell and 'sdhci' in parts:
+    disk = find_disk('sd')
+    check('sdhci: its card is a disk', disk is not None)
+    if disk is not None:
+        device = '1b36:0007'
+        type_line('dd if=/dev/%s of=/dev/null bs=4096 count=4096 > /tmp/dd-sd.log 2>&1 &' % disk)
+        collect(0.5)
+        for command in ('restart', 'rebind'):
+            start = len(received)
+            action(command, device, 'sdhci')
+            removal_check('sdhci ' + command, start)
+            check('sdhci: started again after the ' + command, started(device))
+            check('sdhci: its card reads after the ' + command, reads(disk))
+            check('sdhci: the disk statistics filter moved to the new device after the ' + command,
+                  wait_for(disk + ": its filter moved to the new driver's device", 5, start))
+        start = len(received)
+        action('unbind', device, 'sdhci')
+        removal_check('sdhci unbind', start)
+        check('sdhci: its card fails while unbound', not reads(disk))
+        action('bind', device, 'sdhci')
+        check('sdhci: started after the bind', started(device))
+        check('sdhci: its card reads after the bind', reads(disk))
 
 if qemu.poll() is None:
     qemu.kill()

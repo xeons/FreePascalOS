@@ -51,6 +51,7 @@ implementation
 
 uses
   Io.AcpiCoreDrivers,
+  Drivers.Ps2Nodes,
   Drivers.Bcm2835Watchdog,
   Drivers.DeviceTreePlatform,
   Drivers.VideoCoreMailbox,
@@ -112,6 +113,7 @@ begin
   { ACPI devices, bound as their nodes are made (Io.AcpiBus), after the
     namespace is loaded. }
   RegisterAcpiCoreDrivers;
+  RegisterPs2NodeHooks;
   RegisterSerialPortDrivers;
   RegisterI6300EsbWatchdogDriver;
   RegisterRp1Driver;

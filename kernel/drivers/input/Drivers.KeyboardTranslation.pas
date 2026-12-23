@@ -85,6 +85,9 @@ type
     { Alt+Shift (or Ctrl+Shift) is held with no other key pressed since:
       letting go of one of them switches the layout. }
     SwitchArmed: Boolean;
+    { The keys down now, a bit each: code, plus 256 for an extended
+      one (ReleaseHeldKeys lets go of them). }
+    HeldKeys: array[0..15] of LongWord;
   end;
 
 procedure InitializeKeyboardState(out State: TKeyboardState; Input: PInputDevice);
@@ -92,6 +95,11 @@ procedure InitializeKeyboardState(out State: TKeyboardState; Input: PInputDevice
   changed the locks (the keyboard's lights should follow). }
 function TranslateKey(var State: TKeyboardState; Code: Byte; Extended, Released: Boolean): Boolean;
 function KeyboardLights(const State: TKeyboardState): Byte;
+{ Every key held is released, as if let go (its release event, the
+  modifiers up), and a dead key's accent dropped: for a keyboard whose
+  driver stops (docs/architecture/stop-and-start.md). Called in turn
+  with the keyboard's own handler. }
+procedure ReleaseHeldKeys(var State: TKeyboardState);
 
 { What moves to the next layout (KeyboardSwitch*); False for a value out
   of range. }
@@ -498,8 +506,34 @@ begin
     State.SwitchArmed := True;
 end;
 
+procedure NoteHeld(var State: TKeyboardState; Code: Byte; Extended, Released: Boolean);
+var
+  Bit: LongWord;
+begin
+  Bit := Code;
+  if Extended then
+    Inc(Bit, 256);
+  if Released then
+    State.HeldKeys[Bit div 32] := State.HeldKeys[Bit div 32] and not (LongWord(1) shl (Bit mod 32))
+  else
+    State.HeldKeys[Bit div 32] := State.HeldKeys[Bit div 32] or (LongWord(1) shl (Bit mod 32));
+end;
+
+procedure ReleaseHeldKeys(var State: TKeyboardState);
+var
+  Bit: Integer;
+begin
+  for Bit := 0 to 511 do
+    if (State.HeldKeys[Bit div 32] and (LongWord(1) shl (Bit mod 32))) <> 0 then
+      TranslateKey(State, Byte(Bit and $FF), Bit >= 256, True);
+  FillMemory(@State.HeldKeys[0], SizeOf(State.HeldKeys), 0);
+  State.PendingAccent := 0;
+  State.SwitchArmed := False;
+end;
+
 function TranslateKey(var State: TKeyboardState; Code: Byte; Extended, Released: Boolean): Boolean;
 begin
+  NoteHeld(State, Code, Extended, Released);
   State.TypedCharacter := 0;
   if HandleSwitchKeys(State, Code, Extended, Released) and (Code = ScanSpace) then
     Result := False

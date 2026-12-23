@@ -86,6 +86,17 @@ procedure RegisterDeviceTreeSerialDrivers;
   numbers. Io.BuiltinDrivers. }
 procedure RegisterSerialPortDrivers;
 
+type
+  { Drivers.SerialPorts' side of a stop (docs/architecture/stop-and-start.md):
+    the port found as Device lets its UART go, or (Returning, from the
+    probe of a driver started again) takes it back; False: no port of
+    that device. }
+  TSerialPortStopRoutine = function(Device: PPlatformDevice): Boolean;
+
+var
+  SerialPortStopping: TSerialPortStopRoutine;
+  SerialPortReturning: TSerialPortStopRoutine;
+
 implementation
 
 uses
@@ -255,11 +266,17 @@ begin
   Found.LegacyIrq := NoLegacyIrq;
 end;
 
+{ Its driver started again: the port it was is taken back. }
+function PortReturned(Device: PPlatformDevice): Boolean;
+begin
+  Result := Assigned(SerialPortReturning) and SerialPortReturning(Device);
+end;
+
 function Probe16550(Device: PPlatformDevice): Boolean;
 var
   Found: TSerialPortFound;
 begin
-  if IsConsoleDevice(Device) then
+  if IsConsoleDevice(Device) or PortReturned(Device) then
     Exit(True);
   StartCandidate(Device, SerialHardware16550, Found);
   if not LocateRegisters(Device, Found) then
@@ -289,7 +306,7 @@ function ProbePl011(Device: PPlatformDevice): Boolean;
 var
   Found: TSerialPortFound;
 begin
-  if IsConsoleDevice(Device) then
+  if IsConsoleDevice(Device) or PortReturned(Device) then
     Exit(True);
   StartCandidate(Device, SerialHardwarePl011, Found);
   if not LocateRegisters(Device, Found) or Found.Hardware.IsPortIo then
@@ -361,10 +378,35 @@ begin
     @Start16550);
 end;
 
+const
+  ConsoleRefusal = 'the console''s UART: the kernel keeps it for its log and /dev/serial0';
+  GpioLineRefusal = 'its interrupt comes through a GPIO controller, which cannot give it back yet';
+
+function RefuseUart(Device: PPlatformDevice): PChar;
+begin
+  Result := nil;
+  if IsConsoleDevice(Device) then
+    Result := ConsoleRefusal
+  else if Assigned(Device^.InterruptConnect) then
+    Result := GpioLineRefusal;
+end;
+
+function StopUart(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  { No port of it (not numbered yet): nothing to let go. }
+  if Assigned(SerialPortStopping) then
+    SerialPortStopping(Device);
+  Result := True;
+end;
+
 procedure RegisterSerialPortDrivers;
 begin
   RegisterAcpiPlatformDriver(Uart16550Driver, 'serial8250', DeviceBusAcpi, DeviceServiceBuses);
   RegisterAcpiPlatformDriver(Pl011Driver, 'pl011', DeviceBusAcpi, DeviceServiceBuses);
+  { /dev/serialN stays (the port is the kernel's); its UART is let go
+    and taken back. }
+  SetAcpiPlatformDriverStop(Uart16550Driver, @StopUart, nil, @RefuseUart, nil);
+  SetAcpiPlatformDriverStop(Pl011Driver, @StopUart, nil, @RefuseUart, nil);
 end;
 
 { The standard COM ports nothing described, where a UART answers. }

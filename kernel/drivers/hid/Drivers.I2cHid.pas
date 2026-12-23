@@ -371,6 +371,9 @@ begin
   Matches[1] := AcpiIdMatch(DeviceBusI2c, 'PNP0C50', nil);
   Matches[2] := EndOfMatches;
   RegisterBusDriver(Description, DeviceBusI2c, 'i2c-hid', @Matches[0], DeviceServiceIoSystem, @StartI2cHidNode);
+  { docs/architecture/stop-and-start.md }
+  Description.StopRefusal := 'its driver cannot stop yet: its device''s thread does not end and its GPIO ' +
+    'interrupt cannot be given back to the GPIO controller';
 end;
 
 end.

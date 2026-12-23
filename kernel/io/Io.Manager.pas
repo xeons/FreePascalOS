@@ -275,6 +275,10 @@ function DeviceAt(Index: Integer): PDeviceObject;
   it now sits on, which it forwards requests to (also in its
   LowerDevice). }
 function AttachDevice(Filter, Target: PDeviceObject): PDeviceObject;
+{ Takes Filter out of the stack it is in (the devices above and below
+  it joined): for a filter moved to a disk's new device after its
+  driver restarted (docs/architecture/stop-and-start.md). }
+procedure DetachDevice(Filter: PDeviceObject);
 { The device at the top of Device's stack. }
 function TopOfStack(Device: PDeviceObject): PDeviceObject;
 
@@ -539,6 +543,20 @@ begin
     Result := Result^.AttachedAbove;
   Result^.AttachedAbove := Filter;
   Filter^.LowerDevice := Result;
+  ReleaseSpinLock(RegistryLock, PreviousLevel);
+end;
+
+procedure DetachDevice(Filter: PDeviceObject);
+var
+  PreviousLevel: TPriorityLevel;
+begin
+  PreviousLevel := AcquireSpinLock(RegistryLock);
+  if (Filter^.LowerDevice <> nil) and (Filter^.LowerDevice^.AttachedAbove = Filter) then
+    Filter^.LowerDevice^.AttachedAbove := Filter^.AttachedAbove;
+  if Filter^.AttachedAbove <> nil then
+    Filter^.AttachedAbove^.LowerDevice := Filter^.LowerDevice;
+  Filter^.LowerDevice := nil;
+  Filter^.AttachedAbove := nil;
   ReleaseSpinLock(RegistryLock, PreviousLevel);
 end;
 

@@ -103,6 +103,7 @@ uses
   Io.DriverCalls,
   Io.BlockDeviceHolds,
   Io.NetworkAdapters,
+  Io.InputClassHolds,
   Debug.Output;
 
 const
@@ -140,13 +141,18 @@ var
 function NodeCanStop(Node: PDeviceNode): Boolean;
 begin
   Result := (Node <> nil) and (Node^.Driver <> nil) and Assigned(Node^.Driver^.StopDevice) and
-    Assigned(Node^.Driver^.RemoveDevice);
+    Assigned(Node^.Driver^.RemoveDevice) and
+    (not Assigned(Node^.Driver^.NodeStopRefusal) or (Node^.Driver^.NodeStopRefusal(Node) = nil));
 end;
 
 function NodeStopRefusal(Node: PDeviceNode): PChar;
 begin
   Result := nil;
   if (Node = nil) or (Node^.Driver = nil) or NodeCanStop(Node) then
+    Exit;
+  if Assigned(Node^.Driver^.StopDevice) and Assigned(Node^.Driver^.NodeStopRefusal) then
+    Result := Node^.Driver^.NodeStopRefusal(Node);
+  if Result <> nil then
     Exit;
   Result := Node^.Driver^.StopRefusal;
   if Result = nil then
@@ -803,6 +809,7 @@ begin
   SetBeforeStartHook(@UnfenceBeforeStart);
   RegisterBlockDeviceHolds;
   RegisterNetworkAdapterHolds;
+  RegisterInputClassHolds;
 end;
 
 end.

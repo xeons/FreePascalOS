@@ -50,12 +50,14 @@
 #               argument in BCMV, _BQC returns it, 60 at first);
 #   \_SB_.CREC  the Framework embedded controller's id (FRMWC004).
 #
-#   make-table.py <output.aml> [--ssdt]
+#   make-table.py <output.aml> [--ssdt [--buttons]]
 #
 # With --ssdt the same thermal zones, batteries and laptop devices (the AC
 # adapter, the backlight output, the controller's id) come as an SSDT for
 # QEMU's -acpitable (QEMU has none of its own), without the processor
-# (QEMU's are devices of its own DSDT).
+# (QEMU's are devices of its own DSDT). --buttons adds a control method
+# power button and a lid (\_SB_.PWBT, \_SB_.LIDB, the lid open) to it,
+# for the driver stop and start test.
 
 import struct
 import sys
@@ -427,9 +429,25 @@ control_processors = scope(
     ),
 )
 
+buttons = scope(
+    "\\_SB_",
+    device(
+        "PWBT",
+        name("_HID", eisa_id("PNP0C0C")),
+    ),
+    device(
+        "LIDB",
+        name("_HID", eisa_id("PNP0C0D")),
+        name("LIDS", integer(1)),
+        method("_LID", 0, return_value(path_string("LIDS"))),
+    ),
+)
+
 as_ssdt = len(sys.argv) > 2 and sys.argv[2] == "--ssdt"
 if as_ssdt:
     signature, body, table_id = b"SSDT", thermal + batteries + laptop, b"PWRTEST "
+    if "--buttons" in sys.argv[3:]:
+        body += buttons
 else:
     signature, body, table_id = b"DSDT", (thermal + batteries + processors + controller + cooled_zone +
                                           control_processors + laptop), b"PWRTEST "

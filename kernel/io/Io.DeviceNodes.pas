@@ -143,6 +143,8 @@ type
     node's resources. False: the device could not be quiesced (the
     node is failed and keeps what it holds). }
   TStopDeviceRoutine = function(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+  { Why this one node of a driver that can stop cannot (nil: it can). }
+  TNodeStopRefusalRoutine = function(Node: PDeviceNode): PChar;
   { System sleep's phases (Io.DeviceSleep): False refuses the sleep
     (prepare) or fails it (suspend, late); the noirq phase cannot fail. }
   TSleepRoutine = function(Node: PDeviceNode): Boolean;
@@ -189,6 +191,9 @@ type
     RemoveDevice: TNodeRoutine;
     SurpriseRemoved: TNodeRoutine;
     StopRefusal: PChar;
+    { Optional: a node of the driver that cannot stop though others can
+      (the console's UART), and why. }
+    NodeStopRefusal: TNodeStopRefusalRoutine;
     { System sleep (Io.DeviceSleep), each optional, in Linux's phases:
       prepare (may refuse; stop making children) and complete; suspend
       (quiesce I/O, save state; interrupts still work) and resume;

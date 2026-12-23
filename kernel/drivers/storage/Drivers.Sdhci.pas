@@ -45,6 +45,17 @@
   an interrupt (or is noticed once a second without one) that wakes the
   slot's thread: a removed card's disk fails its requests and goes away
   (Io.DiskArrival), an inserted one is brought up and arrives.
+
+  The PCI and ACPI drivers (sdhci, sdhci-platform) can stop and start
+  again (docs/architecture/stop-and-start.md): the slot's thread ends,
+  the request running finishes (the disk's gate holds the next), the
+  card is powered down, the controller reset, its interrupt
+  disconnected and everything it took given back; started again the
+  card is brought up again and its disk (parked meanwhile) comes back
+  with its partitions and volumes. A card changed while stopped (its
+  CID differs) is a new disk, and the parked one fails. The device tree's
+  slot (sdhci-brcmstb, the Pi 5's) cannot stop yet: its cfg block set
+  up by PrepareBcm2712Slot is not undone.
 }
 unit Drivers.Sdhci;
 
@@ -96,6 +107,10 @@ uses
   Debug.Output,
   Io.DeviceMatching,
   Io.DeviceNodes,
+  Kernel.DeferredCalls,
+  Objects.Manager,
+  Io.InterruptRouting,
+  Firmware.LegacyIrqOverrides,
   Io.DeviceManager,
   Io.PciBus,
   Io.DeviceTreeMatching,
@@ -135,6 +150,12 @@ type
     { Held while a request or card change runs. }
     Lock: TMutex;
     Disk: PSdDisk;
+    { Its registers' mapping. }
+    RegistersBytes: QWord;
+    { The card watching thread: running, asked to end, ended. }
+    HasWatcher: Boolean;
+    WatcherStopping: Boolean;
+    WatcherEnded: TEvent;
   end;
 
 var
@@ -279,6 +300,15 @@ begin
     CopyText(Model + TextLength(Model), @Disk^.Card.ProductName[0], Capacity - TextLength(Model));
 end;
 
+{ The card's identity for its parked disk: its CID folded (manufacturer,
+  product, serial number, date), never 0. }
+function CardIdentity(constref Card: TSdCard): QWord;
+begin
+  Result := (QWord(Card.Cid[0] xor Card.Cid[2]) shl 32) or (Card.Cid[1] xor Card.Cid[3]);
+  if Result = 0 then
+    Result := 1;
+end;
+
 { Brings up the card in the slot and makes it a disk (registered, not
   announced). Caller holds the slot's lock. }
 function BringUpCard(Slot: PSdSlot): PSdDisk;
@@ -311,10 +341,11 @@ begin
     Exit;
   Disk^.Device^.Extension := Disk;
   Disk^.Device^.SizeInBytes := Disk^.Card.BlockCount * SdBlockSize;
-  GenerateDiskName(@Name[0]);
+  GenerateDiskNameForMedium(@Name[0], CardIdentity(Disk^.Card));
   Disk^.BlockDevice := CreateBlockDevice(@Name[0]);
   if Disk^.BlockDevice = nil then
     Exit;
+  Disk^.BlockDevice^.MediumIdentity := CardIdentity(Disk^.Card);
   MakeModel(Disk, @Disk^.BlockDevice^.Model[0], BlockDeviceModelLength);
   Disk^.BlockDevice^.BlockSize := SdBlockSize;
   Disk^.BlockDevice^.BlockCount := Disk^.Card.BlockCount;
@@ -365,9 +396,11 @@ var
   Slot: PSdSlot;
 begin
   Slot := PSdSlot(Context);
-  while True do
+  while not Slot^.WatcherStopping do
   begin
     WaitForEventWithOptions(Slot^.Host.CardChanged, CardWatchMilliseconds, False);
+    if Slot^.WatcherStopping then
+      Break;
     if CardIsInserted(@Slot^.Host) = (Slot^.Disk <> nil) then
       Continue;
     SleepMilliseconds(CardSettleMilliseconds);
@@ -379,6 +412,7 @@ begin
     else if Slot^.Disk <> nil then
       TakeCardAway(Slot);
   end;
+  SignalEvent(Slot^.WatcherEnded);
 end;
 
 { --- Controllers -------------------------------------------------------------- }
@@ -401,6 +435,7 @@ function StartSlot(Slot: PSdSlot): Boolean;
 begin
   Result := False;
   InitializeMutex(Slot^.Lock);
+  InitializeEvent(Slot^.WatcherEnded, EventKindNotification, False);
   if not InitializeHost(@Slot^.Host) then
   begin
     ReportNoCard(Slot, 'the controller did not reset, or has no base clock');
@@ -411,13 +446,142 @@ begin
   Slot^.Disk := BringUpCard(Slot);
   ReleaseMutex(Slot^.Lock);
   Result := Slot^.Disk <> nil;
+  { After boot (a restart): its disk back, as a hot plugged disk. }
+  if Result and DiskArrivalIsEnabled then
+    AnnounceDiskArrival(Slot^.Disk^.BlockDevice);
   if (Slot^.Host.Quirks.Flags and QuirkBrokenCardDetect) = 0 then
-    CreateSystemThread(@WatchSlot, Slot, DefaultThreadPriority + 4, 'SdCards', False);
+    Slot^.HasWatcher := CreateSystemThread(@WatchSlot, Slot, DefaultThreadPriority + 4, 'SdCards', False) <> nil;
+end;
+
+{ --- Stopping ---------------------------------------------------------------- }
+
+const
+  WatcherEndMilliseconds = 5000;
+
+var
+  { Every slot started, for the platform driver's stop (found by its
+    device). }
+  Slots: array[0..7] of PSdSlot;
+
+procedure ListSlot(Slot: PSdSlot);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Slots) do
+    if Slots[Index] = nil then
+    begin
+      Slots[Index] := Slot;
+      Exit;
+    end;
+end;
+
+procedure UnlistSlot(Slot: PSdSlot);
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Slots) do
+    if Slots[Index] = Slot then
+      Slots[Index] := nil;
+end;
+
+function SlotOfPlatform(Device: PPlatformDevice): PSdSlot;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Slots) do
+    if (Slots[Index] <> nil) and (Slots[Index]^.Platform = Device) then
+      Exit(Slots[Index]);
+  Result := nil;
+end;
+
+procedure DisconnectSlotInterrupt(Slot: PSdSlot);
+var
+  Programming: TInterruptProgramming;
+begin
+  if not Slot^.Host.UsesInterrupts then
+    Exit;
+  if Slot^.Pci <> nil then
+    DisconnectPciInterrupt(Slot^.Pci, @HandleSdhciInterrupt, @Slot^.Host)
+  else if PlatformInterruptProgramming(Slot^.Platform, 0, Programming) then
+    DisconnectGlobalInterrupt(Programming.GlobalInterrupt, @HandleSdhciInterrupt, @Slot^.Host);
+  Slot^.Host.UsesInterrupts := False;
+end;
+
+{ The thread ended, the running request finished, the card down, the
+  controller reset, its interrupt gone. }
+function StopSlot(Slot: PSdSlot): Boolean;
+begin
+  if Slot^.HasWatcher then
+  begin
+    Slot^.WatcherStopping := True;
+    SignalEvent(Slot^.Host.CardChanged);
+    if WaitForEventWithOptions(Slot^.WatcherEnded, WatcherEndMilliseconds, False) <> WaitSignaled then
+      Exit(False);
+    Slot^.HasWatcher := False;
+  end;
+  AcquireMutex(Slot^.Lock);
+  if Slot^.Disk <> nil then
+    Slot^.Disk^.IsGone := True;
+  ShutDownHost(@Slot^.Host);
+  ReleaseMutex(Slot^.Lock);
+  DisconnectSlotInterrupt(Slot);
+  CancelDeferredCall(Slot^.Host.WakeWaiter);
+  Result := True;
+end;
+
+{ What it took: its disk's device (the block device is the block
+  class's, parked), its DMA buffers, registers and record. }
+procedure FreeSlot(Slot: PSdSlot);
+begin
+  UnlistSlot(Slot);
+  if Slot^.Disk <> nil then
+  begin
+    if Slot^.Disk^.Device <> nil then
+    begin
+      Slot^.Disk^.Device^.Extension := nil;
+      DereferenceObject(Slot^.Disk^.Device);
+    end;
+    FreeKernelMemory(Slot^.Disk);
+    Slot^.Disk := nil;
+  end;
+  FreeHostBuffers(@Slot^.Host);
+  if Slot^.Host.Registers <> nil then
+    UnmapDeviceMemory(Slot^.Host.Registers, Slot^.RegistersBytes);
+  FreeKernelMemory(Slot);
+end;
+
+function StopPciSlot(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+begin
+  Result := (Node^.DriverContext = nil) or StopSlot(PSdSlot(Node^.DriverContext));
+end;
+
+procedure RemovePciSlot(Node: PDeviceNode);
+begin
+  if Node^.DriverContext <> nil then
+    FreeSlot(PSdSlot(Node^.DriverContext));
+  Node^.DriverContext := nil;
+end;
+
+function StopPlatformSlot(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Slot: PSdSlot;
+begin
+  Slot := SlotOfPlatform(Device);
+  Result := (Slot = nil) or StopSlot(Slot);
+end;
+
+procedure RemovePlatformSlot(Device: PPlatformDevice; Node: PDeviceNode);
+var
+  Slot: PSdSlot;
+begin
+  Slot := SlotOfPlatform(Device);
+  if Slot <> nil then
+    FreeSlot(Slot);
 end;
 
 { True if a card became a disk; Taken if the slot is this driver's
   (with or without a card). }
-function StartPciSlot(Pci: PPciDevice; out Taken: Boolean): Boolean;
+function StartPciSlot(Node: PDeviceNode; Pci: PPciDevice; out Taken: Boolean): Boolean;
 var
   Slot: PSdSlot;
   Bar: TPciBar;
@@ -434,11 +598,18 @@ begin
     Exit;
   Slot^.Pci := Pci;
   PciEnableDevice(Pci, True);
+  Slot^.RegistersBytes := SdhciRegisterSpan;
   Slot^.Host.Registers := PByte(MapDeviceMemory(Bar.PhysicalAddress, SdhciRegisterSpan));
   if Slot^.Host.Registers = nil then
+  begin
+    FreeKernelMemory(Slot);
     Exit;
+  end;
   GetPciFunctionDmaAttributes(Pci, Slot^.Host.Dma);
   Taken := True;
+  if Node <> nil then
+    Node^.DriverContext := Slot;
+  ListSlot(Slot);
   Result := StartSlot(Slot);
 end;
 
@@ -486,10 +657,17 @@ begin
     Exit;
   Slot^.Platform := Device;
   Slot^.Host.Registers := PByte(MapPlatformMemory(Device, 0, Length));
+  Slot^.RegistersBytes := Length;
   if (Slot^.Host.Registers = nil) or (Length < SdhciRegisterSpan) then
+  begin
+    if Slot^.Host.Registers <> nil then
+      UnmapDeviceMemory(Slot^.Host.Registers, Length);
+    FreeKernelMemory(Slot);
     Exit;
+  end;
   Slot^.Host.Dma := Device^.Dma;
   SetPlatformQuirks(Device, Slot^.Host.Quirks);
+  ListSlot(Slot);
   if StartSlot(Slot) then
     Inc(PlatformCardsFound);
   { Taken even without a card: the slot is this driver's. }
@@ -528,13 +706,15 @@ begin
   FillCompatibleMatches(DeviceTreeSlotMatches, DeviceTreeSlotIds);
   RegisterDeviceTreeDriver(DeviceTreeSlotDescription, 'sdhci-brcmstb', @DeviceTreeSlotMatches[0],
     DeviceServiceIoSystem, @StartDeviceTreeSlot);
+  DeviceTreeSlotDescription.StopRefusal := 'its driver cannot stop yet: the slot''s cfg block set up for SD is ' +
+    'not undone';
 end;
 
 function StartSdhciDevice(Node: PDeviceNode): TDeviceStartStatus;
 var
   Taken: Boolean;
 begin
-  StartPciSlot(PciOfNode(Node), Taken);
+  StartPciSlot(Node, PciOfNode(Node), Taken);
   if Taken then
     Exit(DeviceStartOk);
   SetNodeReason(Node, 'no usable register BAR');
@@ -549,8 +729,11 @@ begin
     (LongWord(PciSubclassSdHost) shl 8) or 1, $FFFFFF, nil);
   SdhciMatches[2] := EndOfMatches;
   RegisterPciDriver(SdhciDescription, 'sdhci', @SdhciMatches[0], DeviceServiceIoSystem, @StartSdhciDevice);
+  SdhciDescription.StopDevice := @StopPciSlot;
+  SdhciDescription.RemoveDevice := @RemovePciSlot;
   { The Pi 4's ACPI SD hosts (BRCME88C, BCM2847). }
   RegisterAcpiPlatformDriver(PlatformSlotDriver, 'sdhci-platform', DeviceBusAcpi, DeviceServiceIoSystem);
+  SetAcpiPlatformDriverStop(PlatformSlotDriver, @StopPlatformSlot, @RemovePlatformSlot, nil, nil);
 end;
 
 function StartPlatformSdhciControllers: Integer;

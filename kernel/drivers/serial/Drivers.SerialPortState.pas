@@ -39,6 +39,11 @@
   the event lock with the port's state read under the port's lock, so
   they never say something that is not so. The interrupt handler only
   queues a deferred call to bring them up to date.
+
+  While its driver is stopped (IsStopped,
+  docs/architecture/stop-and-start.md) the UART is not touched: bytes
+  written wait in the transmit ring, readers wait, and the driver
+  started again sets the UART up as the opener had it.
 }
 unit Drivers.SerialPortState;
 
@@ -97,6 +102,11 @@ type
     ReceivePaused: Boolean;
     IsBreakOn: Boolean;
     IsLoopbackOn: Boolean;
+    { The platform device (ACPI or device tree node) it was found as, or
+      nil (a COM port nothing described). }
+    Platform: Pointer;
+    { Its driver is stopped: the UART is left alone. }
+    IsStopped: Boolean;
   end;
 
 procedure InitializeSerialPortState(var Port: TSerialPort);
@@ -197,6 +207,8 @@ procedure ApplyModemOutputsLocked(var Port: TSerialPort);
 var
   Rts: Boolean;
 begin
+  if Port.IsStopped then
+    Exit;
   if FlowControlIsOn(Port) then
     Rts := not Port.ReceivePaused
   else
@@ -211,6 +223,8 @@ var
   Count: Integer;
   Received: Boolean;
 begin
+  if Port.IsStopped then
+    Exit;
   Count := 0;
   repeat
     Received := ReceiveSerialByte(Port.Hardware, Value, Errors);
@@ -279,6 +293,8 @@ end;
 
 procedure StartTransmitterLocked(var Port: TSerialPort);
 begin
+  if Port.IsStopped then
+    Exit;
   { What arrived first, so the receive FIFO has room for what this may
     bring back at once. }
   DrainReceiverLocked(Port);
@@ -290,6 +306,8 @@ var
   Pass: Integer;
   StillPending: Boolean;
 begin
+  if Port.IsStopped then
+    Exit;
   Pass := 0;
   repeat
     Inc(Pass);
@@ -335,7 +353,7 @@ procedure UpdateSerialPortPolling(var Port: TSerialPort);
 var
   ShouldPoll: Boolean;
 begin
-  ShouldPoll := Port.IsOpenForData and (not Port.IsInterruptDriven or Port.IsLoopbackOn);
+  ShouldPoll := Port.IsOpenForData and not Port.IsStopped and (not Port.IsInterruptDriven or Port.IsLoopbackOn);
   if ShouldPoll = Port.IsPolling then
     Exit;
   Port.IsPolling := ShouldPoll;

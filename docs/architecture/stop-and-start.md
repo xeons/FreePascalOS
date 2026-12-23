@@ -112,7 +112,32 @@ again (or not), and describe their users for the impact.
   output takes its place and number; an input is detached
   (`DetachAudioInput`: capture stops, its ring is freed, readers wait)
   and taken again by the next driver of the same node.
-- Input devices have no hold yet (no input driver is converted).
+- **Input devices** (`Io.InputClassHolds`): a driver registers each
+  input device of its node (`RegisterInputClassDevice`: a name, its
+  `/dev` entry if it has one, and a release routine). The hold calls
+  the release routine: keys held down are let go (the console sees
+  their releases, `ReleaseHeldKeys` in `Drivers.KeyboardTranslation`),
+  buttons are let go (`ReportButton` with nothing held). The device
+  (`/dev/keyboard`) and its readers stay; they hear nothing until the
+  driver starts again. An unbind fails no reader (the console keeps
+  `/dev/keyboard` open for the whole boot). Users: the `/dev` entry
+  open and the device's events.
+- **Serial ports** (`Drivers.SerialPorts`): `/dev/serialN` and its
+  opener are the kernel's and stay. Stopped, the port's interrupt is
+  disconnected and its UART left alone (`IsStopped`: written bytes
+  wait in the transmit ring, readers wait, line settings answer
+  `ErrorBusy`); started again (the probe finds its stopped port), the
+  UART is set up as its opener had it and what waited goes out.
+- **Filters** (`Io.BlockDevice.RegisterBlockDeviceReturnRoutine`): a
+  disk that comes back with a new storage device tells its filters
+  before its gate opens; the disk statistics filter
+  (`Drivers.DiskStatistics`) detaches from the old device
+  (`Io.Manager.DetachDevice`) and attaches to the new one, so the
+  counts go on.
+- **Removable media** (`TBlockDevice.MediumIdentity`,
+  `GenerateDiskNameForMedium`): a parked disk is given back only to
+  the same medium. An SD card changed while its driver was stopped is
+  a new disk, and the parked one fails when the start settles.
 
 ### Device actions
 
@@ -206,6 +231,42 @@ them.
 | AHCI | ports quiet (no command, nothing waiting), recovery threads ended, ports stopped, MSI disconnected | port memory, device objects, registers mapping | the system volume's controller only with `--force` |
 | HD Audio | output unregistered, input detached, streams halted, controller in reset | stream lists, registers mapping | |
 | AC'97 | output unregistered, box reset, line interrupt disconnected | descriptor list | |
+| i8042 (keyboard port, PNP0303) | port off and its interrupt bit cleared under polling, IRQ 1 disconnected (`DisconnectIsaLineInterrupt`), routine detached, held keys let go | nothing (the device and its translation state are the kernel's) | started again: the first port set up by polling, the second left as it is; `/dev/keyboard` kept |
+| i8042 (mouse port, PNP0F13 and the other aux ids) | second port off (interrupt bit, clock), IRQ 12 disconnected, buttons let go | nothing | the keyboard port goes on |
+| battery, ac, button (PNP0C0C, PNP0C0D, LNXPWRBN, LNXSLPBN), thermal, processor, acpi-lps0, amd-pmc | taken off the driver's list under the AML interpreter's lock; its consumer told (`TAcpiCoreHooks`) | nothing (the AML nodes are the namespace's) | see "The ACPI drivers" below |
+| serial8250, pl011 (ACPI) | interrupt disconnected, UART interrupts off, polling ended | nothing (the port is the kernel's) | the console's UART refuses (per node, `NodeStopRefusal`); one whose interrupt comes through a GPIO controller too |
+| sdhci (PCI), sdhci-platform (ACPI) | slot thread ended, the running request finished, card powered down, controller reset, interrupt disconnected | the disk's device object, DMA buffers, registers mapping, the slot | the parked disk comes back only to the same card (its CID) |
+
+#### The ACPI drivers
+
+Their nodes name AML objects that other threads use: the ACPI power
+thread reads the batteries and thermal zones, the platform thread the
+AC adapter and the lid, the event thread the fixed buttons, the
+suspend thread the LPS0 device. Each driver's stop takes its node off
+the driver's list (`Io.AcpiCoreDrivers`, under `LockAmlInterpreter`,
+so no reader is halfway through it) and calls its hook's `Changed`;
+the start puts it back and calls `Started` and `Changed`. The threads
+are the kernel's and run for every node: they are driven per node,
+not ended.
+
+- **battery:** the ACPI power thread lists the batteries again
+  ("[battery] N batteries now"); a stopped one is not read or listed.
+- **thermal:** the zone is detached from the thermal policy
+  (`DetachThermalZone`: not read, its limit lifted, its fans let go by
+  the policy thread, left out of `ListThermalZones`) and registered
+  again in its own slot when its driver starts.
+- **processor:** the capabilities (`_PDC`/`_OSC`) are told again; the
+  idle and performance states stay system wide (the idle loop and the
+  frequency policy are the kernel's, like Linux's `cpuidle` and
+  `cpufreq` across a processor driver rebind).
+- **ac, button:** the platform thread takes the lid and adapters it has
+  now: a stopped lid is no lid (its state unknown, no switch events),
+  a lid started again is read as at start; the fixed buttons' PM1
+  enables follow the button driver's list (`FollowFixedButtons`), as
+  Linux removes its fixed event handler.
+- **acpi-lps0:** forgotten; the next suspend to idle looks for it again.
+- **amd-pmc:** its mappings given back (`StopAmdPmc`); `StartAmdPmc`
+  runs again on its start.
 
 ### Not converted, and why
 
@@ -219,8 +280,33 @@ phase 3 converts drivers one by one)", or its own reason:
 - **usb-storage, HID** (and the other USB interface drivers): the USB
   host has no way to close one interface's endpoints short of the
   device going; they stop with their device when xHCI does.
-- Everything else (graphics, wireless, Bluetooth, the platform and
-  ACPI drivers, I2C, SD, USB4, input) has not been gone through.
+- **ec (PNP0C09):** the boot EC is the namespace's own supplier (AML
+  reads and writes its region, its queries arrive as GPEs); as Linux
+  keeps its boot EC, it never stops.
+- **cros-ec-lpc:** the Framework EC is the platform thread's for the
+  whole boot (memory map, fans, charge limit, USB ports).
+- **rtc-cmos, hpet:** the kernel's clock and timers (Hal) use them
+  directly; their nodes only name them.
+- **pci-link:** the links are routed once for every PCI interrupt line
+  and the lines connected through them stay.
+- **The console's UART** (serial8250 or pl011 on that node): the
+  kernel's log and `/dev/serial0`.
+- **usb4-nhi:** the connection manager's tunnels (PCIe, USB 3,
+  DisplayPort) and the devices behind them would go with it, and its
+  rings are not given back.
+- **i2c-hid** (and the touchpad and HID sensors on it): its device
+  thread has no end, and its GPIO interrupt cannot be given back to
+  the GPIO controller (`InterruptConnect` has no disconnect).
+- **designware-i2c, intel-lpss-i2c:** their buses stay registered for
+  the I2C HID devices, which cannot stop.
+- **amd-gpio, intel-gpio:** other devices' interrupts (the touchpad's,
+  the I2C HID devices') come through their pins.
+- **sdhci-brcmstb** (the Pi 5's slot, device tree): its cfg block set
+  up for SD is not undone. The device tree's UART drivers
+  (uart-pl011, serial-8250) are not converted either.
+- Everything else (graphics, wireless, Bluetooth, the remaining
+  platform drivers) has not been gone through. No Realtek card reader
+  driver exists yet.
 
 ### Tests
 
@@ -239,7 +325,19 @@ phase 3 converts drivers one by one)", or its own reason:
   system volume's controller refused without `--force` and shown in
   the dry run; five cycles of virtio-net under a ping flood and of
   virtio-blk under `dd`, with 0 leaks. Every removal must log "nothing
-  left after its driver's removal".
+  left after its driver's removal". The parts `input,acpi,serial,sdhci`:
+  the PS/2 keyboard types (QEMU `sendkey`) before and after its port's
+  restart and rebind, and after the mouse port's restart; power.aml
+  (`make-table.py --ssdt --buttons`) gives batteries, an AC adapter, a
+  thermal zone, a lid and a power button, each restarted, unbound and
+  bound (the battery count, the thermal policy and the lid following),
+  the fixed power button and a processor too; rtc-cmos, hpet,
+  cros-ec-lpc and the console's COM port refused with their reasons; a
+  second COM port written before and after its restart; an SD card
+  (`sdhci-pci`, `sd-card`) restarted under `dd`, rebound, unbound
+  (reads fail) and bound, its disk statistics filter moving each time.
+  Run plain and with `TEST_KERNEL_OPTIONS=driver.check=all`.
+- `make device-manager-test`: the Device Manager's actions (`--act`).
 - The suspend tests (`suspend-idle-test` and the S3 tests) run the new
   order.
 
@@ -275,4 +373,24 @@ phase 3 converts drivers one by one)", or its own reason:
   plan taking in the group's other devices) is left for later.
 - **Drivers' own recovery threads need an end.** NVMe and AHCI each
   ran a recovery thread with no way out; a stop now wakes it with a
-  stopping flag and waits for it to say it ended.
+  stopping flag and waits for it to say it ended. So did the SD slot's
+  card watcher.
+- **ISA interrupts had no disconnect.** `ConnectIsaInterrupt` gave the
+  PS/2 ports a vector of their own with no way back;
+  `ConnectIsaLineInterrupt`/`DisconnectIsaLineInterrupt` route the
+  line through the shared-line slots like any GSI.
+- **Kernel threads that serve many nodes are driven, not ended.** The
+  ACPI power, platform and event threads read every battery, zone and
+  button; a stop changes their lists under the AML lock and tells them,
+  so the node's driver owns nothing a removal could find.
+- **Some refusals are per node.** serial8250 stops a COM port but not
+  the console's UART: `TDriverDescription.NodeStopRefusal` lets one
+  node refuse while its driver's others stop.
+- **A parked disk must check its medium.** Giving the parked disk back
+  by name alone would put the old card's partitions and volumes on a
+  different card put in while the driver was stopped.
+- **The impact's reason is 96 characters.** Refusal texts lead with
+  what matters; the location and driver name come first in it.
+- **The thermal policy had no way to drop a zone**: zones were only
+  registered. A detached zone keeps its slot (and its number) and is
+  skipped by every reader.

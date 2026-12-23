@@ -135,6 +135,10 @@ type
       devices and volumes are still there (AnnounceDiskArrival says it
       is back and does nothing more). }
     CameBack: Boolean;
+    { A removable medium's identity (an SD card's CID), 0 if not known:
+      a disk parked across its driver's stop is given back only to the
+      same medium (GenerateDiskNameForMedium). }
+    MediumIdentity: QWord;
   end;
 
   { One run of blocks for WriteBlocksTogether; Request and Completed
@@ -158,6 +162,16 @@ function CreateBlockDevice(Name: PChar): PBlockDevice;
 
 procedure RegisterBlockDevice(Device: PBlockDevice);
 
+type
+  { A whole disk registered again by a driver after a stop, its new
+    storage device in place, before what waited at its gate goes on. }
+  TBlockDeviceReturnRoutine = procedure(Device: PBlockDevice);
+
+{ For what is attached to a disk's storage device (the disk statistics
+  filter): told when the disk comes back with a new one. At start; a
+  few at most. }
+procedure RegisterBlockDeviceReturnRoutine(Routine: TBlockDeviceReturnRoutine);
+
 { Creates and registers a partition of Disk. }
 function CreatePartitionDevice(Disk: PBlockDevice; PartitionNumber: LongWord;
   FirstBlock, BlockCount: QWord; PartitionGuid: PByte = nil): PBlockDevice;
@@ -167,6 +181,10 @@ function CreatePartitionDevice(Disk: PBlockDevice; PartitionNumber: LongWord;
   rebind), the next parked disk's name, which CreateBlockDevice then
   gives back. }
 procedure GenerateDiskName(Name: PChar);
+{ The same for a removable medium: a parked disk is given back only if
+  its medium was this one (another card in the slot is a new disk; the
+  parked one fails when the driver's start settles). }
+procedure GenerateDiskNameForMedium(Name: PChar; Identity: QWord);
 
 function ReadBlocks(Device: PBlockDevice; FirstBlock: QWord; BlockCount: LongWord;
   Buffer: Pointer): Boolean;
@@ -275,7 +293,10 @@ end;
 
 { The parked disk of the current owner's named Name (any, for nil)
   that no driver claimed yet; nil if none. }
-function ParkedDiskOfCurrentOwner(Name: PChar): PBlockDevice;
+const
+  AnyMedium = High(QWord);
+
+function ParkedDiskOfCurrentOwner(Name: PChar; Identity: QWord = AnyMedium): PBlockDevice;
 var
   Index: Integer;
   Owner: TLedgerOwner;
@@ -287,7 +308,8 @@ begin
   AcquireMutex(DeviceListLock);
   for Index := 0 to DeviceCount - 1 do
     if Devices[Index]^.Parked and not Devices[Index]^.Claimed and (Devices[Index]^.OwnerNode = Owner) and
-       ((Name = nil) or TextIsEqual(@Devices[Index]^.Name[0], Name)) then
+       ((Name = nil) or TextIsEqual(@Devices[Index]^.Name[0], Name)) and
+       ((Identity = AnyMedium) or (Devices[Index]^.MediumIdentity = Identity)) then
     begin
       Result := Devices[Index];
       Break;
@@ -319,18 +341,34 @@ begin
     CopyText(@Result^.Name[0], Name, BlockDeviceNameLength);
 end;
 
+var
+  ReturnRoutines: array[0..3] of TBlockDeviceReturnRoutine;
+  ReturnRoutineCount: Integer;
+
+procedure RegisterBlockDeviceReturnRoutine(Routine: TBlockDeviceReturnRoutine);
+begin
+  if ReturnRoutineCount > High(ReturnRoutines) then
+    Exit;
+  ReturnRoutines[ReturnRoutineCount] := Routine;
+  Inc(ReturnRoutineCount);
+end;
+
 procedure RegisterBlockDevice(Device: PBlockDevice);
 var
   Listed: Boolean;
+  Index: Integer;
 begin
   if Device^.Parked then
   begin
-    { Back with a driver: what waited at its gate goes on. }
+    { Back with a driver: what is attached to the disk moves to its new
+      storage device, then what waited at its gate goes on. }
     Device^.OwnerNode := CurrentLedgerOwner;
     Device^.Parked := False;
     Device^.Claimed := False;
     Device^.CameBack := True;
     LedgerHandOver(DeviceLedgerBlockDevice, PtrUInt(Device), Device^.OwnerNode);
+    for Index := 0 to ReturnRoutineCount - 1 do
+      ReturnRoutines[Index](Device);
     ReleaseDeviceQueue(Device^.Gate);
     DebugBeginMessage;
     DebugWriteTag('block');
@@ -366,12 +404,17 @@ begin
 end;
 
 procedure GenerateDiskName(Name: PChar);
+begin
+  GenerateDiskNameForMedium(Name, AnyMedium);
+end;
+
+procedure GenerateDiskNameForMedium(Name: PChar; Identity: QWord);
 var
   NumberText: TNumberText;
   Parked: PBlockDevice;
 begin
   { A driver starting again on its node: its parked disk's name. }
-  Parked := ParkedDiskOfCurrentOwner(nil);
+  Parked := ParkedDiskOfCurrentOwner(nil, Identity);
   if Parked <> nil then
   begin
     CopyText(Name, @Parked^.Name[0], BlockDeviceNameLength);

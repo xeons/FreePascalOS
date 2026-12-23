@@ -461,6 +461,9 @@ begin
   Matches[3] := EndOfMatches;
   RegisterBusDriver(Description, DeviceBusAcpi, 'designware-i2c', @Matches[0], DeviceServiceIoSystem,
     @StartDesignWareNode);
+  { docs/architecture/stop-and-start.md }
+  Description.StopRefusal := 'its driver cannot stop yet: its bus stays registered for the I2C HID devices on ' +
+    'it, which cannot stop either';
 end;
 
 end.

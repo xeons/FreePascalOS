@@ -153,14 +153,22 @@ end;
 function PerformListThermalZones(BufferAddress, Capacity: QWord): Int64;
 var
   Index: Integer;
+  Listed: Integer;
   Zone: TThermalZone;
   Record_: TAbiThermalZone;
   Error: LongInt;
 begin
   Index := 0;
+  Listed := 0;
   while GetThermalZone(Index, Zone) do
   begin
-    if QWord(Index) < Capacity then
+    { A zone whose driver stopped is not there. }
+    if Zone.Detached then
+    begin
+      Inc(Index);
+      Continue;
+    end;
+    if QWord(Listed) < Capacity then
     begin
       ZeroMemory(@Record_, SizeOf(Record_));
       CopyText(@Record_.Name[0], @Zone.Name[0], AbiThermalZoneNameCapacity);
@@ -170,13 +178,14 @@ begin
       Record_.CriticalMilliCelsius := Zone.CriticalMilliCelsius;
       Record_.LimitPercent := Zone.LimitPercent;
       Record_.PollMilliseconds := Zone.PollMilliseconds;
-      Error := CopyToUser(BufferAddress + QWord(Index) * SizeOf(Record_), @Record_, SizeOf(Record_));
+      Error := CopyToUser(BufferAddress + QWord(Listed) * SizeOf(Record_), @Record_, SizeOf(Record_));
       if Error <> 0 then
         Exit(-Int64(Error));
     end;
+    Inc(Listed);
     Inc(Index);
   end;
-  Result := Index;
+  Result := Listed;
 end;
 
 function Known(Value: LongWord): LongWord;

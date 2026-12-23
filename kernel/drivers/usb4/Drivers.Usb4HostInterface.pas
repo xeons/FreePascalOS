@@ -778,6 +778,9 @@ begin
     (LongWord(PciSubclassUsbCode) shl 8) or PciInterfaceUsb4, $FFFFFF, nil);
   Usb4Matches[1] := EndOfMatches;
   RegisterPciDriver(Usb4Description, 'usb4-nhi', @Usb4Matches[0], DeviceServiceIoSystem, @RecordHostInterface);
+  { docs/architecture/stop-and-start.md }
+  Usb4Description.StopRefusal := 'its driver cannot stop yet: the connection manager''s tunnels (PCIe, USB 3, ' +
+    'DisplayPort) and the devices behind them would go with it, and its rings are not given back';
 end;
 
 function Usb4HostInterfaceCount: Integer;

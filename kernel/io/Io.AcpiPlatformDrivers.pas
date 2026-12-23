@@ -54,6 +54,22 @@ const
   own name when nil), binding nodes of Bus. }
 procedure RegisterAcpiPlatformDriver(constref Driver: TPlatformDriver; Name: PChar; Bus: LongWord;
   Service: TDeviceService);
+
+type
+  { A platform driver's part in a stop (docs/architecture/stop-and-start.md):
+    Stop quiesces the node's device (False: it could not), Remove frees
+    what the driver took for it. }
+  TPlatformStopRoutine = function(Device: PPlatformDevice; Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+  TPlatformRemoveRoutine = procedure(Device: PPlatformDevice; Node: PDeviceNode);
+  { Why this device cannot stop though the driver's others can, or nil. }
+  TPlatformNodeRefusal = function(Device: PPlatformDevice): PChar;
+
+{ After RegisterAcpiPlatformDriver: Driver can stop (Stop and Remove;
+  NodeRefusal, optional, for a device that cannot), or says why not
+  (Refusal, Stop nil). The device is free again for a driver once
+  removed. }
+procedure SetAcpiPlatformDriverStop(constref Driver: TPlatformDriver; Stop: TPlatformStopRoutine;
+  Remove: TPlatformRemoveRoutine; NodeRefusal: TPlatformNodeRefusal; Refusal: PChar);
 { A match table from a nil-ended list of ids (see above); returns how
   many entries, the end not counted. }
 function BuildAcpiMatches(Bus: LongWord; Ids: PPChar; Matches: PDeviceMatch; Capacity: Integer): Integer;
@@ -72,6 +88,9 @@ type
     Description: TDriverDescription;
     Matches: array[0..MaximumAcpiPlatformIds] of TDeviceMatch;
     Platform: ^TPlatformDriver;
+    Stop: TPlatformStopRoutine;
+    Remove: TPlatformRemoveRoutine;
+    NodeRefusal: TPlatformNodeRefusal;
   end;
   PAcpiPlatformSlot = ^TAcpiPlatformSlot;
 
@@ -142,6 +161,61 @@ begin
   end;
   Device^.DriverName := Node^.Driver^.Name;
   Result := DeviceStartOk;
+end;
+
+function StopPlatformNode(Node: PDeviceNode; Reason: TDeviceStopReason): Boolean;
+var
+  Slot: PAcpiPlatformSlot;
+begin
+  Slot := PAcpiPlatformSlot(Node^.Driver^.BusRoutine);
+  Result := Slot^.Stop(PlatformDeviceOfNode(Node), Node, Reason);
+end;
+
+procedure RemovePlatformNode(Node: PDeviceNode);
+var
+  Slot: PAcpiPlatformSlot;
+  Device: PPlatformDevice;
+begin
+  Slot := PAcpiPlatformSlot(Node^.Driver^.BusRoutine);
+  Device := PlatformDeviceOfNode(Node);
+  if Assigned(Slot^.Remove) then
+    Slot^.Remove(Device, Node);
+  if Device <> nil then
+    Device^.DriverName := nil;
+end;
+
+function RefusePlatformNode(Node: PDeviceNode): PChar;
+var
+  Slot: PAcpiPlatformSlot;
+  Device: PPlatformDevice;
+begin
+  Result := nil;
+  Slot := PAcpiPlatformSlot(Node^.Driver^.BusRoutine);
+  Device := PlatformDeviceOfNode(Node);
+  if Assigned(Slot^.NodeRefusal) and (Device <> nil) then
+    Result := Slot^.NodeRefusal(Device);
+end;
+
+procedure SetAcpiPlatformDriverStop(constref Driver: TPlatformDriver; Stop: TPlatformStopRoutine;
+  Remove: TPlatformRemoveRoutine; NodeRefusal: TPlatformNodeRefusal; Refusal: PChar);
+var
+  Index: Integer;
+begin
+  for Index := 0 to SlotCount - 1 do
+    if Slots[Index].Platform = @Driver then
+    begin
+      Slots[Index].Stop := Stop;
+      Slots[Index].Remove := Remove;
+      Slots[Index].NodeRefusal := NodeRefusal;
+      Slots[Index].Description.StopRefusal := Refusal;
+      if Assigned(NodeRefusal) then
+        Slots[Index].Description.NodeStopRefusal := @RefusePlatformNode;
+      if Assigned(Stop) then
+      begin
+        Slots[Index].Description.StopDevice := @StopPlatformNode;
+        Slots[Index].Description.RemoveDevice := @RemovePlatformNode;
+      end;
+    end;
 end;
 
 procedure RegisterAcpiPlatformDriver(constref Driver: TPlatformDriver; Name: PChar; Bus: LongWord;

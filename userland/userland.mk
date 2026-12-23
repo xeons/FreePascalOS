@@ -1215,13 +1215,14 @@ $(DEVICES_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(J
 $(DEVICES_PROGRAMS): $(DEVICES_LIBRARY)
 # The Device Manager shows them.
 DEVICE_MANAGER_PROGRAMS := $(addprefix $(APP_PROGRAM_OUTPUT)/,devicemanager)
-$(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson -lcontrols -lwindowing -lconfiguration -lfont \
-	-limage -lcompression -ldrawing
+# Its actions are made as an administrator through libsystempanels.
+$(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_LIBRARIES := -ldevices -ljson -lsystempanels -lcontrols -lwindowing \
+	-lconfiguration -lfont -limage -lcompression -ldrawing
 $(DEVICE_MANAGER_PROGRAMS): EXTRA_PROGRAM_UNITS := -Fu$(DEVICES_LIBRARY_OBJECTS) -Fu$(JSON_LIBRARY_OBJECTS) \
 	-Fu$(DRAWING_LIBRARY_OBJECTS) -Fu$(FONT_LIBRARY_OBJECTS) -Fu$(CONFIGURATION_LIBRARY_OBJECTS) \
 	-Fu$(WINDOWING_LIBRARY_OBJECTS) -Fu$(CONTROLS_LIBRARY_OBJECTS) -Fu$(COMPRESSION_LIBRARY_OBJECTS) \
-	-Fu$(IMAGE_LIBRARY_OBJECTS)
-$(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY)
+	-Fu$(IMAGE_LIBRARY_OBJECTS) -Fu$(SYSTEM_PANELS_LIBRARY_OBJECTS)
+$(DEVICE_MANAGER_PROGRAMS): $(CONTROLS_LIBRARY) $(DEVICES_LIBRARY) $(SYSTEM_PANELS_LIBRARY)
 # The driver host runs a user-mode driver with libdriver, the driver
 # service reads the packages' manifests with it (Driver.Manifest); the
 # drivers command and drivertest only need the Abi.

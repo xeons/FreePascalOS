@@ -39,6 +39,9 @@ interface
 
 { Looks for the device (once; later calls return what was found). }
 function FindLowPowerStandbyDevice: Boolean;
+{ The acpi-lps0 driver's list changed (docs/architecture/stop-and-start.md):
+  the next suspend to idle looks for the device again. }
+procedure ForgetLowPowerStandbyDevice;
 { The _DSM calls going in (Entering) or coming out. }
 procedure RunStandbyCalls(Entering: Boolean);
 { Whether the vendor functions are AMD's (the root complex is AMD's). }
@@ -124,6 +127,14 @@ begin
     DebugWriteLine('');
   end;
   DebugEndMessage;
+end;
+
+procedure ForgetLowPowerStandbyDevice;
+begin
+  Searched := False;
+  Device := nil;
+  MicrosoftMask := 0;
+  VendorMask := 0;
 end;
 
 function FindLowPowerStandbyDevice: Boolean;

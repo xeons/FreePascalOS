@@ -53,6 +53,14 @@
   suspend to idle will have.
 
   GetPlatformState gathers all of it for CallGetPlatformState.
+
+  The ac and button drivers can stop and start again
+  (docs/architecture/stop-and-start.md): told so, the thread takes the
+  lid and adapters they have now (a stopped lid is no lid: its state
+  unknown, no events; one started again is read as at start), the
+  fixed buttons are enabled as the button driver has them
+  (Io.AcpiEvents), suspend to idle finds its LPS0 device again, and the
+  AMD PMC is let go of (its mappings) and found again.
 }
 unit Power.Platform;
 
@@ -76,6 +84,7 @@ uses
   Runtime.Memory,
   Runtime.Text,
   Io.PlatformDevices,
+  Io.DeviceNodes,
   Io.AcpiCoreDrivers,
   Kernel.SpinLock,
   Kernel.PriorityLevel,
@@ -129,6 +138,9 @@ var
   AdapterChanged: Boolean;
   WorkArrived: TEvent;
   InputSource: Word;
+  { The ac or button driver's list changed (noted by their hook). }
+  BoundDevicesChanged: Boolean;
+  ThreadStarted: Boolean;
 
 { --- Log ------------------------------------------------------------------------- }
 
@@ -544,6 +556,93 @@ begin
   Result := 0;
 end;
 
+{ After the ac or button driver's list changed. }
+procedure FollowBoundDevices;
+var
+  PreviousLevel: TPriorityLevel;
+  HadLid: Boolean;
+begin
+  BoundDevicesChanged := False;
+  HadLid := Devices.Lid <> nil;
+  LockAmlInterpreter;
+  TakeBoundDevices;
+  UnlockAmlInterpreter;
+  if Devices.Lid = nil then
+  begin
+    PreviousLevel := AcquireSpinLock(StateLock);
+    LidState := PlatformStateUnknown;
+    ReleaseSpinLock(StateLock, PreviousLevel);
+    if HadLid then
+      Say('lid', 'its driver stopped: no lid switch');
+  end
+  else
+  begin
+    if not HadLid then
+      SayNode('lid', 'lid switch again: ', Devices.Lid);
+    ReadLid;
+  end;
+  if Devices.AdapterCount = 0 then
+  begin
+    PreviousLevel := AcquireSpinLock(StateLock);
+    if AdapterState <> PlatformStateUnknown then
+      Say('ac', 'its driver stopped: no AC adapter');
+    AdapterState := PlatformStateUnknown;
+    ReleaseSpinLock(StateLock, PreviousLevel);
+  end
+  else
+  begin
+    if AdapterState = PlatformStateUnknown then
+      SayNode('ac', 'AC adapter again: ', Devices.Adapters[0]);
+    ReadAdapters;
+  end;
+end;
+
+{ The ac and button drivers' hook (Io.AcpiCoreDrivers). }
+procedure NoteBoundDevicesChanged;
+begin
+  BoundDevicesChanged := True;
+  if ThreadStarted then
+    SignalEvent(WorkArrived);
+end;
+
+procedure ButtonsChanged;
+begin
+  FollowFixedButtons;
+  NoteBoundDevicesChanged;
+end;
+
+function StopPmc(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+begin
+  StopAmdPmc;
+  Result := True;
+end;
+
+function PmcStarted(Device: PPlatformDevice; Node: PDeviceNode): Boolean;
+begin
+  { At boot this thread looks for it (StartAmdPmc in RunPlatform). }
+  if Node^.StopCount > 0 then
+    StartAmdPmc;
+  Result := True;
+end;
+
+procedure SetDriverHooks;
+var
+  Hooks: TAcpiCoreHooks;
+begin
+  Hooks.Stop := nil;
+  Hooks.Started := nil;
+  Hooks.Changed := @NoteBoundDevicesChanged;
+  SetAcpiCoreDriverHooks(AcpiDriverAc, Hooks);
+  Hooks.Changed := @ButtonsChanged;
+  SetAcpiCoreDriverHooks(AcpiDriverButton, Hooks);
+  Hooks.Changed := @ForgetLowPowerStandbyDevice;
+  SetAcpiCoreDriverHooks(AcpiDriverLps0, Hooks);
+  Hooks.Stop := @StopPmc;
+  Hooks.Started := @PmcStarted;
+  Hooks.Changed := nil;
+  SetAcpiCoreDriverHooks(AcpiDriverAmdPmc, Hooks);
+end;
+
 procedure RunPlatform(Context: Pointer);
 const
   AmbientMilliseconds = 1000;
@@ -575,6 +674,8 @@ begin
     LidChanged := False;
     CheckAdapters := AdapterChanged;
     AdapterChanged := False;
+    if BoundDevicesChanged then
+      FollowBoundDevices;
     if CheckLid then
       ReadLid;
     if CheckAdapters then
@@ -597,7 +698,9 @@ procedure StartPlatform;
 begin
   InitializeEvent(WorkArrived, EventKindSynchronization, False);
   InputSource := NewInputSource;
-  CreateSystemThread(@RunPlatform, nil, PlatformPriority, 'Platform', False, PlatformStackSize);
+  SetDriverHooks;
+  ThreadStarted := CreateSystemThread(@RunPlatform, nil, PlatformPriority, 'Platform', False,
+    PlatformStackSize) <> nil;
 end;
 
 { --- The system calls' side ----------------------------------------------------------------------------- }

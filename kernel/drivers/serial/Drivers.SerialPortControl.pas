@@ -242,6 +242,12 @@ begin
     Exit;
   if (Open = nil) or not Open^.IsForData then
     Exit(ErrorAccessDenied);
+  { Its driver stopped (docs/architecture/stop-and-start.md): the UART
+    cannot be changed until it starts again. }
+  if Port^.IsStopped and (Request.ControlCode <> ControlSetNonBlocking) and
+     (Request.ControlCode <> ControlSerialGetQueueCounts) and (Request.ControlCode <> ControlSerialSetTimeouts) and
+     (Request.ControlCode <> ControlSerialGetTimeouts) and (Request.ControlCode <> ControlSerialTakeErrors) then
+    Exit(ErrorBusy);
   case Request.ControlCode of
     ControlSetNonBlocking:
       Open^.NonBlocking := Request.ControlArgument <> 0;

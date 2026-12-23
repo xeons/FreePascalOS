@@ -29,6 +29,10 @@
   It is the first filter driver, and shows the pattern: a dispatch
   routine that forwards with a completion routine, which also runs for
   requests the disk driver completes later from its interrupt.
+
+  A disk whose driver restarted comes back with a new storage device
+  (docs/architecture/stop-and-start.md): its filter is moved onto it
+  (Io.BlockDevice's return routine), so its counts go on.
 }
 unit Drivers.DiskStatistics;
 
@@ -55,6 +59,7 @@ type
   PDiskStatistics = ^TDiskStatistics;
   TDiskStatistics = record
     Disk: PBlockDevice;
+    Filter: PDeviceObject;
     Lower: PDeviceObject;
     Reads: Int64;
     Writes: Int64;
@@ -123,6 +128,28 @@ begin
   Result := ForwardRequest(Statistics^.Lower, Request, @CountCompletedRequest, Statistics);
 end;
 
+{ Io.BlockDevice: Disk came back with a new storage device (its gate
+  still held, so no request is between the two). }
+procedure MoveFilterToNewDevice(Disk: PBlockDevice);
+var
+  Index: Integer;
+  Statistics: PDiskStatistics;
+begin
+  for Index := 0 to FilterCount - 1 do
+  begin
+    Statistics := Filters[Index];
+    if (Statistics^.Disk <> Disk) or (Disk^.StorageDevice = nil) or (Statistics^.Lower = Disk^.StorageDevice) then
+      Continue;
+    DetachDevice(Statistics^.Filter);
+    Statistics^.Lower := AttachDevice(Statistics^.Filter, Disk^.StorageDevice);
+    DebugBeginMessage;
+    DebugWriteTag('diskstats');
+    DebugWrite(@Disk^.Name[0]);
+    DebugWriteLine(': its filter moved to the new driver''s device');
+    DebugEndMessage;
+  end;
+end;
+
 procedure AttachDiskStatistics;
 var
   Dispatch: TDispatchTable;
@@ -138,6 +165,7 @@ begin
   Dispatch[IoFunctionFlush] := @TransferThroughFilter;
   Dispatch[IoFunctionDiscard] := @TransferThroughFilter;
   Driver := CreateDriver('diskstats', Dispatch);
+  RegisterBlockDeviceReturnRoutine(@MoveFilterToNewDevice);
   for Index := 0 to BlockDeviceCount - 1 do
   begin
     Disk := BlockDeviceAt(Index);
@@ -148,6 +176,7 @@ begin
       Continue;
     Statistics := PDiskStatistics(Filter^.Extension);
     Statistics^.Disk := Disk;
+    Statistics^.Filter := Filter;
     Statistics^.Lower := AttachDevice(Filter, Disk^.StorageDevice);
     Filters[FilterCount] := Statistics;
     Inc(FilterCount);

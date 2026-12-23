@@ -51,6 +51,18 @@ interface
   controller). }
 function InitializePs2Mouse: Boolean;
 
+{ The i8042 driver's mouse node (Drivers.Ps2Nodes;
+  docs/architecture/stop-and-start.md). }
+function Ps2MouseIsPresent: Boolean;
+{ The second port off and its interrupt disconnected, the buttons held
+  released; its input source stays. Passive level. }
+procedure StopPs2Mouse;
+{ The mouse set up again (reset, wheel, reporting), its interrupt
+  connected. }
+function RestartPs2Mouse: Boolean;
+{ The input class hold's routine: the buttons held released. }
+procedure ReleasePs2Buttons(Context: Pointer);
+
 implementation
 
 uses
@@ -61,6 +73,7 @@ uses
   Io.InterruptRouting,
   Io.InputEvents,
   Io.PowerManagement,
+  Kernel.Arch.Cpu,
   Debug.Output,
   Drivers.Ps2Controller;
 
@@ -95,6 +108,9 @@ var
   ButtonsHeld: Byte;
   HasWheel: Boolean;
   IsExplorer: Boolean;
+  MousePresent: Boolean;
+  { Its driver stopped: a resume leaves the port off. }
+  MouseStopped: Boolean;
 
 { --- Packets -------------------------------------------------------------- }
 
@@ -280,7 +296,8 @@ end;
   before, turned the port off again). }
 procedure ResumeMouse(Context: Pointer);
 begin
-  SetUpMouse;
+  if not MouseStopped then
+    SetUpMouse;
 end;
 
 function InitializePs2Mouse: Boolean;
@@ -290,8 +307,9 @@ begin
     Exit;
   Source := NewInputSource;
   SetPs2MouseRoutine(@HandleMouseByte);
-  if not ConnectIsaInterrupt(MouseIrq, @HandleMouseInterrupt, nil) then
+  if not ConnectIsaLineInterrupt(MouseIrq, @HandleMouseInterrupt, nil) then
     Exit;
+  MousePresent := True;
   RegisterPowerHandler('PS/2 mouse', PowerStageDevices, nil, @ResumeMouse, nil);
   DebugBeginMessage;
   DebugWriteTag('input');
@@ -301,6 +319,89 @@ begin
     DebugWriteLine('PS/2 mouse on IRQ 12');
   DebugEndMessage;
   Result := True;
+end;
+
+{ --- Stop and start (docs/architecture/stop-and-start.md) ------------------ }
+
+function Ps2MouseIsPresent: Boolean;
+begin
+  Result := MousePresent;
+end;
+
+{ In turn with the interrupts: a release event for each button held. }
+procedure ReleaseButtonsInTurn;
+begin
+  ReportButton(PacketLeft, ButtonLeft, 0);
+  ReportButton(PacketRight, ButtonRight, 0);
+  ReportButton(PacketMiddle, ButtonMiddle, 0);
+  ReportButton(PacketFourth, ButtonFourth, 0);
+  ReportButton(PacketFifth, ButtonFifth, 0);
+  ButtonsHeld := 0;
+  PacketFill := 0;
+end;
+
+procedure ReleasePs2Buttons(Context: Pointer);
+begin
+  if MousePresent then
+    Ps2RunInTurnWithInterrupts(@ReleaseButtonsInTurn);
+end;
+
+procedure DetachMouseInTurn;
+begin
+  SetPs2MouseRoutine(nil);
+  ReleaseButtonsInTurn;
+end;
+
+procedure AttachMouseInTurn;
+begin
+  PacketFill := 0;
+  SetPs2MouseRoutine(@HandleMouseByte);
+end;
+
+procedure TurnSecondPortOffByPolling;
+var
+  Configuration: Byte;
+begin
+  Ps2SendCommand(Ps2CommandDisableSecondPort);
+  Ps2FlushOutputBuffer;
+  if Ps2ReadConfiguration(Configuration) then
+    Ps2WriteConfiguration((Configuration and not Ps2ConfigurationSecondPortInterrupt) or
+      Ps2ConfigurationSecondPortClockOff);
+end;
+
+procedure StopPs2Mouse;
+begin
+  if not MousePresent or MouseStopped then
+    Exit;
+  MouseStopped := True;
+  Ps2BeginPolling;
+  TurnSecondPortOffByPolling;
+  Ps2EndPolling;
+  DisconnectIsaLineInterrupt(MouseIrq, @HandleMouseInterrupt, nil);
+  Ps2RunInTurnWithInterrupts(@DetachMouseInTurn);
+end;
+
+function RestartPs2Mouse: Boolean;
+var
+  WereEnabled: Boolean;
+begin
+  Result := not MouseStopped;
+  if not MousePresent or Result then
+    Exit;
+  { The routine first: while the mouse is set up (polling) it gets
+    nothing; a packet that comes before the interrupt is connected is
+    taken below. }
+  Ps2RunInTurnWithInterrupts(@AttachMouseInTurn);
+  Result := SetUpMouse and ConnectIsaLineInterrupt(MouseIrq, @HandleMouseInterrupt, nil);
+  if not Result then
+  begin
+    Ps2RunInTurnWithInterrupts(@DetachMouseInTurn);
+    Exit;
+  end;
+  MouseStopped := False;
+  WereEnabled := SaveAndDisableInterrupts;
+  Ps2ServiceController;
+  RestoreInterrupts(WereEnabled);
 end;
 
 end.

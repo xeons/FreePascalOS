@@ -74,6 +74,11 @@ procedure RunAcpiEvents(Context: Pointer);
 procedure EnterIdleWakeEnables;
 { Back to the enables of a running machine. }
 procedure LeaveIdleWakeEnables;
+{ The button driver's list changed (docs/architecture/stop-and-start.md):
+  the fixed power and sleep buttons enabled as it has them now (a
+  stopped one's event is off, as Linux removes its fixed event
+  handler). }
+procedure FollowFixedButtons;
 
 implementation
 
@@ -462,11 +467,37 @@ begin
   WriteEnables;
 end;
 
+var
+  EventsInitialized: Boolean;
+
+{ The fixed buttons' enables the button driver's list asks for. }
+function BoundFixedEnables: Word;
+var
+  PowerBound: Boolean;
+  SleepBound: Boolean;
+begin
+  { The fixed buttons the button driver has (their nodes, LNXPWRBN and
+    LNXSLPBN, are the FADT's: Io.AcpiBus). }
+  FixedButtonsBound(PowerBound, SleepBound);
+  Result := 0;
+  if AcpiHardware.FixedPowerButton and PowerBound then
+    Result := Result or Pm1PowerButton;
+  if AcpiHardware.FixedSleepButton and SleepBound then
+    Result := Result or Pm1SleepButton;
+end;
+
+procedure FollowFixedButtons;
+begin
+  if not EventsInitialized then
+    Exit;
+  EnabledFixed := BoundFixedEnables;
+  if not IdleWakeMode then
+    WritePm1Enable(EnabledFixed);
+end;
+
 function InitializeAcpiEvents(Handler: TPowerEventHandler): Boolean;
 var
   Enabled: Word;
-  PowerBound: Boolean;
-  SleepBound: Boolean;
   Gpes: Integer;
 begin
   Result := False;
@@ -484,16 +515,10 @@ begin
   UnlockAmlInterpreter;
   if not ConnectSci then
     Exit;
-  { The fixed buttons the button driver has (their nodes, LNXPWRBN and
-    LNXSLPBN, are the FADT's: Io.AcpiBus). }
-  FixedButtonsBound(PowerBound, SleepBound);
-  Enabled := 0;
-  if AcpiHardware.FixedPowerButton and PowerBound then
-    Enabled := Enabled or Pm1PowerButton;
-  if AcpiHardware.FixedSleepButton and SleepBound then
-    Enabled := Enabled or Pm1SleepButton;
+  Enabled := BoundFixedEnables;
   WritePm1Enable(Enabled);
   EnabledFixed := Enabled;
+  EventsInitialized := True;
   RegisterPowerHandler('ACPI', PowerStageFirmware, nil, @ResumeAcpi, nil);
   ReportEvents(Gpes);
   Result := True;

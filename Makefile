@@ -1151,8 +1151,12 @@ device-nodes-qemu-test: esp $(SYSTEM_DISK)
 # each converted driver restarted, rebound, unbound and bound while its
 # device is in use (cards ping, disks read, sound plays, USB behind
 # xHCI), nothing left in the ledger after each removal, the system
-# volume's disk refused without --force, cycling under load. DRIVERS=
-# picks parts (net,disk,audio,usb,refuse,cycle).
+# volume's disk refused without --force, cycling under load, the PS/2
+# keyboard typing across its port's restart, the ACPI drivers (power.aml:
+# batteries, AC, thermal, lid, buttons, processors) and the refusals, a
+# second COM port and an SD card. DRIVERS= picks parts
+# (net,disk,audio,usb,refuse,cycle,input,acpi,serial,sdhci);
+# TEST_KERNEL_OPTIONS=driver.check=all for checking mode.
 .PHONY: driver-rebind-qemu-test
 driver-rebind-qemu-test: esp $(SYSTEM_DISK)
 	scripts/test-driver-rebind.py $(ESP_DIRECTORY) $(SYSTEM_DISK)
