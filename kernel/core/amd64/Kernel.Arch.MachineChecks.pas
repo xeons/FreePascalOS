@@ -54,6 +54,7 @@ implementation
 
 uses
   Runtime.Memory,
+  Runtime.Atomic,
   Abi.SystemCalls,
   Kernel.Arch.TrapFrame,
   Kernel.Arch.Cpu,
@@ -82,7 +83,9 @@ const
 var
   WakeCall: TDeferredCall;
   PollMilliseconds: QWord = LongestPollMilliseconds;
-  PollFound: LongWord;
+  { How many processors found errors in the poll. }
+  PollFound: Int64;
+  PollDue: QWord;
 
 procedure WakeService(Context: Pointer);
 begin
@@ -201,11 +204,16 @@ begin
   WereEnabled := SaveAndDisableInterrupts;
   Found := ReadBanks(BankReadPoll);
   RestoreInterrupts(WereEnabled);
-  Inc(PollFound, Found);
+  if Found > 0 then
+    AtomicIncrement(PollFound);
 end;
 
 function PollBanks(Now: QWord): QWord;
 begin
+  { The thread runs every poller when woken: the poll keeps its own
+    time, so a wake neither polls early nor stretches the interval. }
+  if (PollDue <> 0) and (Now < PollDue) then
+    Exit(PollDue);
   PollFound := 0;
   RunOnEveryProcessor(@PollThisProcessor, nil);
   if PollFound > 0 then
@@ -224,6 +232,7 @@ begin
     Result := Now + StormPollMilliseconds * NanosecondsPerMillisecond
   else
     Result := Now + PollMilliseconds * NanosecondsPerMillisecond;
+  PollDue := Result;
 end;
 
 procedure ContributeSummary(var Summary: TAbiHardwareErrorSummary);

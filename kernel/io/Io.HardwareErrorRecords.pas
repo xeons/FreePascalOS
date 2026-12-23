@@ -59,6 +59,16 @@ function NewestHardwareErrorSequence: QWord;
 
 procedure RegisterSummaryContributor(Contributor: TSummaryContributor);
 
+type
+  { Keeps a fatal record where the next boot finds it (the firmware's
+    error record store, Io.ErrorRecordStore). Runs on the panic path,
+    also from the machine check handler: no lock, no heap. }
+  TFatalRecordKeeper = function(constref Entry: TAbiHardwareErrorRecord): Boolean;
+
+procedure SetFatalRecordKeeper(Keeper: TFatalRecordKeeper);
+{ False if there is no keeper or it failed. }
+function KeepFatalRecord(constref Entry: TAbiHardwareErrorRecord): Boolean;
+
 implementation
 
 uses
@@ -69,6 +79,7 @@ uses
   Debug.Output,
   Io.DeviceNodes,
   Io.DeviceEvents,
+  Io.Pci,
   Io.HardwareErrorPending,
   Io.HardwareErrorRates,
   Io.HardwareErrorText;
@@ -188,6 +199,33 @@ begin
   DebugEndMessage;
 end;
 
+var
+  FatalRecordKeeper: TFatalRecordKeeper = nil;
+
+procedure SetFatalRecordKeeper(Keeper: TFatalRecordKeeper);
+begin
+  FatalRecordKeeper := Keeper;
+end;
+
+function KeepFatalRecord(constref Entry: TAbiHardwareErrorRecord): Boolean;
+begin
+  Result := Assigned(FatalRecordKeeper) and FatalRecordKeeper(Entry);
+end;
+
+function NodeOfPciFunction(Segment: Word; Bus, Device, FunctionNumber: Byte): QWord;
+var
+  PciFunction: PPciDevice;
+  Node: PDeviceNode;
+begin
+  Result := 0;
+  PciFunction := FindPciFunction(Segment, Bus, Device, FunctionNumber);
+  if PciFunction = nil then
+    Exit;
+  Node := FindDeviceNodeOfBusDevice(DeviceBusPci, PciFunction);
+  if Node <> nil then
+    Result := Node^.Id;
+end;
+
 function SubmitHardwareErrorRecord(var Entry: TAbiHardwareErrorRecord): QWord;
 var
   Previous: TPriorityLevel;
@@ -206,6 +244,10 @@ begin
     Entry.Source := HardwareErrorSourceNone;
   if Entry.Severity >= HardwareErrorSeverityCount then
     Entry.Severity := HardwareErrorSeverityFatal;
+
+  { A PCI function's error counts toward its device. }
+  if (Entry.NodeId = 0) and ((Entry.Flags and HardwareErrorFlagPciValid) <> 0) then
+    Entry.NodeId := NodeOfPciFunction(Entry.PciSegment, Entry.PciBus, Entry.PciDevice, Entry.PciFunction);
 
   Previous := AcquireSpinLock(Lock);
   Entry.Sequence := NextSequence;

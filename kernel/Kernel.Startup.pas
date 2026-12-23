@@ -173,6 +173,9 @@ uses
   Io.Pipes,
   Io.HardwareErrorRecords,
   Io.HardwareErrorService,
+  Io.GenericErrorSources,
+  Io.ErrorRecordStore,
+  Io.ErrorInjection,
   Debug.Output,
   Debug.FramebufferConsole,
   SystemVersion,
@@ -424,6 +427,13 @@ begin
   {$ifdef CPUX86_64}
   StartMachineCheckService;
   {$endif}
+  { The firmware's error interfaces (APEI): its error sources, the
+    previous boot's errors (the boot error region and the kernel's own
+    records in the error record store), error injection (einj=on). }
+  StartGenericErrorSources;
+  ReadBootErrorRegion;
+  StartErrorRecordStore;
+  StartErrorInjection;
   InitializePlatformTables(PBootInformation(Context)^);
   { The platform's timer (the HPET's comparator), now that its interrupt
     can be routed: the broadcast timer of deep idle states, before the

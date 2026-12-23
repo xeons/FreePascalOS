@@ -36,7 +36,7 @@
      at most a second (Linux's monarch_timeout). AMD's are local.
   3. If the worst is a panic: the leader decodes every processor's
      errors, writes them, has the record kept (ERST, if the firmware
-     has it: SetMachineCheckRecordKeeper) and panics; the others stop.
+     has it: KeepFatalRecord) and panics; the others stop.
   4. Otherwise the banks are cleared, MCG_STATUS too, and: an error in
      a program that must not go on ends its thread (the caller passes it
      to the program's exception handling, which ends the process); a
@@ -57,15 +57,8 @@ uses
 
 type
   TMachineCheckOutcome = (MachineCheckResume, MachineCheckEndProgram);
-  { Keeps a fatal record where the next boot finds it (ERST). Called on
-    the panic path: no lock, no heap. }
-  TMachineCheckRecordKeeper = procedure(constref Entry: TAbiHardwareErrorRecord);
 
 function HandleMachineCheck(Frame: PTrapFrame): TMachineCheckOutcome;
-procedure SetMachineCheckRecordKeeper(Keeper: TMachineCheckRecordKeeper);
-
-const
-  PanicHardwareError = $0D;
 
 implementation
 
@@ -81,6 +74,7 @@ uses
   Kernel.Panic,
   Debug.Output,
   Io.HardwareErrorPending,
+  Io.HardwareErrorRecords,
   Io.HardwareErrorText;
 
 const
@@ -105,12 +99,6 @@ var
   Leader: PtrUInt = PtrUInt(-1);
   { One decoded record for the panic (only the leader writes it). }
   PanicRecord: TAbiHardwareErrorRecord;
-  RecordKeeper: TMachineCheckRecordKeeper = nil;
-
-procedure SetMachineCheckRecordKeeper(Keeper: TMachineCheckRecordKeeper);
-begin
-  RecordKeeper := Keeper;
-end;
 
 procedure RaiseWorst(Severity: TMachineCheckSeverity);
 var
@@ -263,10 +251,10 @@ begin
       DebugWrite(@PanicRecord.Details[0]);
       DebugWriteLine('');
       { The worst one is kept for the next boot. }
-      if First and (PanicRecord.Severity = HardwareErrorSeverityFatal) and Assigned(RecordKeeper) then
+      if First and (PanicRecord.Severity = HardwareErrorSeverityFatal) then
       begin
-        RecordKeeper(PanicRecord);
-        DebugWriteLine('  (kept in the firmware''s error record store for the next boot)');
+        if KeepFatalRecord(PanicRecord) then
+          DebugWriteLine('  (kept in the firmware''s error record store for the next boot)');
         First := False;
       end;
     end;

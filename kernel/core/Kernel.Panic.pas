@@ -62,6 +62,8 @@ const
   PanicInitializationFailed = $0B;
   { A range or overflow check of the checked build failed (Kernel.RuntimeChecks). }
   PanicRuntimeCheckFailed = $0C;
+  { A fatal hardware error (machine check, firmware error source). }
+  PanicHardwareError = $0D;
 
 procedure KernelPanic(Reason: PChar); noreturn;
 
