@@ -152,7 +152,7 @@ def test_command(session):
     check('devices --json prints the tree', tree is not None and tree.get('format') == 1, detail)
     if tree is None:
         return None
-    pci = [device for device in tree['devices'] if device['bus'] == 'pci' and device['id'].count(':') == 3]
+    pci = [device for device in tree['devices'] if device['bus'] == 'pci' and '.' in device['id']]
     check('QEMU\'s PCI functions are there', len(pci) >= 6, repr([device['id'] for device in pci]))
     drivers = {device['driver'] for device in pci}
     for driver in ('xhci', 'virtio', 'bochs', 'hda', 'ahci'):
@@ -188,8 +188,9 @@ def test_command(session):
     if xhci:
         shown = session.output('devices show ' + xhci[0]['id'])
         check('devices show: the controller\'s driver', 'Driver:      xhci' in shown, shown[-600:])
-    found = session.output('devices find tablet')
-    check('devices find', 'tablet' in found.lower() or 'QEMU' in found, found[-400:])
+    found = session.output('devices find 0627:0001')
+    check('devices find: the tablet by its identifier', 'usb/' in found and '(no devices match)' not in found,
+          found[-400:])
     resources = session.output('devices resources')
     check('devices resources lists the interrupts', 'Interrupts (' in resources, resources[-600:])
     missing = session.output('devices show pci/9999:99:99.9; echo status $?')
@@ -212,9 +213,12 @@ def test_report(session):
     listing = session.output('ls /tmp/reports/*')
     check('with devices.txt and devices.json', 'devices.txt' in listing and 'devices.json' in listing, listing)
     check('and report.txt', 'report.txt' in listing, listing)
-    leaked = session.output('grep -c "52:54:00" /tmp/reports/*/devices.json /tmp/reports/*/devices.txt')
-    check('no hardware address in it', all(line.endswith(':0') for line in leaked.strip().split('\n') if line),
-          leaked)
+    names = session.output('ls /tmp/reports').split()
+    folder = '/tmp/reports/' + names[0] if len(names) == 1 else '/tmp/reports'
+    leaked = session.output('cat %s/devices.json %s/devices.txt | grep -c 52:54:00' % (folder, folder))
+    check('no hardware address in it', leaked.strip().endswith('0'), leaked)
+    kept = session.output('cat %s/devices.json | grep -c address-1' % folder)
+    check('a placeholder in its place', not kept.strip().endswith('0') and kept.strip()[-1:].isdigit(), kept)
 
 
 def changed_fraction(first, second):
