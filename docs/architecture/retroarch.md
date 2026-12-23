@@ -59,7 +59,11 @@ All in the port's patches (new files, GPL-3.0-or-later as RetroArch):
   characters and modifiers (the menus and cores' keyboard callbacks
   both see them), pointer motion, buttons and the wheel, resizes
   (`fpos_window_set_surface`), focus (keys let go when it is lost), and
-  closing.
+  closing. The menus and cores read the keys' state once a frame (the
+  input driver's poll): a key pressed and let go between two polls
+  stays down until one poll has shown it (`key_held`, `key_shown`), so
+  a tap shorter than a frame is not lost (QEMU's `sendkey` holds a key
+  10 ms: at 60 frames a second about half of them vanished before).
 - **`freepascalos`** context driver (`gfx/drivers_context/fpos_ctx.c`):
   EGL on the window (Mesa's FreePascalOS platform), OpenGL 3.2 core or
   compatibility contexts (`gl`, `glcore`, `gl1`), swap intervals.
