@@ -1,12 +1,12 @@
 # USB serial adapters in user mode: CDC ACM, FTDI (SIO to the FT232H and
-# the HP types), Silicon Labs CP210x, WCH CH340/CH341. Each port is
+# the HP types), Silicon Labs CP210x, WCH CH340/CH341, Prolific PL2303. Each port is
 # published to the serial port class through the relay and becomes
 # /dev/serialN, with the serial port ABI of the kernel's own ports
 # (docs/architecture/driver-framework-user-mode-u3.md).
 name = "usb-serial"
 version = "1.0.0"
 license = "GPL-3.0-or-later"
-reference = "linux-7.3 drivers/usb/serial/ftdi_sio.c (divisors translated), cp210x.c, ch341.c, drivers/usb/class/cdc-acm.c (read)"
+reference = "linux-7.3 drivers/usb/serial/ftdi_sio.c (divisors translated), cp210x.c, ch341.c, pl2303.c (read), drivers/usb/class/cdc-acm.c (read)"
 mode = ["user"]
 protocol = "1"
 host = "per-device"
@@ -37,6 +37,16 @@ id = ["usb:v10C4pEA60", "usb:v10C4pEA61", "usb:v10C4pEA63", "usb:v10C4pEA70", "u
 [[match]]
 bus = "usb"
 id = ["usb:v1A86p5523", "usb:v1A86p7522", "usb:v1A86p7523", "usb:v2184p0057", "usb:v4348p5523", "usb:v9986p7523"]
+
+# Prolific PL2303 (H, HX, TA, TB, HXD and the G chips GC, GB, GT, GL,
+# GE, GS): every vendor interface of Prolific's vendor id (the index has
+# room for one more match: adapters with their own ids, ATEN's UC-232A
+# and the like, are not matched), products that are not a PL2303
+# refused at the start; the type is read from the device descriptor.
+[[match]]
+bus = "usb"
+id = ["usb:v067B"]
+class = "FF/*/*"
 
 [grant]
 kind = "usb-interface"

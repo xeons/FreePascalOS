@@ -284,10 +284,11 @@ begin
     'manifest: usb-video matches video control interfaces');
   Check(Entry.Publishes[0] = DriverClassCamera, 'manifest: usb-video publishes a camera');
   Check(LoadPackage('usb-serial', Entry) and (Entry.Publishes[0] = DriverClassSerial) and
-    ((Entry.Flags and DriverIndexUserMode) <> 0) and (Entry.MatchCount = 1 + 1 + 7 + 6) and
+    ((Entry.Flags and DriverIndexUserMode) <> 0) and (Entry.MatchCount = 1 + 1 + 7 + 6 + 1) and
     (Entry.Matches[0].InterfaceClass = 2) and (Entry.Matches[0].InterfaceSubclass = 2) and
-    (Entry.Matches[1].Vendor = $0403) and (Entry.Matches[1].InterfaceClass = $FF),
-    'manifest: usb-serial matches CDC ACM, FTDI, CP210x and CH34x, publishes a serial port');
+    (Entry.Matches[1].Vendor = $0403) and (Entry.Matches[1].InterfaceClass = $FF) and
+    (Entry.Matches[15].Vendor = $067B) and (Entry.Matches[15].InterfaceClass = $FF),
+    'manifest: usb-serial matches CDC ACM, FTDI, CP210x, CH34x and PL2303, publishes a serial port');
   Check(LoadPackage('usb-printer', Entry) and (Entry.Publishes[0] = DriverClassService) and
     ((Entry.Flags and DriverIndexUserMode) <> 0) and (Entry.MatchCount = 1) and (Entry.Matches[0].InterfaceClass = 7) and
     (Entry.Matches[0].InterfaceSubclass = 1) and (Entry.Matches[0].InterfaceProtocol = DriverMatchAny),

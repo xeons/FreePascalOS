@@ -39,6 +39,12 @@
       line control, flow, the modem outputs inverted, the inverted
       modem inputs of the interrupt endpoint, break by read, change,
       write;
+    - PL2303: the type from the device descriptor and the HX status
+      read (H, HX, HXD, TA, TB, the G chips), the rates encoded as
+      Linux does (direct, the divisor, the TA's and TB's divisor), the
+      HX's start sequence, the pipes reset, SET_LINE_CODING, flow
+      control read, changed and written (register 0, or 0Ah on a G
+      chip), the modem outputs and break, the status byte;
     - CDC ACM: the data interface found through the union descriptor,
       SET_LINE_CODING, SET_CONTROL_LINE_STATE, SEND_BREAK, SERIAL_STATE
       notifications, RTS/CTS refused;
@@ -70,6 +76,7 @@ uses
   UsbSerial.Ftdi,
   UsbSerial.Cp210x,
   UsbSerial.Ch34x,
+  UsbSerial.Pl2303,
   UsbSerial.CdcAcm,
   UsbSerial.Driver,
   UsbDriverHarness;
@@ -669,6 +676,142 @@ begin
   Run.Free;
 end;
 
+{ --- PL2303 ----------------------------------------------------------------------- }
+
+type
+  TPl2303RateCheck = record
+    Baud: LongWord;
+    Kind: TPl2303Type;
+    Encoded: LongWord;
+    Actual: LongWord;
+  end;
+
+const
+  { As Linux's pl2303_encode_baud_rate gives them. }
+  Pl2303Rates: array[0..17] of TPl2303RateCheck = (
+    (Baud: 75; Kind: Pl2303Hx; Encoded: $4B; Actual: 75),
+    (Baud: 110; Kind: Pl2303Hx; Encoded: $80000ED5; Actual: 110),
+    (Baud: 110; Kind: Pl2303Ta; Encoded: $8001A6A8; Actual: 110),
+    (Baud: 1234; Kind: Pl2303Hx; Encoded: $80000B2F; Actual: 1237),
+    (Baud: 1234; Kind: Pl2303Ta; Encoded: $800084BF; Actual: 1234),
+    (Baud: 1234; Kind: Pl2303Hxn; Encoded: 1234; Actual: 1234),
+    (Baud: 9600; Kind: Pl2303H; Encoded: 9600; Actual: 9600),
+    (Baud: 31250; Kind: Pl2303Hx; Encoded: $800006C0; Actual: 31250),
+    (Baud: 31250; Kind: Pl2303Tb; Encoded: $80012600; Actual: 31250),
+    (Baud: 100000; Kind: Pl2303Hxd; Encoded: $800004F0; Actual: 100000),
+    (Baud: 115200; Kind: Pl2303Hx; Encoded: 115200; Actual: 115200),
+    (Baud: 250000; Kind: Pl2303Hx; Encoded: $80000380; Actual: 250000),
+    (Baud: 250000; Kind: Pl2303Ta; Encoded: $80000600; Actual: 250000),
+    (Baud: 250000; Kind: Pl2303Hxn; Encoded: 250000; Actual: 250000),
+    (Baud: 2000000; Kind: Pl2303H; Encoded: 1228800; Actual: 1228800),
+    (Baud: 2000000; Kind: Pl2303Hx; Encoded: $800000C0; Actual: 2000000),
+    (Baud: 7000000; Kind: Pl2303Hx; Encoded: 6000000; Actual: 6000000),
+    (Baud: 12000000; Kind: Pl2303Hxn; Encoded: 12000000; Actual: 12000000));
+
+function Pl2303DeviceDescriptor(DeviceClass, ControlPacket: Byte; UsbVersion: Word): TBytes;
+begin
+  Result := MakeBytes([18, 1, Byte(UsbVersion), Byte(UsbVersion shr 8), DeviceClass, 0, 0, ControlPacket,
+    $7B, $06, $03, $23, 0, 3, 1, 2, 0, 1]);
+end;
+
+procedure TestPl2303;
+var
+  Index: LongInt;
+  Encoded, Actual: LongWord;
+  Wrong: string;
+  Run: TSerialRun;
+  Description: TAbiGrantUsbDescription;
+  Published, Status1: QWord;
+  Mark: LongInt;
+  Event: TAbiDriverSerialEvent;
+begin
+  Wrong := '';
+  for Index := 0 to High(Pl2303Rates) do
+  begin
+    Actual := Pl2303EncodeBaud(Pl2303Rates[Index].Kind, Pl2303Rates[Index].Baud, Encoded);
+    if (Encoded <> Pl2303Rates[Index].Encoded) or (Actual <> Pl2303Rates[Index].Actual) then
+      Wrong := Wrong + Format(' %s@%d=%.8x/%d', [Pl2303TypeName(Pl2303Rates[Index].Kind), Pl2303Rates[Index].Baud,
+        Encoded, Actual]);
+  end;
+  Check(Wrong = '', 'pl2303: every rate as Linux encodes it' + Wrong);
+  Check((Pl2303TypeOf($02, $40, $110, $300, False) = Pl2303H) and (Pl2303TypeOf(0, 8, $110, $300, False) = Pl2303H),
+    'pl2303: class 02h or an 8 byte control packet is the H');
+  Check((Pl2303TypeOf(0, $40, $110, $300, False) = Pl2303Hx) and (Pl2303TypeOf(0, $40, $101, $300, False) = Pl2303Hx) and
+    (Pl2303TypeOf(0, $40, $110, $400, False) = Pl2303Hxd), 'pl2303: USB 1.1 is the HX, bcdDevice 400h the HXD');
+  Check((Pl2303TypeOf(0, $40, $200, $300, True) = Pl2303Ta) and (Pl2303TypeOf(0, $40, $200, $300, False) = Pl2303Hxn) and
+    (Pl2303TypeOf(0, $40, $200, $500, True) = Pl2303Tb) and (Pl2303TypeOf(0, $40, $200, $500, False) = Pl2303Hxn),
+    'pl2303: 300h and 500h at USB 2.0: the TA and TB if the HX status answers, else G chips');
+  Check((Pl2303TypeOf(0, $40, $200, $100, False) = Pl2303Hxn) and (Pl2303TypeOf(0, $40, $200, $905, False) = Pl2303Hxn) and
+    (Pl2303TypeOf(0, $40, $200, $999, False) = Pl2303Unknown), 'pl2303: the G family''s releases; an unknown one');
+  Check(Pl2303IsKnownProduct($2303) and Pl2303IsKnownProduct($23A3) and not Pl2303IsKnownProduct($0001),
+    'pl2303: Prolific''s serial products, not its others');
+  Check(TUsbSerialDriver.ChipFor(UsbInterface($067B, $0001, 0, $FF, 0, 0, [])) = nil,
+    'pl2303: another Prolific vendor interface is refused');
+  { An HX: USB 1.1, bcdDevice 300h. }
+  Description := UsbInterface($067B, $2303, 0, $FF, 0, 0, [Endpoint($81, 3, 10), Endpoint($02, 2, 64),
+    Endpoint($83, 2, 64)]);
+  Description.Release := $0300;
+  Run := TSerialRun.Create(Description);
+  Run.Model.AnswerWith($80, 6, $0100, Pl2303DeviceDescriptor(0, $40, $110));
+  Run.Model.AnswerWith($C0, 1, $0080, MakeBytes([$0F]));
+  Check(Run.Start, 'pl2303: an HX starts');
+  Check(Run.Model.Since(0) = 'c0 01 8484 0000 40 01 0404 0000 c0 01 8484 0000 c0 01 8383 0000 c0 01 8484 0000 ' +
+    '40 01 0404 0001 c0 01 8484 0000 c0 01 8383 0000 40 01 0000 0001 40 01 0001 0000 40 01 0002 0044',
+    'pl2303: the HX''s start sequence (register 2 44h)');
+  Published := EventRead(Run);
+  Event := Run.Event(Published);
+  Check((Event.Kind = DriverSerialEventPublished) and (Event.SerialKind = SerialKindUsbPl2303) and
+    (TPl2303Chip(Run.Driver.Chip).Kind = Pl2303Hx), 'pl2303: published, an HX');
+  Mark := Run.Model.Controls.Count;
+  Run.Ask(DriverRequestControl, DriverControlSerialOpen, 1, 0);
+  Check(Pos('40 01 0008 0000 40 01 0009 0000', Run.Model.Since(Mark)) = 1, 'pl2303: opening resets the data pipes');
+  Mark := Run.Model.Controls.Count;
+  Run.Settings(250000, 7, SerialParityEven, SerialStopBitsTwo, SerialFlowRtsCts);
+  Check(Run.Model.Since(Mark) = '21 20 0000 0000:80030080020207 c0 01 0080 0000 40 01 0000 006f',
+    'pl2303: 250000 7E2 as a divisor, RTS/CTS into register 0''s high nibble (' + Run.Model.Since(Mark) + ')');
+  Mark := Run.Model.Controls.Count;
+  Run.Ask(DriverRequestControl, DriverControlSerialModemLines, SerialModemDtr or SerialModemRts, 0);
+  Check(Run.Model.Since(Mark) = '21 22 0003 0000', 'pl2303: DTR and RTS');
+  Mark := Run.Model.Controls.Count;
+  Run.Ask(DriverRequestControl, DriverControlSerialBreak, 1, 0);
+  Check(Run.Model.Since(Mark) = '21 23 ffff 0000', 'pl2303: break on');
+  Status1 := EventRead(Run);
+  Run.Model.SendReport($81, MakeBytes([$A1, $20, 0, 0, 0, 0, 2, 0, Pl2303StatusCts or Pl2303StatusDcd, 0]));
+  Settle(Run.Driver);
+  Event := Run.Event(Status1);
+  Check((Event.Kind = DriverSerialEventStatus) and (Event.ModemInputs = SerialModemCts or SerialModemCarrier),
+    'pl2303: CTS and DCD from the status byte');
+  Run.Free;
+  { A G chip (GC): USB 2.0, bcdDevice 100h: no start sequence, its own
+    requests and flow register, any rate direct. }
+  Description.Release := $0100;
+  Run := TSerialRun.Create(Description);
+  Run.Model.AnswerWith($80, 6, $0100, Pl2303DeviceDescriptor(0, $40, $200));
+  Run.Model.AnswerWith($C0, $81, $000A, MakeBytes([$FF]));
+  Check(Run.Start and (TPl2303Chip(Run.Driver.Chip).Kind = Pl2303Hxn) and (Run.Model.Since(0) = ''),
+    'pl2303: a G chip starts with no sequence');
+  Mark := Run.Model.Controls.Count;
+  Run.Ask(DriverRequestControl, DriverControlSerialOpen, 1, 0);
+  Check(Pos('40 80 0007 0003', Run.Model.Since(Mark)) = 1, 'pl2303: a G chip resets its pipes by register 7');
+  Mark := Run.Model.Controls.Count;
+  Run.Settings(1234, 8, SerialParityNone, SerialStopBitsOne, SerialFlowNone);
+  Check(Run.Model.Since(Mark) = '21 20 0000 0000:D2040000000008 c0 81 000a 0000 40 80 000a 00ff',
+    'pl2303: 1234 direct, no flow control in register 0Ah (' + Run.Model.Since(Mark) + ')');
+  Run.Free;
+  { A TA: USB 2.0, bcdDevice 300h, the HX status answered. }
+  Description.Release := $0300;
+  Run := TSerialRun.Create(Description);
+  Run.Model.AnswerWith($80, 6, $0100, Pl2303DeviceDescriptor(0, $40, $200));
+  Run.Model.AnswerWith($C0, 1, $8080, MakeBytes([0]));
+  Check(Run.Start and (TPl2303Chip(Run.Driver.Chip).Kind = Pl2303Ta), 'pl2303: a TA (the HX status answered)');
+  Run.Free;
+  Run := TSerialRun.Create(Description);
+  Run.Model.AnswerWith($80, 6, $0100, Pl2303DeviceDescriptor(0, $40, $200));
+  Run.Model.AnswerWith($C0, 1, $8080, nil, ErrorIo);
+  Check(Run.Start and (TPl2303Chip(Run.Driver.Chip).Kind = Pl2303Hxn), 'pl2303: the same release without it: a GT');
+  Run.Free;
+end;
+
 { --- CDC ACM ------------------------------------------------------------------------- }
 
 function AcmConfiguration: TBytes;
@@ -749,6 +892,7 @@ begin
   TestFtdi;
   TestCp210x;
   TestCh34x;
+  TestPl2303;
   TestCdcAcm;
 end;
 

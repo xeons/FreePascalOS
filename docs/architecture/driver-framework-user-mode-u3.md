@@ -1,6 +1,6 @@
 # Driver framework: user-mode drivers, U3 as built
 
-<!-- summary: user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design -->
+<!-- summary: user-mode drivers stage U3 as built: protocol 1.3 (the serial class through the relay, class service drivers, raw access ABI), usb-serial (CDC ACM, FTDI, CP210x, CH34x, PL2303), usb-printer with the print service (IPP Everywhere, PWG raster, URF, network printers by URI) and eSCL scanning, goodix-fingerprint with the fingerprint service and login, usb-ccid with the smart card service, the virtual printer, scanner and reader, tests, raw access for programs (/dev/usb, lsusb, the driver service's usbaccess port, the libusb port), what to try on real hardware, corrections to the design -->
 
 Status: **built but for raw access** (stage U3 of the
 [user-mode drivers](driver-framework-user-mode.md) design, its
@@ -35,9 +35,20 @@ changed the design.
   on a new channel, and each service gives the device back its name
   (the printer by its IEEE 1284 device ID, the reader by its place).
 - **usb-serial** (CDC ACM, FTDI with `ftdi_sio`'s divisors, CP210x,
-  CH34x) as `/dev/serialN` through `Relay.SerialClass` and
-  `Relay.SerialPortFiles`; `serial list` shows USB ports. PL2303 was
-  left out (its many chip variants each need their own probing).
+  CH34x, PL2303) as `/dev/serialN` through `Relay.SerialClass` and
+  `Relay.SerialPortFiles`; `serial list` shows USB ports. **PL2303**
+  (`UsbSerial.Pl2303`, Linux's `pl2303.c` read for behaviour): the type
+  from the device descriptor (class 02h or an 8 byte control packet:
+  the H; USB 1.1: HX, bcdDevice 400h HXD; USB 2.0: the G chips, except
+  300h and 500h answering the HX status read, the TA and TB), Prolific's
+  start sequence on the older chips, rates in Prolific's list direct
+  and others as Linux's divisors (the TA's and TB's of their own; any
+  rate direct on a G chip), each type's highest rate, flow control by
+  reading and writing register 0 (0Ah on the G chips), the status byte
+  of the interrupt endpoint. It matches Prolific's vendor interfaces
+  (the driver index's 16 matches leave room for one): rebadged
+  adapters with their own vendor id (ATEN's UC-232A and the like) need
+  a match of their own.
 - **usb-printer** (class 07/01/\*): finds the printer settings of its
   interfaces (it claims the printer's other interfaces), picks IPP over
   USB (7/1/4, selecting that alternate setting) over a bidirectional or
@@ -198,8 +209,8 @@ A program talks to a USB interface no driver has through **/dev/usb**
 
 ## Tests and measurements
 
-- **usb-driver-replay-test** (host; 355 checks): usb-serial on modelled
-  FTDI, CP210x, CH34x and CDC ACM adapters and its rates against
+- **usb-driver-replay-test** (host; 375 checks): usb-serial on modelled
+  FTDI, CP210x, CH34x, PL2303 and CDC ACM adapters and its rates against
   Linux's; usb-printer on a modelled IPP over USB printer (the setting
   chosen and selected, `GET_DEVICE_ID`'s `wIndex`, the registration,
   bytes out in order in 4 KiB pieces, the answer back, a failed write,
@@ -259,7 +270,7 @@ A program talks to a USB interface no driver has through **/dev/usb**
   the enrolled finger and another, login. If it says the firmware is
   not `APP`, the reader needs fwupd's update first. A reader with
   templates from Linux is cleared only if its list cannot be read.
-- **A USB serial adapter** (FTDI, CP210x, CH34x, a CDC ACM board):
+- **A USB serial adapter** (FTDI, CP210x, CH34x, PL2303, a CDC ACM board):
   `serial list`, a loopback at 115200 and at an odd rate.
 - **A USB printer**: an IPP over USB one should appear in
   `print printers` with its formats; print text, a PDF and an image.
