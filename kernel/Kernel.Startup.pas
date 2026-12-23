@@ -176,6 +176,7 @@ uses
   Io.GenericErrorSources,
   Io.ErrorRecordStore,
   Io.ErrorInjection,
+  Io.PciErrorReporting,
   Debug.Output,
   Debug.FramebufferConsole,
   SystemVersion,
@@ -461,6 +462,9 @@ begin
     DMA, the IOMMU above). }
   StartBusDrivers;
   LoadAcpiNamespaceOnLargeStack;
+  { PCI Express error reporting and containment, where the host
+    bridges' _OSC lets the kernel have them. }
+  StartPciErrorReporting;
   { Hardware P-states where the processor has them (before ACPI's
     performance states are looked at). }
   StartHardwarePStates;
