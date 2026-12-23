@@ -13,7 +13,8 @@ where building it changed the design.
 | U0 | built | [U0 as built](driver-framework-user-mode-u0.md) |
 | U1 | built | [U1 as built](driver-framework-user-mode-u1.md) |
 | **U2** | built: host tests and QEMU tests pass; streams through rings run on QEMU's xHCI (isochronous OUT, usb-audio); the camera streams from the relay's virtual UVC camera at the full rate in both modes, also while crashing every 2 s; real webcams untested | `kernel/relay` (`Relay.UsbStreams`, `Relay.CameraClass`, `Relay.VirtualCamera`, `Relay.VirtualCameraModel`, changes in `Relay.UsbDevices`, `Relay.BusRing`, `Relay.UsbPolicy`, `Relay.Grants`), `kernel/drivers/usb` (`Drivers.UvcModes`, `Drivers.UsbFunctionInterfaces`, `Drivers.UsbVideo*` as usb-video), `kernel/io/Io.Cameras.pas`, `Io.CameraBuffers.pas`, `userland/lib/driver` (`Driver.UsbBus`, `Driver.GrantUsbBus`, `Driver.UsbReplay`), `userland/lib/drivers/{usb-video,usbisotest}` |
-| U3 to U6 | not started | |
+| U3 | built but raw access: [U3 as built](driver-framework-user-mode-u3.md) | |
+| U4 to U6 | not started | |
 
 ## What exists
 
