@@ -498,6 +498,11 @@ block devices are never taken away.
   PCI Express slot presses the button and waits for the slot's power
   to go off; the kernel did nothing with it, so nothing was ever
   removed.
+- **A new object can have the old one's address.** The disk
+  statistics filter decided it was still attached when the disk's new
+  storage device had its old pointer: a restarted SD host's device
+  object was made where the old one was freed, so the filter was left
+  out of the new stack and stopped counting. It asks the stack now.
 - **Two units, one name.** `PlatformDeviceOfNode` is in
   Io.AcpiPlatformDrivers and Io.DeviceTreeBus; the serial driver had
   both, and the ACPI one won, so a device tree UART's refusal and stop
