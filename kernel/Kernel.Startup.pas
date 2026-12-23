@@ -183,7 +183,8 @@ uses
   SystemVersion,
   Relay.Devices,
   Relay.TestDevice,
-  Relay.VirtualUsb;
+  Relay.VirtualUsb,
+  Relay.VirtualHidSensor;
 
 const
   KernelName = 'FreePascalOS';
@@ -571,9 +572,11 @@ begin
   if KernelOptionIsSet(OptionFileSystemWriteTests) then
     RunFileSystemWriteTests;
   { The relay test device when asked (driver.test=on), the virtual USB
-    devices of the user-mode USB drivers' tests (driver.test=usb-virtual). }
+    devices of the user-mode USB drivers' tests (driver.test=usb-virtual),
+    the virtual HID sensor hub (driver.test=hid-virtual). }
   StartRelayTestDeviceIfAsked;
   StartVirtualUsbDevicesIfAsked;
+  StartVirtualHidSensorIfAsked;
   { Start-up is done with the boot information (Context): its pages go
     back to the allocator. }
   ReclaimBootData(PBootInformation(Context));
