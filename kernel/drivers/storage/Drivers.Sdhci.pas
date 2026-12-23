@@ -706,6 +706,8 @@ begin
   FillCompatibleMatches(DeviceTreeSlotMatches, DeviceTreeSlotIds);
   RegisterDeviceTreeDriver(DeviceTreeSlotDescription, 'sdhci-brcmstb', @DeviceTreeSlotMatches[0],
     DeviceServiceIoSystem, @StartDeviceTreeSlot);
+  DeviceTreeSlotDescription.StopRefusal := 'its driver cannot stop yet: the slot''s cfg block set up for SD is ' +
+    'not undone';
 end;
 
 function StartSdhciDevice(Node: PDeviceNode): TDeviceStartStatus;

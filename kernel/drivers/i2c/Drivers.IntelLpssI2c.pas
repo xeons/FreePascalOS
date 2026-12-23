@@ -463,6 +463,9 @@ begin
     LpssMatches[Index] := PciDeviceMatch(IntelVendorId, LpssI2cIdAt(Index), nil);
   LpssMatches[Count] := EndOfMatches;
   RegisterPciDriver(LpssDescription, 'intel-lpss-i2c', @LpssMatches[0], DeviceServiceIoSystem, @StartLpssI2cDevice);
+  { docs/architecture/stop-and-start.md }
+  LpssDescription.StopRefusal := 'its driver cannot stop yet: its bus stays registered for the I2C HID devices ' +
+    'on it, which cannot stop either';
 end;
 
 end.

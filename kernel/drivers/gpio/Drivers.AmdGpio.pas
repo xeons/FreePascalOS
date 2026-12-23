@@ -385,6 +385,9 @@ const
 procedure RegisterAmdGpioDriver;
 begin
   RegisterAcpiPlatformDriver(AmdGpioDriver, nil, DeviceBusAcpi, DeviceServiceIoSystem);
+  { docs/architecture/stop-and-start.md }
+  SetAcpiPlatformDriverStop(AmdGpioDriver, nil, nil, nil, 'its driver cannot stop: other devices'' interrupts ' +
+    '(the touchpad''s, the I2C HID devices'') come through its pins and cannot be given back');
 end;
 
 end.
