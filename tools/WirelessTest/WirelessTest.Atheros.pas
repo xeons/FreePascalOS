@@ -16,11 +16,6 @@
   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 }
 
-{
-  The MT7925's (connac3) address map as mt7925/pci.c __mt7925_reg_addr
-  lays it out: low addresses, the fixed windows (with the source's
-  inclusive end), the L1 remap window and the L2 window.
-}
 unit WirelessTest.Atheros;
 
 { The ath10k driver's pure parts against Linux's values: the copy
@@ -49,7 +44,8 @@ uses
   AtherosWireless.WmiCommands,
   AtherosWireless.WmiPeerCommands,
   AtherosWireless.Capabilities,
-  AtherosWireless.ReceiveDescriptors;
+  AtherosWireless.ReceiveDescriptors,
+  WirelessTest.AtherosRules;
 
 function LoadFile(const Path: string; out Data: TBytes): Boolean;
 var
@@ -259,6 +255,7 @@ begin
   TestWmiCommands;
   TestWmmDefaults;
   TestModesAndHeaders;
+  TestAtherosRules;
 end;
 
 end.

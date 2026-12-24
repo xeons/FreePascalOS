@@ -74,6 +74,7 @@ uses
   Io.DeviceNodes,
   Io.DeviceManager,
   Io.PciBus,
+  Io.PowerManagement,
   Wireless.Definitions,
   Wireless.Adapters,
   Wireless.Devices,
@@ -96,6 +97,7 @@ uses
   AtherosWireless.Scan,
   AtherosWireless.Station,
   AtherosWireless.Transmit,
+  AtherosWireless.Restart,
   AtherosWireless.Worker;
 
 const
@@ -124,7 +126,7 @@ const
   Rates5: array[0..7] of Byte = (12, 18, 24, 36, 48, 72, 96, 108);
 begin
   Caps := @Device^.Capabilities;
-  { WPA3 needs management frame protection: ATH10K_FW_FEATURE_MFP_SUPPORT. }
+  { ATH10K_FW_FEATURE_MFP_SUPPORT: the peer's WMI_PEER_PMF flag only. }
   Mfp := HasFeature(Device^.Firmware, FeatureManagementFrameProtection);
   BuildOwnCapabilities(Device^.HtCapabilities, Device^.VhtCapabilities, Device^.RfChains, Device^.ChainMask, Mfp,
     Device^.Own);
@@ -142,8 +144,11 @@ begin
       Caps^.Bands[1].Rates[Index] := Rates5[Index];
   end;
   Caps^.Flags := Caps^.Flags or CapabilityReportsBeaconLoss or CapabilityScanWhileAssociated;
-  if Mfp then
-    Caps^.Flags := Caps^.Flags or CapabilityProtectedManagement or CapabilitySae;
+  { ath10k_mac_register sets IEEE80211_HW_MFP_CAPABLE whatever the
+    firmware: unicast robust frames are CCMP in hardware with the header
+    mac80211 makes (IEEE80211_KEY_FLAG_GENERATE_IV_MGMT), BIP is in
+    software, SAE is the supplicant's. }
+  Caps^.Flags := Caps^.Flags or CapabilityProtectedManagement or CapabilitySae;
   Caps^.Ciphers := OfferedCiphers;
   Caps^.MaximumScanSsids := MaximumScanSsids;
   Move(Device^.Firmware.Version[0], Caps^.FirmwareVersion[0], SizeOf(Caps^.FirmwareVersion) - 1);
@@ -361,12 +366,16 @@ begin
   end;
   Device^.PipeReceived := @HtcReceive;
   InitializeAtherosDevice(Device);
+  { System sleep without WoW (mac80211's ath10k_stop and ath10k_start;
+    ath10k_pci_suspend and ath10k_pci_resume). }
+  RegisterPowerHandler('ath10k', PowerStageDevices, @SuspendAtheros, @ResumeAtheros, Device);
   if not AllocatePipes(Device) or not AllocateHttReceive(Device) or not AllocateHttTransmit(Device) then
   begin
     Report(Device, 'out of memory for the copy engines and HTT');
     Exit;
   end;
   ForceWake(Device);
+  DeinitializePipes(Device);
   DisableInterrupts(Device);
   if ConnectAtherosInterrupt(Device) = InterruptNone then
     Report(Device, 'no interrupt; polled');

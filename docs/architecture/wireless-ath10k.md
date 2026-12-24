@@ -33,8 +33,10 @@ SDIO and USB variants, and WCN3990 (SNOC, QMI).
   variant), `RegulatoryTables` and `Regulatory` (`ath/regd.c`), `WmiConstants`,
   `WmiCommands`, `WmiPeerCommands`, `WmiEvents` (TLV layouts), `HttMessages`,
   `ReceiveDescriptors`, `Capabilities` (own HT/VHT, phy modes, WMM
-  defaults) and `Association` (peer assoc arguments as
-  `ath10k_peer_assoc_prepare`).
+  defaults), `Association` (peer assoc arguments as
+  `ath10k_peer_assoc_prepare`), `ChannelRules` (channel power, HT40+
+  flags, the access point's power level; `WirelessTest.AtherosRules.pas`)
+  and `WmiManagement` (management frames over WMI).
 - Kernel: `Types` (the device record), `Device` (registers, wake, resets,
   interrupts), `Pipes`, `TargetAccess` (diagnostic window), `Bmi`, `Boot`
   (chip reset, power up, OTP, board and firmware download), `Htc`, `Wmi`,
@@ -42,7 +44,8 @@ SDIO and USB variants, and WCN3990 (SNOC, QMI).
   deferred routine, crash report), `FirmwareFetch`, `CoreStart`
   (`ath10k_core_start`, `ath10k_start`, the station vdev), `Channels`,
   `Commands` (WMI commands that wait), `Scan`, `Station`, `StationEvents`,
-  `Transmit` (frames and keys), `Worker`.
+  `Transmit` (frames and keys), `Restart` (crash recovery, system
+  sleep), `Worker`.
 
 ### Probe and bring-up (Linux's order)
 
@@ -97,14 +100,20 @@ SDIO and USB variants, and WCN3990 (SNOC, QMI).
 11. The adapter is registered with the 802.11 layer; the thread then runs
     the work queue (scan timeout, next scan band, rfkill, crash report).
 
-Linux starts the firmware twice (once in probe_fw, again when the
-interface comes up); the port starts it once and keeps it running.
+Linux starts the firmware twice (once in probe_fw, to learn the
+capabilities before registering with mac80211, then again when the
+interface comes up). The port starts it once and keeps it running: the
+second start only repeats the reset and download, and nothing the first
+run leaves behind changes it. The stop and start path itself exists now
+(crash recovery, system sleep) and is the same code Linux's second
+start runs.
 
 ### Connecting
 
 Join is mac80211's channel context assignment (vdev start with the
 channel's phy mode and 5 s setup wait, power save, CTS protection), the
-transmit power (20 dBm, sent doubled for both bands), beacon interval and
+transmit power (the channel's max_power, sent doubled for both bands),
+beacon interval and
 management rate, and the access point's peer (3 s for the peer map).
 Associated applies the association's WMM parameters (or mac80211's
 defaults), DTIM, ERP protection, slot and preamble when they change, then
@@ -114,13 +123,61 @@ HTT security indication); BIP is the 802.11 layer's in software; the
 peer is authorized after the pairwise key. Protected management frames
 get the CCMP header mac80211 builds for `GENERATE_IV_MGMT` and 8 bytes
 of MIC room. Management frames go by HTT (TID 17) as Linux does for HTT
-3.x without WMI management TX; data in native wifi mode with the QoS
+3.x, unless the firmware has HAS_WMI_MGMT_TX or the MGMT_TX_WMI service
+(`ath10k_mac_tx_h_get_txpath`): then by WMI MGMT_TX_SEND (0x7008) by
+reference from a transmit slot, completed by the 0x7006/0x7007 events;
+without MGMT_TX_BY_REF TLV firmware has no command and the frame fails
+("failed to transmit management frame via WMI: -95"), as in Linux. The
+bundle event's statuses are read from its status array (Linux reads the
+descriptor ids twice there). Data goes in native wifi mode with the QoS
 control removed.
 
-WPA3 (SAE) is offered only when the firmware has ATH10K_FW_FEATURE_MFP
-(bit 12): QCA6174 hw3.0's firmware-6.bin has it, QCA9377 hw1.0's
-firmware-6.bin and QCA6174 hw2.1's firmware-5.bin do not, so on those
-WPA2 is the strongest.
+Transmit power: the channel list and vdev start carry the channel's
+max_power doubled (`ChannelRules`: 20 dBm in 2.4 GHz and 30 dBm in 5 GHz
+for the world domains, the country's rule EIRP for a country SKU). At
+Join the limit is that power; after the association the access point's
+level (`ieee80211_handle_pwr_constr`: the country element's triplet for
+the channel less the power constraint element, with spectrum management
+or radio measurement in the capability, or Cisco's DTPC element, the
+smaller) cuts it, logged as `Limiting TX power to N dBm as advertised by
+the access point`. mac80211 looks at every beacon; the port uses the
+scan's elements once. HT40+ (`reg_process_ht_flags_channel`): the
+channel 20 MHz up must exist and both rules allow 40 MHz.
+
+WPA3 and PMF are offered on all firmware, as `ath10k_mac_register` sets
+MFP_CAPABLE unconditionally: robust unicast frames are CCMP in hardware
+with mac80211's header, BIP is in software, SAE is the supplicant's.
+ATH10K_FW_FEATURE_MFP (QCA6174 hw3.0's firmware-6.bin has it, QCA9377
+hw1.0's and QCA6174 hw2.1's do not) only adds WMI_PEER_PMF to the peer.
+
+### Crash recovery and system sleep
+
+`AtherosWireless.Restart`. A firmware crash (FW_INDICATOR event) or a
+receive ring that lost its way (`rx ring became corrupted`, `failed to
+pop paddr list`, `failed to extract amsdu`: Linux's
+`ath10k_core_start_recovery`) goes to the worker: the dump (crash only),
+every waiter released, the 802.11 layer told
+(`WirelessFirmwareFailed`), then `ath10k_halt` (scan finished, peers
+gone), `ath10k_core_stop` without the pdev suspend, `hif_stop` (servicing
+stopped and synchronised, warm reset, transmit slots freed), and
+`ath10k_start` again: power up, core start, pdev parameters, the station
+vdev. Success logs `firmware restarted, restart N` and tells the layer
+(`WirelessFirmwareRecovered`), which reconnects. A crash or failure while
+restarting wedges the device (`device is wedged, will not restart`,
+ATH10K_STATE_RESTARTED to WEDGED); Linux has no other limit.
+
+System sleep (WoW off, a power handler at `PowerStageDevices`): as
+mac80211 does, the connection lost, the station left, the vdev deleted,
+then `ath10k_core_stop` with WMI_PDEV_SUSPEND_AND_DISABLE_INTR and 1 s for
+HTC's SEND_SUSPEND_COMPLETE (`suspend timed out - target pause event
+never came` otherwise). Resume: force wake, PCI config 0x40's
+RETRY_TIMEOUT byte cleared (`ath10k_pci_resume`), then the worker starts
+the firmware again (`started again after resume`).
+
+Receive: one raw-decap MSDU chained over 1 + ring2_more_count buffers is
+put back together (`ath10k_htt_rx_h_unchain`); other chains are dropped
+as in Linux. Offloaded in-order frames (`htt_rx_offload_msdu` before a
+native wifi frame) are delivered with the Protected bit cleared.
 
 ### Firmware files
 
@@ -147,23 +204,32 @@ the extended board id path stops at reading the id.
   the radio is configured; the adapter is registered right after.
 - `could not fetch firmware files ...`, `failed to fetch board-2.bin or board.bin ...`:
   the files are missing on the system disk.
-- `firmware crashed!` and the register dump: send the log.
+- `firmware crashed!` and the register dump, then `firmware restarted,
+  restart N` (or `device is wedged, will not restart`): send the log.
+- `Limiting TX power to N dBm as advertised by the access point`.
+- `started again after resume`, `suspend timed out - target pause event
+  never came`.
 
 ### What the port leaves out (and why)
 
 - Sleep between accesses (pci_ps): the chip is kept awake (woken again
   after the cold reset); costs power, not function.
-- Firmware restart after a crash: the crash is reported (register dump
-  from hi_failure_state) and the adapter fails; the 802.11 layer is told.
+- Driver unbind (StopDevice/RemoveDevice): the 802.11 layer has no
+  adapter unregister yet, and no other wireless driver unbinds.
+- pci_ps's per-access wake refcount and 60 ms sleep timer: the INTx
+  handler reads registers at interrupt level, where the refcount's lock
+  is not allowed; costs power, not function.
 - Bluetooth coexistence: Linux configures it only with the BTCOEX_PARAM
   firmware feature, which none of these firmware files have; the
   Bluetooth half (USB, e.g. 04ca:3015) is its own device.
 - Access point, P2P, mesh, IBSS, TDLS, monitor, WoW, spectral scan, DFS,
-  packet log, survey, remain on channel, U-APSD, beacon WMM tracking,
-  160 MHz, WEP, code swap, calibration files (OTP only), SAR tables,
-  thermal throttling beyond quiet mode off, suspend and resume.
+  packet log, survey, remain on channel, U-APSD (the layer never asks
+  for it; only the disabled state is sent), beacon WMM tracking (the
+  association's parameters only), 160 MHz, WEP, code swap, calibration
+  files (OTP only), SAR tables, thermal throttling beyond quiet mode off.
+- The 5 GHz channels outside the service ready's low/high channel range
+  are not removed (`ath10k_mac_update_channel_list`, not ported yet).
 - World regulatory domains are applied directly; country SKUs make the
   radar channels passive and hint the country to the 802.11 layer.
-- Chained receive MSDUs and offloaded in-order frames are dropped.
 - Kickouts are counted; beacon loss starts the 3 s connection loss timer.
 - The scan dwell from the 802.11 layer is ignored (firmware defaults).

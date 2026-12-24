@@ -147,7 +147,9 @@ begin
         Device^.ControlResponseLength := Count;
         SignalEvent(Device^.ControlResponseDone);
       end;
-    { SEND_SUSPEND_COMPLETE: only for WoW suspend, which is not done. }
+    { ath10k_send_suspend_complete: the pdev suspend core_stop waits for. }
+    HtcMessageSendSuspendComplete:
+      SignalEvent(Device^.TargetSuspended);
   end;
 end;
 

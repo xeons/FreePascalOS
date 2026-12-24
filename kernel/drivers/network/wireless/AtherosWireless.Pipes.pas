@@ -71,6 +71,9 @@ type
 function AllocatePipes(Device: PAtherosDevice): Boolean;
 { ath10k_pci_init_pipes. }
 procedure InitializePipes(Device: PAtherosDevice);
+{ ath10k_pci_ce_deinit: every engine's ring base, size, dmax and high
+  watermark zero. }
+procedure DeinitializePipes(Device: PAtherosDevice);
 { ath10k_pci_hif_tx_sg: False (-ENOBUFS) when the ring has no room for
   all of them. Takes the pipe lock. }
 function SendItems(Device: PAtherosDevice; Pipe: Integer; const Items: array of TPipeItem; Count: Integer): Boolean;
@@ -213,6 +216,24 @@ begin
     end;
   end;
   ReleaseSpinLock(Device^.PipeLock, PreviousLevel);
+end;
+
+procedure DeinitializePipes(Device: PAtherosDevice);
+var
+  Engine: Integer;
+begin
+  for Engine := 0 to HostCopyEngineCount - 1 do
+  begin
+    { ath10k_ce_deinit_src_ring. }
+    WriteEngine(Device, Engine, CopyEngineSourceRingBase, 0);
+    WriteEngine(Device, Engine, CopyEngineSourceRingSize, 0);
+    SetField(Device, Engine, CopyEngineControl1, CopyEngineControl1DmaxMask, 0);
+    SetField(Device, Engine, CopyEngineSourceWatermark, CopyEngineWatermarkHighMask, 0);
+    { ath10k_ce_deinit_dest_ring. }
+    WriteEngine(Device, Engine, CopyEngineDestinationRingBase, 0);
+    WriteEngine(Device, Engine, CopyEngineDestinationRingSize, 0);
+    SetField(Device, Engine, CopyEngineDestinationWatermark, CopyEngineWatermarkHighMask, 0);
+  end;
 end;
 
 { --- Sending -------------------------------------------------------------------- }

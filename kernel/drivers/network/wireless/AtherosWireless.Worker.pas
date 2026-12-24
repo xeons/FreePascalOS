@@ -40,8 +40,9 @@
   The driver's work queue (ar->workqueue's jobs a station meets): the
   scan timeout's abort (ath10k_scan_timeout_work), mac80211's next scan
   band, the radio state an rfkill event gives the firmware
-  (ath10k_mac_rfkill_enable_radio), the crash report (the PCI dump
-  work). The bring-up thread runs it once the adapter is up.
+  (ath10k_mac_rfkill_enable_radio), the crash report and restart
+  (the PCI dump work, ath10k_core_restart), the start after system
+  resume. The bring-up thread runs it once the adapter is up.
 }
 unit AtherosWireless.Worker;
 
@@ -64,7 +65,7 @@ uses
   Kernel.Events,
   AtherosWireless.WmiConstants,
   AtherosWireless.Commands,
-  AtherosWireless.Service,
+  AtherosWireless.Restart,
   AtherosWireless.Scan,
   AtherosWireless.StationEvents;
 
@@ -78,15 +79,14 @@ begin
   repeat
     WaitForEvent(Device^.WorkEvent);
     Work := AtomicExchange(Device^.WorkPending, 0);
-    if (Work and WorkCrashed) <> 0 then
+    if (Work and (WorkCrashed or WorkRecovery)) <> 0 then
     begin
-      { Not under the configuration mutex: its holder may be waiting for
-        what the crash releases. }
-      ReportFirmwareCrash(Device);
-      Device^.Running := False;
+      RecoverDevice(Device, (Work and WorkCrashed) <> 0);
       Continue;
     end;
-    if Device^.Crashed then
+    if (Work and WorkResume) <> 0 then
+      StartAfterResume(Device);
+    if Device^.Crashed or not Device^.Running then
       Continue;
     AcquireMutex(Device^.ConfigurationMutex);
     if (Work and WorkScanTimeout) <> 0 then
