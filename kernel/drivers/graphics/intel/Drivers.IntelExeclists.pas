@@ -703,7 +703,7 @@ function SubmitToIntelEngine(Gpu: PIntelGpu; Context: PIntelHardwareContext; Com
   Count: LongWord): PGraphicsFence;
 var
   Engine: PIntelEngine;
-  Buffer: array[0..MaximumJobDwords * 2 - 1] of LongWord;
+  Buffer: array[0..MaximumJobDwords * 3 - 1] of LongWord;
   Writer: TRingWriter;
   Index: LongWord;
   Seqno: LongWord;
@@ -728,7 +728,8 @@ begin
   { A context's first job starts with its context workarounds (unless
     its image brought them). }
   if not Context^.WorkaroundsWritten then
-    EmitContextWorkarounds(Writer, Engine^.EngineClass, Gpu^.Facts.Platform = IntelPlatformBroxton);
+    EmitContextWorkarounds(Writer, Engine^.EngineClass, Gpu^.Facts.Platform = IntelPlatformBroxton,
+      Engine^.AuxRegister);
   for Index := 1 to Count do
     EmitDword(Writer, Commands[Index - 1]);
   EmitBreadcrumb(Writer, Engine^.EngineClass, Context^.BreadcrumbAddress, Seqno,

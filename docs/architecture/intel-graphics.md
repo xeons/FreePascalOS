@@ -242,7 +242,11 @@ Written, built, host-tested where pure, not yet run on the hardware:
   and MI_STORE_DATA_IMM from a batch in the PPGTT); `intel.selftest=off`.
 - A recorded default context image per engine (`Drivers.IntelDefaultImage`,
   `__engines_record_defaults`): the kernel context's first request runs
-  with restore inhibited and the context workarounds, the saved image is
+  with restore inhibited and the context workarounds (one LRI between two
+  EMIT_BARRIERs, `intel_engine_emit_ctx_wa`: the flush PIPE_CONTROL with
+  HDC and L3 flushes, then the invalidation with the AUX table's; an
+  EMIT_INVALIDATE on rcs0 also starts with that flush, without L3, since
+  the AUX table invalidation needs it), the saved image is
   checked and kept, new contexts copy it (`intel.defaultimage=off`
   falls back to restore inhibit).
 - Execlists (`Drivers.IntelExeclists`, `Drivers.IntelExeclistPlanner`,

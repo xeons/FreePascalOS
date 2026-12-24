@@ -570,8 +570,6 @@ the QEMU graphics tests only show nothing else broke.
   GuC for submission on Gen9 either), no OA/perf, no `intel_sseu`
   reconfiguration from user space, no RC6 residency counters, no
   waitboost or RPS interrupts beyond the Gen12 path's host-driven policy.
-- The Gen12 path's context workarounds still go out without the
-  EMIT_BARRIER flushes Linux puts around them (left as it was).
 
 ### Status of Gen9 LP and what is left
 

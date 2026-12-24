@@ -87,6 +87,10 @@ procedure EmitDword(var Writer: TRingWriter; Value: LongWord);
 { Caches and TLBs invalidated before a batch (with the AUX table's when
   AuxRegister is not 0). }
 procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+{ The render engine's EMIT_BARRIER (gen12_emit_flush_rcs with
+  EMIT_FLUSH | EMIT_INVALIDATE; gen8_emit_flush_rcs's full flush on
+  Gen9): caches flushed to memory, then invalidated. }
+procedure EmitRenderBarrier(var Writer: TRingWriter; AuxRegister: LongWord);
 { MI_BATCH_BUFFER_START of a batch at Address in the PPGTT. }
 procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);
 { The end of a job: caches flushed, Seqno written at GGTT address
@@ -170,15 +174,24 @@ begin
   EmitDword(Writer, 0);
 end;
 
-procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+{ gen12_emit_flush_rcs's flush PIPE_CONTROL (with FLUSH_L3 for
+  EMIT_FLUSH before 12.70; TGL has no MTL dummy PIPE_CONTROL). }
+procedure EmitRenderFlushControl(var Writer: TRingWriter; FlushL3: Boolean);
 var
   Flags: LongWord;
 begin
-  if Writer.Gen9 then
-  begin
-    EmitGen8Flush(Writer, EngineClass, False);
-    Exit;
-  end;
+  Flags := PipeControlTileCacheFlush or PipeControlRenderTargetCacheFlush or PipeControlDepthCacheFlush or
+    PipeControlDepthStall or PipeControlDcFlushEnable or PipeControlFlushEnable or PipeControlStoreDataIndex or
+    PipeControlQwordWrite or PipeControlCsStall;
+  if FlushL3 then
+    Flags := Flags or PipeControlFlushL3;
+  EmitPipeControl(Writer, PipeControl0HdcPipelineFlush, Flags, ContextScratchOffset, 0);
+end;
+
+procedure EmitInvalidatePart(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+var
+  Flags: LongWord;
+begin
   EmitDword(Writer, PreparserDisable(True));
   if EngineClass = IntelRenderClass then
   begin
@@ -200,6 +213,32 @@ begin
   end;
   EmitAuxInvalidate(Writer, AuxRegister);
   EmitDword(Writer, PreparserDisable(False));
+end;
+
+procedure EmitInvalidate(var Writer: TRingWriter; EngineClass: TIntelEngineClass; AuxRegister: LongWord);
+begin
+  if Writer.Gen9 then
+  begin
+    EmitGen8Flush(Writer, EngineClass, False);
+    Exit;
+  end;
+  { gen12_emit_flush_rcs: the AUX table's invalidation needs memory
+    traffic quiesced first (gen12_needs_ccs_aux_inv), so the flush
+    PIPE_CONTROL goes first even for EMIT_INVALIDATE alone. }
+  if (EngineClass = IntelRenderClass) and (AuxRegister <> 0) then
+    EmitRenderFlushControl(Writer, False);
+  EmitInvalidatePart(Writer, EngineClass, AuxRegister);
+end;
+
+procedure EmitRenderBarrier(var Writer: TRingWriter; AuxRegister: LongWord);
+begin
+  if Writer.Gen9 then
+  begin
+    EmitGen8Flush(Writer, IntelRenderClass, True);
+    Exit;
+  end;
+  EmitRenderFlushControl(Writer, True);
+  EmitInvalidatePart(Writer, IntelRenderClass, AuxRegister);
 end;
 
 procedure EmitBatchStart(var Writer: TRingWriter; Address: QWord);

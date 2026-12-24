@@ -140,17 +140,17 @@ begin
   { A render job. }
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
   EmitInvalidate(Writer, IntelRenderClass, Gen12RenderAuxInvalidate);
-  CheckNumber(Writer.Count, 16, 'the render invalidation with the AUX table''s');
+  CheckNumber(Writer.Count, 6 + 16, 'the render invalidation with the AUX table''s (after the flush it needs)');
   EmitBatchStart(Writer, QWord($0000000123456000));
-  CheckNumber(Writer.Count, 22, 'the batch start');
-  CheckNumber(Buffer[17], MiBatchBufferStartGen8 or MiBatchBufferPpgtt, 'MI_BATCH_BUFFER_START in the PPGTT');
-  CheckNumber(Buffer[18], $23456000, 'the batch''s low address');
-  CheckNumber(Buffer[19], $1, 'the batch''s high address');
+  CheckNumber(Writer.Count, 28, 'the batch start');
+  CheckNumber(Buffer[23], MiBatchBufferStartGen8 or MiBatchBufferPpgtt, 'MI_BATCH_BUFFER_START in the PPGTT');
+  CheckNumber(Buffer[24], $23456000, 'the batch''s low address');
+  CheckNumber(Buffer[25], $1, 'the batch''s high address');
   EmitBreadcrumb(Writer, IntelRenderClass, $00800200, 77, 0);
-  CheckNumber(Writer.Count, 38, 'the render breadcrumb');
-  CheckNumber(Buffer[30], $00800200, 'the breadcrumb''s GGTT address');
-  CheckNumber(Buffer[32], 77, 'the breadcrumb''s seqno');
-  CheckNumber(Buffer[34], MiUserInterrupt, 'the user interrupt');
+  CheckNumber(Writer.Count, 44, 'the render breadcrumb');
+  CheckNumber(Buffer[36], $00800200, 'the breadcrumb''s GGTT address');
+  CheckNumber(Buffer[38], 77, 'the breadcrumb''s seqno');
+  CheckNumber(Buffer[40], MiUserInterrupt, 'the user interrupt');
   Check(not Writer.Overflowed, 'no overflow');
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
   EmitInvalidate(Writer, IntelCopyClass, Gen12CopyAuxInvalidate);
@@ -168,6 +168,20 @@ begin
     if (Buffer[Index] = $6604) and (Buffer[Index + 1] = $E0040000) then
       Found := True;
   Check(Found, 'FF_MODE2''s timers among the context workarounds');
+  { intel_engine_emit_ctx_wa: EMIT_BARRIER before and after (the flush
+    PIPE_CONTROL with HDC and L3 flushes, then the invalidation with the
+    pre-parser off and the AUX table's). }
+  CheckNumber(Writer.Count, 2 * (6 + 1 + 6 + 1) + 14, 'Gen12: the workarounds between two barriers');
+  CheckNumber(Buffer[0], $7A000004 or (1 shl 9), 'the first barrier''s flush: PIPE_CONTROL with HDC_PIPELINE_FLUSH');
+  Check((Buffer[1] and (1 shl 27)) <> 0, 'and FLUSH_L3 (EMIT_FLUSH before 12.70)');
+  CheckNumber(Buffer[14], $11000000 or 11, 'the LRI after the barrier');
+  BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  EmitContextWorkarounds(Writer, IntelRenderClass, False, $4208);
+  CheckNumber(Writer.Count, 2 * (6 + 1 + 6 + 8 + 1) + 14, 'with the AUX table''s invalidation in each barrier');
+  BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
+  EmitInvalidate(Writer, IntelRenderClass, $4208);
+  CheckNumber(Writer.Count, 6 + 1 + 6 + 8 + 1, 'gen12_needs_ccs_aux_inv: the flush PIPE_CONTROL before the invalidation');
+  Check((Buffer[1] and (1 shl 27)) = 0, 'without FLUSH_L3 (EMIT_INVALIDATE alone)');
   BeginRingWriter(Writer, @Buffer[0], Length(Buffer));
   EmitContextWorkarounds(Writer, IntelCopyClass);
   CheckNumber(Writer.Count, 0, 'no context workarounds for the copy engine');
