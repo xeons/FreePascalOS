@@ -30,6 +30,15 @@
     CardDetect, ReadOnly   the slot's switches
     HardwareReset  the card's reset line (card_hw_reset; optional, used
                with MmcCapHardwareReset)
+    SwitchSignalVoltage, CardBusy, ExecuteTuning
+               start_signal_voltage_switch, card_busy, execute_tuning
+               (optional; for UHS-I, which the core does not use yet:
+               a host that has them, Drivers.RtsxUsb.SdHost, offers
+               them)
+
+  A host with a light trigger (LightTrigger, "mmc0": the light Linux
+  names "mmc0::") has it on while a request runs (mmc_request's
+  led_trigger_event).
 
   The core keeps the bus it set (Ios) and the host's limits; its
   helpers are mmc_power_up / mmc_power_off, mmc_set_clock (clamped to
@@ -80,6 +89,7 @@ type
     Buffer: PByte;
   end;
 
+  PMmcCommand = ^TMmcCommand;
   TMmcCommand = record
     Opcode: Byte;
     Argument: LongWord;
@@ -93,7 +103,9 @@ type
 
   TMmcPowerMode = (MmcPowerModeOff, MmcPowerModeOn);
   TMmcBusWidth = (MmcBusWidth1, MmcBusWidth4, MmcBusWidth8);
-  TMmcTiming = (MmcTimingLegacy, MmcTimingSdHighSpeed, MmcTimingMmcHighSpeed);
+  { The UHS-I timings are not set by the core yet (it stays at 3.3 V). }
+  TMmcTiming = (MmcTimingLegacy, MmcTimingSdHighSpeed, MmcTimingMmcHighSpeed, MmcTimingUhsSdr12,
+    MmcTimingUhsSdr25, MmcTimingUhsSdr50, MmcTimingUhsSdr104, MmcTimingUhsDdr50);
 
   TMmcIos = record
     PowerMode: TMmcPowerMode;
@@ -110,6 +122,11 @@ type
     CardDetect: function(Context: Pointer): Boolean;
     ReadOnly: function(Context: Pointer): Boolean;
     HardwareReset: procedure(Context: Pointer);
+    { To 1.8 V signalling (Signal180) or back to 3.3 V. }
+    SwitchSignalVoltage: function(Context: Pointer; Signal180: Boolean): Boolean;
+    { A DAT line is held low. }
+    CardBusy: function(Context: Pointer): Boolean;
+    ExecuteTuning: function(Context: Pointer; Opcode: Byte): Boolean;
   end;
 
   PMmcHost = ^TMmcHost;
@@ -129,6 +146,8 @@ type
     Ios: TMmcIos;
     ActualHertz: LongWord;
     Claim: TMutex;
+    { The light trigger requests drive ("" none). }
+    LightTrigger: array[0..15] of Char;
   end;
 
 { The host's driver fills Operations, Context and the limits first. }
@@ -160,7 +179,8 @@ function MmcCardIsReadOnly(Host: PMmcHost): Boolean;
 implementation
 
 uses
-  Runtime.Memory;
+  Runtime.Memory,
+  Io.Lights;
 
 procedure InitializeMmcHost(Host: PMmcHost);
 begin
@@ -251,6 +271,17 @@ begin
   Result := SetIos(Host, Wanted);
 end;
 
+{ mmc_start_request and mmc_request_done's light trigger around the
+  host's request. }
+function RunRequest(Host: PMmcHost; var Command: TMmcCommand): Boolean;
+begin
+  if Host^.LightTrigger[0] <> #0 then
+    SetLightTriggerState(@Host^.LightTrigger[0], True);
+  Result := Host^.Operations.Request(Host^.Context, Command);
+  if Host^.LightTrigger[0] <> #0 then
+    SetLightTriggerState(@Host^.LightTrigger[0], False);
+end;
+
 function MmcWaitForCommand(Host: PMmcHost; Opcode: Byte; Argument: LongWord; ResponseType: TMmcResponseType;
   out Command: TMmcCommand): Boolean;
 begin
@@ -258,7 +289,7 @@ begin
   Command.Opcode := Opcode;
   Command.Argument := Argument;
   Command.ResponseType := ResponseType;
-  Result := Host^.Operations.Request(Host^.Context, Command);
+  Result := RunRequest(Host, Command);
 end;
 
 function MmcWaitForData(Host: PMmcHost; Opcode: Byte; Argument: LongWord; IsRead: Boolean;
@@ -278,7 +309,7 @@ begin
   Command.Argument := Argument;
   Command.ResponseType := MmcResponseR1;
   Command.Data := @Data;
-  Result := Host^.Operations.Request(Host^.Context, Command);
+  Result := RunRequest(Host, Command);
 end;
 
 function MmcCardIsPresent(Host: PMmcHost): Boolean;

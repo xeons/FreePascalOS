@@ -156,9 +156,10 @@ const
   MaximumLights = 48;
   SupplyBlinkMilliseconds = 500;
   IdleWaitMilliseconds = 1000;
-  StateTriggerCount = 9;
+  StateTriggerCount = 12;
   StateTriggerNames: array[0..StateTriggerCount - 1] of PChar = ('kbd-capslock', 'kbd-numlock',
-    'kbd-scrolllock', 'audio-mute', 'audio-micmute', 'rfkill-any', 'rfkill-none', 'mmc0', 'panic');
+    'kbd-scrolllock', 'audio-mute', 'audio-micmute', 'rfkill-any', 'rfkill-none', 'mmc0', 'panic', 'mmc1',
+    'mmc2', 'mmc3');
   BlinkIdle = 0;
   BlinkOn = 1;
   BlinkOff = 2;

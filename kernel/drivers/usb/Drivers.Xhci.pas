@@ -515,9 +515,11 @@ procedure WriteUsbPortSummary;
 procedure UsbStopIsochronous(Device: PUsbDevice);
 { Moves up to Length (at most UsbMaximumTransfer) bytes on the bulk
   endpoint EndpointAddress (opened with UsbOpenBulkEndpoints);
-  Transferred says how many moved. }
+  Transferred says how many moved. TimeoutMilliseconds: how long it may
+  take before it is given up (0: the controller's usual 5 s; a driver
+  ported from Linux passes usb_bulk_msg's timeout). }
 function UsbBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Pointer; Length: LongWord;
-  out Transferred: LongWord): TUsbTransferStatus;
+  out Transferred: LongWord; TimeoutMilliseconds: LongWord = 0): TUsbTransferStatus;
 { CLEAR_FEATURE(ENDPOINT_HALT) on the device's endpoint Address: after
   a stall, what makes the device take transfers on it again. }
 function UsbClearEndpointHalt(Device: PUsbDevice; Address: Byte): Boolean;
@@ -1347,12 +1349,14 @@ end;
 
 { Waits for the transfer queued on ContextIndex; a timeout gives it up
   (GiveUpTransfer). True if its event came. }
-function WaitForTransfer(Device: PUsbDevice; ContextIndex: LongWord): Boolean;
+function WaitForTransfer(Device: PUsbDevice; ContextIndex: LongWord; TimeoutMilliseconds: LongWord = 0): Boolean;
 var
   Controller: PXhciController;
 begin
   Controller := PXhciController(Device^.Controller);
-  Result := WaitForCompletion(Controller, Device^.TransferDone, TransferTimeoutMilliseconds);
+  if TimeoutMilliseconds = 0 then
+    TimeoutMilliseconds := TransferTimeoutMilliseconds;
+  Result := WaitForCompletion(Controller, Device^.TransferDone, TimeoutMilliseconds);
   if not Result then
     Result := GiveUpTransfer(Device, ContextIndex);
 end;
@@ -1605,7 +1609,7 @@ begin
 end;
 
 function UsbBulkTransfer(Device: PUsbDevice; EndpointAddress: Byte; Buffer: Pointer; Length: LongWord;
-  out Transferred: LongWord): TUsbTransferStatus;
+  out Transferred: LongWord; TimeoutMilliseconds: LongWord): TUsbTransferStatus;
 var
   Controller: PXhciController;
   ContextIndex: LongWord;
@@ -1639,13 +1643,13 @@ begin
   Saved := Device^.Pending;
   ReleaseSpinLock(Controller^.EventLock, PreviousLevel);
   RingDoorbell(Device, ContextIndex);
-  Completed := WaitForTransfer(Device, ContextIndex);
+  Completed := WaitForTransfer(Device, ContextIndex, TimeoutMilliseconds);
   Retries := 0;
   while Completed and (Device^.EventCode = CompletionTransactionError) and (Retries < BulkSoftRetries) and
         RetryAfterTransactionError(Device, ContextIndex, Saved) do
   begin
     Inc(Retries);
-    Completed := WaitForTransfer(Device, ContextIndex);
+    Completed := WaitForTransfer(Device, ContextIndex, TimeoutMilliseconds);
   end;
   if not Completed then
     Result := UsbTransferTimedOut
